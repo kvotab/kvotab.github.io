@@ -4969,6 +4969,30 @@ the file's), at the other ages within 0.15 %.
 What is left on the walls is of the order of 0.1 %: after the same nuclides
 the small intestine's wall at 15 years 1.0015-1.0018 and at 10 years
 1.0009-1.0012, the stomach's at 15 years 1.0013-1.0016, the adult's upper
-and lower large intestine 1.0012 and 1.0010 -- perhaps masses with more
-figures than the file's (the small intestine's contents are 400/640 of its
-wall, which the file rounds to three figures), not looked into.
+and lower large intestine 1.0012 and 1.0010.
+
+**The phantoms' own masses** (2026-11-28, later; Cristy and Eckerman 1987,
+ORNL/TM-8381 Vol. 1, Appendix B, Table B-3, "Summary of organ masses in all
+phantoms", from OSTI): the 5-year-old's contents of the lower large
+intestine are 36.6 g there too, so 36.5 g is not the phantom's; the report
+recommends ICRP Publication 23's masses for non-penetrating radiation,
+"especially for the 70-kg adult male", and the phantoms' where a child's are
+not available. Its masses have three figures as DCAL's do (the adult male
+phantom's contents of the upper and lower large intestine 232 and 143 g,
+where DCAL has ICRP 23's 220 and 135 g; the 15-year-old's upper large
+intestine 146 g, where DCAL has 176 g). The residues above are constant in
+time (names/profile.mjs: 90Y's walls at 1 day and at the end alike), a
+factor on each wall's dose per decay. Read as the database's masses of the
+contents (90Y swallowed; DCAL's in brackets), g:
+
+| contents | 1 year | 10 years | 15 years | adult |
+|---|---|---|---|---|
+| stomach | 36.23 (36.2) | 132.98 (133) | 195.31 (195) | 250.00 (250) |
+| small intestine | 53.08 (53.1) | 179.21 (179) | 322.58 (322) | 400.00 (400) |
+| upper large intestine | 28.74 (28.7) | 97.47 (97.5) | 176.05 (176) | 220.26 (220) |
+| lower large intestine | 18.32 (18.3) | 61.73 (61.7) | 108.93 (109) | 135.13 (135) |
+
+Only the 1-year-old's small intestine fits a rule found -- 400/1040 of the
+phantom's 138 g of wall and contents, 53.077 g -- and at 5, 10 and 15 years
+that rule gives 105.77, 178.85 and 322.31 g; so no rule, and the masses are
+not fitted.

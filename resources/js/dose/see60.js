@@ -89,7 +89,8 @@ export const MEV_DCAL = 1.602176634e-13;
 export const BODY_TISSUES_60 = { A00: 3.5335, A01: 9.6155, A05: 19.4935, A10: 32.680, A15: 55.867, AM: 68.966 };
 /* The masses of the alimentary tract's contents, kg, where the ICRP's database
    of dose coefficients has another than DCAL's file: the 5-year-old's contents
-   of the lower large intestine, 36.5 g for the file's 36.6 g. A wall gets
+   of the lower large intestine, 36.5 g for the file's 36.6 g (the phantom's
+   too: Cristy and Eckerman 1987, ORNL/TM-8381 Vol. 1, Table B-3). A wall gets
    half the dose in its contents from their electrons and alpha particles
    (ICRP 30), so the mass decides that dose: with 36.6 g the wall at 5 years
    got 0.997 of the database's dose after the nuclides that pass through the
