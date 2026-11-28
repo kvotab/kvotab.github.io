@@ -4695,3 +4695,66 @@ Tools in ~/Downloads/icrp-dc/icrpcd: chain/mkeng.py (a copy of the engine
 with the hooks the chain tools use: __half, __lcap, __patch60, __birth),
 chain/tfit.mjs, chain/halffit.mjs, chain/birthfit.mjs, chain/diffT.mjs,
 chain/mkpo.py (the trial engine), names/lungs.mjs, names/delta.mjs.
+
+## Gonads and spleen where progeny give the dose: Publication 71's two procedures (2026-11-28, late night)
+
+**The gap.** In chains whose progeny give most of the dose in the rest of
+the body, the database gives the regions fed only by shares of the
+members' "Other" less than it gives the muscle, where the page gives them
+the same per kilogram (chain/tm.mjs, names/gonads.mjs; adult, swallowed,
+committed dose over the muscle's):
+
+| | testes, database \| page | spleen, database \| page |
+|---|---|---|
+| 224Ra | 0.971 \| 1.006 | 0.994 \| 0.999 |
+| 223Ra | 0.963 \| 1.008 | 0.982 \| 1.002 |
+| 225Ra | 1.136 \| 1.196 | 0.947 \| 1.009 |
+| 232U | 1.073 \| 1.107 | 0.985 \| 1.006 |
+| 228Ra | 1.367 \| 1.400 | 0.980 \| 1.006 |
+| 228Th | 2.958 \| 2.965 | 1.000 \| 1.002 |
+| 226Ra | 0.990 \| 0.991 | 1.326 \| 1.325 |
+
+226Ra matches because radium's own rest of body gives its testes dose (96 %,
+chain/parts60.mjs); 228Th and 232Th because thorium names the gonads, so
+the daughters share by their own rest of body (DCAL's step 5b); 225Ac
+swallowed alone and 212Pb's chain match too. The gap appears where DCAL's
+step 5a applies (a region first named by a daughter, or listed in radon's
+model), and it grows over the first week as the recirculating members
+(212Pb's progeny) build up.
+
+**Publication 71, Annexe C, paragraph C8** (the database's help names it as
+the source of its "new treatment for rest of body"; read for this, the
+user's copy) gives two procedures: (1) "transformations within the member's
+'Other' tissues are partitioned, by mass fraction, among the source regions
+of the chain not present in the member's kinetics. Also, source regions
+present in the kinetics of the member, but not in the kinetics of the
+parent of the chain, should receive a portion of the transformations
+calculated in the member's 'Other'"; (2) "the unidentified source regions
+in the member's biokinetic data are assigned the biokinetics of 'Other',
+with transfer rates into the compartments based on a mass fraction of the
+transfer rate from blood to the corresponding 'Other' compartments ...
+The two procedures yield similar results (differences are less than 5%)".
+Its Tables C.2-C.11 give every progeny compartments for the chain's
+regions, for the activity born there: they are made for procedure (2).
+
+**Tried** (chain/hyp.mjs, chain/tvar.mjs with chain/p71b.mjs; engine copy
+chain/mkeng.py with the hooks __total, __targets, __birthMap):
+
+- Procedure (2), as the tables imply (the parent's rest of body gets
+  compartments of the regions; progeny born there follow their tables;
+  no shares afterwards): 232U's testes 0.49 of the database's, 224Ra's
+  kidneys 0.92, 225Ra's 0.69. With every member given such compartments for
+  the regions it does not deposit in: 232U's testes 0.51, 228Th's 1.10. So
+  the database shares the progeny's Other with the regions, as in (1).
+- Within (1), the denominator of the shares: the members' own rest of
+  body (5b throughout) raises the gonads; the whole body, or the body
+  without its heart contents, takes them 4-10 % below the database. The
+  body's soft tissues (without the bone volumes and the heart's contents,
+  63.3 kg for the adult) for step 5a's shares brings 232U's testes to
+  1.000-1.005 of the database at every age and 228Ra's to 0.997-1.004, but
+  leaves 224Ra, 223Ra and 225Ra 1.5-2.6 % high, and takes 228Th's and 232Th's
+  spleen 2 % low (the page's 1.002 is right there). Withholding the shares
+  of single members, or step 5a altogether, misses by far more.
+
+No reading fits all the chains, and the database's own code is not
+published; the page keeps DCAL's step 5, and Help says what is left.
