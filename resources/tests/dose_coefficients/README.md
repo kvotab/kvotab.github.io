@@ -4930,3 +4930,45 @@ nuclides with the new factors (1.5 where half is left out, all of it back
 would be 2), 54Mn's photon energy 0.836194 MeV (0.836196 by the other way),
 and against the database every dose after 170Lu and 162Tm within 0.1 % at
 3 months and for the adult.
+
+## The 5-year-old's contents of the lower large intestine: 36.5 g (2026-11-28, into the night)
+
+The lead (names/oneage.mjs on r60-back.json at a finer threshold, 0.2 % off
+at one age and within 0.1 % at the others): the lower large intestine at 5
+years in 1,012 intakes, 0.997-0.998 of the database, swallowed and breathed
+in alike; the colon follows (46). The electrons' and alpha particles' part:
+after 90Y, 90Sr, 89Sr, 45Ca, 47Sc, 93Zr, 106Ru, 144Ce and 239Pu swallowed the
+wall at 5 years is 0.9971-0.9975 and within 0.1 % at the other ages; after
+60Co, whose wall dose is mostly photons, 0.9994.
+
+A wall gets half the dose in its contents from their electrons and a
+hundredth of that from their alpha particles (Publication 30), 0.5 / mass of
+the contents. DCAL's REGMASS.A05 has the contents at 36.6 g (3.66E-02, no
+note on it; the small intestine's beside it "400/1040 of SI_Wall+Cont"), and
+36.5 / 36.6 = 0.99727. The other ages agree with the file's masses (18.3,
+61.7, 109 and 135 g): the wall within 0.1 % there. The database's help files
+give no masses; 36.5 g is read off its doses, as the body's tissue masses are.
+
+**Trial** (chain/lli5.mjs as the VARIANT; run file r60-lli5.json against
+r60-back.json, the committed engine): 1,516 case-ages moved by more than
+0.1 %, 1,455 for the better and 5 for the worse -- 189Ir (the lower large
+intestine already 4 % above the database at every age, 1.041 -> 1.043) and
+236mNp swallowed at 5 years (e 1.010 -> 1.012), both off for other reasons.
+The single-age mark is gone. The wall at 5 years within 0.1 % of the
+database: 522 -> 2,272 of 2,405 case-ages; e within 0.1 %: 13,061 -> 13,294
+of 14,430. After 90Y, 90Sr, 144Ce and 239Pu the wall at 5 years is
+0.9999-1.0000. Help's check table against Publication 119 does not change.
+
+**In the page**: see60.js CONTENTS_60 (A05 LLI_Cont 0.0365 kg) for the
+walls' dose from their contents, the file's masses with `dcal`; the repo's
+engine gives the trial's doses to 2e-4 (r60-lli5b.json). Help says so beside
+the body's tissue masses. Test: the masses, and the wall at 5 years after
+90Sr, 144Ce and 239Pu swallowed within 0.05 % of the database (0.997 with
+the file's), at the other ages within 0.15 %.
+
+What is left on the walls is of the order of 0.1 %: after the same nuclides
+the small intestine's wall at 15 years 1.0015-1.0018 and at 10 years
+1.0009-1.0012, the stomach's at 15 years 1.0013-1.0016, the adult's upper
+and lower large intestine 1.0012 and 1.0010 -- perhaps masses with more
+figures than the file's (the small intestine's contents are 400/640 of its
+wall, which the file rounds to three figures), not looked into.

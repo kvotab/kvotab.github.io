@@ -87,6 +87,15 @@ export const MEV_DCAL = 1.602176634e-13;
    one that makes the 3-month-old's so, between it and the 1-year-old's by
    DCAL's weights. */
 export const BODY_TISSUES_60 = { A00: 3.5335, A01: 9.6155, A05: 19.4935, A10: 32.680, A15: 55.867, AM: 68.966 };
+/* The masses of the alimentary tract's contents, kg, where the ICRP's database
+   of dose coefficients has another than DCAL's file: the 5-year-old's contents
+   of the lower large intestine, 36.5 g for the file's 36.6 g. A wall gets
+   half the dose in its contents from their electrons and alpha particles
+   (ICRP 30), so the mass decides that dose: with 36.6 g the wall at 5 years
+   got 0.997 of the database's dose after the nuclides that pass through the
+   gut (90Sr, 144Ce, 239Pu ...), at every other age within 0.1 %, and the mark
+   was in a thousand intakes; with 36.5 g it is within 0.02 % (README). */
+export const CONTENTS_60 = { A05: { LLI_Cont: 0.0365 } };
 /* The mass of the newborn's alveolar region, kg, with the fourth figure the
    ICRP's database of dose coefficients shows: DCAL's file has 0.0514, with
    which the alveolar region's dose on the first day after an intake at 3
@@ -267,6 +276,10 @@ export function phantom60(saf, phantom) {
      dcal the phantom file's own; set by see() for the SEE it computes. */
   const bodyTissues = (dcal) => (dcal ? mS.Body_Tis : BODY_TISSUES_60[phantom] ?? mS.Body_Tis);
   let MWB = bodyTissues(false);
+  /* The contents' masses for their walls: the database's (CONTENTS_60), or
+     with dcal the file's; set by see(). */
+  const ownContents = { ...mS, ...(CONTENTS_60[phantom] || {}) };
+  let mC = ownContents;
   // The airways' tables of DCAL's library, used with `dcal` only (lungAf).
   const lungE = indexLungAF(saf.lungAF.electron), lungA = indexLungAF(saf.lungAF.alpha);
 
@@ -298,7 +311,7 @@ export function phantom60(saf, phantom) {
     }
     if (WALL_OF[s]) {
       if (t !== WALL_OF[s] || recoil) return 0;
-      const m = mS[s];
+      const m = mC[s];
       return (c === ALPHA ? 0.005 : 0.5) / m;
     }
     if (CONTENTS.has(s)) return 0;
@@ -373,6 +386,7 @@ export function phantom60(saf, phantom) {
   function see(em, A, sources, explicit, targets = TARGETS_60, opt = {}) {
     MWB = bodyTissues(!!opt.dcal);
     mT = opt.dcal ? fileTargets : ownTargets;
+    mC = opt.dcal ? mS : ownContents;
     tables = !!opt.dcal;
     const r = em.r || {};
     const photons = (r.p || []).filter(([e]) => e >= 0.01);

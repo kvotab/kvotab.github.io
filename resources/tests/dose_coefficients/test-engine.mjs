@@ -2518,6 +2518,29 @@ if (!SYSTEM || SYSTEM === '60') {
       check(`ICRP 60 vs the ICRP database, the omitted energy put back as the database does (each listed radiation stronger by the omitted share): the tables keep ${k.lu.toFixed(4)} of 170Lu's photon energy and ${k.tm.toFixed(4)} of 162Tm's, and every dose after them is within 0.1 % of the database's at 3 months and for the adult (furthest ${worst.toFixed(4)}, ${at})`,
         near(k.lu, 0.9741, 0.0002) && near(k.tm, 0.9562, 0.0002) && Math.abs(worst - 1) < 0.001, JSON.stringify({ k, worst, at }));
     }
+    // The 5-year-old's contents of the lower large intestine as the database
+    // has them, 36.5 g for DCAL's 36.6 g (see60.js CONTENTS_60): the wall's
+    // dose from the electrons and alpha particles of the contents goes as one
+    // over their mass. After 90Sr, 144Ce and 239Pu swallowed the wall at 5
+    // years is within 0.05 % of the database (0.997 with 36.6 g), as it is
+    // within 0.15 % at the other ages.
+    {
+      const { CONTENTS_60 } = await import(path.join(JS, 'see60.js'));
+      const at5 = {}; let worst5 = 1, worstOther = 1;
+      for (const nuclide of ['Sr-90', 'Ce-144', 'Pu-239']) {
+        await d60.prepare(nuclide);
+        const res = coefficients60(d60, recipe60(d60.cases, 'ingestion', { nuclide }), AGES_60);
+        res.forEach((r, i) => {
+          const c = cd.rows.find((x) => x.nuclide === nuclide && x.route === 'ingestion' && x.age === AGES_60[i] && !x.form);
+          const q = r.H['Lower large intestine'] / c.H['Lower large intestine'].at(-1);
+          if (AGES_60[i] === 1825) { at5[nuclide] = q; if (Math.abs(q - 1) > Math.abs(worst5 - 1)) worst5 = q; }
+          else if (Math.abs(q - 1) > Math.abs(worstOther - 1)) worstOther = q;
+        });
+      }
+      const file = d60.saf.phantoms.A05.masses.sources.LLI_Cont;
+      check(`ICRP 60 vs the ICRP database, the 5-year-old's contents of the lower large intestine at 36.5 g (DCAL's file ${(1000 * file).toFixed(1)} g): the wall at 5 years after 90Sr, 144Ce and 239Pu swallowed ${Object.values(at5).map((x) => x.toFixed(4)).join(', ')} of the database's dose, at the other ages within ${(100 * Math.abs(worstOther - 1)).toFixed(2)} %`,
+        CONTENTS_60.A05.LLI_Cont === 0.0365 && file === 0.0366 && Math.abs(worst5 - 1) < 0.0005 && Math.abs(worstOther - 1) < 0.0015, JSON.stringify({ at5, worstOther }));
+    }
     // Every intake of the database has a case here: by nuclide, route,
     // absorption Type and chemical form, and as many of it as the database
     // has f1 values. (Before 193mIr, tritiated methane, carbon's vapour and
