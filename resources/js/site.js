@@ -192,6 +192,12 @@ const KVOT = (() => {
       desc: 'Learn the piano in short lessons, in Swedish: it listens as you play.',
     },
     {
+      href: './tangent.html',
+      label: 'Tangent',
+      group: 'everyday',
+      desc: 'A party game for up to eight on one screen, with one button each.',
+    },
+    {
       href: './svensk_text.html',
       label: 'Svensk text',
       group: 'everyday',

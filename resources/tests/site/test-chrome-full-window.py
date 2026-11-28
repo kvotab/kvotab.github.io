@@ -46,6 +46,7 @@ PAGES = {
     'proj': {}, 'skb_qa_summary': {}, 'skbref': {},
     'solna': {'phone': False}, 'uppsala': {'phone': False},
     'svensk_text': {}, 'vectorize': {},
+    'tangent': {'own': True, 'phone': False},
 }
 
 ERRORS = """window.__errors = [];
