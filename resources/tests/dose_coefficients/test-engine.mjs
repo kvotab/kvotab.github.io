@@ -2403,6 +2403,28 @@ if (!SYSTEM || SYSTEM === '60') {
         within(liver, 1.055, 1.07) && within(kidneys, 1.055, 1.07) && within(wall, 1.07, 1.09) && within(eIng, 1.07, 1.09) && within(eM, 1.03, 1.05) && within(eS, 1.03, 1.05) && within(eF, 0.93, 1.06),
         JSON.stringify({ eIng, eF, eM, eS }));
     }
+    // 212Po and 214Po, which the database has with other half-lives in chains
+    // with element-specific models (305 s and about 16.4 s for Publication
+    // 38's 0.305 us and 164.3 us; Help, "Progeny"), and which this page keeps
+    // as Publication 38 has them (the user's decision, 2026-11-28). The gaps
+    // as they stand: after 214Pb swallowed at 3 months e 0.79 of the
+    // database's and the brain 0.41; after 212Pb breathed in as Type F the
+    // lungs 1.09 times its dose at 3 months and 1.19 for the adult, as Type M
+    // at 3 months e 1.21; after 212Bi, whose chain has the parent's kinetics,
+    // the lungs within 0.03 % (tested to 0.1 %). A check that fails if they
+    // move.
+    {
+      const at = async (nuclide, route, type, age, key) => { await d60.prepare(nuclide);
+        const r = coefficients60(d60, recipe60(d60.cases, route, { nuclide, type }), [age])[0];
+        const c = cd.rows.find((x) => x.nuclide === nuclide && x.route === route && (x.type || undefined) === type && x.age === age);
+        return (key === 'E' ? r.E : r.H[key]) / c.H[key].at(-1); };
+      const g = { e214: await at('Pb-214', 'ingestion', undefined, 100, 'E'), brain214: await at('Pb-214', 'ingestion', undefined, 100, 'Brain'),
+        e214adult: await at('Pb-214', 'ingestion', undefined, 7300, 'E'), lungF: await at('Pb-212', 'inhalation', 'F', 100, 'Lung'),
+        lungFadult: await at('Pb-212', 'inhalation', 'F', 7300, 'Lung'), eM: await at('Pb-212', 'inhalation', 'M', 100, 'E'), bi212: await at('Bi-212', 'inhalation', 'F', 7300, 'Lung') };
+      check(`ICRP 60 vs the ICRP database, 212Po and 214Po with Publication 38's half-lives (the database has 305 s and about 16 s in chains with element-specific models; not followed): after 214Pb swallowed at 3 months e ${g.e214.toFixed(3)} and the brain ${g.brain214.toFixed(3)} of the database's (adult e ${g.e214adult.toFixed(3)}); after 212Pb breathed in as Type F the lungs ${g.lungF.toFixed(3)} at 3 months and ${g.lungFadult.toFixed(3)} for the adult, as Type M at 3 months e ${g.eM.toFixed(3)}; after 212Bi, with the parent's kinetics, the lungs ${g.bi212.toFixed(4)}`,
+        near(g.e214, 0.792, 0.01) && near(g.brain214, 0.414, 0.02) && Math.abs(g.e214adult - 1) < 0.005 && near(g.lungF, 1.093, 0.01) && near(g.lungFadult, 1.191, 0.01)
+        && near(g.eM, 1.207, 0.01) && Math.abs(g.bi212 - 1) < 0.001, JSON.stringify(g));
+    }
     // Every intake of the database has a case here: by nuclide, route,
     // absorption Type and chemical form, and as many of it as the database
     // has f1 values. (Before 193mIr, tritiated methane, carbon's vapour and

@@ -4608,3 +4608,90 @@ database has a case here; test-external.mjs counts 839; test-ui.py has the
 line under 193mIr and the new forms in the list. Tools:
 ~/Downloads/icrp-dc/icrpcd/names/gasrel.mjs, cr.mjs, a3.mjs, ir193m.mjs,
 ir.mjs, gaps.mjs; run file r60-forms.json.
+
+## 212Po and 214Po: the database's half-lives, not followed (2026-11-28, night)
+
+The lead from the chains' section: after 214Pb swallowed at 3 months every
+tissue but the small intestine's wall has the same 5.72e-10 Sv/Bq more in
+the database on the first day, the muscle 2.4 times the page's dose, as if
+214Po formed in the small intestine were absorbed there against a decay
+rate of some 3600 d-1. It is a half-life, and it is in the database's data.
+
+**Fitted** (chain/tfit.mjs: log-bisection on the first-day dose to muscle
+and brain, or to the lungs, the member kept in the blood once absorbed):
+
+| member, after | Publication 38 | from the gut: 3 mo, 1, 5, 10, 15 y, adult | from the lungs, Type F: 3 mo, 5 y, adult |
+|---|---|---|---|
+| 212Po, 212Pb | 0.305 us | 304.9, 310.9, 308.2, 307.7, 306.0, 307.2 s | 305.13, 304.98, 305.01 s |
+| 214Po, 214Pb | 164.3 us | 16.44, 16.75, 16.63, 16.63, 16.59, 16.51 s | 16.21, 16.28, 16.30 s |
+
+The same value at every age, from the gut (polonium's f1 1 at 3 months and
+0.5 after) and from the lungs (Type F, 100 d-1) alike, says that it is the
+decay that differs, not the absorption. 305 s is Publication 38's 0.305 us
+with the power of ten moved by nine; 16.4 s is 164.3 us moved by five, or
+the 3600 d-1 of the first look. No reading of ICRP38.NDX's "0.305us" and
+"164.3us" gives both, so it is not a unit read wrongly but two numbers.
+
+- The polonium absorbed decays in the blood: with 305 s and polonium's
+  way out of the blood as lead's daughter (PoPb.def, 100 d-1 in all) the
+  liver would get 14 % more than the database at 3 months, the kidneys 8 %
+  and the spleen 2.2 times; the database has none of that.
+- Only in chains with element-specific models. After 212Bi and 214Bi,
+  whose chains have the parent's kinetics, the lungs after Type F agree
+  with the database within 0.03 % with the true half-lives; after 212Pb
+  they get 1.09 (3 months) to 1.22 (15 years) times its dose, after 214Pb
+  1.026-1.028.
+
+**Trial** (chain/mkpo.py: the two half-lives in chains with independent
+kinetics, the two members staying where they are formed; run file
+r60-po.json against r60-forms.json, names/delta.mjs): 54 case-ages moved
+by more than 0.2 %, 48 for the better; the 6 worse are the small
+intestine's wall after 212Pb as Type M from 1 year on (0.2-0.3 % further
+from the database) and 224Ra's testes at 3 months (0.5 %). 212Pb and 214Pb come within
+0.4 % of the database in nearly every tissue at every age (the small
+intestine's wall after 212Pb as Type M stays 4 % low and the adult's e
+after 214Pb as Type F 1.8 % high, both for other reasons):
+
+| | e, page / database | with the two half-lives |
+|---|---|---|
+| 214Pb swallowed, 3 months | 0.792 (brain 0.414) | 1.000 |
+| 212Pb swallowed, 3 months | 0.926 (brain 0.829) | 1.000 |
+| 212Pb Type M, 3 months | 1.207 (the remainder's split) | 1.000 |
+| 212Pb Type F, adult | 1.019 (lungs 1.191) | 1.000 |
+| 214Pb Type F, 3 months | 1.021 (lungs 1.026) | 1.000 |
+
+Help's check table would go from 99.8 to 99.9 % of the inhalation values
+within 10 % of Publication 119.
+
+**Decision** (the user, 2026-11-28, asked with the evidence above): the
+page keeps Publication 38's half-lives, as it keeps following the progeny
+where the database stops early, and Help says so (Progeny, "Two
+differences ... are left on purpose", and a pointer from the check table).
+test-engine.mjs pins the gaps as they stand and the contrast with 212Bi.
+
+**Others of under a second, not read.** Their chains have radon members
+whose handling in the gut and the lungs (RNRA_I72, the noble gas's escape)
+the fits cannot be told apart from:
+
+- 216Po after 224Ra (with 212Po at 305 s): 10.3 s from the gut at 3 months
+  (1 year and the adult are already 0.7-1 % high with the true value),
+  123-125 s from the lungs.
+- 215Po after 223Ra: 164.5 s from the gut at 3 months, 69-72 s at 1 year
+  and for the adult, 191 s from the lungs.
+- 211Po after 211Pb, a 0.28 % branch: 55 s at 3 months, weakly determined
+  (the muscle 0.994 with the true value, 0.9998 with 51.6 s).
+- 230U swallowed: the soft tissues get 0.25-0.32 of the database's dose on
+  the first day. The difference (1.26e-9 Sv/Bq for the adult, 1.90e-8 at
+  3 months, the same in every soft tissue) is complete by the first day
+  and grows no more (chain/diffT.mjs), and it is nearly in proportion to
+  the body's mass at the two ages: a member absorbed from the small
+  intestine in the first hours with an f1 that does not change with age.
+  218Rn (35 ms) absorbed as radon from radium is (f1 1) and living some
+  15-17 s gives it at 3 months, 1 year and the adult (var.mjs with
+  half:Rn-218:..., rnf1:594 and nomove:Rn-218:Blood); with 214Po's 16.43 s
+  alone the adult's soft tissues stay at 0.26.
+
+Tools in ~/Downloads/icrp-dc/icrpcd: chain/mkeng.py (a copy of the engine
+with the hooks the chain tools use: __half, __lcap, __patch60, __birth),
+chain/tfit.mjs, chain/halffit.mjs, chain/birthfit.mjs, chain/diffT.mjs,
+chain/mkpo.py (the trial engine), names/lungs.mjs, names/delta.mjs.
