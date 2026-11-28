@@ -1076,6 +1076,13 @@ if (!SYSTEM || SYSTEM === '103') {
   const bi = s.members.find((m) => m.name === 'Bi-212'), po = s.members.find((m) => m.name === 'Po-212');
   check('ICRP 60 Pb-212 Type S: 212Bi absorbed from the gut at most as the parent (PB$S), 212Po by its own PO$S',
     bi.f1 === 'BI' && bi.f1cap === 'PB$S' && po.f1 === 'PO$S' && !po.f1cap, `Bi ${bi.f1}/${bi.f1cap} Po ${po.f1}/${po.f1cap}`);
+  // Type M the same (Publication 71 para 13: inhaled Types M and S have f1
+  // 0.1 and 0.01 unless the element's is lower); Type F not.
+  await d60.prepare('Pb-211');
+  const capOf = (type, name) => { const x = assemble60(d60, { ...recipe60(d60.cases, 'inhalation', { nuclide: 'Pb-211', type }), intakeAge: 9125 }).members.find((m) => m.name === name); return `${x.f1}/${x.f1cap}`; };
+  check('ICRP 60 Pb-211 Type M: 207Tl and 211Bi absorbed from the gut at most as the parent (PB$M); Type F by their own files',
+    capOf('M', 'Tl-207') === 'TL/PB$M' && capOf('M', 'Bi-211') === 'BI/PB$M' && capOf('F', 'Tl-207') === 'TL/null' && capOf('S', 'Tl-207') === 'TL/PB$S',
+    ['M', 'F', 'S'].map((t) => `${t}: Tl ${capOf(t, 'Tl-207')} Bi ${capOf(t, 'Bi-211')}`).join('; '));
   // A noble gas born in the body escapes, but one followed by a radioactive
   // member that is no noble gas stays with the parent (ICRP 72's 125Cs).
   const gasComps = async (nuclide, route, type) => {
@@ -2321,6 +2328,23 @@ if (!SYSTEM || SYSTEM === '60') {
         : el === 'C' ? (lung === 'COGAS' ? 'carbon monoxide' : lung === 'CO2GAS' ? 'carbon dioxide' : lung === 'CH4GAS' ? 'methane' : 'organic carbon')
         : el === 'S' ? (lung === 'SO2GAS' ? 'sulphur dioxide' : bio === 'S_ORG' ? 'organic sulphur' : 'inorganic sulphur')
         : el === 'I' ? (lung === 'IMETHYL' ? 'methyl iodide' : 'iodine') : el === 'Hg' ? (bio === 'HG_ORG' ? 'organic mercury' : 'inorganic mercury') : null; };
+    // Type M material: the members absorbed from the gut no more than the
+    // parent (model60.js). After 211Pb the small intestine's wall got 0.85 of
+    // the database's dose and the muscle 1.014 with thallium's own f1 of 1;
+    // with the cap every tissue is within 0.2 % at the three ages, and after
+    // 212Pb the wall (0.96 before).
+    {
+      const offM = []; let worstM = 0;
+      for (const [nuclide, age] of [['Pb-211', 100], ['Pb-211', 1825], ['Pb-211', 7300], ['Pb-212', 100], ['Pb-212', 7300]]) {
+        await d60.prepare(nuclide);
+        const r = coefficients60(d60, recipe60(d60.cases, 'inhalation', { nuclide, type: 'M' }), [age])[0];
+        const c = cd.rows.find((x) => x.nuclide === nuclide && x.route === 'inhalation' && x.type === 'M' && x.age === age);
+        const tissues = nuclide === 'Pb-211' ? ['Small intestine', 'Stomach', 'Upper large intestine', 'Lower large intestine', 'Muscle', 'Kidneys', 'Liver', 'Lung'] : ['Small intestine'];
+        for (const k of tissues) { const q = r.H[k] / c.H[k].at(-1); worstM = Math.max(worstM, Math.abs(q - 1)); if (!(Math.abs(q - 1) <= 0.003)) offM.push(`${nuclide} ${age} ${k} ${q.toFixed(4)}`); }
+      }
+      check(`ICRP 60 vs the ICRP database, Type M members absorbed no more than the parent: 211Pb's gut walls, muscle, kidneys, liver and lungs at 3 months, 5 years and the adult, and 212Pb's small intestine's wall, within ${(100 * worstM).toFixed(2)} %`,
+        !offM.length, offM.join('; '));
+    }
     // The names. The database has Publication 72's, with L or S after one
     // that stands for two states (the longer and the shorter lived);
     // make-local-fixtures.py gives each file the page's name and keeps the

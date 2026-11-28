@@ -261,15 +261,24 @@ export function assemble60(data, spec) {
   /* ICRP 72 took the actinium and protactinium models from ICRP 30 (see
      gen-dose-icrp60.mjs); DCAL's FGR-13 library has updated ones. */
   const override = spec.icrp72 !== false ? { AC: 'AC_I30', PA: 'PA_I30' } : {};
-  /* Each member's systemic model and f1. After an inhalation of Type S
-     material, a member with no Type S f1 file of its own is absorbed from the
-     gut no more than the parent is. That is ICRP 72's, not DCAL's: DCAL (run
-     in DOSBox-X, 2026-10-06) reads each member's own file, BI.GF1 and TL.GF1
-     for 212Pb Type S, and gives two to three times ICRP 72's kidney doses and
-     1.1 to 1.3 times its testes, spleen and muscle doses, as this page did;
-     with the cap 211Pb, 212Pb, 214Pb and 225Ra Type S come within a few per
-     cent of ICRP 72 in every organ (the own f1 of bismuth, thallium,
-     francium and astatine is 0.05 to 1, the parent's 0.01). */
+  /* Each member's systemic model and f1. After an inhalation of Type M or S
+     material, a member with no f1 file of its own for that Type is absorbed
+     from the gut no more than the parent is: Publication 71 (paragraph 13)
+     gives inhaled material of Types M and S the f1 values 0.1 and 0.01
+     (0.2 and 0.02 at 3 months) unless the element has lower ones, and the
+     parent's file for the Type has them. That is ICRP 72's, not DCAL's: DCAL
+     (run in DOSBox-X, 2026-10-06) reads each member's own file, BI.GF1 and
+     TL.GF1 for 212Pb Type S, and gives two to three times ICRP 72's kidney
+     doses and 1.1 to 1.3 times its testes, spleen and muscle doses, as this
+     page did; with the cap 211Pb, 212Pb, 214Pb and 225Ra Type S come within
+     a few per cent of ICRP 72 in every organ (the own f1 of bismuth,
+     thallium, francium and astatine is 0.05 to 1, the parent's 0.01). For
+     Type M thallium's 1 put 207Tl and 208Tl formed in the gut into the blood
+     at once: after 211Pb the small intestine's wall got 0.85 of the dose of
+     the ICRP's database of dose coefficients and the muscle 1.014, after
+     212Pb the wall 0.96; with the cap every tissue is within 0.2 %. Type F
+     material is absorbed as the element is, and so are its members (with
+     the cap the wall would get 1.05 times the database's after 211Pb). */
   const memberModels = chain.members.map((m, j) => {
     const el = elementOf(m.name);
     if (j === 0) return { bio: parentBio, f1: parentF1, own: true };
@@ -281,7 +290,7 @@ export function assemble60(data, spec) {
         // not its element's file (RNRA_I72, radon after radium: see
         // gen-dose-icrp60.mjs); it holds whatever the type inhaled.
         const as72 = spec.icrp72 !== false && models.f1[`${name}_I72`] ? `${name}_I72` : null;
-        const cap = !as72 && inhaledType === 'S' && !models.f1[`${el.toUpperCase()}$S`] ? parentF1 : null;
+        const cap = !as72 && (inhaledType === 'M' || inhaledType === 'S') && !models.f1[`${el.toUpperCase()}$${inhaledType}`] ? parentF1 : null;
         return { bio: name, f1: as72 || own, f1cap: cap, own: true };
       }
       notes.push(`${m.name}: no model ${name}.DEF for it as a member of the ${parentEl} chain; it takes the parent's model`);

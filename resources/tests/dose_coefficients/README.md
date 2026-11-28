@@ -4758,3 +4758,35 @@ chain/mkeng.py with the hooks __total, __targets, __birthMap):
 
 No reading fits all the chains, and the database's own code is not
 published; the page keeps DCAL's step 5, and Help says what is left.
+
+## Members of inhaled Type M material absorbed no more than the parent (2026-11-28, late night)
+
+Looking for the walls of the gut that part from the rest (names/siwall.mjs)
+turned up 211Pb breathed in as Type M: the small intestine's wall 0.849-0.857
+of the database's dose at every age, the muscle 1.009-1.014, every other
+tissue right; 212Pb Type M the wall 0.961-0.965; Types F and S right.
+
+The page already capped the f1 of a member after Type S material at the
+parent's, where the member has no Type S file of its own (BI.GF1 and TL.GF1
+for 212Pb Type S gave two to three times ICRP 72's kidney doses). Publication
+71, read for the gonads (the user's copy), says in paragraph 13: "For Types M
+and S, default f1 values of 0.1 and 0.01, respectively, are applied, unless
+a lower f1 value for that absorption Type (or for a more soluble Type) was
+used in ICRP Publication 68", with twice that at 3 months (para 14). DCAL's
+library has Type M and S files for some elements (PB$M, PO$M, SB$M, SE$M,
+SR$M ...) and none for thallium, bismuth, francium or astatine, which take
+their own files: thallium 1, so that 207Tl formed from 211Pb in the gut went
+into the blood at once instead of decaying in the small intestine.
+
+The cap extended to Type M (chain/edit-capm.py, the engine copy's
+__capTypes; run file r60-capm.json): 211Pb Type M every tissue within 0.2 %
+at the three ages tested (the wall 0.9994-1.0004, the muscle 0.9993-0.9996);
+212Pb Type M the wall 1.0015-1.0019. Over the whole database 17 case-ages
+moved by more than 0.2 %, all for the better (211Pb, 212Pb, and 225Ra Type
+M's spleen 1.054-1.080 -> 1.031-1.053). Extended to Type F as well it would
+be wrong: the wall after 211Pb 1.049 (Type F material is absorbed as its
+element is, and so are its members).
+
+Tests: test-engine.mjs has the caps of 211Pb's members for Types M, F and S,
+and against the database 211Pb Type M's gut walls, muscle, kidneys, liver
+and lungs and 212Pb Type M's small intestine's wall within 0.3 %.
