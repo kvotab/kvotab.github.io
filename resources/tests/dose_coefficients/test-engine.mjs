@@ -2449,6 +2449,39 @@ if (!SYSTEM || SYSTEM === '60') {
         near(g.e214, 0.792, 0.01) && near(g.brain214, 0.414, 0.02) && Math.abs(g.e214adult - 1) < 0.005 && near(g.lungF, 1.093, 0.01) && near(g.lungFadult, 1.191, 0.01)
         && near(g.eM, 1.207, 0.01) && Math.abs(g.bi212 - 1) < 0.001, JSON.stringify(g));
     }
+    // One table of the 5-year-old's phantom: the photon SAFs to the small
+    // intestine's wall from the thyroid and from the extrathoracic regions for
+    // which the table has the thyroid's values. The database has them as they
+    // were before Oak Ridge's correction of 1994-03-25 (DCAL's PSAFTX66.A05:
+    // "fixed bad numbers for SAF(thyroid<->SI cont or SI Wall); E-06 to E-04
+    // at .050-4 MeV; E-07 to E-06 at .030 MeV"), a hundredth of the corrected
+    // values (a tenth at 30 keV), while it has the thyroid from the small
+    // intestine's contents corrected. This page keeps the corrected table
+    // (Help, "Three differences ... left on purpose"). The gaps as they stand,
+    // the old values closing them, and the old values the other way round
+    // opening the thyroid's after 140La: a check that fails if they move.
+    {
+      const S = d60.saf.phantoms.A05.saf, E = d60.saf.photonEnergies;
+      const toSI = ['SI_Wall<-Thyroid', 'SI_Wall<-ET1-sur', 'SI_Wall<-ET2-sur', 'SI_Wall<-ET2-bnd', 'SI_Wall<-ET2-seq', 'SI_Wall<-LN-ET'], fromSI = ['Thyroid<-SI_Cont', 'Thyroid<-SI_Wall'];
+      const kept = Object.fromEntries([...toSI, ...fromSI].map((k) => [k, S[k]]));
+      const old = (keys) => { for (const k of keys) S[k] = kept[k].map((x, i) => (E[i] >= 0.05 ? x / 100 : E[i] >= 0.03 ? x / 10 : x)); };
+      const at = async (nuclide, route, type, key) => { await d60.prepare(nuclide);
+        const r = coefficients60(d60, recipe60(d60.cases, route, { nuclide, type }), [1825])[0];
+        const c = cd.rows.find((x) => x.nuclide === nuclide && x.route === route && (x.type || undefined) === type && x.age === 1825 && (!x.form || x.form === 'iodine'));
+        return r.H[key] / c.H[key].at(-1); };
+      const walls = async () => ({ i131: await at('I-131', 'ingestion', undefined, 'Small intestine'), i126: await at('I-126', 'ingestion', undefined, 'Small intestine'),
+        i124F: await at('I-124', 'inhalation', 'F', 'Small intestine'), f18F: await at('F-18', 'inhalation', 'F', 'Small intestine') });
+      let now, then, la, laOld;
+      try {
+        now = await walls(); la = await at('La-140', 'ingestion', undefined, 'Thyroid');
+        old(toSI); then = await walls(); Object.assign(S, kept);
+        old(fromSI); laOld = await at('La-140', 'ingestion', undefined, 'Thyroid');
+      } finally { Object.assign(S, kept); }
+      const f = (o) => Object.entries(o).map(([k, v]) => `${k} ${v.toFixed(4)}`).join(', ');
+      check(`ICRP 60 vs the ICRP database, the 5-year-old's photon SAFs to the small intestine's wall from the thyroid and the extrathoracic regions as corrected in 1994 (the database has the values from before, a hundredth; not followed): the wall at 5 years ${f(now)} of the database's, with the old values ${f(then)}; the thyroid after 140La swallowed ${la.toFixed(4)}, with the old values the other way round ${laOld.toFixed(3)}`,
+        near(now.i131, 1.056, 0.003) && near(now.i126, 1.084, 0.003) && near(now.i124F, 1.107, 0.003) && near(now.f18F, 1.021, 0.003)
+        && Object.values(then).every((x) => Math.abs(x - 1) < 0.001) && Math.abs(la - 1) < 0.001 && near(laOld, 0.881, 0.01), JSON.stringify({ now, then, la, laOld }));
+    }
     // Every intake of the database has a case here: by nuclide, route,
     // absorption Type and chemical form, and as many of it as the database
     // has f1 values. (Before 193mIr, tritiated methane, carbon's vapour and

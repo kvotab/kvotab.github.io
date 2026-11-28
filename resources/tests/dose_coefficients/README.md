@@ -4790,3 +4790,70 @@ element is, and so are its members).
 Tests: test-engine.mjs has the caps of 211Pb's members for Types M, F and S,
 and against the database 211Pb Type M's gut walls, muscle, kidneys, liver
 and lungs and 212Pb Type M's small intestine's wall within 0.3 %.
+
+## The 5-year-old's thyroid and small intestine: the database's table from before Oak Ridge's correction of 1994 (2026-11-28, late night)
+
+The lead (names/oneage.mjs on r60-capm.json: tissues off at one age and
+right at all the others): the small intestine's wall at 5 years after
+iodine (131I swallowed 1.056, 126I 1.084, 124I 1.070) and after short-lived
+nuclides breathed in (18F Type F 1.021, 135mCs 1.024, 194Tl 1.021, 74Br
+1.018), right at every other age. No other single-age mark but the early
+stop.
+
+**Found** (chain/safprobe.mjs: one SAF of one phantom scaled): with the
+5-year-old's SI_Wall<-Thyroid, and the wall's rows of the extrathoracic
+sources that have the thyroid's values (ET1-sur, ET2-sur, ET2-bnd, ET2-seq,
+LN-ET), set to zero every one comes to 0.999-1.000. DCAL's PSAFTX66.A05 has
+at its end: "03-25-94: fixed bad numbers for SAF(thyroid<->SI cont or SI
+Wall); E-06 to E-04 at .050-4 MeV; E-07 to E-06 at .030 MeV; Also changed
+for lung values where thyroid is used as a surrogate (ET region)." With
+those values back, a hundredth from 50 keV and a tenth at 30 keV
+(chain/safold.mjs), the walls come within 0.02 %, a little nearer than with
+zero.
+
+**Which way** (chain/safdir.mjs): the old values only where the wall is the
+target. The thyroid from the small intestine's contents, and the
+extrathoracic regions from them, the database has corrected: with the old
+values there the thyroid after 140La swallowed at 5 years would get 0.881
+of the database's dose, after 91mY 0.78, 141Ce 0.950, 95Nb 0.967 (now
+within 0.03 %). The corrected values fit between the neighbouring phantoms,
+the old ones do not:
+
+| SI_Wall <- Thyroid | 1 year | 5 years (DCAL) | 5 years (old) | 10 years |
+|---|---|---|---|---|
+| 1 MeV | 1.8e-3 | 8.6e-4 | 8.6e-6 | 5.7e-4 |
+| 50 keV | 7.4e-4 | 2.8e-4 | 2.8e-6 | 4.1e-5 |
+
+**Trial** (chain/safA05.mjs as the VARIANT of icrp60-cmp.mjs; run file
+r60-saf5.json against r60-head.json, the committed engine; chain/saf5stat.mjs,
+saf5rest.mjs, saf5part.mjs): 378 case-ages moved by more than 0.2 %, 366 for
+the better and none for the worse. The wall at 5 years more than 1 % off the
+database: 108 -> 48 cases, more than 0.2 %: 495 -> 130. e changes nowhere,
+no other tissue by more than 0.07 % (the remainder after 124I Type F), and
+the wall at other ages by at most 0.03 % (11 long-lived Type S cases that
+pass through 5 years, all nearer). The part of the wall's dose at 5 years
+that the old values take off:
+
+| group | cases | part | largest |
+|---|---|---|---|
+| iodine swallowed | 9 | 0.3-8.4 % | 126I 8.4, 124I 6.9, 131I 5.6 |
+| iodine breathed in (Type F, vapour, methyl iodide) | 39 | 0.2-10.7 % | 124I F 10.7, 126I F 10.6, 126I methyl iodide 10.0, 131I F 7.6 |
+| others breathed in | 365 | 0.2-2.5 % | 135mCs F 2.5, 18F F 2.1, 74Br M 2.1, 194Tl F 2.1 |
+
+The 15 that stay more than 0.5 % off after the trial have the same offset
+at every age (170Lu Types M and S 1.02; 195Tl, 170Hf, 202Bi and 203Bi 1.01):
+the trial takes off their bump at 5 years and leaves a difference of
+another kind.
+
+The same day's other correction, in PSAFTX66.A15 ("corrected bad numbers
+for Ovaries<-Ht_Cont; E-03 to E-04 at .050-4 MeV"), the database has: the
+heart's contents come off the rest of the body's source, and with the old
+value the ovaries at 15 years would get 0.996-0.998 of the database's dose
+after 24Na, 65Zn and 60Co (now within 0.03 %; chain/safa15.mjs).
+
+**Decision**: the page keeps DCAL's corrected table, as it keeps Publication
+38's half-lives for 212Po and 214Po (the user's choice there), and Help says
+so ("Three differences ... left on purpose"). test-engine.mjs pins the gaps
+(131I and 126I swallowed, 124I and 18F Type F, at 5 years), the old values
+closing them, and the old values the other way round opening the thyroid's
+after 140La.
