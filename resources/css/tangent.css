@@ -10,6 +10,7 @@
 
 .tg-body {
   /* the canvas reads these (tangent.js readColours) */
+  --tg-star: #d9a300;
   --tg-ball: #ffffff;
   --tg-ballink: #161b22;
   --tg-bg: #e6eaef;
@@ -22,6 +23,7 @@
   --tg-card: rgba(255, 255, 255, 0.9);
 }
 [data-theme="dark"] .tg-body {
+  --tg-star: #ffd23a;
   --tg-ball: #eef1f4;
   --tg-ballink: #1b2129;
   --tg-bg: #07090c;
@@ -276,10 +278,45 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .tg-seg button[aria-pressed="true"] { background: var(--text-primary); border-color: var(--text-primary); color: var(--bg-primary); font-weight: 600; }
 .tg-seg button:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
 
-/* The game: the last ship left, or football. */
-.tg-mode { margin-left: 0; }
-.tg-mode button { padding: 0 14px; }
-.tg-balls { margin-left: 0; }
+/* The game: a button with its name, opening the list of games. */
+.tg-moderow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.tg-modebtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tg-modebtn:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.tg-modedesc { flex: 1 0 100%; font-size: 0.88rem; line-height: 1.35; color: var(--text-secondary); }
+.tg-balls, .tg-teams { margin-left: 0; }
+
+.tg-modelist { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); padding-top: 8px; }
+.tg-modeitem {
+  display: grid;
+  gap: 2px;
+  align-content: start;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.tg-modeitem[aria-pressed="true"] { border-color: var(--accent-line); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.tg-modeitem:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.tg-modeitem-name { font-weight: 600; font-size: 1rem; }
+.tg-modeitem-desc { font-size: 0.86rem; line-height: 1.35; color: var(--text-secondary); }
 
 /* Football: a player's team, a button that moves them to the other. */
 .tg-pl-team {
@@ -316,6 +353,7 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .tg-st-badge { width: 14px; height: 14px; border-radius: 50%; flex: none; }
 .tg-st-team { display: flex; gap: 4px; }
 .tg-st-team .tg-shape { width: 16px; height: 16px; }
+.tg-standings li.tg-st-coop { justify-content: center; font-weight: 600; }
 
 /* The pause button, placed by tangent.js in the widest gap between seats. */
 .tg-pausebtn {
@@ -394,7 +432,8 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
     row-gap: 6px;
     padding: 10px 14px;
   }
-  .tg-head, .tg-mode, .tg-note { grid-column: 1 / -1; }
+  .tg-head, .tg-moderow, .tg-note { grid-column: 1 / -1; }
+  .tg-modedesc { flex: 1 1 200px; }
   .tg-lead { font-size: 0.88rem; line-height: 1.3; margin-bottom: 2px; }
   .tg-players { margin-top: 6px; gap: 4px; }
   .tg-player { min-height: 34px; }
@@ -416,6 +455,7 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   .tg-btn:hover:not(:disabled) { border-color: var(--accent-line); }
   .tg-btn-go:hover:not(:disabled) { background: var(--accent-fill-hover); border-color: var(--accent-fill-hover); }
   .tg-pausebtn:hover { color: var(--text-primary); border-color: var(--accent-line); }
+  .tg-modebtn:hover, .tg-modeitem:hover { border-color: var(--accent-line); }
 }
 
 @media (prefers-reduced-motion: reduce) {

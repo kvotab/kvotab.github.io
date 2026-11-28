@@ -11,7 +11,9 @@
                                 wall, bump, pop, die, count, go, closing,
                                 round (arg: true for a win, false for a
                                 draw), match; football's kick (arg: the
-                                ball's speed), post, clack, respawn, goal
+                                ball's speed), post, clack, respawn, goal;
+                                the other games' splat, tag, chime, zone,
+                                gate, lap, spare, burst
    ========================================================================== */
 
 const TG_SOUND = (() => {
@@ -116,6 +118,15 @@ const TG_SOUND = (() => {
       noise(0.9, 0.16, 1800, 700);
       [392, 523.25, 659.25, 783.99].forEach((f, i) => tone('triangle', f, f, 0.16, 0.14, i * 0.08));
     },
+    // the other games
+    splat() { if (thin('splat', 0.06)) noise(0.08, 0.05, 1200, 300); },
+    tag() { tone('square', 880, 880, 0.06, 0.05); tone('square', 660, 660, 0.08, 0.05, 0.07); },
+    chime() { tone('sine', 1318.5, 1318.5, 0.18, 0.1); tone('sine', 1975.5, 1975.5, 0.22, 0.06, 0.05); },
+    zone() { tone('sine', 300, 600, 0.25, 0.08); },
+    gate() { if (thin('gate', 0.05)) tone('triangle', 880, 1100, 0.07, 0.08); },
+    lap() { [784, 988, 1175].forEach((f, i) => tone('triangle', f, f, 0.1, 0.1, i * 0.07)); },
+    spare() { [523.25, 392, 523.25].forEach((f, i) => tone('triangle', f, f, 0.14, 0.12, i * 0.1)); },
+    burst() { if (thin('burst', 0.2)) { tone('sine', 120, 60, 0.18, 0.12); noise(0.12, 0.06, 900, 200); } },
   };
 
   function play(name, arg) {

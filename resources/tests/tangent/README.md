@@ -26,6 +26,31 @@ matches with one to three balls (every match ends, no ball leaves the pitch,
 the same seed plays the same match, and a hard computer beats an easy one).
 Each rule was broken on purpose once, to see a check fail.
 
+The seven other games have theirs. Paint: a floor of squares, painted by the
+ships that pass and by the blobs where they land, over another's paint too and
+in a team's colour in teams; when the time is up the most of the floor takes
+the round, and a tie gives it to no one. Tag: someone is "it" from the start, a
+touch passes it on with no tag-back, "it" flies a little faster, and when the
+fuse burns out "it" is out until one ship is left. Collect: three stars for two
+players and six for eight, a star taken and back somewhere else, ten to win and
+fifteen in teams. King of the circle: the circle in the middle, its time at full
+speed for one ship alone and at half speed each when shared, the circle moving
+now and then, a sphere knocking a ship off its circle and hurting no one, and
+fifteen seconds to win. Together: the cannon in the middle firing, a player's
+sphere destroying the arena's, a ship hit going down and coming back while
+someone still flies, a spare bringing everyone back when the last is hit, the
+end when no spare is left with how long they lasted, and one player alone.
+Light trails: a point of trail every unit or so, a ship's own trail safe and
+another's deadly, and trails fading. Race: six checkpoints round an island, one
+taken out of turn counting for nothing, ships bouncing off the island, and three
+laps to win. Then every game is played in the waiting room while players join
+and leave; twenty whole matches of the new games between computer players (two
+to four, in teams where the game has them, on a wide and a tall arena) all come
+to an end with no NaN; and the same seed races the same race. Six of these rules
+were broken on purpose (tag-backs allowed, a ship's own trail deadly,
+checkpoints in any order, the circle at full speed when shared, no spare ships,
+blobs that paint nothing), and a check failed each time.
+
 Everything is seeded, so a failure comes back the same every time.
 
 The second drives the page in headless Chrome, with real key presses, mouse
@@ -36,7 +61,7 @@ buttons and touches:
       --headless=new --remote-debugging-port=9366 --no-first-run \
       --user-data-dir=/tmp/tgtest --disable-gpu --mute-audio about:blank
 
-    python3 resources/tests/tangent/test-ui.py      # about 55 s
+    python3 resources/tests/tangent/test-ui.py      # about 100 s
 
 On a computer: players join by keys and by the mouse's left, middle, right and
 back buttons (no menu opens, the back button goes nowhere), a computer player
@@ -72,11 +97,24 @@ playing again, and back to the last ship. On an iPad the players at each end
 start in the team whose goal is on their side, and on a phone on its side the
 waiting room still fits.
 
+The other games: the Game button opens the list of all nine, the one being
+played marked. Paint, Tag, Collect, King of the circle, Light trails and Race
+are each chosen, named and described, played in the waiting room, offered in
+teams only where the game has them (Paint, Collect, King of the circle),
+started with Enter and seen to be on in the game's state (paint on the floor,
+someone "it" with a fuse, three stars out, the circle, trails, each racer's
+progress); three rounds are then won for Red by the test's lever
+(`TG.test.win`), and the end card says "Red wins!". Paint in teams is chosen
+and kept, and the Red team wins by points. Together is started by one player
+alone, with no points to play to; it ends when everyone is down, the end card
+says how long they lasted, and the best time for one player is kept. On a
+phone on its side the waiting room for Paint in teams still fits.
+
 Check the ports first (`lsof -nP -iTCP:8866 -sTCP:LISTEN`, and 9366): other
 sessions use ports too. `TG_HTTP_PORT` and `TG_CDP_PORT` choose others, and
 `TG_SHOTS=<folder>` saves screenshots. Name sections to run only those:
-`test-ui.py desktop fullscreen ipad turning phones football`. The game makes sounds: always start
-the test Chrome with `--mute-audio`.
+`test-ui.py desktop fullscreen ipad turning phones football games`. The game
+makes sounds: always start the test Chrome with `--mute-audio`.
 
 After a change to `site.js`, run `resources/tests/site/test-chrome-nav-menu.py`
 too.
@@ -97,6 +135,14 @@ too.
   computers' play were tuned by computer-only matches (a match of two normal
   computers to five goals takes about four and a half minutes); how it plays
   with children's fingers is not known yet.
+- **How the other games feel with people.** Their numbers were tuned the same
+  way, by computer players only: a Paint round lasts its 40 s, a Tag fuse 12 s,
+  a Collect round about half a minute, King of the circle about 50 s for two
+  and a minute and a half for six, Light trails about a minute, a Race of three
+  laps about 45 s, and Together lasts about a minute and a half for one normal
+  computer and over four minutes for three. Whether people find them too easy
+  or too hard is not known: only computer players play the rounds through, and
+  the page's tests win theirs by the lever.
 - **Sound.** It is made, muted. No one has listened to it in these tests.
 - **Gamepads.** Headless Chrome has none; the code reads them each frame by the
   standard Gamepad API.

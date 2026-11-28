@@ -493,6 +493,274 @@ function playBall(levels, teams, seed, aspect, balls) {
   check(`football: a hard computer beats an easy one far more often than not (${hard} of 16)`, hard >= 12, true);
 }
 
+/* ── The other games ───────────────────────────────────────────────────── */
+
+const game = (mode, o) => G.createMatch(Object.assign({ mode, aspect: 1.6, seed: 71, target: 3, players: [{ id: 'a' }, { id: 'b' }] }, o || {}));
+/* Ship i put at (x, y), flying (vx, vy). */
+function put(m, i, x, y, vx, vy) {
+  const sh = m.ships[i];
+  sh.mode = 'fly'; sh.x = x; sh.y = y; sh.vx = vx || 0; sh.vy = vy || 0; sh.cx = x; sh.cy = y;
+  return sh;
+}
+
+{
+  check('nine games', G.MODES, ['ships', 'ball', 'paint', 'tag', 'collect', 'king', 'coop', 'trails', 'race']);
+  check('teams: football always, paint, collect and king when asked, together all as one',
+    [game('paint').teamsOn, game('paint', { teams: true }).teamsOn, game('tag', { teams: true }).teamsOn, game('ball').teamsOn, G.unitCount(game('coop'))],
+    [false, true, false, true, 1]);
+  check('an unknown game is the last ship', game('golf').mode, 'ships');
+}
+
+/* Paint */
+{
+  const m = game('paint');
+  check('paint: a floor of squares, all bare', [m.paintCols, m.paintRows, m.paint.every(v => v === -1)], [40, 25, true]);
+  toPlay(m);
+  m.ships.forEach(sh => { sh.beat = 1e9; });
+  put(m, 0, 20, 20, G.FLY_SPEED, 0);
+  put(m, 1, 120, 80, 0, 0);
+  steps(m, 120);   // 31 units: a band some 8 squares long and 2 wide
+  const mine = m.paint.reduce((a, v) => a + (v === 0 ? 1 : 0), 0);
+  check('paint: a ship paints the squares it passes', mine >= 14, true);
+  check('... and the count follows the floor', [m.tally[0], m.tally[1]], [mine, m.paint.reduce((a, v) => a + (v === 1 ? 1 : 0), 0)]);
+  const before = m.paint.slice();
+  put(m, 1, 30, 20, 0, 0);
+  steps(m, 2);
+  check('paint: another ship paints over', m.paint.some((v, k) => before[k] === 0 && v === 1), true);
+  const blob = { id: 999, owner: 1, unit: 1, x: 80, y: 70, vx: 0, vy: 0, age: 0, life: 0.1, dead: false };
+  m.bullets.push(blob);
+  steps(m, 20);
+  check('paint: a blob paints a patch where it lands', m.paint[Math.floor(70 / 4) * m.paintCols + Math.floor(80 / 4)], 1);
+  m.tally[0] = 400; m.tally[1] = 300; m.roundTime = G.PAINT_TIME;
+  G.step(m);
+  check('paint: when the time is up, the most of the floor takes the round', [m.phase, m.winner], ['roundEnd', 0]);
+  const t = game('paint');
+  toPlay(t);
+  t.tally[0] = 50; t.tally[1] = 50; t.roundTime = G.PAINT_TIME;
+  G.step(t);
+  check('... the same: no one', [t.phase, t.winner], ['roundEnd', -1]);
+  const tm = game('paint', { teams: true, players: [{ id: 0, team: 1 }, { id: 1, team: 0 }, { id: 2, team: 1 }] });
+  toPlay(tm);
+  tm.ships.forEach(sh => { sh.beat = 1e9; });
+  const sh0 = put(tm, 0, 20, 20, G.FLY_SPEED, 0);
+  steps(tm, 30);
+  check('paint in teams: a ship paints in its team\'s colour', [tm.tally.length, tm.paint[Math.floor(sh0.y / 4) * tm.paintCols + Math.floor(sh0.x / 4)]], [2, 1]);
+}
+
+/* Tag */
+{
+  const m = game('tag', { players: [{ id: 0 }, { id: 1 }, { id: 2 }] });
+  toPlay(m);
+  const it = m.it;
+  check('tag: someone is "it" from the start, with a fuse', [it >= 0, m.fuse <= G.TAG_FUSE], [true, true]);
+  const other = (it + 1) % 3, third = (it + 2) % 3;
+  put(m, it, 50, 50, G.FLY_SPEED, 0);
+  put(m, other, 54, 50, 0, 0);
+  put(m, third, 140, 90, 0, 0);
+  m.events.length = 0;
+  G.step(m);
+  check('tag: a touch passes it on', [m.it, m.events.some(e => e.type === 'tag' && e.from === it && e.to === other)], [other, true]);
+  check('... and the one who passed it cannot get it straight back', m.immune[it] > 0, true);
+  put(m, it, 60, 60, 0, 0);
+  put(m, other, 63, 60, -G.FLY_SPEED, 0);
+  steps(m, 2);
+  check('... no tag-backs', m.it, other);
+  const s = m.ships[other];
+  s.mode = 'orbit'; s.cx = 100; s.cy = 50; s.th = 0;
+  G.tap(m, other);
+  check('tag: "it" flies a little faster', near(Math.hypot(s.vx, s.vy), G.FLY_SPEED * G.TAG_BOOST, 1e-9), true);
+  m.fuse = 0.001;
+  m.events.length = 0;
+  G.step(m);
+  check('tag: when the fuse burns out, "it" is out and someone else is "it"',
+    [m.ships[other].alive, m.it !== other && m.it >= 0, m.ships[m.it].alive, near(m.fuse, G.TAG_FUSE, 0.02)], [false, true, true, true]);
+  m.fuse = 0.001;
+  const last = m.ships.find(x => x.alive && x.i !== m.it).i;
+  G.step(m);
+  check('... and when one is left, it takes the round', [m.phase, m.winner], ['roundEnd', last]);
+}
+
+/* Collect */
+{
+  check('collect: three stars for two players, six for eight', [game('collect').stars.length,
+    game('collect', { players: Array.from({ length: 8 }, (_, i) => ({ id: i })) }).stars.length], [3, 6]);
+  const m = game('collect');
+  toPlay(m);
+  const st = m.stars[0];
+  put(m, 0, st.x - 6, st.y, G.FLY_SPEED, 0);
+  put(m, 1, 5, 5, 0, 0);
+  m.events.length = 0;
+  steps(m, 30);
+  check('collect: a ship through a star takes it', [m.tally[0], m.events.some(e => e.type === 'collect' && e.i === 0)], [1, true]);
+  steps(m, Math.round(G.COLLECT_GOAL ? 0.7 / G.STEP : 0));
+  check('... and the star is back somewhere else', st.live, true);
+  m.tally[1] = G.COLLECT_GOAL;
+  G.step(m);
+  check('collect: ten stars take the round', [m.phase, m.winner], ['roundEnd', 1]);
+  check('collect in teams: fifteen', G.collectGoal(game('collect', { teams: true })), 15);
+}
+
+/* King of the circle */
+{
+  const m = game('king');
+  toPlay(m);
+  m.ships.forEach(sh => { sh.beat = 1e9; });
+  const z = m.zone;
+  check('king: the circle starts in the middle', [z.x, z.y], [80, 50]);
+  put(m, 0, z.x, z.y, 0, 0);
+  put(m, 1, 5, 5, 0, 0);
+  steps(m, 120);
+  check('king: alone in the circle, the time runs at full speed', near(m.tally[0], 1, 0.02), true);
+  put(m, 1, z.x + 6, z.y, 0, 0);
+  put(m, 0, z.x - 6, z.y, 0, 0);
+  const t0 = m.tally[0];
+  steps(m, 120);
+  check('... with someone else there, at half speed for each', [near(m.tally[0] - t0, 0.5, 0.02), near(m.tally[1], 0.5, 0.02), z.contested], [true, true, true]);
+  m.zone.next = 0.001;
+  m.events.length = 0;
+  G.step(m);
+  check('king: the circle moves now and then', [m.events.some(e => e.type === 'zone'), Math.hypot(z.x - 80, z.y - 50) > 1], [true, true]);
+  const k = game('king');
+  toPlay(k);
+  k.ships.forEach(sh => { sh.beat = 1e9; sh.safe = 0; });
+  const target = put(k, 1, 100, 50, 0, 0);
+  target.mode = 'orbit'; target.cx = 100; target.cy = 58; target.th = -Math.PI / 2;
+  k.bullets.push({ id: 5, owner: 0, unit: 0, x: 106, y: 50, vx: -16, vy: 0, age: 0, life: 3, dead: false });   // head on: the ship goes +x
+  k.events.length = 0;
+  steps(k, 30);
+  check('king: a sphere knocks a ship off its circle, and hurts no one', [target.mode, target.alive, k.events.some(e => e.type === 'knock')], ['fly', true, true]);
+  m.tally[1] = G.KING_GOAL;
+  G.step(m);
+  check('king: fifteen seconds take the round', [m.phase, m.winner], ['roundEnd', 1]);
+}
+
+/* Together */
+{
+  const m = game('coop', { players: [{ id: 0 }, { id: 1 }] });
+  check('together: the cannon stands in the middle', m.obstacles, [{ x: 80, y: 50, r: G.CANNON_R }]);
+  toPlay(m);
+  m.ships.forEach(sh => { sh.safe = 1e9; });
+  steps(m, 120 * 3);
+  check('together: the cannon fires the arena\'s spheres', m.bullets.filter(b => b.unit === -1).length > 0, true);
+  m.bullets = [{ id: 1, owner: 0, unit: 0, x: 40, y: 20, vx: 16, vy: 0, age: 0, life: 10, dead: false },
+               { id: 2, owner: -1, unit: -1, x: 50, y: 20, vx: -16, vy: 0, age: 0, life: 9, dead: false }];
+  m.cannon.beat = 1e9; m.cannon.burst = 1e9;
+  steps(m, 60);
+  check('together: a player\'s sphere destroys the arena\'s', m.bullets.filter(b => b.id <= 2).length, 0);
+  m.ships.forEach(sh => { sh.safe = 0; });
+  const a = put(m, 0, 40, 80, 0, 0);
+  put(m, 1, 140, 20, 0, 0);
+  m.bullets.push({ id: 3, owner: -1, unit: -1, x: 34, y: 80, vx: 16, vy: 0, age: 0, life: 9, dead: false });
+  steps(m, 60);
+  check('together: a ship hit by the arena is down', a.alive, false);
+  m.ships[1].safe = 1e9;
+  steps(m, Math.round(G.COOP_RESPAWN / G.STEP) + 5);
+  check('... and back a while later, while someone flies', a.alive, true);
+  m.ships.forEach(sh => { sh.safe = 0; });
+  m.ships.forEach(sh => { sh.alive = false; sh.respawn = 99; });
+  m.events.length = 0;
+  G.step(m);
+  check('together: the last ship hit, a spare brings everyone back', [m.ships.every(sh => sh.alive), m.spares, m.events.some(e => e.type === 'spare')], [true, G.COOP_SPARES - 1, true]);
+  m.spares = 0;
+  m.ships.forEach(sh => { sh.alive = false; sh.respawn = 99; });
+  const lasted = m.roundTime;
+  G.step(m);
+  check('together: with no spare left it is over, and how long they lasted is kept', [m.phase, near(m.survived, lasted, 0.02)], ['roundEnd', true]);
+  steps(m, Math.round(G.ROUND_END / G.STEP) + 2);
+  check('... and the match ends', m.phase, 'matchEnd');
+  const solo = game('coop', { players: [{ id: 0 }] });
+  toPlay(solo);
+  check('together: one player can play', [solo.phase, solo.ships.length], ['play', 1]);
+}
+
+/* Light trails */
+{
+  const m = game('trails');
+  toPlay(m);
+  m.ships.forEach(sh => { sh.safe = 0; });
+  put(m, 0, 30, 30, G.FLY_SPEED, 0);
+  put(m, 1, 140, 80, 0, 0);
+  steps(m, 120);
+  const mine = m.trail.filter(q => q.o === 0);
+  check('trails: a ship leaves a trail, a point every unit or so', mine.length > 25 && mine.length < 40, true);
+  const back = put(m, 0, 40, 30, -G.FLY_SPEED, 0);
+  steps(m, 20);
+  check('trails: a ship\'s own trail is safe', back.alive, true);
+  const victim = put(m, 1, 45, 25, 0, G.FLY_SPEED);
+  steps(m, 40);
+  check('trails: another ship\'s trail destroys', victim.alive, false);
+  steps(m, 120 * (G.TRAIL_LIFE + 1));
+  check('trails: trails fade', m.trail.every(q => m.clock - q.t <= G.TRAIL_LIFE + 1e-9), true);
+}
+
+/* Race */
+{
+  const m = game('race');
+  check('race: six checkpoints round an island in the middle', [m.course.points.length, m.obstacles.length, m.obstacles[0].x, m.obstacles[0].y], [6, 1, 80, 50]);
+  toPlay(m);
+  const p0 = m.course.points[0], p2 = m.course.points[2];
+  put(m, 0, p2.x, p2.y, 0, 0);
+  put(m, 1, 5, 95, 0, 0);
+  G.step(m);
+  check('race: a checkpoint out of turn counts for nothing', m.prog[0], 0);
+  put(m, 0, p0.x, p0.y, 0, 0);
+  G.step(m);
+  check('race: the next checkpoint counts', m.prog[0], 1);
+  const sh = put(m, 1, m.obstacles[0].x - m.obstacles[0].r - 3, 50, G.FLY_SPEED, 0);
+  steps(m, 20);
+  check('race: ships bounce off the island', [sh.vx < 0, Math.hypot(sh.x - 80, sh.y - 50) >= m.obstacles[0].r + G.SHIP_R - 1e-6], [true, true]);
+  m.prog[0] = 6 * G.LAPS - 1;
+  const last = m.course.points[5];
+  put(m, 0, last.x, last.y, 0, 0);
+  G.step(m);
+  check('race: three laps take the round', [m.phase, m.winner], ['roundEnd', 0]);
+}
+
+/* The waiting room in every game: players come and go */
+{
+  let bad = 0;
+  for (const mode of G.MODES) {
+    try {
+      const m = G.createMatch({ mode, practice: true, aspect: 1.4, seed: 81, players: [{ id: 0, bot: 'normal' }] });
+      for (let k = 0; k < 4; k++) G.addPlayer(m, { id: 10 + k, bot: 'normal', team: k % 2 });
+      for (let n = 0; n < 120 * 5; n++) { for (let i = 0; i < m.players.length; i++) if (G.botTap(m, i)) G.tap(m, i); G.step(m); }
+      G.removePlayer(m, 1);
+      for (let n = 0; n < 120 * 3; n++) { for (let i = 0; i < m.players.length; i++) if (G.botTap(m, i)) G.tap(m, i); G.step(m); }
+      if (m.ships.some(sh => !Number.isFinite(sh.x + sh.y)) || m.phase !== 'play') bad++;
+    } catch (e) { console.log(mode, e); bad++; }
+  }
+  check('the waiting room plays every game while players join and leave', bad, 0);
+}
+
+/* Whole matches of every new game with computer players */
+{
+  let unfinished = 0, nan = 0;
+  const tally = {};
+  for (const [mode, levels, opts] of [['paint', ['normal', 'hard']], ['paint', ['normal', 'normal', 'easy', 'hard'], { teams: true }],
+    ['tag', ['normal', 'normal', 'hard']], ['collect', ['normal', 'easy']], ['collect', ['normal', 'normal', 'normal', 'normal'], { teams: true }],
+    ['king', ['normal', 'hard']], ['king', ['normal', 'normal', 'normal', 'normal'], { teams: true }], ['coop', ['normal', 'normal']],
+    ['trails', ['normal', 'normal', 'hard']], ['race', ['normal', 'hard', 'easy']]]) {
+    for (const [seed, aspect] of [[1, 1.6], [2, 0.6]]) {
+      const m = G.createMatch(Object.assign({ mode, aspect, seed, target: 2, players: levels.map((b, i) => ({ id: i, bot: b, team: i % 2 })) }, opts || {}));
+      let n = 0;
+      while (m.phase !== 'matchEnd' && n < 120 * 60 * 15) {
+        for (let i = 0; i < m.players.length; i++) if (G.botTap(m, i)) G.tap(m, i);
+        G.step(m);
+        n++;
+        if (n % 120 === 0 && m.ships.some(sh => !Number.isFinite(sh.x + sh.y + sh.vx + sh.vy))) nan++;
+        m.events.length = 0;
+      }
+      if (m.phase !== 'matchEnd') unfinished++;
+      tally[mode] = (tally[mode] || 0) + 1;
+    }
+  }
+  check('every new game, with computer players, comes to an end (20 matches), with no NaN', [unfinished, nan], [0, 0]);
+  const a = G.createMatch({ mode: 'race', aspect: 1.5, seed: 91, target: 1, players: [{ id: 0, bot: 'normal' }, { id: 1, bot: 'hard' }] });
+  const b = G.createMatch({ mode: 'race', aspect: 1.5, seed: 91, target: 1, players: [{ id: 0, bot: 'normal' }, { id: 1, bot: 'hard' }] });
+  const trace = (m) => { const out = []; for (let n = 0; n < 120 * 30; n++) { for (let i = 0; i < 2; i++) if (G.botTap(m, i)) { G.tap(m, i); out.push(n * 10 + i); } G.step(m); } return out.join(); };
+  check('the new games are seeded too: the same seed races the same race', trace(a) === trace(b), true);
+}
+
 console.log(`\n${checks - failures.length}/${checks} checks passed`);
 if (failures.length) {
   console.log('failed:\n  ' + failures.join('\n  '));

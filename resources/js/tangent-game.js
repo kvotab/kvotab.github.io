@@ -29,6 +29,17 @@
    point and comes back to the middle a moment later; the first team to the
    points chosen wins the match.
 
+   The other games share the ships and the one button, and each round's
+   winner gets a point, the first to the points chosen winning the match:
+   paint (the most of the floor in your colour when the time is up), tag
+   (whoever holds "it" when its fuse burns out is out, the last one left
+   wins), collect (the first to so many stars), king of the circle (the
+   first to so long alone in a circle that moves), light trails (a trail
+   behind every ship that destroys the others, the last one left wins) and
+   race (three laps of checkpoints round an island). Together, everyone is
+   on one side against spheres from a cannon and the walls, for as long as
+   they last. Paint, collect and king can be played in two teams.
+
    Units: the arena's short side is 100; time is in seconds. One step is
    1/120 s, and a match plays out the same for the same seed and the same
    taps at the same steps. The screen's y axis points down, so a positive
@@ -77,6 +88,40 @@ const TG_GAME = (() => {
   const POST_R = 0.9;
   const RESPAWN = 1.4;         // seconds before a scored ball is back in the middle
   const MAX_BALLS = 3;
+
+  // the other games
+  const MODES = ['ships', 'ball', 'paint', 'tag', 'collect', 'king', 'coop', 'trails', 'race'];
+  // who plays for whom: each for themselves, two teams always, two teams if
+  // chosen, or everyone together against the arena
+  const TEAMS = {
+    ships: 'never', ball: 'always', paint: 'optional', tag: 'never', collect: 'optional',
+    king: 'optional', coop: 'all', trails: 'never', race: 'never',
+  };
+  const PAINT_CELL = 4;        // the floor's squares
+  const PAINT_TIME = 40;       // seconds a round of paint lasts
+  const PAINT_SHIP_R = 3.4;    // a ship paints the squares this near it
+  const PAINT_SPLAT_R = 5;     // a blob paints this far round where it lands
+  const PAINT_BEAT = 0.5, PAINT_LIFE = 0.9, PAINT_SPEED = 22;
+  const TAG_FUSE = 12;         // seconds before "it" goes off
+  const TAG_IMMUNE = 1.5;      // seconds the one who passed it on cannot get it back
+  const TAG_BOOST = 1.2;       // "it" flies this much faster
+  const STAR_R = 2.6;
+  const STAR_WAIT = 0.6;       // seconds before a taken star is back somewhere else
+  const COLLECT_GOAL = 10;     // stars that win a round (15 for a team)
+  const ZONE_R = 13;
+  const ZONE_MOVE = 12;        // seconds between the circle's moves
+  const KING_GOAL = 15;        // seconds in the circle that win a round
+  const KING_BEAT = 0.45, KING_LIFE = 3, KNOCK = 18;
+  const CANNON_R = 4.5;
+  const COOP_RESPAWN = 6;      // seconds before a lost ship is back, while anyone flies
+  const COOP_LIFE = 9;         // seconds an enemy sphere lasts
+  const COOP_SPARES = 2;       // spare ships the team has when the last one is hit
+  const TRAILS_SHRINK_AT = 25; // light trails: seconds before the walls close in
+  const TRAIL_GAP = 1;         // a trail's points this far apart
+  const TRAIL_R = 0.7;         // half a trail's width
+  const TRAIL_LIFE = 10;       // seconds a trail lasts
+  const MAX_TRAIL = 6000;
+  const CHECKPOINTS = 6, CHECK_R = 6.5, LAPS = 3;
 
   /* How the computer players play. They look ahead `horizon` seconds every
      `think` seconds or so, tap `react` seconds after deciding, sometimes do
@@ -146,12 +191,37 @@ const TG_GAME = (() => {
     return BEAT_START + (BEAT_END - BEAT_START) * f;
   }
 
+  /* Who a point goes to: the player, or the team when there are teams
+     (together, everyone is one). */
+  function unitOf(m, i) {
+    if (m.teamsOn) return m.players[i] ? m.players[i].team : 0;
+    return m.mode === 'coop' ? 0 : i;
+  }
+  function unitCount(m) {
+    return m.teamsOn ? 2 : m.mode === 'coop' ? 1 : m.players.length;
+  }
+
+  /* How fast a ship flies: "it" in tag a little faster. */
+  function flySpeed(m, s) {
+    return m.mode === 'tag' && s.i === m.it ? FLY_SPEED * TAG_BOOST : FLY_SPEED;
+  }
+
+  /* Whether sphere b can hurt (or in king, knock) ship s: another player's
+     or team's; together, only the arena's. */
+  function harms(m, b, s) {
+    const u = b.unit === undefined ? b.owner : b.unit;
+    return m.mode === 'coop' ? u === -1 : u !== unitOf(m, s.i);
+  }
+
   /* ── Setting up ──────────────────────────────────────────────────────── */
 
   /*
     opts: {
       aspect,                  the arena's width over its height
-      mode,                    'ships' (the last ship left) or 'ball' (football)
+      mode,                    'ships' (the last ship left), 'ball' (football),
+                               'paint', 'tag', 'collect', 'king', 'coop'
+                               (together), 'trails' or 'race'
+      teams,                   paint, collect and king: in two teams
       balls,                   football: how many balls, 1 to 3
       players: [{ id, bot, start, team }],
                                bot: null or 'easy' | 'normal' | 'hard';
@@ -179,7 +249,7 @@ const TG_GAME = (() => {
       target: clamp(Math.round(finite(o.target) ? o.target : 5), 1, 99),
       practice: !!o.practice,
       clash: o.clash !== false,
-      mode: o.mode === 'ball' ? 'ball' : 'ships',
+      mode: MODES.includes(o.mode) ? o.mode : 'ships',
       ballCount: clamp(Math.round(finite(o.balls) ? o.balls : 1), 1, MAX_BALLS),
       axis: size.w >= size.h ? 'x' : 'y',   // football: the goals are at the ends of this axis
       teams: [{ score: 0 }, { score: 0 }], balls: [], winTeam: -1, champTeam: -1,
@@ -190,7 +260,16 @@ const TG_GAME = (() => {
       winner: -1, champion: -1,
       events: [],
       grid: { cols, rows, head: new Int32Array(cols * rows), next: new Int32Array(MAX_BULLETS) },
+      // the other games' things, filled in each round by setupMode
+      teamsOn: false,
+      paintCols: Math.ceil(size.w / PAINT_CELL), paintRows: Math.ceil(size.h / PAINT_CELL), paint: null,
+      tally: new Float64Array(0), it: -1, fuse: 0, immune: new Float64Array(0),
+      stars: [], zone: null, cannon: null, obstacles: [], course: null, prog: new Int32Array(0),
+      trail: [], tgrid: { head: new Int32Array(cols * rows).fill(-1), next: new Int32Array(MAX_TRAIL).fill(-1) }, survived: 0, spares: 0,
     };
+    m.teamsOn = TEAMS[m.mode] === 'always' || (TEAMS[m.mode] === 'optional' && !!o.teams);
+    if (m.mode === 'race') makeCourse(m);
+    if (m.mode === 'coop') m.obstacles = [{ x: m.w / 2, y: m.h / 2, r: CANNON_R }];
     startRound(m);
     return m;
   }
@@ -285,10 +364,12 @@ const TG_GAME = (() => {
     m.walls = { x0: 0, y0: 0, x1: m.w, y1: m.h };
     m.closing = false;
     m.bullets = [];
-    const centres = m.mode === 'ball' ? kickoffCentres(m) : startCentres(m);
+    m.winTeam = -1;
+    const centres = m.mode === 'ball' ? kickoffCentres(m) : m.mode === 'race' ? gridCentres(m) : startCentres(m);
     m.ships = m.players.map((p, i) => newShip(m, i, centres[i]));
     m.balls = [];
     if (m.mode === 'ball') for (let k = 0; k < m.ballCount; k++) m.balls.push(newBall(m, k));
+    setupMode(m);
     push(m, { type: 'round', round: m.round });
   }
 
@@ -340,7 +421,7 @@ const TG_GAME = (() => {
     if (!s || !s.alive || m.phase === 'countdown') return false;
     if (s.mode === 'orbit') {
       // off the circle along the tangent, and faster
-      setSpeed(s, FLY_SPEED);
+      setSpeed(s, flySpeed(m, s));
       s.mode = 'fly';
       push(m, { type: 'launch', i, x: s.x, y: s.y });
     } else {
@@ -374,37 +455,49 @@ const TG_GAME = (() => {
 
     // after the round is decided, the ships and spheres play on, without hits
     const live = m.phase === 'play' && !m.practice;
-    const ball = m.mode === 'ball';
-    if (live) { m.roundTime += dt; if (!ball) closeWalls(m); }
+    const mode = m.mode;
+    if (live) { m.roundTime += dt; if (mode === 'ships' || mode === 'trails') closeWalls(m); }
 
+    const throws = live && THROWS.has(mode);
     for (const s of m.ships) {
       if (!s.alive) continue;
       if (live && s.safe > 0) s.safe -= dt;
       if (s.mode === 'orbit') { s.th += SPIN * OMEGA * dt; place(s); }
       else { s.x += s.vx * dt; s.y += s.vy * dt; }
       if (bounceShip(m, s)) push(m, { type: 'wall', i: s.i, x: s.x, y: s.y });
-      if (live && !ball) {
+      if (m.obstacles.length && bounceObstacles(m, s)) push(m, { type: 'wall', i: s.i, x: s.x, y: s.y });
+      if (throws) {
         s.beat -= dt;
         if (s.beat <= 0) {
-          if (s.mode === 'orbit') { fire(m, s); s.beat += beatNow(m); }
+          if (s.mode === 'orbit') { fire(m, s); s.beat += beatFor(m); }
           else s.beat = 0;   // ready to throw the moment it circles again
         }
       }
     }
     bumpShips(m);
-    if (ball) moveBalls(m, dt);
-    else {
-      moveBullets(m, dt);
-      if (!m.practice) {
-        fillGrid(m);
-        if (live) hits(m);
-        if (m.bullets.some(b => b.dead)) m.bullets = m.bullets.filter(b => !b.dead);
-      }
-      if (live) checkRound(m);
+    switch (mode) {
+      case 'ball': moveBalls(m, dt); break;
+      case 'paint': paintStep(m, dt, live); break;
+      case 'tag': tagStep(m, dt, live); break;
+      case 'collect': collectStep(m, dt, live); break;
+      case 'king': kingStep(m, dt, live); break;
+      case 'coop': coopStep(m, dt, live); break;
+      case 'trails': trailsStep(m, dt, live); if (live && m.phase === 'play') checkRound(m); break;
+      case 'race': raceStep(m, dt, live); break;
+      default:
+        moveBullets(m, dt);
+        if (!m.practice) {
+          fillGrid(m);
+          if (live) hits(m);
+          if (m.bullets.some(b => b.dead)) m.bullets = m.bullets.filter(b => !b.dead);
+        }
+        if (live) checkRound(m);
     }
     if (m.phase === 'roundEnd' && m.t >= ROUND_END) {
-      if (m.champion >= 0 || m.champTeam >= 0) { m.phase = 'matchEnd'; m.t = 0; push(m, { type: 'match', i: m.champion, team: m.champTeam }); }
-      else startRound(m);
+      if (mode === 'coop' || m.champion >= 0 || m.champTeam >= 0) {
+        m.phase = 'matchEnd'; m.t = 0;
+        push(m, { type: 'match', i: m.champion, team: m.champTeam });
+      } else startRound(m);
     }
   }
 
@@ -532,12 +625,12 @@ const TG_GAME = (() => {
     m.teams[team].score += 1;
     if (m.teams[team].score >= m.target) {
       m.phase = 'roundEnd'; m.t = 0; m.winTeam = team; m.champTeam = team;
-      push(m, { type: 'roundEnd', team });
+      push(m, { type: 'roundEnd', team, final: true });
     }
   }
 
   function closeWalls(m) {
-    const t = m.roundTime - SHRINK_AT;
+    const t = m.roundTime - (m.mode === 'trails' ? TRAILS_SHRINK_AT : SHRINK_AT);
     if (t <= 0) return;
     if (!m.closing) { m.closing = true; push(m, { type: 'closing' }); }
     const f = Math.min(1, t / SHRINK_TIME);
@@ -554,7 +647,7 @@ const TG_GAME = (() => {
     if (s.y < W.y0 + r) { s.y = W.y0 + r; ny = 1; } else if (s.y > W.y1 - r) { s.y = W.y1 - r; ny = -1; }
     if (!nx && !ny) return false;
     if (s.mode === 'orbit') { s.mode = 'fly'; s.since = m.clock; }
-    setSpeed(s, FLY_SPEED);
+    setSpeed(s, flySpeed(m, s));
     if (nx && s.vx * nx < 0) s.vx = -s.vx;
     if (ny && s.vy * ny < 0) s.vy = -s.vy;
     return true;
@@ -583,9 +676,10 @@ const TG_GAME = (() => {
         }
         for (const s of [A, B]) {
           if (s.mode === 'orbit') { s.mode = 'fly'; s.since = m.clock; }
-          setSpeed(s, FLY_SPEED);
+          setSpeed(s, flySpeed(m, s));
         }
         push(m, { type: 'bump', i: A.i, j: B.i, x: (A.x + B.x) / 2, y: (A.y + B.y) / 2 });
+        if (m.mode === 'tag' && m.phase === 'play') tagPass(m, A.i, B.i);
       }
     }
   }
@@ -594,11 +688,12 @@ const TG_GAME = (() => {
     if (m.bullets.length >= MAX_BULLETS) return;
     const ux = Math.cos(s.th), uy = Math.sin(s.th);
     const off = SHIP_R + BULLET_R + 0.4;
+    const paint = m.mode === 'paint', speed = paint ? PAINT_SPEED : BULLET_SPEED;
     m.bullets.push({
-      id: m.nextId++, owner: s.i,
+      id: m.nextId++, owner: s.i, unit: unitOf(m, s.i),
       x: s.x + ux * off, y: s.y + uy * off,
-      vx: ux * BULLET_SPEED, vy: uy * BULLET_SPEED,
-      age: 0, life: BULLET_LIFE, dead: false,
+      vx: ux * speed, vy: uy * speed,
+      age: 0, life: paint ? PAINT_LIFE : m.mode === 'king' ? KING_LIFE : BULLET_LIFE, dead: false,
     });
   }
 
@@ -630,7 +725,7 @@ const TG_GAME = (() => {
         for (let gx = Math.max(0, cx - 1); gx <= Math.min(g.cols - 1, cx + 1) && !hit; gx++) {
           for (let j = g.head[gy * g.cols + gx]; j >= 0; j = g.next[j]) {
             const o = bs[j];
-            if (o.dead || o.owner === b.owner || !m.clash) continue;
+            if (o.dead || !m.clash || (o.unit === undefined ? o.owner : o.unit) === (b.unit === undefined ? b.owner : b.unit)) continue;
             const dx = o.x - b.x, dy = o.y - b.y;
             if (dx * dx + dy * dy < R2) { hit = o; break; }
           }
@@ -658,7 +753,7 @@ const TG_GAME = (() => {
         for (let gx = Math.max(0, cx - 1); gx <= Math.min(g.cols - 1, cx + 1) && !hit; gx++) {
           for (let j = g.head[gy * g.cols + gx]; j >= 0; j = g.next[j]) {
             const o = bs[j];
-            if (o.dead || o.owner === s.i) continue;
+            if (o.dead || !harms(m, o, s)) continue;
             const dx = o.x - s.x, dy = o.y - s.y;
             if (dx * dx + dy * dy < R2) { hit = o; break; }
           }
@@ -666,8 +761,10 @@ const TG_GAME = (() => {
       }
       if (hit) {
         hit.dead = true;
+        if (m.mode === 'king') { knock(m, s, hit); continue; }
         s.alive = false;
-        if (m.ships[hit.owner]) m.ships[hit.owner].kills += 1;
+        if (m.mode === 'coop') s.respawn = COOP_RESPAWN;
+        else if (m.ships[hit.owner]) m.ships[hit.owner].kills += 1;
         push(m, { type: 'die', i: s.i, by: hit.owner, x: s.x, y: s.y });
       }
     }
@@ -685,13 +782,508 @@ const TG_GAME = (() => {
     if (m.roundTime >= MAX_ROUND) endRound(m, -1);
   }
 
+  /* The round to w: a player, or with teams a team (-1: no one). */
   function endRound(m, w) {
-    m.phase = 'roundEnd'; m.t = 0; m.settle = -1; m.winner = w;
+    m.phase = 'roundEnd'; m.t = 0; m.settle = -1;
+    if (m.teamsOn) {
+      m.winTeam = w; m.winner = -1;
+      if (w >= 0) {
+        m.teams[w].score += 1;
+        if (m.teams[w].score >= m.target) m.champTeam = w;
+      }
+      push(m, { type: 'roundEnd', i: -1, team: w, final: m.champTeam >= 0 });
+      return;
+    }
+    m.winner = w;
     if (w >= 0) {
       m.players[w].score += 1;
       if (m.players[w].score >= m.target) m.champion = w;
     }
     push(m, { type: 'roundEnd', i: w });
+  }
+
+  /* ── The other games ─────────────────────────────────────────────────── */
+
+  const THROWS = new Set(['ships', 'paint', 'king', 'coop']);
+
+  function beatFor(m) {
+    switch (m.mode) {
+      case 'paint': return PAINT_BEAT;
+      case 'king': return KING_BEAT;
+      case 'coop': return 0.5;
+      default: return beatNow(m);
+    }
+  }
+
+  /* Each round's things for the game being played. */
+  function setupMode(m) {
+    const n = m.players.length;
+    m.tally = new Float64Array(unitCount(m));
+    m.trail = [];
+    m.tgrid.head.fill(-1);   // empty: a 0 would point at a trail point that is not there
+    m.stars = [];
+    switch (m.mode) {
+      case 'paint':
+        m.paint = new Int8Array(m.paintCols * m.paintRows).fill(-1);
+        break;
+      case 'tag':
+        m.immune = new Float64Array(n);
+        m.it = n ? Math.floor(m.rng() * n) : -1;
+        m.fuse = TAG_FUSE;
+        break;
+      case 'collect': {
+        const count = clamp(2 + Math.ceil(n / 2), 3, 6);
+        for (let k = 0; k < count; k++) {
+          const st = { x: 0, y: 0, live: false, wait: 0 };
+          m.stars.push(st);
+          spawnStar(m, st);
+        }
+        break;
+      }
+      case 'king':
+        m.zone = { x: m.w / 2, y: m.h / 2, r: ZONE_R, next: ZONE_MOVE, holder: -1, contested: false };
+        break;
+      case 'coop':
+        m.cannon = { angle: m.rng() * Math.PI * 2, beat: 1.5, burst: 12, dir: 1 };
+        m.survived = 0;
+        m.spares = COOP_SPARES;
+        for (const s of m.ships) s.respawn = 0;
+        break;
+      case 'race':
+        m.prog = new Int32Array(n);
+        break;
+      default: break;
+    }
+  }
+
+  function grown(a, n, Type) {
+    if (a.length >= n) return a;
+    const b = new Type(n);
+    b.set(a);
+    return b;
+  }
+
+  /* The waiting room's players come and go: its counts follow. */
+  function fitArrays(m) {
+    const n = m.ships.length;
+    m.tally = grown(m.tally, unitCount(m), Float64Array);
+    m.immune = grown(m.immune, n, Float64Array);
+    m.prog = grown(m.prog, n, Int32Array);
+    if (m.it >= n) m.it = n ? 0 : -1;
+    if (m.it < 0 && n && m.mode === 'tag') m.it = 0;
+  }
+
+  /* The first unit at or past a goal, or -1. */
+  function reached(tally, goal) {
+    for (let u = 0; u < tally.length; u++) if (tally[u] >= goal) return u;
+    return -1;
+  }
+
+  /* The unit with the most, or -1 when two share it or no one has any. */
+  function leader(tally) {
+    let best = -1, bv = -Infinity, tie = false;
+    for (let u = 0; u < tally.length; u++) {
+      if (tally[u] > bv) { bv = tally[u]; best = u; tie = false; } else if (tally[u] === bv) tie = true;
+    }
+    return tie || bv <= 0 ? -1 : best;
+  }
+
+  /* A ship that meets an island or the cannon bounces off it, off its
+     circle if it was on one. */
+  function bounceObstacles(m, s) {
+    let hit = false;
+    for (const ob of m.obstacles) {
+      let dx = s.x - ob.x, dy = s.y - ob.y;
+      const d = Math.hypot(dx, dy), R = ob.r + SHIP_R;
+      if (d >= R) continue;
+      if (d < 1e-9) { dx = 1; dy = 0; } else { dx /= d; dy /= d; }
+      s.x = ob.x + dx * R; s.y = ob.y + dy * R;
+      if (s.mode === 'orbit') { s.mode = 'fly'; s.since = m.clock; }
+      const vn = s.vx * dx + s.vy * dy;
+      if (vn < 0) { s.vx -= 2 * vn * dx; s.vy -= 2 * vn * dy; }
+      setSpeed(s, flySpeed(m, s));
+      hit = true;
+    }
+    return hit;
+  }
+
+  /* Paint: ships paint the floor under them, and the blobs they throw
+     paint a patch where they land, at a wall or when they have flown their
+     way. The most of the floor when the time is up takes the round. */
+  function paintStep(m, dt, live) {
+    if (m.practice) fitArrays(m);
+    for (const s of m.ships) if (s.alive) paintDisc(m, s.x, s.y, PAINT_SHIP_R, unitOf(m, s.i));
+    const W = m.walls, r = BULLET_R;
+    for (const b of m.bullets) {
+      if (b.dead) continue;
+      b.age += dt; b.x += b.vx * dt; b.y += b.vy * dt;
+      const wall = b.x < W.x0 + r || b.x > W.x1 - r || b.y < W.y0 + r || b.y > W.y1 - r;
+      if (wall || b.age >= b.life) {
+        b.x = clamp(b.x, W.x0 + r, W.x1 - r); b.y = clamp(b.y, W.y0 + r, W.y1 - r);
+        b.dead = true;
+        paintDisc(m, b.x, b.y, PAINT_SPLAT_R, b.unit);
+        push(m, { type: 'splat', i: b.owner, x: b.x, y: b.y });
+      }
+    }
+    if (m.bullets.some(b => b.dead)) m.bullets = m.bullets.filter(b => !b.dead);
+    if (live && m.roundTime >= PAINT_TIME) endRound(m, leader(m.tally));
+  }
+
+  function paintDisc(m, x, y, r, unit) {
+    const C = PAINT_CELL, cols = m.paintCols, rows = m.paintRows;
+    const c0 = Math.max(0, Math.floor((x - r) / C)), c1 = Math.min(cols - 1, Math.floor((x + r) / C));
+    const r0 = Math.max(0, Math.floor((y - r) / C)), r1 = Math.min(rows - 1, Math.floor((y + r) / C));
+    for (let cy = r0; cy <= r1; cy++) {
+      for (let cx = c0; cx <= c1; cx++) {
+        const px = (cx + 0.5) * C - x, py = (cy + 0.5) * C - y;
+        if (px * px + py * py > r * r) continue;
+        const k = cy * cols + cx, was = m.paint[k];
+        if (was === unit) continue;
+        if (was >= 0) m.tally[was] -= 1;
+        m.paint[k] = unit;
+        m.tally[unit] += 1;
+      }
+    }
+  }
+
+  /* Tag: "it" passes on at a touch, never straight back; whoever holds it
+     when the fuse burns out is out, and the fuse starts again for someone
+     else. The last one left takes the round. */
+  function tagPass(m, a, b) {
+    let from = -1, to = -1;
+    if (a === m.it && (m.immune[b] || 0) <= 0) { from = a; to = b; } else if (b === m.it && (m.immune[a] || 0) <= 0) { from = b; to = a; }
+    if (from < 0) return;
+    m.it = to;
+    m.immune[from] = TAG_IMMUNE;
+    const f = m.ships[from], t = m.ships[to];
+    if (f.mode === 'fly') setSpeed(f, FLY_SPEED);
+    if (t.mode === 'fly') setSpeed(t, FLY_SPEED * TAG_BOOST);
+    push(m, { type: 'tag', from, to, x: t.x, y: t.y });
+  }
+
+  function newIt(m) {
+    const alive = m.ships.filter(s => s.alive);
+    if (!alive.length) { m.it = -1; return; }
+    const s = alive[Math.floor(m.rng() * alive.length)];
+    m.it = s.i;
+    m.fuse = TAG_FUSE;
+    m.immune.fill(0);
+    if (s.mode === 'fly') setSpeed(s, FLY_SPEED * TAG_BOOST);
+    push(m, { type: 'tag', from: -1, to: s.i, x: s.x, y: s.y });
+  }
+
+  function tagStep(m, dt, live) {
+    if (m.practice) fitArrays(m);
+    for (let k = 0; k < m.immune.length; k++) if (m.immune[k] > 0) m.immune[k] -= dt;
+    if (!live) return;
+    let alive = 0, last = -1;
+    for (const s of m.ships) if (s.alive) { alive++; last = s.i; }
+    if (alive <= 1) { endRound(m, alive === 1 ? last : -1); return; }
+    if (m.it < 0 || !m.ships[m.it] || !m.ships[m.it].alive) newIt(m);
+    m.fuse -= dt;
+    if (m.fuse > 0) return;
+    const s = m.ships[m.it];
+    s.alive = false;
+    push(m, { type: 'die', i: s.i, by: -1, x: s.x, y: s.y, fuse: true });
+    if (alive - 1 <= 1) {
+      let w = -1;
+      for (const o of m.ships) if (o.alive) w = o.i;
+      endRound(m, w);
+      return;
+    }
+    newIt(m);
+  }
+
+  /* Collect: stars to fly through, each back somewhere else a moment
+     later; the first to so many takes the round. */
+  function collectGoal(m) {
+    return m.teamsOn ? 15 : COLLECT_GOAL;
+  }
+
+  function spawnStar(m, st) {
+    const W = m.walls, e = 10;
+    let best = null, bd = -1;
+    for (let k = 0; k < 30; k++) {
+      const x = W.x0 + e + m.rng() * (W.x1 - W.x0 - 2 * e), y = W.y0 + e + m.rng() * (W.y1 - W.y0 - 2 * e);
+      let d = Infinity;
+      for (const s of m.ships) if (s.alive) d = Math.min(d, Math.hypot(s.x - x, s.y - y));
+      for (const o of m.stars) if (o !== st && o.live) d = Math.min(d, 1.5 * Math.hypot(o.x - x, o.y - y));
+      if (d > bd) { bd = d; best = { x, y }; }
+      if (d > 22) break;
+    }
+    st.x = best.x; st.y = best.y; st.live = true; st.wait = 0;
+  }
+
+  function collectStep(m, dt, live) {
+    if (m.practice) fitArrays(m);
+    const goal = collectGoal(m);
+    if (live) {
+      const w = reached(m.tally, goal);
+      if (w >= 0) { endRound(m, w); return; }
+    }
+    for (const st of m.stars) {
+      if (!st.live) {
+        st.wait -= dt;
+        if (st.wait <= 0) spawnStar(m, st);
+        continue;
+      }
+      for (const s of m.ships) {
+        if (!s.alive || Math.hypot(s.x - st.x, s.y - st.y) >= SHIP_R + STAR_R) continue;
+        st.live = false; st.wait = STAR_WAIT;
+        const u = unitOf(m, s.i);
+        if (live) m.tally[u] += 1;
+        push(m, { type: 'collect', i: s.i, x: st.x, y: st.y });
+        if (live && m.tally[u] >= goal) { endRound(m, u); return; }
+        break;
+      }
+    }
+  }
+
+  /* King of the circle: so many seconds in the circle, which moves now and
+     then, takes the round; alone the time runs at full speed, with others
+     there at half speed. Spheres knock others off their circles, and out of
+     it, but hurt no one. */
+  function moveZone(m) {
+    const z = m.zone, W = m.walls, e = z.r + 4;
+    let best = null, bd = -1;
+    for (let k = 0; k < 20; k++) {
+      const x = W.x0 + e + m.rng() * (W.x1 - W.x0 - 2 * e), y = W.y0 + e + m.rng() * (W.y1 - W.y0 - 2 * e);
+      const d = Math.hypot(x - z.x, y - z.y);
+      if (d > bd) { bd = d; best = { x, y }; }
+      if (d > 30) break;
+    }
+    z.x = best.x; z.y = best.y; z.next = ZONE_MOVE;
+    push(m, { type: 'zone', x: z.x, y: z.y });
+  }
+
+  function knock(m, s, b) {
+    const sp = Math.hypot(b.vx, b.vy) || 1;
+    if (s.mode === 'orbit') { s.mode = 'fly'; s.since = m.clock; }
+    s.vx += (b.vx / sp) * KNOCK; s.vy += (b.vy / sp) * KNOCK;
+    setSpeed(s, flySpeed(m, s));
+    s.safe = 0.35;
+    push(m, { type: 'knock', i: s.i, by: b.owner, x: s.x, y: s.y });
+  }
+
+  function kingStep(m, dt, live) {
+    if (m.practice) fitArrays(m);
+    moveBullets(m, dt);
+    if (!m.practice) {
+      fillGrid(m);
+      if (live) hits(m);
+      if (m.bullets.some(b => b.dead)) m.bullets = m.bullets.filter(b => !b.dead);
+    }
+    const z = m.zone;
+    if (live) {
+      const w = reached(m.tally, KING_GOAL);
+      if (w >= 0) { endRound(m, w); return; }
+      z.next -= dt;
+      if (z.next <= 0) moveZone(m);
+    }
+    // alone in the circle a unit's time runs at full speed, with others there
+    // at half speed for each, so a crowded circle is no stalemate
+    const inside = new Set();
+    for (const s of m.ships) if (s.alive && Math.hypot(s.x - z.x, s.y - z.y) < z.r) inside.add(unitOf(m, s.i));
+    z.contested = inside.size > 1;
+    z.holder = inside.size === 1 ? inside.values().next().value : -1;
+    if (!live || !inside.size) return;
+    for (const u of inside) m.tally[u] += inside.size > 1 ? dt / 2 : dt;
+    const w = reached(m.tally, KING_GOAL);
+    if (w >= 0) endRound(m, w);
+  }
+
+  /* Together: a cannon in the middle sprays the arena's spheres round and
+     round, and now and then a burst comes from a wall at one of the ships.
+     The players' own spheres destroy the arena's; a ship that is hit is
+     back a while later, as long as anyone still flies. When the last one
+     is hit, a spare ship brings them all back, while there is one; then it
+     is over, and how long they lasted is the score. */
+  function hazard(m, x, y, vx, vy) {
+    if (m.bullets.length >= MAX_BULLETS) return;
+    m.bullets.push({ id: m.nextId++, owner: -1, unit: -1, x, y, vx, vy, age: 0, life: COOP_LIFE, dead: false });
+  }
+
+  function wallBurst(m, speed) {
+    const W = m.walls, side = Math.floor(m.rng() * 4), f = m.rng();
+    let x, y;
+    if (side === 0) { x = W.x0 + 2; y = W.y0 + f * (W.y1 - W.y0); } else if (side === 1) { x = W.x1 - 2; y = W.y0 + f * (W.y1 - W.y0); } else if (side === 2) { x = W.x0 + f * (W.x1 - W.x0); y = W.y0 + 2; } else { x = W.x0 + f * (W.x1 - W.x0); y = W.y1 - 2; }
+    const alive = m.ships.filter(s => s.alive);
+    const aim = alive.length ? alive[Math.floor(m.rng() * alive.length)] : { x: m.w / 2, y: m.h / 2 };
+    const a = Math.atan2(aim.y - y, aim.x - x);
+    for (const d of [-0.18, 0, 0.18]) hazard(m, x, y, Math.cos(a + d) * speed, Math.sin(a + d) * speed);
+    push(m, { type: 'burst', x, y });
+  }
+
+  function revive(m, s) {
+    const W = m.walls, e = ORBIT_R + SHIP_R + 4;
+    let best = null, bd = -Infinity;
+    for (let k = 0; k < 16; k++) {
+      const x = W.x0 + e + m.rng() * (W.x1 - W.x0 - 2 * e), y = W.y0 + e + m.rng() * (W.y1 - W.y0 - 2 * e);
+      let d = Math.hypot(x - m.w / 2, y - m.h / 2) - CANNON_R - 14;
+      for (const b of m.bullets) if (b.unit === -1) d = Math.min(d, Math.hypot(b.x - x, b.y - y));
+      if (d > bd) { bd = d; best = { x, y }; }
+    }
+    s.alive = true; s.mode = 'orbit'; s.cx = best.x; s.cy = best.y; s.th = m.rng() * Math.PI * 2;
+    place(s);
+    s.safe = 2; s.beat = 0.3; s.since = m.clock; s.respawn = 0;
+    push(m, { type: 'revive', i: s.i, x: s.x, y: s.y });
+  }
+
+  function coopStep(m, dt, live) {
+    const c = m.cannon, cx = m.w / 2, cy = m.h / 2;
+    if (live) {
+      const f = Math.min(1, m.roundTime / 180);
+      c.beat -= dt;
+      if (c.beat <= 0) {
+        c.beat += 1.1 + (0.2 - 1.1) * f;
+        c.angle += 0.55 * c.dir;
+        if (m.rng() < 0.03) c.dir = -c.dir;
+        const sp = 10 + 7 * f, off = CANNON_R + BULLET_R + 0.5;
+        hazard(m, cx + Math.cos(c.angle) * off, cy + Math.sin(c.angle) * off, Math.cos(c.angle) * sp, Math.sin(c.angle) * sp);
+      }
+      c.burst -= dt;
+      if (c.burst <= 0) { c.burst += 10 + (3.5 - 10) * f; wallBurst(m, 14 + 5 * f); }
+    }
+    moveBullets(m, dt);
+    // the players' spheres stop at the cannon
+    for (const b of m.bullets) if (!b.dead && b.unit !== -1 && Math.hypot(b.x - cx, b.y - cy) < CANNON_R + BULLET_R) b.dead = true;
+    if (!m.practice) {
+      fillGrid(m);
+      if (live) hits(m);
+    }
+    if (m.bullets.some(b => b.dead)) m.bullets = m.bullets.filter(b => !b.dead);
+    if (!live) return;
+    let alive = 0;
+    for (const s of m.ships) if (s.alive) alive++;
+    if (alive === 0 && m.ships.length && m.spares > 0) {
+      // the last ship is hit: a spare brings everyone back at once
+      m.spares -= 1;
+      push(m, { type: 'spare', left: m.spares });
+      for (const s of m.ships) revive(m, s);
+      return;
+    }
+    if (alive === 0 && m.ships.length) {
+      m.survived = m.roundTime;
+      m.phase = 'roundEnd'; m.t = 0;
+      push(m, { type: 'roundEnd', i: -1, coop: true, time: m.survived });
+      return;
+    }
+    for (const s of m.ships) {
+      if (s.alive) continue;
+      s.respawn -= dt;
+      if (s.respawn <= 0) revive(m, s);
+    }
+  }
+
+  /* Light trails: every ship leaves a trail that destroys the other ships
+     (its own is safe, or a circling ship would meet it every time round).
+     Trails fade after a while; the last ship left takes the round. */
+  function trailsStep(m, dt, live) {
+    for (const s of m.ships) {
+      if (!s.alive) continue;
+      const l = s.trailAt;
+      if (!l || Math.hypot(s.x - l.x, s.y - l.y) >= TRAIL_GAP) {
+        m.trail.push({ x: s.x, y: s.y, t: m.clock, o: s.i });
+        s.trailAt = { x: s.x, y: s.y };
+      }
+    }
+    let drop = 0;
+    while (drop < m.trail.length && (m.clock - m.trail[drop].t > TRAIL_LIFE || m.trail.length - drop > MAX_TRAIL)) drop++;
+    if (drop) m.trail.splice(0, drop);
+    const g = m.grid, tg = m.tgrid;
+    tg.head.fill(-1);
+    for (let k = 0; k < m.trail.length; k++) {
+      const q = m.trail[k];
+      const c = clamp(Math.floor(q.y / CELL), 0, g.rows - 1) * g.cols + clamp(Math.floor(q.x / CELL), 0, g.cols - 1);
+      tg.next[k] = tg.head[c];
+      tg.head[c] = k;
+    }
+    if (!live) return;
+    for (const s of m.ships) {
+      if (!s.alive || s.safe > 0) continue;
+      const by = trailHit(m, s.x, s.y, s.i, SHIP_R + TRAIL_R);
+      if (by < 0) continue;
+      s.alive = false;
+      if (m.ships[by]) m.ships[by].kills += 1;
+      push(m, { type: 'die', i: s.i, by, x: s.x, y: s.y });
+    }
+  }
+
+  /* The nearest point of another ship's trail within R of (x, y): its
+     distance, or Infinity; trailHit gives its owner, or -1. */
+  function trailNearest(m, x, y, self, R) {
+    const g = m.grid, tg = m.tgrid;
+    const cx = clamp(Math.floor(x / CELL), 0, g.cols - 1), cy = clamp(Math.floor(y / CELL), 0, g.rows - 1);
+    let best = Infinity;
+    for (let gy = Math.max(0, cy - 1); gy <= Math.min(g.rows - 1, cy + 1); gy++) {
+      for (let gx = Math.max(0, cx - 1); gx <= Math.min(g.cols - 1, cx + 1); gx++) {
+        for (let j = tg.head[gy * g.cols + gx]; j >= 0; j = tg.next[j]) {
+          const q = m.trail[j];
+          if (!q || q.o === self) continue;
+          const d = Math.hypot(q.x - x, q.y - y);
+          if (d < best) best = d;
+        }
+      }
+    }
+    return best <= R ? best : Infinity;
+  }
+
+  function trailHit(m, x, y, self, R) {
+    const g = m.grid, tg = m.tgrid;
+    const cx = clamp(Math.floor(x / CELL), 0, g.cols - 1), cy = clamp(Math.floor(y / CELL), 0, g.rows - 1);
+    for (let gy = Math.max(0, cy - 1); gy <= Math.min(g.rows - 1, cy + 1); gy++) {
+      for (let gx = Math.max(0, cx - 1); gx <= Math.min(g.cols - 1, cx + 1); gx++) {
+        for (let j = tg.head[gy * g.cols + gx]; j >= 0; j = tg.next[j]) {
+          const q = m.trail[j];
+          if (q && q.o !== self && Math.hypot(q.x - x, q.y - y) < R) return q.o;
+        }
+      }
+    }
+    return -1;
+  }
+
+  /* Race: checkpoints round an island in the middle, taken in turn,
+     clockwise as the ships turn; the first to three laps takes the round. */
+  function makeCourse(m) {
+    const cx = m.w / 2, cy = m.h / 2, rx = m.w / 2 - 15, ry = m.h / 2 - 15, a0 = Math.PI;
+    const points = [];
+    for (let k = 0; k < CHECKPOINTS; k++) {
+      const a = a0 + (2 * Math.PI * k) / CHECKPOINTS;
+      points.push({ x: cx + Math.cos(a) * rx, y: cy + Math.sin(a) * ry });
+    }
+    m.course = { cx, cy, rx, ry, a0, points };
+    m.obstacles = [{ x: cx, y: cy, r: Math.min(rx, ry) * 0.45 }];
+  }
+
+  /* The start: along the course just before the first checkpoint. */
+  function gridCentres(m) {
+    const c = m.course;
+    return apart(m, m.players.map((p, k) => {
+      const a = c.a0 - 0.3 * (k + 1);
+      return { x: c.cx + Math.cos(a) * c.rx, y: c.cy + Math.sin(a) * c.ry };
+    }));
+  }
+
+  function nextCheck(m, i) {
+    const pts = m.course.points, N = pts.length;
+    return pts[(((m.prog[i] || 0) % N) + N) % N];
+  }
+
+  function raceStep(m, dt, live) {
+    if (m.practice) fitArrays(m);
+    const N = m.course.points.length, goal = N * LAPS;
+    if (live) {
+      for (let i = 0; i < m.prog.length; i++) if (m.prog[i] >= goal) { endRound(m, i); return; }
+    }
+    for (const s of m.ships) {
+      if (!s.alive) continue;
+      const q = nextCheck(m, s.i);
+      if (Math.hypot(s.x - q.x, s.y - q.y) >= SHIP_R + CHECK_R) continue;
+      m.prog[s.i] += 1;
+      const done = live && m.prog[s.i] >= goal;
+      push(m, { type: 'gate', i: s.i, k: (m.prog[s.i] - 1) % N, lap: Math.floor(m.prog[s.i] / N), x: q.x, y: q.y, done });
+      if (done) { endRound(m, s.i); return; }
+    }
   }
 
   /* ── The computer players ────────────────────────────────────────────── */
@@ -732,7 +1324,7 @@ const TG_GAME = (() => {
     const far = (BULLET_SPEED + FLY_SPEED) * H + reach + near;
     let d = 0;
     for (const b of m.bullets) {
-      if (b.dead || b.owner === s.i) continue;
+      if (b.dead || !harms(m, b, s)) continue;
       if (Math.abs(b.x - s.x) > far || Math.abs(b.y - s.y) > far) continue;
       for (let k = 0; k < pts; k++) {
         const t = (k + 1) * dt;
@@ -788,15 +1380,16 @@ const TG_GAME = (() => {
     if (now < mind.next) return false;
     mind.next = now + B.think * (0.7 + 0.6 * m.rng());
     if (m.rng() < B.miss) return false;
-    let want = false;
-    if (m.mode === 'ball') want = footballWant(m, s, B, now);
-    else if (!m.practice && m.phase === 'play') {
-      const stay = danger(m, s, false, B.horizon);
-      const go = danger(m, s, true, B.horizon);
-      if (stay > 0.25 && go < stay * 0.5) want = true;
-      else if (stay < 0.05 && go < 0.3) want = calm(m, s, B, now);
-    } else {
-      want = calm(m, s, B, now);
+    let want;
+    switch (m.mode) {
+      case 'ball': want = footballWant(m, s, B, now); break;
+      case 'trails': want = trailWant(m, s, B, now); break;
+      case 'paint': want = valueWant(m, s, B, now, paintValue, paintTarget(m, s)); break;
+      case 'tag': want = valueWant(m, s, B, now, tagValue, tagTarget(m, s)); break;
+      case 'collect': want = valueWant(m, s, B, now, collectValue, nearestStar(m, s)); break;
+      case 'king': want = valueWant(m, s, B, now, kingValue, m.zone); break;
+      case 'race': want = valueWant(m, s, B, now, raceValue, nextCheck(m, s.i)); break;
+      default: want = dangerWant(m, s, B, now);   // the last ship, and together against the arena
     }
     if (want) mind.at = now + B.react * (0.6 + 0.8 * m.rng());
     return false;
@@ -835,6 +1428,16 @@ const TG_GAME = (() => {
       let hit = false;
       if (x < W.x0 + r) { x = W.x0 + r; if (vx < 0) vx = -vx; hit = true; } else if (x > W.x1 - r) { x = W.x1 - r; if (vx > 0) vx = -vx; hit = true; }
       if (y < W.y0 + r) { y = W.y0 + r; if (vy < 0) vy = -vy; hit = true; } else if (y > W.y1 - r) { y = W.y1 - r; if (vy > 0) vy = -vy; hit = true; }
+      for (const ob of m.obstacles) {
+        let ox = x - ob.x, oy = y - ob.y;
+        const d = Math.hypot(ox, oy), R = ob.r + r;
+        if (d >= R || d < 1e-9) continue;
+        ox /= d; oy /= d;
+        x = ob.x + ox * R; y = ob.y + oy * R;
+        const vn = vx * ox + vy * oy;
+        if (vn < 0) { vx -= 2 * vn * ox; vy -= 2 * vn * oy; }
+        hit = true;
+      }
       if (hit && mode === 'orbit') { const sp = Math.hypot(vx, vy) || 1; vx *= FLY_SPEED / sp; vy *= FLY_SPEED / sp; mode = 'fly'; }
       SEEN[n++] = x; SEEN[n++] = y;
     }
@@ -926,13 +1529,183 @@ const TG_GAME = (() => {
     return at(ball.x - (gx / gl) * behind, ball.y - (gy / gl) * behind) > 0.94;
   }
 
+  /* ── The computer players in the other games ─────────────────────────── */
+
+  /* The first time the path in SEEN (n places, dt apart) comes within R of
+     a point moving at (vx, vy) from (x, y): { t }, or t -1 and the nearest
+     it comes, { d }. */
+  function touchFirst(n, dt, x, y, R, vx, vy) {
+    let best = Infinity;
+    for (let k = 0; k < n; k++) {
+      const t = (k + 1) * dt;
+      const d = Math.hypot(SEEN[2 * k] - (x + (vx || 0) * t), SEEN[2 * k + 1] - (y + (vy || 0) * t));
+      if (d < R) return { t, d: 0 };
+      if (d < best) best = d;
+    }
+    return { t: -1, d: best };
+  }
+
+  function collectValue(m, s, n, dt) {
+    let v = -Infinity;
+    for (const st of m.stars) {
+      if (!st.live) continue;
+      const q = touchFirst(n, dt, st.x, st.y, SHIP_R + STAR_R);
+      v = Math.max(v, q.t >= 0 ? 3 - 0.6 * q.t : -q.d / 30);
+    }
+    return v === -Infinity ? 0 : v;
+  }
+
+  function raceValue(m, s, n, dt) {
+    const q0 = nextCheck(m, s.i);
+    const q = touchFirst(n, dt, q0.x, q0.y, SHIP_R + CHECK_R);
+    return q.t >= 0 ? 3 - 0.6 * q.t : -q.d / 30;
+  }
+
+  function kingValue(m, s, n) {
+    const z = m.zone;
+    let inside = 0, near = Infinity;
+    for (let k = 0; k < n; k++) {
+      const d = Math.hypot(SEEN[2 * k] - z.x, SEEN[2 * k + 1] - z.y);
+      if (d < z.r - 1) inside++;
+      if (d < near) near = d;
+    }
+    return inside ? 1 + (2 * inside) / n : -(near - z.r) / 30;
+  }
+
+  function paintValue(m, s, n, dt, target) {
+    const u = unitOf(m, s.i), C = PAINT_CELL, seen = new Set();
+    let gain = 0;
+    for (let k = 0; k < n; k++) {
+      const cx = Math.floor(SEEN[2 * k] / C), cy = Math.floor(SEEN[2 * k + 1] / C);
+      if (cx < 0 || cy < 0 || cx >= m.paintCols || cy >= m.paintRows) continue;
+      const key = cy * m.paintCols + cx;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const o = m.paint[key];
+      if (o !== u) gain += o < 0 ? 1 : 1.3;
+    }
+    if (gain > 0) return gain / 8;
+    return target ? -touchFirst(n, dt, target.x, target.y, 0).d / 30 : 0;
+  }
+
+  /* The nearest square not in this player's colour (every other one looked at). */
+  function paintTarget(m, s) {
+    const u = unitOf(m, s.i), C = PAINT_CELL;
+    let best = null, bd = Infinity;
+    for (let cy = 0; cy < m.paintRows; cy += 2) {
+      for (let cx = 0; cx < m.paintCols; cx += 2) {
+        if (m.paint[cy * m.paintCols + cx] === u) continue;
+        const x = (cx + 0.5) * C, y = (cy + 0.5) * C, d = Math.hypot(x - s.x, y - s.y);
+        if (d < bd) { bd = d; best = { x, y }; }
+      }
+    }
+    return best;
+  }
+
+  /* "It" chases the nearest it may tag; the others keep away from "it". */
+  function tagValue(m, s, n, dt) {
+    if (m.it === s.i) {
+      let v = -Infinity;
+      for (const o of m.ships) {
+        if (!o.alive || o === s || (m.immune[o.i] || 0) > 0) continue;
+        const q = touchFirst(n, dt, o.x, o.y, 2 * SHIP_R + 0.5, o.vx, o.vy);
+        v = Math.max(v, q.t >= 0 ? 3 - 0.6 * q.t : -q.d / 30);
+      }
+      return v === -Infinity ? 0 : v;
+    }
+    const it = m.ships[m.it];
+    if (!it || !it.alive) return 0;
+    const q = touchFirst(n, dt, it.x, it.y, 2 * SHIP_R + 1.5, it.vx, it.vy);
+    return q.t >= 0 ? -3 + 0.5 * q.t : Math.min(q.d, 40) / 20 - 1;
+  }
+
+  function tagTarget(m, s) {
+    if (m.it !== s.i) return null;
+    let best = null, bd = Infinity;
+    for (const o of m.ships) {
+      if (!o.alive || o === s || (m.immune[o.i] || 0) > 0) continue;
+      const d = Math.hypot(o.x - s.x, o.y - s.y);
+      if (d < bd) { bd = d; best = o; }
+    }
+    return best;
+  }
+
+  function nearestStar(m, s) {
+    let best = null, bd = Infinity;
+    for (const st of m.stars) {
+      if (!st.live) continue;
+      const d = Math.hypot(st.x - s.x, st.y - s.y);
+      if (d < bd) { bd = d; best = st; }
+    }
+    return best;
+  }
+
+  /* Taps judged by a game's worth of paths, as football's are: going on,
+     or a tap after the reaction time, alone or with a second one; then
+     setting off at a target when the way points at it. */
+  function valueWant(m, s, B, now, valueFn, target) {
+    const H = B.horizon + 0.3, r = B.react, dt = 0.06;
+    const keep = valueFn(m, s, plan(m, s, [], H, dt), dt, target);
+    let best = -Infinity;
+    for (const second of [null, 0.25, 0.5, 0.75]) {
+      best = Math.max(best, valueFn(m, s, plan(m, s, second === null ? [r] : [r, r + second], H, dt), dt, target));
+    }
+    if (best > keep + 0.15) return true;
+    const flown = now - s.since;
+    if (target && s.mode === 'orbit' && flown > 0.6 && keep < 0.3 && aimAt(m, s, r, target.x, target.y)) return true;
+    return s.mode === 'fly' && keep < -1.2 && flown > 2 * B.flyMin && roomToCircle(m, s);
+  }
+
+  /* Whether a circling ship, `lead` seconds on, goes straight at (tx, ty). */
+  function aimAt(m, s, lead, tx, ty) {
+    const th = s.th + SPIN * OMEGA * lead;
+    const x = s.cx + ORBIT_R * Math.cos(th), y = s.cy + ORBIT_R * Math.sin(th);
+    const ux = -SPIN * Math.sin(th), uy = SPIN * Math.cos(th);
+    const dx = tx - x, dy = ty - y, d = Math.hypot(dx, dy) || 1;
+    return (dx * ux + dy * uy) / d > 0.94;
+  }
+
+  /* The last ship's way, and together's: dodge the spheres that can hurt. */
+  function dangerWant(m, s, B, now) {
+    if (m.practice || m.phase !== 'play') return calm(m, s, B, now);
+    const stay = danger(m, s, false, B.horizon);
+    const go = danger(m, s, true, B.horizon);
+    if (stay > 0.25 && go < stay * 0.5) return true;
+    if (stay < 0.05 && go < 0.3) return calm(m, s, B, now);
+    return false;
+  }
+
+  /* Light trails: the same, with the other ships' trails for spheres. */
+  function trailDanger(m, s, taps, H) {
+    const dt = 0.06, n = plan(m, s, taps, H, dt), reach = SHIP_R + TRAIL_R, near = 2.5;
+    let d = 0;
+    for (let k = 0; k < n; k++) {
+      const q = trailNearest(m, SEEN[2 * k], SEEN[2 * k + 1], s.i, reach + near);
+      if (q === Infinity) continue;
+      const gap = q - reach;
+      d += (gap <= 0 ? 1.5 : 1 - gap / near) * ((k + 1) * dt < 0.45 ? 1 : 0.6);
+    }
+    return d;
+  }
+
+  function trailWant(m, s, B, now) {
+    if (m.practice || m.phase !== 'play') return calm(m, s, B, now);
+    const stay = trailDanger(m, s, [], B.horizon);
+    const go = trailDanger(m, s, [B.react], B.horizon);
+    if (stay > 0.25 && go < stay * 0.5) return true;
+    if (stay < 0.05 && go < 0.3) return calm(m, s, B, now);
+    return false;
+  }
+
   return {
     STEP, SHORT, SHIP_R, BULLET_R, ORBIT_R, OMEGA, SPIN, ORBIT_SPEED, FLY_SPEED, BULLET_SPEED, BULLET_LIFE,
     BEAT_START, BEAT_END, SHRINK_AT, SHRINK_TIME, SHRINK_TO, COUNTDOWN, SAFE, SETTLE, ROUND_END, MAX_ROUND,
     MAX_PLAYERS, MAX_BULLETS, MIN_ASPECT, MAX_ASPECT, LEVELS,
     BALL_R, BALL_MAX, BALL_MIN_KICK, GOAL_HALF, POST_R, RESPAWN, MAX_BALLS,
+    MODES, TEAMS, PAINT_CELL, PAINT_TIME, TAG_FUSE, TAG_IMMUNE, TAG_BOOST, STAR_R, COLLECT_GOAL, ZONE_R, ZONE_MOVE,
+    KING_GOAL, CANNON_R, COOP_RESPAWN, COOP_SPARES, TRAIL_R, TRAIL_LIFE, TRAILS_SHRINK_AT, CHECKPOINTS, CHECK_R, LAPS,
     worldSize, fold, centreFor, beatNow, createMatch, addPlayer, removePlayer, tap, step, botTap, danger,
-    ballHome, goalCentre, kickValue,
+    ballHome, goalCentre, kickValue, unitOf, unitCount, collectGoal, nextCheck,
   };
 })();
 

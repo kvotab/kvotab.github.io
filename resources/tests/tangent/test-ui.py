@@ -206,6 +206,17 @@ async def to_play(page):
     return await page.until("TG.inspect().mode === 'play' && TG.inspect().sim.phase === 'play'", 10)
 
 
+async def pick(page, game, touch=False):
+    """A game from the list the Game button opens, by the mouse or a finger."""
+    if touch:
+        await page.tap_on('#tg-modebtn')
+        await page.tap_on(f'#tg-modelist [data-mode="{game}"]')
+    else:
+        await page.click_on('#tg-modebtn')
+        await page.click_on(f'#tg-modelist [data-mode="{game}"]')
+    await asyncio.sleep(0.15)
+
+
 def dist(a, b):
     return math.hypot(a['x'] - b['x'], a['y'] - b['y'])
 
@@ -384,7 +395,7 @@ async def desktop():
         await p.click_on('#tg-helpbtn')
         check('help opens, in three parts', [await p.js("document.getElementById('tg-help').open"),
                                              await p.js("[...document.querySelectorAll('#tg-help-body h3')].map(h => h.textContent)")],
-              [True, ['The game', 'Football', 'Buttons', 'Good to know']])
+              [True, ['Playing', 'The games', 'Buttons', 'Good to know']])
         await p.key('KeyA', 'a', 'a')
         check('keys go to the open dialog, not the game', len((await p.state())['players']), 6)
         await p.click_on('#tg-help [data-close]')
@@ -657,7 +668,7 @@ async def football():
         await p.key('KeyL', 'l', 'l')
         await p.click_on('#tg-addbot')
         check('football: off at first, the balls\' count hidden', [(await p.state())['game'], await p.js("document.getElementById('tg-balls').hidden")], ['ships', True])
-        await p.click_on('[data-mode="ball"]')
+        await pick(p, 'ball')
         s = await p.state()
         check('football chosen: shown, kept, the balls\' count offered', [s['game'], await p.js("document.querySelector('[data-mode=\"ball\"]').getAttribute('aria-pressed')"),
               await p.js("JSON.parse(localStorage.getItem('tangent.v1')).mode"), await p.js("document.getElementById('tg-balls').hidden")], ['ball', 'true', 'ball', False])
@@ -710,7 +721,7 @@ async def football():
         check('Enter plays again, from nothing', [(await p.state())['sim']['teams'], (await p.state())['mode']], [[0, 0], 'play'])
         await p.key('Escape', 'Escape')
         await p.click_on('#tg-endmatch')
-        await p.click_on('[data-mode="ships"]')
+        await pick(p, 'ships')
         s = await p.state()
         check('back to the last ship: no balls, the players by their colours', [s['game'], s['sim']['game'], await p.js("document.getElementById('tg-balls').hidden"),
               await p.js("[...document.querySelectorAll('.tg-pl-name')].map(e => e.textContent)")], ['ships', 'ships', True, ['Red', 'Blue', 'Yellow']])
@@ -721,7 +732,7 @@ async def football():
     try:
         await p.device(1024, 768, touch=True)
         await fresh(p)
-        await p.tap_on('[data-mode="ball"]')
+        await pick(p, 'ball', touch=True)
         for x, y in [(2, 250), (1022, 250), (2, 520), (1022, 520)]:
             await p.touch([(x, y)])
         s = await p.state()
@@ -742,7 +753,7 @@ async def football():
     try:
         await p.device(844, 340, touch=True, dpr=3)
         await fresh(p)
-        await p.tap_on('[data-mode="ball"]')
+        await pick(p, 'ball', touch=True)
         await p.touch([(2, 170)])
         await p.touch([(842, 170)])
         await card_fits(p, 'football on a phone on its side')
@@ -751,8 +762,126 @@ async def football():
         await close_page(p)
 
 
+# ── The other games ─────────────────────────────────────────────────────────
+
+# what each game must show a moment into its first round
+SIGN = {
+    'paint': "TG.inspect().sim.painted > 0",
+    'tag': "TG.inspect().sim.it >= 0 && TG.inspect().sim.fuse <= 12",
+    'collect': "TG.inspect().sim.stars.filter(q => q.live).length >= 3",
+    'king': "!!TG.inspect().sim.zone",
+    'coop': "TG.inspect().sim.hazards > 0",
+    'trails': "TG.inspect().sim.trail > 0",
+    'race': "TG.inspect().sim.prog.length === 2",
+}
+NAMES = {'paint': 'Paint', 'tag': 'Tag', 'collect': 'Collect', 'king': 'King of the circle', 'coop': 'Together',
+         'trails': 'Light trails', 'race': 'Race'}
+
+
+async def games():
+    p = await open_page()
+    try:
+        await p.device(1280, 800)
+        await fresh(p)
+        await p.click_on('#tg-modebtn')
+        check('the Game button opens the list of the nine games, the one being played marked', [
+            await p.js("document.getElementById('tg-modes').open"),
+            await p.js("[...document.querySelectorAll('#tg-modelist [data-mode]')].map(b => b.getAttribute('data-mode'))"),
+            await p.js("[...document.querySelectorAll('#tg-modelist [aria-pressed=\"true\"]')].map(b => b.getAttribute('data-mode'))")],
+            [True, ['ships', 'ball', 'paint', 'tag', 'collect', 'king', 'coop', 'trails', 'race'], ['ships']])
+        await p.click_on('#tg-modes [data-close]')
+        await p.click_on('[data-target="3"]')
+        await p.key('KeyA', 'a', 'a')
+        await p.key('KeyL', 'l', 'l')
+        for game in ['paint', 'tag', 'collect', 'king', 'trails', 'race']:
+            await pick(p, game)
+            s = await p.state()
+            check(f'{game}: chosen, named, said what it is, and played in the waiting room', [
+                s['game'], await p.js("document.getElementById('tg-modename').textContent"),
+                len(await p.js("document.getElementById('tg-modedesc').textContent")) > 20, s['sim']['game'], s['sim']['practice']],
+                [game, NAMES[game], True, game, True])
+            check(f'{game}: teams offered only where the game has them', await p.js("document.getElementById('tg-teams').hidden"),
+                  game not in ('paint', 'collect', 'king'))
+            await p.key('Enter', 'Enter', '\r')
+            ok = await to_play(p)
+            shows = await p.until(SIGN[game], 4)
+            check(f'{game}: the match starts and the game is on', [ok, shows, (await p.state())['sim']['game']], [True, True, game])
+            await p.js('TG.test.warp(12)')
+            for _ in range(3):
+                await p.until("TG.inspect().sim.phase === 'play' || TG.inspect().mode === 'over'", 8)
+                if (await p.state())['mode'] == 'over':
+                    break
+                await p.js('TG.test.win(0)')
+                await p.until("TG.inspect().sim.phase !== 'play'", 6)
+            ok = await p.until("TG.inspect().mode === 'over'", 10)
+            await p.js('TG.test.warp(1)')
+            s = await p.state()
+            check(f'{game}: three rounds to Red, and the match is won', [ok, s['sim']['champion'], s['players'][0]['score']], [True, 0, 3])
+            check(f'{game}: the end card names the winner', await p.js("document.getElementById('tg-over-title').textContent"), 'Red wins!')
+            await p.shot(f'g-{game}')
+            await p.click_on('#tg-toplayers')
+
+        # teams in paint
+        await pick(p, 'paint')
+        await p.click_on('[data-teams="1"]')
+        s = await p.state()
+        check('paint in teams: chosen and kept, the players on two teams', [s['teams'], await p.js("JSON.parse(localStorage.getItem('tangent.v1')).teams"),
+              await p.js("[...document.querySelectorAll('.tg-pl-team')].map(b => b.textContent)"), s['sim']['teamsOn']], [True, True, ['Red', 'Blue'], True])
+        await p.key('Enter', 'Enter', '\r')
+        await to_play(p)
+        await p.js('TG.test.warp(12)')
+        for _ in range(3):
+            await p.until("TG.inspect().sim.phase === 'play' || TG.inspect().mode === 'over'", 8)
+            if (await p.state())['mode'] == 'over':
+                break
+            await p.js('TG.test.win(0)')
+            await p.until("TG.inspect().sim.phase !== 'play'", 6)
+        await p.until("TG.inspect().mode === 'over'", 10)
+        await p.js('TG.test.warp(1)')
+        s = await p.state()
+        check('paint in teams: the Red team wins, by points', [s['sim']['champTeam'], s['sim']['teams'], await p.js("document.getElementById('tg-over-title').textContent"),
+              await p.js("document.querySelector('#tg-standings .tg-st-score').textContent")], [0, [3, 0], 'Red team wins!', '3 points'])
+        await p.click_on('#tg-toplayers')
+        await p.click_on('[data-teams="0"]')
+
+        # together: one player can play; how long they lasted, and the best kept
+        await p.js("document.querySelectorAll('.tg-pl-x')[1].click()")
+        await pick(p, 'coop')
+        check('together: no points to play to, and one player is enough', [await p.js("document.getElementById('tg-target').hidden"),
+              await p.js("document.getElementById('tg-start').getAttribute('aria-disabled')")], [True, 'false'])
+        await p.key('Enter', 'Enter', '\r')
+        ok = await to_play(p)
+        shows = await p.until(SIGN['coop'], 5)
+        check('together: alone against the cannon, which fires', [ok, shows], [True, True])
+        await asyncio.sleep(1.0)
+        await p.js('TG.test.win(0)')
+        ok = await p.until("TG.inspect().mode === 'over'", 10)
+        s = await p.state()
+        lasted = s['sim']['survived']
+        check('together: when everyone is down it is over, and says how long', [ok, lasted > 2,
+              (await p.js("document.getElementById('tg-over-title').textContent")).startswith('You lasted 0:0')], [True, True, True])
+        check('... and the best for one player is kept', abs(s['best'].get('1', 0) - lasted) < 0.11, True)
+        await p.shot('g-coop')
+        await p.click_on('#tg-toplayers')
+        check('the other games: no errors', p.errors, [])
+    finally:
+        await close_page(p)
+    p = await open_page()
+    try:
+        await p.device(844, 340, touch=True, dpr=3)
+        await fresh(p)
+        await pick(p, 'paint', touch=True)
+        await p.tap_on('[data-teams="1"]')
+        await p.touch([(2, 170)])
+        await p.touch([(842, 170)])
+        await card_fits(p, 'paint in teams on a phone on its side')
+        await p.shot('g-phone')
+    finally:
+        await close_page(p)
+
+
 async def main():
-    which = sys.argv[1:] or ['desktop', 'fullscreen', 'ipad', 'turning', 'phones', 'football']
+    which = sys.argv[1:] or ['desktop', 'fullscreen', 'ipad', 'turning', 'phones', 'football', 'games']
     for name in which:
         print(f'\n== {name}')
         try:

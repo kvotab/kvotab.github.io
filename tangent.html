@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
   <title>Tangent — kvot ab</title>
-  <meta name="description" content="Tangent is a party game for up to eight players on one screen: an iPad or a phone on the table, or a computer's keyboard, mouse and gamepads. Each player has one button. Your ship circles and throws spheres of your colour; tap to fly off along the tangent, tap again to circle. The last ship left takes the round. Or play football in two teams, bouncing balls into the other team's goal.">
+  <meta name="description" content="Tangent is a party game for up to eight players on one screen: an iPad or a phone on the table, or a computer's keyboard, mouse and gamepads. Each player has one button. Your ship circles and throws spheres of your colour; tap to fly off along the tangent, tap again to circle. The last ship left takes the round. Eight more games: football, paint, tag, collecting stars, king of the circle, light trails, a race, and everyone together against a cannon.">
   <link rel="canonical" href="https://kvotab.se/tangent.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="kvot ab">
@@ -35,7 +35,7 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261031a">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./resources/css/tangent.css?v=20261128">
+  <link rel="stylesheet" href="./resources/css/tangent.css?v=20261128b">
   <!-- The page's own mark, in the kvot mark's language (see tangent-icon.svg):
        a T, the radius meeting its tangent line. The 32 px PNG comes first, for
        a browser that will not take an SVG (Safari before version 26); Chrome
@@ -83,10 +83,15 @@
             <span class="kvot-fullwin" data-parts="full"></span>
           </div>
         </div>
-        <div class="tg-seg tg-mode" role="group" aria-labelledby="tg-mode-label">
+        <!-- The game: a button that opens the list of games (tg-modes) -->
+        <div class="tg-moderow">
           <span class="tg-seg-label" id="tg-mode-label" data-t="modeLabel">Game</span>
-          <button type="button" data-mode="ships" aria-pressed="true" data-t="modeShips">Last ship</button>
-          <button type="button" data-mode="ball" aria-pressed="false" data-t="modeBall">Football</button>
+          <button type="button" class="tg-modebtn" id="tg-modebtn" aria-haspopup="dialog" aria-labelledby="tg-mode-label tg-modename">
+            <span id="tg-modename">Last ship</span>
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"
+                 stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>
+          </button>
+          <span class="tg-modedesc" id="tg-modedesc"></span>
         </div>
         <div class="tg-lobby-main">
           <p class="tg-lead" id="tg-lead-touch" data-t="leadTouch">Tap the edge of the screen where you sit: that spot is your button.</p>
@@ -98,7 +103,7 @@
             <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>
             <span data-t="addBot">Computer</span>
           </button>
-          <div class="tg-seg" role="group" aria-labelledby="tg-target-label">
+          <div class="tg-seg" id="tg-target" role="group" aria-labelledby="tg-target-label">
             <span class="tg-seg-label" id="tg-target-label" data-t="firstTo">First to</span>
             <button type="button" data-target="3" aria-pressed="false">3</button>
             <button type="button" data-target="5" aria-pressed="true">5</button>
@@ -110,6 +115,11 @@
             <button type="button" data-balls="1" aria-pressed="true">1</button>
             <button type="button" data-balls="2" aria-pressed="false">2</button>
             <button type="button" data-balls="3" aria-pressed="false">3</button>
+          </div>
+          <div class="tg-seg tg-teams" id="tg-teams" role="group" aria-labelledby="tg-teams-label" hidden>
+            <span class="tg-seg-label" id="tg-teams-label" data-t="teamsLabel">Teams</span>
+            <button type="button" data-teams="0" aria-pressed="true" data-t="off">Off</button>
+            <button type="button" data-teams="1" aria-pressed="false" data-t="on">On</button>
           </div>
           <button type="button" class="tg-btn tg-btn-go" id="tg-start" data-t="start">Start</button>
           <p class="tg-enter" id="tg-enter" data-t="enterStarts">or press Enter</p>
@@ -153,6 +163,14 @@
   <div class="tg-dialog-body" id="tg-help-body"></div>
 </dialog>
 
+<dialog class="tg-dialog" id="tg-modes" aria-labelledby="tg-modes-title">
+  <div class="tg-dialog-head">
+    <h2 id="tg-modes-title" data-t="pickGame">Choose a game</h2>
+    <button type="button" class="tg-iconbtn" data-close data-t-label="close" aria-label="Close" title="Close">✕</button>
+  </div>
+  <div class="tg-dialog-body"><div class="tg-modelist" id="tg-modelist"></div></div>
+</dialog>
+
 <dialog class="tg-dialog" id="tg-settings" aria-labelledby="tg-settings-title">
   <div class="tg-dialog-head">
     <h2 id="tg-settings-title" data-t="settings">Settings</h2>
@@ -181,9 +199,9 @@
 <script src="./resources/js/kvot-actions.js?v=20260902"></script>
 <script src="./resources/js/kvot-icons.js?v=20260902"></script>
 <script src="./resources/js/site.js?v=20261128"></script>
-<script src="./resources/js/tangent-game.js?v=20261128"></script>
-<script src="./resources/js/tangent-sound.js?v=20261128"></script>
-<script src="./resources/js/tangent.js?v=20261128"></script>
+<script src="./resources/js/tangent-game.js?v=20261128b"></script>
+<script src="./resources/js/tangent-sound.js?v=20261128b"></script>
+<script src="./resources/js/tangent.js?v=20261128b"></script>
 <script>
   KVOT.renderHeader('Tangent');
   KVOT.renderNav('tangent.html');
