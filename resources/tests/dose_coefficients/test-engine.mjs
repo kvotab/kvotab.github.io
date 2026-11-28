@@ -1268,7 +1268,8 @@ if (!SYSTEM || SYSTEM === '103') {
 // What the publication's tables do to the file's lines: three figures of a
 // yield and four of an energy, a half going down; a nuclide of more than 32
 // radiations without those that give under 0.1 % of the energy of their
-// category, whose energy the listed ones carry; the L X-rays by series and
+// category, whose energy the listed ones carry, each stronger by the omitted
+// share of the category's energy (the database's way); the L X-rays by series and
 // the Auger electrons by group. The ICRP 60 system calculates from the
 // tables, with dcal and with other decay data from the lines as they are.
 {
@@ -1291,9 +1292,14 @@ if (!SYSTEM || SYSTEM === '103') {
   // the photon energy between them, an electron line of 0.02 % of its category.
   const weak = { r: { p: [[1, 0.9], ...Array.from({ length: 40 }, () => [0.005, 0.0001])], e: [[0.1, 0.5], [0.01, 0.001]] }, bs: [[0, 1], [1, 0]] };
   const cut = printed38(weak, 60);
-  check(`Publication 38 as printed: over 32 radiations, those under 0.1 % of their category's energy are left out and their energy is with the listed (${cut.r.p.length} photon line, yield ${cut.r.p[0][1].toFixed(5)})`,
+  // Their energy goes with the listed, each stronger by the omitted share s
+  // of the category's energy, so that the category keeps 1 - s^2 of it:
+  // s = 2e-5 / 0.90002 for the photons here, 1e-5 / 0.05001 for the electrons.
+  const sP = 2e-5 / 0.90002, sE = 1e-5 / 0.05001;
+  check(`Publication 38 as printed: over 32 radiations, those under 0.1 % of their category's energy are left out and their energy goes with the listed, each stronger by the omitted share (${cut.r.p.length} photon line, yield ${cut.r.p[0][1].toFixed(8)})`,
     cut.printed.lines === 43 && cut.printed.cutoff === 0.001 && cut.printed.listed === 2 && cut.r.p.length === 1 && cut.r.e.length === 1
-    && near(sum(cut.r.p), sum(weak.r.p)) && near(sum(cut.r.e), sum(weak.r.e)) && near(cut.r.p[0][1], 0.90002) && near(cut.r.e[0][1], 0.5001)
+    && near(cut.printed.back[0], 1 + sP) && near(cut.printed.back[1], 1 + sE) && near(cut.r.p[0][1], 0.9 * (1 + sP)) && near(cut.r.e[0][1], 0.5 * (1 + sE))
+    && near(sum(cut.r.p), sum(weak.r.p) * (1 - sP * sP)) && near(sum(cut.r.e), sum(weak.r.e) * (1 - sE * sE))
     && cut.bs === weak.bs && printed38(weak, 60) === cut, JSON.stringify(cut.r));
   // The L X-rays by series: two L-alpha lines of 0.08 % and 0.04 % of the
   // photon energy are one radiation of 0.12 % and listed, with the series'
@@ -1303,7 +1309,7 @@ if (!SYSTEM || SYSTEM === '103') {
   const byLine = printed38({ r: { p: L.r.p.map(([e, y]) => [e, y]), e: fill } }, 120);
   check(`Publication 38 as printed: the L X-rays are judged and listed by series (L-alpha as one line of ${ser.r.p[0][0]} MeV, ${ser.r.p.length} photon lines; line by line ${byLine.r.p.length})`,
     ser.r.p.length === 2 && ser.r.p[0][0] === 0.004033 && near(ser.r.p[0][1], 0.3 * ser.printed.back[0]) && ser.r.p[0].length === 2
-    && near(ser.printed.back[0], sum(L.r.p) / (1 + 0.00121)) && near(sum(ser.r.p), sum(L.r.p), 1e-6) && byLine.r.p.length === 1, JSON.stringify(ser.r.p));
+    && near(ser.printed.back[0], 1 + (sum(L.r.p) - (1 + 0.00121)) / sum(L.r.p)) && near(sum(ser.r.p), sum(L.r.p), 1e-6) && byLine.r.p.length === 1, JSON.stringify(ser.r.p));
   // The Auger electrons by group: six KLL lines of 0.03 % of the electron
   // energy each are one radiation of 0.18 % and listed, with the group's
   // yield and mean energy; three KLX lines of 0.009 % each are 0.026 %
@@ -1315,21 +1321,24 @@ if (!SYSTEM || SYSTEM === '103') {
     grp.r.e.length === 1 && grp.r.e[0][0] === 0.02242 && near(grp.r.e[0][1], 0.024 * grp.printed.back[1]) && grp.r.e[0].length === 2 && grp.r.b.length === 1
     && near(sum(grp.r.e) + sum(grp.r.b), sum(Au.r.e) + sum(Au.r.b), 1e-6) && byLineE.r.e.length === 0 && grp.r.p.length === 30, JSON.stringify(grp.r.e));
   // Were more than 175 left, the cutoff rises by 0.1 at a time: 200 lines of
-  // 0.25 % each and five of 10 % leave the five, at 0.3 %.
+  // 0.25 % each and five of 10 % leave the five, at 0.3 %. Half the energy
+  // is left out, and the five are each stronger by that half: 1.5, where all
+  // of it back would be 2.
   const many = printed38({ r: { p: [...Array.from({ length: 200 }, (_, i) => [1 + 1e-4 * i, 0.0025]), ...Array.from({ length: 5 }, () => [2, 0.05])] } }, 60);
-  check(`Publication 38 as printed: no more than 175 radiations are listed (cutoff ${(100 * many.printed.cutoff).toFixed(1)} % for 200 lines of 0.25 % and five of 10 %)`,
-    near(many.printed.cutoff, 0.003) && many.r.p.length === 5 && many.printed.listed === 5 && Math.abs(many.printed.back[0] - 2) < 0.03, JSON.stringify(many.printed));
+  check(`Publication 38 as printed: no more than 175 radiations are listed (cutoff ${(100 * many.printed.cutoff).toFixed(1)} % for 200 lines of 0.25 % and five of 10 %, the five ${many.printed.back[0].toFixed(3)} times as strong)`,
+    near(many.printed.cutoff, 0.003) && many.r.p.length === 5 && many.printed.listed === 5 && Math.abs(many.printed.back[0] - 1.5) < 0.01, JSON.stringify(many.printed));
   // Alpha particles and their recoil nuclei are a category of their own; a
   // listed line's recoil is a radiation too when it is over the cutoff.
   const al = printed38({ r: { a: [[4.5, 0.0005], [4.9, 0.0995], [5, 0.9]], e: fill } }, 240);
+  const alphaE = 4.5 * 0.0005 + 4.9 * 0.0995 + 5 * 0.9, sA = 4.5 * 0.0005 / alphaE;
   check('Publication 38 as printed: alpha particles and recoil nuclei, a category of their own',
-    al.r.a.length === 2 && al.printed.listed === 34 && near(sum(al.r.a), 4.5 * 0.0005 + 4.9 * 0.0995 + 5 * 0.9) && al.r.e.length === 30 && al.printed.back[1] === 1, JSON.stringify(al.r.a));
+    al.r.a.length === 2 && al.printed.listed === 34 && near(sum(al.r.a), alphaE * (1 - sA * sA)) && al.r.e.length === 30 && al.printed.back[1] === 1, JSON.stringify(al.r.a));
 
   // The file's nuclides.
   const table = async (n) => { await d60.prepare(n); return printed38(d60.emissions(n), Number(/-(\d+)/.exec(n)[1])); };
   const mn = await table('Mn-54'), fe = await table('Fe-55'), zn = await table('Zn-65'), i125 = await table('I-125'), be = await table('Be-7');
-  check(`Publication 38 as printed, 54Mn: 34 lines, its X-rays of 5.4 keV under 0.1 % each -- one photon line of ${mn.r.p[0][0]} MeV with ${sum(mn.r.p).toFixed(6)} MeV (0.8348 + the X-rays' 0.001396), ${mn.r.e.length} electron lines for the file's 20`,
-    mn.printed.lines === 34 && mn.printed.cutoff === 0.001 && mn.r.p.length === 1 && mn.r.p[0][0] === 0.8348 && Math.abs(sum(mn.r.p) - 0.836196) < 2e-6 && mn.r.e.length === 8
+  check(`Publication 38 as printed, 54Mn: 34 lines, its X-rays of 5.4 keV under 0.1 % each -- one photon line of ${mn.r.p[0][0]} MeV with ${sum(mn.r.p).toFixed(6)} MeV (0.8348 and the X-rays' 0.167 % of the photon energy), ${mn.r.e.length} electron lines for the file's 20`,
+    mn.printed.lines === 34 && mn.printed.cutoff === 0.001 && mn.r.p.length === 1 && mn.r.p[0][0] === 0.8348 && Math.abs(sum(mn.r.p) - 0.836194) < 2e-6 && mn.r.e.length === 8
     && d60.emissions('Mn-54').r.p.length === 14, JSON.stringify(mn.r.p));
   check(`Publication 38 as printed, 55Fe: 29 lines, none left out (six K X-rays, the L X-rays by series, the Auger electrons in six groups: ${fe.r.e.find(([e]) => e === 0.005145)?.[1]} KLL electrons of 5.145 keV), ${((sum(fe.r.p) + sum(fe.r.e)) / 0.005891652).toFixed(6)} of the file's energy; 7Be: 0.103 gamma rays of 0.4776 MeV`,
     fe.printed.lines === 29 && fe.printed.cutoff === 0 && fe.r.p.filter(([e]) => e > 0.005).length === 6 && fe.r.e.length === 6
@@ -2481,6 +2490,33 @@ if (!SYSTEM || SYSTEM === '60') {
       check(`ICRP 60 vs the ICRP database, the 5-year-old's photon SAFs to the small intestine's wall from the thyroid and the extrathoracic regions as corrected in 1994 (the database has the values from before, a hundredth; not followed): the wall at 5 years ${f(now)} of the database's, with the old values ${f(then)}; the thyroid after 140La swallowed ${la.toFixed(4)}, with the old values the other way round ${laOld.toFixed(3)}`,
         near(now.i131, 1.056, 0.003) && near(now.i126, 1.084, 0.003) && near(now.i124F, 1.107, 0.003) && near(now.f18F, 1.021, 0.003)
         && Object.values(then).every((x) => Math.abs(x - 1) < 0.001) && Math.abs(la - 1) < 0.001 && near(laOld, 0.881, 0.01), JSON.stringify({ now, then, la, laOld }));
+    }
+    // The omitted energy as the database puts it back: each listed radiation
+    // stronger by the omitted share s of its category's energy, so that the
+    // category keeps 1 - s^2 of it (decay38.js). It shows where a table stops
+    // at 0.2 %: 170Lu's photons keep 0.974 of the file's energy and 162Tm's
+    // 0.956, and every dose after them is within 0.1 % of the database's at
+    // 3 months and for the adult (with all of it back every tissue their
+    // photons reach was 2.7 % and 4.6 % above it).
+    {
+      const { printed38 } = await import(path.join(JS, 'decay38.js'));
+      const kept = async (n) => { await d60.prepare(n); const em = d60.emissions(n), pr = printed38(em, Number(n.split('-')[1]));
+        const s = (L) => (L || []).reduce((a, [e, y]) => a + e * y, 0); return s(pr.r.p) / s(em.r.p); };
+      const k = { lu: await kept('Lu-170'), tm: await kept('Tm-162') };
+      let worst = 1, at = '';
+      for (const [nuclide, route, type, age] of [['Lu-170', 'ingestion', undefined, 100], ['Lu-170', 'ingestion', undefined, 7300], ['Lu-170', 'inhalation', 'S', 7300],
+        ['Tm-162', 'ingestion', undefined, 100], ['Tm-162', 'ingestion', undefined, 7300], ['Tm-162', 'inhalation', 'M', 7300]]) {
+        await d60.prepare(nuclide);
+        const r = coefficients60(d60, recipe60(d60.cases, route, { nuclide, type }), [age])[0];
+        const c = cd.rows.find((x) => x.nuclide === nuclide && x.route === route && (x.type || undefined) === type && x.age === age);
+        for (const [key, s] of Object.entries(c.H)) {
+          if (/part|Remainder/.test(key) || !(s.at(-1) > 0)) continue;
+          const v = key === 'E' ? r.E : r.H[key]; if (!(v > 0)) continue;
+          const q = v / s.at(-1); if (Math.abs(q - 1) > Math.abs(worst - 1)) { worst = q; at = `${nuclide} ${route}${type ? ` ${type}` : ''} at ${age} d, ${key}`; }
+        }
+      }
+      check(`ICRP 60 vs the ICRP database, the omitted energy put back as the database does (each listed radiation stronger by the omitted share): the tables keep ${k.lu.toFixed(4)} of 170Lu's photon energy and ${k.tm.toFixed(4)} of 162Tm's, and every dose after them is within 0.1 % of the database's at 3 months and for the adult (furthest ${worst.toFixed(4)}, ${at})`,
+        near(k.lu, 0.9741, 0.0002) && near(k.tm, 0.9562, 0.0002) && Math.abs(worst - 1) < 0.001, JSON.stringify({ k, worst, at }));
     }
     // Every intake of the database has a case here: by nuclide, route,
     // absorption Type and chemical form, and as many of it as the database

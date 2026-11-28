@@ -507,12 +507,18 @@
               <sup>65</sup>Zn’s gamma ray is 0.507). A nuclide of more than 32 radiations is listed without the
               weak ones: the radiations fall in three categories – gamma rays, X-rays and annihilation photons;
               beta particles, conversion and Auger electrons; alpha particles and their recoil nuclei – and one
-              that gives less than 0.1 % of the energy of its category is left out. K X-rays count line by line,
+              that gives less than 0.1 % of the energy of its category is left out (less than 0.2 % where more
+              than 175 radiations are over 0.1 %). K X-rays count line by line,
               L X-rays by series (Lα, Lβ, Lγ, Lη, Lℓ) and Auger electrons by group (KLL, KLX, KXY, LMM, LMX, LXY),
               a series or a group being one radiation with one yield and a mean energy. A table ends with the energy of what it lists and of what it
-              leaves out, and the database has the omitted energy with the listed radiations of the same category,
-              each that much stronger. So every dose after <sup>7</sup>Be is 0.39 % lower than the file’s lines
-              give (0.103 gamma rays per decay for 0.1034). And <sup>54</sup>Mn, whose table has one gamma ray of
+              leaves out, and the database puts the omitted energy back with the listed radiations of the same
+              category, each made stronger by the share of the category’s energy that was left out. That gives
+              back a little less than was left out, the square of that share, which shows only where much is left
+              out: the fifteen nuclides whose tables stop at 0.2 % leave out up to a fifth of a category’s energy,
+              and the database has 4.4 % less photon energy than the file for <sup>162</sup>Tm and 2.6 % less for
+              <sup>170</sup>Lu. Given all the omitted energy back, every tissue their photons reach would get that
+              much more than in the database. With three figures every dose after <sup>7</sup>Be is 0.39 % lower
+              than the file’s lines give (0.103 gamma rays per decay for 0.1034). And <sup>54</sup>Mn, whose table has one gamma ray of
               0.835 MeV and none of the chromium X-rays of 5.4 keV that follow its electron capture, gives the
               tissues far from it 0.19 % more than by the file and the tissue it lies in less, since the X-rays
               would have stayed there and the gamma ray mostly leaves: the bone surfaces a tenth less after
@@ -1365,8 +1371,8 @@
             calculated with (“Decay data” under the ICRP 60 system).</p>
             <div class="dc-table-wrap"><table class="dc-ref dc-ratios"><thead><tr><th rowspan="2">Intake</th><th colspan="6" class="group">Ratio, this page / Publication 119</th><th rowspan="2">Why</th></tr>
             <tr><th class="age">3 months</th><th class="age">1 year</th><th class="age">5 years</th><th class="age">10 years</th><th class="age">15 years</th><th class="age">Adult</th></tr></thead><tbody>
-            <tr><td>Pu-246 ingestion (f1 0.0005)</td><td class="num">–</td><td class="num">0.85</td><td class="num">0.83</td><td class="num">0.85</td><td class="num">0.86</td><td class="num">0.86</td><td>ICRP 72 lets Pu-246 decay to Am-246 (39 min) instead of Am-246m (25 min), which its ICRP 38 file, DCAL and later data give and this page uses: with Am-246 the page comes within 4 % of ICRP 72 at every age and route</td></tr>
-            <tr><td>Pu-246 inhalation (Type F)</td><td class="num">0.89</td><td class="num">0.86</td><td class="num">0.85</td><td class="num">0.87</td><td class="num">0.87</td><td class="num">0.92</td><td>ICRP 72 lets Pu-246 decay to Am-246 (39 min) instead of Am-246m (25 min), which its ICRP 38 file, DCAL and later data give and this page uses: with Am-246 the page comes within 4 % of ICRP 72 at every age and route</td></tr>
+            <tr><td>Pu-246 ingestion (f1 0.0005)</td><td class="num">–</td><td class="num">0.84</td><td class="num">0.83</td><td class="num">0.85</td><td class="num">0.86</td><td class="num">0.86</td><td>ICRP 72 lets Pu-246 decay to Am-246 (39 min) instead of Am-246m (25 min), which its ICRP 38 file, DCAL and later data give and this page uses: with Am-246 the page comes within 4 % of ICRP 72 at every age and route</td></tr>
+            <tr><td>Pu-246 inhalation (Type F)</td><td class="num">0.89</td><td class="num">0.85</td><td class="num">0.85</td><td class="num">0.87</td><td class="num">0.87</td><td class="num">0.91</td><td>ICRP 72 lets Pu-246 decay to Am-246 (39 min) instead of Am-246m (25 min), which its ICRP 38 file, DCAL and later data give and this page uses: with Am-246 the page comes within 4 % of ICRP 72 at every age and route</td></tr>
             <tr><td>Pu-246 inhalation (Type M)</td><td class="num">0.68</td><td class="num">0.66</td><td class="num">0.64</td><td class="num">0.60</td><td class="num">0.59</td><td class="num">0.60</td><td>ICRP 72 lets Pu-246 decay to Am-246 (39 min) instead of Am-246m (25 min), which its ICRP 38 file, DCAL and later data give and this page uses: with Am-246 the page comes within 4 % of ICRP 72 at every age and route</td></tr>
             <tr><td>Pu-246 inhalation (Type S)</td><td class="num">0.65</td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">0.59</td><td>ICRP 72 lets Pu-246 decay to Am-246 (39 min) instead of Am-246m (25 min), which its ICRP 38 file, DCAL and later data give and this page uses: with Am-246 the page comes within 4 % of ICRP 72 at every age and route</td></tr>
             </tbody></table></div><p>In the ICRP 103 system single radionuclides, and chains whose members are isotopes of one element or short-lived,

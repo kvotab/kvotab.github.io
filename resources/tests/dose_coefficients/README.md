@@ -4857,3 +4857,76 @@ so ("Three differences ... left on purpose"). test-engine.mjs pins the gaps
 (131I and 126I swallowed, 124I and 18F Type F, at 5 years), the old values
 closing them, and the old values the other way round opening the thyroid's
 after 140La.
+
+## The omitted energy as the database puts it back: 1 + omitted / total (2026-11-28, late night)
+
+The lead (names/steady.mjs on r60-saf5.json: tissues off by about the same
+amount at every age): every tissue that 170Lu's photons reach gets 1.027
+times the database's dose at every age and by every route, 162Tm 1.046,
+162Yb (which decays to 162Tm) 1.04, 170Hf (to 170Lu) 1.017, 195Tl 1.015,
+202Bi 1.013. The ratio does not change in time (names/profile.mjs: 170Lu's
+muscle 1.02682 at 1 day and 1.02684 at the end) and is the same near the
+source and far from it (brain 1.02678, liver 1.02682): the photon energy
+per decay, with the spectrum's shape the same.
+
+**Ruled out**: the rules for what a table lists (names/most.mjs: without
+the limit of 175, or with every line of the file, 170Lu stays at
+1.026-1.029); the lines between 0.1 and 0.2 % lost (names/omit.mjs: 1.086
+for 170Lu); the strongest 175 kept (names/top175.mjs); a grid of listing
+and put-back thresholds (names/grid.mjs); only the N strongest or the first
+N lines held (names/topn.mjs); floors of yield or energy on what is put back
+(names/yfloor.mjs); the kind of radiation left out (92-98 % of the omitted
+photon energy is gamma rays). DCAL's ICRP38.NDX has the categories' energies
+of the lines (170Lu: 2.4841 MeV of photons).
+
+**Found** (names/split3.mjs: the page's photon part and electron part fitted
+to the database's doses over the tissues, the categories taken out of the
+table made from all the lines): the database's factors on each part, times
+the page's factor (listed + omitted) / listed, give the factor of the
+database itself, and it is 1 + omitted / (listed + omitted):
+
+| nuclide | photons: database / 1 + O/T | electrons: database / 1 + O/T |
+|---|---|---|
+| 170Lu | 1.1600 / 1.1604 | 1.0660 / 1.0670 |
+| 162Tm | 1.2091 / 1.2093 | 1.0147 / 1.0150 |
+| 202Bi | 1.1155 / 1.1154 | 1.0958 / 1.0962 |
+| 203Bi | 1.0991 / 1.0989 | 1.1265 / 1.1237 |
+| 234Pa | 1.0896 / 1.0898 | 1.1462 / 1.1472 |
+
+Each listed radiation is stronger by the omitted share s of its category's
+energy, and the category keeps 1 - s^2 of it. For 54Mn (s 0.17 %) and 52Mn
+(0.39 %), from which the put-back was first read, the two ways differ by
+3e-6 and 1.5e-5. The fifteen nuclides whose cutoff the limit raises to
+0.2 % have s up to 21 % (names/raised.mjs: 751 nuclides at 0.1 %, 72 at 0,
+15 at 0.2 % -- 162Tm, 204Bi, 170Lu, 121Xe, 234Pa, 227Th, 195Tl, 228Pa,
+203Bi, 182Re, 202Bi, 175Ta, 120Xe, 169Lu, 177W; 62 lose more than 0.1 % in
+a category): 162Tm loses 4.4 % of its photon energy, 170Lu 2.6 %, 204Bi
+2.8 % of its electron energy.
+
+**Trial** (an engine copy with the formula; run file r60-back.json against
+r60-head.json, names/delta.mjs): 542 case-ages moved by more than 0.2 %, 436
+for the better and 49 for the worse. The worse are 0.1-0.3 % but one: the
+lower large intestine at 5 years after short-lived nuclides goes from
+0.9985 to 0.997 of the database (another difference, which the photons'
+0.1-0.2 % now uncover), and 142La swallowed at 10 years has its effective
+dose go from 1.000 to 1.105 of the database's. Its stomach, the highest
+weighted tissue, gets 1.5501e-9 Sv/Bq in the database and 1.5499e-9 here;
+at two figures (1.6 and 1.5) the small intestine's wall (1.555e-9) now
+exceeds it and takes half the remainder, a single age of the kind Help's
+"Checking it" describes. e within 0.1 % of the database: 12,356 -> 13,061 of
+14,430 case-ages; within 1 %: 14,017 -> 14,135 (119 more, one fewer, 142La).
+Every dose after 170Lu and 162Tm is within 0.1 % at 3 months and for the
+adult, after 195Tl, 202Bi, 203Bi and 234Pa within 0.11 %; at 5 years the
+small intestine's wall keeps the 0.2-1.7 % of the 5-year-old's table
+(section above). Help's check table against Publication 119 keeps its
+shares (ingestion 99.6, 99.8, 100.0 %, inhalation 99.7, 99.8, 99.9 %), the
+ingestion values more than 10 % off go from 10 to 11 (142La), and 246Pu's
+rows move in the second figure (1 year 0.85 -> 0.84 swallowed and
+0.86 -> 0.85 as Type F, adult Type F 0.92 -> 0.91).
+
+**In the page**: decay38.js puts the omitted energy back the database's
+way; Help's "Decay data" says how, and what it loses. Tests: the made-up
+nuclides with the new factors (1.5 where half is left out, all of it back
+would be 2), 54Mn's photon energy 0.836194 MeV (0.836196 by the other way),
+and against the database every dose after 170Lu and 162Tm within 0.1 % at
+3 months and for the adult.

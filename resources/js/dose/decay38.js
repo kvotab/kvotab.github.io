@@ -50,12 +50,20 @@
   - What a table leaves out it still counts: its last lines give the energy
     of the listed and of the omitted radiations of each category. The
     database has the omitted energy with the listed radiations of the same
-    category, each stronger by (listed + omitted) / listed. The 0.17 % of
-    54Mn's photon energy that its X-rays carry leaves with the gamma ray:
-    every tissue far from the source gets 0.19 % more than by the file (the
-    0.17 and the yield of 1.00 for 0.99976), and the source's own, which the
-    X-rays would have reached and the gamma ray mostly leaves, gets less --
-    the bone surfaces a tenth less, the alveoli 2.4 % (tests' README).
+    category, each stronger by the omitted share of the category's energy,
+    1 + omitted / (listed + omitted) -- not (listed + omitted) / listed, which
+    would give all of it back: with a share s left out the category keeps
+    1 - s^2 of its energy. The 0.17 % of 54Mn's photon energy that its X-rays
+    carry leaves with the gamma ray: every tissue far from the source gets
+    0.19 % more than by the file (the 0.17 and the yield of 1.00 for
+    0.99976), and the source's own, which the X-rays would have reached and
+    the gamma ray mostly leaves, gets less -- the bone surfaces a tenth less,
+    the alveoli 2.4 % (tests' README). A share of a percent or two loses
+    nothing that shows; where the limit of 175 raises the cutoff to 0.2 % the
+    share is large and so is the loss: 162Tm's table leaves out 21 % of its
+    photon energy and the database has 4.4 % less photon energy than the
+    file, 170Lu's 16 % and 2.6 %, and every tissue its photons reach gets
+    that much less.
 
   The beta spectra are the file's (the tables have none), and so are the
   radiations of spontaneous fission.
@@ -90,7 +98,8 @@ const cache = new WeakMap();
  * @returns {object}  as `em`, with the lines of the table, and
  *   printed: {lines, cutoff, listed, back: [photons, electrons, alphas]} --
  *   the file's lines, the cutoff used (a fraction), the radiations listed
- *   and the factor that puts each category's omitted energy back
+ *   and the factor by which each category's listed radiations carry its
+ *   omitted energy (1 + the omitted share)
  */
 export function printed38(em, A) {
   if (!em || !em.r) return em;
@@ -129,10 +138,12 @@ export function printed38(em, A) {
     cutoff += PRINTED_38.cutoff;
   }
 
-  // The omitted energy goes with the listed radiations of its category.
+  // The omitted energy goes with the listed radiations of its category, each
+  // stronger by the omitted share of the category's energy (the database's
+  // way, which keeps 1 - share^2 of it).
   const kept = [0, 0, 0];
   for (const x of listed) kept[x.cat] += x.en;
-  const back = total.map((t, c) => (kept[c] > 0 ? t / kept[c] : 1));
+  const back = total.map((t, c) => (kept[c] > 0 ? 1 + (t - kept[c]) / t : 1));
 
   const out = { p: [], e: [], b: [], a: [] };
   for (const x of listed) {
