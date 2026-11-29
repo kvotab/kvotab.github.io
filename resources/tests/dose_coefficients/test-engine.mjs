@@ -2122,6 +2122,22 @@ if (!SYSTEM || SYSTEM === '60') {
       }
       check(`ICRP 60 vs the ICRP database, nickel at every age and time: 63Ni's muscle within ${(1e5 * farM).toFixed(0)}e-5 and kidneys within ${(100 * farK).toFixed(2)} %, 59Ni's muscle within ${(1e5 * far59).toFixed(0)}e-5`, farM < 1.5e-4 && farK < 0.0015 && far59 < 3e-4, JSON.stringify({ farM, farK, far59 }));
     }
+    // Germanium: half of what leaves blood goes to "all other organs and
+    // tissues" (Publication 30), the rest of the body (GE_I30), which gives
+    // the kidneys nothing: 71Ge's kidneys and muscle and 68Ge's kidneys at
+    // every age and time within 0.15 %. By DCAL's reading, Ge.DEF's whole
+    // body, the adult's kidneys get 1.18 times the database's dose.
+    {
+      let farK = 0, farM = 0, far68 = 0;
+      for (const age of AGES_60) {
+        for (const x of await over('Ge-71', age, 'Kidneys')) farK = Math.max(farK, Math.abs(x - 1));
+        for (const x of await over('Ge-71', age, 'Muscle')) farM = Math.max(farM, Math.abs(x - 1));
+        for (const x of await over('Ge-68', age, 'Kidneys')) far68 = Math.max(far68, Math.abs(x - 1));
+      }
+      const dcal = (await over('Ge-71', 7300, 'Kidneys', {}, { icrp72: false })).at(-1);
+      check(`ICRP 60 vs the ICRP database, germanium at every age and time: 71Ge's kidneys within ${(100 * farK).toFixed(2)} % and muscle within ${(100 * farM).toFixed(2)} %, 68Ge's kidneys within ${(100 * far68).toFixed(2)} % (by DCAL's whole body the adult's kidneys ${dcal.toFixed(3)})`,
+        farK < 0.0015 && farM < 0.0015 && far68 < 0.0015 && dcal > 1.15, JSON.stringify({ farK, farM, far68, dcal }));
+    }
     // Iron: with its other soft tissues in the rest of the body the muscle,
     // liver, spleen and red marrow of the adult follow the database at every
     // time within 0.15 % after 55Fe and 59Fe (the spleen 1.23 of it on the

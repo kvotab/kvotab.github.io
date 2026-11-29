@@ -388,6 +388,17 @@ function readLng(file) {
     database's as the adult's do (55Fe's muscle 0.99997, 1.00000, 1.00000,
     1.00006 and 1.00029 at a day, a month, 1 year, 5 years and in the end;
     the adult's 0.99996, 0.99999, 1.00005, 1.00024, 1.00041).
+
+  And germanium, by ICRP 30: of what leaves blood half to the kidneys (0.02
+  d) and half "uniformly distributed throughout all other organs and tissues
+  of the body" (1 d). DCAL's Ge.DEF has that half in Body_Tis, the whole body
+  as one source, which irradiates the kidneys too; in the ICRP's
+  coefficients it is the rest of the body, which gives nothing to the
+  kidneys. With Body_Tis the kidneys got 1.18-1.26 times the database's dose
+  after every isotope (66Ge, 68Ge, 69Ge, 71Ge, 77Ge) at every age, building
+  up after the first day as that half decays, and every other tissue 0.99;
+  this way all are within 0.1 %. GE_I30 is Ge.DEF with Body_Tis read as
+  Other.
 */
 const INSTANT = 1e7; // d-1 out of blood where a model has no time there
 // The kidneys' share of the body's tissues at 3 months (the newborn's), 1, 5, 10 and 15 years and in the adult.
@@ -430,6 +441,16 @@ function iron69(fe) {
   return { title: 'Iron, ICRP 69', text: ['ICRP Publication 69, as used in ICRP Publication 72'], ages: fe.ages, ageNames: fe.ageNames, transfers, notes: '' };
 }
 
+/* Ge.DEF with its Body_Tis, "all other organs and tissues" beside the
+   kidneys, read as Other. */
+function germanium30(ge) {
+  const other = (name) => (name === 'Body_Tis' ? 'Other' : name);
+  const transfers = ge.transfers.map(([from, to, rates]) => [other(from), other(to), rates]);
+  if (transfers.filter(([from, to]) => from === 'Other' || to === 'Other').length !== 3
+    || !transfers.some(([from, to]) => from === 'Blood' && to === 'Kidneys')) throw new Error('Ge.DEF: the kidneys and Body_Tis, with one way into it and two out, expected');
+  return { title: 'Germanium, ICRP 30', text: ['ICRP Publication 30, as used in ICRP Publication 72'], ages: ge.ages, ageNames: ge.ageNames, transfers, notes: '' };
+}
+
 function icrp30Models(systemic) {
   const L = Math.LN2 / 0.25;
   const r = (half) => Math.LN2 / half;
@@ -466,6 +487,7 @@ function icrp30Models(systemic) {
     K_I30: part('Potassium, ICRP 30 Part 2', fromBlood(systemic.K.transfers, L), 2),
     F_I30: part('Fluorine, ICRP 30 Part 2', fromBlood(systemic.F.transfers, INSTANT), 2),
     TL_I30: part('Thallium, ICRP 30 Part 3', fromBlood(systemic.TL.transfers, INSTANT), 3),
+    GE_I30: germanium30(systemic.GE),
     NI_I72: nickel67(systemic.NI),
     FE_I72: iron69(systemic.FE),
   };

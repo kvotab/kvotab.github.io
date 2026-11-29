@@ -5259,3 +5259,51 @@ Tools in ~/Downloads/icrp-dc/icrpcd/ext: outliers.mjs (every nuclide off by
 more than a tolerance, its worst tissues), parts.mjs (photons,
 bremsstrahlung and electrons apart), betas.mjs and bremsq.mjs (which beta
 emitters a report gives bremsstrahlung).
+
+## Germanium's other organs and tissues: the rest of the body (2026-11-29)
+
+Ranked by what is left against the database (rank.mjs over r60-rnlung.json,
+leaving out what Help says is left on purpose), the largest gap that no
+documented difference covers was germanium: after every one of its isotopes
+(66Ge, 68Ge, 69Ge, 71Ge, 77Ge) the kidneys got 1.08-1.27 times the
+database's dose at every age and by every route, every other tissue 0.99.
+The kidneys were 1.07-1.10 on the first day and 1.18-1.26 from a week on
+(chain/diffT.mjs), so the excess came with germanium's slow half, not with
+the kidneys' own 0.02 d.
+
+ICRP 30's germanium goes half to the kidneys and half "uniformly distributed
+throughout all other organs and tissues of the body" (1 d). DCAL's Ge.DEF
+has that half in Body_Tis, which on this page, as in DCAL, is the whole
+body: it irradiates every target alike, the kidneys too, with their share
+of its mass. The ICRP's coefficients have it in the rest of the body, which
+gives a named organ nothing: Body_Tis read as Other on a copy of the engine
+(u230/bt2other.mjs) puts every tissue after 71Ge within 0.1 % at every age,
+swallowed and as Type M; a rough count gave as much (the kidneys' dose from
+their own 0.5 x 0.029 d over 0.299 kg against that from 0.5 x 1.44 d over
+69 kg: 1.22 for the adult).
+
+The other models with Body_Tis: those that have it alone, the whole body
+(AT, AU, BR, C, CL, C_CO, C_ORG, FR, K, S_ORG, TI, and the AU_I30 and K_I30
+files), are right as they are; nickel's, beside its kidneys, is read for
+Publication 67 already
+(NI_I72); AuPb.DEF's gold goes from blood to Body_Tis alone (its named
+organs are where gold is born from lead), so its Body_Tis is the whole
+body, as the database's gold has it. Germanium's is the one Body_Tis
+"beside" a named organ that blood feeds.
+
+**In the page**: gen-dose-icrp60.mjs germanium30 -> models.json GE_I30 (Ge.DEF
+with Body_Tis read as Other), which assemble60 takes for germanium as it
+takes the other _I30 files (DCAL's reading, icrp72: false, keeps Ge.DEF).
+The generator wrote every file byte for byte as committed before the change,
+and after it adds the one model. Help says so beside nickel and iron; the
+test: 71Ge's kidneys and muscle and 68Ge's kidneys at every age and time
+within 0.15 %, and by DCAL's reading the adult's kidneys 1.18.
+
+Every germanium isotope is within 1.3 % in every tissue (66Ge 1.31 %, 69Ge
+0.98 %, 67Ge 0.80 %, 77Ge 0.78 %, 78Ge 0.59 %, 68Ge 0.36 %, 75Ge 0.17 %,
+71Ge 0.14 %); what is left is the small intestine's wall at 5 years of age
+after an inhalation (1.008-1.013), the 5-year-old's table from before Oak
+Ridge's correction of 1994 that the page leaves alone.
+
+Tools in this session's scratchpad u230 (copied to
+~/Downloads/icrp-dc/icrpcd/chain): rank.mjs, bt2other.mjs.
