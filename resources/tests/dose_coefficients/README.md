@@ -5055,7 +5055,7 @@ section on Publication 71's two procedures). The lungs after Type F are
 after Type F comes from the rest of the body (chain/parts60.mjs).
 
 **Not followed**, as 212Po's and 214Po's half-lives are not (Help,
-Progeny: "The second is four half-lives"): the page keeps 35 ms. With it
+Progeny: "The second is decay data"): the page keeps 35 ms. With it
 the radon formed in the gut absorbed or not makes no difference (3.5e-4 of
 it would be), so the radon of uranium's chains keeps Rn.gf1's f1 of 0; that
 the database absorbs it, as after radium and unlike after 227Th, shows only
@@ -5148,10 +5148,55 @@ calculation for 223Ra, as 212Po's and 214Po's are their own in the chains
 with the parent's kinetics.
 
 **Not followed**, as the other three are not (Help, Progeny: "The second
-is four half-lives"). test-engine.mjs pins the gaps as they stand: after
+is decay data"). test-engine.mjs pins the gaps as they stand: after
 223Ra swallowed at 3 months the kidneys 0.691 on the first day and 0.889
 in all; after Type F the adult's lungs 1.100 and extrathoracic airways
 1.020; after 227Th swallowed at 3 months the muscle 1.003 on the first day.
 
 Tools in ~/Downloads/icrp-dc/icrpcd/chain: rnsum.mjs (radon chains with and
 without a variant, the worst tissue by age), pins.mjs (the pinned values).
+
+## 189Ir: the database leaves out 189mOs, not followed (2026-11-29)
+
+After 189Ir every tissue on the page was 2-4.5 % above the database at
+every age and by every route: the walls of the large intestine 1.042-1.045
+(lower) and 1.031-1.036 (upper), after Type F the liver, kidneys and spleen
+up to 1.043; e 1.032-1.037 swallowed, 1.027-1.032 after Type F and
+1.012-1.022 after Types M and S; the gonads, which get their dose from
+photons in the gut, within 0.5 %. Too many electrons, the right photons.
+
+**Read off the database** (chain/ir189.mjs and linkzero.mjs: the branch
+scaled on a copy of the engine): with the branch to 189mOs taken out every
+dose after 189Ir is within 0.1 % of the database at every age and by every
+route; with half of it they are 1-2 % above. Publication 38's index has
+189Ir decaying to 189mOs in 8.3 % of its transformations ("Ir-189 13.3d EC
+... 449 8.3000E-02"; 7.4 % in Publication 107); the isomer emits 28.9 keV
+of electrons and 1.8 keV of photons per transformation, 2.4 keV of
+electrons per transformation of 189Ir beside its own 49.4 keV. 189Ir's own
+table has none of the isomer's lines (17.8, 19.9 and 28.3 keV), so there is
+nothing counted twice. DCAL's batch case for 189Ir has no last member, and
+DCAL follows the isomer as the page does.
+
+- After 189Pt (10.9 h), whose chain runs through 189Ir, the same: the
+  page's kidneys after Type F 1.010, the lower large intestine swallowed
+  1.005; without the link from 189Ir to 189mOs within 0.1 %.
+- After 189Re (24.3 h), which decays to the same 189mOs in 24.1 % of its
+  transformations, the database follows the isomer: within 0.12 % with
+  it, 0.976 without.
+- No other chain shows it. Every member reached by a small branch
+  elsewhere (95mTc -> 95Tc, 101mRh -> 101Rh, 108mAg -> 108Ag, 193mHg ->
+  193Hg, 190nIr -> 190Ir, 126Sn -> 126Sb and the others that chain/smallb.mjs
+  lists) is followed, within 0.2 %, and 189Ir -> 189mOs is the only decay
+  by electron capture to an isomer through a partial branch among them
+  (83Rb -> 83mKr is a noble gas, with its own rule).
+
+So it is one link missing in the database's data, as the half-lives above
+are its own, and the page keeps Publication 38's branch. Help (Progeny,
+"The second is decay data: four half-lives and a branch") says so;
+test-engine.mjs pins the gaps as they stand (189Ir swallowed by the adult:
+the lower large intestine 1.043, e 1.034; after Type F the kidneys 1.039;
+189Pt after Type F the kidneys 1.010) and 189Re within 0.2 %.
+
+Tools in ~/Downloads/icrp-dc/icrpcd/chain: ir189.mjs (the branch as it is,
+out, halved), linkzero.mjs (one link of a chain scaled), smallb.mjs
+(members reached by small branches and their share of the energy).

@@ -2524,6 +2524,28 @@ if (!SYSTEM || SYSTEM === '60') {
       check(`ICRP 60 vs the ICRP database, 215Po with Publication 38's 1.78 ms (the database has 178 s after 223Ra, the true value after 227Th; not followed): after 223Ra swallowed at 3 months the kidneys ${v.kidneysDay.toFixed(3)} of the database's dose on the first day and ${v.kidneys.toFixed(3)} in all; after Type F the adult's lungs ${v.lungF.toFixed(3)} and the extrathoracic airways ${v.etF.toFixed(3)}; after 227Th swallowed at 3 months the muscle ${v.th227.toFixed(3)} on the first day`,
         near(v.kidneysDay, 0.691, 0.01) && near(v.kidneys, 0.889, 0.005) && near(v.lungF, 1.100, 0.005) && near(v.etF, 1.020, 0.003) && Math.abs(v.th227 - 1) < 0.01, JSON.stringify(v));
     }
+    // 189Ir decays to 189mOs in 8.3 % of its transformations (Publication
+    // 38; 7.4 % in Publication 107), and the database leaves the isomer out
+    // after 189Ir and after 189Pt, whose chain runs through it, while it
+    // follows it after 189Re (24.1 %). This page keeps the branch (Help,
+    // "Progeny"; without it every dose after 189Ir and 189Pt is within 0.1 %
+    // of the database, the test README has the trial). The gaps as they
+    // stand, for the adult: after 189Ir swallowed the lower large intestine
+    // 1.043 of the database's dose and e 1.034, after Type F the kidneys
+    // 1.039; after 189Pt as Type F the kidneys 1.010; after 189Re every
+    // tissue within 0.2 %. A check that fails if they move.
+    {
+      const adult = async (nuclide, route, type) => { await d60.prepare(nuclide);
+        const r = coefficients60(d60, recipe60(d60.cases, route, { nuclide, type }), [7300])[0];
+        const c = cd.rows.find((x) => x.nuclide === nuclide && x.route === route && (x.type || undefined) === type && x.age === 7300);
+        const end = (t) => (t === 'E' ? r.E : r.H[t]) / c.H[t].at(-1);
+        const keys = Object.keys(c.H).filter((k) => !/part|Remainder/.test(k) && c.H[k].at(-1) > 0 && (k === 'E' || r.H[k] > 0));
+        return { end, worst: Math.max(...keys.map((k) => Math.abs(end(k) - 1))) }; };
+      const g = await adult('Ir-189', 'ingestion'), f = await adult('Ir-189', 'inhalation', 'F'), pt = await adult('Pt-189', 'inhalation', 'F'), re = await adult('Re-189', 'ingestion');
+      const v = { lli: g.end('Lower large intestine'), e: g.end('E'), kidneysF: f.end('Kidneys'), pt189: pt.end('Kidneys'), re189: re.worst };
+      check(`ICRP 60 vs the ICRP database, 189Ir's branch to 189mOs (8.3 %) kept, which the database leaves out after 189Ir and 189Pt: after 189Ir swallowed by the adult the lower large intestine ${v.lli.toFixed(3)} of the database's dose and e ${v.e.toFixed(3)}, after Type F the kidneys ${v.kidneysF.toFixed(3)}; after 189Pt as Type F the kidneys ${v.pt189.toFixed(3)}; after 189Re, whose 189mOs the database follows, every tissue within ${(100 * v.re189).toFixed(2)} %`,
+        near(v.lli, 1.043, 0.003) && near(v.e, 1.034, 0.003) && near(v.kidneysF, 1.039, 0.003) && near(v.pt189, 1.010, 0.003) && v.re189 < 0.002, JSON.stringify(v));
+    }
     // Radon formed in the airways, moving as the parent does there and
     // leaving at 100 d-1 besides (model60.js): after 224Ra breathed in as
     // Type F, whose 220Rn lives 56 s, the lungs got 1.04-1.06 times the
