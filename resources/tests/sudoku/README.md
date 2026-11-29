@@ -22,7 +22,10 @@ graded at its file's level with the score written beside it, Beginner with
 36 clues or more, each level running from its gentlest to its hardest, no
 puzzle twice, and every lesson with puzzles to practise on and an example.
 New puzzles of each level come out at that level, the same for the same
-seed. The words: every technique named and described in both languages,
+seed. A puzzle read off a picture is tidied: digits that are not there (a
+clashing one, one leaving no solution) come out, the least sure first; a
+reading that can be solved stays as it is, and one too broken to mend is
+handed back as read. The words: every technique named and described in both languages,
 every lesson's techniques real, removals of the same cells said together.
 `SU_QUICK=1` runs a smaller sample.
 
@@ -34,8 +37,17 @@ holding no digit), then reads photos of puzzles that
 own (not the ones the reader learnt from; Python with numpy and Pillow,
 skipped without them): the grid found in 90 % of them or more, 99 % of the
 given digits read right or more, empty cells left empty, and two found
-grids in three read without a single mistake. `SU_PICTURES=<n>` draws more
-than the 60 it draws by default.
+grids in three read without a single mistake. Then frames as a phone's live
+camera hands them over (the drawing script's camera style: grain, a shake,
+a darker room, heavy compression, a lens's slight bend, a newspaper's other
+side showing through) of real puzzles from the library, read and tidied as
+the page does: the grid found where it is in 85 % of them or more and, in
+those, at most one digit left in an empty cell in ten frames, nine in ten
+read exactly and ready to play. (A grid whose border is bent away from the
+straight, by a sagging page or a lens, can be found a box short; it is then
+read wrong everywhere, which the review shows at a glance and Adjust the
+corners mends.) `SU_PICTURES=<n>` and `SU_CAMERA=<n>` draw more
+than the 60 and 40 it draws by default.
 
 The third drives the page in headless Chrome, with real key presses, mouse
 clicks and touches:
@@ -67,8 +79,11 @@ when solved), the lessons (27; the X-Wing's pattern and what it removes)
 and their practice (an empty answer refused, the right removals accepted,
 the next position, the answer shown, the practice kept), typing a puzzle
 in (checked, graded, played; too few digits said), pasted text, a photo
-chosen from a file and read (79 of 81 cells or more as drawn; skipped
-without numpy and Pillow or before the reader is trained), the settings
+of a real puzzle as a phone's camera sees it, chosen from a file and read
+(80 of 81 cells or more as drawn, nothing added in an empty cell, and
+ready to play when all 81 are right; skipped without numpy and Pillow or
+before the reader is trained), a planted digit that is not there taken
+out of a reading, the settings
 (Swedish kept over a reload, mistakes shown at once), printing (the
 printout built; `window.print` is a stub), sharing (the link copied, and
 the link opening the puzzle) are tried. Then the page at the sizes a phone

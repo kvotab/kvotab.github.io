@@ -14,7 +14,11 @@
   and books' and apps' grids in this Mac's fonts, at a slant, shadowed,
   blurred, grainy and JPEG-compressed, with a seed of their own so they are
   not the ones the reader was trained on. The grid must be found in most
-  of them and nearly every cell read right.
+  of them and nearly every cell read right. Last, frames as a phone's
+  camera hands them over (grain, a shake, a darker room, compression, a
+  newspaper's other side showing through), of real puzzles from the
+  library: read and tidied as the page does, few digits may be left in
+  cells that are empty, and most frames must come out exactly.
 */
 'use strict';
 const path = require('path');
@@ -23,6 +27,7 @@ const os = require('os');
 const { execFileSync } = require('child_process');
 const ROOT = path.resolve(__dirname, '../../..');
 const S = require(path.join(ROOT, 'resources/js/sudoku-scan.js'));
+const C = require(path.join(ROOT, 'resources/js/sudoku-core.js'));
 
 let checks = 0, failures = 0;
 function check(label, ok, detail) {
@@ -126,6 +131,44 @@ else {
   check('empty cells stay empty (at most one in 500 read as a digit)', falseDigits <= (cells - digits) / 500, `${falseDigits}`);
   check('two found grids in three or more read without a single mistake', whole >= found * 0.66, `${whole}/${found}`);
   fs.rmSync(dir, { recursive: true, force: true });
+
+  // Frames from a phone's camera, of real puzzles from the library: grainy,
+  // shaken a little, darker, compressed, the newspaper's other side showing
+  // through. Read, tidied as the page tidies them, and compared.
+  console.log('\n# a phone camera\'s frames of real puzzles');
+  const cam = fs.mkdtempSync(path.join(os.tmpdir(), 'su-cam-'));
+  const lines = [2, 3, 4, 5, 6].map((lv) => fs.readFileSync(path.join(ROOT, `resources/data/sudoku/l${lv}-00.txt`), 'utf8').split('\n')[lv * 11].slice(0, 81));
+  fs.writeFileSync(path.join(cam, 'puzzles.txt'), lines.join('\n') + '\n');
+  const m = +(process.env.SU_CAMERA || 40);
+  execFileSync('python3', [path.join(ROOT, 'scripts/train-sudoku-digits.py'), 'render', '--out', path.join(cam, 'p'), '--n', String(m), '--seed', '97531', '--style', 'camera', '--puzzles', path.join(cam, 'puzzles.txt')], { stdio: 'ignore' });
+  let got = 0, exact = 0, ready = 0, extra = 0, extraRaw = 0;
+  for (let k = 0; k < m; k++) {
+    const name = path.join(cam, 'p', String(k).padStart(5, '0'));
+    const { gray, w, h } = readPGM(name + '.pgm');
+    const truth = JSON.parse(fs.readFileSync(name + '.json', 'utf8'));
+    // the grid where it is (within 4 % of its side); a grid found wrong
+    // (its border bent away) is read wrong everywhere, which the review
+    // shows at a glance and Adjust the corners mends
+    const q = S.locate(gray, w, h);
+    const side = Math.hypot(truth.corners[1][0] - truth.corners[0][0], truth.corners[1][1] - truth.corners[0][1]);
+    if (!q || !q.every((p, i) => Math.hypot(p[0] - truth.corners[i][0], p[1] - truth.corners[i][1]) < side * 0.04)) continue;
+    const r = S.scan(gray, w, h, q);
+    got++;
+    const t = C.tidyReading(r.digits, r.conf);
+    let same = true;
+    for (let i = 0; i < 81; i++) {
+      if (!truth.digits[i] && r.digits[i]) extraRaw++;
+      if (!truth.digits[i] && t.digits[i]) extra++;
+      if (t.digits[i] !== truth.digits[i]) same = false;
+    }
+    if (same) exact++;
+    if (C.solve(t.digits, { limit: 2 }).count === 1) ready++;
+  }
+  check('the grid is found where it is in 85 % of the frames or more', got >= m * 0.85, `${got}/${m}`);
+  check('in those, after tidying, at most one digit in an empty cell in ten frames', extra <= got / 10, `${extraRaw} read, ${extra} left`);
+  check('nine in ten of those read exactly, after tidying', exact >= got * 0.9, `${exact}/${got}`);
+  check('...and are ready to play', ready >= got * 0.9, `${ready}/${got}`);
+  fs.rmSync(cam, { recursive: true, force: true });
 }
 
 console.log(`\n${checks - failures}/${checks} checks passed`);

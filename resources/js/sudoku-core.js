@@ -370,6 +370,34 @@ const SU_CORE = (() => {
     return out;
   }
 
+  // ── A puzzle read off a picture ───────────────────────────────────────────
+
+  // A sudoku has no clashes and a solution. A reading that has clashes, or
+  // no solution, holds a digit that is not there (a speck or a smudge taken
+  // for one) or one read wrong: the least sure digits come out, one at a
+  // time, a clashing one first, until the puzzle can be solved again (six at
+  // most; if that does not do it, the reading stands as it was). Returns
+  // { digits, removed: Map cell -> digit taken out }.
+  function tidyReading(digits, conf) {
+    const d = Int8Array.from(digits);
+    const removed = new Map();
+    const solvable = () => {
+      if (conflicts(d).size) return false;
+      return solve(d, { limit: 1, nodeCap: 60000 }).count !== 0;   // -1, gave up: no guessing
+    };
+    for (let k = 0; k < 6 && !solvable(); k++) {
+      const clash = [...conflicts(d)];
+      const pool = clash.length ? clash : Array.from({ length: 81 }, (_, i) => i).filter((i) => d[i]);
+      let pick = -1;
+      for (const i of pool) if (d[i] && (pick < 0 || conf[i] < conf[pick])) pick = i;
+      if (pick < 0) break;
+      removed.set(pick, d[pick]);
+      d[pick] = 0;
+    }
+    if (!solvable()) return { digits: Int8Array.from(digits), removed: new Map() };
+    return { digits: d, removed };
+  }
+
   // ── Names ─────────────────────────────────────────────────────────────────
 
   const cellName = (i) => `r${ROW[i] + 1}c${COL[i] + 1}`;
@@ -381,6 +409,7 @@ const SU_CORE = (() => {
     rng, hash,
     solve, solutionCount, isUnique,
     fullGrid, orbits, dig, SYMMETRIES, transform,
+    tidyReading,
     cellName,
   };
 })();

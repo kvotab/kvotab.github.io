@@ -8,7 +8,7 @@
    with { result } or { error }.
    ========================================================================== */
 /* global SU_CORE, SU_GEN, SU_SCAN */
-importScripts('./sudoku-core.js?v=20261129', './sudoku-logic.js?v=20261129', './sudoku-gen.js?v=20261129', './sudoku-scan.js?v=20261129');
+importScripts('./sudoku-core.js?v=20261129b', './sudoku-logic.js?v=20261129', './sudoku-gen.js?v=20261129', './sudoku-scan.js?v=20261129b');
 
 self.onmessage = (e) => {
   const m = e.data || {};

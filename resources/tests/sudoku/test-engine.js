@@ -61,6 +61,20 @@ check('the node cap gives up with count -1', capped.count === -1);
 check('conflicts: both cells of a clash', (() => { const c = C.conflicts(broken); return c.has(0) && c.has(2); })());
 check('candidates: a filled cell has none, r1c3 has 1 2 4', (() => { const c = C.candidates(p1); return c[0] === 0 && C.DIGITS[c[2]].join('') === '124'; })());
 
+section('tidying a puzzle read off a picture');
+{
+  const q = Int8Array.from(p1); q[2] = 5; q[3] = 9;     // a digit that clashes, and one that leaves no solution
+  const conf = new Float32Array(81).fill(0.99); conf[2] = 0.6; conf[3] = 0.7;
+  const r = C.tidyReading(q, conf);
+  check('digits that are not there come out, the least sure first', C.format(r.digits, '0') === P1 && r.removed.get(2) === 5 && r.removed.get(3) === 9);
+  const same = C.tidyReading(p1, new Float32Array(81).fill(0.95));
+  check('a reading that can be solved stays as it is', C.format(same.digits, '0') === P1 && same.removed.size === 0);
+  const hopeless = Int8Array.from(p1);
+  for (let i = 0; i < 81; i++) if (!hopeless[i]) { hopeless[i] = 5; }   // fives everywhere: more than six would have to go
+  const h = C.tidyReading(hopeless, new Float32Array(81).fill(0.9));
+  check('a reading too broken to mend is handed back as read', C.format(h.digits) === C.format(hopeless) && h.removed.size === 0);
+}
+
 section('random grids and digging');
 const rand = C.rng(12345);
 const g1 = C.fullGrid(rand);

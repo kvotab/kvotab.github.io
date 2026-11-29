@@ -478,16 +478,13 @@ async def picture(p):
         print('skipped: no digit reader (resources/data/sudoku/digits.json)')
         return
     tmp = Path(tempfile.mkdtemp(prefix='su-pic-'))
-    subprocess.run([sys.executable, str(ROOT / 'scripts/train-sudoku-digits.py'), 'render', '--out', str(tmp), '--n', '6', '--seed', '20261129'], check=True, stdout=subprocess.DEVNULL)
+    # a real puzzle, as a phone's camera sees it
+    subprocess.run([sys.executable, str(ROOT / 'scripts/train-sudoku-digits.py'), 'render', '--out', str(tmp), '--n', '1', '--seed', '20261129',
+                    '--style', 'camera', '--puzzle', P1], check=True, stdout=subprocess.DEVNULL)
     from PIL import Image
-    best = None
-    for k in range(6):
-        truth = json.loads((tmp / f'{k:05d}.json').read_text())
-        png = tmp / f'{k:05d}.png'
-        Image.open(tmp / f'{k:05d}.pgm').save(png)
-        if best is None:
-            best = (png, truth)
-    png, truth = best
+    truth = json.loads((tmp / '00000.json').read_text())
+    png = tmp / '00000.png'
+    Image.open(tmp / '00000.pgm').save(png)
     await p.click('#su-tile-import') if (await p.state())['view'] == 'home' else None
     await p.call('Page.setInterceptFileChooserDialog', {'enabled': False})
     doc = await p.call('DOM.getDocument')
@@ -499,8 +496,15 @@ async def picture(p):
         got = (await p.state())['review']['digits']
         want = ''.join(str(d) if d else '.' for d in truth['digits'])
         right = sum(1 for a, b in zip(got, want) if a == b)
-        check('...cell by cell as drawn (at least 79 of 81)', right >= 79, True)
+        check('...cell by cell as drawn, nothing added in an empty cell (at least 80 of 81)', right >= 80 and all(not (w == '.' and g != '.') for g, w in zip(got, want)), True)
         print(f'      read {right}/81 cells right')
+        if right == 81:
+            check('...and ready to play', await p.js("!document.getElementById('su-review-play').disabled"), True)
+    # a reading with a speck taken for a digit: the doubtful digit comes out, shown small
+    await p.js(f"SU.test.review('{P1}')")
+    planted = P1[:2] + '5' + P1[3:]
+    tidied = await p.js(f"SU.test.tidy('{planted}', Array.from({{length: 81}}, (_, i) => i === 2 ? 0.5 : 0.99))")
+    check('a digit that is not there comes out of a reading', tidied['digits'] == P1.replace('0', '.') and tidied['removed'] == [[2, 5]], True)
     await p.shot('picture-review')
 
 

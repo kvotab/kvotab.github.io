@@ -16,7 +16,11 @@ The page's own reader (resources/js/sudoku-scan.js, run in Node by
 scripts/sudoku-scan-dump.mjs) then finds each grid, straightens it and cuts
 out the cells it takes for digits, so the network learns from exactly what
 the reader will hand it: 28 x 28 pictures, labelled 1-9, or 0 for a mark
-that is not a given digit (a note, a speck, a piece of line).
+that is no digit at all (a speck, a stroke, a piece of line, the paper's
+grain or its other side showing through, forced out of empty cells). Notes
+are left out: after scaling, a small note 5 is a 5, and the reader tells
+notes from digits by their size and their neighbours before the network
+sees them.
 
 The network is small (two 5 x 5 convolutions of 8 and 16 filters, each
 followed by a 2 x 2 maximum, then 64 units and 10 outputs; about 20,000
@@ -114,7 +118,7 @@ def homography(src, dst):
     return np.append(h, 1).reshape(3, 3)
 
 
-def draw_grid(rng, fonts, G, dark):
+def draw_grid(rng, fonts, G, dark, puzzle=None):
     """A flat grid picture (G x G), its digits (81, 0 empty) and the size of a cell."""
     paper = rng.randint(14, 40) if dark else rng.randint(225, 255)
     ink = rng.randint(200, 245) if dark else rng.randint(0, 70)
@@ -141,6 +145,7 @@ def draw_grid(rng, fonts, G, dark):
     size = int(cp * rng.uniform(0.45, 0.8))
     f = get_font(font, max(8, size))
     digits = [0] * 81
+    kinds = [''] * 81        # d a digit, n notes, s a speck or stroke, '' empty
     fill = rng.uniform(0.22, 0.5)
     user_ink = rng.randint(60, 140) if not dark else rng.randint(140, 200)
     note_font = get_font(rng.choice(fonts), max(6, int(cp * rng.uniform(0.18, 0.27))))
@@ -148,14 +153,21 @@ def draw_grid(rng, fonts, G, dark):
         r, c = divmod(i, 9)
         x0, y0 = c * cp, r * cp
         u = rng.random()
+        if puzzle is not None:
+            # a real puzzle's clues where it has them, and in its empty cells
+            # what an empty cell may hold
+            u = 0 if puzzle[i] else fill + rng.random() * (1 - fill)
         if u < fill:
-            k = rng.randint(1, 9)
+            k = puzzle[i] if puzzle is not None else rng.randint(1, 9)
             digits[i] = k
             colour = ink if rng.random() < 0.85 else user_ink
             jx, jy = rng.uniform(-0.07, 0.07) * cp, rng.uniform(-0.07, 0.07) * cp
-            if not text(d, (x0 + cp / 2 + jx, y0 + cp / 2 + jy), str(k), f, colour):
+            if text(d, (x0 + cp / 2 + jx, y0 + cp / 2 + jy), str(k), f, colour):
+                kinds[i] = 'd'
+            else:
                 digits[i] = 0
         elif u < fill + 0.06:
+            kinds[i] = 'n'
             # notes: small candidates in their 3 x 3 places
             for k in range(1, 10):
                 if rng.random() < 0.45:
@@ -163,6 +175,7 @@ def draw_grid(rng, fonts, G, dark):
                     ny = y0 + ((k - 1) // 3 + 0.5) * cp / 3
                     text(d, (nx, ny), str(k), note_font, rng.choice([ink, user_ink, (ink + paper) // 2]))
         elif u < fill + 0.09:
+            kinds[i] = 's'
             # a speck or a short stroke
             px, py = x0 + rng.uniform(0.2, 0.8) * cp, y0 + rng.uniform(0.2, 0.8) * cp
             if rng.random() < 0.5:
@@ -185,7 +198,7 @@ def draw_grid(rng, fonts, G, dark):
         hw = max(0.5, wgt / 2)
         d.rectangle([p - hw, -edge / 2, p + hw, G + edge / 2], fill=col)
         d.rectangle([-edge / 2, p - hw, G + edge / 2, p + hw], fill=col)
-    return img, digits, paper, ink
+    return img, (digits, kinds), paper, ink
 
 
 def page_background(rng, W, H, paper, ink, fonts, dark):
@@ -211,12 +224,64 @@ def page_background(rng, W, H, paper, ink, fonts, dark):
     return img
 
 
-def render_sample(rng, fonts):
-    # a page or a screen, its long side at most 1400 pixels
-    W, H = rng.choice([(1200, 1600), (1600, 1200), (1080, 1440), (900, 1200), (750, 1334), (800, 1730), (1400, 1050)])
-    dark = rng.random() < 0.15
+def show_through(rng, W, H, fonts):
+    """What a newspaper's other side prints, seen through the paper: lines of
+    text and a block or two, mirrored and blurred; 0 paper .. 1 ink."""
+    layer = Image.new('L', (W, H), 255)
+    d = ImageDraw.Draw(layer)
+    f = get_font(rng.choice(fonts), rng.randint(14, 34))
+    letters = 'abcdefghijklmnopqrstuvwxyz     ABCDEFGHIJ0123456789'
+    y = rng.randint(0, 20)
+    while y < H:
+        line = ''.join(rng.choice(letters) for _ in range(rng.randint(40, 140)))
+        try:
+            d.text((rng.randint(0, 30), y), line, font=f, fill=0)
+        except OSError:
+            pass
+        y += f.size + rng.randint(3, 12)
+    for _ in range(rng.randint(0, 3)):
+        x0, y0 = rng.randrange(W), rng.randrange(H)
+        d.rectangle([x0, y0, x0 + rng.randint(60, 400), y0 + rng.randint(40, 300)], fill=rng.randint(0, 140))
+    layer = layer.transpose(Image.FLIP_LEFT_RIGHT).filter(ImageFilter.GaussianBlur(rng.uniform(0.7, 2.2)))
+    return 1 - np.asarray(layer, dtype=np.float32) / 255
+
+
+def barrel(a, k, quad):
+    """A lens's barrel (k > 0) or pincushion (k < 0) distortion of the picture,
+    and where the grid's corners land in it."""
+    H, W = a.shape
+    cx, cy = (W - 1) / 2, (H - 1) / 2
+    norm = math.hypot(cx, cy)
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    u, v = (xx - cx) / norm, (yy - cy) / norm
+    f = 1 + k * (u * u + v * v)
+    sx, sy = cx + u * f * norm, cy + v * f * norm
+    x0 = np.clip(np.floor(sx).astype(int), 0, W - 2)
+    y0 = np.clip(np.floor(sy).astype(int), 0, H - 2)
+    ax, ay = np.clip(sx - x0, 0, 1), np.clip(sy - y0, 0, 1)
+    out = (a[y0, x0] * (1 - ax) + a[y0, x0 + 1] * ax) * (1 - ay) + (a[y0 + 1, x0] * (1 - ax) + a[y0 + 1, x0 + 1] * ax) * ay
+    moved = []
+    for px, py in quad:
+        ox, oy = px, py
+        for _ in range(30):
+            uu, vv = (ox - cx) / norm, (oy - cy) / norm
+            ff = 1 + k * (uu * uu + vv * vv)
+            ox, oy = cx + (px - cx) / ff, cy + (py - cy) / ff
+        moved.append((ox, oy))
+    return out, moved
+
+
+def render_sample(rng, fonts, style='mixed', puzzle=None):
+    camera = style == 'camera' or (style == 'mixed' and rng.random() < 0.35)
+    if camera:
+        # a frame from a phone's camera, as the live camera hands it over
+        W, H = rng.choice([(1280, 720), (720, 1280), (1920, 1080), (1080, 1920), (960, 720), (720, 960)])
+    else:
+        # a page or a screen, its long side at most 1400 pixels
+        W, H = rng.choice([(1200, 1600), (1600, 1200), (1080, 1440), (900, 1200), (750, 1334), (800, 1730), (1400, 1050)])
+    dark = rng.random() < (0.03 if camera else 0.15)
     G = rng.randint(420, 900)
-    grid, digits, paper, ink = draw_grid(rng, fonts, G, dark)
+    grid, (digits, kinds), paper, ink = draw_grid(rng, fonts, G, dark, puzzle)
     page = page_background(rng, W, H, paper, ink, fonts, dark)
     # where the grid lands: a size, a turn, a slant
     short = min(W, H)
@@ -240,6 +305,14 @@ def render_sample(rng, fonts):
     maskimg = Image.new('L', (G, G), 255).transform((W, H), Image.PERSPECTIVE, tuple(coeffs), resample=Image.BILINEAR, fillcolor=0)
     page.paste(warped, (0, 0), maskimg)
     a = np.asarray(page, dtype=np.float32)
+    if camera:
+        # the paper: its other side showing through, and its grain
+        if not dark and rng.random() < 0.75:
+            a = a * (1 - rng.uniform(0.04, 0.2) * show_through(rng, W, H, fonts))
+        coarse = np.asarray(Image.fromarray((np.random.default_rng(rng.randrange(1 << 30)).random((max(2, H // 40), max(2, W // 40))) * 255).astype(np.uint8)).resize((W, H), Image.BICUBIC), dtype=np.float32) / 255 - 0.5
+        a = a + coarse * rng.uniform(4, 14) + np.random.default_rng(rng.randrange(1 << 30)).normal(0, rng.uniform(1.5, 5), a.shape)
+        if rng.random() < 0.6:
+            a, quad = barrel(a, rng.uniform(-0.03, 0.04), quad)
     # light: a slope across the page and perhaps a shadow
     yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
     gx, gy = rng.uniform(-1, 1), rng.uniform(-1, 1)
@@ -250,17 +323,26 @@ def render_sample(rng, fonts):
     a = a * light
     lo, hi = rng.uniform(0, 30), rng.uniform(215, 255)
     a = lo + (hi - lo) * np.clip(a, 0, 255) / 255
+    if camera:
+        # exposure: a camera in a room often makes the page darker and flatter
+        gain, gamma = rng.uniform(0.55, 1.05), rng.uniform(0.8, 1.4)
+        a = 255 * (np.clip(a, 0, 255) / 255) ** gamma * gain
     img = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8))
     if rng.random() < 0.7:
         img = img.filter(ImageFilter.GaussianBlur(rng.uniform(0.2, 1.6)))
     a = np.asarray(img, dtype=np.float32)
-    a += np.random.default_rng(rng.randrange(1 << 30)).normal(0, rng.uniform(0, 7), a.shape)
+    if camera and rng.random() < 0.5:
+        # a hand's shake: the picture smeared a few pixels one way
+        n = rng.randint(2, 5)
+        dx, dy = rng.choice([(1, 0), (0, 1), (1, 1), (1, -1)])
+        a = sum(np.roll(np.roll(a, k * dy, 0), k * dx, 1) for k in range(n)) / n
+    a += np.random.default_rng(rng.randrange(1 << 30)).normal(0, rng.uniform(5, 12) if camera else rng.uniform(0, 7), a.shape)
     img = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8))
-    if rng.random() < 0.7:
+    if camera or rng.random() < 0.7:
         buf = io.BytesIO()
-        img.save(buf, 'JPEG', quality=rng.randint(45, 95))
+        img.save(buf, 'JPEG', quality=rng.randint(35, 75) if camera else rng.randint(45, 95))
         img = Image.open(io.BytesIO(buf.getvalue())).convert('L')
-    return img, quad, digits
+    return img, quad, (digits, kinds)
 
 
 def cmd_render(args):
@@ -269,15 +351,25 @@ def cmd_render(args):
     fonts = font_list()
     rng = random.Random(args.seed)
     k = 0
+    def cells_of(text):
+        cells = [ch for ch in text if ch in '0123456789.']
+        if len(cells) != 81:
+            sys.exit(f'a puzzle wants 81 cells: {text[:40]}...')
+        return [int(ch) if ch.isdigit() else 0 for ch in cells]
+    puzzles = []
+    if args.puzzle:
+        puzzles = [cells_of(args.puzzle)]
+    if args.puzzles:
+        puzzles = [cells_of(line[:81]) for line in Path(args.puzzles).read_text().splitlines() if line.strip()]
     while k < args.n:
-        s = render_sample(rng, fonts)
+        s = render_sample(rng, fonts, args.style, puzzles[k % len(puzzles)] if puzzles else None)
         if not s:
             continue
-        img, quad, digits = s
+        img, quad, (digits, kinds) = s
         name = out / f'{k:05d}'
         img.save(str(name) + '.pgm')
         with open(str(name) + '.json', 'w') as f:
-            json.dump({'corners': quad, 'digits': digits}, f)
+            json.dump({'corners': quad, 'digits': digits, 'kinds': ''.join(c or '.' for c in kinds)}, f)
         k += 1
     print(f'rendered {args.n} pictures in {out} ({len(fonts)} faces)')
 
@@ -454,6 +546,10 @@ def main():
     r.add_argument('--out', required=True)
     r.add_argument('--n', type=int, default=200)
     r.add_argument('--seed', type=int, default=1)
+    r.add_argument('--puzzle', help='81 cells (0 or . empty): draw this puzzle rather than random digits')
+    r.add_argument('--puzzles', help='a file of puzzles, one a line (81 cells first): drawn in turn')
+    r.add_argument('--style', choices=('mixed', 'camera', 'print'), default='mixed',
+                   help='camera: every picture a frame from a phone camera; print: none; mixed: about a third')
     t = sub.add_parser('train')
     t.add_argument('--data', required=True)
     t.add_argument('--out', default=str(OUT_MODEL))

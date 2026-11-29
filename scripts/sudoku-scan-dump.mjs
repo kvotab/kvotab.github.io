@@ -50,6 +50,7 @@ if (evalMode) S.setModel(JSON.parse(fs.readFileSync(path.join(ROOT, 'resources/d
 
 const files = fs.readdirSync(dir).filter((f) => f.endsWith('.pgm')).sort();
 const records = [];
+let forcedNeg = 0;
 let found = 0, missed = 0, digitsTotal = 0, extra = 0, cellsRight = 0, cellsTotal = 0, puzzlesRight = 0, digitCellsRight = 0;
 const confusions = {};
 for (const f of files) {
@@ -60,7 +61,7 @@ for (const f of files) {
   const ok = q && q.every((p, k) => Math.hypot(p[0] - truth.corners[k][0], p[1] - truth.corners[k][1]) < side * 0.04);
   if (ok) found++;
   const corners = ok ? q : truth.corners;
-  const r = S.scan(gray, w, h, evalMode && !ok ? q : corners, { samples: !evalMode });
+  const r = S.scan(gray, w, h, evalMode && !ok ? q : corners, { samples: !evalMode, cells: !evalMode });
   if (evalMode) {
     if (!r) { cellsTotal += 81; continue; }
     let all = true;
@@ -73,16 +74,27 @@ for (const f of files) {
     if (all) puzzlesRight++;
     continue;
   }
+  const kinds = truth.kinds || '';
+  const put = (label, s) => {
+    const rec = new Uint8Array(785);
+    rec[0] = label;
+    for (let k = 0; k < 784; k++) rec[k + 1] = Math.round(Math.max(0, Math.min(1, s[k])) * 255);
+    records.push(rec);
+  };
   for (let i = 0; i < 81; i++) {
     const s = r.samples[i];
     const want = truth.digits[i];
     if (want) digitsTotal++;
-    if (!s) { if (want) missed++; continue; }
-    if (!want) extra++;
-    const rec = new Uint8Array(785);
-    rec[0] = want;
-    for (let k = 0; k < 784; k++) rec[k + 1] = Math.round(Math.max(0, Math.min(1, s[k])) * 255);
-    records.push(rec);
+    // notes are told from digits before the network: never a "no digit" lesson
+    if (kinds[i] === 'n') continue;
+    if (s) { if (!want) extra++; put(want, s); }
+    else if (want) missed++;
+    // what an empty cell's grain, show-through or speck looks like when a
+    // mark is forced out of it: "no digit" (one empty cell in eight)
+    if (!want && (kinds[i] === 's' || (i * 7 + records.length) % 8 === 0)) {
+      const forced = S.forcedMark(r.cells[i]);
+      if (forced) { put(0, forced); forcedNeg++; }
+    }
   }
 }
 const pct = (a, b) => (b ? (100 * a / b).toFixed(2) : '–') + ' %';
@@ -93,5 +105,5 @@ if (evalMode) {
 } else {
   const out = Buffer.concat(records.map((r) => Buffer.from(r)));
   if (append) fs.appendFileSync(outArg, out); else fs.writeFileSync(outArg, out);
-  console.log(`${files.length} pictures: grid found ${pct(found, files.length)}; ${records.length} cells cut (${extra} with no given digit); digits missed ${missed} of ${digitsTotal} (${pct(missed, digitsTotal)})`);
+  console.log(`${files.length} pictures: grid found ${pct(found, files.length)}; ${records.length} cells (${extra} cut with no given digit, ${forcedNeg} forced out of empty cells); digits missed ${missed} of ${digitsTotal} (${pct(missed, digitsTotal)})`);
 }

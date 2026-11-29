@@ -19,7 +19,12 @@
                               scripts/train-sudoku-digits.py on pictures that
                               script draws itself).
 
-   A light-on-dark picture (a phone in dark mode) is turned over first.
+   Whether the grid is light on dark (a phone in dark mode) is read off the
+   straightened grid itself: its cells are mostly empty, so its most common
+   level is the ground. Marks far fainter than the grid's printed digits
+   (the paper's grain, a newspaper's other side showing through, a camera's
+   noise) are not taken for digits. SU_CORE.tidyReading then takes out a
+   doubtful digit that would make the puzzle impossible.
    ========================================================================== */
 
 const SU_SCAN = (() => {
@@ -405,15 +410,35 @@ const SU_SCAN = (() => {
     const H = squareToQuad(q);
     const out = new Uint8Array(size * size);
     const m = margin || 0;
+    const k = (1 + 2 * m) / size;
+    // four samples to a pixel: a camera's grain averages out, and a picture
+    // larger than the grid is not read through gaps
     for (let y = 0; y < size; y++) {
-      const v = (y + 0.5) / size * (1 + 2 * m) - m;
       for (let x = 0; x < size; x++) {
-        const u = (x + 0.5) / size * (1 + 2 * m) - m;
-        const [sx, sy] = mapH(H, u, v);
-        out[y * size + x] = sample(gray, w, h, sx, sy);
+        let s = 0;
+        for (let sy = 0; sy < 2; sy++) {
+          const v = (y + 0.25 + sy * 0.5) * k - m;
+          for (let sx = 0; sx < 2; sx++) {
+            const u = (x + 0.25 + sx * 0.5) * k - m;
+            const p = mapH(H, u, v);
+            s += sample(gray, w, h, p[0], p[1]);
+          }
+        }
+        out[y * size + x] = s / 4;
       }
     }
     return out;
+  }
+
+  // Whether the straightened grid is light on dark: its cells are mostly
+  // empty, so the most common level is the ground, and a ground darker
+  // than the middle of the picture's range is a dark one.
+  function darkGround(img) {
+    const hist = new Uint32Array(256);
+    for (let i = 0; i < img.length; i++) hist[img[i]]++;
+    const at = (f) => { let c = 0; const t = img.length * f; for (let v = 0; v < 256; v++) { c += hist[v]; if (c >= t) return v; } return 255; };
+    const lo = at(0.03), mid = at(0.5), hi = at(0.97);
+    return mid < (lo + hi) / 2;
   }
 
   // Even out the lighting of the straightened grid: each pixel against the
@@ -519,7 +544,12 @@ const SU_SCAN = (() => {
   function digitOf(cell) {
     return markOf(cell, 0.5, 0.22) || markOf(cell, 0.68, 0.32);
   }
-  function markOf(cell, level, least) {
+  // For training only (scripts/sudoku-scan-dump.mjs): the biggest mark in a
+  // cell however faint or small, as the reader would scale it.
+  function forcedMark(cell) {
+    return markOf(cell, 0.62, 0.1, true);
+  }
+  function markOf(cell, level, least, forced) {
     const n = CELL;
     const m = Math.round(n * 0.1);
     const vals = [];
@@ -527,7 +557,7 @@ const SU_SCAN = (() => {
     vals.sort((a, b) => a - b);
     const paper = vals[Math.floor(vals.length * 0.85)];
     const ink = vals[Math.floor(vals.length * 0.02)];
-    if (paper - ink < 30) return null;
+    if (paper - ink < (forced ? 8 : 30)) return null;
     const cut = ink + (paper - ink) * level;
     const mask = new Uint8Array(n * n);
     for (let y = m; y < n - m; y++) for (let x = m; x < n - m; x++) if (cell[y * n + x] < cut) mask[y * n + x] = 1;
@@ -556,18 +586,18 @@ const SU_SCAN = (() => {
     let best = null;
     for (const g of marks.values()) {
       const bh = g.y1 - g.y0 + 1, bw = g.x1 - g.x0 + 1;
-      if (bh < n * least || g.n < n * n * 0.01) continue;  // a note or a speck
-      if (bw > n * 0.78 || bh > n * 0.82) continue;        // a line, not a digit
+      if (bh < n * least || g.n < n * n * (forced ? 0.003 : 0.01)) continue;  // a note or a speck
+      if (!forced && (bw > n * 0.78 || bh > n * 0.82)) continue;        // a line, not a digit
       const cx = (g.x0 + g.x1) / 2, cy = (g.y0 + g.y1) / 2;
       const dist = Math.hypot(cx - n / 2, cy - n / 2);
-      if (dist > n * 0.26) continue;
+      if (dist > n * (forced ? 0.4 : 0.26)) continue;
       const score = g.n - dist * 4;
       if (!best || score > best.score) best = Object.assign({ score }, g);
     }
     if (!best) return null;
     // a short mark among other small ones is a cell of notes (its middle
     // note a 5), not a digit
-    if (best.y1 - best.y0 + 1 < n * 0.34) {
+    if (!forced && best.y1 - best.y0 + 1 < n * 0.34) {
       let others = 0;
       for (const g of marks.values()) if (g !== best && g.y1 - g.y0 + 1 >= n * 0.08 && g.n >= 6) others++;
       if (others >= 2) return null;
@@ -575,8 +605,19 @@ const SU_SCAN = (() => {
     const { x0, y0, x1, y1 } = best;
     const keep = best.ids;
     const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+    // how dark the mark's strokes are: the paper less the mean of its darkest
+    // third (scan() weighs it against the other marks of the same grid)
+    const inkVals = [];
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (keep.has(label[y * n + x])) inkVals.push(cell[y * n + x]);
+    inkVals.sort((a, b) => a - b);
+    const third = Math.max(1, Math.floor(inkVals.length / 3));
+    let core = 0;
+    for (let k = 0; k < third; k++) core += inkVals[k];
+    core /= third;
     const scale = 20 / Math.max(bw, bh);
     const out = new Float32Array(784);
+    out.strength = paper - core;
+    out.height = bh / n;
     const ox = 14 - bw * scale / 2, oy = 14 - bh * scale / 2;
     for (let y = 0; y < 28; y++) {
       for (let x = 0; x < 28; x++) {
@@ -676,42 +717,55 @@ const SU_SCAN = (() => {
 
   const SIZE = 9 * CELL;
   const MARGIN = 0.03;
+  // Marks under 40 % of the ink of the grid's darkest are not printed digits: the
+  // paper's grain, its other side showing through, a shadow's edge.
+  const FAINT = 0.4;
+
   function scan(gray0, w, h, corners, opts) {
-    let gray = gray0;
-    if (polarity(gray)) gray = invert(gray);
     const q = corners || locate(gray0, w, h);
     if (!q) return null;
     const size = Math.round(SIZE * (1 + 2 * MARGIN));
-    const raw = warp(gray, w, h, q, size, MARGIN);
+    let raw = warp(gray0, w, h, q, size, MARGIN);
+    if (darkGround(raw)) raw = invert(raw);
     const img = flatten(raw, size);
     const lat = gridLattice(img, size, MARGIN);
     const digits = new Int8Array(81), conf = new Float32Array(81);
     const samples = (opts && opts.samples) ? [] : null;
+    const cells = (opts && opts.cells) ? [] : null;
+    const marks = new Array(81).fill(null);
     for (let r = 0; r < 9; r++) {
       for (let c = 0; c < 9; c++) {
         const quad = [lat.pt(r, c), lat.pt(r, c + 1), lat.pt(r + 1, c + 1), lat.pt(r + 1, c)];
         const cell = cellImage(img, size, quad, CELL);
-        const d = digitOf(cell);
-        const i = r * 9 + c;
-        if (samples) samples.push(d);
-        if (!d) { conf[i] = 1; continue; }
-        const p = classify(d);
-        if (!p) { conf[i] = 0; continue; }
-        let k = 0;
-        for (let j = 1; j < p.length; j++) if (p[j] > p[k]) k = j;
-        digits[i] = k;
-        conf[i] = p[k];
+        if (cells) cells.push(cell);
+        marks[r * 9 + c] = digitOf(cell);
       }
+    }
+    const strengths = marks.filter(Boolean).map((d) => d.strength).sort((a, b) => a - b);
+    const darkest = strengths.length ? strengths[Math.floor((strengths.length - 1) * 0.9)] : 0;
+    for (let i = 0; i < 81; i++) {
+      let d = marks[i];
+      if (d && d.strength < darkest * FAINT) d = null;
+      if (samples) samples.push(d);
+      if (!d) { conf[i] = 1; continue; }
+      const p = classify(d);
+      if (!p) { conf[i] = 0; continue; }
+      let k = 0;
+      for (let j = 1; j < p.length; j++) if (p[j] > p[k]) k = j;
+      digits[i] = k;
+      // a mark only a little darker than the cut is less sure
+      const weight = Math.min(1, (d.strength / Math.max(1, darkest) - FAINT) / 0.25);
+      conf[i] = p[k] * (0.6 + 0.4 * weight);
     }
     // the straightened picture without its margin, for the page to show
     const inner = Math.round(size / (1 + 2 * MARGIN));
     const off = Math.round((size - inner) / 2);
     const view = new Uint8Array(inner * inner);
     for (let y = 0; y < inner; y++) for (let x = 0; x < inner; x++) view[y * inner + x] = img[(y + off) * size + x + off];
-    return { corners: q, digits: Array.from(digits), conf: Array.from(conf), warped: { data: view, size: inner }, samples };
+    return { corners: q, digits: Array.from(digits), conf: Array.from(conf), warped: { data: view, size: inner }, samples, cells };
   }
 
-  return { toGray, locate, scan, setModel, ready, classify, digitOf, warp, squareToQuad, mapH, CELL };
+  return { toGray, locate, scan, setModel, ready, classify, digitOf, forcedMark, warp, squareToQuad, mapH, CELL };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = SU_SCAN;

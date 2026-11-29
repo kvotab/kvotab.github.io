@@ -87,6 +87,8 @@ const SU = (() => {
       allCount: '{n} steps found', previewBack: 'Back to my game', stepPlace: '{cell} = {d}', stepElim: '−{list}',
       scanReading: 'Reading the picture…', scanNoGrid: 'No sudoku grid was found in the picture. Try another, or adjust the corners by hand.',
       scanRead: '{n} digits read. Tap a cell to correct it; cells the reader was unsure of are marked.', scanCheck: 'Check the digits against the picture.',
+      scanTidied: '{n} doubtful digits were left out, as they made the puzzle impossible: each shows small in its cell. Tap the cell and the digit to put one back.',
+      scanTidiedOne: 'One doubtful digit was left out, as it made the puzzle impossible: it shows small in its cell. Tap the cell and the digit to put it back.',
       scanUnique: 'One solution: ready to play.', scanNone: 'No solution: some digit is read wrong. Compare with the picture.', scanMany: 'More than one solution: a digit may be missing.',
       cameraNo: 'The camera is not available here. Take a photo instead.', cameraAim: 'Aim at the sudoku: the whole grid, straight on.', cameraFound: 'Grid found: hold still…',
       photoCaption: 'The grid as read', modelLoading: 'Loading the digit reader…',
@@ -164,6 +166,8 @@ const SU = (() => {
       allCount: '{n} steg hittade', previewBack: 'Tillbaka till mitt spel', stepPlace: '{cell} = {d}', stepElim: '−{list}',
       scanReading: 'Läser bilden…', scanNoGrid: 'Inget sudokurutnät hittades i bilden. Prova en annan, eller justera hörnen för hand.',
       scanRead: '{n} siffror lästa. Tryck på en ruta för att rätta; rutor som läsaren var osäker på är markerade.', scanCheck: 'Jämför siffrorna med bilden.',
+      scanTidied: '{n} osäkra siffror togs bort, eftersom pusslet inte gick att lösa med dem: var och en syns liten i sin ruta. Tryck på rutan och siffran för att sätta tillbaka en.',
+      scanTidiedOne: 'En osäker siffra togs bort, eftersom pusslet inte gick att lösa med den: den syns liten i sin ruta. Tryck på rutan och siffran för att sätta tillbaka den.',
       scanUnique: 'En lösning: klart att spela.', scanNone: 'Ingen lösning: någon siffra är fel läst. Jämför med bilden.', scanMany: 'Mer än en lösning: en siffra kan saknas.',
       cameraNo: 'Kameran går inte att använda här. Ta ett foto i stället.', cameraAim: 'Sikta på pusslet: hela rutnätet, rakt framifrån.', cameraFound: 'Rutnätet hittat: håll still…',
       photoCaption: 'Rutnätet som det lästes', modelLoading: 'Laddar sifferläsaren…',
@@ -1433,7 +1437,7 @@ const SU = (() => {
   function getWorker() {
     if (worker !== null) return worker;
     try {
-      worker = new Worker('./resources/js/sudoku-worker.js?v=20261129');
+      worker = new Worker('./resources/js/sudoku-worker.js?v=20261129b');
       worker.onmessage = (e) => {
         const job = workerJobs.get(e.data.id);
         if (!job) return;
@@ -1949,7 +1953,9 @@ const SU = (() => {
       return;
     }
     review.corners = res.corners;
-    review.digits = Int8Array.from(res.digits);
+    const tidy = tidyReading(res.digits, res.conf);
+    review.digits = tidy.digits;
+    review.removed = tidy.removed;
     review.conf = Float32Array.from(res.conf);
     review.warped = res.warped;
     review.sel = -1;
@@ -1966,7 +1972,7 @@ const SU = (() => {
   function loadModel() {
     if (SU_SCAN.ready()) return Promise.resolve();
     if (!modelPromise) {
-      modelPromise = fetch(DATA + 'digits.json?v=20261129').then((r) => r.json()).then((m) => {
+      modelPromise = fetch(DATA + 'digits.json?v=20261129b').then((r) => r.json()).then((m) => {
         SU_SCAN.setModel(m);
         return inWorker({ model: m }, 10000).catch(() => null);
       }).catch(() => { modelPromise = null; });
@@ -1988,11 +1994,15 @@ const SU = (() => {
       $('su-review-caption').textContent = '';
     }
   }
+  const tidyReading = (digits, conf) => C.tidyReading(digits, conf);
+
   function drawReview() {
     if (!review || !review.digits) return;
     const unsure = new Set();
+    const notes = new Uint16Array(81);
     for (let i = 0; i < 81; i++) if (review.digits[i] && review.conf[i] < 0.9) unsure.add(i);
-    reviewBoard.update({ values: review.digits, givens: review.digits, notes: new Uint16Array(81), colours: null, selected: review.sel, peers: false, conflicts: C.conflicts(review.digits), unsure });
+    if (review.removed) for (const [i, dg] of review.removed) if (!review.digits[i]) { notes[i] = BIT[dg]; unsure.add(i); }
+    reviewBoard.update({ values: review.digits, givens: review.digits, notes, colours: null, selected: review.sel, peers: false, conflicts: C.conflicts(review.digits), unsure });
   }
   function sayReview(text, cls) {
     const el = $('su-review-say');
@@ -2001,18 +2011,22 @@ const SU = (() => {
   }
   function judgeReview() {
     const n = C.filled(review.digits);
+    let left = 0;
+    if (review.removed) for (const [i] of review.removed) if (!review.digits[i]) left++;
+    const read = t('scanRead', { n }) + (left ? ' ' + (left === 1 ? t('scanTidiedOne') : t('scanTidied', { n: left })) : '');
     $('su-review-play').disabled = true;
-    if (C.conflicts(review.digits).size) { sayReview(t('scanRead', { n }) + ' ' + t('clash'), 'is-bad'); return; }
+    if (C.conflicts(review.digits).size) { sayReview(read + ' ' + t('clash'), 'is-bad'); return; }
     const r = C.solve(review.digits, { limit: 2, nodeCap: 200000 });
-    if (r.count === 1) { sayReview(t('scanRead', { n }) + ' ' + t('scanUnique'), 'is-good'); $('su-review-play').disabled = false; }
-    else if (r.count === 0) sayReview(t('scanRead', { n }) + ' ' + t('scanNone'), 'is-bad');
-    else sayReview(t('scanRead', { n }) + ' ' + t('scanMany'), 'is-bad');
+    if (r.count === 1) { sayReview(read + ' ' + t('scanUnique'), 'is-good'); $('su-review-play').disabled = false; }
+    else if (r.count === 0) sayReview(read + ' ' + t('scanNone'), 'is-bad');
+    else sayReview(read + ' ' + t('scanMany'), 'is-bad');
   }
   function reviewTap(i) { if (!review) return; review.sel = i; drawReview(); }
   function reviewPress(d) {
     if (!review || review.sel < 0) return;
     review.digits[review.sel] = review.digits[review.sel] === d ? 0 : d;
     review.conf[review.sel] = 1;
+    if (review.removed) review.removed.delete(review.sel);
     drawReview();
     judgeReview();
   }
@@ -2123,13 +2137,37 @@ const SU = (() => {
     $('su-camera-say').textContent = t('cameraFound');
     if (camStable >= 4) cameraShoot();
   }
+  // How sharp a frame is: the energy of its edges (a Laplacian) on a small
+  // grey copy. A hand's shake blurs digits into smudges and specks.
+  function sharpness(canvas) {
+    const w = 320, h = Math.max(1, Math.round(canvas.height * 320 / canvas.width));
+    const small = document.createElement('canvas');
+    small.width = w; small.height = h;
+    const cx = small.getContext('2d', { willReadFrequently: true });
+    cx.drawImage(canvas, 0, 0, w, h);
+    const g = SU_SCAN.toGray(cx.getImageData(0, 0, w, h).data, w, h);
+    let e = 0;
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      const l = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - w] - g[i + w];
+      e += l * l;
+    }
+    return e / (w * h);
+  }
   async function cameraShoot() {
     const video = $('su-video');
     if (!video.videoWidth) return;
     clearInterval(camTimer);
-    const cv = document.createElement('canvas');
-    cv.width = video.videoWidth; cv.height = video.videoHeight;
-    cv.getContext('2d').drawImage(video, 0, 0);
+    // three frames a moment apart, and the sharpest of them
+    let cv = null, best = -1;
+    for (let k = 0; k < 3; k++) {
+      if (k) await new Promise((r) => setTimeout(r, 110));
+      const frame = document.createElement('canvas');
+      frame.width = video.videoWidth; frame.height = video.videoHeight;
+      frame.getContext('2d').drawImage(video, 0, 0);
+      const sh = sharpness(frame);
+      if (sh > best) { best = sh; cv = frame; }
+    }
     stopCamera();
     const img = await loadImage(cv.toDataURL('image/jpeg', 0.92));
     importStage('review');
@@ -2295,7 +2333,7 @@ const SU = (() => {
         'The techniques are known by the names the solving community uses for them, as on HoDoKu’s technique pages (hodoku.sourceforge.net).',
       ]],
       ['From a photo', [
-        'Take a photo of a printed sudoku, choose a picture or a screenshot, or aim the live camera: the page finds the grid, straightens it and reads the digits. Check them against the picture, correct a cell by tapping it, and play. If the grid is not found, drag its corners by hand. The picture is read on your device and never sent anywhere.',
+        'Take a photo of a printed sudoku, choose a picture or a screenshot, or aim the live camera: the page finds the grid, straightens it and reads the digits. The live camera takes the sharpest of three frames once the grid holds still. Marks much fainter than the printed digits (the paper’s grain, the other side of a newspaper showing through) are not taken for digits, and a digit that would make the puzzle impossible is left out and shown small in its cell, ringed, to be put back with a tap if it is really there. Check the digits against the picture, correct a cell by tapping it, and play. If the grid is not found, drag its corners by hand. The picture is read on your device and never sent anywhere.',
         'Paste text: 81 cells in reading order, with 0 or . for an empty cell.',
       ]],
       ['Keys', [
@@ -2325,7 +2363,7 @@ const SU = (() => {
         'Teknikerna har de namn som lösare världen över använder, som på HoDoKus tekniksidor (hodoku.sourceforge.net).',
       ]],
       ['Från ett foto', [
-        'Fotografera ett tryckt sudoku, välj en bild eller en skärmbild, eller sikta med kameran direkt: sidan hittar rutnätet, rätar upp det och läser siffrorna. Jämför med bilden, rätta en ruta genom att trycka på den, och spela. Hittas inte rutnätet kan du dra hörnen för hand. Bilden läses på din enhet och skickas aldrig någonstans.',
+        'Fotografera ett tryckt sudoku, välj en bild eller en skärmbild, eller sikta med kameran direkt: sidan hittar rutnätet, rätar upp det och läser siffrorna. Kameran tar den skarpaste av tre bilder när rutnätet står still. Märken som är mycket svagare än de tryckta siffrorna (papperets struktur, en tidnings baksida som lyser igenom) tas inte för siffror, och en siffra som skulle göra pusslet olösligt lämnas bort och visas liten i sin ruta, inringad, så att du kan sätta tillbaka den med ett tryck om den verkligen står där. Jämför med bilden, rätta en ruta genom att trycka på den, och spela. Hittas inte rutnätet kan du dra hörnen för hand. Bilden läses på din enhet och skickas aldrig någonstans.',
         'Klistra in text: 81 rutor i läsordning, med 0 eller . för en tom ruta.',
       ]],
       ['Tangenter', [
@@ -2787,7 +2825,7 @@ const SU = (() => {
       settings: Object.assign({}, S()),
       practice: practice ? { tech: practice.step.t, steps: practice.steps.length, solved: practice.solved, sel: practice.sel, removed: [...practice.removed].map(([i, m]) => [i, DIGITS[m]]), placed: [...practice.placed] } : null,
       lesson: lesson ? { id: lesson.def.id, step: lesson.step ? lesson.step.t : null, level: lesson.level } : null,
-      review: review && review.digits ? { digits: C.format(review.digits), corners: review.corners } : null,
+      review: review && review.digits ? { digits: C.format(review.digits), corners: review.corners, removed: review.removed ? [...review.removed] : [] } : null,
       create: { values: C.format(create.values), sel: create.sel, result: create.result ? { level: create.result.level } : null },
       libLevel, libPage, analysisSteps: analysisSteps.length,
     };
@@ -2800,7 +2838,8 @@ const SU = (() => {
     lib: () => LIB.index,
     tick,
     practiceAnswer() { return practice ? practice.steps.map((s) => ({ place: s.place, elim: s.elim })) : null; },
-    review: (digits) => { review = review || {}; review.digits = C.parse(digits); review.conf = new Float32Array(81).fill(1); if (!reviewBoard) reviewBoard = B.create($('su-review-boardhost'), { id: 'review' }); importStage('review'); drawReview(); judgeReview(); return true; },
+    review: (digits) => { review = review || {}; review.digits = C.parse(digits); review.conf = new Float32Array(81).fill(1); review.removed = new Map(); if (!reviewBoard) reviewBoard = B.create($('su-review-boardhost'), { id: 'review' }); importStage('review'); drawReview(); judgeReview(); return true; },
+    tidy: (digits, conf) => { const r = tidyReading(C.parse(digits), Float32Array.from(conf)); return { digits: C.format(r.digits), removed: [...r.removed] }; },
   };
 
   return { init, inspect, test, t };
