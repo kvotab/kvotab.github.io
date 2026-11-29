@@ -5994,3 +5994,73 @@ by age), rounds.mjs (the printed values rounded to, by table), all3.mjs
 (the rules one by one), c1.mjs and th18.mjs (Table C.1 by the model, the
 σg 1.8 row), extnow.mjs (external exposure against FGR 15 and 12 in bands
 of 0.1-1 %).
+
+## 228Ra: the parent's pools foreign to radium formed through thorium (2026-11-29)
+
+The annex and the OIR Data Viewer asked the same for adults: after 228Ra the
+tissues of the rest of the body (muscle, brain, bladder and gut walls,
+thyroid) 0.38 % below the page, the named organs exact; the annex 0.27 % at
+5 years and 0.13 % at 1 year, nothing at 3 months, 10 and 15 years (read
+before as radium's uptake into ST0 "clipped").
+
+Rule switches on the radium set, each run at the six ages (runsw.mjs and
+switches*.mjs in the tools below): only those acting on radium's slow soft
+tissue ST2 move the rest of the body alone. 228Ra stays in ST2 for years;
+the actinium formed there is in a pool of its own (to blood at 1.39 d-1),
+the thorium formed from it too (0.462 d-1), and the 224Ra formed from that
+thorium the page put into radium's own ST2: the place was radium's, and an
+isotope of the parent's element took the parent's pools as its own when it
+was formed through other members. There it stays (0.00038 d-1) and decays
+in the rest of the body. Formed as in another element's soft tissue it goes
+to blood at 6.98 d-1 (Publication 137 para 716): the adult's muscle 0.43 %
+and the 5-year-old's 0.29 % lower, and in the viewer 228Ra's rms over the
+organs 0.285 -> 0.037 %.
+
+The rule: OPTIONS103.sameElement 'progeny' made the parent's soft-tissue
+pools foreign to the ground state formed from an isomer taken in, formed
+there directly; now also to an isotope of the parent's element formed there
+through other members (model103.js placeSpec: the condition that it is
+formed from the parent itself is gone). Publication 137's three rates,
+actinium 1.386, thorium 0.462 and radium 6.98 d-1, are each the element's
+ST0 to blood, and "into the element's own ST0" was tried too: the same 224Ra,
+but the decays count as that member's own rest of the body, and 225Ra
+(225Ac formed in radium's soft tissue) comes out 0.5-3 % off. Not that.
+
+| | before | after |
+| --- | --- | --- |
+| annex, organ doses more than 0.2 % off | 589 | 358 |
+| annex, more than 0.1 % off | 1,868 | 1,690 |
+| annex 228Ra, more than 0.2 % / 0.1 % off | 234 / 388 | 3 / 210 |
+| annex 228Ra, rms | 0.121 % | 0.071 % |
+| viewer 228Ra, rms / e | 0.285 / 0.029 % | 0.037 / 0.006 % |
+| viewer 214Pb (210Pb through Bi and Po), rms | 0.008 % | 0.001 % |
+| viewer 244Pu (240Pu through U and Np), rms | 0.014 % | 0.004 % |
+
+Over the whole annex nothing else moves beyond the fourth figure (214Pb,
+214Bi, 227Ra) and no effective dose moves; in the viewer 14 of 572 nuclides
+move, the others at the third decimal (232Th's largest organ value 0.044 ->
+0.052 %).
+
+Left of 228Ra: the rest of the body 0.09, 0.11, 0.03, 0.19, 0.09 and 0.05 %
+above the page (annex over page) at the six ages, the kidneys, liver and
+spleen 0.05-0.17 % below. That is the signature of 224Ra's own open gap:
+taken in, the rest of the body 0.12-0.27 % above, the kidneys 0.09-0.19 %
+below, straight in radium's share of soft tissue u (the muscle about 0.345 -
+0.225 u %, u = 0.33, 0.73, 0.80, 0.59, 0.35 and 1 of the adult's), and
+224Ra's chain gives three quarters of 228Ra's dose. The "clipped" shape was
+the two, of opposite signs, cancelling at 3 months, 10 and 15 years. Radon
+formed in the body passing from blood into soft tissue (a test, not Publication
+137 para 711) gives 224Ra's rest of the body but the kidneys up, not down.
+(Publication 158 Table 33.2 prints "Cort bone surf to Exch trab bone vol";
+226Ra exact at every age shows the calculation has the cortical volume.)
+
+Tests (test-engine.mjs): 224Ra formed from thorium where 228Ra's ST2 was is
+not in radium's ST2 and goes to blood at 6.98 d-1; with local/inmop.json,
+the muscle, brain, thyroid and bladder wall of adults and 5-year-olds after
+228Ra within 0.06 % by injection and swallowed.
+
+Tools in ~/Downloads/icrp-dc/icrpcd/ra228: now.mjs (one case against the
+annex, organ by organ), scan.mjs (several nuclides, a few organs), members.mjs
+(the dose by chain member), flows.mjs (an assembled system's transfers by
+age), runsw.mjs with switches.mjs, switches2.mjs and switches3.mjs, viewer.mjs,
+fine.mjs (two annex runs in bands of 0.1 and 0.2 %).

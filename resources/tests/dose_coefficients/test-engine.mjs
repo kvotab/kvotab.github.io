@@ -871,6 +871,35 @@ if (!SYSTEM || SYSTEM === '103') {
       asProgeny.kind === 'spec' && near(rate(asProgeny.progeny?.model, 'Plasma', 'Skin')?.at(-1) ?? rate(asProgeny.progeny?.model, 'Blood', 'Skin')?.at(-1), 0.09, 1e-9)
       && asParent.kind === 'mirror' && asParent.of === 0, `${asProgeny.kind}, ${asParent.kind} of ${asParent.of}`);
   }
+  {
+    // The parent's pools stay foreign to an isotope of its element formed through other members (OPTIONS103.sameElement):
+    // 224Ra formed from the thorium formed from the actinium formed in 228Ra's slow soft tissue goes to blood at 6.98 d-1
+    // (Publication 137 para 716), not into radium's own ST2.
+    await d103.prepare('Ra-228');
+    const sys = assemble103(d103, { nuclide: 'Ra-228', route: 'injection', cutoff: 1e-4, intakeAge: 9125 });
+    const nm = (c) => `${sys.members[sys.comps[c].member].name}/${sys.comps[c].name}`;
+    const born = sys.decays.find((x) => nm(x.from) === 'Th-228/ST2 (Ra-228) (Ac-228)' && /^Ra-224\//.test(nm(x.to)));
+    const out = born ? sys.transfers.filter((t) => t.from === born.to).map((t) => `${t.to < 0 ? 'out' : nm(t.to)} ${t.rates.at(-1)}`) : [];
+    check('228Ra: 224Ra formed from thorium where 228Ra\'s ST2 was is not in radium\'s ST2; it goes to blood at 6.98 d-1',
+      !!born && nm(born.to) !== 'Ra-224/ST2' && out.length === 1 && out[0] === 'Ra-224/Blood 6.98', `${born ? nm(born.to) : 'none'}: ${out.join(', ')}`);
+    const ref = local('inmop.json');
+    if (ref) {
+      // Against the annex: the soft tissues of the rest of the body for adults and 5-year-olds, by injection and swallowed.
+      const AGES = [100, 365, 1825, 3650, 5475, 7300], T = { Muscle: 'Muscle', Brain: 'Brain', Thyroid: 'Thyroid', Bladder: 'UB_wall' };
+      let worst = 0;
+      const rows = [];
+      for (const route of ['injection', 'ingestion']) {
+        const r = coefficients103(d103, { nuclide: 'Ra-228', route, cutoff: 1e-4 }, AGES), C = ref.nuclides['Ra-228'][route][0];
+        for (const [t, o] of Object.entries(T)) for (const a of [2, 5]) {
+          const q = r[a].H.M[t] / C.hM[a][ref.organs.indexOf(o)] - 1;
+          worst = Math.max(worst, Math.abs(q));
+          rows.push(`${route} ${t} ${AGES[a]} ${(100 * q).toFixed(3)} %`);
+        }
+      }
+      check(`228Ra against the annex: the muscle, brain, thyroid and bladder wall of adults and 5-year-olds within ${(100 * worst).toFixed(2)} % by injection and swallowed (into radium's ST2: up to 0.39 %)`,
+        worst < 0.0006, rows.join('; '));
+    }
+  }
   const ga = await modelOf('Zn-72', 'Ga-72');
   check('gallium formed from zinc: blood to the bone surfaces 0.75 d-1 before adulthood, 0.5 for adults, the total outflow 5 d-1 at every age',
     ga.ages.length === 6 && near(rate(ga, 'Blood', 'Trab bone surf')[0], 0.75, 1e-9) && near(rate(ga, 'Blood', 'Trab bone surf')[5], 0.5, 1e-9)

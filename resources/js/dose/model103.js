@@ -221,7 +221,11 @@ export const OPTIONS103 = {
                           // Viewer: 235mU, whose 235U then has the skin, marrow and gonads of uranium as a
                           // progeny: the female's skin 0.944 and the bone surface 0.98-0.99 of the viewer's
                           // with the parent's kinetics, every tissue 1.000 so; 242mAm: skin and the tissues
-                          // of the rest 1.03, 0.99-1.01 so
+                          // of the rest 1.03, 0.99-1.01 so. The pools stay foreign to such an isotope formed
+                          // through other members: 224Ra formed from the thorium formed from the actinium
+                          // formed in 228Ra's slow soft tissue (ST2) goes to blood at 6.98 d-1 (Publication
+                          // 137 para 716), not into radium's own ST2 for years. Into ST2, the muscle after
+                          // 228Ra was 1.0038 of the viewer's and the annex's adult's, 1.0027 at 5 years
   marrowShare: 'named',   // the marrow's share of another member's rest of the body, where a member's model
                           // has the marrow of trabecular and cortical bone: 'named' = as those two regions
                           // (the same mass as red and yellow marrow, divided otherwise, with other S), as
@@ -762,8 +766,9 @@ export function assemble103(data, spec) {
     const same = spec.sameName ?? true;
     const sameOther = spec.sameOther === 'progeny' ? (place.member ?? src.member) !== 0 : (spec.sameOther ?? rules.sameOther);
     // (The pools of the nuclide taken in are foreign even to an isotope of its
-    // own element that is formed from it as a progeny: sameElement.)
-    const own = place.el === m.el && !(rules.sameElement === 'progeny' && src.member === 0 && place.member === 0);
+    // own element that is formed from it as a progeny, directly or through
+    // other members: sameElement.)
+    const own = place.el === m.el && !(rules.sameElement === 'progeny' && place.member === 0);
     const pooled = src.region === 'Other' && !own && !sameOther;
     // A pool of its model that is another element's pool of another name (poolNames, by "El:name"):
     // polonium's one soft-tissue compartment is the "ST1" of Publication 137 para 652, and polonium formed in
