@@ -5516,3 +5516,71 @@ adult bone surface within 0.2 % after Types F and M.
 
 Tools in ~/Downloads/icrp-dc/icrpcd/chain: horizon.mjs (the chains that a
 horizon changes), sharescan.mjs (members near the cut, by horizon).
+
+## 83mKr: the fifth the body keeps moves as its parent does (2026-11-29)
+
+Ranked again after the horizon (u230/rank2.mjs: rank.mjs leaving out
+47Sc, 48Sc, 131Sb and 233Np too), the top is the early stop -- 21
+nuclides with children's series cut short (245Am, 246Bk, 243Pu, 238Am,
+244mAm, 238Np, 246mAm, 233Np, 240Am, 245Pu, 246Pu, 244Am, 239Np, 250mEs,
+239Am, 238Cm, 245Bk, 250Bk, 240Np, 236mNp, 241Cm; rank.mjs's list had
+20, some of them others), Help's "some twenty", left on purpose. Next came
+83Br, off in 13 of its 18 case-ages: e 1.013-1.015 swallowed, the stomach
+wall 1.015-1.019 by every route.
+
+Its daughter 83mKr (1.83 h) is the only noble gas among bromine's
+daughters, and bromine's other isotopes agree but for the 5-year-old's
+small intestine after an inhalation (the table from before Oak Ridge's
+correction; 80Br and 80mBr within 0.15 %). Publication 30's rule, as
+DCAL's manual has it: "20% of 83mKr (T1/2 = 1.83 h) produced from 83Rb
+decays at the site of production and the remaining 80% escapes from the
+body", which the page took as the fifth staying in the compartment where
+it is formed. The krypton gives 2.4-2.5 % of every tissue's dose after 83Br.
+Backed out tissue by tissue (u230/krfit.mjs: each tissue with the fifth and
+without, the fraction the database implies), every tissue but the gut's
+wants 0.244 swallowed and 0.220 as Type F, the stomach 0.06-0.08, the
+small intestine 0.15-0.19: the database's krypton is less in the stomach's
+contents and more in the body than a fifth staying put, and more so
+swallowed. Escaping wholly (the stomach 0.993, the lower large intestine
+0.965), a fifth everywhere but the gut's contents (the upper large
+intestine 2 % off), all of it staying (the stomach 1.11): none.
+
+The fifth moving as the bromine does -- with the contents, absorbed from
+the small intestine by bromine's f1, in blood and the body's tissues, in
+the airways by the parent's model -- is what the doses show (a copy of the
+engine, KRMOVE): of the krypton formed in the stomach's contents
+9.09/(9.09 + 24) = 27 % decays there before the stomach empties (the 6 %
+of the fifth the stomach wants over the fifth: 0.06/0.2 = 30 %), and most
+of the rest is absorbed and decays in the body (about 400 transformations
+per becquerel swallowed, where the tissues want 416 more than the page
+had). It is how a gas the body keeps wholly moves already (125Xe, followed
+by 125I, with the parent's model), and 83Rb, whose krypton forms in the
+tissues where rubidium stays, hardly notices. Worst tissue against the
+database, before -> after (r60-h50full.json, r60-kr.json):
+
+| | swallowed | Type F | Type M | Type S |
+| --- | --- | --- | --- | --- |
+| 83Br | 1.0189 -> 1.0015 | 1.0165 -> 1.0014 | 1.0164 -> 1.0015 | - |
+| 83Se | 0.9874 -> 1.0014 | 0.9923 -> 1.0039 | 0.9805 -> 1.0015 | 0.9796 -> 1.0016 |
+| 83Rb | 1.0069 -> 0.9959 | 0.9960 -> 0.9959 | | |
+
+83Se (22 min), whose chain runs through 83Br, was a gap of its own: the
+lower large intestine 0.980-0.993, the kidneys and testes 0.987-0.993;
+its Type F residue (1.0039) is the 5-year-old's small intestine, the
+table from before Oak Ridge's correction. 83Sr changes by less than 1e-4.
+
+**In the page**: model60.js nobleGasRule marks the fractions of a gas the
+body keeps in part (83mKr's fifth; 222Rn's 30 % in bone, which no ICRP 72
+case reaches) as moving, and assemble60 gives such a member the parent's
+transfers, in the airways too, the branching to it scaled by the
+fraction; 220Rn and the shorter-lived, which decay where they are formed,
+stay so. DCAL's reading keeps the fifth where it is formed. Over the whole
+database (r60-kr.json against r60-h50full.json) only 83Br, 83Se, 83Rb and
+83Sr changed: 48 case-ages moved by more than 0.2 %, all nearer. Help: the
+ninth of the things that follow the database. Test: 83Br swallowed and
+Type F every tissue within 0.2 % at 3 months and for the adult (the
+stomach 1.017 by DCAL's reading), 83Se Type S's lower large intestine
+within 0.2 %, 83Rb swallowed within 0.5 %.
+
+Tools in ~/Downloads/icrp-dc/icrpcd/chain: krfit.mjs (the fraction of
+83mKr each tissue implies), rank2.mjs.

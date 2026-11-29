@@ -2660,6 +2660,31 @@ if (!SYSTEM || SYSTEM === '60') {
       check(`ICRP 60 vs the ICRP database, 131Sb's chain on antimony's model and 131Te's 131mXe leaving the body: after 131Te swallowed the bone surface within ${(100 * v.te131).toFixed(2)} % at every age and time; after 131Sb as Type F every tissue within ${(100 * v.F).toFixed(2)} % at 3 months and for the adult, swallowed every tissue within ${(100 * v.other).toFixed(2)} % but the bone surface, ${v.bs100.toFixed(3)} of the database's dose at 3 months and ${v.bs.toFixed(3)} for the adult (${v.week.toFixed(3)} by a week, ${v.month.toFixed(3)} by a month)`,
         v.te131 < 0.002 && v.F < 0.01 && v.other < 0.004 && near(v.bs100, 0.987, 0.003) && near(v.bs, 0.968, 0.003) && v.week > 0.99 && v.month < 0.98, JSON.stringify(v));
     }
+    // The fifth of 83mKr that the body keeps moves as its parent does
+    // (model60.js nobleGasRule). After 83Br swallowed and breathed in as
+    // Type F every tissue within 0.2 % at 3 months and for the adult (by
+    // DCAL's reading, the krypton staying where it is formed, the adult's
+    // stomach wall 1.017 times the database's dose after an ingestion);
+    // after 83Se, whose chain runs through 83Br, breathed in as Type S the
+    // adult's lower large intestine within 0.2 % (0.98 staying); after 83Rb,
+    // whose krypton forms in the tissues, every tissue within 0.5 %.
+    {
+      const at = (nuclide, route, type, age, opt = {}) => { const r = coefficients60(d60, { ...recipe60(d60.cases, route, { nuclide, type }), ...opt }, [age])[0];
+        const c = cd.rows.find((x) => x.nuclide === nuclide && x.route === route && (x.type || undefined) === type && x.age === age);
+        const keys = Object.keys(c.H).filter((k) => !/part|Remainder/.test(k) && c.H[k].at(-1) > 0 && (k === 'E' || r.H[k] > 0));
+        const end = (t) => (t === 'E' ? r.E : r.H[t]) / c.H[t].at(-1);
+        return { end, worst: Math.max(...keys.map((k) => Math.abs(end(k) - 1))) }; };
+      await d60.prepare('Br-83');
+      const br = Math.max(...[['ingestion', undefined], ['inhalation', 'F']].flatMap(([route, type]) => [100, 7300].map((age) => at('Br-83', route, type, age).worst)));
+      const brDcal = at('Br-83', 'ingestion', undefined, 7300, { icrp72: false }).end('Stomach');
+      await d60.prepare('Se-83');
+      const se = at('Se-83', 'inhalation', 'S', 7300).end('Lower large intestine');
+      await d60.prepare('Rb-83');
+      const rb = Math.max(...[100, 7300].map((age) => at('Rb-83', 'ingestion', undefined, age).worst));
+      const v = { br, brDcal, se, rb };
+      check(`ICRP 60 vs the ICRP database, the fifth of 83mKr the body keeps moving as its parent does: after 83Br swallowed and as Type F every tissue within ${(100 * br).toFixed(2)} % at 3 months and for the adult (by DCAL's reading, staying where it is formed, the adult's stomach wall ${brDcal.toFixed(3)} after an ingestion); after 83Se as Type S the adult's lower large intestine ${se.toFixed(4)}; after 83Rb swallowed every tissue within ${(100 * rb).toFixed(2)} %`,
+        br < 0.002 && brDcal > 1.012 && Math.abs(se - 1) < 0.002 && rb < 0.005, JSON.stringify(v));
+    }
     // Radon formed in the airways, moving as the parent does there and
     // leaving at 100 d-1 besides (model60.js): after 224Ra breathed in as
     // Type F, whose 220Rn lives 56 s, the lungs got 1.04-1.06 times the

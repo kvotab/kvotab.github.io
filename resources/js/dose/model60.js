@@ -355,7 +355,8 @@ export function assemble60(data, spec) {
      ICRP 30 that DCAL's ACTACAL applies (ORNL/TM-2001/190, 9.1 and 9.3.2).
      A gas that "decays at the site of production" keeps the compartments it
      is born in and moves nowhere; one that "escapes" leaves before decaying,
-     which is the same as never being formed in the body. */
+     which is the same as never being formed in the body; of one the body
+     keeps in part, that part moves as the parent does (nobleGasRule). */
   /* A noble gas followed in the chain by a radioactive member that is no
      noble gas stays in the body with the parent (125Xe, followed by 125I);
      the others escape (127Xe, 79Kr). That is ICRP 72's: its coefficients
@@ -372,6 +373,8 @@ export function assemble60(data, spec) {
     && chain.branches.some((b) => b.from === j && !NOBLE_GASES.has(elementOf(chain.members[b.to].name))));
   const gasFree = (j) => kinetics === 'S' || (kinetics === 'I' && !memberModels[j].own && spec.icrp72 !== false);
   const gasRule = chain.members.map((m, j) => (j > 0 && gasFree(j) ? nobleGasRule(m.name, chain.members[0].name, m.T, keptGas[j]) : null));
+  // The kept share of 83mKr (and of 222Rn in bone) moves as the parent does: ICRP 72's reading.
+  const gasMoves = (j) => !!gasRule[j]?.moves && spec.icrp72 !== false;
 
   /* What a noble gas decays to takes no part in its element's systemic model
      in ICRP 72's coefficients: it decays where it is formed. That is 218Po,
@@ -398,7 +401,9 @@ export function assemble60(data, spec) {
   chain.members.forEach((m, j) => {
     const mm = memberModels[j];
     const sys = models.systemic[mm.bio];
-    if (gasRule[j]) return; // no biological transfers: it stays where it is born, or is never born
+    // No biological transfers: it stays where it is born, or is never born
+    // (but the share of a gas the body keeps in part moves as the parent does).
+    if (gasRule[j] && !gasMoves(j)) return;
     // Respiratory tract: the parent's model for every member (ICRP 71: the
     // absorption parameters of the parent apply to the whole chain), except
     // noble gases, which leave it: radon at 100 d-1, the others (xenon from
@@ -415,7 +420,7 @@ export function assemble60(data, spec) {
     // within 1 %. Shorter-lived radon decays before either matters.
     if (lung) {
       const el = elementOf(m.name);
-      const gas = j > 0 && NOBLE_GASES.has(el) && (el === 'Rn' || !keptGas[j]);
+      const gas = j > 0 && NOBLE_GASES.has(el) && (el === 'Rn' || !keptGas[j]) && !gasMoves(j);
       if (gas) {
         const rate = el === 'Rn' ? 100 : 1e5;
         for (const name of lung.compartments) {
@@ -573,22 +578,38 @@ const BONE = new Set(['C_Bone-S', 'C_Bone-V', 'T_Bone-S', 'T_Bone-V']);
 /**
  * ICRP 30's rule for a noble-gas daughter under shared kinetics (and for one
  * with no model of its own under independent kinetics), as the fraction of it
- * that decays where it is formed, by source region; null when the member is
- * no noble gas.
+ * that the body keeps, by source region; null when the member is no noble gas.
+ * The fraction decays where it is formed, but where the body keeps only part
+ * of the gas (`moves`), that part moves as the parent does, as a member
+ * with the parent's model.
  *   222Rn from 226Ra: escapes from soft tissues; 30 % of it decays in bone
  *   220Rn: decays at the site of production
  *   83mKr from 83Rb: 20 % decays at the site, 80 % escapes
  *   any other noble gas: escapes before it decays, unless the body keeps it
  *     (`kept`: a radioactive member that is no noble gas follows it), when it
  *     has the parent's model like any member (null)
+ * Publication 30's words are "decays at the site of production" for 83mKr
+ * too, and DCAL's reading keeps it there; in the doses of the ICRP's
+ * database of dose coefficients the fifth of it moves as its parent does,
+ * as 125Xe does. It shows where the parent moves faster than the krypton
+ * decays: after 83Br (2.4 h) swallowed, the krypton formed in the stomach's
+ * contents passes on with them and is absorbed, and with it staying there
+ * the stomach wall got 1.017 times the database's dose and every other
+ * tissue 0.995 (after Type F 1.015 and 0.998); moving, every tissue is
+ * within 0.15 %, and after 83Rb, whose krypton forms in the tissues, within
+ * 0.5 % (0.7 % with it staying). After 83Se, whose chain runs through 83Br,
+ * the lower large intestine got 0.98 of the database's dose with the
+ * krypton staying; moving, every tissue is within 0.2 % (the 5-year-old's
+ * small intestine aside).
  */
 export function nobleGasRule(member, parent, halfLifeDays, kept = false) {
   const el = elementOf(member);
   if (!NOBLE.has(el)) return null;
+  const moving = (f) => Object.assign(f, { moves: true });
   // 220Rn (56 s) decays where it is born; so, a fortiori, do 219Rn (4 s) and 218Rn (35 ms).
   if (member === 'Rn-220' || halfLifeDays < 60 / 86400) return () => 1;
-  if (member === 'Rn-222' && parent === 'Ra-226') return (region) => (BONE.has(region) ? 0.3 : 0);
-  if (member === 'Kr-83m') return () => 0.2;
+  if (member === 'Rn-222' && parent === 'Ra-226') return moving((region) => (BONE.has(region) ? 0.3 : 0));
+  if (member === 'Kr-83m') return moving(() => 0.2);
   return kept ? null : () => 0;
 }
 
