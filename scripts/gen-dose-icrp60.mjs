@@ -416,6 +416,23 @@ function readLng(file) {
   absorbed from the gut with its own f1 (with antimony's the bone surface
   would get 0.68 of the database's dose at 3 months and 0.77 in the adult).
   SB_I_I72 and TESB_I72 are Sb.DEF.
+
+  And caesium (Publication 56), whose whole-body retention has two
+  components from 5 years on (45 % at 9.1 d and 55 % at 30 d at 5 years, 10
+  and 90 % at 2 and 110 d in the adult) and one before: 100 % at 16 d at 3
+  months, at 13 d at 1 year. The database's own table gives the first
+  component "-" at those ages. Cs.DEF has the one component as two equal
+  halves with the same loss, the same at those ages, but between 1 and 5
+  years the rates are interpolated, and there the database's doses are
+  those of the first component with no share and no loss at 1 year: its
+  share and its loss rate both grow from nothing. With Cs.DEF the body's
+  tissues got 0.937 of the database's dose after 135Cs breathed in as Type
+  M at 1 year of age and 0.935 after Type S (0.74-0.84 of it in the years
+  from age 1 to 6, and exactly its dose after them), 0.976 after 137Cs Type
+  M; swallowed at 1 year 0.998. This way 135Cs is the database's dose in
+  every interval by every route at every age, every tissue within 0.1 %.
+  CS_I72 is Cs.DEF with Body_Tis_1's share and losses zero at 3 months and
+  1 year.
 */
 const INSTANT = 1e7; // d-1 out of blood where a model has no time there
 // The kidneys' share of the body's tissues at 3 months (the newborn's), 1, 5, 10 and 15 years and in the adult.
@@ -468,6 +485,31 @@ function germanium30(ge) {
   return { title: 'Germanium, ICRP 30', text: ['ICRP Publication 30, as used in ICRP Publication 72'], ages: ge.ages, ageNames: ge.ageNames, transfers, notes: '' };
 }
 
+/* Cs.DEF with caesium's first component (Body_Tis_1) absent at 3 months
+   and 1 year: no share and no loss there, from which both grow to their
+   5-year values. */
+function caesium56(cs) {
+  const row = (a, b) => cs.transfers.find(([x, y]) => x === a && y === b);
+  const in1 = row('Blood', 'Body_Tis_1'), in2 = row('Blood', 'Body_Tis_2');
+  const out = (c) => cs.transfers.filter(([x]) => x === c).map(([, , r]) => r);
+  const lost = (c, i) => out(c).reduce((s, r) => s + r[i], 0);
+  if (cs.ages[0] !== 100 || cs.ages[1] !== 365 || !in1 || !in2) throw new Error('Cs.DEF: 3 months and 1 year first, and two body compartments, expected');
+  for (const i of [0, 1]) {
+    if (Math.abs(in1[2][i] - in2[2][i]) > 1e-9 * in2[2][i] || Math.abs(lost('Body_Tis_1', i) - lost('Body_Tis_2', i)) > 1e-9 * lost('Body_Tis_2', i)) {
+      throw new Error('Cs.DEF: one component in two equal halves expected at 3 months and 1 year');
+    }
+  }
+  const transfers = cs.transfers.map(([f, t, r]) => {
+    const v = r.slice();
+    for (const i of [0, 1]) {
+      if (f === 'Blood' && t === 'Body_Tis_2') v[i] = in1[2][i] + in2[2][i];
+      else if ((f === 'Blood' && t === 'Body_Tis_1') || f === 'Body_Tis_1') v[i] = 0;
+    }
+    return [f, t, v];
+  });
+  return { title: 'Caesium, ICRP 56', text: ['ICRP Publication 56, as used in ICRP Publication 72: the first component absent at 3 months and 1 year'], ages: cs.ages, ageNames: cs.ageNames, transfers, notes: '' };
+}
+
 /* Sb.DEF as it stands, for 131Sb and the tellurium of its chain. */
 function antimonyChain(sb) {
   if (!sb.transfers.some(([from, to]) => from === 'Blood' && /^C_Bone-S/.test(to))) throw new Error('Sb.DEF: antimony to the bone surfaces expected');
@@ -512,6 +554,7 @@ function icrp30Models(systemic) {
     TL_I30: part('Thallium, ICRP 30 Part 3', fromBlood(systemic.TL.transfers, INSTANT), 3),
     GE_I30: germanium30(systemic.GE),
     SB_I_I72: antimonyChain(systemic.SB), TESB_I72: antimonyChain(systemic.SB),
+    CS_I72: caesium56(systemic.CS),
     NI_I72: nickel67(systemic.NI),
     FE_I72: iron69(systemic.FE),
   };

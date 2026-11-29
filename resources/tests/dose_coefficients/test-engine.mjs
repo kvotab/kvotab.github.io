@@ -2163,6 +2163,28 @@ if (!SYSTEM || SYSTEM === '60') {
       check(`ICRP 60 vs the ICRP database, germanium at every age and time: 71Ge's kidneys within ${(100 * farK).toFixed(2)} % and muscle within ${(100 * farM).toFixed(2)} %, 68Ge's kidneys within ${(100 * far68).toFixed(2)} % (by DCAL's whole body the adult's kidneys ${dcal.toFixed(3)})`,
         farK < 0.0015 && farM < 0.0015 && far68 < 0.0015 && dcal > 1.15, JSON.stringify({ farK, farM, far68, dcal }));
     }
+    // Caesium: the first component of its retention with no share and no
+    // loss at 3 months and 1 year (CS_I72), as the database's table has it
+    // ("-"), both growing to their 5-year values. 135Cs's muscle at every
+    // time within 5e-4 after Types M and S breathed in at 1 year, Type S at
+    // 3 months and swallowed at 1 year; by DCAL's reading, Cs.DEF's two equal
+    // halves, Type M at 1 year 0.936 in all.
+    {
+      const overInh = (nuclide, type, age, tissue, spec = {}) => {
+        const c = cd.rows.find((x) => x.nuclide === nuclide && x.route === 'inhalation' && x.type === type && x.age === age);
+        const r = coefficients60(d60, { ...recipe60(d60.cases, 'inhalation', { nuclide, type }), ...spec }, [age], { outputs: TIMES })[0];
+        const n = r.system.comps.length;
+        return c.H[tissue].map((v, i) => { const p = r.series.find((x) => Math.abs(x.t - TIMES[i]) < 1e-6);
+          return (p ? TISSUES_60[tissue].reduce((u, [t, w]) => u + w * p.y[n + TARGETS_60_ALL.indexOf(t)], 0) : r.H[tissue]) / v; });
+      };
+      let far = 0;
+      for (const x of await over('Cs-135', 365, 'Muscle')) far = Math.max(far, Math.abs(x - 1));
+      await d60.prepare('Cs-135');
+      for (const [type, age] of [['M', 365], ['S', 365], ['S', 100]]) for (const x of overInh('Cs-135', type, age, 'Muscle')) far = Math.max(far, Math.abs(x - 1));
+      const dcal = overInh('Cs-135', 'M', 365, 'Muscle', { icrp72: false }).at(-1);
+      check(`ICRP 60 vs the ICRP database, caesium's first component absent at 3 months and 1 year: 135Cs's muscle at every time within ${(1e5 * far).toFixed(0)}e-5 after Types M and S at 1 year, Type S at 3 months and swallowed at 1 year (by Cs.DEF's equal halves Type M at 1 year ${dcal.toFixed(3)})`,
+        far < 5e-4 && dcal < 0.95, JSON.stringify({ far, dcal }));
+    }
     // Iron: with its other soft tissues in the rest of the body the muscle,
     // liver, spleen and red marrow of the adult follow the database at every
     // time within 0.15 % after 55Fe and 59Fe (the spleen 1.23 of it on the

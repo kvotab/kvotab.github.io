@@ -5584,3 +5584,81 @@ within 0.2 %, 83Rb swallowed within 0.5 %.
 
 Tools in ~/Downloads/icrp-dc/icrpcd/chain: krfit.mjs (the fraction of
 83mKr each tissue implies), rank2.mjs.
+
+## Caesium's first component absent at 3 months and 1 year (2026-11-29)
+
+Next in the ranking (rank2.mjs, the early stop left out): caesium breathed
+in at 1 year as Types M and S. 135Cs, a pure beta emitter in the whole
+body: every soft tissue 0.937 of the database's dose (Type M) and 0.935
+(Type S), 0.973 after Type S at 3 months; 137Cs Type M 0.976 (the testes
+0.949), 134Cs 0.987; swallowed at 1 year 0.998, the 0.17 % that the
+stepping scheme left (above). The lungs agree, and so do the intakes at
+5 years and the adults. 137Cs Type S hardly shows it (0.999): its muscle
+then gets much of its dose from 137mBa's photons in the lungs. In time
+(u230/csvar.mjs, INC: the page's dose in each interval between the
+database's stored times over the database's):
+
+| 135Cs, interval after the intake | 30 d - 1 y | 1 - 5 y | 5 y on |
+| --- | --- | --- | --- |
+| Type M at 1 year | 0.909 | 0.741 | - |
+| Type S at 1 year | 0.902 | 0.843 | 1.000 |
+| Type S at 3 months | 0.999 | 0.831 | 1.000 |
+
+The gap is in caesium in the blood between the ages of 1 and 5 or 6, and
+nowhere else. Not the SEE: 63Ni, whose long component spreads its dose over
+those ages too, follows the database within 1.5e-4 with DCAL's weights,
+and linear weights from 1 to 5 years would close a quarter of it and put
+the extrathoracic airways 7 % off. Not the steps, and not the age-dependent
+models in general: strontium, barium, radium, uranium and plutonium
+breathed in at 1 year as Types M and S are within 0.2 % in every tissue.
+
+Caesium's model (Publication 56) as the database's own table gives it:
+
+| | A | B |
+| --- | --- | --- |
+| 3 months | - | 100 % at 16 d |
+| 1 year | - | 100 % at 13 d |
+| 5 years | 45 % at 9.1 d | 55 % at 30 d |
+| 10 years | 30 % at 5.8 d | 70 % at 50 d |
+| 15 years | 13 % at 2.2 d | 87 % at 93 d |
+| adult | 10 % at 2.0 d | 90 % at 110 d |
+
+Cs.DEF has A at 3 months and 1 year as half of the one component, with
+B's rate: the same at those ages, not between them and 5 years, where each
+rate is interpolated. Ways of writing the one component, 135Cs against the
+database (u230/csvar.mjs, CSV):
+
+| at 3 months and 1 year | swallowed at 1 y | Type M at 1 y | Type S at 1 y | Type S at 3 mo |
+| --- | --- | --- | --- | --- |
+| halves, B's rate (Cs.DEF) | 0.9982 | 0.9366 | 0.9352 | 0.9726 |
+| all in B, A's rate B's | 1.0000 | 0.9554 | 0.9625 | 0.9843 |
+| all in B, A's rate at 5 years | 1.0000 | 0.9517 | 0.9574 | 0.9821 |
+| all in A | 0.9964 | 0.9178 | 0.9079 | 0.9609 |
+| all in B, half-times straight from 1 to 5 y | 1.0027 | 0.9833 | 1.0010 | 1.0007 |
+| all in B, A no share and no loss ("-") | 1.0000 | 1.0000 | 0.9999 | 1.0000 |
+
+The last is the table's "-" read as zero, the share and the loss rate both:
+between 1 and 5 years A takes up caesium and keeps it long at first, its
+loss rate rising from nothing to 9.1 days' as its share rises to 45 %.
+135Cs then follows the database in every interval by every route at every
+age; half-times straight in age everywhere would put the 5-year intakes 1-3
+% above it. Of DCAL's other age-dependent files none has a component in
+halves that way (the equal cortical and trabecular bone surfaces of
+infants in the actinides' files are each a component of their own).
+
+**In the page**: gen-dose-icrp60.mjs caesium56 -> models.json CS_I72 (Cs.DEF
+with Body_Tis_1's inflow and losses zero at 3 months and 1 year, the inflow
+to Body_Tis_2), which assemble60 takes for caesium as the other `_I72` files;
+DCAL's reading keeps Cs.DEF. The generator wrote every other file byte for
+byte as committed and adds the one model. Over the whole database
+(r60-cs.json against r60-kr.json) only caesium's isotopes changed: 21
+case-ages moved by more than 0.2 %, all nearer; the worst tissue of 134Cs
+3.6 -> 0.10 %, of 137Cs 5.1 -> 0.10 %, of 135Cs 6.5 -> 0.12 % (the
+5-year-old's small intestine), every muscle within 0.04 %; organ doses
+rounding to ICRP 72's two figures 96.7 -> 96.8 %. Help: a sentence on
+caesium beside iron's in the systemic models. Test: 135Cs's muscle at
+every time within 5e-4 after Types M and S at 1 year, Type S at 3 months
+and swallowed at 1 year (Type M at 1 year 0.937 by Cs.DEF).
+
+Tools in ~/Downloads/icrp-dc/icrpcd/chain: csvar.mjs (CSV: all2, all2r5,
+all2z, all1, all1r5; HT=15 or all; INC for the intervals).
