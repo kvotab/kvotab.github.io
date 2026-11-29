@@ -2694,6 +2694,22 @@ if (!SYSTEM || SYSTEM === '60') {
         near(v.rm33, 1.0149, 0.002) && near(v.bs33, 1.0162, 0.002) && near(v.rm32, 1.0097, 0.002) && near(v.bs32, 1.0097, 0.002)
         && Math.abs(v.m33 - 1) < 5e-4 && Math.abs(v.m32 - 1) < 5e-4, JSON.stringify(v));
     }
+    // 258Md with Publication 38's radiations. The database's doses are those
+    // of an alpha energy 1.6 % higher (the decay energy, 7.35 MeV, as the
+    // alpha's, its recoil added again; not in the airways) and of no 75 keV
+    // gamma ray (0.74 %). This page keeps Publication 38's (Help, the
+    // differences "left on purpose", the second). The gaps as they stand, the
+    // adult swallowing: the uterus 1.037 of the database's dose, the brain
+    // 0.989, the stomach wall 0.981. A check that fails if they move.
+    {
+      await d60.prepare('Md-258');
+      const r = coefficients60(d60, recipe60(d60.cases, 'ingestion', { nuclide: 'Md-258' }), [7300])[0];
+      const c = cd.rows.find((x) => x.nuclide === 'Md-258' && x.route === 'ingestion' && x.age === 7300);
+      const q = (t) => r.H[t] / c.H[t].at(-1);
+      const v = { uterus: q('Uterus'), brain: q('Brain'), stomach: q('Stomach') };
+      check(`ICRP 60 vs the ICRP database, 258Md with Publication 38's radiations (the database's: the alpha 1.6 % higher outside the airways, no 75 keV gamma ray; not followed): the adult swallowing, the uterus ${v.uterus.toFixed(4)} of the database's dose, the brain ${v.brain.toFixed(4)}, the stomach wall ${v.stomach.toFixed(4)}`,
+        near(v.uterus, 1.0371, 0.002) && near(v.brain, 0.9886, 0.002) && near(v.stomach, 0.9812, 0.002), JSON.stringify(v));
+    }
     // 131Sb's antimony and tellurium on antimony's model, its iodine on
     // iodine's, and 131Te's 131mXe leaving the body (model60.js). After 131Te
     // swallowed the bone surface follows the database within 0.2 % at every

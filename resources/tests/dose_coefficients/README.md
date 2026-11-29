@@ -5827,3 +5827,50 @@ red marrow at every time within 0.1 %, its chain 119mIn, 119In, 119mSn (by
 DCAL's reading without 119mSn).
 
 Tool in ~/Downloads/icrp-dc/icrpcd/chain: transcan.mjs.
+
+## 258Md's radiations in the database, not followed (2026-11-29)
+
+The last gap over 1 % that nothing documented covered: after 258Md
+swallowed the uterus got 1.02-1.04 of the database's dose from the age of
+1 year (from the first day on), the bladder 1.02, while the brain, thyroid,
+breast and lung got 0.986-0.991, the liver, red marrow and bone surface
+0.99, the walls of the alimentary tract 0.981; after Type M the walls 0.982,
+the bladder 0.988. Mendelevium's model is fermium's and einsteinium's
+(Md.DEF, Fm.DEF and Es.DEF have the same rates), whose tissues agree, and
+the first day, before any daughter counts, has it: 258Md's radiations. The
+page's are Publication 38's record in DCAL's ICRP38.RAD line for line
+(alphas of 7.21136 MeV, 72 %, and 7.28510 MeV, 28 %; L X-rays; a 75 keV
+gamma ray in 0.743 %; conversion and Auger electrons). An alpha emitter in
+blood, as 258Md is on the first day, gives every soft tissue the same dose
+on this page, and the database's do not: the uterus, ovaries and bladder,
+which get photons from the alimentary tract's and bladder's contents,
+have less than the brain.
+
+On a copy of the radiations in memory (u230/mdvar.mjs) and of the engine
+(eng-md; the adult swallowing unless said):
+
+| variant | worst tissue, the alimentary tract's walls aside | the walls |
+| --- | --- | --- |
+| Publication 38's (the page) | uterus 1.037 (brain 0.989) | 0.981 |
+| alpha x 258/254 = 1.015758 | uterus 1.047 (brain 1.000) | 0.996 |
+| photons x 0.5, x 0 | ovaries 0.85, 0.67 on the first day | |
+| alpha x 1.015758, no 75 keV gamma | uterus 1.002; Type M: ET 1.057 on the first day, lungs 1.02-1.025 | 0.996 |
+| recoil counted twice, no 75 keV gamma | bone surface 0.991-0.994 | 0.98 |
+| alpha x 1.015758 outside the airways, no 75 keV gamma | within 0.3 % at every age, swallowed and Type M | 0.995-0.997 |
+
+The factor is fixed to 1e-4 by the tissues that only blood irradiates
+(brain and thyroid 1.0001 with it), and it is A/(A - 4): the alpha's energy
+as the decay energy that it shares with the recoiling 254Es (7.346 MeV),
+with the recoil then added again; the airways' absorbed fractions, which
+depend on the alpha's energy (ET 5.7 % up for 1.6 % of energy), are those
+of Publication 38's lines. No photon factor alone fits (the kidneys want
+half, the ovaries nine tenths); without the 75 keV line, the most
+penetrating of 258Md's photons, the organs near the contents fall into
+line. The database's radiations for 258Md are not Publication 38's, as
+four of its half-lives and one branch are not; the page keeps Publication
+38's (Help, the second difference "left on purpose") and test-engine.mjs
+pins the gaps (the adult swallowing: the uterus 1.0371, the brain 0.9886,
+the stomach wall 0.9812).
+
+Tools in ~/Downloads/icrp-dc/icrpcd/chain: mdvar.mjs (MDA, MDP, MDE, MD75,
+MDLX; SUMMARY); the engine copy eng-md (MDREC, MDSYS) is this session's only.
