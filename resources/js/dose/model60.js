@@ -168,6 +168,27 @@ const PB_NATURAL = new Set(['Pb-210', 'Pb-211', 'Pb-212', 'Pb-214']);
 const NO_PROGENY_MODEL_72 = { U: new Set(['Np', 'Pu']) };
 const SHARED_72 = new Set(['Th-226']);
 
+/* Where a chain ends is judged by the energy of the first 50 years after
+   the intake in ICRP 72's coefficients, where DCAL's ACTACAL takes 100
+   years (chain.js). It shows where a long-lived member grows in slowly:
+   231Pa after 235U carries 0.0012 of the chain's energy (the alpha energy
+   counted 20 times) over 100 years and 0.0006 over 50, and the doses of the
+   ICRP's database of dose coefficients have none of it. With it the
+   adult's bone surfaces got 1.077 times the database's dose after 235U
+   breathed in as Type S and the red marrow 1.030 times, rising over the
+   decades as the 231Pa formed in the lungs reached the skeleton; without it
+   every tissue is within 0.5 % at every age and time. So 229Th and its
+   chain after 233Np (0.0014 and 0.0004 of the energy; the adult's bone
+   surface 1.009 of the database's dose with them, every tissue of the adult
+   within 0.13 % without). A higher cut over 100 years would not do: it
+   would leave out members the database has, 117mSn after 117In (0.00105 of
+   the energy over either horizon; the red marrow 0.989 without it), 202mPb
+   after 202Bi and 208Tl after 232U (0.0019; the breast 0.95). The other
+   chains that the horizon shortens (243Pu, 243Am and 243Cm without 239Pu,
+   254Cf without 250Cf, 252Fm without 240Pu) move by 0.1 % or less, 252Fm's
+   ovaries by 0.3 %. */
+const HORIZON_60 = 50 * 365.25;
+
 /**
  * The ICRP 72 recipe for an intake: DCAL's batch case for it (its FGR-13
  * runs: chain length, kinetics of the progeny, special model and f1 files,
@@ -213,7 +234,10 @@ export function recipe60(cases, route, pick) {
 export function assemble60(data, spec) {
   const { index, models } = data;
   const route = spec.route;
-  let chain = buildChain(index, spec.nuclide, { last: spec.last || null });
+  // The energy that decides where the chain ends: of 50 years (HORIZON_60),
+  // by DCAL's reading of 100.
+  const horizonDays = spec.icrp72 !== false ? HORIZON_60 : 36525;
+  let chain = buildChain(index, spec.nuclide, { last: spec.last || null, horizonDays });
   const parentEl = elementOf(spec.nuclide);
   const notes = [];
 
@@ -244,8 +268,9 @@ export function assemble60(data, spec) {
   const sharedAs72 = /_I30$/.test(parentBio) || SHARED_72.has(spec.nuclide) || (!!without && chain.members.slice(1).some((m) => without.has(elementOf(m.name))));
   const kinetics = spec.kinetics === 'I' && !(spec.icrp72 !== false && sharedAs72) ? 'I' : 'S';
   /* Where a chain ends: a member is followed if it, or what comes through
-     it, emits a thousandth of the chain's energy in 100 years, the alpha
-     energy counted 20 times (chain.js; DCAL's ACTACAL). That is how ICRP
+     it, emits a thousandth of the chain's energy in 50 years (HORIZON_60;
+     DCAL's ACTACAL takes 100), the alpha energy counted 20 times (chain.js,
+     as in ACTACAL). That is how ICRP
      72's coefficients have the chains with independent kinetics: without
      207Tl after 223Ra and 227Th (0.0009 of the energy so counted), with
      which the walls of the large intestine would get 1.08 and 1.03 of the
@@ -258,7 +283,7 @@ export function assemble60(data, spec) {
      upper large intestine 0.97; without 207Tl after 227Ac and 227Pa the
      walls of the large intestine 0.98 and 0.92; with them all are within
      0.2 %. */
-  if (kinetics === 'S' && spec.icrp72 !== false && !spec.last) chain = buildChain(index, spec.nuclide, { measure: 'either' });
+  if (kinetics === 'S' && spec.icrp72 !== false && !spec.last) chain = buildChain(index, spec.nuclide, { measure: 'either', horizonDays });
 
   /* ICRP 72 took the actinium and protactinium models from ICRP 30 (see
      gen-dose-icrp60.mjs); DCAL's FGR-13 library has updated ones. */

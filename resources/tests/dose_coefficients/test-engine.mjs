@@ -2254,6 +2254,32 @@ if (!SYSTEM || SYSTEM === '60') {
       check(`ICRP 60 vs the ICRP database, where a chain ends: the adult's muscle, uterus, kidneys and walls of the large intestine at every time within ${Object.entries(ends).map(([n, v]) => `${(100 * v).toFixed(2)} % after ${n}`).join(', ')}; 223Ra's walls of the large intestine within ${(100 * ra).toFixed(2)} % without 207Tl`,
         Object.values(ends).every((v) => v < 0.0025) && ra < 0.004, JSON.stringify({ ends, ra }));
     }
+    // Where a chain ends is judged by the energy of 50 years (model60.js
+    // HORIZON_60). After 235U breathed in as Type S the bone surface and the
+    // red marrow follow the database within 0.4 % at every time, at 3 months
+    // and for the adult, without 231Pa (0.0006 of the energy over 50 years);
+    // with it, as DCAL's 100 years keep it (0.0012), the adult's got 1.077
+    // and 1.030 times the database's dose. The adult's bone surface after
+    // 233Np breathed in as Types F and M within 0.2 % without 229Th's chain
+    // (1.009 with it).
+    {
+      const overInh = (nuclide, type, age, tissue) => {
+        const c = cd.rows.find((x) => x.nuclide === nuclide && x.route === 'inhalation' && x.type === type && x.age === age);
+        const r = coefficients60(d60, recipe60(d60.cases, 'inhalation', { nuclide, type }), [age], { outputs: TIMES })[0];
+        const n = r.system.comps.length;
+        return c.H[tissue].map((v, i) => { const p = r.series.find((x) => Math.abs(x.t - TIMES[i]) < 1e-6);
+          return (p ? TISSUES_60[tissue].reduce((u, [t, w]) => u + w * p.y[n + TARGETS_60_ALL.indexOf(t)], 0) : r.H[tissue]) / v; });
+      };
+      await d60.prepare('U-235');
+      let far = 0;
+      for (const age of [100, 7300]) for (const t of ['Bone surface', 'Red marrow']) for (const x of overInh('U-235', 'S', age, t)) far = Math.max(far, Math.abs(x - 1));
+      const members = (opt) => assemble60(d60, { ...recipe60(d60.cases, 'inhalation', { nuclide: 'U-235', type: 'S' }), intakeAge: 7300, ...opt }).members.map((m) => m.name).join(',');
+      const chains = { i72: members({}), dcal: members({ icrp72: false }) };
+      await d60.prepare('Np-233');
+      const np = Math.max(...['F', 'M'].map((type) => Math.abs(overInh('Np-233', type, 7300, 'Bone surface').at(-1) - 1)));
+      check(`ICRP 60 vs the ICRP database, where a chain ends judged by the energy of 50 years: after 235U breathed in as Type S the bone surface and the red marrow within ${(100 * far).toFixed(2)} % at every time at 3 months and for the adult, its chain ${chains.i72} (by DCAL's 100 years ${chains.dcal}); the adult's bone surface after 233Np within ${(100 * np).toFixed(2)} % after Types F and M`,
+        far < 0.004 && chains.i72 === 'U-235,Th-231' && chains.dcal === 'U-235,Th-231,Pa-231' && np < 0.002, JSON.stringify({ far, chains, np }));
+    }
     // The airways' parts that the database stores, after intakes by
     // inhalation as Type M by the adult. Beta emitters: the alveolar region
     // (its fourth lung part) within 5e-4 (0.3-0.5 % below it with the

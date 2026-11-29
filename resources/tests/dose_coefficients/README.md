@@ -5452,3 +5452,67 @@ Tools in this session's scratchpad u230 (copied to
 ~/Downloads/icrp-dc/icrpcd/chain): sbte.mjs (ratios before and after for
 some nuclides), sbtime.mjs (a nuclide's tissues at the database's times;
 LAST, SHOW), memvar.mjs, variant-sb.mjs.
+
+## Where a chain ends: the energy of 50 years, not DCAL's 100 (2026-11-29)
+
+Next in the ranking: after 235U breathed in as Type S the adult's bone
+surface got 1.077 of the database's dose and the red marrow 1.030, the gap
+growing with time -- 1.0015 by the end of the first year, 1.011 by 10
+years, 1.026 by 20, 1.042 by 30, 1.077 by 50 (u230/sbtime.mjs) -- and at
+3 months 1.020; Type M 1.010, swallowed and Type F 1.005. Split by member
+(u230/parts60o.mjs), 231Pa on the bone surfaces gave 6.9 % of the adult's
+bone surface dose after Type S and 2.7 % of the red marrow's, 0.3 % of the
+bone surface's swallowed: the size of the gaps. With the chain cut after
+231Th (LAST=2) every route is within 0.4 % in all (Type M's bone surface at
+15 years), flat in time.
+
+231Pa carries 0.00118 of the chain's energy (the alpha energy counted 20
+times; 0.00112 without) over 100 years, DCAL's horizon, and 0.00059 over
+50. Judged over 50 years, seven chains change (u230/horizon.mjs; the shares
+over 100 and 50 years):
+
+| chain | left out over 50 years | share 100 y | share 50 y |
+| --- | --- | --- | --- |
+| 235U | 231Pa | 0.00118 | 0.00059 |
+| 233Np | 229Th and its chain | 0.00136 | 0.00040 |
+| 243Pu | 239Pu | 0.00117 | 0.00050 |
+| 243Am | 239Pu | 0.00140 | 0.00070 |
+| 243Cm | 239Pu (and 243Am, 239Np) | 0.00174 | 0.00076 |
+| 254Cf | 250Cf (and 250Bk) | 0.00117 | 0.00047 |
+| 252Fm | 240Pu | 0.00210 | 0.00080 |
+
+Against the database (r60-h100.json and r60-h50.json, a copy of the engine
+with HORIZON): 235U by every route within 0.2 % in all, Type S's bone
+surface 1.077 -> 1.001; 233Np's adult bone surface 1.009 -> 0.999 after
+Type F, 1.008 -> 0.999 after Type M (its children's are the early stop,
+1.5-3 times, as they were); the others move by 0.1 % or less, 252Fm's
+ovaries by 0.27 %, the bone surface a little nearer and the soft tissues a
+little further (1.001-1.002 -> 1.000-1.001; 0.999 -> 0.998), too little to
+tell.
+
+A higher cut over 100 years would also leave out 231Pa and 229Th, but not
+what the database has: with 2e-3 (CUT on the copy, u230/sharescan.mjs for
+the members between 1e-3 and 2.5e-3) 43 case-ages got further and 8 nearer
+-- 117In without 117mSn (0.00105 over either horizon; the red marrow 0.989,
+the lower large intestine 0.994), 202Bi without 202mPb (0.0019; the lower
+large intestine 0.995), 232U without 208Tl (0.0019; the breast 0.95). Their
+shares hardly depend on the horizon, which takes out only what grows in
+slowly. The doses do not fix the horizon closely (231Pa is out below about
+85 years); 50 years is the commitment period of an adult's intake.
+
+**In the page**: model60.js HORIZON_60, the energy of 50 years for both of
+assemble60's buildChain calls (DCAL's reading, icrp72: false, keeps 100).
+Help: "Progeny" (a chain ends at a thousandth of the energy in 50 years;
+the item on where a chain ends says why); the ICRP 60 system's chains in
+the Decay chain cut-off's (i) and the Batch tab are "as Publication 72's
+coefficients have them" (ui.js, batch.js; ui.js?v=20261129). Over the whole
+database (r60-h50full.json against r60-sbte.json) only the seven nuclides
+changed; 67 case-ages moved by more than 0.2 %, 43 nearer and 12 further,
+the 12 within 0.25 % before and after; the e and organ doses rounding to
+ICRP 72's two figures stay 96.9 % and 96.7 %. Test: 235U Type S's bone
+surface and red marrow within 0.4 % at every time at 3 months and for the
+adult, its chain 235U, 231Th (by DCAL's 100 years with 231Pa), and 233Np's
+adult bone surface within 0.2 % after Types F and M.
+
+Tools in ~/Downloads/icrp-dc/icrpcd/chain: horizon.mjs (the chains that a
+horizon changes), sharescan.mjs (members near the cut, by horizon).

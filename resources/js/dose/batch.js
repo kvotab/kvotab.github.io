@@ -142,7 +142,7 @@ export function setupBatch(ctx) {
     // External exposure: one request for every age of a row.
     return { ...p, ages, sizes, rows, none, jobs: rows.length * ages.length, requests: isExternal() ? rows.length : rows.length * ages.length };
   }
-  const cutoffNow = () => (B.system === '103' ? B.cutoff : '1e-4'); // the ICRP 60 system cuts chains as DCAL did
+  const cutoffNow = () => (B.system === '103' ? B.cutoff : '1e-4'); // the ICRP 60 system cuts chains as Publication 72's coefficients have them
   const planKey = (p) => JSON.stringify([B.system, B.decay, B.route, isExternal() ? [...B.geometries].sort() : B.forms, p.found.map((n) => n.name), p.sizes, p.ages, cutoffNow(), B.rtol]);
   const decayWords = (R) => (R.decay ? `, decay data ${ctx.decayLabel(R.decay, R.system)}` : '');
 
@@ -221,7 +221,7 @@ export function setupBatch(ctx) {
         B.system === '103'
           ? h('label', { class: 'dc-batch-select' }, h('span', { class: 'dc-batch-label' }, 'Decay chain cut-off'), choose('dcBatchCutoff', CUTOFFS, B.cutoff),
             h('span', { class: 'dc-muted' }, 'progeny carrying less of the energy emitted in 100 years are left out'))
-          : h('p', { class: 'dc-muted dc-batch-select' }, 'Decay chains as DCAL cut them for Publication 72.'),
+          : h('p', { class: 'dc-muted dc-batch-select' }, 'Decay chains as Publication 72’s coefficients have them.'),
         h('label', { class: 'dc-batch-select' }, h('span', { class: 'dc-batch-label' }, 'Relative tolerance'), choose('dcBatchRtol', RTOLS, B.rtol))),
       h('div', { class: 'dc-batch-go' },
         h('p', { class: 'dc-batch-count', id: 'dcBatchCount', 'aria-live': 'polite' }),
@@ -617,7 +617,7 @@ export function setupBatch(ctx) {
         ...(R.route === 'inhalation' ? [['Aerosol sizes', R.sizes.map((s) => sizeLabel(R.system, s)).join(', ')]] : []),
         ['Ages at intake', R.ages.map((a) => AGE_LABEL[a]).join(', ')],
         ['Commitment period', '50 years for adults, to age 70 for children'],
-        R.system === '103' ? ['Decay chain cut-off', R.cutoffText] : ['Decay chains', 'as DCAL cut them for Publication 72'],
+        R.system === '103' ? ['Decay chain cut-off', R.cutoffText] : ['Decay chains', 'as Publication 72’s coefficients have them'],
         ['Relative tolerance', R.rtolText],
         ['Calculations', `${R.done} of ${R.total}${R.failed ? `, ${R.failed} failed` : ''}${R.stopped ? ' (stopped)' : ''}`],
         ['Unit', 'Sv per Bq taken in'],

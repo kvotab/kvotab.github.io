@@ -2620,7 +2620,7 @@ const TOPICS = {
           '0.001 %, 0.01 % or 0.1 %: members that carry so little of the energy are left out, and the coefficient changes by about as much or less.',
           'Each option in the list says how many nuclides it keeps of the chosen radionuclide’s chain.',
         ] },
-        { heading: 'ICRP 60 system', text: 'Chains are cut as DCAL cut them for Publication 72: where its batch files say, else at 0.1 %.' },
+        { heading: 'ICRP 60 system', text: 'Chains are cut as Publication 72’s coefficients have them: where DCAL’s batch files say, else at 0.1 % of the energy the chain emits in 50 years.' },
         { heading: 'External exposure', text: 'No cut-off: the nuclide alone, and with every member in equilibrium with it.' },
       ],
       more: { label: 'Progeny', id: 'help-progeny' },
