@@ -5774,3 +5774,56 @@ procedures, where no variant fits every chain. Not followed up further.
 
 Tools in ~/Downloads/icrp-dc/icrpcd/chain: parts60t.mjs (the split to a
 time T); the engine copy eng-rn (RNSHARE, RNLIST) is this session's only.
+
+## A member that makes a thousandth of the transformations, in chains with shared kinetics (2026-11-29)
+
+After 119mIn swallowed the red marrow got 0.981 of the database's dose at
+3 months, 0.987 at 1 year, 0.994 for the adult, the gap growing from the
+first month to the fifth year; after Types M and F 0.992-0.998. The page's
+chain was 119mIn and 119In: 119mIn (18 min) makes 119In (2.4 min) in 2.5 %
+of its transformations, and 119In makes 119mSn (293 d) in 10.9 % of its,
+so 119mSn is made in 0.27 % of the parent's transformations and carries
+0.022 % of the chain's energy over 50 (or 100) years, below the thousandth
+that cuts a chain. Indium's model keeps it in the red marrow (30 % of what
+leaves blood, for good), where its electrons give the marrow its dose over
+the years. With 119mSn in the chain (LAST=3) every tissue after 119mIn is
+within 0.2 % at every age and by every route, the red marrow within 0.06 %
+at every time.
+
+Members that the page left out and that make a thousandth of their chain's
+transformations over 50 years (u230/transcan.mjs): in chains with shared
+kinetics 119mSn after 119mIn; 117mSn after 117mCd and 117mIn; 93Mo and
+93mNb after 93mMo, 93Tc and 93mTc; 237Pu after 241Cm; 239Np after 247Cm and
+247Bk; 241Pu after 249Cf. In chains with independent kinetics 207Tl after
+223Ra, 227Th and 227Ra (a sixth of the transformations), 209Tl and 209Pb
+after 225Ra and 229Th, 209Pb after 233U, 234Pa after 238U, 131mXe after
+131Sb and 131mTe -- and the database is known not to have 207Tl after 223Ra
+and 227Th (section "Where a chain ends" above): the transformations do not
+count there.
+
+With the transformations counted in the chains with shared kinetics (a copy
+of the engine, TRANS; then chain.js's measure 'any' in the page), over the
+whole database (r60-any.json against r60-cs.json) only those ten chains
+changed, and 52 case-ages moved by more than 0.2 %: 49 nearer, none
+further. Worst tissue before -> after:
+
+| | before | after |
+| --- | --- | --- |
+| 119mIn | 0.9812 (red marrow, 3 months) | 1.0018 (the 15-year-old's small intestine) |
+| 117mCd | 0.9971 (kidneys) | 1.0020 (the 5-year-old's small intestine) |
+| 247Bk | 0.9969 (brain) | 1.0017 |
+| 117mIn | 0.9960 (bone surface) | 0.9972 |
+
+The others move by less (93mMo, 93Tc and 93mTc keep the 5-year-old's small
+intestine, the table from before Oak Ridge's correction; 241Cm the early
+stop).
+
+**In the page**: chain.js significantMembers' measure 'any', 'either' and
+the transformations too, which model60.js takes for the chains with shared
+kinetics in ICRP 72's reading ('either' stays the ICRP 103 system's
+carriedMembers); DCAL's reading keeps its chains. Help: the item on where a
+chain ends. Test: after 119mIn swallowed at 3 months and by the adult the
+red marrow at every time within 0.1 %, its chain 119mIn, 119In, 119mSn (by
+DCAL's reading without 119mSn).
+
+Tool in ~/Downloads/icrp-dc/icrpcd/chain: transcan.mjs.

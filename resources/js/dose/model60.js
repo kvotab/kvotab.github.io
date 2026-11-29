@@ -282,8 +282,17 @@ export function assemble60(data, spec) {
      0.90 and the uterus 0.86 of the database's dose and the wall of the
      upper large intestine 0.97; without 207Tl after 227Ac and 227Pa the
      walls of the large intestine 0.98 and 0.92; with them all are within
-     0.2 %. */
-  if (kinetics === 'S' && spec.icrp72 !== false && !spec.last) chain = buildChain(index, spec.nuclide, { measure: 'either', horizonDays });
+     0.2 %. They also have a member that makes a thousandth of the chain's
+     transformations, whatever its energy ('any'): 119mSn after 119mIn,
+     0.27 % of the transformations by way of 119In and 0.02 % of the energy,
+     is in the database's doses, where indium's model keeps it in the red
+     marrow: without it the red marrow got 0.981 of the database's dose
+     after 119mIn swallowed at 3 months, with it every tissue is within
+     0.2 %; so 117mSn after 117mCd and 117mIn (the kidneys 0.997 without it),
+     239Np after 247Bk (the brain 0.997), 237Pu after 241Cm. The chains with
+     independent kinetics do not have such members: 207Tl after 223Ra makes a
+     sixth of the transformations. */
+  if (kinetics === 'S' && spec.icrp72 !== false && !spec.last) chain = buildChain(index, spec.nuclide, { measure: 'any', horizonDays });
 
   /* ICRP 72 took the actinium and protactinium models from ICRP 30 (see
      gen-dose-icrp60.mjs); DCAL's FGR-13 library has updated ones. */

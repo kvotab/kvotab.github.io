@@ -271,21 +271,25 @@ function significantMembers(index, names, cutoff, horizon, measure) {
     return u[i] * (20 * a + e + p);
   });
   const total = w.reduce((s, x) => s + x, 0) || 1;
-  // 'either': by the energy with the alpha weighting or without.
-  if (measure === 'either') for (let i = 0; i < w.length; i++) w[i] = Math.max(w[i], plain[i] * total / plainTotal);
+  // 'either': by the energy with the alpha weighting or without; 'any': or by
+  // the number of transformations too (the ICRP 60 system's chains with
+  // shared kinetics, model60.js).
+  const uTotal = u.reduce((s, x) => s + x, 0) || 1;
+  const either = measure === 'either' || measure === 'any';
+  if (either) for (let i = 0; i < w.length; i++) w[i] = Math.max(w[i], plain[i] * total / plainTotal, measure === 'any' ? u[i] * total / uTotal : 0);
   // A member is kept when it, or anything below it, carries a share of the
   // energy: 228Ra emits next to nothing itself, but the 232Th chain's alpha
   // energy all comes through it.
   const at = new Set(names);
   const keep = new Set();
-  if (measure !== 'either') {
+  if (!either) {
     for (let i = names.length - 1; i >= 0; i--) {
       const n = names[i];
       if (i === 0 || w[i] / total >= cutoff || (index[n].d || []).some(([d]) => at.has(d) && keep.has(d))) keep.add(n);
     }
     return keep;
   }
-  // 'either': what is below it counts only if it comes through it. 218At, on
+  // 'either' and 'any': what is below it counts only if it comes through it. 218At, on
   // a branch of 0.02 % of 218Po that joins 214Po again, is no member for that
   // (counted, astatine's thyroid, salivary glands and stomach wall were
   // tissues of radon's chain). The share of a kept member's making that

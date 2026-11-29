@@ -2302,6 +2302,22 @@ if (!SYSTEM || SYSTEM === '60') {
       check(`ICRP 60 vs the ICRP database, where a chain ends judged by the energy of 50 years: after 235U breathed in as Type S the bone surface and the red marrow within ${(100 * far).toFixed(2)} % at every time at 3 months and for the adult, its chain ${chains.i72} (by DCAL's 100 years ${chains.dcal}); the adult's bone surface after 233Np within ${(100 * np).toFixed(2)} % after Types F and M`,
         far < 0.004 && chains.i72 === 'U-235,Th-231' && chains.dcal === 'U-235,Th-231,Pa-231' && np < 0.002, JSON.stringify({ far, chains, np }));
     }
+    // A chain with shared kinetics keeps a member that makes a thousandth of
+    // its transformations, whatever its energy (model60.js, chain.js 'any'):
+    // 119mSn after 119mIn, 0.27 % of the transformations and 0.02 % of the
+    // energy, which indium's model keeps in the red marrow. After 119mIn
+    // swallowed at 3 months and by the adult the red marrow at every time
+    // within 0.1 % (0.981 at 3 months in all without 119mSn); by DCAL's
+    // reading the chain ends before it.
+    {
+      let far = 0;
+      for (const age of [100, 7300]) for (const x of await over('In-119m', age, 'Red marrow')) far = Math.max(far, Math.abs(x - 1));
+      await d60.prepare('In-119m');
+      const members = (opt) => assemble60(d60, { ...recipe60(d60.cases, 'ingestion', { nuclide: 'In-119m' }), intakeAge: 100, ...opt }).members.map((m) => m.name).join(',');
+      const chains = { i72: members({}), dcal: members({ icrp72: false }) };
+      check(`ICRP 60 vs the ICRP database, a chain with shared kinetics keeps a member that makes a thousandth of its transformations: after 119mIn swallowed at 3 months and by the adult the red marrow at every time within ${(100 * far).toFixed(2)} %, its chain ${chains.i72} (by DCAL's reading ${chains.dcal})`,
+        far < 0.001 && chains.i72 === 'In-119m,In-119,Sn-119m' && chains.dcal === 'In-119m,In-119', JSON.stringify({ far, chains }));
+    }
     // The airways' parts that the database stores, after intakes by
     // inhalation as Type M by the adult. Beta emitters: the alveolar region
     // (its fourth lung part) within 5e-4 (0.3-0.5 % below it with the
