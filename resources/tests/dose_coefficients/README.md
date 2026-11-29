@@ -4675,9 +4675,12 @@ the fits cannot be told apart from:
 
 - 216Po after 224Ra (with 212Po at 305 s): 10.3 s from the gut at 3 months
   (1 year and the adult are already 0.7-1 % high with the true value),
-  123-125 s from the lungs.
+  123-125 s from the lungs. Read 2026-11-29: not a half-life; the lungs
+  are the radon's way out of the airways ("Radon formed in the airways"
+  below).
 - 215Po after 223Ra: 164.5 s from the gut at 3 months, 69-72 s at 1 year
-  and for the adult, 191 s from the lungs.
+  and for the adult, 191 s from the lungs. Read 2026-11-29: 178 s, after
+  223Ra and not after 227Th ("215Po after 223Ra" below).
 - 211Po after 211Pb, a 0.28 % branch: 55 s at 3 months, weakly determined
   (the muscle 0.994 with the true value, 0.9998 with 51.6 s).
 - 230U swallowed: the soft tissues get 0.25-0.32 of the database's dose on
@@ -4689,7 +4692,8 @@ the fits cannot be told apart from:
   218Rn (35 ms) absorbed as radon from radium is (f1 1) and living some
   15-17 s gives it at 3 months, 1 year and the adult (var.mjs with
   half:Rn-218:..., rnf1:594 and nomove:Rn-218:Blood); with 214Po's 16.43 s
-  alone the adult's soft tissues stay at 0.26.
+  alone the adult's soft tissues stay at 0.26. Read the next day: 218Rn at
+  35 s, radon leaving blood as RnU.def has it ("218Rn after 230U" below).
 
 Tools in ~/Downloads/icrp-dc/icrpcd: chain/mkeng.py (a copy of the engine
 with the hooks the chain tools use: __half, __lcap, __patch60, __birth),
@@ -4996,3 +5000,158 @@ Only the 1-year-old's small intestine fits a rule found -- 400/1040 of the
 phantom's 138 g of wall and contents, 53.077 g -- and at 5, 10 and 15 years
 that rule gives 105.77, 178.85 and 322.31 g; so no rule, and the masses are
 not fitted.
+
+## 218Rn after 230U: the database's 35 s, not followed (2026-11-29)
+
+The last of the "others of under a second, not read" in the section on 212Po
+and 214Po. After 230U the page's soft tissues got 0.71-0.77 of the
+database's dose swallowed (0.25-0.32 on the first day), 0.35-0.44 after
+Type S from 1 year on (0.70 at 3 months) and 0.93-0.98 after Type M; the
+kidneys and bone surfaces 1.020-1.026 by every route, the lungs 1.026-1.028
+after Types M and S, the extrathoracic airways 1.03-1.04; e 0.977-0.990
+swallowed and 1.016-1.028 breathed in (r60-lli5b.json). The first look's
+fit, 218Rn absorbed from the gut and living some 16 s, kept the radon in the
+blood; radon leaves the blood as RnU.def has it, and then the half-life is
+another.
+
+**Read off the database** (the hooked engine copy, chain/rnvar.mjs):
+
+- 218Rn living 35 s, the half-life alone: radon formed in the tissues leaves
+  them for the blood at RnU.def's 100 d-1 (soft tissues and bone surfaces;
+  1.5 and 0.36 d-1 from the bone volumes) before it decays, a twentieth of
+  it, and in the blood it and its 214Po give every tissue the same dose, or
+  it is breathed out at 1440 d-1. The kidneys and bone surfaces come within
+  1.7 % (0.983-1.002), the lungs after Types M and S and the extrathoracic
+  airways within 0.3 %, e after Types M and S to 1.000. The soft tissues
+  after 230U swallowed and after Type S stay where they were.
+- With the radon formed in the small intestine absorbed at 594 d-1, as the
+  radon from radium is (RNRA_I72: an f1 of 1, taken as 0.99), a quarter of
+  it: the soft tissues' first-day dose after 230U swallowed at 1 year and
+  later, and after Type S (most of a Type S intake is swallowed), is the
+  database's within 0.1 %. At 3 months they stay at 0.81 on the first day
+  and 0.95 in all, which 214Po's 16.43 s closes (1.010 and 1.009): polonium's
+  f1 is 1 at that age, so the 214Po formed in the gut is absorbed too.
+- Radon leaving the airways for the blood instead of leaving the body: the
+  soft tissues after Type S 4-12 times the database's. No; it leaves the
+  body, as the database's help says (100 d-1).
+
+**The half-life** (214Po at 16.43 s, the radon from the gut at 594 d-1): the
+soft tissues' first day after 230U swallowed at 1 year and as an adult and
+after Type S is 0.984-0.988 of the database's at 33 s, 0.999-1.001 at 35 s
+and 1.010-1.015 at 37 s; between 34.6 and 35.2 s the best values lie at
+35.0 +- 0.3 s. Publication 38's 35 ms is the same number in seconds (DCAL's
+ICRP38.NDX has "35ms"). The other entries of that index in ms or us are
+215At, 216At, 219Fr, 213Po and 57Cu; the chains they are in (225Ac, 224Ac,
+227Pa, 213Bi) have the parent's kinetics, and the doses after them are within
+0.2 % of the database at every age, so nothing shows of them. 230Pa's chain
+has 218Rn by way of 230U's 7.8 %: within 0.24 % with 35 ms and with 35 s.
+
+**With 218Rn's 35 s, 214Po's 16.43 s and the radon absorbed** (chain/rnall.mjs, all
+24 case-ages of 230U): e within 0.5 % (0.9999-1.0048), every tissue within
+1.6 % but the gonads (1.012-1.039) and the spleen (1.004-1.032), the regions
+that get their dose from members' shares of the rest of the body (the
+section on Publication 71's two procedures). The lungs after Type F are
+1.015-1.017 and the soft tissues 1.010-1.013 in all; most of the lungs' dose
+after Type F comes from the rest of the body (chain/parts60.mjs).
+
+**Not followed**, as 212Po's and 214Po's half-lives are not (Help,
+Progeny: "The second is four half-lives"): the page keeps 35 ms. With it
+the radon formed in the gut absorbed or not makes no difference (3.5e-4 of
+it would be), so the radon of uranium's chains keeps Rn.gf1's f1 of 0; that
+the database absorbs it, as after radium and unlike after 227Th, shows only
+through the 35 s. test-engine.mjs pins the gaps as they stand: after 230U
+swallowed by the adult the muscle 0.253 of the database's dose on the first
+day and 0.766 in all, the kidneys 1.021, e 0.990; after Type S the muscle
+0.441, the lungs 1.027, e 1.027; and after 226Th, whose chain has the
+parent's kinetics (218Rn decays where it is formed), every tissue within
+0.3 %.
+
+Tools in ~/Downloads/icrp-dc/icrpcd/chain: rnvar.mjs (radon variants:
+HALF, RNF1, RNLUNG), rnall.mjs (every tissue, SKIP), chainof.mjs (a case's
+chain, members' models and compartments), ways.mjs (a case's transfers by
+member), nucrun.mjs and worstof.mjs (a nuclide in a run file); mkeng.py
+rebuilt for the Type M and S cap.
+
+## Radon formed in the airways: the parent's way, and 100 d-1 besides (2026-11-29)
+
+After 224Ra breathed in as Type F the page's lungs got 1.045-1.064 of the
+database's dose at the six ages (1.060-1.070 on the first day), the
+extrathoracic airways 1.011 after Type F and 1.007-1.008 after Types M and
+S. The first look put it down to a half-life of 216Po, whose fits did not
+agree (10.3 s from the gut, 123-125 s from the lungs; 124 s that brings
+the lungs to the database puts the soft tissues after 224Ra swallowed at 3
+months 9 % above it). It is the radon: 220Rn lives 56 s, long enough for
+the way it leaves the airways to show.
+
+**The rule.** The database's notes (BIO.chm, on workers and the public):
+in Publication 68 "decay products produced in the respiratory tract have
+the same biokinetic behaviour as their parent nuclides. This also applied
+to the radon isotopes. ... Therefore, radon isotopes produced in the
+respiratory tract are now assumed to be removed to the environment with a
+removal rate of 100/d." DCAL (ORNL/TM-2001/190, 9.1) has the escape in
+place of the parent's parameters. The database's doses have both: radon
+formed in the airways is absorbed and carried up as the parent is (after
+Type F, 100 d-1 to the blood) and leaves the body at 100 d-1 besides.
+Radon leaving the airways into the blood in place of leaving the body is
+far off (after 230U as Type S the soft tissues 4-12 times the database's
+dose, in the section on 218Rn above).
+
+**Trial** (a copy of the engine with the rule, r60-rnlung.json against
+r60-lli5b.json, names/delta.mjs): 12 case-ages moved by more than 0.2 %,
+all for the better, none worse: 224Ra as Type F at the six ages (the lungs
+1.045-1.064 -> 1.008-1.010, e 1.003-1.012 -> 1.002-1.005) and 223Ra as
+Type F (the lungs 0.3-0.5 % nearer; the rest is 215Po, below). After 224Ra
+the extrathoracic airways are within 0.2 % by every type. e rounding to
+ICRP 72's figures and the organ doses stay at 96.8 and 96.6 %. Chains whose
+radon forms in the airways long after the intake (232U, 228Th, 228Ra,
+232Th) or lives seconds (219Rn after 223Ra and 227Th) do not move, and
+222Rn (3.8 d) leaves at 100 d-1 nearly all either way.
+
+**In the page**: model60.js (radon in the airways: the escape and the
+parent's lung transfers; by DCAL's reading, icrp72: false, the escape
+alone), Help (Progeny, the seventh of the things that follow the
+database), tests: the transfers, and 224Ra's lungs and extrathoracic
+airways against the database.
+
+## 215Po after 223Ra: the database's 178 s, not followed (2026-11-29)
+
+After 223Ra swallowed at 3 months the page's kidneys got 0.691 of the
+database's dose on the first day and 0.889 in all, the liver 0.753 and
+0.987, the soft tissues 0.804 and 0.947; at the later ages the kidneys
+0.95-0.98 on the first day. After Type F the lungs 1.072-1.105 (1.097-1.115
+on the first day), the extrathoracic airways 1.020 after Type F and
+1.011-1.012 after Types M and S (1.030 on the first day).
+
+**Read off the database** (chain/rnvar.mjs and rnall.mjs, HALF=Po-215=...,
+with the airways' rule above): the database behaves as if 215Po lived
+178 s, where Publication 38 gives 1.78 ms (ICRP38.NDX: "0.001780s"): the
+true value times 10^5, as 214Po's 16.43 s is its 164.3 us times 10^5.
+Polonium formed in the small intestine at 3 months is then mostly absorbed
+(polonium's f1 is 1 at that age: 594 d-1 against 336 d-1), and in the
+airways it is absorbed after Type F and carried up after every type before
+it decays; what is absorbed decays in the blood, and its 211Pb follows
+lead's model. With 178.1 s the kidneys at 3 months are 1.004 of the
+database's dose on the first day and 1.006 in all, the liver 1.008 and
+1.003, the soft tissues 1.006 and 1.008; the kidneys at the later ages
+1.004-1.007 on the first day; the lungs after Type F 1.001-1.003 and the
+extrathoracic airways 1.000 by every type. Every tissue after 223Ra is
+within 1.9 % but the gonads and spleen (12.4 % with 1.78 ms). The best
+values: 165-178 s from the gut at 3 months, 178-190 s from the lungs after
+Type F, each with a 0.5-1.5 % excess of the soft tissues that does not turn
+on the half-life (it is there after Types M and S as well).
+
+**Not after 227Th**, whose chain has 215Po and element-specific models too:
+with 178 s the soft tissues after 227Th swallowed at 3 months would get
+1.16 times the database's dose on the first day and the liver 1.32 times
+(with 1.78 ms 1.003 and 1.103). So it is the half-life in the database's
+calculation for 223Ra, as 212Po's and 214Po's are their own in the chains
+with the parent's kinetics.
+
+**Not followed**, as the other three are not (Help, Progeny: "The second
+is four half-lives"). test-engine.mjs pins the gaps as they stand: after
+223Ra swallowed at 3 months the kidneys 0.691 on the first day and 0.889
+in all; after Type F the adult's lungs 1.100 and extrathoracic airways
+1.020; after 227Th swallowed at 3 months the muscle 1.003 on the first day.
+
+Tools in ~/Downloads/icrp-dc/icrpcd/chain: rnsum.mjs (radon chains with and
+without a variant, the worst tissue by age), pins.mjs (the pinned values).

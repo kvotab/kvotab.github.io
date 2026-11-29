@@ -365,16 +365,27 @@ export function assemble60(data, spec) {
     // absorption parameters of the parent apply to the whole chain), except
     // noble gases, which leave it: radon at 100 d-1, the others (xenon from
     // iodine) before they decay (ORNL/TM-2001/190, 9.1) -- but for a gas the
-    // body keeps (keptGas).
+    // body keeps (keptGas). Radon leaves at 100 d-1 besides moving as the
+    // parent does, absorbed and carried up with it, as the ICRP's database
+    // of dose coefficients has it: its notes say that radon formed in the
+    // respiratory tract behaved as the parent in Publication 68 and is "now
+    // assumed to be removed to the environment with a removal rate of
+    // 100/d", and its doses show both; DCAL has the 100 d-1 alone. After
+    // 224Ra breathed in as Type F, whose 220Rn lives 56 s, the lungs got
+    // 1.04-1.06 times the database's dose with the escape alone, and the
+    // extrathoracic airways 1.01 times by every type; with both all are
+    // within 1 %. Shorter-lived radon decays before either matters.
     if (lung) {
       const el = elementOf(m.name);
-      if (j > 0 && NOBLE_GASES.has(el) && (el === 'Rn' || !keptGas[j])) {
+      const gas = j > 0 && NOBLE_GASES.has(el) && (el === 'Rn' || !keptGas[j]);
+      if (gas) {
         const rate = el === 'Rn' ? 100 : 1e5;
         for (const name of lung.compartments) {
           if (giKeys.has(key(name)) || isSink(name) || key(name) === 'BLOOD') continue;
           addTransfer(j, name, 'Excreta', null, [rate], 'noble gas leaves the respiratory tract');
         }
-      } else {
+      }
+      if (!gas || (el === 'Rn' && spec.icrp72 !== false)) {
         for (const [from, to, rate] of lung.transfers) {
           if (giKeys.has(key(from))) continue; // the GI tract comes from ICRP30.GIT
           addTransfer(j, from, to, null, [rate], 'lung');

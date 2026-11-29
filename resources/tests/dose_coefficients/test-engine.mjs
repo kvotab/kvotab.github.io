@@ -1527,6 +1527,20 @@ if (!SYSTEM || SYSTEM === '103') {
     && JSON.stringify([...listedRegions(d60.models.systemic.RNRA)].sort()) === JSON.stringify([...ra.gasRegions].sort())
     && pb.gasRegions.length === 0 && raDcal.gasRegions.length === 0 && th.gasRegions.includes('Testes'),
     JSON.stringify({ radium: ra.gasRegions, lead: pb.gasRegions, dcal: raDcal.gasRegions }));
+  // Radon formed in the airways leaves the body at 100 d-1 and besides moves
+  // as the parent does there (absorbed, carried up); by DCAL's reading it
+  // only leaves. (Against the database: below, with 224Ra.)
+  {
+    await d60.prepare('Ra-224');
+    const sF = sysOf('Ra-224', 'inhalation', {}, 'F'), sFdcal = sysOf('Ra-224', 'inhalation', { icrp72: false }, 'F');
+    const ways = (sys) => { const j = memberOf(sys, 'Rn-220'), w = sys.transfers.filter((x) => sys.comps[x.from].member === j && /^(lung|noble gas)/.test(x.origin));
+      return { escape: w.filter((x) => x.origin === 'noble gas leaves the respiratory tract').length, lung: w.filter((x) => x.origin === 'lung').length,
+        parentLung: sys.transfers.filter((x) => sys.comps[x.from].member === 0 && x.origin === 'lung').length,
+        toBlood: w.some((x) => x.origin === 'lung' && x.to >= 0 && sys.comps[x.to].name === 'Blood') }; };
+    const wF = ways(sF), wD = ways(sFdcal);
+    check(`ICRP 60: radon formed in the airways leaves at 100 d-1 (${wF.escape} ways out) and besides moves as the parent does there (${wF.lung} of the parent's ${wF.parentLung} transfers, to blood among them); by DCAL's reading it only leaves (${wD.lung} of them)`,
+      wF.escape > 10 && wF.lung > 10 && wF.lung === wF.parentLung && wF.toBlood && wD.lung === 0 && wD.escape === wF.escape, JSON.stringify({ wF, wD }));
+  }
 }
 
 // ICRP 60: which chains have the parent's kinetics for every member in ICRP
@@ -2457,6 +2471,72 @@ if (!SYSTEM || SYSTEM === '60') {
       check(`ICRP 60 vs the ICRP database, 212Po and 214Po with Publication 38's half-lives (the database has 305 s and about 16 s in chains with element-specific models; not followed): after 214Pb swallowed at 3 months e ${g.e214.toFixed(3)} and the brain ${g.brain214.toFixed(3)} of the database's (adult e ${g.e214adult.toFixed(3)}); after 212Pb breathed in as Type F the lungs ${g.lungF.toFixed(3)} at 3 months and ${g.lungFadult.toFixed(3)} for the adult, as Type M at 3 months e ${g.eM.toFixed(3)}; after 212Bi, with the parent's kinetics, the lungs ${g.bi212.toFixed(4)}`,
         near(g.e214, 0.792, 0.01) && near(g.brain214, 0.414, 0.02) && Math.abs(g.e214adult - 1) < 0.005 && near(g.lungF, 1.093, 0.01) && near(g.lungFadult, 1.191, 0.01)
         && near(g.eM, 1.207, 0.01) && Math.abs(g.bi212 - 1) < 0.001, JSON.stringify(g));
+    }
+    // 218Rn after 230U (230Pa's chain has it too, by way of 230U's 7.8 %, too
+    // little to show): the database behaves as if it lived 35 s (Publication
+    // 38: 35 ms). A quarter of what forms in the small intestine is then
+    // absorbed there, as radon from radium is, and a twentieth of what forms
+    // in the tissues leaves them for the blood at RnU.def's 100 d-1, where it
+    // and its 214Po give every tissue the same dose. This page keeps 35 ms,
+    // as it keeps 212Po's and 214Po's (Help, "Progeny"; the test README has
+    // the fit, 35.0 +- 0.3 s from the soft tissues' first day after 230U
+    // swallowed and breathed in as Type S, and with it, the radon from the
+    // gut absorbed and 214Po's 16.43 s, e within 0.5 % at every age and
+    // route). The gaps as they stand, for the adult: after 230U swallowed the
+    // muscle 0.253 of the database's dose on the first day and 0.766 in all,
+    // the kidneys 1.021, e 0.990; as Type S the muscle 0.441, the lungs
+    // 1.027, e 1.027. After 226Th, whose chain has the parent's kinetics
+    // (218Rn decays where it is formed), every tissue within 0.3 %. A check
+    // that fails if they move.
+    {
+      const adult = async (nuclide, route, type) => { await d60.prepare(nuclide);
+        const r = coefficients60(d60, recipe60(d60.cases, route, { nuclide, type }), [7300], { outputs: [1] })[0];
+        const c = cd.rows.find((x) => x.nuclide === nuclide && x.route === route && (x.type || undefined) === type && x.age === 7300);
+        const n = r.system.comps.length, p = r.series.find((x) => Math.abs(x.t - 1) < 1e-6);
+        const end = (t) => (t === 'E' ? r.E : r.H[t]) / c.H[t].at(-1);
+        const keys = Object.keys(c.H).filter((k) => !/part|Remainder/.test(k) && c.H[k].at(-1) > 0 && (k === 'E' || r.H[k] > 0));
+        return { day: (t) => TISSUES_60[t].reduce((u, [g, w]) => u + w * p.y[n + TARGETS_60_ALL.indexOf(g)], 0) / c.H[t][0], end, worst: Math.max(...keys.map((k) => Math.abs(end(k) - 1))) }; };
+      const g = await adult('U-230', 'ingestion'), s = await adult('U-230', 'inhalation', 'S'), th = await adult('Th-226', 'ingestion');
+      const v = { muscleDay: g.day('Muscle'), muscle: g.end('Muscle'), kidneys: g.end('Kidneys'), e: g.end('E'), muscleS: s.end('Muscle'), lungS: s.end('Lung'), eS: s.end('E'), th226: th.worst };
+      check(`ICRP 60 vs the ICRP database, 218Rn with Publication 38's 35 ms (the database has 35 s after 230U; not followed): after 230U swallowed by the adult the muscle ${v.muscleDay.toFixed(3)} of the database's dose on the first day and ${v.muscle.toFixed(3)} in all, the kidneys ${v.kidneys.toFixed(3)}, e ${v.e.toFixed(3)}; as Type S the muscle ${v.muscleS.toFixed(3)}, the lungs ${v.lungS.toFixed(3)}, e ${v.eS.toFixed(3)}; after 226Th, with the parent's kinetics, every tissue within ${(100 * v.th226).toFixed(2)} %`,
+        near(v.muscleDay, 0.253, 0.02) && near(v.muscle, 0.766, 0.01) && near(v.kidneys, 1.021, 0.003) && near(v.e, 0.990, 0.003)
+        && near(v.muscleS, 0.441, 0.01) && near(v.lungS, 1.027, 0.003) && near(v.eS, 1.027, 0.003) && v.th226 < 0.003, JSON.stringify(v));
+    }
+    // 215Po after 223Ra: the database behaves as if it lived 178 s
+    // (Publication 38: 1.78 ms, "0.001780s"), 10^5 times, as 214Po's 16.43 s
+    // is its 164.3 us. After 227Th, whose chain has element-specific models
+    // too, it has the true one: with 178 s the soft tissues after 227Th
+    // swallowed at 3 months would get 1.16 times the database's dose on the
+    // first day. This page keeps 1.78 ms (Help, "Progeny"; the test README
+    // has the fit). The gaps as they stand: after 223Ra swallowed at 3 months
+    // the kidneys 0.691 of the database's dose on the first day and 0.889 in
+    // all; after Type F the adult's lungs 1.100 and the extrathoracic airways
+    // 1.020; after 227Th swallowed at 3 months the muscle 1.003 on the first
+    // day. A check that fails if they move.
+    {
+      const at = async (nuclide, route, type, age) => { await d60.prepare(nuclide);
+        const r = coefficients60(d60, recipe60(d60.cases, route, { nuclide, type }), [age], { outputs: [1] })[0];
+        const c = cd.rows.find((x) => x.nuclide === nuclide && x.route === route && (x.type || undefined) === type && x.age === age);
+        const n = r.system.comps.length, p = r.series.find((x) => Math.abs(x.t - 1) < 1e-6);
+        return { day: (t) => TISSUES_60[t].reduce((u, [g, w]) => u + w * p.y[n + TARGETS_60_ALL.indexOf(g)], 0) / c.H[t][0], end: (t) => r.H[t] / c.H[t].at(-1) }; };
+      const g = await at('Ra-223', 'ingestion', undefined, 100), f = await at('Ra-223', 'inhalation', 'F', 7300), th = await at('Th-227', 'ingestion', undefined, 100);
+      const v = { kidneysDay: g.day('Kidneys'), kidneys: g.end('Kidneys'), lungF: f.end('Lung'), etF: f.end('ET'), th227: th.day('Muscle') };
+      check(`ICRP 60 vs the ICRP database, 215Po with Publication 38's 1.78 ms (the database has 178 s after 223Ra, the true value after 227Th; not followed): after 223Ra swallowed at 3 months the kidneys ${v.kidneysDay.toFixed(3)} of the database's dose on the first day and ${v.kidneys.toFixed(3)} in all; after Type F the adult's lungs ${v.lungF.toFixed(3)} and the extrathoracic airways ${v.etF.toFixed(3)}; after 227Th swallowed at 3 months the muscle ${v.th227.toFixed(3)} on the first day`,
+        near(v.kidneysDay, 0.691, 0.01) && near(v.kidneys, 0.889, 0.005) && near(v.lungF, 1.100, 0.005) && near(v.etF, 1.020, 0.003) && Math.abs(v.th227 - 1) < 0.01, JSON.stringify(v));
+    }
+    // Radon formed in the airways, moving as the parent does there and
+    // leaving at 100 d-1 besides (model60.js): after 224Ra breathed in as
+    // Type F, whose 220Rn lives 56 s, the lungs got 1.04-1.06 times the
+    // database's dose with the escape alone and the extrathoracic airways
+    // 1.01 times by every type; with both the lungs are within 1.1 % and the
+    // airways within 0.3 %.
+    {
+      await d60.prepare('Ra-224');
+      const ratio = (type, age, key) => { const r = coefficients60(d60, recipe60(d60.cases, 'inhalation', { nuclide: 'Ra-224', type }), [age])[0];
+        const c = cd.rows.find((x) => x.nuclide === 'Ra-224' && x.route === 'inhalation' && x.type === type && x.age === age); return r.H[key] / c.H[key].at(-1); };
+      const q = { lung100: ratio('F', 100, 'Lung'), lung7300: ratio('F', 7300, 'Lung'), etF: ratio('F', 7300, 'ET'), etM: ratio('M', 7300, 'ET'), etS: ratio('S', 100, 'ET') };
+      check(`ICRP 60 vs the ICRP database, radon formed in the airways: after 224Ra breathed in as Type F the lungs ${q.lung100.toFixed(3)} (3 months) and ${q.lung7300.toFixed(3)} (adult) of the database's dose, the extrathoracic airways ${q.etF.toFixed(3)}, ${q.etM.toFixed(3)} and ${q.etS.toFixed(3)} after Types F, M and S`,
+        Math.abs(q.lung100 - 1) < 0.011 && Math.abs(q.lung7300 - 1) < 0.011 && [q.etF, q.etM, q.etS].every((v) => Math.abs(v - 1) < 0.004), JSON.stringify(q));
     }
     // One table of the 5-year-old's phantom: the photon SAFs to the small
     // intestine's wall from the thyroid and from the extrathoracic regions for

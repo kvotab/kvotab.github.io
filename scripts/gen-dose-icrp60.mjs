@@ -638,8 +638,13 @@ function buildModels() {
      database's at 565 d-1 and the small intestine's wall at 650; an f1 of
      0.99 is 594. Not so the radon of thorium's chains: after 227Th
      swallowed the soft tissues are within 0.4 % of the database with
-     Rn.gf1, and 7 % above it on the first day with this. RNRA_I72, the f1
-     of the member whose model is RnRa.def. */
+     Rn.gf1, and 7 % above it on the first day with this. The database
+     absorbs the radon of uranium's chains as well, which shows only after
+     230U, whose 218Rn it has living 35 s (Help, "Progeny"); with
+     Publication 38's 35 ms, which the page keeps, 230U's radon decays
+     before it can be absorbed, and 232U's 220Rn is hardly formed in the gut
+     (228Th lives 1.9 years), so RnU.def's member keeps Rn.gf1. RNRA_I72,
+     the f1 of the member whose model is RnRa.def. */
   f1.RNRA_I72 = { title: 'Radon formed from radium taken in, absorbed from the small intestine completely (ICRP 72)', text: ['Radon as a member of radium\'s chains, as the coefficients of ICRP Publication 72 have it: f1 = 1'], ages: [100], f1: [1] };
 
   const lung = {};
