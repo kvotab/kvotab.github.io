@@ -1507,7 +1507,11 @@
             <li><b>Bremsstrahlung</b>: beta particles slowing down in the medium (soil for the ground) give off photons whose
               spectrum the reports’ Appendix C builds from the scaled spectra of Seltzer and Berger (its eq. C-2), here
               interpolated by PCHIP in k/T and in ln T; their dose follows from the same monoenergetic coefficients. It is all a
-              pure beta emitter gives the tissues under the skin.</li>
+              pure beta emitter gives the tissues under the skin. FGR 12 read its bremsstrahlung from a file calculated
+              beforehand (DCAL’s manual, section 11.1), and its tables have none for beta spectra ending below 0.1 MeV, so the
+              ICRP 60 system leaves it out there too: FGR 12 gives tritium, Ni-63, Zr-93 and the other pure beta emitters whose
+              spectra end under 67 keV nothing, Sm-151 (76 keV) its 21.5 keV photons and its electrons alone, and Bk-249
+              (126 keV) its bremsstrahlung as well. FGR 15 has it for every beta spectrum.</li>
             <li><b>Electrons</b>: their dose to the skin, 70 µm deep, from FGR 12’s DOSFACTER curves (its Figs. II.24–II.26,
               which FGR 15 uses too), over the beta spectrum, taken as a PCHIP of its tabulated values, and the conversion and
               Auger electrons. From the ground they are counted at 1 m and must have 0.37 MeV to get there; FGR 15 starts them at
@@ -1540,13 +1544,14 @@
           <div class="dc-table-wrap"><table class="dc-ref"><thead><tr><th>External exposure</th><th>values</th><th>within 1 %</th><th>within 2 %</th><th>within 5 %</th></tr></thead><tbody>
             <tr><td>ICRP 103 system, e, against FGR 15 (2025): 1252 nuclides, 7 geometries, 6 ages</td><td class="num">51576</td><td class="num">99.90 %</td><td class="num">99.95 %</td><td class="num">100.00 %</td></tr>
             <tr><td>… the equivalent dose rates of its 29 tissues</td><td class="num">1495704</td><td class="num">99.89 %</td><td class="num">99.94 %</td><td class="num">99.97 %</td></tr>
-            <tr><td>ICRP 60 system, H<sub>E</sub>, against FGR 12: 825 nuclides, 7 geometries, the adult</td><td class="num">5628</td><td class="num">99.70 %</td><td class="num">99.88 %</td><td class="num">99.88 %</td></tr>
-            <tr><td>… the dose rates of its 25 organs</td><td class="num">140700</td><td class="num">99.65 %</td><td class="num">99.87 %</td><td class="num">99.87 %</td></tr>
+            <tr><td>ICRP 60 system, H<sub>E</sub>, against FGR 12: 825 nuclides, 7 geometries, the adult</td><td class="num">5628</td><td class="num">99.82 %</td><td class="num">100.00 %</td><td class="num">100.00 %</td></tr>
+            <tr><td>… the dose rates of its 25 organs</td><td class="num">140700</td><td class="num">99.78 %</td><td class="num">99.99 %</td><td class="num">100.00 %</td></tr>
           </tbody></table></div>
-          <p>The few beyond 2 % are low-energy beta emitters whose dose rate hangs on the ends of the data: tritium, whose
-            18.6 keV beta particles give bremsstrahlung above 10 keV only from the top of their spectrum (up to 3 % in e, more in
-            single tissues on the ground), and in FGR 12 Sm-151, whose 77 keV beta particles reach the skin barely past the
-            electron curve’s threshold of 68 keV (FGR 12 gives it a third less). ICRP 38 names the isomers of Rh-102 and Ta-180
+          <p>The few beyond 2 % are in FGR 15, where tritium’s dose rate hangs on the ends of the data: its 18.6 keV beta
+            particles give bremsstrahlung above 10 keV only from the top of their spectrum (up to 3 % in e, more in single
+            tissues on the ground). FGR 12’s pure beta emitters come out up to 1.2 % high in H<sub>E</sub>, as DCAL’s manual
+            says bremsstrahlung calculated directly, as here, differs a little from FGR 12’s file. ICRP 38 names the isomers of
+            Rh-102 and Ta-180
             the other way round from later data; the comparison pairs them by half-life, as the page’s names do.</p>
 
           <h3 id="help-data">Data and where they come from</h3>

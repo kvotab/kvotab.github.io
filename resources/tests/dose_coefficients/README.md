@@ -475,7 +475,9 @@ Sm-151 (H_E 1.3-1.5: FGR 12 gives its 77 keV betas a third less skin dose
 than its own curve folded with the ICRP 38 spectrum; with the trapezoid on
 the spectrum's grid it is worse). FGR 12 with the trapezoid instead of the
 PCHIP spectrum is as good overall (medians 1.0000) but not for Sm-151, so
-both reports are calculated the one way.
+both reports are calculated the one way. (Read 2026-11-29: Sm-151's gap is
+FGR 12's bremsstrahlung, not its skin; "External exposure: FGR 12's
+bremsstrahlung" at the end.)
 
 ## What the comparisons found (2026-11-24)
 
@@ -5200,3 +5202,60 @@ the lower large intestine 1.043, e 1.034; after Type F the kidneys 1.039;
 Tools in ~/Downloads/icrp-dc/icrpcd/chain: ir189.mjs (the branch as it is,
 out, halved), linkzero.mjs (one link of a chain scaled), smallb.mjs
 (members reached by small branches and their share of the energy).
+
+## External exposure: FGR 12's bremsstrahlung only for beta spectra ending at 0.1 MeV or more (2026-11-29)
+
+The first look (the section of 2026-10-07) put FGR 12's Sm-151, H_E 1.27-1.51
+times the report's in every geometry, down to the skin. It is the
+bremsstrahlung. Taken apart (the photon, bremsstrahlung and electron parts
+of External.dose), the page's Sm-151 without its bremsstrahlung is FGR 12's
+H_E within 0.1 % in every geometry and every organ within 0.5 % (the
+oesophagus in 15 cm of soil had been 18 times the report's, nearly all of it
+bremsstrahlung), the skin 0.995-1.001 with its electrons.
+
+FGR 12's tables show where its bremsstrahlung stops (betas.mjs and
+bremsq.mjs: for each of its beta emitters, the tissue and geometry where
+bremsstrahlung is the largest share of the page's dose, there with and
+without it):
+
+| the beta spectrum ends at | FGR 12 |
+| --- | --- |
+| 2.6-66.9 keV, pure beta emitters (3H, 63Ni, 93Zr, 107Pd, 106Ru, 228Ra, 187Re, 250Cm) | zero in every table |
+| 20.8 (241Pu), 76.1 (151Sm), 96.7 (171Tm), 97.0 keV (194Os) | photons and electrons alone: the skin on the ground within 0.1 % without bremsstrahlung, 1.3, 50, 2.8 and 0.4 % high with |
+| 126.4 keV (249Bk) and more (60Fe, 14C, 35S, 147Pm and the others) | with bremsstrahlung: 249Bk's skin on the ground 0.003 of the report's without, 0.998 with |
+
+DCAL's manual (section 11.1): FGR 12 read its bremsstrahlung from a
+pre-calculated file, DCAL's EXTDOSE computes it directly, "minor numerical
+differences ... for pure beta emitters". FGR 12 says only that "some
+radionuclides produce bremsstrahlung that is sufficiently penetrating to be
+of potential importance". So the file had the spectra ending at about
+0.1 MeV or more; nothing in FGR 12 ends between 97.0 and 126.4 keV to
+narrow it, and the page takes 0.1 MeV (fgr12.json `bremsFrom`, written by
+`gen-dose-external.mjs`; `external.js` counts no bremsstrahlung for a
+spectrum ending below it). FGR 15 has bremsstrahlung for every spectrum:
+its 3H, 63Ni and 93Zr are not zero, and the page matches them with it.
+The generator, run before the change, wrote both files byte for byte as
+committed; after it only fgr12.json gains the one field.
+
+**Result** (test-external.mjs): FGR 12 H_E within 1 % 99.70 -> 99.82 %,
+within 2 % and 5 % 99.88 -> 100.00 %; its organs within 1 % 99.65 ->
+99.78 %, 2 % 99.87 -> 99.99 %, 5 % 99.87 -> 100.00 %. FGR 12's zeros are
+the page's, 21 nuclides in every geometry (with 3H, 63Ni, 93Zr, 106Ru,
+107Pd, 228Ra and 250Cm, which the page had given their bremsstrahlung);
+151Sm within 0.07 %. FGR 15 does not change, nor the pinned values. Tests:
+the cut and its contrasts (171Tm none, 249Bk some, 3H nothing at all in the
+ICRP 60 system; FGR 15 bremsstrahlung for both), and the report's zeros and
+151Sm against the local FGR 12.
+
+What is left in FGR 12: pure beta emitters up to 1.2 % high in H_E (1.7 % in
+single organs; 135Cs, 10Be, 49Sc, 32Si, 33P, 147Pm), the difference DCAL's
+manual names between FGR 12's file and bremsstrahlung computed directly;
+not fitted. In FGR 15: 3H (e 0.98-1.03), 60Fe (1.4 % on the ground), 107Pd
+(1.5 % on the skin in water), 93Zr and 63Ni (0.7-1 % low): the
+bremsstrahlung's numerics at a few tens of keV, which FGR 15 does not spell
+out.
+
+Tools in ~/Downloads/icrp-dc/icrpcd/ext: outliers.mjs (every nuclide off by
+more than a tolerance, its worst tissues), parts.mjs (photons,
+bremsstrahlung and electrons apart), betas.mjs and bremsq.mjs (which beta
+emitters a report gives bremsstrahlung).

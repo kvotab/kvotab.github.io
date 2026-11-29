@@ -16,6 +16,13 @@
                      electron of energy T, (T/100) ∫ S'(x, T) h(xT) dx/x over
                      x = k/T from 10 keV/T to 1, S' the scaled spectra of
                      Tables C-1-C-3 interpolated by PCHIP in x and then in ln T;
+                     in FGR 12 only for beta spectra ending at 0.1 MeV or
+                     more (data.bremsFrom), as its tables have it: it read
+                     bremsstrahlung from a pre-calculated file (DCAL's manual,
+                     11.1), and gives 3H, 63Ni and the other pure beta
+                     emitters under 67 keV nothing, 151Sm (76 keV) its 21.5
+                     keV photons and electrons alone, 249Bk (126 keV) its
+                     bremsstrahlung too;
     electrons        to the skin only (70 um deep), the beta spectrum and the
                      conversion and Auger electrons: FGR 12's DOSFACTER curves,
                      interpolated as the photons; zero below each curve's first
@@ -219,9 +226,12 @@ export class External {
       const bs = R.tissues[0].photon.basis(E);
       for (let t = 0; t < n; t++) photon[t] += y * R.tissues[t].photon.atBasis(bs);
     }
-    // The beta spectrum: one set of quadrature points for every tissue.
+    // The beta spectrum: one set of quadrature points for every tissue, and
+    // its bremsstrahlung unless the report has none for a spectrum ending
+    // below data.bremsFrom (FGR 12: 0.1 MeV).
     const q = spectrumPoints(em?.bs);
-    for (const [T, w] of q) {
+    const end = em?.bs?.[0]?.length ? em.bs[0][em.bs[0].length - 1] : 0;
+    for (const [T, w] of end < (this.data.bremsFrom || 0) ? [] : q) {
       if (!(T > KMIN)) continue;
       const u = Math.log(T / KMIN) / DLN, j = Math.min(Math.floor(u), NGRID - 1), f = Math.min(u - j, 1);
       for (let t = 0; t < n; t++) { const B = R.tissues[t].B; brems[t] += w * ((1 - f) * B[j] + f * B[j + 1]); }

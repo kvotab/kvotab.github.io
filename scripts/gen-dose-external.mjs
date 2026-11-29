@@ -54,6 +54,14 @@
                 figures (FGR 12's four, FGR 15's three); zero where the
                 report gives zero
       skin, brems   as above
+      bremsFrom     (fgr12.json) the end point, MeV, of the beta spectra that
+                FGR 12 gives bremsstrahlung: 0.1. FGR 12 read its
+                bremsstrahlung from a pre-calculated file (DCAL's manual,
+                section 11.1); its tables show none for spectra ending below
+                that (zeros for 3H, 63Ni, 93Zr, 107Pd and the other pure beta
+                emitters under 67 keV; 151Sm, 171Tm and 194Os, ending at 76-97
+                keV, their photons and electrons alone; 249Bk, ending at 126
+                keV, with it).
 
   These are the reports' data, US Government works (EPA, ORNL).
 */
@@ -189,6 +197,7 @@ const write = (name, obj) => {
 const e = electrons();
 write('fgr12.json', {
   source: 'Federal Guidance Report No. 12 (EPA-402-R-93-081, 1993), Tables II.4-II.6 and II.12-II.15, Figs. II.24-II.26 and Tables C.1-C.3, as distributed with DCAL (ORNL)',
+  bremsFrom: 0.1,
   ...fgr12(), ...e,
 });
 write('fgr15.json', {

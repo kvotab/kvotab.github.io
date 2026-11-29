@@ -83,6 +83,16 @@ for (const [sys, x] of Object.entries(X)) {
   const el = x.dose({ r: { e: [[1, 1]] } }, 'water', 'adult');
   check(`ICRP ${sys}: a 1 MeV conversion electron reaches the skin only (its bremsstrahlung is not counted)`, el.h.every((v, i) => (i === skin ? v > 0 : v === 0)));
 }
+// FGR 12 has bremsstrahlung only for beta spectra ending at 0.1 MeV or more
+// (its pre-calculated file; data.bremsFrom); FGR 15 for every one. A spectrum
+// ending at 96.7 keV (171Tm) gives none in the ICRP 60 system, one ending at
+// 126.4 keV (249Bk) does; 3H's nothing at all there.
+{
+  const brems = async (sys, nuc) => { await D[sys].prepare(nuc); const r = X[sys].dose(D[sys].emissions(nuc), 'air', 'adult'); return { brems: r.brems.reduce((a, b) => a + b, 0), all: r.h.reduce((a, b) => a + b, 0) }; };
+  const tm60 = await brems('60', 'Tm-171'), bk60 = await brems('60', 'Bk-249'), h60 = await brems('60', 'H-3'), tm103 = await brems('103', 'Tm-171'), h103 = await brems('103', 'H-3');
+  check(`ICRP 60: no bremsstrahlung for a beta spectrum ending under ${X[60].data.bremsFrom} MeV, as FGR 12 (171Tm at 96.7 keV none, 249Bk at 126.4 keV some, 3H nothing at all); FGR 15 has it for every one`,
+    X[60].data.bremsFrom === 0.1 && X[103].data.bremsFrom === undefined && tm60.brems === 0 && bk60.brems > 0 && h60.all === 0 && tm103.brems > 0 && h103.brems > 0, JSON.stringify({ tm60, bk60, h60, tm103, h103 }));
+}
 
 /* ---- catalogues ----------------------------------------------------------------- */
 const cat = { 60: catalog60(D[60]), 103: catalog103(D[103]) };
@@ -204,6 +214,23 @@ for (const [sys, file, name, q] of [['103', 'fgr15.json', 'FGR 15', 'e'], ['60',
       if (!near(q, 1, 0.01)) off.push(`${g} ${E} MeV ${q.toFixed(3)}`);
     });
     check('FGR 12’s effective dose per photon at its 12 energies in 7 geometries, from its organs by the page’s ICRP 60 weighting, within 1 %', !off.length, off.join(', '));
+  }
+  if (sys === '60') {
+    // FGR 12's zeros are the page's (the pure beta emitters whose spectra end
+    // under 0.1 MeV and do not reach the skin), and 151Sm, its bremsstrahlung
+    // left out, is the report's (1.27-1.51 times it with).
+    const zero = new Set(), notZero = []; let sm = 0;
+    for (const g of GEOMETRIES) {
+      const t = ref.geometries[g], col = Object.fromEntries(t.columns.map((c, i) => [c, i]));
+      for (const [nuc, vals] of Object.entries(t.rows)) {
+        let em; try { em = D[60].emissions(nuc); } catch { em = null; } if (!em) continue;
+        const he = effective('60', X[60].tissues, X[60].dose(em, g, 'adult').h).HE, v = vals[col.H_E];
+        if (v === 0) { if (he === 0) zero.add(nuc); else notZero.push(`${nuc} ${g}`); }
+        if (nuc === 'Sm-151') sm = Math.max(sm, Math.abs(he / v - 1));
+      }
+    }
+    check(`FGR 12’s zeros are the page’s, ${zero.size} nuclides in every geometry (${[...zero].join(', ')}); Sm-151 within ${(100 * sm).toFixed(2)} % of it`,
+      !notZero.length && zero.size >= 8 && ['H-3', 'Ni-63', 'Zr-93'].every((n) => zero.has(n)) && sm < 0.005, notZero.join(', '));
   }
   check(`${name}: ${q} of every nuclide, geometry and age within 1 % for ${100 * minE} % of them`, r.within(r.stats.E, 0.01) >= minE, pct(r.stats.E, 0.01));
   check(`${name}: every tissue's dose rate within 1 % for ${100 * minAll} % of the values`, r.within(r.stats.all, 0.01) >= minAll, pct(r.stats.all, 0.01));
