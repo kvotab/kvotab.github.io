@@ -5874,3 +5874,34 @@ the stomach wall 0.9812).
 
 Tools in ~/Downloads/icrp-dc/icrpcd/chain: mdvar.mjs (MDA, MDP, MDE, MD75,
 MDLX; SUMMARY); the engine copy eng-md (MDREC, MDSYS) is this session's only.
+
+## The red marrow at 3 months: a small excess for bone-surface seekers, not found (2026-11-29)
+
+With every gap over 1 % accounted for (above), the case-ages whose worst
+tissue is 0.2-1 % off fall in clusters by tissue and age; the largest with
+one sign was the red marrow at 3 months, 242 case-ages above 1.002 (r60-any.json).
+Its large values are the early stop, the natural series' chains and 193mIr.
+What is left is small and alike for every nuclide on the bone surfaces --
+barium, the lanthanides, hafnium, fluorine, actinium, the heavy actinides;
+alpha emitters as beta emitters, short-lived ones (18F, 139Ba) as
+long-lived:
+
+| intake at | red marrow | bone surface |
+| --- | --- | --- |
+| 3 months | 1.0020-1.0026 | 0.9986-0.9996 |
+| 1 year | 1.0007-1.0011 | |
+| 5 years | 1.0012-1.0016 | |
+| adult | 1.0005-1.0009 | |
+
+while the nuclides spread through the whole body have the red marrow exact
+(at 3 months the median of all 2,529 cases is 1.0001): it is in what the
+bone surfaces give the marrow and themselves. Not the masses: DCAL's
+REGMASS files have the page's, from Cristy and Eckerman (the red marrow 47,
+150, 320, 610, 1050 and 1500 g, the bone surface 15, 26, 37, 68 and 120 g);
+not the weights of the phantoms between the reference ages, by which the
+whole-body emitters are exact at 3 months, and the offset is there at the
+reference ages too; not the energy, alpha and beta being alike. The bone
+absorbed fractions are SEECAL's own, written into the program and not into
+DCAL's ELALPHAF files, and those of the calculation behind the database
+are not to be read anywhere at hand. At 0.1-0.25 % this is as far as the
+doses go; not followed up further.
