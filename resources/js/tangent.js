@@ -13,6 +13,11 @@
                       the side buttons);
      a gamepad        each button is a player; Start starts and pauses.
 
+   The settings can give each player two buttons, left and right: a seat
+   is then a pill of two halves, and a player at a keyboard, a mouse or a
+   gamepad presses one button to join and a second for the right. Every
+   button goes to the game down and up, for the settings' hold to turn.
+
    An iPad lying on a table turns its picture when it is bumped or picked
    up. So the arena and the seats are laid out on the screen as the device
    is built (its natural orientation), and drawn turned by the browser's
@@ -109,6 +114,21 @@ const TG = (() => {
       coopOver: 'You lasted {time}', coopOver1: 'You lasted {time}',
       coopBest: 'Best so far: {time}', coopNewBest: 'A new best!',
       spare: 'A spare ship! {n} left', spareLast: 'The last spare ship!',
+      // the buttons: the settings, the waiting room
+      setButtons: 'Buttons per player', buttons1: 'One: every ship turns the same way', buttons2: 'Two: one turns left, the other right',
+      setSpin: 'With one button, the ships turn', spinCw: 'Clockwise', spinCcw: 'Anticlockwise',
+      setPress: 'Pressing', pressTap: 'Tap to turn, tap again to fly straight on', pressHold: 'Hold to turn, let go to fly straight on',
+      leadTouch2: 'Tap the edge of the screen where you sit: that spot is your two buttons, the left half turning left and the right half right.',
+      leadKeys2: 'Press a key, or click a mouse button, for turning left, then another for turning right: they are yours.',
+      ctl1tap: 'One button each: tap to circle {way}, tap again to fly straight on.',
+      ctl1hold: 'One button each: hold to circle {way}, let go to fly straight on.',
+      ctl2tap: 'Two buttons each: tap one to turn that way, the same one again to fly straight on.',
+      ctl2hold: 'Two buttons each: hold one to turn that way, let go to fly straight on.',
+      ctlLabel: '{text} Change it in the settings.',
+      wayCw: 'clockwise', wayCcw: 'anticlockwise',
+      pair: 'left: {a}; right: {b}', pairWait: 'left: {a}; right: press one',
+      sayPair: '{name} turns right with {how}',
+      needPair: '{name}: press a key or button for turning right.',
     },
     sv: {
       leadTouch: 'Tryck vid skärmkanten där du sitter: där blir din knapp.',
@@ -184,6 +204,20 @@ const TG = (() => {
       coopOver: 'Ni höll i {time}', coopOver1: 'Du höll i {time}',
       coopBest: 'Bästa hittills: {time}', coopNewBest: 'Nytt rekord!',
       spare: 'Ett reservskepp! {n} kvar', spareLast: 'Sista reservskeppet!',
+      setButtons: 'Knappar per spelare', buttons1: 'En: alla skepp svänger åt samma håll', buttons2: 'Två: en svänger vänster, den andra höger',
+      setSpin: 'Med en knapp svänger skeppen', spinCw: 'Medurs', spinCcw: 'Moturs',
+      setPress: 'Tryck', pressTap: 'Tryck för att svänga, tryck igen för att flyga rakt fram', pressHold: 'Håll inne för att svänga, släpp för att flyga rakt fram',
+      leadTouch2: 'Tryck vid skärmkanten där du sitter: där blir dina två knappar, den vänstra halvan svänger vänster och den högra höger.',
+      leadKeys2: 'Tryck på en tangent, eller klicka med en musknapp, för att svänga vänster, sedan på en till för att svänga höger: de blir dina.',
+      ctl1tap: 'En knapp var: tryck för att cirkla {way}, tryck igen för att flyga rakt fram.',
+      ctl1hold: 'En knapp var: håll inne för att cirkla {way}, släpp för att flyga rakt fram.',
+      ctl2tap: 'Två knappar var: tryck på en för att svänga åt det hållet, samma igen för att flyga rakt fram.',
+      ctl2hold: 'Två knappar var: håll inne en för att svänga åt det hållet, släpp för att flyga rakt fram.',
+      ctlLabel: '{text} Ändra i inställningarna.',
+      wayCw: 'medurs', wayCcw: 'moturs',
+      pair: 'vänster: {a}; höger: {b}', pairWait: 'vänster: {a}; höger: tryck på en',
+      sayPair: '{name} svänger höger med {how}',
+      needPair: '{name}: tryck på en tangent eller knapp för att svänga höger.',
     },
   };
 
@@ -191,8 +225,10 @@ const TG = (() => {
   const HELP = {
     en: [
       ['Playing', [
-        'Every player has **one button**, and only ever taps it.',
-        'Your ship **circles**. **Tap**: it leaves its circle along the tangent and flies straight on. **Tap again**: it starts a new circle, turning the same way (clockwise).',
+        'Every player has **one button**, or two if chosen in the settings.',
+        'Your ship **circles**. **Tap**: it leaves its circle along the tangent and flies straight on. **Tap again**: it starts a new circle, turning the same way (clockwise, or anticlockwise if chosen in the settings).',
+        '**Two buttons** each: one turns your ship left (anticlockwise), the other right (clockwise). Tap one: a circle that way. The same one again: straight on. The other one: a circle the other way, through the same point.',
+        '**Hold to turn**, in the settings: your ship circles while your button is held and flies straight on when you let go. When a round starts every ship does as its button says, and a ship knocked off its circle while the button is held circles again a moment later.',
         'Ships bounce off the walls; a ship that hits a wall or another ship is knocked off its circle.',
         'Each round\u2019s winner gets a point, and the first to the points chosen wins the match.',
       ]],
@@ -209,9 +245,9 @@ const TG = (() => {
         'Paint, Collect and King of the circle can be played in two teams: choose **Teams** by the players.',
       ]],
       ['Buttons', [
-        '**Touch screen** (iPad, iPhone): lay it flat between you. Each player taps the edge where they sit, and that spot becomes their button. During play, a tap counts for the nearest button.',
-        '**Keyboard**: each player presses a key of their own. Many keyboards cannot tell many keys at once: pick keys far apart.',
-        '**Mouse**: the left, middle and right buttons can be three players.',
+        '**Touch screen** (iPad, iPhone): lay it flat between you. Each player taps the edge where they sit, and that spot becomes their button. During play, a tap counts for the nearest button. With two buttons each, a seat has two halves: the left half turns left, the right half right.',
+        '**Keyboard**: each player presses a key of their own (with two buttons each, first the key for left, then the one for right). Many keyboards cannot tell many keys at once: pick keys far apart.',
+        '**Mouse**: the left, middle and right buttons can be three players, or with two buttons each the left and right buttons one player.',
         '**Gamepads**: every button can be a player; Start starts and pauses.',
         '**Computer players** make up the numbers: tap a computer’s level in the list to change how well it plays.',
         '**Esc**, or the pause button, pauses.',
@@ -225,8 +261,10 @@ const TG = (() => {
     ],
     sv: [
       ['Så spelar man', [
-        'Varje spelare har **en knapp**, och trycker bara på den.',
-        'Ditt skepp **cirklar**. **Tryck**: det lämnar cirkeln längs tangenten och flyger rakt fram. **Tryck igen**: det börjar en ny cirkel och svänger åt samma håll (medurs).',
+        'Varje spelare har **en knapp**, eller två om det valts i inställningarna.',
+        'Ditt skepp **cirklar**. **Tryck**: det lämnar cirkeln längs tangenten och flyger rakt fram. **Tryck igen**: det börjar en ny cirkel och svänger åt samma håll (medurs, eller moturs om det valts i inställningarna).',
+        '**Två knappar** var: en svänger ditt skepp vänster (moturs), den andra höger (medurs). Tryck på en: en cirkel åt det hållet. Samma igen: rakt fram. Den andra: en cirkel åt andra hållet, genom samma punkt.',
+        '**Håll inne för att svänga**, i inställningarna: ditt skepp cirklar medan knappen hålls inne och flyger rakt fram när du släpper. När en omgång börjar gör varje skepp som knappen säger, och ett skepp som knuffats ur sin cirkel medan knappen hålls inne cirklar igen en stund senare.',
         'Skepp studsar mot väggarna, och ett skepp som träffar en vägg eller ett annat skepp åker ur sin cirkel.',
         'Den som vinner en omgång får en poäng, och den som först når poängen som valts vinner matchen.',
       ]],
@@ -243,9 +281,9 @@ const TG = (() => {
         'Måla, Samla och Kung i ringen kan spelas i två lag: välj **Lag** vid spelarna.',
       ]],
       ['Knapparna', [
-        '**Pekskärm** (iPad, iPhone): lägg den platt mellan er. Varje spelare trycker vid kanten där hen sitter, och där blir hens knapp. Under spelet räknas ett tryck till närmaste knapp.',
-        '**Tangentbord**: varje spelare trycker på en egen tangent. Många tangentbord klarar inte många tangenter samtidigt: välj tangenter långt ifrån varandra.',
-        '**Mus**: vänster, mittre och höger musknapp kan vara tre spelare.',
+        '**Pekskärm** (iPad, iPhone): lägg den platt mellan er. Varje spelare trycker vid kanten där hen sitter, och där blir hens knapp. Under spelet räknas ett tryck till närmaste knapp. Med två knappar var har en plats två halvor: den vänstra halvan svänger vänster, den högra höger.',
+        '**Tangentbord**: varje spelare trycker på en egen tangent (med två knappar var först tangenten för vänster, sedan den för höger). Många tangentbord klarar inte många tangenter samtidigt: välj tangenter långt ifrån varandra.',
+        '**Mus**: vänster, mittre och höger musknapp kan vara tre spelare, eller med två knappar var vänster och höger musknapp en spelare.',
         '**Handkontroller**: varje knapp kan vara en spelare; Start startar och pausar.',
         '**Datorspelare** fyller ut: tryck på datorns nivå i listan för att ändra hur bra den spelar.',
         '**Esc**, eller pausknappen, pausar.',
@@ -340,7 +378,9 @@ const TG = (() => {
 
   const STORE = 'tangent.v1';
   const TARGETS = [3, 5, 7, 10];
-  const settings = { lang: '', sound: true, target: 5, mode: 'ships', balls: 1, teams: false, best: {} };
+  // spin: the way one button turns the ships (1 clockwise, -1 anticlockwise);
+  // buttons: 1 or 2 a player; hold: a button held turns, let go flies straight
+  const settings = { lang: '', sound: true, target: 5, mode: 'ships', balls: 1, teams: false, spin: 1, buttons: 1, hold: false, best: {} };
 
   function loadSettings() {
     try {
@@ -352,6 +392,9 @@ const TG = (() => {
         if (G.MODES.includes(o.mode)) settings.mode = o.mode;
         if ([1, 2, 3].includes(o.balls)) settings.balls = o.balls;
         if (typeof o.teams === 'boolean') settings.teams = o.teams;
+        if (o.spin === 1 || o.spin === -1) settings.spin = o.spin;
+        if (o.buttons === 1 || o.buttons === 2) settings.buttons = o.buttons;
+        if (typeof o.hold === 'boolean') settings.hold = o.hold;
         // together's best times, by how many played
         if (o.best && typeof o.best === 'object') {
           for (const k of Object.keys(o.best)) {
@@ -507,32 +550,68 @@ const TG = (() => {
     return (code || key || '?').replace(/^(Key|Digit)/, '');
   }
 
-  /* How a player plays, in words. */
-  function howOf(p) {
-    switch (p.kind) {
-      case 'key': return t('key', { k: keyName(p.info.code, p.info.key) });
-      case 'mouse': return p.info.button >= 0 && p.info.button <= 4 ? t('mouse' + p.info.button) : t('mouseN', { n: p.info.button + 1 });
-      case 'pad': return t('pad', { n: p.info.pad, b: PAD_NAMES[p.info.button] || String(p.info.button + 1) });
-      case 'bot': return t('bot');
-      default: return t('touch');
-    }
-  }
-  /* The short label drawn by the ship while the round counts down. */
-  function tagOf(p) {
-    switch (p.kind) {
-      case 'key': return keyName(p.info.code, p.info.key);
-      case 'mouse': return p.info.button >= 0 && p.info.button <= 4 ? t('click' + p.info.button) : String(p.info.button + 1);
-      case 'pad': return (PAD_NAMES[p.info.button] || String(p.info.button + 1)) + ' · ' + p.info.pad;
-      case 'bot': return 'CPU';
+  /* A key, mouse button or gamepad button, in words. */
+  function howOne(kind, info) {
+    switch (kind) {
+      case 'key': return t('key', { k: keyName(info.code, info.key) });
+      case 'mouse': return info.button >= 0 && info.button <= 4 ? t('mouse' + info.button) : t('mouseN', { n: info.button + 1 });
+      case 'pad': return t('pad', { n: info.pad, b: PAD_NAMES[info.button] || String(info.button + 1) });
       default: return '';
     }
   }
+  /* How a player plays, in words: with two buttons each, both (the second
+     one waited for until it is pressed). */
+  function howOf(p) {
+    if (p.kind === 'bot') return t('bot');
+    if (p.kind === 'touch') return t('touch');
+    const a = howOne(p.kind, p.info);
+    if (settings.buttons !== 2) return a;
+    return p.control2 ? t('pair', { a, b: howOne(p.kind2, p.info2) }) : t('pairWait', { a });
+  }
+  /* The short label drawn by the ship while the round counts down. */
+  function tagOne(kind, info) {
+    switch (kind) {
+      case 'key': return keyName(info.code, info.key);
+      case 'mouse': return info.button >= 0 && info.button <= 4 ? t('click' + info.button) : String(info.button + 1);
+      case 'pad': return (PAD_NAMES[info.button] || String(info.button + 1)) + ' · ' + info.pad;
+      default: return '';
+    }
+  }
+  function tagOf(p) {
+    if (p.kind === 'bot') return 'CPU';
+    if (p.kind === 'touch') return '';
+    const a = tagOne(p.kind, p.info);
+    if (settings.buttons !== 2) return a;
+    return a + '  ↺ ↻  ' + (p.control2 ? tagOne(p.kind2, p.info2) : '?');
+  }
+
+  /* With two buttons each, the player who has pressed one and not yet the
+     second (the first such, in the order they came). */
+  function waitingForSecond() {
+    if (settings.buttons !== 2) return null;
+    return players.find(p => p.kind !== 'bot' && p.kind !== 'touch' && !p.control2) || null;
+  }
+
+  /* The player and button (0: the one, or the left; 1: the right) that a
+     key, mouse button or gamepad button is: { p, b }, or null. */
+  function controlOf(control) {
+    for (const p of players) {
+      if (p.control === control) return { p, b: 0 };
+      if (settings.buttons === 2 && p.control2 === control) return { p, b: 1 };
+    }
+    return null;
+  }
+
+  /* Half a seat's length along its edge: a round button, or with two
+     buttons each a pill of two, the left half turning left and the right
+     half right (as the player sitting there sees them). */
+  const seatHalf = () => (settings.buttons === 2 ? 2 * F.rb : F.rb);
 
   // edge: 0 top, 1 right, 2 bottom, 3 left of the natural screen; f: how far along
   function seatXY(seat) {
-    const m = F.rb + 6;
+    const m = F.rb + 6, e = seatHalf() + 6;
     const len = seat.edge % 2 === 0 ? F.pw : F.ph;
-    const along = clamp(seat.f * len, m, len - m);
+    const along = clamp(seat.f * len, e, len - e);
     switch (seat.edge) {
       case 0: return { x: along, y: m };
       case 1: return { x: F.pw - m, y: along };
@@ -547,8 +626,40 @@ const TG = (() => {
     return { edge: e, f: clamp(e % 2 === 0 ? x / F.pw : y / F.ph, 0, 1) };
   }
   function seatFits(seat, except) {
-    const q = seatXY(seat);
-    return players.every(p => p === except || !p.seat || Math.hypot(seatXY(p.seat).x - q.x, seatXY(p.seat).y - q.y) >= 2 * F.rb + 4);
+    const q = seatXY(seat), gap = 2 * seatHalf() + 4;
+    return players.every(p => p === except || !p.seat || Math.hypot(seatXY(p.seat).x - q.x, seatXY(p.seat).y - q.y) >= gap);
+  }
+  /* (x, y) on the natural screen in a seat's own frame, as its player sees
+     it: x along the edge to their right, y away from them. */
+  function seatLocal(seat, x, y) {
+    const q = seatXY(seat), a = FACE[seat.edge], dx = x - q.x, dy = y - q.y;
+    return { x: dx * Math.cos(a) + dy * Math.sin(a), y: -dx * Math.sin(a) + dy * Math.cos(a) };
+  }
+  /* How far (x, y) is from a seat: from its centre, or from the middle
+     line of a two-button pill (so that inside either shape is within rb). */
+  function seatDistance(seat, x, y) {
+    if (settings.buttons !== 2) { const q = seatXY(seat); return Math.hypot(q.x - x, q.y - y); }
+    const l = seatLocal(seat, x, y);
+    return Math.hypot(Math.max(0, Math.abs(l.x) - (seatHalf() - F.rb)), l.y);
+  }
+  /* The button of a seat a touch at (x, y) is: with two, the half it is in. */
+  function seatButton(seat, x, y) {
+    return settings.buttons === 2 && seatLocal(seat, x, y).x >= 0 ? 1 : 0;
+  }
+  /* Seats moved along their edges until none overlaps the next, as the
+     seats grow into pills (two buttons) or shrink back. */
+  function respace() {
+    const need = 2 * seatHalf() + 4;
+    for (let e = 0; e < 4; e++) {
+      const len = e % 2 === 0 ? F.pw : F.ph, lo = seatHalf() + 6, hi = Math.max(lo, len - lo);
+      const row = players.filter(p => p.seat && p.seat.edge === e).sort((a, b) => a.seat.f - b.seat.f);
+      if (row.length < 2) continue;
+      const at = row.map(p => clamp(p.seat.f * len, lo, hi));
+      for (let k = 1; k < at.length; k++) at[k] = Math.max(at[k], at[k - 1] + need);
+      at[at.length - 1] = Math.min(at[at.length - 1], hi);
+      for (let k = at.length - 2; k >= 0; k--) at[k] = Math.min(at[k], at[k + 1] - need);
+      row.forEach((p, k) => { p.seat.f = clamp(at[k], lo, hi) / len; });
+    }
   }
   /* A free seat where a finger came down, or a little along the edge. */
   function freeSeat(x, y) {
@@ -568,8 +679,7 @@ const TG = (() => {
     let best = null, bestD = Infinity;
     for (const p of players) {
       if (!p.seat) continue;
-      const q = seatXY(p.seat);
-      const d = Math.hypot(q.x - x, q.y - y);
+      const d = seatDistance(p.seat, x, y);
       if (d < bestD) { bestD = d; best = p; }
     }
     return { p: best, d: bestD };
@@ -592,7 +702,10 @@ const TG = (() => {
 
   function join(kind, control, info, seat) {
     if (players.length >= G.MAX_PLAYERS) { note(t('full')); return null; }
-    const p = { id: nextId++, colour: freeColour(), kind, control, seat: seat || null, info: info || {}, level: 'normal', flash: 0, team: 0 };
+    const p = {
+      id: nextId++, colour: freeColour(), kind, control, seat: seat || null, info: info || {}, level: 'normal', flash: 0, flashB: 0, team: 0,
+      control2: null, kind2: null, info2: null,   // with two buttons each, the right one
+    };
     p.team = defaultTeam(p);
     players.push(p);
     if (sim && sim.practice) G.addPlayer(sim, matchPlayer(p));
@@ -600,8 +713,20 @@ const TG = (() => {
     S.play('latch', players.length - 1);
     renderPlayers();
     say(t('say_join', { name: labelOf(p), how: howOf(p) }));
-    note('');
+    const w = waitingForSecond();
+    note(w ? t('needPair', { name: labelOf(w) }) : '');
     return p;
+  }
+
+  /* With two buttons each, a player's second button: the right one. */
+  function pairUp(p, control, kind, info) {
+    p.control2 = control; p.kind2 = kind; p.info2 = info || {};
+    p.flash = performance.now(); p.flashB = 1;
+    S.play('latch', players.indexOf(p));
+    renderPlayers();
+    say(t('sayPair', { name: labelOf(p), how: howOne(kind, p.info2) }));
+    const next = waitingForSecond();
+    note(next ? t('needPair', { name: labelOf(next) }) : '');
   }
 
   function leave(p) {
@@ -610,6 +735,8 @@ const TG = (() => {
     players.splice(i, 1);
     if (sim && sim.practice) G.removePlayer(sim, i);
     trails.splice(i, 1);
+    for (const c of [p.control, p.control2]) if (c) held.delete(c);
+    for (const [id, f] of [...fingers]) if (f.id === p.id) fingers.delete(id);
     renderPlayers();
     say(t('say_leave', { name: labelOf(p) }));
   }
@@ -623,21 +750,44 @@ const TG = (() => {
   let warp = 1;              // the tests may hurry time
   let ff = false;            // fast forward, while only computer players are left in a round
   const FF = 5;              // ... this many times as fast
-  const taps = [];           // players' indexes, to tap at the next step
+  const inputs = [];         // buttons down and up, for the next step: { id, b, down, quiet }
+  const held = new Set();    // keys, mouse and gamepad buttons down, as the game was told
+  const fingers = new Map(); // pointerId -> { id, b }: a finger down on a seat, as the game was told
 
   /* A player as TG_GAME takes one. */
   function matchPlayer(p) {
     return { id: p.id, bot: p.kind === 'bot' ? p.level : null, start: p.seat ? seatStart(p.seat) : null, team: p.team };
   }
 
+  /* The buttons as TG_GAME takes them: with two each, the ships start
+     clockwise and the race goes that way. */
+  function controls() {
+    return { spin: settings.buttons === 2 ? 1 : settings.spin, buttons: settings.buttons, hold: settings.hold };
+  }
+
   function buildPractice() {
     const box = arenaBox();
-    sim = G.createMatch({
+    sim = G.createMatch(Object.assign({
       practice: true, aspect: box.w / box.h, seed: 7, mode: settings.mode, balls: settings.balls, teams: settings.teams,
       players: players.map(matchPlayer),
-    });
+    }, controls()));
     sim.events.length = 0;
+    inputs.length = 0;
+    heldAgain();
     resetEffects();
+  }
+
+  /* A new match is told which buttons are down already (held through the
+     start, say), so that held buttons are followed from its first step. */
+  function heldAgain() {
+    for (const c of held) {
+      const hit = controlOf(c), i = hit ? players.indexOf(hit.p) : -1;
+      if (i >= 0 && i < sim.ships.length) G.press(sim, i, hit.b, true);
+    }
+    for (const f of fingers.values()) {
+      const i = players.findIndex(p => p.id === f.id);
+      if (i >= 0 && i < sim.ships.length) G.press(sim, i, f.b, true);
+    }
   }
 
   function teamsReady() {
@@ -651,6 +801,8 @@ const TG = (() => {
   function startMatch() {
     if (!enoughPlayers()) { note(t(settings.mode === 'coop' ? 'needOne' : 'needTwo')); return; }
     if (teamsNow() && !teamsReady()) { note(t('needTeams')); return; }
+    const w = waitingForSecond();
+    if (w) { note(t('needPair', { name: labelOf(w) })); return; }
     S.unlock();
     closeDialogs();
     mode = 'play';
@@ -661,13 +813,14 @@ const TG = (() => {
     const box = arenaBox();
     const seed = nextSeed != null ? nextSeed : (Math.random() * 4294967296) >>> 0;
     nextSeed = null;
-    sim = G.createMatch({
+    sim = G.createMatch(Object.assign({
       aspect: box.w / box.h, target: settings.target, seed, mode: settings.mode, balls: settings.balls, teams: settings.teams,
       players: players.map(matchPlayer),
-    });
+    }, controls()));
     resetEffects();
     setFf(false);
-    taps.length = 0;
+    inputs.length = 0;
+    heldAgain();
     showCards();
     wake(true);
   }
@@ -852,59 +1005,118 @@ const TG = (() => {
 
   /* ── Input ───────────────────────────────────────────────────────────── */
 
+  /* Every button goes to the game down and up (a tap is both, and with
+     taps only the down counts), at the next step. A key, a mouse button or
+     a gamepad button is a control; in the waiting room one that is no
+     one's seats a new player, or with two buttons each is the right button
+     of the player waiting for one. The press that seats a player is only
+     kept as held, not played. */
+  function buttonDown(p, b, quiet) {
+    if (!quiet) { p.flash = performance.now(); p.flashB = b; }
+    inputs.push({ id: p.id, b, down: true, quiet: !!quiet });
+  }
+  function buttonUp(p, b) {
+    inputs.push({ id: p.id, b, down: false, quiet: false });
+  }
+
+  function applyInputs() {
+    while (inputs.length) {
+      const e = inputs.shift();
+      const i = players.findIndex(p => p.id === e.id);
+      if (!sim || i < 0 || i >= sim.ships.length) continue;
+      if (e.down) G.press(sim, i, e.b, e.quiet); else G.release(sim, i, e.b);
+    }
+  }
+
   function press(control, kind, info) {
-    const p = players.find(q => q.control === control);
+    if (held.has(control)) return;
+    const hit = controlOf(control);
     if (mode === 'lobby') {
-      if (p) tapPlayer(p);
-      else join(kind, control, info, null);
+      held.add(control);
+      if (hit) { buttonDown(hit.p, hit.b, false); return; }
+      const w = waitingForSecond();
+      if (w) { pairUp(w, control, kind, info); buttonDown(w, 1, true); return; }
+      const p = join(kind, control, info, null);
+      if (p) buttonDown(p, 0, true); else held.delete(control);
       return;
     }
-    if (mode === 'play' && !paused && p) tapPlayer(p);
+    if (mode === 'play' && !paused && hit) { held.add(control); buttonDown(hit.p, hit.b, false); }
   }
 
-  function tapPlayer(p) {
-    const i = players.indexOf(p);
-    if (i < 0) return;
-    p.flash = performance.now();
-    taps.push(i);
+  function lift(control) {
+    if (!held.delete(control)) return;
+    const hit = controlOf(control);
+    if (hit) buttonUp(hit.p, hit.b);
   }
 
-  function applyTaps() {
-    while (taps.length) {
-      const i = taps.shift();
-      if (sim && i < sim.ships.length) G.tap(sim, i);
-    }
+  /* Fingers: each one down on a seat is a press of its button (the half
+     it is in, with two each); the button comes up when the last finger on
+     it does. */
+  function fingerOn(id, b) {
+    for (const f of fingers.values()) if (f.id === id && f.b === b) return true;
+    return false;
+  }
+  function fingerDown(pointerId, p, b, quiet) {
+    fingers.set(pointerId, { id: p.id, b });
+    buttonDown(p, b, quiet);
+  }
+  function fingerUp(pointerId) {
+    const f = fingers.get(pointerId);
+    if (!f) return;
+    fingers.delete(pointerId);
+    if (fingerOn(f.id, f.b)) return;
+    const p = players.find(q => q.id === f.id);
+    if (p) buttonUp(p, f.b);
   }
 
-  function touchAt(clientX, clientY) {
+  /* Every button let go: the window lost the focus, and no key or button
+     can be known to be down any more. */
+  function liftAll() {
+    for (const c of [...held]) lift(c);
+    for (const id of [...fingers.keys()]) fingerUp(id);
+  }
+
+  function touchAt(pointerId, clientX, clientY) {
     const r = stage.getBoundingClientRect();
     const n = toNatural(clientX - r.left, clientY - r.top);
     if (mode === 'lobby') {
       const near = nearestSeat(n.x, n.y);
-      if (near.p && near.d < F.rb * 1.5) { tapPlayer(near.p); return; }
+      if (near.p && near.d < F.rb * 1.5) { fingerDown(pointerId, near.p, seatButton(near.p.seat, n.x, n.y), false); return; }
       if (players.length >= G.MAX_PLAYERS) { note(t('full')); return; }
       const seat = freeSeat(n.x, n.y);
       if (!seat) { note(t('noRoom')); return; }
-      join('touch', null, {}, seat);
+      const p = join('touch', null, {}, seat);
+      if (p) fingerDown(pointerId, p, seatButton(seat, n.x, n.y), true);
       return;
     }
     if (mode !== 'play' || paused) return;
     const near = nearestSeat(n.x, n.y);
-    if (near.p && near.d <= Math.max(2.4 * F.rb, 0.22 * Math.min(F.pw, F.ph))) tapPlayer(near.p);
+    if (near.p && near.d <= Math.max(2.4 * F.rb, 0.22 * Math.min(F.pw, F.ph))) fingerDown(pointerId, near.p, seatButton(near.p.seat, n.x, n.y), false);
   }
 
   const UI = 'button, a, input, select, textarea, label, summary, dialog, .tg-card';
 
+  /* Fingers and pens by pointer events; the mouse by its own events, which
+     come for every button (a pointer event comes only for the first button
+     down and the last one up). */
   function onPointerDown(e) {
     S.unlock();
+    if (e.pointerType === 'mouse') return;
     if (e.target.closest && e.target.closest(UI)) return;
-    if (e.pointerType === 'mouse') {
-      e.preventDefault();
-      press('m:' + e.button, 'mouse', { button: e.button });
-    } else {
-      e.preventDefault();
-      touchAt(e.clientX, e.clientY);
-    }
+    e.preventDefault();
+    touchAt(e.pointerId, e.clientX, e.clientY);
+  }
+  function onPointerUp(e) {
+    if (e.pointerType !== 'mouse') fingerUp(e.pointerId);
+  }
+  function onMouseDown(e) {
+    S.unlock();
+    if (e.target.closest && e.target.closest(UI)) return;
+    e.preventDefault();
+    press('m:' + e.button, 'mouse', { button: e.button });
+  }
+  function onMouseUp(e) {
+    lift('m:' + e.button);
   }
 
   const NOT_KEYS = new Set(['Tab', 'Escape', 'Enter', 'NumpadEnter', 'MetaLeft', 'MetaRight', 'OSLeft', 'OSRight',
@@ -942,11 +1154,15 @@ const TG = (() => {
     if (!bindable(e)) return;
     if (onControl && (e.key === ' ' || e.key === 'Enter') && mode !== 'play') return;   // the focused button's own key
     const control = 'k:' + (e.code || e.key);
-    const known = players.some(p => p.control === control);
+    const known = !!controlOf(control);
     if (mode === 'lobby' || (mode === 'play' && !paused && known)) e.preventDefault();
     if (e.repeat) return;
     if (mode === 'play' && paused) return;
     press(control, 'key', { code: e.code || '', key: e.key || '' });
+  }
+
+  function onKeyUp(e) {
+    lift('k:' + (e.code || e.key));
   }
 
   const padDown = {};
@@ -961,6 +1177,7 @@ const TG = (() => {
         const id = gp.index + ':' + k;
         const down = !!(b.pressed || b.value > 0.6);
         if (down && !padDown[id]) padPress(gp, k);
+        else if (!down && padDown[id]) lift('p:' + id);
         padDown[id] = down;
       });
     }
@@ -1444,11 +1661,16 @@ const TG = (() => {
         ctx.arc(s.cx, s.cy, 0.45, 0, Math.PI * 2);
         ctx.fill();
       } else {
-        const c = G.centreFor(s.x, s.y, s.vx, s.vy);
-        ctx.globalAlpha = 0.13;
+        // with two buttons each, the circles either way, fainter
+        const two = sim.buttons === 2;
+        ctx.globalAlpha = two ? 0.09 : 0.13;
         ctx.setLineDash([1.2, 1.4]);
         ctx.beginPath();
-        ctx.arc(c.x, c.y, G.ORBIT_R, 0, Math.PI * 2);
+        for (const d of two ? [1, -1] : [sim.spin]) {
+          const c = G.centreFor(s.x, s.y, s.vx, s.vy, d);
+          ctx.moveTo(c.x + G.ORBIT_R, c.y);
+          ctx.arc(c.x, c.y, G.ORBIT_R, 0, Math.PI * 2);
+        }
         ctx.stroke();
         ctx.setLineDash([]);
       }
@@ -1600,6 +1822,102 @@ const TG = (() => {
   // how a seat's text turns to face the player sitting at that edge
   const FACE = [Math.PI, -Math.PI / 2, 0, Math.PI / 2];
 
+  /* An arrow round a circle of radius r at (x, 0): clockwise, or mirrored
+     anticlockwise. */
+  function turnArrow(x, r, anti, colour) {
+    ctx.save();
+    ctx.translate(x, 0);
+    if (anti) ctx.scale(-1, 1);
+    const a0 = -Math.PI * 0.8, a1 = Math.PI * 0.45;
+    ctx.strokeStyle = colour;
+    ctx.fillStyle = colour;
+    ctx.lineWidth = Math.max(2, r * 0.26);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(0, 0, r, a0, a1);
+    ctx.stroke();
+    // the head, along the way the arc goes at its end
+    const ex = Math.cos(a1) * r, ey = Math.sin(a1) * r, tx = -Math.sin(a1), ty = Math.cos(a1), h = r * 0.62;
+    ctx.beginPath();
+    ctx.moveTo(ex + tx * h * 0.9, ey + ty * h * 0.9);
+    ctx.lineTo(ex - tx * h * 0.35 + Math.cos(a1) * h * 0.6, ey - ty * h * 0.35 + Math.sin(a1) * h * 0.6);
+    ctx.lineTo(ex - tx * h * 0.35 - Math.cos(a1) * h * 0.6, ey - ty * h * 0.35 - Math.sin(a1) * h * 0.6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  /* Whether a seated player's button b is held down (a finger on it). */
+  const seatHeld = (p, b) => fingerOn(p.id, b);
+
+  /* A two-button seat: a pill, its left half turning left and its right
+     half right, with the player's sign and points between them. */
+  function drawPill(p, i, now, playing, out) {
+    const rb = F.rb, L = seatHalf(), col = colourOf(p), fl = flashOf(p, now), dim = out ? 0.4 : 1;
+    const pill = () => {
+      ctx.beginPath();
+      ctx.moveTo(-L + rb, -rb);
+      ctx.lineTo(L - rb, -rb);
+      ctx.arc(L - rb, 0, rb, -Math.PI / 2, Math.PI / 2);
+      ctx.lineTo(-L + rb, rb);
+      ctx.arc(-L + rb, 0, rb, Math.PI / 2, Math.PI * 1.5);
+      ctx.closePath();
+    };
+    pill();
+    ctx.fillStyle = COL.arena;
+    ctx.globalAlpha = dim * 0.55;
+    ctx.fill();
+    ctx.fillStyle = col;
+    ctx.globalAlpha = dim * 0.14;
+    ctx.fill();
+    // a half pressed a moment ago, or held while buttons are held
+    for (const b of [0, 1]) {
+      const lit = Math.max(p.flashB === b ? 0.45 * fl : 0, settings.hold && seatHeld(p, b) ? 0.3 : 0);
+      if (!lit) continue;
+      ctx.save();
+      pill();
+      ctx.clip();
+      ctx.fillStyle = col;
+      ctx.globalAlpha = dim * lit;
+      ctx.fillRect(b ? 0 : -L, -rb, L, 2 * rb);
+      ctx.restore();
+    }
+    ctx.globalAlpha = dim;
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = col;
+    pill();
+    ctx.stroke();
+    ctx.globalAlpha = dim * 0.45;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, -rb);
+    ctx.lineTo(0, rb);
+    ctx.stroke();
+    ctx.globalAlpha = dim;
+    turnArrow(-L / 2 - rb * 0.2, rb * 0.38, true, col);
+    turnArrow(L / 2 + rb * 0.2, rb * 0.38, false, col);
+    // the sign, and in a match the points, on a disc over the middle line
+    ctx.fillStyle = COL.arena;
+    ctx.beginPath();
+    ctx.arc(0, 0, rb * (playing ? 0.62 : 0.5), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.save();
+    ctx.translate(0, playing ? -rb * 0.26 : 0);
+    ctx.rotate(-Math.PI / 2);
+    shapePath(ctx, COLOURS[p.colour].shape, rb * (playing ? 0.22 : 0.3));
+    ctx.fillStyle = col;
+    ctx.fill();
+    ctx.restore();
+    if (playing && sim && sim.players[i] && sim.mode !== 'coop') {
+      ctx.fillStyle = COL.ink;
+      ctx.font = '600 ' + Math.round(rb * 0.42) + 'px ' + FONT;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const score = sim.teamsOn ? sim.teams[sim.players[i].team].score : sim.players[i].score;
+      ctx.fillText(String(score), 0, rb * 0.3);
+    }
+  }
+
   function drawSeats(now) {
     const playing = mode !== 'lobby';
     for (let i = 0; i < players.length; i++) {
@@ -1612,6 +1930,11 @@ const TG = (() => {
       ctx.save();
       ctx.translate(q.x, q.y);
       ctx.rotate(FACE[p.seat.edge]);
+      if (settings.buttons === 2) {
+        drawPill(p, i, now, playing, out);
+        ctx.restore();
+        continue;
+      }
       ctx.globalAlpha = out ? 0.4 : 1;
       ctx.beginPath();
       ctx.arc(0, 0, rb * (1 + 0.08 * fl), 0, Math.PI * 2);
@@ -1619,7 +1942,7 @@ const TG = (() => {
       ctx.globalAlpha = (out ? 0.4 : 1) * 0.55;
       ctx.fill();
       ctx.fillStyle = col;
-      ctx.globalAlpha = (out ? 0.4 : 1) * (0.14 + 0.45 * fl);
+      ctx.globalAlpha = (out ? 0.4 : 1) * (0.14 + Math.max(0.45 * fl, settings.hold && seatHeld(p, 0) ? 0.3 : 0));
       ctx.fill();
       ctx.globalAlpha = out ? 0.4 : 1;
       ctx.lineWidth = 2.5;
@@ -1742,7 +2065,7 @@ const TG = (() => {
     const pr = pb && !pb.hidden ? { x: pb.offsetLeft, y: pb.offsetTop, w: pb.offsetWidth, h: pb.offsetHeight } : null;
     const top = m, bottom = F.lh - m - h, mid = (F.lw - w) / 2;
     const spots = [{ x: mid, y: top }, { x: mid, y: bottom }, { x: m, y: top }, { x: F.lw - m - w, y: top }, { x: m, y: bottom }, { x: F.lw - m - w, y: bottom }];
-    const r = F.rb + 8;
+    const r = seatHalf() + 8;
     const free = (c) => seats.every(q => {
       const dx = Math.max(c.x - q.x, 0, q.x - (c.x + w)), dy = Math.max(c.y - q.y, 0, q.y - (c.y + h));
       return dx * dx + dy * dy > r * r;
@@ -1888,9 +2211,9 @@ const TG = (() => {
   }
 
   function tick() {
-    applyTaps();
+    applyInputs();
     for (let i = 0; i < players.length && i < sim.ships.length; i++) {
-      if (players[i].kind === 'bot' && G.botTap(sim, i)) G.tap(sim, i);
+      if (players[i].kind === 'bot') G.botPlay(sim, i);
     }
     G.step(sim);
     if (ff && sim.phase !== 'play') setFf(false);   // the round's end at the normal speed, and heard
@@ -2055,6 +2378,7 @@ const TG = (() => {
     byId('tg-enter').hidden = touchy && !fine;
     renderHelp();
     renderSound();
+    renderControls();
     renderFs();
     renderTargets();
     renderPlayers();
@@ -2089,6 +2413,46 @@ const TG = (() => {
     const c = byId('tg-sound');
     if (c) c.checked = settings.sound;
     S.setOn(settings.sound);
+  }
+
+  /* The buttons: the settings' choices, the waiting room's words, and a
+     line there that says how the buttons are set (and opens the settings). */
+  function renderControls() {
+    const two = settings.buttons === 2;
+    document.querySelectorAll('[name="tg-buttons"]').forEach(r => { r.checked = Number(r.value) === settings.buttons; });
+    document.querySelectorAll('[name="tg-spin"]').forEach(r => { r.checked = Number(r.value) === settings.spin; });
+    document.querySelectorAll('[name="tg-hold"]').forEach(r => { r.checked = (r.value === '1') === settings.hold; });
+    byId('tg-set-spin').disabled = two;
+    for (const [id, key] of [['tg-lead-touch', 'leadTouch'], ['tg-lead-keys', 'leadKeys']]) {
+      const el = byId(id);
+      el.setAttribute('data-t', two ? key + '2' : key);
+      el.textContent = t(el.getAttribute('data-t'));
+    }
+    const text = t('ctl' + settings.buttons + (settings.hold ? 'hold' : 'tap'), { way: t(settings.spin === -1 ? 'wayCcw' : 'wayCw') });
+    const ctl = byId('tg-ctl');
+    byId('tg-ctl-text').textContent = text;
+    ctl.setAttribute('aria-label', t('ctlLabel', { text }));
+    ctl.title = t('ctlLabel', { text });
+  }
+
+  /* A choice of the buttons, in the waiting room: kept, the seats made to
+     fit (pills with two buttons each), the second buttons forgotten with
+     one, and the waiting room set up again with it. */
+  function setControls(change) {
+    const was = settings.buttons;
+    Object.assign(settings, change);
+    saveSettings();
+    if (settings.buttons !== was) {
+      liftAll();
+      if (settings.buttons === 1) for (const p of players) { p.control2 = null; p.kind2 = null; p.info2 = null; }
+      respace();
+      const w = waitingForSecond();
+      note(w ? t('needPair', { name: labelOf(w) }) : '');
+    }
+    renderControls();
+    renderPlayers();
+    measure();
+    if (mode === 'lobby') buildPractice();
   }
 
   /* ── Full screen, and the screen kept awake ──────────────────────────── */
@@ -2159,6 +2523,12 @@ const TG = (() => {
     S.setOn(settings.sound);
 
     stage.addEventListener('pointerdown', onPointerDown);
+    stage.addEventListener('mousedown', onMouseDown);
+    // a finger, a key or a mouse button let go anywhere, or the window left
+    for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, onPointerUp, true);
+    window.addEventListener('mouseup', onMouseUp, true);
+    window.addEventListener('keyup', onKeyUp, true);
+    window.addEventListener('blur', liftAll);
     stage.addEventListener('contextmenu', (e) => { if (!(e.target.closest && e.target.closest('.tg-card'))) e.preventDefault(); });
     // the mouse's side buttons go back and forward a page: not here
     for (const type of ['mouseup', 'pointerup', 'auxclick']) {
@@ -2235,12 +2605,17 @@ const TG = (() => {
       saveSettings();
       applyLang();
     }));
+    // the buttons: how many, which way one turns, tapped or held
+    document.querySelectorAll('[name="tg-buttons"]').forEach(r => r.addEventListener('change', () => { if (r.checked) setControls({ buttons: Number(r.value) }); }));
+    document.querySelectorAll('[name="tg-spin"]').forEach(r => r.addEventListener('change', () => { if (r.checked) setControls({ spin: Number(r.value) }); }));
+    document.querySelectorAll('[name="tg-hold"]').forEach(r => r.addEventListener('change', () => { if (r.checked) setControls({ hold: r.value === '1' }); }));
+    byId('tg-ctl').addEventListener('click', () => openDialog('tg-settings'));
     document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => { const d = b.closest('dialog'); if (d) d.close(); }));
     document.querySelectorAll('dialog').forEach(d => d.addEventListener('click', (e) => { if (e.target === d) d.close(); }));
     // into or out of full screen: the words, and an open dialog on top again
     for (const type of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(type, () => { renderFs(); restack(); });
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') { if (mode === 'play' && !paused) pause(true); }
+      if (document.visibilityState === 'hidden') { liftAll(); if (mode === 'play' && !paused) pause(true); }
       else if (mode !== 'lobby') wake(true);
     });
 
@@ -2276,15 +2651,24 @@ const TG = (() => {
     return {
       mode, paused, lang, touchy, game: settings.mode, balls: settings.balls, teams: settings.teams, best: Object.assign({}, settings.best),
       ff, ffShown, ffSpeed: ff ? FF : 1,
-      frame: { lw: F.lw, lh: F.lh, angle: F.angle, pw: F.pw, ph: F.ph, rb: F.rb },
+      controls: { spin: settings.spin, buttons: settings.buttons, hold: settings.hold },
+      frame: { lw: F.lw, lh: F.lh, angle: F.angle, pw: F.pw, ph: F.ph, rb: F.rb, half: seatHalf() },
       players: players.map((p, i) => {
         const seat = p.seat ? seatXY(p.seat) : null;
         const at = seat ? toLayout(seat.x, seat.y) : null;
+        // with two buttons each, the middle of each half of the seat, left and right
+        const halves = seat && settings.buttons === 2 ? [-1, 1].map(k => {
+          const a = FACE[p.seat.edge], d = k * F.rb * 1.2;
+          const l = toLayout(seat.x + d * Math.cos(a), seat.y + d * Math.sin(a));
+          return { x: l.x + r.left, y: l.y + r.top };
+        }) : null;
         return {
-          id: p.id, colour: COLOURS[p.colour].en, shape: COLOURS[p.colour].shape, kind: p.kind, control: p.control,
+          id: p.id, colour: COLOURS[p.colour].en, shape: COLOURS[p.colour].shape, kind: p.kind, control: p.control, control2: p.control2,
+          waiting: waitingForSecond() === p,
           level: p.level, how: howOf(p), team: p.team, seat: p.seat ? { edge: p.seat.edge, f: p.seat.f } : null,
-          seatAt: at ? { x: at.x + r.left, y: at.y + r.top } : null,
+          seatAt: at ? { x: at.x + r.left, y: at.y + r.top } : null, halves,
           score: sim && !sim.practice && sim.players[i] ? sim.players[i].score : 0,
+          held: sim && sim.players[i] ? sim.players[i].held : 0,
         };
       }),
       sim: sim ? {
@@ -2296,10 +2680,11 @@ const TG = (() => {
         painted: sim.paint ? sim.paint.reduce((a, v) => a + (v >= 0 ? 1 : 0), 0) : 0,
         balls: sim.balls.map(b => { const q = worldToLayout(b.x, b.y); return { live: b.live, x: b.x, y: b.y, vx: b.vx, vy: b.vy, screen: { x: q.x + r.left, y: q.y + r.top } }; }),
         w: sim.w, h: sim.h, target: sim.target, winner: sim.winner, champion: sim.champion, closing: sim.closing,
-        bullets: sim.bullets.length,
+        bullets: sim.bullets.length, spin: sim.spin, buttons: sim.buttons, hold: sim.hold,
+        course: sim.course ? sim.course.points.map(q => ({ x: q.x, y: q.y })) : null,
         ships: sim.ships.map(s => {
           const q = worldToLayout(s.x, s.y);
-          return { alive: s.alive, mode: s.mode, x: s.x, y: s.y, safe: s.safe, taps: s.taps, screen: { x: q.x + r.left, y: q.y + r.top } };
+          return { alive: s.alive, mode: s.mode, spin: s.spin, x: s.x, y: s.y, th: s.th, safe: s.safe, taps: s.taps, screen: { x: q.x + r.left, y: q.y + r.top } };
         }),
       } : null,
       view: { k: V.k, ox: V.ox, oy: V.oy },
@@ -2328,7 +2713,8 @@ const TG = (() => {
       sim.events.push({ type: 'die', i, by: -1, x: s.x, y: s.y });
       return true;
     },
-    tap(i) { if (players[i]) tapPlayer(players[i]); },
+    /* player i's button b down, then up at once: a tap */
+    tap(i, b) { const p = players[i]; if (p) { buttonDown(p, b || 0, false); buttonUp(p, b || 0); } },
     /* the round to u (a player, or with teams a team) at the next steps,
        by the rules of the game being played */
     win(u) {

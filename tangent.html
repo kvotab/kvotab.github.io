@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
   <title>Tangent — kvot ab</title>
-  <meta name="description" content="Tangent is a party game for up to eight players on one screen: an iPad or a phone on the table, or a computer's keyboard, mouse and gamepads. Each player has one button. Your ship circles and throws spheres of your colour; tap to fly off along the tangent, tap again to circle. The last ship left takes the round. Eight more games: football, paint, tag, collecting stars, king of the circle, light trails, a race, and everyone together against a cannon.">
+  <meta name="description" content="Tangent is a party game for up to eight players on one screen: an iPad or a phone on the table, or a computer's keyboard, mouse and gamepads. Each player has one button, or two. Your ship circles and throws spheres of your colour; tap to fly off along the tangent, tap again to circle. The last ship left takes the round. Eight more games: football, paint, tag, collecting stars, king of the circle, light trails, a race, and everyone together against a cannon.">
   <link rel="canonical" href="https://kvotab.se/tangent.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="kvot ab">
@@ -35,7 +35,7 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261031a">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./resources/css/tangent.css?v=20261129">
+  <link rel="stylesheet" href="./resources/css/tangent.css?v=20261129b">
   <!-- The page's own mark, in the kvot mark's language (see tangent-icon.svg):
        a T, the radius meeting its tangent line. The 32 px PNG comes first, for
        a browser that will not take an SVG (Safari before version 26); Chrome
@@ -96,6 +96,13 @@
         <div class="tg-lobby-main">
           <p class="tg-lead" id="tg-lead-touch" data-t="leadTouch">Tap the edge of the screen where you sit: that spot is your button.</p>
           <p class="tg-lead" id="tg-lead-keys" data-t="leadKeys">Press any key, or click any mouse button: that key or button is yours.</p>
+          <!-- how the buttons are set (one or two each, tapped or held); a
+               click opens the settings, where they are chosen -->
+          <button type="button" class="tg-ctl" id="tg-ctl">
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"
+                 stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 6.2A5.4 5.4 0 1 0 13.4 9.4"/><path d="M13.6 2.8v3.6H10"/></svg>
+            <span id="tg-ctl-text">One button each: tap to circle clockwise, tap again to fly straight on.</span>
+          </button>
           <ul class="tg-players" id="tg-players"></ul>
         </div>
         <div class="tg-lobby-side">
@@ -187,6 +194,22 @@
   <div class="tg-dialog-body">
     <label class="tg-check"><input type="checkbox" id="tg-sound" checked> <span data-t="sound">Sound</span></label>
     <div class="tg-setrow" id="tg-set-fsrow"><button type="button" class="tg-btn" id="tg-set-fs" aria-pressed="false" hidden>Full screen</button></div>
+    <!-- the buttons: how many each, which way one button turns, tapped or held -->
+    <fieldset class="tg-langs tg-ctlset" id="tg-set-buttons">
+      <legend data-t="setButtons">Buttons per player</legend>
+      <label class="tg-check"><input type="radio" name="tg-buttons" value="1"> <span data-t="buttons1">One: every ship turns the same way</span></label>
+      <label class="tg-check"><input type="radio" name="tg-buttons" value="2"> <span data-t="buttons2">Two: one turns left, the other right</span></label>
+    </fieldset>
+    <fieldset class="tg-langs tg-ctlset" id="tg-set-spin">
+      <legend data-t="setSpin">With one button, the ships turn</legend>
+      <label class="tg-check"><input type="radio" name="tg-spin" value="1"> <span data-t="spinCw">Clockwise</span></label>
+      <label class="tg-check"><input type="radio" name="tg-spin" value="-1"> <span data-t="spinCcw">Anticlockwise</span></label>
+    </fieldset>
+    <fieldset class="tg-langs tg-ctlset" id="tg-set-hold">
+      <legend data-t="setPress">Pressing</legend>
+      <label class="tg-check"><input type="radio" name="tg-hold" value="0"> <span data-t="pressTap">Tap to turn, tap again to fly straight on</span></label>
+      <label class="tg-check"><input type="radio" name="tg-hold" value="1"> <span data-t="pressHold">Hold to turn, let go to fly straight on</span></label>
+    </fieldset>
     <fieldset class="tg-langs">
       <legend data-t="language">Language</legend>
       <label class="tg-check"><input type="radio" name="tg-lang" value="en"> <span lang="en">English</span></label>
@@ -207,9 +230,9 @@
 <script src="./resources/js/kvot-actions.js?v=20260902"></script>
 <script src="./resources/js/kvot-icons.js?v=20260902"></script>
 <script src="./resources/js/site.js?v=20261128"></script>
-<script src="./resources/js/tangent-game.js?v=20261129"></script>
+<script src="./resources/js/tangent-game.js?v=20261129b"></script>
 <script src="./resources/js/tangent-sound.js?v=20261128b"></script>
-<script src="./resources/js/tangent.js?v=20261129"></script>
+<script src="./resources/js/tangent.js?v=20261129b"></script>
 <script>
   KVOT.renderHeader('Tangent');
   KVOT.renderNav('tangent.html');

@@ -278,7 +278,7 @@ function playOut(levels, seed, aspect, taps) {
   let n = 0, longest = 0, worst = 0, bad = false;
   const trace = [];
   while (m.phase !== 'matchEnd' && n < 120 * 60 * 15) {
-    for (let i = 0; i < m.players.length; i++) if (G.botTap(m, i)) { G.tap(m, i); if (taps) trace.push(n * 10 + i); }
+    for (let i = 0; i < m.players.length; i++) if (G.botPlay(m, i) && taps) trace.push(n * 10 + i);
     G.step(m);
     n++;
     longest = Math.max(longest, m.roundTime);
@@ -459,7 +459,7 @@ function playBall(levels, teams, seed, aspect, balls) {
   let n = 0, bad = false, out = false;
   const trace = [];
   while (m.phase !== 'matchEnd' && n < 120 * 60 * 15) {
-    for (let i = 0; i < m.players.length; i++) if (G.botTap(m, i)) { G.tap(m, i); trace.push(n * 10 + i); }
+    for (let i = 0; i < m.players.length; i++) if (G.botPlay(m, i)) trace.push(n * 10 + i);
     G.step(m);
     n++;
     for (const b of m.balls) {
@@ -756,9 +756,9 @@ function put(m, i, x, y, vx, vy) {
     try {
       const m = G.createMatch({ mode, practice: true, aspect: 1.4, seed: 81, players: [{ id: 0, bot: 'normal' }] });
       for (let k = 0; k < 4; k++) G.addPlayer(m, { id: 10 + k, bot: 'normal', team: k % 2 });
-      for (let n = 0; n < 120 * 5; n++) { for (let i = 0; i < m.players.length; i++) if (G.botTap(m, i)) G.tap(m, i); G.step(m); }
+      for (let n = 0; n < 120 * 5; n++) { for (let i = 0; i < m.players.length; i++) G.botPlay(m, i); G.step(m); }
       G.removePlayer(m, 1);
-      for (let n = 0; n < 120 * 3; n++) { for (let i = 0; i < m.players.length; i++) if (G.botTap(m, i)) G.tap(m, i); G.step(m); }
+      for (let n = 0; n < 120 * 3; n++) { for (let i = 0; i < m.players.length; i++) G.botPlay(m, i); G.step(m); }
       if (m.ships.some(sh => !Number.isFinite(sh.x + sh.y)) || m.phase !== 'play') bad++;
     } catch (e) { console.log(mode, e); bad++; }
   }
@@ -777,7 +777,7 @@ function put(m, i, x, y, vx, vy) {
       const m = G.createMatch(Object.assign({ mode, aspect, seed, target: 2, players: levels.map((b, i) => ({ id: i, bot: b, team: i % 2 })) }, opts || {}));
       let n = 0;
       while (m.phase !== 'matchEnd' && n < 120 * 60 * 15) {
-        for (let i = 0; i < m.players.length; i++) if (G.botTap(m, i)) G.tap(m, i);
+        for (let i = 0; i < m.players.length; i++) G.botPlay(m, i);
         G.step(m);
         n++;
         if (n % 120 === 0 && m.ships.some(sh => !Number.isFinite(sh.x + sh.y + sh.vx + sh.vy))) nan++;
@@ -790,8 +790,183 @@ function put(m, i, x, y, vx, vy) {
   check('every new game, with computer players, comes to an end (20 matches), with no NaN', [unfinished, nan], [0, 0]);
   const a = G.createMatch({ mode: 'race', aspect: 1.5, seed: 91, target: 1, players: [{ id: 0, bot: 'normal' }, { id: 1, bot: 'hard' }] });
   const b = G.createMatch({ mode: 'race', aspect: 1.5, seed: 91, target: 1, players: [{ id: 0, bot: 'normal' }, { id: 1, bot: 'hard' }] });
-  const trace = (m) => { const out = []; for (let n = 0; n < 120 * 30; n++) { for (let i = 0; i < 2; i++) if (G.botTap(m, i)) { G.tap(m, i); out.push(n * 10 + i); } G.step(m); } return out.join(); };
+  const trace = (m) => { const out = []; for (let n = 0; n < 120 * 30; n++) { for (let i = 0; i < 2; i++) if (G.botPlay(m, i)) out.push(n * 10 + i); G.step(m); } return out.join(); };
   check('the new games are seeded too: the same seed races the same race', trace(a) === trace(b), true);
+}
+
+/* ── The buttons: which way, one or two, tapped or held ────────────────── */
+
+/* The ship's centre: to its right (1, clockwise as drawn) or its left (-1). */
+const sideOf = (s) => { const d = Math.atan2(s.vy, s.vx); return Math.sign((s.cx - s.x) * -Math.sin(d) + (s.cy - s.y) * Math.cos(d)); };
+
+{
+  const m = two({ spin: -1 });
+  const s = m.ships[0];
+  check('anticlockwise: every ship starts turning anticlockwise, its centre to its left', [m.spin, m.ships.map(x => x.spin), sideOf(s)], [-1, [-1, -1], -1]);
+  const th = s.th;
+  G.step(m);
+  check('... the angle shrinks on its circle (anticlockwise as drawn)', s.th < th, true);
+  toPlay(m);
+  G.tap(m, 0);
+  steps(m, 20);
+  const d1 = Math.atan2(s.vy, s.vx), x1 = s.x, y1 = s.y;
+  G.tap(m, 0);
+  check('... a tap from a flight: a circle through the point, on the way it went, turning anticlockwise',
+    [s.mode, near(s.x, x1, 1e-9) && near(s.y, y1, 1e-9), near(Math.atan2(s.vy, s.vx), d1, 1e-9), s.spin, sideOf(s)], ['orbit', true, true, -1, -1]);
+  check('... at the circle\'s speed', near(Math.hypot(s.vx, s.vy), G.ORBIT_SPEED, 1e-9), true);
+  check('a match is clockwise, one button and tapped unless set up otherwise', [two().spin, two().buttons, two().hold, two({ spin: 7, buttons: 3 }).spin, two({ buttons: 3 }).buttons], [1, 1, false, 1, 1]);
+}
+
+{
+  const m = two();
+  toPlay(m);
+  const s = m.ships[0];
+  const x0 = s.x, y0 = s.y, d0 = Math.atan2(s.vy, s.vx), c0 = [s.cx, s.cy];
+  check('turn: onto a circle the other way, the ship circling', G.turn(m, 0, -1), true);
+  check('... through the same point, on the same way, its centre across the ship', [near(s.x, x0, 1e-9) && near(s.y, y0, 1e-9), near(Math.atan2(s.vy, s.vx), d0, 1e-9),
+    s.spin, sideOf(s), near(Math.hypot(s.cx - c0[0], s.cy - c0[1]), 2 * G.ORBIT_R, 1e-9)], [true, true, -1, -1, true]);
+  check('... the same way again changes nothing', G.turn(m, 0, -1), false);
+  check('turn 0: off the circle along the tangent, and faster', [G.turn(m, 0, 0), s.mode, near(Math.hypot(s.vx, s.vy), G.FLY_SPEED, 1e-9)], [true, 'fly', true]);
+  check('... again changes nothing', G.turn(m, 0, 0), false);
+  check('... and from a flight a circle either way', [G.turn(m, 0, 1), s.spin, sideOf(s)], [true, 1, 1]);
+  const c = two();
+  check('no turn while the round counts down', G.turn(c, 0, -1), false);
+}
+
+/* Presses as the four ways of playing take them: what ship 0 does. */
+function presses(o, script) {
+  const m = two(o);
+  toPlay(m);
+  const s = m.ships[0], out = [];
+  for (const [what, b] of script) {
+    if (what === 'press') G.press(m, 0, b); else G.release(m, 0, b);
+    out.push(s.mode === 'orbit' ? (s.spin === 1 ? 'cw' : 'ccw') : 'fly');
+  }
+  return out;
+}
+check('one button, tapped: a press is a tap, letting go does nothing',
+  presses({}, [['press', 0], ['release', 0], ['press', 0], ['release', 0]]), ['fly', 'fly', 'cw', 'cw']);
+check('one button, tapped, anticlockwise', presses({ spin: -1 }, [['press', 0], ['press', 0]]), ['fly', 'ccw']);
+check('two buttons, tapped: the right one when circling right flies straight on, again a right circle, the left one a left circle, again straight on',
+  presses({ buttons: 2 }, [['press', 1], ['release', 1], ['press', 1], ['press', 0], ['release', 0], ['press', 0], ['press', 0]]),
+  ['fly', 'fly', 'cw', 'ccw', 'ccw', 'fly', 'ccw']);
+check('one button, held: a circle while it is down, straight on when it comes up',
+  presses({ hold: true }, [['press', 0], ['release', 0], ['press', 0]]), ['cw', 'fly', 'cw']);
+check('... anticlockwise', presses({ hold: true, spin: -1 }, [['release', 0], ['press', 0]]), ['fly', 'ccw']);
+check('two buttons, held: the left one a left circle, the right one too a right circle (the last pressed), the right let go the left again, both let go straight on',
+  presses({ buttons: 2, hold: true }, [['press', 0], ['press', 1], ['release', 1], ['release', 0], ['press', 1], ['press', 0], ['release', 1], ['release', 0]]),
+  ['ccw', 'cw', 'ccw', 'fly', 'cw', 'ccw', 'ccw', 'fly']);
+
+{
+  const m = two({ hold: true, players: [{ id: 'a' }, { id: 'b' }, { id: 'c', bot: 'normal' }] });
+  check('held: a press while the round counts down reaches no ship', G.press(m, 0, 0), false);
+  steps(m, 30);
+  check('... and the ship circles on', [m.ships[0].mode, m.players[0].held], ['orbit', 1]);
+  m.events.length = 0;
+  toPlay(m);
+  check('when the round starts, the ship with its button held circles, the other flies straight on, the computer\'s as it was',
+    m.ships.map(s => s.mode), ['orbit', 'fly', 'orbit']);
+  const k = two({ buttons: 2, hold: true });
+  G.press(k, 1, 0);
+  toPlay(k);
+  check('... with two buttons, the way the one held turns', [k.ships[1].mode, k.ships[1].spin], ['orbit', -1]);
+  const q = two({ hold: true, practice: true });
+  check('a quiet press is only kept as held (the press that seats a player)', [G.press(q, 0, 0, true), q.players[0].held, q.ships[0].taps], [false, 1, 0]);
+  G.release(q, 0, 0);
+  check('... letting it go then flies straight on', q.ships[0].mode, 'fly');
+}
+
+{
+  // held: knocked off its circle by a wall, the ship circles again RELATCH later
+  const m = two({ hold: true });
+  toPlay(m);
+  m.ships.forEach(s => { s.safe = 1e9; });
+  m.ships[1].x = 20; m.ships[1].y = 90;
+  G.press(m, 0, 0);
+  const s = m.ships[0];
+  s.cx = m.w - G.ORBIT_R - 0.5; s.cy = 50; s.th = 0;
+  G.step(m);
+  const at = m.clock;
+  check('held: a circle cut by a wall knocks the ship off it, still held', [s.mode, m.players[0].held], ['fly', 1]);
+  while (s.mode === 'fly' && m.clock - at < 1) G.step(m);
+  check('... and it circles again a moment later', [s.mode, near(m.clock - at, G.RELATCH, 2 * G.STEP)], ['orbit', true]);
+  const t = two();
+  toPlay(t);
+  const u = t.ships[0];
+  u.cx = t.w - G.ORBIT_R - 0.5; u.cy = 50; u.th = 0;
+  steps(t, Math.round(1 / G.STEP));
+  check('tapped, a knocked ship flies on', u.mode, 'fly');
+}
+
+{
+  const r = game('race', { spin: -1 });
+  const c = r.course;
+  const ang = (q) => Math.atan2((q.y - c.cy) / c.ry, (q.x - c.cx) / c.rx);
+  const turnOf = (a, b) => Math.sign(Math.sin(ang(b) - ang(a)));
+  check('race, anticlockwise: the checkpoints go round the other way', [turnOf(c.points[0], c.points[1]), turnOf(game('race').course.points[0], game('race').course.points[1])], [-1, 1]);
+  check('... and the ships start before the first', r.ships.every(s => turnOf({ x: s.cx, y: s.cy }, c.points[0]) === -1), true);
+}
+
+{
+  // computer players: with two buttons, and with one turning anticlockwise
+  let unfinished = 0, nan = 0, turnsBoth = 0;
+  for (const [mode, buttons, spin] of [['ships', 2, 1], ['ball', 2, 1], ['paint', 2, 1], ['tag', 2, 1], ['collect', 2, 1], ['king', 2, 1], ['coop', 2, 1], ['trails', 2, 1], ['race', 2, 1],
+    ['ships', 1, -1], ['ball', 1, -1], ['trails', 1, -1], ['race', 1, -1]]) {
+    const m = G.createMatch({ mode, aspect: 1.5, seed: 5, target: 2, buttons, spin, players: ['normal', 'hard', 'easy'].map((b, i) => ({ id: i, bot: b, team: i % 2 })) });
+    const ways = new Set();
+    let n = 0;
+    while (m.phase !== 'matchEnd' && n < 120 * 60 * 15) {
+      for (let i = 0; i < m.players.length; i++) G.botPlay(m, i);
+      G.step(m);
+      n++;
+      for (const s of m.ships) if (s.mode === 'orbit') ways.add(s.spin);
+      if (n % 120 === 0 && m.ships.some(sh => !Number.isFinite(sh.x + sh.y + sh.vx + sh.vy))) nan++;
+      m.events.length = 0;
+    }
+    if (m.phase !== 'matchEnd') unfinished++;
+    if (buttons === 2 && ways.size === 2) turnsBoth++;
+    if (buttons === 1 && (ways.size !== 1 || !ways.has(spin))) nan += 100;   // one button turns one way only
+  }
+  check('computer players with two buttons in every game, and with one anticlockwise: every match ends, no NaN, one button one way', [unfinished, nan], [0, 0]);
+  check('... with two buttons they turn both ways', turnsBoth, 9);
+  let hard = 0;
+  for (let seed = 400; seed < 416; seed++) {
+    const lv = seed % 2 ? ['easy', 'hard'] : ['hard', 'easy'];
+    const m = G.createMatch({ aspect: 1.6, seed, target: 3, buttons: 2, players: lv.map((b, i) => ({ id: i, bot: b })) });
+    let n = 0;
+    while (m.phase !== 'matchEnd' && n < 120 * 60 * 15) { for (let i = 0; i < 2; i++) G.botPlay(m, i); G.step(m); n++; m.events.length = 0; }
+    if (m.players[m.champion] && m.players[m.champion].bot === 'hard') hard++;
+  }
+  check(`two buttons: a hard computer beats an easy one far more often than not (${hard} of 16)`, hard >= 12, true);
+  const trace = (o) => {
+    const m = G.createMatch(Object.assign({ mode: 'trails', aspect: 1.5, seed: 93, target: 1, players: [{ id: 0, bot: 'normal' }, { id: 1, bot: 'hard' }] }, o));
+    const out = [];
+    for (let n = 0; n < 120 * 20; n++) { for (let i = 0; i < 2; i++) if (G.botPlay(m, i)) out.push(n * 10 + i + ':' + m.ships[i].mode + m.ships[i].spin); G.step(m); }
+    return out;
+  };
+  const a = trace({ buttons: 2 }), b = trace({ buttons: 2 });
+  check('two buttons are seeded too: the same seed plays the same light trails, turn for turn', [a.length > 10, a.join() === b.join()], [true, true]);
+}
+
+{
+  // the waiting room with two buttons held: players come and go, people press and let go
+  let bad = 0;
+  for (const mode of G.MODES) {
+    try {
+      const m = G.createMatch({ mode, practice: true, aspect: 1.4, seed: 82, buttons: 2, hold: true, players: [{ id: 0 }, { id: 1, bot: 'normal' }] });
+      G.addPlayer(m, { id: 2, bot: 'hard', team: 1 });
+      for (let n = 0; n < 120 * 6; n++) {
+        if (n % 50 === 0) G.press(m, 0, (n / 50) % 2);
+        if (n % 50 === 30) G.release(m, 0, ((n - 30) / 50) % 2);
+        for (let i = 0; i < m.players.length; i++) G.botPlay(m, i);
+        G.step(m);
+      }
+      G.removePlayer(m, 1);
+      for (let n = 0; n < 120 * 2; n++) { G.botPlay(m, 1); G.step(m); }
+      if (m.ships.some(sh => !Number.isFinite(sh.x + sh.y)) || m.phase !== 'play') bad++;
+    } catch (e) { console.log(mode, e); bad++; }
+  }
+  check('the waiting room with two buttons held plays every game while people press and players leave', bad, 0);
 }
 
 console.log(`\n${checks - failures.length}/${checks} checks passed`);

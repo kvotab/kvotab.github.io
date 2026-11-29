@@ -136,14 +136,24 @@ class Page:
             f.write(base64.b64decode(r['data']))
 
     async def key(self, code, key, text=None):
+        await self.key_down(code, key, text)
+        await self.key_up(code, key)
+
+    @staticmethod
+    def key_base(code, key):
         named = {'Space': 32, 'Enter': 13, 'Escape': 27, 'Tab': 9, 'Semicolon': 186}
         kc = named.get(code, ord(key.upper()) if len(key) == 1 else 0)
-        base = {'code': code, 'key': key, 'windowsVirtualKeyCode': kc, 'nativeVirtualKeyCode': kc}
-        down = dict(base, type='keyDown')
+        return {'code': code, 'key': key, 'windowsVirtualKeyCode': kc, 'nativeVirtualKeyCode': kc}
+
+    async def key_down(self, code, key, text=None):
+        """A key pressed and held."""
+        down = dict(self.key_base(code, key), type='keyDown')
         if text:
             down['text'] = text
         await self.call('Input.dispatchKeyEvent', down)
-        await self.call('Input.dispatchKeyEvent', dict(base, type='keyUp'))
+
+    async def key_up(self, code, key):
+        await self.call('Input.dispatchKeyEvent', dict(self.key_base(code, key), type='keyUp'))
         await asyncio.sleep(0.05)
 
     async def click(self, x, y, button='left'):
@@ -152,7 +162,9 @@ class Page:
         await asyncio.sleep(0.06)
 
     async def centre(self, selector, index=0):
-        return await self.js(f"(e => {{ if (!e) return null; const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }})"
+        """The middle of an element on the screen, scrolled into view first
+        (a dialog's lower rows, as a person would scroll to them)."""
+        return await self.js(f"(e => {{ if (!e) return null; e.scrollIntoView({{ block: 'nearest' }}); const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }})"
                              f"(document.querySelectorAll({json.dumps(selector)})[{index}])")
 
     async def click_on(self, selector, index=0):
@@ -162,7 +174,15 @@ class Page:
         await self.click(*xy)
 
     async def touch(self, points):
+        await self.touch_down(points)
+        await self.touch_up()
+
+    async def touch_down(self, points):
+        """Fingers put down and kept there."""
         await self.call('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': x, 'y': y, 'id': k} for k, (x, y) in enumerate(points)]})
+
+    async def touch_up(self):
+        """Every finger lifted."""
         await self.call('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
         await asyncio.sleep(0.06)
 
@@ -980,8 +1000,242 @@ async def faster():
         await close_page(p)
 
 
+CTL_TEXT = "document.getElementById('tg-ctl-text').textContent"
+CHOSEN = "[...document.querySelectorAll('#tg-settings input[type=radio]:checked')].map(r => r.name + '=' + r.value)"
+NOTE = "document.getElementById('tg-note').textContent"
+DONE = '#tg-settings .tg-dialog-foot [data-close]'
+
+
+async def way(p, i):
+    """How ship i goes a moment after a press: a right (clockwise) or left circle, or straight on."""
+    await asyncio.sleep(0.05)
+    sh = (await p.state())['sim']['ships'][i]
+    return 'fly' if sh['mode'] == 'fly' else ('cw' if sh['spin'] == 1 else 'ccw')
+
+
+async def controls():
+    """The buttons, from the settings: which way one button turns, two
+    buttons each (left and right), and hold to turn."""
+    p = await open_page()
+    try:
+        await p.device(1280, 800)
+        await fresh(p)
+        check('controls: the waiting room says how the buttons are set', await p.js(CTL_TEXT),
+              'One button each: tap to circle clockwise, tap again to fly straight on.')
+        await p.click_on('#tg-ctl')
+        check('... a click on it opens the settings: one button, clockwise, taps', [await p.js("document.getElementById('tg-settings').open"),
+              await p.js(CHOSEN), await p.js("document.getElementById('tg-set-spin').disabled")],
+              [True, ['tg-buttons=1', 'tg-spin=1', 'tg-hold=0', 'tg-lang=en'], False])
+        await p.click_on('input[name="tg-spin"][value="-1"]')
+        s = await p.state()
+        check('anticlockwise: chosen, kept, said, and the waiting room turns that way', [s['controls'], await p.js("JSON.parse(localStorage.getItem('tangent.v1')).spin"),
+              await p.js(CTL_TEXT), s['sim']['spin']],
+              [{'spin': -1, 'buttons': 1, 'hold': False}, -1, 'One button each: tap to circle anticlockwise, tap again to fly straight on.', -1])
+        await p.shot('c0-settings')
+        await p.click_on(DONE)
+        await p.key('KeyA', 'a', 'a')
+        s0 = await p.state()
+        await asyncio.sleep(0.25)
+        s1 = await p.state()
+        check('... a player who joins circles anticlockwise', [s1['sim']['ships'][0]['spin'], s1['sim']['ships'][0]['th'] < s0['sim']['ships'][0]['th']], [-1, True])
+        await p.key('KeyA', 'a', 'a')
+        w1 = await way(p, 0)
+        await p.key('KeyA', 'a', 'a')
+        check('... and a tap there and another: straight on, then a left circle', [w1, await way(p, 0)], ['fly', 'ccw'])
+
+        # two buttons each
+        await p.click_on('#tg-setbtn')
+        await p.click_on('input[name="tg-buttons"][value="2"]')
+        s = await p.state()
+        check('two buttons each: chosen and kept, one button\'s way set aside, and the words say so', [
+            s['controls']['buttons'], await p.js("JSON.parse(localStorage.getItem('tangent.v1')).buttons"),
+            await p.js("document.getElementById('tg-set-spin').disabled"), await p.js(CTL_TEXT), await p.js("document.getElementById('tg-lead-keys').textContent")],
+            [2, 2, True, 'Two buttons each: tap one to turn that way, the same one again to fly straight on.',
+             'Press a key, or click a mouse button, for turning left, then another for turning right: they are yours.'])
+        check('... Red waits for a second button, and is told so; the ships start clockwise', [s['players'][0]['how'], s['players'][0]['waiting'], await p.js(NOTE),
+              s['sim']['spin'], s['sim']['buttons']], ['left: key A; right: press one', True, 'Red: press a key or button for turning right.', 1, 2])
+        await p.click_on(DONE)
+        await p.key('KeyS', 's', 's')
+        s = await p.state()
+        check('a second key is Red\'s right one', [len(s['players']), s['players'][0]['control2'], s['players'][0]['how'], s['players'][0]['waiting'], await p.js(NOTE)],
+              [1, 'k:KeyS', 'left: key A; right: key S', False, ''])
+        await p.key('KeyL', 'l', 'l')
+        await p.key('Enter', 'Enter', '\r')
+        s = await p.state()
+        check('Blue joins by L, and no match starts while Blue has no right key', [s['mode'], s['players'][1]['how'], await p.js(NOTE)],
+              ['lobby', 'left: key L; right: press one', 'Blue: press a key or button for turning right.'])
+        await p.key('Semicolon', 'ö', 'ö')
+        await p.click(200, 700, 'left')
+        await p.click(200, 700, 'right')
+        s = await p.state()
+        check('Blue\'s right is Ö; the mouse\'s left and right buttons are one player', [q['how'] for q in s['players']],
+              ['left: key A; right: key S', 'left: key L; right: key Ö', 'left: left mouse button; right: right mouse button'])
+        await p.shot('c1-two-lobby')
+        await p.key('Enter', 'Enter', '\r')
+        s = await p.state()
+        check('the match starts with two buttons each', [s['mode'], s['sim']['buttons'], s['sim']['spin']], ['play', 2, 1])
+        await asyncio.sleep(0.3)
+        await p.shot('c1b-two-countdown')
+        await to_play(p)
+        await p.js('TG.test.shield(true)')
+        ways = [await way(p, 0)]
+        for code, key in [('KeyS', 's'), ('KeyS', 's'), ('KeyA', 'a'), ('KeyA', 'a'), ('KeyA', 'a')]:
+            await p.key(code, key, key)
+            ways.append(await way(p, 0))
+        check('Red circling right: S (right) straight on, S a right circle, A (left) a left circle, A straight on, A a left circle',
+              ways, ['cw', 'fly', 'cw', 'ccw', 'fly', 'ccw'])
+        await p.click(640, 400, 'right')
+        w1 = await way(p, 2)
+        await p.click(640, 400, 'left')
+        check('the mouse: the right button flies Yellow straight on from its right circle, the left one a left circle', [w1, await way(p, 2)], ['fly', 'ccw'])
+        await asyncio.sleep(0.3)
+        await p.shot('c2-two-play')
+
+        # hold to turn
+        await p.key('Escape', 'Escape')
+        await p.click_on('#tg-endmatch')
+        await p.click_on('#tg-ctl')
+        await p.click_on('input[name="tg-hold"][value="1"]')
+        await p.click_on(DONE)
+        check('hold to turn: chosen, kept and said', [await p.js("JSON.parse(localStorage.getItem('tangent.v1')).hold"), await p.js(CTL_TEXT)],
+              [True, 'Two buttons each: hold one to turn that way, let go to fly straight on.'])
+        await p.key('Enter', 'Enter', '\r')
+        await to_play(p)
+        await p.js('TG.test.shield(true)')
+        await asyncio.sleep(0.05)
+        check('held, the round starts with no button down: every ship flies straight on', [sh['mode'] for sh in (await p.state())['sim']['ships']], ['fly', 'fly', 'fly'])
+        ways = []
+        await p.key_down('KeyA', 'a', 'a')
+        ways.append(await way(p, 0))
+        await p.key_down('KeyS', 's', 's')
+        ways.append(await way(p, 0))
+        await p.key_up('KeyS', 's')
+        ways.append(await way(p, 0))
+        await p.key_up('KeyA', 'a')
+        ways.append(await way(p, 0))
+        check('Red holds A: a left circle; S too: right, the last pressed; S let go: left again; A let go: straight on', ways, ['ccw', 'cw', 'ccw', 'fly'])
+        await p.key('Escape', 'Escape')
+        await p.click_on('#tg-endmatch')
+        await p.key_down('KeyA', 'a', 'a')
+        await p.key('Enter', 'Enter', '\r')
+        await to_play(p)
+        await asyncio.sleep(0.05)
+        s = await p.state()
+        check('A held through the start: Red circles left from the first moment, Blue flies', [(sh['mode'], sh['spin']) for sh in s['sim']['ships']][:2],
+              [('orbit', -1), ('fly', 1)])
+        await p.key_up('KeyA', 'a')
+        check('... and straight on when A comes up', await way(p, 0), 'fly')
+
+        # back to one button: everyone keeps their first
+        await p.key('Escape', 'Escape')
+        await p.click_on('#tg-endmatch')
+        await p.click_on('#tg-ctl')
+        await p.click_on('input[name="tg-buttons"][value="1"]')
+        s = await p.state()
+        check('back to one button: each player keeps the first, the way chosen before is back', [[q['how'] for q in s['players']], s['sim']['spin'],
+              await p.js("document.getElementById('tg-set-spin').disabled")], [['key A', 'key L', 'left mouse button'], -1, False])
+        await p.click_on(DONE)
+        await p.key('Enter', 'Enter', '\r')
+        await to_play(p)
+        await p.js('TG.test.shield(true)')
+        ways = [await way(p, 0)]
+        await p.key_down('KeyA', 'a', 'a')
+        ways.append(await way(p, 0))
+        await p.key_up('KeyA', 'a')
+        ways.append(await way(p, 0))
+        check('one button held, anticlockwise: straight on from the start, a left circle while A is down, straight on when it comes up', ways, ['fly', 'ccw', 'fly'])
+        await p.key('Escape', 'Escape')
+        await p.click_on('#tg-endmatch')
+        await p.click_on('#tg-setbtn')
+        await p.click_on('input[name="tg-lang"][value="sv"]')
+        check('the settings in Swedish', await p.js("[...document.querySelectorAll('#tg-settings legend')].map(l => l.textContent)"),
+              ['Knappar per spelare', 'Med en knapp svänger skeppen', 'Tryck', 'Språk'])
+        check('... and the line in the waiting room', await p.js(CTL_TEXT), 'En knapp var: håll inne för att cirkla moturs, släpp för att flyga rakt fram.')
+        await p.click_on('input[name="tg-lang"][value="en"]')
+        await p.click_on(DONE)
+        check('controls on a computer: no errors', p.errors, [])
+    finally:
+        await close_page(p)
+
+    p = await open_page()
+    try:
+        await p.device(1024, 768, touch=True)
+        await fresh(p)
+        await p.tap_on('#tg-setbtn')
+        await p.tap_on('input[name="tg-buttons"][value="2"]')
+        await p.tap_on(DONE)
+        check('iPad, two buttons each: the touch screen\'s words say so', await p.js("document.getElementById('tg-lead-touch').textContent"),
+              'Tap the edge of the screen where you sit: that spot is your two buttons, the left half turning left and the right half right.')
+        await p.touch([(300, 766)])
+        await p.touch([(600, 2)])
+        await p.touch([(1022, 380)])
+        s = await p.state()
+        rb, half = s['frame']['rb'], s['frame']['half']
+        a, b, c = s['players']
+        check('... a seat is a pill twice as long as a round one, its halves on the player\'s left and right: the bottom seat\'s left on the left, '
+              'the top seat\'s on the right, the right-hand seat\'s at the bottom', [half == 2 * rb, a['halves'][0]['x'] < a['halves'][1]['x'],
+              b['halves'][0]['x'] > b['halves'][1]['x'], c['halves'][0]['y'] > c['halves'][1]['y']], [True, True, True, True])
+        await p.touch([(a['seatAt']['x'] + half * 1.4, 766)])
+        s = await p.state()
+        gaps = [dist(x['seatAt'], y['seatAt']) for k, x in enumerate(s['players']) for y in s['players'][k + 1:]]
+        check('a tap beside a pill: a new seat, moved along to fit', [len(s['players']), min(gaps) >= 2 * half + 4 - 0.5], [4, True])
+        await p.shot('c3-ipad-pills')
+        await p.tap_on('#tg-start')
+        await to_play(p)
+        await p.js('TG.test.shield(true)')
+        s = await p.state()
+        pb = await p.js("(r => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 }))(document.getElementById('tg-pausebtn').getBoundingClientRect())")
+        check('the pause button is clear of every pill', min(dist(pb, q['seatAt']) for q in s['players']) > half + 20, True)
+        ways = [await way(p, 0)]
+        for k in [0, 1, 1]:
+            q = s['players'][0]['halves'][k]
+            await p.touch([(q['x'], q['y'])])
+            ways.append(await way(p, 0))
+        check('Red taps the left half: a left circle; the right half: a right circle; again: straight on', ways, ['cw', 'ccw', 'cw', 'fly'])
+        q = s['players'][1]['halves'][0]
+        await p.touch([(q['x'], q['y'])])
+        check('Blue, across the table, taps the left half as Blue sees it (the screen\'s right): a left circle', await way(p, 1), 'ccw')
+        await p.tap_on('#tg-pausebtn')
+        await p.tap_on('#tg-endmatch')
+        await p.tap_on('#tg-setbtn')
+        await p.tap_on('input[name="tg-hold"][value="1"]')
+        await p.tap_on(DONE)
+        await p.tap_on('#tg-start')
+        await to_play(p)
+        await p.js('TG.test.shield(true)')
+        s = await p.state()
+        q = s['players'][0]['halves'][0]
+        w0 = await way(p, 0)
+        await p.touch_down([(q['x'], q['y'])])
+        w1 = await way(p, 0)
+        await asyncio.sleep(0.2)
+        await p.shot('c4-ipad-held')
+        w2 = await way(p, 0)
+        await p.touch_up()
+        check('held: straight on from the start, a finger kept on the left half a left circle, lifted straight on', [w0, w1, w2, await way(p, 0)], ['fly', 'ccw', 'ccw', 'fly'])
+        check('controls on an iPad: no errors', p.errors, [])
+    finally:
+        await close_page(p)
+
+    p = await open_page()
+    try:
+        await p.device(844, 340, touch=True, dpr=3)
+        await fresh(p)
+        await p.js("(localStorage.setItem('tangent.v1', JSON.stringify({ buttons: 2, hold: true })), 1)")
+        await p.reload()
+        await p.touch([(2, 170)])
+        await p.touch([(842, 170)])
+        await card_fits(p, 'two buttons each, held, on a phone on its side')
+        s = await p.state()
+        half = s['frame']['half']
+        check('... two pills, inside the screen', all(half + 6 <= q['seatAt']['y'] <= 340 - half - 6 for q in s['players']) and len(s['players']) == 2, True)
+        await p.shot('c5-phone-pills')
+    finally:
+        await close_page(p)
+
+
 async def main():
-    which = sys.argv[1:] or ['desktop', 'fullscreen', 'ipad', 'turning', 'phones', 'football', 'games', 'faster']
+    which = sys.argv[1:] or ['desktop', 'fullscreen', 'ipad', 'turning', 'phones', 'football', 'games', 'faster', 'controls']
     for name in which:
         print(f'\n== {name}')
         try:

@@ -2,7 +2,7 @@
 
 Two suites. The first runs in Node and needs nothing else:
 
-    node resources/tests/tangent/test-game.js     # the rules, about 6 s
+    node resources/tests/tangent/test-game.js     # the rules, about 8 s
 
 It plays each rule out on a small match set up for it: a tap off the circle
 along the tangent and onto a new circle turning clockwise, the spheres' beat
@@ -55,6 +55,36 @@ when shared, no spare ships, blobs that paint nothing; and in light trails a
 ship's own trail never deadly, as it once was, deadly at once, or a ship its
 own killer), and a check failed each time.
 
+The buttons have theirs. A match set up to turn anticlockwise: every ship
+starts so, its centre to its left, and a tap from a flight puts it on a
+circle that way. `turn`: onto a circle the other way through the same point,
+on the same way, its centre across the ship; the same way again changes
+nothing; off the circle, and from a flight onto a circle either way; nothing
+while the round counts down. Presses as the four ways of playing take them:
+one button tapped (a press is a tap), two buttons tapped (the button that
+turns the way the ship already turns sends it straight on, the other turns
+it the other way), one button held (a circle while it is down, straight on
+when it comes up) and two held (the last pressed wins, and the other again
+when it comes up). Buttons held are kept while the round counts down and
+followed when it starts (a ship with none held flies straight on, a
+computer's is left as it was); the press that seats a player is only kept;
+and a ship knocked off its circle by a wall while its button is held circles
+again `RELATCH` later (tapped, it flies on). Anticlockwise, the race goes
+round the other way. Computer players with two buttons play every game to
+its end, turning both ways, and with one button anticlockwise four games,
+turning that way only; a hard computer with two buttons beats an easy one;
+the same seed plays the same light trails turn for turn; and the waiting
+room with two buttons held plays every game while people press and players
+leave. Eleven of these rules were broken on purpose (the circle the other way
+refused, the anticlockwise centre on the right, the same button never
+straight on, letting go doing nothing, the first of two held winning, held
+buttons not followed at the start, no circling again after a knock or
+circling again at once, the race always clockwise, the seating press played,
+two-button computers turning one way only), and a check failed each time.
+With one button, clockwise and tapped, the computer players play as they did
+before the buttons were added: 29 seeded matches over the nine games gave
+the same taps at the same steps (checked while writing them; not a test).
+
 Everything is seeded, so a failure comes back the same every time.
 
 The second drives the page in headless Chrome, with real key presses, mouse
@@ -65,7 +95,7 @@ buttons and touches:
       --headless=new --remote-debugging-port=9366 --no-first-run \
       --user-data-dir=/tmp/tgtest --disable-gpu --mute-audio about:blank
 
-    python3 resources/tests/tangent/test-ui.py      # about two minutes
+    python3 resources/tests/tangent/test-ui.py      # about two and a half minutes
 
 On a computer: players join by keys and by the mouse's left, middle, right and
 back buttons (no menu opens, the back button goes nowhere), a computer player
@@ -124,10 +154,29 @@ next round, the person back in it, there is no button; under the pause card it
 is hidden, and in Swedish it says "Spola fram". Two computers playing alone
 have it from the start, at football too. On an iPad a finger works it.
 
+The buttons, from the settings: the waiting room says how they are set, and
+a click on that line opens the settings. Anticlockwise is chosen, kept and
+said, and a player who joins circles that way. Two buttons each: chosen
+(one button's way set aside), a player waits for a second key and is told
+so, no match starts while anyone waits, and the mouse's left and right
+buttons are one player; in a match the keys turn left and right and send
+the ship straight on as two buttons tapped do, the mouse's buttons too.
+Held: a round started with no key down sends every ship straight on; a key
+held circles, two held the way of the last pressed, the last let go the
+other's, and none straight on; a key held through the start circles from the
+first moment. Back to one button, every player keeps the first key or
+button. The settings and the line in Swedish. On an iPad with two buttons
+each the seats are pills, their halves on each player's left and right
+(across the table, on the screen's right), a seat moved along to fit, the
+pause button clear of them all, each half turning its way, and a finger
+kept on a half held. On a phone on its side, two pills and the waiting room
+fit.
+
 Check the ports first (`lsof -nP -iTCP:8866 -sTCP:LISTEN`, and 9366): other
 sessions use ports too. `TG_HTTP_PORT` and `TG_CDP_PORT` choose others, and
 `TG_SHOTS=<folder>` saves screenshots. Name sections to run only those:
-`test-ui.py desktop fullscreen ipad turning phones football games faster`. The
+`test-ui.py desktop fullscreen ipad turning phones football games faster
+controls`. The
 game makes sounds: always start the test Chrome with `--mute-audio`.
 
 After a change to `site.js`, run `resources/tests/site/test-chrome-nav-menu.py`
@@ -158,14 +207,24 @@ too.
   once it is a second old) and trails lasting 5 s, gives two normal computers
   rounds of about 18 s (the middle of a hundred rounds), four about 10 s and
   eight about 7 s; a hard computer beats a normal one about two rounds in three
-  and an easy one nearly always. Whether people find them too easy or too hard
-  is not known: only computer players play the rounds through, and the page's
-  tests win theirs by the lever.
+  and an easy one nearly always. With two buttons each, light trails'
+  computer players last much longer, turning out of tight spots either way:
+  rounds of about 36 s for two normal computers, 44 s for four and 48 s for
+  eight, ended by the walls closing in; a hard one beats a normal one about
+  three rounds in four. Whether people find them too easy or too hard is not
+  known: only computer players play the rounds through, and the page's tests
+  win theirs by the lever.
+- **Holding on a real device.** Hold to turn was tried with Chrome's touch
+  emulation and its key events. How many fingers held at once a real iPad
+  follows is not known, and many keyboards cannot tell several keys held at
+  once (two players each holding two keys can be too many): pick keys far
+  apart.
 - **Fast forward on a slow device.** It plays five steps for every one, but a
   frame stops after 12 ms of them, so a slow device goes as fast as it can
   rather than stalling. Eight hard computers in Light trails think for about
-  15 ms a second of play on the computer the tests ran on; how fast an older
-  iPad then fast forwards is not known.
+  15 ms a second of play on the computer the tests ran on (with two buttons
+  each about a third more); how fast an older iPad then fast forwards is not
+  known.
 - **Sound.** It is made, muted. No one has listened to it in these tests.
 - **Gamepads.** Headless Chrome has none; the code reads them each frame by the
   standard Gamepad API.

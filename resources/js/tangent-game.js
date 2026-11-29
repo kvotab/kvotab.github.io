@@ -4,17 +4,26 @@
    The rules of tangent.html apart from the page, so that they can be run in
    Node (resources/tests/tangent):
 
-     createMatch    the players, the arena, the game and the points to play to;
-     tap            a player's one button;
+     createMatch    the players, the arena, the game, the points to play to
+                    and the buttons;
+     press, release a player's button going down and coming up;
+     tap, turn      a ship's course changed: tap as one button tapped, turn
+                    onto a circle either way or off it;
      step           1/120 s of play: ships, spheres, balls, walls, hits,
                     goals, rounds;
-     botTap         whether a computer player taps at this step.
+     botPlay        what a computer player does at this step.
 
    Every player flies a ship that circles. While it circles it throws a
    sphere of its colour straight out from the circle's centre at a steady
    beat, so it sprays a spiral. A tap sends the ship off the circle along
    the tangent, straight on and faster; the next tap puts it on a new circle,
-   turning the same way as before. A sphere of another colour destroys a
+   turning the same way as before (clockwise, or anticlockwise if the match
+   is set up so). With two buttons each, one turns the ship left
+   (anticlockwise) and the other right (clockwise): a press puts it on a
+   circle that way, the same button again sends it straight on, and the
+   other one puts it on a circle the other way, through the same point.
+   Held, the buttons turn the ship while they are down and send it
+   straight on when they come up. A sphere of another colour destroys a
    ship, and two spheres of different colours destroy each other, so a
    ship's own spray is also its shield. Ships and spheres bounce off the
    walls, and a ship that meets a wall or another ship is knocked off its
@@ -57,7 +66,6 @@ const TG_GAME = (() => {
   const BULLET_R = 1.3;
   const ORBIT_R = 8;
   const OMEGA = 2.7;           // radians a second on a circle
-  const SPIN = 1;              // every ship turns clockwise
   const ORBIT_SPEED = ORBIT_R * OMEGA;
   const FLY_SPEED = ORBIT_SPEED * 1.45;
   const BULLET_SPEED = 16;
@@ -72,6 +80,7 @@ const TG_GAME = (() => {
   const SAFE = 1.2;            // seconds after the start a ship cannot be hit
   const SETTLE = 0.5;          // seconds the last ship must last to win
   const ROUND_END = 2.5;       // seconds between a round's end and the next
+  const RELATCH = 0.3;         // held buttons: seconds after a knock before the ship turns again
   const MAX_ROUND = 150;       // a round still open by then is a draw
   const MAX_PLAYERS = 8;
   const MAX_BULLETS = 900;
@@ -168,21 +177,24 @@ const TG_GAME = (() => {
     return a >= 1 ? { w: SHORT * a, h: SHORT } : { w: SHORT, h: SHORT / a };
   }
 
-  /* The circle a ship at (x, y) going (vx, vy) is put on by a tap: the
-     centre lies ORBIT_R to the ship's right, so the ship turns clockwise. */
-  function centreFor(x, y, vx, vy) {
+  /* The circle a ship at (x, y) going (vx, vy) is put on to turn `spin`
+     (1 clockwise, the default, or -1 anticlockwise, as drawn): the centre
+     lies ORBIT_R to the ship's right, or to its left. */
+  function centreFor(x, y, vx, vy, spin) {
+    const k = spin === -1 ? -1 : 1;
     const sp = Math.hypot(vx, vy) || 1;
-    const ux = SPIN * (vy / sp), uy = SPIN * (-vx / sp);   // from the centre out to the ship
+    const ux = k * (vy / sp), uy = k * (-vx / sp);   // from the centre out to the ship
     return { x: x - ORBIT_R * ux, y: y - ORBIT_R * uy, th: Math.atan2(uy, ux) };
   }
 
-  /* Where a circling ship is, and how fast it goes, from its angle. */
+  /* Where a circling ship is, and how fast it goes, from its angle and the
+     way it turns. */
   function place(s) {
     const c = Math.cos(s.th), n = Math.sin(s.th);
     s.x = s.cx + ORBIT_R * c;
     s.y = s.cy + ORBIT_R * n;
-    s.vx = -SPIN * ORBIT_SPEED * n;
-    s.vy = SPIN * ORBIT_SPEED * c;
+    s.vx = -s.spin * ORBIT_SPEED * n;
+    s.vy = s.spin * ORBIT_SPEED * c;
   }
 
   function setSpeed(s, v) {
@@ -239,6 +251,12 @@ const TG_GAME = (() => {
       clash,                   false: spheres of different colours pass
                                through each other rather than destroy each
                                other (true unless given)
+      spin,                    the way one button turns the ships: 1
+                               clockwise (unless given) or -1 anticlockwise;
+                               the way every ship starts, and the race goes
+      buttons,                 1 (unless given) or 2 a player: left and right
+      hold,                    true: a button held turns the ship, and let go
+                               sends it straight on; otherwise taps
     }
   */
   function createMatch(opts) {
@@ -253,6 +271,9 @@ const TG_GAME = (() => {
       target: clamp(Math.round(finite(o.target) ? o.target : 5), 1, 99),
       practice: !!o.practice,
       clash: o.clash !== false,
+      spin: o.spin === -1 ? -1 : 1,
+      buttons: o.buttons === 2 ? 2 : 1,
+      hold: !!o.hold,
       mode: MODES.includes(o.mode) ? o.mode : 'ships',
       ballCount: clamp(Math.round(finite(o.balls) ? o.balls : 1), 1, MAX_BALLS),
       axis: size.w >= size.h ? 'x' : 'y',   // football: the goals are at the ends of this axis
@@ -285,6 +306,7 @@ const TG_GAME = (() => {
     return {
       id: q.id != null ? q.id : i, bot: q.bot ? (BOTS[q.bot] ? q.bot : 'normal') : null, start, score: 0,
       team: q.team === 0 || q.team === 1 ? q.team : i % 2,
+      held: 0, last: 0,   // the buttons down (bit 0 the one or the left, bit 1 the right), the last pressed
     };
   }
 
@@ -352,9 +374,9 @@ const TG_GAME = (() => {
 
   function newShip(m, i, c) {
     const s = {
-      i, alive: true, mode: 'orbit', cx: c.x, cy: c.y, th: m.rng() * Math.PI * 2,
+      i, alive: true, mode: 'orbit', cx: c.x, cy: c.y, th: m.rng() * Math.PI * 2, spin: m.spin,
       x: 0, y: 0, vx: 0, vy: 0,
-      beat: BEAT_START * (0.5 + 0.5 * m.rng()), safe: SAFE, since: m.clock,
+      beat: BEAT_START * (0.5 + 0.5 * m.rng()), safe: SAFE, since: m.clock, knock: -1e9,
       taps: 0, kills: 0, mind: null,
     };
     place(s);
@@ -418,26 +440,102 @@ const TG_GAME = (() => {
     if (m.events.length > 2000) m.events.splice(0, m.events.length - 1000);
   }
 
-  /* ── The one button ──────────────────────────────────────────────────── */
+  /* ── The buttons ─────────────────────────────────────────────────────── */
 
-  function tap(m, i) {
+  /* Ship i onto a circle turning d (1 clockwise, -1 anticlockwise), from a
+     flight or from a circle the other way, through the point where it is
+     and on the way it goes; or with d 0 off its circle along the tangent,
+     and faster. True when the ship's course changed. */
+  function turn(m, i, d) {
     const s = m.ships[i];
     if (!s || !s.alive || m.phase === 'countdown') return false;
-    if (s.mode === 'orbit') {
-      // off the circle along the tangent, and faster
+    if (d === 0) {
+      if (s.mode !== 'orbit') return false;
       setSpeed(s, flySpeed(m, s));
       s.mode = 'fly';
       push(m, { type: 'launch', i, x: s.x, y: s.y });
     } else {
-      const c = centreFor(s.x, s.y, s.vx, s.vy);
-      s.cx = c.x; s.cy = c.y; s.th = c.th;
+      const k = d < 0 ? -1 : 1;
+      if (s.mode === 'orbit' && s.spin === k) return false;
+      const c = centreFor(s.x, s.y, s.vx, s.vy, k);
+      s.cx = c.x; s.cy = c.y; s.th = c.th; s.spin = k;
       s.mode = 'orbit';
       place(s);
       push(m, { type: 'latch', i, x: s.x, y: s.y });
     }
     s.since = m.clock;
+    return true;
+  }
+
+  /* The one button, tapped: off the circle, or onto a new one turning the
+     match's way. */
+  function tap(m, i) {
+    const s = m.ships[i];
+    if (!s || !s.alive || m.phase === 'countdown') return false;
+    turn(m, i, s.mode === 'orbit' ? 0 : m.spin);
     s.taps += 1;
     return true;
+  }
+
+  /* The way player p's buttons held turn a ship: 1, -1, or 0 for none held
+     (two held: the last pressed). */
+  function heldTurn(m, p) {
+    if (!p || !p.held) return 0;
+    if (m.buttons === 1) return m.spin;
+    if (p.held === 3) return p.last ? 1 : -1;
+    return p.held & 2 ? 1 : -1;
+  }
+
+  /* Player i's button b going down (b 0: the one button, or the left; 1:
+     the right), as the match is set up: one button tapped is a tap; two
+     tapped, a press turns that way, or sends the ship straight on if it
+     already turns that way; held, the ship turns as the buttons held say.
+     The buttons held are kept even while the round counts down, and when
+     it starts every player's ship follows them. `quiet`: only kept (the
+     press that seated a player). True when the press reached a ship. */
+  function press(m, i, b, quiet) {
+    const p = m.players[i], s = m.ships[i];
+    if (!p) return false;
+    const k = m.buttons === 2 && b === 1 ? 1 : 0;
+    p.held |= 1 << k;
+    p.last = k;
+    if (quiet || !s || !s.alive || m.phase === 'countdown') return false;
+    let d;
+    if (m.hold) d = heldTurn(m, p);
+    else if (m.buttons === 1) d = s.mode === 'orbit' ? 0 : m.spin;
+    else {
+      d = k ? 1 : -1;
+      if (s.mode === 'orbit' && s.spin === d) d = 0;
+    }
+    turn(m, i, d);
+    s.taps += 1;
+    return true;
+  }
+
+  /* Player i's button b coming up: held, the ship follows the buttons
+     still down, or goes straight on. True when the ship's course changed. */
+  function release(m, i, b) {
+    const p = m.players[i];
+    if (!p) return false;
+    const k = m.buttons === 2 && b === 1 ? 1 : 0;
+    p.held &= ~(1 << k);
+    if (!m.hold) return false;
+    return turn(m, i, heldTurn(m, p));
+  }
+
+  /* Held buttons: every player's ship as their buttons say (as a round
+     starts, and a lost ship comes back); and a ship knocked off its circle
+     while its button is held turns again a moment later. */
+  function followHeld(m, s) {
+    const p = m.players[s.i];
+    if (m.hold && p && !p.bot) turn(m, s.i, heldTurn(m, p));
+  }
+  function relatch(m) {
+    for (const s of m.ships) {
+      const p = m.players[s.i];
+      if (!s.alive || s.mode !== 'fly' || !p || p.bot || !p.held || m.clock - s.knock < RELATCH) continue;
+      turn(m, s.i, heldTurn(m, p));
+    }
   }
 
   /* ── One step ────────────────────────────────────────────────────────── */
@@ -449,11 +547,15 @@ const TG_GAME = (() => {
 
     if (m.phase === 'countdown') {
       // the ships circle where they start; nothing is thrown and nothing hits
-      for (const s of m.ships) { s.th += SPIN * OMEGA * dt; place(s); }
+      for (const s of m.ships) { s.th += s.spin * OMEGA * dt; place(s); }
       const left = COUNTDOWN - m.t;
       const n = Math.ceil(left - 1e-9);
       if (n > 0 && n !== m.count) { m.count = n; push(m, { type: 'count', n }); }
-      if (left <= 1e-9) { m.phase = 'play'; m.t = 0; m.count = 0; push(m, { type: 'go' }); }
+      if (left <= 1e-9) {
+        m.phase = 'play'; m.t = 0; m.count = 0;
+        push(m, { type: 'go' });
+        if (m.hold) for (const s of m.ships) followHeld(m, s);
+      }
       return;
     }
 
@@ -466,7 +568,7 @@ const TG_GAME = (() => {
     for (const s of m.ships) {
       if (!s.alive) continue;
       if (live && s.safe > 0) s.safe -= dt;
-      if (s.mode === 'orbit') { s.th += SPIN * OMEGA * dt; place(s); }
+      if (s.mode === 'orbit') { s.th += s.spin * OMEGA * dt; place(s); }
       else { s.x += s.vx * dt; s.y += s.vy * dt; }
       if (bounceShip(m, s)) push(m, { type: 'wall', i: s.i, x: s.x, y: s.y });
       if (m.obstacles.length && bounceObstacles(m, s)) push(m, { type: 'wall', i: s.i, x: s.x, y: s.y });
@@ -479,6 +581,7 @@ const TG_GAME = (() => {
       }
     }
     bumpShips(m);
+    if (m.hold) relatch(m);
     switch (mode) {
       case 'ball': moveBalls(m, dt); break;
       case 'paint': paintStep(m, dt, live); break;
@@ -651,6 +754,7 @@ const TG_GAME = (() => {
     if (s.y < W.y0 + r) { s.y = W.y0 + r; ny = 1; } else if (s.y > W.y1 - r) { s.y = W.y1 - r; ny = -1; }
     if (!nx && !ny) return false;
     if (s.mode === 'orbit') { s.mode = 'fly'; s.since = m.clock; }
+    s.knock = m.clock;
     setSpeed(s, flySpeed(m, s));
     if (nx && s.vx * nx < 0) s.vx = -s.vx;
     if (ny && s.vy * ny < 0) s.vy = -s.vy;
@@ -680,6 +784,7 @@ const TG_GAME = (() => {
         }
         for (const s of [A, B]) {
           if (s.mode === 'orbit') { s.mode = 'fly'; s.since = m.clock; }
+          s.knock = m.clock;
           setSpeed(s, flySpeed(m, s));
         }
         push(m, { type: 'bump', i: A.i, j: B.i, x: (A.x + B.x) / 2, y: (A.y + B.y) / 2 });
@@ -903,6 +1008,7 @@ const TG_GAME = (() => {
       if (d < 1e-9) { dx = 1; dy = 0; } else { dx /= d; dy /= d; }
       s.x = ob.x + dx * R; s.y = ob.y + dy * R;
       if (s.mode === 'orbit') { s.mode = 'fly'; s.since = m.clock; }
+      s.knock = m.clock;
       const vn = s.vx * dx + s.vy * dy;
       if (vn < 0) { s.vx -= 2 * vn * dx; s.vy -= 2 * vn * dy; }
       setSpeed(s, flySpeed(m, s));
@@ -1063,6 +1169,7 @@ const TG_GAME = (() => {
   function knock(m, s, b) {
     const sp = Math.hypot(b.vx, b.vy) || 1;
     if (s.mode === 'orbit') { s.mode = 'fly'; s.since = m.clock; }
+    s.knock = m.clock;
     s.vx += (b.vx / sp) * KNOCK; s.vy += (b.vy / sp) * KNOCK;
     setSpeed(s, flySpeed(m, s));
     s.safe = 0.35;
@@ -1127,10 +1234,11 @@ const TG_GAME = (() => {
       for (const b of m.bullets) if (b.unit === -1) d = Math.min(d, Math.hypot(b.x - x, b.y - y));
       if (d > bd) { bd = d; best = { x, y }; }
     }
-    s.alive = true; s.mode = 'orbit'; s.cx = best.x; s.cy = best.y; s.th = m.rng() * Math.PI * 2;
+    s.alive = true; s.mode = 'orbit'; s.cx = best.x; s.cy = best.y; s.th = m.rng() * Math.PI * 2; s.spin = m.spin;
     place(s);
     s.safe = 2; s.beat = 0.3; s.since = m.clock; s.respawn = 0;
     push(m, { type: 'revive', i: s.i, x: s.x, y: s.y });
+    followHeld(m, s);
   }
 
   function coopStep(m, dt, live) {
@@ -1251,16 +1359,17 @@ const TG_GAME = (() => {
     return -1;
   }
 
-  /* Race: checkpoints round an island in the middle, taken in turn,
-     clockwise as the ships turn; the first to three laps takes the round. */
+  /* Race: checkpoints round an island in the middle, taken in turn, the
+     way the ships turn (clockwise, or anticlockwise if the match is set up
+     so); the first to three laps takes the round. */
   function makeCourse(m) {
-    const cx = m.w / 2, cy = m.h / 2, rx = m.w / 2 - 15, ry = m.h / 2 - 15, a0 = Math.PI;
+    const cx = m.w / 2, cy = m.h / 2, rx = m.w / 2 - 15, ry = m.h / 2 - 15, a0 = Math.PI, dir = m.spin;
     const points = [];
     for (let k = 0; k < CHECKPOINTS; k++) {
-      const a = a0 + (2 * Math.PI * k) / CHECKPOINTS;
+      const a = a0 + dir * ((2 * Math.PI * k) / CHECKPOINTS);
       points.push({ x: cx + Math.cos(a) * rx, y: cy + Math.sin(a) * ry });
     }
-    m.course = { cx, cy, rx, ry, a0, points };
+    m.course = { cx, cy, rx, ry, a0, dir, points };
     m.obstacles = [{ x: cx, y: cy, r: Math.min(rx, ry) * 0.45 }];
   }
 
@@ -1268,7 +1377,7 @@ const TG_GAME = (() => {
   function gridCentres(m) {
     const c = m.course;
     return apart(m, m.players.map((p, k) => {
-      const a = c.a0 - 0.3 * (k + 1);
+      const a = c.a0 - c.dir * (0.3 * (k + 1));
       return { x: c.cx + Math.cos(a) * c.rx, y: c.cy + Math.sin(a) * c.ry };
     }));
   }
@@ -1299,21 +1408,38 @@ const TG_GAME = (() => {
 
   const SEEN = new Float64Array(128);
 
-  /* Where ship s will be every dt seconds up to H: as it goes, or after a
-     tap now. A straight flight is folded back in at the walls; a circle
-     cut by a wall is followed as if it were not (enough to dodge by). */
-  function foresee(m, s, tapNow, H, dt) {
-    let mode = s.mode, x = s.x, y = s.y, vx = s.vx, vy = s.vy, cx = s.cx, cy = s.cy, th = s.th;
-    if (tapNow) {
+  /* The turns a ship can make now (as turn() takes them): with one button,
+     what a tap does (off its circle, or onto one the match's way); with
+     two, off its circle or onto one the other way, or from a flight onto
+     one either way. */
+  const T_OFF = [0], T_CW = [1], T_CCW = [-1], T_OFF_CW = [0, -1], T_OFF_CCW = [0, 1], T_EITHER = [1, -1];
+  function turnsFrom(m, orbit, spin) {
+    if (m.buttons === 1) return orbit ? T_OFF : m.spin === 1 ? T_CW : T_CCW;
+    return orbit ? (spin === 1 ? T_OFF_CW : T_OFF_CCW) : T_EITHER;
+  }
+
+  /* The turn a tap makes now. */
+  function tapTurn(m, s) {
+    return s.mode === 'orbit' ? 0 : m.spin;
+  }
+
+  /* Where ship s will be every dt seconds up to H: as it goes (d null), or
+     after the turn d now. A straight flight is folded back in at the walls;
+     a circle cut by a wall is followed as if it were not (enough to dodge
+     by). */
+  function foresee(m, s, d, H, dt) {
+    let mode = s.mode, x = s.x, y = s.y, vx = s.vx, vy = s.vy, cx = s.cx, cy = s.cy, th = s.th, spin = s.spin;
+    if (d === 0) {
       if (mode === 'orbit') { const k = FLY_SPEED / ORBIT_SPEED; vx *= k; vy *= k; mode = 'fly'; }
-      else { const c = centreFor(x, y, vx, vy); cx = c.x; cy = c.y; th = c.th; mode = 'orbit'; }
+    } else if (d != null && !(mode === 'orbit' && spin === d)) {
+      const c = centreFor(x, y, vx, vy, d); cx = c.x; cy = c.y; th = c.th; spin = d; mode = 'orbit';
     }
     const W = m.walls;
     let n = 0;
     for (let k = 1; k * dt <= H + 1e-9 && n < SEEN.length; k++) {
       const t = k * dt;
       if (mode === 'orbit') {
-        const a = th + SPIN * OMEGA * t;
+        const a = th + spin * OMEGA * t;
         SEEN[n++] = clamp(cx + ORBIT_R * Math.cos(a), W.x0 + SHIP_R, W.x1 - SHIP_R);
         SEEN[n++] = clamp(cy + ORBIT_R * Math.sin(a), W.y0 + SHIP_R, W.y1 - SHIP_R);
       } else {
@@ -1324,14 +1450,15 @@ const TG_GAME = (() => {
     return n / 2;
   }
 
-  /* How close the spheres that can hit s come to it in the next H seconds. */
-  function danger(m, s, tapNow, H) {
+  /* How close the spheres that can hit s come to it in the next H seconds,
+     as it goes (d null) or after the turn d now. */
+  function danger(m, s, d, H) {
     const dt = 0.08;
-    const pts = foresee(m, s, tapNow, H, dt);
+    const pts = foresee(m, s, d, H, dt);
     const W = m.walls;
     const reach = SHIP_R + BULLET_R, near = 3.2;
     const far = (BULLET_SPEED + FLY_SPEED) * H + reach + near;
-    let d = 0;
+    let sum = 0;
     for (const b of m.bullets) {
       if (b.dead || !harms(m, b, s)) continue;
       if (Math.abs(b.x - s.x) > far || Math.abs(b.y - s.y) > far) continue;
@@ -1341,16 +1468,30 @@ const TG_GAME = (() => {
         const bx = fold(b.x + b.vx * t, W.x0 + BULLET_R, W.x1 - BULLET_R);
         const by = fold(b.y + b.vy * t, W.y0 + BULLET_R, W.y1 - BULLET_R);
         const gap = Math.hypot(bx - SEEN[2 * k], by - SEEN[2 * k + 1]) - reach;
-        if (gap < near) d += (gap <= 0 ? 1.5 : 1 - gap / near) * (t < 0.45 ? 1 : 0.6);
+        if (gap < near) sum += (gap <= 0 ? 1.5 : 1 - gap / near) * (t < 0.45 ? 1 : 0.6);
       }
     }
-    return d;
+    return sum;
   }
 
-  /* Room for a whole circle if the ship took one now. */
-  function roomToCircle(m, s) {
-    const c = centreFor(s.x, s.y, s.vx, s.vy), W = m.walls, e = ORBIT_R + SHIP_R + 1;
+  /* Room for a whole circle turning d if the ship took one now. */
+  function roomToCircle(m, s, d) {
+    const c = centreFor(s.x, s.y, s.vx, s.vy, d), W = m.walls, e = ORBIT_R + SHIP_R + 1;
     return c.x > W.x0 + e && c.x < W.x1 - e && c.y > W.y0 + e && c.y < W.y1 - e;
+  }
+
+  /* A flying ship's turn onto a circle with room for it, or null: with one
+     button the match's way; with two the side with the more room. */
+  function roomTurn(m, s) {
+    if (m.buttons === 1) return roomToCircle(m, s, m.spin) ? m.spin : null;
+    const W = m.walls, e = ORBIT_R + SHIP_R + 1;
+    let best = null, room = 0;
+    for (const d of T_EITHER) {
+      const c = centreFor(s.x, s.y, s.vx, s.vy, d);
+      const r = Math.min(c.x - W.x0, W.x1 - c.x, c.y - W.y0, W.y1 - c.y) - e;
+      if (r > room) { room = r; best = d; }
+    }
+    return best;
   }
 
   /* Whether setting off now leads somewhere: room ahead, and towards a
@@ -1373,41 +1514,64 @@ const TG_GAME = (() => {
     return toward((W.x0 + W.x1) / 2, (W.y0 + W.y1) / 2) > 0.85;
   }
 
-  /* Whether computer player i taps at this step. Call it once a step,
-     before step(). */
-  function botTap(m, i) {
+  /* What computer player i does at this step: a turn (1, -1 or 0, as
+     turn() takes them; with one button, the turn a tap makes) or null for
+     nothing. It decides every `think` seconds or so and acts `react`
+     seconds after deciding. Call it, or botPlay, once a step before
+     step(). */
+  function botMove(m, i) {
     const p = m.players[i], s = m.ships[i];
-    if (!p || !p.bot || !s || !s.alive || m.phase === 'countdown') return false;
+    if (!p || !p.bot || !s || !s.alive || m.phase === 'countdown') return null;
     const B = BOTS[p.bot] || BOTS.normal;
-    const mind = s.mind || (s.mind = { next: 0, at: -1 });
+    const mind = s.mind || (s.mind = { next: 0, at: -1, d: 0 });
     const now = m.clock;
     if (mind.at >= 0) {
-      if (now < mind.at) return false;
+      if (now < mind.at) return null;
       mind.at = -1;
-      return true;
+      return mind.d;
     }
-    if (now < mind.next) return false;
+    if (now < mind.next) return null;
     mind.next = now + B.think * (0.7 + 0.6 * m.rng());
-    if (m.rng() < B.miss) return false;
-    let want;
+    if (m.rng() < B.miss) return null;
+    let d;
     switch (m.mode) {
-      case 'ball': want = footballWant(m, s, B, now); break;
-      case 'trails': want = trailWant(m, s, B, now); break;
-      case 'paint': want = valueWant(m, s, B, now, paintValue, paintTarget(m, s)); break;
-      case 'tag': want = valueWant(m, s, B, now, tagValue, tagTarget(m, s)); break;
-      case 'collect': want = valueWant(m, s, B, now, collectValue, nearestStar(m, s)); break;
-      case 'king': want = valueWant(m, s, B, now, kingValue, m.zone); break;
-      case 'race': want = valueWant(m, s, B, now, raceValue, nextCheck(m, s.i)); break;
-      default: want = dangerWant(m, s, B, now);   // the last ship, and together against the arena
+      case 'ball': d = footballMove(m, s, B, now); break;
+      case 'trails': d = trailMove(m, s, B, now); break;
+      case 'paint': d = valueMove(m, s, B, now, paintValue, paintTarget(m, s)); break;
+      case 'tag': d = valueMove(m, s, B, now, tagValue, tagTarget(m, s)); break;
+      case 'collect': d = valueMove(m, s, B, now, collectValue, nearestStar(m, s)); break;
+      case 'king': d = valueMove(m, s, B, now, kingValue, m.zone); break;
+      case 'race': d = valueMove(m, s, B, now, raceValue, nextCheck(m, s.i)); break;
+      default: d = dangerMove(m, s, B, now);   // the last ship, and together against the arena
     }
-    if (want) mind.at = now + B.react * (0.6 + 0.8 * m.rng());
-    return false;
+    if (d != null) { mind.at = now + B.react * (0.6 + 0.8 * m.rng()); mind.d = d; }
+    return null;
   }
 
+  /* Computer player i plays this step: true when it changed its ship's
+     course. With one button, what it decided lands as a tap, whatever a
+     tap does by then; with two, as the turn it chose. */
+  function botPlay(m, i) {
+    const d = botMove(m, i);
+    if (d == null) return false;
+    if (m.buttons === 1) return tap(m, i);
+    if (!turn(m, i, d)) return false;
+    m.ships[i].taps += 1;
+    return true;
+  }
+
+  /* Nothing pressing: a flying ship circles again where there is room (or
+     after a while anyway), and a circling one sets off now and then when
+     the way leads somewhere. A turn, or null. */
   function calm(m, s, B, now) {
     const flown = now - s.since;
-    if (s.mode === 'fly') return flown > B.flyMin && (roomToCircle(m, s) || flown > 2.5);
-    return flown > 1 && m.rng() < B.roam * B.think && headingWell(m, s);
+    if (s.mode === 'fly') {
+      if (!(flown > B.flyMin)) return null;
+      if (m.buttons === 1) return roomToCircle(m, s, m.spin) || flown > 2.5 ? m.spin : null;
+      const d = roomTurn(m, s);
+      return d != null ? d : flown > 2.5 ? m.spin : null;
+    }
+    return flown > 1 && m.rng() < B.roam * B.think && headingWell(m, s) ? 0 : null;
   }
 
   /* Where ball b will be in t seconds, slowing down, folded back in at the
@@ -1417,22 +1581,28 @@ const TG_GAME = (() => {
     return { x: fold(b.x + b.vx * f, BALL_R, m.w - BALL_R), y: fold(b.y + b.vy * f, BALL_R, m.h - BALL_R) };
   }
 
-  /* Ship s's path every dt seconds up to H, with taps at the given times
-     (seconds from now), bouncing off the walls as step() would. */
-  function plan(m, s, taps, H, dt) {
-    let mode = s.mode, x = s.x, y = s.y, vx = s.vx, vy = s.vy, cx = s.cx, cy = s.cy, th = s.th;
+  /* Ship s's path every dt seconds up to H, with presses at the given
+     times (seconds from now), bouncing off the walls as step() would: the
+     turns in `turns` (as turn() takes them), or with none given taps. */
+  const NONE = [];
+  function plan(m, s, times, H, dt, turns) {
+    let mode = s.mode, x = s.x, y = s.y, vx = s.vx, vy = s.vy, cx = s.cx, cy = s.cy, th = s.th, spin = s.spin;
     const W = m.walls, r = SHIP_R;
     let next = 0, n = 0;
     for (let k = 1; k * dt <= H + 1e-9 && n < SEEN.length; k++) {
-      while (next < taps.length && taps[next] <= (k - 1) * dt + 1e-9) {
-        if (mode === 'orbit') { const sp = Math.hypot(vx, vy) || 1; vx *= FLY_SPEED / sp; vy *= FLY_SPEED / sp; mode = 'fly'; }
-        else { const c = centreFor(x, y, vx, vy); cx = c.x; cy = c.y; th = c.th; mode = 'orbit'; }
+      while (next < times.length && times[next] <= (k - 1) * dt + 1e-9) {
+        const d = turns ? turns[next] : mode === 'orbit' ? 0 : m.spin;
+        if (d === 0) {
+          if (mode === 'orbit') { const sp = Math.hypot(vx, vy) || 1; vx *= FLY_SPEED / sp; vy *= FLY_SPEED / sp; mode = 'fly'; }
+        } else if (!(mode === 'orbit' && spin === d)) {
+          const c = centreFor(x, y, vx, vy, d); cx = c.x; cy = c.y; th = c.th; spin = d; mode = 'orbit';
+        }
         next++;
       }
       if (mode === 'orbit') {
-        th += SPIN * OMEGA * dt;
+        th += spin * OMEGA * dt;
         x = cx + ORBIT_R * Math.cos(th); y = cy + ORBIT_R * Math.sin(th);
-        vx = -SPIN * ORBIT_SPEED * Math.sin(th); vy = SPIN * ORBIT_SPEED * Math.cos(th);
+        vx = -spin * ORBIT_SPEED * Math.sin(th); vy = spin * ORBIT_SPEED * Math.cos(th);
       } else { x += vx * dt; y += vy * dt; }
       let hit = false;
       if (x < W.x0 + r) { x = W.x0 + r; if (vx < 0) vx = -vx; hit = true; } else if (x > W.x1 - r) { x = W.x1 - r; if (vx > 0) vx = -vx; hit = true; }
@@ -1453,15 +1623,35 @@ const TG_GAME = (() => {
     return n / 2;
   }
 
-  /* How good the next H seconds look for ship s in football with taps at
-     these times: the first touch of a ball, the better the more it sends
-     the ball towards the goal to score in and the sooner, and worse the
-     more it sends a ball towards its own goal, the nearer that goal the
+  /* The ways a computer player may press next, after its reaction time r:
+     once, or twice a moment apart; [times, turns], the turns null for taps
+     (one button), or each a turn the ship can make by then (two). */
+  const SECONDS = [null, 0.25, 0.5, 0.75];
+  function plansFrom(m, s, r) {
+    const out = [];
+    if (m.buttons === 1) {
+      for (const second of SECONDS) out.push([second === null ? [r] : [r, r + second], null]);
+      return out;
+    }
+    for (const a of turnsFrom(m, s.mode === 'orbit', s.spin)) {
+      out.push([[r], [a]]);
+      const then = turnsFrom(m, a !== 0, a === 0 ? s.spin : a);
+      for (const second of SECONDS) {
+        if (second !== null) for (const b of then) out.push([[r, r + second], [a, b]]);
+      }
+    }
+    return out;
+  }
+
+  /* How good the next H seconds look for ship s in football with presses
+     at these times: the first touch of a ball, the better the more it
+     sends the ball towards the goal to score in and the sooner, and worse
+     the more it sends a ball towards its own goal, the nearer that goal the
      worse. With no touch, the nearer the ship comes to the spot behind a
      ball (seen from the goal to score in), the better. */
-  function planValue(m, s, taps, H) {
+  function planValue(m, s, times, H, turns) {
     const dt = 0.06;
-    const n = plan(m, s, taps, H, dt);
+    const n = plan(m, s, times, H, dt, turns);
     const team = m.players[s.i] ? m.players[s.i].team : 0;
     const aim = goalCentre(m, 1 - team), home = goalCentre(m, team);
     const reach = SHIP_R + BALL_R + 0.4, behind = SHIP_R + BALL_R + 2;
@@ -1493,26 +1683,27 @@ const TG_GAME = (() => {
   }
 
   function kickValue(m, s, tapNow, H) {
-    return planValue(m, s, tapNow ? [0] : [], H);
+    return planValue(m, s, tapNow ? [0] : NONE, H, null);
   }
 
-  /* A computer at football weighs going on against tapping (after its
-     reaction time), alone or followed by a second tap a moment later: off
-     a circle and onto another through the ball. */
-  function footballWant(m, s, B, now) {
+  /* A computer at football weighs going on against pressing (after its
+     reaction time), once or twice a moment apart: off a circle and onto
+     another through the ball. */
+  function footballMove(m, s, B, now) {
     const flown = now - s.since;
-    if (!m.balls.some(b => b.live)) return s.mode === 'fly' && flown > B.flyMin && roomToCircle(m, s);
+    if (!m.balls.some(b => b.live)) return s.mode === 'fly' && flown > B.flyMin ? roomTurn(m, s) : null;
     const H = B.horizon + 0.3, r = B.react;
-    const keep = planValue(m, s, [], H);
-    let best = -Infinity;
-    for (const second of [null, 0.25, 0.5, 0.75]) {
-      best = Math.max(best, planValue(m, s, second === null ? [r] : [r, r + second], H));
+    const keep = planValue(m, s, NONE, H, null);
+    let best = -Infinity, first = null;
+    for (const [times, turns] of plansFrom(m, s, r)) {
+      const v = planValue(m, s, times, H, turns);
+      if (v > best) { best = v; first = turns ? turns[0] : tapTurn(m, s); }
     }
-    if (best > keep + 0.15) return true;
+    if (best > keep + 0.15) return first;
     // circling with no good touch coming: set off when the way points at the ball
-    if (s.mode === 'orbit' && flown > 0.6 && keep < 0.3 && aimWell(m, s, r)) return true;
+    if (s.mode === 'orbit' && flown > 0.6 && keep < 0.3 && aimWell(m, s, r)) return 0;
     // flying on with no ball ahead: circle again where there is room
-    return s.mode === 'fly' && keep < -1.2 && flown > 2 * B.flyMin && roomToCircle(m, s);
+    return s.mode === 'fly' && keep < -1.2 && flown > 2 * B.flyMin ? roomTurn(m, s) : null;
   }
 
   /* Whether a circling ship, after `lead` seconds more on its circle, goes
@@ -1521,9 +1712,9 @@ const TG_GAME = (() => {
   function aimWell(m, s, lead) {
     const team = m.players[s.i] ? m.players[s.i].team : 0;
     const aim = goalCentre(m, 1 - team);
-    const th = s.th + SPIN * OMEGA * lead;
+    const th = s.th + s.spin * OMEGA * lead;
     const x = s.cx + ORBIT_R * Math.cos(th), y = s.cy + ORBIT_R * Math.sin(th);
-    const ux = -SPIN * Math.sin(th), uy = SPIN * Math.cos(th);
+    const ux = -s.spin * Math.sin(th), uy = s.spin * Math.cos(th);
     let ball = null, bd = Infinity;
     for (const b of m.balls) {
       if (!b.live) continue;
@@ -1649,56 +1840,65 @@ const TG_GAME = (() => {
     return best;
   }
 
-  /* Taps judged by a game's worth of paths, as football's are: going on,
-     or a tap after the reaction time, alone or with a second one; then
-     setting off at a target when the way points at it. */
-  function valueWant(m, s, B, now, valueFn, target) {
+  /* Presses judged by a game's worth of paths, as football's are: going
+     on, or a press after the reaction time, alone or with a second one;
+     then setting off at a target when the way points at it. */
+  function valueMove(m, s, B, now, valueFn, target) {
     const H = B.horizon + 0.3, r = B.react, dt = 0.06;
-    const keep = valueFn(m, s, plan(m, s, [], H, dt), dt, target);
-    let best = -Infinity;
-    for (const second of [null, 0.25, 0.5, 0.75]) {
-      best = Math.max(best, valueFn(m, s, plan(m, s, second === null ? [r] : [r, r + second], H, dt), dt, target));
+    const keep = valueFn(m, s, plan(m, s, NONE, H, dt, null), dt, target);
+    let best = -Infinity, first = null;
+    for (const [times, turns] of plansFrom(m, s, r)) {
+      const v = valueFn(m, s, plan(m, s, times, H, dt, turns), dt, target);
+      if (v > best) { best = v; first = turns ? turns[0] : tapTurn(m, s); }
     }
-    if (best > keep + 0.15) return true;
+    if (best > keep + 0.15) return first;
     const flown = now - s.since;
-    if (target && s.mode === 'orbit' && flown > 0.6 && keep < 0.3 && aimAt(m, s, r, target.x, target.y)) return true;
-    return s.mode === 'fly' && keep < -1.2 && flown > 2 * B.flyMin && roomToCircle(m, s);
+    if (target && s.mode === 'orbit' && flown > 0.6 && keep < 0.3 && aimAt(m, s, r, target.x, target.y)) return 0;
+    return s.mode === 'fly' && keep < -1.2 && flown > 2 * B.flyMin ? roomTurn(m, s) : null;
   }
 
   /* Whether a circling ship, `lead` seconds on, goes straight at (tx, ty). */
   function aimAt(m, s, lead, tx, ty) {
-    const th = s.th + SPIN * OMEGA * lead;
+    const th = s.th + s.spin * OMEGA * lead;
     const x = s.cx + ORBIT_R * Math.cos(th), y = s.cy + ORBIT_R * Math.sin(th);
-    const ux = -SPIN * Math.sin(th), uy = SPIN * Math.cos(th);
+    const ux = -s.spin * Math.sin(th), uy = s.spin * Math.cos(th);
     const dx = tx - x, dy = ty - y, d = Math.hypot(dx, dy) || 1;
     return (dx * ux + dy * uy) / d > 0.94;
   }
 
-  /* The last ship's way, and together's: dodge the spheres that can hurt. */
-  function dangerWant(m, s, B, now) {
+  /* The last ship's way, and together's: dodge the spheres that can hurt,
+     by the turn that takes the ship furthest from them. */
+  function dangerMove(m, s, B, now) {
     if (m.practice || m.phase !== 'play') return calm(m, s, B, now);
-    const stay = danger(m, s, false, B.horizon);
-    const go = danger(m, s, true, B.horizon);
-    if (stay > 0.25 && go < stay * 0.5) return true;
-    if (stay < 0.05 && go < 0.3) return calm(m, s, B, now);
-    return false;
+    const stay = danger(m, s, null, B.horizon);
+    let go = Infinity, gd = null;
+    for (const d of turnsFrom(m, s.mode === 'orbit', s.spin)) {
+      const v = danger(m, s, d, B.horizon);
+      if (v < go) { go = v; gd = d; }
+    }
+    if (stay > 0.25 && go < stay * 0.5) return gd;
+    if (m.buttons === 1) return stay < 0.05 && go < 0.3 ? calm(m, s, B, now) : null;
+    if (stay >= 0.05) return null;
+    const c = calm(m, s, B, now);
+    return c != null && danger(m, s, c, B.horizon) < 0.3 ? c : null;
   }
 
   /* Light trails: a search for a way through the next couple of seconds
-     (BOTS' `trail`). Taps come at moments TRAIL_SEG apart, the first after
-     the reaction time, and at least TRAIL_TAPS apart (a computer cannot tap
-     quicker); a way lasts while the ship stays out of every trail's reach:
-     the others' (and where they will have laid theirs by then, if they go
-     on as they go), its own as old as it will be by then, and the trail it
-     lays on the way itself. The path so far is kept in TX, TY (one place
-     every TRAIL_DT), shared by the ways that start alike. */
+     (BOTS' `trail`). Presses come at moments TRAIL_SEG apart, the first
+     after the reaction time, and at least TRAIL_TAPS apart (a computer
+     cannot press quicker), each one of the turns the ship can make; a way
+     lasts while the ship stays out of every trail's reach: the others'
+     (and where they will have laid theirs by then, if they go on as they
+     go), its own as old as it will be by then, and the trail it lays on
+     the way itself. The path so far is kept in TX, TY (one place every
+     TRAIL_DT), shared by the ways that start alike. */
   const TRAIL_SEG = 0.25, TRAIL_DT = 0.0625, TRAIL_TAPS = 0.5, TRAIL_GUESS = 1;
   const TX = new Float64Array(256), TY = new Float64Array(256);
   // where the other ships will lay their trails next, if they go on as they go: x, y, when
   const OX = new Float64Array(512), OY = new Float64Array(512), OT = new Float64Array(512);
   let ON = 0;
 
-  /* The other ships' next TRAIL_GUESS seconds, as if no one tapped. */
+  /* The other ships' next TRAIL_GUESS seconds, as if no one pressed. */
   function guessOthers(m, s) {
     ON = 0;
     const W = m.walls, r = SHIP_R;
@@ -1707,7 +1907,7 @@ const TG_GAME = (() => {
       const st = trailState(o);
       for (let t = TRAIL_DT; t <= TRAIL_GUESS + 1e-9 && ON < OX.length; t += TRAIL_DT) {
         if (st.orbit) {
-          st.th += SPIN * OMEGA * TRAIL_DT;
+          st.th += st.spin * OMEGA * TRAIL_DT;
           st.x = st.cx + ORBIT_R * Math.cos(st.th); st.y = st.cy + ORBIT_R * Math.sin(st.th);
         } else {
           st.x += st.vx * TRAIL_DT; st.y += st.vy * TRAIL_DT;
@@ -1720,16 +1920,18 @@ const TG_GAME = (() => {
   }
 
   function trailState(s) {
-    return { orbit: s.mode === 'orbit', x: s.x, y: s.y, vx: s.vx, vy: s.vy, cx: s.cx, cy: s.cy, th: s.th };
+    return { orbit: s.mode === 'orbit', x: s.x, y: s.y, vx: s.vx, vy: s.vy, cx: s.cx, cy: s.cy, th: s.th, spin: s.spin };
   }
 
-  function trailTap(st) {
-    if (st.orbit) {
+  /* State st after the turn d, as turn() makes it. */
+  function trailTurn(st, d) {
+    if (d === 0) {
+      if (!st.orbit) return;
       const sp = Math.hypot(st.vx, st.vy) || 1;
       st.vx *= FLY_SPEED / sp; st.vy *= FLY_SPEED / sp; st.orbit = false;
-    } else {
-      const c = centreFor(st.x, st.y, st.vx, st.vy);
-      st.cx = c.x; st.cy = c.y; st.th = c.th; st.orbit = true;
+    } else if (!(st.orbit && st.spin === d)) {
+      const c = centreFor(st.x, st.y, st.vx, st.vy, d);
+      st.cx = c.x; st.cy = c.y; st.th = c.th; st.spin = d; st.orbit = true;
     }
   }
 
@@ -1744,9 +1946,9 @@ const TG_GAME = (() => {
     for (let j = 0; j < n && k < TX.length; j++) {
       t += TRAIL_DT;
       if (st.orbit) {
-        st.th += SPIN * OMEGA * TRAIL_DT;
+        st.th += st.spin * OMEGA * TRAIL_DT;
         st.x = st.cx + ORBIT_R * Math.cos(st.th); st.y = st.cy + ORBIT_R * Math.sin(st.th);
-        st.vx = -SPIN * ORBIT_SPEED * Math.sin(st.th); st.vy = SPIN * ORBIT_SPEED * Math.cos(st.th);
+        st.vx = -st.spin * ORBIT_SPEED * Math.sin(st.th); st.vy = st.spin * ORBIT_SPEED * Math.cos(st.th);
       } else { st.x += st.vx * TRAIL_DT; st.y += st.vy * TRAIL_DT; }
       let hit = false;
       if (st.x < W.x0 + r) { st.x = W.x0 + r; if (st.vx < 0) st.vx = -st.vx; hit = true; } else if (st.x > W.x1 - r) { st.x = W.x1 - r; if (st.vx > 0) st.vx = -st.vx; hit = true; }
@@ -1776,24 +1978,33 @@ const TG_GAME = (() => {
   /* The worth of the best way on from state st at time t. One that ends in
      a trail is worth less the sooner; one that lasts to H is worth the room
      it keeps to the trails on the way, the way clear ahead at its end, and
-     going round the arena the way the ships turn (clockwise) near the
-     walls: a ship that only ever turns right lasts by going round in big
-     loops, longer than a trail lasts, rather than curling into its own.
-     Each tap costs a little, or the ship dithers on and off its circle
-     and curls up all the same. */
+     going round the arena the way the ships turn near the walls: a ship
+     that only ever turns one way lasts by going round in big loops, longer
+     than a trail lasts, rather than curling into its own (with two buttons
+     either way round will do). Each press costs a little, or the ship
+     dithers on and off its circle and curls up all the same. With two
+     buttons a way has two presses at most, and after its first second
+     only the turns one button would make (off a circle, or onto one the
+     way the ship turned last): the search is then about as big as with
+     one button, rather than seven times as big. */
   function trailWay(m, s, st, k, t, lastTap, taps, gap, H) {
     if (t >= H - 1e-9) {
       return 0.5 * Math.min(gap, 3) + 0.03 * clearAhead(m, s, st, k, t) + roundAbout(m, st) + lane(m, st) - 0.2 * taps;
     }
+    // presses a quarter of a second apart for the next 1.5 s, half a second apart after that
+    const two = m.buttons === 2;
+    const canTap = taps < (two ? 2 : 3) && t - lastTap >= TRAIL_TAPS - 1e-9 && (t < 1.5 || Math.round(t / TRAIL_SEG) % 2 === 0);
+    const T = Math.min(TRAIL_SEG, H - t);
     let best = -Infinity;
-    // taps a quarter of a second apart for the next 1.5 s, half a second apart after that
-    const canTap = taps < 3 && t - lastTap >= TRAIL_TAPS - 1e-9 && (t < 1.5 || Math.round(t / TRAIL_SEG) % 2 === 0);
-    for (const tap of canTap ? [false, true] : [false]) {
-      const st2 = Object.assign({}, st);
-      if (tap) trailTap(st2);
-      const out = {};
-      const dead = trailAdvance(m, s, st2, k, t, Math.min(TRAIL_SEG, H - t), out);
-      const v = dead ? -100 + 10 * out.t : trailWay(m, s, st2, out.k, out.t, tap ? t : lastTap, taps + (tap ? 1 : 0), Math.min(gap, out.gap), H);
+    // going on first, then each turn the ship can make
+    let turns = canTap ? turnsFrom(m, st.orbit, st.spin) : NONE;
+    if (two && canTap && t > 1) turns = st.orbit ? T_OFF : st.spin === 1 ? T_CW : T_CCW;
+    for (let j = -1; j < turns.length; j++) {
+      const st2 = Object.assign({}, st), out = {};
+      if (j >= 0) trailTurn(st2, turns[j]);
+      const dead = trailAdvance(m, s, st2, k, t, T, out);
+      const v = dead ? -100 + 10 * out.t
+        : trailWay(m, s, st2, out.k, out.t, j >= 0 ? t : lastTap, taps + (j >= 0 ? 1 : 0), Math.min(gap, out.gap), H);
       if (v > best) best = v;
     }
     return best;
@@ -1806,13 +2017,15 @@ const TG_GAME = (() => {
     return -Math.abs(d - (ORBIT_R + SHIP_R + 2)) / 20;
   }
 
-  /* Between -1 and 1: how well state st heads clockwise round the middle
-     of the arena (as drawn, the screen's y pointing down). */
+  /* Between -1 and 1: how well state st heads round the middle of the
+     arena the way the ships turn (as drawn, the screen's y pointing down);
+     with two buttons, between 0 and 1, either way round. */
   function roundAbout(m, st) {
     const W = m.walls, dx = st.x - (W.x0 + W.x1) / 2, dy = st.y - (W.y0 + W.y1) / 2;
     const r = Math.hypot(dx, dy), sp = Math.hypot(st.vx, st.vy);
     if (r < 1e-9 || sp < 1e-9) return 0;
-    return (-dy * st.vx + dx * st.vy) / (r * sp);
+    const v = (-dy * st.vx + dx * st.vy) / (r * sp);
+    return m.buttons === 2 ? Math.abs(v) : m.spin * v;
   }
 
   /* How far state st (its path so far in TX, TY up to k, at time t) could
@@ -1834,37 +2047,41 @@ const TG_GAME = (() => {
     return d;
   }
 
-  /* A tap now (it lands after the reaction time) when the best way that
-     starts with one is worth more than the best that does not. Not tapping
-     now puts the next tap off until the computer next thinks and reacts,
-     at the slowest. */
-  function trailWant(m, s, B, now) {
+  /* A press now (it lands after the reaction time) when the best way that
+     starts with one is worth more than the best that does not: the turn it
+     starts with. Not pressing now puts the next press off until the
+     computer next thinks and reacts, at the slowest. */
+  function trailMove(m, s, B, now) {
     if (m.practice || m.phase !== 'play') return calm(m, s, B, now);
     const H = B.trail, r = B.react;
     guessOthers(m, s);
     const st = trailState(s), out = {};
-    if (trailAdvance(m, s, st, 0, 0, r, out)) return false;   // too late for a tap to help
+    if (trailAdvance(m, s, st, 0, 0, r, out)) return null;   // too late for a press to help
     const k = out.k, t = out.t, gap = out.gap;
-    const tapped = Object.assign({}, st);
-    trailTap(tapped);
-    const oa = {};
-    const a = trailAdvance(m, s, tapped, k, t, TRAIL_SEG, oa) ? -100 + 10 * oa.t
-      : trailWay(m, s, tapped, oa.k, oa.t, t, 1, Math.min(gap, oa.gap), H);
+    let a = -Infinity, ad = null;
+    for (const d of turnsFrom(m, st.orbit, st.spin)) {
+      const turned = Object.assign({}, st), oa = {};
+      trailTurn(turned, d);
+      const v = trailAdvance(m, s, turned, k, t, TRAIL_SEG, oa) ? -100 + 10 * oa.t
+        : trailWay(m, s, turned, oa.k, oa.t, t, 1, Math.min(gap, oa.gap), H);
+      if (v > a) { a = v; ad = d; }
+    }
     const plain = Object.assign({}, st), on = {};
-    const later = t + B.think * 1.3 + B.react * 0.4;   // the earliest the next tap can land
+    const later = t + B.think * 1.3 + B.react * 0.4;   // the earliest the next press can land
     const n = trailAdvance(m, s, plain, k, t, TRAIL_SEG, on) ? -100 + 10 * on.t
       : trailWay(m, s, plain, on.k, on.t, later - TRAIL_TAPS, 0, Math.min(gap, on.gap), H);
-    return a > n + 0.25;
+    return a > n + 0.25 ? ad : null;
   }
 
   return {
-    STEP, SHORT, SHIP_R, BULLET_R, ORBIT_R, OMEGA, SPIN, ORBIT_SPEED, FLY_SPEED, BULLET_SPEED, BULLET_LIFE,
-    BEAT_START, BEAT_END, SHRINK_AT, SHRINK_TIME, SHRINK_TO, COUNTDOWN, SAFE, SETTLE, ROUND_END, MAX_ROUND,
+    STEP, SHORT, SHIP_R, BULLET_R, ORBIT_R, OMEGA, ORBIT_SPEED, FLY_SPEED, BULLET_SPEED, BULLET_LIFE,
+    BEAT_START, BEAT_END, SHRINK_AT, SHRINK_TIME, SHRINK_TO, COUNTDOWN, SAFE, SETTLE, ROUND_END, RELATCH, MAX_ROUND,
     MAX_PLAYERS, MAX_BULLETS, MIN_ASPECT, MAX_ASPECT, LEVELS,
     BALL_R, BALL_MAX, BALL_MIN_KICK, GOAL_HALF, POST_R, RESPAWN, MAX_BALLS,
     MODES, TEAMS, PAINT_CELL, PAINT_TIME, TAG_FUSE, TAG_IMMUNE, TAG_BOOST, STAR_R, COLLECT_GOAL, ZONE_R, ZONE_MOVE,
     KING_GOAL, CANNON_R, COOP_RESPAWN, COOP_SPARES, TRAIL_R, TRAIL_LIFE, TRAIL_FRESH, TRAILS_SHRINK_AT, CHECKPOINTS, CHECK_R, LAPS,
-    worldSize, fold, centreFor, beatNow, createMatch, addPlayer, removePlayer, tap, step, botTap, danger,
+    worldSize, fold, centreFor, beatNow, createMatch, addPlayer, removePlayer, tap, turn, press, release, step,
+    botMove, botPlay, danger,
     ballHome, goalCentre, kickValue, unitOf, unitCount, collectGoal, nextCheck,
   };
 })();

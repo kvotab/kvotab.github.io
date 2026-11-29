@@ -186,6 +186,26 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .tg-lead { margin: 0 0 6px; font-size: 0.98rem; line-height: 1.42; color: var(--text-secondary); }
 .tg-lead + .tg-lead { margin-top: 2px; }
 
+/* How the buttons are set: a quiet line that opens the settings. */
+.tg-ctl {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 2px 0 0;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.88rem;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+.tg-ctl svg { flex: none; margin-top: 2px; }
+.tg-ctl:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+
 .tg-players { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
 .tg-none { color: var(--text-muted); font-size: 0.95rem; padding: 6px 0; }
 .tg-player {
@@ -200,14 +220,16 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 }
 .tg-shape { width: 20px; height: 20px; flex: none; display: block; }
 .tg-pl-name { font-weight: 600; white-space: nowrap; }
+/* How a player plays wraps (two buttons each make it long): a grid item
+   never grows wider than the card for its text. */
+.tg-lobby > *, .tg-player, .tg-standings li { min-width: 0; }
 .tg-pl-how {
   flex: 1;
   min-width: 0;
   color: var(--text-secondary);
   font-size: 0.92rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 .tg-pl-level {
   margin-right: auto;
@@ -435,6 +457,10 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .tg-setrow:has(> [hidden]) { display: none; }
 .tg-langs { margin: 8px 0 0; padding: 0; border: 0; }
 .tg-langs legend { padding: 8px 0 0; font-size: 0.85rem; color: var(--text-secondary); }
+.tg-langs .tg-check { padding: 9px 0; }
+/* one button's way, set aside while each player has two */
+.tg-ctlset:disabled { opacity: 0.5; }
+.tg-ctlset:disabled .tg-check { cursor: default; }
 .tg-dialog-foot { display: flex; justify-content: flex-end; margin-top: 16px; }
 
 .tg-noscript { position: fixed; inset: 40% 16px auto; text-align: center; font-family: var(--font-sans); }
@@ -482,7 +508,7 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   .tg-iconbtn:hover, .tg-head-end > .theme-toggle:hover, .tg-head-end > .kvot-fullwin > button[type]:hover {
     color: var(--text-primary); border-color: var(--accent-line); background: transparent; transform: none;
   }
-  .tg-pl-x:hover, .tg-pl-level:hover { color: var(--text-primary); background: var(--bg-secondary); }
+  .tg-pl-x:hover, .tg-pl-level:hover, .tg-ctl:hover { color: var(--text-primary); background: var(--bg-secondary); }
   .tg-btn:hover:not(:disabled) { border-color: var(--accent-line); }
   .tg-btn-go:hover:not(:disabled) { background: var(--accent-fill-hover); border-color: var(--accent-fill-hover); }
   .tg-pausebtn:hover { color: var(--text-primary); border-color: var(--accent-line); }
