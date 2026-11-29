@@ -6064,3 +6064,60 @@ annex, organ by organ), scan.mjs (several nuclides, a few organs), members.mjs
 (the dose by chain member), flows.mjs (an assembled system's transfers by
 age), runsw.mjs with switches.mjs, switches2.mjs and switches3.mjs, viewer.mjs,
 fine.mjs (two annex runs in bands of 0.1 and 0.2 %).
+
+## 224Ra: the rest of the body against the kidneys, not found (2026-11-29)
+
+After 228Ra (the section before), the largest group left in the annex is
+224Ra's: 592 organ doses more than 0.1 % off, 89 more than 0.2 %, at most
+0.33 %. The annex over the page, male, by injection, in per cent:
+
+| | 3 months | 1 year | 5 years | 10 years | 15 years | adult |
+| --- | --- | --- | --- | --- | --- | --- |
+| muscle | 0.27 | 0.17 | 0.18 | 0.19 | 0.27 | 0.12 |
+| brain | 0.21 | 0.14 | 0.13 | 0.14 | 0.20 | 0.10 |
+| kidneys | -0.19 | -0.12 | -0.11 | -0.15 | -0.17 | -0.09 |
+| liver | -0.06 | -0.04 | -0.02 | -0.07 | -0.06 | -0.03 |
+| spleen | -0.08 | -0.09 | -0.11 | -0.07 | -0.07 | -0.10 |
+| lungs | -0.04 | -0.06 | -0.09 | -0.04 | -0.04 | -0.06 |
+
+The OIR Data Viewer asks the same for adults. The rest of the body and the
+kidneys move together, the kidneys about -0.7 times the muscle at every age,
+and both are straight in radium's share of soft tissue u (0.33, 0.73, 0.80,
+0.59, 0.35 and 1 of the adult's): the muscle about 0.345 - 0.225 u, the
+kidneys -0.24 + 0.15 u, larger the more radium goes to bone. The spleen and
+the lungs are about -0.1 at every age. Across the body, the head and the
+outer tissues (brain, salivary glands, oral mucosa, thymus, breast, bladder
+wall) come out higher and the abdomen's organs (pancreas, adrenals, stomach
+and gut walls, liver) slightly lower; bone surface and marrow exact.
+
+Eighteen rule switches on the chain's progeny, each run at the six ages and
+fitted by least squares to the ask (runsw2.mjs; sw224a.mjs, sw224b.mjs):
+radon leaving bone surfaces or soft tissue ten times faster or slower; lead
+formed on bone surfaces (through radon and polonium) as in a foreign tissue;
+lead and bismuth formed where radium's soft tissue was in their own pools
+(sameOther); lead, bismuth and thallium in a foreign soft tissue staying, or
+lead leaving it ten times faster; polonium leaving it at once; bismuth formed
+on lead's bone surface as foreign; bismuth formed in lead's red cells in its
+fast blood, lead formed in polonium's plasma in its red cells, bismuth formed
+in lead's plasma in its slow blood, thallium and polonium formed in
+bismuth's slow blood in their fast blood. Fourteen move the doses by 1 to
+300 %, ten to a thousand times the ask, and the other four (thallium staying,
+polonium leaving at once, thallium and polonium formed in bismuth's slow
+blood) by 0.05 % or less, in no way like it; the few with its signs (muscle up,
+kidneys down: lead or bismuth in radium's soft-tissue places in their own
+pools, bismuth staying in a foreign soft tissue) grow with radium's share of
+soft tissue, the opposite of its shape in age, and those with its shape
+(radon, lead or bismuth leaving bone surfaces) move every soft tissue the
+same way. A test against Publication 137 para 711, radon formed in the body
+passing from blood into soft tissue instead of being exhaled at once, gives
+the rest of the body but the kidneys up, not down. Thoron breathed in has the
+kidneys below the page too (-0.10 to -0.54 %), but not the rest of the
+pattern.
+
+So the difference is a small quantitative detail of the calculation behind
+the annex, not a rule of the kind the page follows; not followed up further.
+The rest of what 228Ra leaves (the section before) has the same signature.
+
+Tools in ~/Downloads/icrp-dc/icrpcd/ra224: runsw2.mjs (the switch runner,
+with an undo for module state), sw224a.mjs and sw224b.mjs, now2.mjs (one
+case against the annex, gases too).
