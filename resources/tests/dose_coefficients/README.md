@@ -4859,7 +4859,7 @@ after 24Na, 65Zn and 60Co (now within 0.03 %; chain/safa15.mjs).
 
 **Decision**: the page keeps DCAL's corrected table, as it keeps Publication
 38's half-lives for 212Po and 214Po (the user's choice there), and Help says
-so ("Three differences ... left on purpose"). test-engine.mjs pins the gaps
+so ("Four differences ... left on purpose"). test-engine.mjs pins the gaps
 (131I and 126I swallowed, 124I and 18F Type F, at 5 years), the old values
 closing them, and the old values the other way round opening the thyroid's
 after 140La.
@@ -5307,3 +5307,54 @@ Ridge's correction of 1994 that the page leaves alone.
 
 Tools in this session's scratchpad u230 (copied to
 ~/Downloads/icrp-dc/icrpcd/chain): rank.mjs, bt2other.mjs.
+
+## 47Sc and 48Sc on the bone surfaces in the database, not followed (2026-11-29)
+
+Next in the ranking: after 47Sc the bone surface got 0.83 of the
+database's dose (swallowed at 3 months; 0.97-0.98 later, 0.86-0.92 after
+Type S) and the red marrow 0.91-0.99, every other tissue 1.000. The other
+isotopes of scandium (43Sc, 44Sc, 44mSc, 46Sc, 48Sc, 49Sc) were within 0.4 %.
+The deficit builds up over the first week as scandium gathers in bone
+(chain/diffT.mjs); photons near 159 keV are not it (123I and 99mTc, whose
+bone surface doses are mostly photons, are within 0.1 %, as are 141Ce and
+139Ce, swallowed and poorly absorbed like scandium), nor the electrons'
+class under or over 0.2 MeV, which does not matter for bone volume.
+
+Scandium's model (DCAL's Sc.def, Publication 30 Part 3: "scandium in the
+skeleton is assumed to be distributed among cortical bone, trabecular bone
+and red marrow in proportion to their masses", the Japanese edition of
+Part 3) puts it in the bone volumes and the red marrow, and the database's
+notes say "all isotopes of scandium are retained in bone volume". Its doses
+say otherwise for two isotopes (chain/scall.mjs, three bone models on a
+copy of the engine, the worst of bone surface and red marrow over every
+route and age):
+
+| | half-life | volume, by mass (the page) | surfaces, by mass | surfaces, half cortical and half trabecular |
+| --- | --- | --- | --- | --- |
+| 43Sc, 44Sc | 3.9 h | 1.000 | 1.000 | 1.002-1.003 |
+| 44mSc | 2.44 d | 1.000 | 1.003 | 1.003 |
+| 46Sc | 83.8 d | 0.999 | 1.332 | 1.331 |
+| 47Sc | 3.35 d | 0.832 | 0.927 | 1.000 |
+| 48Sc | 1.82 d | 0.996 | 0.997 | 1.000 |
+| 49Sc | 57 min | 0.997 | 1.036 | 1.240 |
+
+With the surfaces split half and half (Publication 30's way for surface
+seekers), the red marrow's share left as it is, 47Sc's bone surface and red
+marrow are the database's within 0.1 % at every age and by every route, and
+48Sc's within 0.05 %. It is not Publication 30's rule of 15 days applied to
+scandium: 49Sc is in the volume in the database (on the surfaces its red
+marrow would be 1.24 times the database's at 3 months), and so are the
+short-lived isotopes of the other elements that Publication 30 puts in bone
+volume (81Rb, 4.6 h, and 24Na, 15 h: 2.4 and 1.9 times on the surfaces).
+Two isotopes on the surfaces against Publication 30's text and the
+database's own notes look like an error in that calculation's model for
+them, as its decay data have errors of their own; the page keeps the
+volume, as it keeps those (Help, "Four differences ... left on purpose").
+test-engine.mjs pins the gaps as they stand (47Sc swallowed at 3 months:
+bone surface 0.832, red marrow 0.913; Type S adult bone surface 0.905) and
+46Sc within 0.2 %.
+
+Tools in ~/Downloads/icrp-dc/icrpcd/chain: scall.mjs (three bone models
+for a list of nuclides), v2s.mjs (bone volume as surfaces, MAP and HALF),
+scparts.mjs (bone surface and red marrow by photons and electrons),
+bonemean.mjs (the electrons' class by the betas' mean energy; no effect).

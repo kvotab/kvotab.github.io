@@ -2562,6 +2562,28 @@ if (!SYSTEM || SYSTEM === '60') {
       check(`ICRP 60 vs the ICRP database, 189Ir's branch to 189mOs (8.3 %) kept, which the database leaves out after 189Ir and 189Pt: after 189Ir swallowed by the adult the lower large intestine ${v.lli.toFixed(3)} of the database's dose and e ${v.e.toFixed(3)}, after Type F the kidneys ${v.kidneysF.toFixed(3)}; after 189Pt as Type F the kidneys ${v.pt189.toFixed(3)}; after 189Re, whose 189mOs the database follows, every tissue within ${(100 * v.re189).toFixed(2)} %`,
         near(v.lli, 1.043, 0.003) && near(v.e, 1.034, 0.003) && near(v.kidneysF, 1.039, 0.003) && near(v.pt189, 1.010, 0.003) && v.re189 < 0.002, JSON.stringify(v));
     }
+    // Scandium in the bone volume, by mass, as Publication 30 has it and the
+    // database's notes say; the database's doses after 47Sc and 48Sc are
+    // those of scandium on the bone surfaces, half cortical and half
+    // trabecular (with that 47Sc's bone surface and red marrow within 0.1 %).
+    // This page keeps the volume (Help, "Four differences ... left on
+    // purpose"). The gaps as they stand: after 47Sc swallowed at 3 months the
+    // bone surface 0.832 of the database's dose and the red marrow 0.913,
+    // after Type S by the adult the bone surface 0.905; after 46Sc, in the
+    // volume in the database too, every tissue within 0.2 %. A check that
+    // fails if they move.
+    {
+      const at = async (nuclide, route, type, age) => { await d60.prepare(nuclide);
+        const r = coefficients60(d60, recipe60(d60.cases, route, { nuclide, type }), [age])[0];
+        const c = cd.rows.find((x) => x.nuclide === nuclide && x.route === route && (x.type || undefined) === type && x.age === age);
+        const end = (t) => r.H[t] / c.H[t].at(-1);
+        const keys = Object.keys(c.H).filter((k) => !/part|Remainder|^E$/.test(k) && c.H[k].at(-1) > 0 && r.H[k] > 0);
+        return { end, worst: Math.max(...keys.map((k) => Math.abs(end(k) - 1))) }; };
+      const g = await at('Sc-47', 'ingestion', undefined, 100), s = await at('Sc-47', 'inhalation', 'S', 7300), sc46 = await at('Sc-46', 'ingestion', undefined, 100);
+      const v = { bs: g.end('Bone surface'), rm: g.end('Red marrow'), bsS: s.end('Bone surface'), sc46: sc46.worst };
+      check(`ICRP 60 vs the ICRP database, scandium in the bone volume (the database has 47Sc and 48Sc on the bone surfaces; not followed): after 47Sc swallowed at 3 months the bone surface ${v.bs.toFixed(3)} of the database's dose and the red marrow ${v.rm.toFixed(3)}, after Type S by the adult the bone surface ${v.bsS.toFixed(3)}; after 46Sc at 3 months every tissue within ${(100 * v.sc46).toFixed(2)} %`,
+        near(v.bs, 0.832, 0.005) && near(v.rm, 0.913, 0.005) && near(v.bsS, 0.905, 0.005) && v.sc46 < 0.002, JSON.stringify(v));
+    }
     // Radon formed in the airways, moving as the parent does there and
     // leaving at 100 d-1 besides (model60.js): after 224Ra breathed in as
     // Type F, whose 220Rn lives 56 s, the lungs got 1.04-1.06 times the
@@ -2584,7 +2606,7 @@ if (!SYSTEM || SYSTEM === '60') {
     // at .050-4 MeV; E-07 to E-06 at .030 MeV"), a hundredth of the corrected
     // values (a tenth at 30 keV), while it has the thyroid from the small
     // intestine's contents corrected. This page keeps the corrected table
-    // (Help, "Three differences ... left on purpose"). The gaps as they stand,
+    // (Help, "Four differences ... left on purpose"). The gaps as they stand,
     // the old values closing them, and the old values the other way round
     // opening the thyroid's after 140La: a check that fails if they move.
     {
