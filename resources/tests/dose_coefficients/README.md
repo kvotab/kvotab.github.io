@@ -5708,3 +5708,69 @@ red marrow 1.0149 and bone surface 1.0162, 32P's 1.0097; the muscle within
 0.05 %).
 
 Tool in ~/Downloads/icrp-dc/icrpcd/chain: pvar.mjs.
+
+## e alone off at single ages: the database's own e (2026-11-29)
+
+Top of the ranking after phosphorus: eleven case-ages where e alone is off
+while every tissue is within 0.2 % -- 131mBa Type F at 3 months (e 1.122),
+133mBa Type M at 3 months (0.904), 142La swallowed at 10 years (1.105),
+241Pu Type S at 1 year (1.030), 210Pb swallowed at 10 years (1.028), 222Fr
+Type F at 10 years (1.024), 236U Type M at 15 years (0.987), 211Pb
+swallowed at 10 years (1.013), 231Pa Type S at 3 months (1.010), 226Ra
+Type F at 1 year (0.991) and 210mBi Type M at 5 years (1.008). The page's
+rule for e (the remainder by the masses of the age, split where its top
+tissue beats the top named tissue at two figures; dose60.js remainder60)
+applied to the database's own tissue doses (u230/knife.mjs):
+
+- in ten of them it gives the page's e within 0.1 %, and the database's
+  own stored "Remainder" is the page's, split or not; but the database's E
+  is a number of two figures that its tissues and its remainder do not
+  give (131mBa: 2.7e-11, where its tissues give 3.0e-11 with the split
+  that its remainder has and 1.4e-11 without it). Its E there is not of
+  its own doses, and the page cannot follow it;
+- in 142La swallowed at 10 years the database's top remainder tissue, the
+  small intestine (1.5537e-9), and its top named tissue, the stomach
+  (1.5501e-9), are the same to two figures, 1.6e-9, so the remainder is not
+  split (its "Remainder" is the unsplit mean) and its E is that of its
+  tissues to five figures. The page's stomach is 1.5499e-9, 0.01 % lower,
+  which is 1.5e-9 to two figures, and the page splits: a tie that the
+  smallest difference tips.
+
+None of it is the page's to change.
+
+Tool in ~/Downloads/icrp-dc/icrpcd/chain: knife.mjs.
+
+## 227Th: the liver and kidneys on the first day, not found (2026-11-29)
+
+After 227Th swallowed the liver got 1.10-1.15 of the database's dose on
+the first day and 1.007-1.017 in all, the kidneys 0.88-0.95 on the first
+day and 0.955-0.983 in all (0.955 at 1 year: the largest gap left that no
+documented difference covers), the muscle 1.00-1.01. The first day split
+by member and region (u230/parts60t.mjs, T=1, the adult): the liver 22 %
+from 211Bi in it, 14 % 215Po, 13 % 219Rn, 11 % 223Ra, 8 % 227Th, and 11 %
+from 219Rn in the rest of the body, by the liver's share of radon's Other
+(2.8 %: thorium's model names the liver, radon's does not carry radon
+there); the kidneys 32 % from 227Th in them, 31 % 211Bi, 9 % and 8 % from
+219Rn's and 223Ra's Other by the kidneys' shares.
+
+219Rn (4 s) and 215Po (1.8 ms) decay where they are formed, in 223Ra's
+Other, and radium's model names the liver: radium's Other has no share of
+it. Their Other shared out as 223Ra's (a copy of the engine, RNSHARE: a
+member of under so many seconds takes the explicit regions of the member
+that formed it) puts 227Th within 1 %: the liver 0.995-1.007 on the first
+day, the kidneys 1.000-1.010. But over the whole database (r60-rn60.json
+against r60-cs.json) 107 case-ages went further and 33 nearer: 224Ra (its
+worst tissue, gonads and spleen aside, 1.4 -> 4.1 %), 232U (1.8 -> 4.4 %),
+228Ra, 223Ra, 228Th and 232Th, where 220Rn (56 s) and the poloniums of under
+a second are those members. Under 10 seconds (220Rn out) 131 further and
+48 nearer, under 1 second 145 and 36: the same chains. Radon's listed
+tissues (gasRegions) as its own regions, so that its Other has no share
+of them: 121 further and 29 nearer, 227Th among the further, which is the
+share by mass that the gonads after 226Ra showed (above).
+
+So 227Th is of the family of the section "Gonads and spleen where progeny
+give the dose": progeny in the rest of the body, with Publication 71's two
+procedures, where no variant fits every chain. Not followed up further.
+
+Tools in ~/Downloads/icrp-dc/icrpcd/chain: parts60t.mjs (the split to a
+time T); the engine copy eng-rn (RNSHARE, RNLIST) is this session's only.
