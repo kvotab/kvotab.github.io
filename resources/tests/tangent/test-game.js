@@ -683,14 +683,47 @@ function put(m, i, x, y, vx, vy) {
   steps(m, 120);
   const mine = m.trail.filter(q => q.o === 0);
   check('trails: a ship leaves a trail, a point every unit or so', mine.length > 25 && mine.length < 40, true);
-  const back = put(m, 0, 40, 30, -G.FLY_SPEED, 0);
-  steps(m, 20);
-  check('trails: a ship\'s own trail is safe', back.alive, true);
   const victim = put(m, 1, 45, 25, 0, G.FLY_SPEED);
+  m.events.length = 0;
   steps(m, 40);
-  check('trails: another ship\'s trail destroys', victim.alive, false);
+  check('trails: another ship\'s trail destroys at once, and the kill is the trail\'s owner\'s',
+    [victim.alive, m.events.some(e => e.type === 'die' && e.i === 1 && e.by === 0), m.ships[0].kills], [false, true, 1]);
   steps(m, 120 * (G.TRAIL_LIFE + 1));
   check('trails: trails fade', m.trail.every(q => m.clock - q.t <= G.TRAIL_LIFE + 1e-9), true);
+
+  // its own trail: harmless while fresh, deadly once TRAIL_FRESH old
+  const own = game('trails');
+  toPlay(own);
+  own.ships.forEach(sh => { sh.safe = 0; });
+  put(own, 1, 150, 90, 0, 0).safe = 1e9;   // out of the way, and kept in the round
+  put(own, 0, 30, 30, G.FLY_SPEED, 0);
+  steps(own, Math.round(0.5 / G.STEP));   // 0.5 s: a trail from x 30 to about 45
+  const fresh = put(own, 0, 38, 36, 0, -G.FLY_SPEED);   // straight across it, half a second old
+  steps(own, 30);
+  check('trails: a ship crosses its own trail while it is fresh', fresh.alive, true);
+  const own2 = game('trails');
+  toPlay(own2);
+  own2.ships.forEach(sh => { sh.safe = 0; });
+  put(own2, 1, 150, 90, 0, 0).safe = 1e9;
+  put(own2, 0, 30, 30, G.FLY_SPEED, 0);
+  steps(own2, Math.round((G.TRAIL_FRESH + 0.3) / G.STEP));
+  const old = put(own2, 0, 38, 36, 0, -G.FLY_SPEED);   // across its trail, now over TRAIL_FRESH old
+  own2.events.length = 0;
+  steps(own2, 30);
+  check('trails: ... and is destroyed by it once it is TRAIL_FRESH old, a kill for no one',
+    [old.alive, own2.events.some(e => e.type === 'die' && e.i === 0 && e.by === 0), own2.ships[0].kills], [false, true, 0]);
+
+  // no circling for ever: round and round, a ship meets its own trail before the turn is done
+  const circ = game('trails');
+  toPlay(circ);
+  circ.ships.forEach(sh => { sh.safe = 0; });
+  put(circ, 1, 150, 90, 0, 0).safe = 1e9;
+  const c0 = circ.ships[0];
+  c0.mode = 'orbit'; c0.cx = 60; c0.cy = 50; c0.th = 0; c0.x = 68; c0.y = 50; c0.trailAt = null;
+  let lasted = 0;
+  while (c0.alive && lasted < 10) { G.step(circ); lasted += G.STEP; }
+  const lap = 2 * Math.PI / G.OMEGA;
+  check('trails: a ship that only circles is destroyed by its own trail within its first turn', [c0.alive, lasted > G.TRAIL_FRESH && lasted < lap], [false, true]);
 }
 
 /* Race */

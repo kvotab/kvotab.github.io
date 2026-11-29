@@ -35,7 +35,7 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261031a">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./resources/css/tangent.css?v=20261128b">
+  <link rel="stylesheet" href="./resources/css/tangent.css?v=20261129">
   <!-- The page's own mark, in the kvot mark's language (see tangent-icon.svg):
        a T, the radius meeting its tangent line. The 32 px PNG comes first, for
        a browser that will not take an SVG (Safari before version 26); Chrome
@@ -150,6 +150,14 @@
     <button type="button" class="tg-pausebtn" id="tg-pausebtn" data-t-label="pause" aria-label="Pause" title="Pause" hidden>
       <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="currentColor"><rect x="3.5" y="2.5" width="3" height="11" rx="1"/><rect x="9.5" y="2.5" width="3" height="11" rx="1"/></svg>
     </button>
+    <button type="button" class="tg-ffbtn" id="tg-ffbtn" aria-pressed="false" hidden>
+      <span class="tg-ff-why" data-t="ffWhy">Only computer players left</span>
+      <span class="tg-ff-do">
+        <svg class="tg-ff-fast" viewBox="0 0 20 16" width="20" height="16" aria-hidden="true" fill="currentColor"><path d="M2 2.5v11l7.6-5.5z"/><path d="M10.4 2.5v11L18 8z"/></svg>
+        <svg class="tg-ff-play" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="currentColor"><path d="M4 2.5v11L13 8z"/></svg>
+        <span id="tg-ff-label">Fast forward</span>
+      </span>
+    </button>
     <p class="tg-sr" id="tg-say" aria-live="polite"></p>
   </div>
 </main>
@@ -199,9 +207,9 @@
 <script src="./resources/js/kvot-actions.js?v=20260902"></script>
 <script src="./resources/js/kvot-icons.js?v=20260902"></script>
 <script src="./resources/js/site.js?v=20261128"></script>
-<script src="./resources/js/tangent-game.js?v=20261128b"></script>
+<script src="./resources/js/tangent-game.js?v=20261129"></script>
 <script src="./resources/js/tangent-sound.js?v=20261128b"></script>
-<script src="./resources/js/tangent.js?v=20261128b"></script>
+<script src="./resources/js/tangent.js?v=20261129"></script>
 <script>
   KVOT.renderHeader('Tangent');
   KVOT.renderNav('tangent.html');

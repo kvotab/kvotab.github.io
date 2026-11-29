@@ -35,7 +35,9 @@
    (whoever holds "it" when its fuse burns out is out, the last one left
    wins), collect (the first to so many stars), king of the circle (the
    first to so long alone in a circle that moves), light trails (a trail
-   behind every ship that destroys the others, the last one left wins) and
+   behind every ship that destroys any ship that touches it, its own too
+   once it has moved on, so no one can circle for ever; the last one left
+   wins) and
    race (three laps of checkpoints round an island). Together, everyone is
    on one side against spheres from a cannon and the walls, for as long as
    they last. Paint, collect and king can be played in two teams.
@@ -119,18 +121,20 @@ const TG_GAME = (() => {
   const TRAILS_SHRINK_AT = 25; // light trails: seconds before the walls close in
   const TRAIL_GAP = 1;         // a trail's points this far apart
   const TRAIL_R = 0.7;         // half a trail's width
-  const TRAIL_LIFE = 10;       // seconds a trail lasts
+  const TRAIL_LIFE = 5;        // seconds a trail lasts
+  const TRAIL_FRESH = 1;       // seconds before a ship's own trail can destroy it
   const MAX_TRAIL = 6000;
   const CHECKPOINTS = 6, CHECK_R = 6.5, LAPS = 3;
 
   /* How the computer players play. They look ahead `horizon` seconds every
      `think` seconds or so, tap `react` seconds after deciding, sometimes do
      not look at all (`miss`), and leave a safe circle `roam` times a second
-     on average to find a better place. */
+     on average to find a better place. In light trails they search
+     `trail` seconds ahead. */
   const BOTS = {
-    easy:   { think: 0.28, react: 0.34, horizon: 0.6,  miss: 0.35, roam: 0.35, flyMin: 0.6 },
-    normal: { think: 0.16, react: 0.2,  horizon: 0.9,  miss: 0.12, roam: 0.6,  flyMin: 0.45 },
-    hard:   { think: 0.09, react: 0.1,  horizon: 1.15, miss: 0.03, roam: 0.8,  flyMin: 0.35 },
+    easy:   { think: 0.28, react: 0.34, horizon: 0.6,  miss: 0.35, roam: 0.35, flyMin: 0.6,  trail: 1.4 },
+    normal: { think: 0.16, react: 0.2,  horizon: 0.9,  miss: 0.12, roam: 0.6,  flyMin: 0.45, trail: 2.3 },
+    hard:   { think: 0.09, react: 0.1,  horizon: 1.15, miss: 0.03, roam: 0.8,  flyMin: 0.35, trail: 3.35 },
   };
   const LEVELS = Object.keys(BOTS);
 
@@ -1175,9 +1179,11 @@ const TG_GAME = (() => {
     }
   }
 
-  /* Light trails: every ship leaves a trail that destroys the other ships
-     (its own is safe, or a circling ship would meet it every time round).
-     Trails fade after a while; the last ship left takes the round. */
+  /* Light trails: every ship leaves a trail that destroys any ship that
+     touches it, its own too once the trail is TRAIL_FRESH old (the newest
+     bit is always under the ship). So a ship that goes round its circle
+     meets its own trail before the turn is done: no one can circle for
+     ever. Trails fade after a while; the last ship left takes the round. */
   function trailsStep(m, dt, live) {
     for (const s of m.ships) {
       if (!s.alive) continue;
@@ -1204,22 +1210,24 @@ const TG_GAME = (() => {
       const by = trailHit(m, s.x, s.y, s.i, SHIP_R + TRAIL_R);
       if (by < 0) continue;
       s.alive = false;
-      if (m.ships[by]) m.ships[by].kills += 1;
+      if (by !== s.i && m.ships[by]) m.ships[by].kills += 1;
       push(m, { type: 'die', i: s.i, by, x: s.x, y: s.y });
     }
   }
 
-  /* The nearest point of another ship's trail within R of (x, y): its
-     distance, or Infinity; trailHit gives its owner, or -1. */
-  function trailNearest(m, x, y, self, R) {
-    const g = m.grid, tg = m.tgrid;
+  /* The nearest point of a trail that can destroy ship `self` within R of
+     (x, y), `ahead` seconds from now (its own trail once it is old enough
+     by then, none that has faded by then): its distance, or Infinity.
+     trailHit gives the owner of one that touches it now, or -1. */
+  function trailNearest(m, x, y, self, R, ahead) {
+    const g = m.grid, tg = m.tgrid, now = m.clock + (ahead || 0);
     const cx = clamp(Math.floor(x / CELL), 0, g.cols - 1), cy = clamp(Math.floor(y / CELL), 0, g.rows - 1);
     let best = Infinity;
     for (let gy = Math.max(0, cy - 1); gy <= Math.min(g.rows - 1, cy + 1); gy++) {
       for (let gx = Math.max(0, cx - 1); gx <= Math.min(g.cols - 1, cx + 1); gx++) {
         for (let j = tg.head[gy * g.cols + gx]; j >= 0; j = tg.next[j]) {
           const q = m.trail[j];
-          if (!q || q.o === self) continue;
+          if (!q || now - q.t > TRAIL_LIFE || (q.o === self && now - q.t < TRAIL_FRESH)) continue;
           const d = Math.hypot(q.x - x, q.y - y);
           if (d < best) best = d;
         }
@@ -1235,7 +1243,8 @@ const TG_GAME = (() => {
       for (let gx = Math.max(0, cx - 1); gx <= Math.min(g.cols - 1, cx + 1); gx++) {
         for (let j = tg.head[gy * g.cols + gx]; j >= 0; j = tg.next[j]) {
           const q = m.trail[j];
-          if (q && q.o !== self && Math.hypot(q.x - x, q.y - y) < R) return q.o;
+          if (!q || (q.o === self && m.clock - q.t < TRAIL_FRESH)) continue;
+          if (Math.hypot(q.x - x, q.y - y) < R) return q.o;
         }
       }
     }
@@ -1288,7 +1297,7 @@ const TG_GAME = (() => {
 
   /* ── The computer players ────────────────────────────────────────────── */
 
-  const SEEN = new Float64Array(64);
+  const SEEN = new Float64Array(128);
 
   /* Where ship s will be every dt seconds up to H: as it goes, or after a
      tap now. A straight flight is folded back in at the walls; a circle
@@ -1675,26 +1684,177 @@ const TG_GAME = (() => {
     return false;
   }
 
-  /* Light trails: the same, with the other ships' trails for spheres. */
-  function trailDanger(m, s, taps, H) {
-    const dt = 0.06, n = plan(m, s, taps, H, dt), reach = SHIP_R + TRAIL_R, near = 2.5;
+  /* Light trails: a search for a way through the next couple of seconds
+     (BOTS' `trail`). Taps come at moments TRAIL_SEG apart, the first after
+     the reaction time, and at least TRAIL_TAPS apart (a computer cannot tap
+     quicker); a way lasts while the ship stays out of every trail's reach:
+     the others' (and where they will have laid theirs by then, if they go
+     on as they go), its own as old as it will be by then, and the trail it
+     lays on the way itself. The path so far is kept in TX, TY (one place
+     every TRAIL_DT), shared by the ways that start alike. */
+  const TRAIL_SEG = 0.25, TRAIL_DT = 0.0625, TRAIL_TAPS = 0.5, TRAIL_GUESS = 1;
+  const TX = new Float64Array(256), TY = new Float64Array(256);
+  // where the other ships will lay their trails next, if they go on as they go: x, y, when
+  const OX = new Float64Array(512), OY = new Float64Array(512), OT = new Float64Array(512);
+  let ON = 0;
+
+  /* The other ships' next TRAIL_GUESS seconds, as if no one tapped. */
+  function guessOthers(m, s) {
+    ON = 0;
+    const W = m.walls, r = SHIP_R;
+    for (const o of m.ships) {
+      if (o === s || !o.alive) continue;
+      const st = trailState(o);
+      for (let t = TRAIL_DT; t <= TRAIL_GUESS + 1e-9 && ON < OX.length; t += TRAIL_DT) {
+        if (st.orbit) {
+          st.th += SPIN * OMEGA * TRAIL_DT;
+          st.x = st.cx + ORBIT_R * Math.cos(st.th); st.y = st.cy + ORBIT_R * Math.sin(st.th);
+        } else {
+          st.x += st.vx * TRAIL_DT; st.y += st.vy * TRAIL_DT;
+          if (st.x < W.x0 + r || st.x > W.x1 - r) { st.vx = -st.vx; st.x = clamp(st.x, W.x0 + r, W.x1 - r); }
+          if (st.y < W.y0 + r || st.y > W.y1 - r) { st.vy = -st.vy; st.y = clamp(st.y, W.y0 + r, W.y1 - r); }
+        }
+        OX[ON] = st.x; OY[ON] = st.y; OT[ON] = t; ON++;
+      }
+    }
+  }
+
+  function trailState(s) {
+    return { orbit: s.mode === 'orbit', x: s.x, y: s.y, vx: s.vx, vy: s.vy, cx: s.cx, cy: s.cy, th: s.th };
+  }
+
+  function trailTap(st) {
+    if (st.orbit) {
+      const sp = Math.hypot(st.vx, st.vy) || 1;
+      st.vx *= FLY_SPEED / sp; st.vy *= FLY_SPEED / sp; st.orbit = false;
+    } else {
+      const c = centreFor(st.x, st.y, st.vx, st.vy);
+      st.cx = c.x; st.cy = c.y; st.th = c.th; st.orbit = true;
+    }
+  }
+
+  /* State st moved on T seconds from t, its places from TX[k] on, bouncing
+     off the walls as step() would. Out: where it got to (k, t) and the
+     narrowest gap to a trail on the way; true if a trail destroys it. */
+  function trailAdvance(m, s, st, k, t, T, out) {
+    const W = m.walls, r = SHIP_R, reach = SHIP_R + TRAIL_R, look = reach + 3;
+    const lag = Math.ceil(TRAIL_FRESH / TRAIL_DT - 1e-9);
+    const n = Math.max(1, Math.round(T / TRAIL_DT));
+    let narrow = Infinity;
+    for (let j = 0; j < n && k < TX.length; j++) {
+      t += TRAIL_DT;
+      if (st.orbit) {
+        st.th += SPIN * OMEGA * TRAIL_DT;
+        st.x = st.cx + ORBIT_R * Math.cos(st.th); st.y = st.cy + ORBIT_R * Math.sin(st.th);
+        st.vx = -SPIN * ORBIT_SPEED * Math.sin(st.th); st.vy = SPIN * ORBIT_SPEED * Math.cos(st.th);
+      } else { st.x += st.vx * TRAIL_DT; st.y += st.vy * TRAIL_DT; }
+      let hit = false;
+      if (st.x < W.x0 + r) { st.x = W.x0 + r; if (st.vx < 0) st.vx = -st.vx; hit = true; } else if (st.x > W.x1 - r) { st.x = W.x1 - r; if (st.vx > 0) st.vx = -st.vx; hit = true; }
+      if (st.y < W.y0 + r) { st.y = W.y0 + r; if (st.vy < 0) st.vy = -st.vy; hit = true; } else if (st.y > W.y1 - r) { st.y = W.y1 - r; if (st.vy > 0) st.vy = -st.vy; hit = true; }
+      if (hit && st.orbit) { const sp = Math.hypot(st.vx, st.vy) || 1; st.vx *= FLY_SPEED / sp; st.vy *= FLY_SPEED / sp; st.orbit = false; }
+      const q = trailNearest(m, st.x, st.y, s.i, look, t);
+      let gap = q === Infinity ? look - reach : q - reach;
+      for (let i = 0; i + lag <= k; i++) {   // what it lays on the way, once old enough to hurt
+        const d = Math.hypot(TX[i] - st.x, TY[i] - st.y) - reach;
+        if (d < gap) gap = d;
+      }
+      for (let i = 0; i < ON; i++) {   // what the others will have laid by then
+        if (OT[i] > t) continue;
+        const dx = OX[i] - st.x, dy = OY[i] - st.y;
+        if (dx > look || dx < -look || dy > look || dy < -look) continue;
+        const d = Math.hypot(dx, dy) - reach;
+        if (d < gap) gap = d;
+      }
+      TX[k] = st.x; TY[k] = st.y; k++;
+      if (gap < narrow) narrow = gap;
+      if (gap <= 0.3) { out.k = k; out.t = t; out.gap = narrow; return true; }
+    }
+    out.k = k; out.t = t; out.gap = narrow;
+    return false;
+  }
+
+  /* The worth of the best way on from state st at time t. One that ends in
+     a trail is worth less the sooner; one that lasts to H is worth the room
+     it keeps to the trails on the way, the way clear ahead at its end, and
+     going round the arena the way the ships turn (clockwise) near the
+     walls: a ship that only ever turns right lasts by going round in big
+     loops, longer than a trail lasts, rather than curling into its own.
+     Each tap costs a little, or the ship dithers on and off its circle
+     and curls up all the same. */
+  function trailWay(m, s, st, k, t, lastTap, taps, gap, H) {
+    if (t >= H - 1e-9) {
+      return 0.5 * Math.min(gap, 3) + 0.03 * clearAhead(m, s, st, k, t) + roundAbout(m, st) + lane(m, st) - 0.2 * taps;
+    }
+    let best = -Infinity;
+    // taps a quarter of a second apart for the next 1.5 s, half a second apart after that
+    const canTap = taps < 3 && t - lastTap >= TRAIL_TAPS - 1e-9 && (t < 1.5 || Math.round(t / TRAIL_SEG) % 2 === 0);
+    for (const tap of canTap ? [false, true] : [false]) {
+      const st2 = Object.assign({}, st);
+      if (tap) trailTap(st2);
+      const out = {};
+      const dead = trailAdvance(m, s, st2, k, t, Math.min(TRAIL_SEG, H - t), out);
+      const v = dead ? -100 + 10 * out.t : trailWay(m, s, st2, out.k, out.t, tap ? t : lastTap, taps + (tap ? 1 : 0), Math.min(gap, out.gap), H);
+      if (v > best) best = v;
+    }
+    return best;
+  }
+
+  /* Up to 0: how far state st is from the lane round the arena that keeps
+     a circle's room (and a little) to the nearest wall. */
+  function lane(m, st) {
+    const W = m.walls, d = Math.min(st.x - W.x0, W.x1 - st.x, st.y - W.y0, W.y1 - st.y);
+    return -Math.abs(d - (ORBIT_R + SHIP_R + 2)) / 20;
+  }
+
+  /* Between -1 and 1: how well state st heads clockwise round the middle
+     of the arena (as drawn, the screen's y pointing down). */
+  function roundAbout(m, st) {
+    const W = m.walls, dx = st.x - (W.x0 + W.x1) / 2, dy = st.y - (W.y0 + W.y1) / 2;
+    const r = Math.hypot(dx, dy), sp = Math.hypot(st.vx, st.vy);
+    if (r < 1e-9 || sp < 1e-9) return 0;
+    return (-dy * st.vx + dx * st.vy) / (r * sp);
+  }
+
+  /* How far state st (its path so far in TX, TY up to k, at time t) could
+     fly straight on, up to 60, before a wall or a trail that could
+     destroy it by the time it got there. */
+  function clearAhead(m, s, st, k, t) {
+    const sp = Math.hypot(st.vx, st.vy) || 1, ux = st.vx / sp, uy = st.vy / sp;
+    const W = m.walls, look = SHIP_R + TRAIL_R + 0.5;
     let d = 0;
-    for (let k = 0; k < n; k++) {
-      const q = trailNearest(m, SEEN[2 * k], SEEN[2 * k + 1], s.i, reach + near);
-      if (q === Infinity) continue;
-      const gap = q - reach;
-      d += (gap <= 0 ? 1.5 : 1 - gap / near) * ((k + 1) * dt < 0.45 ? 1 : 0.6);
+    for (; d < 60; d += 3) {
+      const x = st.x + ux * (d + 3), y = st.y + uy * (d + 3), at = t + (d + 3) / FLY_SPEED;
+      if (x < W.x0 + SHIP_R || x > W.x1 - SHIP_R || y < W.y0 + SHIP_R || y > W.y1 - SHIP_R) break;
+      if (trailNearest(m, x, y, s.i, look, at) !== Infinity) break;
+      const old = Math.min(k, Math.floor((at - TRAIL_FRESH) / TRAIL_DT));   // its own path, old enough by then
+      let hit = false;
+      for (let i = 0; i < old && !hit; i++) hit = Math.abs(TX[i] - x) < look && Math.abs(TY[i] - y) < look && Math.hypot(TX[i] - x, TY[i] - y) < look;
+      if (hit) break;
     }
     return d;
   }
 
+  /* A tap now (it lands after the reaction time) when the best way that
+     starts with one is worth more than the best that does not. Not tapping
+     now puts the next tap off until the computer next thinks and reacts,
+     at the slowest. */
   function trailWant(m, s, B, now) {
     if (m.practice || m.phase !== 'play') return calm(m, s, B, now);
-    const stay = trailDanger(m, s, [], B.horizon);
-    const go = trailDanger(m, s, [B.react], B.horizon);
-    if (stay > 0.25 && go < stay * 0.5) return true;
-    if (stay < 0.05 && go < 0.3) return calm(m, s, B, now);
-    return false;
+    const H = B.trail, r = B.react;
+    guessOthers(m, s);
+    const st = trailState(s), out = {};
+    if (trailAdvance(m, s, st, 0, 0, r, out)) return false;   // too late for a tap to help
+    const k = out.k, t = out.t, gap = out.gap;
+    const tapped = Object.assign({}, st);
+    trailTap(tapped);
+    const oa = {};
+    const a = trailAdvance(m, s, tapped, k, t, TRAIL_SEG, oa) ? -100 + 10 * oa.t
+      : trailWay(m, s, tapped, oa.k, oa.t, t, 1, Math.min(gap, oa.gap), H);
+    const plain = Object.assign({}, st), on = {};
+    const later = t + B.think * 1.3 + B.react * 0.4;   // the earliest the next tap can land
+    const n = trailAdvance(m, s, plain, k, t, TRAIL_SEG, on) ? -100 + 10 * on.t
+      : trailWay(m, s, plain, on.k, on.t, later - TRAIL_TAPS, 0, Math.min(gap, on.gap), H);
+    return a > n + 0.25;
   }
 
   return {
@@ -1703,7 +1863,7 @@ const TG_GAME = (() => {
     MAX_PLAYERS, MAX_BULLETS, MIN_ASPECT, MAX_ASPECT, LEVELS,
     BALL_R, BALL_MAX, BALL_MIN_KICK, GOAL_HALF, POST_R, RESPAWN, MAX_BALLS,
     MODES, TEAMS, PAINT_CELL, PAINT_TIME, TAG_FUSE, TAG_IMMUNE, TAG_BOOST, STAR_R, COLLECT_GOAL, ZONE_R, ZONE_MOVE,
-    KING_GOAL, CANNON_R, COOP_RESPAWN, COOP_SPARES, TRAIL_R, TRAIL_LIFE, TRAILS_SHRINK_AT, CHECKPOINTS, CHECK_R, LAPS,
+    KING_GOAL, CANNON_R, COOP_RESPAWN, COOP_SPARES, TRAIL_R, TRAIL_LIFE, TRAIL_FRESH, TRAILS_SHRINK_AT, CHECKPOINTS, CHECK_R, LAPS,
     worldSize, fold, centreFor, beatNow, createMatch, addPlayer, removePlayer, tap, step, botTap, danger,
     ballHome, goalCentre, kickValue, unitOf, unitCount, collectGoal, nextCheck,
   };

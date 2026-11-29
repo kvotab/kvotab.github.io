@@ -880,8 +880,108 @@ async def games():
         await close_page(p)
 
 
+FF_HIDDEN = "document.getElementById('tg-ffbtn').hidden"
+FF_WHY = "document.querySelector('#tg-ffbtn .tg-ff-why').textContent"
+FF_LABEL = "document.getElementById('tg-ff-label').textContent"
+
+
+async def faster():
+    """Fast forward while only computer players are left in a round."""
+    p = await open_page()
+    try:
+        await p.device(1280, 800)
+        await fresh(p)
+        await p.key('KeyA', 'a', 'a')
+        await p.click_on('#tg-addbot')
+        await p.click_on('#tg-addbot')
+        await p.js('TG.test.seed(5)')
+        await p.key('Enter', 'Enter', '\r')
+        ok = await to_play(p)
+        await p.js('TG.test.shield(true)')   # the computers stay in the round
+        await asyncio.sleep(0.4)
+        s = await p.state()
+        check('fast forward: not offered while a person still plays the round', [ok, s['ffShown'], await p.js(FF_HIDDEN)], [True, False, True])
+        await p.js('TG.test.out(0)')
+        shown = await p.until('TG.inspect().ffShown', 3)
+        check('the person out, only computers left: Fast forward, saying why', [shown, await p.js(FF_HIDDEN), await p.js(FF_WHY), await p.js(FF_LABEL)],
+              [True, False, 'Only computer players left', 'Fast forward'])
+        mid = await p.js("(() => { const r = document.getElementById('tg-ffbtn').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+        check('... in the middle of the arena, below the centre', [abs(mid[0] - 640) <= 2, 480 < mid[1] < 620], [True, True])
+        await p.shot('ff-offered')
+        t0 = (await p.state())['sim']['roundTime']
+        await asyncio.sleep(1.0)
+        normal = (await p.state())['sim']['roundTime'] - t0
+        await p.click_on('#tg-ffbtn')
+        s = await p.state()
+        check('a click: fast forward on, and the button says how to go back', [s['ff'], s['ffSpeed'],
+              await p.js("document.getElementById('tg-ffbtn').getAttribute('aria-pressed')"), await p.js(FF_LABEL)], [True, 5, 'true', 'Normal speed'])
+        t1 = (await p.state())['sim']['roundTime']
+        await asyncio.sleep(1.0)
+        quick = (await p.state())['sim']['roundTime'] - t1
+        check(f'... the round goes several times as fast ({quick / max(normal, 1e-6):.1f} times)', quick > 3 * normal, True)
+        await p.click_on('#tg-ffbtn')
+        check('another click: the normal speed again', [(await p.state())['ff'], await p.js(FF_LABEL)], [False, 'Fast forward'])
+        await p.click_on('#tg-ffbtn')
+        await p.js('TG.test.finishRound(1)')
+        ended = await p.until("TG.inspect().sim.phase !== 'play'", 4)
+        s = await p.state()
+        check('the round over: fast forward off, the button gone', [ended, s['ff'], await p.js(FF_HIDDEN)], [True, False, True])
+        await to_play(p)
+        await asyncio.sleep(0.3)
+        s = await p.state()
+        check('the next round, the person back in it: no button', [s['ffShown'], s['sim']['ships'][0]['alive']], [False, True])
+        await p.js('(TG.test.shield(true), TG.test.out(0), 1)')
+        await p.until('TG.inspect().ffShown', 3)
+        await p.click_on('#tg-pausebtn')
+        check('paused: the button is not over the pause card', await p.js(FF_HIDDEN), True)
+        await p.click_on('#tg-resume')
+        back = await p.until('TG.inspect().ffShown', 3)
+        await p.js("(document.querySelector('[name=\"tg-lang\"][value=\"sv\"]').click(), 1)")
+        check('playing on, it is back; in Swedish', [back, await p.js(FF_WHY), await p.js(FF_LABEL)], [True, 'Bara datorspelare kvar', 'Spola fram'])
+        await p.js("(document.querySelector('[name=\"tg-lang\"][value=\"en\"]').click(), 1)")
+        await p.click_on('#tg-pausebtn')
+        await p.click_on('#tg-endmatch')
+
+        # computers alone: offered from the start, in a game where no one is out too
+        await p.js("(document.querySelectorAll('.tg-pl-x')[0].click(), 1)")
+        await p.key('Enter', 'Enter', '\r')
+        await to_play(p)
+        shown = await p.until('TG.inspect().ffShown', 3)
+        check('two computers alone, the last ship: offered from the start', [shown, [q['kind'] for q in (await p.state())['players']]], [True, ['bot', 'bot']])
+        await p.click_on('#tg-pausebtn')
+        await p.click_on('#tg-endmatch')
+        await pick(p, 'ball')
+        await p.key('Enter', 'Enter', '\r')
+        await to_play(p)
+        check('... and at football', await p.until('TG.inspect().ffShown', 3), True)
+        await p.click_on('#tg-pausebtn')
+        await p.click_on('#tg-endmatch')
+        await pick(p, 'ships')
+        check('fast forward: no errors', p.errors, [])
+    finally:
+        await close_page(p)
+    p = await open_page()
+    try:
+        await p.device(1024, 768, touch=True)
+        await fresh(p)
+        await p.touch([(200, 766)])
+        await p.tap_on('#tg-addbot')
+        await p.tap_on('#tg-addbot')
+        await p.tap_on('#tg-start')
+        await to_play(p)
+        await p.js('(TG.test.shield(true), TG.test.out(0), 1)')
+        shown = await p.until('TG.inspect().ffShown', 3)
+        await p.tap_on('#tg-ffbtn')
+        s = await p.state()
+        check('iPad: a finger on Fast forward', [shown, s['ff']], [True, True])
+        await p.shot('ff-ipad')
+        check('iPad, fast forward: no errors', p.errors, [])
+    finally:
+        await close_page(p)
+
+
 async def main():
-    which = sys.argv[1:] or ['desktop', 'fullscreen', 'ipad', 'turning', 'phones', 'football', 'games']
+    which = sys.argv[1:] or ['desktop', 'fullscreen', 'ipad', 'turning', 'phones', 'football', 'games', 'faster']
     for name in which:
         print(f'\n== {name}')
         try:

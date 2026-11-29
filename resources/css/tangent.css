@@ -373,6 +373,37 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 }
 .tg-pausebtn:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
 
+/* Fast forward: in the middle of the arena, below the centre, while only
+   computer players are left in a round. The middle is clear of every seat. */
+.tg-ffbtn {
+  position: absolute;
+  z-index: 4;
+  left: 50%;
+  top: 68%;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 190px;
+  padding: 8px 18px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  background: var(--tg-card);
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+.tg-ffbtn[hidden] { display: none; }
+.tg-ff-why { font-size: 13px; color: var(--text-secondary); }
+.tg-ff-do { display: inline-flex; align-items: center; gap: 8px; font-size: 17px; font-weight: 600; }
+.tg-ffbtn .tg-ff-play, .tg-ffbtn[aria-pressed="true"] .tg-ff-fast { display: none; }
+.tg-ffbtn[aria-pressed="true"] .tg-ff-play { display: inline; }
+.tg-ffbtn[aria-pressed="true"] { border-color: var(--accent-line); }
+.tg-ffbtn:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+
 /* ── Dialogs ──────────────────────────────────────────────────────────── */
 
 .tg-dialog {
@@ -455,6 +486,7 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   .tg-btn:hover:not(:disabled) { border-color: var(--accent-line); }
   .tg-btn-go:hover:not(:disabled) { background: var(--accent-fill-hover); border-color: var(--accent-fill-hover); }
   .tg-pausebtn:hover { color: var(--text-primary); border-color: var(--accent-line); }
+  .tg-ffbtn:hover { border-color: var(--accent-line); }
   .tg-modebtn:hover, .tg-modeitem:hover { border-color: var(--accent-line); }
 }
 

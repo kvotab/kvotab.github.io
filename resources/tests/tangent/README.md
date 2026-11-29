@@ -2,7 +2,7 @@
 
 Two suites. The first runs in Node and needs nothing else:
 
-    node resources/tests/tangent/test-game.js     # the rules, about 4 s
+    node resources/tests/tangent/test-game.js     # the rules, about 6 s
 
 It plays each rule out on a small match set up for it: a tap off the circle
 along the tangent and onto a new circle turning clockwise, the spheres' beat
@@ -40,16 +40,20 @@ fifteen seconds to win. Together: the cannon in the middle firing, a player's
 sphere destroying the arena's, a ship hit going down and coming back while
 someone still flies, a spare bringing everyone back when the last is hit, the
 end when no spare is left with how long they lasted, and one player alone.
-Light trails: a point of trail every unit or so, a ship's own trail safe and
-another's deadly, and trails fading. Race: six checkpoints round an island, one
-taken out of turn counting for nothing, ships bouncing off the island, and three
-laps to win. Then every game is played in the waiting room while players join
-and leave; twenty whole matches of the new games between computer players (two
-to four, in teams where the game has them, on a wide and a tall arena) all come
-to an end with no NaN; and the same seed races the same race. Six of these rules
-were broken on purpose (tag-backs allowed, a ship's own trail deadly,
-checkpoints in any order, the circle at full speed when shared, no spare ships,
-blobs that paint nothing), and a check failed each time.
+Light trails: a point of trail every unit or so, another ship's trail deadly at
+once (the kill its owner's), a ship's own trail harmless while it is fresh and
+deadly once it is a second old (`TRAIL_FRESH`, a kill for no one), a ship that
+only circles destroyed by its own trail within its first turn, and trails
+fading. Race: six checkpoints round an island, one taken out of turn counting
+for nothing, ships bouncing off the island, and three laps to win. Then every
+game is played in the waiting room while players join and leave; twenty whole
+matches of the new games between computer players (two to four, in teams where
+the game has them, on a wide and a tall arena) all come to an end with no NaN;
+and the same seed races the same race. Eight of these rules were broken on
+purpose (tag-backs allowed, checkpoints in any order, the circle at full speed
+when shared, no spare ships, blobs that paint nothing; and in light trails a
+ship's own trail never deadly, as it once was, deadly at once, or a ship its
+own killer), and a check failed each time.
 
 Everything is seeded, so a failure comes back the same every time.
 
@@ -61,7 +65,7 @@ buttons and touches:
       --headless=new --remote-debugging-port=9366 --no-first-run \
       --user-data-dir=/tmp/tgtest --disable-gpu --mute-audio about:blank
 
-    python3 resources/tests/tangent/test-ui.py      # about 100 s
+    python3 resources/tests/tangent/test-ui.py      # about two minutes
 
 On a computer: players join by keys and by the mouse's left, middle, right and
 back buttons (no menu opens, the back button goes nowhere), a computer player
@@ -110,11 +114,21 @@ alone, with no points to play to; it ends when everyone is down, the end card
 says how long they lasted, and the best time for one player is kept. On a
 phone on its side the waiting room for Paint in teams still fits.
 
+Fast forward: a person and two computers play the last ship; while the person
+is in the round there is no button. With the person out (`TG.test.out`) the
+button is in the middle of the arena, below the centre, saying why it is there;
+a click makes the round go about five times as fast (measured by the round's
+clock against the real one) and the button says how to go back, another click
+goes back, and the round's end turns it off and takes the button away. In the
+next round, the person back in it, there is no button; under the pause card it
+is hidden, and in Swedish it says "Spola fram". Two computers playing alone
+have it from the start, at football too. On an iPad a finger works it.
+
 Check the ports first (`lsof -nP -iTCP:8866 -sTCP:LISTEN`, and 9366): other
 sessions use ports too. `TG_HTTP_PORT` and `TG_CDP_PORT` choose others, and
 `TG_SHOTS=<folder>` saves screenshots. Name sections to run only those:
-`test-ui.py desktop fullscreen ipad turning phones football games`. The game
-makes sounds: always start the test Chrome with `--mute-audio`.
+`test-ui.py desktop fullscreen ipad turning phones football games faster`. The
+game makes sounds: always start the test Chrome with `--mute-audio`.
 
 After a change to `site.js`, run `resources/tests/site/test-chrome-nav-menu.py`
 too.
@@ -138,11 +152,20 @@ too.
 - **How the other games feel with people.** Their numbers were tuned the same
   way, by computer players only: a Paint round lasts its 40 s, a Tag fuse 12 s,
   a Collect round about half a minute, King of the circle about 50 s for two
-  and a minute and a half for six, Light trails about a minute, a Race of three
-  laps about 45 s, and Together lasts about a minute and a half for one normal
-  computer and over four minutes for three. Whether people find them too easy
-  or too hard is not known: only computer players play the rounds through, and
-  the page's tests win theirs by the lever.
+  and a minute and a half for six, a Race of three laps about 45 s, and
+  Together lasts about a minute and a half for one normal computer and over
+  four minutes for three. Light trails, with every trail deadly (a ship's own
+  once it is a second old) and trails lasting 5 s, gives two normal computers
+  rounds of about 18 s (the middle of a hundred rounds), four about 10 s and
+  eight about 7 s; a hard computer beats a normal one about two rounds in three
+  and an easy one nearly always. Whether people find them too easy or too hard
+  is not known: only computer players play the rounds through, and the page's
+  tests win theirs by the lever.
+- **Fast forward on a slow device.** It plays five steps for every one, but a
+  frame stops after 12 ms of them, so a slow device goes as fast as it can
+  rather than stalling. Eight hard computers in Light trails think for about
+  15 ms a second of play on the computer the tests ran on; how fast an older
+  iPad then fast forwards is not known.
 - **Sound.** It is made, muted. No one has listened to it in these tests.
 - **Gamepads.** Headless Chrome has none; the code reads them each frame by the
   standard Gamepad API.

@@ -68,6 +68,7 @@ const TG = (() => {
       soundOn: 'Sound: on', soundOff: 'Sound: off',
       closing: 'The walls are closing in',
       pause: 'Pause',
+      ffWhy: 'Only computer players left', ffGo: 'Fast forward', ffStop: 'Normal speed',
       help: 'How to play',
       settings: 'Settings',
       sound: 'Sound',
@@ -99,7 +100,7 @@ const TG = (() => {
       desc_collect: 'Fly through the stars: the first to ten takes the round.',
       desc_king: 'Stay in the circle as it moves: alone your time runs at full speed.',
       desc_coop: 'Everyone together against the cannon: how long can you last?',
-      desc_trails: 'Your trail destroys the others: the last ship left takes the round.',
+      desc_trails: 'Every trail destroys, your own too, so no one can circle for ever. The last ship left takes the round.',
       desc_race: 'Three laps through the checkpoints, round the island.',
       teamsLabel: 'Teams', off: 'Off', on: 'On',
       needOne: 'One player at least.',
@@ -142,6 +143,7 @@ const TG = (() => {
       soundOn: 'Ljud: på', soundOff: 'Ljud: av',
       closing: 'Väggarna kryper närmare',
       pause: 'Paus',
+      ffWhy: 'Bara datorspelare kvar', ffGo: 'Spola fram', ffStop: 'Vanlig fart',
       help: 'Så spelar man',
       settings: 'Inställningar',
       sound: 'Ljud',
@@ -173,7 +175,7 @@ const TG = (() => {
       desc_collect: 'Flyg genom stjärnorna: först till tio tar omgången.',
       desc_king: 'Stanna i ringen när den flyttar sig: ensam går din tid fortast.',
       desc_coop: 'Alla tillsammans mot kanonen: hur länge håller ni?',
-      desc_trails: 'Ditt spår förstör de andra: det sista skeppet kvar tar omgången.',
+      desc_trails: 'Alla spår förstör, ditt eget också, så ingen kan cirkla för evigt. Det sista skeppet kvar tar omgången.',
       desc_race: 'Tre varv genom kontrollerna, runt ön.',
       teamsLabel: 'Lag', off: 'Av', on: 'På',
       needOne: 'Minst en spelare.',
@@ -202,7 +204,7 @@ const TG = (() => {
         '**Collect**: fly through the stars. The first to 10 takes the round (a team needs 15).',
         '**King of the circle**: be in the circle, which moves now and then. Alone your time runs at full speed, with others there at half speed; 15 seconds take the round. Spheres knock others away but hurt no one.',
         '**Together**: everyone on one side against the cannon in the middle and bursts from the walls, and your spheres destroy theirs. A ship that is hit comes back while anyone still flies; when the last one is hit, a spare ship brings everyone back, twice. How long you last is the score. One player can play alone.',
-        '**Light trails**: every ship leaves a trail that destroys the others; your own is safe. Trails fade after a while, the walls close in, and the last ship left takes the round.',
+        '**Light trails**: every ship leaves a trail, and a trail destroys any ship that touches it, your own too once it is a second old: go round your circle and you meet it before the turn is done, so keep moving. Trails fade after five seconds, the walls close in, and the last ship left takes the round.',
         '**Race**: fly through the checkpoints in turn, round the island. The first to three laps takes the round.',
         'Paint, Collect and King of the circle can be played in two teams: choose **Teams** by the players.',
       ]],
@@ -217,6 +219,7 @@ const TG = (() => {
       ['Good to know', [
         'On an iPad with many hands on it, the four- and five-finger gestures can pull the game away: they can be turned off in the iPad’s settings, under multitasking and gestures.',
         'No sound on an iPhone or iPad? The silent switch mutes the game too.',
+        'When only computer players are left in a round, **Fast forward** in the middle of the screen plays the rest of it quicker.',
         'Nothing is sent anywhere: the game runs on this device only.',
       ]],
     ],
@@ -235,7 +238,7 @@ const TG = (() => {
         '**Samla**: flyg genom stjärnorna. Först till 10 tar omgången (ett lag behöver 15).',
         '**Kung i ringen**: var i ringen, som flyttar sig då och då. Ensam går din tid för fullt, med andra där i halv fart; 15 sekunder tar omgången. Klot knuffar bort andra men skadar ingen.',
         '**Tillsammans**: alla på samma sida mot kanonen i mitten och skurar från väggarna, och era klot förstör deras. Ett skepp som träffas kommer tillbaka så länge någon flyger; när det sista träffas tar ett reservskepp tillbaka alla, två gånger. Hur länge ni håller är poängen. En spelare kan spela ensam.',
-        '**Ljusspår**: varje skepp lämnar ett spår som förstör de andra; ditt eget är ofarligt. Spåren bleknar efter en stund, väggarna kryper närmare, och det sista skeppet kvar tar omgången.',
+        '**Ljusspår**: varje skepp lämnar ett spår, och ett spår förstör varje skepp som rör det, ditt eget också när det är en sekund gammalt: åker du runt din cirkel möter du det innan varvet är klart, så håll dig i rörelse. Spåren bleknar efter fem sekunder, väggarna kryper närmare, och det sista skeppet kvar tar omgången.',
         '**Race**: flyg genom kontrollerna i tur och ordning, runt ön. Först till tre varv tar omgången.',
         'Måla, Samla och Kung i ringen kan spelas i två lag: välj **Lag** vid spelarna.',
       ]],
@@ -250,6 +253,7 @@ const TG = (() => {
       ['Bra att veta', [
         'På en iPad med många händer på kan gesterna med fyra och fem fingrar dra iväg spelet: de går att stänga av i iPadens inställningar, under multitasking och gester.',
         'Inget ljud på iPhone eller iPad? Ljudlös-knappen tystar spelet också.',
+        'När bara datorspelare är kvar i en omgång spelar **Spola fram** mitt på skärmen resten av den fortare.',
         'Inget skickas någonstans: spelet körs bara på den här enheten.',
       ]],
     ],
@@ -617,6 +621,8 @@ const TG = (() => {
   let paused = false;
   let nextSeed = null;       // the tests may fix the next match's seed
   let warp = 1;              // the tests may hurry time
+  let ff = false;            // fast forward, while only computer players are left in a round
+  const FF = 5;              // ... this many times as fast
   const taps = [];           // players' indexes, to tap at the next step
 
   /* A player as TG_GAME takes one. */
@@ -660,6 +666,7 @@ const TG = (() => {
       players: players.map(matchPlayer),
     });
     resetEffects();
+    setFf(false);
     taps.length = 0;
     showCards();
     wake(true);
@@ -668,12 +675,49 @@ const TG = (() => {
   function toLobby() {
     mode = 'lobby';
     paused = false;
+    setFf(false);
     root.classList.remove('tg-playing');
     measure();
     buildPractice();
     showCards();
     renderPlayers();
     wake(false);
+  }
+
+  /* Fast forward is offered while a round goes on with only computer
+     players in it: every other player is out of the round (the last ship,
+     tag, light trails, where a ship that is gone stays gone), or no one
+     else plays at all. */
+  const OUT_FOR_THE_ROUND = new Set(['ships', 'tag', 'trails']);
+  function onlyBotsLeft() {
+    if (!sim || sim.practice || mode !== 'play' || sim.phase !== 'play') return false;
+    let bots = 0;
+    for (let i = 0; i < players.length && i < sim.ships.length; i++) {
+      if (OUT_FOR_THE_ROUND.has(sim.mode) && !sim.ships[i].alive) continue;
+      if (players[i].kind !== 'bot') return false;
+      bots++;
+    }
+    return bots > 0;
+  }
+
+  function setFf(on) {
+    ff = !!on;
+    const b = byId('tg-ffbtn');
+    if (!b) return;
+    b.setAttribute('aria-pressed', ff ? 'true' : 'false');
+    byId('tg-ff-label').textContent = t(ff ? 'ffStop' : 'ffGo');
+  }
+
+  /* The button shown or not, each frame; it is hidden under the pause card,
+     and leaving it off for good ends the fast forward. */
+  let ffShown = false;
+  function renderFf() {
+    const show = !paused && onlyBotsLeft();
+    if (!show && !paused && ff) setFf(false);
+    if (show === ffShown) return;
+    ffShown = show;
+    byId('tg-ffbtn').hidden = !show;
+    if (show) say(t('ffWhy'));
   }
 
   function pause(on) {
@@ -955,42 +999,47 @@ const TG = (() => {
     if (bits.length > 900) bits.splice(0, bits.length - 900);
   }
 
+  /* While fast forwarding only a ship's end and a round's or the match's
+     end are heard, not a din of everything else five times over. */
+  const LOUD = new Set(['die', 'round', 'match']);
+  function sound(name, arg) { if (!ff || LOUD.has(name)) S.play(name, arg); }
+
   function drain() {
     const now = performance.now();
     for (const e of sim.events) {
       const p = e.i != null && e.i >= 0 ? players[e.i] : null;
       switch (e.type) {
         case 'round': resetEffects(); break;
-        case 'count': S.play('count'); break;
-        case 'go': S.play('go'); break;
-        case 'launch': S.play('launch', e.i); if (p) burst(e.x, e.y, colourOf(p), 5, 14, 0.3, 0.5); break;
-        case 'latch': S.play('latch', e.i); break;
-        case 'wall': S.play('wall'); break;
-        case 'bump': S.play('bump'); burst(e.x, e.y, COL.ink, 6, 12, 0.3, 0.45); break;
+        case 'count': sound('count'); break;
+        case 'go': sound('go'); break;
+        case 'launch': sound('launch', e.i); if (p) burst(e.x, e.y, colourOf(p), 5, 14, 0.3, 0.5); break;
+        case 'latch': sound('latch', e.i); break;
+        case 'wall': sound('wall'); break;
+        case 'bump': sound('bump'); burst(e.x, e.y, COL.ink, 6, 12, 0.3, 0.45); break;
         case 'pop':
-          S.play('pop');
+          sound('pop');
           if (players[e.a]) burst(e.x, e.y, colourOf(players[e.a]), 3, 10, 0.35, 0.45);
           if (players[e.b]) burst(e.x, e.y, colourOf(players[e.b]), 3, 10, 0.35, 0.45);
           break;
         case 'die':
-          S.play('die');
+          sound('die');
           if (p) {
             burst(e.x, e.y, colourOf(p), 26, 34, 0.9, 0.8);
             rings.push({ x: e.x, y: e.y, r: G.SHIP_R, life: 0.5, max: 0.5, colour: colourOf(p) });
           }
           if (!reduced) shake = 0.35;
           break;
-        case 'closing': S.play('closing'); closingAt = now; break;
-        case 'kick': S.play('kick', e.speed); if (p) burst(e.x, e.y, colourOf(p), 4, 10, 0.25, 0.4); break;
-        case 'post': S.play('post'); break;
-        case 'clack': S.play('clack'); break;
+        case 'closing': sound('closing'); closingAt = now; break;
+        case 'kick': sound('kick', e.speed); if (p) burst(e.x, e.y, colourOf(p), 4, 10, 0.25, 0.4); break;
+        case 'post': sound('post'); break;
+        case 'clack': sound('clack'); break;
         case 'respawn':
-          S.play('respawn');
+          sound('respawn');
           rings.push({ x: e.x, y: e.y, r: 1, life: 0.45, max: 0.45, colour: COL.ink });
           break;
         case 'goal': {
           const col = teamColour(e.team);
-          S.play('goal');
+          sound('goal');
           burst(e.x, e.y, col, 40, 40, 1.0, 0.8);
           rings.push({ x: e.x, y: e.y, r: G.BALL_R, life: 0.6, max: 0.6, colour: col });
           if (!reduced) shake = 0.3;
@@ -1003,41 +1052,41 @@ const TG = (() => {
         case 'roundEnd': {
           const tie = ['ships', 'tag', 'trails'].includes(sim.mode) ? t('roundDraw') : t('drawTie');
           if (e.coop) {
-            S.play('round', false);
+            sound('round', false);
             banner = { text: t(players.length === 1 ? 'coopOver1' : 'coopOver', { time: clock(e.time) }), colour: COL.warn, shape: null };
           } else if (e.team != null) {
-            S.play('round', e.team >= 0);
+            sound('round', e.team >= 0);
             banner = e.team < 0 ? { text: tie, colour: COL.wall, shape: null }
               : { text: t(sim.mode === 'ball' ? 'teamWins' : 'teamRound', { team: t('teamName' + e.team) }), colour: teamColour(e.team), shape: null };
           } else {
             const w = e.i >= 0 ? players[e.i] : null;
-            S.play('round', !!w);
+            sound('round', !!w);
             banner = w ? { text: t('roundWin', { name: nameOf(w) }), colour: colourOf(w), shape: COLOURS[w.colour].shape }
               : { text: tie, colour: COL.wall, shape: null };
           }
           say(banner.text);
           break;
         }
-        case 'splat': S.play('splat'); if (p) burst(e.x, e.y, colourOf(p), 4, 8, 0.25, 0.5); break;
-        case 'tag': S.play('tag'); rings.push({ x: e.x, y: e.y, r: G.SHIP_R, life: 0.5, max: 0.5, colour: COL.warn }); break;
-        case 'collect': S.play('chime'); burst(e.x, e.y, COL.star, 10, 18, 0.5, 0.5); break;
-        case 'zone': S.play('zone'); rings.push({ x: e.x, y: e.y, r: 2, life: 0.6, max: 0.6, colour: COL.ink }); break;
-        case 'knock': S.play('bump'); break;
+        case 'splat': sound('splat'); if (p) burst(e.x, e.y, colourOf(p), 4, 8, 0.25, 0.5); break;
+        case 'tag': sound('tag'); rings.push({ x: e.x, y: e.y, r: G.SHIP_R, life: 0.5, max: 0.5, colour: COL.warn }); break;
+        case 'collect': sound('chime'); burst(e.x, e.y, COL.star, 10, 18, 0.5, 0.5); break;
+        case 'zone': sound('zone'); rings.push({ x: e.x, y: e.y, r: 2, life: 0.6, max: 0.6, colour: COL.ink }); break;
+        case 'knock': sound('bump'); break;
         case 'revive':
-          S.play('latch', e.i);
+          sound('latch', e.i);
           rings.push({ x: e.x, y: e.y, r: 1, life: 0.5, max: 0.5, colour: p ? colourOf(p) : COL.ink });
           break;
         case 'spare':
-          S.play('spare');
+          sound('spare');
           banner = { text: e.left > 0 ? t('spare', { n: e.left }) : t('spareLast'), colour: COL.warn, shape: null, until: now + 1800 };
           say(banner.text);
           break;
         case 'gate':
-          S.play(e.done || (e.k === G.CHECKPOINTS - 1) ? 'lap' : 'gate');
+          sound(e.done || (e.k === G.CHECKPOINTS - 1) ? 'lap' : 'gate');
           if (p) rings.push({ x: e.x, y: e.y, r: G.CHECK_R, life: 0.4, max: 0.4, colour: colourOf(p) });
           break;
-        case 'burst': S.play('burst'); break;
-        case 'match': S.play('match'); break;
+        case 'burst': sound('burst'); break;
+        case 'match': sound('match'); break;
         default: break;
       }
     }
@@ -1311,7 +1360,7 @@ const TG = (() => {
   function drawTrails() {
     const pts = sim.trail;
     if (!pts.length) return;
-    const n = players.length, now = sim.clock, AGES = [4, 7, Infinity], ALPHA = [0.9, 0.55, 0.25];
+    const n = players.length, now = sim.clock, AGES = [0.4 * G.TRAIL_LIFE, 0.7 * G.TRAIL_LIFE, Infinity], ALPHA = [0.9, 0.55, 0.25];
     const paths = [], last = new Array(n).fill(null);
     for (let o = 0; o < n; o++) paths.push(AGES.map(() => new Path2D()));
     for (const q of pts) {
@@ -1819,16 +1868,21 @@ const TG = (() => {
     pollPads();
     if (sim && !(mode === 'play' && paused)) {
       const slow = sim.phase === 'roundEnd' && sim.t < 0.45 ? 0.3 : 1;
-      acc += dt * slow * warp;
+      const fast = warp * (ff ? FF : 1), wasFf = ff, t0 = performance.now();
+      acc += dt * slow * fast;
       let n = 0;
-      while (acc >= G.STEP && n < 60 * warp) {
+      while (acc >= G.STEP && n < 60 * fast) {
         tick();
         acc -= G.STEP;
         n++;
+        // the round over, the rest of the frame at the normal speed; and a
+        // slow device fast forwards as fast as it can, never in long frames
+        if (wasFf && (!ff || performance.now() - t0 > 12)) { acc = 0; break; }
       }
       if (acc >= G.STEP) acc = 0;
       if (mode === 'play' && sim.phase === 'matchEnd' && sim.t > 0.9) showOver();
     }
+    renderFf();
     tickEffects(dt);
     try { draw(now); } catch (e) { setLayout(); throw e; }
   }
@@ -1839,6 +1893,7 @@ const TG = (() => {
       if (players[i].kind === 'bot' && G.botTap(sim, i)) G.tap(sim, i);
     }
     G.step(sim);
+    if (ff && sim.phase !== 'play') setFf(false);   // the round's end at the normal speed, and heard
     if (sim.events.length) drain();
   }
 
@@ -2003,6 +2058,7 @@ const TG = (() => {
     renderFs();
     renderTargets();
     renderPlayers();
+    setFf(ff);
     document.querySelectorAll('[name="tg-lang"]').forEach(r => { r.checked = r.value === lang; });
   }
 
@@ -2165,6 +2221,7 @@ const TG = (() => {
     byId('tg-pause-fs').addEventListener('click', toggleFullscreen);
     byId('tg-set-fs').addEventListener('click', toggleFullscreen);
     byId('tg-pausebtn').addEventListener('click', () => pause(true));
+    byId('tg-ffbtn').addEventListener('click', () => setFf(!ff));
     byId('tg-resume').addEventListener('click', () => pause(false));
     byId('tg-endmatch').addEventListener('click', toLobby);
     byId('tg-again').addEventListener('click', startMatch);
@@ -2218,6 +2275,7 @@ const TG = (() => {
     const r = stage.getBoundingClientRect();
     return {
       mode, paused, lang, touchy, game: settings.mode, balls: settings.balls, teams: settings.teams, best: Object.assign({}, settings.best),
+      ff, ffShown, ffSpeed: ff ? FF : 1,
       frame: { lw: F.lw, lh: F.lh, angle: F.angle, pw: F.pw, ph: F.ph, rb: F.rb },
       players: players.map((p, i) => {
         const seat = p.seat ? seatXY(p.seat) : null;
@@ -2262,6 +2320,14 @@ const TG = (() => {
     },
     /* no one is hurt, for checks that need a round to last */
     shield(on) { if (sim) sim.ships.forEach(s => { s.safe = on ? 1e9 : 0; }); },
+    /* player i's ship gone from the round now, as if hit */
+    out(i) {
+      const s = sim && !sim.practice ? sim.ships[i] : null;
+      if (!s || !s.alive) return false;
+      s.alive = false;
+      sim.events.push({ type: 'die', i, by: -1, x: s.x, y: s.y });
+      return true;
+    },
     tap(i) { if (players[i]) tapPlayer(players[i]); },
     /* the round to u (a player, or with teams a team) at the next steps,
        by the rules of the game being played */
