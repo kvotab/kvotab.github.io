@@ -5662,3 +5662,49 @@ and swallowed at 1 year (Type M at 1 year 0.937 by Cs.DEF).
 
 Tools in ~/Downloads/icrp-dc/icrpcd/chain: csvar.mjs (CSV: all2, all2r5,
 all2z, all1, all1r5; HT=15 or all; INC for the intervals).
+
+## Phosphorus in bone: kept for good, not followed (2026-11-29)
+
+Next in the ranking: after 33P the red marrow 1.0137-1.0173 of the
+database's dose and the bone surface 1.0139-1.0162, at every age and by
+every route; after 32P 1.0085-1.0110 and 1.0073-1.0097; e up to 1.007; the
+muscle and the liver within 0.05 %. The excess grows over the first month
+(33P's adult red marrow 1.0005 on the first day, 1.0053 by 30 days).
+
+Split by source (u230/parts60o.mjs, the adult swallowing): 33P's red marrow
+82 % from trabecular bone volume, 17 % from the rest of the body; its bone
+surface 66 % from cortical and 27 % from trabecular bone volume. The excess
+is all in the bone: 1.80 % too much 33P in it (1.0149 = 1/(1 - 0.816 x
+0.0180), the bone surface the same), and 1.05 % too much 32P on the bone
+surfaces. The two are in the ratio of the isotopes' lives (25.3 and 14.3
+days: 1.80/1.05 = 1.71, 0.0486/0.0274 = 1.77): the database loses
+phosphorus from bone, slowly, and the page does not.
+
+DCAL's P_SUR.DEF and P_VOL.DEF keep it for good (bone to Excreta at 0).
+The database's notes (ICRP 30 Part 1): "Mineral Bone 30 % 500 d". Of the
+31 elements whose notes give a half-time in mineral bone, phosphorus is the
+one where DCAL's file differs from it. With a loss (u230/pvar.mjs: PB the
+half-time in days, PBTO where it goes; the adult swallowing):
+
+| loss from bone | 33P red marrow | 33P bone surface | 32P red marrow | the muscle |
+| --- | --- | --- | --- | --- |
+| none (DCAL, the page) | 1.0149 | 1.0162 | 1.0097 | 0.9998 |
+| 500 d, to the urine and faeces 9:1 | 0.9749 | 0.9704 | 0.9840 | 0.9998 |
+| 500 d, to blood | 0.9889 | 0.9844 | 0.9919 | 1.0142 |
+| 500 d, to the 2-day tissue | 0.9759 | 0.9708 | | 1.0051 |
+| 500 d, to the 19-day tissue | 0.9807 | 0.9726 | | 1.0308 |
+| 1000 d, excreted | | 0.9927 | 0.9967 | 0.9998 |
+| 1386 d (0.0005 d-1), excreted | 1.0000 | 0.9991 | 1.0003 | 0.9998 |
+| 1500 d, excreted | 1.0012 | 1.0004 | 1.0010 | 0.9998 |
+
+About 1,400 days excreted fits both isotopes within 0.2 % at every age
+(by age the residues are of both signs: 33P's red marrow 0.9992 at 3 months
+and 1.0017 at 5 years); the notes' 500 days does not, returning it to
+blood or to the soft tissues raises the muscle, and no publication gives
+1,400 days. The page keeps DCAL's files, the nearer of the two values a
+source gives, and says so (Help, the fifth difference "left on purpose");
+test-engine.mjs pins the gaps as they stand (the adult swallowing: 33P's
+red marrow 1.0149 and bone surface 1.0162, 32P's 1.0097; the muscle within
+0.05 %).
+
+Tool in ~/Downloads/icrp-dc/icrpcd/chain: pvar.mjs.

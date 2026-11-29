@@ -2639,8 +2639,8 @@ if (!SYSTEM || SYSTEM === '60') {
     // database's notes say; the database's doses after 47Sc and 48Sc are
     // those of scandium on the bone surfaces, half cortical and half
     // trabecular (with that 47Sc's bone surface and red marrow within 0.1 %).
-    // This page keeps the volume (Help, "Four differences ... left on
-    // purpose"). The gaps as they stand: after 47Sc swallowed at 3 months the
+    // This page keeps the volume (Help, the differences "left on purpose").
+    // The gaps as they stand: after 47Sc swallowed at 3 months the
     // bone surface 0.832 of the database's dose and the red marrow 0.913,
     // after Type S by the adult the bone surface 0.905; after 46Sc, in the
     // volume in the database too, every tissue within 0.2 %. A check that
@@ -2656,6 +2656,27 @@ if (!SYSTEM || SYSTEM === '60') {
       const v = { bs: g.end('Bone surface'), rm: g.end('Red marrow'), bsS: s.end('Bone surface'), sc46: sc46.worst };
       check(`ICRP 60 vs the ICRP database, scandium in the bone volume (the database has 47Sc and 48Sc on the bone surfaces; not followed): after 47Sc swallowed at 3 months the bone surface ${v.bs.toFixed(3)} of the database's dose and the red marrow ${v.rm.toFixed(3)}, after Type S by the adult the bone surface ${v.bsS.toFixed(3)}; after 46Sc at 3 months every tissue within ${(100 * v.sc46).toFixed(2)} %`,
         near(v.bs, 0.832, 0.005) && near(v.rm, 0.913, 0.005) && near(v.bsS, 0.905, 0.005) && v.sc46 < 0.002, JSON.stringify(v));
+    }
+    // Phosphorus kept in bone for good, as DCAL's files have it. The
+    // database's notes give 500 d, as Publication 30 does; its doses are
+    // those of a loss with a half-time of about 1,400 d, which no publication
+    // gives. This page keeps DCAL's (Help, the differences "left on
+    // purpose"). The gaps as they stand, for the adult after an ingestion:
+    // 33P's red marrow 1.015 of the database's dose and bone surface 1.016,
+    // 32P's both 1.010; the muscle within 0.05 % after both. A check that
+    // fails if they move.
+    {
+      const at = (nuclide) => { const r = coefficients60(d60, recipe60(d60.cases, 'ingestion', { nuclide }), [7300])[0];
+        const c = cd.rows.find((x) => x.nuclide === nuclide && x.route === 'ingestion' && x.age === 7300);
+        return (t) => r.H[t] / c.H[t].at(-1); };
+      await d60.prepare('P-33');
+      const p33 = at('P-33');
+      await d60.prepare('P-32');
+      const p32 = at('P-32');
+      const v = { rm33: p33('Red marrow'), bs33: p33('Bone surface'), m33: p33('Muscle'), rm32: p32('Red marrow'), bs32: p32('Bone surface'), m32: p32('Muscle') };
+      check(`ICRP 60 vs the ICRP database, phosphorus kept in bone for good (the database's doses lose it with a half-time of about 1,400 d; not followed): for the adult after 33P swallowed the red marrow ${v.rm33.toFixed(4)} of the database's dose and the bone surface ${v.bs33.toFixed(4)}, after 32P ${v.rm32.toFixed(4)} and ${v.bs32.toFixed(4)}; the muscle ${v.m33.toFixed(4)} and ${v.m32.toFixed(4)}`,
+        near(v.rm33, 1.0149, 0.002) && near(v.bs33, 1.0162, 0.002) && near(v.rm32, 1.0097, 0.002) && near(v.bs32, 1.0097, 0.002)
+        && Math.abs(v.m33 - 1) < 5e-4 && Math.abs(v.m32 - 1) < 5e-4, JSON.stringify(v));
     }
     // 131Sb's antimony and tellurium on antimony's model, its iodine on
     // iodine's, and 131Te's 131mXe leaving the body (model60.js). After 131Te
@@ -2729,7 +2750,7 @@ if (!SYSTEM || SYSTEM === '60') {
     // at .050-4 MeV; E-07 to E-06 at .030 MeV"), a hundredth of the corrected
     // values (a tenth at 30 keV), while it has the thyroid from the small
     // intestine's contents corrected. This page keeps the corrected table
-    // (Help, "Four differences ... left on purpose"). The gaps as they stand,
+    // (Help, the differences "left on purpose"). The gaps as they stand,
     // the old values closing them, and the old values the other way round
     // opening the thyroid's after 140La: a check that fails if they move.
     {
