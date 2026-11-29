@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
+  <title>Sudoku — kvot ab</title>
+  <meta name="description" content="Sudoku for computer, iPad and iPhone: 70,000 puzzles in seven levels from beginner to extreme, a daily puzzle, hints in four steps that teach the technique behind each move, lessons and training for X-Wing, Swordfish, XY-Wing, unique rectangles, colouring, chains and more, a solver that solves any valid puzzle and explains every step, and puzzles read from a photo or the camera.">
+  <link rel="canonical" href="https://kvotab.se/sudoku.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="kvot ab">
+  <meta property="og:title" content="Sudoku — kvot ab">
+  <meta property="og:description" content="70,000 puzzles in seven levels, hints that teach, training for X-Wing and beyond, and puzzles from a photo.">
+  <meta property="og:url" content="https://kvotab.se/sudoku.html">
+  <meta property="og:image" content="https://kvotab.se/resources/images/kvot-logotype.png">
+  <meta name="twitter:card" content="summary">
+  <script>
+    // Set the theme before first paint so dark-mode visitors get no white flash.
+    (function () {
+      try {
+        var t = localStorage.getItem('kvot-theme');
+        if (!t) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        document.documentElement.setAttribute('data-theme', t);
+      } catch (e) { /* storage unavailable — site.js will apply the default */ }
+    })();
+    // The page's language from the first paint: the one chosen here before,
+    // or Swedish for a browser that asks for Swedish.
+    (function () {
+      var l = '';
+      try { l = ((JSON.parse(localStorage.getItem('sudoku.v1') || 'null') || {}).settings || {}).lang || ''; } catch (e) { /* none kept */ }
+      if (l !== 'en' && l !== 'sv') l = /^sv\b/i.test(navigator.language || '') ? 'sv' : 'en';
+      document.documentElement.lang = l;
+    })();
+  </script>
+  <link rel="stylesheet" href="./resources/css/kvot.css?v=20261031a">
+  <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
+  <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
+  <link rel="stylesheet" href="./resources/css/sudoku.css?v=20261129">
+  <!-- The page's own mark, in the kvot mark's language (see sudoku-icon.svg):
+       a box of the grid with its centre cell raised. The 32 px PNG comes
+       first, for a browser that will not take an SVG (Safari before version
+       26); Chrome and Firefox take the SVG. The 180 px PNG is what an iPhone
+       or an iPad puts on its home screen, and the title the name it
+       suggests there. -->
+  <link rel="icon" href="./resources/images/sudoku-icon-32.png" sizes="32x32" type="image/png">
+  <link rel="icon" href="./resources/images/sudoku-icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./resources/images/sudoku-icon-180.png">
+  <meta name="apple-mobile-web-app-title" content="Sudoku">
+</head>
+<body class="su-body">
+<header></header>
+<div class="content su-content">
+<main class="su" id="su" data-view="home">
+
+  <!-- The page's own bar: where you are, the way back, and the page's
+       buttons. On a phone or a touch screen the site's header and footer
+       are hidden and this bar has the kvot mark and the theme switch. -->
+  <div class="su-bar" id="su-bar">
+    <a class="su-homelink" href="./index.html"><img src="./resources/images/kvot-logotype.svg" alt="kvot ab: the home page" width="24" height="24"></a>
+    <button type="button" class="su-iconbtn su-back" id="su-back" data-icon="back" data-t-label="back" aria-label="Back" title="Back"></button>
+    <h1 class="su-title" id="su-title">Sudoku</h1>
+    <div class="su-bar-game" id="su-bar-game">
+      <span class="su-chip" id="su-level-chip"></span>
+      <button type="button" class="su-timer" id="su-timer" data-t-label="pause" aria-label="Pause" title="Pause"><span id="su-time">0:00</span><span class="su-timer-icon" data-icon="pause"></span></button>
+    </div>
+    <div class="su-bar-end">
+      <button type="button" class="su-iconbtn su-gameonly" id="su-menubtn" data-icon="more" data-t-label="menu" aria-label="Game menu" title="Game menu" aria-haspopup="menu"></button>
+      <button type="button" class="su-iconbtn su-pageonly" id="su-helpbtn" data-icon="help" data-t-label="help" aria-label="Help" title="Help"></button>
+      <button type="button" class="su-iconbtn su-pageonly" id="su-setbtn" data-icon="settings" data-t-label="settings" aria-label="Settings" title="Settings"></button>
+      <button type="button" class="theme-toggle su-iconbtn su-themebtn" data-on-click="kvot:toggleTheme" title="Switch to dark mode" aria-label="Switch to dark mode">🌙</button>
+      <span class="kvot-fullwin" data-parts="full"></span>
+    </div>
+  </div>
+
+  <div class="su-views" id="su-views">
+
+    <!-- Home: carry on, start a new game, and the rest. -->
+    <section class="su-view su-home" id="su-home" aria-labelledby="su-title">
+      <div class="su-home-inner">
+        <div class="su-continue-wrap" id="su-continue" hidden></div>
+        <h2 class="su-h2" data-t="newGame">New game</h2>
+        <div class="su-levels" id="su-levels"></div>
+        <div class="su-tiles">
+          <button type="button" class="su-tile" id="su-tile-daily"><span class="su-tile-icon" data-icon="calendar"></span><span class="su-tile-text"><b data-t="daily">Daily puzzles</b><small id="su-daily-sub"></small></span></button>
+          <button type="button" class="su-tile" id="su-tile-library"><span class="su-tile-icon" data-icon="grid"></span><span class="su-tile-text"><b data-t="library">Library</b><small data-t="librarySub">70,000 puzzles</small></span></button>
+          <button type="button" class="su-tile" id="su-tile-train"><span class="su-tile-icon" data-icon="cap"></span><span class="su-tile-text"><b data-t="training">Techniques</b><small data-t="trainingSub">Learn and practise</small></span></button>
+          <button type="button" class="su-tile" id="su-tile-import"><span class="su-tile-icon" data-icon="camera"></span><span class="su-tile-text"><b data-t="import">From a photo</b><small data-t="importSub">Camera, picture or text</small></span></button>
+          <button type="button" class="su-tile" id="su-tile-create"><span class="su-tile-icon" data-icon="edit"></span><span class="su-tile-text"><b data-t="create">Enter a puzzle</b><small data-t="createSub">Type it in, check and solve</small></span></button>
+          <button type="button" class="su-tile" id="su-tile-stats"><span class="su-tile-icon" data-icon="chart"></span><span class="su-tile-text"><b data-t="stats">Statistics</b><small id="su-stats-sub"></small></span></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- The game: the board, and beside it (or below it) the keys. -->
+    <section class="su-view su-game" id="su-game" hidden>
+      <div class="su-play" id="su-play">
+        <div class="su-boardwrap" id="su-boardwrap">
+          <div class="su-boardhost" id="su-board"></div>
+          <div class="su-paused" id="su-paused" hidden>
+            <button type="button" class="su-btn su-btn-go" id="su-resume" data-t="resume">Resume</button>
+          </div>
+        </div>
+        <div class="su-panel" id="su-panel">
+          <!-- On a phone on its side the page's bar gives its room to the board,
+               and these stand in for it. -->
+          <div class="su-panel-head" id="su-panel-head">
+            <button type="button" class="su-iconbtn" id="su-back2" data-icon="back" data-t-label="back" aria-label="Back" title="Back"></button>
+            <span class="su-chip" id="su-level-chip2"></span>
+            <button type="button" class="su-timer" id="su-timer2" data-t-label="pause" aria-label="Pause" title="Pause"><span id="su-time2">0:00</span></button>
+            <button type="button" class="su-iconbtn" id="su-menubtn2" data-icon="more" data-t-label="menu" aria-label="Game menu" title="Game menu" aria-haspopup="menu"></button>
+          </div>
+          <div class="su-progress" id="su-progress" aria-hidden="true"><span id="su-progress-bar"></span></div>
+          <div class="su-hint" id="su-hint" hidden role="region" aria-live="polite" aria-labelledby="su-hint-title">
+            <div class="su-hint-head">
+              <span class="su-hint-steps" id="su-hint-steps" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+              <h2 class="su-hint-title" id="su-hint-title"></h2>
+              <button type="button" class="su-iconbtn su-hint-close" id="su-hint-close" data-icon="close" data-t-label="close" aria-label="Close" title="Close"></button>
+            </div>
+            <p class="su-hint-text" id="su-hint-text"></p>
+            <div class="su-hint-actions">
+              <button type="button" class="su-btn" id="su-hint-lesson" data-t="hintLesson">Lesson</button>
+              <button type="button" class="su-btn" id="su-hint-more" data-t="hintMore">Show more</button>
+              <button type="button" class="su-btn su-btn-go" id="su-hint-apply" data-t="hintApply">Do it</button>
+            </div>
+          </div>
+          <div class="su-tools" id="su-tools">
+            <button type="button" class="su-tool" id="su-undo" data-icon="undo"><span data-t="undo">Undo</span></button>
+            <button type="button" class="su-tool" id="su-erase" data-icon="erase"><span data-t="erase">Erase</span></button>
+            <button type="button" class="su-tool" id="su-notes" data-icon="pencil" aria-pressed="false"><span data-t="notes">Notes</span><i class="su-tool-state" id="su-notes-state"></i></button>
+            <button type="button" class="su-tool" id="su-colour" data-icon="palette" aria-pressed="false"><span data-t="colour">Colour</span></button>
+            <button type="button" class="su-tool su-tool-hint" id="su-hintbtn" data-icon="bulb"><span data-t="hint">Hint</span></button>
+          </div>
+          <div class="su-pad" id="su-pad" role="group" aria-label="Digits"></div>
+          <div class="su-colours" id="su-colours" role="group" aria-label="Colours" hidden></div>
+          <div class="su-panel-foot" id="su-panel-foot">
+            <button type="button" class="su-link" id="su-redo" data-t="redo">Redo</button>
+            <button type="button" class="su-link" id="su-fillnotes" data-t="fillNotes">Fill in notes</button>
+            <button type="button" class="su-link" id="su-analysis" data-t="analysis">Solution path</button>
+          </div>
+        </div>
+      </div>
+      <!-- The solution path and every step from here, beside the board. -->
+      <aside class="su-analysis" id="su-analysis-panel" hidden aria-labelledby="su-analysis-title">
+        <div class="su-analysis-head">
+          <h2 id="su-analysis-title" data-t="analysis">Solution path</h2>
+          <button type="button" class="su-iconbtn" id="su-analysis-close" data-icon="close" data-t-label="close" aria-label="Close" title="Close"></button>
+        </div>
+        <div class="su-seg" role="tablist" id="su-analysis-tabs">
+          <button type="button" role="tab" class="su-seg-btn" data-tab="path" aria-selected="true" data-t="pathTab">Path</button>
+          <button type="button" role="tab" class="su-seg-btn" data-tab="all" aria-selected="false" data-t="allTab">All steps here</button>
+        </div>
+        <div class="su-analysis-summary" id="su-analysis-summary"></div>
+        <ol class="su-steps" id="su-steps"></ol>
+      </aside>
+    </section>
+
+    <!-- The library: every level's puzzles by number. -->
+    <section class="su-view su-library" id="su-library" hidden>
+      <div class="su-page">
+        <div class="su-seg su-seg-levels" role="tablist" id="su-lib-levels"></div>
+        <div class="su-lib-bar">
+          <span class="su-lib-count" id="su-lib-count"></span>
+          <div class="su-lib-actions">
+            <button type="button" class="su-btn su-btn-go" id="su-lib-next" data-t="nextUnplayed">Next unplayed</button>
+            <button type="button" class="su-btn" id="su-lib-random" data-t="randomNew">New random</button>
+            <button type="button" class="su-btn" id="su-lib-print" data-icon="print"><span data-t="print">Print</span></button>
+          </div>
+        </div>
+        <div class="su-lib-grid" id="su-lib-grid" role="list"></div>
+        <div class="su-pager" id="su-lib-pager">
+          <button type="button" class="su-iconbtn" id="su-lib-prev" data-icon="left" data-t-label="previous" aria-label="Previous" title="Previous"></button>
+          <label class="su-pager-jump"><span data-t="goTo">Go to</span> <input type="text" inputmode="numeric" id="su-lib-jump" autocomplete="off" size="5"></label>
+          <span id="su-lib-pageinfo"></span>
+          <button type="button" class="su-iconbtn" id="su-lib-nextpage" data-icon="right" data-t-label="next" aria-label="Next" title="Next"></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Daily puzzles: three a day, and the month's calendar. -->
+    <section class="su-view su-daily" id="su-daily" hidden>
+      <div class="su-page su-page-narrow">
+        <p class="su-lead" id="su-daily-lead"></p>
+        <div class="su-daily-cards" id="su-daily-cards"></div>
+        <div class="su-cal" id="su-cal"></div>
+      </div>
+    </section>
+
+    <!-- The techniques: lessons by level. -->
+    <section class="su-view su-train" id="su-train" hidden>
+      <div class="su-page">
+        <p class="su-lead" data-t="trainLead">Each lesson shows a technique on a real position. Then practise it: positions where it is the next step, or whole puzzles that need it.</p>
+        <div class="su-lessons" id="su-lessons"></div>
+      </div>
+    </section>
+
+    <!-- One lesson, and its practice. -->
+    <section class="su-view su-lesson" id="su-lesson" hidden>
+      <div class="su-lesson-grid">
+        <div class="su-lesson-board">
+          <div class="su-boardhost" id="su-lesson-boardhost"></div>
+        </div>
+        <div class="su-lesson-side">
+          <div class="su-lesson-text" id="su-lesson-text"></div>
+          <div class="su-practice" id="su-practice" hidden>
+            <p class="su-practice-task" id="su-practice-task"></p>
+            <p class="su-practice-say" id="su-practice-say" aria-live="polite"></p>
+            <div class="su-pad su-pad-row" id="su-practice-pad" role="group" aria-label="Digits"></div>
+            <div class="su-practice-actions">
+              <button type="button" class="su-btn" id="su-practice-hint" data-t="hint">Hint</button>
+              <button type="button" class="su-btn" id="su-practice-show" data-t="showAnswer">Show the answer</button>
+              <button type="button" class="su-btn su-btn-go" id="su-practice-check" data-t="check">Check</button>
+              <button type="button" class="su-btn su-btn-go" id="su-practice-next" data-t="nextPosition" hidden>Next position</button>
+            </div>
+          </div>
+          <div class="su-lesson-actions" id="su-lesson-actions">
+            <button type="button" class="su-btn" id="su-lesson-step" data-t="showPattern">Show the pattern</button>
+            <button type="button" class="su-btn su-btn-go" id="su-lesson-practise" data-t="practise">Practise</button>
+            <button type="button" class="su-btn" id="su-lesson-play" data-t="playWith">Play a puzzle with it</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bringing a puzzle in: a photo, the camera, text, or typed in. -->
+    <section class="su-view su-import" id="su-import" hidden>
+      <div class="su-page su-page-narrow">
+        <div class="su-import-start" id="su-import-start">
+          <p class="su-lead" data-t="importLead">Take a photo of a sudoku in a newspaper or a book, pick a picture or a screenshot, or paste the puzzle as text. The picture is read here on your device; it is never sent anywhere.</p>
+          <div class="su-import-choices">
+            <label class="su-choice" for="su-file-camera"><span class="su-choice-icon" data-icon="camera"></span><b data-t="takePhoto">Take a photo</b><small data-t="takePhotoSub">Opens the camera</small></label>
+            <input type="file" id="su-file-camera" accept="image/*" capture="environment" hidden>
+            <label class="su-choice" for="su-file-pick"><span class="su-choice-icon" data-icon="image"></span><b data-t="pickPicture">Choose a picture</b><small data-t="pickPictureSub">A photo or a screenshot</small></label>
+            <input type="file" id="su-file-pick" accept="image/*" hidden>
+            <button type="button" class="su-choice" id="su-live"><span class="su-choice-icon" data-icon="scan"></span><b data-t="liveCamera">Live camera</b><small data-t="liveCameraSub">Finds the grid as you aim</small></button>
+            <button type="button" class="su-choice" id="su-paste-text"><span class="su-choice-icon" data-icon="paste"></span><b data-t="pasteText">Paste text</b><small data-t="pasteTextSub">81 digits, 0 or . for empty</small></button>
+          </div>
+          <p class="su-small" data-t="importTip">Tips: hold the camera straight above the puzzle, in good light, with the whole grid in the picture. You can also drop or paste a picture anywhere on this page.</p>
+        </div>
+        <div class="su-camera" id="su-camera" hidden>
+          <div class="su-camera-view">
+            <video id="su-video" playsinline muted></video>
+            <canvas id="su-camera-overlay"></canvas>
+          </div>
+          <p class="su-camera-say" id="su-camera-say" aria-live="polite"></p>
+          <div class="su-row">
+            <button type="button" class="su-btn" id="su-camera-cancel" data-t="cancel">Cancel</button>
+            <button type="button" class="su-btn su-btn-go" id="su-camera-shoot" data-t="capture">Capture</button>
+          </div>
+        </div>
+        <div class="su-review" id="su-review" hidden>
+          <div class="su-review-grid">
+            <figure class="su-review-photo">
+              <canvas id="su-review-canvas"></canvas>
+              <figcaption id="su-review-caption"></figcaption>
+            </figure>
+            <div class="su-review-board">
+              <div class="su-boardhost" id="su-review-boardhost"></div>
+            </div>
+          </div>
+          <p class="su-review-say" id="su-review-say" aria-live="polite"></p>
+          <div class="su-pad su-pad-row" id="su-review-pad" role="group" aria-label="Digits"></div>
+          <div class="su-row">
+            <button type="button" class="su-btn" id="su-review-corners" data-t="adjustCorners">Adjust the corners</button>
+            <button type="button" class="su-btn" id="su-review-rotate" data-t="rotate">Turn</button>
+            <button type="button" class="su-btn" id="su-review-again" data-t="tryAnother">Another picture</button>
+            <button type="button" class="su-btn su-btn-go" id="su-review-play" data-t="play">Play</button>
+          </div>
+        </div>
+        <div class="su-corners" id="su-corners" hidden>
+          <p class="su-lead" data-t="cornersLead">Drag the four handles to the corners of the grid.</p>
+          <div class="su-corners-view" id="su-corners-view">
+            <canvas id="su-corners-canvas"></canvas>
+          </div>
+          <div class="su-row">
+            <button type="button" class="su-btn" id="su-corners-cancel" data-t="cancel">Cancel</button>
+            <button type="button" class="su-btn su-btn-go" id="su-corners-read" data-t="readAgain">Read the grid</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Typing a puzzle in. -->
+    <section class="su-view su-create" id="su-create" hidden>
+      <div class="su-lesson-grid">
+        <div class="su-lesson-board">
+          <div class="su-boardhost" id="su-create-boardhost"></div>
+        </div>
+        <div class="su-lesson-side">
+          <p class="su-lead" data-t="createLead">Type the puzzle's digits: pick a cell and a digit, or use the keyboard. The page checks as you go.</p>
+          <p class="su-create-say" id="su-create-say" aria-live="polite"></p>
+          <div class="su-pad su-pad-row" id="su-create-pad" role="group" aria-label="Digits"></div>
+          <div class="su-row">
+            <button type="button" class="su-btn" id="su-create-clear" data-t="clearAll">Clear</button>
+            <button type="button" class="su-btn" id="su-create-paste" data-t="pasteText">Paste text</button>
+            <button type="button" class="su-btn su-btn-go" id="su-create-play" data-t="play">Play</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Statistics. -->
+    <section class="su-view su-stats" id="su-stats" hidden>
+      <div class="su-page su-page-narrow">
+        <div class="su-stat-cards" id="su-stat-cards"></div>
+        <table class="su-stat-table" id="su-stat-table"></table>
+        <div class="su-row su-row-end">
+          <button type="button" class="su-btn" id="su-stats-reset" data-t="resetStats">Reset statistics</button>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+</div>
+
+<!-- The game menu. -->
+<div class="su-menu" id="su-menu" role="menu" hidden>
+  <button type="button" role="menuitem" class="su-menu-item" data-act="newSame" data-icon="refresh"><span data-t="newSameLevel">New game, same level</span></button>
+  <button type="button" role="menuitem" class="su-menu-item" data-act="redo" data-icon="redo"><span data-t="redo">Redo</span></button>
+  <button type="button" role="menuitem" class="su-menu-item" data-act="fillNotes" data-icon="pencil"><span data-t="fillNotes">Fill in notes</span></button>
+  <button type="button" role="menuitem" class="su-menu-item" data-act="analysis" data-icon="list"><span data-t="analysis">Solution path</span></button>
+  <button type="button" role="menuitem" class="su-menu-item" data-act="restart" data-icon="restart"><span data-t="restart">Start again</span></button>
+  <hr>
+  <button type="button" role="menuitem" class="su-menu-item" data-act="check" data-icon="check"><span data-t="checkBoard">Check the board</span></button>
+  <button type="button" role="menuitem" class="su-menu-item" data-act="reveal" data-icon="eye"><span data-t="revealCell">Reveal this cell</span></button>
+  <button type="button" role="menuitem" class="su-menu-item" data-act="singles" data-icon="bolt"><span data-t="placeSingles">Place every single</span></button>
+  <button type="button" role="menuitem" class="su-menu-item" data-act="clearNotes" data-icon="erase"><span data-t="clearNotes">Clear all notes</span></button>
+  <button type="button" role="menuitem" class="su-menu-item" data-act="solve" data-icon="flag"><span data-t="showSolution">Show the solution</span></button>
+  <hr>
+  <button type="button" role="menuitem" class="su-menu-item" data-act="save" data-icon="bookmark"><span data-t="savePoint">Set a save point</span></button>
+  <button type="button" role="menuitem" class="su-menu-item" data-act="back" data-icon="bookmarkBack"><span data-t="backToSave">Back to the save point</span></button>
+  <hr>
+  <button type="button" role="menuitem" class="su-menu-item" data-act="share" data-icon="share"><span data-t="share">Share the puzzle</span></button>
+  <button type="button" role="menuitem" class="su-menu-item" data-act="copy" data-icon="copy"><span data-t="copyText">Copy as text</span></button>
+  <button type="button" role="menuitem" class="su-menu-item" data-act="print" data-icon="print"><span data-t="printPuzzle">Print the puzzle</span></button>
+  <hr>
+  <button type="button" role="menuitem" class="su-menu-item" data-act="help" data-icon="help"><span data-t="help">Help</span></button>
+  <button type="button" role="menuitem" class="su-menu-item" data-act="settings" data-icon="settings"><span data-t="settings">Settings</span></button>
+</div>
+
+<dialog class="su-dialog" id="su-settings" aria-labelledby="su-settings-title">
+  <div class="su-dialog-head">
+    <h2 id="su-settings-title" data-t="settings">Settings</h2>
+    <button type="button" class="su-iconbtn" data-close data-icon="close" data-t-label="close" aria-label="Close" title="Close"></button>
+  </div>
+  <div class="su-dialog-body" id="su-settings-body"></div>
+</dialog>
+
+<dialog class="su-dialog su-dialog-wide" id="su-help" aria-labelledby="su-help-title">
+  <div class="su-dialog-head">
+    <h2 id="su-help-title" data-t="help">Help</h2>
+    <button type="button" class="su-iconbtn" data-close data-icon="close" data-t-label="close" aria-label="Close" title="Close"></button>
+  </div>
+  <div class="su-dialog-body su-help-body" id="su-help-body"></div>
+</dialog>
+
+<dialog class="su-dialog" id="su-solved" aria-labelledby="su-solved-title">
+  <div class="su-solved-burst" aria-hidden="true"></div>
+  <h2 id="su-solved-title" data-t="solved">Solved!</h2>
+  <p class="su-solved-what" id="su-solved-what"></p>
+  <dl class="su-solved-stats" id="su-solved-stats"></dl>
+  <div class="su-dialog-foot">
+    <button type="button" class="su-btn" id="su-solved-home" data-t="home">Home</button>
+    <button type="button" class="su-btn" id="su-solved-path" data-t="analysis">Solution path</button>
+    <button type="button" class="su-btn su-btn-go" id="su-solved-next" data-t="nextPuzzle">Next puzzle</button>
+  </div>
+</dialog>
+
+<dialog class="su-dialog" id="su-ask" aria-labelledby="su-ask-title">
+  <h2 id="su-ask-title"></h2>
+  <p id="su-ask-text"></p>
+  <textarea id="su-ask-input" rows="4" spellcheck="false" hidden></textarea>
+  <div class="su-dialog-foot" id="su-ask-foot"></div>
+</dialog>
+
+<dialog class="su-dialog" id="su-print" aria-labelledby="su-print-title">
+  <div class="su-dialog-head">
+    <h2 id="su-print-title" data-t="print">Print</h2>
+    <button type="button" class="su-iconbtn" data-close data-icon="close" data-t-label="close" aria-label="Close" title="Close"></button>
+  </div>
+  <div class="su-dialog-body" id="su-print-body"></div>
+</dialog>
+
+<div class="su-toast" id="su-toast" role="status" aria-live="polite" hidden></div>
+<div class="su-drop" id="su-drop" hidden><span data-t="dropHere">Drop the picture to read the puzzle</span></div>
+<div class="su-printout" id="su-printout" aria-hidden="true"></div>
+
+<div id="kvotmap"></div>
+
+<footer></footer>
+<noscript><p class="su-noscript">Sudoku needs JavaScript.</p></noscript>
+<script src="./resources/js/kvot-errors.js?v=20260921"></script>
+<script src="./resources/js/kvot-safe.js?v=20260911"></script>
+<script src="./resources/js/kvot-actions.js?v=20260902"></script>
+<script src="./resources/js/kvot-icons.js?v=20260902"></script>
+<script src="./resources/js/site.js?v=20261129"></script>
+<script src="./resources/js/sudoku-core.js?v=20261129"></script>
+<script src="./resources/js/sudoku-logic.js?v=20261129"></script>
+<script src="./resources/js/sudoku-gen.js?v=20261129"></script>
+<script src="./resources/js/sudoku-text.js?v=20261129"></script>
+<script src="./resources/js/sudoku-lessons.js?v=20261129"></script>
+<script src="./resources/js/sudoku-board.js?v=20261129"></script>
+<script src="./resources/js/sudoku-scan.js?v=20261129"></script>
+<script src="./resources/js/sudoku.js?v=20261129"></script>
+<script>
+  KVOT.renderHeader('Sudoku');
+  KVOT.renderNav('sudoku.html');
+  KVOT.renderFooter();
+  KVOT.initMap('kvotmap');
+  SU.init();
+</script>
+</body>
+</html>

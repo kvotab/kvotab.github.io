@@ -198,6 +198,12 @@ const KVOT = (() => {
       desc: 'A party game for up to eight on one screen, with one button each.',
     },
     {
+      href: './sudoku.html',
+      label: 'Sudoku',
+      group: 'everyday',
+      desc: 'Seven levels, hints that teach X-Wing and beyond, puzzles from a photo.',
+    },
+    {
       href: './svensk_text.html',
       label: 'Svensk text',
       group: 'everyday',

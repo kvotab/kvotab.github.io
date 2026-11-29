@@ -56,6 +56,7 @@ OWN = {
     'solna.html': ('resources/images/sl-icon-180.png', True),
     'svensk-text-free.html': ('resources/images/svensk_text-icon-180.png', True),
     'svensk_text.html': ('resources/images/svensk_text-icon-180.png', True),
+    'sudoku.html': ('resources/images/sudoku-icon-180.png', True),
     'tangent.html': ('resources/images/tangent-icon-180.png', True),
     'uppsala.html': ('resources/images/sl-icon-180.png', True),
     'winnetkakort.html': ('resources/images/winnetkakort-icon-180.png', True),
