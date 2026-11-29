@@ -220,9 +220,11 @@ export function assemble60(data, spec) {
   let parentBio = parentModelName(models, index, spec.nuclide, route, spec.bio);
   // The parent's model as ICRP 72's coefficients have it, where DCAL's file is
   // another: ICRP 30's (_I30) or the publication's own read otherwise (_I72;
-  // gen-dose-icrp60.mjs says of each what and why).
+  // gen-dose-icrp60.mjs says of each what and why). Not where the case names
+  // another form of the element, but where it names the nuclide's own file
+  // (SB_I, 131Sb swallowed).
   const as72 = [`${parentBio}_I30`, `${parentBio}_I72`].find((name) => models.systemic[name]);
-  if (spec.icrp72 !== false && !spec.bio && as72) parentBio = as72;
+  if (spec.icrp72 !== false && as72 && (!spec.bio || parentBio === parentModelName(models, index, spec.nuclide, route, null))) parentBio = as72;
   if (!models.systemic[parentBio]) throw new Error(`no systemic model file ${parentBio}.DEF`);
   const lungName = route === 'inhalation' ? (spec.lung ? key(spec.lung) : `ICRP66${spec.type}`) : null;
   const lung = lungName ? models.lung[lungName] : null;
@@ -291,7 +293,10 @@ export function assemble60(data, spec) {
         // gen-dose-icrp60.mjs); it holds whatever the type inhaled.
         const as72 = spec.icrp72 !== false && models.f1[`${name}_I72`] ? `${name}_I72` : null;
         const cap = !as72 && (inhaledType === 'M' || inhaledType === 'S') && !models.f1[`${el.toUpperCase()}$${inhaledType}`] ? parentF1 : null;
-        return { bio: name, f1: as72 || own, f1cap: cap, own: true };
+        // And its systemic model so, where DCAL's file is another (TESB_I72:
+        // 131Sb's tellurium moves as antimony); the f1 stays its own.
+        const bio = spec.icrp72 !== false && models.systemic[`${name}_I72`] ? `${name}_I72` : name;
+        return { bio, f1: as72 || own, f1cap: cap, own: true };
       }
       notes.push(`${m.name}: no model ${name}.DEF for it as a member of the ${parentEl} chain; it takes the parent's model`);
     }
@@ -331,9 +336,17 @@ export function assemble60(data, spec) {
      the others escape (127Xe, 79Kr). That is ICRP 72's: its coefficients
      for 125Cs are those of the xenon staying, by every route, and for 127Cs
      and 79Rb those of the gas leaving; FGR 13 names only the radon rules. */
+  /* So too a noble gas with no model of its own in a chain of independent
+     kinetics, which DCAL's files give only radon: 131mXe after 131Te, which
+     on tellurium's model went on to the bone surfaces: after 131Te
+     swallowed the bone surface then got 1.04-1.10 times the dose of the
+     ICRP's database of dose coefficients and the red marrow 1.01-1.02 times
+     it; with the gas leaving every tissue is within 0.2 %. DCAL's reading
+     keeps the parent's model for it. */
   const keptGas = chain.members.map((m, j) => j > 0 && NOBLE_GASES.has(elementOf(m.name))
     && chain.branches.some((b) => b.from === j && !NOBLE_GASES.has(elementOf(chain.members[b.to].name))));
-  const gasRule = chain.members.map((m, j) => (j > 0 && kinetics === 'S' ? nobleGasRule(m.name, chain.members[0].name, m.T, keptGas[j]) : null));
+  const gasFree = (j) => kinetics === 'S' || (kinetics === 'I' && !memberModels[j].own && spec.icrp72 !== false);
+  const gasRule = chain.members.map((m, j) => (j > 0 && gasFree(j) ? nobleGasRule(m.name, chain.members[0].name, m.T, keptGas[j]) : null));
 
   /* What a noble gas decays to takes no part in its element's systemic model
      in ICRP 72's coefficients: it decays where it is formed. That is 218Po,
@@ -533,9 +546,10 @@ const NOBLE = new Set(['He', 'Ne', 'Ar', 'Kr', 'Xe', 'Rn']);
 const BONE = new Set(['C_Bone-S', 'C_Bone-V', 'T_Bone-S', 'T_Bone-V']);
 
 /**
- * ICRP 30's rule for a noble-gas daughter under shared kinetics, as the
- * fraction of it that decays where it is formed, by source region; null when
- * the member is no noble gas.
+ * ICRP 30's rule for a noble-gas daughter under shared kinetics (and for one
+ * with no model of its own under independent kinetics), as the fraction of it
+ * that decays where it is formed, by source region; null when the member is
+ * no noble gas.
  *   222Rn from 226Ra: escapes from soft tissues; 30 % of it decays in bone
  *   220Rn: decays at the site of production
  *   83mKr from 83Rb: 20 % decays at the site, 80 % escapes

@@ -399,6 +399,23 @@ function readLng(file) {
   up after the first day as that half decays, and every other tissue 0.99;
   this way all are within 0.1 %. GE_I30 is Ge.DEF with Body_Tis read as
   Other.
+
+  And 131Sb's chain, which DCAL runs with independent kinetics, with files
+  of its own for antimony (SB_I.DEF: Sb.DEF with small kidney and thyroid
+  compartments where its daughters go), for tellurium as antimony's
+  daughter (TESB.DEF, tellurium's model) and for iodine as antimony's
+  (I-SB.DEF). In the ICRP's coefficients the antimony and its tellurium
+  move as antimony (Sb.DEF) and the iodine as iodine, as Publication 30
+  treats iodine formed from tellurium. With TESB.DEF the bone surface got
+  0.84-0.90 of the database's dose after 131Sb swallowed or breathed in as
+  Type F, the red marrow 0.86-0.98, the liver 0.96-0.99, the kidneys up to
+  1.085 times it; this way every tissue is within 1 % after Types F, M and
+  S, and after an ingestion within 0.4 % but the bone surface, 0.97-0.99 of
+  the database's dose (a gap that builds up between the first week and the
+  first month after the intake, not found: test README). The tellurium is
+  absorbed from the gut with its own f1 (with antimony's the bone surface
+  would get 0.68 of the database's dose at 3 months and 0.77 in the adult).
+  SB_I_I72 and TESB_I72 are Sb.DEF.
 */
 const INSTANT = 1e7; // d-1 out of blood where a model has no time there
 // The kidneys' share of the body's tissues at 3 months (the newborn's), 1, 5, 10 and 15 years and in the adult.
@@ -451,6 +468,12 @@ function germanium30(ge) {
   return { title: 'Germanium, ICRP 30', text: ['ICRP Publication 30, as used in ICRP Publication 72'], ages: ge.ages, ageNames: ge.ageNames, transfers, notes: '' };
 }
 
+/* Sb.DEF as it stands, for 131Sb and the tellurium of its chain. */
+function antimonyChain(sb) {
+  if (!sb.transfers.some(([from, to]) => from === 'Blood' && /^C_Bone-S/.test(to))) throw new Error('Sb.DEF: antimony to the bone surfaces expected');
+  return { title: 'Antimony, ICRP 69, for 131Sb and the tellurium of its chain', text: ['Antimony and its tellurium move as antimony, as in ICRP Publication 72'], ages: sb.ages, ageNames: sb.ageNames, transfers: sb.transfers.map(([f, t, r]) => [f, t, r.slice()]), notes: '' };
+}
+
 function icrp30Models(systemic) {
   const L = Math.LN2 / 0.25;
   const r = (half) => Math.LN2 / half;
@@ -488,6 +511,7 @@ function icrp30Models(systemic) {
     F_I30: part('Fluorine, ICRP 30 Part 2', fromBlood(systemic.F.transfers, INSTANT), 2),
     TL_I30: part('Thallium, ICRP 30 Part 3', fromBlood(systemic.TL.transfers, INSTANT), 3),
     GE_I30: germanium30(systemic.GE),
+    SB_I_I72: antimonyChain(systemic.SB), TESB_I72: antimonyChain(systemic.SB),
     NI_I72: nickel67(systemic.NI),
     FE_I72: iron69(systemic.FE),
   };

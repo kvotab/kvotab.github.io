@@ -1094,6 +1094,31 @@ if (!SYSTEM || SYSTEM === '103') {
   const xe125 = await gasComps('Cs-125', 'ingestion'), xe125h = await gasComps('Cs-125', 'inhalation', 'M'), xe127 = await gasComps('Cs-127', 'ingestion'), kr79 = await gasComps('Rb-79', 'ingestion');
   check('ICRP 60: 125Xe (followed by 125I) stays with caesium, in the body and the lungs; 127Xe and 79Kr escape and are never born',
     xe125.n > 5 && xe125.moves > 5 && xe125h.moves > xe125.moves && xe127.n === 0 && kr79.n === 0, JSON.stringify({ xe125, xe125h, xe127, kr79 }));
+  // So does a noble gas with no model of its own in a chain of independent
+  // kinetics: 131mXe after 131Te, by every route; by DCAL's reading it takes
+  // the parent's model, tellurium's, bone surfaces and all. And 131Sb's
+  // chain as ICRP 72 has it: the antimony and its tellurium on Sb.DEF
+  // (SB_I_I72, TESB_I72), by both routes -- the ingestion case names SB_I --,
+  // the tellurium absorbed by its own f1 and the iodine on its own model
+  // (I-SB); by DCAL's reading SB_I and TESB.
+  {
+    await d60.prepare('Te-131');
+    const xe = (route, type, opt = {}) => { const g = assemble60(d60, { ...recipe60(d60.cases, route, { nuclide: 'Te-131', type }), intakeAge: 7300, ...opt });
+      const j = g.members.findIndex((m) => m.name === 'Xe-131m');
+      return { j, n: g.comps.filter((c) => c.member === j).length, bone: g.comps.some((c) => c.member === j && /^[CT]_Bone-S$/.test(c.name)), bio: g.members[j]?.bio, own: g.members[j]?.ownModel }; };
+    const x = { g: xe('ingestion'), F: xe('inhalation', 'F'), V: xe('inhalation', 'V'), dcal: xe('ingestion', undefined, { icrp72: false }) };
+    await d60.prepare('Sb-131');
+    const sb = (route, type, opt = {}) => assemble60(d60, { ...recipe60(d60.cases, route, { nuclide: 'Sb-131', type }), intakeAge: 7300, ...opt }).members.map((m) => `${m.name}:${m.bio}/${m.f1}`).join(' ');
+    const s = { g: sb('ingestion'), F: sb('inhalation', 'F'), M: sb('inhalation', 'M'), dcal: sb('ingestion', undefined, { icrp72: false }) };
+    check('ICRP 60: 131mXe after 131Te, with no model of its own in a chain of independent kinetics, escapes and is never born (by DCAL\'s reading on tellurium\'s model); 131Sb\'s antimony and tellurium on Sb.DEF by both routes, the tellurium with its own f1, the iodine on its own model (by DCAL\'s reading SB_I and TESB)',
+      ['g', 'F', 'V'].every((k) => x[k].j > 0 && x[k].n === 0) && x.dcal.n > 0 && x.dcal.bone && x.dcal.bio === 'TE' && x.dcal.own === false
+      && s.g === 'Sb-131:SB_I_I72/SB Te-131m:TESB_I72/TE Te-131:TESB_I72/TE I-131:I-SB/I' && s.F === s.g
+      && s.M === 'Sb-131:SB_I_I72/SB$M Te-131m:TESB_I72/TE$M Te-131:TESB_I72/TE$M I-131:I-SB/I$M'
+      && s.dcal === 'Sb-131:SB_I/SB Te-131m:TESB/TE Te-131:TESB/TE I-131:I-SB/I'
+      && JSON.stringify(d60.models.systemic.SB_I_I72.transfers) === JSON.stringify(d60.models.systemic.SB.transfers)
+      && JSON.stringify(d60.models.systemic.TESB_I72.transfers) === JSON.stringify(d60.models.systemic.SB.transfers),
+      JSON.stringify({ x, s }));
+  }
 }
 
 /* ---- spontaneous fission (ICRP 60; SEECAL 8.4's SponFiss, see60.js) ---------------------- */
@@ -2583,6 +2608,31 @@ if (!SYSTEM || SYSTEM === '60') {
       const v = { bs: g.end('Bone surface'), rm: g.end('Red marrow'), bsS: s.end('Bone surface'), sc46: sc46.worst };
       check(`ICRP 60 vs the ICRP database, scandium in the bone volume (the database has 47Sc and 48Sc on the bone surfaces; not followed): after 47Sc swallowed at 3 months the bone surface ${v.bs.toFixed(3)} of the database's dose and the red marrow ${v.rm.toFixed(3)}, after Type S by the adult the bone surface ${v.bsS.toFixed(3)}; after 46Sc at 3 months every tissue within ${(100 * v.sc46).toFixed(2)} %`,
         near(v.bs, 0.832, 0.005) && near(v.rm, 0.913, 0.005) && near(v.bsS, 0.905, 0.005) && v.sc46 < 0.002, JSON.stringify(v));
+    }
+    // 131Sb's antimony and tellurium on antimony's model, its iodine on
+    // iodine's, and 131Te's 131mXe leaving the body (model60.js). After 131Te
+    // swallowed the bone surface follows the database within 0.2 % at every
+    // age and time (1.04-1.10 of its dose with the xenon on tellurium's
+    // model). After 131Sb breathed in as Type F every tissue is within 1 %
+    // (the bone surface 0.86-0.89 with tellurium on its own model); after it
+    // is swallowed every tissue within 0.4 % but the bone surface, 0.987 of
+    // the database's dose at 3 months and 0.968 for the adult, the adult's
+    // within 1 % by the end of the first week and 0.973 by the end of the
+    // first month (not found: README). A check that fails if they move.
+    {
+      let farTe = 0;
+      for (const age of AGES_60) for (const x of await over('Te-131', age, 'Bone surface')) farTe = Math.max(farTe, Math.abs(x - 1));
+      await d60.prepare('Sb-131');
+      const at = (route, type, age) => { const r = coefficients60(d60, recipe60(d60.cases, route, { nuclide: 'Sb-131', type }), [age])[0];
+        const c = cd.rows.find((x) => x.nuclide === 'Sb-131' && x.route === route && (x.type || undefined) === type && x.age === age);
+        const keys = Object.keys(c.H).filter((k) => !/part|Remainder/.test(k) && c.H[k].at(-1) > 0 && (k === 'E' || r.H[k] > 0));
+        const end = (t) => (t === 'E' ? r.E : r.H[t]) / c.H[t].at(-1);
+        return { end, worst: Math.max(...keys.map((k) => Math.abs(end(k) - 1))), worstBut: Math.max(...keys.filter((k) => k !== 'Bone surface').map((k) => Math.abs(end(k) - 1))) }; };
+      const g100 = at('ingestion', undefined, 100), g = at('ingestion', undefined, 7300), f100 = at('inhalation', 'F', 100), f = at('inhalation', 'F', 7300);
+      const time = await over('Sb-131', 7300, 'Bone surface');
+      const v = { te131: farTe, bs100: g100.end('Bone surface'), bs: g.end('Bone surface'), week: time[1], month: time[2], other: Math.max(g100.worstBut, g.worstBut), F: Math.max(f100.worst, f.worst) };
+      check(`ICRP 60 vs the ICRP database, 131Sb's chain on antimony's model and 131Te's 131mXe leaving the body: after 131Te swallowed the bone surface within ${(100 * v.te131).toFixed(2)} % at every age and time; after 131Sb as Type F every tissue within ${(100 * v.F).toFixed(2)} % at 3 months and for the adult, swallowed every tissue within ${(100 * v.other).toFixed(2)} % but the bone surface, ${v.bs100.toFixed(3)} of the database's dose at 3 months and ${v.bs.toFixed(3)} for the adult (${v.week.toFixed(3)} by a week, ${v.month.toFixed(3)} by a month)`,
+        v.te131 < 0.002 && v.F < 0.01 && v.other < 0.004 && near(v.bs100, 0.987, 0.003) && near(v.bs, 0.968, 0.003) && v.week > 0.99 && v.month < 0.98, JSON.stringify(v));
     }
     // Radon formed in the airways, moving as the parent does there and
     // leaving at 100 d-1 besides (model60.js): after 224Ra breathed in as

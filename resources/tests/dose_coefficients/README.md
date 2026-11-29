@@ -5358,3 +5358,97 @@ Tools in ~/Downloads/icrp-dc/icrpcd/chain: scall.mjs (three bone models
 for a list of nuclides), v2s.mjs (bone volume as surfaces, MAP and HALF),
 scparts.mjs (bone surface and red marrow by photons and electrons),
 bonemean.mjs (the electrons' class by the betas' mean energy; no effect).
+
+## 131Sb's chain on antimony's model; 131Te's 131mXe leaving the body (2026-11-29)
+
+Next in the ranking were the bone surfaces after 131Sb (0.84 of the
+database's dose) and 131Te (1.10). Both chains run with independent
+kinetics in DCAL's batch files; the two causes are separate, since the
+page's chain for 131Sb ends before 131mXe (the energy rule) and 131Te's
+has no antimony.
+
+**131Te.** Its 131mXe, formed from 131I, has no model of its own: DCAL's
+files give radon alone one as a member, and DCAL's manual makes independent
+kinetics (its Option 1) need a file for every member. The page gave such a
+member the parent's model, tellurium's, by which xenon formed in iodine's
+compartments went to blood and on to the bone surfaces. Against the
+database, before -> after (u230/sbte.mjs over r60-ge.json and r60-sbte.json):
+
+| 131Te | bone surface | red marrow |
+| --- | --- | --- |
+| swallowed | 1.045-1.104 -> 1.000 | 1.007-1.016 -> 1.000 |
+| Type F | 1.012-1.024 -> 1.000 | 1.002-1.003 -> 1.000 |
+| Type M | 1.007-1.009 -> 1.000 | 1.001-1.003 -> 1.000 |
+| vapour | 1.010-1.023 -> 1.000 | 1.002-1.003 -> 1.000 |
+
+with the noble-gas rule of shared kinetics applied to it (no radioactive
+member that is no noble gas follows 131mXe, so it escapes, which is the
+same as never being formed): every tissue within 0.2 %. 131mTe's chain ends
+before the xenon too and does not change at all. DCAL's reading
+(icrp72: false) keeps the parent's model.
+
+**131Sb.** DCAL has three files for the chain: SB_I.DEF (Sb.DEF with small
+kidney and thyroid compartments where its daughters go), TESB.DEF
+(tellurium's model and a liver, antimony's compartments emptying into
+tellurium's at 1000 d-1) and I-SB.DEF (iodine's model, antimony's
+compartments emptying into blood at 1000 d-1). With them, against the
+database: the bone surface 0.837-0.875 swallowed, 0.861-0.895 Type F,
+0.945-0.960 Type M, 0.995-0.998 Type S; swallowed and Type F the red
+marrow 0.863-0.976, the liver 0.957-0.989, the kidneys 1.024-1.085. Trials
+on a copy of the data (u230/memvar.mjs: a model or an
+f1 file replaced by another in memory):
+
+- shared kinetics, every member on antimony's model: the thyroid nearly
+  nothing -- the iodine moves as iodine;
+- the antimony and the tellurium on Sb.DEF, the tellurium absorbed with
+  its own f1 (TE), the iodine on I-SB.DEF: as the table below;
+- the same with antimony's f1 for the tellurium: the bone surface 0.68
+  of the database's dose at 3 months and 0.77 in the adult, swallowed;
+- the mineral bone in the chain's Other (as tellurium's chains have it,
+  BONE_IN_OTHER_60), blood emptied at once by SB_I or TESB, a doubled
+  branch to 131mTe (the lower large intestine 1.33-1.41): no.
+
+| 131Sb, on Sb.DEF | bone surface | red marrow | liver | kidneys |
+| --- | --- | --- | --- | --- |
+| swallowed | 0.968-0.987 | 0.997-1.000 | 1.000 | 1.002-1.003 |
+| Type F | 0.991-0.995 | 0.999-1.001 | 1.000 | 1.002 |
+| Type M | 0.996-0.997 | 1.000 | 1.000 | 1.001 |
+| Type S | 1.000 | 1.000 | 1.000 | 1.000 |
+
+Every tissue but the bone surface swallowed is within 1 % (within 0.4 %
+swallowed). Publication 30 has iodine formed from tellurium move as iodine
+and every other member as the parent, which is what this is; DCAL's
+tellurium on its own model is the files' choice.
+
+What is left, the bone surface after 131Sb swallowed: 0.989-0.995 of the
+database's dose by the end of the first week, 0.971-0.988 by the end of the
+first month, 0.968-0.987 in all (u230/sbtime.mjs), the time of 131I. Not
+found: 131mXe followed in the chain and on antimony's model (LAST=5, the
+gas rule off, on a copy of the engine) brings it to 0.981-0.993, two fifths
+of the gap, against 131Te's chain, where the database's xenon leaves;
+iodine's mineral bone kept in its Other makes it 0.966.
+
+**In the page**: gen-dose-icrp60.mjs antimonyChain -> models.json SB_I_I72
+and TESB_I72 (Sb.DEF as it stands). assemble60 takes SB_I_I72 for the
+parent as it takes the other `_I72` files, also where the case names the
+nuclide's own file (the ingestion case names SB_I) though not where it
+names another form; a member's own model the same way (TESB_I72), its f1
+staying its own; and the noble-gas rule for a gas with no model of its own
+in a chain with independent kinetics (model60.js gasFree, ICRP 72's reading
+only). The generator wrote every other file byte for byte as committed and
+adds the two models. Over the whole database (r60-sbte.json against
+r60-ge.json) 48 case-ages moved by more than 0.2 %, all nearer (131Sb 24,
+131Te 24); no other case changed in any digit; the e and organ doses
+rounding to ICRP 72's two figures stay 96.9 % and 96.7 %. Help: the
+noble-gas paragraph of "Progeny" and the eighth of the things that follow
+the database. Tests: the structure (131mXe never born by every route, on
+tellurium's model by DCAL's reading; 131Sb's members, models and f1 by both
+routes and by DCAL's reading) and against the database (131Te's bone
+surface within 0.2 % at every age and time; 131Sb Type F every tissue
+within 1 %; swallowed within 0.4 % but the bone surface, 0.987 at 3 months
+and 0.968 for the adult, above 0.99 by a week and below 0.98 by a month).
+
+Tools in this session's scratchpad u230 (copied to
+~/Downloads/icrp-dc/icrpcd/chain): sbte.mjs (ratios before and after for
+some nuclides), sbtime.mjs (a nuclide's tissues at the database's times;
+LAST, SHOW), memvar.mjs, variant-sb.mjs.
