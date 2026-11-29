@@ -908,7 +908,11 @@ export function assemble103(data, spec) {
     // vapour has not; the annex's 94Ru and 95Ru as RuO4 (fr 0.5) agree only so.
     // (Radon at home gives its aerosols as gas forms marked particles.)
     if (gas && !gas.particles) return formed;
-    return formed.map((x) => fr * x);
+    // A form may give the fr for the progeny of an element (radon at home:
+    // bismuth formed from inhaled lead takes its own fA, "as if the rule were
+    // applied with fr = 1 for lead", Publication 158 Table 32.1's note).
+    const frP = absorb?.progenyFr?.[m.el];
+    return formed.map((x) => (frP ?? fr) * x);
   };
 
   /* Respiratory tract of a member: transport compartments in two states, bound compartments. */

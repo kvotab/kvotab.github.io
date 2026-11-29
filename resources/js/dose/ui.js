@@ -2231,7 +2231,7 @@ function renderRadon() {
   const K = RADON_KINDS[kind];
   return box.replaceChildren(
     ...radonContext(kind),
-    h('h3', { class: 'dc-h3' }, 'Effective dose per exposure', riskUnit(`f_p ${fp}, f_pn ${fpn}${radon ? `, F ${F}` : ''}; breathing at home, Table 32.3`)),
+    h('h3', { class: 'dc-h3' }, 'Effective dose per exposure', riskUnit(`f_p ${fp}, f_pn ${fpn}${radon ? `, F ${F}` : ''}; breathing at home, Tables 2.1 and 2.2`)),
     h('div', { class: 'dc-table-wrap' }, h('table', { class: 'dc-table dc-radon-main' },
       h('thead', {}, h('tr', {}, head.map((t, i) => h('th', { class: i ? '' : 'text' }, ...supText(t))))),
       h('tbody', {}, rows.map((cells) => h('tr', {}, cells.map((c, i) => h('td', { class: i === (radon ? 7 : 5) ? 'big' : '' }, ...supText(c))))),
@@ -2242,7 +2242,7 @@ function renderRadon() {
       h('thead', {}, h('tr', {}, h('th', {}, 'Age'), h('th', {}, `Unattached (weight ${+weights[0].toFixed(3)})`), h('th', {}, `Nucleation (${+weights[1].toFixed(3)})`),
         h('th', {}, `Accumulation (${+weights[2].toFixed(3)})`), h('th', {}, 'E, progeny'), h('th', {}, ...supText('Breathing rate, m³ h⁻¹')))),
       h('tbody', {}, AGES_TAB.map((age, a) => h('tr', {}, h('td', {}, AGE_LABEL[age]), h('td', {}, g3(r.D.u[a])), h('td', {}, g3(r.D.n[a])), h('td', {}, g3(r.D.a[a])),
-        h('td', { class: 'big' }, g3(r.progeny[a])), h('td', {}, String(r.breathing[a]))))))),
+        h('td', { class: 'big' }, g3(r.progeny[a])), h('td', {}, r.breathing[a].toFixed(3))))))),
     h('h3', { class: 'dc-h3' }, 'Each progeny nuclide in each mode', riskUnit('effective dose coefficient e, Sv per Bq inhaled (Annex C, Table C.8)')),
     h('div', { class: 'dc-table-wrap' }, h('table', { class: 'dc-table' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Nuclide'), h('th', { class: 'text' }, 'Mode'), AGES_TAB.map((age) => h('th', {}, AGE_LABEL[age])))),
@@ -2261,22 +2261,22 @@ function radonContext(kind) {
     h('p', { class: 'dc-muted' }, RADON.decay
       ? `Decay data: ${decayLabel(RADON.decay, '103')}, made on this site from ENSDF (Help: “Decay data”); Publication 158’s values are of ICRP 107.`
       : 'Decay data: ICRP 107, as Publication 158’s values.'),
-    p('The calculation follows Publication 158 (Section 32, Annex C) with the method of Publication 137 (Annex A): each progeny nuclide inhaled in each mode of the home aerosol — unattached (1 nm), nucleation (', kind === 'radon' ? '30' : '40', ' nm) and accumulation (200 nm), the attached modes growing in the humid airways — is calculated here as an inhalation with the deposition of Table C.1, the absorption of Table 32.1 and its element’s systemic model; the modes are combined per unit potential alpha energy with the progeny’s activity ratios, and weighted by the unattached fraction f_p and the nucleation share f_pn of Table 32.2, which you can change above.'),
+    p('The calculation follows Publication 158 (Section 32, Annex C) with the method of Publication 137 (Annex A): each progeny nuclide inhaled in each mode of the home aerosol — unattached (1 nm), nucleation (', kind === 'radon' ? '30' : '40', ' nm) and accumulation (200 nm), the attached modes growing in the humid airways — is calculated here as an inhalation with the deposition of Table C.1', kind === 'radon' ? '' : ' (for the accumulation mode’s narrower spread, which the table lacks, derived from it by the deposition model of Publication 66)', ', the absorption of Table 32.1 and its element’s systemic model; the modes are combined per unit potential alpha energy with the progeny’s activity ratios, and weighted by the unattached fraction f_p and the nucleation share f_pn of Table 32.2, which you can change above.'),
   ];
 }
 function radonNotes(kind, co, r) {
   const radon = kind === 'radon';
   const K = RADON_KINDS[kind];
   return [
-    `Per mode, the dose per unit potential alpha energy exposure is B Σ r e / Σ r ε: the breathing rate B, and for each nuclide its activity ratio r (${radon ? 'unattached 1 : 0.1 : 0, attached 1 : 0.75 : 0.6 for ²¹⁸Po : ²¹⁴Pb : ²¹⁴Bi' : 'unattached 1 : 0, attached 1 : 0.25 for ²¹²Pb : ²¹²Bi'}, Publication 137 paras A80–A81), its dose coefficient e and its potential alpha energy per becquerel ε (${K.progeny.map((n) => `${n} ${sci(PAE_PER_BQ[n], 2)} J`).join(', ')}; Table A.1).`,
-    `The gas: its dose coefficient per becquerel inhaled (${sci(co.gas[co.gas.length - 1], 2)} Sv for the adult, the radon model) times the rate at which lung air is breathed out, λ, and the volume of lung air, V, over 24 h (Annex C para C 18).${radon ? ` With the values above the gas gives ${(100 * r.gas[r.gas.length - 1] / r.total[r.total.length - 1]).toFixed(1)} % of the adult’s dose.` : ' Thoron gas varies across a room, so its dose is shown per unit gas concentration, apart from the progeny.'}`,
+    `Per mode, the dose per unit potential alpha energy exposure is B Σ r e / Σ r ε: the mean breathing rate at home B (the ventilation rates of sleep, sitting and light exercise, Table 2.1, over the hours spent at each at home, Table 2.2; Table 32.3 prints these to two figures), and for each nuclide its activity ratio r (${radon ? 'unattached 1 : 0.1 : 0, attached 1 : 0.75 : 0.6 for ²¹⁸Po : ²¹⁴Pb : ²¹⁴Bi' : 'unattached 1 : 0, attached 1 : 0.25 for ²¹²Pb : ²¹²Bi'}, Publication 137 paras A80–A81), its dose coefficient e and its potential alpha energy per becquerel ε (${K.progeny.map((n) => `${n} ${sci(PAE_PER_BQ[n], 2)} J`).join(', ')}; Table A.1).`,
+    `The gas: its dose coefficient per becquerel inhaled (${sci(co.gas[co.gas.length - 1], 2)} Sv for the adult, the radon model) times the rate at which lung air is breathed out, λ, and the volume of lung air, V, over 24 h (Annex C para C 18). V is the adult male’s 3.858 L (Publication 137) scaled to the other ages and the female by the functional residual capacity, as the note to Table C.3 says (the table prints it to two figures), and averaged over the sexes.${radon ? ` With the values above the gas gives ${(100 * r.gas[r.gas.length - 1] / r.total[r.total.length - 1]).toFixed(1)} % of the adult’s dose.` : ' Thoron gas varies across a room, so its dose is shown per unit gas concentration, apart from the progeny.'}`,
     'The dose per exposure hardly depends on age (Publication 158 para 528): children breathe less, which lowers the intake, but their smaller airways and lungs take more dose per unit deposited.',
     radon
       ? 'The ICRP recommends one rounded coefficient for every age, 3 mSv per mJ h m⁻³ (about 10 mSv per WLM; 6.7 × 10⁻⁶ mSv per Bq h m⁻³ of radon gas at F = 0.4), the value for workers, between the calculated 3–4 and the 2.5 that epidemiology of the general public gives (paras 532–536); 300 Bq m⁻³ for 7000 hours a year at F = 0.4 gives 14 mSv with it.'
       : 'The ICRP recommends 1 mSv per mJ h m⁻³ for thoron progeny at every age (about 4 mSv per WLM, about 80 nSv per Bq h m⁻³ of EEC; para 537).',
     radon
       ? 'More unattached progeny (a higher f_p, clean air with few particles) raise the dose per exposure; without a nucleation mode (f_pn = 0) it falls by about 20 % (Table C.9).'
-      : 'Table C.1 gives the deposition of the 200 nm accumulation mode for the radon progeny’s spread (σg = 2.0), not for the narrower one of thoron progeny (σg = 1.8), and the page uses it: this mode comes out 3–11 % higher than in Table C.8, and the dose per exposure 2–5 % higher than in Table 32.8.',
+      : 'Table C.1 gives the deposition of the 200 nm accumulation mode for radon progeny’s spread (σg = 2.0) only. For thoron progeny’s narrower one (σg = 1.8) the page takes that row times the ratio of the two spreads’ deposition by the deposition model of Publication 66, which reproduces Table C.1 to 0.4 %: 4–9 % less in the bronchi, bronchioles and alveoli, 11–15 % less in the nose and throat.',
     radon ? 'Each chain is followed to ²¹⁰Pb, which with its own progeny adds less than 0.01 %.' : 'The progeny of ²¹²Bi, ²¹²Po and ²⁰⁸Tl, decay where they are formed within minutes.',
   ];
 }

@@ -1056,8 +1056,10 @@ async def main():
         await p.ev("(() => { const r = document.querySelector('input[name=\"dcRadonKind\"][value=\"thoron\"]'); r.checked = true; r.dispatchEvent(new Event('change', { bubbles: true })); })()")
         ok = await p.until("document.querySelector('#dcRadon .dc-radon-main') !== null && /Thoron/.test(document.querySelector('#dcRadon h3').textContent)", 120)
         got = await p.ev(main)
-        check('and thoron: the adult’s progeny within 6 % of Publication 158’s 86 nSv per Bq h m⁻³ of EEC, the concentration 1 Bq m⁻³ EEC',
-              bool(ok) and bool(got) and abs(float(got['eec']) / 86 - 1) <= 0.06 and await p.ev("document.getElementById('dcRadonC').value") == '1')
+        check('and thoron: the adult’s progeny 86 nSv per Bq h m⁻³ of EEC to Publication 158’s two figures, the concentration 1 Bq m⁻³ EEC',
+              bool(ok) and bool(got) and round(float(got['eec'])) == 86 and await p.ev("document.getElementById('dcRadonC').value") == '1')
+        rates = await p.ev("[...document.querySelectorAll('#dcRadon table')[1].querySelectorAll('tbody tr')].map(r => r.cells[r.cells.length - 1].textContent)")
+        check('the breathing rates at home before Table 32.3’s rounding: 0.119 m³ h⁻¹ at 3 months … 0.780 for the adult', rates, ['0.119', '0.191', '0.322', '0.560', '0.630', '0.780'])
 
         # The Batch tab: two nuclides by ingestion, all their forms, the adult; the table, its files, and Stop.
         downloads = tempfile.mkdtemp(prefix='dc-batch-')

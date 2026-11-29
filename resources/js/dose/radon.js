@@ -9,18 +9,23 @@
        the deposition of Table C.1 for that mode and age, the absorption of
        Table 32.1 for its element, the element's systemic model, and its chain
        up to 210Pb (which with its progeny adds under 0.01 %). This gives e,
-       Sv per Bq, for each nuclide and mode (Table C.8).
+       Sv per Bq, for each nuclide and mode (Table C.8). Table C.1's 200 nm
+       row is radon progeny's (σg 2.0); thoron progeny's accumulation mode
+       (σg 1.8) takes the row the data generator derives from it with the
+       HRTM's deposition model (radon.json's aerosol modes name their row).
     2. For each mode i, the dose per unit exposure to potential alpha energy:
            D_i = B Σ_j r_ij e_ij / Σ_j r_ij ε_j      Sv per J h m^-3
        with the activity ratios r of the progeny in that mode (Publication 137
        paras A80-A81), the potential alpha energy per becquerel ε (its Table
-       A.1) and the mean breathing rate at home B (Table 32.3).
+       A.1) and the mean breathing rate at home B (homeBreathing: Table 32.3's
+       rates before their rounding to two figures).
     3. E = fp D_u + (1 - fp) [fpn D_n + (1 - fpn) D_a] (Table C.9), with the
        unattached fraction fp of the potential alpha energy concentration and
        the nucleation mode's share fpn of the attached part (Table 32.2).
     4. The gas itself: its dose coefficient (Sv per Bq, the radon model) times
        λ V / 24, λ the rate from lung air to the environment (d^-1) and V the
-       volume of lung air (para C 18): Sv per Bq h m^-3 of gas.
+       volume of lung air (para C 18; lungAirVolumes: Table C.3's volumes
+       before their rounding to two figures): Sv per Bq h m^-3 of gas.
 
   Units: Sv per J h m^-3 is mSv per mJ h m^-3; 1 WLM = 3.54 mJ h m^-3; an
   exposure of 1 Bq h m^-3 of equilibrium equivalent concentration (EEC) is
@@ -49,6 +54,45 @@ export function modeSizes(data, kind) {
   return { u: 1, ...Object.fromEntries(data.radon.aerosol[kind].modes.map((m) => [m.mode, m.AMTD])) };
 }
 
+/** The row of the deposition table each mode takes: Table C.1's by size, or
+    one derived for a mode whose spread it lacks ("200:1.8"). */
+export function modeDeposition(data, kind) {
+  return { u: '1', ...Object.fromEntries(data.radon.aerosol[kind].modes.map((m) => [m.mode, m.deposition ?? String(m.AMTD)])) };
+}
+
+/**
+ * The mean breathing rate at home of each age, m3 h-1: the ventilation rates
+ * of sleep, sitting and light exercise (Publication 158 Table 2.1) weighted by
+ * the hours spent at each at home (Table 2.2). Table 32.3 prints these to two
+ * figures (0.12 m3 h-1 at 3 months for 0.1192, 0.19 at 1 year for 0.1912, 0.32
+ * at 5 years for 0.3222), and the calculation behind Publication 158's
+ * results is of the unrounded rates: with them the radon progeny's doses per
+ * exposure come out at Table 32.7's three figures at every age.
+ */
+export function homeBreathing(R) {
+  return R.home.hours.map((h, a) => {
+    let volume = 0, time = 0;
+    for (const [level, t] of Object.entries(h)) if (t) { volume += t * R.home.ventilation[level][a]; time += t; }
+    return volume / time;
+  });
+}
+
+/**
+ * The volume of lung air of each age, m3, averaged over the sexes (para C
+ * 18): the adult male's 3.858 L (Publication 137 para 639) scaled to the other
+ * ages and the female by the functional residual capacity (Publication 66
+ * Table 15), as Table C.3's note says. Table C.3 prints these to two figures
+ * (0.17 L at 3 months for 0.1730, 1.7 at 10 years for 1.734); with the
+ * unrounded volumes the doses per exposure to radon and thoron gas round to
+ * Table C.7's at every age. `byColumn` gives Table C.3's eight columns, L.
+ */
+export function lungAirVolumes(R, byColumn = false) {
+  const L = R.lungAir, adultMale = L.frc[L.columns.indexOf('Adult male')];
+  const litres = L.frc.map((f) => L.adultMale * f / adultMale);
+  if (byColumn) return litres;
+  return [litres[0], litres[1], litres[2], litres[3], (litres[4] + litres[5]) / 2, (litres[6] + litres[7]) / 2].map((x) => x / 1000);
+}
+
 /**
  * The inhalations behind the doses per exposure: each progeny nuclide in each
  * mode at each age, then the gas at each age; and λ and V of step 4. Every
@@ -57,7 +101,7 @@ export function modeSizes(data, kind) {
  */
 export function radonPlan(data, kind, ages, buildChain) {
   const K = KINDS[kind], R = data.radon;
-  const size = modeSizes(data, kind);
+  const size = modeSizes(data, kind), dep = modeDeposition(data, kind);
   const jobs = [];
   K.progeny.forEach((nuclide, j) => {
     // The chain up to the first long-lived member (210Pb), as a member count.
@@ -65,18 +109,16 @@ export function radonPlan(data, kind, ages, buildChain) {
     const last = K.stopBefore && names.includes(K.stopBefore) ? names.indexOf(K.stopBefore) : null;
     for (const mode of MODES) {
       if (!ratio(kind, mode, j)) continue;
-      for (let a = 0; a < ages.length; a++) jobs.push({ nuclide, mode, a, size: size[mode], last });
+      for (let a = 0; a < ages.length; a++) jobs.push({ nuclide, mode, a, size: size[mode], dep: dep[mode], last });
     }
   });
   for (let a = 0; a < ages.length; a++) jobs.push({ nuclide: K.gas, mode: null, a });
   // The gas's dose per exposure (para C 18): λ from the male model of the
-  // radon file, V the lung-air volume of the sexes averaged (Table C.3).
+  // radon file, V the lung-air volume of the sexes averaged.
   const model = data.elements.Rn.systemic.male;
   const out = model.transfers.find(([f, t]) => f === 'RT-air' && ['Exhaled', 'Env'].includes(model.compartments[t]));
   if (!out) throw new Error('radon model: no transfer from RT-air to the environment');
-  const L = R.lungAir.litres;
-  const volume = [L[0], L[1], L[2], L[3], (L[4] + L[5]) / 2, (L[6] + L[7]) / 2].map((x) => x / 1000);
-  return { kind, ages, jobs, lambda: out[2], volume };
+  return { kind, ages, jobs, lambda: out[2], volume: lungAirVolumes(R) };
 }
 
 /** What a job is, for a progress line. */
@@ -95,14 +137,18 @@ export async function radonJob(data, job, coefficients103, ages) {
   await data.prepare(job.nuclide);
   if (job.mode == null) return coefficients103(data, { nuclide: job.nuclide, route: 'inhalation', form: 'gas', cutoff: 1e-4 }, [ages[job.a]])[0].E;
   const R = data.radon, el = job.nuclide.split('-')[0], E0 = data.elements[el], ab = R.absorption[el];
-  const dep = R.deposition[job.a][job.size];
+  const dep = R.deposition[job.a][job.dep ?? String(job.size)];
   const id = `radon-home-${job.mode}-${job.a}`;
   const form = {
-    // Aerosol particles, given as a gas form only to set their deposition:
-    // their progeny keep the parent's fr in the alimentary tract.
+    // Aerosol particles, given as a gas form only to set their deposition.
+    // What is cleared to the alimentary tract is absorbed with Table 32.1's
+    // fA, not fr x fA: lead's ss is so high that all of it counts as soluble
+    // (Publication 137 para 414; for polonium and bismuth fr is 1). Progeny
+    // formed from it keep the parent's fr there, but bismuth formed from lead
+    // takes its own fA, as if lead's fr were 1 (Table 32.1's note).
     id, label: `${MODE_LABEL[job.mode]} radon progeny in a home`, systemic: 'default', entry: null, fA: null, particles: true,
     deposition: { total: dep.total, ET1: dep.ET1, ET2: dep.ET2, BB: dep.BB, bb: dep.bb, AI: dep.AI },
-    absorption: { fr: ab.fr, sr: ab.sr, ss: ab.ss ?? 0, fb: ab.fb, sb: ab.sb ?? 0, boundIn: ab.fb > 0 ? BOUND_IN : null },
+    absorption: { fr: ab.fr, sr: ab.sr, ss: ab.ss ?? 0, fb: ab.fb, sb: ab.sb ?? 0, boundIn: ab.fb > 0 ? BOUND_IN : null, fA: ab.fA, progenyFr: el === 'Pb' ? { Bi: 1 } : null },
   };
   const gases = E0.inhalation.gases || [];
   E0.inhalation.gases = [...gases, form];
@@ -145,7 +191,7 @@ export async function radonCoefficients(data, kind, coefficients103, ages, build
 export function radonDoses(data, co, opt = {}) {
   const kind = co.kind, K = KINDS[kind], R = data.radon, A = R.aerosol[kind];
   const fp = opt.fp ?? A.fp, fpn = opt.fpn ?? A.modes.find((m) => m.mode === 'n').fpi, F = opt.F ?? A.F;
-  const n = co.ages.length;
+  const n = co.ages.length, breathing = homeBreathing(R);
   const D = {};
   for (const mode of MODES) {
     D[mode] = Array.from({ length: n }, (_, a) => {
@@ -156,13 +202,13 @@ export function radonDoses(data, co, opt = {}) {
         num += r * co.e[nuc][mode][a];
         den += r * PAE_PER_BQ[nuc];
       });
-      return R.breathing[a] * num / den;
+      return breathing[a] * num / den;
     });
   }
   // Sv per J h m^-3 (= mSv per mJ h m^-3).
   const progeny = D.u.map((_, a) => fp * D.u[a] + (1 - fp) * (fpn * D.n[a] + (1 - fpn) * D.a[a]));
   const eec = EEC_J_PER_BQ[kind];
-  const res = { kind, fp, fpn, F, D, progeny, perWLM: progeny.map((x) => x * MJ_PER_WLM), perEEC: progeny.map((x) => x * eec), gas: co.gasPerExposure, breathing: R.breathing };
+  const res = { kind, fp, fpn, F, D, progeny, perWLM: progeny.map((x) => x * MJ_PER_WLM), perEEC: progeny.map((x) => x * eec), gas: co.gasPerExposure, breathing };
   if (kind === 'radon' && F > 0) {
     // Per Bq h m^-3 of radon gas: the progeny at F, and the gas.
     res.progenyPerGas = progeny.map((x) => x * eec * F);

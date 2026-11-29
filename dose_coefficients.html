@@ -1539,16 +1539,30 @@
             <li>each progeny nuclide (<sup>218</sup>Po, <sup>214</sup>Pb, <sup>214</sup>Bi; <sup>212</sup>Pb, <sup>212</sup>Bi)
               in each mode of the home aerosol — unattached, nucleation and accumulation — is an inhalation calculated by this
               page’s engine, with the regional deposition of Table C.1, the absorption of Table 32.1 and the element’s systemic
-              model;</li>
-            <li>per mode they are combined per unit potential alpha energy with the progeny’s activity ratios and the breathing
-              rate at home of each age (Table 32.3), and the modes weighted by the unattached fraction f<sub>p</sub> and the
-              nucleation share f<sub>pn</sub> (Table 32.2), which you can change;</li>
-            <li>the gas itself adds its own dose per exposure, from the radon model (Annex C para C 18).</li>
+              model. What is cleared to the alimentary tract is absorbed with the table’s f<sub>A</sub>, for lead too, not
+              f<sub>r</sub> × f<sub>A</sub>: lead’s s<sub>s</sub> is so high that all of it counts as soluble (Publication 137
+              para 414). Bismuth formed from lead takes its own f<sub>A</sub>, as if lead’s f<sub>r</sub> were 1 (the table’s
+              note);</li>
+            <li>Table C.1 gives the deposition of the 200 nm accumulation mode for radon progeny’s spread (σ<sub>g</sub> 2.0) only.
+              For thoron progeny’s narrower one (1.8) the page multiplies that row, region by region, by the ratio of the two
+              spreads’ deposition by the deposition model of Publication 66 (Chapter 5 and Annex D, with the errata of Publication
+              71 and Supporting Guidance 3, and the nasal deposit shared between ET<sub>1</sub> and ET<sub>2</sub> as in
+              Publication 130), the particles grown by the hygroscopic growth factor of Table 32.2, over the hours at home. The
+              model reproduces Table C.1 to 0.4 % (root mean square); the narrower spread deposits 4–9 % less in the bronchi,
+              bronchioles and alveoli, and 11–15 % less in the nose and throat;</li>
+            <li>per mode they are combined per unit potential alpha energy with the progeny’s activity ratios and the mean breathing
+              rate at home of each age: the ventilation rates of Table 2.1 over the hours spent at home asleep, sitting and in
+              light exercise of Table 2.2 (Table 32.3 prints them to two figures, 0.12 m<sup>3</sup> h<sup>−1</sup> at 3 months
+              for 0.1192). The modes are weighted by the unattached fraction f<sub>p</sub> and the nucleation share
+              f<sub>pn</sub> (Table 32.2), which you can change;</li>
+            <li>the gas itself adds its own dose per exposure, from the radon model (Annex C para C 18), with the volume of lung
+              air of Table C.3’s note: the adult male’s 3.858 L (Publication 137 para 639) scaled to the other ages and the female
+              by the functional residual capacity (Publication 66 Table 15), averaged over the sexes (the table prints 0.17 L at 3
+              months for 0.173).</li>
           </ul>
-          <p>Against Publication 158 the radon progeny agree within 1 % at every age (Table 32.7), the gas within 2 % (Table C.7)
-            and each nuclide and mode within the rounding of Table C.8. Thoron progeny come out 2–5 % higher than Table 32.8: Table
-            C.1 gives the deposition of the 200 nm accumulation mode for radon progeny’s spread (σ<sub>g</sub> 2.0), not for
-            thoron progeny’s narrower one (1.8). The tab also shows the coefficients the ICRP recommends for every age,
+          <p>Against Publication 158 the page rounds to 191 of the 198 values that its Tables 32.7, 32.8, C.7, C.8 and C.9 print:
+            the radon progeny’s doses per exposure to their three figures at every age, the thoron progeny’s, the gases’ and those
+            of each nuclide in each mode to their two; the other seven are within 1.6 %. The tab also shows the coefficients the ICRP recommends for every age,
             3 mSv per mJ h m<sup>−3</sup> for radon and 1 for thoron (paras 532–537), and an annual dose for a concentration and
             the hours spent at home.</p>
 
@@ -1628,7 +1642,7 @@
               <tr><th>Decay data from ENSDF</th><td>Made by <code>scripts/gen-dose-ensdf.mjs</code> from the release of ENSDF named in the Decay data setting, kept by the National Nuclear Data Center for the Nuclear Structure and Decay Data network (<a href="https://www.nndc.bnl.gov/ensdf/" target="_blank" rel="noopener">nndc.bnl.gov/ensdf</a>), into <code>resources/data/dose/ensdf/</code>; with the atomic relaxation data of ENDF/B-VIII.0 (EPICS2017; <code>resources/data/dose/atomic/</code>), conversion coefficients fitted to those EDISTR04 printed in the supplementary data of Publication 107 (<code>resources/data/dose/icc/</code>, under the licence of the ICRP-07 data files, whose notice goes with them) and capture fractions fitted to the release’s own (<code>capture.json</code>).</td></tr>
               <tr><th>Specific absorbed fractions</th><td>The supplementary data of ICRP Publications 133 and 155 (© ICRP), for the twelve reference individuals; Publication 155’s adult files revise Publication 133’s for electrons and alphas.</td></tr>
               <tr><th>External exposure</th><td>The monoenergetic dose rate coefficients of Federal Guidance Report 15 (EPA-402-R-19-002, revised July 2025; the Mono_Coefficients of its data files, fgr15_data_2025_05_28.zip) and Federal Guidance Report 12 (EPA-402-R-93-081; Tables II.4–II.6 and II.12–II.15, as distributed with DCAL), with FGR 12’s electron skin doses (Figs. II.24–II.26) and bremsstrahlung spectra (Tables C.1–C.3), all from the US Environmental Protection Agency and Oak Ridge National Laboratory; read by <code>scripts/gen-dose-external.mjs</code> into <code>resources/data/dose/external/</code>. The reports’ tables of each nuclide are not part of this page; the tests compare with local copies.</td></tr>
-              <tr><th>Radon at home</th><td>Transcribed from Publication 158 (Tables 32.1, 32.2, 32.3, C.1 and the lung-air volumes of Table C.3; <code>resources/data/dose/icrp103/radon.json</code>) and Publication 137 (potential alpha energies, Table A.1; activity ratios of the progeny, paras A80–A81; <code>resources/js/dose/radon.js</code>), © ICRP. The ICRP’s own tables of doses per exposure are not part of this page; the tests compare with local copies.</td></tr>
+              <tr><th>Radon at home</th><td>Transcribed from Publication 158 (Tables 32.1, 32.2, 32.3, C.1 and the lung-air volumes of Table C.3, the hours at home of Table 2.2 and the ventilation rates of Table 2.1; <code>resources/data/dose/icrp103/radon.json</code>), Publication 137 (potential alpha energies, Table A.1; activity ratios of the progeny, paras A80–A81; the adult male’s volume of lung air, para 639; <code>resources/js/dose/radon.js</code>) and Publication 66 (functional residual capacities, Table 15), © ICRP. The deposition of thoron progeny’s accumulation mode is this site’s, by the deposition model of Publication 66 with the reference values of its Table 15 (<code>scripts/lib/hrtm-deposition.mjs</code>). The ICRP’s own tables of doses per exposure are not part of this page; the tests compare with local copies.</td></tr>
               <tr><th>Risk coefficients</th><td>Transcribed from Publication 60 (Annex B Tables B-17 to B-20, Tables 3 and 4) and Publication 103 (Annex A Tables A.4.1, A.4.2 and A.4.5, Table 1), © ICRP: the nominal risks and the lethality, quality-of-life and life-lost factors the calculation uses, and the printed results it is compared with (<code>resources/js/dose/risk.js</code>).</td></tr>
               <tr><th>ICRP 103 models</th><td>Transcribed from Publication 158 and the consultation drafts of Parts 2 and 3: absorption parameters, f<sub>A</sub> values and systemic transfer coefficients of each element, the deposition of Table A.1, the respiratory and alimentary tract models of Chapter 2; and from the progeny sections of Publications 134, 137, 141 and 151, the models of progeny formed in the body. The ICRP’s own dose coefficient tables are not part of this page; the tests compare with local copies.</td></tr>
             </tbody>
@@ -1694,6 +1708,6 @@
   -->
   <script src="./resources/js/kvot-info.js?v=20261004a"></script>
   <script src="./resources/js/ensdf-sources.js?v=20261006"></script>
-  <script type="module" src="./resources/js/dose/ui.js?v=20261129"></script>
+  <script type="module" src="./resources/js/dose/ui.js?v=20261129a"></script>
 </body>
 </html>

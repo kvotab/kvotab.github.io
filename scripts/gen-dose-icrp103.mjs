@@ -45,6 +45,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { icrp107Nuclides, compactRad, compactSpectrum, sig, fileIn } from './lib/dose-decay.mjs';
+import { budgetDeposition, SUBJECTS, FRC_FEMALE, REGIONS as HRTM_REGIONS } from './lib/hrtm-deposition.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(ROOT, 'resources/data/dose/icrp103');
@@ -272,13 +273,63 @@ function buildModels() {
   const rx = JSON.parse(fs.readFileSync(path.join(dir, 'Rn.json'), 'utf8')).radonExposure;
   const EL = { Polonium: 'Po', Lead: 'Pb', Bismuth: 'Bi' };
   const KIND = (n) => (/thoron/i.test(n) ? 'thoron' : 'radon');
+  // Publication 158 Table 2.2: the hours a day at home, asleep and awake, and
+  // how the awake hours divide (its notes: light exercise at 3 months, half
+  // sitting and half light exercise at 15 years, else a third sitting and two
+  // thirds light exercise), at the ages of Table 32.3. Table 32.3's fractions
+  // of time and mean breathing rates are these, printed to two figures.
+  const SUBS = ['3 mo', '1 y', '5 y', '10 y', '15 y', 'adult'];
+  const hours = [[17, 7, 0], [14, 5, 1 / 3], [12, 6, 1 / 3], [10, 8, 1 / 3], [10, 7, 1 / 2], [8.5, 7, 1 / 3]]
+    .map(([asleep, awake, sitting]) => ({ sleep: asleep, sitting: awake * sitting, light: awake * (1 - sitting) }));
+  const ventilation = Object.fromEntries(['sleep', 'sitting', 'light'].map((l) => [l, SUBS.map((s) => SUBJECTS[s].levels[l]?.[1] ?? null)]));
+  // Table C.1, by aerosol size (AMTD, nm) and age. Its rows of the attached
+  // modes are for σg 2.0, the spread of every mode of Table 32.2 but thoron
+  // progeny's accumulation mode (σg 1.8). That mode takes the row of its size
+  // times the ratio, region by region, of its deposition to that of σg 2.0
+  // by the HRTM's deposition model, the particles grown by hgf
+  // (lib/hrtm-deposition.mjs, which reproduces Table C.1 to 0.4 % rms).
+  const homeDeposition = rx.annexC.depositionOfProgeny.byAge.map((a) => Object.fromEntries(a.rows.map((r) => [r.AMTD_nm, { ET1: r.ET1, ET2: r.ET2, BB: r.BB, bb: r.bb, AI: r.AI, total: r.Total }])));
+  const TABLE_C1_SIGMA = 2;
+  // The model against the table: the unattached clusters (1 nm, σg 1.3, not
+  // grown: Table 32.2's note) and each attached size at σg 2.0.
+  const sizes = new Map([[1, 1]]);
+  for (const r of rx.aerosol.rows) for (const m of r.modes) sizes.set(m.AMTD_nm, m.hgf);
+  let s2 = 0, n2 = 0;
+  for (const [k, sub] of SUBS.entries()) {
+    for (const [nm, hgf] of sizes) {
+      const got = budgetDeposition(sub, hours[k], nm * hgf / 1000, nm === 1 ? 1.3 : TABLE_C1_SIGMA);
+      for (const r of HRTM_REGIONS) { s2 += (got[r] / homeDeposition[k][nm][r] - 1) ** 2; n2++; }
+    }
+  }
+  const rms = Math.sqrt(s2 / n2);
+  if (!(rms < 0.005)) throw new Error(`hrtm-deposition: Table C.1 reproduced to ${(100 * rms).toFixed(2)} % rms only`);
+  const aerosol = Object.fromEntries(rx.aerosol.rows.map((r) => [KIND(r.nuclides), { fp: r.fp, F: r.F, modes: r.modes.map((m) => {
+    const mode = { mode: m.mode, fpi: m.fpi, AMTD: m.AMTD_nm, sigma: m.sigma_g, hgf: m.hgf, deposition: String(m.AMTD_nm) };
+    if (m.sigma_g !== TABLE_C1_SIGMA) {
+      mode.deposition = `${m.AMTD_nm}:${m.sigma_g}`;
+      homeDeposition.forEach((row, k) => {
+        const median = m.AMTD_nm * m.hgf / 1000;
+        const at = budgetDeposition(SUBS[k], hours[k], median, m.sigma_g), base = budgetDeposition(SUBS[k], hours[k], median, TABLE_C1_SIGMA);
+        const out = Object.fromEntries(HRTM_REGIONS.map((reg) => [reg, sig(row[m.AMTD_nm][reg] * at[reg] / base[reg], 4)]));
+        row[mode.deposition] = { ...out, total: sig(HRTM_REGIONS.reduce((s, reg) => s + out[reg], 0), 4) };
+      });
+    }
+    return mode;
+  }) }]));
+  console.log(`radon.json: the HRTM reproduces Table C.1 to ${(100 * rms).toFixed(2)} % rms; deposition derived for ${Object.values(aerosol).flatMap((a) => a.modes).filter((m) => m.deposition.includes(':')).map((m) => m.deposition).join(', ')}`);
   bytes += write('radon.json', {
-    source: 'ICRP Publication 158, Section 32 (Tables 32.1, 32.2, 32.3) and Annex C (Table C.1, lung-air volume of Table C.3)',
+    source: 'ICRP Publication 158, Section 32 (Tables 32.1, 32.2, 32.3), Table 2.2 (hours at home) and Annex C (Table C.1, lung-air volume of Table C.3); Publication 66 Table 15 (ventilation rates, functional residual capacities); Publication 137 para 639 (the adult male\'s lung air); a deposition key with a σg ("200:1.8") by the HRTM\'s deposition model (scripts/lib/hrtm-deposition.mjs)',
     absorption: Object.fromEntries(rx.progenyAbsorption.rows.map((r) => [EL[r.progeny], { fr: r.fr, sr: r.sr, ss: r.ss, fb: r.fb, sb: r.sb, fA: r.fA }])),
-    aerosol: Object.fromEntries(rx.aerosol.rows.map((r) => [KIND(r.nuclides), { fp: r.fp, F: r.F, modes: r.modes.map((m) => ({ mode: m.mode, fpi: m.fpi, AMTD: m.AMTD_nm, sigma: m.sigma_g, hgf: m.hgf })) }])),
+    aerosol,
     breathing: rx.breathingAtHome.meanBreathingRate_m3_per_h,
-    deposition: rx.annexC.depositionOfProgeny.byAge.map((a) => Object.fromEntries(a.rows.map((r) => [r.AMTD_nm, { ET1: r.ET1, ET2: r.ET2, BB: r.BB, bb: r.bb, AI: r.AI, total: r.Total }]))),
-    lungAir: { columns: rx.annexC.lungAirVolume.columns, litres: rx.annexC.lungAirVolume.values },
+    home: { hours, ventilation },
+    deposition: homeDeposition,
+    // Table C.3's lung-air volumes, printed to two figures; its note: the
+    // adult's value, Publication 137's 3.858 L for the male, scaled to the
+    // other ages by the functional residual capacity of Publication 66
+    // Table 15 (mL, for Table C.3's columns).
+    lungAir: { columns: rx.annexC.lungAirVolume.columns, litres: rx.annexC.lungAirVolume.values, adultMale: 3.858,
+      frc: [...SUBS.slice(0, 5).map((s) => SUBJECTS[s].FRC), FRC_FEMALE['15 y'], SUBJECTS.adult.FRC, FRC_FEMALE.adult] },
     recommended: { radon: rx.recommended.radon_mSv_per_mJ_h_m3, thoron: rx.recommended.thoron_mSv_per_mJ_h_m3 },
   });
   console.log(`models: ${Object.keys(elements).length} elements, ${(bytes / 1e3).toFixed(0)} kB`);

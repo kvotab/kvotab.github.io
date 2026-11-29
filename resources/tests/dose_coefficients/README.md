@@ -5905,3 +5905,92 @@ absorbed fractions are SEECAL's own, written into the program and not into
 DCAL's ELALPHAF files, and those of the calculation behind the database
 are not to be read anywhere at hand. At 0.1-0.25 % this is as far as the
 doses go; not followed up further.
+
+## Radon and thoron at home: thoron's accumulation mode, the breathing at home, the lung air and lead's fA (2026-11-29)
+
+The Radon at home tab against Publication 158 (local/radon.json): thoron
+progeny 2-4.5 % above Table 32.8 at every age, its accumulation mode 3-11 %
+above Table C.8, the radon progeny 0.8 % above Table 32.7 at 3 months and
+0.6 % below at 1 and 5 years, the gas per exposure 2 % (radon) and 3 %
+(thoron) low at 3 months. Of the 198 values that Tables 32.7, 32.8, C.7, C.8
+and C.9 print the page rounded to 147. Four details of the calculation,
+each stated by the publications, and it rounds to 191:
+
+| | before | after |
+| --- | --- | --- |
+| Table 32.7 (radon) | 29 of 42 | 39 of 42 |
+| Table 32.8 (thoron) | 5 of 18 | 18 of 18 |
+| Table C.7 (the gases) | 21 of 24 | 24 of 24 |
+| Table C.8 (each nuclide and mode) | 62 of 78 | 78 of 78 |
+| Table C.9 (radon by mode) | 30 of 36 | 32 of 36 |
+
+- **Thoron progeny's accumulation mode, σg 1.8.** Table 32.2 gives it
+  σg 1.8, and Table C.1 has one 200 nm row, radon progeny's (σg 2.0); the
+  page took that. scripts/lib/hrtm-deposition.mjs is the deposition model
+  of Publication 66 (Chapter 5 and Annex D, the errata of Publication 71 and
+  Supporting Guidance 3, the nasal deposit split 65 : 35 of Publication 130;
+  the tools/hrtm/dep.mjs of the notes of 2026-11-27, nose breathing only).
+  With Table 32.2's particles -- grown by hgf 1.75 on entering the nose,
+  with unit density and shape factor, so the aerodynamic and thermodynamic
+  diameters are one; the unattached 1 nm with σg 1.3 -- and the hours at
+  home of Table 2.2, volume-weighted, it reproduces Table C.1 to 0.40 % rms
+  (120 values; the 200 nm rows within 1.1 %, all within 1.9 %): the 200 nm
+  row is σg 2.0's (σg 1.8 would put ET 11-15 % below it). With the tidal
+  volume as B/f and the flow as 2B, 0.36 %; the ratio below is the same
+  to 0.02 % either way, and the page keeps Table 15's values. The ratio of
+  σg 1.8's deposition to σg 2.0's: ET 0.85-0.89, BB 0.91-0.95, bb
+  0.94-0.96, AI 0.93-0.95. gen-dose-icrp103.mjs writes Table C.1's 200 nm
+  row times that ratio (four figures) as the deposition "200:1.8" into
+  radon.json, and the mode names its row (aerosol.thoron.modes[1].deposition).
+  Alone, this takes Table 32.8 from 1.019-1.045 to 0.984-1.000 and the
+  accumulation rows of Table C.8 from +3-11 % to -2.6-+3.6 %.
+- **The breathing rate at home.** Table 32.3 prints the mean breathing
+  rates to two figures; Table 2.1's ventilation rates over the hours at home
+  of Table 2.2 (asleep, and awake as its notes divide it) are 0.11917,
+  0.19123, 0.32222, 0.56037, 0.63000 and 0.77968 m3 h-1 (radon.js
+  homeBreathing; radon.json home). With them the radon progeny per mJ h m-3
+  are Table 32.7's three figures at every age (3 months 3.27 -> 3.24, 1 year
+  3.79 -> 3.81, 5 years 3.65 -> 3.67). By Table 32.3's rounded fractions of
+  time instead (0.1190, 0.1923, 0.3214, 0.5635, 0.6342, 0.7785) 10 and 15
+  years would be 4.31 and 3.70 for 4.29 and 3.68.
+- **The volume of lung air.** Table C.3's note: the adult's value scaled to
+  the other ages by the functional residual capacity of Publication 66.
+  Publication 137 para 639 gives the adult male's, 3.858 L; with Table 15's
+  capacities (148, 244, 767, 1484, 2677 and 2325, 3301 and 2681 mL) the
+  volumes are 0.1730, 0.2852, 0.8964, 1.7344, 3.1287 and 2.7173, 3.858 and
+  3.1334 L, which Table C.3 prints as 0.17, 0.29, 0.90, 1.7, 3.1 and 2.7,
+  3.9 and 3.1 (radon.js lungAirVolumes). The gas per exposure: radon at 3
+  months 0.980 -> 0.997, thoron at 3 months 0.969 -> 0.986 and at 10 years
+  0.980 -> 1.000; all twelve round to Table C.7.
+- **Lead's fA.** What is cleared from the airways to the alimentary tract is
+  absorbed with Table 32.1's fA, 0.6, 0.3 and for adults 0.2, not fr x fA
+  (0.06 ... 0.02): Publication 137 para 414, lead's ss of 1.7 d-1 being so
+  high that all of it counts as soluble; Publication 158 para 506, "the
+  default age-dependent fA values given in Table 32.1 are applied". The page
+  passed fA: null and the engine took fr x fA. It matters for 212Pb (10.6 h),
+  most for the unattached clusters, 85 % of which deposit in ET and are
+  swallowed: Table C.8's 212Pb unattached 0.941, 0.966, 0.981, 0.985, 0.992,
+  0.987 -> 0.995, 0.986, 0.996, 0.995, 1.000, 0.992; Table 32.8 0.981-1.000
+  -> 0.995-1.005, all six at its two figures. 214Pb (27 min) moves by less
+  than 0.1 %. The table's note that bismuth formed from lead takes its own
+  fA, "as if the rule were applied with fr = 1 for lead", is followed too
+  (model103.js: a form's absorption may give progenyFr by element); it moves
+  nothing by as much as 0.1 %.
+
+Left: Table 32.7's progeny per Bq h m-3 at 3 months, 1 year and for adults
+(7.21, 8.47 and 9.31 for 7.20, 8.46 and 9.32; the page's three figures per
+mJ h m-3 at the edge of the table's rounding, 0.1-0.2 %), and four of
+Table C.9's two-figure values, 0.6-1.5 % off. test-engine.mjs: without
+outside data, the breathing rates and volumes round to Tables 32.3 and C.3,
+the deposition model reproduces Table C.1 (rms under 0.5 %) and thoron's row
+is its ratio times the 200 nm row, and four results are pinned; with
+local/radon.json, the radon progeny at Table 32.7's three figures, every
+value of Tables 32.8, C.7 and C.8 at its figures, and 191 of the 198 in all
+(the others within 1.6 %), as Help says. test-ui.py: thoron's adult at
+86 nSv per Bq h m-3 of EEC, the breathing rates shown 0.119 ... 0.780.
+
+Tools in ~/Downloads/icrp-dc/icrpcd/radon: radonnow.mjs (every table, age
+by age), rounds.mjs (the printed values rounded to, by table), all3.mjs
+(the rules one by one), c1.mjs and th18.mjs (Table C.1 by the model, the
+σg 1.8 row), extnow.mjs (external exposure against FGR 15 and 12 in bands
+of 0.1-1 %).

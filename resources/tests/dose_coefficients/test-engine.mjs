@@ -48,7 +48,7 @@ const { deposition103, assemble103, OPTIONS103, chainOptions103 } = await import
 const { buildChain, carriedMembers } = await import(path.join(JS, 'chain.js'));
 const { catalog60, catalog103 } = await import(path.join(JS, 'catalog.js'));
 const { detriment103, detriment60, nominalDetriment } = await import(path.join(JS, 'risk.js'));
-const { radonCoefficients, radonDoses } = await import(path.join(JS, 'radon.js'));
+const { radonCoefficients, radonDoses, homeBreathing, lungAirVolumes, MJ_PER_WLM: MJ_PER_WLM_RN, EEC_J_PER_BQ: EEC_J_PER_BQ_RN } = await import(path.join(JS, 'radon.js'));
 
 let checks = 0;
 const failures = [];
@@ -256,30 +256,69 @@ const d60 = await loadSystem('60', io);
 
 /* ---- radon and thoron in homes (radon.js) against Publication 158 -------------------------- */
 if (!SYSTEM || SYSTEM === '103') {
+  // Without outside data: the inputs before their rounding round to the tables that print them, and the deposition
+  // model behind thoron progeny's accumulation mode reproduces Table C.1.
+  const R = d103.radon, B = homeBreathing(R), V = lungAirVolumes(R, true);
+  const two = (x) => Number(x.toPrecision(2));
+  check('radon at home: the mean breathing rates at home, Table 2.1’s ventilation rates over Table 2.2’s hours at home, round to Table 32.3’s (0.1192 m³ h⁻¹ at 3 months for 0.12)',
+    B.every((x, a) => two(x) === R.breathing[a]) && Math.abs(B[0] - 0.119167) < 1e-6 && Math.abs(B[5] - 0.779677) < 1e-6, B.map((x) => x.toFixed(4)).join(' '));
+  check('radon at home: the volumes of lung air, the adult male’s 3.858 L by the functional residual capacity, round to Table C.3’s (0.1730 L at 3 months for 0.17)',
+    V.every((x, i) => two(x) === R.lungAir.litres[i]) && Math.abs(V[0] - 0.172973) < 1e-6, V.map((x) => x.toFixed(4)).join(' '));
+  {
+    const { budgetDeposition, REGIONS } = await import(path.join(ROOT, 'scripts/lib/hrtm-deposition.mjs'));
+    const SUBS = ['3 mo', '1 y', '5 y', '10 y', '15 y', 'adult'];
+    let s2 = 0, n = 0, worst = 0, worst200 = 0, derived = 0;
+    for (const [k, sub] of SUBS.entries()) {
+      for (const [nm, hgf, sg] of [[1, 1, 1.3], [30, 1.75, 2], [40, 1.75, 2], [200, 1.75, 2]]) {
+        const got = budgetDeposition(sub, R.home.hours[k], nm * hgf / 1000, sg);
+        for (const reg of REGIONS) {
+          const q = Math.abs(got[reg] / R.deposition[k][nm][reg] - 1);
+          s2 += q * q; n++; worst = Math.max(worst, q);
+          if (nm === 200) worst200 = Math.max(worst200, q);
+        }
+      }
+      const narrow = budgetDeposition(sub, R.home.hours[k], 0.35, 1.8), wide = budgetDeposition(sub, R.home.hours[k], 0.35, 2);
+      for (const reg of REGIONS) derived = Math.max(derived, Math.abs(R.deposition[k]['200:1.8'][reg] / (R.deposition[k]['200'][reg] * narrow[reg] / wide[reg]) - 1));
+    }
+    const rms = Math.sqrt(s2 / n);
+    check(`radon at home: the HRTM's deposition model reproduces Table C.1 to ${(100 * rms).toFixed(2)} % rms (its 200 nm rows within ${(100 * worst200).toFixed(1)} %, every value within ${(100 * worst).toFixed(1)} %), and thoron progeny's accumulation mode (σg 1.8) has its 200 nm row times the model's ratio of the two spreads`,
+      rms < 0.005 && worst200 < 0.012 && worst < 0.02 && derived < 1e-3 && R.aerosol.thoron.modes.find((m) => m.mode === 'a').deposition === '200:1.8', `derived row off by ${derived.toExponential(2)}`);
+  }
+  const radon = await radonCoefficients(d103, 'radon', coefficients103, AGES_103, buildChain);
+  const r = radonDoses(d103, radon);
+  const thoron = await radonCoefficients(d103, 'thoron', coefficients103, AGES_103, buildChain);
+  const t = radonDoses(d103, thoron);
+  // As this page calculates them (2026-11-29), so that a change shows.
+  const pins = [['radon progeny, adult, mSv per mJ h m⁻³', r.progeny[5], 4.1874], ['thoron progeny, adult, nSv per Bq h m⁻³ of EEC', t.perEEC[5] * 1e9, 86.169],
+    ['212Pb unattached, 3 months, Sv per Bq', thoron.e['Pb-212'].u[0], 1.3926e-6], ['radon gas, 3 months, mSv per Bq h m⁻³', r.gas[0] * 1e3, 9.7741e-8]];
+  check('radon at home, pinned: ' + pins.map(([l, , w]) => `${l} ${w}`).join('; '), pins.every(([, x, w]) => near(x, w, 2e-4)), pins.map(([l, x]) => `${l} ${x.toPrecision(5)}`).join('; '));
   const ref = local('radon.json');
-  if (!ref) console.log('skip  radon and thoron in homes: no local/radon.json (make-local-fixtures.py)');
+  if (!ref) console.log('skip  radon and thoron in homes against Publication 158: no local/radon.json (make-local-fixtures.py)');
   else {
-    const within = (x, y, t) => y != null && Math.abs(x / y - 1) <= t;
-    const worstOf = (xs, ys) => Math.max(...xs.map((x, a) => (ys[a] ? Math.abs(x / ys[a] - 1) : 0)));
+    // Every value that Tables 32.7, 32.8, C.7, C.8 and C.9 print, at its figures.
+    const rounds = (x, y, fig) => { const e = 10 ** (Math.floor(Math.log10(Math.abs(y))) - fig + 1); return Math.round(x / e) === Math.round(y / e); };
     const MODE = { Unattached: 'u', Nucleation: 'n', Accumulation: 'a' };
-    const c8 = (co, series, tol) => ref.tableC8.filter((row) => row.series.startsWith(series) && row.e_Sv_per_Bq[0] != null)
-      .map((row) => [row.nuclide, row.mode, worstOf(co.e[row.nuclide][MODE[row.mode]], row.e_Sv_per_Bq), tol(row)]);
-    const radon = await radonCoefficients(d103, 'radon', coefficients103, AGES_103, buildChain);
-    const r = radonDoses(d103, radon);
-    const T7 = ref.table32_7;
-    check('radon progeny in homes: dose per exposure within 2 % of Table 32.7 at every age', worstOf(r.progeny, T7.progeny_mSv_per_mJ_h_m3) <= 0.02, r.progeny.map((x) => x.toFixed(2)).join(' '));
-    check('radon gas and progeny: within 3 % of Table 32.7 (mSv per Bq h m⁻³ at F = 0.4)', worstOf(r.total.map((x) => x * 1e3), T7.total_mSv_per_Bq_h_m3) <= 0.03, r.total.map((x) => (x * 1e3).toExponential(2)).join(' '));
-    check('radon gas alone: Sv per Bq and per exposure within 5 % of Table C.7', worstOf(radon.gas, ref.tableC7.radon_Sv_per_Bq) <= 0.05 && worstOf(r.gas.map((x) => x * 1e3), ref.tableC7.radon_mSv_per_Bq_h_m3) <= 0.05);
-    const rc8 = c8(radon, 'Radon', () => 0.05);
-    check('radon progeny, each nuclide and mode within 5 % of Table C.8', rc8.every(([, , w, t]) => w <= t), rc8.filter(([, , w, t]) => w > t).map(([n, m, w]) => `${n} ${m} ${(100 * w).toFixed(1)} %`).join(', '));
-    const C9 = ref.tableC9.mSv_per_mJ_h_m3;
-    check('radon progeny by mode within 5 % of Table C.9 (a, b, c)', ['u', 'n', 'a'].every((m, i) => worstOf(r.D[m], C9['abc'[i]]) <= 0.05), ['u', 'n', 'a'].map((m) => r.D[m].map((x) => x.toFixed(1)).join(' ')).join(' | '));
-    const thoron = await radonCoefficients(d103, 'thoron', coefficients103, AGES_103, buildChain);
-    const t = radonDoses(d103, thoron);
-    check('thoron progeny in homes: within 6 % of Table 32.8 (nSv per Bq h m⁻³ of EEC; the accumulation mode’s σg 1.8 is not in Table C.1)', worstOf(t.perEEC.map((x) => x * 1e9), ref.table32_8.progeny_nSv_per_Bq_h_m3_EEC) <= 0.06, t.perEEC.map((x) => (x * 1e9).toFixed(1)).join(' '));
-    const tc8 = c8(thoron, 'Thoron', (row) => (row.mode === 'Accumulation' ? 0.12 : 0.06));
-    check('thoron progeny, each nuclide and mode within 6 % of Table C.8 (accumulation 12 %)', tc8.every(([, , w, tol]) => w <= tol), tc8.map(([n, m, w]) => `${n} ${m} ${(100 * w).toFixed(1)} %`).join(', '));
-    check('thoron gas alone within 5 % of Table C.7', worstOf(thoron.gas, ref.tableC7.thoron_Sv_per_Bq) <= 0.05 && worstOf(t.gas.map((x) => x * 1e3), ref.tableC7.thoron_mSv_per_Bq_h_m3) <= 0.05);
+    const T7 = ref.table32_7, T8 = ref.table32_8, C7 = ref.tableC7, C9 = ref.tableC9;
+    const groups = {
+      '32.7': [[r.gas.map((x) => x * 1e3), T7.gas_mSv_per_Bq_h_m3, 2], [r.gasPerPAE, T7.gas_mSv_per_mJ_h_m3, 2], [r.progenyPerGas.map((x) => x * 1e3), T7.progeny_mSv_per_Bq_h_m3, 3],
+        [r.progeny, T7.progeny_mSv_per_mJ_h_m3, 3], [r.total.map((x) => x * 1e3), T7.total_mSv_per_Bq_h_m3, 2], [r.totalPerPAE, T7.total_mSv_per_mJ_h_m3, 2], [r.totalPerPAE.map((x) => x * MJ_PER_WLM_RN), T7.total_mSv_per_WLM, 2]],
+      '32.8': [[t.perEEC.map((x) => x * 1e9), T8.progeny_nSv_per_Bq_h_m3_EEC, 2], [t.progeny, T8.progeny_mSv_per_mJ_h_m3, 2], [t.perWLM, T8.progeny_mSv_per_WLM, 2]],
+      'C.7': [[radon.gas, C7.radon_Sv_per_Bq, 2], [r.gas.map((x) => x * 1e3), C7.radon_mSv_per_Bq_h_m3, 2], [thoron.gas, C7.thoron_Sv_per_Bq, 2], [t.gas.map((x) => x * 1e3), C7.thoron_mSv_per_Bq_h_m3, 2]],
+      'C.8': ref.tableC8.filter((row) => row.e_Sv_per_Bq[0] != null).map((row) => [(row.series.startsWith('Radon') ? radon : thoron).e[row.nuclide][MODE[row.mode]], row.e_Sv_per_Bq, 2]),
+      'C.9': ['a', 'b', 'c'].flatMap((k, i) => [[r.D['una'[i]], C9.mSv_per_mJ_h_m3[k], 2], [r.D['una'[i]].map((x) => x * EEC_J_PER_BQ_RN.radon * 1e9), C9.nSv_per_Bq_h_m3_EEC[k], 2]]),
+    };
+    const tally = {}, off = [];
+    for (const [g, cols] of Object.entries(groups)) {
+      tally[g] = [0, 0];
+      for (const [xs, ys, fig] of cols) xs.forEach((x, a) => { tally[g][1]++; if (rounds(x, ys[a], fig)) tally[g][0]++; else off.push(Math.abs(x / ys[a] - 1)); });
+    }
+    const n = Object.values(tally).reduce((s, [, m]) => s + m, 0), k = Object.values(tally).reduce((s, [h]) => s + h, 0);
+    check('radon and thoron at home: the radon progeny’s doses per exposure at Table 32.7’s three figures at every age (3.24, 3.81, 3.67, 4.29, 3.68 and 4.19 mSv per mJ h m⁻³)',
+      r.progeny.every((x, a) => rounds(x, T7.progeny_mSv_per_mJ_h_m3[a], 3)), r.progeny.map((x) => x.toFixed(3)).join(' '));
+    check('radon and thoron at home: the thoron progeny’s (Table 32.8), the gases’ (Table C.7) and those of each nuclide in each mode (Table C.8) at their two figures, every value',
+      ['32.8', 'C.7', 'C.8'].every((g) => tally[g][0] === tally[g][1]), JSON.stringify(tally));
+    check(`radon and thoron at home: ${k} of the ${n} values of Tables 32.7, 32.8, C.7, C.8 and C.9 rounded to as printed, the other ${n - k} within ${(100 * Math.max(...off)).toFixed(1)} % (Help says 191 of 198, the others within 1.6 %)`,
+      k === 191 && n === 198 && Math.max(...off) <= 0.016, JSON.stringify(tally));
   }
 }
 
