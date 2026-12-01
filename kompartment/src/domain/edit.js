@@ -1589,22 +1589,13 @@ function readsClock(text) {
  * @returns {{constant: boolean, why: string, because: string|null}} `because`
  *   is the block the answer turns on, when it is a block
  */
-export function constancy(project, name, graph = null) {
+export function constancy(project, name, graph = null, context = null) {
 	const found = findBlock(project, name);
 	if (!found) return { constant: false, why: 'no such block', because: null };
 
-	// Who reads whom, once for the whole walk: the caller may be asking about
-	// every block in the model in turn, and this is the expensive half.
-	const reads = graph ?? readsGraph(project);
-	// `allBlocks` tags each one with the collection it came from, which is the
-	// kind: the raw model has no field for it.
-	const kindOf = new Map(allBlocks(project).map((b) => [qualifiedName(b), b.kind]));
-
-	const clockOf = new Map();
-	forEachEquation(project, (text, system, block) => {
-		if (readsClock(text)) clockOf.set(qualifiedName(block), true);
-		return undefined;
-	});
+	// What it reads of the whole model, which does not depend on the block
+	// asked about: see `constancyContext`.
+	const { reads, kindOf, clockOf } = context ?? constancyContext(project, null, graph);
 
 	const seen = new Map();
 	const walk = (at, trail) => {
@@ -1656,6 +1647,31 @@ export function constancy(project, name, graph = null) {
 }
 
 /**
+ * What `constancy` reads of the whole model, whichever block it is asked
+ * about: who reads whom, what kind each block is, and which of them read the
+ * clock. Worked out once by a caller asking about many blocks of one state of
+ * the model -- see `modelFacts` -- since it is nearly all of what an answer
+ * costs, and handed in.
+ *
+ * @param {Array|null} [links] `influences(project)`, when the caller has it
+ * @param {Map|null} [graph] who reads whom, when the caller has that instead
+ */
+export function constancyContext(project, links = null, graph = null) {
+	// Who reads whom, once for the whole walk: the caller may be asking about
+	// every block in the model in turn, and this is the expensive half.
+	const reads = graph ?? readsGraph(project, links);
+	// `allBlocks` tags each one with the collection it came from, which is the
+	// kind: the raw model has no field for it.
+	const kindOf = new Map(allBlocks(project).map((b) => [qualifiedName(b), b.kind]));
+	const clockOf = new Map();
+	forEachEquation(project, (text, system, block) => {
+		if (readsClock(text)) clockOf.set(qualifiedName(block), true);
+		return undefined;
+	});
+	return { reads, kindOf, clockOf };
+}
+
+/**
  * `constancy`'s reason as plain text: `{}` filled in with the block it names.
  *
  * @param {{why: string, because: string|null}} answer
@@ -1694,9 +1710,9 @@ const DEPENDENCY_WHY = {
 };
 
 /** `influences` as a lookup from a block to everything it reads. */
-function readsGraph(project) {
+function readsGraph(project, links = null) {
 	const reads = new Map();
-	for (const { from, to } of influences(project)) {
+	for (const { from, to } of links ?? influences(project)) {
 		if (!reads.has(to)) reads.set(to, new Set());
 		reads.get(to).add(from);
 	}
@@ -2592,6 +2608,67 @@ export function referencesToAny(project, names) {
 		}
 	}
 	return out;
+}
+
+/**
+ * What the model says about itself as a whole, each answer worked out the
+ * first time it is asked for and kept: for a caller asking many questions of
+ * one state of the model.
+ *
+ * Every one of these reads the whole model -- tokenising every equation, on a
+ * model of ten thousand blocks tens of milliseconds each -- and the views ask
+ * them over and over of a model that has not changed: the Information view on
+ * every click, and the problem scan after every move. Nothing here depends on
+ * where a block is drawn, how it looks or what a view shows, so a holder may
+ * keep one across edits of those, and must take a new one after any other
+ * edit (see `modelFacts` in ../ui/app.js). Each answer is the one the function
+ * named beside it gives.
+ */
+export function modelFacts(project) {
+	const memo = new Map();
+	const once = (key, make) => {
+		if (!memo.has(key)) memo.set(key, make());
+		return memo.get(key);
+	};
+	const facts = {
+		project,
+		/** `leftOutOfRun`. */
+		leftOut: () => once('leftOut', () => leftOutOfRun(project)),
+		/** `implicitlyDisabled`. */
+		implicit: () => once('implicit', () => implicitlyDisabled(project)),
+		/** `influences`. */
+		influences: () => once('influences', () => influences(project)),
+		/** `knownNames`, and `blockIndex`: what a unit check of one block is handed. */
+		known: () => once('known', () => knownNames(project)),
+		index: () => once('index', () => blockIndex(project)),
+		/** `allEquationProblems`. */
+		equationProblems: () => once('equations', () => allEquationProblems(project)),
+		/** `allEquationProblems(project, {only: name})`: the same scan, filed by block. */
+		equationProblemsOf: (name) => once('equationsByBlock', () => {
+			const by = new Map();
+			for (const p of facts.equationProblems()) {
+				if (!by.has(p.name)) by.set(p.name, []);
+				by.get(p.name).push(p);
+			}
+			return by;
+		}).get(name) ?? [],
+		/** `allUnitProblems`. */
+		unitProblems: () => once('units', () => allUnitProblems(project)),
+		/**
+		 * `referencesTo`. Every block's, in one walk of the model the first
+		 * time any is asked for: for a block's own name the answer is the one
+		 * asking about it alone gives, since what a name resolves to depends
+		 * on which blocks exist and not on what is being looked for.
+		 */
+		referencesTo: (name) => {
+			const all = once('references', () => referencesToAny(project, blockNames(project)));
+			return all.get(name) ?? referencesTo(project, name);
+		},
+		/** `constancy`. */
+		constancy: (name) => constancy(project, name, null,
+			once('constancy', () => constancyContext(project, facts.influences()))),
+	};
+	return facts;
 }
 
 /* --- what the integration depends on ------------------------------------ */
@@ -4795,9 +4872,39 @@ export function systems(project) {
 
 /** The blocks of one sub-system: its own, or everything beneath it. */
 export function blocksIn(project, system = '', { deep = false } = {}) {
-	return allBlocks(project).filter((b) => (deep
-		? isWithin(systemOf(b), system)
-		: systemOf(b) === system));
+	// What `allBlocks` would give, less what is elsewhere -- chosen before it
+	// is copied rather than after, since a sub-system is usually a small part
+	// of the model it is in.
+	const out = [];
+	for (const kind of KINDS) {
+		for (const b of project[kind] ?? []) {
+			const at = systemOf(b);
+			if (deep ? isWithin(at, system) : at === system) out.push({ ...b, kind: SINGULAR[kind], _collection: kind });
+		}
+	}
+	return out;
+}
+
+/**
+ * How many blocks each sub-system directly inside `system` holds, however
+ * deep, by path: `blocksIn(project, child, {deep: true}).length` for every
+ * child at once, in one pass over the model rather than one per child. A
+ * child with nothing in it is not in the map.
+ */
+export function blockCounts(project, system = '') {
+	const counts = new Map();
+	const prefix = system ? `${system}.` : '';
+	for (const kind of KINDS) {
+		for (const b of project[kind] ?? []) {
+			const at = systemOf(b);
+			if (!at || at === system || (prefix && !at.startsWith(prefix))) continue;
+			const rest = at.slice(prefix.length);
+			const cut = rest.indexOf('.');
+			const child = prefix + (cut < 0 ? rest : rest.slice(0, cut));
+			counts.set(child, (counts.get(child) ?? 0) + 1);
+		}
+	}
+	return counts;
 }
 
 /** The sub-systems directly inside `system`. */
@@ -8420,13 +8527,14 @@ function hasEnds(block) {
  * null endpoint -- contributes nothing, and the transfer takes the other end's
  * dimensions whole, as the dimension rule does for a source/sink.
  *
+ * @param {Map} [index] from `blockIndex`, for a caller asking about many fluxes
  * @returns `{ dims, shared }`, or null when the ends do not correspond and
  *   there is no rule to follow.
  */
-export function transferDims(project, block, lists = indexLists(project)) {
+export function transferDims(project, block, lists = indexLists(project), index = null) {
 	const endDims = (name) => {
 		if (name == null) return null;
-		const found = findBlock(project, name);
+		const found = findBlock(project, name, index);
 		if (!found || !HOLDS_INVENTORY.has(found.kind)) return null;
 		// Its own dimensions, never this rule again: a transfer's end is a
 		// compartment or a path, and neither is a connection.
@@ -8678,9 +8786,15 @@ export function syncTransferDimensions(project) {
 	// connected to, and the transfers to and from it then take theirs from
 	// the chain, so the order is the order of the dependency.
 	changed.push(...syncTransportInheritance(project, lists));
+	// And every block by its name, once: each flux asks after both of its
+	// ends, and finding each by walking the model was a quarter of a second
+	// of every edit -- a move included -- on a model of seven thousand
+	// transfers. Nothing below renames or adds a block, and the index holds
+	// the blocks themselves, so it reads what the chains have just changed.
+	const index = blockIndex(project);
 	for (const collection of ['transfers', 'inflows']) {
 		for (const block of project[collection] ?? []) {
-			const shared = transferDims(project, block, lists);
+			const shared = transferDims(project, block, lists, index);
 			// The ends do not correspond -- a flux into a block of fewer
 			// dimensions, which is a reduction and this tool's own. There is
 			// no rule to apply, so what the model says stands.

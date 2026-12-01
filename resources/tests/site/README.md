@@ -1387,6 +1387,55 @@ hover and never gives the pointer capture a drag asks for. And a menu opened
 low in the window is cut to the room there and scrolls, so an item is brought
 into sight before it is clicked.
 
+## test-chrome-kompartment-canvasmap.py
+
+Kompartment's diagram on a big sub-system: what is drawn, how far out, and the
+map in the corner.
+
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-canvasmap.py    # expect 14/14
+
+Only what is in view, or nearly, is in the document at a time, in the order it
+was drawn (`_cull` in `kompartment/src/ui/graph.js`); the zoom goes below 25%
+only where the diagram needs it to be seen whole, without words below 25%; and
+while some of the diagram is out of view a map of all of it sits in the corner
+(`kompartment/src/ui/canvasmap.js`). On a model of 140 blocks laid out over
+4,800 by 3,000, made in the test, with real presses, drags and the wheel:
+fitted, all of it is in the document, wordless, with no map; at 100% only what
+is near the view is, in order, with words and a map as wide as the diagram; two
+pans bring in what comes into view, in its place; a press on the map centres
+that place, a drag of the view's mark moves the view with it, and the wheel
+over the map zooms about the middle of the view and nothing else; × puts the
+map away and Canvas ▸ Show map brings it back; a block dragged draws again only
+the lines and influence arrows at it, which are checked against a whole drawing
+before the block is let go; a picture taken at 100% has every block and line
+and no arrow the screen does not show; the zoom out stops where the diagram
+fits twice over; and a block selected out of view is kept in the document.
+
+The pan is made twice on purpose: what has gone out of view stays in the
+document out to three fifths of the view's size beyond it, so that a pan along
+an edge does not take things out and put them back at every step, and one short
+pan brings nothing new in.
+
+## test-chrome-kompartment-rail.py
+
+Kompartment's left panel keeping up with a selection without drawing itself
+again.
+
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-rail.py    # expect 7/7
+
+A click on the diagram marks the block's row in the tree as it is drawn
+(`markTreeSelection` in `kompartment/src/ui/tree.js`), and the Information view
+reads the model's facts kept while the model is unchanged (`modelFacts` in
+`kompartment/src/ui/app.js`). On a model of two sub-systems made in the test,
+with real presses: a click on a block marks its row, selected and described,
+and a second click moves the mark onto rows that are the same elements as
+before -- a property put on a row survives it; a ⌘-click on a row then adds to
+the selection on screen and not to the one the tree was drawn with; a block
+whose sub-system's row is folded is revealed, the tree drawn again with it open;
+a block dragged on the diagram leaves the tree as it is, and the next click is
+still marked on it; an edit that adds a block draws the tree again, with the new
+row, and the Information view of the block it reads lists it under Used by.
+
 ## test-chrome-kompartment-switched-off.py
 
 Kompartment's per-index values for an index that is switched off.

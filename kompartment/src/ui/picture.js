@@ -131,6 +131,13 @@ function walk(live, clone, drop) {
 	if (live.nodeType !== 1) return;
 	if (isChrome(live)) { drop.push(clone); return; }
 	const cs = getComputedStyle(live);
+	// A group the screen does not draw is not drawn in the picture either.
+	// The influence arrows of the blocks not selected, under Show ▸
+	// Influences ▸ selected, are all in the document and hidden by a rule,
+	// and the copy keeps neither the rule nor the class it reads: a picture
+	// of a sub-system of four hundred blocks came out under a mesh of a
+	// thousand arrows its screen did not show.
+	if (live.tagName === 'g' && cs.display === 'none') { drop.push(clone); return; }
 	const textish = TEXTISH.has(live.tagName);
 	const parts = [];
 	for (const prop of INLINE_PROPS) {

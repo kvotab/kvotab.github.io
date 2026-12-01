@@ -34,6 +34,12 @@ import { paintSwatch } from './chart.js';
 /** The last block the tree scrolled to, so it only chases a *new* selection. */
 let lastRevealed = null;
 
+/**
+ * The tree last drawn into each host, for `markTreeSelection`: the model and the
+ * folds it was drawn with, its rows, and the selection its rows read.
+ */
+const drawnTrees = new WeakMap();
+
 /** What each of the sample's marks says, on hover. */
 const SAMPLE_TITLE = {
 	kept: 'An endpoint the probabilistic run kept: every realisation of it is held, '
@@ -108,7 +114,13 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 		|| !!filter?.only;
 	const current = hooks.currentSystem ?? '';
 
-	const pickedNames = hooks.picked ?? (selection?.name ? [selection.name] : []);
+	// What is selected, kept in one place that every row's handlers read when
+	// they run, rather than copied into each of them as it is drawn: a new
+	// selection is then marked on the rows as they stand (`markTreeSelection`),
+	// which on a sub-system of a thousand rows is what a click on the diagram
+	// costs instead of drawing the whole tree again.
+	const sel = { names: hooks.picked ?? (selection?.name ? [selection.name] : []), selection };
+	sel.set = new Set(sel.names);
 
 	// What the sample on screen holds -- `kept` or `varied` by block -- and the
 	// sub-systems that hold any of it, so a folded one says so: on a model of
@@ -134,27 +146,9 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 	// for a selection of several: scrolling to whichever one happens to be
 	// primary would drag the panel away from what is being done to the group.
 	const chasing = !!selection?.name && selection.name !== lastRevealed
-		&& pickedNames.length <= 1;
+		&& sel.names.length <= 1;
 	if (chasing) {
-		for (const s of scopeChain(parentOf(selection.name))) state.open.add(s);
-		// ...and the groups it is filed under, at every level on the way.
-		const index = ed.groupIndex(project);
-		if (index.size) {
-			const found = ed.findBlock(project, selection.name);
-			const name = ed.isGroupId(selection.name) ? null : selection.name;
-			if (name) {
-				for (const c of ed.containersOf(project, name, index, { block: found?.block ?? null })) {
-					if (ed.isGroupId(c)) state.open.add(c);
-				}
-			} else {
-				for (const g of ed.groupChain(index, index.get(selection.name)?.parent ?? null)) state.open.add(g);
-				const system = ed.groupSystem(selection.name);
-				for (const s of scopeChain(system)) state.open.add(s);
-				for (const c of system ? ed.containersOf(project, system, index) : []) {
-					if (ed.isGroupId(c)) state.open.add(c);
-				}
-			}
-		}
+		for (const key of revealKeys(project, selection.name)) state.open.add(key);
 	}
 
 	const draw = () => {
@@ -169,6 +163,7 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 		// clicked, along with the double-click on its way, went out of view.
 		const scrolled = host.querySelector('.tree')?.scrollTop ?? 0;
 		host.replaceChildren();
+		drawnTrees.delete(host);
 
 		// Narrowed, as a pinned answer narrows: on top of whatever the search
 		// leaves, and pruning the sub-systems that hold none of it.
@@ -353,6 +348,10 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 			rows.push({
 				el: node,
 				key: spec.key,
+				// The name selecting this row selects, if any, and whether it
+				// can be the one the panels describe: see `markTreeSelection`.
+				pick: spec.pick ?? null,
+				primary: !!spec.primary,
 				selectable: !!spec.selectable,
 				depth,
 				expandable: !!spec.expandable,
@@ -422,7 +421,6 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 
 		// Several blocks can be selected on the diagram at once; the tree marks
 		// all of them, and the inspector shows the one named by `selection`.
-		const picked = new Set(pickedNames);
 		// The blocks on screen in the order they are drawn, which is the order
 		// a shift-click means by "everything between".
 		const order = [];
@@ -433,13 +431,13 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 		 * at once.
 		 */
 		const tickBlocks = (b, ev) => {
-			const names = picked.has(b.name) && pickedNames.length > 1 ? pickedNames : [b.name];
+			const names = sel.set.has(b.name) && sel.names.length > 1 ? sel.names : [b.name];
 			pick.toggleBlocks(names, ev);
 		};
 
 		const addBlock = (b, depth, { prefix = '', full = false } = {}) => {
 			if (!room()) { hidden += 1; return; }
-			const selected = picked.has(b.name);
+			const selected = sel.set.has(b.name);
 			const held = sampled?.get(b.name) ?? null;
 			// The rows of the Endpoints section are the same blocks again, and
 			// "everything between" two rows means the tree below it.
@@ -453,6 +451,8 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 			const r = row(depth, {
 				key,
 				markName: b.name,
+				pick: b.name,
+				primary: true,
 				kind: b.kind,
 				name: b.block.name,
 				symbol: hasSymbol(b.block) ? b.block.symbol : null,
@@ -483,14 +483,14 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 					if (pick && all && (ev?.metaKey || ev?.ctrlKey) && !ev?.shiftKey) {
 						pick.toggle(all.items.map((it) => it.i), ev);
 					}
-					choose(b, ev, order, pickedNames, hooks);
+					choose(b, ev, order, sel.names, hooks);
 				},
 				onOpen2: () => hooks.onOpenSettings?.(b.name),
 				onMenu: (ev) => {
 					// Not part of the group: the menu is about this one, so
 					// this one becomes the selection first, exactly as on the
 					// diagram.
-					if (!picked.has(b.name)) {
+					if (!sel.set.has(b.name)) {
 						hooks.onSelect?.({ kind: b.kind, name: b.name }, [b.name]);
 					}
 					hooks.onContextMenu?.(b.name, ev);
@@ -506,14 +506,14 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 				// is nowhere to drop it that would mean anything. Dragged as
 				// part of a selection that holds them, it travels with them.
 				onDragStart: () => {
-					const names = picked.has(b.name) && pickedNames.length > 1
-						? [...pickedNames]
+					const names = sel.set.has(b.name) && sel.names.length > 1
+						? [...sel.names]
 						: [b.name];
 					return ed.canTravel(project, names) ? names : [];
 				},
 			});
 			if (selected) r.setAttribute('aria-selected', 'true');
-			if (b.name === selection?.name) r.classList.add('is-primary');
+			if (b.name === sel.selection?.name) r.classList.add('is-primary');
 			r.title = `${b.name} — ${(ed.roleLabel(project, b.block) ?? b.kind).replace(/_/g, ' ').toLowerCase()}`
 				+ (hasSymbol(b.block) ? `, shown as ${symbolText(b.block.symbol)}` : '')
 				+ (held ? `\n${SAMPLE_TITLE[held]}` : '');
@@ -565,10 +565,12 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 		function addGroup(g, depth) {
 			if (!room()) { hidden += g.deep; return; }
 			const open = expanded(g.id);
-			const selected = picked.has(g.id);
+			const selected = sel.set.has(g.id);
 			order.push({ name: g.id, kind: 'group' });
 			const r = row(depth, {
 				key: g.id,
+				pick: g.id,
+				primary: true,
 				kind: 'group',
 				name: g.name,
 				count: g.deep,
@@ -577,15 +579,15 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 				selectable: true,
 				cls: `trow-mgroup${selected ? ' is-selected' : ''}`,
 				onOpen: (want) => { toggle(state, g.id, want); draw(); },
-				onPick: (ev) => choose({ name: g.id, kind: 'group' }, ev, order, pickedNames, hooks),
+				onPick: (ev) => choose({ name: g.id, kind: 'group' }, ev, order, sel.names, hooks),
 				// Shown on the diagram, as a sub-system's row opens it there.
 				onOpen2: () => hooks.onShowGroup?.(g.id),
 				onMenu: (ev) => {
-					if (!picked.has(g.id)) hooks.onSelect?.({ kind: 'group', name: g.id }, [g.id]);
+					if (!sel.set.has(g.id)) hooks.onSelect?.({ kind: 'group', name: g.id }, [g.id]);
 					hooks.onContextMenu?.(g.id, ev);
 				},
-				onDragStart: () => (picked.has(g.id) && pickedNames.length > 1
-					? [...pickedNames]
+				onDragStart: () => (sel.set.has(g.id) && sel.names.length > 1
+					? [...sel.names]
 					: [g.id]),
 				onDrop: (names) => hooks.onGroupTo?.(names, g.id),
 				// What is on the group's own canvas and not already in it; a
@@ -594,7 +596,7 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 					&& names.some((n) => ed.groupOf(project, n) !== g.id),
 			});
 			if (selected) r.setAttribute('aria-selected', 'true');
-			if (g.id === selection?.name) r.classList.add('is-primary');
+			if (g.id === sel.selection?.name) r.classList.add('is-primary');
 			r.title = `Group ${g.name}${g.system ? ` in ${g.system}` : ''} — ${g.deep} block`
 				+ `${g.deep === 1 ? '' : 's'}, which keep their names. Double-click to show it on the diagram.`;
 			if (!open) return;
@@ -616,11 +618,12 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 			const here = node.count === 1 ? '1 block here' : `${node.count} blocks here`;
 			// A sub-system takes part in a selection like anything else in the
 			// tree, so it is one of the rows a range runs over.
-			const selected = !!node.path && picked.has(node.path);
+			const selected = !!node.path && sel.set.has(node.path);
 			if (node.path) order.push({ name: node.path, kind: 'system' });
 			const r = row(depth, {
 				key: node.path,
 				markName: node.path,
+				pick: node.path || null,
 				// A transport is its own kind of thing -- a sub-system that is
 				// also a block -- and wears its own icon here, as on the diagram.
 				kind: node.path && ed.isTransport(project, node.path) ? 'transport' : 'system',
@@ -647,7 +650,7 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 				// selection, and there would be no way to add one to a group.
 				onPick: (ev) => {
 					if (node.path && (ev?.shiftKey || ev?.metaKey || ev?.ctrlKey)) {
-						choose({ name: node.path, kind: 'system' }, ev, order, pickedNames, hooks);
+						choose({ name: node.path, kind: 'system' }, ev, order, sel.names, hooks);
 						return;
 					}
 					// Beside a chart the tree is where its lines are picked
@@ -663,7 +666,7 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 					// About this one, unless it is part of the group -- the
 					// same rule a block row follows, so the panels agree with
 					// the menu's own title.
-					if (node.path && !picked.has(node.path)) {
+					if (node.path && !sel.set.has(node.path)) {
 						hooks.onSelect?.({ kind: 'system', name: node.path }, [node.path]);
 					}
 					hooks.onContextMenu?.(node.path, ev);
@@ -675,8 +678,8 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 				// is not made draggable at all rather than starting a drag
 				// and cancelling it.
 				onDragStart: node.path
-					? () => (picked.has(node.path) && pickedNames.length > 1
-						? [...pickedNames]
+					? () => (sel.set.has(node.path) && sel.names.length > 1
+						? [...sel.names]
 						: [node.path])
 					: undefined,
 				// Where things are dropped. The root row is the way *out* of a
@@ -776,6 +779,7 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 		} else if (chasing && home?.el.classList.contains('is-selected')) {
 			home.el.scrollIntoView({ block: 'nearest' });
 		}
+		drawnTrees.set(host, { project, sel, state, rows, tree });
 	};
 
 	draw();
@@ -786,6 +790,81 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 	// would make the next shift-click take a range from nowhere.
 	if (anchorName && !ed.findBlock(project, anchorName)
 		&& !ed.systems(project).includes(anchorName)) anchorName = null;
+}
+
+/**
+ * What revealing a selected name opens: the sub-systems it is in, and the
+ * groups it is filed under at every level on the way -- in the order the
+ * drawing opens them.
+ */
+function revealKeys(project, selected) {
+	const keys = [...scopeChain(parentOf(selected))];
+	const index = ed.groupIndex(project);
+	if (!index.size) return keys;
+	const found = ed.findBlock(project, selected);
+	const name = ed.isGroupId(selected) ? null : selected;
+	if (name) {
+		for (const c of ed.containersOf(project, name, index, { block: found?.block ?? null })) {
+			if (ed.isGroupId(c)) keys.push(c);
+		}
+	} else {
+		for (const g of ed.groupChain(index, index.get(selected)?.parent ?? null)) keys.push(g);
+		const system = ed.groupSystem(selected);
+		for (const s of scopeChain(system)) keys.push(s);
+		for (const c of system ? ed.containersOf(project, system, index) : []) {
+			if (ed.isGroupId(c)) keys.push(c);
+		}
+	}
+	return keys;
+}
+
+/**
+ * Marks a new selection on the tree as it is drawn, as drawing it again with
+ * that selection would: the rows selected, the one the panels describe, the
+ * row Tab lands on, and a block selected elsewhere scrolled into view. The
+ * rows' handlers read the selection from where this puts it, so a shift-click
+ * or a drag after it acts on it.
+ *
+ * A click changes nothing else the tree shows, and on a sub-system of a
+ * thousand rows drawing them all again was most of what a click cost. False,
+ * having changed nothing, when this cannot stand in for a drawing: the tree in
+ * `host` is not one of this model, or the selection is a new one in a
+ * sub-system or a group that is closed, which revealing it would open -- then
+ * the caller draws the tree.
+ */
+export function markTreeSelection(host, project, selection, picked = null) {
+	const t = drawnTrees.get(host);
+	if (!t || t.project !== project || !t.tree.isConnected || !host.contains(t.tree)) return false;
+	const names = picked ?? (selection?.name ? [selection.name] : []);
+	const chasing = !!selection?.name && selection.name !== lastRevealed && names.length <= 1;
+	if (chasing && revealKeys(project, selection.name).some((key) => !t.state.open.has(key))) return false;
+	t.sel.names = names;
+	t.sel.set = new Set(names);
+	t.sel.selection = selection;
+	for (const r of t.rows) {
+		if (r.pick == null) continue;
+		const on = t.sel.set.has(r.pick);
+		r.el.classList.toggle('is-selected', on);
+		if (on) r.el.setAttribute('aria-selected', 'true');
+		else r.el.removeAttribute('aria-selected');
+		if (r.primary) r.el.classList.toggle('is-primary', r.pick === selection?.name);
+	}
+	// The row Tab lands on, and the scroll, as the drawing leaves them.
+	const focused = host.contains(document.activeElement) ? document.activeElement.dataset?.key : null;
+	const home = t.rows.find((r) => r.el.classList.contains('is-selected')) ?? t.rows[0];
+	for (const r of t.rows) r.el.tabIndex = -1;
+	if (home) home.el.tabIndex = 0;
+	if (focused) {
+		const back = t.rows.find((r) => r.el.dataset.key === focused);
+		if (back) {
+			for (const r of t.rows) r.el.tabIndex = -1;
+			back.el.tabIndex = 0;
+		}
+	} else if (chasing && home?.el.classList.contains('is-selected')) {
+		home.el.scrollIntoView({ block: 'nearest' });
+	}
+	lastRevealed = selection?.name ?? null;
+	return true;
 }
 
 function toggle(state, key, want) {

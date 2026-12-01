@@ -119,7 +119,10 @@ export function isValidPath(path) {
 export function systemPaths(project, blocks = null) {
 	const seen = new Set();
 	const add = (path) => {
-		if (!path) return;
+		// A path seen before came with its ancestors. Ten thousand blocks
+		// share a few dozen paths, and splitting and joining each one again
+		// was most of what drawing one sub-system of a big model cost.
+		if (!path || seen.has(path)) return;
 		// A nested path implies its ancestors.
 		const p = parts(path);
 		for (let i = 1; i <= p.length; i++) seen.add(p.slice(0, i).join(SEPARATOR));
@@ -129,7 +132,11 @@ export function systemPaths(project, blocks = null) {
 	// its own list, so that the list of paths can stay a list of paths. See
 	// ./transport.js.
 	for (const s of project?.transports ?? []) add(typeof s === 'string' ? s : s?.name);
-	for (const b of blocks ?? allBlocks(project)) add(systemOf(b));
+	if (blocks) {
+		for (const b of blocks) add(systemOf(b));
+	} else {
+		for (const kind of COLLECTIONS) for (const b of project?.[kind] ?? []) add(systemOf(b));
+	}
 	return [...seen].sort((a, b) => parts(a).length - parts(b).length || a.localeCompare(b));
 }
 

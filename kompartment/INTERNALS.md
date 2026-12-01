@@ -94,6 +94,7 @@ exercise `domain/` and `sim/` directly, which is why they can be plain Node.
 | `src/ui/panelinfo.js`, `src/ui/blockinfo.js`, `src/ui/dialoginfo.js` | The same for the left panel's parts and the Index lists and JSON tabs, each kind of block's settings window, and every dialog |
 | `src/ui/graph.js` | The diagram, in SVG |
 | `src/ui/canvasbar.js` | The bar over the top of the diagram: the canvas menu's most-used parts, a click away. See *The bar over the diagram* |
+| `src/ui/canvasmap.js` | The map in the corner of the diagram, while some of it is out of view. See *A big sub-system on the Build tab* |
 | `src/ui/matrix.js` | The transfer grid |
 | `src/ui/chart.js`, `src/ui/svgcanvas.js` | The chart on a canvas, and the same paint routine writing SVG |
 | `src/ui/chartplan.js` | What the Chart draws from what is picked: each block's lines, its panels and its total |
@@ -7904,6 +7905,185 @@ and Straighten the point that canvas owns. The keys follow a renamed block
 drops every canvas's point (`clearWaypoints`). A file written before this has
 only the one key, which is now the whole drawing's; its pipes start from their
 default places.
+
+## A big sub-system on the Build tab
+
+A sub-system of a model of ten thousand blocks can hold four hundred drawn
+blocks, two hundred lines and a thousand influence arrows, laid out over a
+plane a few hundred times the canvas's size. What the tab costs then is not
+the drawing of any one thing but the number of things, and what the views
+around the canvas work out about the whole model on every click. Five parts,
+each measured on such a sub-system.
+
+### Only what is in view is in the document
+
+`render` (src/ui/graph.js) still draws every block, line, arrow and group
+area, and notes each in `_drawn` -- one record per layer (`node`, `edge`,
+`frame`) holding its elements in the order drawn with the box each can reach
+in the model's coordinates: `nodeBox` (the body, the selection's glow, the
+connect handle, a sub-system's tab), `pathBox` (a line's control points, which
+the curve never leaves, grown by its label and the mark at a loose end), and a
+group's area. `_keep` adds to it; `_els(kind)` and `_nodeEl(name)` read it; and
+`_replace` puts an element drawn again in its old one's place in the order.
+
+`_cull`, run from `_applyView` (every step of a pan or a zoom), from `render`
+and from `_applySelection`, takes out of the document what lies outside the
+view grown by `CULL_FAR` (three fifths of its size on every side) and puts back
+what comes within `CULL_NEAR` (a quarter), walking each layer backwards so that
+an element going back is inserted before the next one in the document and the
+order -- what is drawn over what -- is the drawing's. The two margins keep a pan
+along an edge from taking things out and putting them back at every step. Never
+taken out: the blocks selected (`_pins`, which `_applySelection` collects; a
+drag moves them wherever they are), the node Tab lands on, the element with
+the keyboard, and what a drag of a group carries (`drag.pins`). The view comes
+from the camera and `_size`, which the ResizeObserver keeps, so that a pan does
+not ask the browser for a layout to find out; until the canvas has a size,
+nothing is taken out.
+
+Out of the document rather than hidden, for the zoom. A change of scale on the
+viewport `<g>` invalidates the layout of every element under it, displayed or
+not. Over thirty steps of a zoom at 100%, on the sub-system above, the layout
+was 158 ms with everything displayed, 163 ms with what is out of view set to
+`display: none`, and 17 ms with it out of the document; hiding saved only the
+paint (110 ms to 19).
+
+Everything that marks the drawing walks the record and not the document:
+selection, search, problem marks, a pending cut, the marks of a drop and of a
+connection's targets. A picture is of the whole diagram: `savePicture` calls
+`_showEverything`, which puts every element back in its place and the words
+with them, measures and copies, and then takes out again exactly what was out.
+
+### A drag draws only what it moves
+
+A drag calls `_redrawEdges` on every move of the pointer. Drawing every line
+and every influence arrow again there costs 57 ms a move on the sub-system
+above; `_redrawEdges(touched)` hands `_redrawSome` the names of what moved (a
+block's or a folded group's node, or a line whose own bend or loose end is
+being dragged), and only the lines with an end drawn there are drawn again,
+with the arrows at those or at the middle of a line drawn again: 4 ms a move.
+Nothing else about a line changes during a drag -- which lines there are, the
+bundle each is in, which of a block's loose ends each is -- and the last is
+kept with each line (`slot`, handed back as `_slot`), since it is counted in
+the order lines are drawn. For the arrows, `_influences` is the plan -- which
+arrows the canvas has, as the names they join -- and `_influenceElement` draws
+one from where its ends are now.
+
+The list of what reads what (`ed.influences`, every equation of the model
+tokenised) is kept across a drawing that changes no equation: one asked for by
+the diagram's own move, resize or regrouping (`_changed` with `layoutOnly`,
+which `setProject` reads as `_keepReads`), and going into a sub-system.
+
+### How far out
+
+`_minZoom` is 25%, or, on a sub-system too big to be seen whole at 25%, half
+the zoom at which it fits (`_fitZoom` of `_extentNow`, the drawing's extent
+kept per drawing), never below 1%; `fit` goes down to 1%. Below `WORDS_ZOOM`
+(25%) the root carries `is-far`: the blocks' and the lines' words are not
+displayed -- a name there is three pixels high, and laying the words out again
+at every step was most of what a zoom cost -- and outlines and lines are a pixel
+wide whatever the scale (`vector-effect: non-scaling-stroke`). A shape's words
+stay: a note is wrapped by measuring them.
+
+### The map
+
+`CanvasMap` (src/ui/canvasmap.js), made by `GraphEditor`'s constructor beside
+the bar, draws on a `<canvas>` from what the diagram has already worked out --
+`_nodes()`, `_frames`, `_shapes`, and each line's path from `_geo` as a
+`Path2D` -- rather than copying the SVG. It is shown while `_extentNow()` is not
+inside the view (a fitted diagram never is) and the canvas can spare the
+corner. `mapSize` gives it the drawing's aspect within about 220 by 160;
+`mapFrame` fits the drawing and the view together, and is held still while the
+view is dragged on the map so the map does not rescale under the pointer.
+`render` and a full redraw of the lines mark it stale (`changed`), a camera
+change only moves the view's mark (`moved`); both draw once a frame. Its
+colours are read off a stand-in element put in the overlay for the purpose --
+most blocks are out of the document, and what is out of it has no computed
+style -- and `usable` refuses a colour the canvas cannot read, which a canvas
+would otherwise ignore, drawing the next block in the last one's. Whether it is
+wanted is `localStorage['kompartment.canvasMap']`, as the bar's is; Canvas ▸
+Show map is its switch. Its wheel stops at the map, so the tab's own wheel does
+not zoom about the pointer as well.
+
+### The panel beside it
+
+A click on a block changes nothing about the model, yet the Information view
+has the whole model's answers to show for it: what reads what (inside
+`constancy` as well), what refers to the block, which equations are broken,
+what the run leaves out -- each a walk of every equation. And after a move on
+the diagram the problem scan runs, which builds a copy of the model with
+`Project` and checks every equation and unit, for answers a move cannot
+change.
+
+`ed.modelFacts(project)` (src/domain/edit.js) answers each of those the first
+time it is asked and keeps the answer: `leftOut`, `implicit`, `influences`,
+`equationProblems` and `equationProblemsOf(name)` (the scan filed by block,
+which is what asking about one block gives), `unitProblems`, `known` and
+`index` (what a unit check of one block is handed), `referencesTo(name)` (one
+`referencesToAny` walk for every block's name: what a name resolves to depends
+on which blocks exist, not on which is being asked about), and
+`constancy(name)`, from `constancyContext` -- who reads whom, each block's
+kind, which equations read the clock -- worked out once. Each answer is the
+function's own: test/run.js asks every one of them about every block of the
+bundled examples and of a model made to have sub-systems, blocks left out and a
+broken equation.
+
+app.js keeps one (`modelFacts()`) while `state.raw` is the same object and
+`state.rev` has not moved. Undo, a file and the JSON tab put a new object in
+`state.raw`; every edit moves `state.rev` but one marked `layoutOnly` -- a move,
+a size, a look, a group, a view's setting, a chart's -- and none of the kept
+answers depends on any of those: they read equations, names, units, switches
+and the index lists. `Project`'s own word on the model is kept with them
+(`buildFailure`), since it copies the whole model and reads nothing a
+layout-only edit changes either. `rescanProblems` reads the facts, so after a
+move it works out again only the warnings and the simulation settings' checks;
+the Information view is handed them (`hooks.facts`), and finds the blocks it
+names through their index rather than by walking the model.
+
+Drawing every row of every open sub-system again would be most of what a
+click costs, so the block tree's rows' handlers read the selection from one
+holder, `sel`, in `renderBlockTree` (src/ui/tree.js), rather than each keeping
+the one it was drawn with; `markTreeSelection` marks a new selection on the rows as drawn --
+selected, the one described, the row Tab lands on, a block selected elsewhere
+scrolled to -- and moves `sel`, so a ⌘-click or a drag after it acts on the
+selection on screen. It declines, and the rail draws the tree, when the
+selection is a new one in a sub-system or a group that is folded
+(`revealKeys`, which the drawing opens), and app.js does not ask it at all
+unless what the tree was drawn from -- the model's edits, the problem marks,
+the sub-system on the canvas, the tab and whether the chart's lines are picked
+in it (`treeDrawnFrom`, `treeInputs`) -- is unchanged. An edit that only moved
+something on the diagram says so (`geometry`, from the diagram's moves,
+resizes, bends, nudges, alignments and auto-layout): no row shows a position,
+so the tree is not drawn again and stays the one a selection is marked on.
+
+Underneath, four walks of the whole model are one or none:
+`systemPaths` stops at a path it has seen (its ancestors came with it, and ten
+thousand blocks share a few dozen paths), `blocksIn` chooses before it copies,
+`blockCounts` counts every child sub-system in one pass for the nodes' counts,
+and `syncTransferDimensions`, after every edit, finds each flux's two ends
+through `blockIndex` rather than by a search of the model each.
+
+### Measured
+
+On the sub-system above, in headless Chrome, as time on the page's main
+thread; the first column draws and asks for everything, the second as above.
+
+| | Everything | As above |
+|---|---|---|
+| Opening the sub-system | 270 ms | 100 ms |
+| Drawing it, as after any edit | 100 ms | 57 ms |
+| A pan at 100%, 60 steps | 450 ms | 176 ms |
+| A zoom at 100%, 30 steps | 470 ms | 158 ms |
+| A drag of a block, 30 moves, and the drop | 8.5 s | 1.0 s |
+| Three clicks on a block, each followed by one on the empty canvas | 1.9 s | 0.19 s |
+
+The drawing itself was checked against the drawing of everything, canvas by
+canvas -- every sub-system of a model of ten thousand blocks and of the bundled
+examples, the default view and one with parameters, every influence and the
+tooltips shown -- and the Information view against its own output for over a
+hundred blocks of every kind: the same markup. Tested in test/run.js (the
+record and `_cull` on stand-in elements, `pathBox`, the map's size and frame,
+`blockCounts`, the facts) and by resources/tests/site/test-chrome-kompartment-canvasmap.py
+and test-chrome-kompartment-rail.py.
 
 ## Apps on a model
 

@@ -341,7 +341,8 @@ export function panelTopic(key, ctx = {}) {
 					'**Show ▾** — which blocks are drawn, what is written along the transfers and the influence '
 					+ 'arrows, as Show on the canvas menu has them.',
 					'**− 100% +** and **Fit** — the zoom: out, back to the diagram’s own size, in, and all of '
-					+ 'it in view, below the bar.',
+					+ 'it in view, below the bar — as far out as that takes. Below 25% the blocks are drawn '
+					+ 'without their names.',
 					'The **lattice** and the **magnet** — the grid behind the diagram, and whether a drag lands '
 					+ 'on it. **Canvas ▾** has the rest of Canvas on the canvas menu, and **Picture ▾** saves '
 					+ 'the diagram as SVG, PNG or JPEG.',
@@ -353,6 +354,15 @@ export function panelTopic(key, ctx = {}) {
 				text: '**×** puts it away, and **Canvas ▸ Show toolbar** on the right-click menu brings it '
 					+ 'back. This browser remembers which, whatever model is open: it is not saved with the '
 					+ 'model.',
+			}, {
+				heading: 'The map',
+				list: [
+					'While some of the diagram is out of view, a map of all of it sits in the bottom-right '
+					+ 'corner, with the part in view marked on it.',
+					'**Press** on it to bring that place into view, **drag** to move the view about, '
+					+ '**scroll** to zoom. **×** in its corner puts it away, and **Canvas ▸ Show map** brings '
+					+ 'it back.',
+				],
 			}],
 			more: 'The bar over the diagram',
 		};

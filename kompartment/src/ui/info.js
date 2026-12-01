@@ -130,6 +130,14 @@ const DEFINING = {
  *   title bar. `onPopOut`, when it is in the rail: puts it in one.
  */
 export function renderInfo(host, project, selection, hooks = {}) {
+	// What the model says about itself as a whole -- what reads what, what the
+	// run leaves out, which equations are broken -- each worked out once: the
+	// caller's, kept while the model is unchanged, or one for this drawing.
+	// Every block page asks several of them, and each reads the whole model.
+	const facts = hooks.facts ?? ed.modelFacts(project);
+	// ...and handed on with the rest, to the pages drawn below and to this
+	// view drawn again when a list in it is opened.
+	if (!hooks.facts) hooks = { ...hooks, facts };
 	// The pane, kept separately because `host` is reassigned to the card's
 	// body further down and the closures up here mean the pane -- a class
 	// meant for the rail landed on the body instead, so closing the card left
@@ -319,7 +327,7 @@ export function renderInfo(host, project, selection, hooks = {}) {
 	// Left out of the run -- by its own switch, a sub-system's, or a
 	// compartment's -- nothing about it is checked, and this page says nothing
 	// is wrong with it rather than what would be: see `ed.leftOutOfRun`.
-	const quiet = ed.leftOutOfRun(project).has(qname);
+	const quiet = facts.leftOut().has(qname);
 
 	/**
 	 * A block, as something you can click to go there.
@@ -334,7 +342,7 @@ export function renderInfo(host, project, selection, hooks = {}) {
 	 * `S.k` written as a path stays a path.
 	 */
 	const link = (name, { text = null, icon = true } = {}) => {
-		const target = ed.findBlock(project, name);
+		const target = ed.findBlock(project, name, facts.index());
 		if (!target) {
 			return el('span', {
 				className: 'info-gone', title: `${name} is not in this model`,
@@ -407,7 +415,7 @@ export function renderInfo(host, project, selection, hooks = {}) {
 	} else {
 		// Switched off with its compartment, or aimed at one that is: the
 		// connection's own switch is on, so the diagram alone would not say.
-		const implied = ed.implicitlyDisabled(project);
+		const implied = facts.implicit();
 		const why = implied.get(qname);
 		const toOff = implied.get(`${qname}#to`);
 		if (why) {
@@ -449,7 +457,7 @@ export function renderInfo(host, project, selection, hooks = {}) {
 	// the block to find out about it, and "this equation will not parse" is
 	// the first thing about it. A unit mismatch is a warning further down --
 	// the model still runs -- and this is not: nothing runs until it is fixed.
-	const broken = ed.allEquationProblems(project, { only: qname });
+	const broken = facts.equationProblemsOf(qname);
 	for (const p of broken) {
 		host.append(el('p', { className: 'info-error' },
 			el('b', {}, `${p.field}${p.index
@@ -500,7 +508,7 @@ export function renderInfo(host, project, selection, hooks = {}) {
 			el('span', { className: 'info-label' }, label),
 			el('code', { className: 'info-code' },
 				...equationNodes(project, block[key], system, link))));
-		for (const w of quiet ? [] : ed.unitProblems(project, block, kind)) {
+		for (const w of quiet ? [] : ed.unitProblems(project, block, kind, { known: facts.known(), index: facts.index() })) {
 			// The field by the name the dialog gives it, where that differs
 			// from the key: `dydt` is the "dy/dt term" box.
 			const field = w.field === 'dydt' ? 'dy/dt term' : w.field;
@@ -745,7 +753,7 @@ export function renderInfo(host, project, selection, hooks = {}) {
 	// worth a line exactly where it cannot be answered by looking -- an
 	// expression whose shape gives away nothing about whether it moves.
 	if (kind !== 'parameter') {
-		const how = ed.constancy(project, qname);
+		const how = facts.constancy(qname);
 		const [before, after] = how.because ? how.why.split('{}') : [how.why, null];
 		host.append(line('Over time',
 			el('span', {}, how.constant ? 'Constant' : 'Varies'),
@@ -809,13 +817,13 @@ export function renderInfo(host, project, selection, hooks = {}) {
 	}
 
 	// --- what it is joined to ----------------------------------------------
-	const links = ed.influences(project);
+	const links = facts.influences();
 	const reads = [...new Set(links.filter((i) => i.to === qname).map((i) => i.from))];
 	// The fluxes have their lists above, with their directions.
-	const usedBy = ed.referencesTo(project, qname).filter((n) => !flows.has(n));
+	const usedBy = facts.referencesTo(qname).filter((n) => !flows.has(n));
 
-	if (reads.length) host.append(refList('Uses', reads, project, link, more));
-	if (usedBy.length) host.append(refList('Used by', usedBy, project, link, more));
+	if (reads.length) host.append(refList('Uses', reads, project, link, more, facts.index()));
+	if (usedBy.length) host.append(refList('Used by', usedBy, project, link, more, facts.index()));
 	if (!reads.length && !usedBy.length && !flows.size) {
 		host.append(el('p', { className: 'info-none' },
 			'Nothing reads this block, and it reads nothing.'));
@@ -1072,8 +1080,10 @@ function childSystemList(project, path, hooks, label) {
  * have about a part: not what is inside it, but what it is joined to.
  */
 function renderSystemInfo(host, project, path, hooks, more) {
+	// Every block it names found by name rather than by walking the model.
+	const byName = hooks.facts?.index() ?? null;
 	const link = (name) => {
-		const target = ed.findBlock(project, name);
+		const target = ed.findBlock(project, name, byName);
 		if (!target) return el('span', { className: 'info-gone' }, name);
 		const b = el('button', { className: 'info-link', type: 'button', title: name });
 		b.append(blockIcon(target.kind));
@@ -1180,7 +1190,11 @@ function renderSystemInfo(host, project, path, hooks, more) {
 	// What crosses the edge. A transfer lives with its donor, so one leaving
 	// is one held here whose receiver is not, and one arriving is held outside
 	// with a receiver in here.
-	const within = (name) => name != null && ed.isWithin(ed.parentOf(name), path);
+	// A name is in here when it starts with the path: what `isWithin` says of
+	// the name's own sub-system, without taking every name of every transfer
+	// in the model apart to find it.
+	const prefix = path ? `${path}.` : '';
+	const within = (name) => name != null && String(name).startsWith(prefix);
 	const out = [];
 	const into = [];
 	for (const conn of [...(project.transfers ?? []), ...(project.inflows ?? [])]) {
@@ -1195,7 +1209,7 @@ function renderSystemInfo(host, project, path, hooks, more) {
 		const box = el('div', { className: 'info-refs' },
 			el('div', { className: 'info-label' }, `${title} (${names.length})`));
 		longRows(box, names, (name) => {
-			const found = ed.findBlock(project, name);
+			const found = ed.findBlock(project, name, byName);
 			return el('div', { className: 'info-ref' }, link(name),
 				el('span', { className: 'info-ref-what' },
 					found ? summarise(found.collection, found.block) : ''));
@@ -1262,10 +1276,12 @@ function groupLine(project, id, hooks) {
  * name, so there is no `Named` to say.
  */
 function renderGroupInfo(host, project, id, hooks, more) {
+	// Every block it names found by name rather than by walking the model.
+	const byName = hooks.facts?.index() ?? null;
 	const index = ed.groupIndex(project);
 	const info = index.get(id);
 	const link = (name) => {
-		const target = ed.findBlock(project, name);
+		const target = ed.findBlock(project, name, byName);
 		if (!target) return el('span', { className: 'info-gone' }, name);
 		const b = el('button', { className: 'info-link', type: 'button', title: name });
 		b.append(blockIcon(target.kind));
@@ -1340,7 +1356,7 @@ function renderGroupInfo(host, project, id, hooks, more) {
 		const box = el('div', { className: 'info-refs' },
 			el('div', { className: 'info-label' }, `Blocks (${direct.blocks.length})`));
 		longRows(box, direct.blocks, (name) => {
-			const found = ed.findBlock(project, name);
+			const found = ed.findBlock(project, name, byName);
 			return el('div', { className: 'info-ref' }, link(name),
 				el('span', { className: 'info-ref-what' },
 					found ? summarise(found.collection, found.block) : ''));
@@ -1365,7 +1381,7 @@ function renderGroupInfo(host, project, id, hooks, more) {
 		const box = el('div', { className: 'info-refs' },
 			el('div', { className: 'info-label' }, `${title} (${names.length})`));
 		longRows(box, names, (name) => {
-			const found = ed.findBlock(project, name);
+			const found = ed.findBlock(project, name, byName);
 			return el('div', { className: 'info-ref' }, link(name),
 				el('span', { className: 'info-ref-what' },
 					found ? summarise(found.collection, found.block) : ''));
@@ -1512,11 +1528,11 @@ function overrideList(project, block, kind, dims, more) {
 	return box;
 }
 
-function refList(title, names, project, link, more) {
+function refList(title, names, project, link, more, byName = null) {
 	const box = el('div', { className: 'info-refs' },
 		el('div', { className: 'info-label' }, `${title} (${names.length})`));
 	longRows(box, names, (name) => {
-		const found = ed.findBlock(project, name);
+		const found = ed.findBlock(project, name, byName);
 		const row = el('div', { className: 'info-ref' }, link(name));
 		if (found) {
 			// Its unit, beside the name: an equation is arithmetic on

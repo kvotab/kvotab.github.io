@@ -8683,7 +8683,10 @@ test('a block\'s own problems are on the block, and the scan is not quadratic', 
 	const { readFileSync } = await import('node:fs');
 	const root = new URL('..', import.meta.url);
 	const info = readFileSync(new URL('src/ui/info.js', root), 'utf8');
-	assert(/allEquationProblems\(project, \{ only: qname \}\)/.test(info),
+	// Through the model's facts, kept while the model is unchanged: the scan
+	// filed by block, which is what asking about one block gives (see 'the
+	// model's facts are the answers of the functions they keep').
+	assert(/const broken = facts\.equationProblemsOf\(qname\);/.test(info),
 		'the Information view no longer asks about the block it is showing');
 	assert(/info-error/.test(info), 'nothing marks it as an error rather than a warning');
 	const css = readFileSync(new URL('css/app.css', root), 'utf8');
@@ -9287,7 +9290,11 @@ test('the diagram marks the block the model cannot run because of', async () => 
 	const apply = /_applyProblems\(\) \{([\s\S]*?)\n\t\}/.exec(graph)?.[1];
 	assert(apply, '_applyProblems is gone');
 	assert(/classList\.toggle\('has-problem'/.test(apply), 'nothing is marked');
-	assert(/data-edge/.test(apply), 'a connection with a broken rate is not marked');
+	// The lines' marks are their own method, which a drag that draws lines
+	// again calls too.
+	const edges = /_markEdgeProblems\(\) \{([\s\S]*?)\n\t\}/.exec(graph)?.[1] ?? '';
+	assert(/this\._markEdgeProblems\(\);/.test(apply) && /dataset\.edge/.test(edges)
+		&& /classList\.toggle\('has-problem'/.test(edges), 'a connection with a broken rate is not marked');
 	// A re-render throws the badges away with everything else, so the marks
 	// have to go back on at the end of it -- not only when the list changes.
 	const render = /\n\t\t_this_never_matches|this\._applySearch\(\);\n\t\t\/\/ A re-render/.exec(graph);
@@ -9410,7 +9417,10 @@ test('a solver setting does not rebuild the views made of blocks', async () => {
 	assert(views, 'renderEditorViews is gone');
 	assert(/const blocksMoved = !opts\.solveOnly/.test(views), 'the flag is not read');
 	assert(/if \(blocksMoved\) \{[\s\S]*?setProject/.test(views), 'the diagram is redrawn anyway');
-	assert(/renderRail\(\{ tree: blocksMoved \}\)/.test(views), 'the tree is rebuilt anyway');
+	// ...nor after an edit that only moved something on the diagram, which no
+	// row of the tree shows.
+	assert(/renderRail\(\{ tree: blocksMoved && !opts\.geometry, still: !!opts\.geometry \}\)/.test(views),
+		'the tree is rebuilt anyway');
 	assert(/if \(blocksMoved\) renderMatrixView\(\)/.test(views), 'the matrix is rebuilt anyway');
 
 	// And the flag reaches it: the fields set it, `modelChanged` passes its
@@ -12232,7 +12242,11 @@ test('a loose end is a thing you can pick up, and a pipe says where it goes', as
 	// Two loose ends on one block have to clear each other, and a diagram
 	// without pipes must not be zoomed out to make room for one.
 	assert(/const TERMINAL_SLOT = 38;/.test(graph), 'the slots are back to overlapping');
-	assert(/querySelector\('\.gpipe'\) \? PIPE_ROOM : TERMINAL_ROOM/.test(graph),
+	// The lines drawn as pipes on this canvas, which `_renderEdges` notes as
+	// it draws them, rather than a pipe found in the document: most of the
+	// drawing is out of it while it is out of view.
+	assert(/this\._pipesHere\?\.size \? PIPE_ROOM : TERMINAL_ROOM/.test(graph)
+		&& /if \(shown\?\._elsewhere\) this\._pipesHere\.add\(qualifiedName\(t\)\);/.test(graph),
 		'every diagram reserves room for a pipe tag whether it has one or not');
 
 	for (const cls of ['gterm-hit', 'gpipe-body', 'gpipe-bar', 'gpipe-name', 'gpipe-sub']) {
@@ -12368,7 +12382,8 @@ test('the diagram says nothing about a block on hover unless asked to', async ()
 		['a symbol', /this\._tip\(g, `\$\{n\.name\} — shown as \$\{plain\}`\);/],
 		['an outflow', /this\._tip\(g, `\$\{conn\.name\}: leaves the model/],
 		['a pipe', /this\._tip\(g, `\$\{conn\.name\} \$\{inward \? 'comes from' : 'goes to'\}/],
-		['an influence', /const tips = !!this\.view\.show_tooltips;[\s\S]*?for \(const g of out\) \{[\s\S]*?if \(!tips\) continue;[\s\S]{0,300}?const title = svg\('title'\);/],
+		['an influence', /const tips = !!this\.view\.show_tooltips;\n\t+for \(const entry of this\._readArrows\) \{\n\t+const g = this\._influenceElement\(entry, nodes, tips\);/],
+		['an influence drawn again', /_influenceElement\(entry, nodes, tips\) \{[\s\S]*?\n\t\tif \(tips\) \{[\s\S]{0,300}?const title = svg\('title'\);/],
 	]) assert(re.test(graph), `${what} has a tooltip of its own`);
 	assert((graph.match(/this\._tip\(g, says\);/g) ?? []).length === 2, 'an inflow icon has a tooltip of its own');
 	// ... and the handles and the problems do not.
@@ -26354,7 +26369,7 @@ test('an influence no run reads is dormant, and the diagram draws it faded', asy
 	// dormant -- several blocks in a folded sub-system are one arrow.
 	const graph = readFileSync(new URL('../src/ui/graph.js', import.meta.url), 'utf8');
 	assert(/for \(const \{ from: read, to: reader, dormant \} of this\._influenceCache\)/.test(graph)
-		&& /drawn\.set\(key, \{ count: 1, pairs: \[\[read, reader\]\], live: !dormant \}\);/.test(graph)
+		&& /const entry = \{ from, to, count: 1, pairs: \[\[read, reader\]\], live: !dormant, el: null \};\n\t+drawn\.set\(key, entry\);/.test(graph)
 		&& /if \(!dormant\) already\.live = true;/.test(graph),
 		'an arrow does not follow what its dependencies are');
 	assert(/if \(!entry\.live\) g\.classList\.add\('is-dormant'\);/.test(graph), 'a dormant arrow is not marked');
@@ -27566,7 +27581,8 @@ test('nothing is said about a block the run leaves out, however it came to be le
 	const info = readFileSync(new URL('../src/ui/info.js', import.meta.url), 'utf8');
 	const insp = readFileSync(new URL('../src/ui/inspector.js', import.meta.url), 'utf8');
 	const scan = /function rescanProblems\(\{ rail = true \} = \{\}\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
-	assert(/^\n\tstate\.leftOut = ed\.leftOutOfRun\(state\.raw\);/.test(scan), 'the scan does not start from what is left out');
+	assert(/^\n\tconst facts = modelFacts\(\);\n\tstate\.leftOut = facts\.leftOut\(\);/.test(scan),
+		'the scan does not start from what is left out');
 	assert(/if \(state\.leftOut\.has\(p\.name\)\) continue;/.test(scan)
 		&& /if \(p\.name \? state\.leftOut\.has\(p\.name\) : !ed\.isSystemEnabled\(state\.raw, p\.path\)\) continue;/.test(scan),
 		'an availability or a transport left out is still reported');
@@ -27576,8 +27592,8 @@ test('nothing is said about a block the run leaves out, however it came to be le
 	assert(/\(w\) => !state\.leftOut\.has\(w\.block\)\n\t\t\t&& !state\.runWarnings\.some/.test(app), 'start-of-run warnings are not filtered');
 	assert(/\]\.filter\(\(p\) => p\.where === name && !state\.leftOut\.has\(name\)\);/.test(app), 'the settings list a left-out block’s faults');
 	// The Information view and the settings dialog stop checking it, and say so.
-	assert(/const quiet = ed\.leftOutOfRun\(project\)\.has\(qname\);/.test(info)
-		&& /for \(const w of quiet \? \[\] : ed\.unitProblems\(project, block, kind\)\)/.test(info)
+	assert(/const quiet = facts\.leftOut\(\)\.has\(qname\);/.test(info)
+		&& /for \(const w of quiet \? \[\] : ed\.unitProblems\(project, block, kind, \{ known: facts\.known\(\), index: facts\.index\(\) \}\)\)/.test(info)
 		&& /const warning = quiet \? null : ed\.farfieldWarning\(project, block\);/.test(info), 'the Information view still warns');
 	assert(/and not checked '\n\t\t\t\+ 'while it is\. Nothing that is enabled may read it\.'/.test(info), 'the Information view does not say it is not checked');
 	assert(/const quiet = ed\.leftOutOfRun\(project\)\.has\(qualifiedName\(block\)\);\n\tconst unitProblems = quiet \? \[\] : /.test(insp)
@@ -28562,9 +28578,10 @@ test('a fault is marked on every sub-system on the way down to it, and warnings 
 	// And the unit scan under it, for the same reason one step down: the
 	// warnings are built from it and so is the rail's info card, which used to
 	// walk every block in the model a second time for the same list.
-	assert(/state\.unitProblems = ed\.allUnitProblems\(state\.raw\)/.test(app),
+	assert(/state\.unitProblems = facts\.unitProblems\(\);/.test(app),
 		'the unit scan is not kept');
-	assert((app.match(/ed\.allUnitProblems\(/g) ?? []).length === 1,
+	// Made once per state of the model, by the model's facts, which keep it.
+	assert(!/ed\.allUnitProblems\(/.test(app) && (app.match(/facts\.unitProblems\(\)/g) ?? []).length === 1,
 		'allUnitProblems is called more than once per scan');
 	assert(/unitProblems: state\.unitProblems/.test(app),
 		'the info card is not given the scan, so it walks the model again');
@@ -28577,7 +28594,7 @@ test('the blocks an equation uses are listed with their units', async () => {
 	// derived from its ends as on its own page.
 	const { readFileSync } = await import('node:fs');
 	const info = readFileSync(new URL('../src/ui/info.js', import.meta.url), 'utf8');
-	const list = /function refList\(title, names, project, link, more\) \{([\s\S]*?)\n\}/.exec(info)?.[1];
+	const list = /function refList\(title, names, project, link, more, byName = null\) \{([\s\S]*?)\n\}/.exec(info)?.[1];
 	assert(list, 'refList is gone');
 	assert(/\? ed\.derivedUnit\(project, found\.block, kind\)\s*\n\s*: found\.block\.unit;/.test(list),
 		'a flux in the list would show no unit, or the wrong one');
@@ -29316,7 +29333,7 @@ test('the Information view says whether a block is a number or something that mo
 
 	// And the view asks for it.
 	const info = readFileSync(new URL('../src/ui/info.js', import.meta.url), 'utf8');
-	assert(/ed\.constancy\(project, qname\)/.test(info), 'the Information view never asks');
+	assert(/facts\.constancy\(qname\)/.test(info), 'the Information view never asks');
 	assert(/line\('Over time',/.test(info), 'there is no row for it');
 });
 
@@ -31925,8 +31942,10 @@ test('a gesture on the diagram can be abandoned, and costs one render', async ()
 	const changed = /_changed\(opts = \{\}\) \{([\s\S]*?)\n\t\}/.exec(graph)?.[1];
 	assert(changed && /this\._renders === before/.test(changed),
 		'an edit renders unconditionally as well as through the host');
-	// A resize moves nothing in the diagram, so it repaints the view and no more.
-	assert(/new ResizeObserver\(\(\) => \{ if \(this\.project\) this\._applyView\(\); \}\)/.test(graph),
+	// A resize moves nothing in the diagram, so it repaints the view and no
+	// more -- noting the size, which says what is in view.
+	const resized = /new ResizeObserver\(\(\) => \{([\s\S]*?)\n\t\t\}\);/.exec(graph)?.[1] ?? '';
+	assert(/if \(this\.project\) this\._applyView\(\);/.test(resized) && !/render\(/.test(resized),
 		'a resize still rebuilds the whole diagram');
 	// And the influence topology is not re-derived per pointer move.
 	assert(/this\._influenceCache \?\?= ed\.influences\(this\.project\)/.test(graph),
@@ -44153,6 +44172,258 @@ test('the bar over the diagram opens the canvas menu’s own menus, and the menu
 	}
 });
 
+test('the diagram keeps in the document only what is in view, in the order it was drawn', async () => {
+	// On a sub-system of four hundred blocks a pan repainted all of them and a
+	// zoom laid every one out again, in view or not -- and hiding them was not
+	// enough for the zoom, which reaches everything under its transform. So
+	// `_cull` takes out of the document what is well out of view and puts it
+	// back in its own place among the rest when it comes near, and never takes
+	// out what is selected. Here on stand-ins for the elements: the suite has
+	// no document.
+	const { GraphEditor, nodeBox } = await import('../src/ui/graph.js');
+	class Parent {
+		constructor() { this.children = []; }
+		insertBefore(el, ref) {
+			el.remove();
+			const at = ref ? this.children.indexOf(ref) : -1;
+			if (at < 0) this.children.push(el);
+			else this.children.splice(at, 0, el);
+			el.parentNode = this;
+		}
+	}
+	const made = (name) => ({
+		name, dataset: { name }, parentNode: null,
+		remove() {
+			if (!this.parentNode) return;
+			this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1);
+			this.parentNode = null;
+		},
+	});
+	const layer = () => ({ parent: new Parent(), items: [], at: new Map() });
+	const g = Object.assign(Object.create(GraphEditor.prototype), {
+		camera: { x: 0, y: 0, k: 1 }, _size: { w: 600, h: 400 }, picked: new Set(), hooks: {},
+		root: { contains: () => false, classList: { contains: () => false, remove() {}, add() {} } },
+		_drawn: { node: layer(), edge: layer(), frame: layer() },
+	});
+	const { parent } = g._drawn.node;
+	// Twenty blocks in a row, 200 apart, all drawn.
+	const els = Array.from({ length: 20 }, (_, i) => {
+		const el = made(`n${i}`);
+		parent.insertBefore(el, null);
+		g._keep('node', el, nodeBox({ x: i * 200, y: 0, w: 136, h: 54 }));
+		return el;
+	});
+	const inDoc = () => parent.children.map((el) => el.name).join();
+	g._cull();
+	// In view 0-600; what was in the document stays out to three fifths of
+	// the view's width either side.
+	assert(inDoc() === 'n0,n1,n2,n3,n4', inDoc());
+	// Panned 1000 to the right: a quarter of the view is near enough to come
+	// back, and what is still within three fifths stays.
+	g.camera.x = -1000;
+	g._cull();
+	assert(inDoc() === 'n3,n4,n5,n6,n7,n8', inDoc());
+	// What is selected stays, far as it is, in its own place.
+	g._pins = new Set([els[15]]);
+	g._cull();
+	assert(inDoc() === 'n3,n4,n5,n6,n7,n8,n15', inDoc());
+	// A block drawn again takes the place of the one it replaces.
+	const fresh = made('n5');
+	g._replace('node', [els[5]], [fresh], nodeBox({ x: 1000, y: 0, w: 136, h: 54 }));
+	assert(parent.children[2] === fresh && !els[5].parentNode, 'drawn again somewhere else');
+	assert(g._els('node')[5] === fresh && g._nodeEl('n5') === fresh, 'the record has the old one');
+	// ...and one out of the document is replaced out of it, for `_cull`.
+	const far = made('n19');
+	g._replace('node', [els[19]], [far], nodeBox({ x: 3800, y: 0, w: 136, h: 54 }));
+	assert(!far.parentNode && g._els('node')[19] === far, 'a block out of view was put into the document');
+	// Everything, for a picture; and back as it was.
+	const back = g._showEverything();
+	assert(parent.children.length === 20 && parent.children.every((el, i) => el === g._els('node')[i]),
+		`not everything, or not in order: ${inDoc()}`);
+	back();
+	assert(inDoc() === 'n3,n4,n5,n6,n7,n8,n15', inDoc());
+	// A canvas with no size yet shows everything.
+	g._size = null;
+	g._cull();
+	assert(parent.children.length === 20, inDoc());
+});
+
+test('a line is bounded by its control points, and the map takes the shape of what it shows', async () => {
+	const { pathBox, meets } = await import('../src/ui/graph.js');
+	const { mapSize, mapFrame, within, mapWanted } = await import('../src/ui/canvasmap.js');
+	// The lines drawn here: M, then C, Q or L, numbers only -- signs and
+	// exponents among them. The curve never leaves its control points' box.
+	const b = pathBox('M 10 20 C 150 -30 -1e2 80 40.5 60');
+	assert(b.x0 === -100 && b.x1 === 150 && b.y0 === -30 && b.y1 === 80, JSON.stringify(b));
+	const q = pathBox('M 0 0 Q 5 9 10 0');
+	assert(q.x0 === 0 && q.x1 === 10 && q.y0 === 0 && q.y1 === 9, JSON.stringify(q));
+	assert(meets({ x0: 0, y0: 0, x1: 10, y1: 10 }, { x0: 10, y0: 10, x1: 20, y1: 20 })
+		&& !meets({ x0: 0, y0: 0, x1: 10, y1: 10 }, { x0: 10.5, y0: 0, x1: 20, y1: 10 }), 'boxes meet wrongly');
+	// The map: a sub-system laid out down the page gets a tall map, one laid
+	// out across a wide one, in about as much room either way.
+	const canvas = { w: 1200, h: 600 };
+	const tall = mapSize(canvas, 8500 / 24000);
+	const wide = mapSize(canvas, 4);
+	const square = mapSize(canvas, 1);
+	assert(tall.h > 2 * tall.w && tall.h <= 600 * 0.45 + 1, JSON.stringify(tall));
+	assert(wide.w > 2 * wide.h && wide.w <= 260, JSON.stringify(wide));
+	assert(Math.abs(square.w * square.h - 220 * 160) < 400, JSON.stringify(square));
+	assert(mapSize(canvas, 0.001).w === 60, 'too thin to press on');
+	assert(mapSize({ w: 400, h: 600 }) === null && mapSize({ w: 1200, h: 280 }) === null && mapSize(null) === null,
+		'a map on a canvas too small to spare the corner');
+	// What is drawn and where the view is, both inside the map and centred.
+	const frame = mapFrame({ x0: 0, y0: 0, x1: 1000, y1: 500 }, { x0: 900, y0: 400, x1: 1300, y1: 600 }, { w: 200, h: 100 });
+	const px = (x) => frame.ox + x * frame.scale;
+	const py = (y) => frame.oy + y * frame.scale;
+	assert(px(0) >= 0 && px(1300) <= 200 && py(0) >= 0 && py(600) <= 100, JSON.stringify(frame));
+	assert(Math.abs((px(0) + px(1300)) / 2 - 100) < 1e-9 && Math.abs((py(0) + py(600)) / 2 - 50) < 1e-9,
+		'the map is not centred');
+	assert(within({ x0: 1, y0: 1, x1: 9, y1: 9 }, { x0: 0, y0: 0, x1: 10, y1: 10 })
+		&& !within({ x0: -1, y0: 1, x1: 9, y1: 9 }, { x0: 0, y0: 0, x1: 10, y1: 10 }), 'in view is wrong');
+	// Asked to draw before the canvas has been laid out -- a frame runs
+	// before the size is known -- the map waits, and does not fall over.
+	const { CanvasMap } = await import('../src/ui/canvasmap.js');
+	const early = Object.assign(Object.create(CanvasMap.prototype), {
+		shown: true, el: { hidden: false },
+		graph: { project: {}, _size: null, camera: { x: 0, y: 0, k: 1 }, _extentNow: () => ({ x0: 0, y0: 0, x1: 900, y1: 600 }) },
+	});
+	early.draw();
+	assert(early.el.hidden === true, 'a map with no canvas to measure is shown');
+	// Wanted unless this browser said otherwise, like the bar.
+	const had = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+	try {
+		Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => 'off' } });
+		assert(mapWanted() === false, 'put away, and wanted again');
+		Object.defineProperty(globalThis, 'localStorage', { configurable: true, get() { throw new Error('blocked'); } });
+		assert(mapWanted() === true, 'storage that refuses puts the map away');
+	} finally {
+		if (had) Object.defineProperty(globalThis, 'localStorage', had);
+		else delete globalThis.localStorage;
+	}
+	// The diagram's zoom goes below 25% only where the sub-system needs it to
+	// be seen whole, and the words go below 25%.
+	const graph = (await import('node:fs')).readFileSync(new URL('../src/ui/graph.js', import.meta.url), 'utf8');
+	assert(/const ZOOM_MIN = 0\.25;/.test(graph) && /const WORDS_ZOOM = 0\.25;/.test(graph)
+		&& /Math\.min\(ZOOM_MIN, this\._fitZoom\(box, s\) \/ 2\)/.test(graph), 'the zoom out is not as Help says');
+	for (const at of ['_onWheel(ev) {', 'zoomBy(factor) {']) {
+		const body = graph.slice(graph.indexOf(at), graph.indexOf(at) + 900);
+		assert(/this\._zoomWithin\(this\.camera\.k \* factor\)/.test(body), `${at} has a zoom range of its own`);
+	}
+});
+
+test('the model’s facts are the answers of the functions they keep', async () => {
+	// The Information view on every click, and the problem scan after every
+	// move, ask the same model-wide questions of a model that has not changed:
+	// `ed.modelFacts` works each out once and keeps it. Every answer has to be
+	// the function's own -- for every block, asked in any order.
+	const { readFileSync, readdirSync } = await import('node:fs');
+	const made = {
+		systems: ['Bio', 'Bio.Soil', 'Off'],
+		disabled_systems: ['Off'],
+		index_lists: [{ name: 'Radionuclides', indices: [{ name: 'Cs-137' }, { name: 'Sr-90' }] }],
+		parameters: [{ name: 'k', value: 0.1 }, { name: 'Kd', value: 2, system: 'Bio' }, { name: 'gone', value: 1, enabled: false }],
+		lookups: [{ name: 'Rain', points: [[0, 1], [10, 2]], interpolation: 'linear', system: 'Bio' }],
+		functions: [{ name: 'Half', parameters: ['x'], equation: 'x / 2' }],
+		compartments: [
+			{ name: 'A', initial: '1', index_lists: ['Radionuclides'] },
+			{ name: 'B', initial: '0', system: 'Bio', index_lists: ['Radionuclides'] },
+			{ name: 'C', initial: '0', system: 'Bio.Soil', index_lists: ['Radionuclides'] },
+			{ name: 'D', initial: '0', system: 'Off', index_lists: ['Radionuclides'] },
+		],
+		transfers: [
+			{ name: 'AB', from: 'A', to: 'Bio.B', rate: 'k * Half(Bio.Kd)', index_lists: ['Radionuclides'] },
+			{ name: 'BC', from: 'Bio.B', to: 'Bio.Soil.C', rate: 'Rain / Kd', system: 'Bio', index_lists: ['Radionuclides'] },
+			{ name: 'CD', from: 'Bio.Soil.C', to: 'Off.D', rate: 'k', index_lists: ['Radionuclides'] },
+		],
+		expressions: [
+			{ name: 'Flux', equation: 'AB * 2', index_lists: ['Radionuclides'] },
+			{ name: 'Wet', equation: 'Rain * time', system: 'Bio' },
+			{ name: 'Broken', equation: 'k * (', system: 'Bio' },
+			{ name: 'Reads', equation: 'gone + Flux' },
+			{ name: 'Inside', equation: 'k', system: 'Off' },
+		],
+		index_reductions: [{ name: 'Total', target: 'A', operation: 'sum', index_lists: [] }],
+		min_maxes: [{ name: 'Peak', target: 'Flux', operation: 'max', index_lists: ['Radionuclides'] }],
+		simulation: { start_time: 0, end_time: 10, rtol: 1e-6, abstol: 1e-9 },
+	};
+	const models = [made, ...readdirSync(new URL('../examples/', import.meta.url))
+		.filter((f) => f.endsWith('.json'))
+		.map((f) => JSON.parse(readFileSync(new URL(`../examples/${f}`, import.meta.url), 'utf8')))];
+	const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+	let asked = 0;
+	for (const p of models) {
+		const f = ed.modelFacts(p);
+		assert(same([...f.leftOut()].sort(), [...ed.leftOutOfRun(p)].sort()), `${p.name}: what the run leaves out`);
+		assert(same([...f.implicit()], [...ed.implicitlyDisabled(p)]), `${p.name}: what goes with its compartment`);
+		assert(same(f.influences(), ed.influences(p)), `${p.name}: what reads what`);
+		assert(same(f.equationProblems(), ed.allEquationProblems(p)), `${p.name}: the broken equations`);
+		assert(same(f.unitProblems(), ed.allUnitProblems(p)), `${p.name}: the units`);
+		// Backwards, so the kept answers are reached in an order of their own.
+		for (const name of ed.blockNames(p).reverse()) {
+			asked++;
+			assert(same(f.constancy(name), ed.constancy(p, name)), `${p.name}: whether ${name} varies`);
+			assert(same(f.referencesTo(name), ed.referencesTo(p, name)), `${p.name}: what refers to ${name}`);
+			assert(same(f.equationProblemsOf(name), ed.allEquationProblems(p, { only: name })), `${p.name}: ${name}'s problems`);
+			const found = ed.findBlock(p, name);
+			assert(same(ed.unitProblems(p, found.block, found.kind, { known: f.known(), index: f.index() }),
+				ed.unitProblems(p, found.block, found.kind)), `${p.name}: ${name}'s units`);
+		}
+		assert(same(f.referencesTo('No.such'), ed.referencesTo(p, 'No.such')), `${p.name}: a name that is no block`);
+	}
+	// The made model says what it was made to: a broken equation, a block
+	// left out with its sub-system, one that varies through the clock.
+	const f = ed.modelFacts(made);
+	assert(f.equationProblemsOf('Bio.Broken').length === 1 && f.leftOut().has('Off.Inside'), 'the model is not what it says');
+	assert(!f.constancy('Bio.Wet').constant && f.constancy('k').constant, 'the clock is not read');
+	assert(same(f.referencesTo('Flux'), ['Reads', 'Peak']), JSON.stringify(f.referencesTo('Flux')));
+	assert(asked > 100, `only ${asked} blocks asked about`);
+	// Asked again, kept: the same object, not worked out again.
+	assert(f.influences() === f.influences() && f.leftOut() === f.leftOut(), 'an answer is worked out again');
+
+	// Kept by the page while the model is unchanged -- the same object, and no
+	// edit but one that only moves something or changes a look since -- and
+	// handed to the Information view and the problem scan.
+	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
+	const info = readFileSync(new URL('../src/ui/info.js', import.meta.url), 'utf8');
+	assert(/if \(factsHeld\?\.raw !== state\.raw \|\| factsHeld\.rev !== state\.rev\) \{/.test(app), 'the facts are not kept by the state of the model');
+	assert(/facts: modelFacts\(\),/.test(app) && /const facts = hooks\.facts \?\? ed\.modelFacts\(project\);/.test(info),
+		'the Information view works the model out again');
+	// Every edit that is not only a move or a look moves the revision.
+	assert(/if \(!opts\.layoutOnly\) \{\n\t\tstate\.rev \+= 1;/.test(app) && /if \(!step\.layoutOnly\) state\.rev \+= 1;/.test(app),
+		'an edit leaves the facts as they were');
+});
+
+test('a sub-system’s blocks are counted in one pass, and its paths found once each', () => {
+	// The diagram counts what each sub-system node holds on every drawing, and
+	// asks for the model's paths several times: on a model of ten thousand
+	// blocks that was most of what drawing one sub-system cost. Both answers
+	// are what walking every block for each of them gave.
+	const p = {
+		systems: ['A', 'A.B', 'D'],
+		compartments: [
+			{ name: 'x' }, { name: 'y', system: 'A' }, { name: 'z', system: 'A.B' },
+			{ name: 'w', system: 'A.B.C' }, { name: 'v', system: 'E.F' },
+		],
+		expressions: [{ name: 'e', system: 'A.B', equation: '1' }, { name: 'f', system: 'AB', equation: '1' }],
+		transfers: [{ name: 't', system: 'A', from: 'A.y', to: 'A.B.z', rate: '1' }],
+	};
+	// Declared, implied by a block, and every ancestor of a nested one.
+	assert(ed.systems(p).join() === 'A,AB,D,E,A.B,E.F,A.B.C', ed.systems(p).join());
+	for (const here of ['', ...ed.systems(p)]) {
+		const counts = ed.blockCounts(p, here);
+		for (const child of ed.childSystems(p, here)) {
+			assert((counts.get(child) ?? 0) === ed.blocksIn(p, child, { deep: true }).length, `${here || 'top'}: ${child}`);
+		}
+	}
+	const top = ed.blockCounts(p, '');
+	assert(top.get('A') === 5 && top.get('AB') === 1 && top.get('E') === 1 && !top.has('D'), JSON.stringify([...top]));
+	// A flux's ends found through an index are the ones a search finds.
+	const index = ed.blockIndex(p);
+	for (const t of p.transfers) {
+		assert(JSON.stringify(ed.transferDims(p, t, undefined, index)) === JSON.stringify(ed.transferDims(p, t)), t.name);
+	}
+});
+
 test('a block the bar adds goes to the nearest place nothing is drawn at', async () => {
 	const { clearSpot } = await import('../src/ui/graph.js');
 	const box = { x: 0, y: 0, w: 100, h: 50 };
@@ -44869,7 +45140,7 @@ test('the Information view lists what flows in and out of a compartment, and eve
 		'a source term is not a flow in');
 	assert(/flowList\('Flows in', into, 'from', link, more\)/.test(info) && /flowList\('Flows out', out, 'to', link, more\)/.test(info),
 		'the flows are not listed');
-	assert(/const usedBy = ed\.referencesTo\(project, qname\)\.filter\(\(n\) => !flows\.has\(n\)\);/.test(info),
+	assert(/const usedBy = facts\.referencesTo\(qname\)\.filter\(\(n\) => !flows\.has\(n\)\);/.test(info),
 		'every flux is listed twice');
 	// No list is cut short on its own: every one goes through longRows.
 	assert(!/\.slice\(0, (MOST|12)\)/.test(info), 'a list stops naming things without a way to the rest');

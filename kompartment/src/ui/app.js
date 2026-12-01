@@ -113,7 +113,7 @@ import {
 } from '../sim/probabilistic.js';
 import { renderMatrix, markSelection } from './matrix.js';
 import { UndoStack } from './undo.js';
-import { renderBlockTree, treeTools, resetFolds, draggedNames } from './tree.js';
+import { renderBlockTree, markTreeSelection, treeTools, resetFolds, draggedNames } from './tree.js';
 // An app on the model: the page of controls and results the App designer
 // lays out, and the same page running on its own. See ../domain/apps.js.
 import * as apps from '../domain/apps.js';
@@ -166,7 +166,7 @@ import * as sitechrome from './sitechrome.js';
  * caused more than one "the code says otherwise" puzzle. Serve with serve.py,
  * which disables caching.
  */
-const BUILD = '2026-11-25';
+const BUILD = '2026-12-01';
 
 const EXAMPLES = [
 	{ file: 'four-compartment.json', title: 'Four-compartment test model' },
@@ -4037,9 +4037,51 @@ function marksByName() {
  * render, because a model can arrive with something already wrong in it, and
  * those still want the rail brought up to date.
  */
+/**
+ * What the model says about itself as a whole (`ed.modelFacts`), kept while
+ * the model it was worked out of is unchanged: `state.raw` is the same object
+ * -- a step of undo, a file and the JSON tab each put a new one in its place
+ * -- and `state.rev` has not moved, which every edit moves but one that only
+ * moves something, changes how it looks or changes what a view shows
+ * (`layoutOnly`). None of the facts depends on those, so the Information view
+ * on every click, and the problem scan after every move, read them again
+ * rather than walking every equation of the model again.
+ */
+let factsHeld = null;
+function modelFacts() {
+	if (factsHeld?.raw !== state.raw || factsHeld.rev !== state.rev) {
+		factsHeld = { raw: state.raw, rev: state.rev, facts: ed.modelFacts(state.raw), build: undefined };
+	}
+	return factsHeld.facts;
+}
+
+/**
+ * Why the model will not build, or null: the loader's own word on what the
+ * scans before it have not caught. Kept with the facts, since it is as much a
+ * fact about the model as they are, and it builds a copy of the whole model.
+ */
+function buildFailure() {
+	modelFacts();
+	if (factsHeld.build === undefined) {
+		factsHeld.build = null;
+		try {
+			new Project(structuredClone(state.raw));
+		} catch (e) {
+			factsHeld.build = {
+				kind: 'model',
+				where: e.blockName ?? null,
+				what: e.name === 'ValidationError' ? 'the model' : e.name,
+				message: e.message,
+			};
+		}
+	}
+	return factsHeld.build;
+}
+
 function rescanProblems({ rail = true } = {}) {
-	state.leftOut = ed.leftOutOfRun(state.raw);
-	const found = ed.allEquationProblems(state.raw).map((p) => ({
+	const facts = modelFacts();
+	state.leftOut = facts.leftOut();
+	const found = facts.equationProblems().map((p) => ({
 		kind: 'equation',
 		where: p.name,
 		what: `${p.field}${p.index ? ` at ${Object.values(p.index).join(' · ')}` : ''}`,
@@ -4090,23 +4132,15 @@ function rescanProblems({ rail = true } = {}) {
 	// zero tolerance, fails to build for that reason too, and saying so twice
 	// is noise.
 	if (!found.length) {
-		try {
-			new Project(structuredClone(state.raw));
-		} catch (e) {
-			found.push({
-				kind: 'model',
-				where: e.blockName ?? null,
-				what: e.name === 'ValidationError' ? 'the model' : e.name,
-				message: e.message,
-			});
-		}
+		const failure = buildFailure();
+		if (failure) found.push({ ...failure });
 	}
 	state.problems = found;
 	// Once per scan: the marks read this, and so does the strip.
 	// Once for the whole edit: the warnings are built from it, and so is the
 	// rail's info card, which used to walk every block in the model a second
 	// time for the same list.
-	state.unitProblems = ed.allUnitProblems(state.raw);
+	state.unitProblems = facts.unitProblems();
 	state.warnings = ed.modelWarnings(state.raw, { unitProblems: state.unitProblems });
 	state.marks = marksByName();
 	renderProblems();
@@ -5387,7 +5421,7 @@ function setSelection(sel, picked = null) {
 	// sub-systems, and jumping the canvas to whichever was added last would
 	// take it away from the rest of them.
 	graph?.setSelection(sel, state.picked, { reveal: state.picked.length <= 1 });
-	renderRail();
+	renderRail({ selection: true });
 	renderMatrixView();
 }
 
@@ -5507,8 +5541,11 @@ function renderEditorViews(opts = {}) {
 	}
 	renderBreadcrumb();
 	// The info card shows the span and the solver, so the rail is rendered
-	// either way -- but the tree of every block in it is not.
-	renderRail({ tree: blocksMoved });
+	// either way -- but the tree of every block in it is not. Nor where the
+	// edit only moved something on the diagram (`geometry`): the tree shows
+	// no positions, and drawing every row of it again was most of what
+	// putting down a dragged block cost.
+	renderRail({ tree: blocksMoved && !opts.geometry, still: !!opts.geometry });
 	if (blocksMoved) renderMatrixView();
 	// Like the matrix: a panel that is not on screen is drawn when it comes
 	// on screen (`selectTab` does that), not on every edit. The index-lists
@@ -5907,6 +5944,9 @@ function renderInfoCard() {
 	renderInfo(win ? win.body : $('#info'), state.raw, shown, {
 		atStart: startValueFor,
 		marks: state.marks,
+		// What reads what, what the run leaves out and the rest, kept while the
+		// model is unchanged: a click changes nothing about the model.
+		facts: modelFacts(),
 		// Scanned once per edit by `rescanProblems`; the card reads that
 		// rather than walking the model again for the same answer.
 		unitProblems: state.unitProblems,
@@ -6035,7 +6075,26 @@ function boxOf(handle) {
 		: { ...(readInfoWindow() ?? {}) };
 }
 
-function renderRail({ tree = true } = {}) {
+/**
+ * @param {{tree?: boolean, selection?: boolean, still?: boolean}} [opts]
+ *   `tree: false` where the edit cannot have changed a block; `still: true`
+ *   with it where nothing the tree shows has changed at all, so the tree as
+ *   drawn is still the model's; `selection: true` where nothing but the
+ *   selection has changed, so the tree as drawn is marked with it rather than
+ *   drawn again, whenever it can be (see `markTreeSelection` in ./tree.js).
+ */
+/**
+ * What the tree was last drawn from, besides the selection: a new selection is
+ * marked on it as drawn only while all of this is as it was, and the tree is
+ * drawn again otherwise.
+ */
+let treeDrawnFrom = null;
+const treeInputs = () => ({
+	edits: modelEdits, marks: state.marks, system: graph?.currentSystem ?? '', tab: state.tab, picking: pickingInTree(),
+});
+const sameTreeInputs = (a, b) => !!a && !!b && Object.keys(a).every((k) => a[k] === b[k]);
+
+function renderRail({ tree = true, selection = false, still = false } = {}) {
 	// A selection of several is otherwise visible only as highlighting on the
 	// diagram, and the number is what you want to know before pressing Del.
 	// It says which of them Information is describing, because that panel
@@ -6080,7 +6139,23 @@ function renderRail({ tree = true } = {}) {
 	renderSearch();
 	// Skipped where the edit cannot have changed a block: the tree is a row
 	// per block and rebuilding it is the largest thing an edit does.
-	if (!tree) { applySearchToGraph(); return; }
+	if (!tree) {
+		// Still the model's tree after an edit that changed nothing it shows,
+		// so a selection can go on being marked on it: what it was drawn
+		// from is what it would be drawn from now, but for the edit itself.
+		const now = treeInputs();
+		if (still && treeDrawnFrom && treeDrawnFrom.system === now.system && treeDrawnFrom.tab === now.tab
+			&& treeDrawnFrom.picking === now.picking) treeDrawnFrom = now;
+		applySearchToGraph();
+		return;
+	}
+	// And only marked, where all that has changed is what is selected: a
+	// click on the diagram drew every row of every open sub-system again.
+	if (selection && sameTreeInputs(treeDrawnFrom, treeInputs())
+		&& markTreeSelection($('#blocklist'), state.raw, state.selection, state.picked)) {
+		applySearchToGraph();
+		return;
+	}
 	treePicking = pickingInTree();
 	treeRun = treePicking ? shownRun() : null;
 	renderBlockTree($('#blocklist'), state.raw, state.selection, {
@@ -6109,6 +6184,7 @@ function renderRail({ tree = true } = {}) {
 		// first. See `pickHooks`.
 		pick: pickHooks(),
 	}, treeFilter(), state.tree);
+	treeDrawnFrom = treeInputs();
 	applySearchToGraph();
 }
 
@@ -6319,12 +6395,17 @@ function renderSearch() {
 	// One line: what the filter is set to, and how much it leaves -- of the
 	// endpoints alone while the star beside Collapse has the tree show only
 	// those, so the count is of the rows below.
-	const total = ed.allBlocks(state.raw).length;
+	// Counted, not copied: this is drawn on every click, and a copy of every
+	// block in a model of ten thousand of them was most of what it cost.
+	const total = ed.KINDS.reduce((n, kind) => n + (state.raw[kind]?.length ?? 0), 0);
 	const filter = treeFilter();
 	const starred = pickingInTree() && state.tree.endpoints ? new Set(ed.endpoints(state.raw)) : null;
-	const shown = ed.searchBlocks(state.raw, filter).filter((b) => !starred || starred.has(b.name)).length;
 	const chosen = state.search.kinds.size;
 	const filtering = !!state.search.query.trim() || chosen > 0 || !!filter.only;
+	// With nothing to narrow it, the search finds every block.
+	const shown = filtering || starred
+		? ed.searchBlocks(state.raw, filter).filter((b) => !starred || starred.has(b.name)).length
+		: total;
 	const held = sampleHolds();
 
 	const line = el('div', { className: 'search-line' });
@@ -16129,7 +16210,7 @@ export function boot() {
 			// the diagram that just made it.
 			recordVisit(sel?.name ?? null);
 			renderBreadcrumb();
-			renderRail();
+			renderRail({ selection: true });
 			renderMatrixView();
 		},
 		onStatus: flash,

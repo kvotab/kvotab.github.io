@@ -3275,6 +3275,64 @@ dialog #flash {
 
 .canvas-bar-ghost.is-over { opacity: 1; }
 
+/* The map of the whole diagram (src/ui/canvasmap.js): in the bottom-right
+   corner, drawn as the bar is, there while some of the diagram is out of
+   view. Its size is set from the canvas's, on the canvas element. */
+.canvas-map {
+	position: absolute;
+	right: 8px;
+	bottom: 8px;
+	z-index: 5;
+	padding: 3px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--surface-1);
+	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+	touch-action: none;
+}
+
+.canvas-map[hidden] { display: none; }
+
+.canvas-map-plane {
+	display: block;
+	cursor: pointer;
+}
+
+.canvas-map.is-dragging .canvas-map-plane { cursor: grabbing; }
+
+/* Put away by its ×, which stays out of the way until the map is pointed at. */
+.canvas-map-close {
+	position: absolute;
+	top: 2px;
+	right: 2px;
+	min-width: 20px;
+	height: 20px;
+	padding: 0 4px;
+	border-color: transparent;
+	font-size: 14px;
+	line-height: 1;
+	color: var(--text-muted);
+	background: color-mix(in oklab, var(--surface-1) 80%, transparent);
+	opacity: 0;
+	transition: opacity 120ms;
+}
+
+.canvas-map:hover .canvas-map-close,
+.canvas-map-close:focus-visible { opacity: 1; }
+
+.canvas-map-close:hover { color: var(--text-primary); background: var(--surface-sunken); }
+
+/* Zoomed too far out for a word to be read (`WORDS_ZOOM` in graph.js), the
+   diagram is drawn without them: what is left is where the blocks and the
+   lines are, which is what a view that far out is for. Not a shape's words:
+   a note is wrapped by measuring them, and a hidden word measures nothing. */
+.graph-svg.is-far :is(.graph-groups, .graph-edges, .graph-nodes) text { display: none; }
+
+/* ...and with its outlines and lines a pixel wide whatever the zoom: drawn to
+   scale, at a fiftieth of their size they were a fiftieth of a pixel, and the
+   blocks the view is out there to find could not be seen. */
+.graph-svg.is-far :is(.gnode-body, .gedge-line, .ggroup-body) { vector-effect: non-scaling-stroke; }
+
 /* --- shapes drawn on the canvas -------------------------------------------
    Annotation, behind everything: a group box round four compartments has to
    be behind the four compartments. Each shape carries its own --decor-line

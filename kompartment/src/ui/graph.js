@@ -48,6 +48,7 @@ import {
 } from './shapes.js';
 import { openMenu, closeMenu } from './menu.js';
 import { CanvasBar } from './canvasbar.js';
+import { CanvasMap } from './canvasmap.js';
 import { GRID } from '../domain/layout.js';
 
 /**
@@ -199,6 +200,31 @@ const GROUP_R = 12;
 const GROUP_BAND = 24;
 const EMPTY_GROUP = { w: 220, h: 120 };
 
+/**
+ * How far the diagram zooms. In to 250%; out to 25% -- or, on a sub-system
+ * too big to be seen whole at that, until it fits twice over, so that the
+ * whole of it can always be brought into view. Never past 1%.
+ */
+const ZOOM_MAX = 2.5;
+const ZOOM_MIN = 0.25;
+const ZOOM_FLOOR = 0.01;
+
+/**
+ * Below this zoom the diagram is drawn without its words. A name at 12.5px is
+ * three pixels high here, which is a smudge rather than a word, and laying the
+ * smudges out again at every step of a zoom was most of what a zoom cost.
+ */
+const WORDS_ZOOM = 0.25;
+
+/**
+ * What lies outside the view is not drawn: see `_cull`. Something comes back
+ * once it is within a quarter of the view's size of being seen, and goes once
+ * it is more than three fifths away, so that a pan along the edge of a block
+ * does not show and hide it at every step.
+ */
+const CULL_NEAR = 0.25;
+const CULL_FAR = 0.6;
+
 const svg = (name, attrs = {}) => {
 	const n = document.createElementNS(NS, name);
 	for (const [k, v] of Object.entries(attrs)) {
@@ -298,12 +324,27 @@ export class GraphEditor {
 		// are drawn in. Re-rendering rebuilt every node and every edge, and
 		// re-tokenised every equation in the model to find the influence
 		// links -- sixty times a second while the splitter is being dragged.
-		this._ro = new ResizeObserver(() => { if (this.project) this._applyView(); });
+		//
+		// The size is kept, for `_cull` to know what is in view without asking
+		// the browser on every step of a pan: asked right after the camera has
+		// moved, the answer would have to be laid out first.
+		this._size = null;
+		this._ro = new ResizeObserver(() => {
+			const r = this.root.getBoundingClientRect();
+			this._size = { w: r.width, h: r.height };
+			if (this.project) this._applyView();
+		});
 		this._ro.observe(container);
+
+		// The map of the whole sub-system, in the corner: see ./canvasmap.js.
+		// After the bar, so it is drawn over the canvas and under the menus.
+		this.map = new CanvasMap(this);
+		container.append(this.map.el);
 	}
 
 	destroy() {
 		this._ro.disconnect();
+		this.map?.destroy();
 		if (this._onEscape) window.removeEventListener('keydown', this._onEscape, true);
 	}
 
@@ -363,6 +404,9 @@ export class GraphEditor {
 			for (const el of this.defs.querySelectorAll('marker[id^="arrow-c"]')) el.remove();
 			this._arrows = null;
 		}
+		// What reads what stays as it was worked out when the change the host
+		// is drawing is one made here that moved something: see `_changed`.
+		if (this._layoutOnly && project === this.project) this._keepReads = true;
 		this.project = project;
 		ed.autoLayout(project);
 		this._placeLooseNodes();
@@ -537,6 +581,7 @@ export class GraphEditor {
 		// that calls it.
 		if (v.show_functions) for (const f of p.functions ?? []) push(f, 'function');
 
+		const counts = ed.blockCounts(p, here);
 		for (const child of ed.childSystems(p, here)) {
 			const pos = p.layout?.[child] ?? { x: 0, y: 0 };
 			const size = ed.blockSize(p, child, 'system');
@@ -545,7 +590,7 @@ export class GraphEditor {
 				name: child,
 				label: baseName(child),
 				block: { name: baseName(child), system: here },
-				count: ed.blocksIn(p, child, { deep: true }).length,
+				count: counts.get(child) ?? 0,
 				// A transport runs as a chain of compartments; the node says so.
 				transport: ed.isTransport(p, child),
 				x: pos.x ?? 0,
@@ -758,7 +803,11 @@ export class GraphEditor {
 	_renderGroups(nodes) {
 		this._frames = this._groupFrames(nodes);
 		const order = [...this._frames.values()].sort((a, b) => a.depth - b.depth);
-		for (const f of order) this.groupLayer.append(this._renderGroupFrame(f));
+		for (const f of order) {
+			const el = this._renderGroupFrame(f);
+			this.groupLayer.append(el);
+			this._keep('frame', el, { x0: f.x - 4, y0: f.y - 4, x1: f.x + f.w + 4, y1: f.y + f.h + 4 });
+		}
 		this._applyGroupSelection();
 	}
 
@@ -822,9 +871,12 @@ export class GraphEditor {
 
 	/** Marks the selected groups' areas. */
 	_applyGroupSelection() {
-		for (const el of this.groupLayer?.children ?? []) {
-			el.classList.toggle('is-selected', this.picked.has(el.dataset.group));
+		for (const el of this._els('frame')) {
+			const selected = this.picked.has(el.dataset.group);
+			el.classList.toggle('is-selected', selected);
 			el.classList.toggle('is-primary', this.selection?.name === el.dataset.group);
+			// A selected group is never left out of the drawing: see `_cull`.
+			if (selected) this._pins?.add(el);
 		}
 	}
 
@@ -858,10 +910,10 @@ export class GraphEditor {
 
 	/** Lights up the group something would land in, while it is dragged. */
 	_markDropGroup(id) {
-		for (const el of this.groupLayer.children) {
+		for (const el of this._els('frame')) {
 			el.classList.toggle('is-drop', !!id && el.dataset.group === id);
 		}
-		for (const el of this.nodeLayer.children) {
+		for (const el of this._els('node')) {
 			if (!el.classList.contains('gnode-group')) continue;
 			el.classList.toggle('is-drop', !!id && el.dataset.name === id);
 		}
@@ -910,11 +962,14 @@ export class GraphEditor {
 		// Counted so `_changed` can tell whether the host re-rendered.
 		this._renders++;
 		// Which block reads which is a fact about the model, and working it
-		// out means tokenising every equation in it -- 6.8 ms on the largest
-		// model in the corpus. `_redrawEdges` needs it on every pointer move
-		// of a node drag, where the model has not changed at all; it is
-		// re-derived here instead, which is to say once per edit.
-		this._influenceCache = null;
+		// out means tokenising every equation in it -- 33 ms on a model of ten
+		// thousand blocks. `_redrawEdges` needs it on every pointer move of a
+		// node drag, where the model has not changed at all; it is re-derived
+		// here instead, which is to say once per edit -- and not even then
+		// when the drawing is for something that changes no equation: going
+		// into a sub-system, or a move made on this canvas (`_keepReads`).
+		if (!this._keepReads) this._influenceCache = null;
+		this._keepReads = false;
 		// Which connections a disabled compartment takes with it, once per
 		// render rather than once per line.
 		this._impliedOff = ed.implicitlyDisabled(this.project);
@@ -934,6 +989,17 @@ export class GraphEditor {
 		// What each folded group holds, counted again for each drawing: an
 		// edit may have moved something in or out of one.
 		this._groupCounts = new Map();
+		// Everything drawn, by layer and in the order drawn, with where each
+		// reaches: `_cull` takes what is out of view out of the document. The
+		// drawing that follows fills it again.
+		this._drawn = {
+			node: { parent: this.nodeLayer, items: [], at: new Map() },
+			edge: { parent: this.edgeLayer, items: [], at: new Map() },
+			frame: { parent: this.groupLayer, items: [], at: new Map() },
+		};
+		// And how far the drawing reaches, for the zoom and the map; worked
+		// out when one of them first asks.
+		this._extent = undefined;
 		const nodes = this._nodeMap();
 		this._bundles = this._bundleConnections(nodes);
 		this.decorLayer.replaceChildren();
@@ -946,7 +1012,11 @@ export class GraphEditor {
 		this._renderDecor();
 		this._renderGroups(nodes);
 		this._renderEdges(nodes);
-		for (const n of nodes.values()) this.nodeLayer.append(this._renderNode(n));
+		for (const n of nodes.values()) {
+			const el = this._renderNode(n);
+			this.nodeLayer.append(el);
+			this._keep('node', el, nodeBox(n));
+		}
 		this._applySelection();
 		this._applyDecorSelection();
 		this._applySearch();
@@ -958,8 +1028,12 @@ export class GraphEditor {
 		// the mark exists to allow.
 		this._applyPendingCut();
 		this._renderBlank(nodes.size);
+		// What is out of view is left out of the drawing; see `_cull`.
+		this._cull();
 		// The bar's switches, which the menu or an undo may have changed.
 		this.bar?.sync();
+		// And the map, of what has just been drawn.
+		this.map?.changed();
 		// Back to the diagram itself rather than to the node that had it: what
 		// is selected after an edit is often something else, and the root is
 		// where the keys are listened for.
@@ -1343,15 +1417,27 @@ export class GraphEditor {
 		// Which of them end in a pipe here, for the edits that move a bend or
 		// a pipe to know whose point they are moving: see `_wayView`.
 		this._pipesHere = new Set();
+		// Every line drawn, in the order it was, with what it was drawn from:
+		// a drag draws again only those at what it moves (`_redrawEdges`).
+		this._lines = [];
+		const draw = (shown, kind) => {
+			const els = this._renderConnection(shown, nodes, kind);
+			if (!els.length) return;
+			this.edgeLayer.append(...els);
+			const name = qualifiedName(shown);
+			const geo = this._geo.get(name);
+			for (const el of els) this._keep('edge', el, { ...geo.box });
+			this._lines.push({ shown, kind, name, slot: geo.slot, els });
+		};
 		for (const t of this.project.transfers ?? []) {
 			const shown = place(t, 'transfer');
 			if (shown?._elsewhere) this._pipesHere.add(qualifiedName(t));
-			if (shown) this.edgeLayer.append(...this._renderConnection(shown, nodes, 'transfer'));
+			if (shown) draw(shown, 'transfer');
 		}
 		for (const s of this.project.inflows ?? []) {
 			const shown = place({ ...s, from: null }, 'inflow');
 			if (shown?._elsewhere) this._pipesHere.add(qualifiedName(s));
-			if (shown) this.edgeLayer.append(...this._renderConnection(shown, nodes, 'inflow'));
+			if (shown) draw(shown, 'inflow');
 		}
 		// All of them, or only those of the blocks selected. The second draws
 		// them all as well and lets the selection say which are seen: which
@@ -1359,8 +1445,13 @@ export class GraphEditor {
 		// rather than drawing it again (see `_applySelection`).
 		const influence = ed.influenceMode(this.project);
 		this.root.classList.toggle('shows-chosen-influences', influence === 'selected');
-		if (influence !== 'none') {
-			for (const g of this._influences(nodes)) this.edgeLayer.append(g);
+		this._readArrows = influence === 'none' ? [] : this._influences(nodes);
+		const tips = !!this.view.show_tooltips;
+		for (const entry of this._readArrows) {
+			const g = this._influenceElement(entry, nodes, tips);
+			if (!g) continue;
+			this.edgeLayer.append(g);
+			this._keep('edge', g, entry.box);
 		}
 	}
 
@@ -1377,9 +1468,175 @@ export class GraphEditor {
 		const { x, y, k } = this.camera;
 		this.viewport.setAttribute('transform', `translate(${x} ${y}) scale(${k})`);
 		this._applyGrid();
+		// Too far out for words to be read: see WORDS_ZOOM. Only written when
+		// it changes, since it restyles every word on the canvas.
+		const far = k < WORDS_ZOOM * 0.999;
+		if (far !== !!this._far) {
+			this._far = far;
+			this.root.classList.toggle('is-far', far);
+		}
+		this._cull();
 		// The zoom the bar says, however it changed: its buttons, the menu,
 		// the wheel, a fit.
 		this.bar?.syncZoom();
+		// And where the view is on the map.
+		this.map?.moved();
+	}
+
+	/**
+	 * Takes what is out of view out of the document, and puts back what has
+	 * come into it.
+	 *
+	 * Every block, line and group's area is drawn, and kept in `_drawn` in
+	 * the order drawn -- a selection, a search or a problem marks it whether
+	 * it is in view or not, and a picture is made of all of it -- but only
+	 * what is in view, or nearly, is in the document. On a sub-system of
+	 * four hundred blocks and a thousand lines, panning repainted all of them
+	 * at every step, and a zoom laid every one of them out again for the new
+	 * scale: hidden is not enough for that, since a change of scale reaches
+	 * everything under the transform, displayed or not.
+	 *
+	 * Put back in its place among the others, so that what is drawn over
+	 * what stays as it was. Never taken out: the blocks selected (a drag
+	 * moves them, in view or not), the one Tab lands on, whatever has the
+	 * keyboard, and what a drag of a group is carrying. Before the canvas has
+	 * a size, nothing is.
+	 */
+	_cull() {
+		const drawn = this._drawn;
+		if (!drawn) return;
+		const view = this._viewBoxes();
+		const pins = this._pins;
+		const dragged = this.drag?.pins;
+		const active = typeof document === 'undefined' ? null : document.activeElement;
+		const focused = active && active !== this.root && this.root.contains(active)
+			? active.closest?.('.gnode, .ggroup') : null;
+		for (const layer of [drawn.frame, drawn.edge, drawn.node]) {
+			const { items, parent } = layer;
+			// The nearest one after this that is in the document: what one
+			// coming back goes in front of. Walking backwards finds it.
+			let next = null;
+			for (let i = items.length - 1; i >= 0; i--) {
+				const it = items[i];
+				const want = !view || it.el === focused || !!pins?.has(it.el) || !!dragged?.has(it.el)
+					|| meets(it.box, it.out ? view.near : view.far);
+				if (want === it.out) {
+					if (want) {
+						parent.insertBefore(it.el, next?.parentNode === parent ? next : null);
+						it.out = false;
+					} else {
+						it.el.remove();
+						it.out = true;
+					}
+				}
+				if (!it.out) next = it.el;
+			}
+		}
+	}
+
+	/** Notes an element just drawn into a layer, with where its drawing reaches. */
+	_keep(kind, el, box) {
+		const layer = this._drawn?.[kind];
+		if (!layer) return;
+		const item = { el, box, out: false };
+		layer.items.push(item);
+		layer.at.set(el, item);
+	}
+
+	/**
+	 * Every element drawn into a layer -- 'node', 'edge' or 'frame' -- in the
+	 * document or not, in the order drawn.
+	 */
+	_els(kind) {
+		const layer = this._drawn?.[kind];
+		if (layer) return layer.items.map((it) => it.el);
+		const parent = { node: this.nodeLayer, edge: this.edgeLayer, frame: this.groupLayer }[kind];
+		return [...(parent?.children ?? [])];
+	}
+
+	/** The node drawn for a name, in the document or not. */
+	_nodeEl(name) {
+		const layer = this._drawn?.node;
+		if (!layer) return this.nodeLayer.querySelector(`.gnode[data-name="${cssEscape(name)}"]`);
+		return layer.items.find((it) => it.el.dataset.name === name)?.el ?? null;
+	}
+
+	/**
+	 * Puts `fresh` where `old` were in a layer's order: into the document in
+	 * their place when they were in it, and otherwise out of it, for `_cull`
+	 * to bring in when it is in view.
+	 */
+	_replace(kind, old, fresh, box) {
+		const layer = this._drawn?.[kind];
+		if (!layer) {
+			if (old[0]?.parentNode) old[0].replaceWith(...fresh);
+			for (const el of old.slice(1)) el.remove();
+			return;
+		}
+		const first = old.length ? layer.at.get(old[0]) : null;
+		const inDoc = !!first && !first.out && old[0].parentNode === layer.parent;
+		if (inDoc) for (const el of fresh) layer.parent.insertBefore(el, old[0]);
+		let at = first ? layer.items.indexOf(first) : -1;
+		for (const el of old) {
+			const it = layer.at.get(el);
+			el.remove();
+			layer.at.delete(el);
+			const i = it ? layer.items.indexOf(it) : -1;
+			if (i < 0) continue;
+			layer.items.splice(i, 1);
+			if (i < at) at--;
+		}
+		const items = fresh.map((el) => ({ el, box: { ...box }, out: !inDoc }));
+		if (at < 0) at = layer.items.length;
+		layer.items.splice(at, 0, ...items);
+		for (const it of items) layer.at.set(it.el, it);
+	}
+
+	/**
+	 * The model's coordinates in view, grown by CULL_NEAR and by CULL_FAR of
+	 * its size on every side: what comes back into the drawing, and what
+	 * stays in it. Null while the canvas has no size.
+	 */
+	_viewBoxes() {
+		const s = this._size;
+		if (!s?.w || !s?.h) return null;
+		const { x, y, k } = this.camera;
+		const w = s.w / k;
+		const h = s.h / k;
+		const x0 = -x / k;
+		const y0 = -y / k;
+		const grow = (f) => ({ x0: x0 - w * f, y0: y0 - h * f, x1: x0 + w * (1 + f), y1: y0 + h * (1 + f) });
+		return { near: grow(CULL_NEAR), far: grow(CULL_FAR) };
+	}
+
+	/**
+	 * Puts everything back into the drawing, words included, for something
+	 * that has to see all of it -- a picture of the diagram -- and returns
+	 * what takes it out again.
+	 */
+	_showEverything() {
+		const far = this.root.classList.contains('is-far');
+		this.root.classList.remove('is-far');
+		const brought = [];
+		for (const layer of Object.values(this._drawn ?? {})) {
+			let next = null;
+			for (let i = layer.items.length - 1; i >= 0; i--) {
+				const it = layer.items[i];
+				if (it.out) {
+					layer.parent.insertBefore(it.el, next?.parentNode === layer.parent ? next : null);
+					it.out = false;
+					brought.push(it);
+				}
+				next = it.el;
+			}
+		}
+		return () => {
+			if (far) this.root.classList.add('is-far');
+			for (const it of brought) {
+				it.el.remove();
+				it.out = true;
+			}
+		};
 	}
 
 	/**
@@ -1483,7 +1740,7 @@ export class GraphEditor {
 		// A problem is not affected: a model that will not run says so however
 		// loudly it has to.
 		const quiet = ed.view(this.project).show_warning_list === false;
-		for (const el of this.nodeLayer.children) {
+		for (const el of this._els('node')) {
 			// A sub-system node carries the mark of what is inside it -- see
 			// `edit.propagateMarks` -- so a fault three levels down is a badge
 			// on the box you can open to go and find it.
@@ -1499,7 +1756,19 @@ export class GraphEditor {
 			badge?.remove();
 			el.append(this._problemBadge(n, mark.message, mark.level));
 		}
-		for (const el of this.edgeLayer.querySelectorAll('[data-edge]')) {
+		this._markEdgeProblems();
+	}
+
+	/** The problem marks of the lines: see `_applyProblems`. */
+	_markEdgeProblems() {
+		const bad = this.problems;
+		const markOf = (name) => {
+			const m = bad?.get(name) ?? null;
+			if (!m) return null;
+			return typeof m === 'string' ? { level: 'error', message: m } : m;
+		};
+		for (const el of this._els('edge')) {
+			if (!el.dataset.edge) continue;
 			const mark = markOf(el.dataset.edge);
 			const message = mark?.message ?? null;
 			el.classList.toggle('has-problem', mark?.level === 'error');
@@ -1550,10 +1819,11 @@ export class GraphEditor {
 	_applySearch() {
 		const names = this.matches;
 		this.root.classList.toggle('is-searching', !!names);
-		for (const el of this.nodeLayer.children) {
+		for (const el of this._els('node')) {
 			el.classList.toggle('is-match', !!names && names.has(el.dataset.name));
 		}
-		for (const el of this.edgeLayer.querySelectorAll('[data-edge]')) {
+		for (const el of this._els('edge')) {
+			if (!el.dataset.edge) continue;
 			el.classList.toggle('is-match', !!names && names.has(el.dataset.edge));
 		}
 	}
@@ -1561,26 +1831,34 @@ export class GraphEditor {
 	/** Selection is a class toggle, never a re-render -- see the header note. */
 	_applySelection() {
 		const name = this.selection?.name ?? null;
-		const nodes = [...this.nodeLayer.children];
+		const nodes = this._els('node');
+		const edges = this._els('edge');
 		// The one node Tab reaches: the primary selection, else the first.
 		const stop = nodes.find((el) => el.dataset.name === name) ?? nodes[0] ?? null;
+		// What `_cull` never leaves out: what is selected, which a drag
+		// moves wherever it is, and the one node Tab lands on.
+		const pins = new Set();
 		for (const el of nodes) {
-			el.classList.toggle('is-selected', this.picked.has(el.dataset.name)
-				|| (this.selection?.kind === 'system' && el.dataset.name === name));
+			const selected = this.picked.has(el.dataset.name)
+				|| (this.selection?.kind === 'system' && el.dataset.name === name);
+			el.classList.toggle('is-selected', selected);
 			// Which of several is the one the inspector and the Information
 			// view are describing. The rail and the tree both say so already;
 			// on the diagram every member used to look identical, so the
 			// answer to "which one am I editing" was somewhere else.
 			el.classList.toggle('is-primary', el.dataset.name === name);
 			el.setAttribute('tabindex', el === stop ? '0' : '-1');
+			if (selected || el === stop) pins.add(el);
 		}
-		for (const el of this.edgeLayer.querySelectorAll('[data-edge]')) {
-			el.classList.toggle('is-selected', el.dataset.edge === name);
+		this._pins = pins;
+		for (const el of edges) {
+			if (el.dataset.edge) el.classList.toggle('is-selected', el.dataset.edge === name);
 		}
 		// Everything the selected block is joined to: what flows in and out of
 		// it, and what reads it or is read by it. On a diagram of any size that
 		// is the question you have when you click a block.
-		for (const el of this.edgeLayer.querySelectorAll('[data-edge],[data-influence]')) {
+		for (const el of edges) {
+			if (!el.dataset.edge && !el.dataset.influence) continue;
 			el.classList.toggle('is-linked', !!name && this._touches(el, name));
 		}
 		// With influences shown for the selection only: every arrow into or
@@ -1588,12 +1866,14 @@ export class GraphEditor {
 		// panels show -- and the canvas hides the rest.
 		const chosen = new Set(this.picked);
 		if (name) chosen.add(name);
-		for (const el of this.edgeLayer.querySelectorAll('[data-influence]')) {
+		for (const el of edges) {
+			if (!el.dataset.influence) continue;
 			el.classList.toggle('is-chosen', [...chosen].some((n) => this._touches(el, n)));
 		}
 		this._renderEdgeHandle();
 		this._renderNodeHandles();
 		this._applyGroupSelection();
+		this._cull();
 	}
 
 	/** Whether an edge element has the named block at either end. */
@@ -1620,35 +1900,51 @@ export class GraphEditor {
 	async savePicture(kind) {
 		const spec = PICTURE_KINDS[kind];
 		if (!spec) return;
-		// The shapes count: a group box drawn *round* the blocks reaches past
-		// them, and a box taken from the blocks alone cropped its edges off --
-		// so a diagram whose annotation was the point of the picture came out
-		// with the annotation cut away.
-		const box = unionBox([
-			this.decorLayer.getBBox(), this.edgeLayer.getBBox(), this.nodeLayer.getBBox(),
-		]);
+		// All of it, words included, whatever is in view and at whatever zoom:
+		// a picture is of the diagram, not of the screen. Put back as it was
+		// once the picture's text is made.
+		const hideAgain = this._showEverything();
+		let box;
+		let made;
+		try {
+			// The shapes count: a group box drawn *round* the blocks reaches
+			// past them, and a box taken from the blocks alone cropped its
+			// edges off -- so a diagram whose annotation was the point of the
+			// picture came out with the annotation cut away.
+			box = unionBox([
+				this.decorLayer.getBBox(), this.edgeLayer.getBBox(), this.nodeLayer.getBBox(),
+			]);
+			if (box) {
+				// The ground the canvas is drawn on, so a picture of a dark
+				// diagram is not black shapes on nothing.
+				const background = getComputedStyle(this.root).backgroundColor;
+				const opaque = background && background !== 'rgba(0, 0, 0, 0)'
+					? background
+					: getComputedStyle(this.container).backgroundColor;
+				made = {
+					opaque,
+					...diagramSvgText({
+						root: this.root,
+						viewport: this.viewport,
+						drop: [this.overlay],
+						box,
+						background: opaque,
+						title: [ed.modelName(this.project), this.system ?? ''].filter(Boolean).join(' — '),
+					}),
+				};
+			}
+		} finally {
+			hideAgain();
+		}
 		if (!box) {
 			this.hooks.onStatus?.(
 				'There is nothing on this diagram to make a picture of.', 'warn',
 			);
 			return;
 		}
-		// The ground the canvas is drawn on, so a picture of a dark diagram is
-		// not black shapes on nothing.
-		const background = getComputedStyle(this.root).backgroundColor;
-		const opaque = background && background !== 'rgba(0, 0, 0, 0)'
-			? background
-			: getComputedStyle(this.container).backgroundColor;
 		const name = ed.modelName(this.project);
 		const where = this.system ?? '';
-		const { text, width, height } = diagramSvgText({
-			root: this.root,
-			viewport: this.viewport,
-			drop: [this.overlay],
-			box,
-			background: opaque,
-			title: [name, where].filter(Boolean).join(' — '),
-		});
+		const { text, width, height, opaque } = made;
 		const file = fileName([name, where], spec.extension);
 		try {
 			if (kind === 'svg') {
@@ -2047,6 +2343,10 @@ export class GraphEditor {
 		// donor is an outflow to outside, one hanging off the recipient is an
 		// inflow from it, and the two are drawn differently.
 		let openSide = null;
+		// Which of a block's loose ends this is, counted in the order they
+		// are drawn -- or, when one line is drawn again on its own during a
+		// drag, the one it had (`_slot`), which the drag does not change.
+		let slot = null;
 
 		// An explicit waypoint the user dragged wins; otherwise a connection
 		// that shares its pair is bowed aside.
@@ -2055,7 +2355,8 @@ export class GraphEditor {
 		if (a && b) {
 			[p0, p1] = anchors(a, b, bend);
 		} else if (a) {
-			const k = this._openSlot(a.name);
+			slot = conn._slot ?? this._openSlot(a.name);
+			const k = slot;
 			p0 = { x: a.x + a.w, y: a.y + a.h / 2 };
 			p1 = waypoint
 				? { x: waypoint.x, y: waypoint.y }
@@ -2063,7 +2364,8 @@ export class GraphEditor {
 			openEnd = p1;
 			openSide = 'to';
 		} else {
-			const k = this._openSlot(b.name);
+			slot = conn._slot ?? this._openSlot(b.name);
+			const k = slot;
 			p1 = { x: b.x, y: b.y + b.h / 2 };
 			p0 = waypoint
 				? { x: waypoint.x, y: waypoint.y }
@@ -2080,7 +2382,7 @@ export class GraphEditor {
 			? { x: bend.x, y: bend.y }
 			: midOf(p0, p1, a && b);
 
-		return { p0, p1, d, mid, openEnd, openSide, hasWaypoint: !!waypoint };
+		return { p0, p1, d, mid, openEnd, openSide, slot, hasWaypoint: !!waypoint };
 	}
 
 	/**
@@ -2296,11 +2598,26 @@ export class GraphEditor {
 	_renderConnection(conn, nodes, kind) {
 		const geo = this._geometry(conn, nodes);
 		if (!geo) return [];
+		const text = truncate(ed.connectionLabelText(this.project, conn, kind), 20);
+		// Where the line, its label and the mark at a loose end can reach,
+		// for `_cull`: the curve stays inside the box round its control
+		// points, the label is centred over the middle in a font that
+		// advances 6.3 a letter, and the widest mark is a pipe tag.
+		const box = pathBox(geo.d);
+		if (text) {
+			const half = text.length * 3.4 + 4;
+			widen(box, geo.mid.x - half, geo.mid.y - 22, geo.mid.x + half, geo.mid.y);
+		}
+		if (geo.openEnd) {
+			const { x, y } = geo.openEnd;
+			widen(box, x - PIPE_W_MAX - 12, y - PIPE_H, x + PIPE_W_MAX + 12, y + PIPE_H);
+		}
+		pad(box, 12);
 		// Keyed by the qualified name, like everything else the editor
 		// addresses a block by. With the bare name a connection inside a
 		// sub-system answered to a key nothing ever asked for -- see the
 		// `data-edge` note below.
-		this._geo?.set(qualifiedName(conn), { ...geo, kind });
+		this._geo?.set(qualifiedName(conn), { ...geo, kind, box });
 		const out = [];
 
 		if (geo.openEnd) {
@@ -2356,7 +2673,6 @@ export class GraphEditor {
 		}
 		g.append(line);
 
-		const text = truncate(ed.connectionLabelText(this.project, conn, kind), 20);
 		if (text) {
 			const halo = svg('text', {
 				class: 'gedge-label-halo', x: geo.mid.x, y: geo.mid.y - 8,
@@ -2444,6 +2760,8 @@ export class GraphEditor {
 		if (next === (this.system ?? '')) return;
 		this.system = next;
 		this.selection = null;
+		// Another canvas of the same model: nothing reads anything new.
+		this._keepReads = true;
 		this.render();
 		this.fit();
 		this.hooks.onSystem?.(next);
@@ -2484,10 +2802,6 @@ export class GraphEditor {
 	 * would be noise.
 	 */
 	_influences(nodes) {
-		const out = [];
-		// Each arrow says what it stands for when the view has tooltips.
-		const tips = !!this.view.show_tooltips;
-
 		/**
 		 * Where an influence can start or end: a node, the midpoint of a
 		 * connection as it was drawn, or the sub-system node standing in for
@@ -2501,22 +2815,27 @@ export class GraphEditor {
 		 * influences were not, so every one that crossed a sub-system boundary
 		 * was dropped, and a diagram of a model organised into sub-systems
 		 * showed influences only *within* each one.
+		 *
+		 * Which, and not where: the place is read when the arrow is drawn
+		 * (`_influenceElement`), so that a drag can draw again the arrows at
+		 * what it moves and leave the rest.
 		 */
 		const place = (name) => {
 			const node = nodes.get(name);
-			if (node) return { node, kind: node.kind, name };
+			if (node) return { name, kind: node.kind, node: true };
 			const through = this._visibleEnd(name);
 			const stand = through && through !== name ? nodes.get(through) : null;
-			if (stand) return { node: stand, kind: stand.kind, name: through, folded: true };
+			if (stand) return { name: through, kind: stand.kind, node: true, folded: true };
 			const geo = this._geo?.get(name);
 			// Only what is actually on the canvas: an arrow from nowhere is
 			// worse than no arrow.
-			return geo ? { point: geo.mid, kind: geo.kind, name } : null;
+			return geo ? { name, kind: geo.kind, node: false } : null;
 		};
 
 		// Several blocks inside one sub-system reading the same thing outside
 		// it are one arrow, not five identical ones on top of each other.
 		const drawn = new Map();
+		const out = [];
 
 		// Which block reads which is a fact about the model, so it is worked
 		// out there; what is left here is where the two ends are drawn. Held
@@ -2539,50 +2858,62 @@ export class GraphEditor {
 				if (!dormant) already.live = true;
 				continue;
 			}
-			drawn.set(key, { count: 1, pairs: [[read, reader]], live: !dormant });
+			const entry = { from, to, count: 1, pairs: [[read, reader]], live: !dormant, el: null };
+			drawn.set(key, entry);
+			out.push(entry);
+		}
+		return out;
+	}
 
-			let p0;
-			let p1;
-			if (from.node && to.node) {
-				[p0, p1] = anchors(from.node, to.node, null);
-			} else if (from.node) {
-				p1 = to.point;
-				p0 = sidePoint(from.node, centreOf(from.node), p1);
-			} else if (to.node) {
-				p0 = from.point;
-				p1 = sidePoint(to.node, centreOf(to.node), p0);
-			} else {
-				// One line reading another: midpoint to midpoint.
-				p0 = from.point;
-				p1 = to.point;
-			}
-
-			const g = svg('g', {
-				class: `gedge gedge-influence gedge-influence-${from.kind}`
-					+ `${from.folded || to.folded ? ' is-folded' : ''}`,
-				// The names as *drawn*, so that selecting a sub-system lights
-				// up what reaches it. See _touches.
-				'data-influence': `${from.name}->${to.name}`,
-			});
-			g.append(svg('path', {
-				class: 'gedge-line', d: curve(p0, p1, true),
-				'marker-end': 'url(#arrow-dot)',
-			}));
-			// Filled in below: what this one line stands for, and whether any
-			// run reads it, are not known until every pair has been seen.
-			g._says = drawn.get(key);
-			out.push(g);
+	/**
+	 * One influence arrow, from where its two ends are drawn now; null when
+	 * one of them is not drawn.
+	 *
+	 * @param {object} entry one of `_influences`: what the arrow joins, what
+	 *   it stands for, and whether any run reads it
+	 * @param {boolean} tips whether the arrow says what it stands for
+	 */
+	_influenceElement(entry, nodes, tips) {
+		const at = (end) => (end.node
+			? { node: nodes.get(end.name) ?? null }
+			: { point: this._geo?.get(end.name)?.mid ?? null });
+		const from = at(entry.from);
+		const to = at(entry.to);
+		if (!(from.node || from.point) || !(to.node || to.point)) return null;
+		let p0;
+		let p1;
+		if (from.node && to.node) {
+			[p0, p1] = anchors(from.node, to.node, null);
+		} else if (from.node) {
+			p1 = to.point;
+			p0 = sidePoint(from.node, centreOf(from.node), p1);
+		} else if (to.node) {
+			p0 = from.point;
+			p1 = sidePoint(to.node, centreOf(to.node), p0);
+		} else {
+			// One line reading another: midpoint to midpoint.
+			p0 = from.point;
+			p1 = to.point;
 		}
 
-		for (const g of out) {
-			const entry = g._says;
-			delete g._says;
-			// No run reads any dependency it stands for: each is in a block
-			// that is switched off, or in a value held for an index that is
-			// (see `ed.influences`). Faded rather than left out, because the
-			// model still says it, and it is read again once those are back on.
-			if (!entry.live) g.classList.add('is-dormant');
-			if (!tips) continue;
+		const g = svg('g', {
+			class: `gedge gedge-influence gedge-influence-${entry.from.kind}`
+				+ `${entry.from.folded || entry.to.folded ? ' is-folded' : ''}`,
+			// The names as *drawn*, so that selecting a sub-system lights
+			// up what reaches it. See _touches.
+			'data-influence': `${entry.from.name}->${entry.to.name}`,
+		});
+		const d = curve(p0, p1, true);
+		g.append(svg('path', {
+			class: 'gedge-line', d,
+			'marker-end': 'url(#arrow-dot)',
+		}));
+		// No run reads any dependency it stands for: each is in a block that
+		// is switched off, or in a value held for an index that is (see
+		// `ed.influences`). Faded rather than left out, because the model
+		// still says it, and it is read again once those are back on.
+		if (!entry.live) g.classList.add('is-dormant');
+		if (tips) {
 			// One arrow can be several dependencies -- three blocks inside a
 			// sub-system reading the same parameter -- and `Kd is used by
 			// NearField` says less than naming what actually reads it.
@@ -2597,7 +2928,9 @@ export class GraphEditor {
 					+ (entry.count > 4 ? ', \u2026' : ''))
 				+ (entry.live ? '' : '. No run reads it: what names it is switched off.');
 		}
-		return out;
+		entry.el = g;
+		entry.box = pad(pathBox(d), 12);
+		return g;
 	}
 
 	// --- interaction ---------------------------------------------------------
@@ -2892,7 +3225,7 @@ export class GraphEditor {
 		const out = [];
 		for (const n of this._nodes()) {
 			if (!wanted.includes(n.name)) continue;
-			const el = this.nodeLayer.querySelector(`.gnode[data-name="${cssEscape(n.name)}"]`);
+			const el = this._nodeEl(n.name);
 			// `cx`, `cy`: where a folded group has been moved to so far, since
 			// one is moved by the difference -- it carries what it hides.
 			if (el) out.push({ name: n.name, kind: n.kind, el, x0: n.x, y0: n.y, cx: n.x, cy: n.y });
@@ -2914,7 +3247,7 @@ export class GraphEditor {
 		const f = this._frames?.get(id);
 		const inner = (gid) => ed.groupWithin(index, gid, id);
 		const m = this._toModel(ev);
-		const frames = [...this.groupLayer.children]
+		const frames = this._els('frame')
 			.filter((el) => inner(el.dataset.group))
 			.map((el) => {
 				const at = this._frames.get(el.dataset.group);
@@ -2927,7 +3260,7 @@ export class GraphEditor {
 			})
 			.map((n) => ({
 				name: n.name,
-				el: this.nodeLayer.querySelector(`.gnode[data-name="${cssEscape(n.name)}"]`),
+				el: this._nodeEl(n.name),
 				x: n.x,
 				y: n.y,
 			}))
@@ -2945,11 +3278,15 @@ export class GraphEditor {
 			// Where it would land among the groups: undefined until the
 			// pointer has said, then a group's id or null for none.
 			into: undefined,
+			// What it carries is drawn wherever it is carried, in view or
+			// not: see `_cull`.
+			pins: new Set([...frames.map((f) => f.el), ...nodes.map((n) => n.el)]),
 		};
 		drag.undo = () => {
 			if (drag.dx || drag.dy) ed.shiftGroup(this.project, id, -drag.dx, -drag.dy);
 		};
 		this.drag = drag;
+		this._cull();
 		this.root.setPointerCapture(ev.pointerId);
 	}
 
@@ -2970,7 +3307,7 @@ export class GraphEditor {
 				this.nodeLayer.append(n.el);
 				n.el.setAttribute('transform', `translate(${n.x + dx} ${n.y + dy})`);
 			}
-			this._redrawEdges();
+			this._redrawEdges(d.moving ??= new Set(d.nodes.map((n) => n.name)));
 		}
 		const index = this._groups?.index;
 		const into = this._groupAt(m, (gid) => !!index && ed.groupWithin(index, gid, d.id));
@@ -3047,7 +3384,7 @@ export class GraphEditor {
 	}
 
 	_markTargets(legal, nearEnd) {
-		for (const el of this.nodeLayer.children) {
+		for (const el of this._els('node')) {
 			const name = el.dataset.name;
 			const ok = legal.has(name);
 			el.classList.toggle('is-target', ok);
@@ -3065,7 +3402,7 @@ export class GraphEditor {
 			const legal = !!name && this.connect.legal.has(name);
 			this.connect.to = legal ? name : null;
 
-			for (const el of this.nodeLayer.children) {
+			for (const el of this._els('node')) {
 				el.classList.toggle('is-drop', legal && el.dataset.name === name);
 			}
 			this._drawConnectPreview();
@@ -3083,7 +3420,7 @@ export class GraphEditor {
 			this.drag.overName = name;
 			this.drag.moved = true;
 
-			for (const el of this.nodeLayer.children) {
+			for (const el of this._els('node')) {
 				el.classList.toggle('is-drop', legal && el.dataset.name === name);
 			}
 			this._drawReconnectPreview();
@@ -3117,7 +3454,7 @@ export class GraphEditor {
 			// A resize changes the outline every edge attaches to, so the whole
 			// node is redrawn rather than nudged.
 			this._redrawNode(name);
-			this._redrawEdges();
+			this._redrawEdges(new Set([name]));
 			this._renderNodeHandles();
 			return;
 		}
@@ -3147,7 +3484,7 @@ export class GraphEditor {
 			this.drag.moved = true;
 			ed.setWaypoint(this.project, this.drag.name,
 				{ x: this._snap(m.x, ev), y: this._snap(m.y, ev) }, this.drag.view);
-			this._redrawEdges();
+			this._redrawEdges(new Set([this.drag.name]));
 			return;
 		}
 
@@ -3160,7 +3497,7 @@ export class GraphEditor {
 			// The whole edge layer, not one path: the mark, its line and its
 			// label all follow, and the handles on the selected connection sit
 			// on geometry that has just changed.
-			this._redrawEdges();
+			this._redrawEdges(new Set([this.drag.name]));
 			this._renderEdgeHandle();
 			return;
 		}
@@ -3247,7 +3584,8 @@ export class GraphEditor {
 			);
 			grips?.setAttribute('transform', `translate(${x} ${y})`);
 		}
-		this._redrawEdges();
+		// Only the lines at what is being moved: see `_redrawEdges`.
+		this._redrawEdges(this.drag.moving ??= new Set(this.drag.members.map((mem) => mem.name)));
 
 		// Held over a sub-system, the same gesture puts what is being dragged
 		// inside it -- blocks and sub-systems alike, since a sub-system is a
@@ -3340,7 +3678,7 @@ export class GraphEditor {
 	}
 
 	_markDropSystem(name) {
-		for (const el of this.nodeLayer.children) {
+		for (const el of this._els('node')) {
 			el.classList.toggle('is-drop', !!name && el.dataset.name === name);
 		}
 	}
@@ -3378,7 +3716,7 @@ export class GraphEditor {
 			}
 			// Moving a shape changes nothing about the numbers, so the model
 			// is not made dirty by it -- the same bargain as moving a block.
-			this.hooks.onChange?.({ layoutOnly: true });
+			this.hooks.onChange?.({ layoutOnly: true, geometry: true });
 			this.render();
 			return;
 		}
@@ -3441,7 +3779,7 @@ export class GraphEditor {
 				this._regroup([d.id], into);
 				return;
 			}
-			this._changed({ layoutOnly: true });
+			this._changed({ layoutOnly: true, geometry: true });
 			return;
 		}
 
@@ -3467,7 +3805,7 @@ export class GraphEditor {
 			// left: whichever of them it changes for. The rest only moved.
 			const regroup = group === undefined ? [] : this._regrouped(members.map((mem) => mem.name), group, was);
 			if (regroup.length) { this._regroup(regroup, group); return; }
-			if (moved) { this._changed({ layoutOnly: true }); return; }
+			if (moved) { this._changed({ layoutOnly: true, geometry: true }); return; }
 			// A click that went nowhere, on a block that was part of a group:
 			// now that it is clearly a click and not the start of a drag, it
 			// narrows the selection to the one under the pointer.
@@ -3475,7 +3813,7 @@ export class GraphEditor {
 			return;
 		}
 
-		if (this.drag?.moved) this._changed({ layoutOnly: true });
+		if (this.drag?.moved) this._changed({ layoutOnly: true, geometry: true });
 		this._endDrag();
 	}
 
@@ -3515,7 +3853,7 @@ export class GraphEditor {
 	_applyPendingCut() {
 		const cut = this.pendingCut;
 		this.root?.classList.toggle('has-cut', !!cut);
-		for (const el of this.nodeLayer?.children ?? []) {
+		for (const el of this.nodeLayer ? this._els('node') : []) {
 			el.classList.toggle('is-cut', !!cut && cut.has(el.dataset.name));
 		}
 	}
@@ -3549,7 +3887,7 @@ export class GraphEditor {
 		if (staying) {
 			if (at) this._placeAt(live, at);
 			this._pick(live);
-			this._changed({ layoutOnly: true });
+			this._changed({ layoutOnly: true, geometry: true });
 			this.hooks.onStatus?.(`${this._what(live)} moved.`, 'info');
 			return;
 		}
@@ -3783,7 +4121,7 @@ export class GraphEditor {
 	_endReconnect() {
 		this.drag = null;
 		this.root.classList.remove('is-connecting');
-		for (const el of this.nodeLayer.children) {
+		for (const el of this._els('node')) {
 			el.classList.remove('is-target', 'is-not-target', 'is-drop', 'is-connect-source');
 		}
 		this.hint.hidden = true;
@@ -3793,7 +4131,7 @@ export class GraphEditor {
 		this.connect = null;
 		this.overlay.replaceChildren();
 		this.root.classList.remove('is-connecting');
-		for (const el of this.nodeLayer.children) {
+		for (const el of this._els('node')) {
 			el.classList.remove('is-target', 'is-not-target', 'is-drop', 'is-connect-source');
 		}
 		this.hint.hidden = true;
@@ -3849,23 +4187,72 @@ export class GraphEditor {
 	/** Replaces a single node's element, keeping the rest of the diagram. */
 	_redrawNode(name) {
 		const n = this._nodes().find((x) => x.name === name);
-		const old = this.nodeLayer.querySelector(`.gnode[data-name="${cssEscape(name)}"]`);
+		const old = this._nodeEl(name);
 		if (!n || !old) return null;
 		const fresh = this._renderNode(n);
 		if (this.selection?.name === name) fresh.classList.add('is-selected');
 		// The tab stop stays where it was, whichever node is redrawn.
 		fresh.setAttribute('tabindex', old.getAttribute('tabindex') ?? '-1');
-		old.replaceWith(fresh);
+		this._replace('node', [old], [fresh], nodeBox(n));
 		return fresh;
 	}
 
-	/** Cheaper than a full render while something is being dragged. */
-	_redrawEdges() {
-		this._openSlots = new Map();
+	/**
+	 * Cheaper than a full render while something is being dragged.
+	 *
+	 * @param {Set<string>|null} [touched] the nodes that have moved or changed
+	 *   size, and the connections whose own bend or loose end has: only the
+	 *   lines at them, and the influence arrows at those, are drawn again.
+	 *   Nothing else about a line changes while something is dragged -- which
+	 *   lines there are, which bundle each is in, which loose end of a block
+	 *   each is -- so the rest stay as they were drawn. On a sub-system of a
+	 *   thousand lines, drawing all of them on every move of the pointer was
+	 *   most of what a drag cost. Without it, every line is drawn again.
+	 */
+	_redrawEdges(touched = null) {
 		const nodes = this._nodeMap();
-		this.edgeLayer.replaceChildren();
-		this._renderEdges(nodes);
+		if (touched && this._lines) {
+			this._redrawSome(touched, nodes);
+		} else {
+			this._openSlots = new Map();
+			this.edgeLayer.replaceChildren();
+			if (this._drawn) this._drawn.edge = { parent: this.edgeLayer, items: [], at: new Map() };
+			this._renderEdges(nodes);
+			// The map shows the lines; during a drag it waits for the drop,
+			// which draws everything again.
+			this.map?.changed();
+		}
 		this._applySelection();
+		// What a line carries besides being selected: a search's match, a
+		// problem's mark. Both were lost from every line a drag drew again
+		// until it was put down.
+		this._applySearch();
+		this._markEdgeProblems();
+		this._cull();
+	}
+
+	/**
+	 * Draws again the lines at `touched`, and the influence arrows at those,
+	 * each in its own place among the others.
+	 */
+	_redrawSome(touched, nodes) {
+		const lines = this._lines.filter((line) => touched.has(line.name)
+			|| touched.has(line.shown.from) || touched.has(line.shown.to));
+		for (const line of lines) {
+			const els = this._renderConnection({ ...line.shown, _slot: line.slot }, nodes, line.kind);
+			this._replace('edge', line.els, els, this._geo.get(line.name)?.box ?? pathBox(''));
+			line.els = els;
+		}
+		// The arrows at what moved, and at the middle of a line drawn again.
+		const at = new Set([...touched, ...lines.map((line) => line.name)]);
+		const tips = !!this.view.show_tooltips;
+		for (const entry of this._readArrows ?? []) {
+			if (!at.has(entry.from.name) && !at.has(entry.to.name)) continue;
+			const old = entry.el;
+			const g = this._influenceElement(entry, nodes, tips);
+			this._replace('edge', old ? [old] : [], g ? [g] : [], entry.box);
+			if (!g) entry.el = null;
+		}
 	}
 
 	// --- context menu --------------------------------------------------------
@@ -4447,7 +4834,7 @@ export class GraphEditor {
 				this.hooks.onStatus?.('Already lined up: nothing moved.', 'info');
 				return;
 			}
-			this._changed({ layoutOnly: true });
+			this._changed({ layoutOnly: true, geometry: true });
 		} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
 	}
 
@@ -4459,7 +4846,7 @@ export class GraphEditor {
 				this.hooks.onStatus?.('Already lined up: nothing moved.', 'info');
 				return;
 			}
-			this._changed({ layoutOnly: true });
+			this._changed({ layoutOnly: true, geometry: true });
 		} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
 	}
 
@@ -5090,6 +5477,16 @@ export class GraphEditor {
 					+ 'browser rather than in the model.',
 				onPick: () => this.bar?.setShown(!this.bar.shown),
 			},
+			// The same: the map is this browser's, not the model's.
+			{
+				label: 'Show map',
+				checked: () => !!this.map?.shown,
+				keepOpen: true,
+				title: 'The map in the bottom-right corner: the whole of this diagram, with the part '
+					+ 'in view marked. It is there while some of the diagram is out of view; press or '
+					+ 'drag on it to move the view. Kept in this browser rather than in the model.',
+				onPick: () => this.map?.setShown(!this.map.shown),
+			},
 			{ separator: true },
 			{ label: 'Auto-layout', onPick: () => this.relayout() },
 			{ label: 'Fit to view', onPick: () => this.fit() },
@@ -5575,7 +5972,7 @@ export class GraphEditor {
 						+ `midpoint to bend it.`,
 				onPick: () => {
 					ed.setWaypoint(this.project, name, null, view);
-					this._changed({ layoutOnly: true });
+					this._changed({ layoutOnly: true, geometry: true });
 					this.hooks.onStatus?.(`${name} straightened.`, 'info');
 				},
 			};
@@ -6129,7 +6526,7 @@ export class GraphEditor {
 		const grip = at('[data-grip]');
 		if (grip) {
 			ed.clearBlockSize(this.project, grip.dataset.gripnode);
-			this._changed({ layoutOnly: true });
+			this._changed({ layoutOnly: true, geometry: true });
 			return;
 		}
 
@@ -6268,7 +6665,7 @@ export class GraphEditor {
 				});
 				moved = true;
 			}
-			if (moved) this._changed({ layoutOnly: true });
+			if (moved) this._changed({ layoutOnly: true, geometry: true });
 			return;
 		}
 		// Copy format and Paste format, on the keys the drawing programs and
@@ -6472,7 +6869,7 @@ export class GraphEditor {
 		const cx = Math.min(Math.max(ev.clientX - r.left, 0), r.width);
 		const cy = Math.min(Math.max(ev.clientY - r.top, 0), r.height);
 		const factor = Math.exp(-wheelPixels(ev.deltaY, ev.deltaMode, r.height) * 0.0015);
-		const k = Math.min(2.5, Math.max(0.25, this.camera.k * factor));
+		const k = this._zoomWithin(this.camera.k * factor);
 		this.camera.x = cx - ((cx - this.camera.x) * k) / this.camera.k;
 		this.camera.y = cy - ((cy - this.camera.y) * k) / this.camera.k;
 		this.camera.k = k;
@@ -6590,13 +6987,28 @@ export class GraphEditor {
 	 * edges, influence links and all. Rendering afterwards, and only if the
 	 * host did not, needs no promise from the host: the counter says whether
 	 * it happened.
+	 *
+	 * @param {{layoutOnly?: boolean, geometry?: boolean, grid?: boolean}} [opts]
+	 *   `layoutOnly` for an edit that changes no number; `geometry` for one
+	 *   that changes only where things are drawn -- a move, a size, a bend --
+	 *   which no list of the model shows, so the host has no tree to draw
+	 *   again.
 	 */
 	_changed(opts = {}) {
 		const before = this._renders;
+		// Said while the host is drawing it, so that `setProject` knows the
+		// change in hand moved something and changed no equation, and keeps
+		// what reads what: on a model of ten thousand blocks that is most of
+		// what putting down a dragged block cost.
+		this._layoutOnly = !!opts.layoutOnly;
 		try {
 			this.hooks.onChange?.(opts);
 		} finally {
-			if (this._renders === before) this.render();
+			this._layoutOnly = false;
+			if (this._renders === before) {
+				this._keepReads = !!opts.layoutOnly;
+				this.render();
+			}
 		}
 	}
 
@@ -6616,7 +7028,7 @@ export class GraphEditor {
 	zoomBy(factor) {
 		const s = this._seen();
 		const cx = s.w / 2, cy = s.top + s.h / 2;
-		const k = Math.min(2.5, Math.max(0.25, this.camera.k * factor));
+		const k = this._zoomWithin(this.camera.k * factor);
 		this.camera.x = cx - ((cx - this.camera.x) * k) / this.camera.k;
 		this.camera.y = cy - ((cy - this.camera.y) * k) / this.camera.k;
 		this.camera.k = k;
@@ -6743,19 +7155,46 @@ export class GraphEditor {
 	}
 
 	fit() {
-		const nodes = [...this._nodeMap().values()];
 		const r = this.root.getBoundingClientRect();
+		const box = this._contentBox();
+		if (!box || !r.width) return;
+		const { x0, y0, x1, y1 } = box;
+		// Into what can be seen: under the bar along the top, not behind it.
+		const s = this._seen();
+		const k = Math.min(1.4, Math.max(ZOOM_FLOOR, this._fitZoom(box, s)));
+		this.camera.k = k;
+		this.camera.x = (s.w - (x1 - x0) * k) / 2 - x0 * k;
+		this.camera.y = s.top + (s.h - (y1 - y0) * k) / 2 - y0 * k;
+		this._applyView();
+	}
+
+	/** The zoom at which `box` just fits into `seen`, as `fit` leaves it. */
+	_fitZoom(box, seen) {
+		const pad = 28;
+		return Math.min(
+			(seen.w - pad * 2) / Math.max(1, box.x1 - box.x0),
+			(seen.h - pad * 2) / Math.max(1, box.y1 - box.y0),
+		);
+	}
+
+	/**
+	 * The part of the model's plane this canvas draws on, with room for what
+	 * reaches past the blocks -- `{x0, y0, x1, y1}`, or null when nothing is
+	 * drawn. Worked out afresh; `_extentNow` keeps it for a drawing.
+	 */
+	_contentBox() {
+		const nodes = [...this._nodeMap().values()];
 		// A canvas can hold shapes and no blocks -- a sub-system being drawn
 		// before it is built -- and fitting to nothing left it off screen.
 		const drawn = ed.shapesBox(ed.shapesIn(this.project, this.system ?? ''));
-		if ((!nodes.length && !drawn && !this._frames?.size) || !r.width) return;
+		if (!nodes.length && !drawn && !this._frames?.size) return null;
 		// Parallel transfers bow out to either side of the line between their
 		// compartments, so a bundle needs room the nodes alone do not ask for.
 		const bow = bundleOffsets(this.project.transfers ?? []).size ? BUNDLE_GAP : 0;
 		// Read off what is drawn rather than worked out again: a diagram
 		// inside a sub-system needs room for a pipe tag beside every node, and
 		// one at the top level of a flat model needs no more than it ever did.
-		const room = this.edgeLayer.querySelector('.gpipe') ? PIPE_ROOM : TERMINAL_ROOM;
+		const room = this._pipesHere?.size ? PIPE_ROOM : TERMINAL_ROOM;
 		let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
 		for (const n of nodes) {
 			x0 = Math.min(x0, n.x - room);
@@ -6777,20 +7216,38 @@ export class GraphEditor {
 			x1 = Math.max(x1, f.x + f.w + 20);
 			y1 = Math.max(y1, f.y + f.h + 20);
 		}
-		const pad = 28;
-		// Into what can be seen: under the bar along the top, not behind it.
-		const s = this._seen();
-		const k = Math.min(
-			1.4,
-			Math.max(0.25, Math.min(
-				(s.w - pad * 2) / Math.max(1, x1 - x0),
-				(s.h - pad * 2) / Math.max(1, y1 - y0),
-			)),
-		);
-		this.camera.k = k;
-		this.camera.x = (s.w - (x1 - x0) * k) / 2 - x0 * k;
-		this.camera.y = s.top + (s.h - (y1 - y0) * k) / 2 - y0 * k;
-		this._applyView();
+		return { x0, y0, x1, y1 };
+	}
+
+	/**
+	 * `_contentBox` as the last drawing left it, worked out the first time it
+	 * is asked for after one. A drag moves blocks without drawing the
+	 * diagram again, so this is where they were when it was last drawn --
+	 * which is all the zoom's limit and the map need.
+	 */
+	_extentNow() {
+		if (this._extent === undefined) this._extent = this.project ? this._contentBox() : null;
+		return this._extent;
+	}
+
+	/**
+	 * How far out the diagram zooms: to 25%, or, on a sub-system too big to be
+	 * seen whole at that, until it fits twice over -- so that it can always
+	 * be seen whole, and a zoom does not run on into a speck.
+	 */
+	_minZoom() {
+		const box = this._extentNow();
+		// The size kept rather than the bar's room asked for: this is asked
+		// at every step of a zoom, and asking the bar would lay the page out
+		// again between steps.
+		const s = this._size;
+		if (!box || !s?.w || !s?.h) return ZOOM_MIN;
+		return Math.max(ZOOM_FLOOR, Math.min(ZOOM_MIN, this._fitZoom(box, s) / 2));
+	}
+
+	/** A zoom held to what `_minZoom` and ZOOM_MAX allow. */
+	_zoomWithin(k) {
+		return Math.min(ZOOM_MAX, Math.max(this._minZoom(), k));
 	}
 
 	relayout() {
@@ -6799,7 +7256,7 @@ export class GraphEditor {
 		ed.clearDiagramLayout(this.project);
 		ed.autoLayout(this.project);
 		this._placeLooseNodes();
-		this._changed({ layoutOnly: true });
+		this._changed({ layoutOnly: true, geometry: true });
 		this.fit();
 	}
 }
@@ -6875,6 +7332,53 @@ const marqueeBox = (d) => ({
  */
 const overlaps = (n, box) => n.x < box.x + box.w && n.x + n.w > box.x
 	&& n.y < box.y + box.h && n.y + n.h > box.y;
+
+// --- what is in view ---------------------------------------------------------
+// Boxes are `{x0, y0, x1, y1}` in the model's coordinates; see `_cull`.
+
+/**
+ * Where a node's drawing can reach: its body, and past it the selection's
+ * glow (six either side), the connect handle on its right edge (thirteen),
+ * the tab on a sub-system (seven above) and a problem's badge in its corner.
+ */
+export function nodeBox(n) {
+	return { x0: n.x - 16, y0: n.y - 16, x1: n.x + n.w + 18, y1: n.y + n.h + 16 };
+}
+
+/**
+ * The box round every point of a path's data: for the lines drawn here --
+ * `M`, then `C`, `Q` or `L`, with nothing but numbers -- the box round the
+ * curve's control points, which the curve never leaves.
+ */
+export function pathBox(d) {
+	const v = String(d).match(/-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi)?.map(Number) ?? [];
+	const box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+	for (let i = 0; i + 1 < v.length; i += 2) widen(box, v[i], v[i + 1], v[i], v[i + 1]);
+	return box;
+}
+
+/** Grows `box` to take in another, given by its corners. */
+function widen(box, x0, y0, x1, y1) {
+	box.x0 = Math.min(box.x0, x0);
+	box.y0 = Math.min(box.y0, y0);
+	box.x1 = Math.max(box.x1, x1);
+	box.y1 = Math.max(box.y1, y1);
+	return box;
+}
+
+/** Grows `box` by `by` on every side. */
+function pad(box, by) {
+	box.x0 -= by;
+	box.y0 -= by;
+	box.x1 += by;
+	box.y1 += by;
+	return box;
+}
+
+/** Whether two boxes meet. */
+export function meets(a, b) {
+	return a.x0 <= b.x1 && a.x1 >= b.x0 && a.y0 <= b.y1 && a.y1 >= b.y0;
+}
 
 const centreOf = (n) => ({
 	x: n.x + (n.w ?? NODE_W) / 2,
