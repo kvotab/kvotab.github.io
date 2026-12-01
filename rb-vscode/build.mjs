@@ -278,9 +278,12 @@ async function main() {
   page = once(page, '<a class="rb-homelink rb-fullonly" href="./index.html" title="kvot ab: the home page"><img src="./resources/images/kvot-logotype.svg" alt="kvot ab: the home page" width="20" height="20"></a>', '',
     'the kvot mark in the files bar');
   page = between(page, '<button type="button" class="rb-fullbtn"', '\n    </div>\n  </div>\n\n  <div class="container">', '', 'the full window button');
+  // Add Files where the Open menu is, at the bar's right end before the light/dark switch,
+  // in Open's own box (.rb-open), so that rb.css draws it as Open, not as the end's icons.
+  page = between(page, '<div class="rb-open">', '<button type="button" class="theme-toggle rb-fullonly"',
+    `<div class="rb-open">${ADD_FILES}</div>\n      `, 'the Open menu');
   page = once(page, '<button type="button" class="theme-toggle rb-fullonly" data-on-click="kvot:toggleTheme" title="Switch to dark mode" aria-label="Switch to dark mode">🌙</button>',
     THEME_TOGGLE, 'the light/dark switch in the files bar');
-  page = between(page, '<div class="rb-open">', '<div class="rb-bar-end">', `${ADD_FILES}\n    `, 'the Open menu');
   page = once(page, FILES_HINT, FILES_HINT_VSCODE, 'the files bar\'s hint');
   page = once(page, WELCOME_FULL, '', 'the welcome panel\'s tip on the full window in rb.html');
   page = once(page, WELCOME_LOAD, WELCOME_LOAD_VSCODE, 'the welcome panel\'s first step in rb.html');

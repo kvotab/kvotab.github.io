@@ -9,16 +9,20 @@ hung from the site's header:
                       with full lines in a chart of several files, the others
                       thinner); a drag or Alt with an arrow moves it; × or
                       Delete closes it, and the keyboard goes to the next box
-    Open              a menu of the ways in: files on this computer, a URL,
-                      Google Drive (when configured), the sample data, and the
-                      VS Code extension
-    the right end     ∅ ∩ ∪ for two files ticked or more, and the full window:
-                      the page without the site's header and footer, the kvot
-                      mark then going home and the light/dark switch beside the
-                      button; kept in localStorage kvot.rb.full and put on by
-                      the page's head before the first paint
-    many files        the boxes wrap to more rows, and the kvot mark, Open and
-                      the right end stay on the first (they slid down to the
+    the right end     Open, a menu of the ways in: files on this computer, a
+                      URL, Google Drive (when configured), the sample data, and
+                      the VS Code extension; with no file open the hint before
+                      it reads on into it. Then the full window: the page
+                      without the site's header and footer, the kvot mark then
+                      going home and the light/dark switch beside the button;
+                      kept in localStorage kvot.rb.full and put on by the
+                      page's head before the first paint
+    ∅ ∩ ∪             not in the bar since 2026-12-01: at the right of the
+                      tree's heading, for two files ticked or more, the signs
+                      drawn (IBM Plex has none of them, and browsers took each
+                      from a font of their own, in sizes of their own)
+    many files        the boxes wrap to more rows, and the kvot mark and the
+                      right end stay on the first (they slid down to the
                       middle of the rows until they were set at the top)
 
 Clicks and keys are real ones, sent with CDP's Input domain, since what is
@@ -85,8 +89,37 @@ TOPS = r"""(() => { const r = (s) => document.querySelector(s).getBoundingClient
   const boxes = [...document.querySelectorAll('#fileTabs .file-tab')].map(b => b.getBoundingClientRect());
   const first = boxes[0], m = r('#rbBar .rb-homelink');
   return { rows: new Set(boxes.map(b => Math.round(b.top))).size, open: Math.round(r('#rbOpen').top - first.top),
-    trees: Math.round(r('#treeModeContainer').top - first.top), full: Math.round(r('#rbFull').top - first.top),
+    full: Math.round(r('#rbFull').top - first.top),
     mark: m.height ? Math.round(m.top + m.height / 2 - (first.top + first.height / 2)) : null }; })()"""
+
+# The bar's right end, in px: the gap from the hint to Open (when the hint
+# shows) and from Open to the corners, and the corners' inset from the bar's
+# inner edge.
+END = r"""(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(), bar = document.getElementById('rbBar');
+  const inner = bar.getBoundingClientRect().right - parseFloat(getComputedStyle(bar).paddingRight), hint = r('.rb-files-hint');
+  return { hintToOpen: hint.width ? Math.round(r('#rbOpen').left - hint.right) : null,
+    openToCorners: Math.round(r('#rbFull').left - r('#rbOpen').right), cornersInset: Math.round(inner - r('#rbFull').right) }; })()"""
+
+# ∅ ∩ ∪ at the tree's heading: where the pill stands against the heading and
+# the panel's inner edge, its height, and each sign's size and place in its
+# button, in px (centres; a button's own box, inside its dividing border).
+PILL = r"""(() => { const r = (e) => e.getBoundingClientRect(), mid = (b) => b.top + b.height / 2;
+  const pill = document.getElementById('treeModeContainer'), heading = pill.parentElement, h3 = heading.querySelector(':scope > h3');
+  if (!h3) return { inHeading: false, in: heading.className };
+  const panel = document.getElementById('leftPanel'), cs = getComputedStyle(panel);
+  const inner = r(panel).right - parseFloat(cs.borderRightWidth) - parseFloat(cs.paddingRight);
+  const buttons = [...pill.querySelectorAll('button')], icons = buttons.map((b) => r(b.querySelector('svg')));
+  const inside = (b, i) => { const o = r(b); return [o.left + b.clientLeft + b.clientWidth / 2 - (i.left + i.width / 2),
+    o.top + b.clientTop + b.clientHeight / 2 - mid(i)].map((d) => +d.toFixed(2)); };
+  return { inHeading: heading.matches('#leftPanel > .panel-heading') && heading.firstElementChild === h3,
+    rightInset: +(inner - r(pill).right).toFixed(2), height: +r(pill).height.toFixed(2),
+    onHeading: +(mid(r(pill)) - mid(r(h3))).toFixed(2), row: +r(heading).height.toFixed(2),
+    signs: icons.map((i) => [+i.width.toFixed(2), +i.height.toFixed(2)]), offsets: buttons.map((b, k) => inside(b, icons[k])),
+    typed: buttons.map((b) => b.textContent.trim()).join(''), names: buttons.map((b) => b.getAttribute('aria-label')) }; })()"""
+
+# The tree's heading and the tree's top, to see that the pill moves nothing.
+ROW = r"""[document.querySelector('#leftPanel .panel-heading').getBoundingClientRect().height,
+  document.getElementById('tree').getBoundingClientRect().top].map((v) => +v.toFixed(2))"""
 
 # Files enough to wrap the boxes: copies of sample-a.h5 under longer names.
 MANY = r"""(async () => { const { FS, File } = window.h5wasm; const names = [];
@@ -162,6 +195,8 @@ async def main():
                 getComputedStyle(document.getElementById('treeModeContainer')).display]; })()""")
             check('with no file the bar says how to open one, beside Open',
                   empty, [0, True, 'No files open: drop them on the page, or', 'Open', 'grid', 'none'])
+            check('  the hint, Open and the corners at the bar\'s right end, 8px apart, the corners at its edge',
+                  await page.ev(END), {'hintToOpen': 8, 'openToCorners': 8, 'cornersInset': 0})
             check('and nothing is left in the site\'s header but its name',
                   await page.ev("[...document.querySelectorAll('body > header button, body > header #fileTabs')].length"), 0)
 
@@ -170,8 +205,25 @@ async def main():
             await asyncio.sleep(2)
             check('a file opened is a box, ticked and numbered in order',
                   await page.ev(BOXES), [[A, True, '1', 'enabled'], [B, True, '2', 'enabled']])
-            check('  with ∅ ∩ ∪ at the bar\'s right end, for two files ticked',
+            check('  with ∅ ∩ ∪ for two files ticked',
                   await page.ev("getComputedStyle(document.getElementById('treeModeContainer')).display !== 'none'"), True)
+            pill = await page.ev(PILL)
+            if not (isinstance(pill, dict) and pill.get('inHeading')):
+                # not in the heading (or not measured): every check of its place and size fails, the count kept
+                print(f'      the pill: {pill!r}')
+                pill = {'inHeading': False, 'rightInset': 99, 'height': 0, 'onHeading': 99, 'row': 0,
+                        'signs': None, 'offsets': [[99, 99]], 'typed': None, 'names': None}
+            near = lambda v, want=0, tol=0.5: abs(v - want) <= tol
+            check('  at the right of the tree\'s heading: after File Structure, at the panel\'s inner edge',
+                  (pill['inHeading'], near(pill['rightInset'])), (True, True))
+            check('  22px high, as lin/log, centred on the heading, whose row it fills',
+                  (near(pill['height'], 22), near(pill['onHeading']), near(pill['row'], 22)), (True, True, True))
+            check('  the three signs drawn, not typed, each 12px square', (pill['typed'], pill['signs']), ('', [[12, 12]] * 3))
+            check('  each in the middle of its button', all(near(d) for o in pill['offsets'] for d in o), True)
+            check('  and named for a screen reader', pill['names'], ['Separated', 'Intersect', 'Union'])
+            row_two = await page.ev(ROW)
+            check('the bar\'s right end has no hint with files open: Open, then the corners',
+                  await page.ev(END), {'hintToOpen': None, 'openToCorners': 8, 'cornersInset': 0})
             check('  and the hint gone', await page.ev("getComputedStyle(document.querySelector('.rb-files-hint')).display"), 'none')
             check('the site\'s message banner stands under the bar, not over its boxes and Open', await page.ev(BANNER), [True, 8])
 
@@ -182,6 +234,7 @@ async def main():
             check('  the tree has the one file, and ∅ ∩ ∪ go',
                   (await page.ev("[...document.querySelectorAll('#tree .tree-item.root-node, #tree .tree-item[data-path=\"/\"]')].length"),
                    await page.ev("getComputedStyle(document.getElementById('treeModeContainer')).display")), (1, 'none'))
+            check('  the heading\'s row as high without them, so the tree does not move', await page.ev(ROW), row_two)
             await click(box(B, '.file-tab-name'))
             await settle()
             check('a click on the name ticks it again, as on the tick',
@@ -243,12 +296,12 @@ async def main():
             menu = await page.ev(r"""(() => { const m = document.getElementById('rbOpenMenu'), b = document.getElementById('rbOpen');
               const r = m.getBoundingClientRect(), q = b.getBoundingClientRect();
               return { open: m.matches(':popover-open'), expanded: b.getAttribute('aria-expanded'),
-                under: r.top >= q.bottom && r.top - q.bottom < 10, left: Math.round(r.left - q.left),
+                under: r.top >= q.bottom && r.top - q.bottom < 10, right: Math.round(r.right - q.right),
                 items: [...m.querySelectorAll('.rb-menu-item')].filter(i => !i.hidden).map(i => i.textContent.trim()),
                 first: document.activeElement === m.querySelector('.rb-menu-item:not([hidden])') }; })()""")
             shown = [i for i in menu.pop('items') if i != 'Google Drive…']
-            check('Open opens its menu under it, left edges together, the first way focused',
-                  menu, {'open': True, 'expanded': 'true', 'under': True, 'left': 0, 'first': True})
+            check('Open opens its menu under it, right edges together, the first way focused',
+                  menu, {'open': True, 'expanded': 'true', 'under': True, 'right': 0, 'first': True})
             check('  the ways in, and the extension last',
                   shown, ['Files on this computer…', 'From a URL…', 'Sample data…', 'VS Code extension…'])
             await key('ArrowDown', 'ArrowDown', 40)
@@ -338,8 +391,8 @@ async def main():
             many = await page.ev(MANY % 14, timeout=120)
             tops = await page.ev(TOPS)
             check('sixteen files wrap the boxes onto more rows', tops['rows'] >= 2, True)
-            check('  and Open, ∅ ∩ ∪ and the corners stay on the first row, at its top',
-                  (tops['open'], tops['trees'], tops['full']), (0, 0, 0))
+            check('  and Open and the corners stay on the first row, at its top',
+                  (tops['open'], tops['full']), (0, 0))
             await click('#rbFull')
             tops = await page.ev(TOPS)
             check('  and in the full window the kvot mark too, level with the first row',

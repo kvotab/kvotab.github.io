@@ -83,7 +83,7 @@ Marketplace, and does not reach this one; the setting does.
   toggling back to the mode VS Code is in goes back to following VS Code.
 * At the top is the files bar: a box for each file open (tick it to put it
   in the tree and the charts, drag it to change the order, × to close it),
-  *Add Files* after them, and the toggle at its right end. The site's header
+  and *Add Files* and the toggle at its right end. The site's header
   is not there: the editor's own tab already names the file.
 * **After an update**, reload the window: the extension offers *Reload
   Window* when it has installed one (or *Developer: Reload Window*). A view

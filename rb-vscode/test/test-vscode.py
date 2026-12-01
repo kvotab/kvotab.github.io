@@ -10,7 +10,7 @@ the site. This covers what is the extension's own:
   * the webview frame: workers, the CDN copies, the policy (nothing blocked,
     nothing logged), VS Code's theme followed as it changes;
   * the files bar: no site header above it, the files' boxes from its left,
-    Add Files after them and the light/dark toggle at its right end; the
+    Add Files and the light/dark toggle at its right end; the
     toggle's choice kept in hdf5Browser.theme, followed by every view, and
     undone by toggling back;
   * what needs VS Code's dialogs: Save (CSV, Excel, presets, the tree's
@@ -54,7 +54,7 @@ from eas_fixtures import TIMES, expected, old_e5, runs_e6  # noqa: E402
 GROUP = '/biosphere/vault_A/mire/total'
 
 # Where the files bar's parts stand, in px: no site header above it, the first
-# box at its left, Add Files after the boxes, the light/dark toggle at its right end.
+# box at its left, and at its right end Add Files, then the light/dark toggle.
 BAR = """(() => {
   const el = document.getElementById('rbBar'), bar = el.getBoundingClientRect();
   const inner = bar.right - parseFloat(getComputedStyle(el).paddingRight);
@@ -64,7 +64,7 @@ BAR = """(() => {
       .filter(s => document.querySelector(s)),
     top: +bar.top.toFixed(1),
     boxStart: +(box('.file-tab').left - bar.left).toFixed(1),
-    addAfterBoxes: +(box('.rb-vscode-add').left - box('#fileTabs').right).toFixed(1),
+    addBeforeToggle: +(box('.rb-theme-toggle').left - box('.rb-vscode-add').right).toFixed(1),
     toggleInset: +(inner - box('.rb-theme-toggle').right).toFixed(1)
   };
 })()"""
@@ -246,8 +246,8 @@ async def main():
         h = await page.ev(BAR)
         check('no site header, footer or map, and no kvot mark, full window or Open menu in the bar', h['site'], [])
         check('  so the files bar is at the top, the first box at its left', (h['top'] <= 1, h['boxStart'] <= 17), (True, True))
-        check('Add Files just after the boxes, the light/dark toggle at the bar\'s right end',
-              (0 <= h['addAfterBoxes'] <= 12, h['toggleInset'] <= 1), (True, True))
+        check('Add Files at the bar\'s right end, just before the light/dark toggle at its edge',
+              (0 <= h['addBeforeToggle'] <= 12, h['toggleInset'] <= 1), (True, True))
 
         # --- the light/dark toggle: kept in the setting ----------------------
         await page.ev("document.querySelector('.rb-theme-toggle').click(); true")

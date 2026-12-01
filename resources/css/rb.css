@@ -95,10 +95,11 @@
        5. THE FILES BAR
        --------------------------------------------------------------------------
        Above the two panels: the files open, a box each (#fileTabs; the class
-       names are those of the tabs they were), Open, and at the right end the
-       trees' ∅ ∩ ∪ and the full window. They used to be tabs and buttons
-       hanging from the site's header, which made a tab of what is a tick,
-       and left nothing in the header a full window could hide.
+       names are those of the tabs they were), and at the right end Open and
+       the full window. They used to be tabs and buttons hanging from the
+       site's header, which made a tab of what is a tick, and left nothing in
+       the header a full window could hide. The trees' ∅ ∩ ∪ were here too,
+       and are now at the right of the tree's heading (.tree-mode-toggle).
        ========================================================================== */
     header, footer {
       box-sizing: content-box;
@@ -110,9 +111,9 @@
 
     /*
       Its parts stand at the top: when the boxes wrap to more rows, the kvot
-      mark, Open and the right end stay on the first, rather than slide down
-      to the middle of the rows. Each part is a row high (28px, a box's height)
-      and centres what it holds, so on one row they line up as before.
+      mark and the right end, with Open, stay on the first, rather than slide
+      down to the middle of the rows. Each part is a row high (28px, a box's
+      height) and centres what it holds, so on one row they line up as before.
     */
     .rb-bar {
       display: flex;
@@ -145,7 +146,9 @@
       line-height: 28px;
       white-space: nowrap;
     }
-    .rb-files:has(.file-tab) ~ .rb-files-hint {
+    /* The hint stands before Open at the right end, so that it reads on into
+       the button: "No files open: drop them on the page, or [Open]". */
+    .rb-bar:has(.file-tab) .rb-files-hint {
       display: none;
     }
 
@@ -419,14 +422,18 @@
       background: var(--color-panel-border);
     }
 
-    /* The right end: the trees' ∅ ∩ ∪ (shown for two files or more), and the
-       full window's buttons. */
+    /* The right end: with no file open the hint, then Open, and the full
+       window's buttons, 4px apart as icons are, Open 8px from either side. */
     .rb-bar-end {
       display: flex;
       align-items: center;
       gap: 4px;
       flex: none;
       margin-left: auto;
+    }
+    .rb-bar-end > .rb-files-hint,
+    .rb-bar-end > .rb-open {
+      margin-right: 4px;
     }
     .rb-bar-end > button {
       display: inline-flex;
@@ -492,8 +499,8 @@
       top: calc(var(--rb-bar-bottom, 80px) + 8px);
     }
 
-    /* A phone: the boxes in one row that scrolls sideways, with Open and the
-       right end's buttons always in sight. */
+    /* A phone: the boxes in one row that scrolls sideways, with the right
+       end, Open and the full window's buttons, always in sight. */
     @media (max-width: 600px) {
       .rb-bar { gap: 6px; padding: 8px 8px 0; }
       .rb-files { flex: 0 1 auto; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; max-height: none; }
@@ -1216,37 +1223,60 @@
       display: block;
     }
 
+    /*
+      The tree's heading, File Structure, and at its right the trees' ∅ ∩ ∪
+      (#treeModeContainer, shown for two files ticked or more). The row is
+      the pill's height whether it shows or not, so the tree stays where it
+      is when a second file is ticked, and the h3's margin is the row's, so
+      that the two centre on each other. In a narrow panel the pill goes
+      under the heading, still at the right.
+    */
     .panel-heading {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
+      gap: 4px 8px;
+      min-height: 22px;
+      margin-bottom: 12px;
+    }
+    .panel .panel-heading h3 {
+      margin: 0;
     }
 
+    /* A pill of the height of lin/log's in the chart's controls (22px), its
+       signs drawn in rb.html: the same strokes in 12px squares. */
     .tree-mode-toggle {
       display: inline-flex;
       align-items: stretch;
+      flex: none;
+      margin-left: auto;
       border: 1px solid var(--color-panel-border);
       border-radius: 999px;
       background: var(--color-panel-bg);
       user-select: none;
-      height: 28px;
+      height: 22px;
       box-sizing: border-box;
     }
 
     .tree-mode-toggle button {
-      padding: 1px 7px;
+      padding: 0 7px;
       border: none;
       border-right: 1px solid var(--color-panel-border);
       background: transparent;
       color: var(--color-text-primary);
       cursor: pointer;
-      font-size: 18px;
-      line-height: 1;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       transition: background 0.15s ease, color 0.15s ease;
       box-sizing: border-box;
+    }
+
+    .tree-mode-toggle svg {
+      display: block;
+      width: 12px;
+      height: 12px;
     }
 
     .tree-mode-toggle button:last-child {

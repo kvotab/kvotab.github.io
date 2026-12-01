@@ -415,10 +415,11 @@ function fileBoxKey(e, fileName) {
 
 /*
   Open: a menu that is a popover (rb.html), opened and shut by the browser --
-  its button, a click elsewhere, Escape. Here it is put under its button, left
-  edges together, or where the window has room; the first way takes the focus
-  and the arrow keys move through the rest; a way chosen shuts it, and so does
-  the page scrolling under it. A browser without popovers (Safari before 17,
+  its button, a click elsewhere, Escape. Here it is put under its button,
+  right edges together, as the button is at the bar's right end (by `right`,
+  since the menu's width is not known before it shows), or where the window
+  has room; the first way takes the focus and the arrow keys move through the
+  rest; a way chosen shuts it, and so does the page scrolling under it. A browser without popovers (Safari before 17,
   Firefox before 125) opens the file picker from the button, the way most
   used.
 */
@@ -436,14 +437,17 @@ function setupOpenMenu() {
     if (ev.newState !== 'open') return;
     const r = button.getBoundingClientRect();
     menu.style.top = `${Math.round(r.bottom + 4)}px`;
-    menu.style.left = `${Math.max(4, Math.round(r.left))}px`;
+    menu.style.left = 'auto';
+    menu.style.right = `${Math.max(4, Math.round(document.documentElement.clientWidth - r.right))}px`;
   });
   menu.addEventListener('toggle', (ev) => {
     button.setAttribute('aria-expanded', String(ev.newState === 'open'));
     if (ev.newState !== 'open') return;
     const m = menu.getBoundingClientRect();
-    const width = document.documentElement.clientWidth;
-    if (m.right > width - 4) menu.style.left = `${Math.max(4, Math.round(width - 4 - m.width))}px`;
+    if (m.left < 4) {
+      menu.style.right = 'auto';
+      menu.style.left = '4px';
+    }
     if (m.bottom > window.innerHeight - 4) {
       menu.style.top = `${Math.max(4, Math.round(button.getBoundingClientRect().top - 4 - m.height))}px`;
     }

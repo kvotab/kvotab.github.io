@@ -17,8 +17,9 @@
    build.mjs takes the site's header, footer and map away and puts the page
    in rb.css's full window (:root.rb-full), so the files bar is at the top.
    It leaves out the bar's kvot mark and full window button, and puts Add
-   Files in place of the Open menu, at the Open button's place after the
-   boxes: a button of its own, so without the menu's arrow. */
+   Files in place of the Open menu, at the Open button's place at the bar's
+   right end, before the light/dark toggle: a button of its own, so without
+   the menu's arrow. */
 .rb-vscode-add::after {
   display: none;
 }
