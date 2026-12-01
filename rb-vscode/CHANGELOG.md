@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.16
+
+* The files bar: *Add Files* stands at its right end, before the light/dark
+  toggle, where the site's Open menu now is; with no file open, the hint
+  before it reads on into it.
+* ∅ ∩ ∪ (for two files ticked or more) are at the right of the tree's
+  heading, *File Structure*, as high as the chart's lin/log, and drawn
+  rather than typed: no font the page uses has the three signs, so each was
+  taken from a font of its own, in sizes and at heights of their own.
+
 ## 0.1.15
 
 * From the site: a distribution saved with the state of its random
