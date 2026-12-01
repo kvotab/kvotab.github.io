@@ -1421,13 +1421,16 @@ pan brings nothing new in.
 Kompartment's left panel keeping up with a selection without drawing itself
 again.
 
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-rail.py    # expect 7/7
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-rail.py    # expect 9/9
 
 A click on the diagram marks the block's row in the tree as it is drawn
 (`markTreeSelection` in `kompartment/src/ui/tree.js`), and the Information view
 reads the model's facts kept while the model is unchanged (`modelFacts` in
 `kompartment/src/ui/app.js`). On a model of two sub-systems made in the test,
-with real presses: a click on a block marks its row, selected and described,
+with real presses: a press on the empty canvas with nothing selected, which is
+how every pan starts, pans and leaves the Information view and the tree as they
+are, and with blocks selected it clears them and the Information view shows the
+sub-system; a click on a block marks its row, selected and described,
 and a second click moves the mark onto rows that are the same elements as
 before -- a property put on a row survives it; a ⌘-click on a row then adds to
 the selection on screen and not to the one the tree was drawn with; a block

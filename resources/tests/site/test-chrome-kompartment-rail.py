@@ -8,6 +8,10 @@ in kompartment/src/ui/app.js). See kompartment/INTERNALS.md, *A big
 sub-system on the Build tab*.
 
 Checked with real presses, on a model of two sub-systems:
+  - a press on the empty canvas with nothing selected -- how every pan starts
+    -- pans, and leaves the Information view and the tree as they are, the
+    same elements; with blocks selected, the same press clears them and the
+    Information view shows the sub-system;
   - a click on a block on the diagram marks its row in the tree -- selected,
     the one described -- and a second click moves the mark without drawing the
     tree again: the rows are the same elements;
@@ -136,6 +140,20 @@ async def main():
             await ev("document.querySelector('.canvas-bar button[aria-label=\"Fit to view\"]')?.click(), true")
             await asyncio.sleep(0.3)
 
+        async def press_background():
+            spot = await ev("""(() => { const svg = document.querySelector('.graph-svg'); const r = svg.getBoundingClientRect();
+              for (let y = r.bottom - 40; y > r.y + 80; y -= 11) for (let x = r.x + 40; x < r.right - 300; x += 13)
+                if (document.elementFromPoint(x, y) === svg) return [x, y];
+              return null; })()""")
+            if not spot:
+                raise AssertionError('no empty canvas to press on')
+            await mouse('mouseMoved', *spot)
+            await mouse('mousePressed', *spot, 1)
+            panning = await ev("document.querySelector('.graph-svg').classList.contains('is-panning')")
+            await mouse('mouseReleased', *spot, 0)
+            await asyncio.sleep(0.3)
+            return panning
+
         async def row_state(key):
             return await ev("""(() => { const r = %s; return r ? { selected: r.classList.contains('is-selected'),
               primary: r.classList.contains('is-primary'), aria: r.getAttribute('aria-selected'), kept: r.__kept ?? null } : null; })()"""
@@ -170,6 +188,16 @@ async def main():
         await load_model(model())
         await into_a()
 
+        # --- a press on the empty canvas with nothing selected changes nothing beside it ------
+        # It is how every pan starts, and drawing the panels again held the pan back.
+        await ev("(document.querySelector('#info').firstElementChild.__kept = 'info', true)")
+        await ev("(%s.__kept = 'row', true)" % (ROW % q('b:A.C03')))
+        panning = await press_background()
+        still = [await ev("document.querySelector('#info').firstElementChild?.__kept ?? null"),
+                 (await row_state('b:A.C03') or {}).get('kept')]
+        check(panning and still == ['info', 'row'],
+              'a press on the empty canvas: panning %s, the Information view and the tree kept %s' % (panning, still))
+
         # --- a click on the diagram marks the row; a second moves the mark, rows kept ---------
         await click(NODE_BODY % q('A.C05'))
         c05 = await row_state('b:A.C05')
@@ -189,6 +217,15 @@ async def main():
         on_canvas = await ev("[...document.querySelectorAll('.graph-nodes .gnode.is-selected')].map((n) => n.dataset.name).sort()")
         check(all(r and r['selected'] for r in both) and both[0]['kept'] == 'first' and on_canvas == ['A.C10', 'A.C12'],
               'a ⌘-click after a click on the diagram: rows %s, selected on the diagram %s' % (both, on_canvas))
+
+        # --- with blocks selected, the same press clears them and the panel says so ----------------
+        panning = await press_background()
+        cleared = [await ev("document.querySelectorAll('.graph-nodes .gnode.is-selected').length"),
+                   await ev("document.querySelectorAll('#blocklist .trow.is-selected').length")]
+        info = await ev("document.querySelector('#info')?.textContent ?? ''")
+        check(panning and cleared == [0, 0] and 'Holds' in info and 'C12' not in info,
+              'a press on the empty canvas with blocks selected: panning %s, still selected on the diagram and in '
+              'the tree %s, the Information view shows the sub-system %s' % (panning, cleared, 'Holds' in info))
 
         # --- a block in a folded sub-system is revealed -----------------------------------------
         await click(ROW % q('A') + ".querySelector('.twisty')")

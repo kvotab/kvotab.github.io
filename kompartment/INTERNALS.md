@@ -8055,6 +8055,15 @@ something on the diagram says so (`geometry`, from the diagram's moves,
 resizes, bends, nudges, alignments and auto-layout): no row shows a position,
 so the tree is not drawn again and stays the one a selection is marked on.
 
+A press on the empty canvas -- how every pan starts -- selects nothing, and the
+grab hand that says the pan has begun waits for whatever that press does.
+Where nothing was selected the app leaves the panels as they are (the
+diagram's `onSelect` returns early), and where something was, the page shown
+next at the top level is the model's own, whose one worked-out number, the size
+of the state vector (`stateCount`), counts each set of dimensions once: the
+blocks of a model share a handful, and resolving the index lists again for
+each of a thousand compartments would hold the pan back by over half a second.
+
 Underneath, four walks of the whole model are one or none:
 `systemPaths` stops at a path it has seen (its ancestors came with it, and ten
 thousand blocks share a few dozen paths), `blocksIn` chooses before it copies,
@@ -8075,6 +8084,8 @@ thread; the first column draws and asks for everything, the second as above.
 | A zoom at 100%, 30 steps | 470 ms | 158 ms |
 | A drag of a block, 30 moves, and the drop | 8.5 s | 1.0 s |
 | Three clicks on a block, each followed by one on the empty canvas | 1.9 s | 0.19 s |
+| A press on the empty canvas at the top level, nothing selected | 650 ms | 0.7 ms |
+| The same, with a sub-system selected | 630 ms | 17 ms |
 
 The drawing itself was checked against the drawing of everything, canvas by
 canvas -- every sub-system of a model of ten thousand blocks and of the bundled

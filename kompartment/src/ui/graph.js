@@ -3003,6 +3003,13 @@ export class GraphEditor {
 	_onDown(ev) {
 		if (!this.project || ev.button !== 0) return;
 		this.root.focus({ preventScroll: true });
+		// A text selection made elsewhere on the page goes, as it does
+		// wherever else a page is pressed. The canvas takes selection away
+		// from itself (`user-select` on `.graph-host`), and with it the
+		// browser's own clearing of one made elsewhere; drawing the panels
+		// again on every press used to take it with them, and a press that
+		// changes nothing the panels show no longer draws them.
+		globalThis.getSelection?.()?.removeAllRanges();
 
 		const port = ev.target.closest('[data-port]');
 		const grip = ev.target.closest('[data-grip]');

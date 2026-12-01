@@ -7537,6 +7537,34 @@ test('the model card counts the states the builder lays out', async () => {
 	};
 	assert(ed.stateCount(off) === 1, 'the disabled nuclide is not integrated');
 	assert(buildSystem(new Project(structuredClone(off))).layout.nstate === 1);
+
+	// Many blocks over a few sets of dimensions, in either order and with an
+	// index switched off: each set is counted once (resolving the lists again
+	// for each of a thousand compartments was most of what drawing this page
+	// cost), and the sum is still the builder's.
+	const mixed = {
+		index_lists: [
+			{ name: 'Radionuclides', for_contaminants: true,
+				indices: [{ name: 'Cs-137' }, { name: 'Sr-90' }, { name: 'I-129', enabled: false }] },
+			{ name: 'Object', indices: [{ name: 'Lake' }, { name: 'Mire' }, { name: 'Sea' }] },
+		],
+		compartments: Array.from({ length: 30 }, (_, i) => ({
+			name: `C${i}`, initial: '1',
+			index_lists: [['Radionuclides'], ['Radionuclides', 'Object'], ['Object', 'Radionuclides'], ['Object'], []][i % 5],
+		})),
+		running_means: [{ name: 'M', target: 'C1', index_lists: ['Radionuclides', 'Object'] }],
+	};
+	const laid = buildSystem(new Project(structuredClone(mixed))).layout.nstate;
+	assert(ed.stateCount(mixed) === 114 && laid === 114, `the panel says ${ed.stateCount(mixed)}, the builder ${laid}`);
+	const { readFileSync: read } = await import('node:fs');
+	const edit = read(new URL('../src/domain/edit.js', import.meta.url), 'utf8');
+	assert(/export function stateCount\(project\) \{[\s\S]*?if \(!counts\.has\(key\)\) counts\.set\(key, combinationCount\(project, dims\)\);/.test(edit),
+		'every block resolves its lists again');
+	// And a press that selects nothing where nothing was selected -- how every
+	// pan on the canvas starts -- does not draw the page again at all.
+	const app = read(new URL('../src/ui/app.js', import.meta.url), 'utf8');
+	assert(/if \(!sel && !state\.selection && !next\.length && !state\.picked\.length\) return;/.test(app),
+		'a press on the empty canvas draws the panels again');
 });
 
 test('the index-list summary names every shape a list can take', async () => {

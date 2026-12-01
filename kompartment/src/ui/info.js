@@ -1056,6 +1056,8 @@ function kindBreakdown(label, blocks) {
 function childSystemList(project, path, hooks, label) {
 	const children = ed.childSystems(project, path);
 	if (!children.length) return null;
+	// What each holds, however deep, counted in one pass over the model.
+	const counts = ed.blockCounts(project, path);
 	const box = el('div', { className: 'info-refs' },
 		el('div', { className: 'info-label' }, `${label} (${children.length})`));
 	for (const child of children) {
@@ -1065,8 +1067,7 @@ function childSystemList(project, path, hooks, label) {
 		}, blockIcon('system'), el('span', {}, ed.baseName(child)));
 		b.addEventListener('click', () => hooks.onOpenSystem?.(child));
 		box.append(el('div', { className: 'info-ref' }, b,
-			el('span', { className: 'info-ref-what' },
-				String(ed.blocksIn(project, child, { deep: true }).length))));
+			el('span', { className: 'info-ref-what' }, String(counts.get(child) ?? 0))));
 	}
 	return box;
 }

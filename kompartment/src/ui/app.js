@@ -16200,8 +16200,15 @@ export function boot() {
 		// would echo the selection straight back to the diagram that just
 		// made it.
 		onSelect: (sel, picked) => {
+			const next = picked ?? (sel?.name ? [sel.name] : []);
+			// Nothing selected before and nothing now -- a press on the empty
+			// canvas, which is how every pan starts -- changes nothing the
+			// panels show, and drawing them again held the pan back: on a model
+			// of ten thousand blocks the model's own page in the Information
+			// view was most of a second.
+			if (!sel && !state.selection && !next.length && !state.picked.length) return;
 			state.selection = sel;
-			state.picked = picked ?? (sel?.name ? [sel.name] : []);
+			state.picked = next;
 			// The trail is about what was being looked at, not about how it
 			// was reached, and a click on the diagram is the commonest way of
 			// all -- so it belongs in the trail, and was the one route that

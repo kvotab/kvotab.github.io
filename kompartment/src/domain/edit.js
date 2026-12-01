@@ -4673,20 +4673,30 @@ export function entryRows(project, block, kind, dims) {
  * two to the same answer over every example.
  */
 export function stateCount(project) {
+	// How many combinations each set of dimensions has, worked out once: the
+	// blocks of a model share a handful of sets, and resolving the lists'
+	// indices again for each of a thousand compartments was most of what
+	// drawing the model's own page in the Information view cost.
+	const counts = new Map();
+	const count = (dims) => {
+		const key = dims.join('\u0000');
+		if (!counts.has(key)) counts.set(key, combinationCount(project, dims));
+		return counts.get(key);
+	};
 	let n = 0;
 	for (const collection of ['compartments', 'running_means']) {
 		for (const block of project[collection] ?? []) {
-			n += combinationCount(project, effectiveDims(project, block));
+			n += count(effectiveDims(project, block));
 		}
 	}
 	// A far-field path carries one inventory per cell as well: a whole
 	// transport model behind one block, and usually most of the state vector.
 	for (const block of project.farfields ?? []) {
-		n += cellCount(block) * combinationCount(project, effectiveDims(project, block));
+		n += cellCount(block) * count(effectiveDims(project, block));
 	}
 	// Waste packages hold two inventories per index: intact and exposed.
 	for (const block of project.waste_packages ?? []) {
-		n += 2 * combinationCount(project, effectiveDims(project, block));
+		n += 2 * count(effectiveDims(project, block));
 	}
 	// A disruptive event counts its occurrences in a state of its own.
 	n += (project.events ?? []).length;
@@ -4695,7 +4705,7 @@ export function stateCount(project) {
 	// ./massbalance.js and the builder.
 	if (project.simulation?.mass_balance) {
 		const list = materialDimensionName(project);
-		n += 6 * ((list ? combinationCount(project, [list]) : 0) + 1);
+		n += 6 * ((list ? count([list]) : 0) + 1);
 	}
 	return n;
 }
