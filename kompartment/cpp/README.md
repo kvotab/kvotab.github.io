@@ -56,7 +56,7 @@ and across the engines.
 
 ```
 kompartment-cpp model.json [--csv out.csv] [--h5 out.h5] [--repeat n] [--split auto|on|off] [--threads n] [--parity]
-kompartment-cpp model.json --probabilistic n [--seed s] [--h5 out.h5 [--want all|mean|k]] [--threads n] [--parity]
+kompartment-cpp model.json --probabilistic n [--seed s] [--own-times] [--h5 out.h5 [--want all|mean|k]] [--threads n] [--parity]
 kompartment-cpp model.json --scenarios [--h5 out.h5] [--threads n] [--parity]
 kompartment-cpp project.eco --import out.json
 kompartment-cpp --serve
@@ -78,7 +78,16 @@ split, a probabilistic run or scenarios use (the machine's cores by default).
 byte for byte the other engines' for the same run. `--probabilistic n` runs n
 realisations over the model's distributions and says how it went; its file is
 *Save → Realisations*: every realisation as float32, their mean, or one by
-number (`--want`). `--scenarios` runs the model once for each of its scenarios,
+number (`--want`). `--own-times` keeps each realisation on its own times as
+well -- the solver's steps and the output times, as a run of a model whose
+output times are spaced `both` reports them (any other spacing is refused) --
+so that a peak between two output times is seen where it is; the file then
+holds every realisation, and one by number, on its own times: `/time` a time ×
+realisation matrix, each realisation's times first in its column and zeros
+after them, with how many each has (`n_times`, or the dataset
+`/time_n_times` for more than 4096 realisations), and every series laid out
+the same way, as SKB's result files hold the solver's steps of each
+iteration. Their mean is on the output times. `--scenarios` runs the model once for each of its scenarios,
 side by side, and `--h5` writes them all. `--stamp` fixes the file's
 `created_time`, so that the same run gives the same bytes. `--parity` (or `KOMPARTMENT_PARITY=1`)
 gives the other engines' numbers to the bit. Without it a model that asks for

@@ -170,6 +170,51 @@ void take(Held<T>& values, Results& res, const std::vector<Json>& kept, const Ta
     }
 }
 
+/// The row of a run on its own times (spacing `both`) that each output time was reported at:
+/// the nearest to it, which is the time itself unless a step within the run's merging
+/// tolerance (1e-9 of it, `merge_steps`) came first and took its place.
+std::vector<std::size_t> grid_rows(const std::vector<double>& t, const std::vector<double>& grid) {
+    std::vector<std::size_t> rows(grid.size(), 0);
+    if (t.empty()) return rows;
+    for (std::size_t j = 0; j < grid.size(); j++) {
+        std::size_t r = static_cast<std::size_t>(std::lower_bound(t.begin(), t.end(), grid[j]) - t.begin());
+        if (r == t.size() || (r > 0 && grid[j] - t[r - 1] < t[r] - grid[j])) r--;
+        rows[j] = r;
+    }
+    return rows;
+}
+
+/// One realisation on its own times (`own_times`): every kept series over every row of its run
+/// -- the solver's steps and the output times -- into `own` (a series' times together), the
+/// times into `own_t`, and the rows at the output times into row `col` of each matrix, as a run
+/// on the grid would have them.
+template <typename T>
+void take_own(Held<T>& values, std::vector<T>& own, std::vector<double>& own_t, Results& res, const std::vector<Json>& kept, std::size_t col,
+              const std::vector<double>& grid) {
+    const std::size_t times = grid.size();
+    const std::size_t n = res.t.size();
+    const std::vector<std::size_t> rows = grid_rows(res.t, grid);
+    std::vector<std::vector<double>> cols = res.series_many(kept);
+    std::vector<T> mine(kept.size() * n);
+    for (std::size_t w = 0; w < cols.size(); w++) {
+        const std::vector<double>& c = cols[w];
+        T* M = values[w].data() + col * times;
+        for (std::size_t j = 0; j < times; j++) M[j] = static_cast<T>(c.at(rows[j]));
+        T* O = mine.data() + w * n;
+        for (std::size_t j = 0; j < n; j++) O[j] = static_cast<T>(c.at(j));
+    }
+    own = std::move(mine);
+    own_t = res.t;
+}
+
+/// Where the realisations on their own times go (`own_times`), one entry per realisation of
+/// the run's range: none for a run on the grid alone.
+template <typename T>
+struct OwnHeld {
+    std::vector<std::vector<T>> values;
+    std::vector<std::vector<double>> t;
+};
+
 /// A copy of a built system for another thread (`_pb_clone`): its analytic Jacobian made
 /// anew for the copy, so that its plans -- which read the far-field paths through their
 /// system -- refresh the copy's own paths, never the first system's from several threads.
@@ -190,13 +235,14 @@ struct Failure {
 
 /// Realisations `frm` to `to - 1` (from 0) shared out between threads, each on a system of
 /// its own, taking the next realisation not yet taken as it finishes one (`_pb_parallel!`).
-/// Returns how many threads ran and the failures, by realisation.
+/// With `own` (one entry per realisation of the range, `own_times`) each is run on its own
+/// times and kept on them as well. Returns how many threads ran and the failures, by realisation.
 template <typename T>
 std::pair<int, std::vector<Failure>> run_parallel(Held<T>& values, std::vector<std::uint8_t>& ran, const std::shared_ptr<const Project>& project,
                                                   const std::shared_ptr<System>& sys, const SampleDesign& design, const ValueTable& eff,
                                                   long long frm, long long to, const std::vector<Json>& kept, const Take& tk,
                                                   const std::shared_ptr<const OutputIndex>& outs, const std::vector<double>& grid,
-                                                  const RealisationProgress& on_progress, int threads) {
+                                                  const RealisationProgress& on_progress, int threads, OwnHeld<T>* own = nullptr) {
     std::vector<Failure> failures;
     const long long span = to - frm;
     if (span <= 0) return {0, failures};
@@ -220,11 +266,16 @@ std::pair<int, std::vector<Failure>> run_parallel(Held<T>& values, std::vector<s
             std::optional<std::string> message;
             try {
                 RunOptions options;
-                options.on_grid = true;
+                // On its own times, the run reports the solver's steps besides the output times.
+                options.on_grid = own == nullptr;
                 options.rows = &pool;
                 Results r = run_project(project, s, options);
                 r.share_outputs(outs);
-                take(values, r, kept, tk, static_cast<std::size_t>(row), grid, buf);
+                if (own)
+                    take_own(values, own->values[static_cast<std::size_t>(row)], own->t[static_cast<std::size_t>(row)], r, kept,
+                             static_cast<std::size_t>(row), grid);
+                else
+                    take(values, r, kept, tk, static_cast<std::size_t>(row), grid, buf);
             } catch (...) {
                 if (i == frm) {
                     // A failure in the first realisation fails the run, and the others stop.
@@ -238,6 +289,11 @@ std::pair<int, std::vector<Failure>> run_parallel(Held<T>& values, std::vector<s
                 ran[static_cast<std::size_t>(row)] = 0;
                 for (auto& M : values) std::fill(M.begin() + row * static_cast<long long>(times), M.begin() + (row + 1) * static_cast<long long>(times),
                                                  static_cast<T>(NaN));
+                if (own) {
+                    // The output times, and NaN at them.
+                    own->t[static_cast<std::size_t>(row)] = grid;
+                    own->values[static_cast<std::size_t>(row)].assign(kept.size() * times, static_cast<T>(NaN));
+                }
             }
             std::lock_guard<std::mutex> hold(progress_lock);
             if (message) failures.push_back({i, std::move(*message)});
@@ -289,24 +345,38 @@ Held<T> make_held(std::size_t count, long long times, long long span) {
     }
 }
 
-/// The realisations' series, held as `T`, and how many threads ran them and what failed.
+/// The realisations' series, held as `T`, and how many threads ran them and what failed; with
+/// `own_times` each realisation on its own times as well, into `own_values` and `own_t`.
 template <typename T>
 std::pair<int, std::vector<Failure>> fill_values(Held<T>& values, std::vector<std::uint8_t>& ran, const std::shared_ptr<const Project>& project,
                                                  const std::shared_ptr<System>& sys, const SampleDesign& design, const ValueTable& eff,
                                                  long long frm, long long to, const std::vector<Json>& kept,
                                                  const std::shared_ptr<const OutputIndex>& outs, const std::vector<double>& grid,
-                                                 const ProbabilisticOptions& o) {
+                                                 const ProbabilisticOptions& o, std::vector<std::vector<T>>& own_values,
+                                                 std::vector<std::vector<double>>& own_t) {
     values = make_held<T>(kept.size(), static_cast<long long>(grid.size()), to - frm);
     Take tk = make_take(kept);
     // 0: every core; any other number as Julia's `threads` (clamped to at least one).
     int threads = o.threads == 0 ? most_threads() : o.threads;
-    return run_parallel(values, ran, project, sys, design, eff, frm, to, kept, tk, outs, grid, o.on_progress, threads);
+    if (!o.own_times) return run_parallel(values, ran, project, sys, design, eff, frm, to, kept, tk, outs, grid, o.on_progress, threads);
+    // An entry per realisation, each written by the thread that runs it.
+    OwnHeld<T> own;
+    own.values.resize(static_cast<std::size_t>(std::max(0LL, to - frm)));
+    own.t.resize(own.values.size());
+    auto out = run_parallel(values, ran, project, sys, design, eff, frm, to, kept, tk, outs, grid, o.on_progress, threads, &own);
+    own_values = std::move(own.values);
+    own_t = std::move(own.t);
+    return out;
 }
 
 ProbabilisticResults run_design(const std::shared_ptr<const Project>& project, const std::shared_ptr<System>& sys, const SampleDesign& design,
                                 const ProbabilisticOptions& o, double started) {
     const std::vector<PlanEntry>& plan = design.plan;
     const long long iterations = design.iterations;
+    if (o.own_times && project->output_mode != "both")
+        throw ArgumentError("own_times keeps each realisation on its own times, the solver's steps and the output times, which a run "
+                            "reports with the output times spaced 'both' (this model's are " +
+                            std::string(project->output_mode == "solver" ? "the solver's steps alone" : "a grid") + ")");
     auto [frm, to] = realisation_slice(o.range, iterations);
     ValueTable eff = effective_values(design, frm, to);
     ProbabilisticResults r;
@@ -359,8 +429,9 @@ ProbabilisticResults run_design(const std::shared_ptr<const Project>& project, c
     for (std::size_t k : wanted) r.outputs.push_back(outs->outputs[k]);
     r.ran.assign(static_cast<std::size_t>(to - frm), 1);
     std::pair<int, std::vector<Failure>> ranit =
-        precision == "float32" ? fill_values(r.values32, r.ran, project, sys, design, eff, frm, to, r.outputs, outs, grid, o)
-                               : fill_values(r.values, r.ran, project, sys, design, eff, frm, to, r.outputs, outs, grid, o);
+        precision == "float32" ? fill_values(r.values32, r.ran, project, sys, design, eff, frm, to, r.outputs, outs, grid, o, r.own_values32, r.own_t)
+                               : fill_values(r.values, r.ran, project, sys, design, eff, frm, to, r.outputs, outs, grid, o, r.own_values, r.own_t);
+    r.on_own_times = o.own_times;
     const std::vector<Failure>& failures = ranit.second;
     Json trouble = Json::array();
     for (std::size_t k = 0; k < failures.size() && k < 5; k++)
@@ -386,6 +457,25 @@ std::vector<double> ProbabilisticResults::realisations(std::size_t w) const {
     if (!single()) return values.at(w);
     const std::vector<float>& v = values32.at(w);
     return std::vector<double>(v.begin(), v.end());
+}
+
+std::vector<double> ProbabilisticResults::own_series(std::size_t w, long long i) const {
+    (void)outputs.at(w);   // a series the run kept, else std::out_of_range
+    if (!on_own_times) {
+        std::vector<double> out(t.size());
+        for (std::size_t j = 0; j < t.size(); j++) out[j] = value(w, i, j);
+        return out;
+    }
+    const std::size_t n = own_t.at(static_cast<std::size_t>(i)).size();
+    std::vector<double> out(n);
+    if (single()) {
+        const float* v = own_values32.at(static_cast<std::size_t>(i)).data() + w * n;
+        for (std::size_t j = 0; j < n; j++) out[j] = static_cast<double>(v[j]);
+    } else {
+        const double* v = own_values.at(static_cast<std::size_t>(i)).data() + w * n;
+        for (std::size_t j = 0; j < n; j++) out[j] = v[j];
+    }
+    return out;
 }
 
 std::vector<std::string> ProbabilisticResults::labels() const {

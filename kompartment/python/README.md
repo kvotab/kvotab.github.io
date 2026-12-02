@@ -432,6 +432,35 @@ numerical libraries to one thread. The scenarios of `run_scenarios(workers=...)`
 are shared out the same way. A failure in the first realisation fails the run;
 any other is recorded (its row NaN, `p.ran` 0) and the run goes on.
 
+The realisations are kept at the output times, which every one of them was
+reported at, so that a band can be read down them. `own_times=True` keeps each
+on its own times as well: the solver's steps and the output times, as a run of
+the model reports them with its output times spaced `both` (any other spacing
+is refused). A peak narrower than the output times' spacing, at a time that
+differs between the realisations, is then seen where it is:
+
+```python
+m.simulation.spacing = 'both'
+p = m.run_probabilistic(1000, seed=1, workers=8, keep=['Dose'], own_times=True)
+p.times_of(17)                                  # realisation 17's own times (from 0)
+p.own('Dose [I-129]', 17)                       # the series at them
+p['Dose [I-129]']                               # every realisation at the output times, as before
+p.to_hdf5('run.h5')                             # every realisation on its own times
+```
+
+Each realisation's own times and series are those of the realisation replayed
+as a run (`run_realization`), to the bit, and at the output times they are
+those of a run without `own_times`; the statistics and the bands are read at
+the output times. The file `to_hdf5` writes then holds every realisation, and
+one by its number, on its own times: `/time` a time × realisation matrix, each
+realisation's times first in its column and zeros after them, with how many
+each has (`n_times`, or the dataset `/time_n_times` for more than 4096
+realisations), and every series laid out the same way, as SKB's result files
+hold the solver's steps of each iteration -- the C++ engine's file
+(`--own-times`) to the byte. What a run is refused at for its size speaks for
+the output times only: the steps come on top, at most 8000 per realisation.
+A failed realisation has the output times, and NaN at them.
+
 `progress=True` shows how far the run has got and how long it has left, on one
 line that is redrawn in place in a terminal or a notebook:
 

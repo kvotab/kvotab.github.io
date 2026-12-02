@@ -290,6 +290,108 @@ class ResultFileLookup(unittest.TestCase):
                 resultfile._which_of(outs + [odd], [missing])
 
 
+class RealisationsOnTheirOwnTimes(unittest.TestCase):
+    """A run that kept each realisation on its own times (``own_times``): every
+    realisation, and one by its number, written on its own times -- ``/time`` a
+    time x realisation matrix, each realisation's times first in its column and
+    zeros after them, with how many each has (``n_times``), as SKB's result files
+    hold the solver's steps of each iteration -- and their mean on the output
+    times. The C++ engine writes the same bytes (``--own-times --parity``)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.raw = example('biosphere')
+        cls.raw['simulation'].update(spacing='both', output_points=20)
+        cls.project = Project(cls.raw)
+        cls.prob = run_probabilistic(cls.project, iterations=4, seed=1, own_times=True)
+
+    def entries(self, want: Any) -> Dict[str, Dict[str, Any]]:
+        tree = resultfile.probabilistic_tree(self.prob, want, project=self.project, now=dt.datetime(*NOW))
+        return {e['path']: e for e in dump_tree(tree)}
+
+    def series(self, entries: Dict[str, Dict[str, Any]], label: str) -> Dict[str, Any]:
+        return next(e for e in entries.values() if e['kind'] == 'dataset' and e['attrs'].get('name') == label)
+
+    def changing(self) -> List[int]:
+        return [w for w, o in enumerate(self.prob.outputs) if o.get('timeDependent') is not False]
+
+    def test_every_realisation_on_its_own_times(self) -> None:
+        p = self.prob
+        counts = [len(t) for t in p.own_t]
+        rows = max(counts)
+        self.assertGreater(min(counts), p.t.size)
+        got = self.entries('all')
+        time = got['/time']
+        self.assertEqual((time['dt'], time['dims']), ('F64', [rows, 4]))
+        self.assertEqual(time['attrs']['probabilistic'], True)
+        self.assertEqual(time['attrs']['n_times'], [float(c) for c in counts])
+        self.assertNotIn('/time_n_times', got)
+        t = np.asarray(time['data']).reshape(rows, 4)
+        for i in range(4):
+            self.assertTrue(np.array_equal(t[:counts[i], i], p.own_t[i]))
+            self.assertFalse(t[counts[i]:, i].any())
+        for w in self.changing():
+            entry = self.series(got, p.labels[w])
+            self.assertEqual((entry['dt'], entry['dims']), ('F32', [rows, 4]))
+            m = np.asarray(entry['data'], dtype=np.float32).reshape(rows, 4)
+            for i in range(4):
+                self.assertTrue(np.array_equal(m[:counts[i], i], p.own(w, i).astype(np.float32), equal_nan=True))
+                self.assertFalse(m[counts[i]:, i].any())
+
+    def test_one_realisation_on_its_own_times_and_the_mean_on_the_output_times(self) -> None:
+        p = self.prob
+        one = self.entries(3)
+        self.assertEqual(one['/time']['data'], p.own_t[2].tolist())
+        self.assertEqual(one['/time']['attrs']['probabilistic'], False)
+        mean = self.entries('mean')
+        self.assertEqual(mean['/time']['data'], p.t.tolist())
+        for w in self.changing():
+            self.assertEqual(self.series(one, p.labels[w])['data'], p.own(w, 2).tolist())
+            self.assertTrue(np.allclose(self.series(mean, p.labels[w])['data'], p.realisations(w).mean(axis=0), rtol=1e-12))
+
+    def test_more_realisations_than_an_attribute_holds(self) -> None:
+        # Their numbers of times go in /time_n_times beside /time, as int32.
+        n = resultfile.MOST_N_TIMES_ATTRIBUTE + 1
+        counts = [2 + i % 3 for i in range(n)]
+        times = np.zeros((4, n))
+        for i, c in enumerate(counts):
+            times[:c, i] = np.arange(c)
+        tree = resultfile.result_tree(
+            t=[0.0, 1.0], outputs=[{'label': 'X', 'block': 'X', 'kind': 'expression', 'unit': ''}],
+            column=lambda i: [math.nan, math.nan], which=[0], now=dt.datetime(*NOW),
+            realisations={'iterations': n, 'matrix_for': lambda i: np.zeros(4 * n, dtype=np.float32), 'n_times': counts,
+                          'own_times': times.ravel(), 'rows': 4})
+        got = {e['path']: e for e in dump_tree(tree)}
+        self.assertNotIn('n_times', got['/time']['attrs'])
+        self.assertEqual(got['/time']['dims'], [4, n])
+        self.assertEqual((got['/time_n_times']['dt'], got['/time_n_times']['data']), ('I32', counts))
+        self.assertEqual(got['/X']['dims'], [4, n])
+
+    def test_the_cpp_engine_writes_the_same_file(self) -> None:
+        import importlib.util
+        import tempfile
+        from helpers import APP
+        spec = importlib.util.spec_from_file_location('enginesetup', APP / 'enginesetup.py')
+        setup = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(setup)
+        program = setup.cpp_program()
+        if program is None or setup.cpp_state(str(APP / 'cpp'))['stale']:
+            self.skipTest('needs the C++ engine built from this source')
+        stamp = '{:04d}-{:02d}-{:02d} {:02d}:{:02d}:{:02d}'.format(*NOW)
+        with tempfile.TemporaryDirectory() as d:
+            model = Path(d) / 'model.json'
+            model.write_text(json.dumps(self.raw), 'utf-8')
+            for want, name in (('all', 'all.h5'), ('3', 'three.h5'), ('mean', 'mean.h5')):
+                with self.subTest(want=want):
+                    out = Path(d) / name
+                    done = subprocess.run([program, str(model), '--probabilistic', '4', '--seed', '1', '--own-times', '--parity',
+                                           '--h5', str(out), '--want', want, '--stamp', stamp], capture_output=True, text=True)
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    mine = resultfile.write_probabilistic_hdf5(self.prob, None, 3 if want == '3' else want, project=self.project,
+                                                               now=dt.datetime(*NOW))
+                    self.assertEqual(out.read_bytes(), mine)
+
+
 class RealisationsFileProject(unittest.TestCase):
     def test_a_model_as_the_project_writes_what_its_file_writes(self) -> None:
         """A :class:`kompartment.Model` as the realisations file's project

@@ -85,10 +85,25 @@ using ColumnFunction = std::function<std::vector<double>(std::size_t)>;
 /// the first time, then at the second), `n` for one that cannot change over the run, or none
 /// for a series that was not part of the run. `iterations` is n; none is JavaScript's
 /// `undefined`.
+///
+/// With `n_times` the realisations have times of their own (a probabilistic run's
+/// `own_times`): `n_times[i]` of them for realisation i, and `own_times` all of them, `rows x
+/// n` time-major, each realisation's times first in its column and zeros after them (`rows`
+/// the most any has), which `/time` then holds, with `n_times` beside it (an attribute, or the
+/// dataset `/time_n_times` for more realisations than an attribute holds), as SKB's result
+/// files hold the solver's steps of each iteration. `matrix_for(i)` gives `rows x n` values,
+/// laid out the same way.
 struct TreeRealisations {
     std::optional<Json> iterations;
     std::function<std::optional<std::vector<float>>(std::size_t)> matrix_for;
+    std::vector<double> n_times;
+    std::vector<double> own_times;
+    std::size_t rows = 0;
 };
+
+/// The most realisations whose numbers of times `/time` holds as its attribute `n_times`
+/// (doubles, in an attribute message of at most 64 kB); more go in the dataset `/time_n_times`.
+inline constexpr std::size_t MOST_N_TIMES_ATTRIBUTE = 4096;
 
 /// That the curves are the mean of a probabilistic run (`of` = "mean") or its k-th
 /// realisation (`of` = k, from 1), and of how many (`iterations`); none is `undefined`.

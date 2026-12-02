@@ -486,14 +486,26 @@ void write_file(const std::string& path, const std::string& bytes) {
     if (!out) throw std::runtime_error("Cannot write " + path);
 }
 
-/// `/time` less an origin, and nothing else.
+/// `/time` less an origin, and nothing else: of realisations on times of their own (`n_times`),
+/// their times and not the zeros after them.
 void shift_time(H5Group& root, double origin) {
     if (origin == 0) return;
     auto* stamp = dynamic_cast<H5Dataset*>(root.child("time"));
     if (stamp == nullptr) return;
-    if (auto* d = std::get_if<std::vector<double>>(&stamp->data)) {
-        for (double& x : *d) x = x - origin;
+    auto* d = std::get_if<std::vector<double>>(&stamp->data);
+    if (d == nullptr) return;
+    const Json* counts = stamp->attrs.find("n_times");
+    auto* listed = dynamic_cast<H5Dataset*>(root.child("time_n_times"));
+    const std::vector<double>* listed_counts = listed ? std::get_if<std::vector<double>>(&listed->data) : nullptr;
+    if ((counts != nullptr || listed_counts != nullptr) && stamp->dims && stamp->dims->size() == 2) {
+        const std::size_t n = static_cast<std::size_t>(pd_to_number((*stamp->dims)[1]));
+        for (std::size_t i = 0; i < n; i++) {
+            const double ni = counts != nullptr ? counts->arr().at(i).as_double() : listed_counts->at(i);
+            for (std::size_t j = 0; j < static_cast<std::size_t>(ni); j++) (*d)[j * n + i] -= origin;
+        }
+        return;
     }
+    for (double& x : *d) x = x - origin;
 }
 
 }  // namespace
@@ -632,10 +644,27 @@ std::shared_ptr<H5Group> result_tree(const std::vector<double>& t, const std::ve
     attrs.set("Information", information ? Json(*information) : Json());
     auto root = h5_group(std::move(attrs));
 
-    // `probabilistic` on /time is whether the *time axis* is a matrix, which it never is:
-    // every realisation is reported on the one output grid.
-    h5_put(*root, {"time"},
-           h5_dataset(t, H5Type::F64, H5Attrs{{"unit", time_unit}, {"created_time", created}, {"name", Json("time")}, {"probabilistic", Json(false)}}));
+    // `probabilistic` on /time is whether the *time axis* is a matrix: realisations on times of
+    // their own (`own_times`), rows x n, with how many each has; otherwise every realisation is
+    // reported on the one output grid.
+    const bool own = realisations != nullptr && !realisations->n_times.empty();
+    if (own) {
+        const std::vector<double>& counts = realisations->n_times;
+        const bool attribute = counts.size() <= MOST_N_TIMES_ATTRIBUTE;
+        H5Attrs time_attrs{{"unit", time_unit}, {"created_time", created}, {"name", Json("time")}, {"probabilistic", Json(true)}};
+        if (attribute) {
+            Json n_times = Json::array();
+            for (double c : counts) n_times.push(Json(c));
+            time_attrs.set("n_times", std::move(n_times));
+        }
+        h5_put(*root, {"time"},
+               h5_dataset(realisations->own_times, H5Type::F64, std::move(time_attrs),
+                          std::vector<Json>{Json(static_cast<long long>(realisations->rows)), Json(static_cast<long long>(counts.size()))}));
+        if (!attribute) h5_put(*root, {"time_n_times"}, h5_dataset(counts, H5Type::I32, H5Attrs{{"name", Json("time_n_times")}}));
+    } else {
+        h5_put(*root, {"time"},
+               h5_dataset(t, H5Type::F64, H5Attrs{{"unit", time_unit}, {"created_time", created}, {"name", Json("time")}, {"probabilistic", Json(false)}}));
+    }
 
     // The index lists, whole: the members of a dimension and their order, and only the
     // members that are switched on. An index may be the bare string a file wrote it as, and
@@ -735,12 +764,14 @@ std::shared_ptr<H5Group> result_tree(const std::vector<double>& t, const std::ve
         if (matrix) {
             std::optional<std::vector<Json>> dims;
             if (!still) {
+                // A realisation's rows are its own times where it has them, padded to the most any has.
+                const std::size_t rows = own ? realisations->rows : t.size();
                 if (!iterations) {
                     // Julia's `undefined` multiplies out to NaN, which no count is.
-                    throw HDF5Error("A " + js_number(static_cast<long long>(t.size())) + "\xc3\x97undefined dataset holds NaN values and was given " +
+                    throw HDF5Error("A " + js_number(static_cast<long long>(rows)) + "\xc3\x97undefined dataset holds NaN values and was given " +
                                     std::to_string(matrix->size()));
                 }
-                dims = std::vector<Json>{Json(static_cast<long long>(t.size())), *iterations};
+                dims = std::vector<Json>{Json(static_cast<long long>(rows)), *iterations};
             }
             node = h5_dataset(std::move(*matrix), H5Type::F32, std::move(node_attrs), std::move(dims));
         } else {
@@ -890,6 +921,17 @@ std::shared_ptr<H5Group> probabilistic_tree(const ProbabilisticResults& prob, co
     };
     auto value = [&](std::size_t w, std::size_t i, std::size_t j) { return prob.value(w, static_cast<long long>(i), j); };
 
+    // Realisations on times of their own (`own_times`) are written on them, every one and one
+    // by its number; their mean is the output times'.
+    const bool own = prob.on_own_times;
+    if (own && prob.own_t.size() != n)
+        throw HDF5Error("The run holds " + std::to_string(n) + " realisations and the own times of " + std::to_string(prob.own_t.size()));
+    // Series w of realisation i at its own time j.
+    auto own_value = [&](std::size_t w, std::size_t i, std::size_t j) {
+        const std::size_t ni = prob.own_t[i].size();
+        return prob.single() ? static_cast<double>(prob.own_values32[i][w * ni + j]) : prob.own_values[i][w * ni + j];
+    };
+    const std::vector<double>* axis = &t;   // the times of the file
     std::optional<TreeRealisations> realisations;
     std::optional<TreeSample> sample;
     ColumnFunction column;
@@ -897,6 +939,17 @@ std::shared_ptr<H5Group> probabilistic_tree(const ProbabilisticResults& prob, co
     if (want.is_string() && want.as_string() == "all") {
         realisations = TreeRealisations{};
         realisations->iterations = Json(static_cast<long long>(n));
+        if (own) {
+            std::size_t rows = 0;
+            for (const std::vector<double>& ti : prob.own_t) {
+                realisations->n_times.push_back(static_cast<double>(ti.size()));
+                rows = std::max(rows, ti.size());
+            }
+            realisations->rows = rows;
+            realisations->own_times.assign(rows * n, 0.0);
+            for (std::size_t i = 0; i < n; i++)
+                for (std::size_t j = 0; j < prob.own_t[i].size(); j++) realisations->own_times[j * n + i] = prob.own_t[i][j];
+        }
         realisations->matrix_for = [&](std::size_t k) -> std::optional<std::vector<float>> {
             const Source& s = source[k];
             // An input is one value per realisation here, whatever its descriptor says, while
@@ -914,6 +967,13 @@ std::shared_ptr<H5Group> probabilistic_tree(const ProbabilisticResults& prob, co
                 if (times == 0 && n > 0) bounds_error(0, 1);
                 std::vector<float> out(n);
                 for (std::size_t i = 0; i < n; i++) out[i] = static_cast<float>(value(s.k, i, 0));
+                return out;
+            }
+            if (own) {
+                // Each realisation's times first in its column, zeros after them.
+                std::vector<float> out(realisations->rows * n, 0.0f);
+                for (std::size_t i = 0; i < n; i++)
+                    for (std::size_t j = 0; j < prob.own_t[i].size(); j++) out[j * n + i] = static_cast<float>(own_value(s.k, i, j));
                 return out;
             }
             std::vector<float> out(n * times);
@@ -940,17 +1000,20 @@ std::shared_ptr<H5Group> probabilistic_tree(const ProbabilisticResults& prob, co
         const long long rows = static_cast<long long>(n);
         long long one = r >= static_cast<double>(rows) ? rows : r <= 1 ? 1 : static_cast<long long>(r);
         one = std::min(rows, std::max(1LL, one));
+        // The realisation's own times, where it has them.
+        if (own && one >= 1) axis = &prob.own_t.at(static_cast<std::size_t>(one - 1));
         column = [&, one](std::size_t k) {
             const Source& s = source[k];
             if (one < 1) bounds_error(0, one);
             const std::size_t at = static_cast<std::size_t>(one - 1);
+            const std::size_t nt = axis->size();
             if (s.input) {
                 const std::vector<double> d = draws(s.k);
                 if (at >= d.size()) bounds_error(d.size(), one);
-                return std::vector<double>(times, d[at]);
+                return std::vector<double>(nt, d[at]);
             }
-            std::vector<double> row(times);
-            for (std::size_t j = 0; j < times; j++) row[j] = value(s.k, at, j);
+            std::vector<double> row(nt);
+            for (std::size_t j = 0; j < nt; j++) row[j] = own ? own_value(s.k, at, j) : value(s.k, at, j);
             return row;
         };
         sample = TreeSample{Json(static_cast<long long>(n)), Json(one)};
@@ -970,7 +1033,8 @@ std::shared_ptr<H5Group> probabilistic_tree(const ProbabilisticResults& prob, co
         model = p ? p->raw : Json();
         lists = options.index_lists ? *options.index_lists : p ? p->index_lists : Json::array();
     }
-    return result_tree(t, described, column, chosen, model, lists, options.now, realisations ? &*realisations : nullptr, sample ? &*sample : nullptr);
+    return result_tree(*axis, described, column, chosen, model, lists, options.now, realisations ? &*realisations : nullptr,
+                       sample ? &*sample : nullptr);
 }
 
 std::string write_probabilistic_hdf5(const ProbabilisticResults& prob, const ProbabilisticTreeOptions& options) {

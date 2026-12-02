@@ -44,7 +44,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 from .csv import JS_WHITESPACE, is_js_boolean, js_string, js_to_number
-from .hdf5 import F32, F64, STR, Group, dataset, group, put, write_hdf5
+from .hdf5 import F32, F64, I32, STR, Group, dataset, group, put, write_hdf5
 
 __all__ = ['description_html', 'result_tree', 'results_tree', 'write_results_hdf5', 'probabilistic_tree',
            'write_probabilistic_hdf5', 'scenarios_tree', 'write_scenarios_hdf5']
@@ -245,6 +245,12 @@ def _realisation_of(of: Any) -> Any:
     return 'mean' if isinstance(of, str) and of == 'mean' else js_to_number(of)
 
 
+#: The most realisations whose numbers of times ``/time`` holds as its attribute
+#: ``n_times`` (doubles, in an attribute message of at most 64 kB); more go in the
+#: dataset ``/time_n_times``.
+MOST_N_TIMES_ATTRIBUTE = 4096
+
+
 def _matrix_of(realisations: Any, i: int) -> Any:
     fn = _get(realisations, 'matrix_for')
     if fn is _UNDEF:
@@ -281,7 +287,15 @@ def result_tree(*, t: Any, outputs: Sequence[Mapping[str, Any]], column: Callabl
     is read too) -- writes every run of a probabilistic result: ``fn(i)``
     returns ``times x n`` values for a series, flat and time-major (float32),
     ``n`` of them for one that cannot change over the run, or ``None`` for a
-    series that was not part of the run. ``sample`` -- ``{'iterations': n,
+    series that was not part of the run. With ``'n_times'`` (one count per
+    realisation), ``'own_times'`` and ``'rows'`` the realisations have times
+    of their own (a probabilistic run's ``own_times``): ``own_times`` holds them
+    ``rows x n``, time-major, each realisation's times first in its column and
+    zeros after them, which ``/time`` then holds with ``n_times`` beside it (an
+    attribute, or the dataset ``/time_n_times`` past
+    ``MOST_N_TIMES_ATTRIBUTE`` realisations), as SKB's result files hold the
+    solver's steps of each iteration; ``fn(i)`` then gives ``rows x n`` values
+    laid out the same way. ``sample`` -- ``{'iterations': n,
     'of': 'mean' | k}`` -- says that the curves are the mean of a
     probabilistic run or its ``k``-th realisation.
     """
@@ -311,11 +325,25 @@ def result_tree(*, t: Any, outputs: Sequence[Mapping[str, Any]], column: Callabl
     attrs['Information'] = description_html(_get(project, 'description'))
     root = group(attrs)
 
-    # `probabilistic` on /time is whether the *time axis* is a matrix, which it
-    # never is: every realisation is reported on the one output grid.
-    put(root, ['time'], dataset(t, F64, {
-        'unit': time_unit, 'created_time': created, 'name': 'time', 'probabilistic': False,
-    }))
+    # `probabilistic` on /time is whether the *time axis* is a matrix:
+    # realisations on times of their own (`own_times`), rows x n, with how many
+    # each has; otherwise every realisation is reported on the one output grid.
+    counts = _attr_of(realisations, 'n_times') if _truthy(realisations) else _UNDEF
+    own = counts is not _UNDEF and counts is not None and len(counts) > 0
+    rows = int(_attr_of(realisations, 'rows')) if own else len(t)
+    if own:
+        counts = [float(c) for c in counts]
+        attribute = len(counts) <= MOST_N_TIMES_ATTRIBUTE
+        time_attrs: Dict[str, Any] = {'unit': time_unit, 'created_time': created, 'name': 'time', 'probabilistic': True}
+        if attribute:
+            time_attrs['n_times'] = counts
+        put(root, ['time'], dataset(_attr_of(realisations, 'own_times'), F64, time_attrs, [rows, len(counts)]))
+        if not attribute:
+            put(root, ['time_n_times'], dataset(counts, I32, {'name': 'time_n_times'}))
+    else:
+        put(root, ['time'], dataset(t, F64, {
+            'unit': time_unit, 'created_time': created, 'name': 'time', 'probabilistic': False,
+        }))
 
     # The index lists, whole: the members of a dimension and their order, and
     # only the members that are switched on. An index may be the bare string
@@ -379,7 +407,8 @@ def result_tree(*, t: Any, outputs: Sequence[Mapping[str, Any]], column: Callabl
         # What the browser writes as the column heading of this series.
         node_attrs['index'] = [math.nan if label is _UNDEF else label]
         node_attrs['created_time'] = created
-        dims = [len(t), iterations] if matrix is not None and not still else None
+        # A realisation's rows are its own times where it has them, padded to the most any has.
+        dims = [rows, iterations] if matrix is not None and not still else None
         node = dataset(values, F32 if matrix is not None else F64, node_attrs, dims)
         _place(root, path, node)
         if not _truthy(leaf_dim):
@@ -535,11 +564,16 @@ def probabilistic_tree(prob: Any, want: Any = 'all', *, which: Optional[Sequence
     file names (a dictionary, a :class:`kompartment.Model` or an engine
     ``Project``) and gives the index lists unless ``index_lists`` does. The
     times are the sample's own grid -- the one every realisation was reported
-    on -- whatever the model's own runs are reported on.
+    on -- whatever the model's own runs are reported on. A run that kept each
+    realisation on its own times (``own_times``) writes every realisation, and
+    one by its number, on its own times; their mean is the grid's.
     """
     import numpy as np
     t = np.asarray(prob.t, dtype=np.float64)
     times = t.size
+    own_t = getattr(prob, 'own_t', None)
+    own_values = getattr(prob, 'own_values', None)
+    own = own_t is not None
     series: List[Dict[str, Any]] = [dict(o) for o in prob.outputs]
     source: List[Tuple[str, int]] = [('kept', w) for w in range(len(series))]
     ran = np.asarray(prob.ran, dtype=bool) if getattr(prob, 'ran', None) is not None else None
@@ -553,7 +587,10 @@ def probabilistic_tree(prob: Any, want: Any = 'all', *, which: Optional[Sequence
             source.append(('input', int(inp['k'])))
     n = int(np.asarray(prob.values[0]).shape[0]) if len(prob.values) else (
         int(ran.size) if ran is not None else int(prob.iterations))
+    if own and len(own_t) != n:
+        raise ValueError(f'The run holds {n} realisations and the own times of {len(own_t)}')
     chosen = _which_of(series, which)
+    axis = t  # the times of the file
 
     def draws(j: int) -> Any:
         col = np.asarray(prob.samples[j], dtype=np.float64).copy()
@@ -571,16 +608,29 @@ def probabilistic_tree(prob: Any, want: Any = 'all', *, which: Optional[Sequence
     realisations = None
     sample = None
     if want == 'all':
+        most = max((len(ti) for ti in own_t), default=0) if own else 0
+
         def matrix_for(k: int) -> Any:
             m = rows(k)
             if still(k):
                 return np.asarray(m[:, 0], dtype=np.float32)
+            if own:
+                # Each realisation's times first in its column, zeros after them.
+                out = np.zeros((most, n), dtype=np.float32)
+                for i in range(n):
+                    out[:len(own_t[i]), i] = own_values[i][source[k][1]]
+                return out.ravel()
             return np.asarray(m, dtype=np.float32).T.ravel()
 
         def column(k: int) -> Any:
             return np.full(times, math.nan)
 
         realisations = {'iterations': n, 'matrix_for': matrix_for}
+        if own:
+            stacked = np.zeros((most, n), dtype=np.float64)
+            for i in range(n):
+                stacked[:len(own_t[i]), i] = own_t[i]
+            realisations.update(n_times=[len(ti) for ti in own_t], own_times=stacked.ravel(), rows=most)
     elif want == 'mean':
         def column(k: int) -> Any:
             m = rows(k)
@@ -591,15 +641,19 @@ def probabilistic_tree(prob: Any, want: Any = 'all', *, which: Optional[Sequence
     else:
         number = js_to_number(want)
         one = min(n, max(1, int(math.floor(number + 0.5)) if math.isfinite(number) else 1)) - 1
+        if own and one >= 0:
+            axis = np.asarray(own_t[one], dtype=np.float64)  # the realisation's own times
 
         def column(k: int) -> Any:
             m = rows(k)
-            return np.full(times, float(m[one, 0])) if m.shape[1] == 1 else np.asarray(m[one], dtype=np.float64)
+            if own and source[k][0] == 'kept':
+                return np.asarray(own_values[one][source[k][1]], dtype=np.float64)
+            return np.full(axis.size, float(m[one, 0])) if m.shape[1] == 1 else np.asarray(m[one], dtype=np.float64)
 
         sample = {'iterations': n, 'of': one + 1}
     if index_lists is None:
         index_lists = _index_lists_of(project)
-    return result_tree(t=t, outputs=series, column=column, which=chosen, project=project,
+    return result_tree(t=axis, outputs=series, column=column, which=chosen, project=project,
                        index_lists=index_lists, now=now, realisations=realisations, sample=sample)
 
 

@@ -238,8 +238,24 @@ struct ProbabilisticResults {
     std::shared_ptr<const Project> project;
     /// A sensitivity design's own (`build_design`), or none.
     std::shared_ptr<const GsaDesign> gsa_design;
+    /// Whether each realisation was kept on its own times as well (`ProbabilisticOptions::own_times`):
+    /// `own_t[i]` are realisation i's times -- the solver's steps and the output times, as its run
+    /// reports them -- and `own_values[i]` (`own_values32[i]` when the series are held as float32)
+    /// its kept series at them, a series' times together: series w at time j of the realisation is
+    /// at `w * own_t[i].size() + j`. A failed realisation has the output times, and NaN at them.
+    /// Empty without `own_times`.
+    bool on_own_times = false;
+    std::vector<std::vector<double>> own_t;
+    std::vector<std::vector<double>> own_values;
+    std::vector<std::vector<float>> own_values32;
 
     bool single() const { return precision == "float32"; }
+    /// Realisation `i`'s own times (from 0); the output times without `own_times`.
+    const std::vector<double>& times_of(long long i) const { return on_own_times ? own_t.at(static_cast<std::size_t>(i)) : t; }
+    /// Series `w`'s values (from 0), or those of the series a label names, in realisation `i` at
+    /// its own times (`times_of(i)`), as doubles.
+    std::vector<double> own_series(std::size_t w, long long i) const;
+    std::vector<double> own_series(const std::string& label, long long i) const { return own_series(index_of(label), i); }
     /// How many realisations are held.
     long long held() const { return last - first + 1; }
     std::size_t times() const { return t.size(); }
@@ -287,6 +303,14 @@ struct ProbabilisticOptions : DesignOptions {
     long long asked_bytes = PROB_MOST_BYTES_ASKED;
     /// Only these realisations of the whole design, by their numbers from 1 (first, last).
     std::optional<std::pair<double, double>> range;
+    /// Each realisation kept on its own times as well, as its run reports them: the solver's
+    /// steps and the output times, which needs the model's spacing to be `both` (refused for
+    /// any other). The steps are the realisation's own, so a peak between two output times is
+    /// seen where it is; the series at the output times are kept too, read off the same rows,
+    /// for the statistics and the bands, which want times every realisation was reported at.
+    /// The size a run is refused at speaks only for the output times: the steps come on top,
+    /// at most `2 * MAX_SOLVER_POINTS` of them per realisation.
+    bool own_times = false;
 };
 
 /// Runs `options.iterations` realisations of a model over its distributions (100 when none

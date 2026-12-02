@@ -308,6 +308,61 @@ class Probabilistic(unittest.TestCase):
                 self.assertEqual(lines[-1].split(' in ')[0], 'Probabilistic run: 12 realisations')
                 self.assertTrue(np.array_equal(p.realisations(label), plain.realisations(label), equal_nan=True))
 
+    def test_each_realisation_on_its_own_times(self) -> None:
+        # own_times keeps each realisation on the solver's steps and the output times, as
+        # the realisation replayed as a run reports them -- to the bit, compiled or not, in
+        # one process or several -- and its series at the output times as a run on the
+        # output times alone keeps them.
+        from kompartment.engine.probabilistic import run_probabilistic, run_realization
+        raw = example('biosphere')
+        raw['simulation'].update(spacing='both', output_points=20)
+        grid = run_probabilistic(raw, iterations=5, seed=3, keep=['Dose'])
+        for compiled, workers in ((False, 1), (False, 2), ('auto', 1)):
+            with self.subTest(compiled=compiled, workers=workers):
+                own = run_probabilistic(raw, iterations=5, seed=3, keep=['Dose'], own_times=True, compiled=compiled,
+                                        workers=workers)
+                self.assertTrue(own.on_own_times)
+                for label in own.labels:
+                    self.assertTrue(np.array_equal(own.realisations(label), grid.realisations(label), equal_nan=True))
+                for i in range(5):
+                    replay = run_realization(raw, i, iterations=5, seed=3, compiled=compiled)['results']
+                    self.assertTrue(np.array_equal(own.times_of(i), replay.t), i)
+                    self.assertGreater(own.times_of(i).size, 20)
+                    self.assertTrue(np.isin(grid.t, own.times_of(i)).all(), i)
+                    for label, values in zip(own.labels, replay.series_many(own.outputs)):
+                        self.assertTrue(np.array_equal(own.own(label, i), values), (label, i))
+        # Without it, a realisation's own times are the output times.
+        label = grid.labels[0]
+        self.assertFalse(grid.on_own_times)
+        self.assertTrue(np.array_equal(grid.times_of(2), grid.t))
+        self.assertTrue(np.array_equal(grid.own(label, 2), grid.realisations(label)[2]))
+
+    def test_own_times_are_the_steps_and_the_output_times(self) -> None:
+        # Spaced otherwise, the output times would not be in every realisation, and the
+        # statistics would have no times to be read at: refused before anything runs.
+        from kompartment.engine.probabilistic import run_probabilistic
+        raw = example('biosphere')
+        for spacing, said in (('log', 'a grid'), ('linear', 'a grid'), ('solver', "the solver's steps alone")):
+            raw['simulation']['spacing'] = spacing
+            for workers in (1, 2):
+                with self.subTest(spacing=spacing, workers=workers), self.assertRaises(ValueError) as caught:
+                    run_probabilistic(raw, iterations=2, own_times=True, workers=workers)
+                self.assertIn(f"spaced 'both' (this model's are {said})", str(caught.exception))
+
+    def test_a_failed_realisation_on_its_own_times(self) -> None:
+        # It has the output times, and NaN at them; the run goes on, its other realisations
+        # on their own times.
+        raw = self._listed_raw([2e-4, 2e-4, 1e308, 2e-4])
+        raw['simulation']['spacing'] = 'both'
+        for workers in (1, 2):
+            with self.subTest(workers=workers):
+                p = kp.Model.from_dict(raw).run_probabilistic(4, seed=1, keep=['Dose'], workers=workers, own_times=True)
+                self.assertEqual((p.stats['failed'], list(p.ran)), (1, [1, 1, 0, 1]))
+                self.assertTrue(np.array_equal(p.times_of(2), p.t))
+                self.assertTrue(np.isnan(p.own(p.labels[0], 2)).all())
+                self.assertGreater(p.times_of(3).size, p.t.size)
+                self.assertFalse(np.isnan(p.own(p.labels[0], 3)).any())
+
     def test_the_progress_line(self) -> None:
         import io
         from kompartment.engine.progress import ProgressLine, clock

@@ -11,15 +11,17 @@
 //   kompartment-cpp model.json --repeat 3      run it several times over (timing)
 //   kompartment-cpp model.json --split on      solve it in its independent parts (auto, on, off)
 //   kompartment-cpp model.json --threads 4     ... on at most four threads (the machine's cores)
-//   kompartment-cpp model.json --probabilistic 1000 [--seed 7] [--h5 out.h5 [--want all|mean|<k>]]
+//   kompartment-cpp model.json --probabilistic 1000 [--seed 7] [--own-times] [--h5 out.h5 [--want all|mean|<k>]]
 //                                              run it over its distributions; write every realisation,
-//                                              their mean or the k-th
+//                                              their mean or the k-th (each realisation on its own
+//                                              times: the solver's steps and the output times)
 //   kompartment-cpp model.json --scenarios [--h5 out.h5]
 //                                              run every scenario; write them side by side
 //   kompartment-cpp --stamp "2026-10-10 09:05:07" ...   the file's created_time (now by default)
 //   kompartment-cpp --parity ...               the other engines' arithmetic to the bit
 //   kompartment-cpp --serve                    the engine behind the application's local server (serve.py)
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -66,7 +68,7 @@ Json number_or_text(const std::string& s) {
 }
 const char* USAGE =
     "usage: kompartment-cpp model.json [--csv out.csv] [--h5 out.h5] [--repeat n] [--split auto|on|off] [--threads n] [--parity]\n"
-    "       kompartment-cpp model.json --probabilistic n [--seed s] [--h5 out.h5 [--want all|mean|k]] [--threads n] [--parity]\n"
+    "       kompartment-cpp model.json --probabilistic n [--seed s] [--own-times] [--h5 out.h5 [--want all|mean|k]] [--threads n] [--parity]\n"
     "       kompartment-cpp model.json --scenarios [--h5 out.h5] [--threads n] [--parity]\n"
     "       kompartment-cpp project.eco --import out.json\n"
     "       kompartment-cpp --serve | --version\n"
@@ -88,6 +90,11 @@ const char* USAGE =
     "  --probabilistic n    run n realisations over the model's distributions (Latin hypercube), the\n"
     "                       series it reports kept, and say how it went\n"
     "  --seed s             the probabilistic run's seed (1)\n"
+    "  --own-times          each realisation kept on its own times as well: the solver's steps and the\n"
+    "                       output times, as a run of a model whose output times are spaced 'both'\n"
+    "                       reports them (refused for any other spacing); the file then holds every\n"
+    "                       realisation (and one by its number) on its own times, a time x realisation\n"
+    "                       matrix with how many times each has (n_times), padded with zeros\n"
     "  --want all|mean|k    what the file of a probabilistic run holds: every realisation as float32\n"
     "                       (all, the default), their mean, or realisation k (from 1)\n"
     "  --scenarios          run the model once for each scenario of its scenario list\n"
@@ -99,7 +106,7 @@ int main(int argc, char** argv) {
     std::string model_path, csv_path, h5_path, split, stamp_text_given, import_path;
     int repeat = 1, threads = 0;
     long long realisations = 0;
-    bool probabilistic = false, scenarios = false;
+    bool probabilistic = false, scenarios = false, own_times = false;
     Json seed(1), want("all");
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -124,6 +131,7 @@ int main(int argc, char** argv) {
             probabilistic = true;
             realisations = std::atoll(argv[++i]);
         } else if (a == "--seed" && i + 1 < argc) seed = number_or_text(argv[++i]);
+        else if (a == "--own-times") own_times = true;
         else if (a == "--want" && i + 1 < argc) {
             const std::string w = argv[++i];
             want = (w == "all" || w == "mean") ? Json(w) : number_or_text(w);
@@ -133,7 +141,8 @@ int main(int argc, char** argv) {
             return 0;
         } else model_path = a;
     }
-    if (model_path.empty() || (probabilistic && scenarios) || ((probabilistic || scenarios) && !csv_path.empty())) {
+    if (model_path.empty() || (probabilistic && scenarios) || ((probabilistic || scenarios) && !csv_path.empty()) || (own_times && !probabilistic)) {
+        if (own_times && !probabilistic) std::fprintf(stderr, "--own-times keeps the realisations of a probabilistic run (--probabilistic n)\n");
         if (!csv_path.empty() && (probabilistic || scenarios))
             std::fprintf(stderr, "--csv writes one run's table: a probabilistic run or scenarios are written with --h5\n");
         std::fprintf(stderr, "%s", USAGE);
@@ -196,6 +205,7 @@ int main(int argc, char** argv) {
             o.iterations = static_cast<double>(realisations);
             o.seed = seed;
             o.threads = threads;
+            o.own_times = own_times;
             for (int r = 0; r < repeat; r++) {
                 auto project = std::make_shared<const Project>(raw);
                 const double r0 = now_s();
@@ -203,6 +213,11 @@ int main(int argc, char** argv) {
                 std::printf("%s: %lld realisations of %zu series at %zu times, %zu inputs varied, %s failed, %s on %s threads, read %.3f s, run %.3f s\n",
                             shown.c_str(), prob.held(), prob.outputs.size(), prob.t.size(), prob.inputs.size(), js_text(prob.stats.get("failed")).c_str(),
                             prob.precision.c_str(), js_text(prob.stats.get("threads")).c_str(), t1 - t0, now_s() - r0);
+                if (prob.on_own_times && !prob.own_t.empty()) {
+                    std::size_t least = prob.own_t[0].size(), most = least;
+                    for (const auto& ti : prob.own_t) least = std::min(least, ti.size()), most = std::max(most, ti.size());
+                    std::printf("  on their own times: %zu to %zu each\n", least, most);
+                }
                 for (const Json& line : prob.stats.get("trouble").arr()) std::printf("  %s\n", js_text(line).c_str());
                 if (r + 1 == repeat && !h5_path.empty()) {
                     const double w0 = now_s();

@@ -403,7 +403,7 @@ def run_probabilistic(model: Any, *, iterations: int = 100, seed: int = 1, latin
                       on_progress: Optional[Callable[[int, int], Any]] = None, progress: Any = False,
                       large: bool = False, range_: Optional[Sequence[int]] = None,
                       compiled: Any = 'auto', most_bytes: int = MOST_BYTES,
-                      asked_bytes: int = MOST_BYTES_ASKED) -> 'ProbabilisticResults':
+                      asked_bytes: int = MOST_BYTES_ASKED, own_times: bool = False) -> 'ProbabilisticResults':
     """Runs ``iterations`` realisations and keeps the series asked for.
 
     ``keep``: which series to hold -- None for every endpoint (anything but an
@@ -426,6 +426,17 @@ def run_probabilistic(model: Any, *, iterations: int = 100, seed: int = 1, latin
     stream passed as ``progress``: see :mod:`kompartment.engine.progress`.
     ``on_progress(done, total)`` is called after every realisation, with
     ``workers`` too, for a display of the caller's own.
+
+    ``own_times=True`` keeps each realisation on its own times as well, as its
+    run reports them: the solver's steps and the output times, which needs the
+    model's output times spaced ``both`` (any other spacing is refused). The
+    steps are the realisation's own, so a peak between two output times is seen
+    where it is; :meth:`ProbabilisticResults.times_of` and
+    :meth:`ProbabilisticResults.own` read them. The series at the output times
+    are kept too, read off the same rows, for the statistics and the bands,
+    which want times every realisation was reported at. The size a run is
+    refused at speaks only for the output times: the steps come on top, at
+    most ``2 * MAX_SOLVER_POINTS`` of them per realisation.
     """
     started = time.perf_counter()
     project = _as_project(model)
@@ -440,7 +451,8 @@ def run_probabilistic(model: Any, *, iterations: int = 100, seed: int = 1, latin
             res = _run_pool(project.to_json(), dict(iterations=iterations, seed=seed, latin=latin, varied=varied,
                                                     tornado=tornado, gsa=gsa, keep=keep, large=large,
                                                     compiled=compiled, most_bytes=most_bytes,
-                                                    asked_bytes=asked_bytes), workers, tell, started, line)
+                                                    asked_bytes=asked_bytes, own_times=own_times), workers, tell,
+                             started, line)
         else:
             system = build_system(project)
             design = design_for(project, system, seed=seed, iterations=iterations, latin=latin, varied=varied,
@@ -448,7 +460,7 @@ def run_probabilistic(model: Any, *, iterations: int = 100, seed: int = 1, latin
             if line is not None:
                 line.set_total(design.iterations)
             res = _run_slice(project, system, design, keep, range_, tell, large, started, compiled,
-                             most_bytes, asked_bytes)
+                             most_bytes, asked_bytes, own_times)
     except BaseException:
         if line is not None:
             line.close(stopped=True)
@@ -479,11 +491,17 @@ def _keep_fn(keep: Any) -> Optional[Callable[[str, Dict[str, Any]], bool]]:
 
 
 def _frame(project: Project, system: Any, design: Design, keep: Any, large: bool, most: int = MOST_BYTES,
-           asked: int = MOST_BYTES_ASKED) -> Dict[str, Any]:
+           asked: int = MOST_BYTES_ASKED, own_times: bool = False) -> Dict[str, Any]:
     """What a run of ``design`` keeps, read off the built system before anything
     runs (``outputs_of``): the series and those kept, the inputs among them, the
-    output grid and the precision they are held in. A run too large to hold --
-    past ``most`` bytes, or ``asked`` with ``large`` -- is refused here."""
+    output grid and the precision they are held in, and whether each realisation
+    is kept on its own times too. A run too large to hold -- past ``most`` bytes,
+    or ``asked`` with ``large`` -- is refused here, and one on its own times whose
+    output times are not spaced ``both``."""
+    if own_times and project.output_mode != 'both':
+        raise ValueError("own_times keeps each realisation on its own times, the solver's steps and the output "
+                         "times, which a run reports with the output times spaced 'both' (this model's are "
+                         f"{'the solver' + chr(39) + 's steps alone' if project.output_mode == 'solver' else 'a grid'})")
     plan, iterations = design.plan, design.iterations
     outputs = outputs_of(system, project)
     keep_fn = _keep_fn(keep)
@@ -513,7 +531,22 @@ def _frame(project: Project, system: Any, design: Design, keep: Any, large: bool
         raise MemoryError(f'{iterations} {what} of {len(wanted)} series over {times} times is '
                           f'{size["text"]}{extra}{how}')
     return {'kept': [outputs[k] for k in wanted], 'inputs': inputs, 'grid': grid, 'times': times,
-            'precision': precision}
+            'precision': precision, 'own_times': bool(own_times)}
+
+
+def _grid_rows(t: np.ndarray, grid: np.ndarray) -> np.ndarray:
+    """The row of a run on its own times (spacing ``both``) that each output
+    time was reported at: the nearest to it, which is the time itself unless a
+    step within the run's merging tolerance (1e-9 of it, ``merge_steps``) came
+    first and took its place."""
+    t = np.asarray(t, dtype=np.float64)
+    r = np.searchsorted(t, grid, side='left')
+    if t.size == 0:
+        return np.zeros(len(grid), dtype=np.int64)
+    before = np.maximum(r - 1, 0)
+    at = np.minimum(r, t.size - 1)
+    back = (r == t.size) | ((r > 0) & (grid - t[before] < t[at] - grid))
+    return np.where(back, before, r).astype(np.int64)
 
 
 def _realisations(project: Project, system: Any, design: Design, frame: Dict[str, Any], lo: int, hi: int,
@@ -523,23 +556,37 @@ def _realisations(project: Project, system: Any, design: Design, frame: Dict[str
     realisation ``fatal`` fails the run; any other is recorded, its row NaN."""
     plan = design.plan
     kept, grid, times = frame['kept'], frame['grid'], frame['times']
+    own_times = frame.get('own_times', False)
     span = hi - lo
     dtype = np.float32 if frame['precision'] == 'float32' else np.float64
     values = [np.zeros((span, times), dtype=dtype) for _ in kept]
     samples = np.zeros((len(plan), span))
     ran = np.ones(span, dtype=np.uint8)
+    # On its own times: each realisation's times, and its kept series at them (kept x times).
+    own_t: List[np.ndarray] = []
+    own_values: List[np.ndarray] = []
     failed = 0
     trouble: List[str] = []
     for i in range(lo, hi):
         samples[:, i - lo] = apply_point(system, design, i)
         try:
-            r = run(project, system=system, on_grid=True, compiled=compiled)
+            # On its own times, the run reports the solver's steps besides the output times.
+            r = run(project, system=system, on_grid=not own_times, compiled=compiled)
             rows = None
-            if r.t.size != times:
+            if own_times:
+                rows = _grid_rows(r.t, grid)
+            elif r.t.size != times:
                 rows = np.searchsorted(r.t, grid, side='left')
                 rows = np.minimum(rows, r.t.size - 1)
-            for w, c in enumerate(r.series_many(kept)):
+            cols = r.series_many(kept)
+            for w, c in enumerate(cols):
                 values[w][i - lo] = c[:times] if rows is None else c[rows]
+            if own_times:
+                mine = np.empty((len(kept), r.t.size), dtype=dtype)
+                for w, c in enumerate(cols):
+                    mine[w] = c
+                own_t.append(np.array(r.t, dtype=np.float64))
+                own_values.append(mine)
         except Exception as e:  # noqa: BLE001 - one realisation failing is reported, not fatal
             if i == fatal:
                 raise
@@ -549,25 +596,33 @@ def _realisations(project: Project, system: Any, design: Design, frame: Dict[str
             ran[i - lo] = 0
             for w in range(len(kept)):
                 values[w][i - lo] = np.nan
+            if own_times:
+                # The output times, and NaN at them (what of it was taken before the failure goes).
+                del own_t[i - lo:], own_values[i - lo:]
+                own_t.append(np.array(grid, dtype=np.float64))
+                own_values.append(np.full((len(kept), times), np.nan, dtype=dtype))
         if on_progress:
             on_progress(i - lo + 1, span)
-    return {'values': values, 'samples': samples, 'ran': ran, 'failed': failed, 'trouble': trouble}
+    out = {'values': values, 'samples': samples, 'ran': ran, 'failed': failed, 'trouble': trouble}
+    if own_times:
+        out.update(own_t=own_t, own_values=own_values)
+    return out
 
 
 def _run_slice(project: Project, system: Any, design: Design, keep: Any, range_: Optional[Sequence[int]],
                on_progress: Optional[Callable[[int, int], Any]], large: bool, started: float,
                compiled: Any = 'auto', most: int = MOST_BYTES,
-               asked: int = MOST_BYTES_ASKED) -> 'ProbabilisticResults':
+               asked: int = MOST_BYTES_ASKED, own_times: bool = False) -> 'ProbabilisticResults':
     plan, iterations = design.plan, design.iterations
+    frame = _frame(project, system, design, keep, large, most, asked, own_times)
     frm = max(0, min(iterations - 1, int(round(range_[0])) if range_ else 0))
     to = max(frm + 1, min(iterations, int(round(range_[1])) if range_ else iterations))
-    frame = _frame(project, system, design, keep, large, most, asked)
     got = _realisations(project, system, design, frame, frm, to, frm, on_progress, compiled)
     return ProbabilisticResults({
         't': frame['grid'].copy(), 'outputs': frame['kept'], 'values': got['values'], 'plan': plan,
         'samples': got['samples'], 'inputs': frame['inputs'], 'ran': got['ran'], 'iterations': iterations,
         'from': frm, 'to': to, 'precision': frame['precision'], 'names': design.names,
-        'gsa_design': design.gsa_design,
+        'gsa_design': design.gsa_design, 'own_t': got.get('own_t'), 'own_values': got.get('own_values'),
         'stats': {'failed': got['failed'], 'trouble': got['trouble'], 'ms': (time.perf_counter() - started) * 1000,
                   **design.stats},
     })
@@ -599,7 +654,8 @@ def _slice_context() -> tuple:
         system = build_system(project)
         design = design_for(project, system, **_design_options(opts))
         frame = _frame(project, system, design, opts.get('keep'), opts.get('large', False),
-                       opts.get('most_bytes', MOST_BYTES), opts.get('asked_bytes', MOST_BYTES_ASKED))
+                       opts.get('most_bytes', MOST_BYTES), opts.get('asked_bytes', MOST_BYTES_ASKED),
+                       opts.get('own_times', False))
         ctx = _SLICE_WORKER['context'] = (project, system, design, frame)
     return ctx
 
@@ -646,7 +702,8 @@ def _run_pool(raw: Dict[str, Any], opts: Dict[str, Any], workers: int,
     if callable(opts.get('keep')):
         raise ValueError('keep= must be a list of names, not a function, when the run is shared between processes')
     frame = _frame(project, system, design, opts.get('keep'), opts.get('large', False),
-                   opts.get('most_bytes', MOST_BYTES), opts.get('asked_bytes', MOST_BYTES_ASKED))
+                   opts.get('most_bytes', MOST_BYTES), opts.get('asked_bytes', MOST_BYTES_ASKED),
+                   opts.get('own_times', False))
     workers = max(1, min(workers, total))
     size = max(1, math.ceil(total / (workers * _CHUNKS_PER_WORKER)))
     chunks = [(lo, min(total, lo + size)) for lo in range(0, total, size)]
@@ -657,6 +714,8 @@ def _run_pool(raw: Dict[str, Any], opts: Dict[str, Any], workers: int,
     values = [np.empty((total, frame['times']), dtype=dtype) for _ in frame['kept']]
     samples = np.empty((len(design.plan), total))
     ran = np.empty(total, dtype=np.uint8)
+    own: Optional[Dict[str, List[Any]]] = ({'own_t': [None] * total, 'own_values': [None] * total}
+                                           if frame['own_times'] else None)
     failed = 0
     trouble: List[str] = []
     done = 0
@@ -692,6 +751,9 @@ def _run_pool(raw: Dict[str, Any], opts: Dict[str, Any], workers: int,
                     values[w][lo:hi] = v
                 samples[:, lo:hi] = part['samples']
                 ran[lo:hi] = part['ran']
+                if own is not None:
+                    own['own_t'][lo:hi] = part['own_t']
+                    own['own_values'][lo:hi] = part['own_values']
                 failed += part['failed']
                 trouble.append((n, part['trouble']))
                 del part
@@ -709,6 +771,7 @@ def _run_pool(raw: Dict[str, Any], opts: Dict[str, Any], workers: int,
         't': frame['grid'].copy(), 'outputs': frame['kept'], 'values': values, 'plan': design.plan,
         'samples': samples, 'inputs': frame['inputs'], 'ran': ran, 'iterations': total, 'from': 0, 'to': total,
         'precision': frame['precision'], 'names': design.names, 'gsa_design': design.gsa_design, 'stats': stats,
+        **(own or {}),
     })
 
 
@@ -729,6 +792,30 @@ class ProbabilisticResults:
         self.iterations = data['iterations']
         self.stats = data['stats']
         self.inputs = data['inputs']
+        # With ``own_times``: each realisation's own times -- the solver's steps and
+        # the output times, as its run reports them -- and its kept series at them
+        # (kept x times); a failed realisation has the output times, and NaN at them.
+        self.own_t: Optional[List[np.ndarray]] = data.get('own_t')
+        self.own_values: Optional[List[np.ndarray]] = data.get('own_values')
+
+    @property
+    def on_own_times(self) -> bool:
+        """Whether each realisation was kept on its own times too (``own_times``)."""
+        return self.own_t is not None
+
+    def times_of(self, i: int) -> np.ndarray:
+        """Realisation ``i``'s own times (from 0 among those held): the output
+        times without ``own_times``."""
+        return self.t if self.own_t is None else self.own_t[i]
+
+    def own(self, label: Any, i: int) -> np.ndarray:
+        """One series in realisation ``i`` (from 0 among those held) at its own
+        times (:meth:`times_of`): its row of :meth:`realisations` without
+        ``own_times``."""
+        w = self._index(label)
+        if self.own_values is None:
+            return self.values[w][i]
+        return self.own_values[i][w]
 
     @property
     def labels(self) -> List[str]:
