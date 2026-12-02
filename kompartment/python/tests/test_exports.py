@@ -391,6 +391,37 @@ class RealisationsOnTheirOwnTimes(unittest.TestCase):
                                                                now=dt.datetime(*NOW))
                     self.assertEqual(out.read_bytes(), mine)
 
+    def test_the_julia_package_writes_the_same_file(self) -> None:
+        import shutil
+        import tempfile
+        from helpers import APP
+        julia = shutil.which('julia')
+        if julia is None or not (APP / 'julia' / 'Project.toml').is_file():
+            self.skipTest('needs Julia and the Julia package')
+        script = (
+            'using Kompartment, Dates\n'
+            'Kompartment.set_parity!(true)\n'
+            'm = Kompartment.load(ARGS[1])\n'
+            'p = run_probabilistic(m, 4; seed=1, own_times=true)\n'
+            'when = DateTime(ARGS[2])\n'
+            'for (want, out) in (("all", ARGS[3]), (3, ARGS[4]), ("mean", ARGS[5]))\n'
+            '    save(p, out; want=want, now=when)\n'
+            'end\n')
+        stamp = '{:04d}-{:02d}-{:02d}T{:02d}:{:02d}:{:02d}'.format(*NOW)
+        with tempfile.TemporaryDirectory() as d:
+            model = Path(d) / 'model.json'
+            model.write_text(json.dumps(self.raw), 'utf-8')
+            runner = Path(d) / 'run.jl'
+            runner.write_text(script, 'utf-8')
+            outs = [Path(d) / name for name in ('all.h5', 'three.h5', 'mean.h5')]
+            done = subprocess.run([julia, f'--project={APP / "julia"}', str(runner), str(model), stamp, *map(str, outs)],
+                                  capture_output=True, text=True, timeout=1800)
+            self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+            for want, out in zip(('all', 3, 'mean'), outs):
+                with self.subTest(want=want):
+                    mine = resultfile.write_probabilistic_hdf5(self.prob, None, want, project=self.project, now=dt.datetime(*NOW))
+                    self.assertEqual(out.read_bytes(), mine)
+
 
 class RealisationsFileProject(unittest.TestCase):
     def test_a_model_as_the_project_writes_what_its_file_writes(self) -> None:

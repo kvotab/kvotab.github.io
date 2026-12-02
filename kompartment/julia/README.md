@@ -297,6 +297,32 @@ of the design), `varied` and `progress=true` (a progress line) are as in
 Python. A realisation that fails is recorded (its row NaN, `prob.ran` 0) and
 the run goes on.
 
+The realisations are kept at the output times, which every one of them was
+reported at. `own_times=true` keeps each on its own times as well: the
+solver's steps and the output times, as a run of the model reports them with
+its output times spaced `both` (any other spacing is refused), so that a peak
+narrower than the output times' spacing, at a time that differs between the
+realisations, is seen where it is:
+
+```julia
+set_simulation!(m; spacing="both")
+prob = run_probabilistic(m, 1000; seed=1, keep=["Dose"], own_times=true)
+times_of(prob, 17)                           # realisation 17's own times (from 1)
+own_series(prob, "Dose [I-129]", 17)         # the series at them
+save(prob, "realisations.h5")                # every realisation on its own times
+```
+
+Each realisation's own times and series are those of the realisation replayed
+as a run (`run_realisation`), to the bit, and at the output times they are
+those of a run without `own_times`, at which the statistics and the bands are
+read. The file then holds every realisation, and one by its number, on its own
+times: `/time` a time × realisation matrix, each realisation's times first in
+its column and zeros after them, with how many each has (`n_times`, or the
+dataset `/time_n_times` for more than 4096 realisations), and every series laid
+out the same way -- the Python package's and the C++ engine's file to the byte.
+What a run is refused at for its size speaks for the output times only: the
+steps come on top, and every state at each of them while a realisation runs.
+
 Times are given in output-time positions from 1, or `:peak` (where the mean
 peaks) and `:max` (each realisation's own peak).
 

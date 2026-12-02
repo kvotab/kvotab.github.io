@@ -15,6 +15,7 @@
 # bundled examples (progress, a slice of the design, a model with nothing to draw).
 
 using Test
+using Dates: DateTime
 if !@isdefined(K)
     using Kompartment
     const K = Kompartment
@@ -358,6 +359,117 @@ end
     t = K.tornado_table(tor, "Dose [I-129]")
     @test length(t["rows"]) == length(tor.plan)
     @test issorted([r["swing"] for r in t["rows"]]; rev=true)
+end
+
+# Each realisation on its own times (`own_times`): its times and kept series are those of it
+# replayed as a run -- the solver's steps and the output times -- to the bit, on one thread and
+# on every thread, and its series at the output times are a run on them alone's; a model spaced
+# otherwise is refused, and a realisation that fails has the output times with NaN at them. The
+# file: every realisation on its own times (`/time` a times × realisations matrix, each
+# realisation's times first in its column and zeros after them, `n_times` beside it), one by its
+# number on its own times, their mean on the output times, a time origin taken off the times and
+# not the zeros, and `/time_n_times` for more realisations than an attribute holds. The Python
+# package and the C++ engine write the same bytes (python/tests/test_exports.py).
+@testset "probabilistic runs on the realisations' own times" begin
+    spaced(spacing) = (m = K.load(joinpath(PROB_EXAMPLES, "biosphere.json"));
+                       K.set_simulation!(m; spacing=spacing, output_points=20); m)
+    m = spaced("both")
+    grid = K.run_probabilistic(m, 5; seed=3, threads=1)
+    @test !K.on_own_times(grid) && K.times_of(grid, 2) == grid.t
+    @test isequal(K.own_series(grid, 1, 2), grid.values[1][2, :])
+    local own
+    for threads in unique((1, Threads.nthreads()))
+        own = K.run_probabilistic(m, 5; seed=3, own_times=true, threads=threads)
+        @test K.on_own_times(own) && length(own.own_t) == 5 && own.t == grid.t
+        @test all(isequal(own.values[w], grid.values[w]) for w in eachindex(own.values))
+        for i in 1:5
+            replay = K.run_realisation(m, i; seed=3, iterations=5)
+            @test replay.results.t == K.times_of(own, i)
+            @test length(K.times_of(own, i)) > length(own.t)
+            cols = K.series_many(replay.results, own.outputs)
+            @test all(isequal(cols[w], K.own_series(own, w, i)) for w in eachindex(own.outputs))
+        end
+    end
+    # Spaced otherwise, refused before anything runs.
+    for (spacing, said) in (("log", "a grid"), ("solver", "the solver's steps alone"))
+        err = try
+            K.run_probabilistic(spaced(spacing), 2; own_times=true)
+            nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError && occursin("spaced 'both' (this model's are $said)", err.msg)
+    end
+    # A realisation that fails: the output times, and NaN at them.
+    failing = spaced("both")
+    for p in failing.raw["parameters"]
+        p["name"] == "geoTransit" &&
+            (p["pdf"] = Dict{String,Any}("kind" => "pg", "values" => Any[2e-4, 2e-4, 1e308, 2e-4], "inorder" => true, "pos" => 0))
+    end
+    for threads in unique((1, Threads.nthreads()))
+        p = K.run_probabilistic(failing, 4; seed=1, keep=["Dose"], own_times=true, threads=threads)
+        @test p.ran == UInt8[1, 1, 0, 1]
+        @test K.times_of(p, 3) == p.t && all(isnan, K.own_series(p, 1, 3))
+        @test length(K.times_of(p, 4)) > length(p.t) && !any(isnan, K.own_series(p, 1, 4))
+    end
+    # The file: every realisation on its own times.
+    when = DateTime(2026, 12, 2, 10, 0, 0)
+    counts = [length(K.times_of(own, i)) for i in 1:5]
+    rows = maximum(counts)
+    tree = K.probabilistic_tree(own, "all"; now=when)
+    time = tree.children["time"]
+    @test time.dims == Any[rows, 5] && time.attrs["probabilistic"] === true
+    @test time.attrs["n_times"] == Float64.(counts) && !haskey(tree.children, "time_n_times")
+    T = reshape(Float64.(time.data), 5, rows)  # time-major: realisation i at its time j is (i, j)
+    @test all(T[i, 1:counts[i]] == K.times_of(own, i) && all(iszero, T[i, counts[i]+1:end]) for i in 1:5)
+    changing = [w for (w, o) in enumerate(own.outputs) if get(o, "timeDependent", true) !== false]
+    @test !isempty(changing)
+    function dataset_named(group, label)
+        for (_, node) in group.children
+            if node isa K.H5Group
+                d = dataset_named(node, label)
+                d === nothing || return d
+            elseif node.attrs !== nothing && get(node.attrs, "name", nothing) == label
+                return node
+            end
+        end
+        return nothing
+    end
+    for w in changing
+        d = dataset_named(tree, own.outputs[w]["label"])
+        @test d !== nothing && d.dims == Any[rows, 5]
+        M = reshape(Float32.(d.data), 5, rows)
+        @test all(isequal(M[i, 1:counts[i]], Float32.(K.own_series(own, w, i))) && all(iszero, M[i, counts[i]+1:end])
+                  for i in 1:5)
+    end
+    # One by its number on its own times; the mean on the output times.
+    @test Float64.(K.probabilistic_tree(own, 3; now=when).children["time"].data) == K.times_of(own, 3)
+    @test Float64.(K.probabilistic_tree(own, "mean"; now=when).children["time"].data) == own.t
+    # A time origin is taken off each realisation's times, and the zeros after them stay.
+    mktempdir() do dir
+        path = joinpath(dir, "own.h5")
+        K.save(own, path; time_origin=10, now=when)
+        expected = K.probabilistic_tree(own, "all"; now=when)
+        data = Float64.(expected.children["time"].data)
+        for i in 1:5, j in 1:counts[i]
+            data[(j-1)*5+i] -= 10
+        end
+        expected.children["time"].data = data
+        @test read(path) == K.write_hdf5(expected)
+    end
+    # More realisations than an attribute holds: their numbers of times in /time_n_times.
+    chain = K.load(joinpath(PROB_EXAMPLES, "decay-chain.json"))
+    K.set_simulation!(chain; spacing="both", output_points=12, end_time=1000, rtol=1e-3, abstol=1e-3)
+    K.add_parameter!(chain, "k", 0.01; unit="1/year")
+    K.set_distribution!(chain["k"], "logu"; min=1e-3, max=1e-1)
+    K.add_compartment!(chain, "Out")
+    K.add_transfer!(chain, "Waste", "Out", "k")
+    n = K.MOST_N_TIMES_ATTRIBUTE + 1
+    many = K.run_probabilistic(chain, n; seed=1, own_times=true, threads=Threads.nthreads())
+    big = K.probabilistic_tree(many, "all"; now=when)
+    @test !haskey(big.children["time"].attrs, "n_times") && big.children["time"].dims[2] == n
+    listed = big.children["time_n_times"]
+    @test listed.dt == K.H5I32 && Float64.(listed.data) == Float64[length(K.times_of(many, i)) for i in 1:n]
 end
 
 @testset "probabilistic runs against the Python package" begin

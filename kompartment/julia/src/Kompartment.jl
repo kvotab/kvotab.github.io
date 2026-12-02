@@ -142,6 +142,7 @@ export Model, Results, System, Project, from_json, to_json, save, simulation, se
        write_results_hdf5, run_scenarios, scenarios_tree, write_scenarios_hdf5, values_at_start, run_log,
        load_results, DatasetError,
        run_probabilistic, run_tornado, run_gsa, run_realisation, ProbabilisticResults, realisations,
+       on_own_times, times_of, own_series,
        quantiles, realisations_mean, median_spread, bands, what_drove, tornado_table, probabilistic_tree,
        write_probabilistic_hdf5, run_sensitivity, elasticity, SensitivityError, calibrate, calibration_precision,
        variables_of, OptimiseError, check_run

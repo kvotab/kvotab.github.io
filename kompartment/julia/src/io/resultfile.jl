@@ -305,6 +305,10 @@ end
 """`sample.of === 'mean' ? 'mean' : Number(sample.of)`."""
 _rf_realisation_of(of) = (of isa AbstractString && of == "mean") ? "mean" : of === _RF_UNDEF ? NaN : js_to_number(of)
 
+"""The most realisations whose numbers of times `/time` holds as its attribute `n_times`
+(doubles, in an attribute message of at most 64 kB); more go in the dataset `/time_n_times`."""
+const MOST_N_TIMES_ATTRIBUTE = 4096
+
 function _rf_matrix_of(realisations, i::Int)
     fn = _rf_get(realisations, "matrix_for")
     fn === _RF_UNDEF && (fn = _rf_get(realisations, "matrixFor"))
@@ -371,10 +375,23 @@ function result_tree(; t, outputs, column, which, project=nothing, index_lists=n
     attrs["Information"] = description_html(_rf_get(project, "description"))
     root = h5group(attrs)
 
-    # `probabilistic` on /time is whether the *time axis* is a matrix, which it
-    # never is: every realisation is reported on the one output grid.
-    h5put(root, ["time"], h5dataset(t, H5F64, H5Attrs(
-        "unit" => time_unit, "created_time" => created, "name" => "time", "probabilistic" => false)))
+    # `probabilistic` on /time is whether the *time axis* is a matrix:
+    # realisations on times of their own (`own_times`), rows × n, with how many
+    # each has; otherwise every realisation is reported on the one output grid.
+    counts = probabilistic ? _rf_attr(realisations, "n_times") : _RF_UNDEF
+    own = !(counts === _RF_UNDEF || counts === nothing) && !isempty(counts)
+    rows = own ? Int(_rf_attr(realisations, "rows")) : length(t)
+    if own
+        counts = Float64[Float64(c) for c in counts]
+        attribute = length(counts) <= MOST_N_TIMES_ATTRIBUTE
+        time_attrs = H5Attrs("unit" => time_unit, "created_time" => created, "name" => "time", "probabilistic" => true)
+        attribute && (time_attrs["n_times"] = counts)
+        h5put(root, ["time"], h5dataset(_rf_attr(realisations, "own_times"), H5F64, time_attrs, Any[rows, length(counts)]))
+        attribute || h5put(root, ["time_n_times"], h5dataset(counts, H5I32, H5Attrs("name" => "time_n_times")))
+    else
+        h5put(root, ["time"], h5dataset(t, H5F64, H5Attrs(
+            "unit" => time_unit, "created_time" => created, "name" => "time", "probabilistic" => false)))
+    end
 
     # The index lists, whole: the members of a dimension and their order, and
     # only the members that are switched on. An index may be the bare string a
@@ -464,7 +481,8 @@ function result_tree(; t, outputs, column, which, project=nothing, index_lists=n
         vals[k+3] = (label === _RF_UNDEF ? NaN : label,)
         vals[k+4] = created
         node_attrs = H5Attrs(matrix !== nothing ? keys_matrix : sampled ? keys_sample : keys_plain, vals, true)
-        dims = matrix !== nothing && !still ? Any[length(t), iterations] : nothing
+        # A realisation's rows are its own times where it has them, padded to the most any has.
+        dims = matrix !== nothing && !still ? Any[rows, iterations] : nothing
         node = h5dataset(values, matrix !== nothing ? H5F32 : H5F64, node_attrs, dims)
         _rf_place(root, path, node)
         _rf_truthy(leaf_dim) || continue
@@ -708,6 +726,14 @@ function probabilistic_tree(prob, want="all"; which=nothing, project=nothing, in
     values = prob.values
     n = !isempty(values) ? size(values[1], 1) : ran !== nothing ? length(ran) : _rf_pyint(prob.iterations)
     chosen = _rf_which_of(described, which)
+    # Realisations on times of their own (`own_times`) are written on them, every one and
+    # one by its number; their mean is the output times'.
+    own_t = _rf_prop(prob, :own_t)
+    own_values = _rf_prop(prob, :own_values)
+    own = own_t !== nothing
+    own && length(own_t) != n &&
+        throw(ArgumentError("The run holds $n realisations and the own times of $(length(own_t))"))
+    axis = t  # the times of the file
 
     function draws(j::Int)
         col = Float64[Float64(x) for x in view(prob.samples, j, :)]
@@ -724,15 +750,37 @@ function probabilistic_tree(prob, want="all"; which=nothing, project=nothing, in
     realisations = nothing
     sample = nothing
     if want isa AbstractString && want == "all"
+        most = own ? maximum(length, own_t; init=0) : 0
         matrix_for = function (k::Int)
             m = rows(k)
+            still(k) && return Float32[Float32(Float64(x)) for x in view(m, :, 1)]
+            if own
+                # Each realisation's times first in its column, zeros after them.
+                out = zeros(Float32, most * n)
+                w = source[k][2]
+                for i in 1:n
+                    v = own_values[i]
+                    for j in 1:length(own_t[i])
+                        out[(j-1)*n+i] = Float32(Float64(v[w, j]))
+                    end
+                end
+                return out
+            end
             # Time-major: every realisation at the first time, then at the
             # second -- which is a column-major matrix's own order.
-            return still(k) ? Float32[Float32(Float64(x)) for x in view(m, :, 1)] :
-                   Float32[Float32(Float64(x)) for x in vec(m)]
+            return Float32[Float32(Float64(x)) for x in vec(m)]
         end
         column = k -> fill(NaN, times)
         realisations = _RfAttrs("iterations" => n, "matrix_for" => matrix_for)
+        if own
+            stacked = zeros(Float64, most * n)
+            for i in 1:n, j in 1:length(own_t[i])
+                stacked[(j-1)*n+i] = own_t[i][j]
+            end
+            realisations["n_times"] = Float64[length(ti) for ti in own_t]
+            realisations["own_times"] = stacked
+            realisations["rows"] = most
+        end
     elseif want isa AbstractString && want == "mean"
         column = function (k::Int)
             m = rows(k)
@@ -745,16 +793,19 @@ function probabilistic_tree(prob, want="all"; which=nothing, project=nothing, in
         r = isfinite(number) ? floor(number + 0.5) : 1.0
         one = r >= n ? n : r <= 1 ? 1 : Int(r)
         one = min(n, max(1, one))
+        # The realisation's own times, where it has them.
+        own && one >= 1 && (axis = Float64[Float64(x) for x in own_t[one]])
         column = function (k::Int)
             m = rows(k)
-            return size(m, 2) == 1 ? fill(Float64(m[one, 1]), times) : Float64[Float64(x) for x in view(m, one, :)]
+            own && source[k][1] === :kept && return Float64[Float64(x) for x in view(own_values[one], source[k][2], :)]
+            return size(m, 2) == 1 ? fill(Float64(m[one, 1]), length(axis)) : Float64[Float64(x) for x in view(m, one, :)]
         end
         sample = _RfAttrs("iterations" => n, "of" => one)
     end
     # The run's own model where none is given: its name and index lists.
     project === nothing && (project = _rf_prop(prob, :project))
     index_lists === nothing && (index_lists = _rf_index_lists_of(project))
-    return result_tree(; t, outputs=described, column, which=chosen, project, index_lists, now, realisations,
+    return result_tree(; t=axis, outputs=described, column, which=chosen, project, index_lists, now, realisations,
                        sample)
 end
 

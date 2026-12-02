@@ -465,7 +465,11 @@ value each input took in each, and the statistics read off them.
   `"gsa" => {"method", "options", "factors", "correlated", ...}`, a factor's
   `"members"` its inputs by their place in `plan`; inputs counted from 1);
 - `gsa_design`: a sensitivity design's own (`build_design`: `"u"`, each
-  factor's probability at each run, and the method's layout), or nothing.
+  factor's probability at each run, and the method's layout), or nothing;
+- `own_t`, `own_values`: with `own_times`, each realisation's own times -- the
+  solver's steps and the output times, as its run reports them -- and its kept
+  series at them (a matrix of kept series × times per realisation; a failed
+  realisation has the output times, and NaN at them); `nothing` without it.
 """
 mutable struct ProbabilisticResults{T<:AbstractFloat}
     t::Vector{Float64}
@@ -482,6 +486,8 @@ mutable struct ProbabilisticResults{T<:AbstractFloat}
     stats::OrderedDict{String,Any}
     project::Project
     gsa_design::Any
+    own_t::Union{Nothing,Vector{Vector{Float64}}}
+    own_values::Union{Nothing,Vector{Matrix{T}}}
 end
 
 Base.show(io::IO, r::ProbabilisticResults) =
@@ -502,6 +508,23 @@ end
 """Every realisation of one kept series (by label or position): a matrix of realisations × times."""
 realisations(r::ProbabilisticResults, label) = r.values[_pb_index(r, label)]
 Base.getindex(r::ProbabilisticResults, label) = realisations(r, label)
+
+"""Whether each realisation was kept on its own times too (`own_times`)."""
+on_own_times(r::ProbabilisticResults) = r.own_t !== nothing
+
+"""Realisation `i`'s own times (from 1 among those held): the output times without `own_times`."""
+times_of(r::ProbabilisticResults, i::Integer) = r.own_t === nothing ? r.t : r.own_t[i]
+
+"""
+One kept series (by label or position) in realisation `i` (from 1 among those
+held) at its own times (`times_of`): its row of `realisations` without
+`own_times`.
+"""
+function own_series(r::ProbabilisticResults, label, i::Integer)
+    w = _pb_index(r, label)
+    r.own_values === nothing && return r.values[w][i, :]
+    return r.own_values[i][w, :]
+end
 
 """The values one sampled input took, by its name (`Kd[Cs-137]`)."""
 function sample(r::ProbabilisticResults, name::AbstractString)
@@ -664,6 +687,52 @@ function _pb_take_rows!(values::Vector{Matrix{T}}, res::Results, kept::Vector{JD
 end
 
 """
+The row of a run on its own times (spacing `both`) that each output time was
+reported at: the nearest to it, which is the time itself unless a step within
+the run's merging tolerance (1e-9 of it, `merge_steps`) came first and took its
+place.
+"""
+function _pb_grid_rows(t::AbstractVector{Float64}, grid::Vector{Float64})
+    rows = ones(Int, length(grid))
+    isempty(t) && return rows
+    n = length(t)
+    for (j, g) in enumerate(grid)
+        r = searchsortedfirst(t, g)
+        if r > n || (r > 1 && g - t[r-1] < t[r] - g)
+            r -= 1
+        end
+        rows[j] = r
+    end
+    return rows
+end
+
+"""
+One realisation on its own times (`own_times`): every kept series over every row
+of its run -- the solver's steps and the output times -- into `own_values[col]`
+(kept series × times), the times into `own_t[col]`, and the rows at the output
+times into column `col` of each matrix, as a run on the grid would have them.
+"""
+function _pb_take_own!(values::Vector{Matrix{T}}, own_values::Vector{Matrix{T}}, own_t::Vector{Vector{Float64}},
+                       res::Results, kept::Vector{JDict}, col::Int, grid::Vector{Float64}) where {T}
+    t = res.t
+    n = length(t)
+    rows = _pb_grid_rows(t, grid)
+    mine = Matrix{T}(undef, length(kept), n)
+    for (w, c) in enumerate(series_many(res, kept))
+        M = values[w]
+        @inbounds for j in eachindex(grid)
+            M[j, col] = c[rows[j]]
+        end
+        @inbounds for j in 1:n
+            mine[w, j] = c[j]
+        end
+    end
+    own_values[col] = mine
+    own_t[col] = Float64[Float64(x) for x in t]
+    return nothing
+end
+
+"""
     run_probabilistic(m, iterations=100; seed=1, latin=true, varied=nothing, keep=nothing,
                       threads=Threads.nthreads(), on_progress=nothing, progress=false,
                       large=false, range=nothing, tornado=nothing) -> ProbabilisticResults
@@ -698,6 +767,16 @@ what a tab may hold; `most_bytes` and `asked_bytes` put other numbers in their
 place -- the application's, drawn from this machine's memory, for a sample the
 engine holds for its page. `range` runs only those realisations (numbers from
 1) of the whole design.
+
+`own_times=true` keeps each realisation on its own times as well, as its run
+reports them with the output times spaced `both` -- the solver's steps and the
+output times (any other spacing is refused) -- so that a peak between two output
+times is seen where it is: `times_of(r, i)` and `own_series(r, label, i)` read
+them, and `save` writes every realisation on them. The series at the output
+times are kept too, read off the same rows, for the statistics and the bands.
+The size a run is refused at speaks only for the output times: the steps come
+on top, at most `2 * MAX_SOLVER_POINTS` of them per realisation, and every
+state at each of them while a realisation runs.
 """
 function run_probabilistic(m::Model, iterations=100; kw...)
     return run_probabilistic(project(m), iterations; kw...)
@@ -706,7 +785,8 @@ end
 function run_probabilistic(project::Project, iterations=100; seed=1, latin::Bool=true, varied=nothing,
                            keep=nothing, threads::Integer=Threads.nthreads(), on_progress=nothing, progress=false,
                            large::Bool=false, range=nothing, tornado=nothing, gsa=nothing,
-                           most_bytes::Integer=PROB_MOST_BYTES, asked_bytes::Integer=PROB_MOST_BYTES_ASKED)
+                           most_bytes::Integer=PROB_MOST_BYTES, asked_bytes::Integer=PROB_MOST_BYTES_ASKED,
+                           own_times::Bool=false)
     started = time()
     line = nothing
     if progress !== false && progress !== nothing
@@ -721,7 +801,8 @@ function run_probabilistic(project::Project, iterations=100; seed=1, latin::Bool
         sys = build_system(project)
         design = design_for(project, sys; seed, iterations, latin, varied, tornado, gsa)
         line === nothing || set_total!(line, design.iterations)
-        res = _pb_run(project, sys, design, keep, range, tell, large, started, threads, most_bytes, asked_bytes)
+        res = _pb_run(project, sys, design, keep, range, tell, large, started, threads, most_bytes, asked_bytes,
+                      own_times)
     catch
         line === nothing || close_line!(line; stopped=true)
         rethrow()
@@ -760,8 +841,13 @@ end
 
 function _pb_run(project::Project, sys::System, design::SampleDesign, keep, range, on_progress, large::Bool,
                  started::Float64, threads::Integer, most::Integer=PROB_MOST_BYTES,
-                 asked::Integer=PROB_MOST_BYTES_ASKED)
+                 asked::Integer=PROB_MOST_BYTES_ASKED, own_times::Bool=false)
     plan, iterations = design.plan, design.iterations
+    if own_times && project.output_mode != "both"
+        throw(ArgumentError("own_times keeps each realisation on its own times, the solver's steps and the output " *
+                            "times, which a run reports with the output times spaced 'both' (this model's are " *
+                            (project.output_mode == "solver" ? "the solver's steps alone" : "a grid") * ")"))
+    end
     frm, to = _pb_slice(range, iterations)
     span = to - frm
     eff = _pb_effective(design, frm, to)
@@ -807,8 +893,10 @@ function _pb_run(project::Project, sys::System, design::SampleDesign, keep, rang
     values = [Matrix{T}(undef, times, span) for _ in wanted]
     take = _PBTake(kept)
     ran = ones(UInt8, span)
+    # On their own times: an entry per realisation, each written by the thread that runs it.
+    own = own_times ? (t=Vector{Vector{Float64}}(undef, span), values=Vector{Matrix{T}}(undef, span)) : nothing
     ntasks, failures = _pb_parallel!(values, ran, project, sys, design, eff, frm, to, kept, take, outs, label_index,
-                                     grid, on_progress, threads)
+                                     grid, on_progress, threads, own)
     # A realisation per row, as the results hold them: each turned round in turn, so no more
     # than one series is held twice.
     for w in eachindex(values)
@@ -820,7 +908,8 @@ function _pb_run(project::Project, sys::System, design::SampleDesign, keep, rang
     merge!(stats, design.stats)
     stats["threads"] = max(1, ntasks)
     return ProbabilisticResults{T}(grid, kept, values, samples, plan, design.names, inputs, ran, iterations,
-                                   frm+1:to, precision, stats, project, design.gsa_design)
+                                   frm+1:to, precision, stats, project, design.gsa_design,
+                                   own === nothing ? nothing : own.t, own === nothing ? nothing : own.values)
 end
 
 """
@@ -846,12 +935,14 @@ end
 """
 Realisations `frm + 1` to `to - 1` (from 0) shared out between threads, each on
 a system of its own, taking the next realisation not yet taken as it finishes
-one. Returns how many threads ran and the failures, by realisation.
+one; with `own` (`(t=..., values=...)`, an entry per realisation, `own_times`)
+each is run on its own times and kept on them as well. Returns how many threads
+ran and the failures, by realisation.
 """
 function _pb_parallel!(values::Vector{Matrix{T}}, ran::Vector{UInt8}, project::Project, sys::System,
                        design::SampleDesign, eff::Matrix{Float64}, frm::Int, to::Int, kept::Vector{JDict},
                        take::_PBTake, outs::Vector{JDict}, label_index, grid::Vector{Float64}, on_progress,
-                       threads::Integer) where {T}
+                       threads::Integer, own=nothing) where {T}
     failures = Tuple{Int,String}[]
     span = to - frm
     span <= 0 && return (0, failures)
@@ -875,10 +966,15 @@ function _pb_parallel!(values::Vector{Matrix{T}}, ran::Vector{UInt8}, project::P
             _pb_apply!(s, design, eff, row, i)
             message = nothing
             try
-                r = run_project(project; system=s, on_grid=true, rows=pool)
+                # On its own times, the run reports the solver's steps besides the output times.
+                r = run_project(project; system=s, on_grid=own === nothing, rows=pool)
                 r.outputs_cache = outs
                 r.label_index = label_index
-                _pb_take!(values, r, kept, take, row, grid, buf)
+                if own === nothing
+                    _pb_take!(values, r, kept, take, row, grid, buf)
+                else
+                    _pb_take_own!(values, own.values, own.t, r, kept, row, grid)
+                end
             catch e
                 e isa InterruptException && rethrow()
                 if i == frm
@@ -893,6 +989,11 @@ function _pb_parallel!(values::Vector{Matrix{T}}, ran::Vector{UInt8}, project::P
                 ran[row] = 0x00
                 for M in values
                     M[:, row] .= T(NaN)
+                end
+                if own !== nothing
+                    # The output times, and NaN at them.
+                    own.t[row] = copy(grid)
+                    own.values[row] = fill(T(NaN), length(kept), length(grid))
                 end
             end
             lock(progress_lock) do
@@ -970,10 +1071,35 @@ function save(prob::ProbabilisticResults, path::AbstractString; want="all", time
     tree = probabilistic_tree(prob, want; kwargs...)
     if time_origin != 0
         stamp = tree.children["time"]
-        stamp.data = Float64.(stamp.data) .- Float64(time_origin)
+        data = Float64.(stamp.data)
+        counts = _pb_time_counts(tree)
+        if counts === nothing
+            data .-= Float64(time_origin)
+        else
+            # Realisations on times of their own: their times, and not the zeros after them.
+            n = length(counts)
+            for i in 1:n, j in 1:Int(counts[i])
+                data[(j-1)*n+i] -= Float64(time_origin)
+            end
+        end
+        stamp.data = data
     end
     write(path, write_hdf5(tree))
     return path
+end
+
+"""How many times each realisation of a file's tree has, when they have times of their own: the
+attribute `n_times` of `/time`, or the dataset `/time_n_times`; `nothing` for one time axis."""
+function _pb_time_counts(tree)
+    stamp = tree.children["time"]
+    (stamp.dims !== nothing && length(stamp.dims) == 2) || return nothing
+    attrs = stamp.attrs
+    if attrs !== nothing && haskey(attrs, "n_times")
+        return Float64[Float64(c) for c in attrs["n_times"]]
+    end
+    listed = get(tree.children, "time_n_times", nothing)
+    listed === nothing && return nothing
+    return Float64[Float64(c) for c in listed.data]
 end
 
 # --- a line that says how far a long run has got -----------------------------------------------

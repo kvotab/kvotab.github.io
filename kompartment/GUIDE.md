@@ -3748,7 +3748,8 @@ differs from one realisation to the next: a pulse that every realisation has,
 each at its own time, falls between the output times in most of them. A script
 can keep each realisation on its own steps as well, with **Series and the
 solver's points** (`both` in a file) so that the grid is in every one of them: `own_times=True` in
-the Python package's `run_probabilistic`, `--own-times` for `kompartment-cpp`.
+the Python package's `run_probabilistic` (`own_times=true` in the Julia package's), `--own-times`
+for `kompartment-cpp`.
 The bands and the statistics are still read at the output times, and the
 realisations' own times are there beside them, each exactly as that realisation
 replayed as a run reports it; the result file holds every realisation on its

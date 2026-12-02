@@ -8,8 +8,8 @@
 // times, their mean on the output times, `/time_n_times` for more realisations than an
 // attribute holds, and a time origin taken off the times and not the zeros.
 //
-// The Python package's runs and files are the same to the byte (python/tests/test_exports.py,
-// RealisationsOnTheirOwnTimes).
+// The Python and Julia packages' runs and files are the same to the byte (python/tests/test_exports.py,
+// RealisationsOnTheirOwnTimes; julia/test/engine/probabilistic.jl).
 
 #include <algorithm>
 #include <cmath>

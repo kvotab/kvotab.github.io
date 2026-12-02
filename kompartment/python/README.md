@@ -457,7 +457,8 @@ realisation's times first in its column and zeros after them, with how many
 each has (`n_times`, or the dataset `/time_n_times` for more than 4096
 realisations), and every series laid out the same way, as SKB's result files
 hold the solver's steps of each iteration -- the C++ engine's file
-(`--own-times`) to the byte. What a run is refused at for its size speaks for
+(`--own-times`) and the Julia package's (`own_times=true`) to the byte. What a
+run is refused at for its size speaks for
 the output times only: the steps come on top, at most 8000 per realisation.
 A failed realisation has the output times, and NaN at them.
 
