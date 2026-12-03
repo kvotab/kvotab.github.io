@@ -121,11 +121,12 @@ def _is_arr(t):
 
 @njit(cache=True, inline='always', error_model='numpy')
 def _np_pow1(a, b, one):
-    """numpy's ``power`` of one element. With one exponent for every element
-    (``one``: a number, or one value broadcast over more) numpy works out 2,
-    0.5 and -1 as a square, a square root and a reciprocal, and those differ
-    from the C library's pow in the last bit for about one argument in a
-    thousand; an exponent per element always goes to pow."""
+    """numpy 2's ``power`` of one element, as the Python path's
+    ``functions.np_power`` takes it on any numpy. With one exponent for every
+    element (``one``: a number, or one value broadcast over more) numpy 2 works
+    out 2, 0.5 and -1 as a square, a square root and a reciprocal, and those
+    differ from the C library's pow in the last bit for about one argument in
+    a thousand; an exponent per element always goes to pow."""
     if one:
         if b == 2.0:
             return a * a

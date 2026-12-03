@@ -45,6 +45,44 @@ def js_round(a: Any) -> Any:
     return r if r.ndim else float(r)
 
 
+def np_power(a: Any, b: Any) -> Any:
+    """``np.power`` as numpy 2 works it out, whichever numpy is installed.
+
+    Where the exponent is one value for every element -- a number, a 0-d
+    array, or one element spread over more -- numpy 2 works out 2, 0.5 and -1
+    as a square, a square root and a reciprocal, which differ from the C
+    library's pow in the last bit for about one argument in a thousand; any
+    other exponent, and an exponent per element, go to pow. numpy 1 takes the
+    short cut in ``**`` alone, never in ``np.power``. This takes numpy 2's on
+    every numpy, as the compiled path does (``compiled.runtime.np_power``), so
+    that the two give the same bits on either.
+    """
+    if np.ndim(b) == 0:
+        e = b
+    elif np.size(b) == 1 and np.size(a) > 1:
+        e = np.ravel(b)[0]
+    else:
+        return np.power(a, b)
+    if not (e == 2.0 or e == 0.5 or e == -1.0):
+        return np.power(a, b)
+    x = np.asarray(a)
+    if x.dtype.kind in 'biu':
+        if np.asarray(e).dtype.kind in 'biu':
+            return np.power(a, b)  # a whole number to a whole power: numpy's integer power
+        x = x.astype(float)
+    elif x.dtype.kind != 'f':
+        return np.power(a, b)
+    if e == 2.0:
+        r = np.multiply(x, x)
+    elif e == 0.5:
+        r = np.sqrt(x)
+    else:
+        r = np.divide(1.0, x)
+    if np.ndim(b) > np.ndim(r):  # numpy's shape: the exponent's dimensions too
+        r = np.array(np.broadcast_to(r, np.broadcast_shapes(np.shape(a), np.shape(b))))
+    return r
+
+
 def fix(a: Any) -> Any:
     """Truncation towards zero."""
     return np.trunc(a)
@@ -210,7 +248,7 @@ def tanh(x: Any) -> Any:
 def smooth_down(x: Any, X: Any, s: Any) -> Any:
     x, X, s = _arr(x), _arr(X), _arr(s)
     with np.errstate(all='ignore'):
-        r = np.power(x / X, 2 * s)
+        r = np_power(x / X, 2 * s)
         val = np.where(np.isfinite(r), 1.0 / (1.0 + r), 0.0)
     return np.where(~(x > 0), 1.0, np.where(~(X > 0), 0.0, val))
 
@@ -325,7 +363,7 @@ FUNCTIONS: Dict[str, Dict[str, Any]] = {
     'log': {'arity': 1, 'fn': np.log},
     'log10': {'arity': 1, 'fn': np.log10},
     'log2': {'arity': 1, 'fn': np.log2},
-    'power': {'arity': 2, 'fn': np.power},
+    'power': {'arity': 2, 'fn': np_power},
     'hypot': {'arity': 2, 'fn': np.hypot},
     'ceil': {'arity': 1, 'fn': np.ceil},
     'floor': {'arity': 1, 'fn': np.floor},

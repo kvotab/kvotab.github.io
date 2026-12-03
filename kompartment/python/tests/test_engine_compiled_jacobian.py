@@ -85,12 +85,13 @@ def rules(nuclides: bool = False, **sim: Any) -> Project:
 
 
 def powers(**sim: Any) -> Project:
-    """Powers numpy works out by a short cut where the exponent is one value
-    for every element -- a square root, a reciprocal, a square -- and by the C
-    library's pow where there is one per element, on 400 nuclides: which of
-    the two a tangent takes shows in about one argument in a thousand. Their
-    tangents read them where a square root or a smooth step is taken of a
-    power, and where the exponent less one is 0.5 or -1."""
+    """Powers numpy 2 works out by a short cut where the exponent is one value
+    for every element -- a square root, a reciprocal, a square (the Python
+    path's ``np_power`` on any numpy) -- and by the C library's pow where
+    there is one per element, on 400 nuclides: which of the two a tangent
+    takes shows in about one argument in a thousand. Their tangents read them
+    where a square root or a smooth step is taken of a power, and where the
+    exponent less one is 0.5 or -1."""
     names = [f'Qa-{100 + i}' for i in range(400)]
     exprs = {
         'sq': 'sqrt((A + 1)^k05) + sqrt((A + 1)^kv05)',

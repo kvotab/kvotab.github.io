@@ -642,10 +642,11 @@ every `min_change_time`, far-field paths -- and so is the solver's loop, for
 the NDF, Rosenbrock (2,3), Dormand-Prince, every Julia-derived method and the
 two switching solvers, step for step and event for event
 (`kompartment.engine.compiled`), so that a run returns to Python only when it
-ends. A compiled run takes the same steps as the Python path to the last bit:
-the same states, statistics, recorders and failures. So it is the default
-(`compiled='auto'`); `m.run(compiled=False)` keeps to Python, and
-`compiled=True` insists, which only a Python without numba refuses.
+ends. A compiled run takes the same steps as the Python path to the last bit,
+on numpy 1 and 2 alike: the same states, statistics, recorders and failures.
+So it is the default (`compiled='auto'`); `m.run(compiled=False)` keeps to
+Python, and `compiled=True` insists, which only a Python without numba
+refuses.
 
 The solver's loop needs numba 0.62 or later. An error a model raises inside
 compiled code -- a transport position below zero, a lookup with no x value --

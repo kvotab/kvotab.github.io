@@ -136,11 +136,12 @@ def functions(nuclides: bool = False, **sim: Any) -> kp.Model:
     return m
 
 
-#: Powers numpy works out by a short cut where the exponent is one value -- a
-#: square, a square root, a reciprocal, which differ from the C library's pow
+#: Powers numpy 2 works out by a short cut where the exponent is one value --
+#: a square, a square root, a reciprocal, which differ from the C library's pow
 #: in the last bit for about one argument in a thousand -- and by pow where
-#: there is one exponent per element; smoothDown and smoothUp at steepnesses
-#: whose 2*s is one of those; and tanh, the C library's.
+#: there is one exponent per element (the Python path's ``np_power`` does on
+#: numpy 1 too); smoothDown and smoothUp at steepnesses whose 2*s is one of
+#: those; and tanh, the C library's.
 POWER_EXPRESSIONS = {
     'sq': '(A + 1)^2 + (A + 1)^0.5 + (A + 1)^-1',
     'par': '(A + 1)^k2 + power(A + 1, k2) + (A + 1)^kh',

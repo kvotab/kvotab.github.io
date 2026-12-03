@@ -32,7 +32,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
-from .functions import FUNCTIONS, FUNCTION_ALIASES, js_round
+from .functions import FUNCTIONS, FUNCTION_ALIASES, js_round, np_power
 from .lang import Binary, Call, Cond, Node, Num, Ref, Unary
 
 Index = Union[int, np.ndarray]
@@ -76,9 +76,9 @@ INLINE_NUMPY = {
 
 
 def js_pow(a: Any, b: Any) -> Any:
-    """``Math.pow``: as C's ``pow`` except that 1 and -1 to an infinite or NaN
-    power are NaN."""
-    r = np.power(a, b)
+    """``Math.pow``: numpy 2's power (:func:`.functions.np_power`, on any
+    numpy) except that 1 and -1 to an infinite or NaN power are NaN."""
+    r = np_power(a, b)
     bad = (np.abs(a) == 1) & ~np.isfinite(b)
     if np.ndim(bad):
         if bad.any():
@@ -399,6 +399,7 @@ class CodeWriter:
     def __init__(self, namespace: Optional[Dict[str, Any]] = None) -> None:
         self.ns: Dict[str, Any] = namespace if namespace is not None else {}
         self.ns.setdefault('np', np)
+        self.ns.setdefault('np_power', np_power)
         self.ns.setdefault('_pow', js_pow)
         self.ns.setdefault('_round', js_round)
         self._n = 0
@@ -476,7 +477,7 @@ class CodeWriter:
                 if op == '^':
                     exp = t[3]
                     if exp[0] == 'leaf' and exp[1].kind == 'K' and bool(np.all(np.isfinite(exp[1].index))):
-                        return f'np.power({a}, {b})'
+                        return f'np_power({a}, {b})'
                     return f'_pow({a}, {b})'
                 if op in ('<', '<=', '>', '>=', '=='):
                     return f'(({a} {op} {b}) * 1.0)'
@@ -502,7 +503,7 @@ class CodeWriter:
                 if key == 'power':
                     exp = t[2][1]
                     if exp[0] == 'leaf' and exp[1].kind == 'K' and bool(np.all(np.isfinite(exp[1].index))):
-                        return f'np.power({args[0]}, {args[1]})'
+                        return f'np_power({args[0]}, {args[1]})'
                     return f'_pow({args[0]}, {args[1]})'
                 if key == 'round':
                     return f'_round({args[0]})'

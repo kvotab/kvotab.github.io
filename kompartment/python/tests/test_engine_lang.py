@@ -14,7 +14,8 @@ import numpy as np
 from helpers import EXAMPLES, HERE, NODE, SRC, needs_app
 
 from kompartment import jsmath
-from kompartment.engine.functions import FUNCTIONS, erf, erfc
+from kompartment.engine.codegen import CodeWriter, Leaf, js_pow
+from kompartment.engine.functions import FUNCTIONS, erf, erfc, np_power, smooth_down
 from kompartment.engine.lang import Binary, Call, Cond, Num, ParseError, Ref, Unary, parse
 from kompartment.engine.lookup import Table
 from kompartment.engine.reduce import percentile
@@ -227,6 +228,118 @@ class ErrorFunction(unittest.TestCase):
         xs = [x for x, _, _ in self.REF]
         self.assertEqual(list(erf(np.array(xs))), [erf(x) for x in xs])
         self.assertEqual(list(erfc(np.array(xs))), [erfc(x) for x in xs])
+
+
+class Powers(unittest.TestCase):
+    """``np_power``: numpy 2's power on any numpy, as the compiled path takes it.
+
+    Where the exponent is one value for every element -- a number, a 0-d
+    array, one element spread over more -- 2, 0.5 and -1 are a square, a
+    square root and a reciprocal; any other exponent, and an exponent per
+    element, go to the C library's pow. numpy 1's ``np.power`` never takes the
+    short cut, which put the Python path a last bit apart from the compiled
+    one for about one argument in a thousand.
+    """
+
+    SHORT: Dict[float, Any] = {2.0: lambda x: x * x, 0.5: np.sqrt, -1.0: lambda x: 1.0 / x}
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        # Numbers the C library's pow takes to other last bits than the short
+        # cut, found with an exponent per element, which numpy takes to pow on
+        # every numpy; and some whose difference a smooth step keeps.
+        pool = np.random.default_rng(5).uniform(0.001, 10, 100_000)
+        cls.apart = {e: pool[short(pool) != np.power(pool, np.full(pool.size, e))][:20]
+                     for e, short in cls.SHORT.items()}
+        square = pool * pool
+        cls.smooth = pool[1.0 / (1.0 + square) != 1.0 / (1.0 + np.power(pool, np.full(pool.size, 2.0)))][:20]
+
+    def numbers(self) -> Any:
+        if not all(xs.size for xs in self.apart.values()):
+            self.skipTest("this C library's pow gives the short cut's bits for every number tried")
+        return self.apart.items()
+
+    def same(self, got: Any, want: Any, what: str) -> None:
+        got = np.asarray(got, dtype=float)
+        want = np.asarray(want, dtype=float)
+        self.assertEqual(got.shape, want.shape, what)
+        self.assertTrue(np.array_equal(got.view(np.int64), want.view(np.int64)), f'{what}: {got} for {want}')
+
+    def test_one_exponent_for_every_element_takes_the_short_cut(self) -> None:
+        for e, xs in self.numbers():
+            short = self.SHORT[e](xs)
+            self.same(np_power(xs, e), short, f'[n] ^ {e}')
+            self.same(np_power(xs, np.array(e)), short, f'[n] ^ 0-d {e}')
+            self.same(np_power(xs, np.array([e])), short, f'[n] ^ [{e}]')
+            self.same(np_power(xs[::2], e), short[::2], f'[n] strided ^ {e}')
+            for x, s in zip(xs[:5], short[:5]):
+                self.same(np_power(float(x), e), s, f'{x!r} ^ {e}')
+                self.same(np_power(np.array(x), np.array(e)), s, f'0-d {x!r} ^ 0-d {e}')
+                self.same(np_power(np.array([x]), e), [s], f'[{x!r}] ^ {e}')
+                self.same(np_power(np.array([x]), np.array(e)), [s], f'[{x!r}] ^ 0-d {e}')
+
+    def test_an_exponent_per_element_goes_to_pow(self) -> None:
+        for e, xs in self.numbers():
+            cpow = np.power(xs, np.full(xs.size, e))
+            self.same(np_power(xs, np.full(xs.size, e)), cpow, f'[n] ^ [{e}] * n')
+            for x, p in zip(xs[:5], cpow[:5]):
+                self.same(np_power(np.array([x]), np.array([e])), [p], f'[{x!r}] ^ [{e}]')
+                self.same(np_power(float(x), np.array([e])), [p], f'{x!r} ^ [{e}]')
+                self.same(np_power(np.array(x), np.array([e])), [p], f'0-d {x!r} ^ [{e}]')
+                self.same(np_power(float(x), np.full(3, e)), [p, p, p], f'{x!r} ^ [{e}] * 3')
+                self.same(np_power(np.array([x]), np.full(3, e)), [p, p, p], f'[{x!r}] ^ [{e}] * 3')
+
+    def test_zeros_infinities_types_and_shapes(self) -> None:
+        with np.errstate(all='ignore'):
+            r = np_power(-0.0, 0.5)  # a square root: -0, where pow gives +0
+            self.assertEqual(r, 0.0)
+            self.assertTrue(np.signbit(r))
+            self.assertTrue(np.isnan(np_power(-np.inf, 0.5)))  # sqrt(-inf), where pow gives +inf
+            self.assertTrue(np.isnan(np_power(-4.0, 0.5)))
+            self.assertEqual(np_power(0.0, -1.0), np.inf)
+            self.assertEqual(np_power(-0.0, -1.0), -np.inf)
+            self.assertEqual(np_power(np.inf, -1.0), 0.0)
+            self.assertTrue(np.isnan(np_power(np.nan, 2.0)))
+        self.assertIsInstance(np_power(3.0, 2.0), np.float64)
+        self.assertIsInstance(np_power(np.array(3.0), 0.5), np.float64)
+        self.assertEqual(np_power(3, 2.0), 9.0)
+        self.assertIsInstance(np_power(3, 2), np.integer)  # whole numbers keep numpy's integer power
+        self.assertEqual(np_power(np.array([1 + 2j]), 2.0)[0], -3 + 4j)  # nor is a complex number made real
+        self.assertEqual(np_power(np.array([1.5, 2.5]), np.array([2.0])).shape, (2,))
+        self.assertEqual(np_power(np.array([1.5, 2.5]), np.array([[2.0]])).shape, (1, 2))
+        self.assertEqual(list(np_power(np.array([4.0, 9.0]), 0.5)), [2.0, 3.0])
+
+    @unittest.skipIf(int(np.__version__.split('.')[0]) < 2, 'numpy 1 never takes the short cut in np.power')
+    def test_on_numpy_2_it_is_np_power(self) -> None:
+        special = np.array([0.0, -0.0, np.inf, -np.inf, np.nan, 1.0, -1.0, 2.0, -2.0, 0.5, -0.5, 5e-324,
+                            -5e-324, 1.7976931348623157e308, 1e-300, 1e300, 3.0, 7.25, -7.25])
+        xs = np.concatenate([special, *(v[:8] for v in self.apart.values())])
+        with np.errstate(all='ignore'):
+            for e in (2.0, 0.5, -1.0, 2, -1, 0.0, 1.0, 3.0, -2.0, 1.5, np.inf, -np.inf, np.nan):
+                forms = [(xs, e), (xs, np.array(e)), (xs, np.array([e])), (xs[:1], e), (xs[:1], np.array([e])),
+                         (xs, np.full(xs.size, e))]
+                forms += [(float(x), e) for x in xs] + [(np.array(x), np.array(e)) for x in xs]
+                for a, b in forms:
+                    want = np.power(a, b)
+                    got = np_power(a, b)
+                    self.assertIs(type(got), type(want), f'{a!r} ^ {b!r}')
+                    self.same(got, want, f'{a!r} ^ {b!r}')
+
+    def test_the_python_path_takes_it(self) -> None:
+        for e, xs in self.numbers():
+            short = self.SHORT[e](xs)
+            writer = CodeWriter()
+            y = ('leaf', Leaf('y', np.arange(xs.size)))
+            k = ('leaf', Leaf('K', e))
+            for tree in (('bin', '^', y, k), ('call', 'power', [y, k])):
+                src = writer.expression(tree)
+                self.assertIn('np_power(', src)
+                self.same(eval(src, {**writer.ns, 'y': xs}), short, src)  # pylint: disable=eval-used
+            self.same(js_pow(xs, e), short, f'Math.pow at {e}')
+            self.same(FUNCTIONS['power']['fn'](xs, e), short, f'power() at {e}')
+        if self.smooth.size:
+            self.same(smooth_down(self.smooth, 1.0, 1.0), 1.0 / (1.0 + self.smooth * self.smooth),
+                      'smoothDown at steepness 1, a square')
 
 
 @needs_app

@@ -7580,10 +7580,13 @@ the program as their `evaluate`.
 **The same numbers.** Every operation is the Python one's, in its order, with
 numpy's semantics where they differ from the C library's:
 
-- A power takes numpy's short cut (a square, a square root, a reciprocal)
+- A power takes numpy 2's short cut (a square, a square root, a reciprocal)
   where the exponent is one value for every element, numpy's 0-d rule
   included: a conditional whose test is one value takes the shape of the
-  branch it chose. So does a smooth step's steepness.
+  branch it chose. So does a smooth step's steepness. numpy 1's `np.power`
+  never takes the short cut (its `**` does), so the Python path's powers go
+  through `np_power` (`engine/functions.py`), which takes numpy 2's on any
+  numpy, and the two paths give the same bits on numpy 1 and 2 alike.
 - `min`, `max` and `sign` treat zeros as numpy does. In `minimum` and
   `maximum`, −0 is below +0, as in JavaScript's `Math.min` and `Math.max`; and
   `sign(−0)` is +0. numba's own `np.minimum`, `np.maximum` and `np.sign` differ

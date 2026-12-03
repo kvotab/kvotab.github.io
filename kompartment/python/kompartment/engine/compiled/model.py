@@ -70,10 +70,12 @@ HOOKS = 4
 #: needs more is run again with twice the room.
 HISTORY_CAPACITY = 65536
 #: numpy's functions the compiled code may call as numba compiles them: those
-#: numba gives numpy's bits. Not ``np.power``, whose short cut numba lacks
-#: (``runtime.np_power``), nor ``np.tanh``, numpy's own and not the C library's,
-#: nor ``np.minimum``, ``np.maximum`` and ``np.sign``, whose zeros numba signs
-#: otherwise (``runtime.js_minimum``, ``js_maximum``, ``js_sign``).
+#: numba gives numpy's bits. Not ``np.power``, whose short cut numba lacks and
+#: numpy 1 lacks too (the code writer writes ``np_power``, numpy 2's power on
+#: any numpy, which ``runtime.np_power`` compiles), nor ``np.tanh``, numpy's
+#: own and not the C library's, nor ``np.minimum``, ``np.maximum`` and
+#: ``np.sign``, whose zeros numba signs otherwise (``runtime.js_minimum``,
+#: ``js_maximum``, ``js_sign``).
 _ALLOWED_NP = {
     'np.abs', 'np.sqrt', 'np.exp', 'np.log', 'np.log10', 'np.log2', 'np.sin', 'np.cos', 'np.tan', 'np.sinh',
     'np.cosh', 'np.arcsin', 'np.arccos', 'np.arctan', 'np.ceil', 'np.floor',
@@ -625,9 +627,9 @@ def _rewrite(src: str, ns: Dict[str, Any], consts: Dict[str, np.ndarray], L: Dic
             return f'W[DISO + {sl.group(1)}:DISO + {sl.group(2)}]'
         return f'W[DISO + {idx}]'
     out = re.sub(r'DIS\[([^\]]+)\]', dis, out)
-    # numpy's power, short cut and all (``runtime.np_power``), where numba's is the C library's pow alone;
-    # and numpy's minimum, maximum and sign, which numba's differ from at a zero's sign.
-    out = out.replace('np.power(', 'np_power(')
+    # A power is already written np_power (numpy 2's power on any numpy, ``functions.np_power``), which
+    # ``runtime.np_power`` compiles short cut and all, where numba's own is the C library's pow alone.
+    # numpy's minimum, maximum and sign, which numba's differ from at a zero's sign:
     out = out.replace('np.minimum(', 'js_minimum(').replace('np.maximum(', 'js_maximum(')
     out = out.replace('np.sign(', 'js_sign(')
     out = out.replace('_pow(', 'js_pow(').replace('_round(', 'js_round(')
