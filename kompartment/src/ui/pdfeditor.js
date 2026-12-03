@@ -28,23 +28,48 @@ import {
 	curveOf, describePDF, pdfProblems, supportOf,
 } from '../domain/pdf.js';
 import { dialogInfo } from './dialoginfo.js';
-import { isLink } from '../domain/datalinks.js';
+import {
+	isLink, linkTo, normPath, sameLink, sourceOf,
+} from '../domain/datalinks.js';
 
 /**
- * How a list kept in the model's data file is read here: `(link) => values`,
- * or null while the page holds no data file. The page sets it, since the page
- * is what holds the file. See ../domain/datalinks.js.
+ * The data file a list of values can be kept in, as the page holds it: see
+ * `setDataFileAccess`. Until the page says otherwise, there is none.
  */
-let linkedValues = () => null;
-export function setLinkedListReader(read) {
-	linkedValues = typeof read === 'function' ? read : () => null;
+let dataFiles = {
+	current: () => ({ file: null, wants: null, only: false }),
+	choose: async () => null,
+	adopt: () => {},
+};
+
+/**
+ * How the editor reaches the model's data file (../domain/datalinks.js),
+ * which the page holds:
+ *
+ * - `current()`: `{file, wants, only}` -- the file a list can be taken from
+ *   now, or null; the name of the model's own data file where the model keeps
+ *   lists in one the page does not hold; and whether a list may be taken from
+ *   that file alone, as it may while the model keeps lists in it.
+ * - `choose()`: asks for a file and resolves with it as `current()` gives
+ *   `file`, or null; throws, saying why, for a file that cannot be one.
+ * - `adopt(file)`: makes `file` the model's data file, as a list taken from
+ *   it is saved.
+ *
+ * A file is `{name, sources, read(link, where), theModels}`: its name, the
+ * lists it offers (`listSources`), a link's values read from it -- throwing,
+ * saying why, where they cannot be -- and whether the model names it already.
+ */
+export function setDataFileAccess(access) {
+	dataFiles = { ...dataFiles, ...(access ?? {}) };
 }
 
-/** Whether two lists hold the same numbers, NaN as NaN. */
-function sameList(a, b) {
-	if (!a || !b || a.length !== b.length) return false;
-	for (let i = 0; i < a.length; i++) if (!Object.is(a[i], b[i])) return false;
-	return true;
+/** What a dataset is, for the list of them: its values, or its rows of so many. */
+function shapeText(source) {
+	const n = (v) => v.toLocaleString('en-US');
+	if (source.dims.length === 1) return `${n(source.dims[0])} values`;
+	const [rows, width] = source.dims;
+	const what = source.rows ? 'list' : 'row';
+	return `${n(rows)} ${what}${rows === 1 ? '' : 's'} of ${n(width)}`;
 }
 
 /** A number as a person would type it back. */
@@ -332,10 +357,12 @@ function paint(canvas, spec, value = null) {
  * @param {string} [opts.unit]        shown beside the numbers
  * @param {number|string} [opts.value] the constant a deterministic run uses,
  *                                   marked on the chart where it is a number
+ * @param {string} [opts.where]      the list as a data file names its rows --
+ *                                   `Kd [Cs-135]` -- for the row that holds it
  * @param {(spec: object|null) => void} opts.onSave
  */
 export function openPDFEditor({
-	spec = null, title, subtitle = '', unit = '', value = null, onSave,
+	spec = null, title, subtitle = '', unit = '', value = null, where = '', onSave,
 }) {
 	// Edited on a copy: closing with Escape has to leave the model as it was,
 	// and the live chart means every keystroke would otherwise be an edit.
@@ -356,20 +383,225 @@ export function openPDFEditor({
 			trmin: null, trmax: null, pmin: null, pmax: null,
 			inorder: true, pos: 0,
 		};
-	// A list kept in the model's data file is shown with the values the file
-	// holds, and goes back as the link while they are the same: saved as the
-	// numbers, it would put the whole list into the model for nothing. Edited,
-	// it is the model's own list from then on. Without the file the values
-	// cannot be shown, and the list is left as it is.
+	// A list of values is kept in the model, written out, or in the model's
+	// data file, which the model then names instead of holding the numbers
+	// (../domain/datalinks.js): `keptIn`. From the file, `pick` is the link --
+	// the dataset, its row, the part of it -- and `made` the same once the
+	// file is found to hold it, `why` what is wrong where it does not. The
+	// link the list was opened with goes back as it was while it is still the
+	// one picked, and a list kept in a file the page does not hold is left as
+	// it is: its values cannot be shown, nor another dataset picked.
 	const link = spec?.kind === 'pg' && isLink(spec.values) ? spec.values : null;
-	const fromFile = link ? linkedValues(link) : null;
-	if (link) draft.values = fromFile ? Array.from(fromFile) : [];
-	const finished = (d) => (link && d?.kind === 'pg' && (fromFile ? sameList(d.values, fromFile) : !d.values?.length)
-		? { ...d, values: link } : d);
+	let keptIn = link ? 'file' : 'model';
+	let access = dataFiles.current();
+	let file = access.file;
+	let pick = link ? { ...link } : null;
+	let made = null;
+	let why = null;
+	let chooseFailed = null;
+	// The row of the file that names this list, where the file names its
+	// rows -- as a file the Python package writes does -- and else the first
+	// dataset there is.
+	const defaultPick = (f) => {
+		const found = sourceOf(f.sources, where);
+		if (found) return linkTo(found.source, { row: found.row });
+		return f.sources.length ? linkTo(f.sources[0]) : null;
+	};
+	const readPick = () => {
+		made = null;
+		why = null;
+		if (draft.kind !== 'pg' || keptIn !== 'file') return;
+		if (!file) { draft.values = []; return; }
+		pick ??= defaultPick(file);
+		if (!pick) {
+			draft.values = [];
+			why = `${file.name} holds no dataset of numbers to take a list of values from.`;
+			return;
+		}
+		try {
+			draft.values = Array.from(file.read(pick, where || title));
+			made = sameLink(pick, link) ? link : pick;
+		} catch (e) {
+			draft.values = [];
+			why = e.message;
+		}
+	};
+	readPick();
+	const finished = (d) => {
+		if (d?.kind !== 'pg') return d;
+		// Into the model, the values in the box; but an empty box never takes
+		// the place of a list kept in the file -- which is what a list whose
+		// file is not open shows.
+		if (keptIn !== 'file') return link && !d.values?.length ? { ...d, values: link } : d;
+		if (made) return { ...d, values: made };
+		if (link && !file) return { ...d, values: link };
+		return d;
+	};
 
 	let canvas = null;
 	const fixed = deterministicValue(value);
 	const redraw = () => { if (canvas) paint(canvas, draft, fixed); };
+
+	/**
+	 * A whole number of at least 0 typed into a box, handed on as it is typed
+	 * (null for a box left empty) and the box left alone: rebuilt from what it
+	 * was read as, it would lose what is half typed.
+	 */
+	const wholeField = (className, now, placeholder, onValue) => {
+		const input = el('input', {
+			type: 'text', className: `mono ${className}`, spellcheck: false,
+			value: now == null ? '' : String(now), placeholder,
+		});
+		input.inputMode = 'numeric';
+		input.addEventListener('input', () => {
+			const text = input.value.trim();
+			const n = text === '' ? null : Number(text);
+			const ok = n === null || (Number.isInteger(n) && n >= 0);
+			if (ok) input.removeAttribute('aria-invalid');
+			else input.setAttribute('aria-invalid', 'true');
+			if (ok) onValue(n);
+		});
+		return input;
+	};
+
+	/**
+	 * The rows of a list kept in the data file: the file, and the dataset, the
+	 * row and the part of it the list is. `showValues` puts the values, the
+	 * chart and the notes right after a row or a part is typed in, without
+	 * building the form again.
+	 */
+	const pickRows = (body, showValues) => {
+		const box = el('div', { className: 'pdf-file' });
+		if (file) box.append(el('code', {}, file.name));
+		else {
+			box.append(el('span', { className: 'pdf-file-none' },
+				access.wants ? `${access.wants} — not open here` : 'None chosen'));
+		}
+		// Another file only for a model that keeps no list in one: a model has
+		// one data file, and the lists it keeps there are read from it.
+		if (!file || !access.only) {
+			const choose = el('button', { type: 'button', className: `pdf-choose ${file ? 'ghost' : 'primary'}` },
+				file ? 'Choose another…' : `Choose ${access.wants ?? 'a data file'}…`);
+			choose.addEventListener('click', async () => {
+				chooseFailed = null;
+				try {
+					const got = await dataFiles.choose();
+					if (!got) return;
+					file = got;
+					access = dataFiles.current();
+					// What was picked stands where the new file has it too.
+					if (pick && !file.sources.some((s) => s.path === normPath(pick.h5))) pick = null;
+				} catch (e) {
+					chooseFailed = e.message;
+				}
+				readPick();
+				if (modal.dialog.open) modal.refresh();
+			});
+			box.append(choose);
+		}
+		body.append(el('div', { className: 'pdf-row pdf-row-wide' }, el('label', {}, 'File'), box));
+		if (!file || !pick) return;
+
+		// Which dataset, by its shape -- and by what its rows are, where the
+		// file says.
+		const at = normPath(pick.h5);
+		const source = file.sources.find((s) => s.path === at) ?? null;
+		const dsSel = el('select', { className: 'pdf-dataset' });
+		if (!source) dsSel.append(el('option', { value: at, selected: true }, `${at} — not in ${file.name}`));
+		for (const s of file.sources) {
+			dsSel.append(el('option', { value: s.path, selected: s === source }, `${s.path} — ${shapeText(s)}`));
+		}
+		dsSel.addEventListener('change', () => {
+			const s = file.sources.find((x) => x.path === dsSel.value);
+			if (!s) return;
+			const named = s.rows && where ? s.rows.indexOf(where) : -1;
+			pick = linkTo(s, { row: Math.max(0, named) });
+			readPick();
+			modal.refresh();
+		});
+		body.append(el('div', { className: 'pdf-row pdf-row-wide' }, el('label', {}, 'Dataset'), dsSel));
+		if (!source) return;
+
+		if (source.dims.length === 2) {
+			if (source.rows) {
+				const rowSel = el('select', { className: 'pdf-pick-row' });
+				source.rows.forEach((name, i) => rowSel.append(
+					el('option', { value: String(i), selected: i === (pick.row ?? 0) }, `${i} — ${name}`)));
+				rowSel.addEventListener('change', () => {
+					pick = { ...pick, row: Number(rowSel.value) };
+					readPick();
+					showValues();
+				});
+				body.append(el('div', { className: 'pdf-row pdf-row-wide' }, el('label', {}, 'Row'), rowSel));
+			} else {
+				const rowIn = wholeField('pdf-pick-row', pick.row ?? 0, '0', (n) => {
+					pick = { ...pick, row: n ?? 0 };
+					readPick();
+					showValues();
+				});
+				body.append(el('div', { className: 'pdf-row pdf-row-wide' }, el('label', {}, 'Row'),
+					el('span', { className: 'pdf-pick' }, rowIn,
+						`of ${source.dims[0].toLocaleString('en-US')}, counted from 0`)));
+			}
+		}
+
+		// A part of it: the realisations after a deterministic value at the
+		// head of a column that carries one, or a run of them.
+		const width = source.dims.length === 2 ? source.dims[1] : source.dims[0];
+		const some = !!pick.start || pick.count != null;
+		const part = el('details', { className: 'pdf-trunc pdf-part' });
+		part.open = some;
+		part.append(el('summary', {}, some ? 'Part of it' : 'Only part of it…'));
+		const setPart = (key, n, none) => {
+			const next = { ...pick };
+			if (n == null || n === none) delete next[key];
+			else next[key] = n;
+			pick = next;
+			readPick();
+			showValues();
+		};
+		part.append(
+			el('div', { className: 'pdf-row' }, el('label', {}, 'Start at'),
+				wholeField('pdf-pick-start', pick.start ?? null, '0', (n) => setPart('start', n, 0))),
+			el('div', { className: 'pdf-row' }, el('label', {}, 'How many'),
+				wholeField('pdf-pick-count', pick.count ?? null, 'all', (n) => setPart('count', n, null))),
+			el('p', { className: 'hint pdf-trunc-note' },
+				`${width.toLocaleString('en-US')} values ${source.dims.length === 2 ? 'in a row' : 'in all'}, `
+				+ 'counted from 0. Start at 1 leaves out a deterministic value at the head of a column that '
+				+ 'carries one.'));
+		body.append(part);
+	};
+
+	/** What the line over the values says of where they are kept. */
+	const keptText = () => {
+		if (draft.kind !== 'pg') return '';
+		const n = (draft.values?.length ?? 0).toLocaleString('en-US');
+		if (keptIn === 'model') {
+			if (!link) return '';
+			if (draft.values?.length) {
+				return `Done writes these ${n} values into the model, which keeps them itself from then on.`;
+			}
+			return `The list is kept in the model's data file${file ? '' : ', which is not open here'}: `
+				+ 'values typed here take its place.';
+		}
+		if (!file) {
+			if (link) {
+				return `Kept in the model's data file (${link.h5}${link.row != null ? `, row ${link.row}` : ''}), `
+					+ 'which is not open: choose it to see the values.';
+			}
+			return access.wants
+				? `The model keeps its lists in ${access.wants}, which is not open here: choose it to take a list from it.`
+				: 'Choose the HDF5 file the list is in: the model then names it as its data file, and keeps where '
+					+ 'the list is in it rather than its numbers.';
+		}
+		if (!made) return '';
+		return file.theModels
+			? `Kept in the model's data file, ${file.name}: the model holds where these ${n} values are, `
+				+ 'and every run reads them from the file.'
+			: `Kept in ${file.name}, which Done makes the model's data file: the model holds where these ${n} `
+				+ 'values are, and every run reads them from the file. Keep it beside the model file, or save the '
+				+ 'model as a .zip, which carries it.';
+	};
 
 	const modal = openModal({
 		info: dialogInfo('distribution-editor'),
@@ -433,25 +665,56 @@ export function openPDFEditor({
 					el('label', { title: label }, label), input);
 			};
 
+			// The list's box and the line saying where it is kept, filled in
+			// again as a dataset or a row is picked: see `showValues`.
+			let area = null;
+			let keptNote = null;
+			let done = null;
+			const showValues = () => {
+				if (area) area.value = (draft.values ?? []).join('\n');
+				redraw();
+				notes();
+			};
+
 			if (draft.kind === 'pg') {
-				// A list, which is text rather than a row of boxes: these come
+				// --- where the list is kept: written into the model, or in a
+				// dataset of the model's data file.
+				const keptSel = el('select', { className: 'pdf-kept' },
+					el('option', { value: 'model', selected: keptIn === 'model' }, 'In the model'),
+					el('option', { value: 'file', selected: keptIn === 'file' }, 'In the data file'));
+				keptSel.addEventListener('change', () => {
+					keptIn = keptSel.value;
+					chooseFailed = null;
+					// Into the model, a list read from the file keeps the values
+					// it was read as: they are the model's own from then on. Into
+					// the file: the model's own while it keeps lists in one, else
+					// the one chosen here already, or the one the page holds.
+					if (keptIn === 'file') {
+						access = dataFiles.current();
+						if (access.only || !file) file = access.file;
+						readPick();
+					}
+					modal.refresh();
+				});
+				body.append(el('div', { className: 'pdf-row pdf-row-wide' },
+					el('label', {}, 'Kept'), keptSel));
+				if (keptIn === 'file') pickRows(body, showValues);
+
+				// The list, which is text rather than a row of boxes: these come
 				// from somewhere else -- an external sampler, a previous run --
-				// and are pasted in hundreds at a time.
-				const area = el('textarea', {
+				// and are pasted in hundreds at a time. Kept in the data file, it
+				// is what the file holds: to read and copy, not to type into.
+				keptNote = el('p', { className: 'hint pdf-linked' });
+				body.append(keptNote);
+				area = el('textarea', {
 					className: 'mono pdf-values', rows: 5, spellcheck: false,
-					placeholder: 'One value per line, or separated by ; or spaces',
+					placeholder: keptIn === 'file' ? '' : 'One value per line, or separated by ; or spaces',
 				});
 				area.value = (draft.values ?? []).join('\n');
-				if (link) {
-					// Where the list is, whether or not its numbers can be shown.
-					body.append(el('p', { className: 'hint pdf-linked' }, fromFile
-						? `Kept in the model's data file (${link.h5}${link.row != null ? `, row ${link.row}` : ''}). `
-							+ 'Edited here, the list becomes the model\'s own.'
-						: `Kept in the model's data file (${link.h5}${link.row != null ? `, row ${link.row}` : ''}), `
-							+ 'which is not open: choose it to see the values.'));
-					if (!fromFile) area.disabled = true;
-				}
+				area.readOnly = keptIn === 'file';
+				if (keptIn === 'file' && !file) area.disabled = true;
 				area.addEventListener('input', () => {
+					if (keptIn === 'file') return;
 					draft.values = area.value.split(/[\s;,]+/)
 						.map((v) => Number(v.trim()))
 						.filter((v) => Number.isFinite(v));
@@ -505,6 +768,18 @@ export function openPDFEditor({
 
 			function notes() {
 				noteBox.replaceChildren();
+				// Why a list cannot be taken from the file as picked -- or the
+				// file not at all -- first: until it can, Done waits.
+				if (draft.kind === 'pg' && keptIn === 'file') {
+					for (const m of [chooseFailed, why]) if (m) noteBox.append(el('p', { className: 'pdf-warn' }, m));
+				}
+				if (keptNote) {
+					keptNote.textContent = keptText();
+					keptNote.hidden = !keptNote.textContent;
+				}
+				if (done) {
+					done.disabled = draft.kind === 'pg' && keptIn === 'file' && !made && !(link && !file);
+				}
 				for (const m of pdfProblems(draft)) {
 					noteBox.append(el('p', { className: 'pdf-warn' }, m));
 				}
@@ -518,21 +793,27 @@ export function openPDFEditor({
 						+ 'A deterministic run uses that value; a probabilistic one would '
 						+ 'never draw it.'));
 				}
-				summary.textContent = link && !fromFile && draft.kind === 'pg' && !draft.values?.length
-					? describePDF(spec)
+				// Kept in the data file, the list is where it is, not its numbers.
+				summary.textContent = draft.kind === 'pg' && keptIn === 'file'
+					? describePDF(finished(draft))
 					: (complete(draft) ? formatPDF(draft) : describePDF(draft));
 			}
-			notes();
 
 			// --- out.
 			const clear = el('button', { type: 'button', className: 'ghost' }, 'No distribution');
 			clear.title = 'Removes it from this index. The parameter keeps its value.';
 			clear.addEventListener('click', () => { modal.close(); onSave(null); });
-			const done = el('button', { type: 'button', className: 'primary' }, 'Done');
+			done = el('button', { type: 'button', className: 'primary' }, 'Done');
 			done.addEventListener('click', () => {
+				const out = finished(draft);
+				// A list taken from a file the model does not name yet makes it
+				// the model's data file, in the same edit as the list -- so that
+				// one undo takes back both.
+				if (out?.kind === 'pg' && keptIn === 'file' && made && file && !file.theModels) dataFiles.adopt(file);
 				modal.close();
-				onSave(finished(draft));
+				onSave(out);
 			});
+			notes();
 			body.append(el('div', { className: 'pdf-foot' },
 				el('span', { className: 'pdf-note' },
 					'Stored on the model. Runs here are deterministic and use the '

@@ -343,6 +343,10 @@ const TOPICS = {
 			list: [
 				'**Shape** — uniform, triangular, normal, their log forms, a log-normal given three ways, or '
 				+ 'a list of **Values** taken one per realisation.',
+				'**Kept** — where a list of values is: in the model, written out, or in the model’s data file, '
+				+ 'as a dataset of an HDF5 file — a row of a matrix, or part of one — which the model names '
+				+ 'instead of holding the numbers. The first list taken from a file makes it the model’s data '
+				+ 'file.',
 				'**Truncation** — cut the curve at values, or at percentiles of itself.',
 			],
 		}, {
@@ -460,6 +464,11 @@ const TOPICS = {
 		}, {
 			text: 'Opened without it, the model is all there apart from its lists, and every run says which file '
 				+ 'to give it: drop it onto the page, or choose it with **Import…**.',
+		}, {
+			text: 'The **Model** section names the file and offers two things: **Choose…** gives the model its '
+				+ 'file, or another that holds every one of its lists where the model says they are, which the '
+				+ 'model then names instead; **Write them into the model** reads every list into the model, '
+				+ 'which then needs no file. Both are an edit, which undo takes back.',
 		}],
 		more: 'A sample kept in a data file beside the model',
 	},

@@ -37,6 +37,10 @@ export function panelTopic(key, ctx = {}) {
 					'**Author** — who wrote the model, saved in the file as `author`. The line under it says when '
 					+ 'the model was made and last saved: Save writes both into the file (`created`, `saved`), and '
 					+ 'neither counts as an edit.',
+					'**Data file** — for a model that keeps its lists of values in an HDF5 file beside it: the '
+					+ 'file, how many lists are in it, and whether it is open here. **Choose…** gives the model its '
+					+ 'file, or another that holds every one of the lists; **Write them into the model** puts the '
+					+ 'numbers into the model, which then needs no file. Folded, the heading names the file.',
 					'**Track review** — record which definitions have been reviewed and approved, and '
 					+ 'notice when an approval lapses because the block, or something it is worked out from, '
 					+ 'has changed since. The tally under it lists the blocks a review has not signed off.',

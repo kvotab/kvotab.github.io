@@ -1564,6 +1564,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 					title: block.name,
 					unit: block.unit ?? '',
 					value: block.value ?? null,
+					where: qname,
 					onSave: (next) => {
 						if (next) block.pdf = next;
 						else delete block.pdf;
@@ -3049,6 +3050,8 @@ export function renderEntryEditor(project, block, kind, dims, hooks, opts = {}) 
 						? ` [${Object.values(index).join(' \u00b7 ')}]` : ''}`,
 					unit: block.unit ?? '',
 					value: ed.effectiveValue(block, ed.ENTRY_KEY[kind], index) ?? null,
+					// As a data file names the list: see ../domain/datalinks.js.
+					where: Object.keys(index).length ? `${qname} [${Object.values(index).join(', ')}]` : qname,
 					onSave: (next) => {
 						try {
 							if (next) ed.setEntryValue(project, qname, index, x.key, next);

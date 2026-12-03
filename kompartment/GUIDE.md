@@ -7753,8 +7753,20 @@ realisation.
 the model opens with it. So does dropping the model and its data file on the
 page together, and opening a `.zip` that holds both. The file is checked as it
 is read: its SHA-256 against the one the model names, and every list the model
-links against what the file holds. The page holds the file while a model that
-names it is open, so opening the model again does not ask.
+links against what the file holds. A model that gives no SHA-256 knows its
+file by name alone, and the file chosen for it is its file whatever it is
+called. The page holds the file while a model that names it is open, so
+opening the model again does not ask.
+
+The **Model** section of the left panel says that a model keeps its lists in a
+data file: *Data file* names the file, how many lists are kept in it and
+whether it is open here — and while the section is folded its heading names the
+file, amber while it is not open. **Choose…** there gives the model its file;
+or another file that holds every one of its lists, where the model says they
+are, which the page asks about before the model takes its lists from it and
+names it from then on. **Write them into the model** reads every list into the
+model itself, which then names no data file and runs as it did — the page says
+first how much the project file grows by. Both are edits, which undo takes back.
 
 The model keeps its links: the JSON tab shows them, and undo, the drafts kept
 in the browser and **Save** to `.json` or `.json.gz` write the model without its
@@ -7762,16 +7774,27 @@ numbers — the lists stay in the data file, which has to stay beside the model.
 **Save** to `.zip` puts the data file into the archive, named as the model
 names it, so the archive opens as it is wherever it goes — here, and in the
 Python and Julia packages, which read the file out of the archive. Every run, sample,
-tornado, sensitivity and check reads the lists from the file; the distribution
-editor shows a list's values from it, and a list edited there becomes the
-model's own, written into the project. **Save → Data** and the exports to
-other formats write the numbers, which have no other place for them; a link
-(**Share**) is refused, since an address cannot carry a data file.
+tornado, sensitivity and check reads the lists from the file. **Save → Data**
+and the exports to other formats write the numbers, which have no other place
+for them; a link (**Share**) is refused, since an address cannot carry a data
+file.
+
+In the distribution editor a list of values is **Kept** *In the model* or
+*In the data file*. In the data file it is a dataset of the file, picked from
+the ones the file holds: a list of its own, or a row of a matrix — by name where
+the file names its rows, as the Python package's do, and the list's own row is
+picked to begin with — and, under *Only part of it…*, where to start and how
+many to take. The box under them shows the values read, to copy rather than to
+type into. *In the model*, the values are written into the project, the
+model's own from then on. The first list taken from a file the model does not
+name makes it the model's data file, named by its file name and its SHA-256, so
+keep the file in the model file's folder or save the model as a `.zip`. A model
+has one data file: while it keeps lists in one, a list is taken from that file.
 
 **Open without it** opens the model all the same: everything but its lists is
 there, and the problem strip says which file it is waiting for. Drop the file
-onto the page, or choose it with **Import…** — *The model's data file*, **Use
-it** — and the model runs.
+onto the page, choose it with **Import…** — *The model's data file*, **Use
+it** — or with **Choose…** in the **Model** section, and the model runs.
 
 ### A table's curves, one per realisation
 

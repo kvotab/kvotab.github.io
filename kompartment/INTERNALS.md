@@ -4227,9 +4227,10 @@ so the undo stack's snapshots, the drafts and the models put aside in
 IndexedDB, the JSON tab, the fingerprints and the change list all stay the size
 of the model rather than of its samples: as numbers, a thousand realisations of
 a few thousand lists would be a JSON.stringify of hundreds of megabytes on
-every edit. The file is held once, in `state.dataFile` -- `{name, sha256, file,
-bytes, io}`, `file` the datasets `readDataFile` read (`src/io/datalinks.js`) --
-and whatever computes takes `engineRaw()`: a copy of the model with the lists
+every edit. The file is held once, in `state.dataFile` -- `{name, named,
+sha256, file, bytes, io}`, `file` the datasets `readDataFile` read
+(`src/io/datalinks.js`), `named` the name the model gives the file it was
+chosen for -- and whatever computes takes `engineRaw()`: a copy of the model with the lists
 read in (`resolveFrom`), kept until the revision or the file changes. Every
 place that builds a `Project`, plans a sample or hands a model to a worker
 takes it (a test pins the jobs and that none builds from `state.raw`); a
@@ -4240,17 +4241,62 @@ a problem, so Run waits and the strip says which file.
 Where the file comes from: `dataFileForOpen` when a model is opened -- dropped
 beside it (the drop takes a model and an HDF5 file together), an entry of the
 same archive (`dataEntryOf`), the file the page already holds where it is the
-one the model names (`dataFileFits`: the SHA-256, or the name where the model
-gives none), or asked for (`askForDataFile`, which may also open the model
-without it) -- and `attachDataFile` afterwards, from the *Import…* survey's
-row for it. `readModelDataFile` checks every link against the file
-(`checkFrom`, which copies nothing) before the page holds it. `setModel` keeps
-the held file for a model that names it and lets it go otherwise.
+one the model names (`dataFileFits`), or asked for (`askForDataFile`, which may
+also open the model without it) -- and `attachDataFile` afterwards, from the
+*Import…* survey's row for it or from **Choose…** in the Model section.
+`readModelDataFile` checks every link against the file (`checkFrom`, which
+copies nothing) before the page holds it (`heldDataFile`). `setModel` keeps
+the held file for a model that names it and lets it go otherwise. "Names it" is
+`namesFile`: the SHA-256 where the model gives one; else the name, the file's
+own or `named` -- a model with no SHA-256 knows its file by name alone, and a
+file chosen for it under another name (a copy, an archive's one HDF5 entry) is
+its file all the same: compared by its own name alone, a file the dialog took
+would be called "not open here" by every run.
 
-The distribution editor reads a linked list through `setLinkedListReader`,
-which the page sets, and gives the link back while the values are the ones the
-file holds; edited, the list is the model's own. `describePDF` says a link is
-kept in the data file rather than calling it empty. `modelFileFor` writes the
+**Seen, given another, and written in: the Model section.** `dataFileRow`
+draws the Model section's *Data file* line for a model with links -- the name,
+the number of lists, held or not -- and `dataFileBadge` the section heading's
+badge, so a folded section says it too (amber, `is-missing`, while the file is
+not held). **Choose…** (`chooseModelDataFile`) reads the chosen file without a
+SHA-256 check: the file the model names (by SHA-256, or any file where the
+model gives none) is held as *Use it* holds it (`holdModelDataFile`); another
+file is checked against every link with the model's `data_file` replaced
+(`checkFrom` on a shallow copy), asked about (`askToTakeListsFrom`), and then
+named -- `{path: its name, sha256}` -- by an ordinary edit, which changes the
+numbers and so the revision. The file held before is kept aside
+(`state.dataFileAside`), and a step of undo or redo that brings back a model
+naming it takes it up again (`timeTravel`); opening a model lets it go.
+**Write them into the model**
+(`writeListsIntoModel`) resolves a copy, counts its numbers by walking
+`listsOf` on both (the walk is the same on a copy, so the nth list of one is the
+nth of the other), asks with the project file's size before and after
+(`askToWriteListsIn`, which warns past `MAX_INFLATED`), then puts the copy's
+lists into the live specs and deletes `data_file` as a `layoutOnly` edit: the
+numbers are the same, so the results stay current and nothing runs. The held
+file is kept, so that undo -- which brings the links back -- finds it.
+
+**Taken from the file in the distribution editor.** `setDataFileAccess`
+(`src/ui/pdfeditor.js`) is how the editor reaches the file the page holds:
+`current()` (`linkableDataFile`) gives the file a list can be taken from --
+the model's own while it keeps lists in one, and no other, since a model has one
+data file; else the file the page holds, if any -- or the name of the one to
+ask for; `choose()` (`chooseLinkFile`) asks, holding the model's own as *Use
+it* would, or reading any HDF5 file for a model that keeps no list in one;
+`adopt(file)` (`adoptLinkFile`) makes the file the model's data file. A file is
+offered as its `listSources` (`src/domain/datalinks.js`): its datasets of
+numbers in one or two dimensions, with the names of a matrix's rows where a
+dataset of text called `rows` stands beside it, as the Python writer puts one
+-- whose names are `listsOf`'s `where`, so `sourceOf` finds the row of the list
+being edited and the editor picks it to begin with (the inspector passes
+`where`). The editor keeps the list `keptIn` `model` or `file`; from the file,
+`pick` is the link (`linkTo`: `row` for a matrix, `start` and `count` only
+where they take less than the whole), read through the file as it is picked,
+and the link the list was opened with goes back unchanged while it is the one
+picked (`sameLink`). Done calls `adopt` before `onSave` where the model does
+not name the file yet, in the same tick, so `data_file` and the link are one
+edit and one undo. An empty box *In the model* never takes the place of a link.
+`describePDF` says a link is kept in the data file rather than calling it
+empty. `modelFileFor` writes the
 data file into a `.zip`, the model's `data_file.path` renamed to the entry, and
 the Python and Julia packages read it out of such an archive (`Cache.carry`,
 `carried_data_file`); the `.eco` export, *Save → Data* and the checks of *Apply* (`checkableRaw`,

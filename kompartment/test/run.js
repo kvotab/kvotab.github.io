@@ -1377,8 +1377,9 @@ test('a dialog opened over another comes back to it', async () => {
 	// And the editor closes itself *before* saving, so the refresh its edit
 	// causes lands on the dialog underneath rather than on the one going away.
 	const pdf = readFileSync(new URL('../src/ui/pdfeditor.js', import.meta.url), 'utf8');
-	// (`finished` gives a list kept in the data file back as its link.)
-	assert(/modal\.close\(\);\s*\n\s*onSave\(finished\(draft\)\);/.test(pdf),
+	// (`finished` gives a list kept in the data file back as its link, and a
+	// file the model does not name yet is made its data file just before.)
+	assert(/const out = finished\(draft\);\n(?:\t+\/\/.*\n)*\t+if \(.*\) dataFiles\.adopt\(file\);\n\t+modal\.close\(\);\n\t+onSave\(out\);/.test(pdf),
 		'the editor saves before it closes, so the refresh lands on the wrong dialog');
 });
 
@@ -42214,6 +42215,70 @@ test('a page holding a model’s data file hands every run the lists read in, an
 		&& /\.map\(\(p\) => Number\(Array\.isArray\(p\) \? p\[1\] : p\?\.y\)\)\]\n\t\t\t: \[0\];/.test(app), 'Apply refuses a model whose file is not open');
 });
 
+test('a list is taken from a data file by its dataset and row, the rows named as the Python package names them', async () => {
+	const L = await import('../src/io/datalinks.js');
+	const D = await import('../src/domain/datalinks.js');
+	const { readFileSync } = await import('node:fs');
+	// ./fixtures/data-links-rows.h5 is what the Python package writes
+	// (`Model.save(path, data=...)`) for a model with a list on k, on share's
+	// two entries and on two points of g, four values each, centre·(1 + i/10):
+	// a group per block, `values` its lists as rows and `rows` naming each as
+	// `listsOf` names a list.
+	const bytes = new Uint8Array(readFileSync(new URL('fixtures/data-links-rows.h5', import.meta.url)));
+	const file = await L.readDataFile(bytes, { name: 'data-links-rows.h5' });
+	const sources = D.listSources(file.datasets);
+	const shown = JSON.stringify(sources.map((s) => [s.path, s.dims, s.rows]));
+	assert(shown === JSON.stringify([
+		['/lookups/g/values', [2, 4], ['g @ 0', 'g @ 60']],
+		['/parameters/k/values', [1, 4], ['k']],
+		['/parameters/share/values', [2, 4], ['share [p1]', 'share [p2]']],
+	]), shown);
+	// The row of a list by its name, and the link to it as the package writes one.
+	const at = D.sourceOf(sources, 'share [p2]');
+	assert(at?.source.path === '/parameters/share/values' && at.row === 1, JSON.stringify(at));
+	assert(D.sourceOf(sources, 'share [p3]') === null && D.sourceOf(sources, '') === null, 'a name no row has was found');
+	const link = D.linkTo(at.source, { row: at.row });
+	assert(JSON.stringify(link) === '{"h5":"/parameters/share/values","row":1}', JSON.stringify(link));
+	const near = (a, b) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= 1e-15 * Math.abs(b[i]));
+	const want = [0, 1, 2, 3].map((i) => 0.25 * (1 + i / 10));
+	assert(near(L.valuesFromFile(file, link, 'share [p2]'), want), String(L.valuesFromFile(file, link, 'share [p2]')));
+	const part = D.linkTo(at.source, { row: 1, start: 1, count: 2 });
+	assert(JSON.stringify(part) === '{"h5":"/parameters/share/values","row":1,"start":1,"count":2}', JSON.stringify(part));
+	assert(near(L.valuesFromFile(file, part, 'share [p2]'), want.slice(1, 3)), 'a part of the row is not the part taken');
+	// A list of one dimension has no row; a matrix whose rows nothing names
+	// has `rows` null; text and nothing are no list to take.
+	const h5py = await L.readDataFile(new Uint8Array(readFileSync(new URL('fixtures/data-links.h5', import.meta.url))),
+		{ name: 'data-links.h5' });
+	const plain = D.listSources(h5py.datasets);
+	const a = plain.find((s) => s.path === '/samples/a');
+	assert(a && JSON.stringify(D.linkTo(a)) === '{"h5":"/samples/a"}', JSON.stringify(a));
+	const m = plain.find((s) => s.path === '/samples/m');
+	assert(m && m.rows === null && JSON.stringify(m.dims) === '[3,5]', JSON.stringify(m));
+	assert(plain.every((s) => (s.dims.length === 1 || s.dims.length === 2) && s.dims.every((n) => n > 0)),
+		JSON.stringify(plain.map((s) => s.dims)));
+	// The same link whatever spells it.
+	assert(D.sameLink({ h5: 'parameters/share/values', row: 1 }, { h5: '/parameters/share/values', row: 1, start: 0 }),
+		'the same link spelt two ways is two links');
+	assert(!D.sameLink({ h5: '/a', row: 1 }, { h5: '/a', row: 2 }) && !D.sameLink({ h5: '/a', count: 3 }, { h5: '/a' })
+		&& !D.sameLink({ h5: '/a' }, [1, 2]), 'two links taking different lists are one');
+
+	// The page's file, which the model names: by the SHA-256 where it gives
+	// one; else by name -- the file's own, or the one the model gives the file
+	// it was chosen for, whatever that file is called.
+	const { namesFile } = await import('../src/ui/app.js');
+	const SHA = 'ab'.repeat(32);
+	const linked = (df) => ({ data_file: df, parameters: [{ name: 'k', pdf: { kind: 'pg', values: { h5: '/x' } } }] });
+	assert(namesFile(linked({ path: 'run7.h5', sha256: SHA }), { name: 'other.h5', sha256: SHA }), 'the file of the SHA-256 is not the model\'s');
+	assert(!namesFile(linked({ path: 'run7.h5', sha256: SHA }), { name: 'run7.h5', sha256: 'cd'.repeat(32) }), 'another file of the same name is the model\'s');
+	assert(namesFile(linked({ path: 'sub/run7.h5' }), { name: 'run7.h5', named: 'run7.h5', sha256: SHA }), 'the file of the name is not the model\'s');
+	assert(namesFile(linked({ path: 'run7.h5' }), { name: 'copy of run7.h5', named: 'run7.h5', sha256: SHA }),
+		'the file chosen for the model under another name is not the model\'s');
+	assert(!namesFile(linked({ path: 'run7.h5' }), { name: 'copy.h5', named: 'copy.h5', sha256: SHA }), 'a file of another name is the model\'s');
+	assert(!namesFile(linked({ path: 'run7.h5', sha256: 'not hex' }), { name: 'run7.h5', sha256: SHA }), 'a broken data_file names a file');
+	assert(!namesFile({ parameters: [] }, { name: 'run7.h5', sha256: SHA }) && !namesFile(linked({ path: 'run7.h5' }), null),
+		'a model naming no file names one');
+});
+
 test('a table read whole per realisation runs as the same table with a list on every point, and is no input', async () => {
 	const { runProbabilistic } = await import('../src/sim/probabilistic.js');
 	const { buildSystem: build, BuildError: Refused } = await import('../src/sim/builder.js');
@@ -44926,7 +44991,7 @@ test('the left panel’s sections, the tree, the Information view and every row 
 		'the Information card’s buttons are in its summary again');
 	assert(!/const head = \(/.test(app), 'the (i) before the name is back');
 	// The Model and Simulation sections, the tree and the Information view.
-	assert(/section\('model', 'Model', undefined, '', null,\n\t+infoButton\('panel:model', \(\) => panelTopic\('model'\)\)\);/.test(app), 'Model has no (i)');
+	assert(/section\('model', 'Model', badge\?\.text, badge\?\.title \?\? '', null,\n\t+infoButton\('panel:model', \(\) => panelTopic\('model'\)\)\);/.test(app), 'Model has no (i)');
 	assert(/'', null, infoButton\('panel:simulation', \(\) => panelTopic\('simulation'\)\)\);/.test(app), 'Simulation has no (i)');
 	assert(/export function section\(\{\n\tid = '', title, badge = '', badgeTitle = '', open = true, onToggle = null, info = null, tools = false,\n\}\)/.test(parts),
 		'a section cannot take an (i)');

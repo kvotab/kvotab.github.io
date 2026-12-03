@@ -48,7 +48,7 @@ import { GraphEditor } from './graph.js';
 import {
 	renderInspector,
 } from './inspector.js';
-import { setLinkedListReader } from './pdfeditor.js';
+import { setDataFileAccess } from './pdfeditor.js';
 import { section as part, el, frameOf, framed, toolsRoom, visibleBox, sizeText } from './parts.js';
 import { blockIcon, sampleMark, popIcon } from './icons.js';
 import { openMenu, closeMenu, menuIsOpen } from './menu.js';
@@ -146,7 +146,9 @@ import { fmtTime } from './summary.js';
 import { modelChanges } from '../domain/changes.js';
 import { fillStartValues } from './startvalue.js';
 import { baseName, parentOf, isWithin } from '../domain/systems.js';
-import { linksOf, dataFileName, dataFileOf } from '../domain/datalinks.js';
+import {
+	linksOf, listsOf, isLink, listSources, dataFileName, dataFileOf,
+} from '../domain/datalinks.js';
 import {
 	SOLVER_IDS,
 	DEFAULT_SOLVER,
@@ -332,9 +334,12 @@ const MIDDLE_MIN = 360;
 const state = {
 	raw: null,
 	// The data file the model keeps its lists of values in, where it keeps them
-	// in one and the page holds it: `{name, sha256, file, bytes, io}` (see
-	// `readModelDataFile`), or null. See ../domain/datalinks.js.
+	// in one and the page holds it: `{name, named, sha256, file, bytes, io}`
+	// (see `heldDataFile`), or null. See ../domain/datalinks.js.
 	dataFile: null,
+	// The one it held before the model was given another (`chooseModelDataFile`),
+	// for undo and redo to find again: see `timeTravel`. Let go with the model.
+	dataFileAside: null,
 	project: null,
 	results: null,
 	// The runs beside this one -- an assessment's, kept from the screen, or
@@ -3642,6 +3647,11 @@ function timeTravel(back) {
 	// When the file was made and last saved are facts about the file, not
 	// edits: stepping back through the model leaves them as they are.
 	state.raw = ed.keepStamps(step.raw, state.raw);
+	// A step back over the model being given another data file names the one
+	// it had: the page holds that one aside, and takes it up again.
+	if (!dataFileFits(state.dataFile, state.raw) && dataFileFits(state.dataFileAside, state.raw)) {
+		[state.dataFile, state.dataFileAside] = [state.dataFileAside, state.dataFile];
+	}
 	// Whatever the step brought back is what the step was about, so that is
 	// what ends up selected -- the stored selection only says where the editor
 	// was pointed before. The two differ exactly where it matters: deleting
@@ -7294,8 +7304,17 @@ function modelDatesLine(raw) {
  * cannot pull the caret out from under the typist.
  */
 function renderModelGroup(raw) {
-	const group = section('model', 'Model', undefined, '', null,
+	// Folded, the heading names the data file the model keeps its lists of
+	// values in, where it keeps them in one: a model that needs a file is not
+	// to look like one that does not.
+	// The lists counted once: the panel is drawn again on every edit, and a
+	// model of thousands of blocks would walk them for each line.
+	const links = linksOf(raw).length;
+	const held = links > 0 && namesFile(raw, state.dataFile);
+	const badge = dataFileBadge(raw, links, held);
+	const group = section('model', 'Model', badge?.text, badge?.title ?? '', null,
 		infoButton('panel:model', () => panelTopic('model')));
+	if (badge?.missing) group.querySelector('.panel-section-badge')?.classList.add('is-missing');
 
 	const name = el('input', {
 		type: 'text', id: 'model-name', className: 'stack-input',
@@ -7339,6 +7358,8 @@ function renderModelGroup(raw) {
 			el('label', { htmlFor: 'model-author' }, 'Author'), author),
 		modelDatesLine(raw),
 	);
+	const dataRow = dataFileRow(raw, links, held);
+	if (dataRow) group.append(dataRow);
 
 	// --- review -----------------------------------------------------------
 	// A switch and a tally. Off by default and off in every model that has not
@@ -15434,13 +15455,36 @@ function shortName(name, max = 30) {
  * does not hold opens, and every run says which file to choose.
  * ======================================================================= */
 
-/** Whether a data file the page holds is the one `raw` names. */
-function dataFileFits(held, raw) {
-	if (!held || !linksOf(raw).length) return false;
+/**
+ * Whether the model names `held` as its data file: by its SHA-256 where the
+ * model gives one, and otherwise by its name -- the file's own, or the one the
+ * model gives the file it was chosen for (`named`). A model that gives no
+ * SHA-256 knows its file by name alone, and a file somebody chose for it is
+ * that file, whatever it is called.
+ */
+export function namesFile(raw, held) {
+	if (!held) return false;
 	let df;
 	try { df = dataFileOf(raw); } catch { return false; }
 	if (!df) return false;
-	return df.sha256 ? df.sha256 === held.sha256 : dataFileName(df.path) === held.name;
+	if (df.sha256) return df.sha256 === held.sha256;
+	const name = dataFileName(df.path);
+	return name === held.name || name === held.named;
+}
+
+/** Whether a data file the page holds is the one `raw` keeps its lists of values in. */
+function dataFileFits(held, raw) {
+	return !!held && linksOf(raw).length > 0 && namesFile(raw, held);
+}
+
+/** The name the model gives its data file, or null where it names none. */
+function namedDataFile(raw) {
+	try {
+		const path = dataFileOf(raw)?.path;
+		return path ? dataFileName(path) : null;
+	} catch {
+		return null;
+	}
 }
 
 /** What a model that names a data file the page does not hold is told. */
@@ -15511,8 +15555,17 @@ async function readModelDataFile(project, bytes, name) {
 	const io = await import('../io/datalinks.js');
 	const df = dataFileOf(project);
 	const file = await io.readDataFile(bytes, { name, sha256: df?.sha256 ?? null });
+	return heldDataFile(project, file, bytes, io);
+}
+
+/**
+ * A data file that has been read, as the page holds it for `project`: every
+ * list the model keeps in it checked against it, and the name the model gives
+ * it kept beside its own (`named`: see `namesFile`).
+ */
+function heldDataFile(project, file, bytes, io) {
 	io.checkFrom(project, file);
-	return { name, sha256: file.sha256, file, bytes, io };
+	return { name: file.name, named: namedDataFile(project) ?? file.name, sha256: file.sha256, file, bytes, io };
 }
 
 /**
@@ -15533,7 +15586,7 @@ function askForDataFile(project, fileName) {
 			subtitle: fileName,
 			onClose: () => answer(null),
 			build: (body) => {
-				body.append(el('p', {},
+				body.append(el('p', { className: 'datafile-say' },
 					`This model keeps ${n.toLocaleString('en-US')} list${n === 1 ? '' : 's'} of values in `,
 					el('code', {}, named), ', beside the model file. Choose that file to open the model '
 					+ 'with them; without it the model opens, and runs wait for it.'));
@@ -15572,7 +15625,11 @@ async function dataFileForOpen(project, fileName, { given = null, entry = null }
 
 /** A data file given for the model that is open, which names it. */
 async function attachDataFile(bytes, name) {
-	const held = await readModelDataFile(state.raw, bytes, name);
+	holdModelDataFile(await readModelDataFile(state.raw, bytes, name));
+}
+
+/** The data file of the open model, read and checked, held from now on. */
+function holdModelDataFile(held) {
 	state.dataFile = held;
 	// Everything worked out from the model without its lists -- the scan's
 	// "not open here", which held Run back, the plan of a sample -- is worked
@@ -15583,7 +15640,266 @@ async function attachDataFile(bytes, name) {
 	renderEditorViews();
 	renderModelEditor({ force: true });
 	const n = linksOf(state.raw).length;
-	flash(`${name}: the model's ${n.toLocaleString('en-US')} list${n === 1 ? '' : 's'} of values are read from it.`, 'info');
+	flash(`${held.name}: the model's ${n.toLocaleString('en-US')} list${n === 1 ? '' : 's'} of values are read from it.`, 'info');
+}
+
+/** A data file asked for with the page's own picker: never settles if the chooser is closed without one. */
+function pickDataFile() {
+	return new Promise((resolve) => { pickFile(resolve, '.h5,.hdf5,.he5'); });
+}
+
+/** How many lists of values, in words. */
+function listsOfValues(n) {
+	return `${n.toLocaleString('en-US')} list${n === 1 ? '' : 's'} of values`;
+}
+
+/**
+ * The Model section's line for the data file the model keeps its lists of
+ * values in: which file, how many lists, and whether it is open here -- with
+ * **Choose…** to give the model its file, or another that holds every one of
+ * its lists, and **Write them into the model** to keep them in the model
+ * itself. Null for a model that keeps none.
+ */
+function dataFileRow(raw, n = linksOf(raw).length, held = n > 0 && namesFile(raw, state.dataFile)) {
+	if (!n) return null;
+	const name = namedDataFile(raw);
+	const choose = el('button', {
+		type: 'button', className: `sb-action sb-datafile-choose ${held ? 'ghost' : 'primary'}`,
+		title: held
+			? 'Take the lists from another file, which has to hold every one of them where the model says.'
+			: `Choose ${name ?? 'the file'}: the lists are read from it, and runs go.`,
+	}, held ? 'Choose another…' : `Choose ${name ?? 'it'}…`);
+	choose.addEventListener('click', () => { chooseModelDataFile(); });
+	const write = el('button', {
+		type: 'button', className: 'ghost sb-action sb-datafile-write', disabled: !held,
+		title: held
+			? 'Read every list into the model itself, which then names no data file.'
+			: 'The lists are in the file, which has to be open first.',
+	}, 'Write them into the model');
+	write.addEventListener('click', () => { writeListsIntoModel(); });
+	return el('div', { className: 'field-stack model-datafile' },
+		el('label', {}, 'Data file'),
+		el('p', { className: `model-datafile-name${held ? '' : ' is-missing'}` },
+			el('code', {}, name ?? 'none named'), held ? '' : ' — not open here'),
+		el('p', { className: 'hint model-datafile-what' },
+			`${listsOfValues(n)} kept in it${held ? ', and read from it here.' : '. Runs wait for it.'}`),
+		el('div', { className: 'model-datafile-actions' }, choose, write));
+}
+
+/**
+ * What the Model section's heading says of the data file while the section is
+ * folded: its name, and that it is not open here where it is not. Null for a
+ * model that keeps no lists in one.
+ */
+function dataFileBadge(raw, n = linksOf(raw).length, held = n > 0 && namesFile(raw, state.dataFile)) {
+	if (!n) return null;
+	const name = namedDataFile(raw) ?? 'its data file';
+	return {
+		text: held ? name : `${name} · not open`,
+		title: `${listsOfValues(n)} kept in ${name}, which is ${held ? 'open here' : 'not open here: runs wait for it'}.`,
+		missing: !held,
+	};
+}
+
+/**
+ * **Choose…** on the Model section's data file line: the file the model names
+ * -- by its SHA-256, or, where the model gives none, whatever it is called --
+ * held as *Use it* holds it; or another file that holds every list the model
+ * keeps, where the model says they are, which the model takes its lists from
+ * instead once it is asked.
+ */
+async function chooseModelDataFile() {
+	const picked = await pickDataFile();
+	flash(`Reading ${picked.name}…`, 'info');
+	try {
+		const bytes = new Uint8Array(await picked.arrayBuffer());
+		const io = await import('../io/datalinks.js');
+		const file = await io.readDataFile(bytes, { name: picked.name });
+		let df = null;
+		try { df = dataFileOf(state.raw); } catch { df = null; }
+		if (df && (!df.sha256 || df.sha256 === file.sha256)) {
+			holdModelDataFile(heldDataFile(state.raw, file, bytes, io));
+			return;
+		}
+		const next = { path: picked.name, sha256: file.sha256 };
+		io.checkFrom({ ...state.raw, data_file: next }, file);
+		const raw = state.raw;
+		const n = linksOf(raw).length;
+		if (!await askToTakeListsFrom(picked.name, df ? dataFileName(df.path) : null, n)) return;
+		if (state.raw !== raw) return;
+		raw.data_file = next;
+		state.dataFileAside = state.dataFile;
+		state.dataFile = { name: picked.name, named: picked.name, sha256: file.sha256, file, bytes, io };
+		modelChanged({ label: `Take the lists from ${picked.name}` });
+		flash(`${picked.name} is the model's data file now: its ${listsOfValues(n)} are read from it.`, 'info');
+	} catch (e) {
+		showError({ name: 'Data file', message: e.message });
+	}
+}
+
+/**
+ * Asks whether the model takes its lists from `name`, a file other than the
+ * one it names (`was`, or null where it names none): resolves with the answer.
+ */
+function askToTakeListsFrom(name, was, n) {
+	return new Promise((resolve) => {
+		let answered = false;
+		const answer = (v) => { if (!answered) { answered = true; resolve(v); } };
+		const modal = openModal({
+			info: dialogInfo('data-file'),
+			title: `Take the lists from ${name}?`,
+			onClose: () => answer(false),
+			build: (body) => {
+				body.append(el('p', { className: 'datafile-say' }, was
+					? `${name} is not the data file this model was saved with, ${was}, but it holds every one of the `
+						+ `model’s ${listsOfValues(n)} where the model says they are. Taken from it, the model names `
+						+ `${name} as its data file, and every run reads the lists from it.`
+					: `The model keeps ${listsOfValues(n)} in a data file and names none. ${name} holds every one `
+						+ 'of them where the model says they are: taken from it, the model names it as its data file.'));
+				const no = el('button', { type: 'button', className: 'ghost' }, 'Cancel');
+				no.addEventListener('click', () => { answer(false); modal.close(); });
+				const yes = el('button', { type: 'button', className: 'primary' }, `Take them from ${name}`);
+				yes.addEventListener('click', () => { answer(true); modal.close(); });
+				body.append(el('div', { className: 'pdf-foot' },
+					el('span', { className: 'pdf-note' }, 'Undo puts the model back on the file it named.'), no, yes));
+			},
+		});
+	});
+}
+
+/**
+ * **Write them into the model**, on the Model section's data file line: every
+ * list the model keeps in its data file read into the model itself, which then
+ * names no file. The same numbers, so nothing runs again and the results stay
+ * the model's; asked first, saying what it costs, since a value written out
+ * takes twenty to thirty-four bytes of the project file.
+ */
+async function writeListsIntoModel() {
+	const raw = state.raw;
+	const held = state.dataFile;
+	if (!dataFileFits(held, raw)) return;
+	const next = structuredClone(raw);
+	try {
+		held.io.resolveFrom(next, held.file);
+	} catch (e) {
+		showError({ name: 'Data file', message: e.message });
+		return;
+	}
+	delete next.data_file;
+	// The walk is the same on both, so a list of one is the list of the other
+	// at the same place.
+	const read = [...listsOf(next)];
+	const lists = [];
+	let numbers = 0;
+	[...listsOf(raw)].forEach((l, i) => {
+		if (!isLink(l.spec.values)) return;
+		const v = read[i].spec.values;
+		numbers += l.table ? v.reduce((s, row) => s + row.length, 0) : v.length;
+		lists.push([l.spec, v]);
+	});
+	const before = JSON.stringify(raw, null, 2).length;
+	const after = JSON.stringify(next, null, 2).length;
+	if (!await askToWriteListsIn(held.name, lists.length, numbers, before, after)) return;
+	if (state.raw !== raw || !dataFileFits(held, raw)) return;
+	for (const [spec, v] of lists) spec.values = v;
+	delete raw.data_file;
+	modelChanged({ layoutOnly: true, label: 'Write the lists into the model' });
+	flash(`The model holds its ${listsOfValues(lists.length)} itself now, ${numbers.toLocaleString('en-US')} `
+		+ `numbers: it no longer needs ${held.name}.`, 'info');
+}
+
+/** Asks whether to write the lists into the model, saying what it comes to: resolves with the answer. */
+async function askToWriteListsIn(name, n, numbers, before, after) {
+	const { MAX_INFLATED } = await import('../io/inflate.js');
+	const size = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} kB`);
+	return new Promise((resolve) => {
+		let answered = false;
+		const answer = (v) => { if (!answered) { answered = true; resolve(v); } };
+		const modal = openModal({
+			info: dialogInfo('data-file'),
+			title: 'Write the lists into the model?',
+			onClose: () => answer(false),
+			build: (body) => {
+				body.append(el('p', { className: 'datafile-say' },
+					`Every one of the model’s ${listsOfValues(n)}, ${numbers.toLocaleString('en-US')} numbers, is `
+					+ `read from ${name} into the model, which then names no data file. Its project file grows from `
+					+ `${size(before)} to ${size(after)}, and undo, the draft kept in this browser and every save `
+					+ 'grow with it.'));
+				if (after > MAX_INFLATED) {
+					body.append(el('p', { className: 'datafile-say pdf-warn' },
+						`That is more than this page unpacks from a .zip or a .json.gz (${size(MAX_INFLATED)}): saved `
+						+ 'so, the model would not open here again. Saved as .json it opens, slowly.'));
+				}
+				const no = el('button', { type: 'button', className: 'ghost' }, 'Cancel');
+				no.addEventListener('click', () => { answer(false); modal.close(); });
+				const yes = el('button', { type: 'button', className: 'primary' }, 'Write them in');
+				yes.addEventListener('click', () => { answer(true); modal.close(); });
+				body.append(el('div', { className: 'pdf-foot' },
+					el('span', { className: 'pdf-note' }, 'The same numbers: nothing has to run again.'), no, yes));
+			},
+		});
+	});
+}
+
+/**
+ * The data file the distribution editor takes a list from (./pdfeditor.js,
+ * `setDataFileAccess`): for a model that keeps lists in one, that file and
+ * no other -- or, where the page does not hold it, its name to ask for it by;
+ * for a model that keeps none, the one the page holds, if it holds one.
+ */
+function linkableDataFile() {
+	const raw = state.raw;
+	const held = state.dataFile;
+	if (linksOf(raw).length) {
+		if (dataFileFits(held, raw)) return { file: listFile(held, true), wants: null, only: true };
+		return { file: null, wants: namedDataFile(raw) ?? 'its data file', only: true };
+	}
+	return { file: held ? listFile(held, namesFile(raw, held)) : null, wants: null, only: false };
+}
+
+/** A data file the page holds, as the distribution editor takes a list from it. */
+function listFile(held, theModels) {
+	held.sources ??= listSources(held.file.datasets);
+	return {
+		name: held.name,
+		sources: held.sources,
+		theModels,
+		read: (link, where) => held.io.valuesFromFile(held.file, link, where),
+		held,
+	};
+}
+
+/**
+ * A data file chosen in the distribution editor: for a model that keeps lists
+ * in one, its own, read and held as *Use it* holds it; for a model that keeps
+ * none, any HDF5 file, held by the editor alone until a list is taken from it
+ * (`adoptLinkFile`).
+ */
+async function chooseLinkFile() {
+	const picked = await pickDataFile();
+	flash(`Reading ${picked.name}…`, 'info');
+	const bytes = new Uint8Array(await picked.arrayBuffer());
+	if (linksOf(state.raw).length) {
+		await attachDataFile(bytes, picked.name);
+		return linkableDataFile().file;
+	}
+	const io = await import('../io/datalinks.js');
+	const file = await io.readDataFile(bytes, { name: picked.name });
+	const held = { name: picked.name, named: picked.name, sha256: file.sha256, file, bytes, io };
+	return listFile(held, namesFile(state.raw, held));
+}
+
+/**
+ * A list taken in the distribution editor from a file the model does not name
+ * yet: the file becomes the model's data file, in the same edit as the list --
+ * named by its name, which is all a page knows of where it is, and by its
+ * SHA-256.
+ */
+function adoptLinkFile(file) {
+	const held = file?.held;
+	if (!held) return;
+	if (!namesFile(state.raw, held)) state.raw.data_file = { path: held.name, sha256: held.sha256 };
+	state.dataFile = held;
 }
 
 function setModel(raw, source) {
@@ -15604,6 +15920,7 @@ function setModel(raw, source) {
 		delete source.dataFile;
 	}
 	state.dataFile = givenData ?? (dataFileFits(state.dataFile, raw) ? state.dataFile : null);
+	state.dataFileAside = null;
 	const box = $('#import-report');
 	if (box) box.hidden = true;
 	noteModelSource(source);
@@ -16769,13 +17086,9 @@ export function boot() {
 		renderRunKind();
 	});
 	$('#apply').addEventListener('click', applyModelEditor);
-	// A list kept in the model's data file, as the distribution editor shows
-	// it: read from the file the page holds, or not at all.
-	setLinkedListReader((link) => {
-		const held = state.dataFile;
-		if (!dataFileFits(held, state.raw)) return null;
-		try { return held.io.valuesFromFile(held.file, link, 'the list'); } catch { return null; }
-	});
+	// The model's data file as the distribution editor takes a list from it,
+	// and a file given to it there: see ./pdfeditor.js.
+	setDataFileAccess({ current: linkableDataFile, choose: chooseLinkFile, adopt: adoptLinkFile });
 	jsonEd = wireJsonEditor({
 		ta: $('#json'),
 		box: $('#json-box'),

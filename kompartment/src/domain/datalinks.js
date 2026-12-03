@@ -180,6 +180,69 @@ export function normPath(path) {
 	return `/${String(path).replace(/\\/g, '/').split('/').filter((p) => p !== '' && p !== '.').join('/')}`;
 }
 
+/**
+ * What a data file that has been read offers a list of values to be taken
+ * from: its datasets of numbers in one or two dimensions, each `{path, dims,
+ * rows}`, in the order of their paths. `rows` names the rows of a matrix where
+ * the file names them -- a dataset of text called `rows` beside it, a name
+ * for each row, as the Python package writes one (`/<collection>/<block>/rows`,
+ * whose names are the `where` of `listsOf`) -- and is null where it does not.
+ * `datasets` is the reader's map of path to `{values, dims}`.
+ */
+export function listSources(datasets) {
+	const out = [];
+	for (const [path, d] of datasets) {
+		if (!ArrayBuffer.isView(d?.values) || !d.values.length) continue;
+		if (d.dims.length !== 1 && d.dims.length !== 2) continue;
+		let rows = null;
+		if (d.dims.length === 2) {
+			const named = datasets.get(`${path.slice(0, path.lastIndexOf('/'))}/rows`);
+			if (named && Array.isArray(named.values) && named.values.length === d.dims[0]
+				&& named.values.every((n) => typeof n === 'string')) rows = named.values;
+		}
+		out.push({ path, dims: [...d.dims], rows });
+	}
+	return out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+/**
+ * The link to a list of `source` (one of `listSources`): the dataset, the row
+ * of a matrix, and `start` and `count` where they take less than the whole --
+ * left out where they are what they would be anyway, as the Python package
+ * writes a link.
+ */
+export function linkTo(source, { row = 0, start = 0, count = null } = {}) {
+	const link = { [LINK]: source.path };
+	if (source.dims.length === 2) link.row = row;
+	if (start) link.start = start;
+	if (count != null) link.count = count;
+	return link;
+}
+
+/** Whether two links take the same list of the same dataset. */
+export function sameLink(a, b) {
+	if (!isLink(a) || !isLink(b)) return false;
+	return normPath(a[LINK]) === normPath(b[LINK])
+		&& (a.row ?? 0) === (b.row ?? 0)
+		&& (a.start ?? 0) === (b.start ?? 0)
+		&& (a.count ?? null) === (b.count ?? null)
+		&& (a.realisation ?? null) === (b.realisation ?? null);
+}
+
+/**
+ * Where the list `where` names (as `listsOf` names one: `Kd [Cs-135]`) is
+ * in a data file that names its rows: `{source, row}`, or null where no row
+ * of it has that name.
+ */
+export function sourceOf(sources, where) {
+	if (!where) return null;
+	for (const source of sources) {
+		const row = source.rows ? source.rows.indexOf(where) : -1;
+		if (row >= 0) return { source, row };
+	}
+	return null;
+}
+
 function whole(link, key, said) {
 	const v = link[key];
 	if (v == null) return null;

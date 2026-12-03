@@ -2476,6 +2476,21 @@ footer .stat b { color: var(--text-primary); font-weight: 650; }
 
 .qa-tally.is-behind { color: var(--warn); }
 .qa-tally:hover { text-decoration: underline; }
+
+/* The data file the model keeps its lists of values in: its name, how many
+   lists, whether it is open here, and the two things to do about it. A name
+   too long for the panel wraps rather than pushing the buttons out of it. */
+.model-datafile { margin-top: 10px; }
+.model-datafile-name { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
+.model-datafile-name > code { font-family: var(--mono); font-size: 11.5px; }
+.model-datafile-name.is-missing { color: var(--warn); }
+.model-datafile-what { margin: 2px 0 6px; }
+/* One above the other, as the panel's other actions are: side by side, the
+   longer label wraps in a half-width button. */
+.model-datafile-actions { display: grid; gap: 4px; }
+
+/* Folded, the Model heading names the data file; amber while it is not open. */
+.panel-section-badge.is-missing { color: var(--warn); }
 .draft-offer .draft-when { color: var(--text-muted); }
 .draft-offer button { flex: 0 0 auto; }
 
@@ -9041,10 +9056,36 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	.modal-body > .pdf-notes,
 	.modal-body > .pdf-summary,
 	.modal-body > .pdf-trunc,
+	.modal-body > .pdf-linked,
+	.modal-body > .datafile-say,
 	.modal-body > .pdf-foot,
 	.modal-body > .pdf-row-wide { grid-column: 1 / -1; }
 }
 .pdf-values { width: 100%; resize: vertical; font-size: 11.5px; line-height: 1.4; }
+
+/* What the data file's dialogs say: the width of the dialog, not one column of it. */
+.datafile-say { margin: 0 0 10px; line-height: 1.5; }
+
+/* What a list kept in the data file shows: the file's values, to read and to
+   copy, not to type into. */
+.pdf-values[readonly] { color: var(--text-secondary); background: var(--surface-2); }
+
+/* The file a list is kept in, and the button that gives it one. */
+.pdf-file { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 11.5px; }
+.pdf-file > code {
+	min-width: 0;
+	font-family: var(--mono);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.pdf-file-none { color: var(--text-muted); }
+.pdf-file > button { flex: 0 0 auto; margin-left: auto; padding: 2px 8px; font-size: 11.5px; }
+
+/* A row typed in, and what it is out of. */
+.pdf-pick { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11px; color: var(--text-muted); }
+.pdf-pick > input { width: 8ch; padding: 2px 6px; font-size: 11.5px; text-align: right; }
+.pdf-row > input[aria-invalid="true"], .pdf-pick > input[aria-invalid="true"] { border-color: var(--danger); }
 
 .pdf-trunc { margin: 6px 0 2px; }
 
