@@ -316,6 +316,150 @@ class RunsAgree(unittest.TestCase):
             self.assertTrue(np.array_equal(np.asarray(x), np.asarray(y), equal_nan=True))
 
 
+class LinkedByHand(unittest.TestCase):
+    """A list linked by hand -- ``set_distribution('pg', values=link)``, ``set_point_distribution`` and
+    ``value_list`` -- to a dataset of a data file the model names: the same run as the list written out."""
+
+    # Where save(data=True) puts the lists of _sampled_model: a group per block, a row per list.
+    LINKS = {
+        'k': {'h5': '/parameters/k/values', 'row': 0},
+        'share [p1]': {'h5': '/parameters/share/values', 'row': 0},
+        'share [p2]': {'h5': '/parameters/share/values', 'row': 1},
+        'g @ 0': {'h5': '/lookups/g/values', 'row': 0},
+        'g @ 60': {'h5': '/lookups/g/values', 'row': 1},
+    }
+
+    def test_a_list_linked_by_hand_runs_as_the_list_written_out(self):
+        import numpy as np
+        from kompartment import distributions as dist
+        raw = _sampled_model()
+        with tempfile.TemporaryDirectory() as tmp:
+            kp.Model.from_dict(raw).save(Path(tmp) / 'written.json', data=Path(tmp) / 'lists.h5')
+            m = kp.Model.from_dict(raw, data_dir=tmp)
+            m.raw['data_file'] = {'path': 'lists.h5'}
+            m['k'].set_distribution('pg', values=self.LINKS['k'])
+            m['share'].set_distribution('pg', values=self.LINKS['share [p1]'], at='p1')
+            m['share'].set_distribution('pg', values=self.LINKS['share [p2]'], at='p2')
+            m['g'].set_point_distribution(0, 'pg', values=self.LINKS['g @ 0'])
+            m['g'].points[2][2] = dist.value_list(self.LINKS['g @ 60'])
+            self.assertEqual(dict(m.data_links()), self.LINKS)
+            self.assertEqual(m['k'].distribution['values'], self.LINKS['k'])
+            # Saved and opened again, as a model linked by hand is used.
+            m.save(Path(tmp) / 'byhand.json')
+            saved = json.loads((Path(tmp) / 'byhand.json').read_text())
+            self.assertEqual(saved['parameters'][0]['pdf']['values'], self.LINKS['k'])
+            linked = kp.load(Path(tmp) / 'byhand.json')
+            a = kp.Model.from_dict(raw).run_probabilistic(12, seed=3, compiled=False)
+            b = linked.run_probabilistic(12, seed=3, compiled=False)
+        self.assertEqual(len(a.values), len(b.values))
+        for x, y in zip(a.values, b.values):
+            self.assertTrue(np.array_equal(np.asarray(x), np.asarray(y), equal_nan=True))
+        for x, y in zip(a.samples, b.samples):
+            self.assertTrue(np.array_equal(np.asarray(x), np.asarray(y), equal_nan=True))
+
+    def _linked_by_hand(self, folder):
+        """The sampled model with its lists written out, and the same with them linked by hand to a data file
+        beside it: (written, linked), the two model files."""
+        raw = _sampled_model()
+        kp.Model.from_dict(raw).save(folder / 'written.json')
+        kp.Model.from_dict(raw).save(folder / 'saved.json', data=folder / 'lists.h5')
+        m = kp.Model.from_dict(raw, data_dir=folder)
+        m.raw['data_file'] = {'path': 'lists.h5'}
+        m['k'].set_distribution('pg', values=self.LINKS['k'])
+        m['share'].set_distribution('pg', values=self.LINKS['share [p1]'], at='p1')
+        m['share'].set_distribution('pg', values=self.LINKS['share [p2]'], at='p2')
+        m['g'].set_point_distribution(0, 'pg', values=self.LINKS['g @ 0'])
+        m['g'].set_point_distribution(2, 'pg', values=self.LINKS['g @ 60'])
+        m.save(folder / 'byhand.json')
+        return folder / 'written.json', folder / 'byhand.json'
+
+    @staticmethod
+    def _series(path):
+        return {d['path']: list(d['values']) for d in read_hdf5(Path(path).read_bytes())['datasets']}
+
+    def test_the_cpp_engine_runs_it_as_the_list_written_out(self):
+        import importlib.util
+        import subprocess
+        spec = importlib.util.spec_from_file_location('enginesetup', APP / 'enginesetup.py')
+        setup = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(setup)
+        program = setup.cpp_program()
+        if program is None or setup.cpp_state(str(APP / 'cpp'))['stale']:
+            self.skipTest('needs the C++ engine built from this source')
+        with tempfile.TemporaryDirectory() as tmp:
+            out = {}
+            for model in self._linked_by_hand(Path(tmp)):
+                done = subprocess.run([program, str(model), '--probabilistic', '12', '--seed', '3', '--h5',
+                                       str(model.with_suffix('.out.h5')), '--want', 'all',
+                                       '--stamp', '2026-12-03 12:00:00'], capture_output=True, text=True, timeout=600)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                out[model.stem] = self._series(model.with_suffix('.out.h5'))
+        self.assertEqual(out['written'], out['byhand'])
+
+    def test_the_julia_package_runs_it_as_the_list_written_out(self):
+        import shutil
+        import subprocess
+        julia = shutil.which('julia')
+        if julia is None or not (APP / 'julia' / 'Project.toml').is_file():
+            self.skipTest('needs Julia and the Julia package')
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            written, byhand = self._linked_by_hand(folder)
+            runner = folder / 'run.jl'
+            runner.write_text('using Kompartment, Dates\n'
+                              'for (model, out) in ((ARGS[1], ARGS[2]), (ARGS[3], ARGS[4]))\n'
+                              '    p = run_probabilistic(Kompartment.load(model), 12; seed=3)\n'
+                              '    save(p, out; now=DateTime(2026, 12, 3, 12))\n'
+                              'end\n', 'utf-8')
+            args = [str(written), str(folder / 'written.jl.h5'), str(byhand), str(folder / 'byhand.jl.h5')]
+            done = subprocess.run([julia, f'--project={APP / "julia"}', str(runner), *args], capture_output=True,
+                                  text=True, timeout=1800)
+            self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+            self.assertEqual(self._series(folder / 'written.jl.h5'), self._series(folder / 'byhand.jl.h5'))
+
+    def test_a_link_keeps_whole_numbers_as_json_writes_them(self):
+        import numpy as np
+        from kompartment import distributions as dist
+        spec = dist.make_pdf('pg', values={'h5': '/samples/m', 'row': np.int64(2), 'start': 1.0, 'count': np.int32(3)})
+        self.assertEqual(spec['values'], {'h5': '/samples/m', 'row': 2, 'start': 1, 'count': 3})
+        self.assertTrue(all(type(spec['values'][k]) is int for k in ('row', 'start', 'count')))
+        self.assertEqual(json.loads(json.dumps(spec))['values'], spec['values'])
+        # Its keys in the order every writer puts them, whatever order they were given in.
+        self.assertEqual(list(dist.make_pdf('pg', values={'count': 2, 'row': 1, 'h5': '/x'})['values']),
+                         ['h5', 'row', 'count'])
+        # A list with nothing in it yet, as the application has one.
+        self.assertEqual(dist.make_pdf('pg')['values'], [])
+        # Read from the fixture where the link says.
+        m = _model(spec['values'])
+        datalinks.resolve(m, FIXTURE.parent)
+        self.assertEqual(m['parameters'][0]['pdf']['values'], [31.5, 32.5, 33.5])
+
+    def test_a_link_no_engine_could_read_is_refused_saying_why(self):
+        from kompartment import distributions as dist
+        cases = [
+            ({'h5': '/x', 'rows': 3}, "linked by h5, row, start and count; 'rows' is none of them"),
+            ({'row': 3}, 'names its dataset'),
+            ({'h5': '  '}, 'names its dataset'),
+            ({'h5': '/x', 'row': -1}, "row in the data file is a whole number of at least 0, not -1"),
+            ({'h5': '/x', 'row': 2.5}, 'not 2.5'),
+            ({'h5': '/x', 'row': True}, 'not True'),
+            ({'h5': '/x', 'start': '1'}, "not '1'"),
+            ({'h5': '/x', 'count': 0}, 'count in the data file is a whole number of at least 1, not 0'),
+        ]
+        m = kp.Model.from_dict(_sampled_model())
+        for link, said in cases:
+            with self.subTest(link=link):
+                with self.assertRaises(dist.DistributionError) as made:
+                    m['k'].set_distribution('pg', values=link)
+                self.assertIn(said, str(made.exception))
+                # The same, given whole to the parameter or to an index of it.
+                with self.assertRaises(kp.EditError) as given:
+                    m['k'].distribution = {**_list(None), 'values': link}
+                self.assertIn(said, str(given.exception))
+        # The parameter is as it was.
+        self.assertEqual(len(m['k'].distribution['values']), 12)
+
+
 class CompressedDataFiles(unittest.TestCase):
     """``save(data=True, compress=...)``: the data file's datasets of at least ``COMPRESS_FROM`` bytes one chunk
     each, shuffled and deflated, which every engine reads as the same lists -- the Python package, the C++ engine

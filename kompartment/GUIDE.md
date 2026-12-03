@@ -7740,7 +7740,11 @@ this page read it as they read the file uncompressed.
 The model in memory keeps its lists; saved again without `data`, a model that
 was opened with links keeps them, naming the same file from wherever it is
 saved. `m.inline_data()` reads every list back into the model and lets the file
-go.
+go. A list can be linked by hand, too, to a dataset of a file of your own that
+the model's `data_file` names:
+`kd.set_distribution('pg', values={'h5': '/samples/Kd', 'row': 3})`, and a
+lookup table's point by `set_point_distribution` the same way -- in the Julia
+package `set_distribution!` and `set_point_distribution!`, with a `Dict`.
 
 The Python package, the Julia package and the C++ engine read the lists as they
 load the model for a run, and the run is the one the same model with its lists

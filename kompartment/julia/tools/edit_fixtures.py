@@ -1578,8 +1578,42 @@ def case_group_edits():
     return c
 
 
+def case_distribution_links():
+    """A list's values as a link to it in the model's data file -- made, set on a parameter, an index of it and a
+    table's point, described -- and the links no engine could read, refused in the same words."""
+    c = two_boxes('distribution-links')
+    c.m('add_lookup', 'Q', [[0, 1], [100, 2], [1000, 3]])
+    c.d('make_pdf', 'pg').d('value_list', {'h5': '/parameters/k/values', 'row': 3})
+    c.d('make_pdf', 'pg', values={'h5': 'samples/m', 'row': 2.0, 'start': 1, 'count': 3}, pos=1, group='g')
+    c.d('make_pdf', 'pg', values={'h5': '/samples/a'}, inorder=False, trmin=0)
+    c.d('make_pdf', 'pg', values={'count': 2, 'row': 1, 'h5': '/x', 'start': 0})
+    for bad in ({'h5': '/x', 'rows': 3}, {'row': 3}, {'h5': '  '}, {'h5': 5}, {'h5': '/x', 'row': -1},
+                {'h5': '/x', 'row': 2.5}, {'h5': '/x', 'row': True}, {'h5': '/x', 'start': '1'},
+                {'h5': '/x', 'count': 0}, {'h5': '/x', 'row': -1.0}, {'realisation': 'row', 'h5': '/x'}):
+        c.d('make_pdf', 'pg', values=bad)
+    c.d('make_pdf', 'pg', values={'h5': '/x', 'row': -1}, check=False)
+    c.d('pdf_problems', {'kind': 'pg', 'values': {'h5': '/x', 'rows': 1, 'count': 0}})
+    c.d('pdf_problems', {'kind': 'pg', 'values': {'h5': '/x', 'row': 3}})
+    for spec in (dist.value_list({'h5': '/parameters/k/values', 'row': 3}), {'kind': 'pg', 'values': {'h5': '/x'}},
+                 {'kind': 'pg', 'values': {'h5': '/x', 'row': 2.0}}, {'kind': 'pg', 'values': {'row': 1}}):
+        c.d('describe', spec)
+    c.m('set_dimensions', 'k', ['Radionuclides'])
+    c.b('k', 'set_distribution', 'pg', values={'h5': '/parameters/k/values', 'row': 0})
+    c.b('k', 'set_distribution', 'pg', at='Cs-137', values={'h5': '/parameters/k/values', 'row': 1, 'start': 1})
+    c.b('k', 'distribution_at', 'Cs-137').b('k', 'distribution_at', 'Sr-90')
+    c.b('k', 'set_distribution', 'pg', at='Sr-90', values={'h5': '/parameters/k/values', 'rows': 2})
+    c.b('k', 'set_distribution', 'pg', values={'h5': '', 'row': 0})
+    c.bset('k', 'distribution', {'kind': 'pg', 'values': {'h5': '/x', 'row': -2}})
+    c.b('k', 'set_value', {'kind': 'pg', 'values': {'h5': '/x', 'count': 0}}, 'Sr-90', 'pdf')
+    c.b('Q', 'set_point_distribution', 1, 'pg', values={'h5': '/lookups/Q/values', 'row': 0})
+    c.b('Q', 'set_point_distribution', 2, 'pg', values={'h5': '/lookups/Q/values', 'row': 'one'})
+    c.bget('Q', 'points')
+    return c
+
+
 MADE_UP += [case_elements, case_raw_edits, case_layout_edges, case_numbering, case_reduction_entries,
-            case_more_connections, case_check_shapes, case_nested_layout, case_groups, case_group_edits]
+            case_more_connections, case_check_shapes, case_nested_layout, case_groups, case_group_edits,
+            case_distribution_links]
 
 
 # --- the bundled examples ------------------------------------------------------------------------------------------

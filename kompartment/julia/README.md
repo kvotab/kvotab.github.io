@@ -66,6 +66,21 @@ keeps the links, the file named from wherever the model is saved. A
 `Project` made from a dictionary with links nobody read is refused
 (`resolve_data_links!(raw, folder)` reads them).
 
+A list can be linked by hand, too, to a dataset of a file of your own that the
+model's `data_file` names -- the dataset, the row of a matrix, and `start` and
+`count` for a part of the row:
+
+```julia
+m.raw["data_file"] = Dict("path" => "samples.h5")
+set_distribution!(m["Kd"], "pg"; at="Cs-135", values=Dict("h5" => "/samples/Kd", "row" => 3))
+set_point_distribution!(m["Q"], 2, "pg"; values=Dict("h5" => "/curves/Q", "row" => 0, "start" => 1))
+```
+
+A link no engine could read -- a key other than `h5`, `row`, `start` and
+`count`, no dataset, a row that is not a whole number of at least 0 -- is
+refused as it is given, in the Python package's words; whether the file holds
+what it names is said when the file is read.
+
 An Ecolego file is imported as the application's *Import* reads it. What could
 not come across is in `m.import_report`: `skipped`, `renamed`, `disabled`,
 `warnings` and `counts`, and `m.import_report.summary` says it in words. Read

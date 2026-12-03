@@ -203,6 +203,57 @@ end
     end
 end
 
+# As the Python package's LinkedByHand: lists linked by hand -- set_distribution! and set_point_distribution! with a
+# link for `values` -- to the rows of a file of one's own that the model names by its path alone.
+@testset "a list linked by hand runs as the list written out" begin
+    R = 12
+    written = sampled_model(R)
+    root = K.h5group()
+    put(path, specs) = K.h5put(root, path, K.h5dataset(Float64[Float64(v) for s in specs for v in s["values"]],
+                                                       K.H5F64, nothing, Any[length(specs), R]))
+    put(["parameters", "k", "values"], [written["parameters"][1]["pdf"]])
+    put(["parameters", "share", "values"], [e["pdf"] for e in written["parameters"][2]["entries"]])
+    put(["lookups", "g", "values"], [written["lookups"][1]["points"][1][3], written["lookups"][1]["points"][3][3]])
+    bytes = K.write_hdf5(root)
+    link(path, row) = Dict("h5" => path, "row" => row)
+    mktempdir() do dir
+        write(joinpath(dir, "lists.h5"), bytes)
+        m = K.Model(K.jcopy(written))
+        m.raw["data_file"] = K.JDict("path" => "lists.h5")
+        K.set_distribution!(m["k"], "pg"; values=link("/parameters/k/values", 0))
+        K.set_distribution!(m["share"], "pg"; at="p1", values=link("/parameters/share/values", 0))
+        K.set_distribution!(m["share"], "pg"; at="p2", values=link("/parameters/share/values", 1.0))
+        K.set_point_distribution!(m["g"], 1, "pg"; values=link("/lookups/g/values", 0))
+        m["g"].points[3][3] = K.distributions.value_list(link("/lookups/g/values", 1))
+        # Its keys in the writers' order, whatever order the Dict holds them in, and whole numbers as Ints.
+        @test collect(m.raw["parameters"][1]["pdf"]["values"]) == ["h5" => "/parameters/k/values", "row" => 0]
+        @test m.raw["parameters"][2]["entries"][2]["pdf"]["values"]["row"] === 1
+        @test K.distributions.describe(m.raw["parameters"][1]["pdf"]) ==
+              "list of values in the data file (/parameters/k/values, row 0)"
+        # Saved and opened again, as a model linked by hand is used.
+        K.save(m, joinpath(dir, "byhand.json"))
+        again = K.load(joinpath(dir, "byhand.json"))
+        @test K.is_data_link(again.raw["lookups"][1]["points"][3][3]["values"])
+        a = K.run_probabilistic(K.Model(written), R; seed=3)
+        b = K.run_probabilistic(again, R; seed=3)
+        @test length(a.values) == length(b.values) > 0
+        @test all(isequal(x, y) for (x, y) in zip(a.values, b.values))
+        @test isequal(a.samples, b.samples)
+        # A link no engine could read is refused as it is given, in the Python package's words.
+        said(values) = try
+            K.set_distribution!(m["k"], "pg"; values=values)
+            nothing
+        catch e
+            e isa K.DistributionError ? e.message : rethrow()
+        end
+        @test said(Dict("h5" => "/x", "rows" => 1)) ==
+              "A list in the data file is linked by h5, row, start and count; 'rows' is none of them."
+        @test said(Dict("h5" => "/x", "row" => -1)) == "A list's row in the data file is a whole number of at least 0, not -1."
+        @test said(Dict("h5" => "/x", "count" => 0)) == "A list's count in the data file is a whole number of at least 1, not 0."
+        @test collect(m.raw["parameters"][1]["pdf"]["values"]) == ["h5" => "/parameters/k/values", "row" => 0]
+    end
+end
+
 # As the application's test 'a table read whole per realisation runs as the same table with a list on every
 # point, and is no input', and the Python package's TablesReadWholePerRealisation.
 function curves_model(table; R=12)

@@ -4315,7 +4315,19 @@ of finite numbers, a group per block, `values` the block's lists as rows
 whose list each row is -- a dataset rather than an attribute, since an
 attribute is one message of at most 64 KB. A list with a gap or a word stays in
 the JSON. The model in memory is not changed; saved without `data`, a model
-opened with links keeps them, `data_file` named again from the new folder.
+opened with links keeps them, `data_file` named again from the new folder. A
+link is made by hand through the package's `make_pdf` -- and so
+`set_distribution`, `set_point_distribution` and `value_list` -- which keeps
+a mapping given as a list's `values` as the link, its whole numbers as ints
+(a NumPy integer would not go into JSON), and `pdf_problems` refuses one that
+no engine could read: a key outside `h5`, `row`, `start` and `count`, no
+dataset, a row, start or count that is not a whole number of at least 0 (a
+count of at least 1). Its keys are kept in that order, whatever order they were
+given in, so the same link saves the same way. The Julia package's `make_pdf`
+does the same in the same words, which its edit fixtures replay against the
+Python package's; the application's distribution editor makes links from the
+datasets it lists, and the C++ engine, which edits nothing, reads them all as
+the others do.
 
 **The readers.** The page's reader (`src/io/hdf5read.js`) and the Python
 package's walk the whole file; the C++ engine's (`src/io/hdf5read.cpp`) and

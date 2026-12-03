@@ -890,7 +890,11 @@ class Parameter(Block):
         ``kd.set_distribution('logt', min=1e-4, max=1e-2, mode=1e-3, at='Cs-137')``.
 
         ``kind`` ``None`` removes it. Truncation (``trmin``, ``trmax``,
-        ``pmin``, ``pmax``) and a correlation ``group`` go with the params.
+        ``pmin``, ``pmax``) and a correlation ``group`` go with the params. A
+        list of values (``'pg'``) takes ``values``: the sample, or a link to it
+        in the model's data file, which the model's ``data_file`` names --
+        ``kd.set_distribution('pg', values={'h5': '/parameters/Kd/values',
+        'row': 3}, at='Cs-137')`` (see :mod:`kompartment.io.datalinks`).
         """
         if kind is None:
             if at is None:
@@ -979,7 +983,9 @@ class Lookup(Block):
         return super()._coerce_value(key, value)
 
     def set_point_distribution(self, i: int, kind: Optional[str], **params: Any) -> None:
-        """Gives point ``i`` a distribution (``None`` removes it)."""
+        """Gives point ``i`` a distribution (``None`` removes it), as
+        :meth:`Parameter.set_distribution` makes one -- a list's ``values`` a
+        link to it in the model's data file as well."""
         pts = self.points
         if not 0 <= i < len(pts):
             raise EditError(f'{self.name} has no point {i}')

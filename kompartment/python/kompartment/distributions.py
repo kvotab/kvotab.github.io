@@ -36,12 +36,20 @@ kind          what                         params
 Any of them may be truncated, by value (``trmin``, ``trmax``) or by percentile
 of its own curve (``pmin``, ``pmax``, as probabilities: 0.05, not 5), and may
 name a correlation ``group``.
+
+A list's ``values`` may be a link to the list in the model's data file instead
+of the numbers -- ``{'h5': '/parameters/Kd/values', 'row': 3}``, with ``start``
+and ``count`` for a part of the row -- the model's ``data_file`` naming the
+file (see :mod:`kompartment.io.datalinks`)::
+
+    kd.set_distribution('pg', values={'h5': '/parameters/Kd/values', 'row': 3}, at='Cs-135')
 """
 
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, List, Optional, Sequence
+import numbers
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
 
 from .io.csv import JS_WHITESPACE
 
@@ -68,6 +76,56 @@ class DistributionError(ValueError):
     """A distribution that cannot be written down."""
 
 
+#: What a link to a list in the model's data file says, as every engine reads it (:mod:`kompartment.io.datalinks`):
+#: the dataset's path, the row of a matrix, and the part of the row -- from ``start``, ``count`` values.
+LINK_KEYS = ('h5', 'row', 'start', 'count')
+
+#: A list's values: the numbers, or a link to them in the model's data file.
+ListValues = Union[Sequence[float], Mapping[str, Any]]
+
+
+def _whole(v: Any) -> Any:
+    """A whole number as an ``int`` -- a NumPy integer, or a float with nothing after the point, which JSON would
+    otherwise write as ``3.0`` or not at all -- and anything else as it is."""
+    if isinstance(v, bool) or not isinstance(v, numbers.Real):
+        return v
+    if isinstance(v, numbers.Integral):
+        return int(v)
+    return int(v) if math.isfinite(v) and float(v).is_integer() else v
+
+
+def _list_values(values: Optional[ListValues]) -> Any:
+    """A list's ``values`` as a distribution keeps them: the numbers as floats, none as an empty list -- a list not
+    filled in yet -- and a link as a dict of its own, whole numbers as ints (checked by :func:`pdf_problems`)."""
+    if values is None:
+        return []
+    if isinstance(values, Mapping):
+        # Its keys in the order every writer puts them, then any other: the same link saves the same way.
+        keys = [k for k in LINK_KEYS if k in values] + [k for k in values if k not in LINK_KEYS]
+        return {k: _whole(values[k]) for k in keys}
+    return [float(v) for v in values]
+
+
+def _link_problems(link: Mapping[str, Any]) -> List[str]:
+    """What is wrong with a link to a list in the data file: what every engine would refuse it for, said before
+    any file is read -- and a key no engine reads, which is most likely one of them misspelt."""
+    out: List[str] = []
+    unknown = [k for k in link if k not in LINK_KEYS]
+    if unknown:
+        out.append(f"A list in the data file is linked by {', '.join(LINK_KEYS[:-1])} and {LINK_KEYS[-1]}; "
+                   f"{', '.join(map(repr, unknown))} is none of them.")
+    if not isinstance(link.get('h5'), str) or not link['h5'].strip():
+        out.append("A list in the data file names its dataset: {'h5': '/parameters/Kd/values', 'row': 3}.")
+    for key, least in (('row', 0), ('start', 0), ('count', 1)):
+        v = link.get(key)
+        if v is None:
+            continue
+        whole = not isinstance(v, bool) and isinstance(v, numbers.Real) and math.isfinite(v) and float(v).is_integer()
+        if not whole or v < least:
+            out.append(f"A list's {key} in the data file is a whole number of at least {least}, not {v!r}.")
+    return out
+
+
 def _num(value: Any) -> Optional[float]:
     if value is None or value == '':
         return None
@@ -80,7 +138,7 @@ def _num(value: Any) -> Optional[float]:
     return int(v) if v.is_integer() and isinstance(value, int) else v
 
 
-def make_pdf(kind: str, *, values: Optional[Sequence[float]] = None,
+def make_pdf(kind: str, *, values: Optional[ListValues] = None,
              trmin: Optional[float] = None, trmax: Optional[float] = None,
              pmin: Optional[float] = None, pmax: Optional[float] = None,
              group: Optional[str] = None, inorder: bool = True, pos: int = 0,
@@ -90,8 +148,11 @@ def make_pdf(kind: str, *, values: Optional[Sequence[float]] = None,
     ``params`` are the kind's own parameters by name (see the table in this
     module's documentation); a parameter left out is stored as ``None``, which
     the application accepts as a distribution not yet filled in. ``values`` is
-    the sample of a ``pg`` (list of values) distribution. With ``check`` the
-    result is checked by :func:`pdf_problems` and refused if anything is wrong.
+    the sample of a ``pg`` (list of values) distribution -- or a link to it in
+    the model's data file, ``{'h5': '/parameters/Kd/values', 'row': 3}``, with
+    ``start`` and ``count`` for a part of the row (see
+    :mod:`kompartment.io.datalinks`). With ``check`` the result is checked by
+    :func:`pdf_problems` and refused if anything is wrong.
     """
     if kind not in KINDS:
         raise DistributionError(
@@ -106,12 +167,10 @@ def make_pdf(kind: str, *, values: Optional[Sequence[float]] = None,
     spec: Dict[str, Any] = {
         'kind': kind,
         'params': {k: _num(params.get(k)) for k in known},
-        'values': [float(v) for v in values] if is_list else None,
+        'values': _list_values(values) if is_list else None,
         'trmin': _num(trmin),
         'trmax': _num(trmax),
     }
-    if is_list and values is None:
-        spec['values'] = []
     for key, v in (('pmin', pmin), ('pmax', pmax)):
         if v is not None:
             spec[key] = _num(v)
@@ -176,9 +235,10 @@ def lognormal_quantiles(p1: float, x1: float, p2: float, x2: float, **truncation
     return make_pdf('logn5', p1=p1, x1=x1, p2=p2, x2=x2, **truncation)
 
 
-def value_list(values: Sequence[float], in_order: bool = True, pos: int = 0,
+def value_list(values: ListValues, in_order: bool = True, pos: int = 0,
                **truncation: Any) -> Dict[str, Any]:
-    """A sample drawn somewhere else, taken one value per realisation."""
+    """A sample drawn somewhere else, taken one value per realisation: the values, or a link to them in the
+    model's data file (``{'h5': '/parameters/Kd/values', 'row': 3}``)."""
     return make_pdf('pg', values=values, inorder=in_order, pos=pos, **truncation)
 
 
@@ -187,7 +247,9 @@ def pdf_problems(spec: Optional[Dict[str, Any]]) -> List[str]:
 
     The application's own checks (``pdfProblems`` in ``src/domain/pdf.js``),
     except the last, which needs its quantile arithmetic: whether the numbers
-    describe a curve that can be drawn at all.
+    describe a curve that can be drawn at all. And, for a list linked to the
+    model's data file, what the link says (:data:`LINK_KEYS`) -- not whether the
+    file holds it, which is the file's to say when it is read.
     """
     out: List[str] = []
     if not spec or spec.get('kind') not in KINDS:
@@ -236,7 +298,9 @@ def pdf_problems(spec: Optional[Dict[str, Any]]) -> List[str]:
             out.append('The two quantiles have to be different.')
     if spec.get('trmin') is not None and spec.get('trmax') is not None and not spec['trmax'] > spec['trmin']:
         out.append('The truncation is inside out -- nothing is left.')
-    if kind == 'pg' and not spec.get('values'):
+    if kind == 'pg' and isinstance(spec.get('values'), Mapping):
+        out.extend(_link_problems(spec['values']))
+    elif kind == 'pg' and not spec.get('values'):
         pass  # a list not yet filled in is allowed, as it is in the application
     return out
 

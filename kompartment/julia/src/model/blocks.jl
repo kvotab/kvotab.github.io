@@ -859,7 +859,10 @@ end
 Sets a parameter's distribution, for the block or for one index combination:
 `set_distribution!(kd, "logt"; at="Cs-137", min=1e-4, max=1e-2, mode=1e-3)`.
 `kind` `nothing` removes it. Truncation (`trmin`, `trmax`, `pmin`, `pmax`)
-and a correlation `group` go with the parameters.
+and a correlation `group` go with the parameters. A list of values (`"pg"`)
+takes `values`: the sample, or a link to it in the model's data file, which
+the model's `data_file` names -- `set_distribution!(kd, "pg"; at="Cs-137",
+values=Dict("h5" => "/parameters/Kd/values", "row" => 3))`.
 """
 function set_distribution!(p::Parameter, kind, at_=nothing; at=at_, params...)
     if kind === nothing
@@ -881,8 +884,9 @@ distribution_at(p::Parameter, at_=nothing; at=at_) = value_at(p, at, "pdf")
 """
     set_point_distribution!(l, i, kind; params...)
 
-Gives point `i` (counted from 1) of a lookup table a distribution; `kind`
-`nothing` removes it.
+Gives point `i` (counted from 1) of a lookup table a distribution, as
+`set_distribution!` makes one -- a list's `values` a link to it in the model's
+data file as well; `kind` `nothing` removes it.
 """
 function set_point_distribution!(l::Lookup, i::Integer, kind; params...)
     pts = l.points

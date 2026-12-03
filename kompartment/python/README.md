@@ -142,6 +142,8 @@ from kompartment import distributions as dist
 m['k'].distribution = dist.log_triangular(0.01, 0.1, 0.05)
 m['Kd'].set_distribution('norm', at='Cs-137', mean=0.05, sd=0.01, trmin=0)
 m['Q'].set_point_distribution(1, 'unif', min=1.5, max=2.5)
+m['Kd'].set_distribution('pg', at='Cs-135', values=[0.012, 0.031, 0.008])   # a sample drawn elsewhere
+m['Kd'].set_distribution('pg', at='Cs-135', values={'h5': '/samples/Kd', 'row': 3})  # or where it is in the data file
 ```
 
 The kinds are Kompartment's: `unif`, `triang`, `dtriang`, `norm`, `logu`,
@@ -541,6 +543,20 @@ m.data_links()                             # [(where, {'h5': path, 'row': k}), .
 m.run_probabilistic(1000)                  # read from CC1.h5, the SHA-256 checked first
 m.inline_data()                            # read into the model, and the file let go
 ```
+
+A list can be linked by hand as well, to a dataset of a file of your own: the model's `data_file` names the
+file (from the model file's folder, or absolutely; a `sha256` is optional), and the list's `values` say where in
+it the list is -- a dataset, the row of a matrix, and `start` and `count` for a part of the row:
+
+```python
+m.raw['data_file'] = {'path': 'samples.h5'}
+m['Kd'].set_distribution('pg', at='Cs-135', values={'h5': '/samples/Kd', 'row': 3})
+m['Q'].set_point_distribution(1, 'pg', values={'h5': '/curves/Q', 'row': 0, 'start': 1})
+```
+
+A link that no engine could read -- a key other than `h5`, `row`, `start` and `count`, no dataset, a row that is
+not a whole number of at least 0 -- is refused as it is given; whether the file holds what it names is said when the
+file is read, by `check()` or a run.
 
 `load` remembers the model file's folder (`m.data_dir`), which the data file is
 named from -- or reads it out of the archive, for a `.zip` that carries it beside

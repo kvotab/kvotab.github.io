@@ -33,6 +33,15 @@ set_distribution!(m["Kd"], "norm"; at="Cs-137", mean=0.05, sd=0.01, trmin=0)
 Any of them may be truncated by value (`trmin`, `trmax`) or by percentile of
 its own curve (`pmin`, `pmax`, probabilities: 0.05, not 5), and may name a
 correlation `group`.
+
+A list's `values` may be a link to the list in the model's data file instead
+of the numbers -- `Dict("h5" => "/parameters/Kd/values", "row" => 3)`, with
+`start` and `count` for a part of the row -- the model's `data_file` naming the
+file (see `resolve_data_links!`):
+
+```julia
+set_distribution!(m["Kd"], "pg"; at="Cs-135", values=Dict("h5" => "/parameters/Kd/values", "row" => 3))
+```
 """
 module distributions
 
@@ -78,6 +87,66 @@ function _int(v)
     throw(ArgumentError("$(_py_repr(v)) is not a whole number"))
 end
 
+"""What a link to a list in the model's data file says, as every engine reads it (`resolve_data_links!`): the
+dataset's path, the row of a matrix, and the part of the row -- from `start`, `count` values."""
+const LINK_KEYS = ("h5", "row", "start", "count")
+
+"""A whole number as an `Int` -- a float with nothing after the point, which JSON would write as `3.0` -- and
+anything else as it is."""
+function _whole(v)
+    (v isa Bool || !(v isa Real)) && return v
+    v isa Integer && return Int(v)
+    return (isfinite(v) && isinteger(v) && abs(v) < 9007199254740992) ? Int(v) : v
+end
+
+"""A list's `values` as a distribution keeps them: the numbers as floats, none as an empty list -- a list not
+filled in yet -- and a link as a dictionary of its own, whole numbers as `Int`s (checked by `pdf_problems`)."""
+function _list_values(values)
+    values === nothing && return Any[]
+    if values isa AbstractDict
+        # Its keys in the order every writer puts them, then any other: the same link saves the same way, a `Dict`
+        # given in whatever order it holds them.
+        given = Pair{String,Any}[(k isa AbstractString ? String(k) : string(k)) => v for (k, v) in values]
+        link = JDict()
+        for key in LINK_KEYS, (k, v) in given
+            k == key && (link[k] = _whole(v))
+        end
+        for (k, v) in given
+            k in LINK_KEYS || (link[k] = _whole(v))
+        end
+        return link
+    end
+    sample = Any[]
+    for v in values
+        f = _ed_pyfloat(v)
+        f === nothing && throw(ArgumentError("could not convert $(_py_repr(v)) to float"))
+        push!(sample, f)
+    end
+    return sample
+end
+
+"""What is wrong with a link to a list in the data file: what every engine would refuse it for, said before any
+file is read -- and a key no engine reads, which is most likely one of them misspelt."""
+function _link_problems(link)
+    out = String[]
+    unknown = Any[k for k in keys(link) if !(k isa AbstractString && k in LINK_KEYS)]
+    if !isempty(unknown)
+        push!(out, "A list in the data file is linked by $(join(LINK_KEYS[1:end-1], ", ")) and $(LINK_KEYS[end]); " *
+                   "$(join(map(_py_repr, unknown), ", ")) is none of them.")
+    end
+    h5 = get(link, "h5", nothing)
+    (h5 isa AbstractString && !isempty(strip(h5))) ||
+        push!(out, "A list in the data file names its dataset: {'h5': '/parameters/Kd/values', 'row': 3}.")
+    for (key, least) in (("row", 0), ("start", 0), ("count", 1))
+        v = get(link, key, nothing)
+        v === nothing && continue
+        whole = !(v isa Bool) && v isa Real && isfinite(v) && isinteger(v)
+        (whole && v >= least) ||
+            push!(out, "A list's $key in the data file is a whole number of at least $least, not $(_py_repr(v)).")
+    end
+    return out
+end
+
 """
     make_pdf(kind; values=nothing, trmin=nothing, trmax=nothing, pmin=nothing, pmax=nothing,
              group=nothing, inorder=true, pos=0, check=true, params...) -> JDict
@@ -85,7 +154,9 @@ end
 A distribution, as Kompartment stores one: `params` are the kind's own
 parameters by name; one left out is stored as `nothing`, which the
 application takes as a distribution not yet filled in. `values` is the
-sample of a `pg` (list of values). With `check` the result is checked by
+sample of a `pg` (list of values) -- or a link to it in the model's data
+file, `Dict("h5" => "/parameters/Kd/values", "row" => 3)`, with `start` and
+`count` for a part of the row. With `check` the result is checked by
 `pdf_problems` and refused if anything is wrong.
 """
 function make_pdf(kind; values=nothing, trmin=nothing, trmax=nothing, pmin=nothing, pmax=nothing,
@@ -105,18 +176,7 @@ function make_pdf(kind; values=nothing, trmin=nothing, trmax=nothing, pmin=nothi
         p[k] = _num(get(params, Symbol(k), nothing))
     end
     spec = JDict("kind" => String(kind), "params" => p)
-    if is_list
-        values === nothing && throw(ArgumentError("'NoneType' object is not iterable"))
-        sample = Any[]
-        for v in values
-            f = _ed_pyfloat(v)
-            f === nothing && throw(ArgumentError("could not convert $(_py_repr(v)) to float"))
-            push!(sample, f)
-        end
-        spec["values"] = sample
-    else
-        spec["values"] = nothing
-    end
+    spec["values"] = is_list ? _list_values(values) : nothing
     spec["trmin"] = _num(trmin)
     spec["trmax"] = _num(trmax)
     pmin === nothing || (spec["pmin"] = _num(pmin))
@@ -153,7 +213,8 @@ lognormal(mean, sd; truncation...) = make_pdf("logn"; mean=mean, sd=sd, truncati
 lognormal_geometric(gm, gsd; truncation...) = make_pdf("Logn4"; gm=gm, gsd=gsd, truncation...)
 """Log-normal through two quantiles: a fraction `p1` below `x1`, `p2` below `x2`."""
 lognormal_quantiles(p1, x1, p2, x2; truncation...) = make_pdf("logn5"; p1=p1, x1=x1, p2=p2, x2=x2, truncation...)
-"""A sample drawn somewhere else, taken one value per realisation."""
+"""A sample drawn somewhere else, taken one value per realisation: the values, or a link to them in the model's
+data file (`Dict("h5" => "/parameters/Kd/values", "row" => 3)`)."""
 value_list(values, in_order=true, pos=0; truncation...) =
     make_pdf("pg"; values=values, inorder=in_order, pos=pos, truncation...)
 
@@ -164,7 +225,9 @@ _get(d, k) = d isa AbstractDict ? get(d, k, nothing) : nothing
 
 What is wrong with a distribution, in words; empty when nothing is. The
 application's own checks (`pdfProblems` in src/domain/pdf.js) but the last,
-whether the numbers describe a curve that can be drawn at all.
+whether the numbers describe a curve that can be drawn at all. And, for a list
+linked to the model's data file, what the link says (`LINK_KEYS`) -- not
+whether the file holds it, which is the file's to say when it is read.
 """
 function pdf_problems(spec)
     out = String[]
@@ -229,6 +292,9 @@ function pdf_problems(spec)
     if trmin !== nothing && trmax !== nothing && !(trmax > trmin)
         push!(out, "The truncation is inside out -- nothing is left.")
     end
+    if kind == "pg" && get(spec, "values", nothing) isa AbstractDict
+        append!(out, _link_problems(spec["values"]))
+    end
     return out
 end
 
@@ -240,6 +306,11 @@ function describe(spec)
     label = lowercase(KINDS[kind][1])
     if kind == "pg"
         vals = get(spec, "values", nothing)
+        # Kept in the model's data file (`resolve_data_links!`): where, not how many.
+        if vals isa AbstractDict && get(vals, "h5", nothing) isa AbstractString
+            row = get(vals, "row", nothing)
+            return "$label in the data file ($(vals["h5"])$(row === nothing ? "" : ", row $(_py_str(row))"))"
+        end
         return "$label of $(py_truthy(vals) ? length(vals) : 0)"
     end
     p = get(spec, "params", nothing)
