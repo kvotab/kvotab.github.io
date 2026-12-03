@@ -7734,6 +7734,9 @@ The Python package writes such a pair: `m.save('run7.json.gz',
 data=True)` puts every list of numbers into `run7.h5` beside the model —
 a group per block, the block's lists as the rows of its `values` dataset and
 `rows` saying whose each row is — and the model file says where each one went.
+`compress=True` shuffles and deflates its larger datasets, as h5py's gzip does: a
+sample of doubles comes to some two thirds of its size, and every engine and
+this page read it as they read the file uncompressed.
 The model in memory keeps its lists; saved again without `data`, a model that
 was opened with links keeps them, naming the same file from wherever it is
 saved. `m.inline_data()` reads every list back into the model and lets the file

@@ -535,6 +535,7 @@ file beside the model*):
 ```python
 m.save('CC1.json.gz', data=True)           # every list of numbers into CC1.h5 beside it
 m.save('CC1.json', data='samples/CC1.h5')  # or a file named
+m.save('CC1.json.gz', data=True, compress=True)  # its larger datasets shuffled and deflated (level 4, or 1-9)
 m = kp.load('CC1.json.gz')                 # the lists stay in the file until a run reads them
 m.data_links()                             # [(where, {'h5': path, 'row': k}), ...]
 m.run_probabilistic(1000)                  # read from CC1.h5, the SHA-256 checked first
@@ -550,6 +551,9 @@ model in memory is never changed by saving. `check()` says a data file that is
 missing, another or short of a list; the engine refuses a project dictionary
 with links nobody read (`kompartment.io.datalinks.resolve(project, folder)`
 reads them). The C++ engine and the Julia package read the same files.
+`compress` writes each dataset of at least 16 KB (`datalinks.COMPRESS_FROM`) as one chunk, shuffled and
+deflated, as h5py writes `compression='gzip', shuffle=True`: a sample of doubles comes to some 60-70 % of its
+size, and every engine and the application read it. Without it the file is the application's, byte for byte.
 
 A lookup table can take a sample of curves whole, one per realisation, rather
 than a list on each of its points (see the Guide's *A table's curves, one per

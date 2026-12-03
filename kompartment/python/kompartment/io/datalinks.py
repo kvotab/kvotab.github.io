@@ -507,10 +507,20 @@ def _safe(name: str) -> str:
     return name.replace('/', '%2F') or '_'
 
 
-def write(project: MutableMapping[str, Any], json_path: PathLike, data_path: PathLike) -> bytes:
+#: The size from which ``write(compress=...)`` compresses a dataset: below it the B-tree that points at its one chunk
+#: (some 2.6 KB) would cost more than deflating saves.
+COMPRESS_FROM = 16384
+
+
+def write(project: MutableMapping[str, Any], json_path: PathLike, data_path: PathLike,
+          compress: Optional[int] = None) -> bytes:
     """Moves every list of numbers of ``project`` into a new data file, in place: each list's values become a
     link, and ``data_file`` names the file -- relative to the folder of ``json_path`` where it can be -- with its
     SHA-256. Returns the file's bytes, for the caller to write at ``data_path``.
+
+    ``compress`` (a deflate level, 1 to 9) writes each dataset of at least ``COMPRESS_FROM`` bytes as one chunk,
+    shuffled and deflated, which every engine reads: samples of doubles come to some 60 % of their size. Without it
+    the file is the application's, byte for byte.
 
     A table's curves read whole per realisation move too, each a matrix of its own with a curve per row,
     ``/<collection>/<block>/realisations/<_ | [index]>``.
@@ -546,7 +556,8 @@ def write(project: MutableMapping[str, Any], json_path: PathLike, data_path: Pat
         # Whose list each row is, as a dataset beside the values rather than an attribute: an attribute is one
         # message of at most 64 KB, and a table of thousands of points says more than that.
         hdf5.put(root, [*path, 'rows'], hdf5.dataset([where for _, where in found], hdf5.STR))
-        hdf5.put(root, [*path, 'values'], hdf5.dataset(flat, hdf5.F64, dims=[len(found), width]))
+        hdf5.put(root, [*path, 'values'], hdf5.dataset(flat, hdf5.F64, dims=[len(found), width],
+                                                         compress=_level(compress, len(flat))))
         at = '/' + '/'.join([*path, 'values'])
         for k, (spec, _) in enumerate(found):
             link: Dict[str, Any] = {LINK: at, 'row': k}
@@ -567,11 +578,16 @@ def write(project: MutableMapping[str, Any], json_path: PathLike, data_path: Pat
         for r in rows:
             flat.extend(float(v) for v in r)
         path = [collection, _safe(block), 'realisations', label]
-        hdf5.put(root, path, hdf5.dataset(flat, hdf5.F64, dims=[len(rows), width]))
+        hdf5.put(root, path, hdf5.dataset(flat, hdf5.F64, dims=[len(rows), width], compress=_level(compress, len(flat))))
         spec['values'] = {LINK: '/' + '/'.join(path), 'realisation': 'row'}
     data = hdf5.write_hdf5(root)
     project[DATA_FILE] = {'path': relative_to(data_path, json_path), 'sha256': sha256_of(data)}
     return data
+
+
+def _level(compress: Optional[int], values: int) -> Optional[int]:
+    """The deflate level of a dataset of so many doubles: ``compress`` from ``COMPRESS_FROM`` bytes, else none."""
+    return compress if compress and values * 8 >= COMPRESS_FROM else None
 
 
 def relative_to(data_path: PathLike, json_path: PathLike) -> str:

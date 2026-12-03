@@ -700,7 +700,8 @@ class Model:
         self.settle()
         return dumps(self._raw, indent)
 
-    def save(self, path: PathLike, indent: int = 2, *, data: Union[None, bool, PathLike] = None) -> Path:
+    def save(self, path: PathLike, indent: int = 2, *, data: Union[None, bool, PathLike] = None,
+             compress: Union[None, bool, int] = None) -> Path:
         """Writes the model: ``.json``, ``.json.gz`` or ``.zip`` by the ending --
         or ``.eco``, an Ecolego 6 project, as :meth:`to_eco` makes it; what that
         left out is then in ``model.export_report``.
@@ -716,7 +717,12 @@ class Model:
         file and, for each list, where in it its values are. The model in
         memory is not changed. Without ``data``, lists the model already keeps
         in a data file stay there, the file named from where the model is now
-        saved."""
+        saved.
+
+        ``compress`` (with ``data``) shuffles and deflates the data file's
+        larger datasets, which every engine reads: True for deflate level 4,
+        or a level from 1 to 9. Samples of doubles come to some 60 % of their
+        size; without it the file is the application's, byte for byte."""
         if str(path).lower().endswith('.eco'):
             p = Path(path)
             p.write_bytes(self.to_eco().bytes)
@@ -733,7 +739,8 @@ class Model:
             target = _data_path_beside(path) if data is True else Path(data)
             out = copy.deepcopy(self._raw)
             datalinks.resolve(out, self.data_dir, cache=self._data())
-            blob = datalinks.write(out, path, target)
+            level = 4 if compress is True else (compress or None)
+            blob = datalinks.write(out, path, target, compress=level)
             if blob:
                 target.write_bytes(blob)
         elif isinstance(self._raw.get(datalinks.DATA_FILE), Mapping):

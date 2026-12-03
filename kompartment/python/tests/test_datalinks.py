@@ -316,6 +316,105 @@ class RunsAgree(unittest.TestCase):
             self.assertTrue(np.array_equal(np.asarray(x), np.asarray(y), equal_nan=True))
 
 
+class CompressedDataFiles(unittest.TestCase):
+    """``save(data=True, compress=...)``: the data file's datasets of at least ``COMPRESS_FROM`` bytes one chunk
+    each, shuffled and deflated, which every engine reads as the same lists -- the Python package, the C++ engine
+    and the Julia package run the model as they run it with its data file uncompressed."""
+
+    R = 3000  # lists of 24 KB, which are compressed
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        model = kp.Model.from_dict(_sampled_model(R=self.R))
+        model.save(self.dir / 'plain.json', data=True)
+        model.save(self.dir / 'deflated.json', data=True, compress=True)
+        self.raw = _sampled_model(R=self.R)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_the_larger_datasets_are_deflated_and_read_back_the_same(self):
+        plain, deflated = (self.dir / 'plain.h5').read_bytes(), (self.dir / 'deflated.h5').read_bytes()
+        self.assertLess(len(deflated), len(plain))
+        got = {d['path']: d for d in read_hdf5(deflated)['datasets']}
+        want = {d['path']: d for d in read_hdf5(plain)['datasets']}
+        self.assertEqual(sorted(got), sorted(want))
+        for path, d in want.items():
+            self.assertEqual(got[path]['dims'], d['dims'], path)
+            if d['values'] and isinstance(d['values'][0], str):
+                self.assertEqual(got[path]['values'], d['values'], path)
+            else:
+                self.assertTrue(_same(list(got[path]['values']), list(d['values'])), path)
+        try:
+            import h5py  # libhdf5 reads them too, where it is installed
+        except ImportError:
+            h5py = None
+        if h5py is not None:
+            with h5py.File(self.dir / 'deflated.h5', 'r') as h5:
+                values = h5['parameters/k/values']
+                self.assertEqual((values.compression, values.shuffle), ('gzip', True))
+                self.assertEqual(list(values[0]), list(want['/parameters/k/values']['values']))
+        back = kp.load(self.dir / 'deflated.json')
+        back.inline_data()
+        self.assertEqual([spec['values'] for _, _, spec, _ in datalinks.lists(back.raw)],
+                         [spec['values'] for _, _, spec, _ in datalinks.lists(self.raw)])
+
+    def test_a_level_is_from_1_to_9_and_strings_are_not_compressed(self):
+        from kompartment.io import hdf5
+        for level in (0, 10, 2.5, 'fast'):
+            with self.subTest(level=level), self.assertRaises(hdf5.HDF5Error):
+                hdf5.dataset([1.0, 2.0], hdf5.F64, compress=level)
+        with self.assertRaises(hdf5.HDF5Error):
+            hdf5.dataset(['a'], hdf5.STR, compress=4)
+
+    def test_the_python_package_runs_the_same(self):
+        import numpy as np
+        a = kp.load(self.dir / 'plain.json').run_probabilistic(12, seed=3, compiled=False)
+        b = kp.load(self.dir / 'deflated.json').run_probabilistic(12, seed=3, compiled=False)
+        for x, y in zip(a.values, b.values):
+            self.assertTrue(np.array_equal(np.asarray(x), np.asarray(y), equal_nan=True))
+
+    def _series(self, path):
+        return {d['path']: list(d['values']) for d in read_hdf5(Path(path).read_bytes())['datasets']}
+
+    def test_the_cpp_engine_runs_the_same(self):
+        import importlib.util
+        import subprocess
+        spec = importlib.util.spec_from_file_location('enginesetup', APP / 'enginesetup.py')
+        setup = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(setup)
+        program = setup.cpp_program()
+        if program is None or setup.cpp_state(str(APP / 'cpp'))['stale']:
+            self.skipTest('needs the C++ engine built from this source')
+        out = {}
+        for name in ('plain', 'deflated'):
+            done = subprocess.run([program, str(self.dir / f'{name}.json'), '--probabilistic', '12', '--seed', '3', '--h5',
+                                   str(self.dir / f'{name}.out.h5'), '--want', 'all', '--stamp', '2026-12-03 12:00:00'],
+                                  capture_output=True, text=True, timeout=600)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            out[name] = self._series(self.dir / f'{name}.out.h5')
+        self.assertEqual(out['plain'], out['deflated'])
+
+    def test_the_julia_package_runs_the_same(self):
+        import shutil
+        import subprocess
+        julia = shutil.which('julia')
+        if julia is None or not (APP / 'julia' / 'Project.toml').is_file():
+            self.skipTest('needs Julia and the Julia package')
+        runner = self.dir / 'run.jl'
+        runner.write_text('using Kompartment, Dates\n'
+                          'for (model, out) in ((ARGS[1], ARGS[2]), (ARGS[3], ARGS[4]))\n'
+                          '    p = run_probabilistic(Kompartment.load(model), 12; seed=3)\n'
+                          '    save(p, out; now=DateTime(2026, 12, 3, 12))\n'
+                          'end\n', 'utf-8')
+        args = [str(self.dir / n) for n in ('plain.json', 'plain.jl.h5', 'deflated.json', 'deflated.jl.h5')]
+        done = subprocess.run([julia, f'--project={APP / "julia"}', str(runner), *args], capture_output=True, text=True,
+                              timeout=1800)
+        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+        self.assertEqual(self._series(self.dir / 'plain.jl.h5'), self._series(self.dir / 'deflated.jl.h5'))
+
+
 
 def _curves_model(table, R=12):
     """A model whose table ``g`` is given as ``table`` (its points, perhaps its curves per realisation), as the

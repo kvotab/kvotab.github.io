@@ -20,6 +20,14 @@ and a group of four hundred children is four hundred messages. Every version
 read and written these since 1.8; ``h5py``, ``h5ls``, ``h5dump`` and the
 result browser's h5wasm open them.
 
+**Compressed datasets.** A dataset of numbers given ``compress`` (a deflate
+level, 1 to 9) is written as one chunk, its bytes shuffled and deflated --
+the shuffle and gzip filters, as ``h5py`` writes ``compression='gzip',
+shuffle=True`` -- with a version 1 B-tree pointing at the chunk, allocated
+at libhdf5's default size (``CHUNK_BTREE_K``) so that libhdf5 reads it too.
+Every reader of Kompartment's undoes both filters. The application's writer
+has no such option; without it the bytes are the application's.
+
 **Strings** are variable-length UTF-8 in a global heap collection, pooled:
 ``TRUE`` is in the file once however many datasets say it. A boolean
 attribute is written as the string ``TRUE`` or ``FALSE``, which is what
@@ -51,6 +59,7 @@ import math
 import re
 import struct
 import sys
+import zlib
 from array import array
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
@@ -77,6 +86,17 @@ MSG_LAYOUT = 0x08
 MSG_GROUP_INFO = 0x0a
 MSG_ATTRIBUTE = 0x0c
 MSG_ATTRIBUTE_INFO = 0x15
+MSG_FILTER = 0x0b
+
+#: The filters of a compressed dataset, by their HDF5 numbers: the bytes
+#: shuffled, then deflated (zlib).
+FILTER_DEFLATE = 1
+FILTER_SHUFFLE = 2
+
+#: How many children a chunk index's B-tree node has room for, halved: 32,
+#: libhdf5's default, which a file without a superblock extension keeps.
+#: libhdf5 reads a node at the size this gives whatever it holds.
+CHUNK_BTREE_K = 32
 
 #: A global heap collection has to be at least this big, and every
 #: variable-length string in the file lives in one of them.
@@ -229,15 +249,16 @@ class Dataset:
     """A dataset: values, their :class:`Datatype`, attributes and, for a
     matrix, its dimensions (``{kind: 'dataset', data, dt, attrs, dims}``)."""
 
-    __slots__ = ('data', 'dt', 'attrs', 'dims')
+    __slots__ = ('data', 'dt', 'attrs', 'dims', 'compress')
     kind = 'dataset'
 
     def __init__(self, data: Any, dt: Datatype = F64, attrs: Optional[Dict[str, Any]] = None,
-                 dims: Optional[List[Any]] = None) -> None:
+                 dims: Optional[List[Any]] = None, compress: Optional[int] = None) -> None:
         self.data = data
         self.dt = dt
         self.attrs: Dict[str, Any] = {} if attrs is None else attrs
         self.dims = dims
+        self.compress = compress
 
     def __repr__(self) -> str:
         n = _length(self.data)
@@ -271,7 +292,7 @@ def group(attrs: Optional[Dict[str, Any]] = None) -> Group:
 
 
 def dataset(data: Any, dt: Datatype = F64, attrs: Optional[Dict[str, Any]] = None,
-            dims: Optional[Sequence[Any]] = None) -> Dataset:
+            dims: Optional[Sequence[Any]] = None, compress: Optional[int] = None) -> Dataset:
     """A dataset: values, their type and attributes (``dataset``).
 
     ``data`` is a list (or tuple, ``array.array`` or numpy array) of numbers,
@@ -287,9 +308,18 @@ def dataset(data: Any, dt: Datatype = F64, attrs: Optional[Dict[str, Any]] = Non
     list. A bare number is not a list and gives an empty dataset, as it does in
     the application.
 
+    ``compress`` (a deflate level, 1 to 9) writes a dataset of numbers as one
+    chunk, shuffled and deflated; a dataset with no values, or a scalar, is
+    written as it is.
+
     Raises :class:`HDF5Error` when ``dims`` does not multiply out to the number
-    of values.
+    of values, or ``compress`` is not a level or is given for strings.
     """
+    if compress is not None:
+        if isinstance(compress, bool) or not isinstance(compress, int) or not 1 <= compress <= 9:
+            raise HDF5Error(f'A dataset is compressed at a deflate level from 1 to 9, not {compress!r}')
+        if dt.kind == 'vlenstr':
+            raise HDF5Error('A dataset of strings is not compressed')
     if _is_numpy_array(data):
         if dims is None and data.ndim >= 2:
             dims = [int(d) for d in data.shape]
@@ -305,7 +335,7 @@ def dataset(data: Any, dt: Datatype = F64, attrs: Optional[Dict[str, Any]] = Non
         if want != got:
             shape = '×'.join('' if d is None else js_string(d) for d in dims)
             raise HDF5Error(f'A {shape} dataset holds {js_string(want)} values and was given {got}')
-    return Dataset(data, dt, attrs, dims)
+    return Dataset(data, dt, attrs, dims, compress)
 
 
 def put(root: Group, path: Sequence[str], node: Union[Group, Dataset]) -> Union[Group, Dataset]:
@@ -543,6 +573,58 @@ def _i32_bytes(data: Any) -> bytes:
     return struct.pack(f'<{len(values)}i', *values)
 
 
+def _numeric_bytes(dt: Datatype, data: Any) -> bytes:
+    """The bytes of a dataset of numbers, as the writer lays them out."""
+    if dt.kind == 'float' and dt.size == 8:
+        return _f64_bytes(data)
+    if dt.kind == 'float':
+        return _f32_bytes(data)
+    return _i32_bytes(data)
+
+
+def _shuffle(raw: bytes, size: int) -> bytes:
+    """The shuffle filter: every value's first byte, then every value's
+    second, and so on -- which puts the bytes that differ little together,
+    for the deflate after it."""
+    if size <= 1:
+        return raw
+    return b''.join(raw[k::size] for k in range(size))
+
+
+def _filters_bytes(size: int, level: int) -> bytes:
+    """The filter pipeline message, version 2: shuffle (the size of a value),
+    then deflate (the level), both optional as libhdf5 marks them."""
+    out = [2, 2]
+    for fid, value in ((FILTER_SHUFFLE, size), (FILTER_DEFLATE, level)):
+        out += _le(fid, 2) + _le(1, 2) + _le(1, 2) + _le(value, 4)
+    return bytes(out)
+
+
+def _chunk_btree_size(rank: int) -> int:
+    """A chunk index's B-tree node, at the size libhdf5 reads one: its header
+    (24 bytes), 2K children and 2K + 1 keys of the chunk's filtered size, its
+    filter mask and its offset in each dimension and in the value."""
+    key = 8 + 8 * (rank + 1)
+    return 24 + 2 * CHUNK_BTREE_K * 8 + (2 * CHUNK_BTREE_K + 1) * key
+
+
+def _chunk_btree(out: '_Out', o: '_Object') -> None:
+    """The B-tree of a compressed dataset's one chunk: a leaf (type 1, raw data
+    chunks) with one child, between the chunk's key -- its size, filter mask
+    nothing skipped, offset nought -- and the key past it, as libhdf5 writes
+    the right-hand key; the rest of the node is left zero."""
+    rank = len(o.dims)
+    out.seek(o.btree_addr).bytes(b'TREE').byte(1).byte(0).u16(1).u64(-1).u64(-1)
+    out.u32(len(o.chunk)).u32(0)
+    for _ in range(rank + 1):
+        out.u64(0)
+    out.u64(o.data_addr)
+    out.u32(0).u32(0)
+    for d in o.dims:
+        out.u64(int(d))
+    out.u64(0)
+
+
 # --- the global heap --------------------------------------------------------
 
 class _Strings:
@@ -644,7 +726,7 @@ def _link_size(name_bytes: bytes) -> int:
 
 class _Object:
     __slots__ = ('node', 'name', 'name_bytes', 'attrs', 'addr', 'header_size', 'data_addr',
-                 'data_size', 'children', 'dims', 'ids')
+                 'data_size', 'children', 'dims', 'ids', 'chunk', 'btree_addr', 'btree_size')
 
     def __init__(self, node: Any, name: str, name_bytes: bytes, attrs: List[_Attribute]) -> None:
         self.node = node
@@ -658,6 +740,9 @@ class _Object:
         self.children: List[Tuple[str, bytes, '_Object']] = []
         self.dims: List[Any] = []
         self.ids: List[Tuple[int, int, int]] = []
+        self.chunk: Optional[bytes] = None  # A compressed dataset's one chunk, filtered
+        self.btree_addr = 0
+        self.btree_size = 0
 
 
 def _plan(root: Group) -> Tuple[_Strings, List[int], List[_Object], _Object, int]:
@@ -711,8 +796,15 @@ def _plan(root: Group) -> Tuple[_Strings, List[int], List[_Object], _Object, int
                 o.ids = [strings.add(s) for s in _iterate(data)]
             msgs += (4 + len(_dataspace_bytes(o.dims))
                      + 4 + len(_datatype_bytes(node.dt))
-                     + 4 + 2  # fill value
-                     + 4 + 18)  # layout
+                     + 4 + 2)  # fill value
+            if getattr(node, 'compress', None) is not None and o.data_size and o.dims and node.dt.kind != 'vlenstr':
+                # One chunk, the whole dataset: its bytes shuffled and deflated, and the B-tree pointing at it.
+                o.chunk = zlib.compress(_shuffle(_numeric_bytes(node.dt, data), node.dt.size), node.compress)
+                o.btree_size = _chunk_btree_size(len(o.dims))
+                msgs += 4 + 3 + 8 + 4 * (len(o.dims) + 1)  # layout, chunked
+                msgs += 4 + len(_filters_bytes(node.dt.size, node.compress))
+            else:
+                msgs += 4 + 18  # layout, contiguous
         o.header_size = 14 + msgs
 
     # Where everything goes. The superblock first, then the strings -- they
@@ -730,8 +822,14 @@ def _plan(root: Group) -> Tuple[_Strings, List[int], List[_Object], _Object, int
         if o.node.kind != 'dataset' or not o.data_size:
             continue
         at = -(-at // 8) * 8
-        o.data_addr = at
-        at += o.data_size
+        if o.chunk is not None:
+            o.btree_addr = at
+            at += o.btree_size
+            o.data_addr = at
+            at += len(o.chunk)
+        else:
+            o.data_addr = at
+            at += o.data_size
     assert root_object is not None
     return strings, heap_at, objects, root_object, at
 
@@ -854,7 +952,14 @@ def write_hdf5(root: Group) -> bytes:
             # Version 3, allocated late, with no fill value of its own: every
             # byte of this dataset is written, so there is nothing to fill.
             _message(out, MSG_FILL_VALUE, [3, 2])
-            _message(out, MSG_LAYOUT, [3, 1] + _le(o.data_addr) + _le(o.data_size))
+            if o.chunk is not None:
+                # Version 3, chunked: the B-tree's address, then the chunk's size in each dimension and the size
+                # of one value -- which HDF5 counts as one more dimension.
+                _message(out, MSG_LAYOUT, [3, 2, len(o.dims) + 1] + _le(o.btree_addr)
+                         + [b for d in o.dims for b in _le(d, 4)] + _le(node.dt.size, 4))
+                _message(out, MSG_FILTER, _filters_bytes(node.dt.size, node.compress))
+            else:
+                _message(out, MSG_LAYOUT, [3, 1] + _le(o.data_addr) + _le(o.data_size))
         if o.attrs:
             _message(out, MSG_ATTRIBUTE_INFO, [0, 0] + [255] * 16)
             for a in o.attrs:
@@ -875,6 +980,10 @@ def write_hdf5(root: Group) -> bytes:
     # --- the numbers.
     for o in objects:
         if o.node.kind != 'dataset' or not o.data_size:
+            continue
+        if o.chunk is not None:
+            _chunk_btree(out, o)
+            out.buf[o.data_addr:o.data_addr + len(o.chunk)] = o.chunk
             continue
         out.seek(o.data_addr)
         dt, data = o.node.dt, o.node.data
