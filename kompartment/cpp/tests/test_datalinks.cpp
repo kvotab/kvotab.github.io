@@ -12,13 +12,18 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "check.hpp"
+#include "engine/builder.hpp"
 #include "engine/probabilistic.hpp"
 #include "engine/project.hpp"
+#include "engine/runlog.hpp"
+#include "engine/runner.hpp"
+#include "engine/system.hpp"
 #include "io/datalinks.hpp"
 #include "io/hdf5.hpp"
 #include "io/hdf5read.hpp"
@@ -266,6 +271,214 @@ void test_a_run_is_the_same() {
     CHECK(same(a.samples.data, b.samples.data));
 }
 
+// As the application's test 'a table read whole per realisation runs as the same table with a
+// list on every point, and is no input', the Python package's TablesReadWholePerRealisation and
+// the Julia package's.
+Json curves_model(const Json& table, int R = 12) {
+    Json m = parse_json(R"({
+        "name": "curves",
+        "simulation": {"start_time": 0, "end_time": 60, "output_points": 7, "spacing": "linear", "solver": "ndf",
+                       "rtol": 1e-9, "abstol": 1e-13, "time_unit": "year"},
+        "parameters": [{"name": "k", "unit": "1/year", "value": 0.05, "index_lists": [],
+                        "pdf": {"kind": "unif", "params": {"min": 0.03, "max": 0.07}, "values": null, "trmin": null,
+                                "trmax": null, "inorder": true, "pos": 0}}],
+        "lookups": [{"name": "g", "interpolation": "linear", "index_lists": []}],
+        "compartments": [{"name": "A", "initial": "1", "index_lists": []}, {"name": "B", "initial": "0", "index_lists": []}],
+        "transfers": [{"name": "out", "from": "A", "to": "B", "rate": "k * g", "index_lists": []}]})");
+    m["simulation"].set("iterations", Json(R));
+    for (const auto& [k, v] : table.obj()) m["lookups"][0].set(k, v.copy());
+    return m;
+}
+
+bool same_runs(const ProbabilisticResults& a, const ProbabilisticResults& b) {
+    std::map<std::string, std::size_t> at;
+    for (std::size_t k = 0; k < a.outputs.size(); k++) at[a.outputs[k].get("label").as_string()] = k;
+    if (b.outputs.empty()) return false;
+    for (std::size_t k = 0; k < b.outputs.size(); k++) {
+        auto it = at.find(b.outputs[k].get("label").as_string());
+        if (it == at.end() || !same(b.values[k], a.values[it->second])) return false;
+    }
+    return true;
+}
+
+void test_tables_read_per_realisation() {
+    const int C = 5, R = 12;
+    long long seed = 4;
+    auto next = [&] {
+        seed = (seed * 16807) % 2147483647;
+        return static_cast<double>(seed) / 2147483647;
+    };
+    std::vector<double> at0, at60;
+    for (int i = 0; i < C; i++) at0.push_back(0.5 + next());
+    for (int i = 0; i < C; i++) at60.push_back(1.5 + next());
+    Json rows = Json::array();
+    for (int r = 0; r < C; r++) rows.push(Json::array({Json(at0[r]), Json(1.5), Json(at60[r])}));
+    auto pts = [] { return parse_json("[[0, 1], [30, 1.5], [60, 2]]"); };
+    auto listed = [](const std::vector<double>& v) {
+        Json l = list_of(Json::array(v));
+        l.set("pos", Json(2));
+        return l;
+    };
+    Json on_points = pts();
+    on_points[0].push(listed(at0));
+    on_points[2].push(listed(at60));
+    const Json per_point = curves_model(Json::object({{"points", on_points}}), R);
+    const Json curves = curves_model(Json::object({{"points", pts()}, {"realisations", Json::object({{"values", rows}, {"pos", Json(2)}})}}), R);
+    ProbabilisticOptions o;
+    o.iterations = R;
+    o.seed = 3;
+    o.threads = 1;
+    const ProbabilisticResults a = run_probabilistic(std::make_shared<const Project>(per_point), o);
+    const ProbabilisticResults b = run_probabilistic(std::make_shared<const Project>(curves), o);
+    CHECK_MSG(same_runs(a, b), "the curves do not run as a list on every point");
+    // The table is no input: k is drawn as before, the points have no series.
+    CHECK_EQ(a.inputs.size(), std::size_t{3});
+    CHECK_EQ(b.inputs.size(), std::size_t{1});
+    CHECK_EQ(b.plan.size(), std::size_t{1});
+    CHECK_EQ(json_text(b.stats.get("tables"), 0), std::string(R"([{"name":"g","rows":5,"pos":2}])"));
+    CHECK(!a.stats.has("tables"));
+    bool logged = false;
+    for (const std::string& line : probabilistic_log_lines(b))
+        logged = logged || line == "  table g: a curve per realisation, from curve 3 of 5, back to the first after the last";
+    CHECK_MSG(logged, "the run log does not name the table");
+    {
+        auto project = std::make_shared<const Project>(curves);
+        System sys(project);
+        bool series = false;
+        for (const Json& out : outputs_of(sys, *project)) series = series || out.get("label").as_string().rfind("g [", 0) == 0;
+        CHECK_MSG(!series, "a point of the table has a series");
+    }
+
+    // A model whose only uncertainty is its curves runs; a tornado holds them, and has nothing to swing.
+    Json only = curves.copy();
+    only["parameters"][0].erase("pdf");
+    ProbabilisticOptions four = o;
+    four.iterations = 4;
+    four.seed = 1;
+    CHECK(!run_probabilistic(std::make_shared<const Project>(only), four).values.empty());
+    ProbabilisticOptions swing;
+    swing.threads = 1;
+    swing.tornado = parse_json(R"({"low": 0.05, "high": 0.95})");
+    std::string said;
+    try {
+        run_probabilistic(std::make_shared<const Project>(only), swing);
+    } catch (const std::exception& e) {
+        said = e.what();
+    }
+    CHECK_MSG(said.find("its tables read whole per realisation vary in a probabilistic run") != std::string::npos, said);
+    const ProbabilisticResults ta = run_probabilistic(std::make_shared<const Project>(curves), swing);
+    const ProbabilisticResults tb = run_probabilistic(std::make_shared<const Project>(curves_model(Json::object({{"points", pts()}}), R)), swing);
+    CHECK_MSG(ta.outputs.size() == tb.outputs.size() && same_runs(ta, tb), "the tornado moved the table");
+    // A partial run varies a table by its name, and holds one it does not name at its own curve.
+    ProbabilisticOptions only_k = o;
+    only_k.varied = std::vector<std::string>{"k"};
+    const ProbabilisticResults held = run_probabilistic(std::make_shared<const Project>(curves), only_k);
+    CHECK_MSG(same_runs(held, run_probabilistic(std::make_shared<const Project>(curves_model(Json::object({{"points", pts()}}), R)), only_k)),
+              "a partial run moved the table");
+    CHECK(!held.stats.has("tables"));
+    ProbabilisticOptions with_g = o;
+    with_g.varied = std::vector<std::string>{"k", "g"};
+    CHECK_MSG(same_runs(b, run_probabilistic(std::make_shared<const Project>(curves), with_g)), "naming the table did not vary it");
+
+    // What a builder refuses, naming the table.
+    auto refused = [&](const Json& table) -> std::string {
+        try {
+            System sys(std::make_shared<const Project>(curves_model(table)));
+        } catch (const BuildError& e) {
+            return e.what();
+        } catch (const std::exception& e) {
+            return std::string("not a BuildError: ") + e.what();
+        }
+        return "";
+    };
+    auto with = [&](const char* values, const char* pos = nullptr) {
+        Json real = Json::object({{"values", parse_json(values)}});
+        if (pos) real.set("pos", parse_json(pos));
+        return Json::object({{"points", pts()}, {"realisations", real}});
+    };
+    CHECK_EQ(refused(with("[[1, 2]]")), std::string("g: realisation 1 has 2 values, and the table 3 points."));
+    CHECK_EQ(refused(with(R"([[1, "x", 2]])")), std::string("g: realisation 1 has \"x\" at its point 2, which is not a number."));
+    CHECK_EQ(refused(with("[]")), std::string("g: its realisations hold no curve."));
+    Json spread = with("[[1, 2, 3]]");
+    spread["points"][0].push(list_of(parse_json("[1, 2]")));
+    CHECK_EQ(refused(spread), std::string("g: a table read whole per realisation has no spread on its own points, and its point at 0 has one."));
+    CHECK_EQ(refused(with("[[1, 2, 3]]", "-1")), std::string("g: its realisations start at -1, which is not a whole number of at least 0."));
+    // Beside the points they vary, or not at all.
+    Json apart = curves_model(with("[[1, 2, 3]]"));
+    apart.set("index_lists", parse_json(R"([{"name": "X", "indices": [{"name": "a", "enabled": true}]}])"));
+    apart["lookups"][0].set("index_lists", parse_json(R"(["X"])"));
+    apart["lookups"][0].set("entries", parse_json(R"([{"index": {"X": "a"}, "points": [[0, 5], [30, 6], [60, 7]]}])"));
+    for (std::size_t i = 0; i < apart["compartments"].size(); i++) apart["compartments"][i].set("index_lists", parse_json(R"(["X"])"));
+    apart["transfers"][0].set("index_lists", parse_json(R"(["X"])"));
+    std::string why;
+    try {
+        System sys(std::make_shared<const Project>(apart));
+    } catch (const BuildError& e) {
+        why = e.what();
+    }
+    CHECK_EQ(why, std::string("g: its realisations are not beside the points they vary, at X=a."));
+
+    // In a data file: a matrix, a curve per row or per column, some of them.
+    auto root = h5_group();
+    std::vector<double> by_row, by_column;
+    for (int r = 0; r < C; r++)
+        for (int j = 0; j < 3; j++) by_row.push_back(rows[r][j].as_double());
+    for (int j = 0; j < 3; j++)
+        for (int r = 0; r < C; r++) by_column.push_back(rows[r][j].as_double());
+    h5_put(*root, {"byRow"}, h5_dataset(by_row, H5Type::F64, {}, std::vector<Json>{Json(C), Json(3)}));
+    h5_put(*root, {"byColumn"}, h5_dataset(by_column, H5Type::F64, {}, std::vector<Json>{Json(3), Json(C)}));
+    const std::string bytes = write_hdf5(*root);
+    const fs::path dir = fs::temp_directory_path() / ("kompartment-curves-" + std::to_string(std::rand()));
+    fs::create_directories(dir);
+    {
+        std::ofstream out(dir / "curves.h5", std::ios::binary);
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    }
+    auto linked = [&](const char* link) {
+        Json m = curves.copy();
+        m.set("data_file", Json::object({{"path", Json("curves.h5")}}));
+        m["lookups"][0]["realisations"].set("values", parse_json(link));
+        return m;
+    };
+    auto curves_of = [](const Json& m) { return json_text(m.get("lookups")[0].get("realisations").get("values"), 0); };
+    {
+        std::vector<datalinks::List> found = datalinks::lists(linked(R"({"h5": "/byRow", "realisation": "row"})"));
+        CHECK(found.size() == 1 && found[0].where == "g" && found[0].table);
+    }
+    for (const char* link : {R"({"h5": "/byRow", "realisation": "row"})", R"({"h5": "/byColumn", "realisation": "column"})"}) {
+        Json m = linked(link);
+        CHECK_EQ(datalinks::resolve(m, dir), 1);
+        CHECK_EQ(curves_of(m), json_text(rows, 0));
+    }
+    Json part = linked(R"({"h5": "/byColumn", "realisation": "column", "start": 1, "count": 2})");
+    datalinks::resolve(part, dir);
+    CHECK_EQ(curves_of(part), json_text(Json::array({rows[1], rows[2]}), 0));
+    // Linked, the model runs as with the curves written out.
+    Json run_linked = linked(R"({"h5": "/byRow", "realisation": "row"})");
+    datalinks::resolve(run_linked, dir);
+    CHECK_MSG(same_runs(b, run_probabilistic(std::make_shared<const Project>(run_linked), o)), "the linked curves run otherwise");
+    auto wrong = [&](const char* link, bool named = true) -> std::string {
+        Json m = linked(link);
+        if (!named) m.erase("data_file");
+        try {
+            datalinks::resolve(m, dir);
+        } catch (const datalinks::DataLinkError& e) {
+            return e.what();
+        }
+        return "";
+    };
+    CHECK_EQ(wrong(R"({"h5": "/byRow"})"), std::string("g: its realisations are /byRow in curves.h5, and the link says neither "
+                                                       "\"realisation\": \"row\" nor \"column\": which of its 5\xc3\x97" "3 the realisations are."));
+    CHECK_EQ(wrong(R"({"h5": "/byRow", "realisation": "row", "count": 9})"),
+             std::string("g: its realisations are /byRow in curves.h5, which holds 5 realisations, and the link asks for 9 from "
+                         "realisation 0 (from 0)."));
+    CHECK_EQ(wrong(R"({"h5": "/nothing", "realisation": "row"})"),
+             std::string("g: its realisations are /nothing in curves.h5, which holds no such dataset."));
+    CHECK_EQ(wrong(R"({"h5": "/byRow", "realisation": "row"})", false),
+             std::string("g: its realisations are kept in a data file (/byRow), and the model names none (data_file)."));
+    fs::remove_all(dir);
+}
+
 }  // namespace
 
 int main() {
@@ -274,5 +487,6 @@ int main() {
     test_the_newer_dialects();
     test_the_unread_are_refused();
     test_a_run_is_the_same();
+    test_tables_read_per_realisation();
     return check::summary("test_datalinks");
 }

@@ -2150,9 +2150,11 @@ function openProbabilistic() {
 		onChooseEndpoints: (done) => openEndpoints(
 			() => done(ed.endpoints(state.raw), endpointSeriesCount())),
 		// What varies besides the parameters and table points, for the list of
-		// what will be sampled: the events that draw their occurrences, and the
-		// waste packages' ways of failing, which do not.
-		implicit: implicitInputs(state.raw),
+		// what will be sampled: the events that draw their occurrences, the
+		// tables read whole per realisation (counted from the model as it runs,
+		// its curves read from the data file), and the waste packages' ways of
+		// failing, which do not.
+		implicit: implicitInputs(engineRaw()),
 		// What the sample may come to: a tab's, or this machine's where the
 		// engine chosen beside Run holds it.
 		limits: sampleLimits(),
@@ -15490,7 +15492,13 @@ function checkableRaw(raw) {
 	if (!linksOf(raw).length) return raw;
 	if (dataFileFits(state.dataFile, raw)) return engineRaw(raw);
 	const copy = structuredClone(raw);
-	for (const { spec } of linksOf(copy)) spec.values = [0];
+	// A table's curves stood in for by the one its points give: a curve of
+	// another length is no table's.
+	for (const { spec, table, holder } of linksOf(copy)) {
+		spec.values = table
+			? [(Array.isArray(holder?.points) ? holder.points : []).map((p) => Number(Array.isArray(p) ? p[1] : p?.y))]
+			: [0];
+	}
 	return copy;
 }
 

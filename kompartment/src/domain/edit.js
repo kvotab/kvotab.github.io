@@ -3647,9 +3647,11 @@ export function hasDistributions(project) {
 	// much as a parameter's is: the curve is different in every realisation.
 	// Missed here, the Probabilistic button is not offered at all for a model
 	// whose only uncertainty is in its tables.
+	// So is a table read whole per realisation: each realisation takes a curve
+	// of its own, `realisations` beside the points.
 	for (const l of project?.lookups ?? []) {
-		if (hasPointSpread(l.points)) return true;
-		for (const e of l.entries ?? []) if (hasPointSpread(e.points)) return true;
+		if (hasPointSpread(l.points) || l.realisations) return true;
+		for (const e of l.entries ?? []) if (hasPointSpread(e.points) || e.realisations) return true;
 	}
 	// A disruptive event that draws its occurrences is dice too: every
 	// realisation is a different run even with every parameter fixed.

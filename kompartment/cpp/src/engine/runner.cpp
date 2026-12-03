@@ -662,6 +662,8 @@ std::vector<Json> outputs_of(System& sys, const Project& project) {
     }
     for (const auto& p : b.param_layout) describe_entry(out, sys, *p, "parameter", "P", units);
     for (const auto& pt : b.point_layout) {
+        // A table read whole per realisation: its curve is the realisation's, not an input with a series.
+        if (pt->realisation) continue;
         std::vector<std::string> names;
         for (const auto& d : pt->dims) names.push_back(*pt->index.find(d));
         std::optional<std::string> md = material_dim(sys, pt->dims);

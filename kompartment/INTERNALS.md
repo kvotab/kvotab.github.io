@@ -4254,8 +4254,9 @@ kept in the data file rather than calling it empty. `modelFileFor` writes the
 data file into a `.zip`, the model's `data_file.path` renamed to the entry, and
 the Python and Julia packages read it out of such an archive (`Cache.carry`,
 `carried_data_file`); the `.eco` export, *Save → Data* and the checks of *Apply* (`checkableRaw`,
-which stands a one-value list in for each link when the file is not here) read
-or stand in for the lists; a link (*Share*) is refused.
+which stands a one-value list in for each list's link when the file is not
+here, and the points' own curve for a table's) read or stand in for the lists;
+a link (*Share*) is refused.
 
 **The SHA-256 is of the whole file**, checked before the file is parsed: a data
 file written over, or another run's with the same layout, has the same paths
@@ -4290,7 +4291,45 @@ that carries a list is a sampled input of its own (`lookupPointOutputs`), with
 a column in the design and an input series in the run's results. For release
 curves of tens of thousands of points over a thousand realisations that is
 gigabytes in every engine, whatever the file; a table read whole per
-realisation, as one input, is the way past it.
+realisation is the way past it.
+
+## A table read whole per realisation
+
+`realisations` beside a table's points -- `{values: rows | link, pos}`, on the
+block or on an entry -- gives the table one curve per realisation, a value for
+each point. It is beside the points it varies or nowhere: `holderOf`
+(`src/domain/project.js`) finds which entry, or the block, holds each, and a
+table whose curves and points are held apart is refused.
+
+**Slots, not inputs.** The builder (`src/sim/builder.js`, and
+`realisation_tables` in the Python, Julia and C++ builders) gives every point
+of such a table a slot in `P`, as a point with a spread has, marks it
+`realisation: true`, and lists the table in `realisationTables`: `{name, where,
+index, off, slots, rows, pos, own}`, the rows checked by `realisationRows` (one
+finite number for each point, no spread on the points, `pos` a whole number),
+`own` the points' values. The slots are not in the plan. `applyPoint`
+(`src/sim/probabilistic.js`) writes row `(pos + i) mod R` into them for
+realisation `i` of a sample -- round again past the last, as a list read in
+order is -- before `evaluateInvariant` rebuilds the tables from `P`
+(`refreshTables`); a tornado's points and a sensitivity design's are not
+realisations, and get `own`, as does a table a partial run does not name
+(`varied` names a table by its `where`, `g` or `g [I-129]`; the design's copy
+marks the rest `held`). `lookupPointOutputs` skips the points, so the run
+keeps no series and no input of them: a thousand curves of fifty thousand
+points cost the curves and nothing per point. `stats.tables`, `[{name, rows,
+pos}]` after `groups` and only where there are such tables, says what a sample
+read, and the run log puts it in words. A model whose only uncertainty is its
+tables runs (`designFor` lets an empty plan through for them); a tornado or a
+design over it is refused, having nothing to swing.
+
+**In a data file** the curves are a matrix, and the link says which dimension
+the realisations are -- `{h5, realisation: "row" | "column", start?, count?}`
+-- since a square one cannot say it itself (`rowsOfLink`, `shapeOfLink`).
+`listsOf` yields a table's curves after its holder's points with `table: true`,
+so the walk's order, and with it which link a message names first, is the same
+in all four engines. The Python writer gives each table's curves a matrix of
+their own, R × P by row, `/<collection>/<block>/realisations/_` for the block's
+and `…/[<index>]` for an entry's.
 
 ## Solver naming
 

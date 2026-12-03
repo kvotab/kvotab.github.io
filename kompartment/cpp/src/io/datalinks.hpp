@@ -38,16 +38,20 @@ struct DataLinkError : std::runtime_error {
 
 /// One list of values: its collection, its block's qualified name, the list named for a person
 /// (`Kd_cement [Cs-135, DSI]`, `Release [I-129] @ 1000`), and the spec itself (shared with the
-/// model: setting its values sets the model's).
+/// model: setting its values sets the model's). `table` for a table's curves read whole per
+/// realisation, whose spec is its `realisations` beside the points they vary, `{values: rows |
+/// link, pos}`: a matrix rather than a list, but kept in a data file the same way.
 struct List {
     std::string collection;
     std::string block;
     std::string where;
     Json spec;
+    bool table = false;
 };
 
 /// Every list of values in the model, in the order of the model's collections, as every engine
-/// walks them: a block's `pdf` and its entries', and the points of a lookup table.
+/// walks them: a block's `pdf` and its entries', the points of a lookup table, and then its
+/// curves read whole per realisation.
 std::vector<List> lists(const Json& project);
 
 /// Whether a list's `values` is a link rather than the values.

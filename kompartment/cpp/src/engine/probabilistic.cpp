@@ -407,12 +407,22 @@ SampleDesign design_for(const Project& project, const System& sys, const DesignO
     SampleDesign d;
     d.seed = options.seed;
     d.plan = sampling_plan(project, sys);
+    // The tables read whole per realisation (builder): not in the plan. A curve per realisation is
+    // handed out by its number, as a list read in order is (`apply_realisation`), and a design
+    // that is not a sample holds them.
+    const std::vector<RealisationTable>& tables = sys.builder->realisation_tables;
     bool dice = false;
     for (const auto& D : sys.builder->disruption_layout) {
         const Json& sampled = D->block.get("sampled");
         if (D->timing == "poisson" && !(sampled.is_bool() && !sampled.as_bool())) dice = true;
     }
-    if (d.plan.empty() && !(dice && !has_tornado && !has_gsa)) {
+    if (d.plan.empty() && !tables.empty() && (has_tornado || has_gsa)) {
+        std::string what = has_tornado ? "tornado swings" : "sensitivity design varies";
+        throw ArgumentError("No parameter in this model has a distribution, and a " + what +
+                            " parameters: its tables read whole per realisation vary in a probabilistic run, and a design that is "
+                            "not a sample holds them at the model's own curves.");
+    }
+    if (d.plan.empty() && !((dice || !tables.empty()) && !has_tornado && !has_gsa)) {
         std::string what = has_tornado ? "tornado swings" : "sensitivity design varies";
         std::string tail = dice ? ", and a " + what +
                                       " parameters; the disruptive events are what varies here, and they need a probabilistic run."
@@ -429,6 +439,13 @@ SampleDesign design_for(const Project& project, const System& sys, const DesignO
     std::set<std::string> wanted;
     if (options.varied) wanted.insert(options.varied->begin(), options.varied->end());
     for (std::size_t k = 0; k < plan.size(); k++) d.varies.push_back(!options.varied || wanted.count(d.names[k]) > 0);
+    // A table read whole varies by its name, `g` or `g [Cs-135]`, as an input does: one a partial
+    // run does not name is held at its own curve.
+    if (!tables.empty()) {
+        auto own = std::make_shared<std::vector<RealisationTable>>(tables);
+        for (auto& t : *own) t.held = options.varied && wanted.count(t.where) == 0;
+        d.tables = own;
+    }
 
     if (has_tornado) {
         auto [low, high] = tornado_ends(tornado);
@@ -503,6 +520,15 @@ SampleDesign design_for(const Project& project, const System& sys, const DesignO
     d.stats = Json::object({{"seed", d.seed}, {"latin", Json(options.latin)}, {"sampled", Json(static_cast<long long>(plan.size()))},
                             {"correlated", Json(static_cast<long long>(corr.columns.size()))}, {"correlationAdjusted", Json(corr.adjusted)},
                             {"correlationProblems", Json::array(problems)}, {"groups", groups_json}});
+    // Which tables are read whole per realisation, and how many curves each has: fewer than the
+    // run's realisations, and the first come round again.
+    if (d.tables) {
+        Json listed = Json::array();
+        for (const auto& t : *d.tables)
+            if (!t.held)
+                listed.push(Json::object({{"name", Json(t.where)}, {"rows", Json(static_cast<long long>(t.rows.size()))}, {"pos", Json(t.pos)}}));
+        if (!listed.empty()) d.stats.set("tables", listed);
+    }
     d.iterations = n;
     d.values = std::move(values);
     return d;
@@ -545,6 +571,15 @@ void apply_realisation(System& sys, const SampleDesign& design, const ValueTable
             throw JuliaError("BoundsError", "BoundsError: column " + std::to_string(column + 1) + " of " + std::to_string(eff.realisations));
         sys.P[static_cast<std::size_t>(design.plan[k].slot)] = eff(k, column);
     }
+    // A table read whole per realisation: realisation `i` takes curve `pos + i` of its rows,
+    // round again past the last as a list read in order is. A tornado's points and a sensitivity
+    // design's are not realisations, and hold it at the model's own curve.
+    if (design.tables)
+        for (const auto& t : *design.tables) {
+            const long long R = static_cast<long long>(t.rows.size());
+            const std::vector<double>& row = design.is_designed() || t.held ? t.own : t.rows[static_cast<std::size_t>((t.pos + i) % R)];
+            for (std::size_t j = 0; j < t.slots.size(); j++) sys.P[static_cast<std::size_t>(t.slots[j])] = row[j];
+        }
     sys.evaluate_invariant();
     draw_disruptions(sys, design.seed, i, !design.is_designed());
 }

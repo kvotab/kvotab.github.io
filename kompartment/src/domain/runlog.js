@@ -188,6 +188,12 @@ export function probabilisticLogLines(prob) {
 	out.push(`  sampled inputs: ${s.sampled ?? prob.plan?.length ?? '?'}`);
 	if (s.correlated) out.push(`  correlated inputs: ${s.correlated}${s.correlationAdjusted > 0 ? `, target matrix moved by up to ${s.correlationAdjusted.toFixed(3)} to be achievable` : ''}`);
 	for (const p of s.correlationProblems ?? []) out.push(`  correlation ignored: ${p}`);
+	// A table read whole per realisation: which curve the first realisation
+	// takes, and whether the run comes round to the first curve again.
+	for (const t of s.tables ?? []) {
+		out.push(`  table ${t.name}: a curve per realisation, from curve ${t.pos + 1} of ${t.rows}`
+			+ (t.pos + prob.iterations > t.rows ? ', back to the first after the last' : ''));
+	}
 	if (s.workers > 1) out.push(`  over ${s.workers} workers`);
 	out.push(`  wall clock: ${((s.ms ?? 0) / 1000).toFixed(1)} s`);
 	if (s.failed) {

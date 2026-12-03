@@ -1086,6 +1086,9 @@ export function lookupPointOutputs(layout) {
 	const { materialUnits } = layout;
 	const out = [];
 	for (const pt of layout.lookupPoints ?? []) {
+		// A table read whole per realisation is not a sampled input: its
+		// points have slots, and no series. See ./builder.js.
+		if (pt.realisation) continue;
 		const dims = pt.dims ?? [];
 		const names = dims.map((d) => pt.index?.[d]);
 		const md = materialDim(layout, dims);

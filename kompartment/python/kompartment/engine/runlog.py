@@ -454,6 +454,12 @@ def probabilistic_log_lines(prob: Any) -> List[str]:
                       if _gt(adjusted, 0) else ''))
     for p in _nz(_get(s, 'correlationProblems'), []):
         out.append(f'  correlation ignored: {_s(p)}')
+    # A table read whole per realisation: which curve the first realisation takes, and whether the run comes round
+    # to the first curve again.
+    for t in _nz(_get(s, 'tables'), []):
+        pos, rows = int(_get(t, 'pos')), int(_get(t, 'rows'))
+        again = ', back to the first after the last' if pos + int(_get(prob, 'iterations')) > rows else ''
+        out.append(f"  table {_s(_get(t, 'name'))}: a curve per realisation, from curve {pos + 1} of {rows}{again}")
     if _gt(_get(s, 'workers'), 1):
         out.append(f"  over {_s(_get(s, 'workers'))} workers")
     out.append(f"  wall clock: {_to_fixed(_number(_nz(_get(s, 'ms'), 0)) / 1000, 1)} s")

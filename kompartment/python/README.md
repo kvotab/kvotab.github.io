@@ -551,6 +551,23 @@ missing, another or short of a list; the engine refuses a project dictionary
 with links nobody read (`kompartment.io.datalinks.resolve(project, folder)`
 reads them). The C++ engine and the Julia package read the same files.
 
+A lookup table can take a sample of curves whole, one per realisation, rather
+than a list on each of its points (see the Guide's *A table's curves, one per
+realisation*): `realisations` beside its points, a row per realisation and a
+value per point,
+
+```python
+table['points'] = [[0, 0], [100, 2.1e-6], [1000, 3.4e-7]]
+table['realisations'] = {'values': curves, 'pos': 0}   # curves: R rows of 3, a list or a NumPy array
+```
+
+and realisation `i` takes row `(pos + i) % R`. The table is then no sampled
+input: the run keeps no series of its points, and a tornado or a sensitivity
+design holds it at its points' own curve, as does a partial run that does not
+name it (`varied=['k', 'Release']`, an entry's as `'Release [I-129]'`). `save(data=True)` moves the curves
+into the data file with the lists, a matrix per table, linked as
+`{'h5': path, 'realisation': 'row'}`.
+
 ### The engine behind serve.py
 
 The application's `serve.py` can hand the page's runs to this package instead of

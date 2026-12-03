@@ -46,6 +46,11 @@ std::string waste_label(std::string_view key);
 /// them on a tie, else the block's own (null when it has none).
 Json value_at(const Json& block, std::string_view key, const Tup& tup);
 
+/// Which holds the value `value_at` reads (`holderOf`): the place in the block's entries of the
+/// most specific one that has `key` and fits the tuple, the first of those on a tie, or -1 for
+/// the block itself.
+int holder_of(const Json& block, std::string_view key, const Tup& tup);
+
 /// `value_at(block, key, tup)` as a function of `tup`, with the entries indexed once by
 /// the lists each names: the same answer, quicker for many tuples.
 std::function<Json(const Tup&)> entry_lookup(const Json& block, const std::string& key);

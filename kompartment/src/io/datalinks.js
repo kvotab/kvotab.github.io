@@ -10,7 +10,7 @@
 
 import { readHDF5 } from './hdf5read.js';
 import {
-	DATA_FILE, dataFileOf, dataFileName, linksOf, normPath, valuesOfLink, sliceOfLink, LINK,
+	DATA_FILE, dataFileOf, dataFileName, linksOf, normPath, valuesOfLink, sliceOfLink, rowsOfLink, shapeOfLink, LINK,
 } from '../domain/datalinks.js';
 
 /** The SHA-256 of some bytes, in lowercase hexadecimal as a model writes it. */
@@ -77,7 +77,11 @@ export function resolveFrom(project, file) {
 		throw new Error(`${file.name} is not the data file this model was saved with: its SHA-256 is `
 			+ `${file.sha256}, and the model names ${df.sha256}.`);
 	}
-	for (const { spec, where } of found) spec.values = valuesFromFile(file, spec.values, where);
+	for (const { spec, where, table } of found) {
+		spec.values = table
+			? rowsOfLink(datasetFor(file, spec.values, where, 'its realisations are'), spec.values, where, file.name)
+			: valuesFromFile(file, spec.values, where);
+	}
 	return found.length;
 }
 
@@ -85,7 +89,7 @@ export function resolveFrom(project, file) {
 function needsFile(project, found) {
 	const df = dataFileOf(project);
 	if (!df) {
-		throw new Error(`${found[0].where}: its list is kept in a data file (${found[0].spec.values[LINK]}), `
+		throw new Error(`${found[0].where}: ${found[0].table ? 'its realisations are' : 'its list is'} kept in a data file (${found[0].spec.values[LINK]}), `
 			+ `and the model names none (${DATA_FILE}).`);
 	}
 	return df;
@@ -103,7 +107,10 @@ export function checkFrom(project, file) {
 		throw new Error(`${file.name} is not the data file this model was saved with: its SHA-256 is `
 			+ `${file.sha256}, and the model names ${df.sha256}.`);
 	}
-	for (const { spec, where } of found) sliceOfLink(datasetFor(file, spec.values, where), spec.values, where, file.name);
+	for (const { spec, where, table } of found) {
+		if (table) shapeOfLink(datasetFor(file, spec.values, where, 'its realisations are'), spec.values, where, file.name);
+		else sliceOfLink(datasetFor(file, spec.values, where), spec.values, where, file.name);
+	}
 	return found.length;
 }
 
@@ -113,7 +120,7 @@ export function valuesFromFile(file, link, where) {
 }
 
 /** The dataset a link names, or a refusal saying why it cannot be read. */
-function datasetFor(file, link, where) {
+function datasetFor(file, link, where, what = 'its list is') {
 	const path = normPath(link[LINK]);
 	const got = file.datasets.get(path);
 	if (!got) {
@@ -123,8 +130,8 @@ function datasetFor(file, link, where) {
 		let why;
 		for (let n = parts.length; n > 0 && why == null; n--) why = file.problems.get(parts.slice(0, n).join('/') || '/');
 		throw new Error(why
-			? `${where}: its list is ${path} in ${file.name}, which could not be read: ${why}`
-			: `${where}: its list is ${path} in ${file.name}, which holds no such dataset.`);
+			? `${where}: ${what} ${path} in ${file.name}, which could not be read: ${why}`
+			: `${where}: ${what} ${path} in ${file.name}, which holds no such dataset.`);
 	}
 	return got;
 }

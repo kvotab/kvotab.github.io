@@ -56,6 +56,13 @@ export function isLink(values) {
 
 const isList = (spec) => spec != null && typeof spec === 'object' && spec.kind === 'pg';
 
+/**
+ * A lookup table's curves, one per realisation: `realisations` beside the
+ * points they vary, `{values: rows | link, pos}`. See ../sim/builder.js.
+ */
+export const isTable = (spec) => spec != null && typeof spec === 'object' && !Array.isArray(spec)
+	&& Object.prototype.hasOwnProperty.call(spec, 'values');
+
 function qualified(block) {
 	const name = String(block.name ?? '');
 	return block.system ? `${block.system}.${name}` : name;
@@ -82,8 +89,12 @@ function* pointSpecs(points) {
  * `Kd_cement [Cs-135, DSI]`, `Release [I-129] @ 1000`.
  *
  * A list is where a distribution can be: a block's `pdf` and its entries', and
- * the points of a lookup table (the block's own and its entries'). Values are
- * never walked, so this costs the blocks, not the numbers.
+ * the points of a lookup table (the block's own and its entries'). And a
+ * table's curves read whole per realisation, `realisations` beside the points
+ * they vary, are one too, with `table: true` and `holder`, the block or entry
+ * whose points they are: a matrix rather than a list, but kept in a data file
+ * the same way. Values are never walked, so this costs the blocks, not the
+ * numbers.
  */
 export function* listsOf(project) {
 	for (const collection of COLLECTIONS) {
@@ -96,6 +107,9 @@ export function* listsOf(project) {
 			for (const [spec, at] of pointSpecs(block.points)) {
 				yield { collection, block: name, spec, where: `${name} ${at}` };
 			}
+			if (isTable(block.realisations)) {
+				yield { collection, block: name, spec: block.realisations, where: name, table: true, holder: block };
+			}
 			if (!Array.isArray(block.entries)) continue;
 			for (const entry of block.entries) {
 				if (!entry || typeof entry !== 'object') continue;
@@ -104,15 +118,23 @@ export function* listsOf(project) {
 				for (const [spec, at] of pointSpecs(entry.points)) {
 					yield { collection, block: name, spec, where: `${label} ${at}` };
 				}
+				if (isTable(entry.realisations)) {
+					yield { collection, block: name, spec: entry.realisations, where: label, table: true, holder: entry };
+				}
 			}
 		}
 	}
 }
 
-/** The lists kept in the data file: `{spec, where}` for each whose values are a link. */
+/**
+ * The lists kept in the data file: `{spec, where, table, holder}` for each
+ * whose values are a link (`holder` for a table's curves).
+ */
 export function linksOf(project) {
 	const out = [];
-	for (const { spec, where } of listsOf(project)) if (isLink(spec.values)) out.push({ spec, where });
+	for (const { spec, where, table, holder } of listsOf(project)) {
+		if (isLink(spec.values)) out.push({ spec, where, table: !!table, ...(table ? { holder } : {}) });
+	}
 	return out;
 }
 
@@ -175,6 +197,60 @@ function whole(link, key, said) {
 export function valuesOfLink(dataset, link, where, fileName) {
 	const { first, count } = sliceOfLink(dataset, link, where, fileName);
 	return Array.from(dataset.values.subarray(first, first + count));
+}
+
+/**
+ * A table's curves a link takes of a dataset that has been read: one plain
+ * array per realisation. The dataset is a matrix, and the link says which of
+ * its dimensions the realisations are -- `"realisation": "row"`, a curve per
+ * row, or `"column"`, a curve per column -- since a square one cannot say it
+ * itself; `start` and `count` take a run of the realisations. Throws, naming
+ * `where` and the file, when the dataset does not have what the link asks for.
+ */
+export function rowsOfLink(dataset, link, where, fileName) {
+	const { first, count, along, width, dims } = shapeOfLink(dataset, link, where, fileName);
+	const { values } = dataset;
+	const out = new Array(count);
+	for (let r = 0; r < count; r++) {
+		const at = first + r;
+		if (along === 'row') {
+			out[r] = Array.from(values.subarray(at * width, (at + 1) * width));
+		} else {
+			const row = new Array(width);
+			for (let j = 0; j < width; j++) row[j] = values[j * dims[1] + at];
+			out[r] = row;
+		}
+	}
+	return out;
+}
+
+/**
+ * The realisations a link takes of a matrix, `{first, count, along, width}`,
+ * checked as `rowsOfLink` checks them but copying nothing.
+ */
+export function shapeOfLink(dataset, link, where, fileName) {
+	const path = normPath(link[LINK]);
+	const said = `${where}: its realisations are ${path} in ${fileName}`;
+	const { values, dims } = dataset;
+	if (!ArrayBuffer.isView(values)) throw new Error(`${said}, which holds text, not numbers.`);
+	if (dims.length !== 2) {
+		throw new Error(`${said}, which has ${dims.length === 1 ? 'one dimension' : `${dims.length} dimensions`}: `
+			+ "a table's realisations are a matrix, a curve per row or per column.");
+	}
+	const along = link.realisation;
+	if (along !== 'row' && along !== 'column') {
+		throw new Error(`${said}, and the link says neither "realisation": "row" nor "column": which of its `
+			+ `${dims[0]}×${dims[1]} the realisations are.`);
+	}
+	const total = along === 'row' ? dims[0] : dims[1];
+	const width = along === 'row' ? dims[1] : dims[0];
+	const start = whole(link, 'start', said) ?? 0;
+	const count = whole(link, 'count', said) ?? total - start;
+	if (start > total || count < 1 || start + count > total) {
+		throw new Error(`${said}, which holds ${total} realisations, and the link asks for ${count} from `
+			+ `realisation ${start} (from 0).`);
+	}
+	return { first: start, count, along, width, dims };
 }
 
 /**

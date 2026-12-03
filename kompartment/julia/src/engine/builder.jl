@@ -499,6 +499,9 @@ mutable struct Builder
     param_layout::Vector{Entry}
     param_by_name::Dict{String,Entry}
     point_layout::Vector{Entry}
+    # The tables read whole per realisation (`realisationTables`): each one's name, `where`, slots of its points,
+    # curves, first curve (`pos`) and the model's own curve, for a design that holds them.
+    realisation_tables::Vector{Any}
     points_by_entry::Dict{Tuple{String,Int},Vector{Entry}}
     nparam::Int
     P::Vector{Float64}
@@ -744,13 +747,42 @@ function _layout_parameters!(b::Builder)
     end
     b.param_by_name = Dict(p.name => p for p in b.param_layout)
     b.point_layout = Entry[]
+    # A table whose curves come whole, one per realisation (`realisations` beside its points): every point gets a
+    # slot, as a point with a spread does, and a realisation writes the whole row into them (`_pb_apply!`). Not a
+    # sampled input: the slots are not in the plan, and the run keeps no series of them.
+    b.realisation_tables = Any[]
     for lk in project.blocks["lookups"]
         dims = dims_of(b, lk)
         w = width(space, dims)
         points_at = entry_lookup(lk, "points")
+        real_at = entry_lookup(lk, "realisations")
         for off in 0:w-1
             tup = entry_tuple(b, lk, dims, off)
             points = something(points_at(tup), Any[])
+            real = real_at(tup)
+            if real !== nothing
+                name = lk["qname"]
+                shown = String[js_str(v) for v in values(tup)]
+                where = isempty(shown) ? name : "$name [$(join(shown, ", "))]"
+                # Which entry, said as the builder says it of a table's other faults.
+                at = isempty(dims) ? "" : ", at $(describe_tuple(tup))"
+                holder_of(lk, "realisations", tup) === holder_of(lk, "points", tup) ||
+                    throw(BuildError("its realisations are not beside the points they vary$at.", name))
+                rows = _realisation_rows(real, points, at, name)
+                slots = Int[]
+                for (i, pt) in enumerate(points)
+                    push!(b.point_layout, Entry(name=name, kind="point", block=lk, dims=dims, index=tup, off=off,
+                                                point=i - 1, at=_builder_number(pt[1]), value=_builder_number(pt[2]),
+                                                spec=nothing, realisation=true, slot=n, tab=-1, row=-1))
+                    push!(slots, n)
+                    n += 1
+                end
+                pos = get(real, "pos", nothing)
+                push!(b.realisation_tables, (name=name, where=where, index=tup, off=off, slots=slots, rows=rows,
+                                             pos=pos === nothing ? 0 : Int(pos),
+                                             own=Float64[_builder_number(pt[2]) for pt in points]))
+                continue
+            end
             for (i, pt) in enumerate(points)
                 spec = (pt isa AbstractVector && length(pt) > 2) ? pt[3] : nothing
                 js_truthy(spec) || continue
@@ -785,6 +817,46 @@ end
 
 """The Python engine's `_js_number`: `Number(v)`, text by JavaScript's grammar."""
 _builder_number(v) = v === nothing ? 0.0 : js_number_of(v)
+
+"""`typeof v === 'number' && Number.isFinite(v)`."""
+_builder_finite(v) = v isa Real && !(v isa Bool) && isfinite(v)
+
+"""
+A table's curves per realisation, checked against its points (`realisationRows`): one row a realisation, a finite
+number for every point. Its points carry no spread of their own -- a curve read whole is the realisation's, point by
+point.
+"""
+function _realisation_rows(real, points, at, block)
+    rows = real isa AbstractDict ? get(real, "values", nothing) : nothing
+    if rows !== nothing && !(rows isa AbstractVector || rows isa AbstractMatrix)
+        throw(BuildError("its realisations are not a list of curves$at.", block))
+    end
+    (rows === nothing || size(rows, 1) == 0) && throw(BuildError("its realisations hold no curve$at.", block))
+    rows isa AbstractMatrix && (rows = [rows[r, :] for r in axes(rows, 1)])
+    n = length(points)
+    out = Vector{Vector{Float64}}(undef, length(rows))
+    for (r, row) in enumerate(rows)
+        len = row isa AbstractVector ? length(row) : 0
+        len == n || throw(BuildError("realisation $r has $len value$(len == 1 ? "" : "s"), and the table $n " *
+                                     "point$(n == 1 ? "" : "s")$at.", block))
+        for j in 1:n
+            _builder_finite(row[j]) ||
+                throw(BuildError("realisation $r has $(json_text(row[j]; indent=0)) at its point $j, which is not a " *
+                                 "number$at.", block))
+        end
+        out[r] = Float64[row[j] for j in 1:n]
+    end
+    spread = findfirst(pt -> pt isa AbstractVector && length(pt) > 2 && js_truthy(pt[3]), points)
+    spread === nothing ||
+        throw(BuildError("a table read whole per realisation has no spread on its own points, and its point at " *
+                         "$(js_number(_builder_number(points[spread][1]))) has one$at.", block))
+    pos = get(real, "pos", nothing)
+    if pos !== nothing && !(_builder_finite(pos) && isinteger(pos) && pos >= 0)
+        throw(BuildError("its realisations start at $(json_text(pos; indent=0)), which is not a whole number of at " *
+                         "least 0$at.", block))
+    end
+    return out
+end
 
 function _layout_tables!(b::Builder)
     project, space = b.project, b.space

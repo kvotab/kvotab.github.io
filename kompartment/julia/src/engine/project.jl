@@ -70,7 +70,7 @@ const VALUE_KEYS = Dict{String,Vector{String}}(
     "expression" => ["equation"],
     "parameter" => ["value", "pdf"],
     "inflow" => ["rate"],
-    "lookup" => ["points"],
+    "lookup" => ["points", "realisations"],
     "index_reduction" => ["target"],
     "block_reduction" => ["targets"],
     "min_max" => ["target", "reset_trigger", "start_trigger", "stop_trigger"],
@@ -147,6 +147,34 @@ function value_at(block, key, tup)
     end
     best_score >= 0 && return best
     return get(block, key, nothing)
+end
+
+"""
+    holder_of(block, key, tup) -> entry or block
+
+Which holds the value `value_at` reads (`holderOf`): the most specific entry
+that has `key` and fits the tuple, the first of those on a tie, or the block.
+"""
+function holder_of(block, key, tup)
+    best = nothing
+    best_score = -1
+    for entry in something(get(block, "entries", nothing), Any[])
+        haskey(entry, key) || continue
+        score = 0
+        ok = true
+        for (list_name, index_name) in something(get(entry, "index", nothing), JDict())
+            if get(tup, list_name, nothing) != index_name
+                ok = false
+                break
+            end
+            score += 1
+        end
+        if ok && score > best_score
+            best_score = score
+            best = entry
+        end
+    end
+    return best_score >= 0 ? best : block
 end
 
 """

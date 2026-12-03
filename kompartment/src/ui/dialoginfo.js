@@ -30,6 +30,9 @@ const TOPICS = {
 		}, {
 			text: 'It says what the run will cost before it starts — values drawn, series kept, memory, '
 				+ 'and a time measured from the run already made — and refuses one that will not fit.',
+		}, {
+			text: '**What will be sampled** lists the inputs, and any lookup table read whole per '
+				+ 'realisation: each realisation takes a curve of its own from it, the first again after the last.',
 		}],
 		more: 'A probabilistic run',
 	},

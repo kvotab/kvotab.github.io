@@ -58,10 +58,11 @@ export function howLong(ms) {
  * @param {(choice: object) => void} opts.onRun
  * @param {(() => void)|null} [opts.onDiscard] throws away the sample already
  *   held, where there is one. Null when there is not.
- * @param {Array<{name: string, what: string, drawn: boolean}>} [opts.implicit]
+ * @param {Array<{name: string, kind?: string, what: string, drawn: boolean, rows?: number|null, pos?: number}>} [opts.implicit]
  *   what else varies, or could be taken to: the disruptive events that draw
- *   their occurrences, and the failure laws of waste packages, which do not
- *   -- see `implicitInputs` in ../domain/uncertainty.js
+ *   their occurrences, the lookup tables read whole per realisation, and the
+ *   failure laws of waste packages, which do not -- see `implicitInputs` in
+ *   ../domain/uncertainty.js
  * @param {{most: number, asked: number, engine: string|null, memory: number|null}} [opts.limits]
  *   what the sample may come to: a tab's (`MOST_BYTES`, `MOST_BYTES_ASKED`),
  *   or, where an engine on this machine will hold it, the machine's
@@ -86,8 +87,10 @@ export function openProbabilisticDialog({
 	// Which of the sampled inputs actually vary. `null` is all of them, which
 	// is the ordinary run; a set is a *partial* run -- see the note beside the
 	// control below. Remembered on the model, the way the realisation count
-	// and the seed are, so a comparison can be repeated.
-	const everything = plan.map(slotName);
+	// and the seed are, so a comparison can be repeated. A lookup table read
+	// whole per realisation is one by its name, held at its own curve when
+	// it is not ticked.
+	const everything = [...plan.map(slotName), ...implicit.filter((x) => x.kind === 'table').map((x) => x.name)];
 	let varied = Array.isArray(simulation?.partial)
 		? new Set(simulation.partial.filter((n) => everything.includes(n)))
 		: null;
@@ -184,8 +187,13 @@ export function openProbabilisticDialog({
 				inputParams.size ? counted(inputParams.size, 'parameter', 'parameters') : null,
 				inputTables.size ? counted(inputTables.size, 'lookup table', 'lookup tables') : null,
 			].filter(Boolean).join(' and ');
-			// The disruptive events whose occurrences each realisation draws.
-			const drawnEvents = implicit.filter((x) => x.drawn).length;
+			// The disruptive events whose occurrences each realisation draws, and
+			// the tables whose curves it takes whole.
+			const drawnEvents = implicit.filter((x) => x.drawn && x.kind !== 'table').length;
+			const curves = implicit.filter((x) => x.kind === 'table' && (!varied || varied.has(x.name)));
+			// A table with fewer curves than the run has realisations, from where
+			// it starts: the first come round again after the last.
+			const round = curves.filter((x) => x.rows != null && (x.pos ?? 0) + iterations > x.rows);
 			const summary = el('div', { className: 'prob-summary' },
 				plan.length
 					? el('p', {},
@@ -197,8 +205,20 @@ export function openProbabilisticDialog({
 							: '.')
 					// A model whose only dice are its random events has no value
 					// to draw, and said "0 values drawn … from ." for it.
-					: el('p', {}, 'No value is drawn from a distribution: each realisation draws the '
-						+ `occurrences of ${counted(drawnEvents, 'disruptive event', 'disruptive events')}.`),
+					: el('p', {}, drawnEvents
+						? 'No value is drawn from a distribution: each realisation draws the '
+							+ `occurrences of ${counted(drawnEvents, 'disruptive event', 'disruptive events')}.`
+						: 'No value is drawn from a distribution.'),
+				curves.length
+					? el('p', {},
+						el('b', {}, counted(curves.length, 'lookup table', 'lookup tables')),
+						` read whole per realisation: each realisation takes a curve of its own `
+						+ `from ${curves.length === 1 ? 'it' : 'each'}, in order.`)
+					: null,
+				...round.map((x) => el('p', { className: 'hint' },
+					`${x.name} has ${counted(x.rows, 'curve', 'curves')}${x.pos ? ` from curve ${x.pos + 1}` : ''} `
+					+ `for ${counted(iterations, 'realisation', 'realisations')}: after the last, the first `
+					+ 'come round again.')),
 				el('p', {},
 					el('b', {}, `${iterations.toLocaleString()} realisation${iterations === 1 ? '' : 's'}`),
 					` of `,
@@ -360,7 +380,7 @@ export function openProbabilisticDialog({
 			// every other input takes exactly the numbers it took in the full
 			// run. See `streamFor` in ../domain/sample.js, which is what makes
 			// this a comparison rather than a second experiment.
-			if (plan.length > 1) {
+			if (everything.length > 1) {
 				const box = el('input', { type: 'checkbox', checked: showPartial });
 				box.addEventListener('change', () => {
 					showPartial = box.checked;
@@ -540,10 +560,12 @@ export function openProbabilisticDialog({
 				for (const x of implicit) {
 					list.append(el('div', { className: `prob-item prob-implicit${x.drawn ? '' : ' is-not-drawn'}` },
 						el('code', {}, x.name),
-						el('span', {}, x.drawn
-							? `${x.what} — its occurrences, drawn for each realisation`
-							: `${x.what} — not drawn: every realisation follows the expected failure `
-								+ 'curve. A spread on its scale or shape is a parameter that is.')));
+						el('span', {}, x.kind === 'table'
+							? `lookup table read whole — ${x.what}, a curve of its own in each realisation`
+							: x.drawn
+								? `${x.what} — its occurrences, drawn for each realisation`
+								: `${x.what} — not drawn: every realisation follows the expected failure `
+									+ 'curve. A spread on its scale or shape is a parameter that is.')));
 				}
 				body.append(el('details', { className: 'prob-plan' },
 					el('summary', {}, 'What will be sampled'), list));

@@ -645,6 +645,8 @@ end
 function lookup_point_outputs(sys::System, units)
     out = JDict[]
     for pt in sys.builder.point_layout
+        # A table read whole per realisation: its curve is the realisation's, not an input with a series.
+        get(pt, :realisation, false) === true && continue
         dims = pt.dims
         names = [pt[:index][d] for d in dims]
         md = _material_dim(sys, dims)

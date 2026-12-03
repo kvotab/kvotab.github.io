@@ -154,6 +154,7 @@ struct Entry {
     int point = 0;
     double at = 0, value = 0;
     Json spec;
+    bool realisation = false;               // a point of a table read whole per realisation
     int slot = -1;
     int tab = -1;
     int row = -1;
@@ -307,6 +308,21 @@ struct Located {
 
 using Positions = std::vector<std::vector<int>>;
 
+/// A table whose curves come whole, one per realisation (`realisationTables`): `realisations`
+/// beside its points. Its points' slots, the curves, the first curve a run takes (`pos`, from 0),
+/// and the model's own curve, for a design that holds them.
+struct RealisationTable {
+    std::string name, where;
+    Tup index;
+    int off = 0;
+    std::vector<int> slots;
+    std::vector<std::vector<double>> rows;
+    long long pos = 0;
+    std::vector<double> own;
+    /// Held at `own` in a partial run that does not name it (`where`): set on a design's copy.
+    bool held = false;
+};
+
 /// Everything `buildSystem` works out for a project.
 class Builder {
 public:
@@ -333,6 +349,7 @@ public:
     std::vector<EntryPtr> param_layout;
     std::unordered_map<std::string, EntryPtr> param_by_name;
     std::vector<EntryPtr> point_layout;
+    std::vector<RealisationTable> realisation_tables;
     std::map<std::pair<std::string, int>, std::vector<EntryPtr>> points_by_entry;
     int nparam = 0;
     std::vector<double> P;

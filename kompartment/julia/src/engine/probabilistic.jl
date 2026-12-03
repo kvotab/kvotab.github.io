@@ -131,9 +131,14 @@ struct SampleDesign
     seed::Any
     stats::OrderedDict{String,Any}
     gsa_design::Any                 # a sensitivity design's own (`build_design`), or nothing
+    tables::Vector{Any}             # the tables read whole per realisation (`realisation_tables`)
 end
 SampleDesign(plan, names, best, varies, iterations, values, seed, stats) =
-    SampleDesign(plan, names, best, varies, iterations, values, seed, stats, nothing)
+    SampleDesign(plan, names, best, varies, iterations, values, seed, stats, nothing, Any[])
+SampleDesign(plan, names, best, varies, iterations, values, seed, stats, gsa_design) =
+    SampleDesign(plan, names, best, varies, iterations, values, seed, stats, gsa_design, Any[])
+_pb_with_tables(d::SampleDesign, tables) =
+    SampleDesign(d.plan, d.names, d.best, d.varies, d.iterations, d.values, d.seed, d.stats, d.gsa_design, tables)
 
 is_tornado(d::SampleDesign) = haskey(d.stats, "tornado")
 is_gsa(d::SampleDesign) = haskey(d.stats, "gsa")
@@ -179,9 +184,18 @@ function design_for(project::Project, sys::System; seed=1, iterations=nothing, l
     tornado = _pb_truthy_opt(tornado) ? tornado : nothing
     gsa = _pb_truthy_opt(gsa) ? gsa : nothing
     plan = sampling_plan(project, sys)
+    # The tables read whole per realisation (builder.jl): not in the plan. A curve per realisation is handed out by
+    # its number, as a list read in order is (`_pb_apply!`), and a design that is not a sample holds them.
+    tables = Vector{Any}(sys.builder.realisation_tables)
     dice = any(D -> D[:timing] == "poisson" && get(D.block, "sampled", nothing) !== false,
                sys.builder.disruption_layout)
-    if isempty(plan) && !(dice && tornado === nothing && gsa === nothing)
+    if isempty(plan) && !isempty(tables) && (tornado !== nothing || gsa !== nothing)
+        what = tornado !== nothing ? "tornado swings" : "sensitivity design varies"
+        throw(ArgumentError("No parameter in this model has a distribution, and a $what parameters: its tables " *
+                            "read whole per realisation vary in a probabilistic run, and a design that is not a " *
+                            "sample holds them at the model's own curves."))
+    end
+    if isempty(plan) && !((dice || !isempty(tables)) && tornado === nothing && gsa === nothing)
         what = tornado !== nothing ? "tornado swings" : "sensitivity design varies"
         tail = dice ? ", and a $what parameters; the disruptive events are what varies here, and they need " *
                       "a probabilistic run." :
@@ -193,6 +207,9 @@ function design_for(project::Project, sys::System; seed=1, iterations=nothing, l
     best = Float64[sys.P[e["slot"]+1] for e in plan]
     wanted = varied === nothing ? nothing : Set{String}(_pb_py_str(v) for v in varied)
     varies = Bool[wanted === nothing || names[k] in wanted for k in eachindex(plan)]
+    # A table read whole varies by its name, `g` or `g [Cs-135]`, as an input does: one a partial run does not name
+    # is held at its own curve.
+    tables = Any[merge(t, (held=wanted !== nothing && !(t.where in wanted),)) for t in tables]
     if tornado !== nothing
         low, high = _pb_tornado_ends(tornado)
         swung = Int[k for k in eachindex(plan) if varies[k]]
@@ -208,9 +225,9 @@ function design_for(project::Project, sys::System; seed=1, iterations=nothing, l
         stats = OrderedDict{String,Any}("seed" => seed, "latin" => false, "sampled" => length(plan),
                                         "tornado" => OrderedDict{String,Any}("low" => low, "high" => high,
                                                                              "swung" => swung))
-        return SampleDesign(plan, names, best, varies, n, values, seed, stats)
+        return SampleDesign(plan, names, best, varies, n, values, seed, stats, nothing, tables)
     end
-    gsa === nothing || return _pb_gsa_design(project, plan, names, best, varies, seed, gsa)
+    gsa === nothing || return _pb_with_tables(_pb_gsa_design(project, plan, names, best, varies, seed, gsa), tables)
     count = iterations === nothing ? 100.0 : Float64(iterations)
     n = max(1, Int(floor(count + 0.5)))
     draws = Vector{Float64}[uniforms(n, stream_for(seed, something(sample_group(e), names[k])); latin=latin)
@@ -243,7 +260,11 @@ function design_for(project::Project, sys::System; seed=1, iterations=nothing, l
                                     "correlated" => length(corr.columns), "correlationAdjusted" => corr.adjusted,
                                     "correlationProblems" => problems,
                                     "groups" => [OrderedDict{String,Any}("name" => g, "members" => m) for (g, m) in groups])
-    return SampleDesign(plan, names, best, varies, n, values, seed, stats)
+    # Which tables are read whole per realisation, and how many curves each has: fewer than the run's realisations,
+    # and the first come round again.
+    any(t -> !t.held, tables) && (stats["tables"] = [OrderedDict{String,Any}("name" => t.where, "rows" => length(t.rows),
+                                                                             "pos" => t.pos) for t in tables if !t.held])
+    return SampleDesign(plan, names, best, varies, n, values, seed, stats, nothing, tables)
 end
 
 """
@@ -404,6 +425,15 @@ function _pb_apply!(sys::System, design::SampleDesign, eff::Matrix{Float64}, col
     P = sys.P
     for (k, e) in enumerate(design.plan)
         P[e["slot"]+1] = eff[k, column]
+    end
+    # A table read whole per realisation (builder.jl): realisation `i` takes curve `pos + i` of its rows, round again
+    # past the last as a list read in order is. A tornado's points and a sensitivity design's are not realisations,
+    # and hold it at the model's own curve, as a partial run holds one it does not vary.
+    for t in design.tables
+        row = is_designed(design) || t.held ? t.own : t.rows[mod(t.pos + i, length(t.rows))+1]
+        for (j, slot) in enumerate(t.slots)
+            P[slot+1] = row[j]
+        end
     end
     evaluate_invariant!(sys)
     draw_disruptions!(sys, design.seed, i; sample=!is_designed(design))

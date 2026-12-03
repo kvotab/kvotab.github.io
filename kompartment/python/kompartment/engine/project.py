@@ -101,7 +101,8 @@ VALUE_KEYS: Dict[str, Sequence[str]] = {
     'expression': ('equation',),
     'parameter': ('value', 'pdf'),
     'inflow': ('rate',),
-    'lookup': ('points',),
+    # `realisations` beside the points they vary: the table's curves, one per realisation (builder.py).
+    'lookup': ('points', 'realisations'),
     'index_reduction': ('target',),
     'block_reduction': ('targets',),
     'min_max': ('target', 'reset_trigger', 'start_trigger', 'stop_trigger'),

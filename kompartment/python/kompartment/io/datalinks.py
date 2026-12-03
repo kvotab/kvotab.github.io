@@ -113,6 +113,12 @@ def _point_specs(points: Any) -> Iterator[Tuple[MutableMapping[str, Any], str]]:
             yield p['pdf'], f"@ {_number_text(p.get('x'))}"
 
 
+def _is_table_spec(spec: Any) -> bool:
+    """A lookup table's curves, one per realisation: ``realisations`` beside the points they vary, ``{values: rows |
+    link, pos}`` (``isTable``)."""
+    return isinstance(spec, MutableMapping) and 'values' in spec
+
+
 def lists(project: Mapping[str, Any]) -> Iterator[Tuple[str, str, MutableMapping[str, Any], str]]:
     """Every list of values in the model: ``(collection, block, spec, where)``, where ``block`` is the block's
     qualified name and ``where`` names the list for a person -- ``'Kd_cement [Cs-135, DSI]'``,
@@ -120,8 +126,24 @@ def lists(project: Mapping[str, Any]) -> Iterator[Tuple[str, str, MutableMapping
 
     A list is where a distribution can be: a block's ``pdf`` and its entries', and the points of a lookup table
     (the block's own and its entries'). Values are never walked, so this costs the blocks and their entries,
-    not the numbers.
+    not the numbers. A table's curves read whole per realisation are :func:`tables`.
     """
+    for collection, block, spec, where, table in _walk(project):
+        if not table:
+            yield collection, block, spec, where
+
+
+def tables(project: Mapping[str, Any]) -> Iterator[Tuple[str, str, MutableMapping[str, Any], str]]:
+    """Every table's curves read whole per realisation: ``(collection, block, spec, where)``, ``spec`` the
+    ``realisations`` beside the points they vary, ``{values: rows | link, pos}``."""
+    for collection, block, spec, where, table in _walk(project):
+        if table:
+            yield collection, block, spec, where
+
+
+def _walk(project: Mapping[str, Any]) -> Iterator[Tuple[str, str, MutableMapping[str, Any], str, bool]]:
+    """The lists and the tables' curves, in the order every engine walks them (``listsOf``): a holder's ``pdf``, its
+    points' spreads, then its curves per realisation; the block, then its entries."""
     for collection in COLLECTIONS:
         blocks = project.get(collection)
         if not isinstance(blocks, list):
@@ -131,9 +153,11 @@ def lists(project: Mapping[str, Any]) -> Iterator[Tuple[str, str, MutableMapping
                 continue
             name = _qualified(block)
             if _is_list_spec(block.get('pdf')):
-                yield collection, name, block['pdf'], name
+                yield collection, name, block['pdf'], name, False
             for spec, at in _point_specs(block.get('points')):
-                yield collection, name, spec, f'{name} {at}'
+                yield collection, name, spec, f'{name} {at}', False
+            if _is_table_spec(block.get('realisations')):
+                yield collection, name, block['realisations'], name, True
             entries = block.get('entries')
             if not isinstance(entries, list):
                 continue
@@ -142,14 +166,21 @@ def lists(project: Mapping[str, Any]) -> Iterator[Tuple[str, str, MutableMapping
                     continue
                 label = f"{name} [{_index_label(entry.get('index'))}]"
                 if _is_list_spec(entry.get('pdf')):
-                    yield collection, name, entry['pdf'], label
+                    yield collection, name, entry['pdf'], label, False
                 for spec, at in _point_specs(entry.get('points')):
-                    yield collection, name, spec, f'{label} {at}'
+                    yield collection, name, spec, f'{label} {at}', False
+                if _is_table_spec(entry.get('realisations')):
+                    yield collection, name, entry['realisations'], label, True
 
 
 def links(project: Mapping[str, Any]) -> List[Tuple[MutableMapping[str, Any], str]]:
-    """The lists kept in the data file: ``(spec, where)`` for each whose ``values`` is a link."""
-    return [(spec, where) for _, _, spec, where in lists(project) if is_link(spec.get('values'))]
+    """The lists kept in the data file: ``(spec, where)`` for each whose ``values`` is a link -- a table's curves
+    read per realisation among them, whose spec is its ``realisations`` (no ``kind``)."""
+    return [(spec, where) for _, _, spec, where, _ in _walk(project) if is_link(spec.get('values'))]
+
+
+def _is_table_link(spec: Mapping[str, Any]) -> bool:
+    return spec.get('kind') != 'pg'
 
 
 def data_file(project: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
@@ -216,6 +247,43 @@ class DataFile:
             if why is not None:
                 return why
         return None
+
+    def rows(self, link: Mapping[str, Any], where: str) -> List[List[float]]:
+        """A table's curves a link takes (``rowsOfLink``): one list per realisation, from a matrix whose rows (or
+        columns, ``"realisation": "column"``) are the realisations; ``start`` and ``count`` a run of them."""
+        values, dims, first, count, along, width = self._shape(link, where)
+        if along == 'row':
+            return [values[(first + r) * width:(first + r + 1) * width].tolist() for r in range(count)]
+        return [[float(values[j * dims[1] + first + r]) for j in range(width)] for r in range(count)]
+
+    def _shape(self, link: Mapping[str, Any], where: str) -> Tuple[Any, List[int], int, int, str, int]:
+        path = _norm(link[LINK])
+        said = f'{where}: its realisations are {path} in {self.name}'
+        got = self.datasets.get(path)
+        if got is None:
+            why = self.why_not(path)
+            raise DataLinkError(f'{said}, which could not be read: {why}' if why
+                                else f'{said}, which holds no such dataset.')
+        values, dims = got
+        if not isinstance(values, array):
+            raise DataLinkError(f'{said}, which holds text, not numbers.')
+        if len(dims) != 2:
+            raise DataLinkError(f"{said}, which has {'one dimension' if len(dims) == 1 else f'{len(dims)} dimensions'}: "
+                                "a table's realisations are a matrix, a curve per row or per column.")
+        along = link.get('realisation')
+        if along not in ('row', 'column'):
+            raise DataLinkError(f'{said}, and the link says neither "realisation": "row" nor "column": which of its '
+                                f'{dims[0]}×{dims[1]} the realisations are.')
+        total = dims[0] if along == 'row' else dims[1]
+        width = dims[1] if along == 'row' else dims[0]
+        start = _count(link, 'start', said) or 0
+        count = _count(link, 'count', said)
+        if count is None:
+            count = total - start
+        if start > total or count < 1 or start + count > total:
+            raise DataLinkError(f'{said}, which holds {total} realisations, and the link asks for {count} from '
+                                f'realisation {start} (from 0).')
+        return values, dims, start, count, along, width
 
     def values(self, link: Mapping[str, Any], where: str) -> List[float]:
         """The list a link names, as floats; raises :class:`DataLinkError` naming ``where`` when it cannot be."""
@@ -347,13 +415,14 @@ def resolve(project: MutableMapping[str, Any], base: Optional[PathLike] = None, 
     df = data_file(project)
     if df is None:
         spec, where = found[0]
-        raise DataLinkError(f"{where}: its list is kept in a data file ({spec['values'].get(LINK)}), and the model "
+        what = 'its realisations are' if _is_table_link(spec) else 'its list is'
+        raise DataLinkError(f"{where}: {what} kept in a data file ({spec['values'].get(LINK)}), and the model "
                             f"names none ({DATA_FILE}).")
     path = locate(df['path'], base)
     name = df['path'].replace('\\', '/').rsplit('/', 1)[-1]
     f = (cache or Cache()).get(path, df['sha256'], name)
     for spec, where in found:
-        spec['values'] = f.values(spec['values'], where)
+        spec['values'] = f.rows(spec['values'], where) if _is_table_link(spec) else f.values(spec['values'], where)
     return len(found)
 
 
@@ -413,6 +482,26 @@ def _numbers(values: Any) -> bool:
     return True
 
 
+def _matrix(values: Any) -> Optional[List[Any]]:
+    """A table's curves as rows of finite numbers, all as long -- what a data file can hold as one matrix -- or None
+    for anything else, which stays where it is."""
+    if values is None or isinstance(values, (str, bytes, Mapping)):
+        return None
+    np = sys.modules.get('numpy')
+    if np is not None and isinstance(values, np.ndarray):
+        if values.ndim != 2 or values.shape[0] == 0 or values.shape[1] == 0 or values.dtype.kind not in 'fiu':
+            return None
+        return list(values) if bool(np.isfinite(values).all()) else None
+    try:
+        rows = list(values)
+    except TypeError:
+        return None
+    if not rows or not all(_numbers(r) for r in rows):
+        return None
+    width = len(rows[0])
+    return rows if all(len(r) == width for r in rows) else None
+
+
 def _safe(name: str) -> str:
     # A slash is the one character an HDF5 name cannot hold.
     return name.replace('/', '%2F') or '_'
@@ -423,18 +512,26 @@ def write(project: MutableMapping[str, Any], json_path: PathLike, data_path: Pat
     link, and ``data_file`` names the file -- relative to the folder of ``json_path`` where it can be -- with its
     SHA-256. Returns the file's bytes, for the caller to write at ``data_path``.
 
+    A table's curves read whole per realisation move too, each a matrix of its own with a curve per row,
+    ``/<collection>/<block>/realisations/<_ | [index]>``.
+
     ``project`` holds no links when this is called (:func:`resolve` them first). A list holding anything but
-    finite numbers stays where it is. When no list moves, ``data_file`` is taken out and nothing need be written
-    (the bytes are empty).
+    finite numbers stays where it is, and so do curves that are not all as long. When nothing moves,
+    ``data_file`` is taken out and nothing need be written (the bytes are empty).
     """
     from . import hdf5  # pylint: disable=import-outside-toplevel
     if links(project):
         raise DataLinkError('The model still holds links to a data file: resolve them before writing a new one.')
     by_block: Dict[Tuple[str, str], List[Tuple[MutableMapping[str, Any], str]]] = {}
-    for collection, block, spec, where in lists(project):
-        if _numbers(spec.get('values')):
+    curves: List[Tuple[str, str, MutableMapping[str, Any], str, List[Any]]] = []
+    for collection, block, spec, where, table in _walk(project):
+        if table:
+            rows = _matrix(spec.get('values'))
+            if rows is not None:
+                curves.append((collection, block, spec, where, rows))
+        elif _numbers(spec.get('values')):
             by_block.setdefault((collection, block), []).append((spec, where))
-    if not by_block:
+    if not by_block and not curves:
         project.pop(DATA_FILE, None)
         return b''
     root = hdf5.group({'model': str(project.get('name') or ''),
@@ -456,6 +553,22 @@ def write(project: MutableMapping[str, Any], json_path: PathLike, data_path: Pat
             if len(spec['values']) != width:
                 link['count'] = len(spec['values'])
             spec['values'] = link
+    named: Dict[Tuple[str, str], set] = {}
+    for collection, block, spec, where, rows in curves:
+        # The block's own curves are `_`; an entry's, its index in brackets -- `[I-129]` -- as `where` gives it.
+        own = where[len(block):].strip() or '_'
+        taken = named.setdefault((collection, block), set())
+        label, k = _safe(own), 2
+        while label in taken:
+            label, k = f'{_safe(own)} ({k})', k + 1
+        taken.add(label)
+        width = len(rows[0])
+        flat = array('d')
+        for r in rows:
+            flat.extend(float(v) for v in r)
+        path = [collection, _safe(block), 'realisations', label]
+        hdf5.put(root, path, hdf5.dataset(flat, hdf5.F64, dims=[len(rows), width]))
+        spec['values'] = {LINK: '/' + '/'.join(path), 'realisation': 'row'}
     data = hdf5.write_hdf5(root)
     project[DATA_FILE] = {'path': relative_to(data_path, json_path), 'sha256': sha256_of(data)}
     return data

@@ -91,7 +91,8 @@ iteration. Their mean is on the output times. `--scenarios` runs the model once 
 side by side, and `--h5` writes them all. `--stamp` fixes the file's
 `created_time`, so that the same run gives the same bytes. A model that keeps its lists of values
 in a data file beside it (`data_file`; see the Guide's *A sample kept in a data file beside the
-model*) has them read from there, from the model file's folder, before anything else -- the
+model*), or a table's curves read whole per realisation (the Guide's *A table's curves, one per
+realisation*), has them read from there, from the model file's folder, before anything else -- the
 SHA-256 checked first where the model gives one, and the model refused, naming the list, where one
 cannot be read. `--parity` (or `KOMPARTMENT_PARITY=1`)
 gives the other engines' numbers to the bit. Without it a model that asks for

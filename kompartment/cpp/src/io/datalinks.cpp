@@ -26,6 +26,9 @@ const std::vector<std::string>& collections() {
 
 bool is_list(const Json& spec) { return spec.is_object() && spec.get("kind") == "pg"; }
 
+// A lookup table's curves, one per realisation: `realisations` beside the points they vary (`isTable`).
+bool is_table(const Json& spec) { return spec.is_object() && spec.has("values"); }
+
 std::string qualified(const Json& block) {
     const Json& system = block.get("system");
     const std::string name = block.get("name").is_null() ? std::string() : js_text(block.get("name"));
@@ -49,9 +52,9 @@ void point_specs(const Json& points, const std::string& label, const std::string
     if (!points.is_array()) return;
     for (const Json& p : points.arr()) {
         if (p.is_array() && p.size() > 2 && is_list(p[2])) {
-            out.push_back({collection, block, label + " @ " + js_text(p[0]), p[2]});
+            out.push_back({collection, block, label + " @ " + js_text(p[0]), p[2], false});
         } else if (p.is_object() && is_list(p.get("pdf"))) {
-            out.push_back({collection, block, label + " @ " + js_text(p.get("x")), p.get("pdf")});
+            out.push_back({collection, block, label + " @ " + js_text(p.get("x")), p.get("pdf"), false});
         }
     }
 }
@@ -130,6 +133,42 @@ std::optional<std::uint64_t> whole(const Json& link, const char* key, const std:
 
 std::string number(std::uint64_t n) { return std::to_string(n); }
 
+// A table's curves a link takes of a matrix that has been read (`rowsOfLink`): one list per
+// realisation. The link says which of its dimensions the realisations are -- `"realisation":
+// "row"`, a curve per row, or `"column"` -- since a square one cannot say it itself; `start` and
+// `count` take a run of them.
+Json rows_of(const hdf5read::Dataset& d, const Json& link, const std::string& said) {
+    if (d.dims.size() != 2) {
+        throw DataLinkError(said + ", which has " + (d.dims.size() == 1 ? std::string("one dimension") : number(d.dims.size()) + " dimensions") +
+                            ": a table's realisations are a matrix, a curve per row or per column.");
+    }
+    const Json& along = link.get("realisation");
+    const bool by_row = along == "row";
+    if (!by_row && !(along == "column")) {
+        throw DataLinkError(said + ", and the link says neither \"realisation\": \"row\" nor \"column\": which of its " + number(d.dims[0]) +
+                            "\xc3\x97" + number(d.dims[1]) + " the realisations are.");
+    }
+    const long long total = static_cast<long long>(by_row ? d.dims[0] : d.dims[1]);
+    const std::uint64_t width = by_row ? d.dims[1] : d.dims[0];
+    const long long start = static_cast<long long>(whole(link, "start", said).value_or(0));
+    const std::optional<std::uint64_t> asked = whole(link, "count", said);
+    const long long count = asked ? static_cast<long long>(*asked) : total - start;
+    if (start > total || count < 1 || start + count > total) {
+        std::ostringstream msg;
+        msg << said << ", which holds " << total << " realisations, and the link asks for " << count << " from realisation " << start
+            << " (from 0).";
+        throw DataLinkError(msg.str());
+    }
+    Json rows = Json::array();
+    for (long long r = 0; r < count; r++) {
+        const std::uint64_t at = static_cast<std::uint64_t>(start + r);
+        std::vector<double> curve(width);
+        for (std::uint64_t j = 0; j < width; j++) curve[j] = by_row ? d.values[at * width + j] : d.values[j * d.dims[1] + at];
+        rows.push(Json::array(curve));
+    }
+    return rows;
+}
+
 }  // namespace
 
 std::vector<List> lists(const Json& project) {
@@ -140,15 +179,17 @@ std::vector<List> lists(const Json& project) {
         for (const Json& block : blocks.arr()) {
             if (!block.is_object()) continue;
             const std::string name = qualified(block);
-            if (is_list(block.get("pdf"))) out.push_back({collection, name, name, block.get("pdf")});
+            if (is_list(block.get("pdf"))) out.push_back({collection, name, name, block.get("pdf"), false});
             point_specs(block.get("points"), name, collection, name, out);
+            if (is_table(block.get("realisations"))) out.push_back({collection, name, name, block.get("realisations"), true});
             const Json& entries = block.get("entries");
             if (!entries.is_array()) continue;
             for (const Json& entry : entries.arr()) {
                 if (!entry.is_object()) continue;
                 const std::string label = name + " [" + index_label(entry.get("index")) + "]";
-                if (is_list(entry.get("pdf"))) out.push_back({collection, name, label, entry.get("pdf")});
+                if (is_list(entry.get("pdf"))) out.push_back({collection, name, label, entry.get("pdf"), false});
                 point_specs(entry.get("points"), label, collection, name, out);
+                if (is_table(entry.get("realisations"))) out.push_back({collection, name, label, entry.get("realisations"), true});
             }
         }
     }
@@ -178,8 +219,8 @@ int resolve(Json& project, const std::filesystem::path& base) {
     if (found.empty()) return 0;
     const std::optional<DataFileRef> df = data_file(project);
     if (!df) {
-        throw DataLinkError(found[0].where + ": its list is kept in a data file (" + found[0].spec.get("values").get("h5").as_string() +
-                            "), and the model names none (data_file).");
+        throw DataLinkError(found[0].where + (found[0].table ? ": its realisations are" : ": its list is") + " kept in a data file (" +
+                            found[0].spec.get("values").get("h5").as_string() + "), and the model names none (data_file).");
     }
     const std::string name = file_name(df->path);
     std::filesystem::path path(forward(df->path));
@@ -209,7 +250,7 @@ int resolve(Json& project, const std::filesystem::path& base) {
     for (List& l : found) {
         const Json link = l.spec.get("values");
         const std::string at = norm(link.get("h5").as_string());
-        const std::string said = l.where + ": its list is " + at + " in " + name;
+        const std::string said = l.where + (l.table ? ": its realisations are " : ": its list is ") + at + " in " + name;
         auto it = read.find(at);
         if (it == read.end()) it = read.emplace(at, file->find(at)).first;
         const hdf5read::Found& got = it->second;
@@ -217,6 +258,10 @@ int resolve(Json& project, const std::filesystem::path& base) {
         if (got.kind == hdf5read::Found::Kind::Problem) throw DataLinkError(said + ", which could not be read: " + got.problem);
         const hdf5read::Dataset& d = got.dataset;
         if (d.text) throw DataLinkError(said + ", which holds text, not numbers.");
+        if (l.table) {
+            l.spec.set("values", rows_of(d, link, said));
+            continue;
+        }
         const std::optional<std::uint64_t> row = whole(link, "row", said);
         std::uint64_t width = 0, first = 0;
         if (d.dims.size() == 2) {

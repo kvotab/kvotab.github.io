@@ -174,6 +174,14 @@ export function clearUncertainty(project, block, key, { referencesTo } = {}) {
 	return true;
 }
 
+/** An entry's index as a person reads it: `Cs-135, DSI`. */
+function entryLabel(index) {
+	if (index == null) return '';
+	if (Array.isArray(index)) return index.join(', ');
+	if (typeof index === 'object') return Object.values(index).join(', ');
+	return String(index);
+}
+
 /**
  * What else a probabilistic run varies, or could be taken to vary, besides the
  * parameters and table points it draws: for the list of what will be sampled,
@@ -186,9 +194,14 @@ export function clearUncertainty(project, block, key, { referencesTo } = {}) {
  * above -- and every realisation follows the expected curve, the fraction
  * failed by each time. Its scale and shape can be given a spread of their own
  * (`makeUncertain`), and those are then parameters, drawn like any other.
- * A block that is switched off takes no part, and is not listed.
+ * A block that is switched off takes no part, and is not listed. A lookup
+ * table read whole per realisation (`kind: 'table'`) takes a curve of its own
+ * in each realisation, `rows` of them from curve `pos` (from 0), round again
+ * past the last; `rows` is null where a data file holds them and the link does
+ * not say how many.
  *
- * @returns {Array<{name: string, kind: 'event'|'waste_package', what: string, drawn: boolean}>}
+ * @returns {Array<{name: string, kind: 'event'|'waste_package'|'table', what: string, drawn: boolean,
+ *   rows?: number|null, pos?: number}>}
  */
 export function implicitInputs(project) {
 	const out = [];
@@ -196,6 +209,29 @@ export function implicitInputs(project) {
 	for (const e of project?.events ?? []) {
 		if (timingOf(e) !== 'poisson' || e.sampled === false || !on(e)) continue;
 		out.push({ name: qualifiedName(e), kind: 'event', what: describeDisruption(e), drawn: true });
+	}
+	// A table read whole per realisation: each realisation takes a curve of its
+	// own, `realisations` beside the points it varies (see ../sim/builder.js).
+	// How many curves where they are written out, or where a link to a data
+	// file gives its count; otherwise the file holds them.
+	for (const l of project?.lookups ?? []) {
+		if (!on(l)) continue;
+		const name = qualifiedName(l);
+		const holders = [[l, name], ...(Array.isArray(l.entries) ? l.entries : [])
+			.map((e) => [e, `${name} [${entryLabel(e?.index)}]`])];
+		for (const [holder, label] of holders) {
+			const real = holder?.realisations;
+			if (!real || typeof real !== 'object' || Array.isArray(real)) continue;
+			const { values } = real;
+			const rows = Array.isArray(values) ? values.length
+				: Number.isInteger(values?.count) ? values.count : null;
+			const pos = Number.isInteger(real.pos) && real.pos > 0 ? real.pos : 0;
+			out.push({
+				name: label, kind: 'table', drawn: true, rows, pos,
+				what: rows == null ? 'its curves, kept in the data file'
+					: `${rows.toLocaleString()} curve${rows === 1 ? '' : 's'}${pos ? `, from curve ${pos + 1}` : ''}`,
+			});
+		}
 	}
 	for (const w of project?.waste_packages ?? []) {
 		const f = failureOf(w);

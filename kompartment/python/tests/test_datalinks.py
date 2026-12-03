@@ -316,5 +316,235 @@ class RunsAgree(unittest.TestCase):
             self.assertTrue(np.array_equal(np.asarray(x), np.asarray(y), equal_nan=True))
 
 
+
+def _curves_model(table, R=12):
+    """A model whose table ``g`` is given as ``table`` (its points, perhaps its curves per realisation), as the
+    application's test 'a table read whole per realisation runs as ...'."""
+    return {
+        'name': 'curves',
+        'simulation': {'start_time': 0, 'end_time': 60, 'output_points': 7, 'spacing': 'linear', 'solver': 'ndf',
+                       'rtol': 1e-9, 'abstol': 1e-13, 'time_unit': 'year', 'iterations': R},
+        'parameters': [{'name': 'k', 'unit': '1/year', 'value': 0.05, 'index_lists': [],
+                        'pdf': {'kind': 'unif', 'params': {'min': 0.03, 'max': 0.07}, 'values': None,
+                                'trmin': None, 'trmax': None, 'inorder': True, 'pos': 0}}],
+        'lookups': [{'name': 'g', 'interpolation': 'linear', 'index_lists': [], **table}],
+        'compartments': [{'name': 'A', 'initial': '1', 'index_lists': []},
+                         {'name': 'B', 'initial': '0', 'index_lists': []}],
+        'transfers': [{'name': 'out', 'from': 'A', 'to': 'B', 'rate': 'k * g', 'index_lists': []}],
+    }
+
+
+class TablesReadWholePerRealisation(unittest.TestCase):
+    """A table's curves, one per realisation, beside its points: the same run as a list read in order on every
+    point that varies, and no input. As the application's test of that name."""
+
+    C, R = 5, 12
+
+    def setUp(self):
+        state = [4]
+
+        def nxt():
+            state[0] = (state[0] * 16807) % 2147483647
+            return state[0] / 2147483647
+
+        self.at0 = [0.5 + nxt() for _ in range(self.C)]
+        self.at60 = [1.5 + nxt() for _ in range(self.C)]
+        self.rows = [[v, 1.5, self.at60[r]] for r, v in enumerate(self.at0)]
+        self.pts = [[0, 1], [30, 1.5], [60, 2]]
+
+    def curves(self):
+        return _curves_model({'points': copy.deepcopy(self.pts),
+                              'realisations': {'values': copy.deepcopy(self.rows), 'pos': 2}}, self.R)
+
+    def per_point(self):
+        def lst(values):
+            return {**_list(values), 'pos': 2}
+        return _curves_model({'points': [[0, 1, lst(self.at0)], [30, 1.5], [60, 2, lst(self.at60)]]}, self.R)
+
+    def test_the_run_is_the_one_with_a_list_on_every_point(self):
+        import numpy as np
+        from kompartment.engine.probabilistic import run_probabilistic
+        for compiled in (False, 'auto'):
+            with self.subTest(compiled=compiled):
+                a = run_probabilistic(self.per_point(), iterations=self.R, seed=3, compiled=compiled)
+                b = run_probabilistic(self.curves(), iterations=self.R, seed=3, compiled=compiled)
+                A = dict(zip(a.labels, a.values))
+                self.assertTrue(b.labels and all(lab in A for lab in b.labels), b.labels)
+                for lab, v in zip(b.labels, b.values):
+                    self.assertTrue(np.array_equal(np.asarray(v), np.asarray(A[lab]), equal_nan=True), lab)
+                # The table is no input: k is drawn as before, the points have no series.
+                self.assertEqual((len(a.inputs), len(b.inputs), len(b.plan)), (3, 1, 1))
+                self.assertEqual(b.stats['tables'], [{'name': 'g', 'rows': self.C, 'pos': 2}])
+                self.assertNotIn('tables', a.stats)
+                from kompartment.engine.runlog import probabilistic_log_lines
+                self.assertIn('  table g: a curve per realisation, from curve 3 of 5, back to the first after the last',
+                              probabilistic_log_lines(b))
+
+    def test_the_export_to_other_formats_says_the_curves_are_not_in_it(self):
+        skipped = kp.Model.from_dict(self.curves()).to_eco().report.skipped
+        self.assertIn({'type': 'distribution', 'name': 'g', 'why': 'a lookup table read whole per realisation has no '
+                       'Ecolego equivalent; the table keeps the values of its points'}, skipped)
+
+    def test_the_points_of_such_a_table_are_no_series(self):
+        from kompartment.engine.builder import build_system
+        from kompartment.engine.runner import outputs_of
+        project = Project(self.curves())
+        labels = [o['label'] for o in outputs_of(build_system(project), project)]
+        self.assertFalse([lab for lab in labels if lab.startswith('g [')], labels)
+
+    def test_curves_alone_run_and_a_tornado_holds_them(self):
+        import numpy as np
+        from kompartment.engine.probabilistic import run_probabilistic
+        only = self.curves()
+        del only['parameters'][0]['pdf']
+        self.assertTrue(len(run_probabilistic(only, iterations=4, seed=1, compiled=False).values) > 0)
+        with self.assertRaisesRegex(ValueError, 'its tables read whole per realisation vary in a probabilistic run'):
+            run_probabilistic(only, tornado={'low': 0.05, 'high': 0.95}, compiled=False)
+        # A tornado over k leaves the table at its own curve: as the model without curves at all.
+        ta = run_probabilistic(self.curves(), tornado={'low': 0.05, 'high': 0.95}, compiled=False)
+        tb = run_probabilistic(_curves_model({'points': copy.deepcopy(self.pts)}, self.R),
+                               tornado={'low': 0.05, 'high': 0.95}, compiled=False)
+        self.assertEqual(ta.labels, tb.labels)
+        for lab, x, y in zip(ta.labels, ta.values, tb.values):
+            self.assertTrue(np.array_equal(np.asarray(x), np.asarray(y), equal_nan=True), lab)
+
+    def test_a_partial_run_varies_a_table_by_its_name(self):
+        import numpy as np
+        from kompartment.engine.probabilistic import run_probabilistic
+        plain = _curves_model({'points': copy.deepcopy(self.pts)}, self.R)
+        held = run_probabilistic(self.curves(), iterations=self.R, seed=3, varied=['k'], compiled=False)
+        none = run_probabilistic(plain, iterations=self.R, seed=3, varied=['k'], compiled=False)
+        self.assertEqual(held.labels, none.labels)
+        for lab, x, y in zip(held.labels, held.values, none.values):
+            self.assertTrue(np.array_equal(np.asarray(x), np.asarray(y), equal_nan=True), lab)
+        self.assertNotIn('tables', held.stats)
+        named = run_probabilistic(self.curves(), iterations=self.R, seed=3, varied=['k', 'g'], compiled=False)
+        full = run_probabilistic(self.curves(), iterations=self.R, seed=3, compiled=False)
+        for lab, x, y in zip(named.labels, named.values, full.values):
+            self.assertTrue(np.array_equal(np.asarray(x), np.asarray(y), equal_nan=True), lab)
+
+    def test_what_a_builder_refuses_names_the_table(self):
+        from kompartment.engine.builder import BuildError, build_system
+
+        def refused(table):
+            try:
+                build_system(Project(_curves_model(table)))
+            except BuildError as e:
+                return str(e)
+            return None
+
+        pts = self.pts
+        cases = [
+            ({'points': pts, 'realisations': {'values': [[1, 2]]}}, 'g: realisation 1 has 2 values, and the table 3 points.'),
+            ({'points': pts, 'realisations': {'values': [[1, 'x', 2]]}},
+             'g: realisation 1 has "x" at its point 2, which is not a number.'),
+            ({'points': pts, 'realisations': {'values': []}}, 'g: its realisations hold no curve.'),
+            ({'points': [[0, 1, _list([1, 2])], [30, 1.5], [60, 2]], 'realisations': {'values': [[1, 2, 3]]}},
+             'g: a table read whole per realisation has no spread on its own points, and its point at 0 has one.'),
+            ({'points': pts, 'realisations': {'values': [[1, 2, 3]], 'pos': -1}},
+             'g: its realisations start at -1, which is not a whole number of at least 0.'),
+        ]
+        for table, want in cases:
+            with self.subTest(want=want):
+                self.assertEqual(refused(table), want)
+        # Beside the points they vary, or not at all.
+        apart = _curves_model({'points': pts, 'realisations': {'values': [[1, 2, 3]]}})
+        apart['index_lists'] = [{'name': 'X', 'indices': [{'name': 'a', 'enabled': True}]}]
+        apart['lookups'][0]['index_lists'] = ['X']
+        apart['lookups'][0]['entries'] = [{'index': {'X': 'a'}, 'points': [[0, 5], [30, 6], [60, 7]]}]
+        for c in apart['compartments']:
+            c['index_lists'] = ['X']
+        apart['transfers'][0]['index_lists'] = ['X']
+        with self.assertRaises(BuildError) as e:
+            build_system(Project(apart))
+        self.assertEqual(str(e.exception), 'g: its realisations are not beside the points they vary, at X=a.')
+
+    def test_a_matrix_in_a_data_file_is_a_curve_per_row_or_per_column(self):
+        from kompartment.io import hdf5
+        root = hdf5.group()
+        hdf5.put(root, ['byRow'], hdf5.dataset([v for r in self.rows for v in r], hdf5.F64, dims=[self.C, 3]))
+        hdf5.put(root, ['byColumn'], hdf5.dataset([r[j] for j in range(3) for r in self.rows], hdf5.F64,
+                                                  dims=[3, self.C]))
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / 'curves.h5').write_bytes(hdf5.write_hdf5(root))
+
+            def linked(link):
+                m = self.curves()
+                m['data_file'] = {'path': 'curves.h5'}
+                m['lookups'][0]['realisations']['values'] = link
+                return m
+
+            self.assertEqual([w for _, w in datalinks.links(linked({'h5': '/byRow', 'realisation': 'row'}))], ['g'])
+            for link in ({'h5': '/byRow', 'realisation': 'row'}, {'h5': '/byColumn', 'realisation': 'column'}):
+                m = linked(link)
+                self.assertEqual(datalinks.resolve(m, tmp), 1)
+                self.assertEqual(m['lookups'][0]['realisations']['values'], self.rows)
+            part = linked({'h5': '/byColumn', 'realisation': 'column', 'start': 1, 'count': 2})
+            datalinks.resolve(part, tmp)
+            self.assertEqual(part['lookups'][0]['realisations']['values'], self.rows[1:3])
+            cases = [
+                ({'h5': '/byRow'}, 'g: its realisations are /byRow in curves.h5, and the link says neither '
+                                   '"realisation": "row" nor "column": which of its 5×3 the realisations are.'),
+                ({'h5': '/byRow', 'realisation': 'row', 'count': 9},
+                 'g: its realisations are /byRow in curves.h5, which holds 5 realisations, and the link asks for 9 '
+                 'from realisation 0 (from 0).'),
+                ({'h5': '/nothing', 'realisation': 'row'},
+                 'g: its realisations are /nothing in curves.h5, which holds no such dataset.'),
+            ]
+            for link, want in cases:
+                with self.subTest(link=link):
+                    with self.assertRaises(datalinks.DataLinkError) as e:
+                        datalinks.resolve(linked(link), tmp)
+                    self.assertEqual(str(e.exception), want)
+            unnamed = linked({'h5': '/byRow', 'realisation': 'row'})
+            del unnamed['data_file']
+            with self.assertRaises(datalinks.DataLinkError) as e:
+                datalinks.resolve(unnamed, tmp)
+            self.assertEqual(str(e.exception), 'g: its realisations are kept in a data file (/byRow), and the model '
+                                               'names none (data_file).')
+
+    def test_saved_with_its_data_the_curves_go_to_the_file_and_run_the_same(self):
+        import numpy as np
+        raw = self.curves()
+        # An entry's curves too, and curves of unequal lengths, which stay in the model.
+        raw['index_lists'] = [{'name': 'X', 'indices': [{'name': 'a', 'enabled': True}, {'name': 'b', 'enabled': True}]}]
+        lk = raw['lookups'][0]
+        lk['index_lists'] = ['X']
+        lk['entries'] = [{'index': {'X': 'b'}, 'points': [[0, 2], [60, 3]],
+                          'realisations': {'values': np.array([[2.0, 3.0], [2.5, 3.5]])}}]
+        for c in raw['compartments']:
+            c['index_lists'] = ['X']
+        raw['transfers'][0]['index_lists'] = ['X']
+        with tempfile.TemporaryDirectory() as tmp:
+            m = kp.Model.from_dict(copy.deepcopy(raw))
+            m.save(Path(tmp) / 'c.json', data=True)
+            saved = json.loads((Path(tmp) / 'c.json').read_text())
+            self.assertEqual(saved['lookups'][0]['realisations'],
+                             {'values': {'h5': '/lookups/g/realisations/_', 'realisation': 'row'}, 'pos': 2})
+            self.assertEqual(saved['lookups'][0]['entries'][0]['realisations'],
+                             {'values': {'h5': '/lookups/g/realisations/[b]', 'realisation': 'row'}})
+            got = {d['path']: (d['dims'], list(d['values'])) for d in read_hdf5(Path(tmp) / 'c.h5')['datasets']}
+            self.assertEqual(got['/lookups/g/realisations/_'], ([self.C, 3], [v for r in self.rows for v in r]))
+            back = kp.load(Path(tmp) / 'c.json')
+            self.assertEqual([w for w, _ in back.data_links()], ['g', 'g [b]'])
+            self.assertEqual(back.check(), [])
+            a = kp.Model.from_dict(copy.deepcopy(raw)).run_probabilistic(self.R, seed=3, compiled=False)
+            b = back.run_probabilistic(self.R, seed=3, compiled=False)
+            self.assertEqual(a.labels, b.labels)
+            for lab, x, y in zip(a.labels, a.values, b.values):
+                self.assertTrue(np.array_equal(np.asarray(x), np.asarray(y), equal_nan=True), lab)
+            self.assertEqual(back.inline_data(), 2)
+            self.assertEqual(back.raw['lookups'][0]['realisations']['values'], self.rows)
+
+            ragged = self.curves()
+            ragged['lookups'][0]['realisations']['values'][1] = [1, 2]
+            kp.Model.from_dict(ragged).save(Path(tmp) / 'r.json', data=True)
+            kept = json.loads((Path(tmp) / 'r.json').read_text())
+            self.assertEqual(kept['lookups'][0]['realisations']['values'][1], [1, 2])
+            # Nothing else to move, so no data file.
+            self.assertNotIn('data_file', kept)
+            self.assertFalse((Path(tmp) / 'r.h5').exists())
+
+
 if __name__ == '__main__':
     unittest.main()

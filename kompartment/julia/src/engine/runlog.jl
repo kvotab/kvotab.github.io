@@ -294,6 +294,13 @@ function probabilistic_log_lines(prob)
     for p in something(get(s, "correlationProblems", nothing), String[])
         push!(out, "  correlation ignored: $p")
     end
+    # A table read whole per realisation: which curve the first realisation takes, and whether the run comes round
+    # to the first curve again.
+    for t in something(get(s, "tables", nothing), Any[])
+        pos, rows = Int(t["pos"]), Int(t["rows"])
+        push!(out, "  table $(t["name"]): a curve per realisation, from curve $(pos + 1) of $rows" *
+                   (pos + prob.iterations > rows ? ", back to the first after the last" : ""))
+    end
     threads = get(s, "threads", 1)
     threads isa Integer && threads > 1 && push!(out, "  over $threads threads")
     push!(out, "  wall clock: $(js_to_fixed(get(s, "ms", 0.0) / 1000, 1)) s")

@@ -191,7 +191,9 @@ const VALUE_KEYS = {
 	// See ./pdf.js.
 	parameter: ['value', 'pdf'],
 	inflow: ['rate'],
-	lookup: ['points'],
+	// `realisations` beside the points they vary: the table's curves, one per
+	// realisation of a probabilistic run. See ../sim/builder.js.
+	lookup: ['points', 'realisations'],
 	index_reduction: ['target'],
 	block_reduction: ['targets'],
 	min_max: ['target', 'reset_trigger', 'start_trigger', 'stop_trigger'],
@@ -2169,6 +2171,27 @@ function normaliseEntryIndex(index, materialListName, dims) {
 export function hasDydt(block) {
 	const set = (v) => typeof v === 'string' && v.trim() !== '';
 	return set(block?.dydt) || (block?.entries ?? []).some((e) => set(e?.dydt));
+}
+
+/**
+ * Which holder gives `key` at one index tuple: the entry `valueAt` reads it
+ * from, or the block itself. What tells a table's curves per realisation
+ * apart from points they were not given beside.
+ */
+export function holderOf(block, key, tupleByList) {
+	let best = null;
+	let bestScore = -1;
+	for (const entry of block.entries ?? []) {
+		if (!Object.prototype.hasOwnProperty.call(entry, key)) continue;
+		let score = 0;
+		let ok = true;
+		for (const [listName, indexName] of Object.entries(entry.index)) {
+			if (tupleByList[listName] !== indexName) { ok = false; break; }
+			score++;
+		}
+		if (ok && score > bestScore) { bestScore = score; best = entry; }
+	}
+	return bestScore >= 0 ? best : block;
 }
 
 export function valueAt(block, key, tupleByList) {

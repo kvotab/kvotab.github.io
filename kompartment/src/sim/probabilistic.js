@@ -230,10 +230,20 @@ export function samplingPlan(project, system) {
 export function designFor(project, system, opts = {}) {
 	const seed = opts.seed ?? 1;
 	const plan = samplingPlan(project, system);
+	// The tables read whole per realisation (./builder.js): not in the plan.
+	// A curve per realisation is handed out by its number, as a list read in
+	// order is (`applyPoint`), and a design that is not a sample holds them, as
+	// a partial run holds one it does not name (`held`, below).
+	const realised = system.layout.realisationTables ?? [];
 	// A model with no distributed parameter can still have dice: a disruptive
 	// event that draws its occurrences makes every realisation a different run.
 	const dice = (system.layout.events ?? []).some((D) => D.timing === 'poisson' && D.sampled);
-	if (!plan.length && !(dice && !opts.tornado && !opts.gsa)) {
+	if (!plan.length && realised.length && (opts.tornado || opts.gsa)) {
+		throw new Error(`No parameter in this model has a distribution, and a ${opts.tornado ? 'tornado swings' : 'sensitivity design varies'} `
+			+ 'parameters: its tables read whole per realisation vary in a probabilistic run, and a design that is not '
+			+ 'a sample holds them at the model\'s own curves.');
+	}
+	if (!plan.length && !((dice || realised.length) && !opts.tornado && !opts.gsa)) {
 		throw new Error('No parameter in this model has a distribution' + (dice
 			? `, and a ${opts.tornado ? 'tornado swings' : 'sensitivity design varies'} parameters; the disruptive `
 				+ 'events are what varies here, and they need a probabilistic run.'
@@ -253,6 +263,9 @@ export function designFor(project, system, opts = {}) {
 		? null
 		: new Set((Array.isArray(opts.varied) ? opts.varied : [...opts.varied]).map(String));
 	const varies = (e) => !varied || varied.has(slotName(e));
+	// A table read whole varies by its name, `g` or `g [Cs-135]`, as an input
+	// does: one a partial run does not name is held at its own curve.
+	const tables = realised.map((t) => ({ ...t, held: !!varied && !varied.has(t.where) }));
 
 	// --- a tornado: not a sample at all, but the same shape of run.
 	//
@@ -274,14 +287,14 @@ export function designFor(project, system, opts = {}) {
 			return valueAtProbability(plan[k].spec, (i - 1) % 2 === 0 ? low : high, i);
 		};
 		return {
-			plan, names, best, varies, iterations, valueFor, seed,
+			plan, names, best, varies, iterations, valueFor, seed, tables,
 			stats: { seed, latin: false, sampled: plan.length, tornado: { low, high, swung } },
 		};
 	}
 
 	// --- a global sensitivity design: an experiment of its own, drawn in
 	// probability space -- see ../domain/gsa.js -- and run the way a sample is.
-	if (opts.gsa) return gsaDesignFor(project, plan, names, best, varies, seed, opts.gsa);
+	if (opts.gsa) return { ...gsaDesignFor(project, plan, names, best, varies, seed, opts.gsa), tables };
 
 	const iterations = Math.max(1, Math.round(opts.iterations ?? 100));
 
@@ -334,13 +347,19 @@ export function designFor(project, system, opts = {}) {
 		? valueAtProbability(plan[k].spec, draws[k][i], i)
 		: best[k]);
 	return {
-		plan, names, best, varies, iterations, valueFor, seed,
+		plan, names, best, varies, iterations, valueFor, seed, tables,
 		stats: {
 			seed, latin, sampled: plan.length,
 			correlated: corr.columns.length,
 			correlationAdjusted: corr.adjusted,
 			correlationProblems: problems,
 			groups: groupsOf(plan, names),
+			// Which tables are read whole per realisation, and how many curves
+			// each has: fewer than the run's realisations, and the first come
+			// round again.
+			...(tables.some((t) => !t.held)
+				? { tables: tables.filter((t) => !t.held).map((t) => ({ name: t.where, rows: t.rows.length, pos: t.pos })) }
+				: {}),
 		},
 	};
 }
@@ -477,6 +496,16 @@ export function applyPoint(system, design, i) {
 		const v = valueSet(design, k, i);
 		out[k] = v;
 		P[design.plan[k].slot] = v;
+	}
+	// A table read whole per realisation (./builder.js): realisation `i`
+	// takes curve `pos + i` of its rows, round again past the last as a list
+	// read in order is. A tornado's points and a sensitivity design's are not
+	// realisations, and hold it at the model's own curve, as a partial run
+	// holds one it does not vary.
+	const sample = !design.stats?.tornado && !design.stats?.gsa;
+	for (const t of design.tables ?? []) {
+		const row = sample && !t.held ? t.rows[(t.pos + i) % t.rows.length] : t.own;
+		for (let j = 0; j < t.slots.length; j++) P[t.slots[j]] = row[j];
 	}
 	// The algebra that was worked out from the old parameters, worked out
 	// again from these. Without this the run is silently the last one's.

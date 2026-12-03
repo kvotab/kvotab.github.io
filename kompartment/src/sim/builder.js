@@ -25,7 +25,7 @@
 import { parse, collectReferences, ParseError } from '../parser/parser.js';
 import { emit, buildFunction } from '../parser/compile.js';
 import { FUNCTIONS } from '../parser/functions.js';
-import { valueAt, hasDydt } from '../domain/project.js';
+import { valueAt, holderOf, hasDydt } from '../domain/project.js';
 import { makeTable, LookupError } from '../domain/lookup.js';
 import { materialUnit } from '../domain/units.js';
 import { OPERATION_FUNCTION, operatedList } from '../domain/reduce.js';
@@ -60,6 +60,45 @@ import {
 import { symbolText } from '../domain/symbol.js';
 import { resolveReference, systemOf, allBlocks } from '../domain/systems.js';
 import { parseUnit, scaleLiterals } from '../domain/unitcheck.js';
+
+/**
+ * A table's curves per realisation, checked against its points: one row a
+ * realisation, a finite number for every point. Its points carry no spread of
+ * their own -- a curve read whole is the realisation's, point by point.
+ */
+function realisationRows(real, points, at, block) {
+	const rows = real?.values;
+	if (rows != null && !Array.isArray(rows)) {
+		throw new BuildError(`its realisations are not a list of curves${at}.`, block);
+	}
+	if (!rows?.length) throw new BuildError(`its realisations hold no curve${at}.`, block);
+	const n = points.length;
+	for (let r = 0; r < rows.length; r++) {
+		const row = rows[r];
+		const length = Array.isArray(row) || ArrayBuffer.isView(row) ? row.length : 0;
+		if (length !== n) {
+			throw new BuildError(`realisation ${r + 1} has ${length} value${length === 1 ? '' : 's'}, `
+				+ `and the table ${n} point${n === 1 ? '' : 's'}${at}.`, block);
+		}
+		for (let j = 0; j < n; j++) {
+			if (typeof row[j] !== 'number' || !Number.isFinite(row[j])) {
+				throw new BuildError(`realisation ${r + 1} has ${JSON.stringify(row[j] ?? null)} at its point `
+					+ `${j + 1}, which is not a number${at}.`, block);
+			}
+		}
+	}
+	const spread = points.findIndex((pt) => Array.isArray(pt) && pt[2]);
+	if (spread >= 0) {
+		throw new BuildError('a table read whole per realisation has no spread on its own points, and its '
+			+ `point at ${points[spread][0]} has one${at}.`, block);
+	}
+	const pos = real.pos ?? 0;
+	if (typeof pos !== 'number' || !Number.isInteger(pos) || pos < 0) {
+		throw new BuildError(`its realisations start at ${JSON.stringify(pos)}, which is not a whole number `
+			+ `of at least 0${at}.`, block);
+	}
+	return rows;
+}
 
 export class BuildError extends Error {
 	constructor(message, blockName) {
@@ -426,12 +465,44 @@ export function buildSystem(project, { jacobian: wantJacobian = true } = {}) {
 	 * Counted before `P` is allocated, since it decides how big `P` is.
 	 */
 	const pointLayout = [];
+	// A table whose curves come whole, one per realisation (`realisations`
+	// beside its points): every point gets a slot, as a point with a spread
+	// does, and a realisation writes the whole row into them -- see
+	// `applyPoint` in ./probabilistic.js. Not a sampled input: the slots are
+	// not in the plan, and the run keeps no series of them.
+	const realisationTables = [];
 	for (const l of project.lookups ?? []) {
 		const dims = dimsOf(l);
 		const width = space.width(dims);
 		for (let off = 0; off < width; off++) {
 			const tuple = entryTuple(l, dims, off);
 			const points = valueAt(l, 'points', tuple) ?? [];
+			const real = valueAt(l, 'realisations', tuple);
+			if (real != null) {
+				const name = l.qname ?? l.name;
+				const shown = Object.values(tuple);
+				const where = shown.length ? `${name} [${shown.join(', ')}]` : name;
+				// Which entry, said as the builder says it of a table's other faults.
+				const at = dims.length ? `, at ${describeTuple(tuple)}` : '';
+				if (holderOf(l, 'realisations', tuple) !== holderOf(l, 'points', tuple)) {
+					throw new BuildError(`its realisations are not beside the points they vary${at}.`, name);
+				}
+				const rows = realisationRows(real, points, at, name);
+				const slots = points.map((pt, i) => {
+					pointLayout.push({
+						name, block: l, dims, index: tuple, off,
+						point: i, at: Number(pt?.[0]), value: Number(pt?.[1]),
+						spec: null, realisation: true, slot: nparam, tab: -1, row: -1,
+					});
+					nparam += 1;
+					return nparam - 1;
+				});
+				realisationTables.push({
+					name, where, index: tuple, off, slots, rows,
+					pos: real.pos ?? 0, own: points.map((pt) => Number(pt?.[1])),
+				});
+				continue;
+			}
 			points.forEach((pt, i) => {
 				const spec = Array.isArray(pt) ? pt[2] : null;
 				if (!spec) return;
@@ -3061,7 +3132,11 @@ export function buildSystem(project, { jacobian: wantJacobian = true } = {}) {
 			lookupPoints: pointLayout.map((pt) => ({
 				name: pt.name, index: pt.index, at: pt.at, slot: pt.slot, spec: pt.spec,
 				dims: pt.dims, unit: pt.block?.unit ?? '',
+				...(pt.realisation ? { realisation: true } : {}),
 			})),
+			// The tables read whole per realisation: their points' slots, the
+			// curves, and the model's own, for a design that holds them.
+			realisationTables,
 			events: disruptionLayout.map((D) => ({
 				name: D.q, index: D.index, timing: D.timing, sampled: D.block.sampled !== false,
 				state: D.entry.base,

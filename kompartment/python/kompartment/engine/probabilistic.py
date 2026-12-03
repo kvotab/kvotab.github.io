@@ -142,6 +142,9 @@ class Design:
         # Each input's values held over a draw that is no number, worked out the
         # first time one is met (``value_set``).
         self.held_over: Dict[int, np.ndarray] = {}
+        # The tables read whole per realisation (``layout.realisation_tables``): not in the plan, written by
+        # ``apply_point``.
+        self.tables: List[Dict[str, Any]] = []
 
 
 def design_for(project: Project, system: Any, *, seed: int = 1, iterations: Optional[int] = None,
@@ -151,8 +154,16 @@ def design_for(project: Project, system: Any, *, seed: int = 1, iterations: Opti
     # by any value JavaScript takes for true (an empty dictionary is one).
     swing, designed = js_truthy(tornado), js_truthy(gsa)
     plan = sampling_plan(project, system)
+    # The tables read whole per realisation (builder.py): not in the plan. A curve per realisation is handed out by
+    # its number, as a list read in order is (``apply_point``), and a design that is not a sample holds them.
+    tables = list(getattr(system.layout, 'realisation_tables', None) or [])
     dice = any(D['timing'] == 'poisson' and D['sampled'] for D in system.layout.events)
-    if not plan and not (dice and not swing and not designed):
+    if not plan and tables and (swing or designed):
+        what = 'tornado swings' if swing else 'sensitivity design varies'
+        raise ValueError(f'No parameter in this model has a distribution, and a {what} parameters: its tables read '
+                         'whole per realisation vary in a probabilistic run, and a design that is not a sample holds '
+                         "them at the model's own curves.")
+    if not plan and not ((dice or tables) and not swing and not designed):
         if dice:
             what = 'tornado swings' if swing else 'sensitivity design varies'
             tail = (f', and a {what} parameters; the disruptive events are what varies here, and they need a '
@@ -169,6 +180,10 @@ def design_for(project: Project, system: Any, *, seed: int = 1, iterations: Opti
     def varies(e: Dict[str, Any]) -> bool:
         return wanted is None or slot_name(e) in wanted
 
+    # A table read whole varies by its name, ``g`` or ``g [Cs-135]``, as an input does: one a partial run does not
+    # name is held at its own curve.
+    tables = [dict(t, held=wanted is not None and t['where'] not in wanted) for t in tables]
+
     if swing:
         low, high = _tornado_end(tornado, 'low', 0.05), _tornado_end(tornado, 'high', 0.95)
         swung = [k for k in range(len(plan)) if varies(plan[k])]
@@ -182,11 +197,15 @@ def design_for(project: Project, system: Any, *, seed: int = 1, iterations: Opti
                 return best[k]
             return value_at_probability(plan[k]['spec'], low if (i - 1) % 2 == 0 else high, i)
 
-        return Design(plan, names, best, varies, n, value_for, seed,
-                      {'seed': seed, 'latin': False, 'sampled': len(plan),
-                       'tornado': {'low': low, 'high': high, 'swung': swung}})
+        swung_design = Design(plan, names, best, varies, n, value_for, seed,
+                              {'seed': seed, 'latin': False, 'sampled': len(plan),
+                               'tornado': {'low': low, 'high': high, 'swung': swung}})
+        swung_design.tables = tables
+        return swung_design
     if designed:
-        return _gsa_design_for(project, plan, names, best, varies, seed, gsa)
+        gsa_design = _gsa_design_for(project, plan, names, best, varies, seed, gsa)
+        gsa_design.tables = tables
+        return gsa_design
     n = max(1, int(math.floor((iterations if iterations is not None else 100) + 0.5)))
     draws = [uniforms(n, stream_for(seed, group_of(e) or slot_name(e)), latin=latin) for e in plan]
     cp = correlation_pairs(project, names)
@@ -208,10 +227,16 @@ def design_for(project: Project, system: Any, *, seed: int = 1, iterations: Opti
     def value_for_sample(k: int, i: int) -> float:
         return drawers[k].value(float(draws[k][i]), i) if varies(plan[k]) else best[k]
 
-    return Design(plan, names, best, varies, n, value_for_sample, seed,
-                  {'seed': seed, 'latin': latin, 'sampled': len(plan), 'correlated': len(corr['columns']),
-                   'correlationAdjusted': corr['adjusted'], 'correlationProblems': problems,
-                   'groups': _groups_of(plan, names)})
+    stats = {'seed': seed, 'latin': latin, 'sampled': len(plan), 'correlated': len(corr['columns']),
+             'correlationAdjusted': corr['adjusted'], 'correlationProblems': problems,
+             'groups': _groups_of(plan, names)}
+    # Which tables are read whole per realisation, and how many curves each has: fewer than the run's realisations,
+    # and the first come round again.
+    if any(not t['held'] for t in tables):
+        stats['tables'] = [{'name': t['where'], 'rows': len(t['rows']), 'pos': t['pos']} for t in tables if not t['held']]
+    sample_design = Design(plan, names, best, varies, n, value_for_sample, seed, stats)
+    sample_design.tables = tables
+    return sample_design
 
 
 def _tornado_end(tornado: Any, key: str, default: float) -> float:
@@ -340,6 +365,14 @@ def apply_point(system: Any, design: Design, i: int) -> List[float]:
         v = value_set(design, k, i)
         out.append(v)
         P[e['slot']] = v
+    # A table read whole per realisation (builder.py): realisation ``i`` takes curve ``pos + i`` of its rows, round
+    # again past the last as a list read in order is. A tornado's points and a sensitivity design's are not
+    # realisations, and hold it at the model's own curve, as a partial run holds one it does not vary.
+    sample = not design.stats.get('tornado') and not design.stats.get('gsa')
+    for t in getattr(design, 'tables', None) or []:
+        row = t['rows'][(t['pos'] + i) % len(t['rows'])] if sample and not t.get('held') else t['own']
+        for j, slot in enumerate(t['slots']):
+            P[slot] = row[j]
     system.evaluate_invariant()
     draw_disruptions(system, design.seed, i, sample=not design.stats.get('tornado') and not design.stats.get('gsa'))
     return out

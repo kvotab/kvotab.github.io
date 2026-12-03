@@ -7764,6 +7764,57 @@ there, and the problem strip says which file it is waiting for. Drop the file
 onto the page, or choose it with **Import…** — *The model's data file*, **Use
 it** — and the model runs.
 
+### A table's curves, one per realisation
+
+A sample of curves — a release rate from a thousand runs of another model —
+can be given to a lookup table whole: one curve per realisation, beside the
+points it varies.
+
+```
+"points": [[0, 0], [100, 2.1e-6], [1000, 3.4e-7]],
+"realisations": {"values": [[0, 1.9e-6, 3.1e-7], [0, 2.4e-6, 2.8e-7], …], "pos": 0}
+```
+
+Each row of `values` is one curve: a value for every point of the table, in the
+points' order, at the points' times. Realisation 1 takes the row at `pos` (from
+0, the first when it is left out), realisation 2 the next, and past the last row
+the first comes round again — as a list of values read in order does. The
+table's own points are the curve of the deterministic run, and of a tornado or
+a sensitivity design, whose points are not realisations; they carry no spread
+of their own. An entry of an indexed table can have curves of its own, beside
+its own points: `Release [I-129]` from one sample, `Release [Cs-135]` from
+another.
+
+Such a table is not a sampled input. A point with a spread of its own is one,
+named for its time, with a series of its own on the chart and a place in *What
+drove it*; a table read whole is one curve per realisation instead, whatever
+its number of points, and costs a run nothing beyond the curves themselves.
+Other inputs are drawn as before, and a model whose only uncertainty is such a
+table runs probabilistically too. The Probabilistic dialog lists the table
+under *What will be sampled* with its number of curves, and says so when a run
+has more realisations than the table has curves; the run log names each such
+table and the curve it starts from. **Vary only some** lists it by its name
+beside the inputs — `Release`, or `Release [I-129]` for an entry's curves —
+and a table that is not ticked keeps its points' own curve in every
+realisation, as an input that is not ticked keeps its value.
+
+In a data file a table's curves are one matrix, a curve per row or per column,
+which the link says, since a square matrix cannot:
+
+```
+"realisations": {"values": {"h5": "/lookups/Release/realisations/_", "realisation": "row"}, "pos": 0}
+```
+
+`start` and `count` take a run of the curves, as they take a part of a list.
+`m.save('run7.json.gz', data=True)` in the Python package moves every table's
+curves into the data file along with the lists, a matrix each:
+`/lookups/<table>/realisations/_` for the table's own curves, and
+`…/realisations/[<index>]` for an entry's.
+
+A table is refused, naming it, when a curve does not have one number for each
+of its points, when its points carry spreads of their own, or when its curves
+are an entry's and its points the table's (or the other way round).
+
 ### Being rid of a sample
 
 A sample stays on screen after an edit, beside the run it was drawn with: the

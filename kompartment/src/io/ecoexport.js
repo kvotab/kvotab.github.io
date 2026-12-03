@@ -2789,6 +2789,12 @@ function writeComponent(w, ctx, block, collection) {
 				w.text('argument-name', argument);
 				w.close('argument');
 			}
+			// A table's curves read whole per realisation are a sample, which an
+			// Ecolego table has no place for: the table goes out as its points.
+			if (block.realisations || (Array.isArray(block.entries) && block.entries.some((e) => e?.realisations))) {
+				ctx.report.skip('distribution', q, 'a lookup table read whole per realisation has no Ecolego '
+					+ 'equivalent; the table keeps the values of its points');
+			}
 			writeRows(w, ctx, dims, table, 'lookup-table', (values) => {
 				const pts = lookupPoints(values.points, ctx, q);
 				w.cdata('lookup-table-time-points', javaArray(pts.map((p) => p[0])));

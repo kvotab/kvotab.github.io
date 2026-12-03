@@ -612,7 +612,10 @@ class System:
                      'release': W.release_slot.base, 'failure': W.failure} for W in b.waste_layout],
             budget=b.budget,
             lookup_points=[{'name': pt.name, 'index': pt.index, 'at': pt.at, 'slot': pt.slot, 'spec': pt.spec,
-                            'dims': pt.dims, 'unit': pt.block.get('unit') or ''} for pt in b.point_layout],
+                            'dims': pt.dims, 'unit': pt.block.get('unit') or '',
+                            **({'realisation': True} if pt.get('realisation') else {})} for pt in b.point_layout],
+            # The tables read whole per realisation: their points' slots, the curves, and the model's own.
+            realisation_tables=b.realisation_tables,
             events=[{'name': D.q, 'index': D.index, 'timing': D.timing, 'sampled': D.block.get('sampled') is not False,
                      'state': D.entry.base,
                      'rate_slot': D.setting['rate'].base if 'rate' in D.setting else None,

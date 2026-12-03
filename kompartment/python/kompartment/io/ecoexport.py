@@ -2806,6 +2806,13 @@ def _write_component(w: _XmlWriter, ctx: _Context, block: Dict[str, Any], collec
             w.text('argument-key', argument)
             w.text('argument-name', argument)
             w.close('argument')
+        # A table's curves read whole per realisation are a sample, which an Ecolego table has no place for: the
+        # table goes out as its points.
+        entries = block.get('entries')
+        if _truthy(block.get('realisations', _UNDEF)) or (isinstance(entries, list) and any(
+                isinstance(e, dict) and _truthy(e.get('realisations', _UNDEF)) for e in entries)):
+            ctx.report.skip('distribution', q, 'a lookup table read whole per realisation has no Ecolego '
+                            'equivalent; the table keeps the values of its points')
 
         def lookup_body(values: Dict[str, Any]) -> None:
             pts = _lookup_points(values['points'], ctx, q)

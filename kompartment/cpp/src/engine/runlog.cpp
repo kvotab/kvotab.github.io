@@ -320,6 +320,17 @@ std::vector<std::string> probabilistic_log_lines(const ProbabilisticResults& pro
     const Json& problems = s.get("correlationProblems");
     if (problems.is_array())
         for (const Json& p : problems.arr()) out.push_back("  correlation ignored: " + text(p));
+    // A table read whole per realisation: which curve the first realisation takes, and whether the run comes round
+    // to the first curve again.
+    const Json& tables = s.get("tables");
+    if (tables.is_array())
+        for (const Json& t : tables.arr()) {
+            const long long pos = static_cast<long long>(t.get("pos").as_double());
+            const long long rows = static_cast<long long>(t.get("rows").as_double());
+            out.push_back("  table " + text(t.get("name")) + ": a curve per realisation, from curve " + std::to_string(pos + 1) +
+                          " of " + std::to_string(rows) +
+                          (pos + static_cast<long long>(prob.iterations) > rows ? ", back to the first after the last" : ""));
+        }
     const Json& threads = s.has("threads") ? s.get("threads") : Json(1);
     if (threads.is_int() && threads.as_int() > 1) out.push_back("  over " + std::to_string(threads.as_int()) + " threads");
     out.push_back("  wall clock: " + js_to_fixed(number_or(s.has("ms") ? s.get("ms") : Json(0.0), 0.0) / 1000, 1) + " s");

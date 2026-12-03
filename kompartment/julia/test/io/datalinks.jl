@@ -203,4 +203,157 @@ end
     end
 end
 
+# As the application's test 'a table read whole per realisation runs as the same table with a list on every
+# point, and is no input', and the Python package's TablesReadWholePerRealisation.
+function curves_model(table; R=12)
+    m = K.parse_json("""{
+        "name": "curves",
+        "simulation": {"start_time": 0, "end_time": 60, "output_points": 7, "spacing": "linear", "solver": "ndf",
+                       "rtol": 1e-9, "abstol": 1e-13, "time_unit": "year"},
+        "parameters": [{"name": "k", "unit": "1/year", "value": 0.05, "index_lists": [],
+                        "pdf": {"kind": "unif", "params": {"min": 0.03, "max": 0.07}, "values": null, "trmin": null,
+                                "trmax": null, "inorder": true, "pos": 0}}],
+        "lookups": [{"name": "g", "interpolation": "linear", "index_lists": []}],
+        "compartments": [{"name": "A", "initial": "1", "index_lists": []}, {"name": "B", "initial": "0", "index_lists": []}],
+        "transfers": [{"name": "out", "from": "A", "to": "B", "rate": "k * g", "index_lists": []}]}""")
+    m["simulation"]["iterations"] = R
+    merge!(m["lookups"][1], K.jcopy(table))
+    return m
+end
+
+@testset "a table read whole per realisation runs as a list on every point, and is no input" begin
+    C, R = 5, 12
+    seed = 4
+    next() = (seed = (seed * 16807) % 2147483647; seed / 2147483647)
+    at0 = [0.5 + next() for _ in 1:C]
+    at60 = [1.5 + next() for _ in 1:C]
+    rows = Any[Any[at0[r], 1.5, at60[r]] for r in 1:C]
+    pts() = Any[Any[0, 1], Any[30, 1.5], Any[60, 2]]
+    listed(values) = merge(list_of(Any[values...]), K.JDict("pos" => 2))
+    per_point = curves_model(K.JDict("points" => Any[Any[0, 1, listed(at0)], Any[30, 1.5], Any[60, 2, listed(at60)]]); R)
+    curves = curves_model(K.JDict("points" => pts(), "realisations" => K.JDict("values" => rows, "pos" => 2)); R)
+    a = K.run_probabilistic(K.Model(per_point), R; seed=3)
+    b = K.run_probabilistic(K.Model(curves), R; seed=3)
+    A = Dict(zip(K.labels(a), a.values))
+    @test !isempty(b.values) && all(haskey(A, l) for l in K.labels(b))
+    @test all(isequal(v, A[l]) for (l, v) in zip(K.labels(b), b.values))
+    # The table is no input: k is drawn as before, the points have no series.
+    @test (length(a.inputs), length(b.inputs), length(b.plan)) == (3, 1, 1)
+    @test K.json_text(b.stats["tables"]; indent=0) == "[{\"name\":\"g\",\"rows\":5,\"pos\":2}]"
+    @test !haskey(a.stats, "tables")
+    @test "  table g: a curve per realisation, from curve 3 of 5, back to the first after the last" in
+          K.probabilistic_log_lines(b)
+    project = K.Project(K.jcopy(curves))
+    @test !any(o -> startswith(o["label"], "g ["), K.outputs_of(K.build_system(project), project))
+
+    # A model whose only uncertainty is its curves runs; a tornado holds them, and has nothing to swing.
+    only = K.jcopy(curves)
+    delete!(only["parameters"][1], "pdf")
+    @test !isempty(K.run_probabilistic(K.Model(only), 4; seed=1).values)
+    said = try
+        K.run_probabilistic(K.Model(only); tornado=(low=0.05, high=0.95))
+        nothing
+    catch e
+        sprint(showerror, e)
+    end
+    @test said !== nothing && occursin("its tables read whole per realisation vary in a probabilistic run", said)
+    ta = K.run_probabilistic(K.Model(curves); tornado=(low=0.05, high=0.95))
+    tb = K.run_probabilistic(K.Model(curves_model(K.JDict("points" => pts()); R)); tornado=(low=0.05, high=0.95))
+    @test K.labels(ta) == K.labels(tb) && isequal(ta.values, tb.values)
+    # A partial run varies a table by its name, and holds one it does not name at its own curve.
+    plain = K.Model(curves_model(K.JDict("points" => pts()); R))
+    held = K.run_probabilistic(K.Model(curves), R; seed=3, varied=["k"])
+    @test isequal(held.values, K.run_probabilistic(plain, R; seed=3, varied=["k"]).values)
+    @test !haskey(held.stats, "tables")
+    @test isequal(K.run_probabilistic(K.Model(curves), R; seed=3, varied=["k", "g"]).values, b.values)
+
+    # What a builder refuses, naming the table.
+    function refused(table)
+        try
+            K.build_system(K.Project(curves_model(table)))
+        catch e
+            return e isa K.BuildError ? e.message : "not a BuildError: $(sprint(showerror, e))"
+        end
+        return nothing
+    end
+    cases = [
+        (K.JDict("points" => pts(), "realisations" => K.JDict("values" => Any[Any[1, 2]])),
+         "g: realisation 1 has 2 values, and the table 3 points."),
+        (K.JDict("points" => pts(), "realisations" => K.JDict("values" => Any[Any[1, "x", 2]])),
+         "g: realisation 1 has \"x\" at its point 2, which is not a number."),
+        (K.JDict("points" => pts(), "realisations" => K.JDict("values" => Any[])), "g: its realisations hold no curve."),
+        (K.JDict("points" => Any[Any[0, 1, list_of(Any[1, 2])], Any[30, 1.5], Any[60, 2]],
+                 "realisations" => K.JDict("values" => Any[Any[1, 2, 3]])),
+         "g: a table read whole per realisation has no spread on its own points, and its point at 0 has one."),
+        (K.JDict("points" => pts(), "realisations" => K.JDict("values" => Any[Any[1, 2, 3]], "pos" => -1)),
+         "g: its realisations start at -1, which is not a whole number of at least 0."),
+    ]
+    for (table, want) in cases
+        @test refused(table) == want
+    end
+    # Beside the points they vary, or not at all.
+    apart = curves_model(K.JDict("points" => pts(), "realisations" => K.JDict("values" => Any[Any[1, 2, 3]])))
+    apart["index_lists"] = Any[K.JDict("name" => "X", "indices" => Any[K.JDict("name" => "a", "enabled" => true)])]
+    apart["lookups"][1]["index_lists"] = Any["X"]
+    apart["lookups"][1]["entries"] = Any[K.JDict("index" => K.JDict("X" => "a"),
+                                                 "points" => Any[Any[0, 5], Any[30, 6], Any[60, 7]])]
+    for c in apart["compartments"]
+        c["index_lists"] = Any["X"]
+    end
+    apart["transfers"][1]["index_lists"] = Any["X"]
+    why = try
+        K.build_system(K.Project(apart))
+        nothing
+    catch e
+        e.message
+    end
+    @test why == "g: its realisations are not beside the points they vary, at X=a."
+
+    # In a data file: a matrix, a curve per row or per column, some of them.
+    root = K.h5group()
+    K.h5put(root, ["byRow"], K.h5dataset(Float64[v for r in rows for v in r], K.H5F64, nothing, Any[C, 3]))
+    K.h5put(root, ["byColumn"], K.h5dataset(Float64[r[j] for j in 1:3 for r in rows], K.H5F64, nothing, Any[3, C]))
+    bytes = K.write_hdf5(root)
+    mktempdir() do dir
+        write(joinpath(dir, "curves.h5"), bytes)
+        function linked(link)
+            m = K.jcopy(curves)
+            m["data_file"] = K.JDict("path" => "curves.h5")
+            m["lookups"][1]["realisations"]["values"] = K.parse_json(link)
+            return m
+        end
+        @test [l.where for l in K.data_link_lists(linked("""{"h5": "/byRow", "realisation": "row"}"""))] == ["g"]
+        for link in ("""{"h5": "/byRow", "realisation": "row"}""", """{"h5": "/byColumn", "realisation": "column"}""")
+            m = linked(link)
+            @test K.resolve_data_links!(m, dir) == 1
+            @test isequal(m["lookups"][1]["realisations"]["values"], rows)
+        end
+        part = linked("""{"h5": "/byColumn", "realisation": "column", "start": 1, "count": 2}""")
+        K.resolve_data_links!(part, dir)
+        @test isequal(part["lookups"][1]["realisations"]["values"], rows[2:3])
+        # Linked, the model runs as with the curves written out.
+        m = linked("""{"h5": "/byRow", "realisation": "row"}""")
+        write(joinpath(dir, "curves.json"), K.json_text(m))
+        @test isequal(K.run_probabilistic(K.load(joinpath(dir, "curves.json")), R; seed=3).values, b.values)
+        function wrong(link)
+            try
+                K.resolve_data_links!(linked(link), dir)
+            catch e
+                return e.message
+            end
+            return nothing
+        end
+        @test wrong("""{"h5": "/byRow"}""") == "g: its realisations are /byRow in curves.h5, and the link says neither " *
+              "\"realisation\": \"row\" nor \"column\": which of its 5×3 the realisations are."
+        @test wrong("""{"h5": "/byRow", "realisation": "row", "count": 9}""") == "g: its realisations are /byRow in " *
+              "curves.h5, which holds 5 realisations, and the link asks for 9 from realisation 0 (from 0)."
+        @test wrong("""{"h5": "/nothing", "realisation": "row"}""") ==
+              "g: its realisations are /nothing in curves.h5, which holds no such dataset."
+        unnamed = linked("""{"h5": "/byRow", "realisation": "row"}""")
+        delete!(unnamed, "data_file")
+        @test (try K.resolve_data_links!(unnamed, dir); nothing catch e; e.message end) ==
+              "g: its realisations are kept in a data file (/byRow), and the model names none (data_file)."
+    end
+end
+
 end # module

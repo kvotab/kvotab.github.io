@@ -4780,7 +4780,7 @@ test('a sample keeps the parameters it varies as their draws, and no parameter i
 	assert(/^Weibull, scale canister_life, shape 2, from t_first_failure · 4500 packages$/
 		.test(implicitInputs(canisters)[1].what), implicitInputs(canisters)[1].what);
 	const dialog = read('../src/ui/probdialog.js');
-	assert(/implicit: implicitInputs\(state\.raw\),/.test(read('../src/ui/app.js'))
+	assert(/implicit: implicitInputs\(engineRaw\(\)\),/.test(read('../src/ui/app.js'))
 		&& /if \(plan\.length \|\| implicit\.length\) \{/.test(dialog) && /not drawn: every realisation follows/.test(dialog),
 		'the dialog does not list what varies besides the parameters');
 	const page = read('../src/ui/app.js');
@@ -42208,8 +42208,152 @@ test('a page holding a model’s data file hands every run the lists read in, an
 	assert(/state\.dataFile = givenData \?\? \(dataFileFits\(state\.dataFile, raw\) \? state\.dataFile : null\);/.test(app), 'setModel does not hold the data file');
 	assert(/\.\.\.\(carried \? \[\{ name: carried\.name, bytes: carried\.bytes \}\] : \[\]\),/.test(app), 'a ZIP is saved without the data file');
 	assert(/if \(linksOf\(state\.raw\)\.length\) \{\n\t\tflash\('This model keeps its lists of values in a data file, which a link cannot carry/.test(app), 'a link is made of a model whose lists it cannot carry');
-	// Apply checks a model whose file is not here with its links stood in for.
-	assert(/for \(const \{ spec \} of linksOf\(copy\)\) spec\.values = \[0\];/.test(app), 'Apply refuses a model whose file is not open');
+	// Apply checks a model whose file is not here with its links stood in for:
+	// a list by one value, a table's curves by the one its points give.
+	assert(/for \(const \{ spec, table, holder \} of linksOf\(copy\)\) \{\n\t\tspec\.values = table\n\t\t\t\? \[\(Array\.isArray\(holder\?\.points\) \? holder\.points : \[\]\)\.map\(/.test(app)
+		&& /\.map\(\(p\) => Number\(Array\.isArray\(p\) \? p\[1\] : p\?\.y\)\)\]\n\t\t\t: \[0\];/.test(app), 'Apply refuses a model whose file is not open');
+});
+
+test('a table read whole per realisation runs as the same table with a list on every point, and is no input', async () => {
+	const { runProbabilistic } = await import('../src/sim/probabilistic.js');
+	const { buildSystem: build, BuildError: Refused } = await import('../src/sim/builder.js');
+	const { outputsOf } = await import('../src/sim/runner.js');
+	const L = await import('../src/io/datalinks.js');
+	const { writeHDF5, dataset, group, put, F64 } = await import('../src/io/hdf5.js');
+	// Five curves of a table over three times, the middle one's value fixed:
+	// as a list on each point that varies, read in order, and as the table's
+	// own curves, one per realisation. Twelve realisations from curve 3: the
+	// lists' `pos` and the curves' are the same start, and both come round.
+	const C = 5;
+	const R = 12;
+	let seed = 4;
+	const next = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+	const at0 = Array.from({ length: C }, () => 0.5 + next());
+	const at60 = Array.from({ length: C }, () => 1.5 + next());
+	const list = (values) => ({ kind: 'pg', params: {}, values, trmin: null, trmax: null, inorder: true, pos: 2 });
+	const base = (table) => ({
+		name: 'curves',
+		simulation: { start_time: 0, end_time: 60, output_points: 7, spacing: 'linear', solver: 'ndf',
+			rtol: 1e-9, abstol: 1e-13, time_unit: 'year', iterations: R },
+		parameters: [{ name: 'k', unit: '1/year', value: 0.05, index_lists: [],
+			pdf: { kind: 'unif', params: { min: 0.03, max: 0.07 }, values: null, trmin: null, trmax: null, inorder: true, pos: 0 } }],
+		lookups: [{ name: 'g', interpolation: 'linear', index_lists: [], ...table }],
+		compartments: [{ name: 'A', initial: '1', index_lists: [] }, { name: 'B', initial: '0', index_lists: [] }],
+		transfers: [{ name: 'out', from: 'A', to: 'B', rate: 'k * g', index_lists: [] }],
+	});
+	const perPoint = base({ points: [[0, 1, list(at0)], [30, 1.5], [60, 2, list(at60)]] });
+	const curves = base({
+		points: [[0, 1], [30, 1.5], [60, 2]],
+		realisations: { values: at0.map((v, r) => [v, 1.5, at60[r]]), pos: 2 },
+	});
+	const a = runProbabilistic(perPoint, { iterations: R, seed: 3 });
+	const b = runProbabilistic(curves, { iterations: R, seed: 3 });
+	const byLabel = (res) => new Map(res.outputs.map((o, k) => [o.label, res.values[k]]));
+	const A = byLabel(a);
+	const B = byLabel(b);
+	assert(B.size > 0 && [...B.keys()].every((l) => A.has(l)), [...B.keys()].join(' '));
+	for (const [label, v] of B) {
+		const w = A.get(label);
+		for (let i = 0; i < v.length; i++) assert(Object.is(v[i], w[i]), `${label} at ${i}: ${v[i]} vs ${w[i]}`);
+	}
+	// The table is no input: k is drawn as before, the points have no series.
+	assert(a.inputs.length === 3 && b.inputs.length === 1 && b.plan.length === 1, `${a.inputs.length} / ${b.inputs.length}`);
+	assert(!outputsOf(build(new Project(structuredClone(curves)))).some((o) => /^g \[/.test(o.label)), 'a point of the table has a series');
+	assert(JSON.stringify(b.stats.tables) === JSON.stringify([{ name: 'g', rows: C, pos: 2 }]), JSON.stringify(b.stats.tables));
+	assert(!('tables' in a.stats), 'a run without curves lists tables');
+	const { probabilisticLogLines } = await import('../src/domain/runlog.js');
+	const logged = probabilisticLogLines(b);
+	assert(logged.includes('  table g: a curve per realisation, from curve 3 of 5, back to the first after the last'), logged.join('\n'));
+
+	// A model whose only uncertainty is its curves runs; a tornado holds them,
+	// and has nothing to swing.
+	const only = structuredClone(curves);
+	delete only.parameters[0].pdf;
+	assert(runProbabilistic(only, { iterations: 4, seed: 1 }).values.length > 0, 'a model of curves alone does not run');
+	// The page offers the run for it, and its dialog lists the table: how many
+	// curves, from which, written out or as a link says.
+	const ed = await import('../src/domain/edit.js');
+	const { implicitInputs } = await import('../src/domain/uncertainty.js');
+	assert(ed.hasDistributions(only), 'a table read whole per realisation does not count as dice');
+	const listed = implicitInputs(curves);
+	assert(JSON.stringify(listed) === JSON.stringify([{ name: 'g', kind: 'table', drawn: true, rows: C, pos: 2,
+		what: '5 curves, from curve 3' }]), JSON.stringify(listed));
+	const kept = structuredClone(curves);
+	kept.lookups[0].realisations = { values: { h5: '/g', realisation: 'row' } };
+	assert(implicitInputs(kept)[0].what === 'its curves, kept in the data file', implicitInputs(kept)[0].what);
+	// The export to other formats says the curves are not in it.
+	const { exportEco } = await import('../src/io/ecoexport.js');
+	const exported = await exportEco(structuredClone(curves));
+	assert(exported.report.skipped.some((s) => s.name === 'g'
+		&& s.why === 'a lookup table read whole per realisation has no Ecolego equivalent; the table keeps the values of its points'),
+	JSON.stringify(exported.report.skipped));
+	let said = null;
+	try { runProbabilistic(only, { tornado: { low: 0.05, high: 0.95 } }); } catch (e) { said = e.message; }
+	assert(/its tables read whole per realisation vary in a probabilistic run/.test(said), said);
+	// A tornado over k leaves the table at its own curve: the same as the model
+	// without curves at all.
+	const plain = base({ points: [[0, 1], [30, 1.5], [60, 2]] });
+	const ta = runProbabilistic(curves, { tornado: { low: 0.05, high: 0.95 } });
+	const tb = runProbabilistic(plain, { tornado: { low: 0.05, high: 0.95 } });
+	ta.values.forEach((v, k) => assert(v.every((x, i) => Object.is(x, tb.values[k][i])), `the tornado moved the table: ${ta.outputs[k].label}`));
+	// A partial run varies a table by its name, and holds one it does not name
+	// at its own curve: as the model without curves.
+	const pa = runProbabilistic(curves, { iterations: R, seed: 3, varied: ['k'] });
+	const pb = runProbabilistic(plain, { iterations: R, seed: 3, varied: ['k'] });
+	pa.values.forEach((v, k) => assert(v.every((x, i) => Object.is(x, pb.values[k][i])), `a partial run moved the table: ${pa.outputs[k].label}`));
+	assert(!('tables' in pa.stats), 'a held table is said to be read');
+	const pn = runProbabilistic(curves, { iterations: R, seed: 3, varied: ['k', 'g'] });
+	pn.values.forEach((v, k) => assert(v.every((x, i) => Object.is(x, b.values[k][i])), `naming the table did not vary it: ${pn.outputs[k].label}`));
+
+	// What a builder refuses, naming the table.
+	const refused = (table) => {
+		try { build(new Project(base(table))); } catch (e) { return e instanceof Refused ? e.message : `not a BuildError: ${e.message}`; }
+		return null;
+	};
+	const pts = [[0, 1], [30, 1.5], [60, 2]];
+	const cases = [
+		[{ points: pts, realisations: { values: [[1, 2]] } }, 'g: realisation 1 has 2 values, and the table 3 points.'],
+		[{ points: pts, realisations: { values: [[1, 'x', 2]] } }, 'g: realisation 1 has "x" at its point 2, which is not a number.'],
+		[{ points: pts, realisations: { values: [] } }, 'g: its realisations hold no curve.'],
+		[{ points: [[0, 1, list([1, 2])], [30, 1.5], [60, 2]], realisations: { values: [[1, 2, 3]] } },
+			'g: a table read whole per realisation has no spread on its own points, and its point at 0 has one.'],
+		[{ points: pts, realisations: { values: [[1, 2, 3]], pos: -1 } }, 'g: its realisations start at -1, which is not a whole number of at least 0.'],
+	];
+	for (const [table, want] of cases) assert(refused(table) === want, `${refused(table)} -- wanted ${want}`);
+	// Beside the points they vary, or not at all.
+	const apart = base({ points: pts, realisations: { values: [[1, 2, 3]] } });
+	apart.index_lists = [{ name: 'X', indices: [{ name: 'a', enabled: true }] }];
+	apart.lookups[0].index_lists = ['X'];
+	apart.lookups[0].entries = [{ index: { X: 'a' }, points: [[0, 5], [30, 6], [60, 7]] }];
+	apart.compartments.forEach((c) => { c.index_lists = ['X']; });
+	apart.transfers[0].index_lists = ['X'];
+	let why = null;
+	try { build(new Project(apart)); } catch (e) { why = e.message; }
+	assert(why === 'g: its realisations are not beside the points they vary, at X=a.', why);
+
+	// In a data file: a matrix, a curve per row or per column, some of them.
+	const rows = at0.map((v, r) => [v, 1.5, at60[r]]);
+	const root = group();
+	put(root, ['byRow'], dataset(Float64Array.from(rows.flat()), F64, {}, [C, 3]));
+	put(root, ['byColumn'], dataset(Float64Array.from([0, 1, 2].flatMap((j) => rows.map((r) => r[j]))), F64, {}, [3, C]));
+	const bytes = writeHDF5(root);
+	const linked = (link) => {
+		const m = structuredClone(curves);
+		m.data_file = { path: 'curves.h5' };
+		m.lookups[0].realisations.values = link;
+		return m;
+	};
+	for (const link of [{ h5: '/byRow', realisation: 'row' }, { h5: '/byColumn', realisation: 'column' }]) {
+		const m = linked(link);
+		assert(await L.resolveLinks(m, bytes) === 1, 'the matrix was not read');
+		assert(JSON.stringify(m.lookups[0].realisations.values) === JSON.stringify(rows), `${link.h5}: ${JSON.stringify(m.lookups[0].realisations.values).slice(0, 80)}`);
+	}
+	const part = linked({ h5: '/byColumn', realisation: 'column', start: 1, count: 2 });
+	await L.resolveLinks(part, bytes);
+	assert(JSON.stringify(part.lookups[0].realisations.values) === JSON.stringify(rows.slice(1, 3)), 'a run of the realisations');
+	const wrong = async (link) => { try { await L.resolveLinks(linked(link), bytes); } catch (e) { return e.message; } return null; };
+	assert(/g: its realisations are \/byRow in curves\.h5, and the link says neither "realisation": "row" nor "column": which of its 5×3 the realisations are\./.test(await wrong({ h5: '/byRow' })), await wrong({ h5: '/byRow' }));
+	assert(/which holds 5 realisations, and the link asks for 9 from realisation 0/.test(await wrong({ h5: '/byRow', realisation: 'row', count: 9 })), await wrong({ h5: '/byRow', realisation: 'row', count: 9 }));
 });
 
 test('a model whose lists are in a data file nobody read is refused, not run at their deterministic values', async () => {

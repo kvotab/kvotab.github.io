@@ -145,6 +145,9 @@ struct SampleDesign {
     Json stats;
     /// A sensitivity design's own (`build_design`), or none.
     std::shared_ptr<const GsaDesign> gsa_design;
+    /// The tables read whole per realisation (`realisation_tables`): realisation `i` of a sample
+    /// takes curve `pos + i` of each, round again past the last; a design holds the model's own.
+    std::shared_ptr<const std::vector<RealisationTable>> tables;
 
     bool is_tornado() const { return stats.has("tornado"); }
     bool is_gsa() const { return stats.has("gsa"); }

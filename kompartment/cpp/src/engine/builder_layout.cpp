@@ -687,6 +687,55 @@ void Builder::layout_states() {
     for (const auto& f : farf_layout) path_by_name[f->name] = f;
 }
 
+namespace {
+
+/// `typeof v === 'number' && Number.isFinite(v)`.
+bool finite_number(const Json& v) { return v.is_number() && std::isfinite(v.as_double()); }
+
+/// A table's curves per realisation, checked against its points (`realisationRows`): one row a
+/// realisation, a finite number for every point. Its points carry no spread of their own -- a
+/// curve read whole is the realisation's, point by point.
+std::vector<std::vector<double>> realisation_rows(const Json& real, const Json& points, const std::string& at,
+                                                  const std::string& block) {
+    const Json& rows = real.get("values");
+    if (!rows.is_null() && !rows.is_array()) throw BuildError("its realisations are not a list of curves" + at + ".", block);
+    if (rows.is_null() || rows.empty()) throw BuildError("its realisations hold no curve" + at + ".", block);
+    const std::size_t n = points.is_array() ? points.size() : 0;
+    std::vector<std::vector<double>> out;
+    out.reserve(rows.size());
+    for (std::size_t r = 0; r < rows.size(); r++) {
+        const Json& row = rows[r];
+        const std::size_t len = row.is_array() ? row.size() : 0;
+        if (len != n)
+            throw BuildError("realisation " + std::to_string(r + 1) + " has " + std::to_string(len) + " value" + (len == 1 ? "" : "s") +
+                                 ", and the table " + std::to_string(n) + " point" + (n == 1 ? "" : "s") + at + ".",
+                             block);
+        std::vector<double> curve(n);
+        for (std::size_t j = 0; j < n; j++) {
+            if (!finite_number(row[j]))
+                throw BuildError("realisation " + std::to_string(r + 1) + " has " + json_text(row[j], 0) + " at its point " +
+                                     std::to_string(j + 1) + ", which is not a number" + at + ".",
+                                 block);
+            curve[j] = row[j].as_double();
+        }
+        out.push_back(std::move(curve));
+    }
+    for (std::size_t i = 0; i < n; i++) {
+        const Json& pt = points[i];
+        if (pt.is_array() && pt.size() > 2 && js_truthy(pt[2]))
+            throw BuildError("a table read whole per realisation has no spread on its own points, and its point at " +
+                                 js_number(pt[0].as_double()) + " has one" + at + ".",
+                             block);
+    }
+    const Json& pos = real.get("pos");
+    if (!pos.is_null() && !(finite_number(pos) && pos.as_double() == std::floor(pos.as_double()) && pos.as_double() >= 0))
+        throw BuildError("its realisations start at " + json_text(pos, 0) + ", which is not a whole number of at least 0" + at + ".",
+                         block);
+    return out;
+}
+
+}  // namespace
+
 void Builder::layout_parameters() {
     int n = 0;
     for (const Json& p : project->blocks_of("parameters")) {
@@ -706,9 +755,51 @@ void Builder::layout_parameters() {
         std::vector<std::string> dims = dims_of(lk);
         int w = space->width(dims);
         auto points_at = entry_lookup(lk, "points");
+        // A table whose curves come whole, one per realisation (`realisations` beside its points):
+        // every point gets a slot, as a point with a spread does, and a realisation writes the
+        // whole row into them (`apply_realisation`). Not a sampled input: the slots are not in the
+        // plan, and the run keeps no series of them.
+        auto real_at = entry_lookup(lk, "realisations");
         for (int off = 0; off < w; off++) {
             Tup tup = entry_tuple(lk, dims, off);
             Json points = points_at(tup);
+            Json real = real_at(tup);
+            if (!real.is_null()) {
+                const std::string name = lk.get("qname").as_string();
+                std::string shown;
+                for (const auto& [list, index] : tup) shown += (shown.empty() ? "" : ", ") + index;
+                RealisationTable t;
+                t.name = name;
+                t.where = tup.empty() ? name : name + " [" + shown + "]";
+                // Which entry, said as the builder says it of a table's other faults.
+                const std::string at = dims.empty() ? "" : ", at " + describe_tuple(tup);
+                if (holder_of(lk, "realisations", tup) != holder_of(lk, "points", tup))
+                    throw BuildError("its realisations are not beside the points they vary" + at + ".", name);
+                t.rows = realisation_rows(real, points, at, name);
+                t.index = tup;
+                t.off = off;
+                const std::size_t np = points.is_array() ? points.size() : 0;
+                for (std::size_t i = 0; i < np; i++) {
+                    const Json& pt = points[i];
+                    EntryPtr e = new_entry(name, lk, "point");
+                    e->dims = dims;
+                    e->index = tup;
+                    e->off = off;
+                    e->point = static_cast<int>(i);
+                    e->at = pt[0].as_double();
+                    e->value = pt[1].as_double();
+                    e->realisation = true;
+                    e->slot = n;
+                    point_layout.push_back(e);
+                    t.slots.push_back(n);
+                    t.own.push_back(e->value);
+                    n += 1;
+                }
+                const Json& pos = real.get("pos");
+                t.pos = pos.is_null() ? 0 : static_cast<long long>(pos.as_double());
+                realisation_tables.push_back(std::move(t));
+                continue;
+            }
             if (!points.is_array()) continue;
             for (std::size_t i = 0; i < points.size(); i++) {
                 const Json& pt = points[i];

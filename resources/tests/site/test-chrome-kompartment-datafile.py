@@ -16,6 +16,9 @@ Python package (a list on a parameter, on two entries of an indexed one, and on 
   - an archive holding the model and its data file opens without asking, and so do the model and its data file
     dropped together, and the model again while the page holds its file;
   - Save as a .zip writes the data file into the archive, which opens again as it is;
+  - a lookup table read whole per realisation, its curves in the data file: the run dialog names it and says its
+    first curves come round again, *Vary only some* lists it beside the inputs and holds it when it is not ticked,
+    the run is the one of the same model with its curves written out, and the run log names it;
   - and that the page raised nothing.
 
 Serve the repository and start headless Chrome (the recipe is in README.md), by default on ports 8765 and 9222;
@@ -80,7 +83,36 @@ def sampled_model(R=12, seed=9):
     }
 
 
+def curves_model(R=12, C=5):
+    """As the other engines' tests make it: g read whole per realisation, five curves from the third, under a k
+    drawn from a uniform."""
+    state = [4]
+
+    def nxt():
+        state[0] = (state[0] * 16807) % 2147483647
+        return state[0] / 2147483647
+
+    at0 = [0.5 + nxt() for _ in range(C)]
+    at60 = [1.5 + nxt() for _ in range(C)]
+    return {
+        'name': 'Curves in a file',
+        'simulation': {'start_time': 0, 'end_time': 60, 'output_points': 7, 'spacing': 'linear', 'solver': 'ndf',
+                       'rtol': 1e-9, 'abstol': 1e-13, 'time_unit': 'year', 'iterations': R},
+        'parameters': [{'name': 'k', 'unit': '1/year', 'value': 0.05, 'index_lists': [],
+                        'pdf': {'kind': 'unif', 'params': {'min': 0.03, 'max': 0.07}, 'values': None,
+                                'trmin': None, 'trmax': None, 'inorder': True, 'pos': 0}}],
+        'lookups': [{'name': 'g', 'interpolation': 'linear', 'index_lists': [], 'points': [[0, 1], [30, 1.5], [60, 2]],
+                     'realisations': {'values': [[a, 1.5, b] for a, b in zip(at0, at60)], 'pos': 2}}],
+        'compartments': [{'name': 'A', 'initial': '1', 'index_lists': []},
+                         {'name': 'B', 'initial': '0', 'index_lists': []}],
+        'transfers': [{'name': 'out', 'from': 'A', 'to': 'B', 'rate': 'k * g', 'index_lists': []}],
+    }
+
+
 def write_files(folder):
+    curves = curves_model()
+    kp.Model.from_dict(curves).save(os.path.join(folder, 'curves-inline.json'))
+    kp.Model.from_dict(curves).save(os.path.join(folder, 'curves.json'), data=os.path.join(folder, 'curves.h5'))
     raw = sampled_model()
     kp.Model.from_dict(raw).save(os.path.join(folder, 'inline.json'))
     kp.Model.from_dict(raw).save(os.path.join(folder, 'linked.json'), data=os.path.join(folder, 'lists.h5'))
@@ -175,11 +207,15 @@ async def main():
             await until("!document.querySelector('#run').disabled", 'the run to finish', tries=300)
             await asyncio.sleep(0.3)
 
-        async def run_probabilistic():
-            """Probabilistic… from the panel, the dialog's own Run, and the median at the last time of B [p1]."""
+        async def run_probabilistic(said=None):
+            """Probabilistic… from the panel, the dialog's own Run, and the median at the last time of B [p1]. What
+            the dialog says it will do, and the list of what will be sampled, go into `said` where one is given."""
             await until("!!document.querySelector('.sb-prob')", 'the Probabilistic button')
             await ev("document.querySelector('.sb-prob').click()")
             await asyncio.sleep(0.5)
+            if said is not None:
+                said.append(await ev("document.querySelector('dialog.modal[open] .prob-summary')?.textContent ?? ''"))
+                said.append(await ev("document.querySelector('dialog.modal[open] .prob-plan')?.textContent ?? ''"))
             await press('Run')
             await until("!document.querySelector('#chart-discard').hidden", 'the sample', tries=600)
             await asyncio.sleep(0.5)
@@ -322,6 +358,53 @@ async def main():
         await close_dialogs()
         await run_once()
         check(not (await problems()).strip(), 'a run after the data file was given is refused: %r' % await problems())
+
+        # --- a table read whole per realisation, its curves in the data file ----------------------------------
+        await open_file(os.path.join(folder, 'curves-inline.json'))
+        await until("document.title.includes('Curves in a file')", 'the curves written out')
+        await asyncio.sleep(0.5)
+        said = []
+        inline_curves = await run_probabilistic(said)
+        check(len(inline_curves) > 3, 'the curves\' table is empty: %r' % inline_curves[:3])
+        check('1 lookup table read whole per realisation' in said[0], 'the dialog does not name the table: %r' % said[0])
+        check('g has 5 curves from curve 3 for 12 realisations: after the last, the first come round again.' in said[0],
+              'the dialog does not say the curves come round again: %r' % said[0])
+        check('lookup table read whole — 5 curves, from curve 3' in said[1], 'the list does not name the table: %r' % said[1])
+        await ev("document.querySelector('.stat-log').click()")
+        await until("!!document.querySelector('dialog.modal[open] pre')", 'the run log')
+        log = await ev("document.querySelector('dialog.modal[open] pre').textContent")
+        check('  table g: a curve per realisation, from curve 3 of 5, back to the first after the last' in log,
+              'the run log does not name the table: %r' % log[-500:])
+        await close_dialogs()
+        # Vary only some: the table is there by its name, beside k, and not ticked it is held.
+        await ev("document.querySelector('.sb-prob').click()")
+        await until("!!document.querySelector('dialog.modal[open] .prob-summary')", 'the Probabilistic dialog')
+        await ev("""[...document.querySelectorAll('dialog.modal[open] .pdf-row')].find((r) => r.textContent.includes('Vary only some'))
+          .querySelector('input[type=checkbox]').click()""")
+        await asyncio.sleep(0.4)
+        picks = await ev("[...document.querySelectorAll('dialog.modal[open] .prob-item.is-pick code')].map((c) => c.textContent)")
+        check(picks == ['k', 'g'], 'Vary only some offers %r' % picks)
+        await ev("""[...document.querySelectorAll('dialog.modal[open] .prob-item.is-pick')].find((l) => l.textContent.trim() === 'g')
+          .querySelector('input').click()""")
+        await asyncio.sleep(0.4)
+        summary = await ev("document.querySelector('dialog.modal[open] .prob-summary').textContent")
+        check('read whole per realisation' not in summary, 'a table not ticked is still said to vary: %r' % summary)
+        await close_dialogs()
+        await open_file(os.path.join(folder, 'curves.json'))
+        await until("!!document.querySelector('dialog.modal[open]')", 'the data file dialog of the curves')
+        await press('Choose')
+        await give_file(os.path.join(folder, 'curves.h5'))
+        await until("!document.querySelector('dialog.modal[open]')", 'the dialog to close')
+        await asyncio.sleep(0.8)
+        text = await model_text()
+        check('"h5": "/lookups/g/realisations/_"' in text and '"realisation": "row"' in text,
+              'the JSON tab has no link for the curves: %s' % text[:400])
+        check(not (await problems()).strip(), 'problems on opening the curves: %r' % await problems())
+        said = []
+        linked_curves = await run_probabilistic(said)
+        check(linked_curves == inline_curves,
+              'the curves from the data file run otherwise: %r vs %r' % (linked_curves[:4], inline_curves[:4]))
+        check('g has 5 curves from curve 3' in said[0], 'the curves read from the file are not counted: %r' % said[0])
 
         errors = await ev('window.__errors')
         check(not errors, 'the page raised %r' % errors)

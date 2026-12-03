@@ -26,6 +26,10 @@ Base.showerror(io::IO, e::DataLinkError) = print(io, e.message)
 
 _dl_is_list(spec) = spec isa AbstractDict && get(spec, "kind", nothing) == "pg"
 
+"""A lookup table's curves, one per realisation: `realisations` beside the points they vary, `{values: rows | link,
+pos}` (`isTable`)."""
+_dl_is_table(spec) = spec isa AbstractDict && haskey(spec, "values")
+
 """Whether a list's `values` is a link rather than the values."""
 is_data_link(values) = values isa AbstractDict && get(values, "h5", nothing) isa AbstractString
 
@@ -45,9 +49,10 @@ function _dl_points!(out, points, label, collection, block)
     points isa AbstractVector || return out
     for p in points
         if p isa AbstractVector && length(p) > 2 && _dl_is_list(p[3])
-            push!(out, (collection=collection, block=block, where="$label @ $(js_text(p[1]))", spec=p[3]))
+            push!(out, (collection=collection, block=block, where="$label @ $(js_text(p[1]))", spec=p[3], table=false))
         elseif p isa AbstractDict && _dl_is_list(get(p, "pdf", nothing))
-            push!(out, (collection=collection, block=block, where="$label @ $(js_text(get(p, "x", nothing)))", spec=p["pdf"]))
+            push!(out, (collection=collection, block=block, where="$label @ $(js_text(get(p, "x", nothing)))",
+                        spec=p["pdf"], table=false))
         end
     end
     return out
@@ -56,28 +61,36 @@ end
 """
     data_link_lists(project) -> Vector
 
-Every list of values in the model, `(collection, block, where, spec)`, in the order of the model's
-collections, as every engine walks them: a block's `pdf` and its entries', and the points of a
+Every list of values in the model, `(collection, block, where, spec, table)`, in the order of the
+model's collections, as every engine walks them: a block's `pdf` and its entries', and the points of a
 lookup table. `where` names the list for a person (`Kd_cement [Cs-135, DSI]`, `Release [I-129] @
-1000`); `spec` is the model's own dictionary.
+1000`); `spec` is the model's own dictionary. A table's curves read whole per realisation, its
+`realisations` beside the points they vary, are one too, after the points, with `table` true: a matrix
+rather than a list, but kept in a data file the same way.
 """
 function data_link_lists(project::AbstractDict)
-    out = NamedTuple{(:collection, :block, :where, :spec),Tuple{String,String,String,Any}}[]
+    out = NamedTuple{(:collection, :block, :where, :spec, :table),Tuple{String,String,String,Any,Bool}}[]
     for collection in COLLECTIONS
         blocks = get(project, collection, nothing)
         blocks isa AbstractVector || continue
         for block in blocks
             block isa AbstractDict || continue
             name = _dl_qualified(block)
-            _dl_is_list(get(block, "pdf", nothing)) && push!(out, (collection=collection, block=name, where=name, spec=block["pdf"]))
+            _dl_is_list(get(block, "pdf", nothing)) &&
+                push!(out, (collection=collection, block=name, where=name, spec=block["pdf"], table=false))
             _dl_points!(out, get(block, "points", nothing), name, collection, name)
+            _dl_is_table(get(block, "realisations", nothing)) &&
+                push!(out, (collection=collection, block=name, where=name, spec=block["realisations"], table=true))
             entries = get(block, "entries", nothing)
             entries isa AbstractVector || continue
             for entry in entries
                 entry isa AbstractDict || continue
                 label = "$name [$(_dl_index_label(get(entry, "index", nothing)))]"
-                _dl_is_list(get(entry, "pdf", nothing)) && push!(out, (collection=collection, block=name, where=label, spec=entry["pdf"]))
+                _dl_is_list(get(entry, "pdf", nothing)) &&
+                    push!(out, (collection=collection, block=name, where=label, spec=entry["pdf"], table=false))
                 _dl_points!(out, get(entry, "points", nothing), label, collection, name)
+                _dl_is_table(get(entry, "realisations", nothing)) &&
+                    push!(out, (collection=collection, block=name, where=label, spec=entry["realisations"], table=true))
             end
         end
     end
@@ -165,8 +178,9 @@ function resolve_data_links!(project::AbstractDict, base::AbstractString; carrie
     found = _dl_links(project)
     isempty(found) && return 0
     df = _dl_data_file(project)
-    df === nothing && throw(DataLinkError("$(found[1].where): its list is kept in a data file " *
-                                          "($(found[1].spec["values"]["h5"])), and the model names none (data_file)."))
+    df === nothing && throw(DataLinkError("$(found[1].where): $(found[1].table ? "its realisations are" : "its list is") " *
+                                          "kept in a data file ($(found[1].spec["values"]["h5"])), and the model names " *
+                                          "none (data_file)."))
     name = _dl_file_name(df.path)
     bytes = if carried !== nothing && _dl_file_name(carried[1]) == name
         # The data file the archive the model came from carries: the model's, wherever the archive is.
@@ -196,11 +210,15 @@ function resolve_data_links!(project::AbstractDict, base::AbstractString; carrie
     for l in found
         link = l.spec["values"]
         at = _dl_norm(link["h5"])
-        said = "$(l.where): its list is $at in $name"
+        said = "$(l.where): $(l.table ? "its realisations are" : "its list is") $at in $name"
         got = get!(() -> h5r_find(file, at), read_, at)
         got.kind == :missing && throw(DataLinkError("$said, which holds no such dataset."))
         got.kind == :problem && throw(DataLinkError("$said, which could not be read: $(got.problem)"))
         got.text && throw(DataLinkError("$said, which holds text, not numbers."))
+        if l.table
+            l.spec["values"] = _dl_rows(got, link, said)
+            continue
+        end
         row = _dl_whole(link, "row", said)
         if length(got.dims) == 2
             row === nothing && throw(DataLinkError("$said, which is $(got.dims[1])×$(got.dims[2]), and the link names no row of it."))
@@ -220,6 +238,33 @@ function resolve_data_links!(project::AbstractDict, base::AbstractString; carrie
         l.spec["values"] = Vector{Any}(got.values[first_+start+1:first_+start+count])
     end
     return length(found)
+end
+
+"""
+A table's curves a link takes of a matrix that has been read (`rowsOfLink`): one list per realisation. The link says
+which of its dimensions the realisations are -- `"realisation": "row"`, a curve per row, or `"column"` -- since a
+square one cannot say it itself; `start` and `count` take a run of them.
+"""
+function _dl_rows(got, link, said)
+    dims = got.dims
+    length(dims) == 2 ||
+        throw(DataLinkError("$said, which has $(length(dims) == 1 ? "one dimension" : "$(length(dims)) dimensions"): " *
+                            "a table's realisations are a matrix, a curve per row or per column."))
+    along = get(link, "realisation", nothing)
+    (along == "row" || along == "column") ||
+        throw(DataLinkError("$said, and the link says neither \"realisation\": \"row\" nor \"column\": which of its " *
+                            "$(dims[1])×$(dims[2]) the realisations are."))
+    total, width = along == "row" ? (dims[1], dims[2]) : (dims[2], dims[1])
+    start = something(_dl_whole(link, "start", said), 0)
+    asked = _dl_whole(link, "count", said)
+    count = asked === nothing ? total - start : asked
+    (start > total || count < 1 || start + count > total) &&
+        throw(DataLinkError("$said, which holds $total realisations, and the link asks for $count from realisation " *
+                            "$start (from 0)."))
+    v = got.values
+    # As the lists the JSON reader would have made of the numbers written out.
+    return Any[along == "row" ? Vector{Any}(v[(start+r)*width+1:(start+r+1)*width]) :
+               Any[v[j*dims[2]+start+r+1] for j in 0:width-1] for r in 0:count-1]
 end
 
 """The model's data file named from a model saved at `json_path` rather than from `base`, in place: the

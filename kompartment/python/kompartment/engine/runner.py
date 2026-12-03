@@ -737,6 +737,9 @@ def describe_entry(layout: Any, entry: Any, kind: str, source: str) -> List[Dict
 def lookup_point_outputs(layout: Any) -> List[Dict[str, Any]]:
     out = []
     for pt in layout.lookup_points:
+        # A table read whole per realisation is not a sampled input: its points have slots, and no series.
+        if pt.get('realisation'):
+            continue
         dims = list(pt['dims'] or [])
         names = [pt['index'].get(d) for d in dims]
         md = _material_dim(layout, dims)

@@ -56,8 +56,9 @@ lists present, every block's dimensions written down, the units that follow
 from the model filled in.
 
 A model that keeps its lists of values in a data file beside it (`data_file`;
-see the Guide's *A sample kept in a data file beside the model*) keeps the
-links in `m.raw`; `project(m)` -- and so every run -- reads the lists from the
+see the Guide's *A sample kept in a data file beside the model*), or a table's
+curves read whole per realisation (`realisations` beside its points; the
+Guide's *A table's curves, one per realisation*), keeps the links in `m.raw`; `project(m)` -- and so every run -- reads the lists from the
 file, named from the model file's folder (or out of the archive, for a `.zip`
 that carries it beside the model, as the application saves one), the SHA-256
 checked first. `save`

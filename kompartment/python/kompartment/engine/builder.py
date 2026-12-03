@@ -798,13 +798,41 @@ class _Builder:
             n += width
         self.param_by_name = {p.name: p for p in self.param_layout}
         self.point_layout: List[Entry] = []
+        # A table whose curves come whole, one per realisation (`realisations` beside its points): every point gets
+        # a slot, as a point with a spread does, and a realisation writes the whole row into them (`apply_point`
+        # in probabilistic.py). Not a sampled input: the slots are not in the plan, and the run keeps no series of
+        # them.
+        self.realisation_tables: List[Dict[str, Any]] = []
         for lk in project.lookups:
             dims = self.dims_of(lk)
             width = space.width(dims)
             points_at = entry_lookup(lk, 'points')
+            real_at = entry_lookup(lk, 'realisations')
             for off in range(width):
                 tup = self.entry_tuple(lk, dims, off)
                 points = points_at(tup) or []
+                real = real_at(tup)
+                if real is not None:
+                    name = lk['qname']
+                    shown = [str(v) for v in tup.values()]
+                    where = f"{name} [{', '.join(shown)}]" if shown else name
+                    # Which entry, said as the builder says it of a table's other faults.
+                    at = f', at {describe_tuple(tup)}' if dims else ''
+                    if _holder_of(lk, 'realisations', tup) is not _holder_of(lk, 'points', tup):
+                        raise BuildError(f'its realisations are not beside the points they vary{at}.', name)
+                    rows = _realisation_rows(real, points, at, name)
+                    slots = []
+                    for i, pt in enumerate(points):
+                        self.point_layout.append(Entry(name=name, block=lk, dims=dims, index=tup, off=off, point=i,
+                                                       at=float(pt[0]), value=float(pt[1]), spec=None,
+                                                       realisation=True, slot=n, tab=-1, row=-1))
+                        slots.append(n)
+                        n += 1
+                    pos = real.get('pos')
+                    self.realisation_tables.append({
+                        'name': name, 'where': where, 'index': tup, 'off': off, 'slots': slots, 'rows': rows,
+                        'pos': 0 if pos is None else int(pos), 'own': [float(pt[1]) for pt in points]})
+                    continue
                 for i, pt in enumerate(points):
                     spec = pt[2] if isinstance(pt, list) and len(pt) > 2 else None
                     if not spec:
@@ -2374,6 +2402,84 @@ def _as_array(v: Any, width: int) -> np.ndarray:
     if np.ndim(v) == 0:
         return np.full(width, int(v), dtype=np.int64)
     return np.asarray(v, dtype=np.int64)
+
+
+def _holder_of(block: Dict[str, Any], key: str, tup: Dict[str, str]) -> Any:
+    """Which holder gives ``key`` at one index tuple (``holderOf``): the entry ``value_at`` reads it from -- the
+    most specific, the first on a tie -- or the block itself."""
+    best: Any = None
+    best_score = -1
+    for entry in block.get('entries') or []:
+        if key not in entry:
+            continue
+        score, ok = 0, True
+        for list_name, index_name in (entry.get('index') or {}).items():
+            if tup.get(list_name) != index_name:
+                ok = False
+                break
+            score += 1
+        if ok and score > best_score:
+            best, best_score = entry, score
+    return best if best_score >= 0 else block
+
+
+def _json_text(v: Any) -> str:
+    """``JSON.stringify(v ?? null)``, for a message that quotes a value: a number that is not finite is null."""
+    if v is None or (isinstance(v, float) and not math.isfinite(v)):
+        return 'null'
+    if isinstance(v, bool):
+        return 'true' if v else 'false'
+    if isinstance(v, (int, float)):
+        return _js_text_number(float(v))
+    import json
+    try:
+        return json.dumps(v, ensure_ascii=False, separators=(',', ':'))
+    except (TypeError, ValueError):
+        return json.dumps(str(v), ensure_ascii=False)
+
+
+def _js_text_number(x: float) -> str:
+    from ..jsonio import js_number
+    return js_number(x)
+
+
+def _is_number(v: Any) -> bool:
+    """``typeof v === 'number' && Number.isFinite(v)``, numpy's numbers counted."""
+    if isinstance(v, bool) or isinstance(v, np.bool_):
+        return False
+    if isinstance(v, (int, float, np.integer, np.floating)):
+        return math.isfinite(float(v))
+    return False
+
+
+def _realisation_rows(real: Any, points: List[Any], at: str, block: str) -> List[Any]:
+    """A table's curves per realisation, checked against its points (``realisationRows``): one row a realisation, a
+    finite number for every point, and no spread on the points themselves."""
+    rows = real.get('values') if isinstance(real, dict) else None
+    listed = isinstance(rows, (list, tuple)) or (isinstance(rows, np.ndarray) and rows.ndim >= 1)
+    if rows is not None and not listed:
+        raise BuildError(f'its realisations are not a list of curves{at}.', block)
+    if rows is None or not len(rows):
+        raise BuildError(f'its realisations hold no curve{at}.', block)
+    n = len(points)
+    for r, row in enumerate(rows):
+        length = len(row) if isinstance(row, (list, tuple)) or (isinstance(row, np.ndarray) and row.ndim == 1) else 0
+        if length != n:
+            raise BuildError(f"realisation {r + 1} has {length} value{'' if length == 1 else 's'}, "
+                             f"and the table {n} point{'' if n == 1 else 's'}{at}.", block)
+        for j in range(n):
+            if not _is_number(row[j]):
+                raise BuildError(f'realisation {r + 1} has {_json_text(row[j])} at its point {j + 1}, which is not a '
+                                 f'number{at}.', block)
+    spread = next((i for i, pt in enumerate(points) if isinstance(pt, list) and len(pt) > 2 and pt[2]), -1)
+    if spread >= 0:
+        raise BuildError('a table read whole per realisation has no spread on its own points, and its '
+                         f'point at {_js_text_number(float(points[spread][0]))} has one{at}.', block)
+    pos = real.get('pos')
+    if pos is not None and not (_is_number(pos) and float(pos).is_integer() and float(pos) >= 0):
+        raise BuildError(f'its realisations start at {_json_text(pos)}, which is not a whole number of at least '
+                         f'0{at}.', block)
+    return [[float(v) for v in row] for row in rows]
 
 
 def _js_number(v: Any) -> float:

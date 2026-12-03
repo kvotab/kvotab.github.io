@@ -343,7 +343,7 @@ const std::vector<std::string>& value_keys(std::string_view kind) {
         {"expression", {"equation"}},
         {"parameter", {"value", "pdf"}},
         {"inflow", {"rate"}},
-        {"lookup", {"points"}},
+        {"lookup", {"points", "realisations"}},
         {"index_reduction", {"target"}},
         {"block_reduction", {"targets"}},
         {"min_max", {"target", "reset_trigger", "start_trigger", "stop_trigger"}},
@@ -357,6 +357,33 @@ const std::vector<std::string>& value_keys(std::string_view kind) {
     };
     auto it = table.find(kind);
     return it == table.end() ? none : it->second;
+}
+
+int holder_of(const Json& block, std::string_view key, const Tup& tup) {
+    int best = -1;
+    int best_score = -1;
+    int at_entry = -1;
+    for (const Json& entry : items(block.get("entries"))) {
+        at_entry++;
+        if (!entry.has(key)) continue;
+        int score = 0;
+        bool ok = true;
+        const Json& index = entry.get("index");
+        if (index.is_object())
+            for (const auto& [list_name, index_name] : index.obj()) {
+                const std::string* at = tup.find(list_name);
+                if (!(at && index_name.is_string() && *at == index_name.as_string())) {
+                    ok = false;
+                    break;
+                }
+                score++;
+            }
+        if (ok && score > best_score) {
+            best_score = score;
+            best = at_entry;
+        }
+    }
+    return best_score >= 0 ? best : -1;
 }
 
 Json value_at(const Json& block, std::string_view key, const Tup& tup) {
