@@ -57,6 +57,7 @@ SIGNATURE = b'\x89HDF\r\n\x1a\n'
 
 MSG_NIL = 0x00
 MSG_DATASPACE = 0x01
+MSG_LINK_INFO = 0x02
 MSG_DATATYPE = 0x03
 MSG_FILL_OLD = 0x04
 MSG_FILL = 0x05
@@ -68,6 +69,14 @@ MSG_OBJECT_HEADER_CONTINUATION = 0x10
 MSG_SYMBOL_TABLE = 0x11
 
 # The filters a chunk may have been put through, by the id HDF5 gives them.
+#: What a chunked layout of HDF5 1.10 is called where it is refused.
+VERSION_4_CHUNKS = "a version 4 chunked layout (HDF5 1.10's, which h5py writes with libver='latest')"
+#: What a group that keeps its links in a fractal heap is said to do: HDF5 1.8's dense storage, which h5py writes
+#: with libver='latest' past eight links. Its children cannot be found without the heap, so the group is said
+#: rather than read as empty.
+DENSE_LINKS = ("keeps its links in a fractal heap (h5py's libver='latest' does past eight), "
+               'which this reader does not open.')
+
 FILTER_DEFLATE = 1
 FILTER_SHUFFLE = 2
 FILTER_FLETCHER32 = 3
@@ -507,6 +516,12 @@ def _layout(r: _Reader, at: int) -> Dict[str, Any]:
         if cls == 1:
             return {'kind': 'contiguous', 'address': r.offset(at + 2),
                     'size': r.length(at + 2 + r.offset_size)}
+        if cls == 2 and version == 4:
+            # Version 4 keeps its chunks in one of five indexes and lays the
+            # message out otherwise: read as version 3, its address is other
+            # bytes, and a dataset came back as zeros or took the whole file
+            # with it ("addresses more than 8 EB").
+            return {'kind': 'unsupported', 'what': VERSION_4_CHUNKS}
         if cls == 2:
             # `ndims` counts one more than the dataset's rank: the last entry
             # of the size list is the element size, not a dimension.
@@ -532,11 +547,14 @@ def _filter_pipeline(r: _Reader, at: int) -> List[Dict[str, Any]]:
     while i < count and p < r.n:
         fid = r.u16(p)
         # Version 2 writes the name length only for a filter it does not know
-        # by number; version 1 always writes it.
+        # by number, and then the fields after it are two bytes sooner: the
+        # flags at 2 and the count of client values at 4. Read at version 1's
+        # places, the count was the first client value, and HDF5 1.8's
+        # compressed datasets failed with "filter 0".
         named = version == 1 or fid >= 256
         name_len = r.u16(p + 2) if named else 0
-        values = r.u16(p + 6)
-        p += 8 + (-(-name_len // 8) * 8 if version == 1 else name_len)
+        values = r.u16(p + (6 if named else 4))
+        p += (8 if named else 6) + (-(-name_len // 8) * 8 if version == 1 else name_len)
         client = [r.u32(p + k * 4) for k in range(values)]
         p += -(-values // 2) * 8 if version == 1 else values * 4
         out.append({'id': fid, 'client': client})
@@ -938,6 +956,13 @@ def _walk(r: _Reader, address: Optional[int], path: str, datasets: List[Dict[str
             tree = r.offset(at)
             heap = r.offset(at + r.offset_size)
             _symbol_table(r, tree, heap, children)
+        elif kind == MSG_LINK_INFO:
+            # Version 0, flags, the largest creation index where flag 1 says
+            # there is one, then the fractal heap's address: all ones while
+            # the links are compact, in the header as LINK messages.
+            heap = r.offset(at + 2 + (8 if r.u8_at(at + 1) & 1 else 0))
+            if heap is not None:
+                problems.append(f"{path or '/'}: {DENSE_LINKS}")
 
     if children:
         for c in children:

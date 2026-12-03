@@ -121,7 +121,9 @@ def run_scenarios(model: Any, scenarios: Optional[Sequence[str]] = None, *, work
                   **simulation: Any) -> Dict[str, Results]:
     """Runs the model once per scenario (every one, or those named) and returns
     ``{scenario: Results}``. ``workers`` > 1 runs them in parallel processes."""
-    if hasattr(model, 'to_dict'):
+    if hasattr(model, '_engine_dict'):
+        raw = model._engine_dict()  # a Model: its data file read
+    elif hasattr(model, 'to_dict'):
         raw = model.to_dict()
     elif isinstance(model, Project):
         raw = model.to_json()

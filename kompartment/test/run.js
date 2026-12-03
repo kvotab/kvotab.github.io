@@ -42046,6 +42046,191 @@ test('raw sample data from a file drives a run, value for value', async () => {
 		'the sample does not survive being saved');
 });
 
+test('a list of values kept in a data file is read where its values would be', async () => {
+	const L = await import('../src/io/datalinks.js');
+	const D = await import('../src/domain/datalinks.js');
+	const { readFileSync } = await import('node:fs');
+	// ./fixtures/data-links.h5 is a data file as h5py writes one: superblock 0,
+	// symbol-table groups, and under /samples: `a` 1..8; `m` 3×5 chunked (two
+	// rows a chunk), shuffled and deflated, (r+1)·10 + c + 0.5; `f32` 0.1, 0.2,
+	// 0.3 as float32; `i32be` -2, 7, 40000 as big-endian int32; `raw` 5, 4, 6,
+	// 5.5, the first the deterministic value (`include_deterministic`); `gap` 1,
+	// NaN, 3; `text` two strings; `cube` 2×2×2. And /parameters/NF.Kd/values
+	// 2×2, as the Python package lays a block out.
+	const bytes = new Uint8Array(readFileSync(new URL('fixtures/data-links.h5', import.meta.url)));
+	const SHA = 'deed7f03549ccb45e0fc1671ef7dc09a344c2c2265b5f59a08ce92f08ea10a32';
+	assert(await L.sha256Hex(bytes) === SHA, 'the fixture is not the one these numbers are of');
+	const list = (values) => ({ kind: 'pg', params: {}, values, trmin: null, trmax: null, inorder: true, pos: 0 });
+	const model = (...links) => ({
+		data_file: { path: 'data-links.h5', sha256: SHA },
+		parameters: links.map((l, i) => ({ name: `p${i}`, value: 1, index_lists: [], pdf: list(l) })),
+	});
+	const read = async (link) => {
+		const m = model(link);
+		await L.resolveLinks(m, bytes);
+		return m.parameters[0].pdf.values;
+	};
+	const same = (a, b) => a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
+	assert(same(await read({ h5: '/samples/a' }), [1, 2, 3, 4, 5, 6, 7, 8]), 'a whole column');
+	assert(same(await read({ h5: 'samples/m', row: 2 }), [30.5, 31.5, 32.5, 33.5, 34.5]), 'a row of a chunk');
+	assert(same(await read({ h5: '/samples/m', row: 1, start: 1, count: 3 }), [21.5, 22.5, 23.5]), 'a part of a row');
+	assert(same(await read({ h5: '/samples/f32' }), [0.1, 0.2, 0.3].map(Math.fround)), 'float32 widened');
+	assert(same(await read({ h5: '/samples/i32be' }), [-2, 7, 40000]), 'big-endian integers');
+	assert(same(await read({ h5: '/samples/raw', start: 1 }), [4, 6, 5.5]), 'the realisations after the deterministic one');
+	assert(same(await read({ h5: '/samples/gap' }), [1, NaN, 3]), 'a gap is NaN');
+	assert(same(await read({ h5: '/parameters/NF.Kd/values', row: 1 }), [3e-3, 4e-3]), 'a block\'s row');
+	// What comes back is a plain list, which a model can be saved with.
+	assert(Array.isArray(await read({ h5: '/samples/a' })), 'not a plain list');
+
+	// Every refusal names the list and says what was wrong.
+	const said = async (m) => {
+		try { await L.resolveLinks(m, bytes); } catch (e) { return e.message; }
+		return null;
+	};
+	const refusals = [
+		[model({ h5: '/samples/nothing' }), /p0: its list is \/samples\/nothing in data-links\.h5, which holds no such dataset/],
+		[model({ h5: '/samples/text' }), /holds text, not numbers/],
+		[model({ h5: '/samples/cube' }), /could not be read: is 2×2×2, and this reads one or two dimensions/],
+		[model({ h5: '/samples/m' }), /which is 3×5, and the link names no row of it/],
+		[model({ h5: '/samples/m', row: 3 }), /which has 3 rows, and the link names row 3/],
+		[model({ h5: '/samples/a', row: 1 }), /which has one dimension, and the link names row 1/],
+		[model({ h5: '/samples/a', start: 6, count: 3 }), /which has 8 values, and the link asks for 3 from value 6/],
+		[model({ h5: '/samples/a', count: 0 }), /asks for 0 from value 0/],
+		[model({ h5: '/samples/a', start: -1 }), /its start is -1, which is not a whole number/],
+		[{ ...model({ h5: '/samples/a' }), data_file: { path: 'data-links.h5', sha256: '0'.repeat(64) } },
+			/data-links\.h5 is not the data file this model was saved with: its SHA-256 is deed7f03/],
+		[{ parameters: model({ h5: '/samples/a' }).parameters }, /p0: its list is kept in a data file \(\/samples\/a\), and the model names none \(data_file\)/],
+		[{ ...model({ h5: '/samples/a' }), data_file: { path: 'x.h5', sha256: 'abc' } }, /gives "abc" as the file's SHA-256/],
+	];
+	for (const [m, want] of refusals) {
+		const msg = await said(m);
+		assert(msg && want.test(msg), `${JSON.stringify(m.parameters?.[0]?.pdf?.values)}: ${msg}`);
+	}
+
+	// Where the lists are: a block's own, its entries', and the points of a
+	// table, the block's own and its entries'. Nothing else is walked.
+	const where = [...D.listsOf({
+		parameters: [{ name: 'Kd', system: 'NF', pdf: list([1]), entries: [{ index: { R: 'Cs', S: 'DSI' }, pdf: list([2]) }] }],
+		lookups: [{ name: 'Q', points: [[0, 1, list([3])], [10, 2], { x: 20, y: 3, pdf: list([4]) }],
+			entries: [{ index: { R: 'I' }, points: [[5, 1, list([5])]] }] }],
+		expressions: [{ name: 'e', equation: '1', pdf: list([6]) }],
+	})].map((l) => l.where);
+	// In the order of the model's collections, as every engine walks them.
+	assert(where.join(' | ') === 'e | NF.Kd | NF.Kd [Cs, DSI] | Q @ 0 | Q @ 20 | Q [I] @ 5', where.join(' | '));
+});
+
+test('a data file in HDF5 1.10\'s dialect says what it cannot read rather than reading it wrong', async () => {
+	const { readHDF5, VERSION_4_CHUNKS, DENSE_LINKS } = await import('../src/io/hdf5read.js');
+	const L = await import('../src/io/datalinks.js');
+	const { readFileSync } = await import('node:fs');
+	// ./fixtures/data-links-latest.h5 is what h5py writes with libver='latest':
+	// `plain` 1.5, 2.5, 3.5; `chunked` 2×5 in a version 4 chunked layout,
+	// deflated; `dense`, a group of ten one-value datasets, which keeps its
+	// links in a fractal heap. Read as version 3, the chunked layout's
+	// address was other bytes: this file was refused whole ("addresses more
+	// than 8 EB"), and other bytes could as well have read as zeros.
+	const bytes = new Uint8Array(readFileSync(new URL('fixtures/data-links-latest.h5', import.meta.url)));
+	const { datasets, problems } = await readHDF5(bytes);
+	assert(datasets.map((d) => `${d.path} ${Array.from(d.values)}`).join(' | ') === '/plain 1.5,2.5,3.5',
+		datasets.map((d) => d.path).join(' '));
+	assert(problems.join(' | ') === `/chunked: is stored with ${VERSION_4_CHUNKS}, which this reader does not open. | `
+		+ `/dense: ${DENSE_LINKS}`, problems.join(' | '));
+	const said = async (h5) => {
+		const m = { data_file: { path: 'data-links-latest.h5' }, parameters: [{ name: 'k', pdf: { kind: 'pg', values: { h5, row: 0 } } }] };
+		try { await L.resolveLinks(m, bytes); } catch (e) { return e.message; }
+		return null;
+	};
+	assert(await said('/chunked') === `k: its list is /chunked in data-links-latest.h5, which could not be read: is stored with ${VERSION_4_CHUNKS}, which this reader does not open.`, await said('/chunked'));
+	// Below a group the reader cannot follow, the group's reason, not "no such dataset".
+	assert(await said('/dense/d3') === `k: its list is /dense/d3 in data-links-latest.h5, which could not be read: ${DENSE_LINKS}`, await said('/dense/d3'));
+
+	// ./fixtures/data-links-v108.h5 is HDF5 1.8's (libver 'v108'): `chunked`
+	// 2×5 of 1..10, shuffled and deflated, and `fletcher` 0.25, 0.5, 0.75 as
+	// float32 in chunks of two with a checksum -- each through a version 2
+	// filter pipeline, whose fields were read at version 1's places and
+	// failed with "filter 0".
+	const v108 = await readHDF5(new Uint8Array(readFileSync(new URL('fixtures/data-links-v108.h5', import.meta.url))));
+	assert(!v108.problems.length, v108.problems.join(' | '));
+	assert(v108.datasets.map((d) => `${d.path} ${d.dims} ${Array.from(d.values)}`).join(' | ')
+		=== '/chunked 2,5 1,2,3,4,5,6,7,8,9,10 | /fletcher 3 0.25,0.5,0.75', v108.datasets.map((d) => d.path).join(' '));
+});
+
+test('a model whose lists are in a data file nobody read is refused, not run at their deterministic values', async () => {
+	const D = await import('../src/domain/datalinks.js');
+	const linked = {
+		name: 'unread',
+		data_file: { path: 'run7.h5' },
+		parameters: [{ name: 'k', value: 0.05, index_lists: [], pdf: { kind: 'pg', params: {}, values: { h5: '/parameters/k/values', row: 0 }, inorder: true, pos: 0 } }],
+		compartments: [{ name: 'A', initial: '1', index_lists: [] }],
+		transfers: [{ name: 'out', from: 'A', to: null, rate: 'k' }],
+	};
+	// Unread, the spec has no values and the sampler would call it incomplete
+	// -- and hold k at 0.05 in every realisation of a run that looked like any
+	// other. So the project itself refuses it.
+	let msg = null;
+	try { new Project(structuredClone(linked)); } catch (e) { msg = e; }
+	assert(msg instanceof ValidationError, `${msg}`);
+	assert(/^1 list of values is kept in run7\.h5 \(k, first\), which has not been read/.test(msg.message), msg.message);
+	assert(D.unresolvedLinks({ parameters: [{ name: 'k', pdf: { kind: 'pg', values: [1, 2] } }] }) === null, 'a list written out is no link');
+});
+
+test('a model written with its lists in a data file runs as the one with its lists written out', async () => {
+	const { runProbabilistic } = await import('../src/sim/probabilistic.js');
+	const L = await import('../src/io/datalinks.js');
+	const { writeHDF5, dataset, group, put, F64 } = await import('../src/io/hdf5.js');
+	// A list per parameter, one on each point of a table, one per entry of an
+	// indexed parameter: the three places a list can be. Twelve realisations
+	// of values that differ in every bit.
+	const R = 12;
+	let seed = 9;
+	const next = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+	const draws = (centre) => Array.from({ length: R }, () => centre * Math.exp(next() - 0.5));
+	const list = (values) => ({ kind: 'pg', params: {}, values, trmin: null, trmax: null, inorder: true, pos: 0 });
+	const written = {
+		name: 'lists',
+		simulation: { start_time: 0, end_time: 60, output_points: 7, spacing: 'linear', solver: 'ndf',
+			rtol: 1e-9, abstol: 1e-13, time_unit: 'year', iterations: R },
+		index_lists: [{ name: 'Paths', indices: [{ name: 'p1', enabled: true }, { name: 'p2', enabled: true }] }],
+		parameters: [
+			{ name: 'k', unit: '1/year', value: 0.05, index_lists: [], pdf: list(draws(0.05)) },
+			{ name: 'share', value: 0.5, index_lists: ['Paths'], entries: [
+				{ index: { Paths: 'p1' }, value: 0.5, pdf: list(draws(0.5)) },
+				{ index: { Paths: 'p2' }, value: 0.25, pdf: list(draws(0.25)) },
+			] },
+		],
+		lookups: [{ name: 'g', interpolation: 'linear', index_lists: [],
+			points: [[0, 1, list(draws(1))], [30, 1.5], [60, 2, list(draws(2))]] }],
+		compartments: [{ name: 'A', initial: '1', index_lists: ['Paths'] },
+			{ name: 'B', initial: '0', index_lists: ['Paths'] }],
+		transfers: [{ name: 'out', from: 'A', to: 'B', rate: 'k * g * share', index_lists: ['Paths'] }],
+	};
+	// The same model with each list in a data file, laid out as the Python
+	// package lays it out: a block's lists are the rows of one dataset.
+	const linked = structuredClone(written);
+	const root = group();
+	const rows = (path, specs) => {
+		put(root, path, dataset(Float64Array.from(specs.flatMap((s) => s.values)), F64, {}, [specs.length, R]));
+		specs.forEach((s, row) => { s.values = { h5: `/${path.join('/')}`, row }; });
+	};
+	rows(['parameters', 'k', 'values'], [linked.parameters[0].pdf]);
+	rows(['parameters', 'share', 'values'], linked.parameters[1].entries.map((e) => e.pdf));
+	rows(['lookups', 'g', 'values'], [linked.lookups[0].points[0][2], linked.lookups[0].points[2][2]]);
+	const bytes = writeHDF5(root);
+	linked.data_file = { path: 'lists.h5', sha256: await L.sha256Hex(bytes) };
+	assert(await L.resolveLinks(linked, bytes) === 5, 'not every list was read');
+
+	const a = runProbabilistic(written, { iterations: R, seed: 3 });
+	const b = runProbabilistic(linked, { iterations: R, seed: 3 });
+	assert(a.values.length === b.values.length && a.values.length > 0, 'no series');
+	a.values.forEach((v, k) => {
+		for (let i = 0; i < v.length; i++) {
+			assert(Object.is(v[i], b.values[k][i]), `${a.outputs[k]?.label} differs at ${i}: ${v[i]} vs ${b.values[k][i]}`);
+		}
+	});
+	a.samples.forEach((s, k) => assert(s.every((v, i) => Object.is(v, b.samples[k][i])), `input ${k} drawn differently`));
+	assert(a.samples.length === 5, `${a.samples.length} inputs varied`);
+});
+
 test('everything this tool writes is in one room, and everything a file holds is in another', async () => {
 	const { readFileSync } = await import('node:fs');
 	const root = new URL('..', import.meta.url);

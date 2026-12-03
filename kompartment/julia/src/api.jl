@@ -77,7 +77,14 @@ function save(m::Model, path::AbstractString; indent::Integer=2)
     read_model_stamp(get(m.raw, "created", nothing)) === nothing && (m.raw["created"] = at)
     m.raw["saved"] = at
     header_first!(m.raw)
-    return write_model_file(path, m.raw; indent)
+    # Lists the model keeps in a data file stay there: the same file, named from the folder the
+    # model is going to.
+    out = m.raw
+    if get(m.raw, "data_file", nothing) isa AbstractDict && m.path !== nothing
+        out = copy(m.raw)
+        moved_data_file!(out, data_dir(m), path)
+    end
+    return write_model_file(path, out; indent)
 end
 
 """The model's simulation settings, live: changing an entry changes the model."""
@@ -103,11 +110,21 @@ function set_simulation!(m::Model; settings...)
     return m
 end
 
+"""The project dictionary the engine is handed: the model's own, or, where it keeps lists of values in a
+data file, a copy with them read into it (`resolve_data_links!`)."""
+function _engine_raw(m::Model)
+    isempty(_dl_links(m.raw)) && return m.raw
+    raw = jcopy(m.raw)
+    resolve_data_links!(raw, data_dir(m))
+    return raw
+end
+
 """The model with simulation settings replaced for one run, as a Project."""
 function project(m::Model; settings...)
-    isempty(settings) && return Project(m.raw)
+    raw = _engine_raw(m)
+    isempty(settings) && return Project(raw)
     # A Project copies what it is given: only what this run replaces is copied here.
-    raw = copy(m.raw)
+    raw = copy(raw)
     sim = get(raw, "simulation", nothing)
     sim = sim isa AbstractDict ? copy(sim) : JDict()
     raw["simulation"] = sim
@@ -175,6 +192,7 @@ The runs side by side as one HDF5 result file: `write_scenarios_hdf5(runs, path)
 """
 function run_scenarios(m::Model, scenarios=nothing; threads::Integer=1, settings...)
     raw = jcopy(m.raw)
+    resolve_data_links!(raw, data_dir(m))
     if !isempty(settings)
         sim = get(raw, "simulation", nothing)
         sim isa AbstractDict || (sim = JDict(); raw["simulation"] = sim)

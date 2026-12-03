@@ -42,6 +42,7 @@ import {
 	summedDimsWhy,
 } from './indexlists.js';
 import { migrateKeys } from './keys.js';
+import { unresolvedLinks } from './datalinks.js';
 import {
 	qualifiedName,
 	systemOf,
@@ -231,6 +232,11 @@ export class Project {
 		// Keys are snake_case; a file written in the older camelCase spelling
 		// is renamed rather than half-read. See ./keys.js.
 		raw = migrateKeys(raw);
+		// A list of values kept in a data file and not read is no list at all:
+		// sampled, its parameter would sit at its deterministic value in every
+		// realisation without a word. See ./datalinks.js.
+		const unread = unresolvedLinks(raw);
+		if (unread) throw new ValidationError(unread);
 		this.name = raw.name ?? 'Untitled project';
 		this.description = raw.description ?? '';
 

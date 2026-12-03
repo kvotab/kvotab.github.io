@@ -55,6 +55,14 @@ application does when it opens one: older key spellings renamed, the material
 lists present, every block's dimensions written down, the units that follow
 from the model filled in.
 
+A model that keeps its lists of values in a data file beside it (`data_file`;
+see the Guide's *A sample kept in a data file beside the model*) keeps the
+links in `m.raw`; `project(m)` -- and so every run -- reads the lists from the
+file, named from the model file's folder, the SHA-256 checked first. `save`
+keeps the links, the file named from wherever the model is saved. A
+`Project` made from a dictionary with links nobody read is refused
+(`resolve_data_links!(raw, folder)` reads them).
+
 An Ecolego file is imported as the application's *Import* reads it. What could
 not come across is in `m.import_report`: `skipped`, `renamed`, `disabled`,
 `warnings` and `counts`, and `m.import_report.summary` says it in words. Read

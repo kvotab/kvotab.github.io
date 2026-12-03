@@ -172,6 +172,18 @@ def _read_stamp(value: Any) -> Optional[_dt.datetime]:
     return at if at.tzinfo else at.replace(tzinfo=_dt.timezone.utc)
 
 
+def _data_path_beside(path: PathLike) -> Path:
+    """The data file a model saved at ``path`` keeps its lists in by default: its name with ``.h5``
+    (``CC1.json.gz`` -> ``CC1.h5``)."""
+    p = Path(path)
+    name = p.name
+    for ending in ('.json.gz', '.json.zip', '.json', '.gz', '.zip'):
+        if name.lower().endswith(ending) and len(name) > len(ending):
+            name = name[:-len(ending)]
+            break
+    return p.with_name(name + '.h5')
+
+
 def _header_first(raw: Dict[str, Any]) -> None:
     """Puts the header first, in place, as ``headerFirst`` does in the application."""
     keys = list(raw)
@@ -554,6 +566,11 @@ class Model:
         self.import_report: Any = None
         #: What the last export to another tool reported (see :meth:`to_eco`).
         self.export_report: Any = None
+        #: The folder the model's data file is named from (its ``data_file``, where lists of values are kept: see
+        #: :mod:`kompartment.io.datalinks`): the model file's own folder when it was loaded, else None, the working
+        #: directory.
+        self.data_dir: Optional[Path] = None
+        self._data_cache: Any = None
         if normalise:
             self._normalise()
             self._sync_derived_units()
@@ -569,21 +586,30 @@ class Model:
 
     @classmethod
     def load(cls, path: PathLike, *, normalise: bool = True) -> 'Model':
-        """Reads a model file: ``.json``, ``.json.gz`` or ``.zip``."""
-        return cls(read_model_file(path), normalise=normalise)
+        """Reads a model file: ``.json``, ``.json.gz`` or ``.zip``. Lists of values it keeps in a data file
+        (``data_file``) are read from there when they are needed, the file named from the model file's folder."""
+        m = cls(read_model_file(path), normalise=normalise)
+        m.data_dir = Path(path).absolute().parent
+        return m
 
     @classmethod
-    def from_json(cls, text: str, *, normalise: bool = True) -> 'Model':
-        """A model from the text of a project file."""
+    def from_json(cls, text: str, *, normalise: bool = True, data_dir: Optional[PathLike] = None) -> 'Model':
+        """A model from the text of a project file. ``data_dir`` is the folder its data file is named from,
+        where it names one (the working directory by default)."""
         data = json.loads(text)
         if not isinstance(data, dict):
             raise EditError('A model is one JSON object')
-        return cls(data, normalise=normalise)
+        m = cls(data, normalise=normalise)
+        m.data_dir = Path(data_dir).absolute() if data_dir is not None else None
+        return m
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any], *, normalise: bool = True) -> 'Model':
-        """A model from a project dictionary, which is copied."""
-        return cls(data, normalise=normalise)
+    def from_dict(cls, data: Mapping[str, Any], *, normalise: bool = True,
+                  data_dir: Optional[PathLike] = None) -> 'Model':
+        """A model from a project dictionary, which is copied. ``data_dir`` as for :meth:`from_json`."""
+        m = cls(data, normalise=normalise)
+        m.data_dir = Path(data_dir).absolute() if data_dir is not None else None
+        return m
 
     @classmethod
     def from_eco(cls, source: Any, *, file_name: Optional[str] = None, version: Optional[str] = None) -> 'Model':
@@ -605,7 +631,43 @@ class Model:
 
     def copy(self) -> 'Model':
         """An independent copy."""
-        return Model(self._raw, normalise=False)
+        m = Model(self._raw, normalise=False)
+        m.data_dir = self.data_dir
+        return m
+
+    # --- lists of values kept in a data file ----------------------------------------------
+
+    def _data(self) -> Any:
+        from .io.datalinks import Cache
+        if self._data_cache is None:
+            self._data_cache = Cache()
+        return self._data_cache
+
+    def _resolved_raw(self) -> Dict[str, Any]:
+        """The project dictionary with the lists kept in the data file read into it: the dictionary itself when
+        there are none, else a copy."""
+        from .io import datalinks
+        if not datalinks.links(self._raw):
+            return self._raw
+        out = copy.deepcopy(self._raw)
+        datalinks.resolve(out, self.data_dir, cache=self._data())
+        return out
+
+    def data_links(self) -> List[Tuple[str, Dict[str, Any]]]:
+        """The lists of values the model keeps in its data file: ``(where, link)`` for each, ``where`` naming the
+        list (``'Kd_cement [Cs-135, DSI]'``) and ``link`` saying where it is (``{'h5': path, 'row': 3}``). See
+        :mod:`kompartment.io.datalinks`."""
+        from .io import datalinks
+        return [(where, dict(spec['values'])) for spec, where in datalinks.links(self._raw)]
+
+    def inline_data(self) -> int:
+        """Reads every list of values kept in the model's data file into the model itself and lets go of the file
+        (``data_file``): saved afterwards, the model holds its lists as numbers again. Returns how many lists were
+        read."""
+        from .io import datalinks
+        n = datalinks.resolve(self._raw, self.data_dir, cache=self._data())
+        self._raw.pop(datalinks.DATA_FILE, None)
+        return n
 
     # --- writing it ---------------------------------------------------------------------
 
@@ -627,25 +689,47 @@ class Model:
         self.settle()
         return dumps(self._raw, indent)
 
-    def save(self, path: PathLike, indent: int = 2) -> Path:
+    def save(self, path: PathLike, indent: int = 2, *, data: Union[None, bool, PathLike] = None) -> Path:
         """Writes the model: ``.json``, ``.json.gz`` or ``.zip`` by the ending --
         or ``.eco``, an Ecolego 6 project, as :meth:`to_eco` makes it; what that
         left out is then in ``model.export_report``.
 
         A model file is stamped as the application's *Save* stamps one:
         ``saved`` is now, and ``created`` too if the model has none (see
-        :attr:`created`). An ``.eco`` is an export, and is not."""
+        :attr:`created`). An ``.eco`` is an export, and is not.
+
+        ``data`` keeps the model's lists of values in an HDF5 file beside it
+        rather than in the model file (see :mod:`kompartment.io.datalinks`):
+        the path to write it at, or True for the model file's name with
+        ``.h5``. Every list of numbers goes there, the model file naming the
+        file and, for each list, where in it its values are. The model in
+        memory is not changed. Without ``data``, lists the model already keeps
+        in a data file stay there, the file named from where the model is now
+        saved."""
         if str(path).lower().endswith('.eco'):
             p = Path(path)
             p.write_bytes(self.to_eco().bytes)
             return p
+        from .io import datalinks
         self.settle()
         at = _stamp()
         if _read_stamp(self._raw.get('created')) is None:
             self._raw['created'] = at
         self._raw['saved'] = at
         _header_first(self._raw)
-        return write_model_file(path, self._raw, indent)
+        out = self._raw
+        if data is not None and data is not False:
+            target = _data_path_beside(path) if data is True else Path(data)
+            out = copy.deepcopy(self._raw)
+            datalinks.resolve(out, self.data_dir, cache=self._data())
+            blob = datalinks.write(out, path, target)
+            if blob:
+                target.write_bytes(blob)
+        elif isinstance(self._raw.get(datalinks.DATA_FILE), Mapping):
+            # The same file, named from the folder the model is going to.
+            out = dict(self._raw)
+            datalinks.moved(out, self.data_dir, path)
+        return write_model_file(path, out, indent)
 
     def to_eco(self, *, modified: Any = None) -> Any:
         """The model as an Ecolego 6 project (``.eco``), as the application's
@@ -659,9 +743,17 @@ class Model:
         bytes as the application's export. ``modified`` (a datetime) is written
         as the project's modification date and on the archive's entries. See
         :mod:`kompartment.io.ecoexport`.
+
+        Lists of values kept in the model's data file are written into the
+        project, which has no other place for them.
         """
+        from .io import datalinks
         from .io.ecoexport import export_eco
-        out = export_eco(self, modified=modified)
+        source = self
+        if datalinks.links(self._raw):
+            source = self.copy()
+            source.inline_data()
+        out = export_eco(source, modified=modified)
         self.export_report = out.report
         return out
 
@@ -4465,16 +4557,29 @@ class Model:
 
         Not the whole of what the application checks -- unit consistency and
         whether the model builds are its alone: see :meth:`validate`.
+
+        Lists of values kept in a data file are read from it, so a file that
+        is missing, another run's or short of a list is said here.
         """
         from .check import check_model
+        from .io import datalinks
         self.settle()
-        return check_model(self)
+        problems = check_model(self)
+        if datalinks.links(self._raw):
+            try:
+                datalinks.resolve(copy.deepcopy(self._raw), self.data_dir, cache=self._data())
+            except datalinks.DataLinkError as e:
+                problems.append(str(e))
+        return problems
 
     # --- running ---------------------------------------------------------------
 
     def _engine_dict(self, simulation: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """The project dictionary the engine is handed: a copy, with the lists kept in the data file read into it."""
+        from .io import datalinks
         self.settle()
         data = copy.deepcopy(self._raw)
+        datalinks.resolve(data, self.data_dir, cache=self._data())
         if simulation:
             data['simulation'] = {**(data.get('simulation') or {}), **simulation}
         return data
@@ -4577,7 +4682,7 @@ class Model:
         name), one row per value -- ``{'id', 'unit', 'time', 'value', 'pdf',
         'note', 'kind', ...}``. See :func:`kompartment.datatable.collect`."""
         from .datatable import collect
-        rows = collect(self._raw)
+        rows = collect(self._resolved_raw())
         if blocks is None:
             return rows
         want = set(blocks)
@@ -4669,10 +4774,18 @@ class Model:
         any. Needs ``node`` on the path and the Kompartment sources: this
         package's own repository, or the ``src`` directory named by the
         ``KOMPARTMENT_SRC`` environment variable.
+
+        Lists of values kept in the model's data file are read into what is
+        handed over: the application refuses a model with any unread.
         """
         from .check import validate_with_node
+        from .io import datalinks
         self.settle()
-        return validate_with_node(self, node=node, timeout=timeout)
+        source = self
+        if datalinks.links(self._raw):
+            source = self.copy()
+            source.inline_data()
+        return validate_with_node(source, node=node, timeout=timeout)
 
 
 def _stringify_allowed(value: Any, allow: Sequence[str]) -> str:

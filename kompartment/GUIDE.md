@@ -7699,6 +7699,48 @@ Such a sample shows up like any other uncertainty: each point is a sampled
 input named for its time in *What drove it*, and the chart draws the spread the
 way it draws any other.
 
+### A sample kept in a data file beside the model
+
+Imported, a sample becomes part of the model: every value is written into the
+project file, at twenty to thirty-four bytes a number where the number itself
+is eight. A model of thousands of lists, a thousand values each, runs to
+hundreds of megabytes of JSON — more than this page opens. Such a model can keep its lists in
+an HDF5 file beside it instead, and the project file then says where each one
+is rather than holding it:
+
+```
+"data_file": {"path": "run7.h5", "sha256": "9f2c…"},
+…
+"pdf": {"kind": "pg", "values": {"h5": "/parameters/NearField.Kd/values", "row": 3}, "inorder": true, "pos": 0}
+```
+
+`path` is the data file, named from the project file's folder (or absolutely).
+`sha256` is its SHA-256: when the model gives one, a data file that is not the
+one the model was saved with — another run's, or one written over since — is
+refused before anything is read. Each list names its dataset with `h5`; `row`
+picks one row of a dataset of two dimensions (rows from 0); `start` and `count`
+take a part of the row (or of a dataset of one dimension) — `"start": 1` skips
+the deterministic value at the head of a column that carries one. The numbers
+may be of any width, read as doubles; a NaN in a list is a gap, as a blank is in
+a list written out.
+
+The Python package writes such a pair: `m.save('run7.json.gz',
+data=True)` puts every list of numbers into `run7.h5` beside the model —
+a group per block, the block's lists as the rows of its `values` dataset and
+`rows` saying whose each row is — and the model file says where each one went.
+The model in memory keeps its lists; saved again without `data`, a model that
+was opened with links keeps them, naming the same file from wherever it is
+saved. `m.inline_data()` reads every list back into the model and lets the file
+go.
+
+The Python package, the Julia package and the C++ engine read the lists as they
+load the model for a run, and the run is the one the same model with its lists
+written out would make, to the last bit. A model whose lists cannot be read is
+refused, naming the list and what was wrong — never run with the lists left
+empty, which would hold each such parameter at its deterministic value in every
+realisation. This page does not open such a model; it says so and leaves the
+model on screen as it was.
+
 ### Being rid of a sample
 
 A sample stays on screen after an edit, beside the run it was drawn with: the

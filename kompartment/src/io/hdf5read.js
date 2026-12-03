@@ -40,6 +40,7 @@ const SIGNATURE = [0x89, 0x48, 0x44, 0x46, 0x0d, 0x0a, 0x1a, 0x0a];
 const MSG = {
 	NIL: 0x00,
 	DATASPACE: 0x01,
+	LINK_INFO: 0x02,
 	DATATYPE: 0x03,
 	FILL_OLD: 0x04,
 	FILL: 0x05,
@@ -50,6 +51,18 @@ const MSG = {
 	OBJECT_HEADER_CONTINUATION: 0x10,
 	SYMBOL_TABLE: 0x11,
 };
+
+/** What a chunked layout of HDF5 1.10 is called where it is refused. */
+export const VERSION_4_CHUNKS = "a version 4 chunked layout (HDF5 1.10's, which h5py writes with libver='latest')";
+
+/**
+ * What a group that keeps its links in a fractal heap is said to do: HDF5
+ * 1.8's dense storage, which h5py writes with libver='latest' past eight links.
+ * Its children cannot be found without the heap, so the group is said rather
+ * than read as empty.
+ */
+export const DENSE_LINKS = "keeps its links in a fractal heap (h5py's libver='latest' does past eight), "
+	+ 'which this reader does not open.';
 
 /** The filters a chunk may have been put through, by the id HDF5 gives them. */
 const FILTER = { DEFLATE: 1, SHUFFLE: 2, FLETCHER32: 3 };
@@ -450,6 +463,13 @@ function layout(r, at) {
 				size: r.length(at + 2 + r.offsetSize),
 			};
 		}
+		if (cls === 2 && version === 4) {
+			// Version 4 keeps its chunks in one of five indexes and lays the
+			// message out otherwise: read as version 3, its address is other
+			// bytes, and a dataset came back as zeros or took the whole file
+			// with it ("addresses more than 8 EB").
+			return { kind: 'unsupported', what: VERSION_4_CHUNKS };
+		}
 		if (cls === 2) {
 			// `ndims` counts one more than the dataset's rank: the last entry
 			// of the size list is the element size, not a dimension. The data
@@ -487,11 +507,14 @@ function filterPipeline(r, at) {
 	for (let i = 0; i < count && p < r.u8.length; i++) {
 		const id = r.u16(p);
 		// Version 2 writes the name length only for a filter it does not know
-		// by number; version 1 always writes it.
+		// by number, and then the fields after it are two bytes sooner: the
+		// flags at 2 and the count of client values at 4. Read at version 1's
+		// places, the count was the first client value, and HDF5 1.8's
+		// compressed datasets failed with "filter 0".
 		const named = version === 1 || id >= 256;
 		const nameLen = named ? r.u16(p + 2) : 0;
-		const values = r.u16(p + 6);
-		p += 8 + (version === 1 ? Math.ceil(nameLen / 8) * 8 : nameLen);
+		const values = r.u16(p + (named ? 6 : 4));
+		p += (named ? 8 : 6) + (version === 1 ? Math.ceil(nameLen / 8) * 8 : nameLen);
 		const client = [];
 		for (let k = 0; k < values; k++) client.push(r.u32(p + k * 4));
 		p += version === 1 ? Math.ceil(values / 2) * 8 : values * 4;
@@ -807,6 +830,12 @@ function walk(r, address, path, datasets, problems, seen, depth) {
 			const tree = r.offset(m.at);
 			const heap = r.offset(m.at + r.offsetSize);
 			symbolTable(r, tree, heap, children);
+		} else if (m.type === MSG.LINK_INFO) {
+			// Version 0, flags, the largest creation index where flag 1 says
+			// there is one, then the fractal heap's address: all ones while
+			// the links are compact, in the header as LINK messages.
+			const heap = r.offset(m.at + 2 + (r.u8At(m.at + 1) & 1 ? 8 : 0));
+			if (heap != null) problems.push(`${path || '/'}: ${DENSE_LINKS}`);
 		}
 	}
 

@@ -330,6 +330,8 @@ def _as_project(model: Any) -> Project:
     if isinstance(model, (str, Path)):
         from ..model import Model
         model = Model.load(model)
+    if hasattr(model, 'project') and callable(model.project):
+        return model.project()  # a Model: its data file read
     raw = model.to_dict() if hasattr(model, 'to_dict') else model
     return Project(raw)
 

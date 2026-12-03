@@ -250,7 +250,12 @@ def describe(spec: Optional[Dict[str, Any]]) -> str:
         return str(kind)
     label = KINDS[kind][0].lower()
     if kind == 'pg':
-        return f"{label} of {len(spec.get('values') or [])}"
+        values = spec.get('values')
+        if isinstance(values, dict) and isinstance(values.get('h5'), str):
+            # Kept in the model's data file (kompartment.io.datalinks): where, not how many.
+            row = values.get('row')
+            return f"{label} in the data file ({values['h5']}{'' if row is None else f', row {row}'})"
+        return f"{label} of {len(values or [])}"
     bits = [f'{k}={v:g}' if isinstance(v, (int, float)) else f'{k}=?'
             for k, v in (spec.get('params') or {}).items()]
     return f"{label}({', '.join(bits)})"

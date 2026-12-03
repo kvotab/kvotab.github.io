@@ -35,6 +35,7 @@ const FILES = [
     "solvers/runtests.jl",
     "solvers/sparselu.jl",
     "io/test_hdf5.jl",
+    "io/datalinks.jl",
     "io/dataset.jl",
     "io/service.jl",
     "importers/test_eco.jl",

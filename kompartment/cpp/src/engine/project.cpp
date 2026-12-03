@@ -6,6 +6,7 @@
 
 #include "engine/farfield_domain.hpp"
 #include "engine/timeseries.hpp"
+#include "io/datalinks.hpp"
 #include "lang/functions.hpp"
 #include "lang/jsmath.hpp"
 #include "model/decay.hpp"
@@ -672,6 +673,9 @@ Json normalise_actions(const Json& raw) {
 Project::Project(const Json& raw0) {
     if (!raw0.is_object()) throw ValidationError("A model is one JSON object");
     raw = migrate_keys(raw0);   // a copy: the caller's is never changed
+    // A list of values kept in a data file and not read is no list at all: sampled, its parameter
+    // would sit at its deterministic value in every realisation without a word (io/datalinks.hpp).
+    if (const std::optional<std::string> unread = datalinks::unresolved(raw)) throw ValidationError(*unread);
     name = !raw.get("name").is_null() ? raw.get("name") : Json("Untitled project");
     description = js_truthy(raw.get("description")) ? raw.get("description") : Json("");
     Json sim = simulation_defaults();

@@ -525,6 +525,31 @@ from kompartment.io.dataset import write_sample_archive
 write_sample_archive(m.run_probabilistic(iterations=1000), 'run.zip', project=m.raw)
 ```
 
+### Lists of values in a data file
+
+A model whose lists of values (`pg`) are large -- a thousand realisations for
+each of thousands of parameters and table points -- can keep them in an HDF5
+file beside it rather than in its JSON (see the Guide's *A sample kept in a data
+file beside the model*):
+
+```python
+m.save('CC1.json.gz', data=True)           # every list of numbers into CC1.h5 beside it
+m.save('CC1.json', data='samples/CC1.h5')  # or a file named
+m = kp.load('CC1.json.gz')                 # the lists stay in the file until a run reads them
+m.data_links()                             # [(where, {'h5': path, 'row': k}), ...]
+m.run_probabilistic(1000)                  # read from CC1.h5, the SHA-256 checked first
+m.inline_data()                            # read into the model, and the file let go
+```
+
+`load` remembers the model file's folder (`m.data_dir`), which the data file is
+named from; `Model.from_dict(d, data_dir=...)` and `from_json(text,
+data_dir=...)` give it for a model that came from elsewhere. Saved again without
+`data`, a model keeps its links, `data_file` named from where it is saved. The
+model in memory is never changed by saving. `check()` says a data file that is
+missing, another or short of a list; the engine refuses a project dictionary
+with links nobody read (`kompartment.io.datalinks.resolve(project, folder)`
+reads them). The C++ engine and the Julia package read the same files.
+
 ### The engine behind serve.py
 
 The application's `serve.py` can hand the page's runs to this package instead of

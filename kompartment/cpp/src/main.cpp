@@ -26,6 +26,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -36,6 +37,7 @@
 #include "engine/runner.hpp"
 #include "engine/scenarios.hpp"
 #include "importers/eco.hpp"
+#include "io/datalinks.hpp"
 #include "io/resultfile.hpp"
 #include "service.hpp"
 #include "util/json.hpp"
@@ -194,6 +196,14 @@ int main(int argc, char** argv) {
             raw = imported.project;
         } else {
             raw = parse_json(read_file(model_path));
+            // Lists of values the model keeps in its data file, read from beside the model file.
+            const double l0 = now_s();
+            const int linked = datalinks::resolve(raw, std::filesystem::absolute(std::filesystem::path(model_path)).parent_path());
+            if (linked) {
+                std::printf("%s: %d list%s of values read from %s in %.3f s\n", shown.c_str(), linked, linked == 1 ? "" : "s",
+                            js_text(raw.get("data_file").get("path")).c_str(), now_s() - l0);
+                std::fflush(stdout);
+            }
         }
         if (!split.empty()) {
             if (!raw.get("simulation").is_object()) raw.set("simulation", Json::object());

@@ -298,6 +298,15 @@ def _field(m: Any, js_name: str, py_name: str) -> Any:
     return getattr(m, js_name, _DEFAULT)
 
 
+def _engine_project(project: Any) -> Any:
+    """The engine's Project of a model dictionary or a :class:`kompartment.Model` -- whose lists kept in a data
+    file are read, which the dictionary :func:`_project_dict` gives does not have."""
+    from ..engine.project import Project
+    if hasattr(project, 'project') and hasattr(project, 'raw'):  # a kompartment.Model
+        return project.project()
+    return Project(_project_dict(project))
+
+
 def _project_dict(project: Any) -> Dict[str, Any]:
     """The model as the dictionary a file holds."""
     if project is None:
@@ -513,7 +522,7 @@ def restore_results(project: Any, system: Any, data: Mapping[str, Any], results_
     """
     from ..engine.project import Project
     if not isinstance(project, Project):
-        project = Project(_project_dict(project))
+        project = _engine_project(project)
     if system is None:
         from ..engine.builder import build_system
         system = build_system(project)
@@ -830,14 +839,13 @@ def load_results(source: Any, *, project: Any = None) -> Any:
     """
     import time
     from ..engine.builder import build_system
-    from ..engine.project import Project
     got = read_archive(source)
     if got['problem']:
         raise DatasetError(got['problem'])
     if got['dataset'] is None:
         raise DatasetError('This archive holds a model and no run.')
     started = time.perf_counter()
-    engine_project = Project(_project_dict(got['project'] if project is None else project))
+    engine_project = _engine_project(got['project'] if project is None else project)
     system = build_system(engine_project)
     results = restore_results(engine_project, system, got['dataset'])
     timing = got['dataset']['meta'].get('timing')

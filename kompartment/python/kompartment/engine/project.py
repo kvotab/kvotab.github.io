@@ -21,6 +21,7 @@ import numpy as np
 from .. import decay as _decay
 from ..errors import KompartmentError
 from ..io.csv import JS_WHITESPACE, js_to_number
+from ..io.datalinks import unresolved as unresolved_links
 from ..jsonio import js_number as number_text
 from ..jsonio import js_text
 from ..indexlists import (
@@ -534,6 +535,11 @@ class Project:
 
     def __init__(self, raw: Dict[str, Any]) -> None:
         raw = migrate_keys(copy.deepcopy(raw))
+        # A list of values kept in a data file and not read is no list at all: sampled, the parameter would sit
+        # at its deterministic value in every realisation without a word (see kompartment.io.datalinks).
+        unread = unresolved_links(raw)
+        if unread:
+            raise ValidationError(unread)
         self.name = raw.get('name') if raw.get('name') is not None else 'Untitled project'
         self.description = raw.get('description') or ''
         sim = dict(DEFAULT_SIMULATION)

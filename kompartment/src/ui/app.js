@@ -145,6 +145,7 @@ import { fmtTime } from './summary.js';
 import { modelChanges } from '../domain/changes.js';
 import { fillStartValues } from './startvalue.js';
 import { baseName, parentOf, isWithin } from '../domain/systems.js';
+import { linksOf, dataFileName } from '../domain/datalinks.js';
 import {
 	SOLVER_IDS,
 	DEFAULT_SOLVER,
@@ -166,7 +167,7 @@ import * as sitechrome from './sitechrome.js';
  * caused more than one "the code says otherwise" puzzle. Serve with serve.py,
  * which disables caching.
  */
-const BUILD = '2026-12-01';
+const BUILD = '2026-12-03';
 
 const EXAMPLES = [
 	{ file: 'four-compartment.json', title: 'Four-compartment test model' },
@@ -15295,6 +15296,20 @@ function setModel(raw, source) {
 	// list or New as they come. Worked out before anything below forgets it:
 	// the undo history is what says whether it was edited.
 	const leaving = leavingModel();
+	// A model that keeps its lists of values in a data file beside it, which
+	// this page has no way to read yet: refused before anything is replaced
+	// (working out what is leaving changes nothing), since without the file
+	// every such list is empty and a probabilistic run would hold each of
+	// those parameters at its deterministic value. See ../domain/datalinks.js.
+	const linked = linksOf(raw);
+	if (linked.length) {
+		const file = raw?.data_file?.path;
+		const n = linked.length.toLocaleString('en-US');
+		throw new Error(`This model keeps ${n} list${linked.length === 1 ? '' : 's'} of values in a data file`
+			+ `${file ? ` (${dataFileName(file)})` : ''}, which this page cannot open yet. Run it with the Python`
+			+ ' package, the Julia package or the C++ engine, which read the file beside it; or, in Python,'
+			+ ' m.inline_data() and m.save(...) writes the lists into the model.');
+	}
 	const box = $('#import-report');
 	if (box) box.hidden = true;
 	noteModelSource(source);

@@ -4183,6 +4183,81 @@ two-dimensional dataset per series, times by realisations. `/time` carries a
 decide whether the time axis is a matrix with one row per iteration. Every
 realisation here is reported on the one output grid, so it never is.
 
+## Lists of values in a data file
+
+A list of values (`pg`) is the sample itself, and JSON is a poor place for a
+sample: a number costs 20 bytes written compactly and 34 indented, against 8 as
+a double, and the parse makes an object of every list. An assessment model
+can carry thousands of lists; at a thousand realisations that is hundreds of
+megabytes of text, past `MAX_INFLATED` (`src/io/inflate.js`), which
+refuses a `.json.gz` that expands past 256 MB, and past what a page should
+hold as a string at all.
+
+**The format.** The model names one data file, `data_file: {path, sha256}`,
+and a list kept there has a link where its values would be:
+`values: {h5, row?, start?, count?}`. Everything that varies is in the link, so
+no engine reads an attribute: `row` for a dataset of two dimensions, `start`
+and `count` a part of the row. A link is only ever the `values` of a `pg` spec,
+and the specs are found where a distribution can be -- a block's `pdf` and its
+entries', the points of a lookup table, the block's own and its entries' --
+by walking the blocks, never the numbers (`listsOf`, `src/domain/datalinks.js`,
+and its twins). The walk's order is the model's collections', which is what
+"first" means in a message and what the writer's rows follow.
+
+**Read as the model is loaded, into the list it stands for.** Every engine
+resolves the links into a plain list of numbers before anything else sees the
+model -- `resolve` in `python/kompartment/io/datalinks.py`, run by
+`Model._engine_dict`; `resolve_data_links!` in Julia's `project(m)`;
+`datalinks::resolve` in the C++ command line, from the model file's folder --
+so the samplers, the plan and the recorded draws are the ones a model with its
+lists written out has, and every engine's run of the two is the same to the
+bit (each engine's tests compare them; the C++ engine's result files of a
+large assessment model, run both ways, were identical value for value apart
+from the stamped time). A NaN is a gap, as `null` is in a list written out: `valueSet`
+takes anything not finite for one.
+
+**Unread is refused.** A link nobody read leaves a spec whose values are an
+object: `complete` calls it incomplete, the sampler gives NaN, and the
+parameter would sit at its deterministic value in every realisation of a run
+that looked like any other. So `Project` refuses a model that still holds one,
+in all four engines, and the page refuses to open one (`setModel`, after
+`leavingModel`, so nothing is replaced) until it can read the file beside it.
+
+**The SHA-256 is of the whole file**, checked before the file is parsed: a data
+file written over, or another run's with the same layout, has the same paths
+and other numbers, which nothing else would catch. The C++ engine has its own
+(`src/util/sha256.cpp`); Python, Julia and the browser have theirs.
+
+**Writing** is the Python package's (`Model.save(path, data=...)`): every list
+of finite numbers, a group per block, `values` the block's lists as rows
+(padded with NaN, and linked with `count`, where lengths differ) and `rows`
+whose list each row is -- a dataset rather than an attribute, since an
+attribute is one message of at most 64 KB. A list with a gap or a word stays in
+the JSON. The model in memory is not changed; saved without `data`, a model
+opened with links keeps them, `data_file` named again from the new folder.
+
+**The readers.** The page's reader (`src/io/hdf5read.js`) and the Python
+package's walk the whole file; the C++ engine's (`src/io/hdf5read.cpp`) and
+the Julia package's (`src/io/hdf5read.jl`) are ports of them that go down the
+path asked for, and say the same things. Three places in the format are easy to
+read wrong, and all four read them alike: a version 2 filter pipeline (HDF5
+1.8's) writes a known filter's flags and value count two bytes sooner than
+version 1 does; a version 4 chunked layout (HDF5 1.10's, h5py's
+`libver='latest'`) keeps its chunks in another index and lays its message out
+otherwise, so it is refused by name, per dataset, rather than read as version
+3 -- whose address would be other bytes, and whose dataset could read as
+zeros; and a group that keeps its links in a fractal heap is said, rather than
+read as empty. The fixtures are `test/fixtures/data-links.h5` (h5py's default
+dialect), `data-links-latest.h5` and `data-links-v108.h5`, read by all four
+with the same answers and words.
+
+**What a link does not change: the run's memory.** A point of a lookup table
+that carries a list is a sampled input of its own (`lookupPointOutputs`), with
+a column in the design and an input series in the run's results. For release
+curves of tens of thousands of points over a thousand realisations that is
+gigabytes in every engine, whatever the file; a table read whole per
+realisation, as one input, is the way past it.
+
 ## Solver naming
 
 `src/ode/solvers.js` is the catalogue: for each solver an **id** and a **label**.

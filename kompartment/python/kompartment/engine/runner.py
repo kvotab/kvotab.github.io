@@ -164,7 +164,8 @@ def run(project: Any, system: Any = None, on_progress: Optional[Callable[[float,
     why not.
     """
     if not isinstance(project, Project):
-        raw = project.to_dict() if hasattr(project, 'to_dict') else project
+        raw = project._engine_dict() if hasattr(project, '_engine_dict') else (  # a Model: its data file read
+            project.to_dict() if hasattr(project, 'to_dict') else project)
         project = Project(raw)
     if system is None and equations is None:
         from .split import run_whole_or_split

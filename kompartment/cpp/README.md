@@ -89,7 +89,11 @@ after them, with how many each has (`n_times`, or the dataset
 the same way, as SKB's result files hold the solver's steps of each
 iteration. Their mean is on the output times. `--scenarios` runs the model once for each of its scenarios,
 side by side, and `--h5` writes them all. `--stamp` fixes the file's
-`created_time`, so that the same run gives the same bytes. `--parity` (or `KOMPARTMENT_PARITY=1`)
+`created_time`, so that the same run gives the same bytes. A model that keeps its lists of values
+in a data file beside it (`data_file`; see the Guide's *A sample kept in a data file beside the
+model*) has them read from there, from the model file's folder, before anything else -- the
+SHA-256 checked first where the model gives one, and the model refused, naming the list, where one
+cannot be read. `--parity` (or `KOMPARTMENT_PARITY=1`)
 gives the other engines' numbers to the bit. Without it a model that asks for
 the Rosenbrock 2-3 is run with the NDF where that finishes, as the Julia
 package runs it; `KOMPARTMENT_SOLVERS=model` keeps every model to its own

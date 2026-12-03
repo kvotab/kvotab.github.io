@@ -55,6 +55,8 @@ include("model/normalise.jl")
 # --- the engine ----------------------------------------------------------------------
 include("engine/timeseries.jl")
 include("engine/indexspace.jl")
+include("io/hdf5read.jl")
+include("io/datalinks.jl")
 include("engine/project.jl")
 include("engine/lookup.jl")
 include("engine/landing.jl")

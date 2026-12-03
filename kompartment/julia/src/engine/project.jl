@@ -521,6 +521,10 @@ application loads one.
 function Project(raw0::AbstractDict)
     p = Project()
     raw = migrate_keys(raw0)                      # a copy: the caller's is never changed
+    # A list of values kept in a data file and not read is no list at all: sampled, its parameter
+    # would sit at its deterministic value in every realisation without a word (io/datalinks.jl).
+    unread = unresolved_data_links(raw)
+    unread === nothing || throw(ValidationError(unread))
     p.name = get(raw, "name", nothing) !== nothing ? raw["name"] : "Untitled project"
     p.description = js_truthy(get(raw, "description", nothing)) ? raw["description"] : ""
     sim = JDict(SIMULATION_DEFAULTS)
