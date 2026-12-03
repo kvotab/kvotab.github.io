@@ -15,6 +15,10 @@
 //                                              run it over its distributions; write every realisation,
 //                                              their mean or the k-th (each realisation on its own
 //                                              times: the solver's steps and the output times)
+//   kompartment-cpp model.json --probabilistic 1000 --large [--most-bytes 8G] [--asked-bytes 32G]
+//                                              ... holding more than a tab may: past --most-bytes (a
+//                                              gigabyte) as float32, and refused past it unless --large,
+//                                              which lets it come to --asked-bytes (four)
 //   kompartment-cpp model.json --scenarios [--h5 out.h5]
 //                                              run every scenario; write them side by side
 //   kompartment-cpp --stamp "2026-10-10 09:05:07" ...   the file's created_time (now by default)
@@ -22,12 +26,15 @@
 //   kompartment-cpp --serve                    the engine behind the application's local server (serve.py)
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <sstream>
 #include <string>
 
@@ -68,9 +75,43 @@ Json number_or_text(const std::string& s) {
     if (!s.empty() && end == s.c_str() + s.size()) return Json(d);
     return Json(s);
 }
+/// A size as given on the command line (--most-bytes, --asked-bytes): a number of bytes, or of K,
+/// M, G or T -- 1024 bytes, 1024 K, ..., as the engine gives sizes, its "1.6 GB" being 1.6 * 1024^3
+/// bytes -- a B or iB after the letter allowed, in any case: 1073741824, 1G, 1.5GB, 512MiB. None
+/// for anything else, and for less than a byte or more than 2^62 of them.
+std::optional<long long> parse_bytes(const std::string& s) {
+    char* end = nullptr;
+    const double number = std::strtod(s.c_str(), &end);
+    if (end == s.c_str()) return std::nullopt;
+    std::string unit;
+    for (const char* c = end; *c; c++) unit += static_cast<char>(std::toupper(static_cast<unsigned char>(*c)));
+    double factor = 1;
+    if (!unit.empty() && unit != "B") {
+        static const std::string letters = "KMGT";
+        const std::size_t power = letters.find(unit[0]);
+        const std::string rest = unit.substr(1);
+        if (power == std::string::npos || !(rest.empty() || rest == "B" || rest == "IB")) return std::nullopt;
+        factor = std::ldexp(1.0, 10 * static_cast<int>(power + 1));
+    }
+    const double bytes = std::floor(number * factor);
+    if (!(bytes >= 1 && bytes <= 4611686018427387904.0)) return std::nullopt;   // NaN too
+    return static_cast<long long>(bytes);
+}
+/// A size in the engine's words, as `estimate` gives a run's: GB to a tenth, else whole MB, else kB.
+std::string size_words(long long b) {
+    char buf[64];
+    if (b >= 1073741824)
+        std::snprintf(buf, sizeof buf, "%.1f GB", static_cast<double>(b) / 1073741824);
+    else if (b >= 1048576)
+        std::snprintf(buf, sizeof buf, "%lld MB", static_cast<long long>(std::nearbyint(static_cast<double>(b) / 1048576)));
+    else
+        std::snprintf(buf, sizeof buf, "%lld kB", std::max(1LL, static_cast<long long>(std::nearbyint(static_cast<double>(b) / 1024))));
+    return buf;
+}
 const char* USAGE =
     "usage: kompartment-cpp model.json [--csv out.csv] [--h5 out.h5] [--repeat n] [--split auto|on|off] [--threads n] [--parity]\n"
     "       kompartment-cpp model.json --probabilistic n [--seed s] [--own-times] [--h5 out.h5 [--want all|mean|k]] [--threads n] [--parity]\n"
+    "                       [--large] [--most-bytes size] [--asked-bytes size]\n"
     "       kompartment-cpp model.json --scenarios [--h5 out.h5] [--threads n] [--parity]\n"
     "       kompartment-cpp project.eco --import out.json\n"
     "       kompartment-cpp --serve | --version\n"
@@ -99,6 +140,13 @@ const char* USAGE =
     "                       matrix with how many times each has (n_times), padded with zeros\n"
     "  --want all|mean|k    what the file of a probabilistic run holds: every realisation as float32\n"
     "                       (all, the default), their mean, or realisation k (from 1)\n"
+    "  --most-bytes size    what a probabilistic run holds of its realisations until it is done: in double\n"
+    "                       while that fits, else as float32, and refused past it even so unless --large;\n"
+    "                       1G by default, what a tab may hold\n"
+    "  --large              let a probabilistic run hold more than --most-bytes, up to --asked-bytes, on a\n"
+    "                       machine with the memory for it\n"
+    "  --asked-bytes size   what --large lets a run come to: 4G by default, and never less than --most-bytes;\n"
+    "                       a size is in bytes, or K, M, G or T of 1024 (512M, 1.5G), as the engine says them\n"
     "  --scenarios          run the model once for each scenario of its scenario list\n"
     "  --parity             the other engines' numbers to the bit (KOMPARTMENT_PARITY=1)\n"
     "  --serve              the engine behind the application's local server (serve.py)\n";
@@ -108,7 +156,8 @@ int main(int argc, char** argv) {
     std::string model_path, csv_path, h5_path, split, stamp_text_given, import_path;
     int repeat = 1, threads = 0;
     long long realisations = 0;
-    bool probabilistic = false, scenarios = false, own_times = false;
+    bool probabilistic = false, scenarios = false, own_times = false, large = false;
+    std::optional<long long> most_bytes, asked_bytes;   // What a probabilistic run may hold (a tab's by default)
     Json seed(1), want("all");
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -134,7 +183,17 @@ int main(int argc, char** argv) {
             realisations = std::atoll(argv[++i]);
         } else if (a == "--seed" && i + 1 < argc) seed = number_or_text(argv[++i]);
         else if (a == "--own-times") own_times = true;
-        else if (a == "--want" && i + 1 < argc) {
+        else if (a == "--large") large = true;
+        else if ((a == "--most-bytes" || a == "--asked-bytes") && i + 1 < argc) {
+            const std::string given = argv[++i];
+            const std::optional<long long> bytes = parse_bytes(given);
+            if (!bytes) {
+                std::fprintf(stderr, "%s '%s': a size is a number of bytes, or of K, M, G or T (1024 bytes, 1024 K, ...), such as "
+                                     "1073741824, 512M or 1.5G\n", a.c_str(), given.c_str());
+                return 2;
+            }
+            (a == "--most-bytes" ? most_bytes : asked_bytes) = bytes;
+        } else if (a == "--want" && i + 1 < argc) {
             const std::string w = argv[++i];
             want = (w == "all" || w == "mean") ? Json(w) : number_or_text(w);
         } else if (a == "--scenarios") scenarios = true;
@@ -143,13 +202,26 @@ int main(int argc, char** argv) {
             return 0;
         } else model_path = a;
     }
-    if (model_path.empty() || (probabilistic && scenarios) || ((probabilistic || scenarios) && !csv_path.empty()) || (own_times && !probabilistic)) {
+    const bool sized = large || most_bytes || asked_bytes;
+    if (model_path.empty() || (probabilistic && scenarios) || ((probabilistic || scenarios) && !csv_path.empty()) || (own_times && !probabilistic) ||
+        (sized && !probabilistic)) {
         if (own_times && !probabilistic) std::fprintf(stderr, "--own-times keeps the realisations of a probabilistic run (--probabilistic n)\n");
+        if (sized && !probabilistic)
+            std::fprintf(stderr, "--large, --most-bytes and --asked-bytes size what a probabilistic run holds (--probabilistic n)\n");
         if (!csv_path.empty() && (probabilistic || scenarios))
             std::fprintf(stderr, "--csv writes one run's table: a probabilistic run or scenarios are written with --h5\n");
         std::fprintf(stderr, "%s", USAGE);
         return 2;
     }
+    // What a probabilistic run may hold: a tab's limits unless given, --large never letting it hold
+    // less than it would without (--asked-bytes at least --most-bytes).
+    if (most_bytes && asked_bytes && *asked_bytes < *most_bytes) {
+        std::fprintf(stderr, "--asked-bytes %s is less than --most-bytes %s: --large lets a run hold more than it may without, not less\n",
+                     size_words(*asked_bytes).c_str(), size_words(*most_bytes).c_str());
+        return 2;
+    }
+    const long long most = most_bytes.value_or(PROB_MOST_BYTES);
+    const long long asked = std::max(asked_bytes.value_or(PROB_MOST_BYTES_ASKED), most);
     Stamp stamp;
     if (!stamp_text_given.empty()) {
         std::optional<Stamp> s = parse_stamp(stamp_text_given);
@@ -216,6 +288,9 @@ int main(int argc, char** argv) {
             o.seed = seed;
             o.threads = threads;
             o.own_times = own_times;
+            o.large = large;
+            o.most_bytes = most;
+            o.asked_bytes = asked;
             for (int r = 0; r < repeat; r++) {
                 auto project = std::make_shared<const Project>(raw);
                 const double r0 = now_s();
@@ -304,6 +379,12 @@ int main(int argc, char** argv) {
         return 1;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "%s\n", e.what());
+        // A sample refused for what it would hold, in the application's words ("large=true"): what
+        // to pass on the command line.
+        if (probabilistic && std::strstr(e.what(), "large=true") != nullptr)
+            std::fprintf(stderr, "On the command line large=true is --large, which lets the run hold up to --asked-bytes (%s) rather "
+                                 "than --most-bytes (%s): --large --asked-bytes 16G lets it hold up to 16 GB.\n",
+                         size_words(asked).c_str(), size_words(most).c_str());
         return 1;
     }
     return 0;

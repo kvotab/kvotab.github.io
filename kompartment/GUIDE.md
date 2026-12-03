@@ -7411,6 +7411,12 @@ past that the dialog asks, up to half of it — 8 GB and 32 GB on a computer wit
 64 GB, and never less than the tab's gigabyte and four. The dialog says which
 engine holds it and how much memory the machine has.
 
+A script sizes a sample itself, the tab's gigabyte and four unless it says
+otherwise: `large`, `most_bytes` and `asked_bytes` of `run_probabilistic` in the
+Python and Julia packages, and `--large`, `--most-bytes` and `--asked-bytes`
+for `kompartment-cpp` — `--large --asked-bytes 16G` holds up to 16 GB, as
+float32 past the gigabyte.
+
 **A parameter is not an endpoint, and the ones that vary are always kept.** A
 parameter is a constant: one number in an ordinary run, and in a probabilistic
 one the number each realisation drew. So the picker does not offer parameters,

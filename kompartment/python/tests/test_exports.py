@@ -423,6 +423,71 @@ class RealisationsOnTheirOwnTimes(unittest.TestCase):
                     self.assertEqual(out.read_bytes(), mine)
 
 
+class TheCppEngineSizesASample(unittest.TestCase):
+    """``kompartment-cpp --large --most-bytes --asked-bytes``: what a
+    probabilistic run may hold of its realisations, a tab's gigabyte and four
+    unless given, as ``large``, ``most_bytes`` and ``asked_bytes`` of
+    ``run_probabilistic``. Past ``--most-bytes`` a sample is held as float32
+    and refused unless ``--large``, which lets it come to ``--asked-bytes``;
+    held so, its realisations are written as those held in double are."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        import importlib.util
+        from helpers import APP
+        spec = importlib.util.spec_from_file_location('enginesetup', APP / 'enginesetup.py')
+        setup = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(setup)
+        cls.program = setup.cpp_program()
+        cls.built = cls.program is not None and not setup.cpp_state(str(APP / 'cpp'))['stale']
+        cls.raw = example('biosphere')
+
+    def setUp(self) -> None:
+        if not self.built:
+            self.skipTest('needs the C++ engine built from this source')
+
+    def cpp(self, folder: str, *args: str) -> 'subprocess.CompletedProcess[str]':
+        model = Path(folder) / 'model.json'
+        if not model.is_file():
+            model.write_text(json.dumps(self.raw), 'utf-8')
+        return subprocess.run([self.program, str(model), *args], capture_output=True, text=True, timeout=600)
+
+    def test_past_most_bytes_as_float32_and_with_large_up_to_asked_bytes(self) -> None:
+        import tempfile
+        stamp = '{:04d}-{:02d}-{:02d} {:02d}:{:02d}:{:02d}'.format(*NOW)
+        with tempfile.TemporaryDirectory() as d:
+            plain, past = Path(d) / 'plain.h5', Path(d) / 'past.h5'
+            done = self.cpp(d, '--probabilistic', '4', '--h5', str(plain), '--stamp', stamp)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn(', double on ', done.stdout)
+            refused = self.cpp(d, '--probabilistic', '4', '--most-bytes', '1K')
+            self.assertEqual(refused.returncode, 1, refused.stdout)
+            self.assertIn('even held as float32; pass large=true', refused.stderr)
+            self.assertIn('On the command line large=true is --large', refused.stderr)
+            done = self.cpp(d, '--probabilistic', '4', '--most-bytes', '1K', '--large', '--asked-bytes', '1MiB', '--h5', str(past),
+                            '--stamp', stamp)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn(', float32 on ', done.stdout)
+            self.assertEqual(past.read_bytes(), plain.read_bytes())
+            over = self.cpp(d, '--probabilistic', '4', '--most-bytes', '1K', '--large', '--asked-bytes', '2K')
+            self.assertEqual(over.returncode, 1, over.stdout)
+            self.assertIn('more than a run may hold with large=true or without', over.stderr)
+
+    def test_what_the_command_line_refuses(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            for args in (['--most-bytes', 'lots'], ['--most-bytes', '0'], ['--asked-bytes', '-1G'], ['--most-bytes', '1Q'],
+                         ['--most-bytes', '1GG'], ['--most-bytes', '2G', '--asked-bytes', '1.5G']):
+                with self.subTest(args=args):
+                    done = self.cpp(d, '--probabilistic', '4', *args)
+                    self.assertEqual(done.returncode, 2, done.stderr)
+            for args in (['--large'], ['--most-bytes', '1G'], ['--asked-bytes', '8G']):
+                with self.subTest(args=args):
+                    done = self.cpp(d, *args)
+                    self.assertEqual(done.returncode, 2, done.stderr)
+                    self.assertIn('size what a probabilistic run holds (--probabilistic n)', done.stderr)
+
+
 class RealisationsFileProject(unittest.TestCase):
     def test_a_model_as_the_project_writes_what_its_file_writes(self) -> None:
         """A :class:`kompartment.Model` as the realisations file's project

@@ -57,6 +57,7 @@ and across the engines.
 ```
 kompartment-cpp model.json [--csv out.csv] [--h5 out.h5] [--repeat n] [--split auto|on|off] [--threads n] [--parity]
 kompartment-cpp model.json --probabilistic n [--seed s] [--own-times] [--h5 out.h5 [--want all|mean|k]] [--threads n] [--parity]
+                [--large] [--most-bytes size] [--asked-bytes size]
 kompartment-cpp model.json --scenarios [--h5 out.h5] [--threads n] [--parity]
 kompartment-cpp project.eco --import out.json
 kompartment-cpp --serve
@@ -87,7 +88,17 @@ realisation matrix, each realisation's times first in its column and zeros
 after them, with how many each has (`n_times`, or the dataset
 `/time_n_times` for more than 4096 realisations), and every series laid out
 the same way, as SKB's result files hold the solver's steps of each
-iteration. Their mean is on the output times. `--scenarios` runs the model once for each of its scenarios,
+iteration. Their mean is on the output times. A probabilistic run holds what it
+keeps of its realisations until it is done, and is sized as the application
+sizes one for a tab: in double while that fits in a gigabyte, else as float32,
+and refused past a gigabyte even so -- unless `--large`, the dialog's tick box,
+which lets it come to 4 GB. `--most-bytes` and `--asked-bytes` put other sizes
+in their place, as the application does for an engine on its own machine (an
+eighth and half of the memory): `--large --asked-bytes 16G` holds up to 16 GB,
+as float32 past the gigabyte. A size is bytes, or K, M, G or T of 1024
+(`512M`, `1.5G`), as the engine gives sizes; `--asked-bytes` is never less
+than `--most-bytes`. The Python and Julia packages' `run_probabilistic` take the
+same as `large`, `most_bytes` and `asked_bytes`. `--scenarios` runs the model once for each of its scenarios,
 side by side, and `--h5` writes them all. `--stamp` fixes the file's
 `created_time`, so that the same run gives the same bytes. A model that keeps its lists of values
 in a data file beside it (`data_file`; see the Guide's *A sample kept in a data file beside the
