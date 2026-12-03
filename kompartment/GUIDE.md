@@ -7738,8 +7738,31 @@ load the model for a run, and the run is the one the same model with its lists
 written out would make, to the last bit. A model whose lists cannot be read is
 refused, naming the list and what was wrong — never run with the lists left
 empty, which would hold each such parameter at its deterministic value in every
-realisation. This page does not open such a model; it says so and leaves the
-model on screen as it was.
+realisation.
+
+**Here.** **Open…** on such a model asks for its data file (**Choose …**), and
+the model opens with it. So does dropping the model and its data file on the
+page together, and opening a `.zip` that holds both. The file is checked as it
+is read: its SHA-256 against the one the model names, and every list the model
+links against what the file holds. The page holds the file while a model that
+names it is open, so opening the model again does not ask.
+
+The model keeps its links: the JSON tab shows them, and undo, the drafts kept
+in the browser and **Save** to `.json` or `.json.gz` write the model without its
+numbers — the lists stay in the data file, which has to stay beside the model.
+**Save** to `.zip` puts the data file into the archive, named as the model
+names it, so the archive opens as it is wherever it goes — here, and in the
+Python and Julia packages, which read the file out of the archive. Every run, sample,
+tornado, sensitivity and check reads the lists from the file; the distribution
+editor shows a list's values from it, and a list edited there becomes the
+model's own, written into the project. **Save → Data** and the exports to
+other formats write the numbers, which have no other place for them; a link
+(**Share**) is refused, since an address cannot carry a data file.
+
+**Open without it** opens the model all the same: everything but its lists is
+there, and the problem strip says which file it is waiting for. Drop the file
+onto the page, or choose it with **Import…** — *The model's data file*, **Use
+it** — and the model runs.
 
 ### Being rid of a sample
 

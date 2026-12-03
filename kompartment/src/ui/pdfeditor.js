@@ -28,6 +28,24 @@ import {
 	curveOf, describePDF, pdfProblems, supportOf,
 } from '../domain/pdf.js';
 import { dialogInfo } from './dialoginfo.js';
+import { isLink } from '../domain/datalinks.js';
+
+/**
+ * How a list kept in the model's data file is read here: `(link) => values`,
+ * or null while the page holds no data file. The page sets it, since the page
+ * is what holds the file. See ../domain/datalinks.js.
+ */
+let linkedValues = () => null;
+export function setLinkedListReader(read) {
+	linkedValues = typeof read === 'function' ? read : () => null;
+}
+
+/** Whether two lists hold the same numbers, NaN as NaN. */
+function sameList(a, b) {
+	if (!a || !b || a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) if (!Object.is(a[i], b[i])) return false;
+	return true;
+}
 
 /** A number as a person would type it back. */
 function fmt(v) {
@@ -338,6 +356,16 @@ export function openPDFEditor({
 			trmin: null, trmax: null, pmin: null, pmax: null,
 			inorder: true, pos: 0,
 		};
+	// A list kept in the model's data file is shown with the values the file
+	// holds, and goes back as the link while they are the same: saved as the
+	// numbers, it would put the whole list into the model for nothing. Edited,
+	// it is the model's own list from then on. Without the file the values
+	// cannot be shown, and the list is left as it is.
+	const link = spec?.kind === 'pg' && isLink(spec.values) ? spec.values : null;
+	const fromFile = link ? linkedValues(link) : null;
+	if (link) draft.values = fromFile ? Array.from(fromFile) : [];
+	const finished = (d) => (link && d?.kind === 'pg' && (fromFile ? sameList(d.values, fromFile) : !d.values?.length)
+		? { ...d, values: link } : d);
 
 	let canvas = null;
 	const fixed = deterministicValue(value);
@@ -414,6 +442,15 @@ export function openPDFEditor({
 					placeholder: 'One value per line, or separated by ; or spaces',
 				});
 				area.value = (draft.values ?? []).join('\n');
+				if (link) {
+					// Where the list is, whether or not its numbers can be shown.
+					body.append(el('p', { className: 'hint pdf-linked' }, fromFile
+						? `Kept in the model's data file (${link.h5}${link.row != null ? `, row ${link.row}` : ''}). `
+							+ 'Edited here, the list becomes the model\'s own.'
+						: `Kept in the model's data file (${link.h5}${link.row != null ? `, row ${link.row}` : ''}), `
+							+ 'which is not open: choose it to see the values.'));
+					if (!fromFile) area.disabled = true;
+				}
 				area.addEventListener('input', () => {
 					draft.values = area.value.split(/[\s;,]+/)
 						.map((v) => Number(v.trim()))
@@ -481,7 +518,9 @@ export function openPDFEditor({
 						+ 'A deterministic run uses that value; a probabilistic one would '
 						+ 'never draw it.'));
 				}
-				summary.textContent = complete(draft) ? formatPDF(draft) : describePDF(draft);
+				summary.textContent = link && !fromFile && draft.kind === 'pg' && !draft.values?.length
+					? describePDF(spec)
+					: (complete(draft) ? formatPDF(draft) : describePDF(draft));
 			}
 			notes();
 
@@ -492,7 +531,7 @@ export function openPDFEditor({
 			const done = el('button', { type: 'button', className: 'primary' }, 'Done');
 			done.addEventListener('click', () => {
 				modal.close();
-				onSave(draft);
+				onSave(finished(draft));
 			});
 			body.append(el('div', { className: 'pdf-foot' },
 				el('span', { className: 'pdf-note' },

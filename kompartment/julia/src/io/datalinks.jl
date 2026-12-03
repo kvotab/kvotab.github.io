@@ -127,6 +127,30 @@ function _dl_whole(link, key, said)
     throw(DataLinkError("$said, and its $key is $(json_text(v; indent=0)), which is not a whole number of at least 0."))
 end
 
+"""
+    carried_data_file(m) -> Union{Nothing,Tuple{String,Vector{UInt8}}}
+
+The data file the archive a model was loaded from carries beside it, as the application saves one: the
+entry of the name the model gives its data file, or the one HDF5 file outside `results/`.
+"""
+function carried_data_file(m)
+    (m.path === nothing || isempty(_dl_links(m.raw)) || !isfile(m.path)) && return nothing
+    head = open(io -> read(io, 4), m.path)
+    head == UInt8[0x50, 0x4b, 0x03, 0x04] || return nothing
+    df = try
+        _dl_data_file(m.raw)
+    catch
+        nothing
+    end
+    want = df === nothing ? nothing : _dl_file_name(df.path)
+    z = read_zip(read(m.path))
+    names = zip_names(z)
+    h5 = [n for n in names if !startswith(n, "results/") && any(e -> endswith(lowercase(n), e), (".h5", ".hdf5", ".he5"))]
+    exact = [n for n in h5 if n == want || _dl_file_name(n) == want]
+    entry = !isempty(exact) ? exact[1] : (length(h5) == 1 ? h5[1] : nothing)
+    return entry === nothing ? nothing : (entry, Vector{UInt8}(zip_read(z, entry)))
+end
+
 """The folder a model's data file is named from: the model file's own, or the working directory."""
 data_dir(m) = m.path === nothing ? pwd() : dirname(abspath(m.path))
 
@@ -137,20 +161,25 @@ Reads every linked list of `project` from its data file, in place, and returns h
 `base` is the folder of the model file, which a relative path is read from. Throws
 `DataLinkError` naming the list that cannot be read.
 """
-function resolve_data_links!(project::AbstractDict, base::AbstractString)
+function resolve_data_links!(project::AbstractDict, base::AbstractString; carried=nothing)
     found = _dl_links(project)
     isempty(found) && return 0
     df = _dl_data_file(project)
     df === nothing && throw(DataLinkError("$(found[1].where): its list is kept in a data file " *
                                           "($(found[1].spec["values"]["h5"])), and the model names none (data_file)."))
     name = _dl_file_name(df.path)
-    rel = replace(df.path, '\\' => '/')
-    path = isabspath(rel) ? rel : normpath(joinpath(base, rel))
-    isfile(path) || throw(DataLinkError("The model keeps lists of values in $name, which is not there: $path"))
-    bytes = try
-        read(path)
-    catch e
-        throw(DataLinkError("The model keeps lists of values in $name, which could not be read: $(sprint(showerror, e))"))
+    bytes = if carried !== nothing && _dl_file_name(carried[1]) == name
+        # The data file the archive the model came from carries: the model's, wherever the archive is.
+        Vector{UInt8}(carried[2])
+    else
+        rel = replace(df.path, '\\' => '/')
+        path = isabspath(rel) ? rel : normpath(joinpath(base, rel))
+        isfile(path) || throw(DataLinkError("The model keeps lists of values in $name, which is not there: $path"))
+        try
+            read(path)
+        catch e
+            throw(DataLinkError("The model keeps lists of values in $name, which could not be read: $(sprint(showerror, e))"))
+        end
     end
     if df.sha256 !== nothing
         got = bytes2hex(SHA.sha256(bytes))

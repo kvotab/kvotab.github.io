@@ -190,6 +190,16 @@ end
         @test m.raw["data_file"]["path"] == "lists.h5"
         again = K.load(joinpath(dir, "b", "c", "copy.json"))
         @test isequal(K.run_probabilistic(again, R; seed=3).values, b.values)
+        # An archive carrying the model and its data file, as the application saves one, opens as it is.
+        mkpath(joinpath(dir, "far"))
+        bundle = joinpath(dir, "far", "bundle.zip")
+        K.write_model_file(bundle, linked)
+        entries = K.read_zip(read(bundle))
+        name = first(K.zip_names(entries))
+        model_bytes = Vector{UInt8}(K.zip_read(entries, name))
+        write(bundle, K._ds_zip([name => model_bytes, "lists.h5" => bytes]))
+        packed = K.load(bundle)
+        @test isequal(K.run_probabilistic(packed, R; seed=3).values, b.values)
     end
 end
 

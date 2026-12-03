@@ -284,13 +284,29 @@ def read_file(path: Path, sha256: Optional[str] = None, name: Optional[str] = No
 
 
 class Cache:
-    """The data file a model read last, kept while the file is the same (its path, size and time)."""
+    """The data file a model read last, kept while the file is the same (its path, size and time) -- or the one
+    the archive the model came from carries (:meth:`carry`), which is the model's data file wherever it goes."""
 
     def __init__(self) -> None:
         self._key: Optional[Tuple[Any, ...]] = None
         self._file: Optional[DataFile] = None
+        self._carried: Optional[Tuple[str, bytes]] = None
+        self._carried_file: Optional[DataFile] = None
+
+    def carry(self, name: str, data: bytes) -> None:
+        """The data file an archive carries beside the model in it, by its entry's name."""
+        self._carried = (name.replace('\\', '/').rsplit('/', 1)[-1], bytes(data))
+        self._carried_file = None
 
     def get(self, path: Path, sha256: Optional[str], name: str) -> DataFile:
+        if self._carried is not None and self._carried[0] == name:
+            if self._carried_file is None:
+                data = self._carried[1]
+                if sha256 is not None and sha256_of(data) != sha256:
+                    raise DataLinkError(f'{name} is not the data file this model was saved with: its SHA-256 is '
+                                        f'{sha256_of(data)}, and the model names {sha256}.')
+                self._carried_file = DataFile(name, data)
+            return self._carried_file
         try:
             st = path.stat()
             key: Optional[Tuple[Any, ...]] = (str(path.absolute()), st.st_size, st.st_mtime_ns, sha256)
@@ -301,6 +317,21 @@ class Cache:
         f = read_file(path, sha256, name)
         self._key, self._file = key, f
         return f
+
+
+def carried_entry(project: Mapping[str, Any], names: Sequence[str]) -> Optional[str]:
+    """The entry of an archive that is the model's data file: the one of the name the model gives it, or the one
+    HDF5 file outside ``results/``; None for a model that keeps no lists in one, or an archive without it."""
+    if not links(project):
+        return None
+    try:
+        df = data_file(project)
+    except DataLinkError:
+        return None
+    want = df['path'].replace('\\', '/').rsplit('/', 1)[-1] if df else None
+    h5 = [n for n in names if not n.startswith('results/') and n.lower().endswith(('.h5', '.hdf5', '.he5'))]
+    exact = [n for n in h5 if n == want or n.rsplit('/', 1)[-1] == want]
+    return exact[0] if exact else (h5[0] if len(h5) == 1 else None)
 
 
 def resolve(project: MutableMapping[str, Any], base: Optional[PathLike] = None, *,

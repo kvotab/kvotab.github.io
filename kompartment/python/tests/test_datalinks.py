@@ -267,6 +267,28 @@ class SavingAndLoading(unittest.TestCase):
         with self.assertRaisesRegex(ValidationError, r'^5 lists of values are kept in u\.h5 \(k, first\)'):
             Project(raw)
 
+    def test_an_archive_carrying_its_data_file_opens_as_it_is(self):
+        # As the application saves a model whose lists are in a data file as a .zip: the model, its data_file named
+        # as the entry, and the file.
+        import zipfile
+        m = kp.Model.from_dict(_sampled_model())
+        m.save(self.dir / 'm.json', data=self.dir / 'data.h5')
+        text = json.loads((self.dir / 'm.json').read_text())
+        text['data_file']['path'] = 'data.h5'
+        (self.dir / 'far').mkdir()
+        with zipfile.ZipFile(self.dir / 'far' / 'bundle.zip', 'w') as z:
+            z.writestr('lists.json', json.dumps(text))
+            z.write(self.dir / 'data.h5', 'data.h5')
+        (self.dir / 'data.h5').unlink()          # nothing on disk to read it from
+        back = kp.load(self.dir / 'far' / 'bundle.zip')
+        self.assertEqual(back.check(), [])
+        self.assertEqual(next(datalinks.lists(back._engine_dict()))[2]['values'],
+                         _sampled_model()['parameters'][0]['pdf']['values'])
+        # Without the entry, the file is looked for beside the archive, and is not there.
+        with zipfile.ZipFile(self.dir / 'far' / 'bare.zip', 'w') as z:
+            z.writestr('lists.json', json.dumps(text))
+        self.assertRegex(' '.join(kp.load(self.dir / 'far' / 'bare.zip').check()), r'data\.h5, which is not there')
+
     def test_an_ecolego_export_carries_the_lists(self):
         m = kp.Model.from_dict(_sampled_model())
         m.save(self.dir / 'e.json', data=True)

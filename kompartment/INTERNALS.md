@@ -4220,8 +4220,42 @@ takes anything not finite for one.
 object: `complete` calls it incomplete, the sampler gives NaN, and the
 parameter would sit at its deterministic value in every realisation of a run
 that looked like any other. So `Project` refuses a model that still holds one,
-in all four engines, and the page refuses to open one (`setModel`, after
-`leavingModel`, so nothing is replaced) until it can read the file beside it.
+in all four engines.
+
+**The page keeps the links and holds the file.** `state.raw` keeps its links,
+so the undo stack's snapshots, the drafts and the models put aside in
+IndexedDB, the JSON tab, the fingerprints and the change list all stay the size
+of the model rather than of its samples: as numbers, a thousand realisations of
+a few thousand lists would be a JSON.stringify of hundreds of megabytes on
+every edit. The file is held once, in `state.dataFile` -- `{name, sha256, file,
+bytes, io}`, `file` the datasets `readDataFile` read (`src/io/datalinks.js`) --
+and whatever computes takes `engineRaw()`: a copy of the model with the lists
+read in (`resolveFrom`), kept until the revision or the file changes. Every
+place that builds a `Project`, plans a sample or hands a model to a worker
+takes it (a test pins the jobs and that none builds from `state.raw`); a
+missed one would be refused by `Project`, never run on empty lists. Without the
+file, `engineRaw` throws "not open here", which the scan's build check files as
+a problem, so Run waits and the strip says which file.
+
+Where the file comes from: `dataFileForOpen` when a model is opened -- dropped
+beside it (the drop takes a model and an HDF5 file together), an entry of the
+same archive (`dataEntryOf`), the file the page already holds where it is the
+one the model names (`dataFileFits`: the SHA-256, or the name where the model
+gives none), or asked for (`askForDataFile`, which may also open the model
+without it) -- and `attachDataFile` afterwards, from the *Import…* survey's
+row for it. `readModelDataFile` checks every link against the file
+(`checkFrom`, which copies nothing) before the page holds it. `setModel` keeps
+the held file for a model that names it and lets it go otherwise.
+
+The distribution editor reads a linked list through `setLinkedListReader`,
+which the page sets, and gives the link back while the values are the ones the
+file holds; edited, the list is the model's own. `describePDF` says a link is
+kept in the data file rather than calling it empty. `modelFileFor` writes the
+data file into a `.zip`, the model's `data_file.path` renamed to the entry, and
+the Python and Julia packages read it out of such an archive (`Cache.carry`,
+`carried_data_file`); the `.eco` export, *Save → Data* and the checks of *Apply* (`checkableRaw`,
+which stands a one-value list in for each link when the file is not here) read
+or stand in for the lists; a link (*Share*) is refused.
 
 **The SHA-256 is of the whole file**, checked before the file is parsed: a data
 file written over, or another run's with the same layout, has the same paths

@@ -542,7 +542,8 @@ m.inline_data()                            # read into the model, and the file l
 ```
 
 `load` remembers the model file's folder (`m.data_dir`), which the data file is
-named from; `Model.from_dict(d, data_dir=...)` and `from_json(text,
+named from -- or reads it out of the archive, for a `.zip` that carries it beside
+the model, as the application saves one; `Model.from_dict(d, data_dir=...)` and `from_json(text,
 data_dir=...)` give it for a model that came from elsewhere. Saved again without
 `data`, a model keeps its links, `data_file` named from where it is saved. The
 model in memory is never changed by saving. `check()` says a data file that is

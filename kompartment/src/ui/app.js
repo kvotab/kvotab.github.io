@@ -48,6 +48,7 @@ import { GraphEditor } from './graph.js';
 import {
 	renderInspector,
 } from './inspector.js';
+import { setLinkedListReader } from './pdfeditor.js';
 import { section as part, el, frameOf, framed, toolsRoom, visibleBox, sizeText } from './parts.js';
 import { blockIcon, sampleMark, popIcon } from './icons.js';
 import { openMenu, closeMenu, menuIsOpen } from './menu.js';
@@ -145,7 +146,7 @@ import { fmtTime } from './summary.js';
 import { modelChanges } from '../domain/changes.js';
 import { fillStartValues } from './startvalue.js';
 import { baseName, parentOf, isWithin } from '../domain/systems.js';
-import { linksOf, dataFileName } from '../domain/datalinks.js';
+import { linksOf, dataFileName, dataFileOf } from '../domain/datalinks.js';
 import {
 	SOLVER_IDS,
 	DEFAULT_SOLVER,
@@ -330,6 +331,10 @@ const MIDDLE_MIN = 360;
 
 const state = {
 	raw: null,
+	// The data file the model keeps its lists of values in, where it keeps them
+	// in one and the page holds it: `{name, sha256, file, bytes, io}` (see
+	// `readModelDataFile`), or null. See ../domain/datalinks.js.
+	dataFile: null,
 	project: null,
 	results: null,
 	// The runs beside this one -- an assessment's, kept from the screen, or
@@ -1499,14 +1504,15 @@ function runSimulation(opts = {}) {
 	if (!opts.substitute && !opts.app) state.preview = null;
 	let project;
 	try {
+		// With its lists of values read in, where it keeps them in a data file.
 		const raw = opts.substitute || opts.app
 			? (() => {
-				const copy = structuredClone(state.raw);
+				const copy = structuredClone(engineRaw());
 				if (opts.substitute) putValues(copy, opts.substitute);
 				if (opts.app) appIn.applyInputs(copy, opts.app);
 				return copy;
 			})()
-			: state.raw;
+			: engineRaw();
 		project = new Project(structuredClone(raw));
 		state.project = project;
 		// What the run will produce, for the progress bar to count against.
@@ -1712,7 +1718,7 @@ function queueScenario(name) {
 	}
 	let project;
 	try {
-		project = new Project(scenarioModel(state.raw, name));
+		project = new Project(scenarioModel(engineRaw(), name));
 	} catch (e) {
 		entry.queued = false;
 		entry.running = false;
@@ -2065,7 +2071,7 @@ function outputsNow() {
 	if (builtOutputs.rev === state.rev) return builtOutputs.outputs;
 	let outputs = null;
 	try {
-		const project = new Project(structuredClone(state.raw));
+		const project = new Project(structuredClone(engineRaw()));
 		outputs = outputsOf(buildSystem(project), project);
 	} catch {
 		// Not reported here: this is called to fill in a number, and the two
@@ -2091,7 +2097,7 @@ function openProbabilistic() {
 	if (state.running) { flash('A run is already going. Stop it first.', 'warn'); return; }
 	let plan;
 	try {
-		plan = samplingPlan(new Project(structuredClone(state.raw)));
+		plan = samplingPlan(new Project(structuredClone(engineRaw())));
 	} catch (e) {
 		showError({ name: e.name ?? 'Error', message: e.message, blockName: e.blockName ?? null });
 		flash(`A probabilistic run needs a model that builds. ${e.message}`, 'warn');
@@ -2224,7 +2230,7 @@ function startProbabilistic(choice) {
 	w.postMessage({
 		type: 'probabilistic',
 		id: state.runId,
-		project: structuredClone(state.raw),
+		project: structuredClone(engineRaw()),
 		iterations: choice.iterations,
 		seed: choice.seed,
 		latin: choice.latin,
@@ -2576,7 +2582,7 @@ function replayRealisation(settings, index) {
 	setLoadingStage('building');
 	clearError();
 	w.postMessage({
-		type: 'replay', id: state.runId, project: structuredClone(state.raw),
+		type: 'replay', id: state.runId, project: structuredClone(engineRaw()),
 		index, ...settings,
 		// On the engine chosen beside Run, where there is one.
 		engine: engineFor(),
@@ -2590,7 +2596,7 @@ function openTornado() {
 	if (state.running) { flash('A run is already going. Stop it first.', 'warn'); return; }
 	let plan;
 	try {
-		plan = samplingPlan(new Project(structuredClone(state.raw)));
+		plan = samplingPlan(new Project(structuredClone(engineRaw())));
 	} catch (e) {
 		showError({ name: e.name ?? 'Error', message: e.message, blockName: e.blockName ?? null });
 		return;
@@ -2622,7 +2628,7 @@ function openTornado() {
 			// drove it does.
 			const first = state.selected.length ? state.results?.outputs[state.selected[0]]?.label : null;
 			w.postMessage({
-				type: 'tornado', id: state.runId, project: structuredClone(state.raw),
+				type: 'tornado', id: state.runId, project: structuredClone(engineRaw()),
 				tornado: { low: choice.low, high: choice.high },
 				// On the engine chosen beside Run, where there is one.
 				engine: engineFor(),
@@ -2683,7 +2689,7 @@ function openGsa() {
 	if (state.running) { flash('A run is already going. Stop it first.', 'warn'); return; }
 	let plan;
 	try {
-		plan = samplingPlan(new Project(structuredClone(state.raw)));
+		plan = samplingPlan(new Project(structuredClone(engineRaw())));
 	} catch (e) {
 		showError({ name: e.name ?? 'Error', message: e.message, blockName: e.blockName ?? null });
 		return;
@@ -2740,7 +2746,7 @@ function openGsa() {
 			// tornado does.
 			const first = state.selected.length ? state.results?.outputs[state.selected[0]]?.label : null;
 			w.postMessage({
-				type: 'gsa', id: state.runId, project: structuredClone(state.raw),
+				type: 'gsa', id: state.runId, project: structuredClone(engineRaw()),
 				gsa: { method: choice.method, options: choice.options },
 				// On the engine chosen beside Run, where there is one.
 				engine: engineFor(),
@@ -2923,7 +2929,7 @@ function openLocalSensitivity() {
 	let states;
 	let exact = true;
 	try {
-		const sys = buildSystem(new Project(structuredClone(state.raw)));
+		const sys = buildSystem(new Project(structuredClone(engineRaw())));
 		slots = parameterSlots(sys).map((s) => ({ label: slotLabel(s), value: s.value }));
 		states = sys.layout.nstate;
 		// Whether `df/dp` will be generated or differenced, which is what the
@@ -2952,7 +2958,7 @@ function openLocalSensitivity() {
 			w.postMessage({
 				type: 'local-sensitivity',
 				id: state.runId,
-				project: structuredClone(state.raw),
+				project: structuredClone(engineRaw()),
 				parameters,
 				// On the engine chosen beside Run, where there is one.
 				engine: engineFor(),
@@ -4066,7 +4072,7 @@ function buildFailure() {
 	if (factsHeld.build === undefined) {
 		factsHeld.build = null;
 		try {
-			new Project(structuredClone(state.raw));
+			new Project(structuredClone(engineRaw()));
 		} catch (e) {
 			factsHeld.build = {
 				kind: 'model',
@@ -12179,7 +12185,7 @@ function askJacobian(what) {
 		type: what === 'check' ? 'jacobian-check' : 'jacobian-pattern',
 		id: state.runId,
 		rev: state.rev,
-		project: structuredClone(state.raw),
+		project: structuredClone(engineRaw()),
 	});
 }
 
@@ -12530,7 +12536,16 @@ async function exportData(as, keys = null, handoff = null) {
 	const nameOf = (row) => (row.block
 		? (row.block.system ? `${row.block.system}.${row.block.name}` : row.block.name)
 		: row.id);
-	const rows = dt.collect(state.raw).filter((row) => !want || want.has(nameOf(row)));
+	// The lists of values as numbers, read from the model's data file where it
+	// keeps them in one: a data file of links would say nothing to anybody.
+	let rows;
+	try {
+		rows = dt.collect(engineRaw()).filter((row) => !want || want.has(nameOf(row)));
+	} catch (e) {
+		handoff?.cancel();
+		showError({ name: 'Save data', message: e.message });
+		return;
+	}
 	if (!rows.length) {
 		handoff?.cancel();
 		flash('This model has no parameters or lookup tables to write out.', 'warn');
@@ -12616,10 +12631,14 @@ async function openOptimise() {
 		onRun: (setup) => {
 			state.optSetup = setup;
 			state.optId += 1;
+			// The model as a run takes it, which can be refused -- a data file
+			// the page does not hold -- and is said rather than lost.
+			let project;
+			try { project = projectNow(); } catch (e) { showError({ name: 'Optimise', message: e.message }); return; }
 			ensureWorker().postMessage({
 				type: 'optimise',
 				id: state.optId,
-				project: projectNow(),
+				project,
 				// On the engine chosen beside Run, where there is one.
 				engine: engineFor(),
 				targets: setup.targets,
@@ -12636,10 +12655,12 @@ async function openOptimise() {
 		// is worked out here, at the values it found.
 		onPrecision: (setup, result) => {
 			state.optId += 1;
+			let project;
+			try { project = projectNow(); } catch (e) { showError({ name: 'Optimise', message: e.message }); return; }
 			ensureWorker().postMessage({
 				type: 'calibration-precision',
 				id: state.optId,
-				project: projectNow(),
+				project,
 				targets: setup.targets,
 				variables: setup.variables,
 				values: result.values,
@@ -12689,7 +12710,7 @@ async function openCheckRun() {
 	const runId = r.runId;
 	// The model the run was made of -- current, as just checked -- taken now:
 	// the editor may move on while the run is being written out.
-	const project = structuredClone(state.raw);
+	const project = structuredClone(engineRaw());
 	const dialog = openCheckRunDialog({
 		timeUnit: state.raw?.simulation?.time_unit ?? 'year',
 		onStop: () => {
@@ -12832,7 +12853,7 @@ function runCareful() {
  * the only way an edit made since the last run is the one that gets optimised.
  */
 function projectNow() {
-	return new Project(structuredClone(state.raw)).toJSON();
+	return new Project(structuredClone(engineRaw())).toJSON();
 }
 
 /** The parameter slots a built system has, which only the worker knows. */
@@ -12930,7 +12951,7 @@ function runAtValues(values, { keep }) {
 
 /** The times a run would report, for a model that has not run yet. */
 function timesOfModel() {
-	try { return Array.from(new Project(structuredClone(state.raw)).timeGrid()); } catch { return []; }
+	try { return Array.from(new Project(structuredClone(engineRaw())).timeGrid()); } catch { return []; }
 }
 
 /**
@@ -12993,7 +13014,8 @@ function openSave() {
 				// page is busy working it out.
 				await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 				const { exportEco } = await import('../io/ecoexport.js');
-				return exportEco(state.raw);
+				// An Ecolego project has no data file: its lists are written in.
+				return exportEco(engineRaw());
 			},
 			reveal: revealByName,
 		},
@@ -13082,6 +13104,33 @@ async function chooseImport(file) {
 			const ids = new Set(rows.map((r) => r.id));
 			const tables = new Set(rows.filter((r) => r.time != null).map((r) => r.id));
 			const samples = rows.filter((r) => r.pdf?.kind === 'pg').length;
+			// The open model's own data file, where it keeps its lists of values
+			// in one the page does not hold: used as that, which writes nothing
+			// into the model. See ../domain/datalinks.js.
+			const links = linksOf(state.raw).length;
+			if (HDF5_FILE.test(lower) && links && !dataFileFits(state.dataFile, state.raw)) {
+				let want = 'its data file';
+				try { want = dataFileName(dataFileOf(state.raw)?.path ?? '') || want; } catch { /* as above */ }
+				holds.push({
+					key: 'datafile',
+					label: 'The model\u2019s data file',
+					detail: `${links.toLocaleString('en-US')} list${links === 1 ? '' : 's'} of values of the open `
+						+ `model are kept in ${want}`,
+					why: null,
+					actions: [{
+						label: 'Use it', primary: true,
+						title: 'The model\u2019s lists of values are read from it, checked against what the model '
+							+ 'names. Nothing is written into the model.',
+						run: async () => {
+							try {
+								await attachDataFile(bytes, name);
+							} catch (e) {
+								showError({ name: 'Data file', message: e.message });
+							}
+						},
+					}],
+				});
+			}
 			holds.push({
 				key: 'data',
 				label: 'Data — parameters and lookup tables',
@@ -13814,8 +13863,9 @@ async function keepRun() {
 		return;
 	}
 	// The run's model, which is the model on screen while the run is current
-	// -- copied, since this one goes on being edited.
-	const project = structuredClone(state.raw);
+	// -- copied, since this one goes on being edited, and with its lists of
+	// values in it, since the worker that opens it builds it.
+	const project = structuredClone(engineRaw());
 	addBeside(run);
 	let data;
 	try {
@@ -14098,17 +14148,25 @@ export async function modelFileFor(name, model = state.raw, { extra = null, prep
 		// The export the Save dialog showed the report of, where there is one:
 		// the same model, so the same file, and not worked out twice.
 		const { exportEco } = await import('../io/ecoexport.js');
-		const { bytes, report } = await (prepared ?? exportEco(model));
+		const { bytes, report } = await (prepared ?? exportEco(engineRaw(model)));
 		return { name, body: bytes, type: 'application/zip', report };
 	}
 
 	if (lower.endsWith('.zip')) {
 		const { zip } = await import('../io/zip.js');
+		// A model that keeps its lists of values in a data file carries the
+		// file in the archive, named as the model names it, so that the archive
+		// opens as it is wherever it goes. See ../domain/datalinks.js.
+		const carried = linksOf(model).length && dataFileFits(state.dataFile, model) ? state.dataFile : null;
+		const zipped = carried
+			? JSON.stringify({ ...model, data_file: { ...model.data_file, path: carried.name } }, null, 2)
+			: text;
 		// The model first and at the root, whatever else is in the archive:
 		// that is where a reader that knows nothing about results looks for it,
 		// which is what keeps a results file an ordinary model file as well.
 		const bytes = await zip([
-			{ name: inner, bytes: new TextEncoder().encode(text) },
+			{ name: inner, bytes: new TextEncoder().encode(zipped) },
+			...(carried ? [{ name: carried.name, bytes: carried.bytes }] : []),
 			...(extra ?? []),
 		]);
 		return { name, body: bytes, type: 'application/zip' };
@@ -14148,8 +14206,11 @@ function savedSize(body, text, extra = null, sample = null) {
 			+ `${Math.round(raw / 1024).toLocaleString()} kB of numbers`;
 	}
 	const from = new TextEncoder().encode(text).length;
-	return ` — ${kB} kB, `
-		+ `${(100 - (100 * body.length) / from).toFixed(0)}% smaller than the JSON`;
+	const smaller = 100 - (100 * body.length) / from;
+	// A ZIP that carries the model's data file holds more than the JSON does,
+	// and "smaller" would be a negative number.
+	if (!(smaller > 0)) return ` — ${kB} kB`;
+	return ` — ${kB} kB, ${smaller.toFixed(0)}% smaller than the JSON`;
 }
 
 async function saveFile(as = 'json', { prepared = null, sample = false } = {}) {
@@ -14246,7 +14307,7 @@ async function saveFile(as = 'json', { prepared = null, sample = false } = {}) {
 				// different file about the same model -- an archive, not the
 				// model -- so it is not the one Save writes to next time.
 				if (as !== 'data') noteSaved(handle);
-				flash(`Saved ${handle.name}${savedSize(file.body, text, extra, withSample)}.`, 'info');
+				flash(`Saved ${handle.name}${savedSize(file.body, text, extra, withSample)}.${dataFileNote(handle.name)}`, 'info');
 			} catch (e) {
 				showError({
 					name: 'Save', message: `Could not write the file: ${e.message}`,
@@ -14270,7 +14331,7 @@ async function saveFile(as = 'json', { prepared = null, sample = false } = {}) {
 	// button claiming unsaved work on a browser that simply has no picker.
 	if (as !== 'data') noteSaved(null);
 	flash(`Saved ${file.name}${savedSize(file.body, text, extra, withSample)} to wherever this `
-		+ 'browser puts downloads — it has no "save as" dialog for a page to open.',
+		+ `browser puts downloads — it has no "save as" dialog for a page to open.${dataFileNote(file.name)}`,
 	'info');
 }
 
@@ -14288,6 +14349,24 @@ async function saveFile(as = 'json', { prepared = null, sample = false } = {}) {
  * an error to report, it is a reason to ask again -- so it falls back to the
  * chooser, which is what the reader would have done next anyway.
  */
+/**
+ * What a save says of a model that keeps its lists of values in a data file:
+ * where the lists went, since only a ZIP can carry the file. Empty for a model
+ * that keeps none.
+ */
+function dataFileNote(name) {
+	if (!linksOf(state.raw).length) return '';
+	let named = 'its data file';
+	try { named = dataFileName(dataFileOf(state.raw)?.path ?? '') || named; } catch { /* as above */ }
+	if (/\.eco$/i.test(name)) return '';
+	if (/\.zip$/i.test(name)) {
+		return dataFileFits(state.dataFile, state.raw)
+			? ` Its data file, ${state.dataFile.name}, is in the archive.`
+			: ` Its lists of values are in ${named}, which is not open here, so the archive is without it.`;
+	}
+	return ` Its lists of values stay in ${named}: keep that file beside it.`;
+}
+
 async function saveToFile() {
 	const handle = state.fileHandle;
 	if (!handle) { await saveFile('json'); return; }
@@ -14299,7 +14378,7 @@ async function saveToFile() {
 		await to.close();
 		adoptStamps(written);
 		noteSaved(handle);
-		flash(`Saved ${handle.name}.`, 'info');
+		flash(`Saved ${handle.name}.${dataFileNote(handle.name)}`, 'info');
 	} catch (e) {
 		if (e?.name === 'AbortError') return;
 		state.fileHandle = null;
@@ -14394,6 +14473,8 @@ const OPEN_ACCEPT = '.json,.zip,.gz,.eco,.eas,.xml,application/json,application/
 
 /** A data file: the parameters and lookup tables Save → Data writes, as Excel or HDF5. */
 const DATA_FILE = /\.(xlsx|h5|hdf5|he5)$/i;
+/** The kind of data file a model keeps its lists of values in. */
+const HDF5_FILE = /\.(h5|hdf5|he5)$/i;
 
 /**
  * What Import… takes: a model file, as Open… does, and a data file as well,
@@ -14442,6 +14523,20 @@ function pickFile(then, accept = OPEN_ACCEPT) {
 /** Where a saved run lives inside a model archive. See ../io/dataset.js. */
 const DATASET_DIR = 'results/';
 
+/**
+ * The data file an archive carries for the model in it: the entry of the name
+ * the model gives its data file, or the one HDF5 file outside `results/`.
+ * Null for a model that keeps no lists in one, or an archive without it.
+ */
+function dataEntryOf(project, entries) {
+	if (!linksOf(project).length) return null;
+	let want = null;
+	try { want = dataFileName(dataFileOf(project)?.path ?? ''); } catch { want = null; }
+	const names = [...entries.keys()].filter((n) => !n.startsWith(DATASET_DIR) && HDF5_FILE.test(n));
+	const name = names.find((n) => n === want || dataFileName(n) === want) ?? (names.length === 1 ? names[0] : null);
+	return name ? { name, bytes: entries.get(name) } : null;
+}
+
 export async function readModelFile(file, { onStage = null } = {}) {
 	const lower = file.name.toLowerCase();
 	// The name goes in because the file knows things the model does not: every
@@ -14465,7 +14560,9 @@ export async function readModelFile(file, { onStage = null } = {}) {
 
 	if (isZip) {
 		const { unzip, entryText } = await import('../io/zip.js');
-		const entries = await unzip(await file.arrayBuffer());
+		// A data file in the archive is numbers, as a run's results are, and
+		// may be large: outside the allowance a model's text is held to.
+		const entries = await unzip(await file.arrayBuffer(), { large: (n) => HDF5_FILE.test(n) });
 		// An Ecolego project is a ZIP too, and it is the one with a model.xml
 		// in it -- so an archive is asked what it holds rather than what it is
 		// called. `.eco` above is the fast path, not the only one.
@@ -14486,14 +14583,17 @@ export async function readModelFile(file, { onStage = null } = {}) {
 		}
 		if (onStage) await onStage('json');
 		const project = JSON.parse(entryText(entries.get(jsonName)));
+		// The model's data file, where it keeps its lists in one and the archive
+		// carries it, as Save writes one.
+		const dataEntry = dataEntryOf(project, entries);
 		const { isDataset, readDataset } = await import('../io/dataset.js');
-		if (!isDataset(entries)) return { project, report: null };
+		if (!isDataset(entries)) return { project, report: null, dataEntry };
 		try {
-			return { project, report: null, dataset: readDataset(entries) };
+			return { project, report: null, dataset: readDataset(entries), dataEntry };
 		} catch (e) {
 			// The model is the thing somebody opened. A run that will not read
 			// is reported and dropped, not allowed to take the file with it.
-			return { project, report: null, datasetProblem: e.message };
+			return { project, report: null, datasetProblem: e.message, dataEntry };
 		}
 	}
 
@@ -14536,7 +14636,22 @@ export async function readModelFile(file, { onStage = null } = {}) {
  */
 async function importFromFile(file) {
 	try {
-		const { project, report } = await readModelFile(file);
+		const { project, report, dataEntry } = await readModelFile(file);
+		// Blocks brought in from a model that keeps its lists in a data file
+		// bring them as numbers: this model's data file is another file. From
+		// the archive the model is in, where it carries it; refused otherwise.
+		if (linksOf(project).length) {
+			if (!dataEntry) {
+				throw new Error(`${file.name} keeps its lists of values in a data file, which blocks brought from it `
+					+ 'cannot take along. Save it as a .zip with its data file, and bring the blocks from that.');
+			}
+			const io = await import('../io/datalinks.js');
+			const held = await io.readDataFile(dataEntry.bytes, {
+				name: dataFileName(dataEntry.name), sha256: dataFileOf(project)?.sha256 ?? null,
+			});
+			io.resolveFrom(project, held);
+			delete project.data_file;
+		}
 		const source = ed.migrateKeys(project);
 		ed.materialiseShorthand(source);
 		clearError();
@@ -14666,7 +14781,7 @@ const HUGE_EXPORT = 512 * 1024 * 1024;
  *   the file -- the Import… chooser reads it to say what it holds -- so that
  *   opening it does not read it all again
  */
-async function openModelFile(file, { read = null } = {}) {
+async function openModelFile(file, { read = null, dataGiven = null } = {}) {
 	if (file.size > LARGE_FILE) {
 		const mb = Math.round(file.size / 1048576);
 		const go = window.confirm(
@@ -14677,10 +14792,15 @@ async function openModelFile(file, { read = null } = {}) {
 	}
 	try {
 		if (!read) await showOpening('read', file.name);
-		const { project, report, dataset, datasetProblem, stored } = read
+		const { project, report, dataset, datasetProblem, stored, dataEntry } = read
 			?? await readModelFile(file, { onStage: (stage) => showOpening(stage, file.name) });
+		// Its lists of values, where it keeps them in a data file: given beside
+		// it, in the same archive, already held, or asked for.
+		const dataFile = await dataFileForOpen(project, file.name, { given: dataGiven, entry: dataEntry });
+		if (dataFile === undefined) { flash(`Did not open ${file.name}.`, 'info'); return; }
 		await showOpening('setup', file.name);
-		setModel(project, { label: file.name });
+		setModel(project, { label: file.name, dataFile });
+		if (linksOf(project).length && !state.dataFile) flash(missingDataFile(project), 'warn');
 		openAsAppIfAsked();
 		if (report) showImportReport(report, file.name);
 		if (stored) await acceptStoredRuns(stored, file.name);
@@ -14799,7 +14919,7 @@ function openDataset(data, fileName) {
 	// The sample handed over rather than copied: it was read into arrays of its
 	// own for this, and it is the largest thing a file brings.
 	ensureWorker().postMessage({
-		type: 'open-dataset', id: state.runId, project: state.raw, data,
+		type: 'open-dataset', id: state.runId, project: engineRaw(), data,
 	}, sampleBuffers(data.sample));
 }
 
@@ -14861,6 +14981,16 @@ function setUpFileDrop() {
 		show(false);
 		const files = [...(ev.dataTransfer?.files ?? [])];
 		if (!files.length) return;
+		// A model and its data file dropped together: the model, opened with
+		// its lists of values (../domain/datalinks.js).
+		if (files.length === 2) {
+			const h5 = files.filter((f) => HDF5_FILE.test(f.name));
+			const models = files.filter((f) => !DATA_FILE.test(f.name));
+			if (h5.length === 1 && models.length === 1) {
+				openModelFile(models[0], { dataGiven: h5[0] });
+				return;
+			}
+		}
 		// A data file has no model in it to open: it goes where Import… takes
 		// one, to be written into the model that is open.
 		const data = DATA_FILE.test(files[0].name);
@@ -15161,7 +15291,7 @@ function applyModelEditor() {
 		return;
 	}
 	try {
-		new Project(structuredClone(parsed));
+		new Project(checkableRaw(structuredClone(parsed)));
 	} catch (e) {
 		showError({ name: e.name, message: e.message, blockName: e.blockName });
 		return;
@@ -15290,26 +15420,182 @@ function shortName(name, max = 30) {
  * `?model=` parameter -- which is why `source` is asked for here rather than
  * at each of them: see noteModelSource.
  */
+/* ==========================================================================
+ * THE MODEL'S DATA FILE
+ *
+ * A model may keep its lists of values in an HDF5 file beside it rather than
+ * in its JSON (../domain/datalinks.js): the project then holds a link where
+ * each list would be. The page keeps the links -- so undo, the drafts, the
+ * JSON tab and Save stay the size of the model and not of its samples -- and
+ * holds the file once, in `state.dataFile`. Everything that computes is handed
+ * the model with the lists read in (`engineRaw`); a model whose file the page
+ * does not hold opens, and every run says which file to choose.
+ * ======================================================================= */
+
+/** Whether a data file the page holds is the one `raw` names. */
+function dataFileFits(held, raw) {
+	if (!held || !linksOf(raw).length) return false;
+	let df;
+	try { df = dataFileOf(raw); } catch { return false; }
+	if (!df) return false;
+	return df.sha256 ? df.sha256 === held.sha256 : dataFileName(df.path) === held.name;
+}
+
+/** What a model that names a data file the page does not hold is told. */
+function missingDataFile(raw, n = linksOf(raw).length) {
+	let named = null;
+	try { named = dataFileOf(raw)?.path ?? null; } catch { named = null; }
+	const file = named ? dataFileName(named) : 'its data file';
+	return `This model keeps ${n.toLocaleString('en-US')} list${n === 1 ? '' : 's'} of values in ${file}, `
+		+ 'which is not open here. Drop it onto the page, or choose it with Import…, and run again.';
+}
+
+/**
+ * The model as a run takes it.
+ *
+ * `raw` itself, or -- where the model keeps lists of values in a data file --
+ * a copy with them read from the file the page holds. For `state.raw` the copy
+ * is kept until the next edit or the next file: a run, a plan and a check may
+ * all ask between two edits, and the copy holds every list. Callers copy it
+ * again before changing it, as they copied `state.raw`. Throws, saying which
+ * file to choose, where the page holds none that fits.
+ */
+let engineHeld = { raw: null, rev: -1, file: null, model: null };
+function engineRaw(raw = state.raw) {
+	if (!linksOf(raw).length) return raw;
+	const held = state.dataFile;
+	const own = raw === state.raw;
+	if (own && engineHeld.raw === raw && engineHeld.rev === state.rev && engineHeld.file === held) {
+		return engineHeld.model;
+	}
+	if (!dataFileFits(held, raw)) {
+		// Named for the strip, which heads a problem with it.
+		const e = new Error(missingDataFile(raw));
+		e.name = 'Data file';
+		throw e;
+	}
+	const copy = structuredClone(raw);
+	held.io.resolveFrom(copy, held.file);
+	if (own) engineHeld = { raw, rev: state.rev, file: held, model: copy };
+	return copy;
+}
+
+/**
+ * A model as Apply checks it: with its lists read in where the page holds the
+ * file it names, and otherwise with each link stood in for by a list of one
+ * value -- what is checked is that the model loads, not its numbers, and a
+ * model whose file is not here may still be edited. Never run.
+ */
+function checkableRaw(raw) {
+	if (!linksOf(raw).length) return raw;
+	if (dataFileFits(state.dataFile, raw)) return engineRaw(raw);
+	const copy = structuredClone(raw);
+	for (const { spec } of linksOf(copy)) spec.values = [0];
+	return copy;
+}
+
+/**
+ * A data file read for `project`: its SHA-256 checked against the one the
+ * model names, and every list the model links checked against it, so that a
+ * file short of one is said now rather than at the first run.
+ */
+async function readModelDataFile(project, bytes, name) {
+	const io = await import('../io/datalinks.js');
+	const df = dataFileOf(project);
+	const file = await io.readDataFile(bytes, { name, sha256: df?.sha256 ?? null });
+	io.checkFrom(project, file);
+	return { name, sha256: file.sha256, file, bytes, io };
+}
+
+/**
+ * Asks for the data file of a model being opened: resolves with the file
+ * chosen, `'without'` to open the model without it, or null for not opening
+ * it at all.
+ */
+function askForDataFile(project, fileName) {
+	const n = linksOf(project).length;
+	let named = 'its data file';
+	try { named = dataFileName(dataFileOf(project)?.path ?? '') || named; } catch { /* named as above */ }
+	return new Promise((resolve) => {
+		let answered = false;
+		const answer = (v) => { if (!answered) { answered = true; resolve(v); } };
+		const modal = openModal({
+			info: dialogInfo('data-file'),
+			title: 'The model’s data file',
+			subtitle: fileName,
+			onClose: () => answer(null),
+			build: (body) => {
+				body.append(el('p', {},
+					`This model keeps ${n.toLocaleString('en-US')} list${n === 1 ? '' : 's'} of values in `,
+					el('code', {}, named), ', beside the model file. Choose that file to open the model '
+					+ 'with them; without it the model opens, and runs wait for it.'));
+				const choose = el('button', { type: 'button', className: 'primary' }, `Choose ${named}…`);
+				choose.addEventListener('click', () => {
+					pickFile((f) => { answer(f); modal.close(); }, '.h5,.hdf5,.he5');
+				});
+				const without = el('button', { type: 'button', className: 'ghost' }, 'Open without it');
+				without.addEventListener('click', () => { answer('without'); modal.close(); });
+				body.append(el('div', { className: 'pdf-foot' },
+					el('span', { className: 'pdf-note' }, 'Dropping the model and its data file together opens both.'),
+					without, choose));
+			},
+		});
+	});
+}
+
+/**
+ * The data file to open a linked model with: one given beside it (dropped
+ * together, or in the same archive), the one the page holds where it fits, or
+ * one asked for. Null when the model opens without one; `undefined` when the
+ * open was abandoned.
+ */
+async function dataFileForOpen(project, fileName, { given = null, entry = null } = {}) {
+	if (!linksOf(project).length) return null;
+	if (entry) return readModelDataFile(project, entry.bytes, dataFileName(entry.name));
+	if (given) return readModelDataFile(project, new Uint8Array(await given.arrayBuffer()), given.name);
+	if (dataFileFits(state.dataFile, project)) return state.dataFile;
+	endOpening();
+	const picked = await askForDataFile(project, fileName);
+	if (picked == null) return undefined;
+	if (picked === 'without') return null;
+	await showOpening('read', picked.name);
+	return readModelDataFile(project, new Uint8Array(await picked.arrayBuffer()), picked.name);
+}
+
+/** A data file given for the model that is open, which names it. */
+async function attachDataFile(bytes, name) {
+	const held = await readModelDataFile(state.raw, bytes, name);
+	state.dataFile = held;
+	// Everything worked out from the model without its lists -- the scan's
+	// "not open here", which held Run back, the plan of a sample -- is worked
+	// out again.
+	state.rev += 1;
+	clearError();
+	rescanProblems({ rail: false });
+	renderEditorViews();
+	renderModelEditor({ force: true });
+	const n = linksOf(state.raw).length;
+	flash(`${name}: the model's ${n.toLocaleString('en-US')} list${n === 1 ? '' : 's'} of values are read from it.`, 'info');
+}
+
 function setModel(raw, source) {
 	// The model about to be replaced, put aside first where it is worth
 	// keeping -- edited since it was opened, or from anywhere but the example
 	// list or New as they come. Worked out before anything below forgets it:
 	// the undo history is what says whether it was edited.
 	const leaving = leavingModel();
-	// A model that keeps its lists of values in a data file beside it, which
-	// this page has no way to read yet: refused before anything is replaced
-	// (working out what is leaving changes nothing), since without the file
-	// every such list is empty and a probabilistic run would hold each of
-	// those parameters at its deterministic value. See ../domain/datalinks.js.
-	const linked = linksOf(raw);
-	if (linked.length) {
-		const file = raw?.data_file?.path;
-		const n = linked.length.toLocaleString('en-US');
-		throw new Error(`This model keeps ${n} list${linked.length === 1 ? '' : 's'} of values in a data file`
-			+ `${file ? ` (${dataFileName(file)})` : ''}, which this page cannot open yet. Run it with the Python`
-			+ ' package, the Julia package or the C++ engine, which read the file beside it; or, in Python,'
-			+ ' m.inline_data() and m.save(...) writes the lists into the model.');
+	// The data file a model keeps its lists of values in: the one it was
+	// opened with, or the one the page already holds where it is the file this
+	// model names -- and none for a model that keeps none, so that a file of
+	// a thousand realisations is not held for a model that has no use for it.
+	// Without one, the model opens and every run says which file to choose.
+	// See ../domain/datalinks.js.
+	const givenData = source?.dataFile ?? null;
+	if (source && 'dataFile' in source) {
+		source = { ...source };
+		delete source.dataFile;
 	}
+	state.dataFile = givenData ?? (dataFileFits(state.dataFile, raw) ? state.dataFile : null);
 	const box = $('#import-report');
 	if (box) box.hidden = true;
 	noteModelSource(source);
@@ -15942,6 +16228,13 @@ function renderAppResults() {
  * when the choice of how it opens changes, from the model as it is then.
  */
 async function openShareDialog() {
+	// The whole model goes into the address, and a data file cannot: a link
+	// to a model whose lists are in one would open with none of them.
+	if (linksOf(state.raw).length) {
+		flash('This model keeps its lists of values in a data file, which a link cannot carry. '
+			+ 'Save it as a .zip, which holds both, and send that.', 'warn');
+		return;
+	}
 	let asApp = apps.hasApp(state.raw);
 	let link = '';
 	let failed = null;
@@ -16468,6 +16761,13 @@ export function boot() {
 		renderRunKind();
 	});
 	$('#apply').addEventListener('click', applyModelEditor);
+	// A list kept in the model's data file, as the distribution editor shows
+	// it: read from the file the page holds, or not at all.
+	setLinkedListReader((link) => {
+		const held = state.dataFile;
+		if (!dataFileFits(held, state.raw)) return null;
+		try { return held.io.valuesFromFile(held.file, link, 'the list'); } catch { return null; }
+	});
 	jsonEd = wireJsonEditor({
 		ta: $('#json'),
 		box: $('#json-box'),
@@ -16479,7 +16779,7 @@ export function boot() {
 		// What Apply would refuse, and nothing more: a model with a broken
 		// equation in it is still a model, and the strip says what is wrong
 		// with it once it is applied. See applyModelEditor.
-		validate: (parsed) => { new Project(ed.migrateKeys(parsed)); },
+		validate: (parsed) => { new Project(checkableRaw(ed.migrateKeys(parsed))); },
 	});
 	$('#json-tools').append(infoButton('panel:json', () => panelTopic('json')));
 	for (const b of document.querySelectorAll('[data-codeview]')) {

@@ -62,6 +62,7 @@
  * fields empty, and they are written back as they came.
  */
 
+import { isLink } from './datalinks.js';
 import { erfc } from '../parser/functions.js';
 import * as fdlibm from './fdlibm.js';
 
@@ -886,6 +887,11 @@ export function curveOf(spec, { points = 240, bins = 32 } = {}) {
 export function describePDF(spec) {
 	if (!spec || !kindInfo(spec.kind)) return '';
 	const meta = kindInfo(spec.kind);
+	// A list kept in the model's data file is filled in; what it holds is in
+	// the file, not here. See ./datalinks.js.
+	if (spec.kind === 'pg' && isLink(spec.values)) {
+		return `${meta.label}: kept in the data file${spec.group ? `, group ${spec.group}` : ''}`;
+	}
 	if (!complete(spec)) return `${meta.label} — not filled in`;
 	const fmt = (v) => (Math.abs(v) >= 1e4 || (v !== 0 && Math.abs(v) < 1e-3)
 		? v.toExponential(2) : String(v));

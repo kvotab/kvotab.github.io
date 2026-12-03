@@ -447,6 +447,19 @@ const TOPICS = {
 		}],
 		more: 'Importing blocks from another model',
 	},
+	'data-file': {
+		title: 'The model’s data file',
+		lead: 'This model keeps its lists of values in an HDF5 file beside it, and names it. The page needs '
+			+ 'that file to run the model, to show a list and to save the model with its lists inside it.',
+		sections: [{
+			text: 'The file is checked before it is used: its SHA-256 against the one the model names, where it '
+				+ 'names one, and every list the model links against what the file holds.',
+		}, {
+			text: 'Opened without it, the model is all there apart from its lists, and every run says which file '
+				+ 'to give it: drop it onto the page, or choose it with **Import…**.',
+		}],
+		more: 'A sample kept in a data file beside the model',
+	},
 	'version-report': {
 		title: 'Version report',
 		lead: 'Every block, list, nuclide and setting that differs between this model and another version '

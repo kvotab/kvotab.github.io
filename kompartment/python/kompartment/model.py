@@ -590,6 +590,17 @@ class Model:
         (``data_file``) are read from there when they are needed, the file named from the model file's folder."""
         m = cls(read_model_file(path), normalise=normalise)
         m.data_dir = Path(path).absolute().parent
+        # An archive that carries the model's data file beside it, as the application saves one: the file is the
+        # entry, wherever the archive is.
+        from .io import datalinks
+        with open(path, 'rb') as f:
+            archive = f.read(4) == b'PK\x03\x04'
+        if archive and datalinks.links(m._raw):
+            import zipfile
+            with zipfile.ZipFile(path) as z:
+                entry = datalinks.carried_entry(m._raw, z.namelist())
+                if entry is not None:
+                    m._data().carry(entry, z.read(entry))
         return m
 
     @classmethod

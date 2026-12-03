@@ -10,7 +10,7 @@
 
 import { readHDF5 } from './hdf5read.js';
 import {
-	DATA_FILE, dataFileOf, dataFileName, linksOf, normPath, valuesOfLink, LINK,
+	DATA_FILE, dataFileOf, dataFileName, linksOf, normPath, valuesOfLink, sliceOfLink, LINK,
 } from '../domain/datalinks.js';
 
 /** The SHA-256 of some bytes, in lowercase hexadecimal as a model writes it. */
@@ -27,12 +27,12 @@ export async function sha256Hex(bytes) {
  */
 export async function readDataFile(bytes, { name = 'the data file', sha256 = null } = {}) {
 	const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-	if (sha256) {
-		const got = await sha256Hex(u8);
-		if (got !== sha256) {
-			throw new Error(`${name} is not the data file this model was saved with: its SHA-256 is ${got}, `
-				+ `and the model names ${sha256}.`);
-		}
+	// Always worked out: a page holding a file keeps it for whichever model
+	// names it, and that is decided by this.
+	const got = await sha256Hex(u8);
+	if (sha256 && got !== sha256) {
+		throw new Error(`${name} is not the data file this model was saved with: its SHA-256 is ${got}, `
+			+ `and the model names ${sha256}.`);
 	}
 	let read;
 	try {
@@ -46,7 +46,7 @@ export async function readDataFile(bytes, { name = 'the data file', sha256 = nul
 		const at = p.indexOf(': ');
 		problems.set(normPath(at < 0 ? p : p.slice(0, at)), at < 0 ? p : p.slice(at + 2));
 	}
-	return { name, datasets, problems };
+	return { name, sha256: got, datasets, problems };
 }
 
 /**
@@ -58,18 +58,62 @@ export async function readDataFile(bytes, { name = 'the data file', sha256 = nul
 export async function resolveLinks(project, bytes) {
 	const found = linksOf(project);
 	if (!found.length) return 0;
+	const df = needsFile(project, found);
+	const file = await readDataFile(bytes, { name: dataFileName(df.path), sha256: df.sha256 });
+	return resolveFrom(project, file);
+}
+
+/**
+ * Reads every linked list of `project` from a file `readDataFile` has read
+ * already, in place, and says how many there were -- what a page holding the
+ * file does for each run, without reading it again. Refuses a file whose
+ * SHA-256 is not the one the model names.
+ */
+export function resolveFrom(project, file) {
+	const found = linksOf(project);
+	if (!found.length) return 0;
+	const df = needsFile(project, found);
+	if (df.sha256 && file.sha256 && df.sha256 !== file.sha256) {
+		throw new Error(`${file.name} is not the data file this model was saved with: its SHA-256 is `
+			+ `${file.sha256}, and the model names ${df.sha256}.`);
+	}
+	for (const { spec, where } of found) spec.values = valuesFromFile(file, spec.values, where);
+	return found.length;
+}
+
+/** The model's data file, or a refusal naming the first list that needs one. */
+function needsFile(project, found) {
 	const df = dataFileOf(project);
 	if (!df) {
 		throw new Error(`${found[0].where}: its list is kept in a data file (${found[0].spec.values[LINK]}), `
 			+ `and the model names none (${DATA_FILE}).`);
 	}
-	const file = await readDataFile(bytes, { name: dataFileName(df.path), sha256: df.sha256 });
-	for (const { spec, where } of found) spec.values = valuesFromFile(file, spec.values, where);
+	return df;
+}
+
+/**
+ * Whether every linked list of `project` can be read from `file`, copying
+ * nothing: throws as `resolveFrom` would, and returns how many there are.
+ */
+export function checkFrom(project, file) {
+	const found = linksOf(project);
+	if (!found.length) return 0;
+	const df = needsFile(project, found);
+	if (df.sha256 && file.sha256 && df.sha256 !== file.sha256) {
+		throw new Error(`${file.name} is not the data file this model was saved with: its SHA-256 is `
+			+ `${file.sha256}, and the model names ${df.sha256}.`);
+	}
+	for (const { spec, where } of found) sliceOfLink(datasetFor(file, spec.values, where), spec.values, where, file.name);
 	return found.length;
 }
 
 /** One link's values from a file read by `readDataFile`. */
 export function valuesFromFile(file, link, where) {
+	return valuesOfLink(datasetFor(file, link, where), link, where, file.name);
+}
+
+/** The dataset a link names, or a refusal saying why it cannot be read. */
+function datasetFor(file, link, where) {
 	const path = normPath(link[LINK]);
 	const got = file.datasets.get(path);
 	if (!got) {
@@ -82,5 +126,5 @@ export function valuesFromFile(file, link, where) {
 			? `${where}: its list is ${path} in ${file.name}, which could not be read: ${why}`
 			: `${where}: its list is ${path} in ${file.name}, which holds no such dataset.`);
 	}
-	return valuesOfLink(got, link, where, file.name);
+	return got;
 }

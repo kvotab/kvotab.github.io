@@ -173,6 +173,16 @@ function whole(link, key, said) {
  * dataset does not have what the link asks for.
  */
 export function valuesOfLink(dataset, link, where, fileName) {
+	const { first, count } = sliceOfLink(dataset, link, where, fileName);
+	return Array.from(dataset.values.subarray(first, first + count));
+}
+
+/**
+ * Where in a dataset's values the list a link takes is, `{first, count}`,
+ * checked as `valuesOfLink` checks it but copying nothing: what a page asks of
+ * every list when a data file is opened, before it holds the file.
+ */
+export function sliceOfLink(dataset, link, where, fileName) {
 	const path = normPath(link[LINK]);
 	const said = `${where}: its list is ${path} in ${fileName}`;
 	const { values, dims } = dataset;
@@ -198,5 +208,5 @@ export function valuesOfLink(dataset, link, where, fileName) {
 		throw new Error(`${said}, which has ${width} values${dims.length === 2 ? ' a row' : ''}, and the link `
 			+ `asks for ${count} from value ${start} (from 0).`);
 	}
-	return Array.from(values.subarray(first + start, first + start + count));
+	return { first: first + start, count };
 }

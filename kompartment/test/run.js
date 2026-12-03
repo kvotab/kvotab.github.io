@@ -1377,7 +1377,8 @@ test('a dialog opened over another comes back to it', async () => {
 	// And the editor closes itself *before* saving, so the refresh its edit
 	// causes lands on the dialog underneath rather than on the one going away.
 	const pdf = readFileSync(new URL('../src/ui/pdfeditor.js', import.meta.url), 'utf8');
-	assert(/modal\.close\(\);\s*\n\s*onSave\(draft\);/.test(pdf),
+	// (`finished` gives a list kept in the data file back as its link.)
+	assert(/modal\.close\(\);\s*\n\s*onSave\(finished\(draft\)\);/.test(pdf),
 		'the editor saves before it closes, so the refresh lands on the wrong dialog');
 });
 
@@ -5357,7 +5358,8 @@ test('a model brings its own probabilistic settings, and Run stays deterministic
 	const opener = /function openProbabilistic\(\)[\s\S]*?\n\}/.exec(app)?.[0] ?? '';
 	assert(/times: timesOfModel\(\)\.length/.test(opener),
 		'the probabilistic dialog is not counting the grid the run reports on');
-	assert(/new Project\(structuredClone\(state\.raw\)\)\.timeGrid\(\)/.test(app), 'timesOfModel changed');
+	// The model as a run takes it, its lists read from its data file where it keeps them in one.
+	assert(/new Project\(structuredClone\(engineRaw\(\)\)\)\.timeGrid\(\)/.test(app), 'timesOfModel changed');
 	const both = new Project({
 		simulation: { ...DEFAULT_SIMULATION, spacing: 'both', start_time: 0, end_time: 100,
 			output_times: [{ kind: 'linear', points: 11, from: 0, to: 100 }] },
@@ -16684,7 +16686,8 @@ test('a run kept from the screen, or opened from a file, stands beside the next 
 	assert(/const parts = await requestDataset\('model\.json'\);/.test(keep)
 		&& /readDataset\(new Map\(parts\.map\(\(part\) => \[part\.name, part\.bytes\]\)\)\)/.test(keep)
 		&& /startBeside\(run, project, data\);/.test(keep), 'a run is not kept the way a saved one opens');
-	assert(/const project = structuredClone\(state\.raw\);/.test(keep), 'the kept run shares the model being edited');
+	// A copy, with its lists of values read in, since the worker that opens it builds it.
+	assert(/const project = structuredClone\(engineRaw\(\)\);/.test(keep), 'the kept run shares the model being edited');
 	assert(/w\.postMessage\(\{ type: 'open-dataset', id: run\.runId, project, data, keep: false \},/.test(app), 'no worker of its own');
 	// Only the run on screen, current, and of the model at its own values --
 	// and not without limit, each being a worker with its states.
@@ -36371,7 +36374,7 @@ test('the editor is wired to the importer', async () => {
 	const read = /async function readModelFile\(file(?:, \{ onStage = null \} = \{\})?\) \{([\s\S]*?)\n\}/.exec(app)?.[1];
 	assert(read && /importEcoFile/.test(read) && /importModelXML/.test(read),
 		'the file reader does not read the Ecolego forms');
-	const open = /async function openModelFile\(file(?:, \{ read = null \} = \{\})?\) \{([\s\S]*?)\n\}/.exec(app)?.[1];
+	const open = /async function openModelFile\(file(?:, \{ read = null(?:, dataGiven = null)? \} = \{\})?\) \{([\s\S]*?)\n\}/.exec(app)?.[1];
 	assert(open && /readModelFile\(file, \{ onStage: /.test(open),
 		'Open… and Import… read a file two different ways');
 
@@ -42155,6 +42158,60 @@ test('a data file in HDF5 1.10\'s dialect says what it cannot read rather than r
 		=== '/chunked 2,5 1,2,3,4,5,6,7,8,9,10 | /fletcher 3 0.25,0.5,0.75', v108.datasets.map((d) => d.path).join(' '));
 });
 
+test('a page holding a model’s data file hands every run the lists read in, and keeps the links in the model', async () => {
+	const L = await import('../src/io/datalinks.js');
+	const D = await import('../src/domain/datalinks.js');
+	const P = await import('../src/domain/pdf.js');
+	const { readFileSync } = await import('node:fs');
+	const bytes = new Uint8Array(readFileSync(new URL('fixtures/data-links.h5', import.meta.url)));
+	const SHA = 'deed7f03549ccb45e0fc1671ef7dc09a344c2c2265b5f59a08ce92f08ea10a32';
+	const model = (link, sha = SHA) => ({
+		data_file: { path: 'data/data-links.h5', sha256: sha },
+		parameters: [{ name: 'k', value: 1, index_lists: [], pdf: { kind: 'pg', params: {}, values: link, inorder: true, pos: 0 } }],
+	});
+	// The file read once, with its SHA-256 whatever the model names, and then
+	// any number of models read from it without reading it again.
+	const file = await L.readDataFile(bytes, { name: 'data-links.h5' });
+	assert(file.sha256 === SHA, file.sha256);
+	const m = model({ h5: '/samples/m', row: 1 });
+	assert(L.checkFrom(m, file) === 1 && D.isLink(m.parameters[0].pdf.values), 'checking changed the model');
+	assert(L.resolveFrom(m, file) === 1 && m.parameters[0].pdf.values.join() === '20.5,21.5,22.5,23.5,24.5',
+		String(m.parameters[0].pdf.values));
+	let said = null;
+	try { L.checkFrom(model({ h5: '/samples/a' }, '1'.repeat(64)), file); } catch (e) { said = e.message; }
+	assert(/^data-links\.h5 is not the data file this model was saved with: its SHA-256 is deed7f03/.test(said), said);
+	said = null;
+	try { L.checkFrom(model({ h5: '/samples/m', row: 9 }), file); } catch (e) { said = e.message; }
+	assert(/k: its list is \/samples\/m in data-links\.h5, which has 3 rows, and the link names row 9/.test(said), said);
+	// The slice a link takes, without a copy.
+	const ds = file.datasets.get('/samples/m');
+	const at = D.sliceOfLink(ds, { h5: '/samples/m', row: 2, start: 1, count: 2 }, 'k', 'f.h5');
+	assert(at.first === 11 && at.count === 2, JSON.stringify(at));
+	// A linked list is said to be in the data file, not to be empty.
+	assert(P.describePDF({ kind: 'pg', values: { h5: '/x', row: 0 }, group: 'g' }) === 'List of values: kept in the data file, group g',
+		P.describePDF({ kind: 'pg', values: { h5: '/x', row: 0 }, group: 'g' }));
+
+	// The page: the model keeps its links; whatever computes is handed the
+	// copy `engineRaw` reads the lists into -- every run, plan, build and job a
+	// worker builds -- and nothing it builds a model from reads `state.raw`
+	// with its links in it.
+	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
+	for (const job of ['probabilistic', 'replay', 'tornado', 'gsa', 'local-sensitivity']) {
+		const at = app.indexOf(`type: '${job}'`);
+		assert(at > 0 && /project: structuredClone\(engineRaw\(\)\)/.test(app.slice(at, at + 200)), `the ${job} job is not handed the lists`);
+	}
+	assert(!/new Project\(structuredClone\(state\.raw\)\)/.test(app), 'a Project is built from the model with its links in it');
+	assert(!/samplingPlan\(new Project\(structuredClone\(state\.raw\)\)\)/.test(app), 'a plan is made from the links');
+	assert(/type: 'open-dataset', id: state\.runId, project: engineRaw\(\), data,/.test(app), 'a saved run is put back on a model without its lists');
+	// A model opened with its data file holds it, and one that names the same
+	// file keeps it; Save carries it in a ZIP and nowhere else; a link cannot.
+	assert(/state\.dataFile = givenData \?\? \(dataFileFits\(state\.dataFile, raw\) \? state\.dataFile : null\);/.test(app), 'setModel does not hold the data file');
+	assert(/\.\.\.\(carried \? \[\{ name: carried\.name, bytes: carried\.bytes \}\] : \[\]\),/.test(app), 'a ZIP is saved without the data file');
+	assert(/if \(linksOf\(state\.raw\)\.length\) \{\n\t\tflash\('This model keeps its lists of values in a data file, which a link cannot carry/.test(app), 'a link is made of a model whose lists it cannot carry');
+	// Apply checks a model whose file is not here with its links stood in for.
+	assert(/for \(const \{ spec \} of linksOf\(copy\)\) spec\.values = \[0\];/.test(app), 'Apply refuses a model whose file is not open');
+});
+
 test('a model whose lists are in a data file nobody read is refused, not run at their deterministic values', async () => {
 	const D = await import('../src/domain/datalinks.js');
 	const linked = {
@@ -42839,7 +42896,7 @@ test('an optimised answer can be tried without being taken', async () => {
 	assert(!/putValues\(state\.raw/.test(preview), 'the preview edits the model');
 
 	// And the run built from a substitute is built from a *copy*.
-	assert(/const copy = structuredClone\(state\.raw\);\n\t+if \(opts\.substitute\) putValues\(copy, opts\.substitute\);/.test(app),
+	assert(/const copy = structuredClone\(engineRaw\(\)\);\n\t+if \(opts\.substitute\) putValues\(copy, opts\.substitute\);/.test(app),
 		'a substituted run is not made against a copy');
 	// So is a run of an app, at its controls' values: see ../src/domain/appinputs.js.
 	assert(/if \(opts\.app\) appIn\.applyInputs\(copy, opts\.app\);/.test(app) && !/applyInputs\(state\.raw/.test(app),
@@ -42869,7 +42926,8 @@ test('an optimised answer can be tried without being taken', async () => {
 	assert(!/state\.project/.test(open), 'opening the optimiser reads state.project');
 	const ask = /function askVariables\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
 	assert(!/state\.project/.test(ask), 'asking for the variables reads state.project');
-	assert(/function projectNow\(\) \{\n\treturn new Project\(structuredClone\(state\.raw\)\)\.toJSON\(\);/
+	// What is open, with its lists read from its data file where it keeps them in one.
+	assert(/function projectNow\(\) \{\n\treturn new Project\(structuredClone\(engineRaw\(\)\)\)\.toJSON\(\);/
 		.test(app), 'the model is not built from what is open');
 	// And a model with nothing to aim at says so rather than opening an empty
 	// dialog or throwing.
@@ -44039,7 +44097,10 @@ test('opening a file says how far it has got: the import is taken a step at a ti
 	// takes the bar down after -- unless a run has taken it.
 	const { readFileSync } = await import('node:fs');
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
-	assert(/\?\? await readModelFile\(file, \{ onStage: \(stage\) => showOpening\(stage, file\.name\) \}\);\n\t+await showOpening\('setup', file\.name\);\n\t+setModel\(project, \{ label: file\.name \}\);/.test(app), 'no steps on the way in');
+	// Between the two, a model that keeps its lists of values in a data file
+	// has the file found or asked for (`dataFileForOpen`), which reads in steps
+	// of its own.
+	assert(/\?\? await readModelFile\(file, \{ onStage: \(stage\) => showOpening\(stage, file\.name\) \}\);\n(?:\t+(?:\/\/.*|const dataFile = await dataFileForOpen\(.*\);|if \(dataFile === undefined\) .*)\n)*\t+await showOpening\('setup', file\.name\);\n\t+setModel\(project, \{ label: file\.name(?:, dataFile)? \}\);/.test(app), 'no steps on the way in');
 	assert(/\} finally \{\n\t\tendOpening\(\);\n\t\}/.test(app) && /function endOpening\(\) \{[\s\S]*?if \(state\.running\) return;/.test(app), 'the bar is left up, or a run’s is taken down');
 	assert(/requestAnimationFrame\(\(\) => setTimeout\(\(\) => \{ clearTimeout\(t\); resolve\(\); \}, 0\)\);/.test(app), 'no paint between the steps');
 	// Import… reads the file once: opening it from there is what was read.
@@ -45019,7 +45080,8 @@ test('the JSON tab offers Apply only for an edit, says what is wrong as it is ty
 	assert(!/The project file\. Blocks are/.test(html), 'the old note is still on the tab');
 	assert(/<input type="checkbox" id="json-syntax" checked> Colour the syntax/.test(html) && /<textarea id="json" spellcheck="false" wrap="off"/.test(html));
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
-	assert(/jsonEd = wireJsonEditor\(\{/.test(app) && /validate: \(parsed\) => \{ new Project\(ed\.migrateKeys\(parsed\)\); \},/.test(app),
+	// `checkableRaw`: with the lists of a model's data file read in, or stood in for where it is not open.
+	assert(/jsonEd = wireJsonEditor\(\{/.test(app) && /validate: \(parsed\) => \{ new Project\(checkableRaw\(ed\.migrateKeys\(parsed\)\)\); \},/.test(app),
 		'the check is not what Apply refuses');
 	assert((app.match(/jsonEd\?\.reset\(\);/g) ?? []).length >= 2, 'rewriting the text from the model does not reset the check');
 	assert(/\$\('#json-tools'\)\.append\(infoButton\('panel:json', \(\) => panelTopic\('json'\)\)\);/.test(app), 'the tab has no (i)');

@@ -115,7 +115,7 @@ data file, a copy with them read into it (`resolve_data_links!`)."""
 function _engine_raw(m::Model)
     isempty(_dl_links(m.raw)) && return m.raw
     raw = jcopy(m.raw)
-    resolve_data_links!(raw, data_dir(m))
+    resolve_data_links!(raw, data_dir(m); carried=carried_data_file(m))
     return raw
 end
 
@@ -192,7 +192,7 @@ The runs side by side as one HDF5 result file: `write_scenarios_hdf5(runs, path)
 """
 function run_scenarios(m::Model, scenarios=nothing; threads::Integer=1, settings...)
     raw = jcopy(m.raw)
-    resolve_data_links!(raw, data_dir(m))
+    resolve_data_links!(raw, data_dir(m); carried=carried_data_file(m))
     if !isempty(settings)
         sim = get(raw, "simulation", nothing)
         sim isa AbstractDict || (sim = JDict(); raw["simulation"] = sim)
