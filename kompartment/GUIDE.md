@@ -7363,6 +7363,13 @@ and the sensitivity designs are estimated the same way. It is an estimate: it
 improves as the run goes on, and a model whose realisations differ widely in
 cost, or a machine busy with something else, can still surprise it near the end.
 
+A script has the same on a line of its own, `progress=True` in the Python
+package's `run_probabilistic` (`progress=true` in the Julia package's),
+`--progress` for `kompartment-cpp`:
+`Probabilistic run [#########---------------] 380/1000 realisations  38%  0:41, about 1:07 left`,
+on standard error, redrawn in place in a terminal and written as a line per
+tenth of the way to a file or a pipe.
+
 **Cores** in the dialog sets the number yourself: *auto*, which says what it
 comes to, or any number from 1 to the cores the machine has. A number is used
 as it stands — fewer to keep the machine free for something else, or all of

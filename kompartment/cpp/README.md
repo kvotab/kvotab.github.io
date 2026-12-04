@@ -57,7 +57,7 @@ and across the engines.
 ```
 kompartment-cpp model.json [--csv out.csv] [--h5 out.h5] [--repeat n] [--split auto|on|off] [--threads n] [--parity]
 kompartment-cpp model.json --probabilistic n [--seed s] [--own-times] [--h5 out.h5 [--want all|mean|k]] [--threads n] [--parity]
-                [--large] [--most-bytes size] [--asked-bytes size]
+                [--large] [--most-bytes size] [--asked-bytes size] [--progress]
 kompartment-cpp model.json --scenarios [--h5 out.h5] [--threads n] [--parity]
 kompartment-cpp project.eco --import out.json
 kompartment-cpp --serve
@@ -98,7 +98,21 @@ eighth and half of the memory): `--large --asked-bytes 16G` holds up to 16 GB,
 as float32 past the gigabyte. A size is bytes, or K, M, G or T of 1024
 (`512M`, `1.5G`), as the engine gives sizes; `--asked-bytes` is never less
 than `--most-bytes`. The Python and Julia packages' `run_probabilistic` take the
-same as `large`, `most_bytes` and `asked_bytes`. `--scenarios` runs the model once for each of its scenarios,
+same as `large`, `most_bytes` and `asked_bytes`. `--progress` says how far a
+probabilistic run has got and how long it has left, on standard error, as
+`progress=true` of the packages' `run_probabilistic` does and in the same words:
+
+```
+Probabilistic run [#########---------------] 380/1000 realisations  38%  0:41, about 1:07 left
+```
+
+redrawn in place where standard error is a terminal, and written as a line per
+tenth of the way where it is a file or a pipe (a script that runs the engine
+reads how far it has got from them), then `Probabilistic run: 1000 realisations
+in 1:48`, with how many failed, or where a run that stopped had got to. The
+time left is the pace since the first realisation finished, which also waited
+for the model to be built. What the run says of itself is on standard output as
+without it, and its file is the same. `--scenarios` runs the model once for each of its scenarios,
 side by side, and `--h5` writes them all. `--stamp` fixes the file's
 `created_time`, so that the same run gives the same bytes. A model that keeps its lists of values
 in a data file beside it (`data_file`; see the Guide's *A sample kept in a data file beside the

@@ -488,6 +488,97 @@ class TheCppEngineSizesASample(unittest.TestCase):
                     self.assertIn('size what a probabilistic run holds (--probabilistic n)', done.stderr)
 
 
+class TheCppEngineSaysHowFarASampleHasGot(unittest.TestCase):
+    """``kompartment-cpp --progress``: the line ``progress=True`` of
+    ``run_probabilistic`` draws, on standard error -- a line per tenth of the
+    way where that is a file or a pipe, redrawn in place where it is a
+    terminal -- and the run, what it says of itself and its file what they are
+    without it."""
+
+    # The engine built from this source and the model, as the class above has them
+    setUpClass = classmethod(TheCppEngineSizesASample.setUpClass.__func__)
+    setUp = TheCppEngineSizesASample.setUp
+    cpp = TheCppEngineSizesASample.cpp
+
+    def test_a_line_per_tenth_of_the_way_in_a_pipe(self) -> None:
+        import io
+        import re
+        import tempfile
+        from kompartment.engine.progress import ProgressLine
+        stamp = '{:04d}-{:02d}-{:02d} {:02d}:{:02d}:{:02d}'.format(*NOW)
+        with tempfile.TemporaryDirectory() as d:
+            plain, shown = Path(d) / 'plain.h5', Path(d) / 'shown.h5'
+            quiet = self.cpp(d, '--probabilistic', '20', '--h5', str(plain), '--stamp', stamp)
+            self.assertEqual((quiet.returncode, quiet.stderr), (0, ''))
+            done = self.cpp(d, '--probabilistic', '20', '--progress', '--h5', str(shown), '--stamp', stamp)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            # The start, each tenth once and the last word: the Python package's line to the
+            # character, but for the times.
+            lines = done.stderr.splitlines()
+            self.assertEqual(len(lines), 1 + 9 + 1, lines)
+            mine = io.StringIO()
+            line = ProgressLine(20, stream=mine)
+            for n in range(1, 21):
+                line(n)
+            line.close()
+            times = re.compile(r'\d+:\d\d')
+            self.assertEqual([times.sub('0:00', each) for each in lines], [times.sub('0:00', each) for each in mine.getvalue().splitlines()])
+            self.assertEqual(lines[0], 'Probabilistic run [------------------------] 0/20 realisations   0%  0:00')
+            self.assertRegex(lines[5], r'^Probabilistic run \[#{12}-{12}\] 10/20 realisations  50%  \d+:\d\d, about \d+:\d\d left$')
+            self.assertRegex(lines[-1], r'^Probabilistic run: 20 realisations in \d+:\d\d$')
+            # What the run says of itself is on standard output, as without it, and its file the same.
+            said = [text.splitlines()[0].split(', read ')[0] for text in (done.stdout, quiet.stdout)]
+            self.assertEqual(said[0], said[1])
+            self.assertIn('20 realisations of ', said[0])
+            self.assertEqual(shown.read_bytes(), plain.read_bytes())
+
+    def test_redrawn_in_place_in_a_terminal(self) -> None:
+        import tempfile
+        try:
+            import pty
+        except ImportError:
+            self.skipTest('needs a pseudo-terminal')
+        with tempfile.TemporaryDirectory() as d:
+            model = Path(d) / 'model.json'
+            model.write_text(json.dumps(self.raw), 'utf-8')
+            master, slave = pty.openpty()
+            try:
+                done = subprocess.Popen([self.program, str(model), '--probabilistic', '20', '--progress'], stdout=subprocess.PIPE,
+                                        stderr=slave)
+            finally:
+                os.close(slave)
+            drawn = b''
+            while True:
+                try:
+                    piece = os.read(master, 4096)
+                except OSError:   # The other end closed (Linux says so with an error)
+                    break
+                if not piece:
+                    break
+                drawn += piece
+            os.close(master)
+            out = done.communicate(timeout=600)[0].decode()
+            self.assertEqual(done.returncode, 0, drawn)
+            self.assertIn('20 realisations of ', out)
+            # One line, drawn over and over, and the last word ends it.
+            text = drawn.decode().replace('\r\n', '\n')
+            self.assertTrue(text.startswith('\rProbabilistic run [') and text.endswith('\n') and text.count('\n') == 1, repr(text))
+            self.assertRegex(text.split('\r')[-1].rstrip(), r'^Probabilistic run: 20 realisations in \d+:\d\d$')
+
+    def test_a_run_that_stops_says_where_and_only_a_sample_has_it(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            refused = self.cpp(d, '--probabilistic', '4', '--most-bytes', '1K', '--progress')
+            self.assertEqual(refused.returncode, 1, refused.stdout)
+            lines = refused.stderr.splitlines()
+            self.assertRegex(lines[1], r'^Probabilistic run stopped after 0 of 4 realisations, \d+:\d\d$')
+            self.assertIn('pass large=true', lines[2])
+            done = self.cpp(d, '--progress')
+            self.assertEqual(done.returncode, 2, done.stderr)
+            self.assertIn('--progress says how far a probabilistic run has got (--probabilistic n)', done.stderr)
+            self.assertIn('[--progress]', self.cpp(d, '--help').stdout)
+
+
 class RealisationsFileProject(unittest.TestCase):
     def test_a_model_as_the_project_writes_what_its_file_writes(self) -> None:
         """A :class:`kompartment.Model` as the realisations file's project

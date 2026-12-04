@@ -19,6 +19,9 @@
 //                                              ... holding more than a tab may: past --most-bytes (a
 //                                              gigabyte) as float32, and refused past it unless --large,
 //                                              which lets it come to --asked-bytes (four)
+//   kompartment-cpp model.json --probabilistic 1000 --progress
+//                                              ... saying how far it has got and how long it has left,
+//                                              on standard error
 //   kompartment-cpp model.json --scenarios [--h5 out.h5]
 //                                              run every scenario; write them side by side
 //   kompartment-cpp --stamp "2026-10-10 09:05:07" ...   the file's created_time (now by default)
@@ -39,6 +42,12 @@
 #include <string>
 
 #include <iostream>
+
+#if defined(_WIN32)
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 
 #include "engine/probabilistic.hpp"
 #include "engine/runner.hpp"
@@ -108,10 +117,129 @@ std::string size_words(long long b) {
         std::snprintf(buf, sizeof buf, "%lld kB", std::max(1LL, static_cast<long long>(std::nearbyint(static_cast<double>(b) / 1024))));
     return buf;
 }
+/// `m:ss`, or `h:mm:ss` from an hour (the other packages' `clock`, `progress_clock`).
+std::string clock_words(double seconds) {
+    long long s = std::max(0LL, static_cast<long long>(std::nearbyint(seconds)));
+    const long long h = s / 3600;
+    s %= 3600;
+    char buf[64];
+    if (h > 0)
+        std::snprintf(buf, sizeof buf, "%lld:%02lld:%02lld", h, s / 60, s % 60);
+    else
+        std::snprintf(buf, sizeof buf, "%lld:%02lld", s / 60, s % 60);
+    return buf;
+}
+/// A line that says how far a probabilistic run has got (--progress), as the Python and Julia
+/// packages' `progress=true` draws one (`ProgressLine`), on standard error:
+///
+///     Probabilistic run [#########---------------] 380/1000 realisations  38%  0:41, about 1:07 left
+///
+/// It is redrawn in place where standard error is a terminal, at most ten times a second, and
+/// written as a line per tenth of the way where it is not (a log file, a pipe to the script that
+/// runs the engine), so that a log is not flooded. The time left is the pace since the first
+/// realisation finished: that one also waited for the model to be built, and would make every
+/// estimate after it too long. What the run says of itself still goes to standard output.
+class ProgressLine {
+public:
+    explicit ProgressLine(long long total) : total_(std::max(0LL, total)), started_(now_s()) {
+#if defined(_WIN32)
+        in_place_ = _isatty(_fileno(stderr)) != 0;
+#else
+        in_place_ = isatty(fileno(stderr)) != 0;
+#endif
+        draw();
+    }
+    /// After each realisation (the run's `on_progress`): `done` of `total` are in.
+    void operator()(long long done, long long total) {
+        if (closed_) return;
+        total_ = std::max(0LL, total);
+        if (done <= done_) return;
+        const double now = now_s();
+        if (!first_) {
+            first_ = now;
+            first_done_ = done;
+        }
+        done_ = done;
+        if (in_place_) {
+            if (now - drawn_ >= REDRAW || done >= total_) draw();
+            return;
+        }
+        const long long tenth = total_ > 0 ? (10 * done) / total_ : 10;
+        if (tenth_ < tenth && tenth < 10) {
+            tenth_ = tenth;
+            write(text() + "\n");
+        }
+    }
+    /// The last word: how many and how long, and how many of them failed.
+    void close(long long failed) {
+        std::string words = "Probabilistic run: " + std::to_string(total_) + " realisations in " + clock_words(now_s() - started_);
+        if (failed > 0) words += ", " + std::to_string(failed) + " failed";
+        last(words);
+    }
+    /// The last word of a run that stopped: where.
+    void stopped() {
+        last("Probabilistic run stopped after " + std::to_string(done_) + " of " + std::to_string(total_) + " realisations, " +
+             clock_words(now_s() - started_));
+    }
+
+private:
+    static constexpr int BAR = 24;          // The width of the bar, in characters
+    static constexpr double REDRAW = 0.1;   // The least time between two redraws in place, in seconds
+    long long total_;
+    double started_;
+    bool in_place_ = false;
+    long long done_ = 0;
+    std::optional<double> first_;   // When the first realisation finished
+    long long first_done_ = 0;
+    double drawn_ = 0;              // When the line was last drawn in place
+    std::size_t width_ = 0;         // How long it was, to clear what is left of it
+    long long tenth_ = 0;           // The last tenth written as a line of its own
+    bool closed_ = false;
+
+    /// The line as it stands: bar, count, share, time so far and time left.
+    std::string text() const {
+        const double share = total_ > 0 ? static_cast<double>(done_) / static_cast<double>(total_) : 1.0;
+        const int fill = std::clamp(static_cast<int>(std::nearbyint(BAR * share)), 0, BAR);
+        const double now = now_s();
+        char share_words[32];
+        std::snprintf(share_words, sizeof share_words, "%3.0f%%", 100 * share);
+        std::string line = "Probabilistic run [" + std::string(static_cast<std::size_t>(fill), '#') +
+                           std::string(static_cast<std::size_t>(BAR - fill), '-') + "] " + std::to_string(done_) + "/" + std::to_string(total_) +
+                           " realisations " + share_words + "  " + clock_words(now - started_);
+        // The time left at the pace since the first realisation finished, once there is one.
+        if (first_ && done_ > first_done_ && done_ < total_) {
+            const double pace = (now - *first_) / static_cast<double>(done_ - first_done_);
+            line += ", about " + clock_words(pace * static_cast<double>(total_ - done_)) + " left";
+        }
+        return line;
+    }
+    static void write(const std::string& words) {
+        std::fputs(words.c_str(), stderr);
+        std::fflush(stderr);
+    }
+    std::string padded(const std::string& words) const {
+        return "\r" + words + std::string(width_ > words.size() ? width_ - words.size() : 0, ' ');
+    }
+    void draw() {
+        const std::string words = text();
+        if (in_place_) {
+            write(padded(words));
+            width_ = words.size();
+            drawn_ = now_s();
+        } else if (done_ == 0) {
+            write(words + "\n");
+        }
+    }
+    void last(const std::string& words) {
+        if (closed_) return;
+        closed_ = true;
+        write((in_place_ ? padded(words) : words) + "\n");
+    }
+};
 const char* USAGE =
     "usage: kompartment-cpp model.json [--csv out.csv] [--h5 out.h5] [--repeat n] [--split auto|on|off] [--threads n] [--parity]\n"
     "       kompartment-cpp model.json --probabilistic n [--seed s] [--own-times] [--h5 out.h5 [--want all|mean|k]] [--threads n] [--parity]\n"
-    "                       [--large] [--most-bytes size] [--asked-bytes size]\n"
+    "                       [--large] [--most-bytes size] [--asked-bytes size] [--progress]\n"
     "       kompartment-cpp model.json --scenarios [--h5 out.h5] [--threads n] [--parity]\n"
     "       kompartment-cpp project.eco --import out.json\n"
     "       kompartment-cpp --serve | --version\n"
@@ -147,6 +275,9 @@ const char* USAGE =
     "                       machine with the memory for it\n"
     "  --asked-bytes size   what --large lets a run come to: 4G by default, and never less than --most-bytes;\n"
     "                       a size is in bytes, or K, M, G or T of 1024 (512M, 1.5G), as the engine says them\n"
+    "  --progress           say how far a probabilistic run has got and how long it has left, on standard\n"
+    "                       error: a line redrawn in place in a terminal, and a line per tenth of the way\n"
+    "                       in a file or a pipe\n"
     "  --scenarios          run the model once for each scenario of its scenario list\n"
     "  --parity             the other engines' numbers to the bit (KOMPARTMENT_PARITY=1)\n"
     "  --serve              the engine behind the application's local server (serve.py)\n";
@@ -156,7 +287,7 @@ int main(int argc, char** argv) {
     std::string model_path, csv_path, h5_path, split, stamp_text_given, import_path;
     int repeat = 1, threads = 0;
     long long realisations = 0;
-    bool probabilistic = false, scenarios = false, own_times = false, large = false;
+    bool probabilistic = false, scenarios = false, own_times = false, large = false, progress = false;
     std::optional<long long> most_bytes, asked_bytes;   // What a probabilistic run may hold (a tab's by default)
     Json seed(1), want("all");
     for (int i = 1; i < argc; i++) {
@@ -184,6 +315,7 @@ int main(int argc, char** argv) {
         } else if (a == "--seed" && i + 1 < argc) seed = number_or_text(argv[++i]);
         else if (a == "--own-times") own_times = true;
         else if (a == "--large") large = true;
+        else if (a == "--progress") progress = true;
         else if ((a == "--most-bytes" || a == "--asked-bytes") && i + 1 < argc) {
             const std::string given = argv[++i];
             const std::optional<long long> bytes = parse_bytes(given);
@@ -204,10 +336,11 @@ int main(int argc, char** argv) {
     }
     const bool sized = large || most_bytes || asked_bytes;
     if (model_path.empty() || (probabilistic && scenarios) || ((probabilistic || scenarios) && !csv_path.empty()) || (own_times && !probabilistic) ||
-        (sized && !probabilistic)) {
+        (sized && !probabilistic) || (progress && !probabilistic)) {
         if (own_times && !probabilistic) std::fprintf(stderr, "--own-times keeps the realisations of a probabilistic run (--probabilistic n)\n");
         if (sized && !probabilistic)
             std::fprintf(stderr, "--large, --most-bytes and --asked-bytes size what a probabilistic run holds (--probabilistic n)\n");
+        if (progress && !probabilistic) std::fprintf(stderr, "--progress says how far a probabilistic run has got (--probabilistic n)\n");
         if (!csv_path.empty() && (probabilistic || scenarios))
             std::fprintf(stderr, "--csv writes one run's table: a probabilistic run or scenarios are written with --h5\n");
         std::fprintf(stderr, "%s", USAGE);
@@ -294,7 +427,25 @@ int main(int argc, char** argv) {
             for (int r = 0; r < repeat; r++) {
                 auto project = std::make_shared<const Project>(raw);
                 const double r0 = now_s();
-                ProbabilisticResults prob = run_probabilistic(project, o);
+                // How far it has got, on standard error (--progress): told after every realisation,
+                // and the last word said before what the run says of itself.
+                std::optional<ProgressLine> line;
+                if (progress) {
+                    line.emplace(realisations);
+                    o.on_progress = [&line](long long done, long long total) { (*line)(done, total); };
+                }
+                ProbabilisticResults prob = [&] {
+                    try {
+                        return run_probabilistic(project, o);
+                    } catch (...) {
+                        if (line) line->stopped();
+                        throw;
+                    }
+                }();
+                if (line) {
+                    const Json& failed = prob.stats.get("failed");
+                    line->close(failed.is_number() ? static_cast<long long>(failed.as_double()) : 0);
+                }
                 std::printf("%s: %lld realisations of %zu series at %zu times, %zu inputs varied, %s failed, %s on %s threads, read %.3f s, run %.3f s\n",
                             shown.c_str(), prob.held(), prob.outputs.size(), prob.t.size(), prob.inputs.size(), js_text(prob.stats.get("failed")).c_str(),
                             prob.precision.c_str(), js_text(prob.stats.get("threads")).c_str(), t1 - t0, now_s() - r0);
