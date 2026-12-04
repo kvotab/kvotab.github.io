@@ -12248,6 +12248,21 @@ test('a loose end is a thing you can pick up, and a pipe says where it goes', as
 	assert(/kind === 'terminal'/.test(graph) && /setWaypoint/.test(graph),
 		'dragging a loose end writes nothing');
 
+	// Put somewhere, a loose end is reached from the side of its block that
+	// faces it, as a line to a block there would be: a cloud put above a
+	// compartment rises from its top, where a line from the right edge ran up
+	// along the box's own outline. Left where it starts, it hangs off the
+	// right edge (an inflow off the left), a slot further down each.
+	const geometry = /_geometry\(conn, nodes\) \{([\s\S]*?)\n\t\}/.exec(graph)?.[1];
+	assert(geometry, '_geometry is gone');
+	assert(/p0 = waypoint\s*\? sidePoint\(a, centreOf\(a\), waypoint\)\s*: \{ x: a\.x \+ a\.w, y: a\.y \+ a\.h \/ 2 \};/.test(geometry),
+		'an outflow put above its block is reached from its right edge');
+	assert(/p1 = waypoint\s*\? sidePoint\(b, centreOf\(b\), waypoint\)\s*: \{ x: b\.x, y: b\.y \+ b\.h \/ 2 \};/.test(geometry),
+		'a source put above its block comes in at its left edge');
+	assert(/: \{ x: p0\.x \+ TERMINAL_GAP, y: p0\.y \+ TERMINAL_SLOT \* \(k \+ 1\) \};/.test(geometry)
+		&& /: \{ x: p1\.x - TERMINAL_GAP, y: p1\.y - TERMINAL_SLOT \* \(k \+ 1\) \};/.test(geometry),
+		'a loose end left where it starts is no longer in its slot');
+
 	// The bug that made the whole gesture look broken inside a sub-system: the
 	// layout is keyed by the qualified name everywhere, and this one read was
 	// by the bare one, so the waypoint was written and then never found.

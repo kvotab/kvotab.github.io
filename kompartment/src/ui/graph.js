@@ -2500,12 +2500,20 @@ export class GraphEditor {
 		// that shares its pair is bowed aside.
 		const bend = waypoint ?? bundlePoint(a, b, this._bundles?.get(conn.name));
 
+		// A loose end put somewhere -- its waypoint -- is reached from the
+		// side of its block that faces it, as a line to a block there would
+		// be: a cloud put above a compartment rises from its top. Measured
+		// from the right edge, a cloud above the box drew its line up along
+		// the box's own outline. Left where it starts, the end hangs off the
+		// right edge (the left for an inflow), a slot further down each.
 		if (a && b) {
 			[p0, p1] = anchors(a, b, bend);
 		} else if (a) {
 			slot = conn._slot ?? this._openSlot(a.name);
 			const k = slot;
-			p0 = { x: a.x + a.w, y: a.y + a.h / 2 };
+			p0 = waypoint
+				? sidePoint(a, centreOf(a), waypoint)
+				: { x: a.x + a.w, y: a.y + a.h / 2 };
 			p1 = waypoint
 				? { x: waypoint.x, y: waypoint.y }
 				: { x: p0.x + TERMINAL_GAP, y: p0.y + TERMINAL_SLOT * (k + 1) };
@@ -2514,7 +2522,9 @@ export class GraphEditor {
 		} else {
 			slot = conn._slot ?? this._openSlot(b.name);
 			const k = slot;
-			p1 = { x: b.x, y: b.y + b.h / 2 };
+			p1 = waypoint
+				? sidePoint(b, centreOf(b), waypoint)
+				: { x: b.x, y: b.y + b.h / 2 };
 			p0 = waypoint
 				? { x: waypoint.x, y: waypoint.y }
 				: { x: p1.x - TERMINAL_GAP, y: p1.y - TERMINAL_SLOT * (k + 1) };
