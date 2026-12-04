@@ -44881,6 +44881,54 @@ test('an influence arrow shown for the selection only is in the document only wh
 		'the arrows are put into the document as they are drawn');
 });
 
+test('a drag on the empty canvas keeps the selection, a click there clears it, and the middle button pans from anywhere', async () => {
+	// Following a selected block's influence arrow to its far end takes a
+	// pan, and a press that cleared the selection took the arrows with it. So
+	// the selection waits for the release: a press that went further than a
+	// few pixels was a pan, and only one that did not is a click on nothing.
+	// The middle button pans from on a block too, and never clears anything.
+	const { GraphEditor } = await import('../src/ui/graph.js');
+	const cleared = [];
+	const g = Object.assign(Object.create(GraphEditor.prototype), {
+		project: {}, camera: { x: 0, y: 0, k: 1 }, drag: null, connect: null, picked: new Set(['E09']),
+		root: { setPointerCapture() {}, focus() {} },
+		overlay: { querySelector: () => null },
+		hint: { hidden: true },
+		_shieldFor() {},
+		_applyView() {},
+		_select(name) { cleared.push(name); },
+	});
+	const press = (button, x = 100, y = 100) => ({
+		button, clientX: x, clientY: y, pointerId: 1, prevented: false,
+		preventDefault() { this.prevented = true; },
+	});
+	// A drag on nothing: the view moves and the selection is kept.
+	const nothing = (x, y) => ({ ...press(0, x, y), target: { closest: () => null } });
+	g._onDown(nothing(100, 100));
+	assert(g.drag?.kind === 'pan' && cleared.length === 0, `a press on nothing cleared the selection: ${cleared}`);
+	g._onMove({ clientX: 160, clientY: 130 });
+	assert(g.camera.x === 60 && g.camera.y === 30 && g.drag.panned, JSON.stringify(g.camera));
+	g._onUp({ clientX: 160, clientY: 130 });
+	assert(!g.drag && cleared.length === 0, `a drag cleared the selection: ${cleared}`);
+	// A press that went nowhere, or nearly, is a click: it clears it.
+	g._onDown(nothing(100, 100));
+	g._onMove({ clientX: 102, clientY: 101 });
+	g._onUp({ clientX: 102, clientY: 101 });
+	assert(cleared.length === 1 && cleared[0] === null, `a click kept the selection: ${cleared}`);
+	// The middle button, pressed anywhere -- this target is a block's -- pans,
+	// takes the browser's own use of the button, and clears nothing.
+	cleared.length = 0;
+	const middle = { ...press(1), target: { closest: () => ({ dataset: { name: 'C04_06' } }) } };
+	g._onDown(middle);
+	assert(middle.prevented && g.drag?.kind === 'pan' && g.drag.middle, JSON.stringify(g.drag));
+	g._onUp({ clientX: 100, clientY: 100 });
+	assert(!g.drag && cleared.length === 0, `the middle button cleared the selection: ${cleared}`);
+	// Not while another gesture is running.
+	g.drag = { kind: 'node' };
+	g._onDown(press(1));
+	assert(g.drag.kind === 'node', 'the middle button took over a drag');
+});
+
 test('a line is bounded by its control points, and the map takes the shape of what it shows', async () => {
 	const { pathBox, meets } = await import('../src/ui/graph.js');
 	const { mapSize, mapFrame, within, mapWanted } = await import('../src/ui/canvasmap.js');

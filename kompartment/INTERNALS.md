@@ -8409,14 +8409,21 @@ something on the diagram says so (`geometry`, from the diagram's moves,
 resizes, bends, nudges, alignments and auto-layout): no row shows a position,
 so the tree is not drawn again and stays the one a selection is marked on.
 
-A press on the empty canvas -- how every pan starts -- selects nothing, and the
-grab hand that says the pan has begun waits for whatever that press does.
-Where nothing was selected the app leaves the panels as they are (the
-diagram's `onSelect` returns early), and where something was, the page shown
-next at the top level is the model's own, whose one worked-out number, the size
-of the state vector (`stateCount`), counts each set of dimensions once: the
-blocks of a model share a handful, and resolving the index lists again for
-each of a thousand compartments would hold the pan back by over half a second.
+A press on the empty canvas -- how every pan starts -- changes nothing but the
+camera: the selection waits for the release (`_onUp`), and is cleared only
+when the press went no further than `PAN_SLACK` (4 pixels, the transfer
+grid's), which is a click on nothing. A drag keeps what is selected, and with
+it the influence arrows shown for it, which are what one pans to follow to
+their far ends. The middle button pans from anywhere, a block or a line
+included, and never clears the selection (`_beginPan` with `middle`); the
+press is taken from the browser, which would otherwise scroll by itself.
+Where a click does clear something, the app leaves the panels as they are if
+nothing was selected (the diagram's `onSelect` returns early), and where
+something was, the page shown next at the top level is the model's own, whose
+one worked-out number, the size of the state vector (`stateCount`), counts
+each set of dimensions once: the blocks of a model share a handful, and
+resolving the index lists again for each of a thousand compartments held a
+press there back by over half a second.
 
 Underneath, four walks of the whole model are one or none:
 `systemPaths` stops at a path it has seen (its ancestors came with it, and ten

@@ -13,6 +13,10 @@ out over 4,800 by 3,000:
   - with influences shown for the selection only, no arrow is in the document
     while nothing is selected, and selecting a block brings in its arrows,
     and only those, in their places;
+  - a drag on the empty canvas moves the view and keeps the selection, and the
+    arrows shown for it; the middle button moves the view from on a block,
+    and moves neither the block nor the selection; a click on the empty
+    canvas clears the selection;
   - a press and a release on the empty canvas restyle almost nothing of the
     drawing, the closed hand being a rect put over the canvas for the pan;
   - just below 25% a line and its arrowhead put as much on the screen as just
@@ -288,6 +292,56 @@ async def main():
               and chosen['chosen'] and chosen['ordered'] and not cleared['shown'],
               'influence arrows in the document: nothing selected %s, E09 selected %s, cleared %s'
               % (unchosen, chosen, cleared))
+
+        # --- a pan keeps the selection, and the arrows shown for it ----------------------------------
+        # Following a selected block's influence arrow to its far end takes a
+        # pan, and a pan that cleared the selection took the arrows with it.
+        SEL = """(() => { const g = %s; return { picked: [...g.picked], cam: [g.camera.x, g.camera.y],
+          shown: g._els('edge').filter((el) => el.dataset.influence && el.isConnected).length }; })()""" % G
+        await ev("%s.setSelection({ kind: 'expression', name: 'E09' }, ['E09']), true" % G)
+        await asyncio.sleep(0.3)
+        before = await ev(SEL)
+        spot = await empty_spot()
+        await drag(spot, [spot[0] + 60, spot[1] + 30], steps=6)
+        dragged = await ev(SEL)
+        moved = [dragged['cam'][0] - before['cam'][0], dragged['cam'][1] - before['cam'][1]]
+        check(before['shown'] >= 1 and dragged['picked'] == ['E09'] and dragged['shown'] == before['shown']
+              and abs(moved[0] - 60) < 1 and abs(moved[1] - 30) < 1,
+              'a drag on the empty canvas: before %s, after %s, the view moved %s' % (before, dragged, moved))
+        # The middle button, pressed on a block: the view moves, the block
+        # does not, and the selection is what it was.
+        on = await ev("""(() => { const g = %s; const svg = g.root.getBoundingClientRect();
+          for (const el of g.nodeLayer.querySelectorAll('.gnode')) { const r = el.querySelector('.gnode-body').getBoundingClientRect();
+            const x = r.x + r.width / 2, y = r.y + r.height / 2;
+            if (x > svg.x + 80 && x < svg.right - 80 && y > svg.y + 90 && y < svg.bottom - 60
+                && document.elementFromPoint(x, y)?.closest('.gnode') === el && el.dataset.name !== 'E09')
+              return { name: el.dataset.name, at: [x, y] }; }
+          return null; })()""" % G)
+        place = "(() => { const p = %s.project.layout[%s]; return p ? [p.x, p.y] : null; })()"
+        was = await ev(place % (G, json.dumps(on['name']))) if on else None
+        if on:
+            await mouse('mouseMoved', *on['at'])
+            await mouse('mousePressed', *on['at'], 4, 1, 'middle')
+            for i in range(1, 7):
+                await mouse('mouseMoved', on['at'][0] - 8 * i, on['at'][1] - 4 * i, 4, 1, 'middle')
+                await asyncio.sleep(0.02)
+            await mouse('mouseReleased', on['at'][0] - 48, on['at'][1] - 24, 0, 1, 'middle')
+            await asyncio.sleep(0.3)
+        middled = await ev(SEL)
+        now = await ev(place % (G, json.dumps(on['name']))) if on else None
+        moved = [middled['cam'][0] - dragged['cam'][0], middled['cam'][1] - dragged['cam'][1]]
+        check(on and was == now and middled['picked'] == ['E09'] and middled['shown'] == before['shown']
+              and abs(moved[0] + 48) < 1 and abs(moved[1] + 24) < 1,
+              'the middle button on %s: it went from %s to %s, the view moved %s, selected %s'
+              % (on and on['name'], was, now, moved, middled['picked']))
+        # A click on the empty canvas clears it, and the arrows go.
+        spot = await empty_spot()
+        await mouse('mouseMoved', *spot)
+        await mouse('mousePressed', *spot, 1)
+        await mouse('mouseReleased', *spot, 0)
+        await asyncio.sleep(0.3)
+        clicked = await ev(SEL)
+        check(clicked['picked'] == [] and clicked['shown'] == 0, 'a click on the empty canvas: %s' % clicked)
 
         # --- a pan's press and release restyle almost nothing ----------------------------------------
         # The closed hand is a rect over the canvas for the length of the pan.

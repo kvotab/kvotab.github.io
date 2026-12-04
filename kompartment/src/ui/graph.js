@@ -224,6 +224,13 @@ const FOLD_SIZE = 14;
 const REFOLD_MS = 500;
 
 /**
+ * How far a press on the empty canvas goes before it is a drag rather than a
+ * click: the transfer grid's `PAN_SLACK`, in screen pixels. A click there
+ * clears the selection; a drag only moves the view.
+ */
+const PAN_SLACK = 4;
+
+/**
  * How far the diagram zooms. In to 250%; out to 25% -- or, on a sub-system
  * too big to be seen whole at that, until it fits twice over, so that the
  * whole of it can always be brought into view. Never past 1%.
@@ -3147,7 +3154,17 @@ export class GraphEditor {
 	}
 
 	_onDown(ev) {
-		if (!this.project || ev.button !== 0) return;
+		if (!this.project) return;
+		// The middle button pans from anywhere -- over a block, a line or a
+		// group as well as over nothing -- and selects nothing and clears
+		// nothing, as on the transfer grid. No autoscroll either, which is what
+		// the browser makes of it elsewhere.
+		if (ev.button === 1) {
+			ev.preventDefault();
+			if (!this.drag && !this.connect) this._beginPan(ev, { middle: true });
+			return;
+		}
+		if (ev.button !== 0) return;
 		this.root.focus({ preventScroll: true });
 		// A text selection made elsewhere on the page goes, as it does
 		// wherever else a page is pressed. The canvas takes selection away
@@ -3365,11 +3382,23 @@ export class GraphEditor {
 			return;
 		}
 
-		this._select(null);
+		// The selection stays until the press turns out to be a click (see
+		// `_onUp`): a drag only moves the view, and what is selected -- the
+		// influence arrows shown for it among the rest -- is what one pans to
+		// follow.
+		this._beginPan(ev);
+	}
+
+	/**
+	 * Starts moving the view with the pointer: a drag on the empty canvas, or
+	 * one with the middle button anywhere. `panned` once it has gone further
+	 * than `PAN_SLACK`; until then the release is a click.
+	 */
+	_beginPan(ev, { middle = false } = {}) {
 		const cam = { x: this.camera.x, y: this.camera.y };
 		this.drag = {
 			kind: 'pan', sx: ev.clientX, sy: ev.clientY,
-			ox: cam.x, oy: cam.y,
+			ox: cam.x, oy: cam.y, middle, panned: false,
 			undo: () => { this.camera.x = cam.x; this.camera.y = cam.y; },
 		};
 		this.root.setPointerCapture(ev.pointerId);
@@ -3592,8 +3621,11 @@ export class GraphEditor {
 		if (!this.drag) return;
 
 		if (this.drag.kind === 'pan') {
-			this.camera.x = this.drag.ox + (ev.clientX - this.drag.sx);
-			this.camera.y = this.drag.oy + (ev.clientY - this.drag.sy);
+			const dx = ev.clientX - this.drag.sx;
+			const dy = ev.clientY - this.drag.sy;
+			if (Math.hypot(dx, dy) >= PAN_SLACK) this.drag.panned = true;
+			this.camera.x = this.drag.ox + dx;
+			this.camera.y = this.drag.oy + dy;
 			this._applyView();
 			return;
 		}
@@ -3971,6 +4003,16 @@ export class GraphEditor {
 			// now that it is clearly a click and not the start of a drag, it
 			// narrows the selection to the one under the pointer.
 			if (!additive(ev) && this.picked.size > 1) this._select(name);
+			return;
+		}
+
+		if (this.drag?.kind === 'pan') {
+			// A press on nothing that went nowhere is a click, and clears the
+			// selection. A drag moved the view and nothing else, and a press of
+			// the middle button never clears anything.
+			const clicked = !this.drag.panned && !this.drag.middle;
+			this._endDrag();
+			if (clicked) this._select(null);
 			return;
 		}
 
