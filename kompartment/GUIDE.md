@@ -8966,8 +8966,10 @@ read, the line says why. Apply waits until either is put right.
 `false` and `null` each in a colour of their own. It is a copy of the text
 drawn under the box you type in, which is how a plain text box can be coloured
 while keeping its own undo, selection and caret. Only the lines in view are
-coloured, so it costs the same for a model of any size. The choice is
-remembered in this browser.
+coloured, so it costs the same for a model of any size. A line of more than
+20,000 characters is not coloured: while one is in view, as when a model saved
+on one line is pasted in, the box shows its text as it does with the colouring
+off. The choice is remembered in this browser.
 
 ### From Python
 

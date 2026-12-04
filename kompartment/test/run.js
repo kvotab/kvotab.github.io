@@ -45540,7 +45540,7 @@ test('Information pops out into a window of its own and back, and its arrows sit
 });
 
 test('the JSON tab offers Apply only for an edit, says what is wrong as it is typed, and colours the lines in view', async () => {
-	const { jsonErrorAt, lineColumn, checkText, tokenise, LINE, PAD } = await import('../src/ui/jsoneditor.js');
+	const { jsonErrorAt, lineColumn, checkText, tokenise, colourable, LONGEST_COLOURED, LINE, PAD } = await import('../src/ui/jsoneditor.js');
 	const { readFileSync } = await import('node:fs');
 	// Where text stops being JSON, and what is wrong there, in words.
 	const at = (text) => {
@@ -45588,6 +45588,13 @@ test('the JSON tab offers Apply only for an edit, says what is wrong as it is ty
 	assert(t.map(([, x]) => x).join('') === '  "rate": "k / 2", "value": -1.5e3, "on": true, "x": null,', 'a character is lost or added');
 	// A line being typed is coloured as far as it goes.
 	assert(tokenise('  "unfinish').map(([c]) => c).join() === ',jh-str');
+	// A line too long to colour -- a model saved on one line, pasted in --
+	// leaves the lines in view uncoloured while it is one of them, and only then.
+	const long = 'x'.repeat(LONGEST_COLOURED + 1);
+	assert(LONGEST_COLOURED === 20000 && colourable(['{', '  "a": 1', '}'], 0, 3) && colourable(['{', long.slice(1), '}'], 0, 3),
+		'a line short enough is not coloured');
+	assert(!colourable(['{', long, '}'], 0, 3) && !colourable([long], 0, 1), 'a line too long to colour is coloured');
+	assert(colourable(['{', long, '}', '{'], 2, 4) && colourable([long], 0, 0), 'a line too long to colour, out of view, stops the rest');
 
 	// The copy is placed by whole-pixel line heights, the same in the script
 	// and the sheet: a fractional one drifts by tens of pixels down a file.
@@ -45602,6 +45609,13 @@ test('the JSON tab offers Apply only for an edit, says what is wrong as it is ty
 	assert(/const first = Math\.max\(0, Math\.floor\(\(top - PAD\) \/ LINE\) - 2\);/.test(src) && /first \* LINE - top/.test(src),
 		'the copy is not placed by the lines in view');
 	assert(!/innerHTML/.test(src), 'the file\u2019s text is written as markup');
+	// While a line too long to colour is in view the box shows its own text; and
+	// a line's nodes never go to one call as its arguments -- a model pasted on
+	// one line was hundreds of thousands of them, and the paint threw.
+	assert(/const coloured = colourable\(lines, first, last\);\n\t\tbox\.classList\.toggle\('is-coloured', coloured\);\n\t\tif \(!coloured\) \{ code\.replaceChildren\(\); return; \}/.test(src),
+		'a line too long to colour is drawn in the copy');
+	assert(!/\.\.\.colourLine\(/.test(src) && /for \(const \[cls, text\] of tokenise\(line\)\) frag\.append\(/.test(src),
+		'a line\u2019s nodes are spread into one call');
 	assert(/function syntaxOn\(\) \{\n\ttry \{/.test(src) && /function keepSyntax\(on\) \{\n\ttry \{/.test(src), 'storage outside a try');
 	// And the tab: the explanation that said nothing gone, the switch there,
 	// and Apply's state kept by the editor.

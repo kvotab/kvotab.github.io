@@ -229,7 +229,8 @@ export function panelTopic(key, ctx = {}) {
 				heading: 'Colour the syntax',
 				text: 'Names, strings, numbers and true, false and null each in a colour of their own. '
 					+ 'Only the lines in view are coloured, so it costs the same whatever the size of the '
-					+ 'model. The choice is remembered in this browser.',
+					+ 'model. While a line of more than 20,000 characters is in view, as a model saved on '
+					+ 'one line is, the box shows its text uncoloured. The choice is remembered in this browser.',
 			}, {
 				text: 'A file of more than 4 MB is offered rather than shown, since laying out that much '
 					+ 'text in an editable box takes the browser seconds.',

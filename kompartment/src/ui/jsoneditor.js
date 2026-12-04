@@ -20,6 +20,11 @@
  * thousand. So both boxes use `LINE`, a whole number of pixels, and the same
  * padding (`PAD`), and css/app.css declares the two together.
  *
+ * A hundred lines are not a bounded amount of text, though: a model saved
+ * without its indentation is one line of megabytes. While a line longer than
+ * `LONGEST_COLOURED` is in view there is no copy, and the box shows its own
+ * text, as it does with the colouring off.
+ *
  * THE CHECK. After a pause in typing the text is parsed, and handed to
  * `validate` -- whatever Apply would refuse. What is wrong is said under the
  * toolbar with the line and column, and Apply waits until it is put right.
@@ -73,11 +78,41 @@ export function tokenise(line) {
 	return out;
 }
 
-/** One line as coloured nodes, built rather than written as HTML: it came out of a file. */
+/**
+ * The longest line coloured, in characters. While a longer one is in view the
+ * box shows its own text, uncoloured, and there is no copy under it.
+ *
+ * A model saved without its indentation is one line, megabytes long, and
+ * pasting one in is the usual way such a file arrives. Coloured, that line was
+ * a node a token -- hundreds of thousands, made again at every scroll and
+ * keystroke -- and they went to one call as its arguments, more than the stack
+ * holds: the paint threw "Maximum call stack size exceeded", and the copy kept
+ * the text it had before, so what was seen was not what had been pasted. Nor
+ * can the copy hold such a line uncoloured. Chrome drew it at 14 million
+ * pixels long (2 million characters) but drew nothing of it at 18 million,
+ * where the box over it drew its own; and where it drew it, it laid it out
+ * afresh at every step of a scroll along it, a tenth of a second each. The
+ * box's own text costs nothing more. Nobody reads a line that long a token at
+ * a time, and Visual Studio Code stops colouring at the same length
+ * (`editor.maxTokenizationLineLength`).
+ */
+export const LONGEST_COLOURED = 20000;
+
+/** Whether lines `first` to `last` (not included) can be coloured: none of them too long to. */
+export function colourable(lines, first, last) {
+	for (let k = first; k < last; k++) if (lines[k].length > LONGEST_COLOURED) return false;
+	return true;
+}
+
+/**
+ * One line as coloured nodes, built rather than written as HTML: it came out
+ * of a file. They go into a fragment one at a time, never as the arguments of
+ * one call, which holds only so many.
+ */
 function colourLine(line) {
-	return tokenise(line).map(([cls, text]) => (cls
-		? el('span', { className: cls }, text)
-		: document.createTextNode(text)));
+	const frag = document.createDocumentFragment();
+	for (const [cls, text] of tokenise(line)) frag.append(cls ? el('span', { className: cls }, text) : text);
+	return frag;
 }
 
 // --- the check --------------------------------------------------------------
@@ -292,10 +327,16 @@ export function wireJsonEditor({ ta, box, hl, toggle, status, apply, baseline, v
 		// a scroll step shows no gap before the next frame fills it.
 		const first = Math.max(0, Math.floor((top - PAD) / LINE) - 2);
 		const last = Math.min(lines.length, first + Math.ceil(ta.clientHeight / LINE) + 5);
+		// A line too long to colour in view: the box shows its own text until
+		// the line is out of view again. Put back with the copy, in the same
+		// frame, so that no frame shows the box's text gone and no copy.
+		const coloured = colourable(lines, first, last);
+		box.classList.toggle('is-coloured', coloured);
+		if (!coloured) { code.replaceChildren(); return; }
 		const bad = problem?.kind === 'syntax' && problem.line ? problem.line - 1 : -1;
 		const frag = document.createDocumentFragment();
 		for (let k = first; k < last; k++) {
-			const row = el('span', { className: k === bad ? 'jh-line is-bad' : 'jh-line' }, ...colourLine(lines[k]), '\n');
+			const row = el('span', { className: k === bad ? 'jh-line is-bad' : 'jh-line' }, colourLine(lines[k]), '\n');
 			frag.append(row);
 		}
 		code.replaceChildren(frag);
@@ -380,7 +421,9 @@ export function wireJsonEditor({ ta, box, hl, toggle, status, apply, baseline, v
 	const setOn = (next) => {
 		on = next;
 		toggle.checked = on;
-		box.classList.toggle('is-coloured', on);
+		// Off at once; on when the paint has the copy to show, which it has not
+		// while a line too long to colour is in view.
+		if (!on) box.classList.remove('is-coloured');
 		repaint();
 	};
 	toggle.addEventListener('change', () => { setOn(toggle.checked); keepSyntax(on); });

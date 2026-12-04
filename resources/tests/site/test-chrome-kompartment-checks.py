@@ -1,6 +1,6 @@
 """Kompartment's checks on a model and its run, in the page.
 
-Seven things a reader does to check a model or read its run, each with the
+Eight things a reader does to check a model or read its run, each with the
 mouse or the keyboard where a reader would use them:
 
   - a model edited and then replaced -- an example picked from the list at the
@@ -28,6 +28,9 @@ mouse or the keyboard where a reader would use them:
     stacked chart and a row per route -- answers another nuclide and the
     slider, and reads a model in sub-systems a level up (src/sim/flows.js,
     src/ui/flowsdialog.js);
+  - the JSON tab shows a model pasted on one line, a megabyte long, as it is,
+    uncoloured, and a line too long to colour keeps the colouring off only
+    while it is in view (src/ui/jsoneditor.js);
   - and that the page raised nothing.
 
 Serve the repository and start headless Chrome (the recipe is in README.md),
@@ -366,6 +369,42 @@ async def flows(p):
             'a level up, the route inside a sub-system is not one: %r / %r' % (each, top))
 
 
+# The JSON tab as it is drawn: whether the box is coloured, the copy's rows, whether they are the lines in view, and
+# the box's own ink (transparent where the copy shows the text).
+JSON_LOOK = """(async () => { await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const box = document.querySelector('#json'), code = document.querySelector('.json-hl code');
+  const lines = box.value.split('\\n'), first = Math.max(0, Math.floor((box.scrollTop - 10) / 18) - 2);
+  return { length: box.value.length, lines: lines.length, coloured: document.querySelector('#json-box').classList.contains('is-coloured'),
+           rows: code.children.length, names: code.querySelectorAll('.jh-key').length,
+           same: [...code.children].every((r, i) => r.textContent === lines[first + i] + '\\n'), ink: getComputedStyle(box).color }; })()"""
+JSON_PASTE = """(() => { const box = document.querySelector('#json'); let m = JSON.parse(box.value); %s
+  box.value = %s; box.scrollTop = 0; box.dispatchEvent(new Event('input', {bubbles: true})); return true; })()"""
+
+
+async def one_line(p):
+    await p.open('?model=four-compartment.json')
+    await p.tab('model')
+    await p.wait("document.querySelector('#json').value.length > 10")
+    # Thirty thousand parameters more, written on one line: a megabyte of some three hundred thousand tokens, on
+    # which the paint threw "Maximum call stack size exceeded" and showed what the box had held before.
+    await p.ev(JSON_PASTE % ("m.parameters = (m.parameters || []).concat(Array.from({length: 30000}, "
+                             "(_, i) => ({name: 'pasted' + i, value: i})));", 'JSON.stringify(m)'))
+    one = await p.ev(JSON_LOOK)
+    p.check(one['length'] > 1e6 and one['lines'] == 1 and not one['coloured'] and one['rows'] == 0
+            and one['ink'] != 'rgba(0, 0, 0, 0)', 'a model on one line is not shown as it is: %r' % one)
+    # The model written out with a line too long to colour at its top: the box's own text there, and the
+    # colouring back where that line is out of view.
+    await p.ev(JSON_PASTE % ("m = Object.assign({description: ''}, m); m.description = 'A long description. '.repeat(1500);",
+                             'JSON.stringify(m, null, 2)'))
+    top = await p.ev(JSON_LOOK)
+    await p.ev("(() => { const box = document.querySelector('#json'); box.scrollTop = box.scrollHeight; "
+               "box.dispatchEvent(new Event('scroll')); return true; })()")
+    end = await p.ev(JSON_LOOK)
+    p.check(top['lines'] > 100 and not top['coloured'] and top['rows'] == 0, 'a line too long to colour is coloured: %r' % top)
+    p.check(end['coloured'] and end['rows'] > 20 and end['names'] > 0 and end['same'] and end['ink'] == 'rgba(0, 0, 0, 0)',
+            'out of its view the colouring is not back: %r' % end)
+
+
 async def main():
     version = json.load(urllib.request.urlopen('http://127.0.0.1:%d/json/version' % CDP))
     async with websockets.connect(version['webSocketDebuggerUrl'], max_size=200 * 1024 * 1024) as ws:
@@ -378,7 +417,7 @@ async def main():
         await p.cmd('Page.addScriptToEvaluateOnNewDocument', {'source': ERRORS})
         await p.cmd('Emulation.setDeviceMetricsOverride', {'width': 1500, 'height': 950, 'deviceScaleFactor': 1, 'mobile': False})
         try:
-            for step in (put_aside, name_fix, jacobian, rising, precision, check_run, flows):
+            for step in (put_aside, name_fix, jacobian, rising, precision, check_run, flows, one_line):
                 try:
                     await step(p)
                 except AssertionError as e:

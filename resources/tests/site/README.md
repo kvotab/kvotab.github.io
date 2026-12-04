@@ -1588,9 +1588,9 @@ which opens its About page, and the next press never returns.
 
 Kompartment's checks on a model and its run, in the page.
 
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-checks.py    # expect 45/45
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-checks.py    # expect 49/49
 
-Seven things a reader does to check a model or read its run. A model edited and
+Eight things a reader does to check a model or read its run. A model edited and
 then replaced by an example is put aside first: the line above the tabs names it
 and what replaced it, Bring it back opens it with the edit in it, New puts it
 aside again, an edit of the new model puts the line away, and after a reload the
@@ -1615,7 +1615,13 @@ biosphere example's account with its four transfers, answers another nuclide,
 and redraws on the slider; and a model of its own in sub-systems is offered
 each compartment and the top-level sub-systems, a level up the route inside a
 sub-system no longer one and the route between them named Near to Far
-(`src/sim/flows.js`, `src/ui/flowsdialog.js`). The windows that open small and
+(`src/sim/flows.js`, `src/ui/flowsdialog.js`). The JSON tab shows a model
+pasted on one line -- thirty thousand parameters more, a megabyte of some three
+hundred thousand tokens -- as it is, in the box's own ink with no copy under
+it, where the paint threw "Maximum call stack size exceeded" and went on
+showing the text the box had held before; and a model written out with a line
+too long to colour at its top is uncoloured there and coloured again, row for
+row, scrolled to its end (`src/ui/jsoneditor.js`). The windows that open small and
 fill later open at their full size, so their Close stays in reach. The
 buttons in the Simulation section are pressed from the script: the section
 starts folded away, and a mouse press at a folded button's place lands on the
