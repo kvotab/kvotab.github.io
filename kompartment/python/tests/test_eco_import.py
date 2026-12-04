@@ -629,6 +629,16 @@ def run_js_cases() -> List[Case]:
                             ('a byte-order mark before it', '&#xFEFF;Gone'), ('a line separator after it', 'Gone&#x2028;'))],
         # block colours: the one each block was given, and none for a type's own
         xml('colours', fx('COLOUR_XML')),
+        # sub-systems' colours, beside the group in a layout entry; a transport in its
+        # own colour and an external one in a picked one; a type nobody wrote
+        xml('sub-system colours', fx('SYSTEM_COLOUR_XML')),
+        xml('sub-system colours, a transport in its own', replace(
+            fx('SYSTEM_COLOUR_XML'), '<property name="color" type="color">-12566464</property>',
+            '<property name="color" type="color">-4144992</property>').replace(
+            '<property name="color" type="color">-4136705</property>',
+            '<property name="color" type="color">-7650029</property>')),
+        xml('sub-system colours, a type nobody wrote', replace(
+            fx('SYSTEM_COLOUR_XML'), '<sub-system-block name="Old">', '<sub-system-block name="Old" type="unheard-of">')),
         # groups: a sorting of one sub-system's blocks, kept as one; nested, holding a
         # sub-system, a transfer, a source's and a discrete one; one name twice; an empty one
         xml('groups', fx('GROUP_XML')),
@@ -1718,6 +1728,15 @@ class TheApplicationsOwnVariants(ParityCase):
             'compartments:Off': '#404040', 'compartments:Near.Pond': '#ffafaf', 'expressions:Near.Grey': '#c0c0c0',
             'expressions:Choice': '#ffff00', 'transfers:Flow': '#0000ff', 'transfers:Near.Out': '#ffff00',
             'transfers:Near.Out_absolute': '#ffff00', 'functions:Twice': '#ff6699', 'events:Dump': '#00ff00'})
+        # A sub-system's comes with it into its layout entry, beside its group; a kind's own,
+        # the lighter grey of a group it was, and a group's own do not.
+        kept = {'Near': {'color': '#ff0000'}, 'Near.Farm': {'group': 'Wells', 'color': '#0000ff'},
+                'Near.Shed': {'group': 'Wells'}, 'Old': {'color': '#ffafaf'}}
+        self.assertEqual(by['sub-system colours']['project']['layout'], {**kept, 'Chain': {'color': '#404040'}})
+        self.assertEqual(by['sub-system colours, a transport in its own']['project']['layout'],
+                         {**kept, 'Library': {'color': '#8b4513'}})
+        self.assertEqual(by['sub-system colours, a type nobody wrote']['project']['layout'],
+                         {**kept, 'Chain': {'color': '#404040'}})
 
 
 @needs_app

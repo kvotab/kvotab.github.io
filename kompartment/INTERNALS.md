@@ -1110,9 +1110,8 @@ reads with the line breaks it had (it reads the other too, joining its lines).
 
 ### Not mapped
 
-The other ~20 block types, and presentation state other than a block's
-colour: a sub-system's colour (see *A sub-system's colour*) is neither read
-from a `.eco` file nor written to one. Scenarios and
+The other ~20 block types, and presentation state other than a block's or a
+sub-system's colour. Scenarios and
 the probabilistic settings are read (see *Scenarios* below, and the Guide);
 sub-systems are read too, transports included -- see
 "Transport sub-systems" -- and the *external* flavour is read as an ordinary
@@ -1955,9 +1954,30 @@ and **Paste format** take a sub-system's colour too: its format (`formatOf`) is
 sub-system is drawn as, and `applyFormat` puts a colour, and nothing else, on
 a sub-system.
 
+**In an Ecolego project.** Ecolego keeps a sub-system's colour as it keeps a
+block's, and every importer reads it the way it reads a block's (`blockColour`
+in `src/io/eco.js`, with its ports in the Python, Julia and C++ packages) into
+the sub-system's layout entry, after the group the sub-system sits in. A colour
+Ecolego gives a sub-system of its own accord is none: grey for a plain one, a
+yellowish grey for a transport, pale blue for an external one -- and, for a
+plain one, the lighter grey a group has, which a group Ecolego turns into a
+sub-system keeps (120 sub-systems in six of the projects read here, every time
+beside ones in the plain grey). A group's colour is not read: none of the
+groups in those projects has one but the two greys. Of the 373 project files
+read here, 78 have sub-systems in colours picked for them, 4,815 in all, 1,439
+of them transports in a dark grey of their author's; the application and the
+Python package read every one of the 373 the same. The export writes a sub-system's colour where Ecolego reads
+it (`writeHierarchy` in `src/io/ecoexport.js`, and the Python package's, byte
+for byte); one given other than as `#rrggbb` or `#rgb` is counted in the
+report's line about the diagram. Checked in Ecolego itself: each colour of the
+export fixture `SYSTEM_COLOURS` is the one Ecolego reads, the project opens
+with no error and can run, and its runs agree with this tool's.
+
 Tested in `test/run.js` (the entry through rename, move, auto-layout, copy and
-delete; the formats both ways; `colorsInUse`; the menu) and by
-resources/tests/site/test-chrome-kompartment-system-colour.py.
+delete; the formats both ways; `colorsInUse`; the menu; the import of
+`SYSTEM_COLOUR_XML` and the export of `SYSTEM_COLOURS`, read back), by the
+Python package's import and export parity tests, the Julia and C++ importer
+fixtures, and resources/tests/site/test-chrome-kompartment-system-colour.py.
 
 ## Deleting a large sub-system
 

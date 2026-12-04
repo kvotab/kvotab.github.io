@@ -796,4 +796,51 @@ export const GROUPS = {
 	layout: { 'Basin.Inner': { group: 'Wells' } },
 };
 
-export const EXPORT_MODELS = { EVERY_KIND, TRANSPORT, SWITCHES, SCENARIO_ONLY, NO_EQUIVALENT, PER_INDEX_DIRECTION, FARFIELD_PATHS, SPELLING, DISCRETE, COLOURS, GROUPS };
+/**
+ * Sub-systems' colours, as Ecolego keeps them: Java's packed RGB in the
+ * `color` property of the sub-system's own block, as a block's. One in a
+ * colour; one inside it, in a group, in another (`#rgb`); a transport in a
+ * third; one in the grey Ecolego gives a sub-system of its own accord, which
+ * goes out and an import takes for none; one named (`tomato`), which has no
+ * Ecolego spelling and is counted in the report; and one with none, which
+ * goes out with none. Where each is drawn is in its layout entry beside its
+ * colour, and is not written.
+ */
+export const SYSTEM_COLOURS = {
+	name: 'Sub-system colours',
+	nuclides: ['I-129'],
+	simulation: { start_time: 0, end_time: 100, output_points: 20, spacing: 'linear', solver: 'dp45', rtol: 1e-8, abstol: 1e-12, time_unit: 'year' },
+	systems: ['Basin', 'Basin.Inner', 'Grey', 'Named', 'Plain', 'Column'],
+	transports: ['Column'],
+	groups: [{ name: 'Wells', system: 'Basin' }],
+	compartments: [
+		{ name: 'Lake', system: 'Basin', index_lists: [], unit: 'Bq', initial: '100' },
+		{ name: 'Sump', system: 'Basin.Inner', index_lists: [], unit: 'Bq', initial: '0' },
+		{ name: 'Begin', system: 'Column', transport: 'begin', index_lists: [], unit: 'Bq', initial: '0' },
+		{ name: 'End', system: 'Column', transport: 'end', index_lists: [], unit: 'Bq', initial: '0' },
+		{ name: 'Pool', system: 'Grey', index_lists: [], unit: 'Bq', initial: '0' },
+	],
+	expressions: [
+		{ name: 'N', system: 'Column', transport: 'number', index_lists: [], equation: '3' },
+		{ name: 'i', system: 'Column', transport: 'counter', index_lists: [], equation: '1' },
+	],
+	transfers: [
+		{ name: 'Drain', system: 'Basin', from: 'Basin.Lake', to: 'Basin.Inner.Sump', index_lists: [], rate: '0.1' },
+		{ name: 'Feed', system: 'Basin.Inner', from: 'Basin.Inner.Sump', to: 'Column.Begin', index_lists: [], rate: '0.2' },
+		{ name: 'Down', system: 'Column', from: 'Column.Begin', to: 'Column.End', index_lists: [], rate: '0.3' },
+		{ name: 'Out', system: 'Column', from: 'Column.End', to: 'Grey.Pool', index_lists: [], rate: '0.4' },
+	],
+	layout: {
+		Basin: { x: 100, y: 100, color: '#2E8B57' },
+		'Basin.Inner': { x: 40, y: 60, group: 'Wells', color: '#abc' },
+		Column: { x: 400, y: 100, color: '#8b4513' },
+		Grey: { x: 700, y: 100, color: '#c0c0c0' },
+		Named: { x: 100, y: 400, color: 'tomato' },
+		Plain: { x: 400, y: 400 },
+	},
+};
+
+export const EXPORT_MODELS = {
+	EVERY_KIND, TRANSPORT, SWITCHES, SCENARIO_ONLY, NO_EQUIVALENT, PER_INDEX_DIRECTION, FARFIELD_PATHS, SPELLING, DISCRETE,
+	COLOURS, GROUPS, SYSTEM_COLOURS,
+};

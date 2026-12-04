@@ -2536,6 +2536,11 @@ function writeHierarchy(w, ctx) {
 		w.cdata('guid', guidFor(ctx.projectName, `system:${path}`));
 		if (item.up) w.text('sub-system', idOf(item.up));
 		w.text('enabled', off.has(path) ? 'false' : 'true');
+		// Its colour, the property Ecolego keeps a sub-system's in as it keeps
+		// a block's (`writeCommon`). None of its own is left to Ecolego's.
+		const own = systemColourOf(raw, path);
+		const colour = own == null ? null : ecoColour(own);
+		if (colour != null) w.text('property', colour, [['name', 'color'], ['type', 'color']]);
 		w.close('sub-system-block');
 	};
 	const written = new Set(['']);
@@ -2675,6 +2680,18 @@ function writeCommon(w, ctx, block, q, collection = null, home = undefined) {
 	// hold is counted in the report with the rest of the diagram.
 	const colour = block.color == null || block.color === '' ? null : ecoColour(block.color);
 	if (colour != null) w.text('property', colour, [['name', 'color'], ['type', 'color']]);
+}
+
+/**
+ * A sub-system's own colour, as the model holds it in its layout entry
+ * (`systemColor` in ../domain/edit.js), or null when it has none.
+ */
+function systemColourOf(raw, path) {
+	const layout = raw.layout;
+	if (!layout || typeof layout !== 'object' || !Object.prototype.hasOwnProperty.call(layout, path)) return null;
+	const entry = layout[path];
+	if (!entry || typeof entry !== 'object') return null;
+	return entry.color == null || entry.color === '' ? null : entry.color;
 }
 
 /**
@@ -3346,12 +3363,17 @@ function writeSimulation(w, raw, ctx) {
 	}
 	// The diagram is not the model -- the importer does not read Ecolego's
 	// layout either -- so it is a line in the report rather than a loss. Block
-	// colours go out as Ecolego's own (`writeCommon`); only one written some
-	// other way than `#rrggbb`, which Ecolego cannot hold, is said here.
+	// and sub-system colours go out as Ecolego's own (`writeCommon`,
+	// `writeHierarchy`); only one written some other way than `#rrggbb`, which
+	// Ecolego cannot hold, is said here.
 	const drawn = (v) => !!v && typeof v === 'object' && (Array.isArray(v) ? v.length > 0 : Object.keys(v).length > 0);
 	const colours = ALL_COLLECTIONS.reduce((n, collection) => n + (Array.isArray(raw[collection]) ? raw[collection] : [])
 		.filter((b) => b && typeof b === 'object' && !ctx.skippedBlocks.has(qnameOf(b))
-			&& b.color != null && b.color !== '' && ecoColour(b.color) == null).length, 0);
+			&& b.color != null && b.color !== '' && ecoColour(b.color) == null).length, 0)
+		+ ctx.systemPathsList().filter((path) => {
+			const own = systemColourOf(raw, path);
+			return own != null && ecoColour(own) == null;
+		}).length;
 	const diagram = [
 		drawn(raw.layout) ? 'its layout' : null,
 		drawn(raw.shapes) ? 'the shapes drawn on it' : null,

@@ -2562,6 +2562,12 @@ def _write_hierarchy(w: _XmlWriter, ctx: _Context) -> None:
         if item['up']:
             w.text('sub-system', id_of(item['up']))
         w.text('enabled', 'false' if path in off else 'true')
+        # Its colour, the property Ecolego keeps a sub-system's in as it keeps
+        # a block's (``_write_common``). None of its own is left to Ecolego's.
+        own = _system_colour_of(raw, path)
+        written = None if own is None else _eco_colour(own)
+        if written is not None:
+            w.text('property', written, [('name', 'color'), ('type', 'color')])
         w.close('sub-system-block')
 
     written = {''}
@@ -2700,6 +2706,20 @@ _HEX_COLOUR = re.compile('#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})')
 def _has_colour(v: Any) -> bool:
     """``v != null && v !== ''``: a colour given, whatever it says."""
     return not _nullish(v) and not (isinstance(v, str) and v == '')
+
+
+def _system_colour_of(raw: Mapping[str, Any], path: str) -> Any:
+    """A sub-system's own colour, as the model holds it in its layout entry
+    (``systemColor`` in ``src/domain/edit.js``), or ``None`` when it has none
+    (``systemColourOf``)."""
+    layout = raw.get('layout')
+    if not isinstance(layout, dict) or path not in layout:
+        return None
+    entry = layout[path]
+    if not isinstance(entry, dict):
+        return None
+    colour = entry.get('color', _UNDEF)
+    return colour if _has_colour(colour) else None
 
 
 def _eco_colour(value: Any) -> Optional[str]:
@@ -3331,11 +3351,16 @@ def _write_simulation(w: _XmlWriter, raw: Dict[str, Any], ctx: _Context) -> None
     def drawn(v: Any) -> bool:
         return isinstance(v, (dict, list)) and len(v) > 0
 
-    # Block colours go out as Ecolego's own (``_write_common``); only one
-    # written some other way than #rrggbb, which Ecolego cannot hold, is said.
+    # Block and sub-system colours go out as Ecolego's own (``_write_common``,
+    # ``_write_hierarchy``); only one written some other way than #rrggbb,
+    # which Ecolego cannot hold, is said.
     colours = sum(1 for collection in ALL_COLLECTIONS for b in _list(raw.get(collection))
                   if isinstance(b, dict) and _qname_of(b) not in ctx.skipped_blocks
                   and _has_colour(b.get('color', _UNDEF)) and _eco_colour(b['color']) is None)
+    for path in ctx.system_paths_list():
+        own = _system_colour_of(raw, path)
+        if own is not None and _eco_colour(own) is None:
+            colours += 1
     diagram = [part for part in (
         'its layout' if drawn(raw.get('layout')) else None,
         'the shapes drawn on it' if drawn(raw.get('shapes')) else None,

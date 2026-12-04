@@ -235,10 +235,10 @@ index(name, id; enabled=nothing) = "<index name=\"$name\"" * (enabled === nothin
 ilist(name, id, indices; predefined=nothing, inner="") =
     "<index-list" * (name === nothing ? "" : " name=\"$name\"") * "><id>$id</id>" *
     (predefined === nothing ? "" : property("predefined-type", predefined)) * join(indices) * inner * "</index-list>"
-subsystem(name, id; parent=nothing, type=nothing, enabled=nothing) =
+subsystem(name, id; parent=nothing, type=nothing, enabled=nothing, body="") =
     "<sub-system-block" * (name === nothing ? "" : " name=\"$name\"") * (type === nothing ? "" : " type=\"$type\"") * ">" *
     (id === nothing ? "" : "<id>$id</id>") * (parent === nothing ? "" : "<sub-system>$parent</sub-system>") *
-    (enabled === nothing ? "" : "<enabled>$enabled</enabled>") * "</sub-system-block>"
+    (enabled === nothing ? "" : "<enabled>$enabled</enabled>") * body * "</sub-system-block>"
 settings(inner; start=0, stop=1000) = "<simulation-settings><start-time>$start</start-time><end-time>$stop</end-time>$inner</simulation-settings>"
 
 function model(; properties=props(), functions="", materials="", lists="", decay="", hierarchy="", blocks="",
@@ -550,6 +550,28 @@ xcase("groups", full_model(; hierarchy=GROUPS, blocks_extra=
     comp("discrete-event", "Tick", "n.tk"; sub="n",
          entries=[entry("discrete-event", tag("first-expression", "time") * tag("second-expression", "5"))]) *
     transfer("Dump", "n.dm", "n.p", "n.l", "1"; sub="n.d", donor="true", per=[entry("transfer", tag("transfer-event", "Tick"))])))
+
+# Sub-systems' colours, read as a block's, into the layout entry beside the group: one picked and
+# shown, a plain one's grey and a group's lighter grey (what a group made into a sub-system keeps),
+# one switched off, Ecolego 5's element, one Java would not read, an external one and a transport
+# each in its own and in one picked, a type nobody wrote in the plain grey and in another; a group
+# in a colour, which is not read, holding one in a colour and one in the plain grey.
+const COLOURED = subsystem(nothing, nothing) *
+                 subsystem("Near", "n"; body=colour("-65536") * shown("true")) * subsystem("Far", "f"; body=colour("-4144960")) *
+                 subsystem("Wells", "n.w"; parent="n", type="group", body=colour("-16711936")) *
+                 subsystem("Farm", "n.f"; parent="n.w", body=colour("-16776961")) *
+                 subsystem("Shed", "n.s"; parent="n.w", body=colour("-4144960")) *
+                 subsystem("Was a group", "wg"; body=colour("-2039584")) *
+                 subsystem("Unfilled", "u"; body=colour("-65536") * shown("false")) *
+                 subsystem("Old", "o"; body="<color>-20561</color><color-visible>TRUE</color-visible>") *
+                 subsystem("Hex", "h"; body=colour("#00ff00")) *
+                 subsystem("Library", "l"; type="external", body=colour("-4136705")) *
+                 subsystem("Picked library", "pl"; type="external", body=colour("-7650029")) *
+                 subsystem("Chain", "c"; type="transport", body=colour("-12566464")) *
+                 subsystem("Plain chain", "pc"; type="transport", body=colour("-4144992")) *
+                 subsystem("Odd", "od"; type="unheard-of", body=colour("-4144960")) *
+                 subsystem("Odd picked", "op"; type="unheard-of", body=colour("-16711681"))
+xcase("sub-system colours", full_model(; hierarchy=COLOURED, blocks_extra=compartment("Soil", "n.f.s"; sub="n.f")))
 
 # Sub-system interfaces.
 iface(type, name, id, objs; sub=nothing, enabled=nothing) =

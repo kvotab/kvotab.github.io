@@ -65,6 +65,7 @@ async function answer(req) {
 				TRANSFER_EVENT_XML: fixture.TRANSFER_EVENT_XML,
 				COLOUR_XML: fixture.COLOUR_XML,
 				GROUP_XML: fixture.GROUP_XML,
+				SYSTEM_COLOUR_XML: fixture.SYSTEM_COLOUR_XML,
 			};
 		case 'xml':
 			return imported(() => eco.importModelXML(req.text, meta(req)));

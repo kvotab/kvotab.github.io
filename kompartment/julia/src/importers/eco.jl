@@ -258,7 +258,10 @@ const _ECO_DONOR_DEFAULT = Dict("transfer" => false, "transfer-coefficient" => t
 """The colours Ecolego gives a new block of each type, as `#rrggbb`: a block
 still in one was never given a colour, and takes this tool's for its kind. A
 transfer has two, since Ecolego 6 keeps the old transfer coefficients' green on
-the transfers it reads them as. `DEFAULT_COLOURS` in `src/io/eco.js`."""
+the transfers it reads them as. A sub-system has one by its kind
+(`_ECO_SYSTEM_COLOUR_TYPE`), and a plain one two, since a group made into a
+sub-system keeps the group's lighter grey. `DEFAULT_COLOURS` in
+`src/io/eco.js`."""
 const _ECO_DEFAULT_COLOURS = Dict{String,Vector{String}}(
     "compartment" => ["#c0ffc0"],
     "transport-begin" => ["#c0ffc0"],
@@ -282,7 +285,15 @@ const _ECO_DEFAULT_COLOURS = Dict{String,Vector{String}}(
     "select" => ["#c0e0ff"],
     "transfer" => ["#c0ffc0", "#80ff80"],
     "transfer-coefficient" => ["#c0ffc0", "#80ff80"],
+    "sub-system" => ["#c0c0c0", "#e0e0e0"],
+    "transport-sub-system" => ["#c0c0a0"],
+    "external-sub-system" => ["#c0e0ff"],
 )
+
+"""The `_ECO_DEFAULT_COLOURS` entry a `sub-system-block` is read against, by its
+`type`: a transport's and an external one's own, and the plain one's for
+anything else. `SYSTEM_COLOUR_TYPE` in `src/io/eco.js`."""
+const _ECO_SYSTEM_COLOUR_TYPE = Dict("transport" => "transport-sub-system", "external" => "external-sub-system")
 
 # The colour a block was given in Ecolego, as `#rrggbb`, or `nothing` when it
 # was given none: its colour switched off, not a number Java's `Integer.valueOf`
@@ -1338,7 +1349,9 @@ function _eco_read_hierarchy(data_model::EcoXMLNode, project::JDict, names::_Eco
 
     groups = Any[]
     group_names = Dict{String,Set{String}}()
-    grouped = Tuple{String,String}[]
+    # Each sub-system's layout entry, where it has anything to say: the group
+    # it is in, and its colour.
+    entries = Tuple{String,JDict}[]
     for el in _eco_children(model, "sub-system-block")
         sid = _eco_child_text(el, "id")
         original = _eco_attr(el, "name")
@@ -1383,17 +1396,21 @@ function _eco_read_hierarchy(data_model::EcoXMLNode, project::JDict, names::_Eco
         push!(systems, path)
         kind == "transport" && push!(transports, path)
         _eco_child_bool(el, "enabled", true) || push!(disabled_paths, path)
-        in_group === nothing || push!(grouped, (path, in_group[2]))
+        entry = JDict()
+        in_group === nothing || (entry["group"] = in_group[2])
+        colour = _eco_block_colour(el, get(_ECO_SYSTEM_COLOUR_TYPE, kind, "sub-system"))
+        colour === nothing || (entry["color"] = colour)
+        isempty(entry) || push!(entries, (path, entry))
     end
 
     isempty(systems) || (project["systems"] = Any[systems...])
     isempty(transports) || (project["transports"] = Any[transports...])
     isempty(disabled_paths) || (project["disabled_systems"] = Any[disabled_paths...])
     isempty(groups) || (project["groups"] = groups)
-    if !isempty(grouped)
+    if !isempty(entries)
         layout = JDict()
-        for (path, name) in grouped
-            layout[path] = JDict("group" => name)
+        for (path, entry) in entries
+            layout[path] = entry
         end
         project["layout"] = layout
     end

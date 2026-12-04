@@ -150,7 +150,9 @@ DONOR_DEFAULT = {'transfer': False, 'transfer-coefficient': True}
 #: The colours Ecolego gives a new block of each type, as ``#rrggbb``: a block
 #: still in one was never given a colour, and takes this tool's for its kind.
 #: A transfer has two, since Ecolego 6 keeps the old transfer coefficients'
-#: green on the transfers it reads them as. ``DEFAULT_COLOURS`` in
+#: green on the transfers it reads them as. A sub-system has one by its kind
+#: (``SYSTEM_COLOUR_TYPE``), and a plain one two, since a group made into a
+#: sub-system keeps the group's lighter grey. ``DEFAULT_COLOURS`` in
 #: ``src/io/eco.js``.
 DEFAULT_COLOURS = {
     'compartment': ('#c0ffc0',),
@@ -175,7 +177,15 @@ DEFAULT_COLOURS = {
     'select': ('#c0e0ff',),
     'transfer': ('#c0ffc0', '#80ff80'),
     'transfer-coefficient': ('#c0ffc0', '#80ff80'),
+    'sub-system': ('#c0c0c0', '#e0e0e0'),
+    'transport-sub-system': ('#c0c0a0',),
+    'external-sub-system': ('#c0e0ff',),
 }
+
+#: The ``DEFAULT_COLOURS`` entry a ``sub-system-block`` is read against, by its
+#: ``type``: a transport's and an external one's own, and the plain one's for
+#: anything else. ``SYSTEM_COLOUR_TYPE`` in ``src/io/eco.js``.
+SYSTEM_COLOUR_TYPE = {'transport': 'transport-sub-system', 'external': 'external-sub-system'}
 
 _JAVA_INT = re.compile('[+-]?[0-9]+')
 
@@ -1230,8 +1240,9 @@ def _read_hierarchy(data_model: Node, project: Dict[str, Any], names: _NameMappe
 
     A sub-system is a namespace and gives its blocks a path; a *group* is no
     namespace and comes across as one of this tool's groups, of the sub-system
-    around it, a sub-system in one saying so in its layout entry; a *transport*
-    is marked; one the file switches off is carried as switched off.
+    around it, a sub-system in one saying so in its layout entry, as does a
+    sub-system's colour (``_block_colour``); a *transport* is marked; one the
+    file switches off is carried as switched off.
     ``readHierarchy`` in ``src/io/eco.js``.
     """
     model = child(data_model, 'hierarchy-model')
@@ -1248,7 +1259,9 @@ def _read_hierarchy(data_model: Node, project: Dict[str, Any], names: _NameMappe
 
     groups: List[Dict[str, Any]] = []
     group_names: Dict[str, Set[str]] = {}
-    grouped: List[Tuple[str, str]] = []
+    # Each sub-system's layout entry, where it has anything to say: the group
+    # it is in, and its colour.
+    entries: List[Tuple[str, Dict[str, Any]]] = []
     for el in children(model, 'sub-system-block'):
         sid = child_text(el, 'id')
         original = el.attrs.get('name')
@@ -1297,8 +1310,14 @@ def _read_hierarchy(data_model: Node, project: Dict[str, Any], names: _NameMappe
             transports.append(path)
         if not child_bool(el, 'enabled', True):
             disabled_paths.append(path)
+        entry: Dict[str, Any] = {}
         if in_group is not None:
-            grouped.append((path, in_group['name']))
+            entry['group'] = in_group['name']
+        colour = _block_colour(el, SYSTEM_COLOUR_TYPE.get(kind, 'sub-system'))
+        if colour:
+            entry['color'] = colour
+        if entry:
+            entries.append((path, entry))
 
     if systems:
         project['systems'] = systems
@@ -1308,8 +1327,8 @@ def _read_hierarchy(data_model: Node, project: Dict[str, Any], names: _NameMappe
         project['disabled_systems'] = disabled_paths
     if groups:
         project['groups'] = groups
-    if grouped:
-        project['layout'] = {path: {'group': name} for path, name in grouped}
+    if entries:
+        project['layout'] = {path: entry for path, entry in entries}
     return out
 
 

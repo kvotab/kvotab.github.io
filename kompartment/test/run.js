@@ -63,7 +63,7 @@ import { importModelXML, importEcoFile, ImportError } from '../src/io/eco.js';
 import {
 	makeZip, MODEL_XML, VIEWS_XML, REAL_SHAPES_XML, SHEET_XML, toUtf16BE, TRANSPORT_XML,
 	GENERAL_VARIABLE_XML, STORED_MODEL_XML, STORED, storedRunFiles, TRANSFER_EVENT_XML, COLOUR_XML,
-	GROUP_XML,
+	GROUP_XML, SYSTEM_COLOUR_XML,
 } from './eco-fixture.js';
 import { expandTransports } from '../src/sim/transport.js';
 import {
@@ -16379,6 +16379,37 @@ test('an imported block keeps the colour it was given in Ecolego, and one in its
 	'a colour moved a number');
 });
 
+test('an imported sub-system keeps the colour it was given in Ecolego, in its layout entry beside its group', async () => {
+	// A sub-system carries a colour as a block does: its kind's own until
+	// somebody picks another, and only a picked one comes across. A plain
+	// one's grey and the lighter grey of the group it may once have been, a
+	// transport's and an external one's own, a colour switched off and one
+	// Java would not read give none; a group's colour is not read at all.
+	const { project, report } = importModelXML(SYSTEM_COLOUR_XML);
+	assert(JSON.stringify(project.layout) === JSON.stringify({
+		Near: { color: '#ff0000' },
+		'Near.Farm': { group: 'Wells', color: '#0000ff' },
+		'Near.Shed': { group: 'Wells' },
+		Old: { color: '#ffafaf' },
+		Chain: { color: '#404040' },
+	}), JSON.stringify(project.layout));
+	assert(JSON.stringify(project.groups) === '[{"name":"Wells","system":"Near"}]', JSON.stringify(project.groups));
+	assert(JSON.stringify(project.transports) === '["Chain"]', JSON.stringify(project.transports));
+	assert(!JSON.stringify(report.warnings).includes('colo'), JSON.stringify(report.warnings));
+	// Opened, it is the colour drawn, and it moves no number.
+	const fx = await import('./eco-export-fixture.js');
+	const opened = fx.openedModel(project);
+	assert(ed.systemColor(opened, 'Chain') === '#404040' && ed.systemColor(opened, 'Near.Farm') === '#0000ff'
+		&& ed.systemColor(opened, 'Far') === null && ed.systemColor(opened, 'Was_a_group') === null,
+	JSON.stringify(opened.layout));
+	const r = run(opened);
+	const plain = run(fx.openedModel(importModelXML(SYSTEM_COLOUR_XML.replace(
+		/<property name="color" type="color">[^<]*<\/property>|<color>[^<]*<\/color>/g, '')).project));
+	assert(r.t.length > 2 && JSON.stringify(Array.from(r.y ?? [])) === JSON.stringify(Array.from(plain.y ?? []))
+		&& r.outputs().every((o, i) => JSON.stringify(Array.from(r.series(o))) === JSON.stringify(Array.from(plain.series(plain.outputs()[i])))),
+	'a colour moved a number');
+});
+
 test('an assessment’s stored runs come in beside the model, as each Ecolego wrote them', async () => {
 	// An .eas carries the runs Ecolego made of its model, and they come in
 	// beside it, labelled as this tool labels its own series, for the Chart
@@ -25304,6 +25335,39 @@ await (async () => {
 		// A model whose colours all go out says nothing about them.
 		const allHex = (await eco.exportEco({ ...fx.COLOURS, compartments: fx.COLOURS.compartments.filter((c) => c.name !== 'Store'),
 			transfers: fx.COLOURS.transfers.filter((t) => t.name !== 'Into_rock') })).report;
+		assert(!allHex.warnings.some((w) => /colour/.test(w)), JSON.stringify(allHex.warnings));
+	});
+
+	test('a sub-system’s colour goes out as Ecolego keeps one, and an import brings it back', async () => {
+		// The `color` property of the sub-system's own block, as a block's:
+		// Java's packed RGB, opaque. A named colour has no Ecolego spelling,
+		// and is said with the block colours that have none.
+		const out = await eco.exportEco(fx.SYSTEM_COLOURS);
+		const root = parseXML(out.xml);
+		const blocks = children(child(root, 'hierarchy-model'), 'sub-system-block');
+		const colourOf = (id) => {
+			const el = blocks.find((b) => childText(b, 'id') === id);
+			const p = el ? children(el, 'property').find((x) => x.attrs.name === 'color') : null;
+			return el ? (p ? `${p.attrs.type} ${p.text.trim()}` : null) : 'not written';
+		};
+		const written = {
+			Basin: 'color -13726889', 'Basin.Inner': 'color -5588020', Column: 'color -7650029',
+			Grey: 'color -4144960', Named: null, Plain: null,
+		};
+		sameText(Object.fromEntries(Object.keys(written).map((id) => [id, colourOf(id)])), written, 'the colours written');
+		assert(out.report.warnings.some((w) => w.startsWith('The diagram is this tool’s own and is not written '
+			+ '(its layout, 1 colour not given as #rrggbb)')), JSON.stringify(out.report.warnings));
+		// Read back, each is the sub-system's colour again, beside its group,
+		// in the order the file has them -- one in a group after the group;
+		// the grey Ecolego gives a sub-system of its own accord comes back as
+		// none, as from any Ecolego file.
+		const back = (await importEcoFile(out.bytes)).project;
+		sameText(back.layout, {
+			Basin: { color: '#2e8b57' }, Column: { color: '#8b4513' }, 'Basin.Inner': { group: 'Wells', color: '#aabbcc' },
+		}, 'the colours read back');
+		// A model whose colours all go out says nothing about them.
+		const { Named: _named, ...rest } = fx.SYSTEM_COLOURS.layout;
+		const allHex = (await eco.exportEco({ ...fx.SYSTEM_COLOURS, layout: { ...rest, Named: { x: 100, y: 400 } } })).report;
 		assert(!allHex.warnings.some((w) => /colour/.test(w)), JSON.stringify(allHex.warnings));
 	});
 

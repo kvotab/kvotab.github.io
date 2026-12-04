@@ -201,6 +201,14 @@ const DONOR_DEFAULT = lookup({ transfer: false, 'transfer-coefficient': true });
  * in today's green and 46 in colours their author chose. Neither green was a
  * choice -- one project has 649 transfer coefficients, every one of them in
  * the old green.
+ *
+ * A sub-system has one too, by its kind (`SYSTEM_COLOUR_TYPE`): grey for a
+ * plain one, a yellowish grey for a transport, pale blue for an external one.
+ * A plain one has two. Ecolego makes a sub-system of a group, and a group of a
+ * sub-system, keeping the colour it had, and the group's lighter grey is on 120
+ * sub-systems in six of the projects here, every time beside sub-systems in
+ * the plain grey; the plain grey is on five groups. A group's own colour is
+ * not read: no group in those files has one but those two greys.
  */
 const DEFAULT_COLOURS = lookup({
 	compartment: ['#c0ffc0'],
@@ -225,7 +233,17 @@ const DEFAULT_COLOURS = lookup({
 	select: ['#c0e0ff'],
 	transfer: ['#c0ffc0', '#80ff80'],
 	'transfer-coefficient': ['#c0ffc0', '#80ff80'],
+	'sub-system': ['#c0c0c0', '#e0e0e0'],
+	'transport-sub-system': ['#c0c0a0'],
+	'external-sub-system': ['#c0e0ff'],
 });
+
+/**
+ * The `DEFAULT_COLOURS` entry a `sub-system-block` is read against, by its
+ * `type`: a transport's and an external one's own, and the plain one's for
+ * anything else.
+ */
+const SYSTEM_COLOUR_TYPE = lookup({ transport: 'transport-sub-system', external: 'external-sub-system' });
 
 /**
  * The colour a block was given in Ecolego, or null when it was given none.
@@ -1358,7 +1376,8 @@ function keyName(raw, what, report) {
  * file already say, and it comes across as what it is: one of this tool's
  * groups, of the sub-system around it (see ../domain/groups.js). Its blocks say
  * so as `group` (see `readBlocks`); a sub-system in one says so in its layout
- * entry, a sub-system having no object of its own. A group's name is tidied
+ * entry, a sub-system having no object of its own, and so does a sub-system's
+ * colour, where it was given one (`blockColour`). A group's name is tidied
  * into an identifier as a block's is, and numbered if two groups of one
  * sub-system would share one; no equation can name a group, so nothing has to
  * be rewritten to follow it.
@@ -1386,7 +1405,9 @@ function readHierarchy(dataModel, project, names, report) {
 
 	const groups = [];
 	const groupNames = new Map();
-	const grouped = [];
+	// Each sub-system's layout entry, where it has anything to say: the group
+	// it is in, and its colour.
+	const entries = [];
 	for (const el of children(model, 'sub-system-block')) {
 		const id = childText(el, 'id');
 		const original = el.attrs.name;
@@ -1429,7 +1450,11 @@ function readHierarchy(dataModel, project, names, report) {
 		systems.push(path);
 		if (kind === 'transport') transports.push(path);
 		if (!childBool(el, 'enabled', true)) disabledPaths.push(path);
-		if (inGroup) grouped.push([path, inGroup.name]);
+		const entry = {};
+		if (inGroup) entry.group = inGroup.name;
+		const colour = blockColour(el, SYSTEM_COLOUR_TYPE[kind] ?? 'sub-system');
+		if (colour) entry.color = colour;
+		if (Object.keys(entry).length) entries.push([path, entry]);
 	}
 
 	if (systems.length) project.systems = systems;
@@ -1439,9 +1464,9 @@ function readHierarchy(dataModel, project, names, report) {
 	// Ecolego, so turning the sub-system back on is one click here as there.
 	if (disabledPaths.length) project.disabled_systems = disabledPaths;
 	if (groups.length) project.groups = groups;
-	if (grouped.length) {
+	if (entries.length) {
 		project.layout = {};
-		for (const [path, name] of grouped) project.layout[path] = { group: name };
+		for (const [path, entry] of entries) project.layout[path] = entry;
 	}
 	return { pathById, systems, disabledPaths, transports, groupById };
 }

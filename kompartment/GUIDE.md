@@ -4997,10 +4997,13 @@ reads the same way here. A block still in the colour Ecolego gives every block
 of its type was never given one, and takes this tool's colour for its kind,
 which follows the theme; so does a block whose colour is switched off in
 Ecolego, and a transfer in the green that older versions gave a transfer
-coefficient. A discrete transfer's colour goes onto the event it becomes.
-Sub-systems, sources and sinks have nothing here to carry one. Once imported, a
-colour is the block's own **Appearance** setting, to change or clear like any
-other.
+coefficient. A discrete transfer's colour goes onto the event it becomes. A
+sub-system's comes across onto the sub-system, its node and its tile, unless it
+is the grey Ecolego gives every sub-system (or the lighter grey of a group the
+sub-system was made from), a transport's own or an external sub-system's own; a
+group's colour is not read. Sources and sinks have nothing here to carry one.
+Once imported, a colour is the block's own **Appearance** setting, or the
+sub-system's **Colour**, to change or clear like any other.
 
 An import always shows a report: what came across, what was renamed (Ecolego
 names may contain spaces, which this tool's identifiers cannot), and above all
@@ -5451,8 +5454,9 @@ filed in another group; a transfer from outside the model goes out in its own
 group, with the source Ecolego feeds it from. **Block colours are written**, as
 Ecolego keeps a colour, so Ecolego draws each block in it and an import brings
 it back: a node's on the block, a transfer's and an inflow's on the connection,
-an event's on each discrete transfer it becomes, and a far-field pathway's on
-the expression that carries its name. A colour is written when it is given as
+an event's on each discrete transfer it becomes, a far-field pathway's on the
+expression that carries its name, and a sub-system's on the sub-system. A
+colour is written when it is given as
 `#rrggbb` or `#rgb`, which is how the colour picker gives one; one given any
 other way (a colour name, say) is left out and counted in the same line. So is an app laid out on the model (see
 [Apps on a model](#apps-on-a-model)): an Ecolego project has nothing to hold

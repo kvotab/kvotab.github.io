@@ -995,6 +995,106 @@ export const GROUP_XML = `<?xml version="1.0" encoding="UTF-8"?>
 	</simulation-settings>
 </data-model>`;
 
+/**
+ * Sub-systems in colours, as `blockColour` reads a block's: one picked (red,
+ * and shown), one in a plain sub-system's own grey, one in a group's lighter
+ * grey -- what a group made into a sub-system keeps -- one with its colour
+ * switched off, one in Ecolego 5's `<color>` element, one whose colour is not
+ * a number Java reads, an external one in its own pale blue, and a transport in
+ * a dark grey of its author's. A group in a colour, whose colour is not read,
+ * holding one sub-system in a colour and one in the plain grey, so that a
+ * layout entry says both its group and its colour. The transport is a whole
+ * one, fed from a compartment in the group and draining into another, so the
+ * model builds, runs and can be written out again.
+ */
+export const SYSTEM_COLOUR_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<data-model>
+	<project-properties name="Coloured sub-systems"/>
+	<hierarchy-model>
+		<sub-system-block></sub-system-block>
+		<sub-system-block name="Near"><id>Near</id>
+			<property name="color" type="color">-65536</property>
+			<property name="color-visible" type="boolean">true</property>
+		</sub-system-block>
+		<sub-system-block name="Far"><id>Far</id>
+			<property name="color" type="color">-4144960</property>
+		</sub-system-block>
+		<sub-system-block name="Wells" type="group"><id>Near&#46;Wells</id><sub-system>Near</sub-system>
+			<property name="color" type="color">-16711936</property>
+		</sub-system-block>
+		<sub-system-block name="Farm"><id>Near&#46;Farm</id><sub-system>Near&#46;Wells</sub-system>
+			<property name="color" type="color">-16776961</property>
+		</sub-system-block>
+		<sub-system-block name="Shed"><id>Near&#46;Shed</id><sub-system>Near&#46;Wells</sub-system>
+			<property name="color" type="color">-4144960</property>
+		</sub-system-block>
+		<sub-system-block name="Was a group"><id>Was_a_group</id>
+			<property name="color" type="color">-2039584</property>
+		</sub-system-block>
+		<sub-system-block name="Unfilled"><id>Unfilled</id>
+			<property name="color" type="color">-65536</property>
+			<property name="color-visible" type="boolean">false</property>
+		</sub-system-block>
+		<sub-system-block name="Old"><id>Old</id><color>-20561</color><color-visible>TRUE</color-visible></sub-system-block>
+		<sub-system-block name="Hex"><id>Hex</id><property name="color" type="color">#00ff00</property></sub-system-block>
+		<sub-system-block name="Library" type="external"><id>Library</id>
+			<property name="color" type="color">-4136705</property>
+		</sub-system-block>
+		<sub-system-block name="Chain" type="transport"><id>Chain</id>
+			<property name="color" type="color">-12566464</property>
+		</sub-system-block>
+	</hierarchy-model>
+	<block-model>
+		<component name="Lake" type="compartment" dimension="0">
+			<id>Near&#46;Lake</id><sub-system>Near</sub-system>
+			<entry type="compartment"><initial-condition><![CDATA[100]]></initial-condition></entry>
+		</component>
+		<component name="Soil" type="compartment" dimension="0">
+			<id>Near&#46;Farm&#46;Soil</id><sub-system>Near&#46;Farm</sub-system>
+			<entry type="compartment"><initial-condition><![CDATA[0]]></initial-condition></entry>
+		</component>
+		<component name="Sea" type="compartment" dimension="0">
+			<id>Far&#46;Sea</id><sub-system>Far</sub-system>
+			<entry type="compartment"><initial-condition><![CDATA[0]]></initial-condition></entry>
+		</component>
+		<component name="Begin" type="transport&#45;begin" dimension="0">
+			<id>Chain&#46;Begin</id><sub-system>Chain</sub-system>
+			<entry type="compartment"><initial-condition><![CDATA[0]]></initial-condition></entry>
+		</component>
+		<component name="End" type="transport&#45;end" dimension="0">
+			<id>Chain&#46;End</id><sub-system>Chain</sub-system>
+			<entry type="compartment"><initial-condition><![CDATA[0]]></initial-condition></entry>
+		</component>
+		<component name="N" type="transport&#45;number" dimension="0">
+			<id>Chain&#46;N</id><sub-system>Chain</sub-system>
+			<entry type="expression"><equation><![CDATA[3]]></equation></entry>
+		</component>
+		<component name="i" type="transport&#45;element&#45;counter" dimension="0">
+			<id>Chain&#46;i</id><sub-system>Chain</sub-system>
+		</component>
+		<connection name="Seep" type="transfer" source="Near&#46;Lake" target="Near&#46;Farm&#46;Soil" dimension="0">
+			<id>Near&#46;Seep</id><sub-system>Near</sub-system>
+			<entry type="transfer"><transfer-equation><![CDATA[0.1]]></transfer-equation><multiply-with-donor><![CDATA[true]]></multiply-with-donor></entry>
+		</connection>
+		<connection name="Feed" type="transfer" source="Near&#46;Farm&#46;Soil" target="Chain&#46;Begin" dimension="0">
+			<id>Near&#46;Farm&#46;Feed</id><sub-system>Near&#46;Farm</sub-system>
+			<entry type="transfer"><transfer-equation><![CDATA[0.2]]></transfer-equation><multiply-with-donor><![CDATA[true]]></multiply-with-donor></entry>
+		</connection>
+		<connection name="Down" type="transfer" source="Chain&#46;Begin" target="Chain&#46;End" dimension="0">
+			<id>Chain&#46;Down</id><sub-system>Chain</sub-system>
+			<entry type="transfer"><transfer-equation><![CDATA[0.3]]></transfer-equation><multiply-with-donor><![CDATA[true]]></multiply-with-donor></entry>
+		</connection>
+		<connection name="Out" type="transfer" source="Chain&#46;End" target="Far&#46;Sea" dimension="0">
+			<id>Chain&#46;Out</id><sub-system>Chain</sub-system>
+			<entry type="transfer"><transfer-equation><![CDATA[0.4]]></transfer-equation><multiply-with-donor><![CDATA[true]]></multiply-with-donor></entry>
+		</connection>
+	</block-model>
+	<simulation-settings>
+		<start-time>0.0</start-time><end-time>10.0</end-time><time-unit>year</time-unit>
+		<java-solver>java&#45;ode45</java-solver>
+	</simulation-settings>
+</data-model>`;
+
 // ---------------------------------------------------------------------------
 // An assessment's stored runs (../src/io/ecoruns.js)
 

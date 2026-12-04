@@ -301,8 +301,9 @@ OptStr property_text(const XmlNode& el, std::string_view name) {
 
 // The colours Ecolego gives a new block of each type, as `#rrggbb`: a block still in one was never
 // given a colour, and takes this tool's for its kind. A transfer has two, since Ecolego 6 keeps the
-// old transfer coefficients' green on the transfers it reads them as. `DEFAULT_COLOURS` in
-// src/io/eco.js.
+// old transfer coefficients' green on the transfers it reads them as. A sub-system has one by its
+// kind (`system_colour_type`), and a plain one two, since a group made into a sub-system keeps the
+// group's lighter grey. `DEFAULT_COLOURS` in src/io/eco.js.
 const std::vector<std::string>& default_colours(const std::string& type) {
     static const std::unordered_map<std::string, std::vector<std::string>> colours = {
         {"compartment", {"#c0ffc0"}},
@@ -327,10 +328,22 @@ const std::vector<std::string>& default_colours(const std::string& type) {
         {"select", {"#c0e0ff"}},
         {"transfer", {"#c0ffc0", "#80ff80"}},
         {"transfer-coefficient", {"#c0ffc0", "#80ff80"}},
+        {"sub-system", {"#c0c0c0", "#e0e0e0"}},
+        {"transport-sub-system", {"#c0c0a0"}},
+        {"external-sub-system", {"#c0e0ff"}},
     };
     static const std::vector<std::string> none;
     auto it = colours.find(type);
     return it == colours.end() ? none : it->second;
+}
+
+// The `default_colours` entry a `sub-system-block` is read against, by its `type`: a transport's
+// and an external one's own, and the plain one's for anything else. `SYSTEM_COLOUR_TYPE` in
+// src/io/eco.js.
+std::string system_colour_type(const std::string& kind) {
+    if (kind == "transport") return "transport-sub-system";
+    if (kind == "external") return "external-sub-system";
+    return "sub-system";
 }
 
 // The colour a block was given in Ecolego, as `#rrggbb`, or none when it was given none: its colour
@@ -1240,7 +1253,9 @@ private:
         if (!model) return out;
         Json groups = Json::array();
         std::unordered_map<std::string, std::unordered_set<std::string>> group_names;
-        std::vector<std::pair<std::string, std::string>> grouped;
+        // Each sub-system's layout entry, where it has anything to say: the group it is in, and
+        // its colour.
+        std::vector<std::pair<std::string, Json>> entries;
         for (const XmlNode* el : children(model, "sub-system-block")) {
             const OptStr sid = child_text(el, "id");
             const OptStr original = attr(*el, "name");
@@ -1290,15 +1305,18 @@ private:
             if (kind == "transport") out.transports.push_back(path);
             const std::optional<bool> enabled = child_bool(el, "enabled");
             if (!(enabled ? *enabled : true)) out.disabled_paths.push_back(path);
-            if (in_group) grouped.emplace_back(path, in_group->second);
+            Json entry = Json::object();
+            if (in_group) entry.set("group", Json(in_group->second));
+            if (const OptStr colour = block_colour(el, system_colour_type(kind))) entry.set("color", Json(*colour));
+            if (!entry.empty()) entries.emplace_back(path, std::move(entry));
         }
         if (!out.systems.empty()) project.set("systems", Json::array(out.systems));
         if (!out.transports.empty()) project.set("transports", Json::array(out.transports));
         if (!out.disabled_paths.empty()) project.set("disabled_systems", Json::array(out.disabled_paths));
         if (!groups.empty()) project.set("groups", groups);
-        if (!grouped.empty()) {
+        if (!entries.empty()) {
             Json layout = Json::object();
-            for (const auto& [path, name] : grouped) layout.set(path, Json::object({{"group", Json(name)}}));
+            for (const auto& [path, entry] : entries) layout.set(path, entry);
             project.set("layout", layout);
         }
         return out;
