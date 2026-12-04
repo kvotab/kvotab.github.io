@@ -1273,6 +1273,52 @@ projects in view sticks. The landing page and the 404 list the projects under
 the same headings, and so do the landing page's list for browsers without
 scripts and the sitemap. There are 377 checks.
 
+## test-chrome-visit-count.py
+
+The visit count: what a page tells GoatCounter, and when it tells it nothing.
+`site.js` sends one request for each page a visitor looks at, and
+`privacy.html` promises the visitor what that request holds. This test holds
+the site to the promise.
+
+    python3 resources/tests/site/test-chrome-visit-count.py    # expect 75/75
+
+That is for the 37 published pages; a page in the tree that is not in the
+repository is opened too, and adds a check.
+
+It needs no server and no ports. The count only leaves a page on kvotab.se,
+so the test serves the working tree as `https://kvotab.se` itself: it starts
+a headless Chrome of its own (muted, a profile of its own, a free port) in
+which kvotab.se and goatcounter.com resolve to nothing, and answers every
+request for them over the debugging protocol, the pages from the files here
+and the counts with an empty picture. No request reaches the real site or
+GoatCounter. `COUNT_SITE`, the site's code at GoatCounter, is replaced with
+the test's own on the way to the page, so the checks are the same whether
+the tree has a code or not; the last line of the output says which.
+
+- Every page that loads `site.js`, opened with a query and a fragment, sends
+  exactly one count: a GET of `/count` with `p`, the page's canonical path,
+  and nothing else. Not the query, not the fragment, no Referer header.
+- `/` and `/index.html` are both `/`, a page asked for without `.html` is the
+  page, and an address that is not there is counted as that address.
+- A visit from another site says the site and not the page on it; one from
+  within the site, or from `www.kvotab.se`, says nothing.
+- Nothing is sent from another host serving the same files, from a browser a
+  program drives, from one sending Global Privacy Control or Do Not Track,
+  from a frame, or with the count switched off.
+- A page not yet looked at sends nothing, one count when it is shown, and no
+  second.
+- A count that a content blocker stops raises nothing on the page.
+- The box on `privacy.html`: ticking it keeps the choice and stops the count
+  on that page and on another, and unticking it counts again.
+- In the files: `privacy.html` keeps the choice under the key `site.js`
+  reads, every published page asks for the same `site.js`, and no page loads
+  a script of GoatCounter's.
+
+Each tab gets a window of its own (`newWindow`). Of the tabs in one headless
+window only the newest is looked at, and `site.js` rightly does not count a
+page until it is: with six tabs opened at once in one window, five sent
+nothing, and the test passed or failed by which page loaded first.
+
 ## test-xlsxwrite.py
 
 `resources/js/xlsxwrite.js`, the Excel writer that facsimile, rb,

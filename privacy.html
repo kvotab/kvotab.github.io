@@ -23,6 +23,11 @@
     .privacy { max-width: 70ch; line-height: 1.6; }
     .privacy li { margin: 0 0 10px; }
     .privacy .updated { margin-top: 40px; color: var(--text-secondary); font-size: 0.9rem; }
+    /* The switch under Visit counts, on a line of its own, with what it has
+       done said beside it. */
+    .privacy .count-off { display: flex; align-items: center; gap: 8px; width: fit-content; margin: 8px 0 2px; cursor: pointer; }
+    .privacy .count-off input { flex: none; margin: 0; }
+    .privacy .count-off-note { display: block; min-height: 1.6em; margin-bottom: 4px; color: var(--text-secondary); font-size: 0.9rem; }
   </style>
 </head>
 <body>
@@ -34,7 +39,8 @@
       <p class="tagline">
         kvotab.se is published by Kvot AB. Its tools run in your browser, on
         your own computer. The site has no user accounts, sets no cookies of
-        its own and uses no analytics or advertising.
+        its own and shows no advertising. It counts the visits to its pages,
+        and how is set out under <a href="#visit-counts">Visit counts</a>.
       </p>
 
       <h2 id="google-drive">Google Drive in the Data Browser</h2>
@@ -109,6 +115,47 @@
         your browser removes them.
       </p>
 
+      <h2 id="visit-counts">Visit counts</h2>
+      <p>
+        To see which pages are used, each page reports that it has been opened
+        to <a href="https://www.goatcounter.com" target="_blank" rel="noopener noreferrer">GoatCounter</a>,
+        a counting service. Kvot AB reads the totals there: how many visits a
+        page has had, hour by hour.
+      </p>
+      <ul>
+        <li><strong>What is sent.</strong> Which page it is: its address on
+          this site, without anything after a <code>?</code> or a
+          <code>#</code>, so nothing of what a link to a file or to a shared
+          exercise carries. And, if a link on another site brought you here,
+          that site's address, not the page on it. As with any web request,
+          GoatCounter's server also receives your IP address and your
+          browser's description of itself.</li>
+        <li><strong>What is kept.</strong> Counts: for each hour, the visits
+          to each page and the sites they came from, and for each day, how
+          many came with which browser, operating system and language and
+          from which country, which is worked out from the IP address.
+          GoatCounter does not store the IP address. It holds it in memory
+          for up to eight hours, with the browser's description, so that
+          loading a page again is not counted as a new visit.</li>
+        <li><strong>What is not.</strong> No cookie is set, and nothing
+          follows you from one visit to the next or to other sites. Nothing
+          you open, type or compute in a tool is sent. No program of
+          GoatCounter's runs on these pages: the report is one request, made
+          by the site's own code.</li>
+        <li><strong>Who runs it.</strong> GoatCounter is run by Martin
+          Tournoij in Ireland, on servers at Hetzner in Finland and Germany,
+          and shares the counts with no one else
+          (<a href="https://www.goatcounter.com/help/privacy" target="_blank" rel="noopener noreferrer">GoatCounter's privacy policy</a>).</li>
+        <li><strong>Staying out of it.</strong> A browser set to send
+          <em>Do Not Track</em> or <em>Global Privacy Control</em> is not
+          counted. Nor is this browser, once you tick the box:
+          <label class="count-off"><input type="checkbox" id="countOff" data-on-change="privacy:countOff">
+            Do not count visits from this browser</label>
+          <span class="count-off-note" id="countOffNote" role="status"></span>
+          The choice is kept in this browser's storage, as the theme is, and
+          is gone if you clear this site's data.</li>
+      </ul>
+
       <h2 id="other-services">Other services your browser contacts</h2>
       <p>
         The site is hosted on GitHub Pages: like any web host, GitHub receives
@@ -130,7 +177,7 @@
         <a href="mailto:pa@kvotab.se">pa@kvotab.se</a>
       </p>
 
-      <p class="updated">Last updated 11 November 2026.</p>
+      <p class="updated">Last updated 4 December 2026.</p>
     </div>
   </div>
 
@@ -141,12 +188,54 @@
   <script src="./resources/js/kvot-safe.js?v=20260911"></script>
   <script src="./resources/js/kvot-actions.js?v=20260902"></script>
   <script src="./resources/js/kvot-icons.js?v=20260902"></script>
-  <script src="./resources/js/site.js?v=20261129"></script>
+  <script src="./resources/js/site.js?v=20261204"></script>
   <script>
     KVOT.renderHeader('Privacy');
     KVOT.renderNav('privacy.html');
     KVOT.renderFooter();
     KVOT.initMap('kvotmap');
+
+    // The box under "Visit counts". site.js reads this key before it counts a
+    // visit (COUNT_OFF_KEY there): change the name in both.
+    (function () {
+      var KEY = 'kvot-nocount';
+      var box = document.getElementById('countOff');
+      var note = document.getElementById('countOffNote');
+
+      function switchedOff() {
+        try { return localStorage.getItem(KEY) === '1'; } catch (e) { return false; }
+      }
+
+      // The box shows what is stored, not what was clicked, so a browser that
+      // would not keep the choice does not show a tick it will not honour.
+      function show(asked) {
+        var off = switchedOff();
+        box.checked = off;
+        if (asked && !off) {
+          note.textContent = 'This browser would not keep the choice, so nothing has changed.';
+        } else if (off) {
+          note.textContent = 'Visits from this browser are not counted.';
+        } else if (navigator.globalPrivacyControl === true) {
+          note.textContent = 'This browser sends Global Privacy Control, so its visits are not counted, ticked or not.';
+        } else if (navigator.doNotTrack === '1' || window.doNotTrack === '1') {
+          note.textContent = 'This browser sends Do Not Track, so its visits are not counted, ticked or not.';
+        } else {
+          note.textContent = 'Visits from this browser are counted.';
+        }
+      }
+
+      registerActions({
+        'privacy:countOff': function () {
+          var asked = box.checked;
+          try {
+            if (asked) localStorage.setItem(KEY, '1');
+            else localStorage.removeItem(KEY);
+          } catch (e) { /* storage is off: show() says so */ }
+          show(asked);
+        }
+      });
+      show(false);
+    })();
   </script>
 </body>
 </html>

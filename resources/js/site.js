@@ -721,6 +721,106 @@ const KVOT = (() => {
       </section>`).join('');
   }
 
+  // ── Visit count ────────────────────────────────────────────────────────────
+  /*
+    A page says once, when it is first looked at, that it has been opened: one
+    request to GoatCounter (goatcounter.com), where Kvot AB reads how many
+    visits each page has had. The request is made here and not by GoatCounter's
+    own script, so no code from elsewhere runs on the pages for this, and what
+    leaves is what these lines write:
+
+      p   the page: the path of its canonical address ("/rb.html", "/" for the
+          landing page), or of its own address where it has none (the 404
+          page, so the address that was not found). Never the query or the
+          fragment, which on rb.html can hold a Google Drive file's ID and on
+          other pages what a share link carries.
+      r   where the visitor came from, when that is another site: the site
+          ("https://www.google.com"), never the page on it.
+
+    The browser adds what every request carries, the IP address and its own
+    name. The request goes without cookies and without a Referer header, so
+    GoatCounter is told of the page by `p` alone. GoatCounter keeps counts and
+    no IP address; privacy.html says so to the visitor, under "Visit counts",
+    and has to be kept in step with what is sent here.
+
+    Nothing is sent
+      - while COUNT_SITE is empty;
+      - anywhere but on kvotab.se: not from a local copy, a test's server, a
+        file:// page or the pages the VS Code extension carries;
+      - from a frame, or from a browser a program is driving;
+      - when the browser says Do Not Track or Global Privacy Control;
+      - when the visitor has switched the count off on privacy.html, which
+        keeps COUNT_OFF_KEY in this browser's storage. privacy.html writes the
+        key by its name: change it in both.
+
+    A count that does not arrive (a content blocker, no network) is nothing the
+    visitor asked for, and fails without a word.
+  */
+  const COUNT_HOST = 'kvotab.se';
+  // The site's code at GoatCounter, whose pages are https://<code>.goatcounter.com.
+  const COUNT_SITE = 'kvotab';
+  const COUNT_OFF_KEY = 'kvot-nocount';
+
+  function visitCountDeclined() {
+    if (navigator.globalPrivacyControl === true) return true;
+    if (navigator.doNotTrack === '1' || window.doNotTrack === '1') return true;
+    // Storage that cannot be read holds no choice.
+    try { return localStorage.getItem(COUNT_OFF_KEY) === '1'; } catch (e) { return false; }
+  }
+
+  // The address the count goes to, or null when this visit is not counted.
+  function visitCountUrl() {
+    if (!COUNT_SITE || location.hostname !== COUNT_HOST) return null;
+    if (window.self !== window.top || navigator.webdriver) return null;
+    if (visitCountDeclined()) return null;
+
+    let path = location.pathname;
+    const canonical = document.querySelector('link[rel="canonical"]');
+    if (canonical) {
+      try {
+        const address = new URL(canonical.href);
+        if (address.hostname === COUNT_HOST) path = address.pathname;
+      } catch (e) { /* not an address: the page's own path stands */ }
+    }
+    const query = new URLSearchParams({ p: path.slice(0, 200) });
+
+    try {
+      const from = new URL(document.referrer);
+      const sameSite = from.hostname === COUNT_HOST || from.hostname.endsWith('.' + COUNT_HOST);
+      if (from.hostname && !sameSite) query.set('r', `${from.protocol}//${from.host}`);
+    } catch (e) { /* no referrer: the address was typed, or the link's site sends none */ }
+
+    return `https://${COUNT_SITE}.goatcounter.com/count?${query}`;
+  }
+
+  function countVisit() {
+    const url = visitCountUrl();
+    if (!url) return;
+    try {
+      fetch(url, {
+        mode: 'no-cors',
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
+        cache: 'no-store',
+        keepalive: true,
+      }).catch(e => ignoreFailure('countVisit', e));
+    } catch (e) {
+      ignoreFailure('countVisit', e);
+    }
+  }
+
+  // A page opened in a background tab, or loaded ahead of a click, is a visit
+  // from the moment it is shown, and no visit if it never is.
+  if (document.visibilityState === 'visible') {
+    countVisit();
+  } else {
+    document.addEventListener('visibilitychange', function shown() {
+      if (document.visibilityState !== 'visible') return;
+      document.removeEventListener('visibilitychange', shown);
+      countVisit();
+    });
+  }
+
   // ── Actions declared by the chrome this module renders ────────────────────
   /*
     Namespaced so a page cannot collide with them. Registered once, at load,
