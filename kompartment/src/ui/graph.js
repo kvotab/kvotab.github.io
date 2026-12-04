@@ -240,6 +240,22 @@ const ZOOM_FLOOR = 0.01;
 const WORDS_ZOOM = 0.25;
 
 /**
+ * How big an arrowhead is: six of its line's widths across, which is what a
+ * marker sized by its line (`markerUnits` left as `strokeWidth`) gives, so a
+ * heavier line ends in a bigger point.
+ *
+ * Below WORDS_ZOOM the lines are not scaled but held at the width they have at
+ * WORDS_ZOOM (`is-far` in app.css), and an arrowhead sized by its line was held
+ * with it: the same size on the screen however small the blocks got, until it
+ * was bigger than they were. Out there an arrowhead is sized in the drawing's
+ * own units instead -- as big as it is at the end of a line of the theme's
+ * width, six times `.gedge-line`'s 1.8 and an influence arrow's 1.2 -- and
+ * gets smaller with everything else.
+ */
+const ARROW = 6;
+const ARROW_FAR = { line: 10.8, influence: 7.2 };
+
+/**
  * What lies outside the view is not drawn: see `_cull`. Something comes back
  * once it is within a quarter of the view's size of being seen, and goes once
  * it is more than three fifths away, so that a pan along the edge of a block
@@ -391,12 +407,14 @@ export class GraphEditor {
 		const id = `arrow-c${this._arrows.size}`;
 		const m = svg('marker', {
 			id, viewBox: '0 0 10 10', refX: 9, refY: 5,
-			markerWidth: 6, markerHeight: 6, orient: 'auto-start-reverse',
+			markerWidth: ARROW, markerHeight: ARROW, orient: 'auto-start-reverse',
 		});
 		const head = svg('path', { d: 'M 0 0 L 10 5 L 0 10 z' });
 		head.style.setProperty('fill', color);
 		m.append(head);
 		this.defs.append(m);
+		// Made while the diagram is zoomed out, it is made as the others are.
+		this._arrowAt(m, this.root.classList.contains('is-far'));
 		this._arrows.set(color, id);
 		return id;
 	}
@@ -407,10 +425,36 @@ export class GraphEditor {
 		]) {
 			const m = svg('marker', {
 				id, viewBox: '0 0 10 10', refX: 9, refY: 5,
-				markerWidth: 6, markerHeight: 6, orient: 'auto-start-reverse',
+				markerWidth: ARROW, markerHeight: ARROW, orient: 'auto-start-reverse',
 			});
 			m.append(svg('path', { d: 'M 0 0 L 10 5 L 0 10 z', class: cls }));
 			this.defs.append(m);
+		}
+	}
+
+	/**
+	 * Sizes the arrowheads the lines end in for how far out the diagram is:
+	 * by their line's width near to, and in the drawing's own units below
+	 * WORDS_ZOOM (see ARROW_FAR). Only when that changes: the markers are
+	 * shared by every line, and each change draws all of them again.
+	 */
+	_arrowsFar(far) {
+		for (const m of this.defs.querySelectorAll('marker')) this._arrowAt(m, far);
+	}
+
+	_arrowAt(marker, far) {
+		// The point of a connection being drawn is the preview's, which is
+		// drawn to scale at any zoom.
+		if (marker.id === 'arrow-sel') return;
+		if (far) {
+			const size = marker.id === 'arrow-dot' ? ARROW_FAR.influence : ARROW_FAR.line;
+			marker.setAttribute('markerUnits', 'userSpaceOnUse');
+			marker.setAttribute('markerWidth', String(size));
+			marker.setAttribute('markerHeight', String(size));
+		} else {
+			marker.removeAttribute('markerUnits');
+			marker.setAttribute('markerWidth', String(ARROW));
+			marker.setAttribute('markerHeight', String(ARROW));
 		}
 	}
 
@@ -1512,11 +1556,14 @@ export class GraphEditor {
 		this.viewport.setAttribute('transform', `translate(${x} ${y}) scale(${k})`);
 		this._applyGrid();
 		// Too far out for words to be read: see WORDS_ZOOM. Only written when
-		// it changes, since it restyles every word on the canvas.
+		// it changes, since it restyles every word on the canvas -- and holds
+		// the lines at the width they have there, with their arrowheads sized
+		// to go on shrinking with the drawing (`_arrowsFar`).
 		const far = k < WORDS_ZOOM * 0.999;
 		if (far !== !!this._far) {
 			this._far = far;
 			this.root.classList.toggle('is-far', far);
+			this._arrowsFar(far);
 		}
 		this._cull();
 		// The zoom the bar says, however it changed: its buttons, the menu,
@@ -1658,8 +1705,13 @@ export class GraphEditor {
 	 * what takes it out again.
 	 */
 	_showEverything() {
+		// Drawn as at 100%, too: a picture has no zoom, and its lines and
+		// arrowheads are the ones the model's own widths give.
 		const far = this.root.classList.contains('is-far');
-		this.root.classList.remove('is-far');
+		if (far) {
+			this.root.classList.remove('is-far');
+			this._arrowsFar(false);
+		}
 		const brought = [];
 		for (const layer of Object.values(this._drawn ?? {})) {
 			let next = null;
@@ -1674,7 +1726,10 @@ export class GraphEditor {
 			}
 		}
 		return () => {
-			if (far) this.root.classList.add('is-far');
+			if (far) {
+				this.root.classList.add('is-far');
+				this._arrowsFar(true);
+			}
 			for (const it of brought) {
 				it.el.remove();
 				it.out = true;
@@ -2728,7 +2783,10 @@ export class GraphEditor {
 		}
 		if (look.width) line.style.setProperty('--edge-own-width', String(look.width));
 		if (look.dash) {
-			line.style.setProperty('--edge-own-dash', DASH_PATTERN[look.dash]);
+			// Each length times the line's `--line-scale`, as the theme's
+			// dashes are: held, below 25%, at what they are at 25%.
+			line.style.setProperty('--edge-own-dash', DASH_PATTERN[look.dash].split(' ')
+				.map((n) => `calc(${n}px * var(--line-scale, 1))`).join(' '));
 		}
 		g.append(line);
 

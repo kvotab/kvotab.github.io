@@ -33470,9 +33470,9 @@ test('a connection can be given a colour, a weight and a dash', async () => {
 	assert(/stroke: var\(--edge-own, var\(--edge\)\);/.test(css),
 		'the base rule does not read the connection\u2019s own colour');
 	// ...and the state rules keep the modeller's width rather than replacing it.
-	assert(/stroke-width: calc\(var\(--edge-own-width, 1\.8\) \+ 0\.8\);/.test(css),
+	assert(/stroke-width: calc\(\(var\(--edge-own-width, 1\.8\) \+ 0\.8\) \* var\(--line-scale, 1\) \* 1px\);/.test(css),
 		'selecting a thick line makes it thin');
-	assert(/stroke-width: calc\(var\(--edge-own-width, 1\.8\) \+ 1\.4\);/.test(css),
+	assert(/stroke-width: calc\(\(var\(--edge-own-width, 1\.8\) \+ 1\.4\) \* var\(--line-scale, 1\) \* 1px\);/.test(css),
 		'a linked thick line becomes thin');
 	// The arrowhead matches the line it ends -- with a marker of its own, not
 	// with SVG 2's `context-stroke`: that works on screen everywhere this
@@ -44865,6 +44865,111 @@ test('a line is bounded by its control points, and the map takes the shape of wh
 		const body = graph.slice(graph.indexOf(at), graph.indexOf(at) + 900);
 		assert(/this\._zoomWithin\(this\.camera\.k \* factor\)/.test(body), `${at} has a zoom range of its own`);
 	}
+});
+
+test('below 25% the lines keep the weight they have at 25%, and their arrowheads get smaller with the blocks', async () => {
+	// Out there the outlines and the lines are not scaled, so as not to fade
+	// to nothing; drawn their whole width in pixels they were four times as
+	// heavy at 24% as at 26%, and with arrowheads sized by them, at a tenth
+	// the lines covered the blocks. So every width and dash they are drawn
+	// with is times `--line-scale` (a quarter out there), and the arrowheads
+	// are sized in the drawing's units out there instead of by their line.
+	const { readFileSync } = await import('node:fs');
+	const css = readFileSync(new URL('../css/app.css', import.meta.url), 'utf8');
+	const graph = readFileSync(new URL('../src/ui/graph.js', import.meta.url), 'utf8');
+	const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');
+	const rules = [...bare.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, sel, body]) => ({
+		sel: sel.trim().replace(/\s+/g, ' '),
+		decls: Object.fromEntries(body.split(';').map((d) => d.trim()).filter(Boolean)
+			.map((d) => [d.slice(0, d.indexOf(':')).trim(), d.slice(d.indexOf(':') + 1).trim()])),
+	}));
+	// Every width and every dash on a block's outline, a line or a group's
+	// area, wherever it is set, times the scale, and as a length: a plain
+	// number comes back from Chrome as `calc(1.5px)`, which a picture would
+	// write into its file.
+	const scaled = /var\(--line-scale, 1\)/;
+	const dash = /^calc\(\d+(?:\.\d+)?px \* var\(--line-scale, 1\)\) calc\(\d+(?:\.\d+)?px \* var\(--line-scale, 1\)\)$/;
+	let widths = 0;
+	let dashes = 0;
+	for (const { sel, decls } of rules) {
+		if (!/\.(?:gnode-body|gedge-line|ggroup-body)(?![\w-])/.test(sel)) continue;
+		const w = decls['stroke-width'];
+		if (w != null) {
+			widths++;
+			assert(scaled.test(w) && /px/.test(w) && w.startsWith('calc('), `${sel}: stroke-width ${w}`);
+		}
+		const d = decls['stroke-dasharray'];
+		if (d != null) {
+			dashes++;
+			assert(d === 'none' || d === 'var(--edge-own-dash, none)' || dash.test(d), `${sel}: stroke-dasharray ${d}`);
+		}
+	}
+	assert(widths >= 20 && dashes >= 15, `${widths} widths and ${dashes} dashes: the scan found less than there is`);
+	// A line's own dash is written the same way.
+	assert(/\.map\(\(n\) => `calc\(\$\{n\}px \* var\(--line-scale, 1\)\)`\)/.test(graph), 'a line’s own dash is not scaled');
+	// Held at what it is at WORDS_ZOOM, set on the shapes and not the canvas.
+	const far = rules.find((r) => r.sel === '.graph-svg.is-far :is(.gnode-body, .gedge-line, .ggroup-body)');
+	const words = Number(graph.match(/const WORDS_ZOOM = ([\d.]+);/)[1]);
+	assert(far && far.decls['vector-effect'] === 'non-scaling-stroke' && Number(far.decls['--line-scale']) === words,
+		JSON.stringify(far));
+	assert(!rules.some((r) => /^\.graph-svg(?:\.is-far)?$/.test(r.sel) && '--line-scale' in r.decls),
+		'the scale is set on the canvas, and every change of it restyles the whole drawing');
+	// A line's width does not ease: crossing 25% it would flash at its whole
+	// width in pixels, and a picture would read it half-way.
+	const line = rules.find((r) => r.sel === '.gedge-line');
+	assert(line && !/stroke-width/.test(line.decls.transition ?? ''), `the line eases its width: ${line?.decls.transition}`);
+	// The arrowheads out there are as big as at the end of a line of the
+	// theme's width: six of them.
+	const arrow = Number(graph.match(/const ARROW = ([\d.]+);/)[1]);
+	const [, farLine, farInfluence] = graph.match(/const ARROW_FAR = \{ line: ([\d.]+), influence: ([\d.]+) \};/);
+	const lineWidth = Number(line.decls['stroke-width'].match(/var\(--edge-own-width, ([\d.]+)\)/)[1]);
+	const influence = rules.find((r) => r.sel === '.gedge-influence .gedge-line' && r.decls['stroke-width']);
+	const influenceWidth = Number(influence.decls['stroke-width'].match(/calc\(([\d.]+)px/)[1]);
+	assert(Math.abs(Number(farLine) - arrow * lineWidth) < 1e-9
+		&& Math.abs(Number(farInfluence) - arrow * influenceWidth) < 1e-9,
+		`${farLine} and ${farInfluence} for lines ${lineWidth} and ${influenceWidth} wide`);
+
+	// The arrowheads, on stand-ins: sized by their line near to, in the
+	// drawing's units below 25%, the preview's left alone, and as at 100% for
+	// a picture taken out there.
+	const { GraphEditor } = await import('../src/ui/graph.js');
+	const marker = (id) => ({
+		id, attrs: { markerWidth: '6', markerHeight: '6' },
+		setAttribute(k, v) { this.attrs[k] = String(v); },
+		removeAttribute(k) { delete this.attrs[k]; },
+	});
+	const markers = ['arrow', 'arrow-sel', 'arrow-dot', 'arrow-c0'].map(marker);
+	const classes = new Set();
+	const g = Object.assign(Object.create(GraphEditor.prototype), {
+		camera: { x: 0, y: 0, k: 1 }, _size: null, picked: new Set(), hooks: {},
+		viewport: { setAttribute() {} },
+		root: {
+			contains: () => false,
+			classList: {
+				contains: (c) => classes.has(c), add: (c) => classes.add(c), remove: (c) => classes.delete(c),
+				toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)),
+			},
+		},
+		defs: { querySelectorAll: (sel) => (sel === 'marker' ? markers : []) },
+		_drawn: null,
+		_applyGrid() {},
+	});
+	const looks = () => markers.map((m) => `${m.id}:${m.attrs.markerUnits ?? ''}/${m.attrs.markerWidth}/${m.attrs.markerHeight}`).join(' ');
+	const near = 'arrow:/6/6 arrow-sel:/6/6 arrow-dot:/6/6 arrow-c0:/6/6';
+	const out = 'arrow:userSpaceOnUse/10.8/10.8 arrow-sel:/6/6 arrow-dot:userSpaceOnUse/7.2/7.2 arrow-c0:userSpaceOnUse/10.8/10.8';
+	g.camera.k = 0.26;
+	g._applyView();
+	assert(!classes.has('is-far') && looks() === near, looks());
+	g.camera.k = 0.24;
+	g._applyView();
+	assert(classes.has('is-far') && looks() === out, looks());
+	const back = g._showEverything();
+	assert(!classes.has('is-far') && looks() === near, `a picture taken out there: ${looks()}`);
+	back();
+	assert(classes.has('is-far') && looks() === out, `after the picture: ${looks()}`);
+	g.camera.k = 0.5;
+	g._applyView();
+	assert(!classes.has('is-far') && looks() === near, looks());
 });
 
 test('the model’s facts are the answers of the functions they keep', async () => {

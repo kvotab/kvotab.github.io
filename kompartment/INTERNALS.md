@@ -8274,8 +8274,27 @@ the zoom at which it fits (`_fitZoom` of `_extentNow`, the drawing's extent
 kept per drawing), never below 1%; `fit` goes down to 1%. Below `WORDS_ZOOM`
 (25%) the root carries `is-far`: the blocks' and the lines' words are not
 displayed -- a name there is three pixels high, and laying the words out again
-at every step was most of what a zoom cost -- and outlines and lines are a pixel
-wide whatever the scale (`vector-effect: non-scaling-stroke`). A shape's words
+at every step was most of what a zoom cost -- and the blocks' outlines, the
+lines and the groups' areas are held at the weight they have at 25%. They are
+not scaled (`vector-effect: non-scaling-stroke`), and every width and dash they
+are drawn with, in every rule and in a line's own dash, is
+`calc(<n>px * var(--line-scale, 1))`, with `--line-scale` a quarter on those
+shapes under `is-far` and unset everywhere else -- set on the shapes and not on
+the root, whose custom properties every element under it inherits. Written as a
+length: a `calc()` of plain numbers is given back by Chrome as `calc(1.5px)`,
+which a picture would write into its file. A line's width does not ease (its
+colour does): crossing 25% it would flash at its whole width in pixels, and a
+picture reads the widths the moment `_showEverything` takes `is-far` off.
+
+An arrowhead is a marker six of its line's widths across (`ARROW`). A marker
+sized by its line is held with it below 25%, the same size on the screen
+however small the blocks get, so `_arrowsFar` sizes the lines' markers in the
+diagram's units out there (`userSpaceOnUse`, `ARROW_FAR`: what they are at the
+end of a line of the theme's width, 1.8, or of an influence arrow, 1.2), and
+they get smaller with everything else. Done when `is-far` changes, in
+`_applyView`, for a marker `_arrowFor` makes out there, and undone by
+`_showEverything` for a picture. The preview of a connection being drawn
+(`arrow-sel`) is drawn to scale at any zoom and keeps its own. A shape's words
 stay: a note is wrapped by measuring them.
 
 ### The map

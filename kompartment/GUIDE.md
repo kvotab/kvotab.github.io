@@ -1136,8 +1136,10 @@ this browser remembers which, whatever model is open.
 **How far out.** The diagram zooms from 250% down to 25% — or, on a sub-system
 too big to be seen whole at 25%, down to where it fits twice over, so **Fit**
 always shows all of it. Below 25% the blocks are drawn without their names, and
-their outlines and the lines a pixel wide: a name there would be a few pixels
-high, and what a view that far out is for is where things are. Only what is in
+their outlines and the lines keep the weight they have at 25% however far out
+you go, while the arrowheads go on getting smaller with the blocks: a name there
+would be a few pixels high, lines drawn to scale would fade to nothing, and what
+a view that far out is for is where things are. Only what is in
 view, or nearly, is drawn at a time, so a pan or a zoom on a big sub-system has
 as much to draw as is on screen rather than all of it. A picture of the diagram
 is of all of it, names included, whatever the zoom.

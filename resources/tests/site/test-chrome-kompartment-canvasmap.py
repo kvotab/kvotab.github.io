@@ -10,6 +10,10 @@ Checked with real presses, drags and the wheel, on a model of 140 blocks laid
 out over 4,800 by 3,000:
   - fitted, it is all in the document, drawn without its words, and the map is
     not there, since there is nowhere else to go;
+  - just below 25% a line and its arrowhead put as much on the screen as just
+    above it, the lines and outlines held at the weight they have at 25% and
+    the arrowheads drawn in the diagram's units, and a picture taken out there
+    has the lines and arrowheads of 100%;
   - at 100%, only the blocks near the view are in the document, in the order
     they were drawn, the words are back, and the map is there, as wide as the
     diagram is;
@@ -30,8 +34,9 @@ Serve the repository and start headless Chrome (the recipe is in README.md),
 by default on ports 8765 and 9222; SITE_HTTP_PORT and SITE_CDP_PORT choose
 others. Exit status is 0 when every check passes.
 """
-import asyncio, json, math, os, sys, urllib.request
+import asyncio, base64, io, json, math, os, re, sys, urllib.request
 import websockets
+from PIL import Image
 
 HTTP = int(os.environ.get('SITE_HTTP_PORT', '8765'))
 CDP = int(os.environ.get('SITE_CDP_PORT', '9222'))
@@ -95,6 +100,24 @@ EDGES = """(() => { const g = %s;
     + [...el.childNodes].map((c) => (c.nodeType === 1 ? canon(c) : c.textContent)).join('') + `</${el.tagName}>`;
   const back = g._showEverything();
   try { return g._els('edge').map(canon).join('\\n'); } finally { back(); } })()""" % G
+# Where a line's point is on the screen.
+TIP = """(() => { const g = %s; const line = g.edgeLayer.querySelector('[data-edge=%%s] .gedge-line');
+  const p = line.getPointAtLength(line.getTotalLength()); const m = line.getScreenCTM();
+  return [m.a * p.x + m.c * p.y + m.e, m.b * p.x + m.d * p.y + m.f]; })()""" % G
+# How wide a line and an outline are on the screen, and how the arrowheads are sized.
+WEIGHTS = """(() => { const g = %s; const k = g.camera.k;
+  const screen = (el) => { const cs = getComputedStyle(el); const w = parseFloat(cs.strokeWidth);
+    return cs.vectorEffect === 'non-scaling-stroke' ? w : w * k; };
+  const m = g.defs.querySelector('#arrow');
+  return { k, line: screen(g.edgeLayer.querySelector('.gedge-line')), outline: screen(g.nodeLayer.querySelector('.gnode-body')),
+    arrow: [m.getAttribute('markerUnits'), m.getAttribute('markerWidth')], far: g.root.classList.contains('is-far') }; })()""" % G
+# The picture's text, taken where the diagram is.
+PICTURE_TEXT = """(async () => { const g = %s;
+  const made = URL.createObjectURL; const click = HTMLAnchorElement.prototype.click; let blob = null;
+  URL.createObjectURL = (b) => { blob = b; return made.call(URL, b); };
+  HTMLAnchorElement.prototype.click = function () {};
+  try { await g.savePicture('svg'); } finally { URL.createObjectURL = made; HTMLAnchorElement.prototype.click = click; }
+  return blob.text(); })()""" % G
 PICTURE = """(async () => { const g = %s;
   const made = URL.createObjectURL; const click = HTMLAnchorElement.prototype.click; let blob = null;
   URL.createObjectURL = (b) => { blob = b; return made.call(URL, b); };
@@ -238,6 +261,55 @@ async def main():
         check(fitted['k'] < 0.25 and fitted['far'] and fitted['words'] == 'none' and fitted['nodes'] == NODES
               and fitted['map'] and fitted['label'] == '%d%%' % round(fitted['k'] * 100),
               'fitted: %s' % fitted)
+
+        # --- below 25%: as heavy as at 25%, and the arrowheads smaller with the blocks -----------
+        # The ink a line and its point put in a box round the point: the screen
+        # less the same box with the lines put away, so the blocks and the grid
+        # cancel. Just above 25% and just below it, about the same; with the
+        # lines their whole width in pixels below 25%, and the arrowheads sized
+        # by them, it was several times as much.
+        async def ink(edge):
+            tip = await ev(TIP % json.dumps(edge))
+            clip = {'x': tip[0] - 12, 'y': tip[1] - 12, 'width': 24, 'height': 24, 'scale': 1}
+
+            async def shot():
+                data = (await cmd('Page.captureScreenshot', {'format': 'png', 'clip': clip}, session))['result']['data']
+                return Image.open(io.BytesIO(base64.b64decode(data))).convert('RGB')
+            drawn = await shot()
+            await ev("(%s.edgeLayer.style.visibility = 'hidden', true)" % G)
+            await asyncio.sleep(0.2)
+            ground = await shot()
+            await ev("(%s.edgeLayer.style.visibility = '', true)" % G)
+            await asyncio.sleep(0.2)
+            return sum(max(abs(a - b) for a, b in zip(p, q)) for p, q in zip(drawn.getdata(), ground.getdata()))
+
+        weights = {}
+        inks = {}
+        for z in (0.26, 0.24):
+            await ev("(() => { const g = %s; g.zoomTo(%r); g.centreOn('C04_06'); return true; })()" % (G, z))
+            await asyncio.sleep(0.4)
+            weights[z] = await ev(WEIGHTS)
+            inks[z] = await ink('T04_06')
+        above, below = weights[0.26], weights[0.24]
+        check(not above['far'] and below['far'] and abs(below['line'] - 0.45) < 1e-6 and abs(below['outline'] - 0.375) < 1e-6
+              and 0.9 < below['line'] / above['line'] <= 1 and 0.9 < below['outline'] / above['outline'] <= 1,
+              'the weights either side of 25%%: %s, then %s' % (above, below))
+        check(above['arrow'] == [None, '6'] and below['arrow'] == ['userSpaceOnUse', '10.8'],
+              'the arrowheads either side of 25%%: %s, then %s' % (above['arrow'], below['arrow']))
+        check(inks[0.26] > 0 and 0.6 < inks[0.24] / inks[0.26] < 1.4,
+              'a line and its point put %s on the screen at 26%% and %s at 24%%' % (inks[0.26], inks[0.24]))
+        # A picture taken out there is of the diagram at 100%: the lines and
+        # outlines their own widths, the arrowheads sized by their lines, and
+        # no width a program reading the file would not take.
+        text = await ev(PICTURE_TEXT)
+        after = await ev(WEIGHTS)
+        check('stroke-width:1.8px' in text and 'stroke-width:1.5px' in text and 'userSpaceOnUse' not in text
+              and 'calc(' not in text and 'markerWidth="6"' in text,
+              'a picture taken at 24%%: widths %s, markerUnits %s, calc %s'
+              % (sorted(set(re.findall(r'stroke-width:([^;"]+)', text)))[:8],
+                 'userSpaceOnUse' in text, 'calc(' in text))
+        check(after['far'] and after['arrow'] == ['userSpaceOnUse', '10.8'] and abs(after['line'] - 0.45) < 1e-6,
+              'after the picture the diagram is not as it was: %s' % after)
 
         # --- at 100%: what is near the view, in order, words back, and the map ----------------
         await click(BUTTON % json.dumps('Back to 100%'))
