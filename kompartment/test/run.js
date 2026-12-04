@@ -211,6 +211,109 @@ test('operator precedence matches the desktop tool', () => {
 	close(evalExpr('10-3-2'), 5, 0, 'subtraction is left-associative');
 });
 
+/** How deep the round brackets of generated code go. */
+function bracketDepth(js) {
+	let depth = 0;
+	let most = 0;
+	for (const c of js) {
+		if (c === '(') most = Math.max(most, ++depth);
+		else if (c === ')') depth--;
+	}
+	return most;
+}
+
+/**
+ * Values whose sum depends on the order it is taken in: big terms that cancel
+ * and small ones that vanish against them unless they come at the right time.
+ */
+const ORDERED = [1e16, 1, -1e16, 0.5, 3e-17, -2.5, 7, 1e-3];
+
+test('a run of + and -, or of * and /, is written in one pair of brackets and worked out in the same order', () => {
+	// The brackets the emitter used to put around every operator nested a sum
+	// as deep as it was long, and a Safari worker could not compile one of 306
+	// additions (see RUNS in ../src/parser/compile.js). A run in one pair of
+	// brackets is the same expression to the engine: the same operations in
+	// the same order, so the same number to the last bit.
+	const show = (src) => emit(parse(src), (n) => n);
+	for (const [src, js] of [
+		['a + b', '(a + b)'],
+		['a - b + c - d', '(a - b + c - d)'],
+		['a - (b - c)', '(a - (b - c))'],
+		['(a + b) * c', '((a + b) * c)'],
+		['a * b + c / d', '((a * b) + (c / d))'],
+		['a / (b * c) / d * e', '(a / (b * c) / d * e)'],
+		['a ^ b + c', '(Math.pow(a, b) + c)'],
+		['a < b + c', '((a < (b + c)) ? 1 : 0)'],
+	]) assert(show(src) === js, `${src} is written ${show(src)}`);
+	close(evalExpr('10-(3-2)'), 9, 0, 'a bracket on the right is kept');
+	close(evalExpr('2*3/4*5'), 7.5, 0);
+
+	const N = 3000;
+	const V = {};
+	const names = Array.from({ length: N }, (_, i) => `v${i}`);
+	names.forEach((n, i) => { V[n] = ORDERED[i % ORDERED.length] * (1 + i / N); });
+	const signs = names.map((_, i) => (i % 3 === 2 ? '-' : '+'));
+	const sum = names.map((n, i) => (i ? `${signs[i]} ${n}` : n)).join(' ');
+	const js = emit(parse(sum), (n) => `V.${n}`);
+	assert(bracketDepth(js) === 1, `a sum of ${N} terms is ${bracketDepth(js)} brackets deep`);
+	let left = V.v0;
+	for (let i = 1; i < N; i++) left = signs[i] === '-' ? left - V[names[i]] : left + V[names[i]];
+	let right = signs[N - 1] === '-' ? -V[names[N - 1]] : V[names[N - 1]];
+	for (let i = N - 2; i >= 1; i--) right = (signs[i] === '-' ? -V[names[i]] : V[names[i]]) + right;
+	right = V.v0 + right;
+	assert(!Object.is(left, right), 'these values do not tell one order from another');
+	const got = buildFunction(['V'], `return ${js};`)(FUNCTION_TABLE, { t: 0 }, V);
+	assert(Object.is(got, left), `the sum is ${got}; added up from the left it is ${left}`);
+
+	// A product and its quotients, likewise: factors whose product stays in
+	// range over three thousand of them.
+	const factors = [3, 7, 1.1, 0.3, 0.7, 1.3];
+	const ops = names.map((_, i) => (i % 2 ? '/' : '*'));
+	const W = Object.fromEntries(names.map((n, i) => [n, factors[i % factors.length] * (1 + i / N)]));
+	const product = names.map((n, i) => (i ? `${ops[i]} ${n}` : n)).join(' ');
+	const pjs = emit(parse(product), (n) => `V.${n}`);
+	assert(bracketDepth(pjs) === 1, `a product of ${N} factors is ${bracketDepth(pjs)} brackets deep`);
+	let p = W.v0;
+	for (let i = 1; i < N; i++) p = ops[i] === '/' ? p / W[names[i]] : p * W[names[i]];
+	const pgot = buildFunction(['V'], `return ${pjs};`)(FUNCTION_TABLE, { t: 0 }, W);
+	assert(Object.is(pgot, p), `the product is ${pgot}; worked out from the left it is ${p}`);
+});
+
+test('a long sum in an equation builds as shallow as a short one and gives the same number', () => {
+	// The case that failed: a result written as a few hundred `max(0, ...)`
+	// terms added up, read only when a chart asks for it -- so the run went
+	// through, and the series would not come. Every term positive, so that
+	// `max` keeps it, and every third one taken away: big numbers that
+	// cancel, and small ones lost against them or not by the order.
+	const model = (N) => ({
+		name: 'long sum',
+		simulation: { ...DEFAULT_SIMULATION, end_time: 1, output_points: 2, spacing: 'linear' },
+		parameters: Array.from({ length: N }, (_, i) => ({ name: `k${i}`, value: [1e16, 1, 1e16][i % 3] * (1 + i / N) })),
+		compartments: [{ name: 'C', initial: '1' }],
+		expressions: [{
+			name: 'Total',
+			equation: Array.from({ length: N }, (_, i) => `${i ? (i % 3 === 2 ? ' - ' : ' + ') : ''}max(0, C*k${i})`).join(''),
+		}],
+		transfers: [], inflows: [],
+	});
+	const N = 2000;
+	const long = buildSystem(new Project(model(N)));
+	const short = buildSystem(new Project(model(3)));
+	assert(bracketDepth(long.source.forResults) === bracketDepth(short.source.forResults),
+		`${N} terms are ${bracketDepth(long.source.forResults)} brackets deep, 3 are ${bracketDepth(short.source.forResults)}`);
+	const slot = long.layout.algebraic.find((a) => a.name === 'Total').base;
+	const got = long.evaluateAlgebraic(0, long.initialState())[slot];
+	const k = model(N).parameters.map((p) => p.value);
+	let want = Math.max(0, 1 * k[0]);
+	for (let i = 1; i < N; i++) want = i % 3 === 2 ? want - Math.max(0, 1 * k[i]) : want + Math.max(0, 1 * k[i]);
+	const signed = (i) => (i % 3 === 2 ? -k[i] : k[i]);
+	let right = signed(N - 1);
+	for (let i = N - 2; i >= 1; i--) right = signed(i) + right;
+	right = k[0] + right;
+	assert(!Object.is(want, right), 'these values do not tell one order from another');
+	assert(Object.is(got, want), `Total is ${got}; added up from the left it is ${want}`);
+});
+
 test('^ is left-associative and binds tighter than unary minus', () => {
 	// The rewrite is left-to-right, so 2^3^2 === (2^3)^2 === 64.
 	close(evalExpr('2^3^2'), 64, 0);

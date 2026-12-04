@@ -1568,6 +1568,41 @@ analytic Jacobian, bringing it to 81 of the 120 that build; of the rest, 21 are
 held by the 300,000-line ceiling rather than by this one, which is where to
 look next.
 
+### A long sum's brackets, and Safari's worker
+
+The value emitter (`emit` in `src/parser/compile.js`) used to put every
+operator in brackets of its own, so a sum written in an equation came out
+nested as deep as it was long: `max(0, a) + max(0, b) + ...` four hundred terms
+long was `(((max(0, a) + max(0, b)) + ...) + ...)` four hundred brackets deep.
+An engine compiles nested brackets a stack frame or more a level, and a worker
+has far less stack than the page -- Safari's least of all. Measured, called
+from the top of a worker:
+
+| the most additions in one sum | Safari 27.2 worker | V8, Node worker |
+|---|---|---|
+| a bracket per operator | 305 | 8,224 |
+| one bracket, `(a + b + c ...)` | 1,677 | past 20,000 |
+
+Past the limit the function still builds, and the first call of it throws
+`RangeError: Maximum call stack size exceeded.` (JavaScriptCore's words, with
+the full stop V8's lack). An assessment model with such sums ran in Safari
+and failed when a chart asked for one of its results: the sums were read by
+no derivative, only by the pass that works results out, and the split run had
+not called that pass in the worker that holds the run -- the parts solve in
+workers of their own -- until the chart asked. The strip filed it under "from
+the last run".
+
+A run of `+` and `-`, or of `*` and `/`, is now written as JavaScript reads it,
+left to right in one pair of brackets (`RUNS`, `emitRun`). It is the same
+expression to the engine -- the same operations in the same order, and every
+example's series identical to the last bit -- with the depth of whatever its
+operands are rather than its length. `emit` walks the run in a loop, so its
+length costs the emitter no stack either; the tangent emitter, which hoists
+every operation into a slot of its own, already wrote nothing deeper than one
+operation a line. A sum of more than about 1,600 terms is still past a Safari
+worker; statements of a few dozen terms, the partial sum kept in the result's
+own slot, would lift that if a model ever needs it.
+
 ### The statement ceiling, re-measured
 
 The 60,000 was a safe distance rather than a measurement, and it cost a real

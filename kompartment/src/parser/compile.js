@@ -33,6 +33,27 @@ const BINARY_TEMPLATES = {
 };
 
 /**
+ * The operators that make a run: those JavaScript reads left to right at one
+ * precedence, so that `a - b + c` means `(a - b) + c` without being told.
+ *
+ * A run is written as it is read, in one pair of brackets -- `(a + b - c + d)`
+ * -- rather than with a pair around every operator, `(((a + b) - c) + d)`.
+ * The two are the same expression to the engine, the same operations in the
+ * same order and the same number to the last bit; the brackets are what
+ * differs, and the brackets are what overflowed. A long sum written in an
+ * equation, a few hundred terms of `max(0, x)`, came out nested as deep as it
+ * was long, and an engine compiles nested brackets one stack frame or more a
+ * level. A worker has far less stack than the page, and Safari's least of all:
+ * measured in a Safari 27.2 worker, a sum of 305 additions compiles nested and
+ * one of 306 does not, while written as a run 1,677 do (V8 in a Node worker:
+ * 8,224 nested, past 20,000 as a run). Above the limit the function still
+ * builds, and the first call of it -- a chart asking for the series -- throws
+ * `RangeError: Maximum call stack size exceeded.` with nothing to say which
+ * equation.
+ */
+const RUNS = { '+': 'sum', '-': 'sum', '*': 'product', '/': 'product' };
+
+/**
  * Functions that inline to plain JS operators or Math calls, avoiding a
  * property lookup and call in the hot loop. Everything else goes through the
  * FUNCTIONS table via the `F` binding.
@@ -98,12 +119,14 @@ export function emit(ast, resolveRef, resolveCall) {
 /**
  * A RangeError from the emitters, said in terms of the equation.
  *
- * Both emitters descend one frame per AST node, and `parseBinary` builds its
- * tree iteratively -- so `a+a+...` four thousand terms long parses happily and
- * then exhausts the stack here, arriving as a bare `RangeError: Maximum call
- * stack size exceeded` with no block named and nothing to act on. parser.js
- * does the same conversion for the nesting it can see; this is the other half,
- * for the width it cannot. Anything else is re-thrown untouched.
+ * The tangent emitter descends one frame per AST node, and `parseBinary`
+ * builds its tree iteratively -- so `a+a+...` four thousand terms long parses
+ * happily and then exhausts the stack here, arriving as a bare `RangeError:
+ * Maximum call stack size exceeded` with no block named and nothing to act on.
+ * (`emit` walks the length of a sum in a loop, see `emitRun`, and descends only
+ * into its operands.) parser.js does the same conversion for the nesting it
+ * can see; this is the other half, for the width it cannot. Anything else is
+ * re-thrown untouched.
  */
 function tooBigToEmit(e) {
 	if (!(e instanceof RangeError)) return e;
@@ -136,6 +159,7 @@ function emitNode(ast, resolveRef, resolveCall) {
 			return `(-${emitNode(ast.operand, resolveRef, resolveCall)})`;
 
 		case 'binary': {
+			if (RUNS[ast.op]) return emitRun(ast, resolveRef, resolveCall);
 			const a = emitNode(ast.left, resolveRef, resolveCall);
 			const b = emitNode(ast.right, resolveRef, resolveCall);
 			const tmpl = BINARY_TEMPLATES[ast.op];
@@ -177,6 +201,31 @@ function emitNode(ast, resolveRef, resolveCall) {
 		default:
 			throw new Error(`Cannot emit node type '${ast.type}'`);
 	}
+}
+
+/**
+ * A run of `+` and `-`, or of `*` and `/`, in one pair of brackets: see RUNS.
+ *
+ * Down the left side for as long as the operators stay in the run -- the
+ * operand at the bottom is the first one, and the operators passed on the way
+ * come back last first -- then written out from the first. A loop rather than
+ * a descent, so the length of a run costs this no stack either. Each operand
+ * is emitted whole, brackets and all: in `a - (b - c)` the difference on the
+ * right keeps its own, and in `(a * b) + c` the product does.
+ */
+function emitRun(ast, resolveRef, resolveCall) {
+	const run = RUNS[ast.op];
+	const ops = [];
+	let first = ast;
+	while (first.type === 'binary' && RUNS[first.op] === run) {
+		ops.push(first);
+		first = first.left;
+	}
+	let out = emitNode(first, resolveRef, resolveCall);
+	for (let k = ops.length - 1; k >= 0; k--) {
+		out += ` ${ops[k].op} ${emitNode(ops[k].right, resolveRef, resolveCall)}`;
+	}
+	return `(${out})`;
 }
 
 /**
