@@ -11590,6 +11590,39 @@ test('the wheel zooms anywhere over the tab, not only over a block', async () =>
 		'the focal point is not clamped into the canvas');
 });
 
+test('a shape goes a step forward or backward among the shapes of its own canvas, as in a drawing program', () => {
+	// Order has the four of a drawing program: to the front, a step forward,
+	// a step backward, to the back. The shapes of every sub-system are one
+	// list, so a step passes the next shape of the same canvas, and one on
+	// another canvas is not a step at all.
+	const model = (spec) => ({ shapes: spec.split(' ').map((s) => {
+		const [id, system] = s.split('@');
+		return system ? { id, figure: 'box', system } : { id, figure: 'box' };
+	}) });
+	const order = (p) => p.shapes.map((sh) => sh.id + (sh.system ? `@${sh.system}` : '')).join(' ');
+	const step = (spec, ids, where) => {
+		const p = model(spec);
+		ed.orderShapes(p, ids, where);
+		return order(p);
+	};
+	assert(step('A B C D', ['B'], 'forward') === 'A C B D', step('A B C D', ['B'], 'forward'));
+	assert(step('A B C D', ['C'], 'backward') === 'A C B D', step('A B C D', ['C'], 'backward'));
+	// Several keep their order among themselves, and move together.
+	assert(step('A B C D', ['B', 'C'], 'forward') === 'A D B C', step('A B C D', ['B', 'C'], 'forward'));
+	assert(step('A B C D', ['B', 'C'], 'backward') === 'B C A D', step('A B C D', ['B', 'C'], 'backward'));
+	// At the front or the back of its canvas, or behind another moving, a shape stays.
+	assert(step('A B C', ['B', 'C'], 'forward') === 'A B C', step('A B C', ['B', 'C'], 'forward'));
+	assert(step('A B C', ['A'], 'backward') === 'A B C', step('A B C', ['A'], 'backward'));
+	// Another canvas's shapes are passed over: A goes past B, not past X.
+	assert(step('A X@S B Y@S C', ['A'], 'forward') === 'X@S B A Y@S C', step('A X@S B Y@S C', ['A'], 'forward'));
+	assert(step('A X@S B', ['B'], 'backward') === 'B A X@S', step('A X@S B', ['B'], 'backward'));
+	assert(step('X@S A', ['X'], 'forward') === 'X@S A', 'a shape alone on its canvas moved');
+	// To the front and the back, as before; and no fifth place.
+	assert(step('A B C', ['A'], 'front') === 'B C A' && step('A B C', ['C'], 'back') === 'C A B', 'front and back');
+	expectError(() => ed.orderShapes(model('A'), ['A'], 'sideways'), /not a place in the drawing order/);
+	assert(ed.orderShapes(model('A B'), ['Z'], 'forward').length === 0, 'a shape that is not there moved');
+});
+
 test('the canvas carries shapes that are not part of the model', async () => {
 	const fig = await import('../src/ui/figures.js');
 
@@ -40213,7 +40246,7 @@ test('a specialised block wears its own glyph, and every control takes the theme
 	// exported from the module that already had it rather than redrawn, so a
 	// mark learned in the tree is the mark on the node.
 	assert(/export function markPath\(kind\)/.test(icons), 'the marks are not shared');
-	assert(/import \{ markPath, MARK_W, MARK_H \} from '\.\/icons\.js';/.test(graph),
+	assert(/import \{ markPath, MARK_W, MARK_H(?:, \w+)* \} from '\.\/icons\.js';/.test(graph),
 		'the diagram does not use the tree’s marks');
 	assert(!/const MARKS = \{/.test(graph), 'the diagram has a second copy of the marks');
 
@@ -45360,6 +45393,70 @@ test('a sub-system’s blocks are counted in one pass, and its paths found once 
 	const index = ed.blockIndex(p);
 	for (const t of p.transfers) {
 		assert(JSON.stringify(ed.transferDims(p, t, undefined, index)) === JSON.stringify(ed.transferDims(p, t)), t.name);
+	}
+});
+
+test('the bar’s Arrange opens the right-click menus’ own Align, Order, Group and Flip, each with its picture', async () => {
+	// A drawing program's Arrange on the bar: four menu buttons after a label
+	// of their own, each the items the right-click menus have for what is
+	// selected, and grey until the selection gives it something to do.
+	const { readFileSync } = await import('node:fs');
+	const canvasbar = readFileSync(new URL('../src/ui/canvasbar.js', import.meta.url), 'utf8');
+	const graph = readFileSync(new URL('../src/ui/graph.js', import.meta.url), 'utf8');
+	const menu = readFileSync(new URL('../src/ui/menu.js', import.meta.url), 'utf8');
+	for (const [label, what] of [['Align', 'align'], ['Order', 'order'], ['Group', 'group'], ['Flip', 'flip']]) {
+		assert(new RegExp(`this\\.menuButton\\(arrangeIcon\\('[\\w-]+'\\), '${label}', \\(\\) => g\\._arrangeItems\\('${what}'\\)`).test(canvasbar),
+			`no ${label} on the bar`);
+	}
+	assert(/el\('span', \{ className: 'canvas-bar-what' \}, 'Arrange'\),\n\t+this\.align, this\.order, this\.group, this\.flipShapes,/.test(canvasbar),
+		'Arrange is not a group of its own');
+	// The shape menu's Order and Flip are the ones the bar opens.
+	assert(/\{ label: 'Flip', items: this\._flipItems\(ids\) \}/.test(graph) && /items: this\._orderItems\(ids\),/.test(graph),
+		'the shape menu has an Order or a Flip of its own');
+	// Greyed again whenever the selection changes, and when the bar is synced.
+	assert((graph.match(/this\.bar\?\.syncArrange\(\);/g) ?? []).length === 2 && /this\.syncArrange\(\);\n\t\tthis\.syncZoom\(\);/.test(canvasbar),
+		'the buttons do not follow the selection');
+	// A menu item can carry a picture; every one asked for is drawn.
+	assert(/item\.icon \? el\('span', \{ className: 'menu-icon', 'aria-hidden': 'true' \}, item\.icon\) : null,/.test(menu), 'no icon on a menu item');
+	const { ARRANGE_ICONS } = await import('../src/ui/icons.js');
+	const named = [...`${graph}\n${canvasbar}`.matchAll(/arrangeIcon\('([\w-]+)'\)/g)].map((m) => m[1]);
+	const aligned = [...graph.matchAll(/line\('Align \w+', '(\w+)'/g)].map((m) => `align-${m[1]}`)
+		.concat([...graph.matchAll(/spread\('Distribute \w+', '(\w+)'\)/g)].map((m) => `distribute-${m[1]}`));
+	const ordered = [...graph.matchAll(/to\('(?:Bring|Send) [\w ]+', '(\w+)'/g)].map((m) => m[1]);
+	assert(aligned.length === 8 && ordered.join() === 'front,forward,backward,back', `${aligned} / ${ordered}`);
+	for (const name of [...named, ...aligned, ...ordered]) assert(ARRANGE_ICONS.includes(name), `no picture for ${name}`);
+
+	// On stand-ins: what the buttons count, and the menus they open. The
+	// pictures are made with a document, so one is lent for the moment it
+	// takes, with nothing awaited in between for another test to see it.
+	const { GraphEditor } = await import('../src/ui/graph.js');
+	const had = Object.getOwnPropertyDescriptor(globalThis, 'document');
+	const node = () => ({ setAttribute() {}, append() {} });
+	Object.defineProperty(globalThis, 'document', { configurable: true, value: { createElementNS: node } });
+	try {
+		const drawn = (names) => ({ node: { items: names.map((name) => ({ el: { dataset: { name } } })) } });
+		const g = Object.assign(Object.create(GraphEditor.prototype), {
+			project: { shapes: [] }, hooks: {},
+			picked: new Set(['A', 'B', 'group:G', 'Far.away']), pickedShapes: new Set(),
+			_drawn: drawn(['A', 'B', 'group:G']),
+		});
+		const state = g.arrangeState();
+		assert(state.blocks === 3 && state.picked === 4 && state.groups === 1 && state.shapes === 0, JSON.stringify(state));
+		const labels = (items) => items.map((i) => (i.separator ? '—' : i.label)).join('|');
+		g.picked = new Set();
+		g.pickedShapes = new Set(['s1', 's2']);
+		assert(labels(g._arrangeItems('order')) === 'Bring to front|Bring forward|Send backward|Send to back',
+			labels(g._arrangeItems('order')));
+		assert(g._arrangeItems('order').every((i) => i.icon), 'an Order item without its picture');
+		const align = g._arrangeItems('align');
+		assert(labels(align) === 'Align left|Align centre|Align right|—|Align top|Align middle|Align bottom|—'
+			+ '|Distribute horizontally|Distribute vertically', labels(align));
+		// Two shapes line up, and three are needed to spread out.
+		assert(!align[0].disabled && align.at(-1).disabled, 'two shapes cannot be lined up, or can be spread');
+		assert(labels(g._arrangeItems('flip')) === 'left to right|top to bottom', labels(g._arrangeItems('flip')));
+	} finally {
+		if (had) Object.defineProperty(globalThis, 'document', had);
+		else delete globalThis.document;
 	}
 });
 

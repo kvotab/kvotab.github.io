@@ -295,3 +295,55 @@ export function popIcon(way) {
 	g.append(svg('path', { d: back ? 'M7.5 4.5v4h4' : 'M9.5 2.5h4v4' }));
 	return g;
 }
+
+/**
+ * The arrange icons: what a drawing program draws beside Align, Order, Group
+ * and Flip, so that the eight ways of lining things up are told apart by eye
+ * before they are read. Lines in the text colour on a 16-unit grid, like the
+ * bar's own glyphs; the one shape a command moves is the one filled.
+ */
+const BOXES = (...rects) => rects.map(([x, y, w, h]) => ['rect', { x, y, width: w, height: h, rx: 0.75 }]);
+// Three squares stacked corner to corner, each drawn only where the one over
+// it leaves it showing: the bottom one, the middle one, and the top one whole.
+const STACK3 = { low: 'M1.5 1.5h7v3h-4v4h-3z', mid: 'M4.5 4.5h7v3h-4v4h-3z', top: 'M7.5 7.5h7v7h-7z' };
+const STACK2 = { low: 'M2.5 2.5h7v4h-3v3h-4z', top: 'M6.5 6.5h7v7h-7z' };
+const ARRANGE = {
+	'align-left': [['path', { d: 'M2.5 1.5v13' }], ...BOXES([4.5, 3.5, 9, 3], [4.5, 9.5, 5.5, 3])],
+	'align-centre': [['path', { d: 'M8 1.5v13' }], ...BOXES([3, 3.5, 10, 3], [5, 9.5, 6, 3])],
+	'align-right': [['path', { d: 'M13.5 1.5v13' }], ...BOXES([2.5, 3.5, 9, 3], [6, 9.5, 5.5, 3])],
+	'align-top': [['path', { d: 'M1.5 2.5h13' }], ...BOXES([3.5, 4.5, 3, 9], [9.5, 4.5, 3, 5.5])],
+	'align-middle': [['path', { d: 'M1.5 8h13' }], ...BOXES([3.5, 3, 3, 10], [9.5, 5, 3, 6])],
+	'align-bottom': [['path', { d: 'M1.5 13.5h13' }], ...BOXES([3.5, 2.5, 3, 9], [9.5, 6, 3, 5.5])],
+	'distribute-across': [['path', { d: 'M1.5 1.5v13M14.5 1.5v13' }], ...BOXES([3.5, 5, 2, 6], [7, 3.5, 2, 9], [10.5, 5, 2, 6])],
+	'distribute-down': [['path', { d: 'M1.5 1.5h13M1.5 14.5h13' }], ...BOXES([5, 3.5, 6, 2], [3.5, 7, 9, 2], [5, 10.5, 6, 2])],
+	front: [['path', { d: STACK3.low }], ['path', { d: STACK3.mid }], ['path', { d: STACK3.top, class: 'is-moved' }]],
+	forward: [['path', { d: STACK2.low }], ['path', { d: STACK2.top, class: 'is-moved' }]],
+	backward: [['path', { d: STACK2.low, class: 'is-moved' }], ['path', { d: STACK2.top }]],
+	back: [['path', { d: STACK3.low, class: 'is-moved' }], ['path', { d: STACK3.mid }], ['path', { d: STACK3.top }]],
+	group: [['rect', { x: 1.5, y: 1.5, width: 13, height: 13, rx: 2, 'stroke-dasharray': '2 2' }], ...BOXES([4, 4, 4, 4], [8.5, 8.5, 3.5, 3.5])],
+	ungroup: [['path', { d: 'M1.5 5V1.5H5M11 1.5h3.5V5M14.5 11v3.5H11M5 14.5H1.5V11' }], ...BOXES([3.5, 3.5, 4, 4], [9, 9, 3.5, 3.5])],
+	'flip-across': [['path', { d: 'M8 1.5v13', 'stroke-dasharray': '1.5 1.5' }], ['path', { d: 'M6 3.5L1.5 12.5H6z' }], ['path', { d: 'M10 3.5l4.5 9H10z', class: 'is-moved' }]],
+	'flip-down': [['path', { d: 'M1.5 8h13', 'stroke-dasharray': '1.5 1.5' }], ['path', { d: 'M3.5 6L12.5 1.5V6z' }], ['path', { d: 'M3.5 10l9 4.5V10z', class: 'is-moved' }]],
+};
+
+/** One of the arrange icons, by name (see ARRANGE). */
+export function arrangeIcon(name) {
+	const g = svg('svg', {
+		class: 'arrange-icon',
+		viewBox: '0 0 16 16',
+		width: 15,
+		height: 15,
+		fill: 'none',
+		stroke: 'currentColor',
+		'stroke-width': 1.15,
+		'stroke-linecap': 'round',
+		'stroke-linejoin': 'round',
+		'aria-hidden': 'true',
+		focusable: 'false',
+	});
+	for (const [tag, attrs] of ARRANGE[name] ?? []) g.append(svg(tag, attrs));
+	return g;
+}
+
+/** The names `arrangeIcon` draws. */
+export const ARRANGE_ICONS = Object.keys(ARRANGE);

@@ -1376,7 +1376,7 @@ wrapping where the field does, one line or several.
 
 Kompartment's bar over the diagram, on the Build tab.
 
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-canvasbar.py    # expect 14/14
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-canvasbar.py    # expect 18/18
 
 The bar floats over the top of the canvas with what the canvas's right-click
 menu is reached for most for (`kompartment/src/ui/canvasbar.js`). With real
@@ -1389,9 +1389,18 @@ adds nothing; Show opens the canvas menu's own Show under the button and a
 second press closes it; the grid switch and the canvas menu's tick follow each
 other; the zoom reads 100%, 125% and 80% as its buttons say; the arrow keys
 move along the bar and Down opens a menu that Escape closes, the focus going
-back to its button; inside a transport the sub-system button is off and More
-starts with a transport operation; and × puts the bar away, a reload keeps it
-away, and Canvas ▸ Show toolbar brings it back.
+back to its button; Arrange's Align, Order, Group and Flip are grey with
+nothing selected, and with two blocks selected Align and Group come on, Align's
+menu has its eight each with a picture, and Align top puts the two on one line;
+Group… makes a group of them (the name asked for is answered by a stub of
+`window.prompt`) and Ungroup takes it away, the blocks staying; with a shape
+selected Order and Flip come on, Send backward and Bring forward move it a step
+among the shapes and back, and Flip turns it over; inside a transport the
+sub-system button is off and More starts with a transport operation; and ×
+puts the bar away, a reload keeps it away, and Canvas ▸ Show toolbar brings it
+back. The selection is made as a click makes it (`_pick`), which tells the
+page: a selection set from outside (`setSelection`) is put back to the page's
+own by the redraw an edit makes.
 
 Two things about driving it. A drag's moves are sent with the button that is
 held (`button: 'left'`, not `none`): sent as `none`, Chrome takes them for a

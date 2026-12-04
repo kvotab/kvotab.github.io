@@ -10203,15 +10203,41 @@ export function duplicateShapes(project, ids, { dx = 20, dy = 20 } = {}) {
 }
 
 /**
- * Moves shapes to the front or the back of the drawing order.
+ * Moves shapes in the drawing order: to the front or the back of it, or a step
+ * `forward` or `backward` -- the four a drawing program's Order offers.
  *
  * Only among themselves: every shape is drawn behind every block, so "to the
- * front" means in front of the other shapes, not in front of the model.
+ * front" means in front of the other shapes, not in front of the model. A
+ * step passes the next shape of the same canvas, since shapes of every
+ * sub-system are kept in one list and one on another canvas is never over or
+ * under them; one already at the front of its canvas, or under another of
+ * those moving, stays where it is, so several moved a step keep their order
+ * among themselves.
  */
 export function orderShapes(project, ids, where = 'front') {
 	const wanted = new Set(ids);
 	const chosen = shapes(project).filter((sh) => wanted.has(sh.id));
 	if (!chosen.length) return [];
+	if (where === 'forward' || where === 'backward') {
+		const list = [...shapes(project)];
+		const up = where === 'forward';
+		const canvas = (sh) => sh.system ?? '';
+		// From the end they are moving towards, so that of two going the
+		// same way the one ahead goes first and the other cannot pass it.
+		for (const sh of up ? [...chosen].reverse() : chosen) {
+			const i = list.indexOf(sh);
+			let j = i + (up ? 1 : -1);
+			while (j >= 0 && j < list.length && canvas(list[j]) !== canvas(sh)) j += up ? 1 : -1;
+			if (j < 0 || j >= list.length || wanted.has(list[j].id)) continue;
+			list.splice(i, 1);
+			list.splice(j, 0, sh);
+		}
+		project.shapes = list;
+		return chosen;
+	}
+	if (where !== 'front' && where !== 'back') {
+		throw new EditError(`'${where}' is not a place in the drawing order`);
+	}
 	const rest = shapes(project).filter((sh) => !wanted.has(sh.id));
 	project.shapes = where === 'back' ? [...chosen, ...rest] : [...rest, ...chosen];
 	return chosen;

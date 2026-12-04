@@ -20,6 +20,12 @@ Checked with real presses and drags, on the landscape model:
     with it; the zoom buttons and the level between them agree;
   - the arrow keys move along the bar, and Down opens a menu that Escape
     closes, the focus back on its button;
+  - Arrange's Align, Order, Group and Flip are grey with nothing selected;
+    with two blocks selected Align and Group come on, Align's menu has the
+    eight with a picture each, and Align top puts the two on one line; Group…
+    makes a group of them, named as asked, and Ungroup takes it away again;
+    with a shape selected Order and Flip come on, Send backward and Bring
+    forward move it a step among the shapes, and Flip turns it over;
   - inside a transport the sub-system button is off and More starts with a
     transport operation;
   - × puts the bar away, a reload keeps it away, and Canvas ▸ Show toolbar
@@ -284,6 +290,87 @@ async def main():
               and await ev("document.activeElement.getAttribute('aria-label')") == 'Show'
               and not await ev("!!document.querySelector('.menu-layer')"),
               'the keys along the bar: %s, the menu opened %s' % (moves, opened))
+
+        # --- Arrange: Align, Order, Group, Flip -------------------------------
+        # A drawing program's Arrange: each button the right-click menus' own
+        # items for what is selected, grey until the selection gives it
+        # something to do.
+        await ev("""(async () => { const m = await import('/kompartment/src/ui/graph.js'); const P = m.GraphEditor.prototype;
+          if (!P.__caught) { const was = P._applyView; P._applyView = function (...a) { window.__graph = this; return was.apply(this, a); };
+            P.__caught = true; } return true; })()""")
+        await click(BUTTON % json.dumps('Fit to view'))
+        G = 'window.__graph'
+        ARRANGE = """JSON.stringify(['Align', 'Order', 'Group', 'Flip'].map((l) =>
+          [...document.querySelectorAll('.canvas-bar button')].find((b) => b.getAttribute('aria-label') === l)?.disabled))"""
+        await ev("(%s._select(null), true)" % G)
+        await asyncio.sleep(0.2)
+        none = json.loads(await ev(ARRANGE))
+        # Two blocks of the top level at different heights.
+        pair = await ev("""(() => { const g = %s; const lay = g.project.layout; const names = g._els('node').map((el) => el.dataset.name)
+          .filter((n) => !n.includes('.') && (g.project.compartments ?? []).some((c) => c.name === n) && lay[n]);
+          for (const a of names) for (const b of names) if (a < b && lay[a].y !== lay[b].y) return [a, b];
+          return null; })()""" % G)
+        # Picked as a click and a shift-click pick, which tells the page: an
+        # edit's redraw puts back the selection the page has.
+        await ev("(%s._pick(%s, %s), true)" % (G, json.dumps(pair), json.dumps(pair[0])))
+        await asyncio.sleep(0.2)
+        two = json.loads(await ev(ARRANGE))
+        check(none == [True, True, True, True] and two == [False, True, False, True],
+              'Align, Order, Group, Flip grey: with nothing selected %s, with two blocks %s' % (none, two))
+        await click(BUTTON % json.dumps('Align'))
+        items = await ev("""[...document.querySelectorAll('.menu-layer .menu-panel:last-child .menu-item')]
+          .map((b) => [b.textContent.trim(), !!b.querySelector('.menu-icon svg'), b.disabled])""")
+        await click(ITEM % json.dumps('Align top'))
+        ys = await ev("%s.map((n) => %s.project.layout[n].y)" % (json.dumps(pair), G))
+        check(len(items) == 8 and all(i[1] for i in items) and items[3][0] == 'Align top' and items[7][2]
+              and ys[0] == ys[1],
+              'Align: the menu %s, and the two at %s after Align top' % (items, ys))
+        # Group: a new group of the two, named as asked; then Ungroup.
+        await ev("(window.prompt = () => 'Arranged', true)")
+        await click(BUTTON % json.dumps('Group'))
+        await click(ITEM % json.dumps('Group'))
+        made = await ev("""(async () => { const ed = await import('/kompartment/src/domain/edit.js'); const g = %s;
+          const index = ed.groupIndex(g.project);
+          const ids = [...index.entries()].filter(([, x]) => x.decl.name === 'Arranged').map(([id]) => id);
+          return { groups: ids.length, picked: [...g.picked],
+            members: ids.length ? ed.groupMembers(g.project, ids[0], index).blocks : [] }; })()""" % G)
+        await click(BUTTON % json.dumps('Group'))
+        await click(ITEM % json.dumps('Ungroup'))
+        gone = await ev("""(async () => { const ed = await import('/kompartment/src/domain/edit.js'); const g = %s;
+          return { groups: [...ed.groupIndex(g.project).entries()].filter(([, x]) => x.decl.name === 'Arranged').length,
+            blocks: %s.every((n) => !!ed.findBlock(g.project, n)) }; })()""" % (G, json.dumps(pair)))
+        # Both in it, with whatever a group files beside them (a source term
+        # into one of them goes where its compartment goes).
+        check(made['groups'] == 1 and set(pair) <= set(made['members']) and len(made['picked']) == 1
+              and gone == {'groups': 0, 'blocks': True},
+              'Group: made %s, then after Ungroup %s' % (made, gone))
+        # Order and Flip, for shapes: two boxes, the second selected.
+        ids = await ev("""(async () => { const ed = await import('/kompartment/src/domain/edit.js'); const g = %s;
+          const a = ed.addShape(g.project, 'box', { at: { x: 40, y: 40 } }); const b = ed.addShape(g.project, 'box', { at: { x: 90, y: 70 } });
+          g._changed({ layoutOnly: true }); return [a.id, b.id]; })()""" % G)
+        await asyncio.sleep(0.4)
+        await ev("(%s._selectShape(%s), true)" % (G, json.dumps(ids[1])))
+        await asyncio.sleep(0.2)
+        shape = json.loads(await ev(ARRANGE))
+        order = "%s.project.shapes.map((sh) => sh.id).filter((id) => %s.includes(id))" % (G, json.dumps(ids))
+        await click(BUTTON % json.dumps('Order'))
+        labels = await ev("""[...document.querySelectorAll('.menu-layer .menu-panel:last-child .menu-item')]
+          .map((b) => [b.textContent.trim(), !!b.querySelector('.menu-icon svg')])""")
+        await click(ITEM % json.dumps('Send backward'))
+        back = await ev(order)
+        await click(BUTTON % json.dumps('Order'))
+        await click(ITEM % json.dumps('Bring forward'))
+        forth = await ev(order)
+        await click(BUTTON % json.dumps('Flip'))
+        await click(ITEM % json.dumps('left to right'))
+        await key('Escape')
+        flipped = await ev("!!%s.project.shapes.find((sh) => sh.id === %s)?.flip_x" % (G, json.dumps(ids[1])))
+        check(shape == [True, False, True, False]
+              and [l[0] for l in labels] == ['Bring to front', 'Bring forward', 'Send backward', 'Send to back']
+              and all(l[1] for l in labels) and back == [ids[1], ids[0]] and forth == ids and flipped,
+              'Order and Flip: buttons %s, Order %s, a step back %s and forward %s, flipped %s'
+              % (shape, labels, back, forth, flipped))
+        await ev("(%s._select(null), true)" % G)
 
         # --- inside a transport ------------------------------------------
         await click(BUTTON % json.dumps('More blocks'))

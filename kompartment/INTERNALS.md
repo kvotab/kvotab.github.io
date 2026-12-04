@@ -8164,6 +8164,23 @@ the button and is swallowed there (`b.dragged`); a ghost the size of the block
 at the camera's zoom follows the pointer. Escape, or letting go over the bar or
 outside the canvas, adds nothing.
 
+Arrange's four buttons -- Align, Order, Group, Flip -- open
+`_arrangeItems(what)`, which is the right-click menus' own items for what is
+selected: `_alignItem` (blocks, or shapes when shapes are what is selected --
+the two selections never hold anything at once), `_orderItems` and
+`_flipItems` (shapes; the shape menu's Order and Flip are built from the same
+two), and for Group a new group of the selection, Ungroup for a group in it,
+and `_groupItem`'s *Put in group*. `syncArrange` greys each by
+`arrangeState()`: the blocks selected that this canvas draws -- counted from
+`_drawn`, not by laying the nodes out again with `_nodeMap`, since it is asked
+at every click -- the shapes selected and the groups among the blocks;
+`_applySelection`, `_applyDecorSelection` and `sync` call it. The icons are
+`arrangeIcon` (src/ui/icons.js), in the buttons and beside the menu items
+(`icon` on a menu item). `orderShapes` takes `forward` and `backward` besides
+`front` and `back`: a step past the next shape of the same canvas, the shapes
+of every sub-system being one list, from the end they move towards so that
+several moved a step keep their order.
+
 `fit`, `centreOn` and `zoomBy` work in `_seen`, so a fitted diagram starts
 under the bar. `render` calls `bar.sync` for the switches' state and the
 disabled buttons (*Inflow* with nothing to flow into, *Sub-system* inside a

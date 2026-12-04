@@ -78,6 +78,8 @@ export function menuIsOpen() {
  * @property {string} [hint]       trailing text: the reason, or a shortcut
  * @property {string} [swatch]     a CSS colour, shown as a square before the
  *   label -- for a menu whose items *are* colours
+ * @property {Element} [icon]      a picture of what it does, before the label --
+ *   the eight ways of lining things up are told apart by eye
  * @property {boolean} [danger]    destructive, styled apart
  * @property {boolean|Function} [checked]  draws a tick; a function is re-read
  *   after each pick, so a `keepOpen` toggle updates in place
@@ -217,6 +219,7 @@ function buildItem(item, panel, isSub = false) {
 	// style string: a sub-system's menu offers the colours a model file holds,
 	// and a value with a `;` in it would have set a second property.
 	item.swatch ? swatchOf(item.swatch) : null,
+	item.icon ? el('span', { className: 'menu-icon', 'aria-hidden': 'true' }, item.icon) : null,
 	el('span', { className: 'menu-label' }, item.label),
 	item.hint ? el('span', { className: 'menu-hint' }, item.hint) : null,
 	hasSub ? el('span', { className: 'menu-arrow' }, '›') : null);

@@ -7074,6 +7074,22 @@ table.ix-table input { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	border: 1px solid rgba(128, 128, 128, 0.5);
 }
 
+/* A picture of what an item does, in the item's own ink: Align's eight, the
+   four of Order, Flip's two (`arrangeIcon` in src/ui/icons.js). */
+.menu-icon {
+	flex: none;
+	display: inline-flex;
+	width: 15px;
+	height: 15px;
+	opacity: 0.85;
+}
+
+/* What the command moves is the one filled in, in the arrange icons. */
+.arrange-icon .is-moved {
+	fill: currentColor;
+	fill-opacity: 0.55;
+}
+
 .menu-label {
 	flex: 1;
 	overflow: hidden;

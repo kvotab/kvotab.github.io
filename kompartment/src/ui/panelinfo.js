@@ -327,7 +327,7 @@ export function panelTopic(key, ctx = {}) {
 			kicker: TAB,
 			title: 'The bar over the diagram',
 			lead: 'What the canvas’s right-click menu is reached for most for, a click away: blocks to '
-				+ 'add, what the diagram shows, and the zoom. It floats over the top of the diagram rather '
+				+ 'add, the selection arranged, what the diagram shows, and the zoom. It floats over the top of the diagram rather '
 				+ 'than taking a row of its own, and it can be put away.',
 			sections: [{
 				heading: 'Adding',
@@ -339,6 +339,18 @@ export function panelTopic(key, ctx = {}) {
 					'**Inflow ▾** — a source term into one of the compartments drawn here. **More ▾** — the '
 					+ 'rest of the blocks, as Other blocks on the canvas menu has them, in the middle of the view. '
 					+ '**Shape** — the shape picker, and the shape in the middle of the view.',
+				],
+			}, {
+				heading: 'Arranging',
+				list: [
+					'**Align ▾** — two or more blocks, or two or more shapes, put on one edge or one centre, or '
+					+ 'three or more spaced out evenly.',
+					'**Order ▾** — the shapes selected brought to the front of the shapes, a step forward, a step '
+					+ 'backward or to the back. Every block is drawn over every shape.',
+					'**Group ▾** — the selection put in a new group or in another one, or a group selected taken '
+					+ 'away. **Flip ▾** — the shapes selected turned over, left to right or top to bottom.',
+					'Each is the right-click menu’s own for what is selected, and grey until the selection gives '
+					+ 'it something to do.',
 				],
 			}, {
 				heading: 'Looking',

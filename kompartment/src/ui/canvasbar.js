@@ -14,7 +14,10 @@
  * drawn at; dragged off the bar, it lands where it is dropped, centred on the
  * pointer. The menus behind its buttons -- More, Show, Canvas, Picture -- are
  * the canvas menu's own (`_otherBlockItems` and the rest, in ./graph.js), so
- * the two cannot come to say different things.
+ * the two cannot come to say different things; and Arrange's four -- Align,
+ * Order, Group, Flip, a drawing program's -- are those of the right-click
+ * menus of what is selected (`_arrangeItems`), grey until the selection gives
+ * each something to do.
  *
  * A toolbar in the ARIA sense: one stop for Tab, and the arrow keys between its
  * buttons, so the keyboard on its way to the diagram does not walk past twenty
@@ -22,7 +25,7 @@
  */
 
 import { el } from './parts.js';
-import { blockIcon } from './icons.js';
+import { blockIcon, arrangeIcon } from './icons.js';
 import { openMenu } from './menu.js';
 import { infoButton } from './infopanel.js';
 import { panelTopic } from './panelinfo.js';
@@ -124,6 +127,14 @@ export class CanvasBar {
 				+ 'the model is about, drawn behind the blocks in the middle of the view',
 		});
 
+		// What is selected, lined up, stacked, grouped or turned over: a
+		// drawing program's Arrange, each a menu of the right-click menus'
+		// own. Their titles say what each wants selected (`syncArrange`).
+		this.align = this.menuButton(arrangeIcon('align-left'), 'Align', () => g._arrangeItems('align'), '');
+		this.order = this.menuButton(arrangeIcon('front'), 'Order', () => g._arrangeItems('order'), '');
+		this.group = this.menuButton(arrangeIcon('group'), 'Group', () => g._arrangeItems('group'), '');
+		this.flipShapes = this.menuButton(arrangeIcon('flip-across'), 'Flip', () => g._arrangeItems('flip'), '');
+
 		const show = this.menuButton('Show', 'Show', () => g._showItems(),
 			'Which blocks are drawn, what is written along the transfers, and the influence arrows');
 
@@ -155,6 +166,9 @@ export class CanvasBar {
 		this.el.append(
 			el('span', { className: 'canvas-bar-what' }, 'Add'),
 			...blocks, this.inflow, this.more, this.system, shape,
+			sep(),
+			el('span', { className: 'canvas-bar-what' }, 'Arrange'),
+			this.align, this.order, this.group, this.flipShapes,
 			sep(), show,
 			sep(), zoomOut, this.level, zoomIn, fit,
 			sep(), this.grid, this.snap, canvas, picture,
@@ -338,7 +352,35 @@ export class CanvasBar {
 		// A transport is a chain of compartments and holds no sub-system.
 		const inTransport = ed.isTransport(g.project, g.currentSystem);
 		this.system.disabled = inTransport;
+		this.syncArrange();
 		this.syncZoom();
+	}
+
+	/**
+	 * Arrange's buttons, by what the selection gives each to do: grey
+	 * otherwise, with what to select said on it. Called whenever the
+	 * selection changes; counts only.
+	 */
+	syncArrange() {
+		const g = this.graph;
+		if (!this.shown || !g.project) return;
+		const s = g.arrangeState();
+		const set = (b, on, yes, no) => {
+			b.disabled = !on;
+			b.title = on ? yes : no;
+		};
+		set(this.align, s.blocks >= 2 || s.shapes >= 2,
+			'Align — line the selection up on an edge or a centre, or space it out evenly',
+			'Align — select two or more blocks, or two or more shapes, to line them up');
+		set(this.order, s.shapes > 0,
+			'Order — bring the shapes selected forward among the shapes, or send them back',
+			'Order — for shapes: select one. Every block is drawn over every shape.');
+		set(this.group, s.picked > 0,
+			'Group — put the selection in a new group or another one, or take a group selected away',
+			'Group — select blocks to put them in a group, or a group to take it away');
+		set(this.flipShapes, s.shapes > 0,
+			'Flip — turn the shapes selected over, left to right or top to bottom',
+			'Flip — for shapes: select one');
 	}
 
 	/**

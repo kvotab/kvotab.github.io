@@ -93,7 +93,7 @@ import { inkFor } from './ink.js';
 import { throttled } from './parts.js';
 import { hasSymbol } from '../domain/symbol.js';
 import { sparkPath, tablePoints } from './lookup-editor.js';
-import { markPath, MARK_W, MARK_H } from './icons.js';
+import { markPath, MARK_W, MARK_H, arrangeIcon } from './icons.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 
@@ -229,6 +229,10 @@ const REFOLD_MS = 500;
  * clears the selection; a drag only moves the view.
  */
 const PAN_SLACK = 4;
+
+/** What Order is about, on the shape menu and on the bar. */
+const ORDER_TITLE = 'Among the shapes. Every shape is drawn behind every block, which is what '
+	+ 'makes a group box a group box.';
 
 /**
  * How far the diagram zooms. In to 250%; out to 25% -- or, on a sub-system
@@ -1402,6 +1406,7 @@ export class GraphEditor {
 			el.classList.toggle('is-selected', this.pickedShapes.has(el.dataset.decor));
 		}
 		this._renderShapeHandles();
+		this.bar?.syncArrange();
 	}
 
 	_renderShapeHandles() {
@@ -2006,6 +2011,8 @@ export class GraphEditor {
 		this._renderNodeHandles();
 		this._applyGroupSelection();
 		this._cull();
+		// What the bar's Arrange buttons have to work on.
+		this.bar?.syncArrange();
 	}
 
 	/** Whether an edge element has the named block at either end. */
@@ -5165,13 +5172,14 @@ export class GraphEditor {
 	 */
 	_alignItem(count, run) {
 		const few = count < 2;
-		const line = (label, how, title) => ({ label, title, onPick: () => run(how) });
+		const line = (label, how, title) => ({ label, title, icon: arrangeIcon(`align-${how}`), onPick: () => run(how) });
 		// Three is the first number that can be spread: with two, the ends of
 		// the span are all there is, and there is nothing between them to
 		// place. Offered and greyed rather than hidden, so the menu says the
 		// same thing every time it is opened.
 		const spread = (label, how) => ({
 			label,
+			icon: arrangeIcon(`distribute-${how}`),
 			disabled: count < 3,
 			title: count < 3
 				? 'Three or more are needed: with two there is nothing between them'
@@ -5232,6 +5240,124 @@ export class GraphEditor {
 			}
 			this._changed({ layoutOnly: true, geometry: true });
 		} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
+	}
+
+	/**
+	 * Order, for shapes: the four of a drawing program, each with the picture
+	 * of what it does. Every shape is drawn behind every block, so this is the
+	 * order among the shapes of a canvas, which is what a box drawn round a
+	 * group of blocks and a label on it need.
+	 */
+	_orderItems(ids) {
+		const to = (label, where, title) => ({
+			label,
+			title,
+			icon: arrangeIcon(where),
+			onPick: () => {
+				ed.orderShapes(this.project, ids, where);
+				this._changed({ layoutOnly: true });
+			},
+		});
+		return [
+			to('Bring to front', 'front', 'In front of every other shape on this canvas'),
+			to('Bring forward', 'forward', 'In front of the next shape over it'),
+			to('Send backward', 'backward', 'Behind the next shape under it'),
+			to('Send to back', 'back', 'Behind every other shape on this canvas'),
+		];
+	}
+
+	/**
+	 * Flip, for shapes: each a switch, read off the first of them and set on
+	 * all, so a mixed selection comes out the same way round.
+	 */
+	_flipItems(ids) {
+		const first = ed.findShape(this.project, ids[0]);
+		const sh = first ? ed.readShape(first) : null;
+		const set = (patch) => {
+			try {
+				for (const id of ids) ed.updateShape(this.project, id, patch);
+				this._changed({ layoutOnly: true });
+			} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
+		};
+		return [
+			{
+				label: 'left to right',
+				icon: arrangeIcon('flip-across'),
+				checked: () => !!sh?.flip_x,
+				keepOpen: true,
+				onPick: () => set({ flip_x: !sh?.flip_x }),
+			},
+			{
+				label: 'top to bottom',
+				icon: arrangeIcon('flip-down'),
+				checked: () => !!sh?.flip_y,
+				keepOpen: true,
+				onPick: () => set({ flip_y: !sh?.flip_y }),
+			},
+		];
+	}
+
+	/**
+	 * What the bar's Arrange buttons have to work on: the blocks selected that
+	 * this diagram draws (only those can be lined up on it), the shapes
+	 * selected, and the groups among the blocks. The two selections never
+	 * hold anything at once (see `_selectShape`).
+	 */
+	arrangeState() {
+		// What is drawn here, from the record of it rather than by laying the
+		// nodes out again: this is asked at every click.
+		const layer = this._drawn?.node;
+		const here = layer
+			? new Set(layer.items.map((it) => it.el.dataset.name))
+			: new Set(this.project ? this._nodeMap().keys() : []);
+		const names = [...this.picked];
+		return {
+			blocks: names.filter((n) => here.has(n)).length,
+			picked: names.length,
+			groups: names.filter((n) => ed.isGroupId(n)).length,
+			shapes: this.pickedShapes.size,
+		};
+	}
+
+	/**
+	 * The menus behind the bar's Arrange buttons -- Align, Order, Group and
+	 * Flip, as a drawing program has them -- for what is selected. Each is
+	 * the right-click menus' own (`_alignItem`, `_orderItems`, `_groupItem`,
+	 * `_flipItems`), so the two cannot come to say different things.
+	 */
+	_arrangeItems(what) {
+		const names = [...this.picked];
+		const ids = [...this.pickedShapes];
+		if (what === 'align') {
+			if (ids.length) return this._alignItem(ids.length, (how) => this._alignShapes(ids, how)).items;
+			return this._alignItem(this.arrangeState().blocks, (how) => this._alignPicked(names, how)).items;
+		}
+		if (what === 'order') return this._orderItems(ids);
+		if (what === 'flip') return this._flipItems(ids);
+		// Group: a new one of the selection, a group selected taken away, and
+		// the rest of `Put in group` -- an existing group, or none.
+		const into = this._groupItem(names);
+		const groups = names.filter((n) => ed.isGroupId(n));
+		return [
+			{
+				label: 'Group…',
+				icon: arrangeIcon('group'),
+				disabled: !!into.disabled,
+				title: into.disabled ? into.title : `A new group of ${this._what(names)}, named next`,
+				onPick: () => this._groupSelection(names),
+			},
+			{
+				label: 'Ungroup',
+				icon: arrangeIcon('ungroup'),
+				disabled: !groups.length,
+				title: groups.length
+					? 'Takes the group away. What was in it stays where it is, in the group around it if there is one.'
+					: 'Select a group to take it away',
+				onPick: () => this._dissolveGroups(groups),
+			},
+			{ separator: true },
+			{ ...into, label: 'Put in group' },
+		];
 	}
 
 	/**
@@ -5465,44 +5591,12 @@ export class GraphEditor {
 					})),
 				],
 			}] : []),
-			{
-				label: 'Flip',
-				items: [
-					{
-						label: 'left to right',
-						checked: () => !!sh?.flip_x,
-						keepOpen: true,
-						onPick: () => set({ flip_x: !sh?.flip_x }),
-					},
-					{
-						label: 'top to bottom',
-						checked: () => !!sh?.flip_y,
-						keepOpen: true,
-						onPick: () => set({ flip_y: !sh?.flip_y }),
-					},
-				],
-			},
+			{ label: 'Flip', items: this._flipItems(ids) },
 			this._alignItem(ids.length, (how) => this._alignShapes(ids, how)),
 			{
 				label: 'Order',
-				title: 'Among the shapes. Every shape is drawn behind every '
-					+ 'block, which is what makes a group box a group box.',
-				items: [
-					{
-						label: 'Bring to front',
-						onPick: () => {
-							ed.orderShapes(this.project, ids, 'front');
-							this._changed({ layoutOnly: true });
-						},
-					},
-					{
-						label: 'Send to back',
-						onPick: () => {
-							ed.orderShapes(this.project, ids, 'back');
-							this._changed({ layoutOnly: true });
-						},
-					},
-				],
+				title: ORDER_TITLE,
+				items: this._orderItems(ids),
 			},
 			{ separator: true },
 			{
