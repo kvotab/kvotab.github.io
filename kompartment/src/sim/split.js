@@ -125,8 +125,47 @@ export const TAB_HEAP_BYTES = 3e9;
 /** Heap per character of generated code, in a part's worker. */
 export const HEAP_PER_CODE_CHAR = 35;
 
-/** Memory outside the heap per character of generated code: the compilers'. */
+/** Memory outside the heap per character of compiled code: the compilers'. */
 export const MEMORY_PER_CODE_CHAR = 100;
+
+/*
+ * MACHINE CODE. Besides the heap, every worker turns the code it runs into
+ * machine code of its own, and a browser has only so much room for that in
+ * one process, shared by the page and all its workers -- with no word to say
+ * when it is full. What happens instead is that the workers stop getting on.
+ * Measured on an Apple M1 Max, on an assessment model of 315,085 states whose
+ * build generated 5.4 million characters for the passes a part runs, a
+ * 300-year solve that took 15.5 s whole in Chrome and 15.6 s in Safari:
+ *
+ *     part workers        Chrome 158       Safari 27.2
+ *     2                   12.8 s           87 s
+ *     3                   18.3 s           60 s
+ *     4                   34 to 46 s       76 s
+ *
+ * Chrome's workers were running full collections one after another -- some
+ * seven hundred each in forty seconds, each asked for by a compiler thread
+ * that found no room and each freeing nothing -- and Safari's ran their code
+ * many times slower than a worker alone runs it. V8 held 55 MB of machine
+ * code per worker (Node, which gives every worker room of its own, ran the
+ * same four parts side by side in 6.8 s each, against 4.2 to 5.3 s alone).
+ *
+ * What is compiled is no longer what is generated: the statements that repeat
+ * are written as loops (foldBody in ../parser/compile.js), and that model's 5.4
+ * million characters are compiled from 0.3 million, 6 MB of machine code a
+ * worker. Its four workers then take 7.0 s in Chrome, and over 3,000 years
+ * 30 s against 116 s whole (Safari: 29 s against 95 s). The limit below is
+ * for the model whose code does not fold: its workers are counted by what
+ * each compiles.
+ */
+
+/**
+ * How many characters of compiled code a page's part workers may come to
+ * between them. From the table above: 2 x 5.4 million were too many for
+ * Safari, 3 x 5.4 million for Chrome; 4 x 2.3 million (the same model with
+ * its tangent function left unfolded) ran as they should in Chrome and 2 x
+ * 2.3 million in Safari.
+ */
+export const CODE_AREA_CHARS = 6e6;
 
 /**
  * However many cores and however much memory: past this, workers slow each
@@ -157,25 +196,52 @@ export const MOST_PART_WORKERS = 4;
  * @param {number} p.modelChars  the length of the model's text, as the workers receive it
  * @param {number} p.codeChars   the length of the code the whole model generated
  * @param {number|null} [p.deviceMemory]  the machine's memory in GB, where known
+ *
+ * And the room for machine code, which every worker fills with its own (see
+ * *MACHINE CODE* above): the workers' compiled code together may come to
+ * `CODE_AREA_CHARS`. `compiledChars` is what one worker compiles; where it is
+ * not given, everything generated is taken to be compiled.
+ *
  * @returns {{workers: number, heapEach: number, memoryEach: number}}
  */
-export function partWorkerCap({ modelChars = 0, codeChars = 0, deviceMemory = null } = {}) {
+export function partWorkerCap({ modelChars = 0, codeChars = 0, compiledChars = null, deviceMemory = null } = {}) {
+	const compiled = Number.isFinite(compiledChars) && compiledChars >= 0 ? compiledChars : Math.max(0, codeChars);
 	const heapEach = 2 * Math.max(0, modelChars) + HEAP_PER_CODE_CHAR * Math.max(0, codeChars);
-	const memoryEach = heapEach + MEMORY_PER_CODE_CHAR * Math.max(0, codeChars);
+	const memoryEach = heapEach + MEMORY_PER_CODE_CHAR * compiled;
 	let workers = MOST_PART_WORKERS;
 	if (heapEach > 0) workers = Math.min(workers, Math.floor(TAB_HEAP_BYTES / heapEach) - 3);
 	if (Number.isFinite(deviceMemory) && deviceMemory > 0 && memoryEach > 0) {
 		workers = Math.min(workers, Math.floor((0.5 * deviceMemory * 1e9) / memoryEach));
 	}
+	if (compiled > 0) workers = Math.min(workers, Math.floor(CODE_AREA_CHARS / compiled));
 	return { workers: Math.max(1, workers), heapEach, memoryEach };
 }
 
-/** The length of the code a built system generated: what its builds and compilations cost follows. */
+/**
+ * The length of the code a built system generated: how large the model is to
+ * build, and what a worker's heap holds of it, follows this.
+ */
 export function codeChars(system) {
 	const src = system?.source ?? {};
 	let n = 0;
 	for (const key of ['dydt', 'invariant', 'atInstant', 'moving', 'jacobian']) {
 		if (typeof src[key] === 'string') n += src[key].length;
+	}
+	return n;
+}
+
+/**
+ * The length of the code a part's worker compiles and runs: the passes a
+ * solve calls -- the derivative, the two that open it and the tangent -- as
+ * they were compiled, their repeated statements written as loops. The pass
+ * that works results out is not among them: a part is asked for its states.
+ */
+export function compiledChars(system) {
+	const made = system?.compiled;
+	if (!made) return codeChars(system);
+	let n = 0;
+	for (const key of ['dydt', 'invariant', 'atInstant', 'jacobian']) {
+		if (Number.isFinite(made[key])) n += made[key];
 	}
 	return n;
 }
@@ -295,6 +361,20 @@ export function stateMaterials(layout) {
  *   owner: Int32Array, keys: string[], parts: number}|{ok: false, why: string}}
  */
 export function splitJobs(system) {
+	// Asked more than once of one system -- how it would be divided, then
+	// whether to -- and worked out once: on a large assessment it is a sixth
+	// of a second each time.
+	const known = JOBS.get(system);
+	if (known) return known;
+	const found = findJobs(system);
+	if (system && typeof system === 'object') JOBS.set(system, found);
+	return found;
+}
+
+/** What `splitJobs` found for each system it has been asked about. */
+const JOBS = new WeakMap();
+
+function findJobs(system) {
 	const part = partitionOf(system);
 	if (!part.ok) return { ok: false, why: part.refusal };
 	const layout = system.layout;
@@ -394,6 +474,222 @@ export function wholeSolveMs(jobs, total) {
 	const perStep = jobs.reduce((sum, j) => sum + (j.solveMs ?? 0) / j.nsteps, 0);
 	const summed = (perStep / (SHARED_WORK * jobs.length + 1 - SHARED_WORK)) * Math.max(...jobs.map((j) => j.nsteps));
 	return Math.min(stretched, summed);
+}
+
+/*
+ * MEASURED. What decides whether the next run is split is what the two ways
+ * of solving this model have taken *here*, each timed for real.
+ *
+ * It used to be an estimate: a split's parts were stretched to a whole
+ * solve by `wholeSolveMs`, and the split was weighed against that. The
+ * estimate takes the parts' own times at face value, and they are not the
+ * times of a model solved alone when the parts are in each other's way: on
+ * an assessment model whose four workers were starved of room for their
+ * machine code (see *MACHINE CODE* above), a split that took 990 s in a
+ * browser was put at "2.3x a whole solve" -- of a model Node solves whole in
+ * 286 s -- and so the next run was split again, and the one after. An
+ * estimate made from the thing it is judging cannot find that out.
+ *
+ * So a model is remembered, under the simulation settings a solve's cost
+ * follows (`solveSettingsKey` in ../domain/fingerprint.js: a run of 300 years
+ * says little about one of 100,000), by what was timed:
+ *
+ *   wholeMs   its whole solve, where one has run;
+ *   splitMs   its split, on `workers` cores, and the `pace` it kept: how
+ *             long it had been going when the slowest of its parts reached
+ *             each of a few dozen points of the time span.
+ *
+ * With both, `planSplit` is told the gain that was measured, and decides by
+ * it. With the whole alone it predicts, as it always did. With the split
+ * alone there is nothing to compare it with, so the next run finds out: it
+ * starts whole, and is watched against the split (`behindSplit`).
+ *
+ * How long to let it run is the old question of renting or buying. A whole
+ * solve that finishes has cost its own time; one given up has cost that and
+ * then the model's build and the split besides. Giving it up when it has
+ * cost exactly what starting over in parts costs is the rule that can never
+ * be worse than twice the better choice, whichever that turns out to be --
+ * and it needs nothing to be guessed. The one refinement is not to stop a
+ * solve that is nearly there: where the split, from the point the whole has
+ * reached, had under a sixth of that cost left, the whole is let finish.
+ *
+ * What it does *not* do is work out from the pace so far how long the whole
+ * will take. That was tried first, and a stiff solve's pace is no guide: on
+ * the assessment model above the whole solve stood still for its first 3.6 s
+ * and was put at 162 s when it takes 14; and over 3,000 years its time
+ * against the split's, between the same two points of the span, ran from
+ * twice to thirty times within the one run. So a solve given up is
+ * remembered by a figure that is deliberately modest: its time so far,
+ * scaled by how much of the split's own time lay beyond the point it reached.
+ *
+ * The page keeps these between visits and hands them to the worker with each
+ * run (see `splitTimes` in ../ui/app.js); a run during which its tab was in
+ * the background is not kept, since a browser holds such a tab back and
+ * neither way of solving is then itself.
+ */
+
+/** How many points of a split's pace are kept. */
+export const PACE_POINTS = 32;
+
+/**
+ * A whole solve tried for comparison is let finish while the split, from
+ * where the whole has got to, had less than one part in this many of the cost
+ * of starting over left...
+ */
+export const COMPARE_LAST = 6;
+
+/** ...and is given up all the same once it has cost this many times that. */
+export const COMPARE_MOST = 2;
+
+/**
+ * A split's pace, thinned: `[ms, at]` pairs, the time on the clock that the
+ * slowest part had reached `ms` after the split began. Only points further
+ * along than the one before are kept, and of those `PACE_POINTS`.
+ */
+export function thinPace(points, most = PACE_POINTS) {
+	const kept = [];
+	for (const point of points ?? []) {
+		const ms = Number(point?.[0]);
+		const at = Number(point?.[1]);
+		if (!Number.isFinite(ms) || !Number.isFinite(at)) continue;
+		const last = kept[kept.length - 1];
+		if (last && (at <= last[1] || ms < last[0])) continue;
+		kept.push([Math.round(ms), at]);
+	}
+	if (kept.length <= most) return kept;
+	const out = [];
+	for (let k = 0; k < most; k++) out.push(kept[Math.round((k * (kept.length - 1)) / (most - 1))]);
+	return out;
+}
+
+/**
+ * How long the split had been going when its slowest part was at `at` or
+ * past it: the first point of its pace that far along. Later than the truth,
+ * if anything, by less than the gap between two points.
+ */
+export function paceAt(pace, at) {
+	let lo = 0;
+	let hi = pace.length - 1;
+	if (!(at > pace[0][1])) return pace[0][0];
+	while (lo < hi) {
+		const mid = (lo + hi) >> 1;
+		if (pace[mid][1] >= at) hi = mid;
+		else lo = mid + 1;
+	}
+	return pace[lo][0];
+}
+
+/**
+ * Whether a whole solve tried for comparison should be given up: null to
+ * carry on, or the time it is remembered by.
+ *
+ * The whole has run `elapsedMs` and reached `at`. It is let run until it has
+ * cost what starting over in parts would -- the model's build again and the
+ * split -- and given up then, unless the split had so little left from `at`
+ * that the whole is nearly there; and given up whatever it has left at
+ * `COMPARE_MOST` times that cost. See *MEASURED* above for why this, and not
+ * its pace, decides.
+ *
+ * @param {{pace: number[][], splitMs: number, buildMs?: number}} beside  the split it is compared with
+ * @returns {number|null}
+ */
+export function behindSplit({ pace, splitMs, buildMs = 0 } = {}, elapsedMs, at) {
+	if (!Array.isArray(pace) || pace.length < 2 || !(splitMs > 0)) return null;
+	const again = splitMs + Math.max(0, buildMs);
+	if (!(elapsedMs >= again)) return null;
+	const there = Math.min(splitMs, Number.isFinite(at) ? paceAt(pace, at) : pace[0][0]);
+	if (COMPARE_LAST * (splitMs - there) < again && elapsedMs < COMPARE_MOST * again) return null;
+	return elapsedMs * (splitMs / there);
+}
+
+/**
+ * A model's record after a run of it: `{kind: 'whole', ms}` -- `projected`
+ * where it was given up and `ms` is what it is remembered by, `failed` where
+ * it did not solve at all -- or `{kind: 'split', ms, workers, pace}`.
+ */
+export function timesAfter(record, run) {
+	const out = { ...(record ?? {}) };
+	if (run?.kind === 'whole' && run.failed) {
+		// It does not solve whole here: not to be tried for comparison again.
+		out.wholeFailed = true;
+	} else if (run?.kind === 'whole' && Number.isFinite(run.ms)) {
+		out.wholeMs = Math.round(run.ms);
+		delete out.wholeFailed;
+		if (run.projected) out.projected = true;
+		else delete out.projected;
+	} else if (run?.kind === 'split' && Number.isFinite(run.ms)) {
+		out.splitMs = Math.round(run.ms);
+		out.workers = run.workers;
+		out.pace = thinPace(run.pace);
+	}
+	return out;
+}
+
+/** A number of milliseconds a record holds, or null. */
+const timed = (v) => (Number.isFinite(v) && v > 0 ? v : null);
+
+/**
+ * A record as it is safe to use, or null: what the page hands in has been in
+ * a browser's storage, where anything may have happened to it.
+ */
+export function readRecord(raw) {
+	if (raw == null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+	const out = {};
+	if (timed(raw.wholeMs) != null) {
+		out.wholeMs = raw.wholeMs;
+		if (raw.projected === true) out.projected = true;
+	}
+	if (raw.wholeFailed === true) out.wholeFailed = true;
+	if (timed(raw.splitMs) != null && Number.isInteger(raw.workers) && raw.workers >= 2) {
+		out.splitMs = raw.splitMs;
+		out.workers = raw.workers;
+		out.pace = thinPace(Array.isArray(raw.pace) ? raw.pace : []);
+	}
+	return Object.keys(out).length ? out : null;
+}
+
+/**
+ * What `planSplit` is to know of a model from its record, for a split on
+ * `workers` cores: its whole solve where one was timed, and the gain where a
+ * split on as many cores was too.
+ *
+ * @returns {{solveMs: number, gain?: number}|null}
+ */
+export function knownFrom(record, workers) {
+	const whole = timed(record?.wholeMs);
+	if (whole == null) return null;
+	const split = record.workers === workers ? timed(record.splitMs) : null;
+	return split == null ? { solveMs: whole } : { solveMs: whole, gain: whole / split };
+}
+
+/**
+ * Whether the next run of a model should start whole, to be compared with
+ * its split: a split on as many cores has been timed, with its pace, and a
+ * whole solve never has -- nor been tried and failed.
+ */
+export function compareDue(record, workers) {
+	return timed(record?.wholeMs) == null && record?.wholeFailed !== true
+		&& timed(record?.splitMs) != null && record.workers === workers
+		&& Array.isArray(record.pace) && record.pace.length >= 2;
+}
+
+/**
+ * A short name for a long text -- a layout's signature, a set of settings --
+ * to keep a record under: 53 bits of it, in base 36. Not a secret and not a
+ * proof: two models under one name would be weighed by each other's timings,
+ * which costs a slower run and no wrong number.
+ */
+export function shortName(text) {
+	let h1 = 0xdeadbeef;
+	let h2 = 0x41c6ce57;
+	for (let i = 0; i < text.length; i++) {
+		const c = text.charCodeAt(i);
+		h1 = Math.imul(h1 ^ c, 2654435761);
+		h2 = Math.imul(h2 ^ c, 1597334677);
+	}
+	h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+	h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+	return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
 }
 
 /**

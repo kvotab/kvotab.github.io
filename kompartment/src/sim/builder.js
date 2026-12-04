@@ -3183,6 +3183,17 @@ export function buildSystem(project, { jacobian: wantJacobian = true } = {}) {
 			forResults: resultSteps.join('\n'),
 			jacobian: jacobian.available ? jacobian.source : null,
 		},
+		// How many characters each of those was compiled from: the generated
+		// text less whatever of it repeats, which is written as loops (see
+		// foldBody in ../parser/compile.js). What a build costs an engine to
+		// hold follows these, not the lengths above.
+		compiled: {
+			dydt: rawDydt.compiled,
+			invariant: rawOnce.compiled,
+			atInstant: rawClock.compiled,
+			moving: rawAlg.compiled,
+			jacobian: jacobian.available ? jacobian.compiled ?? null : null,
+		},
 		parameterValues: P,
 	};
 }

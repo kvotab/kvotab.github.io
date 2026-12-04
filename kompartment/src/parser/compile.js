@@ -237,20 +237,28 @@ function emitRun(ast, resolveRef, resolveCall) {
 export function buildFunction(paramNames, body, name = 'compiled') {
 	const src = `"use strict";\n${body}`;
 	try {
-		let parts = splitBody(body);
-		let fn = null;
-		if (parts) {
-			// A part that does not compile is a body the scan misjudged, and
-			// the whole of it is still good: it runs whole, as it always did.
-			try { fn = linkParts(paramNames, parts); } catch { parts = null; }
+		// What is compiled: the body with its repeated statements written as
+		// loops (see foldBody), or the body itself where there are none. A
+		// folded body that does not compile is one the fold misjudged, and
+		// the body as it was written is still good.
+		let made = null;
+		const folded = folding ? foldBody(body, { eager: folding === 'always' }) : null;
+		if (folded) {
+			try { made = compileBody(paramNames, folded.body, folded.tables); } catch { made = null; }
 		}
-		// eslint-disable-next-line no-new-func
-		fn ??= new Function('F', 'ctx', ...paramNames, src);
+		const loops = made ? folded.loops : 0;
+		made ??= compileBody(paramNames, body, null);
+		const { fn } = made;
 		Object.defineProperty(fn, 'name', { value: name });
-		// The whole of it, as one piece: the parts are slices of it and
-		// add nothing a reader needs.
+		// The whole of it, as one piece and as it was generated: the parts
+		// are slices of it and the loops are runs of it, and neither adds
+		// anything a reader needs.
 		fn.source = src;
-		fn.parts = parts ? parts.length : 1;
+		fn.parts = made.parts;
+		fn.loops = loops;
+		// How much text was compiled: what the function costs an engine to
+		// hold follows this, not the length of what was generated.
+		fn.compiled = made.chars;
 		return fn;
 	} catch (e) {
 		// The head of it, not all of it. A generated derivative function runs
@@ -274,6 +282,30 @@ export function buildFunction(paramNames, body, name = 'compiled') {
 
 /** How much of a failed generated function goes into its error message. */
 const ERROR_SOURCE_LINES = 40;
+
+/**
+ * The function of a body: in parts where it is long (see splitBody), whole
+ * otherwise. `tables` is what a folded body's loops read.
+ */
+function compileBody(paramNames, body, tables) {
+	let parts = splitBody(body);
+	let fn = null;
+	if (parts) {
+		// A part that does not compile is a body the scan misjudged, and
+		// the whole of it is still good: it runs whole, as it always did.
+		try { fn = linkParts(paramNames, parts, tables); } catch { parts = null; }
+	}
+	fn ??= makeFunction(['F', 'ctx', ...paramNames], `"use strict";\n${body}`, tables);
+	return { fn, parts: parts ? parts.length : 1, chars: body.length };
+}
+
+/** A function of `params` over `src`, a folded body's tables in its scope as `$K`. */
+function makeFunction(params, src, tables) {
+	// eslint-disable-next-line no-new-func
+	if (!tables) return new Function(...params, src);
+	// eslint-disable-next-line no-new-func
+	return new Function('$K', `return function (${params.join(', ')}) {\n${src}\n};`)(tables);
+}
 
 /*
  * A generated function is run in parts when it is long.
@@ -406,16 +438,408 @@ function splitBody(body) {
 }
 
 /** One function of F, ctx and the parameters that calls the parts in order. */
-function linkParts(paramNames, parts) {
+function linkParts(paramNames, parts, tables = null) {
 	const params = ['F', 'ctx', ...paramNames];
-	// eslint-disable-next-line no-new-func
-	const fns = parts.map((src) => new Function(...params, src));
+	const fns = parts.map((src) => makeFunction(params, src, tables));
 	const args = params.join(', ');
 	const calls = fns.map((_, k) => (k === fns.length - 1
 		? `\treturn parts[${k}](${args});`
 		: `\tparts[${k}](${args});`));
 	// eslint-disable-next-line no-new-func
 	return new Function('parts', `"use strict";\nreturn function (${args}) {\n${calls.join('\n')}\n};`)(fns);
+}
+
+/*
+ * A generated function is mostly the same few statements, over and over.
+ *
+ * The generators write a statement for every block: a transfer's three lines
+ * for each of seven thousand transfers, the same equation for each of a
+ * thousand compartments. They differ in where they read and write -- the
+ * offsets into `y`, `X` and `out` -- and in nothing else. foldBody finds runs
+ * of statements that are the same but for their whole numbers, and writes
+ * each run as one loop that reads those numbers from tables:
+ *
+ *     for (let n0 = 0; n0 < 53; n0++) {           {
+ *         const f0 = y[0 + n0] * X[68342 + n0];       const $t0 = $K[0], $t1 = $K[1], $t2 = $K[2];
+ *         out[0 + n0] -= f0;                          for (let $i = 0; $i < 7013; $i++) {
+ *         out[70225 + n0] += f0;                          const $v0 = $t0[$i], $v1 = $t1[$i], $v2 = $t2[$i];
+ *     }                                                   for (let n0 = 0; n0 < 53; n0++) {
+ *     for (let n0 = 0; n0 < 53; n0++) {                       const f0 = y[$v0 + n0] * X[$v1 + n0];
+ *         const f1 = y[106 + n0] * X[68395 + n0];             out[$v0 + n0] -= f0;
+ *         out[106 + n0] -= f1;                                out[$v2 + n0] += f0;
+ *         out[92485 + n0] += f1;                          }
+ *     }                                               }
+ *     ... 7,011 more                              }
+ *
+ * The same statements run in the same order on the same numbers, so every
+ * result is the same to the last bit: a whole number read from a table is the
+ * number that was written in the code. What changes is how much code there
+ * is, and that is the point: see *Folding the generated code* in INTERNALS.md
+ * for the measurements.
+ *
+ * What counts as the same statement. The body is taken a *unit* at a time: a
+ * top-level statement with the lines before it that are comments, or a few
+ * statements that share a local declared at the top level (`const f12 = ...`
+ * and the two lines that read it). Two units have one shape when their code is
+ * equal once every whole number is taken out and every local they declare
+ * themselves, whose names carry a count (`f12`, `df4811`, `v3`), is called by
+ * its place instead. A number that is not whole -- a constant of an equation
+ * -- is part of the shape, so two units with different constants are two
+ * shapes; so is every name not declared in the unit. A run may repeat a group
+ * of several units rather than one (`A B A B A B`).
+ *
+ * What is left alone: a unit holding a `return`; a local declared at the top
+ * level and read far below (the tape, a table), whose statement stays where it
+ * is and whose name every later unit may use; and a body this scan does not
+ * fully understand -- a string, a template, a block comment, a nested
+ * function, a `$` -- which is compiled as it was written. A folded body that
+ * does not compile is compiled as it was written too. Both are safe: the loops
+ * only exist to make the code smaller. `fn.loops` says how many there are.
+ */
+
+/** Whether generated bodies are folded: on, but for a test that compares the two. */
+let folding = true;
+
+/**
+ * Turns the folding of generated bodies on or off, for comparing the two.
+ * `'always'` folds every repeat however short and however little it saves,
+ * which is what a test wants of the small bodies it can afford to run.
+ */
+export function setFolding(on) {
+	folding = on === 'always' ? 'always' : on !== false;
+}
+
+/** A body shorter than this is compiled as it is: there is nothing in it worth a loop. */
+const FOLD_MIN_CHARS = 4000;
+
+/** The most units one turn of a loop may hold. */
+const FOLD_MOST_PERIOD = 12;
+
+/** How many turns make a loop... */
+const FOLD_MIN_TURNS = 4;
+
+/** ...and how many characters it must take out of the body. */
+const FOLD_MIN_SAVED = 800;
+
+/**
+ * The most numbers that may change from one turn to the next: each is a local
+ * of the loop, and a function's locals are its frame (see tapePrelude).
+ */
+const FOLD_MOST_SLOTS = 1000;
+
+/**
+ * A local declared at the top level and still read this many lines below is
+ * the function's own, not a statement's: its declaration is not folded.
+ */
+const FOLD_MOST_UNIT_LINES = 40;
+
+const isNameStart = (c) => (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c === 95 || c === 36;
+const isDigit = (c) => c >= 48 && c <= 57;
+
+/**
+ * A unit's code with its whole numbers handed to `onWhole`, which says what to
+ * write in each one's place (null: leave it), and -- where `names` is a map --
+ * with every local the unit declares whose name carries a digit written as its
+ * place among them.
+ *
+ * Read a character at a time rather than with patterns: a whole number is one
+ * that is not part of a name (`n0`, `log10`), a fraction (`0.5`) or an
+ * exponent (`1e21`, `2.5e-7`), and a name after a dot is a member, not a local.
+ */
+function scanUnit(text, names, onWhole) {
+	const n = text.length;
+	let out = '';
+	let copied = 0;          // how far `text` has been copied into `out`
+	let declaring = false;   // the name before was const, let or var: the next is a local's
+	let i = 0;
+	while (i < n) {
+		const c = text.charCodeAt(i);
+		if (isNameStart(c)) {
+			let j = i + 1;
+			for (;;) {
+				const d = text.charCodeAt(j);
+				if (!(isNameStart(d) || isDigit(d))) break;
+				j++;
+			}
+			if (i === 0 || text.charCodeAt(i - 1) !== 46) {
+				const word = text.slice(i, j);
+				if (declaring) {
+					if (names && !names.has(word) && /\d/.test(word)) names.set(word, names.size);
+					// `let v3, v4;` declares another; anything else ends it.
+					let k = j;
+					while (text.charCodeAt(k) === 32 || text.charCodeAt(k) === 9) k++;
+					declaring = text.charCodeAt(k) === 44;
+				} else if (word === 'const' || word === 'let' || word === 'var') {
+					declaring = true;
+				}
+				const place = names ? names.get(word) : undefined;
+				if (place !== undefined) {
+					out += `${text.slice(copied, i)}@${place}`;
+					copied = j;
+				}
+			}
+			i = j;
+			continue;
+		}
+		const fraction = c === 46 && isDigit(text.charCodeAt(i + 1));
+		if (isDigit(c) || fraction) {
+			let j = i;
+			let whole = !fraction;
+			while (isDigit(text.charCodeAt(j))) j++;
+			if (text.charCodeAt(j) === 46) {
+				whole = false;
+				j++;
+				while (isDigit(text.charCodeAt(j))) j++;
+			}
+			if ((text.charCodeAt(j) | 32) === 101) {
+				let k = j + 1;
+				if (text.charCodeAt(k) === 43 || text.charCodeAt(k) === 45) k++;
+				if (isDigit(text.charCodeAt(k))) {
+					whole = false;
+					j = k;
+					while (isDigit(text.charCodeAt(j))) j++;
+				}
+			}
+			// Fifteen digits are exact in a double; a leading zero is not a
+			// number this writes.
+			if (whole && j - i <= 15 && (j - i === 1 || c !== 48)) {
+				const put = onWhole(text.slice(i, j));
+				if (put != null) {
+					out += text.slice(copied, i) + put;
+					copied = j;
+				}
+			}
+			i = j;
+			continue;
+		}
+		i++;
+	}
+	return copied === 0 ? text : out + text.slice(copied);
+}
+
+/**
+ * A body with its runs of like statements written as loops, and the tables
+ * the loops read; null where there is nothing to fold, or the scan declines.
+ *
+ * @param {string} body
+ * @param {{eager?: boolean}} [o]  `eager`: any body, and any repeat of two turns or more
+ * @returns {{body: string, tables: Array<Int32Array|Float64Array>, loops: number} | null}
+ */
+export function foldBody(body, { eager = false } = {}) {
+	const minTurns = eager ? 2 : FOLD_MIN_TURNS;
+	const minSaved = eager ? 1 : FOLD_MIN_SAVED;
+	if (!eager && body.length < FOLD_MIN_CHARS) return null;
+	const lines = body.split('\n');
+	const n = lines.length;
+	const code = new Array(n);          // each line without its comment, trimmed
+	const depthAfter = new Int32Array(n);
+	const declared = new Map();         // top-level local -> line it is declared on
+	const lastUse = new Map();          // top-level local -> last line that names it
+	const opens = new Map();            // line -> the top-level locals declared on it
+	let depth = 0;
+	for (let i = 0; i < n; i++) {
+		const line = lines[i];
+		// As splitBody reads a line: a comment is whatever follows `//`,
+		// which holds while the code before it has no string in it.
+		const cut = line.indexOf('//');
+		const text = (cut < 0 ? line : line.slice(0, cut)).trim();
+		if (/[`'"$]|\/\*|=>|\bfunction\b/.test(text)) return null;
+		code[i] = text;
+		if (depth === 0) {
+			const m = TOP_DECL.exec(text);
+			if (m) {
+				let names;
+				if (m[1] === 'let' && /^[\w\s,]+;\s*$/.test(m[2])) names = m[2].replace(/;\s*$/, '').split(',').map((s) => s.trim());
+				else if (/^[A-Za-z_][\w]*\s*=/.test(m[2])) names = [m[2].match(/^[A-Za-z_][\w]*/)[0]];
+				else return null;
+				for (const nm of names) declared.set(nm, i);
+				opens.set(i, names);
+			}
+		}
+		for (let k = 0; k < text.length; k++) {
+			const c = text.charCodeAt(k);
+			if (c === 40 || c === 91 || c === 123) depth++;          // ( [ {
+			else if (c === 41 || c === 93 || c === 125) depth--;     // ) ] }
+		}
+		if (depth < 0) return null;
+		depthAfter[i] = depth;
+		if (declared.size) {
+			IDENT.lastIndex = 0;
+			let t;
+			while ((t = IDENT.exec(text)) !== null) {
+				if (declared.has(t[0])) lastUse.set(t[0], i);
+			}
+		}
+	}
+	if (depth !== 0) return null;
+
+	// The units: each closes at the top level, past the last use of every
+	// short-lived local declared in it.
+	const from = [];
+	const to = [];
+	const fixed = [];
+	let start = 0;
+	let liveTo = -1;
+	let stays = false;
+	for (let i = 0; i < n; i++) {
+		for (const nm of opens.get(i) ?? []) {
+			const last = lastUse.get(nm) ?? i;
+			if (last - i > FOLD_MOST_UNIT_LINES) stays = true;
+			else if (last > liveTo) liveTo = last;
+		}
+		if (!code[i]) continue;
+		if (/\breturn\b/.test(code[i])) stays = true;
+		if (depthAfter[i] === 0 && liveTo <= i) {
+			from.push(start);
+			to.push(i);
+			fixed.push(stays);
+			start = i + 1;
+			stays = false;
+		}
+	}
+	const count = from.length;
+	if (count < minTurns) return null;
+
+	// Each unit's shape, as a number, and the whole numbers it was written with.
+	const shapes = new Map();
+	const shape = new Int32Array(count);
+	const texts = new Array(count);
+	const wholes = new Array(count);
+	for (let u = 0; u < count; u++) {
+		let text = '';
+		for (let i = from[u]; i <= to[u]; i++) if (code[i]) text += text ? `\n${code[i]}` : code[i];
+		texts[u] = text;
+		if (fixed[u]) {
+			shape[u] = -1 - u;
+			continue;
+		}
+		const found = [];
+		const key = scanUnit(text, new Map(), (digits) => { found.push(Number(digits)); return '#'; });
+		wholes[u] = found;
+		let id = shapes.get(key);
+		if (id === undefined) {
+			id = shapes.size;
+			shapes.set(key, id);
+		}
+		shape[u] = id;
+	}
+
+	const out = [];
+	const tables = [];
+	let loops = 0;
+
+	/** The loop for `turns` turns of the `period` units from `at`; false where too much changes. */
+	const writeLoop = (at, period, turns) => {
+		// Every whole number of the first turn: the same in every turn, and
+		// then written where it was, or a column of a table.
+		const columns = [];       // the distinct columns, as arrays of `turns` numbers
+		const alike = new Map();  // a column's sum of digits, so to speak -> the columns that have it
+		const plan = [];          // per unit of the turn, per number: -1 (as written) or its column
+		for (let u = 0; u < period; u++) {
+			const first = wholes[at + u];
+			const row = new Array(first.length);
+			for (let q = 0; q < first.length; q++) {
+				let same = true;
+				for (let t = 1; t < turns; t++) {
+					if (wholes[at + t * period + u][q] !== first[q]) { same = false; break; }
+				}
+				if (same) { row[q] = -1; continue; }
+				// Two places that read the same numbers in every turn -- an
+				// offset read and then written -- share a column.
+				const column = new Array(turns);
+				let mark = 0;
+				for (let t = 0; t < turns; t++) {
+					const v = wholes[at + t * period + u][q];
+					column[t] = v;
+					mark = (Math.imul(mark, 31) + (v % 4294967296)) | 0;
+				}
+				let found = -1;
+				const candidates = alike.get(mark);
+				for (const k of candidates ?? []) {
+					const other = columns[k];
+					let equal = true;
+					for (let t = 0; t < turns; t++) if (other[t] !== column[t]) { equal = false; break; }
+					if (equal) { found = k; break; }
+				}
+				if (found < 0) {
+					if (columns.length === FOLD_MOST_SLOTS) return false;
+					found = columns.length;
+					columns.push(column);
+					if (candidates) candidates.push(found);
+					else alike.set(mark, [found]);
+				}
+				row[q] = found;
+			}
+			plan.push(row);
+		}
+		const base = tables.length;
+		for (const column of columns) {
+			let small = true;
+			for (let t = 0; t < turns && small; t++) small = column[t] <= 2147483647;
+			tables.push(small ? Int32Array.from(column) : Float64Array.from(column));
+		}
+		out.push('\t{');
+		if (columns.length) out.push(`\t\tconst ${columns.map((_, k) => `$t${k} = $K[${base + k}]`).join(', ')};`);
+		out.push(`\t\tfor (let $i = 0; $i < ${turns}; $i++) {`);
+		if (columns.length) out.push(`\t\t\tconst ${columns.map((_, k) => `$v${k} = $t${k}[$i]`).join(', ')};`);
+		for (let u = 0; u < period; u++) {
+			let q = 0;
+			const row = plan[u];
+			const written = scanUnit(texts[at + u], null, () => {
+				const k = row[q++];
+				return k < 0 ? null : `$v${k}`;
+			});
+			for (const line of written.split('\n')) out.push(`\t\t\t${line}`);
+		}
+		out.push('\t\t}', '\t}');
+		loops++;
+		return true;
+	};
+
+	let u = 0;
+	while (u < count) {
+		let best = 0;
+		let bestTurns = 0;
+		let bestSaved = 0;
+		if (shape[u] >= 0) {
+			let chars = 0;
+			for (let period = 1; period <= FOLD_MOST_PERIOD && u + period * minTurns <= count; period++) {
+				if (shape[u + period - 1] < 0) break;
+				chars += texts[u + period - 1].length;
+				let turns = 1;
+				for (;;) {
+					const next = u + turns * period;
+					if (next + period > count) break;
+					let same = true;
+					for (let k = 0; k < period && same; k++) same = shape[next + k] === shape[u + k];
+					if (!same) break;
+					turns++;
+				}
+				const saved = (turns - 1) * chars;
+				if (turns >= minTurns && saved > bestSaved) {
+					best = period;
+					bestTurns = turns;
+					bestSaved = saved;
+				}
+			}
+		}
+		if (bestSaved >= minSaved) {
+			// A run with too much changing in it is written as it was, all
+			// of it: looked at again a unit later it would be the same run.
+			const end = u + best * bestTurns;
+			if (!writeLoop(u, best, bestTurns)) {
+				for (let k = u; k < end; k++) for (let i = from[k]; i <= to[k]; i++) out.push(lines[i]);
+			}
+			u = end;
+			continue;
+		}
+		for (let i = from[u]; i <= to[u]; i++) out.push(lines[i]);
+		u++;
+	}
+	if (!loops) return null;
+	// Whatever follows the last unit: comments and blank lines.
+	for (let i = start; i < n; i++) out.push(lines[i]);
+	return { body: out.join('\n'), tables, loops };
 }
 
 // --- forward-mode derivatives -----------------------------------------------

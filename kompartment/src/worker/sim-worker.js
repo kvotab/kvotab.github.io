@@ -53,10 +53,13 @@ import {
 	layoutSignature, datasetEntries, restoreResults, checkLayout, sampleEntries, sampleResult, readDataset, readSample,
 } from '../io/dataset.js';
 import { unzip } from '../io/zip.js';
+import { solveSettingsKey } from '../domain/fingerprint.js';
+import { inSeconds } from '../domain/runlog.js';
 import { EngineResults } from './engine-results.js';
 import { EngineSample, columnOf, rowOf } from './engine-sample.js';
 import {
 	planSplit, partModel, assembleParts, stateKeys, wholeSolveMs, buildPart, binJobs, partWorkerCap, codeChars,
+	compiledChars, knownFrom, compareDue, behindSplit, timesAfter, readRecord, shortName,
 	wholeLayers,
 	MOST_PART_WORKERS,
 } from '../sim/split.js';
@@ -301,11 +304,11 @@ function startSlice(msg, keep, slice, on) {
 }
 
 /**
- * What whole runs of each model layout have cost here, for deciding whether
- * the next one is worth splitting: layout signature -> `{solveMs, gain}`,
- * `solveMs` the whole model's solve (measured, or estimated from a split run)
- * and `gain` what splitting it was measured to buy, once it has been. See
- * `planSplit` in ../sim/split.js.
+ * What the solves of each model have taken here, whole and in parts, for
+ * deciding whether the next one is worth splitting: a model's layout and
+ * simulation settings, by short name, -> its record (see *MEASURED* in
+ * ../sim/split.js). The page keeps these between visits and sends its own
+ * with every run; this is what a caller that sends none is answered from.
  */
 const splitMemory = new Map();
 
@@ -387,6 +390,11 @@ async function runSplit(args) {
 	const { jobs: work, owner } = binJobs(plan);
 	const progress = work.map(() => ({ fraction: 0, at: -Infinity }));
 	let lastPost = 0;
+	// The pace the split keeps: how long it has been going each time its
+	// slowest part is somewhere new. A whole solve of the model can be
+	// watched against it (see `behindSplit` in ../sim/split.js).
+	const pace = [];
+	const started = Date.now();
 	const report = () => {
 		const now = Date.now();
 		if (now - lastPost < 80) return;
@@ -394,9 +402,9 @@ async function runSplit(args) {
 		const fraction = progress.reduce((sum, p) => sum + p.fraction, 0) / progress.length;
 		// The slowest part's clock: the run is as far along as its last part.
 		const at = Math.min(...progress.map((p) => p.at));
+		if (Number.isFinite(at)) pace.push([now - started, at]);
 		self.postMessage({ type: 'progress', id, fraction, ...(Number.isFinite(at) ? { at } : {}) });
 	};
-	const started = Date.now();
 	// The far-field paths' layers as the whole model lays them out, for every
 	// part to hold: a part alone would size them by its own nuclides.
 	const layers = wholeLayers(system, whole);
@@ -421,6 +429,7 @@ async function runSplit(args) {
 		for (const w of workers) w.close();
 	}
 	const wallMs = Date.now() - started;
+	pace.push([wallMs, Number(whole.simulation.end_time)]);
 	const { t, rows, stats } = assembleParts({ keys: plan.keys, owner }, outcome);
 	const jobs = work.map((job, b) => ({
 		materials: job.materials, states: job.states,
@@ -433,8 +442,11 @@ async function runSplit(args) {
 		wallMs,
 		jobs,
 		// What one core would have taken for the whole model, worked out from
-		// the bins (`wholeSolveMs`). Kept for deciding the next run.
+		// the bins (`wholeSolveMs`): an estimate, for sizing a pool of
+		// realisations where no whole solve has been timed. Not what the
+		// next run is decided by: see *MEASURED* in ../sim/split.js.
 		wholeMs: wholeSolveMs(jobs, n),
+		pace,
 	};
 }
 
@@ -2958,39 +2970,126 @@ self.onmessage = async (ev) => {
 		// nothing is built twice.
 		const buildStarted = Date.now();
 		const whole = new Project(project);
-		const system = buildSystem(whole);
+		let system = buildSystem(whole);
 		const buildMs = Date.now() - buildStarted;
-		const signature = layoutSignature(system);
-		const known = splitMemory.get(signature) ?? null;
+		// What this model's solves have taken here under these simulation
+		// settings: the page's record where it sends its own, which it keeps
+		// between visits, and this worker's otherwise. See *MEASURED* in
+		// ../sim/split.js.
+		const timesKey = `${shortName(layoutSignature(system))}.${shortName(solveSettingsKey(project.simulation))}`;
+		let record = readRecord(msg.splitTimes ? msg.splitTimes[timesKey] : splitMemory.get(timesKey));
 		const splitOptions = {
 			mode: whole.simulation.split ?? 'auto',
 			workers: splitWorkers(msg),
 			nest: canNest(),
 			scipy: isScipySolver(whole.simulation.solver),
 			buildMs,
-			known,
 		};
-		let plan = planSplit(system, whole, splitOptions);
-		// How many workers the memory allows, once there is a split to start:
-		// every worker holds the model's text and a build the size of the
-		// whole model's code, and they share the page's memory. Worked out
-		// from the text the workers would be sent, so only for a run that
-		// would split.
+		// How the model would be divided if it were, asked before anything
+		// measured is weighed: which measurement applies depends on how many
+		// cores a split would have. And how many workers the memory allows:
+		// every worker holds the model's text and a build of the whole
+		// model's size, and they share the page's memory. Worked out from
+		// the text the workers would be sent, so only for a model that can
+		// be split.
+		const would = splitOptions.mode === 'off' ? null : planSplit(system, whole, { ...splitOptions, mode: 'on' });
 		let splitText = null;
-		if (plan.use) {
+		let memoryCap = Infinity;
+		if (would?.use) {
 			splitText = JSON.stringify(whole.toJSON());
 			const cap = partWorkerCap({
 				modelChars: splitText.length,
 				codeChars: codeChars(system),
+				compiledChars: compiledChars(system),
 				deviceMemory: typeof navigator !== 'undefined' ? navigator.deviceMemory ?? null : null,
 			});
-			if (cap.workers < plan.bins.length) {
-				plan = planSplit(system, whole, { ...splitOptions, memoryCap: cap.workers });
-				if (!plan.use) splitText = null;
+			if (cap.workers < would.bins.length) memoryCap = cap.workers;
+		}
+		const cores = would?.use ? Math.min(would.bins.length, memoryCap) : 0;
+		let plan = planSplit(system, whole, { ...splitOptions, memoryCap, known: knownFrom(record, cores) });
+		if (!plan.use) splitText = null;
+		// Not "measured", where the whole solve it is weighed against was
+		// given up before its end and is remembered by less than it took.
+		if (record?.projected && plan.why.includes('measured at')) {
+			plan.why = plan.why.replace('measured at', 'put at')
+				+ (plan.use ? ', by a whole solve given up part of the way' : '');
+		}
+
+		/** The whole model solved here; `watch` may ask for it to be given up. */
+		const solveWhole = (watch = null) => {
+			let lastPost = 0;
+			const solved = run(whole, {
+				system,
+				signal: { get aborted() { return cancelled || watch?.givenUp() === true; } },
+				// The build is over and the solver has begun. Until the first
+				// step lands there is still nothing to put a number on -- on a
+				// stiff model of ten thousand states that can be another few
+				// seconds -- so the bar stays indeterminate and only the word
+				// changes.
+				onStage: (stage) => self.postMessage({ type: 'loading', id, stage: watch && stage === 'solving' ? 'comparing' : stage }),
+				onProgress: (fraction, at) => {
+					watch?.see(at);
+					const now = Date.now();
+					if (now - lastPost > 80) {
+						lastPost = now;
+						self.postMessage({ type: 'progress', id, fraction, at });
+					}
+				},
+			});
+			// `run` timed a build it did not do: the system was handed in.
+			solved.timing = { ...solved.timing, buildMs, totalMs: (solved.timing?.totalMs ?? 0) + buildMs };
+			return solved;
+		};
+
+		let results = null;
+		// What a whole solve tried beside the split came to, where one was.
+		let compared = null;
+		if (plan.use && plan.mode === 'auto' && msg.hidden !== true && compareDue(record, plan.bins.length)) {
+			// The split has been timed here and the whole never has, so this
+			// run starts whole, and is given up for the split only once it
+			// has cost what starting over in parts would (`behindSplit`).
+			const beside = { pace: record.pace, splitMs: record.splitMs, buildMs };
+			const began = Date.now();
+			let onCourse = null;
+			let failed = null;
+			try {
+				results = solveWhole({
+					see: (at) => { onCourse ??= behindSplit(beside, Date.now() - began, at); },
+					givenUp: () => onCourse != null,
+				});
+			} catch (e) {
+				if (cancelled) throw e;
+				// Given up, or a model that does not solve whole here though
+				// it solves in parts: the parts are what there is, then, and
+				// the whole is not tried again.
+				if (onCourse == null) failed = e;
+			}
+			if (results) {
+				record = timesAfter(record, { kind: 'whole', ms: results.timing.solveMs });
+				compared = { wholeMs: record.wholeMs, splitMs: record.splitMs, workers: record.workers };
+				plan = {
+					use: false, mode: plan.mode, predicted: plan.predicted ?? null,
+					why: `solved whole this once, to compare: ${inSeconds(record.wholeMs)}, against `
+						+ `${inSeconds(record.splitMs)} in parts on ${record.workers} cores`,
+				};
+				splitText = null;
+			} else {
+				const stoppedMs = Date.now() - began;
+				record = timesAfter(record, failed ? { kind: 'whole', failed: true } : { kind: 'whole', ms: onCourse, projected: true });
+				compared = failed ? { failed: true, stoppedMs } : { wholeMs: record.wholeMs, projected: true, stoppedMs };
+				// A solve leaves its mark on the system it ran in -- a
+				// far-field path's history, the slots the clock fills -- and
+				// that is not what a split's results are to be worked out
+				// from: built again.
+				system = buildSystem(whole);
+				plan.why = `${plan.why}; a whole solve tried first, to compare, `
+					+ (failed ? `failed (${failed.message ?? failed})` : `was given up after ${inSeconds(stoppedMs)}`);
 			}
 		}
-		let results = null;
-		if (plan.use) {
+		// What the whole model's solve is taken to cost where none has been
+		// timed: the split's own estimate, good enough to size a pool by.
+		let estimatedWholeMs = null;
+		if (!results && plan.use) {
 			self.postMessage({ type: 'loading', id, stage: 'solving' });
 			try {
 				// Handed over rather than kept: runSplit lets the text go once
@@ -3004,9 +3103,8 @@ self.onmessage = async (ev) => {
 				});
 				plan.jobs = split.jobs;
 				plan.wallMs = split.wallMs;
-				const wholeMs = known?.solveMs ?? split.wholeMs;
-				plan.gain = split.wallMs > 0 ? wholeMs / split.wallMs : null;
-				splitMemory.set(signature, { solveMs: wholeMs, gain: plan.gain });
+				estimatedWholeMs = split.wholeMs;
+				record = timesAfter(record, { kind: 'split', ms: split.wallMs, workers: plan.bins.length, pace: split.pace });
 			} catch (e) {
 				// Stopped is stopped; anything else is a split that did not add
 				// up, and the whole model is solved instead -- the answer
@@ -3017,28 +3115,15 @@ self.onmessage = async (ev) => {
 			}
 		}
 		if (!results) {
-			let lastPost = 0;
-			results = run(whole, {
-				system,
-				signal: { get aborted() { return cancelled; } },
-				// The build is over and the solver has begun. Until the first
-				// step lands there is still nothing to put a number on -- on a
-				// stiff model of ten thousand states that can be another few
-				// seconds -- so the bar stays indeterminate and only the word
-				// changes.
-				onStage: (stage) => self.postMessage({ type: 'loading', id, stage }),
-				onProgress: (fraction, at) => {
-					const now = Date.now();
-					if (now - lastPost > 80) {
-						lastPost = now;
-						self.postMessage({ type: 'progress', id, fraction, at });
-					}
-				},
-			});
-			// `run` timed a build it did not do: the system was handed in.
-			results.timing = { ...results.timing, buildMs, totalMs: (results.timing?.totalMs ?? 0) + buildMs };
-			splitMemory.set(signature, { ...(known ?? {}), solveMs: results.timing.solveMs });
+			results = solveWhole();
+			record = timesAfter(record, { kind: 'whole', ms: results.timing.solveMs });
 		}
+		splitMemory.set(timesKey, record);
+		// The split against the whole solve, where both have been timed here:
+		// never against an estimate made from the split's own parts.
+		const timedWhole = plan.use && Number.isFinite(record.wholeMs) && plan.wallMs > 0
+			? { wholeMs: record.wholeMs, gain: record.wholeMs / plan.wallMs, ...(record.projected ? { projected: true } : {}) }
+			: null;
 		// What the run was, split or not and why, for the status line and the
 		// log. Not the plan's arrays: the page needs the account, not the
 		// bookkeeping.
@@ -3049,8 +3134,9 @@ self.onmessage = async (ev) => {
 				predicted: plan.predicted ?? null,
 				...(plan.use ? {
 					parts: plan.parts, workers: plan.bins.length, jobs: plan.jobs,
-					wallMs: plan.wallMs, gain: plan.gain ?? null,
+					wallMs: plan.wallMs, ...(timedWhole ?? {}),
 				} : {}),
+				...(compared ? { compared } : {}),
 			},
 		};
 
@@ -3082,6 +3168,9 @@ self.onmessage = async (ev) => {
 			jacobian: results.jacobian,
 			heldAtZero: results.heldAtZero(),
 			massBalance: results.massBalance(),
+			// What this run timed, for the page to keep and hand back with
+			// the model's next: see *MEASURED* in ../sim/split.js.
+			splitTimes: { key: timesKey, record },
 		};
 
 		// What that run cost, for sizing a pool later. Every worker in a pool
@@ -3092,7 +3181,7 @@ self.onmessage = async (ev) => {
 			buildMs: results.timing?.buildMs ?? null,
 			// A realisation is solved whole, so a split run's own time is not
 			// what one costs: the whole model's estimate is.
-			solveMs: plan.use ? splitMemory.get(signature)?.solveMs ?? null : results.timing?.solveMs ?? null,
+			solveMs: plan.use ? record.wholeMs ?? estimatedWholeMs ?? null : results.timing?.solveMs ?? null,
 		};
 
 		self.postMessage({ type: 'done', id, payload });

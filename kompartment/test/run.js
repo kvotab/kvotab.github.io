@@ -43571,6 +43571,186 @@ test('a long generated function runs in parts and gives the same numbers', async
 	assert(buildFunction(['y', 'X'], '\tX[0] = y[0];').parts === 1, 'a short body was cut');
 });
 
+test('runs of like statements are folded into loops and give the same numbers', async () => {
+	const { tapePrelude, foldBody, setFolding } = await import('../src/parser/compile.js');
+	// The generators write a statement for every block, and most of those
+	// differ only in the offsets they read and write. buildFunction writes a
+	// run of them as one loop over tables of the offsets (foldBody in
+	// compile.js): the same statements in the same order on the same numbers,
+	// from a fraction of the code. A large assessment model's derivative went
+	// from 2.1 million characters to 18 thousand, and its split into parts,
+	// which had been slower than the whole model in a browser, pays again.
+
+	// The form of it, on three statements.
+	const three = foldBody('\tX[0] = y[5] * 2;\n\tX[1] = y[6] * 2;\n\tX[2] = y[7] * 2;', { eager: true });
+	assert(three && three.loops === 1, 'three like statements are not one loop');
+	assert(three.body === [
+		'\t{',
+		'\t\tconst $t0 = $K[0], $t1 = $K[1];',
+		'\t\tfor (let $i = 0; $i < 3; $i++) {',
+		'\t\t\tconst $v0 = $t0[$i], $v1 = $t1[$i];',
+		'\t\t\tX[$v0] = y[$v1] * 2;',
+		'\t\t}',
+		'\t}',
+	].join('\n'), three.body);
+	assert(three.tables.length === 2 && three.tables[0] instanceof Int32Array
+		&& String([...three.tables[0]]) === '0,1,2' && String([...three.tables[1]]) === '5,6,7', 'the tables');
+
+	// What makes two statements one shape, and what does not.
+	const fold = (text) => foldBody(text, { eager: true });
+	const loops = (text) => fold(text)?.loops ?? 0;
+	assert(loops('\tconst f0 = y[0] * P[1];\n\tout[0] -= f0;\n\tout[3] += f0;\n'
+		+ '\tconst f1 = y[1] * P[2];\n\tout[1] -= f1;\n\tout[4] += f1;') === 1, 'a local of its own, by another count');
+	assert(loops('\tlet v3, v4;\n\tv3 = y[0]; v4 = y[1];\n\tX[0] = v3 + v4;\n'
+		+ '\tlet v8, v9;\n\tv8 = y[2]; v9 = y[3];\n\tX[1] = v8 + v9;') === 1, 'two locals declared together');
+	assert(loops('\tX[0] = y[0];\n\tT[1] = X[0] * 3;\n\tX[2] = y[1];\n\tT[3] = X[2] * 3;\n\tX[4] = y[2];\n\tT[5] = X[4] * 3;') === 1,
+		'two statements in turn');
+	assert(loops('\tX[0] = y[0] * 0.5;\n\tX[1] = y[1] * 0.25;') === 0, 'a fraction is part of the shape');
+	assert(loops('\tX[0] = y[0] * 2.5;\n\tX[1] = y[1] * 3.5;\n\tX[2] = y[2] * 12.75;') === 0, 'a fraction of more than one is too');
+	assert(loops('\tX[0] = y[0] * 1e3;\n\tX[1] = y[1] * 1e4;\n\tX[2] = y[2] * 2.5e-7;') === 0, 'so is an exponent');
+	assert(loops('\tX[0] = A0[1];\n\tX[1] = A1[2];') === 0, 'a name that is not the statement’s own is not a count');
+	assert(loops('\tconst f0 = y[0];\n\tout[0] += f0;\n\tconst f1 = y[1];\n\tout[1] += f0;') === 0,
+		'a statement that reads another’s local is not like one that reads its own');
+	const logs = fold('\tX[0] = Math.log10(y[4]) + n0;\n\tX[1] = Math.log10(y[5]) + n0;');
+	assert(logs && logs.body.includes('X[$v0] = Math.log10(y[$v1]) + n0;'), `digits in a name were read as a number: ${logs?.body}`);
+	const wide = fold('\tX[0] = y[0] + 3000000000;\n\tX[1] = y[1] + 3000000001;');
+	assert(wide && wide.tables.length === 2 && wide.tables[0] instanceof Int32Array && wide.tables[1] instanceof Float64Array
+		&& wide.tables[1][1] === 3000000001, 'a number past 32 bits, and one column for two places');
+
+	// What is left where it was.
+	assert(fold('\tX[0] = F.named("a").fn(ctx);\n\tX[1] = F.named("a").fn(ctx);') === null, 'a body with a string was folded');
+	assert(fold('\tX[0] = y[$a];\n\tX[1] = y[$a];') === null, 'a body with a $ in it was folded');
+	const ends = fold('\tX[0] = y[1];\n\tX[1] = y[2];\n\treturn X;');
+	assert(ends && ends.loops === 1 && ends.body.endsWith('\n\treturn X;'), 'the return did not stay at the end');
+	const far = ['\tconst early = y[0] * 2;'];
+	for (let k = 0; k < 60; k++) far.push(`\tX[${k}] = early + y[${k + 1}];`);
+	const kept = fold(far.join('\n'));
+	assert(kept && kept.loops === 1 && kept.body.startsWith('\tconst early = y[0] * 2;\n\t{'),
+		'a local read to the end of the function did not stay where it was');
+	assert(foldBody('\tX[0] = y[1];\n\tX[1] = y[2];\n\tX[2] = y[3];') === null, 'a short body was folded without being asked');
+
+	// The shapes the generators write, by the hundred: transfers in a loop
+	// over an index, each with a flux of its own; a tape line, a conditional
+	// through a top-level `let` and a flux `const` read on the next lines;
+	// two statements in turn, one with a number too large for 32 bits; a
+	// local the whole function reads; and one statement like no other.
+	const lines = [tapePrelude(), '\tconst scale = P[0] + 1;'];
+	for (let k = 0; k < 400; k++) {
+		lines.push(`\t// transfer ${k}`);
+		lines.push('\tfor (let n0 = 0; n0 < 3; n0++) {');
+		lines.push(`\t\tconst f${k} = y[${(k * 3) % 21} + n0] * X[${k % 40} + n0];`);
+		lines.push(`\t\tout[${(k * 3) % 21} + n0] -= f${k};`);
+		lines.push(`\t\tout[${(k * 6 + 3) % 21} + n0] += f${k} * scale;`);
+		lines.push('\t}');
+	}
+	for (let k = 0; k < 300; k++) {
+		lines.push(`\tT[${k}] = y[${k % 7}] * P[${k % 3}] + ${k};`);
+		lines.push(`\tlet v${k};`);
+		lines.push(`\tif (T[${k}] > 40) { v${k} = T[${k}] / 3; } else { v${k} = -T[${k}]; }`);
+		lines.push(`\tconst g${k} = v${k} * y[${(k + 1) % 7}];`);
+		lines.push(`\tout[${k % 7}] -= g${k};`);
+		lines.push(`\tout[${(k + 3) % 7}] += g${k};`);
+	}
+	lines.push('\tout[23] = out[23] * 0.125 + y[20];');
+	for (let k = 0; k < 200; k++) {
+		lines.push(`\tX[${40 + k}] = Math.log10(1 + y[${k % 21}] * y[${k % 21}]) * 0.5;`);
+		lines.push(`\tout[${k % 24}] += X[${40 + k}] + ${5000000000 + k} - 5000000000;`);
+	}
+	lines.push('\treturn out;');
+	const body = lines.join('\n');
+	const params = ['y', 'out', 'P', 'X'];
+	const folded = buildFunction(params, body, 'dydt');
+	let plain;
+	setFolding(false);
+	try { plain = buildFunction(params, body, 'dydt'); } finally { setFolding(true); }
+	assert(folded.loops === 3, `${folded.loops} loops`);
+	assert(folded.compiled < body.length / 20, `${body.length} characters were compiled from ${folded.compiled}`);
+	assert(plain.loops === 0 && plain.compiled === body.length, 'the fold is not off when it is turned off');
+	assert(folded.source === `"use strict";\n${body}` && plain.source === folded.source, 'the source is not the body as it was written');
+	const y = Float64Array.from({ length: 24 }, (_, i) => 1.5 + ((i * 37) % 11) * 0.37 - (i % 3));
+	const P = Float64Array.from([0.3, 2, -1.1]);
+	const run1 = (fn) => {
+		const ctx = {};
+		const out = new Float64Array(24);
+		const X = Float64Array.from({ length: 240 }, (_, i) => 0.1 + (i % 13) * 0.01);
+		const r = fn({}, ctx, y, out, P, X);
+		return { r, out, X, T: ctx.__tape };
+	};
+	const a = run1(folded);
+	const b = run1(plain);
+	assert(a.r === a.out, 'the folded function does not return what the body returns');
+	assert(b.out.some((v) => v !== 0) && b.out.every((v) => Number.isFinite(v)), 'the body works nothing out');
+	assert(a.out.every((v, i) => Object.is(v, b.out[i])), 'the loops change out');
+	assert(a.X.every((v, i) => Object.is(v, b.X[i])), 'the loops change X');
+	assert(a.T.length === b.T.length && a.T.every((v, i) => Object.is(v, b.T[i])), 'the loops change the tape');
+});
+
+test('every example gives the same numbers with its code folded wherever anything repeats', async () => {
+	const { setFolding } = await import('../src/parser/compile.js');
+	const { readFileSync, readdirSync } = await import('node:fs');
+	// The examples are too small for the fold to touch as it is set, so it is
+	// set to fold every repeat however short, and each example is run with
+	// that and with no folding at all: every state at every output time, and
+	// every series worked out from them, the same to the last bit.
+	const dir = new URL('../examples/', import.meta.url);
+	const same = (p, q) => p.length === q.length && p.every((v, i) => Object.is(v, q[i]));
+	let withLoops = 0;
+	let ran = 0;
+	try {
+		for (const file of readdirSync(dir).filter((f) => f.endsWith('.json')).sort()) {
+			const raw = JSON.parse(readFileSync(new URL(file, dir), 'utf8'));
+			setFolding(false);
+			const plain = run(structuredClone(raw));
+			setFolding('always');
+			const folded = run(structuredClone(raw));
+			ran++;
+			const sizes = (r) => Object.values(r.system.compiled).reduce((sum, v) => sum + (v ?? 0), 0);
+			if (sizes(folded) < sizes(plain)) withLoops++;
+			assert(same(Array.from(plain.t), Array.from(folded.t)), `${file}: the output times`);
+			assert(plain.y.length === folded.y.length && plain.y.every((row, i) => same(row, folded.y[i])), `${file}: the states`);
+			const outs = plain.outputs();
+			const p = plain.seriesMany(outs);
+			const q = folded.seriesMany(folded.outputs());
+			assert(p.length === q.length && p.every((col, k) => same(col, q[k])), `${file}: the series`);
+			for (const key of ['nsteps', 'nfailed', 'nfevals']) {
+				assert(plain.stats[key] === folded.stats[key], `${file}: ${key} ${plain.stats[key]} and ${folded.stats[key]}`);
+			}
+		}
+	} finally {
+		setFolding(true);
+	}
+	assert(ran >= 20, `${ran} examples ran`);
+	assert(withLoops >= 8, `only ${withLoops} of ${ran} examples had anything folded: the check checks little`);
+});
+
+test('a model of many like blocks compiles from a fraction of what is generated, and says so', () => {
+	// Sixty compartments in a row over three nuclides: a transfer down the
+	// row and one back at every step, all of one form. What is compiled is
+	// the loop, and the system says how long each is: the split's worker cap
+	// reads it (compiledChars in ../src/sim/split.js).
+	const N = 60;
+	const raw = {
+		name: 'a row', nuclides: ['Cs-137', 'Sr-90', 'Co-60'],
+		simulation: { ...DEFAULT_SIMULATION, end_time: 30, output_points: 4, spacing: 'linear' },
+		index_lists: [{ name: 'Radionuclides', for_contaminants: true, indices: [{ name: 'Cs-137' }, { name: 'Sr-90' }, { name: 'Co-60' }] }],
+		parameters: [{ name: 'k', value: 0.05 }, { name: 'kb', value: 0.01 }],
+		compartments: Array.from({ length: N }, (_, i) => ({ name: `C${i}`, initial: i === 0 ? '1e6' : '0', index_lists: ['Radionuclides'] })),
+		transfers: Array.from({ length: N - 1 }, (_, i) => [
+			{ name: `Down${i}`, from: `C${i}`, to: `C${i + 1}`, rate: 'k' },
+			{ name: `Back${i}`, from: `C${i + 1}`, to: `C${i}`, rate: 'kb' },
+		]).flat(),
+		inflows: [], expressions: [],
+	};
+	const system = buildSystem(new Project(structuredClone(raw)));
+	const { source, compiled } = system;
+	assert(source.dydt.length > 15000, `the derivative is ${source.dydt.length} characters`);
+	assert(compiled.dydt < source.dydt.length / 4, `the derivative: ${compiled.dydt} of ${source.dydt.length} characters compiled`);
+	assert(system.jacobian.available && compiled.jacobian < source.jacobian.length / 4,
+		`the tangent: ${compiled.jacobian} of ${source.jacobian?.length} characters compiled`);
+	assert(compiled.invariant <= source.invariant.length && compiled.atInstant <= source.atInstant.length
+		&& compiled.moving <= source.moving.length, 'a pass was compiled from more than was generated');
+});
+
 test('the LU that keeps its pivots solves what the searching one does', async () => {
 	// ../src/ode/core/refactor.js chooses pivots once and replays them, checking each one;
 	// sparseIterationMatrix uses it where it costs no more than Gilbert-Peierls.
@@ -44404,7 +44584,9 @@ test('whether to split is a setting, with an automatic choice that says why', as
 	// The worker decides from the built system, hands a failed split back to
 	// the whole model, and says in the run's statistics what it did.
 	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
-	assert(/let plan = planSplit\(system, whole, splitOptions\);/.test(worker), 'the worker does not plan');
+	assert(/const would = splitOptions\.mode === 'off' \? null : planSplit\(system, whole, \{ \.\.\.splitOptions, mode: 'on' \}\);/.test(worker)
+		&& /let plan = planSplit\(system, whole, \{ \.\.\.splitOptions, memoryCap, known: knownFrom\(record, cores\) \}\);/.test(worker),
+	'the worker does not plan');
 	assert(/plan\.why = `tried, and solved whole instead: \$\{e\.message \?\? e\}`;/.test(worker),
 		'a split that fails is not solved whole');
 	assert(/if \(msg\.type === 'part-run'\) \{/.test(worker) && /onGrid: true,/.test(worker), 'no worker takes a part');
@@ -44416,25 +44598,43 @@ test('a split starts no more workers than the page’s memory can hold, and buil
 	const { Results } = await import('../src/sim/runner.js');
 	const { readFileSync } = await import('node:fs');
 	// The largest imported assessment: 23.8 million characters of model and
-	// 7.7 million of generated code. The tab has room for six of its workers,
-	// more than the ceiling of four; a machine that says it has 8 GB, for
-	// three; and the tab, for three of a model with half again the code.
-	const big = { modelChars: 23.8e6, codeChars: 7.7e6 };
+	// 7.7 million of generated code, compiled from under a tenth of that once
+	// what repeats in it is loops. The tab has room for six of its workers,
+	// more than the ceiling of four; a machine that says it has 2 GB, for
+	// two; and the tab, for three of a model with half again the code.
+	const big = { modelChars: 23.8e6, codeChars: 7.7e6, compiledChars: 0.7e6 };
 	assert(split.MOST_PART_WORKERS === 4, `${split.MOST_PART_WORKERS} workers at most`);
 	assert(split.partWorkerCap(big).workers === 4, JSON.stringify(split.partWorkerCap(big)));
 	assert(Math.floor(split.TAB_HEAP_BYTES / split.partWorkerCap(big).heapEach) - 3 === 6, JSON.stringify(split.partWorkerCap(big)));
-	assert(split.partWorkerCap({ ...big, deviceMemory: 8 }).workers === 3, JSON.stringify(split.partWorkerCap({ ...big, deviceMemory: 8 })));
-	const bigger = { modelChars: 23.8e6, codeChars: 1.2e7 };
+	assert(split.partWorkerCap({ ...big, deviceMemory: 2 }).workers === 2, JSON.stringify(split.partWorkerCap({ ...big, deviceMemory: 2 })));
+	const bigger = { modelChars: 23.8e6, codeChars: 1.2e7, compiledChars: 1e6 };
 	assert(split.partWorkerCap(bigger).workers === 3, JSON.stringify(split.partWorkerCap(bigger)));
 	// A model a quarter the size of the page's budget has no room for a worker at all.
 	assert(split.partWorkerCap({ modelChars: 1e6, codeChars: 3e7 }).workers === 1, 'a worker the tab has no room for');
 	// An ordinary one is held to the ceiling whatever the machine has.
 	assert(split.partWorkerCap({ modelChars: 5e5, codeChars: 2e5, deviceMemory: 8 }).workers === split.MOST_PART_WORKERS, 'the ceiling');
+	// And the room for machine code, which the page and its workers share: a
+	// model of 5.4 million characters compiled as generated was slower on
+	// two workers than whole in one browser and on three in another, so it
+	// gets none to split over; with 2.3 million, two; and compiled from 0.3
+	// million, as its loops leave it, as many as there are.
+	const measured = { modelChars: 9e6, codeChars: 5.8e6 };
+	assert(split.partWorkerCap({ ...measured, compiledChars: 5.4e6 }).workers === 1, 'code compiled as generated');
+	assert(split.partWorkerCap(measured).workers === 1, 'what is generated is taken to be compiled where nothing says');
+	assert(split.partWorkerCap({ ...measured, compiledChars: 2.3e6 }).workers === 2, 'two workers of 2.3 million');
+	assert(split.partWorkerCap({ ...measured, compiledChars: 0.3e6 }).workers === 4, 'the folded model is held down');
+	assert(split.CODE_AREA_CHARS === 6e6, `${split.CODE_AREA_CHARS} characters of compiled code`);
 
 	const load = (file) => JSON.parse(readFileSync(new URL(`../examples/${file}`, import.meta.url), 'utf8'));
 	const bio = new Project(load('biosphere.json'));
 	const sys = buildSystem(bio);
 	assert(split.codeChars(sys) > 1000 && split.codeChars(sys) < 1e7, `${split.codeChars(sys)} characters of code`);
+	// What a part's worker compiles: the passes a solve calls, as compiled,
+	// and never more than was generated; a system that does not say is
+	// taken at what it generated.
+	assert(split.compiledChars(sys) > 500 && split.compiledChars(sys) <= split.codeChars(sys),
+		`${split.compiledChars(sys)} characters compiled of ${split.codeChars(sys)}`);
+	assert(split.compiledChars({ source: sys.source }) === split.codeChars(sys), 'a system with no compiled sizes');
 	const plan = (opts) => split.planSplit(sys, bio, { workers: 8, nest: true, ...opts });
 	// The memory decides how many, and says so.
 	const two = plan({ mode: 'on', memoryCap: 2 });
@@ -44471,8 +44671,9 @@ test('a split starts no more workers than the page’s memory can hold, and buil
 	// worker per bin, gives each its bin as one job and closes it when that is
 	// in, and a part's worker lets go of the text and the code's text.
 	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
-	assert(/const cap = partWorkerCap\(\{\n\t+modelChars: splitText\.length,\n\t+codeChars: codeChars\(system\),\n\t+deviceMemory:/.test(worker)
-		&& /plan = planSplit\(system, whole, \{ \.\.\.splitOptions, memoryCap: cap\.workers \}\);/.test(worker), 'no cap');
+	assert(/const cap = partWorkerCap\(\{\n\t+modelChars: splitText\.length,\n\t+codeChars: codeChars\(system\),\n\t+compiledChars: compiledChars\(system\),\n\t+deviceMemory:/.test(worker)
+		&& /if \(cap\.workers < would\.bins\.length\) memoryCap = cap\.workers;/.test(worker)
+		&& /const cores = would\?\.use \? Math\.min\(would\.bins\.length, memoryCap\) : 0;/.test(worker), 'no cap');
 	assert(/const \{ jobs: work, owner \} = binJobs\(plan\);/.test(worker) && /\} finally \{\n\t+workers\[b\]\.close\(\);/.test(worker),
 		'a worker per bin, closed when it is done');
 	assert(/msg\.text = null;/.test(worker) && /partSystem\.source = null;/.test(worker), 'a part keeps what it has read');
@@ -44481,7 +44682,7 @@ test('a split starts no more workers than the page’s memory can hold, and buil
 	assert(/return Math\.min\(MOST_PART_WORKERS, msg\.workers \? /.test(worker), 'the part workers are not held to the ceiling');
 });
 
-test('the whole solve a split is weighed against is the smaller of two estimates from its bins', async () => {
+test('the whole solve estimated from a split’s bins is the smaller of two estimates', async () => {
 	const { SHARED_WORK, jobCost, wholeSolveMs } = await import('../src/sim/split.js');
 	const { readFileSync } = await import('node:fs');
 	const near = (a, b) => Math.abs(a - b) <= 1e-9 * Math.abs(b);
@@ -44503,9 +44704,213 @@ test('the whole solve a split is weighed against is the smaller of two estimates
 	// A bin that did not say how many steps it took: the stretched alone.
 	const unsaid = [{ states: 10, nsteps: null, solveMs: 900 }, { states: 90, nsteps: 800, solveMs: 300 }];
 	assert(wholeSolveMs(unsaid, 100) === 900 / jobCost(10, 100), String(wholeSolveMs(unsaid, 100)));
-	// The worker keeps it for the next run's decision.
+	// The worker keeps it to size a pool of realisations by, where the whole
+	// model has never been timed -- and for nothing else: the next run is
+	// decided by what was timed (the test below).
 	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
-	assert(/wholeMs: wholeSolveMs\(jobs, n\),/.test(worker), 'the worker does not weigh the split against this');
+	assert(/wholeMs: wholeSolveMs\(jobs, n\),/.test(worker), 'the worker does not estimate the whole solve');
+	assert(/solveMs: plan\.use \? record\.wholeMs \?\? estimatedWholeMs \?\? null : results\.timing\?\.solveMs \?\? null,/.test(worker),
+		'a pool is not sized by the whole solve');
+});
+
+test('a split is weighed against a whole solve that was timed, and a model only ever split is compared once', async () => {
+	const split = await import('../src/sim/split.js');
+	const { solveSettingsKey } = await import('../src/domain/fingerprint.js');
+	const { runLogLines, inSeconds } = await import('../src/domain/runlog.js');
+	const { readFileSync } = await import('node:fs');
+	// A split used to be weighed against a whole solve estimated from its own
+	// parts, and parts in each other's way make that estimate long: a split
+	// of 990 s was put at 2.3 times as fast as a whole solve of 290 s, and so
+	// repeated. Now each way of solving a model is remembered by what it was
+	// timed to take, under the settings a solve's cost follows, and a model
+	// whose split has been timed and whose whole solve never has starts its
+	// next run whole, watched against the pace the split kept.
+
+	// The pace: how long the split had been going when its slowest part was
+	// where. Points that are no further along are dropped, and a few dozen kept.
+	const many = Array.from({ length: 500 }, (_, i) => [3000 + i * 54, 6 * (i + 1)]);
+	const thinned = split.thinPace([[100, -Infinity], [2900, NaN], [3000, 6], [3040, 6], [3050, 5], ...many.slice(1)]);
+	assert(thinned.length === split.PACE_POINTS && String(thinned[0]) === '3000,6'
+		&& String(thinned[thinned.length - 1]) === String(many[499]), JSON.stringify(thinned.slice(0, 3)));
+	assert(thinned.every((p, i) => i === 0 || (p[0] > thinned[i - 1][0] && p[1] > thinned[i - 1][1])), 'the pace goes back on itself');
+	// Where the split was when it was where a whole solve is now: the first
+	// point of its pace that far along -- late, if anything, never early.
+	const pace = [[3000, 0], [12000, 1000], [30000, 3000]];
+	assert(split.paceAt(pace, 500) === 12000 && split.paceAt(pace, 1000) === 12000 && split.paceAt(pace, 2000) === 30000, 'between two points');
+	assert(split.paceAt(pace, -5) === 3000 && split.paceAt(pace, 0) === 3000 && split.paceAt(pace, 4000) === 30000, 'past its ends');
+
+	// Giving a whole solve up. It runs until it has cost what starting over
+	// in parts would, the model's build and the split: 34 s here. A whole
+	// solve nearly four times as slow as this split is then a third of the
+	// way along, and is given up; it is remembered by its time so far scaled
+	// by how much of the split's time lay beyond the point it reached.
+	const paced = { pace: [[3000, 0], [12000, 1000], [21000, 2000], [30000, 3000]], splitMs: 30000, buildMs: 4000 };
+	const along = (ms, total) => (3000 * ms) / total;     // where a steady whole solve of `total` ms is after `ms`
+	for (const ms of [2000, 10000, 33999]) assert(split.behindSplit(paced, ms, along(ms, 116000)) === null, `given up at ${ms} ms`);
+	const lost = split.behindSplit(paced, 34000, along(34000, 116000));
+	assert(lost === 34000 * (30000 / 12000), `remembered by ${lost} ms`);
+	// One that is nearly there is let finish: of a run where the split takes
+	// 8.3 s and the whole 15.6 s, with 4.2 s to build, the whole has cost a
+	// build and a split after 12.5 s, and the split had by then a quarter of a
+	// second left. Finishing costs 3 s more; starting over, 12.5.
+	const short = { pace: [[5475, 0.0004], [6162, 0.6], [6754, 27], [7183, 77], [7599, 138], [8100, 250], [8327, 300]], splitMs: 8327, buildMs: 4241 };
+	for (let ms = 500; ms < 15632; ms += 250) {
+		assert(split.behindSplit(short, ms, Math.max(0.0004, (300 * (ms - 3600)) / 12000)) === null, `given up at ${ms} ms of 15,632`);
+	}
+	// But not for ever: at twice the cost of starting over it is given up.
+	assert(split.behindSplit(short, 2 * (8327 + 4241), 290) > 25000, 'let run past twice the cost of starting over');
+	// One that is the quicker never gets that far: the model whose split took 990 s.
+	const slow = { pace: [[16000, 0], [990000, 100000]], splitMs: 990000, buildMs: 4000 };
+	for (let ms = 1000; ms < 290000; ms += 7000) {
+		assert(split.behindSplit(slow, ms, (100000 * ms) / 290000) === null, `the quicker solve given up at ${ms} ms`);
+	}
+	// And it is judged by nothing where there is no pace to go by.
+	assert(split.behindSplit({ pace: [[1, 2]], splitMs: 5 }, 9000, 3) === null && split.behindSplit({}, 9000, 3) === null
+		&& split.behindSplit(paced, 50000, NaN) > 50000, 'judged with no pace, or not by its time where it does not say where it is');
+	assert(split.COMPARE_LAST === 6 && split.COMPARE_MOST === 2, 'the rule’s two numbers');
+
+	// What is remembered, and what follows from it.
+	const first = split.timesAfter(null, { kind: 'split', ms: 30012.4, workers: 4, pace: paced.pace });
+	assert(first.splitMs === 30012 && first.workers === 4 && first.pace.length === 4 && first.wholeMs === undefined, JSON.stringify(first));
+	assert(split.compareDue(first, 4) && !split.compareDue(first, 2) && !split.compareDue(null, 4), 'when a comparison is due');
+	assert(split.knownFrom(first, 4) === null, 'a split alone says nothing of the whole');
+	const both = split.timesAfter(first, { kind: 'whole', ms: 115934 });
+	assert(!split.compareDue(both, 4), 'compared twice');
+	assert(JSON.stringify(split.knownFrom(both, 4)) === JSON.stringify({ solveMs: 115934, gain: 115934 / 30012 }), JSON.stringify(split.knownFrom(both, 4)));
+	assert(JSON.stringify(split.knownFrom(both, 2)) === JSON.stringify({ solveMs: 115934 }), 'a split on other cores is not this one’s gain');
+	const given = split.timesAfter(first, { kind: 'whole', ms: 118000, projected: true });
+	assert(given.projected === true && split.timesAfter(given, { kind: 'whole', ms: 117000 }).projected === undefined, 'on course for, and then timed');
+	// A model that will not solve whole here, though it solves in parts, is
+	// not tried whole again; a whole solve that then works says so.
+	const failed = split.timesAfter(first, { kind: 'whole', failed: true });
+	assert(failed.wholeFailed === true && !split.compareDue(failed, 4) && split.knownFrom(failed, 4) === null, JSON.stringify(failed));
+	assert(split.timesAfter(failed, { kind: 'whole', ms: 5000 }).wholeFailed === undefined, 'failed for ever');
+	// What comes out of a browser's storage is taken for nothing it is not.
+	assert(split.readRecord(null) === null && split.readRecord('x') === null && split.readRecord([1]) === null
+		&& split.readRecord({ wholeMs: 'soon', splitMs: -4, pace: 7 }) === null, 'something from nothing');
+	const stored = split.readRecord({ wholeMs: 9000, projected: 1, splitMs: 30012, workers: 4, pace: [[1, 'a'], [3000, 0], [2000, 5], [30000, 3000]], at: 77 });
+	assert(JSON.stringify(stored) === JSON.stringify({ wholeMs: 9000, splitMs: 30012, workers: 4, pace: [[3000, 0], [30000, 3000]] }), JSON.stringify(stored));
+	assert(split.readRecord({ splitMs: 30012, workers: 1.5, pace: [] }) === null
+		&& split.readRecord({ wholeFailed: true }).wholeFailed === true, 'a split on no whole number of cores');
+	const wholeOnly = split.timesAfter(null, { kind: 'whole', ms: 9000 });
+	assert(!split.compareDue(wholeOnly, 4) && split.knownFrom(wholeOnly, 4).solveMs === 9000 && !('gain' in split.knownFrom(wholeOnly, 4)),
+		'a whole solve alone');
+	// The plan made from it: the model whose split lost is solved whole, and
+	// says what was measured; the one whose split won is split on the measurement.
+	const load = (file) => JSON.parse(readFileSync(new URL(`../examples/${file}`, import.meta.url), 'utf8'));
+	const bio = new Project(load('biosphere.json'));
+	const sys = buildSystem(bio);
+	const plan = (record) => split.planSplit(sys, bio, { mode: 'auto', workers: 4, nest: true, known: split.knownFrom(record, 4) });
+	const lostRecord = split.timesAfter(split.timesAfter(null, { kind: 'split', ms: 990000, workers: 4, pace: slow.pace }), { kind: 'whole', ms: 290000 });
+	assert(!plan(lostRecord).use && /measured at 0\.3×, which is not enough/.test(plan(lostRecord).why), plan(lostRecord).why);
+	assert(plan(both).use && /measured at 3\.9× the last time/.test(plan(both).why), plan(both).why);
+	// A system is asked how it divides more than once in a run, and answers once.
+	assert(split.splitJobs(sys) === split.splitJobs(sys), 'the jobs are worked out again');
+
+	// A record is filed under a short name of the layout and of the settings
+	// a solve's cost follows -- not whether it is split, which is the choice.
+	assert(split.shortName('a') !== split.shortName('b') && split.shortName('abc') === split.shortName('abc')
+		&& /^[0-9a-z]{6,11}$/.test(split.shortName('x'.repeat(60000))), split.shortName('x'.repeat(60000)));
+	const sim = { end_time: 300, rtol: 1e-3, solver: 'ndf', split: 'auto', iterations: 100, seed: 4 };
+	assert(solveSettingsKey(sim) === solveSettingsKey({ seed: 9, split: 'off', solver: 'ndf', rtol: 1e-3, end_time: 300 }),
+		'the key follows the split setting, a seed or the order');
+	assert(solveSettingsKey(sim) !== solveSettingsKey({ ...sim, end_time: 100000 })
+		&& solveSettingsKey(sim) !== solveSettingsKey({ ...sim, rtol: 1e-4 }), 'another span or tolerance is the same record');
+
+	// What the worker does with it.
+	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
+	assert(/const timesKey = `\$\{shortName\(layoutSignature\(system\)\)\}\.\$\{shortName\(solveSettingsKey\(project\.simulation\)\)\}`;/.test(worker)
+		&& /let record = readRecord\(msg\.splitTimes \? msg\.splitTimes\[timesKey\] : splitMemory\.get\(timesKey\)\);/.test(worker),
+	'the record is not the page’s where it sends one');
+	assert(/if \(plan\.use && plan\.mode === 'auto' && msg\.hidden !== true && compareDue\(record, plan\.bins\.length\)\) \{/.test(worker),
+		'no comparison, or one with the page out of sight, or under "always"');
+	assert(/see: \(at\) => \{ onCourse \?\?= behindSplit\(beside, Date\.now\(\) - began, at\); \},/.test(worker)
+		&& /if \(cancelled\) throw e;[\s\S]{0,300}?if \(onCourse == null\) failed = e;/.test(worker), 'the whole solve is not watched against the split');
+	assert(/record = timesAfter\(record, failed \? \{ kind: 'whole', failed: true \} : \{ kind: 'whole', ms: onCourse, projected: true \}\);[\s\S]{0,500}?system = buildSystem\(whole\);/.test(worker),
+		'a solve given up, or one that failed, leaves its system to the split');
+	assert(/if \(record\?\.projected && plan\.why\.includes\('measured at'\)\) \{/.test(worker), 'a solve given up is said to have been measured');
+	assert(/record = timesAfter\(record, \{ kind: 'split', ms: split\.wallMs, workers: plan\.bins\.length, pace: split\.pace \}\);/.test(worker)
+		&& /results = solveWhole\(\);\n\t+record = timesAfter\(record, \{ kind: 'whole', ms: results\.timing\.solveMs \}\);/.test(worker),
+	'a run is not remembered by what it took');
+	assert(/if \(Number\.isFinite\(at\)\) pace\.push\(\[now - started, at\]\);/.test(worker)
+		&& /pace\.push\(\[wallMs, Number\(whole\.simulation\.end_time\)\]\);/.test(worker), 'a split keeps no pace');
+	assert(/splitTimes: \{ key: timesKey, record \},/.test(worker), 'the page is not told what was timed');
+	assert(!/plan\.gain = /.test(worker) && /\? \{ wholeMs: record\.wholeMs, gain: record\.wholeMs \/ plan\.wallMs,/.test(worker),
+		'a gain is said that was not timed');
+
+	// What the page does: its records with every run, and whether it is in
+	// sight; what a run timed is kept unless the page was hidden during it.
+	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
+	assert((app.match(/\.\.\.splitKnowledge\(\),/g) ?? []).length === 4, 'a run is started without what has been timed');
+	assert(/return \{ splitTimes: splitTimes\(\), hidden \};/.test(app)
+		&& /if \(!hiddenInRun\) keepSplitTimes\(timed\.key, timed\.record\);/.test(app)
+		&& /document\.addEventListener\('visibilitychange', \(\) => \{\n\t+if \(document\.visibilityState !== 'visible'\) hiddenInRun = true;/.test(app)
+		&& /hiddenInRun = false;\n\t+ensureWorker\(\)\.postMessage\(\{\n\t+type: reuse \? 're-evaluate' : 'run',/.test(app), 'a run in the background is kept');
+	assert((app.match(/keepTimed\(m\.payload\);/g) ?? []).length === 2, 'a finished run’s timings are not kept');
+	assert(/comparing: 'Solving whole this once, to compare with solving in parts…',/.test(app), 'the comparison is not said while it runs');
+
+	// And what the log says of a split: against a whole solve timed here, or
+	// one given up; an engine's run says what the engine estimated.
+	const logOf = (extra) => runLogLines({
+		project: { simulation: {} },
+		payload: { stats: { split: { used: true, mode: 'auto', why: 'w', parts: 2, workers: 2, jobs: [], wallMs: 30000, ...extra } }, timing: {} },
+	}).join('\n');
+	assert(/ {4}3\.9× as fast as its whole solve, timed here at 116 s/.test(logOf({ gain: 3.86, wholeMs: 115934 })), logOf({ gain: 3.86, wholeMs: 115934 }));
+	assert(/about 2\.8× as fast as its whole solve, going by one given up part of the way/.test(logOf({ gain: 2.83, wholeMs: 85000, projected: true })),
+		'a solve given up');
+	assert(/about 2\.3× a whole solve, by this machine's estimate/.test(logOf({ gain: 2.3 })), 'an engine’s estimate');
+	assert(!/whole solve/.test(logOf({})), 'a gain nobody measured');
+	assert(inSeconds(13712) === '13.7 s' && inSeconds(115934) === '116 s' && inSeconds(59960) === '60 s', inSeconds(59960));
+});
+
+test('what a browser has timed is kept between visits, and the least recently run let go', async () => {
+	const times = await import('../src/ui/splittimes.js');
+	const { readFileSync } = await import('node:fs');
+	const made = () => {
+		const map = new Map();
+		return { map, getItem: (k) => (map.has(k) ? map.get(k) : null), setItem: (k, v) => { map.set(k, String(v)); } };
+	};
+	try {
+		const store = made();
+		times.useStorage(store);
+		assert(JSON.stringify(times.splitTimes()) === '{}', 'something from nothing');
+		const record = { splitMs: 30012, workers: 4, pace: [[3000, 0], [30000, 3000]] };
+		times.keepSplitTimes('a.b', record, 1000);
+		times.keepSplitTimes('c.d', { wholeMs: 9000 }, 2000);
+		// What the worker is sent is the records as they were timed; when
+		// they were kept is this module's own business.
+		assert(JSON.stringify(times.splitTimes()) === JSON.stringify({ 'a.b': record, 'c.d': { wholeMs: 9000 } }), JSON.stringify(times.splitTimes()));
+		// And another page of this browser reads them: they are stored.
+		times.useStorage(store);
+		assert(times.splitTimes()['a.b'].splitMs === 30012 && store.map.has('kompartment.split'), 'not stored');
+		// The least recently run goes first.
+		for (let k = 0; k < times.MOST_RECORDS; k++) times.keepSplitTimes(`m${k}.s`, { wholeMs: k + 1 }, 3000 + k);
+		const kept = times.splitTimes();
+		assert(Object.keys(kept).length === times.MOST_RECORDS && !('a.b' in kept) && !('c.d' in kept) && 'm0.s' in kept,
+			`${Object.keys(kept).length} records`);
+		// What is not a record is not kept, and what cannot be read is nothing.
+		times.keepSplitTimes('', { wholeMs: 1 });
+		times.keepSplitTimes('x.y', null);
+		times.keepSplitTimes('x.y', [1, 2]);
+		assert(!('x.y' in times.splitTimes()) && !('' in times.splitTimes()), 'something that is not a record');
+		const broken = made();
+		broken.map.set('kompartment.split', '{"a.b": 3, "c.d": {"wholeMs": 5}, ');
+		times.useStorage(broken);
+		assert(JSON.stringify(times.splitTimes()) === '{}', 'half a file was read');
+		broken.map.set('kompartment.split', '{"a.b": 3, "c.d": {"wholeMs": 5}}');
+		times.useStorage(broken);
+		assert(JSON.stringify(times.splitTimes()) === '{"c.d":{"wholeMs":5}}', JSON.stringify(times.splitTimes()));
+		// A browser that will not store: kept for as long as the page is open.
+		times.useStorage({ getItem: () => { throw new Error('no'); }, setItem: () => { throw new Error('no'); } });
+		times.keepSplitTimes('p.q', { wholeMs: 7 }, 1);
+		assert(times.splitTimes()['p.q'].wholeMs === 7, 'a page that cannot store forgot at once');
+	} finally {
+		times.useStorage(null);
+	}
+	// Under the product's name, like the number of cores: see the note on
+	// storage keys with the other names.
+	assert(readFileSync(new URL('../src/ui/splittimes.js', import.meta.url), 'utf8').includes("const KEY = 'kompartment.split';"),
+		'the key the timings are kept under was renamed — every browser forgets what it learned');
 });
 
 test('opening a file says how far it has got: the import is taken a step at a time', async () => {

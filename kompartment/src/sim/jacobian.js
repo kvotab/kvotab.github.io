@@ -545,6 +545,9 @@ function generate(b) {
 		colours: groups.length,
 		density: pattern.nnz / (nstate * nstate),
 		source: jvpSource,
+		// How much of it was compiled, once its repeated statements are loops:
+		// see foldBody in ../parser/compile.js.
+		compiled: rawJvp.compiled,
 	};
 }
 

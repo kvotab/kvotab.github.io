@@ -61,7 +61,7 @@ import { openTornadoSetup, openTornadoResult } from './tornadodialog.js';
 import { openGsaSetup, openGsaResult } from './gsadialog.js';
 import { categoriesOf } from '../domain/categories.js';
 import { implicitInputs } from '../domain/uncertainty.js';
-import { runLogLines, probabilisticLogLines, runLogText, scenarioLogLines } from '../domain/runlog.js';
+import { runLogLines, probabilisticLogLines, runLogText, scenarioLogLines, inSeconds } from '../domain/runlog.js';
 import { compareModels, reportLines, summary as versionSummary } from '../domain/versions.js';
 import { describeAudit } from '../domain/massbalance.js';
 import { fixFor, applyNameFix } from '../domain/suggest.js';
@@ -74,6 +74,7 @@ import * as aside from './aside.js';
 import * as shared from './clipboard.js';
 import { workersFor } from '../worker/prob-pool.js';
 import { SPLIT_MODES } from '../sim/split.js';
+import { splitTimes, keepSplitTimes } from './splittimes.js';
 import { chosenCores, chooseCores, poolNote, machineCores } from './cores.js';
 import {
 	scenariosToRun, otherScenarios, scenarioModel, scenarioLabel, runsAtOnce, withScenarios,
@@ -1258,7 +1259,7 @@ function ensureWorker() {
 			setProgress(m.fraction, m.at);
 			return;
 		}
-		if (m.type === 'done') { acceptResults(m.payload, m.replayed ?? null, m.log ?? null); return; }
+		if (m.type === 'done') { keepTimed(m.payload); acceptResults(m.payload, m.replayed ?? null, m.log ?? null); return; }
 		if (m.type === 'prob-bands') { acceptProbBands(m); return; }
 		if (m.type === 'prob-categories') { acceptCategories(m); return; }
 		if (m.type === 'prob-summary') { acceptSummary(m); return; }
@@ -1582,14 +1583,16 @@ function runSimulation(opts = {}) {
 		const reuse = !!key && !!state.results && !state.results.detached
 			&& key === state.runKey && (state.results.engine ?? null) === (engineFor()?.name ?? null);
 		state.reusing = reuse;
+		hiddenInRun = false;
 		ensureWorker().postMessage({
 			type: reuse ? 're-evaluate' : 'run',
 			id: state.runId,
 			project: project.toJSON(),
 			// The cores this run may split its model over, if it does: see
-			// `splitShare`.
+			// `splitShare`. And what its solves have been timed to take.
 			cores: splitShare(),
 			workers: workerLimit(),
+			...splitKnowledge(),
 			// Solved on an engine on this machine, where one is chosen. Not a
 			// re-evaluation: that is algebra over states already here.
 			engine: reuse ? null : engineFor(),
@@ -1692,7 +1695,7 @@ function acceptScenarioMessage(entry, m) {
 		paintProgress();
 		return;
 	}
-	if (m.type === 'done') { acceptScenario(entry, m.payload); return; }
+	if (m.type === 'done') { keepTimed(m.payload); acceptScenario(entry, m.payload); return; }
 	if (m.type === 'reused') {
 		// Refused, as `acceptReuseRefused` is for the selected scenario: the
 		// states moved after all, so it is solved.
@@ -1702,6 +1705,7 @@ function acceptScenarioMessage(entry, m) {
 		entry.worker?.postMessage({
 			type: 'run', id: entry.runId, project: entry.project,
 			cores: splitShare(), workers: workerLimit(), engine: scenarioEngine(entry.name),
+			...splitKnowledge(),
 		});
 		return;
 	}
@@ -1792,6 +1796,7 @@ function pumpScenarios() {
 		entry.worker.postMessage({
 			type: entry.reuse ? 're-evaluate' : 'run', id: entry.runId, project: entry.project,
 			cores: splitShare(), workers: workerLimit(), engine: scenarioEngine(entry.name),
+			...splitKnowledge(),
 		});
 	}
 }
@@ -1807,6 +1812,31 @@ function splitShare() {
 	const most = runsAtOnce(chosenCores(), machineCores());
 	const runs = Math.min(most, 1 + otherScenarios(state.raw, state.scenarioChoice).length);
 	return Math.max(1, Math.floor(most / Math.max(1, runs)));
+}
+
+/**
+ * What goes with a run for its worker to plan a split by: what this browser
+ * has timed the solves of its models to take, whole and in parts
+ * (./splittimes.js), and whether the page is out of sight as the run starts.
+ * A browser holds a tab in the background back, and neither way of solving is
+ * then itself: nothing is compared in such a run, and nothing a run times
+ * while the page was hidden at any point is kept (`keepTimed`).
+ */
+function splitKnowledge() {
+	const hidden = document.visibilityState !== 'visible';
+	if (hidden) hiddenInRun = true;
+	return { splitTimes: splitTimes(), hidden };
+}
+
+/** Whether the page has been out of sight since the run now going began. */
+let hiddenInRun = false;
+
+/** Keeps what a finished run timed, unless the page was out of sight during it. */
+function keepTimed(payload) {
+	const timed = payload?.splitTimes;
+	if (!timed) return;
+	delete payload.splitTimes;
+	if (!hiddenInRun) keepSplitTimes(timed.key, timed.record);
 }
 
 /** A scenario's run is in. */
@@ -2301,6 +2331,7 @@ function acceptReuseRefused(m) {
 	ensureWorker().postMessage({
 		type: 'run', id: state.runId, rev: state.rev, project: state.project.toJSON(),
 		cores: splitShare(), workers: workerLimit(), engine: engineFor(),
+		...splitKnowledge(),
 	});
 }
 
@@ -3424,6 +3455,9 @@ const LOADING_STAGE = {
 	// output point. Its own word, because "building" through the first minute
 	// of a solve is the label that made a slow model look like a stuck one.
 	solving: 'Solving…',
+	// A whole solve of a model so far only solved in parts, to find out which
+	// is the quicker here: see `splitKnowledge`.
+	comparing: 'Solving whole this once, to compare with solving in parts…',
 	// On an engine on this machine (see `engineFor`): `{engine}` is its name.
 	'engine-sending': 'Sending the model to {engine}…',
 	'engine-starting': 'Starting {engine}…',
@@ -4801,7 +4835,16 @@ function splitDetail(split) {
 	const parts = split.parts ?? split.jobs.length;
 	const lines = [`Solved in ${parts} independent parts on ${split.workers} cores, `
 		+ `each core\u2019s share at its own steps: ${split.why}.`];
-	if (split.gain) lines.push(`About ${split.gain.toFixed(1)}\u00d7 the speed of a whole solve, by this machine\u2019s estimate.`);
+	// Against a whole solve timed in this browser, where there has been one;
+	// an engine's own run says what the engine estimated.
+	if (split.gain && split.wholeMs) {
+		const whole = inSeconds(split.wholeMs);
+		lines.push(split.projected
+			? `About ${split.gain.toFixed(1)}\u00d7 as fast as solving it whole, going by a whole solve given up part of the way.`
+			: `${split.gain.toFixed(1)}\u00d7 as fast as solving it whole, which was timed here at ${whole}.`);
+	} else if (split.gain) {
+		lines.push(`About ${split.gain.toFixed(1)}\u00d7 the speed of a whole solve, by this machine\u2019s estimate.`);
+	}
 	lines.push('');
 	for (const j of split.jobs.slice(0, 12)) {
 		lines.push(`${j.materials.slice(0, 6).join(', ')}${j.materials.length > 6 ? `, and ${j.materials.length - 6} more` : ''}`
@@ -17330,6 +17373,11 @@ export function boot() {
 	// sample: let go of when the page goes, but not when it goes into the
 	// back/forward cache, from which it may come back and ask about them.
 	window.addEventListener('pagehide', (ev) => { if (!ev.persisted) forgetEngineClient(); });
+	// A run that was going while the page was out of sight was held back by
+	// the browser, and what it timed is not kept: see `keepTimed`.
+	document.addEventListener('visibilitychange', () => {
+		if (document.visibilityState !== 'visible') hiddenInRun = true;
+	});
 
 	// Another tab copied something. Nothing here has to be re-read -- the
 	// menus ask `clipboardInfo` when they open, and that reads the shared

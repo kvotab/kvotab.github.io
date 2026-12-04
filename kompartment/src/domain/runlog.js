@@ -44,6 +44,11 @@ function settingsLines(sim = {}, project = null) {
 	return out;
 }
 
+/** A time for a sentence: seconds, to one decimal under a minute. */
+export function inSeconds(ms) {
+	return `${ms < 59950 ? (ms / 1000).toFixed(1) : Math.round(ms / 1000)} s`;
+}
+
 /**
  * The log of a deterministic run.
  *
@@ -104,7 +109,15 @@ export function runLogLines({ project, payload, replayed = null, build = '', at 
 			out.push(`    ${j.materials.join(', ')}: ${j.states} states, ${j.nsteps ?? '?'} steps, `
 				+ `compile ${Number(j.buildMs ?? 0).toFixed(1)} ms, solve ${Number(j.solveMs ?? 0).toFixed(0)} ms`);
 		}
-		if (split.gain) out.push(`    about ${split.gain.toFixed(1)}× a whole solve, by this machine's estimate`);
+		// Against the whole solve as it was timed where this ran, when it has
+		// been; an engine's run says what the engine estimated from its parts.
+		if (split.gain && split.wholeMs) {
+			out.push(split.projected
+				? `    about ${split.gain.toFixed(1)}× as fast as its whole solve, going by one given up part of the way`
+				: `    ${split.gain.toFixed(1)}× as fast as its whole solve, timed here at ${inSeconds(split.wholeMs)}`);
+		} else if (split.gain) {
+			out.push(`    about ${split.gain.toFixed(1)}× a whole solve, by this machine's estimate`);
+		}
 	} else if (split) {
 		out.push(`  not split (${split.mode}): ${split.why}`);
 	}

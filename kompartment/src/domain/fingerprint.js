@@ -85,6 +85,22 @@ const SOLVE_SETTINGS = [
 ];
 
 /**
+ * The simulation settings a solve's cost follows, as one string: every one
+ * the trajectory is a function of except whether the model is solved in
+ * parts, which is the choice two timings of one solve are compared for (see
+ * *MEASURED* in ../sim/split.js).
+ */
+export function solveSettingsKey(simulation) {
+	const out = {};
+	for (const key of SOLVE_SETTINGS) {
+		if (key === 'split') continue;
+		const value = simulation?.[key];
+		if (value !== undefined) out[key] = value;
+	}
+	return JSON.stringify(out, canonical);
+}
+
+/**
  * Every block the state trajectory is a function of.
  *
  * The integration reads a *part* of a model. A compartment's inventory follows

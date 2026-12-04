@@ -465,11 +465,19 @@ function splitTopic(sim) {
 				+ `largest part is small enough to promise ${AUTO_GAIN_UNTIMED}× over the cores there are.`,
 				`Once a whole solve has been timed, when it took over ${AUTO_SOLVE_MS / 1000} s and the parts `
 				+ `are expected to be ${AUTO_GAIN}× faster.`,
-				'Once the model has been split, what the split was measured to gain decides the next run.',
+				'A model that has only ever been split is compared once: its next run starts whole, and '
+				+ 'finishes if that proves as quick. One that has taken as long as starting over in parts '
+				+ 'would, and is not near its end, is stopped and solved in parts instead.',
+				`Once both ways have been timed here, the quicker is taken: the split, where it was ${AUTO_GAIN}× `
+				+ 'as fast as the whole. The run log says what was timed.',
 			],
 		}, {
 			heading: 'Worth knowing',
 			text: [
+				'What a split gains depends on the browser and the machine as well as the model, so what is '
+				+ 'timed is kept in this browser, not in the model, under the simulation settings a solve’s '
+				+ 'cost follows: another time span is timed afresh. A run with the page in the background is '
+				+ 'held back by the browser, several times over, and nothing is kept from one.',
 				'The parts agree with a whole solve to within the tolerance, not to the last digit: each '
 				+ 'takes the steps its own states need rather than the steps the stiffest state anywhere '
 				+ 'needs, which is the point.',

@@ -2715,8 +2715,8 @@ that share a solubility limit.
   states up, and only when its largest part is small enough to promise at least
   1.6× over the cores there are. Once it has timed a whole solve it splits when
   that solve took more than 1.5 s and the parts are expected to be at least
-  1.2× faster. Once it has split a model, what the split was measured to gain
-  decides the next run.
+  1.2× faster. Once it has timed both ways of solving a model, it takes the
+  quicker: the split, where that was at least 1.2× as fast as the whole.
 - **always** splits whenever the model can be split, even when that is slower.
 - **never** solves the whole model as one system.
 
@@ -2727,13 +2727,31 @@ everything after the solve is exactly as for a whole run: every series, the
 table, the exports, the dataset. The run takes as long as its slowest share
 and its build; the others run beside it.
 
+**A model that has only ever been split is compared once.** How much a split
+gains depends on the browser and the machine as much as on the model, and
+the only way to know is to time both. So the run after a model's first split
+starts whole, and the bar says so. A whole solve that turns out quicker, or
+nearly as quick, finishes, and from then on the model is solved whole here.
+One that has taken as long as building the model again and solving it in parts
+would, and is not near its end, is stopped and the model solved in parts
+instead: that run takes about twice as long as a split, once. The run log
+says which it was, and from then on what was timed: *measured at 2.0× the last
+time*. What is timed is kept in this browser, not in the model, under the
+simulation settings a solve's cost follows — the time span, the solver, the
+tolerances, the output times — so the same model over another span is timed
+afresh. Nothing is kept from a run during which the page was in the
+background: a browser holds a tab it is not showing back, several times over,
+so a long run is best left in front.
+
 **How many cores is also a question of memory.** Every core's worker builds a
 model the size of the whole one — switching materials off shortens what the
 code loops over, not the code — and all of a page's workers share one budget
 of memory in the browser: past it, the whole tab closes, not only the run. So
 a split uses no more workers than the model's size leaves room for, and no
 more than half of what the browser says the machine has, and the run log says
-when memory was what decided. It never uses more than four: past that, the
+when memory was what decided. The workers share the browser's room for
+compiled code too, and a model whose code is very long and does not repeat is
+given fewer of them for that. It never uses more than four: past that, the
 workers slow each other down more than they share out, since their solves
 share the machine's memory and caches, and a large model's split on eight
 workers can take longer than its whole solve.

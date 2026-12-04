@@ -5448,6 +5448,49 @@ the cards, and `planSplit` plans on no more (`memoryCap`) and says so. A part's
 worker drops the text once parsed and the parse once built, and the
 coordinator drops its copy once every worker has one.
 
+**And so does the room for machine code.** Every worker turns the code it
+runs into machine code of its own, and a browser has only so much room for
+that in one process, shared by the page and all its workers, with nothing to
+say when it is full. What happens instead is that the workers stop getting
+on. Measured on an Apple M1 Max on an assessment model of 315,085 states,
+whose build generated 5.4 million characters for the passes a solve runs,
+over 300 years -- 15.5 s whole in Chrome 158 and 15.6 s in Safari 27.2:
+
+| part workers | Chrome | Safari |
+|---|---|---|
+| 2 | 12.8 s | 87 s |
+| 3 | 18.3 s | 60 s |
+| 4 | 34 to 46 s | 76 s |
+
+A trace of the four in Chrome showed each worker running some seven hundred
+full collections in forty seconds -- V8's reason for each, "background
+allocation failure", a compiler thread that found no room; each freed nothing
+(127 MB before, 127 MB after) and cost about 33 ms, twenty-odd seconds of
+every worker's forty -- beside two hundred seconds of optimising compilation
+between them. Safari's workers got a tenth of the work done in the time. V8
+held 55 MB of machine code per worker for that model. Node, whose workers
+each have room of their own, ran the same four parts side by side in 6.8 s
+each, against 4.2 to 5.3 s one at a time.
+
+The cure is at the other end: the generated code is now compiled from a
+fraction of its length (*Folding the generated code*), 0.3 million characters
+and 6 MB of machine code a worker for that model, and its four workers take
+7.0 s in Chrome. Over 3,000 years they take 30 s against 116 s whole, and in
+Safari 29 s against 95 s. Over 300 years Safari's four are no quicker than its
+whole solve (about 11 s each): most times one or two of the four parts take
+two to three times as long as the others there, at full speed on their cores
+-- which a plain loop in four workers does not show, so it is the engine
+getting four copies of the same code going at once and not the machine -- and
+over a long run it washes out. What a model of this kind gains is therefore
+measured rather than assumed: see **Auto** below.
+
+For a model whose code does not fold, `partWorkerCap` counts: the workers'
+compiled code together may come to `CODE_AREA_CHARS`, 6 million characters
+(`compiledChars`, the passes a solve runs as they were compiled). From the
+table, 2 × 5.4 million was too much for Safari and 3 × 5.4 million for Chrome;
+4 × 2.3 million -- the same model with its tangent left unfolded -- ran as it
+should in Chrome, and 2 × 2.3 million in Safari.
+
 **And past four workers, they slow each other down.** The parts' sparse solves
 are bound by the machine's memory system rather than its cores, and every
 worker carries its own copy of the generated code. On a ten-core Apple M1 Max,
@@ -5472,16 +5515,56 @@ What it assumes -- that the largest part needs every step the whole model takes
 -- is the pessimistic end: a part answers to its own states, and on the
 assessments it has been measured on it needed markedly fewer, so splits ran
 well ahead of the prediction. The thresholds reflect that: from 2,000 states and
-a 1.6× promise before a model has been timed, 1.2× and a 1.5 s solve after, and
-once a model has been split what the split measured decides (`splitMemory` in
-the worker, per layout signature): its wall time against a whole solve worked
-out from its bins (`wholeSolveMs`), the smaller of two estimates. One is the
-slowest bin stretched by its share of a derivative call, which a bin of
-nuclides that decay into each other -- a denser Jacobian, more per state --
-inflates; the other is every bin's cost per step summed, the shared work
-counted once, over the most steps any bin took. The parts agree with a whole
-solve to within the tolerance, not to the last digit, so the setting is in the
-integration fingerprint.
+a 1.6× promise before a model has been timed, 1.2× and a 1.5 s solve after.
+The parts agree with a whole solve to within the tolerance, not to the last
+digit, so the setting is in the integration fingerprint.
+
+**Once a model has been split, what was timed decides -- both ways of solving
+it, each for real.** It used to be the split's wall time against a whole
+solve worked out from the split's own bins (`wholeSolveMs`), and an estimate
+made from the thing it is judging cannot find the thing out: the model above,
+its four workers starved of room for their code, split in 990 s in a browser
+and was put at "2.3× a whole solve" -- of a model Node solves whole in 286 s --
+and so it was split again, and the next time. Now a model is remembered by
+what each way was timed to take (`timesAfter`, `knownFrom` in
+`src/sim/split.js`), under a short name of its state layout and of the
+simulation settings a solve's cost follows (`solveSettingsKey`: 300 years say
+little about 100,000). With a whole solve and a split both timed, `planSplit`
+is handed the gain that was measured. With the whole alone it predicts. With
+the split alone, the next run starts whole (`compareDue`) and finds out.
+
+How long that whole solve is let run is the question of renting or buying.
+One that finishes has cost its own time; one given up has cost that and then
+a build and the split besides. Giving it up when it has cost exactly what
+starting over in parts costs can never be worse than twice the better choice,
+and guesses nothing. The one refinement is not to stop a solve that is nearly
+there: where the split, from the point the whole has reached, had under a
+sixth of that cost left (its *pace*, kept with its time: when its slowest
+part was where), the whole is let finish (`behindSplit`). On the model above
+in Chrome, over 300 years the whole finished, 14.3 s against the split's 7.2,
+and the next run was split "measured at 2.0×"; over 3,000 years it was given
+up after 39 s and the split run in its place, once, and the next was split
+again. In Safari over 300 years both took 11.3 s, and the model is solved
+whole there from then on.
+
+What it does not do is work out from the pace how long the whole will take.
+That was tried first. A stiff solve's pace is no guide: that model's whole
+solve stands still for 3.6 s before its first report and was put at 162 s when
+it takes 14, and over 3,000 years its time against the split's, between the
+same two points of the span, ran from twice to thirty times within the one
+run. So a solve given up is remembered by a modest figure -- its time so far,
+scaled by how much of the split's time lay beyond the point it reached -- and
+the plan says "put at", not "measured at".
+
+The page keeps the records between visits (`src/ui/splittimes.js`, in the
+browser's storage under `kompartment.split`, sixty of them) and sends them
+with every run; the worker answers with what the run timed. A run during
+which the page was out of sight at any point is not kept, and nothing is
+compared in one that starts so: a browser holds a background tab back --
+Chrome put one's threads at the lowest priority, 160 to 208 s for a split
+that then took 34 to 46 s in front; Safari's hidden page took 700 s over 81
+-- and neither way of solving is then itself. `wholeSolveMs` is still what a pool of
+realisations is sized by where no whole solve has been timed.
 
 **The Python engine packs and builds bins as the application does**
 (`python/kompartment/engine/split.py`), one per core, since its processes have
@@ -5491,9 +5574,12 @@ the whole's time and half of them in 0.46, and a job's run was the same
 whichever others shared its process. But on an assessment whose equations and
 transports come along into every part, a part costs nearly a whole build
 whatever it holds, and a model of a few dozen parts spent most of its run
-building them. It keeps a cost model of its own, and weighs what a split
-measured differently: the whole model's solve is estimated both as the
-application does, the slowest bin stretched by its share of the states, and
+building them. It keeps a cost model of its own, and still weighs a split
+against a whole solve estimated from the split's bins, where the application
+now times both (above): its parts are processes with room of their own, and
+have not been seen to get in each other's way as a browser's workers do. The
+whole model's solve is estimated two ways (`whole_solve_ms`, as
+`wholeSolveMs`), the slowest bin stretched by its share of the states, and
 from every bin's cost per step and the most steps any bin took, and the smaller
 is taken -- a bin of nuclides that decay into each other costs more per state
 than one of nuclides that do not, and stretched, it overstates the whole. And
@@ -7226,6 +7312,86 @@ magnitude lower, so the ceiling may now be set too low. It has not been
 re-measured. The tangent now leaves out what the derivative does not read
 (*Less work per call*), but the ceiling is still judged on the whole of it, so
 the same models reach it as before.
+
+## Folding the generated code
+
+A generated function is mostly the same few statements, over and over. The
+generators write a statement for every block -- a transfer's three lines for
+each of seven thousand transfers, one equation for each of a thousand
+compartments -- and most of them differ only in where they read and write: the
+offsets into `y`, `X` and `out`. `foldBody` (`src/parser/compile.js`) finds the
+runs of statements that are the same but for their whole numbers and writes
+each run as one loop that reads those numbers from tables:
+
+```
+for (let n0 = 0; n0 < 53; n0++) {              {
+    const f0 = y[0 + n0] * X[68342 + n0];          const $t0 = $K[0], $t1 = $K[1], $t2 = $K[2];
+    out[0 + n0] -= f0;                             for (let $i = 0; $i < 7013; $i++) {
+    out[70225 + n0] += f0;                             const $v0 = $t0[$i], $v1 = $t1[$i], $v2 = $t2[$i];
+}                                                      for (let n0 = 0; n0 < 53; n0++) {
+for (let n0 = 0; n0 < 53; n0++) {                          const f0 = y[$v0 + n0] * X[$v1 + n0];
+    const f1 = y[106 + n0] * X[68395 + n0];                out[$v0 + n0] -= f0;
+    out[106 + n0] -= f1;                                   out[$v2 + n0] += f0;
+    out[92485 + n0] += f1;                             }
+}                                                  }
+... 7,011 more                                 }
+```
+
+`buildFunction` folds every body it is handed before it cuts it into parts, so
+every generated pass has it: the derivative, the two passes that open it, the
+tangent, the pass that works results out, the far-field inflows. `fn.source`
+is still the body as it was generated, which is what the code view shows;
+`fn.loops` says how many loops were made and `fn.compiled` how many characters
+were compiled, and a built system has the last per pass (`system.compiled`).
+
+**What counts as the same statement.** The body is taken a *unit* at a time:
+a top-level statement with the comment above it, or a few statements that
+share a local declared at the top level (a `const f12 = ...` and the two lines
+that read it; a unit closes where `splitBody` would allow a cut). Two units
+have one shape when their code is equal once every whole number is taken out
+and every local the unit declares itself whose name carries a count (`f12`,
+`df4811`, `v3`) is called by its place. A number that is not whole, a constant
+of an equation, is part of the shape, and so is every name the unit does not
+declare. A run may repeat a group of up to twelve units rather than one
+(`A B A B A B`). A number that is the same in every turn of a run is written
+where it was, so a loop's bounds stay constants; two places that read the same
+numbers share a table; a table is 32-bit where its numbers fit.
+
+**The numbers are the same to the last bit**, since the same statements run in
+the same order on the same numbers: a whole number read from a table is the
+number that was written in the code.
+
+- Every bundled example run with no folding and with every repeat folded,
+  however short (`setFolding('always')`), gives the same states at every
+  output time and the same series: a test, and the whole suite passes run that
+  way.
+- An assessment model of 315,085 states gives the same values of every pass
+  and the same Jacobian at four states, and the same whole run of 300 years at
+  every output time in the same steps.
+
+**What is left alone**: a unit holding a `return`; a local declared at the top
+level and read more than forty lines on (the tape, a budget's table), whose
+statement stays where it is and whose name any later unit may use; and a body
+the scan does not fully understand -- a string, a template, a block comment, a
+nested function, a `$`, which is what the loops' own names begin with -- which
+is compiled as written. So is a folded body that does not compile.
+
+**What it buys is less code**, and code turned out to be what a large model's
+workers were short of (*Solving the parts at once*). On that assessment model:
+
+| pass | generated | compiled |
+|---|---|---|
+| derivative | 2.10 M characters | 0.018 M |
+| tangent | 2.00 M | 0.043 M |
+| clock-only pass | 1.24 M | 0.20 M |
+| the four a solve runs | 5.39 M | 0.30 M |
+
+Folding takes about 0.15 s of the build, which is the quicker for it (4.7 →
+4.2 s in Node). V8 holds 6 MB of machine code for a part's solve where it held
+55 MB, and a whole solve is a tenth to a quarter quicker (300 years: 15.5 →
+13.7 s in Chrome, 15.6 → 11.4 s in Safari). Three other large assessment
+models here fold 7 to 18 times (the largest, 4.6 million characters for a
+solve, to 0.42 million), and a small one 2.4 times.
 
 ## One reader for every lookup table
 
