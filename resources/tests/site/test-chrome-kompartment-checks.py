@@ -412,6 +412,9 @@ async def main():
         target = (await p.cmd('Target.createTarget', {'url': 'about:blank'}, session=False))['result']['targetId']
         p.session = (await p.cmd('Target.attachToTarget', {'targetId': target, 'flatten': True},
                                  session=False))['result']['sessionId']
+        # Without Page.enable the script below is taken and never run: window.__errors was never there, and
+        # "the page raised nothing" passed whatever the page raised.
+        await p.cmd('Page.enable')
         await p.cmd('Network.enable')
         await p.cmd('Network.setCacheDisabled', {'cacheDisabled': True})
         await p.cmd('Page.addScriptToEvaluateOnNewDocument', {'source': ERRORS})

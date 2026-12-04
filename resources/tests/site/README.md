@@ -84,6 +84,18 @@ Two things had to be handled inside the run itself:
   origin. A failed request for one of *this site's own* files is not external
   and still shows up — that is how a mistyped script URL gets caught.
 
+## What a page raised
+
+The Chrome tests catch what a page raises with a script put on every new
+document (`Page.addScriptToEvaluateOnNewDocument`), which pushes each uncaught
+error and rejected promise onto `window.__errors`. Chrome takes that script
+without `Page.enable` -- it answers with an identifier -- but runs it only once
+the Page domain is enabled. Without it `window.__errors` is never there, reads
+as nothing, and "the page raised nothing" passes whatever the page raised:
+six of the Kompartment tests (canvasbar, checks, equations, matrix-arrange,
+no-text-selection, switched-off) passed that way until 2026-12-04. Enable the
+Page domain before adding the script.
+
 ## test-page-icons.py
 
     python3 resources/tests/site/test-page-icons.py    # expect 130/130
