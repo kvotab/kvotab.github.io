@@ -90,6 +90,7 @@ import { INTERPOLATION_BLURB } from '../domain/lookup.js';
 import { summariseTable, summarise } from './summary.js';
 import { symbolTspans, symbolText, displayName } from './symbol.js';
 import { inkFor } from './ink.js';
+import { throttled } from './parts.js';
 import { hasSymbol } from '../domain/symbol.js';
 import { sparkPath, tablePoints } from './lookup-editor.js';
 import { markPath, MARK_W, MARK_H } from './icons.js';
@@ -199,6 +200,15 @@ const GRIP = 7;
 const GROUP_R = 12;
 const GROUP_BAND = 24;
 const EMPTY_GROUP = { w: 220, h: 120 };
+
+/**
+ * A sub-system's Colour menu: how many of the colours the model already uses
+ * it lists, the most used first -- a model imported from Ecolego can have
+ * dozens -- and where the colour picker starts on one with no colour of its
+ * own, Ecolego's grey for a sub-system.
+ */
+const COLOURS_OFFERED = 12;
+const SYSTEM_COLOUR_START = '#c0c0c0';
 
 /**
  * How far the diagram zooms. In to 250%; out to 25% -- or, on a sub-system
@@ -345,6 +355,8 @@ export class GraphEditor {
 	destroy() {
 		this._ro.disconnect();
 		this.map?.destroy();
+		// The out-of-sight input a sub-system's colour is picked with.
+		this._colourWell?.remove();
 		if (this._onEscape) window.removeEventListener('keydown', this._onEscape, true);
 	}
 
@@ -589,7 +601,9 @@ export class GraphEditor {
 				kind: 'system',
 				name: child,
 				label: baseName(child),
-				block: { name: baseName(child), system: here },
+				// Its colour, where a block keeps its own, so that the node,
+				// the map and the picture paint it as they paint a block's.
+				block: { name: baseName(child), system: here, color: ed.systemColor(p, child) },
 				count: counts.get(child) ?? 0,
 				// A transport runs as a chain of compartments; the node says so.
 				transport: ed.isTransport(p, child),
@@ -2084,11 +2098,15 @@ export class GraphEditor {
 		// A sub-system is drawn as a folder-ish tab so it reads as a container
 		// rather than as one more box, and says how much is inside.
 		if (n.kind === 'system') {
-			g.append(svg('path', {
+			const tab = svg('path', {
 				class: 'gsystem-tab',
 				d: `M 8 0 L 8 -7 L ${Math.min(n.w * 0.45, 56)} -7 `
 					+ `L ${Math.min(n.w * 0.45, 56) + 7} 0 Z`,
-			}));
+			});
+			// A folder is one colour, its tab and all. A property, as the
+			// body's fill is.
+			if (n.block.color) tab.style.setProperty('fill', String(n.block.color));
+			g.append(tab);
 			this._tip(g, (n.transport
 				? `Transport ${n.name} -- runs as a chain of ${this._chainLength(n.name)} `
 					+ `compartments from its Begin to its End; ${n.count} block`
@@ -4667,9 +4685,12 @@ export class GraphEditor {
 				hint: '\u2325\u2318C',
 				disabled: !source,
 				title: !source ? 'It has no look of its own to copy.'
-					: source.kind === 'node'
-						? 'Takes its colour and shape, to paste onto other blocks.'
-						: 'Takes its colour, weight and line style, to paste onto other connections.',
+					: source.kind !== 'node'
+						? 'Takes its colour, weight and line style, to paste onto other connections.'
+						// A sub-system's look is its colour: see `formatOf`.
+						: source.shape
+							? 'Takes its colour and shape, to paste onto other blocks.'
+							: 'Takes its colour, to paste onto other blocks and sub-systems.',
 				onPick: () => this.hooks.onCopyFormat?.(single),
 			});
 		}
@@ -4681,11 +4702,126 @@ export class GraphEditor {
 			title: !clip ? 'Nothing copied yet: Copy format on a block first.'
 				: !n ? `This is ${clip.from}, where the format came from.`
 					: `Gives ${n === 1 ? 'it' : 'them'} the look of ${clip.from}: `
-						+ (clip.kind === 'node' ? 'its colour and shape' : 'its colour, weight and line style')
+						+ (clip.kind !== 'node' ? 'its colour, weight and line style'
+							: clip.shape ? 'its colour and shape' : 'its colour')
 						+ ', as far as each can take it.',
 			onPick: () => this.hooks.onPasteFormat?.(targets),
 		});
 		return items;
+	}
+
+	/**
+	 * A sub-system's colour: the theme's, one the model already uses, or any
+	 * other from the colour picker.
+	 *
+	 * On the menu because a sub-system has no settings window -- a
+	 * double-click opens it -- and a colour is the one look it has: its shape
+	 * is the folder every sub-system is drawn as. The colours already in use
+	 * come first, since the usual reason to colour a sub-system is to match
+	 * the compartments in it or the sub-systems beside it, and each says who
+	 * wears it. They stay open, as a shape's colours do, so that three can be
+	 * tried in a row; each is a step to undo.
+	 */
+	_systemColourItem(path) {
+		const own = () => ed.systemColor(this.project, path);
+		const set = (color) => {
+			try {
+				ed.setSystemColor(this.project, path, color);
+				// `grid`: the transfer grid paints a sub-system's tile in it.
+				this._changed({ layoutOnly: true, grid: true });
+			} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
+		};
+		const used = ed.colorsInUse(this.project);
+		const shown = used.slice(0, COLOURS_OFFERED);
+		const who = (names) => (names.length <= 3 ? names.join(', ')
+			: `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`);
+		return {
+			label: 'Colour',
+			items: [
+				{
+					label: 'Default',
+					hint: 'the theme\u2019s',
+					title: 'No colour of its own: drawn in the theme\u2019s colour for a sub-system',
+					checked: () => !own(),
+					keepOpen: true,
+					onPick: () => set(null),
+				},
+				...(shown.length ? [{ separator: true }, { heading: 'In this model' }] : []),
+				...shown.map(({ color, names }) => ({
+					label: color,
+					swatch: color,
+					hint: names.length === 1 ? baseName(names[0])
+						: `${baseName(names[0])} +${names.length - 1}`,
+					title: `The colour of ${who(names)}`,
+					checked: () => ed.hexColor(own()) === color,
+					keepOpen: true,
+					onPick: () => set(color),
+				})),
+				...(used.length > shown.length ? [{
+					label: `${used.length - shown.length} more in this model`,
+					disabled: true,
+					title: 'Only the ones most used are listed. Copy format on a block takes any one of them.',
+				}] : []),
+				{ separator: true },
+				{
+					label: 'Other colour\u2026',
+					title: 'Any colour, from the colour picker',
+					onPick: (pick) => this._pickSystemColour(path, pick?.at ?? null),
+				},
+			],
+		};
+	}
+
+	/**
+	 * Any colour for a sub-system, from the browser's colour picker.
+	 *
+	 * The picker belongs to a colour input, and a sub-system has no window to
+	 * hold one; so the diagram keeps one input of its own, out of sight, and
+	 * opens the picker from where the menu item was. It stays in the page
+	 * between uses: where the picker is a panel that stays open, Safari's,
+	 * each colour chosen comes as a `change` of its own, and an input taken
+	 * away after the first would end the choosing there.
+	 *
+	 * Every colour the picker passes over is shown, a few times a second, and
+	 * the whole sweep is one step to undo, as a block's colour is.
+	 */
+	_pickSystemColour(path, at = null) {
+		let well = this._colourWell;
+		if (!well?.isConnected) {
+			well = document.createElement('input');
+			well.type = 'color';
+			well.className = 'graph-colour-well';
+			well.tabIndex = -1;
+			well.setAttribute('aria-hidden', 'true');
+			const apply = () => {
+				const target = well.dataset.system;
+				// Gone since the picker opened -- deleted, renamed, undone.
+				if (!target || !ed.systems(this.project).includes(target)) return;
+				if (ed.hexColor(ed.systemColor(this.project, target)) === well.value) return;
+				try {
+					ed.setSystemColor(this.project, target, well.value);
+					this._changed({ layoutOnly: true, grid: true, coalesce: `colour:${target}` });
+				} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
+			};
+			well.addEventListener('input', throttled(apply, 120));
+			// And `change` the same: where the picker is a panel that stays
+			// open, it may come for every colour chosen.
+			well.addEventListener('change', apply);
+			document.body.append(well);
+			this._colourWell = well;
+		}
+		well.dataset.system = path;
+		well.value = ed.hexColor(ed.systemColor(this.project, path)) ?? SYSTEM_COLOUR_START;
+		const box = at ?? this.root.getBoundingClientRect();
+		well.style.setProperty('left', `${Math.round(box.left)}px`);
+		well.style.setProperty('top', `${Math.round(box.bottom)}px`);
+		try {
+			well.showPicker();
+		} catch {
+			// No `showPicker` for a colour input in this browser, or not now:
+			// the click a colour input opens its picker on.
+			well.click();
+		}
 	}
 
 	/**
@@ -5833,6 +5969,9 @@ export class GraphEditor {
 				{ separator: true },
 				...this._copyItems([path]),
 				this._pasteItem(path),
+				// Its look, which is its colour: taken from it, or from a block
+				// and put on it, as between blocks.
+				...this._formatItems([path]),
 				{ separator: true },
 				// Moving one is renaming the path its blocks wear, which is
 				// why this sits beside Rename rather than being the thing the
@@ -5843,6 +5982,7 @@ export class GraphEditor {
 					label: 'Rename…',
 					onPick: () => this._renameSystem(path),
 				},
+				this._systemColourItem(path),
 				// A transport is deleted whole or kept whole: its parts are not
 				// blocks that happen to share a sub-system, so there is no
 				// dissolving one. See `deleteSystem`.

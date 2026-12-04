@@ -87,28 +87,6 @@ const PRIMARY_TITLE = { farfield: FARF_HELP[ed.ENTRY_KEY.farfield] };
 const SECTION_OPEN = { entries: true, appearance: false, comment: false };
 const sectionState = new Map();
 
-/**
- * At most one call per `ms`, with the last one always made.
- *
- * For a colour picker, which reports every colour the pointer crosses on the
- * way to the one chosen -- hundreds per sweep -- and each report used to run
- * the whole edit pipeline: undo, the scan for problems, every panel redrawn.
- * On a large model that was a diagram that could not keep up with the hand.
- * The picker still previews live; it does so a few times a second.
- */
-function throttled(fn, ms) {
-	let timer = null;
-	let pending = false;
-	return () => {
-		if (timer) { pending = true; return; }
-		fn();
-		timer = setTimeout(() => {
-			timer = null;
-			if (pending) { pending = false; fn(); }
-		}, ms);
-	};
-}
-
 function railSection(id, title, badge = '', badgeTitle = '', fallbackOpen = null) {
 	return part({
 		id,
@@ -134,7 +112,7 @@ import { validateEquation } from '../domain/edit.js';
 import { fixFor, replaceName } from '../domain/suggest.js';
 import { hasDydt } from '../domain/project.js';
 import { startValueLine, markStartValue, refreshStartValue } from './startvalue.js';
-import { el } from './parts.js';
+import { el, throttled } from './parts.js';
 
 /**
  * The kinds that need a row of their own to say what they are worth.
@@ -2595,8 +2573,10 @@ function renderLineAppearance(project, block, hooks) {
 		try {
 			ed.setConnectionLook(project, qname, patch);
 			// `layoutOnly` last: what a caller may add here is how the edit is
-			// recorded, never whether drawing a line changes a number.
-			hooks.onChange?.({ ...opts, layoutOnly: true });
+			// recorded, never whether drawing a line changes a number. `grid`
+			// because the transfer grid paints the line's cell in its colour:
+			// without it a grid on screen kept the old one.
+			hooks.onChange?.({ ...opts, grid: true, layoutOnly: true });
 		} catch (e) { hooks.onStatus?.(e.message, 'warn'); }
 	};
 	const row = (label, control, reset) => section.append(
@@ -2697,7 +2677,8 @@ function renderAppearance(project, block, kind, hooks) {
 			// it passes through on the way. And the dialog left standing,
 			// since rebuilding it under the picker closes the picker (see
 			// `republish`): what the colour changes in it is put right here.
-			hooks.onChange?.({ layoutOnly: true, coalesce: `colour:${qname}`, keepModal: true });
+			// `grid`: the transfer grid paints the block's tile in it.
+			hooks.onChange?.({ layoutOnly: true, grid: true, coalesce: `colour:${qname}`, keepModal: true });
 			pickedColour(swatch, clearColour, 'Use the default colour for this kind of block');
 		} catch (e) { hooks.onStatus?.(e.message, 'warn'); }
 	};
@@ -2708,7 +2689,7 @@ function renderAppearance(project, block, kind, hooks) {
 	swatch.addEventListener('change', paint);
 	clearColour.addEventListener('click', () => {
 		ed.setBlockColor(project, qname, null);
-		hooks.onChange?.({ layoutOnly: true });
+		hooks.onChange?.({ layoutOnly: true, grid: true });
 	});
 	section.append(el('div', { className: 'insp-appearance-row' },
 		el('span', {}, 'colour'), swatch, clearColour));

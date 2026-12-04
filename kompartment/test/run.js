@@ -33443,7 +33443,7 @@ test('a connection can be given a colour, a weight and a dash', async () => {
 	const line = /function renderLineAppearance\([\s\S]*?\n\}/.exec(insp)?.[0];
 	// `layoutOnly` comes last, after whatever the caller added, so that the
 	// one thing this editor may never do cannot be passed in.
-	assert(line && /hooks\.onChange\?\.\(\{ \.\.\.opts, layoutOnly: true \}\)/.test(line),
+	assert(line && /hooks\.onChange\?\.\(\{ \.\.\.opts, (?:\w+: \w+, )*layoutOnly: true \}\)/.test(line),
 		'restyling a line re-runs the model');
 	assert(!/onChange\?\.\(\)/.test(line), 'some edit here is not layoutOnly');
 });
@@ -45093,6 +45093,173 @@ test('Copy format and Paste format: a block’s look, taken from one and put on 
 	assert(graph.indexOf("ev.code === 'KeyC' || ev.code === 'KeyV'") < graph.indexOf("if (mod && (key === 'c' || key === 'x')) {"),
 		'the plain copy takes the keys first');
 	assert(/\.\.\.this\._formatItems\(names\),/.test(graph) && /\.\.\.this\._formatItems\(\[name\]\),/.test(graph), 'not on the menus');
+});
+
+test('a sub-system can be given a colour, which goes with it through every edit and changes no number', async () => {
+	const { modelChanges } = await import('../src/domain/changes.js');
+	const p = {
+		name: 'm', simulation: DEFAULT_SIMULATION, systems: ['Near', 'Far', 'Far.Deep'],
+		compartments: [
+			{ name: 'A', system: 'Near', initial: 1 },
+			{ name: 'B', system: 'Far', initial: 0 },
+			{ name: 'C', system: 'Far.Deep', initial: 0 },
+		],
+		transfers: [], inflows: [], expressions: [], parameters: [], lookups: [],
+		layout: { Near: { x: 10, y: 20, w: 200 } },
+	};
+	assert(ed.systemColor(p, 'Near') === null, 'a colour before one was given');
+	const before = structuredClone(p);
+	assert(ed.setSystemColor(p, 'Near', '#336699') === '#336699');
+	// In its layout entry, beside what was there.
+	assert(JSON.stringify(p.layout.Near) === '{"x":10,"y":20,"w":200,"color":"#336699"}', JSON.stringify(p.layout.Near));
+	assert(ed.systemColor(p, 'Near') === '#336699');
+	// A look, not a number: nothing to list as changed since a run.
+	assert(modelChanges(before, p).length === 0, JSON.stringify(modelChanges(before, p)));
+	expectError(() => ed.setSystemColor(p, 'Nope', '#ffffff'), /No sub-system named 'Nope'/, 'unknown');
+	expectError(() => ed.setSystemColor(p, '', '#ffffff'), /model itself is not a sub-system/, 'the top level');
+
+	// Renamed and moved, it keeps it; the entry goes along whole.
+	const renamed = ed.renameSystem(p, 'Near', 'Close');
+	assert(ed.systemColor(p, renamed) === '#336699' && !('Near' in p.layout), JSON.stringify(p.layout));
+	const moved = ed.moveSystem(p, renamed, 'Far');
+	assert(moved === 'Far.Close' && ed.systemColor(p, moved) === '#336699', `${moved} ${JSON.stringify(p.layout)}`);
+	// The diagram's auto-layout forgets where it was and how big, not how it
+	// looks.
+	ed.clearDiagramLayout(p);
+	assert(JSON.stringify(p.layout[moved]) === '{"color":"#336699"}', JSON.stringify(p.layout[moved]));
+	ed.autoLayout(p);
+	assert(ed.systemColor(p, moved) === '#336699' && Number.isFinite(p.layout[moved].x), JSON.stringify(p.layout[moved]));
+
+	// A copy is the same colour, placed or never placed.
+	const placed = ed.pasteBlocks(p, ed.copySelection(p, [moved]), { system: '', at: { x: 400, y: 50 } });
+	assert(placed.system && ed.systemColor(p, placed.system) === '#336699', JSON.stringify(placed));
+	const bare = ed.addSystem(p, { name: 'Bare' });
+	ed.setSystemColor(p, bare, '#00ff00');
+	assert(!('x' in p.layout[bare]), JSON.stringify(p.layout[bare]));
+	const aimed = ed.pasteBlocks(p, ed.copySelection(p, [bare]), { system: '', at: { x: 7, y: 8 } });
+	assert(JSON.stringify(p.layout[aimed.system]) === '{"color":"#00ff00","x":7,"y":8}', JSON.stringify(p.layout[aimed.system]));
+	const unaimed = ed.pasteBlocks(p, ed.copySelection(p, [bare]), { system: '' });
+	assert(JSON.stringify(p.layout[unaimed.system]) === '{"color":"#00ff00"}', JSON.stringify(p.layout[unaimed.system]));
+
+	// Taken away, it leaves the rest of the entry, and an entry that held
+	// nothing else goes.
+	ed.setSystemColor(p, placed.system, null);
+	assert(ed.systemColor(p, placed.system) === null && Number.isFinite(p.layout[placed.system].x), JSON.stringify(p.layout[placed.system]));
+	ed.setSystemColor(p, unaimed.system, '');
+	assert(!(unaimed.system in p.layout), JSON.stringify(p.layout));
+	assert(ed.setSystemColor(p, unaimed.system, null) === null, 'clearing twice');
+	// Deleted, it goes with what was deleted.
+	ed.deleteSystem(p, aimed.system);
+	ed.pruneLayout(p);
+	assert(!(aimed.system in p.layout), JSON.stringify(p.layout));
+});
+
+test('a sub-system’s look is its colour: Copy format and Paste format take it, and the colours in use say who wears each', async () => {
+	const p = {
+		name: 'm', simulation: DEFAULT_SIMULATION, systems: ['Near', 'Far'],
+		compartments: [
+			{ name: 'A', system: 'Near', initial: 1, color: '#AA3300', shape: 'hexagon' },
+			{ name: 'B', system: 'Far', initial: 0, color: '#a30' },
+			{ name: 'C', initial: 0, color: 'tomato' },
+			{ name: 'D', initial: 0 },
+		],
+		transfers: [], inflows: [], expressions: [], parameters: [], lookups: [],
+	};
+	const t = ed.qualifiedName(ed.addTransfer(p, 'C', 'D'));
+	// A plain one passes on its having none; its shape is no shape it chose.
+	const plain = ed.formatOf(p, 'Far');
+	assert(JSON.stringify(plain) === '{"kind":"node","from":"Far","color":null,"shape":null}', JSON.stringify(plain));
+	assert(ed.formatOf(p, 'Nowhere') === null && ed.formatOf(p, '') === null, 'a format of nothing');
+	// A block's onto sub-systems: the colour and nothing else.
+	const changed = ed.applyFormat(p, ['Near', 'Far'], ed.formatOf(p, 'Near.A'));
+	assert(changed.join() === 'Near,Far', changed.join());
+	assert(JSON.stringify(p.layout) === '{"Near":{"color":"#AA3300"},"Far":{"color":"#AA3300"}}', JSON.stringify(p.layout));
+	// A sub-system's onto a block and a line: the colour, the shape left be.
+	ed.setSystemColor(p, 'Far', '#123456');
+	assert(ed.applyFormat(p, ['D', t], ed.formatOf(p, 'Far')).join() === `D,${t}`);
+	const d = ed.findBlock(p, 'D').block;
+	assert(d.color === '#123456' && !('shape' in d) && ed.findBlock(p, t).block.color === '#123456', JSON.stringify(d));
+	// A plain one onto a coloured one takes its colour away; the source is
+	// passed over, and what already looks so changes nothing.
+	ed.setSystemColor(p, 'Near', null);
+	assert(ed.applyFormat(p, ['Near', 'Far'], ed.formatOf(p, 'Near')).join() === 'Far' && !p.layout?.Far, JSON.stringify(p.layout));
+	assert(ed.applyFormat(p, ['Far'], ed.formatOf(p, 'Near')).length === 0, 'pasting what is there changed something');
+
+	// The colours in use: as a colour input holds them, the most worn first,
+	// blocks before sub-systems, and nothing that is not a colour of that kind.
+	ed.setSystemColor(p, 'Near', '#AA3300');
+	assert(ed.hexColor('#A30') === '#aa3300' && ed.hexColor(' #12AbCd ') === '#12abcd'
+		&& ed.hexColor('tomato') === null && ed.hexColor('#12345') === null && ed.hexColor(null) === null);
+	const used = ed.colorsInUse(p);
+	assert(JSON.stringify(used) === JSON.stringify([
+		{ color: '#aa3300', names: ['Near.A', 'Far.B', 'Near'] },
+		{ color: '#123456', names: ['D', t] },
+	]), JSON.stringify(used));
+});
+
+test('a sub-system’s menu offers its colour: the theme’s, the colours in use, or any other', async () => {
+	const { GraphEditor } = await import('../src/ui/graph.js');
+	const { readFileSync } = await import('node:fs');
+	const p = {
+		name: 'm', simulation: DEFAULT_SIMULATION, systems: ['Near', 'Far'],
+		compartments: [
+			{ name: 'A', system: 'Near', initial: 1, color: '#aa3300' },
+			{ name: 'B', system: 'Far', initial: 0, color: '#aa3300' },
+			{ name: 'C', initial: 0, color: '#0055ff' },
+		],
+		transfers: [], inflows: [], expressions: [], parameters: [], lookups: [],
+	};
+	const edits = [];
+	const g = Object.assign(Object.create(GraphEditor.prototype), {
+		project: p, system: '', picked: new Set(), hooks: { formatClipboard: () => ed.formatOf(p, 'C') },
+		_changed: (opts) => edits.push(opts),
+	});
+	const labels = (items) => items.map((i) => i.heading ?? i.label ?? (i.separator ? '—' : '?'));
+	const menu = g._menuFor({ path: 'Near', name: 'Near' }, 'system');
+	const names = labels(menu);
+	assert(names.includes('Copy format') && names.includes('Paste format')
+		&& names.indexOf('Colour') === names.indexOf('Rename…') + 1, JSON.stringify(names));
+	// Paste format is offered onto it, from a block.
+	assert(menu.find((i) => i.label === 'Paste format')?.disabled === false, 'no Paste format onto a sub-system');
+	assert(menu.find((i) => i.label === 'Copy format')?.title === 'Takes its colour, to paste onto other blocks and sub-systems.',
+		menu.find((i) => i.label === 'Copy format')?.title);
+	const colour = menu.find((i) => i.label === 'Colour').items;
+	assert(JSON.stringify(labels(colour)) === JSON.stringify(['Default', '—', 'In this model', '#aa3300', '#0055ff', '—', 'Other colour…']),
+		JSON.stringify(labels(colour)));
+	const def = colour.find((i) => i.label === 'Default');
+	const rust = colour.find((i) => i.label === '#aa3300');
+	assert(rust.swatch === '#aa3300' && rust.hint === 'A +1' && rust.title === 'The colour of Near.A, Far.B'
+		&& rust.keepOpen && def.keepOpen, JSON.stringify(rust));
+	assert(def.checked() === true && rust.checked() === false, 'the tick before a pick');
+	// A pick is an edit of the look, which the grid draws.
+	rust.onPick({ at: null });
+	assert(ed.systemColor(p, 'Near') === '#aa3300' && def.checked() === false && rust.checked() === true, JSON.stringify(p.layout));
+	assert(JSON.stringify(edits) === '[{"layoutOnly":true,"grid":true}]', JSON.stringify(edits));
+	def.onPick({ at: null });
+	assert(ed.systemColor(p, 'Near') === null && def.checked() === true, JSON.stringify(p.layout));
+	// Past the most used ones, the rest are counted rather than listed.
+	for (let i = 0; i < 14; i++) {
+		ed.addCompartment(p, { name: `X${i}` });
+		ed.setBlockColor(p, `X${i}`, `#0000${(16 + i).toString(16)}`);
+	}
+	const many = g._systemColourItem('Near').items;
+	assert(many.filter((i) => i.swatch).length === 12 && many.some((i) => i.label === '4 more in this model' && i.disabled),
+		JSON.stringify(labels(many)));
+	// Any other colour comes from the picker, opened where the menu item was;
+	// every colour it passes over is shown, and the sweep is one step to undo.
+	const graph = readFileSync(new URL('../src/ui/graph.js', import.meta.url), 'utf8');
+	assert(/onPick: \(pick\) => this\._pickSystemColour\(path, pick\?\.at \?\? null\),/.test(graph), 'Other colour… opens no picker');
+	assert(/well\.addEventListener\('input', throttled\(apply, 120\)\);/.test(graph)
+		&& /well\.addEventListener\('change', apply\);/.test(graph)
+		&& /this\._changed\(\{ layoutOnly: true, grid: true, coalesce: `colour:\$\{target\}` \}\);/.test(graph),
+	'the picker is not throttled, or not one step to undo');
+	// The menu tells an item where it was, measured before it closes.
+	const menuJs = readFileSync(new URL('../src/ui/menu.js', import.meta.url), 'utf8');
+	assert(/const at = btn\.getBoundingClientRect\(\);[\s\S]{0,900}?closeMenu\(\);\n\t\t\titem\.onPick\?\.\(\{ at \}\);/.test(menuJs),
+		'the item is not told where it was');
+	// And paints a swatch through a property: these colours come out of a file.
+	assert(/span\.style\.setProperty\('background', String\(color\)\);/.test(menuJs) && !/style: `background:/.test(menuJs),
+		'a swatch is written into a style string');
 });
 
 test('the colour picker keeps the settings window standing while it is open', async () => {

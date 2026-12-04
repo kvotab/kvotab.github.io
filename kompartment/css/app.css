@@ -4741,6 +4741,14 @@ table.matrix th.matrix-self { padding: 0; position: relative; }
 
 .matrix-system:hover .matrix-fold { color: var(--accent); }
 
+/* A sub-system painted in a colour of its own: its name, what it holds and
+   its caret take the ink picked from that colour, as a block's name does --
+   they have colours of their own above, which a painted tile would otherwise
+   keep however dark its fill. After the hover rule, which it answers too. */
+.matrix-system[style*="--own"] .matrix-system-name { color: var(--matrix-ink, var(--text-primary)); }
+.matrix-system[style*="--own"] .matrix-system-held { color: var(--matrix-ink-dim, var(--text-muted)); }
+.matrix-system[style*="--own"] .matrix-fold { color: var(--matrix-ink-dim, var(--matrix-frame)); }
+
 /* The band along an open group's top row and left column: its header, on both
    axes, because the grid is read both ways. Nothing can land there. */
 .matrix-band {
@@ -5645,6 +5653,20 @@ table.matrix td {
 .gnode-system .gnode-name { font-weight: 600; }
 
 .gnode-system:hover .gnode-body { filter: brightness(1.08); }
+
+/* The colour input a sub-system's `Other colour…` opens the picker from: out
+   of sight, at the menu item it was chosen from, so that the picker opens
+   there. See `_pickSystemColour` in src/ui/graph.js. */
+.graph-colour-well {
+	position: fixed;
+	width: 1px;
+	height: 1px;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	opacity: 0;
+	pointer-events: none;
+}
 
 /* --- groups ---------------------------------------------------------------
    A group sorts the blocks of one sub-system and changes none of their names,

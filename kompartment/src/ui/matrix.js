@@ -709,7 +709,9 @@ function ghostOf(view, slot) {
 		className: `matrix-ghost${slot.kind === 'block' ? '' : ' is-system'}`,
 		'aria-hidden': 'true',
 	}, name);
-	const own = slot.kind === 'block' ? colorOf(view.project, slot.name) : null;
+	const own = slot.kind === 'block' ? colorOf(view.project, slot.name)
+		: (slot.kind === 'group' || slot.kind === 'head') && !slot.group
+			? ed.systemColor(view.project, slot.path) : null;
 	if (own) paint(g, own);
 	return g;
 }
@@ -1605,6 +1607,9 @@ function diagonalCell(slot, ctx) {
 		// Drawn selected when it is: folding draws the grid again, and a tile
 		// that lost its ring on the way would say the selection had gone.
 		if (selection?.name === slot.path) btn.classList.add('is-selected');
+		// Its colour, when it has been given one, as on the diagram.
+		const own = ed.systemColor(project, slot.path);
+		if (own) paint(btn, own);
 		btn.append(el('span', { className: 'matrix-fold' }, isOpen ? '\u25be' : '\u25b8'));
 		btn.append(el('span', { className: 'matrix-system-name' }, slot.local));
 		if (!isOpen && held) {

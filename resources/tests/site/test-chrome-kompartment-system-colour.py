@@ -1,0 +1,322 @@
+"""Kompartment's sub-systems in a colour of their own.
+
+A sub-system has no settings window -- a double-click opens it -- so its colour
+is on its menu: Colour, with the theme's, the colours the model already uses
+(each saying who wears it), and Other colour..., which opens the browser's
+colour picker from an input the diagram keeps out of sight. Copy format and
+Paste format take a sub-system's colour too. The colour is kept in the
+sub-system's layout entry (`setSystemColor` in kompartment/src/domain/edit.js),
+and the diagram's node, its tab, the map and the Matrix tile are painted in it.
+
+Checked with real presses and keys:
+  - the sub-system's menu has Colour, Copy format and Paste format, and Colour
+    offers the theme's (ticked), the colours in use with who wears them, and
+    Other colour...;
+  - a colour from the list paints the node and its tab, inks its name to be
+    read on it, moves the tick in the menu left open, is the model's, puts it
+    on the map, and leaves the results current;
+  - Cmd+Z takes it away again;
+  - Other colour... puts its input where the item was, shows every colour the
+    picker passes over, and the sweep is one step to undo;
+  - Copy format on a compartment and Paste format on the sub-system give it
+    the compartment's colour;
+  - on the Matrix the sub-system's tile is painted in it, its name inked for
+    it, and Colour > Default from the tile's own menu takes it away there and
+    then;
+  - and that the page raised nothing.
+
+Serve the repository and start headless Chrome (the recipe is in README.md),
+by default on ports 8765 and 9222; SITE_HTTP_PORT and SITE_CDP_PORT choose
+others. Exit status is 0 when every check passes.
+"""
+import asyncio, json, os, sys, urllib.request
+import websockets
+
+HTTP = int(os.environ.get('SITE_HTTP_PORT', '8765'))
+CDP = int(os.environ.get('SITE_CDP_PORT', '9222'))
+PAGE = 'http://127.0.0.1:%d/kompartment/index.html?model=four-compartment.json' % HTTP
+
+ERRORS = """window.__errors = [];
+addEventListener('error', e => window.__errors.push(String(e.message)));
+addEventListener('unhandledrejection', e => window.__errors.push('rejected: ' + e.reason));"""
+
+SIM = {'start_time': 0, 'end_time': 10, 'rtol': 1e-6, 'abstol': 1e-9}
+MODEL = {
+    'name': 'coloured', 'simulation': SIM, 'systems': ['Near', 'Far'],
+    'compartments': [
+        {'name': 'A', 'system': 'Near', 'initial': 1, 'color': '#aa3300'},
+        {'name': 'B', 'system': 'Far', 'initial': 0, 'color': '#aa3300'},
+        {'name': 'C', 'initial': 0, 'color': '#0055ff'},
+        {'name': 'D', 'initial': 0},
+    ],
+    'transfers': [
+        {'name': 'AB', 'from': 'Near.A', 'to': 'Far.B', 'rate': '0.1', 'system': 'Near'},
+        {'name': 'CD', 'from': 'C', 'to': 'D', 'rate': '0.1'},
+    ],
+    'layout': {'Near': {'x': 120, 'y': 140}, 'Far': {'x': 460, 'y': 140},
+               'C': {'x': 120, 'y': 380}, 'D': {'x': 460, 'y': 380}},
+}
+
+RECT = """(() => { const e = %s; if (!e) return null; const r = e.getBoundingClientRect();
+  return [r.x, r.y, r.width, r.height]; })()"""
+NODE = "document.querySelector('.graph-nodes .gnode[data-name=%s]')"
+# What the node is painted in: its body, its tab and its name.
+PAINT = """(() => { const g = document.querySelector('.graph-nodes .gnode[data-name=%s]'); if (!g) return null;
+  const body = g.querySelector('.gnode-body'); const tab = g.querySelector('.gsystem-tab');
+  return { own: body.style.fill, body: getComputedStyle(body).fill, tab: getComputedStyle(tab).fill,
+    tabOwn: tab.style.fill, name: getComputedStyle(g.querySelector('.gnode-name')).fill }; })()"""
+ITEMS = "[...document.querySelectorAll('.menu-layer .menu-panel:last-child > *')].map((b) => [b.className, b.textContent.replace('\\u2713', '').trim()])"
+ITEM = "[...document.querySelectorAll('.menu-layer .menu-panel:last-child .menu-item')].find((b) => b.textContent.replace('\\u2713', '').trim().startsWith(%s))"
+TICKED = "[...document.querySelectorAll('.menu-layer .menu-panel:last-child .menu-item')].filter((b) => b.querySelector('.menu-tick')?.textContent === '\\u2713').map((b) => b.querySelector('.menu-label').textContent)"
+MODEL_NOW = "JSON.parse(document.querySelector('#json').value)"
+WELL = "document.querySelector('.graph-colour-well')"
+TILE = "document.querySelector('#panel-matrix .matrix-system[data-name=%s]')"
+# The diagram itself, caught by the module the page loaded (same address, same module).
+CATCH = """(async () => {
+  const m = await import('/kompartment/src/ui/graph.js');
+  const P = m.GraphEditor.prototype;
+  if (!P.__caught) { const was = P._applyView;
+    P._applyView = function (...a) { window.__graph = this; return was.apply(this, a); }; P.__caught = true; }
+  return true; })()"""
+
+
+def q(s):
+    """An attribute value in a selector that is itself in a single-quoted string."""
+    return '"%s"' % s
+
+
+async def main():
+    version = json.load(urllib.request.urlopen('http://127.0.0.1:%d/json/version' % CDP))
+    async with websockets.connect(version['webSocketDebuggerUrl'], max_size=100 * 1024 * 1024) as bws:
+        counter = [0]
+
+        async def cmd(method, params=None, session=None):
+            counter[0] += 1
+            mid = counter[0]
+            message = {'id': mid, 'method': method, 'params': params or {}}
+            if session:
+                message['sessionId'] = session
+            await bws.send(json.dumps(message))
+            while True:
+                reply = json.loads(await bws.recv())
+                if reply.get('id') == mid:
+                    return reply
+
+        async def ev(expression):
+            reply = await cmd('Runtime.evaluate',
+                              {'expression': expression, 'awaitPromise': True,
+                               'returnByValue': True, 'timeout': 30000}, session)
+            result = reply.get('result', {})
+            if 'exceptionDetails' in result:
+                raise AssertionError('page threw: ' + json.dumps(result['exceptionDetails'])[:300])
+            return result.get('result', {}).get('value')
+
+        async def mouse(kind, x, y, buttons=0, clicks=1, button='left', modifiers=0):
+            await cmd('Input.dispatchMouseEvent', {'type': kind, 'x': x, 'y': y,
+                      'button': button if kind != 'mouseMoved' or buttons else 'none',
+                      'buttons': buttons, 'clickCount': clicks, 'modifiers': modifiers}, session)
+
+        async def middle(expression):
+            r = await ev(RECT % expression)
+            return None if not r else [r[0] + r[2] / 2, r[1] + r[3] / 2]
+
+        async def click(xy):
+            if not xy:
+                return False
+            await mouse('mouseMoved', *xy)
+            await mouse('mousePressed', *xy, 1, 1)
+            await mouse('mouseReleased', *xy, 0, 1)
+            await asyncio.sleep(0.3)
+            return True
+
+        async def right_click(xy):
+            if not xy:
+                return False
+            await mouse('mouseMoved', *xy)
+            await mouse('mousePressed', *xy, 2, 1, 'right')
+            await mouse('mouseReleased', *xy, 0, 1, 'right')
+            await asyncio.sleep(0.3)
+            return True
+
+        async def item(label):
+            """Presses a menu item of the panel on top, brought into sight first."""
+            await ev("%s?.scrollIntoView({ block: 'nearest' })" % (ITEM % json.dumps(label)))
+            return await click(await middle(ITEM % json.dumps(label)))
+
+        async def empty_spot():
+            return await ev("""(() => { const svg = document.querySelector('.graph-svg'); const r = svg.getBoundingClientRect();
+              for (let y = r.bottom - 40; y > r.y + 60; y -= 11) for (let x = r.right - 60; x > r.x + r.width / 2; x -= 13)
+                if (document.elementFromPoint(x, y) === svg) return [x, y];
+              return null; })()""")
+
+        KEYS = {'z': 90, 'c': 67, 'v': 86}
+
+        async def key(name, modifiers=0):
+            base = {'key': name, 'code': 'Key' + name.upper(), 'windowsVirtualKeyCode': KEYS[name],
+                    'nativeVirtualKeyCode': KEYS[name], 'modifiers': modifiers}
+            await cmd('Input.dispatchKeyEvent', dict(base, type='rawKeyDown'), session)
+            await cmd('Input.dispatchKeyEvent', dict(base, type='keyUp'), session)
+            await asyncio.sleep(0.35)
+
+        async def tab(name):
+            await ev("document.querySelector('.tab[data-tab=\"%s\"]').click()" % name)
+            await asyncio.sleep(0.4)
+
+        async def model_now():
+            await tab('model')
+            m = await ev(MODEL_NOW)
+            await tab('build')
+            return m
+
+        async def load_model(model):
+            await tab('model')
+            await ev("""(() => { const t = document.querySelector('#json');
+              t.value = %s; t.dispatchEvent(new Event('input', { bubbles: true })); })()""" % json.dumps(json.dumps(model)))
+            for _ in range(50):
+                await asyncio.sleep(0.1)
+                if await ev("!document.querySelector('#apply').disabled"):
+                    break
+            else:
+                raise AssertionError('Apply stayed off: %s' % await ev("document.querySelector('#json-check').textContent"))
+            await ev("document.querySelector('#apply').click()")
+            await asyncio.sleep(0.6)
+            await tab('build')
+
+        async def colour_menu(target):
+            """Opens Colour on the menu of `target`, an expression for the element right-clicked."""
+            await right_click(await middle(target))
+            await item('Colour')
+            await asyncio.sleep(0.2)
+
+        failures = []
+        passed = [0]
+
+        def check(condition, message):
+            if condition:
+                passed[0] += 1
+            else:
+                failures.append(message)
+
+        target = (await cmd('Target.createTarget', {'url': 'about:blank'}))['result']['targetId']
+        session = (await cmd('Target.attachToTarget',
+                             {'targetId': target, 'flatten': True}))['result']['sessionId']
+        try:
+            await cmd('Page.enable', {}, session)
+            await cmd('Network.enable', {}, session)
+            await cmd('Network.setCacheDisabled', {'cacheDisabled': True}, session)
+            await cmd('Page.addScriptToEvaluateOnNewDocument', {'source': ERRORS}, session)
+            await cmd('Emulation.setDeviceMetricsOverride',
+                      {'width': 1500, 'height': 950, 'deviceScaleFactor': 1, 'mobile': False}, session)
+            await cmd('Page.navigate', {'url': PAGE}, session)
+            for _ in range(100):
+                await asyncio.sleep(0.15)
+                try:
+                    if await ev("!!document.querySelector('#json') && document.querySelectorAll('.graph-nodes .gnode').length > 1"):
+                        break
+                except AssertionError:
+                    pass
+            await ev(CATCH)
+            await load_model(MODEL)
+            mod = 4 if sys.platform == 'darwin' else 2
+
+            # --- the menu ------------------------------------------------------------------
+            before = await ev(PAINT % q('Near'))
+            await right_click(await middle(NODE % q('Near')))
+            menu = [t for c, t in await ev(ITEMS) or []]
+            check(any(t.startswith('Colour') for t in menu) and any(t.startswith('Copy format') for t in menu)
+                  and any(t.startswith('Paste format') for t in menu), 'the sub-system menu: %s' % menu)
+            await click(await middle(ITEM % json.dumps('Colour')))
+            await asyncio.sleep(0.2)
+            sub = await ev(ITEMS)
+            labels = [t for c, t in sub or []]
+            check(labels and labels[0].startswith('Default') and 'In this model' in labels
+                  and any(t.startswith('#aa3300') and 'A +1' in t for t in labels)
+                  and any(t.startswith('#0055ff') and t.endswith('C') for t in labels)
+                  and labels[-1].startswith('Other colour') and await ev(TICKED) == ['Default'],
+                  'the Colour menu: %s, ticked %s' % (labels, await ev(TICKED)))
+
+            # --- a colour in use -----------------------------------------------------------
+            await click(await middle(ITEM % json.dumps('#aa3300')))
+            await asyncio.sleep(0.3)
+            paint = await ev(PAINT % q('Near'))
+            check(before and not before['own'] and paint and paint['body'] == 'rgb(170, 51, 0)'
+                  and paint['tab'] == 'rgb(170, 51, 0)' and paint['name'] == 'rgb(255, 255, 255)',
+                  'painted: before %s, after %s' % (before, paint))
+            check(await ev(TICKED) == ['#aa3300'], 'the tick did not move in the open menu: %s' % await ev(TICKED))
+            mapped = await ev("""(() => { const n = window.__graph.map.gather().nodes;
+              return n.filter((x) => x.kind === 'system').map((x) => x.color); })()""")
+            check(mapped and '#aa3300' in mapped and None in mapped, 'the map: %s' % mapped)
+            await click(await empty_spot())
+            check(not await ev("!!document.querySelector('.menu-layer')"), 'the menu stayed up')
+            m = await model_now()
+            check(m.get('layout', {}).get('Near', {}).get('color') == '#aa3300'
+                  and m['layout']['Near'].get('x') == 120,
+                  'the model: %s' % m.get('layout', {}).get('Near'))
+            check(await ev("!document.querySelector('#run-badge')?.classList.contains('is-stale')") is not False,
+                  'colouring a sub-system made the results stale')
+            await key('z', mod)
+            undone = await ev(PAINT % q('Near'))
+            check(undone and not undone['own'] and undone['body'] == before['body'],
+                  'Cmd+Z left it painted: %s' % undone)
+
+            # --- any other colour ---------------------------------------------------------
+            await colour_menu(NODE % q('Near'))
+            other = await middle(ITEM % json.dumps('Other colour'))
+            await click(other)
+            well = await ev("""(() => { const w = %s; if (!w) return null;
+              return { left: parseFloat(w.style.left), top: parseFloat(w.style.top), value: w.value,
+                hidden: getComputedStyle(w).opacity === '0' }; })()""" % WELL)
+            check(well and well['hidden'] and well['value'] == '#c0c0c0' and other
+                  and abs(well['left'] - (other[0] - 200)) < 400 and abs(well['top'] - other[1]) < 40,
+                  'the picker\'s input: %s, item at %s' % (well, other))
+            # The picker passing over three colours, then let go on the last.
+            for colour in ('#111111', '#222222', '#3366cc'):
+                await ev("(() => { const w = %s; w.value = '%s'; w.dispatchEvent(new Event('input', { bubbles: true })); })()"
+                         % (WELL, colour))
+                await asyncio.sleep(0.05)
+            await ev("(() => { const w = %s; w.dispatchEvent(new Event('change', { bubbles: true })); })()" % WELL)
+            await asyncio.sleep(0.4)
+            picked = await ev(PAINT % q('Near'))
+            check(picked and picked['body'] == 'rgb(51, 102, 204)', 'the picked colour: %s' % picked)
+            # The picker has the keys while it is open, as it has a person's:
+            # a press elsewhere puts it away, as it would theirs.
+            await click(await empty_spot())
+            await key('z', mod)
+            swept = await ev(PAINT % q('Near'))
+            check(swept and not swept['own'], 'the sweep was more than one step to undo: %s' % swept)
+
+            # --- Copy format and Paste format ------------------------------------------------
+            await right_click(await middle(NODE % q('C')))
+            await item('Copy format')
+            await right_click(await middle(NODE % q('Near')))
+            await item('Paste format')
+            pasted = await ev(PAINT % q('Near'))
+            check(pasted and pasted['body'] == 'rgb(0, 85, 255)', 'Paste format onto it: %s' % pasted)
+
+            # --- the Matrix ----------------------------------------------------------------
+            await tab('matrix')
+            tile = await ev("""(() => { const t = %s; if (!t) return null;
+              return { bg: getComputedStyle(t).backgroundColor,
+                name: getComputedStyle(t.querySelector('.matrix-system-name')).color }; })()""" % (TILE % q('Near')))
+            check(tile and tile['bg'] == 'rgb(0, 85, 255)' and tile['name'] == 'rgb(255, 255, 255)',
+                  'the tile on the grid: %s' % tile)
+            await colour_menu(TILE % q('Near'))
+            await item('Default')
+            await asyncio.sleep(0.3)
+            await click(await middle("document.querySelector('#panel-matrix')"))
+            plain = await ev("(() => { const t = %s; return t ? t.style.backgroundColor : null; })()" % (TILE % q('Near')))
+            check(plain == '', 'Default from the tile did not take the colour off it: %r' % plain)
+            await tab('build')
+
+            errors = await ev('window.__errors')
+            check(not errors, 'the page raised: %s' % errors)
+        finally:
+            await cmd('Target.closeTarget', {'targetId': target})
+
+    for f in failures:
+        print('FAIL', f)
+    print('%d passed, %d failed' % (passed[0], len(failures)))
+    return 1 if failures else 0
+
+
+sys.exit(asyncio.run(main()))

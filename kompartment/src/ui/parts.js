@@ -58,6 +58,29 @@ export function visibleBox() {
 	return { top, bottom: window.innerHeight - bottom, left: 0, right: window.innerWidth };
 }
 
+/**
+ * At most one call per `ms`, with the last one always made.
+ *
+ * For a colour picker, which reports every colour the pointer crosses on the
+ * way to the one chosen -- hundreds per sweep -- and each report used to run
+ * the whole edit pipeline: undo, the scan for problems, every panel redrawn.
+ * On a large model that was a diagram that could not keep up with the hand.
+ * The picker still previews live; it does so a few times a second. A block's
+ * picker in its settings uses it, and a sub-system's opened from the diagram.
+ */
+export function throttled(fn, ms) {
+	let timer = null;
+	let pending = false;
+	return () => {
+		if (timer) { pending = true; return; }
+		fn();
+		timer = setTimeout(() => {
+			timer = null;
+			if (pending) { pending = false; fn(); }
+		}, ms);
+	};
+}
+
 /** A size as people say one: 640 kB, 29 MB, 1.2 GB -- never a handful of bytes. */
 export function sizeText(bytes) {
 	return bytes >= 1073741824 ? `${(bytes / 1073741824).toFixed(1)} GB`

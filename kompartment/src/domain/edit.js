@@ -5858,11 +5858,13 @@ export function clearDiagramLayout(project) {
 	const layout = layoutOf(project);
 	for (const key of Object.keys(layout)) {
 		// The group a sub-system sits in is kept in its entry too, and is not
-		// layout at all: it is what the sub-system is filed under.
+		// layout at all: it is what the sub-system is filed under. Nor is its
+		// colour, which is how it looks wherever it is put.
 		const entry = ownEntry(project, key);
 		const keep = {};
 		if (entry?.[MATRIX_PLACE] !== undefined) keep[MATRIX_PLACE] = entry[MATRIX_PLACE];
 		if (entry?.group !== undefined) keep.group = entry.group;
+		if (entry?.color !== undefined) keep.color = entry.color;
 		if (Object.keys(keep).length) layout[key] = keep;
 		else delete layout[key];
 	}
@@ -7177,8 +7179,14 @@ export function pasteBlocks(project, payload, { system = null, at = null } = {})
 				y: Math.round(part.node.y + dy),
 			};
 			delete project.layout[roots[i]][MATRIX_PLACE];
-		} else if (spot) {
-			project.layout[roots[i]] = { x: Math.round(spot.x), y: Math.round(spot.y) };
+		} else {
+			// Never put anywhere, it has nowhere to be offset from: it lands
+			// where the paste was aimed, if anywhere, and keeps the rest of its
+			// entry -- its colour, its size -- as a placed one does.
+			const { [MATRIX_PLACE]: _place, x: _x, y: _y, ...kept } = part.node && typeof part.node === 'object'
+				? part.node : {};
+			const entry = spot ? { ...kept, x: Math.round(spot.x), y: Math.round(spot.y) } : kept;
+			if (Object.keys(entry).length) project.layout[roots[i]] = entry;
 		}
 		// The sub-systems nested in it land as they were: on canvases of the
 		// copy's own, which the offset does not touch. A clipboard is text
@@ -9276,6 +9284,88 @@ export function setBlockColor(project, blockName, color) {
 	return found.block;
 }
 
+/**
+ * A sub-system's own colour, or null when it has none and is drawn in the
+ * theme's: the fill of its node on the diagram and of its tile on the
+ * transfer grid.
+ *
+ * Kept in its layout entry, beside its size and the group it is filed under.
+ * A sub-system is a path in `systems`, with no object of its own to carry a
+ * colour, and its entry already goes with it through a rename, a move, a copy
+ * and a delete -- here and in the Python and Julia packages alike, which carry
+ * an entry whole and so need to know nothing about this.
+ */
+export function systemColor(project, path) {
+	const color = String(ownEntry(project, path)?.color ?? '').trim();
+	return color || null;
+}
+
+/**
+ * Gives a sub-system a colour; null or '' takes it away, and it is drawn in
+ * the theme's again. Like a block's colour it changes no number, so the edit
+ * is `layoutOnly`.
+ */
+export function setSystemColor(project, path, color) {
+	if (!path) throw new EditError('The model itself is not a sub-system');
+	if (!systems(project).includes(path)) throw new EditError(`No sub-system named '${path}'`);
+	if (color == null || color === '') {
+		const entry = ownEntry(project, path);
+		if (!entry || !Object.prototype.hasOwnProperty.call(entry, 'color')) return null;
+		delete entry.color;
+		// An entry that held nothing else goes with it, as a group's does.
+		if (!Object.keys(entry).length) delete project.layout[path];
+		return null;
+	}
+	const layout = layoutOf(project);
+	const entry = ownEntry(project, path) ?? {};
+	entry.color = String(color);
+	layout[path] = entry;
+	return entry.color;
+}
+
+/**
+ * A colour as a colour input holds one -- `#rrggbb`, lower case -- or null for
+ * anything else: `#rgb` is spelled out, and a name or a function (`tomato`,
+ * `rgb(…)`), which a hand-edited file may hold and the diagram draws, is not
+ * one a picker can start from or a menu can offer.
+ */
+export function hexColor(value) {
+	const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(value ?? '').trim());
+	if (!m) return null;
+	const hex = m[1].length === 3 ? [...m[1]].map((c) => c + c).join('') : m[1];
+	return `#${hex.toLowerCase()}`;
+}
+
+/**
+ * The colours a model's blocks and sub-systems have been given, the most worn
+ * first and, between equals, in the model's order: each with the qualified
+ * names of what wears it, blocks before sub-systems.
+ *
+ * What a menu offering a colour offers before the picker. The usual reason to
+ * colour a sub-system is to match it to the compartments in it or to the
+ * sub-systems beside it, and the colour it wants is then one the model
+ * already has. Only colours `hexColor` reads, which keeps whatever else a file
+ * holds out of the menu's swatches.
+ *
+ * @returns {{color: string, names: string[]}[]}
+ */
+export function colorsInUse(project) {
+	const by = new Map();
+	const note = (value, name) => {
+		const color = hexColor(value);
+		if (!color) return;
+		if (!by.has(color)) by.set(color, []);
+		by.get(color).push(name);
+	};
+	for (const kind of KINDS) {
+		for (const b of project[kind] ?? []) note(b.color, qualifiedName(b));
+	}
+	for (const path of systems(project)) note(ownEntry(project, path)?.color, path);
+	// `sort` is stable, so equals keep the order they were met in.
+	return [...by].map(([color, names]) => ({ color, names }))
+		.sort((a, b) => b.names.length - a.names.length);
+}
+
 /** The widths a connection's line may be drawn at, in model units. */
 export const EDGE_WIDTHS = [1, 1.8, 2.6, 4];
 
@@ -9386,12 +9476,19 @@ export function setBlockShape(project, blockName, shape) {
  * drawn in, because a kind's colour is the theme's and changes with it, and
  * pasting it as a fixed value would pin the targets to one theme.
  *
+ * A sub-system's is its colour alone, with `shape` null: every sub-system is
+ * drawn as the same folder, and a shape it never chose is not one to paste.
+ *
  * @returns {{kind: 'node'|'line', from: string, color: string|null,
  *   shape?: string|null, line_width?: number|null, dash?: string|null}|null}
  */
 export function formatOf(project, name) {
 	const found = findBlock(project, name);
-	if (!found) return null;
+	if (!found) {
+		return name && systems(project).includes(name)
+			? { kind: 'node', from: name, color: systemColor(project, name), shape: null }
+			: null;
+	}
 	if (NODE_KINDS.includes(found.kind)) {
 		return {
 			kind: 'node',
@@ -9412,16 +9509,24 @@ export function formatOf(project, name) {
  * on anything with one, the shape on a node, the weight and the dash on a
  * connection. A node's shape copied onto a connection is not a shape it can
  * have, and is left out rather than refused, so one paste onto a mixed
- * selection does what it can for every block in it.
+ * selection does what it can for every block in it. A sub-system takes the
+ * colour and nothing else, for the same reason.
  *
- * @returns {string[]} the blocks it changed
+ * @returns {string[]} the blocks and sub-systems it changed
  */
 export function applyFormat(project, names, format) {
 	if (!format) return [];
 	const changed = [];
 	for (const name of names) {
+		if (name === format.from) continue;
 		const found = findBlock(project, name);
-		if (!found || name === format.from) continue;
+		if (!found) {
+			if (!name || !systems(project).includes(name)) continue;
+			const before = systemColor(project, name);
+			setSystemColor(project, name, format.color);
+			if (systemColor(project, name) !== before) changed.push(name);
+			continue;
+		}
 		const before = JSON.stringify([found.block.color, found.block.shape, found.block.line_width, found.block.dash]);
 		if (NODE_KINDS.includes(found.kind)) {
 			setBlockColor(project, name, format.color);

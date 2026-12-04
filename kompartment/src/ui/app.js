@@ -170,7 +170,7 @@ import * as sitechrome from './sitechrome.js';
  * caused more than one "the code says otherwise" puzzle. Serve with serve.py,
  * which disables caching.
  */
-const BUILD = '2026-12-03';
+const BUILD = '2026-12-04';
 
 const EXAMPLES = [
 	{ file: 'four-compartment.json', title: 'Four-compartment test model' },
@@ -7045,7 +7045,10 @@ function copyFormat(name) {
 	const format = ed.formatOf(state.raw, name);
 	if (!format) { flash(`${ed.baseName(name)} has no look of its own to copy.`, 'warn'); return; }
 	state.formatClip = format;
-	flash(`${ed.baseName(name)}\u2019s ${format.kind === 'node' ? 'colour and shape' : 'colour, weight and line style'} `
+	// A sub-system's look is its colour alone: see `formatOf`.
+	const what = format.kind !== 'node' ? 'colour, weight and line style'
+		: format.shape ? 'colour and shape' : 'colour';
+	flash(`${ed.baseName(name)}\u2019s ${what} `
 		+ 'copied. Paste format — on a block\u2019s menu, or \u2325\u2318V — puts it on the blocks selected.', 'info');
 }
 
@@ -7061,8 +7064,10 @@ function pasteFormat(names) {
 		return;
 	}
 	if (!changed.length) { flash(`They already look like ${ed.baseName(format.from)}.`, 'info'); return; }
-	// How a block is drawn changes no number.
-	modelChanged({ layoutOnly: true });
+	// How a block is drawn changes no number. It does change the transfer
+	// grid, which paints a block's tile, a sub-system's and a line's cell in
+	// their colours.
+	modelChanged({ layoutOnly: true, grid: true });
 	flash(`${changed.length === 1 ? ed.baseName(changed[0]) : `${changed.length} blocks`} now `
 		+ `${changed.length === 1 ? 'looks' : 'look'} like ${ed.baseName(format.from)}.`, 'info');
 }

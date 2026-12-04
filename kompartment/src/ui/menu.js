@@ -68,7 +68,9 @@ export function menuIsOpen() {
  * @typedef {object} MenuItem
  * @property {string} [label]      the text; omit with `separator`
  * @property {boolean} [separator] a rule between groups
- * @property {Function} [onPick]   what it does
+ * @property {Function} [onPick]   what it does; told `{at}`, the item's box on
+ *   screen as it was picked, for an act that opens something of its own there
+ *   once the menu has gone -- a colour picker
  * @property {string} [heading]  a label over the items that follow, rather than
  *   an item of its own: not focusable, and the arrow keys walk past it
  * @property {MenuItem[]} [items]  a submenu, opened by hover, click or ArrowRight
@@ -211,11 +213,10 @@ function buildItem(item, panel, isSub = false) {
 		: null,
 	// A colour, for a menu that offers colours: ten of them are told apart by
 	// eye long before the words are read. The word stays, for the readers who
-	// cannot tell two of them apart.
-	item.swatch
-		? Object.assign(el('span', { className: 'menu-swatch' }),
-			{ style: `background:${item.swatch}` })
-		: null,
+	// cannot tell two of them apart. Set as a property, not written into a
+	// style string: a sub-system's menu offers the colours a model file holds,
+	// and a value with a `;` in it would have set a second property.
+	item.swatch ? swatchOf(item.swatch) : null,
 	el('span', { className: 'menu-label' }, item.label),
 	item.hint ? el('span', { className: 'menu-hint' }, item.hint) : null,
 	hasSub ? el('span', { className: 'menu-arrow' }, '›') : null);
@@ -243,9 +244,12 @@ function buildItem(item, panel, isSub = false) {
 		});
 	} else {
 		btn.addEventListener('click', () => {
+			// Measured while it is still on screen, which after the close
+			// below it is not.
+			const at = btn.getBoundingClientRect();
 			if (item.keepOpen) {
 				// A setting: act, then show the new state where it was read.
-				item.onPick?.();
+				item.onPick?.({ at });
 				const tick = btn.querySelector('.menu-tick');
 				if (tick) tick.textContent = isChecked(item) ? '\u2713' : '';
 				refreshSiblingTicks(panel);
@@ -254,7 +258,7 @@ function buildItem(item, panel, isSub = false) {
 			// Close first: an action that re-renders the diagram would
 			// otherwise leave the menu floating over the result.
 			closeMenu();
-			item.onPick?.();
+			item.onPick?.({ at });
 		});
 		// Only an item in the top panel dismisses an open submenu, and only
 		// after the grace period: an item inside a submenu must never close
@@ -262,6 +266,13 @@ function buildItem(item, panel, isSub = false) {
 		if (!isSub) btn.addEventListener('pointerenter', () => scheduleSubClose(panel));
 	}
 	return btn;
+}
+
+/** The square a colour item shows its colour in. */
+function swatchOf(color) {
+	const span = el('span', { className: 'menu-swatch' });
+	span.style.setProperty('background', String(color));
+	return span;
 }
 
 function isChecked(item) {

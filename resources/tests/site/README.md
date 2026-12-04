@@ -1527,6 +1527,36 @@ group's row, and selecting it fills the Information view with what it holds;
 and the page raised nothing. A prompt is answered over the protocol
 (`Page.javascriptDialogOpening`), which needs `Page.enable`.
 
+## test-chrome-kompartment-system-colour.py
+
+Kompartment's sub-systems in a colour of their own.
+
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-system-colour.py    # expect 16/16
+
+A sub-system has no settings window, so its colour is on its menu
+(`_systemColourItem` and `_pickSystemColour` in `kompartment/src/ui/graph.js`)
+and kept in its layout entry (`setSystemColor` in
+`kompartment/src/domain/edit.js`). With real presses and keys, on a model of
+its own pasted into the JSON tab: the sub-system's menu has Colour, Copy format
+and Paste format, and Colour offers the theme's, ticked, the colours the model
+uses with who wears them, and Other colour…; a colour from that list paints
+the node and its tab, inks the name white on it, moves the tick in the menu
+left open, is in the model's layout beside the node's place, is on the map
+(`gather` in `kompartment/src/ui/canvasmap.js`), leaves the results current,
+and Cmd+Z takes it off; Other colour… puts its out-of-sight colour input where
+the item was, starting on the grey, three colours passed over and the last let
+go of paint the node, and one Cmd+Z takes the whole sweep back; Copy format on
+a coloured compartment and Paste format on the sub-system give it that colour;
+on the Matrix the tile is painted and its name inked for it, and Colour ▸
+Default from the tile's own menu takes it off there and then; and the page
+raised nothing.
+
+In headless Chrome `showPicker()` opens the colour chooser, and while it is
+open it has the keys, as it has a person's: the test presses the canvas to put
+it away before Cmd+Z, as a person would. The tile's menu is long enough to be
+cut to the room and scroll, so an item is brought into sight before it is
+pressed.
+
 ## test-chrome-kompartment-no-text-selection.py
 
 Kompartment's diagram never starts a text selection: a press on it is a pan, a

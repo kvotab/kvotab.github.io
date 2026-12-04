@@ -1111,7 +1111,8 @@ reads with the line breaks it had (it reads the other too, joining its lines).
 ### Not mapped
 
 The other ~20 block types, and presentation state other than a block's
-colour. Scenarios and
+colour: a sub-system's colour (see *A sub-system's colour*) is neither read
+from a `.eco` file nor written to one. Scenarios and
 the probabilistic settings are read (see *Scenarios* below, and the Guide);
 sub-systems are read too, transports included -- see
 "Transport sub-systems" -- and the *external* flavour is read as an ordinary
@@ -1909,6 +1910,54 @@ what each block is in, as Ecolego reads it, is what the model says for the
 fixture `GROUPS`, whose runs there agree with this tool's, and a real model of
 seven groups, imported and exported again, has every block it kept in the
 group it was in.
+
+## A sub-system's colour
+
+A block keeps its colour on itself (`color`); a sub-system has no object of its
+own, so its colour is `color` in its layout entry, beside its place, its size
+and its group -- `"layout": {"Near": {"x": 120, "y": 140, "color": "#aa3300"}}`.
+That entry already follows a sub-system through a rename, a move, a copy and a
+prune, here and in the Python and Julia packages, which carry it whole and so
+read and write the colour without knowing it is there. `systemColor` and
+`setSystemColor` (`src/domain/edit.js`) read and set it; null or `''` takes it
+away, and an entry left empty goes. Two places that rebuild an entry keep it:
+`clearDiagramLayout`, before an auto-layout, forgets where things were and not
+how they look (as it keeps `group` and the grid's place), and `pasteBlocks`
+carries a copied sub-system's entry whether or not it had been placed.
+
+**What draws it.** `_nodes` puts the colour on a sub-system node's `block`,
+where a block's own is, so `_renderNode` fills the body from it and inks the
+name with `inkFor`, the map (`canvasmap.js`) paints its mark, and a picture
+takes the fill with the rest; the folder's tab is filled to match. The
+transfer grid paints the sub-system's tile (`paint` in `matrix.js`), and a
+painted tile inks its name, its count and its caret from the fill. An edit of
+it is `layoutOnly` -- no number moves, `layout` is never among the changes
+listed since a run, and nothing is stale -- with `grid`, so a grid on screen is
+drawn again; block and line colours set in a settings window say `grid` too,
+for the same reason.
+
+**Where it is set.** A sub-system has no settings window (a double-click opens
+it), so its menu has **Colour** (`_systemColourItem` in `src/ui/graph.js`): the
+theme's, the colours in use (`colorsInUse`: every `#rgb` or `#rrggbb` a block
+or a sub-system wears, spelled `#rrggbb` by `hexColor`, the most worn first,
+each with what wears it; twelve listed and the rest counted), and **Other
+colour…**. The picker belongs to a colour input, so the diagram keeps one out
+of sight (`_pickSystemColour`), puts it where the menu item was -- the menu
+tells an item its box as it is picked, `onPick({at})` -- and opens it with
+`showPicker`, or a click where that is refused. The input stays in the page
+between uses, because a picker that is a panel staying open sends a `change`
+for each colour chosen; every `input` is applied a few times a second
+(`throttled`, `src/ui/parts.js`) and the sweep is one step to undo
+(`coalesce`). The menu paints its swatches through a style property, never a
+style string, since these colours come out of a model file. **Copy format**
+and **Paste format** take a sub-system's colour too: its format (`formatOf`) is
+`{kind: 'node', color, shape: null}`, the shape being the folder every
+sub-system is drawn as, and `applyFormat` puts a colour, and nothing else, on
+a sub-system.
+
+Tested in `test/run.js` (the entry through rename, move, auto-layout, copy and
+delete; the formats both ways; `colorsInUse`; the menu) and by
+resources/tests/site/test-chrome-kompartment-system-colour.py.
 
 ## Deleting a large sub-system
 
