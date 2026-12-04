@@ -1001,9 +1001,11 @@ export const GROUP_XML = `<?xml version="1.0" encoding="UTF-8"?>
  * grey -- what a group made into a sub-system keeps -- one with its colour
  * switched off, one in Ecolego 5's `<color>` element, one whose colour is not
  * a number Java reads, an external one in its own pale blue, and a transport in
- * a dark grey of its author's. A group in a colour, whose colour is not read,
- * holding one sub-system in a colour and one in the plain grey, so that a
- * layout entry says both its group and its colour. The transport is a whole
+ * a dark grey of its author's. A group in a colour of its own, holding one
+ * sub-system in a colour and one in the plain grey, so that a layout entry says
+ * both its group and its colour; and two groups in the greys a group has of its
+ * own accord, its own and the plain one a sub-system made into a group keeps.
+ * The transport is a whole
  * one, fed from a compartment in the group and draining into another, so the
  * model builds, runs and can be written out again.
  */
@@ -1042,6 +1044,12 @@ export const SYSTEM_COLOUR_XML = `<?xml version="1.0" encoding="UTF-8"?>
 		</sub-system-block>
 		<sub-system-block name="Chain" type="transport"><id>Chain</id>
 			<property name="color" type="color">-12566464</property>
+		</sub-system-block>
+		<sub-system-block name="Plain group" type="group"><id>Plain_group</id>
+			<property name="color" type="color">-2039584</property>
+		</sub-system-block>
+		<sub-system-block name="Was a sub-system" type="group"><id>Was_a_sub_system</id>
+			<property name="color" type="color">-4144960</property>
 		</sub-system-block>
 	</hierarchy-model>
 	<block-model>

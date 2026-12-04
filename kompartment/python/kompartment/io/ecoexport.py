@@ -2553,6 +2553,11 @@ def _write_hierarchy(w: _XmlWriter, ctx: _Context) -> None:
             if item['up']:
                 w.text('sub-system', id_of(item['up']))
             w.text('enabled', 'true')
+            # Its colour, as a sub-system's is written.
+            own = _group_colour_of(item['group'])
+            written = None if own is None else _eco_colour(own)
+            if written is not None:
+                w.text('property', written, [('name', 'color'), ('type', 'color')])
             w.close('sub-system-block')
             return
         path = item['key']
@@ -2706,6 +2711,14 @@ _HEX_COLOUR = re.compile('#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})')
 def _has_colour(v: Any) -> bool:
     """``v != null && v !== ''``: a colour given, whatever it says."""
     return not _nullish(v) and not (isinstance(v, str) and v == '')
+
+
+def _group_colour_of(group: Mapping[str, Any]) -> Any:
+    """A group's own colour, as its declaration holds it, or ``None`` when it
+    has none (``groupColourOf``)."""
+    decl = group.get('decl') if isinstance(group, dict) else None
+    colour = decl.get('color', _UNDEF) if isinstance(decl, dict) else _UNDEF
+    return colour if _has_colour(colour) else None
 
 
 def _system_colour_of(raw: Mapping[str, Any], path: str) -> Any:
@@ -3351,14 +3364,18 @@ def _write_simulation(w: _XmlWriter, raw: Dict[str, Any], ctx: _Context) -> None
     def drawn(v: Any) -> bool:
         return isinstance(v, (dict, list)) and len(v) > 0
 
-    # Block and sub-system colours go out as Ecolego's own (``_write_common``,
-    # ``_write_hierarchy``); only one written some other way than #rrggbb,
-    # which Ecolego cannot hold, is said.
+    # Block, sub-system and group colours go out as Ecolego's own
+    # (``_write_common``, ``_write_hierarchy``); only one written some other
+    # way than #rrggbb, which Ecolego cannot hold, is said.
     colours = sum(1 for collection in ALL_COLLECTIONS for b in _list(raw.get(collection))
                   if isinstance(b, dict) and _qname_of(b) not in ctx.skipped_blocks
                   and _has_colour(b.get('color', _UNDEF)) and _eco_colour(b['color']) is None)
     for path in ctx.system_paths_list():
         own = _system_colour_of(raw, path)
+        if own is not None and _eco_colour(own) is None:
+            colours += 1
+    for g in ctx.groups.values():
+        own = _group_colour_of(g)
         if own is not None and _eco_colour(own) is None:
             colours += 1
     diagram = [part for part in (

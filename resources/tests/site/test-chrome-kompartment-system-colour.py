@@ -23,6 +23,9 @@ Checked with real presses and keys:
   - on the Matrix the sub-system's tile is painted in it, its name inked for
     it, and Colour > Default from the tile's own menu takes it away there and
     then;
+  - a group's Colour, from its band's menu, is its area's outline and the
+    model's, and folded, its node's and its tab's, with the button that opens
+    it where the band's was; and its tile on the Matrix;
   - and that the page raised nothing.
 
 Serve the repository and start headless Chrome (the recipe is in README.md),
@@ -46,9 +49,10 @@ MODEL = {
     'compartments': [
         {'name': 'A', 'system': 'Near', 'initial': 1, 'color': '#aa3300'},
         {'name': 'B', 'system': 'Far', 'initial': 0, 'color': '#aa3300'},
-        {'name': 'C', 'initial': 0, 'color': '#0055ff'},
-        {'name': 'D', 'initial': 0},
+        {'name': 'C', 'initial': 0, 'color': '#0055ff', 'group': 'Pair'},
+        {'name': 'D', 'initial': 0, 'group': 'Pair'},
     ],
+    'groups': [{'name': 'Pair'}],
     'transfers': [
         {'name': 'AB', 'from': 'Near.A', 'to': 'Far.B', 'rate': '0.1', 'system': 'Near'},
         {'name': 'CD', 'from': 'C', 'to': 'D', 'rate': '0.1'},
@@ -71,6 +75,9 @@ TICKED = "[...document.querySelectorAll('.menu-layer .menu-panel:last-child .men
 MODEL_NOW = "JSON.parse(document.querySelector('#json').value)"
 WELL = "document.querySelector('.graph-colour-well')"
 TILE = "document.querySelector('#panel-matrix .matrix-system[data-name=%s]')"
+BAND = "document.querySelector('.graph-groups .ggroup[data-group=%s] .ggroup-head')"
+FOLD = "document.querySelector('.graph-groups .ggroup[data-group=%s] .ggroup-fold')"
+AREA_STROKE = "getComputedStyle(document.querySelector('.graph-groups .ggroup[data-group=%s] .ggroup-body')).stroke"
 # The diagram itself, caught by the module the page loaded (same address, same module).
 CATCH = """(async () => {
   const m = await import('/kompartment/src/ui/graph.js');
@@ -306,6 +313,36 @@ async def main():
             await click(await middle("document.querySelector('#panel-matrix')"))
             plain = await ev("(() => { const t = %s; return t ? t.style.backgroundColor : null; })()" % (TILE % q('Near')))
             check(plain == '', 'Default from the tile did not take the colour off it: %r' % plain)
+            await tab('build')
+
+            # --- a group's colour -------------------------------------------------------
+            await right_click(await middle(BAND % q('group:Pair')))
+            await item('Colour')
+            await asyncio.sleep(0.2)
+            labels = [t for c, t in await ev(ITEMS) or []]
+            check(labels and labels[0].startswith('Default') and any(t.startswith('#0055ff') for t in labels),
+                  'the group\'s Colour menu: %s' % labels)
+            await item('#0055ff')
+            await asyncio.sleep(0.3)
+            # Read once the press elsewhere has put the menu away and taken the
+            # selection, which draws an outline of its own.
+            await click(await empty_spot())
+            check(await ev(AREA_STROKE % q('group:Pair')) == 'rgb(0, 85, 255)',
+                  'the area\'s outline: %s' % await ev(AREA_STROKE % q('group:Pair')))
+            m = await model_now()
+            check([g.get('color') for g in m.get('groups', [])] == ['#0055ff'], 'the model\'s groups: %s' % m.get('groups'))
+            # Folded, its node and tab are in it, and its button is where the band's was.
+            fold_at = await middle(FOLD % q('group:Pair'))
+            await click(fold_at)
+            folded = await ev(PAINT % q('group:Pair'))
+            button = await middle("document.querySelector('.graph-nodes .gnode[data-name=\"group:Pair\"] [data-groupfold]')")
+            check(folded and folded['body'] == 'rgb(0, 85, 255)' and folded['tab'] == 'rgb(0, 85, 255)'
+                  and button and fold_at and abs(button[0] - fold_at[0]) < 1.5 and abs(button[1] - fold_at[1]) < 1.5,
+                  'folded: %s, its button at %s, the band\'s at %s' % (folded, button, fold_at))
+            await tab('matrix')
+            tile = await ev("(() => { const t = document.querySelector('#panel-matrix .matrix-group'); "
+                            "return t ? getComputedStyle(t).backgroundColor : null; })()")
+            check(tile == 'rgb(0, 85, 255)', 'the group\'s tile on the grid: %s' % tile)
             await tab('build')
 
             errors = await ev('window.__errors')

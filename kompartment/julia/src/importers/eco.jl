@@ -259,9 +259,9 @@ const _ECO_DONOR_DEFAULT = Dict("transfer" => false, "transfer-coefficient" => t
 still in one was never given a colour, and takes this tool's for its kind. A
 transfer has two, since Ecolego 6 keeps the old transfer coefficients' green on
 the transfers it reads them as. A sub-system has one by its kind
-(`_ECO_SYSTEM_COLOUR_TYPE`), and a plain one two, since a group made into a
-sub-system keeps the group's lighter grey. `DEFAULT_COLOURS` in
-`src/io/eco.js`."""
+(`_ECO_SYSTEM_COLOUR_TYPE`), and a plain one and a group two each, since a group
+made into a sub-system keeps the group's lighter grey and a sub-system made into
+a group the plain one. `DEFAULT_COLOURS` in `src/io/eco.js`."""
 const _ECO_DEFAULT_COLOURS = Dict{String,Vector{String}}(
     "compartment" => ["#c0ffc0"],
     "transport-begin" => ["#c0ffc0"],
@@ -288,12 +288,14 @@ const _ECO_DEFAULT_COLOURS = Dict{String,Vector{String}}(
     "sub-system" => ["#c0c0c0", "#e0e0e0"],
     "transport-sub-system" => ["#c0c0a0"],
     "external-sub-system" => ["#c0e0ff"],
+    "group-sub-system" => ["#e0e0e0", "#c0c0c0"],
 )
 
 """The `_ECO_DEFAULT_COLOURS` entry a `sub-system-block` is read against, by its
-`type`: a transport's and an external one's own, and the plain one's for
-anything else. `SYSTEM_COLOUR_TYPE` in `src/io/eco.js`."""
-const _ECO_SYSTEM_COLOUR_TYPE = Dict("transport" => "transport-sub-system", "external" => "external-sub-system")
+`type`: a transport's, an external one's and a group's own, and the plain one's
+for anything else. `SYSTEM_COLOUR_TYPE` in `src/io/eco.js`."""
+const _ECO_SYSTEM_COLOUR_TYPE = Dict("transport" => "transport-sub-system", "external" => "external-sub-system",
+                                     "group" => "group-sub-system")
 
 # The colour a block was given in Ecolego, as `#rrggbb`, or `nothing` when it
 # was given none: its colour switched off, not a number Java's `Integer.valueOf`
@@ -1381,6 +1383,9 @@ function _eco_read_hierarchy(data_model::EcoXMLNode, project::JDict, names::_Eco
             decl = JDict("name" => local_)
             isempty(parent_path) || (decl["system"] = parent_path)
             in_group === nothing || (decl["group"] = in_group[2])
+            # Its colour, as a sub-system's is read.
+            colour = _eco_block_colour(el, _ECO_SYSTEM_COLOUR_TYPE[kind])
+            colour === nothing || (decl["color"] = colour)
             push!(groups, decl)
             continue
         end

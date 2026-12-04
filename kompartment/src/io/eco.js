@@ -207,8 +207,9 @@ const DONOR_DEFAULT = lookup({ transfer: false, 'transfer-coefficient': true });
  * A plain one has two. Ecolego makes a sub-system of a group, and a group of a
  * sub-system, keeping the colour it had, and the group's lighter grey is on 120
  * sub-systems in six of the projects here, every time beside sub-systems in
- * the plain grey; the plain grey is on five groups. A group's own colour is
- * not read: no group in those files has one but those two greys.
+ * the plain grey; so a group has two as well, its own and the plain grey,
+ * which five groups in those files are in. One project has its four groups
+ * each in a colour of its own.
  */
 const DEFAULT_COLOURS = lookup({
 	compartment: ['#c0ffc0'],
@@ -236,14 +237,17 @@ const DEFAULT_COLOURS = lookup({
 	'sub-system': ['#c0c0c0', '#e0e0e0'],
 	'transport-sub-system': ['#c0c0a0'],
 	'external-sub-system': ['#c0e0ff'],
+	'group-sub-system': ['#e0e0e0', '#c0c0c0'],
 });
 
 /**
  * The `DEFAULT_COLOURS` entry a `sub-system-block` is read against, by its
- * `type`: a transport's and an external one's own, and the plain one's for
- * anything else.
+ * `type`: a transport's, an external one's and a group's own, and the plain
+ * one's for anything else.
  */
-const SYSTEM_COLOUR_TYPE = lookup({ transport: 'transport-sub-system', external: 'external-sub-system' });
+const SYSTEM_COLOUR_TYPE = lookup({
+	transport: 'transport-sub-system', external: 'external-sub-system', group: 'group-sub-system',
+});
 
 /**
  * The colour a block was given in Ecolego, or null when it was given none.
@@ -1434,6 +1438,9 @@ function readHierarchy(dataModel, project, names, report) {
 			const decl = { name: local };
 			if (parentPath) decl.system = parentPath;
 			if (inGroup) decl.group = inGroup.name;
+			// Its colour, as a sub-system's is read.
+			const colour = blockColour(el, SYSTEM_COLOUR_TYPE[kind]);
+			if (colour) decl.color = colour;
 			groups.push(decl);
 			continue;
 		}

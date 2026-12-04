@@ -804,7 +804,8 @@ export const GROUPS = {
  * goes out and an import takes for none; one named (`tomato`), which has no
  * Ecolego spelling and is counted in the report; and one with none, which
  * goes out with none. Where each is drawn is in its layout entry beside its
- * colour, and is not written.
+ * colour, and is not written. The group is in a colour of its own, which goes
+ * out on the group as a sub-system's does.
  */
 export const SYSTEM_COLOURS = {
 	name: 'Sub-system colours',
@@ -812,7 +813,7 @@ export const SYSTEM_COLOURS = {
 	simulation: { start_time: 0, end_time: 100, output_points: 20, spacing: 'linear', solver: 'dp45', rtol: 1e-8, abstol: 1e-12, time_unit: 'year' },
 	systems: ['Basin', 'Basin.Inner', 'Grey', 'Named', 'Plain', 'Column'],
 	transports: ['Column'],
-	groups: [{ name: 'Wells', system: 'Basin' }],
+	groups: [{ name: 'Wells', system: 'Basin', color: '#ff7f50' }],
 	compartments: [
 		{ name: 'Lake', system: 'Basin', index_lists: [], unit: 'Bq', initial: '100' },
 		{ name: 'Sump', system: 'Basin.Inner', index_lists: [], unit: 'Bq', initial: '0' },

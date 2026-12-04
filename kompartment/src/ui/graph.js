@@ -202,13 +202,26 @@ const GROUP_BAND = 24;
 const EMPTY_GROUP = { w: 220, h: 120 };
 
 /**
- * A sub-system's Colour menu: how many of the colours the model already uses
- * it lists, the most used first -- a model imported from Ecolego can have
- * dozens -- and where the colour picker starts on one with no colour of its
- * own, Ecolego's grey for a sub-system.
+ * The Colour menu of a sub-system and of a group: how many of the colours the
+ * model already uses it lists, the most used first -- a model imported from
+ * Ecolego can have dozens -- and where the colour picker starts on one with no
+ * colour of its own, the grey Ecolego gives a sub-system and a group.
  */
 const COLOURS_OFFERED = 12;
 const SYSTEM_COLOUR_START = '#c0c0c0';
+const GROUP_COLOUR_START = '#e0e0e0';
+
+/**
+ * The button that folds a group up, on its band, and the one that opens it
+ * out, on its folded node: where each sits from the corner, and how big. The
+ * node is drawn where the area began, so the two are in one place on the
+ * canvas, and a press there undoes the press before it. A second press within
+ * `REFOLD_MS` of the first is the rest of a double-click, landing on the
+ * button the first press drew, and is not taken for a third.
+ */
+const FOLD_AT = { x: 7, y: 5 };
+const FOLD_SIZE = 14;
+const REFOLD_MS = 500;
 
 /**
  * How far the diagram zooms. In to 250%; out to 25% -- or, on a sub-system
@@ -857,16 +870,7 @@ export class GraphEditor {
 		g.append(svg('rect', {
 			class: 'ggroup-edge', x: 0, y: 0, width: f.w, height: f.h, rx: r,
 		}));
-		const fold = svg('g', {
-			class: 'ggroup-fold', 'data-groupfold': f.id, transform: 'translate(7 5)',
-			role: 'button', 'aria-label': `Fold up ${f.name}`,
-		});
-		fold.append(svg('rect', { class: 'ggroup-fold-box', x: 0, y: 0, width: 14, height: 14, rx: 3 }));
-		fold.append(svg('path', { class: 'ggroup-fold-mark', d: 'M 3.5 5.5 L 7 9 L 10.5 5.5' }));
-		const tip = svg('title');
-		tip.textContent = 'Fold the group up into one node';
-		fold.append(tip);
-		g.append(fold);
+		g.append(this._foldButton(f.id, true, `Fold up ${f.name}`, 'Fold the group up into one node'));
 		const count = this._groupCountOf(f.id);
 		const counted = `${count} block${count === 1 ? '' : 's'}`;
 		const room = f.w - 28 - 10 - (f.w >= 160 ? counted.length * 6 + 12 : 0);
@@ -881,6 +885,31 @@ export class GraphEditor {
 		this._tip(g, `Group ${f.name} -- ${counted}. Its blocks keep their names; `
 			+ 'drag its band to move it with everything in it, or a block in or out of it.');
 		return g;
+	}
+
+	/**
+	 * The button in a group's corner: on its band, `folds` it up (a chevron
+	 * pointing down, the way an open disclosure points); on its folded node, it
+	 * opens it out (pointing right, a closed one's). One button, drawn in one
+	 * place from the corner either way, so that the press that folds a group
+	 * finds the one that opens it under the pointer.
+	 */
+	_foldButton(id, folds, label, tip) {
+		const b = svg('g', {
+			class: `ggroup-fold${folds ? '' : ' is-folded'}`, 'data-groupfold': id,
+			transform: `translate(${FOLD_AT.x} ${FOLD_AT.y})`, role: 'button', 'aria-label': label,
+		});
+		b.append(svg('rect', { class: 'ggroup-fold-box', x: 0, y: 0, width: FOLD_SIZE, height: FOLD_SIZE, rx: 3 }));
+		b.append(svg('path', {
+			class: 'ggroup-fold-mark',
+			d: folds ? 'M 3.5 5.5 L 7 9 L 10.5 5.5' : 'M 5.5 3.5 L 9 7 L 5.5 10.5',
+		}));
+		// A handle's tooltip, kept whether the diagram's are on or not, as a
+		// grip's is.
+		const title = svg('title');
+		title.textContent = tip;
+		b.append(title);
+		return b;
 	}
 
 	/** Marks the selected groups' areas. */
@@ -2086,13 +2115,25 @@ export class GraphEditor {
 		// that the two containers are told apart at a glance: one changes the
 		// names of what is in it, and this one does not.
 		if (n.kind === 'group') {
-			g.append(svg('path', {
+			const tab = svg('path', {
 				class: 'gsystem-tab ggroup-tab',
 				d: `M 8 0 L 8 -7 L ${Math.min(n.w * 0.45, 56)} -7 `
 					+ `L ${Math.min(n.w * 0.45, 56) + 7} 0 Z`,
-			}));
+			});
+			// Its colour, the tab's as the body's, as a sub-system's is.
+			if (n.block.color) tab.style.setProperty('fill', String(n.block.color));
+			g.append(tab);
+			// The button that opens it out, where the one that folded it up was
+			// on its band; its outline in the group's colour, as that one's is.
+			const open = this._foldButton(n.name, false, `Open out ${n.label}`,
+				'Open the group out, its blocks drawn again where they were');
+			if (n.block.color) open.style.setProperty('--group-own', String(n.block.color));
+			g.append(open);
+			// And the name kept clear of it, from both sides so that it stays
+			// centred, as it is kept clear of a kind's glyph.
+			gutter = Math.max(gutter, FOLD_AT.x + FOLD_SIZE + 4);
 			this._tip(g, `Group ${n.label} -- folded up, holding ${n.count} block`
-				+ `${n.count === 1 ? '' : 's'}, which keep their names. Double-click to open it out.`);
+				+ `${n.count === 1 ? '' : 's'}, which keep their names. Its button, or a double-click, opens it out.`);
 		}
 
 		// A sub-system is drawn as a folder-ish tab so it reads as a container
@@ -3041,10 +3082,17 @@ export class GraphEditor {
 		const groupFold = ev.target.closest('[data-groupfold]');
 		const groupArea = ev.target.closest('[data-group]');
 
-		// The button on a group's band folds it up, and is a press rather than
-		// the start of a drag.
+		// The button on a group's band folds it up, and the one in the same
+		// place on its folded node opens it out: a press rather than the start
+		// of a drag. The second press of a double-click lands on the button the
+		// first one drew, and is let pass (see `REFOLD_MS`).
 		if (groupFold) {
-			this._setGroupFolded(groupFold.dataset.groupfold, true);
+			const id = groupFold.dataset.groupfold;
+			const now = performance.now();
+			const last = this._lastFold;
+			this._lastFold = { id, at: now };
+			if (last?.id === id && now - last.at < REFOLD_MS) return;
+			this._setGroupFolded(id, !ed.isGroupCollapsed(this.project, id));
 			return;
 		}
 
@@ -4687,10 +4735,10 @@ export class GraphEditor {
 				title: !source ? 'It has no look of its own to copy.'
 					: source.kind !== 'node'
 						? 'Takes its colour, weight and line style, to paste onto other connections.'
-						// A sub-system's look is its colour: see `formatOf`.
+						// A sub-system's look, and a group's, is its colour: see `formatOf`.
 						: source.shape
 							? 'Takes its colour and shape, to paste onto other blocks.'
-							: 'Takes its colour, to paste onto other blocks and sub-systems.',
+							: 'Takes its colour, to paste onto blocks, sub-systems and groups.',
 				onPick: () => this.hooks.onCopyFormat?.(single),
 			});
 		}
@@ -4711,38 +4759,60 @@ export class GraphEditor {
 	}
 
 	/**
-	 * A sub-system's colour: the theme's, one the model already uses, or any
-	 * other from the colour picker.
-	 *
-	 * On the menu because a sub-system has no settings window -- a
-	 * double-click opens it -- and a colour is the one look it has: its shape
-	 * is the folder every sub-system is drawn as. The colours already in use
-	 * come first, since the usual reason to colour a sub-system is to match
-	 * the compartments in it or the sub-systems beside it, and each says who
-	 * wears it. They stay open, as a shape's colours do, so that three can be
-	 * tried in a row; each is a step to undo.
+	 * What the Colour menu and the colour picker act on: a sub-system, by its
+	 * path, or a group, by its id. Its colour to read and to set, whether it is
+	 * still there, what its kind is called, and where the picker starts on one
+	 * with no colour of its own -- the grey Ecolego gives each.
 	 */
-	_systemColourItem(path) {
-		const own = () => ed.systemColor(this.project, path);
+	_colourTarget(name) {
+		const group = ed.isGroupId(name);
+		return {
+			kind: group ? 'group' : 'sub-system',
+			start: group ? GROUP_COLOUR_START : SYSTEM_COLOUR_START,
+			exists: () => (group ? ed.groupIndex(this.project).has(name) : ed.systems(this.project).includes(name)),
+			get: () => (group ? ed.groupColor(this.project, name) : ed.systemColor(this.project, name)),
+			set: (color) => (group ? ed.setGroupColor(this.project, name, color)
+				: ed.setSystemColor(this.project, name, color)),
+		};
+	}
+
+	/**
+	 * A sub-system's or a group's colour: the theme's, one the model already
+	 * uses, or any other from the colour picker.
+	 *
+	 * On the menu because neither has a settings window -- a double-click
+	 * opens a sub-system, and folds or opens a group -- and a colour is the one
+	 * look either has: a sub-system is the folder every one is drawn as, and a
+	 * group is its outline round what it holds. The colours already in use
+	 * come first, since the usual reason to colour one is to match the blocks
+	 * in it or what is beside it, and each says who wears it. They stay open,
+	 * as a shape's colours do, so that three can be tried in a row; each is a
+	 * step to undo.
+	 */
+	_colourItem(name) {
+		const target = this._colourTarget(name);
 		const set = (color) => {
 			try {
-				ed.setSystemColor(this.project, path, color);
-				// `grid`: the transfer grid paints a sub-system's tile in it.
+				target.set(color);
+				// `grid`: the transfer grid paints the tile in it.
 				this._changed({ layoutOnly: true, grid: true });
 			} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
 		};
 		const used = ed.colorsInUse(this.project);
 		const shown = used.slice(0, COLOURS_OFFERED);
-		const who = (names) => (names.length <= 3 ? names.join(', ')
-			: `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`);
+		// A group is known by its id, and on a menu by its name.
+		const short = (n) => (ed.isGroupId(n) ? ed.groupName(n) : baseName(n));
+		const long = (n) => (ed.isGroupId(n) ? `group ${ed.groupName(n)}` : n);
+		const who = (names) => (names.length <= 3 ? names.map(long).join(', ')
+			: `${names.slice(0, 3).map(long).join(', ')} and ${names.length - 3} more`);
 		return {
 			label: 'Colour',
 			items: [
 				{
 					label: 'Default',
 					hint: 'the theme\u2019s',
-					title: 'No colour of its own: drawn in the theme\u2019s colour for a sub-system',
-					checked: () => !own(),
+					title: `No colour of its own: drawn in the theme\u2019s colour for a ${target.kind}`,
+					checked: () => !target.get(),
 					keepOpen: true,
 					onPick: () => set(null),
 				},
@@ -4750,10 +4820,9 @@ export class GraphEditor {
 				...shown.map(({ color, names }) => ({
 					label: color,
 					swatch: color,
-					hint: names.length === 1 ? baseName(names[0])
-						: `${baseName(names[0])} +${names.length - 1}`,
+					hint: names.length === 1 ? short(names[0]) : `${short(names[0])} +${names.length - 1}`,
 					title: `The colour of ${who(names)}`,
-					checked: () => ed.hexColor(own()) === color,
+					checked: () => ed.hexColor(target.get()) === color,
 					keepOpen: true,
 					onPick: () => set(color),
 				})),
@@ -4766,26 +4835,26 @@ export class GraphEditor {
 				{
 					label: 'Other colour\u2026',
 					title: 'Any colour, from the colour picker',
-					onPick: (pick) => this._pickSystemColour(path, pick?.at ?? null),
+					onPick: (pick) => this._pickColour(name, pick?.at ?? null),
 				},
 			],
 		};
 	}
 
 	/**
-	 * Any colour for a sub-system, from the browser's colour picker.
+	 * Any colour for a sub-system or a group, from the browser's colour picker.
 	 *
-	 * The picker belongs to a colour input, and a sub-system has no window to
-	 * hold one; so the diagram keeps one input of its own, out of sight, and
-	 * opens the picker from where the menu item was. It stays in the page
-	 * between uses: where the picker is a panel that stays open, Safari's,
-	 * each colour chosen comes as a `change` of its own, and an input taken
-	 * away after the first would end the choosing there.
+	 * The picker belongs to a colour input, and neither has a window to hold
+	 * one; so the diagram keeps one input of its own, out of sight, and opens
+	 * the picker from where the menu item was. It stays in the page between
+	 * uses: where the picker is a panel that stays open, Safari's, each colour
+	 * chosen comes as a `change` of its own, and an input taken away after the
+	 * first would end the choosing there.
 	 *
 	 * Every colour the picker passes over is shown, a few times a second, and
 	 * the whole sweep is one step to undo, as a block's colour is.
 	 */
-	_pickSystemColour(path, at = null) {
+	_pickColour(name, at = null) {
 		let well = this._colourWell;
 		if (!well?.isConnected) {
 			well = document.createElement('input');
@@ -4794,13 +4863,14 @@ export class GraphEditor {
 			well.tabIndex = -1;
 			well.setAttribute('aria-hidden', 'true');
 			const apply = () => {
-				const target = well.dataset.system;
+				const key = well.dataset.target;
+				const target = this._colourTarget(key ?? '');
 				// Gone since the picker opened -- deleted, renamed, undone.
-				if (!target || !ed.systems(this.project).includes(target)) return;
-				if (ed.hexColor(ed.systemColor(this.project, target)) === well.value) return;
+				if (!key || !target.exists()) return;
+				if (ed.hexColor(target.get()) === well.value) return;
 				try {
-					ed.setSystemColor(this.project, target, well.value);
-					this._changed({ layoutOnly: true, grid: true, coalesce: `colour:${target}` });
+					target.set(well.value);
+					this._changed({ layoutOnly: true, grid: true, coalesce: `colour:${key}` });
 				} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
 			};
 			well.addEventListener('input', throttled(apply, 120));
@@ -4810,8 +4880,9 @@ export class GraphEditor {
 			document.body.append(well);
 			this._colourWell = well;
 		}
-		well.dataset.system = path;
-		well.value = ed.hexColor(ed.systemColor(this.project, path)) ?? SYSTEM_COLOUR_START;
+		const target = this._colourTarget(name);
+		well.dataset.target = name;
+		well.value = ed.hexColor(target.get()) ?? target.start;
 		const box = at ?? this.root.getBoundingClientRect();
 		well.style.setProperty('left', `${Math.round(box.left)}px`);
 		well.style.setProperty('top', `${Math.round(box.bottom)}px`);
@@ -5982,7 +6053,7 @@ export class GraphEditor {
 					label: 'Rename…',
 					onPick: () => this._renameSystem(path),
 				},
-				this._systemColourItem(path),
+				this._colourItem(path),
 				// A transport is deleted whole or kept whole: its parts are not
 				// blocks that happen to share a sub-system, so there is no
 				// dissolving one. See `deleteSystem`.
@@ -6347,7 +6418,7 @@ export class GraphEditor {
 			const count = this._groupCountOf(id);
 			this.hooks.onStatus?.(folded
 				? `${ed.groupName(id)} is folded up: its ${count} block${count === 1 ? '' : 's'} `
-					+ 'are drawn as one node. Double-click it to open it out.'
+					+ 'are drawn as one node. Its button, or a double-click, opens it out.'
 				: `${ed.groupName(id)} is open.`, 'info');
 		} catch (e) { this.hooks.onStatus?.(e.message, 'warn'); }
 	}
@@ -6533,9 +6604,12 @@ export class GraphEditor {
 				disabled: !(held.blocks.length + held.systems.length),
 				onPick: () => { if (elsewhere) show(); this._selectGroupMembers(id); },
 			},
+			// Its look, which is its colour, as a sub-system's is.
+			...this._formatItems([id]),
 			{ separator: true },
 			this._groupItem([id]),
 			{ label: 'Rename…', onPick: () => this._renameGroup(id) },
+			this._colourItem(id),
 			{ separator: true },
 			{
 				label: 'Ungroup',
@@ -6713,7 +6787,12 @@ export class GraphEditor {
 		const node = this._nodeAt(this._toModel(ev));
 		if (node?.kind === 'system') { this.setSystem(node.name); return; }
 		// A folded group opens out where it is; it is not a place to go into.
-		if (node?.kind === 'group') { this._setGroupFolded(node.name, false); return; }
+		// Not on its button, whose press has done what it does: a double-click
+		// there is one press of it (see `REFOLD_MS`).
+		if (node?.kind === 'group') {
+			if (!at('[data-groupfold]')) this._setGroupFolded(node.name, false);
+			return;
+		}
 		if (node) { this.hooks.onOpenSettings?.(node.name); return; }
 		// A group's band is its name, and a group has nothing else to set.
 		const area = at('[data-group]');

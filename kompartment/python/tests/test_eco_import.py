@@ -1737,6 +1737,10 @@ class TheApplicationsOwnVariants(ParityCase):
                          {**kept, 'Library': {'color': '#8b4513'}})
         self.assertEqual(by['sub-system colours, a type nobody wrote']['project']['layout'],
                          {**kept, 'Chain': {'color': '#404040'}})
+        # A group's comes with it into its declaration; its own grey and the plain one do not.
+        self.assertEqual(by['sub-system colours']['project']['groups'], [
+            {'name': 'Wells', 'system': 'Near', 'color': '#00ff00'}, {'name': 'Plain_group'},
+            {'name': 'Was_a_sub_system'}])
 
 
 @needs_app

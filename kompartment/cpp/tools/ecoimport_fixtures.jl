@@ -555,7 +555,8 @@ xcase("groups", full_model(; hierarchy=GROUPS, blocks_extra=
 # shown, a plain one's grey and a group's lighter grey (what a group made into a sub-system keeps),
 # one switched off, Ecolego 5's element, one Java would not read, an external one and a transport
 # each in its own and in one picked, a type nobody wrote in the plain grey and in another; a group
-# in a colour, which is not read, holding one in a colour and one in the plain grey.
+# in a colour of its own, holding one in a colour and one in the plain grey, and two groups in the
+# greys a group has of its own accord, its own and the plain one.
 const COLOURED = subsystem(nothing, nothing) *
                  subsystem("Near", "n"; body=colour("-65536") * shown("true")) * subsystem("Far", "f"; body=colour("-4144960")) *
                  subsystem("Wells", "n.w"; parent="n", type="group", body=colour("-16711936")) *
@@ -570,7 +571,9 @@ const COLOURED = subsystem(nothing, nothing) *
                  subsystem("Chain", "c"; type="transport", body=colour("-12566464")) *
                  subsystem("Plain chain", "pc"; type="transport", body=colour("-4144992")) *
                  subsystem("Odd", "od"; type="unheard-of", body=colour("-4144960")) *
-                 subsystem("Odd picked", "op"; type="unheard-of", body=colour("-16711681"))
+                 subsystem("Odd picked", "op"; type="unheard-of", body=colour("-16711681")) *
+                 subsystem("Plain group", "pg"; type="group", body=colour("-2039584")) *
+                 subsystem("Was a sub-system", "ws"; type="group", body=colour("-4144960"))
 xcase("sub-system colours", full_model(; hierarchy=COLOURED, blocks_extra=compartment("Soil", "n.f.s"; sub="n.f")))
 
 # Sub-system interfaces.

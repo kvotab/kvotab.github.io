@@ -22,6 +22,8 @@ Checked with real presses, drags and keys:
     the group again;
   - the band's button folds a group into one node, a line into a block it
     hides ends on that node, and a double-click opens it out where it was;
+  - the folded node has a button where the band's was, which opens it out
+    again, and a double-click on either button counts as one press;
   - Cmd+G with blocks selected makes a group of them (the name asked for);
   - Del on a group ungroups it and keeps what was in it;
   - on the Matrix a group's tile and dashed frame, and a click on the tile
@@ -68,6 +70,7 @@ RECT = """(() => { const e = %s; if (!e) return null; const r = e.getBoundingCli
 AREA = "document.querySelector('.graph-groups .ggroup[data-group=%s]')"
 BAND = "document.querySelector('.graph-groups .ggroup[data-group=%s] .ggroup-head')"
 FOLD = "document.querySelector('.graph-groups .ggroup[data-group=%s] .ggroup-fold')"
+OPEN = "document.querySelector('.graph-nodes .gnode[data-name=%s] [data-groupfold]')"
 NODE = "document.querySelector('.graph-nodes .gnode[data-name=%s]')"
 MODEL_NOW = "JSON.parse(document.querySelector('#json').value)"
 ITEM = "[...document.querySelectorAll('.menu-layer .menu-panel:last-child .menu-item')].find((b) => b.textContent.replace('\\u2713', '').trim().startsWith(%s))"
@@ -285,6 +288,28 @@ async def main():
         check(await ev("!!document.querySelector('.graph-nodes .gnode[data-name=\"A\"]')")
               and not await ev("!!document.querySelector('.graph-nodes .gnode[data-name=\"group:Wells\"]')"),
               'a double-click did not open it out')
+
+        # --- the button in the same place opens it out; a double-click on either is one press ---
+        await load_model(MODEL)
+        is_open = ("!!document.querySelector('.graph-nodes .gnode[data-name=\"A\"]') "
+                   "&& !document.querySelector('.graph-nodes .gnode[data-name=\"group:Wells\"]')")
+        fold_at = await middle(FOLD % q('group:Wells'))
+        await click(fold_at)
+        open_at = await middle(OPEN % q('group:Wells'))
+        label = await ev("%s?.getAttribute('aria-label')" % (OPEN % q('group:Wells')))
+        check(fold_at and open_at and abs(fold_at[0] - open_at[0]) < 1.5 and abs(fold_at[1] - open_at[1]) < 1.5
+              and label == 'Open out Wells',
+              'the folded node has no button where the fold button was: %s, %s, %s' % (fold_at, open_at, label))
+        await asyncio.sleep(0.6)
+        await click(open_at)
+        check(await ev(is_open), 'the button on the folded node did not open the group out')
+        await asyncio.sleep(0.6)
+        await double_click(await middle(FOLD % q('group:Wells')))
+        await asyncio.sleep(0.6)
+        check(not await ev(is_open), 'a double-click on the fold button left the group open')
+        await double_click(await middle(OPEN % q('group:Wells')))
+        await asyncio.sleep(0.6)
+        check(await ev(is_open), 'a double-click on the button that opens it left the group folded')
 
         # --- Cmd+G, and Del on a group ------------------------------------------------------
         await load_model(MODEL)

@@ -16384,7 +16384,8 @@ test('an imported sub-system keeps the colour it was given in Ecolego, in its la
 	// somebody picks another, and only a picked one comes across. A plain
 	// one's grey and the lighter grey of the group it may once have been, a
 	// transport's and an external one's own, a colour switched off and one
-	// Java would not read give none; a group's colour is not read at all.
+	// Java would not read give none. A group's comes across onto the group,
+	// unless it is its own grey or the plain one of a sub-system it was.
 	const { project, report } = importModelXML(SYSTEM_COLOUR_XML);
 	assert(JSON.stringify(project.layout) === JSON.stringify({
 		Near: { color: '#ff0000' },
@@ -16393,14 +16394,16 @@ test('an imported sub-system keeps the colour it was given in Ecolego, in its la
 		Old: { color: '#ffafaf' },
 		Chain: { color: '#404040' },
 	}), JSON.stringify(project.layout));
-	assert(JSON.stringify(project.groups) === '[{"name":"Wells","system":"Near"}]', JSON.stringify(project.groups));
+	assert(JSON.stringify(project.groups) === '[{"name":"Wells","system":"Near","color":"#00ff00"},'
+		+ '{"name":"Plain_group"},{"name":"Was_a_sub_system"}]', JSON.stringify(project.groups));
 	assert(JSON.stringify(project.transports) === '["Chain"]', JSON.stringify(project.transports));
 	assert(!JSON.stringify(report.warnings).includes('colo'), JSON.stringify(report.warnings));
 	// Opened, it is the colour drawn, and it moves no number.
 	const fx = await import('./eco-export-fixture.js');
 	const opened = fx.openedModel(project);
 	assert(ed.systemColor(opened, 'Chain') === '#404040' && ed.systemColor(opened, 'Near.Farm') === '#0000ff'
-		&& ed.systemColor(opened, 'Far') === null && ed.systemColor(opened, 'Was_a_group') === null,
+		&& ed.systemColor(opened, 'Far') === null && ed.systemColor(opened, 'Was_a_group') === null
+		&& ed.groupColor(opened, 'group:Near.Wells') === '#00ff00' && ed.groupColor(opened, 'group:Plain_group') === null,
 	JSON.stringify(opened.layout));
 	const r = run(opened);
 	const plain = run(fx.openedModel(importModelXML(SYSTEM_COLOUR_XML.replace(
@@ -25352,7 +25355,7 @@ await (async () => {
 		};
 		const written = {
 			Basin: 'color -13726889', 'Basin.Inner': 'color -5588020', Column: 'color -7650029',
-			Grey: 'color -4144960', Named: null, Plain: null,
+			Grey: 'color -4144960', Named: null, Plain: null, 'Basin.Wells': 'color -32944',
 		};
 		sameText(Object.fromEntries(Object.keys(written).map((id) => [id, colourOf(id)])), written, 'the colours written');
 		assert(out.report.warnings.some((w) => w.startsWith('The diagram is this tool’s own and is not written '
@@ -25365,10 +25368,16 @@ await (async () => {
 		sameText(back.layout, {
 			Basin: { color: '#2e8b57' }, Column: { color: '#8b4513' }, 'Basin.Inner': { group: 'Wells', color: '#aabbcc' },
 		}, 'the colours read back');
-		// A model whose colours all go out says nothing about them.
+		// A group's goes out on the group, and comes back on it.
+		sameText(back.groups, [{ name: 'Wells', system: 'Basin', color: '#ff7f50' }], 'the group read back');
+		// A model whose colours all go out says nothing about them; a group's
+		// named colour is counted as a sub-system's is.
 		const { Named: _named, ...rest } = fx.SYSTEM_COLOURS.layout;
 		const allHex = (await eco.exportEco({ ...fx.SYSTEM_COLOURS, layout: { ...rest, Named: { x: 100, y: 400 } } })).report;
 		assert(!allHex.warnings.some((w) => /colour/.test(w)), JSON.stringify(allHex.warnings));
+		const gold = (await eco.exportEco({ ...fx.SYSTEM_COLOURS, groups: [{ name: 'Wells', system: 'Basin', color: 'gold' }] })).report;
+		assert(gold.warnings.some((w) => w.startsWith('The diagram is this tool’s own and is not written '
+			+ '(its layout, 2 colours not given as #rrggbb)')), JSON.stringify(gold.warnings));
 	});
 
 	test('multiplying by the donor is one setting of a transfer: a file that says it row by row comes back as two', async () => {
@@ -45261,6 +45270,86 @@ test('a sub-system’s look is its colour: Copy format and Paste format take it,
 	]), JSON.stringify(used));
 });
 
+test('a group can be given a colour, which stays with it through its edits and changes no number', async () => {
+	const { modelChanges } = await import('../src/domain/changes.js');
+	const p = {
+		name: 'm', simulation: DEFAULT_SIMULATION, systems: ['Near'],
+		groups: [{ name: 'Wells', system: 'Near', x: 10, y: 20, w: 300, h: 200 }, { name: 'Top' }],
+		compartments: [
+			{ name: 'A', system: 'Near', initial: 1, group: 'Wells' },
+			{ name: 'C', initial: 0, group: 'Top', color: '#336699', shape: 'hexagon' },
+		],
+		transfers: [], inflows: [], expressions: [], parameters: [], lookups: [],
+	};
+	assert(ed.groupColor(p, 'group:Near.Wells') === null, 'a colour before one was given');
+	const before = structuredClone(p);
+	assert(ed.setGroupColor(p, 'group:Near.Wells', '#aa3300') === '#aa3300');
+	// In its declaration, beside its area, and no number moves.
+	assert(JSON.stringify(p.groups[0]) === '{"name":"Wells","system":"Near","x":10,"y":20,"w":300,"h":200,"color":"#aa3300"}',
+		JSON.stringify(p.groups[0]));
+	assert(modelChanges(before, p).length === 0, JSON.stringify(modelChanges(before, p)));
+	expectError(() => ed.setGroupColor(p, 'group:Nope', '#ffffff'), /No group 'Nope'/, 'unknown');
+	// Renamed it keeps it, and an auto-layout forgets where it was, not how it looks.
+	const id = ed.renameGroup(p, 'group:Near.Wells', 'Bores');
+	assert(id === 'group:Near.Bores' && ed.groupColor(p, id) === '#aa3300', `${id} ${JSON.stringify(p.groups)}`);
+	ed.clearDiagramLayout(p);
+	assert(ed.groupColor(p, id) === '#aa3300' && !('x' in p.groups[0]), JSON.stringify(p.groups[0]));
+	// Copied with the sub-system it sorts, the copy's group is the same colour.
+	const pasted = ed.pasteBlocks(p, ed.copySelection(p, ['Near']), { system: '' });
+	assert(ed.groupColor(p, `group:${pasted.system}.Bores`) === '#aa3300', JSON.stringify(p.groups));
+	// Its look is its colour: taken from it, and from a block onto it.
+	assert(JSON.stringify(ed.formatOf(p, id)) === `{"kind":"node","from":"${id}","color":"#aa3300","shape":null}`,
+		JSON.stringify(ed.formatOf(p, id)));
+	assert(ed.applyFormat(p, ['group:Top'], ed.formatOf(p, 'C')).join() === 'group:Top' && ed.groupColor(p, 'group:Top') === '#336699');
+	assert(!('shape' in ed.groupIndex(p).get('group:Top').decl), 'a shape went onto a group');
+	assert(ed.applyFormat(p, ['C'], ed.formatOf(p, id)).join() === 'C'
+		&& ed.findBlock(p, 'C').block.color === '#aa3300' && ed.findBlock(p, 'C').block.shape === 'hexagon');
+	// The colours in use name a group by its id, after the blocks and the sub-systems.
+	assert(JSON.stringify(ed.colorsInUse(p)) === JSON.stringify([
+		{ color: '#aa3300', names: ['C', id, `group:${pasted.system}.Bores`] },
+		{ color: '#336699', names: ['group:Top'] },
+	]), JSON.stringify(ed.colorsInUse(p)));
+	// Taken away, it is gone from the declaration.
+	assert(ed.setGroupColor(p, id, null) === null && !('color' in p.groups[0]), JSON.stringify(p.groups[0]));
+	assert(ed.setGroupColor(p, id, '') === null, 'clearing twice');
+});
+
+test('a group’s menu offers its colour as a sub-system’s does, and Copy format and Paste format', async () => {
+	const { GraphEditor } = await import('../src/ui/graph.js');
+	const p = {
+		name: 'm', simulation: DEFAULT_SIMULATION, systems: [],
+		groups: [{ name: 'Top' }],
+		compartments: [
+			{ name: 'C', initial: 0, group: 'Top', color: '#336699' },
+			{ name: 'D', initial: 0, color: '#336699' },
+		],
+		transfers: [], inflows: [], expressions: [], parameters: [], lookups: [],
+	};
+	const edits = [];
+	const g = Object.assign(Object.create(GraphEditor.prototype), {
+		project: p, system: '', picked: new Set(), hooks: { formatClipboard: () => ed.formatOf(p, 'C') },
+		_changed: (opts) => edits.push(opts),
+	});
+	const labels = (items) => items.map((i) => i.heading ?? i.label ?? (i.separator ? '—' : '?'));
+	const names = labels(g._groupMenu('group:Top'));
+	assert(names.includes('Copy format') && names.includes('Paste format')
+		&& names.indexOf('Colour') === names.indexOf('Rename…') + 1, JSON.stringify(names));
+	const colour = g._groupMenu('group:Top').find((i) => i.label === 'Colour').items;
+	const def = colour.find((i) => i.label === 'Default');
+	const blue = colour.find((i) => i.label === '#336699');
+	assert(def.title === 'No colour of its own: drawn in the theme’s colour for a group' && def.checked() === true
+		&& blue.hint === 'C +1', `${def.title} / ${blue.hint}`);
+	blue.onPick({ at: null });
+	assert(ed.groupColor(p, 'group:Top') === '#336699' && blue.checked() === true && def.checked() === false,
+		JSON.stringify(p.groups));
+	assert(JSON.stringify(edits) === '[{"layoutOnly":true,"grid":true}]', JSON.stringify(edits));
+	// Who wears it, by name: a group as one.
+	const again = g._colourItem('group:Top').items.find((i) => i.label === '#336699');
+	assert(again.hint === 'C +2' && again.title === 'The colour of C, D, group Top', `${again.hint} / ${again.title}`);
+	// Any other colour comes from the same picker a sub-system's does.
+	assert(g._colourItem('group:Top').items.at(-1).label === 'Other colour…', 'no Other colour…');
+});
+
 test('a sub-system’s menu offers its colour: the theme’s, the colours in use, or any other', async () => {
 	const { GraphEditor } = await import('../src/ui/graph.js');
 	const { readFileSync } = await import('node:fs');
@@ -45285,7 +45374,7 @@ test('a sub-system’s menu offers its colour: the theme’s, the colours in use
 		&& names.indexOf('Colour') === names.indexOf('Rename…') + 1, JSON.stringify(names));
 	// Paste format is offered onto it, from a block.
 	assert(menu.find((i) => i.label === 'Paste format')?.disabled === false, 'no Paste format onto a sub-system');
-	assert(menu.find((i) => i.label === 'Copy format')?.title === 'Takes its colour, to paste onto other blocks and sub-systems.',
+	assert(menu.find((i) => i.label === 'Copy format')?.title === 'Takes its colour, to paste onto blocks, sub-systems and groups.',
 		menu.find((i) => i.label === 'Copy format')?.title);
 	const colour = menu.find((i) => i.label === 'Colour').items;
 	assert(JSON.stringify(labels(colour)) === JSON.stringify(['Default', '—', 'In this model', '#aa3300', '#0055ff', '—', 'Other colour…']),
@@ -45306,16 +45395,16 @@ test('a sub-system’s menu offers its colour: the theme’s, the colours in use
 		ed.addCompartment(p, { name: `X${i}` });
 		ed.setBlockColor(p, `X${i}`, `#0000${(16 + i).toString(16)}`);
 	}
-	const many = g._systemColourItem('Near').items;
+	const many = g._colourItem('Near').items;
 	assert(many.filter((i) => i.swatch).length === 12 && many.some((i) => i.label === '4 more in this model' && i.disabled),
 		JSON.stringify(labels(many)));
 	// Any other colour comes from the picker, opened where the menu item was;
 	// every colour it passes over is shown, and the sweep is one step to undo.
 	const graph = readFileSync(new URL('../src/ui/graph.js', import.meta.url), 'utf8');
-	assert(/onPick: \(pick\) => this\._pickSystemColour\(path, pick\?\.at \?\? null\),/.test(graph), 'Other colour… opens no picker');
+	assert(/onPick: \(pick\) => this\._pickColour\(name, pick\?\.at \?\? null\),/.test(graph), 'Other colour… opens no picker');
 	assert(/well\.addEventListener\('input', throttled\(apply, 120\)\);/.test(graph)
 		&& /well\.addEventListener\('change', apply\);/.test(graph)
-		&& /this\._changed\(\{ layoutOnly: true, grid: true, coalesce: `colour:\$\{target\}` \}\);/.test(graph),
+		&& /this\._changed\(\{ layoutOnly: true, grid: true, coalesce: `colour:\$\{key\}` \}\);/.test(graph),
 	'the picker is not throttled, or not one step to undo');
 	// The menu tells an item where it was, measured before it closes.
 	const menuJs = readFileSync(new URL('../src/ui/menu.js', import.meta.url), 'utf8');

@@ -1505,7 +1505,7 @@ before then does nothing, leaving the example the page opened with.
 Kompartment's groups, which sort the blocks of one sub-system and change none
 of their names.
 
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-groups.py    # expect 15/15
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-groups.py    # expect 19/19
 
 A group is an area on the diagram with a dashed outline round what it holds
 (`_foldGroups` and `_groupFrames` in `kompartment/src/ui/graph.js`), framed
@@ -1519,7 +1519,10 @@ distance, on the lattice, and nothing else; a block dragged out of a group's
 area is in no group and keeps its name, and dropped back in the ring left of
 the area it is in the group again; the band's button folds the group into one
 node that a line into a block it hides ends on, folding is kept with the model,
-and a double-click opens it out; Cmd+G with two blocks selected makes a group
+and a double-click opens it out; the folded node has a button where the band's
+was, which opens it out again, and a double-click on either button counts as
+one press, leaving the group as one press would; Cmd+G with two blocks selected
+makes a group
 of them under the name the prompt is answered with, and Del on that group
 ungroups it and keeps the blocks; on the Matrix the two groups' tiles and a
 dashed frame, and a click on a tile folds it into one row; the tree has a
@@ -1531,7 +1534,7 @@ and the page raised nothing. A prompt is answered over the protocol
 
 Kompartment's sub-systems in a colour of their own.
 
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-system-colour.py    # expect 16/16
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-system-colour.py    # expect 21/21
 
 A sub-system has no settings window, so its colour is on its menu
 (`_systemColourItem` and `_pickSystemColour` in `kompartment/src/ui/graph.js`)
@@ -1548,8 +1551,12 @@ the item was, starting on the grey, three colours passed over and the last let
 go of paint the node, and one Cmd+Z takes the whole sweep back; Copy format on
 a coloured compartment and Paste format on the sub-system give it that colour;
 on the Matrix the tile is painted and its name inked for it, and Colour ▸
-Default from the tile's own menu takes it off there and then; and the page
-raised nothing.
+Default from the tile's own menu takes it off there and then; a group's Colour,
+from its band's menu, offers the colours in use, is its area's outline and the
+model's, and folded, its node's and its tab's, with the button that opens it
+where the band's was, and its tile on the Matrix is painted in it; and the page
+raised nothing. A group's outline is read once a press elsewhere has taken the
+selection, which draws an outline of its own.
 
 In headless Chrome `showPicker()` opens the colour chooser, and while it is
 open it has the keys, as it has a person's: the test presses the canvas to put

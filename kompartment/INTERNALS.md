@@ -1110,8 +1110,8 @@ reads with the line breaks it had (it reads the other too, joining its lines).
 
 ### Not mapped
 
-The other ~20 block types, and presentation state other than a block's or a
-sub-system's colour. Scenarios and
+The other ~20 block types, and presentation state other than a block's, a
+sub-system's or a group's colour. Scenarios and
 the probabilistic settings are read (see *Scenarios* below, and the Guide);
 sub-systems are read too, transports included -- see
 "Transport sub-systems" -- and the *external* flavour is read as an ordinary
@@ -1883,7 +1883,14 @@ given something other than a number, the packages refuse it.
 areas first so that an outer one holds them; a block nothing has placed is left
 out of it rather than stretching it. A folded group is one node, where it was
 put or else at the corner its area would have (`_foldedAt`), and `_visibleEnd`
-sends a line into anything it hides to that node, as it does for a sub-system. A drop goes into the innermost area under the
+sends a line into anything it hides to that node, as it does for a sub-system.
+The button that folds a group, on its band, and the one that opens it out, on
+its folded node, are one button (`_foldButton`) drawn at one place from the
+corner, `FOLD_AT`; folding keeps the area's corner as the node's place, so the
+two are in one place on the canvas and a press there undoes the one before it.
+The second press of a double-click lands on the button the first one drew, so a
+press on the same group's button within `REFOLD_MS` of the last is let pass,
+and the double-click does not open a folded group out when it is on the button. A drop goes into the innermost area under the
 pointer, judged against the areas as drawn when the drag began, so the area a
 block is dragged out of does not follow it. The automatic layout lays a canvas
 with groups out a group at a time (`layoutGrouped`): each group's contents as a
@@ -1910,73 +1917,82 @@ fixture `GROUPS`, whose runs there agree with this tool's, and a real model of
 seven groups, imported and exported again, has every block it kept in the
 group it was in.
 
-## A sub-system's colour
+## A sub-system's and a group's colour
 
-A block keeps its colour on itself (`color`); a sub-system has no object of its
+A block keeps its colour on itself (`color`). A sub-system has no object of its
 own, so its colour is `color` in its layout entry, beside its place, its size
 and its group -- `"layout": {"Near": {"x": 120, "y": 140, "color": "#aa3300"}}`.
 That entry already follows a sub-system through a rename, a move, a copy and a
 prune, here and in the Python and Julia packages, which carry it whole and so
-read and write the colour without knowing it is there. `systemColor` and
-`setSystemColor` (`src/domain/edit.js`) read and set it; null or `''` takes it
-away, and an entry left empty goes. Two places that rebuild an entry keep it:
-`clearDiagramLayout`, before an auto-layout, forgets where things were and not
-how they look (as it keeps `group` and the grid's place), and `pasteBlocks`
-carries a copied sub-system's entry whether or not it had been placed.
+read and write the colour without knowing it is there. A group has a
+declaration of its own, and its colour is `color` there, beside its area and
+whether it is folded. `systemColor` and `setSystemColor`, `groupColor` and
+`setGroupColor` (`src/domain/edit.js`) read and set them; null or `''` takes one
+away, and a sub-system's entry left empty goes. Two places that rebuild a
+sub-system's entry keep the colour: `clearDiagramLayout`, before an
+auto-layout, forgets where things were and not how they look (as it keeps
+`group` and the grid's place, and a group's declaration but for its area), and
+`pasteBlocks` carries a copied sub-system's entry whether or not it had been
+placed.
 
-**What draws it.** `_nodes` puts the colour on a sub-system node's `block`,
-where a block's own is, so `_renderNode` fills the body from it and inks the
-name with `inkFor`, the map (`canvasmap.js`) paints its mark, and a picture
-takes the fill with the rest; the folder's tab is filled to match. The
-transfer grid paints the sub-system's tile (`paint` in `matrix.js`), and a
-painted tile inks its name, its count and its caret from the fill. An edit of
-it is `layoutOnly` -- no number moves, `layout` is never among the changes
-listed since a run, and nothing is stale -- with `grid`, so a grid on screen is
-drawn again; block and line colours set in a settings window say `grid` too,
-for the same reason.
+**What draws it.** `_nodes` puts a sub-system's colour on its node's `block`,
+where a block's own is, and `_foldGroups` a folded group's on its node, so
+`_renderNode` fills the body and the folder's tab from it and inks the name with
+`inkFor`; the map (`canvasmap.js`) paints its mark, and a picture takes the fill
+with the rest. An open group's area takes its colour as `--group-own`: the
+outline, the band and the button on it. The transfer grid paints the tile of
+either (`paint` in `matrix.js`), and a painted tile inks its name, its count and
+its caret from the fill; a group's dashed frame there keeps the theme's. An
+edit of either is `layoutOnly` -- no number moves, neither `layout` nor `groups`
+is among the changes listed since a run, and nothing is stale -- with `grid`, so
+a grid on screen is drawn again; block and line colours set in a settings window
+say `grid` too, for the same reason.
 
-**Where it is set.** A sub-system has no settings window (a double-click opens
-it), so its menu has **Colour** (`_systemColourItem` in `src/ui/graph.js`): the
-theme's, the colours in use (`colorsInUse`: every `#rgb` or `#rrggbb` a block
-or a sub-system wears, spelled `#rrggbb` by `hexColor`, the most worn first,
-each with what wears it; twelve listed and the rest counted), and **Other
-colour…**. The picker belongs to a colour input, so the diagram keeps one out
-of sight (`_pickSystemColour`), puts it where the menu item was -- the menu
-tells an item its box as it is picked, `onPick({at})` -- and opens it with
-`showPicker`, or a click where that is refused. The input stays in the page
-between uses, because a picker that is a panel staying open sends a `change`
-for each colour chosen; every `input` is applied a few times a second
-(`throttled`, `src/ui/parts.js`) and the sweep is one step to undo
-(`coalesce`). The menu paints its swatches through a style property, never a
-style string, since these colours come out of a model file. **Copy format**
-and **Paste format** take a sub-system's colour too: its format (`formatOf`) is
-`{kind: 'node', color, shape: null}`, the shape being the folder every
-sub-system is drawn as, and `applyFormat` puts a colour, and nothing else, on
-a sub-system.
+**Where it is set.** Neither has a settings window -- a double-click opens a
+sub-system, and opens a folded group out -- so the menu of each has **Colour**
+(`_colourItem` in `src/ui/graph.js`, over `_colourTarget`, which reads and sets
+the one or the other): the theme's, the colours in use (`colorsInUse`: every
+`#rgb` or `#rrggbb` a block, a sub-system or a group wears, spelled `#rrggbb` by
+`hexColor`, the most worn first, each with what wears it, a group by its id;
+twelve listed and the rest counted), and **Other colour…**. The picker belongs
+to a colour input, so the diagram keeps one out of sight (`_pickColour`), puts
+it where the menu item was -- the menu tells an item its box as it is picked,
+`onPick({at})` -- and opens it with `showPicker`, or a click where that is
+refused. The input stays in the page between uses, because a picker that is a
+panel staying open sends a `change` for each colour chosen; every `input` is
+applied a few times a second (`throttled`, `src/ui/parts.js`) and the sweep is
+one step to undo (`coalesce`). The menu paints its swatches through a style
+property, never a style string, since these colours come out of a model file.
+**Copy format** and **Paste format** take either's colour too: its format
+(`formatOf`) is `{kind: 'node', color, shape: null}`, the shape being the folder
+or the outline every one is drawn as, and `applyFormat` puts a colour, and
+nothing else, on one.
 
-**In an Ecolego project.** Ecolego keeps a sub-system's colour as it keeps a
-block's, and every importer reads it the way it reads a block's (`blockColour`
-in `src/io/eco.js`, with its ports in the Python, Julia and C++ packages) into
-the sub-system's layout entry, after the group the sub-system sits in. A colour
-Ecolego gives a sub-system of its own accord is none: grey for a plain one, a
-yellowish grey for a transport, pale blue for an external one -- and, for a
-plain one, the lighter grey a group has, which a group Ecolego turns into a
-sub-system keeps (120 sub-systems in six of the projects read here, every time
-beside ones in the plain grey). A group's colour is not read: none of the
-groups in those projects has one but the two greys. Of the 373 project files
-read here, 78 have sub-systems in colours picked for them, 4,815 in all, 1,439
-of them transports in a dark grey of their author's; the application and the
-Python package read every one of the 373 the same. The export writes a sub-system's colour where Ecolego reads
-it (`writeHierarchy` in `src/io/ecoexport.js`, and the Python package's, byte
-for byte); one given other than as `#rrggbb` or `#rgb` is counted in the
-report's line about the diagram. Checked in Ecolego itself: each colour of the
-export fixture `SYSTEM_COLOURS` is the one Ecolego reads, the project opens
-with no error and can run, and its runs agree with this tool's.
+**In an Ecolego project.** Ecolego keeps a sub-system's colour, and a group's,
+as it keeps a block's, and every importer reads it the way it reads a block's
+(`blockColour` in `src/io/eco.js`, with its ports in the Python, Julia and C++
+packages): a sub-system's into its layout entry, after the group it sits in, and
+a group's into its declaration. A colour Ecolego gives one of its own accord is
+none: grey for a plain sub-system, a yellowish grey for a transport, pale blue
+for an external one, a lighter grey for a group -- and the two greys the other
+way round, since Ecolego turns a group into a sub-system and back keeping the
+colour (120 sub-systems in six of the projects read here are in the group's
+grey, every time beside ones in the plain grey, and five groups are in the
+plain grey). Of the 373 project files read here, 78 have sub-systems in colours
+picked for them, 4,815 in all, 1,439 of them transports in a dark grey of their
+author's, and one has its four groups each in a colour of its own; the
+application and the Python package read every one of the 373 the same. The export writes either
+where Ecolego reads it (`writeHierarchy` in `src/io/ecoexport.js`, and the
+Python package's, byte for byte); one given other than as `#rrggbb` or `#rgb` is
+counted in the report's line about the diagram. Checked in Ecolego itself: each
+colour of the export fixture `SYSTEM_COLOURS` is the one Ecolego reads, the
+project opens with no error and can run, and its runs agree with this tool's.
 
-Tested in `test/run.js` (the entry through rename, move, auto-layout, copy and
-delete; the formats both ways; `colorsInUse`; the menu; the import of
-`SYSTEM_COLOUR_XML` and the export of `SYSTEM_COLOURS`, read back), by the
-Python package's import and export parity tests, the Julia and C++ importer
+Tested in `test/run.js` (a sub-system's entry through rename, move,
+auto-layout, copy and delete, a group's declaration through rename,
+auto-layout and copy; the formats both ways; `colorsInUse`; both menus; the
+import of `SYSTEM_COLOUR_XML` and the export of `SYSTEM_COLOURS`, read back), by
+the Python package's import and export parity tests, the Julia and C++ importer
 fixtures, and resources/tests/site/test-chrome-kompartment-system-colour.py.
 
 ## Deleting a large sub-system

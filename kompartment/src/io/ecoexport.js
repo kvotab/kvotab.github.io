@@ -2527,6 +2527,10 @@ function writeHierarchy(w, ctx) {
 			w.cdata('guid', guidFor(ctx.projectName, `group:${out.id}`));
 			if (item.up) w.text('sub-system', idOf(item.up));
 			w.text('enabled', 'true');
+			// Its colour, as a sub-system's is written.
+			const own = groupColourOf(item.group);
+			const colour = own == null ? null : ecoColour(own);
+			if (colour != null) w.text('property', colour, [['name', 'color'], ['type', 'color']]);
 			w.close('sub-system-block');
 			return;
 		}
@@ -2692,6 +2696,12 @@ function systemColourOf(raw, path) {
 	const entry = layout[path];
 	if (!entry || typeof entry !== 'object') return null;
 	return entry.color == null || entry.color === '' ? null : entry.color;
+}
+
+/** A group's own colour, as its declaration holds it, or null when it has none. */
+function groupColourOf(group) {
+	const own = group?.decl?.color;
+	return own == null || own === '' ? null : own;
 }
 
 /**
@@ -3362,8 +3372,8 @@ function writeSimulation(w, raw, ctx) {
 		report.skip('derived numbers', `${raw.derived.length} number(s)`, 'numbers read off finished curves have no Ecolego equivalent');
 	}
 	// The diagram is not the model -- the importer does not read Ecolego's
-	// layout either -- so it is a line in the report rather than a loss. Block
-	// and sub-system colours go out as Ecolego's own (`writeCommon`,
+	// layout either -- so it is a line in the report rather than a loss. Block,
+	// sub-system and group colours go out as Ecolego's own (`writeCommon`,
 	// `writeHierarchy`); only one written some other way than `#rrggbb`, which
 	// Ecolego cannot hold, is said here.
 	const drawn = (v) => !!v && typeof v === 'object' && (Array.isArray(v) ? v.length > 0 : Object.keys(v).length > 0);
@@ -3372,6 +3382,10 @@ function writeSimulation(w, raw, ctx) {
 			&& b.color != null && b.color !== '' && ecoColour(b.color) == null).length, 0)
 		+ ctx.systemPathsList().filter((path) => {
 			const own = systemColourOf(raw, path);
+			return own != null && ecoColour(own) == null;
+		}).length
+		+ [...ctx.groups.values()].filter((g) => {
+			const own = groupColourOf(g);
 			return own != null && ecoColour(own) == null;
 		}).length;
 	const diagram = [

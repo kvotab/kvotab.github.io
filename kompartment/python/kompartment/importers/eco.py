@@ -151,9 +151,9 @@ DONOR_DEFAULT = {'transfer': False, 'transfer-coefficient': True}
 #: still in one was never given a colour, and takes this tool's for its kind.
 #: A transfer has two, since Ecolego 6 keeps the old transfer coefficients'
 #: green on the transfers it reads them as. A sub-system has one by its kind
-#: (``SYSTEM_COLOUR_TYPE``), and a plain one two, since a group made into a
-#: sub-system keeps the group's lighter grey. ``DEFAULT_COLOURS`` in
-#: ``src/io/eco.js``.
+#: (``SYSTEM_COLOUR_TYPE``), and a plain one and a group two each, since a group
+#: made into a sub-system keeps the group's lighter grey and a sub-system made
+#: into a group the plain one. ``DEFAULT_COLOURS`` in ``src/io/eco.js``.
 DEFAULT_COLOURS = {
     'compartment': ('#c0ffc0',),
     'transport-begin': ('#c0ffc0',),
@@ -180,12 +180,14 @@ DEFAULT_COLOURS = {
     'sub-system': ('#c0c0c0', '#e0e0e0'),
     'transport-sub-system': ('#c0c0a0',),
     'external-sub-system': ('#c0e0ff',),
+    'group-sub-system': ('#e0e0e0', '#c0c0c0'),
 }
 
 #: The ``DEFAULT_COLOURS`` entry a ``sub-system-block`` is read against, by its
-#: ``type``: a transport's and an external one's own, and the plain one's for
-#: anything else. ``SYSTEM_COLOUR_TYPE`` in ``src/io/eco.js``.
-SYSTEM_COLOUR_TYPE = {'transport': 'transport-sub-system', 'external': 'external-sub-system'}
+#: ``type``: a transport's, an external one's and a group's own, and the plain
+#: one's for anything else. ``SYSTEM_COLOUR_TYPE`` in ``src/io/eco.js``.
+SYSTEM_COLOUR_TYPE = {'transport': 'transport-sub-system', 'external': 'external-sub-system',
+                      'group': 'group-sub-system'}
 
 _JAVA_INT = re.compile('[+-]?[0-9]+')
 
@@ -1295,6 +1297,10 @@ def _read_hierarchy(data_model: Node, project: Dict[str, Any], names: _NameMappe
                 decl['system'] = parent_path
             if in_group is not None:
                 decl['group'] = in_group['name']
+            # Its colour, as a sub-system's is read.
+            colour = _block_colour(el, SYSTEM_COLOUR_TYPE[kind])
+            if colour:
+                decl['color'] = colour
             groups.append(decl)
             continue
         if kind == 'external':

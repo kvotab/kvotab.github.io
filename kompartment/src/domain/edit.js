@@ -9324,6 +9324,28 @@ export function setSystemColor(project, path, color) {
 }
 
 /**
+ * A group's own colour, or null when it has none: the outline and the band of
+ * its area on the diagram, its node's fill when it is folded up, and its tile
+ * on the transfer grid. Kept in its declaration, beside its area and whether
+ * it is folded, a group having one of its own.
+ */
+export function groupColor(project, id) {
+	const color = String(gr.groupIndex(project).get(id)?.decl.color ?? '').trim();
+	return color || null;
+}
+
+/** Gives a group a colour; null or '' takes it away. A `layoutOnly` edit, as a sub-system's is. */
+export function setGroupColor(project, id, color) {
+	const { decl } = groupDecl(project, id);
+	if (color == null || color === '') {
+		delete decl.color;
+		return null;
+	}
+	decl.color = String(color);
+	return decl.color;
+}
+
+/**
  * A colour as a colour input holds one -- `#rrggbb`, lower case -- or null for
  * anything else: `#rgb` is spelled out, and a name or a function (`tomato`,
  * `rgb(…)`), which a hand-edited file may hold and the diagram draws, is not
@@ -9337,9 +9359,10 @@ export function hexColor(value) {
 }
 
 /**
- * The colours a model's blocks and sub-systems have been given, the most worn
- * first and, between equals, in the model's order: each with the qualified
- * names of what wears it, blocks before sub-systems.
+ * The colours a model's blocks, sub-systems and groups have been given, the
+ * most worn first and, between equals, in the model's order: each with what
+ * wears it -- a block's qualified name, a sub-system's path, a group's id --
+ * blocks first, then sub-systems, then groups.
  *
  * What a menu offering a colour offers before the picker. The usual reason to
  * colour a sub-system is to match it to the compartments in it or to the
@@ -9361,6 +9384,7 @@ export function colorsInUse(project) {
 		for (const b of project[kind] ?? []) note(b.color, qualifiedName(b));
 	}
 	for (const path of systems(project)) note(ownEntry(project, path)?.color, path);
+	for (const [id, info] of gr.groupIndex(project)) note(info.decl.color, id);
 	// `sort` is stable, so equals keep the order they were met in.
 	return [...by].map(([color, names]) => ({ color, names }))
 		.sort((a, b) => b.names.length - a.names.length);
@@ -9478,6 +9502,7 @@ export function setBlockShape(project, blockName, shape) {
  *
  * A sub-system's is its colour alone, with `shape` null: every sub-system is
  * drawn as the same folder, and a shape it never chose is not one to paste.
+ * So is a group's.
  *
  * @returns {{kind: 'node'|'line', from: string, color: string|null,
  *   shape?: string|null, line_width?: number|null, dash?: string|null}|null}
@@ -9485,6 +9510,11 @@ export function setBlockShape(project, blockName, shape) {
 export function formatOf(project, name) {
 	const found = findBlock(project, name);
 	if (!found) {
+		if (gr.isGroupId(name)) {
+			return gr.groupIndex(project).has(name)
+				? { kind: 'node', from: name, color: groupColor(project, name), shape: null }
+				: null;
+		}
 		return name && systems(project).includes(name)
 			? { kind: 'node', from: name, color: systemColor(project, name), shape: null }
 			: null;
@@ -9509,10 +9539,10 @@ export function formatOf(project, name) {
  * on anything with one, the shape on a node, the weight and the dash on a
  * connection. A node's shape copied onto a connection is not a shape it can
  * have, and is left out rather than refused, so one paste onto a mixed
- * selection does what it can for every block in it. A sub-system takes the
- * colour and nothing else, for the same reason.
+ * selection does what it can for every block in it. A sub-system and a group
+ * take the colour and nothing else, for the same reason.
  *
- * @returns {string[]} the blocks and sub-systems it changed
+ * @returns {string[]} the blocks, sub-systems and groups it changed
  */
 export function applyFormat(project, names, format) {
 	if (!format) return [];
@@ -9521,6 +9551,13 @@ export function applyFormat(project, names, format) {
 		if (name === format.from) continue;
 		const found = findBlock(project, name);
 		if (!found) {
+			if (gr.isGroupId(name)) {
+				if (!gr.groupIndex(project).has(name)) continue;
+				const before = groupColor(project, name);
+				setGroupColor(project, name, format.color);
+				if (groupColor(project, name) !== before) changed.push(name);
+				continue;
+			}
 			if (!name || !systems(project).includes(name)) continue;
 			const before = systemColor(project, name);
 			setSystemColor(project, name, format.color);
