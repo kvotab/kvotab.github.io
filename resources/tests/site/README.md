@@ -1404,7 +1404,7 @@ into sight before it is clicked.
 Kompartment's diagram on a big sub-system: what is drawn, how far out, and the
 map in the corner.
 
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-canvasmap.py    # expect 21/21
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-canvasmap.py    # expect 22/22
 
 Only what is in view, or nearly, is in the document at a time, in the order it
 was drawn (`_cull` in `kompartment/src/ui/graph.js`); the zoom goes below 25%
@@ -1412,7 +1412,10 @@ only where the diagram needs it to be seen whole, without words below 25%; and
 while some of the diagram is out of view a map of all of it sits in the corner
 (`kompartment/src/ui/canvasmap.js`). On a model of 140 blocks laid out over
 4,800 by 3,000, made in the test, with real presses, drags and the wheel:
-fitted, all of it is in the document, wordless, with no map; a press and a
+fitted, all of it is in the document, wordless, with no map; with influences
+shown for the selection only, no arrow is in the document while nothing is
+selected, selecting an expression brings in its arrows and only those, marked
+and in their places, and clearing the selection takes them out; a press and a
 release on the empty canvas restyle under a tenth of the drawing's elements
 (counted from a trace of the two), the closed hand being a rect over the canvas
 for the pan and what the pointer is on; at 26% and at 24%

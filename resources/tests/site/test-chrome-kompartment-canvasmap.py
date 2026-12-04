@@ -10,6 +10,9 @@ Checked with real presses, drags and the wheel, on a model of 140 blocks laid
 out over 4,800 by 3,000:
   - fitted, it is all in the document, drawn without its words, and the map is
     not there, since there is nowhere else to go;
+  - with influences shown for the selection only, no arrow is in the document
+    while nothing is selected, and selecting a block brings in its arrows,
+    and only those, in their places;
   - a press and a release on the empty canvas restyle almost nothing of the
     drawing, the closed hand being a rect put over the canvas for the pan;
   - just below 25% a line and its arrowhead put as much on the screen as just
@@ -263,6 +266,28 @@ async def main():
         check(fitted['k'] < 0.25 and fitted['far'] and fitted['words'] == 'none' and fitted['nodes'] == NODES
               and fitted['map'] and fitted['label'] == '%d%%' % round(fitted['k'] * 100),
               'fitted: %s' % fitted)
+
+        # --- influences for the selection only: in the document only when chosen ------------------
+        # Every arrow is drawn and kept; those no block selected chooses stay
+        # out of the document, where hidden they still cost every zoom.
+        ARROWS = """(() => { const g = %s; const all = g._els('edge').filter((el) => el.dataset.influence);
+          const inDoc = [...g.edgeLayer.children]; const order = g._els('edge').filter((el) => el.isConnected);
+          return { drawn: all.length, shown: all.filter((el) => el.isConnected).map((el) => el.dataset.influence),
+            touching: all.filter((el) => el.dataset.influence.split('->').includes('E09')).length,
+            chosen: all.filter((el) => el.isConnected).every((el) => el.classList.contains('is-chosen')),
+            ordered: inDoc.length === order.length && inDoc.every((el, i) => el === order[i]) }; })()""" % G
+        unchosen = await ev(ARROWS)
+        await ev("%s.setSelection({ kind: 'expression', name: 'E09' }, ['E09']), true" % G)
+        await asyncio.sleep(0.3)
+        chosen = await ev(ARROWS)
+        await ev("%s.setSelection(null, []), true" % G)
+        await asyncio.sleep(0.3)
+        cleared = await ev(ARROWS)
+        check(unchosen['drawn'] >= 20 and not unchosen['shown'] and chosen['touching'] >= 1
+              and len(chosen['shown']) == chosen['touching'] and all('E09' in a.split('->') for a in chosen['shown'])
+              and chosen['chosen'] and chosen['ordered'] and not cleared['shown'],
+              'influence arrows in the document: nothing selected %s, E09 selected %s, cleared %s'
+              % (unchosen, chosen, cleared))
 
         # --- a pan's press and release restyle almost nothing ----------------------------------------
         # The closed hand is a rect over the canvas for the length of the pan.

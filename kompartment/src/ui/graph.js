@@ -1529,16 +1529,19 @@ export class GraphEditor {
 		// All of them, or only those of the blocks selected. The second draws
 		// them all as well and lets the selection say which are seen: which
 		// that is changes with every click, and a click marks the canvas
-		// rather than drawing it again (see `_applySelection`).
+		// rather than drawing it again (see `_applySelection`). Drawn, but out
+		// of the document until a selection chooses them (`_shut`).
 		const influence = ed.influenceMode(this.project);
 		this.root.classList.toggle('shows-chosen-influences', influence === 'selected');
+		this._chosenOnly = influence === 'selected';
 		this._readArrows = influence === 'none' ? [] : this._influences(nodes);
 		const tips = !!this.view.show_tooltips;
 		for (const entry of this._readArrows) {
 			const g = this._influenceElement(entry, nodes, tips);
 			if (!g) continue;
-			this.edgeLayer.append(g);
-			this._keep('edge', g, entry.box);
+			const out = this._chosenOnly && !!this._drawn;
+			if (!out) this.edgeLayer.append(g);
+			this._keep('edge', g, entry.box, out);
 		}
 	}
 
@@ -1608,8 +1611,8 @@ export class GraphEditor {
 			let next = null;
 			for (let i = items.length - 1; i >= 0; i--) {
 				const it = items[i];
-				const want = !view || it.el === focused || !!pins?.has(it.el) || !!dragged?.has(it.el)
-					|| meets(it.box, it.out ? view.near : view.far);
+				const want = !this._shut(it) && (!view || it.el === focused || !!pins?.has(it.el)
+					|| !!dragged?.has(it.el) || meets(it.box, it.out ? view.near : view.far));
 				if (want === it.out) {
 					if (want) {
 						parent.insertBefore(it.el, next?.parentNode === parent ? next : null);
@@ -1624,13 +1627,27 @@ export class GraphEditor {
 		}
 	}
 
-	/** Notes an element just drawn into a layer, with where its drawing reaches. */
-	_keep(kind, el, box) {
+	/**
+	 * Notes an element just drawn into a layer, with where its drawing
+	 * reaches; `out` when it was not put into the document.
+	 */
+	_keep(kind, el, box, out = false) {
 		const layer = this._drawn?.[kind];
 		if (!layer) return;
-		const item = { el, box, out: false };
+		const item = { el, box, out, arrow: kind === 'edge' && !!el.dataset?.influence, chosen: false };
 		layer.items.push(item);
 		layer.at.set(el, item);
+	}
+
+	/**
+	 * Whether a drawn element stays out of the document wherever the view is:
+	 * an influence arrow, while influences are shown for the selection only,
+	 * that no block selected has chosen. On a sub-system of three thousand
+	 * lines that is seven thousand arrows, two fifths of everything drawn, and
+	 * hidden in the document they still cost every zoom and every restyle.
+	 */
+	_shut(it) {
+		return !!this._chosenOnly && it.arrow && !it.chosen;
 	}
 
 	/**
@@ -1676,7 +1693,10 @@ export class GraphEditor {
 			layer.items.splice(i, 1);
 			if (i < at) at--;
 		}
-		const items = fresh.map((el) => ({ el, box: { ...box }, out: !inDoc }));
+		const items = fresh.map((el) => ({
+			el, box: { ...box }, out: !inDoc,
+			arrow: kind === 'edge' && !!el.dataset?.influence, chosen: !!first?.chosen,
+		}));
 		if (at < 0) at = layer.items.length;
 		layer.items.splice(at, 0, ...items);
 		for (const it of items) layer.at.set(it.el, it);
@@ -1717,12 +1737,14 @@ export class GraphEditor {
 			let next = null;
 			for (let i = layer.items.length - 1; i >= 0; i--) {
 				const it = layer.items[i];
-				if (it.out) {
+				// Not an arrow the selection has not chosen: the screen does
+				// not show it, and a picture is of what the diagram shows.
+				if (it.out && !this._shut(it)) {
 					layer.parent.insertBefore(it.el, next?.parentNode === layer.parent ? next : null);
 					it.out = false;
 					brought.push(it);
 				}
-				next = it.el;
+				if (!it.out) next = it.el;
 			}
 		}
 		return () => {
@@ -1964,9 +1986,14 @@ export class GraphEditor {
 		// panels show -- and the canvas hides the rest.
 		const chosen = new Set(this.picked);
 		if (name) chosen.add(name);
+		const kept = this._drawn?.edge?.at;
 		for (const el of edges) {
 			if (!el.dataset.influence) continue;
-			el.classList.toggle('is-chosen', [...chosen].some((n) => this._touches(el, n)));
+			const on = [...chosen].some((n) => this._touches(el, n));
+			el.classList.toggle('is-chosen', on);
+			// ...and on its record, which is what `_cull` brings it in by.
+			const it = kept?.get(el);
+			if (it) it.chosen = on;
 		}
 		this._renderEdgeHandle();
 		this._renderNodeHandles();
@@ -2783,10 +2810,12 @@ export class GraphEditor {
 		}
 		if (look.width) line.style.setProperty('--edge-own-width', String(look.width));
 		if (look.dash) {
-			// Each length times the line's `--line-scale`, as the theme's
-			// dashes are: held, below 25%, at what they are at 25%.
-			line.style.setProperty('--edge-own-dash', DASH_PATTERN[look.dash].split(' ')
-				.map((n) => `calc(${n}px * var(--line-scale, 1))`).join(' '));
+			const dash = DASH_PATTERN[look.dash];
+			line.style.setProperty('--edge-own-dash', dash);
+			// ...and the same at a quarter, as the theme's dashes are below
+			// 25%: held at what they are at 25% (`is-far` in app.css).
+			line.style.setProperty('--edge-own-dash-far',
+				dash.split(' ').map((n) => Number(n) * WORDS_ZOOM).join(' '));
 		}
 		g.append(line);
 

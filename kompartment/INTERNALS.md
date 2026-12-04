@@ -8234,6 +8234,21 @@ from the camera and `_size`, which the ResizeObserver keeps, so that a pan does
 not ask the browser for a layout to find out; until the canvas has a size,
 nothing is taken out.
 
+And never put in, wherever the view is: an influence arrow, while influences
+are shown for the selection only, that no block selected chooses (`_shut`).
+Every arrow is drawn and kept as before, `_renderEdges` keeps those out of the
+document from the start (`_keep`'s `out`), and `_applySelection`, which marks
+an arrow `is-chosen` as it always has, notes the same on its record
+(`chosen`), which is what `_cull` goes by; `_replace` hands an arrow drawn
+again the choice of the one it replaces, and `_showEverything` leaves them
+out of a picture as the screen does. On a sub-system of three thousand lines
+that is seven thousand arrows, two fifths of everything drawn: kept in the
+document hidden, they cost every zoom (a scale change lays out what is hidden
+too, below) and every restyle, and leaving them out made a zoom there 28%
+cheaper and going into the sub-system a fifth. The canvas's
+`shows-chosen-influences` rule still hides one that is unchosen, for the
+moment between a drawing and the selection that marks it.
+
 Out of the document rather than hidden, for the zoom. A change of scale on the
 viewport `<g>` invalidates the layout of every element under it, displayed or
 not. Over thirty steps of a zoom at 100%, on the sub-system above, the layout
@@ -8296,15 +8311,21 @@ kept per drawing), never below 1%; `fit` goes down to 1%. Below `WORDS_ZOOM`
 displayed -- a name there is three pixels high, and laying the words out again
 at every step was most of what a zoom cost -- and the blocks' outlines, the
 lines and the groups' areas are held at the weight they have at 25%. They are
-not scaled (`vector-effect: non-scaling-stroke`), and every width and dash they
-are drawn with, in every rule and in a line's own dash, is
-`calc(<n>px * var(--line-scale, 1))`, with `--line-scale` a quarter on those
-shapes under `is-far` and unset everywhere else -- set on the shapes and not on
-the root, whose custom properties every element under it inherits. Written as a
-length: a `calc()` of plain numbers is given back by Chrome as `calc(1.5px)`,
-which a picture would write into its file. A line's width does not ease (its
-colour does): crossing 25% it would flash at its whole width in pixels, and a
-picture reads the widths the moment `_showEverything` takes `is-far` off.
+not scaled (`vector-effect: non-scaling-stroke`), and each rule that sets a
+width or a dash on them has a twin under `.is-far` with a quarter of it, the
+same selector one class heavier, in the same order -- so that out there the
+rule that wins is the twin of the one that wins near to. Written out rather
+than worked out from one custom property: a width read through `var()` is
+worked out again for every shape at every restyle, which made restyling the
+whole drawing of a big sub-system a quarter slower. A line's own width and dash
+come in custom properties as near to (`--edge-own-width`; `--edge-own-dash` and
+a quarter of it, `--edge-own-dash-far`, written beside it). A width worked out
+is written as a length (`calc((var(--edge-own-width, 1.8) + 0.8) * 1px)`): a
+`calc()` of plain numbers is given back by Chrome as `calc(2.6px)`, which a
+picture would write into its file. A run.js test holds the two lists of rules
+to each other. A line's width does not ease (its colour does): crossing 25% it
+would flash at its whole width in pixels, and a picture reads the widths the
+moment `_showEverything` takes `is-far` off.
 
 An arrowhead is a marker six of its line's widths across (`ARROW`). A marker
 sized by its line is held with it below 25%, the same size on the screen

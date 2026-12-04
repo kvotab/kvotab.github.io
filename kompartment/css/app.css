@@ -3359,24 +3359,63 @@ dialog #flash {
 /* ...and with its outlines and lines held at the weight they have at 25%,
    however far out. Drawn to scale, at a fiftieth of their size they were a
    fiftieth of a pixel, and the blocks the view is out there to find could not
-   be seen; so out here they are not scaled (`vector-effect`), and every width
-   and dash they are drawn with is multiplied by `--line-scale`, a quarter here
-   (`WORDS_ZOOM`) and 1 everywhere else. Without that a line was its whole
-   width in pixels: four times as heavy at 24% as at 26%, and at a tenth the
-   lines and their arrowheads covered the blocks. The arrowheads go on getting
-   smaller with the blocks -- see `_arrowsFar` in graph.js.
+   be seen; so out here they are not scaled (`vector-effect`), and they are
+   drawn a quarter as wide and as finely dashed (`WORDS_ZOOM`), in pixels:
+   what they measure on the screen at 25%. Drawn their whole width in pixels,
+   a line was four times as heavy at 24% as at 26%, and at a tenth the lines
+   and their arrowheads covered the blocks. The arrowheads go on getting
+   smaller with the blocks -- see `_arrowsFar` in graph.js. */
+.graph-svg.is-far :is(.gnode-body, .gedge-line, .ggroup-body) { vector-effect: non-scaling-stroke; }
 
-   Set on the shapes themselves rather than on the canvas: a custom property
-   on the canvas is inherited by everything under it, and changing it there
-   restyles the whole drawing. And multiplied as a length, `calc(1.5px * ...)`
-   and not `calc(1.5 * ...)`: a width worked out as a plain number is given
-   back by Chrome as `calc(1.5px)`, and a picture of the diagram, which writes
-   the widths it is given into the file, would carry that to programs that do
-   not read it. */
-.graph-svg.is-far :is(.gnode-body, .gedge-line, .ggroup-body) {
-	vector-effect: non-scaling-stroke;
-	--line-scale: 0.25;
-}
+/* The quarter widths and dashes. One rule for each rule in this sheet that
+   sets a width or a dash on a block's outline, a line or a group's area, with
+   the same selector one class heavier (`.is-far`, which only the canvas
+   carries; added to the canvas's own class where the selector starts with it)
+   and in the same order, so that out here the rule that wins is the twin of
+   the one that wins near to. Written out rather than worked out from one
+   custom property: a width read through `var()` is worked out again for every
+   shape at every restyle, which made restyling the whole drawing of a big
+   sub-system a quarter slower. A line's own width and dash come in custom
+   properties as they do near to; its own dash has a quarter of its own
+   (`--edge-own-dash-far`, written beside it). A run.js test holds the two
+   lists to each other. */
+.is-far .gnode-body { stroke-width: 0.375; }
+.is-far .gnode-expression .gnode-body { stroke-dasharray: 1 0.75; }
+.is-far .gnode-parameter .gnode-body { stroke-dasharray: 0.5 0.5; }
+.is-far .gnode-index_operation .gnode-body { stroke-dasharray: 1 0.75; }
+.is-far .gnode-aggregate .gnode-body { stroke-dasharray: 1 0.75; }
+.is-far .gnode-function .gnode-body { stroke-dasharray: 1.75 0.75; }
+.is-far .gnode-min_max .gnode-body,
+.is-far .gnode-running_mean .gnode-body,
+.is-far .gnode-snapshot .gnode-body { stroke-dasharray: 1 0.75; }
+.is-far .gnode-delay .gnode-body { stroke-dasharray: 1 0.75; }
+.is-far .gnode-discrete_event .gnode-body { stroke-dasharray: 1 0.75; }
+.is-far .gnode-farfield .gnode-body { stroke-width: 0.5; }
+.is-far .gnode-waste_package .gnode-body { stroke-width: 0.5; }
+.is-far .gnode-lookup .gnode-body { stroke-dasharray: 0.5 0.5; }
+.is-far .gnode.is-cut .gnode-body { stroke-dasharray: 1.25 0.75; stroke-width: 0.375; }
+.is-far .gedge.has-warning .gedge-line { stroke-width: 0.5; }
+.is-far .gnode.is-target .gnode-body { stroke-dasharray: 1.25 0.75; stroke-width: 0.5; }
+.is-far .gnode.is-disabled .gnode-body { stroke-dasharray: 0.75 0.75; }
+.is-far .gedge.is-disabled .gedge-line { stroke-dasharray: 1.25 1; }
+.is-far .gnode.is-drop .gnode-body { stroke-dasharray: none; stroke-width: 0.75; }
+.is-far .gnode.is-connect-source .gnode-body { stroke-width: 0.5; }
+.is-far .gedge-line { stroke-width: calc(var(--edge-own-width, 1.8) * 0.25px); stroke-dasharray: var(--edge-own-dash-far, none); }
+.is-far .gedge.is-selected .gedge-line { stroke-width: calc((var(--edge-own-width, 1.8) + 0.8) * 0.25px); }
+.is-far .gedge:not(.gedge-influence).is-linked .gedge-line { stroke-width: calc((var(--edge-own-width, 1.8) + 1.4) * 0.25px); }
+.is-far .gedge-influence.is-linked .gedge-line { stroke-width: 0.6; }
+.is-far .gedge.has-problem .gedge-line { stroke-width: 0.6; stroke-dasharray: 1.5 0.75; }
+.is-far .gedge-influence .gedge-line { stroke-width: 0.3; stroke-dasharray: 0.5 1; }
+.is-far .gnode-system .gnode-body { stroke-dasharray: none; }
+.is-far .ggroup-body { stroke-width: 0.375; stroke-dasharray: 2 1.25; }
+.is-far .ggroup.is-selected .ggroup-body { stroke-width: 0.625; }
+.is-far .ggroup.is-drop .ggroup-body { stroke-width: 0.75; stroke-dasharray: none; }
+.is-far .gnode-group .gnode-body { stroke-width: 0.375; stroke-dasharray: 1.75 1; }
+.is-far .gnode-group.is-drop .gnode-body { stroke-dasharray: none; }
+.graph-svg.is-far.is-searching .gnode.is-match .gnode-body { stroke-width: 0.625; }
+.graph-svg.is-far.is-searching .gedge.is-match .gedge-line { stroke-width: 0.75; }
+.is-far .gedge-influence .gedge-line { stroke-width: 0.3; stroke-dasharray: 0.5 1; }
+.is-far .gnode.is-transport-part .gnode-body { stroke-dasharray: 1.5 0.75; }
 
 /* --- shapes drawn on the canvas -------------------------------------------
    Annotation, behind everything: a group box round four compartments has to
@@ -3526,31 +3565,31 @@ dialog #flash {
 .gnode-body {
 	fill: var(--node-fill);
 	stroke: var(--node-stroke);
-	stroke-width: calc(1.5px * var(--line-scale, 1));
+	stroke-width: 1.5;
 }
 
 .gnode-compartment .gnode-body { fill: var(--node-fill-compartment); }
 
 .gnode-expression .gnode-body {
 	fill: var(--node-fill-expression);
-	stroke-dasharray: calc(4px * var(--line-scale, 1)) calc(3px * var(--line-scale, 1));
+	stroke-dasharray: 4 3;
 }
 
 .gnode-parameter .gnode-body {
 	fill: var(--node-fill-parameter);
-	stroke-dasharray: calc(2px * var(--line-scale, 1)) calc(2px * var(--line-scale, 1));
+	stroke-dasharray: 2 2;
 }
 
 /* The two reducing blocks: algebraic like an expression, so the same dashed
    outline, with a fill of their own. */
 .gnode-index_operation .gnode-body {
 	fill: var(--node-fill-reduction);
-	stroke-dasharray: calc(4px * var(--line-scale, 1)) calc(3px * var(--line-scale, 1));
+	stroke-dasharray: 4 3;
 }
 
 .gnode-aggregate .gnode-body {
 	fill: var(--node-fill-aggregate);
-	stroke-dasharray: calc(4px * var(--line-scale, 1)) calc(3px * var(--line-scale, 1));
+	stroke-dasharray: 4 3;
 }
 
 /* A user-defined function: an expression that is called rather than read, so
@@ -3558,7 +3597,7 @@ dialog #flash {
    one, and the outline is what says so at a glance. */
 .gnode-function .gnode-body {
 	fill: var(--node-fill-expression);
-	stroke-dasharray: calc(7px * var(--line-scale, 1)) calc(3px * var(--line-scale, 1));
+	stroke-dasharray: 7 3;
 }
 
 /* The blocks that remember. They are meters on the model rather than part of
@@ -3569,17 +3608,17 @@ dialog #flash {
 .gnode-running_mean .gnode-body,
 .gnode-snapshot .gnode-body {
 	fill: var(--node-fill-recorder);
-	stroke-dasharray: calc(4px * var(--line-scale, 1)) calc(3px * var(--line-scale, 1));
+	stroke-dasharray: 4 3;
 }
 
 .gnode-delay .gnode-body {
 	fill: var(--node-fill-delay);
-	stroke-dasharray: calc(4px * var(--line-scale, 1)) calc(3px * var(--line-scale, 1));
+	stroke-dasharray: 4 3;
 }
 
 .gnode-discrete_event .gnode-body {
 	fill: var(--node-fill-event);
-	stroke-dasharray: calc(4px * var(--line-scale, 1)) calc(3px * var(--line-scale, 1));
+	stroke-dasharray: 4 3;
 }
 
 /* A far-field path holds inventory, like a compartment, so it keeps a solid
@@ -3593,19 +3632,19 @@ dialog #flash {
 
 .gnode-farfield .gnode-body {
 	fill: var(--node-fill-farfield);
-	stroke-width: calc(2px * var(--line-scale, 1));
+	stroke-width: 2;
 }
 
 .gnode-waste_package .gnode-body {
 	fill: var(--node-fill-waste);
-	stroke-width: calc(2px * var(--line-scale, 1));
+	stroke-width: 2;
 }
 
 /* A lookup table is a parameter that moves, so it reads as one -- same dashed
    outline, its own fill, and the sparkline below tells them apart. */
 .gnode-lookup .gnode-body {
 	fill: var(--node-fill-lookup);
-	stroke-dasharray: calc(2px * var(--line-scale, 1)) calc(2px * var(--line-scale, 1));
+	stroke-dasharray: 2 2;
 }
 
 .gnode-spark {
@@ -3668,8 +3707,8 @@ dialog #flash {
 .gnode.is-cut { opacity: 0.55; }
 
 .gnode.is-cut .gnode-body {
-	stroke-dasharray: calc(5px * var(--line-scale, 1)) calc(3px * var(--line-scale, 1));
-	stroke-width: calc(1.5px * var(--line-scale, 1));
+	stroke-dasharray: 5 3;
+	stroke-width: 1.5;
 }
 
 /* The kind's own glyph in the corner of a node -- the same geometry the tree
@@ -3703,7 +3742,7 @@ dialog #flash {
 .gnode.has-warning .gnode-glow { opacity: 0.2; stroke: var(--warn); }
 .gnode-problem.is-warning .gnode-problem-dot { fill: var(--warn-fill); }
 .gnode-problem.is-warning .gnode-problem-mark { fill: var(--warn-glyph); }
-.gedge.has-warning .gedge-line { stroke: var(--warn); stroke-width: calc(2px * var(--line-scale, 1)); }
+.gedge.has-warning .gedge-line { stroke: var(--warn); stroke-width: 2; }
 .gedge.has-warning .gedge-label { fill: var(--warn); }
 
 /* The same mark in the tree: a dot with a bang, red or amber, before the
@@ -3883,8 +3922,8 @@ th.has-sample .smark { margin-left: 5px; }
 /* Legal targets lift; everything else recedes, so the choice is obvious. */
 .gnode.is-target .gnode-body {
 	stroke: var(--accent);
-	stroke-dasharray: calc(5px * var(--line-scale, 1)) calc(3px * var(--line-scale, 1));
-	stroke-width: calc(2px * var(--line-scale, 1));
+	stroke-dasharray: 5 3;
+	stroke-width: 2;
 }
 
 .gnode.is-not-target { opacity: 0.35; }
@@ -3895,14 +3934,14 @@ th.has-sample .smark { margin-left: 5px; }
    so it reads as off when it is also selected and the fade is competing with
    the ring. The line of a disabled connection says the same thing. */
 .gnode.is-disabled { opacity: 0.45; }
-.gnode.is-disabled .gnode-body { stroke-dasharray: calc(3px * var(--line-scale, 1)) calc(3px * var(--line-scale, 1)); }
+.gnode.is-disabled .gnode-body { stroke-dasharray: 3 3; }
 .gedge.is-disabled { opacity: 0.4; }
-.gedge.is-disabled .gedge-line { stroke-dasharray: calc(5px * var(--line-scale, 1)) calc(4px * var(--line-scale, 1)); }
+.gedge.is-disabled .gedge-line { stroke-dasharray: 5 4; }
 
 .gnode.is-drop .gnode-body {
 	stroke: var(--accent);
 	stroke-dasharray: none;
-	stroke-width: calc(3px * var(--line-scale, 1));
+	stroke-width: 3;
 	fill: color-mix(in oklab, var(--accent) 22%, var(--node-fill-compartment));
 }
 
@@ -3913,7 +3952,7 @@ th.has-sample .smark { margin-left: 5px; }
 	fill: color-mix(in oklab, var(--accent) 30%, var(--surface-2));
 }
 
-.gnode.is-connect-source .gnode-body { stroke: var(--accent); stroke-width: calc(2px * var(--line-scale, 1)); }
+.gnode.is-connect-source .gnode-body { stroke: var(--accent); stroke-width: 2; }
 
 /* The selection box, swept out with the modifier held on the background. */
 .gmarquee {
@@ -3981,7 +4020,7 @@ th.has-sample .smark { margin-left: 5px; }
 .gedge-line {
 	fill: none;
 	stroke: var(--edge-own, var(--edge));
-	stroke-width: calc(var(--edge-own-width, 1.8) * var(--line-scale, 1) * 1px);
+	stroke-width: var(--edge-own-width, 1.8);
 	stroke-dasharray: var(--edge-own-dash, none);
 	stroke-linecap: round;
 	pointer-events: none;
@@ -3995,7 +4034,7 @@ th.has-sample .smark { margin-left: 5px; }
 
 .gedge.is-selected .gedge-line {
 	stroke: var(--select);
-	stroke-width: calc((var(--edge-own-width, 1.8) + 0.8) * var(--line-scale, 1) * 1px);
+	stroke-width: calc((var(--edge-own-width, 1.8) + 0.8) * 1px);
 }
 
 /* Joined to the selected block: thicker and fully opaque, but not the accent.
@@ -4005,17 +4044,19 @@ th.has-sample .smark { margin-left: 5px; }
    come from -- they only get heavier and lose their fade. */
 .gedge:not(.gedge-influence).is-linked .gedge-line {
 	stroke: var(--border-strong);
-	stroke-width: calc((var(--edge-own-width, 1.8) + 1.4) * var(--line-scale, 1) * 1px);
+	stroke-width: calc((var(--edge-own-width, 1.8) + 1.4) * 1px);
 }
 
 .gedge-influence.is-linked .gedge-line {
-	stroke-width: calc(2.4px * var(--line-scale, 1));
+	stroke-width: 2.4;
 	opacity: 1;
 }
 
 /* Influences shown for the selection only (Show ▸ Influences ▸ selected): all
-   are drawn, and those touching no block selected are hidden -- so a click
-   changes which are seen without the diagram being drawn again. */
+   are drawn, and those touching no block selected are kept out of the
+   document (`_shut` in graph.js) -- so a click changes which are seen without
+   the diagram being drawn again. Hidden here as well, for one that is in the
+   document between a drawing and the selection that marks it. */
 .graph-svg.shows-chosen-influences .gedge-influence:not(.is-chosen) { display: none; }
 
 /* An influence no run reads: every dependency it stands for is in a block that
@@ -4030,8 +4071,8 @@ th.has-sample .smark { margin-left: 5px; }
    still distinguishable from a selected one at a glance and in print. */
 .gedge.has-problem .gedge-line {
 	stroke: var(--danger);
-	stroke-width: calc(2.4px * var(--line-scale, 1));
-	stroke-dasharray: calc(6px * var(--line-scale, 1)) calc(3px * var(--line-scale, 1));
+	stroke-width: 2.4;
+	stroke-dasharray: 6 3;
 }
 
 .gedge.has-problem .gedge-label { fill: var(--danger); }
@@ -4068,8 +4109,8 @@ th.has-sample .smark { margin-left: 5px; }
 
 .gedge-influence .gedge-line {
 	stroke: var(--text-muted);
-	stroke-width: calc(1.2px * var(--line-scale, 1));
-	stroke-dasharray: calc(2px * var(--line-scale, 1)) calc(4px * var(--line-scale, 1));
+	stroke-width: 1.2;
+	stroke-dasharray: 2 4;
 	opacity: 0.75;
 }
 
@@ -5711,8 +5752,8 @@ table.matrix td {
 .ggroup-body {
 	fill: color-mix(in oklab, var(--group-ink) 6%, transparent);
 	stroke: var(--group-ink);
-	stroke-width: calc(1.5px * var(--line-scale, 1));
-	stroke-dasharray: calc(8px * var(--line-scale, 1)) calc(5px * var(--line-scale, 1));
+	stroke-width: 1.5;
+	stroke-dasharray: 8 5;
 }
 
 /* The band its name is in, which is what picks it up. Only the band and the
@@ -5775,13 +5816,13 @@ table.matrix td {
 	fill: color-mix(in oklab, var(--group-ink) 24%, var(--surface-2));
 }
 
-.ggroup.is-selected .ggroup-body { stroke: var(--select); stroke-width: calc(2.5px * var(--line-scale, 1)); }
+.ggroup.is-selected .ggroup-body { stroke: var(--select); stroke-width: 2.5; }
 .ggroup.is-selected .ggroup-head { fill: color-mix(in oklab, var(--select) 20%, transparent); }
 
 /* The group a dragged block would land in. */
 .ggroup.is-drop .ggroup-body {
 	stroke: var(--accent);
-	stroke-width: calc(3px * var(--line-scale, 1));
+	stroke-width: 3;
 	stroke-dasharray: none;
 	fill: color-mix(in oklab, var(--accent) 12%, transparent);
 }
@@ -5797,8 +5838,8 @@ table.matrix td {
 /* The same outline on both, the body's held below 25% with the other lines
    (see `is-far`) and the tab's drawn to scale at any zoom. */
 .gnode-group .gnode-body {
-	stroke-width: calc(1.5px * var(--line-scale, 1));
-	stroke-dasharray: calc(7px * var(--line-scale, 1)) calc(4px * var(--line-scale, 1));
+	stroke-width: 1.5;
+	stroke-dasharray: 7 4;
 }
 
 .gnode-group .ggroup-tab {
@@ -8079,7 +8120,7 @@ table.ix-table input { width: 130px; padding: 2px 6px; font-size: 11.5px; }
    block the inspector is showing. */
 .graph-svg.is-searching .gnode.is-match .gnode-body {
 	stroke: var(--series-4);
-	stroke-width: calc(2.5px * var(--line-scale, 1));
+	stroke-width: 2.5;
 }
 
 .graph-svg.is-searching .gnode.is-match.is-selected .gnode-body {
@@ -8088,15 +8129,15 @@ table.ix-table input { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 
 .graph-svg.is-searching .gedge.is-match .gedge-line {
 	stroke: var(--series-4);
-	stroke-width: calc(3px * var(--line-scale, 1));
+	stroke-width: 3;
 }
 
 /* --- influences, coloured by what they come from ------------------------- */
 
 .gedge-influence .gedge-line {
 	stroke: var(--text-muted);
-	stroke-width: calc(1.2px * var(--line-scale, 1));
-	stroke-dasharray: calc(2px * var(--line-scale, 1)) calc(4px * var(--line-scale, 1));
+	stroke-width: 1.2;
+	stroke-dasharray: 2 4;
 	opacity: 0.75;
 }
 
@@ -8727,7 +8768,7 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 }
 
 /* Its Begin and End, and the blocks that count and measure the chain. */
-.gnode.is-transport-part .gnode-body { stroke-dasharray: calc(6px * var(--line-scale, 1)) calc(3px * var(--line-scale, 1)); }
+.gnode.is-transport-part .gnode-body { stroke-dasharray: 6 3; }
 
 .insp-kind-transport {
 	background: color-mix(in oklab, var(--series-4) 18%, transparent);

@@ -33470,9 +33470,9 @@ test('a connection can be given a colour, a weight and a dash', async () => {
 	assert(/stroke: var\(--edge-own, var\(--edge\)\);/.test(css),
 		'the base rule does not read the connection\u2019s own colour');
 	// ...and the state rules keep the modeller's width rather than replacing it.
-	assert(/stroke-width: calc\(\(var\(--edge-own-width, 1\.8\) \+ 0\.8\) \* var\(--line-scale, 1\) \* 1px\);/.test(css),
+	assert(/stroke-width: calc\(\(var\(--edge-own-width, 1\.8\) \+ 0\.8\) \* 1px\);/.test(css),
 		'selecting a thick line makes it thin');
-	assert(/stroke-width: calc\(\(var\(--edge-own-width, 1\.8\) \+ 1\.4\) \* var\(--line-scale, 1\) \* 1px\);/.test(css),
+	assert(/stroke-width: calc\(\(var\(--edge-own-width, 1\.8\) \+ 1\.4\) \* 1px\);/.test(css),
 		'a linked thick line becomes thin');
 	// The arrowhead matches the line it ends -- with a marker of its own, not
 	// with SVG 2's `context-stroke`: that works on screen everywhere this
@@ -44804,6 +44804,83 @@ test('the diagram keeps in the document only what is in view, in the order it wa
 	assert(parent.children.length === 20, inDoc());
 });
 
+test('an influence arrow shown for the selection only is in the document only while the selection chooses it', async () => {
+	// With influences shown for the blocks selected, every arrow is drawn and
+	// kept, and those no block selected chooses stay out of the document --
+	// on a sub-system of three thousand lines, seven thousand arrows, two
+	// fifths of everything drawn, which hidden in the document still cost
+	// every zoom and every restyle. Here on stand-ins: the suite has no document.
+	const { GraphEditor, nodeBox } = await import('../src/ui/graph.js');
+	class Parent {
+		constructor() { this.children = []; }
+		insertBefore(el, ref) {
+			el.remove();
+			const at = ref ? this.children.indexOf(ref) : -1;
+			if (at < 0) this.children.push(el);
+			else this.children.splice(at, 0, el);
+			el.parentNode = this;
+		}
+	}
+	const made = (name, influence) => ({
+		name, dataset: influence ? { influence } : { edge: name }, parentNode: null,
+		remove() {
+			if (!this.parentNode) return;
+			this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1);
+			this.parentNode = null;
+		},
+	});
+	const layer = () => ({ parent: new Parent(), items: [], at: new Map() });
+	const g = Object.assign(Object.create(GraphEditor.prototype), {
+		camera: { x: 0, y: 0, k: 1 }, _size: { w: 600, h: 400 }, picked: new Set(), hooks: {},
+		root: { contains: () => false, classList: { contains: () => false, remove() {}, add() {} } },
+		_drawn: { node: layer(), edge: layer(), frame: layer() },
+		_chosenOnly: true,
+	});
+	const { parent } = g._drawn.edge;
+	const box = nodeBox({ x: 100, y: 100, w: 136, h: 54 });
+	// A line and three arrows, all in view, drawn as `_renderEdges` draws
+	// them: the line into the document, the arrows kept out.
+	const line = made('T1');
+	parent.insertBefore(line, null);
+	g._keep('edge', line, box);
+	const arrows = ['A->B', 'B->C', 'C->D'].map((n) => made(n, n));
+	for (const el of arrows) g._keep('edge', el, box, true);
+	const inDoc = () => parent.children.map((el) => el.name).join();
+	g._cull();
+	assert(inDoc() === 'T1', `nothing chosen, yet in the document: ${inDoc()}`);
+	// Chosen, an arrow comes in, in its own place among the rest.
+	const record = (el) => g._drawn.edge.at.get(el);
+	record(arrows[2]).chosen = true;
+	g._cull();
+	assert(inDoc() === 'T1,C->D', inDoc());
+	record(arrows[0]).chosen = true;
+	g._cull();
+	assert(inDoc() === 'T1,A->B,C->D', `not in the order drawn: ${inDoc()}`);
+	// A picture is of what the screen shows: not the arrow nothing chose.
+	const back = g._showEverything();
+	assert(inDoc() === 'T1,A->B,C->D', `a picture has an arrow the screen does not show: ${inDoc()}`);
+	back();
+	// Unchosen, out again; and with every influence shown, all of them in.
+	record(arrows[0]).chosen = false;
+	g._cull();
+	assert(inDoc() === 'T1,C->D', inDoc());
+	g._chosenOnly = false;
+	g._cull();
+	assert(inDoc() === 'T1,A->B,B->C,C->D', inDoc());
+	// An arrow drawn again keeps the choice of the one it replaces.
+	g._chosenOnly = true;
+	const fresh = made('C->D', 'C->D');
+	g._replace('edge', [arrows[2]], [fresh], box);
+	assert(record(fresh)?.arrow === true && record(fresh).chosen === true && fresh.parentNode === parent,
+		JSON.stringify({ arrow: record(fresh)?.arrow, chosen: record(fresh)?.chosen }));
+	// The selection says which, on the record `_cull` goes by.
+	const graph = (await import('node:fs')).readFileSync(new URL('../src/ui/graph.js', import.meta.url), 'utf8');
+	assert(/el\.classList\.toggle\('is-chosen', on\);\n(?:\t+\/\/.*\n)*\t+const it = kept\?\.get\(el\);\n\t+if \(it\) it\.chosen = on;/.test(graph),
+		'a selection does not note what it chooses for `_cull`');
+	assert(/const out = this\._chosenOnly && !!this\._drawn;\n\t+if \(!out\) this\.edgeLayer\.append\(g\);\n\t+this\._keep\('edge', g, entry\.box, out\);/.test(graph),
+		'the arrows are put into the document as they are drawn');
+});
+
 test('a line is bounded by its control points, and the map takes the shape of what it shows', async () => {
 	const { pathBox, meets } = await import('../src/ui/graph.js');
 	const { mapSize, mapFrame, within, mapWanted } = await import('../src/ui/canvasmap.js');
@@ -44872,8 +44949,8 @@ test('below 25% the lines keep the weight they have at 25%, and their arrowheads
 	// to nothing; drawn their whole width in pixels they were four times as
 	// heavy at 24% as at 26%, and with arrowheads sized by them, at a tenth
 	// the lines covered the blocks. So every width and dash they are drawn
-	// with is times `--line-scale` (a quarter out there), and the arrowheads
-	// are sized in the drawing's units out there instead of by their line.
+	// with has a twin out there at a quarter, and the arrowheads are sized in
+	// the drawing's units out there instead of by their line.
 	const { readFileSync } = await import('node:fs');
 	const css = readFileSync(new URL('../css/app.css', import.meta.url), 'utf8');
 	const graph = readFileSync(new URL('../src/ui/graph.js', import.meta.url), 'utf8');
@@ -44883,37 +44960,56 @@ test('below 25% the lines keep the weight they have at 25%, and their arrowheads
 		decls: Object.fromEntries(body.split(';').map((d) => d.trim()).filter(Boolean)
 			.map((d) => [d.slice(0, d.indexOf(':')).trim(), d.slice(d.indexOf(':') + 1).trim()])),
 	}));
-	// Every width and every dash on a block's outline, a line or a group's
-	// area, wherever it is set, times the scale, and as a length: a plain
-	// number comes back from Chrome as `calc(1.5px)`, which a picture would
-	// write into its file.
-	const scaled = /var\(--line-scale, 1\)/;
-	const dash = /^calc\(\d+(?:\.\d+)?px \* var\(--line-scale, 1\)\) calc\(\d+(?:\.\d+)?px \* var\(--line-scale, 1\)\)$/;
-	let widths = 0;
-	let dashes = 0;
-	for (const { sel, decls } of rules) {
-		if (!/\.(?:gnode-body|gedge-line|ggroup-body)(?![\w-])/.test(sel)) continue;
-		const w = decls['stroke-width'];
-		if (w != null) {
-			widths++;
-			assert(scaled.test(w) && /px/.test(w) && w.startsWith('calc('), `${sel}: stroke-width ${w}`);
-		}
-		const d = decls['stroke-dasharray'];
-		if (d != null) {
-			dashes++;
-			assert(d === 'none' || d === 'var(--edge-own-dash, none)' || dash.test(d), `${sel}: stroke-dasharray ${d}`);
-		}
-	}
-	assert(widths >= 20 && dashes >= 15, `${widths} widths and ${dashes} dashes: the scan found less than there is`);
-	// A line's own dash is written the same way.
-	assert(/\.map\(\(n\) => `calc\(\$\{n\}px \* var\(--line-scale, 1\)\)`\)/.test(graph), 'a line’s own dash is not scaled');
-	// Held at what it is at WORDS_ZOOM, set on the shapes and not the canvas.
-	const far = rules.find((r) => r.sel === '.graph-svg.is-far :is(.gnode-body, .gedge-line, .ggroup-body)');
 	const words = Number(graph.match(/const WORDS_ZOOM = ([\d.]+);/)[1]);
-	assert(far && far.decls['vector-effect'] === 'non-scaling-stroke' && Number(far.decls['--line-scale']) === words,
-		JSON.stringify(far));
-	assert(!rules.some((r) => /^\.graph-svg(?:\.is-far)?$/.test(r.sel) && '--line-scale' in r.decls),
-		'the scale is set on the canvas, and every change of it restyles the whole drawing');
+	const SHAPES = /\.(?:gnode-body|gedge-line|ggroup-body)(?![\w-])/;
+	const PROPS = ['stroke-width', 'stroke-dasharray'];
+	const sets = (r) => PROPS.some((p) => p in r.decls);
+	const farOut = (sel) => /(?:^|, )\.is-far /.test(sel) || sel.startsWith('.graph-svg.is-far');
+	const nearTo = rules.filter((r) => SHAPES.test(r.sel) && sets(r) && !farOut(r.sel));
+	const twins = rules.filter((r) => SHAPES.test(r.sel) && sets(r) && farOut(r.sel));
+	// Near to, plain values: a width read through `var()` is worked out again
+	// for every shape at every restyle, a quarter more for the whole drawing
+	// of a big sub-system. A line's own width and dash come in custom
+	// properties, and a width worked out is a length, since a plain number
+	// worked out comes back from Chrome as `calc(2.6px)`, which a picture
+	// would write into its file.
+	const PLAIN = /^(?:[\d.]+(?: [\d.]+)?|none|var\(--edge-own-width, [\d.]+\)|var\(--edge-own-dash, none\)|calc\(\(var\(--edge-own-width, [\d.]+\) \+ [\d.]+\) \* 1px\))$/;
+	for (const r of nearTo) {
+		for (const p of PROPS) if (p in r.decls) assert(PLAIN.test(r.decls[p]), `${r.sel}: ${p} ${r.decls[p]}`);
+	}
+	assert(!/--line-scale/.test(bare) && !/--line-scale/.test(graph), 'a width is still read through a scale');
+	// Each has its twin out there, in the same order -- so that out there the
+	// rule that wins is the twin of the one that wins near to -- one class
+	// heavier, and at a quarter.
+	const twinOf = (sel) => sel.split(', ')
+		.map((x) => (x.startsWith('.graph-svg') ? `.graph-svg.is-far${x.slice('.graph-svg'.length)}` : `.is-far ${x}`)).join(', ');
+	const quarter = (v) => {
+		if (v === 'none') return 'none';
+		if (v === 'var(--edge-own-dash, none)') return 'var(--edge-own-dash-far, none)';
+		const own = v.match(/^var\(--edge-own-width, ([\d.]+)\)$/);
+		if (own) return `calc(var(--edge-own-width, ${own[1]}) * ${words}px)`;
+		const more = v.match(/^calc\(\(var\(--edge-own-width, ([\d.]+)\) \+ ([\d.]+)\) \* 1px\)$/);
+		if (more) return `calc((var(--edge-own-width, ${more[1]}) + ${more[2]}) * ${words}px)`;
+		return v.split(' ').map((x) => Number(x) * words).join(' ');
+	};
+	const same = (a, b) => a === b || (/^[\d. ]+$/.test(a) && /^[\d. ]+$/.test(b)
+		&& a.split(' ').length === b.split(' ').length && a.split(' ').every((x, i) => Number(x) === Number(b.split(' ')[i])));
+	assert(nearTo.length === twins.length && nearTo.length >= 30, `${nearTo.length} rules near to, ${twins.length} out there`);
+	nearTo.forEach((r, i) => {
+		const t = twins[i];
+		assert(t.sel === twinOf(r.sel), `out there, ${t.sel} where ${twinOf(r.sel)} was wanted`);
+		for (const p of PROPS) {
+			assert((p in r.decls) === (p in t.decls), `${t.sel}: ${p} on one side only`);
+			if (p in r.decls) assert(same(t.decls[p], quarter(r.decls[p])), `${t.sel}: ${p} ${t.decls[p]}, wanted ${quarter(r.decls[p])}`);
+		}
+	});
+	// Not scaled out there; and a line's own dash written at a quarter too.
+	const farRule = rules.find((r) => r.sel === '.graph-svg.is-far :is(.gnode-body, .gedge-line, .ggroup-body)');
+	assert(farRule && farRule.decls['vector-effect'] === 'non-scaling-stroke' && Object.keys(farRule.decls).length === 1,
+		JSON.stringify(farRule));
+	assert(/line\.style\.setProperty\('--edge-own-dash', dash\);/.test(graph)
+		&& /line\.style\.setProperty\('--edge-own-dash-far',\n\t+dash\.split\(' '\)\.map\(\(n\) => Number\(n\) \* WORDS_ZOOM\)\.join\(' '\)\);/.test(graph),
+		'a line’s own dash has no quarter for out there');
 	// A line's width does not ease: crossing 25% it would flash at its whole
 	// width in pixels, and a picture would read it half-way.
 	const line = rules.find((r) => r.sel === '.gedge-line');
@@ -44924,7 +45020,7 @@ test('below 25% the lines keep the weight they have at 25%, and their arrowheads
 	const [, farLine, farInfluence] = graph.match(/const ARROW_FAR = \{ line: ([\d.]+), influence: ([\d.]+) \};/);
 	const lineWidth = Number(line.decls['stroke-width'].match(/var\(--edge-own-width, ([\d.]+)\)/)[1]);
 	const influence = rules.find((r) => r.sel === '.gedge-influence .gedge-line' && r.decls['stroke-width']);
-	const influenceWidth = Number(influence.decls['stroke-width'].match(/calc\(([\d.]+)px/)[1]);
+	const influenceWidth = Number(influence.decls['stroke-width']);
 	assert(Math.abs(Number(farLine) - arrow * lineWidth) < 1e-9
 		&& Math.abs(Number(farInfluence) - arrow * influenceWidth) < 1e-9,
 		`${farLine} and ${farInfluence} for lines ${lineWidth} and ${influenceWidth} wide`);
@@ -46357,7 +46453,8 @@ test('influences reach the blocks that read the model through settings, and show
 	const css = readFileSync(new URL('../css/app.css', import.meta.url), 'utf8');
 	assert(/label: 'Influences',\n\t+hint: ed\.influenceMode\(this\.project\),\n\t+items: ed\.INFLUENCE_MODES\.map/.test(graph), 'no menu of three');
 	assert(/this\.root\.classList\.toggle\('shows-chosen-influences', influence === 'selected'\);/.test(graph), 'the mode is not on the canvas');
-	assert(/const chosen = new Set\(this\.picked\);/.test(graph) && /el\.classList\.toggle\('is-chosen', \[\.\.\.chosen\]\.some\(\(n\) => this\._touches\(el, n\)\)\);/.test(graph),
+	assert(/const chosen = new Set\(this\.picked\);/.test(graph)
+		&& /const on = \[\.\.\.chosen\]\.some\(\(n\) => this\._touches\(el, n\)\);\n\t+el\.classList\.toggle\('is-chosen', on\);/.test(graph),
 		'the selection does not say which are seen');
 	assert(/\.graph-svg\.shows-chosen-influences \.gedge-influence:not\(\.is-chosen\) \{ display: none; \}/.test(css), 'the others are not hidden');
 });
