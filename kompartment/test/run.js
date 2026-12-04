@@ -46123,8 +46123,18 @@ test('the wheel zooms the grid at the diagram’s rate, and a drag on its empty 
 	const empty = /function isEmptySpace\(host, ev\) \{([\s\S]*?)\n\}/.exec(matrix)?.[1] ?? '';
 	assert(/t\.closest\('button, a, input, select, textarea, \.matrix-zoom'\)/.test(empty)
 		&& /t\.classList\.contains\('is-crowded'\)/.test(empty), 'a drag from a tile or a scrollbar pans');
-	assert(/#panel-matrix\.is-panning,\n#panel-matrix\.is-panning \* \{ cursor: grabbing; \}/.test(css),
+	// The hand closes over the whole panel, on an element laid over it for the
+	// pan (`shieldOver`), not a class on the panel: the cursor is inherited,
+	// and the class restyled every cell of the grid as the pan began and ended.
+	assert(/drag\.moved = true;\n\t+drag\.shield = shieldOver\(host\);/.test(pan)
+		&& /drag\.shield\?\.remove\(\);\n\t+drag = null;/.test(pan) && !/classList/.test(pan),
 		'the hand does not close while the grid moves');
+	assert(/\.matrix-shield \{\n\tposition: fixed;\n\tz-index: \d+;\n\tcursor: grabbing;\n\tuser-select: none;\n\}/.test(css)
+		&& !/#panel-matrix\.is-(?:panning|arranging)/.test(css), 'the hand is still a class on the panel');
+	const shield = /function shieldOver\(host\) \{([\s\S]*?)\n\}/.exec(matrix)?.[1] ?? '';
+	assert(/const r = host\.getBoundingClientRect\(\);/.test(shield) && /r\.left \+ host\.clientLeft/.test(shield)
+		&& /host\.clientWidth/.test(shield) && /host\.append\(shield\);/.test(shield),
+		'the hand is not laid over the panel\u2019s inside, in the panel');
 
 	// Wired once, whatever the number of redraws, and an edit's redraw leaves
 	// the grid where it was scrolled.
@@ -46269,8 +46279,13 @@ test('a tile on the grid’s diagonal is dragged along it among its neighbours, 
 	const draws = /function drawMatrix\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
 	assert(/onArrange: \(label\) => \{\n\t\t\tmodelChanged\(\{ layoutOnly: true, label \}\);\n\t\t\tdrawMatrix\(\);\n\t\t\},/.test(draws),
 		'an arrangement is not a layout edit, or is never drawn');
-	for (const rule of [/#panel-matrix\.is-arranging \* \{ cursor: grabbing; user-select: none; \}/,
-		/\.matrix-block\.is-dragged \{ opacity: [\d.]+; \}/, /\.matrix-drop \{\n\tposition: fixed;/,
+	// The hand over the panel while a tile is carried, as for a pan, and no
+	// text picked up on the way -- which was `user-select: none` on every cell.
+	assert(/d\.shield = shieldOver\(host\);/.test(matrix) && /d\.shield\?\.remove\(\);\n\t+d\.shield = null;/.test(matrix)
+		&& /window\.addEventListener\('selectstart', noText, true\);/.test(matrix)
+		&& /window\.removeEventListener\('selectstart', noText, true\);/.test(matrix),
+		'a carried tile has no hand, or picks up text');
+	for (const rule of [/\.matrix-block\.is-dragged \{ opacity: [\d.]+; \}/, /\.matrix-drop \{\n\tposition: fixed;/,
 		/\.matrix-ghost \{\n\tposition: fixed;/]) {
 		assert(rule.test(css), `no ${rule}`);
 	}

@@ -31,6 +31,10 @@ Checked with real presses, drags and keys:
   - the margin's right-click puts the model's own order back;
   - on a grid larger than its panel, a drag held near the panel's bottom edge
     scrolls the grid;
+  - while a tile is carried, or the grid is panned from its empty space, the
+    closed hand is an element laid exactly over the panel's inside, under the
+    pointer, gone when the gesture ends; and no restyle in the pan or the
+    carry touches as much as a tenth of the grid (counted from a trace);
   - and that the page raised nothing.
 
 Serve the repository and start headless Chrome (the recipe is in README.md),
@@ -83,8 +87,25 @@ SHOWN = """JSON.stringify({
     const r = n.getBoundingClientRect(); return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)]; }),
   ghost: document.querySelector('.matrix-ghost')?.textContent ?? null,
   faint: [...document.querySelectorAll('#panel-matrix .is-dragged')].map((b) => b.dataset.name),
-  arranging: document.querySelector('#panel-matrix').classList.contains('is-arranging'),
+  shield: SHIELD(),
 })"""
+# The element a gesture's cursor is on: whether it lies exactly over the
+# panel's inside, and its cursor.
+SHIELD_FN = """() => { const s = document.querySelector('#panel-matrix > .matrix-shield'); if (!s) return null;
+  const p = document.querySelector('#panel-matrix'); const r = p.getBoundingClientRect(); const q = s.getBoundingClientRect();
+  return { cursor: getComputedStyle(s).cursor, covers: Math.abs(q.left - (r.left + p.clientLeft)) < 1
+    && Math.abs(q.top - (r.top + p.clientTop)) < 1 && Math.abs(q.width - p.clientWidth) < 1
+    && Math.abs(q.height - p.clientHeight) < 1 }; }"""
+SHOWN = SHOWN.replace('SHIELD()', '(' + SHIELD_FN + ')()')
+# A press on the grid's empty space: a point inside the panel on nothing that
+# is a control.
+EMPTY = """(() => { const host = document.querySelector('#panel-matrix'); const r = host.getBoundingClientRect();
+  for (let y = r.y + 40; y < r.y + host.clientHeight - 20; y += 9) for (let x = r.x + 20; x < r.x + host.clientWidth - 20; x += 11) {
+    const t = document.elementFromPoint(x, y);
+    if (!t || !host.contains(t) || t.closest('button, a, input, select, textarea, .matrix-zoom')
+        || t.classList.contains('is-crowded')) continue;
+    return [x, y]; }
+  return null; })()"""
 
 
 async def main():
@@ -248,7 +269,8 @@ async def main():
         seen = json.loads(await drag(start, end, during=lambda: ev(SHOWN)))
         lines = seen['lines']
         crossing = len(lines) == 2 and any(h == 2 for (_, _, _, h) in lines) and any(w == 2 for (_, _, w, _) in lines)
-        check(crossing and seen['ghost'] == 'C' and seen['faint'] == ['C'] and seen['arranging'],
+        check(crossing and seen['ghost'] == 'C' and seen['faint'] == ['C'] and seen['shield']
+              and seen['shield']['covers'] and seen['shield']['cursor'] == 'grabbing',
               'during the drag: %s' % seen)
         # The cross, and the dot on it, are at the top-left corner of A's
         # square, where C goes.
@@ -270,7 +292,7 @@ async def main():
           return [name(td.parentElement.rowIndex), name(td.cellIndex)]; })()""")
         check(cell == ['B', 'C'], 'BC is in the row and column of %s' % cell)
         left = await ev("document.querySelectorAll('.matrix-drop, .matrix-ghost, #panel-matrix .is-dragged').length")
-        check(left == 0 and not await ev("document.querySelector('#panel-matrix').classList.contains('is-arranging')"),
+        check(left == 0 and not await ev("!!document.querySelector('#panel-matrix > .matrix-shield')"),
               '%d pieces of the drag are left on the page' % left)
 
         # --- undo -------------------------------------------------------------
@@ -378,6 +400,76 @@ async def main():
         await asyncio.sleep(0.3)
         check(top1 > top0 and (await ev(ORDER))[:3] == ['K00', 'K01', 'K02'],
               'held at the bottom edge the grid scrolled from %s to %s; order %s' % (top0, top1, (await ev(ORDER))[:3]))
+
+        # --- a pan and a carry restyle almost nothing of the grid ---------------------
+        # A gesture's closed hand is an element over the panel for as long as it
+        # lasts. It was a class on the panel, with a rule for everything in it,
+        # and the cursor is inherited: every cell of the grid was restyled at the
+        # start of the gesture and again at its end, 358,000 on a big sub-system.
+        # The largest restyle in the gesture is what is counted: a carry also
+        # restyles its own marks at every frame, which is as it should be.
+        async def styled_by(gesture):
+            await cmd('Tracing.start', {'transferMode': 'ReportEvents', 'traceConfig': {
+                'includedCategories': ['devtools.timeline', 'disabled-by-default-devtools.timeline']}}, session)
+            out = await gesture()
+            counter[0] += 1
+            await bws.send(json.dumps({'id': counter[0], 'method': 'Tracing.end', 'params': {}, 'sessionId': session}))
+            events = []
+            while True:
+                m = json.loads(await bws.recv())
+                if m.get('method') == 'Tracing.dataCollected':
+                    events.extend(m['params']['value'])
+                elif m.get('method') == 'Tracing.tracingComplete':
+                    break
+            return out, max([(e.get('args') or {}).get('elementCount') or 0
+                             for e in events if e.get('name') == 'UpdateLayoutTree'] or [0])
+
+        grid = await ev("document.querySelector('#panel-matrix').querySelectorAll('*').length")
+        spot = await ev(EMPTY)
+
+        async def pan():
+            if not spot:
+                return None
+            await mouse('mouseMoved', *spot)
+            await mouse('mousePressed', *spot, 1)
+            for i in range(1, 9):
+                await mouse('mouseMoved', spot[0] - 8 * i, spot[1] - 5 * i, 1)
+                await asyncio.sleep(0.03)
+            at = [spot[0] - 64, spot[1] - 40]
+            during = await ev('(%s)()' % SHIELD_FN)
+            if during:
+                during['over'] = await ev("""(() => document.elementFromPoint(%r, %r)
+                  === document.querySelector('#panel-matrix > .matrix-shield'))()""" % tuple(at))
+            await mouse('mouseReleased', *at, 0)
+            await asyncio.sleep(0.3)
+            return {'during': during, 'after': await ev("!!document.querySelector('#panel-matrix > .matrix-shield')")}
+        panned, restyled = await styled_by(pan)
+        check(panned and panned['during'] and panned['during']['covers'] and panned['during']['over']
+              and panned['during']['cursor'] == 'grabbing' and not panned['after'],
+              'a pan of the grid: %s' % panned)
+        check(restyled < grid / 10, 'a pan restyled %d elements at once, of a grid of %d' % (restyled, grid))
+        await ev("(() => { const p = document.querySelector('#panel-matrix'); p.scrollTop = 0; p.scrollLeft = 0; return true; })()")
+        await asyncio.sleep(0.2)
+        start = await centre(TILE % json.dumps('K01'))
+
+        async def carry():
+            # Carried down a little and back to where it was: nothing moves.
+            if not start:
+                return None
+            began = None
+            await mouse('mouseMoved', *start)
+            await mouse('mousePressed', *start, 1)
+            for i in list(range(1, 7)) + list(range(5, -1, -1)):
+                await mouse('mouseMoved', start[0] + i, start[1] + 5 * i, 1)
+                await asyncio.sleep(0.03)
+                if i == 6:
+                    began = await ev('!!document.querySelector(".matrix-ghost")')
+            await mouse('mouseReleased', *start, 0)
+            await asyncio.sleep(0.35)
+            return {'began': began, 'order': (await ev(ORDER))[:3]}
+        carried, restyled = await styled_by(carry)
+        check(carried and carried['began'] and carried['order'] == ['K00', 'K01', 'K02'] and restyled < grid / 10,
+              'a tile carried and put back restyled %d elements at once, of a grid of %d: %s' % (restyled, grid, carried))
 
         errors = await ev('window.__errors')
         check(not errors, 'the page raised: %s' % errors)

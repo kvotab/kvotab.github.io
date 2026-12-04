@@ -307,6 +307,33 @@ function wireWheel(host) {
 const PAN_SLACK = 4;
 
 /**
+ * A gesture's cursor over the grid while it lasts -- the closed hand of a
+ * pan, and of a tile carried along the diagonal: one element over the
+ * panel's inside, fixed where the panel is on the window, put in when the
+ * gesture starts and taken out when it ends.
+ *
+ * Not a class on the panel. The cursor is inherited, and the tiles have hands
+ * of their own that a rule for everything in the panel had to override, so
+ * the class restyled every cell of the grid at the start of the gesture and
+ * again at its end -- 358,000 elements on a sub-system of seven hundred
+ * blocks unfolded, the best part of a second each way. Nothing a gesture does
+ * asks what is under the pointer -- the panel holds the pointer, and a drop
+ * is found from where the rows are (`slotsAt`) -- so the element takes
+ * nothing from it. Inside the panel, so that the wheel over it still reaches
+ * the panel's zoom.
+ */
+function shieldOver(host) {
+	const r = host.getBoundingClientRect();
+	const shield = el('div', { className: 'matrix-shield', 'aria-hidden': 'true' });
+	shield.style.left = `${r.left + host.clientLeft}px`;
+	shield.style.top = `${r.top + host.clientTop}px`;
+	shield.style.width = `${host.clientWidth}px`;
+	shield.style.height = `${host.clientHeight}px`;
+	host.append(shield);
+	return shield;
+}
+
+/**
  * A drag on the grid's empty space moves it.
  *
  * What the wheel did before it zoomed, and what a drag on the diagram's empty
@@ -343,7 +370,7 @@ function wirePan(host) {
 		if (!drag.moved) {
 			if (Math.hypot(dx, dy) < PAN_SLACK) return;
 			drag.moved = true;
-			host.classList.add('is-panning');
+			drag.shield = shieldOver(host);
 		}
 		host.scrollLeft = drag.left - dx;
 		host.scrollTop = drag.top - dy;
@@ -351,8 +378,8 @@ function wirePan(host) {
 	const end = (ev) => {
 		if (!drag || ev.pointerId !== drag.id) return;
 		const clicked = ev.type === 'pointerup' && !drag.moved && !drag.middle;
+		drag.shield?.remove();
 		drag = null;
-		host.classList.remove('is-panning');
 		const view = views.get(host);
 		if (clicked && view?.selection) view.hooks.onSelect?.(null);
 	};
@@ -505,7 +532,15 @@ function wireArrange(host) {
 		window.addEventListener('pointerup', up, true);
 		window.addEventListener('pointercancel', cancel, true);
 		window.addEventListener('keydown', escape, true);
+		window.addEventListener('selectstart', noText, true);
 	});
+
+	// Nothing on the page is picked up as text while a tile is carried. This
+	// was `user-select: none` on everything in the panel, which restyled the
+	// whole grid as the cursor did (see `shieldOver`).
+	function noText(ev) {
+		ev.preventDefault();
+	}
 
 	// A place at a time from the keyboard, on the tile that has the focus: up
 	// is before the neighbour above it, down after the one below.
@@ -571,6 +606,7 @@ function wireArrange(host) {
 		window.removeEventListener('pointerup', up, true);
 		window.removeEventListener('pointercancel', cancel, true);
 		window.removeEventListener('keydown', escape, true);
+		window.removeEventListener('selectstart', noText, true);
 		if (drag) unshow(drag);
 		drag = null;
 	}
@@ -578,7 +614,7 @@ function wireArrange(host) {
 	function begin(d) {
 		d.moving = true;
 		try { host.setPointerCapture(d.pointer); } catch { /* already let go */ }
-		host.classList.add('is-arranging');
+		d.shield = shieldOver(host);
 		const unit = d.plan.units[d.plan.self];
 		d.faint = [];
 		for (let i = unit.from; i <= unit.to; i++) {
@@ -620,7 +656,8 @@ function wireArrange(host) {
 		d.ghost = d.across = d.down = d.point = null;
 		for (const t of d.faint ?? []) t.classList.remove('is-dragged');
 		d.faint = null;
-		host.classList.remove('is-arranging');
+		d.shield?.remove();
+		d.shield = null;
 		try {
 			if (host.hasPointerCapture(d.pointer)) host.releasePointerCapture(d.pointer);
 		} catch { /* the pointer is gone */ }

@@ -8302,6 +8302,17 @@ still put on the canvas (`is-connecting`, `is-far`, `is-searching`, `has-grid`,
 itself, and none is followed by `*` anywhere; a run.js test holds the
 stylesheet to both.
 
+The transfer grid does the same for its pan and for a tile carried along the
+diagonal (`shieldOver` in src/ui/matrix.js): an element fixed over the panel's
+inside, put into the panel -- so that the wheel over it still reaches the
+grid's zoom -- when the gesture starts and taken out when it ends. Its
+`is-panning` and `is-arranging`, with `*` rules for every cell, restyled the
+whole grid each way: 358,000 elements on a sub-system of seven hundred blocks
+unfolded, close to half a second at the start and again at the end. A carry's
+drop is found from where the rows are (`slotsAt`), so the element takes nothing
+from it, and no text is picked up on the way (`selectstart` refused for the
+length of the press), which was `user-select: none` on every cell.
+
 ### How far out
 
 `_minZoom` is 25%, or, on a sub-system too big to be seen whole at 25%, half

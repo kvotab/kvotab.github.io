@@ -1499,7 +1499,7 @@ changed, 15 of its checks fail.
 
 Kompartment's transfer grid, arranged by hand.
 
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-matrix-arrange.py    # expect 16/16
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-matrix-arrange.py    # expect 19/19
 
 A block's tile on the Matrix tab's diagonal, or a sub-system's, is dragged
 along the diagonal to another place among the blocks and sub-systems of its
@@ -1519,10 +1519,16 @@ on it; a tile's right-click starts with Move up (off on the first tile) and
 Move down, which moves it; inside an unfolded sub-system a block moves among
 its own neighbours and a drag towards the top of the grid leaves it first among
 them; the places are in the model's JSON under `layout`; the margin's
-right-click puts the model's own order back; and on a grid of thirty
-compartments a drag held near the panel's bottom edge scrolls it. Against the
-code before the grid could be arranged, 11 of its 15 checks fail (the check of
-where the cross is drawn needs a cross to look at).
+right-click puts the model's own order back; on a grid of thirty
+compartments a drag held near the panel's bottom edge scrolls it; and while a
+tile is carried, or the grid is panned from its empty space, the closed hand is
+an element laid exactly over the panel's inside (`shieldOver`), under the
+pointer and gone at the end, and no restyle in the pan or in a carry touches a
+tenth of the grid (the largest, from a trace of each). Against the code before
+the grid could be arranged, 11 of its 15 checks then fail (the check of where
+the cross is drawn needs a cross to look at); against the code with the hand as
+a class on the panel, the four checks of the hand fail, the pan and the carry
+each restyling the whole grid at once.
 
 A model is pasted into the JSON tab with the tab open, and Apply clicked only
 once it is on: it stays off until the text has been checked, and a click
