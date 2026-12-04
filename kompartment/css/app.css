@@ -434,6 +434,20 @@ button.ghost { background: transparent; }
 
 /* --- layout ------------------------------------------------------------ */
 
+/* The splitters' numbers, kept to the elements that read them: the left
+   panel's width (`main`'s columns, and the panel's own label column) and the
+   two shares of the panel's height (each section's own `flex-grow`). A
+   custom property set on a parent is inherited by everything under it, and
+   a splitter changes these at every move of the pointer: on `#app` the width
+   restyled the whole page at every move -- every cell of an unfolded
+   transfer grid -- and on the panel the shares everything in it. Not
+   inherited, each is set on its readers (`applyPanes`, `applySplit` in
+   app.js), and a move restyles those and nothing under them. A browser
+   without `@property` inherits them, as before: slower, and the same. */
+@property --left-w { syntax: '*'; inherits: false; }
+@property --tree-share { syntax: '*'; inherits: false; }
+@property --info-share { syntax: '*'; inherits: false; }
+
 main {
 	display: grid;
 	/* The left panel, the grip that sizes it, and everything else.
@@ -2897,9 +2911,19 @@ progress { width: 130px; height: 6px; }
 }
 
 /* While the line is being dragged the pointer leaves it, and a cursor that
-   reverts halfway through looks like the drag has been dropped. */
-body.is-splitting,
-body.is-splitting * { cursor: ns-resize !important; }
+   reverts halfway through looks like the drag has been dropped: the resize
+   cursor is on an element over the whole window for as long as the drag
+   lasts (`dragShield` in app.js), above everything. Never a class on the
+   body, whose cursor every element of the page inherits. */
+.drag-shield {
+	position: fixed;
+	inset: 0;
+	z-index: 2147483000;
+}
+
+.drag-shield.is-rows { cursor: ns-resize; }
+
+.drag-shield.is-cols { cursor: col-resize; }
 
 /* --- the two side panels: their width, and whether they are there ------- */
 
@@ -3013,9 +3037,6 @@ body.is-splitting * { cursor: ns-resize !important; }
 	transform: none;
 }
 
-/* The horizontal cursor, for the same reason the vertical one is forced. */
-body.is-splitting-x,
-body.is-splitting-x * { cursor: col-resize !important; }
 
 /* The selection line, when the diagram holds more than one block. */
 /* The foot of the panel: what is selected, under everything that shows it.

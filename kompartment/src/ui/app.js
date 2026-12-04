@@ -863,6 +863,25 @@ let appSampleWanted = false;
 
 const $ = (sel) => document.querySelector(sel);
 
+/**
+ * A drag's cursor over the whole window for as long as the drag lasts: one
+ * element on top of everything, put in at the press and taken out at the
+ * release, for the two splitters -- `rows` for the divider between the tree
+ * and the Information view, `cols` for a side panel's edge.
+ *
+ * Not a class on the body. The cursor is inherited, and a rule for every
+ * element to override their own cursors restyled the whole page as the drag
+ * began and again as it ended: with an unfolded transfer grid open, 358,000
+ * elements each way. The splitter holds the pointer meanwhile, so nothing is
+ * taken from it.
+ */
+function dragShield(kind) {
+	const shield = document.createElement('div');
+	shield.className = `drag-shield is-${kind}`;
+	document.body.append(shield);
+	return shield;
+}
+
 const put = (node, ...kids) => {
 	for (const k of kids.flat()) {
 		if (k == null || k === false) continue;
@@ -5641,9 +5660,11 @@ function applySplit() {
 	const rail = $('#sidebar');
 	if (!rail) return;
 	// The panes are flex items with a basis of zero, so these two numbers are
-	// simply the ratio they divide the free space in.
-	rail.style.setProperty('--tree-share', String(Math.round(state.split * 1000)));
-	rail.style.setProperty('--info-share', String(Math.round((1 - state.split) * 1000)));
+	// simply the ratio they divide the free space in. Each on the section that
+	// reads it, since neither is inherited (`@property` in app.css): on the
+	// panel, a move of the divider restyled everything in it.
+	$('#blocklist')?.style.setProperty('--tree-share', String(Math.round(state.split * 1000)));
+	$('#info')?.style.setProperty('--info-share', String(Math.round((1 - state.split) * 1000)));
 	$('#rail-split')?.setAttribute('aria-valuenow', String(Math.round(state.split * 100)));
 }
 
@@ -5688,10 +5709,12 @@ function wireRailSplit() {
 			setSplit((from.tree + (ev.clientY - from.y)) / from.room, from.room);
 		}
 	};
+	let shield = null;
 	const stop = (ev) => {
 		from = null;
 		bar.classList.remove('is-dragging');
-		document.body.classList.remove('is-splitting');
+		shield?.remove();
+		shield = null;
 		if (bar.hasPointerCapture?.(ev.pointerId)) bar.releasePointerCapture(ev.pointerId);
 	};
 	bar.addEventListener('pointerdown', (ev) => {
@@ -5701,7 +5724,8 @@ function wireRailSplit() {
 		bar.classList.add('is-dragging');
 		// The cursor has to stay a resize cursor over whatever it passes over,
 		// or a drag that leaves the handle looks like it has been dropped.
-		document.body.classList.add('is-splitting');
+		shield?.remove();
+		shield = dragShield('rows');
 		ev.preventDefault();
 	});
 	bar.addEventListener('pointermove', move);
@@ -5785,8 +5809,12 @@ function applyPanes() {
 		const applies = true;
 		// Folded away it is nought wide *and* `hidden`: the width alone would
 		// leave its contents laid out in a column of no width, which is a
-		// column of overflow rather than a panel that is gone.
-		app.style.setProperty(spec.width, `${width}px`);
+		// column of overflow rather than a panel that is gone. Set on the two
+		// elements whose own rules read it -- `main`, whose columns it is, and
+		// the panel -- since it is not inherited (see `@property --left-w` in
+		// app.css): on a parent, every element under it was restyled at every
+		// move of the splitter, an unfolded transfer grid's every cell.
+		for (const reader of [$('main'), $(spec.panel)]) reader?.style.setProperty(spec.width, `${width}px`);
 		const panel = $(spec.panel);
 		if (panel) panel.hidden = !pane.shown || !applies;
 
@@ -5867,13 +5895,15 @@ function wirePaneSplits() {
 		// the diagram: the line then moves exactly as far as the pointer does,
 		// whatever padding and borders sit between them.
 		let from = null;
+		let shield = null;
 		const move = (ev) => {
 			if (from) setPaneWidth(side, from.width + sign * (ev.clientX - from.x));
 		};
 		const stop = (ev) => {
 			from = null;
 			grip.classList.remove('is-dragging');
-			document.body.classList.remove('is-splitting-x');
+			shield?.remove();
+			shield = null;
 			if (grip.hasPointerCapture?.(ev.pointerId)) grip.releasePointerCapture(ev.pointerId);
 		};
 		grip.addEventListener('pointerdown', (ev) => {
@@ -5882,7 +5912,8 @@ function wirePaneSplits() {
 			from = { x: ev.clientX, width: state.panes[side].width };
 			grip.setPointerCapture(ev.pointerId);
 			grip.classList.add('is-dragging');
-			document.body.classList.add('is-splitting-x');
+			shield?.remove();
+			shield = dragShield('cols');
 			ev.preventDefault();
 		});
 		grip.addEventListener('pointermove', move);

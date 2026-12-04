@@ -5835,8 +5835,9 @@ touch. Rebuilding three thousand tree rows on every keystroke is the thing that
 division exists to avoid.
 
 The tree/Information divider writes its shares as custom properties on the
-element those two are children of, so `applySplit` had to move from `#rail` to
-`#sidebar`.
+two sections that read them (`--tree-share` on `#blocklist`, `--info-share` on
+`#info`), which are not inherited, so a move of it restyles those two and
+nothing in them: see *A gesture restyles nothing*.
 
 And the height had to be shared. `#sidebar` is a flex column: `#sb-top` takes
 the height it needs, capped at 42% so a model with every section open cannot
@@ -8312,6 +8313,21 @@ unfolded, close to half a second at the start and again at the end. A carry's
 drop is found from where the rows are (`slotsAt`), so the element takes nothing
 from it, and no text is picked up on the way (`selectstart` refused for the
 length of the press), which was `user-select: none` on every cell.
+
+The two splitters -- the left panel's edge and the divider between the tree
+and the Information view -- likewise. Their cursor is an element over the
+whole window for the drag (`dragShield` in app.js, `.drag-shield.is-cols` and
+`.is-rows`), where it was a class on the body with a rule for every element of
+the page. And the numbers they change at every move of the pointer are
+registered as not inherited (`@property --left-w`, `--tree-share`,
+`--info-share`, all `syntax: '*'`, so an unset one still takes its `var()`
+fallback) and set on the elements whose own rules read them: the width on
+`main`, whose columns it is, and on `#sidebar`, whose label column follows it;
+the shares on the two sections. The width on `#app` restyled the whole page at
+every move -- with an unfolded transfer grid open, 359,000 elements a move, six
+seconds over a short drag; now a move restyles the panel's 560. A run.js test
+holds the sheet's readers of the three to those four elements. A browser
+without `@property` inherits them as it did: slower, and the same.
 
 ### How far out
 

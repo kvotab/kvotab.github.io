@@ -44929,6 +44929,45 @@ test('a drag on the empty canvas keeps the selection, a click there clears it, a
 	assert(g.drag.kind === 'node', 'the middle button took over a drag');
 });
 
+test('a splitter’s drag restyles only what it moves: its numbers are not inherited, and its cursor is an element over the window', async () => {
+	// The left panel's width was a custom property on `#app`, inherited by
+	// every element of the page and changed at every move of the panel's
+	// edge: with an unfolded transfer grid open, 358,000 elements restyled at
+	// every move, six seconds over a short drag. The divider in the panel set
+	// its shares on the panel, and both splitters closed their cursor with a
+	// class on the body and a rule for every element of the page.
+	const { readFileSync } = await import('node:fs');
+	const css = readFileSync(new URL('../css/app.css', import.meta.url), 'utf8');
+	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
+	const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');
+	for (const name of ['--left-w', '--tree-share', '--info-share']) {
+		assert(new RegExp(`@property ${name} \\{ syntax: '\\*'; inherits: false; \\}`).test(bare), `${name} is inherited`);
+	}
+	// Each is set on the elements whose own rules read it, and on nothing
+	// above them...
+	assert(/for \(const reader of \[\$\('main'\), \$\(spec\.panel\)\]\) reader\?\.style\.setProperty\(spec\.width, `\$\{width\}px`\);/.test(app)
+		&& !/app\.style\.setProperty\(spec\.width/.test(app), 'the width is not set on its readers');
+	assert(/\$\('#blocklist'\)\?\.style\.setProperty\('--tree-share', /.test(app)
+		&& /\$\('#info'\)\?\.style\.setProperty\('--info-share', /.test(app)
+		&& !/rail\.style\.setProperty\('--(?:tree|info)-share'/.test(app), 'the shares are not on their sections');
+	// ...and those are all that read them: `main`'s columns, the panel's
+	// label column, and the two sections' shares (`#blocklist` is
+	// `.rail-blocks`, `#info` is `.rail-info`).
+	const readers = [...bare.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+		.filter(([, , body]) => /var\(--(?:left-w|tree-share|info-share)\b/.test(body))
+		.map(([, sel]) => sel.trim().replace(/\s+/g, ' '));
+	assert(readers.join('|') === 'main|#sidebar|.rail-blocks|.rail-info', `read by ${readers.join(', ')}`);
+	// The cursor of a drag: an element over the window, not a class on the
+	// body -- nothing in the sheet follows a class on the body with `*`.
+	assert(!/body\.[\w-]+ \*/.test(bare), 'a class on the body restyles the whole page');
+	assert(/\.drag-shield \{\n\tposition: fixed;\n\tinset: 0;\n\tz-index: \d+;\n\}/.test(bare)
+		&& /\.drag-shield\.is-rows \{ cursor: ns-resize; \}/.test(bare)
+		&& /\.drag-shield\.is-cols \{ cursor: col-resize; \}/.test(bare), 'the splitters’ cursors are gone');
+	assert(/shield = dragShield\('rows'\);/.test(app) && /shield = dragShield\('cols'\);/.test(app)
+		&& (app.match(/shield\?\.remove\(\);\n\t+shield = null;/g) ?? []).length === 2,
+		'a splitter without its cursor, or one that leaves it behind');
+});
+
 test('a line is bounded by its control points, and the map takes the shape of what it shows', async () => {
 	const { pathBox, meets } = await import('../src/ui/graph.js');
 	const { mapSize, mapFrame, within, mapWanted } = await import('../src/ui/canvasmap.js');

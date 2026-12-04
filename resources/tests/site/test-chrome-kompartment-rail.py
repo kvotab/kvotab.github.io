@@ -23,6 +23,11 @@ Checked with real presses, on a model of two sub-systems:
     is still marked on it;
   - an edit that adds a block draws the tree again, with its row, and the
     Information view of the block it reads lists it under Used by;
+  - the panel's edge and the divider in it move by as much as the pointer,
+    with the resize cursor on an element over the whole window meanwhile,
+    gone at the release; the width and the shares are on the elements that
+    read them and reach nothing under them, and no restyle in either drag
+    touches half the page (counted from a trace);
   - and that the page raised nothing.
 
 Serve the repository and start headless Chrome (the recipe is in README.md),
@@ -265,6 +270,71 @@ async def main():
         check(drawn and drawn['kept'] is None and reader is not None and 'Used by' in info and 'Reader' in info,
               'after an edit: the row %s, the new row %s, Used by in the Information view: %s'
               % (drawn, reader, ('Used by' in info, 'Reader' in info)))
+
+        # --- the splitters restyle only what they move ------------------------------------------------
+        # The panel's width was on `#app`, inherited by every element of the
+        # page and changed at every move of its edge; the shares were on the
+        # panel; and both drags closed their cursor with a class on the body
+        # and a rule for every element.
+        async def styled_by(gesture):
+            await cmd('Tracing.start', {'transferMode': 'ReportEvents', 'traceConfig': {
+                'includedCategories': ['devtools.timeline', 'disabled-by-default-devtools.timeline']}}, session)
+            out = await gesture()
+            counter[0] += 1
+            await bws.send(json.dumps({'id': counter[0], 'method': 'Tracing.end', 'params': {}, 'sessionId': session}))
+            events = []
+            while True:
+                m = json.loads(await bws.recv())
+                if m.get('method') == 'Tracing.dataCollected':
+                    events.extend(m['params']['value'])
+                elif m.get('method') == 'Tracing.tracingComplete':
+                    break
+            return out, max([(e.get('args') or {}).get('elementCount') or 0
+                             for e in events if e.get('name') == 'UpdateLayoutTree'] or [0])
+
+        page = await ev("document.querySelectorAll('*').length")
+        unseen = await ev("""(() => { const row = document.querySelector('#blocklist .trow');
+          return { canvas: getComputedStyle(document.querySelector('.graph-svg')).getPropertyValue('--left-w'),
+            row: row ? getComputedStyle(row).getPropertyValue('--tree-share') : '',
+            main: getComputedStyle(document.querySelector('main')).getPropertyValue('--left-w'),
+            share: getComputedStyle(document.querySelector('#blocklist')).getPropertyValue('--tree-share') }; })()""")
+        check(unseen['canvas'] == '' and unseen['row'] == '' and unseen['main'].strip().endswith('px') and unseen['share'].strip(),
+              'the splitters\' numbers reach past what reads them: %s' % unseen)
+        SHIELD = """((x, y, kind) => { const s = document.querySelector('.drag-shield.is-' + kind); if (!s) return null;
+          const r = s.getBoundingClientRect();
+          return { covers: r.x <= 0 && r.y <= 0 && r.right >= innerWidth && r.bottom >= innerHeight,
+            over: document.elementFromPoint(x, y) === s, cursor: getComputedStyle(s).cursor }; })"""
+
+        async def split(selector, dx, dy, kind, measure):
+            at = await ev("""(() => { const e = document.querySelector(%s); if (!e) return null; const r = e.getBoundingClientRect();
+              return [r.x + r.width / 2, r.y + r.height / 2]; })()""" % json.dumps(selector))
+            if not at:
+                return None
+            before = await ev(measure)
+            await mouse('mouseMoved', *at)
+            await mouse('mousePressed', *at, 1)
+            for i in range(1, 5):
+                await mouse('mouseMoved', at[0] + dx * i / 4, at[1] + dy * i / 4, 1)
+                await asyncio.sleep(0.05)
+            end = [at[0] + dx, at[1] + dy]
+            during = await ev('%s(%r, %r, %s)' % (SHIELD, end[0], end[1], json.dumps(kind)))
+            await mouse('mouseReleased', *end, 0)
+            await asyncio.sleep(0.3)
+            return {'moved': (await ev(measure)) - before, 'during': during,
+                    'after': await ev("!!document.querySelector('.drag-shield')")}
+
+        edge = lambda: split('.pane-grip', 40, 0, 'cols', "document.querySelector('#sidebar').getBoundingClientRect().width")
+        widened, restyled = await styled_by(edge)
+        check(widened and abs(widened['moved'] - 40) < 1.5 and widened['during'] and widened['during']['covers']
+              and widened['during']['over'] and widened['during']['cursor'] == 'col-resize' and not widened['after'],
+              'the panel\'s edge dragged 40 to the right: %s' % widened)
+        check(restyled < page / 2, 'a drag of the panel\'s edge restyled %d elements at once, of a page of %d' % (restyled, page))
+        divider = lambda: split('#rail-split', 0, -30, 'rows', "document.querySelector('#blocklist').getBoundingClientRect().height")
+        shared, restyled = await styled_by(divider)
+        check(shared and abs(shared['moved'] + 30) < 1.5 and shared['during'] and shared['during']['covers']
+              and shared['during']['over'] and shared['during']['cursor'] == 'ns-resize' and not shared['after'],
+              'the divider dragged 30 up: %s' % shared)
+        check(restyled < page / 2, 'a drag of the divider restyled %d elements at once, of a page of %d' % (restyled, page))
 
         errors = await ev('window.__errors')
         check(not errors, 'the page raised: %s' % errors)

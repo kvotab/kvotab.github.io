@@ -1448,7 +1448,7 @@ pan brings nothing new in.
 Kompartment's left panel keeping up with a selection without drawing itself
 again.
 
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-rail.py    # expect 9/9
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-rail.py    # expect 14/14
 
 A click on the diagram marks the block's row in the tree as it is drawn
 (`markTreeSelection` in `kompartment/src/ui/tree.js`), and the Information view
@@ -1465,7 +1465,13 @@ the selection on screen and not to the one the tree was drawn with; a block
 whose sub-system's row is folded is revealed, the tree drawn again with it open;
 a block dragged on the diagram leaves the tree as it is, and the next click is
 still marked on it; an edit that adds a block draws the tree again, with the new
-row, and the Information view of the block it reads lists it under Used by.
+row, and the Information view of the block it reads lists it under Used by; and
+the panel's edge and the divider in it move by as much as the pointer, with the
+resize cursor on an element over the whole window meanwhile and gone at the
+release, the width and the shares reach nothing under the elements that read
+them, and no restyle in either drag touches half the page (the largest, from a
+trace). Against the code with those on `#app` and `#sidebar` and the cursor a
+class on the body, the five checks of the splitters fail.
 
 ## test-chrome-kompartment-switched-off.py
 
