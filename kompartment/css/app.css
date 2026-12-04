@@ -3211,7 +3211,20 @@ dialog #flash {
 
 .graph-svg:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
-.graph-svg.is-panning { cursor: grabbing; }
+/* A gesture's cursor -- the closed hand of a pan, the crosshair of a
+   connection being drawn -- on a rect over the whole canvas for as long as it
+   lasts (`_shieldFor` in graph.js), so that it is the same over the blocks,
+   the lines and the groups, which have cursors of their own. Never on the
+   canvas itself: the cursor is inherited, and changing it there restyles
+   every element of the drawing, at the start of the gesture and at its end. */
+.gshield {
+	fill: none;
+	pointer-events: all;
+}
+
+.gshield.is-pan { cursor: grabbing; }
+
+.gshield.is-connect { cursor: crosshair; }
 
 /* The bar over the diagram (src/ui/canvasbar.js): over the canvas's top-left
    corner rather than in a row of its own, so the diagram keeps the room, and
@@ -3375,8 +3388,6 @@ dialog #flash {
 
 .gdecor { cursor: grab; }
 
-.graph-svg.is-panning .gdecor { cursor: grabbing; }
-
 .gdecor-part {
 	stroke-linejoin: round;
 	stroke-linecap: round;
@@ -3511,8 +3522,6 @@ dialog #flash {
 /* --- nodes --- */
 
 .gnode { cursor: grab; }
-
-.graph-svg.is-panning .gnode { cursor: grabbing; }
 
 .gnode-body {
 	fill: var(--node-fill);
@@ -3870,8 +3879,6 @@ th.has-sample .smark { margin-left: 5px; }
 .gport:hover .gport-glyph { stroke: var(--accent-ink); opacity: 1; }
 
 /* --- while a connection is being dragged --- */
-
-.graph-svg.is-connecting { cursor: crosshair; }
 
 /* Legal targets lift; everything else recedes, so the choice is obvious. */
 .gnode.is-target .gnode-body {
@@ -5724,9 +5731,6 @@ table.matrix td {
 	pointer-events: stroke;
 	cursor: grab;
 }
-
-.graph-svg.is-panning .ggroup-head,
-.graph-svg.is-panning .ggroup-edge { cursor: grabbing; }
 
 .ggroup-name {
 	fill: var(--node-ink);

@@ -3344,7 +3344,7 @@ export class GraphEditor {
 			undo: () => { this.camera.x = cam.x; this.camera.y = cam.y; },
 		};
 		this.root.setPointerCapture(ev.pointerId);
-		this.root.classList.add('is-panning');
+		this._shieldFor('pan');
 	}
 
 	/**
@@ -3471,6 +3471,7 @@ export class GraphEditor {
 		this.connect = { from, to: null, point: this._toModel(ev), legal };
 		this.root.setPointerCapture(ev.pointerId);
 		this.root.classList.add('is-connecting');
+		this._shieldFor('connect');
 		this._markTargets(legal, from);
 		this._drawConnectPreview();
 		const fromChain = ed.isTransport(this.project, from);
@@ -4217,6 +4218,7 @@ export class GraphEditor {
 		};
 		this.root.setPointerCapture(ev.pointerId);
 		this.root.classList.add('is-connecting');
+		this._shieldFor('connect');
 		this._markTargets(legal, nearEnd);
 		this._drawReconnectPreview();
 		this._showHint(ev,
@@ -4252,6 +4254,7 @@ export class GraphEditor {
 	_endReconnect() {
 		this.drag = null;
 		this.root.classList.remove('is-connecting');
+		this._shieldFor(null);
 		for (const el of this._els('node')) {
 			el.classList.remove('is-target', 'is-not-target', 'is-drop', 'is-connect-source');
 		}
@@ -4262,6 +4265,7 @@ export class GraphEditor {
 		this.connect = null;
 		this.overlay.replaceChildren();
 		this.root.classList.remove('is-connecting');
+		this._shieldFor(null);
 		for (const el of this._els('node')) {
 			el.classList.remove('is-target', 'is-not-target', 'is-drop', 'is-connect-source');
 		}
@@ -4286,8 +4290,35 @@ export class GraphEditor {
 		if (this.drag?.canNest || this.drag?.kind === 'group') this._markDropGroup(null);
 		this.overlay.querySelector('.gmarquee')?.remove();
 		this.drag = null;
-		this.root.classList.remove('is-panning');
+		this._shieldFor(null);
 		this.hint.hidden = true;
+	}
+
+	/**
+	 * The cursor of a gesture over the whole canvas while it lasts -- the
+	 * closed hand of a pan, the crosshair of a connection being drawn or a line
+	 * end being moved: one rect over everything, put in at the start and taken
+	 * out at the end. `null` takes it out.
+	 *
+	 * Not a class on the canvas. The cursor is inherited, and changing it on
+	 * the canvas restyled every element in the drawing, at the start of the
+	 * gesture and again at its end -- 37,000 on a sub-system of seven hundred
+	 * blocks and three thousand lines, a tenth of a second each, before the
+	 * drawing moved and after it stopped. Over everything, the rect is what the
+	 * pointer is on, so the cursor is the gesture's over the blocks, the lines
+	 * and the groups too, which have cursors of their own, and nothing under it
+	 * is hovered meanwhile. Nothing a gesture does asks what is under the
+	 * pointer: the canvas holds the pointer, and a target is found by where
+	 * the blocks are (`_nodeAt`).
+	 */
+	_shieldFor(kind) {
+		if (!kind) {
+			this._shield?.remove();
+			return;
+		}
+		this._shield ??= svg('rect', { width: '100%', height: '100%' });
+		this._shield.setAttribute('class', `gshield is-${kind}`);
+		this.root.append(this._shield);
 	}
 
 	_showHint(ev, text) {

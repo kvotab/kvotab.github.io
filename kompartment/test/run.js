@@ -44972,6 +44972,86 @@ test('below 25% the lines keep the weight they have at 25%, and their arrowheads
 	assert(!classes.has('is-far') && looks() === near, looks());
 });
 
+test('a gesture’s cursor is a rect over the canvas, and nothing put on the canvas restyles the whole drawing', async () => {
+	// The closed hand of a pan and the crosshair of a connection were classes
+	// on the canvas, and the cursor is inherited: every element of the drawing
+	// was restyled at the start of the gesture and again at its end, 37,000 on
+	// a big sub-system, a tenth of a second each. Now a rect over the canvas
+	// carries the cursor for as long as the gesture lasts.
+	const { readFileSync } = await import('node:fs');
+	const css = readFileSync(new URL('../css/app.css', import.meta.url), 'utf8');
+	const graph = readFileSync(new URL('../src/ui/graph.js', import.meta.url), 'utf8');
+	const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');
+	const rules = [...bare.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, sel, body]) => ({
+		sels: sel.split(',').map((x) => x.trim().replace(/\s+/g, ' ')),
+		props: body.split(';').map((d) => d.slice(0, d.indexOf(':')).trim()).filter(Boolean),
+	}));
+	// Every class put on the canvas: on the canvas itself it sets nothing a
+	// descendant inherits, and nowhere is it followed by `*` -- a browser
+	// keeps its invalidations by class name, so `.that-class *` on any
+	// element makes the class restyle everything under the canvas too.
+	const toggled = [...new Set([...graph.matchAll(/this\.root\.classList\.(?:add|remove|toggle)\('([\w-]+)'/g)].map((m) => m[1]))];
+	assert(toggled.includes('is-connecting') && toggled.includes('is-far'), toggled.join());
+	const INHERITED = ['cursor', 'color', 'fill', 'stroke', 'stroke-width', 'font', 'font-size', 'font-family',
+		'font-weight', 'visibility', 'pointer-events', 'line-height', 'letter-spacing'];
+	for (const cls of toggled) {
+		for (const { sels, props } of rules) {
+			for (const sel of sels) {
+				const own = new RegExp(`^\\.graph-svg(?:\\.[\\w-]+)*\\.${cls}(?:\\.[\\w-]+)*$`).test(sel);
+				const inherited = props.filter((p) => INHERITED.includes(p));
+				assert(!(own && inherited.length), `${sel} sets ${inherited.join(', ')} on the whole canvas`);
+				assert(!new RegExp(`\\.${cls}(?![\\w-])[^ ]* \\*`).test(sel), `${sel}: \`*\` after a class put on the canvas`);
+			}
+		}
+	}
+	assert(!/this\.root\.classList\.(?:add|remove|toggle)\('is-panning'/.test(graph), 'a pan still puts a class on the canvas');
+	assert(/\.gshield \{\s*fill: none;\s*pointer-events: all;\s*\}/.test(bare)
+		&& /\.gshield\.is-pan \{ cursor: grabbing; \}/.test(bare) && /\.gshield\.is-connect \{ cursor: crosshair; \}/.test(bare),
+		'the rect does not carry the gestures’ cursors');
+
+	// On stand-ins: in at the start of a pan or a connection, out at its end,
+	// whichever way it ends; one rect for all of them, always on top.
+	const { GraphEditor } = await import('../src/ui/graph.js');
+	const kids = [];
+	const shield = {
+		cls: null,
+		setAttribute(k, v) { if (k === 'class') this.cls = v; },
+		remove() { const at = kids.indexOf(this); if (at >= 0) kids.splice(at, 1); },
+	};
+	const classes = new Set();
+	const g = Object.assign(Object.create(GraphEditor.prototype), {
+		_shield: shield,
+		root: {
+			append(el) { el.remove?.(); kids.push(el); },
+			classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c) },
+		},
+		overlay: { querySelector: () => null, replaceChildren() {} },
+		hint: { hidden: false },
+		_els: () => [],
+	});
+	kids.push('viewport');
+	g._shieldFor('pan');
+	assert(kids.at(-1) === shield && shield.cls === 'gshield is-pan', `${kids} ${shield.cls}`);
+	g.drag = { kind: 'pan' };
+	g._endDrag();
+	assert(!kids.includes(shield) && g.hint.hidden, 'a pan ends with the hand over the canvas');
+	g._shieldFor('connect');
+	assert(kids.at(-1) === shield && shield.cls === 'gshield is-connect', shield.cls);
+	g.connect = { from: 'A' };
+	g._endConnect();
+	assert(!kids.includes(shield), 'a connection ends with the crosshair over the canvas');
+	g._shieldFor('connect');
+	g._shieldFor('connect');
+	assert(kids.filter((k) => k === shield).length === 1, 'two rects for one gesture');
+	g.drag = { kind: 'reconnect' };
+	g._endReconnect();
+	assert(!kids.includes(shield) && kids.length === 1, `a line end moved leaves ${kids}`);
+	// Where each gesture begins.
+	assert(/this\.root\.setPointerCapture\(ev\.pointerId\);\n\t\tthis\._shieldFor\('pan'\);/.test(graph), 'a pan has no hand');
+	assert((graph.match(/this\.root\.classList\.add\('is-connecting'\);\n\t\tthis\._shieldFor\('connect'\);/g) ?? []).length === 2,
+		'a connection or a moved line end has no crosshair');
+});
+
 test('the model’s facts are the answers of the functions they keep', async () => {
 	// The Information view on every click, and the problem scan after every
 	// move, ask the same model-wide questions of a model that has not changed:

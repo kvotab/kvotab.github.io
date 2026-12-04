@@ -10,6 +10,8 @@ Checked with real presses, drags and the wheel, on a model of 140 blocks laid
 out over 4,800 by 3,000:
   - fitted, it is all in the document, drawn without its words, and the map is
     not there, since there is nowhere else to go;
+  - a press and a release on the empty canvas restyle almost nothing of the
+    drawing, the closed hand being a rect put over the canvas for the pan;
   - just below 25% a line and its arrowhead put as much on the screen as just
     above it, the lines and outlines held at the weight they have at 25% and
     the arrowheads drawn in the diagram's units, and a picture taken out there
@@ -261,6 +263,46 @@ async def main():
         check(fitted['k'] < 0.25 and fitted['far'] and fitted['words'] == 'none' and fitted['nodes'] == NODES
               and fitted['map'] and fitted['label'] == '%d%%' % round(fitted['k'] * 100),
               'fitted: %s' % fitted)
+
+        # --- a pan's press and release restyle almost nothing ----------------------------------------
+        # The closed hand is a rect over the canvas for the length of the pan.
+        # It was a class on the canvas, and the cursor is inherited: every
+        # element of the drawing was restyled at the press and again at the
+        # release, a tenth of a second each on a sub-system of 37,000.
+        async def styled_by(gesture):
+            await cmd('Tracing.start', {'transferMode': 'ReportEvents', 'traceConfig': {
+                'includedCategories': ['devtools.timeline', 'disabled-by-default-devtools.timeline']}}, session)
+            out = await gesture()
+            counter[0] += 1
+            await bws.send(json.dumps({'id': counter[0], 'method': 'Tracing.end', 'params': {}, 'sessionId': session}))
+            events = []
+            while True:
+                m = json.loads(await bws.recv())
+                if m.get('method') == 'Tracing.dataCollected':
+                    events.extend(m['params']['value'])
+                elif m.get('method') == 'Tracing.tracingComplete':
+                    break
+            return out, sum((e.get('args') or {}).get('elementCount') or 0 for e in events if e.get('name') == 'UpdateLayoutTree')
+
+        drawing = await ev("%s.root.querySelectorAll('*').length" % G)
+        spot = await empty_spot()
+
+        async def press_and_release():
+            await mouse('mouseMoved', *spot)
+            await mouse('mousePressed', *spot, 1)
+            await asyncio.sleep(0.15)
+            during = await ev("""(() => { const shield = document.querySelector('.graph-svg > .gshield.is-pan');
+              return { over: !!shield && document.elementFromPoint(%r, %r) === shield,
+                cursor: shield ? getComputedStyle(shield).cursor : null }; })()""" % tuple(spot))
+            await mouse('mouseReleased', *spot, 0)
+            await asyncio.sleep(0.25)
+            during['after'] = await ev("!!document.querySelector('.graph-svg > .gshield.is-pan')")
+            return during
+        during, restyled = await styled_by(press_and_release)
+        check(spot and during['over'] and during['cursor'] == 'grabbing' and not during['after'],
+              'the closed hand over the canvas during a press: %s' % during)
+        check(restyled < drawing / 10,
+              'a press and a release on the canvas restyled %d elements of a drawing of %d' % (restyled, drawing))
 
         # --- below 25%: as heavy as at 25%, and the arrowheads smaller with the blocks -----------
         # The ink a line and its point put in a box round the point: the screen

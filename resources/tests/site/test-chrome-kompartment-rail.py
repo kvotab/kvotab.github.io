@@ -149,7 +149,10 @@ async def main():
                 raise AssertionError('no empty canvas to press on')
             await mouse('mouseMoved', *spot)
             await mouse('mousePressed', *spot, 1)
-            panning = await ev("document.querySelector('.graph-svg').classList.contains('is-panning')")
+            # Panning: the closed hand's rect is over the canvas, and it is
+            # what the pointer is on.
+            panning = await ev("""(() => { const shield = document.querySelector('.graph-svg > .gshield.is-pan');
+              return !!shield && document.elementFromPoint(%r, %r) === shield; })()""" % tuple(spot))
             await mouse('mouseReleased', *spot, 0)
             await asyncio.sleep(0.3)
             return panning

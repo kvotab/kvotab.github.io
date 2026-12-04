@@ -8206,7 +8206,7 @@ A sub-system of a model of ten thousand blocks can hold four hundred drawn
 blocks, two hundred lines and a thousand influence arrows, laid out over a
 plane a few hundred times the canvas's size. What the tab costs then is not
 the drawing of any one thing but the number of things, and what the views
-around the canvas work out about the whole model on every click. Five parts,
+around the canvas work out about the whole model on every click. Six parts,
 each measured on such a sub-system.
 
 ### Only what is in view is in the document
@@ -8266,6 +8266,26 @@ The list of what reads what (`ed.influences`, every equation of the model
 tokenised) is kept across a drawing that changes no equation: one asked for by
 the diagram's own move, resize or regrouping (`_changed` with `layoutOnly`,
 which `setProject` reads as `_keepReads`), and going into a sub-system.
+
+### A gesture restyles nothing
+
+A gesture's cursor -- the closed hand of a pan, the crosshair of a connection
+being drawn or a line end being moved -- is a rect over the whole canvas for
+as long as the gesture lasts (`_shieldFor`, `.gshield.is-pan` and
+`.is-connect`), put in at its start and taken out by `_endDrag`, `_endConnect`
+and `_endReconnect`. It was a class on the canvas, and the cursor is inherited:
+every element of the drawing was restyled at the press and again at the
+release, 37,000 on a sub-system of seven hundred blocks and three thousand
+lines, a tenth of a second each. A browser keeps its invalidations by class
+name, too, so the transfer grid's `#panel-matrix.is-panning *` made the class
+restyle everything under the diagram's canvas as well. Nothing a gesture does
+asks what is under the pointer -- the canvas holds the pointer, and a target
+is found by where the blocks are (`_nodeAt`) -- so the rect takes nothing from
+it, and nothing under it is hovered while the drawing slides by. The classes
+still put on the canvas (`is-connecting`, `is-far`, `is-searching`, `has-grid`,
+`shows-chosen-influences`) set nothing a descendant inherits on the canvas
+itself, and none is followed by `*` anywhere; a run.js test holds the
+stylesheet to both.
 
 ### How far out
 
