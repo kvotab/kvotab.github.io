@@ -3647,7 +3647,7 @@ dialog #flash {
    thicker one, because there are several hundred states behind it. */
 /* A far-field path on the transfer grid's diagonal, wearing the colour it has
    on the diagram: several hundred states behind one name. */
-.matrix th.matrix-path {
+.matrix-diag.is-path {
 	background: var(--node-fill-farfield);
 }
 
@@ -4601,43 +4601,68 @@ textarea.is-suspect {
 /* A sub-system's, squarer, as its tile is. */
 .matrix-ghost.is-system { border-radius: 2px; }
 
-/* Every cell one square, `--cell` on a side, so the grid reads as the matrix
+/* Every square the same, `--cell` on a side, so the grid reads as the matrix
    it is -- the pattern of who feeds whom, the shape a Jacobian is drawn in --
    rather than as a table whose columns are as wide as their longest rate.
    What does not fit a square is cut, and is on its tooltip; the zoom above the
-   grid (`zoom` on the table, see ./src/ui/matrix.js) is how to read it. A
-   fixed layout, against a width of one square per slot (`--n`, set by the
-   code), because an automatic one sizes columns by their contents. */
-table.matrix {
+   grid (`zoom` on the sheet, see ./src/ui/matrix.js) is how to read it.
+
+   A sheet of `--n` squares each way (set by the code), with what is on it
+   placed by row and column: `--i` and `--j`, and `--h` and `--w` squares for a
+   strip. Only what is there is drawn (see the note above `place` in
+   ./src/ui/matrix.js), in the order it is drawn in: the strips and the
+   ground of each square on the diagonal; the frames and the lines between
+   squares; and last, over them, the squares that hold something. `isolation`
+   keeps it all inside the sheet, under the zoom's bar. */
+.matrix {
 	--cell: 96px;
-	border-collapse: separate;
-	border-spacing: 0;
+	/* What the sheet lies on: the page. A band is mixed with it (see
+	   `.matrix-band`). */
+	--matrix-ground: var(--surface-0);
+	position: relative;
+	isolation: isolate;
+	width: calc(var(--n, 1) * var(--cell));
+	height: calc(var(--n, 1) * var(--cell));
+	margin-bottom: 10px;
 	font-family: var(--sans);
 	font-size: 11.5px;
-	margin-bottom: 10px;
-	table-layout: fixed;
-	/* A column is `--cell` wide with its border in it, as a row is tall: the
-	   cells are border-box. It was a pixel more, for a border counted twice,
-	   which made every square a pixel wider than it was tall. */
-	width: calc(var(--n, 1) * var(--cell));
 }
 
-table.matrix td,
-table.matrix th {
-	width: var(--cell);
-	height: var(--cell);
+.matrix-self,
+.matrix-pair,
+.matrix-fill,
+.matrix-edge {
+	position: absolute;
+	left: calc(var(--j) * var(--cell));
+	top: calc(var(--i) * var(--cell));
+	width: calc(var(--w, 1) * var(--cell));
+	height: calc(var(--h, 1) * var(--cell));
+}
+
+/* A square that holds something, and a frame's strip. The line along its
+   bottom and down its right keeps its room here, so what is in it -- a tile,
+   two pixels in -- is clear of the lines. */
+.matrix-self,
+.matrix-pair,
+.matrix-edge {
+	border-right: 1px solid transparent;
+	border-bottom: 1px solid transparent;
+}
+
+/* Over everything on the sheet, and with no ground of its own: what is under
+   it -- the square's colour, a frame, the lines -- is drawn before it. And
+   only while it is in view, or nearly: what is inside a square out of sight
+   is neither styled nor laid out, which on a grid of thousands of fluxes is
+   most of what drawing it cost. */
+.matrix-self,
+.matrix-pair {
 	overflow: hidden;
+	content-visibility: auto;
 }
 
-table.matrix th {
-	background: var(--surface-1);
-	border-bottom: 1px solid var(--border);
-	border-right: 1px solid var(--border);
-	font-weight: 650;
-	color: var(--text-primary);
-	padding: 5px 9px;
-	text-align: left;
-}
+.matrix-pair { text-align: center; }
+
+.matrix-fill { pointer-events: none; }
 
 /* The zoom: above the grid, and staying there while it scrolls both ways. */
 .matrix-zoom {
@@ -4662,23 +4687,18 @@ table.matrix th {
 
 /* The diagonal: the block itself, heading its row and its column at once.
    Not sticky -- there is no band to stick, which is the bargain this layout
-   makes. What a cell is between is on its tooltip for the cases where the
-   diagonal has scrolled out of sight. */
-/* The diagonal cell is the frame's business -- its `box-shadow` carries the
-   group borders -- so the tile inside it draws its own edges. */
-.matrix-self { background: transparent; }
+   makes. What a square is between is on its tooltip for the cases where the
+   diagonal has scrolled out of sight. The whole square but its gutter is the
+   tile, a button: a name you can see but not click is the kind of thing you
+   try twice before deciding it is not meant to work. Its ground is a fill of
+   its own, under the frames and the lines. */
+.matrix-self {
+	font-weight: 650;
+	color: var(--text-primary);
+	text-align: left;
+}
 
-/* The block itself. The padding moves onto the button so the whole cell is the
-   target: a name you can see but not click is the kind of thing you try twice
-   before deciding it is not meant to work.
-
-   Absolutely placed rather than sized at 100%: a row is as tall as the tallest
-   cell in it, and a pair joined by a transfer is taller than a name -- but a
-   percentage height inside a table cell resolves against nothing, so the
-   button stopped short and left a strip of cell above and below it that looked
-   clickable and was not. The cell's own `height` keeps the row up, so taking
-   the button out of flow costs no layout. */
-table.matrix th.matrix-self { padding: 0; position: relative; }
+.matrix-diag { background: var(--surface-1); }
 
 /* A tile, not a flood of colour. Inset from the cell so the grid shows through
    as a gutter between tiles, rounded, and edged in a line drawn from its own
@@ -4749,7 +4769,7 @@ table.matrix th.matrix-self { padding: 0; position: relative; }
    are nested enough that position says it. */
 .matrix {
 	--matrix-frame: color-mix(in oklab, var(--accent) 52%, var(--border-strong));
-	/* A group's frame: the same ink, dashed (see `edgesAt` in matrix.js). */
+	/* A group's frame: the same ink, dashed (see `matrixEdges` in matrix.js). */
 	--matrix-group-frame: color-mix(in oklab, var(--accent) 60%, var(--text-muted));
 }
 
@@ -4846,13 +4866,17 @@ table.matrix th.matrix-self { padding: 0; position: relative; }
 .matrix-system[style*="--own"] .matrix-fold { color: var(--matrix-ink-dim, var(--matrix-frame)); }
 
 /* The band along an open group's top row and left column: its header, on both
-   axes, because the grid is read both ways. Nothing can land there. */
-.matrix-band {
-	background: color-mix(in oklab, var(--accent) 7%, transparent);
+   axes, because the grid is read both ways. Nothing can land there. A tint of
+   the accent mixed into the page rather than laid over it: where one header's
+   row crosses another header's column the row is drawn over the column, and
+   a tint laid over that would show the column through it. */
+.matrix-fill.matrix-band {
+	background: color-mix(in srgb, var(--accent) 7%, var(--matrix-ground));
 }
 
-/* A cell that belongs to no pair at all -- a header against another header. */
-.matrix-void { background: var(--surface-sunken); }
+/* A square that belongs to no pair at all: a header's row and column beyond
+   what it frames. */
+.matrix-fill.matrix-void { background: var(--surface-sunken); }
 
 /* A folded sub-system's two lines -- its name, what it holds -- wrap within
    the square like a block's name does. */
@@ -4880,17 +4904,94 @@ table.matrix th.matrix-self { padding: 0; position: relative; }
 	font-weight: 500 !important;
 }
 
-table.matrix td {
-	position: relative;
-	border-bottom: 1px solid var(--border);
-	border-right: 1px solid var(--border);
-	padding: 0;
-	text-align: center;
+/* A pair that cannot be joined: anything into a set of waste packages, and a
+   release delivered straight into a far-field path. A strip under the
+   squares: one that holds a flux all the same is marked, and draws nothing. */
+.matrix-fill.matrix-na { background: var(--surface-sunken); }
+
+/* The frame round an open sub-system, and the dashed one round an open group:
+   a band two pixels wide inside the squares along each edge -- along their top
+   or bottom, down their left or right -- and broken at the line between each
+   two of them, as though each square drew its own piece (`matrixEdges` and
+   `edgeStrip` in ./src/ui/matrix.js). The strip is the row or column of
+   squares the edge runs along, with a square's border, so that the band is
+   where a square's own inset shadow would be at any zoom. A dash is five
+   pixels in nine, which ends a square of 96 in a gap. */
+.matrix-edge {
+	pointer-events: none;
+	background-clip: padding-box;
 }
 
-/* A pair that cannot be joined: one far-field path's release delivered
-   straight into another. */
-.matrix-na { background: var(--surface-sunken); }
+.matrix-edge.is-across {
+	background-size: var(--cell) 2px;
+	background-repeat: repeat-x;
+	background-position: left top;
+}
+
+.matrix-edge.is-across.is-far { background-position: left bottom; }
+
+.matrix-edge.is-down {
+	background-size: 2px var(--cell);
+	background-repeat: repeat-y;
+	background-position: left top;
+}
+
+.matrix-edge.is-down.is-far { background-position: right top; }
+
+/* A sub-system's frame is a square's own inset shadow, which is drawn as
+   finely as it falls at any zoom, cut at the line between each two squares. */
+.matrix-edge.is-solid.is-across {
+	box-shadow: inset 0 2px 0 0 var(--matrix-frame);
+	mask: linear-gradient(90deg, #000 calc(var(--cell) - 1px), transparent 0) 0 0 / var(--cell) 100% repeat-x;
+}
+
+.matrix-edge.is-solid.is-across.is-far { box-shadow: inset 0 -2px 0 0 var(--matrix-frame); }
+
+.matrix-edge.is-solid.is-down {
+	box-shadow: inset 2px 0 0 0 var(--matrix-frame);
+	mask: linear-gradient(180deg, #000 calc(var(--cell) - 1px), transparent 0) 0 0 / 100% var(--cell) repeat-y;
+}
+
+.matrix-edge.is-solid.is-down.is-far { box-shadow: inset -2px 0 0 0 var(--matrix-frame); }
+
+.matrix-edge.is-dashed.is-across {
+	background-image: repeating-linear-gradient(90deg, var(--matrix-group-frame) 0 5px, transparent 5px 9px);
+}
+
+.matrix-edge.is-dashed.is-down {
+	background-image: repeating-linear-gradient(180deg, var(--matrix-group-frame) 0 5px, transparent 5px 9px);
+}
+
+/* The lines between the squares: over the squares and the frames, under the
+   tiles. A border along the bottom of every row and down the right of every
+   column, which is drawn a whole pixel wide at any zoom, as a table's were;
+   the column's is cut where it crosses a row's, so that each corner is drawn
+   once. */
+.matrix-lines {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+}
+
+.matrix-lines > .is-row {
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: calc(var(--i) * var(--cell));
+	height: var(--cell);
+	border-bottom: 1px solid var(--border);
+}
+
+.matrix-lines > .is-column {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: calc(var(--j) * var(--cell));
+	width: var(--cell);
+	border-right: 1px solid var(--border);
+	border-image: repeating-linear-gradient(to bottom, var(--border) 0 calc(var(--cell) - 1px), transparent calc(var(--cell) - 1px) var(--cell)) 0 1 0 0;
+}
+
 
 /* The elbow that says which way a cell runs: in along its row from the name on
    the diagonal, a quarter turn, out along its column to the other one. Faint,

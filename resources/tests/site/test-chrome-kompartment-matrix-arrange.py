@@ -73,8 +73,8 @@ BIG = {
 }
 
 # The diagonal, in order: each tile's name, `~` for the world outside.
-ORDER = """[...document.querySelectorAll('#panel-matrix table.matrix th.matrix-self')]
-  .map((th) => th.querySelector('[data-name]')?.dataset.name ?? '~')"""
+ORDER = """[...document.querySelectorAll('#panel-matrix .matrix .matrix-self')]
+  .map((box) => box.querySelector('[data-name]')?.dataset.name ?? '~')"""
 TILE = "[...document.querySelectorAll('#panel-matrix .matrix-self > button')].find((b) => b.dataset.name === %s)"
 # A menu item by its label, in the panel opened last.
 ITEM = "[...document.querySelectorAll('.menu-layer .menu-panel:last-child .menu-item')].find((b) => b.textContent.replace('\\u2713', '').trim().startsWith(%s))"
@@ -285,11 +285,10 @@ async def main():
         check(after[:4] == ['C', 'A', 'B', 'NF'] and await ev(SELECTED) == ['C'],
               'dropped on A: order %s, selected %s' % (after, await ev(SELECTED)))
         # A transfer stays between its two blocks: BC is in B's row and C's column.
-        cell = await ev("""(() => { const td = [...document.querySelectorAll('#panel-matrix td[data-names]')]
-          .find((t) => t.dataset.names.split('\\u0000').includes('BC')); if (!td) return null;
-          const rows = document.querySelectorAll('#panel-matrix table.matrix tr');
-          const name = (i) => rows[i].cells[i].querySelector('[data-name]')?.dataset.name;
-          return [name(td.parentElement.rowIndex), name(td.cellIndex)]; })()""")
+        cell = await ev("""(() => { const box = [...document.querySelectorAll('#panel-matrix .matrix-pair[data-names]')]
+          .find((t) => t.dataset.names.split('\\u0000').includes('BC')); if (!box) return null;
+          const name = (i) => document.querySelector(`#panel-matrix .matrix-self[data-i="${i}"] [data-name]`)?.dataset.name;
+          return [name(box.dataset.i), name(box.dataset.j)]; })()""")
         check(cell == ['B', 'C'], 'BC is in the row and column of %s' % cell)
         left = await ev("document.querySelectorAll('.matrix-drop, .matrix-ghost, #panel-matrix .is-dragged').length")
         check(left == 0 and not await ev("!!document.querySelector('#panel-matrix > .matrix-shield')"),
@@ -371,7 +370,7 @@ async def main():
         await asyncio.sleep(0.4)
 
         # --- the margin puts the model's own order back ---------------------------
-        margin = await ev("""(() => { const t = document.querySelector('#panel-matrix table.matrix').getBoundingClientRect();
+        margin = await ev("""(() => { const t = document.querySelector('#panel-matrix .matrix').getBoundingClientRect();
           const p = document.querySelector('#panel-matrix').getBoundingClientRect();
           return [Math.min(t.right + 60, p.right - 30), t.top + 40]; })()""")
         await right_click(margin)

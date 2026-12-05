@@ -171,7 +171,7 @@ import * as sitechrome from './sitechrome.js';
  * caused more than one "the code says otherwise" puzzle. Serve with serve.py,
  * which disables caching.
  */
-const BUILD = '2026-12-04';
+const BUILD = '2026-12-05';
 
 const EXAMPLES = [
 	{ file: 'four-compartment.json', title: 'Four-compartment test model' },
@@ -16853,7 +16853,8 @@ function selectTab(name) {
 	}
 	placeDrawer();
 	if (name === 'chart' || name === 'table') renderPickBars();
-	if (name === 'build') graph?.render();
+	// Drawn when it is in front, and not while it is not: see `setShown`.
+	graph?.setShown(name === 'build');
 	if (name === 'code') { renderCode(); if (generated.view === 'jacobian') renderJacobian(); }
 	if (name === 'model') renderModelEditor();
 	if (name === 'help') renderHelp($('#panel-help'));

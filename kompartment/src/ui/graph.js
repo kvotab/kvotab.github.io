@@ -379,6 +379,10 @@ export class GraphEditor {
 		// the browser on every step of a pan: asked right after the camera has
 		// moved, the answer would have to be laid out first.
 		this._size = null;
+		// Whether the canvas is out of sight -- another tab in front: see
+		// `setShown`. A drawing asked for meanwhile is owed, and a fit too.
+		this._hidden = false;
+		this._fitOwed = false;
 		this._ro = new ResizeObserver(() => {
 			const r = this.root.getBoundingClientRect();
 			this._size = { w: r.width, h: r.height };
@@ -1068,6 +1072,18 @@ export class GraphEditor {
 		// into a sub-system, or a move made on this canvas (`_keepReads`).
 		if (!this._keepReads) this._influenceCache = null;
 		this._keepReads = false;
+		// Out of sight, nothing is drawn: showing the canvas draws it
+		// (`setShown`). What the menus and the counts ask of the model meanwhile
+		// is worked out again when they ask -- the groups on this canvas and
+		// what each holds -- rather than read off the last drawing, which may
+		// be of another sub-system or of the model before the edit.
+		if (this._hidden) {
+			this._behind = true;
+			this._groups = null;
+			this._groupCounts = new Map();
+			return;
+		}
+		this._behind = false;
 		// Which connections a disabled compartment takes with it, once per
 		// render rather than once per line.
 		this._impliedOff = ed.implicitlyDisabled(this.project);
@@ -1851,6 +1867,7 @@ export class GraphEditor {
 	}
 
 	_applyProblems() {
+		if (this._hidden) return;
 		const bad = this.problems;
 		// A mark is `{ level, message }`; a bare string is an error, which is
 		// what the map held before warnings joined it.
@@ -1949,6 +1966,7 @@ export class GraphEditor {
 	}
 
 	_applySearch() {
+		if (this._hidden) return;
 		const names = this.matches;
 		this.root.classList.toggle('is-searching', !!names);
 		for (const el of this._els('node')) {
@@ -1962,6 +1980,8 @@ export class GraphEditor {
 
 	/** Selection is a class toggle, never a re-render -- see the header note. */
 	_applySelection() {
+		// Out of sight it is put on when the canvas is drawn again.
+		if (this._hidden) return;
 		const name = this.selection?.name ?? null;
 		const nodes = this._els('node');
 		const edges = this._els('edge');
@@ -2939,6 +2959,26 @@ export class GraphEditor {
 
 	/** The sub-system currently shown. */
 	get currentSystem() { return this.system ?? ''; }
+
+	/**
+	 * Whether the canvas is on screen: the application says so as its tabs
+	 * change. Out of sight, nothing is drawn -- an edit made from the matrix,
+	 * a block selected in the tree that lives in another sub-system -- and
+	 * the drawing is made once, when the canvas is shown, with the fit that
+	 * opening a sub-system asks for. On a sub-system of several hundred
+	 * blocks a drawing is a quarter of a second, and a click on the matrix
+	 * that changed the sub-system the selection is in paid it for a canvas
+	 * nobody could see.
+	 */
+	setShown(on) {
+		this._hidden = !on;
+		if (!on) return;
+		this.render();
+		if (this._fitOwed) {
+			this._fitOwed = false;
+			this.fit();
+		}
+	}
 
 	/** Opens the sub-system a node stands for. */
 	openSystem(name) {
@@ -4071,6 +4111,7 @@ export class GraphEditor {
 	}
 
 	_applyPendingCut() {
+		if (this._hidden) return;
 		const cut = this.pendingCut;
 		this.root?.classList.toggle('has-cut', !!cut);
 		for (const el of this.nodeLayer ? this._els('node') : []) {
@@ -6675,7 +6716,9 @@ export class GraphEditor {
 	 */
 	_setGroupFolded(id, folded) {
 		try {
-			const f = this._frames?.get(id);
+			// The area as it is drawn, or would be: from the matrix or the
+			// tree, the drawing may be owed.
+			const f = (this._behind ? this._groupFrames(this._nodeMap()) : this._frames)?.get(id);
 			if (folded && f) ed.setGroupBox(this.project, id, { x: f.x, y: f.y });
 			ed.setGroupCollapsed(this.project, id, folded);
 			this._changed({ layoutOnly: true });
@@ -7645,6 +7688,11 @@ export class GraphEditor {
 	}
 
 	fit() {
+		// Out of sight the canvas has no size to fit to: done when it is shown.
+		if (this._hidden) {
+			this._fitOwed = true;
+			return;
+		}
 		const r = this.root.getBoundingClientRect();
 		const box = this._contentBox();
 		if (!box || !r.width) return;

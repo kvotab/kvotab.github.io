@@ -5498,8 +5498,7 @@ export function addTransportOperation(project, {
  * members unfolded -- marked `group: true`, with its id for a path. It starts
  * folded, as a sub-system does. Open by default, a sub-system of five hundred
  * blocks sorted into ninety groups would unfold into every one of its blocks
- * at once: a grid of six hundred rows, a third of a million squares, seconds
- * to draw and no overview of anything.
+ * at once: a grid of six hundred rows, and no overview of anything.
  *
  * @param open a Set of the sub-system paths and group ids that are open;
  *   everything else is folded. The root is not a sub-system and is always
@@ -5540,6 +5539,20 @@ export function matrixPlan(project, open = new Set()) {
 		}
 	}
 	const isOpen = (id) => open.has(id);
+	// What `diagonalOf` asks of the whole model for each run, asked once: the
+	// blocks the grid draws in each sub-system, and each one's sub-systems --
+	// in the order it would find them.
+	const around = { blocks: new Map(), children: new Map() };
+	for (const b of onGrid) {
+		const s = systemOf(b);
+		if (!around.blocks.has(s)) around.blocks.set(s, []);
+		around.blocks.get(s).push(b);
+	}
+	for (const p of paths) {
+		const up = parentOf(p);
+		if (!around.children.has(up)) around.children.set(up, []);
+		around.children.get(up).push(p);
+	}
 
 	const slots = [];
 	const frames = [];
@@ -5548,7 +5561,7 @@ export function matrixPlan(project, open = new Set()) {
 		// the group it is in there -- and that group, for what is said about it.
 		const home = `${system}\u0000${group ?? ''}`;
 		const at = { home, inGroup: group ?? null };
-		for (const { id, child, grp } of diagonalOf(project, system, group, index)) {
+		for (const { id, child, grp } of diagonalOf(project, system, group, index, around)) {
 			if (grp) {
 				const held = holding.get(id);
 				if (!held?.blocks) continue;
@@ -5754,15 +5767,19 @@ function matrixPlace(project, id, index = null) {
  * nobody has arranged is drawn as it always was, and a block added to a run
  * that has been arranged arrives at its end.
  */
-function diagonalOf(project, system, group = null, index = gr.groupIndex(project)) {
+function diagonalOf(project, system, group = null, index = gr.groupIndex(project), around = null) {
 	const mine = (gid) => (gid ?? null) === (group ?? null);
-	const items = [
+	// `around`, from `matrixPlan`, has what this would otherwise ask of the
+	// whole model -- the blocks of each sub-system, and its sub-systems --
+	// worked out once for a grid that asks it of a hundred runs.
+	const blocks = around ? (around.blocks.get(system) ?? []) : [
 		...(project.compartments ?? []),
 		...(project.farfields ?? []),
 		...(project.waste_packages ?? []),
-	].filter((b) => systemOf(b) === system && mine(gr.groupOfBlock(b, index)))
+	].filter((b) => systemOf(b) === system);
+	const items = blocks.filter((b) => mine(gr.groupOfBlock(b, index)))
 		.map((b) => ({ id: qualifiedName(b) }));
-	for (const child of childSystems(project, system)) {
+	for (const child of around ? (around.children.get(system) ?? []) : childSystems(project, system)) {
 		if (mine(gr.groupOfSystem(project, child, index))) items.push({ id: child, child });
 	}
 	for (const g of gr.groupsOn(index, system)) {
@@ -9391,8 +9408,8 @@ export function setSystemColor(project, path, color) {
  * on the transfer grid. Kept in its declaration, beside its area and whether
  * it is folded, a group having one of its own.
  */
-export function groupColor(project, id) {
-	const color = String(gr.groupIndex(project).get(id)?.decl.color ?? '').trim();
+export function groupColor(project, id, index = gr.groupIndex(project)) {
+	const color = String(index.get(id)?.decl.color ?? '').trim();
 	return color || null;
 }
 

@@ -32649,7 +32649,7 @@ test('the transfer grid puts the blocks on its diagonal', async () => {
 	// views of one model, and colouring a block is done so that it can be
 	// picked out -- two views showing the same model in different colours made
 	// this one a separate thing to learn.
-	assert(/const own = colorOf\(project, slot\.name\);\n\tif \(own\) paint\(btn, own\);/
+	assert(/const own = colorOf\(project, slot\.name, blocks\);\n\tif \(own\) paint\(btn, own\);/
 		.test(src), 'a block\u2019s colour never reaches the grid');
 	assert(/el2\.style\.setProperty\('background-color', color\)/.test(src),
 		'the fill is not painted');
@@ -32658,7 +32658,7 @@ test('the transfer grid puts the blocks on its diagonal', async () => {
 	assert(!/\.setAttribute\('style'/.test(src), 'a colour is pasted into a style string');
 	assert(/const ink = inkFor\(color\);/.test(src), 'the label is not picked from the fill');
 	// Only the explicit choice: an uncoloured block keeps the theme surface.
-	const colorOf = /function colorOf\(project, name\) \{([\s\S]*?)\n\}/.exec(src)?.[1];
+	const colorOf = /function colorOf\(project, name, index = null\) \{([\s\S]*?)\n\}/.exec(src)?.[1];
 	assert(colorOf && /return color \|\| null;/.test(colorOf),
 		'an uncoloured block does not fall through to the theme');
 
@@ -34189,7 +34189,7 @@ test('folding a sub-system keeps every flux in and out of it', async () => {
 		'there is no summary form');
 	// ...and it is not greyed out as forbidden: a cell holding seven fluxes is
 	// not the same thing as a pair that can never be joined.
-	assert(/const impossible = refused\(kinds\.get\(a\), kinds\.get\(b\)\);/.test(src),
+	assert(/const impossible = refused\(kinds\.get\(idOf\(r\)\), kinds\.get\(idOf\(c\)\)\);/.test(src),
 		'a folded cell is still marked impossible');
 
 	// Folding changes nothing about the model, so it does not go through
@@ -34206,11 +34206,23 @@ test('folding a sub-system keeps every flux in and out of it', async () => {
 	// And a new model starts folded: which were open is a fact about the last.
 	assert(/state\.matrixOpen\.clear\(\);/.test(app), 'the folds survive a new model');
 
-	// The frames compose as shadows rather than borders, because a cell may
-	// sit on two of them -- a sub-system whose last member is itself a
-	// sub-system shares its bottom and right edge -- and borders cannot stack.
-	assert(/inset 0 2px 0 0 var\(--matrix-frame\)/.test(src), 'there are no frames');
-	assert(/box-shadow', frame\.shadow/.test(src), 'the frame is never applied');
+	// A frame is a strip along each edge, drawn inside the squares as each
+	// square's own inset shadow would be. Where two frames share an edge -- a
+	// sub-system whose last member is itself a sub-system shares its bottom
+	// and right edge -- it is one strip, drawn once; a group's dashed strips
+	// go first, so that a sub-system's solid one on the same edge is over them.
+	const { matrixEdges } = await import('../src/ui/matrix.js');
+	const edges = matrixEdges([
+		{ path: 'NF', from: 2, to: 6, depth: 0 }, { path: 'NF.Inner', from: 4, to: 6, depth: 1 },
+		{ path: 'group:NF.Wells', from: 3, to: 6, depth: 1, group: true },
+	]);
+	const said = edges.map((e) => `${e.dashed ? 'd' : 's'}${e.side[0]}${e.line}:${e.from}-${e.to}`);
+	assert(said.join() === 'dt3:3-6,db6:3-6,dl3:3-6,dr6:3-6,st2:2-6,sb6:2-6,sl2:2-6,sr6:2-6,st4:4-6,sl4:4-6',
+		said.join());
+	assert(/\.matrix-edge\.is-solid\.is-across \{\n\tbox-shadow: inset 0 2px 0 0 var\(--matrix-frame\);/.test(css)
+		&& /\.matrix-edge\.is-solid\.is-down\.is-far \{ box-shadow: inset -2px 0 0 0 var\(--matrix-frame\); \}/.test(css),
+		'there are no frames');
+	assert(/for \(const e of matrixEdges\(frames\)\) sheet\.append\(edgeStrip\(e\)\);/.test(src), 'the frame is never applied');
 	assert(/--matrix-frame: color-mix/.test(css), 'the frame has no colour');
 	assert(/\.matrix-band \{/.test(css), 'an open group has no header band');
 });
@@ -46716,16 +46728,229 @@ test('the transfer grid is square and zooms', async () => {
 	const css = readFileSync(new URL('../css/app.css', import.meta.url), 'utf8');
 	const matrix = readFileSync(new URL('../src/ui/matrix.js', import.meta.url), 'utf8');
 	const { matrixZoom } = await import('../src/ui/matrix.js');
-	// A column is `--cell` with its border in it, as a row is: measured 96 by
-	// 96 in the browser. It was a pixel wider, for a border counted twice.
-	assert(/table\.matrix \{\n\t--cell: 96px;[\s\S]{0,200}table-layout: fixed;[\s\S]{0,300}?\n\twidth: calc\(var\(--n, 1\) \* var\(--cell\)\);/.test(css), 'the cells are not square');
-	assert(/table\.matrix td,\ntable\.matrix th \{\n\twidth: var\(--cell\);\n\theight: var\(--cell\);/.test(css), 'the cells are not square');
-	assert(/table\.style\.setProperty\('--n', String\(slots\.length\)\);\n\ttable\.style\.zoom = String\(zoom\);/.test(matrix), 'the table is not sized or zoomed');
+	// A sheet `--n` squares each way, and everything on it placed by its row
+	// and column, a whole number of squares wide and tall: every square
+	// `--cell` by `--cell`, its border in it.
+	assert(/\.matrix \{\n\t--cell: 96px;[\s\S]{0,300}?\n\twidth: calc\(var\(--n, 1\) \* var\(--cell\)\);\n\theight: calc\(var\(--n, 1\) \* var\(--cell\)\);/.test(css), 'the squares are not square');
+	assert(/\.matrix-self,\n\.matrix-pair,\n\.matrix-fill,\n\.matrix-edge \{\n\tposition: absolute;\n\tleft: calc\(var\(--j\) \* var\(--cell\)\);\n\ttop: calc\(var\(--i\) \* var\(--cell\)\);\n\twidth: calc\(var\(--w, 1\) \* var\(--cell\)\);\n\theight: calc\(var\(--h, 1\) \* var\(--cell\)\);/.test(css), 'the squares are not square');
+	assert(/sheet\.style\.setProperty\('--n', String\(slots\.length\)\);\n\tsheet\.style\.zoom = String\(zoom\);/.test(matrix), 'the sheet is not sized or zoomed');
 	// Zoomed about the pointer by the wheel, wired once per panel.
 	const wheel = /function wireWheel\(host\) \{([\s\S]*?)\n\}/.exec(matrix)?.[1] ?? '';
 	assert(/setMatrixZoom\(host, zoom \* f, x, y\)/.test(wheel), 'no wheel zoom');
 	assert(/if \(wired\.has\(host\)\) return;/.test(matrix), 'a wheel listener per render');
 	assert(matrixZoom() === 1, `the zoom starts at ${matrixZoom()}`);
+});
+
+test('the transfer grid draws what is on it and nothing where a square is empty, every square as each drew itself', async () => {
+	// A table drew every square of the grid, an element each: six hundred
+	// rows, a third of a million squares, on a sub-system of five hundred
+	// blocks opened with its groups. The sheet draws the tiles on the
+	// diagonal, the squares that hold fluxes, and strips -- of squares no
+	// flux may fill, of the bands and voids along an open header, and of the
+	// frames' edges. Here every square of several grids is worked out the way
+	// a square of the table worked itself out, and has to come out the same.
+	const { matrixGrid, matrixFills, matrixEdges, emptyTitle } = await import('../src/ui/matrix.js');
+	const raw = {
+		name: 'sheet', nuclides: [], simulation: { ...DEFAULT_SIMULATION },
+		systems: ['NF', 'NF.Inner', 'Far'],
+		groups: [{ name: 'Top' }, { name: 'Wells', system: 'NF' }, { name: 'Deep', system: 'NF', group: 'Wells' }],
+		compartments: [
+			{ name: 'A', initial: '1' }, { name: 'B', initial: '0' }, { name: 'C', initial: '0', group: 'Top' },
+			{ name: 'N1', system: 'NF', group: 'Wells', initial: '0' }, { name: 'N2', system: 'NF', group: 'Deep', initial: '0' },
+			{ name: 'N3', system: 'NF', initial: '0' }, { name: 'I1', system: 'NF.Inner', initial: '0' },
+			{ name: 'F1', system: 'Far', initial: '0' }, { name: 'F2', system: 'Far', initial: '0' },
+		],
+		transfers: [], inflows: [],
+	};
+	ed.addFarfield(raw, { name: 'P' });
+	ed.addFarfield(raw, { name: 'Q' });
+	ed.addWastePackage(raw, { name: 'W' });
+	for (const [a, b] of [['A', 'B'], ['A', 'B'], ['A', 'C'], ['B', 'NF.N1'], ['NF.N1', 'NF.N2'],
+		['NF.N2', 'NF.Inner.I1'], ['A', 'Far.F1'], ['A', 'Far.F2'], ['P', 'A'], ['W', 'NF.N3'], ['A', 'Q'], ['C', null]]) {
+		ed.addTransfer(raw, a, b);
+	}
+	ed.addSource(raw, { to: 'A' });
+
+	// What a square of the table was: its frame edges, its fill and its title.
+	const idOf = (x) => (x.kind === 'block' ? x.name : x.kind === 'group' ? x.path : x.kind === 'outside' ? null : undefined);
+	const within = (f, at) => at > f.from && at <= f.to;
+	const refused = (ka, kb) => kb === 'waste_package' || (ed.RELEASING.has(ka) && kb === 'farfield');
+	let checked = 0;
+	for (const open of [[], ['NF'], ['NF', 'group:NF.Wells'], ['NF', 'NF.Inner', 'Far'],
+		['NF', 'group:NF.Wells', 'group:NF.Deep', 'NF.Inner', 'group:Top', 'Far']]) {
+		const grid = matrixGrid(raw, new Set(open));
+		const { slots, frames, kinds } = grid;
+		const n = slots.length;
+		const bandOf = (r, c, i, j) => (r.kind === 'head'
+			? frames.find((f) => f.path === r.path && within(f, j))
+			: frames.find((f) => f.path === c.path && within(f, i)));
+		const was = (i, j) => {
+			const r = slots[i];
+			const c = slots[j];
+			if (r.kind === 'head' || c.kind === 'head') return bandOf(r, c, i, j) ? 'band' : 'void';
+			return refused(kinds.get(idOf(r)), kinds.get(idOf(c))) ? 'na' : '';
+		};
+		const edgesWere = (i, j) => {
+			const out = [];
+			for (const f of frames) {
+				if (!(i >= f.from && i <= f.to && j >= f.from && j <= f.to)) continue;
+				const d = f.group ? 'dashed ' : 'solid ';
+				if (i === f.from) out.push(`${d}top`);
+				if (i === f.to) out.push(`${d}bottom`);
+				if (j === f.from) out.push(`${d}left`);
+				if (j === f.to) out.push(`${d}right`);
+			}
+			return [...new Set(out)].sort().join();
+		};
+
+		// The fill each square shows: the last strip over it.
+		const shown = Array.from({ length: n }, () => new Array(n).fill(''));
+		for (const f of matrixFills(grid)) {
+			for (let i = f.i; i < f.i + f.h; i++) for (let j = f.j; j < f.j + f.w; j++) shown[i][j] = f.kind;
+		}
+		// The frame edges each square carries, and none of them twice.
+		const edges = Array.from({ length: n }, () => Array.from({ length: n }, () => []));
+		for (const e of matrixEdges(frames)) {
+			for (let k = e.from; k <= e.to; k++) {
+				const [i, j] = e.side === 'top' || e.side === 'bottom' ? [e.line, k] : [k, e.line];
+				edges[i][j].push(`${e.dashed ? 'dashed' : 'solid'} ${e.side}`);
+			}
+		}
+		// The squares that hold something, row by row.
+		const cells = new Map(grid.cells.map((x) => [`${x.i},${x.j}`, x.here]));
+		assert(grid.cells.every((x, k) => k === 0 || grid.cells[k - 1].i < x.i
+			|| (grid.cells[k - 1].i === x.i && grid.cells[k - 1].j < x.j)), 'the squares are not in rows');
+		for (let i = 0; i < n; i++) {
+			for (let j = 0; j < n; j++) {
+				const at = `${open.join('+') || 'folded'} (${i},${j})`;
+				const twice = edges[i][j].length !== new Set(edges[i][j]).size;
+				assert(!twice && edges[i][j].sort().join() === edgesWere(i, j),
+					`${at}: edges ${edges[i][j].join()} for ${edgesWere(i, j)}`);
+				if (i === j) continue;
+				assert(shown[i][j] === was(i, j), `${at}: ${shown[i][j] || 'plain'} for ${was(i, j) || 'plain'}`);
+				const heads = slots[i].kind === 'head' || slots[j].kind === 'head';
+				const here = heads ? [] : grid.pairAt(i, j);
+				assert((cells.get(`${i},${j}`) ?? []).map((t) => t.name).join() === here.map((t) => t.name).join(),
+					`${at}: the square holds ${here.map((t) => t.name)}, drawn ${cells.get(`${i},${j}`)?.map((t) => t.name)}`);
+				// An empty square says what the table's said: the band's
+				// header, why it cannot be filled, or the fold in the way.
+				const title = emptyTitle(grid, i, j);
+				const folded = slots[i].kind === 'group' || slots[j].kind === 'group';
+				const said = heads ? !!bandOf(slots[i], slots[j], i, j) : !here.length && (was(i, j) === 'na' || folded);
+				assert(!!title === said, `${at}: "${title}"`);
+				checked++;
+			}
+		}
+		if (open.length === 6) {
+			const at = (name) => slots.findIndex((x) => idOf(x) === name);
+			const t = (a, b) => emptyTitle(grid, at(a), at(b));
+			assert(t('B', 'W').includes('nothing flows into them') && t('P', 'Q').includes('cannot be delivered straight into Q'), t('P', 'Q'));
+			const wells = slots.findIndex((x) => x.kind === 'head' && x.path === 'group:NF.Wells');
+			assert(emptyTitle(grid, wells, at('NF.N1')).startsWith('group Wells — what it holds is framed here'),
+				emptyTitle(grid, wells, at('NF.N1')));
+			assert(t('A', 'B') === '' && t('A', 'NF.N3') === '', 'a square that holds a flux, or a plain one, says something');
+		}
+	}
+	assert(checked > 900, `${checked} squares`);
+	const folded = matrixGrid(raw, new Set());
+	assert(emptyTitle(folded, 0, folded.slots.findIndex((x) => x.path === 'NF')).includes('NF is folded up'),
+		'a fold in the way says nothing');
+
+	// What an empty square says and offers is found from where the pointer is,
+	// and the sheet says it while the pointer is over the sheet itself.
+	const { readFileSync } = await import('node:fs');
+	const src = readFileSync(new URL('../src/ui/matrix.js', import.meta.url), 'utf8');
+	assert(/const cell = sheet \? cellAt\(sheet, view, ev\) : null;/.test(src), 'the right-click does not find an empty square');
+	const tips = /function wireTips\(host\) \{([\s\S]*?)\n\}/.exec(src)?.[1] ?? '';
+	assert(/const at = ev\.target === sheet \? cellAt\(sheet, view, ev\) : null;/.test(tips)
+		&& /const text = at \? emptyTitle\(view, at\.i, at\.j\) : '';/.test(tips)
+		&& /if \(sheet\.title !== text\) sheet\.title = text;/.test(tips), 'an empty square says nothing');
+	// The order things are drawn in is the order they are over each other:
+	// the strips and the diagonal's ground, then the frames and the lines, and
+	// the squares that hold something last, with no ground of their own -- a
+	// square drawn in its own layer, which an off-screen one skips, would
+	// otherwise be over the frame and the lines along its edges.
+	const render = /export function renderMatrix\([\s\S]*?\n\}/.exec(src)?.[0] ?? '';
+	const at = (re) => render.search(re);
+	assert(at(/sheet\.append\(place\(el\('div', \{\n\t\t\tclassName: `matrix-fill matrix-\$\{f\.kind\}/) > 0
+		&& at(/className: `matrix-fill matrix-diag/) > at(/className: `matrix-fill matrix-\$\{f\.kind\}/)
+		&& at(/sheet\.append\(edgeStrip\(e\)\)/) > at(/className: `matrix-fill matrix-diag/)
+		&& at(/sheet\.append\(lines\);/) > at(/sheet\.append\(edgeStrip\(e\)\)/)
+		&& at(/sheet\.append\(self\);/) > at(/sheet\.append\(lines\);/), 'the squares are not drawn last');
+	const css = readFileSync(new URL('../css/app.css', import.meta.url), 'utf8');
+	assert(/\.matrix-self,\n\.matrix-pair \{\n\toverflow: hidden;\n\tcontent-visibility: auto;\n\}/.test(css),
+		'a square out of sight is laid out all the same');
+	assert(/\.matrix-fill\.matrix-na \{ background: var\(--surface-sunken\); \}/.test(css)
+		&& !/^\.matrix-na \{/m.test(css) && /^\.matrix-diag \{ background: var\(--surface-1\); \}/m.test(css)
+		&& !/\.matrix-self \{[^}]*background/.test(css), 'a square paints a ground over the frames');
+	const cellAtSrc = /function cellAt\(sheet, view, ev\) \{([\s\S]*?)\n\}/.exec(src)?.[1] ?? '';
+	assert(/Math\.floor\(\(\(ev\.clientY - r\.top\) \/ r\.height\) \* n\)/.test(cellAtSrc)
+		&& /const box = t\.closest\('\.matrix-self, \.matrix-pair'\);/.test(cellAtSrc), 'a square is not found from the point');
+});
+
+test('the diagram out of sight draws nothing until it is shown, and fits then if it was asked to', async () => {
+	// A click on the matrix that selects something in another sub-system
+	// opened that sub-system on the diagram behind the tab, and drew it: a
+	// quarter of a second on a sub-system of several hundred blocks, for a
+	// canvas nobody could see -- and every edit made from the matrix drew it
+	// again. Out of sight the drawing is owed, and made when the canvas is shown.
+	const { GraphEditor } = await import('../src/ui/graph.js');
+	const raw = {
+		name: 'unseen', nuclides: [], simulation: { ...DEFAULT_SIMULATION }, systems: ['NF'],
+		groups: [{ name: 'Wells', system: 'NF' }],
+		compartments: [{ name: 'A', initial: '1' }, { name: 'B', system: 'NF', group: 'Wells', initial: '0' },
+			{ name: 'C', system: 'NF', group: 'Wells', initial: '0' }],
+		transfers: [], inflows: [],
+		layout: { A: { x: 0, y: 0 }, 'NF.B': { x: 100, y: 120 }, 'NF.C': { x: 340, y: 260 } },
+	};
+	const said = [];
+	// No canvas at all: anything that drew on one would throw here.
+	const g = Object.assign(Object.create(GraphEditor.prototype), {
+		project: raw, picked: new Set(), pickedShapes: new Set(), system: '', _renders: 0,
+		hooks: { onSystem: (p) => said.push(`system ${p}`), onChange: () => said.push('change'), onStatus: () => {} },
+	});
+	// And nothing reaches for what was drawn, to mark it.
+	let reached = 0;
+	g._els = () => { reached++; return []; };
+	g.setShown(false);
+	g.render();
+	assert(g._renders === 1 && g._behind === true && g._groups === null,
+		'a drawing out of sight was made, or not counted for the edit that asked for it');
+	g.fit();
+	assert(g._fitOwed === true, 'a fit asked for out of sight is lost');
+	g._fitOwed = false;
+	// A selection made in the matrix, of a block in another sub-system: the
+	// canvas goes to that sub-system, and draws nothing, marks nothing.
+	g.setSelection({ kind: 'compartment', name: 'NF.B' }, null, { reveal: true });
+	assert(g.system === 'NF' && g.selection?.name === 'NF.B' && g._fitOwed === true && said.join() === 'system NF',
+		said.join());
+	g.setProblems(new Map([['NF.B', 'wrong']]));
+	g.setSearch(new Set(['NF.C']));
+	g.setPendingCut(['NF.C']);
+	assert(reached === 0, `the marks were put on a drawing out of sight ${reached} times`);
+	// A group folded from the matrix keeps the corner of its area as it would
+	// be drawn now, not as it was last drawn -- here never.
+	const area = g._groupFrames(g._nodeMap()).get('group:NF.Wells');
+	assert(area && Number.isFinite(area.x), JSON.stringify(area));
+	g._setGroupFolded('group:NF.Wells', true);
+	const kept = ed.groupBox(raw, 'group:NF.Wells');
+	assert(ed.isGroupCollapsed(raw, 'group:NF.Wells') && kept.x === Math.round(area.x) && kept.y === Math.round(area.y),
+		`${JSON.stringify(kept)} for ${JSON.stringify(area)}`);
+	// Shown, it is drawn -- once each time it is shown -- and fitted once, as
+	// opening a sub-system asks.
+	const calls = [];
+	g.render = () => calls.push('render');
+	g.fit = () => calls.push('fit');
+	g.setShown(true);
+	g.setShown(true);
+	assert(calls.join() === 'render,fit,render', calls.join());
+
+	// The application says which tab is in front.
+	const { readFileSync } = await import('node:fs');
+	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
+	const select = /function selectTab\(name\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
+	assert(/graph\?\.setShown\(name === 'build'\);/.test(select) && !/graph\?\.render\(\)/.test(select),
+		'the diagram is not told when it is out of sight');
 });
 
 test('a click on the transfer grid makes nothing: a cell offers its transfer on the right-click', async () => {
@@ -46862,7 +47087,7 @@ test('the wheel zooms the grid at the diagram’s rate, and a drag on its empty 
 
 	// Wired once, whatever the number of redraws, and an edit's redraw leaves
 	// the grid where it was scrolled.
-	assert(/function wire\(host\) \{\n\tif \(wired\.has\(host\)\) return;\n\twired\.add\(host\);\n\twireWheel\(host\);\n\twirePan\(host\);\n\twireArrange\(host\);\n\twireMenu\(host\);\n\}/.test(matrix),
+	assert(/function wire\(host\) \{\n\tif \(wired\.has\(host\)\) return;\n\twired\.add\(host\);\n\twireWheel\(host\);\n\twirePan\(host\);\n\twireArrange\(host\);\n\twireMenu\(host\);\n\twireTips\(host\);\n\}/.test(matrix),
 		'the gestures are wired with each drawing');
 	assert(/const scrolled = \{ left: host\.scrollLeft, top: host\.scrollTop \};\n\thost\.replaceChildren\(\);/.test(matrix)
 		&& /host\.scrollLeft = scrolled\.left;\n\thost\.scrollTop = scrolled\.top;\n\}/.test(matrix),
@@ -46923,7 +47148,7 @@ test('the grid’s right-click is the diagram’s menu on a block, and the place
 		'the grid is not given what its menus need');
 	// Where the click lands decides the menu: a block, a sub-system, the
 	// world outside, a band, a folded count, a transfer, an empty cell.
-	const menuAt = /function menuAt\(host, view, target\) \{([\s\S]*?)\n\}/.exec(matrix)?.[1] ?? '';
+	const menuAt = /function menuAt\(host, view, ev\) \{([\s\S]*?)\n\}/.exec(matrix)?.[1] ?? '';
 	for (const re of [/if \(i === j\) \{/, /view\.hooks\.blockMenu\?\.\(row\.name, \[\]\)/, /systemMenu\(host, view, row, i\)/,
 		/outsideMenu\(host, view\)/, /const band = bandOf\(view\.frames, row, col, i, j\);/,
 		/placeMenu\(host, view, band\?\.path \?\? ''\)/,
@@ -46933,8 +47158,12 @@ test('the grid’s right-click is the diagram’s menu on a block, and the place
 		assert(re.test(menuAt), `the grid's menu does not cover ${re}`);
 	}
 	assert(/host\.addEventListener\('contextmenu', \(ev\) => \{/.test(matrix), 'no right-click on the grid');
-	// Unfolding everything is refused where it would draw millions of squares.
-	assert(/const UNFOLD_MOST = \d+;/.test(matrix) && /disabled: big \|\| /.test(matrix), 'unfolding a large model hangs the tab');
+	// Unfolding everything is refused where the grid would be too much to draw
+	// again at every edit: counted as the sheet draws it, a row for each block
+	// and a square for each pair joined.
+	assert(/const UNFOLD_MOST = \d+;/.test(matrix) && /disabled: big \|\| /.test(matrix)
+		&& /const big = rows \+ joined > UNFOLD_MOST;/.test(matrix)
+		&& /const joined = unfolded\.cells\.length;/.test(matrix), 'unfolding a large model hangs the tab');
 });
 
 test('a tile on the grid’s diagonal is dragged along it among its neighbours, a step to undo that runs nothing', async () => {
@@ -46986,11 +47215,11 @@ test('a tile on the grid’s diagonal is dragged along it among its neighbours, 
 	// Escape puts it back, the grid scrolls near the edge, and a redraw under
 	// the drag lets it go.
 	assert(/if \(ev\.key !== 'Escape' \|\| !drag\.moving \|\| drag\.cancelled\) return;/.test(wire), 'Escape does not put it back');
-	assert(/scrollNear\(d\);\n\t\tshow\(d\);/.test(wire) && /if \(!d\.table\.isConnected\) \{/.test(wire), 'no scrolling, or a stale grid measured');
+	assert(/scrollNear\(d\);\n\t\tshow\(d\);/.test(wire) && /if \(!d\.sheet\.isConnected\) \{/.test(wire), 'no scrolling, or a stale grid measured');
 	// The keyboard moves it a place at a time, and so does the right-click.
 	assert(/if \(!ev\.altKey \|\| ev\.ctrlKey \|\| ev\.metaKey \|\| ev\.shiftKey\) return;\n\t\tif \(ev\.key !== 'ArrowUp' && ev\.key !== 'ArrowDown'\) return;/.test(wire),
 		'no keyboard way to move one');
-	const menuAt = /function menuAt\(host, view, target\) \{([\s\S]*?)\n\}/.exec(matrix)?.[1] ?? '';
+	const menuAt = /function menuAt\(host, view, ev\) \{([\s\S]*?)\n\}/.exec(matrix)?.[1] ?? '';
 	assert(/\.\.\.arrangeItems\(host, view, i\)/.test(menuAt), 'a block’s menu cannot move it');
 	assert(/items: \[fold, \.\.\.arrangeItems\(host, view, at\),/.test(matrix), 'a sub-system’s menu cannot move it');
 	assert(/\.\.\.orderItems\(host, view, system\),/.test(matrix) && /ed\.clearMatrixOrder\(view\.project, system\)/.test(matrix),

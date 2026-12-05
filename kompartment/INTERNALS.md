@@ -95,7 +95,7 @@ exercise `domain/` and `sim/` directly, which is why they can be plain Node.
 | `src/ui/graph.js` | The diagram, in SVG |
 | `src/ui/canvasbar.js` | The bar over the top of the diagram: the canvas menu's most-used parts, a click away. See *The bar over the diagram* |
 | `src/ui/canvasmap.js` | The map in the corner of the diagram, while some of it is out of view. See *A big sub-system on the Build tab* |
-| `src/ui/matrix.js` | The transfer grid |
+| `src/ui/matrix.js` | The transfer grid. See *A big sub-system on the Matrix tab* |
 | `src/ui/chart.js`, `src/ui/svgcanvas.js` | The chart on a canvas, and the same paint routine writing SVG |
 | `src/ui/chartplan.js` | What the Chart draws from what is picked: each block's lines, its panels and its total |
 | `src/ui/chartstack.js` | Panels: a chart each over one time axis, and one picture of all of them |
@@ -1938,13 +1938,12 @@ sub-system paths and group ids alike -- its frame marked `group` and drawn
 dashed; a slot's `home` is the run it moves along, its sub-system and its group.
 A group starts folded, as a sub-system does: a sub-system of some five hundred
 blocks in ninety groups, opened with every group open, would be six hundred
-rows and a third of a million cells, seconds to draw and again for every edit
-while it is open. `toggleOnMatrix` is what a click on a tile does: folding
-(`foldOnMatrix`) takes out of `open` the thing and everything whose
-`matrixContainers` hold it, and opening (`openOnMatrix`) puts in the thing and
-its containers, the way to it. `representative` puts a flux on the outermost
-closed container on the way down, sub-system or group (`containersOf`). A group
-holding nothing the grid draws is left off it.
+rows, and no overview of anything. `toggleOnMatrix` is what a click on a tile
+does: folding (`foldOnMatrix`) takes out of `open` the thing and everything
+whose `matrixContainers` hold it, and opening (`openOnMatrix`) puts in the
+thing and its containers, the way to it. `representative` puts a flux on the
+outermost closed container on the way down, sub-system or group
+(`containersOf`). A group holding nothing the grid draws is left off it.
 
 **Ecolego** has groups too, and they are no namespace there either: a block in
 one has the id of the sub-system around it. All four importers keep them, with
@@ -8431,7 +8430,7 @@ A sub-system of a model of ten thousand blocks can hold four hundred drawn
 blocks, two hundred lines and a thousand influence arrows, laid out over a
 plane a few hundred times the canvas's size. What the tab costs then is not
 the drawing of any one thing but the number of things, and what the views
-around the canvas work out about the whole model on every click. Six parts,
+around the canvas work out about the whole model on every click. Seven parts,
 each measured on such a sub-system.
 
 ### Only what is in view is in the document
@@ -8683,6 +8682,26 @@ thousand blocks share a few dozen paths), `blocksIn` chooses before it copies,
 and `syncTransferDimensions`, after every edit, finds each flux's two ends
 through `blockIndex` rather than by a search of the model each.
 
+### Out of sight, nothing is drawn
+
+The canvas is on the Build tab, and the application tells it whether that tab
+is in front (`setShown`, from `selectTab`). Out of sight, `render` draws
+nothing: it notes that a drawing is owed (`_behind`), forgets what it had
+worked out about the groups on the canvas (`_groups`, `_groupCounts`), so that
+a menu opened from the tree or the matrix works them out afresh, and counts
+itself for `_changed` as a drawing. A fit is owed too (`_fitOwed`) -- out of
+sight the canvas has no size to fit to -- and the marks a selection, a search,
+a problem or a cut put on what is drawn wait for the drawing. Showing the
+canvas draws it, once, and fits it if a fit was asked for meanwhile: a
+sub-system opened by a selection made on another tab, or a model opened there.
+A group folded from another tab keeps the corner of its area as it would be
+drawn now (`_groupFrames` of `_nodeMap`), not as it was last drawn. On a
+large sub-system a drawing is a tenth to a quarter of a second, which a click
+on the transfer grid that selects something in another sub-system, or an edit
+made from the grid, would spend on a canvas nobody can see. Tested in
+test/run.js on a diagram with no canvas at all, and by
+resources/tests/site/test-chrome-kompartment-matrix-sheet.py.
+
 ### Measured
 
 On the sub-system above, in headless Chrome, as time on the page's main
@@ -8707,6 +8726,70 @@ hundred blocks of every kind: the same markup. Tested in test/run.js (the
 record and `_cull` on stand-in elements, `pathBox`, the map's size and frame,
 `blockCounts`, the facts) and by resources/tests/site/test-chrome-kompartment-canvasmap.py
 and test-chrome-kompartment-rail.py.
+
+## A big sub-system on the Matrix tab
+
+The transfer grid is n squares by n, n being every block and fold on it, and
+nearly all of the squares are empty: a sub-system of five hundred blocks opened
+with its ninety groups is 588 rows, 345,744 squares, and fluxes in 1,536 of
+them. So the grid is a sheet, `--n` squares of `--cell` each way
+(`renderMatrix` in src/ui/matrix.js), and only what is on it is drawn, each
+thing placed by its row and column (`place`: `--i` and `--j`, and `--h` and
+`--w` squares for a strip), in the order it lies over the rest:
+
+- the strips of empty squares that are not plain (`matrixFills`): the column
+  of each set of waste packages, and along the row of each path and set of
+  packages the runs of path columns (`matrix-na`); then each open header's
+  column and row, a band over what it frames and void beyond it -- the columns
+  before the rows, and every strip opaque (the band mixed into the page's
+  colour, `--matrix-ground`, rather than laid over it), so that where one
+  header's row crosses another header's column the row shows, a square on a
+  header's row being that header's; and the ground of each square on the
+  diagonal (`matrix-diag`);
+- the frames' edges (`matrixEdges`: an edge two frames share is one strip, a
+  group's dashed ones go before a sub-system's solid ones), and the lines
+  between the squares, a border along every row and down every column
+  (`.matrix-lines`), each column's cut where it crosses a row's so that each
+  corner is drawn once;
+- and last the squares that hold something, the tiles on the diagonal
+  (`.matrix-self`) and the squares with fluxes (`.matrix-pair`, from
+  `matrixGrid`'s `cells`), a row at a time and along it, which is the order the
+  keyboard takes through them. They have no ground of their own, and
+  `content-visibility: auto`: what is inside one out of sight is neither styled
+  nor laid out until it comes into view.
+
+Each thing keeps a square's geometry. A square that holds something has a
+transparent border along its right and its bottom, where the line between
+squares is drawn, so a tile two pixels in sits inside the lines; a frame's
+strip is the row or column of squares its edge runs along, with the same
+border, and its edge is where a square's own inset shadow would be -- a
+sub-system's is that shadow, cut at each line between squares by a mask, a
+group's dashes a gradient a square long, which ends a square of 96 in a gap.
+The lines are borders, a whole pixel at any zoom, and the frames are as fine as
+they fall.
+
+An empty square is no element, so what it says and offers is found from where
+the pointer is. `cellAt` reads a square that holds something off its box, and
+an empty one off the sheet's rectangle, every square being the same size;
+`menuAt` builds its menu from that, and `wireTips` puts what an empty square
+says (`emptyTitle`: a band's header, why no flux may fill it, a fold in the
+way) on the sheet while the pointer is on the sheet itself, and nothing while
+it is on something with a title of its own.
+
+What the grid asks of the model is asked once a drawing: `matrixPlan` hands
+`diagonalOf` the blocks of each sub-system and its sub-systems (`around`)
+rather than letting each of a hundred runs walk the model for them, and
+`matrixGrid` keeps one index of the blocks and one of the groups for the
+tiles' kinds, colours and symbols.
+
+On that sub-system opened whole the grid is 28,000 elements, and is drawn again
+-- after an edit, a fold -- in about 0.15 s in headless Chrome; the model it is
+part of opened whole, 1,698 rows and 71,000 elements, in about 0.35 s. Unfold
+every is refused past `UNFOLD_MOST`, 12,000 rows and squares with fluxes, about
+twice that. test/run.js works out every square of several grids -- each fill,
+each frame's edges, what it holds and what it says -- from the rules for one
+square, and compares; resources/tests/site/test-chrome-kompartment-matrix-sheet.py
+counts and places the elements, and hovers and right-clicks empty squares.
 
 ## Apps on a model
 

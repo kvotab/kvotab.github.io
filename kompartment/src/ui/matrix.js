@@ -83,8 +83,8 @@ function flowArrow(down) {
  * every collection, so this is the one lookup rather than a guess from which
  * list the name came out of.
  */
-function colorOf(project, name) {
-	const block = ed.findBlock(project, name)?.block;
+function colorOf(project, name, index = null) {
+	const block = ed.findBlock(project, name, index)?.block;
 	const color = String(block?.color ?? '').trim();
 	return color || null;
 }
@@ -123,14 +123,6 @@ const fullOf = (slot) => (slot.kind === 'block' ? slot.name
 	: slot.kind === 'outside' ? 'outside the model'
 		: slot.group ? `group ${slot.local}` : slot.path);
 
-/** A sub-system's frame along each edge of a cell it is on the edge of. */
-const SHADOW = {
-	top: 'inset 0 2px 0 0 var(--matrix-frame)',
-	bottom: 'inset 0 -2px 0 0 var(--matrix-frame)',
-	left: 'inset 2px 0 0 0 var(--matrix-frame)',
-	right: 'inset -2px 0 0 0 var(--matrix-frame)',
-};
-
 /** Whether a slot is inside the open sub-system at `f`. */
 const within = (f, at) => at > f.from && at <= f.to;
 
@@ -144,6 +136,175 @@ function bandOf(frames, r, c, i, j) {
 		: frames.find((f) => f.path === c.path && within(f, i));
 }
 
+// --- the sheet ---------------------------------------------------------------
+//
+// The grid is n squares by n, and n is every block and fold on it: a
+// sub-system of five hundred blocks opened with its groups is six hundred, a
+// third of a million squares, and nearly all of them empty. A table draws an
+// element for every one of them, and the grid is drawn again at every edit --
+// seconds each time. So the grid is a sheet instead, `--n` squares of
+// `--cell` each way, and only what is there is drawn on it: the tiles on the
+// diagonal and the squares that hold a flux, placed by row and column, the
+// strips of squares that no flux can cross under them, and over them the
+// frames round what is open and the lines between the squares. An empty
+// square is no element at all. What it says on hover (`wireTips`) and what its
+// right-click offers (`menuAt`) are found from where the pointer is
+// (`cellAt`).
+
+/** Puts `node` on the sheet at row `i`, column `j`, `h` squares tall and `w` wide. */
+function place(node, i, j, h = 1, w = 1) {
+	node.style.setProperty('--i', String(i));
+	node.style.setProperty('--j', String(j));
+	if (h !== 1) node.style.setProperty('--h', String(h));
+	if (w !== 1) node.style.setProperty('--w', String(w));
+	return node;
+}
+
+/**
+ * The strips of empty squares that are not plain, as `{kind, i, j, h, w}` --
+ * `kind` the class it is drawn with, `group` on a group's band -- in the
+ * order they are drawn, each over the ones before it.
+ *
+ * `na` first: the squares no flux may fill (`refused`). Nothing flows into a
+ * set of waste packages, so its whole column; and a release is not delivered
+ * straight into a path, so along the row of each path and each set of
+ * packages, the columns of the paths. Then an open header's own row and
+ * column (`bandOf`): the band over what it frames, and `void` beyond it on
+ * either side. The columns before the rows, and every strip opaque, so that
+ * where a header's row crosses another header's column the row is what shows:
+ * a square on a header's row is that header's, whatever its column is.
+ *
+ * @param {{slots: object[], frames: object[], kinds: Map<string, string>}} grid  a `matrixGrid`
+ */
+export function matrixFills({ slots, frames, kinds }) {
+	const n = slots.length;
+	const out = [];
+	const kindOf = (slot) => (slot.kind === 'block' ? kinds.get(slot.name) : null);
+	const paths = [];
+	slots.forEach((slot, j) => {
+		const kind = kindOf(slot);
+		if (kind === 'waste_package') out.push({ kind: 'na', i: 0, j, h: n, w: 1 });
+		if (kind === 'farfield') paths.push(j);
+	});
+	const runs = [];
+	for (const j of paths) {
+		const last = runs.at(-1);
+		if (last && last.j + last.w === j) last.w++;
+		else runs.push({ j, w: 1 });
+	}
+	slots.forEach((slot, i) => {
+		if (!ed.RELEASING.has(kindOf(slot))) return;
+		for (const r of runs) out.push({ kind: 'na', i, j: r.j, h: 1, w: r.w });
+	});
+	// From its header to the last thing it frames: a band over those, void
+	// before them and after.
+	const along = (f) => [
+		{ kind: 'void', from: 0, to: f.from - 1 },
+		{ kind: 'band', from: f.from + 1, to: f.to, group: !!f.group },
+		{ kind: 'void', from: f.to + 1, to: n - 1 },
+	].filter((s) => s.to >= s.from);
+	for (const f of frames) {
+		for (const s of along(f)) out.push({ kind: s.kind, group: s.group, i: s.from, j: f.from, h: s.to - s.from + 1, w: 1 });
+	}
+	for (const f of frames) {
+		for (const s of along(f)) out.push({ kind: s.kind, group: s.group, i: f.from, j: s.from, h: 1, w: s.to - s.from + 1 });
+	}
+	return out;
+}
+
+/**
+ * The frames round what is open, as strips along their edges:
+ * `{dashed, side, line, from, to}` -- the edge `side` of row or column
+ * `line`, from square `from` to `to` along it. A group's frame is dashed, a
+ * sub-system's solid. Where two frames share an edge -- a sub-system whose
+ * last member is a sub-system too -- the edge is one strip, drawn once; the
+ * dashed strips first, so that a solid one on the same edge is over them.
+ */
+export function matrixEdges(frames) {
+	const by = new Map();
+	for (const f of frames) {
+		const dashed = !!f.group;
+		for (const [side, line] of [['top', f.from], ['bottom', f.to], ['left', f.from], ['right', f.to]]) {
+			const key = `${dashed}\u0000${side}\u0000${line}`;
+			if (!by.has(key)) by.set(key, { dashed, side, line, spans: [] });
+			by.get(key).spans.push([f.from, f.to]);
+		}
+	}
+	const out = [];
+	for (const { dashed, side, line, spans } of by.values()) {
+		spans.sort((a, b) => a[0] - b[0]);
+		let run = null;
+		for (const [from, to] of spans) {
+			if (run && from <= run.to + 1) run.to = Math.max(run.to, to);
+			else out.push(run = { dashed, side, line, from, to });
+		}
+	}
+	return out.sort((a, b) => Number(b.dashed) - Number(a.dashed));
+}
+
+/**
+ * One of `matrixEdges`' strips, placed on the sheet: the row or the column of
+ * squares it runs along, with the edge drawn inside them -- along their top
+ * or bottom, down their left or right -- where each square drew its own
+ * piece of it, inside the line between squares (see `.matrix-edge`).
+ */
+function edgeStrip({ dashed, side, line, from, to }) {
+	const across = side === 'top' || side === 'bottom';
+	const far = side === 'bottom' || side === 'right';
+	const strip = el('div', {
+		className: `matrix-edge ${across ? 'is-across' : 'is-down'} ${dashed ? 'is-dashed' : 'is-solid'}${far ? ' is-far' : ''}`,
+	});
+	return across ? place(strip, line, from, 1, to - from + 1) : place(strip, from, line, to - from + 1, 1);
+}
+
+/**
+ * The square under the pointer (or under a tile, for a menu from the
+ * keyboard): `{i, j}`, or null off the sheet. A square with something in it
+ * says where it is; an empty one is found from where on the sheet the point
+ * is, every square being the same.
+ */
+function cellAt(sheet, view, ev) {
+	const t = ev.target instanceof Element ? ev.target : null;
+	if (!t || !sheet.contains(t)) return null;
+	const box = t.closest('.matrix-self, .matrix-pair');
+	if (box && sheet.contains(box)) {
+		const i = Number(box.dataset.i);
+		return { i, j: box.dataset.j == null ? i : Number(box.dataset.j) };
+	}
+	const n = view.slots.length;
+	const r = sheet.getBoundingClientRect();
+	if (!n || !(r.width > 0 && r.height > 0)) return null;
+	const i = Math.floor(((ev.clientY - r.top) / r.height) * n);
+	const j = Math.floor(((ev.clientX - r.left) / r.width) * n);
+	return i >= 0 && i < n && j >= 0 && j < n ? { i, j } : null;
+}
+
+/**
+ * What an empty square says when the pointer rests on it: what the band of an
+ * open header frames, why no flux may fill it, or that a fold is in the way.
+ * Nothing for a square that holds something, or for a plain empty one.
+ */
+export function emptyTitle(view, i, j) {
+	const r = view.slots[i];
+	const c = view.slots[j];
+	if (!r || !c || i === j) return '';
+	if (r.kind === 'head' || c.kind === 'head') {
+		const band = bandOf(view.frames, r, c, i, j);
+		if (!band) return '';
+		return band.group
+			? `group ${ed.groupName(band.path)} \u2014 what it holds is framed here, under the names it always had`
+			: `${band.path} \u2014 everything inside it is framed here`;
+	}
+	if (view.pairAt(i, j).length) return '';
+	const kb = view.kinds.get(idOf(c));
+	if (refused(view.kinds.get(idOf(r)), kb)) return refusalText(kb, fullOf(r), fullOf(c));
+	if (r.kind === 'group' || c.kind === 'group') {
+		return `${fullOf(r.kind === 'group' ? r : c)} is folded up. Unfold it `
+			+ 'to connect the block inside it that a flux would belong to.';
+	}
+	return '';
+}
+
 // --- zoom ------------------------------------------------------------------
 //
 // Every cell is the same square (`--cell` in app.css), so the grid reads as
@@ -152,7 +313,7 @@ function bandOf(frames, r, c, i, j) {
 // square big enough to read a rate in is too big to see a landscape model's
 // pattern in, so the grid zooms: the buttons above it, or the wheel -- a
 // pinch on a trackpad too -- about the pointer, as the diagram does.
-// By CSS `zoom` on the table, which scales its layout and not only its
+// By CSS `zoom` on the sheet, which scales its layout and not only its
 // picture, so the panel's scrollbars stay true.
 
 const ZOOM_MIN = 0.2;
@@ -191,23 +352,23 @@ export function matrixZoom() {
  * point is given, which is what the buttons mean.
  */
 export function setMatrixZoom(host, next, cx = null, cy = null) {
-	const table = host.querySelector('table.matrix');
+	const sheet = host.querySelector('.matrix');
 	const z = clampZoom(next);
-	if (!table || z === zoom) { zoom = z; return; }
+	if (!sheet || z === zoom) { zoom = z; return; }
 	const r = host.getBoundingClientRect();
 	const px = (cx ?? r.left + host.clientWidth / 2) - r.left;
 	const py = (cy ?? r.top + host.clientHeight / 2) - r.top;
-	// Where the table starts in the scrolled content, and where the point is
-	// within it: the table is what scales, so the point scales about its
+	// Where the sheet starts in the scrolled content, and where the point is
+	// within it: the sheet is what scales, so the point scales about its
 	// corner.
-	const t = table.getBoundingClientRect();
+	const t = sheet.getBoundingClientRect();
 	const ox = t.left - r.left + host.scrollLeft;
 	const oy = t.top - r.top + host.scrollTop;
 	const k = z / zoom;
 	const inX = px + host.scrollLeft - ox;
 	const inY = py + host.scrollTop - oy;
 	zoom = z;
-	table.style.zoom = String(z);
+	sheet.style.zoom = String(z);
 	host.scrollLeft = ox + inX * k - px;
 	host.scrollTop = oy + inY * k - py;
 	try { localStorage.setItem(ZOOM_KEY, String(z)); } catch { /* a convenience */ }
@@ -217,9 +378,9 @@ export function setMatrixZoom(host, next, cx = null, cy = null) {
 
 /** The zoom that puts the whole grid in the panel, no larger than 100%. */
 function fitZoom(host) {
-	const table = host.querySelector('table.matrix');
-	if (!table) return zoom;
-	const t = table.getBoundingClientRect();
+	const sheet = host.querySelector('.matrix');
+	if (!sheet) return zoom;
+	const t = sheet.getBoundingClientRect();
 	const bar = host.querySelector('.matrix-zoom')?.getBoundingClientRect().height ?? 0;
 	// The size at 100%: what is on screen, divided by the zoom it is drawn at.
 	const w = t.width / zoom;
@@ -262,6 +423,25 @@ function wire(host) {
 	wirePan(host);
 	wireArrange(host);
 	wireMenu(host);
+	wireTips(host);
+}
+
+/**
+ * What an empty square says when the pointer rests on it (`emptyTitle`). An
+ * empty square is no element to carry a title, so the sheet carries the one
+ * of the square under the pointer -- and none while the pointer is over
+ * something on the sheet, a tile with its own or the edge of a square that
+ * holds one, which would otherwise say what the last empty square said.
+ */
+function wireTips(host) {
+	host.addEventListener('pointermove', (ev) => {
+		const view = views.get(host);
+		const sheet = host.querySelector('.matrix');
+		if (!view || !sheet) return;
+		const at = ev.target === sheet ? cellAt(sheet, view, ev) : null;
+		const text = at ? emptyTitle(view, at.i, at.j) : '';
+		if (sheet.title !== text) sheet.title = text;
+	});
 }
 
 /**
@@ -278,13 +458,13 @@ function wire(host) {
  * zoom is sideways.
  *
  * At most once a frame. A trackpad sends sixty of these a second, and each
- * one lays the table out again at its new size, which on a grid of forty
- * thousand cells is a frame's work by itself.
+ * one lays the sheet out again at its new size, which on a grid of a few
+ * thousand fluxes is a frame's work by itself.
  */
 function wireWheel(host) {
 	let pending = null;
 	host.addEventListener('wheel', (ev) => {
-		if (!host.querySelector('table.matrix')) return;
+		if (!host.querySelector('.matrix')) return;
 		if (!ev.ctrlKey && Math.abs(ev.deltaX) > Math.abs(ev.deltaY)) return;
 		ev.preventDefault();
 		const factor = Math.exp(-wheelPixels(ev.deltaY, ev.deltaMode, host.clientHeight) * WHEEL_RATE);
@@ -314,9 +494,9 @@ const PAN_SLACK = 4;
  *
  * Not a class on the panel. The cursor is inherited, and the tiles have hands
  * of their own that a rule for everything in the panel had to override, so
- * the class restyled every cell of the grid at the start of the gesture and
- * again at its end -- 358,000 elements on a sub-system of seven hundred
- * blocks unfolded, the best part of a second each way. Nothing a gesture does
+ * the class restyled everything on the grid at the start of the gesture and
+ * again at its end -- tens of thousands of elements on a large sub-system
+ * unfolded, and a hitch each way. Nothing a gesture does
  * asks what is under the pointer -- the panel holds the pointer, and a drop
  * is found from where the rows are (`slotsAt`) -- so the element takes
  * nothing from it. Inside the panel, so that the wheel over it still reaches
@@ -517,15 +697,15 @@ function wireArrange(host) {
 		if (drag || ev.button !== 0 || ev.ctrlKey || ev.pointerType === 'touch') return;
 		const tile = ev.target instanceof Element ? ev.target.closest('.matrix-self > button') : null;
 		const view = views.get(host);
-		const table = host.querySelector('table.matrix');
-		if (!tile || !view || !table?.contains(tile)) return;
-		const plan = arrangeUnits(view, tile.parentElement.cellIndex);
+		const sheet = host.querySelector('.matrix');
+		if (!tile || !view || !sheet?.contains(tile)) return;
+		const plan = arrangeUnits(view, Number(tile.parentElement.dataset.i));
 		// Alone in its sub-system, it has nowhere to go: the press is a click.
 		if (!plan || plan.units.length < 2) return;
 		drag = {
-			pointer: ev.pointerId, plan, view, table,
+			pointer: ev.pointerId, plan, view, sheet,
 			x0: ev.clientX, y0: ev.clientY, x: ev.clientX, y: ev.clientY,
-			from: slotsAt(table, view, ev.clientX, ev.clientY),
+			from: slotsAt(sheet, view, ev.clientX, ev.clientY),
 			moving: false, cancelled: false, target: plan.self, frame: 0,
 		};
 		window.addEventListener('pointermove', move, true);
@@ -551,7 +731,7 @@ function wireArrange(host) {
 		const view = views.get(host);
 		if (!tile || !view || !host.contains(tile) || drag) return;
 		ev.preventDefault();
-		const plan = arrangeUnits(view, tile.parentElement.cellIndex);
+		const plan = arrangeUnits(view, Number(tile.parentElement.dataset.i));
 		const k = plan ? plan.self + (ev.key === 'ArrowUp' ? -1 : 2) : -1;
 		if (!plan || k < 0 || k > plan.units.length) return;
 		if (arrange(host, view, plan.id, plan.units[k]?.id ?? null)) refocus(host, plan.id);
@@ -573,7 +753,7 @@ function wireArrange(host) {
 		const d = drag;
 		// Drawn again under the drag -- by an edit made some other way -- and
 		// what it was measured against is gone with the grid it was on.
-		if (d.moving && !d.table.isConnected) d.cancelled = true;
+		if (d.moving && !d.sheet.isConnected) d.cancelled = true;
 		if (d.moving && !d.cancelled) {
 			d.x = ev.clientX;
 			d.y = ev.clientY;
@@ -618,7 +798,7 @@ function wireArrange(host) {
 		const unit = d.plan.units[d.plan.self];
 		d.faint = [];
 		for (let i = unit.from; i <= unit.to; i++) {
-			const tile = d.table.rows[i]?.cells[i]?.querySelector(':scope > .matrix-block');
+			const tile = d.view.diagonal?.[i]?.querySelector(':scope > .matrix-block');
 			if (!tile) continue;
 			tile.classList.add('is-dragged');
 			d.faint.push(tile);
@@ -639,7 +819,7 @@ function wireArrange(host) {
 
 	function tick(d) {
 		if (drag !== d || d.cancelled) return;
-		if (!d.table.isConnected) {
+		if (!d.sheet.isConnected) {
 			d.cancelled = true;
 			unshow(d);
 			return;
@@ -689,10 +869,10 @@ function wireArrange(host) {
 
 	/** Where the drag would land, worked out and drawn. */
 	function show(d) {
-		const t = d.table.getBoundingClientRect();
+		const t = d.sheet.getBoundingClientRect();
 		const n = d.view.slots.length;
 		if (!(t.width > 0 && t.height > 0)) return;
-		const at = slotsAt(d.table, d.view, d.x, d.y, t);
+		const at = slotsAt(d.sheet, d.view, d.x, d.y, t);
 		const bx = at.x - d.from.x;
 		const by = at.y - d.from.y;
 		d.target = arrangeTarget(d.plan.units, d.plan.self, Math.abs(by) >= Math.abs(bx) ? by : bx);
@@ -724,7 +904,7 @@ function wireArrange(host) {
 }
 
 /** Where a point on the window is on the grid, in slots along each axis. */
-function slotsAt(table, view, x, y, rect = table.getBoundingClientRect()) {
+function slotsAt(sheet, view, x, y, rect = sheet.getBoundingClientRect()) {
 	const n = view.slots.length;
 	return { x: ((x - rect.left) / rect.width) * n, y: ((y - rect.top) / rect.height) * n };
 }
@@ -747,8 +927,8 @@ function ghostOf(view, slot) {
 		'aria-hidden': 'true',
 	}, name);
 	const tile = slot.kind === 'group' || slot.kind === 'head';
-	const own = slot.kind === 'block' ? colorOf(view.project, slot.name)
-		: tile && slot.group ? ed.groupColor(view.project, slot.path)
+	const own = slot.kind === 'block' ? colorOf(view.project, slot.name, view.blocks)
+		: tile && slot.group ? ed.groupColor(view.project, slot.path, view.groups)
 			: tile ? ed.systemColor(view.project, slot.path) : null;
 	if (own) paint(g, own);
 	return g;
@@ -829,7 +1009,7 @@ function wireMenu(host) {
 		const view = views.get(host);
 		if (!view) return;
 		ev.preventDefault();
-		const menu = menuAt(host, view, ev.target);
+		const menu = menuAt(host, view, ev);
 		if (!menu) return;
 		// From the keyboard -- the menu key, Shift+F10 -- there is no pointer,
 		// and the menu opens over what has the focus.
@@ -844,14 +1024,13 @@ function wireMenu(host) {
 }
 
 /** The menu for whatever `target` is part of, or null when there is none. */
-function menuAt(host, view, target) {
-	const t = target instanceof Element ? target : null;
+function menuAt(host, view, ev) {
+	const t = ev.target instanceof Element ? ev.target : null;
 	if (t?.closest('.matrix-zoom')) return { title: 'zoom', items: viewItems(host) };
-	const table = host.querySelector('table.matrix');
-	const cell = t?.closest('td, th');
-	if (!cell || !table?.contains(cell)) return placeMenu(host, view, '');
-	const i = cell.parentElement.rowIndex;
-	const j = cell.cellIndex;
+	const sheet = host.querySelector('.matrix');
+	const cell = sheet ? cellAt(sheet, view, ev) : null;
+	if (!cell) return placeMenu(host, view, '');
+	const { i, j } = cell;
 	const row = view.slots[i];
 	const col = view.slots[j];
 	if (!row || !col) return placeMenu(host, view, '');
@@ -1109,7 +1288,7 @@ function placeMenu(host, view, system, group = null) {
 			...(paste ? [{ separator: true }, paste] : []),
 			...foldItems(view),
 			...orderItems(host, view, system),
-			...(host.querySelector('table.matrix') ? [{ separator: true }, ...viewItems(host)] : []),
+			...(host.querySelector('.matrix') ? [{ separator: true }, ...viewItems(host)] : []),
 		],
 	};
 }
@@ -1121,7 +1300,7 @@ function placeMenu(host, view, system, group = null) {
  * dragged at all.
  */
 function orderItems(host, view, system) {
-	if (!host.querySelector('table.matrix')) return [];
+	if (!host.querySelector('.matrix')) return [];
 	const inside = system ? ` inside ${baseName(system)}` : '';
 	const moved = ed.hasMatrixOrder(view.project, system);
 	return [
@@ -1204,8 +1383,15 @@ function reveal(host, name) {
 	}
 }
 
-/** How many rows unfolding everything may make before it is refused. */
-const UNFOLD_MOST = 300;
+/**
+ * How much unfolding everything may put on the grid -- a row for every block
+ * on it, and a square for every pair joined by a flux -- before it is refused.
+ * The sheet draws only those, so they are what it costs: a model of some
+ * thirteen hundred blocks and seven thousand fluxes opened whole is 5,500 of
+ * them and a third of a second a drawing in Chrome, and this is about twice
+ * that, which the grid would be drawn again in at every edit.
+ */
+const UNFOLD_MOST = 12000;
 
 /**
  * Every sub-system and group folded, or every one open -- where the grid can
@@ -1218,10 +1404,13 @@ function foldItems(view) {
 	if (!all.length) return [];
 	const what = systems.length && groups.length ? 'sub-system and group'
 		: systems.length ? 'sub-system' : 'group';
-	// Unfolded, every block on the grid is a row, and a model of thousands of
-	// blocks is millions of squares: the folds are what make it drawable.
-	const rows = ed.matrixPlan(view.project, new Set(all)).slots.length;
-	const big = rows > UNFOLD_MOST;
+	// Unfolded, every block on the grid is a row and every pair joined is a
+	// square drawn: past `UNFOLD_MOST` of those, the folds are what keep the
+	// grid quick to draw again at every edit.
+	const unfolded = matrixGrid(view.project, new Set(all));
+	const rows = unfolded.slots.length;
+	const joined = unfolded.cells.length;
+	const big = rows + joined > UNFOLD_MOST;
 	const shut = !all.some((p) => view.open.has(p));
 	return [
 		{ separator: true },
@@ -1235,8 +1424,8 @@ function foldItems(view) {
 			label: `${systems.length ? 'Unfold' : 'Open'} every ${what}`,
 			disabled: big || all.every((p) => view.open.has(p)),
 			title: big
-				? `Unfolded, the grid would be ${rows.toLocaleString()} rows by `
-					+ `${rows.toLocaleString()} columns, too many squares to draw at once. `
+				? `Unfolded, the grid would be ${rows.toLocaleString()} rows, with fluxes in `
+					+ `${joined.toLocaleString()} squares: too much to draw again at every edit. `
 					+ 'Unfold the ones you want to read.'
 				: `Every block on the grid, with each ${what} framed round its own`,
 			onPick: () => view.hooks.onFoldAll?.(true),
@@ -1267,17 +1456,25 @@ function viewItems(host) {
  * sub-system swallowed. Apart from the drawing so that what a cell holds and
  * offers can be worked out -- and tested -- without a page.
  *
+ * `cells` are the squares that hold a flux, `{i, j, here}` row by row: what
+ * the sheet draws, of the n by n squares `pairAt` can be asked about.
+ *
  * @param {Set<string>} open  the sub-systems and groups open
  * @returns {{slots: object[], frames: object[], kinds: Map<string, string>,
- *   inside: Map<string, number>, pairAt: (i: number, j: number) => object[]}}
+ *   inside: Map<string, number>, cells: {i: number, j: number, here: object[]}[],
+ *   pairAt: (i: number, j: number) => object[]}}
  */
 export function matrixGrid(project, open = new Set()) {
 	const { slots, frames, representative } = ed.matrixPlan(project, open);
+	// Every block by its name, and every group by its id, once for the grid:
+	// what its tiles ask of each -- a kind, a colour, a symbol -- is then a
+	// lookup rather than a walk of the model each.
+	const blocks = ed.blockIndex(project);
+	const groups = ed.groupIndex(project);
 	// What each block on the diagonal is, looked up once rather than once per
-	// cell it heads: a row and a column each, of a grid that may be forty
-	// thousand cells.
+	// square it heads: a row and a column each.
 	const kinds = new Map(slots.filter((s) => s.kind === 'block')
-		.map((s) => [s.name, ed.findBlock(project, s.name)?.kind ?? 'compartment']));
+		.map((s) => [s.name, ed.findBlock(project, s.name, blocks)?.kind ?? 'compartment']));
 
 	// donor -> receiver -> the transfers between them, keyed by what each end
 	// *lands on*: a block, or the closed sub-system standing for it. A list,
@@ -1307,8 +1504,25 @@ export function matrixGrid(project, open = new Set()) {
 		}
 		add(key(a, b), t);
 	}
+	// Where each pair is: the slot each end lands on, the world outside
+	// keyed as `key` keys it. An end with no slot -- a name the model does not
+	// have -- is on no square.
+	const slotOf = new Map();
+	slots.forEach((s, i) => {
+		const id = idOf(s);
+		if (id !== undefined) slotOf.set(id ?? '', i);
+	});
+	const cells = [];
+	for (const [k, here] of byPair) {
+		const [a, b] = k.split('\u0000');
+		const i = slotOf.get(a);
+		const j = slotOf.get(b);
+		if (i === undefined || j === undefined || i === j) continue;
+		cells.push({ i, j, here });
+	}
+	cells.sort((x, y) => x.i - y.i || x.j - y.j);
 	return {
-		slots, frames, kinds, inside,
+		slots, frames, kinds, inside, cells, blocks, groups,
 		pairAt: (i, j) => byPair.get(key(idOf(slots[i]), idOf(slots[j]))) ?? [],
 	};
 }
@@ -1326,9 +1540,9 @@ export function markSelection(host, selection) {
 	const view = views.get(host);
 	if (view) view.selection = selection;
 	const name = selection?.name ?? null;
-	for (const td of host.querySelectorAll('td[data-names]')) {
-		td.classList.toggle('is-selected',
-			!!name && td.dataset.names.split('\u0000').includes(name));
+	for (const box of host.querySelectorAll('.matrix-pair[data-names]')) {
+		box.classList.toggle('is-selected',
+			!!name && box.dataset.names.split('\u0000').includes(name));
 	}
 	// And every button that stands for one block: the connections inside a
 	// cell -- a cell may hold several -- and the blocks on the diagonal.
@@ -1385,7 +1599,7 @@ export function renderMatrix(host, project, selection, hooks = {}, opts = {}) {
 	}
 
 	const grid = matrixGrid(project, open);
-	const { slots, frames, kinds, inside } = grid;
+	const { slots, frames, kinds, inside, cells, blocks, groups } = grid;
 	Object.assign(view, grid);
 
 	const isPath = new Set(paths);
@@ -1393,152 +1607,102 @@ export function renderMatrix(host, project, selection, hooks = {}, opts = {}) {
 	// the tile is placed out of flow, so it cannot make the row taller for
 	// itself. The rows are given the room when any group is on the grid.
 	const anyGroups = slots.some((x) => x.kind === 'group');
-	const table = el('table', {
+	const sheet = el('div', {
 		className: `matrix${anyGroups ? ' has-groups' : ''}`,
 	});
-	// A fixed layout needs a width to be fixed against: every column one
-	// square, so the table is `--cell` times the number of slots.
-	table.style.setProperty('--n', String(slots.length));
-	table.style.zoom = String(zoom);
-	const body = el('tbody');
+	// `--n` squares each way, at the zoom the grid is read at. See the note
+	// above `place`.
+	sheet.style.setProperty('--n', String(slots.length));
+	sheet.style.zoom = String(zoom);
 
-	// The frame each cell sits on the edge of. A cell may be on more than one
-	// -- a sub-system whose last member is itself a sub-system shares its
-	// bottom and right edge -- so the shadows are composed rather than set as
-	// a border, which cannot stack. The outermost frame wins the colour.
-	//
-	// A group's frame is dashed, as its area is on the diagram: the lighter
-	// of the two containers, which changes no name. A dash cannot be a
-	// shadow, so it is a stripe of background along the cell's edge instead,
-	// and those stack the same way.
-	const edgesAt = (i, j) => {
-		const parts = [];
-		const dashes = [];
-		let depth = null;
-		for (const f of frames) {
-			const inRows = i >= f.from && i <= f.to;
-			const inCols = j >= f.from && j <= f.to;
-			if (!inRows || !inCols) continue;
-			const edges = [];
-			if (i === f.from) edges.push('top');
-			if (i === f.to) edges.push('bottom');
-			if (j === f.from) edges.push('left');
-			if (j === f.to) edges.push('right');
-			if (!edges.length) continue;
-			for (const side of edges) {
-				if (f.group) {
-					if (!dashes.includes(side)) dashes.push(side);
-					continue;
-				}
-				const w = SHADOW[side];
-				if (!parts.includes(w)) parts.push(w);
-			}
-			depth = depth == null ? f.depth : Math.min(depth, f.depth);
-		}
-		return { shadow: parts.join(', '), dashes, depth };
-	};
-	const dash = (cell, frame) => {
-		if (frame.shadow) cell.style.setProperty('box-shadow', frame.shadow);
-		if (!frame.dashes.length) return;
-		const across = (side) => side === 'top' || side === 'bottom';
-		cell.style.setProperty('background-image', frame.dashes.map((side) =>
-			`repeating-linear-gradient(${across(side) ? 90 : 180}deg, `
-			+ 'var(--matrix-group-frame) 0 5px, transparent 5px 9px)').join(', '));
-		cell.style.setProperty('background-size', frame.dashes.map((side) =>
-			(across(side) ? '100% 2px' : '2px 100%')).join(', '));
-		cell.style.setProperty('background-position', frame.dashes.join(', '));
-		cell.style.setProperty('background-repeat', frame.dashes.map(() => 'no-repeat').join(', '));
-	};
-
-	for (let i = 0; i < slots.length; i++) {
-		const r = slots[i];
-		const tr = el('tr', {});
-
-		for (let j = 0; j < slots.length; j++) {
-			const c = slots[j];
-			const frame = edgesAt(i, j);
-
-			// --- the diagonal: the thing itself ---------------------------
-			if (i === j) {
-				tr.append(diagonalCell(r, {
-					project, selection, hooks, isPath, kinds, inside, frame, dash,
-				}));
-				continue;
-			}
-
-			// --- a sub-system's header band -------------------------------
-			// Nothing flows into or out of a header: it is the label of the
-			// group it opens. The band runs along the group's top row and
-			// left column, which is where the eye looks for a heading on a
-			// grid that is read both ways.
-			if (r.kind === 'head' || c.kind === 'head') {
-				const band = bandOf(frames, r, c, i, j);
-				const td = el('td', {
-					className: `${band ? 'matrix-band' : 'matrix-void'}${band?.group ? ' is-group-band' : ''}`,
-					title: band
-						? (band.group
-							? `group ${ed.groupName(band.path)} \u2014 what it holds is framed here, `
-								+ 'under the names it always had'
-							: `${band.path} \u2014 everything inside it is framed here`)
-						: '',
-				});
-				dash(td, frame);
-				tr.append(td);
-				continue;
-			}
-
-			const a = idOf(r);
-			const b = idOf(c);
-			const here = grid.pairAt(i, j);
-			// A pair no line may join, whatever is open -- see `refused`.
-			const impossible = refused(kinds.get(a), kinds.get(b));
-			// A pair with a folded sub-system at either end cannot be joined
-			// *by hand* -- there is no single block at that end to connect --
-			// which is a different thing, and must not look like the first: a
-			// cell holding seven fluxes should not be greyed out as forbidden.
-			const folded = r.kind === 'group' || c.kind === 'group';
-			const td = el('td', {
-				className: [
-					impossible ? 'matrix-na' : '',
-					here.length ? 'matrix-has' : 'matrix-empty',
-					here.some((t) => selection?.name === qualifiedName(t)) ? 'is-selected' : '',
-				].filter(Boolean).join(' '),
-			});
-			dash(td, frame);
-			if (here.length) td.dataset.names = here.map((t) => qualifiedName(t)).join('\u0000');
-
-			// Which way this cell runs. Above the diagonal the receiver is
-			// further down the list, so the elbow turns down; below it, up.
-			const down = j > i;
-
-			if (here.length > 1 && folded) {
-				// Several fluxes across a folded boundary. Summarised rather
-				// than listed: every one of them belongs to a block that is
-				// not on the grid, so reading its rate here says less than
-				// the count does -- and a dozen of them stacked in one cell
-				// made the row a screen tall, which is the opposite of what
-				// folding a sub-system is for. Unfolding the group is one
-				// click away, and that is where the detail belongs.
-				td.append(summaryCell(here, {
-					hooks, down, from: fullOf(r), to: fullOf(c),
-					open: r.kind === 'group' ? r.path : c.path,
-				}));
-			} else if (here.length) {
-				td.append(cellStack(here, {
-					project, selection, hooks, down, from: fullOf(r), to: fullOf(c),
-				}));
-			} else if (impossible) {
-				td.title = refusalText(kinds.get(b), fullOf(r), fullOf(c));
-			} else if (folded) {
-				td.title = `${fullOf(r.kind === 'group' ? r : c)} is folded up. Unfold it `
-					+ `to connect the block inside it that a flux would belong to.`;
-			}
-			tr.append(td);
-		}
-		body.append(tr);
+	// Under everything, the strips of empty squares that are not plain ones.
+	for (const f of matrixFills(grid)) {
+		sheet.append(place(el('div', {
+			className: `matrix-fill matrix-${f.kind}${f.group ? ' is-group-band' : ''}`,
+		}), f.i, f.j, f.h, f.w));
 	}
-	table.append(body);
-	host.append(zoomBar(host), table);
+
+	// A square with fluxes in it.
+	const pair = ({ i, j, here }) => {
+		const r = slots[i];
+		const c = slots[j];
+		// A pair no line may join, whatever is open -- see `refused`.
+		const impossible = refused(kinds.get(idOf(r)), kinds.get(idOf(c)));
+		// A pair with a folded sub-system at either end cannot be joined
+		// *by hand* -- there is no single block at that end to connect --
+		// which is a different thing, and must not look like the first: a
+		// square holding seven fluxes should not be greyed out as forbidden.
+		const folded = r.kind === 'group' || c.kind === 'group';
+		const box = place(el('div', {
+			className: [
+				'matrix-pair',
+				impossible ? 'matrix-na' : '',
+				'matrix-has',
+				here.some((t) => selection?.name === qualifiedName(t)) ? 'is-selected' : '',
+			].filter(Boolean).join(' '),
+		}), i, j);
+		box.dataset.i = String(i);
+		box.dataset.j = String(j);
+		box.dataset.names = here.map((t) => qualifiedName(t)).join('\u0000');
+
+		// Which way this square runs. Above the diagonal the receiver is
+		// further down the list, so the elbow turns down; below it, up.
+		const down = j > i;
+
+		if (here.length > 1 && folded) {
+			// Several fluxes across a folded boundary. Summarised rather
+			// than listed: every one of them belongs to a block that is
+			// not on the grid, so reading its rate here says less than
+			// the count does -- and a dozen of them stacked in one square
+			// made the row a screen tall, which is the opposite of what
+			// folding a sub-system is for. Unfolding the group is one
+			// click away, and that is where the detail belongs.
+			box.append(summaryCell(here, {
+				hooks, down, from: fullOf(r), to: fullOf(c),
+				open: r.kind === 'group' ? r.path : c.path,
+			}));
+		} else {
+			box.append(cellStack(here, {
+				project, selection, hooks, down, from: fullOf(r), to: fullOf(c),
+			}));
+		}
+		return box;
+	};
+
+	// And the ground of each square on the diagonal, under what is drawn on
+	// the squares: its tile is drawn last, over the frames and the lines.
+	slots.forEach((slot, i) => {
+		const path = slot.kind === 'block' && isPath.has(slot.name);
+		sheet.append(place(el('div', { className: `matrix-fill matrix-diag${path ? ' is-path' : ''}` }), i, i));
+	});
+
+	// Over those, the frames round what is open, and the lines between the
+	// squares: a border along every row and down every column, which stays a
+	// whole pixel at any zoom, where a picture of lines thins away.
+	for (const e of matrixEdges(frames)) sheet.append(edgeStrip(e));
+	const lines = el('div', { className: 'matrix-lines' });
+	for (let k = 0; k < slots.length; k++) {
+		lines.append(place(el('div', { className: 'is-row' }), k, 0), place(el('div', { className: 'is-column' }), 0, k));
+	}
+	sheet.append(lines);
+
+	// And last, over everything, the squares with something in them, a row at
+	// a time and along each row, which is the order the keyboard goes through
+	// them: the tile on the diagonal among its row's fluxes, where its column
+	// comes. Each is drawn only while it is in view, or nearly (see
+	// `.matrix-self` in app.css).
+	const diagonal = [];
+	let next = 0;
+	for (let i = 0; i < slots.length; i++) {
+		while (next < cells.length && cells[next].i === i && cells[next].j < i) sheet.append(pair(cells[next++]));
+		const self = place(diagonalCell(slots[i], { project, selection, hooks, isPath, kinds, inside, blocks, groups }), i, i);
+		self.dataset.i = String(i);
+		diagonal.push(self);
+		sheet.append(self);
+		while (next < cells.length && cells[next].i === i) sheet.append(pair(cells[next++]));
+	}
+	view.diagonal = diagonal;
+	host.append(zoomBar(host), sheet);
 
 	host.append(el('p', { className: 'hint' },
 		'The blocks are on the diagonal, the flows between them off it \u2014 the '
@@ -1575,28 +1739,25 @@ export function renderMatrix(host, project, selection, hooks = {}, opts = {}) {
 
 /** The diagonal: a block, a folded sub-system, or an open one's header. */
 function diagonalCell(slot, ctx) {
-	const { project, selection, hooks, isPath, kinds, inside, frame, dash } = ctx;
+	const { project, selection, hooks, isPath, kinds, inside, blocks, groups } = ctx;
 	// `matrix-slot-<kind>`, not `matrix-<kind>`: a block's slot would then be
-	// `matrix-block`, the tile's own class, and the cell took the tile's
-	// border, corners and `inset: 2px` -- which on a cell that is
-	// `position: relative` moved the whole diagonal two pixels right and down.
-	const th = el('th', {
+	// `matrix-block`, the tile's own class, and the square took the tile's
+	// border, corners and `inset: 2px` -- which moved the whole diagonal two
+	// pixels right and down.
+	const box = el('div', {
 		className: `matrix-self matrix-slot-${slot.kind}${
 			slot.kind === 'outside' ? ' matrix-outside'
 				: slot.kind === 'block' && isPath.has(slot.name) ? ' matrix-path' : ''}`,
-		scope: 'row',
 	});
-	if (dash) dash(th, frame);
-	else if (frame.shadow) th.style.setProperty('box-shadow', frame.shadow);
 
 	if (slot.kind === 'outside') {
-		th.title = 'The world beyond the model: its row is what comes in from '
+		box.title = 'The world beyond the model: its row is what comes in from '
 			+ 'outside, its column what leaves. Right-click it to add either.';
 		// A tile of its own, like every other thing on the diagonal, so the
 		// grid does not have one cell that is a bare word. Not a control:
 		// there is nothing to select and nothing to open.
-		th.append(el('span', { className: 'matrix-block matrix-nowhere' }, OUTSIDE));
-		return th;
+		box.append(el('span', { className: 'matrix-block matrix-nowhere' }, OUTSIDE));
+		return box;
 	}
 
 	// A group of the model's, folded or open: the same tile as a sub-system's,
@@ -1621,7 +1782,7 @@ function diagonalCell(slot, ctx) {
 		btn.dataset.name = slot.path;
 		if (selection?.name === slot.path) btn.classList.add('is-selected');
 		// Its colour, when it has been given one, as a sub-system's tile has.
-		const own = ed.groupColor(project, slot.path);
+		const own = ed.groupColor(project, slot.path, groups);
 		if (own) paint(btn, own);
 		btn.append(el('span', { className: 'matrix-fold' }, isOpen ? '\u25be' : '\u25b8'));
 		btn.append(el('span', { className: 'matrix-system-name' }, slot.local));
@@ -1630,8 +1791,8 @@ function diagonalCell(slot, ctx) {
 			hooks.onToggleSystem?.(slot.path);
 			hooks.onSelect?.({ kind: 'group', name: slot.path });
 		});
-		th.append(btn);
-		return th;
+		box.append(btn);
+		return box;
 	}
 
 	// A sub-system: its name, what it holds, and the one control that folds it.
@@ -1673,8 +1834,8 @@ function diagonalCell(slot, ctx) {
 			hooks.onToggleSystem?.(slot.path);
 			hooks.onSelect?.({ kind: 'system', name: slot.path });
 		});
-		th.append(btn);
-		return th;
+		box.append(btn);
+		return box;
 	}
 
 	// A block. A click selects it, a double-click opens its settings -- the
@@ -1694,7 +1855,7 @@ function diagonalCell(slot, ctx) {
 			+ 'for its menu, drag it along the diagonal to move it.',
 	}, label);
 	// What it is shown as, in brackets after its name, as the tree has it.
-	const named = ed.findBlock(project, slot.name)?.block;
+	const named = ed.findBlock(project, slot.name, blocks)?.block;
 	if (named && hasSymbol(named)) {
 		label.append(' (', el('span', { className: 'matrix-symbol' }, ...symbolNodes(named.symbol)), ')');
 	}
@@ -1704,15 +1865,15 @@ function diagonalCell(slot, ctx) {
 	// property, never pasted into a style string: the value comes out of a
 	// project file. The label is picked from the fill rather than from the
 	// theme, so a dark colour does not hide it.
-	const own = colorOf(project, slot.name);
+	const own = colorOf(project, slot.name, blocks);
 	if (own) paint(btn, own);
 	btn.addEventListener('click', () => hooks.onSelect?.({ kind, name: slot.name }));
 	btn.addEventListener('dblclick', (ev) => {
 		ev.preventDefault();
 		hooks.onOpenSettings?.(slot.name);
 	});
-	th.append(btn);
-	return th;
+	box.append(btn);
+	return box;
 }
 
 /** A fill, with the label and the marks on it inked from that fill. */

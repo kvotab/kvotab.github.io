@@ -336,8 +336,8 @@ async def main():
         # A group starts folded, as a sub-system does: one row, and no frame.
         await load_model(MODEL)
         await tab('matrix')
-        rows_now = "[...document.querySelectorAll('#panel-matrix th.matrix-self')].map((th) => th.querySelector('[data-name]')?.dataset.name ?? '~')"
-        dashed = "[...document.querySelectorAll('#panel-matrix td, #panel-matrix th')].some((c) => c.style.backgroundImage.includes('repeating-linear-gradient'))"
+        rows_now = "[...document.querySelectorAll('#panel-matrix .matrix-self')].map((box) => box.querySelector('[data-name]')?.dataset.name ?? '~')"
+        dashed = "[...document.querySelectorAll('#panel-matrix .matrix-edge.is-dashed')].some((e) => getComputedStyle(e).backgroundImage.includes('repeating-linear-gradient'))"
         group_tile = "document.querySelector('#panel-matrix .matrix-group[data-name=%s]')"
         rows = await ev(rows_now)
         check(rows == ['C', 'D', 'group:Wells'] and not await ev(dashed), 'the grid as it opens: %s' % rows)
