@@ -7264,8 +7264,11 @@ export class GraphEditor {
 			ev.preventDefault();
 			this.deleteSelected();
 		} else if (ev.key === 'Escape') {
-			if (this.connect) { this._endConnect(); this.render(); return; }
-			if (this._cancelDrag()) return;
+			// Taken where it does something, as a menu's is (see ./menu.js):
+			// a key the page leaves is the browser's as well.
+			if (this.connect) { ev.preventDefault(); this._endConnect(); this.render(); return; }
+			if (this._cancelDrag()) { ev.preventDefault(); return; }
+			if (this.picked.size || this.pickedShapes.size || this.selection) ev.preventDefault();
 			this._clearShapes();
 			this._select(null);
 		}

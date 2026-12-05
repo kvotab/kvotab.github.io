@@ -35,8 +35,10 @@ import { paintSwatch } from './chart.js';
 let lastRevealed = null;
 
 /**
- * The tree last drawn into each host, for `markTreeSelection`: the model and the
- * folds it was drawn with, its rows, and the selection its rows read.
+ * The tree last drawn into each host, for `markTreeSelection` and
+ * `markTreeSystem`: the model and the folds it was drawn with, its rows, the
+ * selection its rows read, the sub-system on the diagram they say is, and the
+ * way to open a fold in place (`reveal`).
  */
 const drawnTrees = new WeakMap();
 
@@ -112,7 +114,10 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 	const filtering = !!String(filter?.query ?? '').trim()
 		|| !!(filter?.kinds && [...filter.kinds].length)
 		|| !!filter?.only;
-	const current = hooks.currentSystem ?? '';
+	// The sub-system on the diagram, which one row says it is: kept where
+	// `markTreeSystem` can move it, so rows drawn after that -- a fold opened
+	// in place, see `reveal` -- say it of the right one.
+	const shown = { system: hooks.currentSystem ?? '' };
 
 	// What is selected, kept in one place that every row's handlers read when
 	// they run, rather than copied into each of them as it is drawn: a new
@@ -207,6 +212,17 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 		const rows = [];
 		let hidden = 0;
 		const room = () => !filtering || rows.length < SEARCH_ROWS;
+		// Where a row goes: after the last, as a drawing puts them, or -- for
+		// a fold opened in place (`reveal`) -- before `at.el`, at `at.row` in
+		// the rows and `at.order` in the order.
+		const at = { el: null, row: -1, order: -1 };
+		const put = (node) => {
+			if (at.el) tree.insertBefore(node, at.el);
+			else tree.append(node);
+		};
+		// The sub-systems and groups drawn, by their rows' keys: what `reveal`
+		// draws again, open.
+		const nodes = new Map();
 		const tree = el('div', {
 			className: 'tree', role: 'tree',
 			'aria-label': 'The blocks of the model, by sub-system',
@@ -344,8 +360,8 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 				});
 			}
 
-			tree.append(node);
-			rows.push({
+			put(node);
+			const entry = {
 				el: node,
 				key: spec.key,
 				// The name selecting this row selects, if any, and whether it
@@ -359,7 +375,9 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 				onOpen: spec.onOpen,
 				onPick: spec.onPick,
 				tick: spec.tick ?? null,
-			});
+			};
+			if (at.row < 0) rows.push(entry);
+			else rows.splice(at.row++, 0, entry);
 			return node;
 		};
 
@@ -388,7 +406,7 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 			let drawn = 0;
 			for (const [v, list] of groups) {
 				if (drawn >= INDEX_ROWS) {
-					tree.append(el('div', { className: 'trow trow-more', style: `padding-left: ${4 + (depth - 1) * 13}px` },
+					put(el('div', { className: 'trow trow-more', style: `padding-left: ${4 + (depth - 1) * 13}px` },
 						el('span', { className: 'hint' }, `${(groups.size - drawn).toLocaleString()} more ${all.dims[level]}`)));
 					break;
 				}
@@ -424,6 +442,10 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 		// The blocks on screen in the order they are drawn, which is the order
 		// a shift-click means by "everything between".
 		const order = [];
+		const ordered = (x) => {
+			if (at.order < 0) order.push(x);
+			else order.splice(at.order++, 0, x);
+		};
 		/**
 		 * Ticking a block's box: its series on or off the chart -- or, where the
 		 * block is one of several selected, every selected block's, together.
@@ -441,7 +463,7 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 			const held = sampled?.get(b.name) ?? null;
 			// The rows of the Endpoints section are the same blocks again, and
 			// "everything between" two rows means the tree below it.
-			if (!prefix) order.push(b);
+			if (!prefix) ordered(b);
 			const key = `${prefix}b:${b.name}`;
 			// Beside a chart: the block's series, whether they are on it, and
 			// a row per index under the block when it is opened.
@@ -566,7 +588,8 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 			if (!room()) { hidden += g.deep; return; }
 			const open = expanded(g.id);
 			const selected = sel.set.has(g.id);
-			order.push({ name: g.id, kind: 'group' });
+			ordered({ name: g.id, kind: 'group' });
+			nodes.set(g.id, { node: g, add: addGroup });
 			const r = row(depth, {
 				key: g.id,
 				pick: g.id,
@@ -619,7 +642,8 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 			// A sub-system takes part in a selection like anything else in the
 			// tree, so it is one of the rows a range runs over.
 			const selected = !!node.path && sel.set.has(node.path);
-			if (node.path) order.push({ name: node.path, kind: 'system' });
+			if (node.path) ordered({ name: node.path, kind: 'system' });
+			nodes.set(node.path, { node, add: addSystem });
 			const r = row(depth, {
 				key: node.path,
 				markName: node.path,
@@ -634,7 +658,7 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 				selectable: !!node.path,
 				sample: node.path && holding.has(node.path) ? 'inside' : null,
 				charted: !!node.path && charting.has(node.path),
-				cls: `trow-system${node.path === current ? ' is-current' : ''}`
+				cls: `trow-system${node.path === shown.system ? ' is-current' : ''}`
 					+ `${selected ? ' is-selected' : ''}`
 					+ `${node.path && !ed.isSystemEnabled(project, node.path) ? ' is-disabled' : ''}`,
 				onOpen: (want) => { toggle(state, node.path, want); draw(); },
@@ -779,7 +803,54 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 		} else if (chasing && home?.el.classList.contains('is-selected')) {
 			home.el.scrollIntoView({ block: 'nearest' });
 		}
-		drawnTrees.set(host, { project, sel, state, rows, tree });
+
+		/**
+		 * Opens, in place, what a selection made elsewhere is inside of. Of the
+		 * folds in `keys` -- the shut ones `revealKeys` gives -- one is drawn,
+		 * and the rest are inside it: that one is drawn again where it was,
+		 * open, and what it holds after it, by the same hands as a drawing, and
+		 * `rows` and `order` take what is drawn where it goes. Drawing every row
+		 * of a tree walked open all over a large model, to open one fold, was
+		 * most of what a click on the transfer grid cost.
+		 *
+		 * Not where a drawing has to do it (`foldToOpen` is null): a search's
+		 * answer counts its rows, beside a chart the endpoints and the rows of
+		 * indices are drawn as well, by kind the blocks are under headings,
+		 * and the top level's fold is the whole tree.
+		 */
+		const foldToOpen = (keys) => {
+			if (filtering || pick || state.group || narrowed) return null;
+			const drawn = rows.filter((r) => keys.includes(r.key) && nodes.has(r.key));
+			if (drawn.length !== 1 || !drawn[0].key) return null;
+			return order.some((x) => x.name === drawn[0].key) ? drawn[0] : null;
+		};
+		const reveal = (keys) => {
+			const old = foldToOpen(keys);
+			if (!old) return false;
+			const index = rows.indexOf(old);
+			const place = order.findIndex((x) => x.name === old.key);
+			const { node, add } = nodes.get(old.key);
+			const focusedHere = old.el === document.activeElement;
+			for (const key of keys) state.open.add(key);
+			at.el = old.el.nextSibling;
+			at.row = index;
+			at.order = place;
+			old.el.remove();
+			rows.splice(index, 1);
+			order.splice(place, 1);
+			try {
+				add(node, old.depth);
+			} finally {
+				at.el = null;
+				at.row = -1;
+				at.order = -1;
+			}
+			if (focusedHere) rows[index]?.el.focus({ preventScroll: true });
+			return true;
+		};
+		drawnTrees.set(host, {
+			project, sel, state, rows, tree, shown, reveal, canReveal: (keys) => !!foldToOpen(keys),
+		});
 	};
 
 	draw();
@@ -826,21 +897,26 @@ function revealKeys(project, selected) {
  * or a drag after it acts on it.
  *
  * A click changes nothing else the tree shows, and on a sub-system of a
- * thousand rows drawing them all again was most of what a click cost. False,
- * having changed nothing, when this cannot stand in for a drawing: the tree in
- * `host` is not one of this model, or the selection is a new one in a
- * sub-system or a group that is closed, which revealing it would open -- then
- * the caller draws the tree.
+ * thousand rows drawing them all again was most of what a click cost. A new
+ * selection in a sub-system or a group that is shut opens it where it is
+ * drawn, as revealing it in a drawing would (`reveal`). False, having changed
+ * nothing, when this cannot stand in for a drawing: the tree in `host` is not
+ * one of this model, or the fold to open is one `reveal` leaves to a drawing
+ * -- then the caller draws the tree.
  */
 export function markTreeSelection(host, project, selection, picked = null) {
 	const t = drawnTrees.get(host);
 	if (!t || t.project !== project || !t.tree.isConnected || !host.contains(t.tree)) return false;
 	const names = picked ?? (selection?.name ? [selection.name] : []);
 	const chasing = !!selection?.name && selection.name !== lastRevealed && names.length <= 1;
-	if (chasing && revealKeys(project, selection.name).some((key) => !t.state.open.has(key))) return false;
+	// Inside a fold that is shut, which is opened where it is (`reveal`) or
+	// else drawn -- its rows made with the selection they are to show.
+	const shut = chasing ? revealKeys(project, selection.name).filter((key) => !t.state.open.has(key)) : [];
+	if (shut.length && !t.canReveal(shut)) return false;
 	t.sel.names = names;
 	t.sel.set = new Set(names);
 	t.sel.selection = selection;
+	if (shut.length) t.reveal(shut);
 	for (const r of t.rows) {
 		if (r.pick == null) continue;
 		const on = t.sel.set.has(r.pick);
@@ -864,6 +940,25 @@ export function markTreeSelection(host, project, selection, picked = null) {
 		home.el.scrollIntoView({ block: 'nearest' });
 	}
 	lastRevealed = selection?.name ?? null;
+	return true;
+}
+
+/**
+ * Marks the sub-system on the diagram on the tree as drawn: the one thing the
+ * tree draws from it is which sub-system's row says so (`is-current`). A
+ * selection made on the grid in another sub-system takes the diagram there,
+ * and the tree was drawn again for that one mark.
+ *
+ * @returns {boolean} false where there is no drawing of this model to mark,
+ *   and the tree is to be drawn
+ */
+export function markTreeSystem(host, project, system) {
+	const t = drawnTrees.get(host);
+	if (!t || t.project !== project || !t.tree.isConnected || !host.contains(t.tree)) return false;
+	t.shown.system = system;
+	for (const r of t.rows) {
+		if (r.el.classList.contains('trow-system')) r.el.classList.toggle('is-current', r.key === system);
+	}
 	return true;
 }
 

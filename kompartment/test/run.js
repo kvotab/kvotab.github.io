@@ -47053,6 +47053,132 @@ test('the diagram out of sight draws nothing until it is shown, and fits then if
 		'the diagram is not told when it is out of sight');
 });
 
+test('an Escape the page acts on is cancelled, so the browser does nothing with it as well', async () => {
+	// A key the page does not cancel is the browser's too. Chrome on a Mac,
+	// handed an Escape with no text -- as a program driving it sends one --
+	// takes it for a menu's key and opens its About page, after which a
+	// test's next press in that browser could hang: a menu closed by Escape
+	// let the key through.
+	const { readFileSync } = await import('node:fs');
+	const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8');
+	assert(/if \(ev\.key === 'Escape'\) \{ ev\.preventDefault\(\); ev\.stopPropagation\(\); closeMenu\(\); \}/
+		.test(read('../src/ui/menu.js')), 'a menu closed by Escape leaves the key to the browser');
+	const filter = /if \(ev\.key !== 'Escape' \|\| !state\.pickOpen\) return;([\s\S]*?)\n\t\}\);/
+		.exec(read('../src/ui/app.js'))?.[1] ?? '';
+	assert(/ev\.preventDefault\(\);/.test(filter), 'the list a chart is filtered by, closed by Escape, leaves the key to the browser');
+
+	// The diagram takes it where it does something with it -- a selection to
+	// clear -- and leaves it where it does nothing.
+	const { GraphEditor } = await import('../src/ui/graph.js');
+	const raw = {
+		name: 'escape', nuclides: [], simulation: { ...DEFAULT_SIMULATION },
+		compartments: [{ name: 'A', initial: '1' }], transfers: [], inflows: [], layout: { A: { x: 0, y: 0 } },
+	};
+	const said = [];
+	// Out of sight, so that nothing reaches for a drawing to mark.
+	const g = Object.assign(Object.create(GraphEditor.prototype), {
+		project: raw, picked: new Set(), pickedShapes: new Set(), system: '', selection: null, _hidden: true,
+		hooks: { onSelect: (sel) => said.push(sel) },
+	});
+	const press = () => {
+		const ev = {
+			key: 'Escape', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, taken: false,
+			preventDefault() { this.taken = true; },
+		};
+		g._onKey(ev);
+		return ev.taken;
+	};
+	assert(press() === false, 'an Escape on a diagram with nothing selected was taken from the browser');
+	g.picked = new Set(['A']);
+	g.selection = { kind: 'compartment', name: 'A' };
+	assert(press() === true && g.picked.size === 0 && g.selection === null && said.at(-1) === null,
+		'an Escape that cleared the selection was left to the browser');
+});
+
+test('the grid moves its selection mark by name, and looks at no square for it', async () => {
+	// Every square and button on the grid was looked at on every click, to
+	// mark the one or two that stand for the selection: twenty thousand on a
+	// large model opened whole. What stands for each block is listed by name
+	// once a drawing, and the mark is moved from what has it to what the list
+	// gives.
+	const { markSelection } = await import('../src/ui/matrix.js');
+	const made = (classes, data) => {
+		const on = new Set(classes.split(' '));
+		return {
+			dataset: data,
+			on,
+			classList: {
+				add: (c) => on.add(c),
+				remove: (c) => on.delete(c),
+				contains: (c) => on.has(c),
+				toggle: (c, want) => (want ? on.add(c) : on.delete(c)),
+			},
+		};
+	};
+	const all = [
+		// A square with two transfers in it, and one drawn selected.
+		made('matrix-pair matrix-has', { names: 'AB\u0000AB2' }),
+		made('matrix-pair matrix-has is-selected', { names: 'BC' }),
+		made('matrix-flow', { name: 'AB' }),
+		made('matrix-flow', { name: 'AB2' }),
+		made('matrix-block', { name: 'A' }),
+		made('matrix-block', { name: 'B' }),
+	];
+	const host = {
+		querySelectorAll(selector) {
+			if (selector === '.matrix-pair[data-names]') return all.filter((e) => e.dataset.names != null);
+			if (selector === '[data-name]') return all.filter((e) => e.dataset.name != null);
+			if (selector === '.matrix-pair[data-names].is-selected, [data-name].is-selected') {
+				return all.filter((e) => e.on.has('is-selected'));
+			}
+			throw new Error(`the grid was asked for ${selector}`);
+		},
+	};
+	const marked = () => all.filter((e) => e.on.has('is-selected')).map((e) => e.dataset.name ?? e.dataset.names).join();
+	markSelection(host, { kind: 'transfer', name: 'AB2' });
+	assert(marked() === 'AB\u0000AB2,AB2', marked());
+	markSelection(host, { kind: 'transfer', name: 'AB' });
+	assert(marked() === 'AB\u0000AB2,AB', marked());
+	markSelection(host, { kind: 'compartment', name: 'B' });
+	assert(marked() === 'B', marked());
+	markSelection(host, null);
+	assert(marked() === '', marked());
+	// With a drawing, the list is made once for it, and what was marked kept.
+	const { readFileSync } = await import('node:fs');
+	const src = readFileSync(new URL('../src/ui/matrix.js', import.meta.url), 'utf8');
+	assert(/view \? \(view\.named \?\?= namedOn\(host\)\) : namedOn\(host\)/.test(src) && /if \(view\) view\.marked = now;/.test(src),
+		'the list of what stands for each block is made again at every click');
+});
+
+test('a selection made on the grid draws the rail once, and the tree as it is drawn is marked', async () => {
+	// A click on the grid that selects a block in another sub-system takes the
+	// diagram there. That walk drew the rail -- every row of the tree, and the
+	// Information view, which the selection then drew again -- and a block in
+	// a sub-system the tree had shut drew every row of the tree to open one
+	// fold. On a large model opened whole on the grid that was most of a click.
+	const { readFileSync } = await import('node:fs');
+	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
+	const tree = readFileSync(new URL('../src/ui/tree.js', import.meta.url), 'utf8');
+	const choose = /function setSelection\(sel, picked = null\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
+	assert(/selecting = true;\s*try \{\s*graph\?\.setSelection\([^\n]*\);\s*\} finally \{\s*selecting = false;\s*\}\s*renderRail\(\{ selection: true \}\);/
+		.test(choose), 'the rail is not drawn once, after the diagram has the selection');
+	const walk = /onSystem: \(\) => \{([\s\S]*?)\n\t\t\},/.exec(app)?.[1] ?? '';
+	assert(/if \(selecting\) return;/.test(walk) && /renderRail\(\{ selection: true \}\);/.test(walk) && !/renderRail\(\);/.test(walk),
+		'a walk into a sub-system draws the tree again');
+	const rail = /function renderRail\([\s\S]*?\n\}/.exec(app)?.[0] ?? '';
+	assert(/sameTreeInputs\(treeDrawnFrom, \{ \.\.\.now, system: treeDrawnFrom\?\.system \}\)/.test(rail)
+		&& /markTreeSystem\(\$\('#blocklist'\), state\.raw, now\.system\)/.test(rail),
+		'the sub-system on the diagram is not marked on the tree as drawn');
+	// A shut fold is opened in place, with the selection its rows are to show,
+	// and only where a drawing would make the same rows.
+	assert(/if \(filtering \|\| pick \|\| state\.group \|\| narrowed\) return null;/.test(tree),
+		'a fold is opened in place where a drawing counts its rows or files them under headings');
+	assert(/if \(shut\.length && !t\.canReveal\(shut\)\) return false;\s*t\.sel\.names = names;[\s\S]{0,120}if \(shut\.length\) t\.reveal\(shut\);/
+		.test(tree), 'a fold is opened with the old selection, or something is changed before a refusal');
+	assert(/cls: `trow-system\$\{node\.path === shown\.system \? ' is-current' : ''\}`/.test(tree) && /t\.shown\.system = system;/.test(tree),
+		'rows drawn after the sub-system on the diagram moved say it of the wrong one');
+});
+
 test('a click on the transfer grid makes nothing: a cell offers its transfer on the right-click', async () => {
 	const { readFileSync } = await import('node:fs');
 	const src = readFileSync(new URL('../src/ui/matrix.js', import.meta.url), 'utf8');

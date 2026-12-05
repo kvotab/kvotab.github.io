@@ -8205,6 +8205,14 @@ does. Close dialogs with their × in a CDP script. A tab made by
 `/json/new` is not focused and does not hang, but it also never gets focus
 events, so what focus does is not tested there.
 
+An Escape the page acts on is cancelled as well (`preventDefault`): a menu's
+(src/ui/menu.js), the diagram's when it clears the selection or ends a gesture,
+the list a chart is filtered by. A key the page does not cancel is the
+browser's too, and Chrome 158 on macOS, handed an Escape with no text -- as a
+CDP script sends one -- opens its About page, after which the next press sent
+to that browser can hang. test-chrome-kompartment-canvasbar.py checks that
+every Escape it sends is taken, and that the browser opened no page of its own.
+
 ## Block settings as floating windows
 
 A block's settings open with `openModal({ floating: true })` (src/ui/modal.js):
@@ -8664,15 +8672,23 @@ holder, `sel`, in `renderBlockTree` (src/ui/tree.js), rather than each keeping
 the one it was drawn with; `markTreeSelection` marks a new selection on the rows as drawn --
 selected, the one described, the row Tab lands on, a block selected elsewhere
 scrolled to -- and moves `sel`, so a ⌘-click or a drag after it acts on the
-selection on screen. It declines, and the rail draws the tree, when the
-selection is a new one in a sub-system or a group that is folded
-(`revealKeys`, which the drawing opens), and app.js does not ask it at all
+selection on screen. A new selection in a sub-system or a group the tree has
+shut (`revealKeys`) opens that fold where it is drawn: `reveal`, which each
+drawing makes, draws the fold's one row again, open, and what it holds after
+it, by the same functions as the drawing, splicing `rows` and `order`, so the
+keys and a shift-click's range run over the rows as they stand. It leaves the
+fold to a drawing, and `markTreeSelection` declines, for a search's answer,
+beside a chart, by kind, narrowed to the endpoints, or at the top level, where
+a drawing counts its rows or files them under headings. The sub-system on the
+canvas is one row's mark (`is-current`), which `markTreeSystem` moves on the
+rows as drawn, and rows drawn after read it from `shown`. app.js asks neither
 unless what the tree was drawn from -- the model's edits, the problem marks,
-the sub-system on the canvas, the tab and whether the chart's lines are picked
-in it (`treeDrawnFrom`, `treeInputs`) -- is unchanged. An edit that only moved
-something on the diagram says so (`geometry`, from the diagram's moves,
-resizes, bends, nudges, alignments and auto-layout): no row shows a position,
-so the tree is not drawn again and stays the one a selection is marked on.
+the tab and whether the chart's lines are picked in it (`treeDrawnFrom`,
+`treeInputs`) -- is unchanged, the sub-system on the canvas aside. An edit
+that only moved something on the diagram says so (`geometry`, from the
+diagram's moves, resizes, bends, nudges, alignments and auto-layout): no row
+shows a position, so the tree is not drawn again and stays the one a
+selection is marked on.
 
 A press on the empty canvas -- how every pan starts -- changes nothing but the
 camera: the selection waits for the release (`_onUp`), and is cleared only
@@ -8802,6 +8818,24 @@ rather than letting each of a hundred runs walk the model for them, and
 `matrixGrid` keeps one index of the blocks and one of the groups for the
 tiles' kinds, colours and symbols.
 
+A click on a tile selects what it stands for. The grid's mark moves by name:
+what stands for each block -- a square by every name it holds, a button by its
+own -- is listed once a drawing, the first time a selection is marked on it
+(`namedOn`), and `markSelection` takes the mark off what has it and puts it on
+what the list gives, so a click touches only the squares and buttons whose
+mark changes. A block in another sub-system takes the diagram there, out of
+sight (*Out of sight, nothing is drawn*). The walk draws nothing of its own:
+`setSelection` in app.js draws the rail once, after the diagram has the
+selection (`selecting`), and the tree is marked as drawn, a fold it has shut
+opened where it is (*The panel beside it*). On the model opened whole, 1,698
+rows, in headless Chrome, to the second frame after the click: a block in
+another sub-system whose row the tree shows, about 60 ms; one the tree has to
+open a fold for, 0.12 to 0.15 s; the first click after the grid is drawn, a
+quarter of a second, the model's facts worked out for the Information view and
+the grid's list made. Most of the rest is the page itself: some twenty
+thousand positioned boxes on the sheet, and a frame in which anything on it
+changes is some 30 ms of style, layout and paint.
+
 On that sub-system opened whole the grid is 28,000 elements, and is drawn again
 -- after an edit, a fold -- in about 0.15 s in headless Chrome; the model it is
 part of opened whole, 1,698 rows and 71,000 elements, in about 0.35 s. Unfold
@@ -8809,7 +8843,8 @@ every is refused past `UNFOLD_MOST`, 12,000 rows and squares with fluxes, about
 twice that. test/run.js works out every square of several grids -- each fill,
 each frame's edges, what it holds and what it says -- from the rules for one
 square, and compares; resources/tests/site/test-chrome-kompartment-matrix-sheet.py
-counts and places the elements, and hovers and right-clicks empty squares.
+counts and places the elements, hovers and right-clicks empty squares, and
+selects blocks across sub-systems with the tree beside the grid.
 
 ## Apps on a model
 

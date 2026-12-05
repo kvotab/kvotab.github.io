@@ -115,7 +115,7 @@ import {
 } from '../sim/probabilistic.js';
 import { renderMatrix, markSelection } from './matrix.js';
 import { UndoStack } from './undo.js';
-import { renderBlockTree, markTreeSelection, treeTools, resetFolds, draggedNames } from './tree.js';
+import { renderBlockTree, markTreeSelection, markTreeSystem, treeTools, resetFolds, draggedNames } from './tree.js';
 // An app on the model: the page of controls and results the App designer
 // lays out, and the same page running on its own. See ../domain/apps.js.
 import * as apps from '../domain/apps.js';
@@ -5499,10 +5499,23 @@ function setSelection(sel, picked = null) {
 	// Only when one thing is selected: a selection of several reaches across
 	// sub-systems, and jumping the canvas to whichever was added last would
 	// take it away from the rest of them.
-	graph?.setSelection(sel, state.picked, { reveal: state.picked.length <= 1 });
+	selecting = true;
+	try {
+		graph?.setSelection(sel, state.picked, { reveal: state.picked.length <= 1 });
+	} finally {
+		selecting = false;
+	}
 	renderRail({ selection: true });
 	renderMatrixView();
 }
+
+/**
+ * Set while `setSelection` hands the diagram a selection, which takes it into
+ * the sub-system the selection is in: the rail, and the Information view in
+ * it, are drawn once, after, rather than for the walk and again for the
+ * selection (`onSystem`).
+ */
+let selecting = false;
 
 /**
  * Remembers where the selection has been, for the Information view's back and
@@ -6171,8 +6184,9 @@ function boxOf(handle) {
  *   `tree: false` where the edit cannot have changed a block; `still: true`
  *   with it where nothing the tree shows has changed at all, so the tree as
  *   drawn is still the model's; `selection: true` where nothing but the
- *   selection has changed, so the tree as drawn is marked with it rather than
- *   drawn again, whenever it can be (see `markTreeSelection` in ./tree.js).
+ *   selection, or the sub-system on the diagram, has changed, so the tree as
+ *   drawn is marked with them rather than drawn again, whenever it can be
+ *   (see `markTreeSelection` and `markTreeSystem` in ./tree.js).
  */
 /**
  * What the tree was last drawn from, besides the selection: a new selection is
@@ -6241,9 +6255,15 @@ function renderRail({ tree = true, selection = false, still = false } = {}) {
 		return;
 	}
 	// And only marked, where all that has changed is what is selected: a
-	// click on the diagram drew every row of every open sub-system again.
-	if (selection && sameTreeInputs(treeDrawnFrom, treeInputs())
+	// click on the diagram drew every row of every open sub-system again. The
+	// sub-system on the diagram is one row's mark, moved on the rows as drawn
+	// where it has changed as well: a click on the grid that selects a block
+	// in another sub-system takes the diagram there, and drew the tree again.
+	const now = treeInputs();
+	if (selection && sameTreeInputs(treeDrawnFrom, { ...now, system: treeDrawnFrom?.system })
+		&& (treeDrawnFrom.system === now.system || markTreeSystem($('#blocklist'), state.raw, now.system))
 		&& markTreeSelection($('#blocklist'), state.raw, state.selection, state.picked)) {
+		treeDrawnFrom = now;
 		applySearchToGraph();
 		return;
 	}
@@ -9445,6 +9465,8 @@ function installPickPopoverClosers() {
 	}, true);
 	document.addEventListener('keydown', (ev) => {
 		if (ev.key !== 'Escape' || !state.pickOpen) return;
+		// Taken, as a menu's is (see ./menu.js).
+		ev.preventDefault();
 		const was = state.pickOpen;
 		state.pickOpen = null;
 		renderPickFilter();
@@ -16917,7 +16939,9 @@ export function boot() {
 		onSystem: () => {
 			undoStack.note(viewNow());
 			renderBreadcrumb();
-			renderRail();
+			if (selecting) return;
+			// Nothing in the tree changes but the row marked as on the canvas.
+			renderRail({ selection: true });
 			// Information follows the diagram in when nothing is selected.
 			if (!state.selection) renderInfoCard();
 		},

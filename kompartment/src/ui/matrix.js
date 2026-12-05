@@ -1596,20 +1596,42 @@ export function matrixGrid(project, open = new Set()) {
  * selection moved -- which happens on every click anywhere in the application,
  * since `setSelection` re-renders this view -- is the whole cost of the view
  * paid for a class on one cell.
+ *
+ * Nor is every square looked at for the few that change: what stands for a
+ * block on the grid is listed by its name once a drawing, the first time a
+ * selection is marked on it (`namedOn`), and the mark is taken off what has it
+ * and put on what the list gives -- on a grid of seventeen hundred rows,
+ * twenty thousand squares and buttons looked at on every click.
  */
 export function markSelection(host, selection) {
 	const view = views.get(host);
 	if (view) view.selection = selection;
 	const name = selection?.name ?? null;
+	const named = view ? (view.named ??= namedOn(host)) : namedOn(host);
+	const was = view?.marked ?? host.querySelectorAll('.matrix-pair[data-names].is-selected, [data-name].is-selected');
+	const now = (name && named.get(name)) || [];
+	for (const e of was) e.classList.remove('is-selected');
+	for (const e of now) e.classList.add('is-selected');
+	if (view) view.marked = now;
+}
+
+/**
+ * What stands for a block on the grid, by its name: a square by every name it
+ * holds, and every button by its own -- the connections inside a cell, a cell
+ * may hold several, and the blocks on the diagonal.
+ */
+function namedOn(host) {
+	const named = new Map();
+	const add = (name, e) => {
+		const at = named.get(name);
+		if (at) at.push(e);
+		else named.set(name, [e]);
+	};
 	for (const box of host.querySelectorAll('.matrix-pair[data-names]')) {
-		box.classList.toggle('is-selected',
-			!!name && box.dataset.names.split('\u0000').includes(name));
+		for (const n of box.dataset.names.split('\u0000')) add(n, box);
 	}
-	// And every button that stands for one block: the connections inside a
-	// cell -- a cell may hold several -- and the blocks on the diagonal.
-	for (const btn of host.querySelectorAll('[data-name]')) {
-		btn.classList.toggle('is-selected', btn.dataset.name === name);
-	}
+	for (const btn of host.querySelectorAll('[data-name]')) add(btn.dataset.name, btn);
+	return named;
 }
 
 /**

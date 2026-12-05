@@ -13,6 +13,10 @@ kompartment/src/ui/matrix.js (`renderMatrix`, `matrixFills`, `matrixEdges`,
 tab is in front: a click on the grid that selects something in another
 sub-system opens that sub-system on the diagram, and it is drawn -- and fitted
 -- when the Build tab is shown (`setShown` in kompartment/src/ui/graph.js).
+Nor is the tree beside the grid drawn again for such a click: the row that
+says which sub-system is on the diagram moves (`markTreeSystem`), and a block
+in a sub-system the tree has shut opens it where it is (`reveal`, in
+`renderBlockTree`, kompartment/src/ui/tree.js).
 
 Checked with real presses, moves and right-clicks:
   - a grid of 121 rows, a chain of 120 compartments, is drawn in under a
@@ -27,6 +31,15 @@ Checked with real presses, moves and right-clicks:
   - a block in another sub-system, selected on the grid, leaves the diagram
     behind the tab as it was drawn; shown, the diagram is of that sub-system,
     every block of it in view, the block selected;
+  - a block selected on the grid in another sub-system moves the tree's mark
+    of the sub-system on the diagram, and none of the tree's rows is drawn
+    again; on the grid, what stands for the selection is marked and nothing
+    else, after a block and after a transfer;
+  - a block selected on the grid in a sub-system the tree has shut opens that
+    sub-system in the tree where it is, its rows after it and every other row
+    as it was, the block selected; the tree is then what a drawing of it
+    makes, row for row; and a shift-click range taken after it is the rows
+    between, as they stand;
   - a model opened while another tab is in front is drawn whole in view when
     the Build tab is shown;
   - and that the page raised nothing.
@@ -88,6 +101,17 @@ SLOT = """(() => { const b = %s; const i = Number(b?.closest('.matrix-self')?.da
   return Number.isInteger(i) ? i : -1; })()"""
 ITEM = "[...document.querySelectorAll('.menu-layer .menu-panel:last-child .menu-item')].find((b) => b.textContent.replace('\\u2713', '').trim().startsWith(%s))"
 NODES = "[...document.querySelectorAll('.graph-nodes .gnode')].map((g) => g.dataset.name).sort()"
+ROWS = "[...document.querySelectorAll('#blocklist .trow')]"
+# The tree's rows as markup, each one's attributes and classes in an order of
+# their own, so that a row marked after it was made reads as one made marked.
+SNAP = """%s.map((r) => [[...r.attributes].filter((a) => a.name !== 'class')
+  .map((a) => a.name + '=' + a.value).sort().join(' '), [...r.classList].sort().join(' '), r.innerHTML])""" % ROWS
+ON_CANVAS = "%s.filter((r) => r.classList.contains('is-current')).map((r) => r.dataset.key)" % ROWS
+PICKED = "%s.filter((r) => r.classList.contains('is-selected')).map((r) => r.dataset.key)" % ROWS
+ROW = "document.querySelector('#blocklist .trow[data-key=\"%s\"]')"
+# What the grid marks as selected: the squares by the names they hold, the
+# buttons by their own.
+MARKED = "[...document.querySelectorAll('#panel-matrix .is-selected')].map((e) => e.dataset.name ?? e.dataset.names).sort()"
 # Whether every block drawn on the diagram is inside the part of the canvas
 # that can be seen.
 IN_VIEW = """(() => { const c = document.querySelector('#graph svg, .graph-svg').getBoundingClientRect();
@@ -122,15 +146,17 @@ async def main():
                 raise AssertionError('page threw: ' + json.dumps(result['exceptionDetails'])[:300])
             return result.get('result', {}).get('value')
 
-        async def mouse(kind, x, y, buttons=0, clicks=1, button='left'):
+        async def mouse(kind, x, y, buttons=0, clicks=1, button='left', modifiers=0):
             await cmd('Input.dispatchMouseEvent', {'type': kind, 'x': x, 'y': y,
                       'button': button if kind != 'mouseMoved' or buttons else 'none',
-                      'buttons': buttons, 'clickCount': clicks}, session)
+                      'buttons': buttons, 'clickCount': clicks, 'modifiers': modifiers}, session)
 
         async def centre(expression):
-            # In sight first: an off-screen press hits nothing.
+            # In sight first: an off-screen press hits nothing. In the middle
+            # of the view, not at its edge, where the grid's zoom buttons
+            # float over its corner.
             return await ev("""(() => { const e = %s; if (!e) return null;
-              e.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+              e.scrollIntoView({ block: 'center', inline: 'center' });
               const b = e.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()""" % expression)
 
         async def click(expression):
@@ -286,6 +312,71 @@ async def main():
         check(await ev(IN_VIEW), 'the sub-system is not fitted into the canvas')
         check(await ev("!!document.querySelector('.graph-nodes .gnode.is-selected[data-name=\"NF.N1\"]')"),
               'the block selected on the grid is not selected on the diagram')
+
+        # --- the tree beside the grid -----------------------------------------------
+        # NF is open in the tree, which revealed NF.N1 above; the diagram is on
+        # NF. A click first, so the tree is one drawn for this tab.
+        await tab('matrix')
+        await click(TILE % json.dumps('NF.N2'))
+        await ev("window.__rows = %s; true" % ROWS)
+        KEPT = "(() => { const now = %s; return window.__rows.length === now.length && window.__rows.every((r, i) => r === now[i]); })()" % ROWS
+        await click(TILE % json.dumps('B'))
+        seen = [await ev(KEPT), await ev(ON_CANVAS), await ev(PICKED), await ev(MARKED)]
+        check(seen == [True, [''], ['b:B'], ['B']],
+              'B, selected on the grid: rows kept, on the canvas, selected, marked on the grid: %s' % seen)
+        # A transfer's tile, in its square: the square and the tile marked.
+        await click("[...document.querySelectorAll('#panel-matrix .matrix-pair [data-name]')].find((b) => b.dataset.name === 'AB')")
+        marked = await ev(MARKED)
+        check(marked == ['AB', 'AB'], 'AB, selected on the grid, is marked on it as %s' % marked)
+        await click(TILE % json.dumps('NF.N3'))
+        seen = [await ev(KEPT), await ev(ON_CANVAS), await ev(PICKED), await ev(MARKED)]
+        check(seen == [True, ['NF'], ['b:NF.N3'], ['NF.N3']],
+              'NF.N3, selected on the grid: rows kept, on the canvas, selected, marked on the grid: %s' % seen)
+
+        # Far is shut in the tree. Opened on the grid, and F1 in it selected there.
+        await click(TILE % json.dumps('Far'))
+        await ev("window.__rows = %s; window.__far = window.__rows.findIndex((r) => r.dataset.key === 'Far'); true" % ROWS)
+        await click(TILE % json.dumps('Far.F1'))
+        opened = json.loads(await ev("""JSON.stringify((() => { const now = %s, was = window.__rows, k = window.__far;
+          const after = now.slice(k + 3), until = was.slice(k + 1);
+          return { before: k > 0 && now.slice(0, k).every((r, i) => r === was[i]),
+            after: after.length === until.length && after.every((r, i) => r === until[i]),
+            far: now[k].dataset.key, open: now[k].getAttribute('aria-expanded'), anew: now[k] !== was[k],
+            inside: now.slice(k + 1, k + 3).map((r) => r.dataset.key),
+            picked: now.filter((r) => r.classList.contains('is-selected')).map((r) => r.dataset.key),
+            primary: now.filter((r) => r.classList.contains('is-primary')).map((r) => r.dataset.key) }; })())""" % ROWS))
+        check(opened == {'before': True, 'after': True, 'far': 'Far', 'open': 'true', 'anew': True,
+                         'inside': ['b:Far.F1', 'b:Far.F2'], 'picked': ['b:Far.F1'], 'primary': ['b:Far.F1']},
+              'Far opened in the tree where it is: %s' % opened)
+        # What a drawing of the tree makes of the same folds and selection --
+        # the search emptied, which draws it.
+        in_place = await ev(SNAP)
+        await ev("""(() => { const i = document.querySelector('#search-name'); i.value = '';
+          i.dispatchEvent(new Event('input', { bubbles: true })); })()""")
+        await asyncio.sleep(0.3)
+        drawn = await ev(SNAP)
+        anew = await ev("window.__rows.every((r) => !r.isConnected)")
+        apart = next((i for i, (x, y) in enumerate(zip(in_place, drawn)) if x != y), None)
+        check(anew and len(in_place) == len(drawn) and apart is None,
+              'opened in place, the tree is not as drawn: %d rows and %d, first apart at %s: %s'
+              % (len(in_place), len(drawn), apart, None if apart is None else [in_place[apart], drawn[apart]]))
+        # A range taken by shift-click after a fold opened in place runs over
+        # the rows as they stand.
+        await click((ROW % 'Far') + '.querySelector(\'.twisty\')')
+        shut = await ev((ROW % 'Far') + ".getAttribute('aria-expanded')")
+        await click(TILE % json.dumps('Far.F2'))
+        await click(ROW % 'b:Far.F2')
+        xy = await centre(ROW % 'b:C')
+        await mouse('mouseMoved', *xy)
+        await mouse('mousePressed', *xy, 1, modifiers=8)
+        await mouse('mouseReleased', *xy, 0, modifiers=8)
+        await asyncio.sleep(0.3)
+        span = json.loads(await ev("""JSON.stringify((() => { const rows = %s;
+          const a = rows.findIndex((r) => r.dataset.key === 'b:Far.F2'), z = rows.findIndex((r) => r.dataset.key === 'b:C');
+          return { want: a >= 0 && z > a ? rows.slice(a, z + 1).map((r) => r.dataset.key) : null,
+            got: rows.filter((r) => r.classList.contains('is-selected')).map((r) => r.dataset.key) }; })())""" % ROWS))
+        check(shut == 'false' and span['want'] and len(span['want']) > 3 and span['got'] == span['want'],
+              'a shift-click range after Far was opened in place (shut first: %s): %s' % (shut, span))
 
         # --- a model opened on another tab ----------------------------------------
         # A file dropped on the page with the grid in front, too wide for the

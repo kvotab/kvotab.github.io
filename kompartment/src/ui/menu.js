@@ -119,8 +119,12 @@ export function openMenu({ x, y, items, title = '', onClose = null }) {
 	const onDown = (ev) => {
 		if (!inside(ev)) closeMenu();
 	};
+	// Taken, and said to be taken: a key the page does not cancel is the
+	// browser's too, which runs whatever it has for it -- and Chrome on a Mac,
+	// handed an Escape with no text, as a program driving it sends one, opens
+	// its About page.
 	const onKey = (ev) => {
-		if (ev.key === 'Escape') { ev.stopPropagation(); closeMenu(); }
+		if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeMenu(); }
 	};
 	const onBlur = () => closeMenu();
 	// Scrolling *the page* moves the diagram out from under the menu, so it

@@ -30,6 +30,10 @@ Checked with real presses and drags, on the landscape model:
     transport operation;
   - × puts the bar away, a reload keeps it away, and Canvas ▸ Show toolbar
     brings it back;
+  - every Escape sent here is taken by the page, cancelled where it acts, so
+    the browser does nothing with it -- Chrome on a Mac, left an Escape with no
+    text, as a program sends one, opens its About page, and the next test in
+    the same browser could hang -- and the browser opened no page of its own;
   - and that the page raised nothing.
 
 Serve the repository and start headless Chrome (the recipe is in README.md),
@@ -118,12 +122,27 @@ async def main():
             await asyncio.sleep(0.3)
 
         KEYS = {'Tab': 9, 'ArrowRight': 39, 'ArrowLeft': 37, 'ArrowDown': 40, 'Home': 36, 'End': 35, 'Escape': 27}
+        # Each Escape sent, by the line it was sent from, and whether the page
+        # cancelled it: read once the event is over, so whoever handled it has.
+        escapes = []
 
         async def key(name):
+            line = sys._getframe(1).f_lineno
+            if name == 'Escape':
+                await ev("""(window.__escape = null, addEventListener('keydown', (e) => {
+                  if (e.key === 'Escape') setTimeout(() => { window.__escape = e.defaultPrevented; }, 0);
+                }, { capture: true, once: true }), true)""")
             base = {'key': name, 'code': name, 'windowsVirtualKeyCode': KEYS[name], 'nativeVirtualKeyCode': KEYS[name]}
             await cmd('Input.dispatchKeyEvent', dict(base, type='rawKeyDown'), session)
             await cmd('Input.dispatchKeyEvent', dict(base, type='keyUp'), session)
             await asyncio.sleep(0.1)
+            if name == 'Escape':
+                escapes.append((line, await ev('window.__escape')))
+
+        async def browser_pages():
+            # The browser's own pages: About, Settings and the like.
+            infos = (await cmd('Target.getTargets'))['result']['targetInfos']
+            return sorted(t['url'] for t in infos if t['type'] == 'page' and t['url'].startswith('chrome://'))
 
         async def load():
             await cmd('Page.navigate', {'url': PAGE}, session)
@@ -145,6 +164,7 @@ async def main():
             else:
                 failures.append(message)
 
+        pages_before = await browser_pages()
         target = (await cmd('Target.createTarget', {'url': 'about:blank'}))['result']['targetId']
         session = (await cmd('Target.attachToTarget',
                              {'targetId': target, 'flatten': True}))['result']['sessionId']
@@ -403,6 +423,12 @@ async def main():
                 await ev("localStorage.getItem('kompartment.canvasBar')")]
         check(away == [True, 'off', True] and back == [False, 'on'],
               'put away %s, then brought back %s' % (away, back))
+
+        left = [line for line, taken in escapes if taken is not True]
+        check(len(escapes) >= 7 and not left,
+              'of %d Escapes sent, the page left these to the browser (sent at lines %s)' % (len(escapes), left))
+        opened = [u for u in await browser_pages() if u not in pages_before]
+        check(not opened, 'the browser opened pages of its own: %s' % opened)
 
         errors = await ev('window.__errors')
         check(not errors, 'the page raised: %s' % errors)
