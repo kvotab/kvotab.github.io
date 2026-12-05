@@ -1982,7 +1982,18 @@ where a block's own is, and `_foldGroups` a folded group's on its node, so
 with the rest. An open group's area takes its colour as `--group-own`: the
 outline, the band and the button on it. The transfer grid paints the tile of
 either (`paint` in `matrix.js`), and a painted tile inks its name, its count and
-its caret from the fill; a group's dashed frame there keeps the theme's. An
+its caret from the fill; a group's dashed frame there keeps the theme's. Open on
+the grid, either lays a tint of its colour over the square it frames, its
+header to its last member both ways, and its band there is a stronger tint of
+the same colour (`matrixTints`; where they are drawn is in *A big sub-system on
+the Matrix tab*). A square inside two coloured frames takes the innermost one's
+colour alone, since two tints laid one over the other mix into a third colour
+that is neither's -- a pale group inside a blue sub-system would read as grey.
+So the tint of a frame with a coloured frame inside it is its square less the
+inner one's, as strips (`pieces`): the rows of the whole width above and below
+each inner square, and the rows beside it. The band of an open frame with no
+colour of its own takes the colour of the coloured frame round it (`bands`),
+where the accent mixed with that tint would be neither. An
 edit of either is `layoutOnly` -- no number moves, neither `layout` nor `groups`
 is among the changes listed since a run, and nothing is stale -- with `grid`, so
 a grid on screen is drawn again; block and line colours set in a settings window
@@ -2031,9 +2042,13 @@ project opens with no error and can run, and its runs agree with this tool's.
 Tested in `test/run.js` (a sub-system's entry through rename, move,
 auto-layout, copy and delete, a group's declaration through rename,
 auto-layout and copy; the formats both ways; `colorsInUse`; both menus; the
-import of `SYSTEM_COLOUR_XML` and the export of `SYSTEM_COLOURS`, read back), by
-the Python package's import and export parity tests, the Julia and C++ importer
-fixtures, and resources/tests/site/test-chrome-kompartment-system-colour.py.
+import of `SYSTEM_COLOUR_XML` and the export of `SYSTEM_COLOURS`, read back; the
+tints on the grid, every square of several grids worked out from the frames
+round it), by the Python package's import and export parity tests, the Julia
+and C++ importer fixtures, and
+resources/tests/site/test-chrome-kompartment-system-colour.py, which also reads
+the tint off the screen: inside an open group, on its band, on a tile in it and
+outside it.
 
 ## Deleting a large sub-system
 
@@ -8746,6 +8761,11 @@ thing placed by its row and column (`place`: `--i` and `--j`, and `--h` and
   header's row crosses another header's column the row shows, a square on a
   header's row being that header's; and the ground of each square on the
   diagonal (`matrix-diag`);
+- the tints of the open sub-systems and groups that have a colour
+  (`matrixTints`, `.matrix-area`, the colour at 14% over nothing), laid over
+  all of those rather than mixed into them, so that a void or a refused strip
+  crossing one still shows as one; a band in a coloured frame is mixed from its
+  colour (`--own`) where the others are from the accent;
 - the frames' edges (`matrixEdges`: an edge two frames share is one strip, a
   group's dashed ones go before a sub-system's solid ones), and the lines
   between the squares, a border along every row and down every column

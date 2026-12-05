@@ -4874,6 +4874,21 @@ textarea.is-suspect {
 	background: color-mix(in srgb, var(--accent) 7%, var(--matrix-ground));
 }
 
+/* An open sub-system or group given a colour of its own: a tint of it over
+   what it frames, its band too, and the band itself in that colour rather
+   than the accent -- as is the band of one with no colour inside it. The tint
+   is laid over the strips and the diagonal's ground, so that a void or a
+   refused strip crossing it still shows as one, and under the frames, the
+   lines and the tiles; a square is tinted by the innermost area it is in
+   alone (`matrixTints` in ./src/ui/matrix.js). */
+.matrix-fill.matrix-band[style*="--own"] {
+	background: color-mix(in srgb, var(--own) 10%, var(--matrix-ground));
+}
+
+.matrix-fill.matrix-area {
+	background: color-mix(in srgb, var(--own) 14%, transparent);
+}
+
 /* A square that belongs to no pair at all: a header's row and column beyond
    what it frames. */
 .matrix-fill.matrix-void { background: var(--surface-sunken); }

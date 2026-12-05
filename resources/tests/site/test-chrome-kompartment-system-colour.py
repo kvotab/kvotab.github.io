@@ -26,14 +26,20 @@ Checked with real presses and keys:
   - a group's Colour, from its band's menu, is its area's outline and the
     model's, and folded, its node's and its tab's, with the button that opens
     it where the band's was; and its tile on the Matrix;
+  - opened on the Matrix, a tint of that colour lies over what it frames, as
+    the screen shows it: an empty square inside is the page with the colour
+    laid over it, the band along its header the colour mixed into the page
+    with the tint over that, a square outside it the page, and a tile inside
+    it its own colour still; folded again, the tint is gone;
   - and that the page raised nothing.
 
 Serve the repository and start headless Chrome (the recipe is in README.md),
 by default on ports 8765 and 9222; SITE_HTTP_PORT and SITE_CDP_PORT choose
 others. Exit status is 0 when every check passes.
 """
-import asyncio, json, os, sys, urllib.request
+import asyncio, base64, io, json, os, re, sys, urllib.request
 import websockets
+from PIL import Image
 
 HTTP = int(os.environ.get('SITE_HTTP_PORT', '8765'))
 CDP = int(os.environ.get('SITE_CDP_PORT', '9222'))
@@ -90,6 +96,27 @@ CATCH = """(async () => {
 def q(s):
     """An attribute value in a selector that is itself in a single-quoted string."""
     return '"%s"' % s
+
+
+def rgb_of(css):
+    """A colour, `#rrggbb`, `rgb(...)`, `rgba(...)` or `color(srgb ...)`, as three 0-255 numbers."""
+    m = re.match(r'#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$', (css or '').lower())
+    if m:
+        return [int(v, 16) for v in m.groups()]
+    m = re.match(r'color\(srgb ([\d.e-]+) ([\d.e-]+) ([\d.e-]+)', css or '')
+    if m:
+        return [float(v) * 255 for v in m.groups()]
+    m = re.match(r'rgba?\(([\d.]+), ([\d.]+), ([\d.]+)', css or '')
+    return [float(v) for v in m.groups()] if m else None
+
+
+def over(ground, colour, alpha):
+    """`colour` laid over `ground` at `alpha`, as the screen composes them."""
+    return [g * (1 - alpha) + c * alpha for g, c in zip(ground, colour)]
+
+
+def near(a, b, by=3):
+    return a is not None and b is not None and all(abs(x - y) <= by for x, y in zip(a, b))
 
 
 async def main():
@@ -343,6 +370,54 @@ async def main():
             tile = await ev("(() => { const t = document.querySelector('#panel-matrix .matrix-group'); "
                             "return t ? getComputedStyle(t).backgroundColor : null; })()")
             check(tile == 'rgb(0, 85, 255)', 'the group\'s tile on the grid: %s' % tile)
+
+            # --- opened on the grid, a tint of its colour over what it frames --------------
+            async def pixel(x, y):
+                clip = {'x': x - 1, 'y': y - 1, 'width': 3, 'height': 3, 'scale': 1}
+                data = (await cmd('Page.captureScreenshot', {'format': 'png', 'clip': clip}, session))['result']['data']
+                return list(Image.open(io.BytesIO(base64.b64decode(data))).convert('RGB').getpixel((1, 1)))
+
+            async def square(row, column):
+                """The middle of the square on the row of tile `row` and the column of tile `column`."""
+                a = await middle(row)
+                b = await middle(column)
+                return await pixel(b[0], a[1]) if a and b else None
+
+            await click(await middle("document.querySelector('#panel-matrix .matrix-group')"))
+            await asyncio.sleep(0.3)
+            OWN = [0, 85, 255]
+            C_TILE = "document.querySelector('#panel-matrix .matrix-block[data-name=\"C\"]')"
+            D_TILE = "document.querySelector('#panel-matrix .matrix-block[data-name=\"D\"]')"
+            HEAD = "document.querySelector('#panel-matrix .matrix-group.is-open')"
+            areas = await ev("[...document.querySelectorAll('#panel-matrix .matrix-area')].map((a) => a.style.getPropertyValue('--own'))")
+            band = await ev("""(() => { const b = [...document.querySelectorAll('#panel-matrix .matrix-band')];
+              return b.map((x) => [x.style.getPropertyValue('--own'), getComputedStyle(x).backgroundColor]); })()""")
+            # The page, where nothing is: the row of D, down the column of a
+            # sub-system folded up, between which nothing flows.
+            ground = await square(D_TILE, TILE % q('Near'))
+            inside = await square(D_TILE, C_TILE)
+            on_band = await square(HEAD, C_TILE)
+            corner = await ev(RECT % D_TILE)
+            tile_px = await pixel(corner[0] + 6, corner[1] + 6) if corner else None
+            tile_bg = rgb_of(await ev("getComputedStyle(%s).backgroundColor" % D_TILE))
+            band_bg = rgb_of(band[0][1]) if band else None
+            check(areas == ['#0055ff'] and band and all(b[0] == '#0055ff' for b in band) and len(band) == 2,
+                  'the tint and the band of the open group: %s, %s' % (areas, band))
+            check(near(inside, over(ground, OWN, 0.14)),
+                  'an empty square inside the group: %s, where the page is %s' % (inside, ground))
+            # The band: the colour mixed into the page's ground, then the tint
+            # laid over it as over everything inside.
+            sheet_ground = rgb_of(await ev("getComputedStyle(document.querySelector('#panel-matrix .matrix'))"
+                                           ".getPropertyValue('--matrix-ground').trim()"))
+            check(near(band_bg, over(sheet_ground, OWN, 0.10), 2) and near(on_band, over(band_bg, OWN, 0.14)),
+                  'the band of the group: %s on the screen, %s its own, on %s' % (on_band, band_bg, sheet_ground))
+            check(near(tile_px, tile_bg, 2) and not near(inside, ground, 6),
+                  'a tile inside the group was tinted, or the square inside was not: %s for %s, %s and %s'
+                  % (tile_px, tile_bg, inside, ground))
+            await click(await middle(HEAD))
+            await asyncio.sleep(0.3)
+            gone = await ev("document.querySelectorAll('#panel-matrix .matrix-area, #panel-matrix .matrix-band').length")
+            check(gone == 0, 'folded again, the group left %s tints and bands' % gone)
             await tab('build')
 
             errors = await ev('window.__errors')

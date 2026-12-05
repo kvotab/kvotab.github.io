@@ -162,8 +162,9 @@ function place(node, i, j, h = 1, w = 1) {
 
 /**
  * The strips of empty squares that are not plain, as `{kind, i, j, h, w}` --
- * `kind` the class it is drawn with, `group` on a group's band -- in the
- * order they are drawn, each over the ones before it.
+ * `kind` the class it is drawn with; on a band, `path`, the open sub-system's
+ * or group's whose band it is, and `group` on a group's -- in the order they
+ * are drawn, each over the ones before it.
  *
  * `na` first: the squares no flux may fill (`refused`). Nothing flows into a
  * set of waste packages, so its whole column; and a release is not delivered
@@ -200,16 +201,76 @@ export function matrixFills({ slots, frames, kinds }) {
 	// before them and after.
 	const along = (f) => [
 		{ kind: 'void', from: 0, to: f.from - 1 },
-		{ kind: 'band', from: f.from + 1, to: f.to, group: !!f.group },
+		{ kind: 'band', from: f.from + 1, to: f.to, group: !!f.group, path: f.path },
 		{ kind: 'void', from: f.to + 1, to: n - 1 },
 	].filter((s) => s.to >= s.from);
 	for (const f of frames) {
-		for (const s of along(f)) out.push({ kind: s.kind, group: s.group, i: s.from, j: f.from, h: s.to - s.from + 1, w: 1 });
+		for (const s of along(f)) out.push({ kind: s.kind, group: s.group, path: s.path, i: s.from, j: f.from, h: s.to - s.from + 1, w: 1 });
 	}
 	for (const f of frames) {
-		for (const s of along(f)) out.push({ kind: s.kind, group: s.group, i: f.from, j: s.from, h: 1, w: s.to - s.from + 1 });
+		for (const s of along(f)) out.push({ kind: s.kind, group: s.group, path: s.path, i: f.from, j: s.from, h: 1, w: s.to - s.from + 1 });
 	}
 	return out;
+}
+
+/**
+ * The tints of the open sub-systems and groups that have been given a colour
+ * (see `.matrix-area` in app.css), over the square each frames, its header to
+ * its last member both ways -- and each square in the colour of the innermost
+ * of them it is in, rather than in all of theirs, which mixed a pale group
+ * inside a blue sub-system to grey. So the tint of one with another inside
+ * it is the strips of its square round the other's: `pieces`, as
+ * `{path, color, i, j, h, w}`, none over another.
+ *
+ * And `bands`, the colour each open one's band takes by its path: its own, or
+ * where it has none the colour of the area it is in, so that its band is a
+ * stronger tint of the colour round it rather than the accent mixed with it.
+ *
+ * @param {object} project
+ * @param {{frames: object[], groups?: Map}} grid  a `matrixGrid`
+ * @returns {{pieces: object[], bands: Map<string, string>}}
+ */
+export function matrixTints(project, { frames, groups = ed.groupIndex(project) }) {
+	const bands = new Map();
+	const areas = [];
+	// The frames round the one at hand, the innermost last, each with the
+	// area whose colour it is in. Frames nest, so the frames in the order of
+	// their headers are each inside the last one still open at that header.
+	const around = [];
+	for (const f of [...frames].sort((a, b) => a.from - b.from)) {
+		while (around.length && around.at(-1).to < f.from) around.pop();
+		const outer = around.at(-1)?.area ?? null;
+		const color = f.group ? ed.groupColor(project, f.path, groups) : ed.systemColor(project, f.path);
+		let area = outer;
+		if (color) {
+			area = { path: f.path, color, from: f.from, to: f.to, holes: [] };
+			areas.push(area);
+			outer?.holes.push(area);
+		}
+		if (area) bands.set(f.path, area.color);
+		around.push({ to: f.to, area });
+	}
+	// Each area's square less the squares of the areas inside it: those are
+	// on the diagonal, apart and in order, so what is left is row upon row of
+	// the whole width between them, and beside each one, its rows to the left
+	// and to the right of it.
+	const pieces = [];
+	for (const a of areas) {
+		const piece = (i, h, j, w) => {
+			if (h > 0 && w > 0) pieces.push({ path: a.path, color: a.color, i, j, h, w });
+		};
+		const width = a.to - a.from + 1;
+		let row = a.from;
+		for (const hole of a.holes) {
+			piece(row, hole.from - row, a.from, width);
+			const h = hole.to - hole.from + 1;
+			piece(hole.from, h, a.from, hole.from - a.from);
+			piece(hole.from, h, hole.to + 1, a.to - hole.to);
+			row = hole.to + 1;
+		}
+		piece(row, a.to - row + 1, a.from, width);
+	}
+	return { pieces, bands };
 }
 
 /**
@@ -1615,11 +1676,20 @@ export function renderMatrix(host, project, selection, hooks = {}, opts = {}) {
 	sheet.style.setProperty('--n', String(slots.length));
 	sheet.style.zoom = String(zoom);
 
-	// Under everything, the strips of empty squares that are not plain ones.
+	// The open sub-systems and groups given a colour of their own, and the
+	// squares each tints.
+	const tints = matrixTints(project, grid);
+
+	// Under everything, the strips of empty squares that are not plain ones --
+	// an open header's band in the colour of the area it is in, where it is in
+	// one.
 	for (const f of matrixFills(grid)) {
-		sheet.append(place(el('div', {
+		const strip = place(el('div', {
 			className: `matrix-fill matrix-${f.kind}${f.group ? ' is-group-band' : ''}`,
-		}), f.i, f.j, f.h, f.w));
+		}), f.i, f.j, f.h, f.w);
+		const band = f.kind === 'band' ? tints.bands.get(f.path) : null;
+		if (band) strip.style.setProperty('--own', band);
+		sheet.append(strip);
 	}
 
 	// A square with fluxes in it.
@@ -1675,6 +1745,17 @@ export function renderMatrix(host, project, selection, hooks = {}, opts = {}) {
 		const path = slot.kind === 'block' && isPath.has(slot.name);
 		sheet.append(place(el('div', { className: `matrix-fill matrix-diag${path ? ' is-path' : ''}` }), i, i));
 	});
+
+	// Over all of those, a tint of the colour an open sub-system or group was
+	// given, over what it frames: laid over the strips and the diagonal's
+	// ground rather than mixed into each, so that a strip crossing it is told
+	// apart from a plain square still. Under the frames, the lines and the
+	// tiles, which keep their own colours.
+	for (const p of tints.pieces) {
+		const area = place(el('div', { className: 'matrix-fill matrix-area' }), p.i, p.j, p.h, p.w);
+		area.style.setProperty('--own', p.color);
+		sheet.append(area);
+	}
 
 	// Over those, the frames round what is open, and the lines between the
 	// squares: a border along every row and down every column, which stays a

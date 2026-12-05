@@ -46872,7 +46872,7 @@ test('the transfer grid draws what is on it and nothing where a square is empty,
 	// otherwise be over the frame and the lines along its edges.
 	const render = /export function renderMatrix\([\s\S]*?\n\}/.exec(src)?.[0] ?? '';
 	const at = (re) => render.search(re);
-	assert(at(/sheet\.append\(place\(el\('div', \{\n\t\t\tclassName: `matrix-fill matrix-\$\{f\.kind\}/) > 0
+	assert(at(/const strip = place\(el\('div', \{\n\t\t\tclassName: `matrix-fill matrix-\$\{f\.kind\}/) > 0
 		&& at(/className: `matrix-fill matrix-diag/) > at(/className: `matrix-fill matrix-\$\{f\.kind\}/)
 		&& at(/sheet\.append\(edgeStrip\(e\)\)/) > at(/className: `matrix-fill matrix-diag/)
 		&& at(/sheet\.append\(lines\);/) > at(/sheet\.append\(edgeStrip\(e\)\)/)
@@ -46886,6 +46886,106 @@ test('the transfer grid draws what is on it and nothing where a square is empty,
 	const cellAtSrc = /function cellAt\(sheet, view, ev\) \{([\s\S]*?)\n\}/.exec(src)?.[1] ?? '';
 	assert(/Math\.floor\(\(\(ev\.clientY - r\.top\) \/ r\.height\) \* n\)/.test(cellAtSrc)
 		&& /const box = t\.closest\('\.matrix-self, \.matrix-pair'\);/.test(cellAtSrc), 'a square is not found from the point');
+});
+
+test('an open sub-system or group given a colour tints what it frames on the transfer grid, each square by the innermost', async () => {
+	// An open sub-system or group with a colour of its own shows a tint of it
+	// over the whole square it frames -- its header to its last member, both
+	// ways -- and a square inside two of them is tinted by the innermost
+	// alone: layered, a pale group inside a blue sub-system came out grey. A
+	// band takes the colour of the area it is in, its own or, with none, the
+	// one round it. Every square of several grids is worked out from the
+	// frames, and the tints have to come out the same, none twice.
+	const { matrixGrid, matrixFills, matrixTints } = await import('../src/ui/matrix.js');
+	const raw = {
+		name: 'tints', nuclides: [], simulation: { ...DEFAULT_SIMULATION },
+		systems: ['NF', 'NF.Inner', 'NF.Plain', 'Far'],
+		groups: [{ name: 'Pair', color: '#b5e61d' }, { name: 'Wells', system: 'NF', color: '#fac090' },
+			{ name: 'Deep', system: 'NF', group: 'Wells' }, { name: 'Core', system: 'NF', group: 'Deep', color: '#aa3300' }],
+		compartments: [
+			{ name: 'A', initial: '1' }, { name: 'C', initial: '0', group: 'Pair' }, { name: 'D', initial: '0', group: 'Pair' },
+			{ name: 'N1', system: 'NF', initial: '0' }, { name: 'N2', system: 'NF', group: 'Wells', initial: '0' },
+			{ name: 'N3', system: 'NF', group: 'Deep', initial: '0' }, { name: 'N4', system: 'NF', group: 'Core', initial: '0' },
+			{ name: 'N5', system: 'NF', group: 'Wells', initial: '0' }, { name: 'N6', system: 'NF', initial: '0' },
+			{ name: 'I1', system: 'NF.Inner', initial: '0' }, { name: 'I2', system: 'NF.Inner', initial: '0' },
+			{ name: 'P1', system: 'NF.Plain', initial: '0' }, { name: 'F1', system: 'Far', initial: '0' },
+		],
+		transfers: [], inflows: [],
+		layout: { NF: { color: '#3366cc' }, 'NF.Inner': { color: 'rgb(0, 128, 0)' } },
+	};
+	ed.addWastePackage(raw, { name: 'W', system: 'NF' });
+	ed.addTransfer(raw, 'NF.N1', 'NF.Inner.I1');
+	const colourOf = (f) => (f.group ? ed.groupColor(raw, f.path) : ed.systemColor(raw, f.path));
+	let checked = 0;
+	const opens = [[], ['NF'], ['NF', 'NF.Inner'], ['NF', 'group:NF.Wells'], ['NF', 'group:NF.Wells', 'group:NF.Deep'],
+		['NF', 'group:NF.Wells', 'group:NF.Deep', 'group:NF.Core', 'NF.Inner', 'NF.Plain', 'Far', 'group:Pair']];
+	for (const open of opens) {
+		const grid = matrixGrid(raw, new Set(open));
+		const { slots, frames } = grid;
+		const n = slots.length;
+		const { pieces, bands } = matrixTints(raw, grid);
+		// The coloured frame innermost round a square, or round a frame.
+		const innermost = (holds) => frames.filter((f) => colourOf(f) && holds(f)).sort((a, b) => b.from - a.from)[0];
+		const tinted = Array.from({ length: n }, () => new Array(n).fill(null));
+		for (const p of pieces) {
+			assert(p.h > 0 && p.w > 0, `${open.join('+')}: an empty piece ${JSON.stringify(p)}`);
+			for (let i = p.i; i < p.i + p.h; i++) {
+				for (let j = p.j; j < p.j + p.w; j++) {
+					assert(tinted[i][j] === null, `${open.join('+')} (${i},${j}): tinted twice, ${tinted[i][j]} and ${p.color}`);
+					tinted[i][j] = p.color;
+				}
+			}
+		}
+		for (let i = 0; i < n; i++) {
+			for (let j = 0; j < n; j++) {
+				const f = innermost((x) => x.from <= Math.min(i, j) && Math.max(i, j) <= x.to);
+				const want = f ? colourOf(f) : null;
+				assert(tinted[i][j] === want, `${open.join('+')} (${i},${j}): ${tinted[i][j]} for ${want}`);
+				checked++;
+			}
+		}
+		for (const f of frames) {
+			const g = innermost((x) => x.from <= f.from && f.to <= x.to);
+			assert((bands.get(f.path) ?? null) === (g ? colourOf(g) : null),
+				`${open.join('+')}: ${f.path}'s band in ${bands.get(f.path)}`);
+		}
+		assert([...bands.keys()].every((path) => frames.some((f) => f.path === path)), `bands of no frame: ${[...bands.keys()]}`);
+		// Each band strip says whose band it is, and lies on that one's header.
+		for (const s of matrixFills(grid)) {
+			if (s.kind !== 'band') continue;
+			const f = frames.find((x) => x.path === s.path);
+			assert(f && (s.i === f.from || s.j === f.from) && s.i >= f.from && s.j >= f.from
+				&& s.i + s.h - 1 <= f.to && s.j + s.w - 1 <= f.to, `a band strip ${JSON.stringify(s)}`);
+		}
+		if (open.length === 6) {
+			const tintOf = new Map(pieces.map((p) => [p.path, p.color]));
+			assert(tintOf.get('NF') === '#3366cc' && tintOf.get('group:NF.Wells') === '#fac090'
+				&& tintOf.get('group:NF.Core') === '#aa3300' && tintOf.get('NF.Inner') === 'rgb(0, 128, 0)'
+				&& tintOf.get('group:Pair') === '#b5e61d' && !tintOf.has('group:NF.Deep') && !tintOf.has('Far'),
+			JSON.stringify([...tintOf]));
+			assert(bands.get('group:NF.Deep') === '#fac090' && bands.get('NF.Plain') === '#3366cc' && !bands.has('Far'),
+				JSON.stringify([...bands]));
+		}
+	}
+	assert(checked > 900, `${checked} squares`);
+	assert(matrixTints(raw, matrixGrid(raw, new Set())).pieces.length === 0, 'a folded grid is tinted');
+
+	// Drawn over the strips and the diagonal's ground, under the frames, the
+	// lines and the tiles; the band in the colour it is given.
+	const { readFileSync } = await import('node:fs');
+	const src = readFileSync(new URL('../src/ui/matrix.js', import.meta.url), 'utf8');
+	const render = /export function renderMatrix\([\s\S]*?\n\}/.exec(src)?.[0] ?? '';
+	const at = (re) => render.search(re);
+	assert(/const band = f\.kind === 'band' \? tints\.bands\.get\(f\.path\) : null;\n\t\tif \(band\) strip\.style\.setProperty\('--own', band\);/.test(render),
+		'the band is not given its colour');
+	assert(at(/className: 'matrix-fill matrix-area'/) > at(/className: `matrix-fill matrix-diag/)
+		&& at(/sheet\.append\(edgeStrip\(e\)\)/) > at(/className: 'matrix-fill matrix-area'/)
+		&& /area\.style\.setProperty\('--own', p\.color\);\n\t\tsheet\.append\(area\);/.test(render),
+	'the tint is not drawn between the diagonal\'s ground and the frames');
+	const css = readFileSync(new URL('../css/app.css', import.meta.url), 'utf8');
+	assert(/\n\.matrix-fill\.matrix-area \{\n\tbackground: color-mix\(in srgb, var\(--own\) 14%, transparent\);\n\}/.test(css)
+		&& /\n\.matrix-fill\.matrix-band\[style\*="--own"\] \{\n\tbackground: color-mix\(in srgb, var\(--own\) 10%, var\(--matrix-ground\)\);\n\}/.test(css),
+	'the tint or the band in a colour is not styled');
 });
 
 test('the diagram out of sight draws nothing until it is shown, and fits then if it was asked to', async () => {
