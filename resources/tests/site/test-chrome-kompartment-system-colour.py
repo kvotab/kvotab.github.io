@@ -21,8 +21,9 @@ Checked with real presses and keys:
   - Copy format on a compartment and Paste format on the sub-system give it
     the compartment's colour;
   - on the Matrix the sub-system's tile is painted in it, its name inked for
-    it, and Colour > Default from the tile's own menu takes it away there and
-    then;
+    it; opened, its frame and its tile's edge are in it, carried a quarter of
+    the way to the text's colour; and Colour > Default from the tile's own
+    menu takes it away there and then;
   - a group's Colour, from its band's menu, is its area's outline and the
     model's, and folded, its node's and its tab's, with the button that opens
     it where the band's was; and its tile on the Matrix;
@@ -30,7 +31,8 @@ Checked with real presses and keys:
     the screen shows it: an empty square inside is the page with the colour
     laid over it, the band along its header the colour mixed into the page
     with the tint over that, a square outside it the page, and a tile inside
-    it its own colour still; folded again, the tint is gone;
+    it its own colour still; its dashed frame and its tile's edge are in the
+    colour too; folded again, the tint and the frame are gone;
   - and that the page raised nothing.
 
 Serve the repository and start headless Chrome (the recipe is in README.md),
@@ -84,6 +86,19 @@ TILE = "document.querySelector('#panel-matrix .matrix-system[data-name=%s]')"
 BAND = "document.querySelector('.graph-groups .ggroup[data-group=%s] .ggroup-head')"
 FOLD = "document.querySelector('.graph-groups .ggroup[data-group=%s] .ggroup-fold')"
 AREA_STROKE = "getComputedStyle(document.querySelector('.graph-groups .ggroup[data-group=%s] .ggroup-body')).stroke"
+# The open frames on the grid: each strip's own colour and what it is drawn in,
+# the edge of an open tile, and the colour they ought to be in, which the page
+# works out itself from the theme's text. Filled with the colour given, then an
+# expression for the tile.
+FRAME = """(() => { const sheet = document.querySelector('#panel-matrix .matrix'); if (!sheet) return null;
+  const probe = document.createElement('div');
+  probe.style.color = 'color-mix(in oklab, %s 75%%, var(--text-primary))';
+  sheet.append(probe); const want = getComputedStyle(probe).color; probe.remove();
+  const strips = [...sheet.querySelectorAll('.matrix-edge')].map((e) => ({
+    own: e.style.getPropertyValue('--own'), dashed: e.classList.contains('is-dashed'),
+    drawn: getComputedStyle(e).backgroundImage + ' ' + getComputedStyle(e).boxShadow }));
+  const t = %s;
+  return { want, strips, tile: t ? getComputedStyle(t).borderTopColor : null }; })()"""
 # The diagram itself, caught by the module the page loaded (same address, same module).
 CATCH = """(async () => {
   const m = await import('/kompartment/src/ui/graph.js');
@@ -334,6 +349,19 @@ async def main():
                 name: getComputedStyle(t.querySelector('.matrix-system-name')).color }; })()""" % (TILE % q('Near')))
             check(tile and tile['bg'] == 'rgb(0, 85, 255)' and tile['name'] == 'rgb(255, 255, 255)',
                   'the tile on the grid: %s' % tile)
+            # Opened, its frame is in its colour, and so is its tile's edge --
+            # read with the pointer off the tile and nothing selected, which
+            # draw edges of their own.
+            await click(await middle(TILE % q('Near')))
+            await asyncio.sleep(0.3)
+            await click(await middle("document.querySelector('#panel-matrix')"))
+            frame = await ev(FRAME % ('#0055ff', TILE % q('Near')))
+            check(frame and len(frame['strips']) == 4
+                  and all(s['own'] == '#0055ff' and not s['dashed'] and frame['want'] in s['drawn'] for s in frame['strips'])
+                  and frame['tile'] == frame['want'],
+                  'the open sub-system\'s frame: %s' % frame)
+            await click(await middle(TILE % q('Near')))
+            await asyncio.sleep(0.3)
             await colour_menu(TILE % q('Near'))
             await item('Default')
             await asyncio.sleep(0.3)
@@ -414,10 +442,18 @@ async def main():
             check(near(tile_px, tile_bg, 2) and not near(inside, ground, 6),
                   'a tile inside the group was tinted, or the square inside was not: %s for %s, %s and %s'
                   % (tile_px, tile_bg, inside, ground))
+            # Its dashed frame in its colour, and its tile's edge.
+            await click(await middle("document.querySelector('#panel-matrix')"))
+            frame = await ev(FRAME % ('#0055ff', HEAD))
+            check(frame and len(frame['strips']) == 4
+                  and all(s['own'] == '#0055ff' and s['dashed'] and frame['want'] in s['drawn'] for s in frame['strips'])
+                  and frame['tile'] == frame['want'],
+                  'the open group\'s frame: %s' % frame)
             await click(await middle(HEAD))
             await asyncio.sleep(0.3)
-            gone = await ev("document.querySelectorAll('#panel-matrix .matrix-area, #panel-matrix .matrix-band').length")
-            check(gone == 0, 'folded again, the group left %s tints and bands' % gone)
+            gone = await ev("document.querySelectorAll('#panel-matrix .matrix-area, #panel-matrix .matrix-band, "
+                            "#panel-matrix .matrix-edge').length")
+            check(gone == 0, 'folded again, the group left %s tints, bands and frames' % gone)
             await tab('build')
 
             errors = await ev('window.__errors')

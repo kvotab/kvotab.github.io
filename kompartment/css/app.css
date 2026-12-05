@@ -4977,6 +4977,18 @@ textarea.is-suspect {
 	background-image: repeating-linear-gradient(180deg, var(--matrix-group-frame) 0 5px, transparent 5px 9px);
 }
 
+/* The frame of a sub-system or a group given a colour of its own is in that
+   colour (`matrixEdges` in ./src/ui/matrix.js), carried a quarter of the way
+   to the text's, as a tile's edge is carried towards its ink: a pale colour
+   still shows on a pale page and a dark one on a dark page. So is the edge of
+   its tile, open, at the frame's corner -- the variables the edge is drawn
+   in, so that hovered and selected still draw their own. */
+.matrix-edge[style*="--own"],
+.matrix-system.is-open[style*="--own"] {
+	--matrix-frame: color-mix(in oklab, var(--own) 75%, var(--text-primary));
+	--matrix-group-frame: color-mix(in oklab, var(--own) 75%, var(--text-primary));
+}
+
 /* The lines between the squares: over the squares and the frames, under the
    tiles. A border along the bottom of every row and down the right of every
    column, which is drawn a whole pixel wide at any zoom, as a table's were;

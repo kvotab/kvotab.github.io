@@ -225,13 +225,17 @@ export function matrixFills({ slots, frames, kinds }) {
  * And `bands`, the colour each open one's band takes by its path: its own, or
  * where it has none the colour of the area it is in, so that its band is a
  * stronger tint of the colour round it rather than the accent mixed with it.
+ * And `colours`, the colour each open one was given itself, by its path, for
+ * its frame (`matrixEdges`): a frame with none is in the theme's, which says
+ * that it has none.
  *
  * @param {object} project
  * @param {{frames: object[], groups?: Map}} grid  a `matrixGrid`
- * @returns {{pieces: object[], bands: Map<string, string>}}
+ * @returns {{pieces: object[], bands: Map<string, string>, colours: Map<string, string>}}
  */
 export function matrixTints(project, { frames, groups = ed.groupIndex(project) }) {
 	const bands = new Map();
+	const colours = new Map();
 	const areas = [];
 	// The frames round the one at hand, the innermost last, each with the
 	// area whose colour it is in. Frames nest, so the frames in the order of
@@ -243,6 +247,7 @@ export function matrixTints(project, { frames, groups = ed.groupIndex(project) }
 		const color = f.group ? ed.groupColor(project, f.path, groups) : ed.systemColor(project, f.path);
 		let area = outer;
 		if (color) {
+			colours.set(f.path, color);
 			area = { path: f.path, color, from: f.from, to: f.to, holes: [] };
 			areas.push(area);
 			outer?.holes.push(area);
@@ -270,34 +275,48 @@ export function matrixTints(project, { frames, groups = ed.groupIndex(project) }
 		}
 		piece(row, a.to - row + 1, a.from, width);
 	}
-	return { pieces, bands };
+	return { pieces, bands, colours };
 }
 
 /**
  * The frames round what is open, as strips along their edges:
- * `{dashed, side, line, from, to}` -- the edge `side` of row or column
- * `line`, from square `from` to `to` along it. A group's frame is dashed, a
- * sub-system's solid. Where two frames share an edge -- a sub-system whose
- * last member is a sub-system too -- the edge is one strip, drawn once; the
- * dashed strips first, so that a solid one on the same edge is over them.
+ * `{dashed, side, line, from, to, color}` -- the edge `side` of row or column
+ * `line`, from square `from` to `to` along it, in `color` where the frame was
+ * given a colour of its own (`colourOf`) and null where it is in the theme's.
+ * A group's frame is dashed, a sub-system's solid. Where two frames share an
+ * edge -- a sub-system whose last member is a sub-system too -- the edge is
+ * one strip, drawn once, or where their colours differ, in the inner one's
+ * along the inner one's part of it, as a square is tinted by the innermost
+ * frame round it; the dashed strips first, so that a solid one on the same
+ * edge is over them.
  */
-export function matrixEdges(frames) {
+export function matrixEdges(frames, colourOf = () => null) {
 	const by = new Map();
 	for (const f of frames) {
 		const dashed = !!f.group;
+		const color = colourOf(f) ?? null;
 		for (const [side, line] of [['top', f.from], ['bottom', f.to], ['left', f.from], ['right', f.to]]) {
 			const key = `${dashed}\u0000${side}\u0000${line}`;
 			if (!by.has(key)) by.set(key, { dashed, side, line, spans: [] });
-			by.get(key).spans.push([f.from, f.to]);
+			by.get(key).spans.push({ from: f.from, to: f.to, color });
 		}
 	}
 	const out = [];
 	for (const { dashed, side, line, spans } of by.values()) {
-		spans.sort((a, b) => a[0] - b[0]);
+		// Whose edge each square along it is: frames nest, so the outermost
+		// first and each one inside it over it.
+		spans.sort((a, b) => a.from - b.from || b.to - a.to);
+		const lo = spans[0].from;
+		let hi = lo;
+		for (const s of spans) hi = Math.max(hi, s.to);
+		const at = new Array(hi - lo + 1);
+		for (const s of spans) at.fill(s.color, s.from - lo, s.to - lo + 1);
 		let run = null;
-		for (const [from, to] of spans) {
-			if (run && from <= run.to + 1) run.to = Math.max(run.to, to);
-			else out.push(run = { dashed, side, line, from, to });
+		for (let k = lo; k <= hi; k++) {
+			const color = at[k - lo];
+			if (color === undefined) run = null;
+			else if (run && run.color === color) run.to = k;
+			else out.push(run = { dashed, side, line, from: k, to: k, color });
 		}
 	}
 	return out.sort((a, b) => Number(b.dashed) - Number(a.dashed));
@@ -309,12 +328,14 @@ export function matrixEdges(frames) {
  * or bottom, down their left or right -- where each square drew its own
  * piece of it, inside the line between squares (see `.matrix-edge`).
  */
-function edgeStrip({ dashed, side, line, from, to }) {
+function edgeStrip({ dashed, side, line, from, to, color = null }) {
 	const across = side === 'top' || side === 'bottom';
 	const far = side === 'bottom' || side === 'right';
 	const strip = el('div', {
 		className: `matrix-edge ${across ? 'is-across' : 'is-down'} ${dashed ? 'is-dashed' : 'is-solid'}${far ? ' is-far' : ''}`,
 	});
+	// A frame given a colour is drawn in it (see `.matrix-edge` in app.css).
+	if (color) strip.style.setProperty('--own', color);
 	return across ? place(strip, line, from, 1, to - from + 1) : place(strip, from, line, to - from + 1, 1);
 }
 
@@ -1779,10 +1800,11 @@ export function renderMatrix(host, project, selection, hooks = {}, opts = {}) {
 		sheet.append(area);
 	}
 
-	// Over those, the frames round what is open, and the lines between the
-	// squares: a border along every row and down every column, which stays a
-	// whole pixel at any zoom, where a picture of lines thins away.
-	for (const e of matrixEdges(frames)) sheet.append(edgeStrip(e));
+	// Over those, the frames round what is open, each in the colour it was
+	// given or the theme's, and the lines between the squares: a border along
+	// every row and down every column, which stays a whole pixel at any zoom,
+	// where a picture of lines thins away.
+	for (const e of matrixEdges(frames, (f) => tints.colours.get(f.path))) sheet.append(edgeStrip(e));
 	const lines = el('div', { className: 'matrix-lines' });
 	for (let k = 0; k < slots.length; k++) {
 		lines.append(place(el('div', { className: 'is-row' }), k, 0), place(el('div', { className: 'is-column' }), 0, k));

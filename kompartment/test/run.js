@@ -34222,7 +34222,7 @@ test('folding a sub-system keeps every flux in and out of it', async () => {
 	assert(/\.matrix-edge\.is-solid\.is-across \{\n\tbox-shadow: inset 0 2px 0 0 var\(--matrix-frame\);/.test(css)
 		&& /\.matrix-edge\.is-solid\.is-down\.is-far \{ box-shadow: inset -2px 0 0 0 var\(--matrix-frame\); \}/.test(css),
 		'there are no frames');
-	assert(/for \(const e of matrixEdges\(frames\)\) sheet\.append\(edgeStrip\(e\)\);/.test(src), 'the frame is never applied');
+	assert(/for \(const e of matrixEdges\(frames, \(f\) => tints\.colours\.get\(f\.path\)\)\) sheet\.append\(edgeStrip\(e\)\);/.test(src), 'the frame is never applied');
 	assert(/--matrix-frame: color-mix/.test(css), 'the frame has no colour');
 	assert(/\.matrix-band \{/.test(css), 'an open group has no header band');
 });
@@ -46896,7 +46896,7 @@ test('an open sub-system or group given a colour tints what it frames on the tra
 	// band takes the colour of the area it is in, its own or, with none, the
 	// one round it. Every square of several grids is worked out from the
 	// frames, and the tints have to come out the same, none twice.
-	const { matrixGrid, matrixFills, matrixTints } = await import('../src/ui/matrix.js');
+	const { matrixGrid, matrixFills, matrixTints, matrixEdges } = await import('../src/ui/matrix.js');
 	const raw = {
 		name: 'tints', nuclides: [], simulation: { ...DEFAULT_SIMULATION },
 		systems: ['NF', 'NF.Inner', 'NF.Plain', 'Far'],
@@ -46917,13 +46917,47 @@ test('an open sub-system or group given a colour tints what it frames on the tra
 	ed.addTransfer(raw, 'NF.N1', 'NF.Inner.I1');
 	const colourOf = (f) => (f.group ? ed.groupColor(raw, f.path) : ed.systemColor(raw, f.path));
 	let checked = 0;
+	let edged = 0;
 	const opens = [[], ['NF'], ['NF', 'NF.Inner'], ['NF', 'group:NF.Wells'], ['NF', 'group:NF.Wells', 'group:NF.Deep'],
 		['NF', 'group:NF.Wells', 'group:NF.Deep', 'group:NF.Core', 'NF.Inner', 'NF.Plain', 'Far', 'group:Pair']];
 	for (const open of opens) {
 		const grid = matrixGrid(raw, new Set(open));
 		const { slots, frames } = grid;
 		const n = slots.length;
-		const { pieces, bands } = matrixTints(raw, grid);
+		const { pieces, bands, colours } = matrixTints(raw, grid);
+		// And each frame in the colour it was given, or the theme's: along the
+		// edges of every frame, the strip of its kind -- dashed or solid -- on a
+		// square is in the colour of the innermost frame of that kind whose edge
+		// runs there, and no square has two strips of one kind on one side.
+		assert([...colours].every(([path, c]) => c === colourOf(frames.find((f) => f.path === path)))
+			&& frames.every((f) => colours.has(f.path) === !!colourOf(f)), `the frames' colours: ${JSON.stringify([...colours])}`);
+		const drawn = new Map();
+		for (const e of matrixEdges(frames, (f) => colours.get(f.path))) {
+			for (let k = e.from; k <= e.to; k++) {
+				const [i, j] = e.side === 'top' || e.side === 'bottom' ? [e.line, k] : [k, e.line];
+				const key = `${e.dashed} ${e.side} ${i},${j}`;
+				assert(!drawn.has(key), `${open.join('+')}: ${key} drawn twice`);
+				drawn.set(key, e.color);
+			}
+		}
+		const edgesOf = (g) => [['top', g.from, g.from], ['bottom', g.to, g.to], ['left', g.from, g.from], ['right', g.to, g.to]];
+		const owed = new Set();
+		for (const f of frames) {
+			for (const [side, line] of edgesOf(f)) {
+				for (let k = f.from; k <= f.to; k++) {
+					const [i, j] = side === 'top' || side === 'bottom' ? [line, k] : [k, line];
+					const owner = frames.filter((g) => !!g.group === !!f.group && g.from <= k && k <= g.to
+						&& edgesOf(g).some(([s, l]) => s === side && l === line))
+						.sort((a, b) => b.from - a.from)[0];
+					const key = `${!!f.group} ${side} ${i},${j}`;
+					owed.add(key);
+					assert(drawn.get(key) === (colourOf(owner) ?? null),
+						`${open.join('+')}: ${key} in ${drawn.get(key)} for ${owner.path}'s ${colourOf(owner)}`);
+					edged++;
+				}
+			}
+		}
+		assert(owed.size === drawn.size, `${open.join('+')}: ${drawn.size} edge squares drawn for ${owed.size}`);
 		// The coloured frame innermost round a square, or round a frame.
 		const innermost = (holds) => frames.filter((f) => colourOf(f) && holds(f)).sort((a, b) => b.from - a.from)[0];
 		const tinted = Array.from({ length: n }, () => new Array(n).fill(null));
@@ -46967,8 +47001,18 @@ test('an open sub-system or group given a colour tints what it frames on the tra
 				JSON.stringify([...bands]));
 		}
 	}
-	assert(checked > 900, `${checked} squares`);
+	assert(checked > 900 && edged > 300, `${checked} squares, ${edged} along the edges`);
 	assert(matrixTints(raw, matrixGrid(raw, new Set())).pieces.length === 0, 'a folded grid is tinted');
+	// Where nested frames of a kind share an edge in different colours, the
+	// edge changes colour where the inner one begins: here a group with no
+	// colour between two that have one, and the sub-system's solid line over
+	// all three.
+	const whole = matrixGrid(raw, new Set(opens.at(-1)));
+	const wholeColours = matrixTints(raw, whole).colours;
+	const shared = matrixEdges(whole.frames, (f) => wholeColours.get(f.path))
+		.filter((e) => e.side === 'bottom' && e.line === whole.frames.find((f) => f.path === 'NF').to)
+		.map((e) => `${e.dashed ? 'dashed' : 'solid'} ${e.to - e.from + 1} ${e.color}`);
+	assert(shared.join() === 'dashed 3 #fac090,dashed 2 null,dashed 2 #aa3300,solid 16 #3366cc', shared.join());
 
 	// Drawn over the strips and the diagonal's ground, under the frames, the
 	// lines and the tiles; the band in the colour it is given.
@@ -46986,6 +47030,14 @@ test('an open sub-system or group given a colour tints what it frames on the tra
 	assert(/\n\.matrix-fill\.matrix-area \{\n\tbackground: color-mix\(in srgb, var\(--own\) 14%, transparent\);\n\}/.test(css)
 		&& /\n\.matrix-fill\.matrix-band\[style\*="--own"\] \{\n\tbackground: color-mix\(in srgb, var\(--own\) 10%, var\(--matrix-ground\)\);\n\}/.test(css),
 	'the tint or the band in a colour is not styled');
+	// A frame's strips carry its colour, and are drawn in it, as is its open
+	// tile's edge, through the variables the theme's frame is drawn in.
+	assert(/for \(const e of matrixEdges\(frames, \(f\) => tints\.colours\.get\(f\.path\)\)\) sheet\.append\(edgeStrip\(e\)\);/.test(render),
+		'the frames are not given their colours');
+	const strip = /function edgeStrip\([\s\S]*?\n\}/.exec(src)?.[0] ?? '';
+	assert(/if \(color\) strip\.style\.setProperty\('--own', color\);/.test(strip), 'a strip does not carry its colour');
+	assert(/\n\.matrix-edge\[style\*="--own"\],\n\.matrix-system\.is-open\[style\*="--own"\] \{\n\t--matrix-frame: color-mix\(in oklab, var\(--own\) 75%, var\(--text-primary\)\);\n\t--matrix-group-frame: color-mix\(in oklab, var\(--own\) 75%, var\(--text-primary\)\);\n\}/.test(css),
+		'a frame in a colour is not styled');
 });
 
 test('the diagram out of sight draws nothing until it is shown, and fits then if it was asked to', async () => {

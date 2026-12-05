@@ -1982,22 +1982,29 @@ where a block's own is, and `_foldGroups` a folded group's on its node, so
 with the rest. An open group's area takes its colour as `--group-own`: the
 outline, the band and the button on it. The transfer grid paints the tile of
 either (`paint` in `matrix.js`), and a painted tile inks its name, its count and
-its caret from the fill; a group's dashed frame there keeps the theme's. Open on
-the grid, either lays a tint of its colour over the square it frames, its
-header to its last member both ways, and its band there is a stronger tint of
-the same colour (`matrixTints`; where they are drawn is in *A big sub-system on
-the Matrix tab*). A square inside two coloured frames takes the innermost one's
-colour alone, since two tints laid one over the other mix into a third colour
-that is neither's -- a pale group inside a blue sub-system would read as grey.
-So the tint of a frame with a coloured frame inside it is its square less the
-inner one's, as strips (`pieces`): the rows of the whole width above and below
-each inner square, and the rows beside it. The band of an open frame with no
-colour of its own takes the colour of the coloured frame round it (`bands`),
-where the accent mixed with that tint would be neither. An
-edit of either is `layoutOnly` -- no number moves, neither `layout` nor `groups`
-is among the changes listed since a run, and nothing is stale -- with `grid`, so
-a grid on screen is drawn again; block and line colours set in a settings window
-say `grid` too, for the same reason.
+its caret from the fill. Open on the grid, either is framed in its colour --
+its strips carry it (`matrixEdges`, given each frame's own from `matrixTints`'
+`colours`), and so does its tile's edge while it is open -- carried a quarter
+of the way to the text's colour (`color-mix` in oklab into `--matrix-frame` and
+`--matrix-group-frame`, the variables the theme's frame is drawn in, so a
+hovered or selected tile still draws its own edge), since the plain colour of
+a pale group all but vanishes on a pale page. A frame with no colour of its
+own keeps the theme's, which says that it has none. And either lays a tint of
+its colour over the square it frames, its header to its last member both ways,
+and its band there is a stronger tint of the same colour (`matrixTints`; where
+they are drawn is in *A big sub-system on the Matrix tab*). A square inside two
+coloured frames takes the innermost one's colour alone, since two tints laid
+one over the other mix into a third colour that is neither's -- a pale group
+inside a blue sub-system would read as grey. So the tint of a frame with a
+coloured frame inside it is its square less the inner one's, as strips
+(`pieces`): the rows of the whole width above and below each inner square, and
+the rows beside it. The band of an open frame with no colour of its own takes
+the colour of the coloured frame round it (`bands`), where the accent mixed
+with that tint would be neither. An edit of either is `layoutOnly` -- no
+number moves, neither `layout` nor `groups` is among the changes listed since a
+run, and nothing is stale -- with `grid`, so a grid on screen is drawn again;
+block and line colours set in a settings window say `grid` too, for the same
+reason.
 
 **Where it is set.** Neither has a settings window -- a double-click opens a
 sub-system, and opens a folded group out -- so the menu of each has **Colour**
@@ -2044,11 +2051,12 @@ auto-layout, copy and delete, a group's declaration through rename,
 auto-layout and copy; the formats both ways; `colorsInUse`; both menus; the
 import of `SYSTEM_COLOUR_XML` and the export of `SYSTEM_COLOURS`, read back; the
 tints on the grid, every square of several grids worked out from the frames
-round it), by the Python package's import and export parity tests, the Julia
-and C++ importer fixtures, and
-resources/tests/site/test-chrome-kompartment-system-colour.py, which also reads
-the tint off the screen: inside an open group, on its band, on a tile in it and
-outside it.
+round it, and the colour of every square along every frame's edges), by the
+Python package's import and export parity tests, the Julia and C++ importer
+fixtures, and resources/tests/site/test-chrome-kompartment-system-colour.py,
+which also reads the tint off the screen -- inside an open group, on its band,
+on a tile in it and outside it -- and the colours its frame, an open
+sub-system's and their tiles' edges are drawn in.
 
 ## Deleting a large sub-system
 
@@ -8783,8 +8791,11 @@ thing placed by its row and column (`place`: `--i` and `--j`, and `--h` and
   crossing one still shows as one; a band in a coloured frame is mixed from its
   colour (`--own`) where the others are from the accent;
 - the frames' edges (`matrixEdges`: an edge two frames share is one strip, a
-  group's dashed ones go before a sub-system's solid ones), and the lines
-  between the squares, a border along every row and down every column
+  group's dashed ones go before a sub-system's solid ones), each in its
+  frame's colour where it was given one (`--own`); along an edge that nested
+  frames share in different colours, each square is the innermost one's, as
+  its tint is, so the edge changes colour where the inner frame begins; and
+  the lines between the squares, a border along every row and down every column
   (`.matrix-lines`), each column's cut where it crosses a row's so that each
   corner is drawn once;
 - and last the squares that hold something, the tiles on the diagonal
