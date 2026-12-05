@@ -1933,12 +1933,18 @@ diagram of their own, inner groups first, then the group as one box of that
 size and the pads in the diagram around it.
 
 **The grid** (`matrixPlan`) gives a group's members one run of slots, as a
-sub-system's, open unless folded (`shut`, the other way round from a
-sub-system's `open`), its frame marked `group` and drawn dashed; a slot's
-`home` is the run it moves along, its sub-system and its group.
-`representative` puts a flux on the outermost closed container on the way down,
-sub-system or group (`containersOf`). A group holding nothing the grid draws is
-left off it.
+sub-system's, folded unless its id is in `open` -- the one set of what is open,
+sub-system paths and group ids alike -- its frame marked `group` and drawn
+dashed; a slot's `home` is the run it moves along, its sub-system and its group.
+A group starts folded, as a sub-system does: a sub-system of some five hundred
+blocks in ninety groups, opened with every group open, would be six hundred
+rows and a third of a million cells, seconds to draw and again for every edit
+while it is open. `toggleOnMatrix` is what a click on a tile does: folding
+(`foldOnMatrix`) takes out of `open` the thing and everything whose
+`matrixContainers` hold it, and opening (`openOnMatrix`) puts in the thing and
+its containers, the way to it. `representative` puts a flux on the outermost
+closed container on the way down, sub-system or group (`containersOf`). A group
+holding nothing the grid draws is left off it.
 
 **Ecolego** has groups too, and they are no namespace there either: a block in
 one has the id of the sub-system around it. All four importers keep them, with

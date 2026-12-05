@@ -440,14 +440,12 @@ const state = {
 	// of blocks. `endpoints` is the star beside Collapse: beside the Chart
 	// and the Table, only the endpoints and the sub-systems they are in.
 	tree: { open: new Set(['']), group: false, endpoints: false },
-	// Which sub-systems are unfolded on the transfer grid. Closed by default:
-	// the point of folding one is the overview, and a model with two hundred
-	// sub-systems opened flat is the thing this replaces. The view's, never
-	// the model's, so it is not saved and changing it marks nothing stale.
+	// Which sub-systems and groups are open on the transfer grid, by path and
+	// by group id. Closed by default: the point of folding one is the
+	// overview, and a model with two hundred sub-systems opened flat is the
+	// thing this replaces. The view's, never the model's, so it is not saved
+	// and changing it marks nothing stale.
 	matrixOpen: new Set(),
-	// The groups folded up on the grid. The other way round from the
-	// sub-systems: a group is open there unless it has been folded.
-	matrixShut: new Set(),
 	// The same idea for the chart's series picker: a name pattern, the kinds
 	// of output, one set of allowed indices per index list, and the same
 	// Probabilistic chip the tree has.
@@ -7228,47 +7226,28 @@ function drawMatrix() {
 		onSelect: setSelection,
 		onStatus: flash,
 		onOpenSettings: openBlockSettings,
-		// Folding a sub-system changes nothing about the model, so it does not
-		// go through `modelChanged`: the grid is redrawn and that is all.
+		// Folding a sub-system or a group changes nothing about the model, so
+		// it does not go through `modelChanged`: the grid is redrawn and that
+		// is all. Folding one folds what is inside it too -- reopening it to
+		// find its insides still spread out is not what closing and opening
+		// something means -- and opening one opens the way to it, so that one
+		// reached from a fold several deep does not vanish behind a closed
+		// container. See `toggleOnMatrix`.
 		onToggleSystem: (path) => {
-			// A group is open unless folded, and folding one folds nothing
-			// else: what is in it is drawn again as it was when it opens.
-			if (ed.isGroupId(path)) {
-				if (state.matrixShut.has(path)) state.matrixShut.delete(path);
-				else state.matrixShut.add(path);
-				drawMatrix();
-				return;
-			}
-			if (state.matrixOpen.has(path)) {
-				// Folding a sub-system folds what is inside it too: reopening
-				// it to find its children still spread out is not what closing
-				// and opening something means.
-				for (const p of [...state.matrixOpen]) {
-					if (p === path || ed.isWithin(p, path)) state.matrixOpen.delete(p);
-				}
-			} else {
-				// Opening one opens the way to it, so a sub-system reached
-				// from a fold several deep does not vanish behind a closed
-				// parent.
-				let at = path;
-				while (at) { state.matrixOpen.add(at); at = ed.parentOf(at); }
-			}
+			ed.toggleOnMatrix(state.raw, state.matrixOpen, path);
 			drawMatrix();
 		},
-		// The menu's two that fold the lot, at once.
+		// The menu's two that fold the lot, or open it, at once.
 		onFoldAll: (open) => {
 			state.matrixOpen.clear();
-			state.matrixShut.clear();
-			if (open) for (const p of ed.systems(state.raw)) state.matrixOpen.add(p);
-			else for (const g of ed.groups(state.raw)) state.matrixShut.add(g);
+			if (open) {
+				for (const p of [...ed.systems(state.raw), ...ed.groups(state.raw)]) state.matrixOpen.add(p);
+			}
 			drawMatrix();
 		},
 		// A block made inside a sub-system from the menu: unfolded to where it
 		// went, without a redraw of its own -- the edit that follows is one.
-		onUnfoldTo: (path) => {
-			let at = path;
-			while (at) { state.matrixOpen.add(at); at = ed.parentOf(at); }
-		},
+		onUnfoldTo: (path) => ed.openOnMatrix(state.raw, state.matrixOpen, path),
 		// A block or a sub-system moved along the diagonal, or the model's own
 		// order put back. Where things sit on the grid is the model's layout,
 		// as where they sit on the diagram is: saved with it and a step to
@@ -7283,7 +7262,7 @@ function drawMatrix() {
 		// Information view open. As items, so the grid can add its own.
 		blockMenu: (name, adds) => graph?.menuAbout(name, { elsewhere: true, adds }) ?? null,
 		pasteItem: (system) => graph?.pasteItem(system) ?? null,
-	}, { open: state.matrixOpen, shut: state.matrixShut });
+	}, { open: state.matrixOpen });
 }
 
 // --- sidebar ------------------------------------------------------------------
@@ -16114,10 +16093,9 @@ function setModel(raw, source) {
 	// takes a minute to solve was a minute of the old model's picker, filter
 	// and legend under the new model's name.
 	clearResultsViews();
-	// Which sub-systems were unfolded is a fact about the model just closed,
-	// and which groups were folded.
+	// Which sub-systems and groups were open is a fact about the model just
+	// closed.
 	state.matrixOpen.clear();
-	state.matrixShut.clear();
 	// All of them: a form over the model just closed has nothing to say about
 	// the one arriving, however deep it was stacked.
 	closeAllModals();

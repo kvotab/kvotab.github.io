@@ -855,16 +855,17 @@ bottom and right edge — and borders cannot stack.
 
 Inside a frame a block shows its **local** name: `Water`, not
 `NearField.Buffer.Water`, because the frame already says where it is. The full
-path stays on the tooltip. Folding one folds what is inside it, and opening one
-opens the way to it, so a sub-system reached from a fold several deep does not
-vanish behind a closed parent. A click on its tile folds or unfolds one and
-selects it, so the Information view shows what it holds and what crosses its
-edge; the right-click on the grid's margin folds every one at once, or unfolds
-every one
+path stays on the tooltip. Folding one folds what is inside it, groups
+included, and opening one opens the way to it, so a sub-system reached from a
+fold several deep does not vanish behind a closed parent; what is inside it
+stays folded, its groups too, until each is opened. A click on its tile folds
+or unfolds one and selects it, so the Information view shows what it holds and
+what crosses its edge; the right-click on the grid's margin folds every
+sub-system and group at once, or unfolds every one
 where the grid can hold the result — unfolded, a model of thousands of blocks is
 millions of squares, and the item says so instead. None of it is saved or
-changes a number — which sub-systems are open is a fact about the view, and a
-new model starts folded.
+changes a number — which sub-systems and groups are open is a fact about the
+view, and a new model starts folded.
 
 **Arranging the grid's diagonal.** A block's tile on the diagonal, or a
 sub-system's, can be dragged along the diagonal to another place. Its row and
@@ -5848,13 +5849,15 @@ what was in no group lands in the group the sub-system sat in. A copy of a
 sub-system copies its groups; a block pasted where its group is not is in
 none.
 
-**On the Matrix** a group is framed as a sub-system is, with a dashed line: a
-tile with its name, and what it holds inside the frame. A click on the tile
-folds it into one row and one column, where every flux in and out of it lands,
-and opens it again; a group is open on the grid until it is folded there, and
-folding it there leaves the diagram as it is. A group's tile is dragged along
-the diagonal like any other, taking what it holds with it. A group holding
-nothing the grid draws — a group of parameters — is left off it.
+**On the Matrix** a group folds as a sub-system does: one row and one column,
+where every flux in and out of it lands, until a click on its tile opens it —
+a tile with its name, and what it holds framed with a dashed line — and the
+next click folds it again. Like a sub-system it starts folded, and groups inside
+it stay folded until each is opened in turn, so a sub-system of hundreds of
+blocks sorted into groups opens as a few rows rather than all of them at once.
+Folding it on the grid leaves the diagram as it is. A group's tile is dragged
+along the diagonal like any other, taking what it holds with it. A group
+holding nothing the grid draws — a group of parameters — is left off it.
 
 **In the tree** a group is a folder under its sub-system, holding its blocks,
 the sub-systems in it and its own groups. Drag a row onto a group's row to put

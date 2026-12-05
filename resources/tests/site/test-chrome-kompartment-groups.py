@@ -6,8 +6,9 @@ holds and its name in a band along the top; the band moves the group with
 everything in it, and its button folds the group up into one node drawn like
 a sub-system's, which lines into what it hides end on. A block dragged out of
 a group's area leaves the group, and one dropped in one joins it. On the
-Matrix a group is framed like a sub-system, dashed, and its tile folds it. In
-the tree it is a folder of its own under its sub-system. See
+Matrix a group folds like a sub-system: folded until its tile is clicked, and
+framed with a dashed line when open. In the tree it is a folder of its own
+under its sub-system. See
 kompartment/src/domain/groups.js, `_foldGroups` and `_groupFrames` in
 kompartment/src/ui/graph.js, and `matrixPlan` in kompartment/src/domain/edit.js.
 
@@ -26,8 +27,9 @@ Checked with real presses, drags and keys:
     again, and a double-click on either button counts as one press;
   - Cmd+G with blocks selected makes a group of them (the name asked for);
   - Del on a group ungroups it and keeps what was in it;
-  - on the Matrix a group's tile and dashed frame, and a click on the tile
-    folds it into one row;
+  - on the Matrix a group starts folded into one row, as a sub-system does; a
+    click on its tile opens it, in a dashed frame, with the group inside it
+    still folded, and folding it folds that one too;
   - the tree lists a group under its sub-system, holding its blocks;
   - the Information view says what a group holds;
   - and that the page raised nothing.
@@ -331,14 +333,30 @@ async def main():
               'Del did not ungroup Lower, or took C and D with it: %s' % m.get('groups'))
 
         # --- the Matrix -------------------------------------------------------------------
+        # A group starts folded, as a sub-system does: one row, and no frame.
         await load_model(MODEL)
         await tab('matrix')
-        tiles = await ev("[...document.querySelectorAll('#panel-matrix .matrix-group')].map((b) => b.dataset.name)")
-        dashed = await ev("[...document.querySelectorAll('#panel-matrix td, #panel-matrix th')].some((c) => c.style.backgroundImage.includes('repeating-linear-gradient'))")
-        check(tiles == ['group:Wells', 'group:Deep'] and dashed, 'the grid: tiles %s, dashed %s' % (tiles, dashed))
-        await click(await middle("document.querySelector('#panel-matrix .matrix-group[data-name=\"group:Wells\"]')"))
-        rows = await ev("[...document.querySelectorAll('#panel-matrix th.matrix-self')].map((th) => th.querySelector('[data-name]')?.dataset.name ?? '~')")
-        check(rows == ['C', 'D', 'group:Wells'], 'a click on the tile did not fold it: %s' % rows)
+        rows_now = "[...document.querySelectorAll('#panel-matrix th.matrix-self')].map((th) => th.querySelector('[data-name]')?.dataset.name ?? '~')"
+        dashed = "[...document.querySelectorAll('#panel-matrix td, #panel-matrix th')].some((c) => c.style.backgroundImage.includes('repeating-linear-gradient'))"
+        group_tile = "document.querySelector('#panel-matrix .matrix-group[data-name=%s]')"
+        rows = await ev(rows_now)
+        check(rows == ['C', 'D', 'group:Wells'] and not await ev(dashed), 'the grid as it opens: %s' % rows)
+        # A click on its tile opens it, framed with a dashed line, and the group
+        # inside it stays folded until it is opened in turn.
+        await click(await middle(group_tile % q('group:Wells')))
+        rows = await ev(rows_now)
+        check(rows == ['C', 'D', 'group:Wells', 'A', 'group:Deep'] and await ev(dashed),
+              'a click on Wells did not open it alone: %s' % rows)
+        await click(await middle(group_tile % q('group:Deep')))
+        rows = await ev(rows_now)
+        check(rows == ['C', 'D', 'group:Wells', 'A', 'group:Deep', 'B'], 'a click on Deep did not open it: %s' % rows)
+        # Folded, it takes the group inside it along: opened again, Deep is folded.
+        await click(await middle(group_tile % q('group:Wells')))
+        rows = await ev(rows_now)
+        check(rows == ['C', 'D', 'group:Wells'], 'a click on the open Wells did not fold it: %s' % rows)
+        await click(await middle(group_tile % q('group:Wells')))
+        rows = await ev(rows_now)
+        check(rows == ['C', 'D', 'group:Wells', 'A', 'group:Deep'], 'Wells opened again with Deep still open: %s' % rows)
         await tab('build')
 
         # --- the tree and the Information view -----------------------------------------------

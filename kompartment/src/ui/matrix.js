@@ -1207,10 +1207,17 @@ function reveal(host, name) {
 /** How many rows unfolding everything may make before it is refused. */
 const UNFOLD_MOST = 300;
 
-/** Every sub-system folded, or every one open -- where the grid can hold that. */
+/**
+ * Every sub-system and group folded, or every one open -- where the grid can
+ * hold that.
+ */
 function foldItems(view) {
-	const all = ed.systems(view.project);
+	const systems = ed.systems(view.project);
+	const groups = ed.groups(view.project);
+	const all = [...systems, ...groups];
 	if (!all.length) return [];
+	const what = systems.length && groups.length ? 'sub-system and group'
+		: systems.length ? 'sub-system' : 'group';
 	// Unfolded, every block on the grid is a row, and a model of thousands of
 	// blocks is millions of squares: the folds are what make it drawable.
 	const rows = ed.matrixPlan(view.project, new Set(all)).slots.length;
@@ -1219,19 +1226,19 @@ function foldItems(view) {
 	return [
 		{ separator: true },
 		{
-			label: 'Fold every sub-system',
+			label: `Fold every ${what}`,
 			disabled: shut,
 			title: shut ? 'They are all folded already' : 'Each back to one row and one column',
 			onPick: () => view.hooks.onFoldAll?.(false),
 		},
 		{
-			label: 'Unfold every sub-system',
+			label: `${systems.length ? 'Unfold' : 'Open'} every ${what}`,
 			disabled: big || all.every((p) => view.open.has(p)),
 			title: big
 				? `Unfolded, the grid would be ${rows.toLocaleString()} rows by `
 					+ `${rows.toLocaleString()} columns, too many squares to draw at once. `
 					+ 'Unfold the ones you want to read.'
-				: 'Every block on the grid, with each sub-system framed round its own',
+				: `Every block on the grid, with each ${what} framed round its own`,
 			onPick: () => view.hooks.onFoldAll?.(true),
 		},
 	];
@@ -1260,12 +1267,12 @@ function viewItems(host) {
  * sub-system swallowed. Apart from the drawing so that what a cell holds and
  * offers can be worked out -- and tested -- without a page.
  *
- * @param {Set<string>} open  the sub-systems unfolded
+ * @param {Set<string>} open  the sub-systems and groups open
  * @returns {{slots: object[], frames: object[], kinds: Map<string, string>,
  *   inside: Map<string, number>, pairAt: (i: number, j: number) => object[]}}
  */
-export function matrixGrid(project, open = new Set(), shut = new Set()) {
-	const { slots, frames, representative } = ed.matrixPlan(project, open, shut);
+export function matrixGrid(project, open = new Set()) {
+	const { slots, frames, representative } = ed.matrixPlan(project, open);
 	// What each block on the diagonal is, looked up once rather than once per
 	// cell it heads: a row and a column each, of a grid that may be forty
 	// thousand cells.
@@ -1343,7 +1350,7 @@ export function markSelection(host, selection) {
  *   Paste, aimed at a sub-system. See `menuAbout` in ./graph.js.
  *   `onArrange(label)` is told that the diagonal has been arranged -- an edit
  *   of the layout alone, named `label` -- and draws the grid again.
- * @param {{open?: Set<string>}} [opts]  the sub-systems unfolded
+ * @param {{open?: Set<string>}} [opts]  the sub-systems and groups open
  */
 export function renderMatrix(host, project, selection, hooks = {}, opts = {}) {
 	// Where the panel was scrolled to, put back once the grid is drawn again:
@@ -1358,14 +1365,13 @@ export function renderMatrix(host, project, selection, hooks = {}, opts = {}) {
 	const comps = (project.compartments ?? []).map((c) => qualifiedName(c));
 	const paths = (project.farfields ?? []).map((f) => qualifiedName(f));
 
-	// Which sub-systems are unfolded, and which groups folded. The view's,
-	// not the model's: it changes nothing and is never saved.
+	// Which sub-systems and groups are open. The view's, not the model's: it
+	// changes nothing and is never saved.
 	const open = opts.open ?? new Set();
-	const shut = opts.shut ?? new Set();
 	// What the panel's gestures read -- see `wire`. Filed before anything is
 	// drawn, so that the empty panel of a new model has its menu too.
 	const view = {
-		project, selection, hooks, open, shut,
+		project, selection, hooks, open,
 		slots: [], frames: [], kinds: new Map(), pairAt: () => [],
 	};
 	views.set(host, view);
@@ -1378,7 +1384,7 @@ export function renderMatrix(host, project, selection, hooks = {}, opts = {}) {
 		return;
 	}
 
-	const grid = matrixGrid(project, open, shut);
+	const grid = matrixGrid(project, open);
 	const { slots, frames, kinds, inside } = grid;
 	Object.assign(view, grid);
 
@@ -1553,7 +1559,9 @@ export function renderMatrix(host, project, selection, hooks = {}, opts = {}) {
 			? ' A sub-system folds up into a single row and column, with every '
 				+ 'flux in and out of it landing there; a click on its tile unfolds '
 				+ 'it, to show the blocks inside framed together, and selects it. '
-				+ 'Dragged along the diagonal, it takes everything inside it along.'
+				+ 'A group folds the same way, framed with a dashed line. Both start '
+				+ 'folded, folding one folds everything inside it, and one dragged '
+				+ 'along the diagonal takes everything inside it along.'
 			: '')
 		+ (paths.length
 			? ' A far-field path sits on the diagonal like any other block: a flux '

@@ -33968,35 +33968,99 @@ test('the transfer grid frames a group as it does a sub-system, dashed, and fold
 	raw.compartments[1].group = 'Deep';
 	raw.parameters[0].group = 'Inputs';
 	raw.layout = { 'NF.Inner': { group: 'Wells' } };
-	const shape = (open, shut = []) => ed.matrixPlan(raw, new Set(open), new Set(shut)).slots
+	const shape = (open) => ed.matrixPlan(raw, new Set(open)).slots
 		.map((x) => (x.kind === 'block' ? x.local
 			: x.kind === 'group' ? `[${x.local}]`
 				: x.kind === 'head' ? `<${x.local}>` : '~'))
 		.join(' ');
-	// A group is open unless folded; one holding nothing the grid draws -- a
-	// group of parameters -- is left off it.
-	assert(shape(['NF']) === '[Bio] <NF> C <Wells> A [Inner] <Deep> B', shape(['NF']));
-	assert(shape(['NF'], ['group:NF.Wells']) === '[Bio] <NF> C [Wells]', shape(['NF'], ['group:NF.Wells']));
-	const plan = ed.matrixPlan(raw, new Set(['NF']));
+	// A group starts folded, as a sub-system does, and opens as one does; one
+	// holding nothing the grid draws -- a group of parameters -- is left off it.
+	const wide = ['NF', 'group:NF.Wells', 'group:NF.Deep'];
+	assert(shape(['NF']) === '[Bio] <NF> C [Wells]', shape(['NF']));
+	assert(shape(wide) === '[Bio] <NF> C <Wells> A [Inner] <Deep> B', shape(wide));
+	assert(shape(['NF', 'group:NF.Wells']) === '[Bio] <NF> C <Wells> A [Inner] [Deep]',
+		shape(['NF', 'group:NF.Wells']));
+	const plan = ed.matrixPlan(raw, new Set(wide));
 	const wells = plan.frames.find((f) => f.path === 'group:NF.Wells');
 	assert(wells?.group === true && !plan.frames.find((f) => f.path === 'NF').group, JSON.stringify(plan.frames));
 	// A flux lands on the outermost thing folded: a group folds as a sub-system does.
-	const rep = (open, shut, name) => ed.matrixPlan(raw, new Set(open), new Set(shut)).representative(name);
-	assert(rep(['NF'], [], 'NF.B') === 'NF.B' && rep(['NF'], ['group:NF.Wells'], 'NF.B') === 'group:NF.Wells'
-		&& rep(['NF'], ['group:NF.Deep'], 'NF.B') === 'group:NF.Deep'
-		&& rep(['NF'], ['group:NF.Wells'], 'NF.Inner.D') === 'group:NF.Wells' && rep([], [], 'NF.B') === 'NF',
+	const rep = (open, name) => ed.matrixPlan(raw, new Set(open)).representative(name);
+	assert(rep(wide, 'NF.B') === 'NF.B' && rep(['NF'], 'NF.B') === 'group:NF.Wells'
+		&& rep(['NF', 'group:NF.Wells'], 'NF.B') === 'group:NF.Deep'
+		&& rep(['NF'], 'NF.Inner.D') === 'group:NF.Wells' && rep([], 'NF.B') === 'NF',
 	'a flux lands somewhere else');
 	// The folded tile counts what the grid would show inside it.
-	const folded = ed.matrixPlan(raw, new Set(['NF']), new Set(['group:NF.Wells'])).slots
+	const folded = ed.matrixPlan(raw, new Set(['NF'])).slots
 		.find((x) => x.path === 'group:NF.Wells');
 	assert(folded.blocks === 3 && folded.systems === 1, JSON.stringify(folded));
 	// A group moves along the diagonal among what sits beside it, taking its
 	// run with it, and its place is kept in its own declaration.
 	assert(ed.matrixOrder(raw, 'NF').join() === 'NF.C,group:NF.Wells', ed.matrixOrder(raw, 'NF').join());
 	assert(ed.moveOnMatrix(raw, 'group:NF.Wells', 'NF.C'), 'the group did not move');
-	assert(shape(['NF']) === '[Bio] <NF> <Wells> A [Inner] <Deep> B C', shape(['NF']));
+	assert(shape(wide) === '[Bio] <NF> <Wells> A [Inner] <Deep> B C', shape(wide));
 	assert(raw.groups[0].matrix === 0, JSON.stringify(raw.groups[0]));
 	expectError(() => ed.moveOnMatrix(raw, 'NF.A', 'NF.C'), /not beside/, 'a block out of its group’s run');
+});
+
+test('on the transfer grid, opening a sub-system or a group opens the way to it, and folding one folds all inside it', () => {
+	// NF holds C, and the group Wells; Wells holds A, the group Deep and the
+	// sub-system NF.Inner, whose group Core holds D. At the top, the group
+	// Top holds the sub-system Bio.
+	const raw = groupedModel();
+	raw.groups = [{ name: 'Wells', system: 'NF' }, { name: 'Deep', system: 'NF', group: 'Wells' },
+		{ name: 'Core', system: 'NF.Inner' }, { name: 'Top' }];
+	raw.compartments[0].group = 'Wells';
+	raw.compartments[1].group = 'Deep';
+	raw.compartments[3].group = 'Core';
+	raw.layout = { 'NF.Inner': { group: 'Wells' }, Bio: { group: 'Top' } };
+	const listed = (open) => [...open].sort().join();
+	const shape = (open) => ed.matrixPlan(raw, open).slots
+		.map((x) => (x.kind === 'block' ? x.local
+			: x.kind === 'group' ? `[${x.local}]`
+				: x.kind === 'head' ? `<${x.local}>` : '~'))
+		.join(' ');
+
+	// What folds round each kind of thing, outermost first, the thing itself left out.
+	const around = (id) => ed.matrixContainers(raw, id).join();
+	assert(around('NF.B') === 'NF,group:NF.Wells,group:NF.Deep', around('NF.B'));
+	assert(around('NF.Inner.D') === 'NF,group:NF.Wells,NF.Inner,group:NF.Inner.Core', around('NF.Inner.D'));
+	assert(around('NF.Inner') === 'NF,group:NF.Wells', around('NF.Inner'));
+	assert(around('group:NF.Deep') === 'NF,group:NF.Wells', around('group:NF.Deep'));
+	assert(around('group:NF.Inner.Core') === 'NF,group:NF.Wells,NF.Inner', around('group:NF.Inner.Core'));
+	assert(around('Bio.Lake') === 'group:Top,Bio' && around('group:Top') === '' && around('NF') === '',
+		`${around('Bio.Lake')} | ${around('group:Top')} | ${around('NF')}`);
+
+	// Everything starts folded, and a click opens one level: a sub-system's
+	// groups stay folded until each is opened.
+	const open = new Set();
+	assert(!shape(open).includes('<'), shape(open));
+	assert(ed.toggleOnMatrix(raw, open, 'NF') === true && listed(open) === 'NF', listed(open));
+	assert(shape(open).includes('<NF> C [Wells]'), shape(open));
+	assert(ed.toggleOnMatrix(raw, open, 'group:NF.Wells') === true, 'Wells did not open');
+	assert(shape(open).includes('<NF> C <Wells> A [Inner] [Deep]'), shape(open));
+
+	// Reached from deep inside a fold, the way there opens with it.
+	const deep = new Set();
+	ed.openOnMatrix(raw, deep, 'group:NF.Inner.Core');
+	assert(listed(deep) === 'NF,NF.Inner,group:NF.Inner.Core,group:NF.Wells', listed(deep));
+	assert(shape(deep).includes('<Inner> <Core> D'), shape(deep));
+	ed.openOnMatrix(raw, deep, 'Bio');
+	assert(listed(deep).startsWith('Bio,') && deep.has('group:Top'), listed(deep));
+
+	// Folded, a group takes what is inside it with it -- the group in it, and
+	// the sub-system in it with that one's groups -- and leaves the rest open.
+	ed.toggleOnMatrix(raw, deep, 'group:NF.Deep');
+	assert(ed.toggleOnMatrix(raw, deep, 'group:NF.Wells') === false, 'Wells did not fold');
+	assert(listed(deep) === 'Bio,NF,group:Top', listed(deep));
+	// Opened again, it is as it was the first time: what is inside it folded.
+	ed.toggleOnMatrix(raw, deep, 'group:NF.Wells');
+	assert(shape(deep).includes('<Wells> A [Inner] [Deep]'), shape(deep));
+	// And a sub-system folded takes its groups with it, as a group at the top
+	// takes the sub-system in it.
+	ed.foldOnMatrix(raw, deep, 'NF');
+	assert(listed(deep) === 'Bio,group:Top', listed(deep));
+	ed.foldOnMatrix(raw, deep, 'group:Top');
+	assert(deep.size === 0, listed(deep));
 });
 
 test('the tree files a group’s blocks under it, and the model’s other trees are as they were', () => {
@@ -34134,10 +34198,11 @@ test('folding a sub-system keeps every flux in and out of it', async () => {
 	assert(toggle, 'nothing folds a sub-system');
 	assert(!/modelChanged/.test(toggle), 'folding a sub-system marks the results stale');
 	assert(/drawMatrix\(\);/.test(toggle), 'folding does not redraw the grid');
-	// Folding one folds what is inside it; opening one opens the way to it.
-	assert(/ed\.isWithin\(p, path\)/.test(toggle), 'folding leaves its children open');
-	assert(/state\.matrixOpen\.add\(at\); at = ed\.parentOf\(at\)/.test(toggle),
-		'opening one can leave it behind a closed parent');
+	// Folding one folds what is inside it, groups too, and opening one opens
+	// the way to it -- the rule `toggleOnMatrix`, tested on its own in "on the
+	// transfer grid, opening a sub-system or a group opens the way to it...".
+	assert(/ed\.toggleOnMatrix\(state\.raw, state\.matrixOpen, path\);/.test(toggle),
+		'a click on a tile folds by some other rule');
 	// And a new model starts folded: which were open is a fact about the last.
 	assert(/state\.matrixOpen\.clear\(\);/.test(app), 'the folds survive a new model');
 
@@ -46853,7 +46918,8 @@ test('the grid’s right-click is the diagram’s menu on a block, and the place
 	const draws = /function drawMatrix\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
 	assert(/blockMenu: \(name, adds\) => graph\?\.menuAbout\(name, \{ elsewhere: true, adds \}\) \?\? null,/.test(draws)
 		&& /pasteItem: \(system\) => graph\?\.pasteItem\(system\) \?\? null,/.test(draws)
-		&& /onFoldAll: \(open\) => \{/.test(draws) && /onUnfoldTo: \(path\) => \{/.test(draws),
+		&& /onFoldAll: \(open\) => \{/.test(draws)
+		&& /onUnfoldTo: \(path\) => ed\.openOnMatrix\(state\.raw, state\.matrixOpen, path\),/.test(draws),
 		'the grid is not given what its menus need');
 	// Where the click lands decides the menu: a block, a sub-system, the
 	// world outside, a band, a folded count, a transfer, an empty cell.

@@ -5495,16 +5495,18 @@ export function addTransportOperation(project, {
  * from the header to the last member, which is what `frames` describes.
  *
  * A **group** is drawn the same way -- one slot folded, a header and its
- * members unfolded -- marked `group: true`, with its id for a path. It is open
- * unless it has been folded, the other way round from a sub-system: a group is
- * the lighter of the two and is there to be seen.
+ * members unfolded -- marked `group: true`, with its id for a path. It starts
+ * folded, as a sub-system does. Open by default, a sub-system of five hundred
+ * blocks sorted into ninety groups would unfold into every one of its blocks
+ * at once: a grid of six hundred rows, a third of a million squares, seconds
+ * to draw and no overview of anything.
  *
- * @param open a Set of sub-system paths that are open; everything else is
- *   closed. The root is not a sub-system and is always unfolded.
- * @param shut a Set of group ids that are folded; every other group is open.
+ * @param open a Set of the sub-system paths and group ids that are open;
+ *   everything else is folded. The root is not a sub-system and is always
+ *   open. See `toggleOnMatrix`.
  * @returns {{slots: object[], frames: object[], index: Map}}
  */
-export function matrixPlan(project, open = new Set(), shut = new Set()) {
+export function matrixPlan(project, open = new Set()) {
 	const paths = new Set(systems(project));
 	const isPath = new Set([...(project.farfields ?? []), ...(project.waste_packages ?? [])]
 		.map((f) => qualifiedName(f)));
@@ -5537,7 +5539,7 @@ export function matrixPlan(project, open = new Set(), shut = new Set()) {
 			}
 		}
 	}
-	const isOpen = (id) => (gr.isGroupId(id) ? !shut.has(id) : open.has(id));
+	const isOpen = (id) => open.has(id);
 
 	const slots = [];
 	const frames = [];
@@ -5642,6 +5644,66 @@ export function matrixPlan(project, open = new Set(), shut = new Set()) {
 	};
 
 	return { slots, frames, index: index2, representative };
+}
+
+/**
+ * Everything that folds on the transfer grid round a thing on it, outermost
+ * first: each sub-system on the way down to it and, at each level, the groups
+ * it sits in there. For a block by its qualified name, a sub-system by its
+ * path and a group by its id; the thing itself is not in the list.
+ */
+export function matrixContainers(project, id, index = gr.groupIndex(project)) {
+	if (gr.isGroupId(id)) {
+		const system = gr.groupSystem(id);
+		return [
+			...(system ? [...gr.containersOf(project, system, index), system] : []),
+			...gr.groupChain(index, id).slice(0, -1),
+		];
+	}
+	// A sub-system by its path, whatever else may share the name.
+	const block = systems(project).includes(id) ? null : findBlock(project, id)?.block ?? null;
+	return gr.containersOf(project, id, index, { block });
+}
+
+/**
+ * Opens the sub-system or group `id` on the transfer grid, and the way to it:
+ * one reached from inside a fold -- a block made there, a count of fluxes
+ * clicked -- would otherwise stay hidden behind a container that is closed.
+ * What is inside it stays folded.
+ *
+ * @param {Set<string>} open  the set `matrixPlan` reads, changed in place
+ */
+export function openOnMatrix(project, open, id, index = gr.groupIndex(project)) {
+	for (const c of matrixContainers(project, id, index)) open.add(c);
+	open.add(id);
+}
+
+/**
+ * Folds the sub-system or group `id` on the transfer grid, and everything
+ * inside it: opened again, it shows what it showed the first time, rather
+ * than its insides still spread out.
+ *
+ * @param {Set<string>} open  the set `matrixPlan` reads, changed in place
+ */
+export function foldOnMatrix(project, open, id, index = gr.groupIndex(project)) {
+	for (const p of [...open]) {
+		if (p === id || matrixContainers(project, p, index).includes(id)) open.delete(p);
+	}
+}
+
+/**
+ * Folds `id` on the transfer grid if it is open there, and opens it if not,
+ * as a click on its tile does. Nothing about the model changes.
+ *
+ * @returns {boolean} whether it is open now
+ */
+export function toggleOnMatrix(project, open, id) {
+	if (open.has(id)) {
+		foldOnMatrix(project, open, id);
+		return false;
+	}
+	openOnMatrix(project, open, id);
+	return true;
 }
 
 // --- the grid's diagonal, arranged by hand ------------------------------------
