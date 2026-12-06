@@ -89,6 +89,24 @@ def peaked(**sim: Any) -> kp.Model:
     return m
 
 
+def summed(terms: int = 400, n: int = 8, **sim: Any) -> kp.Model:
+    """n compartments of two radionuclides each, and an expression that adds them up over and
+    over, ``terms`` operands in all, read by a transfer's rate: one statement over arrays with
+    that many operands."""
+    m = kp.Model.new('Summed')
+    settings(m, sim, end_time=10, output_points=6, rtol=1e-6, abstol=1e-10)
+    m.add_nuclides(['Cs-137', 'Sr-90'])
+    m.add_parameter('k', 0.1)
+    for i in range(n):
+        m.add_compartment(f'A{i}', initial=str(i + 1))
+        m[f'A{i}'].set_value(str(2 * i + 1), at='Sr-90')
+        m.add_transfer(f'A{i}', None, rate=f'k * {i + 1}')
+    m.add_expression('Total', ' + '.join(f'A{i % n}' for i in range(terms)))
+    m.add_compartment('B')
+    m.add_transfer('A0', 'B', rate=f'k * Total / {terms * n}')
+    return m
+
+
 def blowup(**sim: Any) -> kp.Model:
     """A = 1/(2 - t): no step size gets past t = 2."""
     m = kp.Model.new('Blow-up')
@@ -424,6 +442,18 @@ class Identical(unittest.TestCase):
             for solver in ('ndf', 'ros23', 'dp45'):
                 with self.subTest(nuclides=nuclides, solver=solver):
                     self.same(functions(nuclides, solver=solver).project())
+
+    def test_a_sum_of_hundreds_of_arrays(self) -> None:
+        # numba works out an expression over arrays by walking down it, and one of 400 operands
+        # was past Python's recursion limit there (the model then ran on the Python path, or not
+        # at all where the compiled one was asked for): such a statement is several now
+        # (``CodeWriter.assignment``), of the same additions in the same order.
+        a, b = self.same(summed().project())
+        columns = [np.asarray(a[f'A{i} [Sr-90]']) for i in range(8)]
+        total = columns[0]
+        for i in range(1, 400):
+            total = total + columns[i % 8]
+        self.assertTrue(np.array_equal(np.asarray(b['Total [Sr-90]']), total))
 
     def test_powers_as_numpy_takes_them_and_the_c_librarys_tanh(self) -> None:
         for solver in ('ndf', 'ros23', 'dp45'):

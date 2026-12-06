@@ -1604,6 +1604,41 @@ operation a line. A sum of more than about 1,600 terms is still past a Safari
 worker; statements of a few dozen terms, the partial sum kept in the result's
 own slot, would lift that if a model ever needs it.
 
+The Python package's writer (`CodeWriter.expression` in `engine/codegen.py`)
+writes a run the same way. It had a pair of brackets for every operator as
+well, and there the limit was not the stack but the reader: Python takes no
+more than 200 brackets inside one another (`SyntaxError: too many nested
+parentheses`), so a model with a sum of more than 200 terms did not build on
+the Python path, compiled or not, while the C++ engine, which writes no code,
+ran it -- an assessment model's inventory of the barriers of a vault, a sum of
+390 compartments. Written as a run, Python 3.12 compiles a sum of 5,000 terms
+and not one of 10,000; before that, somewhere between 900 and 1,500 terms, the
+builder's own walks down the tree of the equation reach Python's recursion
+limit, which is where to look if a model ever needs such a sum.
+
+One bracket was enough for Python and not for numba, which compiles the same
+source: it works out an expression over arrays by walking down it, a few
+frames an operator, and that sum of 390 arrays in one expression was past
+Python's recursion limit inside numba (`RecursionError`; one of 303 arrays was
+not, and a sum of 400 numbers, which is no expression over arrays, compiled).
+A run asked to compile failed, and one left to choose (`compiled='auto'`) ran
+in Python and said so. So a statement that is a run of more than 64 operands
+(`RUN_MOST`), or a `sum()` or `prod()` of that many arguments, is written as
+several statements (`CodeWriter.assignment`, which `write_statements` calls
+for every statement that is not a multiplication into its target): 64 operands
+each, the value so far in a local name of its own and read as the first
+operand of the next, and the target written once, by the last. The names are
+new for each statement (`_r3_0`, `_r3_1`), since the first may be a number and
+the next an array and numba gives a name one type; and the value is not kept
+in the target, as suggested above for JavaScript, so that nothing has to be
+known about whether an operand reads it. It is the same operations in the same
+order: the compiled run of such a model is the Python path's to the bit, as
+every other is. How many operands a statement takes does not change the time
+numba needs, 12 s for a sum of 400 arrays with 16, 32, 64 or 127 of them a
+statement. A long run that is an operand of something else, `2 * (a + b +
+...)`, stays in its expression, and is past numba at the same length as
+before: such a model runs on the Python path.
+
 ### The statement ceiling, re-measured
 
 The 60,000 was a safe distance rather than a measurement, and it cost a real

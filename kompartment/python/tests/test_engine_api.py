@@ -12,6 +12,7 @@ import math
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any, List
 
 import numpy as np
 
@@ -93,7 +94,8 @@ class Running(unittest.TestCase):
         # a step, whichever came first, and the first of two steps or of two times asked for.
         from kompartment.engine.runner import merge_steps
         row = lambda v: np.array([float(v)])  # noqa: E731 - a state that says which row it is
-        solution = {'t': np.array([0.0, 100.0, 100.0 + 5e-8, 200.0]), 'y': [row(0), row(1), row(2), row(3)], 'stats': {}}
+        solution = {'t': np.array([0.0, 100.0, 100.0 + 5e-8, 200.0]), 'y': [row(0), row(1), row(2), row(3)],
+                    'stats': {}}
         steps = {'t': [50.0, 50.0 + 1e-8, 100.0 - 4e-8, 100.0, 100.0 + 9e-8, 150.0, 200.0 - 1e-7, 200.0],
                  'y': [row(10), row(11), row(12), row(13), row(14), row(15), row(16), row(17)], 'stride': 1, 'seen': 8}
         merged = merge_steps(solution, steps)
@@ -101,6 +103,115 @@ class Running(unittest.TestCase):
         self.assertEqual([float(v[0]) for v in merged['y']], [0.0, 10.0, 1.0, 15.0, 3.0])
         self.assertEqual(merged['stats']['points'], 5)
         self.assertEqual(merged['stats']['solver_points'], 8)
+
+    def test_an_equation_of_hundreds_of_terms_runs(self) -> None:
+        # A sum of 400 blocks is a chain of 399 additions, and the code written for it had a pair of
+        # brackets for each, one inside the other: Python reads no more than 200 so, and the model
+        # did not run ("too many nested parentheses"; the inventory of the barriers of a repository
+        # vault is such a sum, of 390 compartments). A chain of one precedence is written without
+        # them now, which Python groups from the left as the equation is, and one this long in
+        # several statements of the same additions in the same order, so the values are the same.
+        n = 400
+        m = kp.Model.new('Sum')
+        m.simulation.update(end_time=10, output_points=5, spacing='linear', rtol=1e-8, abstol=1e-10, solver='ndf')
+        m.add_parameter('k', 0.1, unit='1/year')
+        for i in range(n):
+            m.add_compartment(f'A{i}', initial=str(i + 1))
+            m.add_transfer(f'A{i}', None, rate='k')
+        m.add_expression('Total', ' + '.join(f'A{i}' for i in range(n)))
+        m.add_expression('Mixed', ' - '.join(f'A{i} * k / 2' for i in range(n)))
+        res = m.run(compiled=False)
+        decayed = np.exp(-0.1 * res.t)
+        self.assertTrue(np.allclose(res['Total'], n * (n + 1) / 2 * decayed, rtol=1e-6))
+        self.assertTrue(np.allclose(res['Mixed'], (1 - (n * (n + 1) / 2 - 1)) * 0.05 * decayed, rtol=1e-6))
+        # The sums are those of the terms added one after the other from the left, to the bit.
+        columns = [res[f'A{i}'] for i in range(n)]
+        total = columns[0]
+        mixed = columns[0] * 0.1 / 2
+        for c in columns[1:]:
+            total = total + c
+            mixed = mixed - c * 0.1 / 2
+        self.assertTrue(np.array_equal(res['Total'], total))
+        self.assertTrue(np.array_equal(res['Mixed'], mixed))
+
+    def test_a_chain_is_written_as_python_groups_it(self) -> None:
+        # The brackets left out are those Python reads into a chain anyway: a chain of + and -, or
+        # of * and /, grouped from the left. Any other grouping keeps its brackets.
+        from kompartment.engine.codegen import CodeWriter, Leaf
+        writer = CodeWriter()
+        k = lambda v: ('leaf', Leaf('K', v))  # noqa: E731
+        op = lambda o, a, b: ('bin', o, a, b)  # noqa: E731
+        cases = [
+            (op('+', op('-', op('+', k(1), k(2)), k(3)), k(4)), '(1.0 + 2.0 - 3.0 + 4.0)'),
+            (op('/', op('*', op('/', k(1), k(2)), k(3)), k(4)), '(1.0 / 2.0 * 3.0 / 4.0)'),
+            (op('-', k(1), op('-', k(2), k(3))), '(1.0 - (2.0 - 3.0))'),
+            (op('/', k(1), op('*', k(2), k(3))), '(1.0 / (2.0 * 3.0))'),
+            (op('*', op('+', k(1), k(2)), k(3)), '((1.0 + 2.0) * 3.0)'),
+            (op('+', op('*', k(1), k(2)), op('*', k(3), k(4))), '((1.0 * 2.0) + (3.0 * 4.0))'),
+            (op('-', op('+', k(1), ('neg', k(2))), k(-3)), '(1.0 + (-2.0) - (-3.0))'),
+        ]
+        for tree, written in cases:
+            with self.subTest(written=written):
+                self.assertEqual(writer.expression(tree, vector=False), written)
+
+    def test_a_long_chain_is_written_as_several_statements(self) -> None:
+        # numba works out an expression over arrays by walking down it, and a sum of 390 arrays in
+        # one expression was past Python's recursion limit there: a statement that is a chain of
+        # more than RUN_MOST operands is written that many a statement, the value so far in a name
+        # of its own each time, and the target written once, by the last.
+        from kompartment.engine.codegen import RUN_MOST, CodeWriter, Leaf
+        k = lambda v: ('leaf', Leaf('K', v))  # noqa: E731
+        values = [0.1 * (i + 1) for i in range(3 * RUN_MOST + 5)]
+
+        def chain(n: int, ops: str) -> Any:
+            tree = k(values[0])
+            for i in range(1, n):
+                tree = ('bin', ops[i % len(ops)], tree, k(values[i]))
+            return tree
+
+        def folded(n: int, ops: str) -> float:
+            v = values[0]
+            for i in range(1, n):
+                o = ops[i % len(ops)]
+                v = v + values[i] if o == '+' else v - values[i] if o == '-' else v * values[i] if o == '*' \
+                    else v / values[i]
+            return v
+
+        def worked_out(lines: List[str]) -> float:
+            x = [float('nan')]
+            exec('\n'.join(lines), {}, {'x': x})
+            return x[0]
+
+        def operands(line: str) -> int:
+            return (len(line.split(' = ', 1)[1].split(' ')) + 1) // 2
+
+        writer = CodeWriter()
+        for ops in ('+-+', '*/'):
+            with self.subTest(ops=ops):
+                lines = writer.assignment(lambda: 'x[0]', chain(len(values), ops), vector=False)
+                self.assertEqual([operands(line) for line in lines], [RUN_MOST, RUN_MOST, RUN_MOST, 8])
+                self.assertEqual([line.startswith('x[0] = ') for line in lines], [False, False, False, True])
+                self.assertEqual(sum('x[0]' in line for line in lines), 1)
+                self.assertEqual(worked_out(lines), folded(len(values), ops))
+        # The names of one statement's values are no other statement's.
+        again = writer.assignment(lambda: 'x[0]', chain(len(values), '+'), vector=False)
+        self.assertNotEqual(again[0].split(' = ')[0], lines[0].split(' = ')[0])
+        # As many operands as one statement takes are one statement; one more are two.
+        self.assertEqual(len(writer.assignment(lambda: 'x[0]', chain(RUN_MOST, '+-'), vector=False)), 1)
+        two = writer.assignment(lambda: 'x[0]', chain(RUN_MOST + 1, '+-'), vector=False)
+        self.assertEqual([operands(line) for line in two], [RUN_MOST, 2])
+        self.assertEqual(worked_out(two), folded(RUN_MOST + 1, '+-'))
+        # sum() and prod() of that many arguments are such chains.
+        for key, ops in (('sum', '+'), ('prod', '*')):
+            with self.subTest(key=key):
+                n = RUN_MOST + 5
+                lines = writer.assignment(lambda: 'x[0]', ('call', key, [k(v) for v in values[:n]]), vector=False)
+                self.assertEqual([operands(line) for line in lines], [RUN_MOST, 6])
+                self.assertEqual(worked_out(lines), folded(n, ops))
+        # A long chain inside something else stays in its expression.
+        inside = writer.assignment(lambda: 'x[0]', ('neg', chain(len(values), '+')), vector=False)
+        self.assertEqual(len(inside), 1)
+        self.assertEqual(worked_out(inside), -folded(len(values), '+'))
 
     def test_values_at_the_start(self) -> None:
         m = two_boxes()

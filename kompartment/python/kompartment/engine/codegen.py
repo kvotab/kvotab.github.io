@@ -67,6 +67,44 @@ class Leaf:
 #   ('tab', Leaf, arg)       a lookup table read at an argument
 Tree = Tuple[Any, ...]
 
+# The operators that make a run: those Python reads left to right at one precedence, so that
+# a - b + c means (a - b) + c without being told (``RUNS`` in the application's
+# src/parser/compile.js, which writes a run the same way and says why at length).
+RUNS = {'+': 0, '-': 0, '*': 1, '/': 1}
+
+#: The most operands of a run written in one statement (``CodeWriter.assignment``): far below what
+#: numba takes in one expression over arrays (303 and not 390), and no slower to compile than
+#: any other number from 16 to 127 (a sum of 400 arrays 12 s, of which 2 s are the rest).
+RUN_MOST = 64
+
+
+def run_of(tree: Tree) -> Tuple[Tree, List[Tuple[str, Tree]]]:
+    """The run ``tree`` is the end of (``emitRun``): its first operand, and each operator after
+    it with its right operand, in the order they are worked out. Down the left side for as long
+    as the operators stay in the run, in a loop and not a descent, so the length of a run costs
+    no stack; an operand is whatever it is, a run of the other precedence or of this one in
+    brackets of its own (the right side of ``a - (b - c)``) included."""
+    run = RUNS[tree[1]]
+    rights: List[Tuple[str, Tree]] = []
+    first = tree
+    while first[0] == 'bin' and RUNS.get(first[1]) == run:
+        rights.append((first[1], first[3]))
+        first = first[2]
+    rights.reverse()
+    return first, rights
+
+
+def statement_run(tree: Tree) -> Optional[Tuple[Tree, List[Tuple[str, Tree]]]]:
+    """The run a whole statement is, as ``run_of`` gives it, or None if it is not one: a chain of
+    + and - or of * and /, or a sum() or prod() of several arguments, which is written as one."""
+    if tree[0] == 'bin' and tree[1] in RUNS:
+        return run_of(tree)
+    if tree[0] == 'call' and tree[1] in ('sum', 'prod') and len(tree[2]) > 1:
+        op = '+' if tree[1] == 'sum' else '*'
+        return tree[2][0], [(op, a) for a in tree[2][1:]]
+    return None
+
+
 INLINE_NUMPY = {
     'abs': 'np.abs', 'sqrt': 'np.sqrt', 'exp': 'np.exp', 'log': 'np.log', 'log10': 'np.log10',
     'log2': 'np.log2', 'sin': 'np.sin', 'cos': 'np.cos', 'tan': 'np.tan', 'sinh': 'np.sinh',
@@ -403,6 +441,7 @@ class CodeWriter:
         self.ns.setdefault('_pow', js_pow)
         self.ns.setdefault('_round', js_round)
         self._n = 0
+        self._runs = 0  # the long runs written so far (``assignment``)
         self._funcs: Dict[str, str] = {}
 
     def bind(self, value: Any, prefix: str = '_a') -> str:
@@ -470,10 +509,21 @@ class CodeWriter:
                 return f'(-{walk(t[1])})'
             if k == 'bin':
                 op = t[1]
+                if op in RUNS:
+                    # A run, ((a + b) - c) + d, is written a + b - c + d inside one pair of brackets and
+                    # not with a pair for every operator: Python groups it from the left, as the tree
+                    # does, so it is the same operations in the same order and the same number to the
+                    # bit, and a sum of several hundred terms is not that many brackets deep -- of which
+                    # Python reads no more than 200 ("too many nested parentheses"). The names are bound
+                    # in the order they were, the first operand's first.
+                    first, rights = run_of(t)
+                    parts = [walk(first)]
+                    for o, right in rights:
+                        parts.append(o)
+                        parts.append(walk(right))
+                    return f'({" ".join(parts)})'
                 a = walk(t[2])
                 b = walk(t[3])
-                if op in ('+', '-', '*', '/'):
-                    return f'({a} {op} {b})'
                 if op == '^':
                     exp = t[3]
                     if exp[0] == 'leaf' and exp[1].kind == 'K' and bool(np.all(np.isfinite(exp[1].index))):
@@ -531,6 +581,42 @@ class CodeWriter:
             raise ValueError(k)
 
         return walk(tree)
+
+    def assignment(self, target: Callable[[], str], tree: Tree, vector: bool = True) -> List[str]:
+        """``target = tree`` as Python statements; ``target()`` writes the target, after the
+        expression as it always was, so that the names bound keep their order.
+
+        One statement, unless the tree is a run of more than ``RUN_MOST`` operands
+        (``statement_run``): that one is written ``RUN_MOST`` operands a statement, the value so
+        far in a name of its own (``_r3_0``, ``_r3_1``: a new one each time, since the first may
+        be a number and the next an array, and numba gives a name one type) and read as the first
+        operand of the next, the last of them the assignment itself -- the same operations in the
+        same order, so the same number to the bit, and the target is not written before every
+        operand is read. numba works out an expression over arrays by walking down it, a few
+        frames an operator, and a sum of 390 arrays in one expression is past Python's recursion
+        limit there; Python itself compiles a run of thousands. A long run that is an operand of
+        something else stays in its expression."""
+        run = statement_run(tree)
+        if run is None or len(run[1]) < RUN_MOST:
+            expr = self.expression(tree, vector=vector)
+            return [f'{target()} = {expr}']
+        first, rights = run
+        operands = [self.expression(first, vector=vector)]
+        operands += [self.expression(right, vector=vector) for _, right in rights]
+        to = target()
+        stem = f'_r{self._runs}'
+        self._runs += 1
+        lines: List[str] = []
+        parts = [operands[0]]
+        for k, (o, _) in enumerate(rights, start=1):
+            if (len(parts) + 1) // 2 == RUN_MOST:
+                name = f'{stem}_{len(lines)}'
+                lines.append(f'{name} = ({" ".join(parts)})')
+                parts = [name]
+            parts.append(o)
+            parts.append(operands[k])
+        lines.append(f'{to} = ({" ".join(parts)})')
+        return lines
 
     def index_array(self, index: Any) -> str:
         return self.bind(np.asarray(index, dtype=np.int64))

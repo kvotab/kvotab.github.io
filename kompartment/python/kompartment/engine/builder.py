@@ -562,12 +562,13 @@ def write_statements(writer: CodeWriter, stmts: Sequence[Stmt], indent: str = ' 
             lines.extend(indent + line for line in s.code.split('\n'))
             continue
         vector = s.width > 1
-        expr = writer.expression(s.tree, vector=vector)
-        target = f'{s.array}[{writer.index(s.out)}]'
         if s.multiply:
-            lines.append(f'{indent}{target} *= {expr}')
+            expr = writer.expression(s.tree, vector=vector)
+            lines.append(f'{indent}{s.array}[{writer.index(s.out)}] *= {expr}')
         else:
-            lines.append(f'{indent}{target} = {expr}')
+            # A long run is several statements (``assignment``).
+            written = writer.assignment(lambda s=s: f'{s.array}[{writer.index(s.out)}]', s.tree, vector=vector)
+            lines.extend(indent + line for line in written)
     return lines
 
 
