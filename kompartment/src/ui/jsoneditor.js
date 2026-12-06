@@ -31,7 +31,9 @@
  * Browsers disagree on whether a JSON error says where it is (Safari's does
  * not, and V8's newer messages often do not), so where the text will not parse
  * its own scan (`jsonErrorAt`) finds the place and says what is wrong there in
- * words -- the same in every browser.
+ * words -- the same in every browser. And where it parses but says something
+ * a parsed text cannot show any more -- a key written twice, in an arrangement
+ * where a key is a block -- `scan` reads the text itself and gives the place.
  */
 
 import { el } from './parts.js';
@@ -270,9 +272,13 @@ export function lineColumn(text, at) {
  * What is wrong with `text` as a model, or null when nothing is.
  *
  * `{kind: 'syntax', line, column, at, reason}` where it is not JSON;
- * `{kind: 'model', reason, block}` where it is, and `validate` refuses it.
+ * `{kind: 'place', line, column, at, reason}` where it is, and `scan` finds
+ * something wrong at one place in it;
+ * `{kind: 'model', reason, block}` where `validate` refuses it.
+ *
+ * `scan(text, parsed)` returns `{at, reason}` or null.
  */
-export function checkText(text, validate) {
+export function checkText(text, validate, scan = null) {
 	let parsed;
 	try {
 		parsed = JSON.parse(text);
@@ -284,6 +290,8 @@ export function checkText(text, validate) {
 	if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
 		return { kind: 'model', reason: 'a model is one JSON object, in braces', block: null };
 	}
+	const found = scan?.(text, parsed);
+	if (found) return { kind: 'place', ...lineColumn(text, found.at), at: found.at, reason: found.reason };
 	try {
 		validate?.(parsed);
 	} catch (e) {
@@ -306,9 +314,11 @@ export function checkText(text, validate) {
  * @param {HTMLButtonElement} o.apply
  * @param {() => string|null} o.baseline  the text of the model as it stands
  * @param {(parsed: object) => void} o.validate  throws what Apply would refuse
- * @returns {{reset: Function, dirty: () => boolean, problem: () => object|null}}
+ * @param {(text: string, parsed: object) => {at: number, reason: string}|null} [o.scan]
+ *        what is wrong at one place of a text that parses
+ * @returns {{reset: Function, edited: Function, dirty: () => boolean, problem: () => object|null}}
  */
-export function wireJsonEditor({ ta, box, hl, toggle, status, apply, baseline, validate }) {
+export function wireJsonEditor({ ta, box, hl, toggle, status, apply, baseline, validate, scan = null }) {
 	const code = hl.querySelector('code') ?? hl.appendChild(document.createElement('code'));
 	let on = syntaxOn();
 	let lines = null;
@@ -333,7 +343,7 @@ export function wireJsonEditor({ ta, box, hl, toggle, status, apply, baseline, v
 		const coloured = colourable(lines, first, last);
 		box.classList.toggle('is-coloured', coloured);
 		if (!coloured) { code.replaceChildren(); return; }
-		const bad = problem?.kind === 'syntax' && problem.line ? problem.line - 1 : -1;
+		const bad = problem?.line ? problem.line - 1 : -1;
 		const frag = document.createDocumentFragment();
 		for (let k = first; k < last; k++) {
 			const row = el('span', { className: k === bad ? 'jh-line is-bad' : 'jh-line' }, colourLine(lines[k]), '\n');
@@ -365,9 +375,10 @@ export function wireJsonEditor({ ta, box, hl, toggle, status, apply, baseline, v
 		}
 		status.classList.add('is-bad');
 		const p = problem;
-		if (p.kind === 'syntax') {
-			status.append(el('b', {}, p.line ? `Not JSON at line ${p.line}, column ${p.column}: ` : 'Not JSON: '),
-				p.reason, '.');
+		if (p.kind === 'syntax' || p.kind === 'place') {
+			status.append(el('b', {}, p.kind === 'place' ? `Line ${p.line}, column ${p.column}: `
+				: p.line ? `Not JSON at line ${p.line}, column ${p.column}: ` : 'Not JSON: '),
+			p.reason, '.');
 			if (p.at != null) {
 				const go = el('button', { type: 'button', className: 'ghost json-go' }, 'Show me');
 				go.addEventListener('click', () => {
@@ -394,7 +405,7 @@ export function wireJsonEditor({ ta, box, hl, toggle, status, apply, baseline, v
 	const check = () => {
 		checking = null;
 		pending = false;
-		problem = dirty() ? checkText(ta.value, validate) : null;
+		problem = dirty() ? checkText(ta.value, validate, scan) : null;
 		show();
 		repaint();
 	};
@@ -405,7 +416,7 @@ export function wireJsonEditor({ ta, box, hl, toggle, status, apply, baseline, v
 		checking = setTimeout(check, ta.value.length > 1e6 ? 900 : 300);
 	};
 
-	ta.addEventListener('input', () => {
+	const edited = () => {
 		lines = null;
 		// Apply is offered the moment the text differs; the check that may
 		// take it back again comes after the pause.
@@ -414,7 +425,8 @@ export function wireJsonEditor({ ta, box, hl, toggle, status, apply, baseline, v
 		show();
 		repaint();
 		soon();
-	});
+	};
+	ta.addEventListener('input', edited);
 	ta.addEventListener('scroll', repaint, { passive: true });
 	new ResizeObserver(repaint).observe(ta);
 
@@ -440,6 +452,8 @@ export function wireJsonEditor({ ta, box, hl, toggle, status, apply, baseline, v
 			show();
 			repaint();
 		},
+		/** The text was changed by something other than typing: checked as an edit is. */
+		edited,
 		dirty,
 		problem: () => problem,
 	};

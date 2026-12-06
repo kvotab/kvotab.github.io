@@ -54,6 +54,7 @@ exercise `domain/` and `sim/` directly, which is why they can be plain Node.
 | `src/domain/indexlists.js` | Index lists, sub-sets, mappings and index resolution |
 | `src/domain/systems.js` | Sub-systems and qualified names |
 | `src/domain/groups.js` | Groups: a sorting of one sub-system's blocks that changes no id. See *Groups* |
+| `src/domain/nested.js` | The blocks filed under their sub-systems and names: an arrangement of the JSON tab's text, made from the file's lists and read back into them. See *The JSON tab's blocks by sub-system* |
 | `src/domain/nuclides.js`, `src/domain/decaydb.js` | Half-lives, decay chains and chain collapsing |
 | `src/domain/icrp107.js` | The ICRP 107 radionuclide tables, extracted from kvotab.se/rdc.html |
 | `src/domain/lookup.js` | A value that changes with time, and the five ways of reading between points |
@@ -8377,6 +8378,92 @@ Tested in `test/run.js` (the keys and the text, and the copy, on a stand-in
 for the page; the colourer part by part and against the check) and by
 resources/tests/site/test-chrome-kompartment-equations.py, which drives the
 layout, the mouse, the keys and the colours in Chrome.
+
+## The JSON tab's blocks by sub-system
+
+A file keeps a model's blocks in lists, a kind each, and a block says where it
+is with its own `name` and `system`. **Blocks by sub-system** on the JSON tab
+shows each list filed instead -- the sub-systems' paths, and under each the
+blocks in it by name -- and that is an arrangement of the tab's text and of
+nothing else: the model in memory, a saved file, a draft, an undo step and
+every engine keep the lists. `src/domain/nested.js` makes it (`nestBlocks`)
+and reads it back (`unnestBlocks`).
+
+**Why the file is not written this way.** Not for speed: the same model read,
+written and indexed by qualified name in lists, filed by kind and sub-system,
+and filed by sub-system alone takes the same time -- 13 to 14 ms to parse at
+1,700 blocks and 4.5 MB, 151 ms at ten times that, in all three. For three
+other reasons. A list can hold two blocks of one name, and `blocksByName`
+then refuses the model by name; an object cannot, and `JSON.parse` keeps the
+second of two equal keys without a word, so a block copied and not renamed
+would be a block lost. The order of a list is part of the model -- the
+transfer grid and the order things are worked out in follow it -- and the
+order of an object's keys is no part of JSON, so a tool that sorts keys
+would rearrange the model. And the lists are what the page, the Python
+package, the Julia package and the C++ engine all read.
+
+**Filing.** `nestBlocks` replaces each of `COLLECTIONS` that is a list by
+`{system: {name: block}}`, the block without its `name` and `system`, and
+leaves every other key of the model as it is and where it is. The paths are
+in the order the block tree walks them (`comparePaths`: a sub-system before
+what is inside it, names ignoring case), the model's own level first as `""`;
+the blocks of one path are in the order of the list. A list is left a list
+where filing it would lose something: an entry that is no object or has no
+name, two blocks of one name in one sub-system, a `system` that is no text,
+and a name or path of digits alone, which an object lists before its other
+keys whenever it was set. Keys are set with `Object.defineProperty`, so a
+block called `__proto__` in a file not yet refused is a key like any other.
+
+**Reading it back.** `unnestBlocks(arranged, base)` turns every filed kind
+into a list and leaves a kind that is a list alone, so a text in either
+arrangement, or in both, reads the same way -- which is why a model put in
+through the tab in lists is applied whichever way a browser was left. `base`
+is the model as it stands, and two things come from it:
+
+- A block the text left alone -- its body the same, key for key -- is put
+  back as a copy of the model's own block, so `name` and `system` are where
+  they stood among its keys. A block moved into a sub-system on the diagram
+  has its `system` after everything else, and would otherwise be rewritten
+  by an edit to another block.
+- Every block's place in the list (`place`). The text shows the order of the
+  blocks of one sub-system, and not how the blocks of different sub-systems
+  lie between each other in the list, so each sub-system has the places in
+  the list that the model gives it. Where the text has the model's blocks in
+  the model's order, each keeps its own place, and a block that is not the
+  model's -- a new one, a renamed one -- takes the place of one of its
+  sub-system that the text no longer has, where one lies between its
+  neighbours, and otherwise comes straight after the block written before
+  it. Where the text has them in another order, the sub-system's places are
+  filled in the order written. A sub-system the list had nothing of goes
+  last. So an edit that adds and removes nothing leaves the list as it was,
+  a rename leaves the block where it was, adding or deleting one moves no
+  other, and two blocks written the other way round change places.
+
+Without `base` the lists are in the order written, which is what the check
+as you type uses: it only has to say whether the text is a model.
+
+Where what is filed is not blocks -- a number under a path, a list under a
+name, a block that has a `name` or a `system` of its own -- `unnestBlocks`
+throws an `ArrangementError` in the words of somebody editing the text, and
+the check shows it as it shows what `Project` refuses.
+
+**A key written twice.** Nothing that has been through `JSON.parse` can show
+it, so `duplicateBlockKeys` reads the text: a scan of its strings and
+brackets, which the text being JSON already makes enough, that keeps the keys
+seen at three levels -- the model's own, the paths under a kind, the names
+under a path -- and gives the offset of the first repeat. It is run only on
+a text that has a kind filed (`isArranged`). The editor takes it as `scan`
+(`wireJsonEditor`, `checkText`): a third kind of fault, `place`, which has a
+line and a column and **Show me** as a fault of syntax has, without being
+one. Apply runs the same scan itself, since Apply is offered the moment the
+text differs and can be pressed before the check has run.
+
+**Changing the arrangement** (`setJsonFiled` in `src/ui/app.js`) writes the
+text again from the model. An edit not applied yet is read as Apply would
+read it and written out the other way, still to apply; where it cannot be
+read the arrangement stays as it is, with a notice, since the alternative
+is to lose the edit. The choice is `kompartment.jsonFiled` in this browser's
+storage, off unless it says on.
 
 ## The bar over the diagram
 

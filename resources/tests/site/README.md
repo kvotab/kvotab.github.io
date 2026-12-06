@@ -1721,3 +1721,32 @@ fill later open at their full size, so their Close stays in reach. The
 buttons in the Simulation section are pressed from the script: the section
 starts folded away, and a mouse press at a folded button's place lands on the
 block tree. After each, the page has raised nothing.
+
+## test-chrome-kompartment-json-filed.py
+
+Kompartment's JSON tab with the blocks filed by sub-system.
+
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-json-filed.py    # expect 35/35
+
+A file keeps its blocks in lists, a kind each, and **Blocks by sub-system** on
+the JSON tab shows each list as the sub-systems' paths with the blocks of each
+under their names: an arrangement of the tab's text and of nothing else
+(`kompartment/src/domain/nested.js`, `setJsonFiled` in
+`kompartment/src/ui/app.js`). On a model made in the test, whose blocks of two
+sub-systems and of the model's own level lie between each other in every list:
+the choice starts off and the text is the file's; ticked by a real click, every
+list of blocks is filed, the model's own level first as `""`, a block has no
+name or system of its own, nothing else has moved, nothing is offered to apply
+and the choice is kept in this browser; unticked, the text is the very text it
+was. A value edited in the filed text is applied to that block alone, every
+list in its order and a block whose `system` stood after its values still so. A
+block written in after another comes straight after it in the list, one deleted
+moves no other, and a sub-system new to the list goes last. A name written
+twice under one sub-system is said with its line and column before it can be
+applied, the line is marked, Show me puts the caret on the second, and Apply
+waits; while it stands the other arrangement is refused with a notice and the
+text kept. An edit not applied yet is carried into the other arrangement, still
+to apply. A block that brings a `name` of its own is refused in words. With the
+choice on, a text in the file's lists is applied as it is, and the text is then
+the model filed. The choice is on again after the page is loaded once more.
+After all of it, the page has raised nothing.

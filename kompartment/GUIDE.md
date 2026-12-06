@@ -1213,7 +1213,7 @@ Eight views over one model, all editing the same object:
 | **Index lists** | The model's dimensions. One pane lists them, the other is the one you are editing: its name, what it is defined from, its indices, and — for the radionuclide list — half-lives and decay chains. Everything about a list is made and unmade here. |
 | **Chart** | Results over time, log-log unless the model says otherwise. What is on it is picked in the tree on the left — a box on every block, a box for each index of a block that is opened, the model's endpoints first — and each block is drawn as one thing: a line per nuclide in that nuclide's own colour, with the block's total, in a panel of its own or with the others in one chart. A line above the chart holds the scales, the axes' window, saved axes and what the legend says, and **Views ▾** saves all of it by name; **Find lines…** searches every series across blocks. Drag a rectangle over the chart to zoom, scroll to zoom about the pointer, shift-drag or middle-drag to pan, double-click to go back. Right-click it for the zoom, the drag mode, **Save as picture ▸ SVG · PNG · JPEG**, and the numbers as CSV. See [The chart and the table](#the-chart-and-the-table). |
 | **Table** | The same numbers, for reading and copying: picked the same way, beside this tab too, and laid out **over time** — at every output time or at the times you type — as **peaks**, a row of numbers per series, or as a **pivot**, nuclides down and objects or blocks across. **Copy** puts all of it on the clipboard for a spreadsheet. Built when this tab is opened rather than on every run, and two thousand rows at a time with a button for the next two thousand: a run may hold a hundred thousand output times, and a row of the table is a DOM element per column. The CSV export is not bounded by that — it streams the whole run. Right-click it for the table as it stands **as CSV** or **as HDF5**, or to **Open in the Data Browser**; every other file the run can make is in **Save…**. See [Saving the results](#saving-the-results). |
-| **JSON** | The project file itself. |
+| **JSON** | The project file itself, or its blocks filed by sub-system. |
 | **Generated code** | Two views of what the builder made. *Derivative code* is the function compiled from the equations — in the three passes it runs as: what reads neither the clock nor the state, worked out once when the model is built; what reads only the clock, once per instant; and the rest, on every call. *Jacobian* is the matrix of its partial derivatives, drawn as its sparsity pattern and checked against finite differences — see [Looking at the Jacobian](#looking-at-the-jacobian). |
 | **Help** | This file, and `INTERNALS.md`, read here — with a table of contents down the side. Set apart from the others because it is not a view of the model. |
 
@@ -9014,6 +9014,42 @@ the toolbar says where and what is wrong — a comma after the last item, a
 property name without its double quotes, a string left open — and **Show me**
 puts the caret on the spot. Where it is JSON but not a model this tool can
 read, the line says why. Apply waits until either is put right.
+
+**Blocks by sub-system** shows the blocks filed rather than listed. A file
+keeps them in lists, one for each kind, and each block says its own `name` and
+`system`, so the parameters of one sub-system are wherever in their list they
+were made. Ticked, each list is shown as the paths of the sub-systems, in the
+order of the block tree, with the blocks of each under their names:
+
+```json
+"parameters": {
+  "": {
+    "k": { "value": 0.1, "unit": "1/year" }
+  },
+  "North.NearField": {
+    "Volume": { "value": 2500.5, "unit": "m3" },
+    "porosity": { "value": 0.82 }
+  }
+}
+```
+
+The model's own level has no path, and is `""`. A block has no `name` or
+`system` of its own here: its name is the key it is under, and its sub-system
+the key over that. So a block is renamed by changing its key, moved by putting
+it under another sub-system, and added by writing it under a new name.
+
+It is an arrangement of this text and of nothing else. **Apply** reads it back
+into the lists, a saved file is in lists however the text is shown, and with
+the choice on a text that is in lists is still read as it is. A block the edit
+left alone goes back as it was, and where it was in its list. A new block comes
+straight after the one it was written after — or, written where another of its
+sub-system was taken out, in that one's place — and a sub-system new to a list
+goes to the end of it. Blocks of one sub-system written in another order take
+that sub-system's places in the list in the order written. Two blocks of one name under one sub-system would leave
+one, since of two equal keys the second is the one that is read, so the line
+under the toolbar says where the second is and Apply waits. Changing the
+arrangement while an edit is waiting to be applied carries the edit over. The
+choice is remembered in this browser.
 
 **Colour the syntax** paints property names, strings, numbers and `true`,
 `false` and `null` each in a colour of their own. It is a copy of the text

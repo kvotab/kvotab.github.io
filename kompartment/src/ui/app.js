@@ -132,7 +132,8 @@ import {
 import { infoButton, refreshInfo, setInfoLinks, closeInfo } from './infopanel.js';
 import { simTopic, fmtSetting } from './siminfo.js';
 import { panelTopic } from './panelinfo.js';
-import { wireJsonEditor } from './jsoneditor.js';
+import { wireJsonEditor, lineColumn } from './jsoneditor.js';
+import { nestBlocks, unnestBlocks, isArranged, duplicateBlockKeys } from '../domain/nested.js';
 import { blockTopic } from './blockinfo.js';
 import { slug as headingId } from './markdown.js';
 import { renderInfo } from './info.js';
@@ -171,7 +172,7 @@ import * as sitechrome from './sitechrome.js';
  * caused more than one "the code says otherwise" puzzle. Serve with serve.py,
  * which disables caching.
  */
-const BUILD = '2026-12-05';
+const BUILD = '2026-12-06';
 
 const EXAMPLES = [
 	{ file: 'four-compartment.json', title: 'Four-compartment test model' },
@@ -15319,6 +15320,71 @@ let modelEdits = 0;
 /** The box's colouring, its check and Apply's state: see ./jsoneditor.js. Wired at boot. */
 let jsonEd = null;
 
+/**
+ * Whether the tab shows the blocks filed by sub-system and name, rather than
+ * in the lists a file keeps them in: this browser's choice, off unless it
+ * said on. An arrangement of the text and of nothing else -- the model, a
+ * saved file and every engine keep the lists. See ../domain/nested.js.
+ */
+const JSON_FILED_KEY = 'kompartment.jsonFiled';
+function readJsonFiled() {
+	try { return localStorage.getItem(JSON_FILED_KEY) === 'on'; } catch { return false; }
+}
+function keepJsonFiled(on) {
+	try { localStorage.setItem(JSON_FILED_KEY, on ? 'on' : 'off'); } catch { /* a convenience */ }
+}
+let jsonFiled = readJsonFiled();
+
+/** A model as the tab's text: the file's own, or with the blocks filed. */
+function modelText(raw) {
+	return JSON.stringify(jsonFiled ? nestBlocks(raw) : raw, null, 2);
+}
+
+/**
+ * A key written twice where a key is a block, in a text that has blocks
+ * filed: the one thing wrong with such a text that reading it hides.
+ */
+function jsonTextScan(text, parsed) {
+	return isArranged(parsed) ? duplicateBlockKeys(text) : null;
+}
+
+/**
+ * The other arrangement of the text, at the reader's word.
+ *
+ * An edit not applied yet is carried over rather than dropped: it is read as
+ * Apply would read it and written out the other way. Where it cannot be read
+ * -- it is not JSON, or has a block twice -- the arrangement stays as it is,
+ * since the only other thing to do with the text would be to lose it.
+ */
+function setJsonFiled(on) {
+	const ta = $('#json');
+	let carried = null;
+	if (jsonEd?.dirty()) {
+		try {
+			const parsed = JSON.parse(ta.value);
+			if (jsonTextScan(ta.value, parsed)) throw new Error('a block twice');
+			const lists = unnestBlocks(parsed, state.raw);
+			carried = JSON.stringify(on ? nestBlocks(lists) : lists, null, 2);
+		} catch {
+			$('#json-filed').checked = jsonFiled;
+			flash('The edited text cannot be read as it stands, so it cannot be arranged another way. '
+				+ 'Put right what is said under the toolbar first, or take the edit back.', 'warn');
+			return;
+		}
+	}
+	jsonFiled = on;
+	keepJsonFiled(on);
+	modelEditor.text = null;
+	renderModelEditor();
+	if (ta.hidden) return;
+	ta.scrollTop = 0;
+	ta.scrollLeft = 0;
+	if (carried !== null && carried !== modelEditor.text) {
+		ta.value = carried;
+		jsonEd.edited();
+	}
+}
+
 function renderModelEditor({ force = false } = {}) {
 	const ta = $('#json');
 	const notice = $('#json-huge');
@@ -15332,7 +15398,7 @@ function renderModelEditor({ force = false } = {}) {
 	// document that has not changed.
 	if (!force && modelEditor.rev === state.rev && modelEditor.edits === modelEdits && modelEditor.text !== null) return;
 
-	const text = JSON.stringify(state.raw, null, 2);
+	const text = modelText(state.raw);
 	modelEditor.rev = state.rev;
 	modelEditor.edits = modelEdits;
 	modelEditor.text = text;
@@ -15386,9 +15452,17 @@ function applyModelEditor() {
 			+ 'Press “Show it anyway” first.', 'warn');
 		return;
 	}
+	const text = $('#json').value;
 	let parsed;
 	try {
-		parsed = ed.migrateKeys(JSON.parse($('#json').value));
+		parsed = JSON.parse(text);
+		// With its blocks filed by sub-system the text goes back into the
+		// file's lists first, each block at the place the model has it. A key
+		// written twice there is a block the reading has already dropped, so
+		// the text is asked: Apply can be pressed before the check has run.
+		const twice = jsonTextScan(text, parsed);
+		if (twice) throw new Error(`line ${lineColumn(text, twice.at).line}: ${twice.reason}`);
+		parsed = ed.migrateKeys(unnestBlocks(parsed, state.raw));
 	} catch (e) {
 		showError({ name: 'JSON', message: e.message });
 		return;
@@ -17182,8 +17256,11 @@ export function boot() {
 		// What Apply would refuse, and nothing more: a model with a broken
 		// equation in it is still a model, and the strip says what is wrong
 		// with it once it is applied. See applyModelEditor.
-		validate: (parsed) => { new Project(checkableRaw(ed.migrateKeys(parsed))); },
+		validate: (parsed) => { new Project(checkableRaw(ed.migrateKeys(unnestBlocks(parsed)))); },
+		scan: jsonTextScan,
 	});
+	$('#json-filed').checked = jsonFiled;
+	$('#json-filed').addEventListener('change', (ev) => setJsonFiled(ev.currentTarget.checked));
 	$('#json-tools').append(infoButton('panel:json', () => panelTopic('json')));
 	for (const b of document.querySelectorAll('[data-codeview]')) {
 		b.addEventListener('click', () => showGeneratedView(b.dataset.codeview));

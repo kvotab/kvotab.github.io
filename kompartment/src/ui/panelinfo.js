@@ -226,6 +226,22 @@ export function panelTopic(key, ctx = {}) {
 					+ 'quotes — and **Show me** puts the caret there. Where it is JSON but not a model '
 					+ 'this tool can read, it says why. Apply waits until either is put right.',
 			}, {
+				heading: 'Blocks by sub-system',
+				list: [
+					'A file keeps its blocks in lists, one for each kind, and a block says its `name` and '
+					+ 'its `system` itself. Ticked, each list is shown filed instead: under the path of each '
+					+ 'sub-system, the blocks in it under their names, so that the parameters of one '
+					+ 'sub-system are together. The model’s own level, which has no path, is `""`.',
+					'A block is then renamed by changing the key it is under, moved by putting it under '
+					+ 'another sub-system, and added by writing it under a new name.',
+					'It is an arrangement of this text and of nothing else. **Apply** reads it back into '
+					+ 'the lists, with a block the edit left alone where it was in its list, and a saved '
+					+ 'file is in lists however the text is shown.',
+					'A name written twice under one sub-system would be a block lost, so the line under '
+					+ 'the toolbar says where it is, and Apply waits.',
+					'The choice is remembered in this browser.',
+				],
+			}, {
 				heading: 'Colour the syntax',
 				text: 'Names, strings, numbers and true, false and null each in a colour of their own. '
 					+ 'Only the lines in view are coloured, so it costs the same whatever the size of the '

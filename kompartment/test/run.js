@@ -46689,11 +46689,202 @@ test('the JSON tab offers Apply only for an edit, says what is wrong as it is ty
 	assert(/<input type="checkbox" id="json-syntax" checked> Colour the syntax/.test(html) && /<textarea id="json" spellcheck="false" wrap="off"/.test(html));
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
 	// `checkableRaw`: with the lists of a model's data file read in, or stood in for where it is not open.
-	assert(/jsonEd = wireJsonEditor\(\{/.test(app) && /validate: \(parsed\) => \{ new Project\(checkableRaw\(ed\.migrateKeys\(parsed\)\)\); \},/.test(app),
+	assert(/jsonEd = wireJsonEditor\(\{/.test(app) && /validate: \(parsed\) => \{ new Project\(checkableRaw\(ed\.migrateKeys\(unnestBlocks\(parsed\)\)\)\); \},/.test(app),
 		'the check is not what Apply refuses');
 	assert((app.match(/jsonEd\?\.reset\(\);/g) ?? []).length >= 2, 'rewriting the text from the model does not reset the check');
 	assert(/\$\('#json-tools'\)\.append\(infoButton\('panel:json', \(\) => panelTopic\('json'\)\)\);/.test(app), 'the tab has no (i)');
 	assert(/info: \(\) => infoButton\('panel:indexlists', \(\) => panelTopic\('indexlists'\)\),/.test(app), 'Index lists has no (i)');
+});
+
+test('the JSON tab files the blocks by sub-system and reads them back into the lists they were in', async () => {
+	const { nestBlocks, unnestBlocks, isArranged, duplicateBlockKeys, comparePaths, ArrangementError } = await import('../src/domain/nested.js');
+	const { COLLECTIONS } = await import('../src/domain/systems.js');
+	const { checkText } = await import('../src/ui/jsoneditor.js');
+	const { readFileSync, readdirSync } = await import('node:fs');
+	const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+	// The shape: a kind, the paths under it, the names under a path, and a
+	// block without the two keys its place says. Nothing else moves.
+	const small = {
+		name: 'm',
+		parameters: [
+			{ name: 'Volume', system: 'North.NearField', value: 2500.5 },
+			{ name: 'k', value: 0.1 },
+			{ name: 'Volume', value: 100, system: 'South.NearField' },
+			{ name: 'porosity', system: 'North.NearField', value: 0.82 },
+		],
+		simulation: { end_time: 1 },
+		compartments: [],
+		layout: { 'North.NearField.Volume': { x: 1 } },
+	};
+	const filed = nestBlocks(small);
+	assert(JSON.stringify(filed) === '{"name":"m","parameters":{"":{"k":{"value":0.1}},"North.NearField":{"Volume":{"value":2500.5},'
+		+ '"porosity":{"value":0.82}},"South.NearField":{"Volume":{"value":100}}},"simulation":{"end_time":1},"compartments":{},'
+		+ '"layout":{"North.NearField.Volume":{"x":1}}}', JSON.stringify(filed));
+	assert(isArranged(filed) && !isArranged(small) && !isArranged(null) && !isArranged([]) && unnestBlocks(small) === small,
+		'a model in lists is taken for a filed one, or the other way round');
+	assert(same(unnestBlocks(JSON.parse(JSON.stringify(filed)), small), small), 'there and back is not the model');
+	// Without the model to go by, the lists are in the order written.
+	assert(same(unnestBlocks(JSON.parse(JSON.stringify(filed))).parameters, [{ name: 'k', value: 0.1 },
+		{ name: 'Volume', system: 'North.NearField', value: 2500.5 }, { name: 'porosity', system: 'North.NearField', value: 0.82 },
+		{ name: 'Volume', system: 'South.NearField', value: 100 }]));
+	// The paths as the block tree walks them: a sub-system before what is in
+	// it, names ignoring case, the model's own level first.
+	const paths = ['b', 'A.z', '', 'a', 'A', 'B.x.y', 'A.b', 'B'];
+	assert(same([...paths].sort(comparePaths), ['', 'A', 'A.b', 'A.z', 'a', 'B', 'B.x.y', 'b']), [...paths].sort(comparePaths).join());
+
+	// Every example, there and back, is the text it was.
+	for (const f of readdirSync(new URL('../examples/', import.meta.url)).filter((x) => x.endsWith('.json'))) {
+		const raw = JSON.parse(readFileSync(new URL(`../examples/${f}`, import.meta.url), 'utf8'));
+		const text = JSON.stringify(nestBlocks(raw), null, 2);
+		assert(same(unnestBlocks(JSON.parse(text), raw), raw), `${f} is not itself there and back`);
+		assert(duplicateBlockKeys(text) === null && COLLECTIONS.every((k) => !Array.isArray(JSON.parse(text)[k])), `${f} is not filed`);
+	}
+
+	// Models whose blocks of eight sub-systems lie between each other in
+	// every list, with `name` and `system` anywhere among a block's keys.
+	let seed = 12345;
+	const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
+	const pick = (a) => a[Math.floor(rnd() * a.length)];
+	const SYS = ['', 'A', 'A.b', 'A.B', 'a', 'B', 'B.x.y', 'Z'];
+	const KINDS3 = ['parameters', 'compartments', 'transfers'];
+	const model = (n) => {
+		const raw = { name: 'm', parameters: [], simulation: { end_time: 1 }, compartments: [], layout: { 'A.p0': { x: 1 } }, transfers: [] };
+		let id = 0;
+		for (const kind of KINDS3) {
+			for (let i = 0; i < n; i++) {
+				const system = pick(SYS);
+				const keys = [['value', rnd()], ['unit', 'm'], ['entries', [{ index: { N: 'x' }, value: i }]]];
+				keys.splice(Math.floor(rnd() * 4), 0, ['name', `p${id++}`]);
+				if (system) keys.splice(Math.floor(rnd() * (keys.length + 1)), 0, ['system', system]);
+				else if (rnd() < 0.2) keys.push(['system', rnd() < 0.5 ? '' : null]);
+				raw[kind].push(Object.fromEntries(keys));
+			}
+		}
+		return raw;
+	};
+	for (let t = 0; t < 200; t++) {
+		const raw = model(1 + Math.floor(rnd() * 25));
+		const text = JSON.stringify(nestBlocks(raw), null, 2);
+		// Unchanged: the very lists, each block's keys where they stood.
+		assert(same(unnestBlocks(JSON.parse(text), raw), raw), `model ${t} is not itself there and back`);
+		const kind = pick(KINDS3);
+		const victim = pick(raw[kind]);
+		const at = raw[kind].indexOf(victim);
+		const sys = victim.system ?? '';
+		const others = (list) => list.filter((b, i) => i !== at);
+		// One value changed: that block and no other, nothing moved.
+		const valued = JSON.parse(text);
+		valued[kind][sys][victim.name].value = -1;
+		const v = unnestBlocks(valued, raw)[kind];
+		assert(v.length === raw[kind].length && v[at].name === victim.name && v[at].value === -1 && (v[at].system ?? '') === sys
+			&& same(others(v), others(raw[kind])), `a changed value moved something in model ${t}`);
+		// One deleted: the list less that block.
+		const less = JSON.parse(text);
+		delete less[kind][sys][victim.name];
+		assert(same(unnestBlocks(less, raw)[kind], others(raw[kind])), `a deleted block moved another in model ${t}`);
+		// One renamed: where it was.
+		const renamed = JSON.parse(text);
+		renamed[kind][sys] = Object.fromEntries(Object.entries(renamed[kind][sys]).map(([k, b]) => [k === victim.name ? 'renamed_x' : k, b]));
+		const r = unnestBlocks(renamed, raw)[kind];
+		assert(r.length === raw[kind].length && r[at].name === 'renamed_x' && r[at].value === victim.value && same(others(r), others(raw[kind])),
+			`a renamed block is not where it was in model ${t}`);
+		// One written in after it: straight after it in the list.
+		const more = JSON.parse(text);
+		more[kind][sys] = Object.fromEntries(Object.entries(more[kind][sys]).flatMap(([k, b]) => (k === victim.name ? [[k, b], ['new_one', { value: 7 }]] : [[k, b]])));
+		const want = [...raw[kind].slice(0, at + 1), sys ? { name: 'new_one', system: sys, value: 7 } : { name: 'new_one', value: 7 }, ...raw[kind].slice(at + 1)];
+		assert(same(unnestBlocks(more, raw)[kind], want), `an added block is not after the one it was written after in model ${t}`);
+		// A sub-system the list has nothing of: last.
+		const further = JSON.parse(text);
+		further[kind]['New.sys'] = { fresh: { value: 1 } };
+		assert(same(unnestBlocks(further, raw)[kind], [...raw[kind], { name: 'fresh', system: 'New.sys', value: 1 }]), `a new sub-system is not last in model ${t}`);
+	}
+	// Written where another of its sub-system was taken out, a block has that
+	// one's place; two of a sub-system written the other way round change
+	// places, and keep their own keys as they were; and a block written
+	// before all the others of its sub-system comes before them.
+	const base = { parameters: [{ name: 'a', system: 'S' }, { name: 'x' }, { name: 'b', system: 'S' }, { name: 'y' }, { name: 'c', system: 'S' }] };
+	const order = (o) => unnestBlocks({ parameters: o }, base).parameters.map((b) => b.name).join(' ');
+	assert(order({ S: { a: {}, n: {}, c: {} }, '': { x: {}, y: {} } }) === 'a x n y c', order({ S: { a: {}, n: {}, c: {} }, '': { x: {}, y: {} } }));
+	assert(order({ '': { y: {}, x: {} }, S: { a: {}, b: {}, c: {} } }) === 'a y b x c', order({ '': { y: {}, x: {} }, S: { a: {}, b: {}, c: {} } }));
+	assert(order({ S: { n: {}, a: {}, b: {}, c: {} }, '': { x: {}, y: {} } }) === 'n a x b y c', 'a block written first is not put first');
+	assert(order({ S: { c: {}, a: {}, n: {}, b: {} }, '': { x: {}, y: {} } }) === 'c x a y n b', 'more written than there are places, in another order');
+	const keyed = { parameters: [{ value: 1, name: 'a', system: 'S' }, { system: 'S', name: 'b', value: 2 }] };
+	const swapped = unnestBlocks({ parameters: { S: { b: { value: 2 }, a: { value: 1 } } } }, keyed);
+	assert(JSON.stringify(swapped) === '{"parameters":[{"system":"S","name":"b","value":2},{"value":1,"name":"a","system":"S"}]}', JSON.stringify(swapped));
+
+	// Left a list where filing would lose something, the rest filed.
+	for (const [why, list] of [['two of a name', [{ name: 'a' }, { name: 'a' }]], ['an entry that is no block', [{ name: 'a' }, null]],
+		['a block with no name', [{ value: 1 }]], ['a name of digits', [{ name: '7' }, { name: 'a' }]],
+		['a path of digits', [{ name: 'a', system: '12' }]], ['a system that is no text', [{ name: 'a', system: 3 }]]]) {
+		const n = nestBlocks({ parameters: list, compartments: [{ name: 'c' }] });
+		assert(n.parameters === list && same(n.compartments, { '': { c: {} } }), `${why}: filed all the same`);
+	}
+	// A name that is a prototype's key is a key like any other.
+	const proto = JSON.stringify(nestBlocks({ parameters: [{ name: '__proto__', value: 1 }, { name: 'constructor', system: '__proto__', value: 2 }] }));
+	assert(proto === '{"parameters":{"":{"__proto__":{"value":1}},"__proto__":{"constructor":{"value":2}}}}', proto);
+	assert(JSON.stringify(unnestBlocks(JSON.parse(proto))) === '{"parameters":[{"name":"__proto__","value":1},{"name":"constructor","system":"__proto__","value":2}]}');
+	assert(({}).value === undefined && !('constructor' in Object.create(null)), 'a prototype was written to');
+	// A kind the text has in a list stays one, beside a kind that is filed.
+	const mixed = unnestBlocks({ parameters: [{ name: 'a' }], compartments: { '': { c: { unit: 'Bq' } } } });
+	assert(JSON.stringify(mixed) === '{"parameters":[{"name":"a"}],"compartments":[{"name":"c","unit":"Bq"}]}', JSON.stringify(mixed));
+
+	// What is filed and is not blocks, in words.
+	for (const [text, said] of [['{"parameters": {"A": 5}}', /"A" is a number where the blocks of a sub-system should be/],
+		['{"parameters": {"A": null}}', /"A" is null where/],
+		['{"parameters": {"A": {"x": [1]}}}', /‘x’ in "A" is a list where a block should be/],
+		['{"parameters": {"A": {"x": {"name": "x"}}}}', /‘x’ in "A" has a "name" of its own/],
+		['{"transfers": {"": {"x": {"system": "A"}}}}', /under "transfers", ‘x’ in "" has a "system" of its own/]]) {
+		let e = null;
+		try { unnestBlocks(JSON.parse(text)); } catch (err) { e = err; }
+		assert(e instanceof ArrangementError && e.name === 'ArrangementError' && said.test(e.message), `${text}: ${e?.message}`);
+	}
+
+	// A key written twice, found in the text and only where it costs a block.
+	const twice = (text) => duplicateBlockKeys(text);
+	const t1 = '{"parameters": {"A": {"x": {"value": 1}, "y": {}, "x": {"value": 2}}}}';
+	assert(twice(t1).at === t1.lastIndexOf('"x"') && /‘x’ is there twice in "A" under "parameters"/.test(twice(t1).reason), JSON.stringify(twice(t1)));
+	const t2 = '{"parameters": {"A": {"x": {}}, "B": {}, "A": {}}}';
+	assert(twice(t2).at === t2.lastIndexOf('"A"') && /"A" is there twice under "parameters"/.test(twice(t2).reason), JSON.stringify(twice(t2)));
+	const t3 = '{"parameters": {}, "simulation": {"a": 1, "a": 2}, "parameters": {}}';
+	assert(twice(t3).at === t3.lastIndexOf('"parameters"') && /the model has "parameters" twice/.test(twice(t3).reason), JSON.stringify(twice(t3)));
+	assert(twice('{"parameters": {"A": {"x": {"entries": [{"a": 1, "a": 2}], "v": {"q": 1, "q": 2}}}}, "layout": {"k": {}, "k": {}}}') === null,
+		'a key twice inside a block, or outside the blocks, is taken for a block twice');
+	assert(twice('{"parameters": {"A": {"x": {"comment": "a \\"x\\": {, }"}, "y": {"u": "x"}}}}') === null, 'a string is read as keys');
+	assert(twice('{"parameters": {"A": {"x": {}, "\\u0078": {}}}}') !== null, 'a key spelt with an escape is another key');
+	assert(twice('{"parameters": [{"name": "x"}, {"name": "x"}], "compartments": {"": {"x": {}}, "A": {"x": {}}}}') === null,
+		'one name in two sub-systems, or in a list, is taken for a block twice');
+	// And the check says it with its place, before the model is asked.
+	const scan = (text, parsed) => (isArranged(parsed) ? duplicateBlockKeys(text) : null);
+	const laid = '{\n  "parameters": {\n    "A": {\n      "x": {},\n      "x": {}\n    }\n  }\n}';
+	const found = checkText(laid, () => { throw new Error('asked'); }, scan);
+	assert(found.kind === 'place' && found.line === 5 && found.column === 7 && found.at === laid.lastIndexOf('"x"') && /twice/.test(found.reason),
+		JSON.stringify(found));
+	assert(checkText('{"parameters": [{"name": "x"}]}', () => {}, scan) === null && checkText('{"a": 1,}', null, scan).kind === 'syntax');
+
+	// The tab: the choice, kept in this browser and off unless it said on; the
+	// text, Apply and the check all through the one arrangement; an edit not
+	// applied carried over, and kept where it cannot be read.
+	const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+	assert(/<label class="json-syntax"><input type="checkbox" id="json-filed"> Blocks by sub-system<\/label>\n\t+<label class="json-syntax"><input type="checkbox" id="json-syntax" checked>/.test(html),
+		'the choice is not on the toolbar, before the colouring');
+	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
+	assert(/const JSON_FILED_KEY = 'kompartment\.jsonFiled';/.test(app)
+		&& /function readJsonFiled\(\) \{\n\ttry \{ return localStorage\.getItem\(JSON_FILED_KEY\) === 'on'; \} catch \{ return false; \}/.test(app)
+		&& /function keepJsonFiled\(on\) \{\n\ttry \{/.test(app), 'the choice is on unless said off, or storage is outside a try');
+	assert(/return JSON\.stringify\(jsonFiled \? nestBlocks\(raw\) : raw, null, 2\);/.test(app) && /const text = modelText\(state\.raw\);/.test(app),
+		'the tab\u2019s text is not written through the arrangement');
+	assert(/const twice = jsonTextScan\(text, parsed\);\n\t\tif \(twice\) throw new Error\(/.test(app)
+		&& /parsed = ed\.migrateKeys\(unnestBlocks\(parsed, state\.raw\)\);/.test(app), 'Apply does not read the text back against the model');
+	assert(/scan: jsonTextScan,/.test(app) && /return isArranged\(parsed\) \? duplicateBlockKeys\(text\) : null;/.test(app), 'the check does not look for a block twice');
+	assert(/carried = JSON\.stringify\(on \? nestBlocks\(lists\) : lists, null, 2\);/.test(app)
+		&& /\$\('#json-filed'\)\.checked = jsonFiled;\n\t\t\tflash\(/.test(app) && /ta\.value = carried;\n\t\tjsonEd\.edited\(\);/.test(app),
+		'an edit not applied is not carried into the other arrangement');
+	// Nothing but the tab's text: a file, a draft, a run's own copy are the model's.
+	assert((app.match(/\bnestBlocks\(/g) ?? []).length === 2, 'the arrangement is made somewhere other than the tab\u2019s text');
+	const src = readFileSync(new URL('../src/ui/jsoneditor.js', import.meta.url), 'utf8');
+	assert(/const bad = problem\?\.line \? problem\.line - 1 : -1;/.test(src) && /p\.kind === 'place' \? `Line \$\{p\.line\}, column \$\{p\.column\}: `/.test(src),
+		'a fault with a place is not marked or not said with its line');
 });
 
 test('on the transfer grid a transfer is a tile, only a crowded square scrolls, and the diagonal sits on its grid', async () => {
