@@ -72,9 +72,11 @@ Tree = Tuple[Any, ...]
 # src/parser/compile.js, which writes a run the same way and says why at length).
 RUNS = {'+': 0, '-': 0, '*': 1, '/': 1}
 
-#: The most operands of a run written in one statement (``CodeWriter.assignment``): far below what
-#: numba takes in one expression over arrays (303 and not 390), and no slower to compile than
-#: any other number from 16 to 127 (a sum of 400 arrays 12 s, of which 2 s are the rest).
+#: The most operands of a run, or arguments of a min() or max(), written in one statement
+#: (``CodeWriter.assignment``): far below what numba takes in one expression over arrays (303
+#: and not 390) and what Python reads of brackets inside one another (200, which a min() of as
+#: many arguments is deep), and no slower to compile than any other number from 16 to 127 (a
+#: sum of 400 arrays 12 s, of which 2 s are the rest).
 RUN_MOST = 64
 
 
@@ -92,17 +94,6 @@ def run_of(tree: Tree) -> Tuple[Tree, List[Tuple[str, Tree]]]:
         first = first[2]
     rights.reverse()
     return first, rights
-
-
-def statement_run(tree: Tree) -> Optional[Tuple[Tree, List[Tuple[str, Tree]]]]:
-    """The run a whole statement is, as ``run_of`` gives it, or None if it is not one: a chain of
-    + and - or of * and /, or a sum() or prod() of several arguments, which is written as one."""
-    if tree[0] == 'bin' and tree[1] in RUNS:
-        return run_of(tree)
-    if tree[0] == 'call' and tree[1] in ('sum', 'prod') and len(tree[2]) > 1:
-        op = '+' if tree[1] == 'sum' else '*'
-        return tree[2][0], [(op, a) for a in tree[2][1:]]
-    return None
 
 
 INLINE_NUMPY = {
@@ -501,7 +492,79 @@ class CodeWriter:
         """``tree`` as a Python expression. ``vector`` says whether it is
         evaluated for many elements at once (a conditional is then
         ``np.where``, which evaluates both branches) or for one."""
+        return self._write(tree, vector, None)
+
+    def assignment(self, target: Callable[[], str], tree: Tree, vector: bool = True, op: str = '=') -> List[str]:
+        """``target = tree`` (or ``target *= tree``, with ``op``) as Python statements;
+        ``target()`` writes the target, after the expression as it always was, so that the names
+        bound keep their order.
+
+        One statement, unless the tree holds a run of more than ``RUN_MOST`` operands -- a chain
+        of + and - or of * and /, a sum(), prod() or mean(), or a min() or max() of that many
+        arguments -- at its top or anywhere inside it: such a run is written ``RUN_MOST`` operands
+        a statement before the one that reads it, the value so far in a name of its own
+        (``_r3_0``, ``_r3_1``: a new one each time, since the first may be a number and the next
+        an array, and numba gives a name one type) and read as the first operand of the next, and
+        what is left of it stays where the run was. It is the same operations in the same order,
+        so the same number to the bit, and the target is not written before every operand is
+        read. numba works out an expression over arrays by walking down it, a few frames an
+        operator, and a sum of 390 arrays in one expression is past Python's recursion limit
+        there, whatever the sum is an operand of; Python itself compiles a run of thousands, and
+        no more than 200 brackets inside one another, which a min() of as many arguments is.
+
+        A run inside a branch of a conditional worked out for one element stays in its
+        expression: Python works out one branch of that, and a statement before it would work the
+        run out whichever is taken. A run of numbers needs no statements for numba (it compiles
+        one of 400); a min() or max() of more than 200 arguments there is still more brackets
+        than Python reads."""
+        before: List[str] = []
+        expr = self._write(tree, vector, before)
+        return [*before, f'{target()} {op} {expr}']
+
+    def _write(self, tree: Tree, vector: bool, before: Optional[List[str]]) -> str:
+        """``tree`` as a Python expression, the statements that have to be worked out before it
+        added to ``before`` (``assignment``); with None there are none, and the expression is all
+        of it."""
+        lazy = 0   # how many branches of one-element conditionals the walk is inside
+
+        def folded(operands: List[str], ops: Optional[List[str]], fn: str = '') -> str:
+            """The operands of a run joined by their operators in one pair of brackets, ``ops``
+            the operator before each one after the first, or as the arguments of ``fn``, a call
+            in a call. A run, ((a + b) - c) + d, is written a + b - c + d and not with a pair of
+            brackets for every operator: Python groups it from the left, as the tree does, so it
+            is the same operations in the same order and the same number to the bit, and a sum of
+            several hundred terms is not that many brackets deep. One of more than ``RUN_MOST``
+            operands is written that many a statement where it may be (``assignment``)."""
+            def written(taken: List[str], taken_ops: List[str]) -> str:
+                if not fn:
+                    parts = [taken[0]]
+                    for o, operand in zip(taken_ops, taken[1:]):
+                        parts.append(o)
+                        parts.append(operand)
+                    return f'({" ".join(parts)})'
+                out = taken[0]
+                for operand in taken[1:]:
+                    out = f'{fn}({out}, {operand})'
+                return out
+
+            signs = ops if ops is not None else [''] * (len(operands) - 1)
+            if before is None or lazy or len(operands) <= RUN_MOST:
+                return written(operands, signs)
+            stem = f'_r{self._runs}'
+            self._runs += 1
+            taken, taken_ops, n = [operands[0]], [], 0
+            for o, operand in zip(signs, operands[1:]):
+                if len(taken) == RUN_MOST:
+                    name = f'{stem}_{n}'
+                    n += 1
+                    before.append(f'{name} = {written(taken, taken_ops)}')
+                    taken, taken_ops = [name], []
+                taken.append(operand)
+                taken_ops.append(o)
+            return written(taken, taken_ops)
+
         def walk(t: Tree) -> str:
+            nonlocal lazy
             k = t[0]
             if k == 'leaf':
                 return self.leaf(t[1])
@@ -510,18 +573,11 @@ class CodeWriter:
             if k == 'bin':
                 op = t[1]
                 if op in RUNS:
-                    # A run, ((a + b) - c) + d, is written a + b - c + d inside one pair of brackets and
-                    # not with a pair for every operator: Python groups it from the left, as the tree
-                    # does, so it is the same operations in the same order and the same number to the
-                    # bit, and a sum of several hundred terms is not that many brackets deep -- of which
-                    # Python reads no more than 200 ("too many nested parentheses"). The names are bound
-                    # in the order they were, the first operand's first.
+                    # The names are bound in the order they were, the first operand's first.
                     first, rights = run_of(t)
-                    parts = [walk(first)]
-                    for o, right in rights:
-                        parts.append(o)
-                        parts.append(walk(right))
-                    return f'({" ".join(parts)})'
+                    operands = [walk(first)]
+                    operands += [walk(right) for _, right in rights]
+                    return folded(operands, [o for o, _ in rights])
                 a = walk(t[2])
                 b = walk(t[3])
                 if op == '^':
@@ -540,10 +596,14 @@ class CodeWriter:
                 raise ValueError(f"Cannot emit operator '{op}'")
             if k == 'cond':
                 test = walk(t[1])
+                if vector:
+                    a = walk(t[2])
+                    b = walk(t[3])
+                    return f'np.where({test} != 0, {a}, {b})'
+                lazy += 1
                 a = walk(t[2])
                 b = walk(t[3])
-                if vector:
-                    return f'np.where({test} != 0, {a}, {b})'
+                lazy -= 1
                 return f'({a} if {test} != 0 else {b})'
             if k == 'call':
                 key = t[1]
@@ -560,17 +620,15 @@ class CodeWriter:
                 if key == 'not':
                     return f'(({args[0]} == 0) * 1.0)'
                 if key in ('min', 'max'):
-                    fn = 'np.minimum' if key == 'min' else 'np.maximum'
-                    out = args[0]
-                    for a in args[1:]:
-                        out = f'{fn}({out}, {a})'
-                    return out if len(args) > 1 else f'(+{out})'
+                    if len(args) == 1:
+                        return f'(+{args[0]})'
+                    return folded(args, None, 'np.minimum' if key == 'min' else 'np.maximum')
                 if key == 'sum':
-                    return f'({" + ".join(args)})'
+                    return folded(args, ['+'] * (len(args) - 1))
                 if key == 'prod':
-                    return f'({" * ".join(args)})'
+                    return folded(args, ['*'] * (len(args) - 1))
                 if key == 'mean':
-                    return f'(({" + ".join(args)}) / {len(args)})'
+                    return f'({folded(args, ["+"] * (len(args) - 1))} / {len(args)})'
                 return f'{self.function(key)}({", ".join(args)})'
             if k == 'tab':
                 leaf = t[1]
@@ -581,42 +639,6 @@ class CodeWriter:
             raise ValueError(k)
 
         return walk(tree)
-
-    def assignment(self, target: Callable[[], str], tree: Tree, vector: bool = True) -> List[str]:
-        """``target = tree`` as Python statements; ``target()`` writes the target, after the
-        expression as it always was, so that the names bound keep their order.
-
-        One statement, unless the tree is a run of more than ``RUN_MOST`` operands
-        (``statement_run``): that one is written ``RUN_MOST`` operands a statement, the value so
-        far in a name of its own (``_r3_0``, ``_r3_1``: a new one each time, since the first may
-        be a number and the next an array, and numba gives a name one type) and read as the first
-        operand of the next, the last of them the assignment itself -- the same operations in the
-        same order, so the same number to the bit, and the target is not written before every
-        operand is read. numba works out an expression over arrays by walking down it, a few
-        frames an operator, and a sum of 390 arrays in one expression is past Python's recursion
-        limit there; Python itself compiles a run of thousands. A long run that is an operand of
-        something else stays in its expression."""
-        run = statement_run(tree)
-        if run is None or len(run[1]) < RUN_MOST:
-            expr = self.expression(tree, vector=vector)
-            return [f'{target()} = {expr}']
-        first, rights = run
-        operands = [self.expression(first, vector=vector)]
-        operands += [self.expression(right, vector=vector) for _, right in rights]
-        to = target()
-        stem = f'_r{self._runs}'
-        self._runs += 1
-        lines: List[str] = []
-        parts = [operands[0]]
-        for k, (o, _) in enumerate(rights, start=1):
-            if (len(parts) + 1) // 2 == RUN_MOST:
-                name = f'{stem}_{len(lines)}'
-                lines.append(f'{name} = ({" ".join(parts)})')
-                parts = [name]
-            parts.append(o)
-            parts.append(operands[k])
-        lines.append(f'{to} = ({" ".join(parts)})')
-        return lines
 
     def index_array(self, index: Any) -> str:
         return self.bind(np.asarray(index, dtype=np.int64))

@@ -89,10 +89,12 @@ def peaked(**sim: Any) -> kp.Model:
     return m
 
 
-def summed(terms: int = 400, n: int = 8, **sim: Any) -> kp.Model:
-    """n compartments of two radionuclides each, and an expression that adds them up over and
-    over, ``terms`` operands in all, read by a transfer's rate: one statement over arrays with
-    that many operands."""
+def summed(terms: int = 400, few: int = 70, n: int = 8, **sim: Any) -> kp.Model:
+    """n compartments of two radionuclides each, and expressions that add them up over and over:
+    ``terms`` operands inside a product, and ``few``, more than a statement takes, by themselves
+    and as the arguments of a max(), all read by a transfer's rate -- statements over arrays with
+    that many operands. (One expression of 400: numba needs 12 s for one, 51 s for two and 103 s
+    for three in a model.)"""
     m = kp.Model.new('Summed')
     settings(m, sim, end_time=10, output_points=6, rtol=1e-6, abstol=1e-10)
     m.add_nuclides(['Cs-137', 'Sr-90'])
@@ -101,9 +103,12 @@ def summed(terms: int = 400, n: int = 8, **sim: Any) -> kp.Model:
         m.add_compartment(f'A{i}', initial=str(i + 1))
         m[f'A{i}'].set_value(str(2 * i + 1), at='Sr-90')
         m.add_transfer(f'A{i}', None, rate=f'k * {i + 1}')
-    m.add_expression('Total', ' + '.join(f'A{i % n}' for i in range(terms)))
+    blocks = [f'A{i % n}' for i in range(terms)]
+    m.add_expression('Twice', '2 * (' + ' + '.join(blocks) + ')')
+    m.add_expression('Total', ' + '.join(blocks[:few]))
+    m.add_expression('Largest', 'max(' + ', '.join(blocks[:few]) + ')')
     m.add_compartment('B')
-    m.add_transfer('A0', 'B', rate=f'k * Total / {terms * n}')
+    m.add_transfer('A0', 'B', rate=f'k * (Twice / 2 + Total + Largest) / {(terms + few) * n + n}')
     return m
 
 
@@ -446,14 +451,20 @@ class Identical(unittest.TestCase):
     def test_a_sum_of_hundreds_of_arrays(self) -> None:
         # numba works out an expression over arrays by walking down it, and one of 400 operands
         # was past Python's recursion limit there (the model then ran on the Python path, or not
-        # at all where the compiled one was asked for): such a statement is several now
-        # (``CodeWriter.assignment``), of the same additions in the same order.
+        # at all where the compiled one was asked for), by itself or as an operand of something
+        # else: such a sum is several statements now (``CodeWriter.assignment``), of the same
+        # additions in the same order, and so is a min() or max() of many arguments.
         a, b = self.same(summed().project())
         columns = [np.asarray(a[f'A{i} [Sr-90]']) for i in range(8)]
-        total = columns[0]
+        total = largest = columns[0]
         for i in range(1, 400):
             total = total + columns[i % 8]
-        self.assertTrue(np.array_equal(np.asarray(b['Total [Sr-90]']), total))
+            if i < 70:
+                largest = np.maximum(largest, columns[i % 8])
+            if i == 69:
+                self.assertTrue(np.array_equal(np.asarray(b['Total [Sr-90]']), total))
+        self.assertTrue(np.array_equal(np.asarray(b['Twice [Sr-90]']), 2 * total))
+        self.assertTrue(np.array_equal(np.asarray(b['Largest [Sr-90]']), largest))
 
     def test_powers_as_numpy_takes_them_and_the_c_librarys_tanh(self) -> None:
         for solver in ('ndf', 'ros23', 'dp45'):

@@ -561,14 +561,10 @@ def write_statements(writer: CodeWriter, stmts: Sequence[Stmt], indent: str = ' 
         if s.code is not None:
             lines.extend(indent + line for line in s.code.split('\n'))
             continue
-        vector = s.width > 1
-        if s.multiply:
-            expr = writer.expression(s.tree, vector=vector)
-            lines.append(f'{indent}{s.array}[{writer.index(s.out)}] *= {expr}')
-        else:
-            # A long run is several statements (``assignment``).
-            written = writer.assignment(lambda s=s: f'{s.array}[{writer.index(s.out)}]', s.tree, vector=vector)
-            lines.extend(indent + line for line in written)
+        # More than one statement where the tree holds a long run (``assignment``).
+        written = writer.assignment(lambda s=s: f'{s.array}[{writer.index(s.out)}]', s.tree, vector=s.width > 1,
+                                    op='*=' if s.multiply else '=')
+        lines.extend(indent + line for line in written)
     return lines
 
 

@@ -1622,22 +1622,41 @@ frames an operator, and that sum of 390 arrays in one expression was past
 Python's recursion limit inside numba (`RecursionError`; one of 303 arrays was
 not, and a sum of 400 numbers, which is no expression over arrays, compiled).
 A run asked to compile failed, and one left to choose (`compiled='auto'`) ran
-in Python and said so. So a statement that is a run of more than 64 operands
-(`RUN_MOST`), or a `sum()` or `prod()` of that many arguments, is written as
-several statements (`CodeWriter.assignment`, which `write_statements` calls
-for every statement that is not a multiplication into its target): 64 operands
-each, the value so far in a local name of its own and read as the first
-operand of the next, and the target written once, by the last. The names are
-new for each statement (`_r3_0`, `_r3_1`), since the first may be a number and
-the next an array and numba gives a name one type; and the value is not kept
-in the target, as suggested above for JavaScript, so that nothing has to be
-known about whether an operand reads it. It is the same operations in the same
-order: the compiled run of such a model is the Python path's to the bit, as
-every other is. How many operands a statement takes does not change the time
-numba needs, 12 s for a sum of 400 arrays with 16, 32, 64 or 127 of them a
-statement. A long run that is an operand of something else, `2 * (a + b +
-...)`, stays in its expression, and is past numba at the same length as
-before: such a model runs on the Python path.
+in Python and said so. So a run of more than 64 operands (`RUN_MOST`) is
+written as several statements (`CodeWriter.assignment`, which
+`write_statements` calls for every statement): 64 operands each, the value so
+far in a local name of its own and read as the first operand of the next, all
+of them before the statement that reads the run, and what is left of the run,
+64 operands at most, where it was. The names are new each time (`_r3_0`,
+`_r3_1`), since the first may be a number and the next an array and numba
+gives a name one type; and the value is not kept in the target, as suggested
+above for JavaScript, so that nothing has to be known about whether an operand
+reads it. It is the same operations in the same order: the compiled run of
+such a model is the Python path's to the bit, as every other is.
+
+The run may be the whole statement or an operand of anything in it -- `2 * (a
++ b + ...)`, the argument of a function, a branch of a conditional over many
+elements, which is `np.where` and works both branches out anyway: numba walks
+down the whole expression, so a sum that is one bracket inside a product was
+as far past it as the sum by itself, and at first only the statement that was
+a run was split. A `sum()`, a `prod()` and the sum of a `mean()` are such
+runs. So are a `min()` and a `max()`, written as a call in a call with an
+argument each, which brought the first limit back: more than 200 arguments
+were more brackets than Python reads, on the Python path too. They are written
+64 arguments a statement in the same way.
+
+One place is left out: a branch of a conditional worked out for one element,
+`a if test else b`. Python works out the branch it takes and no other, and a
+statement before it would work the run out either way (and raise what it
+raises). A sum there needs nothing, being numbers; a `min()` or `max()` of
+more than 200 arguments there is still "too many nested parentheses".
+
+How many operands a statement takes does not change the time numba needs: 12 s
+for a sum of 400 arrays with 16, 32, 64 or 127 of them a statement. What does
+is how much of it there is in one model, and more than in proportion: 12 s
+with one expression of 400 arrays, 51 s with two and 103 s with three, each of
+them 12 s by itself. No example has a run that long, and the source written
+for each of them is what it was.
 
 ### The statement ceiling, re-measured
 

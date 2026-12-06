@@ -120,6 +120,9 @@ class Running(unittest.TestCase):
             m.add_transfer(f'A{i}', None, rate='k')
         m.add_expression('Total', ' + '.join(f'A{i}' for i in range(n)))
         m.add_expression('Mixed', ' - '.join(f'A{i} * k / 2' for i in range(n)))
+        # And a max() of 400 blocks, a call in a call 399 deep, which was too many brackets too.
+        m.add_expression('Largest', 'max(' + ', '.join(f'A{i}' for i in range(n)) + ')')
+        m.add_expression('Smallest', '2 * min(' + ', '.join(f'A{i}' for i in reversed(range(n))) + ')')
         res = m.run(compiled=False)
         decayed = np.exp(-0.1 * res.t)
         self.assertTrue(np.allclose(res['Total'], n * (n + 1) / 2 * decayed, rtol=1e-6))
@@ -133,6 +136,8 @@ class Running(unittest.TestCase):
             mixed = mixed - c * 0.1 / 2
         self.assertTrue(np.array_equal(res['Total'], total))
         self.assertTrue(np.array_equal(res['Mixed'], mixed))
+        self.assertTrue(np.array_equal(res['Largest'], columns[-1]))
+        self.assertTrue(np.array_equal(res['Smallest'], 2 * columns[0]))
 
     def test_a_chain_is_written_as_python_groups_it(self) -> None:
         # The brackets left out are those Python reads into a chain anyway: a chain of + and -, or
@@ -177,9 +182,9 @@ class Running(unittest.TestCase):
                     else v / values[i]
             return v
 
-        def worked_out(lines: List[str]) -> float:
-            x = [float('nan')]
-            exec('\n'.join(lines), {}, {'x': x})
+        def worked_out(lines: List[str], start: float = float('nan')) -> float:
+            x = [start]
+            exec('\n'.join(lines), {'np': np}, {'x': x})
             return x[0]
 
         def operands(line: str) -> int:
@@ -208,10 +213,59 @@ class Running(unittest.TestCase):
                 lines = writer.assignment(lambda: 'x[0]', ('call', key, [k(v) for v in values[:n]]), vector=False)
                 self.assertEqual([operands(line) for line in lines], [RUN_MOST, 6])
                 self.assertEqual(worked_out(lines), folded(n, ops))
-        # A long chain inside something else stays in its expression.
-        inside = writer.assignment(lambda: 'x[0]', ('neg', chain(len(values), '+')), vector=False)
-        self.assertEqual(len(inside), 1)
-        self.assertEqual(worked_out(inside), -folded(len(values), '+'))
+        # A long chain inside something else is written before the statement that reads it, and what
+        # is left of it stays where the chain was: numba walks down the whole expression, whatever
+        # the chain is an operand of. So with a mean(), which is a sum divided, and where a
+        # statement multiplies into its target.
+        long = len(values)
+        total = folded(long, '+')
+        greater = ('bin', '>', chain(long, '+'), k(0.0))
+        for name, tree, vector, value in (
+                ('negated', ('neg', chain(long, '+')), False, -total),
+                ('doubled', ('bin', '*', k(2.0), chain(long, '+-+')), False, 2.0 * folded(long, '+-+')),
+                ('an argument', ('call', 'exp', [('neg', chain(long, '+'))]), True, np.exp(-total)),
+                ('a mean', ('call', 'mean', [k(v) for v in values]), False, total / long),
+                ('a condition', ('cond', greater, k(1.0), k(2.0)), False, 1.0),
+                ('a branch, many elements at once', ('cond', k(0.0), k(1.0), chain(long, '+')), True, total)):
+            with self.subTest(name=name):
+                lines = writer.assignment(lambda: 'x[0]', tree, vector=vector)
+                self.assertEqual([operands(line) for line in lines[:-1]], [RUN_MOST] * 3)
+                self.assertEqual(sum('x[0]' in line for line in lines), 1)
+                self.assertTrue(lines[-1].startswith('x[0] = '))
+                self.assertEqual(worked_out(lines), value)
+        times = writer.assignment(lambda: 'x[0]', chain(long, '+'), vector=False, op='*=')
+        self.assertEqual([operands(line) for line in times[:-1]], [RUN_MOST] * 3)
+        self.assertTrue(times[-1].startswith('x[0] *= (_r'))
+        self.assertEqual(worked_out(times, 3.0), 3.0 * total)
+        # Not in a branch of a conditional worked out for one element: Python works out the branch
+        # it takes and no other, and a statement before it would work the chain out either way.
+        branch = writer.assignment(lambda: 'x[0]', ('cond', k(1.0), k(1.0), chain(long, '+')), vector=False)
+        self.assertEqual(len(branch), 1)
+        self.assertEqual(worked_out(branch), 1.0)
+        # And an expression asked for by itself is all of it.
+        self.assertNotIn('_r', writer.expression(('neg', chain(long, '+')), vector=False))
+
+    def test_a_min_or_max_of_many_arguments_is_written_as_several_statements(self) -> None:
+        # A min() or max() is written as a call in a call, an argument each, and one of more than
+        # 200 arguments was more brackets than Python reads ("too many nested parentheses"): it is
+        # written RUN_MOST arguments a statement, as a long chain is.
+        from kompartment.engine.codegen import RUN_MOST, CodeWriter, Leaf
+        values = [float((37 * i) % 251) - 100.5 for i in range(250)]
+        writer = CodeWriter()
+        for key, call, value in (('min', 'np.minimum(', min(values)), ('max', 'np.maximum(', max(values))):
+            with self.subTest(key=key):
+                tree = ('call', key, [('leaf', Leaf('K', v)) for v in values])
+                lines = writer.assignment(lambda: 'x[0]', ('neg', tree), vector=False)
+                # 64 arguments, then the value so far and 63 more each time: 64 + 63 + 63 + 60.
+                self.assertEqual([line.count(call) for line in lines], [RUN_MOST - 1] * 3 + [60])
+                self.assertTrue(lines[-1].startswith(f'x[0] = (-{call}'))
+                x = [float('nan')]
+                exec('\n'.join(lines), {'np': np}, {'x': x})
+                self.assertEqual(x[0], -value)
+                few = writer.assignment(lambda: 'x[0]', ('call', key, tree[2][:RUN_MOST]), vector=False)
+                self.assertEqual(len(few), 1)
+                one = writer.expression(('call', key, tree[2][:1]), vector=False)
+                self.assertEqual(one, f'(+{writer.number(values[0])})')
 
     def test_values_at_the_start(self) -> None:
         m = two_boxes()
