@@ -112,6 +112,23 @@ def summed(terms: int = 400, few: int = 70, n: int = 8, **sim: Any) -> kp.Model:
     return m
 
 
+def chosen(terms: int = 250, n: int = 8, **sim: Any) -> kp.Model:
+    """n compartments and a conditional worked out for one element, with a max() of ``terms``
+    arguments in one branch and a sum of as many operands in the other, read by a transfer's
+    rate: a conditional that is written as a statement."""
+    m = kp.Model.new('Chosen')
+    settings(m, sim, end_time=10, output_points=11, rtol=1e-6, abstol=1e-10)
+    m.add_parameter('k', 0.1)
+    for i in range(n):
+        m.add_compartment(f'A{i}', initial=str(i + 1))
+        m.add_transfer(f'A{i}', None, rate=f'k * {i + 1}')
+    blocks = [f'A{i % n}' for i in range(terms)]
+    m.add_expression('Chosen', f'if(time > 5, max({", ".join(blocks)}), ({" + ".join(blocks)}) / {terms})')
+    m.add_compartment('B')
+    m.add_transfer('A0', 'B', rate=f'k * Chosen / {n}')
+    return m
+
+
 def blowup(**sim: Any) -> kp.Model:
     """A = 1/(2 - t): no step size gets past t = 2."""
     m = kp.Model.new('Blow-up')
@@ -465,6 +482,18 @@ class Identical(unittest.TestCase):
                 self.assertTrue(np.array_equal(np.asarray(b['Total [Sr-90]']), total))
         self.assertTrue(np.array_equal(np.asarray(b['Twice [Sr-90]']), 2 * total))
         self.assertTrue(np.array_equal(np.asarray(b['Largest [Sr-90]']), largest))
+
+    def test_a_long_max_in_a_branch_for_one_element(self) -> None:
+        # A conditional worked out for one element with a max() of 250 arguments in a branch was
+        # more brackets than Python reads; it is written as an if statement with the statements of
+        # each branch in it (``CodeWriter.assignment``), which numba compiles as it is.
+        a, b = self.same(chosen().project())
+        columns = [np.asarray(a[f'A{i}']) for i in range(8)]
+        total = largest = columns[0]
+        for i in range(1, 250):
+            total = total + columns[i % 8]
+            largest = np.maximum(largest, columns[i % 8])
+        self.assertTrue(np.array_equal(np.asarray(b['Chosen']), np.where(a.t > 5, largest, total / 250)))
 
     def test_powers_as_numpy_takes_them_and_the_c_librarys_tanh(self) -> None:
         for solver in ('ndf', 'ros23', 'dp45'):

@@ -1645,11 +1645,18 @@ argument each, which brought the first limit back: more than 200 arguments
 were more brackets than Python reads, on the Python path too. They are written
 64 arguments a statement in the same way.
 
-One place is left out: a branch of a conditional worked out for one element,
+One place took more: a branch of a conditional worked out for one element,
 `a if test else b`. Python works out the branch it takes and no other, and a
 statement before it would work the run out either way (and raise what it
-raises). A sum there needs nothing, being numbers; a `min()` or `max()` of
-more than 200 arguments there is still "too many nested parentheses".
+raises), so those statements were at first left out there, which a sum of
+numbers did not need and a `min()` or `max()` of more than 200 arguments did:
+still "too many nested parentheses". Such a conditional is now written as a
+statement itself when a branch has statements: `if test:` with those of the
+one branch and its value given to a name (`_r5`), `else:` with the other's and
+its value given to the same name, and the name where the conditional was. One
+branch is worked out, as before, and a conditional inside a branch is an `if`
+inside the `if`. A conditional with no long run in either branch is the
+expression it always was -- every one in the examples.
 
 How many operands a statement takes does not change the time numba needs: 12 s
 for a sum of 400 arrays with 16, 32, 64 or 127 of them a statement. What does

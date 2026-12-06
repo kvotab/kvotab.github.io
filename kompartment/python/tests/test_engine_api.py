@@ -123,6 +123,8 @@ class Running(unittest.TestCase):
         # And a max() of 400 blocks, a call in a call 399 deep, which was too many brackets too.
         m.add_expression('Largest', 'max(' + ', '.join(f'A{i}' for i in range(n)) + ')')
         m.add_expression('Smallest', '2 * min(' + ', '.join(f'A{i}' for i in reversed(range(n))) + ')')
+        # And one in a branch of a conditional, which is worked out with its branch.
+        m.add_expression('Late', 'if(time > 5, max(' + ', '.join(f'A{i}' for i in range(n)) + '), -1)')
         res = m.run(compiled=False)
         decayed = np.exp(-0.1 * res.t)
         self.assertTrue(np.allclose(res['Total'], n * (n + 1) / 2 * decayed, rtol=1e-6))
@@ -138,6 +140,8 @@ class Running(unittest.TestCase):
         self.assertTrue(np.array_equal(res['Mixed'], mixed))
         self.assertTrue(np.array_equal(res['Largest'], columns[-1]))
         self.assertTrue(np.array_equal(res['Smallest'], 2 * columns[0]))
+        self.assertEqual(res.t.tolist(), [0.0, 2.5, 5.0, 7.5, 10.0])
+        self.assertTrue(np.array_equal(res['Late'], np.where(res.t > 5, columns[-1], -1.0)))
 
     def test_a_chain_is_written_as_python_groups_it(self) -> None:
         # The brackets left out are those Python reads into a chain anyway: a chain of + and -, or
@@ -237,13 +241,72 @@ class Running(unittest.TestCase):
         self.assertEqual([operands(line) for line in times[:-1]], [RUN_MOST] * 3)
         self.assertTrue(times[-1].startswith('x[0] *= (_r'))
         self.assertEqual(worked_out(times, 3.0), 3.0 * total)
-        # Not in a branch of a conditional worked out for one element: Python works out the branch
-        # it takes and no other, and a statement before it would work the chain out either way.
-        branch = writer.assignment(lambda: 'x[0]', ('cond', k(1.0), k(1.0), chain(long, '+')), vector=False)
-        self.assertEqual(len(branch), 1)
-        self.assertEqual(worked_out(branch), 1.0)
         # And an expression asked for by itself is all of it.
         self.assertNotIn('_r', writer.expression(('neg', chain(long, '+')), vector=False))
+
+    def test_a_long_chain_in_a_branch_for_one_element_is_worked_out_with_its_branch(self) -> None:
+        # A conditional worked out for one element is ``a if test else b``, of which Python works
+        # out the branch it takes and no other, so the statements of a long chain in a branch may
+        # not go before it as they are: the conditional is then a statement, ``if test:`` with the
+        # statements of the one branch, ``else:`` with the other's, its value in a name.
+        from kompartment.engine.codegen import RUN_MOST, CodeWriter, Leaf
+        k = lambda v: ('leaf', Leaf('K', v))  # noqa: E731
+        long = 3 * RUN_MOST + 5
+
+        def chain(n: int) -> Any:
+            tree = k(1.0)
+            for i in range(1, n):
+                tree = ('bin', '+', tree, k(float(i + 1)))
+            return tree
+
+        def worked_out(lines: List[str]) -> float:
+            x = [float('nan')]
+            exec('\n'.join(lines), {'np': np}, {'x': x})
+            return x[0]
+
+        total = float(long * (long + 1) // 2)
+        writer = CodeWriter()
+        for test, value in ((1.0, total), (0.0, 7.0)):
+            with self.subTest(test=test):
+                lines = writer.assignment(lambda: 'x[0]', ('cond', k(test), chain(long), k(7.0)), vector=False)
+                self.assertEqual(lines[0], f'if {test} != 0:')
+                # The chain's three statements and the value of the branch, then the other branch.
+                self.assertTrue(all(line.startswith('    _r') for line in lines[1:5]), lines[1:5])
+                self.assertEqual(lines[5], 'else:')
+                name = lines[4].split(' = ')[0].strip()
+                self.assertEqual(lines[6:], [f'    {name} = 7.0', f'x[0] = {name}'])
+                self.assertEqual(worked_out(lines), value)
+        # The branch that is not taken is not worked out: one that cannot be -- a number divided
+        # by zero is an error to Python -- raises where it is taken and nowhere else.
+        failing = ('bin', '/', chain(long), k(0.0))
+        spared = writer.assignment(lambda: 'x[0]', ('cond', k(1.0), k(7.0), failing), vector=False)
+        self.assertEqual(worked_out(spared), 7.0)
+        with self.assertRaises(ZeroDivisionError):
+            worked_out(writer.assignment(lambda: 'x[0]', ('cond', k(0.0), k(7.0), failing), vector=False))
+        # A conditional in a branch is a statement inside the statement, and one elsewhere in the
+        # expression leaves the rest of it as it was.
+        inner = ('cond', k(0.0), k(7.0), ('neg', chain(long)))
+        nested = writer.assignment(lambda: 'x[0]', ('bin', '*', k(2.0), ('cond', k(1.0), inner, k(9.0))), vector=False)
+        self.assertEqual([line for line in nested if line.lstrip().startswith(('if ', 'else:'))],
+                         ['if 1.0 != 0:', '    if 0.0 != 0:', '    else:', 'else:'])
+        self.assertTrue(nested[-1].startswith('x[0] = (2.0 * _r'))
+        self.assertEqual(worked_out(nested), -2.0 * total)
+        # A min() or max() of many arguments in a branch, which was more brackets than Python reads.
+        values = [float((37 * i) % 251) - 100.5 for i in range(250)]
+        largest = ('call', 'max', [k(v) for v in values])
+        lines = writer.assignment(lambda: 'x[0]', ('cond', k(1.0), largest, k(7.0)), vector=False)
+        self.assertEqual(lines[0], 'if 1.0 != 0:')
+        self.assertEqual(worked_out(lines), max(values))
+        # No long chain in either branch: the expression it always was, in one statement. And an
+        # expression asked for by itself is all of it, whatever is in its branches.
+        short = ('cond', k(1.0), chain(RUN_MOST), k(7.0))
+        one = writer.assignment(lambda: 'x[0]', short, vector=False)
+        self.assertEqual(len(one), 1)
+        self.assertEqual(one[0], f'x[0] = {writer.expression(short, vector=False)}')
+        self.assertIn(' if 1.0 != 0 else 7.0)', one[0])
+        alone = writer.expression(('cond', k(1.0), chain(long), k(7.0)), vector=False)
+        self.assertNotIn('_r', alone)
+        self.assertIn(' if 1.0 != 0 else 7.0)', alone)
 
     def test_a_min_or_max_of_many_arguments_is_written_as_several_statements(self) -> None:
         # A min() or max() is written as a call in a call, an argument each, and one of more than

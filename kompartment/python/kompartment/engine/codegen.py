@@ -432,7 +432,7 @@ class CodeWriter:
         self.ns.setdefault('_pow', js_pow)
         self.ns.setdefault('_round', js_round)
         self._n = 0
-        self._runs = 0  # the long runs written so far (``assignment``)
+        self._runs = 0  # the long runs and the conditionals written as statements so far (``assignment``)
         self._funcs: Dict[str, str] = {}
 
     def bind(self, value: Any, prefix: str = '_a') -> str:
@@ -512,11 +512,13 @@ class CodeWriter:
         there, whatever the sum is an operand of; Python itself compiles a run of thousands, and
         no more than 200 brackets inside one another, which a min() of as many arguments is.
 
-        A run inside a branch of a conditional worked out for one element stays in its
-        expression: Python works out one branch of that, and a statement before it would work the
-        run out whichever is taken. A run of numbers needs no statements for numba (it compiles
-        one of 400); a min() or max() of more than 200 arguments there is still more brackets
-        than Python reads."""
+        A conditional worked out for one element is ``a if test else b``, of which Python works
+        out the branch it takes and no other, so the statements of a run inside a branch may not
+        go before it as they are. Such a conditional is written as a statement itself, ``if
+        test:`` with the statements of the one branch and its value given to a name (``_r5``),
+        ``else:`` with those of the other and its value given to the same name, and the name
+        stands where the conditional was: still one branch worked out. One with no long run in
+        either branch stays in its expression."""
         before: List[str] = []
         expr = self._write(tree, vector, before)
         return [*before, f'{target()} {op} {expr}']
@@ -525,7 +527,7 @@ class CodeWriter:
         """``tree`` as a Python expression, the statements that have to be worked out before it
         added to ``before`` (``assignment``); with None there are none, and the expression is all
         of it."""
-        lazy = 0   # how many branches of one-element conditionals the walk is inside
+        into = before   # where the statements go: ``before``, or those of the branch being written
 
         def folded(operands: List[str], ops: Optional[List[str]], fn: str = '') -> str:
             """The operands of a run joined by their operators in one pair of brackets, ``ops``
@@ -548,23 +550,25 @@ class CodeWriter:
                 return out
 
             signs = ops if ops is not None else [''] * (len(operands) - 1)
-            if before is None or lazy or len(operands) <= RUN_MOST:
+            if into is None or len(operands) <= RUN_MOST:
                 return written(operands, signs)
             stem = f'_r{self._runs}'
             self._runs += 1
-            taken, taken_ops, n = [operands[0]], [], 0
+            taken: List[str] = [operands[0]]
+            taken_ops: List[str] = []
+            n = 0
             for o, operand in zip(signs, operands[1:]):
                 if len(taken) == RUN_MOST:
                     name = f'{stem}_{n}'
                     n += 1
-                    before.append(f'{name} = {written(taken, taken_ops)}')
+                    into.append(f'{name} = {written(taken, taken_ops)}')
                     taken, taken_ops = [name], []
                 taken.append(operand)
                 taken_ops.append(o)
             return written(taken, taken_ops)
 
         def walk(t: Tree) -> str:
-            nonlocal lazy
+            nonlocal into
             k = t[0]
             if k == 'leaf':
                 return self.leaf(t[1])
@@ -600,11 +604,31 @@ class CodeWriter:
                     a = walk(t[2])
                     b = walk(t[3])
                     return f'np.where({test} != 0, {a}, {b})'
-                lazy += 1
+                if into is None:
+                    a = walk(t[2])
+                    b = walk(t[3])
+                    return f'({a} if {test} != 0 else {b})'
+                # Each branch with the statements of its own; if there are any, the conditional is
+                # a statement, so that they are worked out with their branch and not without it.
+                outer = into
+                taken: List[str] = []
+                other: List[str] = []
+                into = taken
                 a = walk(t[2])
+                into = other
                 b = walk(t[3])
-                lazy -= 1
-                return f'({a} if {test} != 0 else {b})'
+                into = outer
+                if not taken and not other:
+                    return f'({a} if {test} != 0 else {b})'
+                name = f'_r{self._runs}'
+                self._runs += 1
+                outer.append(f'if {test} != 0:')
+                outer.extend(f'    {line}' for line in taken)
+                outer.append(f'    {name} = {a}')
+                outer.append('else:')
+                outer.extend(f'    {line}' for line in other)
+                outer.append(f'    {name} = {b}')
+                return name
             if k == 'call':
                 key = t[1]
                 args = [walk(a) for a in t[2]]
