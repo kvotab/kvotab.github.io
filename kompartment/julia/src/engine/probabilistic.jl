@@ -718,9 +718,9 @@ end
 
 """
 The row of a run on its own times (spacing `both`) that each output time was
-reported at: the nearest to it, which is the time itself unless a step within
-the run's merging tolerance (1e-9 of it, `merge_steps`) came first and took its
-place.
+reported at: the nearest to it, which is the time itself unless an output time
+before it is within the run's merging tolerance of it (1e-9 of it,
+`merge_steps`) and is the row of both.
 """
 function _pb_grid_rows(t::AbstractVector{Float64}, grid::Vector{Float64})
     rows = ones(Int, length(grid))

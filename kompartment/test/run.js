@@ -8575,6 +8575,52 @@ test('output times can be a list of series, or the solver’s own steps', async 
 	// A step landing on a specified time is one row, not two.
 	assert(new Set(Array.from(merged.t)).size === merged.t.length, 'a time appears twice');
 
+	// And a time asked for is in the merged output itself, not the step nearest
+	// to it. A rate that is a table read at the clock steps up at 61,900 years,
+	// and the solver closes on that time with ever shorter steps, the last of
+	// them within the merging tolerance of it. The row kept was that step: the
+	// state of the time with the rate of before it, so the run had no row at
+	// the time asked for, and none with the top of the release, which is at
+	// that time. The model of a repository that thaws lost the top of its
+	// pulse this way, and what was summed over several such runs had a value
+	// read between the step before and the one after instead.
+	const T = 61900;
+	const asked = [0, 1000, T * (1 - 1e-7), T, T + 50, 1e5];
+	const thaw = (spacing) => run({
+		simulation: {
+			start_time: 0, end_time: 1e5, output_points: 250, spacing, solver: 'ndf',
+			rtol: 1e-3, abstol: 1e-3, time_unit: 'year',
+			output_times: [{ kind: 'times', times: asked }], switch_times: [T],
+		},
+		compartments: [
+			{ name: 'A', initial: '1e12', unit: 'Bq', index_lists: [] },
+			{ name: 'B', initial: '0', unit: 'Bq', index_lists: [] },
+		],
+		transfers: [{ name: 'out', from: 'A', to: 'B', rate: 'k', multiply_by_donor: true, index_lists: [] }],
+		expressions: [{ name: 'release', equation: 'k * A', unit: '', index_lists: [] }],
+		lookups: [{
+			name: 'k', unit: '1/year', interpolation: 'below', cyclic: false,
+			points: [[0, 0], [T, 1000], [1e5, 1000]], index_lists: [],
+		}],
+	});
+	const justBefore = (t) => Array.from(t).filter((v) => v < T && T - v <= T * 1e-9);
+	// What makes this a test: without such a step it would show nothing.
+	assert(justBefore(thaw('solver').t).length > 0,
+		'no step of the solver ends within 1e-9 of the switch before it, so nothing is tested here');
+	const thawed = thaw('both');
+	for (const time of asked) {
+		assert(Array.from(thawed.t).includes(time), `the time ${time} that was asked for is not in the merged output`);
+	}
+	assert(!justBefore(thawed.t).length, `a step is a row beside the time asked for: ${justBefore(thawed.t)}`);
+	for (let i = 1; i < thawed.t.length; i++) {
+		assert(thawed.t[i] > thawed.t[i - 1], `merged times not increasing at ${i}`);
+	}
+	const at = Array.from(thawed.t).indexOf(T);
+	const release = thawed.series(thawed.outputs().find((o) => o.block === 'release'));
+	close(release[at], 1e15, 1e-6, 'the release at the switch time');
+	assert(release[at - 1] === 0 && release.slice(at + 1).every((v) => v < release[at]),
+		`the top of the release is not at the switch time: ${release[at - 1]}, ${release[at]}, ${release[at + 1]}`);
+
 	// A model with nothing to integrate has no steps to report, so it falls
 	// back to the grid rather than to two points.
 	const algebraic = run({

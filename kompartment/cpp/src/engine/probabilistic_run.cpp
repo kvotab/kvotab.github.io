@@ -171,8 +171,8 @@ void take(Held<T>& values, Results& res, const std::vector<Json>& kept, const Ta
 }
 
 /// The row of a run on its own times (spacing `both`) that each output time was reported at:
-/// the nearest to it, which is the time itself unless a step within the run's merging
-/// tolerance (1e-9 of it, `merge_steps`) came first and took its place.
+/// the nearest to it, which is the time itself unless an output time before it is within the
+/// run's merging tolerance of it (1e-9 of it, `merge_steps`) and is the row of both.
 std::vector<std::size_t> grid_rows(const std::vector<double>& t, const std::vector<double>& grid) {
     std::vector<std::size_t> rows(grid.size(), 0);
     if (t.empty()) return rows;

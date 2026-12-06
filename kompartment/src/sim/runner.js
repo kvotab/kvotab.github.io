@@ -754,25 +754,43 @@ function fromSteps(steps, solution) {
  * Ecolego's "Produce additional output": the times somebody asked for, plus
  * every step the solver took on the way between them. Merged rather than
  * concatenated, because the two sets meet -- a step landing on a grid point
- * would otherwise be two rows for one time -- and the states at a shared time
- * are the same state either way, so the first of them wins.
+ * would otherwise be two rows for one time.
+ *
+ * Two rows within 1e-9 of their time are one time and one row. Where one of
+ * them was asked for and the other is a step, the one asked for is the row,
+ * whichever came first: a solver closes on a time where the model switches
+ * with ever shorter steps, the last of them nearer to it than that, and the
+ * row somebody asked for is the one at the time itself, where a table read at
+ * the clock has the value it has from then on -- the step before it has the
+ * same state, and the value the table had until then. Of two steps, or of two
+ * times asked for, the first is the row.
  */
 function mergeSteps(solution, steps) {
 	const t = [];
 	const y = [];
 	let i = 0;
 	let j = 0;
-	const push = (tv, yv) => {
+	// Whether the last row is a time that was asked for.
+	let asked = false;
+	const push = (tv, yv, wanted) => {
 		const last = t[t.length - 1];
 		// The same tolerance the series combiner uses, for the same reason.
-		if (last !== undefined && Math.abs(tv - last) <= Math.abs(last || tv) * 1e-9) return;
+		if (last !== undefined && Math.abs(tv - last) <= Math.abs(last || tv) * 1e-9) {
+			if (wanted && !asked) {
+				t[t.length - 1] = tv;
+				y[y.length - 1] = yv;
+				asked = true;
+			}
+			return;
+		}
 		t.push(tv);
 		y.push(yv);
+		asked = wanted;
 	};
 	while (i < solution.t.length || j < steps.t.length) {
 		const a = i < solution.t.length ? solution.t[i] : Infinity;
 		const b = j < steps.t.length ? steps.t[j] : Infinity;
-		if (a <= b) { push(a, solution.y[i]); i++; } else { push(b, steps.y[j]); j++; }
+		if (a <= b) { push(a, solution.y[i], true); i++; } else { push(b, steps.y[j], false); j++; }
 	}
 	return {
 		...solution,

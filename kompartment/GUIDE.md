@@ -3712,7 +3712,7 @@ vertical line and nothing else.
 | **Linear** | one even series over the run |
 | **Several series…** | a list of series, combined: a geometric one for the run, an even one for its first year, and any times written out by hand |
 | **The solver's own points** | no grid at all — the result is reported at every step the solver took |
-| **Series and the solver's points** | both of those, merged |
+| **Series and the solver's points** | both of those, merged: a step within a billionth of a saved time is not a row beside it, and the row is at the saved time itself |
 
 ### A list of series
 

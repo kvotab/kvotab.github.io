@@ -72,6 +72,38 @@ const EXAMPLES = joinpath(@__DIR__, "..", "..", "..", "examples")
         end
     end
 
+    @testset "a time asked for is in the merged output itself" begin
+        # Spaced `both`, a time asked for is a row itself, not the step nearest
+        # to it (`output times can be a list of series, or the solver's own
+        # steps` in the application's test/run.js). A rate that is a table read
+        # at the clock steps up at 61,900 years, and the solver closes on that
+        # time with ever shorter steps, the last of them within the merging
+        # tolerance of it. The row kept was that step: the state of the time
+        # with the rate of before it, so the run had no row at the time asked
+        # for and none with the top of the release, which is at that time.
+        T = 61900.0
+        asked = [0.0, 1000.0, 61899.99381, T, 61950.0, 100000.0]
+        thaw(spacing) = run(K.from_json("""{"name": "Thaw", "simulation": {"start_time": 0, "end_time": 100000,
+            "output_points": 250, "spacing": "$spacing", "solver": "ndf", "rtol": 1e-3, "abstol": 1e-3, "time_unit": "year",
+            "switch_times": [61900],
+            "output_times": [{"kind": "times", "times": [0, 1000, 61899.99381, 61900, 61950, 100000]}]},
+            "compartments": [{"name": "A", "initial": "1e12"}, {"name": "B", "initial": "0"}],
+            "transfers": [{"name": "out", "from": "A", "to": "B", "rate": "k"}],
+            "expressions": [{"name": "release", "equation": "k * A"}],
+            "lookups": [{"name": "k", "interpolation": "below", "points": [[0, 0], [61900, 1000], [100000, 1000]]}]}"""))
+        just_before(t) = filter(v -> v < T && T - v <= T * 1e-9, t)
+        # What makes this a test: without such a step it would show nothing.
+        @test !isempty(just_before(thaw("solver").t))
+        res = thaw("both")
+        @test all(in(res.t), asked)
+        @test isempty(just_before(res.t))
+        @test all(diff(res.t) .> 0)
+        at = findfirst(==(T), res.t)
+        release = res["release"]
+        @test at !== nothing && abs(release[at] / 1e15 - 1) < 1e-6
+        @test at !== nothing && release[at-1] == 0 && all(release[at+1:end] .< release[at])
+    end
+
     @testset "every bundled example runs" begin
         for f in sort(filter(endswith(".json"), readdir(EXAMPLES)))
             m = K.load(joinpath(EXAMPLES, f))

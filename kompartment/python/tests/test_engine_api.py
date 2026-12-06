@@ -50,6 +50,58 @@ class Running(unittest.TestCase):
         self.assertEqual(res.stats['solver'], 'ndf')
         self.assertEqual(m.simulation.end_time, 10)  # the model itself is untouched
 
+    def test_a_time_asked_for_is_in_the_merged_output_itself(self) -> None:
+        # Spaced 'both', a run reports the times asked for and the solver's steps, and a time
+        # asked for is a row itself, not the step nearest to it. A rate that is a table read at
+        # the clock steps up at 61,900 years, and the solver closes on that time with ever
+        # shorter steps, the last of them within the merging tolerance of it. The row kept was
+        # that step: the state of the time with the rate of before it, so the run had no row at
+        # the time asked for and none with the top of the release, which is at that time.
+        T = 61900.0
+        asked = [0, 1000, T * (1 - 1e-7), T, T + 50, 100000]
+
+        def thaw(spacing: str) -> kp.Results:
+            m = kp.Model.new('Thaw')
+            m.simulation.update(end_time=100000, rtol=1e-3, abstol=1e-3, solver='ndf')
+            m.add_compartment('A', initial='1e12')
+            m.add_compartment('B')
+            m.add_lookup('k', [[0, 0], [T, 1000], [100000, 1000]], interpolation='below', unit='1/year')
+            m.add_transfer('A', 'B', rate='k')
+            m.add_expression('release', 'k * A')
+            m.simulation.add_output_series('times', times=asked)
+            m.simulation.spacing = spacing
+            m.simulation.switch_times = [T]
+            return m.run(compiled=False)
+
+        def just_before(t: np.ndarray) -> np.ndarray:
+            return t[(t < T) & (T - t <= T * 1e-9)]
+
+        # What makes this a test: without such a step it would show nothing.
+        self.assertGreater(just_before(thaw('solver').t).size, 0)
+        res = thaw('both')
+        self.assertTrue(np.isin(asked, res.t).all(), np.asarray(asked)[~np.isin(asked, res.t)])
+        self.assertEqual(just_before(res.t).size, 0)
+        self.assertTrue(np.all(np.diff(res.t) > 0))
+        at = int(np.flatnonzero(res.t == T)[0])
+        release = res['release']
+        self.assertAlmostEqual(release[at] / 1e15, 1.0, places=6)
+        self.assertEqual(release[at - 1], 0.0)
+        self.assertTrue(np.all(release[at + 1:] < release[at]))
+
+    def test_which_of_two_rows_at_one_time_is_kept(self) -> None:
+        # Two rows within 1e-9 of their time are one row: the one asked for where the other is
+        # a step, whichever came first, and the first of two steps or of two times asked for.
+        from kompartment.engine.runner import merge_steps
+        row = lambda v: np.array([float(v)])  # noqa: E731 - a state that says which row it is
+        solution = {'t': np.array([0.0, 100.0, 100.0 + 5e-8, 200.0]), 'y': [row(0), row(1), row(2), row(3)], 'stats': {}}
+        steps = {'t': [50.0, 50.0 + 1e-8, 100.0 - 4e-8, 100.0, 100.0 + 9e-8, 150.0, 200.0 - 1e-7, 200.0],
+                 'y': [row(10), row(11), row(12), row(13), row(14), row(15), row(16), row(17)], 'stride': 1, 'seen': 8}
+        merged = merge_steps(solution, steps)
+        self.assertEqual(merged['t'].tolist(), [0.0, 50.0, 100.0, 150.0, 200.0])
+        self.assertEqual([float(v[0]) for v in merged['y']], [0.0, 10.0, 1.0, 15.0, 3.0])
+        self.assertEqual(merged['stats']['points'], 5)
+        self.assertEqual(merged['stats']['solver_points'], 8)
+
     def test_values_at_the_start(self) -> None:
         m = two_boxes()
         self.assertEqual(m.values_at_start('A')['own'][0]['value'], 100.0)

@@ -540,14 +540,30 @@ def from_steps(steps: Dict[str, Any], solution: Dict[str, Any]) -> Dict[str, Any
 
 
 def merge_steps(solution: Dict[str, Any], steps: Dict[str, Any]) -> Dict[str, Any]:
+    """The times that were asked for and the collected steps, in one list (``mergeSteps``).
+
+    Two rows within 1e-9 of their time are one time and one row. Where one of
+    them was asked for and the other is a step, the one asked for is the row,
+    whichever came first: a solver closes on a time where the model switches
+    with ever shorter steps, the last of them nearer to it than that, and the
+    row somebody asked for is the one at the time itself, where a table read
+    at the clock has the value it has from then on. Of two steps, or of two
+    times asked for, the first is the row.
+    """
     t: List[float] = []
     y: List[np.ndarray] = []
+    asked = [False]  # whether the last row is a time that was asked for
 
-    def push(tv: float, yv: np.ndarray) -> None:
+    def push(tv: float, yv: np.ndarray, wanted: bool) -> None:
         if t and abs(tv - t[-1]) <= abs(t[-1] or tv) * 1e-9:
+            if wanted and not asked[0]:
+                t[-1] = tv
+                y[-1] = yv
+                asked[0] = True
             return
         t.append(tv)
         y.append(yv)
+        asked[0] = wanted
 
     i = j = 0
     st, sy = solution['t'], solution['y']
@@ -555,10 +571,10 @@ def merge_steps(solution: Dict[str, Any], steps: Dict[str, Any]) -> Dict[str, An
         a = float(st[i]) if i < len(st) else math.inf
         b = steps['t'][j] if j < len(steps['t']) else math.inf
         if a <= b:
-            push(a, sy[i])
+            push(a, sy[i], True)
             i += 1
         else:
-            push(b, steps['y'][j])
+            push(b, steps['y'][j], False)
             j += 1
     stats = dict(solution.get('stats') or {})
     stats.update(points=len(t), solver_points=steps['seen'], thinned_by=steps['stride'] if steps['stride'] > 1 else 0)

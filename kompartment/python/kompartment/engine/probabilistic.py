@@ -569,9 +569,9 @@ def _frame(project: Project, system: Any, design: Design, keep: Any, large: bool
 
 def _grid_rows(t: np.ndarray, grid: np.ndarray) -> np.ndarray:
     """The row of a run on its own times (spacing ``both``) that each output
-    time was reported at: the nearest to it, which is the time itself unless a
-    step within the run's merging tolerance (1e-9 of it, ``merge_steps``) came
-    first and took its place."""
+    time was reported at: the nearest to it, which is the time itself unless
+    an output time before it is within the run's merging tolerance of it (1e-9
+    of it, ``merge_steps``) and is the row of both."""
     t = np.asarray(t, dtype=np.float64)
     r = np.searchsorted(t, grid, side='left')
     if t.size == 0:

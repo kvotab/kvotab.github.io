@@ -4,6 +4,7 @@
 // table of the run -- every series at every output time -- compared as text,
 // with the step counts; or the message a run fails with.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -127,6 +128,49 @@ int main() {
             const std::vector<double> soil = res.series(std::string("Soil"));
             CHECK_MSG(soil.size() == 9 && soil[4] == 0 && std::fabs(soil[5] / (lake[4] / 2) - 1) < 1e-12, said + ": the soil after the event");
         }
+    }
+    // Spaced `both`, a time asked for is a row itself, not the step nearest to it (the
+    // application's test/run.js, `output times can be a list of series, or the solver's own
+    // steps`). A rate that is a table read at the clock steps up at 61,900 years, and the solver
+    // closes on that time with ever shorter steps, the last of them within the merging tolerance
+    // of it. The row kept was that step: the state of the time with the rate of before it, so
+    // the run had no row at the time asked for and none with the top of the release, which is
+    // at that time.
+    {
+        const double T = 61900;
+        const std::vector<double> asked = {0, 1000, 61899.99381, T, 61950, 100000};
+        auto thaw = [](const char* spacing) {
+            Json m = parse_json(R"json({"name": "Thaw", "simulation": {"start_time": 0, "end_time": 100000, "output_points": 250,
+                "solver": "ndf", "rtol": 1e-3, "abstol": 1e-3, "time_unit": "year", "switch_times": [61900],
+                "output_times": [{"kind": "times", "times": [0, 1000, 61899.99381, 61900, 61950, 100000]}]},
+                "compartments": [{"name": "A", "initial": "1e12"}, {"name": "B", "initial": "0"}],
+                "transfers": [{"name": "out", "from": "A", "to": "B", "rate": "k"}],
+                "expressions": [{"name": "release", "equation": "k * A"}],
+                "lookups": [{"name": "k", "interpolation": "below", "points": [[0, 0], [61900, 1000], [100000, 1000]]}]})json");
+            m["simulation"].set("spacing", Json(spacing));
+            auto project = std::make_shared<const Project>(m);
+            return run_project(project, std::make_shared<System>(project));
+        };
+        auto just_before = [T](const std::vector<double>& t) {
+            int n = 0;
+            for (double v : t) n += v < T && T - v <= T * 1e-9;
+            return n;
+        };
+        // What makes this a test: without such a step it would show nothing.
+        CHECK_MSG(just_before(thaw("solver").t) > 0, "a step of the solver ends within 1e-9 of the switch before it");
+        Results res = thaw("both");
+        for (double time : asked) {
+            CHECK_MSG(std::find(res.t.begin(), res.t.end(), time) != res.t.end(), "the time " + std::to_string(time) + " that was asked for is in the merged output");
+        }
+        CHECK_MSG(just_before(res.t) == 0, "no step is a row beside the time asked for");
+        bool rising = true;
+        for (std::size_t i = 1; i < res.t.size(); i++) rising = rising && res.t[i] > res.t[i - 1];
+        CHECK_MSG(rising, "the merged times increase");
+        const std::size_t at = static_cast<std::size_t>(std::find(res.t.begin(), res.t.end(), T) - res.t.begin());
+        const std::vector<double> release = res.series(std::string("release"));
+        bool top = at > 0 && at < release.size() && std::fabs(release[at] / 1e15 - 1) < 1e-6 && release[at - 1] == 0;
+        for (std::size_t i = at + 1; top && i < release.size(); i++) top = release[i] < release[at];
+        CHECK_MSG(top, "the top of the release is at the switch time");
     }
     set_parity(false);
     auto listed = [](const std::vector<std::string>& v) {

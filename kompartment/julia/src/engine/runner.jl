@@ -410,15 +410,33 @@ function from_steps(steps::StepCollector, solution::RunSolution)
     return RunSolution(t, y, stats)
 end
 
+"""
+The times that were asked for and the collected steps, in one list (`mergeSteps`).
+
+Two rows within 1e-9 of their time are one time and one row. Where one of them
+was asked for and the other is a step, the one asked for is the row, whichever
+came first: a solver closes on a time where the model switches with ever shorter
+steps, the last of them nearer to it than that, and the row somebody asked for
+is the one at the time itself, where a table read at the clock has the value it
+has from then on. Of two steps, or of two times asked for, the first is the row.
+"""
 function merge_steps(solution::RunSolution, steps::StepCollector)
     t = Float64[]
     y = Vector{Float64}[]
-    function push(tv, yv)
+    asked = false  # whether the last row is a time that was asked for
+    function push(tv, yv, wanted::Bool)
         if !isempty(t) && abs(tv - t[end]) <= abs(t[end] == 0 ? tv : t[end]) * 1e-9
+            if wanted && !asked
+                t[end] = tv
+                y[end] = yv
+                asked = true
+            end
             return
         end
         push!(t, tv)
         push!(y, yv)
+        asked = wanted
+        return
     end
     i = j = 1
     st, sy = solution.t, solution.y
@@ -426,10 +444,10 @@ function merge_steps(solution::RunSolution, steps::StepCollector)
         a = i <= length(st) ? st[i] : Inf
         b = j <= length(steps.t) ? steps.t[j] : Inf
         if a <= b
-            push(a, sy[i])
+            push(a, sy[i], true)
             i += 1
         else
-            push(b, steps.y[j])
+            push(b, steps.y[j], false)
             j += 1
         end
     end

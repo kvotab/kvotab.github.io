@@ -142,20 +142,35 @@ RunSolution from_steps(const StepCollector& steps, const RunSolution& solution) 
     return out;
 }
 
+// The times that were asked for and the collected steps, in one list (`mergeSteps`). Two rows
+// within 1e-9 of their time are one time and one row. Where one of them was asked for and the
+// other is a step, the one asked for is the row, whichever came first: a solver closes on a time
+// where the model switches with ever shorter steps, the last of them nearer to it than that, and
+// the row somebody asked for is the one at the time itself, where a table read at the clock has
+// the value it has from then on. Of two steps, or of two times asked for, the first is the row.
 RunSolution merge_steps(const RunSolution& solution, const StepCollector& steps) {
     RunSolution out;
-    auto push = [&](double tv, const Vec& yv) {
-        if (!out.t.empty() && std::fabs(tv - out.t.back()) <= std::fabs(out.t.back() == 0 ? tv : out.t.back()) * 1e-9) return;
+    bool asked = false;  // whether the last row is a time that was asked for
+    auto push = [&](double tv, const Vec& yv, bool wanted) {
+        if (!out.t.empty() && std::fabs(tv - out.t.back()) <= std::fabs(out.t.back() == 0 ? tv : out.t.back()) * 1e-9) {
+            if (wanted && !asked) {
+                out.t.back() = tv;
+                out.y.back() = yv;
+                asked = true;
+            }
+            return;
+        }
         out.t.push_back(tv);
         out.y.push_back(yv);
+        asked = wanted;
     };
     std::size_t i = 0, j = 0;
     const double inf = std::numeric_limits<double>::infinity();
     while (i < solution.t.size() || j < steps.t.size()) {
         double a = i < solution.t.size() ? solution.t[i] : inf;
         double b = j < steps.t.size() ? steps.t[j] : inf;
-        if (a <= b) push(a, solution.y[i++]);
-        else push(b, steps.y[j++]);
+        if (a <= b) push(a, solution.y[i++], true);
+        else push(b, steps.y[j++], false);
     }
     out.stats = solution.stats.shallow();
     out.stats.set("points", Json(static_cast<long long>(out.t.size())));
