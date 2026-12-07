@@ -49,6 +49,8 @@
              { op: 'strided', file, path, stride, k, n }  flat[t * stride + k], t < n: one realisation
     x        { op: 'time', file }                         /time, flat
              { op: 'timeStrided', file, stride, k, n }    one realisation's times, of a probabilistic /time
+             (either with path: the time dataset when it is not /time but that of the
+             series' own top-level group, /time_<group>: rb-hdf5.js timePathFor)
              { op: 'span', of: [{x, n}, ...] }             every time the chart's time series have
 
   and a line's recipe, trace._py:
@@ -94,10 +96,11 @@
  * @param {number|null} o.shapeStride - getRealizationStride's answer (the realisations' count)
  * @param {Object|null} o.sdomInfo - The SEM band the builder kept, columns' or attributes'
  * @param {number|null} o.nIter - The file's n_iter
+ * @param {string|null} [o.timePath] - The time dataset the line is drawn against (timePathFor); none: /time
  * @returns {Object} the line's recipe (trace._py)
  */
-function pySeriesRecipe({ fileKey, path, timeLength, n, colStats, probabilistic, rawLength, shapeStride, sdomInfo, nIter }) {
-  const recipe = pyLineRecipe({ x: { op: 'time', file: fileKey }, n, nIter });
+function pySeriesRecipe({ fileKey, path, timeLength, n, colStats, probabilistic, rawLength, shapeStride, sdomInfo, nIter, timePath = null }) {
+  const recipe = pyLineRecipe({ x: pyTimeOf({ op: 'time', file: fileKey }, timePath), n, nIter });
   const column = (where) => (where && (where.layout === 'row' || where.layout === 'col')
     ? { op: 'column', file: fileKey, path, n: timeLength, index: where.index, count: colStats.columns.count, layout: where.layout }
     : null);
@@ -143,10 +146,15 @@ function pyLineRecipe({ x, y = null, n, nIter = null }) {
   };
 }
 
+/** A recipe's x with the time dataset it reads, said only when that is not the file's /time. */
+function pyTimeOf(x, timePath) {
+  return timePath && timePath !== '/time' ? { ...x, path: timePath } : x;
+}
+
 /** One realisation of a probabilistic /time, and a dataset read against it (flat[t * stride + k], t < n). */
-function pyProbTimeRecipe({ fileKey, path, stride, k, n }) {
+function pyProbTimeRecipe({ fileKey, path, stride, k, n, timePath = null }) {
   return pyLineRecipe({
-    x: { op: 'timeStrided', file: fileKey, stride, k, n },
+    x: pyTimeOf({ op: 'timeStrided', file: fileKey, stride, k, n }, timePath),
     y: { op: 'strided', file: fileKey, path, stride, k, n },
     n
   });
@@ -624,11 +632,18 @@ function pyChartScript(gd) {
     return file;
   };
   const outName = (file) => pythonFileName(fileOf(file));
+  const timesOf = new Map();       // file -> the time datasets its lines are drawn against
   for (const ft of fd) {
     const py = gd.data[ft.index] && gd.data[ft.index]._py;
     const walk = (node) => {
       if (!node || typeof node !== 'object') return;
-      if (typeof node.file === 'string') fileOf(node.file);
+      if (typeof node.file === 'string') {
+        fileOf(node.file);
+        if (node.op === 'time' || node.op === 'timeStrided') {
+          if (!timesOf.has(node.file)) timesOf.set(node.file, new Set());
+          timesOf.get(node.file).add(node.path || '/time');
+        }
+      }
       for (const v of Object.values(node)) if (v && typeof v === 'object') walk(v);
     };
     if (ft.visible === true) walk(py);
@@ -645,7 +660,8 @@ function pyChartScript(gd) {
     }
     return reads.get(key);
   };
-  for (const file of files.slice()) read(file, '/time');
+  // (a file's /time, or the times of its lines' own groups where they have them)
+  for (const file of files.slice()) for (const timePath of (timesOf.get(file) || ['/time'])) read(file, timePath);
 
   // A series recipe as an expression, and how many values it gives (null: all the dataset has).
   const series = (s) => {
@@ -671,10 +687,10 @@ function pyChartScript(gd) {
   const xOf = (x, n) => {
     if (!x) return null;
     switch (x.op) {
-      case 'time': return `${read(x.file, '/time')}[:${pyInt(n)}]`;
+      case 'time': return `${read(x.file, x.path || '/time')}[:${pyInt(n)}]`;
       case 'timeStrided':
         use('strided');
-        return `strided(${read(x.file, '/time')}, ${pyInt(x.stride)}, ${pyInt(x.k)}, ${pyInt(x.n)})`;
+        return `strided(${read(x.file, x.path || '/time')}, ${pyInt(x.stride)}, ${pyInt(x.k)}, ${pyInt(x.n)})`;
       case 'span': {
         use('span');
         const of = x.of.map(o => xOf(o.x, o.n));

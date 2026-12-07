@@ -12,7 +12,9 @@
        a group per file when the selection spans files
      * the file's /time, made the dimension scale of every series of the
        selection (one /time when the files share their times), which is
-       what makes it a series' first column in smui
+       what makes it a series' first column in smui; a series below a
+       top-level group with times of its own (/time_<group>, rb-hdf5.js
+       timePathFor) has those as its scale, under their name
      * values drawn from each distribution of the selection (a pdf
        attribute) under /samples, by the dataset's name (as much of its
        path as tells two apart, and its file when two files give the same:
@@ -698,31 +700,39 @@ async function rbBuildPackage(plan, n, onProgress) {
   const several = files.length > 1;
   const notes = [];
   const root = rbTreeGroup();
-  const timeOf = new Map();          // fileKey -> its /time's path in the package, or null
+  const timeOf = new Map();          // fileKey and a time dataset's path in it -> its path in the package, or null
+  const timeKey = (fk, timePath) => `${fk}\n${timePath}`;
   const samples = [];                // [{ it, s }]: the values drawn
 
-  // each file's /time, once; files whose times are the same share one
+  // each file's times, once: its /time, and those of a top-level group that
+  // has its own (timePathFor: /time_<group>, under that name); times that
+  // are the same share one
   const times = [];
   for (const fk of files) {
     const file = loadedFiles[fk];
-    const anySeries = plan.items.some(it => it.fileKey === fk && rbIsSeries(file, it));
-    const t = anySeries ? FileService.get(file, '/time') : null;
-    if (!t || t.type !== 'Dataset' || !Array.isArray(t.shape) || t.shape.length !== 1) { timeOf.set(fk, null); continue; }
-    const v = rbValuesOf(t);
-    if (!v.data || Array.isArray(v.data)) { timeOf.set(fk, null); continue; }
-    const same = times.find(x => x.data.length === v.data.length && x.data.every((y, i) => y === v.data[i]));
-    if (same) { timeOf.set(fk, same.path); continue; }
-    const parts = several && times.length ? [rbLinkName(fk), 'time'] : ['time'];
-    const path = `/${parts.join('/')}`;
-    times.push({ data: v.data, path });
-    timeOf.set(fk, path);
-    const at = rbTreeAt(root, parts.slice(0, -1));
-    at.children.set('time', { kind: 'dataset', attrs: rbAttrsOf(t), shape: v.shape, load: async () => v.data, scale: 'time' });
+    const wanted = [...new Set(plan.items.filter(it => it.fileKey === fk && rbIsSeries(file, it)).map(it => timePathFor(file, it.path)))]
+      .sort((a, b) => (a !== '/time') - (b !== '/time'));
+    for (const timePath of wanted) {
+      const key = timeKey(fk, timePath);
+      const t = FileService.get(file, timePath);
+      if (!t || t.type !== 'Dataset' || !Array.isArray(t.shape) || t.shape.length !== 1) { timeOf.set(key, null); continue; }
+      const v = rbValuesOf(t);
+      if (!v.data || Array.isArray(v.data)) { timeOf.set(key, null); continue; }
+      const same = times.find(x => x.data.length === v.data.length && x.data.every((y, i) => y === v.data[i]));
+      if (same) { timeOf.set(key, same.path); continue; }
+      const leaf = timePath.slice(1);
+      const parts = several && times.some(x => x.fileKey !== fk) ? [rbLinkName(fk), leaf] : [leaf];
+      const path = `/${parts.join('/')}`;
+      times.push({ data: v.data, path, fileKey: fk });
+      timeOf.set(key, path);
+      const at = rbTreeAt(root, parts.slice(0, -1));
+      at.children.set(leaf, { kind: 'dataset', attrs: rbAttrsOf(t), shape: v.shape, load: async () => v.data, scale: 'time' });
+    }
   }
 
   for (const it of plan.items) {
     const file = loadedFiles[it.fileKey];
-    if (it.path === '/time' && timeOf.get(it.fileKey)) continue;          // written above
+    if (timeOf.get(timeKey(it.fileKey, it.path))) continue;          // its times, written above
     const prefix = several ? [rbLinkName(it.fileKey)] : [];
     const parts = it.path.split('/').filter(Boolean).map(rbLinkName);
     const groupAttrs = (p) => {
@@ -740,7 +750,7 @@ async function rbBuildPackage(plan, n, onProgress) {
     const node = {
       kind: 'dataset', attrs, shape: Array.isArray(it.node.shape) ? it.node.shape.map(Number) : [],
       item: it,
-      scaleOf: series && timeOf.get(it.fileKey) ? timeOf.get(it.fileKey) : null,
+      scaleOf: (series && timeOf.get(timeKey(it.fileKey, timePathFor(file, it.path)))) || null,
     };
     at.children.set(leaf, node);
     // (a lookup table's samples read its values: here first, a lazy file's fetched)

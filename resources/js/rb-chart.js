@@ -167,7 +167,7 @@ function createPlotlyChart(path, savedAxisState) {
 
   if (enabledFiles.length > 0) {
     const firstFile = loadedFiles[enabledFiles[0]];
-    timeUnit = getTimeUnit(firstFile);
+    timeUnit = getTimeUnit(firstFile, path);
 
     // Get y-axis unit from the first file's dataset (best-effort)
     try {
@@ -189,7 +189,7 @@ function createPlotlyChart(path, savedAxisState) {
       populateBackgroundSelector(backgroundSourceOptions, backgroundSourceValue);
       setBackgroundSelectorVisible(backgroundSourceOptions.length > 1);
       if (backgroundSourceValue !== '__none__') {
-        const timeData = getTimeData(firstFile);
+        const timeData = getTimeData(firstFile, path);
         if (timeData) {
           indexBackgroundSegments = collectIndexBackgroundSegments(firstFile, backgroundSourceValue, timeData);
         }
@@ -216,7 +216,7 @@ function createPlotlyChart(path, savedAxisState) {
         continue;
       }
 
-      const timeData = getTimeData(file);
+      const timeData = getTimeData(file, path);
       if (!timeData) {
         kvotWarn(`No /time dataset found in ${fileKey}`);
         continue;
@@ -236,7 +236,7 @@ function createPlotlyChart(path, savedAxisState) {
           several hundred thousand values — so converting the whole array there
           cost about 16 ms and 4 MB per dataset for nothing.
         */
-        const isProbTimeFile = checkTimeProbabilistic(file);
+        const isProbTimeFile = checkTimeProbabilistic(file, path);
         const normalizedRawData = isProbTimeFile ? null : PDFSampler.normalizeDataArray(yData);
 
         // ── Probabilistic time matrix ────────────────────────────────────────
@@ -245,7 +245,7 @@ function createPlotlyChart(path, savedAxisState) {
         // that ends when values stop being strictly increasing.  Statistics
         // (mean, CI, SDOM) cannot be computed; only a single iteration is shown.
         if (isProbTimeFile) {
-          const timeMatrix = getProbabilisticTimeMatrix(file);
+          const timeMatrix = getProbabilisticTimeMatrix(file, path);
           if (!timeMatrix) continue;  // Malformed – skip
 
           hasProbTime = true;
@@ -273,7 +273,8 @@ function createPlotlyChart(path, savedAxisState) {
           traceObj._probYFlat      = yData;
           traceObj._probMaxLen     = timeMatrix.maxLen;
           traceObj._nIter          = timeMatrix.nIter;
-          traceObj._py = pyProbTimeRecipe({ fileKey, path, stride: timeMatrix.maxLen, k: iterIdx, n: iterLen });
+          traceObj._py = pyProbTimeRecipe({ fileKey, path, stride: timeMatrix.maxLen, k: iterIdx, n: iterLen,
+            timePath: timePathFor(file, path) });
           markTraceSource(traceObj, fileKey, dataset);
           traces.push(traceObj);
           continue;  // Skip the regular probabilistic / column-stats path
@@ -360,7 +361,8 @@ function createPlotlyChart(path, savedAxisState) {
         }
         traceObj._py = pySeriesRecipe({
           fileKey, path, timeLength: timeData.length, n: minLength, colStats, probabilistic: isProbabilistic,
-          rawLength: normalizedRawData.length, shapeStride: traceObj._numRealizations || null, sdomInfo, nIter
+          rawLength: normalizedRawData.length, shapeStride: traceObj._numRealizations || null, sdomInfo, nIter,
+          timePath: timePathFor(file, path)
         });
         traces.push(traceObj);
       }
@@ -609,7 +611,7 @@ function createMultiDatasetChart(items) {
   
   // Use first file for time unit
   const firstFile = loadedFiles[uniqueFileKeys[0]];
-  if (firstFile) timeUnit = getTimeUnit(firstFile);
+  if (firstFile) timeUnit = getTimeUnit(firstFile, (normalizedItems.find(d => d.fileKey === uniqueFileKeys[0]) || {}).path);
   
   // Color palette for different datasets
   const colors = [
@@ -669,7 +671,7 @@ function createMultiDatasetChart(items) {
         yAxisUnits.add(yAxisUnit);
       }
       
-      const timeData = getTimeData(file);
+      const timeData = getTimeData(file, path);
       if (!timeData) {
         kvotWarn(`No /time dataset found in ${fileKey}`);
         continue;
@@ -765,7 +767,8 @@ function createMultiDatasetChart(items) {
         }
         traceObj._py = pySeriesRecipe({
           fileKey, path, timeLength: timeData.length, n: minLength, colStats, probabilistic: isProbabilistic,
-          rawLength: normalizedRawData.length, shapeStride: traceObj._numRealizations || null, sdomInfo, nIter
+          rawLength: normalizedRawData.length, shapeStride: traceObj._numRealizations || null, sdomInfo, nIter,
+          timePath: timePathFor(file, path)
         });
         traces.push(traceObj);
       }
@@ -1207,14 +1210,15 @@ function computeRadionuclideSeries({ dataset, datasetKey, path, probTimeForFile,
 
   const minLength = Math.min(effectiveTimeData.length, yArray.length);
   const datasetPath = `${path}/${datasetKey}`;
+  const timePath = loadedFiles[fileKey] ? timePathFor(loadedFiles[fileKey], path) : null;
   const py = probTimeForFile
-    ? pyProbTimeRecipe({ fileKey, path: datasetPath, stride: probTimeForFile.maxLen, k: probTimeForFile.iterIdx, n: minLength })
+    ? pyProbTimeRecipe({ fileKey, path: datasetPath, stride: probTimeForFile.maxLen, k: probTimeForFile.iterIdx, n: minLength, timePath })
     : pySeriesRecipe({
       fileKey, path: datasetPath, timeLength: effectiveTimeData.length, n: minLength,
       colStats,
       probabilistic: isProbabilistic, rawLength: normalizedRawData.length,
       shapeStride: isProbabilistic ? getRealizationStride(dataset, normalizedRawData.length, effectiveTimeData.length, datasetPath) : null,
-      sdomInfo, nIter
+      sdomInfo, nIter, timePath
     });
   return {
     normalizedRawData,
@@ -1611,7 +1615,7 @@ async function collectRadionuclideGroup(path, enabledFiles, shared, { selectedIt
         continue;
       }
       
-      const timeData = getTimeData(file);
+      const timeData = getTimeData(file, path);
       if (!timeData) {
         kvotWarn(`No /time dataset found in ${fileKey}`);
         continue;
@@ -1621,8 +1625,8 @@ async function collectRadionuclideGroup(path, enabledFiles, shared, { selectedIt
       // extract the selected iteration's time series so all downstream code works
       // with a plain 1-D time array of the correct length.
       let probTimeForFile = null;
-      if (checkTimeProbabilistic(file)) {
-        const timeMatrix = getProbabilisticTimeMatrix(file);
+      if (checkTimeProbabilistic(file, path)) {
+        const timeMatrix = getProbabilisticTimeMatrix(file, path);
         if (!timeMatrix) {
           kvotWarn(`Could not read probabilistic time matrix in ${fileKey}`);
           continue;
@@ -1858,7 +1862,7 @@ async function createRadionuclidesChart(path, savedAxisState) {
   let timeUnit = '';
   if (panels[0].files.length > 0) {
     const firstFile = loadedFiles[panels[0].files[0]];
-    timeUnit = getTimeUnit(firstFile);
+    timeUnit = getTimeUnit(firstFile, panels[0].path);
   }
 
   const built = [];

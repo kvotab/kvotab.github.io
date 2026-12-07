@@ -705,8 +705,8 @@ function writeDatasetDataSheet(xlsx, fmt, { node, isGroup, file }) {
       let timeData = null;
       let timeUnit = '';
       try {
-        timeData = getTimeData(file);
-        timeUnit = getTimeUnit(file);
+        timeData = getTimeData(file, node.path);
+        timeUnit = getTimeUnit(file, node.path);
       } catch (e) {
         kvotWarn('Could not read time data:', e);
       }

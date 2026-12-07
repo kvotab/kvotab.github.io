@@ -557,7 +557,7 @@ function toggleShowIteration() {
         inAxisUnits([trace], chartExponents());
         if (trace._py && trace._py.y) {
           trace._py = pyProbTimeRecipe({ fileKey: trace._py.y.file, path: trace._py.y.path,
-            stride: trace._probMaxLen, k: iterIdx, n: iterLen });
+            stride: trace._probMaxLen, k: iterIdx, n: iterLen, timePath: (trace._py.x && trace._py.x.path) || null });
         }
 
         xUpdates.push(trace.x);

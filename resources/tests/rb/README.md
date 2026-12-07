@@ -435,6 +435,23 @@ file is built in the page with h5wasm. 12 checks.
 
     python3 test-saved-total.py
 
+`test-domain-time.py` covers a file whose top-level groups do not share their
+time points: a file of the results of several domains, where the doses of the
+biosphere have a point on each side of a switch and the releases do not. Such
+a group has its time points beside `/time` as `/time_<group>`
+(`/time_biosphere`), and `/time` is that of the groups without one
+(`timePathFor` in rb-hdf5.js). The test builds such a file and checks that a
+dose is drawn against the biosphere's time points, all of them, as a dataset,
+in its group's chart and beside a release in one chart; that a release is
+drawn against `/time` as before; that the Python export reads the time
+dataset each line is drawn against; and that the selection saved as a file
+has both time datasets, each series on the scale of its own. It does so for
+the file in memory and for the file read lazily, where nothing may be read
+before it was loaded. On the code before, a dose was cut to the number of
+points of `/time` and drawn against them.
+
+    python3 test-domain-time.py
+
 `test-lazy.py` covers the two things learnt from the HDF Group's myHDF5
 (H5Web). First, compression: a dataset compressed with a filter h5wasm has no
 decoder for (LZF, h5py's own, and likewise blosc, zstd, lz4, bitshuffle) used

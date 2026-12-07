@@ -45,15 +45,41 @@ function checkIfPathExistsInFile(fileName, path) {
 }
 
 /**
- * Retrieve time axis data from the standard '/time' dataset.
+ * The path of the dataset with the time points of a result: the standard
+ * '/time', or, in a file whose top-level groups do not share their time
+ * points, '/time_<group>' for a result below a group that has its own (a file
+ * of several domains: '/time_biosphere' for '/biosphere/...', where the doses
+ * have both sides of each switch). The file's '/time' is then that of the
+ * groups without one.
+ *
+ * @param {Object} file - h5wasm File object
+ * @param {string} [path] - The result's path (a dataset or a group); none: '/time'
+ * @returns {string} '/time' or '/time_<group>'
+ */
+function timePathFor(file, path) {
+  const top = typeof path === 'string' ? path.split('/').filter(Boolean)[0] : '';
+  if (top && top !== 'time') {
+    const own = `/time_${top}`;
+    try {
+      const node = FileService.get(file, own);
+      if (node && String(node.type).toLowerCase() === 'dataset') return own;
+    } catch (e) { /* no such dataset: the file's /time */ }
+  }
+  return '/time';
+}
+
+/**
+ * Retrieve time axis data from the standard '/time' dataset, or from the
+ * time dataset of a result's own group (timePathFor).
  * This is the x-axis data for time-dependent plots.
  * 
  * @param {Object} file - h5wasm File object
+ * @param {string} [path] - The result drawn against it
  * @returns {number[]|null} Array of time values, or null if not found
  */
-function getTimeData(file) {
+function getTimeData(file, path) {
   try {
-    const timeDataset = FileService.get(file, '/time');
+    const timeDataset = FileService.get(file, timePathFor(file, path));
     if (timeDataset && typeof timeDataset.value !== 'undefined') {
       let timeData = timeDataset.value;
       if (timeData && typeof timeData === 'object' && timeData.length !== undefined) {
@@ -72,11 +98,12 @@ function getTimeData(file) {
  * When true the time axis is a matrix – one row per iteration.
  *
  * @param {Object} file - h5wasm File object
+ * @param {string} [path] - The result drawn against it (timePathFor)
  * @returns {boolean}
  */
-function checkTimeProbabilistic(file) {
+function checkTimeProbabilistic(file, path) {
   try {
-    const timeDataset = FileService.get(file, '/time');
+    const timeDataset = FileService.get(file, timePathFor(file, path));
     return isTruthyAttribute(getAttr(timeDataset, 'probabilistic'));
   } catch (e) {
     return false;
@@ -105,11 +132,12 @@ function checkTimeProbabilistic(file) {
  * Returns null when the dataset is absent, not probabilistic, or not 2-D.
  *
  * @param {Object} file - h5wasm File object
+ * @param {string} [path] - The result drawn against it (timePathFor)
  * @returns {{ matrix: number[][], nIter: number, maxLen: number, iterLengths: number[] }|null}
  */
-function getProbabilisticTimeMatrix(file) {
+function getProbabilisticTimeMatrix(file, path) {
   try {
-    const timeDataset = FileService.get(file, '/time');
+    const timeDataset = FileService.get(file, timePathFor(file, path));
     if (!timeDataset || !isTruthyAttribute(getAttr(timeDataset, 'probabilistic'))) return null;
     const shape = timeDataset.shape;
     if (!shape || shape.length < 2) return null;
@@ -193,11 +221,12 @@ function getProbTimeIterLength(timeRow) {
  * Used for labeling the x-axis on time-dependent charts.
  * 
  * @param {Object} file - h5wasm File object
+ * @param {string} [path] - The result drawn against it (timePathFor)
  * @returns {string} Time unit string (e.g., 'years', 's'), or empty string if not found
  */
-function getTimeUnit(file) {
+function getTimeUnit(file, path) {
   try {
-    const timeDataset = FileService.get(file, '/time');
+    const timeDataset = FileService.get(file, timePathFor(file, path));
     const unit = getAttr(timeDataset, 'unit');
     return unit !== undefined && unit !== null ? unit : '';
   } catch (e) {

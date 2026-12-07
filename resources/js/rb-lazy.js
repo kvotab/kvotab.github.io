@@ -368,8 +368,10 @@ async function ingestHdf5Lazy(file, context = 'ingestHdf5Lazy') {
  */
 async function registerLazyFile(name, opened, call, context = 'registerLazyFile') {
   const state = new RbLazyState(name, opened, call);
-  // What nearly every chart reads, fetched with the file rather than per click.
-  const always = ['/time'].filter(p => state.isDataset(p));
+  // What nearly every chart reads, fetched with the file rather than per click:
+  // the time points, and those of the groups that have their own (timePathFor).
+  const always = ['/time', ...state.childEntities('/').filter(e => e && e.type === 'Dataset' && e.name.startsWith('time_')).map(e => `/${e.name}`)]
+    .filter(p => state.isDataset(p));
   await state.ensureValues(always);
 
   if (loadedFiles[name]) {
@@ -439,6 +441,9 @@ async function rbPrepareLazy(state, path, isGroup) {
     }
   }
   if (state.isDataset('/time')) reads.push('/time');
+  // The time points of the selection's own top-level group, if it has them (timePathFor)
+  const ownTime = `/time_${rbLazyNormal(path).split('/').filter(Boolean)[0] || ''}`;
+  if (state.isDataset(ownTime)) reads.push(ownTime);
   await state.ensureValues(reads);
 }
 
