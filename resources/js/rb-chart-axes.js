@@ -1,44 +1,33 @@
 /* ==========================================================================
    RB CHART - line styles, axis scale controls, axes lock, unit prefixes
-   --------------------------------------------------------------------------
-   Split out of rb-chart.js, which had grown past 3 600 lines. These are plain
-   scripts sharing globals, not ES modules, so the load order in rb.html is the
-   order this code was in before the split, and has to stay that way:
 
-     rb-chart-axes.js  ->  rb-chart-presets.js  ->  rb-chart-export.js
-     ->  rb-chart-toggles.js  ->  rb-chart.js
+   The colour and dash a line has by its name, black as a dark chart draws
+   it, the lin/log switches and the lock of the axes, and the unit prefixes
+   of the axes with the values rescaled to them.
 
-   Nothing here runs at load time; the files hold declarations only. Functions
-   call across files freely, since every call happens after all five have
-   loaded.
+   Nothing here runs at load time: the file holds declarations only.
+   Kompartment's tests read two parts of this file as text
+   (kompartment/test/charting.js): NAMED_LINE_STYLES, and everything from
+   AXIS_PREFIXES up to axisTitle.
    ========================================================================== */
 
 'use strict';   // see the script manifest in rb.html for why
+
 /* ==========================================================================
-   7. RADIONUCLIDE LINE STYLES
+   LINE STYLES BY NAME
    ========================================================================== */
 
 /**
- * Get the line style (color, dash pattern, width) for a line by its name:
- * a radionuclide, a repository, a pathway or an exposed group.
- * 
- * Predefined styles are provided for common isotopes in categories:
+ * The styles lines have by name. For common isotopes, in categories:
  * - Actinides (Ac, Am, Cm, Np, Pa, Pu, Th, U)
  * - Fission products (Ag, Cs, I, Pd, Se, Sm, Sn, Sr, Tc, Zr)
  * - Activation products (Be, C, Cl, Co, H, Ni, Nb, Mo)
  * - Other radionuclides (various)
  * and for the members of the other index lists results files have:
  * Repositories, Pathways and Exposed groups.
- * 
+ *
  * Colors are chosen for visual distinction on both light backgrounds
  * and when multiple isotopes are plotted together.
- * 
- * @param {string} name - Isotope name (e.g., 'U-238', 'Cs-137', 'C-14-org')
- * @returns {{color: string|null, dash: string, width: number}} Line style object
- * 
- * @example
- * getLineStyle('U-238')  // { color: 'rgb(255,0,0)', dash: 'solid', width: 2 }
- * getLineStyle('unknown') // { color: null, dash: 'solid', width: 2 }
  */
 const NAMED_LINE_STYLES = {
   // Actinides
@@ -201,6 +190,17 @@ function getNamedColor(name) {
   return style && style.color ? style.color : null;
 }
 
+/**
+ * Get the line style (color, dash pattern, width) for a line by its name:
+ * a radionuclide, a repository, a pathway or an exposed group.
+ *
+ * @param {string} name - Isotope name (e.g., 'U-238', 'Cs-137', 'C-14-org')
+ * @returns {{color: string|null, dash: string, width: number}} Line style object
+ *
+ * @example
+ * getLineStyle('U-238')  // { color: 'rgb(255,0,0)', dash: 'solid', width: 2 }
+ * getLineStyle('unknown') // { color: null, dash: 'solid', width: 2 }
+ */
 function getLineStyle(name) {
   const defaultStyle = { color: null, dash: 'solid', width: 2 };
   if (name in NAMED_LINE_STYLES) {
@@ -241,12 +241,8 @@ function parseCssRgb(css) {
   return null;
 }
 
-function isDarkChart() {
-  return document.documentElement.getAttribute('data-theme') === 'dark';
-}
-
 /** A line's colour as the chart draws it in the theme: black is the text's colour on a dark one. */
-function chartLineColor(css, dark = isDarkChart()) {
+function chartLineColor(css, dark = isDarkTheme()) {
   if (!dark) return css;
   const c = parseCssRgb(css);
   if (!c || c.r || c.g || c.b) return css;
@@ -284,7 +280,7 @@ function recolorLinesForTheme(el, dark) {
 
 
 /* ==========================================================================
-   8. CHART CONTROLS
+   CHART CONTROLS
    ========================================================================== */
 
 /**
@@ -350,12 +346,11 @@ function updateChartScales() {
       && selectedDatasetPath
       && selectedBackgroundOverlaySource
       && selectedBackgroundOverlaySource !== '__none__') {
-    const savedAxis = captureAxisState();
     // As the relayout below would have it: a view whose x scale has changed
     // is no longer the preset's, while Auto range still is.
     const sel = document.getElementById('presetSelect');
     if (sel && sel.value !== 'default') _markCustomPreset();
-    Promise.resolve().then(() => createRadionuclidesChart(selectedDatasetPath, savedAxis));
+    redrawKeepingAxes(createRadionuclidesChart);
     return;
   }
 

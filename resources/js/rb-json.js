@@ -1,5 +1,5 @@
 /* ==========================================================================
-   4f. JSON FILES (.json)
+   JSON FILES (.json)
 
    A JSON file opens as an HDF5 file of its own, written here in memory as a
    MAT-file is (rb-mat.js), and then browsed as any file: the tree, a value's

@@ -1,5 +1,5 @@
 /* ==========================================================================
-   4c. ECOLEGO ASSESSMENTS (.eas)
+   ECOLEGO ASSESSMENTS (.eas)
 
    An Ecolego assessment keeps the runs made with its model beside the model.
    It is a ZIP archive: simulation.xml lists every run kept -- what it saved,
@@ -74,27 +74,6 @@ function isEcolegoAssessment(fileName, buffer) {
     && !validateHdf5Buffer(buffer).ok;
 }
 
-/**
- * Open a file handed over by any transport, whatever it is: HDF5 as itself,
- * an Ecolego assessment as a file for each run it keeps, a MATLAB MAT-file as
- * a file of its variables (rb-mat.js), a JSON or XML file as a file of its
- * values (rb-json.js, rb-xml.js). Does not refresh the tree.
- *
- * @param {string} fileName - Display name
- * @param {ArrayBuffer} buffer - The file's bytes
- * @param {string} [context] - Label for failure reporting
- * @param {{reopen?: string[]}} [options] - For an assessment: see
- *   ingestEcolegoAssessment
- * @returns {Promise<string[]>} The names registered; none when the reader
- *   chose no run
- */
-async function ingestFileBuffer(fileName, buffer, context = 'ingestFileBuffer', options = {}) {
-  if (isEcolegoAssessment(fileName, buffer)) return ingestEcolegoAssessment(fileName, buffer, context, options);
-  if (isMatFile(fileName, buffer)) return ingestMatFile(fileName, buffer, context);
-  if (isJsonFile(fileName, buffer)) return ingestJsonFile(fileName, buffer, context);
-  if (isXmlFile(fileName, buffer)) return ingestXmlFile(fileName, buffer, context);
-  return [await ingestHdf5Buffer(fileName, buffer, context)];
-}
 
 /* ── the archive ─────────────────────────────────────────────────────── */
 
@@ -754,9 +733,6 @@ async function easWriteHdf5(tree, onProgress) {
   const path = `/eas_${Date.now()}_${Math.random().toString(36).slice(2, 11)}.h5`;
   let written = 0;
   let paused = performance.now();
-  // A frame when the page is in view; a timer when it is not, which gets none.
-  const breathe = () => Promise.race([new Promise(requestAnimationFrame),
-                                      new Promise(resolve => setTimeout(resolve, 50))]);
   try {
     const f = new File(path, 'w');
     try {
@@ -781,7 +757,7 @@ async function easWriteHdf5(tree, onProgress) {
           written++;
           if (performance.now() - paused > 150) {
             if (onProgress) onProgress(written);
-            await breathe();
+            await yieldForFrame();
             paused = performance.now();
           }
         }
@@ -950,12 +926,5 @@ function saveOpenedRun(fileKey) {
     notifyUser(`${fileKey} is no longer open.`);
     return;
   }
-  const url = URL.createObjectURL(new Blob([buffer], { type: 'application/x-hdf5' }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = opened.saveAs;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  saveFileAs(new Blob([buffer], { type: 'application/x-hdf5' }), opened.saveAs);
 }

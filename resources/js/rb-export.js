@@ -1,5 +1,5 @@
 /* ==========================================================================
-   14. CLIPBOARD & EXPORT
+   CLIPBOARD & EXPORT
    ========================================================================== */
 
 'use strict';   // see the script manifest in rb.html for why
@@ -37,7 +37,7 @@ async function copyChartToClipboard() {
       // Permission query not universally supported; attempt the write anyway
     }
 
-    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    const isDark = isDarkTheme();
     const origPaper = plotDiv.layout.paper_bgcolor;
     const origPlot  = plotDiv.layout.plot_bgcolor;
 
@@ -60,12 +60,7 @@ async function copyChartToClipboard() {
     // Fallback: download as PNG
     try {
       const dataUrl = await Plotly.toImage(plotDiv, { format: 'png', width: 1200, height: 800, scale: 2 });
-      const link = document.createElement('a');
-      link.href = dataUrl;
-      link.download = `chart_${Date.now()}.png`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      saveFileAs(dataUrl, `chart_${Date.now()}.png`);
 
       if (err.message && (err.message.includes('denied') || err.message.includes('permission'))) {
         notifyUser('Clipboard access was denied, so the chart was downloaded instead.');

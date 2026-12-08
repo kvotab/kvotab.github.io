@@ -1,5 +1,5 @@
 /* ==========================================================================
-   17. THE TREE'S MENU: THE SELECTION TO STATISTICS, OR TO A FILE
+   THE TREE'S MENU: THE SELECTION TO STATISTICS, OR TO A FILE
 
    Right-click a row of the tree for what can be done with the selection:
    send it to the User Interface for statsmodels (smui.html) for analysis,
@@ -400,17 +400,7 @@ function rbAskSampleSize(plan, how, onOk) {
   error.className = 'url-error';
   error.setAttribute('role', 'alert');
   dialog.appendChild(error);
-  const buttons = document.createElement('div');
-  buttons.className = 'url-dialog-buttons';
-  const cancel = document.createElement('button');
-  cancel.type = 'button';
-  cancel.className = 'url-btn url-btn-cancel';
-  cancel.textContent = 'Cancel';
-  const ok = document.createElement('button');
-  ok.type = 'button';
-  ok.className = 'url-btn url-btn-load';
-  ok.textContent = verb;
-  buttons.append(cancel, ok);
+  const { buttons, cancel, ok } = rbDialogButtons(verb);
   dialog.appendChild(buttons);
   overlay.appendChild(dialog);
 
@@ -523,14 +513,7 @@ function rbSend(plan, how, n) {
 }
 
 function rbDownload(buffer, name) {
-  const url = URL.createObjectURL(new Blob([buffer], { type: 'application/x-hdf5' }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  saveFileAs(new Blob([buffer], { type: 'application/x-hdf5' }), name);
 }
 
 /* ── the package ────────────────────────────────────────────────────────── */
@@ -829,7 +812,6 @@ async function rbWritePackage(root, total, onProgress, notes, rootAttrs) {
   await waitForH5Wasm();
   const { FS, File } = window.h5wasm;
   const path = `/rb_smui_${Date.now()}_${Math.random().toString(36).slice(2, 11)}.h5`;
-  const breathe = () => Promise.race([new Promise(requestAnimationFrame), new Promise(resolve => setTimeout(resolve, 50))]);
   let done = 0;
   let paused = performance.now();
   const scales = [];
@@ -864,7 +846,7 @@ async function rbWritePackage(root, total, onProgress, notes, rootAttrs) {
           if (!child.load) done++;
           if (performance.now() - paused > 150) {
             if (onProgress) onProgress(done, total);
-            await breathe();
+            await yieldForFrame();
             paused = performance.now();
           }
         }

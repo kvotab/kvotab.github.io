@@ -1,22 +1,15 @@
 /* ==========================================================================
    RB CHART - saved axis presets and the axis presets window
-   --------------------------------------------------------------------------
-   Split out of rb-chart.js, which had grown past 3 600 lines. These are plain
-   scripts sharing globals, not ES modules, so the load order in rb.html is the
-   order this code was in before the split, and has to stay that way:
 
-     rb-chart-axes.js  ->  rb-chart-presets.js  ->  rb-chart-export.js
-     ->  rb-chart-toggles.js  ->  rb-chart.js
+   The views of a chart's axes kept under a name -- the ranges, the scales
+   and the unit prefixes -- in the browser's storage: the list beside the
+   chart that applies one, and the window that makes, changes, orders,
+   imports and exports them.
 
-   Nothing here runs at load time; the files hold declarations only. Functions
-   call across files freely, since every call happens after all five have
-   loaded.
+   Nothing here runs at load time: the file holds declarations only.
    ========================================================================== */
 
 'use strict';   // see the script manifest in rb.html for why
-/* ==========================================================================
-   CHART PRESETS — customizable, persistent axis presets
-   ========================================================================== */
 
 const _PRESETS_STORAGE_KEY = 'chartPresets';
 let _suppressPresetSync = false;
@@ -1272,15 +1265,7 @@ function _forgetPresetPanelPlace() {
 /** Export all presets as a JSON file download. */
 function exportPresets() {
   const presets = loadPresets();
-  const blob = new Blob([JSON.stringify(presets, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'chart-presets.json';
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  saveFileAs(new Blob([JSON.stringify(presets, null, 2)], { type: 'application/json' }), 'chart-presets.json');
 }
 
 /** Reset the preset dropdown back to Default (e.g. when a new chart is drawn). */

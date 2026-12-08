@@ -20,8 +20,8 @@ there is nothing to probe in them and they are listed here rather than
 checked.
 
 Why strict matters here: it is what stops a missing const from quietly
-creating a global, which is the failure mode a 300-declaration page of classic
-scripts is most exposed to. It is also the one part of the ES-module semantics
+creating a global, which is the failure mode a page of close to a thousand
+top-level declarations in classic scripts is most exposed to. It is also the one part of the ES-module semantics
 that can be adopted without breaking the test suite, which drives this page
 entirely through bare global names.
 
@@ -42,9 +42,10 @@ from driver import open_page
 
 # One representative top-level function per script, in load order.
 PROBES = {
-    'rb-state':          'initDOMReferences',
+    'rb-state':          'clearSelectionState',
     'rb-utils':          'waitForH5Wasm',
     'rb-hdf5':           'checkDatasetExistsInFile',
+    'rb-series':         'computeProbabilisticMean',
     'rb-lazy':           'wantsLazyFile',
     'rb-file':           'getEnabledFiles',
     'rb-eas':            'isEcolegoAssessment',
@@ -54,6 +55,7 @@ PROBES = {
     'rb-xml':            'xmlNumbers',
     'rb-tabs':           'hideFileTabTooltip',
     'rb-tree':           'toggleGroupExpansion',
+    'rb-chart-base':     'createBaseLayout',
     'rb-chart-axes':     'getNamedColor',
     'rb-chart-presets':  'loadPresets',
     'rb-chart-export':   'downloadChartData',
@@ -61,6 +63,7 @@ PROBES = {
     'rb-chart-python':   'pyChartScript',
     'rb-chart-toggles':  'toggleShowTotal',
     'rb-chart':          'backgroundRectShapes',
+    'rb-chart-preview':  'createPdfHistogram',
     'rb-legend':         'toggleDynamicLegend',
     'rb-info':           'showNodeAttributes',
     'rb-search':         'wildcardToRegex',

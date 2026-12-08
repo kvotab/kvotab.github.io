@@ -1,5 +1,5 @@
 /* ==========================================================================
-   5. THE FILES BAR
+   THE FILES BAR
 
    The files open, a box each in the bar above the panels (rb.html #rbBar).
    They were tabs in the site's header once, and the names here (updateTabs,
@@ -12,10 +12,6 @@ let _fileTabTooltipEl = null;
 // While this is set the tooltip stays away; see hideFileTabTooltip.
 let _tooltipSuppressedAt = null;
 
-/**
- * Ensure a shared tooltip element exists for file tabs.
- * @returns {HTMLElement}
- */
 /**
  * Put the tab tooltip away.
  *
@@ -59,6 +55,10 @@ function shouldFileTabTooltipShow(evt) {
   return moved;
 }
 
+/**
+ * The one tooltip the boxes share, made when it is first wanted.
+ * @returns {HTMLElement}
+ */
 function ensureFileTabTooltip() {
   if (_fileTabTooltipEl && document.body.contains(_fileTabTooltipEl)) return _fileTabTooltipEl;
   const el = document.createElement('div');
@@ -141,15 +141,18 @@ function positionFileTabTooltip(tooltip, evt) {
 }
 
 /**
- * Update the file tabs display and reinitialize drag-drop sorting.
- * Renders a tab for each loaded file, handles click-to-toggle and
- * drag-to-reorder functionality via SortableJS.
- * 
- * Tab states:
- * - enabled: File data included in charts (blue indicator)
- * - disabled: File loaded but hidden from charts (gray)
- * 
- * @returns {void}
+ * Draws the files' boxes again, one for each file open, and refreshes the
+ * tree when the files ticked have changed. Any change among the boxes puts
+ * the tree back in its separated mode and clears the selection
+ * (resetTreeModeToSeparated).
+ *
+ * A box is ticked (the file is in the tree and the charts) or not; it is
+ * closed by its ×, and moved by dragging (SortableJS) or by Alt and an arrow.
+ *
+ * @param {boolean} [forceRefresh] - Refresh the tree whatever has changed:
+ *   after files have been opened
+ * @returns {Promise<void>} Settled when the tree has been refreshed, or at
+ *   once when it needed no refresh
  */
 function updateTabs(forceRefresh) {
   const tabsContainer = document.getElementById('fileTabs');
@@ -189,7 +192,6 @@ function updateTabs(forceRefresh) {
   // Attach event listeners to each box
   tabsContainer.querySelectorAll('.file-tab').forEach(tab => {
     const fileName = tab.getAttribute('data-file');
-    tab.removeAttribute('title');
 
     // Tooltip
     tab.addEventListener('mouseenter', (evt) => {
@@ -272,7 +274,7 @@ function updateTabs(forceRefresh) {
   // Hide search when no files
   if (enabledCount === 0) {
     document.querySelector('.search-container')?.classList.remove('visible');
-    try { EventBus.emit('selection:changed', { mode: 'none' }); } catch (e) { ignoreFailure('onEnd', e); }
+    EventBus.emit('selection:changed', { mode: 'none' });
   }
   
   // Only refresh the tree when necessary (tree root changed or enabled set changed).
@@ -287,12 +289,12 @@ function updateTabs(forceRefresh) {
     // Cancel any in-flight worker intersection requests since enabled files changed.
     try {
       for (const wid of Object.keys(_treeWorkerPending)) {
-        try { ensureTreeWorker().postMessage({ cmd: 'cancel', id: wid }); } catch (e) { ignoreFailure('onEnd', e); }
-        try { clearTimeout(_treeWorkerPending[wid]._timeout); } catch (e) { ignoreFailure('onEnd', e); }
+        try { ensureTreeWorker().postMessage({ cmd: 'cancel', id: wid }); } catch (e) { ignoreFailure('updateTabs', e); }
+        try { clearTimeout(_treeWorkerPending[wid]._timeout); } catch (e) { ignoreFailure('updateTabs', e); }
         delete _treeWorkerPending[wid];
         kvotTrace('[updateTabs] cancelled in-flight worker id=', wid);
       }
-    } catch (e) { ignoreFailure('onEnd', e); }
+    } catch (e) { ignoreFailure('updateTabs', e); }
 
     // Immediate visual feedback while tree rebuilds
     try {
@@ -302,7 +304,7 @@ function updateTabs(forceRefresh) {
         void tree.offsetHeight;
         document.querySelector('.search-container')?.classList.remove('visible');
       }
-    } catch (e) { ignoreFailure('onEnd', e); }
+    } catch (e) { ignoreFailure('updateTabs', e); }
 
     // Run the refresh asynchronously (yield so the spinner is visible first)
     refreshPromise = new Promise((resolve, reject) => {

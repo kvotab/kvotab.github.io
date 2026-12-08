@@ -1,19 +1,66 @@
 /* ==========================================================================
-   15. EVENT LISTENERS & INITIALIZATION
+   START-UP
+
+   Runs as the script loads, the page's elements and every other rb script
+   being in place by then: the listeners of the controls the page is written
+   with, the selection (EventBus 'selection:changed' -> applySelection), the
+   ways a file comes in (the file input, a URL, a sample, the address's
+   parameters), the dialogs, the progress ticker and the keyboard.
    ========================================================================== */
 
 'use strict';   // see the script manifest in rb.html for why
-/*
- * Application Initialization
- * 
- * The following code runs immediately when the script loads:
- * 1. Initialize DOM element cache for performance
- * 2. Register event handlers for file input, search, resize, etc.
- * 3. Set up keyboard shortcuts and accessibility features
- */
 
-// Initialize cached DOM element references
-initDOMReferences();
+// The hint under the tree: shown unless it was dismissed on an earlier visit.
+(function wireMultiSelectHint() {
+  try {
+    if (localStorage.getItem('rb_showMultiSelectHint') === '0') {
+      _showMultiSelectHint = false;
+    }
+  } catch (_) { ignoreFailure('wireMultiSelectHint', _); }
+  updateMultiSelectHint();
+
+  const closeBtn = document.getElementById('multiSelectHintClose');
+  if (closeBtn) closeBtn.addEventListener('click', dismissMultiSelectHint);
+  const showBtn = document.getElementById('showHintButton');
+  if (showBtn) showBtn.addEventListener('click', showMultiSelectHint);
+  updateHintToggleButton();
+})();
+
+// The lin/log switches and the tree's mode buttons.
+(function wireChartAndTreeSwitches() {
+  // make the whole scale-toggle area clickable and simply invert current state
+  ['xScaleToggle','yScaleToggle'].forEach(id => {
+    const cont = document.getElementById(id);
+    if (cont) cont.addEventListener('click', () => {
+      const axis = id.startsWith('x') ? 'x' : 'y';
+      const current = getScaleValue(axis);
+      const newVal = current === 'linear' ? 'log' : 'linear';
+      setScaleValue(axis, newVal);
+      // If Auto range is selected, lin/log toggle should not leave Auto range
+      const sel = document.getElementById('presetSelect');
+      if (sel && sel.value === 'default') {
+        _suppressPresetSync = true;
+        updateChartScales();
+        setTimeout(() => { _suppressPresetSync = false; }, 0);
+      } else {
+        updateChartScales();
+      }
+    });
+  });
+
+  // Wire tree-mode toggle buttons (separated / intersect / union)
+  const tmContainer = document.getElementById('treeModeContainer');
+  if (tmContainer) {
+    tmContainer.addEventListener('click', (e) => {
+      const btn = e.target.closest('button');
+      if (!btn || btn.disabled) return;
+      if (btn.classList.contains('active')) return; // already selected
+      tmContainer.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      toggleTreeMode();
+    });
+  }
+})();
 
 // The files bar: its Open menu, and the full window's button (rb-tabs.js).
 setupFilesBar();
@@ -74,91 +121,57 @@ EventBus.on('selection:changed', (payload) => {
     .then(() => { if (seq === _selectionSeq) applySelection(payload); });
 });
 
-// Centralized selection handler — updates DOM classes and info/chart display
+/**
+ * Applies a selection: its marks in the tree, and the information panel and
+ * the chart of what is selected (drawn by rb-info.js).
+ *
+ * @param {Object} payload - mode 'none'; 'single' or 'group' with a path and
+ *   a fileKey; 'multi' or 'groups' with items of { path, fileKey }
+ */
 function applySelection(payload) {
   try {
-    const tree = document.getElementById('tree');
-
-    if (!payload || !payload.mode) return; 
+    if (!payload || !payload.mode) return;
+    const { mode } = payload;
     // Only a selection of several groups keeps them; anything else starts over.
-    if (payload.mode !== 'groups') selectedGroups = [];
+    if (mode !== 'groups') selectedGroups = [];
+    if (!['none', 'single', 'group', 'groups', 'multi'].includes(mode)) return;
 
-    // support explicit 'none' mode for clearing selection from other components
+    const tree = document.getElementById('tree');
+    const items = Array.isArray(payload.items) ? payload.items : [];
+    const mark = (item, extra, className) => {
+      const el = findTreeItem(item.path, { fileKey: item.fileKey, extra, root: tree });
+      if (el) el.classList.add(className);
+      return el;
+    };
+    const show = (what, draw) => {
+      try { draw(); } catch (e) { kvotWarn(`selection:changed handler ${what} failed`, e); }
+    };
 
-    if (payload.mode === 'none') {
-      // clear UI selection and right panel
-      document.querySelectorAll('.tree-item.dataset.selected').forEach(el => el.classList.remove('selected'));
-      document.querySelectorAll('.tree-item.group.expanded').forEach(el => el.classList.remove('expanded'));
+    // The marks of the selection before
+    unmarkTreeSelection(mode === 'multi');
+
+    if (mode === 'none' || (mode === 'multi' && items.length === 0)) {
+      // Nothing selected, or the last of several deselected
       resetInfoPanel();
       hideChart();
       selectedDatasetPath = null;
       selectedIsRadionuclidesGroup = false;
       selectedFileKey = null;
-      return;
-    }
-
-    if (payload.mode === 'single') {
-      // clear previous selection/expansions
-      document.querySelectorAll('.tree-item.dataset.selected').forEach(el => el.classList.remove('selected'));
-      document.querySelectorAll('.tree-item.group.expanded').forEach(el => el.classList.remove('expanded'));
-
-      // mark the dataset element (if present)
-      const el = findTreeItem(payload.path, { fileKey: payload.fileKey, extra: '.dataset', root: tree })
-        || findTreeItem(payload.path, { fileKey: payload.fileKey, root: tree });
-      if (el) el.classList.add('selected');
-
-      // show attributes / chart for single selection
-      try { showNodeAttributes(payload.path, false); } catch (e) { kvotWarn('selection:changed handler showNodeAttributes failed', e); }
-      return;
-    }
-
-    if (payload.mode === 'group') {
-      // clear dataset selection, collapse groups, then expand/select the group
-      document.querySelectorAll('.tree-item.dataset.selected').forEach(el => el.classList.remove('selected'));
-      document.querySelectorAll('.tree-item.group.expanded').forEach(el => el.classList.remove('expanded'));
-
-      const groupEl = findTreeItem(payload.path, { fileKey: payload.fileKey, extra: '.group', root: tree });
-      if (groupEl) groupEl.classList.add('expanded');
-
-      try { showNodeAttributes(payload.path, true); } catch (e) { kvotWarn('selection:changed handler showNodeAttributes(group) failed', e); }
-      return;
-    }
-
-    if (payload.mode === 'groups') {
+    } else if (mode === 'single') {
+      // The dataset's row, or whichever row has its path
+      if (!mark(payload, '.dataset', 'selected')) mark(payload, '', 'selected');
+      show('showNodeAttributes', () => showNodeAttributes(payload.path, false));
+    } else if (mode === 'group') {
+      mark(payload, '.group', 'expanded');
+      show('showNodeAttributes(group)', () => showNodeAttributes(payload.path, true));
+    } else if (mode === 'groups') {
       // Several groups, each drawing a chart of its own: all of them marked,
       // and one chart with a panel each (see toggleGroupInSelection).
-      document.querySelectorAll('.tree-item.dataset.selected').forEach(el => el.classList.remove('selected'));
-      document.querySelectorAll('.tree-item.group.expanded').forEach(el => el.classList.remove('expanded'));
-      for (const it of payload.items || []) {
-        const el = findTreeItem(it.path, { fileKey: it.fileKey, extra: '.group', root: tree });
-        if (el) el.classList.add('expanded');
-      }
-      try { showMultipleGroupAttributes(payload.items || []); } catch (e) { kvotWarn('selection:changed handler showMultipleGroupAttributes failed', e); }
-      return;
-    }
-
-    if (payload.mode === 'multi') {
-      // clear previous selection then mark provided items
-      document.querySelectorAll('.tree-item.dataset.selected').forEach(el => el.classList.remove('selected'));
-      const items = Array.isArray(payload.items) ? payload.items : [];
-
-      // If all items were deselected, treat as 'none'
-      if (items.length === 0) {
-        resetInfoPanel();
-        hideChart();
-        selectedDatasetPath = null;
-        selectedIsRadionuclidesGroup = false;
-        selectedFileKey = null;
-        return;
-      }
-
-      for (const it of items) {
-        const found = findTreeItem(it.path, { fileKey: it.fileKey, extra: '.dataset', root: tree });
-        if (found) found.classList.add('selected');
-      }
-
-      try { showMultipleDatasetAttributes(items); } catch (e) { kvotWarn('selection:changed handler showMultipleDatasetAttributes failed', e); }
-      return;
+      for (const it of items) mark(it, '.group', 'expanded');
+      show('showMultipleGroupAttributes', () => showMultipleGroupAttributes(items));
+    } else {
+      for (const it of items) mark(it, '.dataset', 'selected');
+      show('showMultipleDatasetAttributes', () => showMultipleDatasetAttributes(items));
     }
   } catch (e) {
     console.error('EventBus selection:changed handler error', e);
@@ -266,58 +279,72 @@ EventBus.on('search:changed', ({ term }) => {
 // Pre-warm tree worker shortly after startup so first intersect is fast.
 // Non-blocking: worker/h5wasm init happens in background and reduces
 // likelihood of the quick-fallback being triggered on first use.
-try {
-  setTimeout(() => {
-    try { ensureTreeWorker(); computeIntersectedPathsViaWorker([]).catch(() => {}); } catch (e) { ignoreFailure('init@209', e); }
-  }, 1200);
-} catch (e) { ignoreFailure('init@211', e); }
+setTimeout(() => {
+  try { ensureTreeWorker(); computeIntersectedPathsViaWorker([]).catch(() => {}); } catch (e) { ignoreFailure('prewarmTreeWorker', e); }
+}, 1200);
 
-// File load ticker helpers (show per-file progress and tree-refresh state)
-// search ticker state – reused file-load ticker element but separate control flag
-let _searchTickerActive = false;
-function showSearchTicker() {
-  _searchTickerActive = true;
-  try { showFileLoadTicker(0, 0, 'Searching…'); } catch (e) { ignoreFailure('showSearchTicker', e); }
-}
-function hideSearchTicker() {
-  if (!_searchTickerActive) return;
-  _searchTickerActive = false;
-  try { hideFileLoadTicker(); } catch (e) { ignoreFailure('hideSearchTicker', e); }
-}
+/* ==========================================================================
+   THE TICKER
 
-function showFileLoadTicker(current = 0, total = 0, text = '') {
+   The line beside the files that says what is going on while files are read,
+   the tree is built or a search loads what it has to: a spinner, a text, a
+   bar, and a Cancel button while a refresh of the tree can be cancelled.
+   ========================================================================== */
+
+/**
+ * Shows the ticker with a text and, when `percent` is a number, its bar that
+ * far along.
+ *
+ * @param {string} text
+ * @param {number|null} percent - 0 to 100, or null to leave the bar as it is
+ * @param {boolean} [spin] - Whether to set the spinner going; false leaves it
+ *   as it is, which a refresh being cancelled has stopped
+ * @returns {void}
+ */
+function setTicker(text, percent, spin = true) {
   try {
     const el = document.getElementById('fileLoadTicker');
     if (!el) return;
     el.hidden = false;
     const spinner = el.querySelector('.spinner');
-    const txt = el.querySelector('.ticker-text');
+    if (spin && spinner) spinner.style.display = 'inline-block';
+    el.querySelector('.ticker-text').textContent = text;
+    const bar = el.querySelector('.ticker-progress-bar');
+    if (bar && percent !== null) bar.style.width = percent + '%';
+    // Cancel is there only while a refresh of the tree is running
     const cancelBtn = el.querySelector('.ticker-cancel');
-    if (spinner) spinner.style.display = 'inline-block';
-    if (typeof current === 'number' && typeof total === 'number' && total > 0) {
-      txt.textContent = `${current}/${total}${text ? ' — ' + text : ' Loading files…'}`;
-      const bar = el.querySelector('.ticker-progress-bar');
-      if (bar && total > 0 && current >= 0) bar.style.width = Math.min(100, Math.floor((current/total)*100)) + '%';
-    } else {
-      txt.textContent = text || 'Loading...';
-    }
-    // show cancel button only when a tree refresh is active
     if (cancelBtn) cancelBtn.style.display = (window._treeRefreshId ? 'inline-block' : 'none');
-  } catch (e) { kvotWarn('showFileLoadTicker error', e); }
+  } catch (e) { kvotWarn('file load ticker error', e); }
 }
 
+/**
+ * The ticker for a count of files or items: "2/5 — name.h5" with the bar at
+ * that share; with no total to count against, the text alone.
+ *
+ * @param {number} [current]
+ * @param {number} [total]
+ * @param {string} [text]
+ * @returns {void}
+ */
+function showFileLoadTicker(current = 0, total = 0, text = '') {
+  const counted = typeof current === 'number' && typeof total === 'number' && total > 0;
+  setTicker(counted ? `${current}/${total}${text ? ' — ' + text : ' Loading files…'}` : (text || 'Loading...'),
+            counted && current >= 0 ? Math.min(100, Math.floor((current / total) * 100)) : null);
+}
+
+/**
+ * The same count moved on. The spinner is left as it is, so that progress
+ * arriving late from a refresh being cancelled does not set it going again.
+ *
+ * @param {number} [current]
+ * @param {number} [total]
+ * @param {string} [text]
+ * @returns {void}
+ */
 function updateFileLoadTicker(current = 0, total = 0, text = '') {
-  try {
-    const el = document.getElementById('fileLoadTicker');
-    if (!el) return;
-    el.hidden = false;
-    const txt = el.querySelector('.ticker-text');
-    txt.textContent = (typeof current === 'number' && total ? `${current}/${total}` : '') + (text ? (current && total ? ' — ' + text : ' ' + text) : '');
-    const bar = el.querySelector('.ticker-progress-bar');
-    if (bar && total > 0) bar.style.width = Math.min(100, Math.floor((current / total) * 100)) + '%';
-    const cancelBtn = el.querySelector('.ticker-cancel');
-    if (cancelBtn) cancelBtn.style.display = (window._treeRefreshId ? 'inline-block' : 'none');
-  } catch (e) { kvotWarn('updateFileLoadTicker error', e); }
+  const count = typeof current === 'number' && total ? `${current}/${total}` : '';
+  const rest = text ? (current && total ? ' — ' + text : ' ' + text) : '';
+  setTicker(count + rest, total > 0 ? Math.min(100, Math.floor((current / total) * 100)) : null, false);
 }
 
 /**
@@ -333,36 +360,20 @@ function updateFileLoadTicker(current = 0, total = 0, text = '') {
  * @returns {void}
  */
 function setFileLoadProgress(fraction, text) {
-  try {
-    const el = document.getElementById('fileLoadTicker');
-    if (!el) return;
-    el.hidden = false;
-    const spinner = el.querySelector('.spinner');
-    if (spinner) spinner.style.display = 'inline-block';
-    const txt = el.querySelector('.ticker-text');
-    if (txt) txt.textContent = text || '';
-    const bar = el.querySelector('.ticker-progress-bar');
-    if (bar && typeof fraction === 'number' && isFinite(fraction)) {
-      bar.style.width = Math.max(0, Math.min(100, Math.round(fraction * 100))) + '%';
-    }
-    const cancelBtn = el.querySelector('.ticker-cancel');
-    if (cancelBtn) cancelBtn.style.display = (window._treeRefreshId ? 'inline-block' : 'none');
-  } catch (e) { kvotWarn('setFileLoadProgress error', e); }
+  setTicker(text || '', typeof fraction === 'number' && isFinite(fraction)
+    ? Math.max(0, Math.min(100, Math.round(fraction * 100))) : null);
 }
 
-/**
- * Let the browser paint before a step that blocks the main thread.
- *
- * Writing a large buffer into the h5wasm filesystem holds the thread long
- * enough that a ticker shown immediately beforehand never appeared — the DOM
- * was updated but no frame was produced. Two yields: one for the frame, one
- * for the task queue behind it.
- *
- * @returns {Promise<void>}
- */
-async function yieldForPaint() {
-  await new Promise(requestAnimationFrame);
-  await new Promise(resolve => setTimeout(resolve, 0));
+// A search that loads groups borrows the ticker, and puts away only its own.
+let _searchTickerActive = false;
+function showSearchTicker() {
+  _searchTickerActive = true;
+  showFileLoadTicker(0, 0, 'Searching…');
+}
+function hideSearchTicker() {
+  if (!_searchTickerActive) return;
+  _searchTickerActive = false;
+  hideFileLoadTicker();
 }
 
 function hideFileLoadTicker() {
@@ -374,7 +385,7 @@ function hideFileLoadTicker() {
     if (bar) bar.style.width = '0%';
     const cancelBtn = el.querySelector('.ticker-cancel');
     if (cancelBtn) cancelBtn.style.display = 'none';
-  } catch (e) { kvotWarn(e); }
+  } catch (e) { kvotWarn('hideFileLoadTicker error', e); }
 }
 
 function cancelTreeRefresh() {
@@ -429,9 +440,7 @@ function validateHdf5Buffer(buffer) {
   let headText = '';
   try {
     headText = new TextDecoder('utf-8').decode(bytes.slice(0, Math.min(256, bytes.length)));
-  } catch (_) {
-    headText = '';
-  }
+  } catch (_) { /* not text: nothing more to say of it than that it is not HDF5 */ }
 
   if (/version https:\/\/git-lfs\.github\.com\/spec\/v1/i.test(headText)) {
     return {
@@ -456,11 +465,11 @@ function validateHdf5Buffer(buffer) {
 
 
 /* ==========================================================================
-   URL FILE LOADING
-   ========================================================================== */
+   FILES BY ADDRESS
 
-/* ==========================================================================
-   GITHUB URLS, AND THE TOKEN FOR A REPOSITORY THAT IS NOT PUBLIC
+   The URL dialog (openUrlDialog, loadFromUrl) and, before it, what an address
+   on GitHub needs: the place that serves the file itself, and the token for
+   a repository that is not public.
    ========================================================================== */
 
 /** Where the token lives: this tab, until it closes. Never localStorage. */
@@ -654,12 +663,7 @@ async function loadFromUrl() {
                             : `${fileName} — ${kvotFormatBytes(read)}`);
     }, headers);
 
-    // Pre-warm tree worker
-    try { await ensureTreeWorkerReady(5000); } catch (_) { ignoreFailure('loadFromUrl', _); }
-
-    setFileLoadProgress(1, 'Refreshing tree…');
-    await updateTabs(true);
-    hideFileLoadTicker();
+    await showOpenedFiles('loadFromUrl');
     closeUrlDialog();
     kvotTrace('[loadFromUrl] Loaded', fileName, 'from', target);
   } catch (err) {
@@ -856,11 +860,7 @@ async function loadSelectedSampleData() {
       await ingestFileBuffer(fileName, buffer, 'loadSelectedSampleData');
     }
 
-    try { await ensureTreeWorkerReady(5000); } catch (_) { ignoreFailure('loadSelectedSampleData', _); }
-
-    updateFileLoadTicker(checked.length, checked.length, 'Refreshing tree…');
-    await updateTabs(true);
-    hideFileLoadTicker();
+    await showOpenedFiles('loadSelectedSampleData', checked.length);
     closeSampleDataDialog();
   } catch (err) {
     hideFileLoadTicker();
@@ -873,7 +873,7 @@ async function loadSelectedSampleData() {
   }
 }
 
-// Allow Enter key to submit the URL dialog
+// The dialogs' ways out, and the keys of the URL dialog's address box
 document.addEventListener('DOMContentLoaded', () => {
   const urlInput = document.getElementById('urlInput');
   if (urlInput) {
@@ -882,55 +882,28 @@ document.addEventListener('DOMContentLoaded', () => {
       if (e.key === 'Escape') { e.preventDefault(); closeUrlDialog(); }
     });
   }
-  // Close dialog on overlay click
-  const urlDialog = document.getElementById('urlDialog');
-  if (urlDialog) {
-    urlDialog.addEventListener('click', (e) => {
-      if (e.target === urlDialog) closeUrlDialog();
-    });
-  }
 
-  // Close sample-data dialog on Escape or overlay click
-  const sdDialog = document.getElementById('sampleDataDialog');
-  if (sdDialog) {
-    sdDialog.addEventListener('click', (e) => {
-      if (e.target === sdDialog) closeSampleDataDialog();
+  // A dialog closes by a click on the page behind it, and by Escape wherever
+  // the focus is -- but for the URL dialog, which takes the key in its
+  // address box alone (above).
+  const dismissible = (id, close, byEscape = true) => {
+    const dialog = document.getElementById(id);
+    if (!dialog) return;
+    dialog.addEventListener('click', (e) => {
+      if (e.target === dialog) close();
     });
+    if (!byEscape) return;
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && sdDialog.style.display !== 'none') {
+      if (e.key === 'Escape' && dialog.style.display !== 'none') {
         e.preventDefault();
-        closeSampleDataDialog();
+        close();
       }
     });
-  }
-
-  // Close the VS Code extension dialog on Escape or overlay click
-  const vscodeDialog = document.getElementById('vscodeDialog');
-  if (vscodeDialog) {
-    vscodeDialog.addEventListener('click', (e) => {
-      if (e.target === vscodeDialog) closeVscodeDialog();
-    });
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && vscodeDialog.style.display !== 'none') {
-        e.preventDefault();
-        closeVscodeDialog();
-      }
-    });
-  }
-
-  // Close the Python dialog on Escape or overlay click
-  const pythonDialog = document.getElementById('pythonDialog');
-  if (pythonDialog) {
-    pythonDialog.addEventListener('click', (e) => {
-      if (e.target === pythonDialog) closePythonDialog();
-    });
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && pythonDialog.style.display !== 'none') {
-        e.preventDefault();
-        closePythonDialog();
-      }
-    });
-  }
+  };
+  dismissible('urlDialog', () => closeUrlDialog(), false);
+  dismissible('sampleDataDialog', () => closeSampleDataDialog());
+  dismissible('vscodeDialog', () => closeVscodeDialog());
+  dismissible('pythonDialog', () => closePythonDialog());
 
   // Populate chart preset dropdown from localStorage / defaults
   populatePresetDropdown();
@@ -960,11 +933,9 @@ document.getElementById('fileInput').addEventListener('change', async (e) => {
       const file = files[i];
       updateFileLoadTicker(i, files.length, file.name);
       try {
-        // An Ecolego assessment, a MAT-file or a JSON or XML file is read
-        // whole: it is written out as HDF5 in memory (rb-eas.js, rb-mat.js,
-        // rb-json.js), which a worker reading from disk cannot do.
-        if (!isEcolegoAssessment(file.name, null) && !isMatFile(file.name, null) && !isJsonFile(file.name, null)
-            && !isXmlFile(file.name, null) && wantsLazyFile(file)) {
+        // A file that is written out as HDF5 in memory is read whole
+        // (isConvertedOnOpening, rb-file.js).
+        if (!isConvertedOnOpening(file.name) && wantsLazyFile(file)) {
           // Read from disk as it is looked at, in a worker, whatever its
           // size: see rb-lazy.js. The limit below is for reading it whole.
           await ingestHdf5Lazy(file, 'fileInput:load');
@@ -991,12 +962,7 @@ document.getElementById('fileInput').addEventListener('change', async (e) => {
       }
     }
 
-    // Pre-warm tree worker
-    try { await ensureTreeWorkerReady(5000); } catch (_) { ignoreFailure('init@682', _); }
-
-    updateFileLoadTicker(files.length, files.length, 'Refreshing tree...');
-    await updateTabs(true);
-    hideFileLoadTicker();
+    await showOpenedFiles('fileInput:load', files.length);
   } catch (err) {
     hideFileLoadTicker();
     reportFailure('fileInput:handler', err, { userMessage: 'Adding files failed.' });
@@ -1057,20 +1023,6 @@ document.getElementById('treeSearch').addEventListener('keydown', (e) => {
     document.getElementById('clearSearch').click();
   }
 });
-
-/**
- * Decorator: Re-apply search filter after tree structure refresh.
- * Ensures that if the user has an active search term, it persists
- * when the tree is rebuilt (e.g., after file reordering).
- */
-const originalRefreshTreeStructure = refreshTreeStructure;
-refreshTreeStructure = async function() {
-  await originalRefreshTreeStructure();
-  const searchTerm = document.getElementById('treeSearch').value;
-  if (searchTerm) {
-    setTimeout(() => filterTree(searchTerm), 50);
-  }
-};
 
 /**
  * Responsive chart resizing using ResizeObserver.

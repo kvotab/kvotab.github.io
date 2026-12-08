@@ -42,7 +42,7 @@
 
 'use strict';   // see the script manifest in rb.html for why
 
-/** The light theme's colours for what is not a line (rb-utils.js relayoutForTheme), whatever theme the page is in. */
+/** The light theme's colours for what is not a line (rb-chart-base.js relayoutForTheme), whatever theme the page is in. */
 const XL_THEME = Object.freeze({
   text: '2D2416',
   muted: '7A6E62',
@@ -872,9 +872,9 @@ function xlPanelSeries(model, panel, layout) {
 
 function xlChartSubject(model) {
   let paths = [];
-  if (typeof selectedGroups !== 'undefined' && Array.isArray(selectedGroups) && selectedGroups.length > 1) {
+  if (selectedGroups.length > 1) {
     paths = selectedGroups.map(g => (g && g.path) || String(g));
-  } else if (typeof multiSelectMode !== 'undefined' && multiSelectMode && Array.isArray(selectedDatasets) && selectedDatasets.length > 1) {
+  } else if (multiSelectMode && selectedDatasets.length > 1) {
     paths = selectedDatasets.map(d => (d && d.path) || String(d));
   } else if (currentChartData && currentChartData.path) {
     paths = [currentChartData.path];
@@ -883,10 +883,10 @@ function xlChartSubject(model) {
   }
   // The files the lines are drawn from; the page's files when no line says.
   const drawn = [...new Set(model.panels.flatMap(p => p.lines.map(l => l.fileKey)).filter(Boolean))];
-  const files = drawn.length ? drawn : (typeof getEffectiveFiles === 'function' ? getEffectiveFiles() : []);
+  const files = drawn.length ? drawn : getEffectiveFiles();
   const lines = [];
   if (files.length) {
-    const mode = typeof getTreeMode === 'function' && files.length > 1 ? getTreeMode() : 'separated';
+    const mode = files.length > 1 ? getTreeMode() : 'separated';
     lines.push(`${files.length > 1 ? 'Files' : 'File'}: ${files.join(', ')}${mode !== 'separated' ? ` (${mode})` : ''}`);
   }
   lines.push(`Exported from the Data Browser (kvotab.se) on ${new Date().toLocaleString('sv-SE').slice(0, 16)}`);

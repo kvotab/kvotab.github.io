@@ -771,8 +771,7 @@ async function fetchDriveFile(file, onProgress) {
  */
 function driveWantsLazy(file) {
   if (!(Number.isFinite(file.size) && file.size > 0)) return false;
-  if (isEcolegoAssessment(file.name, null) || isMatFile(file.name, null)
-      || isJsonFile(file.name, null) || isXmlFile(file.name, null)) return false;
+  if (isConvertedOnOpening(file.name)) return false;
   return wantsLazyFile({ size: file.size });
 }
 
@@ -988,10 +987,7 @@ async function openDriveFiles(files) {
         reportFailure('googleDrive:load', err, { userMessage: `Could not open ${file.name} from Google Drive.` });
       }
     }
-    try { await ensureTreeWorkerReady(5000); } catch (_) { ignoreFailure('openDriveFiles', _); }
-    updateFileLoadTicker(total, total, 'Refreshing tree…');
-    await updateTabs(true);
-    hideFileLoadTicker();
+    await showOpenedFiles('openDriveFiles', total);
   } catch (err) {
     hideFileLoadTicker();
     reportFailure('googleDrive:open', err, { userMessage: 'Opening files from Google Drive failed.' });

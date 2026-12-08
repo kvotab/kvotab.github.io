@@ -1,5 +1,5 @@
 /* ==========================================================================
-   4d. MATLAB MAT-FILES (.mat)
+   MATLAB MAT-FILES (.mat)
 
    A MAT-file keeps a MATLAB workspace: named variables, each an array of some
    class. MATLAB has written three formats under the one extension:

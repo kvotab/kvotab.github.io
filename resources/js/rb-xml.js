@@ -1,5 +1,5 @@
 /* ==========================================================================
-   4g. XML FILES (.xml)
+   XML FILES (.xml)
 
    An XML file opens as an HDF5 file of its own, written in memory as a JSON
    file is (rb-json.js, which has the pieces both share):

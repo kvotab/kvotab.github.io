@@ -1,31 +1,33 @@
 /* ==========================================================================
-   RB CHART - the chart checkboxes and the background overlay
-   --------------------------------------------------------------------------
-   Split out of rb-chart.js, which had grown past 3 600 lines. These are plain
-   scripts sharing globals, not ES modules, so the load order in rb.html is the
-   order this code was in before the split, and has to stay that way:
+   RB CHART - the chart's checkboxes and the background overlay
 
-     rb-chart-axes.js  ->  rb-chart-presets.js  ->  rb-chart-export.js
-     ->  rb-chart-toggles.js  ->  rb-chart.js
+   What the controls beside a time chart do to the chart that is drawn. Show
+   Total, Same chart, Show Ratio and the background's source draw it again;
+   Show Max renames its lines; CI, SEM and the iteration add lines to it or
+   take them away. And the tooltip that names the background's phase under
+   the pointer.
 
-   Nothing here runs at load time; the files hold declarations only. Functions
-   call across files freely, since every call happens after all five have
-   loaded.
+   Nothing here runs at load time: the file holds declarations only.
    ========================================================================== */
 
 'use strict';   // see the script manifest in rb.html for why
+
 /**
- * Handle "Show Total" checkbox toggle for radionuclides charts.
- * When checked, adds a trace showing the sum of all radionuclide activities.
- * Only applicable when viewing a radionuclides group.
- * 
+ * Draws the group chart again with the axes as they are, for a control of
+ * that chart: nothing happens unless a group is selected.
+ */
+function redrawGroupChart() {
+  if (selectedIsRadionuclidesGroup && selectedDatasetPath) redrawKeepingAxes(createRadionuclidesChart);
+}
+
+/**
+ * "Show Total": a line for the sum of a group's members. The chart is drawn
+ * again, since the sum is worked out with the members' series.
+ *
  * @returns {void}
  */
 function toggleShowTotal() {
-  if (selectedIsRadionuclidesGroup && selectedDatasetPath) {
-    const savedAxis = captureAxisState();
-    Promise.resolve().then(() => createRadionuclidesChart(selectedDatasetPath, savedAxis));
-  }
+  redrawGroupChart();
 }
 
 /**
@@ -37,42 +39,31 @@ function toggleShowTotal() {
  * @returns {void}
  */
 function toggleOverlayGroups() {
-  if (selectedIsRadionuclidesGroup && selectedDatasetPath) {
-    const savedAxis = captureAxisState();
-    Promise.resolve().then(() => createRadionuclidesChart(selectedDatasetPath, savedAxis));
-  }
+  redrawGroupChart();
 }
 
 /**
- * Handle "Show Ratio" checkbox toggle for radionuclides charts.
- * When checked, appends the ratio of max values (thick/thin) to the legend
- * name of thick-line traces.
- * 
+ * "Show Ratio": the ratio of the largest values (thick line over thin) after
+ * the name of each thick line. Show Max, which writes a number in the same
+ * place, is put away while it is on.
+ *
  * @returns {void}
  */
 function toggleShowRatio() {
-  const ratioChecked = getElement('showRatio')?.checked;
+  const ratioChecked = document.getElementById('showRatio')?.checked;
   setShowMaxVisible(!ratioChecked);
-  if (selectedIsRadionuclidesGroup && selectedDatasetPath) {
-    const savedAxis = captureAxisState();
-    Promise.resolve().then(() => createRadionuclidesChart(selectedDatasetPath, savedAxis));
-  }
+  redrawGroupChart();
 }
 
 /**
- * Handle background overlay source change for special group charts.
+ * Another source for the background overlay: the chart is drawn again over it.
  * @returns {void}
  */
 function toggleBackgroundOverlay() {
-  const select = getElement('backgroundSourceSelect');
+  const select = document.getElementById('backgroundSourceSelect');
   selectedBackgroundOverlaySource = select && select.value ? select.value : '__none__';
-  if (selectedIsRadionuclidesGroup && selectedDatasetPath) {
-    const savedAxis = captureAxisState();
-    Promise.resolve().then(() => createRadionuclidesChart(selectedDatasetPath, savedAxis));
-  } else if (!selectedIsRadionuclidesGroup && selectedDatasetPath) {
-    const savedAxis = captureAxisState();
-    Promise.resolve().then(() => createPlotlyChart(selectedDatasetPath, savedAxis));
-  }
+  if (selectedIsRadionuclidesGroup) redrawGroupChart();
+  else if (selectedDatasetPath) redrawKeepingAxes(createPlotlyChart);
 }
 
 function ensureBackgroundOverlayTooltip() {
@@ -226,35 +217,64 @@ function setupBackgroundOverlayTooltip(plotDiv, segments) {
 }
 
 /**
- * Handle "Show Max" checkbox toggle.
- * When checked, appends the maximum value to each trace's legend name.
- * Re-renders the current chart (single, multi-select, or radionuclides).
- * 
+ * The largest value of a line as the legend writes it after the line's name:
+ * three significant digits.
+ *
+ * @param {Object} trace - A trace with values in y
+ * @returns {string}
+ */
+function formattedTraceMax(trace) {
+  const maxVal = trace.y.reduce((m, v) => v > m ? v : m, -Infinity);
+  return maxVal === 0 || !isFinite(maxVal) ? String(maxVal) : maxVal.toPrecision(3);
+}
+
+/**
+ * "Show Max": the largest value of each line after its name in the legend,
+ * on the chart as it is drawn; unticked, the names as they were.
+ *
  * @returns {void}
  */
 function toggleShowMax() {
-  const plotDiv = getElement('plotlyChart');
+  const plotDiv = document.getElementById('plotlyChart');
   if (!plotDiv || !plotDiv.data) {
     return;
   }
-  const showMax = getElement('showMax')?.checked;
+  const showMax = document.getElementById('showMax')?.checked;
   const newNames = plotDiv.data.map(trace => {
     if (trace._hiddenFromLegend) return trace.name;
-    // Strip any existing " (…)" max suffix added by us.
-    // Keep suffixes added by other features (ratio, file-diff) by only
-    // removing a trailing parenthesised numeric value we appended.
-    let baseName = trace._baseName || trace.name;
-    if (showMax && trace.y && trace.y.length > 0) {
-      const maxVal = trace.y.reduce((m, v) => v > m ? v : m, -Infinity);
-      const formatted = maxVal === 0 || !isFinite(maxVal) ? String(maxVal) : maxVal.toPrecision(3);
-      trace._baseName = baseName;
-      return `${baseName} (${formatted})`;
-    }
-    // Unchecked — restore base name
+    // The name without a maximum: the one kept when a maximum was written
+    // after it, which has what other features appended (ratio, file-diff).
+    const baseName = trace._baseName || trace.name;
     trace._baseName = baseName;
-    return baseName;
+    return showMax && trace.y && trace.y.length > 0
+      ? `${baseName} (${formattedTraceMax(trace)})`
+      : baseName;
   });
   Plotly.restyle(plotDiv, { name: newNames });
+}
+
+/**
+ * A line's colour at another opacity, for a band drawn under the line. Reads
+ * the forms the chart's colours come in: rgba(), rgb() and six-digit hex.
+ *
+ * @param {Object} trace - The line's trace
+ * @param {number} alpha - The band's opacity
+ * @param {string} fallback - For a line without a colour, or one in another form
+ * @returns {string}
+ */
+function bandColor(trace, alpha, fallback) {
+  const color = trace.line && trace.line.color;
+  if (!color) return fallback;
+  if (color.startsWith('rgba')) return color.replace(/,[\s]*[\d.]+\s*\)$/, `, ${alpha})`);
+  if (color.startsWith('rgb')) return color.replace(/^rgb\(/, 'rgba(').replace(/\)$/, `, ${alpha})`);
+  if (color.startsWith('#')) {
+    const hex = color.slice(1);
+    const r = parseInt(hex.substr(0, 2), 16);
+    const g = parseInt(hex.substr(2, 2), 16);
+    const b = parseInt(hex.substr(4, 2), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+  return fallback;
 }
 
 /**
@@ -263,18 +283,17 @@ function toggleShowMax() {
  * CI band colors match the corresponding mean trace line colors.
  */
 async function toggleShowCI() {
-  const plotDiv = getElement('plotlyChart');
+  const plotDiv = document.getElementById('plotlyChart');
   if (!plotDiv || !plotDiv.data) {
     return;
   }
-  const chartContainer = getElement('plotlyChartContainer');
+  const chartContainer = document.getElementById('plotlyChartContainer');
   
-  const showCI = getElement('showCI')?.checked;
+  const showCI = document.getElementById('showCI')?.checked;
   const shouldShowLoader = !!showCI;
   if (shouldShowLoader) {
     showChartLoading(chartContainer, 'Calculating confidence interval...');
-    await new Promise(requestAnimationFrame);
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await yieldForPaint();
   }
   try {
     // Find existing CI band traces and remove them
@@ -303,23 +322,9 @@ async function toggleShowCI() {
           const p5Slice = p5.slice(0, minLength);
           const p95Slice = p95.slice(0, minLength);
           
-          // Get the trace's line color and convert to semi-transparent fill
-          let traceColor = 'rgba(100, 150, 200, 0.2)';
-          if (trace.line && trace.line.color) {
-            const color = trace.line.color;
-            if (color.startsWith('rgba')) {
-              traceColor = color.replace(/,[\s]*[\d.]+\s*\)$/, ', 0.2)');
-            } else if (color.startsWith('rgb')) {
-              traceColor = color.replace(/^rgb\(/, 'rgba(').replace(/\)$/, ', 0.2)');
-            } else if (color.startsWith('#')) {
-              const hex = color.slice(1);
-              const r = parseInt(hex.substr(0, 2), 16);
-              const g = parseInt(hex.substr(2, 2), 16);
-              const b = parseInt(hex.substr(4, 2), 16);
-              traceColor = `rgba(${r}, ${g}, ${b}, 0.2)`;
-            }
-          }
-          
+          // The line's own colour, let through
+          const traceColor = bandColor(trace, 0.2, 'rgba(100, 150, 200, 0.2)');
+
           const ciBandTrace = {
             // In the panel of the line it belongs to, on a chart of several.
             xaxis: trace.xaxis,
@@ -377,18 +382,17 @@ function bandKeyOf(trace) {
  * SDOM band is mean +/- (sigma / sqrt(n_iter)).
  */
 async function toggleShowSDOM() {
-  const plotDiv = getElement('plotlyChart');
+  const plotDiv = document.getElementById('plotlyChart');
   if (!plotDiv || !plotDiv.data) {
     return;
   }
-  const chartContainer = getElement('plotlyChartContainer');
+  const chartContainer = document.getElementById('plotlyChartContainer');
 
-  const showSDOM = getElement('showSDOM')?.checked;
+  const showSDOM = document.getElementById('showSDOM')?.checked;
   const shouldShowLoader = !!showSDOM;
   if (shouldShowLoader) {
     showChartLoading(chartContainer, 'Calculating SEM band...');
-    await new Promise(requestAnimationFrame);
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await yieldForPaint();
   }
 
   try {
@@ -422,25 +426,8 @@ async function toggleShowSDOM() {
         const lowerSlice = lower.slice(0, minLength);
         const upperSlice = upper.slice(0, minLength);
 
-        let traceColor = 'rgba(120, 120, 120, 0.18)';
-        let hatchColor = 'rgba(90, 90, 90, 0.22)';
-        if (trace.line && trace.line.color) {
-          const color = trace.line.color;
-          if (color.startsWith('rgba')) {
-            traceColor = color.replace(/,[\s]*[\d.]+\s*\)$/, ', 0.18)');
-            hatchColor = color.replace(/,[\s]*[\d.]+\s*\)$/, ', 0.28)');
-          } else if (color.startsWith('rgb')) {
-            traceColor = color.replace(/^rgb\(/, 'rgba(').replace(/\)$/, ', 0.18)');
-            hatchColor = color.replace(/^rgb\(/, 'rgba(').replace(/\)$/, ', 0.28)');
-          } else if (color.startsWith('#')) {
-            const hex = color.slice(1);
-            const r = parseInt(hex.substr(0, 2), 16);
-            const g = parseInt(hex.substr(2, 2), 16);
-            const b = parseInt(hex.substr(4, 2), 16);
-            traceColor = `rgba(${r}, ${g}, ${b}, 0.18)`;
-            hatchColor = `rgba(${r}, ${g}, ${b}, 0.28)`;
-          }
-        }
+        const traceColor = bandColor(trace, 0.18, 'rgba(120, 120, 120, 0.18)');
+        const hatchColor = bandColor(trace, 0.28, 'rgba(90, 90, 90, 0.22)');
 
         sdomTraces.push({
           xaxis: trace.xaxis,
@@ -509,11 +496,11 @@ async function toggleShowSDOM() {
  * per probabilistic base trace, using the same line color.
  */
 function toggleShowIteration() {
-  const plotDiv = getElement('plotlyChart');
+  const plotDiv = document.getElementById('plotlyChart');
   if (!plotDiv || !plotDiv.data) return;
 
   // Read and validate the requested iteration number
-  const iterInput = getElement('showIterNum');
+  const iterInput = document.getElementById('showIterNum');
   const iterNumRaw = iterInput ? parseInt(iterInput.value, 10) : NaN;
   if (!isFinite(iterNumRaw) || iterNumRaw < 1) return;
 
@@ -571,8 +558,7 @@ function toggleShowIteration() {
       }
     } else {
       // ── createRadionuclidesChart variant: full redraw with new iteration ──
-      const savedAxis = captureAxisState();
-      Promise.resolve().then(() => createRadionuclidesChart(selectedDatasetPath, savedAxis));
+      redrawKeepingAxes(createRadionuclidesChart);
     }
     return;
   }
@@ -633,8 +619,6 @@ function annotateTracesWithMax(traces) {
     if (trace._hiddenFromLegend) continue;
     if (!trace.y || trace.y.length === 0) continue;
     trace._baseName = trace.name;
-    const maxVal = trace.y.reduce((m, v) => v > m ? v : m, -Infinity);
-    const formatted = maxVal === 0 || !isFinite(maxVal) ? String(maxVal) : maxVal.toPrecision(3);
-    trace.name = `${trace.name} (${formatted})`;
+    trace.name = `${trace.name} (${formattedTraceMax(trace)})`;
   }
 }

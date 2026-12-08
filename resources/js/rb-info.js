@@ -1,157 +1,186 @@
 /* ==========================================================================
-   11. DATASET INFORMATION DISPLAY
+   THE INFORMATION PANEL
+
+   What is shown of the selection beside the chart: a dataset's or a group's
+   path, type, values and attributes in each file (showNodeAttributes),
+   several datasets or several groups selected together, the histogram data
+   of a dataset with a `pdf` attribute, and a dataset saved as CSV or as an
+   Excel workbook.
    ========================================================================== */
 
 'use strict';   // see the script manifest in rb.html for why
-/**
- * Display node attributes and information for a selected path
- * Shows data preview, attributes table, and triggers chart if time-dependent
- * @param {string} path - HDF5 path to the node
- * @param {boolean} isGroup - Whether the node is a group (vs dataset)
- */
 
 /**
- * Read a dataset's `pdf` attribute into histogram data for one file.
+ * Generate n random samples from a PDF specification object.
+ * Mirrors Python's Distribution(pdf).rnd() from samp_util.py.
  *
- * Split out of showNodeAttributes, where it was 118 of that function's 327
- * lines and the only part of the per-file loop that touches no DOM. It is a
- * pure read: attributes and node values in, histogram data or null out.
- *
- * Three shapes are recognised, in this order:
- *
- *   a lookup table   `pdf` is an array and `index` names its columns, so each
- *                    column becomes one labelled entry
- *   a raw spec       the samples are already in the dataset, optionally with a
- *                    deterministic value in the first row
- *   a distribution   the spec describes a distribution and the samples are
- *                    generated from it
- *
- * Every read of the node's values is wrapped where it stands, because a
- * dataset that will not produce one entry should still produce the others.
- *
- * @param {Object} attrs - the node's attributes, already read
- * @param {Object} node - the HDF5 dataset
- * @param {string} path - the dataset's path, carried into the returned data
- * @returns {Object|null} histogram data, or null when nothing was readable
+ * @param {Object} pdf - PDF spec, e.g. {type:'normal', mean:5, std:1}
+ * @param {number} [n=1000] - Number of samples
+ * @returns {Float64Array|null} Array of samples, or null if type unknown
  */
-function collectPdfSpecData(attrs, node, path) {
-  let filePdfData = null;
+function generatePdfSamples(pdf, n = 1000) { return window.PDFSampler.generatePdfSamples(pdf, n); }
+
+/**
+ * A lookup table's index as labels, one per point: a list as it is, and
+ * text split at its commas -- Kompartment's data files write the times as
+ * "0,100,1000", which read as a list of characters was a label per digit.
+ *
+ * @param {*} indexAttr - The dataset's index attribute
+ * @returns {Array}
+ */
+function pdfIndexLabels(indexAttr) {
+  if (indexAttr === undefined || indexAttr === null) return [];
+  if (typeof indexAttr === 'string') return indexAttr.includes(',') ? indexAttr.split(',').map(s => s.trim()) : [indexAttr];
+  if (Array.isArray(indexAttr)) return indexAttr.map(PDFSampler.toNumber);
+  if (indexAttr.length !== undefined) return Array.from(indexAttr, PDFSampler.toNumber);
+  return [indexAttr];
+}
+
+/**
+ * What a dataset with a `pdf` attribute gives a histogram: the samples, the
+ * distribution and the deterministic value of each point of a lookup table,
+ * or of the one parameter. A pure read: attributes and values in, numbers out
+ * (a BigInt narrowed, so that Plotly and the statistics take it).
+ *
+ * Three forms are read:
+ *
+ *   a lookup table   `pdf` is a list and `index` names its points; each point
+ *                    is one of the two below, or has no distribution and
+ *                    gives its one value
+ *   a raw spec       the samples are in the dataset -- a column per point of a
+ *                    lookup table -- with the deterministic value first where
+ *                    include_deterministic says so
+ *   a distribution   the samples are drawn from it (generatePdfSamples), and
+ *                    the dataset holds the deterministic value
+ *
+ * The dataset's values are read once. Where they cannot be read, the points
+ * drawn from a distribution are still given, without a deterministic value.
+ *
+ * @param {Object} node  - The dataset
+ * @param {Object} attrs - Its attributes, already read
+ * @returns {{lookup: boolean, points: {point: (number|null), indexLabel: (string|null),
+ *   samples: number[], spec: (Object|null), deterministicValue: (number|null)}[]}|null}
+ *   A point per place of a lookup table, or the one parameter (point null);
+ *   null where there is nothing to draw.
+ */
+function readPdfPoints(node, attrs) {
+  if (!attrs.pdf) return null;
   try {
     let pdfRaw = attrs.pdf;
     // the integers of a saved random state kept exact (PDFSampler.parsePdf), for the samples of the Python code
     if (typeof pdfRaw === 'string') pdfRaw = PDFSampler.parsePdf(pdfRaw);
-
     const isLookupTable = Array.isArray(pdfRaw);
-    const indexAttr = attrs.index;
+    if (isLookupTable ? !attrs.index : !pdfRaw.type) return null;
 
-    if (isLookupTable && indexAttr) {
-      const indexLabels = pdfIndexLabels(indexAttr);
-      const entries = [];
+    let raw;
+    try { raw = datasetValues(node); } catch (_) { ignoreFailure('readPdfPoints', _); }
+    const toNumber = PDFSampler.toNumber;
+    const finite = (x) => (isFinite(x) ? x : null);          // null stays null
+    const drawn = (spec) => {
+      const samples = generatePdfSamples(spec, 1000);
+      if (!samples) kvotWarn('generatePdfSamples returned null for pdf spec', spec);
+      return samples ? PDFSampler.normalizeDataArray(samples) : null;
+    };
 
-      for (let i = 0; i < pdfRaw.length; i++) {
-        const spec = pdfRaw[i];
-
-        if (!spec) {
-          try {
-            let rawData;
-            if (typeof node.value !== 'undefined') rawData = node.value;
-            else if (typeof node.toArray === 'function') rawData = node.toArray();
-
-            if (rawData !== undefined) {
-              const arr = Array.isArray(rawData) ? rawData : Array.from(rawData);
-              entries.push({ label: String(indexLabels[i] ?? i), samples: [arr[i]], spec: null, source: { path, point: i } });
-            }
-          } catch (_) { ignoreFailure('createInfoSection', _); }
-          continue;
-        }
-
-        if (spec.type && spec.type.toLowerCase() === 'raw') {
-          try {
-            let rawData;
-            if (typeof node.value !== 'undefined') rawData = node.value;
-            else if (typeof node.toArray === 'function') rawData = node.toArray();
-
-            if (rawData !== undefined) {
-              const flat = Array.isArray(rawData) ? rawData : Array.from(rawData);
-              const nCols = pdfRaw.length;
-              const nRows = Math.floor(flat.length / nCols);
-              const shift = spec.include_deterministic ? 1 : 0;
-              const detVal = (spec.include_deterministic && nRows > 0) ? flat[0 * nCols + i] : null;
-              const col = [];
-              for (let r = shift; r < nRows; r++) col.push(flat[r * nCols + i]);
-              entries.push({ label: String(indexLabels[i] ?? i), samples: col, spec: spec, deterministicValue: detVal, source: { path, point: i } });
-            }
-          } catch (_) { ignoreFailure('createInfoSection', _); }
-        } else {
-          // standard distribution spec for this index
-          let detVal = null;
-          try {
-            let rawData;
-            if (typeof node.value !== 'undefined') rawData = node.value;
-            else if (typeof node.toArray === 'function') rawData = node.toArray();
-
-            if (rawData !== undefined) {
-              const flat = Array.isArray(rawData) ? rawData : Array.from(rawData);
-              const nCols = pdfRaw.length;
-              if (flat.length >= nCols) detVal = Number(flat[i]);
-            }
-          } catch (_) {
-            detVal = null;
-          }
-
-          const samples = generatePdfSamples(spec, 1000);
-          if (samples) {
-            const norm = PDFSampler.normalizeDataArray(samples);
-            entries.push({ label: String(indexLabels[i] ?? i), samples: Array.from(norm), spec: spec, deterministicValue: isFinite(detVal) ? detVal : null, source: { path, point: i } });
-          } else {
-            kvotWarn('generatePdfSamples returned null for spec (lookup index)', spec);
-          }
-        }
-      }
-
-      if (entries.length > 0) filePdfData = { type: 'lookup', entries, path };
-
-    } else if (!isLookupTable && pdfRaw.type) {
-      // single PDF spec
+    if (!isLookupTable) {
+      const one = (samples, deterministicValue) => (
+        { lookup: false, points: [{ point: null, indexLabel: null, samples, spec: pdfRaw, deterministicValue }] });
       if (pdfRaw.type.toLowerCase() === 'raw') {
-        try {
-          let rawData;
-          if (typeof node.value !== 'undefined') rawData = node.value;
-          else if (typeof node.toArray === 'function') rawData = node.toArray();
+        if (raw === undefined) return null;
+        const flat = PDFSampler.normalizeDataArray(raw);
+        const shift = pdfRaw.include_deterministic ? 1 : 0;
+        return one(flat.slice(shift), shift && flat.length > 0 ? flat[0] : null);
+      }
+      const samples = drawn(pdfRaw);
+      if (!samples) return null;
+      let det = null;
+      if (typeof raw === 'number') det = raw;
+      else if (raw && raw.length > 0) det = Number(raw[0]);
+      return one(samples, finite(det));
+    }
 
-          if (rawData !== undefined) {
-            const flat = PDFSampler.normalizeDataArray(rawData);
-            const shift = pdfRaw.include_deterministic ? 1 : 0;
-            const detVal = (pdfRaw.include_deterministic && flat.length > 0) ? flat[0] : null;
-            filePdfData = { type: 'single', samples: flat.slice(shift), spec: pdfRaw, path, deterministicValue: detVal, source: { path } };
-          }
-        } catch (_) { ignoreFailure('createInfoSection', _); }
+    const indexLabels = pdfIndexLabels(attrs.index);
+    const nCols = pdfRaw.length;
+    let flat = null;
+    try {
+      if (raw !== undefined) flat = Array.isArray(raw) ? raw : Array.from(raw);
+    } catch (_) { ignoreFailure('readPdfPoints', _); }
+    const points = [];
+    for (let i = 0; i < nCols; i++) {
+      const spec = pdfRaw[i];
+      const head = { point: i, indexLabel: String(indexLabels[i] ?? i) };
+      if (!spec) {
+        // no distribution at this point: its one value
+        if (flat) points.push({ ...head, samples: [toNumber(flat[i])], spec: null, deterministicValue: null });
+      } else if (spec.type && spec.type.toLowerCase() === 'raw') {
+        // the point's column of the dataset
+        if (!flat) continue;
+        const nRows = Math.floor(flat.length / nCols);
+        const shift = spec.include_deterministic ? 1 : 0;
+        const samples = [];
+        for (let r = shift; r < nRows; r++) samples.push(toNumber(flat[r * nCols + i]));
+        points.push({ ...head, samples, spec, deterministicValue: shift && nRows > 0 ? toNumber(flat[i]) : null });
       } else {
-        let detVal = null;
-        try {
-          let rawData;
-          if (typeof node.value !== 'undefined') rawData = node.value;
-          else if (typeof node.toArray === 'function') rawData = node.toArray();
-
-          if (rawData !== undefined) {
-            if (typeof rawData === 'number') detVal = rawData;
-            else if (rawData && rawData.length !== undefined && rawData.length > 0) detVal = Number(rawData[0]);
-          }
-        } catch (_) { ignoreFailure('createInfoSection', _); }
-
-        const samples = generatePdfSamples(pdfRaw, 1000);
+        const samples = drawn(spec);
         if (samples) {
-          const norm = PDFSampler.normalizeDataArray(samples);
-          filePdfData = { type: 'single', samples: Array.from(norm), spec: pdfRaw, path, deterministicValue: isFinite(detVal) ? detVal : null, source: { path } };
-        } else {
-          kvotWarn('generatePdfSamples returned null for pdf spec', pdfRaw, 'at', path);
+          points.push({ ...head, samples, spec,
+                        deterministicValue: finite(flat && flat.length >= nCols ? Number(flat[i]) : null) });
         }
       }
     }
-  } catch (err) {
-    kvotWarn('PDF collect error:', err);
+    return points.length > 0 ? { lookup: true, points } : null;
+  } catch (e) {
+    kvotWarn('PDF collect error:', e);
   }
-  return filePdfData;
+  return null;
+}
+
+/**
+ * The histogram data of a dataset selected with others: an entry per point
+ * (readPdfPoints), each under the dataset's label -- with the point's, for a
+ * lookup table.
+ *
+ * @param {Object} node  - The dataset
+ * @param {Object} attrs - Its attributes, already read
+ * @param {string} label - The dataset's label among those selected
+ * @param {{path: string, fileKey: (string|null)}} [source] - Where the dataset
+ *   is; each entry keeps it (with its point of a lookup table), so that the
+ *   values shown can be found again (rb-smui.js sends them)
+ * @returns {Array|null}
+ */
+function collectPdfEntries(node, attrs, label, source = null) {
+  const read = readPdfPoints(node, attrs);
+  if (!read) return null;
+  return read.points.map(p => ({
+    label: read.lookup ? label + ' – ' + p.indexLabel : label,
+    samples: p.samples, spec: p.spec, deterministicValue: p.deterministicValue,
+    source: source ? { ...source, point: p.point } : undefined,
+  }));
+}
+
+/**
+ * The histogram data of a dataset shown by itself, for one file: a lookup
+ * table as { type: 'lookup', entries, path } with an entry per point, one
+ * parameter as { type: 'single', samples, spec, … } (readPdfPoints). Each
+ * keeps where its values are (source; stampPdfFile adds the file).
+ *
+ * @param {Object} attrs - The dataset's attributes, already read
+ * @param {Object} node - The dataset
+ * @param {string} path - Its path, carried into the returned data
+ * @returns {Object|null} Null where there is nothing to draw
+ */
+function collectPdfSpecData(attrs, node, path) {
+  const read = readPdfPoints(node, attrs);
+  if (!read) return null;
+  if (!read.lookup) {
+    const { samples, spec, deterministicValue } = read.points[0];
+    return { type: 'single', samples, spec, path, deterministicValue, source: { path } };
+  }
+  const entries = read.points.map(p => ({
+    label: p.indexLabel, samples: p.samples, spec: p.spec, deterministicValue: p.deterministicValue,
+    source: { path, point: p.point },
+  }));
+  return { type: 'lookup', entries, path };
 }
 
 /**
@@ -164,6 +193,63 @@ function stampPdfFile(data, fileKey) {
   return data;
 }
 
+/**
+ * Reset info panel to default message
+ */
+function resetInfoPanel() {
+  const info = document.getElementById('info');
+  if (info) {
+    info.innerHTML = INFO_PANEL_DEFAULT_MESSAGE;
+  }
+  const heading = document.getElementById('datasetInfoHeading');
+  if (heading) heading.style.display = 'none';
+}
+
+/**
+ * A labelled part of the panel: the label over its content, which is text
+ * (everything shown comes from a file, so it is set as text, never markup)
+ * or an element built for it.
+ *
+ * @param {string} labelText
+ * @param {*} content - Text, or a Node
+ * @param {string} [extraClass]
+ * @returns {HTMLElement}
+ */
+function infoSection(labelText, content, extraClass) {
+  const section = document.createElement('div'); section.className = 'info-section' + (extraClass ? ' ' + extraClass : '');
+  const lbl = document.createElement('div'); lbl.className = 'info-label'; lbl.textContent = labelText;
+  const val = document.createElement('div'); val.className = 'info-content';
+  if (content instanceof Node) val.appendChild(content); else val.textContent = (content === null || content === undefined) ? '' : String(content);
+  section.appendChild(lbl); section.appendChild(val);
+  return section;
+}
+
+/** The heading of one item of several selected: its path, and its file after it. */
+function infoPathHeading(path, fileKey) {
+  const h4 = document.createElement('h4');
+  h4.textContent = path + ' ';
+  const small = document.createElement('span'); small.style.fontWeight = '400'; small.style.fontSize = '11px'; small.style.color = '#888'; small.textContent = `(${fileKey})`;
+  h4.appendChild(small);
+  return h4;
+}
+
+/** The foot of a dataset's part of the panel: its Download Excel button. */
+function infoExcelFooter(path, fileKey) {
+  const excelWrap = document.createElement('div'); excelWrap.className = 'info-excel-footer';
+  const excelBtn = document.createElement('button'); excelBtn.className = 'info-btn-excel';
+  excelBtn.title = 'Download this dataset to Excel';
+  excelBtn.textContent = '📊 Download Excel';
+  excelBtn.addEventListener('click', () => downloadDatasetAsExcel(path, fileKey));
+  excelWrap.appendChild(excelBtn);
+  return excelWrap;
+}
+
+/**
+ * Display node attributes and information for a selected path
+ * Shows data preview, attributes table, and triggers chart if time-dependent
+ * @param {string} path - HDF5 path to the node
+ * @param {boolean} isGroup - Whether the node is a group (vs dataset)
+ */
 async function showNodeAttributes(path, isGroup = false) {
   const infoDiv = document.getElementById('info');
   // Make panel visible and show loading immediately
@@ -191,15 +277,6 @@ async function showNodeAttributes(path, isGroup = false) {
       selectedIsRadionuclidesGroup = false;
     }
 
-    function createInfoSection(labelText, content, extraClass) {
-      const section = document.createElement('div'); section.className = 'info-section' + (extraClass ? ' ' + extraClass : '');
-      const lbl = document.createElement('div'); lbl.className = 'info-label'; lbl.textContent = labelText;
-      const val = document.createElement('div'); val.className = 'info-content';
-      if (content instanceof Node) val.appendChild(content); else val.textContent = (content === null || content === undefined) ? '' : String(content);
-      section.appendChild(lbl); section.appendChild(val);
-      return section;
-    }
-
     const contentFrag = document.createDocumentFragment();
 
     for (const fileKey of enabledFiles) {
@@ -224,39 +301,36 @@ async function showNodeAttributes(path, isGroup = false) {
       if (figure) fileSection.appendChild(figure);
 
       if (nodeType === 'BrokenSoftLink') {
-        fileSection.appendChild(createInfoSection('Path', path));
-        fileSection.appendChild(createInfoSection('Type', 'Broken Soft Link'));
+        fileSection.appendChild(infoSection('Path', path));
+        fileSection.appendChild(infoSection('Type', 'Broken Soft Link'));
         const targetNode = document.createElement('span'); targetNode.textContent = (node.target || '?') + ' '; const accent = document.createElement('span'); accent.style.color = 'var(--color-kvot-accent)'; accent.textContent = '(target not found)';
         const linkContent = document.createElement('div'); linkContent.appendChild(targetNode); linkContent.appendChild(accent);
-        fileSection.appendChild(createInfoSection('🔗 Link Target', linkContent, 'link-info broken'));
+        fileSection.appendChild(infoSection('🔗 Link Target', linkContent, 'link-info broken'));
         contentFrag.appendChild(fileSection);
         continue;
       }
 
       if (nodeType === 'ExternalLink') {
-        fileSection.appendChild(createInfoSection('Path', path));
-        fileSection.appendChild(createInfoSection('Type', 'External Link'));
-        fileSection.appendChild(createInfoSection('🔗 External File', node.filename || '?', 'link-info external'));
-        fileSection.appendChild(createInfoSection('🔗 External Path', node.obj_path || '?', 'link-info external'));
+        fileSection.appendChild(infoSection('Path', path));
+        fileSection.appendChild(infoSection('Type', 'External Link'));
+        fileSection.appendChild(infoSection('🔗 External File', node.filename || '?', 'link-info external'));
+        fileSection.appendChild(infoSection('🔗 External Path', node.obj_path || '?', 'link-info external'));
         contentFrag.appendChild(fileSection);
         continue;
       }
 
       if (isFirstFile) {
-        fileSection.appendChild(createInfoSection('Path', path));
-        fileSection.appendChild(createInfoSection('Type', nodeType));
-        if (linkInfo && linkInfo.type === 'soft') fileSection.appendChild(createInfoSection('🔗 Soft Link', `Target: ${linkInfo.target}`, 'link-info soft'));
-        if (!isGroup && node.dtype) fileSection.appendChild(createInfoSection('Data Type', formatDataType(node.dtype)));
-        if (node.shape && Array.isArray(node.shape)) fileSection.appendChild(createInfoSection('Shape', node.shape.length === 0 ? 'Scalar' : node.shape.join(', ')));
+        fileSection.appendChild(infoSection('Path', path));
+        fileSection.appendChild(infoSection('Type', nodeType));
+        if (linkInfo && linkInfo.type === 'soft') fileSection.appendChild(infoSection('🔗 Soft Link', `Target: ${linkInfo.target}`, 'link-info soft'));
+        if (!isGroup && node.dtype) fileSection.appendChild(infoSection('Data Type', formatDataType(node.dtype)));
+        if (node.shape && Array.isArray(node.shape)) fileSection.appendChild(infoSection('Shape', node.shape.length === 0 ? 'Scalar' : node.shape.join(', ')));
       }
 
       if (!isGroup) {
         if (isTimeDependent(node)) hasTimeDependentData = true;
         try {
-          let data;
-          if (typeof node.value !== 'undefined') data = node.value;
-          else if (typeof node.toArray === 'function') data = node.toArray();
-
+          const data = datasetValues(node);
           if (typeof data !== 'undefined') {
             let preview, itemCount, fullData;
             if (Array.isArray(data)) { preview = data.slice(0, 100); itemCount = data.length; fullData = data; }
@@ -300,7 +374,7 @@ async function showNodeAttributes(path, isGroup = false) {
       } catch (e) { kvotWarn('Error reading attributes:', e && e.message ? e.message : e); }
 
       if (hasAttributes && Object.keys(attrs).length > 0) {
-        const attrEl = buildAttributesTable(attrs, jsonReplacer);
+        const attrEl = buildAttributesTable(attrs);
         if (attrEl) fileSection.appendChild(attrEl);
       }
 
@@ -312,10 +386,7 @@ async function showNodeAttributes(path, isGroup = false) {
       // if still no histogram data for this file, and dataset was marked probabilistic without time-dependent
       if (!isGroup && !pdfHistogramByFile.some(e => e.fileKey === fileKey) && checkIsProbabilistic(node) && !hasTimeDependentData) {
         try {
-          let rawData;
-          if (typeof node.value !== 'undefined') rawData = node.value;
-          else if (typeof node.toArray === 'function') rawData = node.toArray();
-
+          const rawData = datasetValues(node);
           if (rawData !== undefined) {
             const flat = PDFSampler.normalizeDataArray(rawData);
             pdfHistogramByFile.push({ fileKey, data: { type: 'single', samples: Array.from(flat), spec: null, path } });
@@ -337,15 +408,7 @@ async function showNodeAttributes(path, isGroup = false) {
         }
       }
 
-      if (!isGroup) {
-        const excelWrap = document.createElement('div'); excelWrap.className = 'info-excel-footer';
-        const excelBtn = document.createElement('button'); excelBtn.className = 'info-btn-excel';
-        excelBtn.title = 'Download this dataset to Excel';
-        excelBtn.textContent = '📊 Download Excel';
-        excelBtn.addEventListener('click', () => downloadDatasetAsExcel(path, fileKey));
-        excelWrap.appendChild(excelBtn);
-        fileSection.appendChild(excelWrap);
-      }
+      if (!isGroup) fileSection.appendChild(infoExcelFooter(path, fileKey));
 
       contentFrag.appendChild(fileSection);
     }
@@ -400,114 +463,67 @@ async function showNodeAttributes(path, isGroup = false) {
 }
 
 /**
- * Download dataset data as CSV file
+ * A dataset's `index` attribute as a row of column headings, or null where
+ * it has none.
+ */
+function indexHeaderRow(node) {
+  try {
+    const indexValue = getAttr(node, 'index');
+    if (Array.isArray(indexValue)) return indexValue;
+    if (indexValue && indexValue.length !== undefined) return Array.from(indexValue);
+  } catch (e) {
+    kvotWarn('Could not read index attribute:', e);
+  }
+  return null;
+}
+
+/**
+ * Download dataset data as CSV file: a column for a vector, rows and columns
+ * for a matrix, under the `index` attribute's headings where they fit.
+ *
  * @param {Object} node - HDF5 dataset node
  * @param {Array} fullData - Full data array
  * @param {string} path - Dataset path
  * @param {string} fileKey - File name
  */
 function downloadDatasetAsCSV(node, fullData, path, fileKey) {
-  // Get index attribute if it exists
-  let headerRow = null;
-  try {
-    const indexValue = getAttr(node, 'index');
-    if (indexValue !== undefined && indexValue !== null) {
-      if (Array.isArray(indexValue)) {
-        headerRow = indexValue;
-      } else if (indexValue && indexValue.length !== undefined) {
-        headerRow = Array.from(indexValue);
-      }
-    }
-  } catch (e) {
-    kvotWarn('Could not read index attribute:', e);
-  }
-  
-  // Determine data shape and build CSV
-  let csvContent = '';
+  const headerRow = indexHeaderRow(node);
   const shape = node.shape || [];
-  
+  const lines = [];
+  const headings = () => lines.push(headerRow.map(h => escapeCSV(h)).join(','));
+  const column = () => fullData.forEach(value => lines.push(escapeCSV(value)));
+  const grid = (numRows, numCols) => {
+    for (let i = 0; i < numRows; i++) {
+      const row = [];
+      for (let j = 0; j < numCols; j++) row.push(escapeCSV(fullData[i * numCols + j]));
+      lines.push(row.join(','));
+    }
+  };
+
   if (shape.length === 1) {
-    // 1D array - single column
-    if (headerRow && headerRow.length === 1) {
-      csvContent += escapeCSV(headerRow[0]) + '\n';
-    }
-    fullData.forEach(value => {
-      csvContent += escapeCSV(value) + '\n';
-    });
+    if (headerRow && headerRow.length === 1) headings();
+    column();
   } else if (shape.length === 2) {
-    // 2D array - rows and columns
-    const numRows = shape[0];
-    const numCols = shape[1];
-    
-    if (headerRow && headerRow.length === numCols) {
-      csvContent += headerRow.map(h => escapeCSV(h)).join(',') + '\n';
-    }
-    
-    for (let i = 0; i < numRows; i++) {
-      const row = [];
-      for (let j = 0; j < numCols; j++) {
-        row.push(escapeCSV(fullData[i * numCols + j]));
-      }
-      csvContent += row.join(',') + '\n';
-    }
+    if (headerRow && headerRow.length === shape[1]) headings();
+    grid(shape[0], shape[1]);
   } else if (shape.length === 0) {
-    // Scalar or flat array
-    if (headerRow && headerRow.length > 0) {
-      csvContent += headerRow.map(h => escapeCSV(h)).join(',') + '\n';
-    }
-    
-    if (headerRow && headerRow.length > 1) {
-      const numCols = headerRow.length;
-      const numRows = Math.floor(fullData.length / numCols);
-      for (let i = 0; i < numRows; i++) {
-        const row = [];
-        for (let j = 0; j < numCols; j++) {
-          row.push(escapeCSV(fullData[i * numCols + j]));
-        }
-        csvContent += row.join(',') + '\n';
-      }
-    } else {
-      fullData.forEach(value => {
-        csvContent += escapeCSV(value) + '\n';
-      });
-    }
+    // A scalar, or values without a shape: the index says how many columns
+    if (headerRow && headerRow.length > 0) headings();
+    if (headerRow && headerRow.length > 1) grid(Math.floor(fullData.length / headerRow.length), headerRow.length);
+    else column();
   } else {
-    // Higher dimensional - flatten to 2D
+    // More dimensions: rows of the last one
     kvotWarn('Multi-dimensional array, flattening to 2D');
-    if (headerRow) {
-      csvContent += headerRow.map(h => escapeCSV(h)).join(',') + '\n';
-    }
-    
+    if (headerRow) headings();
     const lastDim = shape[shape.length - 1];
-    const numRows = Math.floor(fullData.length / lastDim);
-    
-    for (let i = 0; i < numRows; i++) {
-      const row = [];
-      for (let j = 0; j < lastDim; j++) {
-        row.push(escapeCSV(fullData[i * lastDim + j]));
-      }
-      csvContent += row.join(',') + '\n';
-    }
+    grid(Math.floor(fullData.length / lastDim), lastDim);
   }
-  
-  // Create and download CSV
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
+
   const safePath = path.replace(/[^a-zA-Z0-9]/g, '_');
   const safeFileName = fileKey.replace(/\.[^/.]+$/, '');
-  a.download = `${safeFileName}${safePath}_data.csv`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  saveFileAs(new Blob([lines.map(line => line + '\n').join('')], { type: 'text/csv;charset=utf-8;' }),
+             `${safeFileName}${safePath}_data.csv`);
 }
-
-/**
- * Download selected dataset information, attributes, and data as Excel file
- * Uses xlsxwrite.js library
- */
 
 /**
  * The four cell formats every sheet of a dataset export uses.
@@ -594,10 +610,9 @@ function writeDatasetInformationSheet(xlsx, fmt, { fileKey, path, node, isGroup 
 
 
 /**
- * The Attributes sheet: every attribute on the node, rendered for a cell.
- *
- * Arrays are joined, typed arrays truncated at ten values, objects stringified
- * and bigints narrowed - a spreadsheet cell holds text, not a structure.
+ * The Attributes sheet: every attribute on the node, as the text the panel
+ * shows for it (attributeText) - a spreadsheet cell holds text, not a
+ * structure.
  *
  * @param {Object} xlsx - the workbook
  * @param {Object} fmt - from makeDatasetExcelFormats
@@ -616,29 +631,8 @@ function writeDatasetAttributesSheet(xlsx, fmt, node) {
   
   let row = 3;
   for (const [key, value] of Object.entries(attrs)) {
-    let displayValue;
-    if (typeof value === 'string') {
-      displayValue = value;
-    } else if (Array.isArray(value)) {
-      displayValue = `[${value.join(', ')}]`;
-    } else if (value === null) {
-      displayValue = 'null';
-    } else if (value === undefined) {
-      displayValue = 'undefined';
-    } else if (typeof value === 'object') {
-      if (value.length !== undefined) {
-        displayValue = `[${Array.from(value).slice(0, 10).join(', ')}${value.length > 10 ? '...' : ''}]`;
-      } else {
-        displayValue = JSON.stringify(value);
-      }
-    } else if (typeof value === 'bigint') {
-      displayValue = String(PDFSampler.toNumber(value));
-    } else {
-      displayValue = String(value);
-    }
-    
     xlsx.write(row, 0, key, labelFormat, 'Attributes');
-    xlsx.write(row, 1, displayValue, valueFormat, 'Attributes');
+    xlsx.write(row, 1, attributeText(value), valueFormat, 'Attributes');
     row++;
   }
   
@@ -661,181 +655,81 @@ function writeDatasetAttributesSheet(xlsx, fmt, node) {
  * @returns {void}
  */
 function writeDatasetDataSheet(xlsx, fmt, { node, isGroup, file }) {
-  const { headerFormat, labelFormat, valueFormat, titleFormat } = fmt;
-  if (!isGroup) {
-    let data;
-    try {
-      if (typeof node.value !== 'undefined') {
-        data = node.value;
-      } else if (typeof node.toArray === 'function') {
-        data = node.toArray();
-      }
-    } catch (e) {
-      kvotWarn('Could not read data:', e);
-    }
-    
-    if (data !== undefined) {
-      let fullData;
-      if (Array.isArray(data)) {
-        fullData = data;
-      } else if (data && typeof data === 'object' && data.length !== undefined) {
-        fullData = Array.from(data);
-      } else {
-        fullData = [data];
-      }
-      
-      xlsx.write(0, 0, 'Data', titleFormat, 'Data');
-      
-      // Check for index attribute (column headers)
-      let headerRow = null;
-      try {
-        const indexValue = getAttr(node, 'index');
-        if (indexValue !== undefined && indexValue !== null) {
-          if (Array.isArray(indexValue)) {
-            headerRow = indexValue;
-          } else if (indexValue && indexValue.length !== undefined) {
-            headerRow = Array.from(indexValue);
-          }
-        }
-      } catch (e) {
-        kvotWarn('Could not read index attribute:', e);
-      }
-      
-      // Try to get time data for time-series datasets
-      let timeData = null;
-      let timeUnit = '';
-      try {
-        timeData = getTimeData(file, node.path);
-        timeUnit = getTimeUnit(file, node.path);
-      } catch (e) {
-        kvotWarn('Could not read time data:', e);
-      }
-      
-      const shape = node.shape || [];
-      
-      if (shape.length <= 1) {
-        // 1D array - single column (possibly with time column)
-        const hasTimeColumn = timeData && timeData.length === fullData.length;
-        const colOffset = hasTimeColumn ? 1 : 0;
-        
-        // Write time header if available
-        if (hasTimeColumn) {
-          const timeHeader = timeUnit ? `Time (${timeUnit})` : 'Time';
-          xlsx.write(2, 0, timeHeader, headerFormat, 'Data');
-          xlsx.setColumn(0, 0, 15, null, {}, 'Data');
-        }
-        
-        // Write data header
-        if (headerRow && headerRow.length === 1) {
-          xlsx.write(2, colOffset, headerRow[0], headerFormat, 'Data');
-        } else {
-          xlsx.write(2, colOffset, 'Value', headerFormat, 'Data');
-        }
-        
-        // Write data (with time if available)
-        for (let i = 0; i < fullData.length; i++) {
-          if (hasTimeColumn) {
-            xlsx.write(3 + i, 0, timeData[i], null, 'Data');
-          }
-          const val = fullData[i];
-          xlsx.write(3 + i, colOffset, typeof val === 'number' ? val : String(val), null, 'Data');
-        }
-        
-        xlsx.setColumn(colOffset, colOffset, 15, null, {}, 'Data');
-        
-      } else if (shape.length === 2) {
-        // 2D array (possibly with time column)
-        const numRows = shape[0];
-        const numCols = shape[1];
-        const hasTimeColumn = timeData && timeData.length === numRows;
-        const colOffset = hasTimeColumn ? 1 : 0;
-        
-        // Write time header if available
-        if (hasTimeColumn) {
-          const timeHeader = timeUnit ? `Time (${timeUnit})` : 'Time';
-          xlsx.write(2, 0, timeHeader, headerFormat, 'Data');
-        }
-        
-        // Write headers
-        if (headerRow && headerRow.length === numCols) {
-          for (let j = 0; j < numCols; j++) {
-            xlsx.write(2, j + colOffset, String(headerRow[j]), headerFormat, 'Data');
-          }
-        } else {
-          for (let j = 0; j < numCols; j++) {
-            xlsx.write(2, j + colOffset, `Col ${j + 1}`, headerFormat, 'Data');
-          }
-        }
-        
-        // Write data (with time if available)
-        for (let i = 0; i < numRows; i++) {
-          if (hasTimeColumn) {
-            xlsx.write(3 + i, 0, timeData[i], null, 'Data');
-          }
-          for (let j = 0; j < numCols; j++) {
-            const val = fullData[i * numCols + j];
-            xlsx.write(3 + i, j + colOffset, typeof val === 'number' ? val : String(val), null, 'Data');
-          }
-        }
-        
-        // Set column widths
-        if (hasTimeColumn) {
-          xlsx.setColumn(0, 0, 15, null, {}, 'Data');
-        }
-        for (let j = 0; j < numCols; j++) {
-          xlsx.setColumn(j + colOffset, j + colOffset, 12, null, {}, 'Data');
-        }
-        
-      } else {
-        // Higher dimensional - flatten with index attribute hints (possibly with time column)
-        const numCols = headerRow ? headerRow.length : (shape[shape.length - 1] || 1);
-        const numRows = Math.floor(fullData.length / numCols);
-        const hasTimeColumn = timeData && timeData.length === numRows;
-        const colOffset = hasTimeColumn ? 1 : 0;
-        
-        // Write time header if available
-        if (hasTimeColumn) {
-          const timeHeader = timeUnit ? `Time (${timeUnit})` : 'Time';
-          xlsx.write(2, 0, timeHeader, headerFormat, 'Data');
-        }
-        
-        // Write headers
-        if (headerRow) {
-          for (let j = 0; j < headerRow.length; j++) {
-            xlsx.write(2, j + colOffset, String(headerRow[j]), headerFormat, 'Data');
-          }
-        } else {
-          for (let j = 0; j < numCols; j++) {
-            xlsx.write(2, j + colOffset, `Col ${j + 1}`, headerFormat, 'Data');
-          }
-        }
-        
-        // Write data (with time if available)
-        for (let i = 0; i < numRows; i++) {
-          if (hasTimeColumn) {
-            xlsx.write(3 + i, 0, timeData[i], null, 'Data');
-          }
-          for (let j = 0; j < numCols; j++) {
-            const idx = i * numCols + j;
-            if (idx < fullData.length) {
-              const val = fullData[idx];
-              xlsx.write(3 + i, j + colOffset, typeof val === 'number' ? val : String(val), null, 'Data');
-            }
-          }
-        }
-        
-        // Set column widths
-        if (hasTimeColumn) {
-          xlsx.setColumn(0, 0, 15, null, {}, 'Data');
-        }
-        for (let j = 0; j < numCols; j++) {
-          xlsx.setColumn(j + colOffset, j + colOffset, 12, null, {}, 'Data');
-        }
-      }
+  if (isGroup) return;
+  const { headerFormat, titleFormat } = fmt;
+  let data;
+  try {
+    data = datasetValues(node);
+  } catch (e) {
+    kvotWarn('Could not read data:', e);
+  }
+  if (data === undefined) return;
+
+  let fullData;
+  if (Array.isArray(data)) {
+    fullData = data;
+  } else if (data && typeof data === 'object' && data.length !== undefined) {
+    fullData = Array.from(data);
+  } else {
+    fullData = [data];
+  }
+
+  xlsx.write(0, 0, 'Data', titleFormat, 'Data');
+
+  const headerRow = indexHeaderRow(node);
+
+  // Try to get time data for time-series datasets
+  let timeData = null;
+  let timeUnit = '';
+  try {
+    timeData = getTimeData(file, node.path);
+    timeUnit = getTimeUnit(file, node.path);
+  } catch (e) {
+    kvotWarn('Could not read time data:', e);
+  }
+
+  // The grid the values are written as, its headings and its columns' width
+  const shape = node.shape || [];
+  const numbered = (n) => Array.from({ length: n }, (_, j) => `Col ${j + 1}`);
+  let numRows, numCols, headings, width;
+  if (shape.length <= 1) {
+    // a column
+    numRows = fullData.length; numCols = 1; width = 15;
+    headings = [headerRow && headerRow.length === 1 ? headerRow[0] : 'Value'];
+  } else if (shape.length === 2) {
+    numRows = shape[0]; numCols = shape[1]; width = 12;
+    headings = headerRow && headerRow.length === numCols ? headerRow.map(String) : numbered(numCols);
+  } else {
+    // more dimensions: as many columns as the index names, or the last dimension
+    numCols = headerRow ? headerRow.length : (shape[shape.length - 1] || 1);
+    numRows = Math.floor(fullData.length / numCols); width = 12;
+    headings = headerRow ? headerRow.map(String) : numbered(numCols);
+  }
+
+  // With the time beside it where there is a time point for each row
+  const hasTimeColumn = timeData && timeData.length === numRows;
+  const colOffset = hasTimeColumn ? 1 : 0;
+  if (hasTimeColumn) xlsx.write(2, 0, timeUnit ? `Time (${timeUnit})` : 'Time', headerFormat, 'Data');
+  headings.forEach((text, j) => xlsx.write(2, j + colOffset, text, headerFormat, 'Data'));
+
+  for (let i = 0; i < numRows; i++) {
+    if (hasTimeColumn) xlsx.write(3 + i, 0, timeData[i], null, 'Data');
+    for (let j = 0; j < numCols; j++) {
+      const idx = i * numCols + j;
+      if (idx >= fullData.length) continue;
+      const val = fullData[idx];
+      xlsx.write(3 + i, j + colOffset, typeof val === 'number' ? val : String(val), null, 'Data');
     }
   }
+
+  if (hasTimeColumn) xlsx.setColumn(0, 0, 15, null, {}, 'Data');
+  for (let j = 0; j < numCols; j++) xlsx.setColumn(j + colOffset, j + colOffset, width, null, {}, 'Data');
 }
 
+/**
+ * Download selected dataset information, attributes, and data as Excel file
+ * Uses xlsxwrite.js library
+ */
 async function downloadDatasetAsExcel(datasetPath, datasetFileKey) {
   // Use provided parameters or fall back to selected dataset
   const path = datasetPath || selectedDatasetPath;
@@ -879,31 +773,37 @@ async function downloadDatasetAsExcel(datasetPath, datasetFileKey) {
     writeDatasetAttributesSheet(xlsx, fmt, node);
     writeDatasetDataSheet(xlsx, fmt, { node, isGroup, file });
     
-    // Save and download
-    const content = await xlsx.save();
-    
-    // Browser download
-    const url = URL.createObjectURL(content);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${safeFileName}${safePath}.xlsx`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    
+    saveFileAs(await xlsx.save(), `${safeFileName}${safePath}.xlsx`);
   } catch (e) {
     reportFailure('exportDatasetToExcel', e, { userMessage: 'The Excel file could not be created' });
   }
 }
 
 /**
+ * An attribute's value as the text shown for it, in the panel's table and in
+ * a workbook's cell: a list joined, a typed array cut at ten values, an
+ * object as JSON and a BigInt narrowed.
+ */
+function attributeText(value) {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) return `[${value.join(', ')}]`;
+  if (value === null) return 'null';
+  if (value === undefined) return 'undefined';
+  if (typeof value === 'object') {
+    if (value.length !== undefined) return `[${Array.from(value).slice(0, 10).join(', ')}${value.length > 10 ? '...' : ''}]`;
+    return JSON.stringify(value, PDFSampler.jsonReplacer);
+  }
+  if (typeof value === 'bigint') return String(PDFSampler.toNumber(value));
+  return String(value);
+}
+
+/**
  * Build HTML table for node attributes
  * @param {Object} attrs - Attributes object
- * @param {Function} jsonReplacer - JSON replacer for BigInt etc.
  * @returns {HTMLElement} Element containing the attributes table (DOM)
  */
-function buildAttributesTable(attrs, jsonReplacer) {
+function buildAttributesTable(attrs) {
+  const jsonReplacer = PDFSampler.jsonReplacer;
   const wrapper = document.createElement('div'); wrapper.className = 'info-section';
   const label = document.createElement('div'); label.className = 'info-label'; label.textContent = `Attributes (${Object.keys(attrs).length})`;
   wrapper.appendChild(label);
@@ -918,16 +818,7 @@ function buildAttributesTable(attrs, jsonReplacer) {
   table.appendChild(thead);
 
   for (const [key, value] of Object.entries(attrs)) {
-    let displayValue;
-    if (typeof value === 'string') displayValue = value;
-    else if (Array.isArray(value)) displayValue = `[${value.join(', ')}]`;
-    else if (value === null) displayValue = 'null';
-    else if (value === undefined) displayValue = 'undefined';
-    else if (typeof value === 'object') {
-      if (value.length !== undefined) displayValue = `[${Array.from(value).slice(0, 10).join(', ')}${value.length > 10 ? '...' : ''}]`;
-      else displayValue = JSON.stringify(value, jsonReplacer, 0);
-    } else if (typeof value === 'bigint') displayValue = String(Number(value));
-    else displayValue = String(value);
+    const displayValue = attributeText(value);
 
     const row = document.createElement('tr'); row.className = 'attrs-row';
     const nameTd = document.createElement('td'); const strong = document.createElement('strong'); strong.textContent = key; nameTd.appendChild(strong);
@@ -1002,14 +893,6 @@ function showMultipleGroupAttributes(items) {
   header.textContent = `📊 ${items.length} groups selected`;
   frag.appendChild(header);
 
-  const row = (label, text) => {
-    const section = document.createElement('div'); section.className = 'info-section';
-    const lbl = document.createElement('div'); lbl.className = 'info-label'; lbl.textContent = label;
-    const val = document.createElement('div'); val.className = 'info-content'; val.textContent = text;
-    section.appendChild(lbl); section.appendChild(val);
-    return section;
-  };
-
   for (const item of items) {
     const files = item.fileKey ? [item.fileKey] : getEnabledFiles();
     for (const fileKey of files) {
@@ -1020,20 +903,16 @@ function showMultipleGroupAttributes(items) {
 
       const section = document.createElement('div'); section.className = 'file-data-section';
       section.style.borderLeftColor = 'var(--color-kvot-accent)';
-      const h4 = document.createElement('h4');
-      h4.textContent = item.path + ' ';
-      const small = document.createElement('span'); small.style.fontWeight = '400'; small.style.fontSize = '11px'; small.style.color = '#888'; small.textContent = `(${fileKey})`;
-      h4.appendChild(small);
-      section.appendChild(h4);
+      section.appendChild(infoPathHeading(item.path, fileKey));
 
       let members = [];
       try { members = (FileService.keys(group) || []).filter(isVisibleGroupEndpoint); } catch (e) { ignoreFailure('showMultipleGroupAttributes', e); }
-      section.appendChild(row('Members', `${members.length}: ${members.slice(0, 8).join(', ')}${members.length > 8 ? ', …' : ''}`));
+      section.appendChild(infoSection('Members', `${members.length}: ${members.slice(0, 8).join(', ')}${members.length > 8 ? ', …' : ''}`));
 
       const attrs = getAllAttrs(group);
       const shown = Object.entries(attrs).slice(0, 5);
       if (shown.length) {
-        section.appendChild(row('Key Attributes', shown.map(([k, v]) => `${k}: ${v === undefined || v === null ? '' : String(v)}`).join('\n')));
+        section.appendChild(infoSection('Key Attributes', shown.map(([k, v]) => `${k}: ${v === undefined || v === null ? '' : String(v)}`).join('\n')));
         section.lastChild.querySelector('.info-content').style.whiteSpace = 'pre-line';
       }
       frag.appendChild(section);
@@ -1065,41 +944,14 @@ function showMultipleDatasetAttributes(items) {
   const loading = document.createElement('div'); loading.className = 'loading'; loading.textContent = `Loading ${items.length} datasets...`;
   infoDiv.appendChild(loading);
 
-  // Deduplicate so each (path, fileKey) pair is unique
-  const normalizedItems = [];
-  const seen = new Set();
-  for (const item of items) {
-    if (item.fileKey && loadedFiles[item.fileKey]) {
-      const key = item.path + '|' + item.fileKey;
-      if (!seen.has(key)) {
-        normalizedItems.push(item);
-        seen.add(key);
-      }
-    } else {
-      for (const fk of getEnabledFiles()) {
-        const key = item.path + '|' + fk;
-        if (!seen.has(key)) {
-          normalizedItems.push({ path: item.path, fileKey: fk });
-          seen.add(key);
-        }
-      }
-    }
-  }
+  // Each dataset in each of its files, once
+  const normalizedItems = selectionPerFile(items);
 
   const frag = document.createDocumentFragment();
   const header = document.createElement('div');
   header.className = 'info-multi-header';
   header.textContent = `📊 ${normalizedItems.length} datasets selected`;
   frag.appendChild(header);
-
-  const makeLabelSection = (label, content, opts = {}) => {
-    const section = document.createElement('div'); section.className = 'info-section';
-    const lbl = document.createElement('div'); lbl.className = 'info-label'; lbl.textContent = label;
-    const val = document.createElement('div'); val.className = 'info-content';
-    if (opts.html) { val.innerHTML = opts.html; } else { val.textContent = (content === undefined || content === null) ? '' : String(content); }
-    section.appendChild(lbl); section.appendChild(val);
-    return section;
-  };
 
   // A time chart needs one series with a /time to draw against; a value that
   // does not vary over time is then drawn flat across it (createMultiDatasetChart).
@@ -1118,11 +970,7 @@ function showMultipleDatasetAttributes(items) {
     const fileSection = document.createElement('div'); fileSection.className = 'file-data-section';
     fileSection.style.borderLeftColor = 'var(--color-kvot-accent)';
 
-    const h4 = document.createElement('h4');
-    h4.textContent = path + ' ';
-    const small = document.createElement('span'); small.style.fontWeight = '400'; small.style.fontSize = '11px'; small.style.color = '#888'; small.textContent = `(${fileKey})`;
-    h4.appendChild(small);
-    fileSection.appendChild(h4);
+    fileSection.appendChild(infoPathHeading(path, fileKey));
 
     try {
       const dataset = FileService.get(file, path);
@@ -1131,19 +979,19 @@ function showMultipleDatasetAttributes(items) {
       const isTimeDep = isTimeDependent(dataset);
       if (isTimeDep && checkDatasetExistsInFile(file, '/time')) anyTimeSeries = true;
 
-      fileSection.appendChild(makeLabelSection('Type', String(dataset.type) + (isTimeDep ? ' ⏱️ (time-dependent)' : '')));
+      fileSection.appendChild(infoSection('Type', String(dataset.type) + (isTimeDep ? ' ⏱️ (time-dependent)' : '')));
 
-      if (dataset.dtype) fileSection.appendChild(makeLabelSection('Data Type', formatDataType(dataset.dtype)));
-      if (dataset.shape && Array.isArray(dataset.shape)) fileSection.appendChild(makeLabelSection('Shape', dataset.shape.length === 0 ? 'Scalar' : dataset.shape.join(', ')));
+      if (dataset.dtype) fileSection.appendChild(infoSection('Data Type', formatDataType(dataset.dtype)));
+      if (dataset.shape && Array.isArray(dataset.shape)) fileSection.appendChild(infoSection('Shape', dataset.shape.length === 0 ? 'Scalar' : dataset.shape.join(', ')));
 
       // Show Data Preview for a single value: a scalar, or a dataset of one element
       if (dataset.shape && Array.isArray(dataset.shape) && dataset.shape.reduce((n, d) => n * Number(d), 1) === 1) {
         try {
-          const val = typeof dataset.value !== 'undefined' ? dataset.value : (typeof dataset.toArray === 'function' ? dataset.toArray() : undefined);
+          const val = datasetValues(dataset);
           if (val !== undefined) {
-            fileSection.appendChild(makeLabelSection('Data Preview', String(PDFSampler.toNumber(val))));
+            fileSection.appendChild(infoSection('Data Preview', String(PDFSampler.toNumber(val))));
           }
-        } catch (e) { ignoreFailure('makeLabelSection', e); }
+        } catch (e) { ignoreFailure('showMultipleDatasetAttributes', e); }
       }
 
       const attrs = getAllAttrs(dataset);
@@ -1158,7 +1006,6 @@ function showMultipleDatasetAttributes(items) {
           if (count++ >= 5) break;
           const row = document.createElement('div');
           const strong = document.createElement('strong'); strong.textContent = k + ':'; row.appendChild(strong);
-          //const txt = document.createTextNode(' ' + (v === undefined || v === null ? '' : String(v)).slice(0, 50) + ((v && String(v).length > 50) ? '...' : ''));
           const txt = document.createTextNode(' ' + (v === undefined || v === null ? '' : String(v)));
           row.appendChild(txt);
           val.appendChild(row);
@@ -1168,20 +1015,18 @@ function showMultipleDatasetAttributes(items) {
       }
 
       try {
+        // What the dataset is called among those selected, where it is drawn by its values
+        const entryLabel = () => buildTraceName(path.split('/').pop(), path, fileKey, allPaths, allFileKeys);
         if (attrs.pdf) {
-          const datasetName = path.split('/').pop();
-          const entryLabel = buildTraceName(datasetName, path, fileKey, allPaths, allFileKeys);
-          const pdfEntries = collectPdfEntries(dataset, attrs, entryLabel, { path, fileKey });
+          const pdfEntries = collectPdfEntries(dataset, attrs, entryLabel(), { path, fileKey });
           if (pdfEntries) combinedHistogramEntries.push(...pdfEntries);
         } else if (checkIsProbabilistic(dataset) && !isTimeDep) {
           // no PDF but probabilistic dataset – include raw values in combined entries
           try {
-            let rawData = typeof dataset.value !== 'undefined' ? dataset.value : (typeof dataset.toArray === 'function' ? dataset.toArray() : undefined);
+            const rawData = datasetValues(dataset);
             if (rawData !== undefined) {
               const flat = Array.isArray(rawData) ? rawData : Array.from(rawData);
-              const datasetName = path.split('/').pop();
-              const entryLabel = buildTraceName(datasetName, path, fileKey, allPaths, allFileKeys);
-              combinedHistogramEntries.push({ label: entryLabel, samples: flat.map(PDFSampler.toNumber), spec: null, deterministicValue: null });
+              combinedHistogramEntries.push({ label: entryLabel(), samples: flat.map(PDFSampler.toNumber), spec: null, deterministicValue: null });
             }
           } catch (err) {
             kvotWarn('probabilistic collect error:', err);
@@ -1192,21 +1037,13 @@ function showMultipleDatasetAttributes(items) {
           // a scatter of each, matrices side by side (createPdfHistogram).
           const preview = numericPreviewValues(dataset);
           if (preview) {
-            const datasetName = path.split('/').pop();
-            const entryLabel = buildTraceName(datasetName, path, fileKey, allPaths, allFileKeys);
-            combinedHistogramEntries.push({ label: entryLabel, samples: preview.values, spec: null, deterministicValue: null,
+            combinedHistogramEntries.push({ label: entryLabel(), samples: preview.values, spec: null, deterministicValue: null,
                                             matrix: preview.matrix, pages: preview.pages, vector: true });
           }
         }
       } catch (err) { kvotWarn('PDF collect error:', err); }
 
-      const excelWrap = document.createElement('div'); excelWrap.className = 'info-excel-footer';
-      const excelBtn = document.createElement('button');
-      excelBtn.className = 'info-btn-excel';
-      excelBtn.title = 'Download this dataset to Excel'; excelBtn.textContent = '📊 Download Excel';
-      excelBtn.addEventListener('click', () => downloadDatasetAsExcel(path, fileKey));
-      excelWrap.appendChild(excelBtn);
-      fileSection.appendChild(excelWrap);
+      fileSection.appendChild(infoExcelFooter(path, fileKey));
 
     } catch (e) {
       const errDiv = document.createElement('div'); errDiv.className = 'error'; errDiv.textContent = `Error loading dataset: ${e && e.message ? e.message : e}`;

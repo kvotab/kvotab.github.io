@@ -1,5 +1,5 @@
 /* ==========================================================================
-   12. SEARCH FUNCTIONALITY
+   SEARCH FUNCTIONALITY
    ========================================================================== */
 
 'use strict';   // see the script manifest in rb.html for why

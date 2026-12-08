@@ -1,5 +1,5 @@
 /* ==========================================================================
-   4e. MATLAB FIGURES (.fig)
+   MATLAB FIGURES (.fig)
 
    A figure file is a MAT-file (rb-mat.js reads it) whose variable hgS_070000
    -- hgS_050200 in files of MATLAB 5 to 7 -- holds the figure as a tree of
@@ -1887,11 +1887,6 @@ function figPatch(R, o, T, g) {
 
 /* ── surfaces and images ─────────────────────────────────────────────── */
 
-/** A matrix's element (i, j), in MATLAB's order. */
-function figAt(v, rows, i, j) {
-  return v[i + rows * j];
-}
-
 /** A surface's grid: its x and y at each node, from vectors or matrices, and its size. */
 function figGrid(o) {
   const Z = figP(o, 'ZData');
@@ -3225,17 +3220,6 @@ function figStandalone(model, fig) {
   return new XMLSerializer().serializeToString(svg);
 }
 
-function figSave(blob, name) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
 /** The name a figure is saved under: its file's, and its number among several. */
 function figSaveName(fileKey, k, count, ext) {
   const base = String(fileKey).replace(/\.[^/.]+$/, '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_') || 'figure';
@@ -3257,7 +3241,7 @@ async function figSavePng(model, fig, name) {
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
     if (!blob) throw new Error('the picture could not be made');
-    figSave(blob, name);
+    saveFileAs(blob, name);
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -3357,12 +3341,12 @@ function figShowFor(fileKey, path) {
       b.title = titleText;
       b.addEventListener('click', (ev) => {
         ev.stopPropagation();
-        Promise.resolve().then(action).catch(err => reportFailure('figSave', err, { userMessage: `${titleText} failed.` }));
+        Promise.resolve().then(action).catch(err => reportFailure('figure:save', err, { userMessage: `${titleText} failed.` }));
       });
       buttons.appendChild(b);
     };
     const count = target.figures.length;
-    button('⬇ SVG', 'Save the figure as an SVG drawing', () => figSave(new Blob([figStandalone(model, fig)], { type: 'image/svg+xml' }), figSaveName(fileKey, k, count, 'svg')));
+    button('⬇ SVG', 'Save the figure as an SVG drawing', () => saveFileAs(new Blob([figStandalone(model, fig)], { type: 'image/svg+xml' }), figSaveName(fileKey, k, count, 'svg')));
     button('⬇ PNG', 'Save the figure as a PNG picture, at twice its size', () => figSavePng(model, fig, figSaveName(fileKey, k, count, 'png')));
     head.appendChild(buttons);
     block.appendChild(head);

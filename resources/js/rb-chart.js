@@ -1,31 +1,19 @@
 /* ==========================================================================
-   RB CHART - the three chart builders
-   --------------------------------------------------------------------------
-   Split out of rb-chart.js, which had grown past 3 600 lines. These are plain
-   scripts sharing globals, not ES modules, so the load order in rb.html is the
-   order this code was in before the split, and has to stay that way:
+   RB CHART - the time charts
 
-     rb-chart-axes.js  ->  rb-chart-presets.js  ->  rb-chart-export.js
-     ->  rb-chart-toggles.js  ->  rb-chart.js
+   What draws a selection against time: one dataset in every file ticked
+   (createPlotlyChart), several datasets selected together
+   (createMultiDatasetChart), and a group whose members are drawn as one
+   chart, or several such groups (createRadionuclidesChart). Each works out
+   its series (computeSeries), puts on the traces what the CI, SEM and
+   iteration toggles later read (markSeriesOnTrace), lays the chart out
+   (timeChartLayout) and has renderChart draw it (rb-chart-base.js).
 
-   Nothing here runs at load time; the files hold declarations only. Functions
-   call across files freely, since every call happens after all five have
-   loaded.
+   Nothing here runs at load time: the file holds declarations only.
    ========================================================================== */
 
 'use strict';   // see the script manifest in rb.html for why
-/* ==========================================================================
-   9. CHART CREATION
-   ========================================================================== */
 
-/**
- * Create a Plotly chart for a single time-dependent dataset.
- * Plots the dataset from all enabled files as separate traces,
- * allowing comparison across files.
- * 
- * @param {string} path - HDF5 path to the dataset
- * @returns {void}
- */
 /**
  * Background overlay rectangles for a Plotly layout.
  *
@@ -106,62 +94,304 @@ function backgroundSegmentsOnScale(segments, traces, xScale) {
   return shapeSegments;
 }
 
+/**
+ * What the chart about to be replaced had switched on, for the one drawn in
+ * its place to have again: the CI and SEM bands, and the background's source.
+ *
+ * @returns {{wasCIChecked: boolean, wasSDOMChecked: boolean, backgroundSourceValue: string}}
+ */
+function chartTogglesBefore() {
+  const checked = (id) => !!document.getElementById(id)?.checked;
+  const background = document.getElementById('backgroundSourceSelect');
+  return {
+    wasCIChecked: checked('showCI'),
+    wasSDOMChecked: checked('showSDOM'),
+    backgroundSourceValue: (background && background.value) || selectedBackgroundOverlaySource || '__none__',
+  };
+}
 
+/**
+ * The controls beside the chart as a chart of datasets starts with them:
+ * Show Max, and none of the others until the data drawn asks for them.
+ */
+function showDatasetChartControls() {
+  setShowTotalVisible(false);     // Show Total, Show Ratio and Same chart are a group's
+  setShowRatioVisible(false);
+  setOverlayGroupsVisible(false);
+  setShowMaxVisible(true);
+  setShowCIVisible(false);
+  setShowSDOMVisible(false);
+  setBackgroundSelectorVisible(false);
+  setIterationSelectorVisible(false);
+}
+
+/** The realisation the iteration field asks for, counted from 0: the first when it asks for none. */
+function selectedIterationIndex() {
+  const input = document.getElementById('showIterNum');
+  const number = (input && input.value) ? parseInt(input.value, 10) : 1;
+  return (isFinite(number) && number >= 1) ? number - 1 : 0;
+}
+
+/**
+ * The iteration field, offered where the chart has realisations to show one
+ * of: as many as its longest series has, or as its probabilistic time has.
+ *
+ * @param {Object[]} traces
+ * @param {number|null} [probTimeIterMax] - The realisations of a probabilistic time; none: the traces say
+ */
+function offerIterationSelector(traces, probTimeIterMax = null) {
+  const max = probTimeIterMax !== null ? probTimeIterMax
+    : traces.filter(t => t._numRealizations).reduce((m, t) => Math.max(m, t._numRealizations), 0);
+  setIterationSelectorVisible(max > 0);
+  if (max > 0) setIterationSelectorMax(max);
+}
+
+/** Each line's maximum after its name in the legend, where Show Max is ticked. */
+function annotateMaxWhenAsked(traces) {
+  const showMax = document.getElementById('showMax');
+  if (showMax && showMax.checked) annotateTracesWithMax(traces);
+}
+
+/**
+ * What is drawn of one dataset against its time points, and what its bands
+ * are made from. A dataset is one of three things, and the first that
+ * applies decides:
+ *
+ *   statistics in columns   the mean, sigma, 5 % and 95 % at each time point,
+ *                           as a summed result file keeps them
+ *                           (getColumnStatisticsSeries): the mean is drawn,
+ *                           and the columns give the CI and SEM bands;
+ *   realisations            a value of each realisation at each time point
+ *                           (checkIsProbabilistic): their mean is drawn, and
+ *                           the bands are worked out from them when asked for;
+ *   values                  drawn as they are -- or the mean attribute in
+ *                           their place, with its SEM band, where the dataset
+ *                           has mean and sigma attributes
+ *                           (getDatasetAttributeSDOM).
+ *
+ * @param {Object} o
+ * @param {Object} o.dataset
+ * @param {ArrayLike} o.yData - Its values, as read (datasetValues)
+ * @param {string} o.datasetPath - Its path
+ * @param {number[]} o.timeData - The time points it is drawn against
+ * @param {number|null} o.nIter - The file's n_iter (getRootNIter)
+ * @param {string} o.fileKey
+ * @param {string|null} o.timePath - The time dataset (timePathFor), for the line's Python recipe
+ * @returns {Object} The series: trimmedTimeData and trimmedYData, as long as
+ *   the shorter of the times and the values (minLength; valueCount is how
+ *   many values there were); normalizedRawData; isProbabilistic, for
+ *   realisations, and their stride; ciFromColumns and sdomInfo, the bands the
+ *   file gives; sawProbabilistic and sawSDOM, whether the chart has a use for
+ *   the CI and the SEM toggle; py, the line's recipe (pySeriesRecipe)
+ */
+function computeSeries({ dataset, yData, datasetPath, timeData, nIter, fileKey, timePath }) {
+  const normalizedRawData = PDFSampler.normalizeDataArray(yData);
+  let yArray = normalizedRawData;
+  let isProbabilistic = false;
+  let stride = null;
+  let ciFromColumns = null;
+  let sdomInfo = null;
+  let sawProbabilistic = false;
+  let sawSDOM = false;
+
+  const colStats = getColumnStatisticsSeries(dataset, normalizedRawData, timeData);
+  if (colStats && Array.isArray(colStats.meanSeries)) {
+    yArray = colStats.meanSeries;
+    if (Array.isArray(colStats.p5Series) && Array.isArray(colStats.p95Series)) {
+      sawProbabilistic = true;
+      ciFromColumns = { p5: colStats.p5Series, p95: colStats.p95Series };
+    }
+    if (nIter && nIter > 1 && Array.isArray(colStats.sigmaSeries)) {
+      // mean ± sigma / √n_iter
+      const sqrtN = Math.sqrt(nIter);
+      const band = (side) => colStats.meanSeries.map((mean, idx) => {
+        const sigma = colStats.sigmaSeries[idx];
+        if (mean === null || sigma === null) return null;
+        const sdom = PDFSampler.toNumber(sigma) / sqrtN;
+        return isFinite(sdom) ? side(mean, sdom) : null;
+      });
+      sdomInfo = { meanSeries: colStats.meanSeries, lower: band((m, s) => m - s), upper: band((m, s) => m + s) };
+      sawSDOM = true;
+    }
+  }
+
+  // Realisations: their mean
+  if (!colStats && checkIsProbabilistic(dataset)) {
+    isProbabilistic = true;
+    sawProbabilistic = true;
+    stride = getRealizationStride(dataset, normalizedRawData.length, timeData.length, datasetPath);
+    yArray = computeProbabilisticMean(yArray, timeData, stride);
+  }
+
+  if (!isProbabilistic) {
+    sdomInfo = sdomInfo || getDatasetAttributeSDOM(dataset, timeData, nIter);
+    if (sdomInfo && Array.isArray(sdomInfo.meanSeries)) {
+      yArray = sdomInfo.meanSeries;
+      sawSDOM = true;
+    }
+  } else if (nIter && nIter > 1) {
+    sawSDOM = true;
+  }
+
+  const minLength = Math.min(timeData.length, yArray.length);
+  return {
+    normalizedRawData,
+    minLength,
+    valueCount: yArray.length,
+    trimmedTimeData: timeData.slice(0, minLength),
+    trimmedYData: yArray.slice(0, minLength),
+    isProbabilistic,
+    stride,
+    ciFromColumns,
+    sdomInfo,
+    sawProbabilistic,
+    sawSDOM,
+    py: pySeriesRecipe({
+      fileKey, path: datasetPath, timeLength: timeData.length, n: minLength, colStats,
+      probabilistic: isProbabilistic, rawLength: normalizedRawData.length, shapeStride: stride,
+      sdomInfo, nIter, timePath
+    })
+  };
+}
+
+/**
+ * Put on a trace what is read back of its series later: the file and the unit
+ * its values are from (markTraceSource), and what the CI, SEM and iteration
+ * toggles make their bands from without asking the file again -- the
+ * realisations, or the bands the file gave.
+ *
+ * @param {Object} traceObj - Modified in place
+ * @param {Object} series - From computeSeries or computeRadionuclideSeries
+ * @param {{fileKey: string, dataset: Object, nIter: (number|null)}} from
+ */
+function markSeriesOnTrace(traceObj, series, { fileKey, dataset, nIter }) {
+  const { normalizedRawData, trimmedTimeData, minLength, isProbabilistic, stride, ciFromColumns, sdomInfo } = series;
+  traceObj._isProbabilistic = isProbabilistic || !!ciFromColumns;
+  markTraceSource(traceObj, fileKey, dataset);
+  if (isProbabilistic) {
+    traceObj._rawData = normalizedRawData;
+    traceObj._timeData = trimmedTimeData;
+    traceObj._numRealizations = stride;
+    if (nIter && nIter > 1) {
+      traceObj._nIter = nIter;
+    }
+  } else if (ciFromColumns) {
+    traceObj._ciP5 = ciFromColumns.p5.slice(0, minLength);
+    traceObj._ciP95 = ciFromColumns.p95.slice(0, minLength);
+    traceObj._timeData = trimmedTimeData;
+  }
+  if (sdomInfo) {
+    traceObj._sdomLower = sdomInfo.lower.slice(0, minLength);
+    traceObj._sdomUpper = sdomInfo.upper.slice(0, minLength);
+    traceObj._timeData = trimmedTimeData;
+  }
+}
+
+/**
+ * The layout of a time chart: its axes on the scales the lin/log switches
+ * say, the background overlay's rectangles, and the view kept from the chart
+ * it replaces (applyAxisState) or locked (_applyLockedAxes).
+ *
+ * @param {Object} o
+ * @param {string} o.xAxisTitle
+ * @param {string} o.yAxisTitle
+ * @param {Object[]} o.traces - For the rectangles on a log axis
+ * @param {Object[]} [o.segments] - The background overlay, in the x axis's units
+ * @param {Object|null} [o.savedAxisState] - From captureAxisState
+ * @param {number|null} [o.legendRoom] - The right margin, where the legend's names are long
+ * @returns {Object} Plotly layout
+ */
+function timeChartLayout({ xAxisTitle, yAxisTitle, traces, segments = [], savedAxisState = null, legendRoom = null }) {
+  const { xScale, yScale } = getChartScales();
+  const layout = createBaseLayout({ xAxisTitle, yAxisTitle, xScale, yScale });
+  if (legendRoom) layout.margin.r = legendRoom;
+  if (segments.length) layout.shapes = backgroundRectShapes(segments, traces, xScale);
+  applyAxisState(layout, savedAxisState);
+  _applyLockedAxes(layout);
+  return layout;
+}
+
+/**
+ * What a time chart does once Plotly has drawn it: the CI and SEM bands and
+ * the realisation the chart before it had, and for a chart that can be drawn
+ * over a background, the background's sources and the overlay's tooltip.
+ *
+ * @param {Object} ctx - hasProbabilistic, hasSDOM and hasProbTime, what the
+ *   data drawn is; wasCIChecked and wasSDOMChecked (chartTogglesBefore); and,
+ *   with a background, backgroundSourceOptions, backgroundSourceValue and
+ *   indexBackgroundSegments, the segments in the x axis's units
+ * @returns {Function} for renderChart to call
+ */
+function afterTimeChartDrawn(ctx) {
+  const { hasProbabilistic, hasSDOM, hasProbTime = false, wasCIChecked, wasSDOMChecked,
+          backgroundSourceOptions = null, backgroundSourceValue, indexBackgroundSegments } = ctx;
+  const tick = (id, toggle) => {
+    const box = document.getElementById(id);
+    if (box) {
+      box.checked = true;
+      toggle();
+    }
+  };
+  return () => {
+    // Mark the chart so toggleShowIteration knows this is a prob-time chart
+    if (hasProbTime && currentChartData) {
+      currentChartData._isProbTimeChart = true;
+    }
+    // The bands are for regular (non prob-time) probabilistic data
+    if (hasProbabilistic && !hasProbTime && wasCIChecked) tick('showCI', toggleShowCI);
+    if (hasSDOM && !hasProbTime && wasSDOMChecked) tick('showSDOM', toggleShowSDOM);
+    if (backgroundSourceOptions) {
+      populateBackgroundSelector(backgroundSourceOptions, backgroundSourceValue);
+      setBackgroundSelectorVisible(backgroundSourceOptions.length > 1);
+    }
+    // A realisation dotted over the mean, when one is asked for. A chart
+    // against probabilistic times is drawn as that realisation already.
+    if (!hasProbTime) {
+      const iterInput = document.getElementById('showIterNum');
+      if (iterInput && iterInput.value && parseInt(iterInput.value, 10) >= 1) {
+        toggleShowIteration();
+      }
+    }
+    if (backgroundSourceOptions) {
+      setupBackgroundOverlayTooltip(document.getElementById('plotlyChart'), indexBackgroundSegments);
+    }
+  };
+}
+
+/**
+ * Create a Plotly chart for a single time-dependent dataset.
+ * Plots the dataset from all enabled files as separate traces,
+ * allowing comparison across files.
+ *
+ * @param {string} path - HDF5 path to the dataset
+ * @param {Object} [savedAxisState] - The axes to keep, when a toggle redraws the chart (captureAxisState)
+ * @returns {void}
+ */
 function createPlotlyChart(path, savedAxisState) {
   // A new chart starts on Auto range, unless the axes are locked. One a toggle
   // redraws keeps its axes (savedAxisState), and the preset that describes them.
   if (!_axesLocked && !savedAxisState) resetPresetDropdown();
-  const chartContainer = getElement('plotlyChartContainer');
+  const chartContainer = document.getElementById('plotlyChartContainer');
   showChartLoading(chartContainer);
-  const plotDiv = getElement('plotlyChart');
+  const plotDiv = document.getElementById('plotlyChart');
 
-  let wasCIChecked = false;
-  let wasSDOMChecked = false;
-  let backgroundSourceValue = selectedBackgroundOverlaySource || '__none__';
-  try {
-    const ciCheckbox = getElement('showCI');
-    if (ciCheckbox) {
-      wasCIChecked = !!ciCheckbox.checked;
-    }
-    const sdomCheckbox = getElement('showSDOM');
-    if (sdomCheckbox) {
-      wasSDOMChecked = !!sdomCheckbox.checked;
-    }
-    const backgroundSelect = getElement('backgroundSourceSelect');
-    if (backgroundSelect && backgroundSelect.value) {
-      backgroundSourceValue = backgroundSelect.value;
-    }
-  } catch (e) { ignoreFailure('createPlotlyChart', e); }
+  const before = chartTogglesBefore();
+  let backgroundSourceValue = before.backgroundSourceValue;
 
   plotDiv.innerHTML = '';
-
-  // Hide "Show Total" and "Show Ratio" checkboxes (only for radionuclides groups)
-  setShowTotalVisible(false);
-  setShowRatioVisible(false);
-  setOverlayGroupsVisible(false);
-  setShowMaxVisible(true);
-  setShowCIVisible(false);  // Will be enabled if we have probabilistic data
-  setShowSDOMVisible(false); // Will be enabled if SDOM is available
-  setBackgroundSelectorVisible(false);
-  setIterationSelectorVisible(false);
+  showDatasetChartControls();
 
   const traces = [];
   const enabledFiles = getEffectiveFiles();
-  const probDataInfo = [];  // Track raw data for probabilistic datasets
   let hasProbabilistic = false;
   let hasSDOM = false;
   let hasProbTime = false;          // Any file has a probabilistic /time matrix
   let probTimeIterMax = 0;          // Maximum nIter across all prob-time files
-  const nIterByFile = {};
-
-  // Determine the currently-selected iteration index (0-based, default 0)
-  const _iterInputEarly = getElement('showIterNum');
-  const _selectedIterNum  = (_iterInputEarly && _iterInputEarly.value) ? parseInt(_iterInputEarly.value, 10) : 1;
-  const _selectedIterIdx  = (isFinite(_selectedIterNum) && _selectedIterNum >= 1) ? _selectedIterNum - 1 : 0;
+  const selectedIterIdx = selectedIterationIndex();
 
   let timeUnit = '';
   let yAxisUnit = '';
-  let yAxisName = path.split('/').pop();
+  const yAxisName = path.split('/').pop();
   let backgroundSourceOptions = [{ value: '__none__', label: 'No background' }];
   let indexBackgroundSegments = [];
 
@@ -181,7 +411,7 @@ function createPlotlyChart(path, savedAxisState) {
     // Collect background source options from parent group or root IndexLists
     try {
       const parentPath = path.substring(0, path.lastIndexOf('/')) || '/';
-      backgroundSourceOptions = collectBackgroundSourceOptions(firstFile, null, parentPath);
+      backgroundSourceOptions = collectBackgroundSourceOptions(firstFile, parentPath);
       if (!backgroundSourceOptions.some(o => o.value === backgroundSourceValue)) {
         backgroundSourceValue = '__none__';
       }
@@ -200,18 +430,13 @@ function createPlotlyChart(path, savedAxisState) {
   // Build traces for each enabled file
   for (const fileKey of enabledFiles) {
     const file = loadedFiles[fileKey];
-    if (nIterByFile[fileKey] === undefined) {
-      nIterByFile[fileKey] = getRootNIter(file);
-    }
-    const nIter = nIterByFile[fileKey];
-
+    const nIter = getRootNIter(file);
     if (!checkDatasetExistsInFile(file, path)) {
       continue;
     }
 
     try {
       const dataset = FileService.get(file, path);
-
       if (!isTimeDependent(dataset)) {
         continue;
       }
@@ -222,279 +447,119 @@ function createPlotlyChart(path, savedAxisState) {
         continue;
       }
 
-      let yData;
-      if (typeof dataset.value !== 'undefined') {
-        yData = dataset.value;
-      } else if (typeof dataset.toArray === 'function') {
-        yData = dataset.toArray();
-      }
+      const yData = datasetValues(dataset);
+      if (!yData) continue;
+      const name = buildTraceName(yAxisName, path, fileKey, [path], enabledFiles);
 
-      if (yData) {
-        /*
-          The boxed copy is only needed by the statistics paths further down.
-          The probabilistic branch reads one strided column — a few hundred of
-          several hundred thousand values — so converting the whole array there
-          cost about 16 ms and 4 MB per dataset for nothing.
-        */
-        const isProbTimeFile = checkTimeProbabilistic(file, path);
-        const normalizedRawData = isProbTimeFile ? null : PDFSampler.normalizeDataArray(yData);
+      // ── Probabilistic time matrix ────────────────────────────────────────
+      // When /time carries a 'probabilistic' attribute the time axis is a
+      // matrix [nIter × maxLen].  Each iteration has its own time series
+      // that ends when values stop being strictly increasing.  Statistics
+      // (mean, CI, SDOM) cannot be computed; only a single iteration is shown.
+      // (The values are read as they are: one strided column of them, a few
+      // hundred of several hundred thousand, needs no copy of them all.)
+      if (checkTimeProbabilistic(file, path)) {
+        const timeMatrix = getProbabilisticTimeMatrix(file, path);
+        if (!timeMatrix) continue;  // Malformed – skip
 
-        // ── Probabilistic time matrix ────────────────────────────────────────
-        // When /time carries a 'probabilistic' attribute the time axis is a
-        // matrix [nIter × maxLen].  Each iteration has its own time series
-        // that ends when values stop being strictly increasing.  Statistics
-        // (mean, CI, SDOM) cannot be computed; only a single iteration is shown.
-        if (isProbTimeFile) {
-          const timeMatrix = getProbabilisticTimeMatrix(file, path);
-          if (!timeMatrix) continue;  // Malformed – skip
+        hasProbTime = true;
+        if (timeMatrix.nIter > probTimeIterMax) probTimeIterMax = timeMatrix.nIter;
 
-          hasProbTime = true;
-          if (timeMatrix.nIter > probTimeIterMax) probTimeIterMax = timeMatrix.nIter;
+        const iterIdx  = Math.min(selectedIterIdx, timeMatrix.nIter - 1);
+        const iterLen  = timeMatrix.iterLengths[iterIdx];
 
-          const iterIdx  = Math.min(_selectedIterIdx, timeMatrix.nIter - 1);
-          const timeRow  = timeMatrix.matrix[iterIdx];
-          const iterLen  = timeMatrix.iterLengths[iterIdx];
-          const iterTimeData = timeRow.slice(0, iterLen);
-
-          // Extract y values for this iteration.
-          // Y-data layout matches time matrix: flat[t_i * maxLen + k] = y at time step t_i for iter k.
-          const iterYData = [];
-          for (let t = 0; t < iterLen; t++) {
-            iterYData.push(PDFSampler.toNumber(yData[t * timeMatrix.maxLen + iterIdx]));
-          }
-
-          const traceObj = ChartService.timeSeriesTrace({
-            x: iterTimeData,
-            y: iterYData,
-            name: buildTraceName(yAxisName, path, fileKey, [path], enabledFiles)
-          });
-          traceObj._isProbTime     = true;
-          traceObj._probTimeMatrix = timeMatrix;
-          traceObj._probYFlat      = yData;
-          traceObj._probMaxLen     = timeMatrix.maxLen;
-          traceObj._nIter          = timeMatrix.nIter;
-          traceObj._py = pyProbTimeRecipe({ fileKey, path, stride: timeMatrix.maxLen, k: iterIdx, n: iterLen,
-            timePath: timePathFor(file, path) });
-          markTraceSource(traceObj, fileKey, dataset);
-          traces.push(traceObj);
-          continue;  // Skip the regular probabilistic / column-stats path
-        }
-        // ─────────────────────────────────────────────────────────────────────
-        let yArray = normalizedRawData;
-        let isProbabilistic = false;
-        let ciFromColumns = null;
-        let sdomInfo = null;
-
-        const colStats = getColumnStatisticsSeries(dataset, normalizedRawData, timeData);
-        if (colStats && Array.isArray(colStats.meanSeries)) {
-          yArray = colStats.meanSeries;
-          if (Array.isArray(colStats.p5Series) && Array.isArray(colStats.p95Series)) {
-            hasProbabilistic = true;
-            ciFromColumns = { p5: colStats.p5Series, p95: colStats.p95Series };
-          }
-          if (nIter && nIter > 1 && Array.isArray(colStats.sigmaSeries)) {
-            const sqrtN = Math.sqrt(nIter);
-            sdomInfo = {
-              meanSeries: colStats.meanSeries,
-              lower: colStats.meanSeries.map((mean, idx) => {
-                const sigma = colStats.sigmaSeries[idx];
-                if (mean === null || sigma === null) return null;
-                const sdom = PDFSampler.toNumber(sigma) / sqrtN;
-                return isFinite(sdom) ? mean - sdom : null;
-              }),
-              upper: colStats.meanSeries.map((mean, idx) => {
-                const sigma = colStats.sigmaSeries[idx];
-                if (mean === null || sigma === null) return null;
-                const sdom = PDFSampler.toNumber(sigma) / sqrtN;
-                return isFinite(sdom) ? mean + sdom : null;
-              })
-            };
-            hasSDOM = true;
-          }
+        // Extract y values for this iteration.
+        // Y-data layout matches time matrix: flat[t_i * maxLen + k] = y at time step t_i for iter k.
+        const iterYData = [];
+        for (let t = 0; t < iterLen; t++) {
+          iterYData.push(PDFSampler.toNumber(yData[t * timeMatrix.maxLen + iterIdx]));
         }
 
-        // Handle probabilistic data (take mean)
-        if (!colStats && checkIsProbabilistic(dataset)) {
-          isProbabilistic = true;
-          hasProbabilistic = true;
-          // Store raw data for CI band computation later
-          probDataInfo.push({ yArray, timeData: timeData.slice() });
-          yArray = computeProbabilisticMean(yArray, timeData, getRealizationStride(dataset, normalizedRawData.length, timeData.length, path));
-        }
-
-        if (!isProbabilistic) {
-          sdomInfo = sdomInfo || getDatasetAttributeSDOM(dataset, timeData, nIter);
-          if (sdomInfo && Array.isArray(sdomInfo.meanSeries)) {
-            yArray = sdomInfo.meanSeries;
-            hasSDOM = true;
-          }
-        } else if (nIter && nIter > 1) {
-          hasSDOM = true;
-        }
-
-        // Handle length mismatch
-        const minLength = Math.min(timeData.length, yArray.length);
-        if (timeData.length !== yArray.length) {
-          kvotWarn(`Time data length (${timeData.length}) doesn't match data length (${yArray.length}) for ${fileKey}`);
-        }
-
-        const traceObj = ChartService.timeSeriesTrace({ x: timeData.slice(0, minLength), y: yArray.slice(0, minLength), name: buildTraceName(yAxisName, path, fileKey, [path], enabledFiles) });
-        traceObj._isProbabilistic = isProbabilistic || !!ciFromColumns;
+        const traceObj = ChartService.timeSeriesTrace({ x: timeMatrix.matrix[iterIdx].slice(0, iterLen), y: iterYData, name });
+        traceObj._isProbTime     = true;
+        traceObj._probTimeMatrix = timeMatrix;
+        traceObj._probYFlat      = yData;
+        traceObj._probMaxLen     = timeMatrix.maxLen;
+        traceObj._nIter          = timeMatrix.nIter;
+        traceObj._py = pyProbTimeRecipe({ fileKey, path, stride: timeMatrix.maxLen, k: iterIdx, n: iterLen,
+          timePath: timePathFor(file, path) });
         markTraceSource(traceObj, fileKey, dataset);
-        if (isProbabilistic) {
-          // Store raw data and time data on the trace for CI computation
-          traceObj._rawData = normalizedRawData;
-          traceObj._timeData = timeData.slice(0, minLength);
-          traceObj._numRealizations = getRealizationStride(dataset, normalizedRawData.length, timeData.length, path);
-          if (nIter && nIter > 1) {
-            traceObj._nIter = nIter;
-          }
-        } else if (ciFromColumns) {
-          traceObj._ciP5 = ciFromColumns.p5.slice(0, minLength);
-          traceObj._ciP95 = ciFromColumns.p95.slice(0, minLength);
-          traceObj._timeData = timeData.slice(0, minLength);
-        }
-        if (sdomInfo) {
-          traceObj._sdomLower = sdomInfo.lower.slice(0, minLength);
-          traceObj._sdomUpper = sdomInfo.upper.slice(0, minLength);
-          traceObj._timeData = timeData.slice(0, minLength);
-        }
-        traceObj._py = pySeriesRecipe({
-          fileKey, path, timeLength: timeData.length, n: minLength, colStats, probabilistic: isProbabilistic,
-          rawLength: normalizedRawData.length, shapeStride: traceObj._numRealizations || null, sdomInfo, nIter,
-          timePath: timePathFor(file, path)
-        });
         traces.push(traceObj);
+        continue;
       }
+      // ─────────────────────────────────────────────────────────────────────
+
+      const series = computeSeries({
+        dataset, yData, datasetPath: path, timeData, nIter, fileKey, timePath: timePathFor(file, path)
+      });
+      hasProbabilistic = hasProbabilistic || series.sawProbabilistic;
+      hasSDOM = hasSDOM || series.sawSDOM;
+      if (timeData.length !== series.valueCount) {
+        kvotWarn(`Time data length (${timeData.length}) doesn't match data length (${series.valueCount}) for ${fileKey}`);
+      }
+
+      const traceObj = ChartService.timeSeriesTrace({ x: series.trimmedTimeData, y: series.trimmedYData, name });
+      markSeriesOnTrace(traceObj, series, { fileKey, dataset, nIter });
+      traceObj._py = series.py;
+      traces.push(traceObj);
     } catch (e) {
       console.error(`Error creating trace for ${fileKey}:`, e);
     }
   }
 
   renderPlotlyChart({
-    traces, path, chartContainer, savedAxisState, hasProbabilistic, hasProbTime,
+    traces, path, savedAxisState, hasProbabilistic, hasProbTime,
     hasSDOM, probTimeIterMax, indexBackgroundSegments, timeUnit, yAxisUnit,
-    backgroundSourceOptions, backgroundSourceValue, wasCIChecked, wasSDOMChecked
+    backgroundSourceOptions, backgroundSourceValue,
+    wasCIChecked: before.wasCIChecked, wasSDOMChecked: before.wasSDOMChecked
   });
 }
 
 /**
  * Draw the single-dataset chart once its traces exist.
  *
- * Split out of createPlotlyChart. Everything here is presentation: which
- * controls the data warrants, the axis titles, the Plotly call and the state
- * restored once it resolves. Nothing in it decides what the traces are.
- *
- * It takes a context object rather than fifteen arguments, which is what the
- * split costs - the block reads that many values from the function it used to
- * sit inside.
+ * Everything here is presentation: which controls the data warrants, the
+ * axis titles, the layout and what is put back once Plotly has drawn it.
+ * Nothing in it decides what the traces are.
  *
  * @param {Object} ctx - see the destructuring below for the fields used
  */
 function renderPlotlyChart(ctx) {
   const {
-    traces, path, chartContainer, savedAxisState, hasProbabilistic, hasProbTime,
-    hasSDOM, probTimeIterMax, indexBackgroundSegments, timeUnit, yAxisUnit,
-    backgroundSourceOptions, backgroundSourceValue, wasCIChecked, wasSDOMChecked
+    traces, path, savedAxisState, hasProbabilistic, hasProbTime,
+    hasSDOM, probTimeIterMax, indexBackgroundSegments, timeUnit, yAxisUnit
   } = ctx;
 
-  // Render chart if we have data
-  if (traces.length > 0) {
-    // Show CI checkbox if we have probabilistic data
-    if (hasProbabilistic) {
-      setShowCIVisible(true);
-    }
-
-    // In the units the axes show, with their prefixes; Show Max's too.
-    const exp = axisExponents();
-    inAxisUnits(traces, exp);
-    const segments = segmentsInAxisUnits(indexBackgroundSegments, exp.x);
-
-    // Annotate legend with max values if "Show Max" is checked
-    const showMaxCb = getElement('showMax');
-    if (showMaxCb && showMaxCb.checked) {
-      annotateTracesWithMax(traces);
-    }
-
-    const { xScale, yScale } = getChartScales();
-
-    const titles = {
-      xaxis: { name: 'Time', units: timeUnit ? [timeUnit] : [] },
-      yaxis: { name: 'Value', units: yAxisUnit ? [yAxisUnit] : [] }
-    };
-    const paths = [path];
-    const layout = ChartService.createBaseLayout({
-      title: path,
-      xAxisTitle: axisTitle(titles.xaxis, exp.x),
-      yAxisTitle: axisTitle(titles.yaxis, exp.y),
-      xScale,
-      yScale
-    });
-    layout.margin.r = 200; // Extra room for longer legend names
-
-    if (segments.length) {
-      layout.shapes = (layout.shapes || [])
-        .concat(backgroundRectShapes(segments, traces, xScale));
-    }
-
-    applyAxisState(layout, savedAxisState);
-    _applyLockedAxes(layout);
-
-    // Show CI / SDOM controls only for regular (non prob-time) probabilistic data
-    setShowCIVisible(hasProbabilistic && !hasProbTime);
-    setShowSDOMVisible(hasSDOM && !hasProbTime);
-
-    // Iteration selector: prob-time charts always show it; regular prob charts
-    // show it only when there are realizations stored on the traces.
-    const _regularIterMax = traces.filter(t => t._numRealizations).reduce((m, t) => Math.max(m, t._numRealizations), 0);
-    const _iterMax = hasProbTime ? probTimeIterMax : _regularIterMax;
-    setIterationSelectorVisible(_iterMax > 0);
-    if (_iterMax > 0) setIterationSelectorMax(_iterMax);
-
-    const config = getPlotlyConfig('multi_dataset_chart');
-
-    currentChartData = { traces, layout, paths, _isProbTimeChart: hasProbTime, axisUnits: { exp, titles } };
-    if (chartContainer) chartContainer.classList.add('visible');
-    if (dynamicLegendEnabled) {
-      assignLegendRanks(traces);
-    }
-    Plotly.newPlot('plotlyChart', traces, layout, config).then(() => {
-      const pDiv = getElement('plotlyChart');
-      setupDynamicLegend(pDiv);
-      setupPresetRelayoutSync(pDiv);
-      refreshDynamicLegend();
-      snapLogRangeToDecades(pDiv);
-      // Restore CI state if we have probabilistic data and it was previously checked
-      if (hasProbabilistic && !hasProbTime && wasCIChecked) {
-        const ciCheckboxNew = getElement('showCI');
-        if (ciCheckboxNew) {
-          ciCheckboxNew.checked = true;
-          toggleShowCI();
-        }
-      }
-      if (hasSDOM && !hasProbTime && wasSDOMChecked) {
-        const sdomCheckboxNew = getElement('showSDOM');
-        if (sdomCheckboxNew) {
-          sdomCheckboxNew.checked = true;
-          toggleShowSDOM();
-        }
-      }
-      // For regular probabilistic data, add dotted iteration overlay if one is selected.
-      // For prob-time charts the correct iteration is already baked into the traces.
-      if (!hasProbTime) {
-        const _iterInput = getElement('showIterNum');
-        if (_iterInput && _iterInput.value && parseInt(_iterInput.value, 10) >= 1) {
-          toggleShowIteration();
-        }
-      }
-      populateBackgroundSelector(backgroundSourceOptions, backgroundSourceValue);
-      setBackgroundSelectorVisible(backgroundSourceOptions.length > 1);
-      setupBackgroundOverlayTooltip(getElement('plotlyChart'), segments);
-      hideChartLoading(chartContainer);
-    });
-  } else {
+  if (traces.length === 0) {
     hideChart();
+    return;
   }
+
+  // In the units the axes show, with their prefixes; Show Max's too.
+  const exp = axisExponents();
+  inAxisUnits(traces, exp);
+  const segments = segmentsInAxisUnits(indexBackgroundSegments, exp.x);
+  annotateMaxWhenAsked(traces);
+
+  const titles = {
+    xaxis: { name: 'Time', units: timeUnit ? [timeUnit] : [] },
+    yaxis: { name: 'Value', units: yAxisUnit ? [yAxisUnit] : [] }
+  };
+  const layout = timeChartLayout({
+    xAxisTitle: axisTitle(titles.xaxis, exp.x), yAxisTitle: axisTitle(titles.yaxis, exp.y),
+    traces, segments, savedAxisState,
+    legendRoom: 200   // for the longer names in the legend
+  });
+
+  // Show CI / SDOM controls only for regular (non prob-time) probabilistic data
+  setShowCIVisible(hasProbabilistic && !hasProbTime);
+  setShowSDOMVisible(hasSDOM && !hasProbTime);
+  // Iteration selector: prob-time charts always show it; regular prob charts
+  // show it only when there are realizations stored on the traces.
+  offerIterationSelector(traces, hasProbTime ? probTimeIterMax : null);
+
+  renderChart(traces, layout, { paths: [path], _isProbTimeChart: hasProbTime, axisUnits: { exp, titles } },
+    { name: 'multi_dataset_chart', afterRender: afterTimeChartDrawn({ ...ctx, indexBackgroundSegments: segments }) });
 }
 
 
@@ -531,6 +596,34 @@ function constantTrace({ values, name, line, nIter }, span) {
 }
 
 /**
+ * The datasets a selection of several stands for, each in one file. An item
+ * picked in one file's tree is that dataset in that file; one picked where
+ * the files are combined has no file of its own, and stands for the dataset
+ * in every file ticked. Each dataset of each file is listed once.
+ *
+ * @param {{path: string, fileKey: string|null}[]} items
+ * @returns {{path: string, fileKey: string}[]}
+ */
+function selectionPerFile(items) {
+  const perFile = [];
+  const seen = new Set();
+  const add = (item) => {
+    const key = item.path + '|' + item.fileKey;
+    if (seen.has(key)) return;
+    seen.add(key);
+    perFile.push(item);
+  };
+  for (const item of items) {
+    if (item.fileKey && loadedFiles[item.fileKey]) {
+      add(item);
+    } else {
+      for (const fileKey of getEnabledFiles()) add({ path: item.path, fileKey });
+    }
+  }
+  return perFile;
+}
+
+/**
  * Create a Plotly chart comparing multiple selected datasets.
  * Each selection item carries its own fileKey so cross-file comparisons work.
  *
@@ -543,88 +636,43 @@ function constantTrace({ values, name, line, nIter }, span) {
  */
 function createMultiDatasetChart(items) {
   if (!_axesLocked) resetPresetDropdown();
-  const plotDiv = getElement('plotlyChart');
-  const chartContainer = getElement('plotlyChartContainer');
+  const plotDiv = document.getElementById('plotlyChart');
+  const chartContainer = document.getElementById('plotlyChartContainer');
   showChartLoading(chartContainer);
-  
-    // Save CI state and checkbox reference before clearing
-    let wasCIChecked = false;
-    let wasSDOMChecked = false;
-    try {
-      const ciCheckbox = getElement('showCI');
-      if (ciCheckbox) {
-        wasCIChecked = ciCheckbox.checked || false;
-      }
-      const sdomCheckbox = getElement('showSDOM');
-      if (sdomCheckbox) {
-        wasSDOMChecked = sdomCheckbox.checked || false;
-      }
-    } catch (e) { ignoreFailure('createMultiDatasetChart', e); }
-  
+
+  const { wasCIChecked, wasSDOMChecked } = chartTogglesBefore();
+
   if (plotDiv) plotDiv.innerHTML = '';
-  
-  // Hide "Show Total" and "Show Ratio" checkboxes (only for radionuclides groups)
-  setShowTotalVisible(false);
-  setShowRatioVisible(false);
-  setOverlayGroupsVisible(false);
-  setShowMaxVisible(true);
-  setShowCIVisible(false);  // Will be enabled if we have probabilistic data
-  setShowSDOMVisible(false); // Will be enabled if SDOM is available
-  setBackgroundSelectorVisible(false);
-  setIterationSelectorVisible(false);
-  
+  showDatasetChartControls();
+
   const traces = [];
   const yAxisUnits = new Set();
-  const probDataInfo = [];  // Track raw data for probabilistic datasets
   let hasProbabilistic = false;
   let hasSDOM = false;
   const nIterByFile = {};
   let timeUnit = '';
-  const meanTracesByIndex = {};  // Map CI trace back to mean trace for color matching
-  
-  // Normalize items: if fileKey is null (intersect mode), expand to all enabled files
-  // Deduplicate so each (path, fileKey) pair is unique
-  const normalizedItems = [];
-  const seen = new Set();
-  for (const item of items) {
-    if (item.fileKey && loadedFiles[item.fileKey]) {
-      const key = item.path + '|' + item.fileKey;
-      if (!seen.has(key)) {
-        normalizedItems.push(item);
-        seen.add(key);
-      }
-    } else {
-      // Intersect mode — expand to all enabled files
-      for (const fk of getEnabledFiles()) {
-        const key = item.path + '|' + fk;
-        if (!seen.has(key)) {
-          normalizedItems.push({ path: item.path, fileKey: fk });
-          seen.add(key);
-        }
-      }
-    }
-  }
-  
+
+  const normalizedItems = selectionPerFile(items);
+
   // Collect unique file keys from items
   const uniqueFileKeys = [...new Set(normalizedItems.map(d => d.fileKey).filter(Boolean))];
   if (uniqueFileKeys.length === 0) return hideChart();
-  
+
   // Use first file for time unit
   const firstFile = loadedFiles[uniqueFileKeys[0]];
   if (firstFile) timeUnit = getTimeUnit(firstFile, (normalizedItems.find(d => d.fileKey === uniqueFileKeys[0]) || {}).path);
-  
+
   // Color palette for different datasets
   const colors = [
     '#e74c3c', '#3498db', '#2ecc71', '#f39c12', '#9b59b6',
     '#1abc9c', '#e67e22', '#34495e', '#c0392b', '#2980b9',
     '#27ae60', '#f1c40f', '#8e44ad', '#16a085', '#d35400'
   ];
-  
+
   // Unique paths for color assignment
   const uniquePaths = [...new Set(normalizedItems.map(d => d.path))];
   const multiFile = uniqueFileKeys.length > 1;
-  const multiPath = uniquePaths.length > 1;
-  
+
   // Pre-compute context arrays for buildTraceName
   const allPaths = normalizedItems.map(d => d.path);
   const allFileKeys = normalizedItems.map(d => d.fileKey);
@@ -638,140 +686,51 @@ function createMultiDatasetChart(items) {
   // Values that do not vary over time, drawn once the time series have set the span.
   const constants = [];
 
-  for (const [itemIndex, item] of normalizedItems.entries()) {
-    const { path, fileKey } = item;
-    const datasetName = path.split('/').pop();
-    const pathIdx = uniquePaths.indexOf(path);
-    const baseColor = colors[pathIdx % colors.length];
-    
+  for (const { path, fileKey } of normalizedItems) {
+    const baseColor = colors[uniquePaths.indexOf(path) % colors.length];
+
     const file = loadedFiles[fileKey];
     if (!file || !checkDatasetExistsInFile(file, path)) continue;
     if (nIterByFile[fileKey] === undefined) {
       nIterByFile[fileKey] = getRootNIter(file);
     }
     const nIter = nIterByFile[fileKey];
-    
+
     try {
       const dataset = FileService.get(file, path);
+      // Its name in the legend — harmonized via buildTraceName
+      const traceName = buildTraceName(path.split('/').pop(), path, fileKey, allPaths, allFileKeys);
       if (!isTimeDependent(dataset)) {
         const values = constantValuesOf(dataset, nIter);
         if (values) {
           constants.push({ at: traces.length, values, nIter, unit: getAttrOrGroup(dataset, 'unit'), fileKey, path,
-            name: buildTraceName(datasetName, path, fileKey, allPaths, allFileKeys),
-            line: lineFor(fileKey, baseColor) });
+            name: traceName, line: lineFor(fileKey, baseColor) });
         }
         continue;
       }
 
-      // Get unit
-      let yAxisUnit = '';
       const unitVal = getAttrOrGroup(dataset, 'unit');
-      if (unitVal !== undefined && unitVal !== null) {
-        yAxisUnit = unitVal;
-        yAxisUnits.add(yAxisUnit);
-      }
-      
+      if (unitVal !== undefined && unitVal !== null) yAxisUnits.add(unitVal);
+
       const timeData = getTimeData(file, path);
       if (!timeData) {
         kvotWarn(`No /time dataset found in ${fileKey}`);
         continue;
       }
-      
-      let yData;
-      if (typeof dataset.value !== 'undefined') {
-        yData = dataset.value;
-      } else if (typeof dataset.toArray === 'function') {
-        yData = dataset.toArray();
-      }
-      
-      if (yData) {
-        const normalizedRawData = PDFSampler.normalizeDataArray(yData);
-        let yArray = normalizedRawData;
-        let isProbabilistic = false;
-        let ciFromColumns = null;
-        let sdomInfo = null;
 
-        const colStats = getColumnStatisticsSeries(dataset, normalizedRawData, timeData);
-        if (colStats && Array.isArray(colStats.meanSeries)) {
-          yArray = colStats.meanSeries;
-          if (Array.isArray(colStats.p5Series) && Array.isArray(colStats.p95Series)) {
-            hasProbabilistic = true;
-            ciFromColumns = { p5: colStats.p5Series, p95: colStats.p95Series };
-          }
-          if (nIter && nIter > 1 && Array.isArray(colStats.sigmaSeries)) {
-            const sqrtN = Math.sqrt(nIter);
-            sdomInfo = {
-              meanSeries: colStats.meanSeries,
-              lower: colStats.meanSeries.map((mean, idx) => {
-                const sigma = colStats.sigmaSeries[idx];
-                if (mean === null || sigma === null) return null;
-                const sdom = PDFSampler.toNumber(sigma) / sqrtN;
-                return isFinite(sdom) ? mean - sdom : null;
-              }),
-              upper: colStats.meanSeries.map((mean, idx) => {
-                const sigma = colStats.sigmaSeries[idx];
-                if (mean === null || sigma === null) return null;
-                const sdom = PDFSampler.toNumber(sigma) / sqrtN;
-                return isFinite(sdom) ? mean + sdom : null;
-              })
-            };
-            hasSDOM = true;
-          }
-        }
-        
-        // Handle probabilistic data (take mean)
-        if (!colStats && checkIsProbabilistic(dataset)) {
-          isProbabilistic = true;
-          hasProbabilistic = true;
-          // Store raw data for CI band computation later
-          probDataInfo.push({ yArray, timeData: timeData.slice() });
-          yArray = computeProbabilisticMean(yArray, timeData, getRealizationStride(dataset, normalizedRawData.length, timeData.length, path));
-        }
+      const yData = datasetValues(dataset);
+      if (!yData) continue;
 
-        if (!isProbabilistic) {
-          sdomInfo = sdomInfo || getDatasetAttributeSDOM(dataset, timeData, nIter);
-          if (sdomInfo && Array.isArray(sdomInfo.meanSeries)) {
-            yArray = sdomInfo.meanSeries;
-            hasSDOM = true;
-          }
-        } else if (nIter && nIter > 1) {
-          hasSDOM = true;
-        }
+      const series = computeSeries({
+        dataset, yData, datasetPath: path, timeData, nIter, fileKey, timePath: timePathFor(file, path)
+      });
+      hasProbabilistic = hasProbabilistic || series.sawProbabilistic;
+      hasSDOM = hasSDOM || series.sawSDOM;
 
-        const minLength = Math.min(timeData.length, yArray.length);
-        const trimmedTimeData = timeData.slice(0, minLength);
-        const trimmedYData = yArray.slice(0, minLength);
-        
-        // Build trace name — harmonized via buildTraceName
-        const traceName = buildTraceName(datasetName, path, fileKey, allPaths, allFileKeys);
-        const traceObj = ChartService.timeSeriesTrace({ x: trimmedTimeData, y: trimmedYData, name: traceName, line: lineFor(fileKey, baseColor), hovertemplate: `<b>${traceName}</b><br>Time: %{x}<br>Value: %{y}<extra></extra>` });
-        traceObj._isProbabilistic = isProbabilistic || !!ciFromColumns;
-        markTraceSource(traceObj, fileKey, dataset);
-        if (isProbabilistic) {
-          // Store raw data and time data on the trace for CI computation
-          traceObj._rawData = normalizedRawData;
-          traceObj._timeData = trimmedTimeData;
-          traceObj._numRealizations = getRealizationStride(dataset, normalizedRawData.length, timeData.length, path);
-          if (nIter && nIter > 1) {
-            traceObj._nIter = nIter;
-          }
-        } else if (ciFromColumns) {
-          traceObj._ciP5 = ciFromColumns.p5.slice(0, minLength);
-          traceObj._ciP95 = ciFromColumns.p95.slice(0, minLength);
-          traceObj._timeData = trimmedTimeData;
-        }
-        if (sdomInfo) {
-          traceObj._sdomLower = sdomInfo.lower.slice(0, minLength);
-          traceObj._sdomUpper = sdomInfo.upper.slice(0, minLength);
-          traceObj._timeData = trimmedTimeData;
-        }
-        traceObj._py = pySeriesRecipe({
-          fileKey, path, timeLength: timeData.length, n: minLength, colStats, probabilistic: isProbabilistic,
-          rawLength: normalizedRawData.length, shapeStride: traceObj._numRealizations || null, sdomInfo, nIter,
-          timePath: timePathFor(file, path)
-        });
-        traces.push(traceObj);
-      }
+      const traceObj = ChartService.timeSeriesTrace({ x: series.trimmedTimeData, y: series.trimmedYData, name: traceName, line: lineFor(fileKey, baseColor), hovertemplate: `<b>${traceName}</b><br>Time: %{x}<br>Value: %{y}<extra></extra>` });
+      markSeriesOnTrace(traceObj, series, { fileKey, dataset, nIter });
+      traceObj._py = series.py;
+      traces.push(traceObj);
     } catch (e) {
       console.error(`Error creating trace for ${path} in ${fileKey}:`, e);
     }
@@ -793,97 +752,30 @@ function createMultiDatasetChart(items) {
     }
   }
 
-  if (traces.length > 0) {
-    // Show CI checkbox if we have probabilistic data
-    if (hasProbabilistic) {
-      setShowCIVisible(true);
-    }
-    if (hasSDOM) {
-      setShowSDOMVisible(true);
-    }
-    const _iterMax = traces.filter(t => t._numRealizations).reduce((m, t) => Math.max(m, t._numRealizations), 0);
-    setIterationSelectorVisible(_iterMax > 0);
-    if (_iterMax > 0) setIterationSelectorMax(_iterMax);
+  if (traces.length === 0) return hideChart();
 
-    // In the units the axes show, with their prefixes; Show Max's too.
-    const exp = axisExponents();
-    inAxisUnits(traces, exp);
+  setShowCIVisible(hasProbabilistic);
+  setShowSDOMVisible(hasSDOM);
+  offerIterationSelector(traces);
 
-    // Annotate legend with max values if "Show Max" is checked
-    const showMaxCb = getElement('showMax');
-    if (showMaxCb && showMaxCb.checked) {
-      annotateTracesWithMax(traces);
-    }
+  // In the units the axes show, with their prefixes; Show Max's too.
+  const exp = axisExponents();
+  inAxisUnits(traces, exp);
+  annotateMaxWhenAsked(traces);
 
-    const { xScale, yScale } = getChartScales();
+  const titles = {
+    xaxis: { name: 'Time', units: timeUnit ? [timeUnit] : [] },
+    yaxis: { name: 'Value', units: Array.from(yAxisUnits) }
+  };
+  const layout = timeChartLayout({
+    xAxisTitle: axisTitle(titles.xaxis, exp.x), yAxisTitle: axisTitle(titles.yaxis, exp.y), traces,
+    legendRoom: 200   // for the longer names in the legend
+  });
 
-    const titles = {
-      xaxis: { name: 'Time', units: timeUnit ? [timeUnit] : [] },
-      yaxis: { name: 'Value', units: Array.from(yAxisUnits) }
-    };
-    const paths = normalizedItems.map(d => d.path);
-    const layout = ChartService.createBaseLayout({
-      title: `Comparing ${normalizedItems.length} dataset${normalizedItems.length > 1 ? 's' : ''}`,
-      xAxisTitle: axisTitle(titles.xaxis, exp.x),
-      yAxisTitle: axisTitle(titles.yaxis, exp.y),
-      xScale,
-      yScale
-    });
-    layout.margin.r = 200; // Extra room for longer legend names
-    _applyLockedAxes(layout);
-
-    const config = getPlotlyConfig('multi_dataset_chart');
-
-    currentChartData = { traces, layout, paths, axisUnits: { exp, titles } };
-    const container = getElement('plotlyChartContainer');
-    if (container) container.classList.add('visible');
-    if (dynamicLegendEnabled) {
-      assignLegendRanks(traces);
-    }
-      Plotly.newPlot('plotlyChart', traces, layout, config).then(() => {
-        const pDiv = getElement('plotlyChart');
-        setupDynamicLegend(pDiv);
-        setupPresetRelayoutSync(pDiv);
-        refreshDynamicLegend();
-        snapLogRangeToDecades(pDiv);
-        // Restore CI state if we have probabilistic data and it was previously checked
-        if (hasProbabilistic && wasCIChecked) {
-          const ciCheckboxNew = getElement('showCI');
-          if (ciCheckboxNew) {
-            ciCheckboxNew.checked = true;
-            toggleShowCI();
-          }
-        }
-        if (hasSDOM && wasSDOMChecked) {
-          const sdomCheckboxNew = getElement('showSDOM');
-          if (sdomCheckboxNew) {
-            sdomCheckboxNew.checked = true;
-            toggleShowSDOM();
-          }
-        }
-        const _iterInput = getElement('showIterNum');
-        if (_iterInput && _iterInput.value && parseInt(_iterInput.value, 10) >= 1) {
-          toggleShowIteration();
-        }
-        hideChartLoading(container);
-      });
-  } else {
-    hideChart();
-  }
+  renderChart(traces, layout, { paths: normalizedItems.map(d => d.path), axisUnits: { exp, titles } },
+    { name: 'multi_dataset_chart', afterRender: afterTimeChartDrawn({ hasProbabilistic, hasSDOM, wasCIChecked, wasSDOMChecked }) });
 }
 
-/**
- * Create a Plotly chart for a radionuclides data group.
- * Plots all child datasets (isotopes) with predefined line styles.
- * 
- * Features:
- * - Each isotope uses its characteristic color and dash pattern
- * - "Show Total" checkbox adds a summed trace
- * - Supports multi-file comparison with thinner lines for secondary files
- * 
- * @param {string} path - HDF5 path to the radionuclides group
- * @returns {void}
- */
 function isVisibleGroupEndpoint(name) {
   return !(typeof name === 'string' && name.startsWith('_'));
 }
@@ -959,15 +851,10 @@ function getCategoryFillColor(name) {
 }
 
 function readDatasetNumericVector(dataset) {
-  let raw;
-  if (typeof dataset.value !== 'undefined') raw = dataset.value;
-  else if (typeof dataset.toArray === 'function') raw = dataset.toArray();
+  const raw = datasetValues(dataset);
   if (raw == null) return null;
-  const normalized = PDFSampler.normalizeDataArray(raw);
-  const arr = Array.isArray(normalized)
-    ? normalized
-    : (ArrayBuffer.isView(normalized) ? Array.from(normalized) : null);
-  if (!arr || !arr.length) return null;
+  const arr = PDFSampler.normalizeDataArray(raw);
+  if (!arr.length) return null;
   const flat = arr.map(pt => Array.isArray(pt) ? pt[0] : (ArrayBuffer.isView(pt) ? pt[0] : pt));
   const nums = flat.map(Number);
   return nums.every(isFinite) ? nums : null;
@@ -1001,7 +888,7 @@ function addBackgroundSourcesFromGroup(file, groupPath, list, seenValues) {
   if (!sourceGroup || String(sourceGroup.type).toLowerCase() !== 'group' || typeof sourceGroup.keys !== 'function') {
     return;
   }
-  let keys = [];
+  let keys;
   try {
     keys = Array.from(sourceGroup.keys()).filter(k => typeof k === 'string' && k.startsWith('_'));
   } catch (_) {
@@ -1025,7 +912,12 @@ function addBackgroundSourcesFromGroup(file, groupPath, list, seenValues) {
   }
 }
 
-function collectBackgroundSourceOptions(file, group, groupPath) {
+/**
+ * What a chart of a group, or of a dataset in it, can be drawn over: the
+ * datasets named with a leading underscore in the group, in its IndexLists
+ * and in the file's, that say which category holds at each time.
+ */
+function collectBackgroundSourceOptions(file, groupPath) {
   const options = [{ value: '__none__', label: 'No background' }];
   const seenValues = new Set(['__none__']);
   addBackgroundSourcesFromGroup(file, groupPath, options, seenValues);
@@ -1048,15 +940,10 @@ function collectIndexBackgroundSegments(file, sourcePath, timeData) {
   }
   const indexNames = parseIndexNames(getAttr(dataset, 'Index'));
   if (!indexNames.length) return [];
-  let raw;
-  if (typeof dataset.value !== 'undefined') raw = dataset.value;
-  else if (typeof dataset.toArray === 'function') raw = dataset.toArray();
+  const raw = datasetValues(dataset);
   if (!raw) return [];
-  const normalized = PDFSampler.normalizeDataArray(raw);
-  const series = Array.isArray(normalized)
-    ? normalized
-    : (ArrayBuffer.isView(normalized) ? Array.from(normalized) : null);
-  if (!series || !series.length) return [];
+  const series = PDFSampler.normalizeDataArray(raw);
+  if (!series.length) return [];
   const n = Math.min(timeData.length, series.length);
   if (n < 2) return [];
   const labels = [];
@@ -1122,12 +1009,10 @@ function toProbabilisticTimeSlices(rawData, timeData, stride) {
 }
 
 /**
- * Build one radionuclide's y-series for one file.
- *
- * Split out of createRadionuclidesChart's per-dataset loop. This is the half
- * that decides what the numbers are: which of the probabilistic-time, column-
- * statistics, probabilistic and SDOM paths applies, and what the series looks
- * like once trimmed to the shorter of time and value.
+ * The series of one member of a group, for one file: as any dataset's
+ * (computeSeries), or, where the file's time is probabilistic, the selected
+ * realisation's values against its own times -- no statistics can be worked
+ * out across realisations whose times differ.
  *
  * sawProbabilistic and sawSDOM report what this dataset turned out to be, for
  * the caller to fold into the flags that decide which controls to show.
@@ -1135,102 +1020,36 @@ function toProbabilisticTimeSlices(rawData, timeData, stride) {
  * @returns {Object|null} null when the dataset holds no readable values
  */
 function computeRadionuclideSeries({ dataset, datasetKey, path, probTimeForFile, effectiveTimeData, nIter, fileKey }) {
-  let yData;
-  if (typeof dataset.value !== 'undefined') {
-    yData = dataset.value;
-  } else if (typeof dataset.toArray === 'function') {
-    yData = dataset.toArray();
-  }
+  const yData = datasetValues(dataset);
   if (!yData) return null;
-
-  /* Boxed copy only for the statistics paths; see createPlotlyChart. */
-  const normalizedRawData = probTimeForFile ? null : PDFSampler.normalizeDataArray(yData);
-  let yArray = normalizedRawData;
-  let isProbabilistic = false;
-  let ciFromColumns = null;
-  let sdomInfo = null;
-  let sawProbabilistic = false;
-  let sawSDOM = false;
-  let colStats = null;
+  const datasetPath = `${path}/${datasetKey}`;
+  const timePath = loadedFiles[fileKey] ? timePathFor(loadedFiles[fileKey], path) : null;
+  if (!probTimeForFile) {
+    return computeSeries({ dataset, yData, datasetPath, timeData: effectiveTimeData, nIter, fileKey, timePath });
+  }
 
   // ── Probabilistic time: extract the selected iteration's y values ──
   // Y-data layout: flat[t_i * maxLen + k] = y at time step t_i for iteration k.
-  if (probTimeForFile) {
-    const { iterIdx, maxLen, effectiveTimeData: ptTimeData } = probTimeForFile;
-    const iterLen = ptTimeData.length;
-    yArray = [];
-    for (let t = 0; t < iterLen; t++) {
-      yArray.push(PDFSampler.toNumber(yData[t * maxLen + iterIdx]));
-    }
-  } else {
-    // ── Regular (non prob-time) path ─────────────────────────────────
-    colStats = getColumnStatisticsSeries(dataset, normalizedRawData, effectiveTimeData);
-    if (colStats && Array.isArray(colStats.meanSeries)) {
-      yArray = colStats.meanSeries;
-      if (Array.isArray(colStats.p5Series) && Array.isArray(colStats.p95Series)) {
-        sawProbabilistic = true;
-        ciFromColumns = { p5: colStats.p5Series, p95: colStats.p95Series };
-      }
-      if (nIter && nIter > 1 && Array.isArray(colStats.sigmaSeries)) {
-        const sqrtN = Math.sqrt(nIter);
-        sdomInfo = {
-          meanSeries: colStats.meanSeries,
-          lower: colStats.meanSeries.map((mean, idx) => {
-            const sigma = colStats.sigmaSeries[idx];
-            if (mean === null || sigma === null) return null;
-            const sdom = PDFSampler.toNumber(sigma) / sqrtN;
-            return isFinite(sdom) ? mean - sdom : null;
-          }),
-          upper: colStats.meanSeries.map((mean, idx) => {
-            const sigma = colStats.sigmaSeries[idx];
-            if (mean === null || sigma === null) return null;
-            const sdom = PDFSampler.toNumber(sigma) / sqrtN;
-            return isFinite(sdom) ? mean + sdom : null;
-          })
-        };
-        sawSDOM = true;
-      }
-    }
-    // Handle probabilistic data
-    if (!colStats && checkIsProbabilistic(dataset)) {
-      isProbabilistic = true;
-      sawProbabilistic = true;
-      yArray = computeProbabilisticMean(yArray, effectiveTimeData, getRealizationStride(dataset, normalizedRawData.length, effectiveTimeData.length, `${path}/${datasetKey}`));
-    }
-    if (!isProbabilistic) {
-      sdomInfo = sdomInfo || getDatasetAttributeSDOM(dataset, effectiveTimeData, nIter);
-      if (sdomInfo && Array.isArray(sdomInfo.meanSeries)) {
-        yArray = sdomInfo.meanSeries;
-        sawSDOM = true;
-      }
-    } else if (nIter && nIter > 1) {
-      sawSDOM = true;
-    }
+  // (Read as they are: one strided column needs no copy of all the values.)
+  const { iterIdx, maxLen, effectiveTimeData: ptTimeData } = probTimeForFile;
+  const yArray = [];
+  for (let t = 0; t < ptTimeData.length; t++) {
+    yArray.push(PDFSampler.toNumber(yData[t * maxLen + iterIdx]));
   }
-
   const minLength = Math.min(effectiveTimeData.length, yArray.length);
-  const datasetPath = `${path}/${datasetKey}`;
-  const timePath = loadedFiles[fileKey] ? timePathFor(loadedFiles[fileKey], path) : null;
-  const py = probTimeForFile
-    ? pyProbTimeRecipe({ fileKey, path: datasetPath, stride: probTimeForFile.maxLen, k: probTimeForFile.iterIdx, n: minLength, timePath })
-    : pySeriesRecipe({
-      fileKey, path: datasetPath, timeLength: effectiveTimeData.length, n: minLength,
-      colStats,
-      probabilistic: isProbabilistic, rawLength: normalizedRawData.length,
-      shapeStride: isProbabilistic ? getRealizationStride(dataset, normalizedRawData.length, effectiveTimeData.length, datasetPath) : null,
-      sdomInfo, nIter, timePath
-    });
   return {
-    normalizedRawData,
+    normalizedRawData: null,
     minLength,
+    valueCount: yArray.length,
     trimmedTimeData: effectiveTimeData.slice(0, minLength),
     trimmedYData: yArray.slice(0, minLength),
-    isProbabilistic,
-    ciFromColumns,
-    sdomInfo,
-    sawProbabilistic,
-    sawSDOM,
-    py
+    isProbabilistic: false,
+    stride: null,
+    ciFromColumns: null,
+    sdomInfo: null,
+    sawProbabilistic: false,
+    sawSDOM: false,
+    py: pyProbTimeRecipe({ fileKey, path: datasetPath, stride: maxLen, k: iterIdx, n: minLength, timePath })
   };
 }
 
@@ -1242,8 +1061,8 @@ function computeRadionuclideSeries({ dataset, datasetKey, path, probTimeForFile,
  * probabilistic branch depends on this dataset's array already having been
  * pushed. Call it before building the trace, as the loop always did.
  */
-function accumulateRadionuclideTotal({ totalDataByFile, fileKey, nIter, series, dataset, datasetKey, path, effectiveTimeData }) {
-  const { trimmedTimeData, trimmedYData, normalizedRawData, isProbabilistic } = series;
+function accumulateRadionuclideTotal({ totalDataByFile, fileKey, nIter, series, dataset, datasetKey, path }) {
+  const { trimmedTimeData, trimmedYData, normalizedRawData, isProbabilistic, stride } = series;
   if (!totalDataByFile[fileKey]) {
     totalDataByFile[fileKey] = {
       timeData: trimmedTimeData,
@@ -1262,14 +1081,12 @@ function accumulateRadionuclideTotal({ totalDataByFile, fileKey, nIter, series, 
     // (a stride of null: none, and it adds nothing to them).
     real: isProbabilistic ? {
       file: fileKey, path: `${path}/${datasetKey}`, n: trimmedTimeData.length,
-      stride: resolveStride(normalizedRawData.length, trimmedTimeData.length,
-        getRealizationStride(dataset, normalizedRawData.length, effectiveTimeData.length, `${path}/${datasetKey}`))
+      stride: resolveStride(normalizedRawData.length, trimmedTimeData.length, stride)
     } : null
   });
   if (!totalDataByFile[fileKey].unit) totalDataByFile[fileKey].unit = unitAttrOf(dataset);
   if (isProbabilistic) {
-    const datasetSlices = toProbabilisticTimeSlices(normalizedRawData, trimmedTimeData,
-      getRealizationStride(dataset, normalizedRawData.length, effectiveTimeData.length, `${path}/${datasetKey}`));
+    const datasetSlices = toProbabilisticTimeSlices(normalizedRawData, trimmedTimeData, stride);
     if (datasetSlices) {
       if (!totalDataByFile[fileKey].probabilisticSlices) {
         totalDataByFile[fileKey].probabilisticSlices = datasetSlices.map((values, idx) => {
@@ -1316,7 +1133,7 @@ function accumulateRadionuclideTotal({ totalDataByFile, fileKey, nIter, series, 
  *   when the group has no _total_ with 5 % and 95 % columns
  */
 function savedTotalSeries({ group, path, effectiveTimeData, nIter, fileKey }) {
-  let dataset = null;
+  let dataset;
   try {
     if (typeof group.keys !== 'function' || !Array.from(group.keys()).includes('_total_')) return null;
     dataset = group.get('_total_');
@@ -1352,16 +1169,11 @@ function markTraceSource(trace, fileKey, dataset) {
 }
 
 /**
- * Turn a computed series into the Plotly trace.
- *
- * The underscore-prefixed fields are read back later by the CI, SDOM and
- * iteration toggles, which recompute bands from the raw data rather than
- * asking the file again.
+ * Turn a member's computed series into its Plotly trace: in the member's
+ * colour and dash (getLineStyle), and for a second file at half the width,
+ * named with what tells the file from the first.
  */
-function buildRadionuclideTrace({ series, dataset, datasetKey, path, fileKey, enabledFiles, nIter, effectiveTimeData }) {
-  const { trimmedTimeData, trimmedYData, normalizedRawData, minLength,
-          isProbabilistic, ciFromColumns, sdomInfo } = series;
-
+function buildRadionuclideTrace({ series, dataset, datasetKey, fileKey, enabledFiles, nIter }) {
   // Get line style for this radionuclide
   const lineStyle = getLineStyle(datasetKey);
   let traceName = datasetKey;
@@ -1370,28 +1182,9 @@ function buildRadionuclideTrace({ series, dataset, datasetKey, path, fileKey, en
     traceName = `${datasetKey} (${filenameDiff(enabledFiles[0], fileKey)})`;
     lineWidth = lineWidth / 2;
   }
-  const traceObj = ChartService.timeSeriesTrace({ x: trimmedTimeData, y: trimmedYData, name: traceName, line: { color: chartLineColor(lineStyle.color), dash: lineStyle.dash, width: lineWidth }, _datasetKey: datasetKey });
+  const traceObj = ChartService.timeSeriesTrace({ x: series.trimmedTimeData, y: series.trimmedYData, name: traceName, line: { color: chartLineColor(lineStyle.color), dash: lineStyle.dash, width: lineWidth }, _datasetKey: datasetKey });
   traceObj._py = series.py;
-  traceObj._isProbabilistic = isProbabilistic || !!ciFromColumns;
-  markTraceSource(traceObj, fileKey, dataset);
-  if (isProbabilistic) {
-    // Store raw data and time data on the trace for CI computation
-    traceObj._rawData = normalizedRawData;
-    traceObj._timeData = trimmedTimeData;
-    traceObj._numRealizations = getRealizationStride(dataset, normalizedRawData.length, effectiveTimeData.length, `${path}/${datasetKey}`);
-    if (nIter && nIter > 1) {
-      traceObj._nIter = nIter;
-    }
-  } else if (ciFromColumns) {
-    traceObj._ciP5 = ciFromColumns.p5.slice(0, minLength);
-    traceObj._ciP95 = ciFromColumns.p95.slice(0, minLength);
-    traceObj._timeData = trimmedTimeData;
-  }
-  if (sdomInfo) {
-    traceObj._sdomLower = sdomInfo.lower.slice(0, minLength);
-    traceObj._sdomUpper = sdomInfo.upper.slice(0, minLength);
-    traceObj._timeData = trimmedTimeData;
-  }
+  markSeriesOnTrace(traceObj, series, { fileKey, dataset, nIter });
   return traceObj;
 }
 
@@ -1425,7 +1218,7 @@ function insertTotalTraces(ctx) {
   const { traces, totalDataByFile, enabledFiles, fileTraceStartIndex, hasTotalSubNode,
           showRatioChecked, primaryFile, secondaryFile } = ctx;
   let sawSDOM = false;
-  const showTotalCheckbox = getElement('showTotal');
+  const showTotalCheckbox = document.getElementById('showTotal');
   if (!hasTotalSubNode && showTotalCheckbox && showTotalCheckbox.checked) {
     // Compute total per file and collect total max values for ratio
     const totalMaxByFile = {}; // { fileKey: maxTotalValue }
@@ -1646,7 +1439,7 @@ async function collectRadionuclideGroup(path, enabledFiles, shared, { selectedIt
       const effectiveTimeData = probTimeForFile ? probTimeForFile.effectiveTimeData : timeData;
 
       if (shared.backgroundSourceOptions.length === 1) {
-        shared.backgroundSourceOptions = collectBackgroundSourceOptions(file, group, path);
+        shared.backgroundSourceOptions = collectBackgroundSourceOptions(file, path);
         if (!shared.backgroundSourceOptions.some(option => option.value === shared.backgroundSourceValue)) {
           shared.backgroundSourceValue = '__none__';
         }
@@ -1684,13 +1477,8 @@ async function collectRadionuclideGroup(path, enabledFiles, shared, { selectedIt
             // per-dataset answer in with || matches the original assignments.
             shared.hasProbabilistic = shared.hasProbabilistic || series.sawProbabilistic;
             shared.hasSDOM = shared.hasSDOM || series.sawSDOM;
-            accumulateRadionuclideTotal({
-              totalDataByFile, fileKey, nIter, series,
-              dataset, datasetKey, path, effectiveTimeData
-            });
-            traces.push(buildRadionuclideTrace({
-              series, dataset, datasetKey, path, fileKey, enabledFiles, nIter, effectiveTimeData
-            }));
+            accumulateRadionuclideTotal({ totalDataByFile, fileKey, nIter, series, dataset, datasetKey, path });
+            traces.push(buildRadionuclideTrace({ series, dataset, datasetKey, fileKey, enabledFiles, nIter }));
           }
           // Yield to browser for UI update after each dataset
           await Promise.resolve();
@@ -1717,7 +1505,7 @@ async function collectRadionuclideGroup(path, enabledFiles, shared, { selectedIt
   }
 
   // Collect max values per radionuclide per file (needed for ratio display)
-  const showRatioCheckbox = getElement('showRatio');
+  const showRatioCheckbox = document.getElementById('showRatio');
   const showRatioChecked = ratio && hasTwoFiles && showRatioCheckbox && showRatioCheckbox.checked;
   const maxByFileAndName = {}; // { datasetKey: { fileKey: maxVal } }
   if (showRatioChecked) {
@@ -1731,7 +1519,7 @@ async function collectRadionuclideGroup(path, enabledFiles, shared, { selectedIt
         if (typeof group.keys === 'function') {
           datasetKeys = Array.from(group.keys()).filter(isVisibleGroupEndpoint);
         }
-      } catch (e) { ignoreFailure('toProbabilisticTimeSlices', e); }
+      } catch (e) { ignoreFailure('collectRadionuclideGroup', e); }
       // Match datasetKeys to dataArrays by index
       for (let i = 0; i < datasetKeys.length && i < fileData.dataArrays.length; i++) {
         const key = datasetKeys[i];
@@ -1788,34 +1576,31 @@ async function collectRadionuclideGroup(path, enabledFiles, shared, { selectedIt
   return { traces, hasTotalSubNode, secondaryHasTraces, showRatioChecked };
 }
 
+/**
+ * Create a Plotly chart for a group whose members are drawn together (a
+ * radionuclides group, say), or for several such groups selected together.
+ *
+ * Features:
+ * - Each member uses its characteristic color and dash pattern
+ * - "Show Total" checkbox adds a summed trace
+ * - Supports multi-file comparison with thinner lines for secondary files
+ * - Several groups are drawn a panel each, or in one chart ("Same chart")
+ *
+ * @param {string} path - HDF5 path to the group
+ * @param {Object} [savedAxisState] - The axes to keep, when a toggle redraws the chart (captureAxisState)
+ * @returns {Promise<void>}
+ */
 async function createRadionuclidesChart(path, savedAxisState) {
   // As createPlotlyChart: a toggle's redraw keeps the preset selected.
   if (!_axesLocked && !savedAxisState) resetPresetDropdown();
-  const plotDiv = getElement('plotlyChart');
-  const chartContainer = getElement('plotlyChartContainer');
+  const plotDiv = document.getElementById('plotlyChart');
+  const chartContainer = document.getElementById('plotlyChartContainer');
   showChartLoading(chartContainer);
-  let wasCIChecked = false;
-  let wasSDOMChecked = false;
-  let backgroundSourceValue = selectedBackgroundOverlaySource || '__none__';
-  try {
-    const ciCheckbox = getElement('showCI');
-    if (ciCheckbox) {
-      wasCIChecked = !!ciCheckbox.checked;
-    }
-    const sdomCheckbox = getElement('showSDOM');
-    if (sdomCheckbox) {
-      wasSDOMChecked = !!sdomCheckbox.checked;
-    }
-    const backgroundSelect = getElement('backgroundSourceSelect');
-    if (backgroundSelect && backgroundSelect.value) {
-      backgroundSourceValue = backgroundSelect.value;
-    }
-  } catch (e) { ignoreFailure('createRadionuclidesChart', e); }
+  const { wasCIChecked, wasSDOMChecked, backgroundSourceValue } = chartTogglesBefore();
   try {
   if (plotDiv) plotDiv.innerHTML = '';
   // Yield to browser for immediate UI update before heavy processing (cross-browser)
-  await new Promise(requestAnimationFrame);
-  await new Promise(resolve => setTimeout(resolve, 0));
+  await yieldForPaint();
   // Show "Show Total" checkbox for radionuclides groups (suppressed if a "Total" sub-node already exists)
   setShowTotalVisible(true);
   setShowMaxVisible(true);
@@ -1828,10 +1613,7 @@ async function createRadionuclidesChart(path, savedAxisState) {
   // One group, or several drawn a panel each: see radionuclidePanels.
   const panels = radionuclidePanels(path);
 
-  // Determine the currently-selected iteration index (0-based, default 0)
-  const _iterInputEarly = getElement('showIterNum');
-  const _selectedIterNum = (_iterInputEarly && _iterInputEarly.value) ? parseInt(_iterInputEarly.value, 10) : 1;
-  const _selectedIterIdx = (isFinite(_selectedIterNum) && _selectedIterNum >= 1) ? _selectedIterNum - 1 : 0;
+  const selectedIterIdx = selectedIterationIndex();
 
   // Show "Show Ratio" checkbox only when exactly 2 files are enabled (thick + thin lines)
   // and secondary file has data for this path — will be set after building traces
@@ -1843,7 +1625,7 @@ async function createRadionuclidesChart(path, savedAxisState) {
   // other group".
   const overlayOffered = panels.length > 1 && !isIntersectMode() && !isUnionMode();
   setOverlayGroupsVisible(overlayOffered);
-  const overlay = overlayOffered && !!getElement('overlayGroups')?.checked;
+  const overlay = overlayOffered && !!document.getElementById('overlayGroups')?.checked;
 
   // What every group drawn adds to: the iterations per file, whether any file
   // has probabilistic data or a probabilistic /time, and the background
@@ -1868,7 +1650,7 @@ async function createRadionuclidesChart(path, savedAxisState) {
   const built = [];
   for (const panel of panels) {
     built.push(await collectRadionuclideGroup(panel.path, panel.files, shared,
-      { selectedIterIdx: _selectedIterIdx, ratio: panels.length === 1 }));
+      { selectedIterIdx, ratio: panels.length === 1 }));
   }
 
   if (panels.length === 1) {
@@ -1896,7 +1678,7 @@ async function createRadionuclidesChart(path, savedAxisState) {
     // group's maximum over the second's, in the thick line's name.
     const secondaryHasTraces = built.length === 2 && built[1].traces.length > 0;
     setShowRatioVisible(secondaryHasTraces);
-    const showRatioChecked = secondaryHasTraces && !!getElement('showRatio')?.checked;
+    const showRatioChecked = secondaryHasTraces && !!document.getElementById('showRatio')?.checked;
     if (showRatioChecked) applyGroupRatio(traces);
     setShowMaxVisible(!showRatioChecked);
     // One y axis for all of them. It is named after the group, as a single
@@ -1929,64 +1711,17 @@ async function createRadionuclidesChart(path, savedAxisState) {
   } catch (err) {
     console.error('createRadionuclidesChart failed:', err);
     hideChartLoading(chartContainer);
-    setupBackgroundOverlayTooltip(getElement('plotlyChart'), []);
+    setupBackgroundOverlayTooltip(document.getElementById('plotlyChart'), []);
     hideChart();
   }
 }
 
 /**
- * What a radionuclides chart does once Plotly has drawn it, with one panel or
- * several: the CI and SEM bands and the realisation it had before it was
- * redrawn, the background sources, and the overlay's tooltip.
- *
- * @param {Object} ctx - The renderer's context
- * @returns {Function} for renderChart to call
- */
-function afterRadionuclideRender(ctx) {
-  const { hasProbTime, hasProbabilistic, hasSDOM, wasCIChecked, wasSDOMChecked,
-          backgroundSourceOptions, backgroundSourceValue, indexBackgroundSegments } = ctx;
-  return () => {
-    // Mark the chart so toggleShowIteration knows this is a prob-time chart
-    if (hasProbTime && currentChartData) {
-      currentChartData._isProbTimeChart = true;
-    }
-    if (hasProbabilistic && !hasProbTime && wasCIChecked) {
-      const ciCheckbox = getElement('showCI');
-      if (ciCheckbox) {
-        ciCheckbox.checked = true;
-        toggleShowCI();
-      }
-    }
-    if (hasSDOM && !hasProbTime && wasSDOMChecked) {
-      const sdomCheckbox = getElement('showSDOM');
-      if (sdomCheckbox) {
-        sdomCheckbox.checked = true;
-        toggleShowSDOM();
-      }
-    }
-    populateBackgroundSelector(backgroundSourceOptions, backgroundSourceValue);
-    setBackgroundSelectorVisible(backgroundSourceOptions.length > 1);
-    if (!hasProbTime) {
-      const _iterInput = getElement('showIterNum');
-      if (_iterInput && _iterInput.value && parseInt(_iterInput.value, 10) >= 1) {
-        toggleShowIteration();
-      }
-    }
-    setupBackgroundOverlayTooltip(getElement('plotlyChart'), indexBackgroundSegments);
-  };
-}
-
-/**
  * Draw the radionuclides chart once its traces exist.
  *
- * Split out of createRadionuclidesChart, which ran to 660 lines. Everything
- * here is presentation: which controls to show for the data that was found,
- * the axis titles, the Plotly call and what to do when there is nothing to
- * draw. Nothing in it decides what the traces are.
- *
- * It takes a context object rather than twenty arguments, which is what the
- * split actually costs - the block reads that many values from the function
- * it used to sit inside.
+ * Everything here is presentation: which controls to show for the data that
+ * was found, the axis titles, the layout and what to do when there is
+ * nothing to draw. Nothing in it decides what the traces are.
  *
  * @param {Object} ctx - see the destructuring below for the fields used
  */
@@ -1994,88 +1729,55 @@ function renderRadionuclidesChart(ctx) {
   const {
     traces, path, enabledFiles, chartContainer, savedAxisState, hasProbabilistic,
     hasProbTime, hasSDOM, probTimeIterMax, showRatioChecked, backgroundSourceOptions,
-    backgroundSourceValue, indexBackgroundSegments, timeUnit, yAxisName,
-    wasCIChecked, wasSDOMChecked
+    backgroundSourceValue, indexBackgroundSegments, timeUnit, yAxisName
   } = ctx;
 
-  // Written and read only below, from the group's 'unit' attribute. It was a
-  // let in the calling function, which never reads it back.
-  let yAxisUnit = '';
-
-  // Render chart if we have traces
-  if (traces.length > 0) {
-    // Show CI / SDOM controls only for regular (non prob-time) probabilistic data
-    setShowCIVisible(hasProbabilistic && !hasProbTime);
-    setShowSDOMVisible(hasSDOM && !hasProbTime);
-    // Iteration selector: prob-time charts always show it
-    const _regularIterMax = traces.filter(t => t._numRealizations).reduce((m, t) => Math.max(m, t._numRealizations), 0);
-    const _iterMax = hasProbTime ? probTimeIterMax : _regularIterMax;
-    setIterationSelectorVisible(_iterMax > 0);
-    if (_iterMax > 0) setIterationSelectorMax(_iterMax);
-    populateBackgroundSelector(backgroundSourceOptions, backgroundSourceValue);
-    setBackgroundSelectorVisible(backgroundSourceOptions.length > 1);
-
-    // In the units the axes show, with their prefixes; Show Max's too.
-    const exp = axisExponents();
-    inAxisUnits(traces, exp);
-    const segments = segmentsInAxisUnits(indexBackgroundSegments, exp.x);
-
-    // Annotate legend with max values if "Show Max" is checked and ratio is not active
-    if (!showRatioChecked) {
-      const showMaxCb = getElement('showMax');
-      if (showMaxCb && showMaxCb.checked) {
-        annotateTracesWithMax(traces);
-      }
-    }
-
-    // Get unit from group
-    const firstFile = loadedFiles[enabledFiles[0]];
-    try {
-      const group = firstFile.get(path);
-      if (group && group.attrs && typeof group.attrs === 'object') {
-        for (const attrName in group.attrs) {
-          if (attrName === 'unit') {
-            const attrObj = group.attrs[attrName];
-            if (attrObj && attrObj.value !== null && typeof attrObj.value !== 'undefined') {
-              yAxisUnit = attrObj.value;
-            }
-          }
-        }
-      }
-    } catch (e) {
-      kvotWarn('Could not read unit from group:', e);
-    }
-    
-    const { xScale, yScale } = getChartScales();
-    const titles = {
-      xaxis: { name: 'Time', units: timeUnit ? [timeUnit] : [] },
-      yaxis: ctx.yAxisSpec || { name: yAxisName, units: yAxisUnit ? [yAxisUnit] : [] }
-    };
-
-    const layout = ChartService.createBaseLayout({
-      title: path,
-      xAxisTitle: axisTitle(titles.xaxis, exp.x),
-      yAxisTitle: axisTitle(titles.yaxis, exp.y),
-      xScale,
-      yScale
-    });
-
-    if (segments.length) {
-      layout.shapes = (layout.shapes || [])
-        .concat(backgroundRectShapes(segments, traces, xScale));
-    }
-
-    // Preserve axis ranges when toggling controls (Show Total, Show Ratio)
-    applyAxisState(layout, savedAxisState);
-    _applyLockedAxes(layout);
-
-    renderChart(traces, layout, path, afterRadionuclideRender({ ...ctx, indexBackgroundSegments: segments }),
-      { exp, titles });
-  } else {
+  if (traces.length === 0) {
     hideChartLoading(chartContainer);
-    setupBackgroundOverlayTooltip(getElement('plotlyChart'), []);
+    setupBackgroundOverlayTooltip(document.getElementById('plotlyChart'), []);
     hideChart();
+    return;
   }
+
+  // Show CI / SDOM controls only for regular (non prob-time) probabilistic data
+  setShowCIVisible(hasProbabilistic && !hasProbTime);
+  setShowSDOMVisible(hasSDOM && !hasProbTime);
+  // Iteration selector: prob-time charts always show it
+  offerIterationSelector(traces, hasProbTime ? probTimeIterMax : null);
+  populateBackgroundSelector(backgroundSourceOptions, backgroundSourceValue);
+  setBackgroundSelectorVisible(backgroundSourceOptions.length > 1);
+
+  // In the units the axes show, with their prefixes; Show Max's too.
+  const exp = axisExponents();
+  inAxisUnits(traces, exp);
+  const segments = segmentsInAxisUnits(indexBackgroundSegments, exp.x);
+
+  // Show Max's numbers in the legend, unless Show Ratio has put its own there
+  if (!showRatioChecked) annotateMaxWhenAsked(traces);
+
+  // The y axis is named after the group, in the unit the group says
+  let yAxisUnit = '';
+  try {
+    const group = loadedFiles[enabledFiles[0]].get(path);
+    const unitAttr = group && group.attrs && typeof group.attrs === 'object' ? group.attrs.unit : null;
+    const unit = unitAttr ? unitAttr.value : null;
+    if (unit !== null && typeof unit !== 'undefined') yAxisUnit = unit;
+  } catch (e) {
+    kvotWarn('Could not read unit from group:', e);
+  }
+
+  const titles = {
+    xaxis: { name: 'Time', units: timeUnit ? [timeUnit] : [] },
+    yaxis: ctx.yAxisSpec || { name: yAxisName, units: yAxisUnit ? [yAxisUnit] : [] }
+  };
+  // The axes keep their ranges when a control redraws the chart (Show Total, Show Ratio)
+  const layout = timeChartLayout({
+    xAxisTitle: axisTitle(titles.xaxis, exp.x), yAxisTitle: axisTitle(titles.yaxis, exp.y),
+    traces, segments, savedAxisState
+  });
+
+  renderChart(traces, layout, { path, axisUnits: { exp, titles } },
+    { afterRender: afterTimeChartDrawn({ ...ctx, indexBackgroundSegments: segments }) });
 }
 
 
@@ -2185,7 +1887,7 @@ function renderRadionuclidePanels(ctx) {
   const drawn = panels.map((panel, i) => ({ panel, traces: built[i].traces })).filter(d => d.traces.length > 0);
   if (!drawn.length) {
     hideChartLoading(chartContainer);
-    setupBackgroundOverlayTooltip(getElement('plotlyChart'), []);
+    setupBackgroundOverlayTooltip(document.getElementById('plotlyChart'), []);
     hideChart();
     return;
   }
@@ -2216,10 +1918,7 @@ function renderRadionuclidePanels(ctx) {
   // Show CI / SDOM controls only for regular (non prob-time) probabilistic data
   setShowCIVisible(hasProbabilistic && !hasProbTime);
   setShowSDOMVisible(hasSDOM && !hasProbTime);
-  const regularIterMax = traces.filter(t => t._numRealizations).reduce((m, t) => Math.max(m, t._numRealizations), 0);
-  const iterMax = hasProbTime ? probTimeIterMax : regularIterMax;
-  setIterationSelectorVisible(iterMax > 0);
-  if (iterMax > 0) setIterationSelectorMax(iterMax);
+  offerIterationSelector(traces, hasProbTime ? probTimeIterMax : null);
   populateBackgroundSelector(backgroundSourceOptions, backgroundSourceValue);
   setBackgroundSelectorVisible(backgroundSourceOptions.length > 1);
 
@@ -2237,30 +1936,19 @@ function renderRadionuclidePanels(ctx) {
       : { name: d.panel.path.split('/').pop(), units: [] };
   });
 
-  const { xScale, yScale } = getChartScales();
-  const layout = ChartService.createBaseLayout({
-    title: '',
-    xAxisTitle: axisTitle(titles[bottomX], exp.x),
-    yAxisTitle: '',
-    xScale,
-    yScale
-  });
-  if (segments.length) {
-    layout.shapes = (layout.shapes || [])
-      .concat(backgroundRectShapes(segments, traces, xScale));
-  }
   // The first panel's axes are the ones the controls read and set, and the
   // others are copied from them once the saved view and the lock are on.
-  applyAxisState(layout, savedAxisState);
-  _applyLockedAxes(layout);
+  const layout = timeChartLayout({
+    xAxisTitle: axisTitle(titles[bottomX], exp.x), yAxisTitle: '', traces, segments, savedAxisState
+  });
   layoutPanels(layout, drawn.map((d, i) => ({
     label: labels[i],
     unit: units[i],
     title: axisTitle(titles['yaxis' + (i ? i + 1 : '')], exp.y)
   })));
 
-  renderChart(traces, layout, drawn[0].panel.path, afterRadionuclideRender({ ...ctx, indexBackgroundSegments: segments }),
-    { exp, titles });
+  renderChart(traces, layout, { path: drawn[0].panel.path, axisUnits: { exp, titles } },
+    { afterRender: afterTimeChartDrawn({ ...ctx, indexBackgroundSegments: segments }) });
 }
 
 /**
@@ -2324,8 +2012,6 @@ function layoutPanels(layout, panels) {
  */
 function getPlotlyConfig(filename) {
   return {
-    displayLogo: false,
-    /* some versions of plotly check lowercase name */
     displaylogo: false,
     scrollZoom: true,
     showLink: false,
@@ -2337,7 +2023,7 @@ function getPlotlyConfig(filename) {
         name: 'Download plot as svg',
         icon: Plotly.Icons.camera,
         click: function(gd) {
-          const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+          const isDark = isDarkTheme();
           const origPaper = gd.layout.paper_bgcolor;
           const origPlot  = gd.layout.plot_bgcolor;
           const opts = { format: 'svg', filename: filename, height: 600, width: 800, scale: 1 };
@@ -2359,9 +2045,7 @@ function getPlotlyConfig(filename) {
           height: 600,
           path: 'M224 0c-35.3 0-64 28.7-64 64V288v64 64c0 35.3 28.7 64 64 64H448c35.3 0 64-28.7 64-64V288 160 64c0-35.3-28.7-64-64-64H224zm0 64H448V160H224V64zM160 448c0 17.7-14.3 32-32 32H64c-17.7 0-32-14.3-32-32V384H160v64zm0-96H32V288H160v64zM32 240V176H160v64H32zM160 128V64h32v64H160z'
         },
-        click: function(gd) {
-          EventBus.emit('toolbar:copy-chart');
-        }
+        click: () => EventBus.emit('toolbar:copy-chart')
       },
       {
         name: 'Download data as CSV',
@@ -2370,9 +2054,7 @@ function getPlotlyConfig(filename) {
           height: 512,
           path: 'M288 32c0-17.7-14.3-32-32-32s-32 14.3-32 32V274.7l-73.4-73.4c-12.5-12.5-32.8-12.5-45.3 0s-12.5 32.8 0 45.3l128 128c12.5 12.5 32.8 12.5 45.3 0l128-128c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0L288 274.7V32zM64 352c-35.3 0-64 28.7-64 64v32c0 35.3 28.7 64 64 64H448c35.3 0 64-28.7 64-64V416c0-35.3-28.7-64-64-64H346.5l-45.3 45.3c-25 25-65.5 25-90.5 0L165.5 352H64zm368 56a24 24 0 1 1 0 48 24 24 0 1 1 0-48z'
         },
-        click: function(gd) {
-          EventBus.emit('toolbar:download-csv');
-        }
+        click: () => EventBus.emit('toolbar:download-csv')
       },
       {
         name: 'Download data and chart in Excel',
@@ -2381,9 +2063,7 @@ function getPlotlyConfig(filename) {
           height: 512,
           path: 'M64 0C28.7 0 0 28.7 0 64V448c0 35.3 28.7 64 64 64H320c35.3 0 64-28.7 64-64V160H256c-17.7 0-32-14.3-32-32V0H64zM256 0V128H384L256 0zM155.7 250.2L192 302.1l36.3-51.9c7.6-10.9 22.6-13.5 33.4-5.9s13.5 22.6 5.9 33.4L221.3 344l46.4 66.2c7.6 10.9 5 25.8-5.9 33.4s-25.8 5-33.4-5.9L192 385.8l-36.3 51.9c-7.6 10.9-22.6 13.5-33.4 5.9s-13.5-22.6-5.9-33.4L162.7 344l-46.4-66.2c-7.6-10.9-5-25.8 5.9-33.4s25.8-5 33.4 5.9z'
         },
-        click: function(gd) {
-          EventBus.emit('toolbar:download-excel');
-        }
+        click: () => EventBus.emit('toolbar:download-excel')
       }
     ],
     responsive: true

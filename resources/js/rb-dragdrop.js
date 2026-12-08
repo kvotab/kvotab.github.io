@@ -1,8 +1,13 @@
 /* ==========================================================================
-   13. DRAG & DROP FILE LOADING
+   FILES DROPPED ON THE PAGE
+
+   A drop anywhere on the page opens the files dropped, through the file
+   input's own handler (rb-init.js), with an overlay over the page while
+   files are held over it.
    ========================================================================== */
 
 'use strict';   // see the script manifest in rb.html for why
+
 /**
  * Prevent default browser behavior for drag events.
  * Required to enable custom drop handling for HDF5 files.
@@ -26,12 +31,12 @@ function preventDefaults(e) {
   document.body.addEventListener(eventName, preventDefaults, false);
 });
 
-document.body.addEventListener('dragenter', (e) => {
+document.body.addEventListener('dragenter', () => {
   dragCounter++;
   document.getElementById('dropOverlay').classList.add('active');
 });
 
-document.body.addEventListener('dragleave', (e) => {
+document.body.addEventListener('dragleave', () => {
   dragCounter--;
   if (dragCounter === 0) {
     document.getElementById('dropOverlay').classList.remove('active');

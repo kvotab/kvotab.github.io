@@ -1,5 +1,5 @@
 /* ==========================================================================
-   16. IN-MEMORY FILE HANDOFF
+   IN-MEMORY FILE HANDOFF
 
    Two ways for another page to open an HDF5 file here without the user ever
    saving it to disk. Both end at ingestHdf5Buffer(), the same entry point the
@@ -306,10 +306,7 @@ async function receiveHandoffMessage(event) {
       loaded.push(...await ingestFileBuffer(fileName, buffer, 'receiveHandoffMessage'));
     }
 
-    try { await ensureTreeWorkerReady(5000); } catch (_) { ignoreFailure('receiveHandoffMessage', _); }
-    setFileLoadProgress(1, 'Refreshing tree…');
-    await updateTabs(true);
-    hideFileLoadTicker();
+    await showOpenedFiles('receiveHandoffMessage');
 
     replyToHandoff(event, { kvot: 'rb-opened', names: loaded });
     kvotTrace('[handoff] Opened', loaded.join(', '), 'from', event.origin);
@@ -424,10 +421,7 @@ async function initUrlParamLoad() {
                             : `Loading ${kvotFormatBytes(read)}…`);
     });
 
-    try { await ensureTreeWorkerReady(5000); } catch (_) { ignoreFailure('initUrlParamLoad', _); }
-    setFileLoadProgress(1, 'Refreshing tree…');
-    await updateTabs(true);
-    hideFileLoadTicker();
+    await showOpenedFiles('initUrlParamLoad');
     kvotTrace('[handoff] Opened', fileName, 'from ?url=');
   } catch (err) {
     hideFileLoadTicker();

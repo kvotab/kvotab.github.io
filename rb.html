@@ -60,7 +60,7 @@
     })();
   </script>
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261031a">
-  <link rel="stylesheet" href="./resources/css/rb.css?v=20261201a">
+  <link rel="stylesheet" href="./resources/css/rb.css?v=20261208">
 </head>
 <body>
   <div id="dropOverlay">
@@ -72,7 +72,7 @@
   <input id="fileInput" type="file" accept=".h5,.hdf5,.he5,.eas,.mat,.fig,.json,.xml" multiple />
 
   <!-- ======================================================================
-       Modal dialogs. All four share the .url-dialog-overlay / .url-dialog
+       Modal dialogs. They all share the .url-dialog-overlay / .url-dialog
        structure and are hidden until their open* action runs.
        ====================================================================== -->
 
@@ -481,97 +481,122 @@
   -->
   <script defer src="https://cdn.jsdelivr.net/npm/h5wasm@0.10.3/dist/iife/h5wasm.js" integrity="sha384-aTwh/FuQtcJd8ZKNGmoaUAXO8xDHXruMNlIXSL5FcavrkZ17sYyYy+oosr/yDsnf" crossorigin="anonymous"></script>
   <!--
-    Module layers, loaded in dependency order. Each file owns one concern and
-    the ones below may use the ones above. The site-wide error contract
+    The page's own scripts, in the order they load. Each file owns one concern
+    and, as it loads, uses only what is above it; once all are loaded their
+    functions call across the files freely. The site-wide error contract
     (kvot-errors.js) and action dispatcher (kvot-actions.js) load earlier,
     with site.js.
 
-      rb-state    shared state and DOM element cache
-      rb-utils    generic helpers, HDF5 access wrapper, statistics
-      rb-actions  which action names this page uses, and what they call
-      rb-hdf5     reading /time, probabilistic matrices, dataset attributes
-      rb-lazy     large local files read in a worker as they are looked at
-                  (rb-lazy-worker.js), and HDF5 compression plugins
-      rb-file     which files are loaded, enabled and in what order
-      rb-eas      Ecolego assessments (.eas), each run written as HDF5 in memory
-      rb-mat      MATLAB MAT-files (.mat), written as HDF5 in memory
-      rb-fig      MATLAB figures (.fig): their objects in the tree, the figure
-                  drawn in SVG
-      rb-json     JSON files (.json), written as HDF5 in memory; what JSON and
-                  XML files share
-      rb-xml      XML files (.xml), written as HDF5 in memory
-      rb-tabs     the file tab strip
-      rb-tree     tree building, lazy expansion, intersect and union
-      rb-chart-*  charting, split across seven files that must load in this
-                  order: -axes (line styles, scales, axes lock), -presets,
-                  -export (CSV), -excel (the chart as an Excel workbook),
-                  -python (the chart as a matplotlib script), -toggles (the
-                  checkboxes and the background overlay), then rb-chart
-                  itself (the three chart builders)
-      rb-legend   dynamic legend
-      rb-info     the dataset information panel
-      rb-search   tree filtering
-      rb-dragdrop drag-and-drop file loading
-      rb-export   copy chart to clipboard
-      rb-init     event wiring and page bootstrap
-      rb-resize   panel and chart resize handles
-      rb-handoff  receiving files from another page, in memory
-      rb-smui     the tree's menu: the selection to the User Interface for
-                  statsmodels, or saved as HDF5
-      rb-drive    files picked from the reader's Google Drive; the Google
-                  Cloud project it signs in through is in rb-drive-config.js,
-                  and the button is hidden while that is empty
+      pdf-sampler   distributions: reading a description of one, sampling it
+                    as numpy does, its density
+      rb-state      the state the scripts share: the files open, the
+                    selection, the chart on screen
+      rb-utils      what the others share and none owns: the wait for h5wasm,
+                    reading a file's nodes, attributes and values, the event
+                    bus, the in-page questions, saving a file
+      rb-actions    which action names this page uses, and what they call
+      rb-hdf5       questions asked of an open file: its time points, whether
+                    a dataset varies over time, which groups draw one chart
+      rb-series     the statistics of a series: mean, percentiles and standard
+                    error over realisations, or the columns that hold them
+      rb-lazy       large local files read in a worker as they are looked at
+                    (rb-lazy-worker.js), and HDF5 compression plugins
+      rb-file       which files are open, ticked and in what order; how a
+                    file's bytes come in, whatever brought them
+      rb-eas        Ecolego assessments (.eas), each run written as HDF5 in memory
+      rb-mat        MATLAB MAT-files (.mat), written as HDF5 in memory
+      rb-fig        MATLAB figures (.fig): their objects in the tree, the figure
+                    drawn in SVG
+      rb-json       JSON files (.json), written as HDF5 in memory; what JSON and
+                    XML files share
+      rb-xml        XML files (.xml), written as HDF5 in memory
+      rb-tabs       the files bar: a box for each file, the Open menu, the
+                    full window
+      rb-tree       the tree: its rows, a group filled when it is opened,
+                    intersect and union, the selection by click
+      rb-chart-*    the charts, in nine files:
+                      -base     what every chart shares: the layout and its
+                                colours, the loading overlay, the axes kept
+                                over a redraw, the controls, the drawing
+                      -axes     line styles, lin/log, the axes lock, unit
+                                prefixes
+                      -presets  saved axis presets and their window
+                      -export   the chart's data as CSV
+                      -excel    the chart as an Excel workbook
+                      -python   the chart as a matplotlib script
+                      -toggles  the checkboxes and the background overlay
+                      rb-chart  the time charts: of one dataset, of several,
+                                of a group
+                      -preview  the data preview: histogram, vector, matrix
+      rb-legend     dynamic legend
+      rb-info       the information panel, and a dataset as CSV or Excel
+      rb-search     tree filtering
+      rb-dragdrop   files dropped on the page
+      rb-export     copy chart to clipboard
+      rb-init       start-up: the listeners, the selection applied, the
+                    ticker, the dialogs, files by address and the samples
+      rb-resize     panel and chart resize handles
+      rb-handoff    receiving files from another page, in memory
+      rb-smui       the tree's menu: the selection to the User Interface for
+                    statsmodels, or saved as HDF5
+      rb-drive      files picked from the reader's Google Drive; the Google
+                    Cloud project it signs in through is in rb-drive-config.js,
+                    and the button is hidden while that is empty
 
     These are classic scripts sharing globals, not ES modules, and every one of
     them is strict ('use strict' at the top; asserted at runtime by
     resources/tests/rb/test-strict.py, because a directive that is not the
     first statement is silently ignored). Strict mode is the part of module
     semantics worth having here: it stops a missing const from quietly creating
-    a global, which is this page's likeliest failure mode with 300 top-level
-    declarations across twenty files.
+    a global, which is this page's likeliest failure mode with close to a
+    thousand top-level declarations across thirty-five files.
 
-    Modules themselves were measured and declined. The page has 242 top-level
-    function declarations; converting would mean 327 cross-file references each
-    becoming an explicit import, and would take every one of those names off
-    window. The test suite in resources/tests/rb/ drives this page entirely
-    through bare global names - 66 of them, 58 in characterise.py alone - so the
-    conversion would break the whole safety net at the moment it was most
-    needed, and keeping it working would mean re-exporting most of the surface
-    onto window anyway. The split of rb-chart.js into seven files below gets the
-    navigability without that trade; those seven must load in the order shown,
-    since they were one file and nothing runs at load time.
+    Modules themselves were weighed and declined. Some three hundred of those
+    names are used in a file other than their own; each would become an
+    explicit import, and every one would come off window. The test suite in
+    resources/tests/rb/ drives this page through bare global names, about a
+    hundred and fifty of them, so the conversion would break the whole safety
+    net at the moment it was most needed, and keeping it working would mean
+    re-exporting most of the surface onto window anyway. Files of one concern
+    each give the navigability without that trade.
+
+    The VS Code extension builds its page from this one (rb-vscode/build.mjs)
+    and takes every script listed here, so a new file needs nothing there.
   -->
   <script src="./resources/js/pdf-sampler.js?v=20261126"></script>
-  <script src="./resources/js/rb-state.js?v=20261201a"></script>
-  <script src="./resources/js/rb-utils.js?v=20261126"></script>
+  <script src="./resources/js/rb-state.js?v=20261208"></script>
+  <script src="./resources/js/rb-utils.js?v=20261208"></script>
   <script src="./resources/js/rb-actions.js?v=20261124c"></script>
-  <script src="./resources/js/rb-hdf5.js?v=20261207"></script>
+  <script src="./resources/js/rb-hdf5.js?v=20261208"></script>
+  <script src="./resources/js/rb-series.js?v=20261208"></script>
   <script src="./resources/js/rb-lazy.js?v=20261207"></script>
-  <script src="./resources/js/rb-file.js?v=20261124c"></script>
-  <script src="./resources/js/rb-eas.js?v=20261102"></script>
+  <script src="./resources/js/rb-file.js?v=20261208"></script>
+  <script src="./resources/js/rb-eas.js?v=20261208"></script>
   <script src="./resources/js/rb-mat.js?v=20261123"></script>
-  <script src="./resources/js/rb-fig.js?v=20261102"></script>
-  <script src="./resources/js/rb-json.js?v=20261123"></script>
-  <script src="./resources/js/rb-xml.js?v=20261123"></script>
-  <script src="./resources/js/rb-tabs.js?v=20261201a"></script>
-  <script src="./resources/js/rb-tree.js?v=20261124c"></script>
-  <script src="./resources/js/rb-chart-axes.js?v=20261124d"></script>
-  <script src="./resources/js/rb-chart-presets.js?v=20261008b"></script>
-  <script src="./resources/js/rb-chart-export.js?v=20261031"></script>
-  <script src="./resources/js/rb-chart-excel.js?v=20261124d"></script>
-  <script src="./resources/js/rb-chart-python.js?v=20261207"></script>
-  <script src="./resources/js/rb-chart-toggles.js?v=20261207"></script>
-  <script src="./resources/js/rb-chart.js?v=20261207"></script>
-  <script src="./resources/js/rb-legend.js?v=20260926"></script>
-  <script src="./resources/js/rb-info.js?v=20261207"></script>
-  <script src="./resources/js/rb-search.js?v=20261124b"></script>
-  <script src="./resources/js/rb-dragdrop.js?v=20260921"></script>
-  <script src="./resources/js/rb-export.js?v=20260921"></script>
-  <script src="./resources/js/rb-init.js?v=20261124d"></script>
+  <script src="./resources/js/rb-fig.js?v=20261208"></script>
+  <script src="./resources/js/rb-json.js?v=20261208"></script>
+  <script src="./resources/js/rb-xml.js?v=20261208"></script>
+  <script src="./resources/js/rb-tabs.js?v=20261208"></script>
+  <script src="./resources/js/rb-tree.js?v=20261208"></script>
+  <script src="./resources/js/rb-chart-base.js?v=20261208"></script>
+  <script src="./resources/js/rb-chart-axes.js?v=20261208"></script>
+  <script src="./resources/js/rb-chart-presets.js?v=20261208"></script>
+  <script src="./resources/js/rb-chart-export.js?v=20261208"></script>
+  <script src="./resources/js/rb-chart-excel.js?v=20261208"></script>
+  <script src="./resources/js/rb-chart-python.js?v=20261208"></script>
+  <script src="./resources/js/rb-chart-toggles.js?v=20261208"></script>
+  <script src="./resources/js/rb-chart.js?v=20261208"></script>
+  <script src="./resources/js/rb-chart-preview.js?v=20261208"></script>
+  <script src="./resources/js/rb-legend.js?v=20261208"></script>
+  <script src="./resources/js/rb-info.js?v=20261208"></script>
+  <script src="./resources/js/rb-search.js?v=20261208"></script>
+  <script src="./resources/js/rb-dragdrop.js?v=20261208"></script>
+  <script src="./resources/js/rb-export.js?v=20261208"></script>
+  <script src="./resources/js/rb-init.js?v=20261208"></script>
   <script src="./resources/js/rb-resize.js?v=20260921"></script>
-  <script src="./resources/js/rb-handoff.js?v=20261102"></script>
-  <script src="./resources/js/rb-smui.js?v=20261207"></script>
+  <script src="./resources/js/rb-handoff.js?v=20261208"></script>
+  <script src="./resources/js/rb-smui.js?v=20261208"></script>
   <script src="./resources/js/rb-drive-config.js?v=20261110"></script>
-  <script src="./resources/js/rb-drive.js?v=20261114a"></script>
+  <script src="./resources/js/rb-drive.js?v=20261208"></script>
 </body>
 </html>

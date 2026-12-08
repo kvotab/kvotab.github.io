@@ -1,8 +1,17 @@
 /* ==========================================================================
-   6. TREE VIEW
+   THE TREE
+
+   The tree of what the files hold. Its rows (buildTree), for each file by
+   itself or, in one tree, for what the files share (intersect) or hold
+   between them (union); a group's rows, fetched when it is first opened
+   (loadGroupChildren); the selection of datasets and groups by click and
+   ctrl-click; the paths of the merged trees, worked out in a worker where
+   that can be done (tree-worker.js); the refresh after the files or the
+   mode change (refreshTreeStructure); and the hint on selecting several.
    ========================================================================== */
 
 'use strict';   // see the script manifest in rb.html for why
+
 /**
  * Toggle the expand/collapse state of a group node in the tree.
  * Called when clicking the triangle toggle icon.
@@ -37,7 +46,7 @@ function toggleGroupExpansion(event, path, toggleArg) {
         const pathFilter = window._currentIntersectedPaths || null;
         const filterIndex = pathFilter ? getPathChildIndex(pathFilter) : null;
         if (filterIndex && !filterIndex.has(path)) {
-          childrenDiv.innerHTML = '<div style="color:#999;padding:8px;font-size:12px;">(empty)</div>';
+          childrenDiv.replaceChildren(treeNote('(empty)', 'inset'));
           childrenDiv.setAttribute('data-loaded', 'true');
         } else {
           // fire-and-forget loader; it will set data-loaded when complete
@@ -200,40 +209,34 @@ async function loadGroupChildren(groupItem, path) {
       }
     }
 
-    if (!file) {
-      childrenDiv.innerHTML = '<div style="color:#999;padding:8px;font-size:12px;">(unavailable)</div>';
+    // The group's place filled, and marked as filled
+    const fill = (content) => {
+      childrenDiv.replaceChildren(content);
       childrenDiv.setAttribute('data-loaded', 'true');
       childrenDiv.removeAttribute('data-loading');
+    };
+    if (!file) {
+      fill(treeNote('(unavailable)', 'inset'));
       return;
     }
     if (!node) {
-      childrenDiv.innerHTML = '<div style="color:#999;padding:8px;font-size:12px;">(unreadable)</div>';
-      childrenDiv.setAttribute('data-loaded', 'true');
-      childrenDiv.removeAttribute('data-loading');
+      fill(treeNote('(unreadable)', 'inset'));
       return;
     }
-    // Build the subtree for this group.
-    // Pass the path filter (intersect or union path set) so children are
-    // correctly filtered or expanded.
-    const pathFilter = window._currentIntersectedPaths || null;
-    const pathOwnership = window._unionPathOwnership || null;
-    // render only one level when expanding lazily to keep UI responsive
-    const subFrag = await buildTree(node, path, true, '', pathFilter, fileKey, null, false, 1, pathOwnership);
-    childrenDiv.replaceChildren();
-    if (subFrag && subFrag.childNodes.length > 0) {
-      childrenDiv.appendChild(subFrag);
-    } else {
-      const empty = document.createElement('div');
-      empty.style.color = '#999'; empty.style.padding = '8px'; empty.style.fontSize = '12px';
-      empty.textContent = '(empty)';
-      childrenDiv.appendChild(empty);
-    }
-    childrenDiv.setAttribute('data-loaded', 'true');
-    childrenDiv.removeAttribute('data-loading');
+    // The rows of this group alone, one level, to keep the page responsive.
+    // The paths of a merged tree (intersect or union) say which of them.
+    const subFrag = await buildTree(node, {
+      prefix: path,
+      intersectedPaths: window._currentIntersectedPaths || null,
+      fileKey,
+      maxDepth: 1,
+      pathOwnership: window._unionPathOwnership || null
+    });
+    fill(subFrag && subFrag.childNodes.length > 0 ? subFrag : treeNote('(empty)', 'inset'));
   } catch (e) {
     console.error('loadGroupChildren error', e);
     const childrenDiv = groupItem.nextElementSibling;
-    if (childrenDiv) childrenDiv.innerHTML = `<div style="color:red;padding:8px;font-size:12px;">(error: ${escapeHtml(e.message)})</div>`;
+    if (childrenDiv) childrenDiv.replaceChildren(treeNote(`(error: ${e?.message || e})`, 'inset failed'));
   }
 }
 
@@ -386,12 +389,7 @@ function toggleGroupInSelection(path, fileKey) {
  */
 async function toggleTreeMode() {
   // Clear per-file selection when switching modes
-  selectedFileKey = null;
-  selectedDatasetPath = null;
-  selectedIsRadionuclidesGroup = false;
-  selectedDatasets = [];
-  selectedGroups = [];
-  multiSelectMode = false;
+  clearSelectionState();
   resetInfoPanel();
   hideChart();
 
@@ -448,14 +446,12 @@ async function toggleTreeMode() {
   await new Promise(r => setTimeout(r, 0));
 
   // Start refresh asynchronously so the UI paint is never blocked in Safari.
+  // This returns at once, so the inline spinner stays in view while it works.
   const tmBtns = document.querySelectorAll('#treeModeContainer button');
   tmBtns.forEach(b => b.disabled = true);
   setTimeout(() => {
     refreshTreeStructure().finally(() => { tmBtns.forEach(b => b.disabled = false); });
   }, 50);
-
-  // return immediately so the inline spinner remains visible while work runs
-  return;
 }
 
 /**
@@ -525,7 +521,7 @@ async function collectAllPathsAsync(group, prefix = '', opts = {}) {
 
   async function _traverse(g, p) {
     if (!g || typeof g.keys !== 'function') return;
-    let keys = [];
+    let keys;
     try { keys = Array.from(g.keys()).sort(); } catch (e) { return; }
 
     for (const k of keys) {
@@ -736,20 +732,14 @@ function ensureTreeWorker() {
     treeWorker = new Worker('resources/js/tree-worker.js?v=20261117a');
     treeWorker.onmessage = (ev) => {
       const d = ev.data || {};
-      // handle generic notifications (no id) such as worker lifecycle messages
-      if (!d || !d.id) {
-        if (d && d.cmd === 'h5ready') {
+      // A notice of the worker's own life carries no id; any other without
+      // one answers no request.
+      if (!d.id) {
+        if (d.cmd === 'h5ready') {
           treeWorkerH5Ready = true;
           kvotTrace('[ensureTreeWorker] worker reported h5ready');
-          return;
-        }
-        if (d && d.cmd === 'started') {
+        } else if (d.cmd === 'started') {
           kvotTrace('[ensureTreeWorker] worker thread started');
-          return;
-        }
-        // route other generic notifications (ignore by default)
-        if (d && d.cmd === 'progress') {
-          // ignore if not matching a pending request
         }
         return;
       }
@@ -875,101 +865,71 @@ function ensureTreeWorkerReady(timeoutMs = 5000) {
 }
 
 /**
- * Walk the HDF5 group and count items (datasets + groups) so we can show
- * determinate progress while building the tree. Honors the optional
- * intersectedPaths filter.
+ * Draws the tree again from the files that are ticked: a tree for each, or
+ * one tree of what they share (intersect) or hold between them (union). The
+ * ticker's Cancel stops it, and so does a newer refresh; either leaves the
+ * tree saying so. Called through refreshTreeStructure.
  *
- * @param {Object} group - h5wasm Group or File
- * @param {Set|null} intersectedPaths - optional filter set
- * @returns {Promise<number>} total items
- */
-async function countTreeItems(group, intersectedPaths = null, prefix = '') {
-  let cnt = 0;
-  try {
-    const keys = (typeof group.keys === 'function') ? Array.from(group.keys()).sort() : [];
-    let _yieldCounter = 0;
-    for (const key of keys) {
-      // allow cooperative cancellation/yielding
-      if (window._treeRefreshCancelled) throw new Error('cancelled');
-      try {
-        const obj = group.get(key);
-        if (!obj) continue;
-        /*
-          The prefix is carried down explicitly, the same way buildTree does it.
-          Deriving it from `group.name` and comparing the group against the
-          first key of loadedFiles produced '//key' for every file except the
-          one loaded first, so those paths never matched the intersected set.
-        */
-        const path = prefix ? `${prefix}/${key}` : `/${key}`;
-        if (intersectedPaths && !intersectedPaths.has(path)) continue;
-        // count this node
-        cnt += 1;
-        if (String(obj.type).toLowerCase() === 'group') {
-          cnt += await countTreeItems(obj, intersectedPaths, path);
-        }
-      } catch (e) { ignoreFailure('countTreeItems', e); }
-      if (++_yieldCounter % 200 === 0) await new Promise(r => setTimeout(r, 0));
-    }
-  } catch (e) {
-    // best-effort counting; return what we've got
-    if (String(e && e.message).toLowerCase().includes('cancel')) throw e;
-  }
-  return cnt;
-}
-
-/**
- * Refresh the tree view from the first enabled file's structure.
- * Rebuilds the entire tree DOM and applies any active search filter.
- * Shows loading state during refresh and handles errors gracefully.
- * 
  * @returns {Promise<void>}
  */
-async function refreshTreeStructure() {
+async function rebuildTreeStructure() {
   const tree = document.getElementById('tree');
   const searchContainer = document.querySelector('.search-container');
   const enabledFiles = getEnabledFiles();
 
-  // indicate busy for accessibility and automated tests
-  try { tree && tree.setAttribute('aria-busy', 'true'); } catch (e) { ignoreFailure('refreshTreeStructure', e); }
-  // start cancellable refresh token (used by buildTree to abort)
+  // Busy, for assistive technology and for the tests that wait on it
+  tree.setAttribute('aria-busy', 'true');
+  // This refresh's token: Cancel clears it, and a newer refresh takes its place
   window._treeRefreshId = (window._treeRefreshId || 0) + 1;
   const _myTreeRefreshId = window._treeRefreshId;
   window._treeRefreshCancelled = false;
-  
+  const overtaken = () => window._treeRefreshCancelled || window._treeRefreshId !== _myTreeRefreshId;
+  const cancelledNote = () => {
+    const note = document.createElement('div');
+    note.className = 'loading';
+    note.textContent = '(cancelled)';
+    return note;
+  };
+  // A refresh that stops before it is done: the ticker put away, the tree no longer busy
+  const stop = () => {
+    hideFileLoadTicker();
+    tree.removeAttribute('aria-busy');
+  };
+
   if (enabledFiles.length === 0) {
-    tree.innerHTML = '<div class="loading">Drop files on the page, or use Open, to start…</div>';
-    tree.classList.add('loading');
+    showTreeStartNote();
     resetInfoPanel();
     hideChart();
-    searchContainer.classList.remove('visible');
-    try { tree && tree.removeAttribute('aria-busy'); } catch (e) { ignoreFailure('refreshTreeStructure', e); }
-    // reset token if nothing to do
+    tree.removeAttribute('aria-busy');
+    // Nothing to do, so nothing to cancel
     window._treeRefreshId = 0;
     window._treeRefreshCancelled = false;
     return;
   }
-  
+
   try {
+    const treeMode = getTreeMode();
     let intersectedPaths = null;
     let unionResult = null;
-    const treeMode = getTreeMode();
 
     // Clear previous union ownership data
     window._unionPathOwnership = null;
 
+    // The paths of a merged tree. Cancelled while they are worked out, the
+    // tree says so.
+    try {
+      if (treeMode === 'intersect') intersectedPaths = await getIntersectedPathsAsync();
+      else if (treeMode === 'union') unionResult = await getUnionPathsAsync();
+    } catch (err) {
+      if (!String(err && err.message).toLowerCase().includes('cancel')) throw err;
+      tree.replaceChildren(cancelledNote());
+      stop();
+      return;
+    }
+
     if (treeMode === 'intersect') {
-      try {
-        intersectedPaths = await getIntersectedPathsAsync();
-      } catch (err) {
-        if (String(err && err.message).toLowerCase().includes('cancel')) {
-          tree.innerHTML = '<div class="loading">(cancelled)</div>';
-          hideFileLoadTicker();
-          try { tree && tree.removeAttribute('aria-busy'); } catch (e) { ignoreFailure('refreshTreeStructure', e); }
-          return;
-        }
-        throw err;
-      }
-      try { window._currentIntersectedPaths = intersectedPaths; kvotTrace('[refreshTreeStructure] intersectedPaths size=', intersectedPaths ? intersectedPaths.size : 'null', 'enabledFiles=', enabledFiles); } catch (e) { ignoreFailure('refreshTreeStructure', e); }
+      window._currentIntersectedPaths = intersectedPaths;
+      kvotTrace('[refreshTreeStructure] intersectedPaths size=', intersectedPaths ? intersectedPaths.size : 'null', 'enabledFiles=', enabledFiles);
 
       // If intersect produced an empty set unexpectedly, allow one short retry
       if (intersectedPaths && intersectedPaths.size === 0 && enabledFiles.length > 1) {
@@ -978,24 +938,13 @@ async function refreshTreeStructure() {
           await new Promise(r => setTimeout(r, 150));
           const retry = await getIntersectedPathsAsync();
           intersectedPaths = retry || intersectedPaths;
-          try { window._currentIntersectedPaths = intersectedPaths; } catch (e) { ignoreFailure('refreshTreeStructure', e); }
+          window._currentIntersectedPaths = intersectedPaths;
           kvotTrace('[refreshTreeStructure] retry intersectedPaths size=', intersectedPaths ? intersectedPaths.size : 'null');
         } catch (e) {
           kvotTrace('[refreshTreeStructure] retry failed or cancelled', e && e.message);
         }
       }
     } else if (treeMode === 'union') {
-      try {
-        unionResult = await getUnionPathsAsync();
-      } catch (err) {
-        if (String(err && err.message).toLowerCase().includes('cancel')) {
-          tree.innerHTML = '<div class="loading">(cancelled)</div>';
-          hideFileLoadTicker();
-          try { tree && tree.removeAttribute('aria-busy'); } catch (e) { ignoreFailure('refreshTreeStructure', e); }
-          return;
-        }
-        throw err;
-      }
       if (unionResult) {
         // Store the union path set as the current path filter (used by lazy loading etc.)
         intersectedPaths = unionResult.paths;
@@ -1008,18 +957,15 @@ async function refreshTreeStructure() {
       window._currentIntersectedPaths = null;
     }
 
-    // abort quickly if a cancellation was requested before we started
-    if (window._treeRefreshCancelled || window._treeRefreshId !== _myTreeRefreshId) {
-      hideFileLoadTicker();
-      try { tree && tree.removeAttribute('aria-busy'); } catch (e) { ignoreFailure('refreshTreeStructure', e); }
-      updateMultiSelectHint();
-      updateHintToggleButton();
+    // Cancelled, or overtaken by a newer refresh, while the paths were worked out
+    if (overtaken()) {
+      stop();
       return;
     }
 
-    // Shallow estimate to avoid a full pre-traversal (fast, best-effort).
-    // Use top-level key counts as a cheap heuristic; fall back to
-    // indeterminate mode when the estimate is small/uncertain.
+    // A rough count of what is to come, for the ticker's bar: the files'
+    // top-level keys, at no cost of walking them. A small count says too
+    // little, and the ticker then only spins.
     let totalItems = 0;
     try {
       for (const fk of enabledFiles) {
@@ -1027,7 +973,6 @@ async function refreshTreeStructure() {
         if (!f || typeof f.keys !== 'function') continue;
         totalItems += Array.from(f.keys()).length || 0;
       }
-      // treat small estimates as unknown so UI stays indeterminate
       if (totalItems < 20) totalItems = 0;
     } catch (e) {
       totalItems = 0;
@@ -1057,57 +1002,37 @@ async function refreshTreeStructure() {
       };
     })();
 
-    if (totalItems > 0) {
-      showFileLoadTicker(0, totalItems, 'Building tree...');
-    } else {
-      // no reliable total — show indeterminate spinner
-      showFileLoadTicker(0, 0, 'Building tree...');
-    }
+    // With a count the ticker shows how far; without one, its spinner alone
+    showFileLoadTicker(0, totalItems, 'Building tree...');
 
     // Clear tree and render incrementally so users see content immediately.
     tree.replaceChildren();
     if (intersectedPaths) {
       // Intersect or Union mode: single tree from first file, filtered/expanded
-      const modeLabel = treeMode === 'union' ? 'Union' : 'Intersection';
-      const pathOwnership = window._unionPathOwnership || null;
-      const file = loadedFiles[enabledFiles[0]];
-      const fileFrag = await buildTree(file, '', false, modeLabel, intersectedPaths, null, progressCb, true, Infinity, pathOwnership);
-      if (fileFrag && fileFrag.childNodes.length > 0) {
-        tree.appendChild(fileFrag);
-      } else {
-        const noItems = document.createElement('div');
-        noItems.style.color = '#999';
-        noItems.textContent = 'No items found';
-        tree.appendChild(noItems);
-      }
-      if (window._treeRefreshCancelled || window._treeRefreshId !== _myTreeRefreshId) {
-        const cancelled = document.createElement('div'); cancelled.className = 'loading'; cancelled.textContent = '(cancelled)';
-        tree.appendChild(cancelled);
-        hideFileLoadTicker();
-        try { tree && tree.removeAttribute('aria-busy'); } catch (e) { ignoreFailure('progressCb', e); }
+      const fileFrag = await buildTree(loadedFiles[enabledFiles[0]], {
+        fileName: treeMode === 'union' ? 'Union' : 'Intersection',
+        intersectedPaths,
+        progressCb,
+        lazyLoad: true,
+        pathOwnership: window._unionPathOwnership || null
+      });
+      tree.appendChild(fileFrag && fileFrag.childNodes.length > 0 ? fileFrag : treeNote('No items found'));
+      if (overtaken()) {
+        tree.appendChild(cancelledNote());
+        stop();
         return;
       }
     } else {
       // Non-intersect: append each file as it finishes so UI is responsive
       for (const fileKey of enabledFiles) {
-        const file = loadedFiles[fileKey];
-        const fileFrag = await buildTree(file, '', false, fileKey, null, fileKey, progressCb, true);
-        if (fileFrag && fileFrag.childNodes.length > 0) {
-          tree.appendChild(fileFrag);
-        } else {
-          const empty = document.createElement('div');
-          empty.style.color = '#999'; empty.style.padding = '8px'; empty.style.fontSize = '12px';
-          empty.textContent = '(empty)';
-          tree.appendChild(empty);
-        }
+        const fileFrag = await buildTree(loadedFiles[fileKey], { fileName: fileKey, fileKey, progressCb, lazyLoad: true });
+        tree.appendChild(fileFrag && fileFrag.childNodes.length > 0 ? fileFrag : treeNote('(empty)', 'inset'));
         // yield to allow the browser to paint between files
         await new Promise(r => setTimeout(r, 0));
         // Stop early if the user cancelled the refresh
-        if (window._treeRefreshCancelled || window._treeRefreshId !== _myTreeRefreshId) {
-          const cancelled = document.createElement('div'); cancelled.className = 'loading'; cancelled.textContent = '(cancelled)';
-          tree.appendChild(cancelled);
-          hideFileLoadTicker();
-          try { tree && tree.removeAttribute('aria-busy'); } catch (e) { ignoreFailure('progressCb', e); }
+        if (overtaken()) {
+          tree.appendChild(cancelledNote());
+          stop();
           return;
         }
       }
@@ -1116,13 +1041,9 @@ async function refreshTreeStructure() {
     // finalize progress and UI
     if (totalItems > 0) updateFileLoadTicker(totalItems, totalItems, 'Done');
     hideFileLoadTicker();
-
-    if (!tree.innerHTML || tree.innerHTML.trim() === '') {
-      tree.innerHTML = '<div style="color:#999;">No items found</div>';
-    }
     tree.classList.remove('loading');
     searchContainer.classList.add('visible');
-    try { tree && tree.removeAttribute('aria-busy'); } catch (e) { ignoreFailure('progressCb', e); }
+    tree.removeAttribute('aria-busy');
 
     // Post-refresh validation: ensure the right-panel selection/chart
     // reflect the newly-built tree / intersected set.
@@ -1131,7 +1052,7 @@ async function refreshTreeStructure() {
     tree.innerHTML = `<div class="error">Error loading tree: ${escapeHtml(err.message)}</div>`;
     console.error(err);
     searchContainer.classList.remove('visible');
-    try { tree && tree.removeAttribute('aria-busy'); } catch (e) { ignoreFailure('progressCb', e); }
+    tree.removeAttribute('aria-busy');
   } finally {
     /*
       Clear the token only when this invocation is still the current refresh.
@@ -1146,24 +1067,21 @@ async function refreshTreeStructure() {
   }
 }
 
-// Decorator: update multi-select hint visibility after each tree refresh
-const _refreshTreeStructureBase = refreshTreeStructure;
-refreshTreeStructure = async function() {
-  await _refreshTreeStructureBase();
+/**
+ * Refreshes the tree after the files, their order or the tree's mode have
+ * changed, and what goes with a new tree however the refresh ended: the hint
+ * on selecting several, and the search in the box, applied to the new rows.
+ *
+ * @returns {Promise<void>}
+ */
+async function refreshTreeStructure() {
+  await rebuildTreeStructure();
   updateMultiSelectHint();
   updateHintToggleButton();
-};
+  const searchTerm = document.getElementById('treeSearch').value;
+  if (searchTerm) setTimeout(() => filterTree(searchTerm), 50);
+}
 
-/**
- * Recursively build HTML tree structure from an HDF5 group.
- * Creates collapsible group nodes and selectable dataset nodes.
- * Preserves selection state when rebuilding.
- * 
- * @param {Object} group - h5wasm Group object to traverse
- * @param {string} [prefix=''] - Path prefix for nested items
- * @param {boolean} [isNested=false] - Whether this is a nested call (not root)
- * @returns {Promise<DocumentFragment>} DocumentFragment containing tree nodes
- */
 /*
   Intersect and union modes previously scanned the whole intersected-path set
   once per group — twice, in fact: once to collect the allowed child names and
@@ -1223,12 +1141,144 @@ function makeTreeItem(classes = '') {
 }
 
 /**
+ * The tree with no file to show: the line that says how to open one, and the
+ * search box put away.
+ */
+function showTreeStartNote() {
+  const tree = document.getElementById('tree');
+  tree.innerHTML = '<div class="loading">Drop files on the page, or use Open, to start…</div>';
+  tree.classList.add('loading');
+  document.querySelector('.search-container').classList.remove('visible');
+}
+
+/**
+ * The tree's rows without the marks of a selection: no dataset shown as
+ * selected, and no group either unless `keepGroups` (datasets selected
+ * together leave the group that is open as it is).
+ *
+ * @param {boolean} [keepGroups]
+ */
+function unmarkTreeSelection(keepGroups = false) {
+  document.querySelectorAll('.tree-item.dataset.selected').forEach(el => el.classList.remove('selected'));
+  if (!keepGroups) document.querySelectorAll('.tree-item.group.expanded').forEach(el => el.classList.remove('expanded'));
+}
+
+/**
+ * A line in the tree in place of rows: nothing found, an empty file or group,
+ * a group that cannot be read. Styled by .tree-note in rb.css.
+ *
+ * @param {string} text
+ * @param {string} [kind] - 'inset' under a group's row; 'failed' for an error
+ * @returns {HTMLDivElement}
+ */
+function treeNote(text, kind = '') {
+  const note = document.createElement('div');
+  note.className = `tree-note ${kind}`.trim();
+  note.textContent = text;
+  return note;
+}
+
+/**
+ * A row's name, with its badges after it.
+ *
+ * @param {string} text
+ * @param {...(Element|null)} badges - The link and availability badges, where there are any
+ * @returns {HTMLDivElement}
+ */
+function treeLabel(text, ...badges) {
+  const label = document.createElement('div');
+  label.className = 'tree-label';
+  label.appendChild(document.createTextNode(text));
+  for (const badge of badges) {
+    if (badge) label.appendChild(badge);
+  }
+  return label;
+}
+
+/**
+ * Whether a group's row has anything to open: always in a file's own tree;
+ * in a merged tree, where the paths drawn hold something under it.
+ *
+ * @param {Set<string>|null} intersectedPaths - The merged tree's paths
+ * @param {string} path - The group's path; '' for the root
+ * @returns {boolean}
+ */
+function groupIsExpandable(intersectedPaths, path) {
+  if (!intersectedPaths) return true;
+  const childIndex = getPathChildIndex(intersectedPaths);
+  return !!(childIndex && childIndex.has(path));
+}
+
+/**
+ * A group's row: the arrow that opens it, where it has anything to open, a
+ * folder and its name. A selected group is marked `expanded`, and its arrow
+ * drawn open.
+ *
+ * @param {Object} o
+ * @param {string} o.path
+ * @param {string|null} o.fileKey
+ * @param {string} o.labelText
+ * @param {boolean} o.expandable
+ * @param {boolean} o.isSelected
+ * @param {string} [o.extraClass] - 'root-node' for a file's root
+ * @param {Array<Element|null>} [o.badges]
+ * @returns {HTMLDivElement}
+ */
+function groupTreeRow({ path, fileKey, labelText, expandable, isSelected, extraClass = '', badges = [] }) {
+  const row = makeTreeItem(['group', extraClass, isSelected ? 'expanded' : ''].filter(Boolean).join(' '));
+  row.setAttribute('data-path', path);
+  if (fileKey) row.setAttribute('data-file', fileKey);
+
+  const toggle = document.createElement('div');
+  if (expandable) {
+    toggle.className = 'tree-toggle' + (isSelected ? '' : ' collapsed');
+    toggle.textContent = '▶';
+  } else {
+    toggle.className = 'tree-toggle no-toggle';
+  }
+  const icon = document.createElement('div');
+  icon.className = 'tree-icon folder';
+  row.append(toggle, icon, treeLabel(labelText, ...badges));
+  return row;
+}
+
+/**
+ * A row for what is not a group -- a dataset, or a link that leads nowhere or
+ * out of the file: its icon, its name with its badges, and a note at the
+ * right. Marked `selected` when it is the dataset selected.
+ *
+ * @param {string} kind - 'dataset', 'broken-link' or 'external-link': the
+ *   row's class and its icon's
+ * @param {Object} o
+ * @param {string} o.key - Its name
+ * @param {string} o.path
+ * @param {string|null} o.fileKey
+ * @param {string} o.metaText - The note at the right
+ * @param {Element|null} [o.linkBadgeEl]
+ * @param {Element|null} [o.availBadgeEl]
+ * @returns {HTMLDivElement}
+ */
+function leafTreeRow(kind, { key, path, fileKey, metaText, linkBadgeEl = null, availBadgeEl = null }) {
+  const isSelected = selectedDatasetPath === path && !selectedIsRadionuclidesGroup;
+  const row = makeTreeItem(kind + (isSelected ? ' selected' : ''));
+  row.setAttribute('data-path', path);
+  if (fileKey) row.setAttribute('data-file', fileKey);
+
+  const icon = document.createElement('div');
+  icon.className = `tree-icon ${kind}`;
+  const meta = document.createElement('div');
+  meta.className = 'tree-meta';
+  meta.textContent = metaText;
+  row.append(icon, treeLabel(key, linkBadgeEl, availBadgeEl), meta);
+  return row;
+}
+
+/**
  * Append one group row to the tree, with its children beneath it.
  *
- * Split out of buildTree, where this was 72 of that function's 303 lines. The
- * children come from recursing into buildTree, except at the top level under
- * lazy loading, where an empty placeholder is appended instead and filled when
- * the group is first expanded.
+ * The children come from recursing into buildTree, except at the top level
+ * under lazy loading, where an empty placeholder is appended instead and
+ * filled when the group is first expanded.
  *
  * A group whose recursion returns nothing is not necessarily empty - it may
  * have been depth-limited - so the wrapper is marked lazy when the group does
@@ -1244,80 +1294,68 @@ async function appendGroupTreeRow(ctx) {
   } = ctx;
   const isSelected = selectedDatasetPath === path && selectedIsRadionuclidesGroup;
 
-  let groupExpandable = true;
-  if (intersectedPaths) {
-    const childIndex = getPathChildIndex(intersectedPaths);
-    groupExpandable = !!(childIndex && childIndex.has(path));
-  }
-
-  const groupItem = makeTreeItem('group' + (isSelected ? ' expanded' : ''));
-  groupItem.setAttribute('data-path', path);
-  if (fileKey) groupItem.setAttribute('data-file', fileKey);
-
+  const groupItem = groupTreeRow({
+    path, fileKey, labelText: key, isSelected,
+    expandable: groupIsExpandable(intersectedPaths, path),
+    badges: [linkBadgeEl, availBadgeEl]
+  });
   const groupInfoHtml = getNodeInformationHtml(obj);
   if (groupInfoHtml) attachTreeInfoHover(groupItem, groupInfoHtml);
-
-  const toggleDiv = document.createElement('div');
-  if (groupExpandable) {
-    toggleDiv.className = 'tree-toggle' + (isSelected ? '' : ' collapsed');
-    toggleDiv.textContent = '▶';
-  } else {
-    toggleDiv.className = 'tree-toggle no-toggle';
-  }
-
-  const icon = document.createElement('div'); icon.className = 'tree-icon folder';
-  const label = document.createElement('div'); label.className = 'tree-label';
-  label.appendChild(document.createTextNode(key));
-  if (linkBadgeEl) label.appendChild(linkBadgeEl);
-  if (availBadgeEl) label.appendChild(availBadgeEl);
-
-  groupItem.appendChild(toggleDiv); groupItem.appendChild(icon); groupItem.appendChild(label);
   container.appendChild(groupItem);
   if (typeof progressCb === 'function') progressCb(1, path);
 
+  const childrenWrapper = document.createElement('div');
   try {
+    childrenWrapper.className = 'tree-group-children' + (isSelected ? ' expanded' : '');
+    const markLazy = () => {
+      childrenWrapper.setAttribute('data-lazy', 'true');
+      childrenWrapper.setAttribute('data-loaded', 'false');
+    };
     if (topLevelLazy && prefix === '') {
-      const placeholder = document.createElement('div');
-      placeholder.className = 'tree-group-children' + (isSelected ? ' expanded' : '');
-      placeholder.setAttribute('data-lazy', 'true');
-      placeholder.setAttribute('data-loaded', 'false');
-      container.appendChild(placeholder);
+      markLazy();
     } else {
-      const subFrag = await buildTree(obj, path, true, '', intersectedPaths, fileKey, progressCb, false, (typeof maxDepth === 'number' ? maxDepth - 1 : Infinity), pathOwnership);
-      const childrenWrapper = document.createElement('div');
-      childrenWrapper.className = 'tree-group-children' + (isSelected ? ' expanded' : '');
-
-      if (subFrag && subFrag.childNodes.length > 0) {
-        childrenWrapper.appendChild(subFrag);
-      } else {
-        const hasChildren = (FileService.keys(obj) || []).length > 0;
-        if (hasChildren) {
-          childrenWrapper.setAttribute('data-lazy', 'true');
-          childrenWrapper.setAttribute('data-loaded', 'false');
-        } else {
-          const empty = document.createElement('div');
-          empty.style.color = '#999'; empty.style.padding = '8px'; empty.style.fontSize = '12px';
-          empty.textContent = '(empty)';
-          childrenWrapper.appendChild(empty);
-        }
-      }
-      container.appendChild(childrenWrapper);
+      const subFrag = await buildTree(obj, {
+        prefix: path, intersectedPaths, fileKey, progressCb, pathOwnership,
+        maxDepth: typeof maxDepth === 'number' ? maxDepth - 1 : Infinity
+      });
+      if (subFrag && subFrag.childNodes.length > 0) childrenWrapper.appendChild(subFrag);
+      else if ((FileService.keys(obj) || []).length > 0) markLazy();
+      else childrenWrapper.appendChild(treeNote('(empty)', 'inset'));
     }
+    container.appendChild(childrenWrapper);
   } catch (subErr) {
     console.error('Error getting sub-items for', key, subErr);
     const errorWrapper = document.createElement('div');
     errorWrapper.className = 'tree-group-children';
-    const msg = document.createElement('div');
-    msg.style.color = 'red'; msg.style.padding = '8px'; msg.style.fontSize = '12px';
-    msg.textContent = `(error: ${subErr?.message || subErr})`;
-    errorWrapper.appendChild(msg);
+    errorWrapper.appendChild(treeNote(`(error: ${subErr?.message || subErr})`, 'inset failed'));
     container.appendChild(errorWrapper);
     if (typeof progressCb === 'function') progressCb(1, path);
   }
 }
 
-async function buildTree(group, prefix = '', isNested = false, fileName = '', intersectedPaths = null, fileKey = null, progressCb = null, lazyLoad = false, maxDepth = Infinity, pathOwnership = null) {
-  // Return a DocumentFragment containing tree node elements (not HTML string).
+/**
+ * The rows of a group as a DocumentFragment: a row for each group, dataset
+ * and link in it, with the rows of the groups under them as far down as
+ * `maxDepth` allows. At the top of a file (no prefix) the fragment starts
+ * with the file's root row. Rows that were selected are marked selected.
+ *
+ * @param {Object} group - h5wasm Group or File (or a lazy file's stand-in)
+ * @param {Object} [options]
+ * @param {string} [options.prefix] - The group's path; '' for a file's root
+ * @param {string} [options.fileName] - What the root row says the tree is of
+ * @param {Set<string>|null} [options.intersectedPaths] - A merged tree's paths: only these are drawn
+ * @param {string|null} [options.fileKey] - The file the rows belong to; null in a merged tree
+ * @param {Function|null} [options.progressCb] - Called (1, path) for each row made
+ * @param {boolean} [options.lazyLoad] - Leave the top-level groups to be filled when first opened
+ * @param {number} [options.maxDepth] - How many levels to draw
+ * @param {Map<string, Set<string>>|null} [options.pathOwnership] - Union mode: the files that hold each path
+ * @returns {Promise<DocumentFragment>}
+ */
+async function buildTree(group, options = {}) {
+  const {
+    prefix = '', fileName = '', intersectedPaths = null, fileKey = null,
+    progressCb = null, lazyLoad = false, maxDepth = Infinity, pathOwnership = null
+  } = options;
   const frag = document.createDocumentFragment();
   // depth guard for incremental rendering (maxDepth=0 => render nothing)
   if (typeof maxDepth === 'number' && maxDepth <= 0) return frag;
@@ -1336,21 +1374,15 @@ async function buildTree(group, prefix = '', isNested = false, fileName = '', in
     }
   } catch (e) { ignoreFailure('buildTree:lazy', e); }
 
-
   // Add root group item only at top level
   let rootChildren = null;
   if (prefix === '') {
     const isRootSelected = selectedDatasetPath === '/' && selectedIsRadionuclidesGroup;
     const rootLabel = fileName ? fileName : 'root';
-    let rootExpandable = true;
-    if (intersectedPaths) {
-      const rootIndex = getPathChildIndex(intersectedPaths);
-      rootExpandable = !!(rootIndex && rootIndex.has(''));
-    }
-
-    const rootItem = makeTreeItem('group root-node' + (isRootSelected ? ' expanded' : ''));
-    rootItem.setAttribute('data-path', '/');
-    if (fileKey) rootItem.setAttribute('data-file', fileKey);
+    const rootItem = groupTreeRow({
+      path: '/', fileKey, labelText: `/ (${rootLabel})`, isSelected: isRootSelected,
+      expandable: groupIsExpandable(intersectedPaths, ''), extraClass: 'root-node'
+    });
 
     let rootInfoHtml = getNodeInformationHtml(group);
     if (!rootInfoHtml) {
@@ -1365,25 +1397,6 @@ async function buildTree(group, prefix = '', isNested = false, fileName = '', in
       const rootTooltipHtml = `<div class="file-tab-tooltip-title">${escapeHtml(rootLabel)}</div><div class="file-tab-tooltip-info">${rootInfoHtml}</div>`;
       attachTreeInfoHover(rootItem, rootTooltipHtml);
     }
-
-    const toggleDiv = document.createElement('div');
-    if (rootExpandable) {
-      toggleDiv.className = 'tree-toggle' + (isRootSelected ? '' : ' collapsed');
-      toggleDiv.textContent = '▶';
-    } else {
-      toggleDiv.className = 'tree-toggle no-toggle';
-    }
-    rootItem.appendChild(toggleDiv);
-
-    const icon = document.createElement('div');
-    icon.className = 'tree-icon folder';
-    rootItem.appendChild(icon);
-
-    const label = document.createElement('div');
-    label.className = 'tree-label';
-    label.appendChild(document.createTextNode(`/ (${rootLabel})`));
-    rootItem.appendChild(label);
-
     frag.appendChild(rootItem);
 
     rootChildren = document.createElement('div');
@@ -1432,22 +1445,18 @@ async function buildTree(group, prefix = '', isNested = false, fileName = '', in
 
       try {
         let obj = null;
-        try { obj = group.get(key); } catch (e) { ignoreFailure('makeTreeItem', e); }
+        try { obj = group.get(key); } catch (e) { ignoreFailure('buildTree', e); }
         const path = prefix ? `${prefix}/${key}` : `/${key}`;
 
         // Union mode: if this file doesn't have the key, try an alternative file
-        let altFileUsed = false;
         if (!obj && pathOwnership) {
-          const owners = pathOwnership.get(path);
-          if (owners) {
-            for (const fk of owners) {
-              const altFile = loadedFiles[fk];
-              if (!altFile) continue;
-              try {
-                obj = FileService.get(altFile, path);
-                if (obj) { altFileUsed = true; break; }
-              } catch (e) { ignoreFailure('makeTreeItem', e); }
-            }
+          for (const fk of pathOwnership.get(path) || []) {
+            const altFile = loadedFiles[fk];
+            if (!altFile) continue;
+            try {
+              obj = FileService.get(altFile, path);
+              if (obj) break;
+            } catch (e) { ignoreFailure('buildTree', e); }
           }
         }
         if (!obj) continue;
@@ -1475,71 +1484,28 @@ async function buildTree(group, prefix = '', isNested = false, fileName = '', in
           }
         }
 
-        if (objType === 'brokensoftlink') {
-          const isSelected = selectedDatasetPath === path && !selectedIsRadionuclidesGroup;
-          const broken = makeTreeItem('broken-link' + (isSelected ? ' selected' : ''));
-          broken.setAttribute('data-path', path);
-          if (fileKey) broken.setAttribute('data-file', fileKey);
-
-          const icon = document.createElement('div'); icon.className = 'tree-icon broken-link';
-          const label = document.createElement('div'); label.className = 'tree-label';
-          label.appendChild(document.createTextNode(key));
-          if (linkBadgeEl) label.appendChild(linkBadgeEl);
-          if (availBadgeEl) label.appendChild(availBadgeEl);
-          const meta = document.createElement('div'); meta.className = 'tree-meta'; meta.style.color = 'var(--color-kvot-accent)'; meta.textContent = 'broken link';
-
-          broken.appendChild(icon); broken.appendChild(label); broken.appendChild(meta);
-          container.appendChild(broken);
-          if (typeof progressCb === 'function') progressCb(1, path);
-          continue;
-        }
-
-        if (objType === 'externallink') {
-          const isSelected = selectedDatasetPath === path && !selectedIsRadionuclidesGroup;
-          const external = makeTreeItem('external-link' + (isSelected ? ' selected' : ''));
-          external.setAttribute('data-path', path);
-          if (fileKey) external.setAttribute('data-file', fileKey);
-
-          const icon = document.createElement('div'); icon.className = 'tree-icon external-link';
-          const label = document.createElement('div'); label.className = 'tree-label';
-          label.appendChild(document.createTextNode(key));
-          if (linkBadgeEl) label.appendChild(linkBadgeEl);
-          if (availBadgeEl) label.appendChild(availBadgeEl);
-          const meta = document.createElement('div'); meta.className = 'tree-meta'; meta.textContent = `→ ${linkInfo ? linkInfo.filename : '?'}`;
-
-          external.appendChild(icon); external.appendChild(label); external.appendChild(meta);
-          container.appendChild(external);
-          if (typeof progressCb === 'function') progressCb(1, path);
-          continue;
-        }
-
         if (objType === 'group') {
           await appendGroupTreeRow({
             obj, key, path, container, fileKey, intersectedPaths, pathOwnership,
             progressCb, topLevelLazy, prefix, maxDepth, linkBadgeEl, availBadgeEl
           });
-        } else if (objType === 'dataset') {
-          const shape = obj.shape?.length ? `${obj.shape.join('×')}` : 'scalar';
-          const formattedDtype = formatDataType(obj.dtype);
-          const isSelected = selectedDatasetPath === path && !selectedIsRadionuclidesGroup;
-
-          const ds = makeTreeItem('dataset' + (isSelected ? ' selected' : ''));
-          ds.setAttribute('data-path', path);
-          if (fileKey) ds.setAttribute('data-file', fileKey);
-
-          const datasetInfoHtml = getNodeInformationHtml(obj);
-          if (datasetInfoHtml) attachTreeInfoHover(ds, datasetInfoHtml);
-
-          const icon = document.createElement('div'); icon.className = 'tree-icon dataset';
-          const label = document.createElement('div'); label.className = 'tree-label';
-          label.appendChild(document.createTextNode(key));
-          if (linkBadgeEl) label.appendChild(linkBadgeEl);
-          if (availBadgeEl) label.appendChild(availBadgeEl);
-          const meta = document.createElement('div'); meta.className = 'tree-meta'; meta.textContent = `${formattedDtype} [${shape}]`;
-
-          ds.appendChild(icon); ds.appendChild(label); ds.appendChild(meta);
-          container.appendChild(ds);
-          if (typeof progressCb === 'function') progressCb(1, path);
+        } else {
+          const row = { key, path, fileKey, linkBadgeEl, availBadgeEl };
+          let leaf = null;
+          if (objType === 'brokensoftlink') {
+            leaf = leafTreeRow('broken-link', { ...row, metaText: 'broken link' });
+          } else if (objType === 'externallink') {
+            leaf = leafTreeRow('external-link', { ...row, metaText: `→ ${linkInfo ? linkInfo.filename : '?'}` });
+          } else if (objType === 'dataset') {
+            const shape = obj.shape?.length ? `${obj.shape.join('×')}` : 'scalar';
+            leaf = leafTreeRow('dataset', { ...row, metaText: `${formatDataType(obj.dtype)} [${shape}]` });
+            const datasetInfoHtml = getNodeInformationHtml(obj);
+            if (datasetInfoHtml) attachTreeInfoHover(leaf, datasetInfoHtml);
+          }
+          if (leaf) {
+            container.appendChild(leaf);
+            if (typeof progressCb === 'function') progressCb(1, path);
+          }
         }
       } catch (e) {
         console.error('Error with key', key, ':', e.message || e);
@@ -1559,5 +1525,49 @@ async function buildTree(group, prefix = '', isNested = false, fileName = '', in
   return frag;
 }
 
+/**
+ * Hide or show the multi-select hint element depending on state.
+ */
+function updateMultiSelectHint() {
+  const hint = document.getElementById('multiSelectHint');
+  if (!hint) return;
+  let hasData = false;
+  const tree = document.getElementById('tree');
+  if (tree) {
+    // treat any tree-item as evidence of data; loading state will clear hint
+    if (tree.querySelector('.tree-item')) hasData = true;
+  }
+  hint.style.display = (_showMultiSelectHint && hasData) ? '' : 'none';
+}
 
+/**
+ * Permanently dismiss the multi-select hint (stored in localStorage).
+ */
+function dismissMultiSelectHint() {
+  _showMultiSelectHint = false;
+  try { localStorage.setItem('rb_showMultiSelectHint','0'); } catch (_) { ignoreFailure('dismissMultiSelectHint', _); }
+  updateMultiSelectHint();
+  updateHintToggleButton();
+}
 
+/**
+ * Update visibility of the lamp button that can restore the tip.
+ */
+function updateHintToggleButton() {
+  const btn = document.getElementById('showHintButton');
+  if (!btn) return;
+  // show when hint is dismissed but tree has data
+  const tree = document.getElementById('tree');
+  const hasData = tree && tree.querySelector('.tree-item');
+  btn.style.display = (!_showMultiSelectHint && hasData) ? '' : 'none';
+}
+
+/**
+ * Restore the multi-select hint and hide the lamp.
+ */
+function showMultiSelectHint() {
+  _showMultiSelectHint = true;
+  try { localStorage.removeItem('rb_showMultiSelectHint'); } catch (_) { ignoreFailure('showMultiSelectHint', _); }
+  updateMultiSelectHint();
+  updateHintToggleButton();
+}

@@ -927,24 +927,6 @@
       font-weight: 600;
     }
 
-    /* Discrete light-bulb icon for multi-select hint — small, muted, hover-highlight */
-    .show-hint-icon {
-      color: var(--color-text-muted);
-      opacity: 0.65;
-      transition: opacity 0.15s ease, transform 0.12s ease;
-      font-size: 14px;
-      line-height: 1;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-    }
-    .show-hint-icon svg { width: 14px; height: 14px; }
-    .show-hint-icon:hover {
-      opacity: 1;
-      transform: translateY(-1px);
-      color: var(--color-text-primary);
-    }
-    
     .right-panel-content {
       flex: 1;
       overflow-y: auto;
@@ -1143,9 +1125,25 @@
     .tree-item.broken-link {
       opacity: 0.6;
     }
+    .tree-item.broken-link .tree-meta {
+      color: var(--color-kvot-accent);
+    }
     .tree-item.external-link .tree-meta {
       color: var(--color-kvot-accent);
       font-style: italic;
+    }
+
+    /* A line in the tree in place of rows (treeNote in rb-tree.js): nothing
+       found, an empty file or group, a group that cannot be read. */
+    .tree-note {
+      color: #999;
+    }
+    .tree-note.inset {
+      padding: 8px;
+      font-size: 12px;
+    }
+    .tree-note.failed {
+      color: red;
     }
 
     /* Link info in info panel */
@@ -1164,27 +1162,6 @@
       border-left-color: var(--color-kvot-primary);
     }
 
-    /* PDF Histogram in info panel */
-    .pdf-histogram-container {
-      margin-top: 12px;
-      padding: 10px;
-      border: 1px solid var(--color-border);
-      border-radius: 6px;
-      background: var(--bg-surface, var(--color-hover-bg));
-    }
-    .pdf-histogram-container .info-label {
-      margin-bottom: 6px;
-    }
-    .pdf-histogram-chart {
-      width: 100%;
-      height: 200px;
-      border-radius: 4px;
-      overflow: hidden;
-    }
-    .pdf-histogram-chart.pdf-histogram-small {
-      height: 140px;
-    }
-    
     /* Tree Group Children Container. Its left border is the guide line, and
        it hangs from the middle of the parent's arrow: the row's 8px padding
        and half the 16px toggle, less the line itself. The rows inside start
@@ -2410,10 +2387,6 @@
       -webkit-mask-image: var(--ico-folder);
       mask-image: var(--ico-folder);
     }
-    .rb-ico-link {
-      -webkit-mask-image: var(--ico-link);
-      mask-image: var(--ico-link);
-    }
     .rb-ico-download {
       -webkit-mask-image: var(--ico-download);
       mask-image: var(--ico-download);
@@ -2431,7 +2404,6 @@
       --ico-code: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 7l-5 5 5 5'/%3E%3Cpath d='M16 7l5 5-5 5'/%3E%3Cpath d='M13.5 5l-3 14'/%3E%3C/svg%3E");
       --ico-folder: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z'/%3E%3C/svg%3E");
       --ico-download: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4v11'/%3E%3Cpath d='M7 10l5 5 5-5'/%3E%3Cpath d='M5 20h14'/%3E%3C/svg%3E");
-      --ico-link: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M9.5 13.5a4 4 0 0 0 6 .5l2.5-2.5a4 4 0 0 0-5.7-5.7L11 7.1'/%3E%3Cpath d='M14.5 10.5a4 4 0 0 0-6-.5L6 12.5a4 4 0 0 0 5.7 5.7l1.3-1.3'/%3E%3C/svg%3E");
     }
 
     /* The token field in the URL dialog, folded away until it is wanted. */
@@ -2528,11 +2500,6 @@
 
     [data-theme="dark"] .tree-item.group.expanded {
       color: #c5d8b4;
-    }
-
-    [data-theme="dark"] .pdf-histogram-container {
-      background: var(--bg-secondary);
-      border-color: var(--color-border);
     }
 
     [data-theme="dark"] .link-badge {

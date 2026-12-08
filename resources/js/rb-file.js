@@ -1,8 +1,13 @@
 /* ==========================================================================
-   4. FILE MANAGEMENT
+   THE FILES THAT ARE OPEN
+
+   Which files are ticked and the tree's mode over them, a file ticked,
+   unticked or closed, the selection drawn again after the files change, and
+   how a file's bytes come in whatever brought them (BUFFER INGESTION, below).
    ========================================================================== */
 
 'use strict';   // see the script manifest in rb.html for why
+
 /**
  * Get list of filenames for currently enabled (visible) files.
  * Maintains the order from fileOrder array.
@@ -10,11 +15,7 @@
  * @returns {string[]} Array of enabled filenames in display order
  */
 function getEnabledFiles() {
-  return fileOrder.filter(key => {
-    if (!fileStates[key]) return false;
-    if (typeof getFileOrNull === 'function') return !!getFileOrNull(key);
-    return !!loadedFiles[key];
-  });
+  return fileOrder.filter(key => fileStates[key] && !!getFileOrNull(key));
 }
 
 /**
@@ -73,28 +74,18 @@ function resetTreeModeToSeparated() {
   window._unionPathOwnership = null;
 
   // Clear selection state
-  selectedDatasetPath = null;
-  selectedIsRadionuclidesGroup = false;
-  selectedFileKey = null;
-  selectedDatasets = [];
-  selectedGroups = [];
-  multiSelectMode = false;
+  clearSelectionState();
 
   // Reset right-hand panel
-  try { resetInfoPanel(); } catch (e) { ignoreFailure('resetTreeModeToSeparated', e); }
-  try { hideChart(); } catch (e) { ignoreFailure('resetTreeModeToSeparated', e); }
+  resetInfoPanel();
+  hideChart();
 
   // Remove visual selection in tree
-  try {
-    document.querySelectorAll('.tree-item.dataset.selected').forEach(el => el.classList.remove('selected'));
-    document.querySelectorAll('.tree-item.group.expanded').forEach(el => el.classList.remove('expanded'));
-  } catch (e) { ignoreFailure('resetTreeModeToSeparated', e); }
+  unmarkTreeSelection();
 
   // Hide multi-select hint
-  try {
-    const hint = document.getElementById('multiSelectHint');
-    if (hint) hint.style.display = 'none';
-  } catch (e) { ignoreFailure('resetTreeModeToSeparated', e); }
+  const hint = document.getElementById('multiSelectHint');
+  if (hint) hint.style.display = 'none';
 
   kvotTrace('[resetTreeModeToSeparated] tree mode reset to separated, selections cleared');
 }
@@ -191,11 +182,7 @@ async function removeFile(fileName) {
   if (getEnabledFiles().length === 0) {
     // No enabled files - show initial placeholder
     currentTreeFile = null;
-    const tree = document.getElementById('tree');
-    tree.innerHTML = '<div class="loading">Drop files on the page, or use Open, to start…</div>';
-    tree.classList.add('loading');
-    
-    document.querySelector('.search-container').classList.remove('visible');
+    showTreeStartNote();
   }
 }
 
@@ -225,9 +212,7 @@ function refreshInfoAndChart() {
     selectedIsRadionuclidesGroup = false;
     selectedFileKey = null;
     selectedGroups = [];
-    
-    document.querySelectorAll('.tree-item.dataset.selected').forEach(el => el.classList.remove('selected'));
-    document.querySelectorAll('.tree-item.group.expanded').forEach(el => el.classList.remove('expanded'));
+    unmarkTreeSelection();
     return;
   }
 
@@ -270,7 +255,7 @@ function redrawSelection(checkFile) {
 
 
 /* ==========================================================================
-   4b. BUFFER INGESTION
+   BUFFER INGESTION
 
    Every way of getting a file into this page — the picker, a drop, the URL
    dialog, the sample-data list, a postMessage handoff — ends in the same four
@@ -335,6 +320,60 @@ async function ingestHdf5Buffer(fileName, buffer, context = 'ingestHdf5Buffer') 
   if (!fileOrder.includes(fileName)) fileOrder.push(fileName);
 
   return fileName;
+}
+
+/**
+ * Open a file handed over by any transport, whatever it is: HDF5 as itself,
+ * an Ecolego assessment as a file for each run it keeps, a MATLAB MAT-file as
+ * a file of its variables (rb-mat.js), a JSON or XML file as a file of its
+ * values (rb-json.js, rb-xml.js). Does not refresh the tree.
+ *
+ * @param {string} fileName - Display name
+ * @param {ArrayBuffer} buffer - The file's bytes
+ * @param {string} [context] - Label for failure reporting
+ * @param {{reopen?: string[]}} [options] - For an assessment: see
+ *   ingestEcolegoAssessment
+ * @returns {Promise<string[]>} The names registered; none when the reader
+ *   chose no run
+ */
+async function ingestFileBuffer(fileName, buffer, context = 'ingestFileBuffer', options = {}) {
+  if (isEcolegoAssessment(fileName, buffer)) return ingestEcolegoAssessment(fileName, buffer, context, options);
+  if (isMatFile(fileName, buffer)) return ingestMatFile(fileName, buffer, context);
+  if (isJsonFile(fileName, buffer)) return ingestJsonFile(fileName, buffer, context);
+  if (isXmlFile(fileName, buffer)) return ingestXmlFile(fileName, buffer, context);
+  return [await ingestHdf5Buffer(fileName, buffer, context)];
+}
+
+/**
+ * Whether a file of this name is one ingestFileBuffer writes out as HDF5 in
+ * memory -- an Ecolego assessment, a MAT-file, a JSON or XML file -- and so
+ * has to be read whole: a worker reading a file a piece at a time (rb-lazy.js)
+ * cannot do that.
+ *
+ * @param {string} fileName
+ * @returns {boolean}
+ */
+function isConvertedOnOpening(fileName) {
+  return isEcolegoAssessment(fileName, null) || isMatFile(fileName, null)
+    || isJsonFile(fileName, null) || isXmlFile(fileName, null);
+}
+
+/**
+ * What every way of opening files ends with, once the files are in: the tree
+ * worker given a moment to be ready, the tabs and the tree drawn again, and
+ * the ticker put away. Meanwhile the ticker says the tree is being refreshed,
+ * after the count of files where the opener counted them.
+ *
+ * @param {string} context - The opener, for the log
+ * @param {number|null} [count] - How many files, where the ticker counted them
+ * @returns {Promise<void>}
+ */
+async function showOpenedFiles(context, count = null) {
+  try { await ensureTreeWorkerReady(5000); } catch (_) { ignoreFailure(context, _); }
+  if (count === null) setFileLoadProgress(1, 'Refreshing tree…');
+  else updateFileLoadTicker(count, count, 'Refreshing tree…');
+  await updateTabs(true);
+  hideFileLoadTicker();
 }
 
 /**

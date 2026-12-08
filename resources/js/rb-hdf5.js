@@ -1,8 +1,14 @@
 /* ==========================================================================
-   3. HDF5 DATA ACCESS
+   WHAT A FILE HOLDS
+
+   Questions asked of an open file, whatever format it came in: whether a path
+   is in it, the time points a result is drawn against, whether a dataset
+   varies over time or is one value, the numbers the data preview draws, and
+   which groups are drawn as one chart of their members.
    ========================================================================== */
 
 'use strict';   // see the script manifest in rb.html for why
+
 /**
  * Check if a dataset or group exists at the given path in an HDF5 file.
  * Safely handles exceptions from invalid paths.
@@ -32,16 +38,8 @@ function checkDatasetExistsInFile(file, path) {
  * @returns {boolean} True if file exists in loadedFiles and path is valid
  */
 function checkIfPathExistsInFile(fileName, path) {
-  try {
-    const file = loadedFiles[fileName];
-    if (!file) return false;
-    const lazy = lazyStateOf(file);
-    if (lazy && (path === '/' || lazy.pathSet.has(path))) return true;
-    const node = FileService.get(file, path);
-    return node !== null && node !== undefined;
-  } catch (e) {
-    return false;
-  }
+  const file = loadedFiles[fileName];
+  return !!file && checkDatasetExistsInFile(file, path);
 }
 
 /**
@@ -80,8 +78,8 @@ function timePathFor(file, path) {
 function getTimeData(file, path) {
   try {
     const timeDataset = FileService.get(file, timePathFor(file, path));
-    if (timeDataset && typeof timeDataset.value !== 'undefined') {
-      let timeData = timeDataset.value;
+    const timeData = timeDataset ? timeDataset.value : undefined;
+    if (typeof timeData !== 'undefined') {
       if (timeData && typeof timeData === 'object' && timeData.length !== undefined) {
         return Array.from(timeData);
       }
@@ -189,34 +187,6 @@ function getProbabilisticTimeMatrix(file, path) {
 }
 
 /**
- * Return the effective (monotonically-increasing) length of a single iteration
- * row from the probabilistic time matrix.
- * The series ends at the last position where each value is strictly larger than
- * the previous one; padding values (equal or smaller) are excluded.
- *
- * @param {number[]} timeRow - One row from the time matrix
- * @returns {number} Number of valid time points (≥ 1)
- */
-function getProbTimeIterLength(timeRow) {
-  if (!Array.isArray(timeRow) || timeRow.length === 0) return 0;
-  /*
-    Strictly increasing, matching the fallback scan in
-    getProbabilisticTimeMatrix. Accepting equal values here made padding that
-    repeats the final time value count as valid data in this function but not in
-    that one, so the same row got two different lengths.
-  */
-  let len = 1;
-  for (let i = 1; i < timeRow.length; i++) {
-    if (timeRow[i] > timeRow[i - 1]) {
-      len = i + 1;
-    } else {
-      break;
-    }
-  }
-  return len;
-}
-
-/**
  * Get the unit string from the '/time' dataset's 'unit' attribute.
  * Used for labeling the x-axis on time-dependent charts.
  * 
@@ -279,7 +249,7 @@ function constantValuesOf(dataset, nIter = null) {
   if (size !== 1 && !realisations) return null;
   let values;
   try {
-    values = PDFSampler.normalizeDataArray(typeof dataset.value !== 'undefined' ? dataset.value : dataset.toArray());
+    values = PDFSampler.normalizeDataArray(datasetValues(dataset));
   } catch (e) {
     return null;
   }
@@ -321,7 +291,7 @@ function numericPreviewValues(dataset) {
   if (long.length > 2 && (size > RB_SLICED_MAX || long[0] * long[1] > RB_MATRIX_MAX)) return null;
   let values;
   try {
-    values = typeof dataset.value !== 'undefined' ? dataset.value : dataset.toArray();
+    values = datasetValues(dataset);
   } catch (e) {
     return null;
   }
@@ -358,36 +328,18 @@ function checkGroupForRadionuclides(file, path) {
     if (!group || group.type.toLowerCase() !== 'group') {
       return false;
     }
-    
-    const chartIndexNames = RB_CHART_INDEX_LISTS;
-    let hasRadionuclidesIndex = false;
-    let isTimeDependentGroup = false;
-    
-    if (group.attrs && typeof group.attrs === 'object') {
-      for (const attrName in group.attrs) {
-        if (attrName === 'IndexLists') {
-          const attrObj = group.attrs[attrName];
-          if (attrObj && attrObj.value !== null && typeof attrObj.value !== 'undefined') {
-            const value = attrObj.value;
-            if (Array.isArray(value) && value.some(v => chartIndexNames.includes(v))) {
-              hasRadionuclidesIndex = true;
-            } else if (typeof value === 'string' && chartIndexNames.includes(value)) {
-              hasRadionuclidesIndex = true;
-            }
-          }
-        }
-        
-        if (attrName === 'time_dependent') {
-          const attrObj = group.attrs[attrName];
-          if (attrObj && typeof attrObj.value !== 'undefined') {
-            const value = attrObj.value;
-            isTimeDependentGroup = value === true || value === 1 || value === 'TRUE' || value === 'True';
-          }
-        }
-      }
-    }
-    
-    return hasRadionuclidesIndex && isTimeDependentGroup;
+    const attrs = group.attrs && typeof group.attrs === 'object' ? group.attrs : {};
+    const valueOf = (name) => { const attr = attrs[name]; return attr ? attr.value : undefined; };
+
+    const lists = valueOf('IndexLists');
+    const drawsTogether = Array.isArray(lists)
+      ? lists.some(v => RB_CHART_INDEX_LISTS.includes(v))
+      : typeof lists === 'string' && RB_CHART_INDEX_LISTS.includes(lists);
+    if (!drawsTogether) return false;
+
+    // Not isTruthyAttribute: a lower-case 'true' has never counted for a group.
+    const timeDependent = valueOf('time_dependent');
+    return timeDependent === true || timeDependent === 1 || timeDependent === 'TRUE' || timeDependent === 'True';
   } catch (e) {
     kvotWarn('Error checking group for radionuclides:', e);
     return false;

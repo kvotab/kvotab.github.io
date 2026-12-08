@@ -318,7 +318,7 @@ It also clicks faster than the chart is drawn. Every chart builder sets the
 chart up once `Plotly.newPlot` has finished, and a drawing that finishes after
 the next click has replaced it sets up the chart that replaced it. That used to
 add its relayout listeners again, until fifteen quick clicks left thirty and
-Plotly warned of a leak. Now `onPlotEvent` in `rb-utils.js` replaces a
+Plotly warned of a leak. Now `onPlotEvent` in `rb-chart-base.js` replaces a
 listener's earlier copy, and the test checks that fifteen quick clicks leave
 what one click does.
 
@@ -373,6 +373,25 @@ that nothing then moves, and switching an auto axis to linear gives linear
 auto range from zero. The file is built in the page with h5wasm.
 
     python3 test-log-range.py
+
+`test-chart-switch.py` covers what one kind of chart leaves behind for the
+next. Four kinds are drawn in the same place: a dataset over time, several
+datasets over time, a group's members over time, and the data preview of a
+dataset that does not vary over time. A time chart has one row of controls
+and the preview another, and the page keeps a record of the preview to draw
+it again in the other theme's colours. After a preview, a dataset over time
+used to keep the preview's controls, and so did several; with several the
+page also went on counting the preview as what was on the chart, so a change
+of theme drew the preview over them. And a group's chart has 150 px right of
+the plot for its legend where a dataset's has 200, for its longer names:
+every layout once shared the object that number was written in, so a group
+drawn after a dataset had 200 for the rest of the visit. The test draws each
+kind after another and checks the controls, the record, the lines drawn and
+that room. Every time chart now goes through `renderChart`
+(rb-chart-base.js), which sets the first two. The file is built in the page
+with h5wasm.
+
+    python3 test-chart-switch.py
 
 `test-prefix.py` covers the prefix beside each axis's lin/log, which shows the
 axis's unit with it: k shows Bq as kBq and the values divided by 1000. The
@@ -655,3 +674,13 @@ Treat a diff confined to `/search/**` as inconclusive rather than clean — if i
 matters, run the unchanged code twice and compare those two runs, which
 separates the noise from a real change. A diff touching any field outside
 `/search/**` is a real change.
+
+A group's chart waits for the browser's next frame before it is built, so that
+its loading box is painted first (`yieldForPaint` in rb-utils.js, in
+`createRadionuclidesChart`); a dataset's chart does not wait. A page that is
+given no frame therefore draws no group's chart, and reports no error. It has
+been seen once: in a run of `test-chart-switch.py` that began nine seconds
+after the Mac's display had turned off, every check of a group's chart failed
+and every other check passed, and the same test passed in the runs before and
+after it, the display still off. A run that fails in that shape is worth
+running once more before anything else.

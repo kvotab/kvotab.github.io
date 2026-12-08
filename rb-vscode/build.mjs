@@ -62,7 +62,10 @@ const EXTRA = [
     integrity: 'sha384-AVanQsMzkodQFWEOGoE6PzX1XzHnUG4IbSjwE8Om6l1Lckxmx9NMKL1JP6wue6by' }
 ];
 
-/* The welcome panel's first step names the Open menu; here it names the Explorer. */
+/* The welcome panel's text is in rb.html alone: the page's scripts put back
+   what the page was served with (INFO_PANEL_DEFAULT_MESSAGE in rb-state.js),
+   so changing it here changes it wherever it is shown.
+   Its first step names the Open menu; here it names the Explorer. */
 const WELCOME_LOAD = '<li><strong>Load files</strong> — drag &amp; drop <code>.h5</code> / <code>.hdf5</code> / <code>.mat</code> files onto the page, or choose <em>Open</em> above: files on this computer, a file from a URL, or the sample data.<span class="rb-drive-only"> <em>Google Drive</em> there opens files from your Drive (see <a href="privacy.html#google-drive">Privacy</a>).</span></li>';
 const WELCOME_LOAD_VSCODE = '<li><strong>Load files</strong> — open an <code>.h5</code> / <code>.hdf5</code> file from the Explorer, or click <em>Add Files</em>. To compare files, select them in the Explorer and choose <em>Open Together in Data Browser</em>.</li>';
 
@@ -301,13 +304,7 @@ async function main() {
   // rb.html or the extension's own files have some.
   const bundled = new Set(copied);
   for (const rel of [...copied]) {
-    let bytes = read(rel);
-    if (rel === 'resources/js/rb-state.js') {
-      let text = once(bytes.toString('utf8'), WELCOME_LOAD, WELCOME_LOAD_VSCODE, 'the welcome panel\'s first step in rb-state.js');
-      text = once(text, WELCOME_TREE, WELCOME_TREE_VSCODE, 'the welcome panel\'s tip on the tree\'s menu in rb-state.js');
-      text = once(text, WELCOME_FULL, '', 'the welcome panel\'s tip on the full window in rb-state.js');
-      bytes = Buffer.from(text);
-    }
+    const bytes = read(rel);
     write(path.join(MEDIA, rel), bytes);
     if (rel.endsWith('.js')) sources[rel] = bytes.toString('utf8');
     if (rel.endsWith('.css')) {

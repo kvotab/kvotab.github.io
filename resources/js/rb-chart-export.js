@@ -1,21 +1,15 @@
 /* ==========================================================================
    RB CHART - chart data export to CSV
-   --------------------------------------------------------------------------
-   Split out of rb-chart.js, which had grown past 3 600 lines. These are plain
-   scripts sharing globals, not ES modules, so the load order in rb.html is the
-   order this code was in before the split, and has to stay that way:
 
-     rb-chart-axes.js  ->  rb-chart-presets.js  ->  rb-chart-export.js
-     ->  rb-chart-excel.js  ->  rb-chart-toggles.js  ->  rb-chart.js
+   The chart's "Download CSV" button: what is drawn, a row for each point of
+   each series. The Excel export, which is a chart of its own, is in
+   rb-chart-excel.js.
 
-   The Excel export, which is a chart of its own, is in rb-chart-excel.js.
-
-   Nothing here runs at load time; the files hold declarations only. Functions
-   call across files freely, since every call happens after all six have
-   loaded.
+   Nothing here runs at load time: the file holds declarations only.
    ========================================================================== */
 
 'use strict';   // see the script manifest in rb.html for why
+
 /**
  * Export current chart data to a CSV file.
  * Creates a downloadable file with columns: Series, X, Y.
@@ -59,13 +53,5 @@ function downloadChartData() {
     }
   }
   
-  const blob = new Blob([csv], { type: 'text/csv' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `chart_data_${Date.now()}.csv`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  saveFileAs(new Blob([csv], { type: 'text/csv' }), `chart_data_${Date.now()}.csv`);
 }
