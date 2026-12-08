@@ -163,8 +163,12 @@ async def main():
             check('a PHREEQC tab beside the others, and the Batch tab after it', await page.ev(
                 "[...document.querySelector('[role=tablist]').children].map((b) => b.dataset.tab).join(' ')"),
                 'model time profile gradient composition diagram phreeqc batch sweep fit uncertainty jacobian help')
+            # Anything of PHREEQC's -- the engine in vendors/phreeqc, the hand-off (rtm-phreeqc*.js), the Simple
+            # Functions on it (rtm-sf-phreeqc.js) -- is megabytes that only someone who uses it fetches. The page's
+            # own file for the tab, rtm-ui-phreeqc.js, is the page, and comes with it.
             check('PHREEQC is not fetched until it is used', await page.ev(
-                "performance.getEntriesByType('resource').some((r) => /phreeqc/.test(r.name))"), False)
+                "performance.getEntriesByType('resource').some((r) => /phreeqc/.test(r.name)"
+                " && !/\\/rtm-ui-[\\w-]+\\.js/.test(r.name))"), False)
 
             # --- the panel ---
             await page.ev(CLICK % json.dumps('[data-tab="model"]'))

@@ -455,6 +455,71 @@ function rtmWater(model, time) {
   return model.evaporation ? 1 - model.evaporation * time : 1;
 }
 
+/**
+ * Every model cell of the column with the water it stands for: a fracture
+ * cell its width (1 where nothing flows), a layer of rock behind it that
+ * width times the rock's wall area per water and the layer's thickness.
+ */
+function rtmColumnCells(model) {
+  const stride = model.stride || 1;
+  const nf = model.transport ? model.fracture : model.cells;
+  const mx = model.matrix || null;
+  const cells = [];
+  for (let cell = 0; cell < nf; cell++) {
+    const wd = model.transport ? model.grid.width[cell] : 1;
+    for (let j = 0; j < stride; j++) cells.push([cell * stride + j, j === 0 ? wd : wd * mx.aw * mx.d[j - 1]]);
+  }
+  return cells;
+}
+
+/** A rate at the n stored points summed over them by the trapezoidal rule: what it has come to at each. */
+function rtmSummed(t, n, rate) {
+  const s = new Float64Array(n);
+  for (let i = 1; i < n; i++) s[i] = s[i - 1] + 0.5 * (rate[i] + rate[i - 1]) * (t[i] - t[i - 1]);
+  return s;
+}
+
+/** What a budget is of, as a number for each species: its count of the element, or 1 for the one species. */
+function rtmCountsOf(model, of) {
+  const names = model.speciesNames;
+  const w = new Float64Array(names.length);
+  if (of.kind === 'species') {
+    const k = names.indexOf(of.name);
+    if (k < 0) throw new Error(`The model has no species ${of.name}.`);
+    w[k] = 1;
+  } else {
+    const C = model.composition;
+    const e = C ? C.elements.find((x) => x.el === of.name) : null;
+    if (!e) throw new Error(`No species of the model has any ${of.name}.`);
+    for (const [k, cnt] of e.terms) w[k] += cnt;
+  }
+  return w;
+}
+
+/**
+ * The <REACTIONS> lines in groups: each on its own, but a line that undoes
+ * one before it, written apart, with that one -- a pair, to be counted as
+ * what the two do net.
+ */
+function rtmLinePairs(rx) {
+  const keyOf = (net, sign) => net.map(([k, cnt]) => `${k}:${sign * cnt}`).sort().join(',');
+  const groups = [];
+  const waiting = new Map();
+  rx.forEach((x, l) => {
+    if (x.both || x.whole || !x.net || !x.net.length) { groups.push([l]); return; }
+    const undo = keyOf(x.net, -1);
+    if (waiting.has(undo)) {
+      groups[waiting.get(undo)].push(l);
+      waiting.delete(undo);
+      return;
+    }
+    groups.push([l]);
+    const mine = keyOf(x.net, 1);
+    if (!waiting.has(mine)) waiting.set(mine, groups.length - 1);
+  });
+  return groups;
+}
+
 function rtmBudget(msg) {
   const run = rtmRunFor(msg);
   if (!run) return { type: 'budget', id: msg.id, missing: true };
@@ -553,11 +618,7 @@ function rtmBudget(msg) {
   // What holding put in, where a species the sum counts is held in some cell; the reactions then made what is left.
   const w = new Float64Array(ns);
   for (const [k, cnt] of terms) w[k] += cnt;
-  const cells = [];
-  for (let cell = 0; cell < nf; cell++) {
-    for (let j = 0; j < stride; j++) cells.push([cell * stride + j, j === 0 ? widthOf(cell) : widthOf(cell) * mx.aw * mx.d[j - 1]]);
-  }
-  const hold = rtmHolding(model, t, states, n, width, w, cells);
+  const hold = rtmHolding(model, t, states, n, width, w, rtmColumnCells(model));
   let byHolding = null;
   if (hold) {
     byHolding = new Float64Array(n);
@@ -626,18 +687,13 @@ function rtmHolding(model, t, states, n, width, w, cells) {
       }
     }
   }
-  const summed = (r) => {
-    const s = new Float64Array(n);
-    for (let i = 1; i < n; i++) s[i] = s[i - 1] + 0.5 * (r[i] + r[i - 1]) * (t[i] - t[i - 1]);
-    return s;
-  };
-  const each = direct.map(summed);
+  const each = direct.map((r) => rtmSummed(t, n, r));
   const all = new Float64Array(n);
   for (const s of each) for (let i = 0; i < n; i++) all[i] += s[i];
   const inRelation = (k) => (model.equilibria || []).some((eq) => (eq.net || []).some(([s]) => s === k));
   const by = heldK.map((k, q) => ({ name: model.speciesNames[k], put: each[q][n - 1] }))
     .sort((a, b) => Math.abs(b.put) - Math.abs(a.put));
-  return { lines: summed(rate), direct: all, complete: heldK.every((k) => model.fixed[k] && !inRelation(k)), by };
+  return { lines: rtmSummed(t, n, rate), direct: all, complete: heldK.every((k) => model.fixed[k] && !inRelation(k)), by };
 }
 
 /*
@@ -685,32 +741,11 @@ function rtmFlows(msg) {
   const slot = new Int32Array(ns).fill(-1);
   ks.forEach((k, q) => { slot[k] = q; });
   const transport = !!model.transport;
-  const stride = model.stride || 1;
-  const nf = transport ? model.fracture : model.cells;
-  const mx = model.matrix || null;
-  const widthOf = (i) => (transport ? model.grid.width[i] : 1);
-  const cells = [];
-  for (let cell = 0; cell < nf; cell++) {
-    for (let j = 0; j < stride; j++) cells.push([cell * stride + j, j === 0 ? widthOf(cell) : widthOf(cell) * mx.aw * mx.d[j - 1]]);
-  }
+  const cells = rtmColumnCells(model);
   const rx = model.reactions || [];
   const nl = rx.length;
-  // The lines, and the pairs: each line that undoes one before it, written apart, joins it (as rtmLines has them).
-  const keyOf = (lineNet, sign) => lineNet.map(([k, c]) => `${k}:${sign * c}`).sort().join(',');
-  const groups = [];
-  const waiting = new Map();
-  rx.forEach((x, l) => {
-    if (x.both || x.whole || !x.net || !x.net.length) { groups.push([l]); return; }
-    const undo = keyOf(x.net, -1);
-    if (waiting.has(undo)) {
-      groups[waiting.get(undo)].push(l);
-      waiting.delete(undo);
-      return;
-    }
-    groups.push([l]);
-    const mine = keyOf(x.net, 1);
-    if (!waiting.has(mine)) waiting.set(mine, groups.length - 1);
-  });
+  // The lines, and the pairs (as rtmLines has them).
+  const groups = rtmLinePairs(rx);
   const ng = groups.length;
   const buf = new Float64Array(Math.max(nl * nk, 1));
   // Each group's rate on each species at a point, then every line's together, the last nk of the row.
@@ -910,57 +945,23 @@ function rtmLines(msg) {
   const run = rtmRunFor(msg);
   if (!run) return { type: 'lines', id: msg.id, missing: true };
   const { model, t, states, n, width } = run;
-  const names = model.speciesNames;
-  const ns = names.length;
-  const C = model.composition;
   const of = msg.of || {};
   // Each species by its count of the element, or the one species.
-  const w = new Float64Array(ns);
-  if (of.kind === 'species') {
-    const k = names.indexOf(of.name);
-    if (k < 0) throw new Error(`The model has no species ${of.name}.`);
-    w[k] = 1;
-  } else {
-    const e = C ? C.elements.find((x) => x.el === of.name) : null;
-    if (!e) throw new Error(`No species of the model has any ${of.name}.`);
-    for (const [k, cnt] of e.terms) w[k] += cnt;
-  }
+  const w = rtmCountsOf(model, of);
   const rx = model.reactions || [];
   const nl = rx.length;
   const transport = !!model.transport;
-  const stride = model.stride || 1;
-  const nf = transport ? model.fracture : model.cells;
-  const mx = model.matrix || null;
-  // Where: the whole column, each model cell with its water -- a fracture cell's width, a layer of rock's wall area per
-  // water times its thickness -- or one model cell.
+  // Where: the whole column, each model cell with its water, or one model cell.
   const column = msg.at === undefined || msg.at === 'column';
-  const cells = [];
-  if (column) {
-    for (let cell = 0; cell < nf; cell++) {
-      const wd = transport ? model.grid.width[cell] : 1;
-      for (let j = 0; j < stride; j++) cells.push([cell * stride + j, j === 0 ? wd : wd * mx.aw * mx.d[j - 1]]);
-    }
-  } else {
+  let cells;
+  if (column) cells = rtmColumnCells(model);
+  else {
     const c = Number(msg.at);
     if (!(Number.isInteger(c) && c >= 0 && c < model.cells)) throw new Error(`The model has no cell ${msg.at}.`);
-    cells.push([c, 1]);
+    cells = [[c, 1]];
   }
   // The lines, and the pairs: each line that undoes one before it, written apart, joins it.
-  const keyOf = (net, sign) => net.map(([k, cnt]) => `${k}:${sign * cnt}`).sort().join(',');
-  const groups = [];
-  const waiting = new Map();
-  rx.forEach((x, l) => {
-    if (x.both || x.whole || !x.net || !x.net.length) { groups.push([l]); return; }
-    const undo = keyOf(x.net, -1);
-    if (waiting.has(undo)) {
-      groups[waiting.get(undo)].push(l);
-      waiting.delete(undo);
-      return;
-    }
-    groups.push([l]);
-    const mine = keyOf(x.net, 1);
-    if (!waiting.has(mine)) waiting.set(mine, groups.length - 1);
-  });
+  const groups = rtmLinePairs(rx);
   const ng = groups.length;
   const made = Array.from({ length: ng }, () => new Float64Array(n));
   const taken = Array.from({ length: ng }, () => new Float64Array(n));
@@ -978,11 +979,6 @@ function rtmLines(msg) {
       }
     }
   }
-  const summed = (rate) => {
-    const s = new Float64Array(n);
-    for (let i = 1; i < n; i++) s[i] = s[i - 1] + 0.5 * (rate[i] + rate[i - 1]) * (t[i] - t[i - 1]);
-    return s;
-  };
   const lines = [];
   for (let g = 0; g < ng; g++) {
     if (!made[g].some((v) => v !== 0) && !taken[g].some((v) => v !== 0)) continue;
@@ -991,7 +987,7 @@ function rtmLines(msg) {
     // A pair by the first of its lines, both ways.
     const name = ls.length === 1 ? first.name || first.text : (first.eq || first.name).replace('=>', '<=>');
     lines.push({ index: ls[0], lines: ls.map((l) => rx[l].line), name, made: made[g], taken: taken[g],
-      madeCum: summed(made[g]), takenCum: summed(taken[g]) });
+      madeCum: rtmSummed(t, n, made[g]), takenCum: rtmSummed(t, n, taken[g]) });
   }
   return { type: 'lines', id: msg.id, of: { kind: of.kind === 'species' ? 'species' : 'element', name: of.name },
     at: column ? 'column' : Number(msg.at), transport, n, nlines: nl, lines };
@@ -1021,9 +1017,6 @@ function rtmRelationsSolve(run) {
   const eqs = model.equilibria || [];
   const ne = eqs.length;
   const transport = !!model.transport;
-  const stride = model.stride || 1;
-  const nf = transport ? model.fracture : model.cells;
-  const mx = model.matrix || null;
   const nc = model.cells;
   const fixedEverywhere = (k) => {
     for (let c = 0; c < nc; c++) if (!model.fixedAt[c * ns + k]) return false;
@@ -1034,11 +1027,7 @@ function rtmRelationsSolve(run) {
   const rowOf = new Int32Array(ns).fill(-1);
   rows.forEach((k, q) => { rowOf[k] = q; });
   const nr = rows.length;
-  const cells = [];
-  for (let cell = 0; cell < nf; cell++) {
-    const wd = transport ? model.grid.width[cell] : 1;
-    for (let j = 0; j < stride; j++) cells.push([cell * stride + j, j === 0 ? wd : wd * mx.aw * mx.d[j - 1]]);
-  }
+  const cells = rtmColumnCells(model);
   // What the column holds of each species, what crosses each end, and what the lines move of it, at each stored point.
   const held = new Float64Array(n * ns);
   const fin = new Float64Array(n * ns);
@@ -1164,20 +1153,8 @@ function rtmRelations(msg) {
   const run = rtmRunFor(msg);
   if (!run) return { type: 'relations', id: msg.id, missing: true };
   const { model, n } = run;
-  const names = model.speciesNames;
-  const ns = names.length;
-  const C = model.composition;
   const of = msg.of || {};
-  const w = new Float64Array(ns);
-  if (of.kind === 'species') {
-    const k = names.indexOf(of.name);
-    if (k < 0) throw new Error(`The model has no species ${of.name}.`);
-    w[k] = 1;
-  } else {
-    const e = C ? C.elements.find((x) => x.el === of.name) : null;
-    if (!e) throw new Error(`No species of the model has any ${of.name}.`);
-    for (const [k, cnt] of e.terms) w[k] += cnt;
-  }
+  const w = rtmCountsOf(model, of);
   const S = rtmRelationsSolve(run);
   const eqs = model.equilibria || [];
   // What the relations moved of it all together, and each one's part where they can be told apart.
@@ -2953,6 +2930,12 @@ function rtmFit(msg, post) {
     }
     return J;
   };
+  /** J'J, the normal equations' matrix. */
+  const normal = (jac) => Array.from({ length: np }, (_, a) => Array.from({ length: np }, (_, b) => {
+    let v = 0;
+    for (let i = 0; i < n; i++) v += jac[i][a] * jac[i][b];
+    return v;
+  }));
   const started = Date.now();
   let cur = evaluate(theta);
   const ssr0 = cur.ssr;
@@ -2963,11 +2946,7 @@ function rtmFit(msg, post) {
   try {
     for (let it = 1; it <= (msg.maxIter || 50); it++) {
       J = jacobian(theta, cur.r);
-      const A = Array.from({ length: np }, (_, a) => Array.from({ length: np }, (_, b) => {
-        let v = 0;
-        for (let i = 0; i < n; i++) v += J[i][a] * J[i][b];
-        return v;
-      }));
+      const A = normal(J);
       const g = Array.from({ length: np }, (_, a) => {
         let v = 0;
         for (let i = 0; i < n; i++) v += J[i][a] * cur.r[i];
@@ -3032,11 +3011,7 @@ function rtmFit(msg, post) {
   if (weighted ? n >= np : n > np) {
     try {
       J = jacobian(theta, best.r, true);
-      const A = Array.from({ length: np }, (_, a) => Array.from({ length: np }, (_, b) => {
-        let v = 0;
-        for (let i = 0; i < n; i++) v += J[i][a] * J[i][b];
-        return v;
-      }));
+      const A = normal(J);
       if (n > np) sd = Math.sqrt(best.ssr / (n - np));
       const scale = weighted ? 1 : sd * sd;
       const inv = Array.from({ length: np }, (_, a) => rtmSolveSmall(A, Array.from({ length: np }, (_, b) => (a === b ? 1 : 0))));
@@ -3201,7 +3176,7 @@ function rtmFit(msg, post) {
   };
 }
 
-/** The solver's options for a run, from the page's settings (solverPayload in rtm-ui.js): a run's and a sweep's alike. */
+/** The solver's options for a run, from the page's settings (solverPayload in rtm-ui-solver.js): a run's and a sweep's alike. */
 function rtmSolveOptions(s, tend, onProgress, model) {
   // The panel's maximum step, or where it is 0 the model's own MAX_STEP.
   const hmaxModel = model && model.settings && model.settings.MAX_STEP > 0 ? model.settings.MAX_STEP : 0;

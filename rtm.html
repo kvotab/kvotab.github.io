@@ -31,7 +31,7 @@
   </script>
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261031a">
   <link rel="stylesheet" href="./resources/css/kvot-info.css?v=20261031">
-  <link rel="stylesheet" href="./resources/css/rtm.css?v=20261114h">
+  <link rel="stylesheet" href="./resources/css/rtm.css?v=20261208">
   <link rel="icon" href="./resources/images/rtm-icon-32.png" sizes="32x32" type="image/png">
   <link rel="icon" href="./resources/images/rtm-icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./resources/images/rtm-icon-180.png">
@@ -65,7 +65,7 @@
                 The same settings as facsimile.html's panel, by the same names and
                 in the same order, since the two pages run the same solver. Each
                 has an (i) at the right of its label line; what it says is in
-                TOPICS in rtm-ui.js. Rows carry data-solver-opt so that
+                TOPICS in rtm-ui-topics.js. Rows carry data-solver-opt so that
                 updateSolverOptions can show only the ones the chosen method reads
                 and name the rest in rtmSolverNote -- on the row or the check line,
                 so that the (i) goes with it. facsimile's per-species tolerances
@@ -301,7 +301,7 @@
           <div class="plot" id="rtmChartTime" hidden></div>
           <div class="rtm-fit-result" id="rtmTimeNumbers" hidden></div>
           <p class="rtm-empty" id="rtmTimeEmpty">Run the model, then tick a species to draw it.</p>
-          <!-- Every species in numbers: where it starts and ends, its highest and when, when it settles (rtm-ui.js drawEvery). -->
+          <!-- Every species in numbers: where it starts and ends, its highest and when, when it settles (rtm-ui-charts.js drawEvery). -->
           <div class="rtm-fit-result rtm-every" id="rtmTimeEvery" hidden></div>
         </section>
 
@@ -396,7 +396,7 @@
             A water from PHREEQC. PHREEQC itself -- the USGS's IPhreeqc, compiled
             to WebAssembly in vendors/phreeqc and run in a worker of its own --
             speciates it, and the water as PHREEQC leaves it becomes the model
-            text below. rtm-phreeqc.js writes the text; rtm-ui.js wires this.
+            text below. rtm-phreeqc.js writes the text; rtm-ui-phreeqc.js wires this.
           -->
           <div class="rtm-pq" id="rtmPq" hidden>
             <div class="rtm-pq-head">
@@ -481,7 +481,7 @@
             The coloured copy of the text and the box being typed in, one on
             top of the other: a textarea cannot colour its own contents, and
             this is the way to have colour without giving up what a textarea
-            brings with it. rtm-ui.js draws the copy; rtm.css keeps the two
+            brings with it. rtm-ui-text.js draws the copy; rtm.css keeps the two
             in step to the pixel. The line numbers are a column of their own
             beside the two, inside the box's edge, moved as the text scrolls.
           -->
@@ -493,9 +493,9 @@
                 data-on-input="rtm:textChanged"></textarea>
             </div>
           </div>
-          <!-- The name the cursor is on and the lines that use it, each a link (rtm-ui.js showUses). -->
+          <!-- The name the cursor is on and the lines that use it, each a link (rtm-ui-run.js showUses). -->
           <div class="rtm-muted rtm-uses" id="rtmUses">Put the cursor on a name to see where it is used.</div>
-          <!-- What has changed since the text was opened: a line, and the list it shows (rtm-ui.js showChanges). -->
+          <!-- What has changed since the text was opened: a line, and the list it shows (rtm-ui-text.js showChanges). -->
           <div class="rtm-changes" id="rtmChanges" hidden>
             <p class="rtm-changes-head"><span id="rtmChangesSaid"></span>
               <button type="button" class="rtm-more" id="rtmChangesToggle" data-on-click="rtm:changesToggle"
@@ -503,11 +503,11 @@
               <button type="button" class="rtm-more" id="rtmChangesCopy" data-on-click="rtm:changesCopy" hidden>Copy the list</button></p>
             <div class="rtm-changes-list" id="rtmChangesList" hidden></div>
           </div>
-          <!-- The warnings, one a line; a line of the text one names, a link to it (rtm-ui.js linkLines). -->
+          <!-- The warnings, one a line; a line of the text one names, a link to it (rtm-ui-run.js linkLines). -->
           <ul class="rtm-muted rtm-model-note" id="rtmModelNote" hidden></ul>
         </section>
 
-        <!-- ---- the Jacobian ---- -->
+        <!-- ---- one species over the whole run: time, distance, and its amount as colour ---- -->
         <section class="rtm-pane" data-pane="gradient" hidden>
           <div class="rtm-toolbar">
             <label>Show
@@ -1075,7 +1075,7 @@
         <!-- A batch over a table of waters, a tab of its own: one PHREEQC input over the rows of a table. -->
         <section class="rtm-pane" data-pane="batch" hidden>
           <!--
-            The waters rebuilt from reference waters (rtm-mix.js; rtm-ui.js mixRun): each row of the batch's table a
+            The waters rebuilt from reference waters (rtm-mix.js; rtm-ui-batch.js mixRun): each row of the batch's table a
             mixture of the reference waters, its shares fitted, the mixture made and brought to the phases in PHREEQC,
             and the table the batch runs on then the rebuilt waters.
           -->
@@ -1116,7 +1116,7 @@
             </div>
             <div class="rtm-pq-report" id="rtmMixReport" hidden></div>
           </div>
-          <!-- A batch: one PHREEQC input over the rows of a table of waters, {name} for a row's value (rtm-ui.js pqBatchRun). -->
+          <!-- A batch: one PHREEQC input over the rows of a table of waters, {name} for a row's value (rtm-ui-batch.js pqBatchRun). -->
           <div class="rtm-setup rtm-pq-batch" id="rtmPqBatchBar">
             <div class="rtm-setup-body">
           <div class="rtm-toolbar">
@@ -1257,10 +1257,10 @@
               </div>
             </span>
           </div>
-          <!-- The batch kept, which the next ones are drawn beside (rtm-ui.js pqBatchKeptDraw). -->
+          <!-- The batch kept, which the next ones are drawn beside (rtm-ui-batch.js pqBatchKeptDraw). -->
           <p class="rtm-muted rtm-pq-batch-table" id="rtmPqBatchKept" hidden><span id="rtmPqBatchKeptText"></span>
             <button type="button" class="rtm-btn secondary small" data-on-click="rtm:pqBatchForget">Forget it</button></p>
-          <!-- Every element at a glance: a box plot of each one's lowest, and a table of its numbers (rtm-ui.js pqBatchAll). -->
+          <!-- Every element at a glance: a box plot of each one's lowest, and a table of its numbers (rtm-ui-batch.js pqBatchAll). -->
           <div class="rtm-pq-batch-all" id="rtmPqBatchAll" hidden>
             <div class="rtm-toolbar rtm-how">
               <span class="rtm-dg-axis">Every element</span>
@@ -1272,7 +1272,7 @@
             <div class="plot" id="rtmChartPqBatchAll"></div>
             <table class="rtm-pq-batch-elements" id="rtmPqBatchAllTable"></table>
           </div>
-          <!-- How the column chosen spreads over the waters: the share at or below each value, above it, or a histogram, fitted or not, and its numbers (rtm-ui.js pqBatchSpread). -->
+          <!-- How the column chosen spreads over the waters: the share at or below each value, above it, or a histogram, fitted or not, and its numbers (rtm-ui-batch.js pqBatchSpread). -->
           <div class="rtm-toolbar rtm-how" id="rtmPqBatchSpreadBar" hidden>
             <label>Show
               <select id="rtmPqBatchView" data-on-change="rtm:pqBatchView">
@@ -1287,7 +1287,7 @@
             <div class="plot" id="rtmChartPqBatch"></div>
             <table class="rtm-pq-batch-stats" id="rtmPqBatchStats"></table>
           </div>
-          <!-- What carries the spread: each value drawn and each column of the table, its rank correlation with the column (rtm-ui.js pqBatchSens). -->
+          <!-- What carries the spread: each value drawn and each column of the table, its rank correlation with the column (rtm-ui-batch.js pqBatchSens). -->
           <div class="rtm-pq-batch-sens" id="rtmPqBatchSens" hidden>
             <div class="rtm-toolbar rtm-how">
               <span class="rtm-dg-axis" id="rtmPqBatchSensTitle">What carries the spread</span>
@@ -1304,12 +1304,12 @@
             </div>
             <div class="plot" id="rtmChartPqBatchSens"></div>
           </div>
-          <!-- The result against a column of the table, a value drawn or another of PHREEQC's (rtm-ui.js pqBatchAgainst). -->
+          <!-- The result against a column of the table, a value drawn or another of PHREEQC's (rtm-ui-batch.js pqBatchAgainst). -->
           <div class="rtm-pq-batch-against" id="rtmPqBatchAgainst" hidden>
             <div class="plot" id="rtmChartPqBatchX"></div>
             <p class="rtm-muted rtm-pq-batch-table" id="rtmPqBatchAgainstNote" hidden></p>
           </div>
-          <!-- The result over the waters' places: two columns of the table as the axes, the result as the colour (rtm-ui.js pqBatchMap). -->
+          <!-- The result over the waters' places: two columns of the table as the axes, the result as the colour (rtm-ui-batch.js pqBatchMap). -->
           <div class="rtm-pq-batch-map" id="rtmPqBatchMap" hidden>
             <div class="rtm-toolbar rtm-how">
               <label>Map over <select id="rtmPqBatchMapX" data-on-change="rtm:pqBatchMapAxes"></select></label>
@@ -1317,7 +1317,7 @@
             </div>
             <div class="plot" id="rtmChartPqBatchMap" hidden></div>
           </div>
-          <!-- One water of the batch run again, with what PHREEQC prints of it (rtm-ui.js pqBatchLook). -->
+          <!-- One water of the batch run again, with what PHREEQC prints of it (rtm-ui-batch.js pqBatchLook). -->
           <p class="rtm-muted rtm-pq-batch-table" id="rtmPqBatchLookHint" hidden>Click a row below, or a point of a chart, for PHREEQC's whole output for that water.</p>
           <div class="rtm-pq-batch-look" id="rtmPqBatchLook" hidden>
             <div class="rtm-toolbar">
@@ -1332,6 +1332,7 @@
           <div class="rtm-fit-result rtm-pq-batch-out" id="rtmPqBatchOut" hidden></div>
         </section>
 
+        <!-- ---- the Jacobian ---- -->
         <section class="rtm-pane" data-pane="jacobian" hidden>
           <div class="rtm-toolbar">
             <span class="rtm-muted">The sparsity pattern of the matrix the solver factorises, and what
@@ -5098,7 +5099,7 @@ DOSE  all  0.64*exp(-x/3.0E-5)</pre>
   <!--
     Ready to save: where making a file took longer than a click lets the page
     open the save dialog, this window's Save… is a click of its own for it.
-    rtm-ui.js opens it (savePicker).
+    rtm-ui-export.js opens it (savePicker).
   -->
   <dialog class="rtm-save-ready" id="rtmSaveReady" aria-labelledby="rtmSaveReadyTitle">
     <h3 id="rtmSaveReadyTitle">Ready to save</h3>
@@ -5111,7 +5112,7 @@ DOSE  all  0.64*exp(-x/3.0E-5)</pre>
     </div>
   </dialog>
 
-  <script src="./resources/js/kvot-errors.js?v=20260911"></script>
+  <script src="./resources/js/kvot-errors.js?v=20260921"></script>
   <script src="./resources/js/kvot-safe.js?v=20260911"></script>
   <script src="./resources/js/kvot-actions.js?v=20260902"></script>
   <script src="./resources/js/kvot-icons.js?v=20260902"></script>
@@ -5140,21 +5141,54 @@ DOSE  all  0.64*exp(-x/3.0E-5)</pre>
       rtm-hdf5           a run as an HDF5 tree
       rtm-import         skbrtm's database files, read as one model text
       kvot-info          the (i) beside a setting and the panel it opens
-      rtm-ui             this page
+      rb-handoff-send    a file handed to the Data Browser in a tab of its own
+      kvot-line-painter  the coloured copy of a text, a line at a time
+      facsimile-solver-panel  the settings a solver reads, and what the page
+                         says of it (these three shared with facsimile.html)
+      rtm-ui-core to rtm-ui  this page, a file for each part of it;
+                         rtm-ui-core.js says which is which
+
+    Read when first needed, by the files above: the worker's own start
+    (rtm-worker-entry); PHREEQC in a worker of its own (rtm-phreeqc-worker), or
+    in the page where there are no workers (vendors/phreeqc, rtm-phreeqc,
+    rtm-phreeqc-engine); a workbook's reader (vendors/js/xlsx); the mixing of
+    reference waters (rtm-mix); the sensitivity indices (rtm-gsa/indices); the
+    Simple Functions' data, model and files (sf-data, sf-model, sf-io,
+    rtm-sf-phreeqc); and the distributions the Uncertainty tab draws from
+    (distributions/dist.js and sampling.js).
   -->
   <script src="./resources/js/facsimile-model.js?v=20261005"></script>
   <script src="./resources/js/ode-core.js?v=20261123"></script>
   <script src="./resources/js/facsimile-solver.js?v=20261117l"></script>
   <script src="./resources/js/ode-julia.js?v=20261123"></script>
   <script src="./resources/js/facsimile-ode-julia.js?v=20261005"></script>
-  <script src="./resources/js/rtm-model.js?v=20261118c"></script>
+  <script src="./resources/js/rtm-model.js?v=20261208"></script>
   <script src="./resources/js/rtm-default.js?v=20261112c"></script>
   <script src="./resources/js/rtm-examples.js?v=20261115d"></script>
-  <script src="./resources/js/rtm-worker.js?v=20261117p"></script>
+  <script src="./resources/js/rtm-worker.js?v=20261208"></script>
   <script src="./resources/js/kvot-hdf5-write.js?v=20260917"></script>
   <script src="./resources/js/rtm-hdf5.js?v=20261108c"></script>
   <script src="./resources/js/rtm-import.js?v=20261111j"></script>
   <script src="./resources/js/kvot-info.js?v=20261004a"></script>
-  <script src="./resources/js/rtm-ui.js?v=20261123c"></script>
+  <script src="./resources/js/rb-handoff-send.js?v=20261208"></script>
+  <script src="./resources/js/kvot-line-painter.js?v=20261208"></script>
+  <script src="./resources/js/facsimile-solver-panel.js?v=20261208"></script>
+  <script src="./resources/js/rtm-ui-core.js?v=20261208"></script>
+  <script src="./resources/js/rtm-ui-solver.js?v=20261208"></script>
+  <script src="./resources/js/rtm-ui-pq.js?v=20261208"></script>
+  <script src="./resources/js/rtm-ui-charts.js?v=20261208"></script>
+  <script src="./resources/js/rtm-ui-composition.js?v=20261208"></script>
+  <script src="./resources/js/rtm-ui-diagrams.js?v=20261208"></script>
+  <script src="./resources/js/rtm-ui-sweeps.js?v=20261208"></script>
+  <script src="./resources/js/rtm-ui-fit.js?v=20261208"></script>
+  <script src="./resources/js/rtm-ui-uncertainty.js?v=20261208"></script>
+  <script src="./resources/js/rtm-ui-export.js?v=20261208"></script>
+  <script src="./resources/js/rtm-ui-panel.js?v=20261208"></script>
+  <script src="./resources/js/rtm-ui-text.js?v=20261208"></script>
+  <script src="./resources/js/rtm-ui-phreeqc.js?v=20261208"></script>
+  <script src="./resources/js/rtm-ui-batch.js?v=20261208"></script>
+  <script src="./resources/js/rtm-ui-run.js?v=20261208"></script>
+  <script src="./resources/js/rtm-ui-topics.js?v=20261208"></script>
+  <script src="./resources/js/rtm-ui.js?v=20261208"></script>
 </body>
 </html>

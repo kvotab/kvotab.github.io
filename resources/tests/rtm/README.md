@@ -1,6 +1,6 @@
 # Tests for rtm.html
 
-Six of them:
+Seven of them:
 
 - `test-model.js` is the mathematics and needs only Node.
 - `test-hdf5.py` is the file the page writes and needs Node and `h5py`.
@@ -8,6 +8,7 @@ Six of them:
 - `test-phreeqc.js` is the hand-off to and from PHREEQC, on the page's own PHREEQC (`vendors/phreeqc`, compiled to WebAssembly), in Node.
 - `test-phreeqc-ui.py` is that hand-off in the page, with the same server and browser as `test-ui.py`.
 - `test-sf-phreeqc.js` is the Simple Functions on PHREEQC (`rtm-sf-phreeqc.js`), on the same PHREEQC, in Node.
+- `test-ui-files.js` is the page script's own files (`rtm-ui-core.js` to `rtm-ui.js`) read against the rules they share, and needs only Node.
 
 ```sh
 node resources/tests/rtm/test-model.js [--verbose]
@@ -16,9 +17,46 @@ python3 resources/tests/rtm/test-ui.py
 node resources/tests/rtm/test-phreeqc.js
 python3 resources/tests/rtm/test-phreeqc-ui.py
 node resources/tests/rtm/test-sf-phreeqc.js
+node resources/tests/rtm/test-ui-files.js
 ```
 
 Each exits 0 when every check passes. The two browser tests expect the server on 8765 and Chrome on 9222. When another session has those, start yours on other ports and name them: `RTM_HTTP_PORT=8811 RTM_CDP_PORT=9311 python3 …`.
+
+## What test-ui-files.js checks
+
+The page script is seventeen files, loaded one after another by rtm.html, that
+share one object, `RtmUI`. `rtm-ui-core.js` lists them at its top and says how
+a file gets at another's names: those of a file before it, it takes from `ui`
+by name at its top, under a comment naming the file; those of a file after it,
+it reads as `ui.name` where it uses them; what it gives the others, it gives at
+its end; and what changes and is shared is a field of `state`, because a name
+taken from `ui` is the value it had when the file loaded.
+
+A name used in one file and declared in another is no error until the line
+runs, and then it is a `ReferenceError` in the middle of whatever the reader
+was doing. So the files are read, not run, and checked to keep to the rules:
+rtm.html loads each once, stamped, in the order `rtm-ui-core.js` lists; each is
+one function in strict mode; what is taken at a top is given by the file named
+over it, which is loaded before; what is read as `ui.name` is given by a later
+file and read inside a function, not while the files load; `ui` is written
+nowhere but at a file's end; nothing is taken, given or declared at a file's
+top that nothing uses; a name given or taken is never assigned again; no name
+is used that the file neither declares nor takes, but the language's, the
+browser's and the other scripts' own, which the test lists, each under the
+script that holds it; and every action in the markup (`data-on-click="rtm:…"`)
+is registered by one file, and every one registered is asked for.
+
+All but the first few of these need the files parsed. Node carries a parser
+(acorn) and lends it when started with `--expose-internals`, so the test starts
+itself again that way; an `acorn` that Node finds installed is used before
+that. With neither, those checks are skipped and the last line says how many.
+The scopes are worked out by function, a block's `let` counting for the whole
+function it is in, which is enough to tell a name that is nowhere from one
+that is somewhere: on the seventeen files it finds the same outside names as
+eslint-scope. Each rule was broken on purpose once, in a copy, in 32 ways --
+a tag taken out, two in the other order, a later file read while the files
+load, a name used and not taken, one left behind at a file's top, an action
+registered twice -- and each made the test fail and say which.
 
 ## What test-phreeqc.js and test-phreeqc-ui.py check
 
@@ -1416,7 +1454,12 @@ that the profile's *Times* field draws the times it is given and no others —
 with units, as bare seconds, back to the automatic spread when emptied, and
 reporting a token it could not read or a time past the end of the run rather
 than dropping it silently — that a model typed from scratch runs and puts the
-right number on the chart, and
+right number on the chart, that *View in Data Browser* then hands that run to
+rb.html in a tab of its own (`rb-handoff-send.js`, which facsimile.html uses
+too): the status line says the file is open only when the other tab has
+mounted it with h5wasm and answered, the tab holds the file under the name the
+page gave it and shows the run in its tree, and A read back there ends at
+exp(−5) as on the chart — and
 that the syntax colouring lays a second copy of the text exactly over the box
 being typed in — the same characters, the same metrics, every one of the 13
 examples through the tokeniser unchanged, since a span too many or an escape
@@ -1633,7 +1676,7 @@ down wrong is how the check ended up testing something true.
 
 **The (i) beside each setting.** The settings, the two section headings and
 the five tab toolbars each have an (i) that opens a panel on the right
-(`resources/js/kvot-info.js`, the topics in `rtm-ui.js`), in place of the hover
+(`resources/js/kvot-info.js`, the topics in `rtm-ui-topics.js`), in place of the hover
 tooltips they had. The test asks `KvotInfo.audit()` for a slot without a topic
 or a "Read more in Help" whose heading is missing, counts an (i) in every one
 of the 27 slots, and checks that no `title` is left on the panel or a toolbar.
@@ -1656,7 +1699,8 @@ of the bar leads home, and that the theme switch beside the button works as the
 footer's does. The tabs work as before, with the two buttons outside the
 tablist. An (i) panel runs from the top of the window to the bottom; before the
 fix in `kvot-info.js` it took its height from the hidden header and footer and
-had none. A reload is in the full window before `rtm-ui.js` runs. The test
+had none. A reload is in the full window before `rtm-ui.js`, the last of the
+page's files and the one that starts it, runs. The test
 records the page as the parser inserts that script's element: the scripts are
 classic, so by readyState `interactive` it would already have run, and only the
 page's head can have set the full window. At phone width the tabs scroll
@@ -1689,7 +1733,7 @@ format focused, shut at a press on the chart, and shut again once a format
 is chosen. The menu is a popover, so the browser itself does the opening,
 shutting and Escape, but not on a chart: Plotly lays a cover over the page
 when it is pressed, the release lands on the cover, and the menu stayed
-open. So `rtm-ui.js` also shuts an open menu at any press outside it and its
+open. So `rtm-ui-panel.js` also shuts an open menu at any press outside it and its
 button, besides placing it and moving the focus.
 
 The choice is kept in the browser (`kvot.rtm.full`), and the test profile keeps

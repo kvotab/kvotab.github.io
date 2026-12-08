@@ -448,86 +448,19 @@
     s.clamp = $('facClamp').checked;
     s.nonNegative = $('facNonNeg').checked;
   }
-  /**
-   * Which of the page's solver settings `method` reads: declared beside the
-   * code that hands the settings over, FacsimileODE.options for the solver
-   * core's own methods and FacsimileOdeJulia.options for the ported ones,
-   * because that is the only place the answer stays honest.
-   */
-  function optionsFor(method) {
-    if (typeof FacsimileOdeJulia !== 'undefined' && FacsimileOdeJulia.is(method)) return FacsimileOdeJulia.options(method) || [];
-    return FacsimileODE.options(method) || [];
-  }
-
-  /** Settings `method` reads, but not as the NDF does, with what it does instead. */
-  function notesFor(method) {
-    if (typeof FacsimileOdeJulia !== 'undefined' && FacsimileOdeJulia.is(method)) return FacsimileOdeJulia.notes(method) || {};
-    return FacsimileODE.notes(method) || {};
-  }
-
-  /** Whether `method` has the BDF formulas switch: the NDF, Auto through it, and QNDF. */
-  function readsBdf(method) {
-    return optionsFor(method).includes('bdf');
-  }
-
-  /** What the reader should see a setting called, when told it is not used. */
-  const OPTION_NAMES = {
-    bdf: 'the BDF switch',
-    rtol: 'the relative tolerance',
-    atol: 'the absolute tolerance',
-    atolSpecies: 'per-species absolute tolerances',
-    norm: 'the error norm',
-    normControl: 'norm control',
-    maxOrder: 'the maximum order',
-    hmax: 'the maximum step',
-    h0: 'the first step',
-    matrix: 'the choice of iteration matrix',
-    jacobian: 'the choice of Jacobian',
-    minOrder: 'the minimum order',
-    kappa: 'the Newton tolerance',
-    maxJacAge: 'how long a Jacobian is reused',
-    maxSteps: 'the step budget',
-    belowTolRun: 'accepting failing steps at the floor',
-    stagnationTol: 'the stall tolerance',
-    autoAtol: 'letting the absolute tolerance follow the solution',
-    smoothEst: 'smoothing the error estimate',
-    clamp: 'reading negatives as zero',
-    nonNegative: 'keeping species non-negative',
-  };
+  /*
+    Which of the solver settings a method reads, the rows of the rest hidden
+    and named, and what a method is called in prose: facsimile-solver-panel.js,
+    which rtm.html's panel shares.
+  */
+  const { optionsFor, readsBdf } = FacsimileSolverPanel;
 
   /**
-   * Show only the settings the chosen method actually reads.
-   *
-   * Each family declares its own set next to the code that passes the settings
-   * on, which is the only place the answer can be kept honest. A knob that
-   * does nothing is worse than a missing one, because nothing tells the reader
-   * which it is -- so the ones that are hidden are also named underneath,
-   * rather than simply vanishing.
+   * Show only the settings the chosen method actually reads, and name the
+   * ones that are hidden underneath, rather than letting them simply vanish.
    */
   function updateSolverOptions() {
-    const method = $('facMethod').value;
-    const allowed = optionsFor(method);
-    const partial = notesFor(method);
-    const set = new Set(allowed);
-    const dropped = [];
-    document.querySelectorAll('[data-solver-opt]').forEach((el) => {
-      const key = el.dataset.solverOpt;
-      const off = !set.has(key);
-      el.hidden = off;
-      if (off && OPTION_NAMES[key]) dropped.push(OPTION_NAMES[key]);
-    });
-    const label = methodLabel();
-    const lines = [];
-    if (dropped.length) {
-      lines.push(`${label} does not read ${listOf(dropped)}, so ${
-        dropped.length === 1 ? 'it is' : 'they are'} not shown.`);
-    }
-    // A setting that is read, but not in the way the same checkbox means for
-    // the built-in solvers. Saying so is the point: the alternative is one
-    // tick box that quietly means two different things.
-    for (const key of Object.keys(partial)) {
-      if (set.has(key)) lines.push(`${label} honours ${OPTION_NAMES[key]} ${partial[key]}.`);
-    }
+    const lines = FacsimileSolverPanel.show(document, $('facMethod').value, methodLabel());
     // A complaint about what is in the per-species box goes first: it is the
     // one thing here that stops a run, so it should not be read last.
     const complaint = checkAtolSpecies();
@@ -538,19 +471,9 @@
     note.textContent = lines.join(' ');
   }
 
-  /**
-   * What to call the chosen method in prose: the menu's own text, without the
-   * parenthetical that says where it came from. The option values are short
-   * ids ('ndf', 'julia_fbdf') and reading one back to the reader mid-run is
-   * not what they chose from. With the BDF formulas switch on it is the
-   * method that runs: NDF as BDF, QNDF as QBDF.
-   */
+  /** What to call the chosen method in prose: NDF as BDF, QNDF as QBDF, with the BDF formulas switch on. */
   function methodLabel() {
-    const chosen = $('facMethod').selectedOptions[0];
-    const name = chosen
-      ? chosen.textContent.replace(/\s*[↓(].*$/, '').trim()
-      : $('facMethod').value;
-    return $('facBdf').checked && readsBdf($('facMethod').value) ? name.replace(/NDF$/, 'BDF') : name;
+    return FacsimileSolverPanel.methodLabel($('facMethod'), $('facBdf'));
   }
 
   /** "a", "a and b", "a, b and c" -- or "a, b or c" when asked. */
@@ -940,24 +863,11 @@
   }
 
   /*
-    THE COLOURED COPY, REPAINTED A LINE AT A TIME.
-
-    Recolouring the whole model on every keystroke costs the whole file, and
-    the tokeniser is very nearly all of it: with the colouring off the same
-    keystroke costs about 1 ms at any size. On facsimile.html's own default
-    model, 47 kB, it was 20 ms of main-thread work per keystroke, which fast
-    typing and key repeat outrun; rtm.html's 10 kB default was 7 ms. A
-    keystroke changes one line, so only that line is tokenised again and only
-    that line's element is rewritten -- 8.5 ms and 4 ms measured the same way.
-
-    One <span> per line, each ending in its own newline, so what the <pre>
-    lays out is character for character what it laid out before. hlLines and
-    hlSecs hold what each line was last painted from -- the section as well as
-    the text, since the same words colour differently under a different
-    heading.
+    THE COLOURED COPY, REPAINTED A LINE AT A TIME: only the lines that are not
+    as they were are coloured again, by kvot-line-painter.js, which rtm.html's
+    editor shares. What a line's section is (lineSections) and how a line is
+    coloured (highlightLine) are this page's own.
   */
-  let hlLines = [];
-  let hlSecs = [];
 
   /** Each line's section, resolved from the top down. */
   function lineSections(lines) {
@@ -971,17 +881,7 @@
     return secs;
   }
 
-  /** One line's element, the newline it ends with included. */
-  function hlLineEl(line, section) {
-    const el = document.createElement('span');
-    /*
-      A <pre> swallows one trailing newline and the textarea does not, so the
-      last line carries its own newline like every other: without it the two
-      scroll out of step at the end of the file.
-    */
-    el.innerHTML = `${highlightLine(line, section)}\n`;
-    return el;
-  }
+  const painter = KvotLinePainter.create({ sectionsOf: lineSections, markup: highlightLine });
 
   /** Repaints the coloured copy and keeps it under the same part of the text. */
   function renderHighlight() {
@@ -989,36 +889,8 @@
     const ta = $('facModelText');
     if (!pre || !ta) return;
     const code = pre.firstElementChild;
-    if (!state.syntax) { code.textContent = ''; hlLines = []; hlSecs = []; return; }
-    const lines = ta.value.split('\n');
-    const secs = lineSections(lines);
-    /*
-      What actually moved. Typing sits inside one line, so the run of untouched
-      lines above it and the run below it are between them nearly the whole
-      file, and comparing those strings is far cheaper than colouring them
-      again. Enter, or a cut line, shifts everything below by one -- which is
-      why the match is made from both ends rather than only from the top.
-    */
-    const n = lines.length;
-    const m = hlLines.length;
-    // Compared as two arrays rather than as one joined key per line: building
-    // those keys allocated a second copy of the whole model on every repaint,
-    // which is the cost this is here to avoid.
-    const same = (i, j) => lines[i] === hlLines[j] && secs[i] === hlSecs[j];
-    let head = 0;
-    while (head < n && head < m && same(head, head)) head += 1;
-    let tail = 0;
-    while (tail < n - head && tail < m - head && same(n - 1 - tail, m - 1 - tail)) tail += 1;
-    // Out with the lines that changed, in with what they became. Backwards,
-    // so an index stays valid until it has been used.
-    for (let i = m - tail - 1; i >= head; i -= 1) code.children[i].remove();
-    if (n - tail > head) {
-      const frag = document.createDocumentFragment();
-      for (let i = head; i < n - tail; i += 1) frag.append(hlLineEl(lines[i], secs[i]));
-      code.insertBefore(frag, code.children[head] || null);
-    }
-    hlLines = lines;
-    hlSecs = secs;
+    if (!state.syntax) { painter.clear(code); return; }
+    painter.paint(code, ta.value);
     pre.scrollTop = ta.scrollTop;
     pre.scrollLeft = ta.scrollLeft;
   }
@@ -1877,12 +1749,6 @@
      Handing a run to the Data Browser
      --------------------------------------------------------------------- */
 
-  /** Where the browser is: a sibling page, so the handoff is same-origin. */
-  const HDF5_BROWSER = 'rb.html';
-  /** How long to wait for the tab to say it is listening, and then to answer. */
-  const HANDOFF_READY_MS = 45000;
-  const HANDOFF_OPEN_MS = 60000;
-
   /** The run as HDF5 bytes, described by the model that produced it. */
   function buildHdf5() {
     const ran = state.ran || { model: state.compiled, solver: {}, text: state.text, scenario: state.presetId || 'custom' };
@@ -1895,68 +1761,30 @@
 
   /**
    * Opens the Data Browser and hands it this run, without a file ever reaching
-   * the disk. The other half of the protocol is resources/js/rb-handoff.js.
-   *
-   * The tab is opened first, before the file exists, and that is not an
-   * accident: a pop-up is only allowed out of a user gesture, and building the
-   * file takes longer than the click. So the window goes first, and the bytes
-   * follow once the far side has said it is listening -- which it repeats every
-   * second, so taking a while over the building is safe.
+   * the disk (rb-handoff-send.js). The tab is opened first, in the click, and
+   * the file built after: a pop-up is only allowed out of a user gesture.
    */
   async function viewInHdf5Browser() {
     if (!state.result) { notifyUser('Run the model first: there is nothing to send yet.'); return; }
-    const origin = window.location.origin;
-    const win = window.open(`${HDF5_BROWSER}#handoff=${encodeURIComponent(origin)}`, '_blank');
-    if (!win) {
+    const tab = RbHandoff.open();
+    if (!tab) {
       notifyUser('The browser blocked the new tab. Allow pop-ups for this page, or use '
         + '“Download HDF5” on the Table tab and open the file in the Data Browser yourself.');
       return;
     }
-
-    let ready = false;
-    let onReady = null;
-    let settle = null;
-    const onMessage = (ev) => {
-      if (ev.origin !== origin || !ev.data || typeof ev.data !== 'object') return;
-      const kind = ev.data.kvot;
-      if (kind === 'rb-ready') { ready = true; if (onReady) onReady(); }
-      else if (kind === 'rb-opened' && settle) settle({ ok: true, names: ev.data.names || [] });
-      else if (kind === 'rb-error' && settle) settle({ ok: false, message: ev.data.message || '' });
-    };
-    // Listening before the work starts, not after it: a ready ping that arrives
-    // while the file is being built has to have somewhere to land.
-    window.addEventListener('message', onMessage);
-
     const name = `${fileStem()}.h5`;
     try {
       setStatus(`Writing ${name}…`);
       await new Promise((r) => setTimeout(r, 0));     // let that reach the screen
       const bytes = buildHdf5();
       setStatus(`Sending ${name} (${(bytes.length / 1048576).toFixed(1)} MB) to the Data Browser…`);
-      if (!ready) {
-        await new Promise((resolve, reject) => {
-          const timer = setTimeout(
-            () => reject(new Error('the tab did not answer; it may still be loading')), HANDOFF_READY_MS);
-          onReady = () => { clearTimeout(timer); resolve(); };
-        });
-      }
-      // Transferred rather than copied: the file is megabytes, and a structured
-      // clone of it would be a second copy on a page already holding the first.
-      const buffer = bytes.buffer;
-      const answered = new Promise((resolve) => {
-        const timer = setTimeout(
-          () => resolve({ ok: false, message: 'it did not say whether the file opened' }), HANDOFF_OPEN_MS);
-        settle = (r) => { clearTimeout(timer); settle = null; resolve(r); };
-      });
-      win.postMessage({ kvot: 'rb-open', name, buffer }, origin, [buffer]);
-      const answer = await answered;
-      if (!answer.ok) throw new Error(answer.message || 'the Data Browser refused the file');
+      await tab.send(name, bytes);
       setStatus(`${name} is open in the Data Browser.`, 'ok');
     } catch (e) {
       setStatus(`The handoff failed: ${e.message}. “Download HDF5” on the Table tab `
         + 'writes the same file.', 'error');
     } finally {
-      window.removeEventListener('message', onMessage);
+      tab.cancel();
     }
   }
 

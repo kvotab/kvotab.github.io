@@ -1890,14 +1890,16 @@
    * simulation has none, incremental, steps: [{ amount, x (the amount in the
    * steps' own unit), tc, atm }] }, tc and atm null where nothing sets them.
    */
+  /** A line's first word; and whether the line begins a keyword's block (an option, -cells, does not). */
+  const firstWord = (ln) => ln.trim().split(/\s+/)[0] || '';
+  const isKeyLine = (ln) => { const w = firstWord(ln); return !!w && !w.startsWith('-') && KEYWORDS.has(w.toUpperCase()); };
+
   function readPath(text, sim) {
     const lines = logicalLines(text);
-    const first = (ln) => ln.trim().split(/\s+/)[0] || '';
-    const isKey = (ln) => { const w = first(ln); return !!w && !w.startsWith('-') && KEYWORDS.has(w.toUpperCase()); };
     const bounds = [];
     let from = 0;
     lines.forEach((ln, i) => {
-      if (isKey(ln) && first(ln).toUpperCase() === 'END') { bounds.push([from, i]); from = i + 1; }
+      if (isKeyLine(ln) && firstWord(ln).toUpperCase() === 'END') { bounds.push([from, i]); from = i + 1; }
     });
     bounds.push([from, lines.length]);
     if (!(Number.isInteger(sim) && sim >= 1 && sim <= bounds.length)) return null;
@@ -1905,7 +1907,7 @@
     // The blocks read by the simulation's END, each with its lines.
     const blocks = [];
     for (let i = 0; i < Math.min(hi, lines.length); i++) {
-      if (isKey(lines[i])) blocks.push({ word: first(lines[i]).toUpperCase(), tokens: lines[i].trim().split(/\s+/), at: i, data: [] });
+      if (isKeyLine(lines[i])) blocks.push({ word: firstWord(lines[i]).toUpperCase(), tokens: lines[i].trim().split(/\s+/), at: i, data: [] });
       else if (blocks.length) blocks[blocks.length - 1].data.push(lines[i]);
     }
     const usual = (w) => KEYWORD_NAMES.get(String(w).toUpperCase()) || String(w).toUpperCase();
@@ -1976,16 +1978,14 @@
    * at none would not have to grow from; for a temperature, the first step's.
    */
   function pathStart(p, trace, kind = 'reaction') {
-    const first = (ln) => ln.trim().split(/\s+/)[0] || '';
-    const isKey = (ln) => { const w = first(ln); return !!w && !w.startsWith('-') && KEYWORDS.has(w.toUpperCase()); };
     const block = kind === 'temperature' ? 'REACTION_TEMPERATURE' : 'REACTION';
     const out = [];
     let drop = false;
     for (let i = 0; i < Math.min(p.to, p.lines.length); i++) {
       const ln = p.lines[i];
-      if (isKey(ln)) {
+      if (isKeyLine(ln)) {
         const tokens = ln.trim().split(/\s+/);
-        const word = first(ln).toUpperCase();
+        const word = firstWord(ln).toUpperCase();
         if (i >= p.from && word === 'USE' && tokens[1]
           && (KEYWORD_NAMES.get(tokens[1].toUpperCase()) || tokens[1].toUpperCase()) === block) continue;
         drop = i >= p.from && word === block;
@@ -2038,19 +2038,17 @@
    */
   function readTransport(text) {
     const lines = logicalLines(text);
-    const first = (ln) => ln.trim().split(/\s+/)[0] || '';
-    const isKey = (ln) => { const w = first(ln); return !!w && !w.startsWith('-') && KEYWORDS.has(w.toUpperCase()); };
     let kind = 'TRANSPORT';
-    let at = lines.findIndex((ln) => isKey(ln) && first(ln).toUpperCase() === kind);
+    let at = lines.findIndex((ln) => isKeyLine(ln) && firstWord(ln).toUpperCase() === kind);
     if (at < 0) {
       kind = 'ADVECTION';
-      at = lines.findIndex((ln) => isKey(ln) && first(ln).toUpperCase() === kind);
+      at = lines.findIndex((ln) => isKeyLine(ln) && firstWord(ln).toUpperCase() === kind);
     }
     if (at < 0) return null;
     let stop = at + 1;
-    while (stop < lines.length && !isKey(lines[stop])) stop++;
+    while (stop < lines.length && !isKeyLine(lines[stop])) stop++;
     let end = stop;
-    while (end < lines.length && !(isKey(lines[end]) && first(lines[end]).toUpperCase() === 'END')) end++;
+    while (end < lines.length && !(isKeyLine(lines[end]) && firstWord(lines[end]).toUpperCase() === 'END')) end++;
     /*
       What the column starts from is what PHREEQC has as the shifts begin:
       the blocks of the TRANSPORT's own simulation, before or after it, but
@@ -2059,12 +2057,12 @@
       in here.
     */
     let sim = at;
-    while (sim > 0 && !(isKey(lines[sim - 1]) && first(lines[sim - 1]).toUpperCase() === 'END')) sim--;
+    while (sim > 0 && !(isKeyLine(lines[sim - 1]) && firstWord(lines[sim - 1]).toUpperCase() === 'END')) sim--;
     const beforeShifts = (from, to) => {
       const out = [];
       let after = false;
       for (let i = from; i < to; i++) {
-        if (isKey(lines[i])) after = AFTER_SHIFTS.has(first(lines[i]).toUpperCase());
+        if (isKeyLine(lines[i])) after = AFTER_SHIFTS.has(firstWord(lines[i]).toUpperCase());
         if (!after) out.push(lines[i]);
       }
       return out;
@@ -2073,7 +2071,7 @@
     const t = { kind, cells: 1, shifts: 1, dt: 0, dir: 1, bc: [3, 3], lengths: [], disp: [], correctDisp: false,
       diffc: 0.3e-9, heat: false, others: [], stag: null, mcd: null, por: [], implicit: false,
       before: `${[...lines.slice(0, sim), ...beforeShifts(sim, at), ...beforeShifts(stop, end)].join('\n')}\nEND\n`,
-      after: lines.slice(end + 1).some((ln) => isKey(ln) && !quiet.test(first(ln))) };
+      after: lines.slice(end + 1).some((ln) => isKeyLine(ln) && !quiet.test(firstWord(ln))) };
     const opts = kind === 'TRANSPORT' ? TRANSPORT_OPTS : ADVECTION_OPTS;
     // A list: numbers, a repeat written n*x.
     const values = (tokens) => tokens.flatMap((s) => {
@@ -2214,7 +2212,7 @@
     const n = t.cells;
     for (const ln of lines.slice(0, at)) {
       const m = /^\s*REACTION\s+([0-9]+)(?:-([0-9]+))?/i.exec(ln);
-      if (!m || !isKey(ln)) continue;
+      if (!m || !isKeyLine(ln)) continue;
       const lo = Number(m[1]);
       const hi = m[2] !== undefined ? Number(m[2]) : lo;
       if ((lo <= n && hi >= 1) || (t.stag && lo <= 2 * n + 1 && hi >= n + 2)) {
@@ -2255,8 +2253,8 @@
       const blocksOf = (a, b, which, skip) => {
         const out = [];
         for (let i = a; i < b; i++) {
-          if (!isKey(lines[i])) { if (out.length && out[out.length - 1].keep) out[out.length - 1].lines.push(lines[i]); continue; }
-          const word = first(lines[i]).toUpperCase();
+          if (!isKeyLine(lines[i])) { if (out.length && out[out.length - 1].keep) out[out.length - 1].lines.push(lines[i]); continue; }
+          const word = firstWord(lines[i]).toUpperCase();
           const keep = i !== skip && (which === 'all' || (which === 'after') === AFTER_SHIFTS.has(word));
           out.push({ word, lines: [lines[i]], keep });
         }
@@ -2301,20 +2299,20 @@
       let prev = { at, stop, sim, end };
       let before = t;
       for (;;) {
-        const nextAt = lines.findIndex((ln, i) => i > lastEnd && isKey(ln) && first(ln).toUpperCase() === 'TRANSPORT');
+        const nextAt = lines.findIndex((ln, i) => i > lastEnd && isKeyLine(ln) && firstWord(ln).toUpperCase() === 'TRANSPORT');
         if (nextAt < 0) break;
         let nStop = nextAt + 1;
-        while (nStop < lines.length && !isKey(lines[nStop])) nStop++;
+        while (nStop < lines.length && !isKeyLine(lines[nStop])) nStop++;
         let nEnd = nStop;
-        while (nEnd < lines.length && !(isKey(lines[nEnd]) && first(lines[nEnd]).toUpperCase() === 'END')) nEnd++;
+        while (nEnd < lines.length && !(isKeyLine(lines[nEnd]) && firstWord(lines[nEnd]).toUpperCase() === 'END')) nEnd++;
         let nSim = nextAt;
-        while (nSim > 0 && !(isKey(lines[nSim - 1]) && first(lines[nSim - 1]).toUpperCase() === 'END')) nSim--;
+        while (nSim > 0 && !(isKeyLine(lines[nSim - 1]) && firstWord(lines[nSim - 1]).toUpperCase() === 'END')) nSim--;
         // In PHREEQC's order: after the last part's shifts, the simulations between, this one's before its shifts.
         const runs = [blocksOf(prev.sim, prev.end, 'after', prev.at), ...(() => {
           const sims = [];
           let a = lastEnd + 1;
           for (let i = a; i < nSim; i++) {
-            if (isKey(lines[i]) && first(lines[i]).toUpperCase() === 'END') { sims.push(blocksOf(a, i, 'all', -1)); a = i + 1; }
+            if (isKeyLine(lines[i]) && firstWord(lines[i]).toUpperCase() === 'END') { sims.push(blocksOf(a, i, 'all', -1)); a = i + 1; }
           }
           if (a < nSim) sims.push(blocksOf(a, nSim, 'all', -1));
           return sims;
@@ -2345,7 +2343,7 @@
       }
     }
     // Whether the input calculates anything after the last part carried.
-    t.after = lines.slice(lastEnd + 1).some((ln) => isKey(ln) && !quiet.test(first(ln)));
+    t.after = lines.slice(lastEnd + 1).some((ln) => isKeyLine(ln) && !quiet.test(firstWord(ln)));
     return t;
   }
 
@@ -4016,6 +4014,11 @@
     const lkOf = new Map(lkSpecies.map((sp, i) => [sp, Number(w.x[lkAt + i])]));
     const logM = (n) => (isE(n) ? -w.pe : log10(molal.get(n)));
     const lgOf = (n) => (isE(n) ? 0 : lg.get(n));
+    // A reaction's side without its water; how many waters the side has; and the log10 of its solutes' activity
+    // coefficients, each times its coefficient.
+    const aq = (terms) => terms.filter((t) => t.n !== 'H2O');
+    const watersOf = (terms) => terms.filter((t) => t.n === 'H2O').reduce((acc, t) => acc + t.c, 0);
+    const sumLg = (terms) => aq(terms).reduce((acc, t) => acc + t.c * lgOf(t.n), 0);
 
     // Kept: everything above the floor, and whatever a kept relation needs.
     const kept = new Set([...molal].filter(([, m]) => m >= floor).map(([n]) => n));
@@ -4730,14 +4733,12 @@
       const r = db.reaction.get(n);
       if (!r || redox.has(n)) continue;
       if (r.left.length === 1 && r.right.length === 1 && r.left[0].n === r.right[0].n) continue;
-      const reac = r.left.filter((t) => t.n !== 'H2O');
-      const prod = r.right.filter((t) => t.n !== 'H2O');
+      const reac = aq(r.left);
+      const prod = aq(r.right);
       const missing = [...reac, ...prod].map((t) => t.n).filter((x) => !kept.has(x) && !isE(x));
       if (missing.length) { skipped.push({ species: n, missing }); continue; }
       const sumLog = (terms) => terms.reduce((s, t) => s + t.c * logM(t.n), 0);
-      const sumLg = (terms) => terms.reduce((s, t) => s + t.c * lgOf(t.n), 0);
-      const nw = r.right.filter((t) => t.n === 'H2O').reduce((s, t) => s + t.c, 0)
-        - r.left.filter((t) => t.n === 'H2O').reduce((s, t) => s + t.c, 0);
+      const nw = watersOf(r.right) - watersOf(r.left);
       // A species at none has no molality to read its log K back off, and one from elsewhere none of PHREEQC's here.
       const dbK = atNone.has(n) || elsewhere.has(n);
       let logk = dbK ? lkOf.get(n) : null;
@@ -4948,7 +4949,6 @@
       write, it is folded into the log K at this water.
     */
     for (const e of onEx) {
-      const aq = (terms) => terms.filter((t) => t.n !== 'H2O');
       const ions = aq([...e.left, ...e.right.slice(1)]).filter((t) => !laMaster.has(t.n));
       const g = db.exGamma.get(e.species);
       const hasWater = [...e.left, ...e.right].some((t) => t.n === 'H2O');
@@ -4982,8 +4982,7 @@
         return log10(molal.get(n)) + (how === 'conditional' ? 0 : lg.get(n));
       };
       const sum = (terms, how) => aq(terms).reduce((acc, t) => acc + t.c * laOf(t.n, how), 0);
-      const nw = e.right.filter((t) => t.n === 'H2O').reduce((acc, t) => acc + t.c, 0)
-        - e.left.filter((t) => t.n === 'H2O').reduce((acc, t) => acc + t.c, 0);
+      const nw = watersOf(e.right) - watersOf(e.left);
       e.logkC = sum(e.right, 'conditional') - sum(e.left, 'conditional');
       e.logkDb = sum(e.right, 'db') - sum(e.left, 'db') + nw * logAw;
       e.logk = sum(e.right, 'follow') - sum(e.left, 'follow') + nw * logAw;
@@ -5771,7 +5770,6 @@
     // A mineral's saturation: its activity is 1, and its log K the phase's at
     // this temperature plus the saturation index it is held at.
     for (const mn of minerals) {
-      const aq = (terms) => terms.filter((t) => t.n !== 'H2O');
       // An alternative reaction: what dissolves, held where its phase's saturation index is (SI(), <PHASES>).
       if (mn.alt) {
         lines.push({
@@ -5782,9 +5780,7 @@
         });
         continue;
       }
-      const sumLg = (terms) => aq(terms).reduce((acc, t) => acc + t.c * lgOf(t.n), 0);
-      const nw = mn.prod.filter((t) => t.n === 'H2O').reduce((acc, t) => acc + t.c, 0)
-        - mn.reac.filter((t) => t.n === 'H2O').reduce((acc, t) => acc + t.c, 0);
+      const nw = watersOf(mn.prod) - watersOf(mn.reac);
       const logk = mn.lk + mn.si;
       const logkC = logk - sumLg(mn.prod) + sumLg(mn.reac) - nw * logAw;
       const reac = [{ c: mn.c0, n: mn.name }, ...(follow ? mn.reac : aq(mn.reac))];
@@ -5798,10 +5794,7 @@
     }
     // A gas's dissolution: its activity is its partial pressure, and its log K the phase's at this temperature.
     for (const g of gases) {
-      const aq = (terms) => terms.filter((t) => t.n !== 'H2O');
-      const sumLg = (terms) => aq(terms).reduce((acc, t) => acc + t.c * lgOf(t.n), 0);
-      const nw = g.prod.filter((t) => t.n === 'H2O').reduce((acc, t) => acc + t.c, 0)
-        - g.reac.filter((t) => t.n === 'H2O').reduce((acc, t) => acc + t.c, 0);
+      const nw = watersOf(g.prod) - watersOf(g.reac);
       const logkC = g.lk - sumLg(g.prod) + sumLg(g.reac) - nw * logAw;
       const reac = [{ c: g.c0, n: g.name }, ...(follow ? g.reac : aq(g.reac))];
       const prod = follow ? g.prod : aq(g.prod);
@@ -5815,10 +5808,7 @@
     // A solid solution's member's dissolution: its log K the pure phase's at this temperature.
     for (const ss of solids) {
       for (const c of ss.comps) {
-        const aq = (terms) => terms.filter((t) => t.n !== 'H2O');
-        const sumLg = (terms) => aq(terms).reduce((acc, t) => acc + t.c * lgOf(t.n), 0);
-        const nw = c.prod.filter((t) => t.n === 'H2O').reduce((acc, t) => acc + t.c, 0)
-          - c.reac.filter((t) => t.n === 'H2O').reduce((acc, t) => acc + t.c, 0);
+        const nw = watersOf(c.prod) - watersOf(c.reac);
         const logkC = c.lk - sumLg(c.prod) + sumLg(c.reac) - nw * logAw;
         const reac = [{ c: c.c0, n: c.name }, ...(follow ? c.reac : aq(c.reac))];
         const prod = follow ? c.prod : aq(c.prod);
@@ -5831,7 +5821,6 @@
       }
     }
     for (const e of onEx) {
-      const aq = (terms) => terms.filter((t) => t.n !== 'H2O');
       const reac = follow ? e.left : aq(e.left);
       const prod = follow ? e.right : aq(e.right);
       lines.push({
@@ -5845,12 +5834,10 @@
     // coefficients folded in where the constants are conditional.
     for (const e of onSf) {
       if (e.master) continue;
-      const aq = (terms) => terms.filter((t) => t.n !== 'H2O');
-      const water = (terms) => terms.filter((t) => t.n === 'H2O').reduce((acc, t) => acc + t.c, 0);
-      const sumLg = (terms) => aq(terms).filter((t) => !sfMasters.has(t.n) && t.n !== e.species)
-        .reduce((acc, t) => acc + t.c * lgOf(t.n), 0);
-      const nw = water(e.right) - water(e.left);
-      const logkC = e.lk - sumLg(e.right) + sumLg(e.left) - nw * logAw;
+      // Of its aqueous partners only: the surface's own species have no activity coefficient here.
+      const sumLgAq = (terms) => sumLg(terms.filter((t) => !sfMasters.has(t.n) && t.n !== e.species));
+      const nw = watersOf(e.right) - watersOf(e.left);
+      const logkC = e.lk - sumLgAq(e.right) + sumLgAq(e.left) - nw * logAw;
       const reac = follow ? e.left : aq(e.left);
       const prod = follow ? e.right : aq(e.right);
       lines.push({
@@ -5945,10 +5932,7 @@
         const c0 = r.left[0].c;
         const reac = r.left.slice(1);
         const prod = r.right;
-        const aq = (terms) => terms.filter((t) => t.n !== 'H2O');
-        const sumLg = (terms) => aq(terms).reduce((acc, t) => acc + t.c * lgOf(t.n), 0);
-        const nw = prod.filter((t) => t.n === 'H2O').reduce((acc, t) => acc + t.c, 0)
-          - reac.filter((t) => t.n === 'H2O').reduce((acc, t) => acc + t.c, 0);
+        const nw = watersOf(prod) - watersOf(reac);
         const logkC = lk - sumLg(prod) + sumLg(reac) - nw * logAw;
         const left = [{ c: c0, n: phaseName.get(pk) }, ...(follow ? reac : aq(reac))];
         out.push(`${side(left)} <=> ${side(follow ? prod : aq(prod))}, `
@@ -6208,7 +6192,6 @@
     const lastAt = starts[Math.min(t.parts.length, starts.length) - 1];
     const close = /^[ \t]*(?:END|EOF)\b[^\n]*(?:\n|$)/im.exec(text.slice(lastAt));
     const upTo = close ? lastAt + close.index + close[0].length : text.length;
-    const n = cols.length;
     const head = ['cell_', 'time_', ...cols.map((c, i) => `v${i}_`)];
     const punch = `SELECTED_OUTPUT 98\n -reset false\nUSER_PUNCH 98\n -headings ${head.join(' ')}\n -start\n`
       + `10 PUNCH CELL_NO, TOTAL_TIME, ${cols.map((c) => c.punch).join(', ')}\n -end\n`;

@@ -6,15 +6,15 @@
    who uses it, and a long look at a run through PHREEQC leaves the page and
    the solver's worker free. The jobs are RtmPhreeqcEngine.handler's.
 
-   Version stamps: bump this file's OWN stamp, in rtm-ui.js, whenever the list
+   Version stamps: bump this file's OWN stamp, in rtm-ui-pq.js, whenever the list
    below changes -- a Worker does not inherit the page's cache-busting.
    ========================================================================== */
 importScripts(
   '../../vendors/phreeqc/phreeqc.js?v=20261117n',
   '../../vendors/phreeqc/phreeqc-dat.js?v=20261107',
   './facsimile-model.js?v=20261005',
-  './rtm-model.js?v=20261118c',
-  './rtm-phreeqc.js?v=20261123',
+  './rtm-model.js?v=20261208',
+  './rtm-phreeqc.js?v=20261208',
   './rtm-phreeqc-engine.js?v=20261117n',
 );
 

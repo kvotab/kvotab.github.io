@@ -5,7 +5,7 @@
    onmessage. Classic rather than a module because nothing here needs one and
    a classic worker starts in more browsers.
 
-   Version stamps: bump this file's OWN stamp, in rtm-ui.js, whenever the list
+   Version stamps: bump this file's OWN stamp, in rtm-ui-core.js, whenever the list
    below changes. A Worker does not inherit the page's cache-busting, so an
    entry whose imports moved on while its own URL did not is served from cache
    with the old list, and the page then offers solvers the worker has never
@@ -17,8 +17,8 @@ importScripts(
   './facsimile-solver.js?v=20261117l',
   './ode-julia.js?v=20261123',
   './facsimile-ode-julia.js?v=20261005',
-  './rtm-model.js?v=20261118c',
-  './rtm-worker.js?v=20261117p',
+  './rtm-model.js?v=20261208',
+  './rtm-worker.js?v=20261208',
 );
 
 self.onmessage = (ev) => self.handleRtmMessage(

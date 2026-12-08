@@ -8649,10 +8649,10 @@
    * concentrations of `outside`: nz + outside.length columns.
    */
   function reducedStateSit(rs, z, C, off, cell, outside, grad) {
-    const { sys, aq, naq, D, K, nK, nr, E, M, rel, useI, useL, iI, iL, mWater, withFixed, np, iP, mPot, nz } = rs;
+    const { sys, naq, D, K, nK, nr, E, M, rel, useI, useL, iI, iL, mWater, withFixed, np, iP, mPot, nz } = rs;
     const mLnK = reducedLnK(rs, cell);
     const { act, ns } = sys;
-    const { V, vOf, spOfAq, aqOfSp, fixedSp, onEx, onSf, iS } = rs.sit;
+    const { vOf, spOfAq, aqOfSp, fixedSp, onEx, onSf, iS } = rs.sit;
     const rows = act.sit.rows;
     const ex = act.ex;
     const sf = act.sf;
@@ -8838,7 +8838,7 @@
    */
   function reducedResidualSit(rs, z, C, off, totals, w, present, cell, outside, F, J, B) {
     const { sys, aq, naq, nK, nm, mins, useI, useL, iI, iL, nz, inTotals, np, iP } = rs;
-    const { nb, part, act } = sys;
+    const { nb, act } = sys;
     const { V, spOfAq, aqOfSp, iS } = rs.sit;
     const sit = act.sit;
     const nOut = outside.length;
@@ -9115,8 +9115,8 @@
    * relative to their size.
    */
   function reducedResidual(rs, z, C, off, totals, w, present, cell, outside, F, J) {
-    const { sys, aq, naq, K, nK, nm, mins, useI, useL, iI, iL, nz, kOf, dOf, E, inTotals, np, iP, mPot } = rs;
-    const { nb, part, act, lin, ns } = sys;
+    const { sys, aq, naq, nK, nm, mins, useI, useL, iI, iL, nz, kOf, dOf, E, inTotals, np, iP, mPot } = rs;
+    const { nb, part, act } = sys;
     const { I, low, L, sc } = reducedState(rs, z, C, off, cell);
     const { alpha, val, dG, hI, hL } = sc;
     if (J) for (let r = 0; r < nz; r++) J[r].fill(0);
@@ -9453,7 +9453,7 @@
    */
   function reducedSensitivity(rs, C, off, totals, w, present, cell, z, outside) {
     if (rs.sit) return reducedSensitivitySit(rs, C, off, totals, w, present, cell, z, outside);
-    const { sys, aq, naq, K, nK, nm, mins, useI, useL, iI, iL, nz, E, kOf, dOf, np, iP, mPot } = rs;
+    const { sys, aq, naq, nK, nm, mins, useI, useL, iI, iL, nz, E, kOf, dOf, np, iP, mPot } = rs;
     const { na, nb, part, act } = sys;
     const F = new Float64Array(nz);
     const J = Array.from({ length: nz }, () => new Float64Array(nz));
@@ -9757,34 +9757,6 @@
       const mr = M[r];
       for (let c = r + 1; c < n; c++) sum -= mr[c] * x[c];
       x[r] = sum / mr[r];
-    }
-    return x;
-  }
-
-  /** Gaussian elimination with partial pivoting; null when singular. */
-  function solveDense(A, rhs, n) {
-    const M = A.map((row) => Float64Array.from(row));
-    const x = Float64Array.from(rhs);
-    for (let col = 0; col < n; col++) {
-      let best = col;
-      for (let r = col + 1; r < n; r++) if (Math.abs(M[r][col]) > Math.abs(M[best][col])) best = r;
-      if (Math.abs(M[best][col]) < 1e-300) return null;
-      if (best !== col) {
-        const t = M[col]; M[col] = M[best]; M[best] = t;
-        const tv = x[col]; x[col] = x[best]; x[best] = tv;
-      }
-      const p = M[col][col];
-      for (let r = col + 1; r < n; r++) {
-        const f = M[r][col] / p;
-        if (!f) continue;
-        for (let c = col; c < n; c++) M[r][c] -= f * M[col][c];
-        x[r] -= f * x[col];
-      }
-    }
-    for (let r = n - 1; r >= 0; r--) {
-      let sum = x[r];
-      for (let c = r + 1; c < n; c++) sum -= M[r][c] * x[c];
-      x[r] = sum / M[r][r];
     }
     return x;
   }

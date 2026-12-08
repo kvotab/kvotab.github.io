@@ -548,6 +548,13 @@ opened and asks h5wasm -- the real library again, in the browser -- what it
 holds. That the tree shows `/Species` and that `f.get('/Species/H2').value` has
 values in it is the writer, the handoff and the browser all answering at once.
 
+Three parts of the page are files of their own, which rtm.html uses too: the
+sending of a file to the Data Browser (`rb-handoff-send.js`), the coloured copy
+of the text, painted a line at a time (`kvot-line-painter.js`), and which rows
+of the Solver section a method reads, with what the page says of it
+(`facsimile-solver-panel.js`). A change to one of them is checked by this
+test and by `../rtm/test-ui.py`.
+
 ## Solver notes that came out of these tests
 
 * The Newton system is solved in variables scaled by `max(|y|, atol/rtol)`.

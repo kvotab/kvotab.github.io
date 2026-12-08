@@ -1,0 +1,1018 @@
+/* ==========================================================================
+   RTM.HTML, THE PAGE: COMPILING AND RUNNING
+
+   The text compiled as it is typed, with what the compiler says of it and where
+   each name is used; the run, and what is drawn when it is back; the Jacobian
+   checked against finite differences, and its pattern drawn.
+   ========================================================================== */
+(function (ui) {
+  'use strict';
+
+  // What this file uses of the files before it.
+  const {
+    // rtm-ui-core.js
+    $, esc, listOf, state, TABS, saveState, request, methodRefusal, worksInline, inlineWarning, endWorker, repaint,
+    infoRefresh, setStatus, setProgress, timeUnit, fmtTime, fmtNumber, fmtPe, fmtMv, fmtLength, renderTimeIn,
+    // rtm-ui-solver.js
+    solverPayload, methodLabel,
+    // rtm-ui-charts.js
+    renderSeriesList, renderBeside, renderCells, renderProfileSpecies, renderGradSpecies, renderUnits, drawTime, drawEvery,
+    profilePlayer, drawProfile, drawGradient, asHeldWords,
+    // rtm-ui-composition.js
+    renderComp, drawComp, compPlayer,
+    // rtm-ui-diagrams.js
+    renderDg,
+    // rtm-ui-sweeps.js
+    renderSw,
+    // rtm-ui-fit.js
+    renderFit, renderFitShow, drawFit,
+    // rtm-ui-uncertainty.js
+    renderUn,
+    // rtm-ui-panel.js
+    showTab,
+    // rtm-ui-text.js
+    openExampleView, renderLineNumbers, showChanges,
+    // rtm-ui-phreeqc.js
+    pqRenderView,
+  } = ui;
+
+  /* ---------------------------------------------------------------------
+     Compiling
+     --------------------------------------------------------------------- */
+  let compileTimer = null;
+  function scheduleCompile(ms) {
+    clearTimeout(compileTimer);
+    compileTimer = setTimeout(() => compile(), ms);
+  }
+
+  async function compile() {
+    saveState();
+    // What has changed since the text was opened, as of this text.
+    showChanges();
+    const note = state.textNote ? ` ${state.textNote}` : '';
+    state.textNote = null;
+    try {
+      const reply = await request({ type: 'compile', text: state.text });
+      state.compiled = reply.model;
+      state.compileError = null;
+      renderFacts();
+      renderSeriesList();
+      renderCells();
+      renderUnits();
+      renderComp();
+      renderDg();
+      renderSw();
+      renderFit();
+      renderUn();
+      drawJacobianPattern();
+      const m = reply.model;
+      const warn = m.warnings.length ? ` ${m.warnings.length} warning${m.warnings.length > 1 ? 's' : ''}: ${m.warnings[0]}` : '';
+      if (!state.running) {
+        setStatus(`Compiled: ${m.nspecies} species, ${m.nreactions} reactions, ${m.cells} cell`
+          + `${m.cells === 1 ? '' : 's'} — ${m.states} equations, Jacobian with ${m.nnz} non-zeros `
+          + `(${(100 * m.density).toFixed(2)} % of the matrix). Ready to run.${warn}${note}`, 'ok');
+        linkLines($('rtmStatus'));
+      }
+      // The warnings one a line, a line of the text one names a link to it; a name thought mistyped, a fix for it.
+      $('rtmModelNote').replaceChildren(...m.warnings.map((w) => {
+        const li = document.createElement('li');
+        li.textContent = w;
+        linkLines(li);
+        const fix = (m.fixes || []).find((f) => w.startsWith(`Line ${f.line}: ${f.name} is used up`));
+        for (const to of fix ? fix.meant : []) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'rtm-fix';
+          b.dataset.onClick = 'rtm:fixName';
+          b.dataset.line = String(fix.line);
+          b.dataset.from = fix.name;
+          b.dataset.to = to;
+          b.textContent = `Change to ${to}`;
+          li.append(' ', b);
+        }
+        return li;
+      }));
+      $('rtmModelNote').hidden = !m.warnings.length;
+      renderLineNumbers();
+      infoRefresh();
+      return true;
+    } catch (e) {
+      state.compiled = null;
+      state.compileError = e;
+      renderFacts();
+      renderLineNumbers();
+      infoRefresh();
+      if (!state.running) {
+        setStatus(`The model does not compile: ${e.message}${note}`, 'error');
+        linkLines($('rtmStatus'));
+      }
+      return false;
+    }
+  }
+
+  /*
+    A LINE OF THE MODEL TEXT NAMED -- "Line 194: the charges do not balance",
+    "<DATA>, the table on line 5" -- in a warning under the text or in what
+    the status line says of the compile, a link to it: a click goes to the
+    line, scrolled into view a third of the way down the box, the whole line
+    selected and the keyboard in it.
+  */
+  const LINE_NAMED = /\b([Ll]ine) (\d+)\b/g;
+  function linkLines(el) {
+    const found = [];
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      LINE_NAMED.lastIndex = 0;
+      if (LINE_NAMED.test(node.data) && !node.parentElement.closest('button')) found.push(node);
+    }
+    for (const node of found) {
+      const frag = document.createDocumentFragment();
+      let last = 0;
+      // matchAll starts where the expression's last test left it.
+      LINE_NAMED.lastIndex = 0;
+      for (const m of node.data.matchAll(LINE_NAMED)) {
+        frag.append(node.data.slice(last, m.index));
+        const link = document.createElement('button');
+        link.type = 'button';
+        link.className = 'rtm-line-link';
+        link.dataset.onClick = 'rtm:goLine';
+        link.dataset.line = m[2];
+        link.textContent = m[0];
+        frag.append(link);
+        last = m.index + m[0].length;
+      }
+      frag.append(node.data.slice(last));
+      node.replaceWith(frag);
+    }
+  }
+
+  /*
+    A FIX OFFERED: a name a warning thinks mistyped changed, on its line, into
+    the one it may have meant -- every place the name stands as a name in the
+    line's equation, nothing else -- as if typed: the browser's own insertText,
+    so that Cmd+Z takes it back as it would a keystroke, and the text compiled
+    again as after any typing.
+  */
+  function fixName(line, from, to) {
+    const ta = $('rtmText');
+    const lines = ta.value.split('\n');
+    const text = lines[line - 1];
+    if (text === undefined) return;
+    // The equation: the line up to its first comma outside brackets.
+    let depth = 0;
+    let end = text.length;
+    for (let k = 0; k < text.length; k += 1) {
+      const ch = text[k];
+      if (ch === '(' || ch === '[' || ch === '{') depth += 1;
+      else if (ch === ')' || ch === ']' || ch === '}') depth -= 1;
+      else if (ch === ',' && depth === 0) { end = k; break; }
+    }
+    const eq = text.slice(0, end);
+    // Each word of it that is the name, a coefficient before it or not: 2Bx, 0.5 Bx.
+    const fixed = eq.replace(/\S+/g, (tok) => {
+      const m = /^((?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)?(.*)$/.exec(tok);
+      return m[2] === from ? `${m[1] || ''}${to}` : tok;
+    });
+    if (fixed === eq) {
+      setStatus(`${from} is not on line ${line} any more: the text has changed since the warning.`, 'warn');
+      return;
+    }
+    if (state.tab !== 'model') showTab('model');
+    let start = 0;
+    for (let i = 0; i < line - 1; i += 1) start += lines[i].length + 1;
+    ta.focus({ preventScroll: true });
+    ta.setSelectionRange(start, start + eq.length);
+    // As typed, for the browser's undo; where it will not, set, and said to the page as typing is.
+    if (!document.execCommand('insertText', false, fixed)) {
+      ta.setRangeText(fixed, start, start + eq.length, 'end');
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    // What changed, shown: the equation as it is now, selected, its line in view.
+    ta.setSelectionRange(start, start + fixed.length);
+    const lh = parseFloat(getComputedStyle(ta).lineHeight) || 18;
+    ta.scrollTop = Math.max(0, (line - 1) * lh - ta.clientHeight / 3);
+  }
+
+  /** Line n of the model text: on the Model tab, scrolled to, selected whole, the keyboard in it. */
+  function goLine(n) {
+    const ta = $('rtmText');
+    const lines = ta.value.split('\n');
+    if (!(n >= 1 && n <= lines.length)) return;
+    if (state.tab !== 'model') showTab('model');
+    let start = 0;
+    for (let i = 0; i < n - 1; i += 1) start += lines[i].length + 1;
+    ta.focus({ preventScroll: true });
+    ta.setSelectionRange(start, start + lines[n - 1].length);
+    const lh = parseFloat(getComputedStyle(ta).lineHeight) || 18;
+    ta.scrollTop = Math.max(0, (n - 1) * lh - ta.clientHeight / 3);
+  }
+
+  /*
+    WHERE A NAME IS USED: the name the caret is on -- a species, a parameter,
+    a table -- and every line that names it, said in words under the text,
+    each line a link that puts the caret on the name there. The lines are
+    marked beside the line numbers and, with the colouring on, the name in
+    the text itself, through the CSS Custom Highlight API: ranges over the
+    coloured copy, so that nothing in it is rewritten and it still lines up
+    with the text to the pixel. It is read from the text as it stands
+    (RtmModel.usesOf), so a text that does not compile is read too.
+
+    The line under the text keeps two lines' height, so that the text box
+    stays where it is as the caret goes from name to name: a kind of line
+    past USES_MANY lists its first USES_FIRST and "and 16 more", which lists
+    them all. A line whose rate reads a species is said only where the line
+    does not make it or use it up: every rate in a model like the built-in
+    one reads what its line uses up, and saying so would say each line twice.
+  */
+  const USES_MANY = 6;
+  const USES_FIRST = 4;
+  const USE_MARK = 'rtm-use';
+  /** What a line does with the name, in the order the sentence says it: [role, of one line, of several]. */
+  const USE_WORDS = {
+    species: [
+      ['listed', 'in the list of species on', 'in the list of species on'],
+      ['start', 'its starting amount set on', 'its starting amounts set on'],
+      ['added', 'added on', 'added on'],
+      ['made', 'made on', 'made on'],
+      ['usedUp', 'used up on', 'used up on'],
+      ['removed', 'removed on', 'removed on'],
+      ['both', 'on both sides of', 'on both sides of'],
+      ['twoWay', 'in the two-way reaction on', 'in the two-way reactions on'],
+      ['read', 'read by the rate on', 'read by the rates on'],
+      ['equilibrium', 'in the equilibrium on', 'in the equilibria on'],
+      ['phase', 'in the phase on', 'in the phases on'],
+      ['output', 'read by the output on', 'read by the outputs on'],
+      ['data', 'measured, in the data on', 'measured, in the data on'],
+      ['other', 'also on', 'also on'],
+    ],
+    parameter: [['set', 'set on', 'set on'], ['used', 'used on', 'used on']],
+    table: [['table', 'given on', 'given on'], ['used', 'read on', 'read on']],
+  };
+  // The roles that say a species does something, and what is said where it does none.
+  const USE_ACTS = ['added', 'made', 'usedUp', 'removed', 'both', 'twoWay', 'read', 'equilibrium', 'phase', 'output'];
+  const USE_IDLE = {
+    species: 'no line makes it, uses it up or reads it',
+    parameter: 'used on no line',
+    table: 'read on no line',
+  };
+  const USE_TERMS = ['added', 'made', 'usedUp', 'removed', 'both', 'twoWay'];
+
+  let usesNames = { text: null, names: null };   // the text's names, read again when the text changes
+  let usesNow = null;                             // what the line under the text shows: RtmModel.usesOf's
+  let usesDrawn = null;
+  let usesOpen = '';                              // kind|name whose lines are all listed
+  let usesFrame = 0;
+  state.useLines = new Set();                       // the lines marked beside the line numbers
+
+  /** Once a frame at most: the caret moves many times a frame while a selection is dragged. */
+  function scheduleUses() {
+    if (usesFrame) return;
+    usesFrame = requestAnimationFrame(() => { usesFrame = 0; showUses(); });
+  }
+
+  function showUses() {
+    const ta = $('rtmText');
+    const box = $('rtmUses');
+    if (!ta || !box || typeof RtmModel === 'undefined' || !RtmModel.usesOf) return;
+    const text = ta.value;
+    if (usesNames.text !== text) usesNames = { text, names: RtmModel.namesOf(text) };
+    const at = RtmModel.nameAt(text, ta.selectionStart, ta.selectionEnd, usesNames.names);
+    usesNow = at ? RtmModel.usesOf(text, at.name, at.kind) : null;
+    // All of a name's lines stay listed while the caret stays on it.
+    if (!usesNow || usesOpen !== `${usesNow.kind}|${usesNow.name}`) usesOpen = '';
+    const here = text.slice(0, ta.selectionStart).split('\n').length;
+    const key = usesNow ? `${usesNow.kind}|${usesNow.name}|${usesOpen === `${usesNow.kind}|${usesNow.name}`}|${here}|`
+      + usesNow.places.map((p) => `${p.line}:${p.start}`).join(',') : '';
+    if (key !== usesDrawn) {
+      usesDrawn = key;
+      drawUses(box, usesNow, here);
+    }
+    const lines = new Set(usesNow ? usesNow.places.map((p) => p.line) : []);
+    if (lines.size !== state.useLines.size || [...lines].some((l) => !state.useLines.has(l))) {
+      state.useLines = lines;
+      renderLineNumbers();
+    }
+    markUses(usesNow);
+  }
+
+  /** The sentence under the text: the name, then what each kind of line does with it, each line a link. */
+  function drawUses(box, uses, here) {
+    box.replaceChildren();
+    if (!uses) {
+      box.textContent = 'Put the cursor on a name to see where it is used.';
+      return;
+    }
+    const name = document.createElement('strong');
+    name.textContent = uses.name;
+    box.append(name, ' — ');
+    const open = usesOpen === `${uses.kind}|${uses.name}`;
+    const terms = new Set(USE_TERMS.flatMap((r) => uses.roles[r] || []));
+    let said = 0;
+    for (const [role, one, several] of USE_WORDS[uses.kind]) {
+      let lines = uses.roles[role] || [];
+      if (role === 'read' && uses.kind === 'species') lines = lines.filter((l) => !terms.has(l));
+      if (!lines.length) continue;
+      if (said) box.append(' · ');
+      said += 1;
+      box.append(`${lines.length === 1 ? one : several} `);
+      if (lines.length === 1) {
+        box.append(useLink(lines[0], `line ${lines[0]}`, here));
+        continue;
+      }
+      box.append('lines ');
+      const shown = open || lines.length <= USES_MANY ? lines : lines.slice(0, USES_FIRST);
+      shown.forEach((l, i) => {
+        if (i) box.append(i === shown.length - 1 && shown.length === lines.length ? ' and ' : ', ');
+        box.append(useLink(l, String(l), here));
+      });
+      if (shown.length < lines.length) {
+        const more = document.createElement('button');
+        more.type = 'button';
+        more.className = 'rtm-line-link';
+        more.dataset.onClick = 'rtm:usesMore';
+        more.textContent = `${lines.length - shown.length} more`;
+        box.append(' and ', more);
+      }
+    }
+    const acts = uses.kind === 'species' ? USE_ACTS : ['used'];
+    if (!acts.some((r) => (uses.roles[r] || []).length)) box.append(said ? ' · ' : '', USE_IDLE[uses.kind]);
+  }
+
+  /** A line the name is on, as a link that puts the caret on the name there; the caret's own line in bold. */
+  function useLink(line, label, here) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = line === here ? 'rtm-line-link here' : 'rtm-line-link';
+    b.dataset.onClick = 'rtm:goUse';
+    b.dataset.line = String(line);
+    b.textContent = label;
+    return b;
+  }
+
+  /** The name on line n, selected, the keyboard in the text; scrolled to only where the line is out of view. */
+  function goUse(n) {
+    const ta = $('rtmText');
+    const p = usesNow && usesNow.places.find((q) => q.line === n);
+    if (!p) { goLine(n); return; }
+    const lines = ta.value.split('\n');
+    let start = 0;
+    for (let i = 0; i < n - 1; i += 1) start += lines[i].length + 1;
+    if (state.tab !== 'model') showTab('model');
+    ta.focus({ preventScroll: true });
+    ta.setSelectionRange(start + p.start, start + p.end);
+    const lh = parseFloat(getComputedStyle(ta).lineHeight) || 18;
+    const pad = parseFloat(getComputedStyle(ta).paddingTop) || 0;
+    const top = pad + (n - 1) * lh;
+    if (top < ta.scrollTop || top + lh > ta.scrollTop + ta.clientHeight) {
+      ta.scrollTop = Math.max(0, (n - 1) * lh - ta.clientHeight / 3);
+    }
+    scheduleUses();
+  }
+
+  /** The name marked wherever it stands in the coloured copy: none where the colouring is off or the API missing. */
+  function markUses(uses) {
+    if (typeof Highlight !== 'function' || typeof CSS === 'undefined' || !CSS.highlights) return;
+    const code = $('rtmHighlight') && $('rtmHighlight').firstElementChild;
+    const ranges = [];
+    if (uses && state.syntax && code) {
+      for (const p of uses.places) {
+        const el = code.children[p.line - 1];
+        const r = el && textRange(el, p.start, p.end);
+        if (r) ranges.push(r);
+      }
+    }
+    if (ranges.length) CSS.highlights.set(USE_MARK, new Highlight(...ranges));
+    else CSS.highlights.delete(USE_MARK);
+  }
+
+  /** A range over characters start to end of an element's text, across the spans the colouring split it into. */
+  function textRange(el, start, end) {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const r = document.createRange();
+    let pos = 0;
+    let begun = false;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const len = node.data.length;
+      if (!begun && start < pos + len) { r.setStart(node, start - pos); begun = true; }
+      if (begun && end <= pos + len) { r.setEnd(node, end - pos); return r; }
+      pos += len;
+    }
+    return null;
+  }
+
+  /*
+    THE MODEL'S OWN DESCRIPTION: the comment its text begins with, before
+    anything else in it. Its first line with words, written ## -- as
+    MATLAB's %% starts a cell -- is its title, a rule of = or - before it
+    left aside. Its lines run together into paragraphs, a line of only #
+    between them; a line indented further than the rest -- a table of
+    reactions, a formula -- keeps its line and its spacing; a rule of = or -
+    alone, which only draws a box, is left out. { title, blocks: [{ pre,
+    text }] }, empty where the text does not begin with a comment.
+  */
+  function modelAbout(text) {
+    const raws = [];
+    for (const raw of String(text || '').split(/\r?\n/)) {
+      if (!raws.length && !raw.trim()) continue;
+      if (!/^\s*#/.test(raw)) break;
+      raws.push(raw);
+    }
+    let title = '';
+    let words = false;
+    const lines = [];
+    for (const raw of raws) {
+      const [, hashes, rest] = /^\s*(#+)(.*)$/.exec(raw);
+      if (!rest.trim() || /^\s*([=\-*_~#+])\1{2,}\s*$/.test(rest)) { lines.push(''); continue; }
+      if (!words && hashes.length >= 2) { title = rest.trim(); words = true; continue; }
+      words = true;
+      lines.push(rest.replace(/\s+$/, ''));
+    }
+    // The comment's own margin, the least indent of its words: a line indented further is a table's.
+    const indents = lines.filter((l) => l.trim()).map((l) => /^ */.exec(l)[0].length);
+    const margin = indents.length ? Math.min(...indents) : 0;
+    const blocks = [];
+    let cur = null;
+    for (const l of lines) {
+      if (!l.trim()) { cur = null; continue; }
+      const body = l.slice(margin);
+      const pre = /^\s/.test(body);
+      if (!cur || cur.pre !== pre) { cur = { pre, lines: [] }; blocks.push(cur); }
+      cur.lines.push(pre ? body : body.trim());
+    }
+    return {
+      title,
+      blocks: blocks.map((bl) => {
+        if (!bl.pre) return { pre: false, text: bl.lines.join(' ') };
+        // A table starts at its own left edge.
+        const cut = Math.min(...bl.lines.map((l) => /^ */.exec(l)[0].length));
+        return { pre: true, text: bl.lines.map((l) => l.slice(cut)).join('\n') };
+      }),
+    };
+  }
+
+  /*
+    A long description is folded after its first paragraph, More opening the
+    rest; a first paragraph that is long itself, after its first sentences.
+    Long: more than ABOUT_LONG characters, the title aside. Folded, a long
+    first paragraph shows its sentences up to ABOUT_LEAD characters, one at
+    least -- cut at a word, with an ellipsis, only where that one is longer
+    than ABOUT_LONG. Opened, it stays open until another description comes.
+  */
+  const ABOUT_LONG = 300;
+  const ABOUT_LEAD = 200;
+  let aboutOpen = false;
+  let aboutKey = '';
+  function aboutLead(text) {
+    const ends = [];
+    const re = /[.!?]["')\]]*(?=\s+["'(<A-Z0-9]|$)/g;
+    for (let m = re.exec(text); m; m = re.exec(text)) ends.push(m.index + m[0].length);
+    const within = ends.filter((e) => e <= ABOUT_LEAD);
+    if (within.length) return text.slice(0, within[within.length - 1]);
+    if (ends.length && ends[0] <= ABOUT_LONG) return text.slice(0, ends[0]);
+    const at = text.lastIndexOf(' ', ABOUT_LEAD);
+    return `${text.slice(0, at > 0 ? at : ABOUT_LEAD)}…`;
+  }
+
+  function renderAbout() {
+    const box = $('rtmAbout');
+    const { title, blocks } = modelAbout(state.text);
+    const key = [title, ...blocks.map((bl) => bl.text)].join('\n');
+    if (key !== aboutKey) { aboutKey = key; aboutOpen = false; }
+    const long = blocks.reduce((n, bl) => n + bl.text.length, 0) > ABOUT_LONG;
+    const first = blocks[0];
+    const shown = !long || aboutOpen ? blocks
+      : [first.pre || first.text.length <= ABOUT_LONG ? first : { pre: false, text: aboutLead(first.text) }];
+    const els = [];
+    if (title) {
+      const h = document.createElement('p');
+      h.className = 'rtm-about-title';
+      h.textContent = title;
+      els.push(h);
+    }
+    for (const bl of shown) {
+      const el = document.createElement(bl.pre ? 'pre' : 'p');
+      el.textContent = bl.text;
+      els.push(el);
+    }
+    if (long) {
+      const more = document.createElement('button');
+      more.type = 'button';
+      more.className = 'rtm-more rtm-about-more';
+      more.dataset.onClick = 'rtm:aboutMore';
+      more.setAttribute('aria-expanded', String(aboutOpen));
+      more.textContent = aboutOpen ? 'Less' : 'More';
+      els.push(more);
+    }
+    box.replaceChildren(...els);
+    box.hidden = !els.length;
+  }
+
+  /*
+    WHAT THE PAGE SOLVES, said from the compiled model a sentence at a
+    time: a batch, or a column and the rock behind it, and for how long; the
+    species and the reactions with a rate law; what moves, and through which
+    ends; the relations held at equilibrium and how, between activities or
+    concentrations, with exchangers, surfaces, the electron, a gas, solid
+    solutions; the temperature; parameters, tables, what is read at the
+    clock; and how many equations that makes.
+  */
+  function renderFacts() {
+    renderAbout();
+    const el = $('rtmFacts');
+    const m = state.compiled;
+    if (!m) { el.textContent = state.compileError ? 'Does not compile; see the Model tab.' : 'Not compiled yet.'; return; }
+    const s = m.settings;
+    const count = (n, one, many) => `${n} ${n === 1 ? one : many || `${one}s`}`;
+    const say = [];
+    const tend = fmtTime(s.TEND);
+    if (m.transport) {
+      // The layout in words: its kind, the number that shapes it, and a pinned surface layer when there is one.
+      const g = m.grid || { kind: s.GRID };
+      const shape = g.kind === 'log' ? `on a log grid, the last cell ${g.ratio}× the first`
+        : g.kind === 'powerlaw' ? `on a power-law grid, exponent ${g.power}`
+          : g.kind === 'faces' ? 'its faces as given' : g.kind === 'linear' ? 'evenly spaced' : `on a ${g.kind} grid`;
+      say.push(`A column of ${count(m.fracture, 'cell')} over ${fmtLength(m.length != null ? m.length : s.LENGTH)}, ${shape}`
+        + `${g.surface > 0 ? `, the first a surface layer ${g.surface} m thick` : ''}, run for ${tend}.`);
+    } else {
+      say.push(`A batch, one well-mixed water, run for ${tend}.`);
+    }
+    say.push(`${count(m.nspecies, 'species', 'species')} and ${m.nreactions ? count(m.nreactions, 'reaction') : 'no reactions'} `
+      + 'with a rate law.');
+    if (m.transport) {
+      if (m.matrix) {
+        // How the layers came out: the first, how they grow, and why the first is what it is -- the thing a reader most
+        // needs to see of a layout worked out for them.
+        const x = m.matrix;
+        const why = { matched: 'worked out from the path', e: 'FARFCOMP’s rule', given: 'MATRIX_FIRST' }[x.rule] || '';
+        say.push(`Behind each cell, rock in ${count(x.n, 'matrix layer')} to ${x.total} m, ${x.grid}: the first `
+          + `${fmtLength(x.thickness[0])}${why ? ` (${why})` : ''}${x.n > 1 ? `, growing by ${x.ratio.toFixed(3)}` : ''}; `
+          + `porosity ${x.porosity}, ${fmtNumber(x.aw)} m² of wall per m³ of water.`);
+        say.push(x.enters.length ? `${listOf(x.enters)} enter${x.enters.length === 1 ? 's' : ''} the rock.`
+          : 'Nothing enters the rock.');
+      }
+      const moves = [];
+      if (s.DIFFUSION) {
+        moves.push(`${s.DIFFUSION === 2 ? 'Nernst-Planck diffusion' : 'diffusion'}`
+          + `${s.DIFFUSION_GRADIENT === 'activity' ? ' down the activities' : ''}`);
+      }
+      if (s.ADVECTION && s.VELOCITY) {
+        moves.push(`${s.ADVECTION_SCHEME === 'limited' ? 'limited ' : ''}advection at ${fmtNumber(s.VELOCITY)} m/${timeUnit().symbol}`
+          + (m.travelTime ? `, a travel time of ${fmtTime(m.travelTime)}` : ''));
+      }
+      say.push(moves.length ? `Transport by ${moves.join(' and ')}${s.PECLET > 0 && s.ADVECTION ? `; Peclet number ${s.PECLET}` : ''}.`
+        : 'Nothing moves between the cells.');
+      // Each end by its name and what it does, in a few words.
+      const does = {
+        dirichlet: 'held at what it is given', neumann: 'nothing crosses it', robin: 'the flow carries in what it is given',
+        free: 'the flow takes what it takes', 'semi-infinite': 'the column goes on past it',
+        reservoir: 'a well-mixed water of its own, which reacts',
+      };
+      say.push(`The left end is ${s.LEFT}${does[s.LEFT] ? `: ${does[s.LEFT]}` : ''}.`);
+      say.push(`The right end is ${s.RIGHT}${does[s.RIGHT] ? `: ${does[s.RIGHT]}` : ''}`
+        + `${m.extra ? `, in ${count(m.extra.n, 'more cell')}` : ''}.`);
+    }
+    if (m.nequilibria) {
+      const n = m.nequilibria;
+      const h = m.heldEquilibria;
+      const a = m.activity;
+      say.push(`${count(n, 'relation')} at equilibrium, which conserve${n === 1 ? 's' : ''} ${count(m.nconserved, 'total')}.`);
+      if (m.speciated) {
+        say.push(`The water is brought to equilibrium before the run starts, in ${count(m.speciated.iterations, 'iteration')}.`);
+      }
+      if (h) {
+        say.push(`${h.relations === n ? (n === 1 ? 'It is' : 'All are') : `${h.relations} are`} held exactly at every step of `
+          + `the run: ${count(h.species, 'species', 'species')} worked out from the totals in every cell`
+          + `${h.minerals ? `, ${count(h.minerals, 'mineral')} at saturation while there is any` : ''}`
+          // MINERALS = complementarity: all of them, or some, held by one equation with no events.
+          + `${h.complementarity ? (h.complementarity === h.minerals ? `, held by complementarity with no events`
+            : `, ${h.complementarity} of them held by complementarity with no events`) : ''}.`);
+      }
+      if (a) {
+        const name = { davies: 'Davies', sit: 'SIT', pitzer: 'Pitzer', llnl: 'LLNL’s B-dot' }[a.kind] || 'Debye–Hückel';
+        const own = [
+          ...(a.kind === 'sit' ? [`${count(a.sit, 'pair')} in <SIT>`] : []),
+          ...(a.kind === 'pitzer' && a.pitzer ? [`${count(a.pitzer.params, 'parameter')} in <PITZER>`
+            + `${a.pitzer.macinnes ? ', MacInnes scaled' : ''}`] : []),
+        ];
+        // Volumes that correct no log K say so, unless <CONDUCTANCE> makes the density of them.
+        const vol = !a.volumes || (a.volumes.idle && a.conductance) ? ''
+          : a.volumes.idle ? '; log K at 1 atm: the molar volumes in <VOLUMES> correct nothing'
+            : `; log K at the pressure from ${count(a.volumes.given, 'molar volume')} in <VOLUMES>`;
+        say.push(`The relations hold between activities, by ${name} at `
+          + `${typeof a.temperature === 'number' ? `${a.temperature}\u00a0°C` : 'each cell’s temperature'}, for ${count(a.ions, 'ion')}`
+          + `${own.length ? `, with ${own.join(', ')}` : ''}${vol}.`);
+        if (a.conductance) say.push('The conductance, the density and the viscosity come from <CONDUCTANCE>.');
+      } else {
+        say.push('The relations hold between concentrations: no activity coefficients.');
+      }
+      if (m.exchange) {
+        say.push(`${count(m.exchange.species, 'species', 'species')} on the exchanger${m.exchange.exchangers.length === 1 ? ''
+          : 's'} ${m.exchange.exchangers.join(', ')}, by Gaines–Thomas.`);
+      }
+      if (m.surface) {
+        const pots = (m.surface.potentials || []).map((pp) => `${pp.plane !== null && pp.plane !== undefined
+          ? `CD-MUSIC's plane ${pp.plane} ` : 'the double layer\'s '}potential ${pp.name}${pp.psi ? ` at ${fmtMv(pp.psi)} to start with` : ''}`);
+        say.push(`${count(m.surface.species, 'species', 'species')} on ${m.surface.sites.length === 1 ? 'a surface'
+          : `${m.surface.sites.length} kinds of surface site`} (${m.surface.sites.join(', ')}), each with its fraction of the `
+          + `sites for its activity${pots.length ? `; ${pots.join(', ')}` : ''}.`);
+      }
+      if (m.redox) {
+        say.push(`${count(m.redox.relations, 'relation')} tied to the electron ${m.redox.name}`
+          + `${m.redox.pe ? `, pe ${fmtPe(m.redox.pe)} ${m.redox.fixed ? 'held' : 'at the start'}` : ''}.`);
+      }
+      if (m.gas) {
+        say.push(`${m.gas.species.join(', ')} in a gas phase ${m.gas.fixed === 'volume'
+          ? `of ${fmtNumber(m.gas.volume)} L to each kg of water, each gas at n R T/V${m.gas.follows
+            ? ', the water at the pressure of them all as it goes' : ''}`
+          : `at ${fmtNumber(m.gas.pressure)} atm, a bubble while the water holds its gases at that between them`}.`);
+      }
+      for (const ss of m.solidSolutions || []) {
+        say.push(`The solid solution ${ss.name} (${ss.members.join(', ')}), ${ss.binary
+          ? `a0 ${fmtNumber(ss.binary.a0)} and a1 ${fmtNumber(ss.binary.a1)} at 25 °C${ss.binary.gap ? ', a miscibility gap' : ''}`
+          : 'ideal'}, there while the water is saturated in it.`);
+      }
+    }
+    // The water taken away, or added (EVAPORATION): what is left of it at the end, and what that does to the rest -- of a
+    // water with no relation at equilibrium as of one with them; the minerals named where the model has any.
+    if (m.evaporation) {
+      const E = m.evaporation;
+      const tu = timeUnit();
+      const left = 1 - E * ((m.settings && m.settings.TEND) || 0);
+      say.push(`The water ${E > 0 ? 'taken away' : 'added'} at ${fmtNumber(Math.abs(E))} kg to each kg there was at the start `
+        + `in each ${tu.name}, ${fmtNumber(left)} kg of it left at the end: everything in it ${E > 0 ? 'concentrates' : 'is diluted'} `
+        + `as it goes${m.minerals ? ', the minerals with it' : ''}.`);
+    }
+    // The temperature, where it goes with the cell or the time, and the log K that follow it.
+    const T = m.temperature;
+    if (T && (T.varies || T.relations || T.phases)) {
+      // A number and its unit kept on one line.
+      const range = T.start ? (T.start[0] === T.start[1] ? `${fmtNumber(T.start[0])}\u00a0°C`
+        : `${fmtNumber(T.start[0])} to ${fmtNumber(T.start[1])}\u00a0°C`) : '';
+      const how = !T.varies ? `${fmtNumber(T.given)}\u00a0°C`
+        : `${T.given}: ${range}${T.cells ? ' from cell to cell' : ''}`
+          + `${T.clock ? `${T.cells ? ', ' : ' '}at the start, and it goes with time` : ''}`;
+      const k = T.relations + T.phases;
+      say.push(`The temperature is ${how}${k ? `; ${k} log K ${k === 1 ? 'follows' : 'follow'} it, by dH or an analytic `
+        + 'expression' : ''}.`);
+    }
+    // The unit labels follow the model: a run in years should not be asked
+    // for a "from" time in seconds.
+    const u = timeUnit();
+    $('rtmTendUnit').textContent = u.clock ? `${u.plural}, on the model's clock; blank uses TEND from the text`
+      : `${u.plural}, or with a unit; blank uses TEND from the text`;
+    $('rtmHmaxUnit').textContent = `${u.plural}; 0: a tenth of the run for the NDF, no limit for the ports`;
+    $('rtmH0Unit').textContent = `${u.plural}; 0: chosen from the derivative at the start`;
+    // The charts' time: in the model's unit, or in pore volumes where the water flows; each "from" in it.
+    renderTimeIn();
+    if (m.nparameters) say.push(`${count(m.nparameters, 'parameter')}: ${m.parameters.join(', ')}.`);
+    if (m.tables && m.tables.length) say.push(`${count(m.tables.length, 'table')}: ${m.tables.join(', ')}.`);
+    // A release history, or anything else a rate law reads at the clock, and
+    // the corners the run is started again at so that none is stepped over.
+    if (m.clockTables && m.clockTables.length) {
+      const corners = m.breaks - (m.inflowBreaks || 0);
+      say.push(`Read at the clock: ${listOf(m.clockTables.map((c) => c.name))}`
+        + (corners > 0 ? `, the run started again at ${count(corners, 'corner')} up to TEND` : '') + '.');
+    }
+    // The water at the left end as <INFLOW> changes it: where, and that the run is started again there.
+    if (m.inflowWaters && m.inflowWaters.length > 1) {
+      const at = m.inflowWaters.slice(1).map((w) => fmtTime(w.from));
+      say.push(`The water at the left end changes at ${listOf(at)} (<INFLOW>), the run started again there.`);
+    }
+    // A species held in some cells only; one held everywhere is in its line.
+    for (const h of m.held || []) {
+      const c = h.cells;
+      const contiguous = c.every((v, k) => k === 0 || v === c[k - 1] + 1);
+      const where = c.length === 1 ? `cell ${c[0]}`
+        : contiguous ? `cells ${c[0]}–${c[c.length - 1]}` : `${c.length} cells`;
+      say.push(`${h.species} is held in ${where}.`);
+    }
+    if (m.anyMass) say.push('A mass matrix is in force.');
+    say.push(`${count(m.states, 'equation')} to solve, with ${count(m.nnz, 'non-zero')} in their Jacobian.`);
+    el.replaceChildren(...say.map((t) => {
+      const p = document.createElement('p');
+      p.textContent = t;
+      return p;
+    }));
+  }
+
+  /* ---------------------------------------------------------------------
+     Running
+     --------------------------------------------------------------------- */
+  async function run() {
+    if (state.running) return;
+    let solver;
+    try { solver = solverPayload(); } catch (e) { setStatus(e.message, 'error'); return; }
+    const refusal = methodRefusal(solver.method);
+    if (refusal) { setStatus(refusal, 'error'); return; }
+    /*
+      A compile is scheduled a moment after the last keystroke, and run()
+      compiles anyway. Leaving the scheduled one to fire meant it landed after
+      the run had finished and replaced "Done in 0.6 s ..." with "Compiled:
+      ...", which reads as though nothing had been run at all. Cancelled here
+      rather than first, so that a run refused above leaves it to fire.
+    */
+    clearTimeout(compileTimer);
+    if (!(await compile())) return;
+
+    // What this run was given, kept for the HDF5 file: the panel can be
+    // changed while a run is going, and the file must say what was solved.
+    state.ran = { solver, text: state.text };
+
+    state.running = true;
+    $('rtmRun').disabled = true;
+    $('rtmVerify').disabled = true;
+    $('rtmStop').disabled = false;
+    setProgress(0);
+    setStatus(`Running ${methodLabel()}…${inlineWarning()}`);
+    // Inline, the run blocks everything that follows, so the bar and the line
+    // above it have to reach the screen first or they never appear at all.
+    if (worksInline()) await repaint();
+    const started = Date.now();
+    try {
+      const reply = await request({ type: 'run', text: state.text, solver }, (p) => {
+        setProgress(p.frac);
+        setStatus(`Running ${methodLabel()}: ${fmtTime(p.t)} of ${fmtTime(p.tend)}, `
+          + `${p.nsteps.toLocaleString()} steps`);
+      });
+      state.result = reply;
+      afterRun(reply, Date.now() - started);
+    } catch (e) {
+      if (e.partial) { state.result = e.partial; afterRun(e.partial, Date.now() - started, true); }
+      setProgress(null);
+      setStatus(`The run failed: ${e.message}`, 'error');
+    } finally {
+      state.running = false;
+      $('rtmRun').disabled = false;
+      $('rtmVerify').disabled = false;
+      $('rtmStop').disabled = true;
+    }
+  }
+
+  function afterRun(reply, ms, partial) {
+    setProgress(null);
+    profilePlayer.stop();
+    compPlayer.stop();
+    // A check is of the run it checked.
+    state.checkNow = null;
+    state.compiled = reply.model;
+    // A look at the run before this one, through PHREEQC, stays on its tab and says which run it is.
+    state.runNumber++;
+    renderFacts();
+    renderBeside();
+    infoRefresh();
+    renderSeriesList();
+    renderCells();
+    renderProfileSpecies();
+    renderGradSpecies();
+    renderUnits();
+    renderComp();
+    renderDg();
+    renderSw();
+    renderFit();
+    renderUn();
+    drawTime();
+    drawProfile();
+    drawGradient();
+    drawComp();
+    // The run against what was measured, where it is open; else when its tab is shown.
+    if (state.tab === 'fit') drawFit();
+    else renderFitShow();
+    pqRenderView();
+    if (partial) return;
+    openExampleView();
+    const st = reply.stats || {};
+    /*
+      A fixed species is held at the value it was given, because its row in
+      both the right-hand side and the Jacobian is exactly zero and so its
+      answer is that value. The solver still leaves round-off in it -- about
+      1e-13 on the built-in model -- which the worker writes back out. That is
+      arithmetic, not chemistry, and worth a word only if it is ever big
+      enough to be something else.
+    */
+    const drift = reply.heldDrift > 1e-8
+      ? ` A fixed species moved by ${reply.heldDrift.toExponential(1)} before being held, `
+        + 'which is more than round-off: check the tolerances.'
+      : '';
+    // The switching solvers say which of their methods took the steps; an
+    // explicit method, and FBDF by GMRES, factorise nothing.
+    const methods = methodSteps(st);
+    const matrix = !st.ndecomps ? 'no iteration matrix'
+      : st.lu === 'refactor' ? 'sparse LU keeping its pivots' : st.sparse ? 'sparse LU' : 'dense LU';
+    // Started again at the corners of a table read at the clock: said, since
+    // it is what a run with a release history spends its first steps on.
+    // Where <INFLOW> changes the water at the left end, there too.
+    const inflowChanges = reply.model && reply.model.inflowWaters ? reply.model.inflowWaters.length - 1 : 0;
+    const anyTables = !!(reply.model && reply.model.clockTables && reply.model.clockTables.length);
+    const restarts = !st.breaks ? ''
+      : !inflowChanges ? `, started again at ${st.breaks.toLocaleString()} table corner${st.breaks === 1 ? '' : 's'}`
+        : `, started again at ${st.breaks.toLocaleString()} time${st.breaks === 1 ? '' : 's'} where ${anyTables
+          ? 'a table turns or ' : ''}the water at the left end changes`;
+    // Minerals held at saturation: when one dissolved away or precipitated,
+    // the run stopped there and went on; the first and the last are named.
+    const ev = reply.events || [];
+    const said = (e) => `${e.what} at ${fmtTime(e.t)}`;
+    const minerals = !ev.length ? ''
+      : ev.length === 1 ? ` ${said(ev[0])}.`
+        : ` ${ev.length.toLocaleString()} mineral changes, from “${said(ev[0])}” to “${said(ev[ev.length - 1])}”.`;
+    // A mineral shown as the run did not hold it: said, and the line marked.
+    const unheld = asHeldWords(reply);
+    setStatus(`Done in ${(ms / 1000).toFixed(2)} s — ${(st.nsteps || 0).toLocaleString()} steps `
+      + `(${(st.nfailed || 0).toLocaleString()} rejected)${methods ? `: ${methods}` : ''}${restarts}, ${reply.n.toLocaleString()} points kept, `
+      + `${matrix}.${minerals}${drift}${unheld ? ` ${unheld}` : ''}`, drift || unheld ? 'warn' : 'ok');
+  }
+
+  /**
+   * The switching solvers' account of a run, in words: which of their
+   * methods took how many of the steps, and how often they changed between
+   * them -- "Vern7 11 steps, NDF 1874; 1 switch". facsimile.html and
+   * Kompartment say it the same way. Null for every other method.
+   */
+  function methodSteps(st) {
+    if (!st || !st.stepsBy) return null;
+    const parts = Object.entries(st.stepsBy).map(([name, k], i) => `${name} ${k.toLocaleString()}${i === 0 ? ` step${k === 1 ? '' : 's'}` : ''}`);
+    const sw = st.switches || 0;
+    return `${parts.join(', ')}; ${sw} switch${sw === 1 ? '' : 'es'}`;
+  }
+
+  function stop() {
+    if (!state.running && !state.dgBusy && !state.dgBoundsAsked && !state.dgLadderAsked) return;
+    endWorker();
+    state.running = false;
+    // A sweep or a diagram stopped with the worker: what waited on it never hears, so its buttons come back here.
+    state.swBusy = false;
+    state.dgBusy = false;
+    // Boundaries stopped are not asked for again: the map stays as its points.
+    if (state.dgBoundsAsked) state.dgBoundsAsked.res.bounds.set(state.dgBoundsAsked.sig, null);
+    state.dgBoundsAsked = null;
+    if (state.dgLadderAsked) state.dgLadderAsked.kept.set(state.dgLadderAsked.sig, null);
+    state.dgLadderAsked = null;
+    state.fitBusy = false;
+    state.unBusy = false;
+    // A check stopped is not made: Check the run comes back under the table.
+    const checked = state.checkBusy;
+    state.checkBusy = null;
+    if (checked) drawEvery(state.result);
+    $('rtmSwGo').disabled = false;
+    $('rtmDgGo').disabled = false;
+    $('rtmFitGo').disabled = false;
+    $('rtmUnGo').disabled = false;
+    $('rtmRun').disabled = false;
+    $('rtmVerify').disabled = false;
+    $('rtmStop').disabled = true;
+    setProgress(null);
+    setStatus('Stopped.');
+  }
+
+  /* ---------------------------------------------------------------------
+     Checking the Jacobian
+     --------------------------------------------------------------------- */
+  async function verify() {
+    if (state.running) return;
+    setStatus('Checking the Jacobian…');
+    try {
+      const reply = await request({ type: 'verify', text: state.text });
+      state.verify = reply;
+      showTab('jacobian');
+      renderVerify();
+      const bad = reply.checks.reduce((a, c) => a + c.ndiscrepancies, 0);
+      setStatus(bad
+        ? `${bad} entr${bad === 1 ? 'y' : 'ies'} disagree with a difference; see the Jacobian tab.`
+        : 'The Jacobian agrees with a central difference everywhere it can be measured.',
+      bad ? 'error' : 'ok');
+    } catch (e) {
+      setStatus(`The check failed: ${e.message}`, 'error');
+    }
+  }
+
+  function renderVerify() {
+    const el = $('rtmVerifyOut');
+    const v = state.verify;
+    if (!v) { el.innerHTML = ''; return; }
+    const rows = v.checks.map((c) => {
+      const head = `<p><strong>${esc(c.label)}</strong>: ${c.checked.toLocaleString()} entries `
+        + `compared, ${c.ndiscrepancies} disagreed`
+        + (c.unresolvable ? `, ${c.unresolvable.toLocaleString()} too small beside the largest in `
+          + 'their column for a difference to measure' : '') + '.</p>';
+      if (!c.ndiscrepancies) return head;
+      const body = c.discrepancies.map((d) => `<tr><td>${esc(d.row)}</td><td>${esc(d.col)}</td>`
+        + `<td>${d.analytic.toExponential(4)}</td><td>${d.numeric.toExponential(4)}</td></tr>`).join('');
+      return `${head}<table><thead><tr><th>d f[..]</th><th>/ d[..]</th><th>analytic</th>`
+        + `<th>differenced</th></tr></thead><tbody>${body}</tbody></table>`;
+    }).join('');
+    el.innerHTML = rows;
+  }
+
+  /* ---------------------------------------------------------------------
+     The Jacobian pattern
+     --------------------------------------------------------------------- */
+  /** The (row, column) pairs a block mask holds, worked out once per draw. */
+  function blockCoords(mask, ns) {
+    const out = [];
+    for (let r = 0; r < ns; r++) {
+      for (let c = 0; c < ns; c++) if (mask[r * ns + c]) out.push(r, c);
+    }
+    return out;
+  }
+
+  TABS.jacobian = { show: () => drawJacobianPattern(), plots: false };
+
+  function drawJacobianPattern() {
+    const canvas = $('rtmJacCanvas');
+    const m = state.compiled;
+    if (!canvas || !m) return;
+    // The species' part: the totals of equilibria held throughout the run
+    // come after them in the state and are not drawn.
+    const n = m.speciesStates || m.states;
+    const size = Math.min(620, Math.max(200, n));
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    const css = getComputedStyle(document.documentElement);
+    ctx.fillStyle = css.getPropertyValue('--bg-surface').trim() || '#fff';
+    ctx.fillRect(0, 0, size, size);
+    const accent = css.getPropertyValue('--color-kvot-accent').trim() || '#b5651d';
+    const ink = css.getPropertyValue('--text-primary').trim() || '#222';
+    const ns = m.nspecies;
+    const scale = size / n;
+    const dot = Math.max(1, Math.floor(scale));
+    const note = $('rtmJacNote');
+
+    /*
+      The whole pattern is too big to post for a long column, but it has only
+      three distinct blocks -- a cell against itself, and against each of its
+      two neighbours -- and the worker sends those. Drawing from them is the
+      real pattern: an earlier version filled each cell's block solid, which
+      made a batch model one square and told a reader nothing.
+    */
+    if (!m.blocks) {
+      ctx.fillStyle = accent;
+      for (let i = 0; i < m.cells; i++) {
+        const b = i * ns * scale;
+        ctx.fillRect(b, b, Math.max(1, ns * scale), Math.max(1, ns * scale));
+      }
+      if (note) note.textContent = '';
+      return;
+    }
+    const b = m.blocks;
+    // One block per cell offset the pattern has: 0 is the chemistry of a cell
+    // against itself; the others are transport, to whichever cells this
+    // model couples -- neighbours along a column, the rock layers behind a
+    // fracture cell and the next fracture cell in a dual-porosity one.
+    const blocks = b.offsets.map((o) => ({ off: o.off, coords: blockCoords(o.mask, ns) }));
+    let couplings = 0;
+    for (let i = 0; i < m.cells; i++) {
+      const o = i * ns;
+      for (const blk of blocks) {
+        const target = i + blk.off;
+        if (target < 0 || target >= m.cells) continue;
+        ctx.fillStyle = blk.off === 0 ? accent : ink;
+        const c0 = target * ns;
+        for (let k = 0; k < blk.coords.length; k += 2) {
+          ctx.fillRect((c0 + blk.coords[k + 1]) * scale, (o + blk.coords[k]) * scale, dot, dot);
+        }
+        if (blk.off !== 0) couplings += blk.coords.length / 2;
+      }
+    }
+    if (!note) return;
+    const diag = blocks.find((blk) => blk.off === 0);
+    const chem = diag ? diag.coords.length / 2 : 0;
+    const whole = `${m.nnz} non-zeros (${(100 * m.density).toFixed(2)} % of the matrix)`;
+    const bits = [n === m.states ? `${n} × ${n}, ${whole}`
+      : `the species' ${n} × ${n} of the ${m.states} × ${m.states} the solver works with, which has ${whole}; `
+        + `the ${m.states - n} totals the held equilibria conserve are not drawn`,
+    `the chemistry of one cell is ${chem} of the ${ns * ns} it could be`];
+    if (m.cells > 1) bits.push(`${couplings} transport couplings across ${blocks.length - 1} kinds of neighbour`);
+    note.textContent = `${bits.join('; ')}.`;
+  }
+
+  /* ---------------------------------------------------------------------
+     Actions
+     --------------------------------------------------------------------- */
+  registerActions({
+    'rtm:run': () => { run(); },
+    'rtm:stop': () => stop(),
+    'rtm:verify': () => { verify(); },
+    'rtm:aboutMore': () => {
+      aboutOpen = !aboutOpen;
+      renderAbout();
+      // The button is drawn anew: the reader's focus goes back to it.
+      const btn = $('rtmAbout').querySelector('.rtm-about-more');
+      if (btn) btn.focus();
+    },
+    'rtm:applyModel': () => { state.text = $('rtmText').value; scheduleCompile(0); },
+    'rtm:goLine': (ev, el) => goLine(Number(el.dataset.line)),
+    'rtm:fixName': (ev, el) => fixName(Number(el.dataset.line), el.dataset.from, el.dataset.to),
+    'rtm:goUse': (ev, el) => goUse(Number(el.dataset.line)),
+    // Every line of the name's listed, until the caret goes to another name.
+    'rtm:usesMore': () => {
+      if (usesNow) usesOpen = `${usesNow.kind}|${usesNow.name}`;
+      usesDrawn = null;
+      showUses();
+    },
+  });
+
+  // What the files after this one use of it.
+  Object.assign(ui, {
+    scheduleCompile, compile, scheduleUses, modelAbout, renderFacts, run,
+  });
+}(RtmUI));

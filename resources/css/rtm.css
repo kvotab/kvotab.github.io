@@ -104,7 +104,7 @@
 
 /*
   The (i) of a setting, at the right-hand end of its label line (kvot-info.css
-  and kvot-info.js; the topics are in rtm-ui.js). A label here often carries a
+  and kvot-info.js; the topics are in rtm-ui-topics.js). A label here often carries a
   second line in grey, so the (i) sits level with the first line rather than
   in the middle of the two. A check box has the same, on a line of its own that
   carries the data-solver-opt, so the (i) hides with the setting it explains.
@@ -423,7 +423,7 @@
 /*
   Export: one menu at the right end of a tab's bar instead of a button for
   each format. It is a popover, so a click elsewhere or Escape shuts it and
-  it is drawn above the pane's scrolling; rtm-ui.js puts it under its
+  it is drawn above the pane's scrolling; rtm-ui-panel.js puts it under its
   button, right edges together, and shuts it once a format is chosen. Each
   format's few words come from data-hint, out of its text, which the (i)s
   and the tests read as the format's name.
@@ -590,8 +590,6 @@
 .rtm-series-head::before { content: "▾ "; }
 .rtm-series-head[aria-expanded="false"]::before { content: "▸ "; }
 .rtm-series-head:hover { color: var(--text-primary); }
-/* What a chart can be saved as, kept together. */
-.rtm-saves { display: inline-flex; gap: 3px; align-items: center; }
 
 
 /* ---- charts and the empty state ----------------------------------------- */
@@ -810,7 +808,7 @@
 .rtm-uses { margin: 8px 0 0; min-height: 3em; }
 .rtm-uses strong { color: var(--text-primary); font-weight: 600; }
 .rtm-uses .rtm-line-link.here { font-weight: 600; }
-/* And the name itself wherever it stands in the coloured copy of the text (rtm-ui.js markUses). */
+/* And the name itself wherever it stands in the coloured copy of the text (rtm-ui-run.js markUses). */
 ::highlight(rtm-use) { background-color: color-mix(in srgb, var(--text-primary) 16%, transparent); }
 
 /* What has changed since the text was opened: a line under the text, and the list it shows, each change the line it

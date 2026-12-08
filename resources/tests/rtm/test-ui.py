@@ -485,7 +485,7 @@ async def main():
 
             # --- the (i) beside each setting, section and tab toolbar ----------
             # kvot-info.js fills the slots of rtm.html from the topics in
-            # rtm-ui.js. They replace the hover tooltips the settings had, so
+            # rtm-ui-topics.js. They replace the hover tooltips the settings had, so
             # none may be left on the panel or a toolbar.
             audit = await page.ev("KvotInfo.audit()")
             audit = audit if isinstance(audit, dict) else {'noTopic': audit, 'brokenMore': audit, 'buttons': 0, 'slots': -1}
@@ -4381,6 +4381,53 @@ async def main():
             check(f'and the chart shows the right answer (A ended at {final}, exp(-5) '
                   f'is 0.006737947)', ok, True)
 
+            # --- that run handed to the Data Browser ---------------------------
+            # "View in Data Browser" opens rb.html in a tab of its own and sends
+            # it the run as an HDF5 file (rb-handoff-send.js, which
+            # facsimile.html uses too). The status line says the file is open
+            # only when the other tab has mounted it with h5wasm, the real
+            # library, and answered, so this checks the writer and the hand-off
+            # from end to end. A browser opens a tab only at a click of the
+            # user's, so the click is made as one.
+            await page.call('Runtime.evaluate', {
+                'expression': "document.querySelector('[data-on-click=\"rtm:toHdf5\"]').click()",
+                'userGesture': True}, session=page.sid)
+            await settle(page, "/is open in the Data Browser|failed|blocked/.test("
+                               "document.getElementById('rtmStatus').textContent)", True, tries=240, pause=0.5)
+            said = str(await page.ev("document.getElementById('rtmStatus').textContent"))
+            sent = re.match(r'^(rtm[\w.-]*\.h5) is open in the Data Browser\.$', said)
+            check(f'the run reaches the Data Browser ({said!r})', bool(sent), True)
+            rb_tabs = [x for x in (await page.call('Target.getTargets'))['result']['targetInfos']
+                       if x['type'] == 'page' and 'rb.html' in x['url']]
+            check('in a tab of its own', len(rb_tabs), 1)
+            for x in rb_tabs:
+                try:
+                    if not sent:
+                        continue
+                    rb = (await page.call('Target.attachToTarget',
+                                          {'targetId': x['targetId'], 'flatten': True}))['result']['sessionId']
+                    check('which holds the file it was handed', await ev_in(rb, "Object.keys(loadedFiles)"), [sent.group(1)])
+                    # The tree is drawn once the file is mounted.
+                    for _ in range(40):
+                        tree = str(await ev_in(rb, "document.getElementById('tree').textContent"))
+                        if 'Species' in tree:
+                            break
+                        await asyncio.sleep(0.25)
+                    check('and shows the run in its tree', [name in tree for name in ('Species', 'Settings', 'Model', 'time')],
+                          [True, True, True, True])
+                    back = await ev_in(rb, """(() => { const f = loadedFiles[Object.keys(loadedFiles)[0]];
+                      const a = f.get('/Species/A'), t = f.get('/time');
+                      return a && t ? [a.value.length === t.value.length, t.value[t.value.length - 1], a.value[a.value.length - 1]] : null; })()""")
+                    check(f'and reads the run back through h5wasm: to 10 s, where A is at exp(-5) ({back!r})',
+                          isinstance(back, list) and back[0] is True and back[1] == 10
+                          and abs(back[2] - 0.006737947) < 1e-5, True)
+                finally:
+                    await page.call('Target.closeTarget', {'targetId': x['targetId']})
+            # The page in front again: it stood behind the tab it opened.
+            await page.call('Page.bringToFront', session=page.sid)
+            check('and the page is in front again once that tab is shut',
+                  await settle(page, 'document.visibilityState', 'visible', tries=40, pause=0.25), 'visible')
+
             # --- parameters, a mass coefficient and an equilibrium -------------
             await set_text(page, (
                 '<SETTINGS>\nMODE = transport\nCELLS = 8\nLENGTH = 1E-4\n'
@@ -5312,12 +5359,13 @@ async def main():
                 pressed: b.getAttribute('aria-pressed'), stored: localStorage.getItem('kvot.rtm.full') }; })()"""
             THEME = ("[document.documentElement.dataset.theme, document.querySelector('.rtm-tabbar .theme-toggle').textContent,"
                      " localStorage.getItem('kvot-theme')]")
-            # The page as the parser inserts the <script> of rtm-ui.js. The
-            # scripts are classic, so by readyState 'interactive' rtm-ui.js has
-            # run; but the parser lets the observer's callback run before it
-            # runs a script, so here the page's own script has not run yet (the
-            # button is not marked pressed), and only the head's can have put
-            # the page in the full window.
+            # The page as the parser inserts the <script> of rtm-ui.js, the last
+            # of the page's files and the one that starts it. The scripts are
+            # classic, so by readyState 'interactive' rtm-ui.js has run; but the
+            # parser lets the observer's callback run before it runs a script,
+            # so here the page has not been started yet (the button is not
+            # marked pressed), and only the head's script can have put the page
+            # in the full window.
             EARLY = """new MutationObserver((records, observer) => {
               if (window.__rtmEarly || !document.querySelector('script[src*="rtm-ui.js"]')) return;
               const h = document.querySelector('body > header'), b = document.getElementById('rtmFull');
