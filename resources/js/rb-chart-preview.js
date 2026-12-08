@@ -674,6 +674,7 @@ function createPdfHistogram(data) {
   currentPdfHistogram = true;
   currentChartData = { traces, layout, path: null };
   container.classList.add('visible');
+  clearBackgroundOverlayTooltip();
 
   showChartLoading(container);
   Plotly.newPlot('plotlyChart', traces, layout, config).then(() => {

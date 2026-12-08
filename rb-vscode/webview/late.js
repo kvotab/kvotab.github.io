@@ -12,8 +12,9 @@
      with a reader that asks the extension, whose worker thread answers as
      rb-lazy-worker.js answers in the page.
 
-   Either way what follows is what the file input's handler does: the tree
-   worker, the tabs, the ticker. Add Files asks the extension for VS Code's
+   Either way what follows is what every way of opening files on the page
+   ends with (showOpenedFiles in rb-file.js): the tree worker, the tabs, the
+   ticker. Add Files asks the extension for VS Code's
    open dialog, which in a remote window shows the remote machine's files.
    A drop that reaches the page (only with Shift held; VS Code keeps other
    drags from a webview and the extension handles those) is files, which
@@ -64,10 +65,7 @@
           reportFailure('vscode:open', err, { userMessage: `Could not open ${f.name}.` });
         }
       }
-      try { await ensureTreeWorkerReady(5000); } catch (_) { ignoreFailure('vscode:open', _); }
-      updateFileLoadTicker(files.length, files.length, 'Refreshing tree…');
-      await updateTabs(true);
-      hideFileLoadTicker();
+      await showOpenedFiles('vscode:open', files.length);
     } catch (err) {
       hideFileLoadTicker();
       failed.push({ name: '*', message: String(err && err.message || err) });

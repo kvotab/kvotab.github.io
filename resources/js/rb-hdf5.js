@@ -210,7 +210,7 @@ function getTimeUnit(file, path) {
  * Datasets marked as time-dependent are eligible for time-series plotting.
  * 
  * @param {Object} dataset - h5wasm Dataset object with attrs property
- * @returns {boolean} True if the dataset has time_dependent=true/1/'TRUE'/'True'
+ * @returns {boolean} True if the dataset has time_dependent=true/1/'TRUE'/'True'/'true'
  */
 function isTimeDependent(dataset) {
   try {
@@ -337,9 +337,8 @@ function checkGroupForRadionuclides(file, path) {
       : typeof lists === 'string' && RB_CHART_INDEX_LISTS.includes(lists);
     if (!drawsTogether) return false;
 
-    // Not isTruthyAttribute: a lower-case 'true' has never counted for a group.
-    const timeDependent = valueOf('time_dependent');
-    return timeDependent === true || timeDependent === 1 || timeDependent === 'TRUE' || timeDependent === 'True';
+    // As for a dataset (isTimeDependent): a group marked 'true' is drawn as one too
+    return isTruthyAttribute(valueOf('time_dependent'));
   } catch (e) {
     kvotWarn('Error checking group for radionuclides:', e);
     return false;

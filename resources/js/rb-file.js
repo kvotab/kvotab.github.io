@@ -381,8 +381,8 @@ async function showOpenedFiles(context, count = null) {
  * blob: and data: URLs carry no meaningful name, so they get a generated one.
  *
  * @param {URL} parsed
- * @returns {string} A name ending in .h5 / .hdf5 / .he5, an Ecolego
- *   assessment's .eas, a MAT-file's .mat, a figure's .fig, or .json or .xml
+ * @returns {string} A name with the ending of a file the page opens
+ *   (RB_FILE_ENDING), .h5 where it had none
  */
 function hdf5FileNameFromUrl(parsed) {
   const parts = (parsed.pathname || '').split('/').filter(Boolean);
@@ -390,7 +390,7 @@ function hdf5FileNameFromUrl(parsed) {
   if (parsed.protocol === 'blob:' || parsed.protocol === 'data:' || !name) {
     name = 'handoff.h5';
   }
-  if (!/\.(h5|hdf5|he5|eas|mat|fig|json|xml)$/i.test(name)) name += '.h5';
+  if (!RB_FILE_ENDING.test(name)) name += '.h5';
   return name;
 }
 

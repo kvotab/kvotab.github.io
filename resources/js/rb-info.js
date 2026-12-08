@@ -464,13 +464,20 @@ async function showNodeAttributes(path, isGroup = false) {
 
 /**
  * A dataset's `index` attribute as a row of column headings, or null where
- * it has none.
+ * it names none. Names kept as a string are read as for a lookup table's
+ * points (pdfIndexLabels): one name, or several between commas, where
+ * Array.from would have made a heading of each letter. An empty list or
+ * string is none: taken as headings, an empty list made a grid of no
+ * columns, and of Infinity rows, which the Excel data sheet never finished.
  */
 function indexHeaderRow(node) {
   try {
     const indexValue = getAttr(node, 'index');
-    if (Array.isArray(indexValue)) return indexValue;
-    if (indexValue && indexValue.length !== undefined) return Array.from(indexValue);
+    let names = null;
+    if (typeof indexValue === 'string') names = indexValue.trim() ? pdfIndexLabels(indexValue) : null;
+    else if (Array.isArray(indexValue)) names = indexValue;
+    else if (indexValue && indexValue.length !== undefined) names = Array.from(indexValue);
+    return names && names.length > 0 ? names : null;
   } catch (e) {
     kvotWarn('Could not read index attribute:', e);
   }

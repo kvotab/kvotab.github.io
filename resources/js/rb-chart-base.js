@@ -172,17 +172,16 @@ function populateBackgroundSelector(options, selectedValue) {
  * that differ from firstName, with '...' replacing matching segments
  * longer than 3 characters. Short matching runs (1-3 chars) are kept.
  * Example: firstName='results_case1.h5', secondName='results_case2.h5'
- *          returns '...P...33...'
+ *          returns '...2'
  *
  * @param {string} firstName - The primary/reference filename
  * @param {string} secondName - The secondary filename to diff
  * @returns {string} Compact diff string
  */
 function filenameDiff(firstName, secondName) {
-  // Strip .h5/.hdf5/.he5 extension for comparison, and an assessment's .eas
-  const stripExt = s => s.replace(/\.(h5|hdf5|he5|eas)$/i, '');
-  const a = stripExt(firstName);
-  const b = stripExt(secondName);
+  // Compared without the ending that says what kind of file each is
+  const a = fileStem(firstName);
+  const b = fileStem(secondName);
   
   // Build runs of same/diff segments
   const runs = []; // { same: bool, text: string (from b) }
@@ -486,6 +485,7 @@ function hideChart() {
   if (container) container.classList.remove('visible');
   // The controls as a time chart has them (the data preview may have hidden them)
   showTimeChartControls();
+  clearBackgroundOverlayTooltip();
   currentChartData = null;
   currentPdfHistogram = false;
   currentPdfHistogramData = null;
@@ -576,9 +576,11 @@ function renderChart(traces, layout, kept, { name = 'chart', afterRender } = {})
   const config = getPlotlyConfig(name);
 
   // The controls as a time chart has them (the data preview may have hidden
-  // them), and no preview on the chart any more
+  // them), no preview on the chart any more, and no background's tooltip of
+  // the chart before (afterRender sets up this one's)
   showTimeChartControls();
   currentPdfHistogram = false;
+  clearBackgroundOverlayTooltip();
 
   if (dynamicLegendEnabled) {
     assignLegendRanks(traces);

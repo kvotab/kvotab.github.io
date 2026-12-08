@@ -117,6 +117,25 @@ function backgroundShapesForXScale(plotDiv, xScale) {
   return backgroundRectShapes(segments, plotDiv.data || [], xScale);
 }
 
+/**
+ * No tooltip of a background on screen, and nothing on the chart listening
+ * to show one: before a chart takes the place of the one drawn (renderChart,
+ * the data preview), and when the chart is put away (hideChart). A chart
+ * drawn over a background sets up its own once it is drawn
+ * (afterTimeChartDrawn); one drawn without left the last one's tooltip
+ * showing where the pointer had been. A page that has not had a tooltip is
+ * not given one.
+ */
+function clearBackgroundOverlayTooltip() {
+  const plotDiv = document.getElementById('plotlyChart');
+  if (plotDiv) {
+    removeBackgroundOverlayTooltipHandlers(plotDiv);
+    delete plotDiv.__bgSegments;
+  }
+  const tip = document.getElementById('backgroundOverlayTooltip');
+  if (tip) tip.style.display = 'none';
+}
+
 function setupBackgroundOverlayTooltip(plotDiv, segments) {
   if (!plotDiv) return;
   removeBackgroundOverlayTooltipHandlers(plotDiv);

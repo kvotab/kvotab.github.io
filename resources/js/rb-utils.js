@@ -7,16 +7,44 @@
    ========================================================================== */
 
 'use strict';   // see the script manifest in rb.html for why
+
+const H5WASM_FAILED = 'The HDF5 library (h5wasm) could not be loaded: check the connection and reload the page.';
+
+/**
+ * The end of h5wasm's script: it has run, or it could not be fetched.
+ *
+ * rb.html defers the script, 5.7 MB, so the page is shown while it comes,
+ * and a file can be opened before it is there: one dropped, chosen with
+ * Open, or handed over. Such a file waits for the script however long it
+ * takes to come over a slow connection -- a wait of five seconds failed it
+ * while the script was still on its way -- and a script that will not come
+ * (no connection, refused by its integrity hash) ends the wait at once. A
+ * deferred script runs, or fails, only once the page is parsed, so these
+ * listeners, put on it as this file runs, hear either. Null where there is
+ * nothing to wait for: h5wasm is there already, or the page puts it there
+ * in some other way.
+ */
+const h5wasmScriptDone = (() => {
+  const tag = document.querySelector('script[src$="/h5wasm.js"]');
+  if (window.h5wasm || !tag || !tag.defer || tag.async) return null;
+  return new Promise((resolve, reject) => {
+    tag.addEventListener('load', () => resolve(), { once: true });
+    tag.addEventListener('error', () => reject(new Error(H5WASM_FAILED)), { once: true });
+  });
+})();
+// Heard as soon as it comes, so a failure is never unhandled; each caller is told again
+if (h5wasmScriptDone) h5wasmScriptDone.catch(() => {});
+
 /**
  * Wait for h5wasm library to be loaded and ready
  */
 async function waitForH5Wasm() {
-  let attempts = 0;
-  while (!window.h5wasm && attempts < 50) {
+  if (!window.h5wasm && h5wasmScriptDone) await h5wasmScriptDone;
+  // Put there in some other way: as long as it ever took
+  for (let attempts = 0; !window.h5wasm && attempts < 50; attempts++) {
     await new Promise(r => setTimeout(r, 100));
-    attempts++;
   }
-  if (!window.h5wasm) throw new Error('h5wasm failed to load');
+  if (!window.h5wasm) throw new Error(H5WASM_FAILED);
   if (window.h5wasm.ready instanceof Promise) await window.h5wasm.ready;
   return window.h5wasm;
 }
@@ -631,17 +659,36 @@ function isDarkTheme() {
 }
 
 /**
+ * The browser's next frame, or the end of `ms` where none comes first: a
+ * page out of view is given no frames, and neither is one whose display has
+ * gone to sleep.
+ *
+ * @param {number} ms
+ * @returns {Promise<*>}
+ */
+function frameOrTimeout(ms) {
+  return Promise.race([new Promise(requestAnimationFrame),
+                       new Promise(resolve => setTimeout(resolve, ms))]);
+}
+
+/** How long yieldForPaint waits for a frame: far longer than a frame takes. */
+const PAINT_FRAME_WAIT_MS = 250;
+
+/**
  * Let the browser paint before a step that blocks the main thread.
  *
  * Writing a large buffer into the h5wasm filesystem holds the thread long
  * enough that a ticker shown immediately beforehand never appeared — the DOM
  * was updated but no frame was produced. Two yields: one for the frame, one
- * for the task queue behind it.
+ * for the task queue behind it. A page given no frame goes on without one
+ * (frameOrTimeout): there is nothing on screen to paint, and waiting for the
+ * frame held a group's chart, and a file being opened, until the page was
+ * looked at again.
  *
  * @returns {Promise<void>}
  */
 async function yieldForPaint() {
-  await new Promise(requestAnimationFrame);
+  await frameOrTimeout(PAINT_FRAME_WAIT_MS);
   await new Promise(resolve => setTimeout(resolve, 0));
 }
 
@@ -652,8 +699,7 @@ async function yieldForPaint() {
  * @returns {Promise<*>}
  */
 function yieldForFrame() {
-  return Promise.race([new Promise(requestAnimationFrame),
-                       new Promise(resolve => setTimeout(resolve, 50))]);
+  return frameOrTimeout(50);
 }
 
 /**
@@ -678,6 +724,24 @@ function saveFileAs(what, name) {
 /* ==========================================================================
    TEXT
    ========================================================================== */
+
+/**
+ * The ending of a name of a file the page opens: HDF5, an Ecolego
+ * assessment, a MATLAB MAT-file or figure, JSON or XML (as the readers in
+ * ingestFileBuffer know them by name).
+ */
+const RB_FILE_ENDING = /\.(h5|hdf5|he5|eas|mat|fig|json|jsonc|geojson|xml)$/i;
+
+/**
+ * A file's name without the ending that says what kind of file it is: what
+ * tells two files apart in a legend or a label.
+ *
+ * @param {string} name
+ * @returns {string}
+ */
+function fileStem(name) {
+  return String(name).replace(RB_FILE_ENDING, '');
+}
 
 /**
  * Escape value for CSV export (handle commas, quotes, newlines)

@@ -745,7 +745,7 @@ async function rbBuildPackage(plan, n, onProgress) {
     const s = rbSamplesOf(it, n, notes);
     if (s) samples.push({ it, s });
   }
-  const names = files.map(fk => String(fk).replace(/\.(h5|hdf5|he5|eas)$/i, ''));
+  const names = files.map(fileStem);
   // the values drawn, side by side under /samples, each by its name, or by
   // as much of its path as tells it apart (a.b), and its file's when the
   // same comes from two files: kd (run 2)

@@ -64,7 +64,7 @@
 </head>
 <body>
   <div id="dropOverlay">
-    <div class="message"><span class="rb-ico rb-ico-folder" aria-hidden="true"></span> Drop HDF5 files here</div>
+    <div class="message"><span class="rb-ico rb-ico-folder" aria-hidden="true"></span> Drop files here</div>
   </div>
   
   <header></header>
@@ -78,7 +78,7 @@
 
   <div id="urlDialog" class="url-dialog-overlay" style="display:none;">
     <div class="url-dialog" role="dialog" aria-modal="true" aria-labelledby="urlDialogTitle">
-      <h3 id="urlDialogTitle">Load HDF5 from URL</h3>
+      <h3 id="urlDialogTitle">Load a file from a URL</h3>
       <p>Enter the direct URL to an <code>.h5</code> / <code>.hdf5</code> file, a MATLAB MAT-file (<code>.mat</code>) or figure (<code>.fig</code>), a JSON (<code>.json</code>) or XML (<code>.xml</code>) file, or an Ecolego assessment (<code>.eas</code>).</p>
       <input type="text" id="urlInput" class="url-input" placeholder="https://example.com/data.h5" autocomplete="off" />
       <!--
@@ -125,7 +125,7 @@
   <div id="sampleDataDialog" class="url-dialog-overlay" style="display:none;">
     <div class="url-dialog" role="dialog" aria-modal="true" aria-labelledby="sampleDataTitle">
       <h3 id="sampleDataTitle"><span class="rb-ico rb-ico-folder" aria-hidden="true"></span> Sample Data</h3>
-      <p>Select HDF5 files to load from the server.</p>
+      <p>Select files to load from the server.</p>
       <div id="sampleDataError" class="url-error" style="display:none;"></div>
       <div id="sampleDataList" class="sample-data-list"></div>
       <div class="url-dialog-buttons">
@@ -400,11 +400,11 @@
             <div id="info">
               <div class="welcome-panel">
                 <h2><span class="rb-ico rb-ico-folder" aria-hidden="true"></span> Data Browser</h2>
-                <p>An interactive browser for exploring and visualising HDF5 data files.</p>
+                <p>An interactive browser for exploring and visualising data files: HDF5, MATLAB, JSON and XML.</p>
                 <div class="welcome-section">
                   <h4>Getting Started</h4>
                   <ol>
-                    <li><strong>Load files</strong> — drag &amp; drop <code>.h5</code> / <code>.hdf5</code> / <code>.mat</code> files onto the page, or choose <em>Open</em> above: files on this computer, a file from a URL, or the sample data.<span class="rb-drive-only"> <em>Google Drive</em> there opens files from your Drive (see <a href="privacy.html#google-drive">Privacy</a>).</span></li>
+                    <li><strong>Load files</strong> — drag &amp; drop files onto the page, or choose <em>Open</em> above: files on this computer, a file from a URL, or the sample data.<span class="rb-drive-only"> <em>Google Drive</em> there opens files from your Drive (see <a href="privacy.html#google-drive">Privacy</a>).</span></li>
                     <li><strong>Browse</strong> — expand groups in the tree on the left to explore the file structure.</li>
                     <li><strong>Select</strong> — click a dataset to view its attributes and chart.</li>
                   </ol>
@@ -565,37 +565,37 @@
   -->
   <script src="./resources/js/pdf-sampler.js?v=20261126"></script>
   <script src="./resources/js/rb-state.js?v=20261208"></script>
-  <script src="./resources/js/rb-utils.js?v=20261208"></script>
+  <script src="./resources/js/rb-utils.js?v=20261208a"></script>
   <script src="./resources/js/rb-actions.js?v=20261124c"></script>
-  <script src="./resources/js/rb-hdf5.js?v=20261208"></script>
+  <script src="./resources/js/rb-hdf5.js?v=20261208a"></script>
   <script src="./resources/js/rb-series.js?v=20261208"></script>
   <script src="./resources/js/rb-lazy.js?v=20261207"></script>
-  <script src="./resources/js/rb-file.js?v=20261208"></script>
+  <script src="./resources/js/rb-file.js?v=20261208a"></script>
   <script src="./resources/js/rb-eas.js?v=20261208"></script>
   <script src="./resources/js/rb-mat.js?v=20261123"></script>
   <script src="./resources/js/rb-fig.js?v=20261208"></script>
   <script src="./resources/js/rb-json.js?v=20261208"></script>
   <script src="./resources/js/rb-xml.js?v=20261208"></script>
   <script src="./resources/js/rb-tabs.js?v=20261208"></script>
-  <script src="./resources/js/rb-tree.js?v=20261208"></script>
-  <script src="./resources/js/rb-chart-base.js?v=20261208"></script>
+  <script src="./resources/js/rb-tree.js?v=20261208a"></script>
+  <script src="./resources/js/rb-chart-base.js?v=20261208a"></script>
   <script src="./resources/js/rb-chart-axes.js?v=20261208"></script>
   <script src="./resources/js/rb-chart-presets.js?v=20261208"></script>
   <script src="./resources/js/rb-chart-export.js?v=20261208"></script>
   <script src="./resources/js/rb-chart-excel.js?v=20261208"></script>
   <script src="./resources/js/rb-chart-python.js?v=20261208"></script>
-  <script src="./resources/js/rb-chart-toggles.js?v=20261208"></script>
-  <script src="./resources/js/rb-chart.js?v=20261208"></script>
-  <script src="./resources/js/rb-chart-preview.js?v=20261208"></script>
+  <script src="./resources/js/rb-chart-toggles.js?v=20261208a"></script>
+  <script src="./resources/js/rb-chart.js?v=20261208a"></script>
+  <script src="./resources/js/rb-chart-preview.js?v=20261208a"></script>
   <script src="./resources/js/rb-legend.js?v=20261208"></script>
-  <script src="./resources/js/rb-info.js?v=20261208"></script>
+  <script src="./resources/js/rb-info.js?v=20261208a"></script>
   <script src="./resources/js/rb-search.js?v=20261208"></script>
   <script src="./resources/js/rb-dragdrop.js?v=20261208"></script>
   <script src="./resources/js/rb-export.js?v=20261208"></script>
   <script src="./resources/js/rb-init.js?v=20261208"></script>
   <script src="./resources/js/rb-resize.js?v=20260921"></script>
   <script src="./resources/js/rb-handoff.js?v=20261208"></script>
-  <script src="./resources/js/rb-smui.js?v=20261208"></script>
+  <script src="./resources/js/rb-smui.js?v=20261208a"></script>
   <script src="./resources/js/rb-drive-config.js?v=20261110"></script>
   <script src="./resources/js/rb-drive.js?v=20261208"></script>
 </body>

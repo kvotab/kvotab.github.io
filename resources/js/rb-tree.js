@@ -165,14 +165,47 @@ function attachTreeInfoHover(element, infoText) {
   });
 }
 
+/** A group's rows being fetched, by the place they go in (its `.tree-group-children`). */
+const groupRowsUnderWay = new WeakMap();
+
 /**
  * Lazy-load children for a group node the first time it is expanded.
  * Inserts the group's subtree DOM nodes into the adjacent `.tree-group-children`. (expects a DocumentFragment from `buildTree`)
+ *
+ * A caller that comes while the rows are being fetched waits for that fetch:
+ * the search opening a path, say, while the group is still loading from a
+ * click, looks for rows that are there. A fetch that fails says so in the
+ * group's place and leaves it to be fetched again when it is next opened.
+ *
+ * @param {HTMLElement} groupItem - The group's row
+ * @param {string} path
+ * @returns {Promise<void>}
  */
 async function loadGroupChildren(groupItem, path) {
+  const childrenDiv = groupItem.nextElementSibling;
+  if (!childrenDiv || childrenDiv.getAttribute('data-loaded') === 'true') return;
+  let rows = groupRowsUnderWay.get(childrenDiv);
+  if (!rows) {
+    rows = fillGroupChildren(groupItem, childrenDiv, path).finally(() => {
+      groupRowsUnderWay.delete(childrenDiv);
+      childrenDiv.removeAttribute('data-loading');
+    });
+    groupRowsUnderWay.set(childrenDiv, rows);
+  }
+  return rows;
+}
+
+/**
+ * What loadGroupChildren fetches: the group's rows, one level, put in its
+ * place, which is then marked as filled; or what went wrong, in their stead.
+ *
+ * @param {HTMLElement} groupItem - The group's row
+ * @param {HTMLElement} childrenDiv - Its `.tree-group-children`
+ * @param {string} path
+ * @returns {Promise<void>}
+ */
+async function fillGroupChildren(groupItem, childrenDiv, path) {
   try {
-    const childrenDiv = groupItem.nextElementSibling;
-    if (!childrenDiv || childrenDiv.getAttribute('data-loaded') === 'true' || childrenDiv.getAttribute('data-loading') === 'true') return;
     childrenDiv.setAttribute('data-loading', 'true');
     childrenDiv.innerHTML = '<div class="loading" style="padding:8px;font-size:12px;">Loading…</div>';
     const rawFileAttr = groupItem.getAttribute('data-file');
@@ -213,7 +246,6 @@ async function loadGroupChildren(groupItem, path) {
     const fill = (content) => {
       childrenDiv.replaceChildren(content);
       childrenDiv.setAttribute('data-loaded', 'true');
-      childrenDiv.removeAttribute('data-loading');
     };
     if (!file) {
       fill(treeNote('(unavailable)', 'inset'));
@@ -234,9 +266,9 @@ async function loadGroupChildren(groupItem, path) {
     });
     fill(subFrag && subFrag.childNodes.length > 0 ? subFrag : treeNote('(empty)', 'inset'));
   } catch (e) {
+    // Not marked as filled: opened again, the group is fetched again
     console.error('loadGroupChildren error', e);
-    const childrenDiv = groupItem.nextElementSibling;
-    if (childrenDiv) childrenDiv.replaceChildren(treeNote(`(error: ${e?.message || e})`, 'inset failed'));
+    childrenDiv.replaceChildren(treeNote(`(error: ${e?.message || e})`, 'inset failed'));
   }
 }
 
@@ -945,13 +977,12 @@ async function rebuildTreeStructure() {
         }
       }
     } else if (treeMode === 'union') {
-      if (unionResult) {
-        // Store the union path set as the current path filter (used by lazy loading etc.)
-        intersectedPaths = unionResult.paths;
-        window._currentIntersectedPaths = intersectedPaths;
-        window._unionPathOwnership = unionResult.ownership;
-        kvotTrace('[refreshTreeStructure] unionPaths size=', intersectedPaths.size);
-      }
+      // The union path set as the current path filter (used by lazy loading
+      // etc.); where none was worked out, none, and not the last tree's
+      intersectedPaths = unionResult ? unionResult.paths : null;
+      window._currentIntersectedPaths = intersectedPaths;
+      window._unionPathOwnership = unionResult ? unionResult.ownership : null;
+      if (unionResult) kvotTrace('[refreshTreeStructure] unionPaths size=', intersectedPaths.size);
     } else {
       // Separated mode
       window._currentIntersectedPaths = null;

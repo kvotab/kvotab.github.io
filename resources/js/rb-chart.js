@@ -1711,7 +1711,6 @@ async function createRadionuclidesChart(path, savedAxisState) {
   } catch (err) {
     console.error('createRadionuclidesChart failed:', err);
     hideChartLoading(chartContainer);
-    setupBackgroundOverlayTooltip(document.getElementById('plotlyChart'), []);
     hideChart();
   }
 }
@@ -1734,7 +1733,6 @@ function renderRadionuclidesChart(ctx) {
 
   if (traces.length === 0) {
     hideChartLoading(chartContainer);
-    setupBackgroundOverlayTooltip(document.getElementById('plotlyChart'), []);
     hideChart();
     return;
   }
@@ -1887,7 +1885,6 @@ function renderRadionuclidePanels(ctx) {
   const drawn = panels.map((panel, i) => ({ panel, traces: built[i].traces })).filter(d => d.traces.length > 0);
   if (!drawn.length) {
     hideChartLoading(chartContainer);
-    setupBackgroundOverlayTooltip(document.getElementById('plotlyChart'), []);
     hideChart();
     return;
   }

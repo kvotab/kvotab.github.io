@@ -66,7 +66,7 @@ const EXTRA = [
    what the page was served with (INFO_PANEL_DEFAULT_MESSAGE in rb-state.js),
    so changing it here changes it wherever it is shown.
    Its first step names the Open menu; here it names the Explorer. */
-const WELCOME_LOAD = '<li><strong>Load files</strong> — drag &amp; drop <code>.h5</code> / <code>.hdf5</code> / <code>.mat</code> files onto the page, or choose <em>Open</em> above: files on this computer, a file from a URL, or the sample data.<span class="rb-drive-only"> <em>Google Drive</em> there opens files from your Drive (see <a href="privacy.html#google-drive">Privacy</a>).</span></li>';
+const WELCOME_LOAD = '<li><strong>Load files</strong> — drag &amp; drop files onto the page, or choose <em>Open</em> above: files on this computer, a file from a URL, or the sample data.<span class="rb-drive-only"> <em>Google Drive</em> there opens files from your Drive (see <a href="privacy.html#google-drive">Privacy</a>).</span></li>';
 const WELCOME_LOAD_VSCODE = '<li><strong>Load files</strong> — open an <code>.h5</code> / <code>.hdf5</code> file from the Explorer, or click <em>Add Files</em>. To compare files, select them in the Explorer and choose <em>Open Together in Data Browser</em>.</li>';
 
 /* The tree's menu sends the selection to the User Interface for statsmodels on the

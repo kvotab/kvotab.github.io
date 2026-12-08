@@ -630,6 +630,30 @@ bomb, an external entity, an HTML page; markup in every name and value.
 
     python3 test-json-xml.py
 
+`test-edge-cases.py` covers cases at the edge of what the page meets, each
+where it once failed, in a file it writes with h5py. A dataset of three
+dimensions whose `index` attribute is an empty list must export: its Excel
+sheet was once a grid of no columns and Infinity rows, which never finished,
+and its CSV began with an empty line. A column and a vector whose `index` is
+one name kept as a string must be headed by that name, not by its letters. A
+group of radionuclides must be drawn in a page given no frame
+(`requestAnimationFrame` stubbed) and in a tab behind another, both of which
+once drew nothing, and a group marked `time_dependent = 'true'`, lower case,
+must be drawn as a group. A chart drawn in place of one over a background must
+take away that one's tooltip and its listeners, and taking it away must not
+make one on a page that has drawn no chart. A group whose rows could not
+be fetched is opened again and fetched again, and two callers asking for one
+group's rows at once are both answered when the rows are there. A union of
+the files' trees that works out no paths must keep none as its filter (the
+page never asks for one below two files, so the test asks by hand). Two
+MAT-files, figures, JSON or XML files are told apart in a legend without their
+ending, and the page's words about the files it opens must not call them all
+HDF5. Last, it opens a file while the h5wasm script is held back eight seconds
+(the file waits for it) and while the script cannot be fetched (the file is
+refused at once, saying why), by holding the script's request in Chrome.
+
+    python3 test-edge-cases.py
+
 The extension in `rb-vscode/` also runs `characterise.py`'s steps, inside
 VS Code (`rb-vscode/test/characterise-vscode.py` imports them), which is why
 characterise.py only runs its walk when started as a script.
@@ -677,10 +701,12 @@ separates the noise from a real change. A diff touching any field outside
 
 A group's chart waits for the browser's next frame before it is built, so that
 its loading box is painted first (`yieldForPaint` in rb-utils.js, in
-`createRadionuclidesChart`); a dataset's chart does not wait. A page that is
-given no frame therefore draws no group's chart, and reports no error. It has
-been seen once: in a run of `test-chart-switch.py` that began nine seconds
-after the Mac's display had turned off, every check of a group's chart failed
-and every other check passed, and the same test passed in the runs before and
-after it, the display still off. A run that fails in that shape is worth
-running once more before anything else.
+`createRadionuclidesChart`), but no longer than a quarter of a second: a page
+in a tab behind another, or in a browser whose display has turned off, is
+given no frame. Before that wait had an end, a page given no frame drew no
+group's chart and reported no error, and it was seen once in a run of
+`test-chart-switch.py` that began nine seconds after the Mac's display had
+turned off: every check of a group's chart failed and every other passed.
+`test-edge-cases.py` now draws a group's chart with no frame. Every wait for a
+frame in the page goes through `frameOrTimeout`, so a run that fails in that
+shape again points at a new wait for a frame that has no end.
