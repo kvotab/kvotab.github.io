@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
+  <title>Ute och cyklar — kvot ab</title>
+  <meta name="description" content="Ute och cyklar is a drawing party game for 3 to 10 players: the big screen shows the picture, and every player draws on their own phone. Everyone but one knows the word; that one is out cycling. Take turns adding to one picture with a little ink each, then vote for who did not know. The phones join by QR code and talk to the big screen directly over the Wi-Fi, with no server.">
+  <link rel="canonical" href="https://kvotab.se/cyklar.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="kvot ab">
+  <meta property="og:title" content="Ute och cyklar — kvot ab">
+  <meta property="og:description" content="A drawing party game for 3 to 10 players: phones are the pencils, the big screen shows the picture, and one of you does not know the word.">
+  <meta property="og:url" content="https://kvotab.se/cyklar.html">
+  <meta property="og:image" content="https://kvotab.se/resources/images/kvot-logotype.png">
+  <meta name="twitter:card" content="summary">
+  <meta name="theme-color" content="#14171c">
+  <script>
+    // Set the theme before first paint so dark-mode visitors get no white flash.
+    (function () {
+      try {
+        var t = localStorage.getItem('kvot-theme');
+        if (!t) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        document.documentElement.setAttribute('data-theme', t);
+      } catch (e) { /* storage unavailable — site.js will apply the default */ }
+    })();
+    // A phone comes with the big screen's handshake after the # and is a
+    // drawing board: no site header or footer from the first paint. The
+    // language: the one chosen here before, or Swedish for a browser that
+    // asks for Swedish (a phone then takes the big screen's).
+    (function () {
+      var phone = /^#j=/.test(location.hash);
+      if (phone) document.documentElement.classList.add('cy-phone');
+      var l = '';
+      try { l = (JSON.parse(localStorage.getItem('cyklar.v1') || 'null') || {}).lang || ''; } catch (e) { /* none kept */ }
+      if (l !== 'en' && l !== 'sv') l = /^sv\b/i.test(navigator.language || '') ? 'sv' : 'en';
+      document.documentElement.lang = l;
+    })();
+  </script>
+  <link rel="stylesheet" href="./resources/css/kvot.css?v=20261031a">
+  <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
+  <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
+  <link rel="stylesheet" href="./resources/css/cyklar.css?v=20261208">
+  <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
+  <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
+  <meta name="apple-mobile-web-app-title" content="Ute och cyklar">
+</head>
+<body class="cy-body">
+<header></header>
+<div class="content cy-content">
+<main class="cy" id="cy">
+
+  <!-- ═══ THE BIG SCREEN ═══════════════════════════════════════════════ -->
+  <section class="cy-tv" id="cy-tv" aria-labelledby="cy-title">
+    <div class="cy-bar">
+      <a class="cy-homelink" href="./index.html"><img src="./resources/images/kvot-logotype.svg" alt="kvot ab: the home page" width="26" height="26"></a>
+      <h1 class="cy-title" id="cy-title"><svg class="cy-bike" viewBox="0 0 48 30" aria-hidden="true"><circle cx="10" cy="20" r="8"/><circle cx="38" cy="20" r="8"/><path d="M10 20l8-12h13l7 12M18 8l6 12h-14M31 8l-2-5h-5M24 20l7-12"/></svg><span data-t="title">Ute och cyklar</span></h1>
+      <p class="cy-status" id="cy-status" aria-live="polite"></p>
+      <div class="cy-bar-end">
+        <button type="button" class="cy-iconbtn" id="cy-pausebtn" data-t-label="pause" aria-label="Pause" title="Pause" aria-pressed="false" hidden>
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="currentColor"><rect class="cy-pause-bars" x="3.5" y="2.5" width="3" height="11" rx="1"/><rect class="cy-pause-bars" x="9.5" y="2.5" width="3" height="11" rx="1"/></svg>
+        </button>
+        <button type="button" class="cy-iconbtn" id="cy-helpbtn" data-t-label="help" aria-label="How to play" title="How to play">
+          <svg viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"
+               stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.6"/><path d="M6.1 6.2a2 2 0 0 1 3.8.6c0 1.3-1.9 1.6-1.9 2.8"/><path d="M8 11.9v.1"/></svg>
+        </button>
+        <button type="button" class="cy-iconbtn" id="cy-setbtn" data-t-label="settings" aria-label="Settings" title="Settings">
+          <svg viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3"
+               stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.1"/><path d="M6.75 3L6.97 1.08A7 7 0 0 1 9.03 1.08L9.25 3A5.15 5.15 0 0 1 10.65 3.59L12.16 2.37A7 7 0 0 1 13.63 3.84L12.41 5.35A5.15 5.15 0 0 1 13 6.75L14.92 6.97A7 7 0 0 1 14.92 9.03L13 9.25A5.15 5.15 0 0 1 12.41 10.65L13.63 12.16A7 7 0 0 1 12.16 13.63L10.65 12.41A5.15 5.15 0 0 1 9.25 13L9.03 14.92A7 7 0 0 1 6.97 14.92L6.75 13A5.15 5.15 0 0 1 5.35 12.41L3.84 13.63A7 7 0 0 1 2.37 12.16L3.59 10.65A5.15 5.15 0 0 1 3 9.25L1.08 9.03A7 7 0 0 1 1.08 6.97L3 6.75A5.15 5.15 0 0 1 3.59 5.35L2.37 3.84A7 7 0 0 1 3.84 2.37L5.35 3.59A5.15 5.15 0 0 1 6.75 3Z"/></svg>
+        </button>
+        <button type="button" class="cy-iconbtn" id="cy-fsbtn" data-t-label="fullscreen" aria-label="Full screen" title="Full screen" hidden>
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"
+               stroke-linecap="round" stroke-linejoin="round"><path class="cy-fs-out" d="M9.6 1.8h4.6v4.6M14.2 1.8L9 7M6.4 14.2H1.8V9.6M1.8 14.2L7 9"/><path class="cy-fs-in" d="M14.2 1.8L9.4 6.6M9.2 2.6v4.2h4.2M1.8 14.2l4.8-4.8M6.8 13.4V9.2H2.6"/></svg>
+        </button>
+        <button type="button" class="theme-toggle" data-on-click="kvot:toggleTheme">🌙</button>
+        <span class="kvot-fullwin" data-parts="full"></span>
+      </div>
+    </div>
+
+    <!-- The waiting room: phones join here, the host starts. -->
+    <div class="cy-lobby" id="cy-lobby">
+      <section class="cy-card cy-join" aria-labelledby="cy-join-title">
+        <h2 id="cy-join-title" data-t="joinTitle">Join with your phone</h2>
+        <div class="cy-joinsteps">
+          <div class="cy-step">
+            <p class="cy-steptext"><b>1</b> <span data-t="step1">Scan this code with your phone’s camera.</span></p>
+            <div class="cy-qr" id="cy-qr" aria-live="off"></div>
+            <p class="cy-qrnote" id="cy-qrnote"></p>
+          </div>
+          <div class="cy-step">
+            <p class="cy-steptext"><b>2</b> <span data-t="step2">Your phone then shows a code of its own: hold it up to this camera.</span></p>
+            <div class="cy-cam" id="cy-cam">
+              <div class="cy-camview" id="cy-camview">
+                <video id="cy-video" muted playsinline autoplay aria-label="The camera"></video>
+                <div class="cy-camframe" aria-hidden="true"></div>
+              </div>
+              <button type="button" class="cy-btn" id="cy-camon" data-t="camOn">Turn on the camera</button>
+              <p class="cy-camnote" id="cy-camnote" role="status"></p>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="cy-card cy-people" aria-labelledby="cy-people-title">
+        <h2 id="cy-people-title"><span data-t="players">Players</span> <span class="cy-count" id="cy-count"></span></h2>
+        <ul class="cy-plist" id="cy-plist"></ul>
+        <p class="cy-empty" id="cy-empty" data-t="noPlayers">No one yet: scan the code to join.</p>
+        <div class="cy-setline">
+          <span class="cy-setsum" id="cy-setsum"></span>
+          <button type="button" class="cy-linkbtn" id="cy-setbtn2" data-t="change">Change</button>
+        </div>
+        <button type="button" class="cy-btn cy-go" id="cy-start" data-t="start">Start</button>
+        <p class="cy-note" id="cy-note" role="status"></p>
+      </section>
+    </div>
+
+    <!-- The game: the picture in the middle, the players beside it. -->
+    <div class="cy-game" id="cy-game" hidden>
+      <aside class="cy-side" aria-labelledby="cy-score-title">
+        <h2 class="cy-sr" id="cy-score-title" data-t="scores">Scores</h2>
+        <ol class="cy-score" id="cy-score"></ol>
+        <button type="button" class="cy-linkbtn cy-letin" id="cy-letin" data-t="letIn" hidden>Let a phone back in</button>
+      </aside>
+      <div class="cy-boardwrap" id="cy-boardwrap">
+        <div class="cy-paper" id="cy-paper">
+          <canvas class="cy-board" id="cy-board" role="img" aria-label="The picture"></canvas>
+          <div class="cy-over" id="cy-over" aria-live="polite"></div>
+        </div>
+      </div>
+      <aside class="cy-turn" id="cy-turn" aria-live="polite"></aside>
+    </div>
+
+    <!-- A phone coming back during the game: the same two steps, small. -->
+    <section class="cy-card cy-rejoin" id="cy-rejoin" aria-labelledby="cy-rejoin-title" hidden>
+      <div class="cy-rejoin-head">
+        <h2 id="cy-rejoin-title" data-t="rejoinTitle">Back in the game</h2>
+        <button type="button" class="cy-iconbtn" id="cy-rejoin-close" data-t-label="close" aria-label="Close" title="Close">✕</button>
+      </div>
+      <p data-t="rejoinText">Scan the code, then hold the phone up to the camera.</p>
+      <div class="cy-rejoin-row">
+        <div class="cy-qr cy-qr-small" id="cy-qr2"></div>
+        <div class="cy-cam-slot" id="cy-cam-slot2"></div>
+      </div>
+    </section>
+    <p class="cy-sr" id="cy-say" aria-live="polite"></p>
+  </section>
+
+  <!-- ═══ A PHONE ══════════════════════════════════════════════════════ -->
+  <section class="cy-ph" id="cy-ph" hidden>
+    <div class="cy-ph-top" id="cy-ph-top">
+      <span class="cy-ph-me" id="cy-ph-me"><span class="cy-ph-dot" id="cy-ph-dot"></span><span id="cy-ph-name"></span></span>
+      <span class="cy-ph-info" id="cy-ph-info"></span>
+      <button type="button" class="cy-ph-peek" id="cy-ph-peek" hidden><span data-t="peek">Hold: your card</span></button>
+    </div>
+    <div class="cy-ph-body" id="cy-ph-body">
+
+      <div class="cy-ph-screen" data-screen="connect">
+        <h1 class="cy-ph-title"><svg class="cy-bike" viewBox="0 0 48 30" aria-hidden="true"><circle cx="10" cy="20" r="8"/><circle cx="38" cy="20" r="8"/><path d="M10 20l8-12h13l7 12M18 8l6 12h-14M31 8l-2-5h-5M24 20l7-12"/></svg><span data-t="title">Ute och cyklar</span></h1>
+        <p class="cy-ph-lead" id="cy-ph-connlead" data-t="showCode">Hold this code up to the camera of the big screen.</p>
+        <div class="cy-ph-qr" id="cy-ph-qr" role="img"></div>
+        <p class="cy-ph-note" id="cy-ph-connote" role="status"></p>
+      </div>
+
+      <div class="cy-ph-screen" data-screen="profile">
+        <h2 class="cy-ph-h" data-t="aboutYou">Who are you?</h2>
+        <label class="cy-ph-field"><span data-t="yourName">Your name</span>
+          <input type="text" id="cy-ph-nameinput" maxlength="16" autocomplete="nickname" autocapitalize="words" enterkeyhint="done"></label>
+        <div class="cy-ph-colours" id="cy-ph-colours" role="radiogroup" aria-labelledby="cy-ph-colours-label">
+          <span class="cy-ph-sub" id="cy-ph-colours-label" data-t="yourColour">Your colour</span>
+        </div>
+        <div class="cy-ph-face">
+          <span class="cy-ph-sub" data-t="drawYou">Draw yourself (or skip it)</span>
+          <canvas class="cy-ph-facecanvas" id="cy-ph-face" role="img" aria-label="Your drawn face"></canvas>
+          <button type="button" class="cy-linkbtn" id="cy-ph-faceclear" data-t="clear">Clear</button>
+        </div>
+        <button type="button" class="cy-btn cy-go" id="cy-ph-ready" data-t="ready">I’m ready</button>
+      </div>
+
+      <div class="cy-ph-screen" data-screen="wait">
+        <h2 class="cy-ph-h" id="cy-ph-waith"></h2>
+        <p class="cy-ph-lead" id="cy-ph-waittext"></p>
+        <ul class="cy-ph-plist" id="cy-ph-plist"></ul>
+        <button type="button" class="cy-btn cy-go" id="cy-ph-start" data-t="startGame" hidden>Start the game</button>
+        <button type="button" class="cy-linkbtn" id="cy-ph-edit" data-t="editMe">Change name or colour</button>
+        <p class="cy-ph-note" id="cy-ph-waitnote" role="status"></p>
+      </div>
+
+      <div class="cy-ph-screen" data-screen="reveal">
+        <h2 class="cy-ph-h" id="cy-ph-revh"></h2>
+        <button type="button" class="cy-ph-card" id="cy-ph-card" aria-describedby="cy-ph-cardhint">
+          <span class="cy-ph-cardback" id="cy-ph-cardhint" data-t="holdCard">Hold your finger here to see your card. Keep it hidden from the others!</span>
+          <span class="cy-ph-cardface" id="cy-ph-cardface"></span>
+        </button>
+        <button type="button" class="cy-btn cy-go" id="cy-ph-seen" data-t="seenIt" disabled>I’ve seen it</button>
+        <p class="cy-ph-note" id="cy-ph-revnote" role="status"></p>
+      </div>
+
+      <div class="cy-ph-screen" data-screen="board">
+        <p class="cy-ph-turn" id="cy-ph-turn" aria-live="polite"></p>
+        <div class="cy-ph-boardbox" id="cy-ph-boardbox">
+          <canvas class="cy-ph-board" id="cy-ph-board" role="img" aria-label="The picture"></canvas>
+        </div>
+        <div class="cy-ph-tools" id="cy-ph-tools">
+          <div class="cy-ink" id="cy-ph-ink" role="meter" aria-valuemin="0" aria-valuemax="100" aria-label="Ink left"><span class="cy-ink-fill"></span></div>
+          <span class="cy-ph-time" id="cy-ph-time"></span>
+          <button type="button" class="cy-btn" id="cy-ph-undo" data-t="undo">Undo</button>
+          <button type="button" class="cy-btn cy-go" id="cy-ph-done" data-t="done">Done</button>
+        </div>
+      </div>
+
+      <div class="cy-ph-screen" data-screen="vote">
+        <h2 class="cy-ph-h" id="cy-ph-voteh"></h2>
+        <p class="cy-ph-lead" id="cy-ph-votelead"></p>
+        <div class="cy-ph-votes" id="cy-ph-votes"></div>
+        <p class="cy-ph-note" id="cy-ph-votenote" role="status"></p>
+      </div>
+
+      <div class="cy-ph-screen" data-screen="guess">
+        <h2 class="cy-ph-h" id="cy-ph-guessh"></h2>
+        <p class="cy-ph-lead" id="cy-ph-guesslead"></p>
+        <form class="cy-ph-guessform" id="cy-ph-guessform">
+          <input type="text" id="cy-ph-guessinput" maxlength="40" autocomplete="off" autocapitalize="none" enterkeyhint="send" data-t-label="yourGuess" aria-label="Your guess">
+          <button type="submit" class="cy-btn cy-go" id="cy-ph-guessgo" data-t="guessIt">Guess</button>
+        </form>
+        <button type="button" class="cy-linkbtn" id="cy-ph-noidea" data-t="noIdea">I have no idea</button>
+        <p class="cy-ph-note" id="cy-ph-guessnote" role="status"></p>
+      </div>
+
+      <div class="cy-ph-screen" data-screen="judge">
+        <h2 class="cy-ph-h" data-t="doesItCount">Does it count?</h2>
+        <p class="cy-ph-lead" id="cy-ph-judgelead"></p>
+        <div class="cy-ph-yesno">
+          <button type="button" class="cy-btn cy-go" id="cy-ph-yes" data-t="yes">Yes</button>
+          <button type="button" class="cy-btn" id="cy-ph-no" data-t="no">No</button>
+        </div>
+        <p class="cy-ph-note" id="cy-ph-judgenote" role="status"></p>
+      </div>
+
+      <div class="cy-ph-screen" data-screen="result">
+        <h2 class="cy-ph-h" id="cy-ph-resh"></h2>
+        <p class="cy-ph-big" id="cy-ph-respoints"></p>
+        <p class="cy-ph-lead" id="cy-ph-restext"></p>
+        <button type="button" class="cy-btn cy-go" id="cy-ph-next" data-t="nextRound" hidden>Next round</button>
+      </div>
+
+      <div class="cy-ph-screen" data-screen="final">
+        <h2 class="cy-ph-h" id="cy-ph-finh"></h2>
+        <p class="cy-ph-big" id="cy-ph-finplace"></p>
+        <ol class="cy-ph-standings" id="cy-ph-standings"></ol>
+        <button type="button" class="cy-btn cy-go" id="cy-ph-again" data-t="playAgain" hidden>Play again</button>
+      </div>
+
+      <div class="cy-ph-screen" data-screen="lost">
+        <h2 class="cy-ph-h" data-t="lostTitle">Lost contact</h2>
+        <p class="cy-ph-lead" data-t="lostText">The phone lost contact with the big screen. Scan the big screen’s code again to come back: you keep your place and your points.</p>
+      </div>
+
+      <div class="cy-ph-screen" data-screen="bad">
+        <h2 class="cy-ph-h" data-t="badTitle">This link does not work</h2>
+        <p class="cy-ph-lead" data-t="badText">Scan the code on the big screen again.</p>
+      </div>
+    </div>
+  </section>
+</main>
+</div>
+
+<dialog class="cy-dialog" id="cy-help" aria-labelledby="cy-help-title">
+  <div class="cy-dialog-head">
+    <h2 id="cy-help-title" data-t="help">How to play</h2>
+    <button type="button" class="cy-iconbtn" data-close data-t-label="close" aria-label="Close" title="Close">✕</button>
+  </div>
+  <div class="cy-dialog-body" id="cy-help-body"></div>
+</dialog>
+
+<dialog class="cy-dialog" id="cy-settings" aria-labelledby="cy-settings-title">
+  <div class="cy-dialog-head">
+    <h2 id="cy-settings-title" data-t="settings">Settings</h2>
+    <button type="button" class="cy-iconbtn" data-close data-t-label="close" aria-label="Close" title="Close">✕</button>
+  </div>
+  <div class="cy-dialog-body">
+    <fieldset class="cy-seg" id="cy-set-rounds"><legend data-t="setRounds">Rounds</legend></fieldset>
+    <fieldset class="cy-seg" id="cy-set-turns"><legend data-t="setTurns">Turns each in a round</legend></fieldset>
+    <fieldset class="cy-seg" id="cy-set-ink"><legend data-t="setInk">Ink a turn</legend></fieldset>
+    <fieldset class="cy-seg" id="cy-set-timer"><legend data-t="setTimer">Time a turn</legend></fieldset>
+    <fieldset class="cy-cats" id="cy-set-cats"><legend data-t="setCats">Categories</legend></fieldset>
+    <label class="cy-own"><span data-t="setOwn">Your own words (one a line; they make a category of their own)</span>
+      <textarea id="cy-set-own" rows="4" spellcheck="false"></textarea></label>
+    <fieldset class="cy-seg" id="cy-set-lang"><legend data-t="language">Language</legend></fieldset>
+    <div class="cy-dialog-foot">
+      <button type="button" class="cy-btn cy-go" data-close data-t="done">Done</button>
+    </div>
+  </div>
+</dialog>
+
+<div id="kvotmap"></div>
+
+<footer></footer>
+<noscript><p class="cy-noscript">Ute och cyklar needs JavaScript.</p></noscript>
+<script src="./resources/js/kvot-errors.js?v=20260921"></script>
+<script src="./resources/js/kvot-safe.js?v=20260911"></script>
+<script src="./resources/js/kvot-actions.js?v=20260902"></script>
+<script src="./resources/js/kvot-icons.js?v=20260902"></script>
+<script src="./resources/js/site.js?v=20261208"></script>
+<script src="./resources/js/cyklar-qr.js?v=20261208"></script>
+<script src="./resources/js/cyklar-net.js?v=20261208"></script>
+<script src="./resources/js/cyklar-words.js?v=20261208"></script>
+<script src="./resources/js/cyklar-game.js?v=20261208"></script>
+<script src="./resources/js/cyklar-board.js?v=20261208"></script>
+<script src="./resources/js/cyklar.js?v=20261208"></script>
+<script>
+  KVOT.renderHeader('Ute och cyklar');
+  KVOT.renderNav('cyklar.html');
+  KVOT.renderFooter();
+  KVOT.initMap('kvotmap');
+  CY.init();
+</script>
+</body>
+</html>

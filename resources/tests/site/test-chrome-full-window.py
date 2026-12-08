@@ -47,6 +47,7 @@ PAGES = {
     'solna': {'phone': False}, 'uppsala': {'phone': False},
     'svensk_text': {}, 'vectorize': {},
     'tangent': {'own': True, 'phone': False},
+    'cyklar': {'own': True, 'phone': False},
     'sudoku': {'own': True, 'phone': False},
 }
 

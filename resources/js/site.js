@@ -198,6 +198,12 @@ const KVOT = (() => {
       desc: 'A party game for up to eight on one screen, with one button each.',
     },
     {
+      href: './cyklar.html',
+      label: 'Ute och cyklar',
+      group: 'everyday',
+      desc: 'A drawing party game on phones and a big screen: one of you is bluffing.',
+    },
+    {
       href: './sudoku.html',
       label: 'Sudoku',
       group: 'everyday',
