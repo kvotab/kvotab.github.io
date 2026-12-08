@@ -8,24 +8,27 @@ Four suites. The first two run in Node and need nothing else:
 `test-game.js` plays each rule out on a small match set up for it. The waiting
 room: names (a number added to one someone has), colours, a drawn face kept
 within bounds, ten players at most, three to start. The cards: one cyclist,
-every seat the cyclist sometimes over 400 matches, and the cyclist never
-drawing first. The drawing: one turn at a time, the drawing waiting for every
-card to be seen (but not for a player who is away), the ink (a dot for a stroke
-begun, then its length, cut where the ink runs out, and all of it back on
-undo), the clock of each turn, the first one's too, a turn skipped for a
-player who is away and ended at once for one who leaves while drawing. The
-votes: secret, never for oneself, a second ballot between those tied at the
-top, and no one caught on a second tie. The guess: the cyclist always guesses,
-caught or not; another word for the same thing is right at once, any other
-guess is judged by the artists, and counts only with more yes than no. The
-points for every outcome, the standings with shared places, the words running
-out, and a match played again. What each phone may know: no one but the
-artists sees the word before the guess, no one sees who the cyclist is, and
-who has voted is seen but not for whom. Then 300 random matches with random
-players doing random things, the rules checked after every step. The words: 13
-categories in Swedish and English, each with at least 25 words, none twice in
-a category, the picker never giving a word twice in a match (nor, while
-others are left, one from the last games), and a group's own words.
+every seat the cyclist sometimes over 400 matches. The order of drawing: every
+player in it once, anyone drawing first as often as another, and the cyclist
+first, second, third or last as often (a cyclist who never started would give
+away that whoever does knows the word). The drawing: one turn at a time, the
+drawing waiting for every card to be seen (but not for a player who is away),
+the ink (a dot for a stroke begun, then its length, cut where the ink runs
+out, and all of it back on undo), the clock of each turn, the first one's too,
+a turn skipped for a player who is away and ended at once for one who leaves
+while drawing. The votes: secret, never for oneself, a second ballot between
+those tied at the top, and no one caught on a second tie. The guess: the
+cyclist always guesses, caught or not; another word for the same thing is
+right at once, any other guess is judged by the artists, and counts only with
+more yes than no. The points for every outcome, the standings with shared
+places, the words running out, and a match played again. What each phone may
+know: no one but the artists sees the word before the guess, no one sees who
+the cyclist is, and who has voted is seen but not for whom. Then 300 random
+matches with random players doing random things, the rules checked after every
+step. The words: 13 categories in Swedish and English, each with at least 25
+words, none twice in a category, the picker never giving a word twice in a
+match (nor, while others are left, one from the last games), and a group's own
+words.
 
 Then the words that the players write themselves (the setting *The words: the
 players' own*). In the waiting room: a word handed in with its category, cut
@@ -33,40 +36,45 @@ to 24 characters, five waiting for each player at most, not the same word
 twice from one player however it is written, not one that has been played,
 taken back by its writer only, and gone with a player who leaves; a start
 refused, with who is missing, until every player has handed one in. In a
-match: each round takes the word of a player picked at random among those
-with words waiting (one with five words as often as one with one); whoever
-wrote it is never the cyclist, each of the others is as often as another,
-and the cyclist still never draws first. A round is played only while three
-players have words waiting, since with two left either would know that the
-other wrote the word: three players with a word each get one round, and the
-number of rounds the words are enough for, at the least and at the most, is
-met at both ends over 400 matches. A word that two players wrote is played
-once, the words of a player who is away wait for them, and those not played
-wait for the next match. What each phone may know: its own words and how
-many the others have, and never who wrote a round's word before its result.
+match: each round draws the cyclist among everyone, then the word of one of
+the others with words waiting, picked at random (one with five words as often
+as one with one). So whoever wrote it is never the cyclist, each of the others
+is as often as another, and a player with no words left is the cyclist as
+often as anyone (with the writer drawn first, and the cyclist among the rest,
+they would be the cyclist in a third of the rounds of four, not a quarter);
+the cyclist and the writer each draw first as often as anyone. A round is
+played only while three players have words waiting, since with two left either
+would know that the other wrote the word: three players with a word each get
+one round, and the number of rounds the words are enough for, at the least and
+at the most, is met at both ends over 400 matches. A word that two players
+wrote is played once, the words of a player who is away wait for them, and
+those not played wait for the next match. What each phone may know: its own
+words and how many the others have, and never who wrote a round's word before
+its result.
 
-Forty-one of the rules were broken on purpose, one at a time (`CY_GAME=<a copy
-of cyklar-game.js>` runs the checks on the copy), and a check failed each
-time. Twenty of the game's:
-each of the four kinds of points changed or dropped, no second ballot, the
-cyclist allowed to draw first, a free dot, undo keeping its ink, a vote for
-oneself, a tie in the judging counting, the word shown while guessing, the
-cyclist given the word, a turn of a player away not skipped, a player who
-leaves while drawing holding the turn up, points off the board kept, an
-eleventh player, the random numbers left unmixed (the same cyclist every match
-for small seeds, as it once was), the first clock taken from nothing, a colour
-taken from its player, and the votes shown before they are counted. And
-twenty-one of those for the players' own words: the writer allowed to be the
-cyclist, two writers enough for a round, the writer told from the start, a
-leaver's words left in the waiting room, a sixth word taken, the same word
-twice from one player, a played word taken again, every player's words in a
-phone's view, a word two wrote played twice, a start with a player who has no
-word, a word handed in during a game and one taken back, another round
-promised with too few writers, the words of players gone kept for the next
-match, another player's word taken back, the host's own list of words in the
-phones' views, the rounds the words are enough for counted too high at the
-least and at the most, a word longer than allowed, the word picked left among
-those waiting, and a match going on past the rounds set.
+Forty-three of the rules were broken on purpose, one at a time (`CY_GAME=<a
+copy of cyklar-game.js>` runs the checks on the copy), and a check failed each
+time. Twenty-one of the game's: each of the four kinds of points changed or
+dropped, no second ballot, the cyclist kept from drawing first, the order of
+drawing not shuffled, a free dot, undo keeping its ink, a vote for oneself, a
+tie in the judging counting, the word shown while guessing, the cyclist given
+the word, a turn of a player away not skipped, a player who leaves while
+drawing holding the turn up, points off the board kept, an eleventh player,
+the random numbers left unmixed (the same cyclist every match for small seeds,
+as it once was), the first clock taken from nothing, a colour taken from its
+player, and the votes shown before they are counted. And twenty-two of those
+for the players' own words: the writer allowed to be the cyclist, the cyclist
+drawn after the word among those who did not write it, two writers enough for
+a round, the writer told from the start, a leaver's words left in the waiting
+room, a sixth word taken, the same word twice from one player, a played word
+taken again, every player's words in a phone's view, a word two wrote played
+twice, a start with a player who has no word, a word handed in during a game
+and one taken back, another round promised with too few writers, the words of
+players gone kept for the next match, another player's word taken back, the
+host's own list of words in the phones' views, the rounds the words are enough
+for counted too high at the least and at the most, a word longer than allowed,
+the word picked left among those waiting, and a match going on past the rounds
+set.
 
 `test-net.js`: the QR codes (cyklar-qr.js) are drawn as pixels and read back
 by jsQR (`vendors/js/jsQR-1.4.0.js`) at every version from 1 to 40 at every

@@ -7,7 +7,8 @@
    "out cycling" (ute och cyklar: Swedish for having no idea what is going
    on), and nobody knows who it is.
 
-   In turn, each player adds to one shared picture with a little ink. Then
+   In turn, each player adds to one shared picture with a little ink, in an
+   order drawn for each round that anyone may start, the cyclist too. Then
    everyone votes for whom they think the cyclist is; a tie at the top is
    voted again between the tied. Caught or not, the cyclist then guesses
    the word, and when the guess is not the word itself the others judge
@@ -19,9 +20,12 @@
 
    The words are the game's own (cyklar-words.js) or, when the host says
    so, the players': each hands in a category and a word in it in the
-   waiting room. A round then takes a word of one player, picked at random
-   among those in the round who have words waiting, and that player is
-   never the cyclist: they know the word. Such a round is drawn only
+   waiting room. A round then draws the cyclist among everyone in it, and
+   takes a word of one of the others, picked at random among those who have
+   words waiting: whoever wrote the word knows it, so is never the cyclist.
+   (Drawn the other way round, the writer first and the cyclist among the
+   rest, a player with no words left would be the cyclist more often than
+   one with some, and everyone can tell who has.) Such a round is drawn only
    while three players have words waiting. With two, the one of them who
    did not write the word would know who did, and so one who cannot be
    the cyclist: among three players that is knowing who is.
@@ -265,14 +269,15 @@ const CY_GAME = (() => {
     return ids.filter((id) => has.has(id));
   }
 
-  // A word for a round among `ids`: a player picked at random among those
-  // of them with words waiting, then one of that player's words. None
-  // while fewer than OWN_WRITERS have words waiting. A word that a round
-  // has had (two players wrote the same) is dropped, and another drawn.
-  function drawOwn(m, ids) {
+  // A word for a round among `ids`, never the cyclist's: a player picked
+  // at random among the others with words waiting, then one of that
+  // player's words. None while fewer than OWN_WRITERS of `ids` have words
+  // waiting (so at least two others have). A word that a round has had
+  // (two players wrote the same) is dropped, and another drawn.
+  function drawOwn(m, ids, cyclist) {
     for (;;) {
-      const w = writers(m, ids);
-      if (w.length < OWN_WRITERS) return null;
+      if (writers(m, ids).length < OWN_WRITERS) return null;
+      const w = writers(m, ids.filter((id) => id !== cyclist));
       const by = w[Math.floor(m.rnd() * w.length)];
       const mine = m.own.filter((e) => e.by === by);
       const e = mine[Math.floor(m.rnd() * mine.length)];
@@ -330,19 +335,16 @@ const CY_GAME = (() => {
   function nextRound(m, pick) {
     const ids = m.players.filter((p) => p.online).map((p) => p.id);
     if (ids.length < MIN_PLAYERS) return { ok: false, why: 'few', need: MIN_PLAYERS };
-    const w = m.settings.source === 'players' ? drawOwn(m, ids) : pick(m.rnd, m.used);
+    // the cyclist first, any of them as likely as another; a word of the
+    // players' own is then one of the others' (see the top of this file)
+    const cyclist = ids[Math.floor(m.rnd() * ids.length)];
+    const w = m.settings.source === 'players' ? drawOwn(m, ids, cyclist) : pick(m.rnd, m.used);
     if (!w) return { ok: false, why: 'words' };
     m.used.push(wordKey(w.word));
     m.round++;
-    // whoever wrote the word knows it: never the cyclist
-    const may = w.by ? ids.filter((id) => id !== w.by) : ids;
-    const cyclist = may[Math.floor(m.rnd() * may.length)];
-    // a random order; the cyclist never starts, having nothing to go on yet
-    let order = shuffle(ids, m.rnd);
-    if (order[0] === cyclist) {
-      const k = 1 + Math.floor(m.rnd() * (order.length - 1));
-      [order[0], order[k]] = [order[k], order[0]];
-    }
+    // a random order that anyone may start, the cyclist too: a cyclist who
+    // never started would tell everyone that whoever does knows the word
+    const order = shuffle(ids, m.rnd);
     m.cur = {
       n: m.round,
       cat: w.cat,

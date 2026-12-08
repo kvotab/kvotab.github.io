@@ -570,7 +570,7 @@ const CY = (() => {
       ['A round', `
         <ol>
           <li><b>Your card.</b> Hold your finger on the card on your phone to see the word, or that you are out cycling. Keep it to yourself.</li>
-          <li><b>Drawing.</b> In turn, each player adds to the one picture with a little ink. Lift your finger and draw again while the ink lasts; Undo takes a line back. Everyone has the same number of turns. The one out cycling never draws first.</li>
+          <li><b>Drawing.</b> In turn, each player adds to the one picture with a little ink. Lift your finger and draw again while the ink lasts; Undo takes a line back. Everyone has the same number of turns, in an order drawn at random: anyone may start, the one out cycling too.</li>
           <li><b>Voting.</b> Everyone votes on their phone for who they think is out cycling. If two or more get the most votes, there is one more vote between them; a second tie means no one is caught.</li>
           <li><b>The guess.</b> Caught or not, the one out cycling guesses the word. If the guess is not the word itself, the others say on their phones whether it counts.</li>
         </ol>`],
@@ -582,7 +582,7 @@ const CY = (() => {
         </ul>
         <p>Most points after the last round wins.</p>`],
       ['Your own words', `
-        <p>In the settings, <i>The words</i> can be <i>The players’ own</i>. Then everyone writes categories and words on their phone in the waiting room, at least one each and ${G.MAX_OWN} at the most, and the game can start when all have. Each round takes a word from one of the players, picked at random among those who have words left. Whoever wrote the word knows it, and is never the one out cycling in that round; who it was is told when the round is over.</p>
+        <p>In the settings, <i>The words</i> can be <i>The players’ own</i>. Then everyone writes categories and words on their phone in the waiting room, at least one each and ${G.MAX_OWN} at the most, and the game can start when all have. In each round the one out cycling is drawn among all the players, whether they have words left or not, and the word then comes from one of the others, picked at random among those who have words left. So whoever wrote the word knows it, and is never the one out cycling; who it was is told when the round is over.</p>
         <p>A round is played while at least ${G.OWN_WRITERS} players have words left: with fewer, someone could work out whose word it is, and so who is not out cycling. The game ends when the rounds set have been played or the words run out, whichever comes first.</p>`],
       ['Hints', `
         <p>If you know the word, draw something that shows you know it, but not so much that the one out cycling can guess it.</p>
@@ -607,7 +607,7 @@ const CY = (() => {
       ['En runda', `
         <ol>
           <li><b>Ditt kort.</b> Håll fingret på kortet i telefonen för att se ordet, eller att du är ute och cyklar. Visa det inte för någon.</li>
-          <li><b>Ritandet.</b> I tur och ordning ritar var och en vidare på samma bild, med lite bläck. Lyft fingret och rita igen så länge bläcket räcker; Ångra tar tillbaka ett streck. Alla får lika många drag. Den som är ute och cyklar ritar aldrig först.</li>
+          <li><b>Ritandet.</b> I tur och ordning ritar var och en vidare på samma bild, med lite bläck. Lyft fingret och rita igen så länge bläcket räcker; Ångra tar tillbaka ett streck. Alla får lika många drag, i en ordning som lottas: vem som helst kan börja, även den som är ute och cyklar.</li>
           <li><b>Rösterna.</b> Alla röstar på telefonen på den de tror är ute och cyklar. Får flera flest röster röstar ni en gång till mellan dem; blir det lika igen åker ingen fast.</li>
           <li><b>Gissningen.</b> Fast eller inte, den som var ute och cyklar gissar ordet. Är gissningen inte precis ordet säger de andra på telefonerna om den räknas.</li>
         </ol>`],
@@ -619,7 +619,7 @@ const CY = (() => {
         </ul>
         <p>Flest poäng efter sista rundan vinner.</p>`],
       ['Egna ord', `
-        <p>I inställningarna kan <i>Orden</i> vara <i>Spelarnas egna</i>. Då skriver alla kategorier och ord på sin telefon i väntrummet, minst ett var och högst ${G.MAX_OWN}, och spelet kan starta när alla har gjort det. Varje runda tar ett ord från en av spelarna, slumpad bland dem som har ord kvar. Den som skrev ordet kan det, och är aldrig den som är ute och cyklar i den rundan; vem det var berättas när rundan är slut.</p>
+        <p>I inställningarna kan <i>Orden</i> vara <i>Spelarnas egna</i>. Då skriver alla kategorier och ord på sin telefon i väntrummet, minst ett var och högst ${G.MAX_OWN}, och spelet kan starta när alla har gjort det. I varje runda lottas den som är ute och cyklar bland alla spelare, oavsett om de har ord kvar eller inte, och ordet tas sedan från en av de andra, slumpad bland dem som har ord kvar. Den som skrev ordet kan det alltså, och är aldrig den som är ute och cyklar; vem det var berättas när rundan är slut.</p>
         <p>En runda spelas så länge minst ${G.OWN_WRITERS} spelare har ord kvar: med färre kunde någon räkna ut vems ordet är, och därmed vem som inte är ute och cyklar. Spelet tar slut när det inställda antalet rundor har spelats eller orden tar slut, vilket som kommer först.</p>`],
       ['Tips', `
         <p>Vet du ordet: rita något som visar att du vet, men inte så mycket att den som cyklar kan gissa det.</p>

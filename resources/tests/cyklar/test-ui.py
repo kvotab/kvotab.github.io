@@ -696,7 +696,7 @@ async def match():
             check(f'round {rnd}: every phone shows the card, face down', await everyone_sees(phones, "CY.inspect().screen === 'reveal'"), True)
             check(f'... the big screen shows neither the word nor the cyclist',
                   word.lower() in (await tv.js("document.getElementById('cy-tv').innerText")).lower(), False)
-            check(f'... the cyclist never draws first', cur['order'][0] != cyclist, True)
+            check(f'... every player in the order of drawing once', sorted(cur['order']) == sorted(p['id'] for p in s['players']), True)
             if rnd == 1:
                 await cy_ph.shot('m1-card-back')
             for ph in phones:

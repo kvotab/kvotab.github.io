@@ -125,18 +125,40 @@ check('... and not a part of it', [G.guessMatches('cat', 'caterpillar', []), G.g
 }
 
 {
-  // the cyclist: everyone in turn, and never the first to draw
+  // the cyclist: everyone in turn
   const seen = new Set();
-  let first = 0;
+  let turns = 0;
   for (let seed = 1; seed <= 400; seed++) {
     const m = table(3 + (seed % 8), { turns: 2 }, seed);
     G.start(m, words('cat'));
     seen.add(m.cur.cyclist);
-    if (m.cur.order[0] === m.cur.cyclist) first++;
-    if (m.cur.turns !== m.cur.ids.length * 2) first += 1000;
+    if (m.cur.turns !== m.cur.ids.length * 2) turns++;
   }
   check('over 400 matches: every seat is the cyclist sometimes', seen.size, 10);
-  check('... the cyclist never draws first, and every player draws turns times', first, 0);
+  check('... and every player draws turns times', turns, 0);
+}
+
+{
+  // the order: anyone may start, and the cyclist is in any place as often
+  // as in another -- a cyclist who never started would tell everyone that
+  // whoever does knows the word
+  const N = 2400;
+  const first = { a: 0, b: 0, c: 0, d: 0 };
+  const place = [0, 0, 0, 0];
+  let wrong = 0;
+  for (let seed = 1; seed <= N; seed++) {
+    const m = table(4, {}, seed);
+    G.start(m, words('cat'));
+    const c = m.cur;
+    if (c.order.slice().sort().join() !== 'a,b,c,d') wrong++;
+    first[c.order[0]]++;
+    place[c.order.indexOf(c.cyclist)]++;
+  }
+  check(`over ${N} matches of four: every player in the order once`, wrong, 0);
+  check('... anyone may draw first, each as often as another (within 3 points of a quarter)',
+    Object.values(first).map((n) => Math.abs(n / N - 0.25) < 0.03), [true, true, true, true]);
+  check('... the cyclist first, second, third or last, each in a quarter of the rounds (within 3 points)',
+    place.map((n) => Math.abs(n / N - 0.25) < 0.03), [true, true, true, true]);
 }
 
 /* ── The cards ───────────────────────────────────────────────────────── */
@@ -539,19 +561,43 @@ function playRound(m) {
   // whoever wrote the word is never the cyclist; the others are, each as often
   const cyc = { a: 0, b: 0, c: 0, d: 0 };
   let own = 0;
-  let firstNot = 0;
+  let cycFirst = 0;
+  let byFirst = 0;
   const N = 2400;
   for (let seed = 1; seed <= N; seed++) {
     const m = ownTable([2, 2, 2, 2], { rounds: 1 }, seed);
     G.start(m, words('cat'));
     if (m.cur.cyclist === m.cur.by) own++;
-    if (m.cur.order[0] === m.cur.cyclist) firstNot++;
+    if (m.cur.order[0] === m.cur.cyclist) cycFirst++;
+    if (m.cur.order[0] === m.cur.by) byFirst++;
     if (m.cur.by === 'a') cyc[m.cur.cyclist]++;
   }
   const mine = cyc.b + cyc.c + cyc.d;
   check(`over ${N} matches the one who wrote the word is never the cyclist`, [own, cyc.a], [0, 0]);
   check('... each of the others as often as another (within 5 points of a third)', ['b', 'c', 'd'].map((id) => Math.abs(cyc[id] / mine - 1 / 3) < 0.05), [true, true, true]);
-  check('... and the cyclist still never draws first', firstNot, 0);
+  check('... and the cyclist draws first in a quarter of the rounds, as does the writer (within 3 points)',
+    [Math.abs(cycFirst / N - 0.25) < 0.03, Math.abs(byFirst / N - 0.25) < 0.03], [true, true]);
+}
+
+{
+  // the cyclist is drawn first, among everyone, and the word then among the
+  // others' words: a player with no words left is out cycling as often as
+  // one with some. (Drawn the other way round, the writer first, such a
+  // player would be the cyclist in a third of the rounds of four.)
+  const N = 2400;
+  let rounds = 0;
+  let none = 0;
+  for (let seed = 1; seed <= N; seed++) {
+    const m = ownTable([2, 2, 2, 1], { rounds: 2 }, seed);
+    G.start(m, words('cat'));
+    playRound(m);
+    m.own = m.own.filter((e) => e.by !== 'd');   // d's one word played, or as good as
+    if (!G.next(m, words('cat')).ok || m.phase !== 'reveal') continue;
+    rounds++;
+    if (m.cur.cyclist === 'd') none++;
+  }
+  check(`over ${N} rounds of four, one of them with no words left: that one is the cyclist in a quarter of them, as anyone (within 3 points)`,
+    [rounds, Math.abs(none / rounds - 0.25) < 0.03], [N, true]);
 }
 
 {
@@ -756,7 +802,7 @@ function playRound(m) {
       if (!['reveal', 'draw', 'vote', 'guess', 'judge', 'result', 'final'].includes(m.phase)) bad('phase ' + m.phase);
       const c = m.cur;
       if (c) {
-        if (c.order[0] === c.cyclist) bad('the cyclist first');
+        if (c.order.length !== c.ids.length || c.ids.some((id) => !c.order.includes(id))) bad('an order that is not the players of the round');
         if (own !== !!c.by) bad(own ? 'a word that no player wrote' : 'a writer for one of the game\'s words');
         if (c.by && c.by === c.cyclist) bad('the writer of the word is the cyclist');
         if (c.by && !c.ids.includes(c.by)) bad('a word of a player who is not in the round');
