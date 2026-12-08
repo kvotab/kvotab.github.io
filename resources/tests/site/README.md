@@ -1750,3 +1750,35 @@ to apply. A block that brings a `name` of its own is refused in words. With the
 choice on, a text in the file's lists is applied as it is, and the text is then
 the model filed. The choice is on again after the page is loaded once more.
 After all of it, the page has raised nothing.
+
+## test-chrome-kompartment-index-order.py
+
+Kompartment's index lists, put in order by hand on the Index lists tab.
+
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-index-order.py    # expect 18/18
+
+A list's order is the order its indices are listed in everywhere and the order
+of a block's values along it. A chip on the Index lists tab can be dragged to
+another place among the others, and Alt with an arrow key moves the one that
+has the focus a place at a time (`wireMoves` in
+`kompartment/src/ui/indexlists.js`, `moveIndex` in
+`kompartment/src/domain/edit.js`). With real presses, drags and keys, on a
+model of its own pasted into the JSON tab: a press on a chip that does not move
+still switches the index off, and another on again; a drag of a chip onto the
+left half of another shows a line in the gap before that one, the chip faint,
+its name following the pointer and a closed hand laid over the pane, and the
+drop puts it there, still on, with nothing of the drag left on the page; Undo
+puts the order back; Escape during a drag puts the chip back and is taken by
+the page; Alt+Right and Alt+Left move the focused chip a place, the focus
+staying on it; a chip let go past the end of a row goes after that row's last
+chip, where the line was; a sub-set keeps an order of its own, a move in it
+leaving its parent's; a radionuclide moved among the radionuclides moves among
+the materials too, before the same neighbour, and the card says so; the orders
+are in the model's JSON; in a list of seventy behind a filter a chip moves
+among the ones shown, the hidden ones keep their places, one let go after the
+last chip shown goes straight after it, and the filter stays, until another
+list is opened and this one again, when it is empty; in a pane too short for
+its chips a drag held halfway down leaves the pane where it is, and one held
+near its bottom edge scrolls it to the end; and the page raised nothing and
+opened no page of the browser's own. The test sends Escape only during a drag,
+where the page takes it.

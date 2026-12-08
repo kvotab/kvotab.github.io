@@ -195,6 +195,9 @@ export function panelTopic(key, ctx = {}) {
 					+ 'mapping that groups another list’s indices — and the blocks indexed by it.',
 					'Its indices as chips. Click one to leave it out of the simulation and again to take '
 					+ 'it back; double-click to rename it everywhere it is used; × removes it.',
+					'Drag a chip to another place to change the list’s order, or press Alt with an arrow '
+					+ 'key to move the one that has the focus a place at a time. The order is the one the '
+					+ 'indices are listed in everywhere, and the order of a block’s values along the list.',
 					'The materials carry what each is measured in, and the radionuclides their '
 					+ 'half-lives, the unit decay is counted in and the chains they decay along.',
 				],

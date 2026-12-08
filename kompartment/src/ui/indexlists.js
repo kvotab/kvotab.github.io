@@ -143,6 +143,8 @@ export function renderIndexLists(host, project, hooks = {}) {
 	picked ??= (lists.find((l) => l.for_contaminants) ?? lists[0])?.name ?? null;
 	const sameList = picked === shownFor;
 	shownFor = picked;
+	// Another list opened starts with its filter empty, as at its top.
+	if (!sameList) filtered = { list: null, text: '' };
 
 	// A pure-selection change moves nothing in the model, so it redraws this
 	// panel rather than going through the application's change path.
@@ -162,6 +164,14 @@ export function renderIndexLists(host, project, hooks = {}) {
 	// no height yet.
 	wrap.querySelector('.ix-side').scrollTop = wasAt.side;
 	if (sameList) detail.scrollTop = wasAt.detail;
+	// A chip moved from the keyboard keeps it: the one it was on is gone with
+	// the panel it was drawn in.
+	if (refocus?.list === picked) {
+		const chip = [...detail.querySelectorAll('.ix-chips > .chip-wrap')]
+			.find((w) => w.dataset.index === refocus.index)?.querySelector('.chip-toggle');
+		chip?.focus({ preventScroll: true });
+		chip?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+	}
 }
 
 // --- the list of lists -------------------------------------------------------
@@ -470,6 +480,13 @@ const FILTER_ABOVE = 60;
 const FILTER_WINDOW = 240;
 
 /**
+ * What the filter of a long list holds, kept while the panel is drawn again
+ * for the same list -- an index switched, renamed or moved -- so that an edit
+ * made among what a filter found does not lose the filter.
+ */
+let filtered = { list: null, text: '' };
+
+/**
  * A filter over an already-built chip list. Hides rather than rebuilds, so the
  * caret stays where it is and a 1,600-chip list costs one pass per keystroke.
  */
@@ -477,11 +494,13 @@ function indexFilter(list, chips) {
 	const field = el('input', {
 		type: 'search', className: 'ix-filter', spellcheck: false,
 		placeholder: `filter ${list.indices.length} indices`,
+		value: filtered.list === list.name ? filtered.text : '',
 	});
 	const note = el('p', { className: 'hint ix-shown' });
 	chips._note = note;
 
 	const apply = () => {
+		filtered = { list: list.name, text: field.value };
 		const q = field.value.trim().toLowerCase();
 		let shown = 0;
 		let matched = 0;
@@ -539,7 +558,7 @@ function renderIndices(project, list, hooks) {
 			className: `chip chip-toggle${enabled ? '' : ' is-off'}`,
 			type: 'button',
 			title: `${enabled ? 'Enabled: click to exclude from the simulation'
-				: 'Disabled: click to include'} · double-click to rename`,
+				: 'Disabled: click to include'} · double-click to rename · drag to move`,
 		}, idx.name);
 		// The toggle waits to see whether a second click is coming.
 		//
@@ -628,6 +647,12 @@ function renderIndices(project, list, hooks) {
 	if (list.indices.length > FILTER_ABOVE) box.append(chips._note);
 
 	if (derived) return box;
+	// Dragged to another place, or moved a place at a time from the keyboard.
+	if (list.indices.length > 1) wireMoves(chips, project, list, hooks);
+	// A radionuclide is in both built-in lists, and moves in both.
+	const twin = list.for_nuclides ? ed.materialList(project)
+		: list.for_contaminants ? ed.nuclideList(project) : null;
+	const twinNote = twin && twin !== list ? ` A radionuclide moved here moves in ${twin.name} too.` : '';
 
 	// A sub-set holds names its parent has, so there is nothing to type: a name
 	// the parent does not know is accepted here and then fails the build with
@@ -642,7 +667,8 @@ function renderIndices(project, list, hooks) {
 	if (list.sub_set_of && !list.for_nuclides) {
 		box.append(el('p', { className: 'hint' },
 			'Taken from ', el('b', {}, list.sub_set_of), ', so they are picked rather '
-			+ `than typed — see below. Removing one here leaves it in ${list.sub_set_of}.`));
+			+ `than typed — see below. Removing one here leaves it in ${list.sub_set_of}, `
+			+ 'and a sub-set keeps an order of its own: drag one to move it.'));
 		return box;
 	}
 
@@ -724,9 +750,345 @@ function renderIndices(project, list, hooks) {
 		box.append(el('p', { className: 'hint' },
 			'A disabled index stays in the file and keeps its values, but takes no '
 			+ 'part in a simulation. Double-click one to rename it — everything '
-			+ 'keyed on the old name follows.'));
+			+ 'keyed on the old name follows. Drag one to move it: the order here is '
+			+ 'the one the indices are listed in everywhere, and the order of a '
+			+ `block’s values along the list.${twinNote}`));
 	}
 	return box;
+}
+
+// --- moving an index ---------------------------------------------------------
+//
+// A chip can be dragged to another place among the others, and Alt with an
+// arrow key moves the one that has the focus a place at a time. The order is
+// the list's own: the order of a block's values along it, and the one its
+// indices are listed in everywhere (`moveIndex` in ../domain/edit.js). The
+// gesture is the one the transfer grid's diagonal has (`wireArrange` in
+// ./matrix.js).
+
+/** How far a press may wander and still be a click rather than a drag. */
+const DRAG_SLACK = 4;
+
+/** How near the pane's top or bottom a drag has to come for it to scroll. */
+const EDGE = 36;
+
+/** How far the pane scrolls in a frame there, at most: at the edge, or past it. */
+const EDGE_STEP = 18;
+
+/**
+ * The chip the keyboard goes back to once a move has drawn the panel again:
+ * set around the change that draws it, and taken by `renderIndexLists`.
+ */
+let refocus = null;
+
+/**
+ * Where a chip let go at (x, y) goes, among chips laid out in rows that wrap:
+ * just before box `at`, or after the last of them when `at` is
+ * `boxes.length`. `after` says that the point is past the end of a row, so
+ * that the mark is drawn after that row's last chip rather than before the
+ * first of the next, which is the same place in the list.
+ *
+ * The row is the one the point is in, the gap between two rows split down
+ * its middle, and the nearest one above the first or below the last. In the
+ * row the chip goes before the first one whose middle is right of the point.
+ *
+ * @param {{left: number, top: number, right: number, bottom: number}[]} boxes
+ *   the chips shown, in the list's order, as they are on the page
+ * @returns {{at: number, after: boolean}}
+ */
+export function chipDropAt(boxes, x, y) {
+	const rows = [];
+	boxes.forEach((b, k) => {
+		const row = rows[rows.length - 1];
+		// A chip that starts below the bottom of the one before it starts a row.
+		if (!row || b.top >= boxes[k - 1].bottom - 1) {
+			rows.push({ first: k, last: k, top: b.top, bottom: b.bottom });
+			return;
+		}
+		row.last = k;
+		row.top = Math.min(row.top, b.top);
+		row.bottom = Math.max(row.bottom, b.bottom);
+	});
+	if (!rows.length) return { at: 0, after: false };
+	let r = 0;
+	while (r < rows.length - 1 && y > (rows[r].bottom + rows[r + 1].top) / 2) r++;
+	const { first, last } = rows[r];
+	for (let k = first; k <= last; k++) {
+		if (x < (boxes[k].left + boxes[k].right) / 2) return { at: k, after: false };
+	}
+	return { at: last + 1, after: true };
+}
+
+/**
+ * The move a chip dropped at `at` among the chips shown asks for: the index
+ * of the whole list it goes just before -- `before` null for the end -- or
+ * null where it stays.
+ *
+ * The chips a filter hides keep their places. One dropped after the last chip
+ * shown goes straight after that one rather than to the end of the list, and
+ * one dropped beside itself stays, rather than moving past a hidden one.
+ *
+ * @param {string[]} all    every index of the list, in order
+ * @param {string[]} shown  the ones on screen, in order
+ * @returns {{before: string|null}|null}
+ */
+export function chipMove(all, shown, name, at) {
+	const self = shown.indexOf(name);
+	if (self < 0 || at < 0 || at > shown.length || at === self || at === self + 1) return null;
+	if (at < shown.length) return { before: shown[at] };
+	const last = all.indexOf(shown[shown.length - 1]);
+	return { before: all.slice(last + 1).find((n) => n !== name) ?? null };
+}
+
+/**
+ * Dragging a chip to another place in its list, and Alt with an arrow key on
+ * the one that has the focus: left or up a place earlier, right or down a
+ * place later, among the chips shown.
+ *
+ * Pointer events of its own, as the transfer grid's diagonal has, rather than
+ * the browser's drag and drop, which has a picture of its own and no word on
+ * where between two chips a drop lands. A press that moves less than
+ * `DRAG_SLACK` is still a click, which switches the index off or on, and the
+ * click a drag's release is followed by is swallowed, so that a chip moved
+ * somewhere is not switched as well. A finger is left to the browser, which
+ * scrolls the pane under one.
+ *
+ * On the way, the chip is left faint where it was, its name follows the
+ * pointer, and a line between two chips says where it would go -- none where
+ * it would stay. Near the pane's top or bottom the pane scrolls under it, the
+ * wheel scrolls it too, and Escape puts it back. A drawing of the panel under
+ * the drag, by an edit made some other way, lets it go.
+ */
+function wireMoves(chips, project, list, hooks) {
+	let drag = null;
+
+	// The chips on screen, in order: the ones a filter left in sight.
+	const shownChips = () => [...chips.children].filter((w) => !w.hidden && w.dataset.index != null);
+	const chipOf = (target) => {
+		const chip = target instanceof Element ? target.closest('.chip-toggle') : null;
+		return chip && chips.contains(chip) ? chip.parentElement : null;
+	};
+
+	// A step to undo, and the panel drawn again by it, with the keyboard back
+	// on the chip that moved.
+	const move = (name, at, shown) => {
+		const to = chipMove(list.indices.map((i) => i.name), shown, name, at);
+		if (!to) return false;
+		try {
+			if (!ed.moveIndex(project, list.name, name, to.before)) return false;
+		} catch (e) {
+			hooks.onStatus?.(e.message, 'warn');
+			return false;
+		}
+		refocus = { list: list.name, index: name };
+		hooks.onChange?.({ label: `Move ${name} in ${list.name}` });
+		refocus = null;
+		return true;
+	};
+
+	chips.addEventListener('pointerdown', (ev) => {
+		// Ctrl and a click is the Mac's right-click.
+		if (drag || ev.button !== 0 || ev.ctrlKey || ev.pointerType === 'touch') return;
+		const wrap = chipOf(ev.target);
+		if (!wrap || shownChips().length < 2) return;
+		drag = {
+			pointer: ev.pointerId, wrap, name: wrap.dataset.index,
+			x0: ev.clientX, y0: ev.clientY, x: ev.clientX, y: ev.clientY,
+			moving: false, cancelled: false, frame: 0, at: -1, shown: [],
+		};
+		window.addEventListener('pointermove', onMove, true);
+		window.addEventListener('pointerup', onUp, true);
+		window.addEventListener('pointercancel', onCancel, true);
+		window.addEventListener('keydown', onEscape, true);
+		window.addEventListener('selectstart', noText, true);
+	});
+
+	chips.addEventListener('keydown', (ev) => {
+		if (!ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey || drag) return;
+		const earlier = ev.key === 'ArrowLeft' || ev.key === 'ArrowUp';
+		if (!earlier && ev.key !== 'ArrowRight' && ev.key !== 'ArrowDown') return;
+		const wrap = chipOf(ev.target);
+		if (!wrap) return;
+		ev.preventDefault();
+		const shown = shownChips().map((w) => w.dataset.index);
+		const self = shown.indexOf(wrap.dataset.index);
+		move(wrap.dataset.index, earlier ? self - 1 : self + 2, shown);
+	});
+
+	// Nothing on the page is picked up as text while a chip is carried.
+	function noText(ev) {
+		ev.preventDefault();
+	}
+
+	function onMove(ev) {
+		if (ev.pointerId !== drag.pointer || drag.cancelled) return;
+		drag.x = ev.clientX;
+		drag.y = ev.clientY;
+		if (!drag.moving) {
+			if (Math.hypot(drag.x - drag.x0, drag.y - drag.y0) < DRAG_SLACK) return;
+			begin(drag);
+		}
+		ev.preventDefault();
+	}
+
+	function onUp(ev) {
+		if (ev.pointerId !== drag.pointer) return;
+		const d = drag;
+		if (d.moving && !chips.isConnected) d.cancelled = true;
+		if (d.moving && !d.cancelled) {
+			d.x = ev.clientX;
+			d.y = ev.clientY;
+			show(d);
+		}
+		stop();
+		if (!d.moving) return;
+		swallowClick();
+		if (d.cancelled) return;
+		move(d.name, d.at, d.shown);
+	}
+
+	// A cancelled pointer is followed by no click, so there is nothing to swallow.
+	function onCancel(ev) {
+		if (ev.pointerId === drag.pointer) stop();
+	}
+
+	// Escape puts it back. The release still to come is not a click either,
+	// so it is waited for -- and the key is taken, or the browser has it.
+	function onEscape(ev) {
+		if (ev.key !== 'Escape' || !drag.moving || drag.cancelled) return;
+		ev.preventDefault();
+		ev.stopPropagation();
+		drag.cancelled = true;
+		unshow(drag);
+	}
+
+	function stop() {
+		window.removeEventListener('pointermove', onMove, true);
+		window.removeEventListener('pointerup', onUp, true);
+		window.removeEventListener('pointercancel', onCancel, true);
+		window.removeEventListener('keydown', onEscape, true);
+		window.removeEventListener('selectstart', noText, true);
+		if (drag) unshow(drag);
+		drag = null;
+	}
+
+	function begin(d) {
+		d.moving = true;
+		d.pane = chips.closest('.ix-detail');
+		try { d.pane?.setPointerCapture(d.pointer); } catch { /* already let go */ }
+		d.shield = d.pane ? shieldOver(d.pane) : null;
+		d.wrap.classList.add('is-dragged');
+		d.ghost = el('div', { className: 'ix-ghost', 'aria-hidden': 'true' }, d.name);
+		d.mark = el('div', { className: 'ix-drop', 'aria-hidden': 'true', hidden: true });
+		document.body.append(d.ghost, d.mark);
+		// Placed now, not a frame from now: until then the name would sit in
+		// the window's corner.
+		show(d);
+		d.frame = requestAnimationFrame(() => tick(d));
+	}
+
+	function tick(d) {
+		if (drag !== d || d.cancelled) return;
+		if (!chips.isConnected) {
+			d.cancelled = true;
+			unshow(d);
+			return;
+		}
+		scrollNear(d);
+		show(d);
+		d.frame = requestAnimationFrame(() => tick(d));
+	}
+
+	function unshow(d) {
+		cancelAnimationFrame(d.frame);
+		d.frame = 0;
+		d.ghost?.remove();
+		d.mark?.remove();
+		d.ghost = d.mark = null;
+		d.wrap.classList.remove('is-dragged');
+		d.shield?.remove();
+		d.shield = null;
+		try {
+			if (d.pane?.hasPointerCapture(d.pointer)) d.pane.releasePointerCapture(d.pointer);
+		} catch { /* the pointer is gone */ }
+	}
+
+	/** The pane's inside, on the window: what of the chips can be seen. */
+	function seen(pane) {
+		const r = pane.getBoundingClientRect();
+		const top = r.top + pane.clientTop;
+		const left = r.left + pane.clientLeft;
+		return { left, top, right: left + pane.clientWidth, bottom: top + pane.clientHeight };
+	}
+
+	/**
+	 * Near the pane's top or bottom it scrolls, faster the nearer -- towards
+	 * an edge the pointer has moved towards since the press, so that a chip
+	 * picked up near one does not set the pane off on its own.
+	 */
+	function scrollNear(d) {
+		if (!d.pane) return;
+		const s = seen(d.pane);
+		const step = (gap) => Math.ceil(EDGE_STEP * Math.min(1, (EDGE - Math.max(0, gap)) / EDGE));
+		const dy = d.y < s.top + EDGE && d.y < d.y0 ? -step(d.y - s.top)
+			: d.y > s.bottom - EDGE && d.y > d.y0 ? step(s.bottom - d.y) : 0;
+		if (dy) d.pane.scrollTop += dy;
+	}
+
+	/** Where the drag would land, worked out and drawn. */
+	function show(d) {
+		const wraps = shownChips();
+		const boxes = wraps.map((w) => w.getBoundingClientRect());
+		const { at, after } = chipDropAt(boxes, d.x, d.y);
+		d.at = at;
+		d.shown = wraps.map((w) => w.dataset.index);
+		if (d.ghost) d.ghost.style.transform = `translate(${Math.round(d.x + 14)}px, ${Math.round(d.y + 12)}px)`;
+		if (!d.mark) return;
+		d.mark.hidden = true;
+		if (!chipMove(list.indices.map((i) => i.name), d.shown, d.name, at)) return;
+		// In the gap of 4px between two chips; on the window and over
+		// everything, so cut to what of the pane can be seen.
+		const b = after ? boxes[at - 1] : boxes[at];
+		const s = d.pane ? seen(d.pane) : { top: -Infinity, bottom: Infinity };
+		const top = Math.max(b.top - 2, s.top);
+		const bottom = Math.min(b.bottom + 2, s.bottom);
+		if (bottom <= top) return;
+		d.mark.hidden = false;
+		d.mark.style.left = `${after ? b.right + 1 : b.left - 3}px`;
+		d.mark.style.top = `${top}px`;
+		d.mark.style.height = `${bottom - top}px`;
+	}
+}
+
+/**
+ * The closed hand over the pane while a chip is carried: one element laid
+ * over the pane's inside for as long as the drag lasts, as the transfer grid
+ * has, rather than a class whose cursor every chip would inherit. Inside the
+ * pane, so that the wheel over it still scrolls the pane.
+ */
+function shieldOver(pane) {
+	const r = pane.getBoundingClientRect();
+	const shield = el('div', { className: 'ix-shield', 'aria-hidden': 'true' });
+	shield.style.left = `${r.left + pane.clientLeft}px`;
+	shield.style.top = `${r.top + pane.clientTop}px`;
+	shield.style.width = `${pane.clientWidth}px`;
+	shield.style.height = `${pane.clientHeight}px`;
+	pane.append(shield);
+	return shield;
+}
+
+/**
+ * Swallows the click a drag's release is about to be followed by, wherever it
+ * lands: the chip it started on, or whatever the drawing put there since.
+ * Dropped again straight after, in case none comes.
+ */
+function swallowClick() {
+	const swallow = (e) => {
+		e.stopPropagation();
+		e.preventDefault();
+	};
+	window.addEventListener('click', swallow, { capture: true, once: true });
+	setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0);
 }
 
 /**

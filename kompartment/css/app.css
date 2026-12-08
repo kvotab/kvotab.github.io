@@ -6860,6 +6860,51 @@ textarea.is-suspect {
 	border-radius: 999px;
 }
 
+/* An index carried to another place in its list (`wireMoves` in
+   ./src/ui/indexlists.js), as a tile is along the transfer grid's diagonal:
+   the chip is left faint where it was, its name follows the pointer, and a
+   line in the gap between two chips says where it would go. The closed hand
+   is an element laid over the pane for as long as the drag lasts, never a
+   class whose cursor every chip would inherit. */
+.chip-wrap.is-dragged { opacity: 0.4; }
+
+.ix-shield {
+	position: fixed;
+	z-index: 90;
+	cursor: grabbing;
+	user-select: none;
+}
+
+.ix-drop {
+	position: fixed;
+	z-index: 96;
+	width: 2px;
+	pointer-events: none;
+	border-radius: 1px;
+	background: var(--accent);
+	box-shadow: 0 0 0 1px color-mix(in oklab, var(--surface-1) 75%, transparent);
+}
+
+.ix-ghost {
+	position: fixed;
+	left: 0;
+	top: 0;
+	z-index: 95;
+	pointer-events: none;
+	max-width: 240px;
+	padding: 2px 8px;
+	border: 1px solid var(--accent);
+	border-radius: 10px;
+	background: var(--surface-2);
+	box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+	font-family: var(--mono);
+	font-size: 10.5px;
+	color: var(--text-primary);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
 /* One cell per index of the parent, saying which of these it belongs to. The
    pairs flow into as many columns as the panel is wide enough for. */
 .ix-map {

@@ -4227,6 +4227,72 @@ export function setIndexEnabled(project, listName, indexName, enabled) {
 	}
 }
 
+/**
+ * Puts an index somewhere else in its list: just before `before`, another
+ * index of the same list, or last when `before` is null.
+ *
+ * A list's order is the order of a block's values along it and the order its
+ * indices are shown in -- the chips, a block's values per index, a run's
+ * series -- and nothing else: a value set for an index, a sub-set's members
+ * and a grouping's pairs all name it, and decay finds a parent by its name.
+ * So a move changes which comes first and nothing a model computes. It does
+ * put the states in another order, so a run made before it is a run of the
+ * model as it was.
+ *
+ * The materials and the radionuclides are one list of materials looked at
+ * two ways, as a rename and a switch already treat them, so a material moved
+ * in either goes to the same place in the other: before the first index after
+ * it here that the other also holds, or else after the last one before it.
+ * What only one of them holds stays where it is. Any other sub-set has an
+ * order of its own.
+ *
+ * @returns {boolean} whether the order changed
+ */
+export function moveIndex(project, listName, indexName, before = null) {
+	assertEditable(project, listName);
+	const list = findIndexList(project, listName);
+	if (!list) throw new EditError(`No index list named '${listName}'`);
+	const at = list.indices.findIndex((i) => i.name === indexName);
+	if (at < 0) throw new EditError(`'${indexName}' is not in '${listName}'`);
+	if (before != null && !list.indices.some((i) => i.name === before)) {
+		throw new EditError(`'${before}' is not in '${listName}'`);
+	}
+	if (before === indexName) return false;
+	const [entry] = list.indices.splice(at, 1);
+	const to = before == null ? list.indices.length : list.indices.findIndex((i) => i.name === before);
+	list.indices.splice(to, 0, entry);
+	if (to === at) return false;
+	if (list.for_contaminants || list.for_nuclides) {
+		for (const other of indexLists(project)) {
+			if (other === list || !(other.for_contaminants || other.for_nuclides)) continue;
+			followOrder(findIndexList(project, other.name), list, indexName);
+		}
+		syncNuclides(project);
+	}
+	return true;
+}
+
+/**
+ * Puts `name` in `twin` where its neighbours in `list` say: before the first
+ * index after it there that `twin` also holds, or else just after the last
+ * one before it. What `twin` holds and `list` does not stays where it is.
+ */
+function followOrder(twin, list, name) {
+	const at = twin?.indices.findIndex((i) => i.name === name) ?? -1;
+	if (at < 0) return;
+	const held = new Set(twin.indices.map((i) => i.name));
+	const order = list.indices.map((i) => i.name);
+	const k = order.indexOf(name);
+	const next = order.slice(k + 1).find((n) => held.has(n)) ?? null;
+	const prev = next == null ? (order.slice(0, k).reverse().find((n) => held.has(n)) ?? null) : null;
+	if (next == null && prev == null) return;
+	const [entry] = twin.indices.splice(at, 1);
+	const to = next != null
+		? twin.indices.findIndex((i) => i.name === next)
+		: twin.indices.findIndex((i) => i.name === prev) + 1;
+	twin.indices.splice(to, 0, entry);
+}
+
 /** Keeps the `nuclides` shorthand in step with the radionuclide list. */
 function syncNuclides(project) {
 	const list = indexLists(project).find((l) => l.for_nuclides)

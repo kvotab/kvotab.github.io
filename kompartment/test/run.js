@@ -13409,6 +13409,242 @@ test('an index can be renamed, and everything keyed on it follows', () => {
 	assert(p.indexSpace.scenario === 'Humid');
 });
 
+test('an index can be moved to another place in its list, and nothing keyed on its name notices', () => {
+	const m = {
+		index_lists: [
+			{ name: 'Contaminants', for_contaminants: true, indices: ['C-14', 'C-12', 'I-129', 'water', 'Cs-137'] },
+			{ name: 'Radionuclides', for_nuclides: true, sub_set_of: 'Contaminants', indices: ['C-14', 'I-129', 'Cs-137'] },
+			{ name: 'Object', indices: ['Lake', 'Mire', 'Forest', 'Sea'] },
+			{ name: 'Wet', sub_set_of: 'Object', indices: ['Mire', 'Lake'] },
+			{
+				name: 'Kind', indices: ['Water', 'Land'],
+				mapping: {
+					to: 'Object', pairs: [
+						{ from: 'Water', to: 'Lake' }, { from: 'Land', to: 'Mire' },
+						{ from: 'Land', to: 'Forest' }, { from: 'Water', to: 'Sea' },
+					],
+				},
+			},
+		],
+		parameters: [{
+			name: 'k', value: 1, index_lists: ['Object'],
+			entries: [{ index: { Object: 'Forest' }, value: 9 }],
+		}],
+		compartments: [], expressions: [], transfers: [],
+	};
+	const order = (n) => ed.indexLists(m).find((l) => l.name === n).indices.map((i) => i.name ?? i).join();
+
+	// Just before another index, or last.
+	assert(ed.moveIndex(m, 'Object', 'Forest', 'Lake') === true, 'not moved');
+	assert(order('Object') === 'Forest,Lake,Mire,Sea', order('Object'));
+	assert(ed.moveIndex(m, 'Object', 'Lake') === true, 'not moved last');
+	assert(order('Object') === 'Forest,Mire,Sea,Lake', order('Object'));
+	// Put where it already is, nothing moves, and nothing says that it did.
+	assert(!ed.moveIndex(m, 'Object', 'Mire', 'Sea') && !ed.moveIndex(m, 'Object', 'Lake', null)
+		&& !ed.moveIndex(m, 'Object', 'Sea', 'Sea'), 'a move that went nowhere said it moved');
+	assert(order('Object') === 'Forest,Mire,Sea,Lake', order('Object'));
+	// What names an index is not moved with it: the sub-set's order, the
+	// grouping's pairs and the value set for one stay as they were.
+	assert(order('Wet') === 'Mire,Lake' && order('Kind') === 'Water,Land', `${order('Wet')} ${order('Kind')}`);
+	assert(m.index_lists[4].mapping.pairs.map((p) => p.to).join() === 'Lake,Mire,Forest,Sea', 'the pairs moved');
+	assert(m.parameters[0].entries[0].index.Object === 'Forest' && m.parameters[0].entries.length === 1, 'the value moved');
+	// A sub-set has an order of its own, and its parent keeps its order.
+	assert(ed.moveIndex(m, 'Wet', 'Lake', 'Mire'), 'the sub-set did not move');
+	assert(order('Wet') === 'Lake,Mire' && order('Object') === 'Forest,Mire,Sea,Lake', `${order('Wet')} ${order('Object')}`);
+
+	// A radionuclide is one material in both built-in lists, and moves in
+	// both: before the next one the other list holds too, or after the last
+	// one before it. The materials only the catalogue holds stay where they are.
+	assert(ed.moveIndex(m, 'Radionuclides', 'Cs-137', 'C-14'), 'Cs-137 did not move');
+	assert(order('Radionuclides') === 'Cs-137,C-14,I-129', order('Radionuclides'));
+	assert(order('Contaminants') === 'Cs-137,C-14,C-12,I-129,water', order('Contaminants'));
+	assert(m.nuclides.join() === 'Cs-137,C-14,I-129', `the shorthand says ${m.nuclides}`);
+	ed.moveIndex(m, 'Radionuclides', 'C-14', null);
+	assert(order('Contaminants') === 'Cs-137,C-12,I-129,C-14,water', order('Contaminants'));
+	ed.moveIndex(m, 'Contaminants', 'water', 'Cs-137');
+	assert(order('Contaminants') === 'water,Cs-137,C-12,I-129,C-14' && order('Radionuclides') === 'Cs-137,I-129,C-14',
+		`${order('Contaminants')} / ${order('Radionuclides')}`);
+	ed.moveIndex(m, 'Contaminants', 'I-129', null);
+	assert(order('Contaminants') === 'water,Cs-137,C-12,C-14,I-129' && order('Radionuclides') === 'Cs-137,C-14,I-129',
+		`${order('Contaminants')} / ${order('Radionuclides')}`);
+	// The element list worked out from the materials follows them.
+	assert(order('Elements') === 'water,Cs,C,I', order('Elements'));
+
+	expectError(() => ed.moveIndex(m, 'Nope', 'Lake'), /No index list named 'Nope'/, 'no such list');
+	expectError(() => ed.moveIndex(m, 'Object', 'Pond'), /'Pond' is not in 'Object'/, 'no such index');
+	expectError(() => ed.moveIndex(m, 'Object', 'Lake', 'Pond'), /'Pond' is not in 'Object'/, 'no such place');
+	expectError(() => ed.moveIndex(m, 'Elements', 'Cs', 'C'), /follows the nuclide list/, 'a list worked out');
+
+	// The model is laid out in the new order.
+	const p = new Project(structuredClone({
+		...m,
+		simulation: {
+			start_time: 0, end_time: 1, output_points: 2, spacing: 'linear',
+			solver: 'dp45', rtol: 1e-6, abstol: 1e-9, time_unit: 'year',
+		},
+	}));
+	assert(p.indexSpace.indexNames('Object').join() === 'Forest,Mire,Sea,Lake', p.indexSpace.indexNames('Object').join());
+	assert(p.indexSpace.offsetOf(['Object'], ['Lake']) === 3 && p.indexSpace.indexNames('Wet').join() === 'Lake,Mire');
+});
+
+test('a model with its indices in another order runs to the same results under the same names', () => {
+	// Decay finds a parent by its name and a value is set by name, so the
+	// order of a list is the order of the states and nothing else: a daughter
+	// listed before its parent grows in as it did after it.
+	const model = {
+		name: 'order',
+		simulation: {
+			start_time: 0, end_time: 1e5, output_points: 40, spacing: 'log',
+			solver: 'ndf', rtol: 1e-8, abstol: 1e-12, time_unit: 'year',
+		},
+		index_lists: [
+			{ name: 'Contaminants', for_contaminants: true, indices: ['U-234', 'Th-230', 'Ra-226', 'Pb-210', 'water'] },
+			{
+				name: 'Radionuclides', for_nuclides: true, sub_set_of: 'Contaminants',
+				indices: ['U-234', 'Th-230', 'Ra-226', 'Pb-210'],
+			},
+			{ name: 'Object', indices: ['Lake', 'Mire', 'Forest'] },
+		],
+		parameters: [{
+			name: 'q', value: 0.01, index_lists: ['Object'],
+			entries: [{ index: { Object: 'Mire' }, value: 0.003 }, { index: { Object: 'Forest' }, value: 0.02 }],
+		}],
+		compartments: [
+			{
+				name: 'Waste', index_lists: ['Radionuclides', 'Object'], initial: 0,
+				entries: [
+					{ index: { Radionuclides: 'U-234', Object: 'Lake' }, initial: 1e6 },
+					{ index: { Radionuclides: 'U-234', Object: 'Mire' }, initial: 2e5 },
+					{ index: { Radionuclides: 'Ra-226', Object: 'Forest' }, initial: 3e4 },
+				],
+			},
+			{ name: 'Soil', index_lists: ['Radionuclides', 'Object'], initial: 0 },
+			{ name: 'Sea', index_lists: ['Radionuclides'], initial: 0 },
+		],
+		transfers: [
+			{ name: 'out', from: 'Waste', to: 'Soil', rate: '1e-4', index_lists: ['Radionuclides', 'Object'] },
+			{
+				name: 'down', from: 'Soil', to: 'Sea', rate: 'q', sum_extra_indices: true,
+				index_lists: ['Radionuclides', 'Object'],
+			},
+		],
+	};
+	const moved = structuredClone(model);
+	ed.moveIndex(moved, 'Radionuclides', 'Pb-210', 'U-234');
+	ed.moveIndex(moved, 'Radionuclides', 'U-234', null);
+	ed.moveIndex(moved, 'Object', 'Forest', 'Lake');
+	assert(moved.index_lists[1].indices.map((i) => i.name).join() === 'Pb-210,Th-230,Ra-226,U-234',
+		JSON.stringify(moved.index_lists[1].indices));
+	const a = run(new Project(structuredClone(model)));
+	const b = run(new Project(structuredClone(moved)));
+	const labels = (r) => r.outputs().map((o) => o.label);
+	assert(labels(a).join() !== labels(b).join(), 'the states are in the same order: nothing was tested');
+	assert([...labels(a)].sort().join() === [...labels(b)].sort().join(), 'the two runs have other series');
+	const there = new Map(b.outputs().map((o) => [o.label, b.series(o)]));
+	let worst = 0;
+	let where = '';
+	for (const o of a.outputs()) {
+		const x = a.series(o);
+		const y = there.get(o.label);
+		const peak = Math.max(...x.map(Math.abs)) || 1;
+		for (let i = 0; i < x.length; i++) {
+			const d = Math.abs(x[i] - y[i]) / peak;
+			if (d > worst) { worst = d; where = `${o.label} at ${a.t[i]}`; }
+		}
+	}
+	assert(worst < 1e-12, `${where} is ${worst} of its peak apart`);
+	// And the chain was there to be found: Pb-210 grew in where only U-234 was put.
+	const pb = a.outputs().find((o) => o.label === 'Waste [Pb-210, Lake]');
+	assert(pb && a.series(pb).at(-1) > 1, 'nothing grew in');
+});
+
+test('a chip dropped among chips in rows that wrap goes where the line said, and the hidden ones keep their places', async () => {
+	const { chipDropAt, chipMove } = await import('../src/ui/indexlists.js');
+	// Two rows of chips 4px apart: A B C, then D E.
+	const box = (left, top) => ({ left, top, right: left + 40, bottom: top + 20 });
+	const boxes = [box(0, 0), box(44, 0), box(88, 0), box(0, 24), box(44, 24)];
+	const at = (x, y) => { const r = chipDropAt(boxes, x, y); return `${r.at}${r.after ? '+' : ''}`; };
+	// Before the first chip whose middle is right of the point, in the row
+	// the point is in; past a row's end is after its last chip.
+	const seen = [[10, 10], [30, 10], [70, 10], [200, 10], [10, 30], [61, 30], [200, 30]].map(([x, y]) => at(x, y)).join();
+	assert(seen === '0,1,2,3+,3,4,5+', seen);
+	// The gap between two rows is split down its middle, and above the first
+	// or below the last is the nearest.
+	const rows = [[10, 22], [10, 22.5], [200, -50], [10, 400]].map(([x, y]) => at(x, y)).join();
+	assert(rows === '0,3,3+,3', rows);
+	// Rows with no gap between them, or over each other by a fraction of a
+	// pixel as a layout in fractions can have them, are still two rows.
+	for (const gap of [0, -0.5]) {
+		const tight = [box(0, 0), box(44, 0), box(0, 20 + gap), box(44, 20 + gap)];
+		const got = [[10, 10], [10, 30], [200, 10]].map(([x, y]) => {
+			const r = chipDropAt(tight, x, y);
+			return `${r.at}${r.after ? '+' : ''}`;
+		}).join();
+		assert(got === '0,2,2+', `rows ${gap}px apart: ${got}`);
+	}
+	assert(at(5, 5) === '0' && chipDropAt([], 5, 5).at === 0, 'with no chips');
+
+	// Where that is in the whole list, and where a chip stays.
+	const all = ['A', 'B', 'C', 'D', 'E'];
+	const to = (list, shown, name, k) => JSON.stringify(chipMove(list, shown, name, k));
+	const plain = [0, 1, 2, 3, 4, 5, 6, -1].map((k) => to(all, all, 'C', k)).join(' ');
+	assert(plain === '{"before":"A"} {"before":"B"} null null {"before":"E"} {"before":null} null null', plain);
+	// The chips a filter hides keep their places: dropped after the last one
+	// shown is straight after it, and beside itself is no move past a hidden one.
+	const many = ['A', 'h1', 'B', 'h2', 'C', 'h3'];
+	const shown = ['A', 'B', 'C'];
+	assert(to(many, shown, 'B', 3) === '{"before":"h3"}', to(many, shown, 'B', 3));
+	assert(to(many, shown, 'A', 2) === '{"before":"C"}', to(many, shown, 'A', 2));
+	assert(to(many, shown, 'C', 3) === 'null' && to(many, shown, 'B', 2) === 'null', 'a chip beside itself moved');
+	assert(to(['A', 'B', 'C'], ['A', 'C'], 'A', 2) === '{"before":null}', to(['A', 'B', 'C'], ['A', 'C'], 'A', 2));
+	assert(to(all, all, 'Z', 0) === 'null', 'a chip not shown moved');
+});
+
+test('an index chip is dragged to another place, or moved from the keyboard, as a tile on the grid is', async () => {
+	const { readFileSync } = await import('node:fs');
+	const ix = readFileSync(new URL('../src/ui/indexlists.js', import.meta.url), 'utf8');
+	const css = readFileSync(new URL('../css/app.css', import.meta.url), 'utf8');
+	const wire = /function wireMoves\(chips, project, list, hooks\) \{([\s\S]*?)\n\}\n/.exec(ix)?.[1] ?? '';
+	assert(/if \(list\.indices\.length > 1\) wireMoves\(chips, project, list, hooks\);/.test(ix)
+		&& /if \(derived\) return box;\n[^\n]*\n\tif \(list\.indices\.length > 1\) wireMoves/.test(ix),
+	'the chips cannot be moved, or a list worked out from the model can');
+	// From a chip's name with the left button and not Ctrl, the Mac's
+	// right-click, nor a finger; a press that moves less than the slack is a
+	// click, which switches the index, and the click a drag's release brings
+	// is swallowed, so that a chip moved somewhere is not switched as well.
+	assert(/if \(drag \|\| ev\.button !== 0 \|\| ev\.ctrlKey \|\| ev\.pointerType === 'touch'\) return;/.test(wire)
+		&& /target\.closest\('\.chip-toggle'\)/.test(wire), 'a drag starts from anywhere');
+	assert(/if \(Math\.hypot\(drag\.x - drag\.x0, drag\.y - drag\.y0\) < DRAG_SLACK\) return;/.test(wire), 'a click is a drag');
+	assert(/if \(!d\.moving\) return;\n\t\tswallowClick\(\);/.test(wire), 'the click after a drag switches the chip');
+	assert(/window\.addEventListener\('pointermove', onMove, true\);/.test(wire)
+		&& /d\.pane\?\.setPointerCapture\(d\.pointer\)/.test(wire), 'a drag that leaves the chip is lost');
+	// Escape is taken, or the browser has it; the pane scrolls near its
+	// edges; and a panel drawn again under the drag lets it go.
+	assert(/if \(ev\.key !== 'Escape' \|\| !drag\.moving \|\| drag\.cancelled\) return;\n\t\tev\.preventDefault\(\);/.test(wire),
+		'Escape does not put it back, or is left to the browser');
+	assert(/scrollNear\(d\);\n\t\tshow\(d\);/.test(wire) && /if \(!chips\.isConnected\) \{/.test(wire),
+		'no scrolling, or a panel drawn again is measured');
+	// The keyboard moves it a place at a time and stays on it; the move is a
+	// step to undo with a name of its own.
+	assert(/if \(!ev\.altKey \|\| ev\.ctrlKey \|\| ev\.metaKey \|\| ev\.shiftKey \|\| drag\) return;/.test(wire)
+		&& /move\(wrap\.dataset\.index, earlier \? self - 1 : self \+ 2, shown\);/.test(wire), 'no keyboard way to move one');
+	assert(/if \(!ed\.moveIndex\(project, list\.name, name, to\.before\)\) return false;/.test(wire)
+		&& /refocus = \{ list: list\.name, index: name \};\n\t\thooks\.onChange\?\.\(\{ label: `Move \$\{name\} in \$\{list\.name\}` \}\);\n\t\trefocus = null;/.test(wire),
+	'a drop does not move it, or is not a step of its own');
+	assert(/if \(refocus\?\.list === picked\) \{/.test(ix), 'the keyboard is lost with the panel');
+	// The hand over the pane while a chip is carried, and no text picked up.
+	assert(/d\.shield = d\.pane \? shieldOver\(d\.pane\) : null;/.test(wire) && /d\.shield\?\.remove\(\);/.test(wire)
+		&& /window\.addEventListener\('selectstart', noText, true\);/.test(wire)
+		&& /window\.removeEventListener\('selectstart', noText, true\);/.test(wire), 'a carried chip has no hand, or picks up text');
+	// A long list's filter is kept while the panel is drawn again for it.
+	assert(/value: filtered\.list === list\.name \? filtered\.text : '',/.test(ix)
+		&& /filtered = \{ list: list\.name, text: field\.value \};/.test(ix), 'an edit loses the filter');
+	for (const rule of [/\.chip-wrap\.is-dragged \{ opacity: [\d.]+; \}/, /\.ix-drop \{\n\tposition: fixed;/,
+		/\.ix-ghost \{\n\tposition: fixed;/, /\.ix-shield \{\n\tposition: fixed;\n\tz-index: \d+;\n\tcursor: grabbing;/]) {
+		assert(rule.test(css), `no ${rule}`);
+	}
+});
+
 test('one index list at a time is the scenarios', () => {
 	const m = {
 		index_lists: [
