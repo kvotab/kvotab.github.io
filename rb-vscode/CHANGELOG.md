@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.17
+
+* From the site: a file of the results of several domains, each a
+  top-level group, may keep a domain's own time points beside `/time`, as
+  `/time_<group>` (the doses, with a point on each side of a switch). A
+  series of that group is drawn against them — as a dataset, in its
+  group's chart, beside series of another group, in the Python script and
+  in the selection saved as HDF5 — where it was cut to the length of
+  `/time` and drawn against the wrong times. A file read lazily fetches
+  those time points with `/time`.
+* After a data preview (a dataset that does not vary over time, drawn by
+  its values), a chart of one dataset over time, or of several, has the
+  time chart's controls again: it kept the preview's, and with several a
+  change of theme drew the preview over them.
+* A group's chart has the same room for its legend whatever was drawn
+  before it: after a dataset's chart it had the dataset's wider margin.
+* The box that says a chart is loading is dark in a dark theme; it was
+  white.
+* The page's code is rearranged; what it does is otherwise unchanged.
+
 ## 0.1.16
 
 * The files bar: *Add Files* stands at its right end, before the light/dark
