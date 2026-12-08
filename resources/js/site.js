@@ -201,7 +201,7 @@ const KVOT = (() => {
       href: './cyklar.html',
       label: 'Ute och cyklar',
       group: 'everyday',
-      desc: 'A drawing party game on phones and a big screen: one of you is bluffing.',
+      desc: 'A drawing party game on phones, with or without a big screen: one of you bluffs.',
     },
     {
       href: './sudoku.html',

@@ -17,6 +17,15 @@
    if the cyclist was caught and guessed wrong, everyone who knew the word
    gets 1 more. The cyclist gets 2 for getting away and 1 for the word.
 
+   The words are the game's own (cyklar-words.js) or, when the host says
+   so, the players': each hands in a category and a word in it in the
+   waiting room. A round then takes a word of one player, picked at random
+   among those in the round who have words waiting, and that player is
+   never the cyclist: they know the word. Such a round is drawn only
+   while three players have words waiting. With two, the one of them who
+   did not write the word would know who did, and so one who cannot be
+   the cyclist: among three players that is knowing who is.
+
    Pure: no page, no clock, no network. The page holds a match, passes in
    the time where it matters, and sends each phone its view. Node runs it
    for the tests.
@@ -32,7 +41,12 @@ const CY_GAME = (() => {
   const MAX_PLAYERS = 10;
   const COLOURS = ['#e5484d', '#0b7fd4', '#2f9e44', '#f08c00', '#8e4ec6', '#d6409f', '#0c9a8a', '#8d5b2a', '#5c6bc0', '#3b4048'];
 
-  const DEFAULTS = { rounds: 5, turns: 2, ink: 'some', timer: 45, cats: null, custom: '' };
+  const MAX_OWN = 5;            // words of their own a player may have waiting
+  const OWN_LEN = 24;           // characters in a category or a word of one's own
+  const OWN_WRITERS = 3;        // players with words waiting, for a round to be drawn
+
+  // source: 'game' for the game's words, 'players' for the players' own
+  const DEFAULTS = { rounds: 5, turns: 2, ink: 'some', timer: 45, cats: null, custom: '', source: 'game' };
 
   /* ── Random numbers (seeded, so a match can be replayed in a test) ─────── */
 
@@ -65,7 +79,7 @@ const CY_GAME = (() => {
     return String(s || '')
       .toLowerCase()
       .normalize('NFKD')
-      .replace(/[̀-ͯ]/g, '')
+      .replace(/[\u0300-\u036f]/g, '')
       .replace(/[^a-z0-9]+/g, ' ')
       .trim()
       .replace(/^(a|an|the|en|ett|den|det|de)\s+/, '')
@@ -76,6 +90,12 @@ const CY_GAME = (() => {
     const g = fold(guess);
     if (!g) return false;
     return [word].concat(alts || []).some((w) => fold(w) === g);
+  }
+
+  // What tells two words apart: the folded word, or for a word with none
+  // of the letters that folding keeps (another alphabet), its own text.
+  function wordKey(w) {
+    return fold(w) || cleanText(w, 60).toLowerCase();
   }
 
   /* ── A match ─────────────────────────────────────────────────────────── */
@@ -92,6 +112,8 @@ const CY_GAME = (() => {
       cur: null,
       history: [],
       used: [],          // words this match has had (folded), not to come again
+      own: [],           // the players' own words, waiting: {k, by, cat, word}
+      ownSeq: 0,
       events: [],        // what happened, for the page to show and say
     };
   }
@@ -108,8 +130,14 @@ const CY_GAME = (() => {
     return COLOURS.find((c) => !m.players.some((p) => p.color === c)) || COLOURS[m.players.length % COLOURS.length];
   }
 
+  // Text from a phone: no control characters, one space between words,
+  // `max` characters at most.
+  function cleanText(text, max) {
+    return String(text || '').replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
+  }
+
   function cleanName(name) {
-    return String(name || '').replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 16);
+    return cleanText(name, 16);
   }
 
   // A player joins (in the waiting room) or comes back (any time).
@@ -163,6 +191,7 @@ const CY_GAME = (() => {
     if (!p) return;
     if (m.phase === 'lobby') {
       m.players = m.players.filter((q) => q !== p);
+      m.own = m.own.filter((e) => e.by !== id);
       note(m, 'leave', { id });
     } else {
       p.online = false;
@@ -195,20 +224,102 @@ const CY_GAME = (() => {
     return Number.isFinite(n) ? Math.max(0, Math.min(SIDE, n)) : 0;
   }
 
+  /* ── The players' own words ──────────────────────────────────────────── */
+
+  // A player hands in a category and a word in it, in the waiting room:
+  // MAX_OWN waiting at most, no word twice of the same player's, and none
+  // that a round has had. Two players may hand in the same word, and are
+  // not told: it would tell each what the other wrote.
+  function addWord(m, id, cat, word) {
+    if (!player(m, id)) return { ok: false, why: 'player' };
+    if (m.phase !== 'lobby') return { ok: false, why: 'started' };
+    const c = cleanText(cat, OWN_LEN);
+    const w = cleanText(word, OWN_LEN);
+    if (!c || !w) return { ok: false, why: 'empty' };
+    const mine = m.own.filter((e) => e.by === id);
+    if (mine.length >= MAX_OWN) return { ok: false, why: 'full' };
+    const key = wordKey(w);
+    if (mine.some((e) => wordKey(e.word) === key)) return { ok: false, why: 'same' };
+    if (m.used.includes(key)) return { ok: false, why: 'used' };
+    const e = { k: ++m.ownSeq, by: id, cat: c, word: w };
+    m.own.push(e);
+    note(m, 'word', { id });
+    return { ok: true, k: e.k };
+  }
+
+  // A player takes back a word of theirs that is still waiting.
+  function takeWord(m, id, k) {
+    if (m.phase !== 'lobby') return false;
+    const n = m.own.length;
+    m.own = m.own.filter((e) => !(e.by === id && e.k === k));
+    return m.own.length < n;
+  }
+
+  function wordsOf(m, id) {
+    return m.own.filter((e) => e.by === id).map((e) => ({ k: e.k, cat: e.cat, word: e.word }));
+  }
+
+  // Those of `ids` who have words waiting.
+  function writers(m, ids) {
+    const has = new Set(m.own.map((e) => e.by));
+    return ids.filter((id) => has.has(id));
+  }
+
+  // A word for a round among `ids`: a player picked at random among those
+  // of them with words waiting, then one of that player's words. None
+  // while fewer than OWN_WRITERS have words waiting. A word that a round
+  // has had (two players wrote the same) is dropped, and another drawn.
+  function drawOwn(m, ids) {
+    for (;;) {
+      const w = writers(m, ids);
+      if (w.length < OWN_WRITERS) return null;
+      const by = w[Math.floor(m.rnd() * w.length)];
+      const mine = m.own.filter((e) => e.by === by);
+      const e = mine[Math.floor(m.rnd() * mine.length)];
+      m.own = m.own.filter((x) => x !== e);
+      if (m.used.includes(wordKey(e.word))) continue;
+      return { cat: e.cat, word: e.word, alts: [], by };
+    }
+  }
+
+  // The rounds the words waiting are enough for, at the least and at the
+  // most (who is picked is random), for the players online and within the
+  // rounds set. A word dropped for being another's too is not foreseen.
+  function ownRounds(m) {
+    const ids = m.players.filter((p) => p.online).map((p) => p.id);
+    const n = writers(m, ids).map((id) => m.own.filter((e) => e.by === id).length).sort((a, b) => a - b);
+    if (n.length < OWN_WRITERS) return { least: 0, most: 0 };
+    const sum = (list) => list.reduce((a, b) => a + b, 0);
+    // it ends when all but OWN_WRITERS - 1 have none left: soonest with
+    // those who have the fewest picked first; at the latest with one word
+    // left to each of those who remain
+    const cap = m.settings.rounds;
+    return {
+      least: Math.min(cap, sum(n.slice(0, n.length - (OWN_WRITERS - 1)))),
+      most: Math.min(cap, sum(n) - (OWN_WRITERS - 1)),
+    };
+  }
+
   /* ── Rounds ──────────────────────────────────────────────────────────── */
 
-  // Who is in a round: those online when it starts.
+  // Who is in a round: those online when it starts. With the players' own
+  // words, each of them has handed in at least one.
   function canStart(m) {
-    const n = m.players.filter((p) => p.online).length;
-    if (n < MIN_PLAYERS) return { ok: false, why: 'few', need: MIN_PLAYERS };
+    const on = m.players.filter((p) => p.online).map((p) => p.id);
+    if (on.length < MIN_PLAYERS) return { ok: false, why: 'few', need: MIN_PLAYERS };
+    if (m.settings.source === 'players') {
+      const has = writers(m, on);
+      if (has.length < on.length) return { ok: false, why: 'words', missing: on.filter((id) => !has.includes(id)) };
+    }
     return { ok: true };
   }
 
-  // pick(rnd, used) -> {cat, word, alts} chooses the word (cyklar-words.js).
+  // pick(rnd, used) -> {cat, word, alts} chooses the word (cyklar-words.js)
+  // when the words are the game's.
   function start(m, pick, settings) {
+    if (settings) Object.assign(m.settings, settings);
     const c = canStart(m);
     if (!c.ok) return c;
-    if (settings) Object.assign(m.settings, settings);
     m.players.forEach((p) => { p.score = 0; });
     m.history = [];
     m.round = 0;
@@ -219,11 +330,13 @@ const CY_GAME = (() => {
   function nextRound(m, pick) {
     const ids = m.players.filter((p) => p.online).map((p) => p.id);
     if (ids.length < MIN_PLAYERS) return { ok: false, why: 'few', need: MIN_PLAYERS };
-    const w = pick(m.rnd, m.used);
+    const w = m.settings.source === 'players' ? drawOwn(m, ids) : pick(m.rnd, m.used);
     if (!w) return { ok: false, why: 'words' };
-    m.used.push(fold(w.word));
+    m.used.push(wordKey(w.word));
     m.round++;
-    const cyclist = ids[Math.floor(m.rnd() * ids.length)];
+    // whoever wrote the word knows it: never the cyclist
+    const may = w.by ? ids.filter((id) => id !== w.by) : ids;
+    const cyclist = may[Math.floor(m.rnd() * may.length)];
     // a random order; the cyclist never starts, having nothing to go on yet
     let order = shuffle(ids, m.rnd);
     if (order[0] === cyclist) {
@@ -235,6 +348,7 @@ const CY_GAME = (() => {
       cat: w.cat,
       word: w.word,
       alts: w.alts || [],
+      by: w.by || null,   // who wrote the word, when it is a player's own
       cyclist,
       ids,
       order,
@@ -527,11 +641,19 @@ const CY_GAME = (() => {
       if (p) p.score += pts[id];
     }
     m.history.push({
-      n: c.n, cat: c.cat, word: c.word, cyclist: c.cyclist, caught: c.caught, accused: c.accused,
+      n: c.n, cat: c.cat, word: c.word, by: c.by, cyclist: c.cyclist, caught: c.caught, accused: c.accused,
       guess: c.guess, right: c.right, points: pts, strokes: c.strokes.map((s) => ({ id: s.id, pts: s.pts.slice() })),
     });
     m.phase = 'result';
     note(m, 'result', { caught: c.caught, right: c.right });
+  }
+
+  // Whether another round can follow this one: rounds are left, and with
+  // the players' own words, enough of the players have words waiting.
+  function more(m) {
+    if (m.round >= m.settings.rounds) return false;
+    if (m.settings.source !== 'players') return true;
+    return writers(m, m.players.filter((p) => p.online).map((p) => p.id)).length >= OWN_WRITERS;
   }
 
   // From a round's result: the next round, or the end of the match.
@@ -557,6 +679,7 @@ const CY_GAME = (() => {
     m.cur = null;
     m.round = 0;
     m.players = m.players.filter((p) => p.online);
+    m.own = m.own.filter((e) => player(m, e.by));
     m.players.forEach((p) => { p.score = 0; p.ready = false; });
     note(m, 'lobby', {});
   }
@@ -574,15 +697,20 @@ const CY_GAME = (() => {
 
   /* ── Views ───────────────────────────────────────────────────────────── */
 
-  // What everyone may see: never the word or the cyclist before the result.
+  // What everyone may see: never the word or the cyclist before the result,
+  // nor who wrote the word. Of the settings, what a phone shows: not the
+  // host's own list of words.
   function publicView(m, now) {
     const c = m.cur;
+    const s = m.settings;
+    const waiting = {};
+    for (const e of m.own) waiting[e.by] = (waiting[e.by] || 0) + 1;
     const v = {
       phase: m.phase,
       round: m.round,
-      rounds: m.settings.rounds,
-      settings: Object.assign({}, m.settings),
-      players: m.players.map((p) => ({ id: p.id, name: p.name, color: p.color, score: p.score, online: p.online, ready: p.ready })),
+      rounds: s.rounds,
+      settings: { rounds: s.rounds, turns: s.turns, ink: s.ink, timer: s.timer, source: s.source },
+      players: m.players.map((p) => ({ id: p.id, name: p.name, color: p.color, score: p.score, online: p.online, ready: p.ready, words: waiting[p.id] || 0 })),
     };
     if (!c || m.phase === 'lobby') return v;
     v.cat = c.cat;
@@ -623,6 +751,8 @@ const CY_GAME = (() => {
       v.right = c.right;
       v.exact = !!c.exact;
       v.points = Object.assign({}, c.points);
+      v.by = c.by;
+      v.more = more(m);
     }
     if (m.phase === 'final') v.standings = standings(m);
     return v;
@@ -632,6 +762,7 @@ const CY_GAME = (() => {
   function phoneView(m, id, now) {
     const v = publicView(m, now);
     v.you = id;
+    v.mine = wordsOf(m, id);
     const c = m.cur;
     if (c && m.phase !== 'lobby' && inRound(m, id)) {
       v.role = id === c.cyclist ? 'cyclist' : 'artist';
@@ -650,9 +781,10 @@ const CY_GAME = (() => {
   }
 
   return {
-    SIDE, INK, DOT, MIN_PLAYERS, MAX_PLAYERS, COLOURS, DEFAULTS,
+    SIDE, INK, DOT, MIN_PLAYERS, MAX_PLAYERS, COLOURS, DEFAULTS, MAX_OWN, OWN_LEN, OWN_WRITERS,
     rng, shuffle, fold, guessMatches,
     createMatch, player, join, profile, leave, canStart, start, nextRound, seen, settle,
+    addWord, takeWord, wordsOf, writers, ownRounds, more,
     strokeBegin, strokeMore, strokeEnd, undo, endTurn, tick, strokeInk,
     vote, candidates, makeGuess, judge, next, toLobby, standings,
     publicView, phoneView, strokesOf, cleanStrokes,

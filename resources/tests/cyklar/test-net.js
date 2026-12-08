@@ -9,7 +9,11 @@
    Safari write them are read, packed into the short text a code carries,
    unpacked, and written out again as a description that reads back the
    same; broken texts are refused. A link (with a stand-in channel) keeps
-   what comes before anyone listens. Exit status 0 when every check passes.
+   what comes before anyone listens. A handshake is found in a pasted text
+   or a link. The offers of a game, with stand-ins for the browser's
+   connections: the one shown, those for the phones that let others in,
+   which are kept and which closed, and which answers are taken. The two
+   ends of a link within one page. Exit status 0 when every check passes.
 
    The browser suite (test-ui.py) reads the same codes with Chrome's
    BarcodeDetector, which reads all 160 of them; jsQR reads all but one,
@@ -245,8 +249,138 @@ const tag = [0x10, 0x20, 0x30, 0x40, 0x01, 0x02];
   check('closed: once, saying why; nothing sent after', [why, link.send({ t: 'x' }), (link.close('again'), why)], ['left', false, 'left']);
 }
 
-console.log(`\n${checks - failures.length}/${checks} checks passed`);
-if (failures.length) {
-  console.log('failed:\n  ' + failures.join('\n  '));
-  process.exit(1);
+/* ── A code shown on a phone, and a handshake carried as text ────────── */
+
+{
+  const info = N.parse(chromeOffer);
+  const plain = N.pack(info, 'o', tag);
+  const door = N.pack(info, 'o', tag, true);
+  const a = N.unpack(plain);
+  const b = N.unpack(door);
+  check('an offer shown on a player\'s phone says so, and is otherwise the same offer', [a.door, b.door, door.length, door !== plain,
+    [b.kind, b.tag, b.ufrag, b.pwd, Array.from(b.fp).join(), b.setup, b.mid, b.cands]], [false, true, plain.length, true,
+    [a.kind, a.tag, a.ufrag, a.pwd, Array.from(a.fp).join(), a.setup, a.mid, a.cands]]);
+  const answer = N.pack(N.parse(safariAnswer), 'a', tag);
+  check('a handshake carried as text: the text itself', [N.carried(answer).packed, N.carried(answer).info.kind], [answer, 'a']);
+  check('... with spaces and line breaks in it, as a pasted text may have', N.carried('  ' + answer.slice(0, 40) + ' \n' + answer.slice(40) + '\n').packed, answer);
+  check('... or the end of a link', [N.carried('https://kvotab.se/cyklar.html#a=' + answer).packed, N.carried('see http://127.0.0.1:8872/cyklar.html#j=' + plain + ' there').info.kind], [answer, 'o']);
+  check('... nothing else', ['', null, undefined, 'hello', 'https://kvotab.se/cyklar.html', 'https://kvotab.se/cyklar.html#a=', answer.slice(0, -4), 'x'.repeat(5000), 42].map((x) => N.carried(x)),
+    [null, null, null, null, null, null, null, null, null]);
 }
+
+/* ── The offers of a game (with stand-ins for the browser's connections) ── */
+
+// A stand-in for RTCPeerConnection: an offer as Chrome writes it, at once.
+let peers = 0;
+let closedPeers = 0;
+class FakePeer {
+  constructor() { this.n = ++peers; this.iceGatheringState = 'complete'; this.localDescription = null; this.remote = null; this.closed = false; }
+  createDataChannel() { return { readyState: this.open ? 'open' : 'connecting', addEventListener() {}, close() {}, send() {} }; }
+  async createOffer() { return { type: 'offer', sdp: chromeOffer.replace('LiP7', 'u' + String(this.n).padStart(3, '0')) }; }
+  async setLocalDescription(d) { this.localDescription = d; }
+  async setRemoteDescription(d) { if (FakePeer.refuse) throw new Error('no'); this.remote = d; }
+  addEventListener() {}
+  close() { if (!this.closed) { this.closed = true; closedPeers++; } }
+}
+
+async function later() {
+  global.RTCPeerConnection = FakePeer;
+  const host = new N.Host({ keep: 3, life: 1000 });
+  const shown = [];
+  host.onOffer = (e) => shown.push(e.num);
+  const first = await host.fresh();
+  check('a fresh offer: the one shown, named by the room and its number', [host.current === first, shown, N.unpack(first.packed).tag, N.unpack(first.packed).door],
+    [true, [first.num], host.room.concat([0, first.num]), false]);
+  const [a, b] = await Promise.all([host.fresh(), host.fresh()]);
+  check('asked for twice at once: one offer made', [a === b, host.offers.size], [true, 2]);
+  const door = await host.spare();
+  check('an offer for a phone that lets others in: one more, marked, and not the one shown', [N.unpack(door.packed).door, host.current === a, shown.length, host.offers.size], [true, true, 2, 3]);
+  const doors = [door, await host.spare(), await host.spare(), await host.spare(), await host.spare()];
+  for (let k = 0; k < 4; k++) await host.fresh();
+  check('of the offers shown the three newest are kept; those for the phones all are', [[...host.offers.values()].filter((e) => !e.door).length, doors.every((e) => host.offers.get(e.num) === e), first.pc.closed, host.current.pc.closed],
+    [3, true, true, false]);
+  host.drop(doors[4]);
+  host.drop(host.current);
+  check('one put away is closed; the one shown can not be put away', [host.offers.has(doors[4].num), doors[4].pc.closed, host.offers.has(host.current.num), host.current.pc.closed], [false, true, true, false]);
+
+  // answers
+  const answerTo = (e, from) => N.pack(N.parse(from || safariAnswer), 'a', N.unpack(e.packed).tag);
+  const peer = (e) => { e.dc.readyState = 'open'; };
+  const linked = [];
+  const spent = [];
+  host.onLink = (l) => linked.push(l.id);
+  host.onUsed = (e) => spent.push(e.num);
+  peer(doors[0]);
+  const r1 = await host.accept(answerTo(doors[0]));
+  check('an answer to a phone\'s offer: a link, and the offer shown stays the one shown', [r1.ok, linked, doors[0].pc.remote.type, host.offers.has(doors[0].num), shown.length], [true, [doors[0].num], 'answer', false, 6]);
+  check('... and the offer is told to be spent, so that the phone can show another', spent, [doors[0].num]);
+  const cur = host.current;
+  peer(cur);
+  const r2 = await host.accept(answerTo(cur));
+  await new Promise((r) => setTimeout(r, 5));   // the fresh offer is made beside the answer's link
+  check('an answer to the offer shown: a link, and a fresh offer shown', [r2.ok, host.current !== cur, shown.length], [true, true, 7]);
+  const other = N.pack(N.parse(safariAnswer), 'a', [9, 9, 9, 9, 0, 1]);
+  const late = N.pack(N.parse(safariAnswer), 'a', host.room.concat([0x7f, 0x01]));
+  check('answers that are refused: unreadable, an offer, another game\'s, one too old',
+    [(await host.accept('nonsense')).why, (await host.accept(doors[1].packed)).why, (await host.accept(other)).why, (await host.accept(late)).why],
+    ['unreadable', 'not an answer', 'another room', 'too old']);
+  // two phones answered the same offer: the first is taken
+  const slow = doors[1];
+  const p1 = host.accept(answerTo(slow));
+  const p2 = host.accept(answerTo(slow, firefoxAnswer));
+  const p3 = host.accept(answerTo(slow));
+  peer(slow);
+  slow.dc.addEventListener = (ev, fn) => fn();
+  check('... a second answer to an offer that has one, and the first one read again', [(await p2).why, (await p3).why], ['taken', 'again']);
+  check('... an offer is told to be spent once, and not for an answer that is refused', [spent.length, spent.filter((n) => n === slow.num).length], [3, 1]);
+  slow.pc.close();
+  FakePeer.refuse = true;
+  check('... an answer the browser will not take', (await host.accept(answerTo(doors[2]))).why, 'refused');
+  FakePeer.refuse = false;
+  // offers grow old
+  const before = host.offers.size;
+  for (const e of host.offers.values()) e.made -= 2000;
+  await host.fresh();
+  check('offers past their time are closed, those for the phones too', [before > 1, host.offers.size, host.offers.has(host.current.num)], [true, 1, true]);
+  host.close();
+  check('the game closed: every offer closed', [host.offers.size, peers > 10], [0, true]);
+
+  /* ── Two ends of a link in one page ──────────────────────────────── */
+
+  const [near, far] = N.pair();
+  const got = [];
+  const view = { t: 'v', list: [1, 2] };
+  check('two ends in one page: sent', [near.send(view), near.send({ t: 'second' }), got.length], [true, true, 0]);
+  view.list.push(3);
+  await new Promise((r) => setTimeout(r, 5));
+  far.onmessage = (m) => got.push(m);
+  check('... what came before anyone listened is kept, in order, as a copy made when it was sent', got, [{ t: 'v', list: [1, 2] }, { t: 'second' }]);
+  const back = [];
+  near.onmessage = (m) => back.push(m.t);
+  far.send({ t: 'reply' });
+  check('... not delivered within the call that sends it', back, []);
+  await new Promise((r) => setTimeout(r, 5));
+  check('... but soon after', back, ['reply']);
+  const ring = {};
+  ring.self = ring;
+  check('... what can not be written as JSON is not sent', near.send(ring), false);
+  const whys = [];
+  near.onclose = (w) => whys.push('near ' + w);
+  far.onclose = (w) => whys.push('far ' + w);
+  far.send({ t: 'last' });
+  near.close('left');
+  near.close('again');
+  await new Promise((r) => setTimeout(r, 5));
+  check('one end closed: both closed, once each; nothing sent or delivered after', [whys, near.send({ t: 'x' }), far.send({ t: 'x' }), back, near.open, far.closed], [['near left', 'far left'], false, false, ['reply'], false, true]);
+}
+
+later().then(() => {
+  console.log(`\n${checks - failures.length}/${checks} checks passed`);
+  if (failures.length) console.log('failed:\n  ' + failures.join('\n  '));
+  // The stand-in connections never open, and a game waits 15 s for each
+  // before it gives one up: the checks are done, so not for those.
+  process.stdout.write('', () => process.exit(failures.length ? 1 : 0));
+}).catch((e) => {
+  console.log('the checks stopped: ' + (e && e.stack || e));
+  process.exit(1);
+});

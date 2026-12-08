@@ -1,22 +1,28 @@
 /* ==========================================================================
    UTE OCH CYKLAR - THE CONNECTION (cyklar-net.js)
 
-   The big screen and the phones talk to each other directly, over the
-   Wi-Fi, by WebRTC data channels; no server is involved. To open one, the
-   two sides swap a handshake: each side's encryption fingerprint, a short
-   password and its address on the network. The big screen's half travels
-   in the link of its QR code (after the #, which the browser never sends
-   to the web server); the phone's half comes back as a QR code on the
-   phone's screen, read by the big screen's camera.
+   The device that runs the game (the big screen, or a phone when there
+   is none) and the phones talk to each other directly, over the Wi-Fi,
+   by WebRTC data channels; no server is involved. To open one, the two
+   sides swap a handshake: each side's encryption fingerprint, a short
+   password and its address on the network. The game's half travels in
+   the link of a QR code (after the #, which the browser never sends to
+   the web server): the code on the big screen, or one on the phone of a
+   player who is in. The phone's half comes back as a QR code on the
+   phone's screen, read by a camera (the big screen's, or the phone's of
+   a player who is in, which passes it on), or as a text or a link
+   carried to the big screen's computer some other way.
 
    Packing: a handshake is cut down to what the other side needs and packed
    in ~90 bytes, written in base64url; the other side writes it out again
    as a full session description. No STUN or TURN server: only addresses on
    the local network are offered, so nothing leaves the network.
 
-     CY_NET.parse(sdp) / pack(info, kind, tag) / unpack(text) / sdp(info, type)
-     new CY_NET.Host(opts)     the big screen: offers, answers, links
+     CY_NET.parse(sdp) / pack(info, kind, tag, door) / unpack(text) / sdp(info, type)
+     CY_NET.carried(text)      the handshake in a pasted text or a link
+     new CY_NET.Host(opts)     the game: offers, answers, links
      new CY_NET.Guest(packed)  a phone: answers an offer, one link
+     CY_NET.pair()             two ends of a link within one page
 
    A link carries JSON messages; each side pings the other every two
    seconds and gives the link up when nothing has come for seven.
@@ -29,6 +35,7 @@ const CY_NET = (() => {
   const ALGS = ['sha-256', 'sha-384', 'sha-512', 'sha-1'];
   const ALG_LEN = [32, 48, 64, 20];
   const SETUPS = ['actpass', 'active', 'passive'];
+  const DOOR = 0x40;
   const PING_MS = 2000;
   const DEAD_MS = 7000;
 
@@ -181,11 +188,13 @@ const CY_NET = (() => {
     return b;
   }
 
-  // kind 'o' (offer) or 'a' (answer); tag: six bytes naming the offer.
-  function pack(info, kind, tag) {
+  // kind 'o' (offer) or 'a' (answer); tag: six bytes naming the offer;
+  // door: an offer shown on the phone of a player who is in, which also
+  // reads the answer (the phone that answers says so to its player).
+  function pack(info, kind, tag, door) {
     const out = [MAGIC];
     const setup = Math.max(0, SETUPS.indexOf(info.setup));
-    out.push((kind === 'a' ? 1 : 0) | (setup << 1) | (info.alg << 3));
+    out.push((kind === 'a' ? 1 : 0) | (setup << 1) | (info.alg << 3) | (door ? DOOR : 0));
     const t = Array.from(tag || []);
     if (t.length !== 6) throw new Error('tag must be six bytes');
     out.push(...t);
@@ -249,7 +258,22 @@ const CY_NET = (() => {
     }
     if (i !== b.length) throw new Error('trailing bytes');
     if (!ufrag || !pwd) throw new Error('no ICE credentials');
-    return { kind, tag, ufrag, pwd, alg, fp, setup, mid, cands };
+    return { kind, tag, ufrag, pwd, alg, fp, setup, mid, cands, door: !!(flags & DOOR) };
+  }
+
+  // The handshake in a text someone pasted or in a link someone opened:
+  // the packed text itself, or what follows #a= or #j= in an address.
+  // Gives {packed, info}, or null for anything else.
+  function carried(text) {
+    const s = String(text == null ? '' : text).trim();
+    const m = s.match(/#[aj]=([A-Za-z0-9_-]+)/);
+    const packed = m ? m[1] : s.replace(/\s+/g, '');
+    if (!packed || packed.length > 600) return null;
+    try {
+      return { packed, info: unpack(packed) };
+    } catch (e) {
+      return null;
+    }
   }
 
   // A full description from the packed parts, for setRemoteDescription.
@@ -380,12 +404,15 @@ const CY_NET = (() => {
     return { pc, dc };
   }
 
-  /* ── The big screen ──────────────────────────────────────────────────── */
+  /* ── The game ────────────────────────────────────────────────────────── */
 
-  // Offers wait for their answers; the newest one is shown as a QR code.
-  // An answer is read off a phone, matched to its offer by the tag, and
-  // once the channel opens the link goes to onLink. Offers older than
-  // `life` ms are closed, and at most `keep` are kept.
+  // Offers wait for their answers. The newest of those from fresh() is the
+  // one the big screen shows as a QR code; spare() makes one for the phone
+  // of a player who lets others in, to show there. An answer is matched
+  // to its offer by the tag (onUsed tells that the offer is spent, so that
+  // whoever shows it can show another), and once the channel opens the
+  // link goes to onLink. Offers older than `life` ms are closed, and of
+  // those shown at most `keep` are kept.
   class Host {
     constructor(opts) {
       const o = opts || {};
@@ -394,6 +421,7 @@ const CY_NET = (() => {
       this.offers = new Map();
       this.onLink = o.onLink || null;
       this.onOffer = o.onOffer || null;
+      this.onUsed = o.onUsed || null;   // an offer has been answered: its code is spent
       this.life = o.life || 180000;
       this.keep = o.keep || 8;
       this.gatherMs = o.gatherMs || 2500;
@@ -405,18 +433,24 @@ const CY_NET = (() => {
       return this.room.concat([num >>> 8, num & 255]);
     }
 
+    // An offer: a connection of its own, its handshake gathered and packed.
+    async make(door) {
+      const num = (this.count = (this.count + 1) & 0xffff);
+      const { pc, dc } = newPeer();
+      await pc.setLocalDescription(await pc.createOffer());
+      await gathered(pc, this.gatherMs);
+      const info = parse(pc.localDescription.sdp);
+      const packed = pack(info, 'o', this.tagOf(num), door);
+      const entry = { num, pc, dc, packed, made: Date.now(), used: false, info, door: !!door };
+      this.offers.set(num, entry);
+      return entry;
+    }
+
     // A fresh offer to show; the previous ones stay valid for a while.
     fresh() {
       if (this.making) return this.making;
       this.making = (async () => {
-        const num = (this.count = (this.count + 1) & 0xffff);
-        const { pc, dc } = newPeer();
-        await pc.setLocalDescription(await pc.createOffer());
-        await gathered(pc, this.gatherMs);
-        const info = parse(pc.localDescription.sdp);
-        const packed = pack(info, 'o', this.tagOf(num));
-        const entry = { num, pc, dc, packed, made: Date.now(), used: false, info };
-        this.offers.set(num, entry);
+        const entry = await this.make(false);
         this.current = entry;
         this.tidy();
         if (this.onOffer) this.onOffer(entry);
@@ -425,16 +459,33 @@ const CY_NET = (() => {
       return this.making.finally(() => { this.making = null; });
     }
 
+    // An offer for a phone that lets others in to show: not the one the
+    // big screen shows, so that two can be let in at once.
+    async spare() {
+      const entry = await this.make(true);
+      this.tidy();
+      return entry;
+    }
+
+    // An offer that will not be answered (the phone showing it has put it away).
+    drop(entry) {
+      if (!entry || entry.used || entry === this.current || this.offers.get(entry.num) !== entry) return;
+      try { entry.pc.close(); } catch (err) { /* closed */ }
+      this.offers.delete(entry.num);
+    }
+
     tidy() {
       const now = Date.now();
-      const list = [...this.offers.values()].filter((e) => !e.used).sort((a, b) => b.made - a.made);
-      list.forEach((e, k) => {
-        if (e === this.current) return;
-        if (k >= this.keep || now - e.made > this.life) {
+      const waiting = [...this.offers.values()].filter((e) => !e.used).sort((a, b) => b.made - a.made || b.num - a.num);
+      let shown = 0;
+      for (const e of waiting) {
+        if (e === this.current) { shown++; continue; }
+        const old = now - e.made > this.life;
+        if (old || (!e.door && shown++ >= this.keep)) {
           try { e.pc.close(); } catch (err) { /* closed */ }
           this.offers.delete(e.num);
         }
-      });
+      }
     }
 
     // Takes a packed answer (read by the camera). Resolves to
@@ -451,6 +502,7 @@ const CY_NET = (() => {
       e.used = true;
       e.answer = text;
       if (e === this.current) this.fresh();
+      if (this.onUsed) this.onUsed(e);
       try {
         await e.pc.setRemoteDescription({ type: 'answer', sdp: sdp(a, 'answer') });
       } catch (err) {
@@ -496,6 +548,9 @@ const CY_NET = (() => {
 
     get room() { return this.offer.tag.slice(0, 4).map((x) => x.toString(16).padStart(2, '0')).join(''); }
 
+    // whether the offer was shown on the phone of a player who is in
+    get door() { return !!this.offer.door; }
+
     // Makes the answer to show; resolves to its packed text. `opened`
     // resolves with the link when the big screen has read it.
     async answer() {
@@ -527,7 +582,65 @@ const CY_NET = (() => {
     }
   }
 
-  return { parse, pack, unpack, sdp, b64encode, b64decode, ipv6Bytes, ipv6Text, Host, Guest, Link, PING_MS, DEAD_MS };
+  /* ── Two ends in one page ────────────────────────────────────────────── */
+
+  // A game run on a phone is also played on it: its own player is linked
+  // to the game by two ends in the page. What one end sends the other
+  // gets as a copy and in a later task, as a channel would deliver it.
+  // There is no heartbeat: neither end can go away without the other.
+  function pair() {
+    const end = (id) => {
+      const l = {
+        id,
+        pc: null,
+        dc: null,
+        local: true,
+        open: true,
+        closed: false,
+        handler: null,
+        inbox: [],
+        onclose: null,
+        other: null,
+        sent: 0,
+        received: 0,
+        get onmessage() { return l.handler; },
+        set onmessage(fn) {
+          l.handler = fn;
+          while (fn && l.inbox.length) fn(l.inbox.shift());
+        },
+        start() {},
+        send(m) {
+          if (l.closed) return false;
+          let copy;
+          try { copy = JSON.parse(JSON.stringify(m)); } catch (e) { return false; }
+          l.sent++;
+          setTimeout(() => {
+            const o = l.other;
+            if (o.closed) return;
+            o.received++;
+            if (o.handler) o.handler(copy);
+            else o.inbox.push(copy);
+          }, 0);
+          return true;
+        },
+        close(why) {
+          if (l.closed) return;
+          l.closed = true;
+          l.open = false;
+          if (l.onclose) l.onclose(why || 'closed');
+          l.other.close(why);
+        },
+      };
+      return l;
+    };
+    const a = end('near');
+    const b = end('far');
+    a.other = b;
+    b.other = a;
+    return [a, b];
+  }
+
+  return { parse, pack, unpack, sdp, carried, b64encode, b64decode, ipv6Bytes, ipv6Text, Host, Guest, Link, pair, PING_MS, DEAD_MS };
 })();
 
 if (typeof module !== 'undefined') module.exports = CY_NET;

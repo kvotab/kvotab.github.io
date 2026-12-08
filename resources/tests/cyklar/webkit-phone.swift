@@ -4,8 +4,14 @@
 // stdout as LOG lines, as it happens; at the end RESULT <what it gave back>,
 // and a snapshot of the screen as a PNG.
 //
+// With - for the script it runs none and does what it is told on stdin, a
+// line each, until QUIT:
+//   EVAL <id> <base64 of the body of an async function>   -> VALUE <id> <what it gave back>
+//   SHOT                                                  -> the snapshot, then SHOT
+// (an error in the page comes back as VALUE <id> !<the error>).
+//
 //   swiftc -O webkit-phone.swift -o <somewhere>/webkit-phone
-//   webkit-phone URL SCRIPT.js OUT.png [WIDTHxHEIGHT]
+//   webkit-phone URL SCRIPT.js|- OUT.png [WIDTHxHEIGHT]
 import Cocoa
 import WebKit
 
@@ -17,7 +23,8 @@ guard argv.count >= 3 else {
   exit(64)
 }
 let url = URL(string: argv[0])!
-let script = try! String(contentsOfFile: argv[1], encoding: .utf8)
+let driven = argv[1] == "-"
+let script = driven ? "" : try! String(contentsOfFile: argv[1], encoding: .utf8)
 let outPNG = argv[2]
 var width: CGFloat = 390
 var height: CGFloat = 664
@@ -35,7 +42,8 @@ final class Phone: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
   func start() {
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
-    config.mediaTypesRequiringUserActionForPlayback = .all
+    // a picture may play by itself (the stand-in for a camera, in the tests); nothing with sound may
+    config.mediaTypesRequiringUserActionForPlayback = .audio
     let prefs = config.preferences
     // a page with no window on a screen is not to be slowed down
     for key in ["pageVisibilityBasedProcessSuppressionEnabled", "hiddenPageDOMTimerThrottlingEnabled", "hiddenPageDOMTimerThrottlingAutoIncreases"] {
@@ -58,7 +66,48 @@ final class Phone: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     guard !started else { return }
     started = true
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.run() }
+    if driven {
+      print("READY")
+      listen()
+    } else {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.run() }
+    }
+  }
+
+  // What stdin says, a line at a time, off the main thread; the page is asked on it.
+  func listen() {
+    Thread.detachNewThread {
+      while let line = readLine(strippingNewline: true) {
+        if line == "QUIT" { print("DONE"); exit(0) }
+        if line == "SHOT" {
+          DispatchQueue.main.async { self.snapshot { print("SHOT") } }
+          continue
+        }
+        let part = line.split(separator: " ", maxSplits: 2).map(String.init)
+        guard part.count == 3, part[0] == "EVAL", let data = Data(base64Encoded: part[2]), let js = String(data: data, encoding: .utf8) else { continue }
+        DispatchQueue.main.async { self.eval(part[1], js) }
+      }
+      exit(0)   // the test has gone
+    }
+  }
+
+  func eval(_ id: String, _ js: String) {
+    web.callAsyncJavaScript(js, arguments: [:], in: nil, in: .page) { result in
+      switch result {
+      case .failure(let e): print("VALUE \(id) !\(String(describing: e).replacingOccurrences(of: "\n", with: " "))")
+      case .success(let v): print("VALUE \(id) \(v as? String ?? "null")")
+      }
+    }
+  }
+
+  func snapshot(_ then: @escaping () -> Void) {
+    web.takeSnapshot(with: WKSnapshotConfiguration()) { img, _ in
+      if let img, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+         let png = rep.representation(using: .png, properties: [:]) {
+        try? png.write(to: URL(fileURLWithPath: outPNG))
+      }
+      then()
+    }
   }
 
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -77,11 +126,7 @@ final class Phone: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
       case .failure(let e): print("RESULT {\"jsError\": \"\(String(describing: e).replacingOccurrences(of: "\"", with: "'"))\"}")
       case .success(let v): print("RESULT \(v as? String ?? String(describing: v))")
       }
-      self.web.takeSnapshot(with: WKSnapshotConfiguration()) { img, _ in
-        if let img, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
-           let png = rep.representation(using: .png, properties: [:]) {
-          try? png.write(to: URL(fileURLWithPath: outPNG))
-        }
+      self.snapshot {
         print("DONE")
         exit(0)
       }

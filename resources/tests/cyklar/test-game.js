@@ -478,6 +478,226 @@ function points(m) {
   check('... a phone sees its own vote', G.phoneView(m, a, 0).myVote, b);
 }
 
+/* ── The players' own words ──────────────────────────────────────────── */
+
+// A table in the waiting room, the words the players': counts[k] words
+// handed in by player k, "<id><n>" in the category "Cat <ID>".
+function ownTable(counts, settings, seed = 1) {
+  const m = table(counts.length, Object.assign({ source: 'players' }, settings || {}), seed);
+  counts.forEach((n, k) => {
+    const id = 'abcdefghij'[k];
+    for (let i = 1; i <= n; i++) G.addWord(m, id, 'Cat ' + id.toUpperCase(), id + i);
+  });
+  return m;
+}
+
+// A round played through to its result, no one drawing or voting.
+function playRound(m) {
+  seeAll(m);
+  drawAll(m);
+  G.settle(m, true, 1);
+  if (m.phase === 'vote') G.settle(m, true, 1);
+  G.makeGuess(m, m.cur.cyclist, '');
+}
+
+{
+  const m = table(3, { source: 'players' });
+  check('a word of one\'s own: a category and a word, cleaned as a name is, 24 characters each at most',
+    [G.addWord(m, 'a', '  Things\u0007 in   the kitchen and the hall ', ' a  very long   word that goes on and on '), G.wordsOf(m, 'a')],
+    [{ ok: true, k: 1 }, [{ k: 1, cat: 'Things in the kitchen an', word: 'a very long word that go' }]]);
+  check('... not without a category, or without a word', [G.addWord(m, 'a', ' ', 'cat').why, G.addWord(m, 'a', 'Animals', '\u0007 ').why, G.addWord(m, 'a').why], ['empty', 'empty', 'empty']);
+  check('... not from someone who is not in', G.addWord(m, 'x', 'Animals', 'cat').why, 'player');
+  G.addWord(m, 'a', 'Animals', 'Giraffe');
+  check('... not the same word twice from one player, however it is written', [G.addWord(m, 'a', 'Africa', 'the GIRAFFE').why, G.addWord(m, 'a', 'Zoo', 'giraffé').why], ['same', 'same']);
+  check('... but two players may write the same word, and neither is told', [G.addWord(m, 'b', 'Tall things', 'giraffe').ok, G.addWord(m, 'c', 'Zoo', 'Giraffe').ok], [true, true]);
+  for (const w of ['owl', 'bee', 'ant']) G.addWord(m, 'a', 'Animals', w);
+  check(`... ${G.MAX_OWN} waiting at most`, [G.wordsOf(m, 'a').length, G.addWord(m, 'a', 'Animals', 'elk').why], [G.MAX_OWN, 'full']);
+  check('... one taken back makes room for another', [G.takeWord(m, 'a', 1), G.addWord(m, 'a', 'Animals', 'elk').ok, G.wordsOf(m, 'a').length], [true, true, G.MAX_OWN]);
+  check('... only one\'s own can be taken back', [G.takeWord(m, 'b', G.wordsOf(m, 'a')[0].k), G.takeWord(m, 'a', 999), G.wordsOf(m, 'a').length], [false, false, G.MAX_OWN]);
+  check('words in another alphabet are told apart', [G.addWord(m, 'b', 'Животные', 'кот').ok, G.addWord(m, 'b', 'Животные', 'собака').ok, G.addWord(m, 'b', 'Животные', 'КОТ').why], [true, true, 'same']);
+  check('everyone is told how many each has waiting, and no more', G.publicView(m, 0).players.map((p) => p.words), [G.MAX_OWN, 3, 1]);
+  check('... a phone sees its own, and no one else\'s', [G.phoneView(m, 'c', 0).mine, /owl|кот|Tall/.test(JSON.stringify(G.phoneView(m, 'c', 0)))], [[{ k: G.wordsOf(m, 'c')[0].k, cat: 'Zoo', word: 'Giraffe' }], false]);
+  G.leave(m, 'b');
+  check('the words of one who leaves the waiting room go too', [m.own.some((e) => e.by === 'b'), m.own.length], [false, G.MAX_OWN + 1]);
+}
+
+{
+  const m = ownTable([1, 1, 0, 2]);
+  check('to start, every player has handed in a word: who has not', G.canStart(m), { ok: false, why: 'words', missing: ['c'] });
+  check('... and the match does not start', [G.start(m, words('cat')).why, m.phase, m.round], ['words', 'lobby', 0]);
+  G.leave(m, 'c');
+  check('... without them it does', [G.canStart(m).ok, G.start(m, words('cat')).ok, m.phase], [true, true, 'reveal']);
+  check('the word is one of the players\', in its writer\'s category, and waits no more',
+    [/^[abd]\d$/.test(m.cur.word), m.cur.cat === 'Cat ' + m.cur.by.toUpperCase(), m.cur.word[0] === m.cur.by, m.own.some((e) => e.word === m.cur.word), m.own.length], [true, true, true, false, 3]);
+  check('... never the game\'s', m.cur.word !== 'cat', true);
+  check('words are handed in and taken back in the waiting room only', [G.addWord(m, 'a', 'Animals', 'yak').why, G.takeWord(m, 'd', G.wordsOf(m, 'd')[0].k)], ['started', false]);
+  const t = table(3, {});
+  check('with the game\'s words no one needs to hand in any', [G.canStart(t).ok, G.start(t, words('cat')).ok, t.cur.word, t.cur.by], [true, true, 'cat', null]);
+}
+
+{
+  // whoever wrote the word is never the cyclist; the others are, each as often
+  const cyc = { a: 0, b: 0, c: 0, d: 0 };
+  let own = 0;
+  let firstNot = 0;
+  const N = 2400;
+  for (let seed = 1; seed <= N; seed++) {
+    const m = ownTable([2, 2, 2, 2], { rounds: 1 }, seed);
+    G.start(m, words('cat'));
+    if (m.cur.cyclist === m.cur.by) own++;
+    if (m.cur.order[0] === m.cur.cyclist) firstNot++;
+    if (m.cur.by === 'a') cyc[m.cur.cyclist]++;
+  }
+  const mine = cyc.b + cyc.c + cyc.d;
+  check(`over ${N} matches the one who wrote the word is never the cyclist`, [own, cyc.a], [0, 0]);
+  check('... each of the others as often as another (within 5 points of a third)', ['b', 'c', 'd'].map((id) => Math.abs(cyc[id] / mine - 1 / 3) < 0.05), [true, true, true]);
+  check('... and the cyclist still never draws first', firstNot, 0);
+}
+
+{
+  // the writer is picked among the players, not among the words: writing
+  // more words does not make one safe more often
+  const by = { a: 0, b: 0, c: 0 };
+  const N = 3000;
+  for (let seed = 1; seed <= N; seed++) {
+    const m = ownTable([5, 1, 1], { rounds: 1 }, seed);
+    G.start(m, words('cat'));
+    by[m.cur.by]++;
+  }
+  check('a round takes the word of a player picked at random: one with five words as often as one with one (within 4 points of a third)',
+    Object.values(by).map((n) => Math.abs(n / N - 1 / 3) < 0.04), [true, true, true]);
+}
+
+{
+  const m = ownTable([1, 1, 1], { rounds: 5 });
+  check('three players with a word each: enough for one round', G.ownRounds(m), { least: 1, most: 1 });
+  G.start(m, words('cat'));
+  playRound(m);
+  const v = G.publicView(m, 0);
+  check('... after which two have words waiting, and the match ends there: one of the two would know whose word it was',
+    [G.writers(m, ['a', 'b', 'c']).length, G.more(m), v.more, G.next(m, words('cat')).why, m.phase, m.round], [2, false, false, 'words', 'final', 1]);
+  G.toLobby(m);
+  check('... the words not played wait for the next match, and to start it everyone hands in one again', [m.own.length, G.canStart(m).why, G.canStart(m).missing.length], [2, 'words', 1]);
+  const who = G.canStart(m).missing[0];
+  check('... a word that has been played is not handed in again', [G.addWord(m, who, 'Cat', who + '1').why, G.addWord(m, who, 'Cat', 'new').ok, G.start(m, words('cat')).ok], ['used', true, true]);
+}
+
+{
+  check('the rounds the words are enough for: at the least and at the most',
+    [[2, 2, 2], [1, 2, 3], [3, 3, 3, 3], [1, 1, 1, 1, 1], [5, 5, 5]].map((n) => G.ownRounds(ownTable(n, { rounds: 10 }))),
+    [{ least: 2, most: 4 }, { least: 1, most: 4 }, { least: 6, most: 10 }, { least: 3, most: 3 }, { least: 5, most: 10 }]);
+  check('... no more than the rounds set', G.ownRounds(ownTable([5, 5, 5], { rounds: 4 })), { least: 4, most: 4 });
+  check('... none with words from fewer than three', G.ownRounds(ownTable([4, 4, 0])), { least: 0, most: 0 });
+  const away = ownTable([2, 2, 2, 2], { rounds: 10 });
+  away.players[3].online = false;
+  check('... the words of a player who is away are not counted', G.ownRounds(away), { least: 2, most: 4 });
+  // every match within them, and both ends met
+  const seen = new Set();
+  let outside = 0;
+  let twoWriters = 0;
+  for (let seed = 1; seed <= 400; seed++) {
+    const m = ownTable([2, 2, 2], { rounds: 10 }, seed);
+    const est = G.ownRounds(m);
+    G.start(m, words('cat'));
+    for (;;) {
+      playRound(m);
+      const before = G.writers(m, ['a', 'b', 'c']).length;
+      const r = G.next(m, words('cat'));
+      if (r.final) break;
+      if (before < G.OWN_WRITERS) twoWriters++;
+    }
+    seen.add(m.round);
+    if (m.round < est.least || m.round > est.most) outside++;
+  }
+  check('400 matches of three players with two words each: 2 to 4 rounds, every number met', [[...seen].sort(), outside], [[2, 3, 4], 0]);
+  check(`... never a round with fewer than ${G.OWN_WRITERS} players' words to draw from`, twoWriters, 0);
+}
+
+{
+  // the words of a player who is away wait for them
+  let theirs = 0;
+  for (let seed = 1; seed <= 200; seed++) {
+    const m = ownTable([1, 1, 1, 3], { rounds: 3 }, seed);
+    G.start(m, words('cat'));
+    m.players[3].online = false;
+    playRound(m);
+    const r = G.next(m, words('cat'));
+    if (!r.final && m.cur.by === 'd') theirs++;
+  }
+  check('a round is never drawn from the words of a player who is away', theirs, 0);
+}
+
+{
+  // two players wrote the same word: it is played once
+  let twice = 0;
+  let rounds = 0;
+  for (let seed = 1; seed <= 300; seed++) {
+    const m = table(4, { source: 'players', rounds: 10 }, seed);
+    for (const id of ['a', 'b', 'c', 'd']) {
+      G.addWord(m, id, 'Animals', 'Giraffe');
+      G.addWord(m, id, 'Things', id + ' thing');
+    }
+    G.start(m, words('cat'));
+    const had = [];
+    for (;;) {
+      had.push(G.fold(m.cur.word));
+      playRound(m);
+      if (G.next(m, words('cat')).final) break;
+    }
+    rounds += had.length;
+    if (new Set(had).size !== had.length) twice++;
+  }
+  check('a word that two players wrote is played once', [twice, rounds > 300], [0, true]);
+}
+
+{
+  // what each sees of the players' own words
+  const m = ownTable([2, 2, 2, 2], { rounds: 3, turns: 1, custom: 'secret list\nof the host' });
+  G.start(m, words('cat'));
+  const cy = m.cur.cyclist;
+  const by = m.cur.by;
+  const other = m.cur.ids.find((id) => id !== cy && id !== by);
+  const waiting = m.own.map((e) => e.word);
+  const early = [];
+  const look = () => {
+    const views = [G.publicView(m, 0), ...m.cur.ids.map((id) => G.phoneView(m, id, 0))];
+    early.push([m.phase,
+      views.some((v) => 'by' in v),
+      views.some((v) => JSON.stringify(v).includes('secret list')),
+      // a word still waiting is on its writer's phone only
+      m.cur.ids.some((id) => waiting.some((w) => w[0] !== id && JSON.stringify(G.phoneView(m, id, 0)).includes('"' + w + '"'))),
+      JSON.stringify(G.phoneView(m, cy, 0)).includes(m.cur.word)]);
+  };
+  look();
+  seeAll(m);
+  look();
+  drawAll(m);
+  look();
+  for (const id of m.cur.ids) G.vote(m, id, id === cy ? other : cy);
+  look();
+  check('before the result no one is told who wrote the word, nor anyone else\'s waiting words, nor the host\'s list; the cyclist not the word',
+    early, ['reveal', 'draw', 'vote', 'guess'].map((ph) => [ph, false, false, false, false]));
+  check('... the one who wrote it has it on their card like the others', [G.phoneView(m, by, 0).role, G.phoneView(m, by, 0).secret, G.phoneView(m, other, 0).secret], ['artist', m.cur.word, m.cur.word]);
+  G.makeGuess(m, cy, '');
+  const v = G.phoneView(m, other, 0);
+  check('the result tells who wrote the word, and whether a round follows', [v.by, v.more, m.history[0].by], [by, true, by]);
+  const g = table(3, { custom: 'secret list' });
+  G.start(g, words('cat'));
+  check('with the game\'s words: no writer, and the host\'s list stays with the host', [G.phoneView(g, 'a', 0).mine, JSON.stringify(G.publicView(g, 0)).includes('secret')], [[], false]);
+}
+
+{
+  const m = ownTable([2, 2, 2, 2], { rounds: 2 });
+  G.start(m, words('cat'));
+  playRound(m);
+  G.next(m, words('cat'));
+  playRound(m);
+  check('the rounds set played: the end, with words still waiting', [G.more(m), G.next(m, words('cat')).final, m.phase, m.own.length], [false, true, 'final', 6]);
+  m.players[0].online = false;
+  G.toLobby(m);
+  check('back in the waiting room: the words of those still here, and of no one who is gone', [m.own.every((e) => e.by !== 'a'), m.own.length > 0, m.own.length === m.own.filter((e) => G.player(m, e.by)).length], [true, true, true]);
+}
+
 /* ── Random matches ──────────────────────────────────────────────────── */
 
 {
@@ -488,9 +708,15 @@ function points(m) {
     const rnd = G.rng(seed * 7919);
     const pick = (list) => list[Math.floor(rnd() * list.length)];
     const n = 3 + Math.floor(rnd() * 8);
-    const m = table(n, { rounds: 1 + Math.floor(rnd() * 3), turns: 1 + Math.floor(rnd() * 3), ink: pick(['little', 'some', 'lots']), timer: pick([0, 20]) }, seed);
+    const own = seed % 2 === 0;
+    const m = table(n, { rounds: 1 + Math.floor(rnd() * 3), turns: 1 + Math.floor(rnd() * 3), ink: pick(['little', 'some', 'lots']), timer: pick([0, 20]), source: own ? 'players' : 'game' }, seed);
     const ids = m.players.map((p) => p.id);
+    if (own) {
+      // one to three words each, some of them another player's too
+      for (const id of ids) for (let k = 1 + Math.floor(rnd() * 3); k > 0; k--) G.addWord(m, id, 'Cat ' + id, pick(['cat', 'ice cream', id + k, id + k + 'x']));
+    }
     G.start(m, words('cat', 'dog', { cat: 'Test', word: 'ice cream', alts: ['icecream'] }, 'hen', 'yak', 'emu'));
+    if (m.phase === 'lobby') bad('did not start (seed ' + seed + ')');
     let t = 0;
     let pointsSum = 0;
     for (let k = 0; k < 4000 && m.phase !== 'final'; k++) {
@@ -516,7 +742,11 @@ function points(m) {
         else if (m.phase === 'judge') G.judge(m, id, rnd() < 0.5);
         else if (m.phase === 'result') {
           pointsSum += Object.values(m.cur.points).reduce((a, b) => a + b, 0);
-          if (rnd() < 0.5) G.next(m, words('owl', 'bee', 'ant', 'elk'));
+          if (rnd() < 0.5) {
+            const waiting = G.writers(m, m.players.filter((p) => p.online).map((p) => p.id)).length;
+            const r = G.next(m, words('owl', 'bee', 'ant', 'elk'));
+            if (own && !r.final && waiting < G.OWN_WRITERS) bad('a round with the words of fewer than three');
+          }
         }
         if (rnd() < 0.02 && m.phase !== 'result' && m.phase !== 'final') G.settle(m, true, t);
       } catch (e) {
@@ -527,12 +757,19 @@ function points(m) {
       const c = m.cur;
       if (c) {
         if (c.order[0] === c.cyclist) bad('the cyclist first');
+        if (own !== !!c.by) bad(own ? 'a word that no player wrote' : 'a writer for one of the game\'s words');
+        if (c.by && c.by === c.cyclist) bad('the writer of the word is the cyclist');
+        if (c.by && !c.ids.includes(c.by)) bad('a word of a player who is not in the round');
+        // (the game's words here come from a picker that repeats itself)
+        if (own && m.history.filter((h) => G.fold(h.word) === G.fold(c.word) && h.n !== c.n).length) bad('a word of the players\' played twice');
         for (const s of c.strokes) if (!s.pts.every((v) => Number.isInteger(v) && v >= 0 && v <= 1000)) bad('a point off the board');
         if (m.phase === 'draw' && !(c.turn >= 0 && c.turn < c.turns)) bad('a turn out of range');
         if (m.phase === 'draw' && c.who !== c.order[c.turn % c.order.length]) bad('the wrong player drawing');
         for (const view of [G.publicView(m, t), ...ids.map((x) => G.phoneView(m, x, t))]) {
           const early = ['reveal', 'draw', 'vote', 'guess'].includes(m.phase);
           if (early && 'cyclist' in view) bad('the cyclist shown early');
+          if (early && 'by' in view) bad('the writer shown early');
+          if (view.mine && view.mine.length !== m.own.filter((e) => e.by === view.you).length) bad('a phone with words that are not its own');
           if (early && view.word !== undefined) bad('the word shown early');
           if (early && view.you === c.cyclist && view.secret) bad('the word on the cyclist\'s phone');
         }

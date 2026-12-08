@@ -3,7 +3,7 @@
 Four suites. The first two run in Node and need nothing else:
 
     node resources/tests/cyklar/test-game.js     # the rules and the words, under a second
-    node resources/tests/cyklar/test-net.js      # the codes and the handshakes, about 4 s
+    node resources/tests/cyklar/test-net.js      # the codes and the handshakes, about 5 s
 
 `test-game.js` plays each rule out on a small match set up for it. The waiting
 room: names (a number added to one someone has), colours, a drawn face kept
@@ -27,8 +27,27 @@ categories in Swedish and English, each with at least 25 words, none twice in
 a category, the picker never giving a word twice in a match (nor, while
 others are left, one from the last games), and a group's own words.
 
-Twenty of the rules were broken on purpose, one at a time (`CY_GAME=<a copy of
-cyklar-game.js>` runs the checks on the copy), and a check failed each time:
+Then the words that the players write themselves (the setting *The words: the
+players' own*). In the waiting room: a word handed in with its category, cut
+to 24 characters, five waiting for each player at most, not the same word
+twice from one player however it is written, not one that has been played,
+taken back by its writer only, and gone with a player who leaves; a start
+refused, with who is missing, until every player has handed one in. In a
+match: each round takes the word of a player picked at random among those
+with words waiting (one with five words as often as one with one); whoever
+wrote it is never the cyclist, each of the others is as often as another,
+and the cyclist still never draws first. A round is played only while three
+players have words waiting, since with two left either would know that the
+other wrote the word: three players with a word each get one round, and the
+number of rounds the words are enough for, at the least and at the most, is
+met at both ends over 400 matches. A word that two players wrote is played
+once, the words of a player who is away wait for them, and those not played
+wait for the next match. What each phone may know: its own words and how
+many the others have, and never who wrote a round's word before its result.
+
+Forty-one of the rules were broken on purpose, one at a time (`CY_GAME=<a copy
+of cyklar-game.js>` runs the checks on the copy), and a check failed each
+time. Twenty of the game's:
 each of the four kinds of points changed or dropped, no second ballot, the
 cyclist allowed to draw first, a free dot, undo keeping its ink, a vote for
 oneself, a tie in the judging counting, the word shown while guessing, the
@@ -36,7 +55,18 @@ cyclist given the word, a turn of a player away not skipped, a player who
 leaves while drawing holding the turn up, points off the board kept, an
 eleventh player, the random numbers left unmixed (the same cyclist every match
 for small seeds, as it once was), the first clock taken from nothing, a colour
-taken from its player, and the votes shown before they are counted.
+taken from its player, and the votes shown before they are counted. And
+twenty-one of those for the players' own words: the writer allowed to be the
+cyclist, two writers enough for a round, the writer told from the start, a
+leaver's words left in the waiting room, a sixth word taken, the same word
+twice from one player, a played word taken again, every player's words in a
+phone's view, a word two wrote played twice, a start with a player who has no
+word, a word handed in during a game and one taken back, another round
+promised with too few writers, the words of players gone kept for the next
+match, another player's word taken back, the host's own list of words in the
+phones' views, the rounds the words are enough for counted too high at the
+least and at the most, a word longer than allowed, the word picked left among
+those waiting, and a match going on past the rounds set.
 
 `test-net.js`: the QR codes (cyklar-qr.js) are drawn as pixels and read back
 by jsQR (`vendors/js/jsQR-1.4.0.js`) at every version from 1 to 40 at every
@@ -48,7 +78,19 @@ them are packed into the short text a code carries, unpacked, and written out
 again as a description that reads back the same; addresses of every kind
 (IPv4, IPv6, the made-up `.local` names) survive it; a description with no
 fingerprint, an unknown one or one cut short is refused, and so is a broken
-text; and a link keeps what comes before anyone listens.
+text; and a link keeps what comes before anyone listens. A handshake carried
+as text is found in what is pasted: the text itself, with spaces and line
+breaks in it, or at the end of a link, and in nothing else. The offers of a
+game, with a stand-in for the browser's connections: the one shown, made once
+however often it is asked for at once; one more for each phone that lets
+others in, marked as such and never the one shown; which are kept (of those
+shown the newest, of those for the phones all, until they grow old) and which
+closed; an answer taken once, the first of two to the same offer, and whoever
+shows the offer told that it is spent; and the answers refused (unreadable,
+an offer, another game's, one the browser will not take). And the two ends of
+a link within one page, by which a phone that runs a game plays in it: what
+is sent arrives as a copy, in order, after the call that sends it, and one
+end closed closes both.
 
 The third suite drives the page in headless Chrome: a big screen of 1440 x 900
 and three or four phones (eleven in one section), each a tab of a phone's size
@@ -57,7 +99,10 @@ players do: each opens the address in the big screen's code, and the big
 screen's camera is shown the phone's code. The camera is a canvas standing in
 for a webcam (getUserMedia is replaced before the page loads), and the big
 screen reads it with BarcodeDetector, or with jsQR where there is none. From
-then on they talk over real WebRTC data channels, as on a Wi-Fi.
+then on they talk over real WebRTC data channels, as on a Wi-Fi. Three
+sections go other ways: in `nocamera` the phones get in by a link or through
+the phone of a player who is in, in `pocket` a phone runs the game and there
+is no big screen, and in `words` the players write the words.
 
     python3 resources/tests/serve.py 8872
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
@@ -66,7 +111,7 @@ then on they talk over real WebRTC data channels, as on a Wi-Fi.
       --disable-background-timer-throttling --disable-renderer-backgrounding \
       --disable-backgrounding-occluded-windows about:blank
 
-    python3 resources/tests/cyklar/test-ui.py      # about two minutes
+    python3 resources/tests/cyklar/test-ui.py      # about four minutes
 
 Chrome must not slow down the tabs in the background: the big screen's clock
 has to run while a phone's tab is in front. Its sections:
@@ -85,10 +130,49 @@ has to run while a phone's tab is in front. Its sections:
   far (300 strokes, sent in parts), and a phone that comes after the start
   told to wait for the next game.
 - `language`: Swedish and English, kept over a reload, and the phones following
-  the big screen's.
+  the big screen's. The texts themselves: every one is there in both
+  languages with the same blanks to fill in, every text the page and its
+  script ask for by name exists, none is left that nothing asks for, and Help
+  has the same sections in both.
 - `cameras`: a camera refused and then allowed, a camera allowed before going
   on by itself, a browser with no BarcodeDetector reading the phones with
   jsQR, and a code that is no answer, or an address, passed over.
+- `nocamera`: joining with no camera at the big screen. The big screen says
+  that it found none and lays open the way in without one. A phone's code is
+  also a link: *Copy as a link*, the link shown to be copied by hand where the
+  browser cannot copy, and *Send…* where it can hand a link to another app.
+  The link pasted in the field, or anywhere on the page, lets the phone in;
+  so does the link opened in the big screen's browser, whose tab hands it to
+  the game. Refused, each with its own words: what is no link of a phone, the
+  big screen's own link, a link that was used, one from another game; and a
+  link opened where no game runs. Then the phone of a player who is in: *Let
+  a player in* shows a code of its own from the game, and reads the new
+  player's code with the phone's camera; the next comes in by the new code;
+  a code to join by and another game's are told apart; the camera goes off
+  when the code is put away; a camera refused, and none; two codes kept for
+  each phone at most; and a player lost during a game let back in from the
+  top of another's phone, the code put away when that phone's turn comes.
+- `pocket`: with phones only. A page opened plainly at a phone's size asks
+  what it is to be, and runs no game and asks for no camera before the
+  choice. *Start a game on this phone* runs a game there, with that phone a
+  player in it; the others come in by the code on it, or on the phone of
+  anyone who is in. The game's sheet behind the gear, in the waiting room,
+  during a turn and during the votes: the settings, the help, a player taken
+  out, a turn skipped, a pause, the votes counted without those still to
+  give theirs, the game ended. A round on the phones alone: the picture
+  small above the votes, the guess and the result (a tap makes it big), how
+  many have voted, everyone's points at each result, a phone lost and back
+  through another's phone, the standings, the pictures saved as a PNG from
+  the phone that runs the game, playing again. And a tablet held upright,
+  which is asked too and chooses to be the big screen.
+- `words`: the players' own words in the page. The setting; the form on
+  every phone and the counts on the big screen (never the words); each
+  refusal in words (nothing written, the same word, five waiting, one that
+  has been played); one taken back; how many rounds the words are enough
+  for; a phone opened anew handing its words in again; rounds whose word a
+  player wrote, with the writer never the cyclist, no one told whose it is
+  before the result, and the writer told there; the end when the words run
+  out, though more rounds were set; and back to the game's words.
 - `layouts`: every screen of a phone at the sizes Safari leaves a page, upright
   and on its side, with nothing cut off or scrolling sideways, the code at
   least 200 px across and fields of 16 px or more (iOS zooms into smaller
@@ -101,32 +185,57 @@ has to run while a phone's tab is in front. Its sections:
   those who had votes) with the nine judges, and the final standings are all
   on the big screen at 1920 x 1080, 1280 x 720 and 1024 x 768 with no
   scrolling; and the phones' lists of ten, and nine to vote for, at every
-  size.
+  size. With the players' own words: ten counts and what the game waits for,
+  on the screen at each size.
+
+Every section ends by asking each page whether it asked for a text that does
+not exist. A phone that gets no contact stops its section with both sides'
+account of the handshake: whether the code was read, the addresses offered,
+and how far each connection came.
 
 Check the ports first (`lsof -nP -iTCP:8872 -sTCP:LISTEN`, and 9372): other
 sessions use ports too. `CY_HTTP_PORT` and `CY_CDP_PORT` choose others, and
 `CY_SHOTS=<folder>` saves screenshots. Name sections to run only those:
-`test-ui.py lobby match` (the others are `rejoin language cameras layouts
-ten`).
+`test-ui.py lobby match` (the others are `rejoin language cameras nocamera
+pocket words layouts ten`).
 
-The fourth, on a Mac only, has a phone in Safari's engine (WebKit) play a
-whole match against a big screen in Chrome, over a WebRTC channel between the
-two browsers:
+The fourth, on a Mac only, puts pages in Safari's engine (WebKit) in the game,
+over WebRTC channels between the two browsers and within Safari's:
 
-    python3 resources/tests/cyklar/test-webkit.py      # about 20 s
+    python3 resources/tests/cyklar/test-webkit.py      # about 40 s
 
 It uses the same server and Chrome as `test-ui.py`, and Xcode's command line
 tools: `webkit-phone.swift` is built with `swiftc` into the temporary folder
 the first time (and again when it changes). That program is a WKWebView in a
-window off every screen, with an iPhone's user agent at 390 x 664, the
-suppression of hidden pages turned off; it opens the phone's address and runs
-`autoplay.js`, a phone that plays by itself with pointer events as a finger
-would and says what it does on stdout. The test feeds the code it shows to
-the big screen's camera, starts the match from a Chrome phone, and runs the
-same `autoplay.js` in the two Chrome phones. Checked: Safari's engine has
-WebRTC, it joins, the match ends, it held its card, drew, voted and saw each
-result, its lines reached the big screen whole, and no page raised an error.
-`CY_SHOTS=<folder>` keeps its last screen as `webkit-phone.png`.
+window off every screen, with an iPhone's user agent at 390 x 664 unless
+another size is given, the suppression of hidden pages turned off. Its
+sections, which can be named as `test-ui.py`'s:
+
+- `guest`: a phone in Safari's engine plays a whole match against a big
+  screen in Chrome. The program opens the phone's address and runs
+  `autoplay.js`, a phone that plays by itself with pointer events as a finger
+  would and says what it does on stdout. The test feeds the code it shows to
+  the big screen's camera, starts the match from a Chrome phone, and runs the
+  same `autoplay.js` in the two Chrome phones. Checked: Safari's engine has
+  WebRTC, it joins, the match ends, it held its card, drew, voted and saw
+  each result, its lines reached the big screen whole, and no page raised an
+  error.
+- `pocket`: a phone in Safari's engine runs a game with phones only. It lets
+  in a Chrome phone and then a second phone in Safari's engine, each by the
+  code on its screen and its camera (a canvas standing in for one, read with
+  jsQR, as Safari has no reader of its own), then starts a match of three
+  rounds and moves it on. So Safari's engine offers the channels here, and
+  one of them runs from Safari to Safari. Checked: the three play to the
+  end, every phone drew in every round, and the phone that joined in Safari's
+  engine had the picture and everyone's points at each result.
+- `screen`: the big screen in Safari's engine. Its camera, read with jsQR,
+  lets a Chrome phone in, and so does a phone's link, pasted.
+
+In the last two the test tells the page what to do as it does a page in
+Chrome: run with `-` for the script, the program takes lines on stdin (`EVAL
+<id> <base64 of the body of an async function>`, answered with `VALUE <id>
+<what it gave back>`; `SHOT`; `QUIT`). `CY_SHOTS=<folder>` keeps each page's
+last screen as a PNG.
 
 After a change to `site.js`, run `resources/tests/site/test-chrome-nav-menu.py`
 too; `FW_PAGES=cyklar resources/tests/site/test-chrome-full-window.py` tries
@@ -142,20 +251,31 @@ the full window.
   (many guest and hotel networks, some offices) or drops multicast stops a
   phone from joining, and with no server there is nothing to go round it. A
   phone on mobile data cannot join.
-- **Safari on an iPhone, and Chrome on Android.** Safari's engine has played a
-  match on a Mac with an iPhone's size and user agent; iOS's own networking,
+- **Safari on an iPhone, and Chrome on Android.** Safari's engine has played
+  matches on a Mac with an iPhone's size and user agent; iOS's own networking,
   a phone locked or another app opened mid-game, and real touches are not
   tried. The page keeps a phone's screen awake where the browser allows it and
   buzzes an Android phone when its turn comes; neither has been seen to work.
+- **With phones only, the phone that runs the game.** The game lives in that
+  phone's page. Locked, or with another app in front, a phone stops running
+  its pages: the others then lose contact after a few seconds, and are let in
+  again one by one, by a code, when it is back. Closed, the game is gone. The
+  tests close links and leave the page running; what a real phone does when
+  it is locked for a moment mid-game is not tried.
 - **A phone's camera app**, which reads the big screen's code and opens the
-  address, and **a real webcam reading a phone's screen** (glare, brightness,
-  distance and focus). The tests show codes to the page as clean pictures. The
-  phone's code is made at the lowest error correction to keep its squares big.
+  address, **a real webcam reading a phone's screen**, and **a phone's camera
+  reading another phone's screen** (glare, brightness, distance and focus,
+  and two people holding two phones). The tests show codes to the page as
+  clean pictures. The phone's code is made at the lowest error correction to
+  keep its squares big.
+- **Getting a link from a phone to the computer.** The tests put the link on
+  the clipboard and paste it, or open it in the same browser. How it travels
+  between two real devices (a shared clipboard, AirDrop, a message to
+  oneself) is the players' own business and untried. Opened in another
+  browser than the one that shows the game, or in a private window, a link
+  cannot reach the game: that tab says so, and shows the link to copy.
 - **Firefox.** The handshakes read Firefox's descriptions, but no Firefox has
   played a match.
-- **A big screen without a camera.** A phone cannot join one: its half of the
-  handshake is too long to type. A laptop with a webcam, its picture on the
-  TV, is the way.
 - **How it plays with people.** The amounts of ink, the clock's choices and
   the words were chosen without anyone playing them; whether they suit
   children, adults or both is not known yet.

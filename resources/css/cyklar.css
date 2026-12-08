@@ -5,9 +5,11 @@
    (the code to scan, the camera, the players); during a game the picture
    in the middle, the scores on one side and the turn on the other, over
    the whole window. On a phone (:root.cy-phone): no site header or
-   footer, a thin line with the player's name, and one screen at a time.
-   The picture is on white paper in either theme: the players' colours
-   are chosen for it.
+   footer, a thin line with the player's name, and one screen at a time;
+   a sheet over it for the code that lets another player in, and, on a
+   phone that runs a game with no big screen, for what the big screen's
+   buttons do. The picture is on white paper in either theme: the
+   players' colours are chosen for it.
    ========================================================================== */
 
 .cy-body {
@@ -335,8 +337,9 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   border-radius: 10px;
   background: #000;
 }
-/* a mirror: a phone moved left moves left */
-.cy-camview video { display: block; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+/* a camera that faces its user is a mirror: a phone moved left moves left */
+.cy-camview video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.cy-camview video.cy-mirror { transform: scaleX(-1); }
 .cy-camframe {
   position: absolute;
   inset: 14% 22%;
@@ -349,6 +352,28 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-camnote[data-kind="bad"] { color: var(--cy-bad); }
 .cy-camnote[data-kind="good"] { color: var(--cy-good); font-weight: 600; }
 .cy-camnote[data-kind="busy"] { color: var(--text-primary); }
+
+/* The way in with no camera: a phone's link, pasted. */
+.cy-nocam { color: var(--text-secondary); font-size: 0.92em; line-height: 1.4; }
+.cy-nocam summary { width: fit-content; min-height: 1.9em; color: var(--link-color); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.cy-nocam summary:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; border-radius: 4px; }
+.cy-nocam p { margin: 0.2em 0 0.6em; }
+.cy-pasteform { display: flex; gap: 0.5em; }
+#cy-paste {
+  flex: 1;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 46px;
+  padding: 0 0.7em;
+  border: 1px solid var(--input-border);
+  border-radius: 10px;
+  background: var(--input-bg);
+  color: var(--input-text);
+  font: inherit;
+  font-size: max(16px, 1em);
+}
+#cy-paste:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+#cy-pastego { min-height: 46px; white-space: nowrap; }
 
 .cy-people { display: flex; flex-direction: column; gap: 0.7em; }
 .cy-people h2 { display: flex; align-items: baseline; gap: 0.5em; margin-bottom: 0.1em; }
@@ -374,8 +399,10 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-pl-vip { color: var(--text-secondary); font-size: 0.75em; }
 .cy-pl-x { width: 36px; height: 36px; border: 0; background: transparent; font-size: 16px; }
 .cy-empty { margin: 0; padding: 0.4em 0; color: var(--text-muted); }
-.cy-setline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.1em 0.6em; margin-top: 0.3em; color: var(--text-secondary); font-size: 0.92em; }
-.cy-setline .cy-linkbtn { align-self: baseline; font-size: 1em; }
+/* the settings in a line of text, Change following its last word: a long one (the players' own words) wraps
+   without Change taking a line of its own */
+.cy-setline { margin-top: 0.3em; color: var(--text-secondary); font-size: 0.92em; line-height: 1.5; }
+.cy-setline .cy-linkbtn { min-height: 0; margin-left: 0.35em; padding-block: 0.15em; font-size: 1em; }
 #cy-start { width: 100%; min-height: 58px; font-size: 1.15em; letter-spacing: 0.02em; }
 
 /* ── The game ─────────────────────────────────────────────────────────── */
@@ -499,6 +526,7 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-result-head h2 { margin: 0; }
 .cy-result-bike { width: 2.5em; height: 1.55em; color: var(--accent-fill); }
 .cy-result-word { font-size: 1.45em; font-weight: 700; }
+.cy-result-by { margin-top: -0.2em; }
 .cy-gains { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.3em 0.9em; margin: 0; padding: 0; list-style: none; }
 .cy-gains:empty { display: none; }
 .cy-gains li { display: inline-flex; align-items: center; gap: 0.35em; }
@@ -584,6 +612,8 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 :root.cy-phone body.cy-body > .nav-toggle,
 :root.cy-phone body.cy-body > #menu,
 :root.cy-phone body.cy-body > #kvotmap { display: none; }
+/* nothing of the big screen, from the first paint */
+:root.cy-phone #cy-tv { display: none; }
 
 .cy-ph {
   position: absolute;
@@ -613,10 +643,29 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-ph-me { display: inline-flex; align-items: center; gap: 0.45em; min-width: 0; font-weight: 600; }
 #cy-ph-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cy-ph-dot { flex: none; width: 0.9em; height: 0.9em; border-radius: 50%; background: var(--c, var(--text-muted)); }
-.cy-ph-info { color: var(--text-secondary); font-size: 0.9em; white-space: nowrap; }
+/* the points take the room the name and the buttons leave: where the line is short of it (the buttons of a
+   phone that runs the game), they give way and the name stays whole */
+.cy-ph-info { flex: 1 1 0; min-width: 0; overflow: hidden; color: var(--text-secondary); font-size: 0.9em; text-overflow: ellipsis; white-space: nowrap; }
+.cy-ph-btns { display: inline-flex; flex: none; align-items: center; gap: 0.4em; margin-left: auto; }
+/* round buttons in the top line: letting someone back in, and the game's own on the phone that runs it */
+.cy-ph-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 1px solid var(--border-color);
+  border-radius: 50%;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.cy-ph-icon:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+#cy-ph-doorbtn { border-color: var(--accent-fill); color: var(--accent-fill); }
 .cy-ph-peek {
   flex: none;
-  margin-left: auto;
   min-height: 36px;
   padding: 0 0.85em;
   border: 1px solid var(--border-color);
@@ -652,14 +701,37 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-ph-lead { margin: 0; color: var(--text-secondary); text-align: center; overflow-wrap: anywhere; }
 .cy-ph-lead:empty { display: none; }
 .cy-ph-note { margin: 0; min-height: 1.4em; color: var(--text-muted); font-size: 0.92em; text-align: center; }
+.cy-ph-note[data-kind="bad"], .cy-ph-lead[data-kind="bad"] { color: var(--cy-bad); }
+.cy-ph-lead[data-kind="good"] { color: var(--cy-good); font-weight: 600; }
 .cy-ph-big { margin: 0; font-size: 2.6em; font-weight: 700; line-height: 1.1; text-align: center; }
 .cy-ph-big:empty { display: none; }
 .cy-ph-sub { color: var(--text-secondary); font-size: 0.9em; }
 
-/* The phone's code: big, dark on white. */
+/* Opened plainly on a phone: a game on this phone, or the big screen. */
+.cy-ph-choice { display: flex; flex-direction: column; gap: 0.35em; text-align: center; }
+.cy-ph-choice .cy-btn { min-height: 58px; font-size: 1.1em; }
+
+/* The phone's code: big, dark on white. Under it the same as a link, for
+   a big screen with no camera. */
+.cy-ph-linkrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.4em 0.5em; }
+.cy-ph-linkrow .cy-ph-sub { flex: 1 0 100%; text-align: center; }
+.cy-ph-linkrow .cy-btn { flex: 1 1 8em; min-height: 46px; }
+.cy-ph-linktext {
+  flex: 1 0 100%;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 46px;
+  padding: 0 0.7em;
+  border: 1px solid var(--input-border);
+  border-radius: 10px;
+  background: var(--input-bg);
+  color: var(--input-text);
+  font: inherit;
+  font-size: 16px;
+}
 .cy-ph-screen > .cy-ph-qr {
-  width: min(100%, 26em, 56vh);
-  width: min(100%, 26em, 56dvh);
+  width: min(100%, 26em, 52vh);
+  width: min(100%, 26em, 52dvh);
   aspect-ratio: 1;
   padding: 10px;
   border-radius: 12px;
@@ -727,8 +799,60 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   background: color-mix(in srgb, var(--c) 10%, transparent);
   font-weight: 600;
 }
-.cy-ph-plist li span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cy-ph-pname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cy-ph-pwords { flex: none; color: var(--text-secondary); font-size: 0.85em; font-weight: 400; }
+.cy-ph-pwords.cy-none { color: var(--text-muted); }
 #cy-ph-start { min-height: 58px; font-size: 1.15em; }
+#cy-ph-door { min-height: 52px; }
+.cy-ph-setline { margin: 0; color: var(--text-secondary); font-size: 0.9em; text-align: center; }
+.cy-ph-setline .cy-linkbtn { min-height: 0; font-size: 1em; }
+.cy-ph-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 1.3em; }
+
+/* Words of one's own: those that wait by their category only, as the
+   phone lies in the open; then a category and a word to add. */
+.cy-ph-words {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5em;
+  padding: 0.8em;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  background: var(--bg-secondary);
+}
+.cy-ph-words h3 { margin: 0; font-size: 1.05em; line-height: 1.2; }
+.cy-ph-words .cy-ph-sub { margin: 0; line-height: 1.35; }
+.cy-ph-words .cy-ph-note { min-height: 0; text-align: left; }
+.cy-ph-words .cy-ph-note:empty { display: none; }
+.cy-ph-wordlist { display: grid; gap: 0.3em; margin: 0; padding: 0; list-style: none; }
+.cy-ph-wordlist:empty { display: none; }
+.cy-ph-wordlist li {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  min-width: 0;
+  min-height: 42px;
+  padding: 0 0.15em 0 0.7em;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--bg-primary);
+}
+.cy-ph-wcat { flex: 0 1 auto; min-width: 0; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.cy-ph-wdots { flex: 1; color: var(--text-muted); letter-spacing: 0.15em; }
+.cy-ph-wordform { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.4em; }
+.cy-ph-wordform input {
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 48px;
+  padding: 0 0.7em;
+  border: 1px solid var(--input-border);
+  border-radius: 10px;
+  background: var(--input-bg);
+  color: var(--input-text);
+  font: inherit;
+  font-size: 17px;  /* iOS zooms into a field under 16px */
+}
+.cy-ph-wordform input:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.cy-ph-wordform .cy-btn { grid-column: 1 / -1; min-height: 46px; }
 
 /* The secret card: rings on the back; the word or the bicycle on the face,
    seen only while a finger holds it. */
@@ -861,8 +985,30 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-ph-yesno { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6em; }
 .cy-ph-yesno .cy-btn { min-height: 66px; font-size: 1.2em; }
 
+/* With no big screen the picture is on the phones while they vote and
+   guess, and at the round's end: small, bigger at a tap. */
+.cy-ph-screen > .cy-ph-thumb {
+  width: auto;
+  align-self: center;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 0 0 1px var(--border-color), 0 6px 18px var(--shadow-color);
+  line-height: 0;
+  cursor: zoom-in;
+  touch-action: manipulation;
+}
+.cy-ph-thumb[aria-pressed="true"] { cursor: zoom-out; }
+.cy-ph-thumb:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 3px; }
+.cy-ph-thumb canvas { display: block; border-radius: 8px; }
+
 /* The round's end, the match's end */
 #cy-ph-next, #cy-ph-again { min-height: 56px; }
+.cy-ph-resboard em { color: var(--cy-good); font-style: normal; font-weight: 700; }
+.cy-ph-resboard .cy-bike { flex: none; }
+.cy-ph-hostfinal { display: flex; flex-wrap: wrap; gap: 0.5em; }
+.cy-ph-hostfinal .cy-btn { flex: 1 1 9em; }
 .cy-ph-standings { display: grid; gap: 0.35em; margin: 0; padding: 0; list-style: none; }
 .cy-ph-standings li { display: flex; align-items: center; gap: 0.6em; padding: 0.45em 0.7em; border-radius: 10px; background: var(--bg-secondary); }
 .cy-ph-standings li span:not(.cy-dot) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -886,12 +1032,13 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   .cy-ph-screen[data-screen="connect"] {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-rows: auto auto 1fr;
+    grid-template-rows: auto auto auto 1fr;
     align-items: start;
     column-gap: 1.2em;
   }
   .cy-ph-screen[data-screen="connect"] > * { width: 100%; }
-  .cy-ph-screen[data-screen="connect"] > .cy-ph-qr { grid-column: 2; grid-row: 1 / span 3; width: min(80vh, 22em); width: min(80dvh, 22em); }
+  .cy-ph-screen[data-screen="connect"] > .cy-ph-qr { grid-column: 2; grid-row: 1 / span 4; width: min(80vh, 22em); width: min(80dvh, 22em); }
+  .cy-ph-icon { width: 34px; height: 34px; }
   .cy-ph-screen > .cy-ph-card { width: min(100%, 14em, 52vh); width: min(100%, 14em, 52dvh); aspect-ratio: 7 / 5; }
 }
 
@@ -960,6 +1107,63 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   resize: vertical;
 }
 .cy-locked { margin: 8px 0 4px; padding: 8px 12px; border-radius: 8px; background: var(--bg-secondary); color: var(--text-secondary); font-size: 0.92em; }
+.cy-dialog-body .cy-setnote { margin: 2px 0 0; color: var(--text-secondary); font-size: 0.92em; }
+
+/* Sheets on a phone: the code that lets another player in, with the
+   camera that reads theirs; and what the phone that runs a game can do. */
+.cy-sheet {
+  width: min(560px, calc(100vw - 12px));
+  max-height: calc(100vh - 12px);
+  max-height: calc(100dvh - 12px);
+}
+.cy-sheet .cy-dialog-head { padding: 8px 10px 6px 16px; }
+.cy-sheet .cy-dialog-body { display: flex; flex-direction: column; gap: 0.6em; padding: 10px 16px 14px; line-height: 1.4; }
+.cy-sheet .cy-dialog-body p { margin: 0; }
+.cy-door-step { display: flex; flex-direction: column; gap: 0.5em; min-width: 0; }
+.cy-door-step .cy-steptext { min-height: 0; }
+.cy-door-qr {
+  align-self: center;
+  box-sizing: border-box;
+  width: min(100%, 32vh, 320px);
+  width: min(100%, 32dvh, 320px);
+  aspect-ratio: 1;
+  padding: 6px;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08);
+}
+.cy-door-qr svg { display: block; width: 100%; height: 100%; }
+.cy-door-qr:empty { background: var(--bg-secondary); box-shadow: none; }
+.cy-door-cam { align-self: center; width: min(100%, 30vh, 300px); width: min(100%, 30dvh, 300px); }
+#cy-door-camon { align-self: center; }
+.cy-door-step .cy-camnote { font-size: 0.92em; }
+.cy-door-who { color: var(--text-secondary); font-size: 0.88em; overflow-wrap: anywhere; }
+.cy-door-who:empty { display: none; }
+.cy-host-body .cy-btn { width: 100%; }
+.cy-host-status { font-weight: 600; text-align: center; }
+.cy-host-keep { padding-top: 0.2em; color: var(--text-muted); font-size: 0.88em; text-align: center; }
+.cy-dialog-body .cy-host-players { display: grid; gap: 0.3em; margin: 0; padding: 0; list-style: none; }
+.cy-dialog-body .cy-host-players li {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 0.15em 0 0.7em;
+  border: 1px solid color-mix(in srgb, var(--c) 40%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--c) 10%, transparent);
+  font-weight: 600;
+}
+.cy-host-players li span:not(.cy-dot) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (orientation: landscape) and (max-height: 540px) {
+  .cy-sheet { width: min(760px, calc(100vw - 12px)); }
+  .cy-sheet .cy-door-body { flex-direction: row; align-items: flex-start; gap: 1em; }
+  .cy-door-step { flex: 1 1 0; }
+  .cy-door-qr { width: min(100%, 50vh); width: min(100%, 50dvh); }
+  .cy-door-cam { width: min(100%, 44vh); width: min(100%, 44dvh); }
+}
 .cy-dialog-foot { display: flex; justify-content: flex-end; margin-top: 16px; }
 
 .cy-noscript { position: fixed; inset: 40% 16px auto; font-family: var(--font-sans); text-align: center; }
