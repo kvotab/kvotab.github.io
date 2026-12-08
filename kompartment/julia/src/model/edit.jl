@@ -738,6 +738,69 @@ function set_index_enabled!(m::Model, list_name, index, on)
     return nothing
 end
 
+"""
+    move_index!(m, list_name, index, before=nothing) -> Bool
+
+Puts an index somewhere else in its list: just before `before`, another index of the
+same list, or last when `before` is `nothing`. Returns whether the order changed.
+
+A list's order is the order of a block's values along it and the order its indices are
+listed in; a value set for an index, a sub-set's members and a grouping's pairs all name
+it, so a move changes no result. The materials and the radionuclides are one list of
+materials looked at two ways: a material moved in either goes to the same place in the
+other -- before the first index after it there that the other also holds, or else after
+the last one before it -- and what only one of them holds stays where it is. Any other
+sub-set has an order of its own.
+"""
+function move_index!(m::Model, list_name, index, before=nothing)
+    lst = _ed_editable(m, list_name)
+    indices = lst["indices"]
+    names = Any[i["name"] for i in indices]
+    at = findfirst(n -> n == index, names)
+    at === nothing && throw(EditError("'$(_py_str(index))' is not in '$(_py_str(list_name))'"))
+    (before === nothing || any(n -> n == before, names)) ||
+        throw(EditError("'$(_py_str(before))' is not in '$(_py_str(list_name))'"))
+    before == index && return false
+    entry = popat!(indices, at)
+    to = before === nothing ? length(indices) + 1 : findfirst(i -> i["name"] == before, indices)
+    insert!(indices, to, entry)
+    to == at && return false
+    if py_truthy(get(lst, "for_contaminants", nothing)) || py_truthy(get(lst, "for_nuclides", nothing))
+        order = Any[i["name"] for i in indices]
+        for other in _ed_stored_lists(m)
+            (other === lst || !(py_truthy(get(other, "for_contaminants", nothing)) ||
+                                py_truthy(get(other, "for_nuclides", nothing)))) && continue
+            other["indices"] = _ed_normalise_indices(get(other, "indices", nothing))
+            _ed_follow_order!(other["indices"], order, index)
+        end
+        _sync_nuclides!(_N(m))
+    end
+    return true
+end
+
+"""Puts `name` in `twin` (a list's indices, in place) where its neighbours in `order` say:
+before the first index after it there that `twin` also holds, or else just after the last
+one before it. What `twin` holds and `order` does not stays where it is."""
+function _ed_follow_order!(twin, order, name)
+    at = findfirst(i -> get(i, "name", nothing) == name, twin)
+    at === nothing && return nothing
+    held = Set{Any}(get(i, "name", nothing) for i in twin)
+    k = findfirst(n -> n == name, order)
+    after = findfirst(n -> n in held, order[k+1:end])
+    nxt = after === nothing ? nothing : order[k+after]
+    prev = nothing
+    if nxt === nothing
+        ahead = findlast(n -> n in held, order[1:k-1])
+        prev = ahead === nothing ? nothing : order[ahead]
+    end
+    (nxt === nothing && prev === nothing) && return nothing
+    entry = popat!(twin, at)
+    to = nxt !== nothing ? findfirst(i -> get(i, "name", nothing) == nxt, twin) :
+         findfirst(i -> get(i, "name", nothing) == prev, twin) + 1
+    insert!(twin, to, entry)
+    return nothing
+end
+
 function _ed_enabled_of(m::Model, dim)
     lst = _ed_list_any(m, dim)
     if lst === nothing

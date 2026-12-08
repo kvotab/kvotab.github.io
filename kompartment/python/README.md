@@ -194,6 +194,7 @@ lst = m.index_list('Object')
 lst.add_index('Bog')
 lst.rename_index('Bog', 'Fen')     # values, sub-sets, mappings and K[Bog] in equations follow
 lst.set_enabled('Fen', False)
+lst.move_index('Fen', 'Lake')      # just before Lake; with no place, last
 lst.remove_index('Fen')
 
 m.add_nuclides(['U-238', 'U-234', 'Th-230'])   # half-lives from ICRP 107
@@ -207,7 +208,8 @@ m.decay_unit = 'mol'
 
 Two lists are built in and always present: the material catalogue
 (`Contaminants`) and the radionuclides (`Radionuclides`), a sub-set of it.
-Adding a radionuclide adds the material; removing one removes it. `Elements`,
+Adding a radionuclide adds the material; removing one removes it, and moving
+one moves the material to the same place among the radionuclides. `Elements`,
 `Compartments` and `Transfers` are worked out from the model and are never
 stored.
 

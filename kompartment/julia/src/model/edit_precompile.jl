@@ -29,6 +29,7 @@ using PrecompileTools: @setup_workload, @compile_workload
         add_index_list!(m, "Object", ["Lake", "Mire"])
         set_dimensions!(m, "Soil", ["Radionuclides", "Object"])
         rename_index!(m, "Object", "Lake", "Pond")
+        move_index!(m, "Object", "Mire", "Pond")
         add_system!(m, "Near")
         rename_block!(m, "Soil", "Topsoil")
         move_block!(m, "Topsoil", "Near")

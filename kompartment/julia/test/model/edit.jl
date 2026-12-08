@@ -132,6 +132,15 @@ end
         e = K.set_entry!(m["Kd"], Dict("Object" => "Mire", "Radionuclides" => "Sr-90"); value=0.5)
         @test collect(keys(e["index"])) == ["Radionuclides", "Object"]
         @test K.value_at(m["Kd"], (Object="Mire", Radionuclides="Sr-90")) == 0.5
+        # Put in another order: the values are keyed by name and stay with their indices.
+        @test K.move_index!(l, "Mire", "Pond") && l.indices == ["Mire", "Pond"]
+        @test !K.move_index!(m, "Object", "Mire", "Pond") && !K.move_index!(l, "Pond")
+        @test K.value_at(m["Kd"], (Object="Mire", Radionuclides="Sr-90")) == 0.5
+        @test [r["Object"] for r in K.index_combinations(m, ["Object"])] == ["Mire", "Pond"]
+        @test_throws K.EditError K.move_index!(l, "Lake")
+        @test_throws K.EditError K.move_index!(l, "Pond", "Lake")
+        @test K.move_index!(m, "Radionuclides", "Sr-90", "Cs-137")
+        @test m.nuclides == ["Sr-90", "Cs-137"] && m.materials == ["Sr-90", "Cs-137"]
         @test_throws K.EditError K.delete_index_list!(m, "Object")
         K.add_nuclides!(m, ["U-238", "U-234"])
         @test K.half_life(m, "U-238") > 4e9

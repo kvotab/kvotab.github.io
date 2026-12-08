@@ -448,6 +448,40 @@ class Editing(unittest.TestCase):
         self.assertEqual(m['Only'].equation, 'Soil[I129] * 2')
         self.assertIn('I129', m.materials)
 
+    def test_an_index_moves_and_whatever_names_it_stays(self):
+        # The order is the order of a block's values along the list; a value set
+        # for an index, a sub-set's members and the other list of the materials'
+        # pair name it, and stay with it.
+        m = kp.Model(example('landscape'))
+        m.add_parameter('K', 1, index_lists=['Object'])
+        m['K'].set_value(5, at='Mire')
+        self.assertTrue(m.move_index('Object', 'Forest', 'Lake'))
+        self.assertEqual(m.index_list('Object').indices, ['Forest', 'Lake', 'Mire'])
+        self.assertEqual(m.index_list('Wetland').indices, ['Lake', 'Mire'])
+        self.assertEqual([c['Object'] for c in m.index_combinations(['Object'])], ['Forest', 'Lake', 'Mire'])
+        self.assertEqual((m['K'].value_at('Mire'), m['K'].value_at('Forest')), (5, 1))
+        self.assertFalse(m.move_index('Object', 'Lake', 'Mire'))
+        self.assertFalse(m.index_list('Object').move_index('Forest', 'Forest'))
+        self.assertTrue(m.index_list('Object').move_index('Forest'))
+        self.assertEqual(m.index_list('Object').indices, ['Lake', 'Mire', 'Forest'])
+        self.assertTrue(m.index_list('Wetland').move_index('Mire', 'Lake'))
+        self.assertEqual((m.index_list('Wetland').indices, m.index_list('Object').indices),
+                         (['Mire', 'Lake'], ['Lake', 'Mire', 'Forest']))
+        for args in (('Object', 'Sea'), ('Object', 'Lake', 'Sea'), ('Compartments', 'Water'), ('Nope', 'Lake')):
+            with self.subTest(args=args), self.assertRaises(kp.EditError):
+                m.move_index(*args)
+
+        b = kp.Model(example('biosphere'))
+        b.add_material('Water')
+        self.assertTrue(b.move_index('Contaminants', 'Water', 'I-129'))
+        self.assertTrue(b.move_index('Radionuclides', 'Se-79', 'I-129'))
+        self.assertEqual(b.index_list('Radionuclides').indices, ['Se-79', 'I-129', 'Cl-36', 'Tc-99'])
+        self.assertEqual(b.materials, ['Water', 'Se-79', 'I-129', 'Cl-36', 'Tc-99'])
+        self.assertEqual(b.raw['nuclides'], ['Se-79', 'I-129', 'Cl-36', 'Tc-99'])
+        self.assertTrue(b.move_index('Contaminants', 'I-129'))
+        self.assertEqual(b.index_list('Radionuclides').indices, ['Se-79', 'Cl-36', 'Tc-99', 'I-129'])
+        self.assertEqual(b.materials, ['Water', 'Se-79', 'Cl-36', 'Tc-99', 'I-129'])
+
     def test_move_blocks_is_all_or_nothing(self):
         m = kp.Model(example('four-compartment'))
         m.add_system('Sub')

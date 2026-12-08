@@ -798,6 +798,13 @@ def case_decay():
     c.m('index_combinations', ['Radionuclides'])
     c.m('set_index_enabled', 'Contaminants', 'U-234', True).mget('nuclides')
     c.m('rename_index', 'Radionuclides', 'U-238', 'U238').mget('decay_chains').m('half_life', 'U238')
+    c.m('move_index', 'Radionuclides', 'Ra-226', 'U-234').mget('nuclides').mget('materials')
+    c.m('move_index', 'Contaminants', 'Water').m('move_index', 'Contaminants', 'Steel', 'U238')
+    c.mget('nuclides').mget('materials').m('move_index', 'Radionuclides', 'U238').mget('materials')
+    c.m('move_index', 'Contaminants', 'Cs-137', 'Steel').mget('nuclides').mget('materials')
+    c.m('move_index', 'Radionuclides', 'U238', 'U238').m('move_index', 'Radionuclides', 'Nope')
+    c.m('move_index', 'Contaminants', 'Water', 'Nope').l('Radionuclides', 'move_index', 'U-234')
+    c.m('index_combinations', ['Radionuclides'])
     c.m('state_count').m('check')
     return c
 
@@ -851,6 +858,11 @@ def case_index_lists():
     c.l('Object', 'map_index', 'Lake', 'Water')
     c.l('Object', 'set_enabled', 'Fen', False).lget('Object', 'enabled_indices')
     c.l('Object', 'set_enabled', 'Nope', False)
+    c.l('Object', 'move_index', 'Forest', 'Lake').lget('Object', 'indices').lget('Wetland', 'indices')
+    c.l('Object', 'move_index', 'Lake').l('Object', 'move_index', 'Mire', 'Mire').l('Object', 'move_index', 'Fen', 'Mire')
+    c.l('Object', 'move_index', 'Nope').l('Object', 'move_index', 'Lake', 'Nope').lget('Object', 'enabled_indices')
+    c.l('Wetland', 'move_index', 'Mire', None).l('Compartments', 'move_index', 'Soil')
+    c.m('move_index', 'Nope', 'Lake').m('index_combinations', ['Object', 'Wetland'])
     c.l('Object', 'add_indices', ['Sea', 'Lake'])
     c.m('add_parameter', 'K', 1, index_lists=['Object'])
     c.b('K', 'set_value', 2, at='Fen').b('K', 'set_value', 3, at='Mire')
@@ -1349,6 +1361,8 @@ def case_elements():
     c = Case('elements', data=data)
     c.m('add_nuclides', ['Sr-90', 'Sr-89']).lget('Elements', 'indices').lget('Elements', 'mapping')
     c.m('add_material', 'Water', 'm3').m('add_material', 'c-14').lget('Elements', 'indices').lget('Elements', 'mapping')
+    c.m('move_index', 'Contaminants', 'Water', 'Cs-137').m('move_index', 'Radionuclides', 'Sr-89', 'Cs-137')
+    c.lget('Elements', 'indices').mget('materials').mget('nuclides').m('move_index', 'Elements', 'Sr')
     c.m('remove_material', 'Sr-90').lget('Elements', 'indices').m('remove_material', 'Sr-89').lget('Elements', 'indices')
     c.m('remove_material', 'Cs-137').lget('Elements', 'indices').lget('Elements', 'mapping')
     c.m('rename_index', 'Radionuclides', 'Cs-135', 'Cs135').lget('Elements', 'mapping')
@@ -1663,6 +1677,18 @@ def example_cases(path):
         c.m('review_stamp', Ref(q))
     out.append(c)
 
+    # Every stored list turned round, a move at a time.
+    c = Case(f'{stem}-order', data=raw)
+    for lst in stored:
+        names_ = list(lst.indices)
+        for k in range(len(names_) - 1, 0, -1):
+            c.m('move_index', lst.name, names_[k], names_[0])
+        if len(names_) > 1:
+            c.m('move_index', lst.name, names_[-1], None)
+        c.lget(lst.name, 'indices').m('index_combinations', [lst.name])
+    c.mget('nuclides').mget('materials').m('check').m('state_count')
+    out.append(c)
+
     # Every block renamed, one after the other, and every list and index.
     c = Case(f'{stem}-rename', data=raw)
     for q in names:
@@ -1847,6 +1873,8 @@ def random_op(rng, m):
     if roll == 22 and stored:
         lst = rng.choice(stored)
         if lst.indices:
+            if len(lst.indices) > 1 and rng.random() < 0.5:
+                return ('m', 'move_index', (lst.name, rng.choice(lst.indices), rng.choice(lst.indices + [None])), {})
             return ('m', 'set_index_enabled', (lst.name, rng.choice(lst.indices), rng.random() < 0.5), {})
     if roll == 23 and stored:
         lst = rng.choice(stored)

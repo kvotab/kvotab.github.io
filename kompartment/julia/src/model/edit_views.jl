@@ -15,7 +15,8 @@ One index list of a model, as a view onto its dictionary: `l.name`,
 ... Edits go through the model, which carries a renamed or removed index
 into every per-index value, sub-set, mapping and equation that names it:
 `add_index!(l, "Bog")`, `rename_index!(l, "Bog", "Fen")`,
-`set_index_enabled!(l, "Fen", false)`, `remove_index!(l, "Fen")`.
+`set_index_enabled!(l, "Fen", false)`, `move_index!(l, "Fen", "Lake")`,
+`remove_index!(l, "Fen")`.
 """
 struct IndexListView
     model::Model
@@ -69,6 +70,9 @@ remove_index!(l::IndexListView, name) = remove_index!(getfield(l, :model), _lnam
 rename_index!(l::IndexListView, old, new) = rename_index!(getfield(l, :model), _lname(l), old, new)
 """Takes an index out of the run (`false`) or back in; its values stay."""
 set_index_enabled!(l::IndexListView, name, on) = set_index_enabled!(getfield(l, :model), _lname(l), name, on)
+"""Puts an index just before `before`, or last; whether the order changed. A radionuclide moves
+in the material catalogue too, and the other way round."""
+move_index!(l::IndexListView, name, before=nothing) = move_index!(getfield(l, :model), _lname(l), name, before)
 """For a mapping: which of this list's indices `parent_index` belongs to."""
 map_index!(l::IndexListView, parent_index, own_index) = map_index!(getfield(l, :model), _lname(l), parent_index, own_index)
 """Renames the list, and every block dimension and per-index value keyed by it."""

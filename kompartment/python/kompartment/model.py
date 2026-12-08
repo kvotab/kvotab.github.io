@@ -257,6 +257,28 @@ def _position_of(xy: Any) -> XY:
     return (float(x), float(y))
 
 
+def _follow_order(twin: List[Dict[str, Any]], order: Sequence[str], name: str) -> None:
+    """Puts ``name`` in ``twin`` (a list's indices, in place) where its neighbours in
+    ``order`` say: before the first index after it there that ``twin`` also holds,
+    or else just after the last one before it (``followOrder``). What ``twin`` holds
+    and ``order`` does not stays where it is."""
+    at = next((k for k, i in enumerate(twin) if i.get('name') == name), -1)
+    if at < 0:
+        return
+    held = {i.get('name') for i in twin}
+    k = list(order).index(name)
+    nxt = next((n for n in order[k + 1:] if n in held), None)
+    prev = None if nxt is not None else next((n for n in reversed(order[:k]) if n in held), None)
+    if nxt is None and prev is None:
+        return
+    entry = twin.pop(at)
+    if nxt is not None:
+        to = next(j for j, i in enumerate(twin) if i.get('name') == nxt)
+    else:
+        to = next(j for j, i in enumerate(twin) if i.get('name') == prev) + 1
+    twin.insert(to, entry)
+
+
 
 class _BlockList(dict):
     """``Compartments`` or ``Transfers``: one index per block, derived from the
@@ -439,6 +461,11 @@ class IndexList:
     def set_enabled(self, name: str, on: bool) -> None:
         """Takes an index out of the run (``False``) or back in; its values stay."""
         self._model.set_index_enabled(self.name, name, on)
+
+    def move_index(self, name: str, before: Optional[str] = None) -> bool:
+        """Puts an index just before ``before``, or last; whether the order changed.
+        A radionuclide moves in the material catalogue too, and the other way round."""
+        return self._model.move_index(self.name, name, before)
 
     def map_index(self, parent_index: str, own_index: Optional[str]) -> None:
         """For a mapping: which of this list's indices ``parent_index`` belongs to."""
@@ -1827,6 +1854,44 @@ class Model:
                 if twin is not None:
                     twin['enabled'] = bool(on)
             self._sync_nuclides()
+
+    def move_index(self, list_name: str, index: str, before: Optional[str] = None) -> bool:
+        """Puts an index somewhere else in its list: just before ``before``, another
+        index of the same list, or last when ``before`` is ``None`` (``moveIndex``).
+        Returns whether the order changed.
+
+        A list's order is the order of a block's values along it and the order its
+        indices are listed in; a value set for an index, a sub-set's members and a
+        grouping's pairs all name it, so a move changes no result. The materials and
+        the radionuclides are one list of materials looked at two ways: a material
+        moved in either goes to the same place in the other -- before the first index
+        after it there that the other also holds, or else after the last one before
+        it -- and what only one of them holds stays where it is. Any other sub-set
+        has an order of its own."""
+        lst = self._editable(list_name)
+        names = [i['name'] for i in lst['indices']]
+        if index not in names:
+            raise EditError(f"'{index}' is not in '{list_name}'")
+        if before is not None and before not in names:
+            raise EditError(f"'{before}' is not in '{list_name}'")
+        if before == index:
+            return False
+        at = names.index(index)
+        entry = lst['indices'].pop(at)
+        to = (len(lst['indices']) if before is None
+              else next(k for k, i in enumerate(lst['indices']) if i['name'] == before))
+        lst['indices'].insert(to, entry)
+        if to == at:
+            return False
+        if lst.get('for_contaminants') or lst.get('for_nuclides'):
+            order = [i['name'] for i in lst['indices']]
+            for other in self._stored_lists():
+                if other is lst or not (other.get('for_contaminants') or other.get('for_nuclides')):
+                    continue
+                other['indices'] = normalise_indices(other.get('indices') or [])
+                _follow_order(other['indices'], order, index)
+            self._sync_nuclides()
+        return True
 
     def index_combinations(self, dims: Sequence[str]) -> List[Dict[str, str]]:
         """Every combination of the enabled indices of ``dims``, the last varying
