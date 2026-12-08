@@ -30646,21 +30646,26 @@ test('an expression or a parameter added is worked out over the states the run h
 	added.parameters.push({ name: 'spare', value: '5', unit: '' });
 	const moved = structuredClone(added);
 	moved.compartments.push({ name: 'C', initial: '0', unit: 'Bq' });
-	const [ran, re, refused] = await harness.alone(async (ask) => [
-		await ask({ type: 'run', id: 92001, project: model() }),
-		await ask({ type: 're-evaluate', id: 92002, project: added }),
-		await ask({ type: 're-evaluate', id: 92003, project: moved }),
-	]);
+	// The columns asked for in the same turn: another test's run in between
+	// would be the run the worker holds.
+	const [ran, re, refused, cols] = await harness.alone(async (ask) => {
+		const replies = [
+			await ask({ type: 'run', id: 92001, project: model() }),
+			await ask({ type: 're-evaluate', id: 92002, project: added }),
+			await ask({ type: 're-evaluate', id: 92003, project: moved }),
+		];
+		const labels = replies[1].find((m) => m.type === 'done')?.payload.outputs.map((o) => o.label) ?? [];
+		return [...replies, await ask({ type: 'columns', id: 92002, indices: [labels.indexOf('Twice'), labels.indexOf('B')] })];
+	});
 	assert(ran.some((m) => m.type === 'done'), JSON.stringify(ran.filter((m) => m.type === 'error')));
 	const done = re.find((m) => m.type === 'done');
 	assert(done?.reused === true, `an expression and a parameter added were not worked out over the states: ${
 		JSON.stringify(re.find((m) => m.type === 'reused' || m.type === 'error'))}`);
 	const labels = done.payload.outputs.map((o) => o.label);
 	assert(labels.includes('Twice') && labels.includes('spare'), labels.join());
-	const [cols] = await harness.alone(async (ask) => [
-		await ask({ type: 'columns', id: 92002, indices: [labels.indexOf('Twice'), labels.indexOf('B')] }),
-	]);
-	const [twice, b] = cols.find((m) => m.type === 'columns').columns;
+	const got = cols.find((m) => m.type === 'columns');
+	assert(got, JSON.stringify(cols));
+	const [twice, b] = got.columns;
 	assert(Array.from(twice).every((v, i) => v === 2 * (2 * b[i])), 'the expression added is not worked out over the run’s states');
 	const no = refused.find((m) => m.type === 'reused');
 	assert(no && no.ok === false && no.why === 'the states moved', JSON.stringify(refused.map((m) => m.type)));
@@ -30674,6 +30679,71 @@ test('an expression or a parameter added is worked out over the states the run h
 		&& layoutSignature(one) !== layoutSignature(two), `${layoutSignature(one)} / ${layoutSignature(two)}`);
 	assert(layoutSignature(one, { counts: false }) === layoutSignature(two, { counts: false })
 		&& /\|n=2\|/.test(layoutSignature(one, { counts: false })), layoutSignature(one, { counts: false }));
+});
+
+test('a list put in another order, or a block given its dimensions the other way round, is solved and not worked out over the states', async () => {
+	// The same blocks at the same offsets and widths, with the values of each in
+	// another order: a state read at its old offset would be another index's.
+	// The page's own test over the model text refuses both
+	// (integrationFingerprint); the worker's over what the model built into,
+	// which the engines make too, refuses them as well.
+	const harness = await simWorker();
+	const model = () => ({
+		name: 'order',
+		simulation: {
+			start_time: 0, end_time: 10, output_points: 11, spacing: 'linear',
+			solver: 'ndf', rtol: 1e-8, abstol: 1e-12, time_unit: 'year',
+		},
+		index_lists: [
+			{ name: 'Object', indices: ['Lake', 'Mire', 'Forest'] },
+			{ name: 'Layer', indices: ['Top', 'Deep'] },
+		],
+		parameters: [{ name: 'k', value: '0.3', unit: '1/year', index_lists: ['Object'] }],
+		compartments: [
+			{ name: 'A', initial: '1', unit: 'Bq', index_lists: ['Object', 'Layer'] },
+			{ name: 'B', initial: '0', unit: 'Bq', index_lists: ['Object', 'Layer'] },
+		],
+		transfers: [{ name: 'AB', from: 'A', to: 'B', rate: 'k', unit: '1/year' }],
+		expressions: [{ name: 'Dose', equation: '2*B', unit: 'Sv', index_lists: ['Object', 'Layer'] }],
+	});
+	const turned = model();
+	turned.index_lists[0].indices = ['Forest', 'Lake', 'Mire'];
+	const swapped = model();
+	swapped.compartments[0].index_lists = ['Layer', 'Object'];
+	const edited = model();
+	edited.expressions[0].equation = '3*B';
+	const [ran, a, b, c] = await harness.alone(async (ask) => [
+		await ask({ type: 'run', id: 92101, project: model() }),
+		await ask({ type: 're-evaluate', id: 92102, project: turned }),
+		await ask({ type: 're-evaluate', id: 92103, project: swapped }),
+		await ask({ type: 're-evaluate', id: 92104, project: edited }),
+	]);
+	assert(ran.some((m) => m.type === 'done'), JSON.stringify(ran.filter((m) => m.type === 'error')));
+	for (const [what, got] of [['a list in another order', a], ['a block’s dimensions the other way round', b]]) {
+		const no = got.find((m) => m.type === 'reused');
+		assert(no && no.ok === false && no.why === 'the states moved', `${what}: ${JSON.stringify(got.map((m) => m.type))}`);
+	}
+	assert(c.find((m) => m.type === 'done')?.reused === true, 'an edit that moves no state was not worked out over the states');
+
+	// The signature itself: the layout's without its counts, then the lists each
+	// block is indexed by and the order of each list's enabled indices.
+	const { layoutSignature, stateSignature } = await import('../src/io/dataset.js');
+	const { buildSystem } = await import('../src/sim/builder.js');
+	const { Project } = await import('../src/domain/project.js');
+	const [base, round, swap, edit] = [model(), turned, swapped, edited].map((m) => buildSystem(new Project(m)));
+	const sig = stateSignature(base);
+	assert(sig.startsWith(`${layoutSignature(base, { counts: false })}|d=`)
+		&& sig.endsWith('|d=Object*Layer,Object*Layer|o=Object:Lake,Mire,Forest;Layer:Top,Deep'), sig);
+	assert(layoutSignature(round, { counts: false }) === layoutSignature(base, { counts: false })
+		&& layoutSignature(swap, { counts: false }) === layoutSignature(base, { counts: false }),
+	'the layout signature tells these apart by itself, and the test shows nothing');
+	assert(stateSignature(round) !== sig && stateSignature(swap) !== sig && stateSignature(edit) === sig,
+		`${stateSignature(round)} / ${stateSignature(swap)} / ${stateSignature(edit)}`);
+	// A switched-off index is no state: the order is of the ones that are on.
+	const off = model();
+	off.index_lists[0].indices = ['Lake', { name: 'Mire', enabled: false }, 'Forest'];
+	assert(stateSignature(buildSystem(new Project(off))).endsWith('|o=Object:Lake,Forest;Layer:Top,Deep'),
+		stateSignature(buildSystem(new Project(off))));
 });
 
 test('Check the run of a run an engine holds is made there, and one it no longer holds here', async () => {

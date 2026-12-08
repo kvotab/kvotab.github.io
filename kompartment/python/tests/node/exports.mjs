@@ -308,7 +308,8 @@ async function answer(req) {
 			return { lines: req.metas.map((m) => D.describeDataset(dec(m))) };
 		case 'signature': {
 			const m = modelOf(req);
-			return { signature: D.layoutSignature(buildSystem(new Project(m))) };
+			const system = buildSystem(new Project(m));
+			return { signature: D.layoutSignature(system), state: D.stateSignature(system) };
 		}
 		case 'collect': {
 			const m = modelOf(req);

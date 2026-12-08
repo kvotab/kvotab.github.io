@@ -43,4 +43,30 @@ const EXAMPLES = joinpath(@__DIR__, "..", "..", "..", "examples")
     @test_throws K.DatasetError K.load_results(Vector{UInt8}(codeunits("not a zip")))
 end
 
+@testset "the states' signature" begin
+    # What a run worked out again over the states of another is checked by: the
+    # layout's signature with the dimensions of each block and the order of the
+    # indices along each list, which the layout's leaves out. The application's, to
+    # the character; never written to a file.
+    raw = K.parse_json(read(joinpath(EXAMPLES, "landscape.json"), String))
+    signatures(r) = (s = K.build_system(K.Project(r); jacobian=false);
+                     (K.state_signature(s), K.layout_signature(s; counts=false)))
+    sig, layout = signatures(raw)
+    @test sig == layout * "|d=Radionuclides*Object,Radionuclides*Object,Radionuclides" *
+                          "|o=Radionuclides:I-129,Tc-99,Ra-226,Pb-210;Object:Lake,Mire,Forest"
+    turned = K.jcopy(raw)
+    reverse!(first(l for l in turned["index_lists"] if l["name"] == "Object")["indices"])
+    swapped = K.jcopy(raw)
+    reverse!(swapped["compartments"][1]["index_lists"])
+    for m in (turned, swapped)
+        s, l = signatures(m)
+        @test l == layout && s != sig
+    end
+    # An index switched off is no index of the list.
+    off = K.jcopy(raw)
+    first(i for i in first(l for l in off["index_lists"] if l["name"] == "Object")["indices"]
+          if i["name"] == "Mire")["enabled"] = false
+    @test endswith(first(signatures(off)), "|o=Radionuclides:I-129,Tc-99,Ra-226,Pb-210;Object:Lake,Forest")
+end
+
 end # module

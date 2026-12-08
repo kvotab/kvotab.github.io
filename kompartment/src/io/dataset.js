@@ -164,6 +164,40 @@ export function layoutSignature(system, { counts = true } = {}) {
 	return `v${FORMAT}|n=${n}|s=${states}|m=${mem}`;
 }
 
+/**
+ * What a run's states are, for working an edit out over them: the layout's
+ * signature without its counts, and the order of the values inside each
+ * block -- the lists each block is indexed by, in its order, and the enabled
+ * indices of each of those lists in theirs.
+ *
+ * Names, offsets and widths alone do not say it. A list whose indices were put
+ * in another order, or a block whose dimensions were, lays out the same blocks
+ * at the same offsets and widths with the values of each in another order, and
+ * a state read at its old offset would be another index's. The page's own
+ * test over the model text refuses both first (`integrationFingerprint`); this
+ * is the check over what the model built into, which every engine makes of a
+ * run it holds. Never written to a file, so it can grow without a saved run
+ * failing to open.
+ */
+export function stateSignature(system) {
+	const L = system?.layout ?? {};
+	const space = L.indexSpace;
+	const lists = [];
+	const dims = (L.states ?? []).map((s) => {
+		const own = s.dims ?? [];
+		for (const d of own) if (!lists.includes(d)) lists.push(d);
+		return own.join('*');
+	}).join(',');
+	const order = (d) => {
+		try {
+			return space.indexNames(d).join(',');
+		} catch {
+			return '?';
+		}
+	};
+	return `${layoutSignature(system, { counts: false })}|d=${dims}|o=${lists.map((d) => `${d}:${order(d)}`).join(';')}`;
+}
+
 /** A Float64Array of everything in `rows`, one row after another. */
 function flatten(rows, width) {
 	const out = new Float64Array(rows.length * width);

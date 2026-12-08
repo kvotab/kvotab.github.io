@@ -238,6 +238,38 @@ def layout_signature(system: Any, counts: bool = True) -> str:
     return f"v{FORMAT}|n={n}|s={s}|m={m}"
 
 
+def state_signature(system: Any) -> str:
+    """What a run's states are, for working an edit out over them (``stateSignature``):
+    the layout's signature without its counts, and the order of the values inside each
+    block -- the lists each block is indexed by, in its order, and the enabled indices
+    of each of those lists in theirs.
+
+    Names, offsets and widths alone do not say it: a list whose indices were put in
+    another order, or a block whose dimensions were, lays out the same blocks at the
+    same offsets and widths with the values of each in another order. Never written
+    to a file, so it can grow without a saved run failing to open."""
+    layout = _prop(system, 'layout') if system is not None else None
+    states = (_prop(layout, 'states') if layout is not None else None) or []
+    space = _prop(layout, 'index_space') if layout is not None else None
+    lists: List[str] = []
+    dims = []
+    for x in states:
+        own = list(_prop(x, 'dims') or [])
+        for d in own:
+            if d not in lists:
+                lists.append(d)
+        dims.append('*'.join(js_string(d) for d in own))
+
+    def order(d: str) -> str:
+        try:
+            return ','.join(js_string(n) for n in space.index_names(d))
+        except Exception:  # noqa: BLE001 -- a list the space does not hold, as the application's '?'
+            return '?'
+
+    o = ';'.join(f'{js_string(d)}:{order(d)}' for d in lists)
+    return f"{layout_signature(system, counts=False)}|d={','.join(dims)}|o={o}"
+
+
 # --- writing ---------------------------------------------------------------------------------
 
 class RangeError(DatasetError):

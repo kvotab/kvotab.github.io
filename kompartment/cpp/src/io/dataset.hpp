@@ -33,6 +33,15 @@ inline constexpr int DATASET_FORMAT = 1;
 /// out over the states may add an expression or a parameter, and the states are still the states.
 std::string layout_signature(const System& sys, bool counts = true);
 
+/// What a run's states are, for working an edit out over them (the application's
+/// `stateSignature`): the layout's signature without its counts, and the order of the values
+/// inside each block -- the lists each block is indexed by, in its order, and the enabled
+/// indices of each of those lists in theirs. Names, offsets and widths alone do not say it: a
+/// list whose indices were put in another order, or a block whose dimensions were, lays out the
+/// same blocks at the same offsets and widths with the values of each in another order. Never
+/// written to a file.
+std::string state_signature(const System& sys);
+
 /// The file name a model's name gives, as the application makes it.
 std::string slug(const Json& name);
 

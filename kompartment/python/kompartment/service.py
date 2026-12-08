@@ -280,7 +280,7 @@ def run_job(job: Dict[str, Any], say: Callable[..., None], stopped: Callable[[],
             from .engine.builder import build_system
             from .engine.project import Project
             from .engine.runner import Results
-            from .io.dataset import layout_signature
+            from .io.dataset import state_signature
             # An edit worked out over the states of a run held here, held in its
             # place: only the algebra over them changes, which is a build without a
             # single step -- as the page re-evaluates a run it holds itself.
@@ -295,9 +295,10 @@ def run_job(job: Dict[str, Any], say: Callable[..., None], stopped: Callable[[],
             system = build_system(project)
             if _remembers(system) or _remembers(was.system):
                 raise NotReused('the model remembers')
-            # The states and what remembers, not the counts of slots: an expression
-            # or a parameter added is still worked out over the same states.
-            if layout_signature(system, counts=False) != layout_signature(was.system, counts=False):
+            # The states, their order inside each block and what remembers, not the
+            # counts of slots: an expression or a parameter added is still worked out
+            # over the same states, and a list put in another order is not.
+            if state_signature(system) != state_signature(was.system):
                 raise NotReused('the states moved')
             res = Results(project, system, {'t': was.t, 'y': was.y, 'stats': was.stats},
                           {**(was.timing or {}), 'build_ms': (time.perf_counter() - built) * 1000, 'reused': True})

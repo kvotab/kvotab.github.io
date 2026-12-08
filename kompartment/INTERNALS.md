@@ -459,6 +459,101 @@ one is made holding the same materials. Every block keeps the dimension it was
 indexed by, the catalogue starts out holding exactly what the radionuclide list
 holds, and the corpus is identical file for file.
 
+### The order of a list
+
+A stored list keeps its indices in the order they were made -- a new one at the
+end, an imported one in its file's order -- and the Index lists tab puts them in
+another (`moveIndex` in `src/domain/edit.js`). The order decides two things. It
+is the order a block's values lie in along the list, since `IndexSpace` numbers
+a list's enabled indices in their order and lays a block out row-major over its
+dimensions in theirs; and it is the order the indices are listed in everywhere
+-- the chips, a block's values per index, the series of a run. Nothing the model
+computes reads it: a value set for an index, a sub-set's members and a
+grouping's pairs all name it, and decay finds a parent by its name. So a model
+run in two orders has the same results under the same names, to within its
+tolerance: on a decay chain ndf agreed to 7e-15 of the peak and rosenbrock23 to
+9e-15, and dp45 to 2.7e-9, its steps being chosen on the states in their order.
+
+**The materials move together.** `Contaminants` and `Radionuclides` are one
+list of materials looked at two ways (*The two material dimensions*, above), as
+a rename and a switch already treat them, so a material moved in either goes to
+the same place in the other (`followOrder`): just before the first index after
+it, in the list it was moved in, that the other also holds, or else just after
+the last one before it. What only one of them holds -- a material that does not
+decay, in the catalogue -- stays where it is, and the `nuclides` shorthand
+follows. Any other sub-set keeps an order of its own, its blocks being laid out
+along it: moving Mire in `Object` leaves `Wetland` as it was, and the other way
+round.
+
+**On the tab** a chip is dragged to another place among the others, or Alt with
+an arrow key moves the one that has the focus a place at a time (left or up
+earlier, right or down later); each move is a step of undo, *Move Mire in
+Object*. The drag is pointer events of its own, as the transfer grid's diagonal
+has (`wireArrange` in `src/ui/matrix.js`), not the browser's drag and drop,
+which draws a picture of its own and says nothing of where between two chips a
+drop lands. The chips wrap into rows, so where one lands is worked out from the
+boxes on screen (`chipDropAt` in `src/ui/indexlists.js`): the row the pointer
+is in, the gap between two rows split down its middle, and in the row just
+before the first chip whose middle is right of the pointer. A press that moves
+less than 4 px is still a click, which switches the index off or on, and the
+click after a drag's release is swallowed; a finger is left to the browser,
+which scrolls the pane under it. Within 36 px of the pane's top or bottom the
+pane scrolls, up to 18 px a frame -- only towards an edge the pointer has moved
+towards since the press, so a chip picked up near one does not set the pane off
+by itself. Escape puts the chip back, and a drawing of the panel under the drag,
+by an edit made some other way, lets it go.
+
+**A filter hides chips, and they keep their places** (`chipMove`). A chip moves
+among the ones shown; one dropped after the last shown goes straight after that
+one rather than to the end of the list, and one dropped beside itself stays,
+rather than jumping a hidden one. The filter's text is kept while the same list
+is drawn again, which a move does, and emptied when another list is opened; the
+keyboard goes back to the chip that moved (`refocus`), since the one it was on
+went with the panel it was drawn in.
+
+**A run made before a move is a run of the model as it was.** The page's test
+of whether to solve, `integrationFingerprint`, holds every list's indices in
+their order, so a move is solved and never worked out over the states (*Not
+solving again*). The worker and the engines check what the model built into,
+and that check could not tell: `layoutSignature` names each block of states by
+kind, name, offset and width, and a list put in another order, or a block given
+its dimensions the other way round, lays out the same blocks at the same
+offsets and widths -- with the values inside each in another order. Worked out
+over a held run, such a model would have shown each index another's values. The
+check is now `stateSignature` (`src/io/dataset.js`): the layout's signature
+without its counts of slots, then each block's dimensions in order, then the
+enabled indices of each list those use, in theirs. For `examples/landscape.json`
+(one line in fact):
+
+```
+v1|n=28|s=compartment:Regolith@0+12,compartment:Water@12+12,compartment:Downstream@24+4|m=
+|d=Radionuclides*Object,Radionuclides*Object,Radionuclides
+|o=Radionuclides:I-129,Tc-99,Ra-226,Pb-210;Object:Lake,Mire,Forest
+```
+
+It is never written to a file. An archive keeps the layout's signature with its
+counts, as every file written so far has it, and checks it against the model in
+the same file, which built the run in its own order -- so a saved run opens as
+it did. The page does not ask an engine to work a moved list out over a run it
+holds, but an engine's check is its own: the Python, Julia and C++ engines each
+make it (`state_signature`), refuse a turned list and swapped dimensions as *the
+states moved*, and go on holding the run, over which the model as it was is
+still worked out. The Python signature is the application's to the character
+on all 23 examples (`python/tests/test_exports.py`), the Julia and C++ ones on
+the landscape above (`julia/test/io/dataset.jl`, `cpp/tests/test_service.cpp`);
+each engine's test of the job, and the worker's in `test/run.js`, fails with the
+layout's signature put back.
+
+**In the packages.** The Python package's `Model.move_index(list, index,
+before=None)` (and `IndexList.move_index`) and the Julia package's
+`move_index!` are `moveIndex`, with the same refusals and the same rule for the
+materials, and say whether the order changed. The Python one is checked against
+the application's editor (`python/tests/test_app_parity.py`, through
+`python/tests/node/app.mjs`), the Julia one against the Python one by replaying
+its operations (`julia/tools/edit_fixtures.py`: 15,860 of them when it was
+written, 181 of them moves). The C++ engine edits no model, so for it there is
+only the check above.
+
 ### Units per material
 
 Ecolego holds a unit per material (a contaminant’s unit) and a compartment
@@ -4087,14 +4182,15 @@ what a fresh system would have called the peak.
 recorder slot by kind, name, base and width, after the counts of states,
 algebraic slots and parameters. It is saved into `meta.json` and compared
 against the system built from the model *in the same file*; a mismatch drops
-the results with the reason and opens the model alone. The worker's
-`stateSignature` -- the re-evaluate path's check -- is this function without the
-counts of algebraic slots and parameters (`{ counts: false }`): an edit worked
-out over the states may add an expression or a parameter, one slot more of
-either, and the states are still the states. Counted, they would refuse an
-expression added as *the states moved* and solve the model again, though nothing
-it adds reaches a compartment. The engines' `re-evaluate` asks the same of a run
-they hold.
+the results with the reason and opens the model alone. `stateSignature` -- the
+re-evaluate path's check -- starts from this function without the counts of
+algebraic slots and parameters (`{ counts: false }`): an edit worked out over the
+states may add an expression or a parameter, one slot more of either, and the
+states are still the states. Counted, they would refuse an expression added as
+*the states moved* and solve the model again, though nothing it adds reaches a
+compartment. To that it adds what names, offsets and widths do not say, the
+order of the values inside each block (*The order of a list*). The engines'
+`re-evaluate` asks the same of a run they hold.
 
 What the signature cannot catch is the one case the page refuses instead: a rate
 changed since the run moves no layout, so a saved pair of "model as edited" and
@@ -6378,7 +6474,7 @@ engine solved them -- and over a run an engine holds it is worked out there, a
 `re-evaluate` job (`reevaluateOnEngine`): the job names the run and carries the
 edited model; the engine builds it, refuses as the worker does -- `NotReused`,
 *the model remembers* (a recorder, or a semi-analytical far-field path) or *the
-states moved* (`layout_signature` without its counts of slots) -- and
+states moved* (`state_signature`, the worker's `stateSignature`) -- and
 otherwise holds a run of the edited model over the same states, written as a
 kept run is and held in place of the old one (`Job.keep`, slot `run`). A refusal
 or a run no engine holds (410) is a `reused` that is not, and the page solves;

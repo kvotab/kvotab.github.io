@@ -39,6 +39,7 @@
 #include "engine/checkrun.hpp"
 #include "engine/runner.hpp"
 #include "engine/system.hpp"
+#include "io/dataset.hpp"
 #include "model/names.hpp"
 #include "service.hpp"
 #include "util/json.hpp"
@@ -434,6 +435,55 @@ int main() {
                 half = check::same_bits(v, 0.5 * (2 * outflow[k]));
             }
             CHECK_MSG(half, "the expression added over the run's own states");
+        }
+
+        // A list put in another order, or a block given its dimensions the other way round: the
+        // same blocks at the same offsets and widths with the values of each in another order --
+        // refused, as the states moved; the model as it was, worked out over the states. The
+        // signature is the application's, to the character.
+        {
+            const std::string land_text = check::read_file(examples + "landscape.json");
+            const std::string land_zip = (scratch / "land.zip").string();
+            in_buffer.put(json_text(Json::object({{"op", Json("job")}, {"id", Json("ordrun")}, {"kind", Json("run")}, {"model", parse_json(land_text)},
+                                                  {"options", Json::object({{"keep", Json(true)}})}, {"out", Json(land_zip)}}), 0));
+            CHECK(name_of(out_buffer.until_ended("ordrun")) == "done");
+            const std::string reeval = (scratch / "reeval-order.zip").string();
+            auto reevaluate = [&](const std::string& id, const Json& m) {
+                in_buffer.put(json_text(Json::object({{"op", Json("job")}, {"id", Json(id)}, {"kind", Json("re-evaluate")}, {"model", m},
+                                                      {"options", Json::object({{"keep", Json(true)}, {"run", Json("ordrun")}})},
+                                                      {"out", Json(reeval)}}), 0));
+                return out_buffer.until_ended(id);
+            };
+            Json turned = parse_json(land_text);
+            for (std::size_t i = 0; i < turned["index_lists"].size(); i++) {
+                Json& list = turned["index_lists"][i];
+                if (list.get("name") != Json("Object")) continue;
+                const Json was = list.get("indices");
+                Json back = Json::array();
+                for (std::size_t k = was.size(); k-- > 0;) back.push(was[k]);
+                list.set("indices", back);
+            }
+            Json swapped = parse_json(land_text);
+            swapped["compartments"][0].set("index_lists", Json::array({Json("Object"), Json("Radionuclides")}));
+            const auto re_turned = reevaluate("reord1", turned);
+            CHECK_MSG(name_of(re_turned) == "NotReused" && message_of(re_turned) == "the states moved",
+                      "a list put in another order is refused: " + name_of(re_turned) + " " + message_of(re_turned));
+            const auto re_swapped = reevaluate("reord2", swapped);
+            CHECK_MSG(name_of(re_swapped) == "NotReused" && message_of(re_swapped) == "the states moved",
+                      "a block's dimensions the other way round are refused: " + name_of(re_swapped) + " " + message_of(re_swapped));
+            const auto re_same = reevaluate("reord3", parse_json(land_text));
+            CHECK_MSG(name_of(re_same) == "done", "the model as it was is worked out over the states: " + name_of(re_same) + " " + message_of(re_same));
+            auto signature = [&](const Json& m) {
+                Results r = run_project(std::make_shared<const Project>(m), nullptr, RunOptions{});
+                return std::pair<std::string, std::string>(state_signature(*r.system), layout_signature(*r.system, false));
+            };
+            const auto [sig, layout] = signature(parse_json(land_text));
+            const std::string tail = "|d=Radionuclides*Object,Radionuclides*Object,Radionuclides|o=Radionuclides:I-129,Tc-99,Ra-226,Pb-210;Object:Lake,Mire,Forest";
+            CHECK_MSG(sig == layout + tail, "the signature is the application's: " + sig);
+            const auto [sig_turned, layout_turned] = signature(turned);
+            const auto [sig_swapped, layout_swapped] = signature(swapped);
+            CHECK_MSG(layout_turned == layout && layout_swapped == layout && sig_turned != sig && sig_swapped != sig,
+                      "the layout's signature cannot tell these apart, and the states' can: " + sig_turned + " / " + sig_swapped);
         }
 
         // Let go of, it is no longer there to ask -- nor to check.

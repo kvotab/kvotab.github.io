@@ -367,9 +367,10 @@ struct Service {
                 const double built = now_s();
                 auto system = std::make_shared<System>(project);
                 if (remembers(*system) || remembers(*was.system)) throw NotReused("the model remembers");
-                // The states and what remembers, not the counts of slots: an expression or a
-                // parameter added is still worked out over the same states.
-                if (layout_signature(*system, false) != layout_signature(*was.system, false)) throw NotReused("the states moved");
+                // The states, their order inside each block and what remembers, not the counts of
+                // slots: an expression or a parameter added is still worked out over the same
+                // states, and a list put in another order is not.
+                if (state_signature(*system) != state_signature(*was.system)) throw NotReused("the states moved");
                 Results res;
                 res.project = project;
                 res.system = system;

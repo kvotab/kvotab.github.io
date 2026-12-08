@@ -59,6 +59,35 @@ function layout_signature(sys::System; counts::Bool=true)
     return "v$(DATASET_FORMAT)|n=$n|s=$s|m=$m"
 end
 
+"""
+    state_signature(sys) -> String
+
+What a run's states are, for working an edit out over them (the application's
+`stateSignature`): the layout's signature without its counts, and the order of the
+values inside each block -- the lists each block is indexed by, in its order, and the
+enabled indices of each of those lists in theirs. Names, offsets and widths alone do
+not say it: a list whose indices were put in another order, or a block whose
+dimensions were, lays out the same blocks at the same offsets and widths with the
+values of each in another order. Never written to a file.
+"""
+function state_signature(sys::System)
+    lists = String[]
+    dims = String[]
+    for x in sys.builder.states
+        for d in x.dims
+            d in lists || push!(lists, d)
+        end
+        push!(dims, join(x.dims, "*"))
+    end
+    order(d) = try
+        join(index_names(sys.builder.space, d), ",")
+    catch
+        "?"
+    end
+    o = join(("$d:$(order(d))" for d in lists), ";")
+    return "$(layout_signature(sys; counts=false))|d=$(join(dims, ","))|o=$o"
+end
+
 _ds_bytes(v::Vector{Float64}) = collect(reinterpret(UInt8, htol.(v)))
 _ds_bytes(v::Vector{Int32}) = collect(reinterpret(UInt8, htol.(v)))
 

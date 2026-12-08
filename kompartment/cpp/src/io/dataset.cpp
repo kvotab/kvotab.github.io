@@ -65,6 +65,37 @@ std::string layout_signature(const System& sys, bool counts) {
     return "v" + std::to_string(DATASET_FORMAT) + "|n=" + n + "|s=" + s + "|m=" + m;
 }
 
+std::string state_signature(const System& sys) {
+    std::vector<std::string> lists;
+    std::string dims;
+    bool first = true;
+    for (const auto& x : sys.builder->states) {
+        if (!first) dims += ",";
+        first = false;
+        for (std::size_t k = 0; k < x->dims.size(); ++k) {
+            const std::string& d = x->dims[k];
+            if (std::find(lists.begin(), lists.end(), d) == lists.end()) lists.push_back(d);
+            if (k) dims += "*";
+            dims += d;
+        }
+    }
+    std::string order;
+    for (std::size_t k = 0; k < lists.size(); ++k) {
+        if (k) order += ";";
+        order += lists[k] + ":";
+        try {
+            const auto names = sys.builder->space->index_names(lists[k]);
+            for (std::size_t j = 0; j < names.size(); ++j) {
+                if (j) order += ",";
+                order += names[j];
+            }
+        } catch (...) {
+            order += "?";
+        }
+    }
+    return layout_signature(sys, false) + "|d=" + dims + "|o=" + order;
+}
+
 std::string slug(const Json& name) {
     std::string text = name.is_null() ? std::string() : js_text(name);
     std::string s;

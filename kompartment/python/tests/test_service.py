@@ -668,6 +668,26 @@ class Server(unittest.TestCase):
         state = ended(json.loads(body)['id'])
         self.assertEqual((state['state'], state['error']['name'], state['error']['message']),
                          ('error', 'NotReused', 'the states moved'), state)
+        # So does a list put in another order, or a block given its dimensions the
+        # other way round: the same states by name, place and width, each one for
+        # another index. The run is held still, and the model as it was is worked
+        # out over it.
+        land = json.loads((EXAMPLES / 'landscape.json').read_text())
+        kept_land, _ = self.finished(land, 'u')
+        turned = json.loads(json.dumps(land))
+        next(x for x in turned['index_lists'] if x['name'] == 'Object')['indices'].reverse()
+        swapped = json.loads(json.dumps(land))
+        swapped['compartments'][0]['index_lists'].reverse()
+        for why, m in (('a list in another order', turned), ('dimensions the other way round', swapped)):
+            code, body = edit(m, kept_land, client='u')
+            self.assertEqual(code, 202, body)
+            state = ended(json.loads(body)['id'])
+            said = state.get('error') or {}
+            self.assertEqual((state['state'], said.get('name'), said.get('message')),
+                             ('error', 'NotReused', 'the states moved'), (why, state))
+        code, body = edit(land, kept_land, client='u')
+        self.assertEqual(code, 202, body)
+        self.assertEqual(ended(json.loads(body)['id'])['state'], 'done')
         recorders = json.loads((EXAMPLES / 'recorders.json').read_text())
         kept_recorders, _ = self.finished(recorders, 'w')
         code, body = edit(recorders, kept_recorders, client='w')

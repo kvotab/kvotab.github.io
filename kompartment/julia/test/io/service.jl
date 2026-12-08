@@ -140,6 +140,26 @@ end
              "options" => Dict("keep" => true, "run" => "r1"), "out" => joinpath(dir, "e2.zip")))
     e2 = ended("e2")
     @test (e2["event"], e2["name"], e2["message"]) == ("error", "NotReused", "the states moved")
+    # So does a list put in another order, or a block given its dimensions the other
+    # way round: the same states by name, place and width, each one for another
+    # index. The run is held still, and the model as it was is worked out over it.
+    land = read(joinpath(EXAMPLES, "landscape.json"), String)
+    ask(Dict("op" => "job", "id" => "l1", "kind" => "run", "model" => land, "options" => Dict("keep" => true),
+             "out" => joinpath(dir, "l1.zip")))
+    @test ended("l1")["event"] == "done"
+    turned = K.parse_json(land)
+    reverse!(first(l for l in turned["index_lists"] if l["name"] == "Object")["indices"])
+    swapped = K.parse_json(land)
+    reverse!(swapped["compartments"][1]["index_lists"])
+    for (id, m) in (("l2", turned), ("l3", swapped))
+        ask(Dict("op" => "job", "id" => id, "kind" => "re-evaluate", "model" => K.json_text(m; indent=0),
+                 "options" => Dict("keep" => true, "run" => "l1"), "out" => joinpath(dir, id * ".zip")))
+        e = ended(id)
+        @test (e["event"], get(e, "name", nothing), get(e, "message", nothing)) == ("error", "NotReused", "the states moved")
+    end
+    ask(Dict("op" => "job", "id" => "l4", "kind" => "re-evaluate", "model" => land,
+             "options" => Dict("keep" => true, "run" => "l1"), "out" => joinpath(dir, "l4.zip")))
+    @test ended("l4")["event"] == "done"
     # Let go of, and then said to be gone -- to a check too.
     ask(Dict("op" => "forget", "id" => "q4", "run" => "r1"))
     @test ended("q4")["event"] == "done"

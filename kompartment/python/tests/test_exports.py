@@ -873,6 +873,7 @@ class Archives(unittest.TestCase):
             with self.subTest(example=name):
                 system = build_system(Project(models[name]), jacobian=False)
                 self.assertEqual(dataset.layout_signature(system), got['signature'])
+                self.assertEqual(dataset.state_signature(system), got['state'])
 
     def test_what_is_refused_is_refused_alike(self) -> None:
         got = self.stored['biosphere']
