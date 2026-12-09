@@ -6,10 +6,11 @@
    tooltips the page had, so what they said is here too.
 
    The page hands in what the topics read (the selection, the distributions,
-   the formatter) and the settings are read from their fields, so a topic is
-   worked out when its panel is drawn and a choice list marks the choice in
-   force. The numbers are the page's own: the defaults are those of the
-   markup, the limits those it checks, the formulas those it computes with.
+   the formatter, the axis title) and the settings are read from their
+   fields, so a topic is worked out when its panel is drawn and a choice
+   list marks the choice in force. The numbers are the page's own: the
+   defaults are those of the markup, the limits those it checks, the
+   formulas those it computes with.
    ========================================================================== */
 (function (root) {
   'use strict';
@@ -23,6 +24,8 @@
 
   const field = (id) => document.getElementById(id);
   const onOff = (id) => (field(id) && field(id).checked ? 'on' : 'off');
+  /* A select's options as [value, text, chosen]. */
+  const options = (id) => [...field(id).options].map((o) => [o.value, o.textContent, o.selected]);
   const typed = (id) => {
     const v = field(id) ? String(field(id).value).trim() : '';
     return v === '' ? 'empty' : v;
@@ -45,6 +48,7 @@
    * @param {function(): string} page.fitMethod  'MLE' or 'MOM', for the selected distribution
    * @param {function(): ?Object} page.result  the selected distribution's statistics
    * @param {function(number, number): string} page.fmt  a number as the results write it
+   * @param {function(): string} page.axisTitle  the title of the chart's x-axis
    * @returns {Object<string, Object|function(): Object>}
    */
   function lognInfoTopics(page) {
@@ -370,8 +374,8 @@
       }),
 
       'sec:chart': () => {
-        const log10 = field('logViewToggle') && field('logViewToggle').checked;
-        const curves = { both: 'PDF and CDF', pdf: 'PDF only', cdf: 'CDF only' }[field('curveMode') ? field('curveMode').value : 'both'];
+        const log10 = field('logViewToggle').checked;
+        const curves = field('curveMode').selectedOptions[0].textContent;
         return {
           kicker: 'Section', title: 'Distribution chart',
           lead: 'The density (PDF, left axis) and the cumulative distribution (CDF, right axis, 0 to 1) of every distribution that is not hidden, on one x-axis.',
@@ -449,7 +453,6 @@
 
       /* ---- Display and chart settings ------------------------------------- */
       'set:digits': () => {
-        const now = field('precisionSelect') ? field('precisionSelect').value : '5';
         const r = page.result();
         const shown = (d) => (r ? `The mean as ${page.fmt(r.mean, Number(d))}, the variance as ${page.fmt(r.variance, Number(d))}.` : '');
         return {
@@ -457,7 +460,7 @@
           lead: 'How many significant digits the numbers in Computed results and the Comparison are rounded to.',
           facts: [['New page', '5'], ['Written out', 'from 0.0001 to under 1 000 000'], ['Otherwise', 'exponent notation, one digit fewer: `1.235e+6` at 5']],
           sections: [{
-            choices: ['3', '5', '7', '10'].map((d) => [d, shown(d), d === now]),
+            choices: options('precisionSelect').map(([d, , chosen]) => [d, shown(d), chosen]),
           }, {
             text: 'The CSV of the Comparison is not rounded, and the KS distance always has four decimals.',
           }],
@@ -465,12 +468,11 @@
       },
 
       'set:unit': () => {
-        const u = field('unitInput') ? field('unitInput').value.trim() : '';
-        const log10 = field('logViewToggle') && field('logViewToggle').checked;
+        const u = field('unitInput').value.trim();
         return {
           kicker: SET, title: 'Optional unit',
           lead: 'A name for the unit of x, for the title of the chart’s x-axis: `mg/L` gives `mg/L` on a linear axis and `log₁₀(mg/L)` in the log₁₀(x) view.',
-          facts: [['Now', u || 'none'], ['Axis title', log10 ? (u ? `log₁₀(${u})` : 'log₁₀(x)') : (u || 'x')], ['At most', '20 characters']],
+          facts: [['Now', u || 'none'], ['Axis title', page.axisTitle()], ['At most', '20 characters']],
           sections: [{
             text: 'It converts nothing. The inputs, the results and the Comparison are in whatever unit the numbers were typed in, and μ is in its logarithm.',
           }],
@@ -493,16 +495,16 @@
       }),
 
       'set:curves': () => {
-        const v = field('curveMode') ? field('curveMode').value : 'both';
+        const what = {
+          both: 'The density on the left axis and the cumulative distribution on the right, 0 to 1. The default.',
+          pdf: 'The density, with its shaded band, its reference line and the histogram of any data.',
+          cdf: 'The cumulative distribution, with the step CDF of any data. The shaded band, the reference line and the histogram belong to the PDF and are not drawn.',
+        };
         return {
           kicker: SET, title: 'Curves',
           lead: 'Which curves the chart draws.',
           sections: [{
-            choices: [
-              ['PDF and CDF', 'The density on the left axis and the cumulative distribution on the right, 0 to 1. The default.', v === 'both'],
-              ['PDF only', 'The density, with its shaded band, its reference line and the histogram of any data.', v === 'pdf'],
-              ['CDF only', 'The cumulative distribution, with the step CDF of any data. The shaded band, the reference line and the histogram belong to the PDF and are not drawn.', v === 'cdf'],
-            ],
+            choices: options('curveMode').map(([v, name, chosen]) => [name, what[v], chosen]),
           }],
         };
       },

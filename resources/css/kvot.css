@@ -1108,12 +1108,6 @@ footer .theme-toggle {
   }
 }
 
-/* logn.html sets its own centred column, the way skbref.html does with #app.
-   An absolutely positioned box with left:0 resolves auto margins to zero, so
-   a rule here pinning #logn to the left silently defeated that centring. */
-input[data-field="p"] {
-  width:40px;
-}
 .logolarge {
   
   display: block;

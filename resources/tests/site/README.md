@@ -266,9 +266,10 @@ cleared and rebuilt when the selection changes, so what is on screen is kept
 first. After a *distribution* switch the panels still hold the outgoing one's
 values while the incoming one is already active — and the fields line up
 exactly whenever the two were built from the same metrics. Selecting B after A
-copied A's numbers into B and destroyed B's own. The panels are now stamped
-with the distribution they were built for, and the store is written only while
-that stamp matches. The test builds A and B on μ and σ and C on mean and GSD,
+copied A's numbers into B and destroyed B's own. The store is now written only
+from panels being typed into or just built for the selected distribution, and
+a change of selection rebuilds them at once, so nothing reads the outgoing
+one's panels. The test builds A and B on μ and σ and C on mean and GSD,
 precisely so that A and B collide and C does not.
 
 **A typed value rebuilt from its own result.** Filling each panel from the

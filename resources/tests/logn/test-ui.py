@@ -8,7 +8,13 @@ between the site header and footer, and the ×, Escape and the same (i) close
 it; a topic that marks the current choice follows the setting; "Read more"
 opens the equations at the right heading; the hover tooltips are gone; and the
 page does what it did before — a metric swap carries the distribution, a data
-set is fitted, a second distribution brings the comparison.
+set is fitted, a second distribution brings the comparison. At the edges: the
+chart follows its column when the window changes width; a chart setting that
+does not pass is not drawn while others change; a percentile on the wrong side
+of the median, or a field emptied, is no distribution and no message; an
+incomplete pair and a short data set each have one message; a percentile's
+value is left as given; hiding a distribution shows in the comparison at once;
+and the CSV is what it should be, its file let go only after a moment.
 
 Start a server on the repository root and headless Chrome (the recipe is in
 ../rb/README.md), by default on ports 8813 and 9313 (LOGN_HTTP_PORT and
@@ -157,6 +163,54 @@ async def settle(page, expr, want, tries=40, pause=0.25):
 
 def js_click_info(key):
     return f"document.querySelector('[data-info=\"{key}\"]').click()"
+
+
+def js_set(selector, value, event='input'):
+    """Give a field a value as typing would, with the event the page listens for."""
+    return ("(() => { const el = document.querySelector(%s); el.value = %s;"
+            " el.dispatchEvent(new Event(%s, { bubbles: true })); })()"
+            % (json.dumps(selector), json.dumps(value), json.dumps(event)))
+
+
+def js_choose(*ids):
+    """Take off the metrics chosen, choose these in this order, and say what the
+    panels hold, first panel first."""
+    return ("(() => { [...document.querySelectorAll('#tabs-header a.selected')].forEach((a) => a.click());"
+            " for (const id of %s) document.querySelector('#tabs-header a[data-id=\"' + id + '\"]').click();"
+            " return [...document.querySelectorAll('#metric-panels .metric-panel')].filter((p) => p.style.display !== 'none')"
+            ".map((p) => p.querySelector('h4 .metric-info').dataset.infoKey.replace('metric:', '')); })()"
+            % json.dumps(list(ids)))
+
+
+# μ, σ and the mean of the selected distribution, '—' where there is none.
+RESULT = "['res-mu', 'res-sigma', 'res-mean'].map((id) => document.getElementById(id).textContent).join(' ')"
+# The message under the results, or '' while none is shown.
+MESSAGE = ("(() => { const e = document.getElementById('result-error');"
+           " return e.style.display === 'none' ? '' : e.textContent; })()")
+# The chart's width when it is that of its column, else -1.
+CHART_FITS = ("(() => { const c = document.getElementById('chart');"
+              " return c.layout.width === c.parentElement.clientWidth ? c.layout.width : -1; })()")
+# The comparison's CSV as the button makes it. The link is caught before it
+# downloads anything, and the file is read while the page still holds it.
+CSV = r"""(async () => {
+  const seen = { revoked: [] };
+  const click = HTMLAnchorElement.prototype.click, revoke = URL.revokeObjectURL;
+  HTMLAnchorElement.prototype.click = function () { seen.link = { href: this.href, name: this.download }; };
+  URL.revokeObjectURL = (url) => { seen.revoked.push(url); revoke.call(URL, url); };
+  try {
+    document.querySelector('.cmp-csv').click();
+    const atOnce = seen.revoked.length;
+    const bytes = new Uint8Array(await (await fetch(seen.link.href)).arrayBuffer());
+    await new Promise((resolve) => setTimeout(resolve, 1300));
+    return { name: seen.link.name, atOnce,
+             later: seen.revoked.length === 1 && seen.revoked[0] === seen.link.href,
+             bom: bytes[0] === 0xEF && bytes[1] === 0xBB && bytes[2] === 0xBF,
+             rows: new TextDecoder().decode(bytes).split('\r\n') };
+  } finally {
+    HTMLAnchorElement.prototype.click = click;
+    URL.revokeObjectURL = revoke;
+  }
+})()"""
 
 
 PANEL = """(() => {
@@ -423,6 +477,94 @@ async def main():
                       [True, True, True])
                 await page.shot(f'{theme}-{width}.png')
             check('no script errors in the four layouts', page.errors, [])
+
+            # --- the chart, the settings and the fields at their edges -------
+            # Each group on a fresh page, so that what one leaves behind (the
+            # values a percentile keeps, say) cannot decide the next.
+            await page.load(1500, 950, 'light')
+            wide = await page.ev(CHART_FITS)
+            await page.call('Emulation.setDeviceMetricsOverride',
+                            {'width': 800, 'height': 950, 'deviceScaleFactor': 1, 'mobile': False}, session=page.sid)
+            narrow = await settle(page, f"(() => {{ const w = {CHART_FITS}; return w > 0 && w < {wide}; }})()", True)
+            check('the chart is drawn again at its column’s width when the window narrows', [wide > 0, narrow], [True, True])
+            await page.call('Emulation.setDeviceMetricsOverride',
+                            {'width': 1500, 'height': 950, 'deviceScaleFactor': 1, 'mobile': False}, session=page.sid)
+            check('and when it widens again', await settle(page, CHART_FITS, wide), wide)
+
+            first_x = "document.getElementById('chart').data[0].x[0]"
+            warning = "document.getElementById('chartSettingsWarning').textContent"
+            drawn_from = await page.ev(first_x)
+            await page.ev(js_set('#chartMinPct', '0'))
+            check('a chart minimum of 0 is refused, with the reason', await page.ev(warning),
+                  'Chart percentiles must satisfy 0 < minimum < maximum < 100.')
+            await page.ev(js_set('#unitInput', 'mg/L'))
+            await asyncio.sleep(0.2)
+            check('a setting changed meanwhile is drawn, and the refused one still is not',
+                  [await page.ev("document.getElementById('chart').layout.xaxis.title.text"),
+                   await page.ev(first_x) == drawn_from], ['log₁₀(mg/L)', True])
+            await page.ev(js_set('#metric1-content [data-field="mu"]', '0.5'))
+            await asyncio.sleep(0.2)
+            # From P0 the log₁₀ view would start at −∞, which comes back as None.
+            moved = await page.ev(first_x)
+            check('and a distribution changed meanwhile is drawn from P0.1 still',
+                  [isinstance(moved, float) and moved > drawn_from, await page.ev(warning) != ''], [True, True])
+            await page.ev(js_set('#chartMinPct', '1'))
+            await asyncio.sleep(0.2)
+            check('a minimum that passes is drawn at once',
+                  [await page.ev(warning), isinstance(moved, float) and await page.ev(first_x) > moved], ['', True])
+
+            await page.load(1500, 950, 'light')
+            chosen = await page.ev(js_choose('mu', 'percentile'))
+            await page.ev(js_set('#metric2-content [data-field="p"]', '95'))
+            await page.ev(js_set('#metric2-content [data-field="x"]', '0.5'))
+            check('μ = 0 and a P95 of 0.5, below the median, is no distribution and no message',
+                  [chosen, await page.ev(RESULT), await page.ev(MESSAGE)], [['mu', 'percentile'], '— — —', ''])
+            await page.ev(js_set('#metric2-content [data-field="x"]', '2'))
+            check('a P95 of 2 is one', '—' in await page.ev(RESULT), False)
+            await page.ev(js_set('#metric2-content [data-field="x"]', ''))
+            check('μ, then a percentile with its value emptied: no distribution and no message',
+                  [await page.ev(RESULT), await page.ev(MESSAGE)], ['— — —', ''])
+            chosen = await page.ev(js_choose('percentile', 'mu'))
+            await page.ev(js_set('#metric1-content [data-field="x"]', ''))
+            check('the same with the percentile first',
+                  [chosen, await page.ev(RESULT), await page.ev(MESSAGE)], [['percentile', 'mu'], '— — —', ''])
+
+            await page.load(1500, 950, 'light')
+            await page.ev(js_choose('percentile'))
+            check('one percentile is a pair of points, the second at the other end',
+                  await page.ev("[...document.querySelectorAll('#metric-panels [data-field]')].map((el) => el.value).join(' ')"),
+                  '5 1 95 10')
+            await page.ev(js_set('#metric2-content [data-field="x"]', ''))
+            second = await page.ev(MESSAGE)
+            await page.ev(js_set('#metric2-content [data-field="x"]', '10'))
+            await page.ev(js_set('#metric1-content [data-field="p"]', ''))
+            check('a pair with either point incomplete says so, in the same words',
+                  [await page.ev(MESSAGE), second], ['Please provide two complete percentile/value pairs.'] * 2)
+            await page.ev(js_choose('data'))
+            none = await page.ev(MESSAGE)
+            await page.ev(js_set('#metric1-content [data-field="data"]', '5'))
+            check('a data set of no value or one asks for two, in the same words',
+                  [none, await page.ev(MESSAGE)], ['Please provide at least two positive values.'] * 2)
+
+            await page.load(1500, 950, 'light')
+            await page.ev(js_choose('mean', 'percentile'))
+            await page.ev(js_set('#precisionSelect', '7', 'change'))
+            check('a percentile beside the mean keeps the value it was given, through a second run',
+                  await page.ev("document.querySelector('#metric2-content [data-field=\"x\"]').value"), '1')
+
+            await page.load(1500, 950, 'light')
+            await page.ev("document.getElementById('dist-add').click()")
+            await page.ev("document.querySelector('#dist-tabs .dist-swatch').click()")
+            check('hiding a distribution says so in the comparison at once',
+                  await page.ev("[...document.querySelectorAll('#compare-table tr.cmp-state td')].map((td) => td.textContent)"),
+                  ['', 'hidden in chart', ''])
+            csv = await page.ev(CSV)
+            check('the comparison downloads as CSV: a byte-order mark, then its rows',
+                  isinstance(csv, dict) and [csv['name'], csv['bom'], csv['rows'][:3], len(csv['rows'])],
+                  ['lognormal-comparison.csv', True, ['"Statistic","A","B"', '"μ","0","0"', '"σ","1","1"'], 15])
+            check('and the file is let go a moment after, not while the browser may still be reading it',
+                  isinstance(csv, dict) and [csv['atOnce'], csv['later']], [0, True])
+            check('no script errors at the edges', page.errors, [])
         finally:
             await page.call('Target.closeTarget', {'targetId': tid})
 

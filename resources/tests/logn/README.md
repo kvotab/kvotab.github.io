@@ -1,5 +1,10 @@
 # Tests for logn.html
 
+The page keeps its markup and style; its arithmetic is
+`resources/js/logn-model.js`, which has nothing of the page in it (Node runs
+it), the page's script is `resources/js/logn-ui.js`, and the text of its (i)
+panels is `resources/js/logn-info.js`.
+
 `test-ui.py` is the page in headless Chrome: its (i) panels, and that the page
 still does what it did. Serve the repository and start Chrome first, on ports
 8813 and 9313 unless `LOGN_HTTP_PORT` and `LOGN_CDP_PORT` say otherwise
@@ -13,7 +18,7 @@ ports too, and a server that fails to start looks like one that works):
 
     python3 resources/tests/logn/test-ui.py
 
-It exits 0 when every check passes (76 of them). With `LOGN_SHOTS=<folder>` it
+It exits 0 when every check passes (94 of them). With `LOGN_SHOTS=<folder>` it
 also saves a screenshot with a panel open in each of the four layouts it
 checks: light and dark, 1500 × 950 and 420 × 900.
 
@@ -58,11 +63,57 @@ likelihood to μ = 2.225879 and σ = 1.021352 and by the method of moments to a
 mean of 136/9; a second distribution brings the Comparison. No script error
 at any point.
 
+**At the edges.** Each group on a fresh page. The chart is drawn again at the
+width of its column when the window narrows to 800 px and widens back:
+Plotly is given a size, so it does not follow its box by itself. A chart
+minimum of 0 is refused with its reason, and a setting changed meanwhile (the
+unit) is drawn without it, as is a distribution changed meanwhile, the chart
+still starting at P0.1, until a minimum that passes. μ = 0 with a P95 of 0.5, below the median, is no distribution and
+no message, as a pair with no solution has always been, and a P95 of 2 is
+one. A percentile whose value is emptied gives dashes and no message, in
+either panel. One percentile is a pair of points, P5 = 1 and P95 = 10, and
+either point left incomplete has the same message; a data set of no value or
+of one asks for two in the same words. A percentile beside the mean keeps the
+1 it was given through a second run. Hiding a distribution says "hidden in
+chart" in the Comparison at once. The Comparison's CSV, caught at its link so
+that nothing is downloaded, is `lognormal-comparison.csv`: a byte-order mark
+and fifteen rows of quoted cells; its object URL is let go a second after the
+click, not in the same task.
+
 The multi-distribution behaviour is tested in more depth by
 `resources/tests/site/test-chrome-distributions.py` (ports 8765 and 9222
 written into it; copy it and change them to run it beside another session),
 and `resources/tests/site/characterise.py` fingerprints the page with the
 rest of the site.
+
+## The arithmetic
+
+`test-model.mjs` runs `resources/js/logn-model.js` in Node, after erf.js and
+in one global object with it, as the page has them:
+
+    node resources/tests/logn/test-model.mjs     # 146 checks, a few seconds
+
+Against mpmath at 50 digits (the values are written into the file): μ and σ
+from each kind of pair of metrics, both fits of a data set and the KS
+distance of one, and every statistic of one distribution.
+
+Against the arithmetic as it was written inline in logn.html before it was
+the model, read from git (blob `24ba26b3`, logn.html at a249ed88; skipped,
+with a line saying so, where git does not have it): every selection the page
+offers over a grid of typed values with the edge cases, and random ones, at
+5 and 3 digits: 122,184 outcomes, each the same bit for bit but where the old
+page was wrong, which is checked for what it is now. A percentile on the
+wrong side of μ, the mean or the mode gave σ < 0 (2,519 of them) and gives
+nothing; a data set with no positive value had a message of its own,
+"…positive numeric values", and has the one any short data set has. The 7,106
+outcomes where an empty field gave a message beside another metric are not
+compared; that an empty field is no argument wherever it stands is checked on
+its own. The statistics, the panels refilled from them, the curves, the
+chart's grid and the numbers as written are the same bit for bit.
+
+And what the page says about its inputs: each message, the pairs of metrics
+the page offers (either way round), the panels a selection fills and how a
+number is written.
 
 ## The error functions
 
