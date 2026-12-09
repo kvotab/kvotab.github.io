@@ -355,7 +355,7 @@
       }, carry), settings);
       // DefaultODEAlgorithm goes on with the method a segment ended on, as
       // DifferentialEquations.jl's does across a callback.
-      if (carry && sol.stats.lastAlg) carry.stiff = STIFF_METHODS.has(sol.stats.lastAlg);
+      if (carry && sol.stats.lastAlg) carry.stiff = STIFF_METHODS.includes(sol.stats.lastAlg);
 
       if (state.aborted) throw new Error('Aborted');
       if (sol.retcode !== 'Success' && sol.retcode !== 'Terminated') throw failure(sol, entry.label, tfinal, !!method.explicit);
@@ -365,8 +365,12 @@
     return solveOne;
   }
 
-  /** The switching solver's stiff methods, by the names its statistics give them. */
-  const STIFF_METHODS = new Set(['Rosenbrock23', 'Rodas5P', 'FBDF', 'KrylovFBDF']);
+  /**
+   * DefaultODEAlgorithm's stiff methods, by the names its statistics give
+   * them: a segment of `julia_auto` that ended on one starts the next one
+   * stiff, and `auto` hands each of them to the NDF.
+   */
+  const STIFF_METHODS = Object.freeze(['Rosenbrock23', 'Rodas5P', 'FBDF', 'KrylovFBDF']);
 
   /*
     `auto`: Kompartment's switching solver (kompartment/src/ode/julia-solvers.js),
@@ -395,7 +399,6 @@
   */
   const EXPLICIT_TOLERANCE = 0.1;
   const MAX_CORNERS = 100;
-  const HANDED_OFF = ['Rosenbrock23', 'Rodas5P', 'FBDF', 'KrylovFBDF'];
 
   /** A tolerance, scalar or per state, times k. */
   function scaled(tol, k) {
@@ -443,7 +446,7 @@
       if (corners.length) settings.tstops = corners;
       // The explicit start reads the output times off its own interpolant.
       const saved = ownGridOf(settings, opts, t0, tfinal);
-      const sol = OJ.solve(problemOf(f, t0, tfinal, y0, opts), OJ.DefaultODEAlgorithm({ handOff: HANDED_OFF }), settings);
+      const sol = OJ.solve(problemOf(f, t0, tfinal, y0, opts), OJ.DefaultODEAlgorithm({ handOff: STIFF_METHODS }), settings);
       if (state.aborted) throw new Error('Aborted');
       if (sol.retcode !== 'Success' && sol.retcode !== 'Terminated' && sol.retcode !== 'HandedOff') {
         throw failure(sol, 'Auto', tfinal);

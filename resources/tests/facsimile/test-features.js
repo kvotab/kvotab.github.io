@@ -999,6 +999,55 @@ C = D, kf = 30
     { solver: OJ.solver('julia_tsit5'), tend: 100, rtol: 1e-6, atol: 1e-12, maxSteps: 2000 }), 'The model looks stiff');
 }
 
+/* ======================================================================
+   A section line, a long <TIMES> range, and the LU a run is said to use
+   ====================================================================== */
+console.log('\n--- section lines, a long <TIMES> range, the LU a run used ---');
+{
+  // The compiler's reading of a section line, which facsimile.html's editor
+  // and its settings panel read a text by as well.
+  const sec = (line) => JSON.stringify(FacsimileModel.sectionOf(line));
+  check('a section line gives its name in upper case', sec('  <settings> '), '{"name":"SETTINGS"}');
+  check('and the word after it', sec('<TIMES h>'), '{"name":"TIMES","arg":"h"}');
+  check('a line of anything else opens no section', sec('K = 0.5 # <SETTINGS>'), 'null');
+
+  // Read with a loop: 200,000 times as the arguments of one call ran past
+  // the stack ("Maximum call stack size exceeded").
+  const times = FacsimileModel.parseModelText('<SETTINGS>\nK = 1\n<TIMES>\n1 .. 1e6 log 200000\n').times;
+  check('a <TIMES> range of 200,000 is read whole', times.length, 200000);
+  check('from its first end to its last', times[0] === 1 && times[199999] === 1e6);
+
+  // Which LU factorised I - hJ, as the HDF5 file and the page say it. The
+  // file said 'sparse LU' of the LU that keeps its pivots, and 'dense LU' of
+  // a run that formed no matrix at all.
+  const H = require(path.join(jsDir, 'facsimile-hdf5.js'));
+  const text = '<SETTINGS>\nK = 0.5\n<SPECIES>\nA B\n<INITIAL>\nA = 1\n<EQUATIONS>\nZ = 0\n<REACTIONS>\nA = B, kf = K\n';
+  const luOf = (solver, matrix) => {
+    const model = FacsimileModel.compile(text);
+    const res = FacsimileODE.runModel(model, { solver, matrix, tend: 10, rtol: 1e-6, atol: 1e-12 });
+    const width = model.observeNames.length;
+    const observed = new Float64Array(res.t.length * width);
+    const states = new Float64Array(res.t.length * model.nspecies);
+    const row = new Float64Array(width);
+    res.t.forEach((t, k) => {
+      model.observe(t, res.y[k], row);
+      observed.set(row, k * width);
+      states.set(res.y[k], k * model.nspecies);
+    });
+    const run = {
+      t: res.t, states, observed, n: res.t.length, nspecies: model.nspecies, species: model.species,
+      observeNames: model.observeNames, events: res.events, stats: res.stats, constants: model.constantValues(),
+    };
+    const tree = H.resultTree(run, model, { solver: { method: solver } });
+    return `${H.luKind(res.stats)}: ${H.luName(res.stats)}; the file: ${tree.attrs.iteration_matrix}`;
+  };
+  check('the LU that keeps its pivots is named so, in the file too', luOf('ndf', 'refactor'),
+    'refactor: sparse LU keeping its pivots; the file: sparse LU keeping its pivots');
+  check('the sparse LU', luOf('ndf', 'sparse'), 'sparse: sparse LU; the file: sparse LU');
+  check('the dense LU', luOf('ndf', 'dense'), 'dense: dense LU; the file: dense LU');
+  check('an explicit run forms none, and its file says so', luOf('dp45'), 'null: null; the file: none');
+}
+
 console.log(`\n${checks - failures.length} of ${checks} checks passed`);
 if (failures.length) console.log('failed: ' + failures.join(', '));
 process.exit(failures.length ? 1 : 0);

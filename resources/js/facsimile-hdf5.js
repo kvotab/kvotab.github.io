@@ -10,13 +10,14 @@
      /Results/<OUTPUT>        one series per <OUTPUTS> line
      /Equations/<NAME>        one per <EQUATIONS> line: rate constants, the
                               Gibbs energies, the corrosion switches
+     /Rates/<NAME>            one per reaction that names its net rate
      /Species/<NAME>          one per species, in mol/cm3
-     /Settings                the case, as attributes
-     /Constants               the constants the case works out to
+     /Settings/<NAME>         the case, a dataset per setting
+     /Constants/<NAME>        the constants the case works out to
      /Model/source            the model text, a line per string
      /Model/reactions         the reactions, as written
      /Events/...              when an event fired and what it changed
-     /IndexLists/...          the members of the three groups above
+     /IndexLists/...          the members of the groups above
 
    The conventions are Ecolego's, because they are what the browser reads:
    `/time` is the x-axis of everything, `time_dependent` is what makes a
@@ -54,6 +55,23 @@
     if (!m) return '';
     const text = m[1].trim();
     return /[A-Za-z]/.test(text) && /^[\w%°/·^ +*.,-]+$/.test(text) ? text : '';
+  }
+
+  /**
+   * How a run factorised its iteration matrix I - hJ, from its statistics:
+   * 'refactor' (the sparse LU that keeps its pivots), 'sparse' or 'dense';
+   * null where it formed none (an explicit method, FBDF by GMRES).
+   */
+  function luKind(stats) {
+    if (!stats || !stats.ndecomps) return null;
+    return stats.lu === 'refactor' ? 'refactor' : stats.sparse ? 'sparse' : 'dense';
+  }
+
+  const LU_NAMES = { refactor: 'sparse LU keeping its pivots', sparse: 'sparse LU', dense: 'dense LU' };
+
+  /** luKind's answer as the page and the file say it, or null. */
+  function luName(stats) {
+    return LU_NAMES[luKind(stats)] || null;
   }
 
   /** Column `k` of a row-major matrix of `n` rows and `width` columns. */
@@ -116,8 +134,8 @@
     const n = run.n;
     const width = run.observeNames.length;
     const stats = run.stats || {};
-    // The settings, by name, for the summary table and for `/Settings`.
-    const settings = (model.settings || []).map((s) => [s.name, s.isTable ? s.value : s.value, s.comment]);
+    // The settings, by name, for `/Settings`.
+    const settings = (model.settings || []).map((s) => [s.name, s.value, s.comment]);
     // What the browser shows about the file as a whole: which case it is,
     // where that case comes from, and what solved it. NOT the settings --
     // every one of them is a dataset in /Settings, and repeating them here
@@ -148,7 +166,7 @@
       error_norm: String(solver.norm || 'max'),
       max_order: Number(solver.maxOrder || 5),
       jacobian: solver.jacobianMode === 'numeric' ? 'finite differences' : 'analytic, sparse',
-      iteration_matrix: stats.sparse ? 'sparse LU' : 'dense LU',
+      iteration_matrix: luName(stats) || 'none',
       non_negative: !!solver.nonNegative,
       negative_clamped: !!solver.clamp,
       steps: Number(stats.nsteps || 0),
@@ -310,5 +328,5 @@
     return writeHDF5(resultTree(run, model, opts));
   }
 
-  return { resultTree, resultFile, unitFromComment };
+  return { resultTree, resultFile, unitFromComment, luKind, luName };
 });

@@ -145,6 +145,45 @@ async def run_method(s, method, seconds=90):
     return status
 
 
+# The four states the handler checks the analytic Jacobian at, in its order.
+JACOBIAN_STATES = [
+    'initial state, t = 0',
+    'all species at 1e-6 of the largest, t = 1 h',
+    'all species at 1e-12 of the largest, t = 1 year',
+    'all species at 1e-9 of the largest, t = 100 years',
+]
+
+
+async def check_jacobian(s, where):
+    """Check Jacobian: the handler's verify request, wherever it runs, drawn on
+    the Jacobian tab as one line per state checked."""
+    await s.ev("document.getElementById('facVerify').click()")
+    status = ''
+    for _ in range(120):
+        await asyncio.sleep(0.25)
+        status = await s.ev("document.getElementById('facStatus').textContent")
+        if not isinstance(status, str) or status.startswith(('Jacobian check', 'The check failed')):
+            break
+    check(f'{where}: Check Jacobian finds the analytic Jacobian right', status,
+          'Jacobian check: every resolvable entry agrees with finite differences.')
+    rows = await s.ev(r"""(() => {
+      const h = [...document.querySelectorAll('#facJacInfo h4')]
+        .find((x) => x.textContent === 'Check against finite differences');
+      const out = [];
+      for (let p = h && h.nextElementSibling; p && p.tagName === 'P' && !p.classList.contains('fac-muted');
+        p = p.nextElementSibling) {
+        const m = p.textContent.match(/^(.*): (\d+) resolvable entries compared, (\d+) differ/);
+        out.push(m ? [m[1], +m[2], +m[3]] : p.textContent);
+      }
+      return out;
+    })()""")
+    rows = rows if isinstance(rows, list) else []
+    check('  at the four states, in order', [r[0] if isinstance(r, list) else r for r in rows],
+          JACOBIAN_STATES)
+    check('  each with entries to compare and none differing',
+          [isinstance(r, list) and r[1] > 0 and r[2] == 0 for r in rows], [True] * len(JACOBIAN_STATES))
+
+
 async def main():
     ver = json.load(urllib.request.urlopen(f'http://127.0.0.1:{CDP}/json/version'))
     async with websockets.connect(ver['webSocketDebuggerUrl'], max_size=64 * 1024 * 1024) as bws:
@@ -175,13 +214,14 @@ async def main():
             menu = await s.ev("[...document.getElementById('facMethod').options]"
                               ".map(o => o.value)")
             said = await s.ev("""new Promise((ok) => {
-              const w = new Worker('resources/js/facsimile-worker-entry.js?v=20261006');
+              const w = new Worker('resources/js/facsimile-worker-entry.js?v=20261209');
               w.onmessage = (e) => { ok(e.data.solvers || []); w.terminate(); };
               w.onerror = () => ok(['<<the worker would not start>>']);
               w.postMessage({ type: 'capabilities', id: 1 });
             })""", 30)
             check('the worker can run every solver on the menu',
                   sorted(set(menu) - set(said)), [])
+            await check_jacobian(s, 'worker')
         finally:
             await s.call('Target.closeTarget', {'targetId': tid})
             task.cancel()
@@ -202,6 +242,8 @@ async def main():
             said = await run_method(s, 'ros23')
             check('no worker: Rosenbrock 2-3 is refused like the ports',
                   isinstance(said, str) and 'no background worker' in said.lower(), True)
+            # A check is quick: it runs inline, through the same handler.
+            await check_jacobian(s, 'no worker')
             # If any of the above had actually run inline, the page would have
             # stopped answering and every reply above would say so.
             check('and the page answered throughout',

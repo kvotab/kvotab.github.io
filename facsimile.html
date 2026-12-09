@@ -31,7 +31,7 @@
   </script>
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261031a">
   <link rel="stylesheet" href="./resources/css/kvot-info.css?v=20261031">
-  <link rel="stylesheet" href="./resources/css/facsimile.css?v=20261112">
+  <link rel="stylesheet" href="./resources/css/facsimile.css?v=20261209">
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
 </head>
@@ -430,7 +430,7 @@
           </div>
           <div class="fac-jac">
             <div>
-              <canvas id="facJacCanvas" width="504" height="504" data-on-click="fac:noop"></canvas>
+              <canvas id="facJacCanvas" width="504" height="504"></canvas>
               <div class="fac-jac legend hover" id="facJacHover">&nbsp;</div>
             </div>
             <div class="legend" id="facJacInfo"></div>
@@ -602,18 +602,19 @@ Y2 = , rf = 3.0E7*Y2*Y2</pre>
 
           <h3 id="help-hdf5">Sending a run to the Data Browser</h3>
           <p><em>View in Data Browser</em> on the Charts tab writes the run as an HDF5 file and opens it in the <a href="./rb.html">Data Browser</a> in a second tab. The bytes are handed straight across between the two tabs, so nothing is written to disk and nothing is uploaded. <em>Download HDF5</em> on the Table tab writes the same file, for h5py or anything else that reads HDF5.</p>
-          <p><code>/Settings</code> and <code>/Constants</code> hold the case and what it works out to as a dataset each, carrying its own <code>unit</code> and <code>description</code> — the same two attributes every other dataset in the file has, read the same way from the comment beside the value in the model text. They were attributes on the group to begin with, which read as an empty group in a browser that lists children; then both, which made the group itself a wall of sixty name–value pairs. One dataset each is what a reader can actually open.</p>
+          <p><code>/Settings</code> and <code>/Constants</code> hold the case and what it works out to, a dataset for each setting and each constant, carrying its own <code>unit</code> and <code>description</code> — the same two attributes every other dataset in the file has, read the same way from the comment beside the value in the model text.</p>
           <p>The file carries the run and the case that produced it:</p>
           <table>
             <tr><td><code>/time</code></td><td>the integration clock, in hours, which everything is plotted against</td></tr>
             <tr><td><code>/Results</code></td><td>one series per <code>&lt;OUTPUTS&gt;</code> line, with the unit read off its comment</td></tr>
             <tr><td><code>/Equations</code></td><td>one per <code>&lt;EQUATIONS&gt;</code> line: the rate constants, the Gibbs energies, the corrosion switches</td></tr>
+            <tr><td><code>/Rates</code></td><td>one per reaction that names its net rate</td></tr>
             <tr><td><code>/Species</code></td><td>one per species, in mol/cm³</td></tr>
-            <tr><td><code>/Settings</code>, <code>/Constants</code></td><td>the case, and what it works out to, as attributes</td></tr>
+            <tr><td><code>/Settings</code>, <code>/Constants</code></td><td>the case, and what it works out to, a dataset per setting and per constant</td></tr>
             <tr><td><code>/Model</code></td><td>the model text and the reactions, so the file says what produced it</td></tr>
             <tr><td><code>/Events</code></td><td>when an event fired and what it changed, where the case has one</td></tr>
           </table>
-          <p>Selecting one of the three groups draws all of its series together, which is what the <code>IndexLists</code> attribute on it is for. The writer is a small one (<code>resources/js/kvot-hdf5-write.js</code>), so the page does not have to fetch 4.7 MB of WebAssembly in order to write a few hundred kilobytes; what it writes is read back by h5py in the tests.</p>
+          <p>Selecting <code>/Results</code>, <code>/Equations</code>, <code>/Rates</code> or <code>/Species</code> draws all of its series together, which is what the <code>IndexLists</code> attribute on it is for. The writer is a small one (<code>resources/js/kvot-hdf5-write.js</code>), so the page does not have to fetch 4.7 MB of WebAssembly in order to write a few hundred kilobytes; what it writes is read back by h5py in the tests.</p>
           <p class="muted">Sources: the FACSIMILE model files skbcanister11b/13g/16x.fac and the Python port skbcanister.py of the SKB TR-22-15 study; the built-in solver implements the numerical differentiation formulas of Shampine and Reichelt; thermodynamic data from the CHEMKIN data base (SAND87-8215B).</p>
         </section>
       </main>
@@ -674,19 +675,19 @@ Y2 = , rf = 3.0E7*Y2*Y2</pre>
                          says of it (these three shared with rtm.html)
       facsimile-ui       this page
   -->
-  <script src="./resources/js/facsimile-model.js?v=20261005"></script>
+  <script src="./resources/js/facsimile-model.js?v=20261209"></script>
   <script src="./resources/js/ode-core.js?v=20261123"></script>
-  <script src="./resources/js/facsimile-solver.js?v=20261006"></script>
+  <script src="./resources/js/facsimile-solver.js?v=20261117l"></script>
   <script src="./resources/js/facsimile-default.js?v=20260921a"></script>
   <script src="./resources/js/ode-julia.js?v=20261123"></script>
-  <script src="./resources/js/facsimile-ode-julia.js?v=20261005"></script>
-  <script src="./resources/js/facsimile-worker.js?v=20261005"></script>
+  <script src="./resources/js/facsimile-ode-julia.js?v=20261209"></script>
+  <script src="./resources/js/facsimile-worker.js?v=20261209"></script>
   <script src="./resources/js/kvot-hdf5-write.js?v=20260917"></script>
-  <script src="./resources/js/facsimile-hdf5.js?v=20260917zd"></script>
+  <script src="./resources/js/facsimile-hdf5.js?v=20261209"></script>
   <script src="./resources/js/kvot-info.js?v=20261004a"></script>
   <script src="./resources/js/rb-handoff-send.js?v=20261208"></script>
   <script src="./resources/js/kvot-line-painter.js?v=20261208"></script>
-  <script src="./resources/js/facsimile-solver-panel.js?v=20261208"></script>
-  <script src="./resources/js/facsimile-ui.js?v=20261208"></script>
+  <script src="./resources/js/facsimile-solver-panel.js?v=20261209"></script>
+  <script src="./resources/js/facsimile-ui.js?v=20261209"></script>
 </body>
 </html>

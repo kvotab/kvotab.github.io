@@ -20,9 +20,9 @@
    and a step or ramp contributes 0 across its kink rather than the large
    artefact a finite difference reports there.
 
-   The file runs unchanged in a page, in a Web Worker (imported for effect by
-   facsimile-worker-entry.js, which is a module) and in Node (require); it
-   exposes one global, FacsimileModel.
+   The file runs unchanged in a page, in a Web Worker (by importScripts, in
+   facsimile-worker-entry.js and in rtm.html's two workers) and in Node
+   (require); it exposes one global, FacsimileModel.
    ========================================================================== */
 (function (root, factory) {
   const api = factory();
@@ -279,6 +279,17 @@
 
   const SECTION_RE = /^<\s*([A-Za-z][A-Za-z ]*?)(?:\s+([A-Za-z_][A-Za-z0-9_]*))?\s*>$/;
 
+  /**
+   * The section a line opens, or null for any other line: `name` in upper
+   * case with its spaces collapsed, `arg` the word after it (`<TABLE NAME>`,
+   * `<TIMES h>`) where there is one. facsimile.html's editor reads a text's
+   * sections by this too, so that the page and the compiler agree on them.
+   */
+  function sectionOf(raw) {
+    const m = SECTION_RE.exec(String(raw).trim());
+    return m ? { name: m[1].trim().toUpperCase().replace(/\s+/g, ' '), arg: m[2] } : null;
+  }
+
   /** Strips comments: '#', FACSIMILE's ';' terminator with trailing text, '!!' markers. */
   function stripComment(raw) {
     let line = raw;
@@ -310,22 +321,22 @@
       const trimmed = raw.trim();
       if (!trimmed) return;
       if (trimmed.startsWith('*')) return;              // FACSIMILE comment line
-      const sec = SECTION_RE.exec(trimmed);
+      const sec = sectionOf(trimmed);
       if (sec) {
-        section = sec[1].trim().toUpperCase().replace(/\s+/g, ' ');
+        section = sec.name;
         tableName = null;
         if (section === 'TABLE') {
-          if (!sec[2]) throw new ModelError('A table needs a name: <TABLE NAME>', line);
-          tableName = sec[2];
+          if (!sec.arg) throw new ModelError('A table needs a name: <TABLE NAME>', line);
+          tableName = sec.arg;
           if (model.tables[tableName]) throw new ModelError(`Table "${tableName}" is defined twice`, line);
           model.tables[tableName] = { name: tableName, x: [], y: [], line };
         } else if (section === 'TIMES') {
-          const unit = (sec[2] || 's').toLowerCase();
+          const unit = (sec.arg || 's').toLowerCase();
           if (!TIME_UNITS[unit]) {
-            throw new ModelError(`<TIMES ${sec[2]}>: the unit must be one of ${Object.keys(TIME_UNITS).join(', ')}`, line);
+            throw new ModelError(`<TIMES ${sec.arg}>: the unit must be one of ${Object.keys(TIME_UNITS).join(', ')}`, line);
           }
           model.timeUnit = unit;
-        } else if (sec[2]) {
+        } else if (sec.arg) {
           throw new ModelError(`Section <${section}> does not take a name`, line);
         }
         return;
@@ -380,7 +391,9 @@
           break;
         }
         case 'TIMES':
-          model.times.push(...parseTimesLine(code, line));
+          // A loop, not a spread: a range of 200,000 times would be as many
+          // arguments to one call, past what the stack holds.
+          for (const t of parseTimesLine(code, line)) model.times.push(t);
           break;
         case 'ALGEBRAIC': {
           // NAME : expression -- vary NAME to hold expression at zero.
@@ -2142,5 +2155,5 @@
     return { checked, discrepancies, outsidePattern: outside, nnz: model.nnz };
   }
 
-  return { compile, parseModelText, parseExpression, ModelError, interpTable, slopeTable, FUNCTIONS, evalAst };
+  return { compile, parseModelText, parseExpression, sectionOf, ModelError, interpTable, slopeTable, FUNCTIONS, evalAst };
 });

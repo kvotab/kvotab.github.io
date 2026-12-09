@@ -219,7 +219,11 @@ Download Excel is pressed and its file caught on the disk (downloads go to a
 temporary folder): the workbook has the SETTINGS, DATA and STATES sheets and a
 row for every solver step under the headings. Until 2026-10-04 the button
 built the workbook and never handed it over, so it did nothing at all, and
-nothing here pressed it.
+nothing here pressed it. Its SETTINGS sheet is the run's, as the HDF5 file is:
+a tolerance typed after the run is not the one the sheet records (until
+2026-12-09 the sheet took the panel as it stood at the click). Reset is
+checked to put every solver setting back to its default, the per-species box
+and the advanced ones included, after a few are set otherwise.
 
 The lower end of a log time axis is checked there too. Left to the data it
 starts at the first stored point, a fraction of a second on this model, so
@@ -377,6 +381,11 @@ import list moved on while its own URL did not is served from cache and the
 page offers solvers the worker has never heard of. The page now asks the worker
 what it can run as soon as it starts.
 
+Check Jacobian is pressed in both places too: the handler's check of the
+analytic Jacobian against finite differences, at the four states it takes,
+each with entries to compare and none differing, as the Jacobian tab shows it.
+Nothing else reaches that request, in the worker or inline.
+
 ## What was removed, and why
 
 `ode23s`, and SciPy's `BDF`, `Radau` and `LSODA` through Pyodide, were on the
@@ -499,6 +508,16 @@ corrosion fluxes it reports are now multiples of the reactions' own named
 rates rather than a second copy of the rate laws, and that they still equal
 what those rate laws gave.
 
+The final group is on three things the page and its files say. A section line
+is read by `FacsimileModel.sectionOf`, which the page's editor and its
+settings panel use as well, so the three agree on what a section is. A
+`<TIMES>` range of 200,000 times is read whole: it was pushed as the
+arguments of one call, past what the stack holds ("Maximum call stack size
+exceeded"). And which LU factorised the iteration matrix is named the same way
+by the page and the HDF5 file (`FacsimileHDF5.luKind`, `luName`): the file
+called the LU that keeps its pivots plain "sparse LU", and a run of an
+explicit method, which forms no matrix, "dense LU".
+
 A group after it is about runs with many events, and each check in it failed
 before 2026-09-25. A run may apply up to `FacsimileODE.MAX_EVENTS` (10000)
 events, and one that needs more stops with an error that says so and hands
@@ -540,7 +559,8 @@ It solves a case (`node run.js --h5 <path>` writes the same file the page hands
 over), opens it with h5py, and checks the structure, the attributes and the
 numbers -- including two things the file has to be internally consistent about:
 `/Results/TIMH` is `/time` exactly, and `/Results/O2MOL` is `/Species/O2` times
-the free volume in `/Constants`.
+the free volume in `/Constants`. The root's `iteration_matrix` is checked
+against the LU the run reports on its own line of `run.js`.
 
 `test-ui.py` covers the other end of it: it clicks *View in Data Browser*, waits
 for the status line to say the file is open, then attaches to the tab that

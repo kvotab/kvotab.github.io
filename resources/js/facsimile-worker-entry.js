@@ -8,8 +8,9 @@
    the page down to running on its own thread when they would not. Nothing
    here needs one.
 
-   The files below are ordinary scripts that each leave one object on the
-   global, brought in for that effect in dependency order.
+   The files below are ordinary scripts that each leave one name on the
+   global (facsimile-worker.js its handler), brought in for that effect in
+   dependency order.
 
    Version stamps: bump this file's OWN stamp, in facsimile-ui.js, whenever the
    list below changes. A Worker does not inherit the page's cache-busting, so
@@ -19,12 +20,12 @@
    that.
    ========================================================================== */
 importScripts(
-  './facsimile-model.js?v=20261005',
+  './facsimile-model.js?v=20261209',
   './ode-core.js?v=20261123',
-  './facsimile-solver.js?v=20261006',
+  './facsimile-solver.js?v=20261117l',
   './ode-julia.js?v=20261123',
-  './facsimile-ode-julia.js?v=20261005',
-  './facsimile-worker.js?v=20261005',
+  './facsimile-ode-julia.js?v=20261209',
+  './facsimile-worker.js?v=20261209',
 );
 
 self.onmessage = (ev) => self.handleFacsimileMessage(

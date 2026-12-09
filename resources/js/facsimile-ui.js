@@ -5,9 +5,9 @@
    facsimile-worker.js in a Web Worker; when a Worker cannot be created (the
    page opened from file://) the same handler runs inline.
    ========================================================================== */
-/* global KVOT, Plotly, XlsxWriter, registerActions, reportFailure, notifyUser, kvotEscapeHtml, kvotCsvCell,
-          kvotFormatBytes, FACSIMILE_DEFAULT_MODEL, FACSIMILE_PRESETS, FacsimileHDF5, handleFacsimileMessage,
-          KvotInfo */
+/* global Plotly, JSZip, XlsxWriter, registerActions, reportFailure, notifyUser, kvotEscapeHtml, kvotCsvCell,
+          kvotFormatBytes, FACSIMILE_DEFAULT_MODEL, FACSIMILE_PRESETS, FacsimileModel, FacsimileODE, FacsimileOdeJulia,
+          FacsimileHDF5, FacsimileSolverPanel, KvotLinePainter, RbHandoff, KvotInfo, handleFacsimileMessage */
 (function () {
   'use strict';
 
@@ -17,28 +17,33 @@
   // an entry whose imports changed while its own URL did not is served from
   // cache with the old import list, and the symptom is a solver that the page
   // offers and the worker has never heard of.
-  const WORKER_URL = 'resources/js/facsimile-worker-entry.js?v=20261123';
+  const WORKER_URL = 'resources/js/facsimile-worker-entry.js?v=20261209';
   const YEAR_S = 365.25 * 86400;
 
   const $ = (id) => document.getElementById(id);
   const esc = (v) => kvotEscapeHtml(v);
+  // What a run's HDF5 file and this page both say of it: the unit a comment
+  // gives, and which LU factorised the iteration matrix.
+  const { unitFromComment, luKind, luName } = FacsimileHDF5;
 
   /* ---------------------------------------------------------------------
      State
      --------------------------------------------------------------------- */
+  /** The solver's settings on a first visit, and after Reset. */
+  const SOLVER_DEFAULTS = Object.freeze({
+    method: 'ndf', bdf: false, rtol: '1e-5', atol: '1e-30', atolSpecies: '', norm: 'max',
+    maxOrder: 5, minOrder: 1, hmaxYears: '0', h0Years: '0', normControl: false,
+    matrix: 'auto', jacobianMode: 'analytic',
+    kappa: '1e-3', maxJacAge: '20', maxSteps: '2000000', belowTolRun: '5',
+    // The stall test off, and the engine's own store size.
+    stagnationTol: '0', maxPoints: '20000',
+    autoAtol: false, smoothEst: true, clamp: true, nonNegative: true,
+  });
+
   const state = {
     text: FACSIMILE_DEFAULT_MODEL,
     presetId: '13g',
-    solver: {
-      method: 'ndf', bdf: false, rtol: '1e-5', atol: '1e-30', atolSpecies: '', norm: 'max',
-      maxOrder: 5, minOrder: 1, hmaxYears: '0', h0Years: '0', normControl: false,
-      matrix: 'auto', jacobianMode: 'analytic',
-      kappa: '1e-3', maxJacAge: '20', maxSteps: '2000000', belowTolRun: '5',
-      // rtm.html's two, which this page now offers too: left off, and the
-      // engine's own store size.
-      stagnationTol: '0', maxPoints: '20000',
-      autoAtol: false, smoothEst: true, clamp: true, nonNegative: true,
-    },
+    solver: { ...SOLVER_DEFAULTS },
     syntax: true,            // colour the model text in the editor
     compiled: null,          // summary from the worker
     compileError: null,
@@ -46,7 +51,6 @@
     ran: null,               // the model, settings and text that result came from
     running: false,
     verify: null,
-    textDirty: false,
     sideWidth: null,         // px, when the reader has dragged the panel
     sections: {},            // which of the panel's sections are open
   };
@@ -59,16 +63,22 @@
     return `${str.length.toString(36)}-${h.toString(36)}`;
   }
 
-  /** The <SETTINGS> lines of a text, as name -> the value as written. */
-  function settingsOf(text) {
+  /** The section a line of model text opens, by name, as the compiler reads it; null for any other line. */
+  function sectionName(raw) {
+    const sec = FacsimileModel.sectionOf(raw);
+    return sec && sec.name;
+  }
+
+  /** The <SETTINGS> lines of a text, in order: name -> { value as written, comment }. */
+  function settingLines(text) {
     const out = new Map();
     let inSettings = false;
     for (const raw of String(text).split('\n')) {
-      const section = /^<\s*([A-Za-z][A-Za-z ]*?)(?:\s+[A-Za-z_][A-Za-z0-9_]*)?\s*>$/.exec(raw.trim());
-      if (section) { inSettings = section[1].trim().toUpperCase() === 'SETTINGS'; continue; }
+      const section = sectionName(raw);
+      if (section) { inSettings = section === 'SETTINGS'; continue; }
       if (!inSettings) continue;
-      const m = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([^#]*?)\s*(?:#.*)?$/.exec(raw);
-      if (m) out.set(m[1], m[2].trim());
+      const m = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([^#]*?)\s*(?:#\s*(.*?))?\s*$/.exec(raw);
+      if (m) out.set(m[1], { value: m[2].trim(), comment: (m[3] || '').trim() });
     }
     return out;
   }
@@ -85,8 +95,8 @@
     const kept = [];
     let inSettings = false;
     for (const raw of String(text).split('\n')) {
-      const section = /^<\s*([A-Za-z][A-Za-z ]*?)(?:\s+[A-Za-z_][A-Za-z0-9_]*)?\s*>$/.exec(raw.trim());
-      if (section) { inSettings = section[1].trim().toUpperCase() === 'SETTINGS'; }
+      const section = sectionName(raw);
+      if (section) inSettings = section === 'SETTINGS';
       if (!inSettings) kept.push(raw);
     }
     return kept.join('\n');
@@ -126,7 +136,7 @@
       return;
     }
     let next = FACSIMILE_DEFAULT_MODEL;
-    for (const [name, value] of settingsOf(state.text)) {
+    for (const [name, { value }] of settingLines(state.text)) {
       const t = textWithSetting(next, name, value);
       if (t !== null) next = t;
     }
@@ -248,7 +258,7 @@
     ensureWorker();
     msg.id = nextId++;
     return new Promise((resolve, reject) => {
-      pending.set(msg.id, { resolve, reject, onProgress, request: msg });
+      pending.set(msg.id, { resolve, reject, onProgress });
       if (worker) worker.postMessage(msg);
       else {
         // Inline: the handler replies synchronously through dispatch.
@@ -304,8 +314,8 @@
     const line = new RegExp(`^(\\s*${name}\\s*=\\s*)([^#]*?)(\\s*(?:#.*)?)$`);
     let inSettings = false;
     for (let i = 0; i < lines.length; i++) {
-      const section = /^<\s*([A-Za-z][A-Za-z ]*?)(?:\s+[A-Za-z_][A-Za-z0-9_]*)?\s*>$/.exec(lines[i].trim());
-      if (section) { inSettings = section[1].trim().toUpperCase() === 'SETTINGS'; continue; }
+      const section = sectionName(lines[i]);
+      if (section) { inSettings = section === 'SETTINGS'; continue; }
       if (!inSettings) continue;
       const m = line.exec(lines[i]);
       if (!m) continue;
@@ -453,7 +463,7 @@
     and named, and what a method is called in prose: facsimile-solver-panel.js,
     which rtm.html's panel shares.
   */
-  const { optionsFor, readsBdf } = FacsimileSolverPanel;
+  const { optionsFor, readsBdf, isPort, listOf } = FacsimileSolverPanel;
 
   /**
    * Show only the settings the chosen method actually reads, and name the
@@ -476,12 +486,6 @@
     return FacsimileSolverPanel.methodLabel($('facMethod'), $('facBdf'));
   }
 
-  /** "a", "a and b", "a, b and c" -- or "a, b or c" when asked. */
-  function listOf(items, conjunction = 'and') {
-    if (items.length === 1) return items[0];
-    return `${items.slice(0, -1).join(', ')} ${conjunction} ${items[items.length - 1]}`;
-  }
-
   function writeSolverControls() {
     const s = state.solver;
     // A visit from before ode23s and SciPy's were taken off the menu has one
@@ -502,21 +506,21 @@
     $('facBdf').checked = !!s.bdf;
     $('facRtol').value = s.rtol;
     $('facAtol').value = s.atol;
-    $('facAtolSpecies').value = s.atolSpecies || '';
+    $('facAtolSpecies').value = s.atolSpecies;
     $('facNorm').value = s.norm;
     $('facNormControl').checked = !!s.normControl;
     $('facMaxOrder').value = String(s.maxOrder);
-    $('facMinOrder').value = String(s.minOrder ?? 1);
+    $('facMinOrder').value = String(s.minOrder);
     $('facHmax').value = s.hmaxYears;
-    $('facH0').value = s.h0Years ?? '0';
+    $('facH0').value = s.h0Years;
     $('facMatrix').value = s.matrix;
     $('facJacobian').value = s.jacobianMode;
-    $('facKappa').value = s.kappa ?? '1e-3';
-    $('facJacAge').value = s.maxJacAge ?? '20';
-    $('facMaxSteps').value = s.maxSteps ?? '2000000';
-    $('facBelowTol').value = s.belowTolRun ?? '5';
-    $('facStagnation').value = s.stagnationTol ?? '0';
-    $('facMaxPoints').value = s.maxPoints ?? '20000';
+    $('facKappa').value = s.kappa;
+    $('facJacAge').value = s.maxJacAge;
+    $('facMaxSteps').value = s.maxSteps;
+    $('facBelowTol').value = s.belowTolRun;
+    $('facStagnation').value = s.stagnationTol;
+    $('facMaxPoints').value = s.maxPoints;
     $('facAutoAtol').checked = !!s.autoAtol;
     $('facSmoothEst').checked = s.smoothEst !== false;
     $('facClamp').checked = !!s.clamp;
@@ -531,13 +535,6 @@
     el.className = 'fac-status' + (tone === 'error' ? ' error' : tone === 'ok' ? ' ok' : '');
   }
   /**
-   * The progress bar: how far, and whether anything is happening.
-   *
-   * `null` puts it away. Any other value shows it, moving the stripes -- the
-   * fill alone is not enough, because a stiff case spends its first seconds
-   * at a fraction that rounds to zero.
-   */
-  /**
    * The bar, as the share of the simulated time already solved.
    *
    * Never narrower than a sliver while a run is going on. The fill carries the
@@ -549,6 +546,13 @@
    */
   const PROGRESS_MIN = 1.5;
 
+  /**
+   * The progress bar: how far, and whether anything is happening.
+   *
+   * `null` puts it away. Any other value shows it, moving the stripes -- the
+   * fill alone is not enough, because a stiff case spends its first seconds
+   * at a fraction that rounds to zero.
+   */
   function setProgress(frac) {
     const bar = $('facProgress');
     if (frac == null) { bar.hidden = true; bar.classList.remove('working'); return; }
@@ -564,7 +568,6 @@
 
   /** Between these the settings still fit and the charts still have a page. */
   const SIDE_MIN = 260;
-  const SIDE_DEFAULT = 340;
   const sideMax = () => Math.max(SIDE_MIN, document.querySelector('.fac').getBoundingClientRect().width * 0.6);
 
   function applySideWidth(px) {
@@ -840,7 +843,7 @@
     const code = cut < 0 ? raw : raw.slice(0, cut);
     const comment = cut < 0 ? '' : raw.slice(cut);
     const keywords = HL_KEYWORDS[section] || null;
-    const fns = typeof FacsimileModel !== 'undefined' ? FacsimileModel.FUNCTIONS : {};
+    const fns = FacsimileModel.FUNCTIONS;
     let html = '';
     HL_TOKEN.lastIndex = 0;
     let m;
@@ -874,8 +877,7 @@
     const secs = new Array(lines.length);
     let section = '';
     for (let i = 0; i < lines.length; i += 1) {
-      const sec = /^\s*<\s*([A-Za-z][A-Za-z ]*?)(?:\s+[A-Za-z_][A-Za-z0-9_]*)?\s*>\s*$/.exec(lines[i]);
-      if (sec) section = sec[1].trim().toUpperCase().replace(/\s+/g, ' ');
+      section = sectionName(lines[i]) || section;
       secs[i] = section;
     }
     return secs;
@@ -941,13 +943,8 @@
     // recompiles before it runs and resolves them against that compilation, so
     // a species list edited since the last compile cannot silently shift which
     // species a tolerance lands on.
-    const { values: atolSpecies, errors } = FacsimileODE.parseSpeciesTolerances(s.atolSpecies);
-    if (errors.length) throw new Error(`Per-species absolute tolerance: ${errors[0]}`);
-    const unknown = unknownSpecies(atolSpecies);
-    if (unknown.length) {
-      throw new Error(`Per-species absolute tolerance: this model has no species called ${
-        unknown.map((u) => `"${u}"`).join(', ')}`);
-    }
+    const { values: atolSpecies, complaint } = readAtolSpecies(s.atolSpecies);
+    if (complaint) throw new Error(complaint);
     const hmaxYears = Number(s.hmaxYears || 0);
     if (!(hmaxYears >= 0)) throw new Error('The maximum step must be a non-negative number of years');
     const h0Years = Number(s.h0Years || 0);
@@ -965,9 +962,9 @@
     if (!(belowTolRun >= 0)) {
       throw new Error('Accepting failing steps must be a count of zero or more');
     }
-    const stagnationTol = Number(s.stagnationTol ?? 0);
+    const stagnationTol = Number(s.stagnationTol);
     if (!(stagnationTol >= 0 && stagnationTol <= 1)) throw new Error('The stall tolerance must be a number from 0 to 1');
-    const maxPoints = Math.round(Number(s.maxPoints ?? 20000));
+    const maxPoints = Math.round(Number(s.maxPoints));
     if (!(maxPoints >= 1000)) throw new Error('Points kept must be at least 1000');
     const minOrder = Math.min(s.minOrder, s.maxOrder);
     return {
@@ -981,25 +978,33 @@
   }
 
   /**
+   * The per-species box's text read: the tolerances by species, and the first
+   * thing wrong with it, in a sentence without its full stop ('' when nothing
+   * is). Only the first: a list of them, rewritten on every keystroke, is
+   * noise -- and fixing the first usually fixes the rest.
+   */
+  function readAtolSpecies(text) {
+    const { values, errors } = FacsimileODE.parseSpeciesTolerances(text);
+    if (errors.length) return { values, complaint: `Per-species absolute tolerance, ${errors[0]}` };
+    const unknown = unknownSpecies(values);
+    return {
+      values,
+      complaint: unknown.length
+        ? `Per-species absolute tolerance: this model has no species called ${unknown.map((u) => `"${u}"`).join(', ')}`
+        : '',
+    };
+  }
+
+  /**
    * Read the per-species box, redden it if it cannot be used, and say why.
-   *
-   * Only the first complaint is reported. A list of them, rewritten on every
-   * keystroke, is noise -- and fixing the first usually fixes the rest.
    *
    * @returns {string} the complaint, or '' when the box is usable
    */
   function checkAtolSpecies() {
     const box = $('facAtolSpecies');
-    const { values, errors } = FacsimileODE.parseSpeciesTolerances(box.value);
-    const unknown = errors.length ? [] : unknownSpecies(values);
-    const complaint = errors.length
-      ? `Per-species absolute tolerance, ${errors[0]}.`
-      : (unknown.length
-        ? `Per-species absolute tolerance: this model has no species called ${
-          unknown.map((u) => `"${u}"`).join(', ')}.`
-        : '');
+    const { complaint } = readAtolSpecies(box.value);
     box.classList.toggle('bad', !!complaint);
-    return complaint;
+    return complaint && `${complaint}.`;
   }
 
   /**
@@ -1041,8 +1046,7 @@
     // Where the run would happen first, because that explains the refusal
     // usefully; the stale-copy message is the fallback for a worker that is
     // missing something for a reason the placement does not account for.
-    const quick = method === 'ndf'
-      || (typeof FacsimileOdeJulia !== 'undefined' && FacsimileOdeJulia.quick(method));
+    const quick = method === 'ndf' || FacsimileOdeJulia.quick(method);
     if (!quick && workerKind !== 'worker') {
       return `${methodLabel()} can run for minutes on this model, and `
         + `there is nowhere to run it but the page itself. ${INLINE_NOTE} Use NDF or Auto.`;
@@ -1134,13 +1138,18 @@
         }
       }
     } finally {
-      state.running = false;
-      $('facRun').disabled = false;
-      $('facVerify').disabled = false;
-      $('facStop').disabled = true;
-      setProgress(null);
+      setIdle();
       if (compileWanted) { compileWanted = false; scheduleCompile(50); }
     }
+  }
+
+  /** The buttons and the bar as they are while nothing runs. */
+  function setIdle() {
+    state.running = false;
+    $('facRun').disabled = false;
+    $('facVerify').disabled = false;
+    $('facStop').disabled = true;
+    setProgress(null);
   }
 
   function statsHtml(st, events) {
@@ -1154,10 +1163,11 @@
       : ` ${st.points ? st.points.toLocaleString() : ''} points`;
     const methods = methodSteps(st);
     // An explicit method, and FBDF by GMRES, factorise nothing.
-    const matrix = !st.ndecomps
+    const lu = luKind(st);
+    const matrix = !lu
       ? '.<br>Iteration matrix I − hJ: <b>none formed</b>'
-      : `.<br>Iteration matrix I − hJ: <b>${st.lu === 'refactor' ? 'sparse LU keeping its pivots' : st.sparse ? 'sparse LU' : 'dense LU'}</b>`
-        + (st.lu === 'refactor'
+      : `.<br>Iteration matrix I − hJ: <b>${luName(st)}</b>`
+        + (lu === 'refactor'
           ? ` (${st.fill} entries against ${st.n * st.n} dense, ${st.ordering} order; the pivots were chosen again ${st.repivots} time${st.repivots === 1 ? '' : 's'}${st.fallbacks ? `, and ${st.fallbacks} factorisation${st.fallbacks === 1 ? '' : 's'} went to the dense LU` : ''})`
           : st.fill != null ? ` (the sparse factor has ${st.fill} entries against ${st.n * st.n} dense${st.ordering ? `, ${st.ordering} ordering` : ''})` : '');
     return `<b>${st.solver}</b>: ${st.nsteps.toLocaleString()} steps (${st.nfailed.toLocaleString()} rejected),`
@@ -1194,11 +1204,7 @@
   function stop() {
     if (!state.running) return;
     restartWorker();
-    state.running = false;
-    $('facRun').disabled = false;
-    $('facVerify').disabled = false;
-    $('facStop').disabled = true;
-    setProgress(null);
+    setIdle();
     setStatus('Stopped.', 'info');
   }
 
@@ -1211,6 +1217,15 @@
   /* ---------------------------------------------------------------------
      Results: accessors
      --------------------------------------------------------------------- */
+  /*
+    A series is an output or an equation by its own name, and a species as
+    `[state] NAME`: the tag keeps the state apart in the one list of names.
+  */
+  const STATE_TAG = '[state] ';
+  const stateSeries = (sp) => STATE_TAG + sp;
+  /** What a series is called in the list: a species without its tag. */
+  const seriesShortName = (name) => (name.startsWith(STATE_TAG) ? name.slice(STATE_TAG.length) : name);
+
   /**
    * One named series, from the solver's own steps or from the output grid.
    *
@@ -1229,7 +1244,7 @@
       for (let i = 0; i < d.n; i++) out[i] = d.observed[i * w + k];
       return out;
     }
-    const sp = r.species.indexOf(name.replace(/^\[state\] /, ''));
+    const sp = r.species.indexOf(seriesShortName(name));
     if (sp >= 0) {
       const out = new Float64Array(d.n);
       const w = r.nspecies;
@@ -1256,11 +1271,6 @@
     if (!r) return null;
     return wantsGrid() ? r.grid : r;
   }
-  function seriesNames() {
-    const r = state.result || (state.compiled && { observeNames: state.compiled.observeNames, species: state.compiled.species });
-    if (!r) return [];
-    return [...r.observeNames, ...r.species.map((s) => `[state] ${s}`)];
-  }
 
   /**
    * The unit of one series, or '' when the model does not say.
@@ -1271,20 +1281,19 @@
    * uses for its `unit` attributes, so the two cannot drift apart.
    */
   function seriesUnit(name) {
-    if (name.startsWith('[state] ')) {
+    if (name.startsWith(STATE_TAG)) {
       // An algebraic variable is whatever its constraint makes it, so its
       // unit comes off that line's comment rather than being assumed.
-      const bare = name.slice(8);
+      const bare = seriesShortName(name);
       const alg = ((state.compiled && state.compiled.algebraic) || []).find((a) => a.name === bare);
-      if (alg) return typeof FacsimileHDF5 !== 'undefined' ? FacsimileHDF5.unitFromComment(alg.comment) : '';
-      return 'mol/cm³';
+      return alg ? unitFromComment(alg.comment) : 'mol/cm³';
     }
     const model = state.compiled;
-    if (!model || typeof FacsimileHDF5 === 'undefined') return '';
+    if (!model) return '';
     const entry = (model.outputs || []).find((o) => o.name === name)
       || (model.equations || []).find((e) => e.name === name)
       || (model.rates || []).find((x) => x.name === name);
-    return entry ? FacsimileHDF5.unitFromComment(entry.comment) : '';
+    return entry ? unitFromComment(entry.comment) : '';
   }
 
   /** `NAME (unit)`, or just the name when there is no unit to give. */
@@ -1411,6 +1420,10 @@
     const logY = $('facLogY').checked;
     const note = $('facChartNote');
     note.textContent = r.partialFailure ? `Partial result: ${r.partialFailure}` : `${r.n} points.`;
+    /** A chart's add(name, column, axis, factor): a line against the chosen x, none for a column the run lacks. */
+    const adder = (traces) => (name, col, axis, factor = 1) => {
+      if (col) traces.push({ name, ...xy(X, factor === 1 ? col : scaled(col, factor), x.log, x.min), mode: 'lines', yaxis: axis });
+    };
 
     // 1. temperature, pressure x100, dose rate against years (linear)
     {
@@ -1433,11 +1446,13 @@
     // 2. water, RH, oxygen, corrosion rates
     {
       const traces = [];
-      const add = (name, col, axis, factor = 1) => { if (col) traces.push({ name, ...xy(X, factor === 1 ? col : scaled(col, factor), x.log, x.min), mode: 'lines', yaxis: axis }); };
+      const add = adder(traces);
       add('total water (g)', column('H2OTOTAL'), 'y');
       add('liquid water (g)', column('H2OMASSL'), 'y');
+      // Drawn once any has come out. Not Math.max(...added): a run keeps as
+      // many points as asked, and past some 125,000 that overflows the stack.
       const added = column('H2OADDED');
-      if (added && Math.max(...added) > 0) add('released from rods (g)', added, 'y');
+      if (added && added.some((g) => g > 0)) add('released from rods (g)', added, 'y');
       add('relative humidity (%)', column('H2ORH'), 'y', 100);
       add('O₂ (mol)', column('O2MOL'), 'y2');
       add('oxic corrosion, O₂ used (mol cm⁻³ s⁻¹)', column('dDUMO2'), 'y2');
@@ -1454,7 +1469,7 @@
     // 3. species amounts
     {
       const traces = [];
-      const add = (name, col, axis, factor = 1) => { if (col) traces.push({ name, ...xy(X, factor === 1 ? col : scaled(col, factor), x.log, x.min), mode: 'lines', yaxis: axis }); };
+      const add = adder(traces);
       add('HNO₃', column('HNO3MOL'), 'y');
       add('HNO₂', column('HNO2MOL'), 'y');
       add('NH₃', column('NH3MOL'), 'y');
@@ -1520,22 +1535,15 @@
     Object.assign(layout, eventShapes(x.name));
     Plotly.react(plot, traces, layout, PLOT_CONFIG);
   }
-  /** What a series is called in the list: species lose the `[state] ` tag. */
-  function seriesShortName(name) {
-    return name.startsWith('[state] ') ? name.slice(8) : name;
-  }
-
   /**
-   * The series, in three groups.
+   * The series by kind: the outputs the model was written to report, the
+   * equations behind them, the reactions' named rates, and the state itself,
+   * its species apart from its algebraic variables.
    *
-   * A hundred and thirty names in one wrapping list is a wall: the outputs the
-   * model was written to report, the equations behind them and the state
-   * itself all read alike, and nothing says which is which. They are three
-   * different kinds of thing and the list says so.
+   * A hundred and thirty names in one wrapping list is a wall: they all read
+   * alike, and nothing says which is which. They are different kinds of thing
+   * and the list says so.
    */
-  /** The observable names of a result or a freshly compiled model. */
-  function observed0(r) { return r.observeNames || []; }
-
   function seriesGroups() {
     const r = state.result || (state.compiled
       && { observeNames: state.compiled.observeNames, species: state.compiled.species });
@@ -1547,13 +1555,14 @@
     // An algebraic variable is a state variable, but it is not a species and
     // is not integrated: what the solver does with it is solve for it.
     const isAlgebraic = new Set((model && model.algebraicNames) || []);
-    const state0 = (r.species || []);
+    const observed = r.observeNames || [];
+    const state0 = r.species || [];
     return [
-      ['Outputs', observed0(r).filter((n) => !isEquation.has(n) && !isRate.has(n))],
-      ['Equations', observed0(r).filter((n) => isEquation.has(n))],
-      ['Reaction rates', observed0(r).filter((n) => isRate.has(n))],
-      ['Species', state0.filter((sp) => !isAlgebraic.has(sp)).map((sp) => `[state] ${sp}`)],
-      ['Algebraic', state0.filter((sp) => isAlgebraic.has(sp)).map((sp) => `[state] ${sp}`)],
+      ['Outputs', observed.filter((n) => !isEquation.has(n) && !isRate.has(n))],
+      ['Equations', observed.filter((n) => isEquation.has(n))],
+      ['Reaction rates', observed.filter((n) => isRate.has(n))],
+      ['Species', state0.filter((sp) => !isAlgebraic.has(sp)).map(stateSeries)],
+      ['Algebraic', state0.filter((sp) => isAlgebraic.has(sp)).map(stateSeries)],
     ].filter(([, list]) => list.length);
   }
 
@@ -1618,7 +1627,7 @@
     const r = state.result;
     const mode = $('facTableCols').value;
     const outputs = r.observeNames;
-    const species = r.species.map((s) => `[state] ${s}`);
+    const species = r.species.map(stateSeries);
     if (mode === 'species') return ['TIMH', ...species];
     if (mode === 'all') return [...outputs, ...species];
     return outputs;
@@ -1716,28 +1725,27 @@
     if (typeof XlsxWriter === 'undefined' || typeof JSZip === 'undefined') { notifyUser('The Excel writer did not load; use CSV instead.'); return; }
     try {
       const xlsx = new XlsxWriter(`${fileStem()}.xlsx`);
-      const settings = (state.compiled ? state.compiled.settings : []).map((s) => [s.name, s.isTable ? s.value : Number(s.value), s.comment || '']);
-      const s = state.solver;
+      // The case and the solver as they were run, as the HDF5 file has them:
+      // the panel and the text may have been changed since.
+      const { model, solver: s, scenario } = state.ran;
+      const preset = FACSIMILE_PRESETS.find((x) => x.id === scenario);
+      const settings = model.settings.map((x) => [x.name, x.isTable ? x.value : Number(x.value), x.comment || '']);
       settings.push(['METHOD', s.method, 'Solver'],
         ...(readsBdf(s.method) ? [['BDF', s.bdf ? 'TRUE' : 'FALSE', 'BDF formulas: every κ of the NDF zero']] : []),
-        ['RTOL', Number(s.rtol), 'Relative tolerance'], ['ATOL', Number(s.atol), 'Absolute tolerance (mol/cm3)'],
-        ['ATOLSPECIES', (s.atolSpecies || '').replace(/\s*\n\s*/g, '; ').trim(), 'Per-species absolute tolerance'],
+        ['RTOL', s.rtol, 'Relative tolerance'], ['ATOL', s.atol, 'Absolute tolerance (mol/cm3)'],
+        ['ATOLSPECIES', Object.entries(s.atolSpecies).map(([k, v]) => `${k}=${v}`).join('; '), 'Per-species absolute tolerance'],
         ['NORM', s.norm, 'Error norm'],
-        ['SCENARIO', state.presetId || 'custom', 'Scenario'],
-        ['REFERENCE', (FACSIMILE_PRESETS.find((x) => x.id === state.presetId) || {}).reference || '', 'Where the case is defined'],
+        ['SCENARIO', scenario, 'Scenario'],
+        ['REFERENCE', (preset && preset.reference) || '', 'Where the case is defined'],
         ['DATE', new Date().toISOString(), 'Time of simulation'], ['SIMULATIONTIME', r.seconds ?? '', 'Seconds'],
         ['ROWS', wantsGrid() ? 'output times' : 'solver steps', 'What the DATA and STATES sheets hold']);
-      if (r.stats) settings.push(['STEPS', r.stats.nsteps, 'Accepted steps'], ['MATRIX', r.stats.lu || (r.stats.sparse ? 'sparse' : 'dense'), 'Iteration matrix']);
+      if (r.stats) settings.push(['STEPS', r.stats.nsteps, 'Accepted steps'], ['MATRIX', luKind(r.stats) || 'none', 'Iteration matrix']);
       xlsx.writeData(settings, 'SETTINGS', { header: ['SETTING', 'VALUE', 'DESCRIPTION'] });
       const src = tableSource();
-      const outCols = r.observeNames.map((c) => column(c, src));
-      const dataRows = [];
-      for (let i = 0; i < src.n; i++) dataRows.push([src.t[i], ...outCols.map((col) => col[i])]);
-      xlsx.writeData(dataRows, 'DATA', { header: ['TIMS', ...r.observeNames] });
-      const spCols = r.species.map((sp) => column(`[state] ${sp}`, src));
-      const stateRows = [];
-      for (let i = 0; i < src.n; i++) stateRows.push([src.t[i], ...spCols.map((col) => col[i])]);
-      xlsx.writeData(stateRows, 'STATES', { header: ['TIME', ...r.species] });
+      // A sheet's rows: the time, then each column, at every row of src.
+      const rowsOf = (cols) => Array.from({ length: src.n }, (_, i) => [src.t[i], ...cols.map((col) => col[i])]);
+      xlsx.writeData(rowsOf(r.observeNames.map((c) => column(c, src))), 'DATA', { header: ['TIMS', ...r.observeNames] });
+      xlsx.writeData(rowsOf(r.species.map((sp) => column(stateSeries(sp), src))), 'STATES', { header: ['TIME', ...r.species] });
       // save() only builds the file; handing it over is the page's to do.
       downloadBlob(await xlsx.save(), `${fileStem()}.xlsx`);
     } catch (e) {
@@ -1751,7 +1759,7 @@
 
   /** The run as HDF5 bytes, described by the model that produced it. */
   function buildHdf5() {
-    const ran = state.ran || { model: state.compiled, solver: {}, text: state.text, scenario: state.presetId || 'custom' };
+    const ran = state.ran;
     const preset = FACSIMILE_PRESETS.find((x) => x.id === ran.scenario);
     return FacsimileHDF5.resultFile(state.result, ran.model, {
       scenario: ran.scenario, reference: preset ? preset.reference : '',
@@ -1834,9 +1842,11 @@
     const st = state.result && state.result.stats;
     let html = `<p><b>${n} × ${n}</b> matrix, <b>${m.nnz}</b> structurally non-zero entries (${(100 * m.density).toFixed(1)} %). Rows are the species' equations, columns the species differentiated with respect to; the diagonal is drawn in the accent colour.</p>`
       + `<p>A finite-difference Jacobian through this pattern needs <b>${m.colours}</b> evaluations of the model (one per group of columns that share no row) instead of ${n}. The analytic one needs none: its values come from the derivative code, see the <em>Code</em> tab.</p>`;
-    if (st && st.lu === 'refactor') {
+    const lu = st && luKind(st);
+    if (lu === 'refactor') {
       html += `<p>Last run: the iteration matrix I − hJ was factorised as a <b>sparse LU that keeps its pivots</b>. Its factor holds ${st.fill} entries against ${n * n} for the dense matrix (${(100 * st.fill / (n * n)).toFixed(0)} %, ${st.ordering} order). Each factorisation repeats the same eliminations and checks every pivot; the pivots were chosen again ${st.repivots} time${st.repivots === 1 ? '' : 's'} where one failed the check${st.fallbacks ? `, and ${st.fallbacks} factorisation${st.fallbacks === 1 ? '' : 's'} went to the dense LU` : ''}.</p>`;
-    } else if (st) html += `<p>Last run: the iteration matrix I − hJ was factorised <b>${st.sparse ? 'sparsely' : 'densely'}</b>. ${st.fill != null ? `A sparse LU factor of it holds ${st.fill} entries against ${n * n} for the dense matrix (${(100 * st.fill / (n * n)).toFixed(0)} %, ${st.ordering} ordering), which is why ${st.sparse ? 'the sparse path was kept' : 'the dense factorisation was cheaper'}.` : ''}</p>`;
+    } else if (lu) html += `<p>Last run: the iteration matrix I − hJ was factorised <b>${st.sparse ? 'sparsely' : 'densely'}</b>. ${st.fill != null ? `A sparse LU factor of it holds ${st.fill} entries against ${n * n} for the dense matrix (${(100 * st.fill / (n * n)).toFixed(0)} %, ${st.ordering} ordering), which is why ${st.sparse ? 'the sparse path was kept' : 'the dense factorisation was cheaper'}.` : ''}</p>`;
+    else if (st) html += '<p>Last run: no iteration matrix I − hJ was factorised.</p>';
     if (state.verify) html += verifyHtml(state.verify);
     else html += '<p class="fac-muted">Press <em>Check Jacobian</em> to compare the analytic entries with finite differences.</p>';
     info.innerHTML = html;
@@ -1922,7 +1932,6 @@
 
   function applyModelText() {
     state.text = $('facModelText').value;
-    state.textDirty = false;
     compile({ reveal: true });
   }
 
@@ -2052,8 +2061,10 @@
     // The built-in text carries the 13g settings, so there is nothing to apply
     // on top of it; the compile below works out that that is the scenario.
     setModelText(FACSIMILE_DEFAULT_MODEL);
+    // The solver's defaults, with the tolerance written as choosing the 13g
+    // scenario writes it.
     const p = FACSIMILE_PRESETS.find((x) => x.id === '13g');
-    state.solver = { method: 'ndf', bdf: false, rtol: String(p.solver.rtol), atol: '1e-30', norm: 'max', maxOrder: 5, hmaxYears: '0', matrix: 'auto', jacobianMode: 'analytic', clamp: true, nonNegative: true };
+    state.solver = { ...SOLVER_DEFAULTS, rtol: String(p.solver.rtol) };
     writeSolverControls();
     compile();
   }
@@ -2078,7 +2089,6 @@
      again after every compile (setupInfo).
      --------------------------------------------------------------------- */
   const more = (label, id) => ({ label, id });
-  const isPort = (method) => typeof FacsimileOdeJulia !== 'undefined' && FacsimileOdeJulia.is(method);
 
   /** The methods on the menu that read `key`, by the menu's own names. */
   function readers(key) {
@@ -2586,16 +2596,7 @@
   let builtInLines = null;
   /** The built-in model's <SETTINGS> lines: name -> { value, comment }. */
   function builtInSettings() {
-    if (builtInLines) return builtInLines;
-    builtInLines = new Map();
-    let inSettings = false;
-    for (const raw of String(FACSIMILE_DEFAULT_MODEL).split('\n')) {
-      const section = /^<\s*([A-Za-z][A-Za-z ]*?)(?:\s+[A-Za-z_][A-Za-z0-9_]*)?\s*>$/.exec(raw.trim());
-      if (section) { inSettings = section[1].trim().toUpperCase() === 'SETTINGS'; continue; }
-      if (!inSettings) continue;
-      const m = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([^#]*?)\s*(?:#\s*(.*?))?\s*$/.exec(raw);
-      if (m) builtInLines.set(m[1], { value: m[2].trim(), comment: (m[3] || '').trim() });
-    }
+    if (!builtInLines) builtInLines = settingLines(FACSIMILE_DEFAULT_MODEL);
     return builtInLines;
   }
 
@@ -2629,7 +2630,7 @@
       if (!s) return { kicker: 'Case settings', title: name, lead: 'The model text has no line for this setting any more.' };
       const built = builtInSettings().get(name);
       const canister = !!(built && CASE_NOTES[name] && built.comment === String(s.comment || '').trim());
-      const unit = s.isTable || typeof FacsimileHDF5 === 'undefined' ? '' : FacsimileHDF5.unitFromComment(s.comment);
+      const unit = s.isTable ? '' : unitFromComment(s.comment);
       const worksOut = !s.isTable && String(s.expr).trim() !== String(s.value) && Number(s.expr) !== Number(s.value);
       const v = s.isTable ? s.value : Number(s.value);
       const sections = [];
@@ -2679,7 +2680,6 @@
    * shared module takes its topics in one go.
    */
   function setupInfo() {
-    if (typeof KvotInfo === 'undefined') return;
     const topics = Object.assign({}, TOPICS);
     for (const s of (state.compiled && state.compiled.settings) || []) topics[`case:${s.name}`] = caseTopic(s.name);
     KvotInfo.setup({ topics, onMore: () => showTab('help') });
@@ -2690,7 +2690,7 @@
   }
 
   /** Redraws an open panel whose topic reads the controls. */
-  const refreshInfo = () => { if (typeof KvotInfo !== 'undefined') KvotInfo.refresh(); };
+  const refreshInfo = () => KvotInfo.refresh();
 
   /* ---------------------------------------------------------------------
      Actions
@@ -2753,7 +2753,7 @@
     'fac:downloadHdf5': () => downloadHdf5(),
     'fac:applyModel': () => applyModelText(),
     'fac:modelEdited': () => {
-      state.textDirty = true; state.text = $('facModelText').value;
+      state.text = $('facModelText').value;
       // Synchronously, not on the compile's timer: the textarea's own text is
       // transparent while the colouring is on, so the coloured copy is what
       // the reader is watching themselves type.
@@ -2766,7 +2766,6 @@
     'fac:modelCaret': () => { if (state.compileError) renderModelInfo(); },
     'fac:gotoError': () => { if (state.compileError && state.compileError.line) markLine(state.compileError.line); },
     'fac:showCode': () => { showCode(); refreshInfo(); },
-    'fac:noop': () => {},
   });
 
   document.documentElement.addEventListener('kvot-theme-change', () => { if (state.result) drawCharts(); drawJacobian(); });

@@ -259,6 +259,23 @@ async def main():
             # return before Reset's own compile has come back from the worker.
             check('and the scenario list says which one', await settle(
                 page, "document.getElementById('facPreset').value", '13g'), '13g')
+            # And every solver setting to its default, the per-species box and
+            # the advanced ones included; a few are set otherwise first.
+            for sel, val in (('#facKappa', '0.05'), ('#facMaxPoints', '5000'), ('#facAtolSpecies', 'O2 1e-20')):
+                await set_control(page, sel, val)
+            await page.ev("(() => { const b = document.getElementById('facSmoothEst'); b.checked = false;"
+                          " b.dispatchEvent(new Event('change', { bubbles: true })); })()")
+            await click(page, '[data-on-click="fac:resetModel"]')
+            defaults = ('ndf false 0.00001 1e-30  max false 5 1 0 0 auto analytic 1e-3 20 2000000 5 0 20000 '
+                        'false true true true')
+            check('Reset puts every solver setting back to its default', await settle(page, """(() => {
+              const v = (id) => { const el = document.getElementById(id);
+                return el.type === 'checkbox' ? String(el.checked) : el.value; };
+              return ['facMethod', 'facBdf', 'facRtol', 'facAtol', 'facAtolSpecies', 'facNorm', 'facNormControl',
+                'facMaxOrder', 'facMinOrder', 'facHmax', 'facH0', 'facMatrix', 'facJacobian', 'facKappa',
+                'facJacAge', 'facMaxSteps', 'facBelowTol', 'facStagnation', 'facMaxPoints', 'facAutoAtol',
+                'facSmoothEst', 'facClamp', 'facNonNeg'].map(v).join(' ');
+            })()""", defaults), defaults)
 
             # --- the settings and the model text are one thing ------------------
             # A setting has one copy, the line in the text; the panel is a view
@@ -762,11 +779,16 @@ async def main():
             # library: the three sheets of the Python port's layout, and a row
             # for every solver step under the headings.
             downloads = tempfile.mkdtemp(prefix='fac-xlsx-')
+            ran_rtol = None
             try:
                 await page.send('Browser.setDownloadBehavior', {'behavior': 'allow', 'downloadPath': downloads})
                 steps = int(await page.ev(
                     "(document.getElementById('facTableNote').textContent.match(/of ([\\d,]+) rows/) || [, '0'])[1]"
                     ".replace(/,/g, '')"))
+                # The workbook describes the run, as the HDF5 file does: a
+                # tolerance typed after it is not the one it was run at.
+                ran_rtol = await page.ev("document.getElementById('facRtol').value")
+                await set_control(page, '#facRtol', '0.0123')
                 await click(page, '[data-on-click="fac:downloadXlsx"]')
                 got = []
                 for _ in range(80):
@@ -784,8 +806,25 @@ async def main():
                                 for i in (2, 3)]
                         check('and a row for each solver step under the headings, on DATA and STATES',
                               rows, [steps + 1, steps + 1])
+                        shared = [''.join(t.text or '' for t in si.iter(f"{{{ns['m']}}}t"))
+                                  for si in ET.fromstring(z.read('xl/sharedStrings.xml')).findall('m:si', ns)]
+
+                        def cell(c):
+                            v = c.find('m:v', ns)
+                            if v is None:
+                                return ''.join(t.text or '' for t in c.iter(f"{{{ns['m']}}}t"))
+                            return shared[int(v.text)] if c.get('t') == 's' else v.text
+                        sheet = {}
+                        for row in ET.fromstring(z.read('xl/worksheets/sheet1.xml')).findall('.//m:row', ns):
+                            got_cells = [cell(c) for c in row.findall('m:c', ns)]
+                            if len(got_cells) >= 2:
+                                sheet[got_cells[0]] = got_cells[1]
+                        check('and SETTINGS has the tolerance the run used, not one typed since',
+                              float(sheet.get('RTOL', 'nan')), float(ran_rtol))
             finally:
                 shutil.rmtree(downloads, ignore_errors=True)
+                if ran_rtol is not None:
+                    await set_control(page, '#facRtol', ran_rtol)
 
             await click(page, '[data-tab="jacobian"]')
             await asyncio.sleep(0.5)

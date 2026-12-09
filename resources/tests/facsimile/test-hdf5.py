@@ -13,6 +13,7 @@ structure, attributes, and the numbers themselves.
 Needs h5py. Exit status is 0 when every check passes.
 """
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -99,6 +100,12 @@ def run_case(scenario):
                   '<table>' in str(attr(f, 'Information')))
             steps = attr(f, 'steps')
             check('and how many steps it took', isinstance(steps, (int, float)) and steps > 0)
+            # The LU the run reports, by the name the page gives it: the
+            # file once called the LU that keeps its pivots plain 'sparse LU'.
+            lu = re.search(r'iteration matrix (\w+)', proc.stdout)
+            check('and which LU factorised the iteration matrix', attr(f, 'iteration_matrix'),
+                  {'refactor': 'sparse LU keeping its pivots', 'sparse': 'sparse LU',
+                   'dense': 'dense LU'}.get(lu.group(1) if lu else '', 'none'))
 
             # --- the groups ----------------------------------------------------
             for name in ('time', 'Results', 'Equations', 'Rates', 'Species', 'Settings',

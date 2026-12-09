@@ -20,6 +20,7 @@
 (function (root) {
   'use strict';
 
+  /** Whether `method` is one of the ports from DifferentialEquations.jl (facsimile-ode-julia.js). */
   const isPort = (method) => typeof FacsimileOdeJulia !== 'undefined' && FacsimileOdeJulia.is(method);
 
   /** Which of the pages' solver settings `method` reads. */
@@ -60,8 +61,10 @@
     nonNegative: 'keeping species non-negative',
   });
 
-  /** "a", "a and b", "a, b and c". */
-  const listOf = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+  /** "a", "a and b", "a, b and c" -- or "a, b or c" with 'or'. The pages' other sentences use it too. */
+  const listOf = (xs, conjunction = 'and') => (xs.length < 2
+    ? xs.join('')
+    : `${xs.slice(0, -1).join(', ')} ${conjunction} ${xs[xs.length - 1]}`);
 
   /**
    * What to call the method chosen in `menu`, in prose: the menu's own text,
@@ -105,5 +108,5 @@
     return lines;
   }
 
-  root.FacsimileSolverPanel = Object.freeze({ optionsFor, notesFor, readsBdf, OPTION_NAMES, methodLabel, show });
+  root.FacsimileSolverPanel = Object.freeze({ optionsFor, notesFor, readsBdf, isPort, listOf, OPTION_NAMES, methodLabel, show });
 }(typeof self !== 'undefined' ? self : this));
