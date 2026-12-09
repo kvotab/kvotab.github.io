@@ -186,7 +186,7 @@
 
   function addTables(list, from) {
     for (const tj of list || []) {
-      const t = new SM.Table({ name: SM.app.uniqueTableName(tj.name), source: `made in ${from}`, columns: tj.columns.map((c) => ({ ...c, values: c.values.map((v) => (v == null && c.dataType === 'numeric' ? NaN : v)) })) });
+      const t = new SM.Table({ name: SM.app.uniqueTableName(tj.name), source: `made in ${from}`, columns: SM.table.fromEngine(tj.columns) });
       SM.app.addTable(t, { show: false });
       SM.ui.toast(`Made the table ${t.name}: ${t.nrows} rows × ${t.columns.length} columns (its tab is on the right)`);
     }

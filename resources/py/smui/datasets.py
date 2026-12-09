@@ -5,7 +5,6 @@ its own source and copyright note, which the page shows with it.
 """
 import importlib
 
-import numpy as np
 import pandas as pd
 
 from .registry import api

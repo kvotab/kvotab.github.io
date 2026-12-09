@@ -1814,12 +1814,6 @@ def _ensemble_code(P, table_name, rows, keys, s, K):
 TAGS = {('xgboost',): 'xgb', ('lightgbm',): 'lgbm', ('xgboost', 'lightgbm'): 'xgb.lgbm'}
 
 
-def tag_of(methods):
-    """The tag of the packages some methods need ('' for none)."""
-    need = tuple(p for p in ('xgboost', 'lightgbm') if p in (methods or []))
-    return TAGS.get(need, '')
-
-
 for _need, _tag in TAGS.items():
     for _name, _fn in (('fit', fit), ('save', save), ('threshold', threshold), ('ensemble', ensemble)):
         api(f'manymodels.{_name}.{_tag}', packages=pv.SK + _need)(_fn)

@@ -522,7 +522,7 @@
 
   /* ---- the graph's matplotlib code ------------------------------------------------------------- */
   const py = (v) => (Number.isInteger(v) && Math.abs(v) < 1e15 ? String(v) : String(v).replace('e+', 'e'));
-  const pyStr = (s) => JSON.stringify(String(s)).replace(/[\u007f-￿]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  const pyStr = (s) => SM.util.pyJson(String(s));   // (as Python's json.dumps writes it: non-ASCII as \u escapes)
 
   const TICKS_DEF = [
     'def ticks_every(lo, hi, step, start=0.0, log=False):',

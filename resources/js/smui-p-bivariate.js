@@ -29,7 +29,8 @@
 (function (root) {
   'use strict';
   const SM = root.SM;
-  const { el, fmt, qnorm, PALETTE } = SM.util;
+  const { el, fmt, qnorm, PALETTE, pyNum, pyLit, inches } = SM.util;
+  const { withCode } = SM.report;
   const { isMissing } = SM.table;
 
   const FIT_COLORS = ['#b0413e', '#3a7d44', '#6c5b7b', '#c0a000', '#1f9e89', '#8c564b', '#d9822b', '#17becf', '#7f7f7f', '#e377c2'];
@@ -65,9 +66,6 @@
      the rows s and give its curve); the other graphs' code comes whole from the
      function that makes their numbers (plot_code). */
   const J = JSON.stringify;
-  const pyNum = (v) => (Number.isFinite(v) ? String(v) : Number.isNaN(v) ? 'float("nan")' : v > 0 ? 'float("inf")' : '-float("inf")');
-  const pyLit = (v) => (typeof v === 'number' ? pyNum(v) : J(String(v)));
-  const inches = (px) => String(Math.round(px) / 100);
   const MPL_DASH = { solid: '"-"', dash: '"--"', dot: '":"', dashdot: '"-."', longdash: '(0, (8, 3))' };
 
   // The By group's rows (as the backend's code has them), and those of it the report leaves out.
@@ -88,9 +86,6 @@
     if (w || f) L.push(`d = d[${[w, f].filter(Boolean).map((c) => `d[${J(c)}]`).join(' * ')} > 0]   # the rows with a positive weight`);
     return L;
   }
-
-  // A graph with its code block under it, as one item of a row.
-  const withCode = (graph, code) => (code ? el('div', { class: 'sm-biv-plotcode' }, graph, code) : graph);
 
   function pairsOf(spec, table) {
     if (!table) return [];
@@ -1608,7 +1603,7 @@
 
   function mosaic(ctx, res, y, x, P) {
     const xl = res.x_levels, yl = res.y_levels;
-    const R = xl.length, C = yl.length;
+    const R = xl.length;
     const n = res.counts;
     const rowT = n.map((r) => r.reduce((a, b) => a + b, 0));
     const N = res.n;
@@ -1658,7 +1653,7 @@
 
   function crossTable(ctx, res, y, x, cells) {
     const n = res.counts, E = res.expected;
-    const R = res.x_levels.length, C = res.y_levels.length, N = res.n;
+    const R = res.x_levels.length, N = res.n;
     const rowT = n.map((r) => r.reduce((a, b) => a + b, 0));
     const colT = res.y_levels.map((_, j) => n.reduce((a, r) => a + r[j], 0));
     const val = {

@@ -26,8 +26,8 @@
 (function (root) {
   'use strict';
   const SM = root.SM;
-  const { el, fmt } = SM.util;
-  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const { el, fmt, escHtml: esc } = SM.util;
+  const { withCode } = SM.report;
   const toNum = (s) => { const t = String(s ?? '').trim().replace(',', '.').replace('−', '-'); if (t === '') return null; const x = Number(t); return Number.isFinite(x) ? x : NaN; };
 
   const ORDERS = [['randomize', 'Randomize'], ['sort_lr', 'Sort Left to Right'], ['sort_rl', 'Sort Right to Left'], ['keep', 'Keep the Same']];
@@ -41,9 +41,6 @@
   }
 
   const fitWidth = (ctx, w, min) => (SM.quality ? SM.quality.fitWidth(ctx, w, min) : w);
-  // A graph with its matplotlib code under it (the backend's: plot_code), as one item of a row.
-  const withCode = (ctx, graph, code) => (code ? el('div', { class: 'sm-doe-plotcode' }, graph, ctx.code(code)) : graph);
-
   async function engineCall(fn, payload) {
     if (SM.engine.state !== 'ready') SM.ui.toast('Waiting for the Python engine to load…');
     return SM.engine.call(fn, payload);
@@ -630,16 +627,16 @@
     // prediction variance profile
     const pv = ctx.outline('Prediction Variance Profile', { parent: de, key: 'profile' });
     const ymax = Math.max(...res.profile.flatMap((p) => p.variance)) * 1.08;
-    pv.add(ctx.row(...res.profile.map((p, i) => withCode(ctx, ctx.plot([
+    pv.add(ctx.row(...res.profile.map((p, i) => withCode(ctx.plot([
       p.kind === 'continuous'
         ? { type: 'scatter', mode: 'lines', x: p.x, y: p.variance, line: { color: c.curve, width: 2 }, hovertemplate: `${esc(p.factor)} %{x}: %{y:.4f}<extra></extra>` }
         : { type: 'scatter', mode: 'markers+lines', x: p.x.map(esc), y: p.variance, line: { color: c.curve, width: 1 }, marker: { size: 7, color: c.curve }, hovertemplate: `${esc(p.factor)} %{x}: %{y:.4f}<extra></extra>` },
-    ], { xaxis: { title: { text: esc(p.factor) }, type: p.kind === 'continuous' ? 'linear' : 'category' }, yaxis: { title: { text: 'Variance' }, range: [0, ymax] }, margin: { l: 50, r: 8, t: 8, b: 40 } }, { width: 200, height: 200, title: `Prediction variance ${p.factor}`, select: false }), (pc.profile || [])[i]))),
+    ], { xaxis: { title: { text: esc(p.factor) }, type: p.kind === 'continuous' ? 'linear' : 'category' }, yaxis: { title: { text: 'Variance' }, range: [0, ymax] }, margin: { l: 50, r: 8, t: 8, b: 40 } }, { width: 200, height: 200, title: `Prediction variance ${p.factor}`, select: false }), ctx.code((pc.profile || [])[i])))),
     ctx.note(`The relative prediction variance x′(${sp ? 'X′V⁻¹X' : 'XᵀX'})⁻¹x (the variance of the predicted mean over σ²${sp ? ', the error variance: the whole plots\' variance is in V' : ''}) along each factor, the others at their center (categorical: the first level).`));
     // fraction of design space
     const fd = ctx.outline('Fraction of Design Space Plot', { parent: de, key: 'fds' });
-    fd.add(withCode(ctx, ctx.plot([{ type: 'scatter', mode: 'lines', x: res.fds.fraction, y: res.fds.variance, line: { color: c.curve, width: 2 }, hovertemplate: 'fraction %{x:.2f}: %{y:.4f}<extra></extra>' }],
-      { xaxis: { title: { text: 'Fraction of Space' }, range: [0, 1] }, yaxis: { title: { text: 'Prediction Variance' }, rangemode: 'tozero' }, margin: { l: 54, r: 10, t: 8, b: 42 } }, { width: fitWidth(ctx, 380, 240), height: 260, title: 'Fraction of design space', select: false }), pc.fds),
+    fd.add(withCode(ctx.plot([{ type: 'scatter', mode: 'lines', x: res.fds.fraction, y: res.fds.variance, line: { color: c.curve, width: 2 }, hovertemplate: 'fraction %{x:.2f}: %{y:.4f}<extra></extra>' }],
+      { xaxis: { title: { text: 'Fraction of Space' }, range: [0, 1] }, yaxis: { title: { text: 'Prediction Variance' }, rangemode: 'tozero' }, margin: { l: 54, r: 10, t: 8, b: 42 } }, { width: fitWidth(ctx, 380, 240), height: 260, title: 'Fraction of design space', select: false }), ctx.code(pc.fds)),
     ctx.note('The share of the design space (4096 Sobol points of the coded cube; categorical levels equally likely) where the relative prediction variance is at most the value on the curve.'));
     // estimation efficiency
     const ee = ctx.outline('Estimation Efficiency', { parent: de, key: 'efficiency' });
@@ -658,9 +655,9 @@
     const names = res.correlation.names.map(esc);
     const Z = res.correlation.matrix.map((row) => row.map((v) => Math.abs(v)));
     const dark = SM.util.themeColors().dark;
-    cm.add(withCode(ctx, ctx.plot([{ type: 'heatmap', x: names, y: names, z: Z, zmin: 0, zmax: 1, colorscale: dark ? [[0, '#1f2a36'], [0.5, '#6f86a3'], [1, '#ff6b5c']] : [[0, '#f4f7fb'], [0.5, '#8fa9c2'], [1, '#c0392b']], colorbar: { thickness: 10, title: { text: '|r|' } }, hovertemplate: '%{y} × %{x}: |r| = %{z:.3f}<extra></extra>' }],
+    cm.add(withCode(ctx.plot([{ type: 'heatmap', x: names, y: names, z: Z, zmin: 0, zmax: 1, colorscale: dark ? [[0, '#1f2a36'], [0.5, '#6f86a3'], [1, '#ff6b5c']] : [[0, '#f4f7fb'], [0.5, '#8fa9c2'], [1, '#c0392b']], colorbar: { thickness: 10, title: { text: '|r|' } }, hovertemplate: '%{y} × %{x}: |r| = %{z:.3f}<extra></extra>' }],
       { xaxis: { type: 'category', tickangle: -45, showgrid: false }, yaxis: { type: 'category', autorange: 'reversed', showgrid: false }, margin: { l: 90, r: 10, t: 8, b: 90 }, shapes: res.correlation.n_model < names.length ? [{ type: 'line', xref: 'x', yref: 'paper', x0: res.correlation.n_model - 0.5, x1: res.correlation.n_model - 0.5, y0: 0, y1: 1, line: { color: c.text, width: 1, dash: 'dot' } }] : [] },
-      { width: fitWidth(ctx, Math.max(320, Math.min(720, 140 + 26 * names.length))), height: Math.max(300, Math.min(720, 120 + 26 * names.length)), title: 'Color map on correlations', select: false }), pc.colormap),
+      { width: fitWidth(ctx, Math.max(320, Math.min(720, 140 + 26 * names.length))), height: Math.max(300, Math.min(720, 120 + 26 * names.length)), title: 'Color map on correlations', select: false }), ctx.code(pc.colormap)),
     ctx.note('The absolute correlations of the model terms and, right of the dotted line, the alias terms, in coded units.'));
     // diagnostics
     const dd = ctx.outline('Design Diagnostics', { parent: de, key: 'diagnostics' });
@@ -856,10 +853,10 @@
       }, { width: fitWidth(ctx, 380, 240), height: curve.y_exact ? 300 : 270, title: `Power vs ${xTitle}`, select: false });
     };
     const pc = r.plot_code || {};
-    if (r.curves.n && ctx.opt('plotN', true)) out.push(withCode(ctx, mk(r.curves.n, r.curves.n.label, cur.n, cur.power, 'n'), pc.n));
+    if (r.curves.n && ctx.opt('plotN', true)) out.push(withCode(mk(r.curves.n, r.curves.n.label, cur.n, cur.power, 'n'), ctx.code(pc.n)));
     if (r.curves.diff && ctx.opt('plotDiff', true)) {
       const key = sit === 'one_prop' || sit === 'two_props' ? 'p1' : sit === 'one_var' ? 'dvar' : sit === 'poisson' ? 'dlam' : 'diff';
-      out.push(withCode(ctx, mk(r.curves.diff, r.curves.diff.label, cur[key], cur.power, 'diff'), pc.diff));
+      out.push(withCode(mk(r.curves.diff, r.curves.diff.label, cur[key], cur.power, 'diff'), ctx.code(pc.diff)));
     }
     return out;
   }

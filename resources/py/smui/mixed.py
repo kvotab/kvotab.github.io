@@ -44,9 +44,9 @@ from scipy import stats
 from . import data, models
 from . import profile as profile_mod
 from .registry import api
-from .util import one_line
+from .util import level_label, one_line
 from .fit_model import (AVG, FIT, J, PLT, Coder, _attach, _code_frame, _design, _eff_of, _effect_of, _factor_names,
-                        _factors, _key, _letters, _lvl, _pylit, _q, _row_plot, _setting, _spec, _tlabel, _uncenter)
+                        _factors, _key, _letters, _pylit, _q, _row_plot, _setting, _spec, _tlabel)
 
 # ---------------------------------------------------------------------------
 # The REML engine
@@ -1608,7 +1608,7 @@ def _cat_codes(d, tid, cols):
     M = np.column_stack([d.df[d.alias[c]].cat.codes.to_numpy() for c in cats])
     uniq, inv = np.unique(M, axis=0, return_inverse=True)
     raw = [[d.levels[d.alias[c]][k] for c, k in zip(cats, u)] for u in uniq]
-    labels = [','.join(data.level_label(tid, c, v, _lvl(v)) for c, v in zip(cats, r)) for r in raw]
+    labels = [','.join(data.level_label(tid, c, v, level_label(v)) for c, v in zip(cats, r)) for r in raw]
     return inv.reshape(-1).astype(np.int64), labels, cats, raw
 
 
@@ -1749,10 +1749,10 @@ def _levels_of_column(d, tid, name):
     continuous one's distinct values in increasing order."""
     a = d.alias[name]
     if a in d.categorical:
-        return d.df[a].cat.codes.to_numpy().astype(np.int64), [data.level_label(tid, name, v, _lvl(v)) for v in d.levels[a]], list(d.levels[a])
+        return d.df[a].cat.codes.to_numpy().astype(np.int64), [data.level_label(tid, name, v, level_label(v)) for v in d.levels[a]], list(d.levels[a])
     x = d.df[a].to_numpy(float)
     u, inv = np.unique(x, return_inverse=True)
-    return inv.astype(np.int64), [_lvl(v) for v in u], list(u)
+    return inv.astype(np.int64), [level_label(v) for v in u], list(u)
 
 
 _NEEDS_SUBJECT = {'un', 'cs', 'antevar', 'toep', 'csh', 'ante', 'toeph'}
@@ -1942,7 +1942,7 @@ def _glmm_response(tid, ys, d, g, idx):
             if len(lv) != 2:
                 raise ValueError(f'{ys[0]} has {len(lv)} levels: a binomial response has two (or give events and trials as two Y columns)')
             tgt = g.get('target')
-            ti = next((i for i, v in enumerate(lv) if tgt is not None and (str(v) == str(tgt) or _lvl(v) == str(tgt))), 0)
+            ti = next((i for i, v in enumerate(lv) if tgt is not None and (str(v) == str(tgt) or level_label(v) == str(tgt))), 0)
             ev = (s.cat.codes.to_numpy() == ti).astype(float)
             return ev, np.ones(len(ev)), lv[ti]
         v = s.to_numpy(float)
@@ -2091,7 +2091,7 @@ def _finish(m):
     """Names and orders the reports use."""
     res = m.res
     m.scale = float(res.theta[m.rs.pidx[-1]]) if m.rs.kind == 'residual' and m.rs.fixed_scale is None else (m.rs.fixed_scale or 1.0)
-    m.T = _uncenter(m.d, m.fe_names)
+    m.T = models.uncentre(m.d, m.fe_names)
     rank = {'Intercept': -1}
     for i, e in enumerate(m.d.effects):
         for c in e.get('terms', []):
@@ -2906,7 +2906,7 @@ def _zmatrix(d, cols):
         pos = {u: i for i, u in enumerate(uniq)}
         Z = np.zeros((n, len(uniq)))
         Z[np.arange(n), [pos[v] for v in codes]] = 1.0
-        labels = [','.join(_lvl(d.levels[a][c]) for a, c in zip(cats, u)) for u in uniq]
+        labels = [','.join(level_label(d.levels[a][c]) for a, c in zip(cats, u)) for u in uniq]
     else:
         Z = np.ones((n, 1))
         labels = ['']
@@ -3058,7 +3058,7 @@ def _mx_lsmeans(m, e, alpha):
         cnt.append(float(np.sum(wv)))
         raw.append(float(np.average(ya[mask], weights=wv)) if mask.any() and np.sum(wv) > 0 else None)
     del yv
-    labels = [','.join(data.level_label(m.tid, names[k], levels[k][i], _lvl(levels[k][i])) for k, i in enumerate(c)) for c in combos]
+    labels = [','.join(data.level_label(m.tid, names[k], levels[k][i], level_label(levels[k][i])) for k, i in enumerate(c)) for c in combos]
     lo = np.array([est[i] - _tq(alpha, dfs[i]) * se[i] if ok[i] else np.nan for i in range(len(est))])
     hi = np.array([est[i] + _tq(alpha, dfs[i]) * se[i] if ok[i] else np.nan for i in range(len(est))])
     out = {'effect': e['label'], 'factors': names, 'levels': [[levels[k][i] for k, i in enumerate(c)] for c in combos], 'labels': labels,
@@ -3106,7 +3106,7 @@ def _lsm_rows(m, lsm, tid):
              'upper': lsm['upper'][k], 'mean': lsm['mean'][k], 'n': lsm['n'][k]}
         for i, f in enumerate(lsm['factors']):
             v = lsm['levels'][k][i]
-            r[f'f{i}'] = data.level_label(tid, f, v, _lvl(v))
+            r[f'f{i}'] = data.level_label(tid, f, v, level_label(v))
         if 'mu' in lsm:
             r.update({'mu': lsm['mu'][k], 'mu_se': lsm['mu_se'][k], 'mu_lower': lsm['mu_lower'][k], 'mu_upper': lsm['mu_upper'][k]})
         rows.append(r)
@@ -3257,7 +3257,7 @@ def slices(table, y, effects=(), effect=None, rows=None, weight=None, freq=None,
             det.append({'contrast': f'{lsm["labels"][cells[r + 1]]} − {lsm["labels"][cells[0]]}', 'estimate': est, 'se': se, 'dfden': df, 't': t,
                         'p': float(2 * stats.t.sf(abs(t), df)) if np.isfinite(df) else None})
         lv = sl['level']
-        out.append({'slice': f'{sl["factor"]}={data.level_label(m.tid, sl["factor"], lv, _lvl(lv))}', 'factor': sl['factor'], 'nparm': q,
+        out.append({'slice': f'{sl["factor"]}={data.level_label(m.tid, sl["factor"], lv, level_label(lv))}', 'factor': sl['factor'], 'nparm': q,
                     'dfnum': q, 'dfden': dfd, 'f': F, 'p': p, 'detail': det})
     return {'effect': effect, 'rows': out, 'code': _lsm_code(m, e, alpha, table, table_name, rows, slices=True)}
 
@@ -3335,10 +3335,10 @@ def _row_levels(m, idx):
     for c, inf in zip(m.comps, m.ginfo):
         cats = inf['cats']
         fr = data.frame(tid, cats, list(idx), dropna=False)
-        pos = {tuple(_lvl(v) for v in r): i for i, r in enumerate(inf['raw'])}
+        pos = {tuple(level_label(v) for v in r): i for i, r in enumerate(inf['raw'])}
         codes = np.full(len(idx), -1, dtype=np.int64)
         for i, r in enumerate(fr.itertuples(index=False)):
-            key = tuple(None if (v is None or (isinstance(v, float) and math.isnan(v))) else _lvl(v) for v in r)
+            key = tuple(None if (v is None or (isinstance(v, float) and math.isnan(v))) else level_label(v) for v in r)
             codes[i] = pos.get(key, -1)
         vals = np.ones((len(idx), c.c))
         for a, cname in enumerate(c.coefs):
@@ -3458,7 +3458,7 @@ def _save_values(m, where, alpha):
             yv = _col_num(tid, m.spec['y'][0], idx) / _col_num(tid, m.spec['y'][1], idx)
         elif m.glmm['dist'] == 'binomial' and m.target is not None:
             raw = data.raw(tid, m.spec['y'][0], idx)
-            yv = np.array([np.nan if v is None or (isinstance(v, float) and math.isnan(v)) else float(_lvl(v) == _lvl(m.target)) for v in raw])
+            yv = np.array([np.nan if v is None or (isinstance(v, float) and math.isnan(v)) else float(level_label(v) == level_label(m.target)) for v in raw])
         else:
             yv = _col_num(tid, m.spec['y'][0], idx)
     else:
@@ -3483,14 +3483,14 @@ def _match_expr(m, inf, values, tid):
     # nested: the first column, then the others
     groups = {}
     for r, v in zip(raw, values):
-        groups.setdefault(_lvl(r[0]), (r[0], []))[1].append((r[1:], v))
+        groups.setdefault(level_label(r[0]), (r[0], []))[1].append((r[1:], v))
 
     def inner(k, items):
         if k == len(cats) - 1:
             return f'Match({formula_ref(cats[k])}, ' + ', '.join(f'{lit(cats[k], r[0])}, {formula_num(v)}' for r, v in items) + ', 0)'
         g2 = {}
         for r, v in items:
-            g2.setdefault(_lvl(r[0]), (r[0], []))[1].append((r[1:], v))
+            g2.setdefault(level_label(r[0]), (r[0], []))[1].append((r[1:], v))
         return f'Match({formula_ref(cats[k])}, ' + ', '.join(f'{lit(cats[k], key)}, {inner(k + 1, its)}' for key, its in g2.values()) + ', 0)'
     return f'Match({formula_ref(cats[0])}, ' + ', '.join(f'{lit(cats[0], key)}, {inner(1, its)}' for key, its in groups.values()) + ', 0)'
 
@@ -4174,7 +4174,7 @@ def _cond_build(table, rows=None, alpha=0.05, ys=None, **model):
         for nm in inf['cats']:
             if nm not in have:
                 a = d.alias[nm]
-                extra.append({'name': nm, 'type': 'categorical', 'levels': list(d.levels[a]), 'labels': [data.level_label(table, nm, v, _lvl(v)) for v in d.levels[a]]})
+                extra.append({'name': nm, 'type': 'categorical', 'levels': list(d.levels[a]), 'labels': [data.level_label(table, nm, v, level_label(v)) for v in d.levels[a]]})
                 have.add(nm)
         for cname in c.coefs:
             if cname != 'Intercept':
@@ -4192,9 +4192,9 @@ def _cond_build(table, rows=None, alpha=0.05, ys=None, **model):
         L = m.coder.rows([_setting(d, s) for s in settings])
         pred = L @ m.res.beta
         for b, inf, c in zip(bl, m.ginfo, m.comps):
-            pos = {tuple(_lvl(v) for v in r): i for i, r in enumerate(inf['raw'])}
+            pos = {tuple(level_label(v) for v in r): i for i, r in enumerate(inf['raw'])}
             for i, s in enumerate(settings):
-                key = tuple(_lvl(s.get(nm)) for nm in inf['cats'])
+                key = tuple(level_label(s.get(nm)) for nm in inf['cats'])
                 li = pos.get(key)
                 if li is None:
                     continue

@@ -42,7 +42,7 @@ from scipy.stats import qmc
 
 from . import data
 from .registry import api
-from .util import code_head, one_line
+from .util import code_head, one_line, rows_code
 
 J = json.dumps
 BASE, OTHER = '#2f6690', '#3a7d44'   # the page's points, and the realisations at or below a threshold (light theme)
@@ -365,23 +365,10 @@ def _source(*fns):
     return '\n\n\n'.join(inspect.getsource(f).rstrip() for f in fns)
 
 
-def _rows_code(table, rows):
-    """The line that keeps the report's rows of the table as exported (a By
-    group, rows excluded or filtered out); none when it has every row."""
-    if rows is None:
-        return []
-    n = data.TABLES[table]['n'] if table in data.TABLES else None
-    keep = [int(r) for r in rows]
-    if n is not None and len(keep) > n / 2:
-        drop = sorted(set(range(n)) - set(keep))
-        return [f'df = df.drop(index={drop})   # the rows the report leaves out'] if drop else []
-    return [f'df = df.loc[{keep}]   # the rows of the report']
-
-
 def _sample_code(table, rows, y, x, log_y, table_name, imports):
     """The head of every snippet: the table, the report's rows, the
     realisations with the output and every input present, X and y."""
-    L = [code_head(table_name, imports), *_rows_code(table, rows),
+    L = [code_head(table_name, imports), *rows_code(table, rows),
          f'inputs = {J(list(x))}',
          f'd = df[inputs + [{J(y)}]]',
          'd = d[np.isfinite(d).all(axis=1)]   # the realisations with the output and every input present']

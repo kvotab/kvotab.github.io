@@ -27,7 +27,7 @@ from statsmodels.stats.weightstats import DescrStatsW
 
 from . import data
 from .registry import api
-from .util import code_head, col, table
+from .util import code_head, rows_code
 
 # JMP's quantiles, top down.
 QUANTILES = [(1.0, 'maximum'), (0.995, ''), (0.975, ''), (0.90, ''), (0.75, 'quartile'), (0.50, 'median'),
@@ -59,23 +59,10 @@ def _plot_head(table_name, imports=()):
     return [code_head(table_name, ['import matplotlib.pyplot as plt', *imports])]
 
 
-def _rows_code(table, rows):
-    """The line that keeps the report's rows of the table as exported (a By
-    group, rows excluded or filtered out); none when it has every row."""
-    if rows is None:
-        return []
-    n = data.TABLES[table]['n'] if table in data.TABLES else None
-    keep = [int(r) for r in rows]
-    if n is not None and len(keep) > n / 2:
-        drop = sorted(set(range(n)) - set(keep))
-        return [f'df = df.drop(index={drop})   # the rows the report leaves out'] if drop else []
-    return [f'df = df.loc[{keep}]   # the rows of the report']
-
-
 def _rows_text(table, rows):
-    """_rows_code as text to go after a code head ('' when the report has
+    """rows_code as text to go after a code head ('' when the report has
     every row): the statistics' code keeps the report's rows too."""
-    return ''.join('\n' + line for line in _rows_code(table, rows))
+    return ''.join('\n' + line for line in rows_code(table, rows))
 
 
 @api('distribution.continuous')
@@ -236,7 +223,7 @@ def qq(table, column, rows=None, prob_axis=False, table_name='data'):
     z = stats.norm.ppf(r / (n + 1))
     mean, sd = float(np.mean(x)), float(np.std(x, ddof=1)) if n > 1 else 0.0
     c = _plot_head(table_name, ['from scipy import stats'])
-    c += _rows_code(table, rows)
+    c += rows_code(table, rows)
     c += [f'x = np.sort(df[{json.dumps(column)}].dropna().to_numpy())',
           'z = stats.norm.ppf(stats.rankdata(x) / (len(x) + 1))   # each value\'s normal quantile, Φ⁻¹(r/(n+1)) with r its rank',
           'm, s = x.mean(), x.std(ddof=1)',
@@ -892,7 +879,7 @@ CI_METHODS = {'wilson': 'Wilson score', 'agresti_coull': 'Agresti-Coull', 'jeffr
 def _counts_code(table, column, rows, weight, freq, levels, labels):
     """The lines that count the levels as the report does (Weight times
     Freq, in the table's level order), and name them as the page does."""
-    c = _rows_code(table, rows)
+    c = rows_code(table, rows)
     J = json.dumps
     lv = '[' + ', '.join(_lit(v) for v in levels) + ']'
     if weight or freq:

@@ -808,20 +808,12 @@ import json  # noqa: E402
 
 from . import data, predictive, profile  # noqa: E402
 from .registry import api  # noqa: E402
-from .util import one_line  # noqa: E402   (a By group's label from the table, kept on one line in the code's comments)
-
-_ENGINE = None
+from .util import engine_text, one_line  # noqa: E402   (one_line: a By group's label from the table, kept on one line in the code's comments)
 
 
 def engine_source():
     """The engine's code, as the report shows it."""
-    global _ENGINE
-    if _ENGINE is None:
-        with open(__file__, encoding='utf-8') as fh:
-            text = fh.read()
-        a, b = text.index('# ==== ENGINE'), text.index('# ==== END OF ENGINE')
-        _ENGINE = text[a:b].rstrip() + '\n'
-    return _ENGINE
+    return engine_text(__file__)
 
 
 def _py(v):

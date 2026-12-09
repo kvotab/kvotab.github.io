@@ -136,8 +136,7 @@
   function idsIn(spec, t) {
     const text = JSON.stringify(spec);
     const out = {};
-    const esc = (x) => String(x).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    for (const c of t.columns) if (new RegExp(`(^|[^\\w-])${esc(c.id)}(?![\\w-])`).test(text)) out[c.id] = c.name;
+    for (const c of t.columns) if (new RegExp(`(^|[^\\w-])${SM.util.escRe(c.id)}(?![\\w-])`).test(text)) out[c.id] = c.name;
     return out;
   }
 

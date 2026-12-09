@@ -532,7 +532,6 @@ class Design:
         return (self.raw(X) - self.mean) / self.sd
 # ==== END OF ENGINE ====
 
-import copy  # noqa: E402
 import inspect  # noqa: E402
 import json  # noqa: E402
 
@@ -540,25 +539,18 @@ import pandas as pd  # noqa: E402
 
 from . import data, predictive, profile  # noqa: E402
 from .registry import api  # noqa: E402
-from .util import formula_num, formula_ref, formula_str  # noqa: E402
+from .util import engine_text, formula_num, formula_ref, formula_str  # noqa: E402
 
 SEP = predictive.SEP
 ACT_LABEL = {'tanh': 'TanH', 'linear': 'Linear', 'gauss': 'Gaussian'}
 METHOD_LABEL = {'holdback': 'Random Holdback', 'kfold': 'KFold', 'excluded': 'Excluded Rows Holdback', 'column': 'Validation Column', 'folds': 'KFold'}
 PENALTIES = ('squared', 'absolute', 'weight_decay', 'none')
 LAYER_KEYS = (('t1', 'l1', 'g1'), ('t2', 'l2', 'g2'))    # the nodes of each activation, first layer (next to the responses) and second
-_ENGINE = None
 
 
 def engine_source():
     """The engine's code, as the report shows it."""
-    global _ENGINE
-    if _ENGINE is None:
-        with open(__file__, encoding='utf-8') as fh:
-            text = fh.read()
-        a, b = text.index('# ==== ENGINE'), text.index('# ==== END OF ENGINE')
-        _ENGINE = text[a:b].rstrip() + '\n'
-    return _ENGINE
+    return engine_text(__file__)
 
 
 # ---------------------------------------------------------------------------
@@ -1232,7 +1224,6 @@ def _code(M, table_name, graph=False):
                 break
     # the splits that P.code cannot know: KFold's, and the excluded rows'
     zero = 'sets = np.zeros(len(d), dtype=int)   # every row trains the model'
-    n = len(P0.index)
     if M.method == 'kfold' and zero in L:
         i = L.index(zero)
         L[i:i + 1] = [f'folds = np.empty(len(d), dtype=int); folds[np.random.default_rng({M.seed}).permutation(len(d))] = np.arange(len(d)) % {s["folds"]}   # KFold: the folds',

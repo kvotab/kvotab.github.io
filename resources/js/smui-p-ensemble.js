@@ -30,7 +30,6 @@
   const SM = root.SM;
   const { el, fmt } = SM.util;
   const T = (v) => SM.report.plotlyText(v);
-  const W = (w) => Math.max(260, Math.min(w, (root.innerWidth || 1200) - 110));
 
   const KIND = {
     forest: { id: 'forest', label: 'Decision Forest', what: 'trees', one: 'Tree', many: 'Trees', info: 'p:forest', more: { label: 'Decision Forest', id: 'help-p-forest' } },
@@ -333,7 +332,7 @@
     }
     const tail = valid ? '' : ` JMP shows this report only with validation rows; here are the training${K.id === 'forest' ? ' and out-of-bag' : ''} curves.`;
     const pc = r.fit.plots || {};
-    ob.add(ctx.row(SM.predict.plotWithCode(ctx, traces, layout, { width: W(540), height: 310, title: `Cumulative Validation of ${K.label}`, select: false }, pc.head_code, pc.cumulative)), ctx.note(`${words.join('')}.${tail}`));
+    ob.add(ctx.row(SM.predict.plotWithCode(ctx, traces, layout, { width: 540, height: 310, title: `Cumulative Validation of ${K.label}`, select: false }, pc.head_code, pc.cumulative)), ctx.note(`${words.join('')}.${tail}`));
     const det = ctx.outline('Cumulative Details', { parent: ob, key: 'cumdetails', closed: true });
     det.add(wide(ctx.rt(detailsTable(r, K), { key: 'cumdetails', sortable: false, maxRows: 300 })));
   }
@@ -379,7 +378,7 @@
     const tbl = ctx.rt({ columns: [{ key: 'column', label: 'Term', fmt: 'text' }, { key: 'splits', label: 'Number of Splits', fmt: 'int' }, { key: 'value', label: c.label }, { key: 'portion', label: 'Portion', digits: 4 }], rows }, { key: 'contrib' });
     const bars = SM.predict.plotWithCode(ctx, [{ type: 'bar', orientation: 'h', y: rows.map((x) => T(x.column)), x: rows.map((x) => x.portion), marker: { color: SM.report.BAR }, hovertemplate: '%{y}: %{x:.4f}<extra></extra>' }],
       { margin: { l: 110, r: 12, t: 6, b: 34 }, xaxis: { title: { text: 'Portion' }, range: [0, 1] }, yaxis: { autorange: 'reversed', type: 'category' } },
-      { width: W(340), height: Math.max(120, 24 * rows.length + 50), title: 'Column Contributions', select: false }, (r.fit.plots || {}).head_code, c.plot_code);
+      { width: 340, height: Math.max(120, 24 * rows.length + 50), title: 'Column Contributions', select: false }, (r.fit.plots || {}).head_code, c.plot_code);
     const what = K.id === 'forest' ? `the kept trees (as they were cut back)${r.response === 'categorical' ? '; G² is 2 × the change in entropy (natural log) of the in-bag counts' : '; SS is the fall in the in-bag sum of squares'}`
       : `every layer; SS is the fall in the sum of squares of the residuals the layer fits${r.response === 'categorical' ? ' (JMP reports G² for a categorical response)' : ''}`;
     ob.add(ctx.row(wide(tbl), bars), ctx.note(`The splits on each column over ${what}. A split on a categorical column takes two groups of its levels.`));

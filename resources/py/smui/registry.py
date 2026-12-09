@@ -10,7 +10,6 @@ and imports it inside its body: the worker loads the package the first
 time such a function is called, so the page starts without it.
 """
 import json
-import traceback
 
 API = {}
 PACKAGES = {}

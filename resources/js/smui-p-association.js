@@ -32,7 +32,6 @@
   const MORE = { label: 'Association Analysis', id: 'help-p-association' };
   const ALGORITHMS = [['apriori', 'Apriori'], ['fpgrowth', 'FP-growth']];
   const DEFAULTS = { minSupport: 0.1, minConfidence: 0.4, minLift: 1.2, maxAntecedents: 3, maxRuleSize: 4 };
-  const labelOf = (list, key) => (list.find((x) => x[0] === key) || [key, key])[1];
   const pct = (x) => fmt(100 * x, { sig: 4 }) + '%';
 
   /* ---- the transactions that hold an item set: one bit per transaction and item --------------- */
@@ -132,7 +131,7 @@
       hovertext: R.map((r) => `${T(r.rule)}<br>confidence ${pct(r.confidence)}, lift ${fmt(r.lift, { sig: 4 })}, support ${pct(r.support)}`),
       hovertemplate: '%{hovertext}<extra></extra>', name: 'Rules',
     };
-    ob.add(el('div', { class: 'sm-as-plotcode' },
+    ob.add(el('div', { class: 'sm-plotcode' },
       ctx.plot([trace], {
         xaxis: { title: { text: 'Confidence' }, tickformat: '.0%' }, yaxis: { title: { text: 'Lift' } },
         shapes: [{ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 1, y1: 1, line: { color: c.muted, width: 1, dash: 'dot' }, layer: 'below' }],

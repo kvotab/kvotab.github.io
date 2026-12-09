@@ -60,7 +60,7 @@ from scipy.linalg import block_diag
 
 from . import data, models
 from .registry import api
-from .util import code_head, col, one_line
+from .util import area as _area, code_head, col, one_line, pt as _pt
 from .util import table as rtable
 
 J = json.dumps
@@ -751,15 +751,6 @@ def outcome_models(table, y, treatment, treated=None, outcome=None, covariates=N
 # shows); treatment.plot_code writes the code of one graph.
 TREATED, CONTROL = '#b8406e', '#2e6fba'
 TEXT, MUTED, GRID, SURFACE, ACCENT = '#161b22', '#5d6773', '#dbe0e6', '#f8f9fb', '#b4533f'
-PX = 0.72   # points per pixel: a figure at 100 pixels an inch
-
-
-def _pt(px):
-    return f'{px * PX:.3g}'
-
-
-def _area(px):
-    return f'{(px * PX) ** 2:.3g}'
 
 
 def _labels(S):

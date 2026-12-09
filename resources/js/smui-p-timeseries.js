@@ -27,7 +27,8 @@
 (function (root) {
   'use strict';
   const SM = root.SM;
-  const { el, svg, fmt } = SM.util;
+  const { el, svg, fmt, inches, pyJson, int, rgba } = SM.util;
+  const { withCode } = SM.report;
 
   const COLORS = ['#3a7d44', '#b0413e', '#6c5b7b', '#1f9e89', '#c0a000', '#8c564b', '#e377c2', '#17becf', '#9467bd', '#7f7f7f'];
   const DATE_KINDS = new Set(['date', 'datetime']);
@@ -36,7 +37,6 @@
      a saved project gives the columns new ids and maps the roles back by
      name, but not the scoped option keys. */
   const scopeOf = (col) => `ts:${col.name}`;
-  const int = (v, d = 0) => (v == null || v === '' || !Number.isFinite(Number(v)) ? d : Math.round(Number(v)));
   const colorOf = (id) => COLORS[(Math.max(1, id) - 1) % COLORS.length];
   /* The regimes of a Markov switching model: three categorical slots in a
      fixed order, stepped for each theme (checked for colour-vision
@@ -51,10 +51,6 @@
   const NEW_KINDS = new Set(['uc', 'markov', 'theta', 'ardl', 'bench', 'sma', 'avg']);
   const UI_FLAGS = new Set(['id', 'group', 'report', 'graph', 'points', 'pi', 'racf', 'rpacf', 'rvario', 'rar', 'rruns', 'comps', 'fprob', 'smpi', 'smoothed']);
 
-  function rgba(hex, a) {
-    const h = hex.replace('#', '');
-    return `rgba(${parseInt(h.slice(0, 2), 16)}, ${parseInt(h.slice(2, 4), 16)}, ${parseInt(h.slice(4, 6), 16)}, ${a})`;
-  }
 
   /* ---- the graphs as matplotlib code ----------------------------------------------
      Under each graph (and each diagnostics chart), Python that draws it with
@@ -68,9 +64,6 @@
      models whose Graph box is checked, and the lag plot, whose pairs are made
      here, are put together here from the backend's fragments (plot_frag). */
   const J = JSON.stringify;
-  // a string as Python's json.dumps writes it (the backend's code): non-ASCII as \uXXXX
-  const pyJ = (v) => JSON.stringify(v).replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
-  const inches = (px) => String(Math.round(px) / 100);
   function recipe(parts, { flags = {}, size = null, color = null } = {}) {
     const on = (f) => (f.startsWith('!') ? !flags[f.slice(1)] : !!flags[f]);
     const out = [];
@@ -100,9 +93,6 @@
   const stacked = (n) => ({ axisCode: stackedAxes(n), axisAlso: stackedAlso(n) });
   // A recipe as a code block (none when the result has no graph code).
   const graphCode = (ctx, parts, opts) => (parts && parts.length ? ctx.code(recipe(parts, opts)) : null);
-  // A graph with its code block under it, as one item of a row.
-  const withCode = (graph, code) => (code ? el('div', { class: 'sm-ts-plotcode' }, graph, code) : graph);
-
   /* ---- the launch options -------------------------------------------------- */
   const nlags = (ctx) => Math.max(2, int(ctx.opt('nlags', 25), 25));
   const horizon = (ctx) => Math.max(0, Math.min(1000, int(ctx.opt('forecast', 25), 25)));
@@ -1253,7 +1243,7 @@
     if (!code || !code.length) return [plot, null];
     // the recipe titles the graph "<name> forecast"; the refit's graph has a title of its own
     const text = recipe(code, { flags: { points: flag('points'), pi: flag('pi'), onestep: true, smpi: flag('smpi', false) }, size: [wide, 300], color })
-      .replace(`ax.set_title(${pyJ(`${name} forecast`)})`, `ax.set_title(${J(title)})`);
+      .replace(`ax.set_title(${pyJson(`${name} forecast`)})`, `ax.set_title(${J(title)})`);
     return [plot, ctx.code(text)];
   }
 
@@ -2586,8 +2576,8 @@
     },
   });
 
-  // For the tests.
-  SM.timeseries = Object.freeze({ groupRows, barSvg, parseRange, effective, specName, perYear, filterDefaults, parseOrders, fitKey, regimeColor, callOf, modelRows, averageable,
+  // the By group's rows as Time Series sends them, for Multivariate Time Series and Time Series Forecast
+  SM.timeseries = Object.freeze({ groupRows,
     // for Time Series Forecast (smui-p-tsforecast.js): a series' graphs drawn as here
-    draw: Object.freeze({ withX, seriesTrace, forecastTraces, forecastPlot, fitShapes, xAxis, plotWidth, graphCode, withCode, recipe, tLabel, isDate, ptext, colorOf, fx, PARAM_COLS }) });
+    draw: Object.freeze({ withX, seriesTrace, forecastTraces, forecastPlot, fitShapes, xAxis, plotWidth, graphCode, recipe, tLabel, isDate, ptext, colorOf, fx, PARAM_COLS }) });
 }(typeof self !== 'undefined' ? self : this));

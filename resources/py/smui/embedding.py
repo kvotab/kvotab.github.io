@@ -24,27 +24,12 @@ import numpy as np
 
 from . import data, predictive
 from .registry import api
-from .util import code_head, one_line
+from .util import code_head, keep_lines, quiet_threadpoolctl
 
 SK = predictive.SK
 J = json.dumps
 
 
-def _dated(obj, table):
-    """Code that reads the table's CSV (a string, or the strings of a list
-    or dict) with the line that turns each date column it names back into
-    the page's number, as dispatch does for the keys code and *_code."""
-    from .util import date_columns, dated_code
-    cols = date_columns(table)
-    if not cols:
-        return obj
-    if isinstance(obj, str):
-        return dated_code(obj, cols)
-    if isinstance(obj, list):
-        return [_dated(v, table) for v in obj]
-    if isinstance(obj, dict):
-        return {k: _dated(v, table) for k, v in obj.items()}
-    return obj
 MAX_ROWS = 10000          # beyond this the page refuses (many minutes in the browser)
 
 
@@ -69,37 +54,6 @@ class _Progress(io.TextIOBase):
         pass
 
 
-def _lit(v):
-    """A value as a Python literal: 12.0 as 12, text quoted."""
-    if isinstance(v, (int, float, np.integer, np.floating)) and not isinstance(v, bool):
-        f = float(v)
-        return str(int(f)) if f.is_integer() and abs(f) < 1e15 else repr(f)
-    return J(str(v))
-
-
-def _keep_lines(table, rows, where=None):
-    """After the code's head: the By group's rows (its where lines) and, of
-    those, the ones the report uses (excluded and filtered rows dropped)."""
-    L = []
-    n = data.TABLES[table]['n'] if table in data.TABLES else 0
-    match = np.ones(n, dtype=bool)
-    for w in where or []:
-        v = data.raw(table, w['column'])
-        num = data.meta(table, w['column']).get('dataType') == 'numeric'
-        match &= (np.asarray(v, dtype=float) == float(w['value'])) if num else np.array([x == w['value'] for x in v], dtype=bool)
-        shown = w['value'] if isinstance(w['value'], str) else _lit(w['value'])
-        L.append(f'df = df[df[{J(w["column"])}] == {_lit(w["value"])}]   # only the rows where {one_line(w["column"])} is {one_line(shown)}')
-    if rows is not None and n:
-        keep = np.zeros(n, dtype=bool)
-        keep[np.asarray(rows, dtype=int)] = True
-        drop = np.flatnonzero(match & ~keep).tolist()
-        if drop and not where and keep.sum() <= n / 2:
-            return [f'df = df.loc[{np.flatnonzero(keep).tolist()}]   # the rows of the report']
-        if drop:
-            L.append(f'df = df.drop(index={drop})   # the rows the report leaves out')
-    return L
-
-
 def _learning_rate(v):
     if v is None or v == '' or (isinstance(v, str) and v.strip().lower() == 'auto'):
         return 'auto'
@@ -110,21 +64,6 @@ def _learning_rate(v):
     if not x > 0:
         raise ValueError('the learning rate is a positive number or auto')
     return x
-
-
-def quiet_threadpoolctl():
-    """Pyodide 314's threadpoolctl calls a deprecated JsProxy method the
-    first time scikit-learn asks for its thread pools; its RuntimeWarning
-    says nothing about the analysis, so the controller is made once
-    without it (scikit-learn keeps it)."""
-    import warnings
-    try:
-        from sklearn.utils import parallel
-        with warnings.catch_warnings():
-            warnings.filterwarnings('ignore', message=r'JsProxy\.as_object_map', category=RuntimeWarning)
-            parallel._get_threadpool_controller()
-    except Exception:   # another scikit-learn: nothing to quiet
-        pass
 
 
 @api('embedding.fit', packages=SK)
@@ -201,7 +140,7 @@ def fit(table, columns, rows=None, dimension=2, perplexity=30.0, max_iter=1000, 
            'perplexity_asked': float(asked), 'max_iter': max_iter, 'early_exaggeration': early, 'init': init, 'standardize': bool(standardize),
            'seed': seed, 'seconds': seconds, 'notes': notes}
     def head(extra=()):
-        L = [code_head(table_name, ['from sklearn.manifold import TSNE', *extra])] + _keep_lines(table, rows, where)
+        L = [code_head(table_name, ['from sklearn.manifold import TSNE', *extra])] + keep_lines(table, rows, where)
         L.append(f'd = df[{J(cols)}].dropna()   # the rows with every column')
         if const:
             L.append(f'X = d[{J(used)}].to_numpy(float)   # without {", ".join(const)}: a single value in these rows')
@@ -218,6 +157,6 @@ def fit(table, columns, rows=None, dimension=2, perplexity=30.0, max_iter=1000, 
     L.append('print("kl", tsne.kl_divergence_, tsne.n_iter_ + 1, tsne.learning_rate_)   # the final KL divergence, iterations, learning rate')
     L.append(f'print(pd.DataFrame(E, index=d.index, columns={J(names)}).head())')
     out['code'] = '\n'.join(L)
-    out['map_head'] = _dated('\n'.join(head(['import matplotlib.pyplot as plt'])), table)
+    out['map_head'] = '\n'.join(head(['import matplotlib.pyplot as plt']))
     return out
 

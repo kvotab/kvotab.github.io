@@ -70,6 +70,7 @@
       this.elapsed = 0;          // seconds since the start, while loading
       this.slow = false;         // loading longer than SLOW_AFTER
       this.lastNews = 0;         // when the worker last said anything
+      this.quiet = 0;            // seconds since then, while loading
       this.timer = null;
     }
 
@@ -171,23 +172,11 @@
       await this.ready();
       if (!this.names.includes(fn)) throw new Error(`the engine has no ${fn}`);
       this._sync(table);
-      const id = ++this.seq;
       const body = table ? { table: table.id, table_name: table.name, ...payload } : payload;
-      this.busy++;
-      this.emit('busy', this.busy);
-      try {
-        const json = await new Promise((resolve, reject) => {
-          this.pending.set(id, { resolve, reject, fn, owner });
-          this.worker.postMessage({ type: 'call', id, fn, payload: body });
-        });
-        // The code in a result reads the CSV, where a missing value code is
-        // the code: it gets the line that makes it missing (SM.table.codedCode).
-        const out = JSON.parse(json);
-        return table && SM.table.codedResult ? SM.table.codedResult(out, table) : out;
-      } finally {
-        this.busy = Math.max(0, this.busy - 1);
-        this.emit('busy', this.busy);
-      }
+      const out = JSON.parse(await this._send({ type: 'call', fn, payload: body }, fn, { owner }));
+      // The code in a result reads the CSV, where a missing value code is
+      // the code: it gets the line that makes it missing (SM.table.codedCode).
+      return table && SM.table.codedResult ? SM.table.codedResult(out, table) : out;
     }
 
     /* A notebook cell (smui.notebook.run_cell). The page's tables go first, as
@@ -205,19 +194,7 @@
         this.csvSent.set(t.id, t.version);
       }
       const info = { tables: tables.map((t) => ({ id: t.id, name: t.name })), current: current ? current.id : null, label, fresh };
-      const id = ++this.seq;
-      this.busy++;
-      this.emit('busy', this.busy);
-      try {
-        const json = await new Promise((resolve, reject) => {
-          this.pending.set(id, { resolve, reject, fn: 'notebook' });
-          this.worker.postMessage({ type: 'nbrun', id, nb, code, files, info });
-        });
-        return JSON.parse(json);
-      } finally {
-        this.busy = Math.max(0, this.busy - 1);
-        this.emit('busy', this.busy);
-      }
+      return JSON.parse(await this._send({ type: 'nbrun', nb, code, files, info }, 'notebook'));
     }
 
     /* A call that passes the bytes of a file (an ArrayBuffer, moved to the
@@ -225,15 +202,20 @@
     async callBytes(fn, payload, buffer) {
       await this.ready();
       if (!this.names.includes(fn)) throw new Error(`the engine has no ${fn}`);
+      return JSON.parse(await this._send({ type: 'callb', fn, payload, bytes: buffer }, fn, { transfer: [buffer] }));
+    }
+
+    /* A message to the worker under the next id: resolves to the JSON text
+       of its answer. The engine counts as busy while it is out. */
+    async _send(msg, fn, { owner = null, transfer = [] } = {}) {
       const id = ++this.seq;
       this.busy++;
       this.emit('busy', this.busy);
       try {
-        const json = await new Promise((resolve, reject) => {
-          this.pending.set(id, { resolve, reject, fn });
-          this.worker.postMessage({ type: 'callb', id, fn, payload, bytes: buffer }, [buffer]);
+        return await new Promise((resolve, reject) => {
+          this.pending.set(id, { resolve, reject, fn, owner });
+          this.worker.postMessage({ ...msg, id }, transfer);
         });
-        return JSON.parse(json);
       } finally {
         this.busy = Math.max(0, this.busy - 1);
         this.emit('busy', this.busy);

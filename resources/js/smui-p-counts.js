@@ -31,6 +31,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt, qnorm } = SM.util;
+  const { lineTrace, extent, withCode } = SM.report;
 
   const MODELS = [['poisson', 'Poisson'], ['nb2', 'Negative Binomial (NB2)'], ['nb1', 'Negative Binomial (NB1)'], ['gp', 'Generalized Poisson'],
     ['zip', 'Zero-Inflated Poisson'], ['zinb', 'Zero-Inflated Negative Binomial'], ['zigp', 'Zero-Inflated Generalized Poisson'],
@@ -50,21 +51,13 @@
   const LIGHT = ['#b0413e', '#2f6690', '#3a7d44', '#6c5b7b', '#1f8a78', '#9c8200', '#8c564b', '#b8408f', '#12808f'];
   const DARK = ['#ff7a6b', '#8fb6e0', '#7fc98a', '#b9a5d6', '#4fd1b9', '#e0c341', '#d6a08b', '#f08cc8', '#5fd4e6'];
 
-  const W = (w) => Math.max(260, Math.min(w, (root.innerWidth || 1200) - 110));
   const colorOf = (key) => (SM.util.themeColors().dark ? DARK : LIGHT)[Math.max(0, ORDER.indexOf(key)) % LIGHT.length];
   function pal() {
     const c = SM.util.themeColors();
     return { point: SM.report.BASE, ref: c.dark ? '#ff7a6b' : '#c0392b', mean: c.dark ? '#8fb6e0' : '#2f6690', muted: c.muted, text: c.text, surface: c.surface, dark: c.dark };
   }
-  const lineTrace = (x, y, color, dash = 'solid', width = 1.3) => ({ type: 'scatter', mode: 'lines', x, y, line: { color, dash, width }, hoverinfo: 'skip', showlegend: false });
   const scroll = (node) => el('div', { class: 'sm-cr-scroll' }, node);
   const hline = (y, color, dash = 'solid') => ({ type: 'line', xref: 'paper', x0: 0, x1: 1, yref: 'y', y0: y, y1: y, line: { color, width: 1, dash } });
-  function extent(...arrs) {
-    let lo = Infinity, hi = -Infinity;
-    for (const a of arrs) if (a) for (const v of a) if (v != null && Number.isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; }
-    if (!(lo <= hi)) return [0, 1];
-    return lo === hi ? [lo - 0.5, hi + 0.5] : [lo, hi];
-  }
 
   /* ---- the models of a report, the payload of every call ------------------------------------- */
   function modelsOf(ctx) {
@@ -95,7 +88,6 @@
      report fits it, from what the page chose (the rootogram's style and
      ticks, the models of an overlay, the residuals' seed). A headless run
      (Bootstrap) draws no graphs and asks for none. */
-  const withCode = (ctx, graph, code) => (code ? el('div', { class: 'sm-cr-plotcode' }, graph, ctx.code(code)) : graph);
   async function plotCode(ctx, base, kind, extra) {
     if (ctx.headless) return null;
     const r = await ctx.call('counts.plot_code', { ...base, kind, ...extra });
@@ -223,8 +215,8 @@
     if (overlay) {
       const traces = [rootBars(f0, 'standing', mem), ...keys.map((k) => rootCurve(fits[k], k, true))];
       const code = await plotCode(ctx, base, 'overlay', { models: keys, plot: { ...ticks, width: 520 } });
-      ob.add(withCode(ctx, ctx.plot(traces, { xaxis, yaxis: { title: { text: '√Frequency' } }, shapes, showlegend: true, legend: { orientation: 'h', y: -0.25 }, bargap: 0.1, margin: { l: 52, r: 12, t: 8, b: 70 } },
-        { width: W(520), height: 320, title: `${y.name} rootogram, the models overlaid` }), code),
+      ob.add(withCode(ctx.plot(traces, { xaxis, yaxis: { title: { text: '√Frequency' } }, shapes, showlegend: true, legend: { orientation: 'h', y: -0.25 }, bargap: 0.1, margin: { l: 52, r: 12, t: 8, b: 70 } },
+        { width: 520, height: 320, title: `${y.name} rootogram, the models overlaid` }), ctx.code(code)),
       ctx.note('Standing bars: √(observed frequency) of each count; lines: √(expected frequency) under each model.'));
     } else {
       const width = keys.length > 1 ? 340 : 440;
@@ -233,8 +225,8 @@
         const traces = [rootBars(fits[k], style, mem)];
         if (style !== 'suspended') traces.push(rootCurve(fits[k], k, false));
         const code = await plotCode(ctx, base, 'rootogram', { model: k, plot: { ...ticks, style, width } });
-        plots.push(withCode(ctx, ctx.plot(traces, { title: { text: LABEL[k], font: { size: 11.5 } }, xaxis, yaxis: { title: { text: style === 'suspended' ? '√Expected − √Observed' : '√Frequency' } }, shapes, bargap: 0.1, margin: { l: 52, r: 10, t: 28, b: 42 } },
-          { width: W(width), height: 270, title: `${y.name} ${STYLES.find((s) => s[0] === style)[1].toLowerCase()} rootogram, ${SHORT[k]}` }), code));
+        plots.push(withCode(ctx.plot(traces, { title: { text: LABEL[k], font: { size: 11.5 } }, xaxis, yaxis: { title: { text: style === 'suspended' ? '√Expected − √Observed' : '√Frequency' } }, shapes, bargap: 0.1, margin: { l: 52, r: 10, t: 28, b: 42 } },
+          { width, height: 270, title: `${y.name} ${STYLES.find((s) => s[0] === style)[1].toLowerCase()} rootogram, ${SHORT[k]}` }), ctx.code(code)));
       }
       ob.add(ctx.row(...plots));
       ob.add(ctx.note({
@@ -411,8 +403,8 @@
       { ...lineTrace(cx, cx.map((m) => Math.exp(-m)), P.muted, 'dash', 1.2), name: 'Poisson exp(−μ)' },
     ];
     const code = await plotCode(ctx, base, 'zero', { model: key });
-    ob.add(withCode(ctx, ctx.plot(traces, { xaxis: { title: { text: `Predicted mean of ${y.name}` } }, yaxis: { title: { text: `P(${y.name} = 0)` }, range: [-0.02, 1.02] }, margin: { l: 58, r: 12, t: 8, b: 46 } },
-      { width: W(440), height: 310, title: `${y.name} zero probability, ${SHORT[key]}` }), code),
+    ob.add(withCode(ctx.plot(traces, { xaxis: { title: { text: `Predicted mean of ${y.name}` } }, yaxis: { title: { text: `P(${y.name} = 0)` }, range: [-0.02, 1.02] }, margin: { l: 58, r: 12, t: 8, b: 46 } },
+      { width: 440, height: 310, title: `${y.name} zero probability, ${SHORT[key]}` }), ctx.code(code)),
     ctx.note('Each row\'s predicted probability of a zero by its predicted mean; squares: the share of zeros observed in ten groups of rows by predicted mean (click one to select the group); dashed: exp(−μ), the zeros a Poisson with the same mean would have. Points above the dashed line are zeros the model adds to a Poisson\'s.'));
   }
 
@@ -423,7 +415,7 @@
     const kind = n > 4000 ? 'scattergl' : 'scatter';
     const p1 = ctx.plot([{ type: kind, mode: 'markers', x: f.mean, y: f.resid_pearson, rows: f.rows, marker: { size: n > 500 ? 4 : 6 }, name: 'Rows' }],
       { xaxis: { title: { text: `Predicted mean of ${y.name}` } }, yaxis: { title: { text: 'Pearson Residual' } }, shapes: [hline(0, P.mean)], margin: { l: 58, r: 12, t: 8, b: 46 } },
-      { width: W(380), height: 300, title: `${y.name} Pearson residuals by predicted, ${SHORT[key]}` });
+      { width: 380, height: 300, title: `${y.name} Pearson residuals by predicted, ${SHORT[key]}` });
     const r = f.resid_quantile;
     const order = r.map((_, i) => i).filter((i) => r[i] != null && Number.isFinite(r[i])).sort((a, b) => r[a] - r[b]);
     const m = order.length;
@@ -432,10 +424,10 @@
     const p2 = ctx.plot([{ type: kind, mode: 'markers', x: z, y: order.map((i) => r[i]), rows: order.map((i) => f.rows[i]), marker: { size: n > 500 ? 4 : 6 }, name: 'Rows' },
       lineTrace([zl, zh], [zl, zh], P.ref)],
     { xaxis: { title: { text: 'Normal Quantile' } }, yaxis: { title: { text: 'Randomized Quantile Residual' } }, margin: { l: 58, r: 12, t: 8, b: 46 } },
-    { width: W(360), height: 300, title: `${y.name} quantile residuals normal quantile plot, ${SHORT[key]}` });
+    { width: 360, height: 300, title: `${y.name} quantile residuals normal quantile plot, ${SHORT[key]}` });
     const c1 = await plotCode(ctx, base, 'pearson', { model: key });
     const c2 = await plotCode(ctx, base, 'quantile', { model: key, seed: f.seed });
-    ob.add(ctx.row(withCode(ctx, p1, c1), withCode(ctx, p2, c2)), ctx.note(`Left: (y − E[Y])/√Var(Y) from the model's own mean and variance. Right: randomized quantile residuals (Dunn and Smyth 1996): u uniform between F(y − 1) and F(y), then Φ⁻¹(u); if the model is right they are standard normal and lie on the line. The randomness is numpy's generator with seed ${f.seed} (the top red triangle's Quantile Residual Seed), so Save Columns gives the same values.`));
+    ob.add(ctx.row(withCode(p1, ctx.code(c1)), withCode(p2, ctx.code(c2))), ctx.note(`Left: (y − E[Y])/√Var(Y) from the model's own mean and variance. Right: randomized quantile residuals (Dunn and Smyth 1996): u uniform between F(y − 1) and F(y), then Φ⁻¹(u); if the model is right they are standard normal and lie on the line. The randomness is numpy's generator with seed ${f.seed} (the top red triangle's Quantile Residual Seed), so Save Columns gives the same values.`));
   }
 
   async function margeffOutline(ctx, parent, base, key, at, sc) {

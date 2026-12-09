@@ -21,6 +21,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt } = SM.util;
+  const { withCode } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
 
   /* ---- roles and layouts ------------------------------------------------------ */
@@ -177,7 +178,6 @@
      label; the other graphs' sizes, axis ranges and ticks, the funnel's
      lines). Each graph function fills `info` with those choices. A headless
      run (Bootstrap) draws no graphs and asks for none. */
-  const withCode = (ctx, graph, code) => (code ? el('div', { class: 'sm-meta-plotcode' }, graph, ctx.code(code)) : graph);
   async function plotCode(ctx, kind, plot, extra = {}) {
     if (ctx.headless) return null;
     const r = await ctx.call('meta.plot_code', { ...baseArgs(ctx), ...extra, kind, plot });
@@ -190,7 +190,6 @@
      ====================================================================== */
   function forestItems(ctx, res, o) {
     const items = [];
-    const m = res.measure;
     const showFE = o('fShowFE', true), showRE = o('fShowRE', true);
     const both = showFE && showRE;
     const reLabel = `Random effects (${METHOD[res.method]}${res.hksj ? ', HK' : ''})`;
@@ -587,7 +586,7 @@
     if (b.error) { ob.add(ctx.warn(b.error)); return; }
     const fInfo = {};
     const fg = funnelPlot(ctx, res, b, o, fInfo);
-    ob.add(withCode(ctx, fg, await plotCode(ctx, 'funnel', fInfo, { hksj: false })));
+    ob.add(withCode(fg, ctx.code(await plotCode(ctx, 'funnel', fInfo, { hksj: false }))));
     ob.add(ctx.note(`Each study's ${res.measure.effect.toLowerCase()} against its standard error, the most precise at the top; the dashed lines are the pseudo ${lvText(ctx.alpha)} limits around the fixed effect, where the studies would fall without heterogeneity or small-study effects. Click or drag to select studies.`));
     const lv = lvText(ctx.alpha);
     if (b.same_se) { ob.add(ctx.note('Every study has the same standard error: there is no regression on the precision and no rank correlation with the variance.')); return; }
@@ -619,7 +618,7 @@
     if (ctx.opt('looPlot', true)) {
       const info = {};
       const g = miniForest(ctx, res, r.rows, r.rows.map((x) => `without ${x.label}`), r.full.est, 'Leave-one-out estimates', info);
-      ob.add(withCode(ctx, g, await plotCode(ctx, 'loo', info)));
+      ob.add(withCode(g, ctx.code(await plotCode(ctx, 'loo', info))));
     }
     const cols = [{ key: 'label', label: 'Study Left Out', fmt: 'text' }, { key: 'est', label: 'Estimate' }, { key: 'lower', label: `Lower ${lv}` }, { key: 'upper', label: `Upper ${lv}` }, { key: 'p', label: r.hksj ? 'Prob>|t|' : 'Prob>|z|', fmt: 'p' }, { key: 'tau2', label: 'τ²' }, { key: 'i2p', label: 'I² (%)' }, { key: 'q', label: 'Q', hidden: true }];
     if (m.log) cols.splice(4, 0, { key: 'ratio', label: m.display }, { key: 'ratio_lower', label: `${SHORT[m.display] || m.display} Lower ${lv}` }, { key: 'ratio_upper', label: `${SHORT[m.display] || m.display} Upper ${lv}` });
@@ -644,7 +643,7 @@
     if (ctx.opt('cumPlot', true)) {
       const info = {};
       const g = miniForest(ctx, res, r.rows, r.rows.map((x) => `+ ${x.label}${byCol ? ` (${x.value ?? '.'})` : ''}`), r.rows[r.rows.length - 1].est, 'Cumulative estimates', info);
-      ob.add(withCode(ctx, g, await plotCode(ctx, 'cumulative', info, { order_by: byCol ? byCol.name : null, descending: !!cum.desc })));
+      ob.add(withCode(g, ctx.code(await plotCode(ctx, 'cumulative', info, { order_by: byCol ? byCol.name : null, descending: !!cum.desc }))));
     }
     const cols = [{ key: 'label', label: 'Study Added', fmt: 'text' }];
     if (byCol) cols.push({ key: 'value', label: byCol.name, fmt: 'text' });
@@ -677,7 +676,7 @@
     for (const cv of r.curves) {
       const info = {};
       const g = bubblePlot(ctx, r, cv, res, info);
-      plots.push(withCode(ctx, g, await plotCode(ctx, 'bubble', info, { covariates: covs.map((c) => c.name) })));
+      plots.push(withCode(g, ctx.code(await plotCode(ctx, 'bubble', info, { covariates: covs.map((c) => c.name) }))));
     }
     if (plots.length) ob.add(ctx.row(...plots));
     ob.add(ctx.note(`Weighted least squares (statsmodels WLS) of ${r.measure.effect.toLowerCase()} on the covariates, weights 1/(v + τ²) with τ² the residual between-study variance (${METHOD[r.method]}), ${t ? 'the scale estimated and t tests on k − p degrees of freedom (Knapp–Hartung)' : 'the scale fixed at 1 and z tests'}: the mixed-effects meta-regression of metafor's rma with mods. Nominal covariates are dummy coded against their first level. R² is the share of τ² the covariates explain.${r.n_dropped ? ` ${r.n_dropped} studies with a missing covariate are left out.` : ''} In the bubble plots each bubble's area is proportional to its weight; the other covariates sit at their means (or first levels).`),

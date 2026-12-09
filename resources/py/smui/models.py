@@ -266,10 +266,10 @@ def fit_ols(d, alpha=0.05, freq_total=None):
     return res
 
 
-def _uncentre(d, names):
-    """The map from the fitted parameters to JMP's, the intercept at x = 0
-    rather than at the means of the centred main effects; None when nothing
-    was centred."""
+def uncentre(d, names):
+    """The linear map from the fitted parameters to JMP's, the intercept at
+    x = 0 rather than at the means of the main effects centred to keep the
+    design of full rank (d.centered_main); None when nothing was centred."""
     cm = getattr(d, 'centered_main', None)
     if not cm or 'Intercept' not in names:
         return None
@@ -322,7 +322,7 @@ def estimates(d, res, alpha=0.05, vif=False, std_beta=False, design_se=False):
     pv = np.asarray(res.pvalues, dtype=float)
     se = np.asarray(res.bse, dtype=float)
     est = np.asarray(res.params, dtype=float)
-    T = _uncentre(d, names)
+    T = uncentre(d, names)
     if T is not None:
         from scipy import stats as _st
         i0 = names.index('Intercept')
@@ -602,15 +602,6 @@ def full_factorial(names, degree=None):
     for r in range(1, k + 1):
         for combo in itertools.combinations(names, r):
             out.append(list(combo))
-    return out
-
-
-def response_surface(names, categorical=()):
-    """JMP's Response Surface macro: main effects, two-way crossings, and
-    squares of the continuous ones."""
-    out = [[n] for n in names]
-    out += [list(c) for c in itertools.combinations(names, 2)]
-    out += [[n, n] for n in names if n not in categorical]
     return out
 
 
@@ -1010,7 +1001,7 @@ def indicator_estimates(d, res, alpha=0.05, df=None):
         mod.df_resid = res.model.df_resid
         r2 = mod.fit()
         b, V, dfe, use_t = np.asarray(r2.params, dtype=float), np.asarray(r2.cov_params(), dtype=float), float(r2.df_resid), True
-    T = _uncentre(d, names)
+    T = uncentre(d, names)
     if T is not None:
         b, V = T @ b, T @ V @ T.T
     labels = [d.label(nm) for nm in names]
@@ -1030,7 +1021,7 @@ def expanded_estimates(d, res, alpha=0.05, df=None):
     names = list(res.params.index)
     b = np.asarray(res.params, dtype=float)
     V = np.asarray(res.cov_params(), dtype=float)
-    T = _uncentre(d, names)
+    T = uncentre(d, names)
     if T is None:
         T = np.eye(len(names))
     p = len(names)

@@ -32,8 +32,6 @@
   const T = (v) => SM.report.plotlyText(v);
   const PT = () => SM.partition;
   const MORE = { label: 'Uplift', id: 'help-p-uplift' };
-  const SETS = ['Training', 'Validation', 'Test'];
-  const W = (w) => Math.max(260, Math.min(w, (root.innerWidth || 1200) - 110));
   const sig = (v, n = 6) => fmt(v, { sig: n });
 
   /* What each field of the launch dialog and the forms is for: the (i). */
@@ -47,13 +45,10 @@
     splits: 'How many splits to make in one step, from 1 to 500, each the best one at that point: the same as pressing Split that many times.',
   };
 
-  /* ---- the steps (per By group) and the payload --------------------------------------------------------- */
-  const scopeOf = (ctx) => (ctx.byLabel ? `by:${ctx.byLabel}` : null);
-  const stepsOf = (ctx) => ctx.opt('steps', [], scopeOf(ctx)) || [];
-
+  /* ---- the payload (the steps, per By group, are kept as Partition keeps them) -------------------------- */
   function payloadOf(ctx) {
     // a step names its column by id (so a project remaps it); the backend takes names
-    const steps = stepsOf(ctx).map((s) => (s.col ? { ...s, col: (ctx.col(s.col) || { name: s.col }).name } : s));
+    const steps = PT().stepsOf(ctx).map((s) => (s.col ? { ...s, col: (ctx.col(s.col) || { name: s.col }).name } : s));
     const ms = Number(ctx.opt('minsize', null));
     const tr = ctx.role('treatment');
     return { y: ctx.name('y'), treatment: tr ? tr.name : null, x: ctx.names('x'), ...SM.predict.payload(ctx), minsize: ms > 0 ? ms : null,
@@ -62,31 +57,9 @@
 
   /* ---- the render's state: rows by leaf and group -------------------------------------------------------- */
   function state(ctx, res, base) {
-    const a = res.assign;
-    const nl = res.leaves.length;
-    const S = { ctx, res, base, cat: false, cart: false, binary: res.binary, by: new Map(res.nodes.map((nd) => [nd.path, nd])), plots: res.plots || {}, look: LOOK };
-    S.leafAll = Array.from({ length: nl }, () => []);
-    S.leafTrain = Array.from({ length: nl }, () => []);
-    S.leafIdx = Array.from({ length: nl }, () => []);
-    for (let i = 0; i < a.rows.length; i++) {
-      S.leafAll[a.leaf[i]].push(a.rows[i]);
-      if (a.set[i] === 0) { S.leafTrain[a.leaf[i]].push(a.rows[i]); S.leafIdx[a.leaf[i]].push(i); }
-    }
-    S.rowsOf = (nd, train = false) => { const out = []; for (let l = nd.lo; l <= nd.hi; l++) for (const r of (train ? S.leafTrain[l] : S.leafAll[l])) out.push(r); return out; };
-    const picked = ctx.opt('candNode', null, scopeOf(ctx));
-    S.cand = picked != null && S.by.has(picked) ? picked : nextLeaf(res);
+    const S = PT().indexLeaves({ ctx, res, base, cat: false, cart: false, binary: res.binary, by: new Map(res.nodes.map((nd) => [nd.path, nd])), plots: res.plots || {}, look: LOOK });
     S.groupNames = [res.treat, res.control_label];   // the treatment, the control
     return S;
-  }
-
-  function nextLeaf(res) {
-    let best = null;
-    for (const nd of res.nodes) {
-      if (!nd.leaf) continue;
-      const c = (nd.cands || []).find((x) => x.best);
-      if (c && (best == null || c.logworth > best.lw || (c.logworth === best.lw && c.stat > best.stat))) best = { path: nd.path, lw: c.logworth, stat: c.stat };
-    }
-    return best ? best.path : '';
   }
 
   /* A mean, a rate or an uplift as the boxes and tables write it: a rate to 4 decimals, else 6 digits. */
@@ -114,7 +87,7 @@
     const box = ctx.container;
     const o = (k, d) => ctx.opt(k, d);
     box.append(ctx.note(groupsNote(res)));
-    if (o('showGraph', true)) box.append(ctx.row(SM.predict.withCode(modelGraph(ctx, S), blockOf(ctx, S, 'graph'))));
+    if (o('showGraph', true)) box.append(ctx.row(SM.report.withCode(modelGraph(ctx, S), blockOf(ctx, S, 'graph'))));
     box.append(buttons(ctx, S));
     box.append(summaryTable(ctx, S));
     const notes = res.notes || [];
@@ -230,7 +203,7 @@
       margin: { l: 56, r: 10, t: 26, b: 40 },
       xaxis: { range: [0, 1], showgrid: false, zeroline: false, title: { text: 'Leaves: the treatment, then the control' }, ...ticks },
       yaxis: S.binary ? { range: [0, 1], title: { text: `${res.y}: rate of ${res.interest}` } } : { title: { text: res.y }, zeroline: false },
-    }, { width: W(560), height: 300, title: `Uplift model of ${res.y}` });
+    }, { width: 560, height: 300, title: `Uplift model of ${res.y}` });
   }
 
   /* ======================================================================
@@ -289,7 +262,7 @@
       const nd = S.by.get(S.cand) || S.by.get('');
       const rows = (nd.cands || []).map((c) => ({ ...c, mark: nd.split ? (c.column === nd.split.column ? '✓' : '') : (c.best ? '✓' : '') }));
       if (ctx.opt('sortCands', false)) rows.sort((a, b) => (b.logworth ?? -1) - (a.logworth ?? -1));
-      const what = nd.split ? `split by ${nd.split.column} (✓)` : S.cand === nextLeaf(S.res) && (nd.cands || []).some((c) => c.best) ? 'the leaf the next Split takes; ✓ its best column' : 'a leaf; ✓ its best column';
+      const what = nd.split ? `split by ${nd.split.column} (✓)` : S.cand === PT().nextLeaf(S.res) && (nd.cands || []).some((c) => c.best) ? 'the leaf the next Split takes; ✓ its best column' : 'a leaf; ✓ its best column';
       host.replaceChildren(
         PT().wide(ctx.rt({ columns: [{ key: 'mark', label: '', fmt: 'cond', left: true }, { key: 'column', label: 'Term', fmt: 'text' }, { key: 'stat', label: stat }, { key: 'logworth', label: 'LogWorth', digits: 4 }, { key: 'gamma', label: 'Gamma' },
           { key: 'split', label: 'Split', fmt: 'cond', left: true }, { key: 'other', label: 'Other Side', fmt: 'cond', left: true, hidden: true }], rows },
@@ -343,9 +316,9 @@
       });
       traces.push({ type: 'scatter', mode: 'lines', x: vx, y: vy, line: { color: SM.util.themeColors().text, width: 2 }, hovertext: vt, hovertemplate: '%{hovertext}<extra></extra>', name: 'Validation' });
     }
-    ob.add(ctx.row(SM.predict.withCode(ctx.plot(traces, { showlegend: valid, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' }, bargap: 0, margin: { l: 60, r: 12, t: valid ? 26 : 8, b: 42 },
+    ob.add(ctx.row(SM.report.withCode(ctx.plot(traces, { showlegend: valid, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' }, bargap: 0, margin: { l: 60, r: 12, t: valid ? 26 : 8, b: 42 },
       xaxis: { range: [0, 1], title: { text: 'Leaves by uplift (width: the share of the rows)' }, tickvals: order.map((_, i) => left[i] + share[i] / 2), ticktext: order.map((l) => String(l + 1)), zeroline: false },
-      yaxis: { title: { text: 'Uplift (Trt Diff)' }, zeroline: true } }, { width: W(460), height: 300, title: 'Uplift graph', select: false }), blockOf(ctx, S, 'upliftgraph'))),
+      yaxis: { title: { text: 'Uplift (Trt Diff)' }, zeroline: true } }, { width: 460, height: 300, title: 'Uplift graph', select: false }), blockOf(ctx, S, 'upliftgraph'))),
     ctx.note(`Each leaf's uplift, the largest first, as wide as its share of the training rows${valid ? '; the black line is the leaf\'s uplift on the validation rows, which shows whether the ordering holds on new rows' : ''}. A bar selects the leaf's training rows.`));
   }
 
@@ -361,8 +334,8 @@
       traces.push({ type: 'scatter', mode: 'lines+markers', x: q.x, y: q.q, name: `${q.set} (Qini ${q.coef == null ? '.' : fmt(q.coef, { sig: 4 })})`, line: { color: color(q.set), width: 1.8 }, marker: { size: 5, color: color(q.set) }, hovertemplate: `${q.set}: %{x:.3f} of the rows, Qini %{y:.4g}<extra></extra>` });
       traces.push({ type: 'scatter', mode: 'lines', x: [0, 1], y: [0, q.q[q.q.length - 1]], line: { color: color(q.set), width: 1, dash: 'dot' }, hoverinfo: 'skip', showlegend: false });
     }
-    ob.add(ctx.row(SM.predict.withCode(ctx.plot(traces, { showlegend: true, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' }, margin: { l: 64, r: 12, t: 46, b: 42 }, xaxis: { range: [0, 1], title: { text: 'Portion of the rows (the highest predicted uplift first)' } }, yaxis: { title: { text: 'Qini: incremental response per row' }, zeroline: true } },
-      { width: W(420), height: 320, title: 'Qini curve', select: false }), blockOf(ctx, S, 'qini'))),
+    ob.add(ctx.row(SM.report.withCode(ctx.plot(traces, { showlegend: true, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' }, margin: { l: 64, r: 12, t: 46, b: 42 }, xaxis: { range: [0, 1], title: { text: 'Portion of the rows (the highest predicted uplift first)' } }, yaxis: { title: { text: 'Qini: incremental response per row' }, zeroline: true } },
+      { width: 420, height: 320, title: 'Qini curve', select: false }), blockOf(ctx, S, 'qini'))),
     PT().wide(ctx.rt({ columns: [{ key: 'set', label: 'Set', fmt: 'text' }, { key: 'coef', label: 'Qini Coefficient' }, { key: 'end', label: 'Qini at 1' }], rows: res.qini.map((q) => ({ set: q.set, coef: q.coef, end: q.q[q.q.length - 1] })) }, { key: 'qini', sortable: false })),
     ctx.note(`Each set's rows taken in the order of the uplift the tree predicts for them, highest first (a leaf's rows together): after each leaf, the treatment rows' response less the control rows' scaled to as many rows as the treatment's, per row of the set (Radcliffe's Qini). The dotted line is the same taken at random; the Qini coefficient is the area between the two, larger when the tree ranks the rows better. On the ${res.sets.includes('Validation') ? 'validation' : 'training'} rows it says how well the uplift ranks new rows.`));
   }
@@ -431,7 +404,7 @@
       { separator: true },
       res ? { label: 'Treatment Level', submenu: () => pick('treatLevel', res.treatment_keys, res.treatment_levels, res.treat_key) } : null,
       res && res.binary ? { label: 'Response Level', submenu: () => pick('responseLevel', res.response_keys, res.response_names, res.interest_key) } : null,
-      { label: 'Start Over', disabled: !stepsOf(ctx).length, action: () => ctx.set('steps', [], scopeOf(ctx)) },
+      { label: 'Start Over', disabled: !PT().stepsOf(ctx).length, action: () => ctx.set('steps', [], PT().scopeOf(ctx)) },
       ...saveItems(ctx, S),
     ].filter(Boolean);
   }

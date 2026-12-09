@@ -16,6 +16,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt, PALETTE } = SM.util;
+  const { withCode } = SM.report;
   const { isMissing } = SM.table;
 
   const UNITS = [['degrees', 'Degrees (0 to 360)'], ['radians', 'Radians (0 to 2π)'], ['clock', 'Clock (the period below: 24 hours, 7 days, 12 months)']];
@@ -172,7 +173,6 @@
      of the table: the backend writes it (dot_code, rose_code, plot_code),
      from what the page chose here (the orientation, the labels around the
      circle, the rose's bins, the level names). */
-  const withCode = (ctx, graph, code) => (code ? el('div', { class: 'sm-circ-plotcode' }, graph, ctx.code(code)) : graph);
 
   /* ---- one column ------------------------------------------------------------- */
   async function column(ctx, col, parent, S) {
@@ -203,8 +203,8 @@
     }
     // ---- the graphs
     const graphs = [];
-    if (o('dot', true)) graphs.push(withCode(ctx, dotPlot(ctx, col, S, A, sum, grp), sum.dot_code));
-    if (o('rose', true)) graphs.push(withCode(ctx, rose(ctx, col, S, A, sum, vm && !vm.error ? vm : null), sum.rose_code));
+    if (o('dot', true)) graphs.push(withCode(dotPlot(ctx, col, S, A, sum, grp), ctx.code(sum.dot_code)));
+    if (o('rose', true)) graphs.push(withCode(rose(ctx, col, S, A, sum, vm && !vm.error ? vm : null), ctx.code(sum.rose_code)));
     if (graphs.length) outline.add(ctx.row(...graphs));
     if (o('rose', true)) outline.add(ctx.note(`Rose diagram: ${binsOf(ctx, S)} bins; ${ctx.opt('roseArea', true, sc) ? 'the radius is the square root of the count, so that the area shows it (Fisher 1993)' : 'the radius is the count'}${vm && !vm.error ? '; the green curve is the fitted von Mises, as counts per bin' : ''}. The red line is the mean direction, its length R̄ times the longest bar.`));
     // ---- the summary
@@ -257,9 +257,9 @@
     }
     const tk = ticks(S);
     ob.add(ctx.row(
-      withCode(ctx, ctx.plot([{ type: P.length > 4000 ? 'scattergl' : 'scatter', mode: 'markers', x: P.map((p) => p[1]), y: P.map((p) => p[2]), rows: P.map((p) => p[0]), marker: { size: 6 } }],
+      withCode(ctx.plot([{ type: P.length > 4000 ? 'scattergl' : 'scatter', mode: 'markers', x: P.map((p) => p[1]), y: P.map((p) => p[2]), rows: P.map((p) => p[0]), marker: { size: 6 } }],
         { xaxis: { title: { text: SM.report.plotlyText(x.name) } }, yaxis: { title: { text: SM.report.plotlyText(col.name) }, range: [0, S.P], tickvals: tk.map((t) => t[0] * S.P), ticktext: tk.map((t) => t[1]) }, margin: { l: 56, r: 10, t: 8, b: 42 } },
-        { width: 380, height: 300, title: `${col.name} by ${x.name}` }), r.plot_code),
+        { width: 380, height: 300, title: `${col.name} by ${x.name}` }), ctx.code(r.plot_code)),
       ctx.kv([['Correlation R', r.r], ['R²', r.r2], ['n R² (χ², 2 DF)', r.chisq], ['Prob > ChiSq', r.p, 'p'], ['N', r.n], [`r(${x.name}, cos)`, r.r_xc], [`r(${x.name}, sin)`, r.r_xs], ['r(cos, sin)', r.r_cs]])),
     ctx.note(`How well ${x.name} predicts the direction through cos θ and sin θ (Mardia 1976; Mardia and Jupp 2000): R² = (r²ₓc + r²ₓs − 2rₓc rₓs rcs)/(1 − r²cs), from 0 to 1; nR² is about χ² with 2 DF when they are independent. Set X Is an Angle (the report's red triangle) when ${x.name} is itself an angle.`), ctx.code(r.code));
   }
@@ -278,8 +278,8 @@
     const tk = ticks(S);
     const axis = (name) => ({ title: { text: SM.report.plotlyText(name) }, range: [0, S.P], tickvals: tk.map((t) => t[0] * S.P), ticktext: tk.map((t) => t[1]) });
     ob.add(ctx.row(
-      withCode(ctx, ctx.plot([{ type: P.length > 4000 ? 'scattergl' : 'scatter', mode: 'markers', x: P.map((p) => p[1]), y: P.map((p) => p[2]), rows: P.map((p) => p[0]), marker: { size: 6 } }],
-        { xaxis: axis(x.name), yaxis: axis(col.name), margin: { l: 56, r: 10, t: 8, b: 42 } }, { width: 340, height: 320, title: `${col.name} by ${x.name}` }), r.plot_code),
+      withCode(ctx.plot([{ type: P.length > 4000 ? 'scattergl' : 'scatter', mode: 'markers', x: P.map((p) => p[1]), y: P.map((p) => p[2]), rows: P.map((p) => p[0]), marker: { size: 6 } }],
+        { xaxis: axis(x.name), yaxis: axis(col.name), margin: { l: 56, r: 10, t: 8, b: 42 } }, { width: 340, height: 320, title: `${col.name} by ${x.name}` }), ctx.code(r.plot_code)),
       ctx.kv([['Circular Correlation r', r.r], ['Z', r.z], ['Prob > |Z|', r.p, 'p'], ['N', r.n]])),
     ctx.note('Jammalamadaka and SenGupta\'s (2001) coefficient: Σ sin(α − ᾱ) sin(β − β̄)/√(Σ sin²(α − ᾱ) Σ sin²(β − β̄)), from −1 to 1, with its large-sample normal test. The plot is on a torus: its edges wrap around.'), ctx.code(r.code));
   }

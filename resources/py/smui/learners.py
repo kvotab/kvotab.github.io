@@ -31,7 +31,7 @@ import pandas as pd
 
 from . import data, predictive as pv, profile
 from .registry import api
-from .util import col, formula_num, formula_ref, formula_str
+from .util import col, formula_num, formula_ref, formula_str, source_of
 
 SK = pv.SK
 EPS_P = 1e-15          # probabilities are kept inside [EPS_P, 1 - EPS_P]
@@ -383,17 +383,12 @@ def _knn_neighbor_lines(P, M, K):
               '    near_cv[held], dist_cv[held] = others[ii], dd   # every row trains: its place among the training rows is its own']
     L.append('ytr = y[train]')
     L.append(f'weights = {json.dumps(M["weights"])}   # uniform, or distance (Distance Weights in the red triangle)')
-    L += ['', '', _src_of(knn_weights, knn_votes if cat else knn_mean) + ('\n\n\n' + _src_of(knn_decide) if cat else ''), '', '']
+    L += ['', '', source_of(knn_weights, knn_votes if cat else knn_mean) + ('\n\n\n' + source_of(knn_decide) if cat else ''), '', '']
     if cat:
         L += ['L = len(levels)',
               f'seed = {int(P.spec.get("seed") or 0)}   # the report\'s seed',
               'tie = np.random.default_rng([seed, 7]).random((d.index.max() + 1, L))[d.index.to_numpy()]   # by the row\'s number: a tied vote goes to the tied level with the largest of these (at random, as JMP)']
     return L
-
-
-def _src_of(*fns):
-    import inspect
-    return '\n\n\n'.join(inspect.getsource(f).rstrip() for f in fns)
 
 
 def _knn_head(P, M, K, picked, table_name, rows):

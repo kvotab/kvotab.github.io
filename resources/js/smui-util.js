@@ -167,6 +167,27 @@
 
   /* A Python string literal for generated code. */
   const pyStr = (s) => JSON.stringify(String(s));
+  /* A number as Python reads it: NaN and the infinities as float("nan") and float("inf"). */
+  const pyNum = (v) => (Number.isFinite(v) ? String(v) : Number.isNaN(v) ? 'float("nan")' : v > 0 ? 'float("inf")' : '-float("inf")');
+  /* A value of the table as a Python literal: a number as pyNum writes it, anything else as a string. */
+  const pyLit = (v) => (typeof v === 'number' ? pyNum(v) : pyStr(v));
+  /* A whole number from a field or an option: d when it is empty or not a number. */
+  const int = (v, d = 0) => (v == null || v === '' || !Number.isFinite(Number(v)) ? d : Math.round(Number(v)));
+  /* A colour #rrggbb (or #rgb) with an opacity, as CSS's rgba(); any other colour as it is. */
+  function rgba(hex, a) {
+    const h = String(hex).replace('#', '');
+    const v = /^[0-9a-f]{6}$/i.test(h) ? h : /^[0-9a-f]{3}$/i.test(h) ? h.replace(/./g, '$&$&') : null;
+    return v ? `rgba(${parseInt(v.slice(0, 2), 16)}, ${parseInt(v.slice(2, 4), 16)}, ${parseInt(v.slice(4, 6), 16)}, ${a})` : hex;
+  }
+  /* A graph's size in pixels as matplotlib's inches: the code draws it at 100 pixels an inch. */
+  const inches = (px) => String(Math.round(px) / 100);
+  /* A value as JSON with every character past ASCII as \u escapes: how
+     Python's json.dumps writes it, so a name finds itself in the backend's code. */
+  const pyJson = (v) => JSON.stringify(v).replace(/[\u007f-￿]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  /* Text a regular expression matches as it is. */
+  const escRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  /* Text in HTML (innerHTML, an SVG's markup): &, < and > as entities. */
+  const escHtml = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
   /* Text in a comment of generated code: line breaks and the other control
      characters become one space, so a name or value from the table never
@@ -279,7 +300,7 @@
   }
 
   SM.util = Object.freeze({
-    Emitter, fmt, fmtP, fmtPct, el, svg, typeIcon, TYPE_LABEL, rng, uid, debounce, download, pyStr, oneLine, q, quantileSorted,
+    Emitter, fmt, fmtP, fmtPct, el, svg, typeIcon, TYPE_LABEL, rng, uid, debounce, download, pyStr, pyNum, pyLit, pyJson, inches, escRe, escHtml, int, rgba, oneLine, q, quantileSorted,
     themeColors, PALETTE, colorOf, ramp, qnorm, pnorm, ranks, listClick,
   });
 }(typeof self !== 'undefined' ? self : this));

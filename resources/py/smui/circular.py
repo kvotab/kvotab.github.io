@@ -21,7 +21,7 @@ from scipy import stats
 
 from . import data
 from .registry import api
-from .util import code_head, col, one_line
+from .util import area as _area, code_head, col, one_line, pt as _pt
 from .util import table as rtable
 
 J = json.dumps
@@ -578,17 +578,6 @@ def groups(table, y, x, rows=None, units='degrees', period=None, freq=None, alph
 # statistics (and the rose's bars).
 BASE, BAR, RED, GREEN, MUTED, SURFACE = '#2f6690', '#8fa9c2', '#b0413e', '#3a7d44', '#5d6773', '#f8f9fb'
 PALETTE = ['#2f6690', '#d9822b', '#3a7d44', '#b0413e', '#6c5b7b', '#1f9e89', '#c0a000', '#8c564b', '#e377c2', '#7f7f7f', '#17becf', '#9467bd']
-PX = 0.72   # points per pixel: a figure at 100 pixels an inch
-
-
-def _pt(px):
-    """A line width, marker size or font size in points from the page's pixels."""
-    return f'{px * PX:.3g}'
-
-
-def _area(px):
-    """A marker's area in points² (matplotlib's s) from the page's diameter in pixels."""
-    return f'{(px * PX) ** 2:.3g}'
 
 
 def _plot_head(table, rows, where, table_name, cols, freq):

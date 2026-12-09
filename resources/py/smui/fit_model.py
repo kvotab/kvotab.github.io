@@ -62,12 +62,11 @@ names), with one correction (_center_main_effects): a continuous main effect
 that is also centred in a crossing with a factor (x + g + x*g) is centred the
 same way, else patsy codes the factor at full rank in the crossing and the
 design is singular; the reports give the intercept at x = 0, as JMP does.
-Row diagnostics and Lack of Fit are computed in closed form here (see
-_diagnostics, _lack_of_fit). Fits are remembered (models.remember) under a
+Row diagnostics and Lack of Fit are computed in closed form (see
+models.diagnostics, _lack_of_fit). Fits are remembered (models.remember) under a
 key made of everything that defines them, so the profilers predict from the
 fitted model; a profiler call for a fit that has been forgotten refits it.
 """
-import hashlib
 import itertools
 import json
 import keyword
@@ -81,7 +80,7 @@ from scipy import stats
 from . import data, models, predictive
 from .registry import api
 from . import profile as profile_mod
-from .util import code_head, col, one_line, table as rtable
+from .util import code_head, col, level_label, one_line, rows_sig, table as rtable
 
 AVG = 'avg'          # a categorical factor averaged over its levels (LS means)
 
@@ -145,7 +144,7 @@ def _center_main_effects(d):
     tests are wrong. The main effect of a column that is centred in a
     crossing is centred the same way here, so patsy sees one factor. Only
     the intercept changes (to the prediction at the mean); the reports put
-    it back at x = 0, as JMP has it (_uncenter)."""
+    it back at x = 0, as JMP has it (models.uncentre)."""
     d.centered_main = {}
     terms = [e['term'] for e in d.effects]
     for e in d.effects:
@@ -172,21 +171,6 @@ def _tlabel(d, name):
     if name in getattr(d, 'centered_main', {}):
         return d.name[_ALIAS_ANY.match(name).group(1)]
     return d.label(name)
-
-
-def _uncenter(d, names):
-    """The linear map from the fitted parameters to JMP's (the intercept at
-    x = 0 rather than at the mean of the main effects centred by
-    _center_main_effects), or None when nothing was centred."""
-    cm = getattr(d, 'centered_main', None)
-    if not cm or 'Intercept' not in names:
-        return None
-    T = np.eye(len(names))
-    i0 = names.index('Intercept')
-    for t, m in cm.items():
-        if t in names:
-            T[i0, names.index(t)] = -m
-    return T
 
 
 def _intercept_at_zero_code(d, fit):
@@ -280,13 +264,6 @@ def _matrix(d):
     return X
 
 
-def _combos(widths):
-    """Column combinations of a subterm, the left-most factor iterating
-    fastest, as patsy orders them."""
-    for rev in itertools.product(*[range(w) for w in reversed(widths)]):
-        yield rev[::-1]
-
-
 _ALIAS = re.compile(r'C\((v\d+)')
 _ALIAS_ANY = re.compile(r'I\((v\d+) ')
 
@@ -345,21 +322,13 @@ class Coder:
                     else:
                         B = np.asarray(f.eval(fi.state, frame), dtype=float).reshape(n, -1)
                     blocks.append(B)
-                for combo in _combos([b.shape[1] for b in blocks]):
+                for combo in models.combos([b.shape[1] for b in blocks]):
                     v = np.ones(n)
                     for b, c in zip(blocks, combo):
                         v = v * b[:, c]
                     X[:, j] = v
                     j += 1
         return X
-
-
-def _lvl(v):
-    """A level as text, as the page shows it."""
-    if isinstance(v, (float, np.floating)):
-        f = float(v)
-        return str(int(f)) if f.is_integer() else f'{f:.6g}'
-    return str(v)
 
 
 def _level_index(levels, v):
@@ -372,7 +341,7 @@ def _level_index(levels, v):
                 return i
     s = str(v)
     for i, lv in enumerate(levels):
-        if _lvl(lv) == s or str(lv) == s:
+        if level_label(lv) == s or str(lv) == s:
             return i
     return 0
 
@@ -392,7 +361,7 @@ def _factors(d):
     for n in _factor_names(d):
         a = d.alias[n]
         if a in d.categorical:
-            out.append({'name': n, 'type': 'categorical', 'levels': list(d.levels[a]), 'labels': [_lvl(v) for v in d.levels[a]]})
+            out.append({'name': n, 'type': 'categorical', 'levels': list(d.levels[a]), 'labels': [level_label(v) for v in d.levels[a]]})
         else:
             x = d.df[a].to_numpy(float)
             out.append({'name': n, 'type': 'continuous', 'min': float(np.min(x)), 'max': float(np.max(x)), 'mean': float(np.mean(x))})
@@ -419,15 +388,8 @@ def _setting(d, values, avg_missing=False):
 # keys, rows, weights, the code under the reports
 # ---------------------------------------------------------------------------
 
-def _rows_sig(rows):
-    if rows is None:
-        return 'all'
-    a = np.asarray(rows, dtype=np.int64)
-    return f'{len(a)}:{hashlib.blake2b(a.tobytes(), digest_size=10).hexdigest()}'
-
-
 def _key(kind, tid, rows, spec):
-    return models.model_key(kind, tid, data.version(tid), _rows_sig(rows), spec)
+    return models.model_key(kind, tid, data.version(tid), rows_sig(rows), spec)
 
 
 def _spec(y=None, effects=(), weight=None, freq=None, offset=None, no_intercept=False, dist=None, link=None, target=None,
@@ -941,27 +903,6 @@ def _ls_predict(m, settings, alpha, individual=False):
     return [out]
 
 
-def _diagnostics(d, res):
-    """models.diagnostics in closed form: the hats from the thin QR (SVD) of
-    the whitened design, the studentized residuals and Cook's D from them.
-    (statsmodels' external studentized residuals refit the model once per
-    row, which is too slow for the page.)"""
-    X = np.asarray(res.model.wexog, dtype=float)
-    U, sv, _vt = np.linalg.svd(X, full_matrices=False)
-    r = int(np.sum(sv > sv.max() * max(X.shape) * np.finfo(float).eps)) if len(sv) else 0
-    h = np.sum(U[:, :r] ** 2, axis=1)
-    e = np.asarray(res.wresid, dtype=float)
-    s2 = float(res.scale)
-    dfe = float(res.df_resid)
-    with np.errstate(invalid='ignore', divide='ignore'):
-        ri = e / np.sqrt(s2 * (1 - h))
-        ext = ri * np.sqrt((dfe - 1) / np.maximum(dfe - ri * ri, 1e-300))
-        cooks = ri * ri * h / (r * (1 - h))
-    return {'rows': [int(i) for i in d.df.index], 'predicted': np.asarray(res.fittedvalues, dtype=float),
-            'residual': np.asarray(res.resid, dtype=float), 'actual': d.df[d.y_alias].to_numpy(float), 'studentized': ri,
-            'externally': ext, 'hat': h, 'cooks': cooks}
-
-
 def _lack_of_fit(d, res):
     """models.lack_of_fit, vectorised: pure error from the rows that share
     the values of every factor."""
@@ -997,7 +938,7 @@ def _lack_of_fit(d, res):
 
 def _ls_diag(m, alpha):
     d, res = m['d'], m['res']
-    out = _diagnostics(d, res)
+    out = models.diagnostics(d, res)
     pred = np.asarray(out['predicted'], dtype=float)
     se = np.asarray(res.get_prediction().se_mean, dtype=float)
     s2 = float(res.scale)
@@ -1128,7 +1069,7 @@ def _lsmeans(m, e):
         mask = np.all(codes == np.asarray(c), axis=1)
         cnt.append(float(np.sum(w[mask])))
         raw.append(float(np.average(y[mask], weights=w[mask])) if mask.any() else None)
-    labels = [','.join(_lvl(levels[k][i]) for k, i in enumerate(c)) for c in combos]
+    labels = [','.join(level_label(levels[k][i]) for k, i in enumerate(c)) for c in combos]
     return {'effect': e['label'], 'factors': names, 'levels': [[levels[k][i] for k, i in enumerate(c)] for c in combos], 'labels': labels,
             'lsmean': est, 'se': se, 'mean': raw, 'n': cnt, 'L': L, 'C': C, 'estimable': ok, 'combos': [tuple(int(i) for i in c) for c in combos]}
 
@@ -1176,7 +1117,7 @@ def ls(table, y, effects=(), rows=None, weight=None, freq=None, no_intercept=Fal
     est = models.estimates(d, R, alpha, vif=vif, std_beta=vif, design_se=vif)   # the optional columns come together (the page asks for them)
     names = list(res.params.index)
     bJ, VJ = res.params.to_numpy(float), np.asarray(R.cov_params(), dtype=float)
-    T = _uncenter(d, names)
+    T = models.uncentre(d, names)
     if T is not None:
         bJ, VJ = T @ bJ, T @ VJ @ T.T
     for r in est['rows']:
@@ -1620,7 +1561,7 @@ def _lsmeans_plot_code(m, e, lsm, fitc, alpha, y):
         f0, f1 = lsm['factors']
         c += ['transpose = False   # Transpose Factors (the red triangle): the second factor on the x axis, the first overlaid',
               'show_ci = True   # Show Confidence Limits',
-              f'names = [{J([_lvl(v) for v in d.levels[d.alias[f0]]])}, {J([_lvl(v) for v in d.levels[d.alias[f1]]])}]', f'colors = {J(PALETTE)}',
+              f'names = [{J([level_label(v) for v in d.levels[d.alias[f0]]])}, {J([level_label(v) for v in d.levels[d.alias[f1]]])}]', f'colors = {J(PALETTE)}',
               'ix, ig = (1, 0) if transpose else (0, 1)',
               _fig(420, 290),
               'for j, vg in enumerate(levels[effect[ig]]):   # a line for each level of the overlaid factor',
@@ -1932,7 +1873,7 @@ def slices(table, y, effects=(), effect=None, rows=None, weight=None, freq=None,
             t = float(est[r_]) / se if se > 0 else float('nan')
             det.append({'contrast': f'{lsm["labels"][cells[r_ + 1]]} − {lsm["labels"][cells[0]]}', 'estimate': float(est[r_]), 'se': se, 't': t,
                         'p': float(2 * stats.t.sf(abs(t), dfe)) if np.isfinite(t) else None})
-        out.append({'slice': f'{sl["factor"]}={_lvl(sl["level"])}', 'factor': sl['factor'], 'dfnum': q, 'dfden': dfe, 'ss': F * q * mse, 'f': F,
+        out.append({'slice': f'{sl["factor"]}={level_label(sl["level"])}', 'factor': sl['factor'], 'dfnum': q, 'dfden': dfe, 'ss': F * q * mse, 'f': F,
                     'p': float(stats.f.sf(F, q, dfe)), 'detail': det})
     lines = _code_frame(d, table, table_name, rows, [weight, freq], ['import itertools', 'import patsy', 'from scipy import stats'])
     wexpr = ' * '.join(f'd[{json.dumps(v)}]' for v in (weight, freq) if v)
@@ -2295,7 +2236,7 @@ def _logit_formulas(m, where):
     predictors on the design as fitted, Prob[level] and Most Likely y."""
     d, tid, spec = m['d'], m['tid'], m['spec']
     di = m['X'].design_info
-    labels = [_lvl(v) for v in m['levels']]
+    labels = [level_label(v) for v in m['levels']]
     mode, res = m['mode'], m['res']
 
     def lin(b):
@@ -2316,7 +2257,7 @@ def _save_logit(m, where, alpha):
     di = m['X'].design_info
     idx, X, _ = models.new_rows(d, di, tid, where)
     P, eta = _logit_probs(m, X)
-    labels = [_lvl(v) for v in m['levels']]
+    labels = [level_label(v) for v in m['levels']]
     cols = {'prob': P, 'lin': eta, 'most_likely': [labels[i] for i in np.argmax(P, axis=1)] if len(idx) else []}
     return idx, cols, _logit_formulas(m, where)
 
@@ -2336,7 +2277,7 @@ def save(table, kind='ls', rows=None, where=None, alpha=0.05, table_name='data',
         idx, cols, F = _save_glm(m, where, alpha)
     elif k == 'logit':
         idx, cols, F = _save_logit(m, where, alpha)
-        labels = [_lvl(v) for v in m['levels']]
+        labels = [level_label(v) for v in m['levels']]
         return {'rows': [int(i) for i in idx], 'columns': cols, 'formulas': F, 'n_fit': int(len(m['d'].df)),
                 'prob': cols['prob'], 'names': [f'Prob[{lab}]' for lab in labels], 'levels': labels, 'most_likely': cols['most_likely'],
                 'most_name': f'Most Likely {spec["y"][0]}', 'ordinal': m['mode'] == 'ordinal'}
@@ -2351,7 +2292,7 @@ def save(table, kind='ls', rows=None, where=None, alpha=0.05, table_name='data',
         if m['info'].get('levels'):   # binomial of a two-level Y: the Prob[] columns the Decision Threshold's formula reads
             p_ = np.asarray(cols['predicted'], dtype=float)
             return {'rows': [int(i) for i in idx], 'columns': cols, 'formulas': F, 'n_fit': int(len(m['d'].df)),
-                    'prob': np.column_stack([p_, 1 - p_]), 'names': [f'Prob[{_lvl(v)}]' for v in m['info']['levels']]}
+                    'prob': np.column_stack([p_, 1 - p_]), 'names': [f'Prob[{level_label(v)}]' for v in m['info']['levels']]}
     else:
         return {'error': f'no saved predictions for {k}'}
     return {'rows': [int(i) for i in idx], 'columns': cols, 'formulas': F, 'n_fit': int(len(m['d'].df))}
@@ -2409,7 +2350,7 @@ def inverse(table, y, effects=(), factor=None, values=(), settings=None, individ
             continue
         al = d.alias[n]
         v = base.get(al)
-        held.append({'factor': n, 'value': _lvl(d.levels[al][v]) if al in d.categorical else (float(d.df[al].mean()) if v is None else float(v))})
+        held.append({'factor': n, 'value': level_label(d.levels[al][v]) if al in d.categorical else (float(d.df[al].mean()) if v is None else float(v))})
     lines = _code_frame(d, table, table_name, rows, [weight, freq], ['import patsy', 'from scipy import stats'])
     wexpr = ' * '.join(f'd[{json.dumps(v)}]' for v in (weight, freq) if v)
     fit = f'smf.wls({json.dumps(_code_formula(d))}, data=d, weights={wexpr})' if wexpr else f'smf.ols({json.dumps(_code_formula(d))}, data=d)'
@@ -2492,7 +2433,7 @@ def interaction(table, kind='ls', rows=None, alpha=0.05, max_factors=6, table_na
             p = _predict(m, settings, alpha)[0]['pred']
             k = len(xs)
             cells.append({'row': i, 'col': j, 'x': fc['labels'] if fc['type'] == 'categorical' else xs,
-                          'lines': [{'label': fr['labels'][q] if fr['type'] == 'categorical' else _lvl(float(lines[q])),
+                          'lines': [{'label': fr['labels'][q] if fr['type'] == 'categorical' else level_label(float(lines[q])),
                                      'y': p[q * k:(q + 1) * k]} for q in range(len(lines))]})
     response = _predict(m, [{}], alpha)[0]['name']
     return {'factors': [f['name'] for f in facs], 'types': [f['type'] for f in facs], 'cells': cells, 'response': response,
@@ -3012,7 +2953,7 @@ def stepwise(table, y, effects=(), rows=None, weight=None, freq=None, no_interce
            'validation': st.valid['column'] if st.valid is not None else None}
     if st.kind == 'logit':
         out['mode'] = st.mode
-        out['levels'] = [_lvl(v) for v in st.full['levels']]
+        out['levels'] = [level_label(v) for v in st.full['levels']]
     return out
 
 
@@ -3082,7 +3023,7 @@ def model_average(table, y, effects=(), rows=None, weight=None, freq=None, no_in
             break
     wk = wts[keep] / wts[keep].sum()
     p = len(st.names)
-    T = _uncenter(st.d, st.names)
+    T = models.uncentre(st.d, st.names)
     B = np.zeros((len(keep), p))
     Vd = np.zeros((len(keep), p))
     for r_, i in enumerate(keep):
@@ -3376,7 +3317,7 @@ def _glm_predict(m, settings, alpha):
     z = float(stats.norm.ppf(1 - alpha / 2))
     inv = m['res'].family.link.inverse
     lo, hi = inv(eta - z * se), inv(eta + z * se)
-    name = m['spec']['y'][0] if not m['info'].get('levels') else f'Prob[{_lvl(m["info"]["levels"][0])}]'
+    name = m['spec']['y'][0] if not m['info'].get('levels') else f'Prob[{level_label(m["info"]["levels"][0])}]'
     return [{'name': name, 'pred': inv(eta), 'lower': np.minimum(lo, hi), 'upper': np.maximum(lo, hi), 'bounded': m['dist'] == 'binomial'}]
 
 
@@ -3432,7 +3373,7 @@ def glm(table, y, effects=(), rows=None, weight=None, freq=None, offset=None, no
         p_wald = float(stats.chi2.sf(wald, q)) if q else None
         et.append({'source': e['label'], 'nparm': len(cols), 'df': q, 'lr': lr_e, 'p': (float(stats.chi2.sf(lr_e, q)) if q else None) if lr_e is not None else p_wald,
                    'wald': wald, 'p_wald': p_wald})
-    T = _uncenter(d, names)
+    T = models.uncentre(d, names)
     bJ, VJ = (T @ b, T @ V @ T.T) if T is not None else (b, V)
     se = np.sqrt(np.maximum(np.diag(VJ), 0))
     z = float(stats.norm.ppf(1 - alpha / 2))
@@ -3542,7 +3483,7 @@ def glm(table, y, effects=(), rows=None, weight=None, freq=None, offset=None, no
                      'offered here.')
     lines += _centred_code(d)
     out = {'model': {'response': ', '.join(spec['y']), 'distribution': _DIST_LABEL[dist], 'link': _LINK_LABEL.get(link, link), 'n': n,
-                     'target': _lvl(m['info']['levels'][0]) if m['info'].get('levels') else None, 'converged': bool(getattr(res, 'converged', True))},
+                     'target': level_label(m['info']['levels'][0]) if m['info'].get('levels') else None, 'converged': bool(getattr(res, 'converged', True))},
            'whole': whole, 'aicc': aicc, 'bic': bic, 'gof': gof, 'overdispersion': overd, 'scaled': m['scale_opt'] == 'X2', 'phi': phi,
            'effect_tests': et, 'estimates': est, 'diag': diag, 'factors': _factors(d), 'key': m['key'], 'notes': notes, 'alpha': alpha,
            'robust': robust_out, 'code': '\n'.join(lines)}
@@ -3583,7 +3524,7 @@ def _glm_cv(m, table, table_name, rows):
         lv0 = m['info']['levels'][0]
         fitted = np.column_stack([mu if _level_col([lv0], lv) == 0 else 1 - mu for lv in P.levels])
         head += [f'levels = [{", ".join(_pylit(v) for v in P.levels)}]; ya = pd.Categorical(a[{J(y)}], categories=levels).codes   # the actual level',
-                 f'P = np.column_stack([pred if v == {_pylit(lv0)} else 1 - pred for v in levels])   # each level\'s probability (the event {_lvl(lv0)})']
+                 f'P = np.column_stack([pred if v == {_pylit(lv0)} else 1 - pred for v in levels])   # each level\'s probability (the event {level_label(lv0)})']
         tail = _cv_measure_code('categorical', P.levels)
     else:
         fitted = mu
@@ -3609,7 +3550,7 @@ def _glm_fit_code(m, table, table_name, rows, imports=()):
         lines.append('endog, actual = np.column_stack([ev, tr - ev]), ev / tr   # events and trials; the proportion')
     elif m['info'].get('levels'):
         lv0 = m['info']['levels'][0]
-        lines.append(f'endog = actual = (d[{J(ys[0])}] == {_pylit(lv0)}).to_numpy(float)   # the event level, {one_line(_lvl(lv0))}')
+        lines.append(f'endog = actual = (d[{J(ys[0])}] == {_pylit(lv0)}).to_numpy(float)   # the event level, {one_line(level_label(lv0))}')
     else:
         lines.append(f'endog = actual = d[{J(ys[0])}].to_numpy(float)')
     lines.append(f'off = d[{J(offset)}].to_numpy(float)' if offset else 'off = None')
@@ -3950,7 +3891,7 @@ def _logit_predict(m, settings, alpha):
     P, _eta = _logit_probs(m, L)
     out = []
     for j, lv in enumerate(m['levels']):
-        out.append({'name': f'Prob[{_lvl(lv)}]', 'pred': P[:, j], 'lower': None, 'upper': None, 'bounded': True})
+        out.append({'name': f'Prob[{level_label(lv)}]', 'pred': P[:, j], 'lower': None, 'upper': None, 'bounded': True})
     if m['mode'] == 'binary':
         res = m['res']
         eta = L @ res.params
@@ -4000,7 +3941,7 @@ def logistic(table, y, effects=(), rows=None, weight=None, freq=None, no_interce
         llf, llnull = float(res.llf), float(res.llnull)
     z = float(stats.norm.ppf(1 - alpha / 2))
     notes = []
-    ylab = [_lvl(v) for v in levels]
+    ylab = [level_label(v) for v in levels]
     # parameter estimates, per logit
     est = []
     if mode == 'ordinal':
@@ -4032,7 +3973,7 @@ def logistic(table, y, effects=(), rows=None, weight=None, freq=None, no_interce
     else:
         B = np.asarray(res.params, dtype=float).reshape(p, -1).copy()
         S = np.asarray(res.bse, dtype=float).reshape(p, -1).copy()
-        T = _uncenter(d, names)
+        T = models.uncentre(d, names)
         if T is not None:
             Cf = np.asarray(res.cov_params(), dtype=float)
             for q in range(B.shape[1]):
@@ -4170,7 +4111,7 @@ def _train_prepared(m):
     P.table, P.y, P.kind = m['tid'], spec['y'][0], 'categorical'
     P.index = np.asarray(m['d'].df.index, dtype=int)
     P.levels = [v.item() if hasattr(v, 'item') else v for v in m['levels']]
-    P.labels = [_lvl(v) for v in m['levels']]
+    P.labels = [level_label(v) for v in m['levels']]
     P.target = np.asarray(m['codes'], dtype=int)
     P.sets = np.zeros(len(P.index), dtype=int)
     P.w = None if m['w'] is None else np.asarray(m['w'], dtype=float)
@@ -4195,7 +4136,7 @@ def _jmp_target(m, rep):
     it; predictive.threshold starts at the second."""
     if rep and rep.get('threshold') and m['mode'] == 'binary':
         labs = list(rep['threshold'].get('levels') or [])
-        tl = _lvl(m['levels'][m['target']])
+        tl = level_label(m['levels'][m['target']])
         if tl in labs:
             rep['threshold']['target'] = labs.index(tl)
     return rep
@@ -4254,7 +4195,7 @@ def _logit_fit_code(m, table, table_name, rows):
     imports = ['import patsy'] + (['from scipy import stats', 'from statsmodels.miscmodels.ordinal_model import OrderedModel'] if mode == 'ordinal' else [])
     lines = _code_frame(d, table, table_name, rows, [weight, freq], [PLT, *imports]) + _positive_weights(weight, freq)
     lines.append(f'Xd = patsy.dmatrix({J(_code_formula(d, lhs=False))}, d); X = np.asarray(Xd)   # the design, effect coded')
-    lines.append(f'levels = [{", ".join(_pylit(v) for v in m["levels"])}]; names = {J([_lvl(v) for v in m["levels"]])}   # the levels in these rows, in the table\'s order')
+    lines.append(f'levels = [{", ".join(_pylit(v) for v in m["levels"])}]; names = {J([level_label(v) for v in m["levels"]])}   # the levels in these rows, in the table\'s order')
     lines.append(f'codes = pd.Categorical(d[{J(spec["y"][0])}], categories=levels).codes; k = {k}')
     wexpr = ' * '.join(f'd[{J(v)}]' for v in (weight, freq) if v)
     lines.append(f'w = ({wexpr}).to_numpy(float)' if wexpr else 'w = None')
@@ -4263,8 +4204,8 @@ def _logit_fit_code(m, table, table_name, rows):
     rep = lambda a: f'np.repeat({a}, r_, axis=0)' if wexpr else a   # noqa: E731
     if mode == 'binary':
         t = m['target']
-        lines.append(f'fit = sm.GLM((codes == {t}).astype(float), X, family=sm.families.Binomial(), freq_weights=w).fit(tol_criterion="params", atol=1e-12, rtol=1e-10, maxiter=200)   # log odds of {one_line(_lvl(m["levels"][t]))}')
-        lines += ['def probs(L):', f'    p = 1 / (1 + np.exp(-(L @ fit.params)))   # P({one_line(_lvl(m["levels"][t]))})',
+        lines.append(f'fit = sm.GLM((codes == {t}).astype(float), X, family=sm.families.Binomial(), freq_weights=w).fit(tol_criterion="params", atol=1e-12, rtol=1e-10, maxiter=200)   # log odds of {one_line(level_label(m["levels"][t]))}')
+        lines += ['def probs(L):', f'    p = 1 / (1 + np.exp(-(L @ fit.params)))   # P({one_line(level_label(m["levels"][t]))})',
                   f'    return np.column_stack({"[p, 1 - p]" if t == 0 else "[1 - p, p]"})']
     elif mode == 'multinomial':
         lines.append('ysm = np.where(codes == k - 1, 0, codes + 1)   # the last level is the reference, as in JMP')
@@ -4381,7 +4322,7 @@ def _qr_plots(m, table, rows, table_name, out):
     if pr:
         names = m['names']
         order = [names.index(r['name']) for r in out['estimates']['rows']]
-        T = _uncenter(d, names)
+        T = models.uncentre(d, names)
         opts = f'vcov={"iid" if m["cov"] == "iid" else "robust"!r}, kernel={m["kernel"]!r}, bandwidth={m["bw"]!r}, max_iter={_QR_MAXITER}'
         common = _upto(_with_plt(_qr_code(m, table, table_name, rows, None, out['alpha']).split('\n'), ['from scipy import stats']), 'y = d[')
         if T is not None:
@@ -4521,7 +4462,7 @@ def _odds_ratios(m, z):
     d, res = m['d'], m['res']
     names = m['names']
     mode = m['mode']
-    ylab = [_lvl(v) for v in m['levels']]
+    ylab = [level_label(v) for v in m['levels']]
     out = {'unit': [], 'levels': []}
     if mode == 'ordinal':
         beta, _cuts = _ordinal_params(m)
@@ -4571,7 +4512,7 @@ def _odds_ratios(m, z):
                         dl = Lq[i1] - Lq[i2]
                         lo_ = float(dl @ b)
                         se = math.sqrt(max(float(dl @ C @ dl), 0))
-                        out['levels'].append({'logit': lg, 'term': e['label'], 'level1': _lvl(lv[i1]), 'level2': _lvl(lv[i2]), 'or': _exp(lo_),
+                        out['levels'].append({'logit': lg, 'term': e['label'], 'level1': level_label(lv[i1]), 'level2': level_label(lv[i2]), 'or': _exp(lo_),
                                               'lower': _exp(lo_ - z * se), 'upper': _exp(lo_ + z * se),
                                               'p': float(stats.chi2.sf((lo_ / se) ** 2, 1)) if se > 0 else None})
     return out
@@ -4599,7 +4540,7 @@ def _logistic_plot(m):
     c = m['codes']
     lo, hi = cumr[np.arange(len(x)), c], cumr[np.arange(len(x)), c + 1]
     out = {'x': g, 'cum': cumg.T, 'factor': n0, 'points': {'x': x, 'y': lo + u * (hi - lo), 'rows': [int(i) for i in d.df.index]},
-           'levels': [_lvl(v) for v in m['levels']]}
+           'levels': [level_label(v) for v in m['levels']]}
     V = m.get('valid')
     if V:   # the validation and test rows, placed the same way between their level's curves
         P = V['P']
@@ -5610,7 +5551,7 @@ def _penreg_predict(m, settings, alpha):
     L = m['coder'].rows(settings)
     eta = L @ m['b']
     pred = _gr_mu(m['dist'], eta)
-    name = m['spec']['y'][0] if not m['info'].get('levels') else f'Prob[{_lvl(m["info"]["levels"][0])}]'
+    name = m['spec']['y'][0] if not m['info'].get('levels') else f'Prob[{level_label(m["info"]["levels"][0])}]'
     return [{'name': name, 'pred': pred, 'lower': None, 'upper': None, 'bounded': m['dist'] == 'binomial'}]
 
 
@@ -5974,7 +5915,7 @@ def penreg(table, y, effects=(), rows=None, weight=None, freq=None, no_intercept
         notes.append(f'KFold by {fcol["column"]}: its {len(fcol["values"])} values are the folds (every row trains; each fold is held out '
                      'once). The curve is the mean over the folds of each fold\'s validation −LogLikelihood per unit of weight (Scaled '
                      f'−LogLikelihood); as JMP, the model reported is the fold model with the smallest validation −LogLikelihood at the chosen '
-                     f'penalty, the one without {fcol["column"]} = {_lvl(fcol["values"][f])}: its {int(R["valid"].sum())} rows are the Validation set.')
+                     f'penalty, the one without {fcol["column"]} = {level_label(fcol["values"][f])}: its {int(R["valid"].sum())} rows are the Validation set.')
     elif crit == 'kfold':
         f = R['fstar']
         notes.append(f'KFold: {O["folds"]} folds drawn with the seed {O["seed"]}. The curve is the mean over the folds of each fold\'s validation '
@@ -6002,7 +5943,7 @@ def penreg(table, y, effects=(), rows=None, weight=None, freq=None, no_intercept
              'criterion': _GR_VALID[crit] if crit in ('aicc', 'bic') else 'Scaled -LogLikelihood',
              'n': tr_['n'], 'rows': tr_['rows'], 'nll': tr_['nll'], 'nparm': sh['df'], 'aicc': sh['aicc'], 'bic': sh['bic'], 'grsq': tr_['grsq'],
              'lambda': None if R['forward'] else float(R['lams'][ch]), 'enet_alpha': R['l1'],
-             'target': _lvl(S['info']['levels'][0]) if S['info'].get('levels') else None, 'adaptive': bool(O['adaptive']),
+             'target': level_label(S['info']['levels'][0]) if S['info'].get('levels') else None, 'adaptive': bool(O['adaptive']),
              'folds': len(fcol['values']) if fcol and crit == 'kfold' else O['folds'], 'portion': O['portion'], 'seed': O['seed'],
              'fold': R['fstar'] + 1 if crit in ('kfold', 'loo') else None, 'validation_column': O['validation'], 'mle': bool(R.get('mle')),
              'nonzero': int(sum(1 for e_ in est if not e_['zero'] and e_['term'] != 'Intercept'))}
@@ -6086,7 +6027,7 @@ def _gr_fit_report(m, code, crit, column_sets):
     Q.index = np.asarray(m['d'].df.index, dtype=int)
     lv = S['info']['levels']
     Q.levels = [v.item() if hasattr(v, 'item') else v for v in lv]
-    Q.labels = [_lvl(v) for v in lv]
+    Q.labels = [level_label(v) for v in lv]
     Q.target = np.where(S['y'] == 1, 0, 1).astype(int)
     Q.sets = np.asarray(m['sets'], dtype=int)
     Q.w = np.asarray(S['w'], dtype=float) if (spec.get('weight') or spec.get('freq')) else None
@@ -6127,9 +6068,9 @@ def _gee_codes(d, name):
     s = d.df[d.alias[name]]
     if isinstance(s.dtype, pd.CategoricalDtype):
         s = s.cat.remove_unused_categories()
-        return s.cat.codes.to_numpy().astype(int), [_lvl(v) for v in s.cat.categories]
+        return s.cat.codes.to_numpy().astype(int), [level_label(v) for v in s.cat.categories]
     uniq, codes = np.unique(s.to_numpy(), return_inverse=True)
-    return codes.astype(int), [_lvl(u) for u in uniq]
+    return codes.astype(int), [level_label(u) for u in uniq]
 
 
 def _gee_scale_arg(spec):
@@ -6314,7 +6255,7 @@ def _gee_dep(m):
                  {'param': f'Correlation: same {scol}', 'value': float(vc[0] + vc[1]) / s if s > 0 else None}]
     elif corr == 'unstructured':
         R = np.asarray(st.dep_params, dtype=float)
-        tl = [_lvl(v) for v in m['tuniq']]
+        tl = [level_label(v) for v in m['tuniq']]
         for i in range(len(tl)):
             for j in range(i + 1, len(tl)):
                 rows.append({'param': f'{tl[i]} and {tl[j]}', 'value': float(R[i, j])})
@@ -6327,7 +6268,7 @@ def _gee_dep(m):
         M = M / np.outer(sd, sd)
     idx = mod.group_indices[mod.group_labels[i]]
     if m['time'] is not None:
-        labels = [_lvl(v) for v in m['time'][idx]]
+        labels = [level_label(v) for v in m['time'][idx]]
     else:
         labels = [f'row {k + 1}' for k in range(len(idx))]
     if m['sub'] is not None and corr == 'nested':
@@ -6345,7 +6286,7 @@ def _gee_predict(m, settings, alpha):
     z = float(stats.norm.ppf(1 - alpha / 2))
     inv = res.model.family.link.inverse
     lo, hi = inv(eta - z * se), inv(eta + z * se)
-    name = m['spec']['y'][0] if not m['info'].get('levels') else f'Prob[{_lvl(m["info"]["levels"][0])}]'
+    name = m['spec']['y'][0] if not m['info'].get('levels') else f'Prob[{level_label(m["info"]["levels"][0])}]'
     return [{'name': name, 'pred': inv(eta), 'lower': np.minimum(lo, hi), 'upper': np.maximum(lo, hi), 'bounded': m['dist'] == 'binomial'}]
 
 
@@ -6386,7 +6327,7 @@ def _gee_ratios(m, z):
                     dl = Ls[i1] - Ls[i2]
                     lo_ = float(dl @ b)
                     se = math.sqrt(max(float(dl @ V @ dl), 0))
-                    out['levels'].append({'term': e['label'], 'level1': _lvl(lv[i1]), 'level2': _lvl(lv[i2]), 'ratio': _exp(lo_),
+                    out['levels'].append({'term': e['label'], 'level1': level_label(lv[i1]), 'level2': level_label(lv[i2]), 'ratio': _exp(lo_),
                                           'lower': _exp(lo_ - z * se), 'upper': _exp(lo_ + z * se),
                                           'p': float(stats.chi2.sf((lo_ / se) ** 2, 1)) if se > 0 else None})
     return out
@@ -6475,7 +6416,7 @@ def gee(table, y, effects=(), rows=None, subject=None, time=None, subgroup=None,
     b = res.params.to_numpy(float)
     V = np.asarray(res.cov_params(), dtype=float)
     Vr, Vn = np.asarray(res.cov_robust, dtype=float), np.asarray(res.cov_naive, dtype=float)
-    T = _uncenter(d, names)
+    T = models.uncentre(d, names)
     if T is not None:
         bJ, VJ, VrJ, VnJ = T @ b, T @ V @ T.T, T @ Vr @ T.T, T @ Vn @ T.T
     else:
@@ -6520,7 +6461,7 @@ def gee(table, y, effects=(), rows=None, subject=None, time=None, subgroup=None,
         (f' (power {m["var_power"]:g})' if m['dist'] == 'tweedie' else '')
     iters = len(res.fit_history['params'])
     scale_kind = 'fixed' if isinstance(m['scale_arg'], float) or (m['scale_arg'] is None and m['dist'] in ('binomial', 'poisson', 'negbin')) else 'estimated'
-    model = {'response': spec['y'][0], 'target': _lvl(m['info']['levels'][0]) if m['info'].get('levels') else None, 'distribution': dist_label,
+    model = {'response': spec['y'][0], 'target': level_label(m['info']['levels'][0]) if m['info'].get('levels') else None, 'distribution': dist_label,
              'link': _LINK_LABEL.get(m['link'], m['link']), 'corr': _GEE_CORR[m['corr']], 'corr_key': m['corr'], 'cov': _GEE_COV[m['cov']],
              'cov_key': m['cov'], 'scale': float(res.scale), 'scale_kind': scale_kind, 'subject': spec['subject'], 'time': spec['time'],
              'subgroup': spec['subgroup'], 'n': int(len(yv)), 'subjects': int(mod.num_group), 'size_min': int(sizes.min()),
@@ -6854,7 +6795,7 @@ def _est_table(d, names, b, V, dfi, alpha):
     degrees of freedom (z tests when dfi is None), in the effects' order."""
     b = np.asarray(b, dtype=float)
     V = np.asarray(V, dtype=float)
-    T = _uncenter(d, names)
+    T = models.uncentre(d, names)
     if T is not None:
         b, V = T @ b, T @ V @ T.T
     se = np.sqrt(np.maximum(np.diag(V), 0))
@@ -7554,7 +7495,7 @@ def quantreg(table, y, effects=(), rows=None, weight=None, freq=None, no_interce
                {'stat': 'Bandwidth', 'value': st['bandwidth']}, {'stat': 'Iterations', 'value': st['iterations']},
                {'stat': 'Observations', 'value': float(n)}]
     ols = sm.OLS(m['y'], m['X']).fit()
-    T = _uncenter(d, names)
+    T = models.uncentre(d, names)
     # the terms in the effects' order, as the estimates table
     order = [names.index(r['name']) for r in est['rows']]
     labels = [r['term'] for r in est['rows']]
@@ -7679,7 +7620,7 @@ def _rr_order(tid, d, order_by):
     if isinstance(s.dtype, pd.CategoricalDtype):
         v = s.cat.codes.to_numpy().astype(float)
         v[v < 0] = np.nan
-        shown = [None if not np.isfinite(x) else _lvl(s.cat.categories[int(x)]) for x in v]
+        shown = [None if not np.isfinite(x) else level_label(s.cat.categories[int(x)]) for x in v]
     else:
         v = s.to_numpy(float)
         shown = [None if not np.isfinite(x) else float(x) for x in v]
@@ -7721,7 +7662,7 @@ def recursive(table, y, effects=(), rows=None, weight=None, freq=None, no_interc
     d0 = int(max(rr.nobs_diffuse, rr.loglikelihood_burn))
     if d0 >= no - 2:
         raise ValueError('the recursion starts too late: the design has full rank only after the last rows (sort by another column)')
-    T = _uncenter(d, names)
+    T = models.uncentre(d, names)
     coef = rr.recursive_coefficients
     B = np.asarray(coef.filtered, dtype=float)           # k x n
     C = np.asarray(coef.filtered_cov, dtype=float)       # k x k x n
@@ -7836,7 +7777,7 @@ def _rr_plots(m, out, table, table_name, rows, order_by, conf, window, weight, a
     base = _rr_code(m, table, table_name, rows, order_by, conf, window, weight).split('\n')
     base = _with_plt(base[:next(i for i, ln in enumerate(base) if ln.startswith('d0 = ')) + 1], ['from scipy import stats'])
     base = _after_frame(base, _positive_weights(weight, None))
-    T = _uncenter(d, names)
+    T = models.uncentre(d, names)
     if T is not None:   # the intercept at 0, as the report puts it back (the centred main effects)
         i0 = names.index('Intercept')
         base.append(f'T = np.eye({len(names)})')

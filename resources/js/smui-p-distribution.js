@@ -17,7 +17,8 @@
 (function (root) {
   'use strict';
   const SM = root.SM;
-  const { el, fmt, qnorm, ranks } = SM.util;
+  const { el, fmt, qnorm, ranks, pyNum, inches } = SM.util;
+  const { withCode } = SM.report;
   const { isMissing } = SM.table;
 
   const FITS = [['normal', 'Normal'], ['cauchy', 'Cauchy'], ['t', "Student's t"], ['lognormal', 'Lognormal'], ['weibull', 'Weibull'], ['exponential', 'Exponential'], ['gamma', 'Gamma'], ['beta', 'Beta'],
@@ -180,8 +181,6 @@
      page works out, get theirs here. */
   const PAPER = { text: '#161b22', muted: '#5d6773', base: '#2f6690' };
   const J = JSON.stringify;
-  const pyNum = (v) => (Number.isFinite(v) ? String(v) : Number.isNaN(v) ? 'float("nan")' : v > 0 ? 'float("inf")' : '-float("inf")');
-  const inches = (px) => String(Math.round(px) / 100);
 
   // The line that keeps the report's rows of the table as exported (a By
   // group, rows excluded or filtered out), as the backend's code does.
@@ -204,9 +203,6 @@
     return [`d = df[${J(cols)}].dropna()`, `wt = ${[w, f].filter(Boolean).map((c) => `d[${J(c)}]`).join(' * ')}   # ${w && f ? 'Weight times Freq' : w ? 'Weight' : 'Freq'}`,
       'd, wt = d[wt > 0], wt[wt > 0]   # the rows with a positive weight', `x, w = d[${J(col.name)}].to_numpy(), wt.to_numpy()`];
   }
-
-  // A graph with its code block under it, as one item of a row.
-  const withCode = (graph, code) => (code ? el('div', { class: 'sm-dist-plotcode', style: { display: 'flex', flexDirection: 'column', alignItems: 'flex-start', minWidth: '0', maxWidth: '100%' } }, graph, code) : graph);
 
   /* The histogram beside (or above) the outlier box plot, as the page draws it. */
   function histogramCode(ctx, col, g) {
@@ -801,7 +797,6 @@
       labels: ctx.table.levels(col).map((v) => SM.grid.cellText(col, v)) };
     const res = await ctx.call('distribution.categorical', { column: col.name, weight: ctx.name('weight'), freq: ctx.name('freq'), alpha: ciLevel ? 1 - ciLevel : ctx.alpha, ci_method: ciMethod, plot });
     if (res.error) { outline.add(ctx.warn(`${col.name}: ${res.error}`)); return; }
-    const t = ctx.table;
     const levels = res.levels.slice();
     const order = o('order', null);
     if (order === 'desc') levels.sort((a, b) => b.count - a.count);

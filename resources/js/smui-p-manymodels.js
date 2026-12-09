@@ -37,8 +37,6 @@
   const CAT_ONLY = new Set(['nb', 'lda']);
   // off at first: Fit Stepwise (as JMP) and the methods beyond JMP's default list (XGBoost and LightGBM load a package when chosen)
   const DEFAULT = KEYS.filter((k) => !['stepwise', 'xgboost', 'lightgbm', 'ridge'].includes(k));
-  // the linear methods, which the Two Way Interactions and Quadratic options change
-  const TERMED = new Set(['linear', 'lasso', 'enet', 'ridge', 'lda']);
   /* The engine's function for the methods in the report: a variant that loads XGBoost's or LightGBM's package too
      when one of them is chosen (manymodels.py, TAGS). */
   const tagOf = (methods) => { const need = ['xgboost', 'lightgbm'].filter((k) => (methods || []).includes(k)); return need.length === 2 ? 'xgb.lgbm' : need[0] === 'xgboost' ? 'xgb' : need[0] === 'lightgbm' ? 'lgbm' : ''; };
@@ -56,15 +54,14 @@
   const DARK = { tree: '#6fa3d6', forest: '#f0a050', boosted: '#6fbf73', knn: '#e87c73', nb: '#b39ddb', neural: '#4fd1b8', svm: '#e0c040', lda: '#c9a084', linear: '#f08fc8',
     lasso: '#b8b8b8', enet: '#5fd4e8', stepwise: '#a58ae6', xgboost: '#a8d46f', lightgbm: '#ef8fb0', ridge: '#94b8e8' };
   const colorOf = (key) => (SM.util.themeColors().dark ? DARK : LIGHT)[key] || '#888888';
-  const W = (w) => Math.max(240, Math.min(w, (root.innerWidth || 1200) - 110));
   const wide = (node) => el('div', { class: 'sm-mm-scroll' }, node);
   /* A legend of every method: beside the graph, or under it on a narrow screen (where one beside it would leave
      no room for the curves); the graph's width and height with it. */
   function legendFor(n) {
     const narrow = (root.innerWidth || 1200) < 760;
     return narrow
-      ? { legend: { orientation: 'h', x: 0, y: -0.2, yanchor: 'top', font: { size: 9.5 } }, width: W(360), height: 330 + 17 * Math.ceil(n / 2), bottom: 40 }
-      : { legend: { font: { size: 9.5 }, x: 1.02, y: 1, xanchor: 'left' }, width: W(560), height: 330, bottom: 40 };
+      ? { legend: { orientation: 'h', x: 0, y: -0.2, yanchor: 'top', font: { size: 9.5 } }, width: 360, height: 330 + 17 * Math.ceil(n / 2), bottom: 40 }
+      : { legend: { font: { size: 9.5 }, x: 1.02, y: 1, xanchor: 'left' }, width: 560, height: 330, bottom: 40 };
   }
   const labelIn = (S, key) => { const m = S.r.methods.find((x) => x.key === key); return m ? m.label : (METHODS.find((x) => x[0] === key) || [key, key])[1]; };
 
@@ -315,7 +312,7 @@
       return SM.predict.plotWithCode(ctx, traces, {
         showlegend: last, legend: lg.legend, title: { text: set, font: { size: 12 } }, margin: { l: 50, r: 8, t: 28, b: lg.bottom },
         xaxis: { title: { text: roc ? '1 - Specificity' : 'Portion' }, range: [0, 1] }, yaxis: roc ? { title: { text: 'Sensitivity' }, range: [0, 1.01] } : { title: { text: 'Lift' } },
-      }, { width: last ? lg.width : W(360), height: last ? lg.height : 330, title: `${roc ? 'ROC' : 'Lift'} ${set} ${level}`, select: false },
+      }, { width: last ? lg.width : 360, height: last ? lg.height : 330, title: `${roc ? 'ROC' : 'Lift'} ${set} ${level}`, select: false },
       (r.plots || {}).head_code, ((r.plots || {})[kind] || {})[set]);
     });
     ob.add(ctx.row(...plots));
@@ -354,7 +351,7 @@
         { type, mode: 'markers', x: xs, y: ys, rows: idx.map((i) => res.rows[i]), marker: { size: n > 1500 ? 3 : 4.5 }, name: T(labelIn(S, key)) },
         { type: 'scatter', mode: 'lines', x: [lo, hi], y: [lo, hi], line: { color: muted, dash: 'dot', width: 1 }, hoverinfo: 'skip', showlegend: false },
       ], { title: { text: T(labelIn(S, key)), font: { size: 11 } }, margin: { l: 46, r: 8, t: 26, b: 36 }, xaxis: { title: { text: 'Predicted', font: { size: 10 } } }, yaxis: { title: { text: 'Actual', font: { size: 10 } } } },
-      { width: W(250), height: 235, title: `Actual by predicted ${labelIn(S, key)} ${set}` }, (r.plots || {}).head_code, ((r.plots || {}).abp || {})[key]);
+      { width: 250, height: 235, title: `Actual by predicted ${labelIn(S, key)} ${set}` }, (r.plots || {}).head_code, ((r.plots || {}).abp || {})[key]);
     });
     ob.add(ctx.row(...plots), ctx.note(`${set} rows${set === CV ? ', each predicted by the model fitted without its fold (first repeat)' : ''}: the actual ${S.yc.name} against each method's prediction; points on the dotted line are predicted exactly. Drag over points to select their rows; Set (red triangle) shows another set.`));
   }

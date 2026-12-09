@@ -420,6 +420,10 @@
 .sm-ob.is-closed > .sm-ob-body { display: none; }
 .sm-ob-row { display: flex; flex-wrap: wrap; gap: 16px 22px; align-items: flex-start; }
 .sm-ob-row > * { min-width: 0; }
+/* A graph with its code block under it, as one item of a row of graphs
+   (SM.report.withCode): the code opens below the graph and the row makes
+   room for it. */
+.sm-plotcode { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; max-width: 100%; }
 .sm-ob-note { margin: 2px 0 6px; font-size: 11.5px; color: var(--text-secondary); max-width: 760px; line-height: 1.45; }
 .sm-ob-warn { margin: 2px 0 6px; padding: 5px 9px; border-left: 3px solid var(--color-kvot-bright); background: color-mix(in oklab, var(--color-kvot-bright) 12%, transparent); font-size: 11.5px; color: var(--text-primary); max-width: 760px; }
 .sm-ob-error { margin: 2px 0 6px; padding: 6px 10px; border-left: 3px solid #c0392b; background: color-mix(in oklab, #c0392b 10%, transparent); font-size: 12px; max-width: 760px; white-space: pre-wrap; }

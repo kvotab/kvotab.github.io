@@ -29,7 +29,6 @@
   const T = (v) => SM.report.plotlyText(v);
   const MENU = 'Analyze/Predictive Modeling';
   const SETS = ['Training', 'Validation', 'Test'];
-  const W = (w) => Math.max(260, Math.min(w, (root.innerWidth || 1200) - 110));
   /* A two-column list (ctx.kv) with long labels scrolls by itself on a
      narrow screen, as report tables do (smui.css). */
   const wide = (node) => el('div', { class: 'sm-lrn-scroll' }, node);
@@ -157,11 +156,11 @@
     const plot = ctx.plot(traces, {
       showlegend: true, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' }, margin: { l: 58, r: 12, t: 30, b: 42 },
       xaxis: { title: { text: 'K' }, dtick: r.k <= 20 ? 1 : undefined, range: [0.5, r.k + 0.5] }, yaxis: { title: { text: crit }, rangemode: 'tozero' }, shapes, annotations: ann,
-    }, { width: W(430), height: 300, title: `${crit} by K`, select: false,
+    }, { width: 430, height: 300, title: `${crit} by K`, select: false,
       onDraw: (gd) => gd.on('plotly_click', (ev) => { const pt = ev && ev.points && ev.points[0]; if (pt && Number.isInteger(pt.x)) ctx.set('knnK', pt.x === r.best ? null : pt.x); }) });
     const scaled = !r.standardize ? 'the factors as they are (Standardize off)' : r.scaled.length ? `${r.scaled.join(', ')} standardized by the training rows' mean and standard deviation` : 'no continuous factor to standardize';
     const pc = r.fit.plots || {};
-    ob.add(ctx.row(tbl, SM.predict.withCode(plot, SM.predict.graphCode(ctx, pc.head_code, pc.selection))),
+    ob.add(ctx.row(tbl, SM.report.withCode(plot, SM.predict.graphCode(ctx, pc.head_code, pc.selection))),
       ctx.note(`Every K from 1 to ${r.k}: each row is predicted from its K nearest training rows by Euclidean distance on the factors (${scaled}; a level of a categorical factor is a 0/1 column as it is, so a different level adds 2 to the squared distance)${r.weights === 'distance' ? ', each neighbour weighted by 1/distance' : ''}. A training row is not its own neighbour${r.folds ? `; Crossvalidation: each row from its neighbours in the other ${r.folds - 1} folds of the Validation column` : ''}. The best K (${r.best}, marked) has the smallest ${crit.toLowerCase()} on the ${r.by.toLowerCase()} rows (of equal ones the smallest K)${r.chosen !== r.best ? `; K = ${r.chosen} is shown below` : ''}. Click a line of the table or a point of the graph to see another K.`),
       ctx.code(r.code));
   }
@@ -187,9 +186,9 @@
         base: levels.map((_, a) => { const n = cell[a].reduce((b, c) => b + c.length, 0); let s = 0; for (let q = 0; q < j; q++) s += n ? cell[a][q].length / n : 0; return s; }),
         rows: levels.map((_, a) => cell[a][j]), marker: { color: hueOf(j) }, hovertemplate: `actual %{customdata}: called ${T(lv)} %{y:.3f}<extra></extra>`, customdata: levels.map(T),
       }));
-      return SM.predict.withCode(ctx.plot(traces, { barmode: 'overlay', showlegend: true, legend: { x: 1.02, y: 1, xanchor: 'left' }, margin: { l: 50, r: 10, t: 28, b: 44 }, title: { text: set, font: { size: 12 } },
+      return SM.report.withCode(ctx.plot(traces, { barmode: 'overlay', showlegend: true, legend: { x: 1.02, y: 1, xanchor: 'left' }, margin: { l: 50, r: 10, t: 28, b: 44 }, title: { text: set, font: { size: 12 } },
         xaxis: { title: { text: 'Actual' }, range: [0, 1], tickvals: left.map((l, a) => l + width[a] / 2), ticktext: levels.map(T) }, yaxis: { title: { text: 'Called' }, range: [0, 1] } },
-      { width: W(360), height: 300, title: `Mosaic ${set}` }), SM.predict.graphCode(ctx, pc.head_code, pc.mosaic && pc.mosaic[set]));
+      { width: 360, height: 300, title: `Mosaic ${set}` }), SM.predict.graphCode(ctx, pc.head_code, pc.mosaic && pc.mosaic[set]));
     });
     ob.add(ctx.row(...plots), ctx.note('Each bar is an actual level, as wide as its share of the set\'s rows, cut by the shares of the levels its rows are called (the K chosen; a tie at random). Click or drag over a part to select its rows.'));
   }
@@ -395,16 +394,16 @@
         { type: 'scatter', mode: 'markers', x: good.map((q) => q.cost), y: good.map((q) => q.gamma), marker: { size: 16, symbol: 'square', color: good.map((q) => q.crit), colorscale: ramp(), showscale: true, colorbar: { title: { text: t.label, side: 'right' }, thickness: 12, len: 0.9 }, line: { color: H.surface, width: 1 } },
           hovertemplate: `Cost %{x:.4g}<br>Gamma %{y:.4g}<br>${t.label} %{marker.color:.4f}<extra></extra>`, name: 'Design' },
         { type: 'scatter', mode: 'markers', x: [best.cost], y: [best.gamma], marker: { size: 24, symbol: 'square-open', color: H.text, line: { width: 2, color: H.text } }, hoverinfo: 'skip', name: 'Best' },
-      ], { margin: { l: 62, r: 10, t: 8, b: 44 }, xaxis: { title: { text: 'Cost' }, type: 'log', dtick: 1 }, yaxis: { title: { text: 'Gamma' }, type: 'log', dtick: 1 } }, { width: W(400), height: 320, title: 'Tuning design', select: false });
+      ], { margin: { l: 62, r: 10, t: 8, b: 44 }, xaxis: { title: { text: 'Cost' }, type: 'log', dtick: 1 }, yaxis: { title: { text: 'Gamma' }, type: 'log', dtick: 1 } }, { width: 400, height: 320, title: 'Tuning design', select: false });
     } else {
       plot = ctx.plot([
         { type: 'scatter', mode: 'lines+markers', x: good.map((q) => q.cost), y: good.map((q) => q.crit), line: { color: hueOf(0), width: 2 }, marker: { color: hueOf(0), size: 8 }, hovertemplate: `Cost %{x:.4g}: ${t.label} %{y:.4f}<extra></extra>`, name: 'Design' },
         { type: 'scatter', mode: 'markers', x: [best.cost], y: [best.crit], marker: { size: 16, symbol: 'circle-open', color: H.text, line: { width: 2, color: H.text } }, hoverinfo: 'skip', name: 'Best' },
-      ], { margin: { l: 62, r: 10, t: 8, b: 44 }, xaxis: { title: { text: 'Cost' }, type: 'log', dtick: 1 }, yaxis: { title: { text: `${judged} ${t.label}` }, rangemode: 'tozero' } }, { width: W(400), height: 300, title: 'Tuning design', select: false });
+      ], { margin: { l: 62, r: 10, t: 8, b: 44 }, xaxis: { title: { text: 'Cost' }, type: 'log', dtick: 1 }, yaxis: { title: { text: `${judged} ${t.label}` }, rangemode: 'tozero' } }, { width: 400, height: 300, title: 'Tuning design', select: false });
     }
     const failed = t.rows.length - good.length;
     const pc = r.fit.plots || {};
-    ob.add(ctx.row(tbl, SM.predict.withCode(plot, SM.predict.graphCode(ctx, pc.head_code, pc.tuning))), ctx.note(`${t.rows.length} points: ${rbf ? `Cost from 0.1 to 1000 and Gamma from 1/100 to 10 times ${fmt(t.gamma0, { sig: 4 })} (one over the columns of X), evenly on the log scale and crossed` : 'Cost from 0.01 to 100, evenly on the log scale'}. Each is fitted to the training rows and judged by ${t.how === 'validation' ? 'the validation rows' : `${t.how} of the training rows (no validation rows; the folds from the seed)`}; the smallest ${t.label.toLowerCase()} wins (of equal ones the smaller Cost, then the smaller Gamma), and the model is fitted again with it and with Platt's probabilities.${failed ? ` ${failed} point${failed === 1 ? '' : 's'} could not be fitted (a fold with one level).` : ''}`));
+    ob.add(ctx.row(tbl, SM.report.withCode(plot, SM.predict.graphCode(ctx, pc.head_code, pc.tuning))), ctx.note(`${t.rows.length} points: ${rbf ? `Cost from 0.1 to 1000 and Gamma from 1/100 to 10 times ${fmt(t.gamma0, { sig: 4 })} (one over the columns of X), evenly on the log scale and crossed` : 'Cost from 0.01 to 100, evenly on the log scale'}. Each is fitted to the training rows and judged by ${t.how === 'validation' ? 'the validation rows' : `${t.how} of the training rows (no validation rows; the folds from the seed)`}; the smallest ${t.label.toLowerCase()} wins (of equal ones the smaller Cost, then the smaller Gamma), and the model is fitted again with it and with Platt's probabilities.${failed ? ` ${failed} point${failed === 1 ? '' : 's'} could not be fitted (a fold with one level).` : ''}`));
   }
 
   async function tuneDialog(ctx) {
@@ -499,11 +498,11 @@
     const plot = ctx.plot(traces, {
       showlegend: true, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' }, margin: { l: 60, r: 12, t: 34, b: 46 },
       xaxis: { title: { text: T(g.pair[0]) }, range: [g.x[0], g.x[g.x.length - 1]], zeroline: false }, yaxis: { title: { text: T(g.pair[1]) }, range: [g.y[0], g.y[g.y.length - 1]], zeroline: false },
-    }, { width: W(500), height: 440, title: `${cat0 ? 'Decision boundary' : 'Prediction surface'} over ${g.pair[0]} and ${g.pair[1]}`, rowColors: false });
+    }, { width: 500, height: 440, title: `${cat0 ? 'Decision boundary' : 'Prediction surface'} over ${g.pair[0]} and ${g.pair[1]}`, rowColors: false });
     const held = g.held.length ? ` The other factors are held at ${g.held.map((h) => `${h.name} = ${typeof h.value === 'number' ? fmt(h.value, { sig: 5 }) : h.value}`).join(', ')} (the Prediction Profiler's current values: the means and first levels until you move them).` : '';
     const what = cat && g.decision ? `The shading is the decision function, toward ${g.positive} where positive and ${g.negative} where negative; the solid line is the boundary (0), the dashed lines the margins (−1 and 1).`
       : cat ? 'The shading is the most likely level at each point (the largest Platt probability).' : 'The shading and its contours are the predicted response.';
-    ob.add(ctx.row(SM.predict.withCode(plot, SM.predict.graphCode(ctx, (r.fit.plots || {}).head_code, g.plot_code))), ctx.note(`${what} Each point is a row: filled for training rows, open for validation and test rows${nsv && ringsOn ? '; rings mark the support vectors' : ` (${nsv} of the ${r.summary.n_train} training rows are support vectors: Support Vectors in the red triangle rings them)`}. Click or drag to select rows.${held}${g.n_missing ? ` ${g.n_missing} rows missing one of the two are not drawn.` : ''}`), ctx.code(g.code));
+    ob.add(ctx.row(SM.report.withCode(plot, SM.predict.graphCode(ctx, (r.fit.plots || {}).head_code, g.plot_code))), ctx.note(`${what} Each point is a row: filled for training rows, open for validation and test rows${nsv && ringsOn ? '; rings mark the support vectors' : ` (${nsv} of the ${r.summary.n_train} training rows are support vectors: Support Vectors in the red triangle rings them)`}. Click or drag to select rows.${held}${g.n_missing ? ` ${g.n_missing} rows missing one of the two are not drawn.` : ''}`), ctx.code(g.code));
   }
 
   function svmTriangle(ctx) {

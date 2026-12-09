@@ -35,15 +35,14 @@ import functools
 import json
 import math
 import warnings
-from contextlib import contextmanager
 
 import numpy as np
 import pandas as pd
 from scipy import stats
 
 from .registry import api
-from .timeseries import BASE, DATE_KINDS, MUTED, SIZE, NoSeries, _pt, _when, left_out, load as _load_series
-from .util import code_head
+from .timeseries import BASE, DATE_KINDS, MUTED, SIZE, NoSeries, _quiet, _when, left_out, load as _load_series
+from .util import code_head, pt as _pt
 
 J = json.dumps
 PALETTE = ['#2f6690', '#d9822b', '#3a7d44', '#b0413e', '#6c5b7b', '#1f9e89', '#c0a000', '#8c564b', '#e377c2', '#7f7f7f', '#17becf', '#9467bd']   # the page's, light theme
@@ -57,16 +56,6 @@ DETERMINISTIC = {'n': 'None', 'co': 'Constant (unrestricted)', 'ci': 'Constant i
                  'colo': 'Constant and linear trend (unrestricted)', 'cili': 'Constant, and a linear trend in the cointegrating relation'}
 DET_ORDER = {-1: 'no deterministic terms', 0: 'a constant (unrestricted: a linear trend in the levels)',
              1: 'a constant and a linear trend (unrestricted)'}
-
-
-@contextmanager
-def _quiet():
-    """Drop numpy's and pandas' deprecation notices raised inside statsmodels;
-    every other warning still reaches the report."""
-    with warnings.catch_warnings():
-        warnings.filterwarnings('ignore', category=DeprecationWarning)
-        warnings.filterwarnings('ignore', category=FutureWarning)
-        yield
 
 
 def _f(x):

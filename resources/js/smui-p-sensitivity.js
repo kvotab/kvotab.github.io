@@ -25,16 +25,15 @@
   'use strict';
   const SM = root.SM;
   const { fmt } = SM.util;
+  const { scatterType } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
   const J = (v) => JSON.stringify(v);
   const MORE = { label: 'Sensitivity Analysis', id: 'help-p-sensitivity' };
-  const W = (w) => Math.max(240, Math.min(w, (root.innerWidth || 1200) - 110));
   const MOST_PLOTS = 24;      // scatterplots and distributions drawn, at most
   // the measures a chart can show: the key, and the column of the code's table
   const CHART = [['prcc', 'PRCC'], ['srrc', 'SRRC'], ['spearman', 'Spearman'], ['pearson', 'Pearson'], ['pcc', 'PCC'], ['src', 'SRC'], ['s1', 'S1']];
   const SPLITS = [['mean', 'Mean'], ['median', 'Median'], ['quantile', 'Quantile…'], ['value', 'Value…']];
 
-  const scatterType = (n) => (n > 4000 && SM.report.hasWebGL() ? 'scattergl' : 'scatter');
   const markerSize = (n) => (n > 2000 ? 3 : n > 600 ? 4 : 5.5);
   const intOr = (v, d, lo, hi) => { const x = Math.round(Number(v)); return Number.isFinite(x) && x >= lo && x <= hi ? x : d; };
 
@@ -130,7 +129,7 @@
       `ax.set_title(${J(title)}, wrap=True)`,
       'plt.show()',
     ].join('\n');
-    const plot = SM.predict.plotWithCode(ctx, traces, layout, { width: W(520), height: 70 + 26 * rows.length, title, select: false }, m.code, tail);
+    const plot = SM.predict.plotWithCode(ctx, traces, layout, { width: 520, height: 70 + 26 * rows.length, title, select: false }, m.code, tail);
     const sub = ctx.outline(`${label} Chart`, { parent: ob, key: `chart:${y.id}`, info: 'p:sens:measures',
       menu: () => CHART.map(([k, l]) => ({ label: l, checked: key === k, action: () => ctx.set('chart', k) })) });
     sub.add(plot);
@@ -185,7 +184,7 @@
       return ctx.plot([cdf(part(g.above_rows), 'above', SM.report.BASE), cdf(part(g.below_rows), 'at or below', other())],
         { xaxis: { title: { text: T(c.name) } }, yaxis: { title: { text: 'Cumulative probability' }, range: [0, 1.02] }, margin: { l: 52, r: 8, t: j === 0 ? 24 : 8, b: 42 },
           legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' } },
-        { width: W(xs.length > 3 ? 250 : 300), height: 220, title: `${y.name} above and at or below the threshold: ${c.name}`, select: false });
+        { width: xs.length > 3 ? 250 : 300, height: 220, title: `${y.name} above and at or below the threshold: ${c.name}`, select: false });
     });
     const sub = ctx.outline('Distributions', { parent: ob, key: `cdf:${y.id}`, info: 'p:sens:regional' });
     sub.add(ctx.row(...plots));
@@ -228,7 +227,7 @@
     const plots = shown.map((c) => ctx.plot([{ type: scatterType(n), mode: 'markers', x: m.index.map((r) => c.values[r]), y: ys, rows: m.index, marker: { size: markerSize(n) },
       hovertemplate: `${T(c.name)} %{x:.5g}<br>${T(y.name)} %{y:.5g}<extra></extra>` }],
     { xaxis: { title: { text: T(c.name) } }, yaxis: { title: { text: T(y.name) }, type: m.log_y ? 'log' : 'linear' }, margin: { l: 58, r: 8, t: 8, b: 42 } },
-    { width: W(xs.length > 3 ? 250 : 300), height: 220, title: `${y.name} by ${c.name}` }));
+    { width: xs.length > 3 ? 250 : 300, height: 220, title: `${y.name} by ${c.name}` }));
     ob.add(ctx.row(...plots));
     const notes = [`Each point a realisation; drag over points to select their rows.${m.log_y ? ` ${y.name} on a logarithmic axis (Log Output).` : ''}`];
     if (xs.length > shown.length) notes.push(`The first ${MOST_PLOTS} inputs of ${xs.length}.`);

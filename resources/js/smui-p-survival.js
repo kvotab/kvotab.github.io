@@ -21,7 +21,8 @@
 (function (root) {
   'use strict';
   const SM = root.SM;
-  const { el, fmt, qnorm, PALETTE } = SM.util;
+  const { el, fmt, qnorm, PALETTE, pyNum, pyLit, inches } = SM.util;
+  const { withCode } = SM.report;
 
   const FIT_COLORS = ['#b0413e', '#3a7d44', '#6c5b7b', '#c0a000', '#1f9e89', '#8c564b', '#e377c2', '#17becf', '#7f7f7f', '#2f6690'];
   const pct = (a) => `${fmt(100 * (1 - a))}%`;
@@ -67,12 +68,8 @@
      each fit's fragment (res.plot: the model, and the function that fits it
      to a group's rows). */
   const J = JSON.stringify;
-  const pyNum = (v) => (Number.isFinite(v) ? String(v) : Number.isNaN(v) ? 'float("nan")' : v > 0 ? 'float("inf")' : '-float("inf")');
-  const pyLit = (v) => (typeof v === 'number' ? pyNum(v) : J(String(v)));
-  const inches = (px) => String(Math.round(px) / 100);
   const LIGHT_BASE = '#2f6690';   // the points' colour of the light theme (SM.report.BASE is the theme's)
   const MPL_DASH = ['-', '--', ':', '-.'];
-  const withCode = (graph, code) => (code ? el('div', { class: 'sm-sv-plotcode' }, graph, code) : graph);
   const whereOf = (ctx) => ctx.where || [];
 
   // The By group's rows (as the backend's code has them), and those of it the report leaves out.

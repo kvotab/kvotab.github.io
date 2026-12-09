@@ -33,7 +33,8 @@
 (function (root) {
   'use strict';
   const SM = root.SM;
-  const { el, svg, fmt } = SM.util;
+  const { el, svg, fmt, escRe } = SM.util;
+  const { withCode, scatterType } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
   const MORE = { label: 'Text Analysis', id: 'help-p-text' };
   const DOT = '·';
@@ -91,7 +92,6 @@
   const pyList = (a) => `[${a.map((v) => J(v)).join(', ')}]`;
   const area = (px) => Math.round(100 * (px * 0.72) ** 2) / 100;   // a marker's diameter in pixels as matplotlib's area in points²
   const BASE = '#2f6690', INK_TEXT = '#161b22', ZERO = '#dbe0e6', INK_MUTED = '#5d6773';
-  const withCode = (graph, code) => (code ? el('div', { class: 'sm-tx-plotcode' }, graph, code) : graph);
   const zeroLines = [`ax.axhline(0, color="${ZERO}", linewidth=0.72, zorder=0)`, `ax.axvline(0, color="${ZERO}", linewidth=0.72, zorder=0)`];
 
   function cloudCode(S, { words, box, layout, coloring, byCol, minF, maxF }) {
@@ -153,7 +153,6 @@
     return L.join('\n');
   }
   const snippet = (s, n = 90) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
-  const scatterType = (n) => (n > 4000 && SM.report.hasWebGL() ? 'scattergl' : 'scatter');
 
   /* The user's stop words, recodes and phrases are kept as JSON text: a
      project opened again maps the column ids in a report's options, and a
@@ -415,8 +414,7 @@
   /* A pattern that finds the words of a term in the raw text: any case,
      whole words, a phrase's words with anything but letters between. */
   function highlighter(forms) {
-    const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const parts = [...new Set(forms.filter(Boolean))].sort((a, b) => b.length - a.length).map((f) => f.split(/\s+/).map(esc).join('[\\W_]+'));
+    const parts = [...new Set(forms.filter(Boolean))].sort((a, b) => b.length - a.length).map((f) => f.split(/\s+/).map(escRe).join('[\\W_]+'));
     if (!parts.length) return null;
     try { return new RegExp(`(?<![\\p{L}\\p{N}])(?:${parts.join('|')})(?![\\p{L}\\p{N}])`, 'giu'); } catch (e) { return null; }
   }
@@ -945,11 +943,6 @@
   }
 
   /* ---- Cluster Terms and Cluster Documents: the dendrogram --------------------------------------------------------- */
-  function leavesUnder(merges, n, node) {
-    const out = [], stack = [node];
-    while (stack.length) { const v = stack.pop(); if (v < n) out.push(v); else { const [a, b] = merges[v - n]; stack.push(a, b); } }
-    return out;
-  }
 
   /* The dendrogram's geometry: each leaf's place and each join's height and cluster (below the cut). */
   function dendroShape(res) {
@@ -1032,7 +1025,7 @@
       onDraw: (gd) => gd.on('plotly_click', (ev) => {
         const pt = ev && ev.points && ev.points[0];
         if (!pt || !Number.isInteger(pt.customdata)) return;
-        selectRows(ctx, leavesUnder(res.merges, D.n, D.n + pt.customdata).flatMap(leafRows), ev.event);
+        selectRows(ctx, SM.multivariate.leavesUnder(res.merges, D.n, D.n + pt.customdata).flatMap(leafRows), ev.event);
       }),
     });
     const names = showLabels ? (terms ? 'chosen' : (S.res.id ? 'list(docs)' : '[str(i + 1) for i in df.index]')) : null;
@@ -1077,7 +1070,6 @@
     const dom = (i, n) => { const w = (1 - gap * (n - 1)) / n; return [i * (w + gap), i * (w + gap) + w]; };
     const layout = { margin: { l: 58, r: 58, t: 44, b: 48 }, showlegend: false, shapes: [], annotations: [] };
     const traces = [];
-    const tc = SM.util.themeColors();
     const labels = labelsFor(ctx, S, r);
     const dRows = S.res.id ? r.doc_rows : r.doc_rows.map((d) => d[0]);
     const tRows = r.terms.map((t) => termRows(S, t));

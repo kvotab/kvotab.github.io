@@ -31,21 +31,12 @@
   'use strict';
   const SM = root.SM || (root.SM = {});
   const { el, fmt } = SM.util;
+  const { extent, lineTrace } = SM.report;
 
   function pal() {
     const c = SM.util.themeColors();
     return { point: SM.report.BASE, fit: c.dark ? '#ff7a6b' : '#c0392b', muted: c.muted };
   }
-
-  function extent(...arrs) {
-    let lo = Infinity, hi = -Infinity;
-    for (const a of arrs) if (a) for (const v of a) if (v != null && Number.isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; }
-    if (!(lo <= hi)) return [0, 1];
-    if (lo === hi) return [lo - 0.5, hi + 0.5];
-    return [lo, hi];
-  }
-
-  const lineTrace = (x, y, color, dash = 'solid', width = 1.3) => ({ type: 'scatter', mode: 'lines', x, y, line: { color, dash, width }, hoverinfo: 'skip', showlegend: false });
 
   const GOALS = [['max', 'Maximize'], ['min', 'Minimize'], ['target', 'Match Target'], ['none', 'None']];
   const DEFAULT_D = { max: [0.0183, 0.5, 0.9817], min: [0.9817, 0.5, 0.0183], target: [0.0183, 1, 0.0183] };

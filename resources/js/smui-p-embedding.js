@@ -21,7 +21,8 @@
 (function (root) {
   'use strict';
   const SM = root.SM;
-  const { el, fmt, PALETTE } = SM.util;
+  const { el, fmt, PALETTE, pyNum, pyLit, inches } = SM.util;
+  const { withCode, rowLabels } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
   const MORE = { label: 't-SNE Embedding', id: 'help-p-embedding' };
   const ASK_ROWS = 3000;
@@ -35,11 +36,6 @@
     return Math.max(1, s);
   }
   const duration = (s) => (s < 50 ? `about ${Math.max(5, Math.round(s / 5) * 5)} seconds` : s < 90 ? 'about a minute' : `about ${Math.round(s / 60)} minutes`);
-
-  function rowLabels(ctx, rows) {
-    const lab = ctx.table ? ctx.table.labelColumn() : null;
-    return rows.map((r) => (lab && !SM.table.isMissing(lab.values[r]) ? `${T(SM.grid.cellText(lab, lab.values[r]))} (row ${r + 1})` : `row ${r + 1}`));
-  }
 
   /* A colour with an alpha, from #rrggbb or rgb(r, g, b). */
   function fade(c, a) {
@@ -90,13 +86,9 @@
      table's, not the code's), the light theme's, the graph's size at 100
      pixels an inch. */
   const J = JSON.stringify;
-  const pyNum = (v) => (Number.isFinite(v) ? String(v) : Number.isNaN(v) ? 'float("nan")' : v > 0 ? 'float("inf")' : '-float("inf")');
-  const pyLit = (v) => (typeof v === 'number' ? pyNum(v) : J(String(v)));
   const pyList = (a) => `[${a.join(', ')}]`;
-  const inches = (px) => String(Math.round(px) / 100);
   const area = (px) => Math.round(100 * (px * 0.72) ** 2) / 100;   // a marker's diameter in pixels as matplotlib's area in points²
   const GREY = '#aaaaaa';
-  const withCode = (graph, code) => (code ? el('div', { class: 'sm-emb-plotcode' }, graph, code) : graph);
 
   function colorLines(ctx, C, rows) {
     if (!C) return ['color = "#2f6690"   # the points\' colour (the rows\' own colours are the table\'s)'];

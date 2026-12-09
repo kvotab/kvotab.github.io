@@ -27,7 +27,8 @@
 (function (root) {
   'use strict';
   const SM = root.SM;
-  const { el, fmt } = SM.util;
+  const { el, fmt, escHtml: esc } = SM.util;   // (esc: Plotly reads a few HTML tags in its text; table values show as text)
+  const { withCode } = SM.report;
 
   /* ---- colours that read on both themes ------------------------------------------ */
   function colors() {
@@ -51,8 +52,6 @@
   }
 
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-  // Plotly reads a few HTML tags in its text; table values are shown as text.
-  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const pct = (x) => (x == null ? null : 100 * x);
 
   function span(values, frac = 0.08) {
@@ -81,7 +80,6 @@
      at 100 pixels an inch. The graph's display options go with the call
      (plot), with the room the report has, so that the code sizes the figure
      as the page sizes the graph. A graph in a row takes its code with it. */
-  const withCode = (graph, code) => (code ? el('div', { class: 'sm-q-plotcode' }, graph, code) : graph);
   const where = (ctx) => ctx.where || [];
 
   /* JMP's quantile of sorted values: the (n + 1)p-th value, interpolated

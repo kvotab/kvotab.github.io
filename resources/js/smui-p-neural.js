@@ -26,7 +26,6 @@
   const SM = root.SM;
   const { el, svg, fmt } = SM.util;
   const MORE = { label: 'Neural', id: 'help-p-neural' };
-  const W = (w) => Math.max(260, Math.min(w, (root.innerWidth || 1200) - 110));
 
   const ACTS = [['tanh', 'TanH'], ['linear', 'Linear'], ['gauss', 'Gaussian']];
   const ACT_NAME = { tanh: 'TanH', linear: 'Linear', gauss: 'Gaussian' };
@@ -334,7 +333,7 @@
       return SM.predict.plotWithCode(ctx, [
         { type: 'scatter', mode: 'markers', x: xs, y: ys, rows: idx.map((i) => r.rows[i]), marker: { size: 5 }, name: set },
         { type: 'scatter', mode: 'lines', x: [lo, hi], y: [0, 0], line: { color: muted, dash: 'dot', width: 1 }, hoverinfo: 'skip', showlegend: false },
-      ], { title: { text: set, font: { size: 12 } }, margin: { l: 56, r: 12, t: 28, b: 42 }, xaxis: { title: { text: 'Predicted' } }, yaxis: { title: { text: 'Residual' }, zeroline: false } }, { width: W(320), height: 280, title: `Residual by predicted ${set}` },
+      ], { title: { text: set, font: { size: 12 } }, margin: { l: 56, r: 12, t: 28, b: 42 }, xaxis: { title: { text: 'Predicted' } }, yaxis: { title: { text: 'Residual' }, zeroline: false } }, { width: 320, height: 280, title: `Residual by predicted ${set}` },
       pc.head_code, pc.rbp && pc.rbp[set]);
     });
     ob.add(ctx.row(...plots), ctx.note('The actual value less the prediction, against the prediction: a pattern means the network misses a shape in the data; a funnel, a spread that changes with the level.'));

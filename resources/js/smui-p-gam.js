@@ -33,6 +33,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt, qnorm } = SM.util;
+  const { extent, lineTrace, withCode } = SM.report;
 
   const FAMILIES = [['normal', 'Normal'], ['binomial', 'Binomial'], ['poisson', 'Poisson'], ['gamma', 'Gamma']];
   const FAMILY_LABEL = Object.fromEntries(FAMILIES);
@@ -56,19 +57,8 @@
       mean: c.dark ? '#8fb6e0' : '#2f6690', muted: c.muted, text: c.text, grid: c.grid, dark: c.dark,
     };
   }
-  // A plot's width: as asked, but inside the window with room for the outlines' indentation.
-  const W = (w) => Math.max(250, Math.min(w, (root.innerWidth || 1200) - 110));
-  function extent(...arrs) {
-    let lo = Infinity, hi = -Infinity;
-    for (const a of arrs) if (a) for (const v of a) if (v != null && Number.isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; }
-    if (!(lo <= hi)) return [0, 1];
-    if (lo === hi) return [lo - 0.5, hi + 0.5];
-    return [lo, hi];
-  }
-  const lineTrace = (x, y, color, dash = 'solid', width = 1.3) => ({ type: 'scatter', mode: 'lines', x, y, line: { color, dash, width }, hoverinfo: 'skip', showlegend: false });
   const fmtA = (a) => (a == null || !Number.isFinite(a) ? '.' : a === 0 ? '0' : fmt(a, { sig: 4 }));
   const penKey = (ctx) => `pen:${ctx.byLabel || ''}`;
-  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
   /* ---- the model of a report ------------------------------------------------------
      The payload every gam.* call gets. A term's options (basis, df, degree)
@@ -125,7 +115,6 @@
      residuals, rug and intercept, the surface's terms). The Prediction
      Profiler is interactive and has none; a headless run (Bootstrap) draws
      no graphs and asks for none. */
-  const withCode = (ctx, graph, code) => (code ? el('div', { class: 'sm-gam-plotcode' }, graph, ctx.code(code)) : graph);
   async function plotCode(ctx, payload, kind, plot) {
     if (ctx.headless) return null;
     const r = await ctx.call('gam.plot_code', { ...payload, alpha: ctx.alpha, kind, plot });
@@ -137,7 +126,7 @@
     const P = pal();
     const traces = [{ type: x.length > 4000 ? 'scattergl' : 'scatter', mode: 'markers', x, y, rows, marker: { size: x.length > 500 ? 4 : 6 }, name: 'Rows' }, ...lines];
     const shapes = hlines.map((h) => ({ type: 'line', xref: 'paper', x0: 0, x1: 1, yref: 'y', y0: h.y, y1: h.y, line: { color: h.color || P.muted, width: h.width || 1, dash: h.dash || 'solid' } }));
-    return ctx.plot(traces, { xaxis: { title: { text: xTitle } }, yaxis: { title: { text: yTitle } }, shapes, margin: { l: 58, r: 12, t: 8, b: 46 } }, { width: W(width), height, title });
+    return ctx.plot(traces, { xaxis: { title: { text: xTitle } }, yaxis: { title: { text: yTitle } }, shapes, margin: { l: 58, r: 12, t: 8, b: 46 } }, { width, height, title });
   }
 
   /* ---- Smooth Terms: one partial effect plot per term ----------------------------------- */
@@ -214,7 +203,6 @@
   }
 
   async function termOutline(ctx, parent, t, res, payload, col) {
-    const P = pal();
     const o = termOptions(ctx, col, res);
     const title = `s(${t.name})${t.basis === 'cc' ? ', cyclic' : ''}`;
     const ob = ctx.outline(title, { parent, level: 2, key: `term:${col.id}`, menu: () => termMenu(ctx, col, t, res) });
@@ -224,7 +212,7 @@
       yaxis2: { overlaying: 'y', range: [0, 1], visible: false, fixedrange: true, showgrid: false, zeroline: false },
       margin: { l: 56, r: 10, t: 8, b: 42 }, showlegend: false,
     };
-    const box = ctx.plot(tr.traces, layout, { width: W(380), height: 280, title: `${t.name} partial effect` });
+    const box = ctx.plot(tr.traces, layout, { width: 380, height: 280, title: `${t.name} partial effect` });
     const code = await plotCode(ctx, payload, 'term', { index: t.index, band: o.band, resid: o.resid, rug: o.rug, constant: o.constant });
     // the penalty slider: log10(alpha) about the term's scale
     const a0 = Math.log10(t.a0 > 0 ? t.a0 : 1);
@@ -330,13 +318,13 @@
       const ob = ctx.outline('Actual by Predicted Plot', { key: 'actpred' });
       const [lo, hi] = extent(d.predicted, d.actual);
       const code = await plotCode(ctx, payload, 'actual', {});
-      ob.add(withCode(ctx, rowPlot(ctx, { x: d.predicted, y: d.actual, rows: d.rows, xTitle: `${y} Predicted`, yTitle: res.model.event != null ? `${y} (${res.model.event} = 1)` : `${y} Actual`, lines: [lineTrace([lo, hi], [lo, hi], P.fit, 'solid', 1.4)], width: 380, height: 300, title: `${y} actual by predicted` }), code));
+      ob.add(withCode(rowPlot(ctx, { x: d.predicted, y: d.actual, rows: d.rows, xTitle: `${y} Predicted`, yTitle: res.model.event != null ? `${y} (${res.model.event} = 1)` : `${y} Actual`, lines: [lineTrace([lo, hi], [lo, hi], P.fit, 'solid', 1.4)], width: 380, height: 300, title: `${y} actual by predicted` }), ctx.code(code)));
       plots.push(ob.el);
     }
     if (ctx.opt('residual', true)) {
       const ob = ctx.outline('Residual by Predicted Plot', { key: 'residpred' });
       const code = await plotCode(ctx, payload, 'residual', {});
-      ob.add(withCode(ctx, rowPlot(ctx, { x: d.predicted, y: d.residual, rows: d.rows, xTitle: `${y} Predicted`, yTitle: `${y} Residual`, hlines: [{ y: 0, color: P.mean }], width: 380, height: 300, title: `${y} residual by predicted` }), code));
+      ob.add(withCode(rowPlot(ctx, { x: d.predicted, y: d.residual, rows: d.rows, xTitle: `${y} Predicted`, yTitle: `${y} Residual`, hlines: [{ y: 0, color: P.mean }], width: 380, height: 300, title: `${y} residual by predicted` }), ctx.code(code)));
       plots.push(ob.el);
     }
     if (plots.length > 1) ctx.container.append(ctx.row(...plots));
@@ -353,7 +341,7 @@
       const ob = ctx.outline('Deviance Residual Normal Quantile Plot', { key: 'devqq' });
       const code = await plotCode(ctx, payload, 'devqq', {});
       ob.add(
-        withCode(ctx, rowPlot(ctx, { x: z, y: yv, rows: order.map((k) => d.rows[k]), xTitle: 'Normal Quantile', yTitle: 'Deviance Residual', lines: [lineTrace([zl, zh], [m + sd * zl, m + sd * zh], P.fit)], width: 360, height: 290, title: `${y} deviance residual normal quantile plot` }), code),
+        withCode(rowPlot(ctx, { x: z, y: yv, rows: order.map((k) => d.rows[k]), xTitle: 'Normal Quantile', yTitle: 'Deviance Residual', lines: [lineTrace([zl, zh], [m + sd * zl, m + sd * zh], P.fit)], width: 360, height: 290, title: `${y} deviance residual normal quantile plot` }), ctx.code(code)),
         ctx.note('Each deviance residual against Φ⁻¹(r/(n+1)), r its rank; the line has the residuals\' mean and standard deviation.'));
     }
   }
@@ -394,7 +382,7 @@
     ];
     ob.setTitle(`Surface Plot: s(${r.xname}) + s(${r.yname})`);
     const code = await plotCode(ctx, payload, 'surface', { first: a, second: b, n: 40 });
-    ob.add(withCode(ctx, ctx.plot(traces, { xaxis: { title: { text: r.xname } }, yaxis: { title: { text: r.yname } }, margin: { l: 58, r: 12, t: 8, b: 46 } }, { width: W(470), height: 380, title: `${r.xname} and ${r.yname} surface` }), code),
+    ob.add(withCode(ctx.plot(traces, { xaxis: { title: { text: r.xname } }, yaxis: { title: { text: r.yname } }, margin: { l: 58, r: 12, t: 8, b: 46 } }, { width: 470, height: 380, title: `${r.xname} and ${r.yname} surface` }), ctx.code(code)),
       ctx.note('The sum of the two partial effects on the scale of the linear predictor (an additive model has no interaction: the contours are the two curves added). The points are the rows (linked).'));
   }
 

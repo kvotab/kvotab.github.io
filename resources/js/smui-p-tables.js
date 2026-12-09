@@ -39,7 +39,8 @@
 (function (root) {
   'use strict';
   const SM = root.SM;
-  const { el, fmt, typeIcon, TYPE_LABEL } = SM.util;
+  const { el, fmt, typeIcon, TYPE_LABEL, pyNum, pyLit } = SM.util;
+  const { keepLines } = SM.report;
   const { isMissing } = SM.table;
 
   /* ---- shared pieces --------------------------------------------------------------- */
@@ -1774,19 +1775,6 @@
      colours and the graph's size at 100 pixels an inch; the mark size is the
      page's choice. */
   const J = JSON.stringify;
-  const pyNum = (v) => (Number.isFinite(v) ? String(v) : Number.isNaN(v) ? 'float("nan")' : v > 0 ? 'float("inf")' : '-float("inf")');
-  const pyLit = (v) => (typeof v === 'number' ? pyNum(v) : J(String(v)));
-  function keepLines(ctx) {
-    const t = ctx.table, where = ctx.where || [];
-    // (a line break in a name or a value would end the comment: they come from a file)
-    const L = where.map((w) => `df = df[df[${J(w.column)}] == ${pyLit(w.value)}]   # only the rows where ${SM.util.oneLine(`${w.column} is ${SM.grid.cellText(t.col(w.column), w.value)}`)}`);
-    const wc = where.map((w) => t.col(w.column));
-    const keep = new Set(ctx.rows), drop = [];
-    for (let r = 0; r < t.nrows; r++) if (!keep.has(r) && where.every((w, k) => wc[k] && wc[k].values[r] === w.value)) drop.push(r);
-    if (!drop.length) return L;
-    if (!where.length && ctx.rows.length <= t.nrows / 2) return [`df = df.loc[[${ctx.rows.join(', ')}]]   # the rows of the report`];
-    return [...L, `df = df.drop(index=[${drop.join(', ')}])   # the rows the report leaves out`];
-  }
   function snapshotCode(ctx, cols, { width, height, size, color }) {
     return [SM.report.codeHead(ctx.table.name, ['import matplotlib.pyplot as plt']), ...keepLines(ctx),
       `cols = ${J(cols.map((c) => c.name))}`,

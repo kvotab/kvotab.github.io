@@ -915,8 +915,3 @@ def compute(situation='one_mean', alpha=0.05, sides=2, **kw):
     if situation in SITS and out.get('curves'):
         out['plot_code'] = plot_codes(situation, out, {**kw}, alpha, sides)
     return out
-
-
-@api('power.situations')
-def situations():
-    return {'situations': [{'key': k, 'label': v} for k, v in SITUATIONS.items()]}

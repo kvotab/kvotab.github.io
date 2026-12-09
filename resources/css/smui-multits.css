@@ -23,9 +23,6 @@
 /* a wide table scrolls by itself, not the page */
 .mts-scroll { max-width: 100%; overflow-x: auto; }
 
-/* a graph with its Python code under it, as one item of a row */
-.mts-plotcode { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; max-width: 100%; }
-
 @media (max-width: 760px) {
   .sm-rt.mts-joh th, .sm-rt.mts-joh td { padding-left: 6px; padding-right: 6px; }
 }

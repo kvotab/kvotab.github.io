@@ -350,21 +350,14 @@ import json  # noqa: E402
 
 from . import data, partition, predictive  # noqa: E402
 from .registry import api  # noqa: E402
-from .util import formula_num, formula_ref, one_line  # noqa: E402
+from .util import engine_text, formula_num, formula_ref, one_line  # noqa: E402
 
 SEP = partition.SEP
-_ENGINE = None
 
 
 def engine_source():
     """This engine's code (it follows partition's), as the report shows it."""
-    global _ENGINE
-    if _ENGINE is None:
-        with open(__file__, encoding='utf-8') as fh:
-            text = fh.read()
-        a, b = text.index('# ==== ENGINE'), text.index('# ==== END OF ENGINE')
-        _ENGINE = text[a:b].rstrip() + '\n'
-    return _ENGINE
+    return engine_text(__file__)
 
 
 # ---------------------------------------------------------------------------

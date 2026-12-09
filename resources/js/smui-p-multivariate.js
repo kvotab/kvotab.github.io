@@ -13,7 +13,8 @@
 (function (root) {
   'use strict';
   const SM = root.SM;
-  const { el, fmt, PALETTE } = SM.util;
+  const { el, fmt, PALETTE, pyNum, pyLit, inches } = SM.util;
+  const { scatterType, withCode, divergingScale } = SM.report;
 
   /* ---- shared pieces ------------------------------------------------------ */
   const dark = () => SM.util.themeColors().dark;
@@ -23,17 +24,6 @@
   const tpl = (text) => String(text).replace(/%\{/g, '%\u200b{');
   const chi2Inv2 = (level) => -2 * Math.log(1 - level);           // chi-square quantile, 2 df
   const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-  /* WebGL scatter for many points, where the browser has WebGL: without it
-     Plotly draws a notice instead of the graph. */
-  let glOK = null;
-  function scatterType(nPoints, limit) {
-    if (nPoints <= limit) return 'scatter';
-    if (glOK === null) {
-      try { const cv = document.createElement('canvas'); glOK = !!(cv.getContext('webgl2') || cv.getContext('webgl')); } catch (e) { glOK = false; }
-    }
-    return glOK ? 'scattergl' : 'scatter';
-  }
-
   /* A plot width that fits the work area (phone width), at least 280. */
   function fitW(w) {
     const v = typeof document !== 'undefined' ? document.querySelector('.sm-group.is-focused > .sm-views') || document.querySelector('.sm-views') : null;
@@ -55,7 +45,6 @@
     const c = mid.map((x, i) => Math.round(x + u * (to[i] - x)));
     return `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
   }
-  const divergingScale = () => (dark() ? [[0, '#5b9cf0'], [0.5, '#3a3431'], [1, '#e8604f']] : [[0, '#2f6ec7'], [0.5, '#f6f3f0'], [1, '#c0392b']]);
   function ink(rgb) {
     const m = /rgb\((\d+), (\d+), (\d+)\)/.exec(rgb || '');
     if (!m) return null;
@@ -116,9 +105,9 @@
     return tbl;
   }
 
+  // (named by the Label role's column, else the table's label column)
   function rowLabels(ctx, rows) {
-    const lab = ctx.role('label') || (ctx.table ? ctx.table.labelColumn() : null);
-    return rows.map((r) => (lab && !SM.table.isMissing(lab.values[r]) ? `${SM.grid.cellText(lab, lab.values[r])} (row ${r + 1})` : `row ${r + 1}`));
+    return SM.report.rowLabels(ctx, rows, ctx.role('label') || (ctx.table ? ctx.table.labelColumn() : null));
   }
 
   /* Points of a bivariate normal ellipse: means, standard deviations, the
@@ -230,7 +219,8 @@
     }
     return made;
   }
-  SM.multivariate = Object.freeze({ saveBatch });   // Normal Mixtures' Save Mixture Formulas uses it
+  // Normal Mixtures' Save Mixture Formulas uses saveBatch; Text Explorer's dendrograms, leavesUnder
+  SM.multivariate = Object.freeze({ saveBatch, leavesUnder });
 
   // a save call's failure (a thrown error, or an error in its result) as a toast
   async function saveFrom(ctx, fn, payload) {
@@ -245,13 +235,8 @@
      makes (the calls send the By group, `where`, for the code's rows); the
      scatterplot matrix's is written here, as the page chose its bins. */
   const J = JSON.stringify;
-  const pyNum = (v) => (Number.isFinite(v) ? String(v) : Number.isNaN(v) ? 'float("nan")' : v > 0 ? 'float("inf")' : '-float("inf")');
-  const pyLit = (v) => (typeof v === 'number' ? pyNum(v) : J(String(v)));
-  const inches = (px) => String(Math.round(px) / 100);
   const PAPER = { base: '#2f6690', bar: '#8fa9c2', text: '#161b22', muted: '#5d6773' };
   const mcall = (ctx, fn, payload) => ctx.call(fn, { ...payload, where: ctx.where || [] });
-  // A graph with its code block under it, as one item of a row.
-  const withCode = (graph, code) => (code ? el('div', { class: 'mv-plotcode' }, graph, code) : graph);
   // A choice of the report written into the backend's code, on the line the backend marks for it
   // (so that the choice needs no new call: Color Clusters, Biplot Rays).
   const withChoice = (code, line, value) => (code ? code.replace(line, value) : code);
@@ -1810,7 +1795,6 @@
     if (!S) return;
     if (S.error) { ob.add(ctx.note(S.error)); return; }
     const n = res.n;
-    const tc = SM.util.themeColors();
     const colored = ctx.opt('colorClusters', false);
     if (k >= 2) {
       const idx = res.rows.map((_, i) => i).sort((a, b) => lab[a] - lab[b] || S.values[b] - S.values[a]);

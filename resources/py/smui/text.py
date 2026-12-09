@@ -47,13 +47,12 @@ that the page loads it on the first call.
 """
 import json
 import math
-import os
 import re
 
 import numpy as np
 
 from . import data, predictive
-from .util import one_line
+from .util import one_line, source_block
 from .registry import api
 
 SK = predictive.SK
@@ -65,23 +64,6 @@ WEIGHTINGS = {'binary': 'Binary', 'ternary': 'Ternary', 'frequency': 'Frequency'
 CENTERING = {'uncentered': 'Uncentered', 'centered': 'Centered', 'scaled': 'Centered and Scaled'}
 TOPIC_METHODS = {'varimax': 'Rotated SVD (varimax)', 'nmf': 'Non-negative Matrix Factorization', 'lda': 'Latent Dirichlet Allocation'}
 MAX_PHRASE_WORDS = 12
-
-
-def _dated(obj, table):
-    """Code that reads the table's CSV (a string, or the strings of a list
-    or dict) with the line that turns each date column it names back into
-    the page's number, as dispatch does for the keys code and *_code."""
-    from .util import date_columns, dated_code
-    cols = date_columns(table)
-    if not cols:
-        return obj
-    if isinstance(obj, str):
-        return dated_code(obj, cols)
-    if isinstance(obj, list):
-        return [_dated(v, table) for v in obj]
-    if isinstance(obj, dict):
-        return {k: _dated(v, table) for k, v in obj.items()}
-    return obj
 
 
 # >>> reading the texts
@@ -1034,17 +1016,9 @@ def _chosen(C, min_freq, max_terms, terms=None):
 # the code under the report
 # ---------------------------------------------------------------------------
 
-_SOURCE = None
-
-
 def _block(name):
     """The lines between '# >>> name' and '# <<< name' in this file."""
-    global _SOURCE
-    if _SOURCE is None:
-        with open(os.path.abspath(__file__), encoding='utf-8') as f:
-            _SOURCE = f.read()
-    a = _SOURCE.index(f'# >>> {name}\n') + len(f'# >>> {name}\n')
-    return _SOURCE[a:_SOURCE.index(f'# <<< {name}\n')].rstrip()
+    return source_block(__file__, name)
 
 
 def _py(v):
@@ -1270,7 +1244,7 @@ def explore(table, column, rows=None, id_col=None, language='english', max_words
             'phrases': phrases_out, 'phrase_rows': prow, 'forms': forms, 'stems': stems, 'doc_labels': C.labels if id_col else None,
             'stop_words': sorted(C.stop), 'user_stop': cfg['stop_add'], 'recodes': cfg['recodes'], 'added_phrases': cfg['phrases'],
             'settings': cfg, 'notes': notes, 'code': '\n'.join(code),
-            'cloud_head': _dated('\n'.join(_code_head(table, table_name, column, rows, id_col, cfg, ['import matplotlib.pyplot as plt'], where, keep_every=True)), table)}
+            'cloud_head': '\n'.join(_code_head(table, table_name, column, rows, id_col, cfg, ['import matplotlib.pyplot as plt'], where, keep_every=True))}
 
 
 def _dtm_spec(weighting, min_freq, max_terms):
@@ -1354,7 +1328,7 @@ def lsa(table, column, rows=None, id_col=None, language='english', max_words=4, 
         'ax.set_xlim(left=0)', 'ax.set_xlabel("Percent")', 'ax.set_title("Singular values, percent")', 'plt.show()']
     return {'column': column, 'k': k, 'n_docs': C.n_docs, 'n_terms': len(S['cols']), 'weighting': weighting, 'centering': centering,
             'min_freq': min_freq, 'max_terms': max_terms, 'seed': seed, 'total': total,
-            'plot_code': _dated({'singular': '\n'.join(bars)}, table), 'svd_head': _dated('\n'.join(head), table),
+            'plot_code': {'singular': '\n'.join(bars)}, 'svd_head': '\n'.join(head),
             'solver': 'TruncatedSVD (arpack)' if centering == 'uncentered' else f'PCA ({"covariance_eigh" if len(S["cols"]) <= 1500 else "arpack"})',
             'singular': singular, 'terms': [str(C.vocab[j]) for j in S['cols']], 'term_counts': [int(C.counts[j]) for j in S['cols']],
             'docs': S['docs'][:, :show].T.tolist(), 'term_vectors': S['terms'][:, :show].T.tolist(), 'doc_rows': doc_rows,
@@ -1469,7 +1443,7 @@ def topics(table, column, rows=None, id_col=None, language='english', max_words=
             f'ax.scatter(scores[:, 0], scores[:, 1], s=(0.72 * size) ** 2, color="{BASE}", linewidths=0)   # each document\'s {what}',
             'ax.set_xlabel(f"Topic 1 ({top3[0]})")', 'ax.set_ylabel(f"Topic 2 ({top3[1]})")',
             f'ax.set_title({_py("Topic scores of " + column)})', 'plt.show()'])
-    return {'column': column, 'method': method, 'plot_code': _dated(plot_code, table), 'k': k, 'n_docs': C.n_docs, 'weighting': weighting, 'centering': centering if method == 'varimax' else None,
+    return {'column': column, 'method': method, 'plot_code': plot_code, 'k': k, 'n_docs': C.n_docs, 'weighting': weighting, 'centering': centering if method == 'varimax' else None,
             'min_freq': min_freq, 'max_terms': max_terms, 'seed': seed, 'terms': names, 'top': tops, 'loadings': load.T.tolist(),
             'variance': [{'topic': t + 1, 'variance': float(var[t]), 'percent': float(pct[t]), 'cum': float(np.sum(pct[:t + 1]))} for t in range(k)],
             'scores': T['scores'][:, :ns].T.tolist(), 'doc_rows': [[int(C.rows[i]) for i in d] for d in C.docs],
@@ -1613,7 +1587,7 @@ def lca(table, column, rows=None, id_col=None, n_clusters=5, min_freq=4, max_ter
             'top': [[{'term': names[j], 'score': float(S['score'][j, c])} for j in S['top'][c]] for c in range(k)],
             'kl': S['kl'], 'coords': S['coords'], 'R': R.tolist(), 'likely': likely + 1,
             'doc_rows': [[int(C.rows[i]) for i in d] for d in C.docs], 'doc_labels': C.labels if id_col else None,
-            'code': '\n'.join(code), 'plot_code': _dated({'mds': '\n'.join(mds)}, table)}
+            'code': '\n'.join(code), 'plot_code': {'mds': '\n'.join(mds)}}
 
 
 @api('text.lca_save', packages=SK)
@@ -1686,8 +1660,8 @@ def cluster(table, column, rows=None, id_col=None, kind='terms', weighting='tfid
         ['print(pd.Series(cluster + 1).value_counts().sort_index())   # the documents in each cluster'])
     return {'kind': kind, 'n': n, 'k_vectors': S['k'], 'merges': Z[:, :2].astype(int), 'heights': heights, 'order': order, 'default_k': kdef, 'n_clusters': kk,
             'labels': lab, 'names': names, 'doc_rows': row_sets, 'weighting': weighting, 'centering': centering, 'code': '\n'.join(code),
-            'dendro_head': _dated('\n'.join(_lsa_code(table, table_name, column, rows, id_col, cfg, weighting, centering, min_freq, max_terms, S['k'], seed, where,
-                                                      ['import matplotlib.pyplot as plt']) + _cluster_lines(kind, kk)), table)}
+            'dendro_head': '\n'.join(_lsa_code(table, table_name, column, rows, id_col, cfg, weighting, centering, min_freq, max_terms, S['k'], seed, where,
+                                               ['import matplotlib.pyplot as plt']) + _cluster_lines(kind, kk))}
 
 
 # ---------------------------------------------------------------------------
@@ -1813,7 +1787,7 @@ def termsel(table, column, response, rows=None, id_col=None, target=None, weight
             'path': [{'lambda': p['lambda'], 'aicc': p['aicc'], 'nonzero': p['nonzero']} for p in path], 'note': note,
             'docs': {'rows': doc_rows, 'positive': pos, 'negative': neg, 'predicted': pred, 'actual': y},
             'doc_labels': [C.labels[d] for d in keep] if id_col else None,
-            'code': '\n'.join(code), 'plot_code': _dated({'bars': bars} if bars else {}, table)}
+            'code': '\n'.join(code), 'plot_code': {'bars': bars} if bars else {}}
 
 
 # ---------------------------------------------------------------------------
@@ -1901,4 +1875,4 @@ def sentiment(table, column, rows=None, id_col=None, where=None, table_name='dat
                      # each document's bar of the histogram, as np.histogram bins it (the last bin closed)
                      'bin': np.clip(np.searchsorted(np.linspace(-1, 1, 21), comp, side='right') - 1, 0, 19)},
             'doc_labels': C.labels if id_col else None, 'lexicon': lexicon, 'negations': table_of(F['neg']), 'intensifiers': table_of(F['boost']),
-            'code': '\n'.join(code), 'plot_code': _dated({'hist': hist}, table)}
+            'code': '\n'.join(code), 'plot_code': {'hist': hist}}

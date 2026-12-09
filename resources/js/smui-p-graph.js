@@ -23,12 +23,11 @@
 (function (root) {
   'use strict';
   const SM = root.SM;
-  const { el, svg, fmt, typeIcon, TYPE_LABEL, PALETTE } = SM.util;
+  const { el, svg, fmt, typeIcon, TYPE_LABEL, PALETTE, escHtml: esc } = SM.util;
   const { isMissing } = SM.table;
   const MIME = SM.launch.MIME;
 
   /* ---- small helpers ----------------------------------------------------- */
-  const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const isCat = (c) => !!c && (c.isCategorical || !c.isNumeric);
   const isDate = (c) => !!c && c.isNumeric && !!c.format && /date/.test(c.format.kind || '');
   const clone = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
@@ -349,7 +348,6 @@
 
   const STATS = [['n', 'N'], ['mean', 'Mean'], ['median', 'Median'], ['sum', 'Sum'], ['min', 'Min'], ['max', 'Max'], ['range', 'Range'], ['sd', 'Std Dev'], ['se', 'Std Err'], ['var', 'Variance'], ['pct', '% of Total'], ['q1', 'First Quartile'], ['q3', 'Third Quartile']];
   const STAT_LABEL = Object.fromEntries(STATS);
-  const PY_STATS = new Set(['mean', 'median', 'min', 'max', 'range', 'sd', 'se', 'var', 'q1', 'q3']);
   const INTERVALS = [['none', 'None'], ['range', 'Range'], ['se', 'Standard Error'], ['sd', 'Standard Deviation'], ['ci', 'Confidence Interval'], ['iqr', 'Interquartile Range']];
   const LABELS = [['none', 'None'], ['value', 'Label by Value'], ['percent', 'Label by Percent of Total Values']];
   const spline = (e) => e.method !== 'lowess';

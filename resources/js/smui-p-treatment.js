@@ -19,12 +19,12 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt } = SM.util;
+  const { withCode } = SM.report;
 
   const EST = [['ipw', 'IPW'], ['aipw', 'AIPW'], ['aipw_wls', 'AIPW (WLS)'], ['ra', 'RA'], ['ipw_ra', 'IPW-RA']];
   const EST_KEYS = EST.map((e) => e[0]);
   const ATT_OK = ['ipw', 'ra', 'ipw_ra'];
   const MORE = { label: 'Treatment Effects', id: 'help-p-treatment' };
-  const W = (w) => Math.max(260, Math.min(w, (root.innerWidth || 1200) - 110));
   const esc = (s) => SM.report.plotlyText(s);
   const slot = (key) => (typeof KvotInfo !== 'undefined' ? KvotInfo.slot(key) : null);
 
@@ -60,7 +60,6 @@
      fits them), from what the page chose here: the bins, mirrored or
      overlaid, the balance weights, threshold and order, the estimators
      shown. A headless run (Bootstrap) draws no graphs and asks for none. */
-  const withCode = (ctx, graph, code) => (code ? el('div', { class: 'sm-te-plotcode' }, graph, ctx.code(code)) : graph);
 
   function weightValues(ctx, res) {
     const wt = ctx.opt('wType', 'ate');
@@ -129,7 +128,7 @@
       barmode: 'overlay', bargap: 0, showlegend: true, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' },
       xaxis: { title: { text: xTitle }, range: [bins.start, bins.end] }, yaxis, shapes, margin: { l: 56, r: 12, t: 30, b: 42 },
     };
-    return ctx.plot(traces, layout, { width: W(width), height, title });
+    return ctx.plot(traces, layout, { width, height, title });
   }
 
   /* ---- the summary and the estimates -------------------------------------------------- */
@@ -200,7 +199,7 @@
     return ctx.plot(traces, {
       showlegend: true, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' }, shapes, margin: { l: 10, r: 14, t: 30, b: 42 },
       xaxis: { title: { text: `Effect on ${esc(res.y)}` }, zeroline: false }, yaxis: { type: 'category', categoryorder: 'array', categoryarray: cats.slice().reverse(), automargin: true },
-    }, { width: W(470), height: Math.max(190, 72 + 26 * items.length), title: 'estimate comparison', select: false });
+    }, { width: 470, height: Math.max(190, 72 + 26 * items.length), title: 'estimate comparison', select: false });
   }
 
   function estimatesOutline(ctx, res, ate, att, lab, code) {
@@ -227,7 +226,7 @@
         rows,
       }, { caption: `Potential Outcome Means: the mean ${res.y} if every row had the level`, sortable: false, key: 'pom' }));
     }
-    if (ctx.opt('forest', true)) ob.add(withCode(ctx, forestPlot(ctx, res, ate, att), code));
+    if (ctx.opt('forest', true)) ob.add(withCode(forestPlot(ctx, res, ate, att), ctx.code(code)));
     const notes = [`The effect of ${lab.treated} against ${lab.control} on ${res.y}, averaged over all ${res.n} rows (ATE)${att ? ' and over the treated (ATT)' : ''}. The adjusted estimates are causal effects only when no confounder is missing from the covariates and the groups overlap (see Assumptions and Estimators).`];
     if (res.binary_y) notes.push(`${res.y} is 0/1: the effects are differences in the proportion with ${res.y} = 1, from linear outcome models.`);
     notes.push('Standard errors: statsmodels\' GMM of the propensity model, the outcome models and the effect together (robust, HC0), with z tests and normal intervals. The unadjusted difference has the unequal-variance standard error.');
@@ -322,7 +321,7 @@
       ['Rows outside it', `${ov.n_outside} (${ov.n_outside_treated} treated, ${ov.n_outside_control} control)`, 'text'],
     ];
     if (res.trim) kvs.push(['Trimmed', `${res.trim.n_dropped} of ${res.trim.n_before} (${res.trim.n_dropped_treated} treated, ${res.trim.n_dropped_control} control) outside [${fmt(res.trim.eps)}, ${fmt(1 - res.trim.eps)}]`, 'text']);
-    ob.add(ctx.row(withCode(ctx, graph, code), el('div', { class: 'sm-te-side' }, ctx.kv(kvs, { caption: 'Propensity Scores' }))));
+    ob.add(ctx.row(withCode(graph, ctx.code(code)), el('div', { class: 'sm-te-side' }, ctx.kv(kvs, { caption: 'Propensity Scores' }))));
     ob.add(ctx.note(`The treated above the axis, the controls ${ctx.opt('mirror', true) ? 'below' : 'overlaid'}. Where one group has scores the other lacks (shaded: outside the common support), its rows have no comparable counterparts, and the estimates there rest on the models' extrapolation. Click a bar to select its rows.`));
     if (res.trim) ob.add(ctx.note(`Trimming: the ${res.trim.n_dropped} rows with a score outside [${fmt(res.trim.eps)}, ${fmt(1 - res.trim.eps)}] in the model on all ${res.trim.n_before} rows are left out, and everything in the report is fitted again on the ${res.n} left (the scores here are that model's). The effects are then for the population with overlap, not for the whole sample.`));
   }
@@ -347,7 +346,7 @@
       xaxis: { title: { text: '|Standardized Mean Difference|' }, range: [0, maxX * 1.06], zeroline: false },
       yaxis: { type: 'category', categoryorder: 'array', categoryarray: terms.slice().reverse(), automargin: true },
       shapes: [{ type: 'line', xref: 'x', yref: 'paper', x0: thr, x1: thr, y0: 0, y1: 1, line: { color: T.accent, width: 1.3, dash: 'dash' } }],
-    }, { width: W(420), height: Math.max(200, 76 + 24 * list.length), title: 'Love plot', select: false });
+    }, { width: 420, height: Math.max(200, 76 + 24 * list.length), title: 'Love plot', select: false });
   }
 
   function balanceOutline(ctx, res, code) {
@@ -374,7 +373,7 @@
         { key: 'smd_x', label: `Std Mean Diff (${wl})`, digits: 3 }, { key: 'vr_x', label: `Variance Ratio (${wl})`, digits: 3 }],
       rows,
     }, { caption: 'Balance', key: 'balance' });
-    ob.add(ctx.opt('love', true) ? ctx.row(table, withCode(ctx, lovePlot(ctx, res.balance, suffix, thr), code)) : table);
+    ob.add(ctx.opt('love', true) ? ctx.row(table, withCode(lovePlot(ctx, res.balance, suffix, thr), ctx.code(code))) : table);
     const over = (k) => res.balance.filter((b) => b[k] != null && Math.abs(b[k]) > thr).length;
     const n = res.balance.length;
     ob.add(ctx.note(`Treated minus control, in standard deviations: the standardized mean difference (SMD) is the difference in means over √((treated variance + control variance)/2), after weighting with weighted means and variances; for a level of a categorical covariate, of its 0/1 indicator, whose variance is p(1 − p). The variance ratio, treated variance over control variance, is for continuous covariates. ${over('smd')} of ${n} have |SMD| above ${fmt(thr)} before weighting, ${over(`smd${suffix}`)} after. Right click the table to show the means.`));
@@ -407,7 +406,7 @@
       columns: [{ key: 'row', label: 'Row', fmt: 'int' }, { key: 'group', label: 'Group', fmt: 'text' }, { key: 'ps', label: 'Propensity', sig: 4 }, { key: 'w', label: 'Weight', sig: 5 }, { key: 'y', label: res.y }],
       rows: order.map((k) => ({ row: sc.rows[k] + 1, group: sc.t[k] === 1 ? lab.treated : lab.control, ps: sc.ps[k], w: w[k], y: yc ? yc.values[sc.rows[k]] : null })),
     }, { caption: `The ${Math.min(N, order.length)} Largest Weights`, sortable: false, key: 'largest', onRow: (r, ev) => ctx.table.select([r.row - 1], ev && ev.shiftKey ? 'add' : (ev && (ev.metaKey || ev.ctrlKey)) ? 'toggle' : 'replace') });
-    ob.add(ctx.row(withCode(ctx, graph, code), el('div', { class: 'sm-te-side' }, summ, largest)));
+    ob.add(ctx.row(withCode(graph, ctx.code(code)), el('div', { class: 'sm-te-side' }, summ, largest)));
     const what = wt === 'att' ? 'For the effect on the treated a treated row weighs 1 and a control p/(1 − p), so that the controls stand for the treated.' : 'A treated row weighs 1/p and a control 1/(1 − p), p its propensity score, so that each group stands for the whole sample.';
     ob.add(ctx.note(`${what} The effective N, (Σw)²/Σw², is what the weighted group is worth in unweighted rows. ${WS.n_over_10 ? `${WS.n_over_10} row${WS.n_over_10 === 1 ? ' weighs' : 's weigh'} more than 10: rows like them are rare in their group, and IPW leans on them.` : 'No row weighs more than 10.'} Click a line of the list, or a bar, to select the rows.`));
   }

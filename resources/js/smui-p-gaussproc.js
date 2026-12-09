@@ -25,10 +25,10 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt } = SM.util;
+  const { scatterType } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
   const MORE = { label: 'Gaussian Process', id: 'help-p-gaussproc' };
   const CORR = [['gaussian', 'Gaussian'], ['matern52', 'Matérn ν = 5/2'], ['matern32', 'Matérn ν = 3/2']];
-  const W = (w) => Math.max(260, Math.min(w, (root.innerWidth || 1200) - 110));
 
   /* The not-fitted rows' colour (not the selection's orange), readable on both themes. */
   function colors() {
@@ -36,7 +36,6 @@
     return { ...c, other: c.dark ? '#5fb36b' : '#3a7d44', point: SM.report.BASE };
   }
 
-  const scatterType = (n) => (n > 4000 && SM.report.hasWebGL() ? 'scattergl' : 'scatter');
   const markerSize = (n) => (n > 2000 ? 3.5 : n > 600 ? 4.5 : 6);
   const wide = (tbl) => el('div', { class: 'sm-gp-scroll' }, tbl);
   const intOr = (v, d, lo) => { const x = Math.round(Number(v)); return Number.isFinite(x) && x >= lo ? x : d; };
@@ -106,7 +105,7 @@
     ob.add(ctx.row(SM.predict.plotWithCode(ctx, traces, {
       xaxis: { title: { text: `${T(y.name)} Jackknife Predicted` } }, yaxis: { title: { text: T(y.name) } }, margin: { l: 58, r: 12, t: two ? 26 : 8, b: 44 },
       showlegend: two, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' },
-    }, { width: W(430), height: 380, title: `${y.name} actual by jackknife predicted` }, pc.head_code, pc.abp),
+    }, { width: 430, height: 380, title: `${y.name} actual by jackknife predicted` }, pc.head_code, pc.abp),
     ctx.kv([['Jackknife RSquare', res.jack_rsquare], ['Jackknife RASE', res.jack_rase], ['N (rows fitted)', res.n_fit, 'int']])));
     ob.add(ctx.note(`Each row the model is fitted to, against its jackknife prediction: the prediction of the model without that row, the kernel and the mean and scale held (in closed form, y − [K⁻¹y]ᵢ/[K⁻¹]ᵢᵢ: Rasmussen and Williams 2006, eq. 5.12)${two ? '; the diamonds are the rows not fitted, predicted by the whole model' : ''}. JMP's Gaussian Process has no validation rows: this plot is its check. The RSquare and RASE of the jackknife predictions are not in JMP's report. Drag over points to select rows.`));
   }
@@ -141,7 +140,7 @@
     const pc = res.plots || {};
     const plots = res.marginal.map((m, j) => SM.predict.plotWithCode(ctx, [{ type: 'scatter', mode: 'lines', x: m.t, y: m.f, line: { color: col.point, width: 2 }, hovertemplate: `${T(m.x)} %{x:.5g}<br>${T(y.name)} %{y:.5g}<extra></extra>`, name: T(m.x) }],
       { xaxis: { title: { text: T(m.x) } }, yaxis: { title: { text: T(y.name) }, range: [lo - pad, hi + pad] }, margin: { l: 58, r: 8, t: 8, b: 42 } },
-      { width: W(k > 3 ? 240 : 300), height: 230, title: `${y.name} marginal model plot of ${m.x}`, select: false }, pc.head_code, (pc.marginal || [])[j]));
+      { width: k > 3 ? 260 : 300, height: 230, title: `${y.name} marginal model plot of ${m.x}`, select: false }, pc.head_code, (pc.marginal || [])[j]));
     ob.add(ctx.row(...plots), ctx.note(`Each factor's main effect: the prediction averaged over the other factors, each uniform over its range (${res.fanova === 'quadrature' ? 'in closed form' : 'by quasi-Monte Carlo, 256 points'}). The plots share the ${y.name} scale, so a flat one is a factor with little effect.`));
   }
 

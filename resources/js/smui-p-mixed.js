@@ -444,7 +444,7 @@
     const trace = { type: 'heatmap', x: rm.levels, y: rm.levels, z: rm.corr, zmin: lo, zmax: 1, colorscale: lo === 0 ? [[0, P.dark ? '#1b2a3a' : '#f3f6fa'], [1, '#2f6690']] : 'RdBu', reversescale: lo !== 0,
       colorbar: { thickness: 10, title: { text: 'Correlation', side: 'right' } }, hovertemplate: '%{y} × %{x}: %{z:.3f}<extra></extra>' };
     ob.add(ctx.plot([trace], { xaxis: { type: 'category', title: { text: res.structure.repeated[0] } }, yaxis: { type: 'category', autorange: 'reversed', title: { text: res.structure.repeated[0] } }, margin: { l: 70, r: 20, t: 8, b: 50 } },
-      { width: FM.W(420), height: 360, title: `${y.name} correlation heat map`, select: false }), ctx.code(heatmapCode(res, lo, y.name)));
+      { width: 420, height: 360, title: `${y.name} correlation heat map`, select: false }), ctx.code(heatmapCode(res, lo, y.name)));
   }
 
   function heatmapCode(res, lo, yname) {
@@ -527,7 +527,7 @@
     const x = d[xk], y = d[yk];
     const lines = [];
     const hl = [];
-    if (diag) { const [lo, hi] = FM.extent(x, y); lines.push(FM.lineTrace([lo, hi], [lo, hi], P.fit)); } else hl.push({ y: 0, color: P.mean });
+    if (diag) { const [lo, hi] = SM.report.extent(x, y); lines.push(SM.report.lineTrace([lo, hi], [lo, hi], P.fit)); } else hl.push({ y: 0, color: P.mean });
     ob.add(FM.rowPlot(ctx, { x, y, rows: d.rows, xTitle, yTitle, lines, hlines: hl, width: 400, height: 320, title: figTitle }), ctx.code(FM.codeOf(res, codeKey)));
     return ob;
   }
@@ -555,7 +555,7 @@
       text: r.points.map((p) => `${p.n} pairs`), hovertemplate: 'distance %{x:.4g}: %{y:.5g} (%{text})<extra></extra>' }];
     r.curves.forEach((c, i) => traces.push({ type: 'scatter', mode: 'lines', x: c.h, y: c.gamma, name: c.label, line: { color: c.fit ? P.fit : SM.util.PALETTE[(i + 1) % SM.util.PALETTE.length], width: c.fit ? 1.8 : 1.3, dash: c.fit ? 'solid' : 'dash' }, hoverinfo: 'skip' }));
     ob.add(ctx.plot(traces, { showlegend: r.curves.length > 0, xaxis: { title: { text: `Distance (${r.columns.join(', ')})` }, rangemode: 'tozero' }, yaxis: { title: { text: 'Semivariance' }, rangemode: 'tozero' }, margin: { l: 58, r: 12, t: 8, b: 46 } },
-      { width: FM.W(460), height: 320, title: `${y.name} variogram`, select: false }), ctx.code(r.plot_code));
+      { width: 460, height: 320, title: `${y.name} variogram`, select: false }), ctx.code(r.plot_code));
     ob.add(ctx.note('The empirical semivariance of the marginal residuals (Y minus the fixed effects\' prediction) in ten equal distance classes, pairs within a subject; the solid line from the model\'s estimates, dashed lines fitted to the points (the red triangle adds them).'));
   }
 
@@ -652,7 +652,7 @@
     const ob = ctx.outline('Least Squares Means Plot', { parent: parentOb, key: `lsplot:${label}:${mcIndex ?? ''}`, menu });
     const xTitle = facs[xi];
     ob.add(ctx.plot(traces, { showlegend: ov != null, legend: ov != null ? { title: { text: facs[ov] } } : undefined, xaxis: { type: 'category', categoryorder: 'array', categoryarray: xs, title: { text: xTitle } },
-      yaxis: { title: { text: `${y.name} LS Means` } }, margin: { l: 58, r: 12, t: 8, b: 46 } }, { width: FM.W(ov != null ? 440 : 380), height: 300, title: `${label} LS means plot` }),
+      yaxis: { title: { text: `${y.name} LS Means` } }, margin: { l: 58, r: 12, t: 8, b: 46 } }, { width: ov != null ? 440 : 380, height: 300, title: `${label} LS means plot` }),
     ctx.code(lsmeansPlotCode(code, lsm, xi, ov, showCI, label, y.name, ctx.alpha)));
   }
 

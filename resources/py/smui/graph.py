@@ -40,7 +40,7 @@ from scipy.signal import fftconvolve
 
 from . import data
 from .registry import api
-from .util import code_head, one_line
+from .util import PX, area as _area, code_head, one_line, pt as _lw
 
 # JMP's quantiles are the (n+1)p-th order statistics: numpy's 'weibull'.
 QUANTILES = [0.0, 0.005, 0.025, 0.10, 0.25, 0.50, 0.75, 0.90, 0.975, 0.995, 1.0]
@@ -1054,7 +1054,6 @@ TEXT, MUTED, GRIDLINE, SURFACE = '#161b22', '#5d6773', '#dbe0e6', '#f8f9fb'   # 
 POINT, INK, BAR, FIT_RED, BOX_BLUE, MISSING = '#2f6690', '#1f4e79', '#8fa9c2', '#b0413e', '#4a6f94', '#aaaaaa'
 RAMP = ['#2f6ec7', '#b0b0b0', '#c0392b']        # the page's blue-grey-red (SM.util.ramp at 0, 0.5, 1)
 HEAT = ['#eef3f8', '#7aa3c8', '#1f4e79']        # a heatmap's counts, light theme
-PX = 0.72                                       # points per pixel: a figure at 100 pixels an inch
 
 
 class _Py:
@@ -1509,16 +1508,6 @@ def _roles(xk, yk):
     return {'resp': None, 'fac': None, 'horiz': False, 'fac_cat': False}
 
 
-def _lw(px):
-    """A line width in points from the page's pixels."""
-    return f'{px * PX:.3g}'
-
-
-def _area(px):
-    """A marker's area in points² (matplotlib's s) from the page's diameter in pixels."""
-    return f'{(px * PX) ** 2:.3g}'
-
-
 class _Cell:
     """One cell of an element's loops: its rows are g; x and y the Python of its
     columns' names, color the Python of its colour, si and gi the Python of
@@ -1855,7 +1844,7 @@ class _GB:
                 f'ids = {json.dumps(sh.get("ids") or {}, ensure_ascii=False)}   # {sh["col"]}: each value\'s region, {how}')
 
     def geo_background(self):
-        w, usa = self.w, (self.geo or {}).get('scope') == 'usa'
+        w = self.w
         w('drawn = []   # what the map shows, which its view fits (the page\'s map fits its points and regions)')
         with w.block('if land:'):
             w(f'ax.add_collection(PolyCollection([r for rs in land.values() for r in rs], facecolors="{MAP_LAND}", edgecolors="none", zorder=0), autolim=False)')

@@ -53,7 +53,6 @@ Fits are remembered (models.remember) under a key of everything that
 defines them, so the slider, the profiler and the surface reuse them.
 """
 import functools
-import hashlib
 import json
 import math
 import warnings
@@ -65,7 +64,7 @@ from scipy import stats
 from . import data, models
 from .registry import api
 from . import profile as profile_mod
-from .util import code_head, col, table as rtable
+from .util import area as _area, code_head, col, level_label, pt as _pt, rows_sig, table as rtable
 
 _SM_FAMILY = {'normal': 'Gaussian', 'binomial': 'Binomial', 'poisson': 'Poisson', 'gamma': 'Gamma'}
 _FAMILY_LABEL = {'normal': 'Normal', 'binomial': 'Binomial', 'poisson': 'Poisson', 'gamma': 'Gamma'}
@@ -115,23 +114,9 @@ def _spec(y=None, smooth=(), linear=(), weight=None, freq=None, family='normal',
             'terms': terms, 'target': target, 'folds': max(2, min(20, int(folds or 5)))}
 
 
-def _rows_sig(rows):
-    if rows is None:
-        return 'all'
-    a = np.asarray(rows, dtype=np.int64)
-    return f'{len(a)}:{hashlib.blake2b(a.tobytes(), digest_size=10).hexdigest()}'
-
-
 def _family(family, link):
     import statsmodels.api as sm
     return getattr(sm.families, _SM_FAMILY[family])(link=getattr(sm.families.links, _SM_LINK[link])())
-
-
-def _lvl(v):
-    if isinstance(v, (float, np.floating)):
-        f = float(v)
-        return str(int(f)) if f.is_integer() else f'{f:.6g}'
-    return str(v)
 
 
 def _pylit(v):
@@ -157,7 +142,7 @@ def _endog(d, spec):
             raise ValueError(f'{spec["y"]} has {len(lv)} levels: the Binomial takes a two-level or 0/1 Y')
         event = None
         if spec['target'] is not None:
-            event = next((v for v in lv if _lvl(v) == _lvl(spec['target']) or v == spec['target']), None)
+            event = next((v for v in lv if level_label(v) == level_label(spec['target']) or v == spec['target']), None)
         if event is None:
             numeric01 = all(isinstance(v, (float, np.floating, int)) for v in lv) and sorted(float(v) for v in lv) == [0.0, 1.0]
             event = [v for v in lv if float(v) == 1.0][0] if numeric01 else lv[0]
@@ -382,7 +367,7 @@ def _choose(D, G, fam, spec):
 
 
 def _model(tid, rows, spec):
-    key = models.model_key('gam', tid, data.version(tid), _rows_sig(rows), spec)
+    key = models.model_key('gam', tid, data.version(tid), rows_sig(rows), spec)
     m = models.recall(key)
     if m is not None:
         return m
@@ -543,7 +528,7 @@ def _factors(m):
     for name in m['spec']['linear']:
         a = d.alias[name]
         if a in d.categorical:
-            out.append({'name': name, 'type': 'categorical', 'kind': 'linear', 'levels': list(d.levels[a]), 'labels': [_lvl(v) for v in d.levels[a]]})
+            out.append({'name': name, 'type': 'categorical', 'kind': 'linear', 'levels': list(d.levels[a]), 'labels': [level_label(v) for v in d.levels[a]]})
         else:
             x = d.df[a].to_numpy(float)
             out.append({'name': name, 'type': 'continuous', 'kind': 'linear', 'min': float(np.min(x)), 'max': float(np.max(x)), 'mean': float(np.mean(x))})
@@ -644,7 +629,7 @@ def _fit_lines(m, table_name, rows, extra_imports=()):
     if spec['freq']:
         lines.append(f'd = d.loc[d.index.repeat(np.floor(d[{json.dumps(spec["freq"])}] + 1e-9).astype(int))]   # {spec["freq"]}: that many copies of each row')
     if D['info']['event'] is not None and D['info'].get('levels') is not None:
-        lines.append(f'y = (d[{json.dumps(spec["y"])}] == {_pylit(D["info"]["event"])}).to_numpy(float)   # the event: {_lvl(D["info"]["event"])}')
+        lines.append(f'y = (d[{json.dumps(spec["y"])}] == {_pylit(D["info"]["event"])}).to_numpy(float)   # the event: {level_label(D["info"]["event"])}')
     else:
         lines.append(f'y = d[{json.dumps(spec["y"])}].to_numpy(float)')
     lines.append(f'xs = d[{json.dumps(spec["smooth"])}].to_numpy(float)')
@@ -719,8 +704,8 @@ def fit(table, rows=None, alpha=0.05, table_name='data', **model):
     est, eff = _estimates(m, alpha)
     c = _const(m)
     info = D['info']
-    return {'model': {'response': spec['y'], 'event': _lvl(info['event']) if info.get('levels') is not None else None,
-                      'levels': [_lvl(v) for v in info['levels']] if info.get('levels') is not None else None,
+    return {'model': {'response': spec['y'], 'event': level_label(info['event']) if info.get('levels') is not None else None,
+                      'levels': [level_label(v) for v in info['levels']] if info.get('levels') is not None else None,
                       'distribution': _FAMILY_LABEL[spec['family']], 'family': spec['family'], 'link': _LINK_LABEL[spec['link']],
                       'link_key': spec['link']},
             'summary': _summary(m), 'terms': terms, 'intercept': float(np.asarray(res.params)[c]) if c is not None else 0.0,
@@ -774,7 +759,7 @@ def _settings_frame(m, settings):
 
 def _level_index(levels, v):
     for i, lv in enumerate(levels):
-        if lv == v or _lvl(lv) == _lvl(v) or str(lv) == str(v):
+        if lv == v or level_label(lv) == level_label(v) or str(lv) == str(v):
             return i
     return 0
 
@@ -798,7 +783,7 @@ def _predictor(table, rows=None, alpha=0.05, **model):
     if spec['family'] != 'binomial':
         name = spec['y']
     elif info.get('levels') is not None:
-        name = f'Prob[{_lvl(info["event"])}]'
+        name = f'Prob[{level_label(info["event"])}]'
     else:
         name = f'Prob[{spec["y"]} = 1]'
 
@@ -889,15 +874,6 @@ def compare(table, rows=None, alpha=0.05, table_name='data', **model):
 # two terms); gam.plot_code writes the code of one graph. The Prediction
 # Profiler is interactive and has none.
 FIT, BAND, POINT, MUTED, GRID = '#c0392b', '#c0392b', '#2f6690', '#5d6773', '#dbe0e6'
-PX = 0.72   # points per pixel: a figure at 100 pixels an inch
-
-
-def _pt(px):
-    return f'{px * PX:.3g}'
-
-
-def _area(px):
-    return f'{(px * PX) ** 2:.3g}'
 
 
 def _first_line(spec):
@@ -963,7 +939,7 @@ def _diag_code(m, table_name, rows, kind):
     s = _area(4 if n > 500 else 6)
     if kind == 'actual':
         c = _diag_head(m, table_name, rows) + ['yy = y[first]']
-        ylab = f'{yname} ({_lvl(info["event"])} = 1)' if info.get('levels') is not None else f'{yname} Actual'
+        ylab = f'{yname} ({level_label(info["event"])} = 1)' if info.get('levels') is not None else f'{yname} Actual'
         c += ['lo, hi = min(mu.min(), yy.min()), max(mu.max(), yy.max())',
               'fig, ax = plt.subplots(figsize=(3.8, 3.0), layout="constrained")',
               f'ax.scatter(mu, yy, s={s}, color="{POINT}")',

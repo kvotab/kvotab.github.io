@@ -32,7 +32,7 @@
    ========================================================================== */
 import { loadPyodide } from 'https://cdn.jsdelivr.net/pyodide/v314.0.7/full/pyodide.mjs';
 
-const PYODIDE = 'https://cdn.jsdelivr.net/pyodide/v314.0.7/full/';
+const PYODIDE = 'https://cdn.jsdelivr.net/pyodide/v314.0.7/full/';     // (the release imported above)
 const PACKAGES = ['numpy', 'scipy', 'pandas', 'statsmodels'];
 let py = null;
 let dispatch = null;
@@ -97,7 +97,7 @@ async function boot(base, version) {
     "import json, sys, numpy, scipy, pandas, statsmodels, patsy\n" +
     "json.dumps({'python': sys.version.split()[0], 'numpy': numpy.__version__, 'scipy': scipy.__version__, " +
     "'pandas': pandas.__version__, 'statsmodels': statsmodels.__version__, 'patsy': patsy.__version__})"));
-  versions.pyodide = '314.0.7';
+  versions.pyodide = py.version;
   const names = JSON.parse(py.runPython('import json, smui\njson.dumps(smui.names())'));
   post({ type: 'ready', versions, names, failed });
 }
@@ -131,6 +131,12 @@ function lastLine(e) {
   return lines[lines.length - 1] || s;
 }
 
+/* A request that failed: Python's last line, and the end of its traceback. */
+function postError(id, e) {
+  const text = String((e && e.message) || e);
+  post({ type: 'error', id, message: lastLine(e), traceback: text.length > 6000 ? text.slice(-6000) : text });
+}
+
 async function handle(msg) {
   if (msg.type === 'init') {
     return boot(msg.base, msg.version).catch((e) => post({ type: 'fatal', message: lastLine(e), traceback: String(e && e.message || e) }));
@@ -161,8 +167,7 @@ async function handle(msg) {
       } else json = dispatch(msg.fn, JSON.stringify(msg.payload || {}));
       post({ type: 'result', id: msg.id, json });
     } catch (e) {
-      const text = String((e && e.message) || e);
-      post({ type: 'error', id: msg.id, message: lastLine(e), traceback: text.length > 6000 ? text.slice(-6000) : text });
+      postError(msg.id, e);
     }
   }
   return null;
@@ -189,8 +194,7 @@ async function notebookCell(msg) {
     const json = await runCell(msg.nb, msg.code, JSON.stringify(msg.info || {}));
     post({ type: 'result', id: msg.id, json });
   } catch (e) {
-    const text = String((e && e.message) || e);
-    post({ type: 'error', id: msg.id, message: lastLine(e), traceback: text.length > 6000 ? text.slice(-6000) : text });
+    postError(msg.id, e);
   }
 }
 

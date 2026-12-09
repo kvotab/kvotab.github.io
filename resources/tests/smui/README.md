@@ -96,7 +96,7 @@ Chrome, as `../rb/README.md` shows, on the ports in `SMUI_HTTP_PORT` and
     python3 resources/tests/serve.py 8791
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
       --headless=new --remote-debugging-port=9291 --no-first-run \
-      --user-data-dir=/tmp/smui-chrome --disable-gpu about:blank
+      --user-data-dir=/tmp/smui-chrome --disable-gpu --mute-audio about:blank
     python3 resources/tests/smui/test-ui-core.py        # then test-ui-<area>.py for each platform area
 
 The site is GitHub Pages without Jekyll (`.nojekyll` at the repository

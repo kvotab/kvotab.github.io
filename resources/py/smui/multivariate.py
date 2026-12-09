@@ -40,7 +40,7 @@ from scipy import stats
 
 from . import data
 from .registry import api
-from .util import code_head, formula_num, formula_ref, formula_str, one_line
+from .util import PX, area as _area, code_head, formula_num, formula_ref, formula_str, one_line, pt as _lw, pt as _msize
 
 J = json.dumps
 
@@ -357,22 +357,6 @@ PLT = 'import matplotlib.pyplot as plt'
 BASE, BAR, RED, TEXT, MUTED, GRID, BLUE = '#2f6690', '#8fa9c2', '#c0392b', '#161b22', '#5d6773', '#dbe0e6', '#2f6ec7'
 PALETTE = ['#2f6690', '#d9822b', '#3a7d44', '#b0413e', '#6c5b7b', '#1f9e89', '#c0a000', '#8c564b', '#e377c2', '#7f7f7f', '#17becf', '#9467bd']
 DIVERGING = [BLUE, '#f6f3f0', RED]        # the page's colour maps (light theme): blue for -1, red for +1
-PX = 0.72                                  # points per pixel, at 100 pixels an inch
-
-
-def _lw(px):
-    """A line width in points from the page's pixels."""
-    return f'{px * PX:.3g}'
-
-
-def _area(px):
-    """A marker's area in points² (matplotlib's s) from the page's diameter in pixels."""
-    return f'{(px * PX) ** 2:.3g}'
-
-
-def _msize(px):
-    """A marker's size in points (plot's markersize) from the page's pixels."""
-    return f'{px * PX:.3g}'
 
 
 def _fig(w, h):
@@ -4596,7 +4580,6 @@ def _robust_scale_cols(X):
     max(Q3 - median, median - Q1)/z(0.75), moving to more extreme quantiles
     while that is zero."""
     Z = np.empty_like(X)
-    z75 = stats.norm.ppf(0.75)
     for j in range(X.shape[1]):
         v = X[:, j]
         med = np.median(v)

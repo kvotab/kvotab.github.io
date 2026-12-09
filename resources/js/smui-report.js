@@ -29,7 +29,7 @@
 (function (root) {
   'use strict';
   const SM = root.SM || (root.SM = {});
-  const { el, svg, fmt, fmtP, fmtPct, uid } = SM.util;
+  const { el, svg, fmt, fmtP, fmtPct, uid, pyStr, pyLit, pyJson, escRe } = SM.util;
 
   const SYMBOLS = ['circle', 'square', 'diamond', 'triangle-up', 'triangle-down', 'cross', 'x', 'star', 'hexagon', 'pentagon', 'circle-open', 'square-open'];
   // The points' colour. #2f6690 is 2.3:1 on the dark theme's panels, so the
@@ -331,8 +331,6 @@
      uses one gets, after its read_csv line, the line that turns it back
      into that number, as the backend's code does (util.dated_code). A
      column the code parses itself (pd.to_datetime(df[...])) is left to it. */
-  const pyJson = (s) => JSON.stringify(s).replace(/[\u007f-￿]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
-  const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   function datedCode(text, table) {
     if (!text || !table || !table.columns || !/pd\.read_csv\(/.test(text)) return text;
     // missing value codes back to missing values after the read (smui-table.js)
@@ -419,6 +417,25 @@
       '# the table, as File > Export CSV writes it (an empty field is missing)',
       `df = pd.read_csv(${JSON.stringify(`${tableName}.csv`)}, float_precision="round_trip", keep_default_na=False, na_values=[""])`].join('\n');
   }
+
+  /* After the head of a graph's code: the By group's rows (its where lines)
+     and, of those, the ones the report uses (excluded and filtered rows
+     dropped). A name or a value goes into a comment as one line: a line
+     break in it would end the comment, and they come from a file. */
+  function keepLines(ctx) {
+    const t = ctx.table, where = ctx.where || [];
+    const L = where.map((w) => `df = df[df[${pyStr(w.column)}] == ${pyLit(w.value)}]   # only the rows where ${SM.util.oneLine(`${w.column} is ${SM.grid.cellText(t.col(w.column), w.value)}`)}`);
+    const cols = where.map((w) => t.col(w.column));
+    const keep = new Set(ctx.rows), drop = [];
+    for (let r = 0; r < t.nrows; r++) if (!keep.has(r) && where.every((w, k) => cols[k] && cols[k].values[r] === w.value)) drop.push(r);
+    if (!drop.length) return L;
+    if (!where.length && ctx.rows.length <= t.nrows / 2) return [`df = df.loc[[${ctx.rows.join(', ')}]]   # the rows of the report`];
+    return [...L, `df = df.drop(index=[${drop.join(', ')}])   # the rows the report leaves out`];
+  }
+
+  /* A graph with its code block under it, as one item of a row; the graph
+     alone when there is no code. */
+  const withCode = (graph, codeBlock) => (codeBlock ? el('div', { class: 'sm-plotcode' }, graph, codeBlock) : graph);
 
   /* A result's Python, folded away until the Python code button (or its
      heading) opens it. Copy copies it; Notebook sends it to a notebook as a
@@ -559,13 +576,11 @@
   }
 
   /* Plotly reads a little HTML in its text (<b>, <br>, <a href>): a value
-     from a table goes in with &, < and > escaped, and shows as typed. */
-  // Table text in Plotly: its tags and entities, and a %{ that a hovertemplate
-  // would take for a placeholder (&#37; still shows as %).
+     from a table goes in with &, < and > escaped, and shows as typed, and
+     with a %{ that a hovertemplate would take for a placeholder as &#37;{
+     (which still shows as %). */
   const plotlyText = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/%\{/g, '&#37;{');
 
-  // scattergl needs WebGL; without it (a headless browser, a locked-down
-  // machine) Plotly would draw a notice instead of the graph.
   // The width a plot can take: its parent's content box (clientWidth counts
   // the padding, and an outline body has 21 px of it on the left).
   function roomFor(box) {
@@ -619,12 +634,35 @@
   // (a graph whose platform keeps its size, Graph Maker, is measured by its own parent)
   const roomOfPlot = (p) => (p.opts.sizer ? roomFor(p.box) : roomAround(p.box));
 
+  // scattergl needs WebGL; without it (a headless browser, a locked-down
+  // machine) Plotly would draw a notice instead of the graph.
   let webgl = null;
   function hasWebGL() {
     if (webgl == null) {
       try { const c = document.createElement('canvas'); webgl = !!(c.getContext('webgl') || c.getContext('experimental-webgl')); } catch (e) { webgl = false; }
     }
     return webgl;
+  }
+  // A diverging colour scale for values from -1 to 1 (correlations), by theme.
+  const divergingScale = () => (SM.util.themeColors().dark ? [[0, '#5b9cf0'], [0.5, '#3a3431'], [1, '#e8604f']] : [[0, '#2f6ec7'], [0.5, '#f6f3f0'], [1, '#c0392b']]);
+  // Each row's name in a graph's hover text: its value in the label column
+  // (the table's, unless the platform has a Label role), as the table shows
+  // it and escaped for Plotly, and its number.
+  function rowLabels(ctx, rows, lab = ctx.table ? ctx.table.labelColumn() : null) {
+    return rows.map((r) => (lab && !SM.table.isMissing(lab.values[r]) ? `${plotlyText(SM.grid.cellText(lab, lab.values[r]))} (row ${r + 1})` : `row ${r + 1}`));
+  }
+  // The trace type for n points: scattergl past `limit` where there is WebGL.
+  const scatterType = (n, limit = 4000) => (n > limit && hasWebGL() ? 'scattergl' : 'scatter');
+  // A line drawn over a graph (a fit, a reference): no hover, no legend entry.
+  const lineTrace = (x, y, color, dash = 'solid', width = 1.3) => ({ type: 'scatter', mode: 'lines', x, y, line: { color, dash, width }, hoverinfo: 'skip', showlegend: false });
+  // The range of the finite values of some arrays (nulls skipped): [0, 1]
+  // when there are none, a unit wide around a single value.
+  function extent(...arrs) {
+    let lo = Infinity, hi = -Infinity;
+    for (const a of arrs) if (a) for (const v of a) if (v != null && Number.isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; }
+    if (!(lo <= hi)) return [0, 1];
+    if (lo === hi) return [lo - 0.5, hi + 0.5];
+    return [lo, hi];
   }
 
   class Plot {
@@ -2085,5 +2123,5 @@
     if (tag) tag.addEventListener('load', () => { if (document.body) kickPlots(document.body); });
   }
 
-  SM.report = Object.freeze({ Report, Outline, Plot, Ctx, rt, combineRT, hasWebGL, plotlyText, paintedSvg, kv, code, codeHead, datedCode, unbroken, note, warn, error, cellText, rtText, tableFromRT, copyText, niceBins, kickPlots, filterRows, filterActive, renderFilter, restyle, SYMBOLS, SELECTED, get BASE() { return baseColor(); }, BAR, merge });
+  SM.report = Object.freeze({ Report, Outline, Plot, Ctx, rt, combineRT, hasWebGL, scatterType, lineTrace, extent, divergingScale, rowLabels, plotlyText, paintedSvg, kv, code, codeHead, keepLines, withCode, datedCode, unbroken, note, warn, error, cellText, rtText, tableFromRT, copyText, niceBins, kickPlots, filterRows, filterActive, renderFilter, restyle, SYMBOLS, SELECTED, get BASE() { return baseColor(); }, BAR, merge });
 }(typeof self !== 'undefined' ? self : this));

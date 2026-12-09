@@ -22,14 +22,17 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt } = SM.util;
+  const { withCode } = SM.report;
 
   const MORE = { label: 'Mediation', id: 'help-p-mediation' };
   const MODELS = [['ols', 'Least Squares'], ['logit', 'Logistic'], ['probit', 'Probit'], ['poisson', 'Poisson']];
   const MODEL_LABEL = { ols: 'Least Squares', logit: 'Logistic (logit)', probit: 'Probit', poisson: 'Poisson (log)' };
   const COEF_SCALE = { ols: '', logit: ' (log odds)', probit: ' (probit)', poisson: ' (log)' };
   const METHODS = [['parametric', 'Parametric (quasi-Bayesian)'], ['bootstrap', 'Nonparametric bootstrap']];
-  const METHOD_LABEL = Object.fromEntries(METHODS);
-  const W = (w) => Math.max(260, Math.min(w, (root.innerWidth || 1200) - 110));
+  /* The path diagram's width: 620 pixels, or the window's width less 110 in
+     a narrower window, where under 470 its layout turns compact (drawn and
+     coded for that width, the diagram keeps it). */
+  const diagramWidth = () => Math.max(260, Math.min(620, (root.innerWidth || 1200) - 110));
   const esc = (s) => SM.report.plotlyText(s);
   const slot = (key) => (typeof KvotInfo !== 'undefined' ? KvotInfo.slot(key) : null);
   const sig = (x) => fmt(x, { sig: 4 });
@@ -91,7 +94,6 @@
      the same seed: the same numbers), from what the page chose (the
      diagram's layout, the treatment's labels, the histograms' bins). A
      headless run (Bootstrap) draws no graphs and asks for none. */
-  const withCode = (ctx, graph, code) => (code ? el('div', { class: 'sm-med-plotcode' }, graph, ctx.code(code)) : graph);
   async function plotCode(ctx, kind, plot) {
     if (ctx.headless) return null;
     const r = await ctx.call('mediation.plot_code', { ...payloadOf(ctx), kind, plot });
@@ -130,7 +132,7 @@
      longer labels move under the triangle. */
   function pathDiagram(ctx, res) {
     const C = colors();
-    const width = W(620);
+    const width = diagramWidth();
     const compact = width < 470;
     const bw = compact ? 3.9 : 2.7, bh = compact ? 1.25 : 1.05;
     const T = { x: compact ? 2.15 : 1.55, y: 0.95 }, M = { x: 5, y: 4.25 }, Y = { x: compact ? 7.85 : 8.45, y: 0.95 };
@@ -191,9 +193,9 @@
 
   async function diagramOutline(ctx, res) {
     const ob = ctx.outline('Path Diagram', { key: 'diagram', info: 'p:mediation:diagram', menu: () => [{ label: 'Remove', action: () => ctx.set('diagram', false) }] });
-    const width = W(620);
+    const width = diagramWidth();
     const code = await plotCode(ctx, 'diagram', { compact: width < 470, width, tlabel: treatLabel(ctx, res) });
-    ob.add(withCode(ctx, pathDiagram(ctx, res), code));
+    ob.add(withCode(pathDiagram(ctx, res), ctx.code(code)));
     const P = res.paths;
     const notes = [`The arrows carry the models' coefficients: a, the treatment's effect on ${res.mediator} in the mediator model; b, the effect of ${res.mediator} on ${res.y} in the outcome model; c′, the treatment's own effect in the outcome model. Blue is the indirect path, through ${res.mediator}; rose the direct path.`];
     if (res.product) notes.push(`With two least squares models and no interaction the indirect effect is the product a × b = ${sig(res.product.ab)} and the direct effect c′ = ${sig(res.product.c)} (Baron and Kenny's product of coefficients); the simulation gives ACME ${sig(effectOf(res, 'ACME (average)').estimate)} and ADE ${sig(effectOf(res, 'ADE (average)').estimate)}, and it gives the intervals.`);
@@ -240,14 +242,14 @@
       showlegend: true, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' }, shapes, margin: { l: 10, r: 14, t: 30, b: 42 },
       xaxis: { title: { text: res.outcome_binary ? `Effect on P(${esc(res.y)})` : `Effect on ${esc(res.y)}` }, zeroline: false },
       yaxis: { type: 'category', categoryorder: 'array', categoryarray: names.slice().reverse(), automargin: true },
-    }, { width: W(430), height: 290, title: 'mediation effects', select: false });
+    }, { width: 430, height: 290, title: 'mediation effects', select: false });
   }
 
   async function effectsOutline(ctx, res) {
     const ob = ctx.outline('Mediation Effects', { key: 'effects', info: 'p:mediation:effects', menu: () => [ctx.check('Effects Plot', 'forest', null, true), ctx.check('Simulated Distributions', 'draws', null, false)] });
     const tbl = effectsTable(ctx, res);
     const code = ctx.opt('forest', true) ? await plotCode(ctx, 'effects', {}) : null;
-    ob.add(ctx.opt('forest', true) ? ctx.row(el('div', { class: 'sm-med-table' }, tbl), withCode(ctx, forestPlot(ctx, res), code)) : tbl);
+    ob.add(ctx.opt('forest', true) ? ctx.row(el('div', { class: 'sm-med-table' }, tbl), withCode(forestPlot(ctx, res), ctx.code(code))) : tbl);
     const t1 = treatText(ctx, res, res.treated), t0 = treatText(ctx, res, res.control);
     const notes = [
       `ACME, the average causal mediation effect: how ${res.y} changes when ${res.mediator} moves from what it would be under ${t0} to what it would be under ${t1}, with the treatment itself held at ${t0} (the control version) or at ${t1} (the treated version). ADE, the average direct effect: how ${res.y} changes from ${t0} to ${t1} with ${res.mediator} held where it would be under ${t0} (control) or under ${t1} (treated). The total effect is the whole change, ACME + ADE; the proportion mediated ACME / total, which wanders when the total effect is near zero.`,
@@ -278,9 +280,9 @@
       const vline = (v, dash, width = 1.5) => ({ type: 'line', xref: 'x', yref: 'paper', x0: v, x1: v, y0: 0, y1: 1, line: { color: C.text, width, dash } });
       const shapes = [vline(e.estimate, 'solid', 2), vline(e.lower, 'dot'), vline(e.upper, 'dot')];
       if (b.start < 0 && b.end > 0) shapes.push({ type: 'line', xref: 'x', yref: 'paper', x0: 0, x1: 0, y0: 0, y1: 1, line: { color: C.muted, width: 1 } });
-      return withCode(ctx, ctx.plot([{ type: 'bar', x, y: counts, width: b.size, marker: { color, opacity: 0.75, line: { color: C.surface, width: 1 } }, name, hovertemplate: `${name} %{x:.4g}: %{y} simulations<extra></extra>` }],
+      return withCode(ctx.plot([{ type: 'bar', x, y: counts, width: b.size, marker: { color, opacity: 0.75, line: { color: C.surface, width: 1 } }, name, hovertemplate: `${name} %{x:.4g}: %{y} simulations<extra></extra>` }],
         { xaxis: { title: { text: name } }, yaxis: { title: { text: 'Simulations' }, rangemode: 'tozero' }, shapes, bargap: 0, margin: { l: 52, r: 10, t: 8, b: 42 } },
-        { width: W(360), height: 240, title: `${name} simulated`, select: false }), codes[q]);
+        { width: 360, height: 240, title: `${name} simulated`, select: false }), ctx.code(codes[q]));
     });
     ob.add(ctx.row(...plots), ctx.note(`The ${res.n_rep} simulated values of each average effect, ${res.method === 'bootstrap' ? 'one per bootstrap sample' : 'one per draw of the two models\' parameters'}. The solid line is the estimate (their mean), the dotted lines the ${fmt(100 * (1 - ctx.alpha))}% interval (their percentiles).`));
   }

@@ -65,11 +65,10 @@
   'use strict';
   const SM = root.SM || (root.SM = {});
   const { el, fmt } = SM.util;
+  const { withCode } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
   const SETS = ['Training', 'Validation', 'Test'];
   const CV = 'Crossvalidation';
-
-  const W = (w) => Math.max(260, Math.min(w, (root.innerWidth || 1200) - 110));
 
   /* ---- the graphs' matplotlib code ---------------------------------------------------
      Under each graph, Python that draws it with matplotlib from a CSV export of
@@ -84,11 +83,6 @@
     return ctx.code(head ? `${head}${SEP}${tail}` : tail);
   }
 
-  /* A graph with its code block right under it, as one item of a row. */
-  function withCode(graph, code) {
-    return code ? el('div', { class: 'sm-pred-plotcode', style: { display: 'flex', flexDirection: 'column', alignItems: 'flex-start', minWidth: '0', maxWidth: '100%' } }, graph, code) : graph;
-  }
-
   /* A graph and its block: ctx.plot's arguments, and the head and tail of its code. */
   function plotWithCode(ctx, traces, layout, opts, head, tail) {
     return withCode(ctx.plot(traces, layout, opts), graphCode(ctx, head, tail));
@@ -99,7 +93,6 @@
   const J = (v) => JSON.stringify(v);
   const pyNum = (x) => (x == null || !Number.isFinite(x) ? 'None' : String(x).replace(/^(-?)(\d+)e/, '$1$2.0e').replace(/^(-?\d+)$/, '$1.0'));
   const pyLit = (v) => (typeof v === 'number' ? pyNum(v) : J(String(v)));
-  const pyCall = (lines) => lines.filter((l) => l != null).join('\n');
 
   /* The roles after Y and X. */
   function roles({ weight = true, freq = true, validation = true, by = true } = {}) {
@@ -275,7 +268,7 @@
         traces.push({ type: 'scatter', mode: 'markers', x: [r.best.fpr], y: [r.best.tpr], marker: { color: SM.util.PALETTE[i % SM.util.PALETTE.length], size: 8, line: { color: SM.util.themeColors().surface, width: 1 } }, showlegend: false,
           hovertemplate: `${T(r.level)}: best cut Prob ≥ ${fmt(r.best.cut, { sig: 5 })}<br>1 - Specificity %{x:.4f}, Sensitivity %{y:.4f}<extra></extra>` });
       });
-      return plotWithCode(ctx, traces, { showlegend: true, legend: { x: 0.35, y: 0.08 }, title: { text: set, font: { size: 12 } }, margin: { l: 50, r: 12, t: 28, b: 40 }, xaxis: { title: { text: '1 - Specificity' }, range: [0, 1] }, yaxis: { title: { text: 'Sensitivity' }, range: [0, 1.01] } }, { width: W(330), height: 320, title: `ROC ${set}`, select: false },
+      return plotWithCode(ctx, traces, { showlegend: true, legend: { x: 0.35, y: 0.08 }, title: { text: set, font: { size: 12 } }, margin: { l: 50, r: 12, t: 28, b: 40 }, xaxis: { title: { text: '1 - Specificity' }, range: [0, 1] }, yaxis: { title: { text: 'Sensitivity' }, range: [0, 1.01] } }, { width: 330, height: 320, title: `ROC ${set}`, select: false },
         pc.head_code, pc.roc && pc.roc[set]);
     });
     ob.add(ctx.row(...plots), ctx.rt({ columns: [{ key: 'set', label: 'Set', fmt: 'text' }, { key: 'level', label: 'Level', fmt: 'text' }, { key: 'auc', label: 'AUC' }, { key: 'cut', label: 'Best Cut', hidden: true }, { key: 'j', label: 'Sens-(1-Spec)', hidden: true }],
@@ -335,7 +328,7 @@
       const cur = fit.lift.filter((r) => r.set === set);
       const traces = cur.map((r, i) => ({ type: 'scatter', mode: 'lines', x: r.portion, y: r.lift, name: SM.report.plotlyText(r.level), line: { color: SM.util.PALETTE[i % SM.util.PALETTE.length], width: 1.8 } }));
       traces.push({ type: 'scatter', mode: 'lines', x: [0, 1], y: [1, 1], line: { color: muted, dash: 'dot', width: 1 }, hoverinfo: 'skip', showlegend: false });
-      return plotWithCode(ctx, traces, { showlegend: true, title: { text: set, font: { size: 12 } }, margin: { l: 50, r: 12, t: 28, b: 40 }, xaxis: { title: { text: 'Portion' }, range: [0, 1] }, yaxis: { title: { text: 'Lift' } } }, { width: W(330), height: 300, title: `Lift ${set}`, select: false },
+      return plotWithCode(ctx, traces, { showlegend: true, title: { text: set, font: { size: 12 } }, margin: { l: 50, r: 12, t: 28, b: 40 }, xaxis: { title: { text: 'Portion' }, range: [0, 1] }, yaxis: { title: { text: 'Lift' } } }, { width: 330, height: 300, title: `Lift ${set}`, select: false },
         pc.head_code, pc.lift && pc.lift[set]);
     });
     ob.add(ctx.row(...plots), ctx.note('The rows taken in order of the level\'s predicted probability: the lift is the level\'s rate among them over its rate in the set.'));
@@ -355,7 +348,7 @@
       const traces = cur.map((r, i) => ({ type: 'scatter', mode: 'lines', x: r.portion, y: r.gains, name: T(r.level), line: { color: SM.util.PALETTE[i % SM.util.PALETTE.length], width: 1.8 } }));
       traces.push({ type: 'scatter', mode: 'lines', x: [0, 1], y: [0, 1], line: { color: muted, dash: 'dot', width: 1 }, hoverinfo: 'skip', showlegend: false });
       return plotWithCode(ctx, traces, { showlegend: true, legend: { x: 0.45, y: 0.08 }, title: { text: set, font: { size: 12 } }, margin: { l: 50, r: 12, t: 28, b: 40 }, xaxis: { title: { text: 'Portion' }, range: [0, 1] }, yaxis: { title: { text: 'Gains' }, range: [0, 1.01] } },
-        { width: W(330), height: 300, title: `Gains ${set}`, select: false }, pc.head_code, pc.gains && pc.gains[set]);
+        { width: 330, height: 300, title: `Gains ${set}`, select: false }, pc.head_code, pc.gains && pc.gains[set]);
     });
     ob.add(ctx.row(...plots), ctx.note('The rows taken in order of the level\'s predicted probability: the share of all the level\'s rows found among them. The diagonal is a random order; a model that finds most of them in the first rows bows up and to the left. Not in JMP.'));
   }
@@ -389,7 +382,7 @@
       const traces = [{ type: 'scatter', mode: 'lines', x: pts.portion, y: pts.profit, name: T(level), line: { color: SM.util.PALETTE[0], width: 1.8 }, hovertemplate: `portion %{x:.3f}: average profit %{y:.4g}<extra></extra>` },
         { type: 'scatter', mode: 'lines', x: [0, 1], y: [pts.profit[0], pts.profit[pts.profit.length - 1]], line: { color: muted, dash: 'dot', width: 1 }, hoverinfo: 'skip', showlegend: false }];
       return plotWithCode(ctx, traces, { title: { text: set, font: { size: 12 } }, margin: { l: 58, r: 12, t: 28, b: 40 }, xaxis: { title: { text: `Portion called ${T(level)}` }, range: [0, 1] }, yaxis: { title: { text: 'Average Profit' } } },
-        { width: W(330), height: 300, title: `Profit ${set}`, select: false }, D.plots && D.plots.head_code, thresholdCode(D, 'profitcurve', { lv, set, model: D.models[0], matrix: profit.matrix }));
+        { width: 330, height: 300, title: `Profit ${set}`, select: false }, D.plots && D.plots.head_code, thresholdCode(D, 'profitcurve', { lv, set, model: D.models[0], matrix: profit.matrix }));
     });
     ob.add(ctx.row(...plots), ctx.note(`The rows taken highest probability of ${level} first and called ${level}, the rest the other level: the average profit per row by the Profit Matrix of ${D.levels.join(' and ')} (the Y column's property). The dotted line joins calling none and calling all; the peak is the most profitable portion.`));
   }
@@ -411,7 +404,7 @@
       const graph = ctx.plot([
         { type: 'scatter', mode: 'markers', x: xs, y: ys, rows: idx.map((i) => r.rows[i]), marker: { size: 5 }, name: set },
         { type: 'scatter', mode: 'lines', x: [lo, hi], y: [lo, hi], line: { color: muted, dash: 'dot', width: 1 }, hoverinfo: 'skip', showlegend: false },
-      ], { title: { text: set, font: { size: 12 } }, margin: { l: 56, r: 12, t: 28, b: 42 }, xaxis: { title: { text: 'Predicted' } }, yaxis: { title: { text: 'Actual' } } }, { width: W(320), height: 300, title: `Actual by predicted ${set}` });
+      ], { title: { text: set, font: { size: 12 } }, margin: { l: 56, r: 12, t: 28, b: 42 }, xaxis: { title: { text: 'Predicted' } }, yaxis: { title: { text: 'Actual' } } }, { width: 320, height: 300, title: `Actual by predicted ${set}` });
       if (pc) return withCode(graph, graphCode(ctx, pc.head_code, pc.abp && pc.abp[set]));
       if (!later) return graph;
       // the block of a fit that came without its code, once its call's result is found
@@ -469,7 +462,7 @@
     const ob = ctx.outline(title, { parent, key, info: 'p:predict:contrib' });
     const rows = c.rows;
     const bars = plotWithCode(ctx, [{ type: 'bar', orientation: 'h', y: rows.map((r) => SM.report.plotlyText(r.column)), x: rows.map((r) => r.portion), marker: { color: SM.report.BAR }, hovertemplate: '%{y}: %{x:.4f}<extra></extra>' }],
-      { margin: { l: 110, r: 12, t: 6, b: 34 }, xaxis: { title: { text: 'Portion' }, range: [0, 1] }, yaxis: { autorange: 'reversed' } }, { width: W(340), height: Math.max(120, 24 * rows.length + 50), title: title, select: false },
+      { margin: { l: 110, r: 12, t: 6, b: 34 }, xaxis: { title: { text: 'Portion' }, range: [0, 1] }, yaxis: { autorange: 'reversed' } }, { width: 340, height: Math.max(120, 24 * rows.length + 50), title: title, select: false },
       head || c.head_code, c.plot_code);
     const extra = (c.extra || []).map((lab, i) => ({ key: `extra${i}`, label: lab }));
     ob.add(ctx.row(ctx.rt({ columns: [{ key: 'column', label: 'Term', fmt: 'text' }, ...extra, { key: 'value', label: c.label }, { key: 'portion', label: 'Portion' }], rows }, { key: 'contrib' }), bars));
@@ -782,7 +775,6 @@
     ob.add(ctx.note(`A row is called ${levels[lv]} when its probability of ${levels[lv]}${S.rate != null ? ` (rescaled to a true event rate of ${fmt(S.rate)})` : ''} is at least ${fmt(cut, { sig: 6 })}, else ${levels[o]}. Drag the dashed line, type a threshold, or move the slider${ctx.byLabel ? `: the threshold and the target level are ${ctx.byLabel}'s own, as each By group's in JMP` : ''}.`));
 
     // ---- the fitted probabilities, per set (of several models: the set that compares them)
-    const plotSets = multi ? [tune] : D.sets;
     const head = D.plots ? D.plots.head_code : null;
     const fittedPlot = (m, set) => {
       const P = D.points;
@@ -798,7 +790,7 @@
         showlegend: false, margin: { l: 64, r: 10, t: 26, b: 40 }, title: { text: multi ? T(labelOfModel(m)) : set, font: { size: 11.5 } },
         xaxis: { title: { text: `Prob[${T(levels[lv])}]` }, range: [0, 1] }, yaxis: { title: { text: 'Actual' }, tickvals: [0, 1], ticktext: levels.map(T), range: [-0.6, 1.6], zeroline: false },
         shapes: [{ type: 'line', x0: cut, x1: cut, yref: 'paper', y0: 0, y1: 1, line: { color: SM.util.themeColors().dark ? '#ff7a6b' : PY.fit, width: 1.8, dash: 'dash' } }],
-      }, { width: W(multi ? 280 : 340), height: multi ? 220 : 250, title: title2, config: { edits: { shapePosition: true } },
+      }, { width: multi ? 280 : 340, height: multi ? 220 : 250, title: title2, config: { edits: { shapePosition: true } },
         onDraw: (gd) => gd.on('plotly_relayout', (ev) => { if (!ev) return; const x = ev['shapes[0].x0'] ?? ev['shapes[0].x1']; if (x != null) setCut(Math.round(Number(x) * 10000) / 10000); }) },
       head, thresholdCode(D, 'fitted', { lv, set, model: m, cut, S, title: title2 }));
     };
@@ -815,7 +807,7 @@
       return plotWithCode(ctx, traces, {
         barmode: 'stack', showlegend: true, legend: { orientation: 'h', traceorder: 'normal', x: 0, y: 1.02, yanchor: 'bottom', font: { size: 10 } }, margin: { l: 64, r: 10, t: 30, b: 40 },
         xaxis: { title: { text: 'Portion of the actual level' }, range: [0, 1] }, yaxis: { title: { text: 'Actual' }, type: 'category' },
-      }, { width: W(300), height: 200, title: title2, select: false }, head, thresholdCode(D, 'bars', { lv, set, model: m, cut, S, title: title2 }));
+      }, { width: 300, height: 200, title: title2, select: false }, head, thresholdCode(D, 'bars', { lv, set, model: m, cut, S, title: title2 }));
     };
 
     // ---- the confusion matrix and the measures at the threshold
@@ -865,7 +857,7 @@
         return plotWithCode(ctx, traces, { showlegend: true, legend: { font: { size: 9.5 } }, hovermode: 'closest', margin: { l: 50, r: 8, t: 26, b: 40 }, title: { text: set, font: { size: 12 } },
           xaxis: { title: { text: `Threshold on Prob[${T(levels[lv])}]` }, range: [0, 1] }, yaxis: { title: { text: multi ? METRIC_LABEL[metric] : 'Measure' }, range },
           shapes: [{ type: 'line', x0: cut, x1: cut, yref: 'paper', y0: 0, y1: 1, line: { color: SM.util.themeColors().muted, width: 1.2, dash: 'dash' } }] },
-        { width: W(multi ? 520 : 440), height: 300, title: t2, select: false, onDraw: (gd) => gd.on('plotly_click', (ev) => { const pt = ev && ev.points && ev.points[0]; if (pt && Number.isFinite(pt.x)) setCut(pt.x); }) },
+        { width: multi ? 520 : 440, height: 300, title: t2, select: false, onDraw: (gd) => gd.on('plotly_click', (ev) => { const pt = ev && ev.points && ev.points[0]; if (pt && Number.isFinite(pt.x)) setCut(pt.x); }) },
         head, thresholdCode(D, 'curves', { lv, set, cut, S, models: modelsOf(), series: multi ? null : curveKeys, metric, range, title: t2, colors: modelsOf().map(pyColorOf) }));
       });
       co.add(ctx.row(...plots), ctx.note(`Each measure of the rows of a set at every threshold from 0 to 1 by 0.01; the dashed line is the threshold in use. Click a curve to move the threshold there. ${multi ? 'Curve Metric' : 'Curves'} (red triangle) picks what is drawn.`));
@@ -891,7 +883,7 @@
           return plotWithCode(ctx, [{ type: 'scatter', mode: 'lines', x: GRID, y, name: 'Average Profit', line: { color: SM.util.PALETTE[0], width: 1.8 }, hovertemplate: 'threshold %{x:.2f}: %{y:.4g}<extra></extra>' }],
             { margin: { l: 58, r: 8, t: 26, b: 40 }, title: { text: set, font: { size: 12 } }, xaxis: { title: { text: `Threshold on Prob[${T(levels[lv])}]` }, range: [0, 1] }, yaxis: { title: { text: 'Average Profit' } },
               shapes: [{ type: 'line', x0: cut, x1: cut, yref: 'paper', y0: 0, y1: 1, line: { color: SM.util.themeColors().muted, width: 1.2, dash: 'dash' } }] },
-            { width: W(360), height: 280, title: t2, select: false, onDraw: (gd) => gd.on('plotly_click', (ev) => { const pt = ev && ev.points && ev.points[0]; if (pt && Number.isFinite(pt.x)) setCut(pt.x); }) },
+            { width: 360, height: 280, title: t2, select: false, onDraw: (gd) => gd.on('plotly_click', (ev) => { const pt = ev && ev.points && ev.points[0]; if (pt && Number.isFinite(pt.x)) setCut(pt.x); }) },
             head, thresholdCode(D, 'profitplot', { lv, set, cut, S, model: m, matrix: pm, title: t2 }));
         });
         po.add(ctx.row(...plots));
@@ -988,7 +980,7 @@
         { type: 'bar', x: labs, y: per[0].rows.map((q) => q.fpr), name: 'False Positive Rate', marker: { color: SM.util.PALETTE[0] }, hovertemplate: '%{x}: FPR %{y:.4f}<extra></extra>' },
         { type: 'bar', x: labs, y: per[0].rows.map((q) => q.fnr), name: 'False Negative Rate', marker: { color: SM.util.PALETTE[1] }, hovertemplate: '%{x}: FNR %{y:.4f}<extra></extra>' },
       ];
-      const w = W(Math.max(300, 90 * r.labels.length + 160));
+      const w = Math.max(300, 90 * r.labels.length + 160);
       const code = r.code ? `${r.code}\n${[
         'import matplotlib.pyplot as plt',
         'res = pd.DataFrame(rows)',
@@ -1002,7 +994,7 @@
         xaxis: { title: { text: T(gcol.name) }, type: 'category' }, yaxis: { title: { text: 'Rate' }, rangemode: 'tozero' } }, { width: w, height: 280, title: `False positive and negative rates by ${gcol.name}`, select: false }), code ? ctx.code(code) : null)));
     } else if (!ctx.headless) {
       // each method's false positive rates, and its false negative rates, by group: a bar per method in each group
-      const w = W(Math.max(300, (40 + 22 * per.length) * r.labels.length + 170));
+      const w = Math.max(300, (40 + 22 * per.length) * r.labels.length + 170);
       const chart = (key, label) => {
         const title2 = `${key === 'fpr' ? 'False positive' : 'False negative'} rates by ${gcol.name}`;
         const traces = per.map((q) => ({ type: 'bar', x: labs, y: q.rows.map((row) => row[key]), name: T(q.label), marker: { color: colorOf(q.model) }, hovertemplate: `${T(q.label)}, %{x}: ${label} %{y:.4f}<extra></extra>` }));
@@ -1048,7 +1040,6 @@
      deciding d by the row's Prob[] columns), Expected Profit (the largest)
      and Most Profitable <y> (its decision), as formulas. */
   async function saveProfit(ctx, { fit = null, data = null, model = null, yCol, save = null, saveFn = null, probName = null, S = null }) {
-    const t = ctx.table;
     const levels = data ? data.levels : fit.levels;
     const values = data ? (data.values || data.levels) : (fit.values || (fit.threshold && fit.threshold.values) || fit.levels);
     const profit = profitOf(ctx, yCol, values);
@@ -1233,7 +1224,7 @@
       L = [...pre, 'import numpy as np', 'import matplotlib.pyplot as plt', lvline, cutline, wline, ...rateLines(D, a.S, lv), `names = ${J(D.levels)}`, `colors = ${J(SM.util.PALETTE.slice(0, 2))}   # each actual level's colour`,
         ...probLines(D, model, set, lv, a.S),
         'jit = np.mod(d.index.to_numpy()[m] * 0.6180339887498949, 1.0) - 0.5   # the page\'s jitter, from each row\'s number',
-        figure(W(D.models.length > 1 ? 280 : 340), D.models.length > 1 ? 220 : 250),
+        figure(D.models.length > 1 ? 280 : 340, D.models.length > 1 ? 220 : 250),
         'for j in (0, 1):', '    r = y[m] == j', '    ax.scatter(p[r], j + 0.7 * jit[r], s=12, color=colors[j], label=names[j])',
         `ax.axvline(cut, color="${PY.fit}", linewidth=1.8, linestyle="--")   # the threshold`,
         'ax.set_xlim(0, 1)', 'ax.set_ylim(-0.6, 1.6)', 'ax.set_yticks([0, 1], names)', `ax.set_xlabel(${J(`Prob[${D.levels[lv]}]`)})`, 'ax.set_ylabel("Actual")', `ax.set_title(${J(a.title)}, fontsize=9, wrap=True)`, 'plt.show()'];
@@ -1248,7 +1239,7 @@
         'count[lv, lv], count[lv, o], count[o, lv], count[o, o] = tp, fn, fp, tn',
         'tot = count.sum(axis=1, keepdims=True)',
         'share = np.divide(count, tot, out=np.zeros_like(count), where=tot > 0)   # of each actual level\'s rows',
-        figure(W(300), 200),
+        figure(300, 200),
         'left = np.zeros(2)',
         'for j in (0, 1):',
         '    ax.barh([0, 1], share[:, j], left=left, color=colors[j], label="called " + names[j])',
@@ -1278,12 +1269,12 @@
         'grid = np.arange(101) / 100   # the thresholds 0, 0.01, ..., 1'];
       if (one) {
         L.push(...probLines(D, ms[0], set, lv, a.S), 'c = cut_table(p, y[m] == lv, wt[m])', 'at = [rates_at(*counts_at(c, t)) for t in grid]',
-          figure(W(440), 300),
+          figure(440, 300),
           `for key, label, color, style in ${pyList(series)}:`,
           '    ax.plot(grid, [np.nan if r[key] is None else r[key] for r in at], color=color, linestyle=style, linewidth=1.6, label=label)');
       } else {
         L.push(modelsLine(ms), cvLine(ms), `metric = ${J(a.metric)}   # ${METRIC_LABEL[a.metric]} (Curve Metric in the red triangle)`, `colors = ${J(a.colors)}   # each model's colour, as the page draws it`,
-          figure(W(520), 300),
+          figure(520, 300),
           'for i, (name, fitted_) in enumerate(models.items()):',
           set === CV ? '    m = np.ones(len(y), dtype=bool)' : `    m = sets == ${SETS.indexOf(set)}   # the ${set.toLowerCase()} rows`,
           `    p = ${set === CV ? 'crossvalidated[name]' : 'fitted_'}[m][:, lv]`,
@@ -1327,7 +1318,7 @@
           `        results.append({${ms.length > 1 ? '"model": name, ' : ''}"set": set_name, "average profit": at, "total profit": at * (c["pos"] + c["neg"]), "best threshold": best[1], "best average profit": best[0], "threshold from the matrix": d0 / (d1 + d0) if d1 + d0 > 0 else None, "most profitable decisions": bayes})`,
           'print(pd.DataFrame(results).to_string(index=False))');
       } else {
-        L.push(...probLines(D, a.model, a.set, lv, a.S), 'c = cut_table(p, y[m] == lv, wt[m])', 'grid = np.arange(101) / 100', figure(W(360), 280),
+        L.push(...probLines(D, a.model, a.set, lv, a.S), 'c = cut_table(p, y[m] == lv, wt[m])', 'grid = np.arange(101) / 100', figure(360, 280),
           `ax.plot(grid, [profit(counts_at(c, t)) for t in grid], color="${SM.util.PALETTE[0]}", linewidth=1.8)`,
           `ax.axvline(cut, color="${PY.muted}", linewidth=1.2, linestyle="--")`, 'ax.set_xlim(0, 1)',
           `ax.set_xlabel(${J(`Threshold on Prob[${D.levels[lv]}]`)})`, 'ax.set_ylabel("Average Profit")', `ax.set_title(${J(a.title)})`, 'plt.show()');
@@ -1342,7 +1333,7 @@
         'tp, fp = np.r_[0.0, np.cumsum(np.where(hit, ww, 0.0))], np.r_[0.0, np.cumsum(np.where(hit, 0.0, ww))]',
         'pos, neg = tp[-1], fp[-1]', 'N = pos + neg',
         'portion = (tp + fp) / N', 'avg = (tp * M[lv, lv] + (pos - tp) * M[lv, o] + fp * M[o, lv] + (neg - fp) * M[o, o]) / N   # the rows taken called the level, the rest the other',
-        figure(W(330), 300),
+        figure(330, 300),
         `ax.plot(portion, avg, color="${SM.util.PALETTE[0]}", linewidth=1.8, label=${J(D.levels[lv])})`,
         `ax.plot([0, 1], [avg[0], avg[-1]], color="${PY.muted}", linewidth=1, linestyle=":")   # calling none to calling all`,
         'ax.set_xlim(0, 1)', `ax.set_xlabel(${J(`Portion called ${D.levels[lv]}`)})`, 'ax.set_ylabel("Average Profit")', `ax.set_title(${J(`Profit ${set}`)})`, 'plt.show()'];
@@ -1356,7 +1347,7 @@
 
   SM.predict = Object.freeze({ roles, options, payload, seed, measures, classification, decisionParts, classificationItems, thresholdItem, confusion, rocCurves, liftCurves, actualByPredicted, contributions, saveItems,
     threshold, groupMetrics, cutTable, countsAt, ratesAt, rocTableRows, profitOf, thresholdState, fRef, fStr, fNum, fVal, METRICS,
-    SEP, graphCode, withCode, plotWithCode,
+    SEP, graphCode, plotWithCode,
     // the Decision Threshold's settings (dtCut, dtLevel, dtTrueRate) as the By group has them, and set for it only
     thresholdOption: dtOpt, setThresholdOption: dtSet, groupCondition,
     // Group Metrics… for a platform's own red triangle; Score Rows…; what a Validation column holds

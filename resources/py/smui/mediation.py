@@ -46,7 +46,6 @@ are handled here:
 The Python shown with the results uses the formula path, statsmodels'
 documented way; with the same seed it gives the report's numbers.
 """
-import hashlib
 import json
 import math
 import re
@@ -60,7 +59,7 @@ from statsmodels.stats.mediation import Mediation
 
 from . import data, models
 from .registry import api
-from .util import code_head, col, one_line, q
+from .util import PX, code_head, col, one_line, pt as _pt, q, rows_sig
 from .util import table as rtable
 
 J = json.dumps
@@ -83,13 +82,6 @@ EFFECTS = [
 
 class UserError(ValueError):
     """A problem with the roles or the data, said in words for the report."""
-
-
-def _rows_sig(rows):
-    if rows is None:
-        return 'all'
-    a = np.asarray(rows, dtype=np.int64)
-    return f'{len(a)}:{hashlib.blake2b(a.tobytes(), digest_size=10).hexdigest()}'
 
 
 def _num(v):
@@ -443,7 +435,7 @@ def fit(table, y, treatment, mediator, covariates=None, rows=None, outcome_model
             raise_msg = f'The {what} model\'s design is singular: a covariate is constant, or one is a combination of the others (or of the treatment).'
             return {'error': raise_msg}
     t_a, m_a = info['t_alias'], info['m_alias']
-    key = models.model_key('mediation', table, data.version(table), _rows_sig(rows), S['y'], S['treatment'], S['mediator'], S['covariates'],
+    key = models.model_key('mediation', table, data.version(table), rows_sig(rows), S['y'], S['treatment'], S['mediator'], S['covariates'],
                            S['outcome_model'], S['mediator_model'], S['interaction'], _num(info['control']), _num(info['treated']), n_rep, method, seed)
     hit = models.recall(key)
     t0 = time.time()
@@ -591,7 +583,6 @@ def _fit_code(S, info, table, table_name, rows, n_rep, method, seed, extra_impor
 # diagram's layout and the treatment's labels, the histograms' bins);
 # mediation.plot_code writes the code of one graph.
 ACME, ADE, TEXT, MUTED, SURFACE = '#2e6fba', '#b8406e', '#161b22', '#5d6773', '#f8f9fb'
-PX = 0.72   # points per pixel: a figure at 100 pixels an inch
 SM_ROW = {mine: theirs for mine, theirs, _ in EFFECTS}   # the report's names of the effects -> statsmodels' summary() rows
 COEF_SCALE = {'ols': '', 'logit': ' (log odds)', 'probit': ' (probit)', 'poisson': ' (log)'}
 
@@ -606,10 +597,6 @@ SIG_LINES = ['def sig(v, digits=4):   # a number as the page writes it: 4 signif
              '        s = f"{v:.{digits}g}"',
              '        s = str(int(float(s))) if "e" in s else (s.rstrip("0").rstrip(".") if "." in s else s)',
              '    return "−" + s[1:] if s.startswith("-") else s']
-
-
-def _pt(px):
-    return f'{px * PX:.3g}'
 
 
 def _effects_code(S, info, head, plot, alpha):

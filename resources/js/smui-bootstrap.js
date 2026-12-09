@@ -18,7 +18,8 @@
 (function (root) {
   'use strict';
   const SM = root.SM || (root.SM = {});
-  const { el, fmt } = SM.util;
+  const { el, fmt, pyNum, pyLit } = SM.util;
+  const { keepLines, withCode } = SM.report;
 
   const titleOf = (ob) => { const h = ob.querySelector(':scope > .sm-ob-head h2, :scope > .sm-ob-head h3, :scope > .sm-ob-head h4'); return h ? h.textContent : ''; };
   const parentOb = (ob) => (ob.parentElement ? ob.parentElement.closest('.sm-ob') : null);
@@ -213,21 +214,6 @@
      the values as bootstrap.py computes them, the light theme's colours, the
      graph's size at 100 pixels an inch. */
   const J = JSON.stringify;
-  const pyNum = (v) => (Number.isFinite(v) ? String(v) : Number.isNaN(v) ? 'float("nan")' : v > 0 ? 'float("inf")' : '-float("inf")');
-  const pyLit = (v) => (typeof v === 'number' ? pyNum(v) : J(String(v)));
-
-  // After the head: the By group's rows (its where lines) and, of those, the
-  // ones the report uses (excluded and filtered rows dropped).
-  function keepLines(ctx) {
-    const t = ctx.table, where = ctx.where || [];
-    const L = where.map((w) => `df = df[df[${J(w.column)}] == ${pyLit(w.value)}]   # only the rows where ${SM.util.oneLine(`${w.column} is ${SM.grid.cellText(t.col(w.column), w.value)}`)}`);
-    const cols = where.map((w) => t.col(w.column));
-    const keep = new Set(ctx.rows), drop = [];
-    for (let r = 0; r < t.nrows; r++) if (!keep.has(r) && where.every((w, k) => cols[k] && cols[k].values[r] === w.value)) drop.push(r);
-    if (!drop.length) return L;
-    if (!where.length && ctx.rows.length <= t.nrows / 2) return [`df = df.loc[[${ctx.rows.join(', ')}]]   # the rows of the report`];
-    return [...L, `df = df.drop(index=[${drop.join(', ')}])   # the rows the report leaves out`];
-  }
 
   function histCode(ctx, s, bins, L95, red) {
     const c = J(s.column);
@@ -247,9 +233,6 @@
     L.push(`ax.set_xlabel(${c})`, 'ax.set_ylabel("Samples")', `ax.set_title(${J(`${s.column} bootstrap values`)})`, 'plt.show()');
     return L.join('\n');
   }
-
-  // A graph with its code block under it, as one item of a row.
-  const withCode = (graph, code) => (code ? el('div', { style: { display: 'flex', flexDirection: 'column', alignItems: 'flex-start', minWidth: '0', maxWidth: '100%' } }, graph, code) : graph);
 
   /* ---- the Bootstrap report ------------------------------------------------ */
   async function render(ctx) {

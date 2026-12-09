@@ -24,12 +24,10 @@
 (function (root) {
   'use strict';
   const SM = root.SM || (root.SM = {});
-  const { el, Emitter } = SM.util;
+  const { el, Emitter, escHtml: esc } = SM.util;
 
   const INDENT = '    ';
   const PLAIN_ABOVE = 150000;     // characters: longer text is shown without colours
-
-  const esc = (s) => s.replace(/[&<>]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'));
 
   /* ---- Python ----------------------------------------------------------------- */
   const PY_KEYWORDS = new Set(['False', 'None', 'True', 'and', 'as', 'assert', 'async', 'await', 'break', 'class', 'continue', 'def', 'del', 'elif', 'else', 'except', 'finally', 'for', 'from', 'global', 'if', 'import', 'in', 'is', 'lambda', 'nonlocal', 'not', 'or', 'pass', 'raise', 'return', 'try', 'while', 'with', 'yield']);

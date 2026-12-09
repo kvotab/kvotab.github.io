@@ -31,6 +31,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt } = SM.util;
+  const { scatterType, withCode } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
   const MORE = { label: 'Copulas', id: 'help-p-copula' };
 
@@ -135,7 +136,6 @@
     return `The contours are the ${label}'s density${up.length ? ` at ${up.join(', ')} (solid: pairs of values that many times as likely as under independence)` : ''}${down.length ? `${up.length ? ' and' : ''} at ${down.join(', ')} (dotted: less likely)` : ''}.`;
   }
 
-  const scatterType = (n) => (n > 4000 && SM.report.hasWebGL() ? 'scattergl' : 'scatter');
   const markerSize = (n) => (n > 2000 ? 3 : n > 600 ? 4 : 5.5);
   const hdrNote = (label) => `The contours enclose 50% (thickest), 75%, 90% and 95% (dotted) of the ${label}'s probability: its highest-density regions.`;
 
@@ -154,7 +154,6 @@
      Margins code fits them, from what the page chose (the copula shown, the
      pair, the scale, the bins, the simulation's size and seed). A headless
      run (Bootstrap) draws no graphs and asks for none. */
-  const withCode = (ctx, graph, code) => (code ? el('div', { class: 'sm-cop-plotcode' }, graph, ctx.code(code)) : graph);
   async function plotCode(ctx, names, kind, plot) {
     if (ctx.headless) return null;
     const r = await ctx.call('copula.plot_code', { columns: names, kind, plot, method: ctx.opt('method', 'mpl') });
@@ -214,17 +213,17 @@
     const traces = [{ type: scatterType(n), mode: 'markers', x: tx(u[i]), y: tx(u[j]), rows: res.rows, marker: { size: markerSize(n) }, name: 'Pseudo-observations' }, ...contourTraces(dens, col.contour)];
     const ax = (name) => ({ title: { text: `${name}: ${suffix}` }, range, zeroline: false });
     const pcode = await plotCode(ctx, names, 'pseudo', { family: f ? f.family : 'indep', pair: [i, j], scale, contours: o('contours', true), n });
-    const plots = [withCode(ctx, ctx.plot(traces, { xaxis: ax(names[i]), yaxis: ax(names[j]), margin: { l: 58, r: 10, t: 8, b: 46 } },
-      { width: 380, height: 372, title: `Pseudo-observations of ${names[i]} and ${names[j]}` }), pcode)];
+    const plots = [withCode(ctx.plot(traces, { xaxis: ax(names[i]), yaxis: ax(names[j]), margin: { l: 58, r: 10, t: 8, b: 46 } },
+      { width: 380, height: 372, title: `Pseudo-observations of ${names[i]} and ${names[j]}` }), ctx.code(pcode))];
     // the data themselves, with the joint model's contours
     if (S.specs && o('joint', true)) {
       const specs = [S.specs[i], S.specs[j]];
       const jd = f && o('contours', true) ? await ctx.call('copula.joint', { columns: names, family: f.family, params: fp, margins: specs, pair: [i, j] }) : null;
       const xs = colValues(S.cols[i], res.rows), ys = colValues(S.cols[j], res.rows);
       const jcode = await plotCode(ctx, names, 'joint', { family: f ? f.family : 'indep', pair: [i, j], margins: marginDists(S), contours: !!(f && o('contours', true)), n });
-      plots.push(withCode(ctx, ctx.plot([{ type: scatterType(n), mode: 'markers', x: xs, y: ys, rows: res.rows, marker: { size: markerSize(n) }, name: 'Data' }, ...contourTraces(jd, col.contour)],
+      plots.push(withCode(ctx.plot([{ type: scatterType(n), mode: 'markers', x: xs, y: ys, rows: res.rows, marker: { size: markerSize(n) }, name: 'Data' }, ...contourTraces(jd, col.contour)],
         { xaxis: { title: { text: names[i] }, zeroline: false }, yaxis: { title: { text: names[j] }, zeroline: false }, margin: { l: 58, r: 10, t: 8, b: 46 } },
-        { width: 380, height: 372, title: `${names[i]} and ${names[j]} with the joint model` }), jcode));
+        { width: 380, height: 372, title: `${names[i]} and ${names[j]} with the joint model` }), ctx.code(jcode)));
     }
     ob.add(ctx.row(...plots));
     const parts = [];
@@ -271,7 +270,7 @@
     }
     const sub = ctx.outline('Scatterplot Matrix', { parent: ob, key: 'splom' });
     const code = await plotCode(ctx, names, 'splom', { family: f ? f.family : 'indep', scale, contours: ctx.opt('contours', true), size, n: res.n });
-    sub.add(ctx.row(withCode(ctx, ctx.plot(traces, layout, { width: W, height: H, title: 'Scatterplot matrix of the pseudo-observations' }), code)),
+    sub.add(ctx.row(withCode(ctx.plot(traces, layout, { width: W, height: H, title: 'Scatterplot matrix of the pseudo-observations' }), ctx.code(code))),
       ctx.note(`Every pair of the ${k} columns${f && f.family !== 'indep' ? `, with the contours of the fitted ${f.label} copula's margin for the pair (the same levels as below, unlabelled)` : ''}. Pair (red triangle) picks the pair drawn below and used by the other outlines.`));
   }
 
@@ -359,7 +358,7 @@
     layout.shapes = fits.map((_, q) => { const a = q + 1; return { type: 'line', xref: a === 1 ? 'x' : `x${a}`, yref: `${a === 1 ? 'y' : `y${a}`} domain`, x0: 0.5, x1: 0.5, y0: 0, y1: 1, line: { color: col.muted, width: 0.8, dash: 'dot' } }; });
     // the graph's code computes the data's curve and each copula's (it takes the place of the snippet of the data's curve alone)
     const code = await plotCode(ctx, names, 'tails', { fits: fits.map((x) => x.family), pair: [i, j] });
-    ob.add(ctx.row(withCode(ctx, ctx.plot(traces, layout, { width: W, height: H, title: `Tail concentration of ${names[i]} and ${names[j]}`, select: false }), code)),
+    ob.add(ctx.row(withCode(ctx.plot(traces, layout, { width: W, height: H, title: `Tail concentration of ${names[i]} and ${names[j]}`, select: false }), ctx.code(code))),
       ctx.note(`Dots: the data's share of the rows with both columns at or below their q quantile, over q (q ≤ ½), and with both above it, over 1 − q; lines: C(q, q)/q and (1 − 2q + C(q, q))/(1 − q) for each fitted copula C. At the left end the curve tends to the lower tail dependence λL, at the right end to λU. A copula whose line follows the dots at both ends describes the tails; the dots at the very ends rest on few rows.`));
   }
 
@@ -479,7 +478,7 @@
       const traces = [{ type: 'bar', x: counts.map((_, h) => bins.start + (h + 0.5) * bins.size), y: counts, width: bins.size, rows: members, marker: { color: SM.report.BAR, line: { color: col.surface, width: 0.8 } }, hovertemplate: '%{x}: %{y}<extra></extra>', name: c.column }];
       if (c.chosen.curve) traces.push({ type: 'scatter', mode: 'lines', x: c.chosen.curve.x, y: c.chosen.curve.pdf.map((d) => d * vals.length * bins.size), line: { color: col.contour, width: 2 }, hoverinfo: 'skip', name: c.chosen.label });
       const code = await plotCode(ctx, S.names, 'margin', { column: q, dist: c.chosen.dist, bins });
-      const plot = withCode(ctx, ctx.plot(traces, { xaxis: { title: { text: c.column } }, yaxis: { title: { text: 'Count' }, rangemode: 'tozero' }, bargap: 0.02 }, { width: 330, height: 240, title: `${c.column} histogram with its margin` }), code);
+      const plot = withCode(ctx.plot(traces, { xaxis: { title: { text: c.column } }, yaxis: { title: { text: 'Count' }, rangemode: 'tozero' }, bargap: 0.02 }, { width: 330, height: 240, title: `${c.column} histogram with its margin` }), ctx.code(code));
       const cands = c.candidates.map((f) => ({ ...f, params: f.params.map((p) => `${p.name.split(' ')[0]} ${nice(p.estimate)}`).join(', '), chosen: f.dist === c.chosen.dist ? '✓' : '' }));
       const tbl = wide(ctx.rt({ caption: 'Fitted Distributions, Best First by AICc', columns: [{ key: 'chosen', label: '', fmt: 'text' }, { key: 'label', label: 'Distribution', fmt: 'text' }, { key: 'params', label: 'Parameters', fmt: 'text' }, { key: 'k', label: 'Number of Parameters', fmt: 'int', hidden: true },
         { key: 'loglik', label: 'LogLikelihood', hidden: true }, { key: 'aicc', label: 'AICc' }, { key: 'delta', label: 'ΔAICc' }, { key: 'bic', label: 'BIC' }, { key: 'warning', label: 'Note', fmt: 'text', hidden: !cands.some((f) => f.warning) }], rows: cands },
@@ -592,8 +591,8 @@
     ];
     const suffix = uniform ? ' (pseudo-observation)' : '';
     const code = await plotCode(ctx, names, 'simulate', { family: f.family, pair: [i, j], margins: marginDists(S), n: sc.n, seed: sc.seed, scale: sc.scale, n_obs: res.n });
-    ob.add(ctx.row(withCode(ctx, ctx.plot(traces, { xaxis: { title: { text: `${names[i]}${suffix}` }, zeroline: false }, yaxis: { title: { text: `${names[j]}${suffix}` }, zeroline: false }, showlegend: true, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' }, margin: { l: 58, r: 10, t: 26, b: 46 } },
-      { width: 420, height: 400, title: `Simulated and observed ${names[i]} and ${names[j]}` }), code)),
+    ob.add(ctx.row(withCode(ctx.plot(traces, { xaxis: { title: { text: `${names[i]}${suffix}` }, zeroline: false }, yaxis: { title: { text: `${names[j]}${suffix}` }, zeroline: false }, showlegend: true, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' }, margin: { l: 58, r: 10, t: 26, b: 46 } },
+      { width: 420, height: 400, title: `Simulated and observed ${names[i]} and ${names[j]}` }), ctx.code(code))),
     ctx.note(`${fmt(nSim)} draws (×) from the ${f.label} copula${uniform ? '' : ' with the fitted margins'}, seed ${sc.seed}, over the ${fmt(res.n)} observed rows (dots, linked to the table). Where the model is right the two clouds have the same shape${uniform ? '' : ', tails included'}.`), ctx.code(r.code));
   }
 

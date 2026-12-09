@@ -44,6 +44,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt, qnorm } = SM.util;
+  const { extent, lineTrace, withCode } = SM.report;
 
   const PERS = [['standard', 'Standard Least Squares'], ['stepwise', 'Stepwise'], ['glm', 'Generalized Linear Model'],
     ['gee', 'Generalized Estimating Equations'], ['nominal', 'Nominal Logistic'], ['ordinal', 'Ordinal Logistic'], ['mixed', 'Mixed Model'],
@@ -521,24 +522,12 @@
     const c = SM.util.themeColors();
     return { point: SM.report.BASE, fit: c.dark ? '#ff7a6b' : '#c0392b', mean: c.dark ? '#8fb6e0' : '#2f6690', muted: c.muted, text: c.text, grid: c.grid, dark: c.dark };
   }
-  // A plot's width: as asked, but inside the window with room for the outlines' indentation.
-  const W = (w) => Math.max(260, Math.min(w, (root.innerWidth || 1200) - 110));
-  function extent(...arrs) {
-    let lo = Infinity, hi = -Infinity;
-    for (const a of arrs) if (a) for (const v of a) if (v != null && Number.isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; }
-    if (!(lo <= hi)) return [0, 1];
-    if (lo === hi) return [lo - 0.5, hi + 0.5];
-    return [lo, hi];
-  }
   const pText = (p) => (p == null || !Number.isFinite(p) ? '=.' : p < 0.0001 ? '<.0001' : `=${p.toFixed(4)}`);
   const levelText = (ctx, M, name, v) => { const c = M.byName.get(name); return c ? SM.grid.cellText(c, v) : String(v); };
-  const lineTrace = (x, y, color, dash = 'solid', width = 1.3) => ({ type: 'scatter', mode: 'lines', x, y, line: { color, dash, width }, hoverinfo: 'skip', showlegend: false });
 
-  // A graph with its Python code under it, as one item of a row. The code of
-  // each graph (plot_code) comes from the function that fits the model: the
-  // model fitted as the report's code fits it, then the graph drawn with
-  // matplotlib from the rows.
-  const withCode = (graph, code) => (code ? el('div', { class: 'sm-fm-plotcode' }, graph, code) : graph);
+  // The code of each graph (plot_code) comes from the function that fits the
+  // model: the model fitted as the report's code fits it, then the graph
+  // drawn with matplotlib from the rows.
   const codeOf = (res, key) => (res && res.plot_code ? res.plot_code[key] : null);
 
   /* ---- Save Columns for every row, and Save Prediction Formula --------------------------
@@ -603,7 +592,7 @@
     const shapes = hlines.map((h) => ({ type: 'line', xref: 'paper', x0: 0, x1: 1, yref: 'y', y0: h.y, y1: h.y, line: { color: h.color || P.muted, width: h.width || 1, dash: h.dash || 'solid' } }));
     const lay = { xaxis: { title: { text: xTitle } }, yaxis: { title: { text: yTitle } }, shapes, margin: { l: 58, r: 12, t: 8, b: 46 + (legend ? 22 : 0) } };
     if (legend) Object.assign(lay, { showlegend: true, legend: { orientation: 'h', x: 0, xanchor: 'left', yref: 'container', y: 0, yanchor: 'bottom' } });
-    return ctx.plot(traces, lay, { width: W(width), height: height + (legend ? 22 : 0), title });
+    return ctx.plot(traces, lay, { width, height: height + (legend ? 22 : 0), title });
   }
 
   /* Report notes from Python, and the code. */
@@ -771,7 +760,7 @@
     });
     const ob = ctx.outline('Regression Plot', { parent, key: 'regplot', menu: () => [{ label: 'Remove', action: () => ctx.set('plotRegression', false, scope) }] });
     ob.add(ctx.plot(traces, { showlegend: !!g, legend: g ? { title: { text: g.name } } : undefined, xaxis: { title: { text: f.name } }, yaxis: { title: { text: yname } }, margin: { l: 58, r: 12, t: 8, b: 44 } },
-      { width: W(g ? 440 : 400), height: 320, title: `${yname} regression plot` }), ctx.code(code));
+      { width: g ? 440 : 400, height: 320, title: `${yname} regression plot` }), ctx.code(code));
     return ob;
   }
 
@@ -853,11 +842,11 @@
           line: { color: SM.util.PALETTE[gi % SM.util.PALETTE.length], width: 1.6 }, marker: { size: 7, color: SM.util.PALETTE[gi % SM.util.PALETTE.length] },
           error_y: { type: 'data', array: idx.map((k) => tcrit * lsm.se[k]), visible: ci, thickness: 1, width: 4 } });
       });
-      return ctx.plot(traces, { showlegend: true, legend: { title: { text: lsm.factors[ig] } }, xaxis: { type: 'category', categoryorder: 'array', categoryarray: xs, title: { text: lsm.factors[ix] } }, yaxis: { title: { text: `${yname} LS Means` } } }, { width: W(420), height: 290, title: `${label} LS means plot` });
+      return ctx.plot(traces, { showlegend: true, legend: { title: { text: lsm.factors[ig] } }, xaxis: { type: 'category', categoryorder: 'array', categoryarray: xs, title: { text: lsm.factors[ix] } }, yaxis: { title: { text: `${yname} LS Means` } } }, { width: 420, height: 290, title: `${label} LS means plot` });
     }
     traces.push({ type: 'scatter', mode: 'lines+markers', x: lsm.labels, y: lsm.lsmean, line: { color: P.point, width: 1.4 }, marker: { size: 8, color: P.point },
       error_y: { type: 'data', array: lsm.se.map((s) => tcrit * s), visible: ci, thickness: 1.2, width: 5, color: P.point }, hovertemplate: '%{x}: %{y:.5g}<extra></extra>' });
-    return ctx.plot(traces, { xaxis: { type: 'category', title: { text: label } }, yaxis: { title: { text: `${yname} LS Means` } } }, { width: W(360), height: 280, title: `${label} LS means plot` });
+    return ctx.plot(traces, { xaxis: { type: 'category', title: { text: label } }, yaxis: { title: { text: `${yname} LS Means` } } }, { width: 360, height: 280, title: `${label} LS means plot` });
   }
 
   /* LSMeans Test Slices (fitmodel.slices): each level of each factor of an interaction, the F test that the least squares
@@ -964,7 +953,7 @@
       { type: 'contour', x: r.x, y: r.y, z: r.z, colorscale: 'Viridis', reversescale: false, contours: { coloring: 'heatmap', showlabels: true, labelfont: { size: 9, color: '#fff' } }, colorbar: { thickness: 10, len: 0.9, title: { text: r.response, side: 'right' } }, hovertemplate: `${st.x} %{x:.4g}<br>${st.y} %{y:.4g}<br>${r.response} %{z:.5g}<extra></extra>` },
       { type: 'scatter', mode: 'markers', x: r.points.x, y: r.points.y, rows: r.points.rows, marker: { size: 5, color: 'rgba(255,255,255,0.85)', line: { width: 1, color: '#222' } }, name: 'Rows' },
     ];
-    ob.add(controls, ctx.plot(traces, { xaxis: { title: { text: st.x } }, yaxis: { title: { text: st.y } }, margin: { l: 58, r: 12, t: 8, b: 46 } }, { width: W(460), height: 380, title: `${r.response} contour profiler` }),
+    ob.add(controls, ctx.plot(traces, { xaxis: { title: { text: st.x } }, yaxis: { title: { text: st.y } }, margin: { l: 58, r: 12, t: 8, b: 46 } }, { width: 460, height: 380, title: `${r.response} contour profiler` }),
       ctx.note('The prediction over two continuous factors, the other factors at the values above. The points are the rows of the table (linked).'));
   }
 
@@ -993,7 +982,7 @@
       });
     }
     const side = Math.max(260, Math.min(620, 140 * k));
-    ob.add(withCode(ctx.plot(traces, layout, { width: W(side), height: side, title: 'interaction plots', select: false }), ctx.code(r.plot_code)),
+    ob.add(withCode(ctx.plot(traces, layout, { width: side, height: side, title: 'interaction plots', select: false }), ctx.code(r.plot_code)),
       ctx.note('Each plot shows the prediction across the column factor, one line for each level of the row factor (a continuous one at its minimum and maximum), the other factors averaged. Lines that are not parallel show an interaction.'));
   }
 
@@ -1012,7 +1001,7 @@
     for (const v of r.ci) if (v != null) shapes.push({ type: 'line', x0: v, x1: v, yref: 'paper', y0: 0, y1: 1, line: { color: P.muted, dash: 'dash', width: 1 } });
     const traces = [{ type: 'scatter', mode: 'lines', x: r.lambda, y: r.sse, line: { color: P.point, width: 1.6 }, hovertemplate: 'λ %{x:.3g}: SSE %{y:.6g}<extra></extra>' },
       { type: 'scatter', mode: 'markers', x: [r.best], y: [r.sse_best], marker: { color: P.fit, size: 9 }, hovertemplate: `best λ ${fmt(r.best, { sig: 4 })}<extra></extra>` }];
-    ob.add(ctx.row(withCode(ctx.plot(traces, { xaxis: { title: { text: 'λ' } }, yaxis: { title: { text: 'SSE' } }, shapes }, { width: W(360), height: 260, title: `${y.name} Box-Cox` }), ctx.code(r.plot_code)),
+    ob.add(ctx.row(withCode(ctx.plot(traces, { xaxis: { title: { text: 'λ' } }, yaxis: { title: { text: 'SSE' } }, shapes }, { width: 360, height: 260, title: `${y.name} Box-Cox` }), ctx.code(r.plot_code)),
       ctx.kv([['Best λ', r.best], ['SSE at best λ', r.sse_best], [`Lower ${fmt(100 * (1 - r.alpha))}% λ`, r.ci[0]], [`Upper ${fmt(100 * (1 - r.alpha))}% λ`, r.ci[1]], ['Geometric mean of Y', r.gm]])),
     ctx.note('The error sum of squares of the model fitted to (y^λ − 1)/(λ·ẏ^(λ−1)), ẏ the geometric mean, over λ; the best λ minimises it. Dashed: the likelihood-ratio interval for λ. λ = 1 is no transformation, 0 the logarithm, 0.5 the square root.'), ctx.code(r.code));
   }
@@ -1161,7 +1150,7 @@
     const tr = [{ type: 'bar', orientation: 'h', y: rows.map((r) => r.term), x: rows.map((r) => r.t), marker: { color: rows.map((r) => (r.p < ctx.alpha ? P.fit : SM.report.BAR)) }, hovertemplate: '%{y}: t = %{x:.4g}<extra></extra>' }];
     const shapes = [tc, -tc].map((v) => ({ type: 'line', x0: v, x1: v, yref: 'paper', y0: 0, y1: 1, line: { color: P.muted, dash: 'dash', width: 1 } }));
     ob.add(ctx.row(ctx.rt({ columns: [{ key: 'term', label: 'Term', fmt: 'text' }, { key: 'estimate', label: 'Estimate' }, { key: 'se', label: 'Std Error' }, { key: 't', label: 't Ratio' }, { key: 'p', label: 'Prob>|t|', fmt: 'p' }], rows }, { sortable: false, key: 'sorted' }),
-      withCode(ctx.plot(tr, { yaxis: { autorange: 'reversed', type: 'category' }, xaxis: { title: { text: 't Ratio' } }, shapes, margin: { l: 120, r: 12, t: 8, b: 40 } }, { width: W(340), height: h, title: 'sorted t ratios', select: false }), ctx.code(codeOf(res, 'sorted')))));
+      withCode(ctx.plot(tr, { yaxis: { autorange: 'reversed', type: 'category' }, xaxis: { title: { text: 't Ratio' } }, shapes, margin: { l: 120, r: 12, t: 8, b: 40 } }, { width: 340, height: h, title: 'sorted t ratios', select: false }), ctx.code(codeOf(res, 'sorted')))));
   }
 
   async function effectDetails(ctx, M, parent, res, payload, y, o, emph) {
@@ -1373,7 +1362,7 @@
     const vline = (x, dash) => ({ type: 'line', xref: 'x', x0: x, x1: x, yref: 'paper', y0: 0, y1: 1, line: { color: P.muted, width: 1, dash } });
     const hline = (v, dash, color = P.muted) => ({ type: 'line', xref: 'paper', x0: 0, x1: 1, yref: 'y', y0: v, y1: v, line: { color, width: 1, dash } });
     ob.add(ctx.plot([trace], { xaxis: { title: { text: 'Leverage (hat)' }, range: [Math.max(0, xl - 0.02 * (xh - xl)), xh + 0.04 * (xh - xl)] }, yaxis: { title: { text: 'Externally Studentized Residual' } },
-      shapes: [hline(0, 'solid', P.mean), hline(2, 'dash'), hline(-2, 'dash'), vline(h2, 'dot'), vline(h3, 'dash')], margin: { l: 58, r: 12, t: 8, b: 46 } }, { width: W(460), height: 340, title: `${y.name} influence plot` }), ctx.code(codeOf(res, 'influence')),
+      shapes: [hline(0, 'solid', P.mean), hline(2, 'dash'), hline(-2, 'dash'), vline(h2, 'dot'), vline(h3, 'dash')], margin: { l: 58, r: 12, t: 8, b: 46 } }, { width: 460, height: 340, title: `${y.name} influence plot` }), ctx.code(codeOf(res, 'influence')),
     ctx.note(`The area of a bubble is the row's Cook's D (the largest ${fmt(cmax, { sig: 3 })}). Dashed: studentized residuals of ±2 and the leverage 3p/n = ${fmt(h3, { sig: 3 })}; dotted: 2p/n = ${fmt(h2, { sig: 3 })} (p = ${p}, n = ${n}). ${flagged.length} row${flagged.length === 1 ? '' : 's'} beyond ±2 or 2p/n: the red triangle selects them. statsmodels' influence_plot draws the same (resid_studentized_external, hat_matrix_diag, cooks_distance).`));
   }
 
@@ -1422,7 +1411,7 @@
       const pad = 0.08 * (hi - lo);
       yaxis = { ...yaxis, range: [lo - pad, hi + pad] };
     }
-    return ctx.plot(traces, { xaxis: { title: { text: txt(xTitle) }, ...xaxis }, yaxis, shapes, margin: { l: 58, r: 10, t: 8, b: 44 } }, { width: W(width), height, title });
+    return ctx.plot(traces, { xaxis: { title: { text: txt(xTitle) }, ...xaxis }, yaxis, shapes, margin: { l: 58, r: 10, t: 8, b: 44 } }, { width, height, title });
   }
 
   function rrMenu(ctx, sc) {
@@ -1506,7 +1495,7 @@
       const co = ctx.outline('CUSUM', { parent: ob, key: 'rr:cusum', info: 'p:fitmodel:recursive', menu: () => [{ label: 'Remove', action: () => ctx.set('rr:cusum', false, sc) }] });
       const traces = [lineTrace(c.x, c.upper, P.fit, 'dash', 1.2), lineTrace(c.x, c.lower, P.fit, 'dash', 1.2),
         { type: 'scatter', mode: 'lines+markers', x: c.x, y: c.y, rows: recRows, hovertext: recHover, hovertemplate: '%{hovertext}<br>CUSUM %{y:.4g}<extra></extra>', line: { color: P.point, width: 1.4 }, marker: { size: c.x.length > 300 ? 3 : 5, color: P.point }, name: 'CUSUM' }];
-      co.add(ctx.row(withCode(ctx.plot(traces, { xaxis: { title: { text: txt(xTitle) } }, yaxis: { title: { text: 'CUSUM' } }, shapes: [zero], margin }, { width: W(520), height: 300, title: `${y.name} CUSUM` }), ctx.code(codeOf(r, 'cusum'))),
+      co.add(ctx.row(withCode(ctx.plot(traces, { xaxis: { title: { text: txt(xTitle) } }, yaxis: { title: { text: 'CUSUM' } }, shapes: [zero], margin }, { width: 520, height: 300, title: `${y.name} CUSUM` }), ctx.code(codeOf(r, 'cusum'))),
         ctx.kv([['Significance level', r.conf], ['Crosses the bounds', c.crossed ? 'Yes' : 'No', 'text'], c.crossed ? ['First crossing, observation', c.first, 'int'] : null,
           c.crossed ? ['First crossing, row', c.first_row + 1, 'int'] : null, ['Largest |CUSUM| / bound', c.ratio], ['a (Brown, Durbin and Evans)', c.constant], ['Recursive residuals', c.x.length, 'int']])),
       ctx.note(`The cumulative sum of the recursive residuals over their standard deviation, with the ${fmt(100 * r.conf)}% bounds (dashed). Inside them the coefficients look stable along the order; a path that leaves them (here ${c.crossed ? `first at observation ${c.first}, row ${c.first_row + 1}` : 'it does not'}) says the relation shifts: the recursive estimates show which coefficient moves.`));
@@ -1516,7 +1505,7 @@
       const co = ctx.outline('CUSUM of Squares', { parent: ob, key: 'rr:cusumsq', info: 'p:fitmodel:recursive', menu: () => [{ label: 'Remove', action: () => ctx.set('rr:cusumsq', false, sc) }] });
       const traces = [lineTrace(c.x, c.line, P.muted, 'dot', 1), lineTrace(c.x, c.upper, P.fit, 'dash', 1.2), lineTrace(c.x, c.lower, P.fit, 'dash', 1.2),
         { type: 'scatter', mode: 'lines+markers', x: c.x, y: c.y, rows: recRows, hovertext: recHover, hovertemplate: '%{hovertext}<br>CUSUM of squares %{y:.4g}<extra></extra>', line: { color: P.point, width: 1.4 }, marker: { size: c.x.length > 300 ? 3 : 5, color: P.point }, name: 'CUSUM of squares' }];
-      co.add(ctx.row(withCode(ctx.plot(traces, { xaxis: { title: { text: txt(xTitle) } }, yaxis: { title: { text: 'CUSUM of Squares' } }, margin }, { width: W(520), height: 300, title: `${y.name} CUSUM of squares` }), ctx.code(codeOf(r, 'cusumsq'))),
+      co.add(ctx.row(withCode(ctx.plot(traces, { xaxis: { title: { text: txt(xTitle) } }, yaxis: { title: { text: 'CUSUM of Squares' } }, margin }, { width: 520, height: 300, title: `${y.name} CUSUM of squares` }), ctx.code(codeOf(r, 'cusumsq'))),
         ctx.kv([['Significance level', r.conf], ['Crosses the bounds', c.crossed ? 'Yes' : 'No', 'text'], c.crossed ? ['First crossing, observation', c.first, 'int'] : null,
           c.crossed ? ['First crossing, row', c.first_row + 1, 'int'] : null, ['Largest distance from the diagonal', c.dev], ['At observation', c.at, 'int'], ['At row', c.at_row + 1, 'int'], ['Critical distance', c.crit]])),
       ctx.note(`The share of the sum of squared recursive residuals reached at each observation. With stable coefficients and variance it follows the dotted diagonal; leaving the ${fmt(100 * r.conf)}% bounds (dashed) says the variance or the slopes change along the order. The largest distance from the diagonal is near the change; the path may cross the bounds before it, since each share is of a total that the later rows inflate.`));
@@ -1879,7 +1868,7 @@
       font: { size: 10.5, color: v != null && Math.abs(v) > 0.5 ? (tc.dark ? '#0d1015' : '#ffffff') : tc.text } })));
     ob.add(ctx.plot([{ type: 'heatmap', z: Mx.values, x: labels, y: labels, zmin: -1, zmax: 1, colorscale: scale, text: txt, hovertemplate: '%{y} and %{x}: %{text}<extra></extra>', xgap: 1, ygap: 1, colorbar: { thickness: 10, len: 0.85 } }],
       { xaxis: { type: 'category', title: { text: res.model.time || 'Row of the subject' }, showgrid: false, showline: false, ticks: '' }, yaxis: { type: 'category', autorange: 'reversed', showgrid: false, showline: false, ticks: '' }, annotations, margin: { l: 70, r: 10, t: 8, b: 40 } },
-      { width: W(side + 80), height: side, title: 'working correlation', select: false }), ctx.code(codeOf(res, 'workcorr')),
+      { width: side + 80, height: side, title: 'working correlation', select: false }), ctx.code(codeOf(res, 'workcorr')),
     ctx.note(`The working correlation of the rows of subject ${Mx.subject} (${Mx.size} rows; the first of the largest subjects), as statsmodels' cov_struct gives it.`));
   }
 
@@ -1894,7 +1883,7 @@
     const ob = ctx.outline('Residuals by Subject', { parent, key: 'residsubj', menu: () => [ctx.check('Boxes per Subject', 'subjectBoxes', sc, false)] });
     ob.add(ctx.plot(traces, { xaxis: { type: 'category', categoryorder: 'array', categoryarray: subjects, title: { text: res.model.subject }, tickfont: { size: subjects.length > 40 ? 8 : 10 } }, yaxis: { title: { text: `${y.name} Residual` } },
       shapes: [{ type: 'line', xref: 'paper', x0: 0, x1: 1, yref: 'y', y0: 0, y1: 0, line: { color: P.mean, width: 1 } }], margin: { l: 58, r: 12, t: 8, b: 60 } },
-    { width: W(Math.max(420, Math.min(900, 14 * subjects.length + 120))), height: 300, title: `${y.name} residuals by subject` }),
+    { width: Math.max(420, Math.min(900, 14 * subjects.length + 120)), height: 300, title: `${y.name} residuals by subject` }),
     ctx.code(codeOf(res, ctx.opt('subjectBoxes', false, sc) ? 'residSubjectBoxes' : 'residSubject')));
   }
 
@@ -1999,7 +1988,7 @@
       traces.push(lineTrace([0, 1], [0, 1], P.muted, 'dot', 1));
       const D = res.fit_report && res.fit_report.threshold;
       const rob = ctx.outline('Receiver Operating Characteristic', { parent, key: 'roc', info: 'p:fitmodel:logistic', menu: D ? () => [ctx.check('ROC Table', 'rocTable', sc, false)] : null });
-      rob.add(ctx.row(withCode(ctx.plot(traces, { showlegend: true, legend: { x: 0.35, y: 0.08 }, xaxis: { title: { text: '1 - Specificity' }, range: [0, 1] }, yaxis: { title: { text: 'Sensitivity' }, range: [0, 1.01] } }, { width: W(360), height: 340, title: 'ROC curve', select: false }), ctx.code(codeOf(res, 'roc'))),
+      rob.add(ctx.row(withCode(ctx.plot(traces, { showlegend: true, legend: { x: 0.35, y: 0.08 }, xaxis: { title: { text: '1 - Specificity' }, range: [0, 1] }, yaxis: { title: { text: 'Sensitivity' }, range: [0, 1.01] } }, { width: 360, height: 340, title: 'ROC curve', select: false }), ctx.code(codeOf(res, 'roc'))),
         ctx.rt({ columns: [{ key: 'level', label: 'Level', fmt: 'text' }, { key: 'auc', label: 'AUC' }], rows: res.roc }, { sortable: false, key: 'auc' })),
       ctx.note(res.roc.length > 1 ? 'Each level against all the others, by its fitted probability.' : `The fitted probability of ${res.roc[0].level} as the score.`));
       if (D && o('rocTable', false)) rocTable(ctx, rob, D, { scope: sc, key: 'roctable' });
@@ -2099,7 +2088,7 @@
     const ann = res.levels.map((lv, j) => ({ xref: 'paper', x: 1.01, xanchor: 'left', yref: 'y', y: (end(j - 1) + end(j)) / 2, text: lv, showarrow: false, font: { size: 10, color: SM.util.PALETTE[j % SM.util.PALETTE.length] } }));
     const lay = { xaxis: { title: { text: p.factor } }, yaxis: { title: { text: `${y.name} (cumulative probability)` }, range: [0, 1] }, annotations: ann, margin: { l: 58, r: 60, t: 8, b: 44 + (ho.length ? 22 : 0) } };
     if (ho.length) Object.assign(lay, { showlegend: true, legend: { orientation: 'h', x: 0, xanchor: 'left', yref: 'container', y: 0, yanchor: 'bottom' } });
-    ctx.outline('Logistic Plot', { parent, key: 'logplot', info: 'p:fitmodel:logistic' }).add(ctx.plot(traces, lay, { width: W(430), height: 320 + (ho.length ? 22 : 0), title: `${y.name} logistic plot` }),
+    ctx.outline('Logistic Plot', { parent, key: 'logplot', info: 'p:fitmodel:logistic' }).add(ctx.plot(traces, lay, { width: 430, height: 320 + (ho.length ? 22 : 0), title: `${y.name} logistic plot` }),
       ctx.code(codeOf(res, 'logistic')),
       ctx.note('The curves are the fitted cumulative probabilities of the levels; each row is placed at random between the curves of its level.'));
   }
@@ -2128,7 +2117,7 @@
 
   /* ---- Mixed Model: smui-p-mixed.js draws the mixed models' reports (SM.fitmodel.mixed; the Mixed Model
      personality, and random effects in Standard Least Squares). These are the parts of this file it shares. */
-  SM.fitmodel = { PERS_LABEL, labelOf, effectLabel, pal, W, extent, pText, levelText, lineTrace, withCode, codeOf, rowPlot, tail, perResponse,
+  SM.fitmodel = { PERS_LABEL, labelOf, effectLabel, findCol, pal, pText, levelText, codeOf, rowPlot, tail, perResponse,
     actualByPredicted, residualPlots, lsmeansTable, lsmeansPlot, comparisons, contrastDialog, contrasts, profiler, contourProfiler, interactionPlots, mixed: null,
     formulaRef, saveFormulas, rocTable };
 
@@ -2494,8 +2483,8 @@
     const pathOb = ctx.outline('Solution Path', { parent: fitOb, key: `grpath${key}`, info: 'p:fitmodel:grpath', menu: () => [{ label: 'Reset to the Best Model', action: () => ctx.set(chooseKey, null, sc), disabled: res.chosen === res.best }] });
     const config = { edits: { shapePosition: true } };
     pathOb.add(ctx.row(
-      withCode(ctx.plot(coefTr, { xaxis, yaxis: { title: { text: 'Parameter Estimates' } }, shapes, hovermode: 'x', showlegend: false }, { width: W(400), height: 300, title: 'solution path', select: false, config, onDraw: wire }), ctx.code(codeOf(res, 'path'))),
-      withCode(ctx.plot(critTr, { xaxis, yaxis: { title: { text: lab } }, shapes, showlegend: false }, { width: W(340), height: 300, title: `${lab} path`, select: false, config, onDraw: wire }), ctx.code(codeOf(res, 'curve')))),
+      withCode(ctx.plot(coefTr, { xaxis, yaxis: { title: { text: 'Parameter Estimates' } }, shapes, hovermode: 'x', showlegend: false }, { width: 400, height: 300, title: 'solution path', select: false, config, onDraw: wire }), ctx.code(codeOf(res, 'path'))),
+      withCode(ctx.plot(critTr, { xaxis, yaxis: { title: { text: lab } }, shapes, showlegend: false }, { width: 340, height: 300, title: `${lab} path`, select: false, config, onDraw: wire }), ctx.code(codeOf(res, 'curve')))),
     ctx.note(`${step ? 'Each step enters (or, pruned, removes) a term' : 'Each point is a penalty λ, from the one that keeps every term out'}; the red line is the model shown (${res.chosen === res.best ? `the smallest ${lab}` : 'chosen on the plot; the dotted line is the best'}). Drag it, or click a point, to show another.`));
     return pathOb;
   }
@@ -2734,7 +2723,7 @@
     }
     traces.push({ type: 'scatter', mode: 'lines', x: L.x, y: L.ols, line: { color: P.text, width: 1.3, dash: 'dash' }, name: 'Least squares', hoverinfo: 'skip' });
     ctx.outline('Quantile Regression Plot', { parent, key: 'qrlines', info: 'p:fitmodel:quantreg', menu: () => [{ label: 'Remove', action: () => ctx.set('qr:lines', false, y.id) }] }).add(
-      ctx.plot(traces, { showlegend: true, legend: { title: { text: 'Quantile' } }, xaxis: { title: { text: SM.report.plotlyText(L.factor) } }, yaxis: { title: { text: SM.report.plotlyText(y.name) } }, margin: { l: 58, r: 12, t: 8, b: 44 } }, { width: W(520), height: 340, title: `${y.name} quantile lines` }),
+      ctx.plot(traces, { showlegend: true, legend: { title: { text: 'Quantile' } }, xaxis: { title: { text: SM.report.plotlyText(L.factor) } }, yaxis: { title: { text: SM.report.plotlyText(y.name) } }, margin: { l: 58, r: 12, t: 8, b: 44 } }, { width: 520, height: 340, title: `${y.name} quantile lines` }),
       ctx.code(codeOf(res, 'lines')),
       ctx.note(`The fitted quantiles of ${y.name} over ${L.factor} (the report's quantile drawn thicker) and the least squares line (dashed). Lines that fan out mean the spread of ${y.name} changes with ${L.factor}.`));
   }

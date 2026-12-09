@@ -25,7 +25,8 @@
 (function (root) {
   'use strict';
   const SM = root.SM;
-  const { el, fmt, PALETTE } = SM.util;
+  const { el, fmt, PALETTE, inches, int, rgba } = SM.util;
+  const { withCode, divergingScale } = SM.report;
 
   const MORE = { label: 'Multivariate Time Series', id: 'help-p-multits' };
   const DATE_KINDS = new Set(['date', 'datetime']);
@@ -39,7 +40,6 @@
   const DET_FOR = { '-1': 'n', 0: 'co', 1: 'colo' };
   const BAND = [['asym', 'Asymptotic'], ['mc', 'Monte Carlo'], ['none', 'None']];
 
-  const int = (v, d = 0) => (v == null || v === '' || !Number.isFinite(Number(v)) ? d : Math.round(Number(v)));
   const colorOf = (i) => PALETTE[((i % PALETTE.length) + PALETTE.length) % PALETTE.length];
   const dark = () => SM.util.themeColors().dark;
   /* The response lines and the eigenvalues: the report's blue, lighter on the dark theme. */
@@ -47,11 +47,6 @@
   /* Text from the table inside Plotly: its little HTML escaped, and %{ kept out of hover templates. */
   const esc = (s) => SM.report.plotlyText(s).replace(/%\{/g, '%\u200b{');
   const nan = (a) => (a || []).map((v) => (v == null ? NaN : v));
-  function rgba(hex, a) {
-    const h = hex.replace('#', '');
-    return `rgba(${parseInt(h.slice(0, 2), 16)}, ${parseInt(h.slice(2, 4), 16)}, ${parseInt(h.slice(4, 6), 16)}, ${a})`;
-  }
-  const divergingScale = () => (dark() ? [[0, '#5b9cf0'], [0.5, '#3a3431'], [1, '#e8604f']] : [[0, '#2f6ec7'], [0.5, '#f6f3f0'], [1, '#c0392b']]);
 
   /* ---- the graphs as matplotlib code -------------------------------------------
      Under each graph, Python that draws it with matplotlib from a CSV export of
@@ -60,7 +55,6 @@
      recipe, as the Time Series platform's are: lines, the place for the
      graph's size in the report, and parts an option keeps (Small Multiples).
      recipe() puts one together. */
-  const inches = (px) => String(Math.round(px) / 100);
   function recipe(parts, { flags = {}, size = null } = {}) {
     const on = (f) => (f.startsWith('!') ? !flags[f.slice(1)] : !!flags[f]);
     const out = [];
@@ -72,8 +66,6 @@
     return out.join('\n');
   }
   const graphCode = (ctx, parts, opts) => (parts && parts.length ? ctx.code(recipe(parts, opts)) : null);
-  // A graph with its code block under it, as one item of a row.
-  const withCode = (graph, code) => (code ? el('div', { class: 'mts-plotcode' }, graph, code) : graph);
   /* p-values: red below α, the deeper the smaller; neutral just above α, pale
      blue toward 1. A linear scale would paint p = 0.06 almost as red as 0. */
   function pScale(alpha) {
@@ -101,28 +93,8 @@
     return names.every((n, i) => n === ys[i].name) ? null : names;
   }
 
-  /* All the rows of this report's By group, excluded ones too: they go to
-     Python as missing values, so that the spacing of the series is kept, as
-     the Time Series platform sends them. The Local Data Filter still drops
-     rows. */
-  function groupRows(ctx) {
-    const t = ctx.table;
-    const where = ctx.where || [];
-    const cols = where.map((w) => t.col(w.column));
-    let all = [];
-    for (let r = 0; r < t.nrows; r++) {
-      let ok = true;
-      for (let k = 0; k < where.length; k++) if (!cols[k] || cols[k].values[r] !== where[k].value) { ok = false; break; }
-      if (ok) all.push(r);
-    }
-    if (ctx.report && typeof ctx.report.filterRows === 'function') all = ctx.report.filterRows(all);
-    const inc = new Set(ctx.rows);
-    const excluded = all.filter((r) => !inc.has(r));
-    return { rows: all.length === t.nrows ? null : all, excluded };
-  }
-
   function basePayload(ctx) {
-    const { rows, excluded } = groupRows(ctx);
+    const { rows, excluded } = SM.timeseries.groupRows(ctx);   // (the By group's rows, excluded ones too, as Time Series sends them)
     return {
       y: ctx.names('y'), time: ctx.name('time'), exog: ctx.names('exog'), rows, excluded,
       log: !!ctx.opt('log', false), diff: !!ctx.opt('diff', false),
@@ -982,7 +954,4 @@
       if (ctx.opt('coint', false)) await part(() => cointPart(ctx, base, S, p, box));
     },
   });
-
-  // For the tests.
-  SM.multits = Object.freeze({ groupRows, gridCells, stackDomains, orderNames });
 }(typeof self !== 'undefined' ? self : this));

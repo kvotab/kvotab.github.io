@@ -34,7 +34,7 @@
   'use strict';
   const SM = root.SM;
   if (!SM || !SM.util || !SM.report) return;
-  const { el, svg } = SM.util;
+  const { el, svg, escRe: esc } = SM.util;
 
   const COL = '‹column›';         // a level named after a column of the report
   const REP = '‹report›';         // the top red triangle every report has
@@ -65,7 +65,6 @@
   // a label compared loosely: case, an ellipsis and spaces aside
   const loose = (s) => fold(s).replace(/…|\.\.\./g, '').replace(/\s+/g, ' ').trim();
   const last = (a) => a[a.length - 1];
-  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
   // The words of an entry, for matching: its label (or e.match), its path, its text.
   function prep(e) {

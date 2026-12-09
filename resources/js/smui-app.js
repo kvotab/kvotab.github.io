@@ -157,16 +157,12 @@
     }
     record(t, label) {
       if (!t || t.nrows * Math.max(1, t.columns.length) > 4e6) return;
-      this.undoStack.push({ table: t, label, snap: t.snapshot() });
-      if (this.undoStack.length > 30) this.undoStack.shift();
-      this.redoStack = [];
+      this._push({ table: t, label, snap: t.snapshot() });
     }
 
     recordCells(t, label, cells) {
       if (!t || !cells.length) return;
-      this.undoStack.push({ table: t, label, cells: cells.map(([r, id]) => [r, id, t.col(id) ? t.col(id).values[r] : undefined]) });
-      if (this.undoStack.length > 30) this.undoStack.shift();
-      this.redoStack = [];
+      this._push({ table: t, label, cells: cells.map(([r, id]) => [r, id, t.col(id) ? t.col(id).values[r] : undefined]) });
     }
 
     _flip(from, to) {
@@ -511,7 +507,7 @@
             const r = await SM.engine.callBytes('datasets.read_file', { name: f.name }, await f.arrayBuffer());
             // a JMP table's scripts come as their JSL text (the table checks them)
             const scripts = (r.scripts || []).map((x) => ({ name: x.name, kind: 'jsl', jsl: x.jsl }));
-            const t = new SM.Table({ name: r.name, source: `from ${f.name}`, notes: r.note || '', scripts, columns: r.columns.map((c) => ({ ...c, values: c.values.map((v) => (v == null && c.dataType === 'numeric' ? NaN : v)) })) });
+            const t = new SM.Table({ name: r.name, source: `from ${f.name}`, notes: r.note || '', scripts, columns: SM.table.fromEngine(r.columns) });
             this.addTable(t);
             SM.ui.toast(`Opened ${f.name}: ${t.nrows} rows × ${t.columns.length} columns`);
             continue;
@@ -563,7 +559,7 @@
           b.disabled = true;
           try {
             const r = await SM.engine.call('datasets.load', { name: d.name });
-            const t = new SM.Table({ name: r.title || r.name, source: `statsmodels.datasets.${r.name}${r.source ? `. Source: ${r.source}` : ''}`, notes: [r.note, r.copyright ? `Copyright: ${r.copyright}` : ''].filter(Boolean).join(' '), columns: r.columns.map((c) => ({ ...c, values: c.values.map((v) => (v == null && c.dataType === 'numeric' ? NaN : v)) })) });
+            const t = new SM.Table({ name: r.title || r.name, source: `statsmodels.datasets.${r.name}${r.source ? `. Source: ${r.source}` : ''}`, notes: [r.note, r.copyright ? `Copyright: ${r.copyright}` : ''].filter(Boolean).join(' '), columns: SM.table.fromEngine(r.columns) });
             dlg.close();
             this.addTable(t);
           } catch (e) { b.disabled = false; SM.ui.toast(e.message, { error: true }); }
@@ -725,15 +721,9 @@
       ];
     }
 
-    menuTables() { return []; }
-
     menuRows() { return this.rowsMenuItems().map((it, i) => (it ? { order: it.order ?? (i + 1) * 10, ...it } : it)); }
 
     menuCols() { return this.colsMenuItems(); }
-
-    menuDOE() { return []; }
-    menuAnalyze() { return []; }
-    menuGraph() { return []; }
 
     menuHelp() {
       return [

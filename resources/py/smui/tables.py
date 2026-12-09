@@ -71,10 +71,6 @@ def _numeric(tid, name):
     return data.meta(tid, name).get('dataType') == 'numeric'
 
 
-def _categorical(tid, name):
-    return data.meta(tid, name).get('modelingType') in ('nominal', 'ordinal')
-
-
 _CLEAN = {}
 
 

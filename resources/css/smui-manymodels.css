@@ -35,10 +35,6 @@
 .sm-mm-actions { display: flex; flex-wrap: wrap; gap: 6px 8px; margin: 2px 0 8px; }
 .sm-mm-progress { font-style: italic; }
 
-/* ---- Decision Threshold: the threshold field ---------------------------------- */
-.sm-mm-cut { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 2px 0 8px; font-size: 12px; }
-.sm-mm-cut label { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); }
-
 /* ---- a wide table scrolls by itself on a narrow screen ------------------------ */
 .sm-mm-scroll { max-width: 100%; overflow-x: auto; overflow-y: hidden; }
 .sm-mm-scroll > table.sm-rt { margin-bottom: 8px; }

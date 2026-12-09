@@ -1,4 +1,6 @@
 """JSON out, and small helpers every analysis module uses."""
+import functools
+import hashlib
 import json
 import math
 import re
@@ -196,3 +198,140 @@ def dated_result(obj, columns, depth=0):
 def finite(x):
     x = np.asarray(x, dtype=float)
     return x[np.isfinite(x)]
+
+
+def thin(n, most):
+    """At most `most` of the indices 0 .. n-1, evenly spread, the first and
+    the last among them (the points of a long curve)."""
+    if n <= most:
+        return np.arange(n)
+    return np.unique(np.round(np.linspace(0, n - 1, most)).astype(int))
+
+
+# ---- levels and rows ----------------------------------------------------------
+
+def level_label(v):
+    """A level as the page shows it (2.0 as '2')."""
+    if isinstance(v, (float, np.floating)):
+        f = float(v)
+        return str(int(f)) if f.is_integer() else f'{f:.6g}'
+    return str(v)
+
+
+def rows_sig(rows):
+    """The rows a fit used, short, for the key a fitted model is remembered
+    under (models.model_key): 'all', or their count and a hash of them."""
+    if rows is None:
+        return 'all'
+    a = np.asarray(rows, dtype=np.int64)
+    return f'{len(a)}:{hashlib.blake2b(a.tobytes(), digest_size=10).hexdigest()}'
+
+
+# ---- the report's rows in its code ---------------------------------------------
+# The code reads the whole table as exported; these lines then keep the rows
+# the report used. Several platforms write their own (a date shown as a date in
+# the comment, a number column compared as a number, rows drawn with replacement).
+
+def lit(v):
+    """A value as a Python literal: 12.0 as 12, text quoted."""
+    if isinstance(v, (int, float, np.integer, np.floating)) and not isinstance(v, bool):
+        f = float(v)
+        return str(int(f)) if f.is_integer() and abs(f) < 1e15 else repr(f)
+    return json.dumps(str(v))
+
+
+def keep_lines(table, rows, where=None):
+    """After the code's head: the By group's rows (its where lines) and, of
+    those, the ones the report uses (excluded and filtered rows dropped)."""
+    from . import data
+    L = []
+    n = data.TABLES[table]['n'] if table in data.TABLES else 0
+    match = np.ones(n, dtype=bool)
+    for w in where or []:
+        v = data.raw(table, w['column'])
+        num = data.meta(table, w['column']).get('dataType') == 'numeric'
+        match &= (np.asarray(v, dtype=float) == float(w['value'])) if num else np.array([x == w['value'] for x in v], dtype=bool)
+        shown = w['value'] if isinstance(w['value'], str) else lit(w['value'])
+        # (a comment of one line: a name or level with a line break would end it and start code)
+        L.append(f'df = df[df[{json.dumps(w["column"])}] == {lit(w["value"])}]   # only the rows where {one_line(w["column"])} is {one_line(shown)}')
+    if rows is not None and n:
+        keep = np.zeros(n, dtype=bool)
+        keep[np.asarray(rows, dtype=int)] = True
+        drop = np.flatnonzero(match & ~keep).tolist()
+        if drop and not where and keep.sum() <= n / 2:
+            return [f'df = df.loc[{np.flatnonzero(keep).tolist()}]   # the rows of the report']
+        if drop:
+            L.append(f'df = df.drop(index={drop})   # the rows the report leaves out')
+    return L
+
+
+def rows_code(table, rows):
+    """The line that keeps the report's rows of the table as exported (a By
+    group, rows excluded or filtered out); none when it has every row."""
+    from . import data
+    if rows is None:
+        return []
+    n = data.TABLES[table]['n'] if table in data.TABLES else None
+    keep = [int(r) for r in rows]
+    if n is not None and len(keep) > n / 2:
+        drop = sorted(set(range(n)) - set(keep))
+        return [f'df = df.drop(index={drop})   # the rows the report leaves out'] if drop else []
+    return [f'df = df.loc[{keep}]   # the rows of the report']
+
+
+# ---- the page's sizes in a figure's code --------------------------------------
+PX = 0.72   # points per pixel: a figure at 100 pixels an inch
+
+
+def pt(px):
+    """A line width, marker size or font size in points from the page's pixels."""
+    return f'{px * PX:.3g}'
+
+
+def area(px):
+    """A marker's area in points² (matplotlib's s) from the page's diameter in pixels."""
+    return f'{(px * PX) ** 2:.3g}'
+
+
+# ---- code the report shows from the modules' own source -------------------------
+
+@functools.lru_cache(maxsize=None)
+def _source_text(path):
+    with open(path, encoding='utf-8') as fh:
+        return fh.read()
+
+
+def source_of(*fns):
+    """Functions as the code shows them: their source, two blank lines apart."""
+    import inspect
+    return '\n\n\n'.join(inspect.getsource(f).rstrip() for f in fns)
+
+
+def engine_text(path):
+    """A module's engine as the report shows it: its lines from '# ==== ENGINE'
+    up to '# ==== END OF ENGINE' (neural, partition and uplift)."""
+    text = _source_text(path)
+    return text[text.index('# ==== ENGINE'):text.index('# ==== END OF ENGINE')].rstrip() + '\n'
+
+
+def source_block(path, name):
+    """The lines of a module between '# >>> name' and '# <<< name' (the blocks
+    of code association and text show as they are in the file)."""
+    text = _source_text(path)
+    a = text.index(f'# >>> {name}\n') + len(f'# >>> {name}\n')
+    return text[a:text.index(f'# <<< {name}\n')].rstrip()
+
+
+def quiet_threadpoolctl():
+    """Pyodide 314's threadpoolctl calls a deprecated JsProxy method the
+    first time scikit-learn asks for its thread pools; its RuntimeWarning
+    says nothing about the analysis, so the controller is made once
+    without it (scikit-learn keeps it)."""
+    import warnings
+    try:
+        from sklearn.utils import parallel
+        with warnings.catch_warnings():
+            warnings.filterwarnings('ignore', message=r'JsProxy\.as_object_map', category=RuntimeWarning)
+            parallel._get_threadpool_controller()
+    except Exception:   # another scikit-learn: nothing to quiet
+        pass

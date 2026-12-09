@@ -48,7 +48,7 @@ from scipy import stats
 
 from . import data
 from .registry import api
-from .util import code_head
+from .util import code_head, pt as _pt
 
 DATE_KINDS = ('date', 'datetime')
 SEED = 20260926          # simulated prediction intervals: the same numbers every time
@@ -482,7 +482,6 @@ def _time_lines(S, name='t', of='y'):
 BASE, RED, MUTED, INK = '#2f6690', '#b0413e', '#5d6773', '#161b22'   # the report's points, fits, muted and text, light theme
 BAR_FILL, BAND = '#6f93b8', '#2f6ec7'   # the diagnostics charts' bars and ±2 standard error marks (smui-timeseries.css)
 REGIMES = ['#2a78d6', '#eb6834', '#1baf7a']   # the regimes, light theme (smui-p-timeseries.js)
-PT = 0.72   # points per pixel, at 100 pixels an inch
 SIZE, COLOR = {'set': 'size'}, {'set': 'color'}
 J = json.dumps
 DIAG_IMPORT = 'from statsmodels.tsa.stattools import acf, levinson_durbin'
@@ -509,11 +508,6 @@ def assemble(parts, flags=None, size=None, color=None):
         elif all(on(f) for f in p.get('if', [])) and p.get('lines'):
             out.append(assemble(p['lines'], flags, size, color))
     return '\n'.join(out)
-
-
-def _pt(px):
-    """A width or a marker size of the page, in pixels, in points."""
-    return f'{px * PT:.3g}'
 
 
 def _when(flags, *lines):

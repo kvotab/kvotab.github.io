@@ -45,7 +45,6 @@ continuous columns centred in crossings and powers at the mean of their
 observed values, the same for every imputation and for the complete-case
 fit that the report sets beside the pooled one.
 """
-import hashlib
 import json
 import math
 import time
@@ -57,8 +56,9 @@ import statsmodels.api as sm
 from scipy import stats
 
 from . import data, models
+from .mediation import _family, _family_code, _g, _num, _text   # (as Mediation has them: levels as the page shows them, the GLM families)
 from .registry import api
-from .util import code_head, col
+from .util import code_head, col, pt as _pt, rows_sig
 from .util import table as rtable
 
 J = json.dumps
@@ -71,46 +71,6 @@ MAX_LEVELS = 30   # a categorical column with more is a label, not a predictor
 
 class UserError(ValueError):
     """A problem with the roles or the data, said in words for the report."""
-
-
-def _rows_sig(rows):
-    if rows is None:
-        return 'all'
-    a = np.asarray(rows, dtype=np.int64)
-    return f'{len(a)}:{hashlib.blake2b(a.tobytes(), digest_size=10).hexdigest()}'
-
-
-def _num(v):
-    if isinstance(v, (np.integer,)):
-        return int(v)
-    if isinstance(v, (np.floating, float)):
-        f = float(v)
-        return int(f) if f.is_integer() and abs(f) < 1e15 else f
-    return v
-
-
-def _text(v):
-    v = _num(v)
-    return f'{v:.6g}' if isinstance(v, float) else str(v)
-
-
-def _g(x):
-    return f'{float(x):.6g}'
-
-
-def _family(kind):
-    if kind == 'logit':
-        return sm.families.Binomial()
-    if kind == 'probit':
-        return sm.families.Binomial(link=sm.families.links.Probit())
-    if kind == 'poisson':
-        return sm.families.Poisson()
-    return None
-
-
-def _family_code(kind):
-    return {'logit': 'sm.families.Binomial()', 'probit': 'sm.families.Binomial(link=sm.families.links.Probit())',
-            'poisson': 'sm.families.Poisson()'}.get(kind)
 
 
 # ---- the frame ------------------------------------------------------------------------------------------
@@ -435,7 +395,7 @@ def fit(table, columns, rows=None, response=None, effects=None, model=None, meth
     seed = int(seed if seed is not None else 1) % (2 ** 32)
     A = _analysis(response, effects, kind, d, info) if response else None
     miss_cols = [c for c in used if d[info['alias'][c]].isna().any()]
-    key = models.model_key('mi', table, data.version(table), _rows_sig(rows), used, response, effects, kind, method, m, burnin, skip, seed)
+    key = models.model_key('mi', table, data.version(table), rows_sig(rows), used, response, effects, kind, method, m, burnin, skip, seed)
     hit = models.recall(key)
     cached = hit is not None
     if hit is None:
@@ -679,11 +639,6 @@ def _cc_code(A, info, alpha):
 # keep what the graph shows. The page sends what it chose (the bins, the
 # level names); mi.plot_code writes the code of one graph.
 OBS, IMP, TEXT, MUTED, SURFACE = '#2e6fba', '#b8406e', '#161b22', '#5d6773', '#f8f9fb'
-PX = 0.72   # points per pixel: a figure at 100 pixels an inch
-
-
-def _pt(px):
-    return f'{px * PX:.3g}'
 
 
 def _cycle_lines(info, used, d, column, method, m, burnin, skip, keep_means):

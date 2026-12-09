@@ -34,13 +34,13 @@ file, so that it computes the report's numbers exactly.
 """
 import json
 import math
-import os
 from itertools import combinations
 
 import numpy as np
 
 from . import data
 from .registry import api
+from .util import source_block
 
 BASE = '#2f6690'   # the points' colour, light theme
 ALGORITHMS = {'apriori': 'Apriori', 'fpgrowth': 'FP-growth'}
@@ -380,17 +380,9 @@ def _mined(table, rows, items, id_col, freq, delimiter, S):
 # the code under the report
 # ---------------------------------------------------------------------------
 
-_SOURCE = None
-
-
 def _block(name):
     """The lines between '# >>> name' and '# <<< name' in this file."""
-    global _SOURCE
-    if _SOURCE is None:
-        with open(os.path.abspath(__file__), encoding='utf-8') as f:
-            _SOURCE = f.read()
-    a = _SOURCE.index(f'# >>> {name}\n') + len(f'# >>> {name}\n')
-    return _SOURCE[a:_SOURCE.index(f'# <<< {name}\n')].rstrip()
+    return source_block(__file__, name)
 
 
 def _py(v):

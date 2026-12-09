@@ -29,7 +29,6 @@
   const { el, fmt } = SM.util;
   const T = (v) => SM.report.plotlyText(v);
   const MORE = { label: 'Test Calculators', id: 'help-p-calculators' };
-  const W = (w) => Math.max(240, Math.min(w, (root.innerWidth || 1200) - 110));
 
   const KIND = { means: 'Two Means', props: 'Two Proportions' };
   const TITLE = { means: 'Hypothesis Test for Two Means', props: 'Hypothesis Test for Two Proportions' };
@@ -284,9 +283,9 @@
     const shapes = [...c.crit.map((x) => ({ type: 'line', x0: x, x1: x, yref: 'paper', y0: 0, y1: 1, line: { color: crit, width: 1, dash: 'dash' } })),
       { type: 'line', x0: c.stat, x1: c.stat, yref: 'paper', y0: 0, y1: 1, line: { color: th.muted, width: 1.4 } }];
     const title = `${res.name}: ${c.label}`;
-    return SM.predict.withCode(ctx.plot(traces, { margin: { l: 50, r: 10, t: 28, b: 42 }, title: { text: T(title), font: { size: 12 } }, shapes,
+    return SM.report.withCode(ctx.plot(traces, { margin: { l: 50, r: 10, t: 28, b: 42 }, title: { text: T(title), font: { size: 12 } }, shapes,
       xaxis: { title: { text: c.label }, range: [-c.half, c.half] }, yaxis: { title: { text: 'Density' }, rangemode: 'tozero' } },
-    { width: W(420), height: 280, title, select: false }), ctx.code(res.plot_code));
+    { width: 420, height: 280, title, select: false }), ctx.code(res.plot_code));
   }
 
   /* ---- Multiple Tests ------------------------------------------------------------------------- */

@@ -44,7 +44,6 @@
   /* A colour per model, the same in every graph (compare.py's COLORS in the code); the Model Average in the text's colour. */
   const LIGHT = ['#2f6690', '#c46a12', '#3a7d44', '#b0413e', '#6c5b7b', '#1a8a78', '#8f7600', '#8c564b', '#b8428f', '#666666', '#107f8f', '#7b5bb5'];
   const DARK = ['#6fa3d6', '#f0a050', '#6fbf73', '#e87c73', '#b39ddb', '#4fd1b8', '#e0c040', '#c9a084', '#f08fc8', '#b8b8b8', '#5fd4e8', '#a58ae6'];
-  const W = (w) => Math.max(240, Math.min(w, (root.innerWidth || 1200) - 110));
   const wide = (node) => el('div', { class: 'sm-mc-scroll' }, node);
 
   function colorsOf(models) {
@@ -63,8 +62,8 @@
   function legendFor(n) {
     const narrow = (root.innerWidth || 1200) < 760;
     return narrow
-      ? { legend: { orientation: 'h', x: 0, y: -0.22, yanchor: 'top', font: { size: 9.5 } }, width: W(360), height: 330 + 17 * Math.ceil(n / 2), bottom: 44 }
-      : { legend: { font: { size: 9.5 }, x: 1.02, y: 1, xanchor: 'left' }, width: W(480), height: 330, bottom: 42 };
+      ? { legend: { orientation: 'h', x: 0, y: -0.22, yanchor: 'top', font: { size: 9.5 } }, width: 360, height: 330 + 17 * Math.ceil(n / 2), bottom: 44 }
+      : { legend: { font: { size: 9.5 }, x: 1.02, y: 1, xanchor: 'left' }, width: 480, height: 330, bottom: 42 };
   }
 
   /* ======================================================================
@@ -167,7 +166,7 @@
   /* With Y, Predictors empty, the columns of saved predictions of Y, as JMP finds its prediction formula columns. */
   function findPredictors(t, y, skip) {
     if (!y) return [];
-    const esc = y.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const esc = SM.util.escRe(y.name);
     const names = new RegExp(`(^|\\s)${esc}(\\s|$)`);
     const out = [];
     for (const c of t.columns) {
@@ -228,7 +227,6 @@
   }
 
   const hasGains = (r) => Object.values(r.lift || {}).some((cs) => cs.some((c) => Array.isArray(c.gains)));
-  const groupName = (S, gi) => { const g = S.r.groups[gi]; return g == null ? 'All rows' : g; };
   const groupIdx = (S) => S.r.groups.map((_, i) => i);
   const modelOf = (S, key) => S.r.models.find((m) => m.key === key);
 

@@ -26,7 +26,8 @@
 (function (root) {
   'use strict';
   const SM = root.SM;
-  const { el, fmt, PALETTE } = SM.util;
+  const { el, fmt, PALETTE, pyNum, inches } = SM.util;
+  const { withCode, rowLabels } = SM.report;
   const T = (v) => SM.report.plotlyText(v);
   const MORE = { label: 'Normal Mixtures', id: 'help-p-mixtures' };
   const COVS = [['full', 'Full'], ['diag', 'Diagonal'], ['tied', 'Tied'], ['spherical', 'Spherical']];
@@ -64,11 +65,8 @@
      (res.criteria_code). The profiler is interactive and has no code. */
   const J = JSON.stringify;
   const pyList = (a) => `[${a.map((v) => J(v)).join(', ')}]`;   // a list as Python writes it
-  const pyNum = (v) => (Number.isFinite(v) ? String(v) : Number.isNaN(v) ? 'float("nan")' : v > 0 ? 'float("inf")' : '-float("inf")');
-  const inches = (px) => String(Math.round(px) / 100);
   const area = (px) => Math.round(100 * (px * 0.72) ** 2) / 100;   // a marker's diameter in pixels as matplotlib's area in points²
   const INK = '#161b22', MUTED_INK = '#5d6773', ZERO = '#dbe0e6';
-  const withCode = (graph, code) => (code ? el('div', { class: 'sm-mix-plotcode' }, graph, code) : graph);
   const paletteLines = (f, out) => [`palette = ${pyList(Array.from({ length: f.k + (out ? 1 : 0) }, (_, c) => colorOf(c, f.k, out)))}   # each cluster's colour${out ? ' (grey: the outlier cluster, last)' : ''}`,
     'color = [palette[c] for c in cluster]   # each row in its most likely cluster\'s colour'];
   const ellipseLines = (level) => [`level = ${pyNum(level)}   # Ellipse Coverage`,
@@ -154,11 +152,6 @@
       legendRight ? 'ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1), frameon=False, fontsize=7.5)' : 'fig.legend(loc="outside lower center", ncols=4, frameon=False, fontsize=7.5)',
       `ax.set_title(${J(title)})`, 'plt.show()');
     return L.join('\n');
-  }
-
-  function rowLabels(ctx, rows) {
-    const lab = ctx.table ? ctx.table.labelColumn() : null;
-    return rows.map((r) => (lab && !SM.table.isMissing(lab.values[r]) ? `${T(SM.grid.cellText(lab, lab.values[r]))} (row ${r + 1})` : `row ${r + 1}`));
   }
 
   /* Points of the ellipse (x − μ)ᵀ Σ⁻¹ (x − μ) = χ²₂(level) from a 2 × 2

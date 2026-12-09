@@ -75,7 +75,3 @@
   .sm-biv-group.is-rows > .sm-ob { flex-basis: 100%; }
   .sm-biv-map { max-width: 100%; }
 }
-
-/* A graph with its Python code under it, as one item of a row of graphs: the
-   code opens below the graph and the row makes room for it. */
-.sm-biv-plotcode { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; max-width: 100%; }

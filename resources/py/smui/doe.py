@@ -42,7 +42,7 @@ from scipy.stats import qmc
 
 from . import data
 from .registry import api
-from .util import code_head, col, one_line, table as rtable
+from .util import code_head, col, keep_lines, lit, one_line, table as rtable
 
 # ---------------------------------------------------------------------------
 # Common pieces
@@ -1228,7 +1228,7 @@ def evaluate(table, factors, rows=None, model='main', alpha=0.05, rmse=1.0, coef
     out['profile'] = prof
     E = _EvalCode(table, rows, where, table_name, fs, coding, model, terms, alias_terms, names, names2, (wp, eta) if split is not None else None)
     out['code'] = E.diagnostics(alpha, rmse, coefficient, df_e, corners is not None)
-    out['plot_code'] = _dated({'profile': [E.profile(f) for f in fs], 'fds': E.fds(), 'colormap': E.colormap(len(names) - 1)}, table)
+    out['plot_code'] = {'profile': [E.profile(f) for f in fs], 'fds': E.fds(), 'colormap': E.colormap(len(names) - 1)}
     return out
 
 
@@ -1240,55 +1240,6 @@ def evaluate(table, factors, rows=None, model='main', alpha=0.05, rmse=1.0, coef
 MODEL_LABELS = {'main': 'Main Effects', '2fi': 'Main Effects and Two-Factor Interactions', 'rsm': 'Response Surface (with squares)', 'full': 'Full Factorial'}
 BASE, TEXT, MUTED = '#2f6690', '#161b22', '#5d6773'
 J = json.dumps
-
-
-def _dated(obj, table):
-    """Code that reads the table's CSV (a string, or the strings of a list
-    or dict) with the line that turns each date column it names back into
-    the page's number, as dispatch does for the keys code and *_code."""
-    from .util import date_columns, dated_code
-    cols = date_columns(table)
-    if not cols:
-        return obj
-    if isinstance(obj, str):
-        return dated_code(obj, cols)
-    if isinstance(obj, list):
-        return [_dated(v, table) for v in obj]
-    if isinstance(obj, dict):
-        return {k: _dated(v, table) for k, v in obj.items()}
-    return obj
-
-
-def _lit(v):
-    """A value as a Python literal: 12.0 as 12, text quoted."""
-    if isinstance(v, (int, float, np.integer, np.floating)) and not isinstance(v, bool):
-        f = float(v)
-        return str(int(f)) if f.is_integer() and abs(f) < 1e15 else repr(f)
-    return J(str(v))
-
-
-def _keep_lines(table, rows, where=None):
-    """After the code's head: the By group's rows (its where lines) and, of
-    those, the ones the report uses (excluded and filtered rows dropped)."""
-    L = []
-    n = data.TABLES[table]['n'] if table in data.TABLES else 0
-    match = np.ones(n, dtype=bool)
-    for w in where or []:
-        v = data.raw(table, w['column'])
-        num = data.meta(table, w['column']).get('dataType') == 'numeric'
-        match &= (np.asarray(v, dtype=float) == float(w['value'])) if num else np.array([x == w['value'] for x in v], dtype=bool)
-        shown = w['value'] if isinstance(w['value'], str) else _lit(w['value'])
-        # (a comment of one line: a name or level with a line break would end it and start code)
-        L.append(f'df = df[df[{J(w["column"])}] == {_lit(w["value"])}]   # only the rows where {one_line(w["column"])} is {one_line(shown)}')
-    if rows is not None and n:
-        keep = np.zeros(n, dtype=bool)
-        keep[np.asarray(rows, dtype=int)] = True
-        drop = np.flatnonzero(match & ~keep).tolist()
-        if drop and not where and keep.sum() <= n / 2:
-            return [f'df = df.loc[{np.flatnonzero(keep).tolist()}]   # the rows of the report']
-        if drop:
-            L.append(f'df = df.drop(index={drop})   # the rows the report leaves out')
-    return L
 
 
 class _EvalCode:
@@ -1306,7 +1257,7 @@ class _EvalCode:
     def design(self, imports=()):
         """The head, the report's runs, the coding, the model matrix X and V."""
         fs = self.fs
-        L = [code_head(self.table_name, ['import itertools', *imports])] + _keep_lines(self.table, self.rows, self.where)
+        L = [code_head(self.table_name, ['import itertools', *imports])] + keep_lines(self.table, self.rows, self.where)
         L.append(f'factors = {J([f["name"] for f in fs])}')
         if self.split:
             L.append(f'd = df[factors + [{J(self.split[0])}]].dropna()   # the runs with every factor and a whole plot')
@@ -1319,7 +1270,7 @@ class _EvalCode:
             for f in cont:
                 nm = J(f['name'])
                 if f['name'] in self.coding:
-                    L.append(f'    {nm}: ({_lit(f["low"])}, {_lit(f["high"])}),   # from its column notes (Coding [low, high])')
+                    L.append(f'    {nm}: ({lit(f["low"])}, {lit(f["high"])}),   # from its column notes (Coding [low, high])')
                 else:
                     L.append(f'    {nm}: (d[{nm}].min(), d[{nm}].max()),   # the data\'s range (its notes give no coding)')
             L.append('}')

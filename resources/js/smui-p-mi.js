@@ -20,6 +20,7 @@
   'use strict';
   const SM = root.SM;
   const { el, fmt } = SM.util;
+  const { withCode } = SM.report;
   const { isMissing } = SM.table;
 
   const MORE = { label: 'Multiple Imputation', id: 'help-p-mi' };
@@ -27,8 +28,6 @@
   const METHOD_TEXT = { mice: 'MICE: chained equations, predictive mean matching', bayes: 'Bayesian Gaussian: a multivariate normal, Gibbs sampler' };
   const DEFAULTS = { mice: [10, 3], bayes: [100, 10] };   // statsmodels' burn-in and skip
   const MODELS = [['ols', 'Least Squares'], ['logit', 'Logistic'], ['probit', 'Probit'], ['poisson', 'Poisson']];
-  const MODEL_LABEL = Object.fromEntries(MODELS);
-  const W = (w) => Math.max(260, Math.min(w, (root.innerWidth || 1200) - 110));
   const esc = (s) => SM.report.plotlyText(s);
   const slot = (key) => (typeof KvotInfo !== 'undefined' ? KvotInfo.slot(key) : null);
 
@@ -46,18 +45,11 @@
   const effectKey = (cols) => cols.map((c) => c.id).sort().join('|');
   const serialize = (cols) => ({ cols: cols.map((c) => c.id), names: cols.map((c) => c.name) });
 
-  function findCol(t, id, name) {
-    const byId = t.columns.find((c) => c.id === id) || null;
-    if (byId && (!name || byId.name === name)) return byId;
-    const byName = name ? t.columns.find((c) => c.name === name) : null;
-    return byName || byId;
-  }
-
   function effectsFrom(list, t, byName = false) {
     const out = [];
     for (const e of list || []) {
       const names = e.names || [];
-      const cols = (e.cols || names).map((id, i) => (byName ? t.col(names[i] || id) : findCol(t, id, names[i])));
+      const cols = (e.cols || names).map((id, i) => (byName ? t.col(names[i] || id) : SM.fitmodel.findCol(t, id, names[i])));
       if (cols.length && cols.every(Boolean)) out.push(cols);
     }
     return out;
@@ -83,7 +75,6 @@
      up as the report's code sets them up (the same seed: the same draws),
      from what the page chose (the bins, the level names). A headless run
      (Bootstrap) draws no graphs and asks for none. */
-  const withCode = (ctx, graph, code) => (code ? el('div', { class: 'sm-mi-plotcode' }, graph, ctx.code(code)) : graph);
   async function plotCode(ctx, kind, plot) {
     if (ctx.headless) return null;
     const r = await ctx.call('mi.plot_code', { ...payloadOf(ctx), kind, plot });
@@ -158,7 +149,7 @@
       traces.push(pt(r, 1, `Pooled (${res.m} imputations)`, C.obs, 'circle', i === 0));
       if (c) traces.push(pt(c, 0, 'Complete cases', C.imp, 'square', i === 0));
     });
-    return ctx.plot(traces, layout, { width: W(520), height: h, title: 'pooled and complete-case estimates', select: false });
+    return ctx.plot(traces, layout, { width: 520, height: h, title: 'pooled and complete-case estimates', select: false });
   }
 
   async function pooledOutline(ctx, res) {
@@ -171,7 +162,7 @@
     const pooled = ctx.rt(A.pooled, { caption: `Pooled over ${res.m} imputations (Rubin's rules)`, sortable: false, key: 'pooled', name: 'Pooled Estimates' });
     const cc = showCC ? ctx.rt(A.cc, { caption: `Complete cases only (${A.n_cc} rows)`, sortable: false, key: 'cc', name: 'Complete-Case Fit' }) : null;
     ob.add(ctx.row(el('div', { class: 'sm-mi-table' }, pooled), cc ? el('div', { class: 'sm-mi-table' }, cc) : null));
-    if (showCC && ctx.opt('compare', true)) ob.add(el('div', { class: 'sm-mi-scroll' }, withCode(ctx, comparePlot(ctx, res), await plotCode(ctx, 'compare', { cc: true }))));
+    if (showCC && ctx.opt('compare', true)) ob.add(el('div', { class: 'sm-mi-scroll' }, withCode(comparePlot(ctx, res), ctx.code(await plotCode(ctx, 'compare', { cc: true })))));
     const notes = [
       `Rubin's rules: the estimate is the mean of the ${res.m} imputations' estimates; its variance is W + (1 + 1/m) B, W the mean of their variances (within) and B the variance of their estimates (between). FMI, the fraction of missing information, is statsmodels' (1 + 1/m) B / T (R's mice calls it lambda). z tests and normal intervals, as statsmodels pools; the right-click Columns menu adds W, B and T, the relative increase in variance, the Barnard–Rubin degrees of freedom with their t test and R mice's FMI.`,
       A.cc ? `The complete-case fit uses only the ${A.n_cc} rows with every model column observed. It is unbiased when missingness depends on the covariates alone; when it depends on the response (or on anything else that the imputation uses), the complete cases are a skewed sample and the two fits part.` : null,
@@ -211,7 +202,7 @@
     return ctx.plot([trace(O, so, 'Observed', C.obs, obs.length), trace(I, si, 'Imputed', C.imp, drawn.length)], {
       barmode: 'overlay', bargap: 0, showlegend: true, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' },
       xaxis: { title: { text: esc(c.name) }, range: [b.start, b.end] }, yaxis: { title: { text: 'Density' }, rangemode: 'tozero' }, margin: { l: 56, r: 10, t: 30, b: 42 },
-    }, { width: W(400), height: 270, title: `${c.name} observed and imputed` });
+    }, { width: 400, height: 270, title: `${c.name} observed and imputed` });
   }
 
   function levelPlot(ctx, res, imp, c) {
@@ -230,7 +221,7 @@
     return ctx.plot([trace(obsM, no, 'Observed', C.obs, -0.4), trace(impM, ni, 'Imputed', C.imp, 0.02)], {
       showlegend: true, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' }, xaxis: { type: 'category', title: { text: esc(c.name) } },
       yaxis: { title: { text: 'Proportion' }, rangemode: 'tozero' }, margin: { l: 56, r: 10, t: 30, b: 42 },
-    }, { width: W(340), height: 270, title: `${c.name} observed and imputed levels` });
+    }, { width: 340, height: 270, title: `${c.name} observed and imputed levels` });
   }
 
   function tracePlot(ctx, res, imp, c) {
@@ -252,7 +243,7 @@
       annotations: [{ xref: 'paper', yref: 'y', x: 1, y: om, xanchor: 'right', yanchor: 'bottom', showarrow: false, text: `observed mean ${fmt(om, { sig: 4 })}`, font: { size: 10, color: C.muted } },
         ...(res.trace.burnin > 0 ? [{ xref: 'x', yref: 'paper', x: 1, y: 1, xanchor: 'left', yanchor: 'top', showarrow: false, text: 'burn-in', font: { size: 10, color: C.muted } }] : [])],
       xaxis: { title: { text: 'Cycle' }, range: [0.5, Math.max(2, means.length) + 0.5] }, yaxis: { title: { text: `Mean of imputed ${esc(c.name)}${cat ? ' (codes)' : ''}` } }, margin: { l: 60, r: 10, t: 30, b: 42 },
-    }, { width: W(430), height: 270, title: `${c.name} trace`, select: false });
+    }, { width: 430, height: 270, title: `${c.name} trace`, select: false });
   }
 
   async function diagnosticsOutline(ctx, res) {
@@ -271,9 +262,9 @@
         const cat = res.kinds[imp.column] === 'categorical';
         const code = cat ? await plotCode(ctx, 'levels', { column: imp.column, labels: (res.levels[imp.column] || []).map((v) => SM.grid.cellText(c, v)) })
           : await plotCode(ctx, 'observed', { column: imp.column, bins: densityData(res, imp, c).b });
-        plots.push(withCode(ctx, cat ? levelPlot(ctx, res, imp, c) : densityPlot(ctx, res, imp, c), code));
+        plots.push(withCode(cat ? levelPlot(ctx, res, imp, c) : densityPlot(ctx, res, imp, c), ctx.code(code)));
       }
-      if (ctx.opt('miTrace', true, sc)) plots.push(withCode(ctx, tracePlot(ctx, res, imp, c), await plotCode(ctx, 'trace', { column: imp.column })));
+      if (ctx.opt('miTrace', true, sc)) plots.push(withCode(tracePlot(ctx, res, imp, c), ctx.code(await plotCode(ctx, 'trace', { column: imp.column }))));
       if (plots.length) sub.add(ctx.row(...plots));
     }
     ob.add(ctx.note(`Left, the observed values of each column and its imputed ones (all ${res.m} imputations together), as densities (proportions of the levels for a categorical column); click a bar to select its rows. Imputed values that sit where the observed are rare can be right (the data are missing at random, not completely at random) or a sign of a poor imputation model. Right, the mean of the imputed values after every cycle of the imputer: after the shaded burn-in it should wander around a level with no trend; the dots are the cycles whose values became the imputations.`));

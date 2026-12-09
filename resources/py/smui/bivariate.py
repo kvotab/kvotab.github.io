@@ -981,7 +981,6 @@ def fit_special(table, y, x, ytr='none', xtr='none', degree=1, intercept=None, s
     if dropped:
         notes.append(f'{dropped} rows outside the domain of the transformations are left out.')
     fixed = {}
-    target = yt.copy()
     if intercept is not None and slope is not None:
         fixed = {'Intercept': float(intercept), xlab: float(slope)}
         pred_t = intercept + slope * xt

@@ -37,7 +37,6 @@
   const T = (v) => SM.report.plotlyText(v);
   const MORE = { label: 'Partition', id: 'help-p-partition' };
   const SETS = ['Training', 'Validation', 'Test'];
-  const W = (w) => Math.max(260, Math.min(w, (root.innerWidth || 1200) - 110));
   const f4 = (v) => (v == null || !Number.isFinite(v) ? '.' : v.toFixed(4));
   /* A report table in a box of its own that scrolls sideways on a phone. */
   const wide = (tbl) => el('div', { class: 'sm-part-scroll' }, tbl);
@@ -97,9 +96,17 @@
 
   /* ---- the render's state: rows by leaf and node ------------------------------------------------------ */
   function state(ctx, res, base) {
+    return indexLeaves({ ctx, res, base, F: fns(ctx), cat: res.kind === 'categorical', cart: res.method === 'cart', by: new Map(res.nodes.map((nd) => [nd.path, nd])), plots: (res.fit && res.fit.plots) || {} });
+  }
+
+  /* A state's rows by leaf (Uplift's too): every row, the training rows and
+     their places in res.assign; S.rowsOf(node, train), the rows of a node's
+     leaves; and S.cand, the node Candidates shows: the one picked, else the
+     leaf the next split takes. */
+  function indexLeaves(S) {
+    const { ctx, res } = S;
     const a = res.assign;
     const nl = res.leaves.length;
-    const S = { ctx, res, base, F: fns(ctx), cat: res.kind === 'categorical', cart: res.method === 'cart', by: new Map(res.nodes.map((nd) => [nd.path, nd])), plots: (res.fit && res.fit.plots) || {} };
     S.leafAll = Array.from({ length: nl }, () => []);
     S.leafTrain = Array.from({ length: nl }, () => []);
     S.leafIdx = Array.from({ length: nl }, () => []);
@@ -108,7 +115,6 @@
       if (a.set[i] === 0) { S.leafTrain[a.leaf[i]].push(a.rows[i]); S.leafIdx[a.leaf[i]].push(i); }
     }
     S.rowsOf = (nd, train = false) => { const out = []; for (let l = nd.lo; l <= nd.hi; l++) for (const r of (train ? S.leafTrain[l] : S.leafAll[l])) out.push(r); return out; };
-    // the node Candidates shows: the one picked, else the leaf the next split takes
     const picked = ctx.opt('candNode', null, scopeOf(ctx));
     S.cand = picked != null && S.by.has(picked) ? picked : nextLeaf(res);
     return S;
@@ -146,8 +152,8 @@
     const o = (k, d) => ctx.opt(k, d);
     // the graph and the small tree view
     const top = [];
-    if (o('showGraph', true)) top.push(SM.predict.withCode(partitionGraph(ctx, S), blockOf(ctx, S, 'partition')));
-    if (o('smallTree', false)) top.push(SM.predict.withCode(treeBox(ctx, S, true), blockOf(ctx, S, 'small')));
+    if (o('showGraph', true)) top.push(SM.report.withCode(partitionGraph(ctx, S), blockOf(ctx, S, 'partition')));
+    if (o('smallTree', false)) top.push(SM.report.withCode(treeBox(ctx, S, true), blockOf(ctx, S, 'small')));
     if (top.length) box.append(ctx.row(...top));
     box.append(buttons(ctx, S));
     box.append(summaryTable(ctx, S));
@@ -279,7 +285,7 @@
       margin: { l: 56, r: 10, t: S.cat ? 26 : 8, b: 40 },
       xaxis: { range: [0, 1], showgrid: false, zeroline: false, title: { text: 'Leaves (the Leaf Report\'s numbers)' }, ...ticks },
       yaxis: S.cat ? { range: [0, 1], title: { text: `${res.y}: rate` } } : { title: { text: res.y }, zeroline: false },
-    }, { width: W(560), height: 300, title: `Partition of ${res.y}` });
+    }, { width: 560, height: 300, title: `Partition of ${res.y}` });
   }
 
   /* ======================================================================
@@ -592,7 +598,7 @@
       shapes.push({ type: 'line', xref: 'x', yref: 'paper', x0: res.go.best, x1: res.go.best, y0: 0, y1: 1, line: { color: SM.util.themeColors().muted, width: 1, dash: 'dash' } });
     }
     const legend = sets.length > 1 || cv;
-    const rsq = SM.predict.withCode(ctx.plot(traces, { showlegend: legend, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' }, shapes, margin: { l: 56, r: 12, t: legend ? 26 : 8, b: 42 }, xaxis: { title: { text: 'Number of Splits' }, rangemode: 'tozero' }, yaxis: { title: { text: yTitle || (S.cat ? 'Entropy RSquare' : 'RSquare') } } }, { width: W(460), height: 280, title: 'Split history', select: false }), blockOf(ctx, S, 'history'));
+    const rsq = SM.report.withCode(ctx.plot(traces, { showlegend: legend, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' }, shapes, margin: { l: 56, r: 12, t: legend ? 26 : 8, b: 42 }, xaxis: { title: { text: 'Number of Splits' }, rangemode: 'tozero' }, yaxis: { title: { text: yTitle || (S.cat ? 'Entropy RSquare' : 'RSquare') } } }, { width: 460, height: 280, title: 'Split history', select: false }), blockOf(ctx, S, 'history'));
     ob.add(ctx.row(rsq, aiccGraph(ctx, S)),
       ctx.note(`${yTitle || (S.cat ? 'The entropy RSquare' : 'RSquare')} of each set after each split of the tree, in the order the splits were made, and the training rows' AICc (the smallest marked).${res.go ? ` Go looked ${res.go.trace.length - 1} splits past ${res.go.start} (dotted) and kept ${res.go.best}, the best ${cv ? `RSquare crossvalidated by the ${res.go.folds} folds (each fold predicted by a tree grown on the others, split for split)` : 'validation RSquare'}: the next 10 splits did not beat it.` : ''}${sets.length > 1 ? ' A validation curve that turns down while the training curve still rises is the tree learning noise.' : ' Without validation rows, the smallest AICc is one guide to how many splits the data support.'}`));
     // the numbers of the graphs: a line per number of splits
@@ -611,7 +617,7 @@
     const at = hist.find((h) => h.aicc === best);
     const traces = [{ type: 'scatter', mode: 'lines+markers', x: hist.map((h) => h.splits), y: hist.map((h) => h.aicc), name: 'AICc', line: { color: SM.report.BASE, width: 1.8 }, marker: { size: 5, color: SM.report.BASE }, hovertemplate: '%{x} splits: AICc %{y:.6g}<extra></extra>', showlegend: false },
       { type: 'scatter', mode: 'markers', x: [at.splits], y: [at.aicc], marker: { size: 10, symbol: 'diamond', color: fitColor() }, hovertemplate: `the smallest AICc: ${at.splits} splits<extra></extra>`, showlegend: false }];
-    return SM.predict.withCode(ctx.plot(traces, { margin: { l: 64, r: 12, t: 8, b: 42 }, xaxis: { title: { text: 'Number of Splits' }, rangemode: 'tozero' }, yaxis: { title: { text: 'AICc' } } }, { width: W(460), height: 260, title: 'AICc by number of splits', select: false }), blockOf(ctx, S, 'aicc'));
+    return SM.report.withCode(ctx.plot(traces, { margin: { l: 64, r: 12, t: 8, b: 42 }, xaxis: { title: { text: 'Number of Splits' }, rangemode: 'tozero' }, yaxis: { title: { text: 'AICc' } } }, { width: 460, height: 260, title: 'AICc by number of splits', select: false }), blockOf(ctx, S, 'aicc'));
   }
 
   /* ======================================================================
@@ -627,8 +633,8 @@
       const rows = res.leaves.map((lf) => ({ leaf: lf.number, label: lf.label, rule: lf.rule || lf.label, mean: lf.mean, sd: lf.sd, count: lf.count }));
       const t = ctx.rt({ columns: [{ key: 'leaf', label: 'Leaf', fmt: 'int' }, { key: 'label', label: 'Leaf Label', fmt: 'text' }, RULE, { key: 'mean', label: 'Mean' }, { key: 'sd', label: 'Std Dev', hidden: true }, { key: 'count', label: 'Count', fmt: 'int' }], rows }, { key: 'leafreport', caption: 'Response Means' });
       const bars = ctx.plot([{ type: 'bar', orientation: 'h', y: labels, x: res.leaves.map((lf) => lf.mean), rows: S.leafTrain, rowsScale: res.leaves.map((lf, l) => (S.leafTrain[l].length ? lf.mean / S.leafTrain[l].length : 0)), marker: { color: SM.report.BAR }, hovertext: res.leaves.map((lf) => `leaf ${lf.number}: ${T(lf.label)}<br>mean ${sig(lf.mean)}, ${fmt(lf.count)} rows`), hovertemplate: '%{hovertext}<extra></extra>' }],
-        { margin: { l: 44, r: 12, t: 6, b: 38 }, xaxis: { title: { text: `Mean ${res.y}` }, zeroline: true }, yaxis: { type: 'category', autorange: 'reversed', title: { text: 'Leaf' } }, bargap: 0.25 }, { width: W(320), height: h, title: 'Leaf means', select: false });
-      ob.add(ctx.row(el('div', { class: 'sm-part-scroll' }, t), SM.predict.withCode(bars, blockOf(ctx, S, 'leaves'))));
+        { margin: { l: 44, r: 12, t: 6, b: 38 }, xaxis: { title: { text: `Mean ${res.y}` }, zeroline: true }, yaxis: { type: 'category', autorange: 'reversed', title: { text: 'Leaf' } }, bargap: 0.25 }, { width: 320, height: h, title: 'Leaf means', select: false });
+      ob.add(ctx.row(el('div', { class: 'sm-part-scroll' }, t), SM.report.withCode(bars, blockOf(ctx, S, 'leaves'))));
     } else {
       const L = res.levels.length;
       const pcols = [{ key: 'leaf', label: 'Leaf', fmt: 'int' }, { key: 'label', label: 'Leaf Label', fmt: 'text' }, RULE, ...res.levels.map((lv, j) => ({ key: `p${j}`, label: `Prob(${lv})`, digits: 4 }))];
@@ -642,8 +648,8 @@
         const rowsJ = S.leafIdx.map((m) => m.filter((i) => a.y[i] === j).map((i) => a.rows[i]));
         traces.push({ type: 'bar', orientation: 'h', y: labels, x: res.leaves.map((lf) => lf.probs[j]), base: cum, rows: rowsJ, rowsScale: res.leaves.map((lf, l) => (rowsJ[l].length ? lf.probs[j] / rowsJ[l].length : 0)), name: T(lv(res, j)), marker: { color: SM.util.PALETTE[j % SM.util.PALETTE.length] }, hovertext: res.leaves.map((lf) => `leaf ${lf.number}: ${T(lf.label)}<br>Prob(${T(lv(res, j))}) ${f4(lf.probs[j])}`), hovertemplate: '%{hovertext}<extra></extra>' });
       }
-      const bars = ctx.plot(traces, { showlegend: true, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' }, margin: { l: 44, r: 12, t: 26, b: 38 }, xaxis: { title: { text: 'Prob' }, range: [0, 1] }, yaxis: { type: 'category', autorange: 'reversed', title: { text: 'Leaf' } }, bargap: 0.25 }, { width: W(340), height: h + 20, title: 'Leaf probabilities', select: false });
-      ob.add(ctx.row(el('div', { class: 'sm-part-scroll' }, ctx.rt({ columns: pcols, rows: prows }, { key: 'leafprob', caption: 'Response Prob' })), SM.predict.withCode(bars, blockOf(ctx, S, 'leaves'))),
+      const bars = ctx.plot(traces, { showlegend: true, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' }, margin: { l: 44, r: 12, t: 26, b: 38 }, xaxis: { title: { text: 'Prob' }, range: [0, 1] }, yaxis: { type: 'category', autorange: 'reversed', title: { text: 'Leaf' } }, bargap: 0.25 }, { width: 340, height: h + 20, title: 'Leaf probabilities', select: false });
+      ob.add(ctx.row(el('div', { class: 'sm-part-scroll' }, ctx.rt({ columns: pcols, rows: prows }, { key: 'leafprob', caption: 'Response Prob' })), SM.report.withCode(bars, blockOf(ctx, S, 'leaves'))),
         el('div', { class: 'sm-part-scroll' }, ctx.rt({ columns: ccols, rows: crows }, { key: 'leafcount', caption: 'Response Counts' })));
     }
     ob.add(ctx.note(`The leaves from left to right, numbered as Save Leaf Numbers numbers them; the label is the path of conditions from the root (Save Leaf Labels), the rule the same conditions with those on one column merged (a range of a continuous column, the levels a categorical one's groups share). ${S.cat ? 'Prob is the smoothed probability the tree predicts; the counts are the training rows (by weight).' : 'The mean is the tree\'s prediction for the leaf\'s rows.'} A bar selects the leaf's training rows.`));
@@ -847,7 +853,7 @@
   /* What the Uplift platform (smui-p-uplift.js) draws and grows with: the
      tree of node boxes (S.look gives its geometry and boxes), the steps, the
      selection bars, the Split History, the formula columns. */
-  SM.partition = Object.freeze({ treeBox, addStep, stepsOf, scopeOf, pickNode, watchSelection, nodeFrame, selBar, txt, clip, wide, wrapTables, setColor, fitColor,
+  SM.partition = Object.freeze({ treeBox, addStep, stepsOf, scopeOf, indexLeaves, nextLeaf, pickNode, watchSelection, nodeFrame, selBar, txt, clip, wide, wrapTables, setColor, fitColor,
     historyOutline, mostLikelyExpr, saveFormulas, minSizeDialog, HELP });
 
   /* ======================================================================

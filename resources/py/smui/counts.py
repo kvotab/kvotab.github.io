@@ -58,7 +58,6 @@ contained model, alpha is at its bound 0 and the report is that model's
 plan that won (steps and start) is kept, and the code under the report
 repeats it.
 """
-import hashlib
 import json
 import math
 import warnings
@@ -71,7 +70,7 @@ from scipy import optimize, special, stats
 from . import data, models
 from .registry import api
 from . import profile as profile_mod
-from .util import code_head, col, table as rtable
+from .util import area as _area, code_head, col, level_label, pt as _pt, rows_sig, table as rtable
 
 ORDER = ['poisson', 'nb2', 'nb1', 'gp', 'zip', 'zinb', 'zigp', 'hp', 'hnb']
 LABEL = {'poisson': 'Poisson', 'nb2': 'Negative Binomial (NB2)', 'nb1': 'Negative Binomial (NB1)', 'gp': 'Generalized Poisson',
@@ -111,13 +110,6 @@ def _cache_put(key, value):
     return value
 
 
-def _rows_sig(rows):
-    if rows is None:
-        return 'all'
-    a = np.asarray(rows, dtype=np.int64)
-    return f'{len(a)}:{hashlib.blake2b(a.tobytes(), digest_size=10).hexdigest()}'
-
-
 def _spec(y=None, x=(), degree=1, zx=(), zero_same=True, exposure=None, offset=None, freq=None, **_ignored):
     """Everything that defines the data of a fit, as a plain dict."""
     return {'y': y, 'x': [str(c) for c in (x or [])], 'degree': int(degree or 1), 'zx': [str(c) for c in (zx or [])],
@@ -125,7 +117,7 @@ def _spec(y=None, x=(), degree=1, zx=(), zero_same=True, exposure=None, offset=N
 
 
 def _key(kind, tid, rows, spec, *more):
-    return json.dumps([kind, tid, data.version(tid), _rows_sig(rows), spec, *more], sort_keys=True, default=str)
+    return json.dumps([kind, tid, data.version(tid), rows_sig(rows), spec, *more], sort_keys=True, default=str)
 
 
 # ---------------------------------------------------------------------------
@@ -790,21 +782,9 @@ def _rows_part(m, P):
 # report tables
 # ---------------------------------------------------------------------------
 
-def _uncentre(d, names):
-    cm = getattr(d, 'centered_main', None)
-    if not cm or 'Intercept' not in names:
-        return None
-    T = np.eye(len(names))
-    i0 = names.index('Intercept')
-    for t, mn in cm.items():
-        if t in names:
-            T[i0, names.index(t)] = -mn
-    return T
-
-
 def _part_estimates(d, names, b, V, alpha, with_tests=True):
     """One part's estimates in JMP's order, the intercept at x = 0."""
-    T = _uncentre(d, names)
+    T = models.uncentre(d, names)
     if T is not None:
         b, V = T @ b, T @ V @ T.T
     se = np.sqrt(np.maximum(np.diag(V), 0)) if np.all(np.isfinite(V)) else np.sqrt(np.abs(np.diag(V)))
@@ -882,7 +862,7 @@ def _level_index(levels, v):
             return i
     s = str(v)
     for i, lv in enumerate(levels):
-        if _lvl(lv) == s or str(lv) == s:
+        if level_label(lv) == s or str(lv) == s:
             return i
         try:
             if isinstance(lv, (float, int, np.floating)) and float(lv) == float(v):
@@ -890,13 +870,6 @@ def _level_index(levels, v):
         except (TypeError, ValueError):
             pass
     return 0
-
-
-def _lvl(v):
-    if isinstance(v, (float, np.floating)):
-        f = float(v)
-        return str(int(f)) if f.is_integer() else f'{f:.6g}'
-    return str(v)
 
 
 def _ratios(d, M, names, b, V, alpha, kind):
@@ -937,7 +910,7 @@ def _ratios(d, M, names, b, V, alpha, kind):
                     dl = L[i1] - L[i2]
                     est = float(dl @ b)
                     se = math.sqrt(max(float(dl @ V @ dl), 0)) if ok else float('nan')
-                    levels.append({'term': nm, 'level1': _lvl(lv[i1]), 'level2': _lvl(lv[i2]), 'ratio': _exp(est),
+                    levels.append({'term': nm, 'level1': level_label(lv[i1]), 'level2': level_label(lv[i2]), 'ratio': _exp(est),
                                    'lower': _exp(est - z * se), 'upper': _exp(est + z * se),
                                    'p': float(stats.chi2.sf((est / se) ** 2, 1)) if se > 0 else None})
     return {'kind': kind, 'unit': unit, 'levels': levels, 'skipped': skipped}
@@ -1089,7 +1062,7 @@ def _factors(P):
                 seen.add(nm)
                 a = des.alias[nm]
                 if a in des.categorical:
-                    out.append({'name': nm, 'type': 'categorical', 'levels': list(des.levels[a]), 'labels': [_lvl(v) for v in des.levels[a]]})
+                    out.append({'name': nm, 'type': 'categorical', 'levels': list(des.levels[a]), 'labels': [level_label(v) for v in des.levels[a]]})
                 else:
                     xv = des.df[a].to_numpy(float)
                     out.append({'name': nm, 'type': 'continuous', 'min': float(np.min(xv)), 'max': float(np.max(xv)), 'mean': float(np.mean(xv))})
@@ -1739,15 +1712,6 @@ def _code_compare(P, fits, table_name):
 # overlay); counts.plot_code writes the code of one graph.
 COLORS = {k: c for k, c in zip(ORDER, ['#b0413e', '#2f6690', '#3a7d44', '#6c5b7b', '#1f8a78', '#9c8200', '#8c564b', '#b8408f', '#12808f'])}
 BAR, POINT, TEXT, MUTED, SURFACE, REF = '#8fa9c2', '#2f6690', '#161b22', '#5d6773', '#f8f9fb', '#c0392b'
-PX = 0.72   # points per pixel: a figure at 100 pixels an inch
-
-
-def _pt(px):
-    return f'{px * PX:.3g}'
-
-
-def _area(px):
-    return f'{(px * PX) ** 2:.3g}'
 
 
 def _code_var_lines(P, key, m):

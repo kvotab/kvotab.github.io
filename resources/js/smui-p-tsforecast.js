@@ -23,10 +23,9 @@
 (function (root) {
   'use strict';
   const SM = root.SM;
-  const { el, fmt } = SM.util;
+  const { el, fmt, int } = SM.util;
   const MORE = { label: 'Time Series Forecast', id: 'help-p-tsforecast' };
   const D = () => SM.timeseries.draw;
-  const int = (v, d = 0) => (v == null || v === '' || !Number.isFinite(Number(v)) ? d : Math.round(Number(v)));
 
   const CRITERIA = [['aicc', 'AICc'], ['aic', 'AIC'], ['bic', 'BIC'], ['rmse', 'Holdback RMSE'], ['mae', 'Holdback MAE'], ['mape', 'Holdback MAPE']];
   const CRIT_LABEL = Object.fromEntries(CRITERIA);

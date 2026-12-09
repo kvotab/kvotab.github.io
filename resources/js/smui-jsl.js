@@ -82,9 +82,8 @@ New Window( "Notes", Text Box( "A window of JMP's own: not converted" ) );
     let stand = null;
     if (!t && !want) {
       // a file the script opens that is not open here (the translation reads its CSV)
-      const esc = (x) => String(x).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const before = script.slice(0, Math.max(0, script.indexOf(step.marker)));
-      const reads = [...before.matchAll(new RegExp(`^[ \\t]*${esc(step.frame)}\\s*=\\s*pd\\.read_(?:csv|excel)\\("([^"]+?)\\.(?:csv|txt|xlsx?)"`, 'gm'))];
+      const reads = [...before.matchAll(new RegExp(`^[ \\t]*${SM.util.escRe(step.frame)}\\s*=\\s*pd\\.read_(?:csv|excel)\\("([^"]+?)\\.(?:csv|txt|xlsx?)"`, 'gm'))];
       if (reads.length) return { why: `it runs on the table "${reads[reads.length - 1][1]}", which is not open here: open it (File > Open reads .jmp files) and convert again`, warn: true };
       // a table the script makes (a subset, a new table): the page's code for the same columns of the current table
       if (has(app.current)) { t = app.current; stand = `${step.frame} is made by the script, so the code is this page's for the same columns of ${t.name}; choices it takes from the data (the bins of a histogram) come from ${t.name}` }

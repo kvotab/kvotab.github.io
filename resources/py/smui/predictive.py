@@ -24,7 +24,6 @@ A module that uses scikit-learn registers its functions with
 @api(name, packages=SK) and imports sklearn inside them: the page loads the
 package on the first call, not at the start.
 """
-import hashlib
 import json
 import math
 
@@ -33,26 +32,11 @@ import pandas as pd
 
 from . import data, models
 from .registry import api
-from .util import code_head
+from .util import code_head, level_label, rows_sig, source_of, thin   # (others call them as predictive.level_label, predictive.rows_sig)
 
 SETS = ('Training', 'Validation', 'Test')
 SK = ('scikit-learn',)
 _SET_NAMES = {'training': 0, 'train': 0, 'validation': 1, 'valid': 1, 'test': 2}
-
-
-def level_label(v):
-    """A level as the page shows it (2.0 as '2')."""
-    if isinstance(v, (float, np.floating)):
-        f = float(v)
-        return str(int(f)) if f.is_integer() else f'{f:.6g}'
-    return str(v)
-
-
-def rows_sig(rows):
-    if rows is None:
-        return 'all'
-    a = np.asarray(rows, dtype=np.int64)
-    return f'{len(a)}:{hashlib.blake2b(a.tobytes(), digest_size=10).hexdigest()}'
 
 
 def cached(kind, table, rows, spec, build, keep=24):
@@ -746,12 +730,6 @@ def confusion(P, fitted, decided=None):
     return out
 
 
-def _thin(n, most):
-    if n <= most:
-        return np.arange(n)
-    return np.unique(np.round(np.linspace(0, n - 1, most)).astype(int))
-
-
 def roc(P, fitted, most=400):
     """Per set and level: the ROC curve of the level against the others by
     its probability (1 - specificity, sensitivity), its AUC, and the point
@@ -777,7 +755,7 @@ def roc(P, fitted, most=400):
             last = np.r_[s[1:] != s[:-1], True]           # the end of each run of equal scores
             fpr = np.r_[0.0, fp[last] / Nw]
             tpr = np.r_[0.0, tp[last] / Pw]
-            keep = _thin(len(fpr), most)
+            keep = thin(len(fpr), most)
             b = youden(cut_table(p[:, j], pos, w))
             out.append({'set': SETS[k], 'level': lab, 'fpr': fpr[keep].tolist(), 'tpr': tpr[keep].tolist(),
                         'auc': _auc(p[:, j], pos, w), 'best': b})
@@ -807,7 +785,7 @@ def lift(P, fitted, most=300):
             hits = np.cumsum(np.where(pos[order], w[order], 0.0))
             portion = cw / tot
             lift_ = (hits / cw) / base
-            keep = _thin(len(portion), most)
+            keep = thin(len(portion), most)
             out.append({'set': SETS[k], 'level': lab, 'portion': portion[keep].tolist(), 'lift': lift_[keep].tolist(),
                         'gains': (hits / hits[-1])[keep].tolist(), 'base': float(base),
                         'deciles': lift_table(p[:, j], pos, w)})
@@ -931,15 +909,10 @@ def roc_table(cut):
     return out
 
 
-def _source(*fns):
-    import inspect
-    return '\n\n\n'.join(inspect.getsource(f).rstrip() for f in fns)
-
-
 def threshold_lib():
     """The source of cut_table, counts_at, rates_at, youden and roc_table: the code under a Decision Threshold report
     (and the ROC Table) defines them, so that its numbers are the report's, digit for digit."""
-    return 'import math\n\nimport numpy as np\n\n\n' + _source(cut_table, counts_at, rates_at, youden, roc_table)
+    return 'import math\n\nimport numpy as np\n\n\n' + source_of(cut_table, counts_at, rates_at, youden, roc_table)
 
 
 GROUP_METRICS = ('n', 'base_rate', 'selection_rate', 'accuracy', 'auc', 'fpr', 'fnr', 'precision', 'tpr')
@@ -1078,7 +1051,7 @@ def group_metrics(table, group, at, actual, prob=None, sets=None, w=None, cut=0.
 def _group_head(target, equal):
     """The lines every Group Metrics code starts with, after the model's head: the functions and each row's weight."""
     L = ['import json', 'import numpy as np', 'import pandas as pd', 'import math', '',
-         _source(_auc, cut_table, group_rates) + ('\n\n\n' + _source(equal_fpr_cut) if equal == 'fpr' else ''), '', '',
+         source_of(_auc, cut_table, group_rates) + ('\n\n\n' + source_of(equal_fpr_cut) if equal == 'fpr' else ''), '', '',
          f'target = {int(target)}   # the target level (the Decision Threshold\'s)',
          'wt = np.ones(len(y)) if w is None else np.asarray(w, dtype=float)']
     return L
@@ -1442,7 +1415,7 @@ def decile_lines(P):
     lv = 1 if len(P.levels) == 2 else 0
     sets = [[k, SETS[k]] for k in range(3) if P.has(k)]
     return [f'lv = {lv}   # the level of the table (Table Level in the red triangle)',
-            _source(lift_table), '', '',
+            source_of(lift_table), '', '',
             freq_line(P), names_line(P),
             'deciles = {}',
             f'for k, set_name in {json.dumps(sets)}:',

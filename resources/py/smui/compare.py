@@ -38,7 +38,7 @@ from scipy import stats
 from . import data
 from . import predictive as pv
 from .registry import api
-from .util import code_head
+from .util import code_head, thin
 
 AVERAGE = 'Model Average'
 HIGHER = {'rsquare', 'corr', 'entropy_rsquare', 'generalized_rsquare', 'auc'}
@@ -100,12 +100,6 @@ def _extra(y, f, w, m):
     return m
 
 
-def _thin(n, most):
-    if n <= most:
-        return np.arange(n)
-    return np.unique(np.round(np.linspace(0, n - 1, most)).astype(int))
-
-
 def precision_recall(P, fitted, most=200):
     """Per level: the precision-recall curve of the level against the others by its probability (JMP's Precision
     Recall Curve): at each cut, highest first (tied values together), the recall (the share of the level's rows
@@ -129,7 +123,7 @@ def precision_recall(P, fitted, most=200):
         rec, prec = tp / Pw, tp / (tp + fp)
         ap = float(np.sum(np.diff(np.r_[0.0, rec]) * prec))
         xs, ys = np.r_[0.0, rec], np.r_[1.0, prec]
-        keep = _thin(len(xs), most)
+        keep = thin(len(xs), most)
         out.append({'set': SETS0, 'level': lab, 'recall': xs[keep].tolist(), 'precision': ys[keep].tolist(), 'ap': ap, 'base': Pw / float(w.sum())})
     return out
 
@@ -303,7 +297,6 @@ def fit(table, y, models, rows=None, group=None, freq=None, average=False, alpha
         keep &= np.isfinite(_num(df[y]))
     if (~keep).sum():
         notes.append(f'{int((~keep).sum())} rows with no {y} are left out.')
-    fr = None
     if freq:
         fv = _num(df[freq])
         ok = np.isfinite(fv) & (fv > 0)

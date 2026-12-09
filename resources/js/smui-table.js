@@ -52,7 +52,7 @@
 (function (root) {
   'use strict';
   const SM = root.SM || (root.SM = {});
-  const { Emitter, uid } = SM.util;
+  const { Emitter, uid, pyLit, pyJson } = SM.util;
 
   const SELECTED = 1, EXCLUDED = 2, HIDDEN = 4, LABELED = 8;
   const STATE_BIT = { selected: SELECTED, excluded: EXCLUDED, hidden: HIDDEN, labeled: LABELED };
@@ -780,8 +780,6 @@
      codedResult() does it to every snippet of an engine result, in place. */
   const PY_READ = /^df = pd\.read_csv\(/;
   const PY_DATE = /^df\[.*\] = \(pd\.to_datetime\(/;
-  const pyNum = (v) => (Number.isFinite(v) ? String(v) : v > 0 ? 'float("inf")' : '-float("inf")');
-  const pyLit = (v) => (typeof v === 'number' ? pyNum(v) : JSON.stringify(String(v)));
   const codeText = (c, v) => (typeof v === 'number' ? String(v) : JSON.stringify(v));
 
   // (a name in a comment: its line breaks would end the comment, and a name comes from a file)
@@ -795,8 +793,7 @@
   }
 
   // a name as Python's json.dumps writes it (non-ASCII escaped), and as JSON.stringify does
-  const asciiJson = (s) => JSON.stringify(s).replace(/[\u007f-￿]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
-  const nameForms = (name) => [...new Set([JSON.stringify(name), asciiJson(name)])];
+  const nameForms = (name) => [...new Set([JSON.stringify(name), pyJson(name)])];
 
   function codedCode(text, table) {
     if (typeof text !== 'string' || !table || !Array.isArray(table.columns) || !text.includes('pd.read_csv(')) return text;
@@ -825,12 +822,16 @@
     return obj;
   }
 
+  /* Columns as the engine sends them (JSON, where a missing number is null)
+     as the page keeps them: a missing number is NaN. */
+  const fromEngine = (columns) => columns.map((c) => ({ ...c, values: c.values.map((v) => (v == null && c.dataType === 'numeric' ? NaN : v)) }));
+
   SM.Table = Table;
   SM.Column = Column;
   SM.table = Object.freeze({
     isMissing, toNumber, sortLevels, MODELING, STATE_BIT, collator,
     // column properties (see the head of the file)
     storedOf, labelOf, labelPairs, normCodes, normLabels, normProfit, profitFor, profitAligned, ROLES, UNDECIDED, codedCode, codedResult, cleanName,
-    normScripts, SCRIPT_KINDS,
+    normScripts, SCRIPT_KINDS, fromEngine,
   });
 }(typeof self !== 'undefined' ? self : this));

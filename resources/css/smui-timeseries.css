@@ -16,9 +16,6 @@
   --sm-ts-band: #7cb2ff;
 }
 
-/* a graph with its Python code under it, as one item of a row */
-.sm-ts-plotcode { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; max-width: 100%; }
-
 /* the diagnostics chart: Lag, value, a bar, then the tests */
 .sm-ts-col { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .sm-rt.sm-ts-corr td { padding-top: 0.5px; padding-bottom: 0.5px; }
