@@ -16,16 +16,8 @@ import { openModal, closeModal } from './modal.js';
 import {
 	FIGURES, FIGURE_GROUPS, ROLES, figureParts, figureSize,
 } from './figures.js';
-import { el } from './parts.js';
+import { el, svg } from './parts.js';
 import { dialogInfo } from './dialoginfo.js';
-
-const NS = 'http://www.w3.org/2000/svg';
-
-const svg = (name, attrs = {}) => {
-	const n = document.createElementNS(NS, name);
-	for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
-	return n;
-};
 
 /**
  * One figure at thumbnail size.

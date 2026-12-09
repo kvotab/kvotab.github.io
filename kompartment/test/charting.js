@@ -386,7 +386,10 @@ test('panels share one time axis: a gesture in one moves the others, and the men
 	// A picture of a stack carries the legend as the page shows it.
 	const s = src('../src/ui/chartstack.js');
 	assert(/p\.chart\._paint\(ctx, w, heights\[k\], \{ hover: false, legend: false, stash: false \}\);/.test(s)
-		&& /paintLegend\(ctx, legend, w, y, c, band\);/.test(s), 'the picture is not the panels and the legend');
+		&& /paintLegendBand\(ctx, legend, w, y, c, band\);/.test(s), 'the picture is not the panels and the legend');
+	// By the chart's own band and its own way to a file, not copies of them.
+	assert(/import \{ TimeChart, legendBand, paintLegendBand, savePainted \} from '\.\/chart\.js';/.test(s)
+		&& !/toBlob|new SvgCanvas|LEGEND_/.test(s), 'the stack has a legend band or a picture writer of its own');
 	const app = src('../src/ui/app.js');
 	assert(/legend: legendEntries\.filter\(\(e\) => e\.shown !== false\)/.test(app), 'the picture’s legend is not the page’s');
 });

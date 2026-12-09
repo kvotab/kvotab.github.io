@@ -29,6 +29,7 @@ import { chainGraph } from './chaingraph.js';
 // Shared with the Information view; see ./summary.js.
 import { summariseIndexList as roleTag, fmtTime } from './summary.js';
 import { el } from './parts.js';
+import { carry, seenOf } from './carry.js';
 
 /**
  * Which list the detail pane is showing.
@@ -763,17 +764,11 @@ function renderIndices(project, list, hooks) {
 // arrow key moves the one that has the focus a place at a time. The order is
 // the list's own: the order of a block's values along it, and the one its
 // indices are listed in everywhere (`moveIndex` in ../domain/edit.js). The
-// gesture is the one the transfer grid's diagonal has (`wireArrange` in
-// ./matrix.js).
+// gesture is the one the transfer grid's diagonal has (`carry` in
+// ./carry.js).
 
 /** How far a press may wander and still be a click rather than a drag. */
 const DRAG_SLACK = 4;
-
-/** How near the pane's top or bottom a drag has to come for it to scroll. */
-const EDGE = 36;
-
-/** How far the pane scrolls in a frame there, at most: at the edge, or past it. */
-const EDGE_STEP = 18;
 
 /**
  * The chip the keyboard goes back to once a move has drawn the panel again:
@@ -845,13 +840,11 @@ export function chipMove(all, shown, name, at) {
  * the one that has the focus: left or up a place earlier, right or down a
  * place later, among the chips shown.
  *
- * Pointer events of its own, as the transfer grid's diagonal has, rather than
- * the browser's drag and drop, which has a picture of its own and no word on
- * where between two chips a drop lands. A press that moves less than
- * `DRAG_SLACK` is still a click, which switches the index off or on, and the
- * click a drag's release is followed by is swallowed, so that a chip moved
- * somewhere is not switched as well. A finger is left to the browser, which
- * scrolls the pane under one.
+ * The gesture is `carry` (./carry.js), which the transfer grid's diagonal has
+ * too. A press that moves less than `DRAG_SLACK` is still a click, which
+ * switches the index off or on, and the click a drag's release is followed by
+ * is swallowed, so that a chip moved somewhere is not switched as well. A
+ * finger is left to the browser, which scrolls the pane under one.
  *
  * On the way, the chip is left faint where it was, its name follows the
  * pointer, and a line between two chips says where it would go -- none where
@@ -891,16 +884,18 @@ function wireMoves(chips, project, list, hooks) {
 		if (drag || ev.button !== 0 || ev.ctrlKey || ev.pointerType === 'touch') return;
 		const wrap = chipOf(ev.target);
 		if (!wrap || shownChips().length < 2) return;
-		drag = {
-			pointer: ev.pointerId, wrap, name: wrap.dataset.index,
-			x0: ev.clientX, y0: ev.clientY, x: ev.clientX, y: ev.clientY,
-			moving: false, cancelled: false, frame: 0, at: -1, shown: [],
-		};
-		window.addEventListener('pointermove', onMove, true);
-		window.addEventListener('pointerup', onUp, true);
-		window.addEventListener('pointercancel', onCancel, true);
-		window.addEventListener('keydown', onEscape, true);
-		window.addEventListener('selectstart', noText, true);
+		drag = { wrap, name: wrap.dataset.index, at: -1, shown: [] };
+		carry(ev, drag, {
+			slack: DRAG_SLACK,
+			pane: () => chips.closest('.ix-detail'),
+			shield: 'ix-shield',
+			gone: () => !chips.isConnected,
+			lift,
+			show,
+			lower,
+			drop: (d) => move(d.name, d.at, d.shown),
+			over: () => { drag = null; },
+		});
 	});
 
 	chips.addEventListener('keydown', (ev) => {
@@ -915,124 +910,19 @@ function wireMoves(chips, project, list, hooks) {
 		move(wrap.dataset.index, earlier ? self - 1 : self + 2, shown);
 	});
 
-	// Nothing on the page is picked up as text while a chip is carried.
-	function noText(ev) {
-		ev.preventDefault();
-	}
-
-	function onMove(ev) {
-		if (ev.pointerId !== drag.pointer || drag.cancelled) return;
-		drag.x = ev.clientX;
-		drag.y = ev.clientY;
-		if (!drag.moving) {
-			if (Math.hypot(drag.x - drag.x0, drag.y - drag.y0) < DRAG_SLACK) return;
-			begin(drag);
-		}
-		ev.preventDefault();
-	}
-
-	function onUp(ev) {
-		if (ev.pointerId !== drag.pointer) return;
-		const d = drag;
-		if (d.moving && !chips.isConnected) d.cancelled = true;
-		if (d.moving && !d.cancelled) {
-			d.x = ev.clientX;
-			d.y = ev.clientY;
-			show(d);
-		}
-		stop();
-		if (!d.moving) return;
-		swallowClick();
-		if (d.cancelled) return;
-		move(d.name, d.at, d.shown);
-	}
-
-	// A cancelled pointer is followed by no click, so there is nothing to swallow.
-	function onCancel(ev) {
-		if (ev.pointerId === drag.pointer) stop();
-	}
-
-	// Escape puts it back. The release still to come is not a click either,
-	// so it is waited for -- and the key is taken, or the browser has it.
-	function onEscape(ev) {
-		if (ev.key !== 'Escape' || !drag.moving || drag.cancelled) return;
-		ev.preventDefault();
-		ev.stopPropagation();
-		drag.cancelled = true;
-		unshow(drag);
-	}
-
-	function stop() {
-		window.removeEventListener('pointermove', onMove, true);
-		window.removeEventListener('pointerup', onUp, true);
-		window.removeEventListener('pointercancel', onCancel, true);
-		window.removeEventListener('keydown', onEscape, true);
-		window.removeEventListener('selectstart', noText, true);
-		if (drag) unshow(drag);
-		drag = null;
-	}
-
-	function begin(d) {
-		d.moving = true;
-		d.pane = chips.closest('.ix-detail');
-		try { d.pane?.setPointerCapture(d.pointer); } catch { /* already let go */ }
-		d.shield = d.pane ? shieldOver(d.pane) : null;
+	/** The chip left faint where it was, its name to follow the pointer, and the line that says where. */
+	function lift(d) {
 		d.wrap.classList.add('is-dragged');
 		d.ghost = el('div', { className: 'ix-ghost', 'aria-hidden': 'true' }, d.name);
 		d.mark = el('div', { className: 'ix-drop', 'aria-hidden': 'true', hidden: true });
 		document.body.append(d.ghost, d.mark);
-		// Placed now, not a frame from now: until then the name would sit in
-		// the window's corner.
-		show(d);
-		d.frame = requestAnimationFrame(() => tick(d));
 	}
 
-	function tick(d) {
-		if (drag !== d || d.cancelled) return;
-		if (!chips.isConnected) {
-			d.cancelled = true;
-			unshow(d);
-			return;
-		}
-		scrollNear(d);
-		show(d);
-		d.frame = requestAnimationFrame(() => tick(d));
-	}
-
-	function unshow(d) {
-		cancelAnimationFrame(d.frame);
-		d.frame = 0;
+	function lower(d) {
 		d.ghost?.remove();
 		d.mark?.remove();
 		d.ghost = d.mark = null;
 		d.wrap.classList.remove('is-dragged');
-		d.shield?.remove();
-		d.shield = null;
-		try {
-			if (d.pane?.hasPointerCapture(d.pointer)) d.pane.releasePointerCapture(d.pointer);
-		} catch { /* the pointer is gone */ }
-	}
-
-	/** The pane's inside, on the window: what of the chips can be seen. */
-	function seen(pane) {
-		const r = pane.getBoundingClientRect();
-		const top = r.top + pane.clientTop;
-		const left = r.left + pane.clientLeft;
-		return { left, top, right: left + pane.clientWidth, bottom: top + pane.clientHeight };
-	}
-
-	/**
-	 * Near the pane's top or bottom it scrolls, faster the nearer -- towards
-	 * an edge the pointer has moved towards since the press, so that a chip
-	 * picked up near one does not set the pane off on its own.
-	 */
-	function scrollNear(d) {
-		if (!d.pane) return;
-		const s = seen(d.pane);
-		const step = (gap) => Math.ceil(EDGE_STEP * Math.min(1, (EDGE - Math.max(0, gap)) / EDGE));
-		const dy = d.y < s.top + EDGE && d.y < d.y0 ? -step(d.y - s.top)
-			: d.y > s.bottom - EDGE && d.y > d.y0 ? step(s.bottom - d.y) : 0;
-		if (dy) d.pane.scrollTop += dy;
 	}
 
 	/** Where the drag would land, worked out and drawn. */
@@ -1049,7 +939,7 @@ function wireMoves(chips, project, list, hooks) {
 		// In the gap of 4px between two chips; on the window and over
 		// everything, so cut to what of the pane can be seen.
 		const b = after ? boxes[at - 1] : boxes[at];
-		const s = d.pane ? seen(d.pane) : { top: -Infinity, bottom: Infinity };
+		const s = d.pane ? seenOf(d.pane) : { top: -Infinity, bottom: Infinity };
 		const top = Math.max(b.top - 2, s.top);
 		const bottom = Math.min(b.bottom + 2, s.bottom);
 		if (bottom <= top) return;
@@ -1058,37 +948,6 @@ function wireMoves(chips, project, list, hooks) {
 		d.mark.style.top = `${top}px`;
 		d.mark.style.height = `${bottom - top}px`;
 	}
-}
-
-/**
- * The closed hand over the pane while a chip is carried: one element laid
- * over the pane's inside for as long as the drag lasts, as the transfer grid
- * has, rather than a class whose cursor every chip would inherit. Inside the
- * pane, so that the wheel over it still scrolls the pane.
- */
-function shieldOver(pane) {
-	const r = pane.getBoundingClientRect();
-	const shield = el('div', { className: 'ix-shield', 'aria-hidden': 'true' });
-	shield.style.left = `${r.left + pane.clientLeft}px`;
-	shield.style.top = `${r.top + pane.clientTop}px`;
-	shield.style.width = `${pane.clientWidth}px`;
-	shield.style.height = `${pane.clientHeight}px`;
-	pane.append(shield);
-	return shield;
-}
-
-/**
- * Swallows the click a drag's release is about to be followed by, wherever it
- * lands: the chip it started on, or whatever the drawing put there since.
- * Dropped again straight after, in case none comes.
- */
-function swallowClick() {
-	const swallow = (e) => {
-		e.stopPropagation();
-		e.preventDefault();
-	};
-	window.addEventListener('click', swallow, { capture: true, once: true });
-	setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0);
 }
 
 /**

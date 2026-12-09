@@ -43,12 +43,6 @@ import { FUNCTIONS } from '../parser/functions.js';
 import { qualifiedName, systemOf, resolveReference } from './systems.js';
 import { parentListName } from './indexlists.js';
 
-/** Which parts of a transport each kind of block can be. */
-export const ROLES = {
-	compartment: ['begin', 'end'],
-	expression: ['number', 'counter', 'operation'],
-};
-
 /** What a transport operation works out over the chain. */
 export const OPERATIONS = ['sum', 'mean'];
 

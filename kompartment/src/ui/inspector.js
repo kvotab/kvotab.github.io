@@ -112,7 +112,7 @@ import { validateEquation } from '../domain/edit.js';
 import { fixFor, replaceName } from '../domain/suggest.js';
 import { hasDydt } from '../domain/project.js';
 import { startValueLine, markStartValue, refreshStartValue } from './startvalue.js';
-import { el, throttled } from './parts.js';
+import { el, svg, throttled } from './parts.js';
 
 /**
  * The kinds that need a row of their own to say what they are worth.
@@ -681,13 +681,9 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 			// picture of a different table.
 			const d = sparkPath(pts, 1, 3, 114, 24, block.interpolation ?? 'linear');
 			if (d) {
-				const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-				svg.setAttribute('viewBox', '0 0 116 30');
-				svg.setAttribute('class', 'insp-spark-line');
-				const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-				path.setAttribute('d', d);
-				svg.append(path);
-				line.append(svg);
+				const pic = svg('svg', { viewBox: '0 0 116 30', class: 'insp-spark-line' });
+				pic.append(svg('path', { d }));
+				line.append(pic);
 			}
 			const open = el('button', { className: 'insp-link', type: 'button' },
 				summariseTable({ points: pts }));

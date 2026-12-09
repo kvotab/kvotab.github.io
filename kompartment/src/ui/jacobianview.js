@@ -27,11 +27,11 @@
  */
 
 import { el } from './parts.js';
+import { tokensOf } from './canvasparts.js';
 
 /** Colours read off the stylesheet, so the picture follows the theme. */
 function palette(host) {
-	const css = getComputedStyle(host);
-	const pick = (name, fallback) => (css.getPropertyValue(name) || '').trim() || fallback;
+	const pick = tokensOf(host);
 	return {
 		ink: pick('--text-primary', '#111'),
 		accent: pick('--accent', '#3b7dd8'),

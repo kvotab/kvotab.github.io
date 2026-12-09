@@ -28,7 +28,7 @@ import { blockIcon, sampleMark } from './icons.js';
 import { symbolNodes, symbolText } from './symbol.js';
 import { hasSymbol } from '../domain/symbol.js';
 import { summarise } from './summary.js';
-import { el } from './parts.js';
+import { el, treeRow } from './parts.js';
 import { paintSwatch } from './chart.js';
 
 /** The last block the tree scrolled to, so it only chases a *new* selection. */
@@ -261,32 +261,12 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 		);
 
 		const row = (depth, spec) => {
-			const node = el('div', {
-				className: `trow${spec.cls ? ` ${spec.cls}` : ''}`,
-				role: 'treeitem',
-				tabIndex: -1,
-			});
+			const { node, twisty } = treeRow(depth, spec, (open) => spec.onOpen(open));
 			node.dataset.key = spec.key;
 			// The series a row stands for, where it is one: the chart says how
 			// it drew it after the tree is drawn, and the box follows.
 			if (spec.out != null) node.dataset.out = String(spec.out);
-			node.setAttribute('aria-level', String(depth));
-			node.style.paddingLeft = `${4 + (depth - 1) * 13}px`;
-			// Drives the hairlines that show which container a row is in;
-			// see `.trow` in the stylesheet.
-			node.style.setProperty('--depth', String(depth));
-			if (spec.expandable) node.setAttribute('aria-expanded', spec.open ? 'true' : 'false');
 
-			const twisty = el('span', {
-				className: `twisty${spec.expandable ? '' : ' is-leaf'}`,
-				'aria-hidden': 'true',
-			}, spec.expandable ? '▸' : '');
-			if (spec.expandable) {
-				twisty.addEventListener('click', (e) => {
-					e.stopPropagation();
-					spec.onOpen(!spec.open);
-				});
-			}
 			const label = el('span', { className: 'tname' });
 			// The name first -- it is what the equations, the search and the
 			// problem strip use, and the thing you look a row up by -- and

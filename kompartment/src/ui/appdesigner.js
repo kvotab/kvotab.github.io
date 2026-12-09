@@ -28,7 +28,7 @@
  * the model is written once, on release.
  */
 
-import { el } from './parts.js';
+import { el, svg } from './parts.js';
 import { openMenu } from './menu.js';
 import { infoButton } from './infopanel.js';
 import { buildComponent, placeOnGrid } from './appwidgets.js';
@@ -388,15 +388,8 @@ const ICON_PATHS = {
 };
 
 function partIcon(type) {
-	const pic = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-	pic.setAttribute('viewBox', '0 0 16 16');
-	pic.setAttribute('width', '16');
-	pic.setAttribute('height', '16');
-	pic.setAttribute('aria-hidden', 'true');
-	pic.setAttribute('class', 'appd-icon');
-	const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-	path.setAttribute('d', ICON_PATHS[type] ?? 'M2 2h12v12H2z');
-	pic.append(path);
+	const pic = svg('svg', { viewBox: '0 0 16 16', width: 16, height: 16, 'aria-hidden': 'true', class: 'appd-icon' });
+	pic.append(svg('path', { d: ICON_PATHS[type] ?? 'M2 2h12v12H2z' }));
 	return pic;
 }
 

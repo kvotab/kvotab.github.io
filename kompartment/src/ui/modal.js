@@ -493,8 +493,3 @@ export function closeAllModals() {
 export function modalIsOpen() {
 	return stack.length > 0;
 }
-
-/** Whether a dialog that makes the page inert is open -- not a floating window. */
-export function blockingModalIsOpen() {
-	return stack.some((h) => !h.floating);
-}

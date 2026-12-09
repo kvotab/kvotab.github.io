@@ -20,6 +20,7 @@
 
 import { renderMarkdown, outline } from './markdown.js';
 import { el } from './parts.js';
+import { storedText, storeText } from './browserstore.js';
 
 /** The documents on offer, in the order they are useful. */
 export const DOCS = [
@@ -50,14 +51,8 @@ const WIDTH_KEY = 'boxflow.help.width';
 
 /** The remembered measure, or the middle one. Storage may be unavailable. */
 function savedWidth() {
-	try {
-		const id = localStorage.getItem(WIDTH_KEY);
-		return WIDTHS.find((w) => w.id === id) ?? WIDTHS[1];
-	} catch { return WIDTHS[1]; }
-}
-
-function rememberWidth(id) {
-	try { localStorage.setItem(WIDTH_KEY, id); } catch { /* private window */ }
+	const id = storedText(WIDTH_KEY);
+	return WIDTHS.find((w) => w.id === id) ?? WIDTHS[1];
 }
 
 /**
@@ -127,7 +122,7 @@ export function renderHelp(host) {
 		}, w.label);
 		b.addEventListener('click', () => {
 			state.width = w;
-			rememberWidth(w.id);
+			storeText(WIDTH_KEY, w.id);
 			applyWidth(host, w);
 			for (const other of widths.children) {
 				const on = other === b;

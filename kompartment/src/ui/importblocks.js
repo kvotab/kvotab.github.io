@@ -25,29 +25,7 @@ import { openModal, closeModal } from './modal.js';
 import { blockIcon } from './icons.js';
 import { parentOf, isWithin } from '../domain/systems.js';
 import { dialogInfo } from './dialoginfo.js';
-
-/**
- * The same node builder the rest of the interface uses, with one difference:
- * a hyphenated key is set as an *attribute*.
- *
- * `Object.assign(el, {'aria-label': x})` lands an expando property on the
- * element and nothing at all in the DOM -- the label is simply not there, and
- * nothing says so. Found here by asking the browser for one that had just been
- * written. The other copies of this helper have the same hole; this one is the
- * one with labels in it.
- */
-const el = (tag, props = {}, ...kids) => {
-	const n = document.createElement(tag);
-	for (const [k, v] of Object.entries(props)) {
-		if (!k.includes('-')) n[k] = v;
-		else if (v != null) n.setAttribute(k, v);
-	}
-	for (const k of kids.flat()) {
-		if (k == null || k === false) continue;
-		n.append(k.nodeType ? k : document.createTextNode(String(k)));
-	}
-	return n;
-};
+import { el } from './parts.js';
 
 /** How many rows a search draws before it says how many more there are. */
 const ROWS = 400;
@@ -98,7 +76,7 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
  * @param {() => void} [opts.onPickAnother]
  */
 export function openImportDialog(opts) {
-	const { target, source } = opts;
+	const { source } = opts;
 	ui = {
 		// `source` is the *model being read from* -- not an inflow, and not a
 		// source term. A sweep that renamed the block kind took this field's
@@ -753,14 +731,14 @@ function listRow(row) {
 function footer() {
 	const where = el('select', { className: 'imp-where' });
 	const paths = ed.systems(ui.target);
-	where.append(el('option', { value: ' keep', selected: ui.into === null },
+	where.append(el('option', { value: '\u0000keep', selected: ui.into === null },
 		'Wherever they were'));
 	where.append(el('option', { value: '', selected: ui.into === '' }, 'The top level'));
 	for (const p of paths) {
 		where.append(el('option', { value: p, selected: ui.into === p }, p));
 	}
 	where.addEventListener('change', () => {
-		ui.into = where.value === ' keep' ? null : where.value;
+		ui.into = where.value === '\u0000keep' ? null : where.value;
 		redraw();
 	});
 

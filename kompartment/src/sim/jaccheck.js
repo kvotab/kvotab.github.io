@@ -158,39 +158,6 @@ const RIDDERS_COLUMNS = 24;
 const RIDDERS_COLUMNS_LARGE = 6;
 
 /**
- * `f(t, y)` differenced along one column.
- *
- * Central where the state is away from zero, one-sided at zero -- a
- * compartment held at zero by the non-negativity constraint has no left-hand
- * derivative to take, and stepping to `-h` there asks the model a question it
- * is not defined for.
- */
-function differenceColumn(dydt, t, y, j, f0, plus, minus, out) {
-	const yj = y[j];
-	const scale = Math.abs(yj);
-	if (scale > 0) {
-		const h = REL_STEP * scale;
-		y[j] = yj + h;
-		dydt(t, y, plus);
-		y[j] = yj - h;
-		dydt(t, y, minus);
-		y[j] = yj;
-		for (let i = 0; i < out.length; i++) out[i] = (plus[i] - minus[i]) / (2 * h);
-		return h;
-	}
-	// At zero: forward only, with a step read off the rest of the vector since
-	// the state itself gives no scale.
-	let big = 0;
-	for (let i = 0; i < y.length; i++) big = Math.max(big, Math.abs(y[i]));
-	const h = REL_STEP * (big > 0 ? big : 1);
-	y[j] = h;
-	dydt(t, y, plus);
-	y[j] = yj;
-	for (let i = 0; i < out.length; i++) out[i] = (plus[i] - f0[i]) / h;
-	return h;
-}
-
-/**
  * One column's entries, at the rows asked for, by Ridders' method.
  *
  * A difference quotient at one step is out where the function it differences
@@ -205,7 +172,9 @@ function differenceColumn(dydt, t, y, j, f0, plus, minus, out) {
  * `h^2`, `h^4` and on for a central one -- until rounding begins to grow
  * faster than the extrapolation gains. Central where the state is away from
  * zero, since a step a millionth of the state's own size never crosses it;
- * one-sided at zero, for the reason `differenceColumn` gives. Each start in
+ * one-sided at zero: a compartment held at zero by the non-negativity
+ * constraint has no left-hand derivative to take, and stepping to `-h` there
+ * asks the model a question it is not defined for. Each start in
  * `RIDDERS_STARTS` runs the tableau afresh, and the estimate kept for a row
  * is the one with the smallest error the tableau reached. A start whose
  * estimates all meet the generated entries ends the search: what is being
@@ -365,7 +334,6 @@ function compareAt(system, t, y, labels, opts) {
 	const f0 = new Float64Array(n);
 	const plus = new Float64Array(n);
 	const minus = new Float64Array(n);
-	const col = new Float64Array(n);
 	const analytic = new Float64Array(n);
 	const seed = new Float64Array(n);
 	const step = new Float64Array(n);

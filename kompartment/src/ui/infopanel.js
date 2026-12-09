@@ -46,7 +46,7 @@
  * the dialog does.
  */
 
-import { el, visibleBox } from './parts.js';
+import { el, svg, visibleBox } from './parts.js';
 
 /** What each key shows, as last handed over: the latest drawing of an (i) wins. */
 const topics = new Map();
@@ -135,11 +135,6 @@ export function closeInfo() {
 	back?.focus({ preventScroll: true });
 }
 
-/** Whether the panel is open, and on what. */
-export function infoShowing() {
-	return shown?.key ?? null;
-}
-
 /**
  * Draws the open panel again from what its topic says now. Called by whoever
  * rebuilds the (i) buttons, after rebuilding them: the topic may have changed
@@ -162,33 +157,13 @@ function resolve(topic) {
 
 /** The (i) itself: a ring and a letter, in the button's own colour. */
 function glyph() {
-	const ns = 'http://www.w3.org/2000/svg';
-	const svg = document.createElementNS(ns, 'svg');
-	svg.setAttribute('viewBox', '0 0 16 16');
-	svg.setAttribute('width', '13');
-	svg.setAttribute('height', '13');
-	svg.setAttribute('aria-hidden', 'true');
-	const ring = document.createElementNS(ns, 'circle');
-	ring.setAttribute('cx', '8');
-	ring.setAttribute('cy', '8');
-	ring.setAttribute('r', '6.9');
-	ring.setAttribute('fill', 'none');
-	ring.setAttribute('stroke', 'currentColor');
-	ring.setAttribute('stroke-width', '1.3');
-	const dot = document.createElementNS(ns, 'circle');
-	dot.setAttribute('cx', '8');
-	dot.setAttribute('cy', '4.7');
-	dot.setAttribute('r', '1');
-	dot.setAttribute('fill', 'currentColor');
-	const stem = document.createElementNS(ns, 'rect');
-	stem.setAttribute('x', '7.25');
-	stem.setAttribute('y', '6.8');
-	stem.setAttribute('width', '1.5');
-	stem.setAttribute('height', '5.2');
-	stem.setAttribute('rx', '0.75');
-	stem.setAttribute('fill', 'currentColor');
-	svg.append(ring, dot, stem);
-	return svg;
+	const pic = svg('svg', { viewBox: '0 0 16 16', width: 13, height: 13, 'aria-hidden': 'true' });
+	pic.append(
+		svg('circle', { cx: 8, cy: 8, r: 6.9, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3 }),
+		svg('circle', { cx: 8, cy: 4.7, r: 1, fill: 'currentColor' }),
+		svg('rect', { x: 7.25, y: 6.8, width: 1.5, height: 5.2, rx: 0.75, fill: 'currentColor' }),
+	);
+	return pic;
 }
 
 /** Every (i) on the page says whether it is the one open. */

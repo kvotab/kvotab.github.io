@@ -5412,7 +5412,7 @@ test('a counter read from outside is reported against its own chain', async () =
 });
 
 test('the house rules hold', async () => {
-	// See test/lint.js. Four rules, each of which has been broken once: markup
+	// See test/lint.js. Among its rules, each of which has been broken once: markup
 	// built from a string, an error swallowed by an empty catch, logging left
 	// in, and -- the one with a scar -- a field of the editor's state created
 	// by assignment and therefore missing from the list `setModel` resets,
@@ -9142,7 +9142,7 @@ test('the chart pans, zoomed or not, and says which a drag will do', async () =>
 
 test('the chart draws itself into an SVG with the same code as the canvas', async () => {
 	const { SvgCanvas, fontAttrs } = await import('../src/ui/svgcanvas.js');
-	const { TimeChart, DIRECT_LABELS_UP_TO } = await import('../src/ui/chart.js');
+	const { TimeChart, DIRECT_LABELS_UP_TO, legendBand, paintLegendBand } = await import('../src/ui/chart.js');
 
 	// --- the surface -------------------------------------------------------
 	assert(JSON.stringify(fontAttrs('600 11px ui-sans-serif, sans-serif'))
@@ -9256,6 +9256,14 @@ test('the chart draws itself into an SVG with the same code as the canvas', asyn
 	assert(/stroke-dasharray="8 5"/.test(text), 'the repeat lost its dash pattern');
 	// The legend, because six is more than the chart labels directly.
 	assert(text.includes('Soil [Cs-139]'), 'the legend is not in the picture');
+	// The band is the one a picture of several panels has under them: the
+	// entries the page's legend shows, laid out by the same arithmetic.
+	assert(JSON.stringify(legendBand(10, 900)) === JSON.stringify(chart._legendBand(900)) && legendBand(0, 900).height === 0
+		&& legendBand(10, 900).cols === 4 && legendBand(10, 900).rows === 3, JSON.stringify(legendBand(10, 900)));
+	const under = new SvgCanvas(900, 60);
+	paintLegendBand(under, [{ label: 'One', series: series[0], si: 0 }, { label: 'Nine', series: series[9], si: 9 }], 900, 0, chart._colors());
+	const band2 = under.toSVG();
+	assert(/>One</.test(band2) && />Nine</.test(band2) && /stroke-dasharray="8 5"/.test(band2) && band2.includes('fill="#555"'), band2);
 	assert(series.length > DIRECT_LABELS_UP_TO, 'this test needs more than four');
 	// And never the crosshair: it says where the pointer was.
 	assert(!/stroke-dasharray="3 3"/.test(text), 'the crosshair is in the picture');
@@ -12521,12 +12529,12 @@ test('an empty model is a state the interface has something to say about', async
 	// carries the outputs and no columns, a `columns` message is answered in
 	// one pass over the rows, and a parameter still travels as its one value
 	// rather than as a column of copies of it.
-	assert(/columns: \[\],/.test(worker), 'the worker ships every column with the results');
+	assert(/\.\.\.donePayload\(results, outputs\),/.test(worker)
+		&& /columns: \[\],/.test(readFileSync(new URL('src/sim/runner.js', root), 'utf8')), 'the worker ships every column with the results');
 	assert(/msg\.type === 'columns'/.test(worker) && /seriesMany\(outputs\)/.test(worker),
 		'the worker does not answer for columns on request');
-	assert(/constant: results\.constantOf\(o\)/.test(worker), 'a constant travels as a column');
-	assert(/constant: results\.constantOf\(o\)/.test(worker),
-		'the worker does not send the constant itself');
+	assert(/constant: results\.constantOf\(o\)/.test(readFileSync(new URL('src/sim/runner.js', root), 'utf8')),
+		'a constant travels as a column, or the worker does not send the constant itself');
 	const col = /function column\(r, i\) \{([\s\S]*?)\n\}/.exec(app)?.[1];
 	assert(col && /constant/.test(col) && /r\.columns\[i\] = /.test(col),
 		'the page does not fill in a constant column, or fills it every time');
@@ -13600,6 +13608,198 @@ test('a chip dropped among chips in rows that wrap goes where the line said, and
 	assert(to(all, all, 'Z', 0) === 'null', 'a chip not shown moved');
 });
 
+test('a press is followed as a click or as a carry, in one place for the grid and the chips', async () => {
+	const { carry, scrollNear, seenOf } = await import('../src/ui/carry.js');
+	// Run on stand-ins for the window, the document and the frame clock.
+	// Everything from the stand-ins to their restore is synchronous: these
+	// tests run together and there is no DOM in Node.
+	const run = (script) => {
+		const heard = new Map();
+		const frames = new Map();
+		let framed = 0;
+		const later = [];
+		const log = [];
+		const node = () => ({
+			style: {}, kids: [], gone: false,
+			setAttribute() {}, removeAttribute() {},
+			append(k) { this.kids.push(k); },
+			remove() { this.gone = true; },
+		});
+		const pane = Object.assign(node(), {
+			clientLeft: 1, clientTop: 1, clientWidth: 200, clientHeight: 100, scrollLeft: 50, scrollTop: 50,
+			held: null,
+			getBoundingClientRect: () => ({ left: 10, top: 20 }),
+			setPointerCapture(id) { this.held = id; },
+			hasPointerCapture(id) { return this.held === id; },
+			releasePointerCapture() { this.held = null; },
+		});
+		const was = {
+			window: globalThis.window, document: globalThis.document, setTimeout: globalThis.setTimeout,
+			raf: globalThis.requestAnimationFrame, caf: globalThis.cancelAnimationFrame,
+		};
+		globalThis.window = {
+			addEventListener: (type, fn) => { heard.set(type, fn); },
+			removeEventListener: (type, fn) => { if (heard.get(type) === fn) heard.delete(type); },
+		};
+		globalThis.document = { createElement: node, createTextNode: (t) => ({ nodeType: 3, t }) };
+		globalThis.setTimeout = (fn) => { later.push(fn); return 0; };
+		globalThis.requestAnimationFrame = (fn) => { frames.set(++framed, fn); return framed; };
+		globalThis.cancelAnimationFrame = (id) => { frames.delete(id); };
+		const fire = (type, at = {}) => {
+			const ev = {
+				pointerId: 7, clientX: 0, clientY: 0, ...at, prevented: false, stopped: false,
+				preventDefault() { this.prevented = true; },
+				stopPropagation() { this.stopped = true; },
+			};
+			heard.get(type)?.(ev);
+			return ev;
+		};
+		const frame = () => {
+			const due = [...frames.values()];
+			frames.clear();
+			for (const fn of due) fn();
+		};
+		const d = { name: 'A' };
+		const state = { gone: false };
+		try {
+			carry({ pointerId: 7, clientX: 100, clientY: 60 }, d, {
+				slack: 4,
+				pane: () => pane,
+				shield: 'the-hand',
+				sideways: true,
+				gone: () => state.gone,
+				lift: () => log.push('lift'),
+				show: (dd) => log.push(`show ${dd.x},${dd.y}`),
+				lower: () => log.push('lower'),
+				drop: (dd) => log.push(`drop ${dd.x},${dd.y}`),
+				over: () => log.push('over'),
+			});
+			script({ fire, frame, d, pane, log, heard, later, state });
+			for (const fn of later.splice(0)) fn();
+			return { d, pane, log: log.join('; '), heard: [...heard.keys()].sort().join() };
+		} finally {
+			for (const [k, name] of [['window', 'window'], ['document', 'document'], ['setTimeout', 'setTimeout'],
+				['raf', 'requestAnimationFrame'], ['caf', 'cancelAnimationFrame']]) {
+				if (was[k] === undefined) delete globalThis[name];
+				else globalThis[name] = was[k];
+			}
+		}
+	};
+
+	// A press let go within the slack is a click: nothing lifted, nothing
+	// swallowed, nothing dropped, and nothing left listening.
+	let seen = null;
+	let r = run(({ fire, heard, later }) => {
+		assert([...heard.keys()].sort().join() === 'keydown,pointercancel,pointermove,pointerup,selectstart', [...heard.keys()].join());
+		assert(fire('pointermove', { clientX: 102, clientY: 61 }).prevented === false, 'a move within the slack is taken');
+		fire('pointerup', { clientX: 102, clientY: 61 });
+		seen = { click: heard.has('click'), later: later.length };
+	});
+	assert(r.log === 'lower; over' && r.heard === '' && !seen.click && seen.later === 0, `a click: ${r.log} | ${r.heard}`);
+	assert(r.d.moving === false && r.pane.held === null && r.pane.kids.length === 0, 'a click holds the pointer or lays the hand');
+
+	// Past the slack it is a carry: the pane holds the pointer under a hand
+	// laid over its inside, what follows the pointer is placed at once and
+	// again each frame, and the release drops it where it is, takes the hand
+	// away, lets the pointer go and swallows the click to come.
+	r = run(({ fire, frame, d, pane, heard, later }) => {
+		const another = fire('pointermove', { pointerId: 8, clientX: 300, clientY: 300 });
+		assert(!another.prevented && !d.moving, 'another pointer carries it');
+		assert(fire('pointermove', { clientX: 104, clientY: 60 }).prevented, 'a carry leaves the move to the browser');
+		const hand = pane.kids[0];
+		seen = {
+			held: pane.held, hand: hand?.className, at: `${hand?.style.left} ${hand?.style.top} ${hand?.style.width} ${hand?.style.height}`,
+			text: fire('selectstart').prevented,
+		};
+		frame();
+		fire('pointermove', { clientX: 120, clientY: 70 });
+		frame();
+		fire('pointerup', { clientX: 121, clientY: 71 });
+		seen.click = heard.has('click');
+		seen.swallowed = fire('click');
+		seen.handGone = hand?.gone;
+		seen.later = later.length;
+	});
+	assert(r.log === 'lift; show 104,60; show 104,60; show 120,70; show 121,71; lower; over; drop 121,71', r.log);
+	assert(seen.held === 7 && seen.hand === 'the-hand' && seen.at === '11px 21px 200px 100px', JSON.stringify(seen));
+	assert(seen.text === true, 'text is picked up on the way');
+	assert(seen.click && seen.swallowed.prevented && seen.swallowed.stopped && seen.later === 1, 'the click after a carry is answered');
+	assert(seen.handGone === true && r.pane.held === null && r.heard === '', `left behind: ${r.heard}`);
+
+	// Escape puts it back and is taken; the release still to come is waited
+	// for, swallowed, and drops nothing.
+	r = run(({ fire, frame, heard }) => {
+		assert(fire('keydown', { key: 'Escape' }).prevented === false, 'Escape is taken before anything is carried');
+		fire('pointermove', { clientX: 110, clientY: 60 });
+		assert(fire('keydown', { key: 'a' }).prevented === false, 'another key is taken');
+		const esc = fire('keydown', { key: 'Escape' });
+		assert(esc.prevented && esc.stopped, 'Escape is left to the browser');
+		frame();
+		fire('pointermove', { clientX: 150, clientY: 60 });
+		seen = { listening: heard.has('pointerup') };
+		fire('pointerup', { clientX: 150, clientY: 60 });
+		seen.click = heard.has('click');
+	});
+	assert(r.log === 'lift; show 110,60; lower; lower; over' && seen.listening && seen.click, r.log);
+	assert(r.d.cancelled === true && r.pane.held === null && r.pane.kids[0].gone, 'Escape leaves the hand or the pointer');
+
+	// A cancelled pointer ends it with no drop, and no click to swallow.
+	r = run(({ fire, heard }) => {
+		fire('pointermove', { clientX: 110, clientY: 60 });
+		fire('pointercancel', { pointerId: 8 });
+		assert(heard.has('pointerup'), 'another pointer cancelled it');
+		fire('pointercancel');
+		seen = { click: heard.has('click') };
+	});
+	assert(r.log === 'lift; show 110,60; lower; over' && !seen.click && r.heard === '', r.log);
+
+	// Drawn again under the carry: let go at the next frame, or at the
+	// release if that comes first, and nothing is dropped on what is gone.
+	r = run(({ fire, frame, state }) => {
+		fire('pointermove', { clientX: 110, clientY: 60 });
+		state.gone = true;
+		frame();
+		fire('pointerup', { clientX: 130, clientY: 60 });
+	});
+	assert(r.log === 'lift; show 110,60; lower; lower; over' && r.d.cancelled, r.log);
+	r = run(({ fire, state }) => {
+		fire('pointermove', { clientX: 110, clientY: 60 });
+		state.gone = true;
+		fire('pointerup', { clientX: 130, clientY: 60 });
+	});
+	assert(r.log === 'lift; show 110,60; lower; over' && r.d.cancelled, r.log);
+
+	// Near an edge the pane scrolls, faster the nearer and never from a
+	// pointer that has not moved towards that edge; sideways only where the
+	// caller says the content runs that way.
+	const pane = (over = {}) => ({
+		clientLeft: 0, clientTop: 0, clientWidth: 200, clientHeight: 100, scrollLeft: 50, scrollTop: 50,
+		getBoundingClientRect: () => ({ left: 0, top: 0 }), ...over,
+	});
+	assert(JSON.stringify(seenOf(pane({ clientLeft: 2, clientTop: 3 }))) === '{"left":2,"top":3,"right":202,"bottom":103}', 'the inside is the outside');
+	const scrolled = (d, sideways) => {
+		const p = pane();
+		scrollNear(p, d, sideways);
+		return `${p.scrollLeft - 50},${p.scrollTop - 50}`;
+	};
+	assert(scrolled({ x: 100, y: 50, x0: 100, y0: 50 }, true) === '0,0', 'the middle scrolls');
+	assert(scrolled({ x: 100, y: 99, x0: 100, y0: 60 }, true) === '0,18', scrolled({ x: 100, y: 99, x0: 100, y0: 60 }, true));
+	assert(scrolled({ x: 100, y: 82, x0: 100, y0: 60 }, true) === '0,9', scrolled({ x: 100, y: 82, x0: 100, y0: 60 }, true));
+	assert(scrolled({ x: 100, y: 140, x0: 100, y0: 60 }, true) === '0,18', 'past the edge it stops');
+	assert(scrolled({ x: 100, y: 5, x0: 100, y0: 60 }, true) === '0,-16', scrolled({ x: 100, y: 5, x0: 100, y0: 60 }, true));
+	assert(scrolled({ x: 100, y: 95, x0: 100, y0: 97 }, true) === '0,0', 'picked up near the edge, it sets the pane off');
+	assert(scrolled({ x: 198, y: 50, x0: 100, y0: 50 }, true) === '17,0', scrolled({ x: 198, y: 50, x0: 100, y0: 50 }, true));
+	assert(scrolled({ x: 198, y: 99, x0: 100, y0: 50 }, false) === '0,18', 'chips scroll sideways');
+
+	// One copy: the grid and the chips hand it what only they know.
+	const { readFileSync } = await import('node:fs');
+	for (const name of ['matrix.js', 'indexlists.js']) {
+		const src = readFileSync(new URL(`../src/ui/${name}`, import.meta.url), 'utf8');
+		assert(/carry\(ev, drag, \{/.test(src), `${name} has a gesture of its own`);
+		assert(!/function (shieldOver|swallowClick|scrollNear|seen)\(/.test(src) && !/'selectstart'/.test(src), `${name} has a copy of the gesture's parts`);
+	}
+});
+
 test('an index chip is dragged to another place, or moved from the keyboard, as a tile on the grid is', async () => {
 	const { readFileSync } = await import('node:fs');
 	const ix = readFileSync(new URL('../src/ui/indexlists.js', import.meta.url), 'utf8');
@@ -13614,16 +13814,12 @@ test('an index chip is dragged to another place, or moved from the keyboard, as 
 	// is swallowed, so that a chip moved somewhere is not switched as well.
 	assert(/if \(drag \|\| ev\.button !== 0 \|\| ev\.ctrlKey \|\| ev\.pointerType === 'touch'\) return;/.test(wire)
 		&& /target\.closest\('\.chip-toggle'\)/.test(wire), 'a drag starts from anywhere');
-	assert(/if \(Math\.hypot\(drag\.x - drag\.x0, drag\.y - drag\.y0\) < DRAG_SLACK\) return;/.test(wire), 'a click is a drag');
-	assert(/if \(!d\.moving\) return;\n\t\tswallowClick\(\);/.test(wire), 'the click after a drag switches the chip');
-	assert(/window\.addEventListener\('pointermove', onMove, true\);/.test(wire)
-		&& /d\.pane\?\.setPointerCapture\(d\.pointer\)/.test(wire), 'a drag that leaves the chip is lost');
-	// Escape is taken, or the browser has it; the pane scrolls near its
-	// edges; and a panel drawn again under the drag lets it go.
-	assert(/if \(ev\.key !== 'Escape' \|\| !drag\.moving \|\| drag\.cancelled\) return;\n\t\tev\.preventDefault\(\);/.test(wire),
-		'Escape does not put it back, or is left to the browser');
-	assert(/scrollNear\(d\);\n\t\tshow\(d\);/.test(wire) && /if \(!chips\.isConnected\) \{/.test(wire),
-		'no scrolling, or a panel drawn again is measured');
+	// The gesture is `carry`'s, which the test above runs.
+	assert(/carry\(ev, drag, \{\n\t\t\tslack: DRAG_SLACK,/.test(wire), 'a click is a drag');
+	assert(/pane: \(\) => chips\.closest\('\.ix-detail'\),/.test(wire), 'a drag that leaves the chip is lost');
+	// A panel drawn again under the drag lets it go, and a drop moves it.
+	assert(/gone: \(\) => !chips\.isConnected,/.test(wire) && /drop: \(d\) => move\(d\.name, d\.at, d\.shown\),/.test(wire),
+		'a panel drawn again is measured, or a drop moves nothing');
 	// The keyboard moves it a place at a time and stays on it; the move is a
 	// step to undo with a name of its own.
 	assert(/if \(!ev\.altKey \|\| ev\.ctrlKey \|\| ev\.metaKey \|\| ev\.shiftKey \|\| drag\) return;/.test(wire)
@@ -13633,9 +13829,7 @@ test('an index chip is dragged to another place, or moved from the keyboard, as 
 	'a drop does not move it, or is not a step of its own');
 	assert(/if \(refocus\?\.list === picked\) \{/.test(ix), 'the keyboard is lost with the panel');
 	// The hand over the pane while a chip is carried, and no text picked up.
-	assert(/d\.shield = d\.pane \? shieldOver\(d\.pane\) : null;/.test(wire) && /d\.shield\?\.remove\(\);/.test(wire)
-		&& /window\.addEventListener\('selectstart', noText, true\);/.test(wire)
-		&& /window\.removeEventListener\('selectstart', noText, true\);/.test(wire), 'a carried chip has no hand, or picks up text');
+	assert(/shield: 'ix-shield',/.test(wire), 'a carried chip has no hand');
 	// A long list's filter is kept while the panel is drawn again for it.
 	assert(/value: filtered\.list === list\.name \? filtered\.text : '',/.test(ix)
 		&& /filtered = \{ list: list\.name, text: field\.value \};/.test(ix), 'an edit loses the filter');
@@ -30014,7 +30208,8 @@ test('every file Save… writes asks where it goes, even one slower than the cli
 		&& real.indexOf('await askProbMatrices(') < real.indexOf('await deliver('),
 	'the dialog opens before the realisations are known to be there');
 	const h5 = fn('downloadHDF5');
-	assert(h5.indexOf('ensureColumns(r, cols)') >= 0 && h5.indexOf('ensureColumns(r, cols)') < h5.indexOf('await deliver('),
+	assert(h5.indexOf('await exportColumns(idx,') >= 0 && h5.indexOf('await exportColumns(idx,') < h5.indexOf('await deliver(')
+		&& /ensureColumns\(r, cols\)/.test(fn('exportColumns')),
 		'the dialog opens before the series are worked out');
 	// The model asks through the same door, so a large run with it survives
 	// a spent click too.
@@ -30322,7 +30517,8 @@ test('a run an engine holds answers for its series as they are asked for', async
 	const whole = fn(worker, 'materialize');
 	assert(/system: was\.system \?\? buildSystem\(project\)/.test(whole) && /o\.label !== listed\[i\]\.label/.test(whole),
 		'a run brought here is not built, or not checked against the engine’s list');
-	assert(/generatedSource: results\.system\?\.source \?\? null,/.test(worker), 'a run with no build here breaks its payload');
+	assert(/generatedSource: results\.system\?\.source \?\? null,/.test(readFileSync(new URL('../src/sim/runner.js', import.meta.url), 'utf8')),
+		'a run with no build here breaks its payload');
 	const dataset = worker.slice(worker.indexOf("if (msg.type === 'dataset') {"), worker.indexOf("if (msg.type === 'sample-entries') {"));
 	assert(/if \(held\.results\.onEngine\) await materialize\(held\);/.test(dataset), 'a save of a run the engine holds has no states');
 	const reuse = worker.slice(worker.indexOf("if (msg.type === 're-evaluate') {"));
@@ -32983,8 +33179,11 @@ test('the transfer grid puts the blocks on its diagonal', async () => {
 	// click, which folds or unfolds it as well.
 	assert((src.match(/addEventListener\('dblclick'/g) ?? []).length === 2,
 		'not everything on the grid answers a double-click');
-	assert(/btn\.addEventListener\('click', \(\) => \{\n\t\t\thooks\.onToggleSystem\?\.\(slot\.path\);\n\t\t\thooks\.onSelect\?\.\(\{ kind: 'system', name: slot\.path \}\);\n\t\t\}\);/.test(src),
-		'a click on a sub-system folds it without selecting it');
+	// One tile for a sub-system and for a group of the model's: selected as
+	// what it is.
+	assert(/btn\.addEventListener\('click', \(\) => \{\n\t\t\thooks\.onToggleSystem\?\.\(slot\.path\);\n\t\t\thooks\.onSelect\?\.\(\{ kind: isGroup \? 'group' : 'system', name: slot\.path \}\);\n\t\t\}\);/.test(src)
+		&& /const isGroup = !!slot\.group;/.test(src) && src.split('hooks.onToggleSystem?.(slot.path);').length === 2,
+		'a click on a sub-system folds it without selecting it, or a group has a tile of its own');
 	assert(/if \(selection\?\.name === slot\.path\) btn\.classList\.add\('is-selected'\);/.test(src),
 		'a sub-system drawn again loses its selection ring');
 	// `outside` is not a block: nothing to select, nothing to open.
@@ -35341,7 +35540,8 @@ test('a run is written in the shape the result browser reads', async () => {
 		'the estimate is not what the export costs');
 	// Counted over every scenario run beside the selected one, since each
 	// adds a column per series to the file.
-	assert((app.match(/if \(!confirmHugeExport\(cols\.length \* \(beside\.length \+ 1\), r\.t\.length\)\) return;/g) ?? []).length === 2,
+	assert(/if \(!confirmHugeExport\(cols\.length \* \(beside\.length \+ 1\), r\.t\.length\)\) return null;/.test(app)
+		&& (app.match(/const made = await exportColumns\(idx, /g) ?? []).length === 2,
 		'only one of the two exports asks');
 	assert(/const HUGE_EXPORT = 512 \* 1024 \* 1024;/.test(app), 'no threshold');
 });
@@ -36975,7 +37175,9 @@ test('the whole row is the control, not the checkbox', async () => {
 
 	// And the helper that sets that label has to actually set it: assigning a
 	// hyphenated key lands an expando on the element and nothing in the DOM.
-	assert(/if \(!k\.includes\('-'\)\) n\[k\] = v;/.test(dialog),
+	// The dialog builds with the panels' `el`, which sets one as an attribute
+	// (see *a hyphenated property reaches the element as an attribute*).
+	assert(/import \{ el \} from '\.\/parts\.js';/.test(dialog) && !/^const el = /m.test(dialog),
 		'aria-label is assigned as a property, so it never reaches the DOM');
 });
 
@@ -38032,6 +38234,63 @@ test('a family within its absolute tolerance is not audited, and says why', asyn
 	assert(!now.families[0].idle && !now.families[0].unresolved, 'a family with something in it is judged');
 });
 
+test('a finished run is told to the page one way, whichever thread solved it', async () => {
+	const { donePayload } = await import('../src/sim/runner.js');
+	const r = run({
+		name: 'told',
+		simulation: {
+			time_unit: 'year', start_time: 0, end_time: 10, output_points: 5, spacing: 'linear',
+			solver: 'dp45', rtol: 1e-6, abstol: 1e-9, mass_balance: true,
+		},
+		nuclides: ['Cs-137'],
+		index_lists: [{ name: 'RN', for_contaminants: true, indices: [{ name: 'Cs-137' }] }],
+		compartments: [
+			{ name: 'Soil', index_lists: ['RN'], initial: '100' },
+			{ name: 'Water', index_lists: ['RN'], initial: '0' },
+		],
+		parameters: [{ name: 'k', value: 0.05 }],
+		transfers: [{ name: 'Leach', from: 'Soil', to: 'Water', rate: 'k' }],
+		inflows: [], expressions: [], lookups: [],
+	});
+	const outputs = r.outputs();
+	const p = donePayload(r, outputs);
+	// The outputs and nothing of their values: a series is asked for when a
+	// chart or a table wants it, and a parameter travels as its one value.
+	assert(p.t === r.t && Array.isArray(p.columns) && p.columns.length === 0, 'the series travel with the outputs');
+	assert(p.outputs.length === outputs.length && p.outputs.every((o, i) => o.label === outputs[i].label
+		&& Array.isArray(o.dims) && 'index' in o && 'constant' in o && !('offset' in o) && !('source' in o)), JSON.stringify(p.outputs[0]));
+	const k = p.outputs.find((o) => o.block === 'k');
+	assert(k && k.constant === 0.05 && k.timeDependent === false, JSON.stringify(k));
+	const soil = p.outputs.find((o) => o.block === 'Soil');
+	assert(soil && soil.constant == null && !('timeDependent' in soil) && soil.nuclide === 'Cs-137' && soil.dims.join() === 'RN',
+		JSON.stringify(soil));
+	// What the status line, the log and the Code tab read of it.
+	assert(p.stats === r.stats && p.timing === r.timing && p.nuclides === r.nuclides
+		&& JSON.stringify(p.jacobian) === JSON.stringify(r.jacobian) && p.jacobian.available === true, 'the account is not the run’s');
+	assert(p.generatedSource === r.system.source && p.stateCount === r.system.layout.nstate, 'no code, or no count of states');
+	assert(p.massBalance && p.massBalance.closed === true && Array.isArray(p.heldAtZero), JSON.stringify(p.massBalance));
+	// A run an engine holds has no build here: no code, and the engine's
+	// own count of states.
+	const held = donePayload({
+		t: [0, 1], stats: {}, timing: {}, nuclides: [], jacobian: null, system: null, stateCount: 7,
+		constantOf: () => null, heldAtZero: () => [], massBalance: () => null,
+	}, [{ kind: 'compartment', block: 'A', label: 'A', unit: 'Bq' }]);
+	assert(held.generatedSource === null && held.stateCount === 7 && held.outputs[0].index === null && held.outputs[0].dims.length === 0,
+		'a run with no build here breaks its payload');
+
+	// One function, used by the worker for every way a run arrives and by
+	// the page for a run on its own thread, which had a copy that left out
+	// the audit and which outputs stand still.
+	const { readFileSync } = await import('node:fs');
+	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
+	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
+	assert(/import \{ run, Results, donePayload \} from '\.\.\/sim\/runner\.js';/.test(worker) && !/function donePayload\(/.test(worker)
+		&& !/massBalance: results\.massBalance\(\)/.test(worker), 'the worker builds a payload of its own');
+	assert(/const payload = \{\n\t\t\t\.\.\.donePayload\(results, outputs\),/.test(worker), 'a solved run is told another way');
+	assert(/acceptResults\(\{ \.\.\.donePayload\(results, outputs\), local: \{ results, outputs \} \}\);/.test(app)
+		&& !/constant: results\.constantOf\(o\)/.test(app), 'a run on the page’s own thread is told another way');
+});
+
 test('the mass-balance audit closes on what the equations moved, and opens on a hold', async () => {
 	const { audit, describeAudit, TERMS, budgetIndex, closedBelow } = await import('../src/domain/massbalance.js');
 	const { buildJacobian } = await import('../src/sim/jacobian.js');
@@ -38193,7 +38452,8 @@ test('the mass-balance audit closes on what the equations moved, and opens on a 
 	// What carries it: the worker's payloads, the run log, the switch, the status line.
 	const { readFileSync } = await import('node:fs');
 	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
-	assert((worker.match(/massBalance: results\.massBalance\(\),/g) ?? []).length === 2, 'both payloads carry the audit');
+	assert(/massBalance: results\.massBalance\(\),/.test(readFileSync(new URL('../src/sim/runner.js', import.meta.url), 'utf8'))
+		&& (worker.match(/donePayload\(results, outputs\)/g) ?? []).length === 7, 'a payload leaves the audit out');
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
 	assert(/boolField\('mass_balance', \{/.test(app), 'no switch under SIMULATION');
 	assert(/parts\.push\(\['mass balance', p\.massBalance\.closed/.test(app) && /className: 'stat-balance'|classList\.add\('stat-balance'\)/.test(app));
@@ -40915,12 +41175,20 @@ test('what is wrong now, and what was wrong when it last ran, are different ques
 	// And a dialog that refuses to open says so. `showError` puts the fault in
 	// the strip, which is right -- but where the strip already carries the same
 	// one it puts it nowhere, so the button appeared to do nothing at all.
-	for (const fn of ['openProbabilistic', 'openLocalSensitivity']) {
-		const at = app.indexOf(`function ${fn}() {`);
-		assert(at >= 0, `${fn} is gone`);
-		const body = app.slice(at, app.indexOf('\n}', at));
-		assert(/needs a model that builds/.test(body), `${fn} refuses silently`);
+	const bodyOf = (head) => {
+		const at = app.indexOf(head);
+		assert(at >= 0, `${head} is gone`);
+		return app.slice(at, app.indexOf('\n}', at));
+	};
+	for (const head of ['function planFor(what) {', 'function openLocalSensitivity() {']) {
+		assert(/needs a model that builds/.test(bodyOf(head)), `${head} refuses silently`);
 	}
+	// The three that sample ask for their plan in the one place that says so:
+	// the tornado and the global sensitivity analysis did not, and were silent.
+	for (const fn of ['openProbabilistic', 'openTornado', 'openGsa']) {
+		assert(/^[^\n]+\n\tconst plan = planFor\('A [a-z ]+'\);\n\tif \(!plan\) return;\n/.test(bodyOf(`function ${fn}() {`)), `${fn} makes its plan itself`);
+	}
+	assert(app.split('samplingPlan(new Project(').length === 2, 'a sampling plan is made in a second place, with its own refusal');
 });
 
 test('the sensitivity table says what it was fitted to, and can be asked at the peak', async () => {
@@ -41062,7 +41330,7 @@ test('the Chart and the Table say what produced them, and the Chart has a second
 	// moment this is decided it is still a placeholder.
 	assert(/prob\.bands\?\.\[k\]\?\.q\?\.\[mid\]/.test(allc),
 		'flatness is read from a column that has not arrived yet');
-	assert(/constant: results\.constantOf\(o\)/.test(worker), 'the worker does not send it');
+	assert(/constant: results\.constantOf\(o\)/.test(readFileSync(new URL('src/sim/runner.js', root), 'utf8')), 'the worker does not send it');
 
 	// And a probabilistic run on a model that has never been run: it used to
 	// read `state.results.outputs` of null and throw, taking the bands, the
@@ -44866,7 +45134,8 @@ test('the page runs the chosen scenarios in workers of their own and draws them 
 	assert(/if \(!\(keys\.length === 1 && keys\[0\] === 'single'\)\) return \[\];/.test(app),
 		'a deterministic scenario is drawn beside a median');
 	// And the files carry every scenario, the legend's hidden ones too.
-	assert((app.match(/const spec = beside\.length \? scenarioColumns\(cols, \{ hidden: false \}\) : null;/g) ?? []).length === 2,
+	assert(/const spec = beside\.length \? scenarioColumns\(cols, \{ hidden: false \}\) : null;/.test(app)
+		&& (app.match(/const \{ r, cols, beside, spec \} = made;/g) ?? []).length === 2,
 		'an export leaves the scenarios out');
 });
 
@@ -45710,6 +45979,120 @@ test('the bar over the diagram opens the canvas menu’s own menus, and the menu
 	} finally {
 		if (had) Object.defineProperty(globalThis, 'localStorage', had);
 		else delete globalThis.localStorage;
+	}
+});
+
+test('a value is read from the entry that holds it: the most specific one, by one rule', async () => {
+	const { valueAt, holderOf } = await import('../src/domain/project.js');
+	const block = {
+		value: 1,
+		unit: 'kg',
+		entries: [
+			{ index: { Nuclide: 'Cs-137' }, value: 2 },
+			{ index: { Nuclide: 'Cs-137', Place: 'Lake' }, value: 3 },
+			{ index: { Place: 'Lake', Nuclide: 'Cs-137' }, value: 4 },   // as specific: the first of equals stays
+			{ index: { Place: 'Mire' }, value: undefined },              // holds the key, with nothing in it
+			{ index: { Nuclide: 'I-129' }, unit: 'g' },                  // holds another key
+			{ index: {}, value: 5 },                                     // names nothing: under every tuple
+		],
+	};
+	const cases = [
+		[{ Nuclide: 'Cs-137', Place: 'Lake' }, 3, 1],
+		[{ Nuclide: 'Cs-137', Place: 'Sea' }, 2, 0],
+		[{ Nuclide: 'Sr-90', Place: 'Mire' }, undefined, 3],
+		[{ Nuclide: 'I-129', Place: 'Sea' }, 5, 5],
+		[{}, 5, 5],
+	];
+	for (const [at, value, holder] of cases) {
+		assert(valueAt(block, 'value', at) === value, `at ${JSON.stringify(at)}: ${valueAt(block, 'value', at)}`);
+		assert(holderOf(block, 'value', at) === block.entries[holder], `at ${JSON.stringify(at)} the holder is another entry`);
+		// The two never part: what is read is what its holder has.
+		assert(holderOf(block, 'value', at).value === valueAt(block, 'value', at), 'the holder and the value disagree');
+	}
+	assert(valueAt(block, 'unit', { Nuclide: 'I-129' }) === 'g' && valueAt(block, 'unit', { Nuclide: 'Cs-137' }) === 'kg', 'another key is not read by the same rule');
+	// No entry holds it: the block's own, and the block is the holder.
+	const plain = { value: 7, entries: [{ index: { Nuclide: 'Cs-137' }, unit: 'g' }] };
+	assert(valueAt(plain, 'value', { Nuclide: 'Cs-137' }) === 7 && holderOf(plain, 'value', { Nuclide: 'Cs-137' }) === plain, 'the block-level value is not the fall-back');
+	assert(valueAt({ value: 8 }, 'value', {}) === 8 && valueAt({ entries: [] }, 'value', {}) === undefined, 'a block with no entries');
+});
+
+test('the app script’s opening lines name the tabs the page has', async () => {
+	const { readFileSync } = await import('node:fs');
+	// The list had stood at six of them while the page grew to nine.
+	const page = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+	const tabs = [...page.matchAll(/<button class="tab[^"]*" role="tab" data-tab="[\w-]+"[^>]*>([^<]+)<\/button>/g)].map((m) => m[1].trim());
+	assert(tabs.length >= 9 && tabs.includes('Build') && tabs.includes('Help'), `the page’s tabs were not read: ${tabs.join(', ')}`);
+	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
+	const head = app.slice(0, app.indexOf('*/'));
+	const listed = [...head.matchAll(/^ \*   (\S+(?: \S+)*?) {2,}\S/gm)].map((m) => m[1]);
+	for (const tab of tabs) {
+		if (tab === 'Help') assert(/\bHelp\b/.test(head), 'Help is not named');
+		else assert(listed.includes(tab), `the tab “${tab}” is not in the list: ${listed.join(', ')}`);
+	}
+	for (const name of listed) assert(tabs.includes(name), `“${name}” is listed and is no tab`);
+	assert(!/\b(Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten) views\b/.test(head), 'the tabs are counted, which is what fell behind');
+});
+
+test('what the browser keeps is reached in one place, which never throws', async () => {
+	const store = await import('../src/ui/browserstore.js');
+	const had = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+	const stand = (as) => Object.defineProperty(globalThis, 'localStorage', { configurable: true, ...as });
+	try {
+		// A store that works: a text, a choice, and null taking away.
+		const kept = new Map();
+		stand({ value: {
+			getItem: (k) => (kept.has(k) ? kept.get(k) : null),
+			setItem: (k, v) => { kept.set(k, String(v)); },
+			removeItem: (k) => { kept.delete(k); },
+		} });
+		assert(store.storedText('a') === null, 'a text where none was kept');
+		assert(store.storedChoice('a', true) === true && store.storedChoice('a', false) === false, 'a choice not made is not what the caller says');
+		assert(store.storeText('a', 1.5) === true && store.storedText('a') === '1.5', 'a number is not kept as its text');
+		assert(store.storeChoice('a', false) === true && kept.get('a') === 'off' && store.storedChoice('a', true) === false, 'off is not kept as off');
+		assert(store.storeChoice('a', true) === true && kept.get('a') === 'on' && store.storedChoice('a', false) === true, 'on is not kept as on');
+		kept.set('a', 'neither');
+		assert(store.storedChoice('a', true) === true && store.storedChoice('a', false) === false, 'a text that is neither on nor off is a choice');
+		assert(store.storeText('a', null) === true && !kept.has('a'), 'null does not take away what was kept');
+		assert(store.storeHolds(store.browserStore(), 'a') === true && kept.size === 0, 'the trial write is left behind');
+		// One that refuses a write, as a spent quota does.
+		stand({ value: { getItem: () => 'on', setItem: () => { throw new Error('quota'); }, removeItem: () => {} } });
+		assert(store.storeText('a', 'x') === false && store.storeChoice('a', true) === false, 'a refused write is said to be kept');
+		assert(store.storedChoice('a', false) === true, 'a store that refuses writes is not read');
+		assert(store.storeHolds(store.browserStore(), 'a') === false, 'a store that refuses is said to hold');
+		// One that refuses a read.
+		stand({ value: { getItem: () => { throw new Error('denied'); } } });
+		assert(store.storedText('a') === null && store.storedChoice('a', true) === true, 'a refused read is not nothing kept');
+		// One that cannot be reached at all, as with site data blocked.
+		stand({ get() { throw new Error('blocked'); } });
+		assert(store.browserStore() === null && store.storedText('a') === null && store.storeText('a', 'x') === false, 'blocked storage throws');
+		assert(store.storeHolds(store.browserStore(), 'a') === false, 'blocked storage is said to hold');
+		// And none, as in a worker.
+		stand({ value: undefined });
+		assert(store.browserStore() === null && store.storedText('a') === null && store.storeText('a', 'x') === false, 'no storage throws');
+	} finally {
+		if (had) Object.defineProperty(globalThis, 'localStorage', had);
+		else delete globalThis.localStorage;
+	}
+	// Nothing else in src/ may name the storage, and the rule that says so
+	// finds it in code and not in a comment or a string. The same file shows
+	// the rule on control characters, which is read from the raw text.
+	const { lint } = await import('./lint.js');
+	const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+	const { tmpdir } = await import('node:os');
+	const { join } = await import('node:path');
+	const dir = mkdtempSync(join(tmpdir(), 'kompartment-lint-'));
+	try {
+		const file = join(dir, 'planted.js');
+		writeFileSync(file, '// localStorage in a comment\nconst a = \'localStorage\';\n'
+			+ 'const b = localStorage.getItem(a);\nconst c = sessionStorage;\nconst d = \'' + String.fromCharCode(0) + '\';\n');
+		const found = lint([file]).map((f) => `${f.line} ${f.rule}`);
+		assert(JSON.stringify(found) === '["3 no-bare-storage","4 no-bare-storage","5 no-control-characters"]', JSON.stringify(found));
+		const fine = join(dir, 'ui');
+		(await import('node:fs')).mkdirSync(fine);
+		writeFileSync(join(fine, 'browserstore.js'), 'export const s = () => localStorage;\n');
+		assert(lint([join(fine, 'browserstore.js')]).length === 0, 'the one module that may name it is refused');
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
 	}
 });
 
@@ -46952,7 +47335,8 @@ test('Information pops out into a window of its own and back, and its arrows sit
 	// Remembered in this browser, and never at the cost of a page that works
 	// without storage.
 	assert(/const INFO_WINDOW_KEY = 'kompartment\.infoWindow';/.test(app));
-	assert(/function readInfoWindow\(\) \{\n\ttry \{/.test(app) && /function writeInfoWindow\(v\) \{\n\ttry \{ localStorage\.setItem/.test(app), 'storage read or written outside try');
+	assert(/function readInfoWindow\(\) \{\n\ttry \{\n\t\tconst v = JSON\.parse\(storedText\(INFO_WINDOW_KEY\) \?\? 'null'\);/.test(app)
+		&& /function writeInfoWindow\(v\) \{\n\tstoreText\(INFO_WINDOW_KEY, JSON\.stringify\(v\)\);/.test(app), 'read or written past the store that never throws, or parsed outside a try');
 	assert(/if \(readInfoWindow\(\)\?\.out && !infoWin\) \{ popInfo\(\); return; \}/.test(app), 'a window left out is not reopened');
 });
 
@@ -47033,7 +47417,8 @@ test('the JSON tab offers Apply only for an edit, says what is wrong as it is ty
 		'a line too long to colour is drawn in the copy');
 	assert(!/\.\.\.colourLine\(/.test(src) && /for \(const \[cls, text\] of tokenise\(line\)\) frag\.append\(/.test(src),
 		'a line\u2019s nodes are spread into one call');
-	assert(/function syntaxOn\(\) \{\n\ttry \{/.test(src) && /function keepSyntax\(on\) \{\n\ttry \{/.test(src), 'storage outside a try');
+	assert(/function syntaxOn\(\) \{\n\treturn storedChoice\(SYNTAX_KEY, true\);/.test(src) && /setOn\(toggle\.checked\); storeChoice\(SYNTAX_KEY, on\);/.test(src),
+		'the colouring is off unless said on, or the choice is not kept');
 	// And the tab: the explanation that said nothing gone, the switch there,
 	// and Apply's state kept by the editor.
 	const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
@@ -47222,8 +47607,8 @@ test('the JSON tab files the blocks by sub-system and reads them back into the l
 		'the choice is not on the toolbar, before the colouring');
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
 	assert(/const JSON_FILED_KEY = 'kompartment\.jsonFiled';/.test(app)
-		&& /function readJsonFiled\(\) \{\n\ttry \{ return localStorage\.getItem\(JSON_FILED_KEY\) === 'on'; \} catch \{ return false; \}/.test(app)
-		&& /function keepJsonFiled\(on\) \{\n\ttry \{/.test(app), 'the choice is on unless said off, or storage is outside a try');
+		&& /let jsonFiled = storedChoice\(JSON_FILED_KEY, false\);/.test(app)
+		&& /jsonFiled = on;\n\tstoreChoice\(JSON_FILED_KEY, on\);/.test(app), 'the choice is on unless said off, or is not kept');
 	assert(/return JSON\.stringify\(jsonFiled \? nestBlocks\(raw\) : raw, null, 2\);/.test(app) && /const text = modelText\(state\.raw\);/.test(app),
 		'the tab\u2019s text is not written through the arrangement');
 	assert(/const twice = jsonTextScan\(text, parsed\);\n\t\tif \(twice\) throw new Error\(/.test(app)
@@ -47896,14 +48281,15 @@ test('the wheel zooms the grid at the diagram’s rate, and a drag on its empty 
 	// The hand closes over the whole panel, on an element laid over it for the
 	// pan (`shieldOver`), not a class on the panel: the cursor is inherited,
 	// and the class restyled every cell of the grid as the pan began and ended.
-	assert(/drag\.moved = true;\n\t+drag\.shield = shieldOver\(host\);/.test(pan)
+	assert(/drag\.moved = true;\n\t+drag\.shield = shieldOver\(host, 'matrix-shield'\);/.test(pan)
 		&& /drag\.shield\?\.remove\(\);\n\t+drag = null;/.test(pan) && !/classList/.test(pan),
 		'the hand does not close while the grid moves');
 	assert(/\.matrix-shield \{\n\tposition: fixed;\n\tz-index: \d+;\n\tcursor: grabbing;\n\tuser-select: none;\n\}/.test(css)
 		&& !/#panel-matrix\.is-(?:panning|arranging)/.test(css), 'the hand is still a class on the panel');
-	const shield = /function shieldOver\(host\) \{([\s\S]*?)\n\}/.exec(matrix)?.[1] ?? '';
-	assert(/const r = host\.getBoundingClientRect\(\);/.test(shield) && /r\.left \+ host\.clientLeft/.test(shield)
-		&& /host\.clientWidth/.test(shield) && /host\.append\(shield\);/.test(shield),
+	const gesture = readFileSync(new URL('../src/ui/carry.js', import.meta.url), 'utf8');
+	const shield = /export function shieldOver\(pane, className\) \{([\s\S]*?)\n\}/.exec(gesture)?.[1] ?? '';
+	assert(/const r = pane\.getBoundingClientRect\(\);/.test(shield) && /r\.left \+ pane\.clientLeft/.test(shield)
+		&& /pane\.clientWidth/.test(shield) && /pane\.append\(shield\);/.test(shield),
 		'the hand is not laid over the panel\u2019s inside, in the panel');
 
 	// Wired once, whatever the number of redraws, and an edit's redraw leaves
@@ -48029,14 +48415,14 @@ test('a tile on the grid’s diagonal is dragged along it among its neighbours, 
 	const wire = /function wireArrange\(host\) \{([\s\S]*?)\n\}\n/.exec(matrix)?.[1] ?? '';
 	assert(/if \(drag \|\| ev\.button !== 0 \|\| ev\.ctrlKey \|\| ev\.pointerType === 'touch'\) return;/.test(wire)
 		&& /ev\.target\.closest\('\.matrix-self > button'\)/.test(wire), 'a drag starts from anywhere');
-	assert(/if \(Math\.hypot\(drag\.x - drag\.x0, drag\.y - drag\.y0\) < PAN_SLACK\) return;/.test(wire), 'a click is a drag');
-	assert(/if \(!d\.moving\) return;\n\t\tswallowClick\(\);/.test(wire), 'the click after a drag is answered too');
-	assert(/window\.addEventListener\('pointermove', move, true\);/.test(wire) && /host\.setPointerCapture\(d\.pointer\)/.test(wire),
-		'a drag that leaves the tile is lost');
-	// Escape puts it back, the grid scrolls near the edge, and a redraw under
-	// the drag lets it go.
-	assert(/if \(ev\.key !== 'Escape' \|\| !drag\.moving \|\| drag\.cancelled\) return;/.test(wire), 'Escape does not put it back');
-	assert(/scrollNear\(d\);\n\t\tshow\(d\);/.test(wire) && /if \(!d\.sheet\.isConnected\) \{/.test(wire), 'no scrolling, or a stale grid measured');
+	// The gesture is `carry`'s (see *a press is followed as a click or as a
+	// carry*), with the panel to hold the pointer.
+	assert(/carry\(ev, drag, \{\n\t\t\tslack: PAN_SLACK,\n\t\t\tpane: \(\) => host,/.test(wire), 'a click is a drag, or a drag that leaves the tile is lost');
+	// The grid scrolls near the edge, both ways, a redraw under the drag
+	// lets it go, and a drop where the tile was moves nothing.
+	assert(/sideways: true,\n\t\t\tgone: \(d\) => !d\.sheet\.isConnected,/.test(wire), 'no scrolling both ways, or a stale grid measured');
+	assert(/if \(d\.target === d\.plan\.self\) return;\n\t\t\t\tarrange\(host, d\.view, d\.plan\.id, d\.plan\.units\[d\.target\]\?\.id \?\? null\);/.test(wire),
+		'a drop where it was is a move, or a drop moves nothing');
 	// The keyboard moves it a place at a time, and so does the right-click.
 	assert(/if \(!ev\.altKey \|\| ev\.ctrlKey \|\| ev\.metaKey \|\| ev\.shiftKey\) return;\n\t\tif \(ev\.key !== 'ArrowUp' && ev\.key !== 'ArrowDown'\) return;/.test(wire),
 		'no keyboard way to move one');
@@ -48056,10 +48442,7 @@ test('a tile on the grid’s diagonal is dragged along it among its neighbours, 
 		'an arrangement is not a layout edit, or is never drawn');
 	// The hand over the panel while a tile is carried, as for a pan, and no
 	// text picked up on the way -- which was `user-select: none` on every cell.
-	assert(/d\.shield = shieldOver\(host\);/.test(matrix) && /d\.shield\?\.remove\(\);\n\t+d\.shield = null;/.test(matrix)
-		&& /window\.addEventListener\('selectstart', noText, true\);/.test(matrix)
-		&& /window\.removeEventListener\('selectstart', noText, true\);/.test(matrix),
-		'a carried tile has no hand, or picks up text');
+	assert(/shield: 'matrix-shield',/.test(wire), 'a carried tile has no hand');
 	for (const rule of [/\.matrix-block\.is-dragged \{ opacity: [\d.]+; \}/, /\.matrix-drop \{\n\tposition: fixed;/,
 		/\.matrix-ghost \{\n\tposition: fixed;/]) {
 		assert(rule.test(css), `no ${rule}`);

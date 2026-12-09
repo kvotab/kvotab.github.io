@@ -32,6 +32,7 @@ import {
 	FIT_METHODS, FIT_TESTS, FIT_MIN_SAMPLE, fitAll, rankFits, scoreFit, fitText,
 } from '../domain/fit.js';
 import { dialogInfo } from './dialoginfo.js';
+import { freshCanvas, tokensOf } from './canvasparts.js';
 
 /**
  * The three things *At* can mean, as in What drove it: each realisation's own
@@ -125,22 +126,16 @@ export function fmtStat(v) {
  * both, each `{spec, color, dash}` with `color` a custom property's name.
  */
 function paint(canvas, sorted, hist, summary, curves = []) {
-	const ctx = canvas.getContext('2d');
-	if (!ctx) return;
-	const dpr = window.devicePixelRatio || 1;
-	const w = canvas.clientWidth || 480;
-	const h = canvas.clientHeight || 170;
-	canvas.width = Math.round(w * dpr);
-	canvas.height = Math.round(h * dpr);
-	ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-	ctx.clearRect(0, 0, w, h);
+	const made = freshCanvas(canvas, 480, 170);
+	if (!made) return;
+	const { ctx, w, h } = made;
 	const n = sorted.length;
 	if (n < 2) return;
 
-	const style = getComputedStyle(canvas);
-	const ink = style.getPropertyValue('--text-muted').trim() || '#888';
-	const faint = style.getPropertyValue('--border').trim() || '#333';
-	const accent = style.getPropertyValue('--accent').trim() || '#2a78d6';
+	const token = tokensOf(canvas);
+	const ink = token('--text-muted', '#888');
+	const faint = token('--border', '#333');
+	const accent = token('--accent', '#2a78d6');
 	const pad = { l: 8, r: 8, t: 8, b: 18 };
 	const gap = 18;
 	const pw = (w - pad.l - pad.r - gap) / 2;
@@ -166,7 +161,7 @@ function paint(canvas, sorted, hist, summary, curves = []) {
 			xs,
 			expect: xs.map((x) => n * densityAt(c.spec, x) * (hist.log ? x : 1) * per),
 			below: xs.map((x) => cumulativeAt(c.spec, x)),
-			ink: style.getPropertyValue(c.color).trim() || ink,
+			ink: token(c.color, ink),
 		};
 	}) : [];
 	const stroke = (c, ys, x0, sy) => {

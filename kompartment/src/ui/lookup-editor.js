@@ -10,7 +10,7 @@
  * thumbnail of one.
  */
 
-import { el } from './parts.js';
+import { el, svg } from './parts.js';
 
 /** `x, y` per line, which is what the text box holds. */
 export function pointsToText(points) {
@@ -183,12 +183,6 @@ export function sparkPath(points, x, y, w, h, interpolation = 'linear') {
 
 // --- the editor ------------------------------------------------------------
 
-const svgEl = (tag, attrs = {}) => {
-	const n = document.createElementNS('http://www.w3.org/2000/svg', tag);
-	for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
-	return n;
-};
-
 /** The curve's own box, in its own units: stretched to the width it is given. */
 const PREVIEW_W = 260;
 const PREVIEW_H = 56;
@@ -211,7 +205,7 @@ const PREVIEW_PAD = 3;
  * bottom, as an axis has them.
  */
 export function pointsPreview(points, interpolation = 'linear') {
-	const plot = svgEl('svg', {
+	const plot = svg('svg', {
 		class: 'lk-preview-plot',
 		viewBox: `0 0 ${PREVIEW_W} ${PREVIEW_H}`,
 		preserveAspectRatio: 'none',
@@ -224,7 +218,7 @@ export function pointsPreview(points, interpolation = 'linear') {
 		return el('div', { className: 'lk-preview is-empty' },
 			el('span', { className: 'lk-preview-note' }, 'no points'));
 	}
-	plot.append(svgEl('path', { class: 'lk-preview-line', d }));
+	plot.append(svg('path', { class: 'lk-preview-line', d }));
 
 	const num = (v) => String(Number(v.toPrecision(4)));
 	// Each axis's finite values, their ends by a loop, as for the path.

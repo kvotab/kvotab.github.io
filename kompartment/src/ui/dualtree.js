@@ -24,7 +24,7 @@
  * a move, through `onChange`, and redraws what depends on the choice.
  */
 
-import { el } from './parts.js';
+import { el, treeRow } from './parts.js';
 import { blockIcon } from './icons.js';
 import { openMenu } from './menu.js';
 import { nameMatcher, KIND_LABEL } from '../domain/edit.js';
@@ -211,20 +211,8 @@ export function renderDualTree(host, {
 
 		const row = (depth, spec) => {
 			if (rows[s].length >= MOST_ROWS) { hidden += spec.weight ?? 1; return null; }
-			const node = el('div', { className: `trow${spec.cls ? ` ${spec.cls}` : ''}`, role: 'treeitem', tabIndex: -1 });
+			const { node, twisty } = treeRow(depth, spec, (open) => toggle(s, spec.key, open));
 			node.dataset.node = spec.key;
-			node.setAttribute('aria-level', String(depth));
-			node.style.paddingLeft = `${4 + (depth - 1) * 13}px`;
-			node.style.setProperty('--depth', String(depth));
-			if (spec.expandable) node.setAttribute('aria-expanded', spec.open ? 'true' : 'false');
-			const twisty = el('span', { className: `twisty${spec.expandable ? '' : ' is-leaf'}`, 'aria-hidden': 'true' },
-				spec.expandable ? '▸' : '');
-			if (spec.expandable) {
-				twisty.addEventListener('click', (ev) => {
-					ev.stopPropagation();
-					toggle(s, spec.key, !spec.open);
-				});
-			}
 			node.append(twisty, blockIcon(spec.kind), el('span', { className: 'tname' }, spec.name));
 			if (spec.sub) node.append(el('span', { className: 'tsub' }, spec.sub));
 			if (spec.count != null) node.append(el('span', { className: 'tcount' }, spec.count));

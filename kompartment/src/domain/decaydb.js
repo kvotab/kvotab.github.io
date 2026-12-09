@@ -44,9 +44,6 @@ export function nuclide(name) {
 	};
 }
 
-/** Whether the database has heard of it. */
-export function known(name) { return BY_NAME.has(name); }
-
 /** Half-life in years; `Infinity` for a stable nuclide, `null` for a stranger. */
 export function halfLife(name) {
 	const row = BY_NAME.get(name);

@@ -40,6 +40,54 @@ export const el = (tag, props = {}, ...kids) => {
 };
 
 /**
+ * One SVG element with its attributes: `el` for the diagram, the icons and
+ * the figures. Here, once, as `el` is. An attribute given as null or undefined
+ * is left off, so a caller can write `{ rx: round ? 4 : null }`.
+ */
+export const svg = (tag, attrs = {}) => {
+	const n = document.createElementNS('http://www.w3.org/2000/svg', tag);
+	for (const [k, v] of Object.entries(attrs)) {
+		if (v != null) n.setAttribute(k, String(v));
+	}
+	return n;
+};
+
+/**
+ * A row of a tree, as far as every tree here has one: where it is in the
+ * tree, and the twisty that opens it. The block tree and the Save dialog's
+ * two trees each put their own things after the twisty.
+ *
+ * @param {number} depth  1 at the top
+ * @param {{cls?: string, expandable?: boolean, open?: boolean}} spec
+ * @param {(open: boolean) => void} onOpen  the twisty clicked, with what the row is to be
+ * @returns {{node: HTMLElement, twisty: HTMLElement}}
+ */
+export function treeRow(depth, spec, onOpen) {
+	const node = el('div', {
+		className: `trow${spec.cls ? ` ${spec.cls}` : ''}`,
+		role: 'treeitem',
+		tabIndex: -1,
+	});
+	node.setAttribute('aria-level', String(depth));
+	node.style.paddingLeft = `${4 + (depth - 1) * 13}px`;
+	// Drives the hairlines that show which container a row is in; see
+	// `.trow` in the stylesheet.
+	node.style.setProperty('--depth', String(depth));
+	if (spec.expandable) node.setAttribute('aria-expanded', spec.open ? 'true' : 'false');
+	const twisty = el('span', {
+		className: `twisty${spec.expandable ? '' : ' is-leaf'}`,
+		'aria-hidden': 'true',
+	}, spec.expandable ? '▸' : '');
+	if (spec.expandable) {
+		twisty.addEventListener('click', (ev) => {
+			ev.stopPropagation();
+			onOpen(!spec.open);
+		});
+	}
+	return { node, twisty };
+}
+
+/**
  * The part of the window this tool can be seen in, as `{ top, bottom, left,
  * right }` in the window's pixels.
  *

@@ -25,20 +25,15 @@
 import * as ed from '../domain/edit.js';
 import { qualifiedName, baseName, parentOf } from '../domain/systems.js';
 import { inkFor } from './ink.js';
-import { el } from './parts.js';
+import { el, svg } from './parts.js';
+import { storedText, storeText } from './browserstore.js';
+import { carry, shieldOver, seenOf } from './carry.js';
 import { openMenu } from './menu.js';
 import { wheelPixels } from './wheel.js';
 import { symbolNodes } from './symbol.js';
 import { hasSymbol } from '../domain/symbol.js';
 
 const OUTSIDE = 'outside';
-
-const NS = 'http://www.w3.org/2000/svg';
-const svg = (tag, attrs = {}) => {
-	const n = document.createElementNS(NS, tag);
-	for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
-	return n;
-};
 
 /**
  * Which way a cell runs, drawn as the path it takes.
@@ -411,12 +406,8 @@ const WHEEL_RATE = 0.0015;
 
 /** The zoom, kept for the next visit: a view setting, so the browser's, not the model's. */
 let zoom = (() => {
-	try {
-		const z = Number(localStorage.getItem(ZOOM_KEY));
-		return Number.isFinite(z) && z > 0 ? clampZoom(z) : 1;
-	} catch {
-		return 1;
-	}
+	const z = Number(storedText(ZOOM_KEY));
+	return Number.isFinite(z) && z > 0 ? clampZoom(z) : 1;
 })();
 
 function clampZoom(z) {
@@ -453,7 +444,7 @@ export function setMatrixZoom(host, next, cx = null, cy = null) {
 	sheet.style.zoom = String(z);
 	host.scrollLeft = ox + inX * k - px;
 	host.scrollTop = oy + inY * k - py;
-	try { localStorage.setItem(ZOOM_KEY, String(z)); } catch { /* a convenience */ }
+	storeText(ZOOM_KEY, z);
 	const level = host.querySelector('.matrix-zoom-level');
 	if (level) level.textContent = `${Math.round(z * 100)}%`;
 }
@@ -569,33 +560,6 @@ function wireWheel(host) {
 const PAN_SLACK = 4;
 
 /**
- * A gesture's cursor over the grid while it lasts -- the closed hand of a
- * pan, and of a tile carried along the diagonal: one element over the
- * panel's inside, fixed where the panel is on the window, put in when the
- * gesture starts and taken out when it ends.
- *
- * Not a class on the panel. The cursor is inherited, and the tiles have hands
- * of their own that a rule for everything in the panel had to override, so
- * the class restyled everything on the grid at the start of the gesture and
- * again at its end -- tens of thousands of elements on a large sub-system
- * unfolded, and a hitch each way. Nothing a gesture does
- * asks what is under the pointer -- the panel holds the pointer, and a drop
- * is found from where the rows are (`slotsAt`) -- so the element takes
- * nothing from it. Inside the panel, so that the wheel over it still reaches
- * the panel's zoom.
- */
-function shieldOver(host) {
-	const r = host.getBoundingClientRect();
-	const shield = el('div', { className: 'matrix-shield', 'aria-hidden': 'true' });
-	shield.style.left = `${r.left + host.clientLeft}px`;
-	shield.style.top = `${r.top + host.clientTop}px`;
-	shield.style.width = `${host.clientWidth}px`;
-	shield.style.height = `${host.clientHeight}px`;
-	host.append(shield);
-	return shield;
-}
-
-/**
  * A drag on the grid's empty space moves it.
  *
  * What the wheel did before it zoomed, and what a drag on the diagram's empty
@@ -632,7 +596,7 @@ function wirePan(host) {
 		if (!drag.moved) {
 			if (Math.hypot(dx, dy) < PAN_SLACK) return;
 			drag.moved = true;
-			drag.shield = shieldOver(host);
+			drag.shield = shieldOver(host, 'matrix-shield');
 		}
 		host.scrollLeft = drag.left - dx;
 		host.scrollTop = drag.top - dy;
@@ -741,26 +705,15 @@ export function arrangeTarget(units, self, by) {
 	return k;
 }
 
-/** How near the panel's edge a drag has to come for the grid to scroll under it. */
-const EDGE = 36;
-
-/** How far the grid scrolls in a frame there, at most: at the edge, or past it. */
-const EDGE_STEP = 18;
-
 /**
  * Dragging a tile along the diagonal, and Alt with an arrow key on one.
  *
- * Pointer events of its own rather than the browser's drag and drop, which
- * has no say in where a drop may land, no scrolling of a panel under the
- * pointer, and a picture of its own on the way. A press on a tile that moves
- * less than `PAN_SLACK` is still a click: a block is selected, a sub-system
- * folds. One that moves further is a drag, and the click that follows its
- * release is swallowed, so that a sub-system dragged somewhere does not fold
- * when it gets there as well.
- *
- * Followed on the window, which hears the pointer whether or not the capture
- * asked for is given; the capture is asked of the panel, which outlives the
- * drawing a drop replaces.
+ * The gesture is `carry` (./carry.js), which the chips of an index list have
+ * too. A press on a tile that moves less than `PAN_SLACK` is still a click:
+ * a block is selected, a sub-system folds. One that moves further carries the
+ * tile, and the click that follows its release is swallowed, so that a
+ * sub-system dragged somewhere does not fold when it gets there as well. The
+ * panel holds the pointer, since it outlives the drawing a drop replaces.
  *
  * On the way, the tile is left faint where it was -- with everything framed
  * under it, for an open sub-system -- its name follows the pointer, and a line
@@ -769,8 +722,8 @@ const EDGE_STEP = 18;
  * axis the pointer has moved further along: dragged straight down, the tile
  * follows the rows; along a row, the columns; along the diagonal, both, which
  * then agree. In slots, so that a zoom by the wheel on the way changes
- * nothing. Near the panel's edge the grid scrolls under it, and Escape puts it
- * back.
+ * nothing. Near the panel's edge the grid scrolls under it, both ways, and
+ * Escape puts it back.
  */
 function wireArrange(host) {
 	let drag = null;
@@ -785,24 +738,25 @@ function wireArrange(host) {
 		// Alone in its sub-system, it has nowhere to go: the press is a click.
 		if (!plan || plan.units.length < 2) return;
 		drag = {
-			pointer: ev.pointerId, plan, view, sheet,
-			x0: ev.clientX, y0: ev.clientY, x: ev.clientX, y: ev.clientY,
+			plan, view, sheet, target: plan.self,
 			from: slotsAt(sheet, view, ev.clientX, ev.clientY),
-			moving: false, cancelled: false, target: plan.self, frame: 0,
 		};
-		window.addEventListener('pointermove', move, true);
-		window.addEventListener('pointerup', up, true);
-		window.addEventListener('pointercancel', cancel, true);
-		window.addEventListener('keydown', escape, true);
-		window.addEventListener('selectstart', noText, true);
+		carry(ev, drag, {
+			slack: PAN_SLACK,
+			pane: () => host,
+			shield: 'matrix-shield',
+			sideways: true,
+			gone: (d) => !d.sheet.isConnected,
+			lift,
+			show,
+			lower,
+			drop: (d) => {
+				if (d.target === d.plan.self) return;
+				arrange(host, d.view, d.plan.id, d.plan.units[d.target]?.id ?? null);
+			},
+			over: () => { drag = null; },
+		});
 	});
-
-	// Nothing on the page is picked up as text while a tile is carried. This
-	// was `user-select: none` on everything in the panel, which restyled the
-	// whole grid as the cursor did (see `shieldOver`).
-	function noText(ev) {
-		ev.preventDefault();
-	}
 
 	// A place at a time from the keyboard, on the tile that has the focus: up
 	// is before the neighbour above it, down after the one below.
@@ -819,64 +773,12 @@ function wireArrange(host) {
 		if (arrange(host, view, plan.id, plan.units[k]?.id ?? null)) refocus(host, plan.id);
 	});
 
-	function move(ev) {
-		if (ev.pointerId !== drag.pointer || drag.cancelled) return;
-		drag.x = ev.clientX;
-		drag.y = ev.clientY;
-		if (!drag.moving) {
-			if (Math.hypot(drag.x - drag.x0, drag.y - drag.y0) < PAN_SLACK) return;
-			begin(drag);
-		}
-		ev.preventDefault();
-	}
-
-	function up(ev) {
-		if (ev.pointerId !== drag.pointer) return;
-		const d = drag;
-		// Drawn again under the drag -- by an edit made some other way -- and
-		// what it was measured against is gone with the grid it was on.
-		if (d.moving && !d.sheet.isConnected) d.cancelled = true;
-		if (d.moving && !d.cancelled) {
-			d.x = ev.clientX;
-			d.y = ev.clientY;
-			show(d);
-		}
-		stop();
-		if (!d.moving) return;
-		swallowClick();
-		if (d.cancelled || d.target === d.plan.self) return;
-		arrange(host, d.view, d.plan.id, d.plan.units[d.target]?.id ?? null);
-	}
-
-	// A cancelled pointer is followed by no click, so there is nothing to swallow.
-	function cancel(ev) {
-		if (ev.pointerId === drag.pointer) stop();
-	}
-
-	// Escape puts it back. The release still to come is not a click either,
-	// so it is waited for.
-	function escape(ev) {
-		if (ev.key !== 'Escape' || !drag.moving || drag.cancelled) return;
-		ev.preventDefault();
-		ev.stopPropagation();
-		drag.cancelled = true;
-		unshow(drag);
-	}
-
-	function stop() {
-		window.removeEventListener('pointermove', move, true);
-		window.removeEventListener('pointerup', up, true);
-		window.removeEventListener('pointercancel', cancel, true);
-		window.removeEventListener('keydown', escape, true);
-		window.removeEventListener('selectstart', noText, true);
-		if (drag) unshow(drag);
-		drag = null;
-	}
-
-	function begin(d) {
-		d.moving = true;
-		try { host.setPointerCapture(d.pointer); } catch { /* already let go */ }
-		d.shield = shieldOver(host);
+	/**
+	 * The tile left faint where it was -- with everything framed under it,
+	 * for an open sub-system -- its name to follow the pointer, and the
+	 * cross that says where.
+	 */
+	function lift(d) {
 		const unit = d.plan.units[d.plan.self];
 		d.faint = [];
 		for (let i = unit.from; i <= unit.to; i++) {
@@ -893,60 +795,13 @@ function wireArrange(host) {
 		d.down = mark();
 		d.point = mark(' is-point');
 		document.body.append(d.ghost, d.across, d.down, d.point);
-		// Placed now, not a frame from now: until then the name would sit in
-		// the window's corner.
-		show(d);
-		d.frame = requestAnimationFrame(() => tick(d));
 	}
 
-	function tick(d) {
-		if (drag !== d || d.cancelled) return;
-		if (!d.sheet.isConnected) {
-			d.cancelled = true;
-			unshow(d);
-			return;
-		}
-		scrollNear(d);
-		show(d);
-		d.frame = requestAnimationFrame(() => tick(d));
-	}
-
-	function unshow(d) {
-		cancelAnimationFrame(d.frame);
-		d.frame = 0;
+	function lower(d) {
 		for (const n of [d.ghost, d.across, d.down, d.point]) n?.remove();
 		d.ghost = d.across = d.down = d.point = null;
 		for (const t of d.faint ?? []) t.classList.remove('is-dragged');
 		d.faint = null;
-		d.shield?.remove();
-		d.shield = null;
-		try {
-			if (host.hasPointerCapture(d.pointer)) host.releasePointerCapture(d.pointer);
-		} catch { /* the pointer is gone */ }
-	}
-
-	/** The panel's inside, on the window: what of the grid can be seen. */
-	function seen() {
-		const r = host.getBoundingClientRect();
-		const left = r.left + host.clientLeft;
-		const top = r.top + host.clientTop;
-		return { left, top, right: left + host.clientWidth, bottom: top + host.clientHeight };
-	}
-
-	/**
-	 * Near an edge the grid scrolls, faster the nearer -- towards an edge the
-	 * pointer has moved towards since the press, so that a tile picked up
-	 * near the edge does not set the grid off on its own.
-	 */
-	function scrollNear(d) {
-		const s = seen();
-		const step = (gap) => Math.ceil(EDGE_STEP * Math.min(1, (EDGE - Math.max(0, gap)) / EDGE));
-		const dx = d.x < s.left + EDGE && d.x < d.x0 ? -step(d.x - s.left)
-			: d.x > s.right - EDGE && d.x > d.x0 ? step(s.right - d.x) : 0;
-		const dy = d.y < s.top + EDGE && d.y < d.y0 ? -step(d.y - s.top)
-			: d.y > s.bottom - EDGE && d.y > d.y0 ? step(s.bottom - d.y) : 0;
-		if (dx) host.scrollLeft += dx;
-		if (dy) host.scrollTop += dy;
 	}
 
 	/** Where the drag would land, worked out and drawn. */
@@ -970,7 +825,7 @@ function wireArrange(host) {
 		const y = t.top + (slot / n) * t.height;
 		// On the window and over everything, so cut to what of the panel can
 		// be seen: the grid runs on under the panel's edges.
-		const s = seen();
+		const s = seenOf(host);
 		const left = Math.max(t.left, s.left);
 		const right = Math.min(t.right, s.right);
 		const top = Math.max(t.top, s.top);
@@ -1014,20 +869,6 @@ function ghostOf(view, slot) {
 			: tile ? ed.systemColor(view.project, slot.path) : null;
 	if (own) paint(g, own);
 	return g;
-}
-
-/**
- * Swallows the click a drag's release is about to be followed by, wherever it
- * lands: the tile it started on, or whatever the drawing put there since.
- * Dropped again straight after, in case none comes.
- */
-function swallowClick() {
-	const swallow = (e) => {
-		e.stopPropagation();
-		e.preventDefault();
-	};
-	window.addEventListener('click', swallow, { capture: true, once: true });
-	setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0);
 }
 
 /**
@@ -1885,9 +1726,10 @@ function diagonalCell(slot, ctx) {
 		return box;
 	}
 
-	// A group of the model's, folded or open: the same tile as a sub-system's,
-	// dashed as its frame is, and a click folds it and selects it.
-	if ((slot.kind === 'group' || slot.kind === 'head') && slot.group) {
+	// A sub-system, or a group of the model's (the same tile, dashed as its
+	// frame is): its name, what it holds, and the one control that folds it.
+	if (slot.kind === 'group' || slot.kind === 'head') {
+		const isGroup = !!slot.group;
 		const isOpen = slot.kind === 'head';
 		const held = slot.kind === 'group'
 			? [
@@ -1896,60 +1738,30 @@ function diagonalCell(slot, ctx) {
 				inside.get(slot.path) ? `${inside.get(slot.path)} flux inside` : '',
 			].filter(Boolean).join(', ')
 			: '';
-		const btn = el('button', {
-			className: `matrix-block matrix-system matrix-group${isOpen ? ' is-open' : ''}`,
-			type: 'button',
-			title: `group ${slot.local} \u2014 ${isOpen
+		const title = isGroup
+			? `group ${slot.local} \u2014 ${isOpen
 				? 'open: what it holds is framed here. A click folds it up and selects it.'
 				: `folded up, holding ${held}. A click opens it and selects it.`}`
-				+ ' Its blocks keep their names. Drag it along the diagonal to move it, with everything in it.',
-		});
-		btn.dataset.name = slot.path;
-		if (selection?.name === slot.path) btn.classList.add('is-selected');
-		// Its colour, when it has been given one, as a sub-system's tile has.
-		const own = ed.groupColor(project, slot.path, groups);
-		if (own) paint(btn, own);
-		btn.append(el('span', { className: 'matrix-fold' }, isOpen ? '\u25be' : '\u25b8'));
-		btn.append(el('span', { className: 'matrix-system-name' }, slot.local));
-		if (!isOpen && held) btn.append(el('span', { className: 'matrix-system-held' }, held));
-		btn.addEventListener('click', () => {
-			hooks.onToggleSystem?.(slot.path);
-			hooks.onSelect?.({ kind: 'group', name: slot.path });
-		});
-		box.append(btn);
-		return box;
-	}
-
-	// A sub-system: its name, what it holds, and the one control that folds it.
-	if (slot.kind === 'group' || slot.kind === 'head') {
-		const isOpen = slot.kind === 'head';
-		const held = slot.kind === 'group'
-			? [
-				`${slot.blocks} block${slot.blocks === 1 ? '' : 's'}`,
-				slot.systems ? `${slot.systems} sub-system${slot.systems === 1 ? '' : 's'}` : '',
-				inside.get(slot.path) ? `${inside.get(slot.path)} flux inside` : '',
-			].filter(Boolean).join(', ')
-			: '';
-		const btn = el('button', {
-			className: `matrix-block matrix-system${isOpen ? ' is-open' : ''}`,
-			type: 'button',
-			title: `${slot.path} \u2014 ${isOpen
+				+ ' Its blocks keep their names. Drag it along the diagonal to move it, with everything in it.'
+			: `${slot.path} \u2014 ${isOpen
 				? 'unfolded: the blocks inside it are framed here. A click folds it up and selects it.'
 				: `folded up, holding ${held}. A click unfolds it and selects it.`}`
-				+ ' Drag it along the diagonal to move it, with everything inside it.',
+				+ ' Drag it along the diagonal to move it, with everything inside it.';
+		const btn = el('button', {
+			className: `matrix-block matrix-system${isGroup ? ' matrix-group' : ''}${isOpen ? ' is-open' : ''}`,
+			type: 'button',
+			title,
 		});
 		btn.dataset.name = slot.path;
 		// Drawn selected when it is: folding draws the grid again, and a tile
 		// that lost its ring on the way would say the selection had gone.
 		if (selection?.name === slot.path) btn.classList.add('is-selected');
 		// Its colour, when it has been given one, as on the diagram.
-		const own = ed.systemColor(project, slot.path);
+		const own = isGroup ? ed.groupColor(project, slot.path, groups) : ed.systemColor(project, slot.path);
 		if (own) paint(btn, own);
 		btn.append(el('span', { className: 'matrix-fold' }, isOpen ? '\u25be' : '\u25b8'));
 		btn.append(el('span', { className: 'matrix-system-name' }, slot.local));
-		if (!isOpen && held) {
-			btn.append(el('span', { className: 'matrix-system-held' }, held));
-		}
+		if (!isOpen && held) btn.append(el('span', { className: 'matrix-system-held' }, held));
 		// A click folds or unfolds it, which is what this view is for -- and
 		// selects it, which is what a click on a sub-system means everywhere
 		// else, so the Information view shows what it holds and what crosses
@@ -1957,7 +1769,7 @@ function diagonalCell(slot, ctx) {
 		// then marks the tile on the grid as it is drawn.
 		btn.addEventListener('click', () => {
 			hooks.onToggleSystem?.(slot.path);
-			hooks.onSelect?.({ kind: 'system', name: slot.path });
+			hooks.onSelect?.({ kind: isGroup ? 'group' : 'system', name: slot.path });
 		});
 		box.append(btn);
 		return box;

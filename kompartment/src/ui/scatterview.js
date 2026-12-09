@@ -27,10 +27,8 @@
 
 import { el } from './parts.js';
 import { fmtStat } from './distdialog.js';
+import { freshCanvas, tokensOf } from './canvasparts.js';
 import { lineFit } from '../domain/sensitivity.js';
-
-/** Panels drawn at once, as the distributions have. */
-export const MOST_PANELS = 12;
 
 /** The chart's own eight, so a series keeps its colour across the pictures. */
 const SERIES = ['--series-1', '--series-2', '--series-3', '--series-4',
@@ -86,20 +84,14 @@ export function equationOf(fit, log) {
  * @param {Array<{label: string, values: Float64Array, colour: number}>} opts.ys
  */
 function paint(canvas, { x, ys, xLog, yLog, fits }) {
-	const ctx = canvas.getContext('2d');
-	if (!ctx) return;
-	const dpr = window.devicePixelRatio || 1;
-	const w = canvas.clientWidth || 420;
-	const h = canvas.clientHeight || 260;
-	canvas.width = Math.round(w * dpr);
-	canvas.height = Math.round(h * dpr);
-	ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-	ctx.clearRect(0, 0, w, h);
+	const made = freshCanvas(canvas, 420, 260);
+	if (!made) return;
+	const { ctx, w, h } = made;
 
-	const style = getComputedStyle(canvas);
-	const ink = style.getPropertyValue('--text-secondary').trim() || '#555';
-	const faint = style.getPropertyValue('--grid').trim() || 'rgba(0,0,0,.07)';
-	const axis = style.getPropertyValue('--axis').trim() || 'rgba(0,0,0,.28)';
+	const token = tokensOf(canvas);
+	const ink = token('--text-secondary', '#555');
+	const faint = token('--grid', 'rgba(0,0,0,.07)');
+	const axis = token('--axis', 'rgba(0,0,0,.28)');
 
 	const pad = { l: 52, r: 10, t: 10, b: 26 };
 	const plotW = Math.max(10, w - pad.l - pad.r);
@@ -142,7 +134,7 @@ function paint(canvas, { x, ys, xLog, yLog, fits }) {
 	// of a tight relationship are a thousand dots on one line and what is
 	// worth seeing is where they pile up.
 	ys.forEach((s, k) => {
-		const colour = style.getPropertyValue(SERIES[s.colour % SERIES.length]).trim() || '#2a78d6';
+		const colour = token(SERIES[s.colour % SERIES.length], '#2a78d6');
 		ctx.fillStyle = colour;
 		ctx.globalAlpha = ys.length > 1 ? 0.45 : 0.55;
 		const n = Math.min(x.length, s.values.length);

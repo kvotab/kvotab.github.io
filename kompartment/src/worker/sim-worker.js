@@ -24,7 +24,7 @@
  * before the page had drawn a line.
  */
 
-import { run, Results } from '../sim/runner.js';
+import { run, Results, donePayload } from '../sim/runner.js';
 import { buildSystem } from '../sim/builder.js';
 import { valuesAtStart } from '../sim/atstart.js';
 import * as fdlibm from '../domain/fdlibm.js';
@@ -128,6 +128,18 @@ function sampleFailed(type, msg, e, held, refused = { gone: true }) {
 	}
 	self.postMessage({
 		type: 'error', id: msg.id, name: e.name, message: e.message, blockName: e.blockName ?? null, hint: e.hint ?? null,
+	});
+}
+
+/**
+ * Tells the page that what it asked for under `id` failed: what went wrong,
+ * the block it is about where the error names one, and what to try where it
+ * says.
+ */
+function postError(id, e) {
+	self.postMessage({
+		type: 'error', id, name: e.name ?? 'Error',
+		message: e.message ?? String(e), blockName: e.blockName ?? null, hint: e.hint ?? null,
 	});
 }
 
@@ -460,40 +472,6 @@ async function runSplit(args) {
 // The whole body is inside one try/catch for the same reason: in an async
 // handler a rejection that escapes is not caught by the caller, so it would
 // leave the page running with no error and no results.
-
-/**
- * The `done` payload, which is the same three ways a run can arrive: solved,
- * re-evaluated from kept states, or read out of a saved dataset.
- *
- * No series in it. A run keeps only its states and every other value is worked
- * out when a chart or a table asks, so what crosses to the page is the list of
- * outputs and nothing of their values.
- */
-function donePayload(results, outputs) {
-	return {
-		t: results.t,
-		outputs: outputs.map((o) => ({
-			kind: o.kind, block: o.block, nuclide: o.nuclide,
-			dims: o.dims ?? [], index: o.index ?? null,
-			label: o.label, unit: o.unit,
-			constant: results.constantOf(o),
-			// One that cannot change over the run is written to a result file
-			// as one value: see `timeDependentOf` in ../sim/runner.js.
-			...(o.timeDependent === false ? { timeDependent: false } : {}),
-		})),
-		columns: [],
-		stats: results.stats,
-		timing: results.timing,
-		nuclides: results.nuclides,
-		// No code here for a run an engine holds and the page has not built.
-		generatedSource: results.system?.source ?? null,
-		stateCount: results.system?.layout.nstate ?? results.stateCount ?? null,
-		jacobian: results.jacobian,
-		heldAtZero: results.heldAtZero(),
-		massBalance: results.massBalance(),
-	};
-}
-
 
 /**
  * The varied parameters, put back beside the series the run kept.
@@ -1749,10 +1727,7 @@ self.onmessage = async (ev) => {
 			// and what arrives here is that rejection rather than anything
 			// wrong with the model.
 			if (e === STOPPED || cancelled) return;
-			self.postMessage({
-				type: 'error', id, name: e.name ?? 'Error',
-				message: e.message ?? String(e), blockName: e.blockName ?? null, hint: e.hint ?? null,
-			});
+			postError(id, e);
 		}
 		return;
 	}
@@ -2059,10 +2034,7 @@ self.onmessage = async (ev) => {
 			});
 		} catch (e) {
 			if (cancelled) return;
-			self.postMessage({
-				type: 'error', id, name: e.name ?? 'Error',
-				message: e.message ?? String(e), blockName: e.blockName ?? null, hint: e.hint ?? null,
-			});
+			postError(id, e);
 		}
 		return;
 	}
@@ -2089,10 +2061,7 @@ self.onmessage = async (ev) => {
 			});
 		} catch (e) {
 			if (e === STOPPED || cancelled) return;
-			self.postMessage({
-				type: 'error', id, name: e.name ?? 'Error',
-				message: e.message ?? String(e), blockName: e.blockName ?? null, hint: e.hint ?? null,
-			});
+			postError(id, e);
 		}
 		return;
 	}
@@ -2121,10 +2090,7 @@ self.onmessage = async (ev) => {
 			});
 		} catch (e) {
 			if (e === STOPPED || cancelled) return;
-			self.postMessage({
-				type: 'error', id, name: e.name ?? 'Error',
-				message: e.message ?? String(e), blockName: e.blockName ?? null, hint: e.hint ?? null,
-			});
+			postError(id, e);
 		}
 		return;
 	}
@@ -2179,10 +2145,7 @@ self.onmessage = async (ev) => {
 			const system = systemForJacobian(project, msg.rev);
 			self.postMessage({ type: 'jacobian-pattern', id, report: jacobianPattern(project, { system }) });
 		} catch (e) {
-			self.postMessage({
-				type: 'error', id, name: e.name ?? 'Error',
-				message: e.message ?? String(e), blockName: e.blockName ?? null, hint: e.hint ?? null,
-			});
+			postError(id, e);
 		}
 		return;
 	}
@@ -2208,10 +2171,7 @@ self.onmessage = async (ev) => {
 			});
 			self.postMessage({ type: 'jacobian-check', id, report });
 		} catch (e) {
-			self.postMessage({
-				type: 'error', id, name: e.name ?? 'Error',
-				message: e.message ?? String(e), blockName: e.blockName ?? null, hint: e.hint ?? null,
-			});
+			postError(id, e);
 		}
 		return;
 	}
@@ -2421,10 +2381,7 @@ self.onmessage = async (ev) => {
 				})),
 			});
 		} catch (e) {
-			self.postMessage({
-				type: 'error', id, name: e.name ?? 'Error',
-				message: e.message ?? String(e), blockName: e.blockName ?? null, hint: e.hint ?? null,
-			});
+			postError(id, e);
 		}
 		return;
 	}
@@ -2776,7 +2733,7 @@ self.onmessage = async (ev) => {
 		} catch (e) {
 			self.postMessage({
 				type: 'error', id, name: e.name ?? 'Results',
-				message: e.message ?? String(e), blockName: e.blockName ?? null, blockName: null,
+				message: e.message ?? String(e), blockName: null,
 				hint: 'The model in the file opens on its own — press Open again '
 					+ 'and it will load without the stored run.',
 			});
@@ -2842,11 +2799,7 @@ self.onmessage = async (ev) => {
 			// A model that will not build is a model that will not build --
 			// reported as it would be from a run, since that is what the page
 			// would have got had it not tried to save the solve.
-			self.postMessage({
-				type: 'error', id, name: e.name ?? 'Error',
-				message: e.message ?? String(e), blockName: e.blockName ?? null, blockName: e.blockName ?? null,
-				hint: e.hint ?? null,
-			});
+			postError(id, e);
 		}
 		return;
 	}
@@ -3131,25 +3084,7 @@ self.onmessage = async (ev) => {
 		last = { id, results, outputs, rev: msg.rev ?? null };
 
 		const payload = {
-			t: results.t,
-			outputs: outputs.map((o) => ({
-				kind: o.kind, block: o.block, nuclide: o.nuclide,
-				// dims and index carry which index combination this line is,
-				// which is what the chart's filters select on.
-				dims: o.dims ?? [], index: o.index ?? null,
-				label: o.label, unit: o.unit,
-				constant: results.constantOf(o),
-				...(o.timeDependent === false ? { timeDependent: false } : {}),
-			})),
-			columns: [],
-			stats: results.stats,
-			timing: results.timing,
-			nuclides: results.nuclides,
-			generatedSource: results.system.source,
-			stateCount: results.system.layout.nstate,
-			jacobian: results.jacobian,
-			heldAtZero: results.heldAtZero(),
-			massBalance: results.massBalance(),
+			...donePayload(results, outputs),
 			// What this run timed, for the page to keep and hand back with
 			// the model's next: see *MEASURED* in ../sim/split.js.
 			splitTimes: { key: timesKey, record },
@@ -3168,13 +3103,6 @@ self.onmessage = async (ev) => {
 
 		self.postMessage({ type: 'done', id, payload });
 	} catch (e) {
-		self.postMessage({
-			type: 'error',
-			id,
-			name: e.name ?? 'Error',
-			message: e.message ?? String(e),
-			blockName: e.blockName ?? null,
-			hint: e.hint ?? null,
-		});
+		postError(id, e);
 	}
 };

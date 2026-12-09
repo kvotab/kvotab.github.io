@@ -463,12 +463,6 @@ export class IndexSpace {
 		return out;
 	}
 
-	/** Every index tuple of a block, in offset order. */
-	*tuples(dims) {
-		const total = this.width(dims);
-		for (let i = 0; i < total; i++) yield this.tupleAt(dims, i);
-	}
-
 	/**
 	 * Can a value indexed by `from` be read when we are positioned in `to`?
 	 *

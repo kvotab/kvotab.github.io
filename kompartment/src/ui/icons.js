@@ -15,8 +15,7 @@
  */
 
 import { shapePath, shapeDecoration } from './shapes.js';
-
-const NS = 'http://www.w3.org/2000/svg';
+import { svg } from './parts.js';
 
 /** The icon box, and the shape drawn inside it. */
 const BOX = 16;
@@ -146,12 +145,6 @@ export const KIND_ICON = {
 	// A group is the lighter container: the folder again, with the dashed
 	// outline its area has on the diagram. See ../domain/groups.js.
 	group: { shape: 'folder', tone: 'group' },
-};
-
-const svg = (tag, attrs = {}) => {
-	const n = document.createElementNS(NS, tag);
-	for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
-	return n;
 };
 
 /** The arrow a transfer is drawn as, in the icon's own coordinates. */

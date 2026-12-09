@@ -12,10 +12,10 @@
  * what a singular matrix usually means here.
  */
 
-import { dormandPrince as dormandPrinceSolve, SolverError, nonFiniteError } from './solvers/dormand-prince.js';
+import { dormandPrince as dormandPrinceSolve, SolverError } from './solvers/dormand-prince.js';
 import { rosenbrock23 as rosenbrock23Solve } from './solvers/rosenbrock23.js';
 
-export { SolverError, nonFiniteError };
+export { SolverError };
 
 /** Sentences for the one-step solvers' messages, in this tool's terms. */
 export const HINTS = Object.freeze({

@@ -25,7 +25,7 @@
  * and the page's answer is taken only as a boolean.
  */
 
-import { el } from './parts.js';
+import { el, svg } from './parts.js';
 
 // (Read when asked, not when this loads: the suite loads every module
 // without a document.)
@@ -43,15 +43,16 @@ function ask(message) {
 	try { window.parent.postMessage(message, location.origin); } catch { /* no page to ask */ }
 }
 
-const SVG = 'http://www.w3.org/2000/svg';
+// An icon of the bar: a 16-unit box drawn in outline, in the text's colour.
+const outline = (size, width) => svg('svg', {
+	viewBox: '0 0 16 16', width: size, height: size, 'aria-hidden': 'true', fill: 'none',
+	stroke: 'currentColor', 'stroke-width': width, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+});
 
 // Four corners, out to the full window or back in.
 function corners(full) {
-	const s = document.createElementNS(SVG, 'svg');
-	for (const [k, v] of Object.entries({ viewBox: '0 0 16 16', width: 15, height: 15, 'aria-hidden': 'true', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })) s.setAttribute(k, String(v));
-	const p = document.createElementNS(SVG, 'path');
-	p.setAttribute('d', full ? 'M6 2v4H2M10 2v4h4M14 10h-4v4M2 10h4v4' : 'M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4');
-	s.append(p);
+	const s = outline(15, 1.6);
+	s.append(svg('path', { d: full ? 'M6 2v4H2M10 2v4h4M14 10h-4v4M2 10h4v4' : 'M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4' }));
 	return s;
 }
 
@@ -59,18 +60,13 @@ function corners(full) {
 // resources/css/kvot.css): a moon in outline while it is light, a sun while
 // it is dark, in the text's own colour rather than as coloured emoji.
 function themeIcon(dark) {
-	const s = document.createElementNS(SVG, 'svg');
-	for (const [k, v] of Object.entries({ viewBox: '0 0 16 16', width: 14, height: 14, 'aria-hidden': 'true', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })) s.setAttribute(k, String(v));
-	if (dark) {
-		const c = document.createElementNS(SVG, 'circle');
-		for (const [k, v] of Object.entries({ cx: 8, cy: 8, r: 3 })) c.setAttribute(k, String(v));
-		s.append(c);
-	}
-	const p = document.createElementNS(SVG, 'path');
-	p.setAttribute('d', dark
-		? 'M8 1.2v1.6M8 13.2v1.6M1.2 8h1.6M13.2 8h1.6M3.2 3.2l1.1 1.1M11.7 11.7l1.1 1.1M3.2 12.8l1.1-1.1M11.7 4.3l1.1-1.1'
-		: 'M13.94 8.87A6 6 0 1 1 7.13 2.06 5 5 0 0 0 13.94 8.87z');
-	s.append(p);
+	const s = outline(14, 1.5);
+	if (dark) s.append(svg('circle', { cx: 8, cy: 8, r: 3 }));
+	s.append(svg('path', {
+		d: dark
+			? 'M8 1.2v1.6M8 13.2v1.6M1.2 8h1.6M13.2 8h1.6M3.2 3.2l1.1 1.1M11.7 11.7l1.1 1.1M3.2 12.8l1.1-1.1M11.7 4.3l1.1-1.1'
+			: 'M13.94 8.87A6 6 0 1 1 7.13 2.06 5 5 0 0 0 13.94 8.87z',
+	}));
 	return s;
 }
 

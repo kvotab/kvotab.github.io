@@ -37,6 +37,7 @@
  */
 
 import { el } from './parts.js';
+import { storedChoice, storeChoice } from './browserstore.js';
 
 /** The line height both boxes share, in whole pixels: see above. */
 export const LINE = 18;
@@ -47,11 +48,7 @@ const SYNTAX_KEY = 'kompartment.jsonSyntax';
 
 /** Whether the text is coloured: this browser's choice, on unless it said off. */
 export function syntaxOn() {
-	try { return localStorage.getItem(SYNTAX_KEY) !== 'off'; } catch { return true; }
-}
-
-function keepSyntax(on) {
-	try { localStorage.setItem(SYNTAX_KEY, on ? 'on' : 'off'); } catch { /* a convenience */ }
+	return storedChoice(SYNTAX_KEY, true);
 }
 
 // --- colouring ------------------------------------------------------------
@@ -438,7 +435,7 @@ export function wireJsonEditor({ ta, box, hl, toggle, status, apply, baseline, v
 		if (!on) box.classList.remove('is-coloured');
 		repaint();
 	};
-	toggle.addEventListener('change', () => { setOn(toggle.checked); keepSyntax(on); });
+	toggle.addEventListener('change', () => { setOn(toggle.checked); storeChoice(SYNTAX_KEY, on); });
 	setOn(on);
 
 	return {

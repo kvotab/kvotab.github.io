@@ -12,6 +12,9 @@
  *   4. No undeclared editor state.  Every `state.x = ...` in app.js names a
  *                                   field the `state` literal declares.
  *   5. No unused imports.           An import list that describes the module.
+ *   6. No bare browser storage.     `localStorage` is reached through
+ *                                   ui/browserstore.js, which never throws.
+ *   7. No raw control characters.   Written as escapes, so the file is text.
  *
  * Rule 4 is the one with a scar. `state.prob` was created by assignment and
  * never appeared in the literal, so the reset list in `setModel` -- which was
@@ -125,6 +128,23 @@ const RULES = [
 			return /globalThis\.__[A-Z_]+/.test(before);
 		},
 	},
+	{
+		name: 'no-bare-storage',
+		why: 'The browser\'s storage can throw at every step: where site data is '
+			+ 'blocked, in a private window, when the quota is spent. Reach it '
+			+ 'through ui/browserstore.js, which never does.',
+		find: /\b(localStorage|sessionStorage)\b/g,
+		allow: (file) => file.endsWith('ui/browserstore.js'),
+	},
+	{
+		name: 'no-control-characters',
+		why: 'A control character written raw makes the whole file binary to '
+			+ 'grep and to a diff. Write it as an escape.',
+		// In the raw text: a string or a regular expression is where one hides.
+		raw: true,
+		find: /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g,
+		say: (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`,
+	},
 ];
 
 /**
@@ -231,7 +251,7 @@ export function lint(files = sources()) {
 					file: where,
 					line: lineAt(text, m.index),
 					rule: rule.name,
-					message: `${m[0].trim()} — ${rule.why}`,
+					message: `${rule.say?.(m[0]) ?? m[0].trim()} — ${rule.why}`,
 				});
 			}
 		}

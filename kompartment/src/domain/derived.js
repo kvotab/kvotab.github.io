@@ -33,41 +33,6 @@ export const DERIVED_KINDS = [
 /** The four that read the series period by period. */
 export const PERIOD_KINDS = ['period_mean', 'period_sum', 'period_change', 'period_rate'];
 
-/** What each is called in the interface. */
-export const DERIVED_LABEL = {
-	max: 'Maximum',
-	min: 'Minimum',
-	time_of_max: 'Time of maximum',
-	at_time: 'Value at a given time',
-	integral: 'Integral over time',
-	period_mean: 'Mean over each period',
-	period_sum: 'Total over each period',
-	period_change: 'Change over each period',
-	period_rate: 'Rate of change over each period',
-};
-
-/** A line each, for the panel that offers them. */
-export const DERIVED_BLURB = {
-	max: 'The largest value the series reaches over the run.',
-	min: 'The smallest value the series reaches over the run.',
-	time_of_max: 'When it reached it — a time, not a quantity, so it carries the '
-		+ 'run’s time unit rather than the series’ own.',
-	at_time: 'What it was at one moment. The time may be a number or the name of '
-		+ 'a parameter, so the moment can be a thing the model says.',
-	integral: 'Accumulated from the start of the run — the area under the curve, '
-		+ 'by the trapezium rule. This one is a curve itself, not a single '
-		+ 'number: it is the total *so far* at every time.',
-	period_mean: 'The series averaged over each period of the given length — the '
-		+ 'annual mean dose, with a period of one year. A stair-step curve: every '
-		+ 'time in a period carries that period’s mean.',
-	period_sum: 'The series integrated over each period — the release in each '
-		+ 'year. A stair-step curve, in the series’ unit times time.',
-	period_change: 'The series at the end of each period less its value at the '
-		+ 'end of the period before.',
-	period_rate: 'That change divided by the period’s length: the average rate '
-		+ 'over the period.',
-};
-
 /**
  * Whether a derived parameter is one number or a curve.
  *

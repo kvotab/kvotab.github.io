@@ -16,26 +16,21 @@
 import { el } from './parts.js';
 import { openModal } from './modal.js';
 import { dialogInfo } from './dialoginfo.js';
+import { freshCanvas, tokensOf, timeScale } from './canvasparts.js';
 
 const COLOURS = ['--series-1', '--series-2', '--series-3', '--series-4', '--series-5', '--series-6'];
 const FALLBACK = ['#4a9eff', '#f08c3a', '#54c08a', '#d96c8a', '#9b7fe0', '#d8c15a'];
 
 /** The elasticities against time, on a scale that keeps zero in view. */
 function paint(canvas, t, curves) {
-	const ctx = canvas.getContext('2d');
-	if (!ctx) return;
-	const dpr = window.devicePixelRatio || 1;
-	const w = canvas.clientWidth || 420;
-	const h = canvas.clientHeight || 170;
-	canvas.width = Math.round(w * dpr);
-	canvas.height = Math.round(h * dpr);
-	ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-	ctx.clearRect(0, 0, w, h);
+	const made = freshCanvas(canvas, 420, 170);
+	if (!made) return;
+	const { ctx, w, h } = made;
 	if (!curves.length || !t.length) return;
 
-	const style = getComputedStyle(canvas);
-	const ink = style.getPropertyValue('--text-muted').trim() || '#888';
-	const faint = style.getPropertyValue('--border').trim() || '#333';
+	const token = tokensOf(canvas);
+	const ink = token('--text-muted', '#888');
+	const faint = token('--border', '#333');
 	const pad = { l: 38, r: 8, t: 8, b: 17 };
 	const pw = w - pad.l - pad.r;
 	const ph = h - pad.t - pad.b;
@@ -52,12 +47,7 @@ function paint(canvas, t, curves) {
 	// Zero is always on the chart: the sign of an elasticity is half of what it
 	// says, and a scale that cropped zero would hide which side a curve is on.
 	if (lo === hi) { lo -= 1; hi += 1; }
-	const t0 = t[0];
-	const tN = t[t.length - 1];
-	const useLog = t0 > 0 && tN / t0 > 100;
-	const sx = (x) => pad.l + (useLog
-		? (Math.log(x) - Math.log(t0)) / (Math.log(tN) - Math.log(t0))
-		: (x - t0) / (tN - t0)) * pw;
+	const { at: sx, log: useLog } = timeScale(t, pad.l, pw);
 	const sy = (v) => pad.t + (1 - (v - lo) / (hi - lo)) * ph;
 
 	ctx.font = '9px system-ui, sans-serif';
@@ -78,8 +68,8 @@ function paint(canvas, t, curves) {
 	}
 
 	curves.forEach((c, i) => {
-		ctx.strokeStyle = style.getPropertyValue(COLOURS[i % COLOURS.length]).trim()
-			|| FALLBACK[i % FALLBACK.length];
+		ctx.strokeStyle = token(COLOURS[i % COLOURS.length],
+			FALLBACK[i % FALLBACK.length]);
 		ctx.lineWidth = 1.8;
 		ctx.lineJoin = 'round';
 		ctx.beginPath();

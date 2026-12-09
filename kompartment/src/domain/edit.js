@@ -124,12 +124,9 @@ import {
 	FARF_STRUCTURE_KEYS,
 	FARF_HELP,
 	FARF_LABEL,
-	FARF_TERM,
-	OUTFLOWS,
 	OUTFLOW_LABEL,
 	CONTINUES,
 	cellCount,
-	cellNames,
 	structureProblem,
 	geometryProblem,
 	rockProblem,
@@ -154,7 +151,7 @@ import {
 
 export {
 	KINDS, SINGULAR, PLURAL, allBlocks, blockIndex, findBlock, blockNames,
-	nameTaken, knownNames, functionLocals,
+	nameTaken, knownNames,
 } from './blocks.js';
 export { integratingBlocks, integrationFingerprint } from './fingerprint.js';
 
@@ -3697,10 +3694,9 @@ export function findIndexList(project, name) {
  */
 function normaliseListIndices(list) {
 	if (!Array.isArray(list.indices)) { list.indices = []; return list; }
-	let changed = false;
 	list.indices = list.indices.map((i) => {
-		if (typeof i === 'string') { changed = true; return { name: i, enabled: true }; }
-		if (i.enabled === undefined) { changed = true; return { ...i, enabled: true }; }
+		if (typeof i === 'string') return { name: i, enabled: true };
+		if (i.enabled === undefined) return { ...i, enabled: true };
 		return i;
 	});
 	return list;
@@ -4854,13 +4850,6 @@ export function clearEntryValue(project, blockName, index, key) {
 	if (!remaining.length) {
 		block.entries.splice(block.entries.indexOf(entry), 1);
 	}
-}
-
-/** Every override a block carries for `key`, with its index. */
-export function overrides(block, key) {
-	return (block.entries ?? [])
-		.filter((e) => Object.prototype.hasOwnProperty.call(e, key))
-		.map((e) => ({ index: e.index ?? {}, value: e[key] }));
 }
 
 /**
@@ -7774,12 +7763,6 @@ function isNuclideRole(project, list) {
 	return !!list.for_contaminants && !indexLists(project).some((l) => l.for_nuclides);
 }
 
-/** True for either of them: the two lists the interface protects. */
-export function isBuiltInMaterialList(project, name) {
-	const list = indexLists(project).find((l) => l.name === name);
-	return !!list && (!!list.for_contaminants || !!list.for_nuclides);
-}
-
 /**
  * Both material lists, created if the project has neither.
  *
@@ -7855,16 +7838,6 @@ export function ensureMaterialList(project) {
 /** The radionuclide list, created with its catalogue if the project has none. */
 export function ensureNuclideList(project) {
 	return ensureMaterialLists(project).nuclides;
-}
-
-/** True for the catalogue; it is one of the two the interface protects. */
-export function isMaterialList(project, name) {
-	return materialList(project)?.name === name;
-}
-
-/** True for the radionuclide list. */
-export function isNuclideList(project, name) {
-	return nuclideList(project)?.name === name;
 }
 
 /**
@@ -10388,22 +10361,6 @@ export function orderShapes(project, ids, where = 'front') {
 	return chosen;
 }
 
-/** Moves shapes onto another sub-system's canvas. */
-export function moveShapesTo(project, ids, system = '') {
-	if (system && !systems(project).includes(system)) {
-		throw new EditError(`No sub-system named '${system}'`);
-	}
-	const moved = [];
-	for (const id of ids) {
-		const shape = findShape(project, id);
-		if (!shape) continue;
-		if (system) shape.system = system;
-		else delete shape.system;
-		moved.push(shape);
-	}
-	return moved;
-}
-
 /** The box round a set of shapes, for fitting the view to a diagram. */
 export function shapesBox(list) {
 	let box = null;
@@ -10933,14 +10890,13 @@ export function syncDerivedUnits(project) {
 	return [...inventories, ...fluxes];
 }
 export {
-	timeUnit, derivedUnit, DERIVED_UNIT_KINDS, inventoryUnit,
+	timeUnit, derivedUnit, inventoryUnit,
 	materialUnit, dimensionUnit,
 };
 // The output-time generators live in ./timeseries.js, next to the arithmetic;
 // reached through here like every other edit.
 export {
-	SPACINGS, SERIES_KINDS, seriesTimes, seriesKind, describeSeries, combineSeries,
-	droppedTimes, clippedEnds,
+	SERIES_KINDS, seriesTimes, seriesKind, describeSeries, droppedTimes, clippedEnds,
 } from './timeseries.js';
 // The two rules about which dimensions a block may carry: whose they are is
 // ./indexlists.js, reached through here like everything else the editor does.
@@ -10988,7 +10944,7 @@ export {
 // Reached through this module like everything else the editor does. See
 // ./systems.js for what a qualified name is.
 export {
-	qualifiedName, systemOf, qualify, parentOf, baseName, isWithin,
+	qualifiedName, qualify, parentOf, baseName,
 } from './systems.js';
 
 // --- legacy value maps ------------------------------------------------------
@@ -11293,25 +11249,21 @@ export function blockTree(project, filter = {}, opts = {}) {
 // one module for the model. See ./farfield.js.
 export {
 	FARF_DEFAULTS, FARF_EQUATION_KEYS, FARF_NUCLIDE_KEYS, FARF_SINGLE_KEYS,
-	FARF_STRUCTURE_KEYS, FARF_CHOICE_KEYS, FARF_HELP, FARF_LABEL, FARF_TERM, OUTFLOWS,
-	OUTFLOW_LABEL, OUTFLOW_ORDER, CONTINUES, SURFACES, SURFACE_KEY, SURFACE_LABEL, GRIDS,
-	GRID_LABEL, FARF_SURFACE_DEFAULTS, FARF_LEGACY, cellCount, cellNames, heldCells,
-	structureProblem, geometryProblem, rockProblem, dispersionWarning, gridPeclet, extraCells,
-	autoExtraCells, activeEquationKeys, surfaceOf, usesCells, isSemiAnalytic, FARF_METHODS,
-	METHOD_LABEL,
+	FARF_STRUCTURE_KEYS, FARF_HELP, FARF_LABEL, OUTFLOW_LABEL, CONTINUES, cellCount, structureProblem, geometryProblem, rockProblem, dispersionWarning, gridPeclet, extraCells,
+	activeEquationKeys, isSemiAnalytic,
 } from './farfield.js';
 
 // Waste packages: the source term with its barriers. Re-exported so the panels
 // import one module for the model, as with the far-field path above.
 export {
 	FAILURES, FAILURE_LABEL, FAILURE_BLURB, FAILURE_KEYS,
-	WASTE_NUCLIDE_KEYS, WASTE_SINGLE_KEYS, WASTE_EQUATION_KEYS, WASTE_LABEL, WASTE_HELP,
-	failureOf, failedFraction,
+	WASTE_NUCLIDE_KEYS, WASTE_LABEL, WASTE_HELP,
+	failureOf,
 } from './wastepackage.js';
 
 // Disruptive events: something happens at an instant. Re-exported for the
 // panels, as with the two block kinds above.
 export {
 	TIMINGS, TIMING_LABEL, TIMING_BLURB, TIMING_KEYS, ACTIONS, ACTION_LABEL, ACTION_BLURB,
-	DIS_EQUATION_KEYS, DIS_LABEL, DIS_HELP, timingOf, normaliseActions, shareText,
+	DIS_LABEL, DIS_HELP, timingOf, normaliseActions, shareText,
 } from './disruption.js';

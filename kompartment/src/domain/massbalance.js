@@ -32,16 +32,6 @@
 /** The kinds of movement, in the order the budget states are laid out. */
 export const TERMS = ['in', 'out', 'decay', 'ingrowth', 'explicit', 'between'];
 
-/** How each reads in a report. */
-export const TERM_LABEL = {
-	in: 'in from outside',
-	out: 'out to outside',
-	decay: 'lost to decay',
-	ingrowth: 'gained by ingrowth',
-	explicit: 'by explicit dy/dt terms',
-	between: 'moved in from other families',
-};
-
 /** The name of the family a compartment not indexed by nuclide belongs to. */
 export const UNINDEXED = 'not by nuclide';
 

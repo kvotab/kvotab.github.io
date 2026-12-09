@@ -53,20 +53,6 @@ export function defaultChains(nuclides, ceiling = Infinity) {
 	return collapse(nuclides ?? [], { ceiling }).pairs;
 }
 
-/** The nuclide selections a safety assessment reports against. */
-export const SKB_TOP10 = [
-	'Mo-93', 'C-14', 'I-129', 'Ni-59', 'Cs-135', 'Cl-36',
-	'Se-79', 'Pu-239', 'Tc-99', 'Zr-93',
-];
-
-export const SKB_TOP30 = [
-	'Mo-93', 'C-14', 'I-129', 'Ni-59', 'Cs-135', 'Cl-36', 'Se-79', 'Tc-99',
-	'Zr-93', 'Ag-108m', 'Ca-41', 'Pu-238', 'Pu-239', 'Pu-240', 'Pu-241',
-	'Pu-242', 'U-238', 'Th-230', 'Ra-226', 'Pb-210', 'Po-210', 'U-235',
-	'Pa-231', 'Ac-227', 'Am-241', 'Am-243', 'Nb-93m', 'Nb-94', 'Pd-107',
-	'Sn-126', 'Sr-90', 'Cs-137', 'Np-237',
-];
-
 const LN2 = Math.log(2);
 
 /** Seconds per year: this tool's year, the Julian one of 365.25 days. */
@@ -256,9 +242,4 @@ export function elementOf(nuclide) {
 /** Every nuclide in the database, in its own order: by Z, then by A. */
 export function knownNuclides() {
 	return ICRP107.map((row) => row[0]);
-}
-
-/** The ones that decay, which is what a model can carry. */
-export function decayingNuclides() {
-	return ICRP107.filter((row) => row[3] !== Infinity).map((row) => row[0]);
 }

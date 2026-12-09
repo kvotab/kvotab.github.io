@@ -1,14 +1,18 @@
 /**
  * Application shell.
  *
- * Six views over one model:
+ * The tabs, each a view over one model:
  *
- *   Build     graphical editor -- drag compartments, draw transfers
- *   Matrix    the from/to transfer grid
- *   Chart     results over time
- *   Table     the same numbers, for reading and copying
- *   JSON      the project file itself
- *   Code      the derivative function generated from the equations
+ *   Build            graphical editor -- drag compartments, draw transfers
+ *   Matrix           the from/to transfer grid
+ *   Index lists      the model's dimensions, and what the radionuclides decay into
+ *   Chart            results over time
+ *   Table            the same numbers, for reading and copying
+ *   App designer     a page of controls and results laid out on the model
+ *   JSON             the project file itself
+ *   Generated code   the derivative function generated from the equations
+ *
+ * and Help, which is no view of the model and sits apart from them.
  *
  * The graph, the matrix, the inspector and the JSON tab all edit the same plain
  * object; `state.raw` is the single source of truth and every view re-reads it.
@@ -49,7 +53,7 @@ import {
 	renderInspector,
 } from './inspector.js';
 import { setDataFileAccess } from './pdfeditor.js';
-import { section as part, el, frameOf, framed, toolsRoom, visibleBox, sizeText } from './parts.js';
+import { section as part, el, svg, frameOf, framed, toolsRoom, visibleBox, sizeText } from './parts.js';
 import { blockIcon, sampleMark, popIcon } from './icons.js';
 import { openMenu, closeMenu, menuIsOpen } from './menu.js';
 import { openModal, refreshModal, closeAllModals, modalIsOpen } from './modal.js';
@@ -133,6 +137,7 @@ import { infoButton, refreshInfo, setInfoLinks, closeInfo } from './infopanel.js
 import { simTopic, fmtSetting } from './siminfo.js';
 import { panelTopic } from './panelinfo.js';
 import { wireJsonEditor, lineColumn } from './jsoneditor.js';
+import { storedText, storeText, storedChoice, storeChoice } from './browserstore.js';
 import { nestBlocks, unnestBlocks, isArranged, duplicateBlockKeys } from '../domain/nested.js';
 import { blockTopic } from './blockinfo.js';
 import { slug as headingId } from './markdown.js';
@@ -1989,7 +1994,7 @@ function integrationKeyNow(project) {
 async function runOnMainThread(project, id) {
 	await new Promise((r) => setTimeout(r, 0));
 	try {
-		const { run } = await import('../sim/runner.js');
+		const { run, donePayload } = await import('../sim/runner.js');
 		// Same wait the worker does, for the same reason. Without it the
 		// fallback path -- ?mainthread, or a browser with no Worker -- would be
 		// the one place a SciPy solver failed with "the runtime has not been
@@ -2002,28 +2007,10 @@ async function runOnMainThread(project, id) {
 		const results = run(project.toJSON());
 		if (id !== state.runId) return;
 		const outputs = results.outputs();
-		acceptResults({
-			t: results.t,
-			outputs: outputs.map((o) => ({
-				kind: o.kind, block: o.block, nuclide: o.nuclide,
-				// dims and index carry which index combination this line is,
-				// which is what the chart's filters select on.
-				dims: o.dims ?? [], index: o.index ?? null,
-				label: o.label, unit: o.unit,
-				constant: results.constantOf(o),
-			})),
-			// No columns: with the results in this thread, `column` works a
-			// series out from them the moment it is asked for.
-			columns: [],
-			local: { results, outputs },
-			stats: results.stats,
-			timing: results.timing,
-			nuclides: results.nuclides,
-			generatedSource: results.system.source,
-			stateCount: results.system.layout.nstate,
-			jacobian: results.jacobian,
-			heldAtZero: results.heldAtZero(),
-		});
+		// What the worker would have sent, and the results themselves: with
+		// them in this thread, `column` works a series out from them the
+		// moment it is asked for.
+		acceptResults({ ...donePayload(results, outputs), local: { results, outputs } });
 	} catch (e) {
 		showError({
 			name: e.name ?? 'Error', message: e.message ?? String(e),
@@ -2146,16 +2133,28 @@ function endpointSeriesCount() {
 	return n;
 }
 
-function openProbabilistic() {
-	if (state.running) { flash('A run is already going. Stop it first.', 'warn'); return; }
-	let plan;
+/**
+ * What a run that samples would vary, from the model as the engine has it:
+ * the plan, or null where there is no asking for one -- a run is going, or
+ * the model does not build. Either is said in a line of its own: `showError`
+ * puts a fault in the strip, and where the strip already carries the same one
+ * it puts it nowhere, so without the line the button would seem to do nothing.
+ * `what` opens that line: "A tornado".
+ */
+function planFor(what) {
+	if (state.running) { flash('A run is already going. Stop it first.', 'warn'); return null; }
 	try {
-		plan = samplingPlan(new Project(structuredClone(engineRaw())));
+		return samplingPlan(new Project(structuredClone(engineRaw())));
 	} catch (e) {
 		showError({ name: e.name ?? 'Error', message: e.message, blockName: e.blockName ?? null });
-		flash(`A probabilistic run needs a model that builds. ${e.message}`, 'warn');
-		return;
+		flash(`${what} needs a model that builds. ${e.message}`, 'warn');
+		return null;
 	}
+}
+
+function openProbabilistic() {
+	const plan = planFor('A probabilistic run');
+	if (!plan) return;
 	// A model whose only dice are disruptive events still has realisations
 	// to run: `hasDistributions` counts those, as the button above does.
 	if (!plan.length && !ed.hasDistributions(state.raw)) {
@@ -2649,14 +2648,8 @@ let torModal = null;
 
 /** A tornado: price it, then run it through the pool. */
 function openTornado() {
-	if (state.running) { flash('A run is already going. Stop it first.', 'warn'); return; }
-	let plan;
-	try {
-		plan = samplingPlan(new Project(structuredClone(engineRaw())));
-	} catch (e) {
-		showError({ name: e.name ?? 'Error', message: e.message, blockName: e.blockName ?? null });
-		return;
-	}
+	const plan = planFor('A tornado');
+	if (!plan) return;
 	if (!plan.length) { flash('No parameter in this model has a distribution to swing.', 'warn'); return; }
 	openTornadoSetup({
 		plan,
@@ -2742,14 +2735,8 @@ let gsaModal = null;
  * two dialogs.
  */
 function openGsa() {
-	if (state.running) { flash('A run is already going. Stop it first.', 'warn'); return; }
-	let plan;
-	try {
-		plan = samplingPlan(new Project(structuredClone(engineRaw())));
-	} catch (e) {
-		showError({ name: e.name ?? 'Error', message: e.message, blockName: e.blockName ?? null });
-		return;
-	}
+	const plan = planFor('A global sensitivity analysis');
+	if (!plan) return;
 	if (!plan.length) { flash('No parameter in this model has a distribution to vary.', 'warn'); return; }
 	// What the design will vary, counted the way the worker will count it: a
 	// correlation group is one input, and a partial run's held inputs are not
@@ -3380,8 +3367,7 @@ async function findEngines() {
 	} catch { /* no server, no engines */ }
 	if (!info?.engines) return;
 	engines.info = info;
-	let stored = null;
-	try { stored = localStorage.getItem(ENGINE_KEY); } catch { /* not kept: fine */ }
+	const stored = storedText(ENGINE_KEY);
 	const usable = (name) => name === 'browser' || !!info.engines[name]?.available;
 	// The server's --engine, where it was given, is how this session was meant
 	// to start; otherwise the last choice made here.
@@ -6105,13 +6091,13 @@ let infoRestored = false;
 
 function readInfoWindow() {
 	try {
-		const v = JSON.parse(localStorage.getItem(INFO_WINDOW_KEY) ?? 'null');
+		const v = JSON.parse(storedText(INFO_WINDOW_KEY) ?? 'null');
 		return v && typeof v === 'object' ? v : null;
 	} catch { return null; }
 }
 
 function writeInfoWindow(v) {
-	try { localStorage.setItem(INFO_WINDOW_KEY, JSON.stringify(v)); } catch { /* not kept: fine */ }
+	storeText(INFO_WINDOW_KEY, JSON.stringify(v));
 }
 
 function popInfo() {
@@ -10167,24 +10153,15 @@ function renderChartSettings() {
 
 /** The lock on the axes: a padlock, drawn, so it follows the theme. */
 function lockIcon() {
-	const NS = 'http://www.w3.org/2000/svg';
-	const svg = document.createElementNS(NS, 'svg');
-	svg.setAttribute('viewBox', '0 0 24 24');
-	svg.setAttribute('width', '13');
-	svg.setAttribute('height', '13');
-	svg.setAttribute('aria-hidden', 'true');
-	svg.setAttribute('fill', 'none');
-	svg.setAttribute('stroke', 'currentColor');
-	svg.setAttribute('stroke-width', '2.4');
-	svg.setAttribute('stroke-linecap', 'round');
-	svg.setAttribute('stroke-linejoin', 'round');
-	const body = document.createElementNS(NS, 'rect');
-	for (const [k, v] of [['x', '4'], ['y', '11'], ['width', '16'], ['height', '10'], ['rx', '2']]) body.setAttribute(k, v);
-	const shackle = document.createElementNS(NS, 'path');
-	shackle.setAttribute('d', 'M8 11V7a4 4 0 0 1 8 0v4');
-	shackle.setAttribute('class', 'lock-shackle');
-	svg.append(body, shackle);
-	return svg;
+	const pic = svg('svg', {
+		viewBox: '0 0 24 24', width: 13, height: 13, 'aria-hidden': 'true', fill: 'none',
+		stroke: 'currentColor', 'stroke-width': 2.4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+	});
+	pic.append(
+		svg('rect', { x: 4, y: 11, width: 16, height: 10, rx: 2 }),
+		svg('path', { d: 'M8 11V7a4 4 0 0 1 8 0v4', class: 'lock-shackle' }),
+	);
+	return pic;
 }
 
 /**
@@ -10592,6 +10569,25 @@ function chartAtIndex() {
 	return at == null ? n - 1 : Math.min(n - 1, Math.max(0, at));
 }
 
+/**
+ * The sample's times as the options of a select, with the one read at chosen:
+ * the Chart's and the Table's *at a time*. The index of an option is sent to
+ * the worker, which reads it against the realisations' own axis. The list is
+ * made again only when the grid under it has changed, not at every redraw.
+ */
+function listSampleTimes(at) {
+	const t = sampleTimes();
+	if (at.dataset.len !== String(t.length)) {
+		at.replaceChildren();
+		for (let j = 0; j < t.length; j++) {
+			at.append(el('option', { value: String(j) },
+				`${fmtTime(t[j])} ${state.raw.simulation?.time_unit ?? 'year'}`));
+		}
+		at.dataset.len = String(t.length);
+	}
+	at.value = String(chartAtIndex());
+}
+
 /** Whether two time axes are the same times, so nothing has to be moved. */
 function sameTimes(a, b) {
 	if (a === b) return true;
@@ -10855,21 +10851,7 @@ function renderChartMode() {
 	}
 	at.hidden = state.chartMode === 'time';
 	if (at.hidden) return;
-	// The *sample's* times: this index is sent to the worker, which reads it
-	// against the realisations' own axis.
-	const t = sampleTimes();
-	const want = chartAtIndex();
-	// Rebuilt only when the grid under it changed, so the list is not thrown
-	// away and remade on every redraw of the chart.
-	if (at.dataset.len !== String(t.length)) {
-		at.replaceChildren();
-		for (let j = 0; j < t.length; j++) {
-			at.append(el('option', { value: String(j) },
-				`${fmtTime(t[j])} ${state.raw.simulation?.time_unit ?? 'year'}`));
-		}
-		at.dataset.len = String(t.length);
-	}
-	at.value = String(want);
+	listSampleTimes(at);
 }
 
 function renderChart() {
@@ -11753,17 +11735,7 @@ function renderTableMode() {
 	}
 	at.hidden = state.tableMode !== 'at';
 	if (at.hidden) return;
-	// The sample's, as in the chart: the index goes to the worker.
-	const t = sampleTimes();
-	if (at.dataset.len !== String(t.length)) {
-		at.replaceChildren();
-		for (let j = 0; j < t.length; j++) {
-			at.append(el('option', { value: String(j) },
-				`${fmtTime(t[j])} ${state.raw.simulation?.time_unit ?? 'year'}`));
-		}
-		at.dataset.len = String(t.length);
-	}
-	at.value = String(chartAtIndex());
+	listSampleTimes(at);
 }
 
 function renderTable() {
@@ -13334,29 +13306,33 @@ const slug = (s) => (String(s ?? '').replace(/\W+/g, '-').toLowerCase()
 	.replace(/^-+|-+$/g, '') || 'model');
 
 /**
- * The results as CSV.
+ * What an export of the results is made from: the outputs asked for, the
+ * scenario runs beside the selected one, and every series of both worked out.
+ * Null where there is nothing to export, the reader said no to a huge one, or
+ * the run was replaced on the way -- each said as it happens.
  *
  * @param idx    which outputs, by index; the tabulated selection by default
- * @param suffix appended to the file name, so a full export and a table
- *               export do not overwrite each other in a downloads folder
+ * @param count  what `n` of them are called while they are worked out
+ * @returns {Promise<{r, cols: number[], beside: object[], spec: object[]|null}|null>}
+ *   `spec` is a column per output per scenario, or null with one run alone
  */
-async function downloadCSV(idx = null, suffix = '') {
+async function exportColumns(idx, count) {
 	const r = state.results;
-	if (!r) { flash('Run the model first.', 'warn'); return; }
+	if (!r) { flash('Run the model first.', 'warn'); return null; }
 	const cols = idx ?? (state.selected.length
 		? state.selected
 		: r.outputs.map((_, i) => i));
-	if (!cols.length) { flash('Nothing to export.', 'warn'); return; }
+	if (!cols.length) { flash('Nothing to export.', 'warn'); return null; }
 	// Every scenario run beside the selected one goes too, a column per
 	// output per scenario -- whether or not the legend is showing it: a file
 	// is not a view.
 	const beside = shownScenarioRuns({ hidden: false });
-	if (!confirmHugeExport(cols.length * (beside.length + 1), r.t.length)) return;
+	if (!confirmHugeExport(cols.length * (beside.length + 1), r.t.length)) return null;
 	// The series live in the worker until asked for; an export of every
 	// output asks for all of them at once, which is one pass over the rows
 	// there and one message back.
 	if (cols.some((i) => !r.columns[i] && r.outputs[i].constant == null && !r.local)) {
-		flash(`Working out ${cols.length} column${cols.length === 1 ? '' : 's'}…`, 'info');
+		flash(`Working out ${count(cols.length)}…`, 'info');
 	}
 	const spec = beside.length ? scenarioColumns(cols, { hidden: false }) : null;
 	try {
@@ -13364,9 +13340,23 @@ async function downloadCSV(idx = null, suffix = '') {
 			spec.filter((c) => c.r === e.r).map((c) => c.i)))]);
 	} catch (e) {
 		flash(`Not exported: ${e.message ?? e}`, 'warn');
-		return;
+		return null;
 	}
-	if (state.results !== r) return;
+	if (state.results !== r) return null;
+	return { r, cols, beside, spec };
+}
+
+/**
+ * The results as CSV.
+ *
+ * @param idx    which outputs, by index; the tabulated selection by default
+ * @param suffix appended to the file name, so a full export and a table
+ *               export do not overwrite each other in a downloads folder
+ */
+async function downloadCSV(idx = null, suffix = '') {
+	const made = await exportColumns(idx, (n) => `${n} column${n === 1 ? '' : 's'}`);
+	if (!made) return;
+	const { r, cols, beside, spec } = made;
 	const heads = spec ? spec.map((c) => csvCell(c.label)) : cols.map((i) => csvCell(r.outputs[i].label));
 	const vals = spec ? spec.map((c) => c.values()) : cols.map((j) => column(r, j));
 	const lines = [['time', ...heads].join(',')];
@@ -13436,26 +13426,9 @@ function openResultBrowser() {
  * @param suffix appended to the file name, as for CSV
  */
 async function downloadHDF5(idx = null, suffix = '', handoff = null) {
-	const r = state.results;
-	if (!r) { flash('Run the model first.', 'warn'); return; }
-	const cols = idx ?? (state.selected.length
-		? state.selected
-		: r.outputs.map((_, i) => i));
-	if (!cols.length) { flash('Nothing to export.', 'warn'); return; }
-	const beside = shownScenarioRuns({ hidden: false });
-	if (!confirmHugeExport(cols.length * (beside.length + 1), r.t.length)) return;
-	if (cols.some((i) => !r.columns[i] && r.outputs[i].constant == null && !r.local)) {
-		flash(`Working out ${cols.length} series…`, 'info');
-	}
-	const spec = beside.length ? scenarioColumns(cols, { hidden: false }) : null;
-	try {
-		await Promise.all([ensureColumns(r, cols), ...beside.map((e) => ensureColumns(e.r,
-			spec.filter((c) => c.r === e.r).map((c) => c.i)))]);
-	} catch (e) {
-		flash(`Not exported: ${e.message ?? e}`, 'warn');
-		return;
-	}
-	if (state.results !== r) return;
+	const made = await exportColumns(idx, (n) => `${n} series`);
+	if (!made) return;
+	const { r, cols, beside, spec } = made;
 	// Scenarios beside the selected one: each series once per scenario, with
 	// the scenario list as one more index of it, so the file holds a group per
 	// scenario under each block the way it holds one per nuclide -- which is
@@ -15327,13 +15300,7 @@ let jsonEd = null;
  * saved file and every engine keep the lists. See ../domain/nested.js.
  */
 const JSON_FILED_KEY = 'kompartment.jsonFiled';
-function readJsonFiled() {
-	try { return localStorage.getItem(JSON_FILED_KEY) === 'on'; } catch { return false; }
-}
-function keepJsonFiled(on) {
-	try { localStorage.setItem(JSON_FILED_KEY, on ? 'on' : 'off'); } catch { /* a convenience */ }
-}
-let jsonFiled = readJsonFiled();
+let jsonFiled = storedChoice(JSON_FILED_KEY, false);
 
 /** A model as the tab's text: the file's own, or with the blocks filed. */
 function modelText(raw) {
@@ -15373,7 +15340,7 @@ function setJsonFiled(on) {
 		}
 	}
 	jsonFiled = on;
-	keepJsonFiled(on);
+	storeChoice(JSON_FILED_KEY, on);
 	modelEditor.text = null;
 	renderModelEditor();
 	if (ta.hidden) return;
@@ -17309,7 +17276,7 @@ export function boot() {
 	// Where runs are solved, where the server that served the page has engines.
 	$('#engine').addEventListener('change', (e) => {
 		engines.chosen = e.target.value;
-		try { localStorage.setItem(ENGINE_KEY, engines.chosen); } catch { /* not kept: fine */ }
+		storeText(ENGINE_KEY, engines.chosen);
 		flash(`Runs are solved ${ENGINE_CHOICES[engines.chosen]} from now on.`, 'info');
 	});
 	findEngines();

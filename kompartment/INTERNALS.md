@@ -116,7 +116,11 @@ exercise `domain/` and `sim/` directly, which is why they can be plain Node.
 | `src/ui/sitechrome.js` | Framed in the site's page: the full-window button, and in the full window the kvot mark and the site's light/dark switch, in the editor's bar and the running app's |
 | `src/ui/undo.js` | Undo and redo, from snapshots |
 | `src/ui/histview.js`, `src/ui/scatterview.js` | The Chart tab's other two pictures of a sample |
+| `src/ui/canvasparts.js` | What every small picture on a canvas starts with: the canvas sized and cleared, and the stylesheet's colours read for it |
 | `src/ui/clipboard.js` | The block clipboard, shared between tabs of one browser |
+| `src/ui/browserstore.js` | What the browser keeps for the tool (`localStorage`), reached in one place that never throws; `test/lint.js` refuses the name anywhere else |
+| `src/ui/parts.js` | `el` and `svg`, the two builders every element is made with, and the collapsible section both side panels share |
+| `src/ui/carry.js` | Carrying something with the pointer: the one gesture behind a tile moved along the transfer grid's diagonal and a chip moved in its index list |
 | `src/io/eco.js` | The importer for `.eco` projects and `.eas` assessments |
 | `src/io/ecoexport.js` | The exporter to `.eco` projects (and `python/kompartment/io/ecoexport.py`, which writes the same bytes) |
 | `src/io/ecoequation.js` | Equations in Ecolego's spelling, for the exporter (and `python/kompartment/io/ecoequation.py`, the same text) |
@@ -488,8 +492,8 @@ round.
 **On the tab** a chip is dragged to another place among the others, or Alt with
 an arrow key moves the one that has the focus a place at a time (left or up
 earlier, right or down later); each move is a step of undo, *Move Mire in
-Object*. The drag is pointer events of its own, as the transfer grid's diagonal
-has (`wireArrange` in `src/ui/matrix.js`), not the browser's drag and drop,
+Object*. The drag is pointer events of its own, the gesture the transfer grid's diagonal
+has (`carry` in `src/ui/carry.js`), not the browser's drag and drop,
 which draws a picture of its own and says nothing of where between two chips a
 drop lands. The chips wrap into rows, so where one lands is worked out from the
 boxes on screen (`chipDropAt` in `src/ui/indexlists.js`): the row the pointer
@@ -5190,8 +5194,8 @@ one key counts the rebuilds: **2 whatever the model's size** after the fix,
 that depends on how fast anything runs.
 
 **What was left was not the diagram.** Timed on the *Build* tab -- the earlier
-figures were taken on the JSON tab, where the rail is not rendered at all
-(`RAIL_TABS`), which hid the larger half -- an edit cost 206 ms, and a profile
+figures were taken on the JSON tab, where the rail was not rendered at the
+time, which hid the larger half -- an edit cost 206 ms, and a profile
 attributed it:
 
 ```
@@ -6068,7 +6072,7 @@ realisation at a time, `values[i * times + j]`, which is the order they are
 produced in and the order every statistic reads them in. The file stores the
 same numbers one *time* at a time with the realisations varying fastest,
 `flat[j * iterations + i]` -- `getRealizationStride` in the browser's
-`rb-utils.js` is explicit that "realizations are the fastest-varying index".
+`rb-series.js` is explicit that "realizations are the fastest-varying index".
 Written the other way round the file still opens and still draws, with every
 realisation a slice across time and every time a slice across realisations, and
 no amount of looking at the chart would reveal it. Hence `timeMajor`, which is a
@@ -8550,8 +8554,8 @@ and reads it back (`unnestBlocks`).
 written and indexed by qualified name in lists, filed by kind and sub-system,
 and filed by sub-system alone takes the same time -- 13 to 14 ms to parse at
 1,700 blocks and 4.5 MB, 151 ms at ten times that, in all three. For three
-other reasons. A list can hold two blocks of one name, and `blocksByName`
-then refuses the model by name; an object cannot, and `JSON.parse` keeps the
+other reasons. A list can hold two blocks of one name, and the model's
+validation then refuses it by name; an object cannot, and `JSON.parse` keeps the
 second of two equal keys without a word, so a block copied and not renamed
 would be a block lost. The order of a list is part of the model -- the
 transfer grid and the order things are worked out in follow it -- and the
@@ -8802,7 +8806,7 @@ itself, and none is followed by `*` anywhere; a run.js test holds the
 stylesheet to both.
 
 The transfer grid does the same for its pan and for a tile carried along the
-diagonal (`shieldOver` in src/ui/matrix.js): an element fixed over the panel's
+diagonal (`shieldOver` in src/ui/carry.js): an element fixed over the panel's
 inside, put into the panel -- so that the wheel over it still reaches the
 grid's zoom -- when the gesture starts and taken out when it ends. Its
 `is-panning` and `is-arranging`, with `*` rules for every cell, restyled the
@@ -9283,8 +9287,9 @@ it and sets the `--app-…` variables `.app-part` is drawn through, plus a few
 rules of its own; `color-scheme` and `accent-color` are set on the themed
 root because neither reaches a subtree from `:root` once its tokens differ.
 The eight series colours of each were searched for against that style's own
-chart surface and pass `validate_palette.js` there (lightness band, chroma
-floor, adjacent CVD and normal-vision separation); in each light style the
+chart surface and checked there for their lightness band, their chroma floor,
+and how far adjacent ones stand apart to normal and to colour-deficient
+vision; in each light style the
 yellow is under 3:1, the relief the page's own palette also takes, which the
 app's legend and table part carry. A test holds every style in `THEMES` to a
 block in the stylesheet with the tokens the parts read.

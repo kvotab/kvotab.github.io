@@ -22,7 +22,71 @@ import { el } from './parts.js';
 import { openModal } from './modal.js';
 import { renderDualTree, dualTreeState } from './dualtree.js';
 import { fmtTime } from '../domain/timeseries.js';
+import { STATS, STAT_LABEL } from '../domain/categories.js';
 import { dialogInfo } from './dialoginfo.js';
+import { freshCanvas, tokensOf, timeScale } from './canvasparts.js';
+
+/**
+ * The row of a designed experiment's setup, a tornado's or a global
+ * sensitivity's, that keeps only the series the model names as its endpoints.
+ */
+export function endpointsRow(endpoints, on, onChange) {
+	const box = el('input', { type: 'checkbox', checked: on });
+	box.addEventListener('change', () => onChange(box.checked));
+	return el('div', { className: 'pdf-row' },
+		el('label', { title: 'Keep only the series the model names as its endpoints.' },
+			`Keep only the ${endpoints.length} endpoints`), box);
+}
+
+/** The foot of such a setup: Cancel, and `go`, the button that starts the runs. */
+export function setupFoot(go, close) {
+	const cancel = el('button', { type: 'button', className: 'ghost' }, 'Cancel');
+	cancel.addEventListener('click', close);
+	return el('div', { className: 'pdf-foot' },
+		el('span', { className: 'pdf-note' }, 'Stop is available while it runs.'), cancel, go);
+}
+
+/**
+ * The two rows by which the results of a designed experiment are read, a
+ * tornado's and a global sensitivity's: which output, and which reading of
+ * it -- a statistic over the run, or its value at one time. Changing either
+ * asks the worker again, and nothing can be changed while it works that out.
+ *
+ * @param {{outputs: string[], t: ArrayLike<number>}} view  as the dialog holds them
+ * @param {{index: number, stat: string, at: number}} now   what is shown
+ * @param {object} how
+ * @param {boolean} how.asking   whether an answer is being waited for
+ * @param {string} how.timeUnit
+ * @param {(next: object) => void} how.ask
+ * @returns {HTMLElement[]}
+ */
+export function readingRows(view, now, { asking, timeUnit, ask }) {
+	const ofSel = el('select', { className: 'sens-of', disabled: asking });
+	view.outputs.slice(0, 300).forEach((label, k) => {
+		ofSel.append(el('option', { value: String(k), selected: k === now.index }, label));
+	});
+	ofSel.addEventListener('change', () => ask({ index: Number(ofSel.value) }));
+	const statSel = el('select', { disabled: asking });
+	for (const s of STATS) statSel.append(el('option', { value: s, selected: s === now.stat }, STAT_LABEL[s]));
+	statSel.addEventListener('change', () => ask({ stat: statSel.value }));
+	const atSel = el('select', { className: 'sens-time', disabled: asking, hidden: now.stat !== 'at' });
+	for (let j = 0; j < view.t.length; j++) {
+		atSel.append(el('option', { value: String(j), selected: j === now.at }, `${fmtTime(view.t[j])} ${timeUnit}`));
+	}
+	atSel.addEventListener('change', () => ask({ at: Number(atSel.value) }));
+	return [
+		el('div', { className: 'pdf-row pdf-row-wide' }, el('label', {}, 'Of'), ofSel),
+		el('div', { className: 'pdf-row pdf-row-wide' }, el('label', {}, 'Reading'), statSel, atSel),
+	];
+}
+
+/** The foot of such a dialog: whether the answer is on its way or read from the runs made, and Close. */
+export function runsFoot(asking, close) {
+	const done = el('button', { type: 'button', className: 'primary' }, 'Close');
+	done.addEventListener('click', close);
+	return el('div', { className: 'pdf-foot' },
+		el('span', { className: 'pdf-note' }, asking ? 'Working it out…' : 'Read from the runs already made.'), done);
+}
 
 /**
  * How one sampled input is named, index and all.
@@ -156,20 +220,14 @@ function bar(v) {
  *   table under the chart is for, as a line; with `low` and `high`, a band
  */
 export function paintCurves(canvas, t, curves, names, scale = null, { time = null, mark = null } = {}) {
-	const ctx = canvas.getContext('2d');
-	if (!ctx) return;
-	const dpr = window.devicePixelRatio || 1;
-	const w = canvas.clientWidth || 420;
-	const h = canvas.clientHeight || 150;
-	canvas.width = Math.round(w * dpr);
-	canvas.height = Math.round(h * dpr);
-	ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-	ctx.clearRect(0, 0, w, h);
+	const made = freshCanvas(canvas, 420, 150);
+	if (!made) return;
+	const { ctx, w, h } = made;
 	if (!curves.length || !t.length) return;
 
-	const style = getComputedStyle(canvas);
-	const ink = style.getPropertyValue('--text-muted').trim() || '#888';
-	const faint = style.getPropertyValue('--border').trim() || '#333';
+	const token = tokensOf(canvas);
+	const ink = token('--text-muted', '#888');
+	const faint = token('--border', '#333');
 	const { lo, hi, ticks, label = String } = scale ?? { lo: -1, hi: 1, ticks: [1, 0.5, 0, -0.5, -1] };
 	// Room for the widest tick label: a coefficient's is `-0.5`, a value in
 	// the output's units can be `8.21e+14`.
@@ -179,15 +237,7 @@ export function paintCurves(canvas, t, curves, names, scale = null, { time = nul
 	const pw = w - pad.l - pad.r;
 	const ph = h - pad.t - pad.b;
 
-	// Time on a log axis where the run is logarithmic, which is how these
-	// models are reported -- the first century of a hundred-thousand-year run
-	// is where half the story is.
-	const t0 = t[0];
-	const tN = t[t.length - 1];
-	const useLog = t0 > 0 && tN / t0 > 100;
-	const sx = (x) => pad.l + (useLog
-		? (Math.log(x) - Math.log(t0)) / (Math.log(tN) - Math.log(t0))
-		: (x - t0) / (tN - t0)) * pw;
+	const { at: sx, log: useLog, t0, tN } = timeScale(t, pad.l, pw);
 	// Always the whole range: a coefficient lives in [-1, 1] and rescaling it
 	// would make a weak correlation look like a strong one.
 	const sy = (v) => pad.t + ((hi - v) / (hi - lo)) * ph;
@@ -233,7 +283,7 @@ export function paintCurves(canvas, t, curves, names, scale = null, { time = nul
 	// own peak a band over where those peaks fall, with a line at the median.
 	if (mark) {
 		const inRange = (v) => Number.isFinite(v) && (!useLog || v > 0);
-		const accent = style.getPropertyValue('--text-primary').trim() || '#ccc';
+		const accent = token('--text-primary', '#ccc');
 		if (inRange(mark.low) && inRange(mark.high)) {
 			const x0 = sx(Math.max(t0, mark.low));
 			const x1 = sx(Math.min(tN, mark.high));
@@ -258,8 +308,8 @@ export function paintCurves(canvas, t, curves, names, scale = null, { time = nul
 
 	const colours = ['--series-1', '--series-2', '--series-3', '--series-4', '--series-5', '--series-6'];
 	curves.forEach((c, i) => {
-		const colour = style.getPropertyValue(colours[i % colours.length]).trim()
-			|| ['#4a9eff', '#f08c3a', '#54c08a', '#d96c8a', '#9b7fe0', '#d8c15a'][i % 6];
+		const colour = token(colours[i % colours.length],
+			['#4a9eff', '#f08c3a', '#54c08a', '#d96c8a', '#9b7fe0', '#d8c15a'][i % 6]);
 		ctx.strokeStyle = colour;
 		ctx.lineWidth = 1.8;
 		ctx.lineJoin = 'round';

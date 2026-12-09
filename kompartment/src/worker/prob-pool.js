@@ -30,8 +30,6 @@
  * says so in the statistics rather than failing.
  */
 
-import { runProbabilistic } from '../sim/probabilistic.js';
-
 /** Never more than this, whatever the machine claims. */
 export const MOST_WORKERS = 16;
 
@@ -239,17 +237,4 @@ export async function runPool(msg, { runSlice, workers, onProgress, signal, here
 	})));
 	if (signal?.aborted) return null;
 	return stitch(parts, iterations);
-}
-
-/** The serial path, kept here so both routes are one call apart. */
-export function runHere(msg) {
-	return runProbabilistic(msg.project, {
-		iterations: msg.iterations,
-		seed: msg.seed,
-		latin: msg.latin !== false,
-		large: msg.large === true,
-		keep: msg.keep,
-		signal: msg.signal,
-		onProgress: msg.onProgress,
-	});
 }

@@ -25,6 +25,8 @@
  * editor.
  */
 
+import { browserStore, storeHolds } from './browserstore.js';
+
 /**
  * Where the draft lives. Versioned, so an old shape is ignored rather than read.
  *
@@ -48,27 +50,8 @@ export const MOST = 3 * 1024 * 1024;
 export const SETTLE = 2000;
 
 /** Whether this browser will hold anything at all. Asked once, and cheaply. */
-export function available(store = storage()) {
-	if (!store) return false;
-	try {
-		const probe = `${KEY}.probe`;
-		store.setItem(probe, '1');
-		store.removeItem(probe);
-		return true;
-	} catch {
-		return false;
-	}
-}
-
-/** `localStorage`, or null where reaching for it throws -- which it does. */
-function storage() {
-	try {
-		// Not `typeof localStorage`: in a browser with site data blocked the
-		// *access* throws, not the lookup.
-		return typeof localStorage === 'undefined' ? null : localStorage;
-	} catch {
-		return null;
-	}
+export function available(store = browserStore()) {
+	return storeHolds(store, KEY);
 }
 
 /**
@@ -78,7 +61,7 @@ function storage() {
  * @param {object} [meta]  what it is called and where it came from
  * @returns {{ok: true, bytes: number} | {ok: false, why: string, bytes: number}}
  */
-export function keep(raw, meta = {}, store = storage()) {
+export function keep(raw, meta = {}, store = browserStore()) {
 	if (!store) return { ok: false, why: 'this browser is not keeping anything', bytes: 0 };
 	let text;
 	try {
@@ -107,7 +90,7 @@ export function keep(raw, meta = {}, store = storage()) {
  * Anything unreadable is treated as nothing: a half-written value, a draft
  * from an older shape of the file, a key somebody else's script wrote.
  */
-export function draft(store = storage()) {
+export function draft(store = browserStore()) {
 	if (!store) return null;
 	let text;
 	try {
@@ -128,7 +111,7 @@ export function draft(store = storage()) {
 }
 
 /** Forgets the draft. */
-export function forget(store = storage()) {
+export function forget(store = browserStore()) {
 	if (!store) return;
 	try { store.removeItem(KEY); } catch { /* nothing to do about it */ }
 }

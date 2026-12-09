@@ -36,7 +36,6 @@ import {
 	listAppliesWhy,
 	clashingDimensions,
 	clashingDimensionsWhy,
-	NUCLIDE_LIST,
 	sharedDims,
 	summedDims,
 	summedDimsWhy,
@@ -49,7 +48,6 @@ import {
 	systemPaths,
 	resolveReference,
 	isValidPath,
-	COLLECTIONS,
 	isWithin,
 } from './systems.js';
 import { INTERPOLATIONS, interpolationFromEco } from './lookup.js';
@@ -1104,26 +1102,6 @@ export class Project {
 		return [];
 	}
 
-	/**
-	 * Every block, keyed by qualified name.
-	 *
-	 * Over the one list of collections rather than a hand-written sequence of
-	 * thirteen `forEach`es -- which is how it came to be missing the far-field
-	 * paths, the collection added last.
-	 */
-	blocksByName() {
-		const map = new Map();
-		for (const kind of COLLECTIONS) {
-			for (const b of this[kind] ?? []) {
-				if (map.has(b.qname)) {
-					throw new ValidationError(`Duplicate block name '${b.qname}'`, b.qname);
-				}
-				map.set(b.qname, b);
-			}
-		}
-		return map;
-	}
-
 	/** The material names of the catalogue index list, in order. */
 	get materialNames() {
 		return this.materialListName
@@ -2156,14 +2134,6 @@ function normaliseEntryIndex(index, materialListName, dims) {
 }
 
 /**
- * The value of `key` for a block at one index tuple.
- *
- * Entries are matched on the components they specify; the entry naming the
- * most components wins, so a value set for (Cs-137, Lake) beats one set for
- * Cs-137 alone, which beats the block-level default. This is this tool of
- * the value store's lookup with its fall-back to the empty index key.
- */
-/**
  * Whether a compartment carries an explicit dy/dt term anywhere -- at the
  * block level or for any one index. What decides whether the engine gives it
  * a slot, and whether the panels have anything to show for it.
@@ -2174,11 +2144,13 @@ export function hasDydt(block) {
 }
 
 /**
- * Which holder gives `key` at one index tuple: the entry `valueAt` reads it
- * from, or the block itself. What tells a table's curves per realisation
- * apart from points they were not given beside.
+ * The entry that gives `key` at one index tuple, or null when none does.
+ *
+ * Entries are matched on the components they specify; the entry naming the
+ * most components wins (the first, of equals), so a value set for
+ * (Cs-137, Lake) beats one set for Cs-137 alone.
  */
-export function holderOf(block, key, tupleByList) {
+function entryFor(block, key, tupleByList) {
 	let best = null;
 	let bestScore = -1;
 	for (const entry of block.entries ?? []) {
@@ -2191,24 +2163,23 @@ export function holderOf(block, key, tupleByList) {
 		}
 		if (ok && score > bestScore) { bestScore = score; best = entry; }
 	}
-	return bestScore >= 0 ? best : block;
+	return best;
 }
 
+/**
+ * Which holder gives `key` at one index tuple: the entry `valueAt` reads it
+ * from, or the block itself. What tells a table's curves per realisation
+ * apart from points they were not given beside.
+ */
+export function holderOf(block, key, tupleByList) {
+	return entryFor(block, key, tupleByList) ?? block;
+}
+
+/**
+ * The value of `key` for a block at one index tuple: the most specific
+ * entry's (see `entryFor`), which beats the block-level default.
+ */
 export function valueAt(block, key, tupleByList) {
-	let best;
-	let bestScore = -1;
-	for (const entry of block.entries) {
-		if (!Object.prototype.hasOwnProperty.call(entry, key)) continue;
-		let score = 0;
-		let ok = true;
-		for (const [listName, indexName] of Object.entries(entry.index)) {
-			if (tupleByList[listName] !== indexName) { ok = false; break; }
-			score++;
-		}
-		if (ok && score > bestScore) { bestScore = score; best = entry[key]; }
-	}
-	if (bestScore >= 0) return best;
-	return block[key];
+	const entry = entryFor(block, key, tupleByList);
+	return entry ? entry[key] : block[key];
 }
-
-export { NUCLIDE_LIST };

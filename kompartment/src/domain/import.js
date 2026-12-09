@@ -35,7 +35,7 @@
 
 import * as ed from './edit.js';
 import {
-	qualifiedName, systemOf, isWithin, parentOf, qualify,
+	qualifiedName, systemOf, isWithin, qualify,
 } from './systems.js';
 
 /** Thrown when an import cannot be carried out as asked. */
@@ -743,15 +743,3 @@ export function nuclideNotes(target, source, survey, choices) {
 		chainsPinned: !!target.chains && adding.length > 0,
 	};
 }
-
-/** Where an import may be put, for the picker that asks. */
-export function destinations(target) {
-	return ['', ...ed.systems(target)];
-}
-
-/** The sub-system a name would land in, for the preview. */
-export function landsIn(into, block) {
-	return into == null ? (block.system ?? '') : into;
-}
-
-export { parentOf, qualifiedName };

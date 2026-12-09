@@ -37,6 +37,8 @@
  * reader who wants it gone before they walk away.
  */
 
+import { browserStore, storeHolds } from './browserstore.js';
+
 /**
  * Where it lives. Versioned, so a payload of an older shape is ignored.
  *
@@ -58,28 +60,9 @@ const KEY = 'boxflow.clipboard.v1';
  */
 export const MOST = 1024 * 1024;
 
-/** `localStorage`, or null where reaching for it throws -- which it does. */
-function storage() {
-	try {
-		// Not `typeof localStorage`: in a browser with site data blocked the
-		// *access* throws, not the lookup.
-		return typeof localStorage === 'undefined' ? null : localStorage;
-	} catch {
-		return null;
-	}
-}
-
 /** Whether this browser will hold anything at all. */
-export function available(store = storage()) {
-	if (!store) return false;
-	try {
-		const probe = `${KEY}.probe`;
-		store.setItem(probe, '1');
-		store.removeItem(probe);
-		return true;
-	} catch {
-		return false;
-	}
+export function available(store = browserStore()) {
+	return storeHolds(store, KEY);
 }
 
 /**
@@ -91,7 +74,7 @@ export function available(store = storage()) {
  * @returns {{ok: true, at: number, bytes: number}
  *   | {ok: false, why: string, bytes: number}}
  */
-export function put(payload, meta = {}, store = storage()) {
+export function put(payload, meta = {}, store = browserStore()) {
 	if (!store) return { ok: false, why: 'this browser is not keeping anything', bytes: 0 };
 	const at = Date.now();
 	let text;
@@ -124,7 +107,7 @@ export function put(payload, meta = {}, store = storage()) {
  *
  * @returns {{at: number, meta: object, payload: object}|null}
  */
-export function get(store = storage()) {
+export function get(store = browserStore()) {
 	if (!store) return null;
 	let text;
 	try {
@@ -151,7 +134,7 @@ export function get(store = storage()) {
 }
 
 /** Takes the shared copy away. The tab's own clipboard is untouched. */
-export function forget(store = storage()) {
+export function forget(store = browserStore()) {
 	try { store?.removeItem(KEY); } catch { /* nothing to do about it */ }
 }
 

@@ -22,6 +22,8 @@
  * -- and the least recently run goes first.
  */
 
+import { browserStore } from './browserstore.js';
+
 const KEY = 'kompartment.split';
 
 /** How many records are kept. Each is under a kilobyte. */
@@ -43,10 +45,7 @@ export function useStorage(storage) {
 	held = null;
 }
 
-function storage() {
-	if (store) return store;
-	return typeof localStorage === 'undefined' ? null : localStorage;
-}
+const storage = () => store ?? browserStore();
 
 const isRecord = (r) => r != null && typeof r === 'object' && !Array.isArray(r);
 

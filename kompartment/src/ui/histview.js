@@ -33,6 +33,7 @@
  */
 
 import { el } from './parts.js';
+import { freshCanvas, tokensOf } from './canvasparts.js';
 import { fmtStat } from './distdialog.js';
 
 /** Panels drawn at once. Past this the picture is a wall of thumbnails. */
@@ -44,20 +45,14 @@ const SERIES = ['--series-1', '--series-2', '--series-3', '--series-4',
 
 /** The bars, the axis under them, and the median where it falls. */
 function paint(canvas, item) {
-	const ctx = canvas.getContext('2d');
-	if (!ctx) return;
-	const dpr = window.devicePixelRatio || 1;
-	const w = canvas.clientWidth || 260;
-	const h = canvas.clientHeight || 120;
-	canvas.width = Math.round(w * dpr);
-	canvas.height = Math.round(h * dpr);
-	ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-	ctx.clearRect(0, 0, w, h);
+	const made = freshCanvas(canvas, 260, 120);
+	if (!made) return;
+	const { ctx, w, h } = made;
 
-	const style = getComputedStyle(canvas);
-	const ink = style.getPropertyValue('--text-secondary').trim() || '#555';
-	const faint = style.getPropertyValue('--border').trim() || 'rgba(0,0,0,.14)';
-	const fill = style.getPropertyValue('--series-1').trim() || '#2a78d6';
+	const token = tokensOf(canvas);
+	const ink = token('--text-secondary', '#555');
+	const faint = token('--border', 'rgba(0,0,0,.14)');
+	const fill = token('--series-1', '#2a78d6');
 
 	const { edges, counts, log } = item.hist ?? {};
 	const pad = { l: 4, r: 4, t: 6, b: 16 };
@@ -195,19 +190,13 @@ function together(items, bins = 36, scale = 'auto') {
 
 /** The overlay: one axis, one outline per series, in the chart's colours. */
 function paintTogether(canvas, laid) {
-	const ctx = canvas.getContext('2d');
-	if (!ctx || !laid) return;
-	const dpr = window.devicePixelRatio || 1;
-	const w = canvas.clientWidth || 600;
-	const h = canvas.clientHeight || 260;
-	canvas.width = Math.round(w * dpr);
-	canvas.height = Math.round(h * dpr);
-	ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-	ctx.clearRect(0, 0, w, h);
+	const made = laid ? freshCanvas(canvas, 600, 260) : null;
+	if (!made) return;
+	const { ctx, w, h } = made;
 
-	const style = getComputedStyle(canvas);
-	const ink = style.getPropertyValue('--text-secondary').trim() || '#555';
-	const faint = style.getPropertyValue('--border').trim() || 'rgba(0,0,0,.14)';
+	const token = tokensOf(canvas);
+	const ink = token('--text-secondary', '#555');
+	const faint = token('--border', 'rgba(0,0,0,.14)');
 	const pad = { l: 6, r: 6, t: 8, b: 20 };
 	const plotW = Math.max(10, w - pad.l - pad.r);
 	const plotH = Math.max(10, h - pad.t - pad.b);
@@ -224,7 +213,7 @@ function paintTogether(canvas, laid) {
 	if (!(most > 0)) return;
 	const bw = plotW / k;
 	laid.series.forEach((s, i) => {
-		const colour = style.getPropertyValue(SERIES[i % SERIES.length]).trim() || '#2a78d6';
+		const colour = token(SERIES[i % SERIES.length], '#2a78d6');
 		// A filled step at low alpha with its own outline over it: the fill
 		// says where the mass is and the outline survives being overlapped.
 		ctx.beginPath();

@@ -24,7 +24,8 @@
  * of them.
  */
 
-import { el } from './parts.js';
+import { el, svg } from './parts.js';
+import { storedChoice, storeChoice } from './browserstore.js';
 import { blockIcon, arrangeIcon } from './icons.js';
 import { openMenu } from './menu.js';
 import { infoButton } from './infopanel.js';
@@ -43,17 +44,11 @@ const ZOOM_LABEL_MS = 150;
 
 /** Whether the bar is wanted: this browser's choice, up unless it said otherwise. */
 export function barWanted() {
-	try { return localStorage.getItem(KEY) !== 'off'; } catch { return true; }
-}
-
-function keepWanted(on) {
-	try { localStorage.setItem(KEY, on ? 'on' : 'off'); } catch { /* a convenience */ }
+	return storedChoice(KEY, true);
 }
 
 /** How far a press travels before it is a drag rather than a click. */
 const DRAG_SLOP = 4;
-
-const NS = 'http://www.w3.org/2000/svg';
 
 /** The bar's own glyphs, drawn in its text colour like the (i) beside them. */
 const GLYPHS = {
@@ -66,17 +61,12 @@ const GLYPHS = {
 };
 
 function glyph(name) {
-	const g = document.createElementNS(NS, 'svg');
-	for (const [k, v] of Object.entries({
+	const g = svg('svg', {
 		viewBox: '0 0 16 16', width: 15, height: 15, fill: 'none', stroke: 'currentColor',
 		'stroke-width': 1.25, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
 		'aria-hidden': 'true', focusable: 'false', class: 'canvas-bar-glyph',
-	})) g.setAttribute(k, String(v));
-	for (const [tag, attrs] of GLYPHS[name]) {
-		const part = document.createElementNS(NS, tag);
-		for (const [k, v] of Object.entries(attrs)) part.setAttribute(k, String(v));
-		g.append(part);
-	}
+	});
+	for (const [tag, attrs] of GLYPHS[name]) g.append(svg(tag, attrs));
 	return g;
 }
 
@@ -324,7 +314,7 @@ export class CanvasBar {
 	setShown(on, { say = false } = {}) {
 		this.shown = !!on;
 		this.el.hidden = !this.shown;
-		keepWanted(this.shown);
+		storeChoice(KEY, this.shown);
 		if (this.shown) this.sync();
 		if (say && !this.shown) {
 			this.graph.hooks.onStatus?.('The bar is put away. Canvas ▸ Show toolbar, on the canvas’s '

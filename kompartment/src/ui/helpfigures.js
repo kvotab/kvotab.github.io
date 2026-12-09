@@ -29,16 +29,7 @@
  * measure the reader has chosen for the text.
  */
 
-import { el } from './parts.js';
-
-const NS = 'http://www.w3.org/2000/svg';
-
-/** One SVG element with its attributes, as the rest of the interface makes them. */
-const svg = (tag, attrs = {}) => {
-	const n = document.createElementNS(NS, tag);
-	for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
-	return n;
-};
+import { el, svg } from './parts.js';
 
 /* ------------------------------------------------------------------ *
  * The pieces every figure is drawn from
@@ -237,11 +228,6 @@ const FIGURES = {
 	),
 };
 
-/** Whether a fenced block names a figure this module can draw. */
-export function hasFigure(name) {
-	return Object.prototype.hasOwnProperty.call(FIGURES, String(name ?? '').trim());
-}
-
 /**
  * The drawing for a figure fence, or null.
  *
@@ -264,6 +250,3 @@ export function renderFigure(name, sketch = '') {
 	drawing.prepend(title);
 	return el('div', { className: 'md-figure-wrap' }, drawing);
 }
-
-/** The names, for a test that every figure a document asks for exists. */
-export const FIGURE_NAMES = Object.keys(FIGURES);

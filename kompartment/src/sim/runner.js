@@ -25,12 +25,6 @@ import {
 import { isScipySolver, scipySolver } from '../ode/scipy.js';
 import { csvCell } from '../io/csv.js';
 
-// Names and blurbs live in one place, shared with the interface.
-export {
-	SOLVER_INFO, SOLVER_IDS, LOCAL_SOLVER_IDS, DEFAULT_SOLVER,
-	solverLabel, solverName, solverIsRemote,
-} from '../ode/solvers.js';
-
 // Keyed by id, in the order the catalogue offers them. The SciPy ones are
 // built on demand: scipy.js holds no runtime until something asks it to, so
 // importing it here costs nothing and keeps the dispatch in one place.
@@ -1236,6 +1230,41 @@ export function outputsOf(system, project) {
 		pending = later;
 	}
 	return out;
+}
+
+/**
+ * What the page is told of a finished run, which is the same however the run
+ * arrived: solved in the worker or on the page's own thread, re-evaluated
+ * from kept states, read out of a saved dataset, or held by an engine.
+ *
+ * No series in it. A run keeps only its states and every other value is worked
+ * out when a chart or a table asks, so what reaches the page is the list of
+ * outputs and nothing of their values. `dims` and `index` say which index
+ * combination a line is, which is what the chart's filters select on.
+ */
+export function donePayload(results, outputs) {
+	return {
+		t: results.t,
+		outputs: outputs.map((o) => ({
+			kind: o.kind, block: o.block, nuclide: o.nuclide,
+			dims: o.dims ?? [], index: o.index ?? null,
+			label: o.label, unit: o.unit,
+			constant: results.constantOf(o),
+			// One that cannot change over the run is written to a result file
+			// as one value: see `timeDependentOf`.
+			...(o.timeDependent === false ? { timeDependent: false } : {}),
+		})),
+		columns: [],
+		stats: results.stats,
+		timing: results.timing,
+		nuclides: results.nuclides,
+		// No code here for a run an engine holds and the page has not built.
+		generatedSource: results.system?.source ?? null,
+		stateCount: results.system?.layout.nstate ?? results.stateCount ?? null,
+		jacobian: results.jacobian,
+		heldAtZero: results.heldAtZero(),
+		massBalance: results.massBalance(),
+	};
 }
 
 /** Result accessor: one series per output, read on demand. */

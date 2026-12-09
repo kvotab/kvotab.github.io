@@ -17,10 +17,8 @@
 
 import { el } from './parts.js';
 import { openModal } from './modal.js';
-import { fmtTime } from '../domain/timeseries.js';
-import { STATS, STAT_LABEL } from '../domain/categories.js';
 import { howLong } from './probdialog.js';
-import { inputName } from './sensdialog.js';
+import { inputName, readingRows, runsFoot, endpointsRow, setupFoot } from './sensdialog.js';
 import { fmtStat } from './distdialog.js';
 import { coresRow } from './cores.js';
 import { dialogInfo } from './dialoginfo.js';
@@ -76,22 +74,13 @@ export function openTornadoSetup({
 				auto: workers, value: chosenCores,
 				onChange: (n) => { chosenCores = n; modal.refresh(); },
 			}));
-			if (endpoints.length) {
-				const box = el('input', { type: 'checkbox', checked: onlyEndpoints });
-				box.addEventListener('change', () => { onlyEndpoints = box.checked; });
-				body.append(el('div', { className: 'pdf-row' },
-					el('label', { title: 'Keep only the series the model names as its endpoints.' },
-						`Keep only the ${endpoints.length} endpoints`), box));
-			}
+			if (endpoints.length) body.append(endpointsRow(endpoints, onlyEndpoints, (on) => { onlyEndpoints = on; }));
 			const go = el('button', { type: 'button', className: 'primary', disabled: !(high > low) }, 'Run');
 			go.addEventListener('click', () => {
 				modal.close();
 				onRun({ low, high, blocks: onlyEndpoints ? endpoints : null, cores: chosenCores });
 			});
-			const cancel = el('button', { type: 'button', className: 'ghost' }, 'Cancel');
-			cancel.addEventListener('click', () => modal.close());
-			body.append(el('div', { className: 'pdf-foot' },
-				el('span', { className: 'pdf-note' }, 'Stop is available while it runs.'), cancel, go));
+			body.append(setupFoot(go, () => modal.close()));
 		},
 	});
 	return modal;
@@ -128,21 +117,7 @@ export function openTornadoResult({ outputs = [], t, table, points, timeUnit = '
 		onClose,
 		build: (body) => {
 			const { table: tb } = view;
-			const ofSel = el('select', { className: 'sens-of', disabled: asking });
-			view.outputs.slice(0, 300).forEach((label, k) => {
-				ofSel.append(el('option', { value: String(k), selected: k === tb.index }, label));
-			});
-			ofSel.addEventListener('change', () => ask({ index: Number(ofSel.value) }));
-			body.append(el('div', { className: 'pdf-row pdf-row-wide' }, el('label', {}, 'Of'), ofSel));
-			const statSel = el('select', { disabled: asking });
-			for (const s2 of STATS) statSel.append(el('option', { value: s2, selected: s2 === tb.stat }, STAT_LABEL[s2]));
-			statSel.addEventListener('change', () => ask({ stat: statSel.value }));
-			const atSel = el('select', { className: 'sens-time', disabled: asking, hidden: tb.stat !== 'at' });
-			for (let j = 0; j < view.t.length; j++) {
-				atSel.append(el('option', { value: String(j), selected: j === tb.at }, `${fmtTime(view.t[j])} ${timeUnit}`));
-			}
-			atSel.addEventListener('change', () => ask({ at: Number(atSel.value) }));
-			body.append(el('div', { className: 'pdf-row pdf-row-wide' }, el('label', {}, 'Reading'), statSel, atSel));
+			body.append(...readingRows(view, tb, { asking, timeUnit, ask }));
 
 			// The bars. One axis for all rows, from the smallest low/high to the
 			// largest, with the central value marked -- so a row's bar is where
@@ -189,10 +164,7 @@ export function openTornadoResult({ outputs = [], t, table, points, timeUnit = '
 				+ 'A bar to the right of it means the high input raised the output; red means the high '
 				+ 'input lowered it. Ranked by the size of the swing. One input at a time, so what two '
 				+ 'inputs do together is not here — that is what the probabilistic run is for.'));
-			const done = el('button', { type: 'button', className: 'primary' }, 'Close');
-			done.addEventListener('click', () => modal.close());
-			body.append(el('div', { className: 'pdf-foot' },
-				el('span', { className: 'pdf-note' }, asking ? 'Working it out…' : 'Read from the runs already made.'), done));
+			body.append(runsFoot(asking, () => modal.close()));
 		},
 	});
 	return {

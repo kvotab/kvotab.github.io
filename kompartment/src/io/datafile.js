@@ -192,10 +192,13 @@ export const COLUMNS = [
 const HELPERS = ['Subsystem', 'Name', 'Media', 'Position', 'Species'];
 
 /**
- * A number where there is one, and null where there is none. Blank is no
- * value: `Number('')` is 0, and a cell of spaces used to read as a zero.
+ * A cell's number where there is one, and null where there is none.
+ *
+ * Blank is no value. `Number('')` is 0, so a cell of spaces would arrive as a
+ * zero -- a time of 0 on a table's point, a value of 0 on a parameter -- with
+ * nothing to say it had been blank.
  */
-const num = (v) => {
+export const cellNumber = (v) => {
 	if (v == null || v === '') return null;
 	if (typeof v === 'number') return Number.isFinite(v) ? v : null;
 	const text = String(v).trim();
@@ -215,7 +218,7 @@ const str = (v) => (v == null ? '' : String(v).trim());
  * saying so.
  */
 const value = (v) => {
-	const n = num(v);
+	const n = cellNumber(v);
 	if (n != null) return n;
 	const t = str(v);
 	return t === '' ? null : t;
@@ -236,22 +239,22 @@ export function pdfFromColumns(at) {
 		params: {},
 		values: null,
 		trmin: null, trmax: null,
-		pmin: num(at('Pmin')), pmax: num(at('Pmax')),
+		pmin: cellNumber(at('Pmin')), pmax: cellNumber(at('Pmax')),
 		group: str(at('Group')) || null,
 		inorder: true, pos: 0,
 	};
-	for (const [key, column] of Object.entries(shape.params)) spec.params[key] = num(at(column));
+	for (const [key, column] of Object.entries(shape.params)) spec.params[key] = cellNumber(at(column));
 	// A triangular's most likely value is the `Value` column where `Mean` is
 	// empty, which is how these sheets write one: the deterministic value a
 	// model runs at *is* the mode, and repeating it in a second column would
 	// be two places to get it wrong.
-	if (shape.params.mode && spec.params.mode == null) spec.params.mode = num(at('Value'));
+	if (shape.params.mode && spec.params.mode == null) spec.params.mode = cellNumber(at('Value'));
 	// Min and Max are the curve's own ends for a shape that has them, and a
 	// truncation of it for one that does not. A normal with `Min 0` is not a
 	// normal from zero; it is a normal that nothing below zero came out of.
 	if (shape.cut) {
-		spec.trmin = num(at('Min'));
-		spec.trmax = num(at('Max'));
+		spec.trmin = cellNumber(at('Min'));
+		spec.trmax = cellNumber(at('Max'));
 	}
 	return spec;
 }
@@ -267,9 +270,9 @@ function pdfFromExpression(at) {
 	const spec = parsePDF(text);
 	if (!spec) return { bad: `'${text}' is not a distribution this reads` };
 	if (spec.group == null) spec.group = str(at('Group')) || null;
-	if (spec.pmin == null) spec.pmin = num(at('Pmin'));
-	if (spec.pmax == null) spec.pmax = num(at('Pmax'));
-	if ('mode' in spec.params && spec.params.mode == null) spec.params.mode = num(at('Value'));
+	if (spec.pmin == null) spec.pmin = cellNumber(at('Pmin'));
+	if (spec.pmax == null) spec.pmax = cellNumber(at('Pmax'));
+	if ('mode' in spec.params && spec.params.mode == null) spec.params.mode = cellNumber(at('Value'));
 	return spec;
 }
 
@@ -385,13 +388,13 @@ export function pdfFromJSON(raw) {
 		kind: shape.kind,
 		params: {},
 		values: null,
-		trmin: num(obj.trmin), trmax: num(obj.trmax),
-		pmin: num(obj.pmin), pmax: num(obj.pmax),
+		trmin: cellNumber(obj.trmin), trmax: cellNumber(obj.trmax),
+		pmin: cellNumber(obj.pmin), pmax: cellNumber(obj.pmax),
 		group: str(obj.group) || null,
 		inorder: true, pos: 0,
 	};
 	for (const key of Object.keys(shape.params)) {
-		spec.params[key] = num(obj[HDF_NAME[key] ?? key] ?? obj[key]);
+		spec.params[key] = cellNumber(obj[HDF_NAME[key] ?? key] ?? obj[key]);
 	}
 	// A truncation at the curve's own ends is not a truncation. These files
 	// carry it on every uniform -- `a 0.2, b 0.4, trmin 0.2, trmax 0.4` --
@@ -542,7 +545,7 @@ export function listValues(text, sheets) {
 		for (let c = Math.min(c0, c1); c <= Math.min(Math.max(c0, c1), line.length - 1); c++) {
 			const v = line[c];
 			if (str(v) === '') continue;
-			const n = num(v);
+			const n = cellNumber(v);
 			if (n == null) {
 				return { bad: `${name}!${columnName(c)}${r + 1}, in its list of values, is '${str(v)}' rather than a number` };
 			}
@@ -589,7 +592,7 @@ export function fromSheet(grid, { sheet = '', lists = null } = {}) {
 		if (!id) id = HELPERS.map((h) => str(at(h))).filter(Boolean).join('.');
 		if (!id) continue;
 		const cell = value(at('Value'));
-		const time = num(at('Time'));
+		const time = cellNumber(at('Time'));
 		// Only where the PDF is what is read: a `Type` decides on its own.
 		const pdf = lists && !str(at('Type')) ? lists(str(at('PDF'))) : null;
 		const spec = pdf?.bad ? { bad: pdf.bad }

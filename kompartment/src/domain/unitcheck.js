@@ -31,9 +31,6 @@
  * model's bookkeeping, not an error in it.
  */
 
-import { parse, ParseError } from '../parser/parser.js';
-import { lookupFunction } from '../parser/functions.js';
-
 /**
  * What a unit means once the spelling is taken off it: a power for each base
  * symbol, and a scale -- the factor an SI prefix put in front. `kBq/m^3` is
@@ -584,8 +581,6 @@ export function namesSomething(ast) {
 	walk(ast);
 	return found;
 }
-
-export { ParseError, parse, lookupFunction };
 
 /** The operators whose two sides have to agree, and so can convert one. */
 const AGREE_OPS = new Set(['+', '-', '==', '!=', '<', '>', '<=', '>=', '~=']);

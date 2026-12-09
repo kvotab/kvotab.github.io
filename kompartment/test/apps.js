@@ -11,7 +11,7 @@
  *   node test/run.js "apps on"      the part the suite runs
  */
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import * as apps from '../src/domain/apps.js';
 import * as ai from '../src/domain/appinputs.js';
 import * as ed from '../src/domain/edit.js';
@@ -849,13 +849,24 @@ test('the site page’s full window puts its header and footer away in place, as
 	// In place: the page answers the frame's request and tells it, and nothing
 	// reloads the frame -- the model in there is the reader's unsaved work.
 	const setFull = html.slice(html.indexOf('function setFull('), html.indexOf("window.addEventListener('message'"));
-	assert(/postMessage\(\{ type: 'kvot:full', full: on \}, location\.origin\)/.test(setFull), 'the frame is not told');
+	assert(/tell\(\{ type: 'kvot:full', full: on \}\);/.test(setFull), 'the frame is not told');
+	// Told in one place: the frame's own window, and this origin only.
+	assert(/function tell\(message\) \{\n\s+var win = onDisk \? null : frame\.contentWindow;\n\s+if \(win\) win\.postMessage\(message, location\.origin\);/.test(html)
+		&& html.split('postMessage(').length === 2, 'the page posts to the frame in a second place, or to any origin');
 	assert(!/\.src\b|location\.(href|assign|replace)/.test(setFull), 'the full window reloads the frame or leaves the page');
 	assert(/localStorage\.setItem\('kompartment\.full'/.test(setFull), 'the choice is not kept');
 	assert(!/komp-open|model', 'draft'/.test(html), 'the old link to the bare page is still there');
 	// Only from the frame, same-origin, and only the two requests.
 	assert(/e\.origin !== location\.origin \|\| e\.source !== frame\.contentWindow/.test(html), 'the page listens to any window');
 	assert(/m\.type === 'kvot:full' && typeof m\.full === 'boolean'/.test(html) && /m\.type === 'kvot:toggle-theme'\) KVOT\.toggleTheme\(\)/.test(html), 'the page takes other requests');
+	// Opened from the disk: the reason is the page's own markup, shown in the
+	// frame's place, and the server it names is one that is there and that
+	// serves the whole page (the standard library's loses part of its requests).
+	assert(/<div id="komp-offline" class="komp-offline" hidden>/.test(html)
+		&& /frame\.remove\(\);\n\s+document\.getElementById\('komp-offline'\)\.hidden = false;/.test(html), 'opened from the disk, the page does not say why nothing starts');
+	const served = /<pre>python3 ([\w\/.]+) 8000<\/pre>/.exec(html)?.[1];
+	assert(served && existsSync(new URL(`../../${served}`, import.meta.url)), `the server the page names is not in the site: ${served}`);
+	assert(!/innerHTML/.test(html), 'the page writes markup from a string');
 	// The frame: the attribute from the page's answer only, as a boolean, and
 	// from `?full=1` before the first paint.
 	const chrome = readFileSync(new URL('../src/ui/sitechrome.js', import.meta.url), 'utf8');

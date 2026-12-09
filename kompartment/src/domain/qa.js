@@ -39,10 +39,7 @@
 
 import { qualifiedName } from './systems.js';
 import { allBlocks, blockIndex } from './blocks.js';
-import { referenceGraph, equationsOf } from './queries.js';
-
-/** What a block's QA can be. */
-export const QA_STATES = ['approved', 'review', 'none'];
+import { referenceGraph } from './queries.js';
 
 /** What each is called where somebody reads it. */
 export const QA_LABEL = {
@@ -134,11 +131,6 @@ export function record(block, what) {
 	return qa;
 }
 
-/** Forgets a block's QA entirely. */
-export function clear(block) {
-	delete block.qa;
-}
-
 /**
  * The status of every block, with the reason where it is not simply approved.
  *
@@ -216,58 +208,9 @@ export function lockedNames(project) {
 		.map((b) => qualifiedName(b));
 }
 
-/**
- * Which locked blocks an edit has changed, comparing two models.
- *
- * The check the editor runs after every edit, because every edit goes through
- * one funnel and this is cheaper and far more reliable than a guard inside each
- * of the fifty functions that can change a block. A lock that could be walked
- * round by one unusual code path is not a lock.
- *
- * A block that has been *deleted* counts as changed: removing something is the
- * most complete way of editing it.
- *
- * @returns {string[]} qualified names
- */
-export function brokenLocks(before, after) {
-	const was = blockIndex(before);
-	const now = blockIndex(after);
-	const out = [];
-	for (const [q, { block }] of was) {
-		if (!block.qa?.locked) continue;
-		const then = now.get(q);
-		if (!then) { out.push(q); continue; }
-		if (stamp(then.block) !== stamp(block)) out.push(q);
-	}
-	return out;
-}
-
 /** Sets or clears a lock, which only an approved block may carry. */
 export function setLocked(block, locked) {
 	if (!block.qa || block.qa.status !== 'approved') return false;
 	block.qa.locked = !!locked;
 	return true;
-}
-
-/**
- * What a reviewer is looking at: every equation and value the block carries.
- *
- * The thing a review is *of*, gathered in one place so the approval dialog can
- * show it rather than making somebody open the settings, read them, close them
- * and then approve from memory.
- */
-export function whatToReview(project, name) {
-	const found = blockIndex(project).get(name);
-	if (!found) return null;
-	const { block, collection, kind } = found;
-	return {
-		name,
-		kind,
-		unit: String(block.unit ?? '').trim(),
-		equations: equationsOf(block, collection),
-		indexLists: [...(block.index_lists ?? [])],
-		distributed: !!(block.pdf || (block.entries ?? []).some((e) => e?.pdf)),
-		comment: String(block.comment ?? '').trim(),
-		qa: block.qa ?? null,
-	};
 }

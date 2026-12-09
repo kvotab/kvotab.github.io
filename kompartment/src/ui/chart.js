@@ -10,6 +10,7 @@ import { SvgCanvas } from './svgcanvas.js';
 import { wheelPixels } from './wheel.js';
 import { PICTURE_KINDS, fileName, saveBlob } from './picture.js';
 import { el } from './parts.js';
+import { tokensOf } from './canvasparts.js';
 import { dashOf, forSurface } from './linestyles.js';
 import { shiftDecimal } from './prefix.js';
 
@@ -411,6 +412,92 @@ const LABEL_FONT = '600 11px ui-sans-serif, -apple-system, "Segoe UI", system-ui
 const axisFont = (c) => (c.font ? `11px ${c.font}` : AXIS_FONT);
 const labelFont = (c) => (c.font ? `600 11px ${c.font}` : LABEL_FONT);
 
+/**
+ * How a legend of `n` entries is laid out across `w`, and how much room it
+ * needs: columns as wide as a label needs and as many as the width allows,
+ * which is the same arithmetic the band is drawn with -- a caller sizes its
+ * picture from this before anything is drawn.
+ */
+export function legendBand(n, w) {
+	if (!n) return { rows: 0, cols: 0, col: 0, height: 0 };
+	const cols = Math.max(1, Math.min(n, Math.floor((w - LEGEND_PAD * 2) / LEGEND_COL)));
+	const rows = Math.ceil(n / cols);
+	return {
+		rows,
+		cols,
+		col: Math.floor((w - LEGEND_PAD * 2) / cols),
+		height: rows * LEGEND_ROW + LEGEND_PAD,
+	};
+}
+
+/**
+ * The legend band of a picture, from `y0` down: a chart's under the chart, a
+ * stack's under its last panel. Each entry is `{ label, series, si }` and is
+ * drawn with the look its line has.
+ */
+export function paintLegendBand(ctx, entries, w, y0, c, band = legendBand(entries.length, w)) {
+	if (!band.rows) return;
+	ctx.font = axisFont(c);
+	ctx.textAlign = 'left';
+	ctx.textBaseline = 'middle';
+	entries.forEach((e, k) => {
+		const row = Math.floor(k / band.cols);
+		const col = k % band.cols;
+		const x = LEGEND_PAD + col * band.col;
+		const y = y0 + LEGEND_PAD * 0.5 + row * LEGEND_ROW + LEGEND_ROW / 2;
+		const { stroke, dash, width } = lineLook(e.series, e.si, c);
+		ctx.strokeStyle = stroke;
+		ctx.setLineDash(dash);
+		ctx.lineCap = dash.length ? 'butt' : 'round';
+		ctx.lineWidth = width;
+		ctx.beginPath();
+		ctx.moveTo(x, y);
+		ctx.lineTo(x + 18, y);
+		ctx.stroke();
+		ctx.setLineDash([]);
+		// The label in a text colour, never the series colour: the line
+		// beside it is what carries the identity.
+		ctx.fillStyle = c.muted;
+		ctx.fillText(truncate(ctx, String(e.label ?? ''), band.col - 30), x + 24, y);
+	});
+}
+
+/**
+ * Writes out a picture that is painted through a canvas's calls: as SVG, by
+ * the same routine painting an `SvgCanvas`, or as PNG or JPEG on a canvas
+ * `scale` times its size. The ground is filled first for a bitmap, and given
+ * to the SVG as its own.
+ *
+ * @param {object} pic
+ * @param {'svg'|'png'|'jpeg'} pic.kind
+ * @param {(ctx: CanvasRenderingContext2D|SvgCanvas) => void} pic.paint
+ * @returns {Promise<{file: string, width: number, height: number}>}
+ */
+export async function savePainted({ kind, file, width, height, scale, background, title, paint }) {
+	const spec = PICTURE_KINDS[kind];
+	if (kind === 'svg') {
+		const svg = new SvgCanvas(width, height);
+		paint(svg);
+		saveBlob(file, new Blob([svg.toSVG({ background, title })], { type: spec.mime }));
+		return { file, width, height };
+	}
+	const canvas = document.createElement('canvas');
+	canvas.width = Math.round(width * scale);
+	canvas.height = Math.round(height * scale);
+	const ctx = canvas.getContext('2d');
+	ctx.setTransform(scale, 0, 0, scale, 0, 0);
+	ctx.fillStyle = background;
+	ctx.fillRect(0, 0, width, height);
+	paint(ctx);
+	const blob = await new Promise((ok, no) => canvas.toBlob(
+		(b) => (b ? ok(b) : no(new Error('the browser produced no image'))),
+		spec.mime,
+		kind === 'jpeg' ? 0.92 : undefined,
+	));
+	saveBlob(file, blob);
+	return { file, width: canvas.width, height: canvas.height };
+}
+
 export class TimeChart {
 	/**
 	 * @param {HTMLElement} container
@@ -681,8 +768,7 @@ export class TimeChart {
 
 	// --- theme ------------------------------------------------------------
 	_colors() {
-		const cs = getComputedStyle(this.container);
-		const v = (n, fallback) => (cs.getPropertyValue(n).trim() || fallback);
+		const v = tokensOf(this.container);
 		return {
 			surface: v('--surface-1', '#fcfcfb'),
 			text: v('--text-primary', '#0b0b0b'),
@@ -1218,53 +1304,13 @@ export class TimeChart {
 		if (hover && this.hover != null) this._drawHover(c, ctx);
 	}
 
-	/**
-	 * How much room a legend band needs, and how it is laid out.
-	 *
-	 * Columns as wide as a label needs and as many as the width allows, which
-	 * is the same arithmetic the band is drawn with -- the caller sizes the
-	 * picture from this before anything is drawn.
-	 */
+	/** How much room the legend band of a picture needs, and how it is laid out. */
 	_legendBand(w) {
-		const n = this.data.series.length;
-		if (!n) return { rows: 0, cols: 0, col: 0, height: 0 };
-		const cols = Math.max(1, Math.min(n, Math.floor((w - LEGEND_PAD * 2) / LEGEND_COL)));
-		const rows = Math.ceil(n / cols);
-		return {
-			rows,
-			cols,
-			col: Math.floor((w - LEGEND_PAD * 2) / cols),
-			height: rows * LEGEND_ROW + LEGEND_PAD,
-		};
+		return legendBand(this.data.series.length, w);
 	}
 
 	_paintLegend(ctx, w, h, c) {
-		const { series } = this.data;
-		const band = this._legendBand(w);
-		if (!band.rows) return;
-		ctx.font = axisFont(c);
-		ctx.textAlign = 'left';
-		ctx.textBaseline = 'middle';
-		series.forEach((s, si) => {
-			const row = Math.floor(si / band.cols);
-			const col = si % band.cols;
-			const x = LEGEND_PAD + col * band.col;
-			const y = h + LEGEND_PAD * 0.5 + row * LEGEND_ROW + LEGEND_ROW / 2;
-			const { stroke, dash, width } = lineLook(s, si, c);
-			ctx.strokeStyle = stroke;
-			ctx.setLineDash(dash);
-			ctx.lineCap = dash.length ? 'butt' : 'round';
-			ctx.lineWidth = width;
-			ctx.beginPath();
-			ctx.moveTo(x, y);
-			ctx.lineTo(x + 18, y);
-			ctx.stroke();
-			ctx.setLineDash([]);
-			// The label in a text colour, never the series colour: the line
-			// beside it is what carries the identity.
-			ctx.fillStyle = c.muted;
-			ctx.fillText(truncate(ctx, s.label, band.col - 30), x + 24, y);
-		});
+		paintLegendBand(ctx, this.data.series.map((s, si) => ({ label: s.label, series: s, si })), w, h, c);
 	}
 
 	/**
@@ -1309,28 +1355,10 @@ export class TimeChart {
 		const file = fileName([name, 'chart'], spec.extension);
 		const opts = { hover: false, legend: wants, stash: false };
 
-		if (kind === 'svg') {
-			const svg = new SvgCanvas(w, h + band);
-			this._paint(svg, w, h, opts);
-			saveBlob(file, new Blob([svg.toSVG({ background, title })], { type: spec.mime }));
-			return { file, width: w, height: h + band };
-		}
-
-		const canvas = document.createElement('canvas');
-		canvas.width = Math.round(w * scale);
-		canvas.height = Math.round((h + band) * scale);
-		const ctx = canvas.getContext('2d');
-		ctx.setTransform(scale, 0, 0, scale, 0, 0);
-		ctx.fillStyle = background;
-		ctx.fillRect(0, 0, w, h + band);
-		this._paint(ctx, w, h, opts);
-		const blob = await new Promise((ok, no) => canvas.toBlob(
-			(b) => (b ? ok(b) : no(new Error('the browser produced no image'))),
-			spec.mime,
-			kind === 'jpeg' ? 0.92 : undefined,
-		));
-		saveBlob(file, blob);
-		return { file, width: canvas.width, height: canvas.height };
+		return savePainted({
+			kind, file, width: w, height: h + band, scale, background, title,
+			paint: (ctx) => this._paint(ctx, w, h, opts),
+		});
 	}
 
 	_drawHover(c, ctx = this.ctx) {

@@ -721,7 +721,7 @@ export function buildParamTangent(b) {
 function patternSource(b, opts = {}) {
 	const {
 		project, space, algebraic, stateByName, algByName,
-		makeLocator, mapIndex, emitLoop, emitByEquation, stateOffsetExpr, tupleByList, decaying,
+		makeLocator, mapIndex, emitLoop, emitByEquation, stateOffsetExpr, decaying,
 		farfLayout, pathByName, farfInletExpr, dydtSlots = [], wasteLayout = [], disruptionLayout = [],
 		availabilityTerms,
 	} = b;
@@ -1107,7 +1107,7 @@ function releaseCarried(project, stateByName, W) {
 function jvpSourceFor(b, opts = {}) {
 	const {
 		project, space, algebraic, stateByName, algByName,
-		makeLocator, makeCall, mapIndex, emitLoop, emitByEquation, stateOffsetExpr, tupleByList,
+		makeLocator, makeCall, mapIndex, emitLoop, emitByEquation, stateOffsetExpr,
 		decaying, recorders, farfLayout, pathByName, farfInletExpr, dydtSlots = [], wasteLayout = [],
 		disruptionLayout = [], availabilityTerms, availabilitySum,
 	} = b;
@@ -1903,14 +1903,6 @@ export function toCSC(cols, n) {
 	}
 	return { n, nnz, colPtr, rowIdx, diag };
 }
-
-/**
- * Groups columns so that no two in a group share a row: one evaluation of J*v
- * seeded on a whole group fills that group's columns. The solvers' own
- * colouring, in ../ode/core/sparse.js (the solver core shared with
- * facsimile.html and rtm.html), which differences through the same groups.
- */
-export { colourColumns };
 
 /** True when no two columns in a group share a row. Used by the tests. */
 export function colouringIsValid(pattern, groups) {

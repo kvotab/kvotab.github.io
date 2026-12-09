@@ -18,7 +18,7 @@
  * knows nothing about runs, workers or the editor's state.
  */
 
-import { el } from './parts.js';
+import { el, svg } from './parts.js';
 import { TimeChart, MAX_SERIES, styleOf } from './chart.js';
 import { renderMarkdown } from './markdown.js';
 import {
@@ -78,13 +78,6 @@ export function gridItem(c, node) {
 	placeOnGrid(item, c);
 	return item;
 }
-
-const SVG = 'http://www.w3.org/2000/svg';
-const svg = (tag, attrs = {}) => {
-	const n = document.createElementNS(SVG, tag);
-	for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
-	return n;
-};
 
 /**
  * A number for a label: four significant figures, and exponent notation below

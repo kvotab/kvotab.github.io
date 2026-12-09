@@ -19,7 +19,7 @@
  * redraws. Nothing here changes the model or the run.
  */
 
-import { el } from './parts.js';
+import { el, svg } from './parts.js';
 import { openModal } from './modal.js';
 import { dialogInfo } from './dialoginfo.js';
 import { accountAt, groupAccount, groupingLevels, OUTSIDE } from '../sim/flows.js';
@@ -33,14 +33,6 @@ const MOST_BOXES = 40;
 
 /** The layers the chart stacks one by one, the rest added up into one. */
 const MOST_LAYERS = 8;
-
-const NS = 'http://www.w3.org/2000/svg';
-
-const svg = (tag, attrs = {}) => {
-	const n = document.createElementNS(NS, tag);
-	for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
-	return n;
-};
 
 const fmt = (v) => {
 	if (v == null || !Number.isFinite(v)) return '—';

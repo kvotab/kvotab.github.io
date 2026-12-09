@@ -89,6 +89,12 @@ export function scalePath(d, w, h) {
 
 const round = (v) => Math.round(v * 100) / 100;
 
+/** The outline of a box `w` by `h` with corners of radius `r`, as a path. */
+const roundedBox = (w, h, r) => `M ${round(r)} 0 L ${round(w - r)} 0 Q ${w} 0 ${w} ${round(r)} `
+	+ `L ${w} ${round(h - r)} Q ${w} ${h} ${round(w - r)} ${h} `
+	+ `L ${round(r)} ${h} Q 0 ${h} 0 ${round(h - r)} `
+	+ `L 0 ${round(r)} Q 0 0 ${round(r)} 0 Z`;
+
 /**
  * The parts of one figure at one size, ready to be drawn.
  *
@@ -168,13 +174,7 @@ export const FIGURES = {
 		// draw time so it stays a corner rather than an ellipse.
 		build: (w, h) => {
 			const r = Math.min(w, h) * 0.14;
-			return [{
-				role: 'body',
-				d: `M ${round(r)} 0 L ${round(w - r)} 0 Q ${w} 0 ${w} ${round(r)} `
-					+ `L ${w} ${round(h - r)} Q ${w} ${h} ${round(w - r)} ${h} `
-					+ `L ${round(r)} ${h} Q 0 ${h} 0 ${round(h - r)} `
-					+ `L 0 ${round(r)} Q 0 0 ${round(r)} 0 Z`,
-			}];
+			return [{ role: 'body', d: roundedBox(w, h, r) }];
 		},
 	},
 	ellipse: {
@@ -238,13 +238,7 @@ export const FIGURES = {
 			const r = Math.min(w, h) * 0.06;
 			const bar = Math.min(30, h * 0.2);
 			return [
-				{
-					role: 'body',
-					d: `M ${round(r)} 0 L ${round(w - r)} 0 Q ${w} 0 ${w} ${round(r)} `
-						+ `L ${w} ${round(h - r)} Q ${w} ${h} ${round(w - r)} ${h} `
-						+ `L ${round(r)} ${h} Q 0 ${h} 0 ${round(h - r)} `
-						+ `L 0 ${round(r)} Q 0 0 ${round(r)} 0 Z`,
-				},
+				{ role: 'body', d: roundedBox(w, h, r) },
 				{ role: 'line', d: `M 0 ${round(bar)} L ${round(w)} ${round(bar)}` },
 			];
 		},

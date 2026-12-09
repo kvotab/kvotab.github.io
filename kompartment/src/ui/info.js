@@ -1073,6 +1073,64 @@ function childSystemList(project, path, hooks, label) {
 }
 
 /**
+ * A block's name as a link to it, on the page of a sub-system or a group: its
+ * icon, its symbol where it has one, as everywhere else in this view, and its
+ * menu. A name that no block has is said as it is.
+ *
+ * @param {Map|null} byName  every block by name, where the caller has them
+ */
+function memberLink(project, byName, hooks) {
+	return (name) => {
+		const target = ed.findBlock(project, name, byName);
+		if (!target) return el('span', { className: 'info-gone' }, name);
+		const b = el('button', { className: 'info-link', type: 'button', title: name });
+		b.append(blockIcon(target.kind));
+		b.append(el('span', {}, hasSymbol(target.block)
+			? symbolNodes(target.block.symbol)
+			: [document.createTextNode(target.block.name)]));
+		b.addEventListener('click', () => hooks.onSelect?.({ kind: target.kind, name }));
+		menuOn(b, name, target.kind, hooks);
+		return b;
+	};
+}
+
+/**
+ * The transfers and inflows that cross an edge, by name: `out` of what
+ * `within` says is inside, and `into` it. A transfer lives with its donor,
+ * so one leaving is one whose donor is inside and whose receiver is not, and
+ * one arriving the other way round. An end that names nothing is outside.
+ */
+function crossings(project, within) {
+	const inside = (name) => name != null && within(name);
+	const out = [];
+	const into = [];
+	for (const conn of [...(project.transfers ?? []), ...(project.inflows ?? [])]) {
+		const from = conn.from ?? null;
+		const to = conn.to ?? null;
+		if (inside(from) && !inside(to)) out.push(ed.qualifiedName(conn));
+		else if (!inside(from) && inside(to)) into.push(ed.qualifiedName(conn));
+	}
+	return { out, into };
+}
+
+/**
+ * Blocks listed by name under a title that counts them: each a link, with
+ * what it is beside it. `list` names the list for `longRows`, which keeps a
+ * long one's *show all* by it.
+ */
+function nameList(title, names, project, byName, link, more, list = title) {
+	const box = el('div', { className: 'info-refs' },
+		el('div', { className: 'info-label' }, `${title} (${names.length})`));
+	longRows(box, names, (name) => {
+		const found = ed.findBlock(project, name, byName);
+		return el('div', { className: 'info-ref' }, link(name),
+			el('span', { className: 'info-ref-what' },
+				found ? summarise(found.collection, found.block) : ''));
+	}, more, list);
+	return box;
+}
+
+/**
  * A sub-system: what is in it, and what crosses its edge.
  *
  * Ecolego treats a sub-system as a block -- it is one -- and
@@ -1083,19 +1141,7 @@ function childSystemList(project, path, hooks, label) {
 function renderSystemInfo(host, project, path, hooks, more) {
 	// Every block it names found by name rather than by walking the model.
 	const byName = hooks.facts?.index() ?? null;
-	const link = (name) => {
-		const target = ed.findBlock(project, name, byName);
-		if (!target) return el('span', { className: 'info-gone' }, name);
-		const b = el('button', { className: 'info-link', type: 'button', title: name });
-		b.append(blockIcon(target.kind));
-		// Its symbol where it has one, as everywhere else in this view.
-		b.append(el('span', {}, hasSymbol(target.block)
-			? symbolNodes(target.block.symbol)
-			: [document.createTextNode(target.block.name)]));
-		b.addEventListener('click', () => hooks.onSelect?.({ kind: target.kind, name }));
-		menuOn(b, name, target.kind, hooks);
-		return b;
-	};
+	const link = memberLink(project, byName, hooks);
 	// A sub-system has no settings to open -- it is a place, not a quantity --
 	// so the same gesture does the thing you do want from one: go inside.
 	const transport = ed.isTransport(project, path);
@@ -1195,28 +1241,7 @@ function renderSystemInfo(host, project, path, hooks, more) {
 	// the name's own sub-system, without taking every name of every transfer
 	// in the model apart to find it.
 	const prefix = path ? `${path}.` : '';
-	const within = (name) => name != null && String(name).startsWith(prefix);
-	const out = [];
-	const into = [];
-	for (const conn of [...(project.transfers ?? []), ...(project.inflows ?? [])]) {
-		const name = ed.qualifiedName(conn);
-		const from = conn.from ?? null;
-		const to = conn.to ?? null;
-		if (within(from) && !within(to)) out.push(name);
-		else if (!within(from) && within(to)) into.push(name);
-	}
-	const crossing = (title, names) => {
-		if (!names.length) return;
-		const box = el('div', { className: 'info-refs' },
-			el('div', { className: 'info-label' }, `${title} (${names.length})`));
-		longRows(box, names, (name) => {
-			const found = ed.findBlock(project, name, byName);
-			return el('div', { className: 'info-ref' }, link(name),
-				el('span', { className: 'info-ref-what' },
-					found ? summarise(found.collection, found.block) : ''));
-		}, more, title);
-		host.append(box);
-	};
+	const { out, into } = crossings(project, (name) => String(name).startsWith(prefix));
 	// What is wrong inside it, block by block and as links: this is the page
 	// you reach on the way down to a fault, and it should say where to go
 	// next rather than leave you to open the sub-systems one by one.
@@ -1233,8 +1258,9 @@ function renderSystemInfo(host, project, path, hooks, more) {
 			link(x.name), el('span', { className: 'info-dim' }, ` — ${x.message}`)), more, 'faults');
 		host.append(box);
 	}
-	crossing('Flows out', out);
-	crossing('Flows in', into);
+	for (const [title, names] of [['Flows out', out], ['Flows in', into]]) {
+		if (names.length) host.append(nameList(title, names, project, byName, link, more));
+	}
 	if (!out.length && !into.length && deep.length) {
 		host.append(el('p', { className: 'info-none' },
 			'Nothing flows across its edge.'));
@@ -1281,18 +1307,7 @@ function renderGroupInfo(host, project, id, hooks, more) {
 	const byName = hooks.facts?.index() ?? null;
 	const index = ed.groupIndex(project);
 	const info = index.get(id);
-	const link = (name) => {
-		const target = ed.findBlock(project, name, byName);
-		if (!target) return el('span', { className: 'info-gone' }, name);
-		const b = el('button', { className: 'info-link', type: 'button', title: name });
-		b.append(blockIcon(target.kind));
-		b.append(el('span', {}, hasSymbol(target.block)
-			? symbolNodes(target.block.symbol)
-			: [document.createTextNode(target.block.name)]));
-		b.addEventListener('click', () => hooks.onSelect?.({ kind: target.kind, name }));
-		menuOn(b, name, target.kind, hooks);
-		return b;
-	};
+	const link = memberLink(project, byName, hooks);
 	const head = el('div', { className: 'info-head is-openable' },
 		blockIcon('group'),
 		el('b', { className: 'info-name' }, info.name),
@@ -1353,41 +1368,13 @@ function renderGroupInfo(host, project, id, hooks, more) {
 		}
 		host.append(box);
 	}
-	if (direct.blocks.length) {
-		const box = el('div', { className: 'info-refs' },
-			el('div', { className: 'info-label' }, `Blocks (${direct.blocks.length})`));
-		longRows(box, direct.blocks, (name) => {
-			const found = ed.findBlock(project, name, byName);
-			return el('div', { className: 'info-ref' }, link(name),
-				el('span', { className: 'info-ref-what' },
-					found ? summarise(found.collection, found.block) : ''));
-		}, more, 'blocks');
-		host.append(box);
-	}
+	if (direct.blocks.length) host.append(nameList('Blocks', direct.blocks, project, byName, link, more, 'blocks'));
 
 	// What crosses its edge, as for a sub-system: a transfer from a block in
 	// it to one that is not, or the other way.
-	const within = (name) => name != null && wanted.has(name);
-	const out = [];
-	const into = [];
-	for (const conn of [...(project.transfers ?? []), ...(project.inflows ?? [])]) {
-		const name = ed.qualifiedName(conn);
-		const from = conn.from ?? null;
-		const to = conn.to ?? null;
-		if (within(from) && !within(to)) out.push(name);
-		else if (!within(from) && within(to)) into.push(name);
-	}
+	const { out, into } = crossings(project, (name) => wanted.has(name));
 	for (const [title, names] of [['Flows out', out], ['Flows in', into]]) {
-		if (!names.length) continue;
-		const box = el('div', { className: 'info-refs' },
-			el('div', { className: 'info-label' }, `${title} (${names.length})`));
-		longRows(box, names, (name) => {
-			const found = ed.findBlock(project, name, byName);
-			return el('div', { className: 'info-ref' }, link(name),
-				el('span', { className: 'info-ref-what' },
-					found ? summarise(found.collection, found.block) : ''));
-		}, more, title);
-		host.append(box);
+		if (names.length) host.append(nameList(title, names, project, byName, link, more));
 	}
 	if (!all.length && !deep.groups.length) {
 		host.append(el('p', { className: 'info-none' },

@@ -58,9 +58,6 @@ import { colourColumns, differenceJacobian } from './core/sparse.js';
 export const PYODIDE_VERSION = 'v314.0.6';
 export const PYODIDE_INDEX = `https://cdn.jsdelivr.net/pyodide/${PYODIDE_VERSION}/full/`;
 
-/** Roughly what the first use costs over the wire, for the interface to say. */
-export const PYODIDE_BYTES = 22 * 1024 * 1024;
-
 /** Solver id -> the `method` SciPy knows it by. */
 export const SCIPY_METHODS = {
 	scipy_bdf: 'BDF',
@@ -282,9 +279,6 @@ export async function loadScipy(opts = {}) {
 		throw e;
 	}
 }
-
-/** For tests: forget the interpreter so a fresh one can be brought up. */
-export function _resetScipy() { pyodide = null; loading = null; }
 
 /**
  * The Jacobian's values at `(t, y)`, into `out` (the pattern's entries), for

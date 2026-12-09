@@ -113,6 +113,22 @@
       <a href="./kompartment/">Open it directly</a>.</p>
   </noscript>
 
+  <!--
+    Shown in the frame's place when the page was opened from the disk: see
+    `onDisk` below. The server named is the site's own, because the standard
+    library's (python3 -m http.server) listens with a queue of five, and the
+    tool asks for its modules faster than that: some never arrive, and the
+    tool does not start.
+  -->
+  <div id="komp-offline" class="komp-offline" hidden>
+    <p><b>Kompartment has to be served, not opened from the disk.</b></p>
+    <p>Browsers refuse to load ES modules from a <code>file://</code> page,
+      so nothing here can start.</p>
+    <p>From the site folder:</p>
+    <pre>python3 resources/tests/serve.py 8000</pre>
+    <p>then open <a href="http://localhost:8000/kompartment.html">http://localhost:8000/kompartment.html</a>.</p>
+  </div>
+
   <div id="kvotmap"></div>
   <footer></footer>
 
@@ -170,18 +186,16 @@
 
       if (onDisk) {
         frame.remove();
-        var note = document.createElement('div');
-        note.className = 'komp-offline';
-        note.innerHTML = '<p><b>Kompartment has to be served, not opened from the disk.</b></p>'
-          + '<p>Browsers refuse to load ES modules from a <code>file://</code> page, '
-          + 'so nothing here can start.</p>'
-          + '<p>From the site folder:</p>'
-          + '<pre>python3 -m http.server 8000</pre>'
-          + '<p>then open <a href="http://localhost:8000/kompartment.html">'
-          + 'http://localhost:8000/kompartment.html</a>.</p>';
-        document.body.appendChild(note);
+        document.getElementById('komp-offline').hidden = false;
       } else {
         frame.src = frameURL().href;
+      }
+
+      // What the page has to say to the tool: to the frame's own window, to
+      // this origin only, and to no one when there is no frame.
+      function tell(message) {
+        var win = onDisk ? null : frame.contentWindow;
+        if (win) win.postMessage(message, location.origin);
       }
 
       /*
@@ -193,8 +207,7 @@
       function setFull(on) {
         document.documentElement.classList.toggle('komp-full', on);
         try { localStorage.setItem('kompartment.full', on ? '1' : '0'); } catch (e) { /* for this visit only */ }
-        var win = onDisk ? null : frame.contentWindow;
-        if (win) win.postMessage({ type: 'kvot:full', full: on }, location.origin);
+        tell({ type: 'kvot:full', full: on });
       }
 
       // Only from the frame, same-origin, and only the two requests.
@@ -218,9 +231,7 @@
         reader's unsaved work.
       */
       document.documentElement.addEventListener('kvot-theme-change', function (e) {
-        var win = onDisk ? null : frame.contentWindow;
-        if (!win) return;
-        win.postMessage({ type: 'kvot:theme', theme: e.detail && e.detail.theme }, location.origin);
+        tell({ type: 'kvot:theme', theme: e.detail && e.detail.theme });
       });
     })();
   </script>

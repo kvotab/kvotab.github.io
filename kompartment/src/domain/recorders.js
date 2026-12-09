@@ -47,15 +47,6 @@ export const RECORDER_COLLECTION = {
 	trigger: 'triggers',
 };
 
-/** What each is called in the interface. */
-export const RECORDER_LABEL = {
-	min_max: 'Min/max',
-	running_mean: 'Running mean',
-	snapshot: 'Snapshot',
-	delay: 'Delay',
-	trigger: 'Trigger',
-};
-
 /** A one-line description, for the inspector and the import report. */
 export const RECORDER_BLURB = {
 	min_max: 'the largest or smallest value its target has taken',

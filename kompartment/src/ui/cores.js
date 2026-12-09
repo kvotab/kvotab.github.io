@@ -17,6 +17,7 @@
  */
 
 import { el } from './parts.js';
+import { storedText, storeText } from './browserstore.js';
 import { MOST_WORKERS } from '../worker/prob-pool.js';
 
 const KEY = 'kompartment.cores';
@@ -47,25 +48,17 @@ const valid = (n) => (Number.isInteger(n) && n >= 1 ? Math.min(n, mostCores()) :
 /** The reader's number of cores, or null for the tool's own choice. */
 export function chosenCores() {
 	if (held !== undefined) return held;
-	try {
-		const stored = localStorage.getItem(KEY);
-		held = stored == null ? null : valid(Number(stored));
-	} catch {
-		held = null;
-	}
+	const stored = storedText(KEY);
+	held = stored == null ? null : valid(Number(stored));
 	return held;
 }
 
 /** Remembers `n` cores, or the tool's own choice for null. */
 export function chooseCores(n) {
 	held = valid(n);
-	try {
-		if (held == null) localStorage.removeItem(KEY);
-		else localStorage.setItem(KEY, String(held));
-	} catch {
-		// Not stored, which a private window refuses: `held` keeps it for
-		// this page, which is as long as such a window keeps anything.
-	}
+	// Where it is not stored, which a private window refuses, `held` keeps it
+	// for this page, which is as long as such a window keeps anything.
+	storeText(KEY, held);
 }
 
 /**

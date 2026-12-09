@@ -70,19 +70,29 @@ export async function resolveLinks(project, bytes) {
  * SHA-256 is not the one the model names.
  */
 export function resolveFrom(project, file) {
-	const found = linksOf(project);
-	if (!found.length) return 0;
-	const df = needsFile(project, found);
-	if (df.sha256 && file.sha256 && df.sha256 !== file.sha256) {
-		throw new Error(`${file.name} is not the data file this model was saved with: its SHA-256 is `
-			+ `${file.sha256}, and the model names ${df.sha256}.`);
-	}
+	const found = linksIn(project, file);
 	for (const { spec, where, table } of found) {
 		spec.values = table
 			? rowsOfLink(datasetFor(file, spec.values, where, 'its realisations are'), spec.values, where, file.name)
 			: valuesFromFile(file, spec.values, where);
 	}
 	return found.length;
+}
+
+/**
+ * The linked lists of `project`, once `file` is known to be the data file it
+ * names: none for a model with no links. Refuses a model that names no data
+ * file, and a file whose SHA-256 is not the one the model names.
+ */
+function linksIn(project, file) {
+	const found = linksOf(project);
+	if (!found.length) return found;
+	const df = needsFile(project, found);
+	if (df.sha256 && file.sha256 && df.sha256 !== file.sha256) {
+		throw new Error(`${file.name} is not the data file this model was saved with: its SHA-256 is `
+			+ `${file.sha256}, and the model names ${df.sha256}.`);
+	}
+	return found;
 }
 
 /** The model's data file, or a refusal naming the first list that needs one. */
@@ -100,13 +110,7 @@ function needsFile(project, found) {
  * nothing: throws as `resolveFrom` would, and returns how many there are.
  */
 export function checkFrom(project, file) {
-	const found = linksOf(project);
-	if (!found.length) return 0;
-	const df = needsFile(project, found);
-	if (df.sha256 && file.sha256 && df.sha256 !== file.sha256) {
-		throw new Error(`${file.name} is not the data file this model was saved with: its SHA-256 is `
-			+ `${file.sha256}, and the model names ${df.sha256}.`);
-	}
+	const found = linksIn(project, file);
 	for (const { spec, where, table } of found) {
 		if (table) shapeOfLink(datasetFor(file, spec.values, where, 'its realisations are'), spec.values, where, file.name);
 		else sliceOfLink(datasetFor(file, spec.values, where), spec.values, where, file.name);

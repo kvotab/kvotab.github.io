@@ -19,18 +19,15 @@
  * copy of the SVG.
  */
 
-import { el } from './parts.js';
+import { el, svg } from './parts.js';
+import { storedChoice, storeChoice } from './browserstore.js';
 import { wheelPixels } from './wheel.js';
 
 const KEY = 'kompartment.canvasMap';
 
 /** Whether the map is wanted: this browser's choice, wanted unless it said otherwise. */
 export function mapWanted() {
-	try { return localStorage.getItem(KEY) !== 'off'; } catch { return true; }
-}
-
-function keepWanted(on) {
-	try { localStorage.setItem(KEY, on ? 'on' : 'off'); } catch { /* a convenience */ }
+	return storedChoice(KEY, true);
 }
 
 /**
@@ -143,7 +140,7 @@ export class CanvasMap {
 	/** Wanted or put away, and kept so. */
 	setShown(on, { say = false } = {}) {
 		this.shown = !!on;
-		keepWanted(this.shown);
+		storeChoice(KEY, this.shown);
 		this.stale = true;
 		this.draw();
 		if (say && !this.shown) {
@@ -291,9 +288,8 @@ export class CanvasMap {
 		// blocks themselves: most of those are out of the document while
 		// they are out of view (see `_cull` in ./graph.js), and what is out
 		// of it has no style to ask. Empty, so it draws nothing.
-		const NS = 'http://www.w3.org/2000/svg';
-		const probe = document.createElementNS(NS, 'g');
-		const body = document.createElementNS(NS, 'path');
+		const probe = svg('g');
+		const body = svg('path');
 		probe.append(body);
 		g.overlay.append(probe);
 		try {

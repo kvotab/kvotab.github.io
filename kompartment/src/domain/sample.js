@@ -22,12 +22,7 @@
  * (`SamplingMethod`), and for the same reason.
  */
 
-import { kindInfo, complete, cdfAt, quantile, phi, probabilityCuts } from './pdf.js';
-
-// Re-exported because this is where a caller looks for them: they are about
-// drawing from a distribution, and they live in ./pdf.js only because the
-// shapes themselves need them.
-export { cdfAt, quantile, phi };
+import { kindInfo, complete, quantile, probabilityCuts } from './pdf.js';
 
 /**
  * A small, fast, seeded generator.

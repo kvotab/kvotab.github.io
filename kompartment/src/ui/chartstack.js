@@ -19,15 +19,9 @@
  * page shows under them -- the chart in a report is the chart on the screen.
  */
 
-import { TimeChart, lineLook } from './chart.js';
-import { SvgCanvas } from './svgcanvas.js';
-import { PICTURE_KINDS, fileName, saveBlob } from './picture.js';
+import { TimeChart, legendBand, paintLegendBand, savePainted } from './chart.js';
+import { PICTURE_KINDS, fileName } from './picture.js';
 import { el } from './parts.js';
-
-/** The legend band of a picture: a column a label, rows as they wrap. */
-const LEGEND_COL = 180;
-const LEGEND_ROW = 16;
-const LEGEND_PAD = 16;
 
 export class ChartStack {
 	/**
@@ -235,71 +229,11 @@ export class ChartStack {
 				ctx.restore();
 				y += heights[k];
 			});
-			paintLegend(ctx, legend, w, y, c, band);
+			ctx.save();
+			paintLegendBand(ctx, legend, w, y, c, band);
+			ctx.restore();
 		};
 
-		if (kind === 'svg') {
-			const svg = new SvgCanvas(w, total);
-			paint(svg);
-			saveBlob(file, new Blob([svg.toSVG({ background, title })], { type: spec.mime }));
-			return { file, width: w, height: total };
-		}
-		const canvas = document.createElement('canvas');
-		canvas.width = Math.round(w * scale);
-		canvas.height = Math.round(total * scale);
-		const ctx = canvas.getContext('2d');
-		ctx.setTransform(scale, 0, 0, scale, 0, 0);
-		ctx.fillStyle = background;
-		ctx.fillRect(0, 0, w, total);
-		paint(ctx);
-		const blob = await new Promise((ok, no) => canvas.toBlob(
-			(b) => (b ? ok(b) : no(new Error('the browser produced no image'))),
-			spec.mime,
-			kind === 'jpeg' ? 0.92 : undefined,
-		));
-		saveBlob(file, blob);
-		return { file, width: canvas.width, height: canvas.height };
+		return savePainted({ kind, file, width: w, height: total, scale, background, title, paint });
 	}
-}
-
-/** How a legend of `n` entries is laid out across `w`. */
-export function legendBand(n, w) {
-	if (!n) return { rows: 0, cols: 0, col: 0, height: 0 };
-	const cols = Math.max(1, Math.min(n, Math.floor((w - LEGEND_PAD * 2) / LEGEND_COL)));
-	const rows = Math.ceil(n / cols);
-	return { rows, cols, col: Math.floor((w - LEGEND_PAD * 2) / cols), height: rows * LEGEND_ROW + LEGEND_PAD };
-}
-
-/** The legend under a picture of the stack, from `y` down. */
-function paintLegend(ctx, entries, w, y0, c, band) {
-	if (!band.rows) return;
-	ctx.save();
-	ctx.font = c.font ? `11px ${c.font}` : '11px ui-sans-serif, -apple-system, "Segoe UI", system-ui, sans-serif';
-	ctx.textAlign = 'left';
-	ctx.textBaseline = 'middle';
-	entries.forEach((e, k) => {
-		const row = Math.floor(k / band.cols);
-		const col = k % band.cols;
-		const x = LEGEND_PAD + col * band.col;
-		const y = y0 + LEGEND_PAD * 0.5 + row * LEGEND_ROW + LEGEND_ROW / 2;
-		const look = lineLook(e.series, e.si, c);
-		ctx.strokeStyle = look.stroke;
-		ctx.setLineDash(look.dash);
-		ctx.lineCap = look.dash.length ? 'butt' : 'round';
-		ctx.lineWidth = look.width;
-		ctx.beginPath();
-		ctx.moveTo(x, y);
-		ctx.lineTo(x + 18, y);
-		ctx.stroke();
-		ctx.setLineDash([]);
-		ctx.fillStyle = c.muted;
-		let text = String(e.label ?? '');
-		const room = band.col - 30;
-		if (ctx.measureText(text).width > room) {
-			while (text.length > 1 && ctx.measureText(`${text}…`).width > room) text = text.slice(0, -1);
-			text = `${text}…`;
-		}
-		ctx.fillText(text, x + 24, y);
-	});
-	ctx.restore();
 }

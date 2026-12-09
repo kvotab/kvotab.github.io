@@ -449,11 +449,6 @@ class Convolver {
 		}
 	}
 
-	/** The narrowest spacing of one response from lag u on. */
-	aheadOf(kern, u) {
-		if (u >= kern.tEnd) return Infinity;
-		return u <= kern.t0 ? kern.ahead[0] : kern.ahead[pieceAt(kern, u)];
-	}
 }
 
 /**
@@ -1163,6 +1158,3 @@ export class LaplaceFarfPath {
 export function clearResponses() {
 	RESPONSES.clear();
 }
-
-/** For the tests: the pieces the release is made of. */
-export const _internal = { makeKernel, Convolver, stepWeights, stepSum, kernelAt, runningMoments };

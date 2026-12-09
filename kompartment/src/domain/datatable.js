@@ -32,7 +32,7 @@
  * with no block to ask, the whole path has to be the name.
  */
 
-import { DEFAULT_SEGMENT, usable } from '../io/datafile.js';
+import { DEFAULT_SEGMENT, usable, cellNumber } from '../io/datafile.js';
 import { findBlock } from './blocks.js';
 import { qualifiedName } from './systems.js';
 import { parsePDF, PDF_KINDS } from './pdf.js';
@@ -47,22 +47,6 @@ export class DataTableError extends Error {
 
 /** The two kinds of block this carries. Nothing else has data in this sense. */
 const CARRIES = ['parameters', 'lookups'];
-
-/**
- * A number where there is one, and null where there is none.
- *
- * Blank is no value. `Number('')` is 0, so a cell of spaces used to arrive as
- * a zero -- a time of 0 on a table's point, a value of 0 on a parameter --
- * with nothing to say it had been blank.
- */
-const num = (v) => {
-	if (v == null || v === '') return null;
-	if (typeof v === 'number') return Number.isFinite(v) ? v : null;
-	const text = String(v).trim();
-	if (text === '') return null;
-	const n = Number(text);
-	return Number.isFinite(n) ? n : null;
-};
 
 /**
  * A spec the model can hold.
@@ -96,7 +80,7 @@ const specOf = (raw) => (!raw ? null : typeof raw === 'string' ? parsePDF(raw) :
 
 /** A number where it is one, the text otherwise -- see `value` in io/datafile.js. */
 const value = (v) => {
-	const n = num(v);
+	const n = cellNumber(v);
 	if (n != null) return n;
 	const t = v == null ? '' : String(v).trim();
 	return t === '' ? null : t;
@@ -192,7 +176,7 @@ export function collect(project) {
 					}
 					for (const p of points) {
 						out.push({
-							id, unit, time: num(p?.[0]), value: num(p?.[1]),
+							id, unit, time: cellNumber(p?.[0]), value: cellNumber(p?.[1]),
 							// A point may carry its own spread -- see the third
 							// element -- and most do not. Read as a parameter's
 							// is, so Ecolego's text arrives as the spec it says.
@@ -357,7 +341,7 @@ export function apply(project, rows, opts = {}) {
  * a number nor the name of a block the model could evaluate.
  */
 const unwritable = (project, row) => typeof row?.value === 'string' && row.value.trim() !== ''
-	&& num(row.value) == null && !findBlock(project, row.value);
+	&& cellNumber(row.value) == null && !findBlock(project, row.value);
 
 /** Whether a row gives a time or a value at all: blank is none. */
 const present = (v) => v != null && !(typeof v === 'string' && v.trim() === '');

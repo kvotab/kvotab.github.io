@@ -24,10 +24,11 @@
 import { el } from './parts.js';
 import { openModal } from './modal.js';
 import {
-	PDF_KINDS, PDF_KIND_IDS, TRUNCATION, PERCENTILE_TRUNCATION, parsePDF, formatPDF, complete, kindInfo,
+	PDF_KINDS, PDF_KIND_IDS, TRUNCATION, PERCENTILE_TRUNCATION, formatPDF, complete, kindInfo,
 	curveOf, describePDF, pdfProblems, supportOf,
 } from '../domain/pdf.js';
 import { dialogInfo } from './dialoginfo.js';
+import { freshCanvas, tokensOf } from './canvasparts.js';
 import {
 	isLink, linkTo, normPath, sameLink, sourceOf,
 } from '../domain/datalinks.js';
@@ -187,21 +188,15 @@ export function drawnHeights(curve) {
  * theme the way every other drawing here does.
  */
 function paint(canvas, spec, value = null) {
-	const ctx = canvas.getContext('2d');
-	if (!ctx) return;
-	const dpr = window.devicePixelRatio || 1;
-	const w = canvas.clientWidth || 420;
-	const h = canvas.clientHeight || 150;
-	canvas.width = Math.round(w * dpr);
-	canvas.height = Math.round(h * dpr);
-	ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-	ctx.clearRect(0, 0, w, h);
+	const made = freshCanvas(canvas, 420, 150);
+	if (!made) return;
+	const { ctx, w, h } = made;
 
-	const style = getComputedStyle(canvas);
-	const ink = style.getPropertyValue('--text-secondary').trim() || '#888';
-	const faint = style.getPropertyValue('--border').trim() || '#333';
-	const accent = style.getPropertyValue('--accent').trim() || '#3b82f6';
-	const strong = style.getPropertyValue('--text-primary').trim() || '#ccc';
+	const token = tokensOf(canvas);
+	const ink = token('--text-secondary', '#888');
+	const faint = token('--border', '#333');
+	const accent = token('--accent', '#3b82f6');
+	const strong = token('--text-primary', '#ccc');
 
 	// A parameter with a value keeps a row above the curve for its label,
 	// whether or not this shape reaches it: the value does not change while
@@ -826,50 +821,3 @@ export function openPDFEditor({
 	});
 	return modal;
 }
-
-/**
- * A button that opens the editor, small enough for a row in the left panel.
- *
- * The panel is where values are actually edited, and a parameter with no index
- * list has no per-index grid for the column to live in -- so without this there
- * is no route to a distribution from the panel at all, only from the block's
- * settings. It is a curve rather than a word because the slot is twenty pixels
- * wide; what it is saying is in the tooltip, where the whole distribution is.
- */
-export function pdfButton(spec, { onOpen, title = '' } = {}) {
-	const set = !!spec;
-	const b = el('button', {
-		type: 'button',
-		className: `sb-pdf${set ? ' is-set' : ''}`,
-		title: set
-			? `${describePDF(spec)}\n\nClick to edit or remove it.`
-			: (title || 'No distribution. Click to give this parameter one.'),
-		'aria-label': set ? `Distribution: ${describePDF(spec)}` : 'Add a distribution',
-	});
-	// A bell over a baseline, drawn rather than typed: no character in the
-	// fonts here reads as a distribution at this size.
-	const NS = 'http://www.w3.org/2000/svg';
-	const svg = document.createElementNS(NS, 'svg');
-	svg.setAttribute('viewBox', '0 0 16 12');
-	svg.setAttribute('aria-hidden', 'true');
-	const path = document.createElementNS(NS, 'path');
-	// Wide shoulders and a flat approach to the baseline: drawn tighter it
-	// reads as a caret rather than as a distribution.
-	path.setAttribute('d', 'M0.8 10.6 C 4.2 10.6, 5.2 1.9, 8 1.9 S 11.8 10.6, 15.2 10.6');
-	path.setAttribute('fill', 'none');
-	path.setAttribute('stroke', 'currentColor');
-	path.setAttribute('stroke-width', '1.4');
-	path.setAttribute('stroke-linecap', 'round');
-	svg.append(path);
-	b.append(svg);
-	b.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); onOpen?.(); });
-	return b;
-}
-
-/** The text a per-index cell shows for a distribution, or for none. */
-export function pdfCellText(spec) {
-	if (!spec) return '';
-	return describePDF(spec);
-}
-
-export { parsePDF, formatPDF };

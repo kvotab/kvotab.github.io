@@ -27,12 +27,6 @@ export function symbolNodes(text) {
 	});
 }
 
-/** Fills an element with a block's on-screen name. */
-export function setSymbol(host, block) {
-	host.replaceChildren(...symbolNodes(displayName(block)));
-	return host;
-}
-
 /**
  * The same, as tspans inside an SVG `<text>`.
  *

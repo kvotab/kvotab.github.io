@@ -90,12 +90,10 @@ import { INTERPOLATION_BLURB } from '../domain/lookup.js';
 import { summariseTable, summarise } from './summary.js';
 import { symbolTspans, symbolText, displayName } from './symbol.js';
 import { inkFor } from './ink.js';
-import { throttled } from './parts.js';
+import { svg, throttled } from './parts.js';
 import { hasSymbol } from '../domain/symbol.js';
 import { sparkPath, tablePoints } from './lookup-editor.js';
 import { markPath, MARK_W, MARK_H, arrangeIcon } from './icons.js';
-
-const NS = 'http://www.w3.org/2000/svg';
 
 // Fallbacks only: every node carries its own size, from ed.blockSize().
 const NODE_W = 136;
@@ -274,14 +272,6 @@ const ARROW_FAR = { line: 10.8, influence: 7.2 };
  */
 const CULL_NEAR = 0.25;
 const CULL_FAR = 0.6;
-
-const svg = (name, attrs = {}) => {
-	const n = document.createElementNS(NS, name);
-	for (const [k, v] of Object.entries(attrs)) {
-		if (v != null) n.setAttribute(k, String(v));
-	}
-	return n;
-};
 
 export class GraphEditor {
 	/**
@@ -517,7 +507,6 @@ export class GraphEditor {
 	 *   being arranged.
 	 */
 	setSelection(sel, picked = null, { reveal = false } = {}) {
-		const was = this.selection?.name ?? null;
 		// Before the selection is stored, not after: `setSystem` clears the
 		// selection, on the reasoning that what was selected is no longer on
 		// screen. Here it is exactly what will be.
@@ -2980,11 +2969,6 @@ export class GraphEditor {
 		}
 	}
 
-	/** Opens the sub-system a node stands for. */
-	openSystem(name) {
-		this.setSystem(name);
-	}
-
 	_openSlot(nodeName) {
 		if (!this._openSlots) this._openSlots = new Map();
 		const k = this._openSlots.get(nodeName) ?? 0;
@@ -3972,9 +3956,7 @@ export class GraphEditor {
 		}
 
 		if (this.drag?.kind === 'reconnect') {
-			const { name, end, target, overName, legal } = {
-				...this.drag, legal: this.drag.legal,
-			};
+			const { name, end, legal } = this.drag;
 			const dropped = this._nodeAt(this._toModel(ev));
 			const finalName = dropped?.name ?? null;
 			const ok = !!finalName && legal.has(finalName);
@@ -7412,17 +7394,6 @@ export class GraphEditor {
 		this._applyView();
 	}
 
-	/**
-	 * Selects a sub-system.
-	 *
-	 * Not a block, so nothing that edits blocks acts on it -- but it is a node
-	 * on the canvas and a row in the tree, so it is a thing you can pick, and
-	 * it can be part of a selection of several.
-	 */
-	_selectSystem(path) {
-		this._select(path);
-	}
-
 	/** Selects one thing, dropping whatever else was selected. */
 	/** Picks one shape, and only it. */
 	_selectShape(id) {
@@ -7961,15 +7932,16 @@ function sidePoint(node, centre, towards) {
 const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
 
 /**
- * A cubic Bezier between two anchors, with control points pushed along the
- * direction each end faces. `bothEnds` is false for an open-ended transfer,
- * which gets a gentler curve so its terminal bar stays legible.
+ * The control points of the cubic between two anchors, pushed along the
+ * direction each end faces -- or null for two anchors on one spot, which
+ * have no curve between them. `bothEnds` is false for an open-ended
+ * transfer, which gets a gentler curve so its terminal bar stays legible.
  */
-function curve(p0, p1, bothEnds = true) {
+function controls(p0, p1, bothEnds) {
 	const dx = p1.x - p0.x;
 	const dy = p1.y - p0.y;
 	const dist = Math.hypot(dx, dy);
-	if (dist < 1) return `M ${p0.x} ${p0.y} L ${p1.x} ${p1.y}`;
+	if (dist < 1) return null;
 
 	// Reach grows with distance but is capped, so long edges do not balloon.
 	const reach = clamp(dist * (bothEnds ? 0.42 : 0.3), 26, 150);
@@ -7985,8 +7957,14 @@ function curve(p0, p1, bothEnds = true) {
 	const c1 = horizontal
 		? { x: p1.x - Math.sign(dx || 1) * reach * back, y: p1.y }
 		: { x: p1.x, y: p1.y - Math.sign(dy || 1) * reach };
+	return { c0, c1 };
+}
 
-	return `M ${p0.x} ${p0.y} C ${c0.x} ${c0.y} ${c1.x} ${c1.y} ${p1.x} ${p1.y}`;
+/** A cubic Bezier between two anchors: the path a transfer is drawn along. */
+function curve(p0, p1, bothEnds = true) {
+	const c = controls(p0, p1, bothEnds);
+	if (!c) return `M ${p0.x} ${p0.y} L ${p1.x} ${p1.y}`;
+	return `M ${p0.x} ${p0.y} C ${c.c0.x} ${c.c0.y} ${c.c1.x} ${c.c1.y} ${p1.x} ${p1.y}`;
 }
 
 /** A quadratic that passes exactly through `w`, so the handle sits on the line. */
@@ -8053,6 +8031,7 @@ function bundlePoint(a, b, bundle) {
 	};
 }
 
+/** A quadratic that passes exactly through `w`, so the handle sits on the line. */
 function quadThrough(p0, p1, w) {
 	const cx = 2 * w.x - (p0.x + p1.x) / 2;
 	const cy = 2 * w.y - (p0.y + p1.y) / 2;
@@ -8061,21 +8040,9 @@ function quadThrough(p0, p1, w) {
 
 /** The point at t = 0.5 of the rendered path, where the label and handle go. */
 function midOf(p0, p1, bothEnds = true) {
-	const dx = p1.x - p0.x;
-	const dy = p1.y - p0.y;
-	const dist = Math.hypot(dx, dy);
-	if (dist < 1) return { x: p0.x, y: p0.y };
-
-	const reach = clamp(dist * (bothEnds ? 0.42 : 0.3), 26, 150);
-	const horizontal = Math.abs(dx) >= Math.abs(dy);
-	const back = horizontal && dx < 0 ? 1.7 : 1;
-	const c0 = horizontal
-		? { x: p0.x + Math.sign(dx || 1) * reach * back, y: p0.y }
-		: { x: p0.x, y: p0.y + Math.sign(dy || 1) * reach };
-	const c1 = horizontal
-		? { x: p1.x - Math.sign(dx || 1) * reach * back, y: p1.y }
-		: { x: p1.x, y: p1.y - Math.sign(dy || 1) * reach };
-
+	const c = controls(p0, p1, bothEnds);
+	if (!c) return { x: p0.x, y: p0.y };
+	const { c0, c1 } = c;
 	// Cubic at t = 0.5.
 	return {
 		x: (p0.x + 3 * c0.x + 3 * c1.x + p1.x) / 8,

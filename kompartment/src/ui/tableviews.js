@@ -17,9 +17,6 @@
 
 import { reduce, valueAt, integral } from '../domain/derived.js';
 
-/** What each cell of a peaks row or a pivot can be. */
-export const CELL_VALUES = ['peak', 'time_of_peak', 'integral', 'at'];
-
 /**
  * A curve read at the times asked for: interpolated between output points and
  * held flat outside the run, as a derived `at_time` reads one.

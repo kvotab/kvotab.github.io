@@ -13,11 +13,9 @@
 
 import { el } from './parts.js';
 import { openModal } from './modal.js';
-import { fmtTime } from '../domain/timeseries.js';
-import { STATS, STAT_LABEL } from '../domain/categories.js';
 import { GSA_METHODS, GSA_METHOD_IDS, gsaOptions, gsaRuns, gsaRefusal } from '../domain/gsa.js';
 import { howLong } from './probdialog.js';
-import { inputName, paintCurves } from './sensdialog.js';
+import { inputName, paintCurves, readingRows, runsFoot, endpointsRow, setupFoot } from './sensdialog.js';
 import { coresRow } from './cores.js';
 import { dialogInfo } from './dialoginfo.js';
 
@@ -99,13 +97,7 @@ export function openGsaSetup({
 			body.append(el('div', { className: 'pdf-row' },
 				el('label', { title: 'The design is a function of this and nothing else, so the same seed '
 					+ 'gives the same runs.' }, 'Seed'), seedBox));
-			if (endpoints.length) {
-				const box = el('input', { type: 'checkbox', checked: onlyEndpoints });
-				box.addEventListener('change', () => { onlyEndpoints = box.checked; });
-				body.append(el('div', { className: 'pdf-row' },
-					el('label', { title: 'Keep only the series the model names as its endpoints.' },
-						`Keep only the ${endpoints.length} endpoints`), box));
-			}
+			if (endpoints.length) body.append(endpointsRow(endpoints, onlyEndpoints, (on) => { onlyEndpoints = on; }));
 			body.append(coresRow({
 				auto: workers, value: chosenCores,
 				onChange: (n) => { chosenCores = n; modal.refresh(); },
@@ -141,10 +133,7 @@ export function openGsaSetup({
 					blocks: onlyEndpoints ? endpoints : null,
 				});
 			});
-			const cancel = el('button', { type: 'button', className: 'ghost' }, 'Cancel');
-			cancel.addEventListener('click', () => modal.close());
-			body.append(el('div', { className: 'pdf-foot' },
-				el('span', { className: 'pdf-note' }, 'Stop is available while it runs.'), cancel, go));
+			body.append(setupFoot(go, () => modal.close()));
 		},
 	});
 	return modal;
@@ -214,21 +203,7 @@ export function openGsaResult({
 		onClose,
 		build: (body) => {
 			const a = view.answer;
-			const ofSel = el('select', { className: 'sens-of', disabled: asking });
-			view.outputs.slice(0, 300).forEach((label, k) => {
-				ofSel.append(el('option', { value: String(k), selected: k === a.index }, label));
-			});
-			ofSel.addEventListener('change', () => ask({ index: Number(ofSel.value) }));
-			body.append(el('div', { className: 'pdf-row pdf-row-wide' }, el('label', {}, 'Of'), ofSel));
-			const statSel = el('select', { disabled: asking });
-			for (const s2 of STATS) statSel.append(el('option', { value: s2, selected: s2 === a.stat }, STAT_LABEL[s2]));
-			statSel.addEventListener('change', () => ask({ stat: statSel.value }));
-			const atSel = el('select', { className: 'sens-time', disabled: asking, hidden: a.stat !== 'at' });
-			for (let j = 0; j < view.t.length; j++) {
-				atSel.append(el('option', { value: String(j), selected: j === a.at }, `${fmtTime(view.t[j])} ${timeUnit}`));
-			}
-			atSel.addEventListener('change', () => ask({ at: Number(atSel.value) }));
-			body.append(el('div', { className: 'pdf-row pdf-row-wide' }, el('label', {}, 'Reading'), statSel, atSel));
+			body.append(...readingRows(view, a, { asking, timeUnit, ask }));
 
 			if (a.curves?.length) {
 				const canvas = el('canvas', { className: 'sens-canvas' });
@@ -305,10 +280,7 @@ export function openGsaResult({
 				+ 'each other whatever their units.');
 			body.append(el('p', { className: 'sens-note' }, notes.join(' ')));
 
-			const done = el('button', { type: 'button', className: 'primary' }, 'Close');
-			done.addEventListener('click', () => modal.close());
-			body.append(el('div', { className: 'pdf-foot' },
-				el('span', { className: 'pdf-note' }, asking ? 'Working it out…' : 'Read from the runs already made.'), done));
+			body.append(runsFoot(asking, () => modal.close()));
 		},
 	});
 	return {

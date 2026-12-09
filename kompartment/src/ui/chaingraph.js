@@ -23,14 +23,7 @@
  */
 
 import * as db from '../domain/decaydb.js';
-
-const NS = 'http://www.w3.org/2000/svg';
-
-const svg = (tag, attrs = {}) => {
-	const n = document.createElementNS(NS, tag);
-	for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
-	return n;
-};
+import { svg } from './parts.js';
 
 /** A node's box, and the room between boxes. All in user units. */
 const NODE_W = 96;
