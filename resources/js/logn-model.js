@@ -224,6 +224,26 @@
     return n.toExponential(digits - 2);
   }
 
+  /* A limit v > 0 that a message gives for a typed value, written as
+     format() writes it but rounded toward the values that pass: up for a
+     least value, down for a greatest. Rounded to nearest, the number shown
+     can be one the page refuses. Where format() would write exponent
+     notation, with one digit fewer, it is rounded to that. */
+  function formatLimit(v, digits, up) {
+    const toward = (d) => {
+      const [mantissa, exponent] = v.toExponential(d - 1).split('e');
+      const m = Number(mantissa.replace('.', '')), e = Number(exponent) - d + 1;
+      const n = Number(`${m}e${e}`);
+      if (up ? n >= v : n <= v) return n;
+      if (up) return Number(`${m + 1}e${e}`);
+      /* below 10…0 comes 9…9, a place further down */
+      return m === 10 ** (d - 1) ? Number(`${10 ** d - 1}e${e - 1}`) : Number(`${m - 1}e${e}`);
+    };
+    let n = toward(digits);
+    if (!(n >= 0.0001 && n < 1e6)) n = toward(digits - 1);
+    return format(n, digits);
+  }
+
   /* ---- One distribution ------------------------------------------------------ */
 
   const MUST_BE_POSITIVE = ['sigma', 'SD', 'GSD', 'CV', 'error_factor', 'mean', 'GM', 'mode', 'x', 'x1', 'x2', 'min', 'max'];
@@ -280,6 +300,43 @@
     return '';
   }
 
+  /*
+    Why a pair given whole has no lognormal, the solver having found none,
+    or ''. Two kinds of pair can have none:
+      gm with a mean below it or a mode above it (with μ they are refused
+      before solving);
+      a percentile point, z = Φ⁻¹(p/100), with μ or gm on the wrong side of
+      the median, or at P50, the median itself; with the mean above it at
+      P50 and below, or above mean · e^(z²/2) higher up; with the mode below
+      it at P50 and above, or below mode · e^(−z²/4) lower down.
+    At each limit there is still a distribution. The median, the mean and
+    the mode are written as the results write them; the two limits that are
+    no statistic are rounded toward the values that pass, so that the number
+    shown is taken when typed.
+  */
+  function noFit(args, digits) {
+    const has = (key) => typeof args[key] === 'number';
+    const number = (v) => format(v, digits);
+    if (has('GM') && has('mean')) return `Mean cannot be below gm = ${number(args.GM)}`;
+    if (has('GM') && has('mode')) return `Mode cannot be above gm = ${number(args.GM)}`;
+    if (!has('p') || !has('x')) return '';
+    const P = `P${args.p}`, z = norminv(0, 1, args.p / 100);
+    if (has('mu') || has('GM')) {
+      const [name, median] = has('GM') ? ['gm', args.GM] : ['e<sup>μ</sup>', Math.exp(args.mu)];
+      if (z === 0) return `P50 is the median, which ${has('GM') ? 'gm' : 'μ'} already fixes: choose another percentile`;
+      return `${P} cannot be ${z > 0 ? 'below' : 'above'} the median, ${name} = ${number(median)}`;
+    }
+    if (has('mean')) {
+      if (z <= 0) return `${P} cannot be above the mean, ${number(args.mean)}`;
+      return `${P} cannot be above ${formatLimit(args.mean * Math.exp(z * z / 2), digits, false)} when the mean is ${number(args.mean)}`;
+    }
+    if (has('mode')) {
+      if (z >= 0) return `${P} cannot be below the mode, ${number(args.mode)}`;
+      return `${P} cannot be below ${formatLimit(args.mode * Math.exp(-z * z / 4), digits, true)} when the mode is ${number(args.mode)}`;
+    }
+    return '';
+  }
+
   /* A data set: its fit, or why there is none. `data` is there for any set
      of at least one value, the fit's KS distance once there is a fit. */
   function resolveData(values, method) {
@@ -294,9 +351,9 @@
 
   /**
    * What a distribution's typed values amount to: its statistics, a message
-   * saying why they contradict each other, or neither -- the ordinary state
-   * of a half-filled form, which is not an error: the results are simply not
-   * shown yet. So is a pair that no lognormal fits.
+   * saying why they contradict each other or why no lognormal fits them, or
+   * neither -- the ordinary state of a half-filled form, which is not an
+   * error: the results are simply not shown yet.
    *
    * @param {string[]} metrics  the selection, in the order chosen
    * @param {Object<string, Object<string, string>>} values  the typed values, by storeKey
@@ -335,11 +392,15 @@
     }
 
     const [mu, sigma] = solve(args);
-    /* A σ below zero is no lognormal. It is what a percentile on the wrong
-       side of μ, the mean or the mode solves to, and drawn it put P5 above
-       P95. σ = 0, a gsd or error factor of 1, is a distribution with no
-       spread, and stays one. */
-    if (!(sigma >= 0) || !isFinite(sigma) || !isFinite(mu)) return {};
+    /* σ = 0, a gsd or error factor of 1, is a distribution with no spread,
+       and stays one. A σ below zero is no lognormal, nor is one that is no
+       number: they are what a pair solves to that none fits (a percentile on
+       the wrong side of μ, the mean or the mode gave σ < 0, and drawn it put
+       P5 above P95), and noFit says why. Or the form is not filled in yet. */
+    if (!(sigma >= 0) || !isFinite(sigma) || !isFinite(mu)) {
+      const error = noFit(args, digits);
+      return error ? { error } : {};
+    }
     return { stats: statsFrom(mu, sigma) };
   }
 
@@ -347,6 +408,6 @@
     norminv, normpdf, logninv, logncdf, lognpdf, linspace,
     METRIC_FIELD, STAT_OF_FIELD, REBUILDABLE, SLOT_COUNT,
     pairAllowed, slotMetrics, storeKey, metricOfKey,
-    parseData, fitData, ksDistance, percentilePairError, solve, statsFrom, format, resolve,
+    parseData, fitData, ksDistance, percentilePairError, solve, statsFrom, format, formatLimit, resolve,
   });
 }));

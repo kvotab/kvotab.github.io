@@ -85,7 +85,7 @@
               '**The name** selects that distribution. The selected one’s name is a text field: type to rename it, up to 24 characters. Left empty, it goes by its letter.',
               '**The coloured dot** hides the distribution in the chart, or shows it again. It stays in the Comparison, and one distribution always stays drawn.',
               '**×** removes it. It is there while the page holds two or more.',
-              'A red outline marks a distribution whose inputs contradict each other. The Comparison says why, and so does Computed results when it is selected.',
+              'A red outline marks a distribution whose inputs no lognormal fits. The Comparison says why, and so does Computed results when it is selected.',
             ],
           }, {
             heading: '+ add',
@@ -164,7 +164,7 @@
             '**μ** or **gm**: σ = √(2(ln mean − μ)). The mean must be above the median, e^μ.',
             '**mode**: σ² = ⅔ ln(mean/mode). The mean must be above the mode.',
             '**σ**, **gsd**, **CV** or **error factor**: μ = ln mean − σ²/2.',
-            '**percentile**: σ = z + √(z² + 2 ln(mean/x)), with z = Φ⁻¹(p/100). At P50 and below, the value must be below the mean. Above P50, a value above the mean fits two lognormals and the page takes the one with the larger σ; beyond mean · e^(z²/2), 3.87 times the mean for P95, none fits and the results stay empty.',
+            '**percentile**: σ = z + √(z² + 2 ln(mean/x)), with z = Φ⁻¹(p/100). At P50 and below, the value must be below the mean. Above P50, a value above the mean fits two lognormals and the page takes the one with the larger σ; beyond mean · e^(z²/2), 3.87 times the mean for P95, none fits, and the message under the results gives the limit.',
           ],
         }],
         more: more('eq-central'),
@@ -190,7 +190,7 @@
             '**μ** or **gm**: σ = √(μ − ln mode). The mode must be below e^μ.',
             '**mean**: σ² = ⅔ ln(mean/mode). The mean must be above the mode.',
             '**σ**, **gsd**, **CV** or **error factor**: μ = ln mode + σ².',
-            '**percentile**: σ = (√(z² + 4 ln(x/mode)) − z)/2, with z = Φ⁻¹(p/100). At P50 and above, the value must be above the mode. Below P50, a value under the mode fits two lognormals and the page takes the one with the larger σ; under mode · e^(−z²/4), 0.51 times the mode for P5, none fits and the results stay empty.',
+            '**percentile**: σ = (√(z² + 4 ln(x/mode)) − z)/2, with z = Φ⁻¹(p/100). At P50 and above, the value must be above the mode. Below P50, a value under the mode fits two lognormals and the page takes the one with the larger σ; under mode · e^(−z²/4), 0.51 times the mode for P5, none fits, and the message under the results gives the limit.',
             'Not **sd**: the page has no formula for that pair.',
           ],
         }, {
@@ -366,7 +366,7 @@
           ],
         }, {
           heading: 'When there is nothing to show',
-          text: 'Dashes with nothing below them mean the inputs do not fix a distribution yet: a field left empty, or a pair that no lognormal fits. Dashes with a message below them mean the inputs contradict each other, and the message says how.',
+          text: 'Dashes with nothing below them mean the inputs do not fix a distribution yet: a field is still empty, or the second metric is still to be chosen. Dashes with a message below them mean that no lognormal fits the inputs, and the message says why.',
         }, {
           text: 'For a distribution fitted to data a line under the percentiles gives n, the fit method and the KS distance; the (i) of the data panel says what KS is.',
         }],

@@ -11,7 +11,9 @@ page does what it did before — a metric swap carries the distribution, a data
 set is fitted, a second distribution brings the comparison. At the edges: the
 chart follows its column when the window changes width; a chart setting that
 does not pass is not drawn while others change; a percentile on the wrong side
-of the median, or a field emptied, is no distribution and no message; an
+of the median is no distribution, says why and marks its tab, and one beyond
+the farthest a mean allows says how far that is, which typed is taken; a field
+emptied is no distribution and no message; an
 incomplete pair and a short data set each have one message; a percentile's
 value is left as given; hiding a distribution shows in the comparison at once;
 and the CSV is what it should be, its file let go only after a moment.
@@ -187,6 +189,8 @@ RESULT = "['res-mu', 'res-sigma', 'res-mean'].map((id) => document.getElementByI
 # The message under the results, or '' while none is shown.
 MESSAGE = ("(() => { const e = document.getElementById('result-error');"
            " return e.style.display === 'none' ? '' : e.textContent; })()")
+# Whether the selected distribution's tab is marked as one no lognormal fits.
+MARKED = "document.querySelector('#dist-tabs .dist-tab.selected').classList.contains('invalid')"
 # The chart's width when it is that of its column, else -1.
 CHART_FITS = ("(() => { const c = document.getElementById('chart');"
               " return c.layout.width === c.parentElement.clientWidth ? c.layout.width : -1; })()")
@@ -517,10 +521,12 @@ async def main():
             chosen = await page.ev(js_choose('mu', 'percentile'))
             await page.ev(js_set('#metric2-content [data-field="p"]', '95'))
             await page.ev(js_set('#metric2-content [data-field="x"]', '0.5'))
-            check('μ = 0 and a P95 of 0.5, below the median, is no distribution and no message',
-                  [chosen, await page.ev(RESULT), await page.ev(MESSAGE)], [['mu', 'percentile'], '— — —', ''])
+            check('μ = 0 and a P95 of 0.5, below the median, is no distribution, says why and marks its tab',
+                  [chosen, await page.ev(RESULT), await page.ev(MESSAGE), await page.ev(MARKED)],
+                  [['mu', 'percentile'], '— — —', 'P95 cannot be below the median, eμ = 1', True])
             await page.ev(js_set('#metric2-content [data-field="x"]', '2'))
-            check('a P95 of 2 is one', '—' in await page.ev(RESULT), False)
+            check('a P95 of 2 is one', ['—' in await page.ev(RESULT), await page.ev(MESSAGE), await page.ev(MARKED)],
+                  [False, '', False])
             await page.ev(js_set('#metric2-content [data-field="x"]', ''))
             check('μ, then a percentile with its value emptied: no distribution and no message',
                   [await page.ev(RESULT), await page.ev(MESSAGE)], ['— — —', ''])
@@ -528,6 +534,15 @@ async def main():
             await page.ev(js_set('#metric1-content [data-field="x"]', ''))
             check('the same with the percentile first',
                   [chosen, await page.ev(RESULT), await page.ev(MESSAGE)], [['percentile', 'mu'], '— — —', ''])
+            chosen = await page.ev(js_choose('mean', 'percentile'))
+            await page.ev(js_set('#metric1-content [data-field="mean"]', '1'))
+            await page.ev(js_set('#metric2-content [data-field="p"]', '95'))
+            await page.ev(js_set('#metric2-content [data-field="x"]', '4'))
+            check('a mean of 1 and a P95 of 4, beyond mean · e^(z²/2) = 3.868132, says how far a P95 can go',
+                  [chosen, await page.ev(RESULT), await page.ev(MESSAGE)],
+                  [['mean', 'percentile'], '— — —', 'P95 cannot be above 3.8681 when the mean is 1'])
+            await page.ev(js_set('#metric2-content [data-field="x"]', '3.8681'))
+            check('and that limit, typed, is a distribution', ['—' in await page.ev(RESULT), await page.ev(MESSAGE)], [False, ''])
 
             await page.load(1500, 950, 'light')
             await page.ev(js_choose('percentile'))

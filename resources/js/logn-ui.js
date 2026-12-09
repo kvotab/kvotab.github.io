@@ -943,7 +943,7 @@
       dist.error = outcome.error || '';
       dist.data = outcome.data || null;
       /* A half-filled form is not a reason to forget what the distribution
-         was; a contradictory one is. */
+         was; one that no lognormal fits is. */
       if (outcome.stats) dist.lastGood = outcome.stats;
       else if (outcome.error) dist.lastGood = null;
     }

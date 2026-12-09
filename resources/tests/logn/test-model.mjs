@@ -10,9 +10,11 @@
    in logn.html, taken from git (the blob below; the checks are skipped if git
    does not have it), bit for bit over every selection the page offers, a
    grid of typed values with the edge cases and random ones. And what the page
-   says about its inputs: a percentile on the wrong side of μ, the mean or the
-   mode fixes no distribution (it gave σ < 0), an empty field is no argument
-   wherever it stands, and each message.
+   says about its inputs: why a pair has no lognormal (a percentile on the
+   wrong side of μ, the mean or the mode gave σ < 0 before), with a limit that
+   is no statistic rounded so that, typed, it is taken; that every pair filled
+   in has a distribution or a message; that an empty field is no argument
+   wherever it stands; and each message.
 
    It needs nothing but Node (and git for the comparison).
    ========================================================================== */
@@ -99,13 +101,47 @@ const outcomeOf = (metrics, values, digits = 5) => M.resolve(metrics, values, di
 const nothing = (label, outcome) => check(label, !outcome.stats && !outcome.error, show(outcome));
 const says = (label, outcome, message) => check(label, !outcome.stats && outcome.error === message, show(outcome));
 
-/* σ < 0 is no lognormal: a percentile on the wrong side gave one, and drawn
-   it put P5 above P95. */
-nothing('μ = 0 and P95 = 0.5: P95 below the median', outcomeOf(['mu', 'percentile'], { 'mu@1': { mu: '0' }, 'percentile@2': { p: '95', x: '0.5' } }));
-nothing('gm = 3 and P5 = 4: P5 above the median', outcomeOf(['GM', 'percentile'], { 'GM@1': { GM: '3' }, 'percentile@2': { p: '5', x: '4' } }));
-nothing('mean = 1 and P5 = 1.2', outcomeOf(['mean', 'percentile'], { 'mean@1': { mean: '1' }, 'percentile@2': { p: '5', x: '1.2' } }));
-nothing('mode = 2 and P95 = 1.5', outcomeOf(['mode', 'percentile'], { 'mode@1': { mode: '2' }, 'percentile@2': { p: '95', x: '1.5' } }));
-nothing('the median as P50 with μ: σ is anything', outcomeOf(['mu', 'percentile'], { 'mu@1': { mu: '1' }, 'percentile@2': { p: '50', x: String(Math.E) } }));
+/* A pair that no lognormal fits says why. σ < 0 is none: a percentile on
+   the wrong side gave one, and drawn it put P5 above P95. */
+const point = (metric, value, p, x) => ({ [`${metric}@1`]: { [M.METRIC_FIELD[metric]]: value }, 'percentile@2': { p, x } });
+says('μ = 0 and P95 = 0.5: P95 below the median', outcomeOf(['mu', 'percentile'], point('mu', '0', '95', '0.5')),
+     'P95 cannot be below the median, e<sup>μ</sup> = 1');
+says('gm = 3 and P5 = 4: P5 above the median', outcomeOf(['GM', 'percentile'], point('GM', '3', '5', '4')),
+     'P5 cannot be above the median, gm = 3');
+says('the median as P50 with μ: σ is anything', outcomeOf(['mu', 'percentile'], point('mu', '1', '50', String(Math.E))),
+     'P50 is the median, which μ already fixes: choose another percentile');
+says('P50 with gm, not at the median: σ is none', outcomeOf(['GM', 'percentile'], point('GM', '2', '50', '3')),
+     'P50 is the median, which gm already fixes: choose another percentile');
+says('mean = 1 and P5 = 1.2', outcomeOf(['mean', 'percentile'], point('mean', '1', '5', '1.2')), 'P5 cannot be above the mean, 1');
+says('mean = 1 and P50 = 1.2: the median is below the mean', outcomeOf(['mean', 'percentile'], point('mean', '1', '50', '1.2')),
+     'P50 cannot be above the mean, 1');
+says('mean = 1 and P95 = 4, above mean · e^(z²/2) = 3.868132', outcomeOf(['mean', 'percentile'], point('mean', '1', '95', '4')),
+     'P95 cannot be above 3.8681 when the mean is 1');
+says('that limit rounded down, where 3.87 would be refused', outcomeOf(['mean', 'percentile'], point('mean', '1', '95', '4'), 3),
+     'P95 cannot be above 3.86 when the mean is 1');
+says('the percentile chosen first', outcomeOf(['percentile', 'mean'], { 'percentile@1': { p: '95', x: '4' }, 'mean@2': { mean: '1' } }),
+     'P95 cannot be above 3.8681 when the mean is 1');
+says('mode = 2 and P95 = 1.5', outcomeOf(['mode', 'percentile'], point('mode', '2', '95', '1.5')), 'P95 cannot be below the mode, 2');
+says('mode = 2 and P5 = 1, below mode · e^(−z²/4) = 1.016903; rounded up, where 1.0169 would be refused',
+     outcomeOf(['mode', 'percentile'], point('mode', '2', '5', '1')), 'P5 cannot be below 1.017 when the mode is 2');
+says('gm = 3 and mean = 2', outcomeOf(['GM', 'mean'], { 'GM@1': { GM: '3' }, 'mean@2': { mean: '2' } }), 'Mean cannot be below gm = 3');
+says('gm = 3 and mode = 4', outcomeOf(['GM', 'mode'], { 'GM@1': { GM: '3' }, 'mode@2': { mode: '4' } }), 'Mode cannot be above gm = 3');
+/* At each limit there is still a distribution, and the limit a message
+   shows, typed, is taken. */
+for (const [label, metrics, values, digits = 5] of [
+  ['μ = 0 and P95 = 1, the median', ['mu', 'percentile'], point('mu', '0', '95', '1')],
+  ['gm = 3 and P5 = 3', ['GM', 'percentile'], point('GM', '3', '5', '3')],
+  ['mean = 1 and P5 = 1', ['mean', 'percentile'], point('mean', '1', '5', '1')],
+  ['mode = 2 and P95 = 2', ['mode', 'percentile'], point('mode', '2', '95', '2')],
+  ['gm = 3 and mean = 3', ['GM', 'mean'], { 'GM@1': { GM: '3' }, 'mean@2': { mean: '3' } }],
+  ['gm = 3 and mode = 3', ['GM', 'mode'], { 'GM@1': { GM: '3' }, 'mode@2': { mode: '3' } }],
+  ['mean = 1 and P95 = 3.8681, the limit shown', ['mean', 'percentile'], point('mean', '1', '95', '3.8681')],
+  ['mean = 1 and P95 = 3.86, the limit shown in 3 digits', ['mean', 'percentile'], point('mean', '1', '95', '3.86'), 3],
+  ['mode = 2 and P5 = 1.017, the limit shown', ['mode', 'percentile'], point('mode', '2', '5', '1.017')],
+]) {
+  const outcome = outcomeOf(metrics, values, digits);
+  check(`${label}: a distribution`, !!outcome.stats, show(outcome));
+}
 const right = outcomeOf(['mu', 'percentile'], { 'mu@1': { mu: '0' }, 'percentile@2': { p: '95', x: '2' } });
 check('P95 above the median: σ > 0 and P5 < P95', right.stats && right.stats.sigma > 0 && right.stats.p5 < right.stats.p95, show(right));
 const flat = outcomeOf(['mu', 'GSD'], { 'mu@1': { mu: '0' }, 'GSD@2': { GSD: '1' } });
@@ -169,11 +205,95 @@ check('one percentile is a pair of points', M.slotMetrics(['percentile']).join()
 check('data takes the first panel', M.slotMetrics(['data']).join() === 'data,');
 check('μ, then a percentile', M.slotMetrics(['mu', 'percentile']).join() === 'mu,percentile');
 
+/* The fields of each metric's panel. */
+const FIELDS = { mu: ['mu'], GM: ['GM'], mean: ['mean'], mode: ['mode'], sigma: ['sigma'], SD: ['SD'], GSD: ['GSD'],
+  CV: ['CV'], error: ['error_factor'], percentile: ['p', 'x'], minmax: ['min', 'max', 'p'], data: ['data', 'data_method'] };
+/* A seeded generator, so that a failure can be run again. */
+const generator = (start) => {
+  let seed = start;
+  return () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+};
+/* A random value a field could be given, out of range now and then. */
+const randomValueBy = (random) => (field) => {
+  if (field === 'p') return String(+(random() * 100).toPrecision(1 + Math.floor(random() * 6)) || 50);
+  if (field === 'mu') return String((random() - 0.5) * 20);
+  if (field === 'data') return Array.from({ length: 2 + Math.floor(random() * 30) }, () => Math.exp((random() - 0.5) * 10).toPrecision(4)).join(' ');
+  if (field === 'data_method') return random() < 0.5 ? 'MLE' : 'MOM';
+  if (field === 'GSD' || field === 'error_factor') return String(1 + random() * 5);
+  return String(Math.exp((random() - 0.5) * 12));
+};
+
+/* Every selection filled in -- a pair, two percentile points, min/max, a
+   data set -- has a distribution or a message: nothing that no lognormal
+   fits is left without a word. And a limit a message gives, typed in place
+   of the value, gives a distribution. */
+{
+  const random = generator(20261210), randomValue = randomValueBy(random);
+  const complete = [['percentile'], ['minmax'], ['data']];
+  for (const a of ALL) for (const b of ALL) if (a !== b && M.pairAllowed(a, b)) complete.push([a, b]);
+  const LIMIT = / cannot be (?:above|below) (\S+) when the (?:mean|mode) is /;
+  const silent = [], refused = [];
+  let said = 0, limits = 0;
+  for (const selection of complete) {
+    const slots = M.slotMetrics(selection);
+    for (let k = 0; k < 1500; k++) {
+      const values = {};
+      slots.forEach((metric, i) => {
+        if (!metric) return;
+        const store = values[M.storeKey(metric, i + 1)] = {};
+        for (const field of FIELDS[metric]) store[field] = randomValue(field);
+      });
+      const digits = [3, 5, 7, 10][k % 4];
+      const outcome = M.resolve(selection, values, digits);
+      if (!outcome.stats && !outcome.error) silent.push([selection, values]);
+      if (outcome.error) said++;
+      const limit = outcome.error && LIMIT.exec(outcome.error);
+      if (!limit) continue;
+      limits++;
+      const typed = JSON.parse(JSON.stringify(values));
+      typed[M.storeKey('percentile', slots.indexOf('percentile') + 1)].x = limit[1];
+      const again = M.resolve(selection, typed, digits);
+      if (!again.stats) refused.push([selection, values, outcome.error, show(again)]);
+    }
+  }
+  check(`every selection filled in has a distribution or a message, in ${complete.length * 1500} random ones`,
+        silent.length === 0, JSON.stringify(silent.slice(0, 3)));
+  check('a limit a message gives, typed, gives a distribution', limits > 0 && refused.length === 0,
+        `${limits} limits; ${JSON.stringify(refused.slice(0, 3))}`);
+  console.log(`filled in at random: ${complete.length * 1500} selections, ${said} with a message, ${limits} of them a limit typed again`);
+}
+
 /* Numbers as the results write them. */
 for (const [v, digits, want] of [[1234567, 5, '1.235e+6'], [0.00001234, 5, '1.234e-5'],
   [999999.5, 5, '1.000e+6'], [-0.5, 3, '-0.5'], [0, 5, '0'], [-0, 5, '0'], [NaN, 5, '—'], [Infinity, 5, '—'],
   [null, 5, '—'], [undefined, 5, '—'], [2.718281828459045, 7, '2.718282'], [0.0001, 3, '0.0001']]) {
   check(`format(${v}, ${digits})`, M.format(v, digits) === want, M.format(v, digits));
+}
+/* A limit as a message writes it, rounded up for a least value and down for
+   a greatest; in exponent notation to its one digit fewer. */
+for (const [v, digits, up, want] of [[3.868132092353788, 5, false, '3.8681'], [3.868132092353788, 3, false, '3.86'],
+  [1.0169025760358368, 5, true, '1.017'], [1.0169025760358368, 5, false, '1.0169'], [2, 5, true, '2'], [2, 5, false, '2'],
+  [0.99999999, 5, false, '0.99999'], [999999.7, 5, false, '999990'], [999999.7, 5, true, '1.000e+6'],
+  [0.00009999999, 5, false, '9.999e-5'], [0.0000999, 5, true, '9.990e-5'], [1234567, 5, true, '1.235e+6'],
+  [1234567, 5, false, '1.234e+6'], [1e-7, 3, true, '1.0e-7'], [0.000099999999, 5, true, '0.0001']]) {
+  const got = M.formatLimit(v, digits, up);
+  check(`formatLimit(${v}, ${digits}, ${up ? 'up' : 'down'})`, got === want, got);
+}
+{
+  /* On the side that passes, written as format() writes it, and no further
+     from the limit than one unit of the last digit shown. */
+  let seed = 11;
+  const random = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const bad = [];
+  for (let k = 0; k < 40000; k++) {
+    const v = Math.exp((random() - 0.5) * 60), digits = [3, 5, 7, 10][k % 4], up = k % 8 < 4;
+    const text = M.formatLimit(v, digits, up), n = Number(text);
+    const shown = n >= 0.0001 && n < 1e6 ? digits : digits - 1;
+    const unit = 10 ** (Math.floor(Math.log10(n)) - shown + 1);
+    if (!(up ? n >= v : n <= v) || M.format(n, digits) !== text || Math.abs(n - v) > unit * (1 + 1e-9)) bad.push([v, digits, up, text]);
+  }
+  check('formatLimit: on the side that passes, as format() writes it, within a unit of the last digit, in 40000 random limits',
+        bad.length === 0, JSON.stringify(bad.slice(0, 3)));
 }
 
 /* ---- Against the arithmetic as it was inline in logn.html ------------------ */
@@ -229,25 +349,13 @@ if (oldPage) {
   check('the same pairs are offered', ALL.every((a) => ALL.every((b) => a === b || M.pairAllowed(a, b) === !OLD.isPairDisallowed(a, b))));
   check('the same panels for every selection', selections.every((s) => M.slotMetrics(s).join() === OLD.slotMetrics(s).join()));
 
-  const FIELDS = { mu: ['mu'], GM: ['GM'], mean: ['mean'], mode: ['mode'], sigma: ['sigma'], SD: ['SD'], GSD: ['GSD'],
-    CV: ['CV'], error: ['error_factor'], percentile: ['p', 'x'], minmax: ['min', 'max', 'p'], data: ['data', 'data_method'] };
   const NUMBERS = ['', '0', '-1', '0.5', '1', '2.5', '10', '1e-3', '1e3', '1e999', '7e-310'];
   const GRID = {
     p: ['', '0', '5', '50', '95', '99.99', '100', '0.001', '-5'],
     data: ['', '5', '5 5 5', '2 3 4 6 9 13 20 31 48', 'a, 2, -3, 0, 4,5;6\n7 x 1e2', '2 3 Infinity', '0.1 0.2', '1e-300 1e300'],
     data_method: ['MLE', 'MOM', ''],
   };
-  /* A seeded generator, so that a failure can be run again. */
-  let seed = 20261209;
-  const random = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-  const randomValue = (field) => {
-    if (field === 'p') return String(+(random() * 100).toPrecision(1 + Math.floor(random() * 6)) || 50);
-    if (field === 'mu') return String((random() - 0.5) * 20);
-    if (field === 'data') return Array.from({ length: 2 + Math.floor(random() * 30) }, () => Math.exp((random() - 0.5) * 10).toPrecision(4)).join(' ');
-    if (field === 'data_method') return random() < 0.5 ? 'MLE' : 'MOM';
-    if (field === 'GSD' || field === 'error_factor') return String(1 + random() * 5);
-    return String(Math.exp((random() - 0.5) * 12));
-  };
+  const random = generator(20261209), randomValue = randomValueBy(random);
 
   /* The stores of one selection: every combination of the grid, then random ones. */
   function* stores(selection) {
@@ -279,7 +387,9 @@ if (oldPage) {
   const noPositiveData = (selection, values) => selection[0] === 'data'
     && M.parseData((values['data@1'] || {}).data).length === 0;
 
-  let compared = 0, negative = 0, emptied = 0, unfitted = 0;
+  /* The messages saying why no lognormal fits, which had none then. */
+  const WHY = /^(?:P\S+ cannot be (?:below|above) |P50 is the median, which (?:μ|gm) already fixes|Mean cannot be below gm = |Mode cannot be above gm = )/;
+  let compared = 0, negative = 0, explained = 0, emptied = 0, unfitted = 0;
   const mismatches = [];
   for (digits of [5, 3]) {
     for (const selection of selections) {
@@ -294,13 +404,16 @@ if (oldPage) {
         const was = OLD.resolveDistribution({ metrics: selection, values });
         compared++;
         let ok;
-        if (was.stats && was.stats.sigma < 0) { negative++; ok = !now.stats && !now.error; }
+        if (was.stats && was.stats.sigma < 0) { negative++; ok = !now.stats && WHY.test(now.error || ''); }
         else if (was.stats) ok = !!now.stats && sameStats(now.stats, was.stats);
         else if (was.error && noPositiveData(selection, values)) {
           unfitted++;
           ok = was.error === 'Please provide at least two positive numeric values.' && now.error === FEW;
         } else if (was.error) ok = now.error === was.error && !now.stats;
-        else ok = !now.stats && !now.error;
+        else {
+          ok = !now.stats && (!now.error || WHY.test(now.error));
+          if (now.error) explained++;
+        }
         const wasN = was.args._dataStats ? was.args._dataStats.n : undefined;
         ok = ok && same(now.data ? now.data.n : undefined, wasN) && same(now.data ? now.data.ks : undefined, was.args._ks);
         if (!ok) mismatches.push([JSON.stringify(was.stats ? was.stats.sigma : was.error || 'incomplete'), selection, values, show(now)]);
@@ -309,11 +422,12 @@ if (oldPage) {
   }
   check(`the same outcome, bit for bit, in ${compared} cases of ${selections.length} selections`, mismatches.length === 0,
         mismatches.slice(0, 3).map((m) => JSON.stringify(m)).join(' | '));
-  check('among them the percentiles on the wrong side, which gave σ < 0', negative > 0, String(negative));
+  check('among them the percentiles on the wrong side, which gave σ < 0 and now say why', negative > 0, String(negative));
+  check('and pairs with nothing then that now say why', explained > 0, String(explained));
   check('and data with no positive value, which had a message of its own', unfitted > 0, String(unfitted));
   check('the empty fields that gave a message were there to skip', emptied > 0, String(emptied));
   console.log(`compared with the inline arithmetic: ${compared} outcomes, ${negative} of them σ < 0 then;`
-    + ` ${emptied} with an empty field that gave a message then, not compared`);
+    + ` ${explained} with nothing then that now say why; ${emptied} with an empty field that gave a message then, not compared`);
 
   /* The statistics, the refill of a panel, the curves and the numbers. */
   let differ = [];
@@ -354,4 +468,4 @@ if (oldPage) {
 
 for (const f of failures) console.log(`FAIL  ${f}`);
 console.log(`${checks - failures.length} of ${checks} checks passed`);
-process.exit(failures.length ? 1 : 0);
+process.exitCode = failures.length ? 1 : 0;
