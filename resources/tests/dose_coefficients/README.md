@@ -6164,11 +6164,13 @@ Checked against a copy of the engine and the worker as they were:
   folder, the corrigenda's ICRP-07 files and ICRP 155's SAFs) write
   resources/data/dose/icrp60, and icrp103's decay and saf folders, byte for
   byte as committed, before the compact form moved and after it.
-  gen-dose-ensdf.mjs writes the same before and after, but not quite the
-  committed 260901: that was made with Node 20 (2026-10-06), and Node 26's
-  differs from it in 83 nuclides of 41 elements by the round-off of two
-  JavaScript engines (above: a line's sixth figure, the order of two lines
-  of the same energy).
+  gen-dose-ensdf.mjs writes the same before and after. The site's 260901
+  had been made with Node 20 (2026-10-06), and Node 26's differed from it
+  in 83 nuclides of 41 elements by the round-off of two JavaScript engines
+  (above: a line's sixth figure, the order of two lines of the same
+  energy); it is Node 26's now, which the steps above make byte for byte,
+  and test-decay-data.mjs, test-external.mjs and test-ui.py print the same
+  numbers with it.
 
 The suites pass as before: test-engine.mjs 387 of 387, test-ui.py 171 of
 171, test-external.mjs 42 of 42, test-decay-data.mjs 23, test-ensdf.mjs 10,
