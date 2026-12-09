@@ -44,7 +44,7 @@ import { pawn, discrepancyShares, rankProbabilities } from '../domain/salib.js';
 import { sortedColumn, describeSample, histogram } from '../domain/distribution.js';
 import { calibrate, calibrationPrecision, variablesOf } from '../sim/calibrate.js';
 import { checkRun } from '../sim/checkrun.js';
-import { flowAccount } from '../sim/flows.js';
+import { flowAccount, heldAndCarried } from '../sim/flows.js';
 import { runSensitivity, elasticity } from '../sim/localsens.js';
 import { checkJacobian, jacobianPattern } from '../sim/jaccheck.js';
 import { isScipySolver, loadScipy, scipyReady } from '../ode/scipy.js';
@@ -2192,6 +2192,25 @@ self.onmessage = async (ev) => {
 			self.postMessage({ type: 'flows', id: msg.id, seq: msg.seq ?? null, ok: true, account }, buffers);
 		} catch (e) {
 			self.postMessage({ type: 'flows', id: msg.id, seq: msg.seq ?? null, ok: false, message: e.message ?? String(e) });
+		}
+		return;
+	}
+
+	// The run on the diagram: what every block holds of one nuclide and what
+	// every line carries of it, at each output time of the run this worker
+	// holds, by the reading of the model the account above is made from. See
+	// `heldAndCarried` in ../sim/flows.js. For the run on show and no other.
+	if (msg.type === 'holdings') {
+		try {
+			if (!last || last.id !== msg.id) throw new Error('The run on show is no longer held here: run it again.');
+			const held = await materialize(last);
+			const holdings = heldAndCarried(held, { family: msg.family ?? null });
+			// Handed over, as the account is: a series for each of an
+			// assessment's thousand blocks and its thousands of lines.
+			const buffers = [...holdings.held, ...holdings.carried].map((e) => e.series.buffer);
+			self.postMessage({ type: 'holdings', id: msg.id, seq: msg.seq ?? null, ok: true, holdings }, buffers);
+		} catch (e) {
+			self.postMessage({ type: 'holdings', id: msg.id, seq: msg.seq ?? null, ok: false, message: e.message ?? String(e) });
 		}
 		return;
 	}

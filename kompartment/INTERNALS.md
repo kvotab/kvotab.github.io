@@ -81,7 +81,8 @@ exercise `domain/` and `sim/` directly, which is why they can be plain Node.
 | `src/domain/precision.js` | How well a calibration's values are known: standard errors, ranges and correlations from the residuals' derivatives; Student's t |
 | `src/sim/checkrun.js`, `src/ui/checkdialog.js` | Check the run: the run on show solved again with its tolerances a hundred times tighter, in a worker of its own, and set against itself |
 | `src/sim/enginecheck.js` | Check the run of a run an engine holds, made there: the `check-run` job sent, followed and fetched |
-| `src/sim/flows.js`, `src/ui/flowsdialog.js` | Where it goes: one nuclide's account over a run -- each route's rate by the derivative's own arithmetic, added up by the trapezium rule, and read a level up by sub-system (`groupAccount`) -- and its flow diagram, stacked chart and table |
+| `src/sim/flows.js`, `src/ui/flowsdialog.js` | Where it goes: one nuclide's account over a run -- each route's rate by the derivative's own arithmetic, added up by the trapezium rule, and read a level up by sub-system (`groupAccount`) -- and its flow diagram, stacked chart and table. Also what each block holds and each line carries at every output time (`heldAndCarried`) |
+| `src/ui/holdings.js`, `src/ui/holdingsbar.js` | A run on the diagram and the grid: how a view reads those series -- its scale, the tint and the weight a value is drawn in -- and the strip the time, the nuclide and the scale are chosen from. See *A run on the diagram and the grid* |
 | `src/domain/runlog.js` | What a run was, written into its results archive |
 | `src/domain/pdf.js`, `src/domain/sample.js` | The distributions and the sampler |
 | `src/domain/unitcheck.js` | The unit algebra, the literal conversion and the clash messages |
@@ -9104,6 +9105,103 @@ each frame's edges, what it holds and what it says -- from the rules for one
 square, and compares; resources/tests/site/test-chrome-kompartment-matrix-sheet.py
 counts and places the elements, hovers and right-clicks empty squares, and
 selects blocks across sub-systems with the tree beside the grid.
+
+## A run on the diagram and the grid
+
+*Results*, on the bar over the diagram and beside the grid's zoom: each block
+filled by what it holds of one nuclide at one output time, each line as wide as
+what it carries. The Guide's section of the same name says what a reader sees;
+this is where it comes from.
+
+**The numbers** are `heldAndCarried(results, {family})` in `src/sim/flows.js`,
+beside `flowAccount` and reading the model through the same two functions, so
+that a line is drawn by the rate its row of *Where it goes* adds up:
+`familyRoutes` -- the family's places and routes, a place now naming its
+`owner`, the block of the model it is a state of, and a route its `line`, the
+transfer or source it is of -- and `ratesOf`, each route's rate at each output
+time, the algebraic vector worked out once a row. A block's series is its
+places' states added up: a compartment's other indices, a waste package's
+intact and exposed inventories (two states, one `qname`), and a far-field
+path's `heldCells`, which are no places of the account -- what a path returns
+is not a route of it -- but are what the path holds. A line's is its routes'
+rates added up; decay, ingrowth and what a package does within itself are
+routes of no line. A line that is zero at every time is left out, which for
+most nuclides of an assessment is most lines. One family at a time: every
+family at once, on a model of a thousand compartments and fifty nuclides, is a
+gigabyte.
+
+**Where it is worked out.** In the worker that holds the run: `holdings`,
+`{id, seq, family}`, answered `{ok, holdings}` with every series' buffer handed
+over, not copied; a run an engine holds is brought over first (`materialize`),
+as for `flows`. A run made in the page's own thread (`r.local`) is read there.
+`app.js` keeps one object, `holdings`: the switch (`on`, this session's, never
+stored: showing a run is a pass over it after every run), the nuclide asked
+for, the time on show by its number (`k`, null for the last, where a run that
+is run again stays), the scale (`kompartment.holdingsScale` in this browser's
+storage), and `data`, the answer as `readHoldings` reads it with the run's
+times beside it. `acceptResults` asks again while it is on, and the run before
+stays in view until the answer comes -- which is why the answer carries its own
+times; `restateHoldings`, from `renderStaleness`, drops what was of a run that
+is gone and otherwise has the strips say whether the run is out of date
+(`holdingsNote`, from `resultChanges`). Put away, the numbers go: the next run
+would leave them another run's.
+
+**How a view reads them** is `src/ui/holdings.js`, which touches no page:
+`heldUnder` (a sub-system: every held name under its path, added up once),
+`heldBy` (a folded group: its blocks and sub-systems, from `groupMembers` with
+`deep`), `carriedBy` (the fluxes of one square of the grid), `peakOf` (the most
+a series comes to over the run, by size), `scaleFor` and `positionOn` (a
+value's place between the foot and the top of a view's scale, by its logarithm
+or evenly), `rampOf` (the stylesheet's `--held-1` to `--held-5`, joined in
+OKLab in 64 steps, each with the ink `inkFor` reads on it), `tintAt` and
+`weightAt`. A view's scale is its own and runs to the most anything it draws
+comes to at any time, so a colour is one amount all through a run.
+
+**The diagram.** `GraphEditor.setHoldings(shown)`. `_heldPlanNow` is the plan
+of one drawing -- the series of each node drawn and each line, and the two
+scales -- and `render` starts without one. `_paintHeld` writes a node's fill
+on `.gnode-body` and `.gsystem-tab`, the inks on its name, second line and
+glyph, and the amount as the second line's text; a line's weight goes into
+`--edge-own-width`, the property a line's own width already comes in, so no
+rule draws a run and the quarter widths far out are the ones there were. What
+it wrote last is kept per element (`_heldParts`), and a step of the time
+writes only what differs. `render` paints everything it drew, in the document
+or out of it, so what `_cull` brings in is painted already, and `_replace`
+paints what a drag draws again. A step of the time is `_applyHoldings` alone;
+another nuclide, another scale, another theme or the run put away is `render`,
+since a block's own colour is kept nowhere to put back.
+
+**The grid.** `paintHoldings(host, shown)` in `matrix.js`, with a plan per
+drawing (`planHoldings`): the tiles by `data-name` -- a block, a folded
+sub-system, a group -- and the squares with a flux, a summary square by its
+pair's names. `paint`, which fills a tile in its own colour, fills it here;
+the amounts go into `.matrix-held` under a block's name (made for the
+drawing), a folded tile's line and a square's rate. `paintMatrixHoldings` in
+`app.js` paints for a step and draws the grid again for another run or none.
+
+**The strips** are `HoldingsBar` (`src/ui/holdingsbar.js`), one a view, told
+the same by the page (`sync`); a list is filled again when what it is filled
+from changes and the keys when the scales or the colours do, not at every
+step. Over the canvas's foot the strip is the element after the map, and
+`.canvas-map:not([hidden]) + .holdings-bar` keeps it beside the map rather than
+under it; `_seen` takes `strip.inset()` off the foot, so a fit leaves it clear.
+On the grid it is sticky under the zoom, and no wider than what can be seen of
+the panel, which `boot` writes in pixels from a `ResizeObserver` -- the panel
+is as wide as its grid -- a frame later, since a width written while sizes are
+being reported is an error the browser raises on the window.
+
+**Measured**, in headless Chrome on a model of some 1,300 compartments and
+7,000 transfers by fifty nuclides, 300,000 states at 400 output times: the
+worker's pass for a nuclide, 1.7 s, the answer some tens of megabytes; a step
+of the time on a canvas of 660 blocks and 2,900 lines, all of them drawn, 5 to
+8 ms of script and the second frame after. A run is played a step every 90 ms,
+in 240 steps at most.
+
+test/run.js has the numbers against the mass-balance audit, the account of
+*Where it goes* and models worked by hand, the reading and the colours, and
+the wiring (*a run on the model: …*, three tests);
+resources/tests/site/test-chrome-kompartment-holdings.py drives both views on
+the bundled biosphere model.
 
 ## Apps on a model
 

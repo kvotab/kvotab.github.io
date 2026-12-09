@@ -97,6 +97,17 @@
 	--node-ink-dim: #55635a;
 	--edge: rgba(0, 0, 0, 0.45);
 
+	/* What a block holds, with a run shown on the diagram or the grid: one
+	   hue from next to the page, for the least, to far from it, for the
+	   most, in five steps the tint is joined through (`rampOf` in
+	   src/ui/holdings.js). One hue, so that more reads as more and nothing
+	   else; the first series' blue, which no kind of block is filled with. */
+	--held-1: #e3effe;
+	--held-2: #9dc8f7;
+	--held-3: #4a97ee;
+	--held-4: #1b64be;
+	--held-5: #0e3d7e;
+
 
 	/* Shapes drawn on the canvas -- annotation, not data. One token per
 	   colour: the line takes it as it is and the fill is mixed down from the
@@ -186,6 +197,13 @@
 		--node-ink-dim: #9db0a4;
 		--edge: rgba(255, 255, 255, 0.48);
 
+		/* The same hue from next to the dark page to far from it. */
+		--held-1: #1b2a3d;
+		--held-2: #1d4f8f;
+		--held-3: #2f7fdb;
+		--held-4: #7bb5f5;
+		--held-5: #d3e7fe;
+
 		/* The same ten, stepped for a dark ground rather than inverted. */
 		--shape-slate: #8b95a3;
 		--shape-blue: #3987e5;
@@ -256,6 +274,13 @@
 	--node-ink: #f2f2ef;
 	--node-ink-dim: #9db0a4;
 	--edge: rgba(255, 255, 255, 0.48);
+
+	/* The same hue from next to the dark page to far from it. */
+	--held-1: #1b2a3d;
+	--held-2: #1d4f8f;
+	--held-3: #2f7fdb;
+	--held-4: #7bb5f5;
+	--held-5: #d3e7fe;
 
 	/* The same ten, stepped for a dark ground rather than inverted. */
 	--shape-slate: #8b95a3;
@@ -3357,6 +3382,143 @@ dialog #flash {
 
 .canvas-map-close:hover { color: var(--text-primary); background: var(--surface-sunken); }
 
+/* The strip a run is shown on the model from (src/ui/holdingsbar.js): over
+   the foot of the diagram as the bar is over its top, and drawn as it is.
+   Rows that wrap as wholes -- the time, the keys, what there is to say -- so
+   that on a narrow canvas a key is not parted from its numbers; what closes
+   it stays in its corner however the rest wraps, in the room the padding on
+   that side leaves. */
+.holdings-bar {
+	position: absolute;
+	left: 8px;
+	bottom: 8px;
+	z-index: 5;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 2px 10px;
+	max-width: calc(100% - 16px);
+	padding: 3px 62px 3px 5px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--surface-1);
+	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+	font-size: 12px;
+	color: var(--text-secondary);
+}
+
+.holdings-bar[hidden] { display: none; }
+
+/* Beside the map when it is up, not under it: the map is the element before
+   the strip, a quarter of the canvas wide at most and never more than 260,
+   in a frame of 8 (`mapSize` in src/ui/canvasmap.js). */
+.canvas-map:not([hidden]) + .holdings-bar { max-width: calc(100% - 32px - min(268px, 25% + 8px)); }
+
+.holdings-row {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.holdings-row[hidden] { display: none; }
+
+.holdings-end {
+	position: absolute;
+	top: 3px;
+	right: 4px;
+	gap: 2px;
+}
+
+.holdings-play,
+.holdings-close {
+	min-width: 28px;
+	height: 26px;
+	padding: 2px 7px;
+	border-color: transparent;
+	color: var(--text-secondary);
+}
+
+.holdings-play { font-size: 11px; }
+.holdings-close { font-size: 15px; line-height: 1; }
+
+.holdings-play:hover:not(:disabled),
+.holdings-close:hover { color: var(--text-primary); background: var(--surface-sunken); }
+
+/* The time takes what a row has over: with the keys wrapped under it, the
+   slider runs the strip's width, which is room to tell four hundred output
+   times apart in. */
+.holdings-controls { flex: 1 1 auto; }
+
+.holdings-time {
+	flex: 1 1 auto;
+	width: clamp(120px, 20vw, 280px);
+	min-width: 80px;
+}
+
+.holdings-when {
+	min-width: 92px;
+	font-family: var(--mono);
+	font-size: 11.5px;
+	color: var(--text-primary);
+}
+
+.holdings-when[hidden] { display: none; }
+
+.holdings-bar select {
+	height: 26px;
+	padding: 1px 4px;
+	font-size: 12px;
+}
+
+.holdings-family { max-width: 150px; }
+
+/* A key: what it is of, its least, the mark, and its most with the unit. */
+.holdings-key {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	margin-right: 4px;
+}
+
+.holdings-key[hidden] { display: none; }
+
+.holdings-what { font-size: 11px; color: var(--text-muted); }
+
+.holdings-number {
+	font-family: var(--mono);
+	font-size: 11px;
+	color: var(--text-primary);
+	white-space: nowrap;
+}
+
+.holdings-ramp {
+	display: inline-block;
+	width: 72px;
+	height: 10px;
+	border: 1px solid var(--border-strong);
+	border-radius: 2px;
+}
+
+.holdings-wedge { fill: var(--text-secondary); }
+
+.holdings-note { font-size: 11.5px; }
+.holdings-note[hidden] { display: none; }
+.holdings-note.is-warn { color: var(--warn); }
+
+/* On the transfer grid, under the zoom and staying there with it as the grid
+   scrolls both ways. No wider than what can be seen of the panel, which the
+   page says in pixels (`boot` in app.js): the panel is as wide as its grid. */
+#panel-matrix > .holdings-bar {
+	position: sticky;
+	top: 40px;
+	left: 0;
+	bottom: auto;
+	z-index: 3;
+	width: max-content;
+	max-width: 100%;
+	margin: 0 0 8px;
+}
+
 /* Zoomed too far out for a word to be read (`WORDS_ZOOM` in graph.js), the
    diagram is drawn without them: what is left is where the blocks and the
    lines are, which is what a view that far out is for. Not a shape's words:
@@ -4651,6 +4813,12 @@ textarea.is-suspect {
 	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
 }
 .matrix-zoom button { min-width: 28px; padding: 2px 7px; }
+.matrix-zoom .tb-sep { margin: 0 4px; }
+.matrix-zoom .matrix-run[aria-pressed="true"] {
+	color: var(--accent);
+	background: color-mix(in oklab, var(--accent) 14%, transparent);
+	border-color: color-mix(in oklab, var(--accent) 45%, transparent);
+}
 .matrix-zoom .matrix-zoom-level { min-width: 52px; font-family: var(--mono); font-size: 11px; }
 .matrix-zoom-hint { margin: 0 4px 0 6px; font-size: 10.5px; }
 
@@ -4774,6 +4942,18 @@ textarea.is-suspect {
 	color: var(--text-muted);
 	overflow: hidden;
 	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* What a block holds at the time a run is shown at, under its name: on a
+   tile the run has painted, so inked from that fill. */
+.matrix-held {
+	display: block;
+	margin-top: 2px;
+	font-family: var(--mono);
+	font-size: 9.5px;
+	font-weight: 400;
+	color: var(--matrix-ink-dim, var(--text-muted));
 	white-space: nowrap;
 }
 

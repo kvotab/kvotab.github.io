@@ -92,7 +92,10 @@ import { openImportChooser } from './importchooser.js';
 import { openOptimiseDialog } from './optdialog.js';
 import { openCheckRunDialog } from './checkdialog.js';
 import { openFlowsDialog } from './flowsdialog.js';
-import { flowAccount } from '../sim/flows.js';
+import { flowAccount, heldAndCarried } from '../sim/flows.js';
+import { HoldingsBar } from './holdingsbar.js';
+import { readHoldings, rampOf, scaleKind } from './holdings.js';
+import { tokensOf } from './canvasparts.js';
 import { tightenTolerances } from '../sim/checkrun.js';
 import { checkOnEngine } from '../sim/enginecheck.js';
 import { findBlock } from '../domain/blocks.js';
@@ -117,7 +120,7 @@ import { outputsOf } from '../sim/runner.js';
 import {
 	samplingPlan, slotName, groupOf, engineLimits, MOST_BYTES, MOST_BYTES_ASKED,
 } from '../sim/probabilistic.js';
-import { renderMatrix, markSelection } from './matrix.js';
+import { renderMatrix, markSelection, paintHoldings } from './matrix.js';
 import { UndoStack } from './undo.js';
 import { renderBlockTree, markTreeSelection, markTreeSystem, treeTools, resetFolds, draggedNames } from './tree.js';
 // An app on the model: the page of controls and results the App designer
@@ -177,7 +180,7 @@ import * as sitechrome from './sitechrome.js';
  * caused more than one "the code says otherwise" puzzle. Serve with serve.py,
  * which disables caching.
  */
-const BUILD = '2026-12-08';
+const BUILD = '2026-12-09';
 
 const EXAMPLES = [
 	{ file: 'four-compartment.json', title: 'Four-compartment test model' },
@@ -1200,8 +1203,11 @@ export function messageIsCurrent(m, runId) {
 	// is an answer about the *probabilistic* run, which keeps its own id, and
 	// any run since has moved `state.runId` past it. Dropped here, the reply
 	// to a question the reader had just asked went nowhere at all.
+	// `holdings` is about the run on show, as `columns` is: asked under that
+	// run's id and checked against it where it is taken (`acceptHoldings`).
 	return PROB_REPLIES.has(m.type) || OWN_ID_REPLIES.has(m.type)
 		|| m.type === 'columns' || m.type === 'columns-failed' || m.type === 'dataset'
+		|| m.type === 'holdings'
 		|| m.id === runId;
 }
 
@@ -1296,6 +1302,7 @@ function ensureWorker() {
 			}
 			return;
 		}
+		if (m.type === 'holdings') { acceptHoldings(m); return; }
 		if (m.type === 'prob-hist') { acceptHistograms(m); return; }
 		if (m.type === 'prob-points') { acceptPoints(m); return; }
 		if (m.type === 'reused') { acceptReuseRefused(m); return; }
@@ -2065,6 +2072,9 @@ function acceptResults(payload, replayed = null, storedLog = null) {
 	pumpScenarios();
 	finishIfDone();
 	updateDirtyBadge();
+	// The run on the model is this one from now on: asked for again, the last
+	// one's left in view until the answer is in.
+	if (holdings.on) askHoldings();
 	renderStaleness();
 }
 
@@ -7199,6 +7209,8 @@ function renderIndexListsView() {
  */
 let matrixStale = true;
 let matrixBuilt = { model: null, rev: -1, grid: -1 };
+/** What run the grid was last drawn for, if any: see `paintMatrixHoldings`. */
+let matrixPainted = { on: false, holdings: null };
 /**
  * Edits that change what the grid draws and no number: a block put in a group
  * or taken out of one, a group made, renamed or taken away. They leave the
@@ -7269,7 +7281,13 @@ function drawMatrix() {
 		// Information view open. As items, so the grid can add its own.
 		blockMenu: (name, adds) => graph?.menuAbout(name, { elsewhere: true, adds }) ?? null,
 		pasteItem: (system) => graph?.pasteItem(system) ?? null,
-	}, { open: state.matrixOpen });
+		// The run on the grid: the page's switch, the diagram's too.
+		onShowRun: () => showHoldings(),
+	}, { open: state.matrixOpen, strip: matrixStrip?.el ?? null, runShown: holdings.on });
+	// Painted by the run on show as it is drawn, where one is.
+	const shown = holdingsShown();
+	matrixPainted = { on: !!shown, holdings: shown?.holdings ?? null };
+	matrixStrip?.sync(shown ? { ...shown, legend: paintHoldings($('#panel-matrix'), shown) } : null);
 }
 
 // --- sidebar ------------------------------------------------------------------
@@ -8598,6 +8616,7 @@ function resultsShowable() {
  * a run finishing, a run failing.
  */
 function renderStaleness() {
+	restateHoldings();
 	const show = resultsShowable();
 	const shown = shownRun();
 	// A model that computes nothing has results that are perfectly current and
@@ -8626,6 +8645,24 @@ function renderStaleness() {
 	// one would put it out of sight.
 	$('#unitwarn')?.after(staleNotice());
 	$('#table-body')?.before(staleNotice());
+}
+
+/**
+ * The run on the model, brought in line with the results as `renderStaleness`
+ * brings the chart and the table: put away with a run that is gone, and said
+ * to be out of date where it is.
+ */
+function restateHoldings() {
+	if (!holdings.on) return;
+	if (!state.results && (holdings.data || holdings.pending)) {
+		holdings.data = null;
+		holdings.pending = false;
+		holdings.error = null;
+		holdings.seq += 1;
+		playHoldings(false);
+		return;
+	}
+	renderHoldings();
 }
 
 /** How many changes the notice names before it says how many more. */
@@ -12315,6 +12352,9 @@ function themeChanged() {
 	if (state.appSession.mode === 'run') redrawAppRun();
 	else if (state.tab === 'app') renderAppDesignerView();
 	if (state.tab === 'code' && generated.view === 'jacobian') renderJacobian();
+	// The run on the model is tinted in the theme's own steps of its hue.
+	holdings.ramp = null;
+	if (holdings.on) renderHoldings();
 }
 
 function renderJacobian() {
@@ -12907,6 +12947,260 @@ function askFlows(runId, family) {
 		return;
 	}
 	ensureWorker().postMessage({ type: 'flows', id: runId, seq, family });
+}
+
+// --- the run on the model -----------------------------------------------------
+
+/** Where this browser keeps the scale a run is shown on. */
+const HOLDINGS_SCALE_KEY = 'kompartment.holdingsScale';
+
+/** How long a step of a run being played stays up, and the most steps one is played in. */
+const PLAY_MS = 90;
+const PLAY_STEPS = 240;
+
+/**
+ * The run on the diagram and the transfer grid: each block tinted by what it
+ * holds of one nuclide and each line weighed by what it carries, at one of the
+ * run's output times. See ../sim/flows.js for the numbers and ./holdings.js
+ * for how they are read.
+ *
+ * `on` is this session's: a page opens with it off, since it asks the worker
+ * for a pass over the run after every run. `family` is the nuclide asked for,
+ * null for the one with the most to begin with; `k` the output time on show,
+ * by its number, null for the last, which is where a run that is run again
+ * stays. `data` is what came back for the run on show -- or for the one
+ * before it, while the answer for a new one is on its way -- with that run's
+ * times beside it.
+ */
+const holdings = {
+	on: false,
+	family: null,
+	k: null,
+	scale: scaleKind(storedText(HOLDINGS_SCALE_KEY)).id,
+	data: null,
+	seq: 0,
+	pending: false,
+	error: null,
+	playing: false,
+	timer: 0,
+	ramp: null,
+};
+
+/** The transfer grid's strip; the diagram keeps its own. */
+let matrixStrip = null;
+
+/** What the strips' controls do, the same for both views. */
+const holdingsHooks = {
+	onToggle: () => showHoldings(),
+	onClose: () => showHoldings(false),
+	onTime: (k) => {
+		const h = holdings.data;
+		if (!h) return;
+		// A hand on the slider is where the time is from then on.
+		if (holdings.playing) playHoldings(false);
+		holdings.k = k >= h.times - 1 ? null : Math.max(0, k);
+		renderHoldings();
+	},
+	onFamily: (family) => {
+		if (family === holdings.family) return;
+		holdings.family = family;
+		askHoldings();
+		renderHoldings();
+	},
+	onScale: (id) => {
+		holdings.scale = scaleKind(id).id;
+		storeText(HOLDINGS_SCALE_KEY, holdings.scale);
+		renderHoldings();
+	},
+	onPlay: () => playHoldings(),
+};
+
+/** The colours a run is tinted in, read off the stylesheet for the theme on show. */
+function holdingsRamp() {
+	if (!holdings.ramp) {
+		const token = tokensOf(document.documentElement);
+		holdings.ramp = rampOf([1, 2, 3, 4, 5].map((i) => token(`--held-${i}`, '')));
+	}
+	return holdings.ramp;
+}
+
+/**
+ * What the two views are told to show: null with the switch off, and
+ * otherwise what there is of the run -- nothing yet, while it is asked for.
+ */
+function holdingsShown() {
+	if (!holdings.on) return null;
+	const h = state.results ? holdings.data : null;
+	const last = h ? h.times - 1 : 0;
+	return {
+		holdings: h,
+		k: h ? Math.min(last, Math.max(0, holdings.k ?? last)) : 0,
+		t: h?.t ?? [],
+		timeUnit: state.raw?.simulation?.time_unit ?? 'year',
+		scale: holdings.scale,
+		ramp: holdingsRamp(),
+		playing: holdings.playing,
+		note: holdingsNote(h),
+	};
+}
+
+/** What the strip says beside its controls: why there is nothing, or what to know of what there is. */
+function holdingsNote(h) {
+	const r = state.results;
+	if (!r) {
+		return {
+			tone: 'info',
+			text: state.running ? 'The run is on its way.' : 'There is no run to show yet: run the model.',
+		};
+	}
+	if (holdings.pending) {
+		// The run an engine still holds comes over before anything is worked out.
+		const engine = r.engineRun ? ENGINE_NAMES[r.engine] ?? 'the engine' : null;
+		return {
+			tone: 'info',
+			text: engine ? `Fetching the run from ${engine}, then working out what each block holds…`
+				: 'Working out what each block holds…',
+		};
+	}
+	if (holdings.error) return { tone: 'warn', text: holdings.error };
+	if (h && !h.held.size) return { tone: 'info', text: 'This run has no compartment to show.' };
+	if (!resultsAreStale()) return null;
+	// Out of date, as the chart says over its curves: with what has changed,
+	// or with nothing said where no change can move a number.
+	const changes = resultChanges();
+	const moving = changes?.filter((c) => c.numeric) ?? [];
+	if (changes && !moving.length) return null;
+	return {
+		tone: 'warn',
+		text: !moving.length ? 'Out of date: the model has changed since this run.'
+			: `Out of date, from before ${moving.length === 1 ? 'this change' : `these ${moving.length} changes`}: `
+				+ `${changeText(moving[0])}${moving.length > 1 ? `, and ${moving.length - 1} more` : ''}.`,
+	};
+}
+
+/**
+ * Turns the run on the model on or off, for both views. Put away, what was
+ * worked out goes with it: the next run would leave it another run's, and on
+ * a model of a thousand compartments it is tens of megabytes. An answer still
+ * on its way is then nobody's.
+ */
+function showHoldings(on = !holdings.on) {
+	holdings.on = !!on;
+	if (!holdings.on) {
+		holdings.seq += 1;
+		holdings.pending = false;
+		holdings.error = null;
+		holdings.data = null;
+		playHoldings(false);
+		return;
+	}
+	if (state.results) askHoldings();
+	renderHoldings();
+}
+
+/**
+ * Asks for what the run on show holds, of the nuclide chosen: of the worker
+ * that holds the run, or of the results themselves where they are in this
+ * thread. The answer comes to `acceptHoldings`.
+ */
+function askHoldings() {
+	const r = state.results;
+	holdings.error = null;
+	holdings.pending = false;
+	const seq = ++holdings.seq;
+	if (!r) return;
+	if (!r.local && (!worker || r.detached)) {
+		holdings.data = null;
+		holdings.error = 'The run on show is no longer held: run the model again to see it here.';
+		return;
+	}
+	holdings.pending = true;
+	const { runId } = r;
+	const { family } = holdings;
+	if (r.local) {
+		// No worker in this run: the results are right here. After the strip
+		// has said that it is being worked out.
+		setTimeout(() => {
+			if (seq !== holdings.seq) return;
+			try {
+				acceptHoldings({ id: runId, seq, ok: true, holdings: heldAndCarried(r.local.results, { family }) });
+			} catch (e) {
+				acceptHoldings({ id: runId, seq, ok: false, message: e.message ?? String(e) });
+			}
+		}, 0);
+		return;
+	}
+	ensureWorker().postMessage({ type: 'holdings', id: runId, seq, family });
+}
+
+/** The worker's answer, for the latest question about the run on show and for no other. */
+function acceptHoldings(m) {
+	const r = state.results;
+	if (m.seq !== holdings.seq || !r || m.id !== r.runId) return;
+	holdings.pending = false;
+	if (m.ok) {
+		// With the times it is of: the run's, while it is the run on show.
+		holdings.data = Object.assign(readHoldings(m.holdings), { t: r.t });
+		holdings.error = null;
+		// The nuclide it turned out to be of is the one asked for from now on,
+		// so that the next run is shown for the same.
+		holdings.family = holdings.data.family;
+	} else {
+		holdings.data = null;
+		holdings.error = m.message ?? 'What the blocks hold could not be worked out.';
+	}
+	renderHoldings();
+}
+
+/** Tells both views what to show: the diagram whichever tab is up, the grid when it is. */
+function renderHoldings() {
+	const shown = holdingsShown();
+	graph?.setHoldings(shown);
+	if (state.tab === 'matrix') paintMatrixHoldings(shown);
+}
+
+/**
+ * The grid painted for a step of the time, where that is all that has
+ * changed; drawn again where the run shown is another, or none, since a tile
+ * that holds none of the nuclide goes back to its own colour.
+ */
+function paintMatrixHoldings(shown) {
+	if (matrixPainted.on !== !!shown || matrixPainted.holdings !== (shown?.holdings ?? null)) {
+		drawMatrix();
+		return;
+	}
+	matrixStrip?.sync(shown ? { ...shown, legend: paintHoldings($('#panel-matrix'), shown) } : null);
+}
+
+/**
+ * Plays the run from the time on show to its last -- from its first, where it
+ * is at the last -- or stops playing it.
+ */
+function playHoldings(on = !holdings.playing) {
+	clearInterval(holdings.timer);
+	holdings.timer = 0;
+	holdings.playing = false;
+	const h = state.results ? holdings.data : null;
+	if (on && holdings.on && h && h.times > 1) {
+		const last = h.times - 1;
+		if ((holdings.k ?? last) >= last) holdings.k = 0;
+		// A run of thousands of output times is played in steps of several.
+		const stride = Math.max(1, Math.ceil(h.times / PLAY_STEPS));
+		holdings.playing = true;
+		holdings.timer = setInterval(() => {
+			const now = state.results ? holdings.data : null;
+			const end = now ? now.times - 1 : 0;
+			const next = Math.min(end, (holdings.k ?? end) + stride);
+			if (!now || !holdings.on || next >= end) {
+				holdings.k = null;
+				playHoldings(false);
+				return;
+			}
+			holdings.k = next;
+			renderHoldings();
+		}, PLAY_MS);
+	}
+	renderHoldings();
 }
 
 /**
@@ -16947,6 +17241,28 @@ export function boot() {
 		renderAxesBoxes();
 		filterLegend();
 	};
+	// The transfer grid's strip for a run shown on it: its own, kept from one
+	// drawing of the grid to the next. As wide as what can be seen of the
+	// panel at most, said in pixels: the panel is as wide as its grid, which
+	// scrolls, and a strip that wide would have its far end out of reach.
+	matrixStrip = new HoldingsBar(holdingsHooks, { lines: 'tint' });
+	if (typeof ResizeObserver !== 'undefined') {
+		const panel = $('#panel-matrix');
+		let owed = 0;
+		// A frame later, not in the observer's own turn: a strip that wraps
+		// changes what the panel scrolls, and a size changed while sizes are
+		// being reported is an error the browser raises on the window.
+		new ResizeObserver(() => {
+			if (owed) return;
+			owed = requestAnimationFrame(() => {
+				owed = 0;
+				const style = getComputedStyle(panel);
+				const room = panel.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+				const most = room > 0 ? `${Math.floor(room)}px` : '';
+				if (matrixStrip.el.style.maxWidth !== most) matrixStrip.el.style.setProperty('max-width', most);
+			});
+		}).observe(panel);
+	}
 	graph = new GraphEditor($('#graph'), {
 		onChange: modelChanged,
 		// The diagram may select several blocks at once, so it says which as
@@ -16999,6 +17315,8 @@ export function boot() {
 		 * rather than the shape itself: it stays open while the canvas behind
 		 * it changes, so what it shows has to come from the model each time.
 		 */
+		// The run on the diagram: the strip's controls and the bar's switch.
+		holdings: holdingsHooks,
 		onShapeSettings: ({ ids, read, apply }) => {
 			openShapeSettings({ read, count: ids.length, onChange: apply });
 		},

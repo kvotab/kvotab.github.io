@@ -25,6 +25,9 @@
 import * as ed from '../domain/edit.js';
 import { qualifiedName, baseName, parentOf } from '../domain/systems.js';
 import { inkFor } from './ink.js';
+import {
+	heldUnder, heldBy, carriedBy, peakOf, scaleFor, positionOn, tintAt, amountText, rateUnit,
+} from './holdings.js';
 import { el, svg } from './parts.js';
 import { storedText, storeText } from './browserstore.js';
 import { carry, shieldOver, seenOf } from './carry.js';
@@ -454,7 +457,10 @@ function fitZoom(host) {
 	const sheet = host.querySelector('.matrix');
 	if (!sheet) return zoom;
 	const t = sheet.getBoundingClientRect();
-	const bar = host.querySelector('.matrix-zoom')?.getBoundingClientRect().height ?? 0;
+	// What is over the grid: the zoom and, with a run shown on the grid, the
+	// strip it is shown from, with the gap under it.
+	const strip = host.querySelector(':scope > .holdings-bar')?.getBoundingClientRect().height ?? 0;
+	const bar = (host.querySelector('.matrix-zoom')?.getBoundingClientRect().height ?? 0) + (strip ? strip + 8 : 0);
 	// The size at 100%: what is on screen, divided by the zoom it is drawn at.
 	const w = t.width / zoom;
 	const h = t.height / zoom;
@@ -462,18 +468,28 @@ function fitZoom(host) {
 	return clampZoom(Math.min(1, (host.clientWidth - 24) / w, (host.clientHeight - bar - 24) / h));
 }
 
-/** The zoom's buttons, above the grid and staying there as it scrolls. */
+/**
+ * The zoom's buttons, above the grid and staying there as it scrolls -- and
+ * the switch for the run on the grid, which is the page's and the diagram's
+ * too (`paintHoldings`).
+ */
 function zoomBar(host) {
 	const button = (text, title, act, cls = '') => {
 		const b = el('button', { type: 'button', className: `ghost ${cls}`.trim(), title, 'aria-label': title }, text);
 		b.addEventListener('click', act);
 		return b;
 	};
+	const run = button('Results', 'Results \u2014 each block coloured by what it holds and each transfer by what it '
+		+ 'carries, at a time of the last run', () => views.get(host)?.hooks.onShowRun?.(), 'matrix-run');
+	run.setAttribute('aria-label', 'Show the run on the grid');
+	run.setAttribute('aria-pressed', String(!!views.get(host)?.runShown));
 	return el('div', { className: 'matrix-zoom', role: 'group', 'aria-label': 'Zoom' },
 		button('\u2212', 'Zoom out', () => setMatrixZoom(host, zoom / ZOOM_STEP)),
 		button(`${Math.round(zoom * 100)}%`, 'Back to 100%', () => setMatrixZoom(host, 1), 'matrix-zoom-level'),
 		button('+', 'Zoom in', () => setMatrixZoom(host, zoom * ZOOM_STEP)),
 		button('Fit', 'The whole grid in view', () => setMatrixZoom(host, fitZoom(host))),
+		el('span', { className: 'tb-sep', 'aria-hidden': 'true' }),
+		run,
 		el('span', { className: 'hint matrix-zoom-hint' }, 'or the wheel \u00b7 drag the grid to move it'));
 }
 
@@ -1509,7 +1525,9 @@ function namedOn(host) {
  *   Paste, aimed at a sub-system. See `menuAbout` in ./graph.js.
  *   `onArrange(label)` is told that the diagonal has been arranged -- an edit
  *   of the layout alone, named `label` -- and draws the grid again.
- * @param {{open?: Set<string>}} [opts]  the sub-systems and groups open
+ * @param {{open?: Set<string>, strip?: HTMLElement, runShown?: boolean}} [opts]
+ *   the sub-systems and groups open; the strip a run is shown on the grid
+ *   from, put under the zoom; and whether one is shown
  */
 export function renderMatrix(host, project, selection, hooks = {}, opts = {}) {
 	// Where the panel was scrolled to, put back once the grid is drawn again:
@@ -1532,6 +1550,8 @@ export function renderMatrix(host, project, selection, hooks = {}, opts = {}) {
 	const view = {
 		project, selection, hooks, open,
 		slots: [], frames: [], kinds: new Map(), pairAt: () => [],
+		// Whether a run is shown on the grid, for the switch on its bar.
+		runShown: !!opts.runShown,
 	};
 	views.set(host, view);
 	wire(host);
@@ -1668,7 +1688,9 @@ export function renderMatrix(host, project, selection, hooks = {}, opts = {}) {
 		while (next < cells.length && cells[next].i === i) sheet.append(pair(cells[next++]));
 	}
 	view.diagonal = diagonal;
-	host.append(zoomBar(host), sheet);
+	// Under the zoom, the strip a run is shown from, when the page gives one:
+	// its own element, kept from one drawing to the next (./holdingsbar.js).
+	host.append(zoomBar(host), ...(opts.strip ? [opts.strip] : []), sheet);
 
 	host.append(el('p', { className: 'hint' },
 		'The blocks are on the diagonal, the flows between them off it \u2014 the '
@@ -1811,6 +1833,114 @@ function diagonalCell(slot, ctx) {
 	});
 	box.append(btn);
 	return box;
+}
+
+/**
+ * Paints the grid by a run: each tile on the diagonal by what its block holds
+ * of the nuclide chosen at the time chosen -- a sub-system's or a group's by
+ * what everything in it holds -- and each transfer by what it carries, with
+ * the number in its square in place of its rate. Several fluxes across a
+ * folded edge are painted by what they carry between them. See ./holdings.js.
+ *
+ * Paints what is drawn, where it is; what a block that holds none of the
+ * nuclide looks like is not put back here, so the grid is drawn again
+ * (`renderMatrix`) when the run is put away or another nuclide is chosen.
+ *
+ * @param {object|null} shown  `{holdings, k, scale, ramp, timeUnit}`
+ * @returns {{held: object, carried: object}|null} the two scales the grid is
+ *   read on, for its key; null with nothing to paint
+ */
+export function paintHoldings(host, shown) {
+	const view = views.get(host);
+	const h = shown?.holdings;
+	if (!view || !h) return null;
+	if (view.heldPlan?.holdings !== h || view.heldPlan.scale !== shown.scale) {
+		view.heldPlan = planHoldings(host, view, h, shown.scale);
+	}
+	const plan = view.heldPlan;
+	const { k, ramp } = shown;
+	const unit = rateUnit(h.unit, shown.timeUnit);
+	for (const tile of plan.tiles) {
+		const value = tile.series[k];
+		const tint = tintAt(ramp, positionOn(plan.held, value) ?? 0);
+		if (tile.fill !== tint.fill) {
+			tile.fill = tint.fill;
+			paint(tile.el, tint.fill);
+		}
+		if (tile.says) {
+			const text = amountText(value, h.unit);
+			if (tile.text !== text) tile.says.textContent = tile.text = text;
+		}
+	}
+	for (const cell of plan.cells) {
+		const value = cell.series ? cell.series[k] : 0;
+		const tint = tintAt(ramp, positionOn(plan.carried, value) ?? 0);
+		if (cell.fill !== tint.fill) {
+			cell.fill = tint.fill;
+			paint(cell.el, tint.fill);
+		}
+		if (cell.says) {
+			const text = amountText(value, unit);
+			if (cell.text !== text) cell.says.textContent = cell.text = text;
+		}
+	}
+	return { held: plan.held, carried: plan.carried };
+}
+
+/**
+ * What a run gives the grid as it is drawn: the series of each tile and of
+ * each square with a flux in it, and the two scales they are read on -- each
+ * up to the most any of them comes to over the run. Once for a drawing.
+ */
+function planHoldings(host, view, h, scale) {
+	const tiles = [];
+	const cells = [];
+	let most = 0;
+	let mostCarried = 0;
+	for (const btn of host.querySelectorAll('button.matrix-block[data-name]')) {
+		const name = btn.dataset.name;
+		let series;
+		if (btn.classList.contains('matrix-group')) {
+			const inside = ed.groupMembers(view.project, name, view.groups, { deep: true });
+			series = heldBy(h, inside.blocks, inside.systems);
+		} else if (btn.classList.contains('matrix-system')) {
+			series = heldUnder(h, name);
+		} else {
+			series = h.held.get(name) ?? null;
+		}
+		if (!series) continue;
+		tiles.push({ el: btn, series, says: heldLine(btn), fill: null, text: null });
+		most = Math.max(most, peakOf(h, series));
+	}
+	for (const btn of host.querySelectorAll('button.matrix-flow')) {
+		const names = btn.dataset.name != null ? [btn.dataset.name]
+			: (btn.closest('.matrix-pair')?.dataset.names ?? '').split('\u0000').filter(Boolean);
+		const series = carriedBy(h, names);
+		cells.push({ el: btn, series, says: btn.querySelector('.matrix-rate'), fill: null, text: null });
+		mostCarried = Math.max(mostCarried, peakOf(h, series));
+	}
+	return {
+		holdings: h, scale, tiles, cells,
+		held: scaleFor(most, scale),
+		carried: scaleFor(mostCarried, scale),
+	};
+}
+
+/**
+ * Where a tile says what it holds: a folded sub-system's or group's line
+ * under its name, which says what is in it until a run is shown; a block's
+ * line under its own name, made here for the drawing. An unfolded sub-system's
+ * tile says nothing: what it holds is on the tiles in its frame.
+ */
+function heldLine(btn) {
+	if (btn.classList.contains('matrix-system')) {
+		if (btn.classList.contains('is-open')) return null;
+		return btn.querySelector('.matrix-system-held')
+			?? btn.appendChild(el('span', { className: 'matrix-system-held' }));
+	}
+	const label = btn.querySelector('.matrix-label');
+	if (!label) return null;
+	return label.querySelector('.matrix-held') ?? label.appendChild(el('span', { className: 'matrix-held' }));
 }
 
 /** A fill, with the label and the marks on it inked from that fill. */

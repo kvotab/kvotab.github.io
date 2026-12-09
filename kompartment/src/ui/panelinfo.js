@@ -3,7 +3,8 @@
  * (./infopanel.js): the Model and Simulation sections, the tree with its
  * search and filters, and the Information view -- and the two tabs that are
  * a pane of their own rather than a view of the diagram, Index lists and
- * JSON, what the Chart and the Table draw, and the bar over the diagram.
+ * JSON, what the Chart and the Table draw, the bar over the diagram, and the
+ * strip a run is shown on the diagram and the grid from.
  *
  * The rows of the Simulation section have topics of their own (./siminfo.js);
  * these are one level up -- what a section is for and what is in it, for
@@ -14,7 +15,7 @@ const KICKER = 'Left panel';
 const TAB = 'Tab';
 
 /**
- * @param {'model'|'simulation'|'tree'|'information'|'indexlists'|'json'|'chart'|'table'|'canvasbar'} key
+ * @param {'model'|'simulation'|'tree'|'information'|'indexlists'|'json'|'chart'|'table'|'canvasbar'|'holdings'} key
  * @param {object} [ctx]
  * @param {boolean} [ctx.systems]  the model has sub-systems
  * @param {boolean} [ctx.sample]   a probabilistic run stands
@@ -401,6 +402,50 @@ export function panelTopic(key, ctx = {}) {
 				],
 			}],
 			more: 'The bar over the diagram',
+		};
+		case 'holdings': return {
+			kicker: TAB,
+			title: 'A run on the diagram and the grid',
+			lead: 'The last run, shown where the model is drawn: each block coloured by what it holds of '
+				+ 'one nuclide, and each transfer weighed by what it carries of it, at one of the run’s '
+				+ 'output times. **Results**, on the bar over the diagram and beside the grid’s zoom, turns '
+				+ 'it on and off for both.',
+			sections: [{
+				heading: 'What is drawn',
+				list: [
+					'**A block** that holds some of the nuclide is filled by how much it holds, from pale for '
+					+ 'the least to deep for the most, with the amount under its name. A compartment is counted '
+					+ 'over its other indices; a set of waste packages by what is inside the intact ones and '
+					+ 'what the failed ones have exposed; a far-field path by what its cells hold.',
+					'**A sub-system and a folded group** are filled by what everything inside them holds, added up.',
+					'**A transfer or an inflow** is drawn as wide as what it carries: its rate times what its '
+					+ 'donor holds, or its value where that is the flux itself. On the grid its square is '
+					+ 'coloured instead, with the number in it; several across a folded edge are added up.',
+					'Blocks that hold none of the nuclide, and the dotted arrows of what reads what, stay as '
+					+ 'the model has them. A block drawn too small for a second line shows its colour alone.',
+				],
+			}, {
+				heading: 'The strip',
+				list: [
+					'**▶** plays the run from the time on show to its last; the **slider** goes over the output '
+					+ 'times one by one, and the arrow keys step it. The time is written beside it.',
+					'**The nuclide** — the ones the model’s compartments are indexed by, the one with the most '
+					+ 'to begin with first. Choosing another asks for its numbers, which on a large model takes '
+					+ 'a moment.',
+					'**The scale** — **Log** places an amount by its order of magnitude, over three to twelve '
+					+ 'decades below the most; **Linear** places it by its share of the most. A release is often a '
+					+ 'millionth of what the waste holds, which a linear scale draws as nothing.',
+					'**held** and **carried** — the keys: the least and the most the colours and the widths '
+					+ 'stand for. Each view’s own, up to the most anything drawn in it comes to over the whole '
+					+ 'run, so a colour means the same amount at every time, and a sub-system’s canvas is read '
+					+ 'against what is in it.',
+				],
+			}, {
+				text: 'After an edit the run stays in view, with a line saying that it is out of date and '
+					+ 'what has changed. Nothing here changes the model or the run, and neither the switch nor '
+					+ 'the time is saved with the model.',
+			}],
+			more: 'A run on the diagram and the grid',
 		};
 		default:
 			return null;

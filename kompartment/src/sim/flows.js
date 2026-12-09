@@ -31,6 +31,7 @@
  */
 
 import { UNINDEXED } from '../domain/massbalance.js';
+import { heldCells } from '../domain/farfield.js';
 import { decayTables } from './builder.js';
 
 /** Where a route ends that is not a compartment of the account. */
@@ -91,25 +92,26 @@ function locator(space, sourceDims, entry, owner) {
 }
 
 /**
- * The account of one family over a run.
+ * One family's places and routes in a run: every state that holds some of it,
+ * and every way an amount of it moves. What the account adds up
+ * (`flowAccount`) and what the diagram shows at one time (`heldAndCarried`)
+ * are both read off this, so a line on the diagram carries what its row of
+ * the account does.
  *
  * @param {object} results  a run: `{project, system, t, y}`, y a row per time
- * @param {object} [opts]
- * @param {string|null} [opts.family]  the nuclide; the one with the most
- *   inventory at the start when not given, or the run's only family
- * @returns {object} `{family, families, t, places, links, held}`: `places` a
- *   compartment state each, `{key, label, block, series}`; `links` a route
- *   each, `{kind, name, from, to, cum}`, where `kind` is 'transfer', 'in',
- *   'out', 'decay', 'ingrowth' or 'other', `from` and `to` a place's key or
- *   `OUTSIDE`, and `cum` the amount carried from the start to each output time
+ * @param {string|null} family  the nuclide; the one with the most inventory at
+ *   the start when not given, or the run's only family
+ * @returns {object} `{families, chosen, places, routes, stateByName}`: a place
+ *   is `{key, label, block, owner, state}`, `owner` the block of the model it
+ *   is of; a route `{kind, name, from, to, rate(X, row)}`, with `line` the
+ *   transfer or source it is of where it is of one. `chosen` is null, and
+ *   there is nothing else, for a run with no compartment
  */
-export function flowAccount(results, { family = null } = {}) {
+function familyRoutes(results, family) {
 	const { project, system } = results;
 	const layout = system.layout;
 	const space = layout.indexSpace;
-	const t = results.t;
 	const y = results.y;
-	const T = t.length;
 	const isNuclide = nuclideDims(project, space);
 
 	// --- the places: every compartment's state, with its family ----------------
@@ -129,7 +131,9 @@ export function flowAccount(results, { family = null } = {}) {
 			const fam = m >= 0 ? tuple[m] : UNINDEXED;
 			const others = tuple.filter((_, i) => i !== m);
 			const key = `${s.name}${others.length ? ` [${others.join(', ')}]` : ''}`;
-			const place = { key, label: key, block: s.name, state: s.base + off };
+			// The block it is of: a waste package's two inventories are states
+			// with names of their own, behind one block.
+			const place = { key, label: key, block: s.name, owner: s.qname ?? s.name, state: s.base + off };
 			familyOf.set(place.state, fam);
 			placeOf.set(place.state, place);
 			if (!placesByFamily.has(fam)) placesByFamily.set(fam, []);
@@ -139,9 +143,7 @@ export function flowAccount(results, { family = null } = {}) {
 	const families = [...placesByFamily.entries()].map(([name, places]) => ({
 		name, start: places.reduce((sum, p) => sum + (Number(y[0]?.[p.state]) || 0), 0),
 	}));
-	if (!families.length) {
-		return { family: null, families: [], t: Array.from(t), places: [], links: [], held: 0 };
-	}
+	if (!families.length) return { families, chosen: null, places: [], routes: [], stateByName };
 	const chosen = family != null && placesByFamily.has(family) ? family
 		: families.reduce((a, b) => (b.start > a.start ? b : a)).name;
 	const places = placesByFamily.get(chosen);
@@ -179,7 +181,7 @@ export function flowAccount(results, { family = null } = {}) {
 			const to = toHere ? placeOf.get(r).key : OUTSIDE;
 			const kind = fromHere && toHere ? 'transfer' : fromHere ? 'out' : 'in';
 			routes.push({
-				kind, name: tr.qname ?? tr.name, from, to,
+				kind, name: tr.qname ?? tr.name, line: tr.qname ?? tr.name, from, to,
 				rate: byDonor
 					? (X, row) => X[slot] * (d != null ? row[d] : 0)
 					: (X) => X[slot],
@@ -221,7 +223,7 @@ export function flowAccount(results, { family = null } = {}) {
 			if (!inFamily(r) || !placeOf.has(r)) continue;
 			const slot = alg.base + off;
 			routes.push({
-				kind: 'in', name: s.qname ?? s.name, from: OUTSIDE, to: placeOf.get(r).key,
+				kind: 'in', name: s.qname ?? s.name, line: s.qname ?? s.name, from: OUTSIDE, to: placeOf.get(r).key,
 				rate: (X) => X[slot],
 			});
 		}
@@ -268,7 +270,16 @@ export function flowAccount(results, { family = null } = {}) {
 		}
 	}
 
-	// --- worked out at every output time, and added up ----------------------
+	return { families, chosen, places, routes, stateByName };
+}
+
+/**
+ * Each route's rate at every output time, a series per route: NaN where the
+ * model gives no number.
+ */
+function ratesOf(results, routes) {
+	const { system, t, y } = results;
+	const T = t.length;
 	const rates = routes.map(() => new Float64Array(T));
 	const needsX = routes.some((r) => r.kind === 'transfer' || r.kind === 'in' || r.kind === 'out');
 	for (let k = 0; k < T; k++) {
@@ -279,6 +290,36 @@ export function flowAccount(results, { family = null } = {}) {
 			rates[j][k] = Number.isFinite(v) ? v : NaN;
 		}
 	}
+	return rates;
+}
+
+/**
+ * The account of one family over a run.
+ *
+ * @param {object} results  a run: `{project, system, t, y}`, y a row per time
+ * @param {object} [opts]
+ * @param {string|null} [opts.family]  the nuclide; the one with the most
+ *   inventory at the start when not given, or the run's only family
+ * @returns {object} `{family, families, t, places, links, held}`: `places` a
+ *   compartment state each, `{key, label, block, series}`; `links` a route
+ *   each, `{kind, name, from, to, cum}`, where `kind` is 'transfer', 'in',
+ *   'out', 'decay', 'ingrowth' or 'other', `from` and `to` a place's key or
+ *   `OUTSIDE`, and `cum` the amount carried from the start to each output time
+ */
+export function flowAccount(results, { family = null } = {}) {
+	const { project } = results;
+	const t = results.t;
+	const y = results.y;
+	const T = t.length;
+	const {
+		families, chosen, places, routes, stateByName,
+	} = familyRoutes(results, family);
+	if (chosen == null) {
+		return { family: null, families: [], t: Array.from(t), places: [], links: [], held: 0 };
+	}
+
+	// --- worked out at every output time, and added up ----------------------
+	const rates = ratesOf(results, routes);
 	const cumulative = (r) => {
 		const out = new Float64Array(T);
 		let total = 0;
@@ -316,8 +357,7 @@ export function flowAccount(results, { family = null } = {}) {
 	}
 	// The inventory's unit: the model's decay unit for a nuclide, a compartment's
 	// own for the family that is not one.
-	const first = stateByName.get(places[0]?.block);
-	const unit = chosen !== UNINDEXED ? (project.decayUnit ?? '') : (first?.block?.unit ?? '');
+	const unit = familyUnit(project, chosen, places, stateByName);
 	// Nor is a place that never held anything and that no route touches.
 	const touched = new Set();
 	for (const l of links) { touched.add(l.from); touched.add(l.to); }
@@ -329,6 +369,108 @@ export function flowAccount(results, { family = null } = {}) {
 		t: Array.from(t),
 		places: kept.map((p) => ({ key: p.key, label: p.label, block: p.block, series: series.get(p.key) })),
 		links,
+	};
+}
+
+/**
+ * What a family is counted in: the model's decay unit for a nuclide, a
+ * compartment's own for the family that is not one.
+ */
+function familyUnit(project, chosen, places, stateByName) {
+	if (chosen !== UNINDEXED) return project.decayUnit ?? '';
+	return stateByName.get(places[0]?.block)?.block?.unit ?? '';
+}
+
+/**
+ * What every block holds of one family and what every line carries of it, at
+ * each output time of a run: the numbers the diagram and the transfer grid
+ * are tinted and weighted by.
+ *
+ * **A block holds** what its states of the family do, added up: a compartment
+ * over its other indices, a set of waste packages its intact and its exposed
+ * inventory, a far-field path the cells this side of its release point. **A
+ * line carries** its routes' rates added up -- a transfer its value times its
+ * donor's inventory, or its value alone where that is an absolute flux, a
+ * source what it delivers -- which is the rate the account above adds up over
+ * time, not the amount. Each is the family's own: a transfer indexed by
+ * something else as well is added up over that.
+ *
+ * A block of another family, or of none, has no series here; nor has a line
+ * that never carries any of this one, which on an assessment is most of them
+ * for most nuclides.
+ *
+ * @param {object} results  a run: `{project, system, t, y}`, y a row per time
+ * @param {object} [opts]
+ * @param {string|null} [opts.family]  the nuclide; the one with the most
+ *   inventory at the start when not given
+ * @returns {object} `{family, families, unit, held, carried}`: `held` a block
+ *   each, `{name, series}`, and `carried` a transfer or source each, the same,
+ *   `name` the qualified name and `series` a value per output time
+ */
+export function heldAndCarried(results, { family = null } = {}) {
+	const { project, system } = results;
+	const layout = system.layout;
+	const space = layout.indexSpace;
+	const y = results.y;
+	const T = results.t.length;
+	const {
+		families, chosen, places, routes, stateByName,
+	} = familyRoutes(results, family);
+	if (chosen == null) return { family: null, families: [], unit: '', held: [], carried: [] };
+
+	// --- what each block holds ----------------------------------------------
+	const held = new Map();
+	const seriesOf = (name) => {
+		if (!held.has(name)) held.set(name, new Float64Array(T));
+		return held.get(name);
+	};
+	// Which state adds to which block's series: read a row at a time, as the
+	// run keeps them.
+	const adds = [];
+	for (const p of places) adds.push([seriesOf(p.owner), p.state]);
+	// A far-field path's cells are not places of the account -- what a path
+	// returns is not a route of it -- but the path holds what they do.
+	for (const s of layout.states) {
+		if (s.kind !== 'farfield') continue;
+		const {
+			nnuc, otherWidth, ncells, listName,
+		} = s.farf;
+		const m = listName ? space.indexNames(listName).indexOf(chosen) : (chosen === UNINDEXED ? 0 : -1);
+		const cells = heldCells(s.block);
+		if (m < 0 || !(cells > 0)) continue;
+		const series = seriesOf(s.name);
+		for (let o = 0; o < otherWidth; o++) {
+			const base = s.base + o * ncells * nnuc;
+			for (let cell = 0; cell < cells; cell++) adds.push([series, base + cell * nnuc + m]);
+		}
+	}
+	for (let k = 0; k < T; k++) {
+		const row = y[k];
+		for (let j = 0; j < adds.length; j++) adds[j][0][k] += row[adds[j][1]];
+	}
+
+	// --- what each line carries ---------------------------------------------
+	// Only the routes that are of a line: decay, ingrowth and what a waste
+	// package does within itself are drawn as no line.
+	const lined = routes.filter((r) => r.line != null);
+	const rates = ratesOf(results, lined);
+	const carried = new Map();
+	lined.forEach((r, j) => {
+		const rate = rates[j];
+		const had = carried.get(r.line);
+		if (!had) { carried.set(r.line, rate); return; }
+		for (let k = 0; k < T; k++) had[k] += rate[k];
+	});
+	const moves = (series) => {
+		for (let k = 0; k < T; k++) if (series[k] !== 0) return true;
+		return false;
+	};
+	return {
+		family: chosen,
+		families,
+		unit: familyUnit(project, chosen, places, stateByName),
+		held: [...held].map(([name, series]) => ({ name, series })),
+		carried: [...carried].filter(([, series]) => moves(series)).map(([name, series]) => ({ name, series })),
 	};
 }
 

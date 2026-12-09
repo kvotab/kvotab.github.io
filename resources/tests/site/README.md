@@ -1893,3 +1893,53 @@ its chips a drag held halfway down leaves the pane where it is, and one held
 near its bottom edge scrolls it to the end; and the page raised nothing and
 opened no page of the browser's own. The test sends Escape only during a drag,
 where the page takes it.
+
+## test-chrome-kompartment-holdings.py
+
+Kompartment's last run shown on the Build diagram and on the Matrix.
+
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-holdings.py    # expect 46/46
+
+**Results**, on the bar over the diagram and beside the grid's zoom, shows the
+last run on the model: each block that holds some of one nuclide is filled by
+how much it holds at one of the run's output times, with the amount under its
+name, and each transfer is drawn as wide as what it carries, or on the grid its
+square coloured (`heldAndCarried` in `kompartment/src/sim/flows.js`,
+`kompartment/src/ui/holdings.js`, `kompartment/src/ui/holdingsbar.js`). A strip
+over the foot of the diagram, and one under the grid's zoom, moves the time,
+plays it and chooses the nuclide and the scale; the two views share all of it.
+With real presses and keys, on the bundled biosphere model, whose numbers at
+the start are the model file's own: nothing is shown until it is asked for;
+asked for with no run, the strip says so with its controls off; after a run it
+opens at the last output time on the nuclide with the most to begin with, the
+four compartments filled and saying an amount in Bq, every other block as it
+was, the four transfers each a weight between the least and the most and no
+influence arrow weighed, and the keys reading up to the most held and the most
+carried over the run and six decades down; at the first output time the
+repository holds what the file starts it with in the deepest colour of the
+theme's ramp, the well holds nothing in the palest, the release is the heaviest
+line and the flushing the lightest, and the block's element is the one that was
+there before the step; Home, End and the arrow keys move the slider and a press
+on the middle of its track goes there; play starts again from the first time
+when it is at the last, a second press pauses it, and a key on the slider takes
+the time over; another nuclide brings its own numbers and keys; the linear
+scale reads from nothing and is kept in this browser; Fit, with the strip up,
+leaves every block clear of it; the grid has a strip of its own at the same
+time, nuclide and scale, its tiles say what the diagram's blocks say, its
+transfers are coloured and say their flux in Bq/year (the release's is the
+leach rate times what the repository's tile says), a step there keeps the
+tile's element and is the diagram's step too, and the strip stays inside its
+panel; an edit of the relative tolerance leaves the picture with a line saying
+it is out of date and what changed, and a new run clears the line and is shown
+at the same time and nuclide; × puts every block, line and tile back as the
+model has them, on both views; the grid's own Results brings it back for both,
+and the canvas menu's Show ▸ the run, on the diagram puts it away again; a
+reload opens with it put away and the scale remembered; and the page raised
+nothing.
+
+Three things about driving it. The nuclide and the scale are chosen by setting
+the list's value and sending its `change`: a list's own menu is the browser's
+and out of a page's reach. The scale is kept in the browser's storage as
+`kompartment.holdingsScale`, which every test of this origin shares, so the
+test takes it away as it starts and as it ends. And the grid's strip is hidden,
+not taken out of its panel, while the run is put away.

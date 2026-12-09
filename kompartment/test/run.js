@@ -19245,6 +19245,455 @@ test('the flows chart’s time axis starts at the first time past zero, of 200,0
 	assert(firstTimePastZero([0, 0]) === 0 && firstTimePastZero([]) === 0);
 });
 
+test('a run on the model: what each block holds and each line carries, by the run’s own numbers', async () => {
+	const F = await import('../src/sim/flows.js');
+	const { readFileSync } = await import('node:fs');
+	const load = (name) => JSON.parse(readFileSync(new URL(`../examples/${name}.json`, import.meta.url), 'utf8'));
+	const named = (list) => new Map(list.map((e) => [e.name, e.series]));
+
+	// Worked by hand. A, in a sub-system, empties into B at 5% a year; a source
+	// feeds B three a year; B loses 2% a year out of the model and one a year,
+	// whatever it holds, to C; and Idle holds nothing, and sends it on.
+	const plain = () => ({
+		name: 'plain', simulation: {
+			start_time: 0, end_time: 20, output_points: 41, spacing: 'linear',
+			solver: 'ndf', rtol: 1e-10, abstol: 1e-13, time_unit: 'year',
+		},
+		systems: ['Near'],
+		compartments: [
+			{ name: 'A', initial: '100', unit: 'Bq', system: 'Near' },
+			{ name: 'B', initial: '0', unit: 'Bq' },
+			{ name: 'C', initial: '0', unit: 'Bq' },
+			{ name: 'Idle', initial: '0', unit: 'Bq' },
+		],
+		transfers: [
+			{ name: 'Leak', from: 'Near.A', to: 'B', rate: '0.05', system: 'Near' },
+			{ name: 'Gone', from: 'B', rate: '0.02' },
+			{ name: 'Fixed', from: 'B', to: 'C', rate: '1', multiply_by_donor: false },
+			{ name: 'Never', from: 'Idle', to: 'C', rate: '0.5' },
+		],
+		inflows: [{ name: 'Feed', to: 'B', rate: '3' }],
+	});
+	const r = run(plain());
+	const got = F.heldAndCarried(r);
+	assert(got.family === 'not by nuclide' && got.unit === 'Bq' && got.families.length === 1
+		&& got.families[0].start === 100, JSON.stringify({ f: got.family, u: got.unit, fs: got.families }));
+	const held = named(got.held);
+	const carried = named(got.carried);
+	// By qualified name, as the diagram and the grid name what they draw. A
+	// compartment that holds nothing is still one, at nothing; a line that
+	// never carries anything is no line here.
+	assert([...held.keys()].join() === 'Near.A,B,C,Idle', [...held.keys()].join());
+	assert([...carried.keys()].sort().join() === 'Feed,Fixed,Gone,Near.Leak', [...carried.keys()].join());
+	const T = r.t.length;
+	for (const series of [...held.values(), ...carried.values()]) {
+		assert(series instanceof Float64Array && series.length === T, 'not a value per output time');
+	}
+	for (let k = 0; k < T; k += 8) {
+		const t = r.t[k];
+		const a = 100 * Math.exp(-0.05 * t);
+		// B' = 0.05 A + 3 - 0.02 B - 1, from nothing.
+		const b = -(500 / 3) * Math.exp(-0.05 * t) + 100 + (200 / 3) * Math.exp(-0.02 * t);
+		close(held.get('Near.A')[k], a, 1e-7, `A at ${t}`);
+		if (k) close(held.get('B')[k], b, 1e-7, `B at ${t}`);
+		close(held.get('C')[k], t, 1e-7, `C at ${t}`);
+		assert(held.get('Idle')[k] === 0, 'Idle holds something');
+		// A transfer carries its rate times what its donor holds...
+		close(carried.get('Near.Leak')[k], 0.05 * a, 1e-7, `Leak at ${t}`);
+		if (k) close(carried.get('Gone')[k], 0.02 * b, 1e-7, `Gone at ${t}`);
+		// ...or its value, where that is the flux itself; a source, what it delivers.
+		assert(carried.get('Fixed')[k] === 1 && carried.get('Feed')[k] === 3, 'an absolute flux or a source is not its value');
+	}
+	// A line between blocks indexed by something besides is one line: what it
+	// carries for each index, added up, as its block is what it holds for each.
+	const wide = run({
+		name: 'wide', simulation: plain().simulation,
+		index_lists: [{ name: 'Object', indices: ['Lake', 'Mire'] }],
+		parameters: [{ name: 'k', index_lists: ['Object'], value: 0.05, entries: [{ index: { Object: 'Mire' }, value: 0.2 }] }],
+		compartments: [
+			{ name: 'A', index_lists: ['Object'], unit: 'Bq', initial: '100', entries: [{ index: { Object: 'Mire' }, initial: '40' }] },
+			{ name: 'B', unit: 'Bq', initial: '0' },
+		],
+		transfers: [{ name: 'T', from: 'A', to: 'B', index_lists: ['Object'], sum_extra_indices: true, rate: 'k' }],
+	});
+	const both = F.heldAndCarried(wide);
+	assert(both.held.map((e) => e.name).join() === 'A,B' && both.carried.map((e) => e.name).join() === 'T', JSON.stringify([both.held.map((e) => e.name), both.carried.map((e) => e.name)]));
+	for (let k = 0; k < wide.t.length; k += 8) {
+		const t = wide.t[k];
+		const lake = 100 * Math.exp(-0.05 * t);
+		const mire = 40 * Math.exp(-0.2 * t);
+		close(named(both.held).get('A')[k], lake + mire, 1e-7, `A over its objects at ${t}`);
+		if (k) close(named(both.held).get('B')[k], 140 - lake - mire, 1e-7, `B at ${t}`);
+		close(named(both.carried).get('T')[k], 0.05 * lake + 0.2 * mire, 1e-7, `T over its objects at ${t}`);
+	}
+	// A nuclide the model has not got is answered for the one with the most,
+	// as the account is; a run with no compartment with nothing at all.
+	assert(F.heldAndCarried(r, { family: 'nonsense' }).family === 'not by nuclide', 'an unknown nuclide');
+	const none = F.heldAndCarried(run({
+		name: 'none', simulation: plain().simulation,
+		parameters: [{ name: 'k', value: '1' }], expressions: [{ name: 'E', equation: '2*k' }],
+	}));
+	assert(none.family === null && !none.held.length && !none.carried.length && !none.families.length, JSON.stringify(none));
+
+	// The bundled models, against two readings that are not this one: the
+	// mass-balance audit, which the solver integrates, for what the blocks
+	// hold between them at the start and at the end; and the account of Where
+	// it goes for each line, whose amount is its rate here added up over the
+	// run by the trapezium rule.
+	const against = (name, family = null) => {
+		const raw = load(name);
+		raw.simulation.mass_balance = true;
+		const res = run(raw);
+		const hc = F.heldAndCarried(res, { family });
+		const last = res.t.length - 1;
+		const fam = res.massBalance().families.find((f) => f.name === hc.family).final;
+		const scale = fam.start + fam.in + fam.ingrowth;
+		// A far-field path is outside the audit: what goes into it has left.
+		const paths = new Set(res.system.layout.states.filter((st) => st.kind === 'farfield').map((st) => st.name));
+		let now = 0;
+		let start = 0;
+		for (const e of hc.held) {
+			if (paths.has(e.name)) continue;
+			now += e.series[last];
+			start += e.series[0];
+		}
+		assert(Math.abs(now - fam.inventory) <= 1e-9 * scale, `${name} ${hc.family}: the blocks hold ${now}, the audit ${fam.inventory}`);
+		assert(Math.abs(start - fam.start) <= 1e-9 * scale, `${name} ${hc.family}: ${start} at the start, the audit ${fam.start}`);
+		const rows = F.accountAt(F.flowAccount(res, { family: hc.family }), last).routes;
+		const amounts = new Map();
+		for (const c of hc.carried) {
+			let amount = 0;
+			for (let k = 1; k <= last; k++) amount += 0.5 * (c.series[k] + c.series[k - 1]) * (res.t[k] - res.t[k - 1]);
+			const mine = rows.filter((l) => l.name === c.name && ['transfer', 'in', 'out'].includes(l.kind));
+			assert(mine.length, `${name}: the account has no row for the line ${c.name}`);
+			close(amount, mine.reduce((sum, l) => sum + l.amount, 0), 1e-9, `${name} ${hc.family}: what ${c.name} carried`);
+			amounts.set(c.name, amount);
+		}
+		return { hc, res, paths, last, amounts, held: named(hc.held) };
+	};
+	const bio = against('biosphere');
+	assert(bio.hc.family === 'Tc-99' && bio.hc.unit === 'Bq' && bio.hc.families.length === 4, bio.hc.family);
+	assert([...bio.held.keys()].join() === 'Repository,Geosphere,Soil,Well', [...bio.held.keys()].join());
+	assert([...bio.amounts.keys()].join() === 'Release,Migration,Leaching,Flushing', [...bio.amounts.keys()].join());
+	against('biosphere', 'I-129');
+	// A daughter that grows in, and a parent's compartment with no line at all.
+	against('decay-chain', 'Am-241');
+	// Indexed by nuclide and by landscape object: a block is one series, the
+	// objects added up, which is what its columns of the run come to.
+	const land = against('landscape');
+	for (const [block, objects] of [['Regolith', 3], ['Water', 3], ['Downstream', 1]]) {
+		const cols = land.res.outputs().filter((o) => o.block === block && o.label.includes(land.hc.family));
+		assert(cols.length === objects, `${block} has ${cols.length} columns of ${land.hc.family}`);
+		const sum = cols.map((o) => land.res.series(o)).reduce((acc, col) => acc + col[land.last], 0);
+		close(land.held.get(block)[land.last], sum, 1e-12, `${block} over its objects`);
+	}
+	// Waste packages: one block for the intact and the exposed inventory, which
+	// at the start is everything there is.
+	const waste = against('waste-packages', 'Ni-59');
+	assert(waste.held.has('Canisters') && ![...waste.held.keys()].some((n) => /intact|exposed/.test(n)), [...waste.held.keys()].join());
+	const all = [...waste.held.values()].reduce((sum, series) => sum + series[0], 0);
+	assert(waste.held.get('Canisters')[0] > 0 && waste.held.get('Canisters')[0] === all, 'the packages do not start with the inventory');
+	// A far-field path holds what has gone into it and not come out, less what
+	// decayed on the way -- of U-238 in a million years, a part in ten thousand.
+	const far = against('farfield');
+	assert(far.hc.family === 'U-238' && far.paths.has('Rock') && far.held.has('Rock'), `${far.hc.family}: ${[...far.held.keys()].join()}`);
+	const inRock = far.held.get('Rock')[far.last];
+	const net = far.amounts.get('Leach') - far.amounts.get('Release');
+	assert(inRock > 0 && Math.abs(inRock - net) <= 2e-3 * far.amounts.get('Leach'), `the path holds ${inRock}; ${net} went in and has not come out`);
+
+	// Asked of the worker that holds the run, for the run on show: answered
+	// under the question's own number, the series handed over and not copied.
+	const harness = await simWorker();
+	const [ran, answer, stale] = await harness.alone(async (ask) => [
+		await ask({ type: 'run', id: 93101, project: plain() }),
+		await ask({ type: 'holdings', id: 93101, seq: 7, family: null }),
+		await ask({ type: 'holdings', id: 93100, seq: 8, family: null }),
+	]);
+	assert(ran.some((m) => m.type === 'done'), JSON.stringify(ran.filter((m) => m.type === 'error')));
+	const reply = answer.find((m) => m.type === 'holdings');
+	assert(reply?.ok === true && reply.seq === 7 && reply.holdings.family === 'not by nuclide', JSON.stringify(answer.map((m) => m.type)));
+	const theirs = named(reply.holdings.held);
+	for (const [name, series] of held) {
+		assert(theirs.has(name) && Array.from(theirs.get(name)).every((v, k) => Math.abs(v - series[k]) <= 1e-6 * (1 + Math.abs(series[k]))),
+			`the worker’s ${name} is not the run’s`);
+	}
+	// A question about a run it no longer holds is refused in words.
+	const no = stale.find((m) => m.type === 'holdings');
+	assert(no?.ok === false && no.seq === 8 && /no longer held/.test(no.message), JSON.stringify(stale));
+	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
+	assert(/if \(msg\.type === 'holdings'\) \{[\s\S]*?const held = await materialize\(last\);\n\t\t\tconst holdings = heldAndCarried\(held, \{ family: msg\.family \?\? null \}\);/.test(worker),
+		'a run an engine holds is not brought over before it is read');
+	assert(/const buffers = \[\.\.\.holdings\.held, \.\.\.holdings\.carried\]\.map\(\(e\) => e\.series\.buffer\);\n\t\t\tself\.postMessage\(\{ type: 'holdings', id: msg\.id, seq: msg\.seq \?\? null, ok: true, holdings \}, buffers\);/.test(worker),
+		'the series are copied to the page rather than handed over');
+});
+
+test('a run on the model: the scale a view reads on, and the colour and the weight a place on it is drawn in', async () => {
+	const H = await import('../src/ui/holdings.js');
+	const { readFileSync } = await import('node:fs');
+
+	// --- the scale -----------------------------------------------------------
+	// Up to the most the view shows; logarithmic over so many decades below
+	// it, six unless another is asked for, or from nothing.
+	assert(H.DEFAULT_SCALE === 'log6' && H.scaleKind('nonsense').id === 'log6' && H.scaleKind(null).id === 'log6'
+		&& H.scaleKind('linear').decades === null, 'the default scale');
+	assert(H.SCALES.map((sc) => sc.id).join() === 'linear,log3,log6,log9,log12', H.SCALES.map((sc) => sc.id).join());
+	const log = H.scaleFor(1e9, 'log6');
+	assert(log.log && log.top === 1e9 && Math.abs(log.floor - 1e3) < 1e-9 && !log.empty, JSON.stringify(log));
+	close(H.positionOn(log, 1e6), 0.5, 1e-12, 'a thousandth of the most, on six decades');
+	close(H.positionOn(log, 1e8), 5 / 6, 1e-12, 'a tenth of the most');
+	// At the foot or under it, at the top or over it, and by size: a flux
+	// against its arrow weighs what it carries.
+	assert(H.positionOn(log, 1e3) === 0 && H.positionOn(log, 5) === 0 && H.positionOn(log, 0) === 0
+		&& H.positionOn(log, 1e9) === 1 && H.positionOn(log, 1e12) === 1, 'the ends of a log scale');
+	assert(H.positionOn(log, -1e6) === H.positionOn(log, 1e6), 'a negative value is placed by its sign');
+	// Not a number is no value, which is not the same as none held.
+	assert(H.positionOn(log, NaN) === null && H.positionOn(log, undefined) === null, 'not a number is placed');
+	const lin = H.scaleFor(200, 'linear');
+	assert(!lin.log && lin.floor === 0 && H.positionOn(lin, 50) === 0.25 && H.positionOn(lin, 400) === 1 && H.positionOn(lin, 0) === 0,
+		JSON.stringify(lin));
+	// Nothing above zero to read against: everything is at the foot.
+	for (const top of [0, -3, NaN, Infinity]) {
+		const empty = H.scaleFor(top, 'log6');
+		assert(empty.empty && H.positionOn(empty, 5) === 0, `a scale up to ${top}`);
+	}
+
+	// --- the colours ---------------------------------------------------------
+	// The stylesheet's five, light and dark, joined in 64 even steps; the
+	// built-in ramp is the light one, for a page whose stylesheet is not read.
+	const css = readFileSync(new URL('../css/app.css', import.meta.url), 'utf8');
+	const tokens = [...css.matchAll(/--held-1: (#[0-9a-f]{6});\n\t+--held-2: (#[0-9a-f]{6});\n\t+--held-3: (#[0-9a-f]{6});\n\t+--held-4: (#[0-9a-f]{6});\n\t+--held-5: (#[0-9a-f]{6});/g)]
+		.map((m) => m.slice(1));
+	// Light once; dark twice, for the system's choice and for the page's.
+	assert(tokens.length === 3 && tokens[1].join() === tokens[2].join() && tokens[0].join() !== tokens[1].join(),
+		`${tokens.length} sets of --held colours`);
+	assert(tokens[0].join() === H.RAMP_STOPS.join(), 'the built-in ramp is not the stylesheet’s');
+	// OKLab, by Ottosson's matrices, written out here to check the module's own against.
+	const oklab = (hex) => {
+		const [r, g, b] = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255)
+			.map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+		const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+		const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+		const c = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+		return [0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * c,
+			1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * c,
+			0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * c];
+	};
+	for (const [stops, deepens] of [[tokens[0], true], [tokens[1], false]]) {
+		const ramp = H.rampOf(stops);
+		assert(ramp.length === 65 && ramp[0].fill === stops[0] && ramp[64].fill === stops[4] && ramp[32].fill === stops[2],
+			`${ramp.length} steps from ${ramp[0].fill} to ${ramp[64].fill}`);
+		// One hue, one direction: the least next to the page and every step
+		// further from it -- darker on a light page, lighter on a dark one --
+		// so that more is never drawn as less.
+		const lum = ramp.map((step) => relativeLuminance(step.fill));
+		for (let i = 1; i < lum.length; i++) {
+			assert(deepens ? lum[i] <= lum[i - 1] + 1e-12 : lum[i] >= lum[i - 1] - 1e-12, `step ${i} turns back`);
+		}
+		assert(deepens ? lum[0] > 0.8 && lum[64] < 0.06 : lum[0] < 0.03 && lum[64] > 0.7, `${lum[0]} to ${lum[64]}`);
+		// What is written on a step reads on it: the name and the amount.
+		const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+		const flat = (ink, fill) => {
+			// An ink is a colour or a see-through black or white over the fill.
+			const m = /^rgba?\((\d+), ?(\d+), ?(\d+)(?:, ?([\d.]+))?\)$/.exec(ink);
+			if (!m) return relativeLuminance(ink);
+			const al = m[4] == null ? 1 : Number(m[4]);
+			const under = [1, 3, 5].map((at) => parseInt(fill.slice(at, at + 2), 16));
+			const mixed = [1, 2, 3].map((at, j) => Math.round(Number(m[at]) * al + under[j] * (1 - al)));
+			return relativeLuminance(`#${mixed.map((c) => c.toString(16).padStart(2, '0')).join('')}`);
+		};
+		// The better of the two inks on every step. The least either manages
+		// is where they cross, a mid blue, at 4.45 to 1: no ink does better there.
+		for (const step of ramp) {
+			const on = relativeLuminance(step.fill);
+			const name = contrast(flat(step.strong, step.fill), on);
+			assert(name >= 4.4 && name >= Math.min(contrast(1, on), contrast(relativeLuminance('#0b0b0b'), on)), `a name on ${step.fill}: ${name}`);
+			assert(contrast(flat(step.dim, step.fill), on) >= 3, `an amount on ${step.fill}`);
+		}
+		// Evenly between two of the five, where equal steps look equal: half
+		// way from one to the next is their mean in OKLab, to a colour's rounding.
+		for (let seg = 0; seg < 4; seg++) {
+			const [from, to, mid] = [stops[seg], stops[seg + 1], ramp[seg * 16 + 8].fill].map(oklab);
+			const off = Math.hypot(...mid.map((c, j) => c - (from[j] + to[j]) / 2));
+			assert(off < 0.006 && Math.hypot(...from.map((c, j) => c - to[j])) > 0.05, `half way from ${stops[seg]} to ${stops[seg + 1]} is ${off} off`);
+		}
+		assert(H.tintAt(ramp, 0) === ramp[0] && H.tintAt(ramp, 1) === ramp[64] && H.tintAt(ramp, 0.5) === ramp[32]
+			&& H.tintAt(ramp, -2) === ramp[0] && H.tintAt(ramp, 7) === ramp[64], 'a place on the scale is not its step');
+		const key = H.rampGradient(ramp, 4);
+		assert(key === `linear-gradient(to right, ${[0, 16, 32, 48, 64].map((i) => ramp[i].fill).join(', ')})`, key);
+	}
+	// What is no colour is left out, and fewer than two is the built-in ramp.
+	assert(H.rampOf(['', 'nonsense', '#fff'])[0].fill === H.RAMP_STOPS[0] && H.rampOf(null)[64].fill === H.RAMP_STOPS[4], 'no ramp to fall back on');
+	assert(H.rampOf(['#000', 'red', '#ffffff'])[0].fill === '#000000' && H.rampOf(['#000', 'red', '#ffffff'])[64].fill === '#ffffff', 'a short hex colour');
+
+	// --- the weight ----------------------------------------------------------
+	// From thinner than a line is drawn by default to the heaviest it can be
+	// given by hand, and never thinner for more.
+	assert(H.LINE_MIN === 0.8 && H.LINE_MAX === 4 && H.weightAt(0) === 0.8 && H.weightAt(1) === 4
+		&& H.weightAt(-1) === 0.8 && H.weightAt(3) === 4 && H.weightAt(0.5) === 2.4, 'a line’s weight');
+	for (let i = 1; i <= 20; i++) assert(H.weightAt(i / 20) > H.weightAt((i - 1) / 20), 'more is drawn no heavier');
+
+	// --- what stands for what -------------------------------------------------
+	const reply = {
+		family: 'Cs-137', unit: 'Bq',
+		families: [{ name: 'Sr-90', start: 5 }, { name: 'Cs-137', start: 50 }, { name: 'Am-241', start: 5 }],
+		held: [
+			{ name: 'Top', series: Float64Array.of(1, 2, 3) },
+			{ name: 'Near.A', series: Float64Array.of(10, 20, 30) },
+			{ name: 'Near.Vault.B', series: Float64Array.of(100, 200, -300) },
+			{ name: 'Nearby.C', series: Float64Array.of(1000, 2000, 3000) },
+		],
+		carried: [
+			{ name: 'Near.T', series: Float64Array.of(1, NaN, 4) },
+			{ name: 'U', series: Float64Array.of(2, 2, Infinity) },
+		],
+	};
+	const h = H.readHoldings(reply);
+	assert(h.family === 'Cs-137' && h.unit === 'Bq' && h.times === 3 && h.held.size === 4 && h.carried.size === 2, JSON.stringify([h.family, h.times]));
+	// The most to begin with first; alike, by name.
+	assert(h.families.map((f) => f.name).join() === 'Cs-137,Am-241,Sr-90', h.families.map((f) => f.name).join());
+	// A sub-system is everything in it, however deep, and not a neighbour
+	// whose name starts as its own does.
+	assert(Array.from(H.heldUnder(h, 'Near')).join() === '110,220,-270', Array.from(H.heldUnder(h, 'Near')).join());
+	assert(H.heldUnder(h, 'Near.Vault') === h.held.get('Near.Vault.B'), 'one block’s series is added up again');
+	assert(H.heldUnder(h, 'Near') === H.heldUnder(h, 'Near') && H.heldUnder(h, 'Far') === null && H.heldUnder(h, 'Top') === null, 'a sub-system’s sum');
+	// A folded group: its blocks and its sub-systems, whatever of them hold any.
+	assert(Array.from(H.heldBy(h, ['Top', 'Gone'], ['Near.Vault', 'Far'])).join() === '101,202,-297', 'a group’s sum');
+	assert(H.heldBy(h, ['Gone'], ['Far']) === null && H.heldBy(h, ['Top']) === h.held.get('Top'), 'a group of nothing');
+	// Several fluxes across a folded edge, between them.
+	assert(H.carriedBy(h, ['Near.T', 'U', 'Gone'])[0] === 3 && H.carriedBy(h, ['Gone']) === null, 'what a square carries');
+	// The most over the run, by size; what is not a number, or has no end, is no peak.
+	assert(H.peakOf(h, h.held.get('Near.Vault.B')) === 300 && H.peakOf(h, h.carried.get('Near.T')) === 4
+		&& H.peakOf(h, h.carried.get('U')) === 2 && H.peakOf(h, null) === 0, 'the most a series comes to');
+	const blank = H.readHoldings(null);
+	assert(blank.family === null && blank.times === 0 && !blank.held.size && !blank.families.length, 'nothing read as something');
+
+	// --- the words -----------------------------------------------------------
+	assert(H.amountText(1234567890, 'Bq') === '1.235e9 Bq' && H.amountText(0, 'Bq') === '0 Bq' && H.amountText(12.5) === '12.5',
+		[H.amountText(1234567890, 'Bq'), H.amountText(0, 'Bq'), H.amountText(12.5)].join(' | '));
+	assert(H.amountText(NaN, 'Bq') === '—' && H.amountText(Infinity) === 'infinite' && H.amountText(-Infinity) === 'minus infinity', 'what is no amount');
+	assert(H.rateUnit('Bq', 'year') === 'Bq/year' && H.rateUnit('', 'year') === '1/year' && H.rateUnit('mol', '') === 'mol/time', 'a flux’s unit');
+});
+
+test('a run on the model: one switch for the diagram and the grid, a strip each, and nothing drawn again for a step of the time', async () => {
+	const { readFileSync } = await import('node:fs');
+	const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+	const app = read('src/ui/app.js');
+	const graph = read('src/ui/graph.js');
+	const matrix = read('src/ui/matrix.js');
+	const bar = read('src/ui/canvasbar.js');
+	const strip = read('src/ui/holdingsbar.js');
+	const css = read('css/app.css');
+	// A function's body, and a method's: each up to the brace that closes it.
+	const fn = (text, name) => new RegExp(`\\n(?:export )?function ${name}\\(.*\\) \\{\\n([\\s\\S]*?)\\n\\}\\n`).exec(text)?.[1] ?? '';
+	const method = (text, name) => new RegExp(`\\n\\t${name}\\(.*\\) \\{\\n([\\s\\S]*?)\\n\\t\\}\\n`).exec(text)?.[1] ?? '';
+
+	// --- the page: one state, asked of whoever holds the run ------------------
+	// The switch is this session's: a model opens with the run put away, since
+	// showing it is a pass over the run after every run.
+	assert(/const holdings = \{\n\ton: false,\n\tfamily: null,\n\tk: null,\n\tscale: scaleKind\(storedText\(HOLDINGS_SCALE_KEY\)\)\.id,/.test(app),
+		'the switch, the nuclide or the time is kept somewhere, or the scale is not');
+	const ask = fn(app, 'askHoldings');
+	assert(/ensureWorker\(\)\.postMessage\(\{ type: 'holdings', id: runId, seq, family \}\);/.test(ask), 'the worker that holds the run is not asked');
+	assert(/if \(r\.local\) \{[\s\S]*?heldAndCarried\(r\.local\.results, \{ family \}\)/.test(ask), 'a run in this thread is not read here');
+	assert(/if \(!r\.local && \(!worker \|\| r\.detached\)\) \{\n\t\tholdings\.data = null;\n\t\tholdings\.error = /.test(ask), 'a run nobody holds is asked for');
+	// The answer to the latest question about the run on show, and no other.
+	const accept = fn(app, 'acceptHoldings');
+	assert(/if \(m\.seq !== holdings\.seq \|\| !r \|\| m\.id !== r\.runId\) return;/.test(accept), 'an old answer is drawn');
+	assert(/holdings\.data = Object\.assign\(readHoldings\(m\.holdings\), \{ t: r\.t \}\);/.test(accept), 'the numbers are kept without their run’s times');
+	assert(/if \(m\.type === 'holdings'\) \{ acceptHoldings\(m\); return; \}/.test(app) && /\|\| m\.type === 'holdings'\n/.test(app),
+		'the worker’s answer does not reach the page');
+	// A new run is asked about as it arrives, the one before it left in view
+	// until then; a run that is gone takes its picture with it; and one that
+	// is out of date stays, with what has changed.
+	assert(/\tif \(holdings\.on\) askHoldings\(\);\n/.test(fn(app, 'acceptResults')), 'a new run is not shown');
+	assert(/^\trestateHoldings\(\);\n/.test(fn(app, 'renderStaleness')), 'the run on the model is not kept in line with the results');
+	assert(/if \(!state\.results && \(holdings\.data \|\| holdings\.pending\)\) \{\n\t\tholdings\.data = null;/.test(fn(app, 'restateHoldings')), 'a run that is gone stays drawn');
+	const note = fn(app, 'holdingsNote');
+	assert(/if \(!resultsAreStale\(\)\) return null;/.test(note) && /const changes = resultChanges\(\);\n\tconst moving = changes\?\.filter\(\(c\) => c\.numeric\) \?\? \[\];\n\tif \(changes && !moving\.length\) return null;/.test(note)
+		&& /changeText\(moving\[0\]\)/.test(note), 'an out-of-date run does not say what changed, or says it of an edit that moves no number');
+	// Put away, the numbers go: the next run would leave them another run's.
+	assert(/if \(!holdings\.on\) \{\n\t\tholdings\.seq \+= 1;\n\t\tholdings\.pending = false;\n\t\tholdings\.error = null;\n\t\tholdings\.data = null;\n\t\tplayHoldings\(false\);/.test(fn(app, 'showHoldings')),
+		'a run put away keeps its numbers');
+	// Both views are told, the grid only while it is up; a step of the time
+	// paints the grid where it is and another run draws it again.
+	assert(/const shown = holdingsShown\(\);\n\tgraph\?\.setHoldings\(shown\);\n\tif \(state\.tab === 'matrix'\) paintMatrixHoldings\(shown\);/.test(fn(app, 'renderHoldings')), 'one of the views is not told');
+	assert(/if \(matrixPainted\.on !== !!shown \|\| matrixPainted\.holdings !== \(shown\?\.holdings \?\? null\)\) \{\n\t\tdrawMatrix\(\);\n\t\treturn;\n\t\}/.test(fn(app, 'paintMatrixHoldings')),
+		'the grid is drawn again for a step of the time, or not for another run');
+	// Played in at most so many steps, and a hand on the slider stops it.
+	assert(/const stride = Math\.max\(1, Math\.ceil\(h\.times \/ PLAY_STEPS\)\);/.test(fn(app, 'playHoldings')) && /const PLAY_STEPS = 240;/.test(app), 'a long run is played a time at a time');
+	assert(/if \(holdings\.playing\) playHoldings\(false\);\n\t\tholdings\.k = k >= h\.times - 1 \? null : Math\.max\(0, k\);/.test(app), 'the slider does not take the time over');
+	// The colours are the theme's, read again when it changes.
+	assert(/holdings\.ramp = rampOf\(\[1, 2, 3, 4, 5\]\.map\(\(i\) => token\(`--held-\$\{i\}`, ''\)\)\);/.test(app)
+		&& /\tholdings\.ramp = null;\n\tif \(holdings\.on\) renderHoldings\(\);/.test(app), 'the tints do not follow the theme');
+	assert(/holdings: holdingsHooks,/.test(app) && /matrixStrip = new HoldingsBar\(holdingsHooks, \{ lines: 'tint' \}\);/.test(app), 'the two strips do not share their controls');
+
+	// --- the diagram -----------------------------------------------------------
+	assert(/this\.strip = new HoldingsBar\(hooks\.holdings \?\? \{\}\);\n\t\tcontainer\.append\(this\.strip\.el\);/.test(graph), 'the diagram has no strip');
+	// The map's element first, the strip's next: the stylesheet keeps the
+	// strip clear of the map by that.
+	assert(graph.indexOf('container.append(this.map.el);') > 0 && graph.indexOf('container.append(this.map.el);') < graph.indexOf('container.append(this.strip.el);'),
+		'the strip is not the element after the map');
+	assert(/\n\.canvas-map:not\(\[hidden\]\) \+ \.holdings-bar \{ max-width: calc\(100% - 32px - min\(268px, 25% \+ 8px\)\); \}/.test(css), 'the strip runs under the map');
+	const set = method(graph, 'setHoldings');
+	assert(/const same = !!was && !!shown && was\.holdings === shown\.holdings\n\t\t\t&& was\.scale === shown\.scale && was\.ramp === shown\.ramp;\n\t\tif \(same\) this\._applyHoldings\(\);\n\t\telse if \(this\.project && \(was\?\.holdings \|\| shown\?\.holdings\)\) this\.render\(\);/.test(set),
+		'a step of the time draws the diagram again, or another nuclide does not');
+	// A drawing starts from no plan, paints what it drew -- what is out of the
+	// document too, so that what scrolling brings in is already painted -- and
+	// a drag paints what it draws again.
+	const render = /\n\trender\(\) \{([\s\S]*?)\n\t\}\n/.exec(graph)?.[1] ?? '';
+	assert(/this\._heldPlan = null;/.test(render) && /this\._applyHoldings\(\);/.test(render) && /if \(this\._held\) this\._syncStrip\(\);/.test(render), 'a drawing keeps the last one’s plan, or is not painted');
+	assert(/if \(this\._held\) for \(const el of fresh\) this\._paintHeld\(kind, el\);/.test(graph), 'what a drag draws again loses its tint');
+	assert(/for \(const it of this\._drawn\?\.\[kind\]\?\.items \?\? \[\]\) this\._paintHeld\(kind, it\.el\);/.test(method(graph, '_applyHoldings')), 'only what is in the document is painted');
+	const paint = method(graph, '_paintHeld');
+	// A line's weight goes where its own width does, so the rules that draw a
+	// line -- and their quarter widths far out -- are the ones there were.
+	assert(/parts\.line\?\.style\.setProperty\('--edge-own-width', weight\);/.test(paint) && !/stroke-width/.test(paint), 'a line is weighed by a rule of its own');
+	assert(!/\.holdings|is-held|gnode-held/.test(css.replace(/\.holdings-[a-z]+/g, '')), 'the run is drawn by a class on the diagram');
+	// The dotted arrows of what reads what are not flows.
+	assert(/if \(kind !== 'edge' \|\| !el\.dataset\?\.edge \|\| el\.dataset\.influence \|\| !el\.classList\?\.contains\('gedge'\)\) return;/.test(paint), 'an influence arrow is weighed');
+	// Written only where it differs: a run played is this for every element at every step.
+	assert(/if \(parts\.fill !== tint\.fill\) \{/.test(paint) && /if \(parts\.weight === weight\) return;/.test(paint) && /if \(parts\.sub && parts\.text !== text\) \{/.test(paint),
+		'every step writes every element');
+	// A sub-system by what is under it, a folded group by what is in it, deep.
+	const series = method(graph, '_heldSeries');
+	assert(/if \(n\.kind === 'system'\) return heldUnder\(h, n\.name\);/.test(series) && /\{ deep: true \}\);\n\t\t\treturn heldBy\(h, inside\.blocks, inside\.systems\);/.test(series), 'a sub-system or a group is not what it holds');
+	// A fit leaves the strip clear, as it does the bar.
+	assert(/const foot = Math\.min\(this\.strip\?\.inset\(\) \?\? 0, \(r\.height - top\) \/ 2\);\n\t\treturn \{ w: r\.width, h: r\.height - top - foot, top \};/.test(method(graph, '_seen')), 'a fitted diagram runs under the strip');
+	// The switch: on the bar, lit while on, and on the canvas menu's Show.
+	assert(/this\.run = this\.button\('Results', 'Show the run on the diagram', \(\) => g\.hooks\.holdings\?\.onToggle\?\.\(\), \{/.test(bar)
+		&& /this\.run\.setAttribute\('aria-pressed', String\(!!g\._held\)\);/.test(bar), 'the bar has no switch for it, or one that does not say whether it is on');
+	assert(/label: 'the run, on the diagram',\n[\s\S]{0,200}?checked: \(\) => !!this\._held,\n\t+onPick: \(\) => this\.hooks\.holdings\?\.onToggle\?\.\(\),/.test(graph), 'the canvas menu’s Show has no switch for it');
+
+	// --- the grid ----------------------------------------------------------------
+	assert(/host\.append\(zoomBar\(host\), \.\.\.\(opts\.strip \? \[opts\.strip\] : \[\]\), sheet\);/.test(matrix), 'the grid’s strip is not between the zoom and the grid');
+	assert(/run\.setAttribute\('aria-pressed', String\(!!views\.get\(host\)\?\.runShown\)\);/.test(matrix) && /onShowRun: \(\) => showHoldings\(\),/.test(app), 'the grid has no switch for it');
+	const plan = fn(matrix, 'planHoldings');
+	assert(/if \(btn\.classList\.contains\('matrix-group'\)\) \{[\s\S]*?\{ deep: true \}\);\n\t\t\tseries = heldBy\(h, inside\.blocks, inside\.systems\);\n\t\t\} else if \(btn\.classList\.contains\('matrix-system'\)\) \{\n\t\t\tseries = heldUnder\(h, name\);/.test(plan),
+		'a folded tile is not what it holds');
+	// A square of several fluxes across a folded edge is what they carry between them.
+	assert(/const names = btn\.dataset\.name != null \? \[btn\.dataset\.name\]\n\t\t\t: \(btn\.closest\('\.matrix-pair'\)\?\.dataset\.names \?\? ''\)\.split\('\\u0000'\)\.filter\(Boolean\);\n\t\tconst series = carriedBy\(h, names\);/.test(plan),
+		'a square of several fluxes is not their sum');
+	assert(/held: scaleFor\(most, scale\),\n\t\tcarried: scaleFor\(mostCarried, scale\),/.test(plan), 'the grid is not read against the most it shows');
+	// A block's tile says what it holds, under its name; an unfolded sub-system's does not.
+	const line = fn(matrix, 'heldLine');
+	assert(/if \(btn\.classList\.contains\('is-open'\)\) return null;/.test(line) && /label\.appendChild\(el\('span', \{ className: 'matrix-held' \}\)\)/.test(line), 'a tile does not say what it holds');
+	assert(/\n\.matrix-held \{[^}]*color: var\(--matrix-ink-dim, var\(--text-muted\)\);/.test(css), 'an amount on a painted tile is not inked from its fill');
+	// Fit leaves the strip clear.
+	assert(/const strip = host\.querySelector\(':scope > \.holdings-bar'\)\?\.getBoundingClientRect\(\)\.height \?\? 0;/.test(fn(matrix, 'fitZoom')), 'a fitted grid runs under the strip');
+
+	// --- the strip ---------------------------------------------------------------
+	// The lists are filled when what they are filled from changes, not at every step.
+	assert(/if \(this\.filled\.families !== h\.families\) \{/.test(strip) && /if \(this\.said === said && this\.saidRamp === s\.ramp\) return;/.test(strip), 'a step of the time fills the lists and the keys again');
+	// The slider is over the output times by their order.
+	assert(/type: 'range', className: 'holdings-time', min: '0', max: '0', step: '1', value: '0',/.test(strip) && /this\.range\.max = String\(h\.times - 1\);/.test(strip), 'the slider is not over the output times');
+	// What it has to say is under its (i), not on tooltips over the keys.
+	assert(/infoButton\('panel:holdings', \(\) => panelTopic\('holdings'\)\)/.test(strip) && !/holdings-key',\s*title:/.test(strip) && !/className: 'holdings-key', title:/.test(strip), 'the keys carry tooltips');
+	// On the grid its width is said in pixels, a frame after the panel's size
+	// is reported: written in the observer's own turn, the browser raises an
+	// error on the window.
+	assert(/new ResizeObserver\(\(\) => \{\n\t\t\tif \(owed\) return;\n\t\t\towed = requestAnimationFrame\(\(\) => \{/.test(app), 'the strip’s width is written while sizes are being reported');
+});
+
 test('the Jacobian check says what it could not judge, and stays affordable', async () => {
 	const { checkJacobian, MANY_COLUMNS } = await import('../src/sim/jaccheck.js');
 	const { readFileSync } = await import('node:fs');
@@ -45905,7 +46354,7 @@ test('every (i) outside the Simulation section has something to say, and its lin
 			assert(!/\*[^*\s][^*]*\*/.test(prose), `${where}: italics the panel cannot show, in ${x}`);
 		}
 	};
-	for (const key of ['model', 'simulation', 'tree', 'information', 'indexlists', 'json', 'canvasbar']) {
+	for (const key of ['model', 'simulation', 'tree', 'information', 'indexlists', 'json', 'canvasbar', 'holdings']) {
 		for (const ctx of [{}, { systems: true, sample: true, picking: true }]) check(`panel:${key}`, panelTopic(key, ctx));
 	}
 	// The tree's says what is above it only when it is there.

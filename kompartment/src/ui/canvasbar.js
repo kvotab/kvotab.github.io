@@ -3,7 +3,8 @@
  *
  * Everything the Build panel can do is on the canvas's right-click menu, and
  * stays there. The bar puts what is reached for most a click away from it:
- * the blocks a model is mostly made of, what the diagram shows, and the zoom.
+ * the blocks a model is mostly made of, what the diagram shows -- the last
+ * run on it among that -- and the zoom.
  * It floats over the top of the canvas rather than taking a row of its own, so
  * the diagram keeps the room, and it can be put away -- its ×, or Canvas ▸
  * Show toolbar -- which this browser remembers. Whether it is up is not the
@@ -127,6 +128,13 @@ export class CanvasBar {
 
 		const show = this.menuButton('Show', 'Show', () => g._showItems(),
 			'Which blocks are drawn, what is written along the transfers, and the influence arrows');
+		// The run on the diagram: the page's switch, which is the transfer
+		// grid's too. See `setHoldings` in ./graph.js.
+		this.run = this.button('Results', 'Show the run on the diagram', () => g.hooks.holdings?.onToggle?.(), {
+			pressed: false,
+			title: 'Results — each block coloured by what it holds and each line weighed by what it '
+				+ 'carries, at a time of the last run',
+		});
 
 		const zoomOut = this.button('−', 'Zoom out', () => g.zoomBy(0.8));
 		this.level = this.button('100%', 'Back to 100%', () => g.zoomTo(1), { className: 'canvas-bar-level' });
@@ -159,7 +167,7 @@ export class CanvasBar {
 			sep(),
 			el('span', { className: 'canvas-bar-what' }, 'Arrange'),
 			this.align, this.order, this.group, this.flipShapes,
-			sep(), show,
+			sep(), show, this.run,
 			sep(), zoomOut, this.level, zoomIn, fit,
 			sep(), this.grid, this.snap, canvas, picture,
 			sep(), about, close,
@@ -333,6 +341,7 @@ export class CanvasBar {
 		if (!g.project || !this.shown) return;
 		const v = g.view;
 		this.grid.setAttribute('aria-pressed', String(!!v.show_grid));
+		this.run.setAttribute('aria-pressed', String(!!g._held));
 		this.snap.setAttribute('aria-pressed', String(!!v.snap_to_grid));
 		const targets = g._inflowTargets().length;
 		this.inflow.disabled = !targets;

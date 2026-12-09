@@ -90,6 +90,10 @@ import { INTERPOLATION_BLURB } from '../domain/lookup.js';
 import { summariseTable, summarise } from './summary.js';
 import { symbolTspans, symbolText, displayName } from './symbol.js';
 import { inkFor } from './ink.js';
+import { HoldingsBar } from './holdingsbar.js';
+import {
+	heldUnder, heldBy, peakOf, scaleFor, positionOn, tintAt, weightAt, amountText,
+} from './holdings.js';
 import { svg, throttled } from './parts.js';
 import { hasSymbol } from '../domain/symbol.js';
 import { sparkPath, tablePoints } from './lookup-editor.js';
@@ -384,6 +388,15 @@ export class GraphEditor {
 		// After the bar, so it is drawn over the canvas and under the menus.
 		this.map = new CanvasMap(this);
 		container.append(this.map.el);
+
+		// The strip a run is shown on the diagram from, over the canvas's foot
+		// as the bar is over its top: see ./holdingsbar.js and `setHoldings`.
+		this.strip = new HoldingsBar(hooks.holdings ?? {});
+		container.append(this.strip.el);
+		// The run on show, when one is, and what it gives this canvas.
+		this._held = null;
+		this._heldPlan = null;
+		this._heldParts = new WeakMap();
 	}
 
 	destroy() {
@@ -1073,6 +1086,9 @@ export class GraphEditor {
 			return;
 		}
 		this._behind = false;
+		// What the run on show gives this canvas is worked out for each
+		// drawing: another sub-system holds other blocks. See `setHoldings`.
+		this._heldPlan = null;
 		// Which connections a disabled compartment takes with it, once per
 		// render rather than once per line.
 		this._impliedOff = ed.implicitlyDisabled(this.project);
@@ -1120,6 +1136,9 @@ export class GraphEditor {
 			this.nodeLayer.append(el);
 			this._keep('node', el, nodeBox(n));
 		}
+		// The run on show, on what has just been drawn -- in view or not, so
+		// that what a pan brings in comes in painted.
+		this._applyHoldings();
 		this._applySelection();
 		this._applyDecorSelection();
 		this._applySearch();
@@ -1137,6 +1156,8 @@ export class GraphEditor {
 		this.bar?.sync();
 		// And the map, of what has just been drawn.
 		this.map?.changed();
+		// The strip's keys are this canvas's own: see `_syncStrip`.
+		if (this._held) this._syncStrip();
 		// Back to the diagram itself rather than to the node that had it: what
 		// is selected after an edit is often something else, and the root is
 		// where the keys are listened for.
@@ -1717,6 +1738,8 @@ export class GraphEditor {
 		if (at < 0) at = layer.items.length;
 		layer.items.splice(at, 0, ...items);
 		for (const it of items) layer.at.set(it.el, it);
+		// Drawn again as the model has it; painted by the run on show.
+		if (this._held) for (const el of fresh) this._paintHeld(kind, el);
 	}
 
 	/**
@@ -2967,6 +2990,158 @@ export class GraphEditor {
 			this._fitOwed = false;
 			this.fit();
 		}
+	}
+
+	/**
+	 * Shows a run on the diagram, or stops showing one.
+	 *
+	 * Each block that holds some of the nuclide chosen is filled by how much
+	 * of it it holds at the time chosen, with the amount on its second line --
+	 * a sub-system and a folded group by what everything in them holds -- and
+	 * each transfer and source is drawn at the weight of what it carries (see
+	 * ./holdings.js). A block that holds none of it, and the arrows that are
+	 * not flows, stay as the model has them.
+	 *
+	 * A step of the time paints what is drawn, where it is: nothing is drawn
+	 * again. Anything else -- another nuclide, another scale, the run put away
+	 * -- draws the diagram again, since a block may go back to its own colour.
+	 *
+	 * @param {object|null} shown  `{holdings, k, t, timeUnit, scale, ramp,
+	 *   playing, note}`, or null to show none: see `sync` in ./holdingsbar.js
+	 */
+	setHoldings(shown) {
+		const was = this._held;
+		this._held = shown ?? null;
+		const same = !!was && !!shown && was.holdings === shown.holdings
+			&& was.scale === shown.scale && was.ramp === shown.ramp;
+		if (same) this._applyHoldings();
+		else if (this.project && (was?.holdings || shown?.holdings)) this.render();
+		this._syncStrip();
+		this.bar?.sync();
+	}
+
+	/**
+	 * What the run on show gives this canvas: the series of each block drawn
+	 * here and of each line, and the two scales they are read on, each up to
+	 * the most any of them comes to over the run. Worked out once for a
+	 * drawing; null with no run to show.
+	 */
+	_heldPlanNow() {
+		const shown = this._held;
+		if (!shown?.holdings) return null;
+		if (this._heldPlan) return this._heldPlan;
+		const h = shown.holdings;
+		const nodes = new Map();
+		let most = 0;
+		for (const n of this._nodes()) {
+			const series = this._heldSeries(h, n);
+			if (!series) continue;
+			nodes.set(n.name, series);
+			most = Math.max(most, peakOf(h, series));
+		}
+		const lines = new Map();
+		let mostCarried = 0;
+		for (const line of this._lines ?? []) {
+			const series = h.carried.get(line.name) ?? null;
+			lines.set(line.name, series);
+			mostCarried = Math.max(mostCarried, peakOf(h, series));
+		}
+		this._heldPlan = {
+			nodes,
+			lines,
+			held: scaleFor(most, shown.scale),
+			carried: scaleFor(mostCarried, shown.scale),
+		};
+		return this._heldPlan;
+	}
+
+	/** The series a node is filled by: its own, or what everything it stands for holds. */
+	_heldSeries(h, n) {
+		if (n.kind === 'system') return heldUnder(h, n.name);
+		if (n.kind === 'group') {
+			const inside = ed.groupMembers(this.project, n.name,
+				this._groups?.index ?? ed.groupIndex(this.project), { deep: true });
+			return heldBy(h, inside.blocks, inside.systems);
+		}
+		return h.held.get(n.name) ?? null;
+	}
+
+	/**
+	 * Paints everything drawn by the run on show -- in the document or out of
+	 * it -- or only the blocks, or only the lines.
+	 */
+	_applyHoldings(only = null) {
+		if (this._hidden || !this._heldPlanNow()) return;
+		for (const kind of only ? [only] : ['node', 'edge']) {
+			for (const it of this._drawn?.[kind]?.items ?? []) this._paintHeld(kind, it.el);
+		}
+	}
+
+	/**
+	 * One block's fill, ink and amount, or one line's weight, at the time on
+	 * show. Written only where it differs from what the element has, since a
+	 * run played is this for every element at every step.
+	 */
+	_paintHeld(kind, el) {
+		const plan = this._heldPlanNow();
+		if (!plan) return;
+		const { holdings: h, k, ramp } = this._held;
+		if (kind === 'node') {
+			const series = plan.nodes.get(el.dataset?.name);
+			if (!series) return;
+			let parts = this._heldParts.get(el);
+			if (!parts) {
+				parts = {
+					body: el.querySelector('.gnode-body'),
+					tab: el.querySelector('.gsystem-tab'),
+					name: el.querySelector('.gnode-name'),
+					sub: el.querySelector('.gnode-sub'),
+					marks: [...el.querySelectorAll('.gnode-glyph, .gnode-decor')],
+					fill: null,
+					text: null,
+				};
+				this._heldParts.set(el, parts);
+			}
+			const value = series[k];
+			const tint = tintAt(ramp, positionOn(plan.held, value) ?? 0);
+			if (parts.fill !== tint.fill) {
+				parts.fill = tint.fill;
+				parts.body?.style.setProperty('fill', tint.fill);
+				parts.tab?.style.setProperty('fill', tint.fill);
+				parts.name?.style.setProperty('fill', tint.strong);
+				parts.sub?.style.setProperty('fill', tint.dim);
+				for (const mark of parts.marks) mark.style.setProperty('stroke', tint.dim);
+			}
+			const text = amountText(value, h.unit);
+			if (parts.sub && parts.text !== text) {
+				parts.text = text;
+				parts.sub.textContent = text;
+			}
+			return;
+		}
+		if (kind !== 'edge' || !el.dataset?.edge || el.dataset.influence || !el.classList?.contains('gedge')) return;
+		if (!plan.lines.has(el.dataset.edge)) return;
+		const series = plan.lines.get(el.dataset.edge);
+		const weight = String(weightAt(positionOn(plan.carried, series ? series[k] : 0) ?? 0));
+		let parts = this._heldParts.get(el);
+		if (!parts) {
+			parts = { line: el.querySelector('.gedge-line'), weight: null };
+			this._heldParts.set(el, parts);
+		}
+		if (parts.weight === weight) return;
+		parts.weight = weight;
+		parts.line?.style.setProperty('--edge-own-width', weight);
+	}
+
+	/**
+	 * The strip, for what is shown now: the page's choices, and this canvas's
+	 * own two scales for its keys.
+	 */
+	_syncStrip() {
+		const shown = this._held;
+		if (!shown) { this.strip.sync(null); return; }
+		const plan = this._hidden ? null : this._heldPlanNow();
+		this.strip.sync({ ...shown, legend: plan ? { held: plan.held, carried: plan.carried } : null });
 	}
 
 	_openSlot(nodeName) {
@@ -4491,6 +4666,7 @@ export class GraphEditor {
 			this.edgeLayer.replaceChildren();
 			if (this._drawn) this._drawn.edge = { parent: this.edgeLayer, items: [], at: new Map() };
 			this._renderEdges(nodes);
+			this._applyHoldings('edge');
 			// The map shows the lines; during a drag it waits for the drop,
 			// which draws everything again.
 			this.map?.changed();
@@ -5906,6 +6082,17 @@ export class GraphEditor {
 					keepOpen: true,
 					onPick: () => this.setShowInfluences(mode),
 				})),
+			},
+			{ separator: true },
+			// Not the model's but its run's: what each block holds and
+			// each line carries at a time of the run on show. The page's
+			// switch, the same one for the transfer grid.
+			{
+				label: 'the run, on the diagram',
+				title: 'Each block coloured by what it holds and each line weighed by what it carries, '
+					+ 'at a time of the last run',
+				checked: () => !!this._held,
+				onPick: () => this.hooks.holdings?.onToggle?.(),
 			},
 			{ separator: true },
 			// Not a kind of block, and not the amber marks either --
@@ -7523,12 +7710,14 @@ export class GraphEditor {
 
 	/**
 	 * The part of the canvas that can be seen: all of it, less the room the
-	 * bar takes along the top when it is up. In the canvas's own pixels.
+	 * bar takes along the top when it is up, and the strip a run is shown from
+	 * along the foot. In the canvas's own pixels.
 	 */
 	_seen() {
 		const r = this.root.getBoundingClientRect();
 		const top = Math.min(this.bar?.inset() ?? 0, r.height / 2);
-		return { w: r.width, h: r.height - top, top };
+		const foot = Math.min(this.strip?.inset() ?? 0, (r.height - top) / 2);
+		return { w: r.width, h: r.height - top - foot, top };
 	}
 
 	/** Zooms about the middle of what can be seen. */
