@@ -386,7 +386,9 @@
             (Nelder–Mead from several starting points, then Newton's method) until every value is met to about
             twelve significant figures. When no member of the family has the values, the distribution is not
             drawn until they are possible, and the message names the nearest member and the values it has: a
-            lognormal cannot have a mean below its median, nor an exponential a CV other than 1.</p>
+            lognormal cannot have a mean below its median, nor an exponential a CV other than 1. A search is given
+            two seconds: one that has not met the values by then stops and says so, again with the nearest member
+            it found.</p>
           <p>Parameters that a family keeps fixed while solving, such as the ends of a beta or the λ of a PERT,
             stay at the values the distribution had.</p>
 
@@ -669,6 +671,6 @@
       kvot-info                 the (i) next to each setting and its panel
   -->
   <script src="./resources/js/kvot-info.js?v=20261004a"></script>
-  <script type="module" src="./resources/js/distributions/ui.js?v=20261209"></script>
+  <script type="module" src="./resources/js/distributions/ui.js?v=20261209b"></script>
 </body>
 </html>

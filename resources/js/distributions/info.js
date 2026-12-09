@@ -11,6 +11,7 @@
 import { familyById, parameterisationsOf, KNOWN, fixedKeys, FAMILIES } from './families.js';
 import { EMPIRICAL_METHODS, BIN_RULES, BANDWIDTH_RULES } from './empirical.js';
 import { CRITERIA } from './fit.js';
+import { KNOWN_TIME_MS } from './solve.js';
 import { EXPRESSION_FUNCTIONS } from './expr.js';
 import { MC_MAX } from './mc.js';
 import { SCHEMES, SAMPLE_MAX, SAMPLE_TOTAL_MAX, SEQUENCE_DIMENSIONS, LETTERS } from './sampling.js';
@@ -104,6 +105,7 @@ export function infoTopics(app) {
             list: [
               'Each row is a property (mean, median, mode, standard deviation, variance, coefficient of variation, a percentile, geometric mean or geometric SD) and its value; a percentile takes its level in per cent.',
               'The parameters are searched for until every value is met to about twelve significant figures. When no member of the family has the values, the distribution is not drawn until they are possible, and the message names the nearest member and the values it has.',
+              `A search is given ${KNOWN_TIME_MS / 1000} seconds: one that has not met the values by then stops and says so, again with the nearest member it found.`,
               ...(fixed.length ? [`This family keeps ${fixed.join(', ')} as given while it solves.`] : []),
             ],
           },

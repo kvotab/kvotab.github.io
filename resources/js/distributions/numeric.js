@@ -177,6 +177,12 @@ export function brentMin(f, a, b, opts = {}) {
  * and the search restarts once from where it stopped, which catches a
  * simplex that collapsed early.
  *
+ * Two options end a search sooner: `fTarget`, a value of f that is good
+ * enough (the search stops on reaching it, restart included), and
+ * `stall`, a number of iterations in which the best value must at least
+ * halve (a round stops when it has not: the search is creeping toward a
+ * minimum it never reaches, such as one at infinity).
+ *
  * @returns {{x: number[], f: number, iterations: number, converged: boolean}}
  */
 export function nelderMead(f, x0, opts = {}) {
@@ -185,6 +191,8 @@ export function nelderMead(f, x0, opts = {}) {
   const xtol = opts.xtol ?? 1e-10;
   const maxIter = opts.maxIter ?? 400 * n;
   const restarts = opts.restarts ?? 1;
+  const fTarget = opts.fTarget ?? -Infinity;
+  const stall = opts.stall ?? 0;
   const fv = (x) => {
     const y = f(x);
     return Number.isFinite(y) ? y : Infinity;
@@ -211,10 +219,16 @@ export function nelderMead(f, x0, opts = {}) {
       simplex.push({ x, f: fx });
     }
     converged = false;
+    const trail = [];   // the best value at each iteration of this round, for `stall`
     for (let it = 0; it < maxIter; it++, total++) {
       simplex.sort((p, q) => p.f - q.f);
       const fBest = simplex[0].f;
       const fWorst = simplex[n].f;
+      if (fBest <= fTarget) { converged = true; break; }
+      if (stall) {
+        trail.push(fBest);
+        if (trail.length > stall && !(fBest <= 0.5 * trail[trail.length - 1 - stall])) break;
+      }
       let size = 0;
       for (let i = 1; i <= n; i++) {
         for (let j = 0; j < n; j++) {
@@ -253,6 +267,7 @@ export function nelderMead(f, x0, opts = {}) {
     const improved = simplex[0].f < best.f;
     if (simplex[0].f <= best.f) best = { x: simplex[0].x.slice(), f: simplex[0].f };
     if (round > 0 && !improved) break;
+    if (best.f <= fTarget) break;
   }
   return { x: best.x, f: best.f, iterations: total, converged };
 }

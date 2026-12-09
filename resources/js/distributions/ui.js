@@ -22,7 +22,7 @@
 import { FAMILIES, familyById, GROUPS, parameterisationsOf, KNOWN, fixedKeys } from './families.js';
 import { makeDistribution } from './dist.js';
 import { DOMAINS, PROPERTIES, propertyById } from './kit.js';
-import { solveKnown } from './solve.js';
+import { solveKnown, KNOWN_TIME_MS } from './solve.js';
 import { EMPIRICAL_METHODS, BIN_RULES, BANDWIDTH_RULES } from './empirical.js';
 import { parseExpression } from './expr.js';
 import { MC_MAX } from './mc.js';
@@ -302,16 +302,16 @@ function solveKnownCached(fam, rows, fixed, start, shift = 0) {
   const key = JSON.stringify([fam.id, rows, fixed, shift]);
   if (knownCache.has(key)) {
     const hit = knownCache.get(key);
-    if (hit.error) { const e = new Error(hit.error); e.closest = hit.closest; throw e; }
+    if (hit.error) { const e = new Error(hit.error); e.closest = hit.closest; e.closestValues = hit.closestValues; throw e; }
     return hit.params;
   }
   try {
-    const params = solveKnown(fam, rows, { ...fam.defaults, ...(start || {}), ...fixed }, shift);
+    const params = solveKnown(fam, rows, { ...fam.defaults, ...(start || {}), ...fixed }, shift, { timeMs: KNOWN_TIME_MS });
     knownCache.set(key, { params });
     if (knownCache.size > 200) knownCache.delete(knownCache.keys().next().value);
     return params;
   } catch (e) {
-    knownCache.set(key, { error: e.message, closest: e.closest });
+    knownCache.set(key, { error: e.message, closest: e.closest, closestValues: e.closestValues });
     throw e;
   }
 }
@@ -439,9 +439,12 @@ function buildSpec(d, specs) {
     } catch (e) {
       let msg = e.message;
       if (e.closest) {
+        /* its values as the search found them: worked out again here, at
+           extreme parameters, they could take minutes */
         try {
           const D = makeDistribution({ family: fam.id, params: e.closest, shift });
-          msg += ` The nearest, ${describeParams(D)}, has ${rows.map((r) => describeRow(r, D)).join(', ')}.`;
+          const has = e.closestValues ? `, has ${rows.map((r, i) => describeRow(r, e.closestValues[i])).join(', ')}` : '';
+          msg += ` The nearest, ${describeParams(D)}${has}.`;
         } catch (e2) { /* no nearest to show */ }
       }
       return fail(msg);
@@ -462,9 +465,9 @@ function buildSpec(d, specs) {
   return done({ family: fam.id, params: { ...fam.defaults, ...params }, trunc });
 }
 
-function describeRow(row, D) {
+function describeRow(row, value) {
   const label = row.prop === 'q' ? `P${+row.p}` : (propertyById(row.prop) || { label: row.prop }).label.toLowerCase();
-  return `${label} ${fmt(statOf(D, row.prop, row.p), 5)}`;
+  return `${label} ${fmt(value, 5)}`;
 }
 
 /* ---- Monte Carlo runs ------------------------------------------------------------------------- */
@@ -988,10 +991,10 @@ function matchFamily(fam, previous, shift = 0) {
     const k = fam.free.keys.length;
     const rows = k === 1 ? [{ prop: 'mean', value: mean }] : k === 2 ? [{ prop: 'mean', value: mean }, { prop: 'sd', value: sd }] : null;
     if (rows) {
-      try { return solveKnown(fam, rows, p0); } catch (e) { /* the family cannot have them */ }
+      try { return solveKnown(fam, rows, p0, 0, { timeMs: KNOWN_TIME_MS }); } catch (e) { /* the family cannot have them */ }
     }
     if (k === 3) {
-      try { return solveKnown(fam, [{ prop: 'mean', value: mean }, { prop: 'sd', value: sd }, { prop: 'median', value: st.median - shift }], p0); } catch (e) { /* nor these */ }
+      try { return solveKnown(fam, [{ prop: 'mean', value: mean }, { prop: 'sd', value: sd }, { prop: 'median', value: st.median - shift }], p0, 0, { timeMs: KNOWN_TIME_MS }); } catch (e) { /* nor these */ }
     }
     return p0;
   }

@@ -24,7 +24,8 @@ tab drawing every distribution by itself, a seed bringing back the same
 draws, Latin hypercube and Sobol means, the power-of-two note, draws in the
 chart, CSV and Excel files of them, Fit these, and a large sample that waits
 for Draw. Then a shift (the mean moves, the SD stays, a change of family
-keeps both, a count takes a whole number only), the numbers under the chart
+keeps both, a count takes a whole number only, and known values no member
+has stop the search after two seconds, saying so), the numbers under the chart
 with the draws' below them, the histograms' bins in the chart and in the
 Fit tab, and a Monte Carlo sum by the Sobol sequence.
 
@@ -39,6 +40,7 @@ import json
 import math
 import os
 import sys
+import time
 import urllib.request
 
 import websockets
@@ -627,8 +629,9 @@ async def run(p):
     check('a shift of 5 moves the mean by 5', near(await p.stat('mean'), m0 + 5, 1e-12), True)
     check('and leaves the SD as it was', near(await p.stat('sd'), s0, 1e-12), True)
     check('the list says it is shifted', 'shifted by 5' in (await p.active_desc() or ''), True)
-    fam0 = await p.ev("document.getElementById('dsFamily').value")
-    await p.ev(f"({CHOOSE})('#dsFamily', 'gamma')")
+    # a family that can have the mean (0 before the shift) and the SD: a gamma cannot, and the one that
+    # comes nearest is a spike at the shift
+    await p.ev(f"({CHOOSE})('#dsFamily', 'logistic')")
     await asyncio.sleep(0.6)
     check('a change of family keeps the shift, the mean and the SD', await p.ev("document.querySelector('[data-path=\"shift\"]').value") == '5' and near(await p.stat('mean'), m0 + 5, 1e-8) and near(await p.stat('sd'), s0, 1e-8), True)
     await p.tab('stats')
@@ -648,6 +651,33 @@ async def run(p):
     await asyncio.sleep(0.5)
     info = await p.ev(f"(async () => {{ const ui = {ui}; const it = ui.items().find((x) => x.key === ui.app.state.active); return [it.D.support[0], it.D.params.lambda, it.D.stats().mean]; }})()")
     check('and takes a whole one: Poisson(λ) − 1 starts at −1, its mean λ − 1', await p.ev("document.getElementById('dsEditorError').hidden") and info[0] == -1 and near(info[2], info[1] - 1, 1e-12), True)
+    await p.ev("document.querySelector('#dsList .ds-item.active .ds-remove').click()")
+    await asyncio.sleep(0.4)
+    # known values that no member has, of a shifted inverse gamma (a GM below the shift): the search, half a minute
+    # to the end, stops after two seconds and says so
+    await p.ev("document.getElementById('dsAdd').click()")
+    await asyncio.sleep(0.3)
+    await p.ev(f"({CHOOSE})('#dsFamily', 'invgamma')")
+    await asyncio.sleep(0.4)
+    await p.ev("document.getElementById('dsShiftBox').open = true")
+    await p.ev(f"({SET})('[data-path=\"shift\"]', '1.5')")
+    await asyncio.sleep(0.4)
+    await p.ev(f"({CHOOSE})('#dsParam', 'known')")
+    await asyncio.sleep(0.5)
+    await p.ev(f"({CHOOSE})('[data-path=\"known.0.prop\"]', 'gm')")
+    await asyncio.sleep(0.4)
+    await p.ev(f"({CHOOSE})('[data-path=\"known.1.prop\"]', 'gsd')")
+    await asyncio.sleep(0.4)
+    await p.ev(f"({SET})('[data-path=\"known.1.value\"]', '2')")
+    await asyncio.sleep(0.6)
+    t0 = time.monotonic()
+    await p.ev(f"({SET})('[data-path=\"known.0.value\"]', '0.8')")
+    ok = await p.until("(document.getElementById('dsEditorError').textContent || '').includes('was found within')", 60)
+    took = time.monotonic() - t0
+    said = await p.ev("document.getElementById('dsEditorError').textContent") or ''
+    check('known values no member has: the search stops after two seconds and says so, with the nearest member',
+          ok and said.startswith('No inverse gamma distribution with these values was found within 2 seconds. The nearest'), True)
+    check('in seconds, not the half minute the whole search takes', took < 10, True)
     await p.ev("document.querySelector('#dsList .ds-item.active .ds-remove').click()")
     await asyncio.sleep(0.4)
 

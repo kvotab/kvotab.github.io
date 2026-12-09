@@ -376,6 +376,29 @@ export function logDbinomRaw(x, n, p, q) {
 
 const MAX_TERMS = 10000000;
 
+/* A series or continued fraction that never converges (the incomplete
+   beta's can, at a = 1.5e-8 and b = 1.7e59, where 1 - x rounds to 1) runs
+   all of MAX_TERMS, some 0.2 s a call, and what calls it may call it
+   thousands of times: a beta's or an F's statistics there took minutes.
+   The three loops that can run so long look at the clock every
+   CLOCK_EVERY + 1 terms: past a deadline that a caller who must answer in
+   time set with withDeadline, they throw TIME_UP, for that caller to
+   catch. With no deadline set they run as they always have. */
+export const TIME_UP = Symbol('time up');
+let deadline = Infinity;
+const CLOCK_EVERY = 0x3fff;
+
+/** fn(), with the long loops it reaches stopped at time t (in performance.now()'s time). */
+export function withDeadline(t, fn) {
+  const outer = deadline;
+  deadline = Math.min(outer, t);
+  try { return fn(); } finally { deadline = outer; }
+}
+
+function inTime() {
+  if (performance.now() > deadline) throw TIME_UP;
+}
+
 /* d - log1p(d), without the cancellation for small d. */
 function dMinusLog1p(d) {
   if (Math.abs(d) < 0.1) {
@@ -440,6 +463,7 @@ export function gammaInc(a, x) {
       term *= x / ap;
       sum += term;
       if (term <= sum * 1e-17) break;
+      if ((n & CLOCK_EVERY) === CLOCK_EVERY) inTime();
     }
     const P = Math.min(1, dpoisRaw(a, x) * sum);
     return [P, 1 - P];
@@ -459,6 +483,7 @@ export function gammaInc(a, x) {
     const del = d * c;
     h *= del;
     if (Math.abs(del - 1) < 1e-16) break;
+    if ((i & CLOCK_EVERY) === CLOCK_EVERY) inTime();
   }
   const Q = Math.min(1, Math.exp(Math.log(a) + logDpoisRaw(a, x)) * h);
   return [1 - Q, Q];
@@ -566,6 +591,11 @@ function betaContinuedFraction(a, b, x) {
     const del = d * c;
     h *= del;
     if (Math.abs(del - 1) < 1e-16) break;
+    /* A term that overflowed (a or b near 1e154 and up) made h NaN, which
+       no later term changes and the test above never meets: all of
+       MAX_TERMS, a fifth of a second a call, for the same NaN */
+    if (Number.isNaN(h)) break;
+    if ((m & CLOCK_EVERY) === CLOCK_EVERY) inTime();
   }
   return h;
 }

@@ -81,12 +81,22 @@ export async function run({ check, close, imp, ref }) {
     ['dtriangular', { a: 50, c: 52, b: 60 }, [['q', 10], ['median'], ['q', 90]]],
     ['logtriangular', { a: 1e3, c: 5e3, b: 1e5 }, [['q', 5], ['median'], ['q', 95]]],
   ];
+  /* fam with its evaluations counted (each calls the family's map from the
+     search's variables to its parameters); past cap they fail, so that a
+     search that runs away ends soon */
+  const counted = (fam, cap = Infinity) => {
+    const c = { n: 0 };
+    c.fam = { ...fam, free: { ...fam.free, from: (z, b) => { if (++c.n > cap) throw new Error('runaway'); return fam.free.from(z, b); } } };
+    return c;
+  };
+  let evaluations = 0;
   for (const [id, truth, wanted] of KNOWN_CASES) {
     const fam = familyById(id);
     const D = makeDistribution({ family: id, params: truth });
     const rows = wanted.map(([prop, p]) => ({ prop, p, value: propertyValue(fam, D, truth, { prop, p }) }));
     let got;
-    try { got = solveKnown(fam, rows, fam.defaults); } catch (e) { check(`known ${id} ${wanted.map((w) => w.join('')).join(', ')}`, false, e.message); continue; }
+    const c = counted(fam);
+    try { got = solveKnown(c.fam, rows, fam.defaults); } catch (e) { check(`known ${id} ${wanted.map((w) => w.join('')).join(', ')}`, false, e.message); continue; } finally { evaluations += c.n; }
     const G = makeDistribution({ family: id, params: got });
     for (const row of rows) {
       const v = propertyValue(fam, G, got, row);
@@ -101,6 +111,52 @@ export async function run({ check, close, imp, ref }) {
     solveKnown(familyById('lognormal'), [{ prop: 'mean', value: 1 }, { prop: 'median', value: 2 }], familyById('lognormal').defaults);
     check('known: impossible values refused', false, 'solved');
   } catch (e) { check('known: impossible values refused', /No lognormal/.test(e.message), e.message); }
+
+  /* A search ends when the values are met, or when it has stopped getting
+     nearer; one given a time ends with it. A search that ran on to its
+     limit of iterations took some 200,000 evaluations for the cases above,
+     and minutes for values no member has */
+  {
+    const { nelderMead } = await imp('numeric.js');
+    const bowl = (x) => (x[0] - 1) ** 2 + (x[1] - 2) ** 2;
+    const all = nelderMead(bowl, [0, 0], { ftol: 1e-20, xtol: 1e-12 });
+    const enough = nelderMead(bowl, [0, 0], { ftol: 1e-20, xtol: 1e-12, fTarget: 1e-6 });
+    check('nelderMead: a search stops on reaching fTarget', enough.converged && enough.f <= 1e-6 && enough.iterations < all.iterations / 4, `${enough.iterations} vs ${all.iterations} iterations`);
+    const floor = (x) => 1 + bowl(x);
+    const crept = nelderMead(floor, [0, 0], { ftol: 1e-20, xtol: 1e-12 });
+    const stopped = nelderMead(floor, [0, 0], { ftol: 1e-20, xtol: 1e-12, stall: 20 });
+    check('nelderMead: a round stops when its best value has not halved in `stall` iterations', stopped.iterations < crept.iterations / 2 && stopped.f < 1 + 1e-6, `${stopped.iterations} vs ${crept.iterations} iterations, f ${show(stopped.f)}`);
+
+    check('known: the cases above take fewer than 30,000 evaluations in all', evaluations < 30000, `${evaluations}`);
+    /* the mean, SD and 95th percentile of the log-double-triangular's
+       defaults, which no member moved by 1.5 has */
+    const ldt = familyById('logdtriangular');
+    const L0 = makeDistribution({ family: ldt.id, params: ldt.defaults });
+    const ldtRows = [{ prop: 'mean' }, { prop: 'sd' }, { prop: 'q', p: 95 }].map((r) => ({ ...r, value: propertyValue(ldt, L0, ldt.defaults, r) }));
+    const cl = counted(ldt, 8000);
+    let said;
+    try { solveKnown(cl.fam, ldtRows, ldt.defaults, 1.5); said = 'solved'; } catch (e) { said = e.message; }
+    check('known: values no member has are refused within 8,000 evaluations', said === 'No log-double-triangular distribution has exactly these values.', `${said} (${cl.n} evaluations)`);
+    /* the GM and GSD of the gamma's defaults, moved by 1.5: a search of
+       many seconds, here given a tenth of one */
+    const gam = familyById('gamma');
+    const G0 = makeDistribution({ family: gam.id, params: gam.defaults });
+    const gamRows = [{ prop: 'gm' }, { prop: 'gsd' }].map((r) => ({ ...r, value: propertyValue(gam, G0, gam.defaults, r) }));
+    const cg = counted(gam, 300);
+    let cut = null;
+    try { solveKnown(cg.fam, gamRows, gam.defaults, 1.5, { timeMs: 100 }); } catch (e) { cut = e; }
+    check('known: a search out of time says so', cut && cut.message === 'No gamma distribution with these values was found within 0.1 seconds.', cut ? cut.message : 'solved');
+    check('known: and gives the nearest member it found, with its values', cut && cut.closest && Number.isFinite(cut.closest.k) && Number.isFinite(cut.closest.theta) && cut.closestValues && cut.closestValues.length === 2 && cut.closestValues.every(Number.isFinite), cut && JSON.stringify([cut.closest, cut.closestValues]));
+    /* an F whose statistics take minutes (its incomplete beta's continued
+       fraction does not converge there): the search started there stops
+       within its time all the same */
+    const F = familyById('f');
+    const t0 = performance.now();
+    let stuck = null;
+    try { solveKnown(F, [{ prop: 'gm', value: 2 }, { prop: 'gsd', value: 2 }], { d1: 3.015090736372537e-8, d2: 3.3595988206214285e+59 }, 1.5, { timeMs: 200 }); } catch (e) { stuck = e.message; }
+    const took = performance.now() - t0;
+    check('known: an evaluation that would take minutes stops at the time limit', stuck === 'No f distribution with these values was found within 0.2 seconds.' && took < 5000, `${stuck} (${took.toFixed(0)} ms)`);
+  }
 
   /* ---- 4. the method of moments meets the sample's moments ------------------------------------------ */
   for (const f of ref.fits) {
@@ -409,6 +465,26 @@ export async function run({ check, close, imp, ref }) {
         const ok = x > 0 ? close(betaInc(a, b, x, y)[0], p, 1e-9) : betaInc(a, b, Number.MIN_VALUE)[0] > p;
         check(`review: betaIncInv(${a}, ${b}, ${p}) inverts`, ok, `${show(x)} → ${show(x > 0 ? betaInc(a, b, x, y)[0] : 0)}`);
       }
+    }
+    /* parameters whose continued fraction overflows (a known-value search
+       goes there) end it at once: all ten million of its terms took a fifth
+       of a second, and a beta's statistics there minutes */
+    {
+      const t0 = performance.now();
+      for (const x of [1e-100, 1e-50, 1e-10, 0.01, 0.1, 0.3, 0.5, 0.7, 0.9, 0.99]) betaInc(2.7e-29, 1.4e181, x);
+      const ms = performance.now() - t0;
+      check('review: the incomplete beta at overflowing parameters is quick', ms < 500, `${ms.toFixed(0)} ms for ten`);
+    }
+    /* a continued fraction that does not converge (1 - x rounds to 1) stops
+       at a deadline set for it, and runs on when none is */
+    {
+      const { withDeadline, TIME_UP } = await imp('special.js');
+      let thrown = null;
+      try { withDeadline(performance.now() - 1, () => betaInc(1.5e-8, 1.7e59, 1.2e-59)); } catch (e) { thrown = e; }
+      check('review: a long loop past its deadline throws TIME_UP', thrown === TIME_UP, String(thrown));
+      let after = null;
+      try { after = betaInc(1.5e-8, 1.7e59, 1.2e-59); } catch (e) { after = e; }
+      check('review: and the deadline ends with withDeadline', Array.isArray(after), String(after));
     }
 
     /* the shortest interval of a count is the narrowest run of values */
