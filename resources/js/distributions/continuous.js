@@ -17,7 +17,8 @@
 import {
   EULER, LN2, LN10, LN_SQRT_2PI, LN_2PI,
   normLogPdf, normCdf, normSf, normLogCdf, normLogSf, normQuantile, normIsf,
-  erf, erfc, lgamma, digamma, trigamma, lbeta, gammaFn,
+  erf, erfc, lgamma, digamma, digammaMinusLog, trigamma, lbeta, gammaFn,
+  gammaShapeEntropy, betaEntropy, fEntropy, studentTEntropy,
   logDpoisRaw, gammaInc, gammaIncInv, betaInc, betaIncInv, log1mexp, log1pexp,
 } from './special.js';
 import { brentRoot, nelderMead, newtonSystem } from './numeric.js';
@@ -30,6 +31,12 @@ const Z95 = 1.6448536269514722;
 const SQRT2 = Math.SQRT2;
 
 const sq = (v) => v * v;
+/* ln(x/y), from the logs when the ratio would overflow or fall below the
+   normal doubles. */
+function logRatio(x, y) {
+  const r = x / y;
+  return r >= 2.2250738585072014e-308 && r < Infinity ? Math.log(r) : Math.log(x) - Math.log(y);
+}
 /* A condition the values must meet, or an error for the user. */
 function need(cond, message) { if (!cond) throw new Error(message); }
 /* Whether a family on positive values can be fitted to the sample: '' or why not. */
@@ -467,7 +474,7 @@ function betaParts(al, be, lo, hi) {
     variance: () => w * w * al * be / (sq(al + be) * (al + be + 1)),
     skewness: () => 2 * (be - al) * Math.sqrt(al + be + 1) / ((al + be + 2) * Math.sqrt(al * be)),
     kurtosis: () => 6 * (sq(al - be) * (al + be + 1) - al * be * (al + be + 2)) / (al * be * (al + be + 2) * (al + be + 3)),
-    entropy: () => lb - (al - 1) * digamma(al) - (be - 1) * digamma(be) + (al + be - 2) * digamma(al + be) + Math.log(w),
+    entropy: () => betaEntropy(al, be) + Math.log(w),
     mode: () => {
       if (al > 1 && be > 1) return lo + w * (al - 1) / (al + be - 2);
       if (al <= 1 && be > 1) return lo;
@@ -479,6 +486,16 @@ function betaParts(al, be, lo, hi) {
 }
 
 const betaBounds = () => [field('lo', 'Lower end', 'real'), field('hi', 'Upper end', 'real')];
+
+/* E ln X and Var ln X of a beta on [0, w]: ln w + psi(a) - psi(a + b) and
+   psi'(a) - psi'(a + b), the first as ln w + D(a) - D(a + b) - ln(1 + b/a),
+   D(x) = psi(x) - ln x, which keeps its digits when both shapes are large.
+   On other ends they are integrated: the logs no longer separate. */
+function betaLogMoments(al, be, w) {
+  const s = al + be;
+  const t = trigamma(al);   // Infinity below a = 1e-154, where the GSD is anyway
+  return [Math.log(w) + digammaMinusLog(al) - digammaMinusLog(s) - Math.log1p(be / al), t === Infinity ? t : Math.max(0, t - trigamma(s))];
+}
 
 export const beta = {
   id: 'beta', label: 'Beta', kind: 'continuous', group: 'Bounded',
@@ -498,6 +515,7 @@ export const beta = {
   kurtosis: (p) => betaParts(p.alpha, p.beta, p.lo, p.hi).kurtosis(),
   entropy: (p) => betaParts(p.alpha, p.beta, p.lo, p.hi).entropy(),
   mode: (p) => betaParts(p.alpha, p.beta, p.lo, p.hi).mode(),
+  logMoments: (p) => (p.lo === 0 ? betaLogMoments(p.alpha, p.beta, p.hi) : undefined),
   modeText: (p) => (p.alpha === 1 && p.beta === 1 ? 'any value between the ends' : p.alpha < 1 && p.beta < 1 ? 'both ends' : ''),
   parameterisations: [
     direct('shapes', 'Shapes α and β', [field('alpha', 'Shape α', 'pos'), field('beta', 'Shape β', 'pos'), ...betaBounds()]),
@@ -601,6 +619,7 @@ export const pert = {
   kurtosis: (p) => pertParts(p).kurtosis(),
   entropy: (p) => pertParts(p).entropy(),
   mode: (p) => p.c,
+  logMoments: (p) => { if (p.a !== 0) return undefined; const { al, be } = pertShapes(p); return betaLogMoments(al, be, p.b); },
   parameterisations: [
     direct('a-c-b', 'Minimum, mode, maximum (and λ)', [...triFields(), field('lambda', 'Shape λ (4 is the classic PERT)', 'pos')]),
   ],
@@ -679,7 +698,7 @@ export const gamma = {
   variance: (p) => p.k * p.theta * p.theta,
   skewness: (p) => 2 / Math.sqrt(p.k),
   kurtosis: (p) => 6 / p.k,
-  entropy: (p) => p.k + Math.log(p.theta) + lgamma(p.k) + (1 - p.k) * digamma(p.k),
+  entropy: (p) => gammaShapeEntropy(p.k, 1, Math.log(p.theta)),
   mode: (p) => (p.k >= 1 ? (p.k - 1) * p.theta : 0),
   logMoments: (p) => [digamma(p.k) + Math.log(p.theta), trigamma(p.k)],
   parameterisations: [
@@ -758,7 +777,7 @@ export const chisquare = {
   variance: (p) => 2 * p.k,
   skewness: (p) => Math.sqrt(8 / p.k),
   kurtosis: (p) => 12 / p.k,
-  entropy: (p) => p.k / 2 + LN2 + lgamma(p.k / 2) + (1 - p.k / 2) * digamma(p.k / 2),
+  entropy: (p) => gammaShapeEntropy(p.k / 2, 1, LN2),
   mode: (p) => Math.max(p.k - 2, 0),
   logMoments: (p) => [digamma(p.k / 2) + LN2, trigamma(p.k / 2)],
   parameterisations: [
@@ -813,7 +832,7 @@ export const weibull = {
     const g1 = gammaFn(1 + 1 / p.k); const g2 = gammaFn(1 + 2 / p.k); const g3 = gammaFn(1 + 3 / p.k); const g4 = gammaFn(1 + 4 / p.k);
     return (g4 - 4 * g1 * g3 + 6 * g1 * g1 * g2 - 3 * g1 ** 4) / sq(g2 - g1 * g1) - 3;
   },
-  entropy: (p) => EULER * (1 - 1 / p.k) + Math.log(p.lambda / p.k) + 1,
+  entropy: (p) => EULER * (1 - 1 / p.k) + logRatio(p.lambda, p.k) + 1,
   mode: (p) => (p.k > 1 ? p.lambda * Math.pow((p.k - 1) / p.k, 1 / p.k) : 0),
   median: (p) => p.lambda * Math.pow(LN2, 1 / p.k),
   logMoments: (p) => [Math.log(p.lambda) - EULER / p.k, Math.PI * Math.PI / (6 * p.k * p.k)],
@@ -1427,7 +1446,7 @@ export const studentt = locationScale({
   variance: (nu) => (nu > 2 ? nu / (nu - 2) : nu > 1 ? Infinity : NaN),
   skewness: (nu) => (nu > 3 ? 0 : NaN),
   kurtosis: (nu) => (nu > 4 ? 6 / (nu - 4) : nu > 2 ? Infinity : NaN),
-  entropy: (nu) => (nu + 1) / 2 * (digamma((nu + 1) / 2) - digamma(nu / 2)) + 0.5 * Math.log(nu) + lbeta(nu / 2, 0.5),
+  entropy: (nu) => studentTEntropy(nu),
   mode: () => 0,
   median: () => 0,
   tails: (nu) => ({ left: nu, right: nu }),
@@ -1461,11 +1480,11 @@ export const fdist = {
     if (!(d2 > 8)) return d2 > 4 ? Infinity : NaN;
     return 12 * (d1 * (5 * d2 - 22) * (d1 + d2 - 2) + (d2 - 4) * sq(d2 - 2)) / (d1 * (d2 - 6) * (d2 - 8) * (d1 + d2 - 2));
   },
-  entropy: (p) => {
-    const { d1, d2 } = p;
-    return Math.log(d2 / d1) + lbeta(d1 / 2, d2 / 2) + (1 - d1 / 2) * digamma(d1 / 2) - (1 + d2 / 2) * digamma(d2 / 2) + ((d1 + d2) / 2) * digamma((d1 + d2) / 2);
-  },
+  entropy: (p) => fEntropy(p.d1, p.d2),
   mode: (p) => (p.d1 > 2 ? (p.d1 - 2) / p.d1 * p.d2 / (p.d2 + 2) : 0),
+  /* ln F is ln(chi2_d1 / d1) - ln(chi2_d2 / d2), and E ln(chi2_d / d) is
+     psi(d/2) - ln(d/2) */
+  logMoments: (p) => [digammaMinusLog(p.d1 / 2) - digammaMinusLog(p.d2 / 2), trigamma(p.d1 / 2) + trigamma(p.d2 / 2)],
   tails: (p) => ({ left: Infinity, right: p.d2 / 2 }),
   parameterisations: [
     direct('df', 'Degrees of freedom', [field('d1', 'Numerator d₁', 'pos'), field('d2', 'Denominator d₂', 'pos')]),
@@ -1535,7 +1554,7 @@ export const pareto = {
   variance: (p) => (p.alpha > 2 ? p.xm * p.xm * p.alpha / (sq(p.alpha - 1) * (p.alpha - 2)) : p.alpha > 1 ? Infinity : NaN),
   skewness: (p) => (p.alpha > 3 ? 2 * (1 + p.alpha) / (p.alpha - 3) * Math.sqrt((p.alpha - 2) / p.alpha) : p.alpha > 2 ? Infinity : NaN),
   kurtosis: (p) => { const a = p.alpha; return a > 4 ? 6 * (a ** 3 + a * a - 6 * a - 2) / (a * (a - 3) * (a - 4)) : a > 2 ? Infinity : NaN; },
-  entropy: (p) => Math.log(p.xm / p.alpha) + 1 / p.alpha + 1,
+  entropy: (p) => logRatio(p.xm, p.alpha) + 1 / p.alpha + 1,
   mode: (p) => p.xm,
   median: (p) => p.xm * Math.pow(2, 1 / p.alpha),
   logMoments: (p) => [Math.log(p.xm) + 1 / p.alpha, 1 / (p.alpha * p.alpha)],
@@ -1618,7 +1637,10 @@ export const halfnormal = {
   variance: (p) => p.sigma * p.sigma * (1 - 2 / Math.PI),
   skewness: () => SQRT2 * (4 - Math.PI) / Math.pow(Math.PI - 2, 1.5),
   kurtosis: () => 8 * (Math.PI - 3) / sq(Math.PI - 2),
-  entropy: (p) => 0.5 * Math.log(Math.PI * Math.E * p.sigma * p.sigma / 2),
+  entropy: (p) => {
+    const v = Math.PI * Math.E * p.sigma * p.sigma / 2;
+    return v >= 2.2250738585072014e-308 && v < Infinity ? 0.5 * Math.log(v) : 0.5 * Math.log(Math.PI * Math.E / 2) + Math.log(p.sigma);
+  },
   mode: () => 0,
   median: (p) => p.sigma * normIsf(0.25),
   logMoments: (p) => [Math.log(p.sigma) - (EULER + LN2) / 2, Math.PI * Math.PI / 8],
@@ -1700,7 +1722,7 @@ export const invgamma = {
   variance: (p) => (p.alpha > 2 ? p.beta * p.beta / (sq(p.alpha - 1) * (p.alpha - 2)) : p.alpha > 1 ? Infinity : NaN),
   skewness: (p) => (p.alpha > 3 ? 4 * Math.sqrt(p.alpha - 2) / (p.alpha - 3) : p.alpha > 2 ? Infinity : NaN),
   kurtosis: (p) => (p.alpha > 4 ? (30 * p.alpha - 66) / ((p.alpha - 3) * (p.alpha - 4)) : p.alpha > 2 ? Infinity : NaN),
-  entropy: (p) => p.alpha + Math.log(p.beta) + lgamma(p.alpha) - (1 + p.alpha) * digamma(p.alpha),
+  entropy: (p) => gammaShapeEntropy(p.alpha, -1, Math.log(p.beta)),
   mode: (p) => p.beta / (p.alpha + 1),
   logMoments: (p) => [Math.log(p.beta) - digamma(p.alpha), trigamma(p.alpha)],
   tails: (p) => ({ left: Infinity, right: p.alpha }),

@@ -466,8 +466,10 @@ function statistics(D, base) {
   s.cv = Number.isFinite(s.sd) && Number.isFinite(s.mean) && s.mean !== 0 ? s.sd / Math.abs(s.mean) : (s.sd === Infinity && Number.isFinite(s.mean) ? Infinity : NaN);
   if (positive) {
     const [el, vl] = lm !== undefined ? lm : num ? [num.meanLog, num.varLog] : [NaN, NaN];
-    s.gm = Number.isFinite(el) ? Math.exp(el) : (el === -Infinity ? 0 : NaN);
-    s.gsd = Number.isFinite(vl) && vl >= 0 && Number.isFinite(el) ? Math.exp(Math.sqrt(vl)) : NaN;
+    /* e to an infinite mean log is the 0 or the Infinity meant, and an
+       infinite variance of the log an infinite GSD */
+    s.gm = Math.exp(el);
+    s.gsd = vl >= 0 && Number.isFinite(el) ? Math.exp(Math.sqrt(vl)) : NaN;
   } else {
     s.gm = NaN;
     s.gsd = NaN;

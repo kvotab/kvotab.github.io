@@ -147,16 +147,15 @@ export async function run({ check, close, imp, ref }) {
     try { solveKnown(cg.fam, gamRows, gam.defaults, 1.5, { timeMs: 100 }); } catch (e) { cut = e; }
     check('known: a search out of time says so', cut && cut.message === 'No gamma distribution with these values was found within 0.1 seconds.', cut ? cut.message : 'solved');
     check('known: and gives the nearest member it found, with its values', cut && cut.closest && Number.isFinite(cut.closest.k) && Number.isFinite(cut.closest.theta) && cut.closestValues && cut.closestValues.length === 2 && cut.closestValues.every(Number.isFinite), cut && JSON.stringify([cut.closest, cut.closestValues]));
-    /* a beta whose median takes two seconds (shapes of 10^20, where the
-       incomplete beta's continued fraction runs all its ten million terms):
-       the search started there stops within its time all the same, the
-       evaluation it is in included */
+    /* a beta at shapes of 10^21, whose median took two seconds an
+       evaluation (the incomplete beta's continued fraction ran all its ten
+       million terms, and the search ran out of time): found within the
+       time given (2 alpha + 1 = 1 / (4 SD^2)) */
     const Be = familyById('beta');
-    const t0 = performance.now();
-    let stuck = null;
-    try { solveKnown(Be, [{ prop: 'median', value: 0.5 }, { prop: 'sd', value: 1e-11 }], { alpha: 1e20, beta: 1e20, lo: 0, hi: 1 }, 0, { timeMs: 200 }); } catch (e) { stuck = e.message; }
-    const took = performance.now() - t0;
-    check('known: an evaluation that takes longer than the time left stops at the time limit', stuck === 'No beta distribution with these values was found within 0.2 seconds.' && took < 2500, `${stuck} (${took.toFixed(0)} ms)`);
+    let found = null;
+    let why = 'solved';
+    try { found = solveKnown(Be, [{ prop: 'median', value: 0.5 }, { prop: 'sd', value: 1e-11 }], { alpha: 1e20, beta: 1e20, lo: 0, hi: 1 }, 0, { timeMs: 200 }); } catch (e) { why = e.message; }
+    check('known: a beta at shapes of 10^21, whose evaluations took seconds, is found within 0.2 seconds', found && close(found.alpha, 1.25e21, 1e-9) && close(found.beta, 1.25e21, 1e-9), `${why} ${found && show(found.alpha)}`);
   }
 
   /* A mean, median, mode, percentile or geometric mean where no member of
@@ -566,16 +565,74 @@ export async function run({ check, close, imp, ref }) {
       const ms = performance.now() - t0;
       check('review: the incomplete beta at overflowing parameters is quick', ms < 500, `${ms.toFixed(0)} ms for ten`);
     }
-    /* a continued fraction that runs all its terms (both shapes 10^20, at
-       x = 1/2) stops at a deadline set for it, and runs on when none is */
+    /* No loop of the incomplete beta's or gamma's runs long enough to look
+       at the clock (16,384 terms) for shapes from 10^-12 to 10^300, at the
+       mean, 1, 3 and 40 SD out, 40 % either side of it and at the continued
+       fraction's switch: run under a deadline already past, none throws
+       TIME_UP, and none is NaN or outside [0, 1]. The continued fraction
+       ran all its ten million terms at shapes of 10^20 near the mean and of
+       10^150 beyond it, and at a = 10^150, b = 10^160 gave NaN */
     {
-      const { withDeadline, TIME_UP } = await imp('special.js');
+      const { withDeadline, gammaInc } = await imp('special.js');
+      const vals = [0.5, 1, 1.5, 46, 47, 99.9, 100, 9999, 31000];
+      for (let e = -12; e <= 300; e += 4) vals.push(10 ** e);
+      let calls = 0;
+      let bad = null;
       let thrown = null;
-      try { withDeadline(performance.now() - 1, () => betaInc(1e20, 1e20, 0.5)); } catch (e) { thrown = e; }
-      check('review: a long loop past its deadline throws TIME_UP', thrown === TIME_UP, String(thrown));
-      let after = null;
-      try { after = betaInc(1e20, 1e20, 0.5); } catch (e) { after = e; }
-      check('review: and the deadline ends with withDeadline', Array.isArray(after), String(after));
+      const inRange = (u, v) => u >= 0 && u <= 1 && v >= 0 && v <= 1;
+      try {
+        withDeadline(performance.now() - 1, () => {
+          for (const a of vals) for (const b of vals) {
+            const r = a + b;
+            const m = a / r;
+            const sd = Math.sqrt((a / r) * (b / r) / (r + 1));
+            for (const x of [m, m + sd, m - 3 * sd, m + 40 * sd, m * 0.6, m * 1.4, (a + 1) / (a + b + 2)]) {
+              if (!(x > 0 && x < 1)) continue;
+              const [I, J] = betaInc(a, b, x);
+              calls++;
+              if (!inRange(I, J) && !bad) bad = [a, b, x, I, J];
+            }
+          }
+          for (const a of vals) {
+            if (a > 2e5) continue;
+            for (const x of [0.01 * a, a, a + Math.sqrt(a), 3 * a]) {
+              const [P, Q] = gammaInc(a, x);
+              calls++;
+              if (!inRange(P, Q) && !bad) bad = [a, x, P, Q];
+            }
+          }
+        });
+      } catch (e) { thrown = e; }
+      check('review: no loop of the incomplete beta or gamma runs long enough to look at the clock', thrown === null && calls > 20000, `${String(thrown)} after ${calls} calls`);
+      check('review: and none of them is NaN or outside [0, 1]', bad === null, JSON.stringify(bad));
+      const r = 1e150 + 1e160;
+      check('review: Beta(1e150, 1e160) beyond the mean by 31 % either way: 0 and 1', [0.69, 1.31].every((f) => { const [I, J] = betaInc(1e150, 1e160, 1e150 / r * f); return f < 1 ? I === 0 && J === 1 : I === 1 && J === 0; }));
+    }
+    /* The clock the long loops look at, which no input found runs one long
+       enough to reach: past a deadline set by withDeadline it throws
+       TIME_UP, a deadline set inside that one cannot be later, and once
+       withDeadline returns its deadline is gone. And each loop that may run
+       to MAX_TERMS still looks at it */
+    {
+      const { withDeadline, inTime, TIME_UP } = await imp('special.js');
+      const thrown = (fn) => { try { fn(); return null; } catch (e) { return e; } };
+      check('review: past a deadline set by withDeadline, the long loops\' clock throws TIME_UP', thrown(() => withDeadline(performance.now() - 1, inTime)) === TIME_UP);
+      check('review: a deadline set inside that one cannot be later', thrown(() => withDeadline(performance.now() - 1, () => withDeadline(performance.now() + 1e6, inTime))) === TIME_UP);
+      check('review: and once withDeadline returns, its deadline is gone', thrown(() => withDeadline(performance.now() - 1, () => 0)) === null && thrown(inTime) === null);
+      const fs = await import('node:fs');
+      const src = fs.readFileSync(new URL('../../js/distributions/special.js', import.meta.url), 'utf8');
+      const heads = [...src.matchAll(/for \(let (\w+) = \d+; \1 < MAX_TERMS; \1\+\+\) \{/g)];
+      const looking = heads.filter((m) => {
+        let depth = 0;
+        let i = m.index + m[0].length - 1;
+        for (; i < src.length; i++) {
+          if (src[i] === '{') depth++;
+          else if (src[i] === '}' && --depth === 0) break;
+        }
+        return src.slice(m.index, i).includes(`if ((${m[1]} & CLOCK_EVERY) === CLOCK_EVERY) inTime();`);
+      });
+      const bounds = (src.match(/MAX_TERMS;/g) || []).length;
+      check('review: each loop that may run to MAX_TERMS looks at the clock', heads.length > 0 && heads.length === bounds && looking.length === heads.length, `${looking.length} of ${heads.length} loops, ${bounds} bounds`);
     }
 
     /* One shape large and the other not: the incomplete beta as a sum of
@@ -938,5 +995,104 @@ export async function run({ check, close, imp, ref }) {
     let dc = 0;
     for (let i = 0; i < ws.length; i++) dc = Math.max(dc, (i + 1) / ws.length - W.cdf(ws[i]), W.cdf(ws[i]) - i / ws.length);
     check('K–S: a continuous D', ksDistance(W, ws) === dc && dc > 0);
+  }
+
+  /* ---- 18. the closed forms at extreme shapes, and the special functions under them ------------------------ */
+  {
+    const { betaInc, lgamma } = await imp('special.js');
+    /* Entropies at shapes from 10^-300 to 10^300, against mpmath at
+       precisions that hold every digit: each is a sum of log gammas and
+       digammas about x ln x in size while the sum is about ln x, and added
+       as they stood they lost every digit (a gamma's entropy at k = 10^15
+       came out 20 for 18.69, and 0 at 10^20) */
+    const ENTROPY = [
+      ['gamma', { k: 0.5, theta: 1 }, 0.09060992991398834735122551],
+      ['gamma', { k: 1e15, theta: 1 }, 18.68832673066001503858193],
+      ['gamma', { k: 1e20, theta: 1 }, 24.44478946314512958195691],
+      ['gamma', { k: 1e300, theta: 1e-300 }, -343.9688254159021798096069],
+      ['chisquare', { k: 1e15 }, 19.03490032093998735995722],
+      ['invgamma', { alpha: 1e15, beta: 1 }, -50.38922605916135448195781],
+      ['beta', { alpha: 1e15, beta: 3e15, lo: 0, hi: 1 }, -17.38058506159645120701979],
+      ['beta', { alpha: 0.5, beta: 1e20, lo: 0, hi: 1 }, -45.9610919299669253330111],
+      ['beta', { alpha: 1e-300, beta: 1e-300, lo: 0, hi: 1 }, -9.999999999999999749409082e+299],
+      ['f', { d1: 1e15, d2: 3e15 }, -15.36003503774480707548194],
+      ['f', { d1: 3, d2: 1e20 }, 0.9555076672673021354219566],
+      ['f', { d1: 1e-10, d2: 1e-10 }, 25.41214529106034742258629],
+      ['studentt', { nu: 1e15, mu: 0, sigma: 1 }, 1.41893853320467374178033],
+      ['studentt', { nu: 1e300, mu: 0, sigma: 1 }, 1.41893853320467274178033],
+      ['weibull', { k: 1e-300, lambda: 1e300 }, -5.772156649015328461420117e+299],
+      ['pareto', { xm: 1e300, alpha: 1e-300 }, 9.999999999999999749409082e+299],
+      ['halfnormal', { sigma: 1e200 }, 461.2428099514538642056945],
+    ];
+    for (const [family, params, H] of ENTROPY) {
+      const got = makeDistribution({ family, params }).stats().entropy;
+      check(`extreme: the entropy of ${family} ${JSON.stringify(params)} (mpmath)`, close(got, H, 1e-13, 1e-15), show(got));
+    }
+
+    /* the geometric mean and SD of the F, the beta and the PERT from their
+       closed log-moments: an F with d1 = 3e-8, d2 = 3e59 has a GM below the
+       smallest double and a GSD past the largest (by quadrature they were
+       finite and wrong) */
+    const LOGMOMENTS = [
+      ['f', { d1: 3.015090736372537e-8, d2: 3.3595988206214285e+59 }, 0, Infinity],
+      ['f', { d1: 0.1, d2: 1e6 }, 2.505702229043209035346547e-8, 5.040935199135392593659742e+8],
+      ['f', { d1: 1e15, d2: 3e15 }, 0.9999999999999993333333333, 1.000000051639779282765603],
+      ['f', { d1: 2, d2: 5 }, 0.6948345122280153477902745, 4.311404736541720226803229],
+      ['beta', { alpha: 1e15, beta: 3e15, lo: 0, hi: 1 }, 0.24999999999999990625, 1.000000027386128250258318],
+      ['beta', { alpha: 0.5, beta: 0.5, lo: 0, hi: 4 }, 1, 6.1337074062362275595348],
+      ['pert', { a: 0, c: 1, b: 10, lambda: 4 }, 1.707589761389948994477532, 2.506063090152328367751688],
+    ];
+    for (const [family, params, gm, gsd] of LOGMOMENTS) {
+      const st = makeDistribution({ family, params }).stats();
+      check(`extreme: the geometric mean and SD of ${family} ${JSON.stringify(params)} (mpmath)`, close(st.gm, gm, 1e-13) && close(st.gsd, gsd, 1e-13), `${show(st.gm)} ${show(st.gsd)}`);
+    }
+
+    /* The incomplete beta where it was weak, against mpmath (by its own
+       betainc, or by quadrature for shapes of 1000 and up): one shape tiny
+       (I_0.1(1e-12, 4) was off by 0.75 %), one at most 1 past the continued
+       fraction's switch with the other in the thousands, one near 10^4 and
+       the other a few tens, both at most 1, and both large (at 10^100 it
+       gave 1 and 2e-254 for 1/2 and 1/2). Each also with the shapes swapped;
+       within 30 units in the last place of its log */
+    const IB = [
+      [1e-12, 4, 0.09999999999999998, 0.9999999999992454, 7.545850929941898e-13],
+      [1e-12, 1.5, 0.20000000000000007, 0.9999999999989015, 1.0984165683574444e-12],
+      [1e-8, 9999, 0.00010001000100012813, 0.9999999978061607, 2.1938393602666685e-09],
+      [0.05, 1.5, 0.06666666666666665, 0.8983677323493062, 0.10163226765069376],
+      [0.9, 30, 0.033333333333333326, 0.6806375465992609, 0.3193624534007391],
+      [9999.9, 46, 0.9940739112845296, 0.030033214645020626, 0.9699667853549794],
+      [10, 9999.9, 0.0016304937758939708, 0.9631619017182776, 0.03683809828172237],
+      [1e-6, 1e-6, 0.33000000000000007, 0.4999996459079765, 0.5000003540920235],
+      [1e-12, 1e-12, 1e-30, 0.49999999996546124, 0.5000000000345388],
+      [1e5, 1e5, 0.494409844031623, 2.8644720431813504e-07, 0.9999997135527957],
+      [1e8, 1e8, 0.4998232233051453, 2.866513674543173e-07, 0.9999997133486326],
+      [1e3, 1e9, 6.837717084762218e-7, 7.004989594526437e-30, 1],
+      [1e12, 1e12, 0.49999823223304707, 2.8665157200368774e-07, 0.999999713348428],
+      [1e20, 1e20, 0.4999999996464466, 7.619813461343449e-24, 1],
+      [1e20, 1e20, 0.49999999992928934, 0.022750160304466784, 0.9772498396955333],
+      [1e20, 1e20, 0.5, 0.5, 0.5],
+      [1e100, 1e100, 0.5, 0.5, 0.5],
+    ];
+    const near = (got, want) => close(got, want, 30 * 2.220446049250313e-16 * Math.max(1, Math.abs(Math.log(want))));
+    for (const [a, b, x, I, J] of IB) {
+      const [gi, gj] = betaInc(a, b, x);
+      const [si, sj] = betaInc(b, a, 1 - x, x);
+      check(`extreme: betaInc(${a}, ${b}, ${x}) and with the shapes swapped (mpmath)`, near(gi, I) && near(gj, J) && near(sj, I) && near(si, J), `${show(gi)} ${show(gj)} / ${show(sj)} ${show(si)}`);
+    }
+
+    /* lgamma below 10, from lgamma(2 + e), |e| <= 1/2 (it was off by up to
+       24 units in the last place of a number near 1, 4e-14 near its zero at 2) */
+    const LG = [
+      [0.37, 0.8769468194848793023385452], [0.64, 0.3394165921313702813624872], [1.33, -0.1127454355516403043325515],
+      [1.64, -0.1068705104970492270984992], [2.5, 0.2846828704729191596324947], [3.19, 0.875434776474726547061692],
+      [5.64, 4.185302696384095303689581], [9.5, 11.68933342079726848256944],
+    ];
+    let worst = 0;
+    let at = 0;
+    for (const [x, v] of LG) {
+      const e = Math.abs(lgamma(x) - v) / Math.abs(v);
+      if (e > worst) { worst = e; at = x; }
+    }
+    check('extreme: lgamma below 10 within 4 units in the last place (mpmath)', worst < 4 * 2.220446049250313e-16, `${show(worst)} at ${at}`);
   }
 }

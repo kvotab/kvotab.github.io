@@ -15,16 +15,27 @@
      points of the normal distribution", Appl. Statist. 37 (1988) 477-484,
      polished by one Halley step against erfc.
    - log Gamma, digamma, trigamma: Stirling's series and its derivatives
-     after an upward recurrence; Taylor series about 1 and 2 for log Gamma.
+     after an upward recurrence; for log Gamma below 10 its Taylor series
+     about 1 and 2 (DLMF 5.7.3) and the recurrence. The entropies of the
+     gamma, beta, F and t shapes and the log-moments of the F and the beta
+     from Stirling's series with their large terms taken out by hand.
    - stirlerr and bd0: C. Loader, "Fast and accurate computation of binomial
      probabilities" (2000), the method R's dbinom and dpois use.
    - the incomplete gamma function: its power series below a + 1 and its
      continued fraction above (DLMF 8.7.1, 8.9.2), evaluated by Lentz's
      method, and for a shape above 10^5 N. M. Temme's uniform asymptotic
      expansion ("The asymptotic expansion of the incomplete gamma
-     functions", SIAM J. Math. Anal. 10 (1979) 757-766; DLMF 8.12); the
-     incomplete beta function by its continued fraction (DLMF 8.17.22) on
-     the side of the mean where it converges fast.
+     functions", SIAM J. Math. Anal. 10 (1979) 757-766; DLMF 8.12).
+   - the incomplete beta function: with both shapes 100 or more and x near
+     the mean, Temme's uniform expansion ("Incomplete Laplace integrals:
+     uniform asymptotic expansion with application to the incomplete beta
+     function", SIAM J. Math. Anal. 18 (1987) 1638-1663; DLMF 8.18(ii));
+     with one shape far larger than the other, or one at most 1, the sums
+     of incomplete gammas and the series that A. R. DiDonato and A. H.
+     Morris use in Algorithm 708 (ACM Trans. Math. Softw. 18 (1992)
+     360-373); elsewhere its continued fraction (DLMF 8.17.22), two terms
+     at a time and written in a - (a + b) x, on the side of the mean where
+     it converges fast.
    - the inverses: a starting point from the normal approximation
      (Wilson-Hilferty for gamma, Abramowitz & Stegun 26.5.22 for beta) or
      from the power-law tails, then safeguarded Halley steps.
@@ -240,6 +251,26 @@ function lgamma1pSeries(e) {
   return -EULER * e + s;
 }
 
+/* zeta(k) - 1, k = 2 .. 14; higher ones are summed. */
+const ZETA_M1 = [0, 0, 0.64493406684822643647, 0.2020569031595942854, 0.082323233711138191516,
+  0.036927755143369926331, 0.017343061984449139715, 0.0083492773819228268398, 0.0040773561979443393787,
+  0.0020083928260822144179, 0.00099457512781808533715, 0.0004941886041194645587, 0.00024608655330804829864,
+  0.00012271334757848914675, 0.000061248135058704829259];
+for (let k = 15; k <= 32; k++) {
+  let s = 0;
+  for (let j = 20; j >= 2; j--) s += Math.pow(j, -k);
+  ZETA_M1[k] = s;
+}
+const ONE_MINUS_EULER = 0.42278433509846713939;
+
+/* lgamma(2 + e) for |e| <= 1/2: (1 - gamma) e + sum (-1)^k (zeta(k) - 1) e^k / k
+   (DLMF 5.7.3 with ln(1 + e) taken in), whose terms fall as (e/2)^k. */
+function lgamma2pSeries(e) {
+  let s = 0;
+  for (let k = 32; k >= 2; k--) s = s * e + (k % 2 ? -ZETA_M1[k] : ZETA_M1[k]) / k;
+  return ONE_MINUS_EULER * e + s * e * e;
+}
+
 export function lgamma(x) {
   if (Number.isNaN(x)) return NaN;
   if (x === Infinity) return Infinity;
@@ -249,12 +280,16 @@ export function lgamma(x) {
   }
   if (x < 1e-8) return -Math.log(x) - EULER * x;
   if (Math.abs(x - 1) < 0.2) return lgamma1pSeries(x - 1);
-  if (Math.abs(x - 2) < 0.2) return Math.log1p(x - 2) + lgamma1pSeries(x - 2);
   if (x >= 10) return (x - 0.5) * Math.log(x) - x + LN_SQRT_2PI + stirlingCorrection(x);
+  /* Below 10 by the recurrence from lgamma(2 + e), |e| <= 1/2 (going up to
+     10 instead and taking off the log of the product leaves the difference
+     of two numbers near 13, off by up to 24 units in the last place) */
+  if (x < 0.5) return lgamma2pSeries(x) - Math.log(x) - Math.log1p(x);
+  if (x < 1.5) return lgamma2pSeries(x - 1) - Math.log(x);
+  const n = Math.floor(x - 1.5);
   let prod = 1;
-  let y = x;
-  while (y < 10) { prod *= y; y += 1; }
-  return (y - 0.5) * Math.log(y) - y + LN_SQRT_2PI + stirlingCorrection(y) - Math.log(prod);
+  for (let i = 1; i <= n; i++) prod *= x - i;   // each x - i exact
+  return lgamma2pSeries(x - n - 2) + Math.log(prod);
 }
 
 /* Gamma(x) for the moments that need the function itself. */
@@ -270,6 +305,12 @@ export function gammaFn(x) {
   return Math.PI / (Math.sin(Math.PI * x) * gammaFn(1 - x));
 }
 
+/* psi(x) = ln x - 1/(2x) - f digammaPoly(f) for x >= 10, f = 1/x^2:
+   Stirling's series differentiated. */
+function digammaPoly(f) {
+  return 1 / 12 - f * (1 / 120 - f * (1 / 252 - f * (1 / 240 - f * (1 / 132 - f * (691 / 32760 - f / 12)))));
+}
+
 export function digamma(x) {
   if (Number.isNaN(x)) return NaN;
   if (x <= 0 && Number.isInteger(x)) return NaN;
@@ -277,8 +318,23 @@ export function digamma(x) {
   let r = 0;
   while (x < 10) { r -= 1 / x; x += 1; }
   const f = 1 / (x * x);
-  const t = f * (1 / 12 - f * (1 / 120 - f * (1 / 252 - f * (1 / 240 - f * (1 / 132 - f * (691 / 32760 - f / 12))))));
+  const t = f * digammaPoly(f);
   return r + Math.log(x) - 0.5 / x - t;
+}
+
+/* psi(x) - ln x: about -1/(2x) for a large x, where digamma(x) - Math.log(x)
+   has lost the digits. */
+export function digammaMinusLog(x) {
+  if (!(x >= 10)) return digamma(x) - Math.log(x);
+  const f = 1 / (x * x);
+  return -0.5 / x - f * digammaPoly(f);
+}
+
+/* (x - c)(psi(x) - ln x) for x >= 10, about -1/2, without forming x - c,
+   which would round or overflow near the largest doubles. */
+function digammaMinusLogTimes(x, c) {
+  const u = 1 / x;
+  return -(1 - c * u) * (0.5 + u * digammaPoly(u * u));
 }
 
 export function trigamma(x) {
@@ -316,6 +372,82 @@ export function lchoose(n, k) {
   if (k < 0 || k > n) return -Infinity;
   if (k === 0 || k === n) return 0;
   return -Math.log(n + 1) - lbeta(n - k + 1, k + 1);
+}
+
+/* ---- the entropies of the gamma, beta, F and t shapes ---------------------
+   Each is a sum of log gammas and digammas whose terms, for a shape x in
+   the millions, are each about x ln x while the sum is about ln x: added as
+   written they lose the digits of the sum (a gamma's entropy at k = 1e15
+   came out 20 for 18.69, and 0 at 1e20). For a shape of 10 and up each is
+   written here with Stirling's series, ln Gamma(x) = (x - 1/2) ln x - x +
+   ln sqrt(2 pi) + S(x), and with psi(x) = ln x + D(x), the large terms
+   taken out by hand; what is left are terms of order 1 and less. Below 10
+   the sums are as written. */
+
+/* a + ln Gamma(a) + (m - a) psi(a) + lnScale: the entropy of a gamma
+   (m = 1) or an inverse gamma (m = -1) of shape a and scale e^lnScale; for
+   a >= 10, (m - 1/2) ln a + ln sqrt(2 pi) + S(a) + (m - a) D(a) + lnScale. */
+export function gammaShapeEntropy(a, m, lnScale) {
+  if (a < 10) return a + lnScale + lgamma(a) + (m - a) * digamma(a);
+  return (m - 0.5) * Math.log(a) + LN_SQRT_2PI + stirlingCorrection(a) - digammaMinusLogTimes(a, m) + lnScale;
+}
+
+/* The entropy of a beta(a, b) on [0, 1],
+   ln B(a, b) - (a - 1) psi(a) - (b - 1) psi(b) + (a + b - 2) psi(a + b);
+   with b >= a and b >= 10, s = a + b, it is
+   [a + ln Gamma(a) + (1 - a) psi(a)] - ln b - 3/2 ln(1 + a/b) + S(b) - S(s)
+   - (b - 1) D(b) + (s - 2) D(s), the gamma's entropy that a beta with one
+   shape large tends to, and the corrections. */
+export function betaEntropy(a, b) {
+  if (a < 10 && b < 10) return lbeta(a, b) - (a - 1) * digamma(a) - (b - 1) * digamma(b) + (a + b - 2) * digamma(a + b);
+  if (a > b) { const t = a; a = b; b = t; }
+  const s = a + b;
+  return gammaShapeEntropy(a, 1, 0) - Math.log(b) - 1.5 * Math.log1p(a / b) + stirlingCorrection(b) - stirlingCorrection(s)
+    - digammaMinusLogTimes(b, 1) + digammaMinusLogTimes(s, 2);
+}
+
+/* The entropy of an F(d1, d2); with a = d1/2, b = d2/2 and s = a + b,
+   ln(b/a) + ln B(a, b) + (1 - a) psi(a) - (1 + b) psi(b) + s psi(s).
+   For a >= 10 it is ln b + 1/2 ln(1 + b/a) + [b + ln Gamma(b) - (1 + b) psi(b)]
+   + S(a) - S(s) + (1 - a) D(a) + s D(s), and for b >= 10 (a below 10)
+   -ln a + [a + ln Gamma(a) + (1 - a) psi(a)] + 1/2 ln(1 + a/b) + S(b) - S(s)
+   - (1 + b) D(b) + s D(s): the inverse gamma's and the gamma's entropies
+   that the F tends to as a or b grows, and the corrections. With a or b
+   below 1, psi(x) = psi(1 + x) - 1/x takes out the terms 1/a and 1/b that
+   cancel when both are small:
+   ln(b/a) + ln B(a, b) + (1 - a) psi(1 + a) - (1 + b) psi(1 + b)
+   + s psi(1 + s) + 1 + (a - b)/(ab). */
+export function fEntropy(d1, d2) {
+  const a = d1 / 2;
+  const b = d2 / 2;
+  if (a >= 10) {
+    const s = a + b;
+    return Math.log(b) + 0.5 * Math.log1p(b / a) + gammaShapeEntropy(b, -1, 0) + stirlingCorrection(a) - stirlingCorrection(s)
+      - digammaMinusLogTimes(a, 1) + digammaMinusLogTimes(s, 0);
+  }
+  if (b >= 10) {
+    const s = a + b;
+    return -Math.log(a) + gammaShapeEntropy(a, 1, 0) + 0.5 * Math.log1p(a / b) + stirlingCorrection(b) - stirlingCorrection(s)
+      - digammaMinusLogTimes(b, -1) + digammaMinusLogTimes(s, 0);
+  }
+  if (a < 1 || b < 1) {
+    const s = a + b;
+    return Math.log(d2 / d1) + lbeta(a, b) + (1 - a) * digamma(1 + a) - (1 + b) * digamma(1 + b) + s * digamma(1 + s) + 1 + (a - b) / a / b;
+  }
+  return Math.log(d2 / d1) + lbeta(a, b) + (1 - a) * digamma(a) - (1 + b) * digamma(b) + ((d1 + d2) / 2) * digamma((d1 + d2) / 2);
+}
+
+/* The entropy of a standard Student t with nu degrees of freedom,
+   (nu + 1)/2 [psi((nu + 1)/2) - psi(nu/2)] + 1/2 ln nu + ln B(nu/2, 1/2);
+   with x = nu/2 >= 10 it is ln sqrt(2 pi) + 1/2 + 1/2 ln(1 + 1/(2x))
+   + S(x) - S(x + 1/2) + (x + 1/2)[D(x + 1/2) - D(x)]: the normal's entropy
+   and what the t's tails add to it. */
+export function studentTEntropy(nu) {
+  const x = nu / 2;
+  if (x < 10) return (nu + 1) / 2 * (digamma((nu + 1) / 2) - digamma(nu / 2)) + 0.5 * Math.log(nu) + lbeta(nu / 2, 0.5);
+  const h = x + 0.5;
+  return LN_SQRT_2PI + 0.5 + 0.5 * Math.log1p(0.5 / x) + stirlingCorrection(x) - stirlingCorrection(h)
+    + digammaMinusLogTimes(h, 0) - digammaMinusLogTimes(x, -0.5);
 }
 
 /* ---- Loader's saddle-point terms ------------------------------------------ */
@@ -357,18 +489,21 @@ export function logDpoisRaw(x, lambda) {
 export function dpoisRaw(x, lambda) { return Math.exp(logDpoisRaw(x, lambda)); }
 
 /* ln of the binomial probability of x in n with p (and q = 1 - p), for
-   real x and n. */
-export function logDbinomRaw(x, n, p, q) {
+   real x and n; nx = n - x when the caller knows it more accurately than
+   n - x can be computed (n formed as x + nx has lost the digits of a small
+   nx that x has more than nx). */
+export function logDbinomRaw(x, n, p, q, nxIn) {
+  const nx = nxIn === undefined ? n - x : nxIn;
   if (p === 0) return x === 0 ? 0 : -Infinity;
   if (q === 0) return x === n ? 0 : -Infinity;
   if (x === 0) {
     if (n === 0) return 0;
     return p < 0.1 ? -bd0(n, n * q) - n * p : n * Math.log(q);
   }
-  if (x === n) return q < 0.1 ? -bd0(n, n * p) - n * q : n * Math.log(p);
+  if (x === n && !(nxIn > 0)) return q < 0.1 ? -bd0(n, n * p) - n * q : n * Math.log(p);
   if (x < 0 || x > n) return -Infinity;
-  const lc = stirlerr(n) - stirlerr(x) - stirlerr(n - x) - bd0(x, n * p) - bd0(n - x, n * q);
-  const lf = LN_2PI + Math.log(x) + Math.log1p(-x / n);
+  const lc = stirlerr(n) - stirlerr(x) - stirlerr(nx) - bd0(x, n * p) - bd0(nx, n * q);
+  const lf = LN_2PI + Math.log(x) + (nxIn === undefined || x <= nx ? Math.log1p(-x / n) : Math.log(nx / n));
   return lc - 0.5 * lf;
 }
 
@@ -376,14 +511,18 @@ export function logDbinomRaw(x, n, p, q) {
 
 const MAX_TERMS = 10000000;
 
-/* A series or continued fraction that never converges (the incomplete
-   beta's can, at a = 1.5e-8 and b = 1.7e59, where 1 - x rounds to 1) runs
-   all of MAX_TERMS, some 0.2 s a call, and what calls it may call it
-   thousands of times: a beta's or an F's statistics there took minutes.
-   The three loops that can run so long look at the clock every
-   CLOCK_EVERY + 1 terms: past a deadline that a caller who must answer in
-   time set with withDeadline, they throw TIME_UP, for that caller to
-   catch. With no deadline set they run as they always have. */
+/* A series or continued fraction that never converges runs all of
+   MAX_TERMS, some 0.2 s a call, and what calls it may call it thousands of
+   times: a beta's or an F's statistics took minutes where the incomplete
+   beta's continued fraction did (at a = 1.5e-8 and b = 1.7e59, where
+   1 - x rounds to 1, and with both shapes past 10^15). The functions
+   below are kept from such places (a sweep of 8 million incomplete betas
+   and gammas, at shapes from 10^-12 to 10^300, needs at most 1,500 terms
+   of any loop); the three loops look at the clock all the same, every
+   CLOCK_EVERY + 1 terms, for a case not foreseen: past a deadline that a
+   caller who must answer in time set with withDeadline, they throw
+   TIME_UP, for that caller to catch. With no deadline set they run as
+   they always have. */
 export const TIME_UP = Symbol('time up');
 let deadline = Infinity;
 const CLOCK_EVERY = 0x3fff;
@@ -395,7 +534,8 @@ export function withDeadline(t, fn) {
   try { return fn(); } finally { deadline = outer; }
 }
 
-function inTime() {
+/** Throws TIME_UP past the deadline withDeadline set: what the long loops look at. */
+export function inTime() {
   if (performance.now() > deadline) throw TIME_UP;
 }
 
@@ -490,6 +630,12 @@ export function gammaInc(a, x) {
     const P = Math.min(1, dpoisRaw(a, x) * sum);
     return [P, 1 - P];
   }
+  /* Q = e^lq h with h below 1: from lq = -750 on, Q is below the smallest
+     double. That is the case for every x past 2^54 (a < 1e5 here), where
+     the continued fraction's steps no longer change it (x + 2 rounds to x)
+     and it never met its test, running all its terms */
+  const lq = Math.log(a) + logDpoisRaw(a, x);
+  if (lq < -750) return [1, 0];
   let b = x + 1 - a;
   let c = 1 / TINY;
   let d = 1 / b;
@@ -507,7 +653,7 @@ export function gammaInc(a, x) {
     if (Math.abs(del - 1) < 1e-16) break;
     if ((i & CLOCK_EVERY) === CLOCK_EVERY) inTime();
   }
-  const Q = Math.min(1, Math.exp(Math.log(a) + logDpoisRaw(a, x)) * h);
+  const Q = Math.min(1, Math.exp(lq) * h);
   return [1 - Q, Q];
 }
 
@@ -585,41 +731,44 @@ export function gammaIncInv(a, p, q = 1 - p) {
 
 /* ---- the incomplete beta function ------------------------------------------- */
 
-/* The continued fraction for I_x(a, b) (without its front factor). */
-function betaContinuedFraction(a, b, x) {
-  const qab = a + b;
-  const qap = a + 1;
-  const qam = a - 1;
-  let c = 1;
-  let d = 1 - qab * x / qap;
-  if (Math.abs(d) < TINY) d = TINY;
-  d = 1 / d;
-  let h = d;
+/* The continued fraction for I_x(a, b), without its front factor
+   x^a y^b / (a B(a, b)): 1/(1 + d1/(1 + d2/(1 + ...))) (DLMF 8.17.22),
+     d2m = m (b - m) x / ((a + 2m - 1)(a + 2m)),
+     d2m+1 = -(a + m)(a + b + m) x / ((a + 2m)(a + 2m + 1)),
+   taken two terms at a time (its odd part):
+     1/(b0 + a1/(b1 + a2/(b2 + ...))),  b0 = 1 + d1,  bm = 1 + d2m + d2m+1,  am = -d2m-1 d2m.
+   Near x = a/(a + b), with a in the thousands, 1 + d1 and each 1 + d2m+1
+   are small differences of numbers near 1, and the steps that formed them
+   one by one lost their digits (an error of 4e-13 at a = 1e4, b = 46).
+   In lam = a - (a + b) x, passed in from x or y, whichever is the smaller,
+     b0 = (lam + 1)/(a + 1),
+     1 + d2m+1 = (a (3m + 1) + 2m (2m + 1) - m (a + m) x + (a + m) lam) / ((a + 2m)(a + 2m + 1)),
+   sums of positive terms below the switch, where lam > -1; there the b's
+   are positive, and so are the a's for m < b, and nothing cancels. */
+function betaContinuedFraction(a, b, x, lam) {
+  let f = (lam + 1) / (a + 1);
+  if (f < TINY) f = TINY;
+  let c = f;
+  let d = 0;
   for (let m = 1; m < MAX_TERMS; m++) {
-    const m2 = 2 * m;
-    let aa = m * (b - m) * x / ((qam + m2) * (a + m2));
-    d = 1 + aa * d;
+    const a2 = a + 2 * m;
+    const dEven = m * (b - m) * x / ((a2 - 1) * a2);
+    const dOdd = -(a + (m - 1)) * (a + b + (m - 1)) * x / ((a2 - 2) * (a2 - 1));   // d2m-1
+    const bm = dEven + (a * (3 * m + 1) + 2 * m * (2 * m + 1) - m * (a + m) * x + (a + m) * lam) / (a2 * (a2 + 1));
+    const am = -dOdd * dEven;
+    d = bm + am * d;
     if (Math.abs(d) < TINY) d = TINY;
-    c = 1 + aa / c;
-    if (Math.abs(c) < TINY) c = TINY;
     d = 1 / d;
-    h *= d * c;
-    aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2));
-    d = 1 + aa * d;
-    if (Math.abs(d) < TINY) d = TINY;
-    c = 1 + aa / c;
+    c = bm + am / c;
     if (Math.abs(c) < TINY) c = TINY;
-    d = 1 / d;
-    const del = d * c;
-    h *= del;
-    if (Math.abs(del - 1) < 1e-16) break;
-    /* A term that overflowed (a or b near 1e154 and up) made h NaN, which
-       no later term changes and the test above never meets: all of
-       MAX_TERMS, a fifth of a second a call, for the same NaN */
-    if (Number.isNaN(h)) break;
+    const del = c * d;
+    f *= del;
+    if (Math.abs(del - 1) <= 2.3e-16) break;
+    /* a term that overflowed made f NaN, which no later term changes */
+    if (Number.isNaN(f)) break;
     if ((m & CLOCK_EVERY) === CLOCK_EVERY) inTime();
   }
-  return h;
+  return 1 / f;
 }
 
 /* One parameter large, q, and the other, p, not. In u = -ln(1 - t) the
@@ -681,7 +830,7 @@ function betaIncLargeQ(p, q, s) {
       let cj = 0;
       for (let n = 1; n <= j; n++) cj += n * SINH_LOG[n - 1] * c[j - n];
       c.push((p - 1) * cj / j);
-      pw *= (p + 2 * j - 2) * (p + 2 * j - 1) / (w * w);
+      pw *= (p + (2 * j - 2)) * (p + (2 * j - 1)) / (w * w);   // p + 2j - 2 as written loses a small p's digits
     }
     const [P, Q] = gammaInc(p + 2 * j, z);
     const tP = c[j] * pw * P;
@@ -693,12 +842,232 @@ function betaIncLargeQ(p, q, s) {
   return [Math.min(1, R * sumP), Math.min(1, R * sumQ)];
 }
 
+/* One parameter, p, at most 1. I_s(p, q) is then near 1 for all but the
+   smallest s (at p = 1e-8 it is above 0.999999 from s = 1e-40 on), and the
+   continued fraction below would give 1 - I as 1 minus a number near 1, off
+   in its leading digits (5e-7 at p = 1e-8, 7e-3 at 1e-12). Here 1 - I is
+   summed directly, as Algorithm 708 does: for s below 0.3 by the expansion
+   above, after q is raised to 20 or more by
+     1 - I_s(p, q) = 1 - I_s(p, q + n) + sum_(i<n) s^p t^(q+i) / ((q+i) B(p, q+i))
+   (DLMF 8.17.21; the terms are positive, each the one before times
+   t (p+q+i)/(q+i+1)), and from s = 0.3 by the power series of
+   1 - I_s(p, q) = I_t(q, p) in t = 1 - s,
+     t^q / B(q, p) sum_j (1 - p)_j t^j / (j! (q + j)),
+   whose terms are positive for p <= 1. */
+function betaIncSmallP(p, q, s, t) {
+  let J;
+  if (s < 0.3) {
+    const n = q < 20 ? Math.ceil(20 - q) : 0;
+    J = betaIncLargeQ(p, q + n, s)[1];
+    if (n > 0) {
+      let term = Math.exp(p * Math.log(s) + q * Math.log1p(-s) - Math.log(q) - lbeta(p, q));
+      for (let i = 0; i < n; i++) { J += term; term *= t * (p + q + i) / (q + i + 1); }
+    }
+  } else {
+    let sum = 0;
+    let c = 1;
+    for (let j = 0; j < 2000; j++) {
+      const term = c / (q + j);
+      sum += term;
+      if (term <= 1e-17 * sum) break;
+      c *= t * (j + 1 - p) / (j + 1);
+    }
+    J = Math.exp(q * Math.log(t) - lbeta(q, p)) * sum;
+  }
+  J = Math.min(1, J);
+  return [1 - J, J];
+}
+
+/* ---- both parameters large: Temme's uniform expansion -----------------------
+   With a <= b (else the two swap), r = a + b, x0 = a/r and eta defined by
+     r eta^2 / 2 = a ln(x0/t) + b ln((1 - x0)/(1 - t)),  of the sign of t - x0,
+   the density in eta is sqrt(r/2pi) e^(-r eta^2/2) e^dS h(eta), with
+   dS = S(r) - S(a) - S(b) from Stirling's corrections and
+   h(eta) = sqrt(x0 (1 - x0)) eta / (t - x0), h(0) = 1. Integrating by parts
+   over and over (N. M. Temme, "Incomplete Laplace integrals: uniform
+   asymptotic expansion with application to the incomplete beta function",
+   SIAM J. Math. Anal. 18 (1987); DLMF 8.18(ii)),
+     I_x(a, b) = erfc(-eta sqrt(r/2))/2 - R,   1 - I = erfc(eta sqrt(r/2))/2 + R,
+     R = e^dS e^(-r eta^2/2) / sqrt(2 pi r) sum_k g_k(eta) / r^k,
+   g_0 = (h(eta) - 1)/eta, g_k+1 = (g_k'(eta) - g_k'(0))/eta. In
+   w = t/x0 - 1 and zeta = eta / sqrt(kappa), kappa = a/b,
+     zeta^2 = w^2 (1 + sum_(n>=3) d_n w^(n-2)),  d_n = 2((-1)^n + kappa^(n-1)) / (n (1 + kappa)),
+   and h = zeta / w(zeta) = sum_n c_n zeta^n, its coefficients found here by
+   Lagrange-Buermann inversion; then
+     R = e^dS e^(-r eta^2/2) / sqrt(2 pi kappa r) sum_k G_k(zeta) / (kappa r)^k,
+     G_k(zeta) = sum_m (m+2)(m+4)...(m+2k) c_(m+2k+1) zeta^m.
+   kappa r = a (1 + kappa) is at least a, so the terms fall as a^-k; the
+   series in zeta converges for |zeta| to about 2.5 and is used for |w| up
+   to 0.3, beyond which the continued fraction converges fast. The
+   coefficients depend on kappa alone and are kept for the last kappa. */
+
+const UNIFORM_MIN = 100;   // both parameters at least this
+const UNIFORM_W = 0.3;     // |t/x0 - 1| at most this
+const UNIFORM_K = 10;      // terms in 1/(kappa r)
+const UNIFORM_M = 20;      // terms of each G_k in zeta
+let uniformLast = null;
+
+function seriesTimes(A, B, n) {
+  const C = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    let s = 0;
+    for (let j = 0; j <= i; j++) s += A[j] * B[i - j];
+    C[i] = s;
+  }
+  return C;
+}
+
+/* g[k][m] = (m+2)(m+4)...(m+2k) c_(m+2k+1), the coefficients of G_k, for this kappa. */
+function uniformCoefficients(kappa) {
+  if (uniformLast && uniformLast.kappa === kappa) return uniformLast.g;
+  const N = UNIFORM_M + 2 * UNIFORM_K;
+  const q = new Float64Array(N);   // zeta^2 / w^2
+  q[0] = 1;
+  let kp = kappa;
+  for (let n = 3; n < N + 2; n++) {
+    kp *= kappa;
+    q[n - 2] = 2 * ((n % 2 ? -1 : 1) + kp) / (n * (1 + kappa));
+  }
+  const U = new Float64Array(N);   // zeta / w = sqrt(q)
+  U[0] = 1;
+  for (let k = 1; k < N; k++) {
+    let s = q[k];
+    for (let j = 1; j < k; j++) s -= U[j] * U[k - j];
+    U[k] = s / 2;
+  }
+  const V = new Float64Array(N);   // w / zeta
+  V[0] = 1;
+  for (let k = 1; k < N; k++) {
+    let s = 0;
+    for (let j = 1; j <= k; j++) s -= U[j] * V[k - j];
+    V[k] = s;
+  }
+  /* c_n = [zeta^n] U(w(zeta)) = (1/n) [w^(n-1)] U'(w) V(w)^n */
+  const c = new Float64Array(N);
+  c[0] = 1;
+  let Vn = V;
+  for (let n = 1; n < N; n++) {
+    if (n > 1) Vn = seriesTimes(Vn, V, N);
+    let s = 0;
+    for (let j = 0; j < n; j++) s += (j + 1) * U[j + 1] * Vn[n - 1 - j];
+    c[n] = s / n;
+  }
+  const g = [];
+  for (let k = 0; k < UNIFORM_K; k++) {
+    const row = new Float64Array(UNIFORM_M);
+    for (let m = 0; m < UNIFORM_M; m++) {
+      let P = 1;
+      for (let i = 1; i <= k; i++) P *= m + 2 * i;
+      row[m] = P * c[m + 2 * k + 1];
+    }
+    g.push(row);
+  }
+  uniformLast = { kappa, g };
+  return g;
+}
+
+/* v - ln(1 + v), by the series of atanh where the two would cancel:
+   ln(1 + v) = 2 atanh(s), s = v/(2 + v), so v - ln(1 + v) = v s - 2(s^3/3 + s^5/5 + ...). */
+function xMinusLog1p(v) {
+  if (Math.abs(v) > 0.5) return v - Math.log1p(v);
+  const s = v / (2 + v);
+  const s2 = s * s;
+  let pw = s * s2;
+  let sum = 0;
+  for (let k = 3; k < 200; k += 2) {
+    const term = pw / k;
+    sum += term;
+    if (Math.abs(term) <= 1e-17 * Math.abs(sum)) break;
+    pw *= s2;
+  }
+  return v * s - 2 * sum;
+}
+
+/* x y as an unevaluated sum [hi, lo] (Dekker's product, with no fused multiply-add). */
+const SPLITTER = 134217729;   // 2^27 + 1
+function twoProduct(x, y) {
+  const p = x * y;
+  let t = SPLITTER * x;
+  const xh = t - (t - x);
+  const xl = x - xh;
+  t = SPLITTER * y;
+  const yh = t - (t - y);
+  const yl = y - yh;
+  return [p, ((xh * yh - p) + xh * yl + xl * yh) + xl * yl];
+}
+
+/* a - (a + b) x, from whichever of x and y = 1 - x is the smaller (the
+   one known to its last bit), with the sum and the product kept exact: a
+   rounding of (a + b) x is an error of eps a, which at a = 1e20 is a
+   millionth of the distribution's spread. */
+function meanOffset(a, b, x, y) {
+  let scale = 1;
+  if (a + b > 1e290) { scale = 2 ** 600; a /= scale; b /= scale; }   // clear of overflow in the splitting
+  const r = a + b;
+  const bv = r - a;
+  const re = (a - (r - bv)) + (b - bv);   // a + b = r + re exactly
+  if (x <= y) {
+    const [p, pe] = twoProduct(r, x);
+    return ((a - p) - pe - re * x) * scale;
+  }
+  const [p, pe] = twoProduct(r, y);
+  return ((p - b) + pe + re * y) * scale;
+}
+
+/* [I_x(a, b), 1 - I_x(a, b)] for a and b both large and x near the mean,
+   |x/x0 - 1| <= 0.3 on the side of the smaller parameter, or where the
+   smaller tail underflows; null elsewhere. */
+function betaIncUniform(a, b, x, y) {
+  if (a > b) {
+    const r = betaIncUniform(b, a, y, x);
+    return r && [r[1], r[0]];
+  }
+  const lam = meanOffset(a, b, x, y);
+  const w = -lam / a;
+  const f = a * xMinusLog1p(w) + b * xMinusLog1p(lam / b);   // r eta^2 / 2
+  if (!(Math.abs(w) <= UNIFORM_W)) {
+    /* Beyond the expansion's reach the smaller tail is at most the density
+       at x over its log's slope there (the log is concave), e^-f times a
+       factor below 1/sqrt(a): from f = 750 on it is below the smallest
+       double. There, with the shapes in the millions and up, the continued
+       fraction never meets its test (its terms keep their size, and their
+       product's rounding keeps it from 1) and runs all its terms; a b can
+       also overflow in its front factor */
+    if (f > 750) return w < 0 ? [0, 1] : [1, 0];
+    return null;
+  }
+  const kappa = a / b;
+  const kr = a * (1 + kappa);
+  const zeta = (w < 0 ? -1 : 1) * Math.sqrt(2 * (f / a) / (1 + kappa));
+  const g = uniformCoefficients(kappa);
+  let sum = 0;
+  let pw = 1;
+  for (let k = 0; k < UNIFORM_K; k++) {
+    const row = g[k];
+    let G = 0;
+    for (let m = UNIFORM_M - 1; m >= 0; m--) G = G * zeta + row[m];
+    const term = G * pw;
+    sum += term;
+    if (Math.abs(term) <= 1e-17 * Math.abs(sum)) break;
+    pw /= kr;
+  }
+  const dS = stirlingCorrection(a + b) - stirlingCorrection(a) - stirlingCorrection(b);
+  const R = Math.exp(dS - f) / (SQRT_2PI * Math.sqrt(kr)) * sum;
+  const tail = 0.5 * erfc(Math.sqrt(f));
+  const clamp = (v) => Math.min(1, Math.max(0, v));
+  return w < 0 ? [clamp(tail - R), clamp((1 - tail) + R)] : [clamp((1 - tail) - R), clamp(tail + R)];
+}
+
 /* [I_x(a, b), 1 - I_x(a, b)], with y = 1 - x passed in when the caller
    knows it more accurately than 1 - x can be computed. */
 export function betaInc(a, b, x, y = 1 - x) {
   if (!(a > 0) || !(b > 0) || Number.isNaN(x)) return [NaN, NaN];
   if (x <= 0) return [0, 1];
   if (y <= 0) return [1, 0];
+  if (a >= UNIFORM_MIN && b >= UNIFORM_MIN) {
+    const u = betaIncUniform(a, b, x, y);
+    if (u) return u;
+  }
   /* One parameter large and the other not: the continued fractions below
      would work in 1 - x where the function changes within 1/b of x = 0
      (or in 1 - y, a the large one), where it has lost the digits needed */
@@ -709,6 +1078,20 @@ export function betaInc(a, b, x, y = 1 - x) {
     const [J, I] = betaIncLargeQ(b, a, y);
     return [I, J];
   }
+  /* One at most 1, p on s, the other q: the continued fraction is kept to
+     where it gives I directly (s below its switch) and I is below about 0.7
+     ((s q)^p, near I for a small s, at most 0.7, as in Algorithm 708), so
+     that 1 - I keeps its digits. Past the switch it would give 1 - I
+     itself, but slowly when q is in the thousands, its error growing to
+     1e-12; the sums above give it to the last digits */
+  if (small <= 1) {
+    const onA = small === a;
+    const s = onA ? x : y;
+    if (s >= (small + 1) / (a + b + 2) || small * Math.log(s * Math.max(large, 1)) > -0.36) {
+      const [Is, Js] = betaIncSmallP(small, large, s, onA ? y : x);
+      return onA ? [Is, Js] : [Js, Is];
+    }
+  }
   /* The front factor x^a y^b / B(a, b). When both a and b are large it is
      the binomial probability of a in a + b (Loader's form) times ab/(a + b),
      which keeps its precision where a ln x + b ln y - ln B(a, b) would lose
@@ -716,17 +1099,18 @@ export function betaInc(a, b, x, y = 1 - x) {
      the direct form is the accurate one (ln B differences Stirling's
      corrections itself). */
   let front;
-  if (Math.min(a, b) > 30) front = logDbinomRaw(a, a + b, x, y) + Math.log(a * b / (a + b));
+  if (Math.min(a, b) > 30) front = logDbinomRaw(a, a + b, x, y, b) + Math.log(a * b / (a + b));
   else {
     const lx = x < 0.5 ? Math.log(x) : Math.log1p(-y);
     const ly = y < 0.5 ? Math.log(y) : Math.log1p(-x);
     front = a * lx + b * ly - lbeta(a, b);
   }
+  const lam = meanOffset(a, b, x, y);
   if (x < (a + 1) / (a + b + 2)) {
-    const I = Math.min(1, Math.exp(front - Math.log(a)) * betaContinuedFraction(a, b, x));
+    const I = Math.min(1, Math.exp(front - Math.log(a)) * betaContinuedFraction(a, b, x, lam));
     return [I, 1 - I];
   }
-  const J = Math.min(1, Math.exp(front - Math.log(b)) * betaContinuedFraction(b, a, y));
+  const J = Math.min(1, Math.exp(front - Math.log(b)) * betaContinuedFraction(b, a, y, -lam));
   return [1 - J, J];
 }
 

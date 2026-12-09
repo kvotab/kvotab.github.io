@@ -67,16 +67,18 @@ the visitor's browser from their publishers and are not redistributed here.
   written independently; no code is copied from them.
 - **Published numerical methods** behind `distributions.html`
   (`resources/js/distributions/`): the normal quantile uses the coefficients
-  of Algorithm AS 241 (M. J. Wichura, *Applied Statistics* 37, 1988), the
-  binomial and Poisson probabilities Loader's saddle-point method (C. Loader,
-  2000), the incomplete gamma function for very large shapes Temme's uniform
-  asymptotic expansion (N. M. Temme, 1979), the incomplete beta function with
-  one parameter much larger than the other the expansion in incomplete gamma
-  functions of Algorithm 708 (A. R. DiDonato and A. H. Morris, *ACM
-  Transactions on Mathematical Software* 18, 1992), and the random numbers
-  xoshiro128** (D. Blackman and S. Vigna, 2021); each is cited in the file
-  that uses it. The code is written for this site; none is copied from an
-  implementation.
+  of Algorithm AS 241 (M. J. Wichura, *Applied Statistics* 37, 1988); the
+  binomial and Poisson probabilities, Loader's saddle-point method (C. Loader,
+  2000); the incomplete gamma function for very large shapes, Temme's uniform
+  asymptotic expansion (N. M. Temme, *SIAM Journal on Mathematical Analysis*
+  10, 1979); the incomplete beta function with both parameters large, Temme's
+  uniform expansion (N. M. Temme, *SIAM Journal on Mathematical Analysis* 18,
+  1987), and with one parameter much larger than the other, or one at most 1,
+  the sums of incomplete gamma functions and the series of Algorithm 708
+  (A. R. DiDonato and A. H. Morris, *ACM Transactions on Mathematical
+  Software* 18, 1992); and the random numbers, xoshiro128** (D. Blackman and
+  S. Vigna, 2021). Each is cited in the file that uses it. The code is
+  written for this site; none is copied from an implementation.
 
 ## Data
 

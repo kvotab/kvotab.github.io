@@ -615,15 +615,20 @@
 
           <h3 id="help-numerics">How the numbers are computed</h3>
           <p>The special functions are written for this page: Cody's rational approximations for erf and erfc,
-            Wichura's algorithm AS 241 for the normal quantile (with one Halley step), Stirling's series for log Γ,
-            Loader's saddle-point form for binomial and Poisson probabilities, which stays accurate for millions of
-            trials, and continued fractions for the incomplete gamma and beta functions, with their inverses by
-            safeguarded Halley iteration. Each of a pair of complementary probabilities is computed directly where
-            it is small, so that tail probabilities of 10⁻¹⁰⁰ keep their precision, and every quantile function has
-            an upper-tail form for the same reason.</p>
+            Wichura's algorithm AS 241 for the normal quantile (with one Halley step), Stirling's series and Taylor
+            series for log Γ, Loader's saddle-point form for binomial and Poisson probabilities, which stays
+            accurate for millions of trials, and series and continued fractions for the incomplete gamma and beta
+            functions, with their inverses by safeguarded Halley iteration. For large shapes the incomplete gamma
+            function and, with both shapes large, the incomplete beta function use Temme's uniform asymptotic
+            expansions; a beta with one shape far larger than the other, or with one at most 1, uses the sums of
+            incomplete gamma functions and the series of DiDonato and Morris's Algorithm 708. Each of a pair of
+            complementary probabilities is computed directly where it is small, so that tail probabilities of
+            10⁻¹⁰⁰ keep their precision, and every quantile function has an upper-tail form for the same reason.</p>
           <p>Where a family has no closed form, the moments, entropy and logarithmic moments are integrals over the
             quantile function by tanh-sinh quadrature, split where the density has a corner, and quantiles are
-            found by Brent's method. The page is tested against SciPy for every family at ordinary and awkward
+            found by Brent's method. Where it has one, the entropy and the logarithmic moments are written so that
+            they keep their precision for shapes from 10⁻³⁰⁰ to 10³⁰⁰, where the terms of the usual formulas are
+            far larger than their sum. The page is tested against SciPy for every family at ordinary and awkward
             parameters, in both tails, and where SciPy itself loses precision (some far tails, binomials of
             millions of trials, the GEV near ξ = 0) against mpmath at 40 digits: densities, probabilities and
             quantiles agree to about ten significant figures.</p>
@@ -633,6 +638,9 @@
             <tr><td>Cody 1969</td><td>Rational Chebyshev approximations for the error function. Mathematics of Computation 23, 631–637.</td></tr>
             <tr><td>Wichura 1988</td><td>Algorithm AS 241: the percentage points of the normal distribution. Applied Statistics 37, 477–484.</td></tr>
             <tr><td>Loader 2000</td><td>Fast and accurate computation of binomial probabilities. Technical note, Bell Laboratories.</td></tr>
+            <tr><td>Temme 1979</td><td>The asymptotic expansion of the incomplete gamma functions. SIAM Journal on Mathematical Analysis 10, 757–766.</td></tr>
+            <tr><td>Temme 1987</td><td>Incomplete Laplace integrals: uniform asymptotic expansion with application to the incomplete beta function. SIAM Journal on Mathematical Analysis 18, 1638–1663.</td></tr>
+            <tr><td>DiDonato and Morris 1992</td><td>Algorithm 708: significant digit computation of the incomplete beta function ratios. ACM Transactions on Mathematical Software 18, 360–373.</td></tr>
             <tr><td>DLMF</td><td>NIST Digital Library of Mathematical Functions, chapters 5 (gamma), 7 (error functions) and 8 (incomplete gamma and beta).</td></tr>
             <tr><td>Johnson, Kotz and Balakrishnan 1994–95</td><td>Continuous Univariate Distributions, volumes 1 and 2. Wiley.</td></tr>
             <tr><td>Johnson, Kemp and Kotz 2005</td><td>Univariate Discrete Distributions, 3rd ed. Wiley.</td></tr>
@@ -673,6 +681,6 @@
       kvot-info                 the (i) next to each setting and its panel
   -->
   <script src="./resources/js/kvot-info.js?v=20261004a"></script>
-  <script type="module" src="./resources/js/distributions/ui.js?v=20261209c"></script>
+  <script type="module" src="./resources/js/distributions/ui.js?v=20261209d"></script>
 </body>
 </html>
