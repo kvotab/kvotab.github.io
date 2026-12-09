@@ -32,6 +32,13 @@
       };
     }
 
+    /* Where in its paragraph's text a finding is: the start and end of what
+       it matched. A rule may match at several places in a paragraph, and each
+       is a finding of its own. */
+    function placeOf(start, matched) {
+      return { matchStart: start, matchEnd: start + matched.length };
+    }
+
     /*
       What the source format lets a rule see. The .docx path records every
       distinction the guides are written in terms of; the PDF path does not,
@@ -151,6 +158,14 @@
     const SKB_REPORT_WHOLE_NUMBER = new RegExp(String.raw`\bSKB\s+${SKB_REPORT_NUMBER}\b`, 'i');
     const SKB_REPORT_SERIES_IN_REFERENCE = new RegExp(String.raw`\bSKB\s+${SKB_REPORT_SERIES}-`, 'i');
 
+    /* The elements SKB numbers by chapter with a hyphen: Figure 3-19,
+       Table 2-1, equation (4-5). */
+    const HYPHEN_NUMBERED_ELEMENT = /^(?:Figur|Table|Tabell|Equation|Ekvation)/i;
+    /* What stands before such a number: the element's name, perhaps in the
+       plural, and the numbers of a list before it ("Tables 5-6 and 5-8",
+       "equations (6-2) and (6-3)", "Figures 3-19 to 3-21"). */
+    const ELEMENT_NUMBER_BEFORE = /\b(?:Figure|Figur|Table|Tabell|Equation|Ekvation)(?:s|en|er|erna)?\s*(?:\(?\d+-\d+[a-z]?\)?\s*(?:,|and|och|or|eller|to|till|–)\s*)*\(?\s*$/i;
+
     function findOfficialSkbTextIssues(paragraphs, languageProfile, capabilities = FULL_CAPABILITIES) {
       const issues = [];
       /* Compatibility value for non-pattern checks that still choose Swedish
@@ -204,6 +219,9 @@
             if (rule.custom === 'unit-space') {
               const between = match[0].match(/^\d+(.*?)[A-Za-zµ]/)?.[1] || '';
               if (between.includes('\u00a0')) continue;
+              /* "Ag-108m" is a nuclide: its mass number is no quantity, and
+                 the m no metre. */
+              if (ELEMENT_SYMBOLS.has(text.slice(Math.max(0, start - 3), start).match(/([A-Z][a-z]?)[-\u2010\u2011]$/)?.[1])) continue;
             }
             if (reject?.test(match[0])) continue;
             issues.push(makeOfficialIssue({
@@ -226,10 +244,12 @@
                "Halley (1988, 1990)" are the guide's own forms: what stands
                before the comma is a year, or a year's letter, not a name. */
             if (/(?:^|\s)(?:(?:1[89]|20)\d{2}[a-z]?|[a-z])$/u.test(commaYear[1].trim())) continue;
+            const match = commaYear[0].replace(/^[;,]\s*/, '');
             issues.push(makeOfficialIssue({
-              match: commaYear[0].replace(/^[;,]\s*/, ''),
+              match,
               description: 'Do not place a comma between the author name and publication year in an SKB Harvard in-text citation.',
-              source: 'references', paragraph, context: group.raw
+              source: 'references', paragraph, context: group.raw,
+              ...placeOf(group.start + 1 + commaYear.index + commaYear[0].length - match.length, match)
             }));
           }
 
@@ -237,7 +257,7 @@
             issues.push(makeOfficialIssue({
               match: group.raw,
               description: 'Separate different sources with commas, not semicolons, in an SKB Harvard citation.',
-              source: 'references', paragraph, context: group.raw
+              source: 'references', paragraph, context: group.raw, ...placeOf(group.start, group.raw)
             }));
           }
 
@@ -245,7 +265,7 @@
             issues.push(makeOfficialIssue({
               match: group.raw,
               description: isSwedish ? 'Use “och”, not &, between two authors in a Swedish in-text citation.' : 'Use “and”, not &, between two authors in an English in-text citation.',
-              source: 'references', paragraph, context: group.raw
+              source: 'references', paragraph, context: group.raw, ...placeOf(group.start, group.raw)
             }));
           }
 
@@ -253,7 +273,7 @@
             issues.push(makeOfficialIssue({
               match: group.raw,
               description: 'Do not include the editor suffix “(ed)” in an in-text citation; cite the editor surname and year only.',
-              source: 'references', paragraph, context: group.raw
+              source: 'references', paragraph, context: group.raw, ...placeOf(group.start, group.raw)
             }));
           }
 
@@ -261,7 +281,7 @@
             issues.push(makeOfficialIssue({
               match: group.raw,
               description: 'Write p or pp without a period in an English page citation.',
-              source: 'references', paragraph, context: group.raw
+              source: 'references', paragraph, context: group.raw, ...placeOf(group.start, group.raw)
             }));
           }
 
@@ -269,7 +289,7 @@
             issues.push(makeOfficialIssue({
               match: group.raw,
               description: 'Use “s” for page references in Swedish text, not p or pp.',
-              source: 'references', paragraph, context: group.raw
+              source: 'references', paragraph, context: group.raw, ...placeOf(group.start, group.raw)
             }));
           }
         }
@@ -282,25 +302,28 @@
         if (/[→⇄⇌]/.test(text)) {
           for (const match of text.matchAll(/(?<![\p{L}\d])(\d+)\s+(?=[A-Z][a-z]?\d*(?:[A-Z(]|\b))/gu)) {
             issues.push(makeOfficialIssue({
-              match: match[0].trim(),
+              match: match[1],
               description: 'Write the coefficient directly against the formula in a chemical reaction, for example 2HCl.',
-              source: 'technical', paragraph, context: text
+              source: 'technical', paragraph, context: text, ...placeOf(match.index, match[1])
             }));
           }
         }
 
         /*
           Two numbered elements that follow each other are joined with "and",
-          not with an en dash (Figures 1.1 and 1.2, Chapters 9 and 10).
+          not with an en dash (Figures 1.1 and 1.2, Chapters 9 and 10). A
+          hyphen with no space around it is part of a figure's, a table's or
+          an equation's number: "Figure 1-2", "Tables 5-6 and 5-8".
         */
-        for (const match of text.matchAll(/\b(Figures?|Tables?|Chapters?|Sections?|Appendices|Equations?|Figurer?|Tabeller?|Kapitel|Avsnitt|Bilagor?|Ekvationer?)\s+(\d+(?:[.-]\d+)*)\s*[–-]\s*(\d+(?:[.-]\d+)*)/giu)) {
+        for (const match of text.matchAll(/\b(Figures?|Tables?|Chapters?|Sections?|Appendices|Equations?|Figurer?|Tabeller?|Kapitel|Avsnitt|Bilagor?|Ekvationer?)\s+(\d+(?:[.-]\d+)*)(\s*[–-]\s*)(\d+(?:[.-]\d+)*)/giu)) {
+          if (match[3] === '-' && HYPHEN_NUMBERED_ELEMENT.test(match[1])) continue;
           const first = match[2].split(/[.-]/).pop();
-          const second = match[3].split(/[.-]/).pop();
+          const second = match[4].split(/[.-]/).pop();
           if (Number(second) - Number(first) === 1) {
             issues.push(makeOfficialIssue({
               match: match[0],
               description: 'Join two adjacent numbered elements with “and”, not with an en dash.',
-              source: 'technical', paragraph, context: text
+              source: 'technical', paragraph, context: text, ...placeOf(match.index, match[0])
             }));
           }
         }
@@ -318,7 +341,7 @@
           issues.push(makeOfficialIssue({
             match: match[0],
             description: 'Mathematical binary operators and relation signs should be surrounded by spaces.',
-            source: 'technical', paragraph
+            source: 'technical', paragraph, ...placeOf(match.index, match[0])
           }));
         }
 
@@ -328,7 +351,12 @@
           const after = text.slice(match.index + match[0].length, match.index + match[0].length + 28);
           const surrounding = `${before}${match[0]}${after}`;
 
-          const isCrossReference = /(?:Figure|Figur|Table|Tabell|Section|Avsnitt|Chapter|Kapitel|Appendix|Bilaga|Equation|Ekvation)\s*$/i.test(before);
+          const isCrossReference = /(?:Figure|Figur|Table|Tabell|Section|Avsnitt|Chapter|Kapitel|Appendix|Bilaga|Equation|Ekvation)\s*$/i.test(before)
+            || ELEMENT_NUMBER_BEFORE.test(before)
+            /* An equation's number, alone or after a tab at the end of its
+               paragraph: "(2-1)", and not "620 (679-59)" or "(2021-2025)". */
+            || /^\d{1,2}-\d{1,3}$/.test(match[0]) && /(?:^|\t)\s*\(\s*$/.test(text.slice(0, match.index))
+              && /^\s*\)\s*$/.test(text.slice(match.index + match[0].length));
           const isIdentifier = /(?:SKB|SFR|SFL|Clab|SSMFS|SFS|ISO|IEC|EN|TR|R|P|IPR|RD|SR|TM|U|F|SKBdoc|document(?:\s+id)?|dokument(?:\s+id)?)\s*-?\s*$/i.test(before)
             /* Any publisher's report/issue number, e.g. "Nagra Technical Report 02-05". */
             || /(?:report|rapport|technical\s+report|no|nr|number|nummer|issue|utg[åa]va|version|ver|standard|serie|series|patent)\.?\s*$/i.test(before);
@@ -346,7 +374,7 @@
             issues.push(makeOfficialIssue({
               match: match[0],
               description: 'Use an en dash (–), not a hyphen, in a range.',
-              source: 'technical', paragraph, context: surrounding
+              source: 'technical', paragraph, context: surrounding, ...placeOf(match.index, match[0])
             }));
             continue;
           }
@@ -355,12 +383,13 @@
             match: match[0],
             description: 'Possible subtraction written with a hyphen. Use a true minus sign and surround a binary subtraction operator with spaces. If this is an identifier or range, review it manually.',
             source: 'technical', paragraph,
-            context: surrounding
+            context: surrounding, ...placeOf(match.index, match[0])
           }));
         }
       }
 
-      return uniqueBy(issues, issue => `${issue.paragraphIndex}\u0000${issue.match}\u0000${issue.description}`);
+      /* Two rules that say the same may match the same text at one place. */
+      return uniqueBy(issues, issue => `${issue.paragraphIndex}\u0000${issue.matchStart}\u0000${issue.match}\u0000${issue.description}`);
     }
 
     /* ── Character-formatting checks (chapters 4, 5 and 9 of the guides) ────── */
@@ -422,10 +451,11 @@
            the check is unavailable and not simply passing. */
         for (const span of capabilities.underline === false ? [] : spans) {
           if (!span.underline || span.inHyperlink) continue;
+          const underlined = text.slice(span.start, Math.min(span.end, span.start + 60));
           issues.push(makeOfficialIssue({
-            match: text.slice(span.start, Math.min(span.end, span.start + 60)) || 'underlined text',
+            match: underlined || 'underlined text',
             description: 'Do not underline text; use bold or italic when emphasis is needed.',
-            source: 'handbook', paragraph, context: text
+            source: 'handbook', paragraph, context: text, ...(underlined ? placeOf(span.start, underlined) : {})
           }));
         }
 
@@ -450,7 +480,7 @@
             issues.push(makeOfficialIssue({
               match: match[0],
               description: 'Write the number of atoms as a subscript in a chemical formula, for example H2SO4.',
-              source: 'technical', paragraph, context: text, severity: 'review'
+              source: 'technical', paragraph, context: text, severity: 'review', ...placeOf(match.index, match[0])
             }));
           }
         }
@@ -467,7 +497,7 @@
               issues.push(makeOfficialIssue({
                 match: match[0],
                 description: 'Write the mass number as a superscript before the element symbol, for example 37Cl.',
-                source: 'technical', paragraph, context: text, severity: 'review'
+                source: 'technical', paragraph, context: text, severity: 'review', ...placeOf(match.index, match[0])
               }));
             }
           }
@@ -485,7 +515,7 @@
               issues.push(makeOfficialIssue({
                 match: match[0],
                 description: 'Do not write the ordinal suffix of an edition in superscript; write 4th ed.',
-                source: 'references', paragraph, context: text
+                source: 'references', paragraph, context: text, ...placeOf(match.index, match[0])
               }));
             }
           }
@@ -506,7 +536,7 @@
               description: match[0] === 'et al.'
                 ? 'Write et al. in upright (roman) type, never in italics.'
                 : 'Write common Latin terms and abbreviations such as in situ, e.g. and cf. in upright (roman) type.',
-              source: match[0] === 'et al.' ? 'references' : 'technical', paragraph, context: text
+              source: match[0] === 'et al.' ? 'references' : 'technical', paragraph, context: text, ...placeOf(match.index, match[0])
             }));
           }
         }
@@ -525,7 +555,7 @@
             issues.push(makeOfficialIssue({
               match: match[0],
               description: 'Write quantity symbols in italics, for example “where V is the volume”.',
-              source: 'technical', paragraph, context: text, severity: 'review'
+              source: 'technical', paragraph, context: text, severity: 'review', ...placeOf(match.index, match[0])
             }));
           }
         }
@@ -957,8 +987,8 @@
           for (const match of ruleMatches(expression, paragraph.text || '')) matches.push(ruleFinding(rule, match, paragraph, 65));
         }
       }
-      /* Remove duplicate findings caused by overlapping rules. */
-      return uniqueBy(matches, item => `${item.paragraphIndex}\u0000${item.match}\u0000${item.description}`);
+      /* Two rules that say the same may match the same text at one place. */
+      return uniqueBy(matches, item => `${item.paragraphIndex}\u0000${item.matchStart}\u0000${item.match}\u0000${item.description}`);
     }
 
     function findForbiddenWordMatches(paragraphs) {
@@ -995,19 +1025,36 @@
 
       A place in the text may be matched by rules of more than one family, or
       by one rule twice. Each finding is kept once: in the first family that
-      found it, official before citation before review.
+      found it, official before citation before review. A rule that matches
+      at two places in a paragraph reports both.
     */
     function findingLocationKey(item) {
       return `${item.sourcePart || 'word/document.xml'}|${item.paragraphIndex ?? item.paraIndex ?? -1}`;
     }
 
+    function hasRange(item) {
+      return Number.isFinite(item.matchStart) && Number.isFinite(item.matchEnd);
+    }
+
     function rangesOverlap(first, second) {
-      if (!Number.isFinite(first.matchStart) || !Number.isFinite(first.matchEnd) || !Number.isFinite(second.matchStart) || !Number.isFinite(second.matchEnd)) return false;
-      return first.matchStart < second.matchEnd && second.matchStart < first.matchEnd;
+      return hasRange(first) && hasRange(second) && first.matchStart < second.matchEnd && second.matchStart < first.matchEnd;
     }
 
     function normaliseFindingText(value) {
       return String(value || '').normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim();
+    }
+
+    /*
+      Whether a finding repeats one kept before it in the same paragraph:
+      the same rule at the same place, or, where either records no place, on
+      the same words; or another rule on the same words at the same place.
+    */
+    function repeatsFinding(item, kept) {
+      const sameWords = normaliseFindingText(kept.match) === normaliseFindingText(item.match);
+      if (item.ruleId && item.ruleId === kept.ruleId) {
+        return hasRange(item) && hasRange(kept) ? rangesOverlap(item, kept) : sameWords;
+      }
+      return rangesOverlap(item, kept) && sameWords;
     }
 
     function deduplicateRuleFindings(official, citation, review) {
@@ -1016,9 +1063,7 @@
         const key = findingLocationKey(item);
         if (!acceptedAt.has(key)) acceptedAt.set(key, []);
         const here = acceptedAt.get(key);
-        const duplicate = here.some(existing =>
-          (existing.ruleId && item.ruleId && existing.ruleId === item.ruleId) ||
-          (rangesOverlap(existing, item) && normaliseFindingText(existing.match) === normaliseFindingText(item.match)));
+        const duplicate = here.some(kept => repeatsFinding(item, kept));
         if (!duplicate) here.push(item);
         return !duplicate;
       });

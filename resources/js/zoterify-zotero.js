@@ -603,8 +603,71 @@
     return item;
   }
 
+  /* ---------------------------------------------------------------------
+     A citation Zotero wrote into a Word document
+
+     A field whose instruction is "ADDIN ZOTERO_ITEM CSL_CITATION {...}".
+     The JSON names each item cited by its URIs ("uris"; "uri" in fields
+     from early versions of Zotero) and carries the item's CSL-JSON data.
+     zoterify.html reads it to tell the citations a document already has;
+     skbref.html to find the item a citation links to.
+     --------------------------------------------------------------------- */
+
+  /** The JSON object that starts at text[start], to its closing brace, braces in strings aside; '' if it does not close. */
+  function jsonObjectAt(text, start) {
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = start; i < text.length; i++) {
+      const c = text[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (c === '\\') escaped = true;
+        else if (c === '"') inString = false;
+      } else if (c === '"') inString = true;
+      else if (c === '{') depth++;
+      else if (c === '}' && --depth === 0) return text.slice(start, i + 1);
+    }
+    return '';
+  }
+
+  const ITEM_URI_KEY = /\/items\/([A-Z0-9]+)\/?$/i;
+
+  /**
+   * What a Zotero citation field cites, from its instruction: the field's
+   * data, and for each item cited its URI, its key and the CSL-JSON data
+   * the field carries. The URI is the first of the item's that ends in an
+   * item key; the key is read from it, else from the item data, else ''.
+   * null when the instruction is no Zotero citation or its JSON does not
+   * parse.
+   *
+   * @param {string} instruction  the field's instruction text
+   * @returns {{data: Object, items: Array<{uri: string, key: string, itemData: ?Object}>}|null}
+   */
+  function readCitationField(instruction) {
+    const text = String(instruction || '');
+    const marker = /ADDIN\s+ZOTERO_ITEM\b/i.exec(text);
+    const start = marker ? text.indexOf('{', marker.index + marker[0].length) : -1;
+    const json = start < 0 ? '' : jsonObjectAt(text, start);
+    let data;
+    try {
+      data = JSON.parse(json);
+    } catch (e) {
+      return null;
+    }
+    const items = (Array.isArray(data.citationItems) ? data.citationItems : []).map((cited) => {
+      const uris = [].concat((cited && (cited.uris || cited.uri)) || []).map(String);
+      const uri = uris.find((value) => ITEM_URI_KEY.test(value)) || uris[0] || '';
+      const itemData = (cited && cited.itemData) || null;
+      const key = (ITEM_URI_KEY.exec(uri) || [])[1] || (itemData && itemData.key) || '';
+      return { uri, key: String(key), itemData };
+    });
+    return { data, items };
+  }
+
   return {
     loadSqlJs, openDatabase, readItems, citableLibraries, fillScope, scopeFromValue, walStatus, itemFromApi,
+    readCitationField,
     // the steps of openDatabase, and the URI of an item, for the tests
     applyWal, prepareDatabase, readInfo, uriBase,
   };

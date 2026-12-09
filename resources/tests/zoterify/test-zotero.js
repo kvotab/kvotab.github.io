@@ -13,7 +13,7 @@
    file); which items are citable; the URIs Zotero writes; the CSL-JSON;
    collections and scopes; opening a database as both pages do, and what
    the box under it says of the -wal file; an item from the web API read
-   into the same form.
+   into the same form; the items a Zotero citation in a document names.
 
    Exit status is 0 when every check passes. */
 'use strict';
@@ -163,6 +163,23 @@ if (initSqlJs) (async () => {
     [['Director'], 'http://zotero.org/users/4242/items/FILM0001']);
   const dated = Z.itemFromApi({ key: 'DATED001', meta: { parsedDate: '2020-03' }, data: { itemType: 'journalArticle', title: 'T', date: 'March 2020' } }, 1);
   check('an API date is read through meta.parsedDate', [dated.year, dated.csl.issued], ['2020', { 'date-parts': [['2020', '3']] }]);
+
+  /* ---- a citation Zotero wrote into a Word document ----------------------- */
+  const field = (data) => `ADDIN ZOTERO_ITEM CSL_CITATION ${JSON.stringify(data)} `;
+  const read = Z.readCitationField(field({ citationID: 'a1', citationItems: [
+    { id: 1, uris: ['http://zotero.org/users/local/abc/items/ABCD2345'], itemData: { id: 1, type: 'report', title: 'A } in a title' } },
+    { id: 2, uri: ['http://zotero.org/groups/777/items/EFGH6789'] },
+    { id: 3, itemData: { key: 'IJKL0123', title: 'T' } },
+    { id: 4 },
+  ] }) + '{not data}');
+  check('a field names its items by URI, by the "uri" of early versions, by a key in their data, or not at all',
+    read.items.map((i) => [i.uri, i.key, i.itemData ? i.itemData.title : null]),
+    [['http://zotero.org/users/local/abc/items/ABCD2345', 'ABCD2345', 'A } in a title'],
+      ['http://zotero.org/groups/777/items/EFGH6789', 'EFGH6789', null], ['', 'IJKL0123', 'T'], ['', '', null]]);
+  check('and its data is read up to its own closing brace', read.data.citationID, 'a1');
+  check('another field, or data that does not parse, names nothing',
+    [Z.readCitationField('PAGEREF _Ref1 \\h'), Z.readCitationField('ADDIN ZOTERO_ITEM CSL_CITATION {"citationItems":['), Z.readCitationField('')],
+    [null, null, null]);
 
   console.log(`${checks} checks`);
   if (failures.length) {

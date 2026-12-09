@@ -128,7 +128,7 @@
     <issn>1404-0344</issn>
     <issn>1651-4416</issn>
     <summary>Author-date (Harvard) style for SKB public reports in English, per SKBdoc 1215757 "Angivande av referenser i publika rapporter".</summary>
-    <updated>2026-09-23T00:00:00+00:00</updated>
+    <updated>2026-12-09T00:00:00+00:00</updated>
   </info>
 
   <!-- ===================================================================
@@ -698,6 +698,7 @@
     <layout locale="nn"><text macro="bibliography-entry"/><text value="(In Norwegian.)" prefix=" "/></layout>
     <layout locale="fi"><text macro="bibliography-entry"/><text value="(In Finnish.)" prefix=" "/></layout>
     <layout locale="is"><text macro="bibliography-entry"/><text value="(In Icelandic.)" prefix=" "/></layout>
+    <layout locale="fo"><text macro="bibliography-entry"/><text value="(In Faroese.)" prefix=" "/></layout>
     <layout locale="de"><text macro="bibliography-entry"/><text value="(In German.)" prefix=" "/></layout>
     <layout locale="fr"><text macro="bibliography-entry"/><text value="(In French.)" prefix=" "/></layout>
     <layout locale="es"><text macro="bibliography-entry"/><text value="(In Spanish.)" prefix=" "/></layout>

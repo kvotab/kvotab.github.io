@@ -57,11 +57,34 @@ at what the page then shows or saves:
 - "New document" kept the document, so a rule pack loaded afterwards brought
   its report back;
 - parts were sorted as text, Header 10 before Header 2;
-- the site header was on a layer under the settings panels.
+- the site header was on a layer under the settings panels;
+- a text box's paragraphs were read four times: as paragraphs of their own
+  in both copies Word writes of a drawing, and in both again within the
+  paragraph the box is anchored in;
+- a paragraph's tab stops were read as tabs at its start;
+- a non-breaking hyphen was not read, so "SKB TR‑23‑01" was "SKB TR2301" and
+  no citation, nor a symbol-font character, which left two spaces: "2 × 3"
+  read "2  3";
+- text a tracked change moved away was read where it had been as well as
+  where it went, and a deleted tab as a tab;
+- a reference list ran on past the next heading of its level: TR-23-01's
+  empty References section took in the terms table of Appendix A, and a list
+  under a heading whose style id does not say so ("Título 1" is "ttulo1")
+  took in the chapter after it;
+- the citations of a numbered list, "[1, 2]", were not looked for;
+- a rule reported once in a paragraph, and once for each text it matched,
+  however often it matched; and the checks written as code recorded no
+  place, so two of their findings in a paragraph would share an anchor;
+- SKB's figure, table and equation numbers, "Figure 1-2", "Tables 5-6 and
+  5-8", "(2-1)", were reported as ranges and subtractions, and a metastable
+  nuclide, "Ag-108m", as 108 metres without a space;
+- a Zotero field's data was read by a reader of the page's own, which missed
+  the "uri" of fields from early versions of Zotero; the page now reads it
+  as zoterify.html does;
+- a language range kept the white space trimmed from its paragraph.
 
-A rule fires once in a paragraph: findings of one rule in one paragraph are
-merged, which is why a check that wants two findings puts them in two
-paragraphs.
+Findings at one place are merged, one rule's or several rules' on the same
+words; a rule that matches twice in a paragraph reports both.
 
 `../site/characterise.py` reads the size of the guide fixture and its
 failures as well, loading `suite-rules.js` into the page to do so.

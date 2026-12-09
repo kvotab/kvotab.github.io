@@ -312,8 +312,8 @@
     function runReferenceHeadingSelectionRegressionTests() {
       const failures = [];
       const candidates = [
-        {start:12, end:13, plausibleCount:80, headingStyleLevel:0, isInTable:true, eligible:false},
-        {start:190, end:191, plausibleCount:24, headingStyleLevel:1, isInTable:false, eligible:true}
+        {start:12, end:13, plausibleCount:80, isHeading:false, isInTable:true, eligible:false},
+        {start:190, end:191, plausibleCount:24, isHeading:true, isInTable:false, eligible:true}
       ];
       candidates.sort(compareReferenceHeadingCandidates);
       if (candidates[0].start !== 190) failures.push('Ordinary table-cell “Reference” incorrectly outranked styled “Referenser” heading.');

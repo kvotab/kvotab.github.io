@@ -51,12 +51,18 @@
         skbReportInParentheses: new RegExp(String.raw`\bSKB\s*\(\s*(${SKB_REPORT_NUMBER})\s*\)`, 'gi'),
         skbParenthetical: new RegExp(String.raw`\(\s*SKB\s*,\s*(${year})([^()]*)\)`, 'gi'),
         /* SKB (2014, 2015), SKB 2014, SKB TR-11-01. */
-        skb: new RegExp(String.raw`\bSKB\s+(?:\((${year}(?:[,\s]+${year})*)\)|(${year})|(${SKB_REPORT_NUMBER}))`, 'gi')
+        skb: new RegExp(String.raw`\bSKB\s+(?:\((${year}(?:[,\s]+${year})*)\)|(${year})|(${SKB_REPORT_NUMBER}))`, 'gi'),
+        /* [3], [3, 7], [3-5] in a text whose dashes are hyphens. Four
+           digits in brackets are a year. */
+        numbered: /\[\s*(\d{1,3}(?:\s*-\s*\d{1,3})?(?:\s*[,;]\s*\d{1,3}(?:\s*-\s*\d{1,3})?)*)\s*\]/g
       };
     })();
 
     function findInTextCites(paragraphs, entries) {
       const citations = [];
+      /* A list most of whose entries are numbered is cited by number. */
+      const numbered = entries.filter(entry => entry.num !== null).length;
+      const citedByNumber = numbered > 0 && 2 * numbered >= entries.length;
       const abbreviations = entries
         .filter(entry => entry.abbreviatedName)
         .map(entry => entry.abbreviatedName)
@@ -74,6 +80,7 @@
         const designations = citations.slice(first);
         findAuthorYearCitations(paragraph, citations);
         findSkbCitations(paragraph, citations);
+        if (citedByNumber) findNumberedCitations(paragraph, citations);
         /*
           "SSMFS 2008:37" also parses as the author-year citation
           "SSMFS 2008". Drop that reading where the paragraph really carries
@@ -155,6 +162,8 @@
       const fieldText = normaliseCitationEvidence(field.result);
       if (!fieldText) return false;
       const keyText = normaliseCitationEvidence(citation.key);
+      /* "[3]" is in "[2, 3]" and not in "[13]" or "2013". */
+      if (citation.type === 'numbered') return fieldText.split(' ').includes(keyText);
       if (keyText && fieldText.includes(keyText)) return true;
       const year = citation.year || String(citation.key).match(/\b(?:1[89]\d{2}|20\d{2})[a-z]?\b/i)?.[0] || '';
       const report = extractSkbReportKey(citation.key || '');
@@ -165,49 +174,6 @@
         .split(/\s+(?:and|och|&)\s+/i)[0]
         .trim();
       return Boolean(year && author && fieldText.includes(normaliseCitationEvidence(year)) && fieldText.includes(normaliseCitationEvidence(author)));
-    }
-
-    function extractBalancedJsonObject(value, startIndex) {
-      let depth = 0, inString = false, escaped = false;
-      for (let index = startIndex; index < value.length; index++) {
-        const character = value[index];
-        if (inString) {
-          if (escaped) escaped = false;
-          else if (character === '\\') escaped = true;
-          else if (character === '"') inString = false;
-          continue;
-        }
-        if (character === '"') { inString = true; continue; }
-        if (character === '{') depth++;
-        else if (character === '}') {
-          depth--;
-          if (depth === 0) return value.slice(startIndex, index + 1);
-        }
-      }
-      return '';
-    }
-
-    function parseZoteroCitationField(instruction) {
-      const marker = String(instruction || '').match(/ADDIN\s+ZOTERO_ITEM\s+CSL_CITATION\b/i);
-      if (!marker) return null;
-      const objectStart = instruction.indexOf('{', marker.index + marker[0].length);
-      if (objectStart < 0) return null;
-      const json = extractBalancedJsonObject(instruction, objectStart);
-      if (!json) return null;
-      try {
-        const payload = JSON.parse(json);
-        const citationItems = Array.isArray(payload.citationItems) ? payload.citationItems : [];
-        const linkedItems = citationItems.map(citationItem => {
-          const uris = Array.isArray(citationItem.uris) ? citationItem.uris : [];
-          const uri = uris.find(value => /\/items\/[A-Z0-9]+\/?$/i.test(value)) || uris[0] || '';
-          const itemKey = uri.match(/\/items\/([A-Z0-9]+)\/?$/i)?.[1] || citationItem.itemData?.key || '';
-          return { itemKey, uri, itemData: citationItem.itemData || null };
-        }).filter(item => item.itemKey);
-        return { payload, linkedItems };
-      } catch (error) {
-        console.warn('Could not parse Zotero citation field JSON:', error);
-        return null;
-      }
     }
 
     /* Whether each of a paragraph's citations is a Zotero field, another
@@ -222,8 +188,9 @@
           citation.citationSource = 'zotero';
           citation.citationSourceLabel = 'Zotero field';
           citation.citationSourceDetail = 'ADDIN ZOTERO_ITEM CSL_CITATION';
-          citation.zoteroFieldData = parseZoteroCitationField(zoteroField.instruction);
-          citation.zoteroItemKeys = citation.zoteroFieldData?.linkedItems.map(item => item.itemKey) || [];
+          /* The items the field links to (zoterify-zotero.js reads them). */
+          citation.zoteroFieldItems = (ZFZotero.readCitationField(zoteroField.instruction)?.items || []).filter(item => item.key);
+          citation.zoteroItemKeys = citation.zoteroFieldItems.map(item => item.key);
           continue;
         }
         const otherField = otherFields.find(field => citationMatchesField(citation, field));
@@ -508,6 +475,28 @@
       }
     }
 
+    /*
+      A numbered list's citations: each number in "[3, 7]" or "[3–5]" a
+      citation of entry [n], at the place of the brackets. A range of more
+      than 50 numbers is no citation.
+    */
+    function findNumberedCitations(paragraph, out) {
+      for (const match of normaliseDashes(paragraph.text).matchAll(CITATION_RE.numbered)) {
+        const numbers = [];
+        for (const part of match[1].split(/\s*[,;]\s*/)) {
+          const [first, last = first] = part.split(/\s*-\s*/).map(Number);
+          if (last < first || last - first > 50) { numbers.length = 0; break; }
+          for (let number = first; number <= last; number++) numbers.push(number);
+        }
+        for (const number of numbers) {
+          out.push({
+            ...makeCitation(`[${number}]`, paragraph, 'numbered'),
+            raw: match[0], matchStart: match.index, matchEnd: match.index + match[0].length
+          });
+        }
+      }
+    }
+
     function makeCitation(key, paragraph, type, author = null, year = null) {
       return {
         key, raw: key, paraIndex: paragraph.index,
@@ -577,6 +566,8 @@
     */
     function attachOrphanSuggestions(report) {
       for (const citation of report.orphanCites) {
+        /* "[12]" missing from the list is not a misspelt "[123]". */
+        if (citation.type === 'numbered') continue;
         const citationKey = normaliseKey(stripCitationInitials(citation.key)).replace(/etal/g, '');
         let best = null;
         for (const entry of report.uncitedRefs) {

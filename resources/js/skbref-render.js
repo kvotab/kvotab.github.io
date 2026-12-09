@@ -310,7 +310,7 @@
       const distribution=languageProfile.distribution||{};
       const totalLanguageLetters=Math.max(1,(distribution.sv||0)+(distribution.en||0)+(distribution.other||0)+(distribution.unknown||0)+(distribution.mixed||0));
       const languageSummary=['sv','en','other','mixed','unknown'].filter(key=>distribution[key]).map(key=>languageBadge(key,(distribution[key]||0)/totalLanguageLetters)).join(' ');
-      docInfo.innerHTML = `<strong>${escHtml(filename)}</strong> ${paragraphCount} paragraphs · ${entries.length} reference list entries · ${citations.length} citation occurrences (${zoteroCitationCount} Zotero fields, ${plainCitationCount} plain text) · ${refListStart >= 0 ? `Reference list found at paragraph ${refListStart + 1}.` : 'No reference list section detected.'}<div class="language-summary"><strong>Primary language: ${escHtml(languageName(languageProfile.language||'unknown'))} · ${Math.round((languageProfile.confidence||0)*100)}% of analysed text</strong><span class="language-badge unknown">Known-language coverage: ${Math.round((languageProfile.knownCoverage||0)*100)}%</span>${languageSummary}<span class="language-badge mixed">Mixed paragraphs: ${languageProfile.mixedParagraphs||0}</span></div>`;
+      docInfo.innerHTML = `<strong>${escHtml(filename)}</strong> ${paragraphCount} paragraphs · ${entries.length} reference list entries · ${citations.length} citation occurrences (${zoteroCitationCount} Zotero fields, ${plainCitationCount} plain text) · ${refListStart < 0 ? 'No reference list section detected.' : entries.length ? `Reference list found at paragraph ${refListStart + 1}.` : `The reference list section at paragraph ${refListStart + 1} has no entries.`}<div class="language-summary"><strong>Primary language: ${escHtml(languageName(languageProfile.language||'unknown'))} · ${Math.round((languageProfile.confidence||0)*100)}% of analysed text</strong><span class="language-badge unknown">Known-language coverage: ${Math.round((languageProfile.knownCoverage||0)*100)}%</span>${languageSummary}<span class="language-badge mixed">Mixed paragraphs: ${languageProfile.mixedParagraphs||0}</span></div>`;
       docInfo.classList.add('show');
       const cited = entries.filter(entry => entry.cites.length).length;
       setSummary('total', entries.length, entries.length ? 'ok' : 'warn');
@@ -340,7 +340,7 @@
                 ${zoteroCellHtml('reference', index, 'Match this entry against the Zotero library: its authors, year, title and any report number')}
               </tr>${zoteroDetailRowHtml('reference', index, 5)}`;
           }).join('')
-        : '<tr><td colspan="5" class="empty-notice">No reference list detected.</td></tr>';
+        : '<tr><td colspan="5" class="empty-notice">No reference list entries detected.</td></tr>';
       return section(
         'Reference list entries',
         entries.length,

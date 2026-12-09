@@ -41,7 +41,8 @@ in-text citation.
 - the Swedish alphabet in both styles: Ü as Y, and Å, Ä/Æ, Ö/Ø after Z
   (chapter 5)
 - language notes only for sources in languages other than English
-  (section 3.2), in the report's language (chapter 6)
+  (section 3.2), in the report's language (chapter 6), and for the same
+  languages in both styles
 - no term, quotation mark or month from another locale in the output, and a
   space before AD and BC (1469987, section 6.2.2)
 

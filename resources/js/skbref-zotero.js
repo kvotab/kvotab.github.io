@@ -620,8 +620,8 @@
     /* The items of the database a Zotero field links to, by URI, else by key. */
     function zoteroLinkedItems(citation) {
       const found = [];
-      for (const link of citation.zoteroFieldData?.linkedItems || []) {
-        const item = (link.uri && zoteroDatabase.byUri.get(link.uri)) || zoteroDatabase.byKey.get(link.itemKey);
+      for (const link of citation.zoteroFieldItems || []) {
+        const item = (link.uri && zoteroDatabase.byUri.get(link.uri)) || zoteroDatabase.byKey.get(link.key);
         if (item && !found.includes(item)) found.push(item);
       }
       return found;
@@ -1004,10 +1004,9 @@
     function skbCreators(data, type) { return (data.creators || []).filter(c => c.creatorType === type); }
     /*
       The languages a language note names, with their English and Swedish
-      names, as the page's two CSL styles name them (resources/csl; the
-      English style has no note for Faroese). A language is known by its
-      code, its three-letter code where Zotero users write one, or either
-      name.
+      names, as the page's two CSL styles name them (resources/csl). A
+      language is known by its code, its three-letter code where Zotero
+      users write one, or either name.
     */
     const ZOTERO_LANGUAGES = Object.freeze({
       sv: ['Swedish', 'svenska', 'swe'], en: ['English', 'engelska', 'eng'],

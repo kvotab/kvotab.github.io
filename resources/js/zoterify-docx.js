@@ -53,10 +53,10 @@
    ========================================================================== */
 (function (root, factory) {
   'use strict';
-  const api = factory();
+  const api = factory(typeof ZFZotero !== 'undefined' ? ZFZotero : require('./zoterify-zotero.js'));
   if (typeof module === 'object' && module.exports) module.exports = api;
   root.ZFDocx = api;
-}(typeof self !== 'undefined' ? self : this, function () {
+}(typeof self !== 'undefined' ? self : this, function (ZFZotero) {
   'use strict';
 
   const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
@@ -284,25 +284,18 @@
 
   /** The (surname, year, uri) of each item an existing citation field cites. */
   function citedItems(field) {
-    const i = field.instr.indexOf('{');
-    const j = field.instr.lastIndexOf('}');
-    if (i < 0 || j < i) return [];
-    try {
-      const data = JSON.parse(field.instr.slice(i, j + 1));
-      return (data.citationItems || []).map((ci) => {
-        const d = ci.itemData || {};
-        const who = (d.author || d.editor || [])[0] || {};
-        const dp = d.issued && d.issued['date-parts'] && d.issued['date-parts'][0];
-        return {
-          surname: who.family || who.literal || '',
-          year: dp && dp[0] !== undefined ? String(dp[0]) : '',
-          uri: (ci.uris || ci.uri || [])[0] || '',
-          title: d.title || '',
-        };
-      });
-    } catch (e) {
-      return [];
-    }
+    const read = ZFZotero.readCitationField(field.instr);
+    return (read ? read.items : []).map(({ uri, itemData }) => {
+      const d = itemData || {};
+      const who = (d.author || d.editor || [])[0] || {};
+      const dp = d.issued && d.issued['date-parts'] && d.issued['date-parts'][0];
+      return {
+        surname: who.family || who.literal || '',
+        year: dp && dp[0] !== undefined ? String(dp[0]) : '',
+        uri,
+        title: d.title || '',
+      };
+    });
   }
 
   /* ---------------------------------------------------------------------

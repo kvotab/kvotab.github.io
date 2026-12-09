@@ -11,6 +11,15 @@
 'use strict';
 
     const WORD_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+    const MC_NS = 'http://schemas.openxmlformats.org/markup-compatibility/2006';
+
+    /* Whether an element lies inside an element of this namespace and name. */
+    function within(node, namespace, name) {
+      for (let ancestor = node.parentNode; ancestor; ancestor = ancestor.parentNode) {
+        if (ancestor.nodeType === 1 && ancestor.namespaceURI === namespace && ancestor.localName === name) return true;
+      }
+      return false;
+    }
 
     /*
       The child element of node with this name, or null. Properties are read
@@ -69,9 +78,15 @@
       const language=sv>en?'sv':'en'; return{language,confidence:Math.min(.75,Math.max(.5,Math.abs(sv-en)/total)),evidence:{sv,en}};
     }
 
-    /* styles.xml as the resolvers below read it: each style's own language
-       and bold, what it is based on, the default styles and the document
-       defaults. */
+    /* An outline level as a number, 0 to 9, or null where none is given. */
+    function outlineLevelValue(node) {
+      const value = Number.parseInt(wVal(node), 10);
+      return value >= 0 && value <= 9 ? value : null;
+    }
+
+    /* styles.xml as the resolvers below read it: each style's own language,
+       bold and outline level, what it is based on, the default styles and
+       the document defaults. */
     function parseWordStyles(xml) {
       const model = {
         styles: new Map(),
@@ -87,14 +102,20 @@
         if (!id) continue;
         const rPr = wChild(node, 'rPr');
         const language = wordLanguage(rPr);
+        const name = wVal(wChild(node, 'name')) || id;
+        /* Word's own heading styles are named "heading 1" to "heading 9" in
+           every language, and are headings even where no level is written. */
+        const builtInHeading = name.match(/^heading ([1-9])$/i);
         const style = {
           id,
           basedOn: wVal(wChild(node, 'basedOn')) || '',
           type: attribute(node, 'type'),
           isDefault: ['1', 'true'].includes(attribute(node, 'default').toLowerCase()),
-          name: wVal(wChild(node, 'name')) || id,
+          name,
           language: language.language, rawLanguage: language.raw,
-          bold: wToggle(rPr, 'b')
+          bold: wToggle(rPr, 'b'),
+          outlineLevel: outlineLevelValue(wChild(wChild(node, 'pPr'), 'outlineLvl'))
+            ?? (builtInHeading ? Number(builtInHeading[1]) - 1 : null)
         };
         model.styles.set(id, style);
         if (style.isDefault && Object.hasOwn(model.defaultStyles, style.type)) model.defaultStyles[style.type] = id;
@@ -121,6 +142,18 @@
     const styleLanguage = style => style.language === 'unknown' ? null
       : { language: style.language, raw: style.rawLanguage, source: `${style.type || 'style'} style: ${style.name} (${style.id})` };
     function resolveStyleLanguage(id, model) { return styleChainValue(id, model, styleLanguage); }
+
+    /*
+      A paragraph's outline level, 0 for a top-level heading, or null for
+      body text (level 9): its own, else its style's, following w:basedOn. A
+      custom heading style, such as SKB's "Appendix Rubrik", is usually based
+      on one of Word's.
+    */
+    function resolveOutlineLevel(pPr, model) {
+      const level = outlineLevelValue(wChild(pPr, 'outlineLvl'))
+        ?? styleChainValue(wVal(wChild(pPr, 'pStyle')) || model.defaultStyles.paragraph, model, style => style.outlineLevel);
+      return level === 9 ? null : level;
+    }
 
     /*
       Where a run's properties come from, in the order Word's resolution is
@@ -225,30 +258,35 @@
       const language=counts.sv===counts.en?'mixed':counts.sv>counts.en?'sv':'en';return{language,confidence:Math.max(counts.sv,counts.en)/total};
     }
 
-    /* The paragraphs of one part of a .docx (document.xml, footnotes.xml …). */
+    /*
+      The paragraphs of one part of a .docx (document.xml, footnotes.xml …),
+      in document order. A text box's paragraphs are paragraphs of their own,
+      after the one the text box is anchored in, and are read once: Word
+      writes a drawing twice, the second time (mc:Fallback) for programs
+      that cannot read the first.
+    */
     function parseDocXml(xml, stylesXml = '') {
       const doc = new DOMParser().parseFromString(xml, 'application/xml');
       const styleModel = parseWordStyles(stylesXml);
-      const paragraphs = [...doc.getElementsByTagNameNS(WORD_NS, 'p')].map((node, index) => {
+      const nodes = [...doc.getElementsByTagNameNS(WORD_NS, 'p')].filter(node => !within(node, MC_NS, 'Fallback'));
+      const paragraphs = nodes.map((node, index) => {
         const pPr = wChild(node, 'pPr');
         const extracted = extractTextFromParagraph(node, styleModel);
         const leadingTrim = extracted.text.length - extracted.text.trimStart().length;
         const text = extracted.text.trim();
-        /* Offsets into the text as extracted, moved into the trimmed text. */
-        const trimmed = ranges => ranges.map(range => ({
-          ...range,
-          start: Math.max(0, range.start - leadingTrim),
-          end: Math.max(0, Math.min(text.length, range.end - leadingTrim))
-        })).filter(range => range.end > range.start);
+        /* Offsets into the text as extracted, moved into the trimmed text,
+           and a language range's text with them. */
+        const trimmed = ranges => ranges.map(range => {
+          const start = Math.max(0, range.start - leadingTrim);
+          const end = Math.max(0, Math.min(text.length, range.end - leadingTrim));
+          return 'text' in range ? { ...range, start, end, text: text.slice(start, end) } : { ...range, start, end };
+        }).filter(range => range.end > range.start);
         const language = classifyParagraphLanguage(text, { counts: extracted.languageCounts });
-        let isInTable = false;
-        for (let ancestor = node.parentNode; ancestor && !isInTable; ancestor = ancestor.parentNode) {
-          isInTable = ancestor.nodeType === 1 && ancestor.namespaceURI === WORD_NS && ancestor.localName === 'tbl';
-        }
         return {
           text, fields: extracted.fields, formatSpans: trimmed(extracted.formatSpans),
           style: (wVal(wChild(pPr, 'pStyle')) || '').toLowerCase(),
-          isInTable,
+          outlineLevel: resolveOutlineLevel(pPr, styleModel),
+          isInTable: within(node, WORD_NS, 'tbl'),
           numId: wVal(wChild(wChild(pPr, 'numPr'), 'numId')) || '', index,
           language: language.language, languageConfidence: language.confidence,
           languageEvidence: language.evidence, languageRanges: trimmed(extracted.languageRanges)
@@ -306,6 +344,53 @@
     }
 
     /*
+      What a paragraph's text passes by: properties, which are not text (a
+      paragraph's tab stops are w:tab elements in its w:pPr); what a tracked
+      change took away (w:del, w:moveFrom), as Word shows the document with
+      its changes accepted; and a text box's content, whose paragraphs are
+      paragraphs of their own.
+    */
+    const NOT_PARAGRAPH_TEXT = new Set(['pPr', 'rPr', 'del', 'moveFrom', 'txbxContent']);
+
+    /* What a run's character elements stand for in the text. */
+    const RUN_CHARACTERS = { tab: '\t', ptab: '\t', br: ' ', cr: ' ', noBreakHyphen: '-' };
+
+    /*
+      The Symbol font's characters from 0x20 on, as Unicode's table of the
+      font gives them (VENDORS/APPLE/SYMBOL.TXT): 0xB4 is ×, 0x61 α. A
+      glyph with no character of its own is U+FFFC.
+    */
+    const SYMBOL_FONT = [
+      /* 0x20 */ ' !\u2200#\u2203%&\u220D()\u2217+,\u2212./',
+      /* 0x30 */ '0123456789:;<=>?',
+      /* 0x40 */ '\u2245\u0391\u0392\u03A7\u0394\u0395\u03A6\u0393\u0397\u0399\u03D1\u039A\u039B\u039C\u039D\u039F',
+      /* 0x50 */ '\u03A0\u0398\u03A1\u03A3\u03A4\u03A5\u03C2\u03A9\u039E\u03A8\u0396[\u2234]\u22A5_',
+      /* 0x60 */ '\uFFFC\u03B1\u03B2\u03C7\u03B4\u03B5\u03C6\u03B3\u03B7\u03B9\u03D5\u03BA\u03BB\u03BC\u03BD\u03BF',
+      /* 0x70 */ '\u03C0\u03B8\u03C1\u03C3\u03C4\u03C5\u03D6\u03C9\u03BE\u03C8\u03B6{|}\u223C\uFFFC',
+      /* 0x80 */ '\uFFFC\uFFFC\uFFFC\uFFFC\uFFFC\uFFFC\uFFFC\uFFFC\uFFFC\uFFFC\uFFFC\uFFFC\uFFFC\uFFFC\uFFFC\uFFFC',
+      /* 0x90 */ '\uFFFC\uFFFC\uFFFC\uFFFC\uFFFC\uFFFC\uFFFC\uFFFC\uFFFC\uFFFC\uFFFC\uFFFC\uFFFC\uFFFC\uFFFC\uFFFC',
+      /* 0xa0 */ '\u20AC\u03D2\u2032\u2264\u2044\u221E\u0192\u2663\u2666\u2665\u2660\u2194\u2190\u2191\u2192\u2193',
+      /* 0xb0 */ '\u00B0\u00B1\u2033\u2265\u00D7\u221D\u2202\u2022\u00F7\u2260\u2261\u2248\u2026\u23D0\u23AF\u21B5',
+      /* 0xc0 */ '\u2135\u2111\u211C\u2118\u2297\u2295\u2205\u2229\u222A\u2283\u2287\u2284\u2282\u2286\u2208\u2209',
+      /* 0xd0 */ '\u2220\u2207\u00AE\u00A9\u2122\u220F\u221A\u22C5\u00AC\u2227\u2228\u21D4\u21D0\u21D1\u21D2\u21D3',
+      /* 0xe0 */ '\u25CA\u3008\u00AE\u00A9\u2122\u2211\u239B\u239C\u239D\u23A1\u23A2\u23A3\u23A7\u23A8\u23A9\u23AA',
+      /* 0xf0 */ '\uFFFC\u3009\u222B\u2320\u23AE\u2321\u239E\u239F\u23A0\u23A4\u23A5\u23A6\u23AB\u23AC\u23AD\uFFFC'
+    ].join('');
+
+    /*
+      The character a symbol (w:sym) stands for: a Symbol-font character as
+      itself; any other font's, a Wingdings arrow, as an object replacement
+      character: something stands there, and it is no space. Word gives the
+      character in the private-use area, 0xF0B4 for 0xB4.
+    */
+    function symbolCharacter(node) {
+      let code = parseInt(node.getAttribute('w:char') || '', 16);
+      if (code >= 0xF000 && code <= 0xF0FF) code -= 0xF000;
+      const symbolFont = (node.getAttribute('w:font') || '').trim().toLowerCase() === 'symbol';
+      return symbolFont && code >= 0x20 && code <= 0xFF ? SYMBOL_FONT[code - 0x20] : '\uFFFC';
+    }
+
+    /*
       A paragraph's text as one string, and, in offsets into it, the field
       codes in it, the formatting of each run, and the language of each run
       with the letters in each language. Text and ranges come from one walk,
@@ -324,7 +409,11 @@
       (function walk(parent) {
         for (let child = parent.firstChild; child; child = child.nextSibling) {
           if (child.nodeType !== 1) continue;
-          if (child.namespaceURI !== WORD_NS) { walk(child); continue; }
+          if (child.namespaceURI !== WORD_NS) {
+            if (child.namespaceURI !== MC_NS || child.localName !== 'Fallback') walk(child);
+            continue;
+          }
+          if (NOT_PARAGRAPH_TEXT.has(child.localName)) continue;
           if (child.localName === 'hyperlink') {
             hyperlinkDepth++; walk(child); hyperlinkDepth--; continue;
           }
@@ -335,7 +424,8 @@
             runDepth++; walk(child); runDepth--;
             if (text.length === start) continue;
             formatSpans.push({ start, end: text.length, inHyperlink: hyperlinkDepth > 0, ...formatting });
-            /* A run inside a run (a text box's) is part of the outer run's text. */
+            /* A run inside a run (a ruby's, East Asian phonetic text) is
+               part of the outer run's text. */
             if (runDepth === 0) {
               const language = resolveRunLanguage(sources, styleModel);
               const runText = text.slice(start);
@@ -353,35 +443,31 @@
           if (child.localName === 'fldChar') {
             const type = child.getAttribute('w:fldCharType');
             if (type === 'begin') {
-              stack.push({ instruction: '', result: '', inResult: false, start: null, end: null });
+              stack.push({ instruction: '', start: null });
             } else if (type === 'separate' && stack.length) {
-              const field = stack.at(-1);
-              field.inResult = true;
-              field.start = text.length;
+              stack.at(-1).start = text.length;
             } else if (type === 'end' && stack.length) {
               const field = stack.pop();
-              field.end = text.length;
               const instruction = field.instruction.replace(/\s+/g, ' ').trim();
-              const isZoteroCitation = /^ADDIN\s+ZOTERO_ITEM\s+CSL_CITATION\b/i.test(instruction);
-              const isZoteroBibliography = /^ADDIN\s+ZOTERO_BIBL\b/i.test(instruction);
               extractedFields.push({
                 type: instruction.match(/^([A-Z]+)/i)?.[1]?.toUpperCase() || 'FIELD',
-                instruction, result: field.result,
-                start: field.start ?? field.end ?? text.length,
-                end: field.end ?? text.length,
-                isZoteroCitation, isZoteroBibliography
+                instruction,
+                /* What the field shows: the text from its separator on. */
+                result: field.start === null ? '' : text.slice(field.start),
+                start: field.start ?? text.length,
+                end: text.length,
+                isZoteroCitation: /^ADDIN\s+ZOTERO_ITEM\s+CSL_CITATION\b/i.test(instruction),
+                isZoteroBibliography: /^ADDIN\s+ZOTERO_BIBL\b/i.test(instruction)
               });
             }
           } else if (child.localName === 'instrText' && stack.length) {
             stack.at(-1).instruction += child.textContent || '';
-          } else if (child.localName === 'tab') {
-            text += '\t';
-          } else if (child.localName === 'br' || child.localName === 'cr') {
-            text += ' ';
+          } else if (child.localName === 'sym') {
+            text += symbolCharacter(child);
+          } else if (Object.hasOwn(RUN_CHARACTERS, child.localName)) {
+            text += RUN_CHARACTERS[child.localName];
           } else if (child.localName === 't') {
-            const value = child.textContent || '';
-            text += value;
-            for (const field of stack) if (field.inResult) field.result += value;
+            text += child.textContent || '';
           } else walk(child);
         }
       })(node);

@@ -3,7 +3,7 @@
 
    What the other modules share: result-section shells, escaping, text with
    its bold runs, the context around a match, where a paragraph is,
-   de-duplication, and saving a file.
+   de-duplication, saving a file, and the pattern of an SKB report number.
 
    One of the skbref-*.js classic scripts, which share one global scope; the
    four-space indent is deliberate (README-skbref.md says why).
@@ -46,6 +46,11 @@
       return html + escHtml(value.slice(cursor));
     }
     function truncate(value,length){return value.length>length?`${value.slice(0,length)}…`:value;}
+    /* SKB's report series, and a report number: series, year and number,
+       "TR-11-01". The rules, and the readers of references and citations. */
+    const SKB_REPORT_SERIES = '(?:TR|R|P|IPR|RD|SR|TM|U|F)';
+    const SKB_REPORT_NUMBER = String.raw`${SKB_REPORT_SERIES}-\d{2,}-\d+`;
+
     function escapeRegExp(text) { return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 
     /* The text around start..end, radius characters either side, with an

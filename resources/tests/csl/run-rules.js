@@ -194,17 +194,25 @@ for (const styleKey of ['en', 'sv']) {
 console.log('\n3.2 language notes: for sources in languages other than English');
 {
   const item = (id, language, title) => ({ ...book(id, id.charAt(0).toUpperCase() + id.slice(1), 2001, title), language });
-  const items = [item('ek', 'sv', 'En ny studie'), item('mueller', 'de', 'Eine neue Studie'), item('brown', 'en', 'A new study')];
+  const items = [item('ek', 'sv', 'En ny studie'), item('mueller', 'de', 'Eine neue Studie'), item('brown', 'en', 'A new study'),
+    item('dam', 'fo', 'Ein nýggj kanning')];
   const en = engineFor('en', items);
   const enBib = Object.fromEntries(en.makeBibliography()[0].entry_ids.map((ids, i) => [ids[0], en.makeBibliography()[1][i]]));
   is('en: a Swedish source', enBib['ek'], 'Ek A, 2001. En ny studie. X: P. (In Swedish.)');
   is('en: a German source', enBib['mueller'], 'Mueller A, 2001. Eine neue Studie. X: P. (In German.)');
+  is('en: a Faroese source', enBib['dam'], 'Dam A, 2001. Ein nýggj kanning. X: P. (In Faroese.)');
   is('en: an English source', enBib['brown'], 'Brown A, 2001. A new study. X: P.');
   const sv = engineFor('sv', items);
   const svBib = Object.fromEntries(sv.makeBibliography()[0].entry_ids.map((ids, i) => [ids[0], sv.makeBibliography()[1][i]]));
   is('sv: a Swedish source, the report\'s own language', svBib['ek'], 'Ek A, 2001. En ny studie. X: P.');
   is('sv: a German source', svBib['mueller'], 'Mueller A, 2001. Eine neue Studie. X: P. (På tyska.)');
+  is('sv: a Faroese source', svBib['dam'], 'Dam A, 2001. Ein nýggj kanning. X: P. (På färöiska.)');
   is('sv: an English source', svBib['brown'], 'Brown A, 2001. A new study. X: P.');
+  /* Each style notes every language the other does, Swedish aside, which
+     the Swedish style leaves unsaid. skbref.html names the same languages
+     (ZOTERO_LANGUAGES in resources/js/skbref-zotero.js). */
+  const noted = styleKey => [...fs.readFileSync(STYLES[styleKey], 'utf8').matchAll(/<layout locale="([^"]+)"/g)].map(m => m[1]);
+  is('en and sv note the same languages', noted('en').filter(code => code !== 'sv').join(' '), noted('sv').join(' '));
 }
 
 /* ═════════════════ Nothing from another locale reaches the output ═════════════════ */

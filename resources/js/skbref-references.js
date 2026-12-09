@@ -81,10 +81,19 @@
     function splitAtRefList(paragraphs) {
       const explicitEndRe = /^\s*(?:\d[\d.]*\s+)?(?:appendix|appendices|bilaga|bilagor|annex|glossary|ordlista|index|supplementary material|supporting information|distribution list|approval record|document history)\b/i;
 
-      function findExplicitEnd(startIndex) {
+      /*
+        Where a list that starts after startIndex ends: at the next paragraph
+        that ends it by name (an appendix, a glossary …), and under a heading
+        with an outline level at the next heading of that level or above
+        that is not one of the list's own ("Other references").
+      */
+      function findListEnd(startIndex, level = null) {
         for (let index = startIndex + 1; index < paragraphs.length; index++) {
-          const text = normaliseHeadingText(paragraphs[index].text);
-          if (text && explicitEndRe.test(text)) return index;
+          const { text: raw, outlineLevel } = paragraphs[index];
+          const text = normaliseHeadingText(raw);
+          if (!text) continue;
+          if (explicitEndRe.test(text)) return index;
+          if (level !== null && Number.isInteger(outlineLevel) && outlineLevel <= level && !internalReferenceHeading(text)) return index;
         }
         return paragraphs.length;
       }
@@ -102,20 +111,23 @@
       /* A list starting after start, under the heading at headingIndex. */
       function referenceHeadingCandidate(headingIndex, start, kind) {
         const paragraph = paragraphs[headingIndex];
-        const headingStyleLevel = headingLevel(paragraph?.style || '');
-        const end = findExplicitEnd(start);
+        const outlineLevel = Number.isInteger(paragraph?.outlineLevel) ? paragraph.outlineLevel : null;
+        /* A heading by its style's name ("Heading 1", "Rubrik 1") or by the
+           outline level Word gives it: "Título 1" is the style "ttulo1". */
+        const isHeading = headingLevel(paragraph?.style || '') > 0 || outlineLevel !== null;
+        const end = findListEnd(start, outlineLevel);
         return {
           start,
           end,
           kind,
           plausibleCount: countPlausibleReferences(start, end),
-          headingStyleLevel,
+          isHeading,
           isInTable: Boolean(paragraph?.isInTable),
           /* A matching word in an ordinary table cell is usually a label,
              table content, or a table-of-contents entry, not the section
-             heading. A genuine heading-styled paragraph inside a table is
-             retained as a lower-priority exceptional candidate. */
-          eligible: !paragraph?.isInTable || headingStyleLevel > 0
+             heading. A genuine heading inside a table is retained as a
+             lower-priority exceptional candidate. */
+          eligible: !paragraph?.isInTable || isHeading
         };
       }
 
@@ -138,16 +150,24 @@
 
       candidates.sort(compareReferenceHeadingCandidates);
 
-      let selected = candidates.find(candidate => candidate.eligible && candidate.plausibleCount > 0) || null;
+      /*
+        The list under a heading with references in it; else the list under
+        a heading that is one, though nothing in it reads as a reference: an
+        empty list, or one in a form the checks do not read (APA's "Surname,
+        I. (2010)."). A list elsewhere would be a guess.
+      */
+      let selected = candidates.find(candidate => candidate.eligible && candidate.plausibleCount > 0)
+        || candidates.find(candidate => candidate.eligible && candidate.isHeading)
+        || null;
 
-      /* Ordinary author-year fallback if none of the headings yielded data. */
+      /* Ordinary author-year fallback if the document has no such heading. */
       if (!selected) {
         const scanFrom = Math.floor(paragraphs.length * 0.45);
         for (let index = scanFrom; index < paragraphs.length; index++) {
           const text = normaliseHeadingText(paragraphs[index].text);
           if (!looksLikeRefStart(text) && !extractAbbreviatedReferenceName(text)) continue;
 
-          const end = findExplicitEnd(index - 1);
+          const end = findListEnd(index - 1);
           const plausibleCount = countPlausibleReferences(index - 1, end);
           if (plausibleCount >= 3) {
             selected = {
@@ -208,7 +228,6 @@
         paragraphCount: paragraphs.length,
         extractedParagraphCount: refListParagraphs.length,
         firstExtractedParagraphs: refListParagraphs.slice(0, 8).map(item => item.text),
-        selectedHeadingStyleLevel: selected.headingStyleLevel || 0,
         selectedHeadingWasInTable: Boolean(selected.isInTable),
         rejectedTableHeadingCandidates: candidates.filter(candidate => candidate.isInTable && !candidate.eligible)
       });
@@ -230,7 +249,7 @@
     */
     function compareReferenceHeadingCandidates(first, second) {
       return Number(second.eligible) - Number(first.eligible) ||
-        Number(second.headingStyleLevel > 0) - Number(first.headingStyleLevel > 0) ||
+        Number(second.isHeading) - Number(first.isHeading) ||
         Number(first.isInTable) - Number(second.isInTable) ||
         second.plausibleCount - first.plausibleCount ||
         second.start - first.start ||
@@ -362,10 +381,6 @@
     /* The start of a reference-list entry, before what it is entered under:
        an optional number, "[12]", "12." or "12)". */
     const ENTRY_START = String.raw`^\s*(?:(?:\[\d+\]|\d+[.)])\s*)?`;
-    /* SKB's report series, and a report number: series, year and number,
-       "TR-11-01". */
-    const SKB_REPORT_SERIES = '(?:TR|R|P|IPR|RD|SR|TM|U|F)';
-    const SKB_REPORT_NUMBER = String.raw`${SKB_REPORT_SERIES}-\d{2,}-\d+`;
 
     const SKB_REPORT_KEY = {
       atStart: new RegExp(String.raw`${ENTRY_START}(?:SKB[\s-]*)?(${SKB_REPORT_NUMBER})(?=$|[^A-Za-z0-9])`, 'i'),

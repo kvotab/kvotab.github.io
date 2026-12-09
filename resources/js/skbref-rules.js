@@ -1019,11 +1019,11 @@
          written either way round — "SKB (TR-14-09)" and "(SKB TR-14-09)" are
          both correct — so only malformed numbers are reported here. */
       {
-        pattern: String.raw`\bSKB\s+(?:TR|R|P|IPR|RD|SR|TM|U|F)\s+\d{2,}-\d+\b`,
+        pattern: String.raw`\bSKB\s+${SKB_REPORT_SERIES}\s+\d{2,}-\d+\b`,
         description: 'A hyphen appears to be missing between the report series and year, for example “SKB TR-23-01”.'
       },
       {
-        pattern: String.raw`\bSKB\s+(?:TR|R|P|IPR|RD|SR|TM|U|F)-\d{2,}\s+-?\s*\d+\b`,
+        pattern: String.raw`\bSKB\s+${SKB_REPORT_SERIES}-\d{2,}\s+-?\s*\d+\b`,
         description: 'The SKB report number contains suspicious whitespace around its second hyphen.'
       },
 
@@ -1032,7 +1032,7 @@
         enabled: false,
         id: 'citation-citation-place-the-report-number-directly-after-skb-for-example-skb',
         legacyIds: ['citation-u5r7dl'],
-        pattern: String.raw`\bSKB\s*\(\s*(?:TR|R|P|IPR|RD|SR|TM|U|F)-\d{2,}-\d+\s*\)`,
+        pattern: String.raw`\bSKB\s*\(\s*${SKB_REPORT_NUMBER}\s*\)`,
         description: 'Disabled: an SKB report may be cited as “SKB (TR-14-09)” or as “(SKB TR-14-09)”; both are correct.'
       },
       {
@@ -1047,7 +1047,7 @@
       },
       {
         enabled: false,
-        pattern: String.raw`\(\s*SKB\s+(?:TR|R|P|IPR|RD|SR|TM|U|F)-\d{2,}-\d+\s*\)`,
+        pattern: String.raw`\(\s*SKB\s+${SKB_REPORT_NUMBER}\s*\)`,
         description: 'Disabled: a correctly formed SKB report citation may validly occur inside sentence-level parentheses.'
       }
     ];
