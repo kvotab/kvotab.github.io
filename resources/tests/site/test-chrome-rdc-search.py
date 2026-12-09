@@ -13,6 +13,10 @@ and the elements. What the page does with it:
     gives back what was typed, as jQuery UI's autocomplete does; going down
     past the last entry also gives back what was typed;
   - an element in the list opens its box of information;
+  - what finds nothing leaves the element list empty, and Escape, or the
+    field emptied key by key, brings all of it back (they left it empty);
+  - the entry the arrow keys are on stands out from the rest in the dark
+    theme as in the light (in the dark it looked like all the others);
   - on a phone, an entry tapped puts the element list away, as a nuclide
     chosen there does.
 
@@ -21,8 +25,9 @@ the autocomplete widget, which raises no input event. The page used to watch
 the field every 40 ms while it had focus, and again 0, 50 and 150 ms after
 any press anywhere on the page, to notice those values; it now hears them
 from the widget as it sets them. The test checks that no timer is started
-when the field takes focus: the page before that change fails that check
-only.
+when the field takes focus: the page before that change fails that check,
+and the page before 2026-12-09's fixes the three after a search that found
+nothing and in the dark theme too.
 
 Serve the repository and start headless Chrome (the recipe is in README.md),
 by default on ports 8765 and 9222; SITE_HTTP_PORT and SITE_CDP_PORT choose
@@ -55,7 +60,8 @@ STATE = """JSON.stringify((() => {
     found: [...document.querySelectorAll('#tree .jstree-search')].map(a => a.textContent.trim()),
     nodes: CY.nodes().map(n => n.id()).filter(id => !/^SF/.test(id)),
     info: document.getElementById('info').classList.contains('show'),
-    away: document.body.classList.contains('tree-collapsed') };
+    away: document.body.classList.contains('tree-collapsed'),
+    listed: [...document.querySelectorAll('#tree li.jstree-node')].filter(li => li.offsetParent !== null).length };
 })())"""
 
 # The middle of an entry of the list, by its text.
@@ -66,7 +72,27 @@ ENTRY = """JSON.stringify((() => {
   return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
 })())"""
 
-KEYS = {'ArrowDown': 40, 'ArrowUp': 38, 'Enter': 13, 'Escape': 27, 'Tab': 9}
+KEYS = {'ArrowDown': 40, 'ArrowUp': 38, 'Enter': 13, 'Escape': 27, 'Tab': 9, 'Backspace': 8}
+
+# How the suggestion the arrows are on looks beside one they are not on: the
+# colour shown behind it, its own or the first under it, and its text's. In
+# the dark the entry had a background of its own, the list's colour, over
+# which the others are clear: different styles, the same look.
+LOOK = """JSON.stringify((() => {
+  const items = [...document.querySelectorAll('.ui-autocomplete .ui-menu-item-wrapper')];
+  const active = items.find(e => e.classList.contains('ui-state-active'));
+  const other = items.find(e => !e.classList.contains('ui-state-active'));
+  if (!active || !other) return null;
+  const behind = (e) => {
+    for (let n = e; n; n = n.parentElement) {
+      const b = getComputedStyle(n).backgroundColor;
+      if (b !== 'transparent' && !/^rgba\\(.*, 0\\)$/.test(b)) return b;
+    }
+    return 'none';
+  };
+  const look = (e) => behind(e) + ' / ' + getComputedStyle(e).color;
+  return { active: look(active), other: look(other) };
+})())"""
 
 
 async def main():
@@ -262,6 +288,37 @@ async def main():
             tabbed = await state(session)
             check(tabbed['selected'] == 'Am-240' and tabbed['field'] == '' and not tabbed['open'],
                   'Tab from an entry reached with the arrows: chosen, the field emptied: %r' % (tabbed,))
+
+            # Nothing found empties the list; Escape, or the field emptied key
+            # by key, brings the whole of it back.
+            await type_in(session, 'zzz')
+            nothing = await state(session)
+            check(nothing['listed'] == 0 and nothing['field'] == 'zzz',
+                  'zzz typed: nothing found, and the element list empty: %r' % (nothing,))
+            await key(session, 'Escape')
+            back = await state(session)
+            check(back['listed'] > 50 and back['field'] == '',
+                  'Escape after nothing was found: the field empty, the whole list back: %r' % (back,))
+            await type_in(session, 'zzz')
+            await asyncio.sleep(0.6)
+            for _ in range(3):
+                await key(session, 'Backspace')
+            erased = await state(session)
+            check(erased['listed'] > 50 and erased['field'] == '',
+                  'the field emptied key by key after nothing was found: the whole list back: %r' % (erased,))
+
+            # The suggestion the arrows are on stands out, in either theme.
+            theme = await ev("document.documentElement.getAttribute('data-theme')", session)
+            for shade in ('light', 'dark'):
+                await ev("document.documentElement.setAttribute('data-theme', %s), 1" % json.dumps(shade), session)
+                await type_in(session, 'Ra')
+                await asyncio.sleep(0.6)
+                await key(session, 'ArrowDown')
+                look = json.loads(await ev(LOOK, session))
+                check(look is not None and look['active'] != look['other'],
+                      '%s theme: the suggestion the arrows are on should look unlike the rest: %r' % (shade, look))
+                await key(session, 'Escape')
+            await ev("document.documentElement.setAttribute('data-theme', %s), 1" % json.dumps(theme or 'light'), session)
 
             errors = await ev('window.__errors', session)
             check(errors == [], 'the page should raise nothing, got %r' % (errors,))

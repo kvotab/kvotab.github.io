@@ -434,8 +434,9 @@ function chartCsv(run) {
 // ── The element box ──────────────────────────────────────────────────────────
 /*
   The cells of the small periodic table in an element's box, each as
-  [column, row, Z]: the main table, then the lanthanides and actinides in
-  rows of their own under it.
+  [column, row, Z]: the main table, then the lanthanides (57-71) and the
+  actinides (89-103) in rows of their own under it, where lanthanum and
+  actinium stand rather than in the main table.
 */
 var PERIODIC_CELLS = (function () {
     var cells = [[1, 1, 1], [18, 1, 2], [1, 2, 3], [2, 2, 4]];
@@ -446,7 +447,7 @@ var PERIODIC_CELLS = (function () {
     for (i = 1; i < 19; i++) cells.push([i, 4, i + 18]);
     for (i = 1; i < 19; i++) cells.push([i, 5, i + 36]);
     cells.push([1, 6, 55], [2, 6, 56]);
-    for (i = 4; i < 19; i++) cells.push([i, 8.3, i + 52]);
+    for (i = 4; i < 19; i++) cells.push([i, 8.3, i + 53]);
     for (i = 4; i < 19; i++) cells.push([i, 6, i + 68]);
     cells.push([1, 7, 87], [2, 7, 88]);
     for (i = 4; i < 19; i++) cells.push([i, 9.3, i + 85]);

@@ -178,6 +178,10 @@
         const rec = (await IDB.list()).find((r) => r.key === key.slice(2));
         if (!rec) throw new Error('that database is no longer stored in this browser');
         await readAndUse(rec.files, rec);
+      } else if (key.startsWith('o:') && state.transient && state.transient.key === key) {
+        /* Opened in this visit where the browser would not keep it: still
+           here, as read. */
+        await useSource(state.transient.src);
       }
     } catch (e) {
       reportFailure('ensdf:switchDb', e, { userMessage: 'The database could not be opened.' });

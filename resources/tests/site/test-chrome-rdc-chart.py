@@ -37,8 +37,8 @@ replaced never having matched a 510px window on a 1400px screen.
 
 Two more things are checked because they are invisible until someone is holding
 a phone: that the window fills the screen there rather than floating in a
-374px box, and that the quantity menu no longer takes focus the moment the
-window opens.
+374px box, square at every corner, its bar too, and that the quantity menu no
+longer takes focus the moment the window opens.
 
 Needs a static server on 127.0.0.1:8765 and Chrome on 127.0.0.1:9222.
 """
@@ -153,8 +153,10 @@ async def main():
             return target, session
 
         failures = []
+        checks = [0]
 
         def check(condition, message):
+            checks[0] += 1
             if not condition:
                 failures.append(message)
 
@@ -335,7 +337,11 @@ async def main():
                                       width: Math.round(r.width), height: Math.round(r.height),
                                       screen: [innerWidth, innerHeight],
                                       draggable: !!$('#chartdialog').dialog('option', 'draggable'),
-                                      scrolls: document.documentElement.scrollWidth > innerWidth }); })()""",
+                                      scrolls: document.documentElement.scrollWidth > innerWidth,
+                                      corners: [['.ui-dialog', 'TopLeft'], ['.ui-dialog .ui-dialog-titlebar', 'TopLeft'],
+                                                ['.ui-dialog .ui-dialog-titlebar', 'TopRight'], ['.ui-dialog .ui-dialog-content', 'BottomLeft'],
+                                                ['.ui-dialog .ui-dialog-content', 'BottomRight']]
+                                        .map(([q, c]) => getComputedStyle(document.querySelector(q))['border' + c + 'Radius']) }); })()""",
                                          session))
           check([geometry['left'], geometry['top']] == [0, 0],
                 'a screen starts at the corner of the screen, got %r'
@@ -346,6 +352,9 @@ async def main():
           check(geometry['draggable'] is False,
                 'dragging a window that covers the screen can only take it off the screen')
           check(geometry['scrolls'] is False, 'and it must not make the page scroll sideways')
+          check(set(geometry['corners']) == {'0px'},
+                'a screen has no corners: the window, its bar and the chart under it are square, '
+                'got %r (the bar\'s were rounded, and showed the window\'s colour)' % (geometry['corners'],))
 
           under = await press('.ui-dialog-titlebar-close', session, touch=True)
           check('close' in under.lower(),
@@ -358,7 +367,7 @@ async def main():
         except Missing as absent:
             failures.append(str(absent))
 
-        total = 36
+        total = checks[0]
         if failures:
             print('%d failure(s):' % len(failures))
             for failure in failures:

@@ -481,6 +481,11 @@ $('#tree').jstree({
     /* Nothing found for what was asked: an empty list says so. */
     if (!(data.nodes || []).length && String(data.str || '').trim()) elementTree().hide_all();
     else elementTree().show_all();
+}).on('clear_search.jstree', function () {
+    /* Nothing asked any more -- Escape, or the field emptied -- so the whole
+       list again. An empty search is not a search to jstree: it clears the
+       last one, and raises this rather than search.jstree. */
+    elementTree().show_all();
 }).on('loaded.jstree', function () {
     /* While another database is read the list is empty, and what it is to
        show is chosen once it is not. */

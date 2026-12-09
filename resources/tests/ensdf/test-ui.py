@@ -8,7 +8,8 @@ the decay-chain chart draws with no label on top of a box, and draws as a
 series of circles (the way rdc.html draws chains) too, zooms and moves when dragged, the options change
 the chain, the chain runs up to the parents as well, the Levels, Radiation and
 Data sets tabs fill, a user's ENSDF zip
-opens in the worker, is remembered across a reload and can be forgotten, the
+opens in the worker, is remembered across a reload and can be forgotten, and
+where the browser keeps nothing is there for the visit, to be chosen again, the
 downloads produce files, the theme switch recolours the chart, the phone
 layout does not overflow -- and nothing reaches the console as an error.
 
@@ -1178,6 +1179,27 @@ async def main():
         await page.ev("document.getElementById('nzForget').click(); 'ok'")
         back = await settle(page, "ENSDFPage.state.source.key.startsWith('b:') && document.querySelectorAll('#nzDb option:not([value^=\"n:\"])').length === 1", True)
         check('forgetting it goes back to the built-in release', back, True)
+
+        # Where the browser keeps nothing (a private window, a full disk) the
+        # database opened is in the menu for the visit. Choosing another and
+        # then it again did nothing: the menu named it, the page used the other.
+        nokeep = json.loads(await page.ev(f"""(async () => {{ const b = Uint8Array.from(atob('{fixture_zip_b64()}'), c => c.charCodeAt(0));
+          const idb = KVOT_ENSDF_SOURCES.IDB, put = idb.put;
+          idb.put = () => Promise.reject(new DOMException('The quota has been exceeded.', 'QuotaExceededError'));
+          try {{ await ENSDFPage.openFiles([new File([b], 'ensdf_990101.zip')]); }} finally {{ idb.put = put; }}
+          const s = document.getElementById('nzDb'), S = () => ENSDFPage.state;
+          const pick = async (v) => {{ s.value = v; s.dispatchEvent(new Event('change', {{bubbles: true}}));
+            for (let i = 0; i < 100 && (S().loading || S().source.key !== v); i++) await new Promise(r => setTimeout(r, 100)); }};
+          const opened = S().source.key;
+          const out = {{ opened, label: S().source.label, listed: [...s.options].filter(o => o.value === opened).map(o => o.textContent) }};
+          await pick('b:260901'); out.builtin = S().source.key;
+          await pick(opened); out.back = [S().source.key === opened, S().source.label, s.value === opened, S().idx.get(1, 3).s[0].t];
+          await pick('b:260901');
+          return JSON.stringify(out); }})()"""))
+        check('where the browser keeps nothing, the database opened is in the menu for the visit',
+              (nokeep['opened'][:2], nokeep['label'], nokeep['listed']), ('o:', 'ENSDF 2099-01-01', ['ENSDF 2099-01-01 (opened)']))
+        check('... and after another one, choosing it again goes back to it', (nokeep['builtin'], nokeep['back']),
+              ('b:260901', [True, 'ENSDF 2099-01-01', True, '12.32 Y']))
 
         # ---------------------------------------------------------- the full window
         # The toolbar's last button takes the site's header and footer away and puts

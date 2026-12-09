@@ -11,6 +11,8 @@
 var SVG_DATA = 'data:image/svg+xml;charset=utf-8,';
 var EMPTY_IMAGE = SVG_DATA + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
 var NUCLIDE_SIZE = 80;
+/* A circle's border, as drawn and as given back when the pointer leaves it. */
+var NUCLIDE_BORDER = 2;
 
 /*
   A nuclide's circle is drawn from two pictures: the fill (index 0) and the
@@ -93,7 +95,7 @@ var CY = cytoscape({
             'background-fit': 'none cover',
             'background-color': function (element) { return themeColour(isFission(element) ? 'textBg' : 'nodeBg'); },
             'border-color': function (element) { return themeColour(isFission(element) ? 'textBg' : 'edge'); },
-            'border-width': function (element) { return isFission(element) ? 0 : 2; },
+            'border-width': function (element) { return isFission(element) ? 0 : NUCLIDE_BORDER; },
             height: function (element) { return isFission(element) ? 10 : NUCLIDE_SIZE; },
             width: function (element) { return isFission(element) ? 10 : NUCLIDE_SIZE; },
         }
@@ -198,7 +200,7 @@ function styleBorder(rn, onoff) {
         node.style({
             'border-color': color,
             'border-style': linesCY[LINES.indexOf(node.data().dash)],
-            'border-width': 2,
+            'border-width': NUCLIDE_BORDER,
             'background-color': color,
             'background-opacity': 0.2
         });
@@ -206,7 +208,7 @@ function styleBorder(rn, onoff) {
         node.style({
             'border-color': themeColour('edge'),
             'border-style': 'solid',
-            'border-width': 1,
+            'border-width': NUCLIDE_BORDER,
             'background-color': themeColour('nodeBg'),
             'background-opacity': 1
         });
@@ -667,14 +669,16 @@ function drawChain(name, keep) {
     CY.ready(fitDecayGraph);
 }
 
-/* The chain on show as a PNG, on the colour behind its text. */
+/* The chain on show as a PNG, on the colour behind its text, named after the
+   nuclide it starts from, which chainElements() puts first. It used to take
+   the name from the element list's selection, and threw with none there. */
 function printCY() {
-    var sel = elementTree().get_selected(true)[0].text;
-    if (sel.includes('-')) {
-        var blob = CY.png({ 'bg': themeColour('textBg'), 'full': true, 'output': 'blob' });
-        saveAs(blob, sel + '.png');
-    } else {
-        console.log('No radionuclide selected');
+    var start = CY.nodes().first();
+    if (start.empty()) {
+        notifyUser('Choose a radionuclide first: the picture is of its decay chain.');
+        return;
     }
+    var blob = CY.png({ 'bg': themeColour('textBg'), 'full': true, 'output': 'blob' });
+    saveAs(blob, start.id() + '.png');
 }
 document.getElementById('print-decay-chain').addEventListener('click', printCY);

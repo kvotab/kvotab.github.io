@@ -8,7 +8,12 @@ bar under the header (#databar), with the full window's button:
   - the search at the bar's start, out of the header, finding Cs-137 and
     drawing its chain; the header holds the page's name and nothing else,
     the footer none of the page's buttons;
-  - at the bar's right end the PNG and the help, which opens;
+  - at the bar's right end the PNG and the help, which opens, with no empty
+    paragraph (a stray </p> made one) and no backslash before an apostrophe;
+  - the PNG named after the chain on show, Cs-137.png, and with no chain on
+    show -- nothing chosen (a Cmd-click on the chosen nuclide) or an
+    element -- a word to choose a radionuclide: it took the name from the
+    list's selection, threw with none there, and did nothing for an element;
   - the full window, the four corners at the end: no header or footer, the
     bar at the top of the window and the graph under it to the window's
     foot, the kvot mark (home) at the bar's left and the light/dark switch
@@ -155,7 +160,48 @@ async def main():
             check(await ev("document.getElementById('myModal').open", session), 'the help button in the bar opens the help')
             check('four corners' in (await ev("document.getElementById('myModal').textContent", session)),
                   'and the help says what the bar\'s buttons do')
+            # Its paragraphs as written: one was left open and a stray </p>
+            # made an empty one before ENSDF's heading; and an apostrophe
+            # kept the backslash of the JavaScript string it had been in.
+            markup = json.loads(await ev("""JSON.stringify((() => { const m = document.getElementById('myModal');
+              return { empty: [...m.querySelectorAll('p')].filter((p) => !p.textContent.trim() && !p.children.length).length,
+                text: m.textContent }; })())""", session))
+            check(markup['empty'] == 0 and "\\'" not in markup['text'],
+                  'the help has no empty paragraph and no backslash before an apostrophe: %r empty, %r'
+                  % (markup['empty'], [line.strip() for line in markup['text'].splitlines() if "\\'" in line][:2]))
             await ev("document.querySelector('#myModal .help-close-button').click(); 1", session)
+
+            # The PNG is named after the chain on show, and with none on show
+            # says to choose one. It took the name from the list's selection:
+            # with none there (a Cmd-click on the chosen nuclide takes it
+            # away, and the chain with it) the button threw, and with an
+            # element chosen it did nothing at all.
+            await ev("""(() => { window.__saved = []; window.saveAs = (blob, name) => window.__saved.push([name, blob && blob.type]);
+              document.getElementById('print-decay-chain').click(); return 1; })()""", session)
+            saved = await ev('window.__saved', session)
+            check(saved == [['Cs-137.png', 'image/png']], 'the PNG button saves the chain on show as Cs-137.png: %r' % (saved,))
+            PNG_EMPTY = """(async () => { const n = window.__errors.length; hideFailureBanner();
+              document.getElementById('print-decay-chain').click(); await new Promise((r) => setTimeout(r, 100));
+              const b = document.getElementById('failureBanner');
+              return JSON.stringify({ nodes: CY.nodes().length, chosen: $('#tree').jstree(true).get_selected(true).map((x) => x.text),
+                saved: window.__saved.length, errors: window.__errors.slice(n),
+                notice: !!b && b.classList.contains('show') && b.classList.contains('tone-info') ? b.querySelector('.failure-banner-text').textContent : null });
+            })()"""
+            await ev("""(() => { const tree = $('#tree').jstree(true), id = tree.get_selected()[0];
+              window.__element = tree.get_parent(id);
+              document.getElementById(id + '_anchor').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true, metaKey: true }));
+              return 1; })()""", session)
+            none = json.loads(await ev(PNG_EMPTY, session))
+            check(none['nodes'] == 0 and none['chosen'] == [] and none['saved'] == 1 and none['errors'] == []
+                  and 'Choose a radionuclide' in (none['notice'] or ''),
+                  'with nothing chosen, the PNG button says to choose a radionuclide, and throws nothing: %r' % (none,))
+            await ev("document.getElementById(window.__element + '_anchor').click(); 1", session)
+            element = json.loads(await ev(PNG_EMPTY, session))
+            check(element['nodes'] == 0 and len(element['chosen']) == 1 and '-' not in element['chosen'][0] and element['saved'] == 1
+                  and element['errors'] == [] and 'Choose a radionuclide' in (element['notice'] or ''),
+                  'with an element chosen, it says so too: %r' % (element,))
+            await ev("hideFailureBanner(); selectExactTreeNode('Cs-137'); 1", session)
+            check(await settle("!CY.getElementById('Ba-137m').empty()", session), 'and Cs-137 can be chosen again')
 
             # ── the full window ───────────────────────────────────────────────
             before = json.loads(await ev(FULL, session))

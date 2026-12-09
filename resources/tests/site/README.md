@@ -423,14 +423,17 @@ never match a 510px window on a 1400px screen, which is also why the
 
 Two more things are checked because they are invisible until someone is holding
 a phone. The window fills the screen there rather than floating in a 374px box,
-and is neither draggable nor resizable, since either could only take it off the
-screen. And the × has to be the thing under the thumb: the site's menu button
-is fixed at z-index 1000000001 in the same top-right corner and took the taps
-meant for it until it was hidden for the duration.
+square at every corner, its title bar too (the bar kept the window's rounded
+top, which showed the window's colour at its corners), and is neither draggable
+nor resizable, since either could only take it off the screen. And the × has to
+be the thing under the thumb: the site's menu button is fixed at z-index
+1000000001 in the same top-right corner and took the taps meant for it until it
+was hidden for the duration.
 
 Finally, the window takes focus itself on opening. jQuery UI gives focus to the
 first tabbable element inside, which is the quantity menu — a menu nobody asked
-to open, in front of the chart they did.
+to open, in front of the chart they did. 42 checks; the test counts them as they
+run (it printed 36, whatever it ran).
 
 ## test-chrome-rdc-levels.py
 
@@ -465,12 +468,13 @@ The levels glide to the point under the pointer (time constant 50 ms) instead
 of stepping at Plotly's 20 reports a second, and jump when reduced motion is
 asked for; both are checked. So is where they land: at rest, each circle holds
 its curve's share of the points Plotly reports, leaving the chart brings back
-the shares at the start, and the closest mode lights one nuclide at a time
-without touching the levels. Last, with each circle's label hidden, a column of
-pixels through it must turn to the fill colour where the level puts the edge,
-within 1.5 px, in both themes. The new pictures were also compared with the old
-single picture, pixel for pixel, at six levels in both themes: identical. There
-are 33 checks.
+the shares at the start and the borders as drawn (a circle put out was given
+back a border of 1px, where it is drawn with 2px), and the closest mode lights
+one nuclide at a time without touching the levels. Last, with each circle's
+label hidden, a column of pixels through it must turn to the fill colour where
+the level puts the edge, within 1.5 px, in both themes. The new pictures were
+also compared with the old single picture, pixel for pixel, at six levels in
+both themes: identical. There are 34 checks.
 
 ## test-rdc-ensdf.js and test-chrome-rdc-ensdf.py
 
@@ -552,7 +556,12 @@ the header (#databar), the search at its start and the buttons at its right
 end with the full window's four corners. The test checks that the search is
 the bar's first field, out of the header, and chooses Cs-137 and draws its
 chain; that the header holds the page's name alone and the footer none of the
-page's buttons; that the help opens and names the buttons. Then the full
+page's buttons; that the help opens and names the buttons, with no empty
+paragraph (a stray `</p>` made one) and no backslash before an apostrophe;
+that the PNG is named after the chain on show, Cs-137.png, and with no chain
+on show, nothing chosen or an element, says to choose a radionuclide (it took
+the name from the element list's selection, threw with nothing chosen, and did
+nothing for an element). Then the full
 window: no header or footer, the bar at the top and the graph and the element
 list under it to the window's foot (both had the header and the footer written
 in as 74px and 32px, and stopped 74px short), cytoscape's own size following
@@ -562,7 +571,7 @@ a nuclide's menu with the whole height under the bar (a hidden footer measures
 the page's head before the first paint (a probe records the page when the
 parser inserts rdc.js). Last, a phone: the search and the buttons on the bar's
 first line and the database under them, in 16px, nothing wider than the
-screen. 24 checks. With the search in the bar, test-chrome-rdc-ensdf.py lets a
+screen. 29 checks. With the search in the bar, test-chrome-rdc-ensdf.py lets a
 phone's bar take three lines (140px): the search and the buttons, the
 database, and with ENSDF the chain settings.
 
@@ -581,14 +590,20 @@ elsewhere) chooses a name typed in full and empties the field. Escape empties
 the field or, with the list open, closes the list and gives back what was
 typed, as jQuery UI's autocomplete does; so does going down past the last
 entry. An element opens its box of information, and on a phone an entry tapped
-puts the element list away, as a nuclide chosen there does.
+puts the element list away, as a nuclide chosen there does. What finds nothing
+leaves the element list empty, and Escape, or the field emptied key by key,
+brings all of it back: an empty search is no search to jstree, which raises
+`clear_search.jstree` for it, and the list stayed empty. In the dark theme the
+entry the arrow keys are on stands out from the rest, as in the light (it
+looked like all the others).
 
 Moving through the list sets the field from the autocomplete widget, which
 raises no input event. The page used to watch the field every 40 ms while it
 had focus, and again 0, 50 and 150 ms after any press anywhere on the page, to
 notice those values; it hears them from the widget now. The test counts the
-timers started when the field takes focus: none. 30 checks; the page before
-that change fails that one only.
+timers started when the field takes focus: none. 35 checks; the page before
+that change fails that one, and the page before 2026-12-09's fixes the three
+after a search that found nothing and in the dark theme too.
 
 ## test-rdc-data.js
 
@@ -610,9 +625,9 @@ equilibrium, the units of time and the time scale a chain opens with, moles
 per becquerel, the quantities the chart shows, a log axis's points and the CSV
 export to the character. The chain drawn: U-238's 22 circles and 27 arrows,
 where they stand, their numbers and colours, and the text on an arrow; the
-cells of the periodic table in an element's box, with the lanthanide row as
-the page has it, 56-70 where 57-71 belongs. Last, the numbers typed into the
-page's fields. 41 checks.
+cells of the periodic table in an element's box, one for each element, with
+the lanthanides 57-71 in their row (it held 56-70: lutetium lit no cell and
+barium two). Last, the numbers typed into the page's fields. 42 checks.
 
 The page used to make some of these checks itself, on every load, writing
 what it found to the console, with more behind `?selftest=1` and

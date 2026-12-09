@@ -30,6 +30,13 @@
 [data-theme="dark"] .ui-autocomplete-category {
 	color: #f3b87b;
 }
+/* The suggestion the arrow keys or the pointer are on stands out from the
+   rest, as the site's menu marks the project it would open. */
+[data-theme="dark"] .ui-autocomplete .ui-menu-item-wrapper.ui-state-active {
+	background: var(--bg-secondary);
+	color: var(--link-color);
+	border-color: var(--accent-line);
+}
 /* Element icon sizing for jstree data-URI icons */
 #tree .jstree-themeicon-custom {
     background-size: 16px !important;
@@ -1478,6 +1485,13 @@ html[data-theme="dark"] #chartdialog .modebar-btn path {
   .rdc-chart-window .ui-dialog-titlebar {
     /* Nothing to drag it to. */
     cursor: default;
+  }
+  /* A screen has no corners: the bar and the chart under it are square too.
+     A class more than the window's own rules, which are important as well;
+     the bar's rounded top showed the window's colour at its corners. */
+  .rdc-chart-window.ui-dialog .ui-dialog-titlebar,
+  .rdc-chart-window.ui-dialog .ui-dialog-content {
+    border-radius: 0 !important;
   }
   .rdc-chart-window .ui-resizable-handle {
     display: none !important;

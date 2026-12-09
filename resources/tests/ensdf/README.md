@@ -90,7 +90,7 @@ page's scripts run). It closes its tab however the run ends. Another tab of
 the same origin that holds `kvot-ensdf` open stops it at once, with a message
 saying so.
 
-169 checks: the built-in release loads; the tab icon (drawn by
+171 checks: the built-in release loads; the tab icon (drawn by
 `scripts/gen-ensdf-icon.py`) is linked as a 32-pixel PNG, then an SVG, and a
 180-pixel touch icon, each decodes at its size, and the SVG is XML, in the
 64-unit square, named for the page and drawn in the kvot mark's three tones
@@ -203,7 +203,9 @@ opens a dialog with the right NNDC link (all three parts, with their mass
 numbers, for a release before 2022; a warning for one NNDC lists
 incomplete) while staying on the database in use, and its open button brings
 up the file picker; a zip made from the fixture
-opens in the worker, survives a reload and can be forgotten; the button at
+opens in the worker, survives a reload and can be forgotten, and where the
+browser keeps nothing is in the menu for the visit and is used again when
+chosen after another (the page stayed on the other); the button at
 the end of the toolbar gives the page the whole window (no site header or
 footer, the chart and the panel taller, the kvot mark leading home and a
 theme switch that works in the toolbar), keeps it through a reload and puts

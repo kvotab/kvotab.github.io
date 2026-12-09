@@ -21,9 +21,10 @@ nuclides stay lit, so a sweep relights at most one round of them.
 The levels glide to the point under the pointer instead of jumping at Plotly's
 20 reports a second, and jump when the system asks for reduced motion. Both
 are checked, and that they land on the shares of the points Plotly reports,
-that leaving the chart brings back the shares at the start, that the closest
-mode lights one curve's nuclide at a time, and, in the screenshot, that the
-fill's edge sits where the level says, in both themes.
+that leaving the chart brings back the shares at the start and the borders as
+drawn (a circle put out had a border of 1px where it is drawn with 2px), that
+the closest mode lights one curve's nuclide at a time, and, in the screenshot,
+that the fill's edge sits where the level says, in both themes.
 
 Serve the repository and start headless Chrome (the recipe is in README.md),
 by default on ports 8765 and 9222; SITE_HTTP_PORT and SITE_CDP_PORT choose
@@ -69,6 +70,10 @@ INSTRUMENT = """(() => {
   window.styleBorder = function () { window.__seen.borders++; return border.apply(this, arguments); };
   return true;
 })()"""
+
+# Each nuclide's border, as cytoscape draws it.
+BORDERS = """JSON.stringify(Object.fromEntries(CY.nodes().filter(n => n.data('Z') !== 0)
+  .map(n => [n.id(), n.style('border-width')])))"""
 
 SEEN = """JSON.stringify(Object.assign({}, window.__seen, {
   images: Object.keys(CY.renderer().imageCache || {}).length }))"""
@@ -190,6 +195,7 @@ async def main():
             check(setup['open'] and len(setup['traces']) > 10,
                   'U-238 with an inventory should open the chart with its chain, got %r' % (setup,))
             nuclides = setup['traces']
+            borders = json.loads(await ev(BORDERS, session))
 
             # ── Compare data on hover, with the real button ──────────────────
             button = json.loads(await ev(BUTTON % 'x', session) or 'null')
@@ -252,6 +258,9 @@ async def main():
             await asyncio.sleep(0.6)
             left = await state(session)
             check(left['lit'] == [], 'leaving the chart should put every nuclide out, lit: %r' % (left['lit'],))
+            # Put out as drawn: the border went back to 1px, where it is drawn 2px.
+            thinner = {k: (borders.get(k), v) for k, v in json.loads(await ev(BORDERS, session)).items() if v != borders.get(k)}
+            check(borders and not thinner, 'and with the border it was drawn with, (drawn, now): %r' % (thinner,))
             start = {k: (1.0 if k == 'U-238' else 0.0) for k in nuclides}
             off = {k: round(left['level'].get(k, 0), 5) for k, v in start.items()
                    if abs(left['level'].get(k, 0) - v) > 1e-3}

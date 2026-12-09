@@ -178,9 +178,10 @@ check('a share from ENSDF says what is known of it',
   check('... the main table holds 1-56, 72-88 and 104-118, each once and in order',
     main, Array.from({ length: 118 }, (_, i) => i + 1).filter((n) => n <= 56 || (n >= 72 && n <= 88) || n >= 104));
   check('... the actinides 89-103 in the last row', cells.filter((c) => c[1] === 9.3).map((c) => c[2]), Array.from({ length: 15 }, (_, i) => 89 + i));
-  /* The lanthanide row holds 56-70, one short of 57-71: lutetium lights no
-     cell, and barium two. Left as the page has it. */
-  check('... the lanthanide row as the page has it', cells.filter((c) => c[1] === 8.3).map((c) => c[2]), Array.from({ length: 15 }, (_, i) => 56 + i));
+  /* The row held 56-70, one short: lutetium lit no cell, barium two, and
+     each lanthanide the cell of the one after it. */
+  check('... the lanthanides 57-71 in the row above it', cells.filter((c) => c[1] === 8.3).map((c) => c[2]), Array.from({ length: 15 }, (_, i) => 57 + i));
+  check('... so every element from 1 to 118 has a cell of its own', z.slice().sort((p, q) => p - q), Array.from({ length: 118 }, (_, i) => i + 1));
   check('... and no cell outside the 18 columns', z.length === 118 && cells.every((c) => c[0] >= 1 && c[0] <= 18), true);
 }
 
