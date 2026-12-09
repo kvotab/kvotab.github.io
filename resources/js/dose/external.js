@@ -40,34 +40,14 @@
   and formed only from members that are) counts with its activity per becquerel
   of the parent, λi/(λi − λP) times what feeds it.
 */
+import { pchipSlopes } from './interp.js';
+import { W_60, W_REMAINDER_60, REMAINDER_FGR12, W_103, W_REMAINDER_103, REMAINDER_103 } from './tissues.js';
 
 /* ---- monotone cubic interpolation ------------------------------------------ */
-/* The slopes of the PCHIP through (x, y): Fritsch and Carlson's monotone
-   cubic with the weighted harmonic mean inside and the three-point ends of
-   SLATEC's PCHIM (as SciPy's PchipInterpolator). */
-function pchipSlopes(x, y) {
-  const n = x.length, d = new Float64Array(n);
-  if (n < 2) return d;
-  const h = new Float64Array(n - 1), m = new Float64Array(n - 1);
-  for (let i = 0; i < n - 1; i++) { h[i] = x[i + 1] - x[i]; m[i] = (y[i + 1] - y[i]) / h[i]; }
-  if (n === 2) { d[0] = d[1] = m[0]; return d; }
-  for (let i = 1; i < n - 1; i++) {
-    if (m[i - 1] * m[i] <= 0) continue;
-    const w1 = 2 * h[i] + h[i - 1], w2 = h[i] + 2 * h[i - 1];
-    d[i] = (w1 + w2) / (w1 / m[i - 1] + w2 / m[i]);
-  }
-  const end = (h0, h1, m0, m1) => {
-    let s = ((2 * h0 + h1) * m0 - h0 * m1) / (h0 + h1);
-    if (Math.sign(s) !== Math.sign(m0)) s = 0;
-    else if (Math.sign(m0) !== Math.sign(m1) && Math.abs(s) > 3 * Math.abs(m0)) s = 3 * m0;
-    return s;
-  };
-  d[0] = end(h[0], h[1], m[0], m[1]);
-  d[n - 1] = end(h[n - 2], h[n - 3], m[n - 2], m[n - 3]);
-  return d;
-}
-/* The interval of t in x (the end ones beyond the ends) and the Hermite basis
-   there: value = b[0] y[i] + b[1] d[i] + b[2] y[i+1] + b[3] d[i+1]. */
+/* A PCHIP (interp.js's slopes) read through its Hermite basis, so that one
+   basis at an energy serves every tissue: the interval of t in x (the end
+   ones beyond the ends) and the basis there, the value being
+   b[0] y[i] + b[1] d[i] + b[2] y[i+1] + b[3] d[i+1]. */
 function hermiteAt(x, t) {
   const n = x.length;
   let i = 0;
@@ -77,10 +57,6 @@ function hermiteAt(x, t) {
   return { i, b: [2 * s3 - 3 * s2 + 1, (s3 - 2 * s2 + s) * h, -2 * s3 + 3 * s2, (s3 - s2) * h] };
 }
 const hermite = (y, d, { i, b }) => b[0] * y[i] + b[1] * d[i] + b[2] * y[i + 1] + b[3] * d[i + 1];
-function pchip(x, y) {
-  const d = pchipSlopes(x, y);
-  return (t) => hermite(y, d, hermiteAt(x, t));
-}
 
 /* Values of a quantity at energies, interpolated by PCHIP in ln-ln (zeros as
    1E-100, as FGR 15 took them): its ln values and their slopes, so that one
@@ -282,12 +258,6 @@ const OF_15 = {
   'Small intestine': ['SI-wall'], Spleen: ['Spleen'], Thymus: ['Thymus'],
   Testes: ['Testes'], Ovaries: ['Ovaries'], Prostate: ['Prostate'], Uterus: ['Uterus'],
 };
-export const W_15 = {
-  'Red marrow': 0.12, Colon: 0.12, Lung: 0.12, Stomach: 0.12, Breast: 0.12, Gonads: 0.08, Bladder: 0.04, Oesophagus: 0.04, Liver: 0.04,
-  Thyroid: 0.04, 'Bone surface': 0.01, Brain: 0.01, 'Salivary glands': 0.01, Skin: 0.01,
-};
-export const REMAINDER_15 = ['Adrenals', 'Extrathoracic region', 'Gallbladder', 'Heart', 'Kidneys', 'Lymphatic nodes', 'Muscle', 'Oral mucosa',
-  'Pancreas', 'Prostate/uterus', 'Small intestine', 'Spleen', 'Thymus'];
 
 /* FGR 12: the page's tissues of the ICRP 60 system from the report's organs
    (its own oesophagus; colon 0.57 ULI + 0.43 LLI as in ICRP 72). */
@@ -299,15 +269,6 @@ const OF_12 = {
   Uterus: [['Uterus', 1]], Testes: [['Testes', 1]], Ovaries: [['Ovaries', 1]], 'Upper large intestine': [['ULI_Wall', 1]],
   'Lower large intestine': [['LLI_Wall', 1]], Gallbladder: [['GB_Wall', 1]], Heart: [['Ht_Wall', 1]],
 };
-export const W_60_EXTERNAL = {
-  Gonads: 0.20, 'Red marrow': 0.12, Colon: 0.12, Lung: 0.12, Stomach: 0.12, Bladder: 0.05, Breast: 0.05, Liver: 0.05, Oesophagus: 0.05,
-  Thyroid: 0.05, Skin: 0.01, 'Bone surface': 0.01,
-};
-/* The remainder of ICRP 72 without the extrathoracic airways, which the
-   phantom has no dose for, and with the thymus (the phantom has an
-   oesophagus of its own): mass-weighted with the adult masses, grams, and
-   the splitting rule. */
-export const REMAINDER_60_EXTERNAL = { Adrenals: 14, Brain: 1400, 'Small intestine': 640, Kidneys: 310, Muscle: 28000, Pancreas: 100, Spleen: 180, Thymus: 20, Uterus: 80 };
 /* FGR 12's effective dose equivalent (ICRP 26): the gonads the higher of the
    two, the remainder the mean of the five highest of its organs, skin left out. */
 const REMAINDER_26 = ['Adrenals', 'Brain', 'GB_Wall', 'Esophagus', 'St_Wall', 'SI_Wall', 'ULI_Wall', 'LLI_Wall', 'Ht_Wall', 'Kidneys', 'Liver',
@@ -331,29 +292,29 @@ export function effective(system, names, h) {
   const dot = (w) => w.reduce((a, x, i) => a + x * h[i], 0);
   if (system === '103') {
     for (const [k, parts] of Object.entries(OF_15)) H[k] = parts.reduce((a, p) => a + h[at[p]], 0) / parts.length;
-    H.Remainder = REMAINDER_15.reduce((a, k) => a + H[k], 0) / REMAINDER_15.length;
+    H.Remainder = REMAINDER_103.reduce((a, k) => a + H[k], 0) / REMAINDER_103.length;
     const give = (k, w) => { for (const p of OF_15[k]) wE[at[p]] += w / OF_15[k].length; };
-    for (const [k, w] of Object.entries(W_15)) give(k, w);
-    for (const k of REMAINDER_15) give(k, 0.12 / REMAINDER_15.length);
-    const remainderShares = Object.fromEntries(REMAINDER_15.map((k) => [k, H[k] / REMAINDER_15.length]));
+    for (const [k, w] of Object.entries(W_103)) give(k, w);
+    for (const k of REMAINDER_103) give(k, W_REMAINDER_103 / REMAINDER_103.length);
+    const remainderShares = Object.fromEntries(REMAINDER_103.map((k) => [k, H[k] / REMAINDER_103.length]));
     return { E: dot(wE), H, wE, remainderShares };
   }
   for (const [k, parts] of Object.entries(OF_12)) H[k] = parts.reduce((a, [p, w]) => a + w * h[at[p]], 0);
   const gonads = H.Testes >= H.Ovaries ? 'Testes' : 'Ovaries';
   H.Gonads = H[gonads];
   const give = (k, w) => { for (const [p, f] of OF_12[k]) wE[at[p]] += w * f; };
-  for (const [k, w] of Object.entries(W_60_EXTERNAL)) give(k === 'Gonads' ? gonads : k, w);
+  for (const [k, w] of Object.entries(W_60)) give(k === 'Gonads' ? gonads : k, w);
   // The remainder: mass-weighted, or half to a tissue above every weighted one.
-  const rem = Object.keys(REMAINDER_60_EXTERNAL);
-  const named = Math.max(...Object.keys(W_60_EXTERNAL).map((k) => H[k]));
+  const rem = Object.keys(REMAINDER_FGR12);
+  const named = Math.max(...Object.keys(W_60).map((k) => H[k]));
   const top = rem.reduce((a, k) => (H[k] > H[a] ? k : a), rem[0]);
   const split = H[top] > named ? top : null;
   const others = split ? rem.filter((k) => k !== split) : rem;
-  const mass = others.reduce((a, k) => a + REMAINDER_60_EXTERNAL[k], 0);
-  const wRem = Object.fromEntries(others.map((k) => [k, (split ? 0.5 : 1) * REMAINDER_60_EXTERNAL[k] / mass]));
+  const mass = others.reduce((a, k) => a + REMAINDER_FGR12[k], 0);
+  const wRem = Object.fromEntries(others.map((k) => [k, (split ? 0.5 : 1) * REMAINDER_FGR12[k] / mass]));
   if (split) wRem[split] = 0.5;
   H.Remainder = Object.entries(wRem).reduce((a, [k, w]) => a + w * H[k], 0);
-  for (const [k, w] of Object.entries(wRem)) give(k, 0.05 * w);
+  for (const [k, w] of Object.entries(wRem)) give(k, W_REMAINDER_60 * w);
   // FGR 12's effective dose equivalent.
   const wHE = new Float64Array(names.length);
   const g26 = h[at.Testes] >= h[at.Ovaries] ? 'Testes' : 'Ovaries';

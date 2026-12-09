@@ -101,8 +101,7 @@
 */
 import { ndf } from '../ode/solvers/ndf.js';
 import { cscFromTriplets } from '../ode/core/sparse.js';
-import { lerp } from './see60.js';
-import { pchipSlopes } from './see103.js';
+import { lerp, pchipSlopes } from './interp.js';
 
 const DAY = 86400;
 const FIRST_YEAR = 365; // days: the rates are held step by step while a step starts within it

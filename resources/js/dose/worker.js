@@ -12,9 +12,11 @@
                        spec.route 'external' (spec.geometry): dose rate
                        coefficients for external exposure (external.js),
                        every age in one request
-                   {id, type: 'describe', system, spec, age}
+                   {id, type: 'describe', system, spec, age, cutoffs}
                        the chain, the models, the intake and the size of the
-                       system a run would solve, without solving it
+                       system a run would solve, without solving it, and in
+                       the ICRP 103 system how many nuclides each of the
+                       decay chain cut-offs given would keep
                    {id, type: 'radon-plan', kind: 'radon' | 'thoron'}  (radon.js, ICRP 103)
                    {id, type: 'radon-job', job}   one job of the plan: its e, Sv per Bq
                    each of them with `decay`: the decay data to use, '' (or
@@ -27,14 +29,16 @@
                    {id, type: 'error', message}
 */
 import { loadSystem, fetchIO } from './data.js';
-import { coefficients60, AGES_60, TISSUES_60, W_60, remainder60 } from './dose60.js';
+import { coefficients60, TISSUES_60, remainder60 } from './dose60.js';
 import { recipe60, f1Table, assemble60 } from './model60.js';
 import { assemble103, sexSpecific103, OPTIONS103, chainOptions103 } from './model103.js';
 import { TARGETS_60 } from './see60.js';
-import { LUNG_REGIONS, CONTENTS, regionOf, key } from './regions.js';
-import { coefficients103, AGES_103, TISSUES_103, W_103, W_REMAINDER_103, REMAINDER_103 } from './dose103.js';
+import { LUNG_REGIONS, CONTENTS, regionOf, key, regionKey } from './regions.js';
+import { coefficients103, TISSUES_103 } from './dose103.js';
+import { AGES, W_60, W_REMAINDER_60, W_103, W_REMAINDER_103, REMAINDER_103 } from './tissues.js';
+import { lerp } from './interp.js';
 import { catalog60, catalog103 } from './catalog.js';
-import { batemanTransformations, buildChain } from './chain.js';
+import { batemanTransformations, buildChain, elementOf } from './chain.js';
 import { radonPlan, radonJob } from './radon.js';
 import { storeIO } from './decay-store.js';
 import { External, externalRun, equilibrium, effective, PHANTOM_OF_AGE } from './external.js';
@@ -67,7 +71,7 @@ self.onmessage = async (ev) => {
     if (msg.type === 'catalog') {
       const data = await system(msg.system, msg.decay);
       const cat = msg.system === '60' ? catalog60(data) : catalog103(data);
-      reply({ type: 'result', result: { ...cat, decay: { label: data.decaySource.label, own: data.decaySource.own } } });
+      reply({ type: 'result', result: cat });
       return;
     }
     if (msg.type === 'run' && msg.spec.route === 'external') {
@@ -84,7 +88,7 @@ self.onmessage = async (ev) => {
       reply({ type: 'progress', done: 0, total: 1, text: 'loading data' });
       const data = await system(msg.system, msg.decay);
       await data.prepare(msg.spec.nuclide);
-      const ages = msg.ages || (msg.system === '60' ? AGES_60 : AGES_103);
+      const ages = msg.ages || AGES;
       const out = [];
       for (let k = 0; k < ages.length; k++) {
         reply({ type: 'progress', done: k, total: ages.length, text: `age at intake ${k + 1} of ${ages.length}` });
@@ -108,17 +112,17 @@ self.onmessage = async (ev) => {
         reply({ type: 'result', result: externalSummary(msg.system, data, chain, X, msg.spec.geometry) });
         return;
       }
-      reply({ type: 'result', result: describe(msg.system, data, msg.spec, msg.age ?? 7300) });
+      reply({ type: 'result', result: describe(msg.system, data, msg.spec, msg.age ?? 7300, msg.cutoffs) });
       return;
     }
     if (msg.type === 'radon-plan') {
       const data = await system('103', msg.decay);
-      reply({ type: 'result', result: { ...radonPlan(data, msg.kind, AGES_103, buildChain), inputs: data.radon } });
+      reply({ type: 'result', result: { ...radonPlan(data, msg.kind, AGES, buildChain), inputs: data.radon } });
       return;
     }
     if (msg.type === 'radon-job') {
       const data = await system('103', msg.decay);
-      reply({ type: 'result', result: await radonJob(data, msg.job, coefficients103, AGES_103) });
+      reply({ type: 'result', result: await radonJob(data, msg.job, coefficients103, AGES) });
       return;
     }
     throw new Error(`unknown request ${msg.type}`);
@@ -130,7 +134,7 @@ self.onmessage = async (ev) => {
 /* The ICRP 72 case for a nuclide and form, as DCAL's batch files ran it. */
 function specFor60(data, spec) {
   // null picks the case without a special file; undefined would pick any.
-  const s = recipe60(data.cases, spec.route, { nuclide: spec.nuclide, bio: spec.bio, f1file: spec.f1file === undefined ? undefined : spec.f1file,
+  const s = recipe60(data.cases, spec.route, { nuclide: spec.nuclide, bio: spec.bio, f1file: spec.f1file,
     type: spec.type ?? undefined, lung: spec.route === 'inhalation' ? (spec.lung ?? null) : undefined, amad: spec.amad });
   if (spec.cutoff != null) s.cutoff = spec.cutoff;
   return s;
@@ -139,20 +143,20 @@ function specFor60(data, spec) {
 /* What the page shows of a result. */
 function summarise(sys, data, r, withSystem, ms) {
   const S = r.system;
-  const out = { age: r.age, intakeAge: r.intakeAge, E: r.E, H: r.H, ms, stats: r.stats, transformations: r.transformations, notes: S.notes || [] };
+  const out = { age: r.age, intakeAge: r.intakeAge, E: r.E, H: r.H, ms, transformations: r.transformations, notes: S.notes || [] };
   if (sys === '60') Object.assign(out, { split: r.split, remainderShares: r.remainderShares });
   if (withSystem) Object.assign(out, systemSummary(sys, data, S));
   if (r.series) out.series = seriesSummary(sys, r);
   return out;
 }
 
+/* A member's name in the decay data used, where it is not the system's (decay-names.js). */
+const otherName = (data, n) => { const o = data.decaySource.otherOf?.(n); return o && o !== n ? o : null; };
+
 /* The chain, the models and the intake of an assembled system. */
 function systemSummary(sys, data, S) {
-  // A member's name in the decay data used, where it is not the system's (decay-names.js).
-  const otherName = (n) => { const o = data.decaySource.otherOf?.(n); return o && o !== n ? o : null; };
   return {
-    decay: data.decaySource.label,
-    members: S.members.map((m, j) => ({ name: m.name, T: m.T, lambda: m.lambda, E: S.chain.members[j]?.E || null, kind: m.kind || (m.ownModel === false ? 'shared' : m.ownModel ? 'own model' : null), model: m.model || m.bio || null, of: m.of ?? null, other: otherName(m.name), decayNotes: data.decaySource.notesOf?.(m.name) || [] })),
+    members: S.members.map((m, j) => ({ name: m.name, T: m.T, E: S.chain.members[j]?.E || null, kind: m.kind || (m.ownModel === false ? 'shared' : m.ownModel ? 'own model' : null), of: m.of ?? null, other: otherName(data, m.name), decayNotes: data.decaySource.notesOf?.(m.name) || [] })),
     branches: S.chain.branches,
     dropped: S.chain.dropped,
     minor: S.chain.minor || [],
@@ -173,8 +177,7 @@ function systemSummary(sys, data, S) {
    group's transformations (its S is held over each step of the calculation),
    and two in the ICRP 60 one. In the ICRP 103 system a sex-specific model
    (radon) is two integrations per age, each with one sex's targets. */
-const CUTOFFS = [0, 1e-5, 1e-4, 1e-3];
-function describe(sys, data, spec, age0) {
+function describe(sys, data, spec, age0, cutoffList) {
   let S, regions, sexes, targets, perAge = 1;
   if (sys === '60') {
     const s = specFor60(data, spec);
@@ -183,7 +186,7 @@ function describe(sys, data, spec, age0) {
     sexes = 0;
     targets = regions;
   } else {
-    const adultAge = data.elements[spec.nuclide.split('-')[0]]?.adultAge || 7300;
+    const adultAge = data.elements[elementOf(spec.nuclide)]?.adultAge || 7300;
     const split = sexSpecific103(data, spec);
     S = assemble103(data, { ...spec, intakeAge: age0 === 7300 ? adultAge : age0, sex: split ? 'M' : undefined });
     regions = data.saf.index.targets.length;
@@ -207,11 +210,11 @@ function describe(sys, data, spec, age0) {
     regions, sexes, targets, groups, perGroup, equations: S.comps.length + perGroup * groups, perAge,
     coefficients: S.comps.length + pairs.size + perGroup * (S.comps.length + groups),
   };
-  // How many nuclides each cut-off keeps (ICRP 103; the ICRP 60 system cuts as DCAL did).
-  const cutoffs = sys === '60' ? null : CUTOFFS.map((c) => ({
+  // How many nuclides each cut-off asked about keeps (ICRP 103; the ICRP 60 system cuts as DCAL did).
+  const cutoffs = sys === '60' || !cutoffList ? null : cutoffList.map((c) => ({
     cutoff: c, nuclides: buildChain(data.index, spec.nuclide, chainOptions103({ ...spec, cutoff: c }, { ...OPTIONS103, ...(spec.rules || {}) })).members.length,
   }));
-  return { ...systemSummary(sys, data, S), size, cutoffs, describedAge: age0 };
+  return { ...systemSummary(sys, data, S), size, cutoffs };
 }
 
 /* External exposure, for the Model and Decay chain tabs: the whole chain with
@@ -221,7 +224,6 @@ function describe(sys, data, spec, age0) {
    the skin's per electron. */
 function externalSummary(sys, data, chain, X, geometry) {
   const eq = equilibrium(chain);
-  const otherName = (n) => { const o = data.decaySource.otherOf?.(n); return o && o !== n ? o : null; };
   const skin = X.tissues.indexOf('Skin');
   const mono = X.ages.map((phantom) => {
     const R = X.response(geometry, phantom);
@@ -230,12 +232,12 @@ function externalSummary(sys, data, chain, X, geometry) {
       const h = R.tissues.map((t) => t.photon.at(E));
       return { E, e: effective(sys, X.tissues, h).E, skin: h[skin] };
     });
-    return { age, phantom, points };
+    return { age, points };
   });
   const curve = X.data.skin[{ air: 'air', water: 'water', surface: 'surface' }[geometry] || 'soil'];
   return {
-    external: true, geometry, decay: data.decaySource.label,
-    chain: chain.members.map((m, j) => ({ name: m.name, T: m.T, lambda: m.lambda, E: data.index[m.name]?.E || null, ratio: eq.ratio[j], other: otherName(m.name), decayNotes: data.decaySource.notesOf?.(m.name) || [] })),
+    external: true, geometry,
+    chain: chain.members.map((m, j) => ({ name: m.name, T: m.T, E: data.index[m.name]?.E || null, ratio: eq.ratio[j], other: otherName(data, m.name), decayNotes: data.decaySource.notesOf?.(m.name) || [] })),
     branches: chain.branches, days: eq.days, mono, electronSkin: { E: curve.E, h: curve.h },
   };
 }
@@ -247,13 +249,12 @@ function progenyShare(data, S) {
   const names = S.chain.members.map((m) => m.name);
   if (names.length < 2) return 0;
   const u = batemanTransformations(data.index, names, 18262);
-  const el = (n) => n.split('-')[0];
   let all = 0, other = 0;
   names.forEach((n, i) => {
     const [a, e, p] = data.index[n].E;
     const w = u[i] * (20 * a + e + p);
     all += w;
-    if (el(n) !== el(names[0])) other += w;
+    if (elementOf(n) !== elementOf(names[0])) other += w;
   });
   return all > 0 ? other / all : 0;
 }
@@ -262,22 +263,20 @@ function progenyShare(data, S) {
 function models103(data, S) {
   const reached = new Set(reachable(S));
   return S.members.map((m, j) => {
-    let k = j;
-    while (S.members[k].kind === 'mirror') k = S.members[k].of;
-    const mk = S.members[k];
+    const k = memberOf103(S, j), mk = S.members[k];
     const E = data.elements[mk.el];
     const key = mk.modelKey || 'default';
     const model = mk.progeny?.model || E?.systemic?.[key] || (E && Object.values(E.systemic || {})[0]);
     const GAS = { gas: 'Noble gas formed in the body (the generic model of the OIR series): to blood at 100 d-1 from bone surfaces, 1.5 from exchangeable and 0.36 from other bone volume, from soft tissue with a half-time of 30 min (radon), 20 min (xenon) or 15 min (krypton); exhaled from blood at 1000 d-1',
       decay: 'Decays where it is formed (OIR series)' };
     if (!model || ['gas', 'decay', 'independent-fallback', 'gas-progeny-fallback'].includes(m.kind)) {
-      return { member: m.name, kind: m.kind, label: GAS[m.kind] || 'No model', compartments: [], transfers: [], ages: [], entry: null };
+      return { member: m.name, kind: m.kind, label: GAS[m.kind] || 'No model', compartments: [], transfers: [], ages: [] };
     }
     // Which model it is, for its figure (figures.js): element/key, none for a progeny's from its parent's section.
     const modelId = mk.progeny?.model ? null : `${mk.el}/${E?.systemic?.[key] ? key : Object.keys(E?.systemic || {})[0]}`;
     return {
       member: m.name, kind: m.kind, of: k !== j ? S.members[k].name : null, element: E?.name || mk.el, el: mk.el, modelId, source: mk.progeny?.model ? null : E?.source,
-      label: model.label || key, table: model.table || null, ages: model.ages, entry: model.entry,
+      label: model.label || key, table: model.table || null, ages: model.ages,
       compartments: Object.entries(model.compartments).map(([name, region]) => ({ name, region })),
       transfers: model.transfers,
     };
@@ -287,6 +286,7 @@ function models103(data, S) {
     return { ...v, onward: rows, tract: boxes, entries: entriesOf('103', S, j, v, reached, { rows, boxes }) };
   });
 }
+/* The member whose model member j has: its own, or the one it mirrors. */
 const memberOf103 = (S, j) => { let k = j; while (S.members[k].kind === 'mirror') k = S.members[k].of; return k; };
 
 /* How activity comes into member j's drawing, as the calculation has it.
@@ -307,7 +307,7 @@ function entriesOf(sys, S, j, model, reached, drawn) {
   const content = sys === '103' ? (r) => GI_103.has(r) || r === 'UB-cont' : (r) => TRACT_60.has(r);
   const airways = sys === '103' ? (c) => c.kind === 'rt' : (c) => LUNG_REGIONS.has(c.region);
   const named = new Set(model.compartments.filter((c) => !content(c.region)).map((c) => c.name));
-  const boxes = new Map(); // a region of contents -> its box (ui.js and drawModel make one of a region, the first named)
+  const boxes = new Map(); // a region of contents -> its box (drawModel and ui-view.js's nodePlaces make one of a region, the first named)
   const all = [...model.compartments, ...drawn.rows.flatMap((r) => [{ name: r.from, region: r.fromRegion }, { name: r.to, region: r.toRegion }]), ...drawn.boxes];
   for (const c of all) if (content(c.region) && !boxes.has(c.region)) boxes.set(c.region, c.name);
   const base = (c) => { while (c.kind === 'mirror') c = S.comps[c.of]; return c; };
@@ -347,9 +347,8 @@ function models60(data, S) {
     for (const [a, b] of def.transfers) { names.add(a); names.add(b); }
     const v = {
       member: m.name, kind: m.ownModel ? 'own model' : 'shared', label: def.title, file: `${m.bio}.DEF`, ages: def.ages,
-      entry: [...names].find((n) => /^blood$/i.test(n)) || [...names][0],
       compartments: [...names].map((name) => ({ name, region: regionOf(name) || name })),
-      transfers: def.transfers, text: def.text || [],
+      transfers: def.transfers,
     };
     const { rows, boxes } = onwardOf('60', S, j, v);
     return { ...v, onward: rows, tract: boxes, entries: entriesOf('60', S, j, v, reached, { rows, boxes }) };
@@ -380,7 +379,7 @@ function onwardOf(sys, S, k, model) {
   // ICRP 60: DCAL's names, as its models have them; ICRP 103: names that say what they are.
   const nameOf = (c) => (isTract(c) ? named.get(c.region) || (sys === '103' ? TRACT_NAMES[c.region] : c.name) || c.region : c.name);
   const ages = model.ages && model.ages.length ? model.ages : null;
-  const ratesOf = (t) => (ages ? ages.map((a) => lerp(t.ages && t.rates.length > 1 ? t.ages : null, t.rates, a)) : [t.rates[t.rates.length - 1]]);
+  const ratesOf = (t) => (ages ? ages.map((a) => rateAt(t, a)) : [t.rates[t.rates.length - 1]]);
   const queue = [];
   const seen = new Set();
   for (const t of S.transfers) {
@@ -426,12 +425,11 @@ function reachable(S) {
 }
 
 function intake60(data, S) {
-  const out = { route: S.spec.route, kinetics: S.spec.kinetics, adultAge: S.spec.adultAge };
+  const out = { kinetics: S.spec.kinetics };
   const f1 = f1Table(data.models, S.members[0].f1);
   if (f1) out.f1 = { file: `${S.members[0].f1}.GF1`, ages: f1.ages, values: f1.f1 };
   if (S.lungModel) {
-    const lung = data.models.lung[S.lungModel];
-    out.lung = { name: S.lungModel, title: lung?.title, transfers: lung?.transfers || [] };
+    out.lung = { name: S.lungModel, title: data.models.lung[S.lungModel]?.title };
     out.deposition = Object.fromEntries(S.init.map(([c, v]) => [S.comps[c].name, v]));
   }
   return out;
@@ -457,7 +455,7 @@ function groupOf(sys, c) {
 /* Where a compartment's activity is drawn in the Model tab, for its boxes
    filled as buckets: the contents of the gut and the bladder by region (the
    drawing makes one box of each, whichever copy of the tract), the other
-   compartments by name, as ui.js's nodePlaces() keys a box; the respiratory
+   compartments by name, as ui-view.js's nodePlaces() keys a box; the respiratory
    tract, which the tab does not draw, by its regions; and the compartments a
    progeny is given where it is formed in a part of another member's model
    that its own lacks (model103.js, 'shadow'), by the region they are in.
@@ -479,20 +477,14 @@ function placeOf(sys, d, group) {
     return { key: k, at: d.place ? `f:${key(d.place.name)}` : k, label: `Formed in ${d.region}` };
   }
   if (sys === '103' ? d.kind === 'gi' || d.kind === 'ub' : CONTENTS.has(d.region)) {
-    return own(`r:${String(d.region).replace(/_/g, '-').toLowerCase()}`, (sys === '103' && TRACT_NAMES[d.region]) || d.region);
+    return own(`r:${regionKey(d.region)}`, (sys === '103' && TRACT_NAMES[d.region]) || d.region);
   }
   return own(`n:${key(d.name)}`, d.name);
 }
 const baseKind = (c, comps) => { let b = c; while (b.kind === 'mirror' && comps[b.of]) b = comps[b.of]; return b.kind; };
 
-function lerp(xs, ys, x) {
-  if (!xs || ys.length === 1) return ys[0];
-  if (x <= xs[0]) return ys[0];
-  if (x >= xs[xs.length - 1]) return ys[ys.length - 1];
-  let i = 0;
-  while (x > xs[i + 1]) i++;
-  return ys[i] + (ys[i + 1] - ys[i]) * (x - xs[i]) / (xs[i + 1] - xs[i]);
-}
+/* A transfer's rate at an age, as solve.js takes it: linear between the ages of its table. */
+const rateAt = (t, age) => (t.ages && t.rates.length > 1 ? lerp(t.ages, t.rates, age) : t.rates[0]);
 
 /*
   What the Retention tab draws, at each output time: the activity of each
@@ -533,7 +525,7 @@ function seriesSummary(sys, r) {
     const age = r.intakeAge + p.t;
     for (const t of S.transfers) {
       if (t.to >= 0 || !p.y[t.from]) continue;
-      const rate = lerp(t.ages && t.rates.length > 1 ? t.ages : null, t.rates, age);
+      const rate = rateAt(t, age);
       const m = S.comps[t.from].member;
       if (t.sink === 'Urine') urine[m][k] += rate * p.y[t.from];
       else if (t.sink === 'Faeces' || t.sink === 'Feces') faeces[m][k] += rate * p.y[t.from];
@@ -619,6 +611,6 @@ function effectiveTerms(sys, r, h) {
   H.Gonads = r.gonads ? H[r.gonads] : Math.max(H.Testes, H.Ovaries);
   for (const [k, w] of Object.entries(W_60)) out[k] = w * H[k];
   // The remainder as the committed doses decided it: by mass, or with the one tissue split off.
-  out.Remainder = 0.05 * remainder60(H, r.intakeAge, r.split).remainder;
+  out.Remainder = W_REMAINDER_60 * remainder60(H, r.intakeAge, r.split).remainder;
   return out;
 }

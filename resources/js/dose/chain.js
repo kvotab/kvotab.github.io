@@ -52,6 +52,8 @@
 */
 
 export const LN2 = Math.LN2;
+/** The element symbol of a nuclide name: 'Tc' of 'Tc-99m'. */
+export const elementOf = (nuclide) => nuclide.split('-')[0];
 
 /**
  * @param {object} index  nuclide name -> {T (days), d: [[daughter, branch]...], E: [Ea, Ee, Ep]}

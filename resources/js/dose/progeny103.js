@@ -185,11 +185,10 @@ export function buildProgenyModel(spec, el, elements, modelOf) {
       const ref = modelOf(elements[op.element], 'default');
       const RB = ref.entry;
       const rn = ref.ages.length;
-      const rAt = (rates, a) => (rates.length === 1 ? rates[0] : rates[a]);
       const frac = (surf, a) => {
-        const tot = ref.transfers.filter(([x]) => x === RB).reduce((s, t) => s + rAt(t[2], a), 0);
+        const tot = ref.transfers.filter(([x]) => x === RB).reduce((s, t) => s + rateAt(t[2], a), 0);
         const t = ref.transfers.find(([x, y]) => x === RB && y === surf);
-        return t ? rAt(t[2], a) / tot : 0;
+        return t ? rateAt(t[2], a) / tot : 0;
       };
       const B = blood();
       const outs = model.transfers.filter(([x]) => x === B);

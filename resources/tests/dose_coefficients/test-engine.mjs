@@ -38,11 +38,13 @@ const SYSTEM = args.includes('--system') ? args[args.indexOf('--system') + 1] : 
 const ONLY = args.includes('--only') ? new RegExp(args[args.indexOf('--only') + 1]) : null;
 
 const { loadSystem } = await import(path.join(JS, 'data.js'));
-const { coefficients60, AGES_60, TISSUES_60, W_60, REMAINDER_60, remainder60 } = await import(path.join(JS, 'dose60.js'));
+const { coefficients60, TISSUES_60, remainder60 } = await import(path.join(JS, 'dose60.js'));
+const { AGES, W_60, REMAINDER_60 } = await import(path.join(JS, 'tissues.js'));
 const { TARGETS_60: TARGETS_60_ALL } = await import(path.join(JS, 'see60.js'));
 const { parentModelName, f1FileName, recipe60, assemble60, depositionFor, DEPOSITION_71, listedRegions } = await import(path.join(JS, 'model60.js'));
-const { coefficients103, AGES_103 } = await import(path.join(JS, 'dose103.js'));
-const { emissionWeights, sAllRows, pchipSlopes, pchipEval, pchipIntegral, spectrumLines, MEV } = await import(path.join(JS, 'see103.js'));
+const { coefficients103 } = await import(path.join(JS, 'dose103.js'));
+const { emissionWeights, sAllRows, spectrumLines, MEV } = await import(path.join(JS, 'see103.js'));
+const { pchipSlopes, pchipEval, pchipIntegral } = await import(path.join(JS, 'interp.js'));
 const { firstYearWeight, dcalWeight } = await import(path.join(JS, 'solve.js'));
 const { deposition103, assemble103, OPTIONS103, chainOptions103 } = await import(path.join(JS, 'model103.js'));
 const { buildChain, carriedMembers } = await import(path.join(JS, 'chain.js'));
@@ -284,9 +286,9 @@ if (!SYSTEM || SYSTEM === '103') {
     check(`radon at home: the HRTM's deposition model reproduces Table C.1 to ${(100 * rms).toFixed(2)} % rms (its 200 nm rows within ${(100 * worst200).toFixed(1)} %, every value within ${(100 * worst).toFixed(1)} %), and thoron progeny's accumulation mode (σg 1.8) has its 200 nm row times the model's ratio of the two spreads`,
       rms < 0.005 && worst200 < 0.012 && worst < 0.02 && derived < 1e-3 && R.aerosol.thoron.modes.find((m) => m.mode === 'a').deposition === '200:1.8', `derived row off by ${derived.toExponential(2)}`);
   }
-  const radon = await radonCoefficients(d103, 'radon', coefficients103, AGES_103, buildChain);
+  const radon = await radonCoefficients(d103, 'radon', coefficients103, AGES, buildChain);
   const r = radonDoses(d103, radon);
-  const thoron = await radonCoefficients(d103, 'thoron', coefficients103, AGES_103, buildChain);
+  const thoron = await radonCoefficients(d103, 'thoron', coefficients103, AGES, buildChain);
   const t = radonDoses(d103, thoron);
   // As this page calculates them (2026-11-29), so that a change shows.
   const pins = [['radon progeny, adult, mSv per mJ h m⁻³', r.progeny[5], 4.1874], ['thoron progeny, adult, nSv per Bq h m⁻³ of EEC', t.perEEC[5] * 1e9, 86.169],
@@ -885,7 +887,7 @@ if (!SYSTEM || SYSTEM === '103') {
     const ref = local('inmop.json');
     if (ref) {
       // Against the annex: the soft tissues of the rest of the body for adults and 5-year-olds, by injection and swallowed.
-      const AGES = [100, 365, 1825, 3650, 5475, 7300], T = { Muscle: 'Muscle', Brain: 'Brain', Thyroid: 'Thyroid', Bladder: 'UB_wall' };
+      const T = { Muscle: 'Muscle', Brain: 'Brain', Thyroid: 'Thyroid', Bladder: 'UB_wall' };
       let worst = 0;
       const rows = [];
       for (const route of ['injection', 'ingestion']) {
@@ -1937,7 +1939,7 @@ if (!SYSTEM || SYSTEM === '60') {
         if (!d60.index[c.nuclide] || (c.f1 && !models.f1[c.f1]) || c.type === 'V' || c.type === 'G') continue;
         await d60.prepare(c.nuclide);
         const spec = recipe60(d60.cases, route, { nuclide: c.nuclide, bio: c.bio, f1file: c.f1, type: c.type ?? undefined, lung: route === 'inhalation' ? c.lung : undefined });
-        const res = coefficients60(d60, spec, AGES_60);
+        const res = coefficients60(d60, spec, AGES);
         const el = c.nuclide.split('-')[0];
         const bio = parentModelName(models, d60.index, c.nuclide, route, c.bio);
         const f1name = f1FileName(models, el, route, bio, route === 'inhalation' ? c.type : null, c.f1);
@@ -1950,7 +1952,7 @@ if (!SYSTEM || SYSTEM === '60') {
           if (cands[0]) ratios.push(r.E / cands[0].H.E);
           if (ref119) {
             const t = row119(ref119[route], c, r.age, bio, f1);
-            if (t.length === 1) ratios119.push(r.E / t[0].e[AGES_60.indexOf(r.age)]);
+            if (t.length === 1) ratios119.push(r.E / t[0].e[AGES.indexOf(r.age)]);
           }
         }
       }
@@ -1975,7 +1977,7 @@ if (!SYSTEM || SYSTEM === '60') {
     ];
     for (const [route, nuclide, type, keys, name72, from = 0] of organs) {
       await d60.prepare(nuclide);
-      const res = coefficients60(d60, recipe60(d60.cases, route, { nuclide, bio: null, f1file: null, type: type ?? undefined }), AGES_60.filter((a) => a >= from));
+      const res = coefficients60(d60, recipe60(d60.cases, route, { nuclide, bio: null, f1file: null, type: type ?? undefined }), AGES.filter((a) => a >= from));
       const off = [];
       for (const r of res) {
         const R = ref.find((x) => x.route === route && x.nuclide === nuclide && x.age === r.age && (!type || x.type === type));
@@ -2003,7 +2005,7 @@ if (!SYSTEM || SYSTEM === '60') {
     const N72 = { Liver: 'Liver', 'Bone surface': 'Bone Surface', Kidneys: 'Kidneys', Muscle: 'Muscle', Brain: 'Brain', Thyroid: 'Thyroid', Lung: 'Lungs', ET: 'ET' };
     for (const [route, nuclide, type, keys, tol, what = 'fission'] of fis) {
       await d60.prepare(nuclide);
-      const res = coefficients60(d60, recipe60(d60.cases, route, { nuclide, bio: null, f1file: null, type: type ?? undefined }), AGES_60);
+      const res = coefficients60(d60, recipe60(d60.cases, route, { nuclide, bio: null, f1file: null, type: type ?? undefined }), AGES);
       const off = [];
       for (const r of res) {
         const R = ref.find((x) => x.route === route && x.nuclide === nuclide && x.age === r.age && (!type || x.type === type));
@@ -2029,7 +2031,7 @@ if (!SYSTEM || SYSTEM === '60') {
     const offX = [];
     for (const [route, nuclide, type, keys] of xr) {
       await d60.prepare(nuclide);
-      const res = coefficients60(d60, recipe60(d60.cases, route, { nuclide, bio: null, f1file: null, type: type ?? undefined }), AGES_60);
+      const res = coefficients60(d60, recipe60(d60.cases, route, { nuclide, bio: null, f1file: null, type: type ?? undefined }), AGES);
       for (const r of res) {
         const R = ref.find((x) => x.route === route && x.nuclide === nuclide && x.age === r.age && (!type || x.type === type));
         for (const k of keys) {
@@ -2045,7 +2047,7 @@ if (!SYSTEM || SYSTEM === '60') {
     const offB = [];
     for (const nuclide of ['V-48', 'Nb-95']) {
       await d60.prepare(nuclide);
-      const res = coefficients60(d60, recipe60(d60.cases, 'inhalation', { nuclide, bio: null, f1file: null, type: 'F' }), AGES_60);
+      const res = coefficients60(d60, recipe60(d60.cases, 'inhalation', { nuclide, bio: null, f1file: null, type: 'F' }), AGES);
       for (const r of res) {
         const R = ref.find((x) => x.route === 'inhalation' && x.nuclide === nuclide && x.age === r.age && x.type === 'F');
         for (const [k, k72] of [['E', 'E'], ['Bone surface', 'Bone Surface'], ['Red marrow', 'Red Marrow']]) {
@@ -2096,7 +2098,7 @@ if (!SYSTEM || SYSTEM === '60') {
     // And the doses themselves, at every age and time.
     const offD = [];
     for (const [nuclide, tissue, lim] of [['Co-60', 'Liver', 1.5e-3], ['Co-60', 'Muscle', 1.5e-3], ['I-131', 'Thyroid', 1.5e-3], ['Sr-90', 'Red marrow', 3.5e-3], ['Pu-239', 'Bone surface', 2.5e-3]]) {
-      for (const age of AGES_60) { const r = await over(nuclide, age, tissue); const far = r.reduce((m, x) => (Math.abs(x - 1) > Math.abs(m - 1) ? x : m), 1); if (Math.abs(far - 1) > lim) offD.push(`${nuclide} ${tissue} ${age} d ${far.toFixed(4)}`); }
+      for (const age of AGES) { const r = await over(nuclide, age, tissue); const far = r.reduce((m, x) => (Math.abs(x - 1) > Math.abs(m - 1) ? x : m), 1); if (Math.abs(far - 1) > lim) offD.push(`${nuclide} ${tissue} ${age} d ${far.toFixed(4)}`); }
     }
     check('ICRP 60 vs the ICRP database, every age and every time to which it integrates: 60Co liver and muscle and 131I thyroid within 0.15 %, 239Pu bone surface 0.25 %, 90Sr red marrow 0.35 %', !offD.length, offD.join('; '));
     // The bookkeeping of the effective dose, on the database's own committed
@@ -2171,11 +2173,11 @@ if (!SYSTEM || SYSTEM === '60') {
     // their models do not name within 0.06 % (0.2-0.8 % above).
     {
       const worstB = { whole: 0, dcal: Infinity, rest: 0 };
-      for (const nuclide of ['H-3', 'C-14', 'Cl-36', 'At-211', 'Cs-135']) for (const age of AGES_60) {
+      for (const nuclide of ['H-3', 'C-14', 'Cl-36', 'At-211', 'Cs-135']) for (const age of AGES) {
         worstB.whole = Math.max(worstB.whole, Math.abs((await over(nuclide, age, 'Muscle'))[0] - 1));
         if (nuclide === 'At-211') worstB.dcal = Math.min(worstB.dcal, (await over(nuclide, age, 'Muscle', { dcal: true }))[0] * (1.6e-13 / 1.602176634e-13) - 1);
       }
-      for (const nuclide of ['P-33', 'Ca-45', 'Se-79', 'Po-210']) for (const age of AGES_60.slice(1)) worstB.rest = Math.max(worstB.rest, Math.abs((await over(nuclide, age, 'Brain'))[0] - 1));
+      for (const nuclide of ['P-33', 'Ca-45', 'Se-79', 'Po-210']) for (const age of AGES.slice(1)) worstB.rest = Math.max(worstB.rest, Math.abs((await over(nuclide, age, 'Brain'))[0] - 1));
       check(`ICRP 60 vs the ICRP database, the mass of the body's tissues: 3H, 14C, 36Cl, 135Cs and 211At swallowed, the muscle over the first day within ${(1e5 * worstB.whole).toFixed(0)}e-5 at every age (with DCAL's masses at least ${(1e5 * worstB.dcal).toFixed(0)}e-5 above); 33P, 45Ca, 79Se and 210Po, the brain within ${(1e5 * worstB.rest).toFixed(0)}e-5 from 1 year on`,
         worstB.whole < 1e-4 && worstB.dcal > 5e-4 && worstB.rest < 6e-4, JSON.stringify(worstB));
     }
@@ -2208,7 +2210,7 @@ if (!SYSTEM || SYSTEM === '60') {
     // rounded line by line instead of in the tables' groups).
     {
       let farM = 0, farK = 0, far59 = 0;
-      for (const age of AGES_60) {
+      for (const age of AGES) {
         for (const x of await over('Ni-63', age, 'Muscle')) farM = Math.max(farM, Math.abs(x - 1));
         for (const x of await over('Ni-63', age, 'Kidneys')) farK = Math.max(farK, Math.abs(x - 1));
         for (const x of await over('Ni-59', age, 'Muscle')) far59 = Math.max(far59, Math.abs(x - 1));
@@ -2222,7 +2224,7 @@ if (!SYSTEM || SYSTEM === '60') {
     // body, the adult's kidneys get 1.18 times the database's dose.
     {
       let farK = 0, farM = 0, far68 = 0;
-      for (const age of AGES_60) {
+      for (const age of AGES) {
         for (const x of await over('Ge-71', age, 'Kidneys')) farK = Math.max(farK, Math.abs(x - 1));
         for (const x of await over('Ge-71', age, 'Muscle')) farM = Math.max(farM, Math.abs(x - 1));
         for (const x of await over('Ge-68', age, 'Kidneys')) far68 = Math.max(far68, Math.abs(x - 1));
@@ -2440,7 +2442,7 @@ if (!SYSTEM || SYSTEM === '60') {
         return [['BBi-sec', 'Lung part 1'], ['bbe-sec', 'Lung part 3'], ['AI', 'Lung part 4']].map(([t, k]) => p.y[n + TARGETS_60_ALL.indexOf(t)] / c.H[k][0]);
       };
       const far = { BB: 0, bb: 0, AI: 0, infantAI: 0, fileBB: [] };
-      for (const age of AGES_60) for (const [n, type] of [['Po-210', 'M'], ['Am-241', 'M'], ['Cm-244', 'S']]) {
+      for (const age of AGES) for (const [n, type] of [['Po-210', 'M'], ['Am-241', 'M'], ['Cm-244', 'S']]) {
         const [BB, bb, AI] = await day1(n, type, age);
         far.BB = Math.max(far.BB, Math.abs(BB - 1)); far.bb = Math.max(far.bb, Math.abs(bb - 1));
         if (age === 100) far.infantAI = Math.max(far.infantAI, Math.abs(AI - 1)); else far.AI = Math.max(far.AI, Math.abs(AI - 1));
@@ -2586,10 +2588,10 @@ if (!SYSTEM || SYSTEM === '60') {
         const gas = c.type === 'V' || c.type === 'G';
         if (!NUCLIDES.includes(c.nuclide) || (route === 'inhalation' && !gas)) continue;
         await d60.prepare(c.nuclide);
-        const res = coefficients60(d60, recipe60(d60.cases, route, { nuclide: c.nuclide, bio: c.bio, f1file: c.f1, type: c.type ?? undefined, lung: route === 'inhalation' ? c.lung : undefined }), AGES_60);
+        const res = coefficients60(d60, recipe60(d60.cases, route, { nuclide: c.nuclide, bio: c.bio, f1file: c.f1, type: c.type ?? undefined, lung: route === 'inhalation' ? c.lung : undefined }), AGES);
         const form = formOf(c), label = `${c.nuclide} ${gas ? c.lung : 'swallowed'}${c.f1 ? ` ${c.f1}` : ''}`;
         cases++; seen.add(`${gas ? 'gas' : 'swallowed'}: ${form || elementOf(c.nuclide)}`);
-        AGES_60.forEach((age, i) => {
+        AGES.forEach((age, i) => {
           // organic mercury has two f1 values there, each a case of the page: the nearer row, and no row twice
           const rows = cd.rows.filter((x) => x.nuclide === c.nuclide && x.route === (gas ? 'gas' : route) && (x.form || null) === form && x.age === age)
             .sort((a, b) => Math.abs(Math.log(res[i].E / a.H.E.at(-1))) - Math.abs(Math.log(res[i].E / b.H.E.at(-1))));
@@ -2613,8 +2615,8 @@ if (!SYSTEM || SYSTEM === '60') {
     // above. With Publication 107's half-life the first would be 5 % below.
     {
       await d60.prepare('Ir-193m');
-      const at = (route, type, key) => { const res = coefficients60(d60, recipe60(d60.cases, route, { nuclide: 'Ir-193m', type }), AGES_60);
-        return AGES_60.map((age, i) => { const c = cd.rows.find((x) => x.nuclide === 'Ir-193m' && x.route === route && (x.type || undefined) === type && x.age === age);
+      const at = (route, type, key) => { const res = coefficients60(d60, recipe60(d60.cases, route, { nuclide: 'Ir-193m', type }), AGES);
+        return AGES.map((age, i) => { const c = cd.rows.find((x) => x.nuclide === 'Ir-193m' && x.route === route && (x.type || undefined) === type && x.age === age);
           return (key === 'E' ? res[i].E : res[i].H[key]) / c.H[key].at(-1); }); };
       const span = (v) => `${Math.min(...v).toFixed(3)}-${Math.max(...v).toFixed(3)}`, within = (v, lo, hi) => v.every((x) => x >= lo && x <= hi);
       const eIng = at('ingestion', undefined, 'E'), liver = at('ingestion', undefined, 'Liver'), kidneys = at('inhalation', 'F', 'Kidneys'), wall = at('ingestion', undefined, 'Small intestine');
@@ -2790,7 +2792,7 @@ if (!SYSTEM || SYSTEM === '60') {
     // first month (not found: README). A check that fails if they move.
     {
       let farTe = 0;
-      for (const age of AGES_60) for (const x of await over('Te-131', age, 'Bone surface')) farTe = Math.max(farTe, Math.abs(x - 1));
+      for (const age of AGES) for (const x of await over('Te-131', age, 'Bone surface')) farTe = Math.max(farTe, Math.abs(x - 1));
       await d60.prepare('Sb-131');
       const at = (route, type, age) => { const r = coefficients60(d60, recipe60(d60.cases, route, { nuclide: 'Sb-131', type }), [age])[0];
         const c = cd.rows.find((x) => x.nuclide === 'Sb-131' && x.route === route && (x.type || undefined) === type && x.age === age);
@@ -2913,11 +2915,11 @@ if (!SYSTEM || SYSTEM === '60') {
       const at5 = {}; let worst5 = 1, worstOther = 1;
       for (const nuclide of ['Sr-90', 'Ce-144', 'Pu-239']) {
         await d60.prepare(nuclide);
-        const res = coefficients60(d60, recipe60(d60.cases, 'ingestion', { nuclide }), AGES_60);
+        const res = coefficients60(d60, recipe60(d60.cases, 'ingestion', { nuclide }), AGES);
         res.forEach((r, i) => {
-          const c = cd.rows.find((x) => x.nuclide === nuclide && x.route === 'ingestion' && x.age === AGES_60[i] && !x.form);
+          const c = cd.rows.find((x) => x.nuclide === nuclide && x.route === 'ingestion' && x.age === AGES[i] && !x.form);
           const q = r.H['Lower large intestine'] / c.H['Lower large intestine'].at(-1);
-          if (AGES_60[i] === 1825) { at5[nuclide] = q; if (Math.abs(q - 1) > Math.abs(worst5 - 1)) worst5 = q; }
+          if (AGES[i] === 1825) { at5[nuclide] = q; if (Math.abs(q - 1) > Math.abs(worst5 - 1)) worst5 = q; }
           else if (Math.abs(q - 1) > Math.abs(worstOther - 1)) worstOther = q;
         });
       }
@@ -2952,7 +2954,7 @@ if (!SYSTEM || SYSTEM === '103') {
       let res;
       try {
         await d103.prepare(row.nuclide);
-        res = coefficients103(d103, { nuclide: row.nuclide, route: row.route, form: row.form, cutoff: 1e-4 }, AGES_103);
+        res = coefficients103(d103, { nuclide: row.nuclide, route: row.route, form: row.form, cutoff: 1e-4 }, AGES);
       } catch (e) { off.push(`${row.nuclide} ${row.route} ${row.form}: ${e.message}`); continue; }
       res.forEach((r, k) => { if (row.e[k]) ratios.push(r.E / row.e[k]); });
       const worst = Math.max(...res.map((r, k) => (row.e[k] ? Math.abs(Math.log(r.E / row.e[k])) : 0)));
@@ -3023,7 +3025,7 @@ if (!SYSTEM || SYSTEM === '103') {
         if (form == null) continue;
         let res;
         try {
-          res = coefficients103(d103, { nuclide, route: route === 'gas' ? 'inhalation' : route, form: form || undefined, cutoff: 1e-4 }, AGES_103);
+          res = coefficients103(d103, { nuclide, route: route === 'gas' ? 'inhalation' : route, form: form || undefined, cutoff: 1e-4 }, AGES);
         } catch (e) { off.push(`${nuclide} ${route} ${form}: ${e.message}`); continue; }
         const q = res.map((r, a) => (m.e[a] ? r.E / m.e[a] : null));
         (byRoute[route] ||= []).push(...q.filter((x) => x != null));

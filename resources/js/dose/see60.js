@@ -61,6 +61,7 @@
   slips there, and in its photons from the bones on: README).
 */
 import { WALL_OF, BONE_SOURCES, LUNG_REGIONS, CONTENTS } from './regions.js';
+import { lerp } from './interp.js';
 
 /* J per MeV as the ICRP's coefficients have it: 1.6e-13, the rounded factor
    of Publication 30 (H = 1.6e-10 U SEE), as in the ICRP 103 system
@@ -246,16 +247,6 @@ export function fission60(nu, Z, A) {
     delayed: 0.02796 * X * X,                                  // times the delayed spectrum
     beta: [0.2058 * X, X],                                     // [MeV, betas]
   };
-}
-
-/** Linear interpolation in x over a table, held flat beyond its ends. */
-export function lerp(xs, ys, x) {
-  if (x <= xs[0]) return ys[0];
-  const n = xs.length;
-  if (x >= xs[n - 1]) return ys[n - 1];
-  let lo = 0, hi = n - 1;
-  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (xs[m] <= x) lo = m; else hi = m; }
-  return ys[lo] + (ys[hi] - ys[lo]) * (x - xs[lo]) / (xs[hi] - xs[lo]);
 }
 
 /**

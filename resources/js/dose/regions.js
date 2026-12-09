@@ -34,6 +34,10 @@ export const WALL_OF = { St_Cont: 'St_Wall', SI_Cont: 'SI_Wall', ULI_Cont: 'ULI_
 export const BONE_SOURCES = new Set(['C_Bone-S', 'C_Bone-V', 'T_Bone-S', 'T_Bone-V']);
 
 export const key = (name) => String(name).trim().toUpperCase().replace(/\s+/g, '_');
+/* A region as the key of a place where activity is writes it (worker.js
+   placeOf), and as the Model tab sorts its boxes into lanes and fills them
+   (diagram.js, ui-view.js): in lower case, with hyphens for underscores. */
+export const regionKey = (region) => String(region || '').replace(/_/g, '-').toLowerCase();
 
 const BY_KEY = new Map([...SOURCES_60, ...SINKS].map((r) => [key(r), r]));
 /* DCAL's ICRP 30 translations use "Lungs" for lung tissue (mercury vapour). */

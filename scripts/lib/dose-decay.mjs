@@ -148,7 +148,10 @@ function readRad38(lines, rec) {
    L-alpha2 is the line whose yield is to L-alpha1's as the atom's two
    transition probabilities.
    -------------------------------------------------------------------------- */
-const XRAY = 'x', AUGER = 'A';
+/* The readers mark the X-rays and Auger electrons that the two functions
+   below are to name, with symbols: a line they leave unnamed is then written
+   as [E, Y], since compactRad keeps a third element only when it is a name. */
+const XRAY = Symbol('X-ray'), AUGER = Symbol('Auger electron');
 const SERIES = {
   L3: (j) => (j === 'M1' ? 'l' : j === 'M4' || j === 'M5' ? 'a' : j === 'M2' || j === 'M3' ? 't' : 'b'),
   L2: (j) => (j === 'M1' ? 'h' : j[0] === 'M' ? 'b' : 'g'),
@@ -456,23 +459,7 @@ export function icrp107Nuclides(dir, ndxFile = fileIn(dir, 'ICRP-07.NDX')) {
 /* --------------------------------------------------------------------------
    Compact output: numbers to six significant figures, which is what the
    files carry, and one object per element so the page loads only the
-   elements of the chain it needs.
+   elements of the chain it needs. The functions are the page's own, with
+   which ensdf-make.js writes the decay data it makes from ENSDF.
    -------------------------------------------------------------------------- */
-export const sig = (v, n = 6) => (v === 0 ? 0 : Number(v.toPrecision(n)));
-// A line is [energy, yield]; an L X-ray of ICRP 38 also has its series and
-// an Auger electron its group (labelLSeries, labelAugerGroups).
-const lines = (arr) => arr.map(([e, y, g]) => (typeof g === 'string' && g !== XRAY && g !== AUGER ? [sig(e), sig(y), g] : [sig(e), sig(y)])).sort((p, q) => p[0] - q[0]);
-
-export function compactRad(rad) {
-  const out = {};
-  for (const [k, v] of Object.entries(rad)) {
-    if (!v.length) continue;
-    out[k] = k === 'sf' ? v.map(([y, e]) => [sig(y), sig(e)]) : lines(v);
-  }
-  return out;
-}
-
-export function compactSpectrum(bs) {
-  if (!bs) return null;
-  return [bs[0].map((e) => sig(e)), bs[1].map((n) => sig(n, 4))];
-}
+export { sig, compactRad, compactSpectrum } from '../../resources/js/dose/decay-format.js';

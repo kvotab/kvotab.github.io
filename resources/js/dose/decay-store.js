@@ -49,9 +49,6 @@ const ofFolder = (key) => IDBKeyRange.bound(`${key}\n`, `${key}\n￿`);
 /** Every folder kept: [{key, label, version, made, nuclides, source}]. */
 export const listFolders = () => tx(['folders'], 'readonly', (t) => t.objectStore('folders').getAll());
 
-/** One folder's record, or undefined. */
-export const folderInfo = (key) => tx(['folders'], 'readonly', (t) => t.objectStore('folders').get(key));
-
 /**
  * Keep a folder, replacing one of the same key.
  * @param {string} key

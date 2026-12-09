@@ -88,11 +88,11 @@ async function run(m, c) {
   let res;
   if (c.sys === '103') {
     await m.d103.prepare(c.nuclide);
-    res = m.coefficients103(m.d103, { nuclide: c.nuclide, route: c.route, ...c.spec, cutoff: 1e-4 }, m.AGES_103);
+    res = m.coefficients103(m.d103, { nuclide: c.nuclide, route: c.route, ...c.spec, cutoff: 1e-4 });
   } else {
     await m.d60.prepare(c.nuclide);
     const s = m.recipe60(m.d60.cases, c.route, { nuclide: c.nuclide, bio: c.spec.bio, f1file: c.spec.f1file, type: c.spec.type ?? undefined, lung: c.route === 'inhalation' ? (c.spec.lung ?? null) : undefined });
-    res = m.coefficients60(m.d60, s, m.AGES_60);
+    res = m.coefficients60(m.d60, s);
   }
   return [res, performance.now() - t];
 }

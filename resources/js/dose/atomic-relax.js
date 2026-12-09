@@ -156,17 +156,6 @@ export function subshells(table) {
 }
 
 /**
- * Binding energy (MeV) of one subshell, e.g. for a conversion electron's
- * energy (E_gamma - B) or the neutrino of electron capture from it.
- * @throws if the element has no such subshell
- */
-export function bindingEnergy(table, name) {
-  const s = table.shells.indexOf(name);
-  if (s < 0) throw new Error(`${table.symbol} has no ${name} subshell`);
-  return table.E[s] / 1e6;
-}
-
-/**
  * One element, as the ENSDF processor uses it: binding energies by subshell name, and
  * relax(), which is relaxation() except that it skips vacancies in subshells the element
  * lacks (their energy is then not emitted) instead of refusing them.

@@ -94,21 +94,6 @@ export function halfLifeSeconds(field) {
   return Number(m[1]) * UNIT_S[m[2]];
 }
 
-/**
- * Spin and parity from a J field: "7/2+", "(5/2,7/2+)", "1(-)", "[3/2-]".
- * Returns {J: [values], p: '+', '-' or '', firm} with firm false when the
- * evaluator wrote the assignment in parentheses or gave several.
- */
-export function spinParity(field) {
-  const raw = String(field || '').trim();
-  if (!raw) return { J: [], p: '', firm: false };
-  const J = [];
-  for (const m of raw.matchAll(/(\d+)(?:\/(\d))?/g)) J.push(m[2] ? Number(m[1]) / Number(m[2]) : Number(m[1]));
-  const ps = new Set((raw.match(/[+-]/g) || []));
-  const p = ps.size === 1 ? [...ps][0] : '';
-  return { J, p, firm: !/[(\[]/.test(raw) && J.length === 1 };
-}
-
 /** Continuation-record fields "KC=11.69 17$LC=1.596 25" -> {KC: '11.69', LC: '1.596', ...} (values as written). */
 function contFields(text, into) {
   for (const part of text.split('$')) {

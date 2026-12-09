@@ -24,10 +24,8 @@
   the cases find them under the names they know.
 */
 import { SafPhantom } from './see103.js';
-import { buildChain } from './chain.js';
+import { buildChain, elementOf } from './chain.js';
 import { pairNames } from './decay-names.js';
-
-const elementOf = (name) => /^([A-Z][a-z]?)-/.exec(name)[1];
 
 /**
  * @param {string} system   '60' or '103'

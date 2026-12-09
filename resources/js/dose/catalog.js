@@ -21,8 +21,8 @@
 */
 import { parentModelName, f1FileName, f1Table } from './model60.js';
 import { externalForms } from './external.js';
+import { elementOf } from './chain.js';
 
-const elementOf = (name) => /^([A-Z][a-z]?)-/.exec(name)[1];
 const massOf = (name) => Number(/-(\d+)/.exec(name)[1]);
 const sortNuclides = (a, b) => (a.Z - b.Z) || (massOf(a.name) - massOf(b.name)) || a.name.localeCompare(b.name);
 

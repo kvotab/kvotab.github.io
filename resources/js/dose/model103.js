@@ -61,7 +61,7 @@
   spec.rules. resources/tests/dose_coefficients/README.md records what they
   gave.
 */
-import { buildChain, carriedMembers } from './chain.js';
+import { buildChain, carriedMembers, elementOf } from './chain.js';
 import { progenySpec, buildProgenyModel, unidentifiedRule, boneVolumeKind, BONE_TURNOVER, GAS_PROGENY } from './progeny103.js';
 
 export const F_A_MAX = 0.99; // fA of 1 makes the absorption rate infinite
@@ -347,7 +347,6 @@ export const OPTIONS103 = {
                           // nearer. 365.25 = the decay data's own days
 };
 const GAS_EXHALE = GAS_PROGENY.exhale;
-export const elementOf = (nuclide) => nuclide.split('-')[0];
 const isBoneVolume = (region) => region === 'T-bone-V' || region === 'C-bone-V';
 
 /** Deposition fractions at an age group for an aerosol size (log-log in size, Table A.1). */

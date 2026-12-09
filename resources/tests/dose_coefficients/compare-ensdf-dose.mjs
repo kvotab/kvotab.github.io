@@ -72,9 +72,9 @@ async function child() {
   });
   const run = async (d, c) => {
     await d.prepare(c.nuclide);
-    if (system === '103') return m.coefficients103(d, { nuclide: c.nuclide, route: c.route, ...c.spec, cutoff: 1e-4 }, m.AGES_103);
+    if (system === '103') return m.coefficients103(d, { nuclide: c.nuclide, route: c.route, ...c.spec, cutoff: 1e-4 });
     const s = m.recipe60(d.cases, c.route, { nuclide: c.nuclide, bio: c.spec.bio, f1file: c.spec.f1file, type: c.spec.type ?? undefined, lung: c.route === 'inhalation' ? (c.spec.lung ?? null) : undefined });
-    return m.coefficients60(d, s, m.AGES_60);
+    return m.coefficients60(d, s);
   };
   const rows = [];
   for (let k = shard; k < cases.length; k += nShards) {

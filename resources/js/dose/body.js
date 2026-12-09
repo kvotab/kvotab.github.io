@@ -16,7 +16,8 @@
   show the label in its own tooltip.
 */
 const NS = 'http://www.w3.org/2000/svg';
-const el = (tag, attrs = {}, ...kids) => {
+/** An SVG element (diagram.js draws with it too). */
+export const el = (tag, attrs = {}, ...kids) => {
   const e = document.createElementNS(NS, tag);
   for (const [k, v] of Object.entries(attrs)) if (v != null) e.setAttribute(k, String(v));
   for (const k of kids) if (k != null) e.append(k);
@@ -25,7 +26,6 @@ const el = (tag, attrs = {}, ...kids) => {
 const ell = (cx, cy, rx, ry, rot = 0) => el('ellipse', { cx, cy, rx, ry, transform: rot ? `rotate(${rot} ${cx} ${cy})` : null });
 const circ = (cx, cy, r) => el('circle', { cx, cy, r });
 const path = (d, cls) => el('path', { d, class: cls });
-const line = (x1, y1, x2, y2, cls) => el('line', { x1, y1, x2, y2, class: cls });
 
 /* The outline: the right half (the viewer's right) from the top of the neck
    to the crotch, and its mirror image back. */

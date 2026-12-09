@@ -42,16 +42,10 @@ import { phantom60, TARGETS_60 } from './see60.js';
 import { integrate } from './solve.js';
 import { Z as ATOMIC } from './catalog.js';
 import { printed38 } from './decay38.js';
+import { AGES, PHANTOM_AGES, W_60, W_REMAINDER_60, REMAINDER_60, commitment } from './tissues.js';
 
-export const AGES_60 = [100, 365, 1825, 3650, 5475, 7300];
-export const AGE_LABELS = { 100: '3 months', 365: '1 year', 1825: '5 years', 3650: '10 years', 5475: '15 years', 7300: 'Adult', 9125: 'Adult' };
 const PHANTOMS = ['A00', 'A01', 'A05', 'A10', 'A15', 'AM'];
-export const PHANTOM_AGES_60 = [0, 365, 1825, 3650, 5475, 7300];
 
-export const W_60 = {
-  Gonads: 0.20, 'Red marrow': 0.12, Colon: 0.12, Lung: 0.12, Stomach: 0.12, Bladder: 0.05, Breast: 0.05,
-  Liver: 0.05, Oesophagus: 0.05, Thyroid: 0.05, Skin: 0.01, 'Bone surface': 0.01,
-};
 /* The steps of an age-dependent calculation, as PLEIADES took them for
    Publications 67 to 72 (solve.js, dose.hold): [age below which a step
    starting there has this length, the length], days. Read off the ICRP's
@@ -61,24 +55,6 @@ export const W_60 = {
    1e-5 at 5 and 10 years (50 d), 2e-5 at 15 years (180 d), 2e-4 at 1 year
    (40 d) and 1e-3 at 3 months (9 d). */
 export const HOLD_60 = [[365, 9], [1825, 40], [5475, 50], [Infinity, 180]];
-
-/* Remainder tissues and their masses in grams at the reference ages (newborn,
-   1, 5, 10 and 15 years, adult), as the ICRP's database of dose coefficients
-   weights them (read off its remainder and tissue doses; README): the
-   phantoms' organ masses, ICRP 23's for the adult, but the muscle 40 % of a
-   body of 3.4, 9.8, 19, 32, 52.5 and 70 kg (the phantoms' own: 0.76, 2.5, 5,
-   11, 22 and 28 kg) and the ET airways 1.2 to 15 g. The 3-month-old's are
-   100/365 of the way from the newborn's to the 1-year-old's. (A mean shows
-   the ratios of its weights only: the newborn's muscle and airways are the
-   ones that make the 3-month-old's ratios so.) No thymus: its dose is the
-   oesophagus's, which has a weighting factor of its own. */
-export const REMAINDER_60 = {
-  Adrenals: [5.83, 3.52, 5.27, 7.22, 10.5, 14], Brain: [352, 884, 1260, 1360, 1410, 1400],
-  ET: [1.2, 2.1, 4.1, 6.8, 11, 15], 'Small intestine': [32.6, 84.9, 169, 286, 516, 640],
-  Kidneys: [22.9, 62.9, 116, 173, 248, 310], Muscle: [1360, 3920, 7600, 12800, 21000, 28000],
-  Pancreas: [2.8, 10.3, 23.6, 30, 64.9, 100], Spleen: [9.11, 25.5, 48.3, 77.4, 123, 180],
-  Uterus: [3.85, 1.45, 2.7, 4.16, 80, 80],
-};
 
 /* Each reported tissue as a combination of targets. */
 const T = Object.fromEntries(TARGETS_60.map((t, i) => [t, i]));
@@ -97,7 +73,7 @@ const REM_KEYS = Object.keys(REMAINDER_60);
 
 /** The remainder's masses at an age, in the order of REMAINDER_60: linear between the reference ages. */
 function remainderMasses(age) {
-  const ages = PHANTOM_AGES_60;
+  const ages = PHANTOM_AGES;
   let k = 0;
   while (k < ages.length - 2 && age > ages[k + 1]) k++;
   const w = Math.min(1, Math.max(0, (age - ages[k]) / (ages[k + 1] - ages[k])));
@@ -220,7 +196,7 @@ function otherShares(j, members, targets, mS, boneInOther) {
  *   MeV and mass of the body's tissues) and rates and SEE that follow the age continuously, not in
  *   PLEIADES's steps (HOLD_60)
  */
-export function coefficients60(data, spec, ages = AGES_60, opt = {}) {
+export function coefficients60(data, spec, ages = AGES, opt = {}) {
   const phantoms = PHANTOMS.map((p) => phantom60(data.saf, p));
   return ages.map((age0) => {
     const intakeAge = age0 === 7300 && spec.adultAge ? spec.adultAge : age0;
@@ -278,7 +254,7 @@ export function coefficients60(data, spec, ages = AGES_60, opt = {}) {
     const colCache = new Map(), crossCache = new Map();
     const columns = sys.comps.map((c) => {
       const key = `${c.member}|${c.region}`;
-      if (!colCache.has(key)) colCache.set(key, PHANTOM_AGES_60.map((pa, p) => column(c, p)));
+      if (!colCache.has(key)) colCache.set(key, PHANTOM_AGES.map((pa, p) => column(c, p)));
       return colCache.get(key);
     });
     /* DCAL shares a member's Other activity out by fractions interpolated
@@ -290,7 +266,7 @@ export function coefficients60(data, spec, ages = AGES_60, opt = {}) {
     const cross = shared ? sys.comps.map((c) => {
       if (c.region !== 'Other') return null;
       const key = `${c.member}|${c.region}`;
-      if (!crossCache.has(key)) crossCache.set(key, PHANTOM_AGES_60.slice(1).map((pa, p) => [column(c, p + 1, p), column(c, p, p + 1)]));
+      if (!crossCache.has(key)) crossCache.set(key, PHANTOM_AGES.slice(1).map((pa, p) => [column(c, p + 1, p), column(c, p, p + 1)]));
       return crossCache.get(key);
     }) : null;
     /* ICRP 72's coefficients have a region's share of a member's Other as
@@ -325,12 +301,12 @@ export function coefficients60(data, spec, ages = AGES_60, opt = {}) {
       if (g < 0) { g = groupKeys.length; groupKeys.push(k); groups.push([]); }
       groups[g].push(i);
     });
-    const period = intakeAge < 7300 ? 25550 - intakeAge : 18250;
+    const period = commitment(intakeAge);
     // With a time series, the shares of each dose group in the pieces the
     // effective dose is made of (effectivePieces60), put together below; a
     // group for each compartment (the Model tab's boxes).
     const pieces = opt.outputs ? effectivePieces60(nT, intakeAge) : null;
-    const res = integrate(sys, { phantomAges: PHANTOM_AGES_60, columns, nTargets: nT, groups, interp: 'linear', weights: 'dcal', hold: opt.dcal ? undefined : HOLD_60, cross: otherParts ? undefined : cross || undefined, split: otherParts || undefined, functionals: pieces || undefined, byCompartment: !!opt.outputs },
+    const res = integrate(sys, { phantomAges: PHANTOM_AGES, columns, nTargets: nT, groups, interp: 'linear', weights: 'dcal', hold: opt.dcal ? undefined : HOLD_60, cross: otherParts ? undefined : cross || undefined, split: otherParts || undefined, functionals: pieces || undefined, byCompartment: !!opt.outputs },
       { intakeAge, period, outputs: opt.outputs, rtol: opt.rtol });
     const Ht = Object.fromEntries(TARGETS_60.map((t, i) => [t, res.H[i]]));
     const H = {};
@@ -341,7 +317,7 @@ export function coefficients60(data, spec, ages = AGES_60, opt = {}) {
     // remainder to the one and the rest by mass among the others.
     const { remainder, split, shares: remainderShares } = remainder60(H, intakeAge);
     H.Remainder = remainder;
-    let E = 0.05 * remainder;
+    let E = W_REMAINDER_60 * remainder;
     for (const [k, w] of Object.entries(W_60)) E += w * H[k];
     // The gonads' dose is the higher of the testes' and the ovaries' (as committed).
     const gonads = H.Testes >= H.Ovaries ? 'Testes' : 'Ovaries';
@@ -352,7 +328,7 @@ export function coefficients60(data, spec, ages = AGES_60, opt = {}) {
         for (let g = 0; g < out.length; g++) {
           const at = (i) => parts[g * K + i];
           const rem = splitAt >= 0 ? 0.5 * at(4 + 2 * splitAt) + 0.5 * at(5 + 2 * splitAt) : at(3);
-          out[g] = at(0) + W_60.Gonads * at(gonads === 'Testes' ? 1 : 2) + 0.05 * rem;
+          out[g] = at(0) + W_60.Gonads * at(gonads === 'Testes' ? 1 : 2) + W_REMAINDER_60 * rem;
         }
         return out;
       };

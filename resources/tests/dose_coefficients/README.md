@@ -69,7 +69,7 @@ Check the ports first; other sessions use 8765 and 9222:
 ```sh
 lsof -nP -iTCP:8791 -sTCP:LISTEN; lsof -nP -iTCP:9241 -sTCP:LISTEN
 python3 resources/tests/serve.py 8791 &
-"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new \
+"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --mute-audio \
     --remote-debugging-port=9241 --no-first-run --user-data-dir=/tmp/dctest --disable-gpu about:blank &
 DC_HTTP_PORT=8791 DC_CDP_PORT=9241 python3 resources/tests/dose_coefficients/test-ui.py
 ```
@@ -6121,3 +6121,58 @@ The rest of what 228Ra leaves (the section before) has the same signature.
 Tools in ~/Downloads/icrp-dc/icrpcd/ra224: runsw2.mjs (the switch runner,
 with an undo for module state), sw224a.mjs and sw224b.mjs, now2.mjs (one
 case against the annex, gases too).
+
+## The page's script in modules, and helpers written once (2026-12-09)
+
+The page's script was ui.js, one module of about 3,000 lines, with picker.js
+and batch.js, which took 26 of ui.js's functions and tables through an
+object. It is now ui.js, which starts the page, and fifteen ui-*.js modules
+in layers, each importing only from those under it; what a module needs of
+one above it (a tab drawn, its part of the settings kept, its list of decay
+data filled again, a release forgotten) goes through the parts that
+ui-base.js keeps, and ui-base.js says which module does what. The engine's
+helpers that were written several times are written once: interp.js (the
+linear interpolation and the PCHIP of solve.js, see60.js, see103.js,
+external.js and worker.js), tissues.js (the tissue weights and remainder
+lists of dose60.js, dose103.js, external.js and the page, and the
+commitment period), chain.js's elementOf, regions.js's regionKey
+(worker.js's places, diagram.js's lanes, the Model tab's boxes) and the
+compact form of the decay data (decay-format.js, which
+scripts/lib/dose-decay.mjs now re-exports). What nothing called is gone
+(atomic-relax.js's bindingEnergy, decay-store.js's folderInfo,
+ensdf-decay.js's spinParity, body.js's line, progeny103.js's rAt), and so
+are the fields of the worker's answers that the page never read. The
+worker's describe message carries the cut-offs whose nuclides it is to
+count (the settings' list, sent by the page); without them it counts none.
+
+Checked against a copy of the engine and the worker as they were:
+
+- compare-engines.mjs, six shards: 571 cases, 751,968 values, none
+  differing;
+- external.js over every nuclide, geometry and age of both systems:
+  8,356,096 numbers, none differing;
+- the worker's whole answer to the page (catalogue, describe, run and
+  external exposure) for 214 cases of the ICRP 60 system and 432 of the
+  ICRP 103 system, 18.0 million numbers: 324 differ, each in both the
+  describe and the run answers, all of them rates of the alimentary tract
+  and bladder that the Model tab draws after the systemic model
+  (models[].onward[].rates), by at most 7.2e-16 of their value. The shared
+  interpolation returns a table's own value at one of its ages, as the
+  solver's always did; the worker's own had gone there along the line from
+  the age before;
+- scripts/gen-dose-icrp60.mjs and gen-dose-icrp103.mjs (with DCAL's DAT
+  folder, the corrigenda's ICRP-07 files and ICRP 155's SAFs) write
+  resources/data/dose/icrp60, and icrp103's decay and saf folders, byte for
+  byte as committed, before the compact form moved and after it.
+  gen-dose-ensdf.mjs writes the same before and after, but not quite the
+  committed 260901: that was made with Node 20 (2026-10-06), and Node 26's
+  differs from it in 83 nuclides of 41 elements by the round-off of two
+  JavaScript engines (above: a line's sixth figure, the order of two lines
+  of the same energy).
+
+The suites pass as before: test-engine.mjs 387 of 387, test-ui.py 171 of
+171, test-external.mjs 42 of 42, test-decay-data.mjs 23, test-ensdf.mjs 10,
+test-buckets.mjs 7 of 7 quick and in full. The browser test's check that
+hovering a box shows its label at once failed in one of four runs and in
+none of 25 hovers repeated alone: the tooltip waits 80 ms, and any scroll
+hides it.

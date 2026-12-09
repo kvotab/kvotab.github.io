@@ -6,7 +6,7 @@
   model that its own lacks); and the dose by place must add up to e(t).
   This runs the page's worker (worker.js) in Node over one nuclide of every
   element and a few long chains, each route, in both systems, and keys the
-  boxes as ui.js does (nodePlaces) from what renderModel draws. First it
+  boxes as the page does (ui-view.js nodePlaces) from what renderModel draws. First it
   checks how activity comes into the parent's drawing (its arrows in from
   outside) for intakes whose way in the publications state; and every
   drawing for boxes on one another and arrows across a box.
@@ -48,7 +48,8 @@ await import(pathToFileURL(path.join(JS, 'worker.js')).href);
 const ask = (msg) => new Promise((resolve, reject) => { const id = nextId++; pending.set(id, { resolve, reject }); self.onmessage({ data: { id, ...msg } }); });
 const { laneOf, layoutModel, chooseFigure } = await import(pathToFileURL(path.join(JS, 'diagram.js')).href);
 const { figureFor, similarFigures } = await import(pathToFileURL(path.join(JS, 'figures.js')).href);
-const { key } = await import(pathToFileURL(path.join(JS, 'regions.js')).href);
+const { key, regionKey } = await import(pathToFileURL(path.join(JS, 'regions.js')).href);
+const { commitment } = await import(pathToFileURL(path.join(JS, 'tissues.js')).href);
 
 let checks = 0;
 const failures = [];
@@ -58,9 +59,9 @@ function check(label, ok, detail = '') {
   if (!ok) failures.push(label);
 }
 
-/* As ui.js: the output times, and the places a drawn box holds. */
+/* As the page: the output times of a run (ui-settings.js outputTimes), and the places a drawn box holds (ui-view.js nodePlaces). */
 function outputTimes(intakeAges) {
-  const tEnd = Math.max(...intakeAges.map((a) => (a < 7300 ? 25550 - a : 18250)));
+  const tEnd = Math.max(...intakeAges.map(commitment));
   const out = [];
   for (let e = -3; ; e += 1 / 10) { const t = 10 ** e; if (t >= tEnd) break; out.push(+t.toPrecision(6)); }
   return out;
@@ -76,11 +77,11 @@ function drawnPlaces(model) {
     const lane = laneOf(c.region, c.name);
     if (lane === 'sink') continue;
     keys.add(`n:${key(c.name)}`);
-    if (lane === 'content') keys.add(`r:${String(c.region).replace(/_/g, '-').toLowerCase()}`);
+    if (lane === 'content') keys.add(`r:${regionKey(c.region)}`);
   }
   return keys;
 }
-/* As ui.js renderModel: the boxes and arrows of a model's drawing (adult
+/* As the Model tab (ui-model.js renderModel): the boxes and arrows of a model's drawing (adult
    rates), laid out by its figure, a figure like it or one made for it. */
 function drawnLayout(model) {
   const onward = model.onward || [];
@@ -109,7 +110,7 @@ function layoutFaults(L) {
 
 // Listed beside the boxes, not drawn.
 const LISTED = (k) => k.startsWith('l:') || k.startsWith('s:') || /^r:(o-cavity|oesophag-[fs])$/.test(k);
-const FLOOR = 1e-10; // ui.js BUCKET_FLOOR
+const FLOOR = 1e-10; // ui-view.js BUCKET_FLOOR
 const QUICK_CASES = new Set(['103 Cs-137 ingestion', '103 Pu-239 inhalation', '103 Ra-226 ingestion', '103 U-238 injection', '103 Fe-52 injection',
   '103 Rn-222 inhalation', '103 H-3 ingestion', '60 Cs-137 ingestion', '60 Sr-90 inhalation', '60 Th-232 ingestion', '60 Ac-224 ingestion', '60 Am-241 ingestion']);
 

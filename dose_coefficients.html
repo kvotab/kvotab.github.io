@@ -46,7 +46,7 @@
     <div class="dc" id="dcRoot">
       <!-- ===================== the settings column ===================== -->
       <aside class="dc-side" id="dcSide">
-        <p class="dc-side-note" id="dcSideNote" role="note" hidden>These settings are for a single calculation and its tabs. The Batch tab has its own, so they rest here while it is open; they still work.</p>
+        <p class="dc-side-note" id="dcSideNote" role="note" hidden></p>
         <div class="dc-side-scroll">
 
           <div class="kvot-info-sec">
@@ -1706,13 +1706,13 @@
     KVOT.renderFooter();
   </script>
   <!--
-      dose/ui.js       this page: settings, the worker, the tables and charts
-      dose/worker.js   the calculations, in a module worker (dose60, dose103 and their models)
-      dose/diagram.js  the drawing of a compartment model
-      kvot-info        the (i) next to each setting and its panel
+      dose/ui.js        this page's script, which starts the ui-*.js modules beside it (ui-base.js lists them)
+      dose/worker.js    the calculations, in module workers (dose60.js and dose103.js with their models, external.js, radon.js)
+      kvot-info.js      the (i) next to each setting and its panel (its topics: dose/ui-topics.js)
+      ensdf-sources.js  the releases of ENSDF opened in this browser, which the ENSDF pages share
   -->
   <script src="./resources/js/kvot-info.js?v=20261004a"></script>
   <script src="./resources/js/ensdf-sources.js?v=20261006"></script>
-  <script type="module" src="./resources/js/dose/ui.js?v=20261129a"></script>
+  <script type="module" src="./resources/js/dose/ui.js?v=20261209a"></script>
 </body>
 </html>

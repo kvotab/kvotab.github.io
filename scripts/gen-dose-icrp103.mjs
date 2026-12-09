@@ -241,8 +241,8 @@ function buildSaf() {
 /* ==========================================================================
    Biokinetic models: the transcribed element files and the deposition table
    ========================================================================== */
-/* The model folder holds elements/<El>.json (format in
-   resources/js/dose/README.md) and deposition.json (ICRP 158 Table A.1).
+/* The model folder holds elements/<El>.json (the format is in the
+   folder's own SCHEMA.md) and deposition.json (ICRP 158 Table A.1).
    The element files also carry the ICRP's own dose coefficients, which the
    tests compare with; those are the ICRP's results, not inputs, and stay out
    of the page's data. */

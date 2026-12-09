@@ -26,16 +26,10 @@
 import { assemble103, sexSpecific103, OPTIONS103 } from './model103.js';
 import { emissionWeights, sAllRows, sRowsByType, sForRegions, otherPhantom, sOtherByType, S_TYPES } from './see103.js';
 import { integrate } from './solve.js';
+import { elementOf } from './chain.js';
+import { AGES, PHANTOM_AGES, W_103, W_REMAINDER_103, REMAINDER_103, commitment } from './tissues.js';
 
-export const AGES_103 = [100, 365, 1825, 3650, 5475, 7300];
-export const PHANTOMS_103 = { M: ['00M', '01M', '05M', '10M', '15M', 'AM'], F: ['00F', '01F', '05F', '10F', '15F', 'AF'] };
-export const PHANTOM_AGES_103 = [0, 365, 1825, 3650, 5475, 7300];
-
-export const W_103 = {
-  'Red marrow': 0.12, Colon: 0.12, Lung: 0.12, Stomach: 0.12, Breast: 0.12, Gonads: 0.08, Bladder: 0.04,
-  Oesophagus: 0.04, Liver: 0.04, Thyroid: 0.04, 'Bone surface': 0.01, Brain: 0.01, 'Salivary glands': 0.01, Skin: 0.01,
-};
-export const W_REMAINDER_103 = 0.12;
+const PHANTOMS_103 = { M: ['00M', '01M', '05M', '10M', '15M', 'AM'], F: ['00F', '01F', '05F', '10F', '15F', 'AF'] };
 
 /* Tissues as combinations of target regions; a function of sex where it differs. */
 export const TISSUES_103 = {
@@ -71,8 +65,6 @@ export const TISSUES_103 = {
   'Eye lens': [['Eye-lens', 1]],
   Ureters: [['Ureters', 1]],
 };
-export const REMAINDER_103 = ['Adrenals', 'Extrathoracic region', 'Gallbladder', 'Heart', 'Kidneys', 'Lymphatic nodes',
-  'Muscle', 'Oral mucosa', 'Pancreas', 'Prostate/uterus', 'Small intestine', 'Spleen', 'Thymus'];
 
 const partsOf = (name, sex) => (typeof TISSUES_103[name] === 'function' ? TISSUES_103[name](sex) : TISSUES_103[name]);
 
@@ -179,9 +171,8 @@ function otherParts(saf, named, chainNamed, colsFor, sharesOf = 'M', apart = nul
  * @param {object} spec  {nuclide, route, form, amad, cutoff}
  * @param {number[]} [ages]
  */
-export function coefficients103(data, spec, ages = AGES_103, opt = {}) {
+export function coefficients103(data, spec, ages = AGES, opt = {}) {
   const saf = data.saf;
-  const ids = [...PHANTOMS_103.M, ...PHANTOMS_103.F];
   const nT = saf.index.targets.length;
   const T = Object.fromEntries(saf.index.targets.map((t, i) => [t, i]));
   // S of every pair, per nuclide and phantom: the same for all ages at intake.
@@ -225,7 +216,7 @@ export function coefficients103(data, spec, ages = AGES_103, opt = {}) {
   // (OPTIONS103.shortSteps), until the age the table gives ('age'; 'end': to the end), and the step of all after
   // that, or the step of all throughout. A step asked for by rule is taken as it is.
   const short = spec.rules?.ageStep == null ? (spec.rules?.shortSteps ?? OPTIONS103.shortSteps) : null;
-  const shortBefore = (short && short.before[spec.nuclide.split('-')[0]]) || 0;
+  const shortBefore = (short && short.before[elementOf(spec.nuclide)]) || 0;
   const stepsAt = (age0) => (step > 0 && age0 < shortBefore
     ? { step, firstStep: short.step, firstUntil: short.until === 'end' ? Infinity : shortBefore - age0 }
     : { step });
@@ -234,7 +225,7 @@ export function coefficients103(data, spec, ages = AGES_103, opt = {}) {
   // Shares of the rest of the body need the steps: a share and an S each at
   // a step's start. A set of progeny.json may say that its parents' chains
   // do without ("*shares": false).
-  const head = data.progeny?.sets?.[data.progeny?.parents?.[spec.nuclide.split('-')[0]]];
+  const head = data.progeny?.sets?.[data.progeny?.parents?.[elementOf(spec.nuclide)]];
   const otherShares = step > 0 && (spec.rules?.otherShares ?? (head?.['*shares'] !== false && OPTIONS103.otherShares));
   // Where an element has a model for each sex (radon), whose masses give the
   // female's shares: the male's as everywhere, or her own for the nuclides the
@@ -242,7 +233,7 @@ export function coefficients103(data, spec, ages = AGES_103, opt = {}) {
   const sexShares = spec.rules?.sexShares ?? head?.['*sexShares']?.[spec.nuclide] ?? OPTIONS103.sexShares;
   // Her own masses where the model is her own: at the ages where the element's two models differ (radon: from
   // 15 years; one model serves both sexes before). 'own-all' = her own at every age.
-  const E0 = data.elements[spec.nuclide.split('-')[0]];
+  const E0 = data.elements[elementOf(spec.nuclide)];
   const hers = (() => {
     const m = E0?.systemic?.male, f = E0?.systemic?.female;
     if (sexShares === 'own-all' || !m || !f) return PHANTOMS_103.F.map(() => 'F');
@@ -253,7 +244,7 @@ export function coefficients103(data, spec, ages = AGES_103, opt = {}) {
     }) ? 'F' : 'M'));
   })();
   return ages.map((age0) => {
-    const adultAge = data.elements[spec.nuclide.split('-')[0]]?.adultAge || 7300;
+    const adultAge = data.elements[elementOf(spec.nuclide)]?.adultAge || 7300;
     const intakeAge = age0 === 7300 ? adultAge : age0;
     // One system for both sexes, or one per sex where the model differs (radon).
     const sexes = sexSpecific103(data, spec) ? ['M', 'F'] : [null];
@@ -265,7 +256,7 @@ export function coefficients103(data, spec, ages = AGES_103, opt = {}) {
       // S columns: per compartment, per reference age, the targets of each sex in turn.
       const colCache = new Map(), splitCache = new Map();
       // (pick: the sum over the radiation types, or one type's own S)
-      const colsOf = (pick) => (name, region, named) => PHANTOM_AGES_103.map((pa, p) => {
+      const colsOf = (pick) => (name, region, named) => PHANTOM_AGES.map((pa, p) => {
         const col = new Float64Array(which.length * nT);
         which.forEach((x, k) => {
           const id = PHANTOMS_103[x][p];
@@ -323,7 +314,7 @@ export function coefficients103(data, spec, ages = AGES_103, opt = {}) {
         if (g < 0) { g = groupKeys.length; groupKeys.push(k); groups.push([]); }
         groups[g].push(i);
       });
-      const period = intakeAge < 7300 ? 25550 - intakeAge : 18250;
+      const period = commitment(intakeAge);
       // With a time series, the effective dose's share of each dose group as
       // well, a group for each compartment (the Model tab's boxes), each
       // described by its compartment: what it is and where it was formed.
@@ -334,7 +325,7 @@ export function coefficients103(data, spec, ages = AGES_103, opt = {}) {
         while (b.kind === 'mirror' && sys.comps[b.of]) b = sys.comps[b.of];
         return { ...g, kind: c.kind, base: b.kind, name: c.name, place: c.place || null };
       };
-      const res = integrate(sys, { phantomAges: PHANTOM_AGES_103, columns, split, nTargets: which.length * nT, groups, interp: 'icrp103', ...stepsAt(age0), functionals, byCompartment: !!opt.outputs },
+      const res = integrate(sys, { phantomAges: PHANTOM_AGES, columns, split, nTargets: which.length * nT, groups, interp: 'icrp103', ...stepsAt(age0), functionals, byCompartment: !!opt.outputs },
         { intakeAge, period, outputs: opt.outputs, rtol: opt.rtol });
       which.forEach((x, k) => saf.index.targets.forEach((t, i) => { Ht[x][t] = res.H[k * nT + i]; }));
       runs.push({ sys, res, groupKeys, which, doseGroups: opt.outputs ? res.doseGroups.map(kindOf) : null });

@@ -11,25 +11,26 @@
 
   Names come from the catalogue and go into the page as text nodes.
 */
+import { h, halfLife, nameKey } from './ui-base.js';
+import { elementOf } from './chain.js';
+
 const DAY_MIN = 1 / 1440;
 const LOWER = [['0', 'any'], [String(10 * DAY_MIN), '10 min'], [String(1 / 24), '1 h'], ['1', '1 d'], ['30', '30 d'], ['365.25', '1 y'], ['36525', '100 y'], ['365250000', '1 million y']];
 const UPPER = [['Infinity', 'any'], [String(1 / 24), '1 h'], ['1', '1 d'], ['30', '30 d'], ['365.25', '1 y'], ['36525', '100 y'], ['365250000', '1 million y']];
 const MODES = [['', 'any'], ['A', 'alpha'], ['B-', 'beta minus'], ['B+ EC', 'beta plus or electron capture'], ['IT', 'isomeric transition'], ['SF', 'spontaneous fission']];
 const modesOf = (m) => new Set(String(m || '').match(/B-|B\+|EC|IT|SF|A/g) || []);
-const key = (s) => String(s).toLowerCase().replace(/[\s-]+/g, '');
 
 /**
  * Open the picker.
- * @param {object} o  {h, halfLife, nuclides (the catalogue's, sorted), system, route, chosen (names),
+ * @param {object} o  {nuclides (the catalogue's, sorted), system, route, chosen (names),
  *   left (tokens of the field that are not radionuclides of the system), onUse(names)}
  */
 export function openPicker(o) {
-  const { h, halfLife } = o;
   const all = o.nuclides;
   const chosen = new Set(o.chosen);
   const elements = [];
   for (const n of all) {
-    const el = n.name.split('-')[0];
+    const el = elementOf(n.name);
     if (elements[elements.length - 1]?.[0] === el) elements[elements.length - 1][1]++;
     else elements.push([el, 1]);
   }
@@ -75,15 +76,15 @@ export function openPicker(o) {
   const left = $('dcPickLeft'), right = $('dcPickRight');
 
   function shown() {
-    const q = key($('dcPickSearch').value);
+    const q = nameKey($('dcPickSearch').value);
     const el = $('dcPickElement').value;
     const from = Number($('dcPickFrom').value), to = Number($('dcPickTo').value);
     const mode = $('dcPickMode').value;
     const route = $('dcPickRoute').checked;
     return all.filter((n) => {
       if (chosen.has(n.name)) return false;
-      if (q && !key(n.name).includes(q)) return false;
-      if (el && n.name.split('-')[0] !== el) return false;
+      if (q && !nameKey(n.name).includes(q)) return false;
+      if (el && elementOf(n.name) !== el) return false;
       if (n.T != null && (n.T < from || n.T > to)) return false;
       if (mode) { const m = modesOf(n.m); if (!mode.split(' ').some((x) => m.has(x))) return false; }
       return !route || hasRoute(n);

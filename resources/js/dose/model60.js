@@ -21,15 +21,13 @@
   interpolated linearly in age and beyond them held at the end values
   (ORNL/TM-2001/190, 7.1).
 */
-import { buildChain } from './chain.js';
+import { buildChain, elementOf } from './chain.js';
 import { regionOf, key, isSink, LUNG_REGIONS, CONTENTS } from './regions.js';
 
 const NOBLE_GASES = new Set(['He', 'Ne', 'Ar', 'Kr', 'Xe', 'Rn']);
 
 const GI = ['St_Cont', 'SI_Cont', 'ULI_Cont', 'LLI_Cont'];
 const SI_TRANSIT = 6; // d^-1, SI contents -> ULI contents in the ICRP 30 model
-
-const elementOf = (nuclide) => /^([A-Z][a-z]?)-/.exec(nuclide)[1];
 
 /* DCAL's names for chain members' own models: the member's symbol, then the
    parent's; a one-letter member symbol takes a hyphen (I-TE, U-TH). */
@@ -294,9 +292,6 @@ export function assemble60(data, spec) {
      sixth of the transformations. */
   if (kinetics === 'S' && spec.icrp72 !== false && !spec.last) chain = buildChain(index, spec.nuclide, { measure: 'any', horizonDays });
 
-  /* ICRP 72 took the actinium and protactinium models from ICRP 30 (see
-     gen-dose-icrp60.mjs); DCAL's FGR-13 library has updated ones. */
-  const override = spec.icrp72 !== false ? { AC: 'AC_I30', PA: 'PA_I30' } : {};
   /* Each member's systemic model and f1. After an inhalation of Type M or S
      material, a member with no f1 file of its own for that Type is absorbed
      from the gut no more than the parent is: Publication 71 (paragraph 13)

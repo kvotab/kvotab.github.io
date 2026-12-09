@@ -37,22 +37,14 @@
   fillBoxes(svg, levelOf) fills the boxes as buckets, each to its share of
   the activity in the body (the Model tab after a calculation).
 */
-import { badge } from './body.js';
-
-const NS = 'http://www.w3.org/2000/svg';
-const el = (tag, attrs = {}, ...kids) => {
-  const e = document.createElementNS(NS, tag);
-  for (const [k, v] of Object.entries(attrs)) if (v != null) e.setAttribute(k, String(v));
-  for (const k of kids) if (k != null) e.append(k);
-  return e;
-};
+import { badge, el } from './body.js';
+import { regionKey } from './regions.js';
 
 /** The key of a transfer, on its arrow and on its row of the transfer table. */
 export const transferKey = (from, to) => `${from}→${to}`;
 
-const norm = (r) => String(r || '').replace(/_/g, '-').toLowerCase();
 export function laneOf(region, name = '') {
-  const r = norm(region);
+  const r = regionKey(region);
   if (['urine', 'faeces', 'feces', 'excreta', 'exhaled', 'env'].includes(r)) return 'sink';
   if (r === 'blood') return 'blood';
   if (/bone|marrow/.test(r)) return 'bone';
@@ -83,9 +75,9 @@ function halfTime(r) {
 /* The bottom row: the gut's contents down to faeces, then the bladder's to
    urine, then the other ways out; so that each flows to its neighbour. */
 function bottomRow(list) {
-  const isUB = (n) => norm(n.region) === 'ub-cont';
+  const isUB = (n) => regionKey(n.region) === 'ub-cont';
   const sinkIs = (n, re) => re.test(n.name);
-  const content = list.filter((n) => n.lane === 'content').sort((a, b) => CONTENT_ORDER.indexOf(norm(a.region)) - CONTENT_ORDER.indexOf(norm(b.region)));
+  const content = list.filter((n) => n.lane === 'content').sort((a, b) => CONTENT_ORDER.indexOf(regionKey(a.region)) - CONTENT_ORDER.indexOf(regionKey(b.region)));
   const sinks = list.filter((n) => n.lane === 'sink');
   return [
     ...content.filter((n) => !isUB(n)), ...sinks.filter((n) => sinkIs(n, /^(faeces|feces)$/i)),
@@ -106,7 +98,7 @@ function place(m) {
   for (const c of m.compartments) {
     const lane = laneOf(c.region, c.name);
     if (lane === 'content') {
-      const k = norm(c.region);
+      const k = regionKey(c.region);
       if (contentBy.has(k)) { byName.set(c.name, contentBy.get(k)); continue; }
       const n = { ...c, lane };
       contentBy.set(k, n);
@@ -341,7 +333,7 @@ const GROUP_KINDS = [
   ['Kidneys', (n) => /^(Kidneys([ _]\w+)?|Urinary path|Other kidney tissue)$/.test(n.name)],
   ['Thyroid', (n) => /^Thyroid([ _]\w+)?$/.test(n.name)],
   ['Brain', (n) => /^Brain([ _]\w+)?$/.test(n.name)],
-  ['Alimentary tract', (n) => n.lane === 'content' && norm(n.region) !== 'ub-cont'],
+  ['Alimentary tract', (n) => n.lane === 'content' && regionKey(n.region) !== 'ub-cont'],
 ];
 const LANE_CHAR_W = 7.4; // about the width of a character of a group's name (10px Verdana bold capitals, spaced)
 function groupFrames(nodes, ins, extra) {
@@ -580,7 +572,7 @@ function synthFigure(nodes, namesOf, edges) {
   const key = `${nodes.map((n) => `${n.name}~${n.region}`).join('|')}#${edges.map(([a, b]) => `${a.name}>${b.name}`).join('|')}`;
   if (madeFigures.has(key)) return madeFigures.get(key);
   const kind = (n) => {
-    const r = norm(n.region);
+    const r = regionKey(n.region);
     if (n.lane === 'sink') return 'sink';
     if (n.lane === 'content') return r === 'ub-cont' ? 'bladder' : 'gut';
     if (n.lane === 'blood') return 'blood';
@@ -611,7 +603,7 @@ function synthFigure(nodes, namesOf, edges) {
   const rowOf = (n) => (/^c[-_]|cort/i.test(`${n.region} ${n.name}`) ? 0 : /^t[-_]|trab/i.test(`${n.region} ${n.name}`) ? 1 : 2);
   const marrow = (n) => /marrow/i.test(n.region);
   const rows0 = [0, 1, 2].map((k) => of.bone.filter((n) => rowOf(n) === k).sort((a, b) => away(a) - away(b) || marrow(b) - marrow(a))).filter((r) => r.length);
-  const gut = [...of.gut].sort((a, b) => CONTENT_ORDER.indexOf(norm(a.region)) - CONTENT_ORDER.indexOf(norm(b.region)));
+  const gut = [...of.gut].sort((a, b) => CONTENT_ORDER.indexOf(regionKey(a.region)) - CONTENT_ORDER.indexOf(regionKey(b.region)));
   const W6 = 6.5, LX = 9, BX = 17, RX = 24.5;
   const sinkW = (n) => ((n.label || n.name).length * CHAR_W + 14) / UX;
   // The ways out: urine beside the bladder, faeces beside the last of the gut, any other beside what it leaves.
@@ -664,7 +656,7 @@ function synthFigure(nodes, namesOf, edges) {
     gut.forEach((n, i) => put(n, gx, ry + i * 1.1));
     let wy = ry + gut.length * 1.1;
     for (const w of of.wall) {
-      const k = gut.findIndex((g) => norm(g.region) === norm(w.region).replace(/-wall$/, '-cont'));
+      const k = gut.findIndex((g) => regionKey(g.region) === regionKey(w.region).replace(/-wall$/, '-cont'));
       if (k >= 0) put(w, RX, ry + k * 1.1);
       else { put(w, RX, wy); wy += 1.1; }
     }

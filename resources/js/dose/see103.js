@@ -25,6 +25,8 @@
   slopes that depend on the pair, so it is integrated pair by pair, the SAF at
   each of the spectrum's energies from four multipliers worked out once.
 */
+import { pchipSlopes, pchipIntegral } from './interp.js';
+
 /* J per MeV as the ICRP's coefficients have it: 1.6e-13, the rounded factor
    of Publication 30 (H = 1.6e-10 U SEE), not the exact 1.602 176 634e-13.
    Read off the InMoP annex (2026-11): with the exact value every dose of the
@@ -34,73 +36,6 @@
 export const MEV = 1.6e-13;
 export const W_ALPHA = 20;
 const RECOIL_E = 2.0; // MeV: the alpha energy whose SAF recoils and fission fragments take
-
-/** PCHIP slopes at the nodes (as SciPy's PchipInterpolator and SLATEC PCHIM). */
-export function pchipSlopes(x, y, out = new Float64Array(x.length), off = 0, n = x.length) {
-  // x and y are read from position off on, n points; out receives n slopes.
-  if (n === 1) { out[0] = 0; return out; }
-  const h = (k) => x[off + k + 1] - x[off + k];
-  const m = (k) => (y[k + 1] - y[k]) / h(k);
-  if (n === 2) { out[0] = out[1] = m(0); return out; }
-  for (let k = 1; k < n - 1; k++) {
-    const m0 = m(k - 1), m1 = m(k);
-    if (m0 === 0 || m1 === 0 || (m0 > 0) !== (m1 > 0)) { out[k] = 0; continue; }
-    const h0 = h(k - 1), h1 = h(k);
-    const w1 = 2 * h1 + h0, w2 = h1 + 2 * h0;
-    out[k] = (w1 + w2) / (w1 / m0 + w2 / m1);
-  }
-  out[0] = pchipEdge(h(0), h(1), m(0), m(1));
-  out[n - 1] = pchipEdge(h(n - 2), h(n - 3), m(n - 2), m(n - 3));
-  return out;
-}
-
-/** The slope at an end of a PCHIP: the three-point formula, kept to the shape of the data. */
-function pchipEdge(h0, h1, m0, m1) {
-  let d = ((2 * h0 + h1) * m0 - h0 * m1) / (h0 + h1);
-  if (Math.sign(d) !== Math.sign(m0)) d = 0;
-  else if (Math.sign(m0) !== Math.sign(m1) && Math.abs(d) > Math.abs(3 * m0)) d = 3 * m0;
-  return d;
-}
-
-/**
- * Integral of the monotone cubic (PCHIP, with the slopes of pchipSlopes)
- * through n points: x read from position off on, g from its start. In one
- * pass, the slopes as it goes: it runs for every pair of regions of a nuclide.
- */
-export function pchipIntegral(x, g, n = x.length, off = 0) {
-  if (n < 2) return 0;
-  let h0 = x[off + 1] - x[off], m0 = (g[1] - g[0]) / h0;
-  if (n === 2) return h0 * (g[0] + g[1]) / 2;
-  let h1 = x[off + 2] - x[off + 1], m1 = (g[2] - g[1]) / h1;
-  let dLeft = pchipEdge(h0, h1, m0, m1);
-  let sum = 0;
-  for (let k = 1; ; k++) {
-    // h0, m0: the interval before node k; h1, m1: the one after; dLeft: the slope at node k - 1.
-    let d = 0;
-    if (!(m0 === 0 || m1 === 0 || (m0 > 0) !== (m1 > 0))) {
-      const w1 = 2 * h1 + h0, w2 = h1 + 2 * h0;
-      d = (w1 + w2) / (w1 / m0 + w2 / m1);
-    }
-    sum += h0 * (g[k - 1] + g[k]) / 2 + h0 * h0 * (dLeft - d) / 12;
-    dLeft = d;
-    if (k === n - 2) break;
-    h0 = h1; m0 = m1;
-    h1 = x[off + k + 2] - x[off + k + 1]; m1 = (g[k + 2] - g[k + 1]) / h1;
-  }
-  return sum + h1 * (g[n - 2] + g[n - 1]) / 2 + h1 * h1 * (dLeft - pchipEdge(h1, h0, m1, m0)) / 12;
-}
-
-/** PCHIP value at xi from nodes x, values y and slopes d. */
-export function pchipEval(x, y, d, xi) {
-  const n = x.length;
-  if (xi <= x[0]) return y[0];
-  if (xi >= x[n - 1]) return y[n - 1];
-  let k = 0;
-  while (xi > x[k + 1]) k++;
-  const h = x[k + 1] - x[k], t = (xi - x[k]) / h;
-  const t2 = t * t, t3 = t2 * t;
-  return (2 * t3 - 3 * t2 + 1) * y[k] + (t3 - 2 * t2 + t) * h * d[k] + (-2 * t3 + 3 * t2) * y[k + 1] + (t3 - t2) * h * d[k + 1];
-}
 
 /* ---------------------------------------------------------------------------
    The SAF data of one reference individual

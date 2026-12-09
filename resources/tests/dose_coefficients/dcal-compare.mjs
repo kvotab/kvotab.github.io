@@ -60,7 +60,7 @@ if (!files.length) { console.error(`no ${stem5}?${mode}.HRT in ${dir}: run dcal-
 const dcal = new Map(files.map((f) => { const r = readHrt(path.join(dir, f)); return [r.age, r.H]; }));
 
 const { loadSystem } = await import(path.join(JS, 'data.js'));
-const { coefficients60, AGES_60 } = await import(path.join(JS, 'dose60.js'));
+const { coefficients60 } = await import(path.join(JS, 'dose60.js'));
 const { recipe60 } = await import(path.join(JS, 'model60.js'));
 const io = {
   json: async (p) => JSON.parse(fs.readFileSync(path.join(DATA, p), 'utf8')),
@@ -69,7 +69,7 @@ const io = {
 const d60 = await loadSystem('60', io);
 await d60.prepare(nuc);
 const DCAL_BIO = { 'V-48': 'V_VOL', 'Nb-95': 'NB_VOL' };
-const res = coefficients60(d60, recipe60(d60.cases, route, { nuclide: nuc, type: type ?? undefined, bio: DCAL_BIO[nuc] }), AGES_60, { dcal: true });
+const res = coefficients60(d60, recipe60(d60.cases, route, { nuclide: nuc, type: type ?? undefined, bio: DCAL_BIO[nuc] }), undefined, { dcal: true });
 const refFile = path.join(HERE, 'local/icrp72.json');
 const ref = fs.existsSync(refFile) ? JSON.parse(fs.readFileSync(refFile, 'utf8')) : null;
 const N72 = { E: 'E', Testes: 'Testes', Ovaries: 'Ovaries', 'Red marrow': 'Red Marrow', 'Bone surface': 'Bone Surface', Liver: 'Liver', Kidneys: 'Kidneys', Spleen: 'Spleen', Lung: 'Lungs', ET: 'ET', Colon: 'Colon', Stomach: 'Stomach', Bladder: 'Urinary Bladder', Muscle: 'Muscle', Breast: 'Breast', Thyroid: 'Thyroid', Brain: 'Brain', Skin: 'Skin' };
