@@ -235,7 +235,7 @@ const KVOT = (() => {
     },
   ];
 
-  // ── Map tile configuration (single source of truth; also used by map.js) ────
+  // ── Map tile configuration (single source of truth; also used by proj-map.js) ────
 
   const TILE_ACCESS_TOKEN = 'ENe8N6YxrncW4x3EDSJgqDZUylzlnpOMk4WCgzYhdm0sAP6l0dr6BlQaijzEznsa';
   // Jawg publishes the same cartography light and dark, so the basemap can

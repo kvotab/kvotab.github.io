@@ -6,7 +6,7 @@
 
        <button data-on-click="openUrlDialog">
        <input  data-on-change="toggleShowTotal" type="checkbox">
-       <input  data-on-keyup="keyup_lat_dd" data-on-blur="blur_lat">
+       <input  data-on-input="angle_typed" data-on-blur="angle_left">
 
    Why this exists rather than inline on* attributes:
 
@@ -17,9 +17,9 @@
      - the markup no longer hard-codes a global function name per control.
 
    The event is part of the attribute name rather than a separate
-   data-action-on, because several controls need two bindings — the coordinate
-   inputs recalculate on keyup and reformat on blur — and one attribute per
-   element cannot express that.
+   data-action-on, because some controls need two bindings — proj.html's
+   latitude and longitude fields convert as they are typed in and are
+   reformatted when left — and one attribute per element cannot express that.
 
    Each page registers its own handlers with registerActions(). This file owns
    only the dispatch mechanism.

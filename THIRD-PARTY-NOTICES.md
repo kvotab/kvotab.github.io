@@ -19,7 +19,7 @@ others. Each item keeps its own licence.
 | [Krylov.jl](https://github.com/JuliaSmoothOptimizers/Krylov.jl) (its GMRES, ported to JavaScript and Python) | MPL-2.0 | headers in `resources/js/ode/julia/core/krylov.js` (and its copies in `kompartment/src/ode/julia/core/` and `resources/js/ode-julia.js`), `kompartment/python/kompartment/engine/solvers/julia/krylov.py` |
 | [GlobalSensitivity.jl](https://github.com/SciML/GlobalSensitivity.jl) (ported to JavaScript, and from there to Python), with the parts of [KernelDensity.jl](https://github.com/JuliaStats/KernelDensity.jl), [Interpolations.jl](https://github.com/JuliaMath/Interpolations.jl) and [ComplexityMeasures.jl](https://github.com/JuliaDynamics/ComplexityMeasures.jl) its methods use | MIT | `kompartment/src/domain/gsa.LICENSE`, `kompartment/python/kompartment/stats/gsa.LICENSE` |
 | [SALib](https://github.com/SALib/SALib) (methods ported to JavaScript: PAWN, discrepancy, the radial design, Morris's optimal trajectories, bootstrap intervals, interaction effects; and from there to Python) | MIT | `kompartment/src/domain/salib.LICENSE`, `kompartment/python/kompartment/stats/salib.LICENSE` |
-| Coordinate conversions by Arnold Andreasson (`gausskruger.js`, `lat_lon_conv.js`, `latlong.js`, `map.js`) | MIT | headers in the files |
+| Coordinate conversions by Arnold Andreasson (`gausskruger.js`, `lat_lon_conv.js`, and the proj.html scripts grown from his: `proj.js`, `proj-map.js`, `proj-grids.js`) | MIT | headers in the files |
 | Error-function coefficients in `resources/js/erf.js` | Boost Software License 1.0 (John Maddock) | header in the file |
 | CALERF (`resources/js/erf.f`, `erf.js`; its coefficients also in `resources/js/distributions/special.js`, and those of its first interval in `kompartment/src/parser/functions.js` and `kompartment/python/kompartment/stats/_normal.py`) | public domain (W. J. Cody, Netlib SPECFUN) | header in the file |
 | Sobol direction numbers of Joe and Kuo (the first 16 dimensions of `new-joe-kuo-6.21201`, in `resources/js/distributions/sampling.js`) | BSD-style (Frances Y. Kuo and Stephen Joe, 2008) | `resources/js/distributions/sobol.LICENSE` |
@@ -173,6 +173,20 @@ the visitor's browser from their publishers and are not redistributed here.
 - **Map tiles** are © OpenStreetMap contributors (ODbL) via Jawg Maps;
   **transit data** are from Trafiklab (CC BY) and Trafikverket. Both are
   credited on the pages that use them.
+- **Sweden's coastline, territory and local SWEREF 99 zones**
+  (`resources/js/sweref99-zones.js`, which `proj.html` draws and tests points
+  against): the coastline is Natural Earth's 1:10m Admin 0 countries (public
+  domain), generalised to 100 m. The territory and the local zones are made by
+  `scripts/gen-sweref99-zones.py` from Lantmäteriet's Kommun, Län och Rike
+  Nedladdning, © Lantmäteriet, under CC BY 4.0
+  (https://creativecommons.org/licenses/by/4.0/): its municipalities joined
+  into the zones and generalised to about 200 m, and joined again into the
+  territory on land and in the territorial waters. Lantmäteriet's file itself
+  is not included. Beyond, the territory's economic zone is from the union of
+  land and EEZ, version 12, of the Flanders Marine Institute's Maritime
+  Boundaries Geodatabase (https://www.marineregions.org/, CC BY 4.0),
+  generalised to 100 m; that ring is in
+  `resources/data/proj/marine-regions-sweden.json`.
 - **Swedish taxonomy and SRU field definitions** (`arsred-taxonomi.js`,
   `sru-data.js`) are generated from Bolagsverket's and Skatteverket's public
   specifications.

@@ -17,7 +17,9 @@ class Page:
 async def open_page(bws, url='http://127.0.0.1:8765/rb.html', settle=6):
     await bws.send(json.dumps({'id': 1, 'method': 'Target.createTarget', 'params': {'url': 'about:blank'}}))
     tid = json.loads(await bws.recv())['result']['targetId']
-    lst = json.load(urllib.request.urlopen('http://127.0.0.1:9222/json/list'))
+    # The tab's address comes from the Chrome the caller is connected to, on
+    # whichever port that is (9222 unless the test chose another).
+    lst = json.load(urllib.request.urlopen('http://127.0.0.1:%d/json/list' % bws.remote_address[1]))
     ws_url = [x['webSocketDebuggerUrl'] for x in lst if x['id'] == tid][0]
     ws = await websockets.connect(ws_url, max_size=200 * 1024 * 1024)
 

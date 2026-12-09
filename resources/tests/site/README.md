@@ -52,12 +52,22 @@ Per page, additionally:
 `test-actions.py <page>` covers the control wiring: every element declaring a
 `data-on-<event>` attribute is given that event, and its handler must fire
 exactly once. Double-firing is the specific regression the design guards
-against — a checkbox emits `click` then `change`. It also checks that an
-unknown action name is reported, that a throwing handler is caught, and that
-the failure banner appears.
+against — a checkbox emits `click` then `change`. A handler that only forwards
+to the global function of its own name, as most of rb.html's and proj.html's
+do, is proven to reach that function, and a function that is not there fails
+the test; the site header's `kvot:` actions and the other handlers written in
+place are proven to be reached in the registry. It also checks that an unknown
+action name is reported, that a throwing handler is caught, and that the
+failure banner appears. It ends with one line, `ok:` and the number of
+controls, or what failed, and then exits with 1.
 
-    python3 test-actions.py rb.html      # expect 28/28
-    python3 test-actions.py proj.html    # expect 39/39
+    python3 test-actions.py rb.html
+    python3 test-actions.py proj.html
+
+It is written for these two pages: logn.html's handlers call local functions
+of their own names, which the test reads as forwards to globals that are not
+there. `SITE_HTTP_PORT` and `SITE_CDP_PORT` choose ports other than 8765 and
+9222.
 
 ## Determinism
 
@@ -132,11 +142,11 @@ visibility actually change.
     "$CHROME" --headless=new --remote-debugging-port=9222 --user-data-dir=/tmp/p
     python3 resources/tests/site/test-chrome-buttons.py
 
-These two buttons exist only in markup that `site.js` generates at runtime, so
-they are invisible to `test-actions.py`: that test enumerates the elements
-carrying a `data-on-*` attribute and proves each reaches its handler, which
-cannot detect a button that carries the wrong attribute name and therefore
-never appears in the inventory. This test starts from the button instead, and
+These two buttons exist only in markup that `site.js` generates at runtime.
+`test-actions.py` finds them there, as it finds every element carrying a
+`data-on-*` attribute, and proves each reaches its handler, but it cannot
+detect a button that carries the wrong attribute name and therefore never
+appears in its inventory. This test starts from the button instead, and
 also fails if any element anywhere still uses the superseded `data-action`
 name (karaoke.html's own row controls, which bind directly, are exempt).
 
@@ -189,27 +199,33 @@ thread.
 
     python3 resources/tests/site/test-chrome-bulk-worker.py
 
-The worker is assembled by serialising page functions into a blob, which drops
-everything they closed over — the gausskruger module state, the zone tables,
-and `point_in_ring`. It threw a `ReferenceError` on its first message every
-time, and `worker.onerror` fell back to `convertMainThread()` without a word.
-Every bulk conversion ran on the main thread, which is precisely what the
+The worker is a blob that imports the page's own scripts — `gausskruger.js`,
+`sweref99-zones.js` and `proj-grids.js`, at the URLs the page loaded them
+from — and converts each row with the same `convert_row()` as the page. It was
+once assembled by serialising page functions into the blob instead, which
+dropped everything they closed over — the gausskruger module state, the zone
+tables, and `point_in_ring`. It threw a `ReferenceError` on its first message
+every time, and `worker.onerror` fell back to `convertMainThread()` without a
+word. Every bulk conversion ran on the main thread, which is precisely what the
 worker exists to avoid.
 
 Both halves are asserted, because either alone would have passed while the bug
 was present: the fallback is spied on and must not be taken, *and* the worker's
 numbers must equal the main thread's. The `sweref_99_1200` pair is the
-important one — a local zone with polygon bounds, so it exercises
-`point_in_zone_bounds` → `point_in_ring` → `sweref99_zone_polygons`, the
-dependencies that were missing.
+important one — a local zone, decided by its municipalities and the sea beyond
+them, so it exercises `point_in_zone_bounds` → `point_in_rings` →
+`point_in_ring` → `sweref99_zone_areas`, the kind of dependencies that were
+missing. Its flags are checked as well: Göteborg, and the islands Marstrand and
+Koster, inside; Halden (Norway) and Malmö (13 30) outside.
 
 The national pair, `wgs84_dd → sweref_99_tm`, is also checked for what it
 *says* about each row, not only for agreement — agreement alone passed with the
 old check. That check was a longitude band, 10.7–24.45°E: all of Norway east
 of Oslo and most of Finnish Lapland were "in zone", and Sandhamn was in only
 because a band knows nothing about the sea. "In zone" for a national system
-now means inside Swedish territory out to the maritime median lines with
-Denmark, Norway and Finland (`sweden_territory` in `sweref99-zones.js`, from
+now means inside Sweden, on land and at sea (`sweden_territory` in
+`sweref99-zones.js`: Lantmäteriet's border on land and in the territorial
+waters, simplified to about 200 m, and beyond them the economic zone, from
 the Marine Regions land+EEZ union, generalised to 100 m), which the worker
 reaches through `importScripts`. Six rows straddle the border on purpose:
 Stockholm, Sandhamn and Ven inside; Halden, Tornio and Helsingør outside.

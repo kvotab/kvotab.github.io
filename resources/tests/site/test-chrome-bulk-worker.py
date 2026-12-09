@@ -1,10 +1,12 @@
 """proj.html bulk conversion: the worker must run, and agree with the main thread.
 
-The worker is built by serialising page functions into a blob. That drops
-everything they closed over, so for a long time it threw a ReferenceError on
-its first message and worker.onerror fell back to convertMainThread() without
-saying anything — the results were right, every conversion just silently ran on
-the main thread, which is the one thing the worker exists to avoid.
+The worker is a blob that imports the page's own scripts (gausskruger.js,
+sweref99-zones.js, proj-grids.js) and runs the same convert_row() as the page.
+It was once built by serialising page functions instead, which dropped
+everything they closed over: it threw a ReferenceError on its first message and
+worker.onerror fell back to convertMainThread() without saying anything — the
+results were right, every conversion just silently ran on the main thread,
+which is the one thing the worker exists to avoid.
 
 Two things are therefore checked, because either alone would have passed while
 the bug was present:
@@ -12,17 +14,20 @@ the bug was present:
   * the fallback is not taken (convertMainThread is spied on)
   * the worker's numbers equal the main thread's, for each projection pair
 
-The sweref_99_1200 pair matters most: it is a local zone with polygon bounds,
-so it exercises point_in_zone_bounds -> point_in_ring -> sweref99_zone_polygons,
-the dependencies that were missing.
+The sweref_99_1200 pair matters most: it is a local zone, decided by its
+municipalities and the sea beyond them, so it exercises point_in_zone_bounds ->
+point_in_rings -> point_in_ring -> sweref99_zone_areas, the kind of
+dependencies that were missing. Its flags are checked too: Marstrand and Koster
+are islands, in the sea of the zone's municipalities; Halden is in Norway,
+Malmo in 13 30.
 
 The national pair, wgs84_dd -> sweref_99_tm, is checked for what it *says*
 about each row and not only for agreement, because agreement alone passed with
 the old check. That check was a longitude band, 10.7-24.45E: Halden, Tornio
 and Helsingor were "in zone", and Sandhamn was in only because the band did not
-know about the sea. "In zone" for a national system now means inside Swedish
-territory out to the maritime median lines (sweden_territory), which the
-worker reaches through importScripts. Six rows straddle the border on purpose.
+know about the sea. "In zone" for a national system now means inside Sweden,
+its land and its sea out to the edge of its economic zone (sweden_territory),
+which the worker reaches through importScripts. Six rows straddle the border on purpose.
 
 The local pair, wgs84_dd -> rt90_2.5_gon_o, checks the other half of the rule:
 a local RT 90 zone is a longitude band AND Sweden. Skibotn and Kilpisjarvi are
@@ -68,7 +73,16 @@ PROBE = r"""(async () => {
     ['Kilpisjarvi FI',  69.0470, 20.7900, true],   // in the band, in Finland
     ['Lulea',           65.5848, 22.1547, true]    // in Sweden, east of the band
   ];
-  const FLAGGED = { 'sweref_99_tm': BORDER, 'rt90_2.5_gon_o': LOCAL };
+  /* A local SWEREF 99 zone, 12 00: its municipalities, with their islands
+     and their sea. */
+  const WEST = [
+    ['Goteborg',        57.7089, 11.9746, false],
+    ['Marstrand',       57.8860, 11.5850, false],  // an island
+    ['Koster',          58.8900, 11.0000, false],  // islands by the Norwegian border
+    ['Halden NO',       59.1200, 11.3870, true],   // in Norway
+    ['Malmo',           55.6050, 13.0038, true]    // in Sweden, in 13 30
+  ];
+  const FLAGGED = { 'sweref_99_tm': BORDER, 'rt90_2.5_gon_o': LOCAL, 'sweref_99_1200': WEST };
   const flaggedInput = to => FLAGGED[to].map(b => b[1] + '\t' + b[2]).join('\n');
   const btn = [...document.querySelectorAll('button')]
     .find(b => /convert/i.test(b.textContent) && !/clear/i.test(b.textContent));
@@ -87,7 +101,7 @@ PROBE = r"""(async () => {
     btn.click();
     await new Promise(r => setTimeout(r, 2200));
     window.Worker = RealWorker;
-    return (window.phase3Results || []).map(r =>
+    return (window.bulkResults || []).map(r =>
       `${r.status}|${typeof r.output1==='number'?r.output1.toFixed(6):'-'}|`
       + `${typeof r.output2==='number'?r.output2.toFixed(6):'-'}|${r.outside}`);
   }

@@ -17,11 +17,15 @@ The cases below are the ones that were easy to get wrong:
     CSS for exactly this reason: the light-mode goldenrod sinks into the dark
     basemap, and a redraw-on-theme-change would have been the alternative.
 
-Run a static server on 8765 and headless Chrome on 9222 first - see README.md.
+Run a static server on 8765 and headless Chrome on 9222 first - see README.md;
+SITE_HTTP_PORT and SITE_CDP_PORT choose other ports.
 """
-import asyncio, json, sys, urllib.request, websockets
+import asyncio, json, os, sys, urllib.request, websockets
 
 from driver import open_page
+
+HTTP = int(os.environ.get('SITE_HTTP_PORT', '8765'))
+CDP = int(os.environ.get('SITE_CDP_PORT', '9222'))
 
 # The layer's own URL, the tiles actually in the DOM, where the map is looking,
 # and what colour the RT 90 outline is being drawn in.
@@ -29,8 +33,8 @@ PROJ_PROBE = """(() => {
   const paths = [...document.querySelectorAll('#coord-map path.zone-rt90')];
   const c = map.getCenter();
   return JSON.stringify({
-    layerUrl: map._baseLayers.street._url,
-    activeBase: map._activeBase,
+    layerUrl: map_layers.street._url,
+    activeBase: map_layers.active,
     tileStyles: [...new Set([...document.querySelectorAll('#coord-map img.leaflet-tile')]
       .map(i => (i.src.match(/tile\\.jawg\\.io\\/([a-z-]+)\\//) || [])[1])
       .filter(Boolean))].sort(),
@@ -71,10 +75,10 @@ async def set_theme(page, theme):
 
 async def proj_case(bws, failures):
     print('proj.html - coordinate map')
-    tid, page = await open_page(bws, 'http://127.0.0.1:8765/proj.html', settle=7)
+    tid, page = await open_page(bws, 'http://127.0.0.1:%d/proj.html' % HTTP, settle=7)
     try:
         # Put a zone outline on the map so there is something to measure.
-        await page.ev("show_rt90_meridian('rt90_2.5_gon_v')")
+        await page.ev("show_zone_outline('rt90', 'rt90_2.5_gon_v')")
         await set_theme(page, 'light')
         before = json.loads(await page.ev(PROJ_PROBE))
         check(failures, 'light: layer url style', style_of(before['layerUrl']), 'jawg-light')
@@ -106,7 +110,7 @@ async def proj_case(bws, failures):
 
 async def footer_case(bws, failures):
     print('index.html - office map in the footer')
-    tid, page = await open_page(bws, 'http://127.0.0.1:8765/index.html', settle=5)
+    tid, page = await open_page(bws, 'http://127.0.0.1:%d/index.html' % HTTP, settle=5)
     try:
         await set_theme(page, 'light')
         await page.ev('KVOT.toggleMap()')
@@ -133,7 +137,7 @@ def style_of(url):
 
 
 async def main():
-    ver = json.load(urllib.request.urlopen('http://127.0.0.1:9222/json/version'))
+    ver = json.load(urllib.request.urlopen('http://127.0.0.1:%d/json/version' % CDP))
     failures = []
     async with websockets.connect(ver['webSocketDebuggerUrl'], max_size=100 * 1024 * 1024) as bws:
         await proj_case(bws, failures)
