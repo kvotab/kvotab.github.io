@@ -526,10 +526,13 @@ function discreteNumeric(D) {
   const at = D.atoms();
   if (!at) return { mean: NaN, variance: NaN, skewness: NaN, kurtosis: NaN, entropy: NaN, meanLog: NaN, varLog: NaN };
   const [xs, ps] = at;
+  /* the mean as an offset from the first atom: a single atom (a truncation
+     to one value) is its own mean exactly, (x p)/p being off by a unit in
+     the last place for some p, and so is a spread of 0 */
   let tot = 0;
-  let mean = 0;
-  for (let i = 0; i < xs.length; i++) { tot += ps[i]; mean += xs[i] * ps[i]; }
-  mean /= tot;
+  let off = 0;
+  for (let i = 0; i < xs.length; i++) { tot += ps[i]; off += (xs[i] - xs[0]) * ps[i]; }
+  const mean = xs[0] + off / tot;
   let m2 = 0; let m3 = 0; let m4 = 0; let H = 0; let el = 0; let el2 = 0; let zero = false;
   for (let i = 0; i < xs.length; i++) {
     const p = ps[i] / tot;

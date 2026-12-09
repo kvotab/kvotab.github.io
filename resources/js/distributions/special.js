@@ -305,6 +305,24 @@ export function gammaFn(x) {
   return Math.PI / (Math.sin(Math.PI * x) * gammaFn(1 - x));
 }
 
+/* Gamma(1 + a) for 0 <= a < 10 to about two units in its last place:
+   e^lgamma(2 + e), e within 1/2 of 0, and the recurrence, its factors (each
+   exact) multiplied in double-double. Math.exp(lgamma) is off by |lgamma|
+   units in the last place. */
+function gamma1p(a) {
+  if (a < 0.2) return Math.exp(lgamma1pSeries(a));
+  if (a < 0.5) return Math.exp(lgamma2pSeries(a)) / (1 + a);
+  if (a < 1.5) return Math.exp(lgamma2pSeries(a - 1));
+  const n = Math.floor(a - 0.5);
+  let ph = a;
+  let pl = 0;
+  for (let i = 1; i < n; i++) {
+    ph = ddMul(ph, pl, a - i, 0);
+    pl = ddLo;
+  }
+  return (ph + pl) * Math.exp(lgamma2pSeries((a - n) - 1));
+}
+
 /* psi(x) = ln x - 1/(2x) - f digammaPoly(f) for x >= 10, f = 1/x^2:
    Stirling's series differentiated. */
 function digammaPoly(f) {
@@ -507,6 +525,226 @@ export function logDbinomRaw(x, n, p, q, nxIn) {
   return lc - 0.5 * lf;
 }
 
+/* ---- double-double arithmetic -------------------------------------------------
+   A number carried as an unevaluated sum hi + lo, |lo| at most half a unit
+   in the last place of hi: some 32 digits through sums and products (T. J.
+   Dekker, "A floating-point technique for extending the available
+   precision", Numer. Math. 18 (1971) 224-242). The incomplete gamma
+   function's prefactor x^a e^-x / Gamma(a + 1) is e^-L with L up to 745:
+   L to the last bit of a double is an error of L units in the last place
+   of e^-L, and L in two doubles is none. The functions below return hi and
+   leave lo in ddLo, to be read before the next one is called: a pair in an
+   array, made at every step, took half their time. */
+let ddLo = 0;
+
+/* x y = hi + lo exactly (Dekker's product, with no fused multiply-add), for |x| and |y| below 1e300. */
+const SPLITTER = 134217729;   // 2^27 + 1
+function twoProduct(x, y) {
+  const p = x * y;
+  let t = SPLITTER * x;
+  const xh = t - (t - x);
+  const xl = x - xh;
+  t = SPLITTER * y;
+  const yh = t - (t - y);
+  const yl = y - yh;
+  ddLo = ((xh * yh - p) + xh * yl + xl * yh) + xl * yl;
+  return p;
+}
+
+/* x + y = hi + lo exactly (Knuth's two-sum). */
+function twoSum(x, y) {
+  const s = x + y;
+  const v = s - x;
+  ddLo = (x - (s - v)) + (y - v);
+  return s;
+}
+
+/* The sum and the product of two double-doubles. */
+function ddAdd(ah, al, bh, bl) {
+  const s = twoSum(ah, bh);
+  const t = ddLo + al + bl;
+  const h = s + t;
+  ddLo = t - (h - s);
+  return h;
+}
+function ddMul(ah, al, bh, bl) {
+  const p = twoProduct(ah, bh);
+  const t = ddLo + (ah * bl + al * bh);
+  const h = p + t;
+  ddLo = t - (h - p);
+  return h;
+}
+
+const LN2_LO = 2.3190468138462996e-17;   // ln 2 - Math.LN2
+/* 1/(2j + 1), j = 0 .. 3, as hi + lo */
+const ODD_HI = [1, 1 / 3, 1 / 5, 1 / 7];
+const ODD_LO = ODD_HI.map((h, j) => ((1 - twoProduct(h, 2 * j + 1)) - ddLo) / (2 * j + 1));
+
+/* ln(th + tl) for a positive normal th, its lo in ddLo: ln t = k ln 2 +
+   2 atanh(s), s = (m - 1)/(m + 1), m = t / 2^k within a factor sqrt 2
+   of 1, atanh(s) = s (1 + u/3 + u^2/5 + ...), u = s^2 below 0.03: the
+   first four terms in double-double, the rest in double. */
+function lnDD(th, tl) {
+  const k = Math.round(Math.log2(th));
+  const scale = Math.pow(2, -k);
+  const mh = th * scale;
+  const ml = tl * scale;
+  const nh = twoSum(mh - 1, ml);   // m - 1 (mh - 1 is exact)
+  const nl = ddLo;
+  const dh = ddAdd(mh, ml, 1, 0);  // m + 1
+  const dl = ddLo;
+  const sh = nh / dh;
+  const ph = twoProduct(sh, dh);
+  const sl = (((nh - ph) - ddLo) + nl - sh * dl) / dh;
+  const uh = ddMul(sh, sl, sh, sl);
+  const ul = ddLo;
+  let hh = 0;
+  for (let j = 16; j >= 4; j--) hh = 1 / (2 * j + 1) + uh * hh;
+  let hl = 0;
+  for (let j = 3; j >= 0; j--) {
+    hh = ddMul(uh, ul, hh, hl);
+    hh = ddAdd(ODD_HI[j], ODD_LO[j], hh, ddLo);
+    hl = ddLo;
+  }
+  const lh = ddMul(sh, sl, hh, hl);
+  const ll = ddLo;
+  const kh = twoProduct(k, Math.LN2);
+  return ddAdd(kh, ddLo + k * LN2_LO, 2 * lh, 2 * ll);
+}
+
+/* bd0(a, x) = a ln(a/x) + x - a to double-double precision, its lo in
+   ddLo. With v = (a - x)/(a + x), ln(a/x) = 2 atanh v and
+     bd0 = (a - x) v (1 + v (1 + v) S),  S = 1/3 + v^2/5 + v^4/7 + ...,
+   (a - x) v nearly all of it and a - x exact (x/a between 1/2 and 2): so
+   for |v| <= 0.3, at any a. There a ln(a/x) and x - a cancel to a part in
+   sqrt(a) of their size, and a ln(a/x) to 32 digits would be an error of
+   1e-32 a (10^4 units in the last place of e^-bd0 at a = 1e20). Beyond, bd0
+   is above 800 once a passes 5000, and is a ln(a/x) + x - a with ln(a/x)
+   in double-double. */
+function bd0DD(a, x) {
+  const d = a - x;
+  if (!(Math.abs(d) <= 0.15 * a + 0.15 * x)) {
+    const th = a / x;
+    const ph = twoProduct(th, x);
+    const lh = lnDD(th, ((a - ph) - ddLo) / x);   // ln(a/x), a/x = th + tl
+    const ll = ddLo;
+    const mh = twoProduct(a, lh);
+    const ml = ddLo + a * ll;
+    const sh = twoSum(x, -a);
+    return ddAdd(mh, ml, sh, ddLo);
+  }
+  if (d === 0) {
+    ddLo = 0;
+    return 0;
+  }
+  const sc = a > 1e290 ? 2 ** -64 : 1;   // the products clear of overflow
+  const ds = d * sc;
+  const sh = twoSum(a * sc, x * sc);    // a + x
+  const sl = ddLo;
+  const vh = ds / sh;
+  const ph = twoProduct(vh, sh);
+  const vl = (((ds - ph) - ddLo) - vh * sl) / sh;   // v = vh + vl
+  const uh = ddMul(vh, vl, vh, vl);
+  const ul = ddLo;
+  /* S = 1/3 + u (1/5 + u (1/7 + u R)), R = 1/9 + u/11 + ... in double */
+  let R = 0;
+  let pw = 1;
+  for (let j = 3; j < 60; j++) {
+    const t = pw / (2 * j + 3);
+    R += t;
+    if (t <= 1e-17 * R) break;
+    pw *= uh;
+  }
+  let Sh = R;
+  let Sl = 0;
+  for (let j = 3; j >= 1; j--) {
+    Sh = ddMul(uh, ul, Sh, Sl);
+    Sh = ddAdd(ODD_HI[j], ODD_LO[j], Sh, ddLo);
+    Sl = ddLo;
+  }
+  const wh = ddAdd(1, 0, vh, vl);                  // 1 + v
+  const gh = ddMul(vh, vl, wh, ddLo);              // v (1 + v)
+  const Gh = ddMul(gh, ddLo, Sh, Sl);              // v (1 + v) S
+  const Fh = ddAdd(1, 0, Gh, ddLo);
+  const Fl = ddLo;
+  const qh = ddMul(ds, 0, vh, vl);                 // (a - x) v
+  const bh = ddMul(qh, ddLo, Fh, Fl);
+  ddLo /= sc;
+  return bh / sc;
+}
+
+/* ---- Temme's uniform expansions: their coefficients --------------------------
+   The incomplete gamma function near its mean, and the incomplete beta
+   function with both shapes large, are an error function and a sum of
+   G_k(zeta) / n^k, n their large parameter (the derivations are with each
+   function below). The G_k come from one series: with
+     zeta^2 = w^2 (1 + sum_(n>=3) d_n w^(n-2)),  d_n = 2((-1)^n + kappa^(n-1)) / (n (1 + kappa)),
+   h = zeta / w(zeta) = sum_n c_n zeta^n, its coefficients found by
+   Lagrange-Buermann inversion, and
+     G_k(zeta) = sum_m (m+2)(m+4)...(m+2k) c_(m+2k+1) zeta^m.
+   The beta's kappa is the ratio of its shapes; the gamma's is 0, where
+   zeta^2 / 2 = w - ln(1 + w). */
+
+const UNIFORM_K = 10;      // terms in 1/n
+const UNIFORM_M = 20;      // terms of each G_k in zeta
+
+function seriesTimes(A, B, n) {
+  const C = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    let s = 0;
+    for (let j = 0; j <= i; j++) s += A[j] * B[i - j];
+    C[i] = s;
+  }
+  return C;
+}
+
+/* g[k][m] = (m+2)(m+4)...(m+2k) c_(m+2k+1), the coefficients of G_k, for this kappa. */
+function uniformRows(kappa) {
+  const N = UNIFORM_M + 2 * UNIFORM_K;
+  const q = new Float64Array(N);   // zeta^2 / w^2
+  q[0] = 1;
+  let kp = kappa;
+  for (let n = 3; n < N + 2; n++) {
+    kp *= kappa;
+    q[n - 2] = 2 * ((n % 2 ? -1 : 1) + kp) / (n * (1 + kappa));
+  }
+  const U = new Float64Array(N);   // zeta / w = sqrt(q)
+  U[0] = 1;
+  for (let k = 1; k < N; k++) {
+    let s = q[k];
+    for (let j = 1; j < k; j++) s -= U[j] * U[k - j];
+    U[k] = s / 2;
+  }
+  const V = new Float64Array(N);   // w / zeta
+  V[0] = 1;
+  for (let k = 1; k < N; k++) {
+    let s = 0;
+    for (let j = 1; j <= k; j++) s -= U[j] * V[k - j];
+    V[k] = s;
+  }
+  /* c_n = [zeta^n] U(w(zeta)) = (1/n) [w^(n-1)] U'(w) V(w)^n */
+  const c = new Float64Array(N);
+  c[0] = 1;
+  let Vn = V;
+  for (let n = 1; n < N; n++) {
+    if (n > 1) Vn = seriesTimes(Vn, V, N);
+    let s = 0;
+    for (let j = 0; j < n; j++) s += (j + 1) * U[j + 1] * Vn[n - 1 - j];
+    c[n] = s / n;
+  }
+  const g = [];
+  for (let k = 0; k < UNIFORM_K; k++) {
+    const row = new Float64Array(UNIFORM_M);
+    for (let m = 0; m < UNIFORM_M; m++) {
+      let P = 1;
+      for (let i = 1; i <= k; i++) P *= m + 2 * i;
+      row[m] = P * c[m + 2 * k + 1];
+    }
+    g.push(row);
+  }
+  return g;
+}
+
 /* ---- the incomplete gamma function ------------------------------------------ */
 
 const MAX_TERMS = 10000000;
@@ -539,59 +777,87 @@ export function inTime() {
   if (performance.now() > deadline) throw TIME_UP;
 }
 
-/* d - log1p(d), without the cancellation for small d. */
-function dMinusLog1p(d) {
-  if (Math.abs(d) < 0.1) {
-    let s = 0;
-    let p = d * d;
-    for (let k = 2; k < 80; k++) {
-      const t = p / k;
-      s += k % 2 === 0 ? t : -t;
-      if (Math.abs(t) <= 1e-17 * Math.abs(s)) break;
-      p *= d;
-    }
-    return s;
-  }
-  return d - Math.log1p(d);
-}
+/* Temme's uniform asymptotic expansion for a large and x near it (N. M.
+   Temme, "The asymptotic expansion of the incomplete gamma functions",
+   SIAM J. Math. Anal. 10 (1979); DLMF 8.12). With lambda = x/a and
+   eta^2 / 2 = lambda - 1 - ln lambda, of the sign of lambda - 1,
+   t^(a-1) e^-t dt = a^a e^-a e^(-a eta^2/2) h(eta) d eta with
+   h = eta / (lambda - 1), and integrating by parts over and over,
+     Q = erfc(eta sqrt(a/2))/2 + R,
+     R = e^(-a eta^2/2) / (sqrt(2 pi a) Gamma*(a)) sum_k G_k(eta) / a^k,
+   Gamma*(a) = e^stirlerr(a), the G_k the uniform expansions' with kappa = 0.
+   From a = 20 on and for |eta| <= 0.5 (x/a from 0.58 to 1.47) their ten
+   terms in 1/a and twenty in eta are within 3 units in the last place of
+   the smaller tail, where the series and the continued fraction lose up to
+   25 to their sums' rounding (a in the thousands and x near a). a eta^2 / 2
+   is bd0(a, x), to double-double precision: the smaller tail is e^-bd0
+   times erfcx(sqrt(bd0))/2 and R's sum, and bd0 to the last bit of a double
+   would be an error of bd0 units in its last place. Null for |eta| > 0.5,
+   which leaves a below 6400 (from there on such a tail is below the
+   smallest double). */
+const UNIFORM_GAMMA_MIN = 20;   // a at least this
+const UNIFORM_GAMMA_ETA = 0.5;  // |eta| at most this
+let uniformGammaRows = null;
 
-/* Temme's uniform asymptotic expansion (DLMF 8.12.3-8.12.11) for a large:
-   Q = erfc(eta sqrt(a/2))/2 + R, R = e^(-a eta^2/2)/sqrt(2 pi a) (c0 + c1/a),
-   eta^2/2 = lambda - 1 - ln lambda, lambda = x/a. Near lambda = 1 the c's are
-   their series in eta, where their closed forms cancel. With a >= 1e5 the
-   first term left out is below 1e-16 of the result. */
-const TEMME_C0 = [-1 / 3, 1 / 12, -2 / 135, 1 / 864, 1 / 2835, -139 / 777600, 1 / 25515];
-const TEMME_C1 = [-1 / 540, -1 / 288, 1 / 378, -77 / 77760];
-const TEMME_MIN_A = 1e5;
-
-function gammaIncTemme(a, x) {
-  const d = (x - a) / a;
-  const half = dMinusLog1p(d);   // eta^2 / 2
-  const eta = (d < 0 ? -1 : 1) * Math.sqrt(2 * half);
-  let c0;
-  let c1;
-  if (Math.abs(d) < 0.01) {
-    c0 = poly(TEMME_C0, eta);
-    c1 = poly(TEMME_C1, eta);
-  } else {
-    c0 = 1 / d - 1 / eta;
-    c1 = 1 / (eta * eta * eta) - 1 / (d * d * d) - 1 / (d * d) - 1 / (12 * d);
+function gammaIncUniform(a, x) {
+  const b0 = bd0(a, x);   // to a few units in its last place, for the choices
+  if (b0 > 800) return x < a ? [0, 1] : [1, 0];   // below the smallest double
+  if (!(b0 <= 0.5 * UNIFORM_GAMMA_ETA * UNIFORM_GAMMA_ETA * a)) return null;
+  const bh = bd0DD(a, x);
+  const bl = ddLo;
+  const eta = (x < a ? -1 : 1) * Math.sqrt(2 * bh / a);
+  if (!uniformGammaRows) uniformGammaRows = uniformRows(0);
+  let sum = 0;
+  let pw = 1;
+  for (let k = 0; k < UNIFORM_K; k++) {
+    const row = uniformGammaRows[k];
+    let G = 0;
+    for (let m = UNIFORM_M - 1; m >= 0; m--) G = G * eta + row[m];
+    const term = G * pw;
+    sum += term;
+    if (Math.abs(term) <= 1e-17 * Math.abs(sum)) break;
+    pw /= a;
   }
-  const R = Math.exp(-a * half) / Math.sqrt(2 * Math.PI * a) * (c0 + c1 / a);
-  const s = eta * Math.sqrt(a / 2);
+  const E = Math.exp(-bh) * (1 - bl);
+  const r = sum * Math.exp(-stirlerr(a)) / (SQRT_2PI * Math.sqrt(a));
+  const s = Math.sqrt(bh);   // |eta| sqrt(a/2)
   if (eta >= 0) {
-    const Q = Math.min(1, Math.max(0, 0.5 * erfc(s) + R));
+    const Q = Math.min(1, Math.max(0, E * (0.5 * erfcx(s) + r)));
     return [1 - Q, Q];
   }
-  const P = Math.min(1, Math.max(0, 0.5 * erfc(-s) - R));
+  const P = Math.min(1, Math.max(0, E * (0.5 * erfcx(s) - r)));
   return [P, 1 - P];
 }
 
-/* P and Q for a < 1 and x < 1, where Q is near a E1(x) and so small when a
-   is: 1 - P would keep only the 1e-16 of P's rounding (a relative 5e-8 at
-   a = 1e-8). By Abramowitz and Stegun 6.5.29, P = x^a / Gamma(1 + a) (1 + s)
-   with s = a sum_n>=1 (-x)^n / (n! (a + n)), and Q = 1 - P is worked out as
-   -(s + t + s t), t = x^a / Gamma(1 + a) - 1 from expm1. */
+/* x^a e^-x / Gamma(a + 1), the prefactor of P (a times it, Q's), to a few
+   units in its last place. Below a = 10 from x^a, e^-x and Gamma(1 + a),
+   each to its last bit or two whatever its size; from 10 on in Loader's
+   form e^-(bd0 + stirlerr) / sqrt(2 pi a) with bd0 in double-double. As
+   e^ln (dpoisRaw) it is off by |ln| units in its last place: 600 at 1e-260 */
+function gammaPrefix(a, x) {
+  if (a < 10) {
+    if (x > 1500) return 0;
+    const xa = Math.pow(x, a);
+    const g = gamma1p(a);
+    if (x <= 700) return xa * Math.exp(-x) / g;
+    const e = Math.exp(-0.5 * x);   // e^-x is subnormal from 708 on
+    return xa * e / g * e;
+  }
+  if (bd0(a, x) > 800) return 0;
+  const bh = bd0DD(a, x);
+  const bl = ddLo;
+  const lh = twoSum(bh, stirlerr(a));
+  return Math.exp(-lh) * (1 - (ddLo + bl)) / (SQRT_2PI * Math.sqrt(a));
+}
+
+/* P and Q for a < 1 and x < 0.75, where Q is near a E1(x) and so small
+   when a is: 1 - P would keep only the 1e-16 of P's rounding (a relative
+   5e-8 at a = 1e-8). By Abramowitz and Stegun 6.5.29,
+   P = x^a / Gamma(1 + a) (1 + s) with s = a sum_n>=1 (-x)^n / (n! (a + n)),
+   and Q = 1 - P is worked out as -(s + t + s t), t = x^a / Gamma(1 + a) - 1
+   from expm1. Toward x = 1, s and t cancel to a third of their size, and Q
+   was off by 10 units in its last place at a = 0.1, x = 0.9: the continued
+   fraction takes over from 0.75, where it needs no more than 130 terms. */
 function gammaIncSmall(a, x) {
   let s = 0;
   let c = a;
@@ -603,20 +869,26 @@ function gammaIncSmall(a, x) {
   }
   const lf = a * Math.log(x) - (a < 0.2 ? lgamma1pSeries(a) : lgamma(1 + a));
   const t = Math.expm1(lf);
-  return [Math.min(1, Math.exp(lf) * (1 + s)), Math.min(1, Math.max(0, -(s + t + s * t)))];
+  /* P from x^a, which e^lf has lost |lf| units in the last place of (300 at x = 1e-300) */
+  return [Math.min(1, Math.pow(x, a) / gamma1p(a) * (1 + s)), Math.min(1, Math.max(0, -(s + t + s * t)))];
 }
 
 /* [P(a, x), Q(a, x)], the regularized lower and upper incomplete gamma
-   functions; the smaller of the two is computed directly. With a < 1 that
-   is Q from x = 1 on: the continued fraction there, where the series would
-   give it as 1 - P. */
+   functions; the smaller of the two is computed directly: P by the series
+   below x = a, Q by the continued fraction from there on (the median lies
+   between a - 1/3 and a), and with a < 1, where the series would give Q
+   as 1 - P, from x = 0.75 on. From a = 20 on, near x = a, Temme's
+   expansion. */
 export function gammaInc(a, x) {
   if (!(a > 0) || Number.isNaN(x)) return [NaN, NaN];
   if (x <= 0) return [0, 1];
   if (x === Infinity) return [1, 0];
-  if (a >= TEMME_MIN_A) return gammaIncTemme(a, x);
-  if (a < 1 && x < 1) return gammaIncSmall(a, x);
-  if (x < a + 1 && a >= 1) {
+  if (a >= UNIFORM_GAMMA_MIN) {
+    const u = gammaIncUniform(a, x);
+    if (u) return u;
+  }
+  if (a < 1 && x < 0.75) return gammaIncSmall(a, x);
+  if (x < a && a >= 1) {
     let sum = 1;
     let term = 1;
     let ap = a;
@@ -627,7 +899,7 @@ export function gammaInc(a, x) {
       if (term <= sum * 1e-17) break;
       if ((n & CLOCK_EVERY) === CLOCK_EVERY) inTime();
     }
-    const P = Math.min(1, dpoisRaw(a, x) * sum);
+    const P = Math.min(1, gammaPrefix(a, x) * sum);
     return [P, 1 - P];
   }
   /* Q = e^lq h with h below 1: from lq = -750 on, Q is below the smallest
@@ -636,10 +908,18 @@ export function gammaInc(a, x) {
      and it never met its test, running all its terms */
   const lq = Math.log(a) + logDpoisRaw(a, x);
   if (lq < -750) return [1, 0];
-  let b = x + 1 - a;
+  /* h = 1/(b_0 + a_1/(b_1 + a_2/(b_2 + ...))), b_k = x + 1 - a + 2k,
+     a_k = k(a - k): its length found by Lentz's method, forward, and its
+     value then taken backward from 10 terms further on. The forward
+     products keep the rounding of every step, up to 40 units in the last
+     place where the fraction takes 90 (x near 1); backward, each step damps
+     the error of the last, and 3 units is the most */
+  const b0 = x + 1 - a;
+  let b = b0;
   let c = 1 / TINY;
   let d = 1 / b;
   let h = d;
+  let n = 0;   // the fraction's length once it has met its test
   for (let i = 1; i < MAX_TERMS; i++) {
     const an = -i * (i - a);
     b += 2;
@@ -650,17 +930,19 @@ export function gammaInc(a, x) {
     d = 1 / d;
     const del = d * c;
     h *= del;
-    if (Math.abs(del - 1) < 1e-16) break;
+    if (Math.abs(del - 1) < 1e-16) {
+      n = i;
+      break;
+    }
     if ((i & CLOCK_EVERY) === CLOCK_EVERY) inTime();
   }
-  const Q = Math.min(1, Math.exp(lq) * h);
+  if (n > 0) {
+    let t = b0 + 2 * (n + 10);
+    for (let k = n + 10; k >= 1; k--) t = (b0 + 2 * (k - 1)) + k * (a - k) / t;
+    if (t > 0 && t < Infinity) h = 1 / t;
+  }
+  const Q = Math.min(1, a * gammaPrefix(a, x) * h);
   return [1 - Q, Q];
-}
-
-/* x^(a-1) e^-x / Gamma(a), the derivative of P(a, x) in x. */
-function gammaDensity(a, x) {
-  if (x <= 0) return a < 1 ? Infinity : (a === 1 ? 1 : 0);
-  return Math.exp(Math.log(a / x) + logDpoisRaw(a, x));
 }
 
 /* x with P(a, x) = p (and Q(a, x) = q, which is used instead of p when it is
@@ -678,6 +960,14 @@ export function gammaIncInv(a, p, q = 1 - p) {
   if (a > 1) {
     const t = 1 / (9 * a);
     x = a * Math.pow(1 - t + z * Math.sqrt(t), 3);
+  } else if (a < 1) {
+    /* P ~ x^a / Gamma(a + 1) near 0, where a shape below 1 puts its mass:
+       the start in either tail while it lies below 1. When it is below the
+       smallest double, so is the answer (Q at the smallest double of a
+       shape of 1e-20 is below 1e-17, and any q above it is 0's) */
+    x = Math.exp(((upper ? Math.log1p(-q) : Math.log(p)) + lgamma(a + 1)) / a);
+    if (x === 0) return 0;
+    if (!(x < 1)) x = undefined;
   }
   if (!(x > 0)) {
     /* the tails: P ~ x^a / Gamma(a + 1) near 0, Q ~ x^(a-1) e^-x / Gamma(a) far out */
@@ -694,32 +984,40 @@ export function gammaIncInv(a, p, q = 1 - p) {
   let lo = 0;
   let hi = Infinity;
   const logTarget = Math.log(target);
+  const sign = upper ? -1 : 1;   // T rises with x for the lower tail and falls for the upper one
   for (let it = 0; it < 200; it++) {
     const [P, Q] = gammaInc(a, x);
     const T = upper ? Q : P;
-    /* T rises with x for the lower tail and falls for the upper one */
-    const below = upper ? T > target : T < target;
-    if (below) lo = x; else hi = x;
-    const dens = gammaDensity(a, x);
-    let xn;
-    if (T > 0 && dens > 0 && Number.isFinite(dens)) {
+    if (upper ? T > target : T < target) lo = x; else hi = x;
+    /* the density x^(a-1) e^-x / Gamma(a); past the largest double (a
+       shape below 1 at a subnormal x) the step is taken in logs */
+    const logDens = Math.log(a) - Math.log(x) + logDpoisRaw(a, x);
+    const dens = Math.exp(logDens);
+    const huge = dens === Infinity;
+    let xn = NaN;
+    if (T > 0 && dens > 0 && Number.isFinite(logDens)) {
       if (target < 1e-3) {
-        /* Newton on ln T, which is close to linear in the far tails */
-        const g = Math.log(T) - logTarget;
-        const dg = (upper ? -dens : dens) / T;
-        xn = x - g / dg;
+        /* Newton on ln T, which is close to linear in the far tails; ln of
+           the ratio, as ln T - ln target near ln T = -690 resolves no less
+           than 1e-13 of T and makes a step of nothing short of the root */
+        const r = T / target;
+        const g = r > 0 && r < Infinity ? Math.log(r) : Math.log(T) - logTarget;
+        xn = x - sign * g * (huge ? Math.exp(Math.log(T) - logDens) : T / dens);
       } else {
-        const f = T - target;
-        const df = upper ? -dens : dens;
-        let dx = f / df;
+        let dx = sign * (T - target) * (huge ? Math.exp(-logDens) : 1 / dens);
         const corr = 1 - 0.5 * dx * ((a - 1) / x - 1);
         if (corr > 0.5 && corr < 2) dx /= corr;
         xn = x - dx;
       }
+      /* a step within the last bits ends it here: the test of the bracket
+         below fails a step of nothing, x having just become one of its ends
+         (among subnormals, the last bit is the least double) */
+      if (Math.abs(xn - x) <= Math.max(4 * EPS * x, Number.MIN_VALUE)) return xn;
     }
     if (!(xn > lo && xn < hi)) {
+      /* the mean in logs; split where lo hi would underflow */
       if (hi === Infinity) xn = Math.max(2 * x, x + 1);
-      else if (lo > 0 && hi / lo > 4) xn = Math.sqrt(lo * hi);
+      else if (lo > 0 && hi / lo > 4) xn = lo * hi > 1e-300 ? Math.sqrt(lo * hi) : Math.sqrt(lo) * Math.sqrt(hi);
       else if (lo === 0) xn = hi / 4;
       else xn = 0.5 * (lo + hi);
     }
@@ -892,8 +1190,8 @@ function betaIncSmallP(p, q, s, t) {
    g_0 = (h(eta) - 1)/eta, g_k+1 = (g_k'(eta) - g_k'(0))/eta. In
    w = t/x0 - 1 and zeta = eta / sqrt(kappa), kappa = a/b,
      zeta^2 = w^2 (1 + sum_(n>=3) d_n w^(n-2)),  d_n = 2((-1)^n + kappa^(n-1)) / (n (1 + kappa)),
-   and h = zeta / w(zeta) = sum_n c_n zeta^n, its coefficients found here by
-   Lagrange-Buermann inversion; then
+   and h = zeta / w(zeta) = sum_n c_n zeta^n (its coefficients and the G_k's
+   are the uniform expansions' section above); then
      R = e^dS e^(-r eta^2/2) / sqrt(2 pi kappa r) sum_k G_k(zeta) / (kappa r)^k,
      G_k(zeta) = sum_m (m+2)(m+4)...(m+2k) c_(m+2k+1) zeta^m.
    kappa r = a (1 + kappa) is at least a, so the terms fall as a^-k; the
@@ -903,67 +1201,13 @@ function betaIncSmallP(p, q, s, t) {
 
 const UNIFORM_MIN = 100;   // both parameters at least this
 const UNIFORM_W = 0.3;     // |t/x0 - 1| at most this
-const UNIFORM_K = 10;      // terms in 1/(kappa r)
-const UNIFORM_M = 20;      // terms of each G_k in zeta
 let uniformLast = null;
 
-function seriesTimes(A, B, n) {
-  const C = new Float64Array(n);
-  for (let i = 0; i < n; i++) {
-    let s = 0;
-    for (let j = 0; j <= i; j++) s += A[j] * B[i - j];
-    C[i] = s;
-  }
-  return C;
-}
-
-/* g[k][m] = (m+2)(m+4)...(m+2k) c_(m+2k+1), the coefficients of G_k, for this kappa. */
+/* The G_k's coefficients for this kappa, kept for the last kappa. */
 function uniformCoefficients(kappa) {
   if (uniformLast && uniformLast.kappa === kappa) return uniformLast.g;
-  const N = UNIFORM_M + 2 * UNIFORM_K;
-  const q = new Float64Array(N);   // zeta^2 / w^2
-  q[0] = 1;
-  let kp = kappa;
-  for (let n = 3; n < N + 2; n++) {
-    kp *= kappa;
-    q[n - 2] = 2 * ((n % 2 ? -1 : 1) + kp) / (n * (1 + kappa));
-  }
-  const U = new Float64Array(N);   // zeta / w = sqrt(q)
-  U[0] = 1;
-  for (let k = 1; k < N; k++) {
-    let s = q[k];
-    for (let j = 1; j < k; j++) s -= U[j] * U[k - j];
-    U[k] = s / 2;
-  }
-  const V = new Float64Array(N);   // w / zeta
-  V[0] = 1;
-  for (let k = 1; k < N; k++) {
-    let s = 0;
-    for (let j = 1; j <= k; j++) s -= U[j] * V[k - j];
-    V[k] = s;
-  }
-  /* c_n = [zeta^n] U(w(zeta)) = (1/n) [w^(n-1)] U'(w) V(w)^n */
-  const c = new Float64Array(N);
-  c[0] = 1;
-  let Vn = V;
-  for (let n = 1; n < N; n++) {
-    if (n > 1) Vn = seriesTimes(Vn, V, N);
-    let s = 0;
-    for (let j = 0; j < n; j++) s += (j + 1) * U[j + 1] * Vn[n - 1 - j];
-    c[n] = s / n;
-  }
-  const g = [];
-  for (let k = 0; k < UNIFORM_K; k++) {
-    const row = new Float64Array(UNIFORM_M);
-    for (let m = 0; m < UNIFORM_M; m++) {
-      let P = 1;
-      for (let i = 1; i <= k; i++) P *= m + 2 * i;
-      row[m] = P * c[m + 2 * k + 1];
-    }
-    g.push(row);
-  }
-  uniformLast = { kappa, g };
-  return g;
+  uniformLast = { kappa, g: uniformRows(kappa) };
+  return uniformLast.g;
 }
 
 /* v - ln(1 + v), by the series of atanh where the two would cancel:
@@ -983,19 +1227,6 @@ function xMinusLog1p(v) {
   return v * s - 2 * sum;
 }
 
-/* x y as an unevaluated sum [hi, lo] (Dekker's product, with no fused multiply-add). */
-const SPLITTER = 134217729;   // 2^27 + 1
-function twoProduct(x, y) {
-  const p = x * y;
-  let t = SPLITTER * x;
-  const xh = t - (t - x);
-  const xl = x - xh;
-  t = SPLITTER * y;
-  const yh = t - (t - y);
-  const yl = y - yh;
-  return [p, ((xh * yh - p) + xh * yl + xl * yh) + xl * yl];
-}
-
 /* a - (a + b) x, from whichever of x and y = 1 - x is the smaller (the
    one known to its last bit), with the sum and the product kept exact: a
    rounding of (a + b) x is an error of eps a, which at a = 1e20 is a
@@ -1007,11 +1238,11 @@ function meanOffset(a, b, x, y) {
   const bv = r - a;
   const re = (a - (r - bv)) + (b - bv);   // a + b = r + re exactly
   if (x <= y) {
-    const [p, pe] = twoProduct(r, x);
-    return ((a - p) - pe - re * x) * scale;
+    const p = twoProduct(r, x);
+    return ((a - p) - ddLo - re * x) * scale;
   }
-  const [p, pe] = twoProduct(r, y);
-  return ((p - b) + pe + re * y) * scale;
+  const p = twoProduct(r, y);
+  return ((p - b) + ddLo + re * y) * scale;
 }
 
 /* [I_x(a, b), 1 - I_x(a, b)] for a and b both large and x near the mean,
@@ -1145,7 +1376,10 @@ function betaSolve(a, b, p, x0, upper = false) {
     let xn = NaN;
     if (T > 0 && dens > 0 && Number.isFinite(logDens)) {
       if (p < 1e-3) {
-        xn = x - (huge ? sign * (Math.log(T) - logP) * Math.exp(Math.log(T) - logDens) : (Math.log(T) - logP) / (slope / T));
+        /* ln of the ratio: ln T - ln p loses what the gamma's inverse does */
+        const r = T / p;
+        const g = r > 0 && r < Infinity ? Math.log(r) : Math.log(T) - logP;
+        xn = x - (huge ? sign * g * Math.exp(Math.log(T) - logDens) : g / (slope / T));
       } else {
         let dx = huge ? sign * (T - p) * Math.exp(-logDens) : (T - p) / slope;
         const corr = 1 - 0.5 * dx * ((a - 1) / x - (b - 1) / y);

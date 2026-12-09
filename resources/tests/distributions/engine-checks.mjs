@@ -246,6 +246,14 @@ export async function run({ check, close, imp, ref }) {
     const m5 = matchFamily(familyById('studentt'), N(0, 1));
     const st5 = makeDistribution({ family: 'studentt', params: m5 }).stats();
     check('switch: a t matched to a normal has its mean and SD', Math.abs(st5.mean) < 1e-8 && close(st5.sd, 1, 1e-8), JSON.stringify(m5));
+    /* the log shapes, whose mean and SD are in closed form: by quadrature, a
+       switch to one, which tries thousands of shapes, took half a second */
+    for (const id of ['logtriangular', 'logdtriangular']) {
+      const fam = familyById(id);
+      const m6 = matchFamily(fam, N(10, 2));
+      const st6 = makeDistribution({ family: id, params: m6 }).stats();
+      check(`switch: a ${id} matched to a normal has its mean, SD and median, the first two in closed form`, typeof fam.mean === 'function' && typeof fam.variance === 'function' && close(st6.mean, 10, 1e-9) && close(st6.sd, 2, 1e-9) && close(st6.median, 10, 1e-9), JSON.stringify(m6));
+    }
   }
 
   /* ---- 4. the method of moments meets the sample's moments ------------------------------------------ */
@@ -999,7 +1007,7 @@ export async function run({ check, close, imp, ref }) {
 
   /* ---- 18. the closed forms at extreme shapes, and the special functions under them ------------------------ */
   {
-    const { betaInc, lgamma } = await imp('special.js');
+    const { betaInc, lgamma, gammaInc, gammaIncInv } = await imp('special.js');
     /* Entropies at shapes from 10^-300 to 10^300, against mpmath at
        precisions that hold every digit: each is a sum of log gammas and
        digammas about x ln x in size while the sum is about ln x, and added
@@ -1094,5 +1102,87 @@ export async function run({ check, close, imp, ref }) {
       if (e > worst) { worst = e; at = x; }
     }
     check('extreme: lgamma below 10 within 4 units in the last place (mpmath)', worst < 4 * 2.220446049250313e-16, `${show(worst)} at ${at}`);
+
+    /* The incomplete gamma where it was weak, against mpmath: the smaller
+       tail within 8 units in its last place. Below a shape of 1 near x = 1
+       (the continued fraction taken forward was off by up to 40, the series
+       by 10), between the median and x = a + 1 (12, as 1 - P), near the mean
+       from a = 20 on (24 with a in the thousands; 200 at 10^5 with two terms
+       of Temme's expansion), deep in a tail (where the prefactor as e^-L
+       was off by L units), with x below a's last bit (P was 0), and at
+       shapes of 10^20 and 10^30 */
+    const GI = [
+      [0.1, 0.9, 'Q', 0.0283930953990290795040917],
+      [0.01, 1, 'Q', 0.002216234623227990343126684],
+      [0.7, 1.001, 'Q', 0.2385291524235828975828973],
+      [1e-300, 1, 'Q', 2.193839343955202791747259e-301],
+      [1.01, 2, 'Q', 0.1375509454958239659916698],
+      [2.5, 2.25, 'Q', 0.4798834381132994161743395],
+      [12.5, 12.5125, 'Q', 0.4609732618647510053024056],
+      [17.3, 10, 'P', 0.02244111602863688030561026],
+      [1000, 1000, 'Q', 0.4957947558197844914962222],
+      [1e5, 9e4, 'P', 1.978257032235640531087956e-235],
+      [1e5, 101000, 'Q', 0.0008084215129255907324687735],
+      [1e7, 10015800, 'Q', 2.958984136216443149446795e-7],
+      [10, 4.528728688116765e-30, 'P', 9.999999999999998462629329e-301],
+      [20, 4e-15, 'P', 4.519342020684327795132147e-307],
+      [1e20, 1.0000000005e20, 'Q', 2.866511163486836854326667e-7],
+      [1e30, 1.000000000000003e30, 'Q', 0.001560877971411930206045923],
+    ];
+    let giWorst = 0;
+    let giAt = '';
+    for (const [a, x, which, v] of GI) {
+      const [P, Q] = gammaInc(a, x);
+      const e = Math.abs((which === 'P' ? P : Q) - v) / v / 2.220446049250313e-16;
+      if (!(e <= giWorst)) { giWorst = e; giAt = `a = ${a}, x = ${x}`; }
+    }
+    check('extreme: the incomplete gamma within 8 units in the last place of the smaller tail (mpmath)', giWorst <= 8, `${show(giWorst)} at ${giAt}`);
+
+    /* Its inverse against mpmath's roots: within 4 units in the last place
+       and 4 more for each unit of the root's condition number t/(x f(x)).
+       Upper-tail quantiles of tiny shapes whose root lies below the smallest
+       double are 0 (3.9e-121 was given), and the rest were off by up to 2e50
+       units in the last place, or wrong in the second digit */
+    const GII = [
+      [1e-300, 1e-200, true, 0, 0],
+      [1e-5, 0.01, true, 0, 0],
+      [0.001, 0.3, true, 7.042315131780246344669182e-156, 428.57142857142856],
+      [0.9, 1e-200, false, 5.740714354758037989398884e-223, 1.1111111111111112],
+      [1e-300, 1e-300, true, 0.264737010451543159461927, 1.3030882321255788],
+      [0.5, 1e-300, true, 686.9363156111970685466546, 0.0014546817389136512],
+      [10, 1e-300, false, 4.528728688116764773551892e-30, 0.1],
+      [10, 1e-200, false, 4.528728688116764754115649e-20, 0.1],
+      [17.3, 1e-300, false, 3.324164678311596060962656e-17, 0.057803468208092484],
+      [1e5, 1e-300, true, 112176.8572429532558637934, 8.206100205944245e-05],
+    ];
+    for (const [a, t, upper, x, cond] of GII) {
+      const got = upper ? gammaIncInv(a, 1 - t, t) : gammaIncInv(a, t, 1 - t);
+      const ok = x === 0 ? got === 0 : Math.abs(got - x) <= (4 + 4 * cond) * 2.220446049250313e-16 * x;
+      check(`extreme: gammaIncInv(${a}) at ${upper ? 'q' : 'p'} = ${t} (mpmath)`, ok, show(got));
+    }
+
+    /* The log-triangular's and the log-double-triangular's mean and
+       variance in closed form, against mpmath: within 8 units in the last
+       place, from a width of 3e-9 in ln x (where E[X^2] - E[X]^2 keeps no
+       digit) to one of 460, and a variance past the largest double infinite
+       (it was NaN) */
+    const LS = [
+      ['logtriangular', { a: 0.1, c: 1, b: 100 }, 6.111018983176291353805012, 119.7850225921793975778853],
+      ['logtriangular', { a: 1, c: 1.000000001, b: 1.000000003 }, 1.000000001333333369055626, 3.888888914523430537572173e-19],
+      ['logtriangular', { a: 0.11, c: 1, b: 1 }, 0.5407463068163818359970482, 0.05925659244704155964933478],
+      ['logtriangular', { a: 1, c: 1, b: 100 }, 8.901984520171637668736932, 156.2785691640638717296534],
+      ['logtriangular', { a: 1e-100, c: 1, b: 1e100 }, 1.886116970116139322080803e+95, 4.714936681567852371629536e+194],
+      ['logtriangular', { a: 1, c: 3, b: 1000 }, 49.16373525617409696754151, 10042.37260496733993216949],
+      ['logtriangular', { a: 1e300, c: 1.2e300, b: 1.5e300 }, 1.220637933175422569554216e+300, Infinity],
+      ['logdtriangular', { a: 0.1, c: 1, b: 100 }, 4.715536214678618129053933, 95.69613283471536788184466],
+      ['logdtriangular', { a: 1, c: 1.000000001, b: 1.000000002 }, 1.000000001000000045649604, 1.666666572393570130158818e-19],
+      ['logdtriangular', { a: 1e-5, c: 2e-5, b: 1e5 }, 200.5013982235201343666472, 4972333.967284339488059973],
+    ];
+    for (const [family, params, mean, variance] of LS) {
+      const fam = familyById(family);
+      const m = typeof fam.mean === 'function' ? fam.mean(params) : NaN;
+      const v = typeof fam.variance === 'function' ? fam.variance(params) : NaN;
+      check(`extreme: the mean and variance of ${family} ${JSON.stringify(params)} in closed form (mpmath)`, close(m, mean, 8 * 2.220446049250313e-16) && close(v, variance, 8 * 2.220446049250313e-16), `${show(m)} ${show(v)}`);
+    }
   }
 }

@@ -675,7 +675,8 @@ async def run(p):
     await p.ev("document.querySelector('#dsList .ds-item.active .ds-remove').click()")
     await asyncio.sleep(0.4)
     # known values of a shifted family: a GM below the shift is refused at once, as no member lies there; a GM just
-    # above it is reached by members ever more extreme, a search of 13 seconds, which stops after two and says so
+    # above it is reached by members ever more extreme, a search of 20 seconds that ends past the largest double,
+    # which stops after two and says so
     async def known_gm_gsd(family, gsd):
         await p.ev("document.getElementById('dsAdd').click()")
         await asyncio.sleep(0.3)
@@ -704,12 +705,12 @@ async def run(p):
     await asyncio.sleep(0.4)
     await known_gm_gsd('gamma', '2.2')
     t0 = time.monotonic()
-    await p.ev(f"({SET})('[data-path=\"known.0.value\"]', '1.53')")
+    await p.ev(f"({SET})('[data-path=\"known.0.value\"]', '1.501')")
     ok = await p.until(f"{error}.includes('was found within')", 60)
     took = time.monotonic() - t0
     check('a search the values send to extreme members stops after two seconds and says so, with the nearest member',
           ok and (await p.ev(error)).startswith('No gamma distribution with these values was found within 2 seconds. The nearest'), True)
-    check('in seconds, not the 13 the whole search takes', took < 10, True)
+    check('in seconds, not the 20 the whole search takes', took < 10, True)
     await p.ev("document.querySelector('#dsList .ds-item.active .ds-remove').click()")
     await asyncio.sleep(0.4)
 

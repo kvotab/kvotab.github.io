@@ -322,12 +322,113 @@ export const triangular = {
   scipy: 'triang(c=(c−a)/(b−a), loc=a, scale=b−a)',
 };
 
+/* ---- the log shapes' mean and variance -------------------------------------
+   X = e^Y, Y a triangle (or two meeting at the mode) on [ln a, ln b] with
+   its mode at ln c. In u = ln(c/a), v = ln(b/c) and w = u + v each side of
+   the mode is an average 2 int_0^1 (1 - s) g(ln c -+ s u|v) ds, weighted by
+   its share of the probability (u/w and v/w; 1/2 each for two triangles), so
+     E[X^t] = 2 c^t (wu phi(-t u) + wv phi(t v)),  phi(z) = (e^z - 1 - z)/z^2.
+   The mean is that sum of positive terms. E[X^2] - E[X]^2 cancels to about
+   w^2/18 of its terms when the shape is narrow (all its digits at w = 1e-8),
+   so below w = 10 the variance is a sum of squares,
+     Var X = c^2 E[(e^Z - 1 - S1)^2],  Z = Y - ln c,  S1 = E[e^Z - 1] = 2 (wv v phi3(v) - wu u phi3(-u)),
+   each side's average by 32-point Gauss-Legendre (its integrand is smooth
+   enough there for the rule to be exact to the last bit), e^Z - 1 by expm1.
+   From w = 10 on it is E[X^2] - E[X]^2, which cancel little there, in units
+   of b^2 so that neither overflows where the variance does not. The
+   integrals these replace were off by 50 units in the last place and more,
+   and took a fifth of a millisecond: a search over the shape (a switch of
+   family to one of these, a known mean or SD) evaluated thousands. */
+
+/* sum_n>=0 z^n / (n + k)! */
+function expTail(z, k) {
+  let term = 1;
+  for (let i = 2; i <= k; i++) term /= i;
+  let sum = term;
+  for (let n = 1; n < 400; n++) {
+    term *= z / (n + k);
+    sum += term;
+    if (Math.abs(term) <= 1e-17 * Math.abs(sum)) break;
+  }
+  return sum;
+}
+
+/* (e^z - 1 - z)/z^2 and (e^z - 1 - z - z^2/2)/z^3, from their series where the terms cancel. */
+const phi2 = (z) => (Math.abs(z) <= 2 ? expTail(z, 2) : (Math.expm1(z) - z) / (z * z));
+const phi3 = (z) => (Math.abs(z) <= 3 ? expTail(z, 3) : (Math.expm1(z) - z - z * z / 2) / (z * z * z));
+
+/* The nodes and weights of 32-point Gauss-Legendre on [0, 1], by Newton's method on P_32. */
+const GL_N = 32;
+const GL_X = new Float64Array(GL_N);
+const GL_W = new Float64Array(GL_N);
+for (let i = 0; i < GL_N; i++) {
+  let x = Math.cos(Math.PI * (i + 0.75) / (GL_N + 0.5));
+  let dp = 1;
+  for (let it = 0; it < 100; it++) {
+    let p0 = 1;
+    let p1 = x;
+    for (let k = 2; k <= GL_N; k++) {
+      const p2 = ((2 * k - 1) * x * p1 - (k - 1) * p0) / k;
+      p0 = p1;
+      p1 = p2;
+    }
+    dp = GL_N * (x * p1 - p0) / (x * x - 1);
+    const dx = p1 / dp;
+    x -= dx;
+    if (Math.abs(dx) <= 1e-16) break;
+  }
+  GL_X[i] = (1 - x) / 2;
+  GL_W[i] = 1 / ((1 - x * x) * dp * dp);
+}
+
+/* ln(y/x) for 0 < x <= y, from log1p where y is within a factor 2 of x (y - x is then exact). */
+const logGap = (x, y) => (y <= 2 * x ? Math.log1p((y - x) / x) : logRatio(y, x));
+
+function logShapeParts(p, double) {
+  const u = logGap(p.a, p.c);
+  const v = logGap(p.c, p.b);
+  const w = u + v;
+  return { u, v, w, wu: double ? 0.5 : u / w, wv: double ? 0.5 : v / w };
+}
+
+function logShapeMean(p, double) {
+  const { u, v, wu, wv } = logShapeParts(p, double);
+  /* c phi(-u) and c phi(v); past the series, c e^-u is a and c e^v is b */
+  const left = u <= 2 ? p.c * expTail(-u, 2) : (p.a + p.c * (u - 1)) / (u * u);
+  const right = v <= 2 ? p.c * expTail(v, 2) : (p.b - p.c * (1 + v)) / (v * v);
+  return 2 * (wu * left + wv * right);
+}
+
+function logShapeVariance(p, double) {
+  const { u, v, w, wu, wv } = logShapeParts(p, double);
+  if (w < 10) {
+    const S1 = 2 * (wv * v * phi3(v) - wu * u * phi3(-u));
+    let left = 0;
+    let right = 0;
+    for (let i = 0; i < GL_N; i++) {
+      const t = GL_X[i];
+      const k = GL_W[i] * (1 - t);
+      left += k * sq(Math.expm1(-t * u) - S1);
+      right += k * sq(Math.expm1(t * v) - S1);
+    }
+    return p.c * (p.c * 2 * (wu * left + wv * right));
+  }
+  /* (c/b)^2 phi(2v) is (1 - (c/b)^2 (1 + 2v))/(4 v^2) past the series */
+  const r = p.c / p.b;
+  const m = logShapeMean(p, double) / p.b;
+  const left = r * r * phi2(-2 * u);
+  const right = v <= 1 ? r * r * expTail(2 * v, 2) : (1 - r * r * (1 + 2 * v)) / (4 * v * v);
+  return p.b * (p.b * (2 * (wu * left + wv * right) - m * m));
+}
+
 export const logtriangular = logOf(triangular, {
   id: 'logtriangular', label: 'Log-triangular', kind: 'continuous', group: 'Log scale',
   blurb: 'A triangle in the logarithm: the shape a quantity known to within a factor gets, such as a sorption coefficient.',
   params: [field('a', 'Minimum a', 'pos'), field('c', 'Mode c (of the log)', 'pos'), field('b', 'Maximum b', 'pos')],
   defaults: { a: 0.1, c: 1, b: 100 },
   validate: (p) => (p.a > 0 ? triangleValidate(p) : 'The minimum must be above zero.'),
+  mean: (p) => logShapeMean(p, false),
+  variance: (p) => logShapeVariance(p, false),
   /* Of X itself: e^(a'+1) while the rise in ln x reaches that far, else c. */
   mode: (p) => Math.exp(Math.min(Math.log(p.a) + 1, Math.log(p.c))),
   parameterisations: [
@@ -347,7 +448,8 @@ export const logtriangular = logOf(triangular, {
   tex: {
     pdf: R`f(x)=\frac{g(\ln x)}{x},\ g=\text{triangular on }[\ln a,\ln b]\text{ with mode }\ln c`,
     cdf: R`F(x)=G(\ln x)`,
-    mean: R`\text{by numerical integration}`, variance: R`\text{by numerical integration}`,
+    mean: R`2c\left[\tfrac uw\varphi(-u)+\tfrac vw\varphi(v)\right],\ \varphi(z)=\frac{e^z-1-z}{z^2},\ u=\ln\frac ca,\ v=\ln\frac bc,\ w=u+v`,
+    variance: R`2c^2\left[\tfrac uw\varphi(-2u)+\tfrac vw\varphi(2v)\right]-\mu^2`,
   },
   scipy: 'no direct equivalent; ln X is triang(c=(ln c−ln a)/(ln b−ln a), loc=ln a, scale=ln b−ln a)',
 }, (p) => ({ a: Math.log(p.a), c: Math.log(p.c), b: Math.log(p.b) }));
@@ -410,7 +512,7 @@ export const dtriangular = {
   tex: {
     pdf: R`f(x)=\begin{cases}\frac{x-a}{(c-a)^2} & a\le x\le c\\[2pt] \frac{b-x}{(b-c)^2} & c<x\le b\end{cases}`,
     cdf: R`F(x)=\begin{cases}\frac{(x-a)^2}{2(c-a)^2} & x\le c\\[2pt] 1-\frac{(b-x)^2}{2(b-c)^2} & x>c\end{cases}`,
-    mean: R`\frac{a+4c+b}{6}`, variance: R`\text{by numerical integration}`,
+    mean: R`\frac{a+4c+b}{6}`, variance: R`\frac{(c-a)^2+(b-c)^2+(c-a)(b-c)}{18}`,
   },
   scipy: 'no equivalent (skbrnt’s dtriang)',
 };
@@ -421,6 +523,8 @@ export const logdtriangular = logOf(dtriangular, {
   params: [field('a', 'Minimum a', 'pos'), field('c', 'Mode c (of ln X)', 'pos'), field('b', 'Maximum b', 'pos')],
   defaults: { a: 0.1, c: 1, b: 100 },
   validate: (p) => (p.a > 0 ? dtriangular.validate(p) : 'The minimum must be above zero.'),
+  mean: (p) => logShapeMean(p, true),
+  variance: (p) => logShapeVariance(p, true),
   /* The rise peaks at e^(a'+1) or at c; just right of c the fall starts at
      1/((b'-c') c). The larger of the two. */
   mode: (p) => {
@@ -443,7 +547,8 @@ export const logdtriangular = logOf(dtriangular, {
   tex: {
     pdf: R`f(x)=\frac{g(\ln x)}{x},\ g=\text{double-triangular on }[\ln a,\ln b]\text{ with mode }\ln c`,
     cdf: R`F(x)=G(\ln x)`,
-    mean: R`\text{by numerical integration}`, variance: R`\text{by numerical integration}`,
+    mean: R`c\left[\varphi(-u)+\varphi(v)\right],\ \varphi(z)=\frac{e^z-1-z}{z^2},\ u=\ln\frac ca,\ v=\ln\frac bc`,
+    variance: R`c^2\left[\varphi(-2u)+\varphi(2v)\right]-\mu^2`,
   },
   scipy: 'no equivalent (skbrnt’s logdt)',
 }, (p) => ({ a: Math.log(p.a), c: Math.log(p.c), b: Math.log(p.b) }));
