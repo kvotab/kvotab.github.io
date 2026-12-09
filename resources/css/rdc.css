@@ -1,113 +1,34 @@
 :root {
-	--color-Alkali_metal :rgb(0, 128, 0); 	/* beige*/
-	--color-Alkaline_earth_metal :rgb(86, 0, 36);	/*red-brown*/
-	--color-Transition_metal:rgb(98, 50, 236);/*dark-brown*/
-	--color-Post__transition_metal:rgb(34, 119, 84);	/*dark-green*/
-	--color-Metalloid:rgb(148, 87, 0);	/*dark-green*/
-	--color-Reactive_nonmetal:rgb(0, 96, 240);	/*dark-green*/
-	--color-Noble_gas:rgb(255, 231, 235);	/*dark-green*/
-	--color-Lanthanide:rgb(0, 51, 85);	/*dark-green*/
-	--color-Actinide:rgb(199, 50, 0);	/*dark-green*/
-	--color-Unknown_properties:rgb(111, 103, 79);	/*dark-green*/
-    --code-color: darkred;
-    --code-bg-color: #aaaaaa;
-    --code-font-size: 14px;
-    --code-line-height: 1.4;
-    --scroll-bar-color: #c5c5c5;
-    --scroll-bar-bg-color: #f6f6f6;
+	--scroll-bar-color: #c5c5c5;
+	--scroll-bar-bg-color: #f6f6f6;
 }
 
 [data-theme="dark"] {
-    --bg-primary: #151a20;
-    --code-color: #f0a0a0;
-    --code-bg-color: #151a20;
-    --scroll-bar-color: #3a434d;
-    --scroll-bar-bg-color: #151a20;
+	--scroll-bar-color: #3a434d;
+	--scroll-bar-bg-color: #151a20;
 }
 
-/* jstree dark mode overrides */
-[data-theme="dark"] .jstree-default .jstree-hovered,
-[data-theme="dark"] .jstree-default .jstree-context {
-    background: #232a33;
-    box-shadow: inset 0 0 1px #3a434d;
-}
-[data-theme="dark"] .jstree-default .jstree-clicked {
-    background: #2c343d;
-    box-shadow: inset 0 0 1px #4a5562;
-}
-[data-theme="dark"] .jstree-default .jstree-wholerow-hovered {
-    background: #232a33;
-}
-[data-theme="dark"] .jstree-default .jstree-wholerow-clicked {
-    background: #2c343d;
-    background-image: none;
-}
-[data-theme="dark"] .jstree-default.jstree-checkbox-no-clicked .jstree-clicked.jstree-hovered,
-[data-theme="dark"] .jstree-default.jstree-checkbox-no-clicked > .jstree-wholerow-ul .jstree-wholerow-clicked.jstree-wholerow-hovered {
-    background: #232a33;
-}
-[data-theme="dark"] .jstree-default .jstree-anchor {
-    color: var(--text-primary);
-}
 
-/* jQuery UI dialog dark mode overrides */
-[data-theme="dark"] .ui-widget.ui-widget-content {
-    border-color: #3a434d;
-}
+/* jQuery UI in the dark theme: the search's suggestions. The chart window
+   draws its own (THE CHART WINDOW). */
 [data-theme="dark"] .ui-widget-content {
-    background: var(--bg-surface);
-    color: var(--text-primary);
-    border-color: #3a434d;
-}
-[data-theme="dark"] .ui-widget-header {
-    background: #090b0e;
-    color: #f3b87b;
-    border-color: #3a434d;
-}
-[data-theme="dark"] .ui-state-default,
-[data-theme="dark"] .ui-widget-content .ui-state-default,
-[data-theme="dark"] .ui-widget-header .ui-state-default {
-    background: #151a20;
-    color: var(--text-primary);
-    border-color: #3a434d;
+	background: var(--bg-surface);
+	color: var(--text-primary);
+	border-color: #3a434d;
 }
 [data-theme="dark"] .ui-state-active,
-[data-theme="dark"] .ui-widget-content .ui-state-active,
-[data-theme="dark"] .ui-widget-header .ui-state-active {
-    background: var(--bg-surface);
-    color: var(--text-primary);
-    border-color: #3a434d;
+[data-theme="dark"] .ui-widget-content .ui-state-active {
+	background: var(--bg-surface);
+	color: var(--text-primary);
+	border-color: #3a434d;
 }
-[data-theme="dark"] .ui-dialog {
-    border-color: #3a434d;
-    box-shadow: 0 5px 15px rgba(0, 0, 0, 0.5);
-}
-[data-theme="dark"] #chartdialog {
-    background-color: var(--bg-surface);
-}
-[data-theme="dark"] .js-plotly-plot .plotly .modebar-btn path {
-    fill: #b0b9c3;
-}
-[data-theme="dark"] .js-plotly-plot .plotly .modebar-btn:hover path {
-    fill: #f3b87b;
-}
-/* Autocomplete dropdown dark mode */
 [data-theme="dark"] .ui-autocomplete {
-    background-color: var(--bg-surface);
-    border-color: #3a434d;
-    box-shadow: 0 5px 10px rgba(0, 0, 0, 0.5);
-}
-[data-theme="dark"] .ui-autocomplete .ui-menu-item a {
-    color: var(--text-primary);
-}
-[data-theme="dark"] .ui-autocomplete .ui-menu-item a.ui-state-focus,
-[data-theme="dark"] .ui-autocomplete .ui-menu-item a.ui-state-hover {
-    background: #232a33;
-    color: #f3b87b;
-    border-color: #3a434d;
+	background-color: var(--bg-surface);
+	border-color: #3a434d;
+	box-shadow: 0 5px 10px rgba(0, 0, 0, 0.5);
 }
 [data-theme="dark"] .ui-autocomplete-category {
-    color: #f3b87b;
+	color: #f3b87b;
 }
 /* Element icon sizing for jstree data-URI icons */
 #tree .jstree-themeicon-custom {
@@ -124,92 +45,6 @@
 	margin-top: 0px;
 	margin-left: 4px;
 }
-#tree .isotope
-{
-    background-image: url("isotope.svg")!important;
-    background-position: 0!important;
-    background-size: 16px;
-	margin-top: 0px;
-	margin-left: 4px;
-}
-/* you can set the disabled style how you like on the text/icon */
-			.cxtmenu-disabled {
-				opacity: 0.333;
-			}
-.Alkali_metal 
-{
-	background-color: rgba(0, 128, 0, 0.3);
-	border-color: rgb(0, 128, 0);
-}
-.Alkaline_earth_metal 
-{
-	background-color: rgba(86, 0, 36, 0.3);
-	border-color: rgb(86, 0, 36);
-}
-.Transition_metal
-{
-	background-color: rgba(98, 50, 236, 0.3);
-	border-color: rgb(98, 50, 236);
-}
- .Post__transition_metal
-{
-	background-color: rgba(34, 119, 84, 0.3);
-	border-color: rgb(34, 119, 84);
-}
- .Metalloid
-{
-	background-color: rgba(148, 87, 0, 0.3);
-	border-color: rgb(148, 87, 0);
-}
-.Reactive_nonmetal
-{
-	background-color: rgba(0, 96, 240, 0.3);
-	border-color: rgb(0, 96, 240);
-}
-.Noble_gas
-{
-	background-color: rgba(255, 231, 235, 0.3);
-	border-color: rgb(255, 231, 235);
-}
-.Lanthanide
-{
-	background-color: rgba(0, 51, 85, 0.3);
-	border-color: rgb(0, 51, 85);
-}
-.Actinide
-{
-	background-color: rgba(199, 50, 0, 0.3);
-	border-color: rgb(199, 50, 0);
-}
-.Unknown_properties
-{
-	background-color: rgba(111, 103, 79, 0.3);
-	border-color: rgb(111, 103, 79);
-}
-/*
-  The chart toolbar used to be nudged 80px left and 8px down by hand. The bar
-  is positioned properly now — top from the settings bar's measured height,
-  right from the panel edge — and the nudge only pushed it off the left edge
-  once the window could be made narrow.
-*/
-#chartdialog { 
-	position: relative;
-	top:0;
-	left:0;
-	background-position: top left; 
-	background-color: var(--bg-surface, rgb(253,254,255)); 
-	border-color: var(--border-color, #bbb); 
-	border-radius:10px;
-	border:0;
-	padding:0px;
-	padding-top:50px;
-	padding-bottom:5px;
-}
-	.ui-dialog { 
-	border-color: #eee; 
-	border-width: 1px;
-	box-shadow: 0 5px 10px rgba(0, 0, 0, 0.2);
-}
 .ui-autocomplete-category {
     font-weight: bold;
     padding: .2em .4em;
@@ -220,18 +55,6 @@
 .ui-menu-item{
 	padding: .1em .8em;
     margin: .8em 0 .2em;
-}
-.ui-menu-item a {
-    color: var(--text-primary, #333);
-    text-decoration: none;
-    display: block;
-    padding: .2em .4em;
-}
-.ui-menu-item a.ui-state-focus,
-.ui-menu-item a.ui-state-hover {
-    background: var(--color-kvot-primary, #e0e0e0);
-    color: var(--color-kvot-bright, #000);
-    border-color: var(--border-color, #ccc);
 }
 
 .ui-autocomplete {
@@ -244,22 +67,6 @@
     border: 1px solid var(--border-color, rgba(0, 0, 0, 0.15));
     box-shadow: 0 5px 10px rgba(0, 0, 0, 0.2);
 }
-  /* IE 6 doesn't support max-height
-   * we use height instead, but this forces the menu to always be this tall
-   */
-* html .ui-autocomplete {
-    height: 200px;
-}
-/*
-  The chart settings bar had two sets of rules: this one, from before it was
-  redesigned, and the current one in rdc.html. This one won — .settings
-  #timeinput outranks .chart-control — so the controls stayed 22px tall at
-  16px text, the number field kept no border at all while the selects had one,
-  and .settings' own text-align centred every label over a left-aligned
-  control. Removed; the styling that was meant to be in force now is.
-
-  .inputdiv and #rnsettings went with it. No page has used either.
-*/
 /* The search, at the start of the bar under the header (.rdc-databar): a
    field of the bar's, as wide as a name and its suggestions want. */
 #search-input{
@@ -285,67 +92,16 @@
 	background-color: var(--bg-primary, #ffffff);
 	transition: left .18s ease, width .18s ease;
 }
-        .custom-menu-item {
-	display: block;
-	padding: 3px 20px;
-	clear: both;
-	font-weight: normal;
-	line-height: 20px;
-	color: var(--text-primary, #333333);
-	white-space: nowrap;
-	text-decoration: none;
-      }                       
-
-      .custom-context-menu {
-	position: absolute;
-	top: 100%;
-	left: 0;
-	z-index: 1000;
-	display: none;
-	float: left;
-	min-width: 160px;
-	padding: 5px 0;
-	margin: 2px 0 0;
-	list-style: none;
-	background-color: var(--bg-surface, #ffffff);
-	border: 1px solid var(--border-color, rgba(0, 0, 0, 0.2));
-	font-family: var(--font-sans);
-	font-size: 14px;
-	/*border-right-width: 2px;*/
-	/*border-bottom-width: 2px;*/
-	-webkit-border-radius: 6px;
-	-moz-border-radius: 6px;
-	border-radius: 6px;
-	-webkit-box-shadow: 0 5px 10px var(--shadow-color, rgba(0, 0, 0, 0.2));
-	-moz-box-shadow: 0 5px 10px var(--shadow-color, rgba(0, 0, 0, 0.2));
-	box-shadow: 0 5px 10px var(--shadow-color, rgba(0, 0, 0, 0.2));
-	-webkit-background-clip: padding-box;
-	-moz-background-clip: padding;
-	background-clip: padding-box;
-	text-align:left;       
- 
-      }  
 body{
 	margin:0;
 	background: var(--bg-primary);
 	color: var(--text-primary);
-}
-table  {
-	border-spacing:0px;
-	border-collapse: collapse;
-	width:100%;
-}
-td, tr {
-	  padding: 0;
-	width:1;
 }
 a, a:hover, a:focus, a:active {
      text-decoration: none;
      color: inherit;
  }
 html { 
-	/*font-family: var(--font-sans);
-	font-size: 14px;*/
 	margin:0; 
 	padding:0; 
 	color: var(--text-primary);
@@ -355,45 +111,6 @@ h1 {
 	font-size:1.3em;
 	color: var(--text-primary); 
 }
-.demo1 { 
-	overflow:auto; 
-	border:0px solid silver; 
-	min-height:100px; 
-    overflow-y:hidden;
-    overflow-x:hidden;	
-}
-.no_checkbox>i.jstree-checkbox	{ 
-	display:none;
-}
-/*
-header {
-	display: grid;
-	grid-template-columns:  12em auto 165px;
-	position: fixed;
-	top: 0;
-	right: 0;
-	left: 0;
-	border: #004285 solid 0px;
-	background: #352921; //RGB(15,76,129);//#004285;
-     color: #f3b87b;
-	text-align: center;
-	height: 55px;
-	z-index:2;
-}
- header .logo {
-     margin-left: 10px;
-     margin-top: 5px;
-     text-align: left;
-     height: 40px;
-     transition: all 1s;
-     transform-origin: 50% 50%;
-}
- header .logo:hover {
-     fill: #bb6c5d;
-     transform: scale(1.05);
-}
- 
-*/
 
 /*
   The element list is a panel that can be put away. Its width lives in a custom
@@ -420,6 +137,7 @@ nav {
 }
 #tree {
 	flex: 1 1 auto;
+	min-height: 100px;
 	overflow-y: auto;
 	overflow-x: hidden;
 }
@@ -701,6 +419,23 @@ body.rdc-dropping .rdc-drop {
 	color: var(--color-kvot-accent);
 }
 
+/* What went wrong (showUserError in rdc-page.js): a line over the top of
+   the page until the next thing that works. */
+.rdc-status {
+	position: fixed;
+	z-index: 10000;
+	left: 50%;
+	top: 1rem;
+	transform: translateX(-50%);
+	max-width: min(720px, 90vw);
+	padding: .75rem 1rem;
+	border-radius: .35rem;
+	background: #7a1f1f;
+	color: #fff;
+	box-shadow: 0 2px 10px rgba(0, 0, 0, .3);
+}
+
+
 /* The reopen control, shown only while the panel is away. */
 .tree-show {
 	display: none;
@@ -717,6 +452,296 @@ body.tree-collapsed .tree-show {
 	background: var(--bg-secondary);
 	box-shadow: 0 2px 10px rgba(0, 0, 0, .35);
 }
+
+/* ==========================================================================
+   THE CHART WINDOW
+   ========================================================================== */
+/*
+  jQuery UI's dialog, made by rdc-chart.js with the class rdc-chart-window: a
+  frame with round corners, a light title bar and the chart under it, and
+  dark in the dark theme. Most of it is important: jQuery UI's theme, and the
+  sizes it writes onto the elements, would win otherwise.
+*/
+.rdc-chart-window.ui-dialog {
+	box-sizing: border-box !important;
+	padding: 0 !important;
+	overflow: hidden !important;
+	border: 1px solid #ccd3da !important;
+	border-radius: 14px !important;
+	background: #fff !important;
+	background-clip: padding-box !important;
+	box-shadow: 0 16px 44px rgba(13, 16, 21, .20), 0 2px 8px rgba(13, 16, 21, .10) !important;
+}
+.rdc-chart-window .ui-dialog-titlebar {
+	display: flex;
+	align-items: center;
+	box-sizing: border-box !important;
+	width: 100% !important;
+	min-height: 44px !important;
+	margin: 0 !important;
+	padding: 0 48px 0 17px !important;
+	border: 0 !important;
+	border-bottom: 1px solid #dbe0e6 !important;
+	border-radius: 13px 13px 0 0 !important;
+	background: linear-gradient(180deg, #f8f9fb 0%, #f2f4f6 100%) !important;
+	color: #1f252d !important;
+}
+.rdc-chart-window .ui-dialog-title {
+	overflow: visible !important;
+	padding-left: 0 !important;
+	color: #1f252d !important;
+	font-size: 14px !important;
+	font-weight: 700 !important;
+	letter-spacing: .015em;
+	white-space: nowrap;
+}
+.rdc-chart-window .ui-dialog-titlebar-close {
+	top: 50% !important;
+	right: 11px !important;
+	width: 29px !important;
+	height: 29px !important;
+	margin-top: -15px !important;
+	border: 1px solid #cdd4db !important;
+	border-radius: 8px !important;
+	background: #fff !important;
+	color: #4a5360 !important;
+	box-shadow: 0 1px 2px rgba(19, 23, 28, .06);
+}
+.rdc-chart-window .ui-dialog-titlebar-close:hover,
+.rdc-chart-window .ui-dialog-titlebar-close:focus-visible {
+	border-color: #9aa3ad !important;
+	background: #eef1f4 !important;
+}
+.rdc-chart-window .ui-dialog-content {
+	box-sizing: border-box !important;
+	width: 100% !important;
+	margin: 0 !important;
+	padding: 0 !important;
+	border: 0 !important;
+	border-radius: 0 0 13px 13px !important;
+	background: #fff !important;
+}
+html[data-theme="dark"] .rdc-chart-window.ui-dialog {
+	border-color: #38424d !important;
+	background: #151a20 !important;
+	box-shadow: 0 18px 48px rgba(0, 0, 0, .52) !important;
+}
+html[data-theme="dark"] .rdc-chart-window .ui-dialog-titlebar {
+	border-bottom-color: #333c46 !important;
+	background: linear-gradient(180deg, #232a33 0%, #1c2229 100%) !important;
+	color: #e4e8ec !important;
+}
+html[data-theme="dark"] .rdc-chart-window .ui-dialog-title {
+	color: #e4e8ec !important;
+}
+html[data-theme="dark"] .rdc-chart-window .ui-dialog-titlebar-close {
+	border-color: #3f4954 !important;
+	background: #12161b !important;
+	color: #e4e8ec !important;
+}
+html[data-theme="dark"] .rdc-chart-window .ui-dialog-content {
+	background: #151a20 !important;
+}
+
+/* The chart's panel. Its settings are laid out by the window's width, not
+   the screen's: a container (chartpanel) for the queries below. */
+#chartdialog {
+	position: relative !important;
+	box-sizing: border-box;
+	min-width: 300px;
+	min-height: 310px;
+	overflow: hidden !important;
+	color: var(--text-primary);
+	container: chartpanel / inline-size;
+}
+
+/*
+  The chart settings bar, drawn from the site's own theme variables rather
+  than a palette of its own, so the bar belongs to the same page as
+  everything around it.
+
+  Every selector is scoped to #chartdialog because jQuery UI's base theme
+  carries `.ui-widget input, .ui-widget select { font-size: 1em }`, which
+  outranks a lone class and was holding every control at the document's
+  16px.
+*/
+#chartdialog .settings {
+	position: absolute;
+	top: 0;
+	left: 0;
+	right: 0;
+	z-index: 20;
+	display: grid;
+	grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) auto;
+	gap: 14px;
+	align-items: end;
+	box-sizing: border-box;
+	width: 100%;
+	padding: 12px 14px;
+	/* The panel's own centring used to land on every label. */
+	text-align: left;
+	border-bottom: 1px solid var(--border-color);
+	background: var(--bg-surface);
+	box-shadow: 0 3px 8px var(--shadow-color);
+}
+#chartdialog .chart-field {
+	min-width: 0;
+}
+#chartdialog .chart-label {
+	display: block;
+	margin: 0 0 5px 1px;
+	color: var(--text-muted);
+	font-size: 11px;
+	font-weight: 700;
+	letter-spacing: .06em;
+	line-height: 1.2;
+	text-transform: uppercase;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+#chartdialog .chart-control {
+	box-sizing: border-box;
+	width: 100%;
+	height: 34px;
+	margin: 0;
+	padding: 0 9px;
+	border: 1px solid var(--input-border);
+	border-radius: 8px;
+	background: var(--input-bg);
+	color: var(--input-text);
+	font: inherit;
+	font-size: 13px;
+	line-height: normal;
+	transition: border-color .15s, box-shadow .15s;
+}
+#chartdialog .chart-control:hover {
+	border-color: var(--text-muted);
+}
+#chartdialog .chart-control:focus {
+	border-color: var(--color-kvot-bright);
+	outline: 0;
+	box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-kvot-bright) 45%, transparent);
+}
+/* A number and its unit are one quantity, so they are drawn as one control:
+   the pair carries the outline and a hairline divides it. */
+#chartdialog .chart-time-row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+	box-sizing: border-box;
+	height: 34px;
+	border: 1px solid var(--input-border);
+	border-radius: 8px;
+	background: var(--input-bg);
+	transition: border-color .15s, box-shadow .15s;
+}
+#chartdialog .chart-time-row:hover {
+	border-color: var(--text-muted);
+}
+#chartdialog .chart-time-row:focus-within {
+	border-color: var(--color-kvot-bright);
+	box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-kvot-bright) 45%, transparent);
+}
+#chartdialog .chart-time-row .chart-control {
+	height: 100%;
+	border: 0;
+	border-radius: 0;
+	background: none;
+	box-shadow: none;
+}
+#chartdialog .chart-time-row .chart-control:hover,
+#chartdialog .chart-time-row .chart-control:focus {
+	box-shadow: none;
+}
+#chartdialog .chart-time-row #timeunit {
+	border-left: 1px solid var(--border-color);
+	border-radius: 0 7px 7px 0;
+}
+#chartdialog .chart-badge {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	box-sizing: border-box;
+	height: 34px;
+	padding: 0 11px;
+	border: 1px solid var(--border-color);
+	border-radius: 999px;
+	background: var(--bg-secondary);
+	color: var(--text-muted);
+	font-size: 10px;
+	font-weight: 650;
+	letter-spacing: .02em;
+	white-space: nowrap;
+}
+#chartdialog .chart-badge span {
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--color-kvot-bright);
+}
+/*
+  Container queries, not viewport ones: the settings sit in a window that is
+  510px wide on a 1400px desktop, so a viewport query never matched and three
+  columns were laid out in the room for two. The widths below are the
+  window's, measured against what the columns actually need: 220 + 210 + a
+  badge + gaps and padding is about 620.
+*/
+@container chartpanel (max-width: 620px) {
+	#chartdialog .settings { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+	#chartdialog .chart-badge { display: none; }
+}
+@container chartpanel (max-width: 400px) {
+	#chartdialog .settings { grid-template-columns: minmax(0, 1fr); }
+}
+
+/*
+  Plotly's toolbar, which rdc-chart.js keeps on show: in a row of its own at
+  the right, under the settings bar, whose height rdc-chart.js measures into
+  --chart-toolbar-top; it wraps when the window is narrow. Plotly offsets the
+  bar's container by the plot's left margin, so the bar's own right:6px would
+  be measured from there rather than from the panel: anchored to the panel,
+  it can be told how much room it has.
+*/
+#chartdialog .modebar-container {
+	display: flex !important;
+	left: 0 !important;
+	right: 0 !important;
+	width: auto !important;
+	pointer-events: auto !important;
+}
+#chartdialog .modebar {
+	display: flex !important;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	top: calc(var(--chart-toolbar-top, 96px) - 36px) !important;
+	right: 6px !important;
+	left: auto !important;
+	z-index: 50 !important;
+	max-width: calc(100% - 12px);
+	padding: 3px 4px !important;
+	border: 1px solid rgba(19, 23, 28, .18);
+	border-radius: 8px;
+	background: rgba(255, 255, 255, .92) !important;
+	box-shadow: 0 3px 10px rgba(19, 23, 28, .1);
+	pointer-events: auto !important;
+}
+#chartdialog .modebar-btn {
+	border-radius: 5px;
+}
+#chartdialog .modebar-btn:hover {
+	background: rgba(176, 104, 42, .12);
+}
+#chartdialog .modebar-btn path {
+	fill: #5d6773 !important;
+}
+html[data-theme="dark"] #chartdialog .modebar {
+	border-color: rgba(200, 210, 220, .16);
+	background: rgba(10, 13, 17, .9) !important;
+}
+html[data-theme="dark"] #chartdialog .modebar-btn path {
+	fill: #c5ccd4 !important;
+}
+
 
 /*
   jQuery UI hangs its resize handles off the outside of the frame — right: -5px
@@ -752,12 +777,6 @@ body.tree-collapsed .tree-show {
 	border-color: var(--color-kvot-bright);
 	background: var(--bg-secondary);
 	box-shadow: 0 2px 10px rgba(0, 0, 0, .35);
-}
-pre {
-    color: var(--code-color);
-    font-size: var(--code-font-size);
-    line-height: var(--code-line-height);
-    background-color: var(--code-bg-color);
 }
 ::-webkit-scrollbar-corner { background: rgba(0,0,0,0.5); }
 * {
@@ -862,6 +881,7 @@ pre {
 /* ── Element info panel table ────────────────────────────────────────────── */
 .element-info-table {
   font-size: 1em;
+  border-spacing: 0;
   border-collapse: collapse;
   width: 100%;
 }
@@ -884,32 +904,6 @@ pre {
 .elem-pt     { width: 230px; }
 .elem-info     { padding: 6px 0; }
 .elem-discovery { padding: 4px 0 8px; color: var(--text-secondary, #555); font-size: .95em; }
-/* The Modal information-window */
-.modal {
-	display: none;
-  display: none;
-	position: fixed;
-	z-index: 1000000;
-	padding-top: 40px;
-	left: 0;
-	top: 0;
-	width: 100%;  
-	height: calc(100% - 40px);
-	overflow: auto;
-	background-color: var(--overlay-bg, rgba(0, 0, 0, 0.4));
-}
-
-.modal-content {
-	background-color: var(--modal-bg, #fefefe);
-	margin: auto;
-	padding: 20px;
-	padding-top: 70px;
-	border: 1px solid var(--border-color, #888);
-	border-radius: 10px;
-	box-shadow: 3px 3px 10px var(--shadow-color, rgba(0, 0, 0, .2));
-	width: 80%;
-	color: var(--text-primary);
-}
 
 /* The Close Button */
 .close {
@@ -926,10 +920,16 @@ pre {
 	text-decoration: none;
 	cursor: pointer;
 }
-th {
-  text-align:right;
-  vertical-align: top;
-  padding-right: 10px;
+.help-close-button {
+	float: right;
+	border: 0;
+	background: transparent;
+	font-size: 1.8rem;
+	cursor: pointer;
+}
+.help-close-button:focus-visible {
+	outline: 2px solid currentColor;
+	outline-offset: 2px;
 }
 .modal-top {
 	border-radius: 8px 8px 0px 0px;
@@ -942,6 +942,42 @@ th {
 	margin-top: -70px;
 	border-bottom: solid 1px;     
 }
+/* The help, a modal <dialog> (rdc-page.js): the box and its scrolling
+   content, the top strip with the close button. */
+.help-dialog {
+	box-sizing: border-box;
+	width: min(900px, 90vw);
+	max-width: min(900px, 90vw);
+	height: auto;
+	max-height: 85vh;
+	margin: auto;
+	padding: 0;
+	border: 0;
+	overflow: hidden;
+	background: transparent;
+	color: inherit;
+}
+.help-dialog[open] {
+	display: block;
+}
+.help-dialog::backdrop {
+	background: rgba(0, 0, 0, .55);
+}
+.help-dialog .modal-content {
+	box-sizing: border-box;
+	width: 100%;
+	max-height: 85vh;
+	margin: 0;
+	padding: 20px;
+	padding-top: 70px;
+	overflow: auto;
+	border: 1px solid var(--border-color, #888);
+	border-radius: 10px;
+	background-color: var(--modal-bg, #fefefe);
+	box-shadow: 3px 3px 10px var(--shadow-color, rgba(0, 0, 0, .2));
+	color: var(--text-primary);
+}
+
 
 
   #info {
@@ -1020,61 +1056,13 @@ th {
 @media (pointer: coarse) {
   .info-close { width: 38px; height: 38px; }
 }
-#info.Alkali_metal {
-  background-color: color-mix(in srgb, rgb(0, 128, 0) 30%, var(--bg-primary));
-  border-color: rgb(0, 128, 0);
+/* The element's colour, which rdc-tree.js sets as --element-colour by the
+   element's type (the colours of the list's icons): the border, and a tint
+   of it behind the text. */
+#info {
+  background-color: color-mix(in srgb, var(--element-colour) 30%, var(--bg-primary));
+  border-color: var(--element-colour);
 }
-#info.Alkaline_earth_metal {
-  background-color: color-mix(in srgb, rgb(86, 0, 36) 30%, var(--bg-primary));
-  border-color: rgb(86, 0, 36);
-}
-#info.Transition_metal {
-  background-color: color-mix(in srgb, rgb(98, 50, 236) 30%, var(--bg-primary));
-  border-color: rgb(98, 50, 236);
-}
-#info.Post__transition_metal {
-  background-color: color-mix(in srgb, rgb(34, 119, 84) 30%, var(--bg-primary));
-  border-color: rgb(34, 119, 84);
-}
-#info.Metalloid {
-  background-color: color-mix(in srgb, rgb(148, 87, 0) 30%, var(--bg-primary));
-  border-color: rgb(148, 87, 0);
-}
-#info.Reactive_nonmetal {
-  background-color: color-mix(in srgb, rgb(0, 96, 240) 30%, var(--bg-primary));
-  border-color: rgb(0, 96, 240);
-}
-#info.Noble_gas {
-  background-color: color-mix(in srgb, rgb(255, 231, 235) 30%, var(--bg-primary));
-  border-color: rgb(255, 231, 235);
-}
-#info.Lanthanide {
-  background-color: color-mix(in srgb, rgb(0, 51, 85) 30%, var(--bg-primary));
-  border-color: rgb(0, 51, 85);
-}
-#info.Actinide {
-  background-color: color-mix(in srgb, rgb(199, 50, 0) 30%, var(--bg-primary));
-  border-color: rgb(199, 50, 0);
-}
-#info.Unknown_properties {
-  background-color: color-mix(in srgb, rgb(111, 103, 79) 30%, var(--bg-primary));
-  border-color: rgb(111, 103, 79);
-}
-/*
-#periodic_table > rect:hover {
-  fill: rgb(122, 113, 113);
-}
-.pt {
-  background-image: url("data:image/svg+xml;utf8,<svg fill='%23999999' version='1.1' id='periodic_table' xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' x='0px' y='0px' viewBox='.9 .9 18.1 10.1' style='enable-background:new 0 0 118 118;' xml:space='preserve'>	<rect fill='red' title='H' x='1' y='1' width='.90' height='.90' />	<rect x='18' y='1' width='.90' height='.90' />	<rect x='1' y='2' width='.90' height='.90' />	<rect x='2' y='2' width='.90' height='.90' />	<rect x='13' y='2' width='.90' height='.90' />	<rect x='14' y='2' width='.90' height='.90' />	<rect x='15' y='2' width='.90' height='.90' />	<rect x='16' y='2' width='.90' height='.90' />	<rect x='17' y='2' width='.90' height='.90' />	<rect x='18' y='2' width='.90' height='.90' />	<rect x='1' y='3' width='.90' height='.90' />	<rect x='2' y='3' width='.90' height='.90' />	<rect x='13' y='3' width='.90' height='.90' />	<rect x='14' y='3' width='.90' height='.90' />	<rect x='15' y='3' width='.90' height='.90' />	<rect x='16' y='3' width='.90' height='.90' />	<rect x='17' y='3' width='.90' height='.90' />	<rect x='18' y='3' width='.90' height='.90' />		<rect x='1' y='4' width='.90' height='.90' />	<rect x='2' y='4' width='.90' height='.90' />	<rect x='3' y='4' width='.90' height='.90' />	<rect x='4' y='4' width='.90' height='.90' />	<rect x='5' y='4' width='.90' height='.90' />	<rect x='6' y='4' width='.90' height='.90' />	<rect x='7' y='4' width='.90' height='.90' />	<rect x='8' y='4' width='.90' height='.90' />	<rect x='9' y='4' width='.90' height='.90' />	<rect x='10' y='4' width='.90' height='.90' />	<rect x='11' y='4' width='.90' height='.90' />	<rect x='12' y='4' width='.90' height='.90' />	<rect x='13' y='4' width='.90' height='.90' />	<rect x='14' y='4' width='.90' height='.90' />	<rect x='15' y='4' width='.90' height='.90' />	<rect x='16' y='4' width='.90' height='.90' />	<rect x='17' y='4' width='.90' height='.90' />	<rect x='18' y='4' width='.90' height='.90' />	<rect x='1' y='5' width='.90' height='.90' />	<rect x='2' y='5' width='.90' height='.90' />	<rect x='3' y='5' width='.90' height='.90' />	<rect x='4' y='5' width='.90' height='.90' />	<rect x='5' y='5' width='.90' height='.90' />	<rect x='6' y='5' width='.90' height='.90' />	<rect x='7' y='5' width='.90' height='.90' />	<rect x='8' y='5' width='.90' height='.90' />	<rect x='9' y='5' width='.90' height='.90' />	<rect x='10' y='5' width='.90' height='.90' />	<rect x='11' y='5' width='.90' height='.90' />	<rect x='12' y='5' width='.90' height='.90' />	<rect x='13' y='5' width='.90' height='.90' />	<rect x='14' y='5' width='.90' height='.90' />	<rect x='15' y='5' width='.90' height='.90' />	<rect x='16' y='5' width='.90' height='.90' />	<rect x='17' y='5' width='.90' height='.90' />	<rect x='18' y='5' width='.90' height='.90' />	<rect x='1' y='6' width='.90' height='.90' />	<rect x='2' y='6' width='.90' height='.90' />	<rect x='3' y='6' width='.90' height='.90' />	<rect x='4' y='6' width='.90' height='.90' />	<rect x='5' y='6' width='.90' height='.90' />	<rect x='6' y='6' width='.90' height='.90' />	<rect x='7' y='6' width='.90' height='.90' />	<rect x='8' y='6' width='.90' height='.90' />	<rect x='9' y='6' width='.90' height='.90' />	<rect x='10' y='6' width='.90' height='.90' />	<rect x='11' y='6' width='.90' height='.90' />	<rect x='12' y='6' width='.90' height='.90' />	<rect x='13' y='6' width='.90' height='.90' />	<rect x='14' y='6' width='.90' height='.90' />	<rect x='15' y='6' width='.90' height='.90' />	<rect x='16' y='6' width='.90' height='.90' />	<rect x='17' y='6' width='.90' height='.90' />	<rect x='18' y='6' width='.90' height='.90' />	<rect x='1' y='7' width='.90' height='.90' />	<rect x='2' y='7' width='.90' height='.90' />	<rect x='3' y='7' width='.90' height='.90' />	<rect x='4' y='7' width='.90' height='.90' />	<rect x='5' y='7' width='.90' height='.90' />	<rect x='6' y='7' width='.90' height='.90' />	<rect x='7' y='7' width='.90' height='.90' />	<rect x='8' y='7' width='.90' height='.90' />	<rect x='9' y='7' width='.90' height='.90' />	<rect x='10' y='7' width='.90' height='.90' />	<rect x='11' y='7' width='.90' height='.90' />	<rect x='12' y='7' width='.90' height='.90' />	<rect x='13' y='7' width='.90' height='.90' />	<rect x='14' y='7' width='.90' height='.90' />	<rect x='15' y='7' width='.90' height='.90' />	<rect x='16' y='7' width='.90' height='.90' />	<rect x='17' y='7' width='.90' height='.90' />	<rect x='18' y='7' width='.90' height='.90' />	<rect x='4' y='9' width='.90' height='.90' />	<rect x='5' y='9' width='.90' height='.90' />	<rect x='6' y='9' width='.90' height='.90' />	<rect x='7' y='9' width='.90' height='.90' />	<rect x='8' y='9' width='.90' height='.90' />	<rect x='9' y='9' width='.90' height='.90' />	<rect x='10' y='9' width='.90' height='.90' />	<rect x='11' y='9' width='.90' height='.90' />	<rect x='12' y='9' width='.90' height='.90' />	<rect x='13' y='9' width='.90' height='.90' /><rect x='14' y='9' width='.90' height='.90' />	<rect x='15' y='9' width='.90' height='.90' />	<rect x='16' y='9' width='.90' height='.90' />	<rect x='17' y='9' width='.90' height='.90' />	<rect x='18' y='9' width='.90' height='.90' />	<rect x='4' y='10' width='.90' height='.90' /><rect x='5' y='10' width='.90' height='.90' />	<rect x='6' y='10' width='.90' height='.90' />	<rect x='7' y='10' width='.90' height='.90' />	<rect x='8' y='10' width='.90' height='.90' />	<rect x='9' y='10' width='.90' height='.90' />	<rect x='10' y='10' width='.90' height='.90' />	<rect x='11' y='10' width='.90' height='.90' />	<rect x='12' y='10' width='.90' height='.90' />	<rect x='13' y='10' width='.90' height='.90' />	<rect x='14' y='10' width='.90' height='.90' />	<rect x='15' y='10' width='.90' height='.90' />	<rect x='16' y='10' width='.90' height='.90' /> <rect x='17' y='10' width='.90' height='.90' /> <rect x='18' y='10' width='.90' height='.90' />  </svg>");
-  background-position-x: left;
-  background-size: contain;
-  background-repeat: no-repeat;
-  background-position-y: center;
-}
-.pt #periodic_table > rect:nth-child(3) {
-  fill: yellow;
-}
-*/
 .liquid {
   padding-left: 1.3em;
   background-image: url("data:image/svg+xml;utf8,<svg fill='%23999999' version='1.1' xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='800px' height='800px' viewBox='0 0 453.2 453.2' xml:space='preserve' > <path d='M444.253,357.348l-3.048-5.395c-11.455-20.388-38.23-68.089-65.894-108.795c-9.295-13.645-18.637-26.378-27.114-37.916 c-13.533-18.45-30.372-41.383-30.535-48.191c1.016-29.917,0.314-100.68,0.081-122.563h17.668V3.485H112.034v31.002h23.424 c-0.263,21.872-0.946,92.623,0.082,122.517c-0.181,6.843-17.014,29.788-30.565,48.238c-8.443,11.549-17.791,24.283-27.091,37.916 c-27.657,40.707-54.444,88.408-65.899,108.795l-3.048,5.395c-11.794,20.809-11.911,49.196-0.374,69.035 c8.77,15.041,22.84,23.332,39.58,23.332l0,0H405.03h0.035c16.722,0,30.793-8.291,39.562-23.332 C456.176,406.544,456.059,378.156,444.253,357.348z M422.441,413.457c-4.087,7.041-9.938,10.603-17.411,10.603H48.143 c-7.427,0-13.283-3.55-17.387-10.603c-6.959-11.934-6.744-30.629,0.531-43.451l3.071-5.512 c11.274-20.061,37.688-67.096,64.785-106.88c9.073-13.405,18.233-25.876,26.56-37.198c23.646-32.252,35.977-49.744,35.498-64.235 c-0.934-26.63-0.432-88.53-0.146-115.271h131.117c0.257,26.74,0.782,88.641-0.129,115.271 c-0.514,14.491,11.817,31.972,35.487,64.235c8.29,11.321,17.469,23.804,26.564,37.198c27.057,39.784,53.47,86.819,64.762,106.88 l3.06,5.512C429.202,382.828,429.413,401.534,422.441,413.457z'/>   <path d='M405.416,360.162c-6.737-11.957-22.479-40.018-38.756-63.932c-4.157-6.154-8.279-11.829-12.249-17.271 c0,0-20.634,8.536-84.204,10.661c-63.582,2.148-74.308,18.193-110.092,14.993c-35.79-3.223-61.293-25.654-61.293-25.654 c-3.959,5.441-8.086,11.116-12.25,17.271c-16.26,23.914-32.042,51.975-38.75,63.932l-1.781,3.188 c-6.924,12.238-7.006,28.913-0.216,40.59c5.179,8.828,13.417,13.697,23.255,13.697h22.385h82.913h104.492h83.433h21.872 c9.832,0,18.1-4.869,23.272-13.697c6.749-11.677,6.702-28.352-0.234-40.59L405.416,360.162z M112.788,364.027 c-11.729,0-21.276-9.505-21.276-21.252c0-11.748,9.546-21.252,21.276-21.252s21.246,9.504,21.246,21.252 C134.034,354.499,124.517,364.027,112.788,364.027z M136.416,400.46c-4.198,0-7.608-3.397-7.608-7.613 c0-4.192,3.41-7.591,7.608-7.591c4.18,0,7.602,3.398,7.602,7.591C144.018,397.062,140.596,400.46,136.416,400.46z  M203.314,352.443c-7.088,0-12.804-5.744-12.804-12.844c0-7.054,5.728-12.822,12.804-12.822c7.065,0,12.822,5.769,12.822,12.822 C216.136,346.688,210.379,352.443,203.314,352.443z M254.839,395.299c-5.547,0-10.03-4.508-10.03-10.043 c0-5.546,4.483-10.029,10.03-10.029s10.065,4.483,10.065,10.029C264.893,390.791,260.375,395.299,254.839,395.299z  M319.368,376.113c-12.635,0-22.888-10.264-22.888-22.922c0-12.635,10.253-22.91,22.888-22.91 c12.704,0,22.934,10.275,22.934,22.91C342.301,365.85,332.072,376.113,319.368,376.113z M343.025,400.46 c-4.192,0-7.602-3.397-7.602-7.613c0-4.192,3.409-7.591,7.602-7.591c4.204,0,7.602,3.398,7.602,7.591 C350.615,397.062,347.217,400.46,343.025,400.46z'/> </svg>");
@@ -1359,8 +1347,7 @@ th {
   #tree .jstree-open > .jstree-anchor > .jstree-themeicon-custom {
     background-size: 30px !important;
   }
-  #tree .radioisotope,
-  #tree .isotope {
+  #tree .radioisotope {
     background-size: 22px;
   }
 
@@ -1470,11 +1457,10 @@ th {
     jQuery UI writes the size and position it computed straight onto the
     element, so every one of these has to be !important to get past it — an
     important rule in a stylesheet outranks an inline one that is not. The
-    third class is there for the same reason: the page's own
-    .rdc-chart-window.ui-dialog rule is important too and comes later in the
-    cascade, and without outranking it the sheet keeps that rule's 14px
-    corners and shows the page through them. z-index clears the header, which
-    is fixed at 10000 and would otherwise paint over the title bar.
+    third class outranks the window's own .rdc-chart-window.ui-dialog rule,
+    which is important too, and would keep its 14px corners and show the page
+    through them. z-index clears the header, which is fixed at 10000 and
+    would otherwise paint over the title bar.
   */
   .rdc-chart-window.ui-dialog.ui-widget {
     position: fixed !important;
@@ -1490,7 +1476,6 @@ th {
     border-radius: 0 !important;
   }
   .rdc-chart-window .ui-dialog-titlebar {
-    border-radius: 0 !important;
     /* Nothing to drag it to. */
     cursor: default;
   }

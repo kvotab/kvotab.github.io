@@ -29,6 +29,7 @@
   const CH = KVOT_ENSDF_CHAIN;
   const SRC = KVOT_ENSDF_SOURCES;
   const IDB = SRC.IDB;
+  const MENU = KVOT_ENSDF_MENU;
   const $ = (id) => document.getElementById(id);
   const esc = (s) => kvotEscapeHtml(s);
   const STORAGE_KEY = 'kvot-ensdf-v1';
@@ -192,66 +193,36 @@
     status(`Reading ${names}…`);
     const t0 = performance.now();
     /* Kept for next time, if the browser lets us. */
-    const { src, key, stored } = await SRC.read(files, rec, (p) => status(`Reading ${names}: ${p.done} of ${p.total} files`));
+    const res = await SRC.read(files, rec, (p) => status(`Reading ${names}: ${p.done} of ${p.total} files`));
+    const src = res.src;
     const r = src.summary.release;
-    if (!rec) {
-      if (stored) state.stored = stored;
-      else {
-        state.stored = state.stored.filter((x) => x.key !== key);
-        state.transient = { key: src.key, label: r.label };
-      }
-    }
+    if (!rec) MENU.afterRead(state, res);
     await useSource(src);
     notifyUser(`${src.label}: ${r.nuclides.toLocaleString('en')} nuclides read in ${((performance.now() - t0) / 1000).toFixed(1)} s.`, { tone: 'success' });
   }
 
+  /* The menu of databases, as ensdf-menu.js lists them. */
   function renderDbMenu() {
     const sel = $('nzDb');
-    const here = [];
-    const opened = [];
-    const nndc = [];
-    for (const r of state.releases) here.push(`<option value="b:${esc(r.id)}">${esc(r.label)} (on this site)</option>`);
-    for (const s of state.stored.slice().sort((p, q) => q.opened - p.opened)) {
-      opened.push(`<option value="s:${esc(s.key)}">${esc(s.label)} (opened ${esc(new Date(s.opened).toISOString().slice(0, 10))})</option>`);
-    }
-    if (state.transient) opened.push(`<option value="${esc(state.transient.key)}">${esc(state.transient.label)} (opened)</option>`);
-    /* The rest of NNDC's archive, less what is already to hand. */
-    const have = new Set(state.releases.concat(state.stored, state.transient ? [state.transient] : []).map((r) => r.label));
-    for (const r of (state.archive && state.archive.releases) || []) {
-      if (have.has(r.label)) continue;
-      /* No longer than "(on this site)": a menu is as wide as its widest entry. */
-      nndc.push(`<option value="n:${esc(r.id)}">${esc(r.label)}${r.missing ? ' (incomplete)' : r.files.length > 1 ? ` (${r.files.length} parts)` : ''}</option>`);
-    }
-    const group = (label, opts) => (opts.length ? `<optgroup label="${esc(label)}">${opts.join('')}</optgroup>` : '');
-    sel.innerHTML = group('On this site', here) + group('Opened in this browser', opened) + group('At NNDC: download, then open', nndc);
+    const ensdf = MENU.entries(state);
+    sel.innerHTML = MENU.optgroups([
+      ['On this site', ensdf.here],
+      ['Opened in this browser', ensdf.opened],
+      ['At NNDC: download, then open', ensdf.nndc],
+    ]);
     if (state.source) sel.value = state.source.key;
     $('nzForget').hidden = !(state.source && state.source.key.startsWith('s:'));
   }
 
-  /*
-    A release in NNDC's archive that is not to hand: which file or files to
-    download -- before 2022 a release came in parts by mass number -- and
-    the way to open them once they are here.
-  */
+  /* A release in NNDC's archive that is not to hand: how to get it, as
+     ensdf-menu.js says it, in this page's classes and words. */
+  const GET_WORDS = { dim: 'nz-dim', warn: 'nz-note-warn', list: 'nz-files', lacks: 'the chart will have', kept: 'in the menu' };
   function showGet(id) {
-    const a = state.archive;
-    const rel = a && a.releases.find((r) => r.id === id);
-    if (!rel) return;
-    const many = rel.files.length > 1;
-    const dash = (range) => range.replace('-', '–');
-    const link = (f, i) => `<a href="${esc(a.base + f)}" target="_blank" rel="noopener noreferrer" download>${esc(f.split('/').pop())}</a>`
-      + (rel.parts ? ` <span class="nz-dim">A = ${esc(dash(rel.parts[i]))}</span>` : '');
-    const files = many ? `<ul class="nz-files">${rel.files.map((f, i) => `<li>${link(f, i)}</li>`).join('')}</ul>` : link(rel.files[0], 0);
-    $('nzGetTitle').textContent = `${rel.label} from NNDC`;
-    $('nzGetBody').innerHTML = `
-      <p>This release is not on this site. Download it from NNDC’s archive and open it here: the page reads it in your browser, in a few seconds, and uploads nothing. It cannot fetch the release for you, as NNDC’s server does not let other sites read its files.</p>
-      <ol>
-        <li>Download ${many ? `its ${rel.files.length} parts, one for each range of mass numbers:${files}` : `${files}.`}</li>
-        <li>Choose <b>Open the downloaded ${many ? 'files' : 'file'}…</b>${many ? ' and pick the parts together' : ''}, or drop ${many ? 'them' : 'it'} on the page.</li>
-      </ol>
-      ${rel.missing ? `<p class="nz-note-warn">NNDC lists no part of this release for A = ${esc(rel.missing.map(dash).join(', '))}, so the chart will have no nuclides there.</p>` : ''}
-      <p class="nz-dim">It is then kept in this browser, in the menu, until you choose Forget.</p>`;
-    $('nzGetOpen').textContent = `Open the downloaded ${many ? 'files' : 'file'}…`;
+    const get = MENU.getDialog(state.archive, id, GET_WORDS);
+    if (!get) return;
+    $('nzGetTitle').textContent = get.title;
+    $('nzGetBody').innerHTML = get.body;
+    $('nzGetOpen').textContent = get.button;
     const dlg = $('nzGet');
     if (typeof dlg.showModal === 'function') { if (!dlg.open) dlg.showModal(); } else dlg.setAttribute('open', '');
   }
@@ -1781,33 +1752,14 @@
      Opening files
      --------------------------------------------------------------------- */
   async function openChosen(files) {
-    files = [...files].filter((f) => f && f.size);
-    if (!files.length) return;
-    closeGet();
-    const total = files.reduce((t, f) => t + f.size, 0);
-    const limit = kvotFileTooLarge({ name: files.length === 1 ? files[0].name : 'The selection', size: total }, 1024 * 1024 * 1024);
-    if (limit.tooLarge) { notifyUser(limit.reason); return; }
+    files = MENU.filesToRead(files, closeGet);
+    if (!files) return;
     try {
       await readAndUse(files, null);
     } catch (e) {
       reportFailure('ensdf:open', e, { userMessage: 'The ENSDF file could not be read.' });
       sourceStatus();
     }
-  }
-
-  function setupDrop() {
-    const target = document.body;
-    let depth = 0;
-    target.addEventListener('dragenter', (ev) => { if ([...(ev.dataTransfer.types || [])].includes('Files')) { depth++; $('nz').classList.add('dropping'); ev.preventDefault(); } });
-    target.addEventListener('dragover', (ev) => { if ([...(ev.dataTransfer.types || [])].includes('Files')) ev.preventDefault(); });
-    target.addEventListener('dragleave', () => { depth = Math.max(0, depth - 1); if (!depth) $('nz').classList.remove('dropping'); });
-    target.addEventListener('drop', (ev) => {
-      if (!ev.dataTransfer || !ev.dataTransfer.files.length) return;
-      ev.preventDefault();
-      depth = 0;
-      $('nz').classList.remove('dropping');
-      openChosen(ev.dataTransfer.files);
-    });
   }
 
   /* ---------------------------------------------------------------------
@@ -1900,7 +1852,7 @@
       });
     }).observe($('nzPaneInventory'));
     setupResize();
-    setupDrop();
+    MENU.dropFiles($('nz'), 'dropping', openChosen);
     /* The panel's row of tabs stands as tall as the main area's, which holds
        the chain settings too and puts them above its tabs where they do not
        fit beside them: so the lines under the two rows meet (ensdf.css). */

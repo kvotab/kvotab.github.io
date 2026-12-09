@@ -1268,47 +1268,11 @@ html[data-theme="dark"] .leaflet-bar a.leaflet-disabled {
   color: var(--text-muted);
 }
 
-/* rdc.html uses #map for its own full-area decay-chain canvas. */
-#map, .map {
-  position: fixed;
-  top: var(--header-height);
-  left: 0;
-  width:100%;
-  height: calc(100vh - var(--header-height) - var(--footer-height));
-  /* dvh follows the browser's own chrome as it retracts; the vh line
-     above stays as the fallback. */
-  height: calc(100dvh - var(--header-height) - var(--footer-height));
-  }
-  #infotext{
-    height: 100%;
-    width: 100%;
-
-  }
   .ui-draggable, .ui-droppable {
     background-position: top;
   }
   table {
     font-size: 1em;
-  }
-
-  .toggler {
-    width: 500px;
-    height: 200px;
-  }
-  #button {
-    padding: .5em 1em;
-    text-decoration: none;
-  }
-  #effect {
-    position: relative;
-    width: 240px;
-    height: 170px;
-    padding: 0.4em;
-  }
-  #effect h3 {
-    margin: 0;
-    padding: 0.4em;
-    text-align: center;
   }
 
 /* ==========================================================================

@@ -10,10 +10,7 @@ others. Each item keeps its own licence.
 |---|---|---|
 | [Plotly.js](https://github.com/plotly/plotly.js) 2.27.0 | MIT | header in `vendors/js/plotly-2.27.0.min.js` |
 | [Cytoscape.js](https://js.cytoscape.org/) | MIT | header in `vendors/js/cytoscape.umd.js` |
-| [cytoscape-context-menus](https://github.com/iVis-at-Bilkent/cytoscape.js-context-menus) | MIT | `vendors/js/cytoscape-context-menus.js`, `vendors/css/cytoscape-context-menus.css` |
-| [cytoscape-svg](https://github.com/kinimesi/cytoscape-svg) | MIT | `vendors/js/cytoscape-svg.js` |
 | [jsTree](https://www.jstree.com/) | MIT | header in `vendors/js/jstree.min.js`; theme in `vendors/css/jstree/` |
-| [math.js](https://mathjs.org/) | Apache-2.0 | `vendors/js/LICENSE-math.js.txt` |
 | [SheetJS Community Edition](https://sheetjs.com/) (`xlsx`) 0.20.3 | Apache-2.0 | `vendors/js/LICENSE-xlsx.txt`; header in `vendors/js/xlsx-0.20.3.full.min.js` |
 | [smol-toml](https://github.com/squirrelchat/smol-toml) 1.9.0 | BSD-3-Clause | `vendors/js/smol-toml-1.9.0/LICENSE`; headers in its files |
 | [FileSaver.js](https://github.com/eligrey/FileSaver.js) | MIT | `vendors/js/FileSaver.min.js` |

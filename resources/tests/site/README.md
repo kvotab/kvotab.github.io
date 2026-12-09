@@ -566,6 +566,58 @@ screen. 24 checks. With the search in the bar, test-chrome-rdc-ensdf.py lets a
 phone's bar take three lines (140px): the search and the buttons, the
 database, and with ENSDF the chain settings.
 
+## test-chrome-rdc-search.py
+
+rdc.html's search for a radionuclide and the list of suggestions under it.
+
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-rdc-search.py
+
+The search offers every nuclide of the element list, under its element, and
+the elements. A name typed in full is chosen at once; anything else is looked
+for in the element list after a pause. An entry reached with the arrow keys is
+chosen at once, so the chain follows the list as one goes down it. Enter or a
+click chooses an entry, and Enter or leaving the field (Tab, or a click
+elsewhere) chooses a name typed in full and empties the field. Escape empties
+the field or, with the list open, closes the list and gives back what was
+typed, as jQuery UI's autocomplete does; so does going down past the last
+entry. An element opens its box of information, and on a phone an entry tapped
+puts the element list away, as a nuclide chosen there does.
+
+Moving through the list sets the field from the autocomplete widget, which
+raises no input event. The page used to watch the field every 40 ms while it
+had focus, and again 0, 50 and 150 ms after any press anywhere on the page, to
+notice those values; it hears them from the widget now. The test counts the
+timers started when the field takes focus: none. 30 checks; the page before
+that change fails that one only.
+
+## test-rdc-data.js
+
+rdc.html's model, resources/js/rdc.js, and the ICRP 107 data built into the
+page, in Node.
+
+    node resources/tests/site/test-rdc-data.js
+
+rdc.js holds what the page computes and draws from, and nothing of the page
+itself, so the test runs it as the page does: a classic script after
+rndecaydata.js, rndatatree.js, ode-core.js and facsimile-solver.js, in a
+context of its own. The data: every radionuclide of the element list once,
+1,252 of them, each with a record whose half-life, energies and branches are
+numbers in range and whose daughters have records too, the branches adding up
+to no more than one but for rounding in the file (it prints the 62 nuclides a
+little over, which the decay scales back, and the 6 under 0.999). The decay:
+one nuclide and a chain of two against their exact solutions, secular
+equilibrium, the units of time and the time scale a chain opens with, moles
+per becquerel, the quantities the chart shows, a log axis's points and the CSV
+export to the character. The chain drawn: U-238's 22 circles and 27 arrows,
+where they stand, their numbers and colours, and the text on an arrow; the
+cells of the periodic table in an element's box, with the lanthanide row as
+the page has it, 56-70 where 57-71 belongs. Last, the numbers typed into the
+page's fields. 41 checks.
+
+The page used to make some of these checks itself, on every load, writing
+what it found to the console, with more behind `?selftest=1` and
+`?validate=verbose`. They are here now, and the page makes none.
+
 ## test-chrome-full-window.py
 
 The full window on the seventeen pages that have it from the shared
