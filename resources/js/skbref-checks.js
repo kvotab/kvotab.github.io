@@ -1,17 +1,13 @@
 /* ==========================================================================
    SKB REFERENCE CHECKER — checks
 
-   The writing-rule engine: what each rule needs to see, chemistry and
-   formatting checks, reference-list ordering and collation.
+   The writing-rule engine: running the three families of rules (official,
+   citation and review), the checks that are code rather than patterns —
+   chemistry, formatting, reference-list order and collation — and merging
+   what the families find.
 
-   Part of the page script that used to live inline in skbref.html. The
-   modules share one global scope, as classic scripts do, and are loaded in
-   the order they were written in; skbref-boot.js runs everything.
-
-   The four-space indent is from the <script> block this came out of, and is
-   kept deliberately: removing it would also remove four spaces from every
-   line inside a multi-line template literal, changing the whitespace of the
-   HTML this page generates.
+   One of the skbref-*.js classic scripts, which share one global scope; the
+   four-space indent is deliberate (README-skbref.md says why).
    ========================================================================== */
 'use strict';
 
@@ -24,12 +20,13 @@
         category, matchStart, matchEnd,
         source: SKB_RULE_SOURCES[source] || source,
         paragraphIndex: paragraph?.index ?? null,
+        /* A finding about the whole reference list is at no paragraph. */
+        ...(paragraph ? paragraphPlace(paragraph) : {}),
         section: paragraph?.section || '',
         context: context || paragraph?.text || '',
         fullContext: paragraph?.text || context || '',
         language: paragraph?.language || 'unknown',
         languageConfidence: paragraph?.languageConfidence || 0,
-        languageSource: paragraph?.languageSource || 'unknown',
         languageRanges: paragraph?.languageRanges || [],
         severity
       };
@@ -63,6 +60,97 @@
       return joins.some(offset => offset > start && offset < end);
     }
 
+    /*
+      The rules of a family compiled once, before any paragraph is read, and
+      a rule that does not compile left out with a warning. The search is
+      always global: a rule pack may give flags without g, and a search that
+      is not global finds its first match over and over.
+    */
+    function compileRules(rules, what) {
+      const compiled = [];
+      for (const rule of rules) {
+        const flags = rule.flags || 'gu';
+        try {
+          compiled.push({
+            rule,
+            expression: new RegExp(rule.pattern, flags.includes('g') ? flags : `${flags}g`),
+            reject: rule.reject ? new RegExp(rule.reject, 'u') : null
+          });
+        } catch (error) {
+          console.warn(`Invalid ${what} regular expression:`, rule.pattern, error);
+        }
+      }
+      return compiled;
+    }
+
+    /* Every match of a compiled rule in text. A match of no characters moves
+       the search on by one, whether or not the match is used. */
+    function* ruleMatches(expression, text) {
+      expression.lastIndex = 0;
+      for (let match; (match = expression.exec(text)) !== null;) {
+        yield match;
+        if (!match[0].length) expression.lastIndex++;
+      }
+    }
+
+    /* The language of the text at a match, where it is Swedish or English
+       with some confidence; null where the text does not say. */
+    function confidentLanguage(local) {
+      return ['sv', 'en'].includes(local.language) && local.confidence >= .6 ? local.language : null;
+    }
+
+    /* What a citation or review rule records of a match. */
+    function ruleFinding(rule, match, paragraph, radius) {
+      const text = paragraph.text || '';
+      const end = match.index + match[0].length;
+      return {
+        ruleId: rule.id,
+        ruleName: rule.label,
+        legacyRuleIds: rule.legacyIds || [],
+        category: rule.category,
+        severity: rule.severity,
+        pattern: rule.pattern,
+        description: rule.description,
+        match: match[0],
+        matchStart: match.index,
+        matchEnd: end,
+        paragraphIndex: paragraph.index,
+        ...paragraphPlace(paragraph),
+        section: paragraph.section || '',
+        context: contextAround(text, match.index, end, radius)
+      };
+    }
+
+    /* Whether "AB" stands just before index, as in "Svensk Kärnbränslehantering
+       AB", across any kind of space. */
+    function hasAbPrefix(text, index) {
+      const prefix = text.slice(Math.max(0, index - 12), index).replace(/[\s\u00a0]+$/u, ' ').trimEnd();
+      return /\bAB$/u.test(prefix);
+    }
+
+    /*
+      An entry of the reference list as the paragraph a finding about it is
+      in. The text is the whole entry, which may run over several paragraphs;
+      the place is that of its first.
+    */
+    function entryParagraph(entry) {
+      return {
+        index: entry.paraIndex, localIndex: entry.localIndex,
+        sourcePart: entry.sourcePart, sourceLabel: entry.sourceLabel,
+        section: 'References', text: entry.body
+      };
+    }
+
+    /* An SKB report number standing on its own in running text, which a
+       hyphen between its digits does not make a subtraction. */
+    const REPORT_NUMBER_TOKEN = new RegExp(String.raw`(?:^|[^A-Za-z0-9])(?:SKB\s+)?${SKB_REPORT_NUMBER}(?=$|[^A-Za-z0-9])`, 'i');
+    /* An SKB report in a reference: one that needs its publisher, one that
+       must not be given a place, and the series that ask for the
+       availability notice before the list. */
+    const SKB_REPORT_IN_REFERENCE = new RegExp(String.raw`\bSKB\s+${SKB_REPORT_NUMBER}`, 'u');
+    const SKB_REPORT_WHOLE_NUMBER = new RegExp(String.raw`\bSKB\s+${SKB_REPORT_NUMBER}\b`, 'i');
+    const SKB_REPORT_SERIES_IN_REFERENCE = new RegExp(String.raw`\bSKB\s+${SKB_REPORT_SERIES}-`, 'i');
+
     function findOfficialSkbTextIssues(paragraphs, languageProfile, capabilities = FULL_CAPABILITIES) {
       const issues = [];
       /* Compatibility value for non-pattern checks that still choose Swedish
@@ -70,6 +158,7 @@
          paragraph language through languageAtRange(). */
       const isSwedish = languageProfile?.language === 'sv';
       const documentLanguage = languageProfile?.language || 'unknown';
+      const patternRules = compileRules(OFFICIAL_SKB_TEXT_RULES.filter(rule => ruleEvidenceAvailable(rule, capabilities)), 'official-rule');
 
       for (const paragraph of paragraphs) {
         const text = paragraph.text || '';
@@ -104,30 +193,26 @@
           }));
         }
 
-        for (const rule of OFFICIAL_SKB_TEXT_RULES) {
-          const expression = new RegExp(rule.pattern, rule.flags || 'gu');
-          let match;
-          while ((match = expression.exec(text)) !== null) {
-            const localLanguage = languageAtRange(paragraph, match.index, match.index + match[0].length);
-            const effectiveLanguage = ['sv','en'].includes(localLanguage.language) && localLanguage.confidence >= .6 ? localLanguage.language : documentLanguage;
-            if (rule.language && !['mixed','unknown'].includes(effectiveLanguage) && rule.language !== effectiveLanguage) continue;
-            if (!ruleEvidenceAvailable(rule, capabilities)) continue;
-            if (matchCrossesReconstructedBreak(paragraph, match.index, match.index + match[0].length, match[0])) continue;
+        for (const { rule, expression, reject } of patternRules) {
+          for (const match of ruleMatches(expression, text)) {
+            const start = match.index, end = start + match[0].length;
+            /* Where the text does not say which language it is in, the
+               document's language decides. */
+            const language = confidentLanguage(languageAtRange(paragraph, start, end)) || documentLanguage;
+            if (rule.language && !['mixed','unknown'].includes(language) && rule.language !== language) continue;
+            if (matchCrossesReconstructedBreak(paragraph, start, end, match[0])) continue;
             if (rule.custom === 'unit-space') {
               const between = match[0].match(/^\d+(.*?)[A-Za-zµ]/)?.[1] || '';
               if (between.includes('\u00a0')) continue;
             }
-            if (rule.reject && new RegExp(rule.reject, 'u').test(match[0])) continue;
-            const start = Math.max(0, match.index - 55);
-            const end = Math.min(text.length, match.index + match[0].length + 55);
+            if (reject?.test(match[0])) continue;
             issues.push(makeOfficialIssue({
               match: match[0], description: rule.description, source: rule.source,
               ruleId: rule.id, ruleName: rule.label, legacyRuleIds: rule.legacyIds || [], category: rule.category, severity: rule.severity,
-              matchStart: match.index, matchEnd: match.index + match[0].length,
+              matchStart: start, matchEnd: end,
               paragraph,
-              context: `${start > 0 ? '…' : ''}${text.slice(start, end)}${end < text.length ? '…' : ''}`
+              context: contextAround(text, start, end, 55)
             }));
-            if (!match[0].length) expression.lastIndex++;
           }
         }
 
@@ -253,7 +338,7 @@
           const tokenStart = Math.max(0, match.index - 14);
           const tokenEnd = Math.min(text.length, match.index + match[0].length + 2);
           const tokenContext = text.slice(tokenStart, tokenEnd);
-          const isReportNumber = /(?:^|[^A-Za-z0-9])(?:SKB\s+)?(?:TR|R|P|IPR|RD|SR|TM|U|F)-\d{2,}-\d+(?=$|[^A-Za-z0-9])/i.test(tokenContext);
+          const isReportNumber = REPORT_NUMBER_TOKEN.test(tokenContext);
 
           if (isCrossReference || isIdentifier || isReportNumber) continue;
 
@@ -275,12 +360,7 @@
         }
       }
 
-      const seen = new Set();
-      return issues.filter(issue => {
-        const key = `${issue.paragraphIndex}\u0000${issue.match}\u0000${issue.description}`;
-        if (seen.has(key)) return false;
-        seen.add(key); return true;
-      });
+      return uniqueBy(issues, issue => `${issue.paragraphIndex}\u0000${issue.match}\u0000${issue.description}`);
     }
 
     /* ── Character-formatting checks (chapters 4, 5 and 9 of the guides) ────── */
@@ -535,7 +615,7 @@
             match: current.key,
             description: 'Reference list out of alphabetical order: "' + current.key + '" is listed after "' + previous.key + '".',
             source: 'references',
-            paragraph: { index: current.paraIndex, section: 'References', text: current.body },
+            paragraph: entryParagraph(current),
             context: previous.key + ' / ' + current.key
           }));
         }
@@ -564,7 +644,7 @@
         const lettered = group.suffixes.filter(Boolean);
         if (!lettered.length) continue;
         const entry = group.entries[0];
-        const paragraph = { index: entry.paraIndex, section: 'References', text: entry.body };
+        const paragraph = entryParagraph(entry);
         if (lettered.length !== group.suffixes.length) {
           issues.push(makeOfficialIssue({
             match: group.author + ' ' + group.year,
@@ -647,7 +727,7 @@
         return [makeOfficialIssue({
           match: problems[0].heading,
           description: 'Write the author, the year and the full stop after it in bold at the start of every reference; none of the ' + checked.length + ' references is.',
-          source: 'references', paragraph: { index: first.paraIndex, section: 'References', text: first.body }
+          source: 'references', paragraph: entryParagraph(first)
         })];
       }
       return problems.map(problem => makeOfficialIssue({
@@ -655,7 +735,7 @@
         description: problem.kind === 'stop'
           ? 'Write the full stop after the year in bold too.'
           : 'Write the author, the year and the full stop after it in bold.',
-        source: 'references', paragraph: { index: problem.entry.paraIndex, section: 'References', text: problem.entry.body }
+        source: 'references', paragraph: entryParagraph(problem.entry)
       }));
     }
 
@@ -664,7 +744,7 @@
       const allRefText = refParagraphs.map(p => p.text).join('\n');
 
       for (const entry of entries) {
-        const paragraph = { index: entry.paraIndex, section: 'References', text: entry.body };
+        const paragraph = entryParagraph(entry);
         const text = entry.body || '';
 
         /* Section 3.2: page numbers in the list are written without p or pp. */
@@ -719,17 +799,19 @@
 
         /* Section 4.1: an SKB report number is followed by the publisher. */
         /* A PDF can lose the diacritics ("Karnbranslehantering"); that is still the publisher. */
-        if (/\bSKB\s+(?:TR|R|P|IPR|RD|SR|TM|U|F)-\d{2,}-\d+/u.test(text) && !/Svensk\s+K[äa]rnbr[äa]nslehantering\s+AB/iu.test(text)) {
+        const skbReport = text.match(SKB_REPORT_IN_REFERENCE);
+        if (skbReport && !/Svensk\s+K[äa]rnbr[äa]nslehantering\s+AB/iu.test(text)) {
           issues.push(makeOfficialIssue({
-            match: text.match(/\bSKB\s+(?:TR|R|P|IPR|RD|SR|TM|U|F)-\d{2,}-\d+/u)[0],
+            match: skbReport[0],
             description: 'Give the publisher, Svensk Kärnbränslehantering AB, after the SKB report number.',
             source: 'references', paragraph, severity: 'review'
           }));
         }
 
-        if (/\bet\s+al\.?\b/i.test(text)) {
+        const etAl = text.match(/\bet\s+al\.?\b/i);
+        if (etAl) {
           issues.push(makeOfficialIssue({
-            match: text.match(/\bet\s+al\.?\b/i)[0],
+            match: etAl[0],
             description: 'Write all author names in the reference list; do not use et al.',
             source: 'references', paragraph
           }));
@@ -760,9 +842,10 @@
           }));
         }
 
-        if (/\bSKB\s+(?:TR|R|P|IPR|RD|SR|TM|U|F)-\d{2,}-\d+\b/i.test(text) && /,\s*(?:Stockholm|Sweden|Sverige)\.?\s*$/i.test(text)) {
+        const place = /,\s*(?:Stockholm|Sweden|Sverige)\.?\s*$/i.exec(text);
+        if (place && SKB_REPORT_WHOLE_NUMBER.test(text)) {
           issues.push(makeOfficialIssue({
-            match: text.match(/,\s*(?:Stockholm|Sweden|Sverige)\.?\s*$/i)[0],
+            match: place[0],
             description: 'Do not give publication place or country for an SKB report.',
             source: 'references', paragraph
           }));
@@ -846,7 +929,7 @@
         }
       }
 
-      const hasSkbPublication = entries.some(e => /\bSKB\s+(?:TR|R|P|IPR|RD|SR|TM|U|F)-/i.test(e.body));
+      const hasSkbPublication = entries.some(e => SKB_REPORT_SERIES_IN_REFERENCE.test(e.body));
       const hasSkbdoc = entries.some(e => /\bSKBdoc\s+\d+/i.test(e.body));
       if (hasSkbPublication && !/(?:publications can be found|publikationer.*(?:hämtas|finns))/i.test(allRefText)) {
         issues.push(makeOfficialIssue({
@@ -865,62 +948,55 @@
       return issues;
     }
 
-    /*
-      Hard spaces and similar typography produce one finding per occurrence and
-      can easily outnumber every other finding in a report. They are collected
-      into a single collapsed block so that the substantive issues stay
-      readable, while the counts and the full list remain available.
-    */
-    const SPACING_RULE_PATTERN = /non-breaking space|hard space|quotation mark/i;
+    /* ── The citation and review rules ──────────────────────────────────────── */
 
-    function isSpacingFinding(issue) {
-      return SPACING_RULE_PATTERN.test(issue.description || '');
-    }
-
-    function buildSpacingSummary(issues) {
-      if (!issues.length) return '';
-      const byRule = new Map();
-      for (const issue of issues) {
-        const key = issue.ruleId || issue.description;
-        if (!byRule.has(key)) byRule.set(key, { name: issue.ruleName || issue.description, id: issue.ruleId || '', items: [] });
-        byRule.get(key).items.push(issue);
+    function findPotentialInvalidCitations(paragraphs) {
+      const matches = [];
+      for (const { rule, expression } of compileRules(POTENTIAL_INVALID_CITATION_RULES.filter(rule => rule.enabled !== false), 'potential-citation')) {
+        for (const paragraph of paragraphs) {
+          for (const match of ruleMatches(expression, paragraph.text || '')) matches.push(ruleFinding(rule, match, paragraph, 65));
+        }
       }
-      const rows = [...byRule.values()]
-        .sort((first, second) => second.items.length - first.items.length)
-        .map(group => `<div class="spacing-group-row">
-            <span class="spacing-group-count">${group.items.length}</span>
-            <span class="rule-name">${escHtml(group.name)}</span>
-            <span class="rule-id">${escHtml(group.id)}</span>
-            <details><summary>Show all ${group.items.length}</summary>${group.items.map(issue => `
-              <div id="${findingAnchorId(issue, 'official')}" class="rule-detail-item">
-                <div class="rule-full-context">${renderRuleContext(issue)}</div>
-                <div>${findingLocationLink(issue, 'official')}</div>
-              </div>`).join('')}</details>
-          </div>`).join('');
-      return `<details class="spacing-group">
-          <summary>Typography, hard spaces and quotation marks — ${issues.length} finding(s) across ${byRule.size} rule(s)</summary>
-          ${rows}
-        </details>`;
+      /* Remove duplicate findings caused by overlapping rules. */
+      return uniqueBy(matches, item => `${item.paragraphIndex}\u0000${item.match}\u0000${item.description}`);
     }
 
-    function buildOfficialSkbWritingSection(allIssues) {
-      if (!allIssues.length) return section('Official SKB writing-rule issues', 0,
-        '<p class="empty-notice">No automatically checkable violations of the three official SKB guides were detected.</p>');
-      const spacingIssues = allIssues.filter(isSpacingFinding);
-      const issues = allIssues.filter(issue => !isSpacingFinding(issue));
-      if (!issues.length) return section('Official SKB writing-rule issues', allIssues.length,
-        buildSpacingSummary(spacingIssues), false);
-      const body = buildGroupedRuleDetails(issues, 'official', issue => `
-        <article id="${findingAnchorId(issue, 'official')}" class="rule-detail-item rule-finding-row" data-part="${escHtml(ruleDocumentPartKey(issue))}" data-severity="${escHtml(issue.severity || 'warning')}" data-rule-id="${escHtml(issue.ruleId || 'unidentified-rule')}">
-          <div class="rule-detail-head"><span class="official-rule-match">${escHtml(issue.match)}</span><span><span class="rule-name">${escHtml(issue.ruleName||issue.description)}</span><span class="rule-id">${escHtml(issue.ruleId||'')}</span>${issue.legacyRuleIds?.length?`<span class="rule-legacy-id">Legacy: ${escHtml(issue.legacyRuleIds.join(', '))}</span>`:''}</span><span class="tag">${escHtml(issue.severity || 'warning')}</span>${languageBadge(issue.language, issue.languageConfidence)}</div>
-          <div class="rule-detail-guidance">${escHtml(issue.description)}<div class="official-rule-source">Source: ${escHtml(issue.source)}</div></div>
-          <div>${findingLocationLink(issue, 'official')}</div>
-          <div class="rule-full-context">${renderRuleContext(issue)}</div>${languageIntervalsDetails(issue)}
-        </article>`);
-      return section('Official SKB writing-rule issues', allIssues.length,
-        `<div class="rule-detail-container">${buildRuleDetailFilters(issues)}${body}</div>${buildSpacingSummary(spacingIssues)}`, false);
+    function findForbiddenWordMatches(paragraphs) {
+      const matches = [];
+      /*
+        Terminology preferences describe how SKB writes, so they do not apply
+        to the reference list, where the titles of cited works must be
+        reproduced exactly as published.
+      */
+      const checked = paragraphs.filter(paragraph => !paragraph.isReferenceList);
+      for (const { rule, expression } of compileRules(activeReviewRules().filter(rule => rule.enabled), 'review-rule')) {
+        for (const paragraph of checked) {
+          const text = paragraph.text || '';
+          for (const match of ruleMatches(expression, text)) {
+            const local = languageAtRange(paragraph, match.index, match.index + match[0].length);
+            const language = confidentLanguage(local);
+            if (rule.language && language && rule.language !== language) continue;
+            if (rule.custom === 'require-ab-prefix' && hasAbPrefix(text, match.index)) continue;
+            matches.push({
+              ...ruleFinding(rule, match, paragraph, 55),
+              packName: rule.packName || BUILT_IN_PACK_NAME,
+              fullContext: text,
+              language: local.language,
+              languageConfidence: local.confidence,
+              languageRanges: paragraph.languageRanges || []
+            });
+          }
+        }
+      }
+      return matches;
     }
 
+    /* ── Merging the three families ──────────────────────────────────────────
+
+      A place in the text may be matched by rules of more than one family, or
+      by one rule twice. Each finding is kept once: in the first family that
+      found it, official before citation before review.
+    */
     function findingLocationKey(item) {
       return `${item.sourcePart || 'word/document.xml'}|${item.paragraphIndex ?? item.paraIndex ?? -1}`;
     }
@@ -931,115 +1007,20 @@
     }
 
     function normaliseFindingText(value) {
-      return String(value || '').normalize('NFC').toLowerCase().replace(/\\s+/g, ' ').trim();
+      return String(value || '').normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim();
     }
 
     function deduplicateRuleFindings(official, citation, review) {
-      const accepted = [];
-      const families = [
-        { items: official, priority: 3 },
-        { items: citation, priority: 2 },
-        { items: review, priority: 1 }
-      ];
-      for (const family of families) {
-        for (const item of family.items) {
-          const duplicate = accepted.find(existing =>
-            findingLocationKey(existing.item) === findingLocationKey(item) &&
-            ((existing.item.ruleId && item.ruleId && existing.item.ruleId === item.ruleId) ||
-             (rangesOverlap(existing.item, item) && normaliseFindingText(existing.item.match) === normaliseFindingText(item.match)))
-          );
-          if (!duplicate) accepted.push({ item, priority: family.priority, family });
-        }
-      }
-      return {
-        official: accepted.filter(entry => entry.family === families[0]).map(entry => entry.item),
-        citation: accepted.filter(entry => entry.family === families[1]).map(entry => entry.item),
-        review: accepted.filter(entry => entry.family === families[2]).map(entry => entry.item)
-      };
-    }
-
-    function findPotentialInvalidCitations(paragraphs) {
-      const matches = [];
-
-      for (let ruleIndex = 0; ruleIndex < POTENTIAL_INVALID_CITATION_RULES.length; ruleIndex++) {
-        const rule = POTENTIAL_INVALID_CITATION_RULES[ruleIndex];
-        if (rule.enabled === false) continue;
-        let expression;
-
-        try {
-          expression = new RegExp(rule.pattern, rule.flags || 'gu');
-        } catch (error) {
-          console.warn('Invalid potential-citation regular expression:', rule.pattern, error);
-          continue;
-        }
-
-        for (const paragraph of paragraphs) {
-          const text = paragraph.text || '';
-          expression.lastIndex = 0;
-          let match;
-
-          while ((match = expression.exec(text)) !== null) {
-            const contextStart = Math.max(0, match.index - 65);
-            const contextEnd = Math.min(text.length, match.index + match[0].length + 65);
-
-            matches.push({
-              ruleIndex,
-              ruleId: rule.id,
-              ruleName: rule.label,
-              legacyRuleIds: rule.legacyIds || [],
-              category: rule.category,
-              severity: rule.severity,
-              pattern: rule.pattern,
-              description: rule.description,
-              match: match[0],
-              matchStart: match.index,
-              matchEnd: match.index + match[0].length,
-              paragraphIndex: paragraph.index,
-              section: paragraph.section || '',
-              context: `${contextStart > 0 ? '…' : ''}${text.slice(contextStart, contextEnd)}${contextEnd < text.length ? '…' : ''}`
-            });
-
-            if (match[0].length === 0) expression.lastIndex++;
-          }
-        }
-      }
-
-      /* Remove duplicate findings caused by overlapping rules. */
-      const seen = new Set();
-      return matches.filter(item => {
-        const key = `${item.paragraphIndex}\u0000${item.match}\u0000${item.description}`;
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
+      const acceptedAt = new Map();
+      const keep = items => items.filter(item => {
+        const key = findingLocationKey(item);
+        if (!acceptedAt.has(key)) acceptedAt.set(key, []);
+        const here = acceptedAt.get(key);
+        const duplicate = here.some(existing =>
+          (existing.ruleId && item.ruleId && existing.ruleId === item.ruleId) ||
+          (rangesOverlap(existing, item) && normaliseFindingText(existing.match) === normaliseFindingText(item.match)));
+        if (!duplicate) here.push(item);
+        return !duplicate;
       });
+      return { official: keep(official), citation: keep(citation), review: keep(review) };
     }
-
-    function buildPotentialInvalidCitationsSection(matches) {
-      if (!matches.length) return '';
-      const body = buildGroupedRuleDetails(matches, 'citation', item => `
-        <article id="${findingAnchorId(item, 'citation')}" class="rule-detail-item rule-finding-row" data-part="${escHtml(ruleDocumentPartKey(item))}" data-severity="${escHtml(item.severity || 'warning')}" data-rule-id="${escHtml(item.ruleId || 'unidentified-rule')}">
-          <div class="rule-detail-head"><span class="invalid-citation-match">${escHtml(item.match)}</span><span><span class="rule-name">${escHtml(item.ruleName||item.description)}</span><span class="rule-id">${escHtml(item.ruleId||'')}</span>${item.legacyRuleIds?.length?`<span class="rule-legacy-id">Legacy: ${escHtml(item.legacyRuleIds.join(', '))}</span>`:''}</span><span class="tag">${escHtml(item.severity || 'warning')}</span></div>
-          <div class="rule-detail-guidance">${escHtml(item.description)}</div>
-          <div>${findingLocationLink(item, 'citation')}</div>
-          <div class="rule-full-context">${renderRuleContext(item)}</div>${languageIntervalsDetails(item)}
-          <div class="forbidden-rule">${escHtml(item.pattern)}</div>
-        </article>`);
-      return section('Potential invalid in-text citations', matches.length,
-        `<div class="rule-detail-container">${buildRuleDetailFilters(matches)}${body}</div>`, false);
-    }
-
-
-    /* ── Rule packs ────────────────────────────────────────────────────────────
-
-      The three official SKB guides are built in and always apply. Everything
-      beyond them is project-specific: extra terminology and house preferences
-      that differ between, say, a PSAR and an FSAR. Those live in rule packs,
-      which are plain JSON files that can be kept in version control, reviewed
-      and swapped per project without touching this page.
-
-      A pack is either a bare array of rules or an object:
-        { "name": "PSAR PSU 2026", "description": "...", "rules": [ ... ] }
-      and each rule is
-        { "pattern": "\\bflux\\b", "description": "Use release",
-          "enabled": true, "flags": "gu", "language": "en", "severity": "review" }
-    */

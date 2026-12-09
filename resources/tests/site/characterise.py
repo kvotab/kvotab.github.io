@@ -349,7 +349,20 @@ PAGES = {
     ],
 
     'skbref.html': [
-        ('rules', """(() => ({
+        # The guide fixture is in the page's tests (../skbref/suite-rules.js),
+        # not in the page: it is loaded into the page first. A page of before
+        # 2026-12-09 carries the fixture itself.
+        ('rules', """(async () => {
+          if (typeof runGuideFixtureRegressionTests !== 'function') {
+            await new Promise((resolve, reject) => {
+              const script = document.createElement('script');
+              script.src = './resources/tests/skbref/suite-rules.js';
+              script.onload = resolve;
+              script.onerror = () => reject(new Error('suite-rules.js did not load'));
+              document.head.appendChild(script);
+            });
+          }
+          return {
           officialRules: typeof OFFICIAL_SKB_TEXT_RULES !== 'undefined' ? OFFICIAL_SKB_TEXT_RULES.length : null,
           reviewRules: typeof FORBIDDEN_WORD_RULES !== 'undefined' ? FORBIDDEN_WORD_RULES.length : null,
           citationRules: typeof POTENTIAL_INVALID_CITATION_RULES !== 'undefined'
@@ -364,7 +377,8 @@ PAGES = {
             ? ['H2O', 'CO2', 'CaCO3', 'SFR1', 'CCP33'].map(t => t + '=' + isChemicalFormula(t)) : null,
           rulePacks: typeof activeRulePackNames === 'function' ? activeRulePackNames() : null,
           dropzone: !!document.getElementById('dropzone')
-        }))()"""),
+          };
+        })()"""),
     ],
 
     'arsredovisning.html': [

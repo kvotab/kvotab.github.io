@@ -1,17 +1,10 @@
 /* ==========================================================================
-   SKB REFERENCE CHECKER — selftests-rules
+   SKB REFERENCE CHECKER — tests: the rules
 
-   Self-tests for the rule tables, the language classifier and the fixture
-   built from the guides' own examples. Run from skbref-boot.js.
-
-   Part of the page script that used to live inline in skbref.html. The
-   modules share one global scope, as classic scripts do, and are loaded in
-   the order they were written in; skbref-boot.js runs everything.
-
-   The four-space indent is from the <script> block this came out of, and is
-   kept deliberately: removing it would also remove four spaces from every
-   line inside a multi-line template literal, changing the whitespace of the
-   HTML this page generates.
+   The rule tables, the language classifier and the fixture built from the
+   guides' own examples. test-page.py runs this in skbref.html, where it
+   reads the page's own functions and tables; each run…Tests function
+   returns its failures, an empty list when it passes.
    ========================================================================== */
 'use strict';
 
@@ -31,38 +24,45 @@
         ['reference-chapter-vs-section', ['Chapter 7.2', 'chapters 12.4'], ['Chapter 7', 'ChapterA7.2']]
       ];
       const failures = [];
-      for (const [ruleId, positives, negatives] of cases) {
-        const rule = [...FORBIDDEN_WORD_RULES, ...POTENTIAL_INVALID_CITATION_RULES, ...OFFICIAL_SKB_TEXT_RULES].find(item => item.id === ruleId || (item.legacyIds || []).includes(ruleId));
-        if (!rule) { failures.push(`Missing rule ${ruleId}`); continue; }
+      const allRules = [...FORBIDDEN_WORD_RULES, ...POTENTIAL_INVALID_CITATION_RULES, ...OFFICIAL_SKB_TEXT_RULES];
+      const tryRule = (rule, what, positives, negatives) => {
         const expression = new RegExp(rule.pattern, rule.flags || 'gu');
-        for (const value of positives) { expression.lastIndex = 0; if (!expression.test(value)) failures.push(`${ruleId} should match: ${value}`); }
-        for (const value of negatives) { expression.lastIndex = 0; if (expression.test(value)) failures.push(`${ruleId} should not match: ${value}`); }
+        for (const value of positives) { expression.lastIndex = 0; if (!expression.test(value)) failures.push(`${what} should match: ${value}`); }
+        for (const value of negatives) { expression.lastIndex = 0; if (expression.test(value)) failures.push(`${what} should not match: ${value}`); }
+      };
+      for (const [ruleId, positives, negatives] of cases) {
+        const rule = allRules.find(item => item.id === ruleId || (item.legacyIds || []).includes(ruleId));
+        if (!rule) { failures.push(`Missing rule ${ruleId}`); continue; }
+        tryRule(rule, ruleId, positives, negatives);
       }
-      const directCases = [
-        [/\bKd\b/gu, ['Kd'], ['SKd', 'Kdata']],
-        [/\bSEQ\b/gu, ['SEQ'], ['SEQUENCE', 'xSEQ']],
-        [/\bF-PSAR\b/gu, ['F-PSAR'], ['XF-PSAR']],
-        [/\b(?:[Kk]|[Cc])aison\b/gu, ['caison', 'Kaison'], ['occasion']],
-        [/\bData Report\b/gu, ['Data Report'], ['Metadata Report']],
-        [/\bTabell\b/gu, ['Tabell'], ['Tabellen']],
-        [/\d%(?![\p{L}\p{N}])/gu, ['5%', '100%'], ['5percent', '5%A']],
-        [/\d°C(?!\p{L})/gu, ['5°C'], ['5°Celsius']],
-        [/\dmm(?!\p{L})/gu, ['5mm'], ['5mmeter']],
-        [/\dyears(?!\p{L})/gu, ['5years'], ['5yearsin']],
-        [/\b\d{1,3}0000(?:\d+)?\b/gu, ['10000', '250000'], ['2000', 'R-10000A']],
-        [/\bBiosphere synthesis(?!\s+report\b)/gu, ['Biosphere synthesis model'], ['Biosphere synthesis report']],
-        [/\bSVAFO\b/gu, ['SVAFO'], ['SVAFOX']]
+      /* Rules whose ids are made from their descriptions, found by their
+         patterns. A pattern changed in the tables has to be changed here
+         too, which is the point: the cases say what the old one did. */
+      const patternCases = [
+        [String.raw`\bKd\b`, ['Kd'], ['SKd', 'Kdata']],
+        [String.raw`\bSEQ\b`, ['SEQ'], ['SEQUENCE', 'xSEQ']],
+        [String.raw`\bF-PSAR\b`, ['F-PSAR'], ['XF-PSAR']],
+        [String.raw`\b(?:[Kk]|[Cc])aison\b`, ['caison', 'Kaison'], ['occasion']],
+        [String.raw`\bData Report\b`, ['Data Report'], ['Metadata Report']],
+        [String.raw`\bTabell\b`, ['Tabell'], ['Tabellen']],
+        [String.raw`\d%(?![\p{L}\p{N}])`, ['5%', '100%'], ['5percent', '5%A']],
+        [String.raw`\d°C(?!\p{L})`, ['5°C'], ['5°Celsius']],
+        [String.raw`\dmm(?!\p{L})`, ['5mm'], ['5mmeter']],
+        [String.raw`\dyears(?!\p{L})`, ['5years'], ['5yearsin']],
+        [String.raw`\b\d{1,3}0000(?:\d+)?\b`, ['10000', '250000'], ['2000', 'R-10000A']],
+        [String.raw`\bBiosphere synthesis(?!\s+report\b)`, ['Biosphere synthesis model'], ['Biosphere synthesis report']],
+        [String.raw`\bSVAFO\b`, ['SVAFO'], ['SVAFOX']]
       ];
-      const svafoPrefixCases = [['SVAFO', true], ['AB SVAFO', false], ['AB  SVAFO', false], ['Text SVAFO', true]];
-      for (const [value, shouldFlag] of svafoPrefixCases) {
-        const match = /\bSVAFO\b/u.exec(value);
-        const prefix = match ? value.slice(Math.max(0, match.index - 12), match.index).replace(/[\s\u00a0]+$/u, ' ').trimEnd() : '';
-        const flagged = Boolean(match && !/\bAB$/u.test(prefix));
-        if (flagged !== shouldFlag) failures.push(`SVAFO prefix check failed: ${value}`);
+      for (const [pattern, positives, negatives] of patternCases) {
+        const rule = allRules.find(item => item.pattern === pattern);
+        if (!rule) { failures.push(`No rule has the pattern ${pattern}`); continue; }
+        tryRule(rule, pattern, positives, negatives);
       }
-      for (const [expression, positives, negatives] of directCases) {
-        for (const value of positives) { expression.lastIndex = 0; if (!expression.test(value)) failures.push(`${expression} should match: ${value}`); }
-        for (const value of negatives) { expression.lastIndex = 0; if (expression.test(value)) failures.push(`${expression} should not match: ${value}`); }
+      /* SVAFO is reported unless "AB" stands before it, across any space. */
+      const nbsp = String.fromCharCode(160);
+      for (const [value, shouldFlag] of [['SVAFO', true], ['AB SVAFO', false], ['AB  SVAFO', false], [`AB${nbsp}SVAFO`, false], ['Text SVAFO', true]]) {
+        const match = /\bSVAFO\b/u.exec(value);
+        if (Boolean(match && !hasAbPrefix(value, match.index)) !== shouldFlag) failures.push(`SVAFO prefix check failed: ${value}`);
       }
       /*
         An SKB report may be cited either as "SKB (TR-14-09)" or as
@@ -95,12 +95,13 @@
       else console.info(`Review-rule regression tests passed (${cases.length} rules).`);
       return failures;
     }
-    function runConsolidatedRegressionTests(){const failures=[],all=[...FORBIDDEN_WORD_RULES,...POTENTIAL_INVALID_CITATION_RULES,...OFFICIAL_SKB_TEXT_RULES],ids=new Set();for(const rule of all){if(!rule.id||ids.has(rule.id))failures.push(`Duplicate/missing rule ID: ${rule.id}`);ids.add(rule.id);if(!rule.label)failures.push(`Missing rule name: ${rule.id}`);if((rule.legacyIds||[]).includes(rule.id))failures.push(`Canonical ID repeated as legacy: ${rule.id}`);}const highlighted=renderRuleContext({fullContext:'Use peak safely <here>.',match:'peak',matchStart:4,matchEnd:8});if(!highlighted.includes('<strong class="rule-context-match">peak</strong>')||!highlighted.includes('&lt;here&gt;'))failures.push('Rule highlight/escaping failed');const fake={styles:new Map([['Base',{id:'Base',basedOn:'',type:'paragraph',name:'Base',language:'en',rawLanguage:'en-GB'}],['Derived',{id:'Derived',basedOn:'Base',type:'paragraph',name:'Derived',language:'unknown',rawLanguage:''}]]),defaultStyles:{paragraph:'Base',character:''},docDefault:{language:'unknown',raw:'',source:'none'}};if(resolveStyleLanguage('Derived',fake)?.language!=='en')failures.push('Style inheritance failed');const sparse=classifyParagraphLanguage('This is an English paragraph with Swedish template metadata and English words.',{counts:{sv:3,en:0,other:0,unknown:70}});if(sparse.language!=='en')failures.push('Sparse metadata language fallback failed');for(const [value,expected] of [['Swedish','(In Swedish.)'],['sv-SE','(In Swedish.)'],['English',''],['','']])if(zoteroLanguageNote(value)!==expected)failures.push(`Zotero language note failed: ${value}`);const repeated=[{key:'Smith 2020',raw:'Smith 2020',paraIndex:1,paraText:'Smith 2020 and Smith 2020'},{key:'Smith 2020',raw:'Smith 2020',paraIndex:1,paraText:'Smith 2020 and Smith 2020'}];assignCitationOccurrenceOffsets(repeated);if(repeated[0].matchStart===repeated[1].matchStart)failures.push('Repeated citation offsets failed');if(failures.length)console.error('Consolidated regression tests failed:',failures);else console.info(`Consolidated regression tests passed (${all.length} rules plus feature checks).`);return failures;}
+    function runConsolidatedRegressionTests(){const failures=[],all=[...FORBIDDEN_WORD_RULES,...POTENTIAL_INVALID_CITATION_RULES,...OFFICIAL_SKB_TEXT_RULES],ids=new Set();for(const rule of all){if(!rule.id||ids.has(rule.id))failures.push(`Duplicate/missing rule ID: ${rule.id}`);ids.add(rule.id);if(!rule.label)failures.push(`Missing rule name: ${rule.id}`);if((rule.legacyIds||[]).includes(rule.id))failures.push(`Canonical ID repeated as legacy: ${rule.id}`);}const highlighted=renderRuleContext({fullContext:'Use peak safely <here>.',match:'peak',matchStart:4,matchEnd:8});if(!highlighted.includes('<strong class="rule-context-match">peak</strong>')||!highlighted.includes('&lt;here&gt;'))failures.push('Rule highlight/escaping failed');const fake={styles:new Map([['Base',{id:'Base',basedOn:'',type:'paragraph',name:'Base',language:'en',rawLanguage:'en-GB'}],['Derived',{id:'Derived',basedOn:'Base',type:'paragraph',name:'Derived',language:'unknown',rawLanguage:''}]]),defaultStyles:{paragraph:'Base',character:''},docDefault:{language:'unknown',raw:'',source:'none'}};if(resolveStyleLanguage('Derived',fake)?.language!=='en')failures.push('Style inheritance failed');const sparse=classifyParagraphLanguage('This is an English paragraph with Swedish template metadata and English words.',{counts:{sv:3,en:0,other:0,unknown:70}});if(sparse.language!=='en')failures.push('Sparse metadata language fallback failed');for(const [value,expected,language='en'] of [['Swedish','(In Swedish.)'],['sv-SE','(In Swedish.)'],['English',''],['',''],['German','(In German.)'],['Klingon','(In Klingon.)'],['Swedish','','sv'],['English','','sv'],['de','(På tyska.)','sv'],['Klingon','(På Klingon.)','sv']])if(zoteroLanguageNote(value,language)!==expected)failures.push(`Zotero language note failed: ${value} in a report in ${language}`);const repeated=[{key:'Smith 2020',raw:'Smith 2020',paraIndex:1,paraText:'Smith 2020 and Smith 2020'},{key:'Smith 2020',raw:'Smith 2020',paraIndex:1,paraText:'Smith 2020 and Smith 2020'}];assignCitationOccurrenceOffsets(repeated);if(repeated[0].matchStart===repeated[1].matchStart)failures.push('Repeated citation offsets failed');if(failures.length)console.error('Consolidated regression tests failed:',failures);else console.info(`Consolidated regression tests passed (${all.length} rules plus feature checks).`);return failures;}
     /*
       Regression fixture built from the guides' own examples. Every "correct"
       line is quoted from one of the three guides, so a finding on it is a
       false positive; every "wrong" line is an error the guides name
-      explicitly. Runs on load and reports to the console.
+      explicitly. resources/tests/site/characterise.py counts its lines and
+      failures as well.
     */
     const GUIDE_FIXTURE_CASES = [
       /* 1215757, correct in-text citations */
@@ -311,15 +312,10 @@
     function runReferenceHeadingSelectionRegressionTests() {
       const failures = [];
       const candidates = [
-        {start:12, plausibleCount:80, headingStyleLevel:0, isInTable:true, eligible:false},
-        {start:190, plausibleCount:24, headingStyleLevel:1, isInTable:false, eligible:true}
+        {start:12, end:13, plausibleCount:80, headingStyleLevel:0, isInTable:true, eligible:false},
+        {start:190, end:191, plausibleCount:24, headingStyleLevel:1, isInTable:false, eligible:true}
       ];
-      candidates.sort((first, second) =>
-        Number(second.eligible) - Number(first.eligible) ||
-        Number(second.headingStyleLevel > 0) - Number(first.headingStyleLevel > 0) ||
-        Number(first.isInTable) - Number(second.isInTable) ||
-        second.plausibleCount - first.plausibleCount || second.start - first.start
-      );
+      candidates.sort(compareReferenceHeadingCandidates);
       if (candidates[0].start !== 190) failures.push('Ordinary table-cell “Reference” incorrectly outranked styled “Referenser” heading.');
       if (failures.length) console.error('Reference-heading selection regression tests failed:', failures);
       else console.info('Reference-heading selection regression tests passed.');

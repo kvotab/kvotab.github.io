@@ -1,16 +1,11 @@
 /* ==========================================================================
    SKB REFERENCE CHECKER — config
 
-   Element handles, Zotero endpoint configuration and the settings defaults.
+   Element handles, the Zotero endpoint configuration and the settings
+   defaults.
 
-   Part of the page script that used to live inline in skbref.html. The
-   modules share one global scope, as classic scripts do, and are loaded in
-   the order they were written in; skbref-boot.js runs everything.
-
-   The four-space indent is from the <script> block this came out of, and is
-   kept deliberately: removing it would also remove four spaces from every
-   line inside a multi-line template literal, changing the whitespace of the
-   HTML this page generates.
+   One of the skbref-*.js classic scripts, which share one global scope; the
+   four-space indent is deliberate (README-skbref.md says why).
    ========================================================================== */
 'use strict';
 
@@ -62,6 +57,10 @@
       username: '',
       password: ''
     });
+
+    /* How close a fit must be, and by how many years an item may be off;
+       the form starts at these too. */
+    const DEFAULT_ZOTERO_MATCHING = Object.freeze({ level: 'balanced', yearTolerance: 1 });
 
     let activeZoteroSettings = { ...DEFAULT_ZOTERO_SETTINGS };
     const zoteroFormattedReferenceStore = new Map();

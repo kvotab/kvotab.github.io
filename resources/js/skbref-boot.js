@@ -1,14 +1,9 @@
 /* ==========================================================================
    SKB REFERENCE CHECKER — boot
 
-   Everything the page does at load: rule metadata, the self-tests, the event
-   wiring and the initial UI state, in the order they ran when this was one
-   script.
-
-   They are gathered here because a function declaration hoists only to the top
-   of its own script. Several of these calls are to functions declared in
-   modules loaded after the one they sat in, which worked while everything
-   shared a single script and would not once it did not.
+   Everything the page does at load: rule metadata, the event wiring and the
+   initial state of the panels. The other modules only declare; this one,
+   loaded last, runs.
 
    This is the one module with no template literal in it, so unlike the rest
    it is not held at the indentation of the <script> block it came from.
@@ -19,12 +14,6 @@
 ensureRuleMetadata(FORBIDDEN_WORD_RULES, 'review', { category: 'terminology', severity: 'review', flags: 'gu' });
 ensureRuleMetadata(POTENTIAL_INVALID_CITATION_RULES, 'citation', { category: 'citation', severity: 'warning', flags: 'gu' });
 ensureRuleMetadata(OFFICIAL_SKB_TEXT_RULES, 'official', { category: 'technical', severity: 'warning', flags: 'gu' });
-
-/* Self-tests. They report through the console and block nothing. */
-runReviewRuleRegressionTests();
-runConsolidatedRegressionTests();
-runReferenceHeadingSelectionRegressionTests();
-runLanguageRegressionTests();
 
 /* Event wiring, and the initial state of the Zotero settings panel. */
 dropzone.addEventListener('dragover', event => { event.preventDefault(); dropzone.classList.add('drag-over'); });
@@ -59,12 +48,6 @@ zoteroDbDrop.addEventListener('dragover', event => { event.preventDefault(); zot
 zoteroDbDrop.addEventListener('dragleave', () => zoteroDbDrop.classList.remove('drag-over'));
 zoteroDbDrop.addEventListener('drop', event => { event.preventDefault(); zoteroDbDrop.classList.remove('drag-over'); addZoteroDatabaseFiles(event.dataTransfer.files); });
 updateZoteroSettingsVisibility();
-runCitationDisplayRegressionTests();
 
-/* Last: these read the DOM and localStorage the panels above set up. */
+/* Last: this reads the stored rule packs into the panel set up above. */
 initialiseRulePackControls();
-runGuideFixtureRegressionTests();
-runReferenceGuideRegressionTests();
-runDesignationRegressionTests();
-runAbbreviatedNameRegressionTests();
-runZoteroMatchingRegressionTests();

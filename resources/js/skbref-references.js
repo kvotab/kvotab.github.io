@@ -4,23 +4,33 @@
    Finding the reference list and reading its entries: headings, abbreviated
    names, author-year keys, SKB report numbers and designations.
 
-   Part of the page script that used to live inline in skbref.html. The
-   modules share one global scope, as classic scripts do, and are loaded in
-   the order they were written in; skbref-boot.js runs everything.
-
-   The four-space indent is from the <script> block this came out of, and is
-   kept deliberately: removing it would also remove four spaces from every
-   line inside a multi-line template literal, changing the whitespace of the
-   HTML this page generates.
+   One of the skbref-*.js classic scripts, which share one global scope; the
+   four-space indent is deliberate (README-skbref.md says why).
    ========================================================================== */
 'use strict';
 
     const REF_HEADING_RE = /^[\s\u00a0]*(?:\d[\d.]*[\s\u00a0]+)?(?:references?|referenser|referenslista|litteratur|bibliography)[\s\u00a0]*[.:]?[\s\u00a0]*$/i;
-    const INTERNAL_REF_HEADING_RE = /^\s*(?:References with abbreviated names|Other references)\s*[.:]?\s*$/i;
 
     function headingLevel(style) {
       const match = style.match(/^(?:heading|rubrik|överskrift|berschrift|titre|t[iî]tulo)\s*([1-6])$/) || style.match(/^([1-6])$/);
       return match ? Number(match[1]) : 0;
+    }
+
+    /* Each paragraph's section: the text of the last heading at or before it. */
+    function assignSections(paragraphs) {
+      let section = '';
+      for (const paragraph of paragraphs) {
+        if (headingLevel(paragraph.style) && paragraph.text) section = paragraph.text;
+        paragraph.section = section;
+      }
+    }
+
+    /* Which of the two headings SKB's PSAR reports divide a reference list
+       with a paragraph is: 'abbreviated', 'other', or null for neither. */
+    function internalReferenceHeading(text) {
+      const match = normaliseHeadingText(text).match(/^(References with abbreviated names|Other references)\s*[.:]?$/i);
+      if (!match) return null;
+      return /^references/i.test(match[1]) ? 'abbreviated' : 'other';
     }
 
     function normaliseHeadingText(value) {
@@ -83,20 +93,22 @@
         let count = 0;
         for (let index = startIndex + 1; index < endIndex; index++) {
           const text = normaliseHeadingText(paragraphs[index].text);
-          if (!text || INTERNAL_REF_HEADING_RE.test(text) || isReferenceSectionNotice(text)) continue;
+          if (!text || internalReferenceHeading(text) || isReferenceSectionNotice(text)) continue;
           if (extractAbbreviatedReferenceName(text) || looksLikeRefStart(text)) count++;
         }
         return count;
       }
 
-      function referenceHeadingCandidate(index, end, kind) {
-        const paragraph = paragraphs[index];
+      /* A list starting after start, under the heading at headingIndex. */
+      function referenceHeadingCandidate(headingIndex, start, kind) {
+        const paragraph = paragraphs[headingIndex];
         const headingStyleLevel = headingLevel(paragraph?.style || '');
+        const end = findExplicitEnd(start);
         return {
-          start: index,
+          start,
           end,
           kind,
-          plausibleCount: countPlausibleReferences(index, end),
+          plausibleCount: countPlausibleReferences(start, end),
           headingStyleLevel,
           isInTable: Boolean(paragraph?.isInTable),
           /* A matching word in an ordinary table cell is usually a label,
@@ -117,43 +129,14 @@
 
       for (let index = 0; index < paragraphs.length; index++) {
         const text = normaliseHeadingText(paragraphs[index].text);
-
-        if (REF_HEADING_RE.test(text)) {
-          const end = findExplicitEnd(index);
-          candidates.push(referenceHeadingCandidate(index, end, 'main heading'));
-        }
-
-        if (/^References with abbreviated names\s*[.:]?$/i.test(text)) {
-          const start = index - 1;
-          const end = findExplicitEnd(start);
-          const candidate = referenceHeadingCandidate(index, end, 'abbreviated-references heading');
-          candidate.start = start;
-          candidate.plausibleCount = countPlausibleReferences(start, end);
-          candidates.push(candidate);
-        }
-
-        if (/^Other references\s*[.:]?$/i.test(text)) {
-          const start = index - 1;
-          const end = findExplicitEnd(start);
-          const candidate = referenceHeadingCandidate(index, end, 'other-references heading');
-          candidate.start = start;
-          candidate.plausibleCount = countPlausibleReferences(start, end);
-          candidates.push(candidate);
-        }
+        if (REF_HEADING_RE.test(text)) candidates.push(referenceHeadingCandidate(index, index, 'main heading'));
+        /* An internal heading may open the list with no heading above it, so
+           the list it belongs to is taken to start with it. */
+        const internal = internalReferenceHeading(text);
+        if (internal) candidates.push(referenceHeadingCandidate(index, index - 1, `${internal === 'abbreviated' ? 'abbreviated-references' : 'other-references'} heading`));
       }
 
-      /*
-        Prefer the anchor that actually has reference-like paragraphs after
-        it. This avoids choosing a visually correct but XML-last heading.
-      */
-      candidates.sort((first, second) =>
-        Number(second.eligible) - Number(first.eligible) ||
-        Number(second.headingStyleLevel > 0) - Number(first.headingStyleLevel > 0) ||
-        Number(first.isInTable) - Number(second.isInTable) ||
-        second.plausibleCount - first.plausibleCount ||
-        second.start - first.start ||
-        (second.end - second.start) - (first.end - first.start)
-      );
+      candidates.sort(compareReferenceHeadingCandidates);
 
       let selected = candidates.find(candidate => candidate.eligible && candidate.plausibleCount > 0) || null;
 
@@ -241,6 +224,19 @@
       };
     }
 
+    /*
+      Prefer the anchor that actually has reference-like paragraphs after it.
+      This avoids choosing a visually correct but XML-last heading.
+    */
+    function compareReferenceHeadingCandidates(first, second) {
+      return Number(second.eligible) - Number(first.eligible) ||
+        Number(second.headingStyleLevel > 0) - Number(first.headingStyleLevel > 0) ||
+        Number(first.isInTable) - Number(second.isInTable) ||
+        second.plausibleCount - first.plausibleCount ||
+        second.start - first.start ||
+        (second.end - second.start) - (first.end - first.start);
+    }
+
     function isReferenceSectionNotice(text) {
       const normalized = normaliseHeadingText(text);
       return (
@@ -271,54 +267,62 @@
       let autoNum = 0;
       let abbreviated = false;
       const finish = () => { if (current) entries.push(current); current = null; };
-      const create = (text, paragraph, shift) => {
+      /* An entry opened by a paragraph: the body is the paragraph's text
+         from shift on, and the entry is where the paragraph is. */
+      const open = (paragraph, body, shift, fields) => ({
+        ...fields, body, raw: fields.raw ?? body, paraIndex: paragraph.index, ...paragraphPlace(paragraph),
+        boldSpans: boldRanges(paragraph, shift, body.length, 0)
+      });
+      const unnumbered = (text, paragraph, shift) => {
         const abbreviatedName = abbreviated ? extractAbbreviatedReferenceName(text) : null;
         const reportKey = extractSkbReportKey(text, true);
         const designationKey = reportKey ? null : extractDesignationKey(text, true);
-        return {
-          key: abbreviatedName || extractReferenceKey(text) || text.slice(0, 40),
-          num: null, body: text, raw: text, paraIndex: paragraph.index,
+        return open(paragraph, text, shift, {
+          key: abbreviatedName || reportKey || designationKey || extractAuthorYearKey(text) || text.slice(0, 40),
+          num: null,
           type: abbreviatedName ? 'abbreviated-name'
             : reportKey ? 'skb-report'
             : designationKey ? 'designation'
             : 'author-year',
-          abbreviatedName,
-          boldSpans: boldRanges(paragraph, shift, text.length, 0)
-        };
+          abbreviatedName
+        });
       };
       for (const paragraph of paragraphs) {
         const text = paragraph.text.trim();
         const trimShift = paragraph.text.length - paragraph.text.trimStart().length;
-        if (/^\s*References with abbreviated names\s*[.:]?\s*$/i.test(text)) { finish(); abbreviated = true; continue; }
-        if (/^\s*Other references\s*[.:]?\s*$/i.test(text)) { finish(); abbreviated = false; continue; }
+        const internal = internalReferenceHeading(text);
+        if (internal) { finish(); abbreviated = internal === 'abbreviated'; continue; }
         if (isReferenceSectionNotice(text)) { finish(); continue; }
         if (!text) { finish(); continue; }
         const number = text.match(/^(?:\[(\d+)\]|(\d+)[.)\s]\s)/);
         if (number || (paragraph.numId && paragraph.numId !== '0')) {
           finish();
           autoNum = number ? Number(number[1] || number[2]) : autoNum + 1;
-          const unnumbered = number ? text.replace(/^\[?\d+\]?[.)\s]+/, '') : text;
-          const body = number ? unnumbered.trim() : text;
+          const withoutNumber = number ? text.replace(/^\[?\d+\]?[.)\s]+/, '') : text;
+          const body = number ? withoutNumber.trim() : text;
           /* The stripped number shifts every offset in the paragraph. */
-          const bodyShift = trimShift + (text.length - unnumbered.length)
-            + (unnumbered.length - unnumbered.trimStart().length);
+          const bodyShift = trimShift + (text.length - withoutNumber.length)
+            + (withoutNumber.length - withoutNumber.trimStart().length);
           const abbreviatedName = abbreviated ? extractAbbreviatedReferenceName(body) : null;
-          current = { key: `[${autoNum}]`, num: autoNum, body, raw: text, paraIndex: paragraph.index, type: abbreviatedName ? 'abbreviated-name' : 'numbered', abbreviatedName, boldSpans: boldRanges(paragraph, bodyShift, body.length, 0) };
+          current = open(paragraph, body, bodyShift, {
+            key: `[${autoNum}]`, num: autoNum, raw: text,
+            type: abbreviatedName ? 'abbreviated-name' : 'numbered', abbreviatedName
+          });
         } else if ((abbreviated && extractAbbreviatedReferenceName(text)) || (current && looksLikeRefStart(text))) {
-          finish(); current = create(text, paragraph, trimShift);
+          finish(); current = unnumbered(text, paragraph, trimShift);
         } else if (current) {
           const offset = current.body.length + 1;
           current.body += ` ${text}`;
           current.raw += ` ${text}`;
           current.boldSpans.push(...boldRanges(paragraph, trimShift, text.length, offset));
-        } else current = create(text, paragraph, trimShift);
+        } else current = unnumbered(text, paragraph, trimShift);
       }
       finish();
       for (const entry of entries) entry.aliases = collectReferenceAliases(entry);
       return entries;
     }
 
-    function looksLikeRefStart(text) { return Boolean(extractSkbReportKey(text, true) || extractDesignationKey(text, true) || extractAuthorYearKey(text)); }
+    function looksLikeRefStart(text) { return Boolean(extractReferenceKey(text)); }
 
     function extractAuthorYearKey(text) {
       /*
@@ -355,10 +359,22 @@
 
     function normaliseDashes(text) { return String(text).replace(/[\u2010\u2011\u2012\u2013\u2014\u2212]/g, '-'); }
 
+    /* The start of a reference-list entry, before what it is entered under:
+       an optional number, "[12]", "12." or "12)". */
+    const ENTRY_START = String.raw`^\s*(?:(?:\[\d+\]|\d+[.)])\s*)?`;
+    /* SKB's report series, and a report number: series, year and number,
+       "TR-11-01". */
+    const SKB_REPORT_SERIES = '(?:TR|R|P|IPR|RD|SR|TM|U|F)';
+    const SKB_REPORT_NUMBER = String.raw`${SKB_REPORT_SERIES}-\d{2,}-\d+`;
+
+    const SKB_REPORT_KEY = {
+      atStart: new RegExp(String.raw`${ENTRY_START}(?:SKB[\s-]*)?(${SKB_REPORT_NUMBER})(?=$|[^A-Za-z0-9])`, 'i'),
+      anywhere: new RegExp(String.raw`(?:^|[^A-Za-z0-9])(?:SKB[\s-]*)?(${SKB_REPORT_NUMBER})(?=$|[^A-Za-z0-9])`, 'i')
+    };
+
     function extractSkbReportKey(text, startOnly = false) {
       const normalized = normaliseDashes(text).replace(/\s+/g, ' ').trim();
-      const prefix = startOnly ? '^\\s*(?:(?:\\[\\d+\\]|\\d+[.)])\\s*)?' : '(?:^|[^A-Za-z0-9])';
-      const match = normalized.match(new RegExp(prefix + '(?:SKB[\\s-]*)?((?:TR|R|P|IPR|RD|SR|TM|U|F)-\\d{2,}-\\d+)(?=$|[^A-Za-z0-9])', 'i'));
+      const match = normalized.match(startOnly ? SKB_REPORT_KEY.atStart : SKB_REPORT_KEY.anywhere);
       return match ? `SKB ${match[1].toUpperCase()}` : null;
     }
 
@@ -382,6 +398,11 @@
     const DESIGNATION_PREFIX = String.raw`[A-ZÅÄÖ][A-Za-zÅÄÖåäö]{0,11}(?:-[A-Z]{1,4})?`;
     const DESIGNATION_NUMBER = String.raw`(?:1[89]|20)\d{2}:\d{1,4}[a-z]?`;
 
+    const DESIGNATION_KEY = {
+      atStart: new RegExp(String.raw`${ENTRY_START}(${DESIGNATION_PREFIX})\s+(${DESIGNATION_NUMBER})(?=$|[^\d])`, 'u'),
+      anywhere: new RegExp(String.raw`\b(${DESIGNATION_PREFIX})\s+(${DESIGNATION_NUMBER})(?=$|[^\d])`, 'u')
+    };
+
     /**
      * The designation a reference is entered under, if it has one.
      *
@@ -390,10 +411,7 @@
      * @returns {string|null} e.g. "SSMFS 2008:21"
      */
     function extractDesignationKey(text, startOnly = false) {
-      const anchor = startOnly ? '^\\s*(?:(?:\\[\\d+\\]|\\d+[.)])\\s*)?' : '\\b';
-      const regex = new RegExp(
-        `${anchor}(${DESIGNATION_PREFIX})\\s+(${DESIGNATION_NUMBER})(?=$|[^\\d])`, 'u');
-      const match = normaliseDashes(text).replace(/\s+/g, ' ').match(regex);
+      const match = normaliseDashes(text).replace(/\s+/g, ' ').match(startOnly ? DESIGNATION_KEY.atStart : DESIGNATION_KEY.anywhere);
       return match ? `${match[1]} ${match[2]}` : null;
     }
 

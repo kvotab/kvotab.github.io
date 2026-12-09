@@ -1,12 +1,12 @@
 /* ==========================================================================
    SKB REFERENCE CHECKER — page styles
 
-   Extracted from the <style> block that used to sit in skbref.html. The
-   rules are unchanged; only their home is.
+   What skbref.html adds to kvot.css. The site's header, its place, colour
+   and layer, is kvot.css's; the settings panels open over the page, the
+   footer included, and scroll under the header like the rest of it.
    ========================================================================== */
 
-    header { position: fixed; inset: 0 0 auto; z-index: 20; background: var(--footer-bg); box-shadow: 0 2px 8px rgba(0,0,0,.12); }
-    body { overflow-x: hidden; }
+    header { box-shadow: 0 2px 8px rgba(0,0,0,.12); }
     /* kvot.css already positions .content below the header with
        top: var(--header-height), so the top padding is breathing room only.
        Adding the header height again left 43px of dead space. */
@@ -217,6 +217,7 @@
     #reset-btn { display: none; float: right; margin-top: -4px; padding: 5px 14px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-secondary); color: var(--text-secondary); font-size: .82rem; cursor: pointer; }
     #reset-btn.show { display: inline-block; }
     #reset-btn:hover { border-color: var(--color-kvot-bright); color: var(--text-primary); }
+    .analysis-error { padding: 16px; border: 1px solid var(--color-kvot-accent); border-radius: 8px; background: var(--bg-secondary); color: var(--color-kvot-accent); }
 
     .result-section { margin-bottom: 16px; border-radius: 10px; }
     .result-section summary { display: flex; align-items: center; gap: 8px; padding: 11px 16px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-secondary); color: var(--text-primary); font-size: .88rem; font-weight: 600; cursor: pointer; list-style: none; user-select: none; }
@@ -227,7 +228,6 @@
     .result-section summary:hover { border-color: var(--color-kvot-bright); background: var(--bg-surface); }
     .section-body { padding: 16px 18px; border: 1px solid var(--border-color); border-top: 0; border-radius: 0 0 10px 10px; background: var(--bg-secondary); }
     .section-badge { margin-left: auto; padding: 2px 10px; border-radius: 12px; background: var(--border-color); color: var(--text-muted); font-size: .74rem; font-weight: 700; }
-    .section-badge.error { background: color-mix(in srgb, var(--color-kvot-accent) 18%, var(--bg-secondary)); color: var(--accent-text); }
     .section-badge.warn { background: color-mix(in srgb, #f0ad4e 18%, var(--bg-secondary)); color: #c87d0a; }
     .section-badge.good { background: color-mix(in srgb, #5cb85c 18%, var(--bg-secondary)); color: #357a35; }
 
@@ -348,15 +348,11 @@
     .zotero-db-meta { color: var(--text-secondary); font-size: .78rem; }
     .zotero-db-warn { color: var(--accent-line); font-size: .78rem; }
     .forbidden-match { color: var(--color-kvot-accent); font-weight: 700; }
-    .forbidden-context { max-width: 520px; color: var(--text-secondary); }
     .forbidden-rule { font-family: var(--font-mono); font-size: .76rem; color: var(--text-muted); }
     .rule-name{display:block;color:var(--text-primary);font-weight:800;line-height:1.35}.rule-id{display:block;margin-top:3px;color:var(--text-muted);font:.7rem var(--font-mono);overflow-wrap:anywhere}.rule-legacy-id{display:block;margin-top:2px;color:var(--text-muted);font:.66rem var(--font-mono);opacity:.78;overflow-wrap:anywhere}
     .invalid-citation-match { color: var(--color-kvot-accent); font-weight: 700; }
-    .invalid-citation-context { max-width: 560px; color: var(--text-secondary); }
-    .invalid-citation-reason { color: var(--text-secondary); font-size: .82rem; }
     .official-rule-source { color: var(--text-muted); font-size: .74rem; margin-top: 3px; }
     .official-rule-match { color: var(--color-kvot-accent); font-weight: 700; }
-    .official-rule-context { max-width: 560px; color: var(--text-secondary); }
     .citation-source-badge { display:inline-flex; align-items:center; gap:4px; padding:2px 8px; border-radius:999px; font-size:.72rem; font-weight:700; white-space:nowrap; }
     .citation-source-badge.zotero { background:color-mix(in srgb,#2f7d32 16%,var(--bg-secondary)); color:#2f7d32; border:1px solid color-mix(in srgb,#2f7d32 48%,var(--border-color)); }
     .citation-source-badge.plain { background:color-mix(in srgb,#6b7280 12%,var(--bg-secondary)); color:var(--text-secondary); border:1px solid var(--border-color); }

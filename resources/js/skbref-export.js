@@ -3,28 +3,20 @@
 
    The rule-summary CSV and the standalone HTML analysis report.
 
-   Part of the page script that used to live inline in skbref.html. The
-   modules share one global scope, as classic scripts do, and are loaded in
-   the order they were written in; skbref-boot.js runs everything.
-
-   The four-space indent is from the <script> block this came out of, and is
-   kept deliberately: removing it would also remove four spaces from every
-   line inside a multi-line template literal, changing the whitespace of the
-   HTML this page generates.
+   One of the skbref-*.js classic scripts, which share one global scope; the
+   four-space indent is deliberate (README-skbref.md says why).
    ========================================================================== */
 'use strict';
 
+    /* A cell of the CSV: on one line, quoted, and kept from being read as a
+       formula when the file is opened in a spreadsheet (kvot-safe.js). The
+       examples are the document's own text, which may begin with "=". */
     function csvCell(value) {
-      const text = String(value ?? '').replace(/\r?\n/g, ' ');
-      return `"${text.replace(/"/g, '""')}"`;
+      return kvotCsvCell(String(value ?? '').replace(/\r?\n/g, ' '));
     }
 
     function downloadRuleSummaryCsv() {
-      const families = [
-        ['Official SKB rule', currentRuleFindings.official || []],
-        ['Citation rule', currentRuleFindings.citation || []],
-        ['Review rule', currentRuleFindings.review || []]
-      ];
+      const families = RULE_FAMILIES.map(([key, label]) => [label, currentRuleFindings[key] || []]);
       const grouped = new Map();
       for (const [family, items] of families) {
         for (const item of items) {
@@ -38,7 +30,7 @@
           const group = grouped.get(key); group.occurrences++;
           const example = item.fullContext || item.context || item.match || '';
           if (example && group.examples.length < 5 && !group.examples.includes(example)) group.examples.push(example);
-          const location = item.location || `${item.sourceLabel || 'Main document'} paragraph ${(item.localIndex ?? item.paragraphIndex ?? item.paraIndex ?? 0) + 1}`;
+          const location = findingPlaceText(item);
           if (!group.locations.includes(location)) group.locations.push(location);
         }
       }
@@ -47,10 +39,7 @@
         item.ruleName,item.ruleId,item.legacyRuleIds.join(' | '),item.family,item.severity,item.category,item.occurrences,item.guidance,item.examples.join(' | '),item.locations.join(' | ')
       ]);
       const csv = '\ufeff' + [header, ...rows].map(row => row.map(csvCell).join(',')).join('\r\n');
-      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-      const url = URL.createObjectURL(blob), link = document.createElement('a');
-      const baseName = (currentFilename || 'skb-reference-report').replace(/\.(?:docx|pdf)$/i, '').replace(/[^a-z0-9_-]+/gi, '-');
-      link.href = url; link.download = `${baseName}-rule-summary.csv`; document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
+      downloadFile(csv, 'text/csv;charset=utf-8', `${reportBaseName()}-rule-summary.csv`);
     }
 
     function downloadAnalysisReport() {
@@ -98,14 +87,5 @@ ${docInfo.innerHTML}
 ${exportedResults.innerHTML}
 </body>
 </html>`;
-      const blob = new Blob([reportHtml], { type: 'text/html;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      const baseName = (currentFilename || 'skb-reference-report').replace(/\.(?:docx|pdf)$/i, '').replace(/[^a-z0-9_-]+/gi, '-');
-      link.href = url;
-      link.download = `${baseName}-analysis.html`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(url);
+      downloadFile(reportHtml, 'text/html;charset=utf-8', `${reportBaseName()}-analysis.html`);
     }

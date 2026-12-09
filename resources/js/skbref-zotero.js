@@ -19,47 +19,10 @@
    the queries below, and what comes back is matched the same way: there
    the result can only be as good as the search.
 
-   Part of the page script that used to live inline in skbref.html. The
-   modules share one global scope, as classic scripts do, and are loaded in
-   the order they were written in; skbref-boot.js runs everything.
-
-   The four-space indent is from the <script> block this came out of, and is
-   kept deliberately: removing it would also remove four spaces from every
-   line inside a multi-line template literal, changing the whitespace of the
-   HTML this page generates.
+   One of the skbref-*.js classic scripts, which share one global scope; the
+   four-space indent is deliberate (README-skbref.md says why).
    ========================================================================== */
 'use strict';
-
-    function initialiseRulePackControls() {
-      loadedRulePacks = readStoredRulePacks()
-        .map(pack => { try { return normaliseRulePack(pack, pack.name); } catch (error) { return null; } })
-        .filter(Boolean);
-      renderRulePackList();
-
-      const input = document.getElementById('rule-pack-input');
-      document.getElementById('rule-pack-load')?.addEventListener('click', () => input?.click());
-      input?.addEventListener('change', async () => {
-        await addRulePackFiles([...input.files]);
-        input.value = '';
-      });
-      document.getElementById('rule-pack-export')?.addEventListener('click', exportRulePacks);
-      document.getElementById('rule-pack-list')?.addEventListener('change', async event => {
-        const index = event.target?.dataset?.packIndex;
-        if (index === undefined) return;
-        loadedRulePacks[Number(index)].enabled = event.target.checked;
-        storeRulePacks();
-        renderRulePackList();
-        await reanalyseCurrentDocument();
-      });
-      document.getElementById('rule-pack-list')?.addEventListener('click', async event => {
-        const index = event.target?.dataset?.removePack;
-        if (index === undefined) return;
-        loadedRulePacks.splice(Number(index), 1);
-        storeRulePacks();
-        renderRulePackList();
-        await reanalyseCurrentDocument();
-      });
-    }
 
     /* ======================================================================
        Settings
@@ -88,12 +51,18 @@
       document.querySelector('[data-setting="password"]').hidden = auth !== 'basic';
     }
 
+    /*
+      Whether this site may reach Zotero on this computer. Chrome and Edge
+      ask before a page on the web talks to localhost, and record the answer
+      as the loopback-network permission. The older name for it,
+      local-network-access, is not asked for: Chrome's guidance is that
+      querying it crashes the renderer in the versions before the split. A
+      browser that knows neither answers unknown.
+    */
     async function getLocalNetworkPermissionState() {
       if (!navigator.permissions?.query) return 'unknown';
       try {
-        const result = await navigator.permissions.query({
-          name: 'local-network-access'
-        });
+        const result = await navigator.permissions.query({ name: 'loopback-network' });
         return result.state;
       } catch {
         return 'unknown';
@@ -110,7 +79,7 @@
       zoteroTestLocalAccess.disabled = true;
       const permissionBefore = await getLocalNetworkPermissionState();
       zoteroSettingsStatus.textContent = permissionBefore === 'denied'
-        ? 'Local network access is denied for this site. Change the permission in Edge site settings.'
+        ? 'Local network access is denied for this site. Allow it in the browser’s site settings, under Local network access.'
         : 'Requesting access to Zotero on this computer…';
 
       try {
@@ -119,11 +88,7 @@
         testUrl.searchParams.set('limit', '1');
         testUrl.searchParams.set('v', ZOTERO_CONFIG.apiVersion);
 
-        const response = await fetch(testUrl, {
-          method: 'GET',
-          headers: { Accept: 'application/json' },
-          targetAddressSpace: 'loopback'
-        });
+        const response = await fetch(testUrl, zoteroFetchOptions({ sourceType: 'local' }));
 
         if (!response.ok) {
           throw new Error(`Zotero local API returned HTTP ${response.status}.`);
@@ -133,9 +98,9 @@
       } catch (error) {
         const permissionAfter = await getLocalNetworkPermissionState();
         if (permissionAfter === 'denied') {
-          zoteroSettingsStatus.textContent = 'Edge denied local network access for this site. Allow it in Site permissions → Local network access, then retry.';
+          zoteroSettingsStatus.textContent = 'The browser denied local network access for this site. Allow it in the site settings, under Local network access, then retry.';
         } else {
-          zoteroSettingsStatus.textContent = 'Local Zotero access failed. Ensure Zotero is running, local API access is enabled, and Edge permits kvotab.se to access devices on the local network.';
+          zoteroSettingsStatus.textContent = 'Local Zotero access failed. Ensure Zotero is running, its local API is enabled, and the browser allows this site local network access.';
         }
         console.warn('Local Zotero access test failed:', error);
       } finally {
@@ -155,6 +120,18 @@
         username: zoteroUsername.value,
         password: zoteroPassword.value
       };
+    }
+
+    function writeZoteroSettingsForm(settings) {
+      zoteroSourceType.value = settings.sourceType;
+      zoteroGroupId.value = settings.groupId;
+      zoteroUserId.value = settings.userId;
+      zoteroCustomUrl.value = settings.customUrl;
+      zoteroLocalUrl.value = settings.localUrl;
+      zoteroAuthType.value = settings.authType;
+      zoteroApiKey.value = settings.apiKey;
+      zoteroUsername.value = settings.username;
+      zoteroPassword.value = settings.password;
     }
 
     function validateZoteroSettings(settings) {
@@ -205,17 +182,9 @@
 
     function restoreDefaultZoteroSettings() {
       activeZoteroSettings = { ...DEFAULT_ZOTERO_SETTINGS };
-      zoteroSourceType.value = activeZoteroSettings.sourceType;
-      zoteroGroupId.value = activeZoteroSettings.groupId;
-      zoteroUserId.value = '';
-      zoteroCustomUrl.value = '';
-      zoteroLocalUrl.value = activeZoteroSettings.localUrl;
-      zoteroAuthType.value = 'none';
-      zoteroApiKey.value = '';
-      zoteroUsername.value = '';
-      zoteroPassword.value = '';
-      zoteroMatchLevel.value = 'balanced';
-      zoteroYearTolerance.value = '1';
+      writeZoteroSettingsForm(activeZoteroSettings);
+      zoteroMatchLevel.value = DEFAULT_ZOTERO_MATCHING.level;
+      zoteroYearTolerance.value = String(DEFAULT_ZOTERO_MATCHING.yearTolerance);
       zoteroSearchCache.clear();
       updateZoteroSettingsVisibility();
       updateZoteroBulkBars();
@@ -225,9 +194,9 @@
 
     /** What a fit must be, as zoterify-match.js takes it. */
     function zoteroMatchOptions() {
-      const level = ['lenient', 'balanced', 'strict'].includes(zoteroMatchLevel.value) ? zoteroMatchLevel.value : 'balanced';
+      const level = ['lenient', 'balanced', 'strict'].includes(zoteroMatchLevel.value) ? zoteroMatchLevel.value : DEFAULT_ZOTERO_MATCHING.level;
       const yearTolerance = Number(zoteroYearTolerance.value);
-      return { level, yearTolerance: Number.isInteger(yearTolerance) ? yearTolerance : 1 };
+      return { level, yearTolerance: Number.isInteger(yearTolerance) ? yearTolerance : DEFAULT_ZOTERO_MATCHING.yearTolerance };
     }
 
     /* ======================================================================
@@ -239,7 +208,7 @@
        uploaded, and it is kept when another document is opened.
        ====================================================================== */
 
-    let zoteroDatabase = null;   // { name, bytes, walName, walBytes, sqldb, info, items, byUri, byKey, walFrames, walNote, walMode, matcher, matcherKey, scopeItems }
+    let zoteroDatabase = null;   // { name, bytes, walName, walBytes, sqldb, info, items, libraryCount, byUri, byKey, walFrames, walNote, walMode, matcher, matcherKey, scopeItems }
     let zoteroPendingWal = null; // a -wal file chosen before its database
 
     function isZoteroDatabaseFile(file) {
@@ -284,10 +253,16 @@
       }
     }
 
-    function closeZoteroDatabase() {
-      if (zoteroDatabase?.sqldb) {
-        try { zoteroDatabase.sqldb.close(); } catch (error) { /* already closed */ }
+    /* Let go of sql.js's handle on a database, if it holds one. */
+    function closeZoteroSqlDb(database) {
+      if (database?.sqldb) {
+        try { database.sqldb.close(); } catch (error) { /* already closed */ }
       }
+      if (database) database.sqldb = null;
+    }
+
+    function closeZoteroDatabase() {
+      closeZoteroSqlDb(zoteroDatabase);
       zoteroDatabase = null;
     }
 
@@ -298,10 +273,11 @@
         const SQL = await ZFZotero.loadSqlJs();
         await yieldToBrowser();
         if (zoteroDatabase !== database) return;
-        if (database.sqldb) { try { database.sqldb.close(); } catch (error) { /* already closed */ } }
-        database.sqldb = null;
+        closeZoteroSqlDb(database);
         Object.assign(database, ZFZotero.openDatabase(SQL, database.bytes, database.walBytes));
         database.items = ZFZotero.readItems(database.sqldb, database.info);
+        /* A candidate names its library only where there is more than one. */
+        database.libraryCount = new Set(database.items.map(item => item.libraryId)).size;
         database.byUri = new Map(database.items.map(item => [item.uri, item]));
         database.byKey = new Map();
         for (const item of database.items) if (!database.byKey.has(item.key)) database.byKey.set(item.key, item);
@@ -311,8 +287,7 @@
         useZoteroDatabaseSource();
         renderZoteroDatabaseInfo();
       } catch (error) {
-        if (database.sqldb) { try { database.sqldb.close(); } catch (closeError) { /* already closed */ } }
-        database.sqldb = null;
+        closeZoteroSqlDb(database);
         database.items = null;
         ZFZotero.fillScope(zoteroDbScope, null);
         renderZoteroDatabaseInfo(`${database.name}: ${error.message}`);
@@ -390,16 +365,25 @@
       return url;
     }
 
+    /*
+      What every request to a source is sent with. A request to Zotero
+      desktop's local API says that it goes to this computer, which is what
+      lets the browser ask the user, and the page be let through.
+    */
+    function zoteroFetchOptions(settings, extra = {}) {
+      return {
+        headers: createZoteroRequestHeaders(settings),
+        ...extra,
+        ...(settings.sourceType === 'local' ? { targetAddressSpace: 'loopback' } : {})
+      };
+    }
+
     async function fetchZoteroItemByKey(itemKey, signal) {
       const settings = activeZoteroSettings;
       const url = getZoteroItemEndpoint(settings, itemKey);
       url.searchParams.set('format', 'json');
       if (settings.sourceType === 'local') url.searchParams.set('v', ZOTERO_CONFIG.apiVersion);
-      const response = await fetch(url, {
-        headers: createZoteroRequestHeaders(settings),
-        signal,
-        ...(settings.sourceType === 'local' ? { targetAddressSpace: 'loopback' } : {})
-      });
+      const response = await fetch(url, zoteroFetchOptions(settings, { signal }));
       if (!response.ok) throw new Error(`Zotero item ${itemKey} returned HTTP ${response.status}`);
       const item = await response.json();
       if (!item?.data) throw new Error(`Zotero item ${itemKey} returned incomplete metadata`);
@@ -413,18 +397,10 @@
         triggers a browser CORS preflight that the localhost service may not
         answer for pages opened from file:// (origin null).
       */
-      const headers = {
-        Accept: 'application/json'
-      };
+      const headers = { Accept: 'application/json' };
+      if (settings.sourceType === 'local') return headers;
 
-      if (settings.sourceType !== 'local') {
-        headers['Zotero-API-Version'] = ZOTERO_CONFIG.apiVersion;
-      }
-
-      if (settings.sourceType === 'local') {
-        return headers;
-      }
-
+      headers['Zotero-API-Version'] = ZOTERO_CONFIG.apiVersion;
       if (settings.authType === 'api-key') {
         if (settings.sourceType === 'web-group' || settings.sourceType === 'web-user' || settings.sourceType === 'public-group') {
           headers['Zotero-API-Key'] = settings.apiKey;
@@ -440,7 +416,7 @@
 
     async function searchZoteroItems(
       query,
-      { qmode = 'titleCreatorYear', limit = 15, timeoutMilliseconds = 30000, signal } = {}
+      { qmode = 'titleCreatorYear', limit = ZOTERO_CONFIG.searchResultLimit, timeoutMilliseconds = ZOTERO_CONFIG.searchTimeoutMilliseconds, signal } = {}
     ) {
       const cleaned = String(query || '').replace(/\s+/g, ' ').trim();
       if (!cleaned) return [];
@@ -466,13 +442,7 @@
       try {
         const response = await fetch(
           `${endpoint}${endpoint.includes('?') ? '&' : '?'}${parameters}`,
-          {
-            headers: createZoteroRequestHeaders(settings),
-            signal: timeoutController.signal,
-            ...(settings.sourceType === 'local'
-              ? { targetAddressSpace: 'loopback' }
-              : {})
-          }
+          zoteroFetchOptions(settings, { signal: timeoutController.signal })
         );
         if (!response.ok) throw new Error(`Zotero API returned HTTP ${response.status}`);
         const returned = await response.json();
@@ -486,7 +456,7 @@
         if (settings.sourceType === 'local' && error instanceof TypeError) {
           const originAdvice = location.protocol === 'file:'
             ? ' This page is opened with file://. Serve the folder over http://localhost instead, then reload the page.'
-            : ' Edge may have denied Local Network Access for this site. Open Zotero settings and use “Request/test local access”, or allow this site in Edge Site permissions → Local network access.';
+            : ' The browser may have denied this site local network access. Open Zotero settings and use “Request/test local access”, or allow it in the browser’s site settings, under Local network access.';
           throw new Error(
             'The browser could not access the Zotero local API. Confirm that Zotero is running and that “Allow other applications on this computer to communicate with Zotero” is enabled.' +
             originAdvice
@@ -609,7 +579,6 @@
        in running text: "Smith et al. 2020", "Vallery C 2001", "SKB
        TR-11-01", "SSMFS 2008:37". Null when it names nothing to look for. */
     function zoteroRefFromCitation(citation) {
-      if (citation.type === 'numbered') return null;
       const key = String(citation.key || '').trim();
       if (!key) return null;
       const refs = ZFParse.findInParagraph(`(${key})`).flatMap(group => group.refs);
@@ -624,10 +593,8 @@
       return kind === 'reference' ? zoteroRefFromEntry(source) : zoteroRefFromCitation(source);
     }
 
-    function unreadableZoteroResult(source, note = '') {
-      const why = source.type === 'numbered'
-        ? 'A numbered citation with no entry in the reference list names no author or year to look for.'
-        : 'The citation could not be read as authors and a year, a report number or a designation.';
+    function unreadableZoteroResult(note = '') {
+      const why = 'The citation could not be read as authors and a year, a report number or a designation.';
       return { ref: null, status: 'none', item: null, confidence: 0, candidates: [], note: [note, why].filter(Boolean).join(' ') };
     }
 
@@ -669,7 +636,7 @@
         const keys = [...new Set(source.zoteroItemKeys || [])];
         if (keys.length) note = `The Zotero field links to ${keys.join(', ')}, which ${zoteroDatabase.name} does not hold.`;
       }
-      if (!ref) return unreadableZoteroResult(source, note);
+      if (!ref) return unreadableZoteroResult(note);
       const result = matcher.match(ref);
       return { ...result, via: 'database', searched: zoteroDatabase.scopeItems.length, note: [note, result.note].filter(Boolean).join(' ') };
     }
@@ -700,7 +667,7 @@
         if (direct) return direct;
         note = `The item the Zotero field links to could not be retrieved (${failures.join('; ')}); a search followed.`;
       }
-      if (!ref) return unreadableZoteroResult(source, note);
+      if (!ref) return unreadableZoteroResult(note);
 
       const queries = kind === 'reference' ? buildZoteroQueriesForFullReference(source) : buildZoteroQueriesForCitation(source);
       const pool = new Map();
@@ -708,12 +675,7 @@
       for (const search of queries) {
         if (signal.aborted) throw new DOMException('Search canceled', 'AbortError');
         try {
-          const items = await searchZoteroItems(search.query, {
-            qmode: search.qmode,
-            limit: ZOTERO_CONFIG.searchResultLimit,
-            timeoutMilliseconds: ZOTERO_CONFIG.searchTimeoutMilliseconds,
-            signal
-          });
+          const items = await searchZoteroItems(search.query, { qmode: search.qmode, signal });
           for (const item of items) if (item?.key && !pool.has(item.key)) pool.set(item.key, item);
         } catch (error) {
           if (error.name === 'AbortError') throw error;
@@ -978,14 +940,13 @@
       const item = candidate.item;
       const candidateId = 'zc-' + (item.key || 'item') + '-' + Math.random().toString(36).slice(2, 9);
       const data = zoteroItemData(item);
-      const formatted = formatSkbReference(data);
+      const formatted = formatSkbReference(data, currentLanguage);
       zoteroFormattedReferenceStore.set(candidateId, formatted);
       const names = item.authors.length ? item.authors : item.editors;
       const role = !item.authors.length && item.editors.length ? ' (editors)' : '';
       const number = item.csl?.number || '';
-      const libraries = zoteroDatabase?.info?.libraries || [];
-      const library = !item.zoteroData && new Set(zoteroDatabase?.items?.map(entry => entry.libraryId)).size > 1
-        ? libraries.find(entry => entry.libraryID === item.libraryId)?.name || '' : '';
+      const library = !item.zoteroData && zoteroDatabase?.libraryCount > 1
+        ? (zoteroDatabase.info?.libraries || []).find(entry => entry.libraryID === item.libraryId)?.name || '' : '';
       return `
         <div class="zotero-candidate" data-zotero-candidate-id="${escHtml(candidateId)}">
           <div class="zotero-candidate-head">
@@ -1041,21 +1002,71 @@
       return [family, initials].filter(Boolean).join(' ');
     }
     function skbCreators(data, type) { return (data.creators || []).filter(c => c.creatorType === type); }
-    function normalizeZoteroLanguage(value) {
-      const raw=skbText(value);if(!raw)return{code:'',name:'',isEnglish:false};
-      const normalized=raw.toLowerCase().replace(/_/g,'-').replace(/\s+/g,' ').trim(),base=normalized.split('-')[0];
-      const aliases={sv:'Swedish',swe:'Swedish',swedish:'Swedish',svenska:'Swedish',en:'English',eng:'English',english:'English',engelska:'English',fi:'Finnish',fin:'Finnish',finnish:'Finnish',de:'German',deu:'German',ger:'German',german:'German',fr:'French',fra:'French',fre:'French',french:'French',da:'Danish',dan:'Danish',danish:'Danish',no:'Norwegian',nor:'Norwegian',norwegian:'Norwegian'};
-      const name=aliases[normalized]||aliases[base]||'';return{code:normalized,name,isEnglish:name==='English'};
+    /*
+      The languages a language note names, with their English and Swedish
+      names, as the page's two CSL styles name them (resources/csl; the
+      English style has no note for Faroese). A language is known by its
+      code, its three-letter code where Zotero users write one, or either
+      name.
+    */
+    const ZOTERO_LANGUAGES = Object.freeze({
+      sv: ['Swedish', 'svenska', 'swe'], en: ['English', 'engelska', 'eng'],
+      da: ['Danish', 'danska', 'dan'], no: ['Norwegian', 'norska', 'nor'],
+      nb: ['Norwegian', 'norska'], nn: ['Norwegian', 'norska'],
+      fi: ['Finnish', 'finska', 'fin'], is: ['Icelandic', 'isländska'], fo: ['Faroese', 'färöiska'],
+      de: ['German', 'tyska', 'deu', 'ger'], fr: ['French', 'franska', 'fra', 'fre'],
+      es: ['Spanish', 'spanska'], it: ['Italian', 'italienska'], nl: ['Dutch', 'nederländska'],
+      pt: ['Portuguese', 'portugisiska'], pl: ['Polish', 'polska'], ru: ['Russian', 'ryska'],
+      uk: ['Ukrainian', 'ukrainska'], et: ['Estonian', 'estniska'], lv: ['Latvian', 'lettiska'],
+      lt: ['Lithuanian', 'litauiska'], cs: ['Czech', 'tjeckiska'], sk: ['Slovak', 'slovakiska'],
+      sl: ['Slovenian', 'slovenska'], hr: ['Croatian', 'kroatiska'], sr: ['Serbian', 'serbiska'],
+      bg: ['Bulgarian', 'bulgariska'], ro: ['Romanian', 'rumänska'], hu: ['Hungarian', 'ungerska'],
+      el: ['Greek', 'grekiska'], tr: ['Turkish', 'turkiska'], ja: ['Japanese', 'japanska'],
+      zh: ['Chinese', 'kinesiska'], ko: ['Korean', 'koreanska']
+    });
+    const ZOTERO_LANGUAGE_CODES = new Map(Object.entries(ZOTERO_LANGUAGES)
+      .flatMap(([code, names]) => [code, ...names].map(name => [name.toLowerCase(), code])));
+
+    /* A Zotero language field as a code of the table above: "sv-SE",
+       "Swedish" and "svenska" are all "sv"; '' for one it does not hold. */
+    function zoteroLanguageCode(value) {
+      const normalized = skbText(value).toLowerCase().replace(/_/g, '-');
+      return ZOTERO_LANGUAGE_CODES.get(normalized) || ZOTERO_LANGUAGE_CODES.get(normalized.split('-')[0]) || '';
     }
-    function zoteroLanguageNote(value){const language=normalizeZoteroLanguage(value);if(!language.code||language.isEnglish)return'';return `(In ${language.name||skbText(value)}.)`;}
-    function formatSkbReference(data) {
+
+    /*
+      The note 1215757 section 3.2 puts after a reference in another
+      language, in the report's language: in an English report "(In
+      Swedish.)" for any source not in English, in a Swedish one "(På
+      tyska.)" for any source in neither Swedish nor English. A language the
+      table does not hold is named as the field gives it.
+    */
+    function zoteroLanguageNote(value, reportLanguage = 'en') {
+      const raw = skbText(value);
+      const code = zoteroLanguageCode(raw);
+      if (!raw || code === 'en' || (reportLanguage === 'sv' && code === 'sv')) return '';
+      return reportLanguage === 'sv'
+        ? `(På ${code ? ZOTERO_LANGUAGES[code][1] : raw}.)`
+        : `(In ${code ? ZOTERO_LANGUAGES[code][0] : raw}.)`;
+    }
+
+    /* The words a reference is written with, in an English and in a Swedish
+       report: those of the page's CSL styles. */
+    const SKB_REFERENCE_TERMS = Object.freeze({
+      en: { editors: count => count === 1 ? '(ed)' : '(eds)', noDate: 'n d', in: 'In' },
+      sv: { editors: () => '(red)', noDate: 'u å', in: 'I' }
+    });
+
+    /* An item as an entry of an SKB reference list, in the report's language. */
+    function formatSkbReference(data, reportLanguage = 'en') {
       data = data || {};
+      const terms = SKB_REFERENCE_TERMS[reportLanguage] || SKB_REFERENCE_TERMS.en;
       let creators = skbCreators(data, 'author');
       let role = '';
-      if (!creators.length) { creators = skbCreators(data, 'editor'); role = creators.length ? ' (red)' : ''; }
+      if (!creators.length) { creators = skbCreators(data, 'editor'); role = creators.length ? ` ${terms.editors(creators.length)}` : ''; }
       if (!creators.length) creators = skbCreators(data, 'translator');
       const author = creators.map(formatSkbName).filter(Boolean).join(', ') + role;
-      const year = skbText(data.date).match(/\b(?:1[89]\d{2}|20\d{2})[a-z]?\b/i)?.[0] || 'u å';
+      const year = skbText(data.date).match(/\b(?:1[89]\d{2}|20\d{2})[a-z]?\b/i)?.[0] || terms.noDate;
       const headText = [author || skbText(data.title) || 'Untitled', year].join(', ') + '.';
       const title = skbText(data.title);
       const type = skbText(data.itemType);
@@ -1070,7 +1081,7 @@
         if (data.DOI) parts.push('https://doi.org/' + skbText(data.DOI).replace(/^https?:\/\/(?:dx\.)?doi\.org\//i,''));
       } else if (['book','bookSection','conferencePaper'].includes(type)) {
         const editors = skbCreators(data,'editor').map(formatSkbName).filter(Boolean);
-        if (editors.length && type !== 'book') parts.push('I ' + editors.join(', ') + ' (red).');
+        if (editors.length && type !== 'book') parts.push(`${terms.in} ${editors.join(', ')} ${terms.editors(editors.length)}.`);
         const container = skbText(data.bookTitle || data.proceedingsTitle || data.publicationTitle);
         const volume = skbText(data.volume);
         const placePublisher = [skbText(data.place), skbText(data.publisher)].filter(Boolean).join(': ');
@@ -1084,7 +1095,8 @@
         const tail = [number, archive, publisher].filter(Boolean).join(', ');
         if (tail) parts.push(tail + '.');
       }
-      const languageNote=zoteroLanguageNote(data.language);if(languageNote)parts.push(languageNote);
+      const languageNote = zoteroLanguageNote(data.language, reportLanguage);
+      if (languageNote) parts.push(languageNote);
       const plain = [headText, ...parts].join(' ').replace(/\s+/g,' ').trim();
       const html = '<strong>' + escHtml(headText) + '</strong>' + (parts.length ? ' ' + parts.map(escHtml).join(' ') : '');
       return { plain, html, languageNote };
@@ -1154,9 +1166,12 @@
       return (2 * intersection) / Math.max(1, first.length + second.length - 2);
     }
 
+    /* An entry led by its report number: "SKB TR-11-01. Title …". */
+    const LEADING_SKB_REPORT = new RegExp(String.raw`^\s*SKB\s+${SKB_REPORT_NUMBER}\s*[.,]?\s*`, 'i');
+
     function getDocumentReferenceTitle(entry) {
       return String(entry.body || '')
-        .replace(/^\s*SKB\s+(?:TR|R|P|IPR|RD|SR|TM|U|F)-\d{2,}-\d+\s*[.,]?\s*/i, '')
+        .replace(LEADING_SKB_REPORT, '')
         .replace(/^.+?,\s*(?:1[89]\d{2}|20\d{2})[a-z]?\s*(?:[.]\s*|(?=[A-ZÅÄÖÀ-ÖØ-Þ]))/u, '')
         .replace(/^.+?\s+(?:1[89]\d{2}|20\d{2})[a-z]?\s*(?:[.]\s*|(?=[A-ZÅÄÖÀ-ÖØ-Þ]))/u, '')
         .split(/\.\s+/)[0]

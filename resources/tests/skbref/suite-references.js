@@ -1,20 +1,25 @@
 /* ==========================================================================
-   SKB REFERENCE CHECKER — selftests-references
+   SKB REFERENCE CHECKER — tests: references and citations
 
-   Self-tests for abbreviated names, designations and the reference guide.
-   Run from skbref-boot.js.
-
-   Part of the page script that used to live inline in skbref.html. The
-   modules share one global scope, as classic scripts do, and are loaded in
-   the order they were written in; skbref-boot.js runs everything.
-
-   The four-space indent is from the <script> block this came out of, and is
-   kept deliberately: removing it would also remove four spaces from every
-   line inside a multi-line template literal, changing the whitespace of the
-   HTML this page generates.
+   Abbreviated names, designations, the reference guide, Zotero matching and
+   how a citation is shown. test-page.py runs this in skbref.html, where it
+   reads the page's own functions; each run…Tests function returns its
+   failures, an empty list when it passes.
    ========================================================================== */
 'use strict';
 
+    /*
+      Abbreviated reference names against author-year references. 1215757
+      has no rule for these; they are the "References with abbreviated names"
+      of SKB's PSAR reports. Both are written "<name>, <year>." so nothing but the shape
+      of the name separates them, and getting it wrong is not a cosmetic
+      mistake: an author-year reference read as an abbreviated name is entered
+      under its whole author list with no year, so two works by the same
+      authors collide and are reported as duplicates of each other.
+
+      The abbreviated names below are the ones those reports use; the author
+      lists are taken from the reference list of SKB TR-23-02.
+    */
     function runAbbreviatedNameRegressionTests() {
       const failures = [];
 
@@ -84,6 +89,13 @@
       return failures;
     }
 
+    /*
+      Designation references, sections 4.10-4.12 of 1215757. The year is part
+      of the designation, so "SSMFS 2008:21" and "SSMFS 2008:37" are different
+      documents. Read as author-year citations both collapse to "SSMFS 2008",
+      which used to report a citation of one regulation as a correct match for
+      the other, and two such references in one list as duplicates.
+    */
     function runDesignationRegressionTests() {
       const failures = [];
       let index = 0;
@@ -190,6 +202,13 @@
       return failures;
     }
 
+    /*
+      Reference-list regression tests. Every reference below is copied from
+      1215757 — the correct ones from its example sections, the incorrect ones
+      from the "Fel" column of appendix 2 and from the rules in chapter 4. A
+      rule that fires on the guide's own correct example is a false positive,
+      which is the failure mode these tests exist to catch.
+    */
     function runReferenceGuideRegressionTests() {
       const failures = [];
 
@@ -386,7 +405,7 @@
         const got = result.status === 'matched' ? result.item.key : null;
         if (got !== want) failures.push(`Citation "${citation.key}": ${result.status} ${got || ''}, expected ${want || 'no match'}`);
       }
-      if (zoteroRefFromCitation({ key: '[3]', type: 'numbered' }) !== null) failures.push('A numbered citation without an entry was read as something to look for');
+      if (zoteroRefFromCitation({ key: 'ibid.', type: 'author-year' }) !== null) failures.push('A citation that names no work was read as something to look for');
 
       const formatted = formatSkbReference(zoteroItemData(library.find(entry => entry.key === 'SMIT020A'))).plain;
       if (formatted !== 'Smith J, 2020. Buffer erosion in dilute groundwater. Applied Clay Science 185, 105-117.') {
@@ -395,5 +414,24 @@
 
       if (failures.length) console.error('Zotero matching regression tests failed:', failures);
       else console.info(`Zotero matching regression tests passed (${entries.length} entries and ${citations.length + 1} citations against ${library.length} items).`);
+      return failures;
+    }
+
+    /* Where a citation is said to be, and its text in bold in its context. */
+    function runCitationDisplayRegressionTests() {
+      const failures = [];
+      if (citationSection({ documentRegion: 'after-references', regionLabel: 'References' }) !== 'After references') failures.push('Post-reference location failed');
+      if (citationSection({ documentRegion: 'after-references', regionLabel: 'Appendix A' }) !== 'Appendix A') failures.push('Post-reference heading failed');
+      if (citationSection({ documentRegion: 'references', regionLabel: 'Appendix A' }) !== 'References') failures.push('Reference-list location failed');
+      /* The paragraph is counted within its part: the third of the footnotes,
+         not the 131st of the document. */
+      const footnote = { sourceLabel: 'Footnotes', localIndex: 2, paraIndex: 130 };
+      if (findingPlaceText(footnote) !== 'Footnotes, paragraph 3') failures.push(`Footnote place: ${findingPlaceText(footnote)}`);
+      if (findingPlaceText({ paraIndex: 239 }) !== 'Main document, paragraph 240') failures.push('Main-document place failed');
+      const citation = { paraText: 'Long introductory wording before Vieira and Rosa (1996) and more text afterwards.', author: 'Vieira and Rosa', year: '1996', key: 'Vieira and Rosa 1996' };
+      const context = renderCitationContext(citation, 12);
+      if (!context.startsWith('…') || !context.includes('<strong class="citation-context-match">Vieira and Rosa (1996)</strong>')) failures.push('Citation-centred highlight failed');
+      if (failures.length) console.error('Citation display regression tests failed:', failures);
+      else console.info('Citation display regression tests passed.');
       return failures;
     }

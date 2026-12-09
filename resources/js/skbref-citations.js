@@ -1,28 +1,77 @@
 /* ==========================================================================
    SKB REFERENCE CHECKER — citations
 
-   Finding citations in the running text and cross-referencing them against
-   the reference list.
+   Finding citations in the running text, telling a Zotero field from typed
+   text, and cross-referencing citations against the reference list.
 
-   Part of the page script that used to live inline in skbref.html. The
-   modules share one global scope, as classic scripts do, and are loaded in
-   the order they were written in; skbref-boot.js runs everything.
-
-   The four-space indent is from the <script> block this came out of, and is
-   kept deliberately: removing it would also remove four spaces from every
-   line inside a multi-line template literal, changing the whitespace of the
-   HTML this page generates.
+   One of the skbref-*.js classic scripts, which share one global scope; the
+   four-space indent is deliberate (README-skbref.md says why).
    ========================================================================== */
 'use strict';
 
+    /*
+      The patterns citations are found by, built from their parts once. An
+      author list in parentheses is tried at every comma before every year,
+      and each try used to compile its pattern again.
+    */
+    const CITATION_RE = (() => {
+      const year = String.raw`(?:1[89]\d{2}|20\d{2})[a-z]?`;
+      const particles = String.raw`(?:(?:van|von|de|del|della|der|den|di|da|dos|du|la|le|af)\s+)*`;
+      const word = String.raw`[\p{Lu}][\p{L}'’\-]{0,40}`;
+      const editor = String.raw`(?:\s*\(ed\))?`;
+      const etAl = String.raw`(?:et\s+al\.?|m\.fl\.?)`;
+      const and = '(?:and|och|&)';
+
+      /* One author as a parenthetical citation writes it: an organisation or
+         a surname, perhaps "(ed)", perhaps initials. */
+      const author = String.raw`(?:[A-ZÅÄÖ]{2,}(?:-[A-ZÅÄÖ]{2,})?|${particles}${word}(?:\s+${word})*)${editor}(?:\s+[A-ZÅÄÖ](?:-[A-ZÅÄÖ])?){0,3}`;
+
+      /* An author before "(year)" in the sentence. Looser than the above:
+         any letter may start a word, and no initials are read. */
+      const narrativeName = String.raw`(?:[A-ZÅÄÖ]{2,}|(?:[\p{L}][\p{L}'’\-]{0,40})(?:\s+[\p{L}][\p{L}'’\-]{0,40})*${editor})`;
+
+      return {
+        year: new RegExp(year, 'giu'),
+        /* All of a citation's author text: et al., two authors, a list, or one. */
+        authorExpression: new RegExp(String.raw`^(?:${author}\s+${etAl}|${author}\s+${and}\s+${author}|${author}(?:\s*,\s*${author}){1,}|${author})$`, 'u'),
+        /* What introduces a citation after prose in the same parentheses. */
+        introduction: /\b(?:in|by|from|see|cf\.|according to|reported by|described by)\s+([^;]+)$/iu,
+        /* Crawford (2018), Vallery C (2001). */
+        singleNarrative: new RegExp(String.raw`(?:^|[^\p{L}'’\-])(${particles}[\p{Lu}][\p{L}'’\-]{1,40}(?:\s+[\p{Lu}](?:-[\p{Lu}])?){0,3}${editor})\s*\((${year})\)`, 'gu'),
+        /* Vidstrand et al. (2013, 2014b). */
+        multiYearNarrative: new RegExp(String.raw`(?:^|[^\p{L}'’\-])(${particles}${word}${editor}(?:\s+${etAl})?|${particles}${word}\s+${and}\s+${particles}${word})\s*\((${year}(?:\s*,\s*${year})+)\)`, 'gu'),
+        /* Grolander et al. (2024), Smith and Jones (2020). */
+        narrative: new RegExp(String.raw`(?:^|[^\p{L}])(${narrativeName}(?:\s+${etAl})?(?:\s+${and}\s+${narrativeName})?)\s*\((${year})(?:\s*,\s*[^()]*)?\)`, 'gu'),
+        /* SSMFS (2008:37), SSMFS 2008:37. */
+        designations: [
+          new RegExp(String.raw`\b(${DESIGNATION_PREFIX})\s*\(\s*(${DESIGNATION_NUMBER})\s*\)`, 'gu'),
+          new RegExp(String.raw`\b(${DESIGNATION_PREFIX})\s+(${DESIGNATION_NUMBER})(?=$|[^\d])`, 'gu')
+        ],
+        /* SKB (TR-11-01). */
+        skbReportInParentheses: new RegExp(String.raw`\bSKB\s*\(\s*(${SKB_REPORT_NUMBER})\s*\)`, 'gi'),
+        skbParenthetical: new RegExp(String.raw`\(\s*SKB\s*,\s*(${year})([^()]*)\)`, 'gi'),
+        /* SKB (2014, 2015), SKB 2014, SKB TR-11-01. */
+        skb: new RegExp(String.raw`\bSKB\s+(?:\((${year}(?:[,\s]+${year})*)\)|(${year})|(${SKB_REPORT_NUMBER}))`, 'gi')
+      };
+    })();
+
     function findInTextCites(paragraphs, entries) {
       const citations = [];
-      const abbreviations = entries.filter(entry => entry.abbreviatedName).map(entry => entry.abbreviatedName).sort((a, b) => b.length - a.length);
+      const abbreviations = entries
+        .filter(entry => entry.abbreviatedName)
+        .map(entry => entry.abbreviatedName)
+        .sort((a, b) => b.length - a.length)
+        .map(name => ({
+          name,
+          /* Any run of white space where the name has a space: a report may
+             write "Data report" with a non-breaking space or a line break. */
+          regex: new RegExp(`(?:^|[^A-Za-zÀ-ÖØ-Þà-öø-ÿ0-9])(${escapeRegExp(name).replace(/\s+/g, '\\s+')})(?=$|[^A-Za-zÀ-ÖØ-Þà-öø-ÿ0-9])`, 'gi')
+        }));
       for (const paragraph of paragraphs) {
         if (!paragraph.text) continue;
-        const beforeDesignations = citations.length;
+        const first = citations.length;
         findDesignationCitations(paragraph, citations);
-        const designations = citations.slice(beforeDesignations);
+        const designations = citations.slice(first);
         findAuthorYearCitations(paragraph, citations);
         findSkbCitations(paragraph, citations);
         /*
@@ -36,32 +85,61 @@
             .map(citation => truncatedDesignationKey(citation.key))
             .filter(Boolean)
             .map(normaliseKey));
-          for (let index = citations.length - 1; index >= beforeDesignations; index--) {
+          for (let index = citations.length - 1; index >= first; index--) {
             const citation = citations[index];
             if (citation.type !== 'designation' && truncated.has(normaliseKey(citation.key))) {
               citations.splice(index, 1);
             }
           }
         }
-        for (const name of abbreviations) {
-          const regex = new RegExp(`(?:^|[^A-Za-zÀ-ÖØ-Þà-öø-ÿ0-9])(${escapeRegExp(name).replace(/\\s+/g, '\\\\s+')})(?=$|[^A-Za-zÀ-ÖØ-Þà-öø-ÿ0-9])`, 'gi');
-          let match;
-          while ((match = regex.exec(paragraph.text))) citations.push({ key: name, raw: match[1], paraIndex: paragraph.index, paragraphNumber: paragraph.index + 1, section: paragraph.section, documentRegion: paragraph.documentRegion || 'body', regionLabel: paragraph.regionLabel || paragraph.section || 'Main text', paraText: paragraph.text, type: 'abbreviated-name', author: name, year: null });
+        for (const { name, regex } of abbreviations) {
+          for (const match of paragraph.text.matchAll(regex)) {
+            const end = match.index + match[0].length;
+            citations.push({
+              ...makeCitation(name, paragraph, 'abbreviated-name', name),
+              raw: match[1], matchStart: end - match[1].length, matchEnd: end
+            });
+          }
         }
-        classifyCitationSources(paragraph, citations);
+        classifyCitationSources(paragraph, citations.slice(first));
       }
       assignCitationOccurrenceOffsets(citations);
-      const seen = new Set();
-      return citations.filter(citation => {
-        const id = `${normaliseKey(citation.key)}|${citation.paraIndex}|${citation.matchStart ?? -1}|${citation.matchEnd ?? -1}`;
-        if (seen.has(id)) return false;
-        seen.add(id); return true;
-      });
+      return uniqueBy(citations, citation => `${normaliseKey(citation.key)}|${citation.paraIndex}|${citation.matchStart ?? -1}|${citation.matchEnd ?? -1}`);
     }
 
+    /*
+      Where in its paragraph a citation's text is, as {start, end}, or null:
+      the first of "author (year)", "author year", what was matched and the
+      key that occurs, looked for after `from` and then from the start.
+    */
+    function locateCitationText(citation, from = 0) {
+      const text = String(citation.paraText || '');
+      const candidates = [];
+      if (citation.author && citation.year) candidates.push(`${citation.author} (${citation.year})`, `${citation.author} ${citation.year}`);
+      candidates.push(citation.raw, citation.key);
+      for (const value of candidates) {
+        const candidate = String(value || '').trim();
+        if (!candidate) continue;
+        let start = text.indexOf(candidate, from);
+        if (start < 0) start = text.indexOf(candidate);
+        if (start >= 0) return { start, end: start + candidate.length };
+      }
+      return null;
+    }
+
+    /* Offsets for the citations found without them. A key cited twice in a
+       paragraph is looked for after the place of the one before. */
     function assignCitationOccurrenceOffsets(citations) {
-      const cursors=new Map();
-      for(const citation of citations){if(Number.isFinite(citation.matchStart)&&Number.isFinite(citation.matchEnd))continue;const text=String(citation.paraText||''),cursorKey=`${citation.paraIndex}|${normaliseKey(citation.key)}`,from=cursors.get(cursorKey)||0,candidates=[];if(citation.author&&citation.year)candidates.push(`${citation.author} (${citation.year})`,`${citation.author} ${citation.year}`);candidates.push(citation.raw,citation.key);let found=null;for(const value of candidates){const candidate=String(value||'').trim();if(!candidate)continue;let start=text.indexOf(candidate,from);if(start<0)start=text.indexOf(candidate);if(start>=0){found={start,end:start+candidate.length};break;}}if(found){citation.matchStart=found.start;citation.matchEnd=found.end;cursors.set(cursorKey,found.end);}}
+      const cursors = new Map();
+      for (const citation of citations) {
+        if (Number.isFinite(citation.matchStart) && Number.isFinite(citation.matchEnd)) continue;
+        const cursorKey = `${citation.paraIndex}|${normaliseKey(citation.key)}`;
+        const found = locateCitationText(citation, cursors.get(cursorKey) || 0);
+        if (!found) continue;
+        citation.matchStart = found.start;
+        citation.matchEnd = found.end;
+        cursors.set(cursorKey, found.end);
+      }
     }
 
     function normaliseCitationEvidence(value) {
@@ -80,7 +158,7 @@
       if (keyText && fieldText.includes(keyText)) return true;
       const year = citation.year || String(citation.key).match(/\b(?:1[89]\d{2}|20\d{2})[a-z]?\b/i)?.[0] || '';
       const report = extractSkbReportKey(citation.key || '');
-      if (report && normaliseCitationEvidence(field.result).includes(normaliseCitationEvidence(report))) return true;
+      if (report && fieldText.includes(normaliseCitationEvidence(report))) return true;
       const author = String(citation.author || citation.key)
         .replace(/\s+(?:1[89]\d{2}|20\d{2})[a-z]?.*$/i, '')
         .replace(/\s+(?:et\s+al\.?|m\.fl\.?).*$/i, '')
@@ -132,17 +210,18 @@
       }
     }
 
-    function classifyCitationSources(paragraph, allCitations) {
-      const paragraphCitations = allCitations.filter(citation => citation.paraIndex === paragraph.index && !citation.citationSource);
-      const zoteroFields = (paragraph.fields || []).filter(field => field.isZoteroCitation);
-      const otherFields = (paragraph.fields || []).filter(field => !field.isZoteroCitation && !field.isZoteroBibliography && field.result);
-      for (const citation of paragraphCitations) {
+    /* Whether each of a paragraph's citations is a Zotero field, another
+       Word field, or typed text. */
+    function classifyCitationSources(paragraph, citations) {
+      const fields = paragraph.fields || [];
+      const zoteroFields = fields.filter(field => field.isZoteroCitation);
+      const otherFields = fields.filter(field => !field.isZoteroCitation && !field.isZoteroBibliography && field.result);
+      for (const citation of citations) {
         const zoteroField = zoteroFields.find(field => citationMatchesField(citation, field));
         if (zoteroField) {
           citation.citationSource = 'zotero';
           citation.citationSourceLabel = 'Zotero field';
           citation.citationSourceDetail = 'ADDIN ZOTERO_ITEM CSL_CITATION';
-          citation.zoteroFieldInstruction = zoteroField.instruction;
           citation.zoteroFieldData = parseZoteroCitationField(zoteroField.instruction);
           citation.zoteroItemKeys = citation.zoteroFieldData?.linkedItems.map(item => item.itemKey) || [];
           continue;
@@ -201,100 +280,79 @@
       return groups;
     }
 
+    /* The author part of what precedes a year in parentheses, or null where
+       that is prose rather than an author. */
+    function extractCitationAuthorCandidate(prefixText) {
+      let candidate = String(prefixText || '')
+        .replace(/[,;\s]+$/, '')
+        .trim()
+        .replace(/^(?:e\.g\.|cf\.|see)\s+/iu, '');
+
+      if (!candidate) return null;
+
+      /*
+        If explanatory prose precedes a citation inside the same pair of
+        parentheses, keep only the text after the final citation-introducing
+        boundary. Example: "cases 1, 11, and 15 in Öhman and Odén 2018"
+        gives "Öhman and Odén", not "cases 1 et al.".
+      */
+      const introduced = candidate.match(CITATION_RE.introduction);
+      if (introduced) candidate = introduced[1].trim();
+
+      /* Colons, digits and sentence punctuation indicate ordinary prose,
+         not an author or institutional-author expression. */
+      if (/[:!?]/u.test(candidate) || /\d/u.test(candidate)) return null;
+      if (/\.(?!\s*(?:al|fl)\.?\s*$)/iu.test(candidate.replace(/\bet\s+al\.?$/iu, '').replace(/\bm\.fl\.?$/iu, ''))) return null;
+
+      return CITATION_RE.authorExpression.test(candidate) ? candidate : null;
+    }
+
+    /* The author as a reference-list key writes it. */
+    function citationAuthorFromText(authorText) {
+      const candidate = extractCitationAuthorCandidate(authorText);
+      if (!candidate) return null;
+
+      const cleaned = candidate
+        .replace(/^\s*(?:see|e\.g\.|cf\.)\s+/i, '')
+        .replace(/\s+/g, ' ')
+        .replace(/[,;]\s*$/, '')
+        .trim();
+
+      const etAlMatch = cleaned.match(
+        /^(.+?)\s+(?:et\s+al\.?|m\.fl\.?)$/i
+      );
+      if (etAlMatch) {
+        return `${etAlMatch[1].trim()} et al.`;
+      }
+
+      /*
+        Citation styles sometimes write all authors inside parentheses:
+        (Lidman, Boily, Laudon, & Köhler, 2017). The reference-list key is
+        first-author + et al., so convert lists of three or more authors.
+      */
+      const listedAuthors = cleaned
+        .replace(/,?\s*&\s*/g, ', ')
+        .split(/\s*,\s*/)
+        .map(value => value.trim())
+        .filter(Boolean);
+
+      if (listedAuthors.length >= 3) {
+        return `${listedAuthors[0]} et al.`;
+      }
+
+      if (listedAuthors.length === 2) {
+        return `${listedAuthors[0]} and ${listedAuthors[1]}`;
+      }
+
+      return cleaned
+        .replace(/\s*\(ed\)\s*/gi, '(ed) ')
+        .replace(/\s*&\s*/g, ' and ')
+        .replace(/\s+och\s+/gi, ' and ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+
     function findAuthorYearCitations(paragraph, out) {
-      const publicationYear = '(?:1[89]\\d{2}|20\\d{2})[a-z]?';
-      const surname = "(?:[\\p{L}][\\p{L}'’\\-]{0,40})(?:\\s+[\\p{L}][\\p{L}'’\\-]{0,40})*(?:\\s*\\(ed\\))?";
-      const organisation = '[A-ZÅÄÖ]{2,}';
-
-      function extractCitationAuthorCandidate(prefixText) {
-        let candidate = String(prefixText || '')
-          .replace(/[,;\s]+$/, '')
-          .trim()
-          .replace(/^(?:e\.g\.|cf\.|see)\s+/iu, '');
-
-        if (!candidate) return null;
-
-        /*
-          If explanatory prose precedes a citation inside the same pair of
-          parentheses, keep only the text after the final citation-introducing
-          boundary. Example: "cases 1, 11, and 15 in Öhman and Odén 2018"
-          gives "Öhman and Odén", not "cases 1 et al.".
-        */
-        const boundaries = [
-          /\b(?:in|by|from|see|cf\.|according to|reported by|described by)\s+([^;]+)$/iu
-        ];
-        for (const boundary of boundaries) {
-          const boundaryMatch = candidate.match(boundary);
-          if (boundaryMatch) candidate = boundaryMatch[1].trim();
-        }
-
-        /* Colons, digits and sentence punctuation indicate ordinary prose,
-           not an author or institutional-author expression. */
-        if (/[:!?]/u.test(candidate) || /\d/u.test(candidate)) return null;
-        if (/\.(?!\s*(?:al|fl)\.?\s*$)/iu.test(candidate.replace(/\bet\s+al\.?$/iu, '').replace(/\bm\.fl\.?$/iu, ''))) return null;
-
-        const nameParticle = '(?:van|von|de|del|della|der|den|di|da|dos|du|la|le|af)';
-        const surnameWord = "[\\p{Lu}][\\p{L}'’\\-]{0,40}";
-        const surname = `(?:(?:${nameParticle})\\s+)*${surnameWord}(?:\\s+${surnameWord})*`;
-        const organisation = '[A-ZÅÄÖ]{2,}(?:-[A-ZÅÄÖ]{2,})?';
-        const editorSuffix = '(?:\\s*\\(ed\\))?';
-        const initials = '(?:\\s+[A-ZÅÄÖ](?:-[A-ZÅÄÖ])?){0,3}';
-        const oneAuthor = `(?:${organisation}|${surname})${editorSuffix}${initials}`;
-        const etAl = `${oneAuthor}\\s+(?:et\\s+al\\.?|m\\.fl\\.?)`;
-        const twoAuthors = `${oneAuthor}\\s+(?:and|och|&)\\s+${oneAuthor}`;
-        const commaAuthors = `${oneAuthor}(?:\\s*,\\s*${oneAuthor}){1,}`;
-        const validAuthorExpression = new RegExp(
-          `^(?:${etAl}|${twoAuthors}|${commaAuthors}|${oneAuthor})$`,
-          'u'
-        );
-
-        return validAuthorExpression.test(candidate) ? candidate : null;
-      }
-
-      function citationAuthorFromText(authorText) {
-        const candidate = extractCitationAuthorCandidate(authorText);
-        if (!candidate) return null;
-
-        const cleaned = candidate
-          .replace(/^\s*(?:see|e\.g\.|cf\.)\s+/i, '')
-          .replace(/\s+/g, ' ')
-          .replace(/[,;]\s*$/, '')
-          .trim();
-
-        const etAlMatch = cleaned.match(
-          /^(.+?)\s+(?:et\s+al\.?|m\.fl\.?)$/i
-        );
-        if (etAlMatch) {
-          return `${etAlMatch[1].trim()} et al.`;
-        }
-
-        /*
-          Citation styles sometimes write all authors inside parentheses:
-          (Lidman, Boily, Laudon, & Köhler, 2017). The reference-list key is
-          first-author + et al., so convert lists of three or more authors.
-        */
-        const listedAuthors = cleaned
-          .replace(/,?\s*&\s*/g, ', ')
-          .split(/\s*,\s*/)
-          .map(value => value.trim())
-          .filter(Boolean);
-
-        if (listedAuthors.length >= 3) {
-          return `${listedAuthors[0]} et al.`;
-        }
-
-        if (listedAuthors.length === 2) {
-          return `${listedAuthors[0]} and ${listedAuthors[1]}`;
-        }
-
-        return cleaned
-          .replace(/\s*\(ed\)\s*/gi, '(ed) ')
-          .replace(/\s*&\s*/g, ' and ')
-          .replace(/\s+och\s+/gi, ' and ')
-          .replace(/\s+/g, ' ')
-          .trim();
-      }
-
       function addCitation(authorText, year, raw) {
         const author = citationAuthorFromText(authorText);
         if (!author || author.toUpperCase() === 'SKB') return;
@@ -315,8 +373,7 @@
       */
       for (const groupMatch of extractCitationParentheticalGroups(paragraph.text)) {
         const group = groupMatch.content;
-        const yearExpression = new RegExp(publicationYear, 'giu');
-        const years = [...group.matchAll(yearExpression)];
+        const years = [...group.matchAll(CITATION_RE.year)];
         let previousAuthorText = null;
         let previousYearEnd = 0;
 
@@ -378,14 +435,8 @@
         "based on Crawford (2018)" without trying to interpret the preceding
         prose as part of the author name.
       */
-      const directNarrativeExpression = /(?:^|[^\p{L}'’\-])((?:(?:van|von|de|del|della|der|den|di|da|dos|du|la|le|af)\s+)*[\p{Lu}][\p{L}'’\-]{1,40}(?:\s+[\p{Lu}](?:-[\p{Lu}])?){0,3}(?:\s*\(ed\))?)\s*\(((?:1[89]\d{2}|20\d{2})[a-z]?)\)/gu;
-      let directNarrativeMatch;
-      while ((directNarrativeMatch = directNarrativeExpression.exec(paragraph.text)) !== null) {
-        addCitation(
-          directNarrativeMatch[1],
-          directNarrativeMatch[2],
-          `${directNarrativeMatch[1]} (${directNarrativeMatch[2]})`
-        );
+      for (const [, authorText, year] of paragraph.text.matchAll(CITATION_RE.singleNarrative)) {
+        addCitation(authorText, year, `${authorText} (${year})`);
       }
 
       /*
@@ -393,37 +444,14 @@
         parentheses, for example Vidstrand et al. (2013, 2014b). Extract the
         author once and create one citation for every full year listed.
       */
-      const multiYearNarrativeExpression = /(?:^|[^\p{L}'’\-])((?:(?:van|von|de|del|della|der|den|di|da|dos|du|la|le|af)\s+)*[\p{Lu}][\p{L}'’\-]{0,40}(?:\s*\(ed\))?(?:\s+(?:et\s+al\.?|m\.fl\.?))?|(?:(?:van|von|de|del|della|der|den|di|da|dos|du|la|le|af)\s+)*[\p{Lu}][\p{L}'’\-]{0,40}\s+(?:and|och|&)\s+(?:(?:van|von|de|del|della|der|den|di|da|dos|du|la|le|af)\s+)*[\p{Lu}][\p{L}'’\-]{0,40})\s*\(((?:1[89]\d{2}|20\d{2})[a-z]?(?:\s*,\s*(?:1[89]\d{2}|20\d{2})[a-z]?)+)\)/gu;
-      let multiYearNarrativeMatch;
-      while ((multiYearNarrativeMatch = multiYearNarrativeExpression.exec(paragraph.text)) !== null) {
-        const authorText = multiYearNarrativeMatch[1];
-        const years = multiYearNarrativeMatch[2]
-          .split(/\s*,\s*/)
-          .filter(Boolean);
-
-        for (const year of years) {
-          addCitation(
-            authorText,
-            year,
-            `${authorText} (${multiYearNarrativeMatch[2]})`
-          );
+      for (const [, authorText, yearList] of paragraph.text.matchAll(CITATION_RE.multiYearNarrative)) {
+        for (const year of yearList.split(/\s*,\s*/).filter(Boolean)) {
+          addCitation(authorText, year, `${authorText} (${yearList})`);
         }
       }
 
-      /* Narrative citations: Grolander et al. (2024), Smith and Jones (2020). */
-      const narrativeAuthor = `(?:${organisation}|${surname})(?:\\s+(?:et\\s+al\\.?|m\\.fl\\.?))?(?:\\s+(?:and|och|&)\\s+(?:${organisation}|${surname}))?`;
-      const narrativeExpression = new RegExp(
-        `(?:^|[^\\p{L}])(${narrativeAuthor})\\s*\\((${publicationYear})(?:\\s*,\\s*[^()]*)?\\)`,
-        'gu'
-      );
-
-      let narrativeMatch;
-      while ((narrativeMatch = narrativeExpression.exec(paragraph.text)) !== null) {
-        addCitation(
-          narrativeMatch[1],
-          narrativeMatch[2],
-          `${narrativeMatch[1]} (${narrativeMatch[2]})`
-        );
+      for (const [, authorText, year] of paragraph.text.matchAll(CITATION_RE.narrative)) {
+        addCitation(authorText, year, `${authorText} (${year})`);
       }
     }
 
@@ -441,16 +469,10 @@
     */
     function findDesignationCitations(paragraph, out) {
       const text = normaliseDashes(paragraph.text);
-      const patterns = [
-        new RegExp(`\\b(${DESIGNATION_PREFIX})\\s*\\(\\s*(${DESIGNATION_NUMBER})\\s*\\)`, 'gu'),
-        new RegExp(`\\b(${DESIGNATION_PREFIX})\\s+(${DESIGNATION_NUMBER})(?=$|[^\\d])`, 'gu')
-      ];
-      for (const regex of patterns) {
-        let match;
-        while ((match = regex.exec(text)) !== null) {
-          const key = `${match[1]} ${match[2]}`;
+      for (const regex of CITATION_RE.designations) {
+        for (const match of text.matchAll(regex)) {
           out.push({
-            ...makeCitation(key, paragraph, 'designation', match[1], match[2].slice(0, 4)),
+            ...makeCitation(`${match[1]} ${match[2]}`, paragraph, 'designation', match[1], match[2].slice(0, 4)),
             raw: match[0],
             matchStart: match.index,
             matchEnd: match.index + match[0].length
@@ -460,22 +482,17 @@
     }
 
     function findSkbCitations(paragraph, out) {
-      /* Report-number form with the report number in parentheses after SKB. */
-      const parentheticalReport = /\bSKB\s*\(\s*((?:TR|R|P|IPR|RD|SR|TM|U|F)-\d{2,}-\d+)\s*\)/gi;
-      let reportMatch;
-      while ((reportMatch = parentheticalReport.exec(normaliseDashes(paragraph.text))) !== null) {
-        out.push(makeCitation(`SKB ${reportMatch[1].toUpperCase()}`, paragraph, 'skb-report'));
+      const text = normaliseDashes(paragraph.text);
+      for (const [, report] of text.matchAll(CITATION_RE.skbReportInParentheses)) {
+        out.push(makeCitation(`SKB ${report.toUpperCase()}`, paragraph, 'skb-report'));
       }
 
       /* Parenthetical author-year form used throughout Swedish documents:
          (SKB, 2014), (SKB, 2008, 2009), and (SKB, 2021a, b). */
-      const parentheticalSkb = /\(\s*SKB\s*,\s*((?:1[89]\d{2}|20\d{2})[a-z]?)([^()]*)\)/gi;
-      let parentheticalMatch;
-      while ((parentheticalMatch = parentheticalSkb.exec(paragraph.text)) !== null) {
-        const firstYear = parentheticalMatch[1];
+      for (const [, firstYear, rest] of paragraph.text.matchAll(CITATION_RE.skbParenthetical)) {
         out.push(makeCitation(`SKB ${firstYear}`, paragraph, 'skb-year'));
         const baseYear = firstYear.slice(0, 4);
-        for (const extra of parentheticalMatch[2].split(/\s*,\s*/).map(value => value.trim()).filter(Boolean)) {
+        for (const extra of rest.split(/\s*,\s*/).map(value => value.trim()).filter(Boolean)) {
           if (/^(?:1[89]\d{2}|20\d{2})[a-z]?$/.test(extra)) {
             out.push(makeCitation(`SKB ${extra}`, paragraph, 'skb-year'));
           } else if (/^[a-z]$/i.test(extra)) {
@@ -484,27 +501,23 @@
         }
       }
 
-      const regex = /\bSKB\s+(?:\(((?:1[89]\d{2}|20\d{2})[a-z]?(?:[,\s]+(?:1[89]\d{2}|20\d{2})[a-z]?)*)\)|((?:1[89]\d{2}|20\d{2})[a-z]?)|((?:TR|R|P|IPR|RD|SR|TM|U|F)-\d{2,}-\d+))/gi;
-      let match;
-      while ((match = regex.exec(normaliseDashes(paragraph.text)))) {
-        if (match[1]) for (const value of match[1].split(/\s*,\s*/)) out.push(makeCitation(`SKB ${value}`, paragraph, 'skb-year'));
-        else if (match[2]) out.push(makeCitation(`SKB ${match[2]}`, paragraph, 'skb-year'));
-        else out.push(makeCitation(`SKB ${match[3].toUpperCase()}`, paragraph, 'skb-report'));
+      for (const [, yearList, year, report] of text.matchAll(CITATION_RE.skb)) {
+        if (yearList) for (const value of yearList.split(/\s*,\s*/)) out.push(makeCitation(`SKB ${value}`, paragraph, 'skb-year'));
+        else if (year) out.push(makeCitation(`SKB ${year}`, paragraph, 'skb-year'));
+        else out.push(makeCitation(`SKB ${report.toUpperCase()}`, paragraph, 'skb-report'));
       }
     }
 
     function makeCitation(key, paragraph, type, author = null, year = null) {
       return {
         key, raw: key, paraIndex: paragraph.index,
-        paragraphNumber: paragraph.index + 1,
+        ...paragraphPlace(paragraph),
         section: paragraph.section,
         documentRegion: paragraph.documentRegion || 'body',
         regionLabel: paragraph.regionLabel || paragraph.section || 'Main text',
         paraText: paragraph.text, type, author, year
       };
     }
-    function normaliseCitationAuthor(author) { return String(author).replace(/\s+/g, ' ').replace(/\bet\s+al\.?$/i, 'et al.').replace(/\bm\.fl\.?$/i, 'm.fl.').trim(); }
-    function escapeRegExp(text) { return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
     function normaliseKey(key) { return normaliseDashes(key).normalize('NFC').toLowerCase().replace(/et\s*al\.?/g, 'etal').replace(/\s*-\s*/g, '-').replace(/[\s.,;:!?\'"()\[\]{}]/g, ''); }
 
     /*
@@ -527,31 +540,28 @@
       return [...left].filter(gram => right.has(gram)).length / Math.max(left.size, right.size, 1) > .7;
     }
 
+    /*
+      Each citation filed under the entries it cites: by key, by an alias of
+      the key, by the key without initials, and last by a close key.
+    */
     function crossReference(entries, citations) {
-      const byKey = new Map(), byAlias = new Map(), byNum = new Map();
+      const byKey = new Map(), byAlias = new Map();
+      const file = (map, key, entry) => (map.get(key) || map.set(key, []).get(key)).push(entry);
       for (const entry of entries) {
         entry.cites = [];
-        const key = normaliseKey(entry.key);
-        (byKey.get(key) || byKey.set(key, []).get(key)).push(entry);
-        for (const alias of entry.aliases || []) {
-          const normalized = normaliseKey(alias);
-          (byAlias.get(normalized) || byAlias.set(normalized, []).get(normalized)).push(entry);
-        }
-        if (entry.num !== null) byNum.set(entry.num, entry);
+        file(byKey, normaliseKey(entry.key), entry);
+        for (const alias of entry.aliases || []) file(byAlias, normaliseKey(alias), entry);
       }
+      const entriesFor = key => byKey.get(key) || byAlias.get(key) || [];
       const orphanCites = [];
       for (const citation of citations) {
-        let matches = [];
-        if (citation.type === 'numbered' && byNum.has(citation.num)) matches = [byNum.get(citation.num)];
-        else {
-          const key = normaliseKey(citation.key);
-          matches = byKey.get(key) || byAlias.get(key) || [];
-          if (!matches.length) {
-            const withoutInitials = normaliseKey(stripCitationInitials(citation.key));
-            if (withoutInitials !== key) matches = byKey.get(withoutInitials) || byAlias.get(withoutInitials) || [];
-          }
-          if (!matches.length) for (const [candidate, list] of byKey) if (fuzzyMatch(key, candidate)) { matches = list; break; }
+        const key = normaliseKey(citation.key);
+        let matches = entriesFor(key);
+        if (!matches.length) {
+          const withoutInitials = normaliseKey(stripCitationInitials(citation.key));
+          if (withoutInitials !== key) matches = entriesFor(withoutInitials);
         }
+        if (!matches.length) for (const [candidate, list] of byKey) if (fuzzyMatch(key, candidate)) { matches = list; break; }
         if (matches.length) matches.forEach(entry => entry.cites.push(citation));
         else orphanCites.push(citation);
       }
@@ -566,12 +576,10 @@
       two unrelated lists.
     */
     function attachOrphanSuggestions(report) {
-      const candidates = report.uncitedRefs.length ? report.uncitedRefs : [];
-      const pool = candidates.length ? candidates : [];
       for (const citation of report.orphanCites) {
         const citationKey = normaliseKey(stripCitationInitials(citation.key)).replace(/etal/g, '');
         let best = null;
-        for (const entry of pool) {
+        for (const entry of report.uncitedRefs) {
           const entryKey = normaliseKey(entry.key).replace(/etal/g, '');
           const score = stringSimilarity(citationKey, entryKey);
           if (!best || score > best.score) best = { entry, score };

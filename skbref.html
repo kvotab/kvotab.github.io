@@ -28,7 +28,7 @@
   <meta property="og:url" content="https://kvotab.se/skbref.html">
   <meta property="og:image" content="https://kvotab.se/resources/images/kvot-logotype.png">
   <meta name="twitter:card" content="summary">
-  <link rel="stylesheet" href="./resources/css/skbref.css?v=20261124">
+  <link rel="stylesheet" href="./resources/css/skbref.css?v=20261209">
 </head>
 <body>
   <header></header>
@@ -178,7 +178,7 @@
               <span id="zotero-settings-status"></span>
             </div>
             <div class="zotero-settings-note">
-              Matching is the same as in <a href="zoterify.html">Zoterify</a>: the authors against the item’s creators, the year, the entry’s title words and any SKB report number or designation. With a zotero.sqlite file every item is at hand, so a whole list can be checked in one go; the file can also be dropped on the page together with the document. A web source is searched first, so there the result is only as good as the search. Credentials are kept only in this page's memory and are not included in downloaded reports. References are formatted by the built-in SKB reference formatter. For security, prefer an API key over a username and password. Zotero desktop’s local API must be enabled in Zotero, and Edge must grant this site Local Network Access; use “Request/test local access” after selecting that source.
+              Matching is the same as in <a href="zoterify.html">Zoterify</a>: the authors against the item’s creators, the year, the entry’s title words and any SKB report number or designation. With a zotero.sqlite file every item is at hand, so a whole list can be checked in one go; the file can also be dropped on the page together with the document. A web source is searched first, so there the result is only as good as the search. Credentials are kept only in this page's memory and are not included in downloaded reports. References are formatted by the built-in SKB reference formatter, in the English or Swedish forms of the report’s own language. For security, prefer an API key over a username and password. Zotero desktop’s local API must be enabled in Zotero, and the browser must allow this site local network access, which Chrome and Edge ask for at the first request; use “Request/test local access” after selecting that source.
             </div>
           </div>
         </details>
@@ -216,7 +216,7 @@
   <script src="./resources/js/kvot-actions.js?v=20260902"></script>
   <script src="./resources/js/kvot-icons.js?v=20260902"></script>
   <script src="./resources/js/site.js?v=20261208b"></script>
-  <script src="./resources/js/skb-pdf.js?v=20260910"></script>
+  <script src="./resources/js/skb-pdf.js?v=20261209"></script>
   <script>
     KVOT.renderHeader('SKB Reference Checker');
     KVOT.renderNav('skbref.html');
@@ -224,25 +224,25 @@
     KVOT.initMap('kvotmap');
   </script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" integrity="sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG" crossorigin="anonymous"></script>
-  <script src="./resources/js/skbref-config.js?v=20260923"></script>
-  <script src="./resources/js/skbref-rules.js?v=20260923"></script>
-  <script src="./resources/js/skbref-selftests-rules.js?v=20260923"></script>
-  <script src="./resources/js/skbref-shell.js?v=20260911"></script>
-  <script src="./resources/js/skbref-pdf-input.js?v=20260911"></script>
-  <script src="./resources/js/skbref-analyse.js?v=20260923"></script>
-  <script src="./resources/js/skbref-docx.js?v=20260911"></script>
-  <script src="./resources/js/skbref-references.js?v=20260911"></script>
-  <script src="./resources/js/skbref-citations.js?v=20260923"></script>
+  <!-- One global scope, in this order: a module's top-level constants may
+       use those of the modules above it, and skbref-boot.js, last, runs. -->
+  <script src="./resources/js/skbref-config.js?v=20261209"></script>
+  <script src="./resources/js/skbref-util.js?v=20261209"></script>
+  <script src="./resources/js/skbref-rules.js?v=20261209"></script>
+  <script src="./resources/js/skbref-shell.js?v=20261209"></script>
+  <script src="./resources/js/skbref-pdf-input.js?v=20261209"></script>
+  <script src="./resources/js/skbref-analyse.js?v=20261209"></script>
+  <script src="./resources/js/skbref-docx.js?v=20261209"></script>
+  <script src="./resources/js/skbref-references.js?v=20261209"></script>
+  <script src="./resources/js/skbref-citations.js?v=20261209"></script>
   <script src="./resources/js/zoterify-parse.js?v=20261209"></script>
   <script src="./resources/js/zoterify-match.js?v=20261209"></script>
   <script src="./resources/js/zoterify-zotero.js?v=20261209"></script>
-  <script src="./resources/js/skbref-zotero.js?v=20261209"></script>
-  <script src="./resources/js/skbref-export.js?v=20260923"></script>
-  <script src="./resources/js/skbref-checks.js?v=20260923"></script>
-  <script src="./resources/js/skbref-rulepacks.js?v=20260911"></script>
-  <script src="./resources/js/skbref-render.js?v=20260923b"></script>
-  <script src="./resources/js/skbref-selftests-references.js?v=20260923b"></script>
-  <script src="./resources/js/skbref-util.js?v=20260911"></script>
-  <script src="./resources/js/skbref-boot.js?v=20260923"></script>
+  <script src="./resources/js/skbref-zotero.js?v=20261209b"></script>
+  <script src="./resources/js/skbref-export.js?v=20261209"></script>
+  <script src="./resources/js/skbref-checks.js?v=20261209"></script>
+  <script src="./resources/js/skbref-rulepacks.js?v=20261209"></script>
+  <script src="./resources/js/skbref-render.js?v=20261209"></script>
+  <script src="./resources/js/skbref-boot.js?v=20261209"></script>
 </body>
 </html>

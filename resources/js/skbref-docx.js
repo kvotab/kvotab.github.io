@@ -2,24 +2,57 @@
    SKB REFERENCE CHECKER — docx
 
    Reading a .docx: run properties, the style chain for language and bold,
-   and the paragraph model everything downstream consumes.
+   the paragraph model everything downstream consumes, and the parts of the
+   archive it is read from.
 
-   Part of the page script that used to live inline in skbref.html. The
-   modules share one global scope, as classic scripts do, and are loaded in
-   the order they were written in; skbref-boot.js runs everything.
-
-   The four-space indent is from the <script> block this came out of, and is
-   kept deliberately: removing it would also remove four spaces from every
-   line inside a multi-line template literal, changing the whitespace of the
-   HTML this page generates.
+   One of the skbref-*.js classic scripts, which share one global scope; the
+   four-space indent is deliberate (README-skbref.md says why).
    ========================================================================== */
 'use strict';
+
+    const WORD_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+
+    /*
+      The child element of node with this name, or null. Properties are read
+      from an element's own children and never from its descendants: below a
+      run's properties lies the formatting a tracked change replaced
+      (w:rPrChange), and below a paragraph that anchors a text box lie the
+      text box's own paragraphs, runs and properties.
+    */
+    function wChild(node, name) {
+      for (let child = node?.firstChild; child; child = child.nextSibling) {
+        if (child.nodeType === 1 && child.namespaceURI === WORD_NS && child.localName === name) return child;
+      }
+      return null;
+    }
+    function wVal(node) { return node ? node.getAttribute('w:val') ?? node.getAttributeNS(WORD_NS, 'val') : null; }
+
+    /*
+      A toggle property (bold, italic, underline) of a set of properties: true
+      or false where they set it, null where they say nothing. "Not set" has
+      to stay distinct from "off", because Word resolves a property down a
+      chain of styles and only an explicit value ends the search: a style that
+      switches bold on would otherwise be cancelled by every ancestor that
+      never mentioned it.
+    */
+    function wToggle(props, name) {
+      const node = wChild(props, name);
+      if (!node) return null;
+      const value = wVal(node);
+      return value === null || !['0', 'false', 'none', 'off'].includes(String(value).toLowerCase());
+    }
 
     function normaliseWordLanguage(value) {
       const language = String(value || '').trim().toLowerCase().replace('_','-');
       if (/^sv(?:-|$)/.test(language)) return 'sv';
       if (/^en(?:-|$)/.test(language)) return 'en';
       return language ? 'other' : 'unknown';
+    }
+
+    /* The language a set of run properties names, 'unknown' when none. */
+    function wordLanguage(props) {
+      const raw = wVal(wChild(props, 'lang')) || '';
+      return { language: normaliseWordLanguage(raw), raw };
     }
 
     function countLetters(value) {
@@ -36,53 +69,114 @@
       const language=sv>en?'sv':'en'; return{language,confidence:Math.min(.75,Math.max(.5,Math.abs(sv-en)/total)),evidence:{sv,en}};
     }
 
-    function getDirectWordLanguage(node,NS){if(!node)return{language:'unknown',raw:'',source:'none'};const lang=[...node.childNodes].find(c=>c.nodeType===1&&c.namespaceURI===NS&&c.localName==='lang')||node.getElementsByTagNameNS(NS,'lang')[0];const raw=lang?.getAttribute('w:val')||lang?.getAttributeNS(NS,'val')||'';return{language:normaliseWordLanguage(raw),raw,source:'direct'};}
+    /* styles.xml as the resolvers below read it: each style's own language
+       and bold, what it is based on, the default styles and the document
+       defaults. */
+    function parseWordStyles(xml) {
+      const model = {
+        styles: new Map(),
+        defaultStyles: { paragraph: '', character: '' },
+        docDefault: { language: 'unknown', raw: '', source: 'none' },
+        docDefaultBold: null
+      };
+      if (!xml) return model;
+      const doc = new DOMParser().parseFromString(xml, 'application/xml');
+      const attribute = (node, name) => node.getAttribute(`w:${name}`) || node.getAttributeNS(WORD_NS, name) || '';
+      for (const node of doc.getElementsByTagNameNS(WORD_NS, 'style')) {
+        const id = attribute(node, 'styleId');
+        if (!id) continue;
+        const rPr = wChild(node, 'rPr');
+        const language = wordLanguage(rPr);
+        const style = {
+          id,
+          basedOn: wVal(wChild(node, 'basedOn')) || '',
+          type: attribute(node, 'type'),
+          isDefault: ['1', 'true'].includes(attribute(node, 'default').toLowerCase()),
+          name: wVal(wChild(node, 'name')) || id,
+          language: language.language, rawLanguage: language.raw,
+          bold: wToggle(rPr, 'b')
+        };
+        model.styles.set(id, style);
+        if (style.isDefault && Object.hasOwn(model.defaultStyles, style.type)) model.defaultStyles[style.type] = id;
+      }
+      const defaults = wChild(wChild(doc.getElementsByTagNameNS(WORD_NS, 'docDefaults')[0], 'rPrDefault'), 'rPr');
+      const language = wordLanguage(defaults);
+      model.docDefault = { language: language.language, raw: language.raw, source: 'document default' };
+      model.docDefaultBold = wToggle(defaults, 'b');
+      return model;
+    }
+
+    /* The first value that a style, or a style it is based on, gives: read
+       turns a style into a value, or null where the style says nothing. */
+    function styleChainValue(id, model, read) {
+      const visited = new Set();
+      for (let style = model.styles.get(id); style && !visited.has(style.id); style = model.styles.get(style.basedOn)) {
+        visited.add(style.id);
+        const value = read(style);
+        if (value !== null) return value;
+      }
+      return null;
+    }
+    const styleBold = style => typeof style.bold === 'boolean' ? style.bold : null;
+    const styleLanguage = style => style.language === 'unknown' ? null
+      : { language: style.language, raw: style.rawLanguage, source: `${style.type || 'style'} style: ${style.name} (${style.id})` };
+    function resolveStyleLanguage(id, model) { return styleChainValue(id, model, styleLanguage); }
+
     /*
-      Whether a set of run properties turns bold on, off, or says nothing at
-      all. "Not specified" has to stay distinct from "off", because Word
-      resolves bold down a chain of styles and only an explicit value ends the
-      search — a style that switches bold on would otherwise be cancelled by
-      every ancestor that never mentioned it.
+      Where a run's properties come from, in the order Word's resolution is
+      taken here: the run's own formatting, its character style, the
+      paragraph mark's own formatting, the paragraph's style, the document
+      default. The first that says anything decides.
     */
-    function readBoldFlag(rPr,NS){
-      if(!rPr)return null;
-      const node=rPr.getElementsByTagNameNS(NS,'b')[0];
-      if(!node)return null;
-      const value=node.getAttribute('w:val')??node.getAttributeNS(NS,'val');
-      return value===null?true:!['0','false','none','off'].includes(String(value).toLowerCase());
+    function runPropertySources(run, paragraph, model) {
+      const rPr = wChild(run, 'rPr');
+      const pPr = wChild(paragraph, 'pPr');
+      return {
+        rPr,
+        characterStyle: wVal(wChild(rPr, 'rStyle')) || model.defaultStyles.character,
+        paragraphRPr: wChild(pPr, 'rPr'),
+        paragraphStyle: wVal(wChild(pPr, 'pStyle')) || model.defaultStyles.paragraph
+      };
     }
 
-    function parseWordStyles(xml,NS){const empty={styles:new Map(),defaultStyles:{paragraph:'',character:''},docDefault:{language:'unknown',raw:'',source:'none'}};if(!xml)return empty;const doc=new DOMParser().parseFromString(xml,'application/xml'),styles=new Map();for(const node of [...doc.getElementsByTagNameNS(NS,'style')]){const id=node.getAttribute('w:styleId')||node.getAttributeNS(NS,'styleId')||'';if(!id)continue;const based=node.getElementsByTagNameNS(NS,'basedOn')[0],basedOn=based?.getAttribute('w:val')||based?.getAttributeNS(NS,'val')||'',type=node.getAttribute('w:type')||node.getAttributeNS(NS,'type')||'',isDefault=['1','true'].includes((node.getAttribute('w:default')||node.getAttributeNS(NS,'default')||'').toLowerCase()),nameNode=node.getElementsByTagNameNS(NS,'name')[0],name=nameNode?.getAttribute('w:val')||nameNode?.getAttributeNS(NS,'val')||id,rPr=[...node.childNodes].find(c=>c.nodeType===1&&c.namespaceURI===NS&&c.localName==='rPr'),direct=getDirectWordLanguage(rPr,NS);styles.set(id,{id,basedOn,type,isDefault,name,language:direct.language,rawLanguage:direct.raw,bold:readBoldFlag(rPr,NS)});}const defaultStyles={paragraph:'',character:''};for(const style of styles.values())if(style.isDefault&&Object.hasOwn(defaultStyles,style.type))defaultStyles[style.type]=style.id;const rp=doc.getElementsByTagNameNS(NS,'docDefaults')[0]?.getElementsByTagNameNS(NS,'rPrDefault')[0]?.getElementsByTagNameNS(NS,'rPr')[0],direct=getDirectWordLanguage(rp,NS);return{styles,defaultStyles,docDefaultBold:readBoldFlag(rp,NS),docDefault:{language:direct.language,raw:direct.raw,source:'document default'}};}
-    function resolveStyleLanguage(id,model,visited=new Set()){if(!id||visited.has(id))return null;visited.add(id);const style=model.styles.get(id);if(!style)return null;if(style.language!=='unknown')return{language:style.language,raw:style.rawLanguage,source:`${style.type||'style'} style: ${style.name} (${style.id})`};return resolveStyleLanguage(style.basedOn,model,visited);}
-    function resolveStyleBold(id,model,visited=new Set()){
-      if(!id||visited.has(id))return null;
-      visited.add(id);
-      const style=model.styles.get(id);
-      if(!style)return null;
-      if(typeof style.bold==='boolean')return style.bold;
-      return resolveStyleBold(style.basedOn,model,visited);
+    function resolveRunBold(sources, model) {
+      return wToggle(sources.rPr, 'b')
+        ?? styleChainValue(sources.characterStyle, model, styleBold)
+        ?? wToggle(sources.paragraphRPr, 'b')
+        ?? styleChainValue(sources.paragraphStyle, model, styleBold)
+        ?? model.docDefaultBold === true;
     }
 
-    /* Run formatting wins over the character style, which wins over the
-       paragraph's own formatting, then its style, then the document default —
-       the order resolveRunLanguage already establishes for language. */
-    function resolveRunBold(run,paragraph,model,NS){
-      const rPr=run.getElementsByTagNameNS(NS,'rPr')[0],direct=readBoldFlag(rPr,NS);
-      if(direct!==null)return direct;
-      const character=resolveStyleBold(getStyleId(rPr,'rStyle',NS)||model.defaultStyles.character,model);
-      if(character!==null)return character;
-      const pPr=paragraph.getElementsByTagNameNS(NS,'pPr')[0];
-      const paragraphDirect=readBoldFlag(pPr?.getElementsByTagNameNS(NS,'rPr')[0],NS);
-      if(paragraphDirect!==null)return paragraphDirect;
-      const paragraphStyle=resolveStyleBold(getStyleId(pPr,'pStyle',NS)||model.defaultStyles.paragraph,model);
-      if(paragraphStyle!==null)return paragraphStyle;
-      return model.docDefaultBold===true;
+    function resolveRunLanguage(sources, model) {
+      const own = wordLanguage(sources.rPr);
+      if (own.language !== 'unknown') return { ...own, source: 'run direct formatting' };
+      const character = resolveStyleLanguage(sources.characterStyle, model);
+      if (character) return character;
+      const mark = wordLanguage(sources.paragraphRPr);
+      if (mark.language !== 'unknown') return { ...mark, source: 'paragraph direct formatting' };
+      const paragraphStyle = resolveStyleLanguage(sources.paragraphStyle, model);
+      if (paragraphStyle) return paragraphStyle;
+      if (model.docDefault.language !== 'unknown') return model.docDefault;
+      return { language: 'unknown', raw: '', source: 'no language metadata' };
     }
 
-    function getStyleId(props,name,NS){const node=props?.getElementsByTagNameNS(NS,name)[0];return node?.getAttribute('w:val')||node?.getAttributeNS(NS,'val')||'';}
-    function resolveRunLanguage(run,paragraph,model,NS){const rp=run.getElementsByTagNameNS(NS,'rPr')[0],direct=getDirectWordLanguage(rp,NS);if(direct.language!=='unknown')return{...direct,source:'run direct formatting'};const char=resolveStyleLanguage(getStyleId(rp,'rStyle',NS)||model.defaultStyles.character,model);if(char)return char;const pp=paragraph.getElementsByTagNameNS(NS,'pPr')[0],pd=getDirectWordLanguage(pp,NS);if(pd.language!=='unknown')return{...pd,source:'paragraph direct formatting'};const ps=resolveStyleLanguage(getStyleId(pp,'pStyle',NS)||model.defaultStyles.paragraph,model);if(ps)return ps;if(model.docDefault.language!=='unknown')return model.docDefault;return{language:'unknown',raw:'',source:'no language metadata'};}
-    function extractRunVisibleText(run,NS){let value='';(function walk(node){for(let c=node.firstChild;c;c=c.nextSibling){if(c.nodeType!==1)continue;if(c.namespaceURI!==NS){walk(c);continue;}if(c.localName==='t')value+=c.textContent||'';else if(c.localName==='tab')value+='\\t';else if(c.localName==='br'||c.localName==='cr')value+=' ';else if(c.localName!=='instrText')walk(c);}})(run);return value;}
-    function extractParagraphLanguageEvidence(node,NS,model){const counts={sv:0,en:0,other:0,unknown:0},ranges=[];let offset=0;for(const run of [...node.getElementsByTagNameNS(NS,'r')]){const text=extractRunVisibleText(run,NS);if(!text)continue;const resolved=resolveRunLanguage(run,node,model,NS),letters=countLetters(text);counts[resolved.language]=(counts[resolved.language]||0)+letters;const prev=ranges.at(-1);if(prev&&prev.end===offset&&prev.language===resolved.language&&prev.source===resolved.source){prev.end+=text.length;prev.letters+=letters;prev.text+=text;}else ranges.push({start:offset,end:offset+text.length,language:resolved.language,rawLanguage:resolved.raw,source:resolved.source,letters,text});offset+=text.length;}return{counts,ranges};}
+    /*
+      Character formatting that the writing guides care about. Superscript,
+      subscript, italic and underline carry meaning in chapters 4 and 5 of
+      1469987 and cannot be seen in the plain text alone. Bold comes from the
+      style chain as well as from the run: a run with no formatting of its own
+      can still be bold through its style.
+    */
+    function runFormatting(sources, model) {
+      const vertAlign = String(wVal(wChild(sources.rPr, 'vertAlign')) || '').toLowerCase();
+      return {
+        sup: vertAlign === 'superscript',
+        sub: vertAlign === 'subscript',
+        italic: wToggle(sources.rPr, 'i') === true,
+        underline: wToggle(sources.rPr, 'u') === true,
+        bold: resolveRunBold(sources, model)
+      };
+    }
 
     function classifyParagraphLanguage(text, metadata) {
       const counts={sv:0,en:0,other:0,unknown:0,...metadata.counts};
@@ -102,8 +196,23 @@
     }
 
     function calculateDocumentLanguage(paragraphs) {
-      const distribution={sv:0,en:0,other:0,unknown:0,mixed:0};let mixedParagraphs=0;
-      for(const paragraph of paragraphs){const letters=countLetters(paragraph.text),evidence=paragraph.languageEvidence||{},marked=(evidence.sv||0)+(evidence.en||0)+(evidence.other||0);if(paragraph.language==='mixed'){mixedParagraphs++;if(marked){distribution.sv+=evidence.sv||0;distribution.en+=evidence.en||0;distribution.other+=evidence.other||0;distribution.unknown+=Math.max(0,letters-marked);}else distribution.mixed+=letters;}else if(['sv','en','other'].includes(paragraph.language))distribution[paragraph.language]+=letters;else distribution.unknown+=letters;}
+      const distribution = { sv: 0, en: 0, other: 0, unknown: 0, mixed: 0 };
+      let mixedParagraphs = 0;
+      for (const paragraph of paragraphs) {
+        const letters = countLetters(paragraph.text);
+        if (paragraph.language === 'mixed') {
+          mixedParagraphs++;
+          const evidence = paragraph.languageEvidence || {};
+          const marked = (evidence.sv || 0) + (evidence.en || 0) + (evidence.other || 0);
+          if (marked) {
+            distribution.sv += evidence.sv || 0;
+            distribution.en += evidence.en || 0;
+            distribution.other += evidence.other || 0;
+            distribution.unknown += Math.max(0, letters - marked);
+          } else distribution.mixed += letters;
+        } else if (['sv', 'en', 'other'].includes(paragraph.language)) distribution[paragraph.language] += letters;
+        else distribution.unknown += letters;
+      }
       const total=Object.values(distribution).reduce((a,b)=>a+b,0),known=distribution.sv+distribution.en+distribution.other,ranked=[['sv',distribution.sv],['en',distribution.en],['other',distribution.other]].sort((a,b)=>b[1]-a[1]),dominantShare=total?ranked[0][1]/total:0,knownCoverage=total?known/total:0;
       return{language:dominantShare>=.7&&knownCoverage>=.7?ranked[0][0]:knownCoverage>=.5?'mixed':'unknown',confidence:dominantShare,knownCoverage,distribution,mixedParagraphs,totalLetters:total};
     }
@@ -116,105 +225,128 @@
       const language=counts.sv===counts.en?'mixed':counts.sv>counts.en?'sv':'en';return{language,confidence:Math.max(counts.sv,counts.en)/total};
     }
 
+    /* The paragraphs of one part of a .docx (document.xml, footnotes.xml …). */
     function parseDocXml(xml, stylesXml = '') {
       const doc = new DOMParser().parseFromString(xml, 'application/xml');
-      const NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-      const styleModel = parseWordStyles(stylesXml, NS);
-      const paragraphs = [...doc.getElementsByTagNameNS(NS, 'p')].map((node, index) => {
-        const pPr = node.getElementsByTagNameNS(NS, 'pPr')[0];
-        const styleNode = pPr?.getElementsByTagNameNS(NS, 'pStyle')[0];
-        const numPr = pPr?.getElementsByTagNameNS(NS, 'numPr')[0];
-        let ancestor = node.parentNode;
-        let isInTable = false;
-        let tableDepth = 0;
-        while (ancestor && ancestor !== doc) {
-          if (ancestor.nodeType === 1 && ancestor.namespaceURI === NS && ancestor.localName === 'tbl') {
-            isInTable = true;
-            tableDepth++;
-          }
-          ancestor = ancestor.parentNode;
-        }
-        const extracted = extractTextFromParagraph(node, NS, styleModel);
-        const rawText = extracted.text;
-        const leadingTrim = rawText.length - rawText.trimStart().length;
-        const trimmedText = rawText.trim();
-        const languageMetadata=extractParagraphLanguageEvidence(node,NS,styleModel);
-        languageMetadata.ranges = languageMetadata.ranges.map(range => ({
+      const styleModel = parseWordStyles(stylesXml);
+      const paragraphs = [...doc.getElementsByTagNameNS(WORD_NS, 'p')].map((node, index) => {
+        const pPr = wChild(node, 'pPr');
+        const extracted = extractTextFromParagraph(node, styleModel);
+        const leadingTrim = extracted.text.length - extracted.text.trimStart().length;
+        const text = extracted.text.trim();
+        /* Offsets into the text as extracted, moved into the trimmed text. */
+        const trimmed = ranges => ranges.map(range => ({
           ...range,
           start: Math.max(0, range.start - leadingTrim),
-          end: Math.max(0, Math.min(trimmedText.length, range.end - leadingTrim))
+          end: Math.max(0, Math.min(text.length, range.end - leadingTrim))
         })).filter(range => range.end > range.start);
-        const language=classifyParagraphLanguage(trimmedText,languageMetadata);
-        const formatSpans = (extracted.formatSpans || []).map(span => ({
-          ...span,
-          start: Math.max(0, span.start - leadingTrim),
-          end: Math.max(0, Math.min(trimmedText.length, span.end - leadingTrim))
-        })).filter(span => span.end > span.start);
+        const language = classifyParagraphLanguage(text, { counts: extracted.languageCounts });
+        let isInTable = false;
+        for (let ancestor = node.parentNode; ancestor && !isInTable; ancestor = ancestor.parentNode) {
+          isInTable = ancestor.nodeType === 1 && ancestor.namespaceURI === WORD_NS && ancestor.localName === 'tbl';
+        }
         return {
-          text: trimmedText, fields: extracted.fields, formatSpans,
-          hasZoteroBibliography: extracted.fields.some(field => field.isZoteroBibliography),
-          style: (styleNode?.getAttribute('w:val') || '').toLowerCase(),
+          text, fields: extracted.fields, formatSpans: trimmed(extracted.formatSpans),
+          style: (wVal(wChild(pPr, 'pStyle')) || '').toLowerCase(),
           isInTable,
-          tableDepth,
-          numId: numPr?.getElementsByTagNameNS(NS, 'numId')[0]?.getAttribute('w:val') || '', index,
-          language:language.language, languageConfidence:language.confidence, languageSource:language.source,
-          languageEvidence:language.evidence, languageRanges:languageMetadata.ranges
+          numId: wVal(wChild(wChild(pPr, 'numPr'), 'numId')) || '', index,
+          language: language.language, languageConfidence: language.confidence,
+          languageEvidence: language.evidence, languageRanges: trimmed(extracted.languageRanges)
         };
       });
-      let section = '';
-      for (const paragraph of paragraphs) { if (headingLevel(paragraph.style) && paragraph.text) section = paragraph.text; paragraph.section = section; }
-      const languageProfile=calculateDocumentLanguage(paragraphs);
-      return { paragraphs, isSwedish: languageProfile.language==='sv', languageProfile };
+      assignSections(paragraphs);
+      return paragraphs;
+    }
+
+    /* The parts of a .docx read besides the main document. */
+    const AUXILIARY_PART_RE = /^word\/(?:(footnotes|endnotes|comments)|(header|footer)(\d+))\.xml$/i;
+
+    /* What a finding in such a part says it is in: "Footnotes", "Header 2". */
+    function auxiliaryPartLabel(partName) {
+      const [, whole, numbered, number] = partName.match(AUXILIARY_PART_RE);
+      const name = (whole || numbered).toLowerCase();
+      const label = name[0].toUpperCase() + name.slice(1);
+      return numbered ? `${label} ${number}` : label;
     }
 
     /*
-      Character formatting that the writing guides care about. Superscript,
-      subscript, italic and underline carry meaning in chapters 4 and 5 of
-      1469987 and cannot be seen in the plain text alone.
+      A .docx as paragraphs: the main document's, and apart from them those
+      of its footnotes, endnotes, comments, headers and footers, in the order
+      the archive lists the parts. Each paragraph knows its part, its place in
+      the part (localIndex) and its place in the whole (index).
     */
-    function readRunFormatting(run, NS, styleModel = null, paragraph = null) {
-      /* Bold comes from the style chain as well as from the run, so it is
-         resolved before the early return: a run with no formatting of its own
-         can still be bold through its style. */
-      const bold = styleModel && paragraph ? resolveRunBold(run, paragraph, styleModel, NS) : false;
-      const rPr = run.getElementsByTagNameNS(NS, 'rPr')[0];
-      if (!rPr) return { sup: false, sub: false, italic: false, underline: false, bold };
-      const own = child => {
-        const node = rPr.getElementsByTagNameNS(NS, child)[0];
-        if (!node) return null;
-        const value = node.getAttribute('w:val') ?? node.getAttributeNS(NS, 'val');
-        return value === null ? 'on' : String(value).toLowerCase();
-      };
-      const vertAlign = own('vertAlign');
-      const isOn = value => value !== null && !['0', 'false', 'none', 'off'].includes(value);
-      return {
-        sup: vertAlign === 'superscript',
-        sub: vertAlign === 'subscript',
-        italic: isOn(own('i')),
-        underline: isOn(own('u')),
-        bold
-      };
+    async function readDocxDocument(file) {
+      const zip = await JSZip.loadAsync(await file.arrayBuffer());
+      setProgress(15);
+      showStatus('Unzipping .docx…');
+      const docXml = await zip.file('word/document.xml')?.async('string');
+      if (!docXml) throw new Error('word/document.xml not found — is this a valid .docx?');
+      const stylesXml = await zip.file('word/styles.xml')?.async('string') || '';
+      setProgress(30);
+      showStatus('Parsing document…');
+      await yieldToBrowser();
+      const paragraphs = parseDocXml(docXml, stylesXml);
+      for (const paragraph of paragraphs) {
+        Object.assign(paragraph, { localIndex: paragraph.index, sourcePart: 'word/document.xml', sourceLabel: 'Main document' });
+      }
+      const auxiliaryParagraphs = [];
+      for (const partName of Object.keys(zip.files).filter(name => AUXILIARY_PART_RE.test(name))) {
+        const label = auxiliaryPartLabel(partName);
+        const base = paragraphs.length + auxiliaryParagraphs.length;
+        for (const paragraph of parseDocXml(await zip.file(partName).async('string'), stylesXml)) {
+          Object.assign(paragraph, {
+            localIndex: paragraph.index, index: base + paragraph.index,
+            sourcePart: partName, sourceLabel: label,
+            documentRegion: 'auxiliary', regionLabel: label
+          });
+          auxiliaryParagraphs.push(paragraph);
+        }
+      }
+      return { paragraphs, auxiliaryParagraphs };
     }
 
-    function extractTextFromParagraph(node, NS, styleModel = null) {
+    /*
+      A paragraph's text as one string, and, in offsets into it, the field
+      codes in it, the formatting of each run, and the language of each run
+      with the letters in each language. Text and ranges come from one walk,
+      so the ranges cannot drift from the text: a tab is one character in
+      both.
+    */
+    function extractTextFromParagraph(node, styleModel) {
       let text = '';
       const stack = [];
       const extractedFields = [];
       const formatSpans = [];
+      const languageRanges = [];
+      const languageCounts = { sv: 0, en: 0, other: 0, unknown: 0 };
       let hyperlinkDepth = 0;
+      let runDepth = 0;
       (function walk(parent) {
         for (let child = parent.firstChild; child; child = child.nextSibling) {
           if (child.nodeType !== 1) continue;
-          if (child.namespaceURI !== NS) { walk(child); continue; }
+          if (child.namespaceURI !== WORD_NS) { walk(child); continue; }
           if (child.localName === 'hyperlink') {
             hyperlinkDepth++; walk(child); hyperlinkDepth--; continue;
           }
           if (child.localName === 'r') {
             const start = text.length;
-            const formatting = readRunFormatting(child, NS, styleModel, node);
-            walk(child);
-            if (text.length > start) {
-              formatSpans.push({ start, end: text.length, inHyperlink: hyperlinkDepth > 0, ...formatting });
+            const sources = runPropertySources(child, node, styleModel);
+            const formatting = runFormatting(sources, styleModel);
+            runDepth++; walk(child); runDepth--;
+            if (text.length === start) continue;
+            formatSpans.push({ start, end: text.length, inHyperlink: hyperlinkDepth > 0, ...formatting });
+            /* A run inside a run (a text box's) is part of the outer run's text. */
+            if (runDepth === 0) {
+              const language = resolveRunLanguage(sources, styleModel);
+              const runText = text.slice(start);
+              const letters = countLetters(runText);
+              languageCounts[language.language] = (languageCounts[language.language] || 0) + letters;
+              const previous = languageRanges.at(-1);
+              if (previous && previous.end === start && previous.language === language.language && previous.source === language.source) {
+                previous.end = text.length; previous.letters += letters; previous.text += runText;
+              } else {
+                languageRanges.push({ start, end: text.length, language: language.language, rawLanguage: language.raw, source: language.source, letters, text: runText });
+              }
             }
             continue;
           }
@@ -253,5 +385,5 @@
           } else walk(child);
         }
       })(node);
-      return { text, fields: extractedFields, formatSpans };
+      return { text, fields: extractedFields, formatSpans, languageRanges, languageCounts };
     }

@@ -1,0 +1,67 @@
+# Tests for skbref.html
+
+`skbref.html`, the SKB Reference Checker, checks a report against the three
+SKB writing guides and its reference list against its citations and a Zotero
+library. Its tests run inside the page, where they call its own functions and
+read its own rule tables; `test-page.py` loads them into it.
+
+| file | what it checks |
+| --- | --- |
+| `suite-rules.js` | the rule tables (ids, names, the cases each rule must and must not match, SVAFO after "AB" across any space), the highlight and escaping of a finding, style inheritance, the language classifier, the Zotero language note in an English and in a Swedish report, which reference-list heading wins, and `GUIDE_FIXTURE_CASES`: 104 lines quoted from the guides, correct lines that must give no finding and the errors the guides name, each with the finding it must give; then the collation of chapter 5 of 1215757, et al. upright, and project identifiers such as SFR1 never read as chemistry |
+| `suite-references.js` | abbreviated reference names against author lists, designations ("SSMFS 2008:37") in text and in the list, the references of 1215757 that must and must not be reported, bold headings, the three-tier order, access dates, Zotero matching on a small library, and how a citation's place and context are shown |
+| `suite-fixes.js` | one check for each fault put right in December 2026; each failed on the page as it was (see below) |
+| `test-page.py` | runs the three in the page, then reads `../zoterify/fixtures/fixture.docx` through the page's file field, opens the fixture Zotero library with its `-wal` file, presses "Check all" for the reference list and for the unmatched citations, and compares each row's verdict and items with the ones it lists; requests to api.zotero.org are blocked |
+
+From the repository root, with a server there and a headless Chrome:
+
+    python3 resources/tests/serve.py 8765
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --mute-audio \
+      --remote-debugging-port=9222 --no-first-run --user-data-dir=/tmp/skbref-test about:blank
+    python3 resources/tests/skbref/test-page.py
+
+`SKBREF_PORT` and `SKBREF_CDP` choose other ports. It exits non-zero on a
+failure.
+
+## The faults in suite-fixes.js
+
+Each check builds what it needs, a .docx in the page where it can, and looks
+at what the page then shows or saves:
+
+- an official or citation finding said nothing of where it was, so one in a
+  footnote was listed as in the main document, and was not merged with a
+  review finding on the same text as one in the main text is;
+- the language of each run was measured with a tab written as two
+  characters, so after a tab every language range was a character off;
+- and it was measured in a second pass over every run of a paragraph, so
+  the letters of a text box counted twice, in the run holding the box and
+  in the runs inside it;
+- two findings of one text were told apart by the kind of space in them;
+- an abbreviated name was looked for, and shown, only with the spaces it is
+  written with in the reference list;
+- the rule-summary CSV wrote the document's text into cells as it was, so a
+  paragraph beginning with "=" opened as a formula;
+- a formatted reference mixed the Swedish "(red)" and "u å" with the English
+  "(In …)" note, whatever the report's language;
+- local network access was asked for by a name that crashes the renderer of
+  older Chrome, and the messages named Edge alone;
+- the format table escaped a reference and then cut it, which could cut an
+  entity in two;
+- a saved file's address was let go straight after the click, and the
+  rule-pack export clicked a link that was not in the document;
+- the formatted references kept for copying outlived their analysis;
+- a rule-pack rule without the g flag, or an empty match a rule turned away,
+  hung the page (the check has a time limit, and a hung page is replaced by
+  a new one for the checks after it);
+- formatting and paragraph properties that a tracked change replaced were
+  read as the text's own;
+- "New document" kept the document, so a rule pack loaded afterwards brought
+  its report back;
+- parts were sorted as text, Header 10 before Header 2;
+- the site header was on a layer under the settings panels.
+
+A rule fires once in a paragraph: findings of one rule in one paragraph are
+merged, which is why a check that wants two findings puts them in two
+paragraphs.
+
+`../site/characterise.py` reads the size of the guide fixture and its
+failures as well, loading `suite-rules.js` into the page to do so.

@@ -1,17 +1,15 @@
 # Test fixtures for the SKB Reference Checker
 
-## In-page fixture
+## Guide fixture
 
-`skbref.html` runs `runGuideFixtureRegressionTests()` on every load and reports
-to the browser console. The fixture holds lines quoted from the three official
-guides: correct lines that must produce no finding, and the errors the guides
-name explicitly, each with the finding it must produce. It also checks the
-reference-list collation from chapter 5 of 1215757 and that project
-identifiers such as SFR1 and CCP33 are never read as chemical formulas.
-
-Open the page with the developer console visible; a green line reads
-
-    Guide fixture passed (33 lines from the SKB guides plus collation and chemistry checks).
+`GUIDE_FIXTURE_CASES` in `skbref/suite-rules.js` holds lines quoted from the
+three official guides: correct lines that must produce no finding, and the
+errors the guides name explicitly, each with the finding it must produce.
+`runGuideFixtureRegressionTests()` also checks the reference-list collation
+from chapter 5 of 1215757 and that project identifiers such as SFR1 and CCP33
+are never read as chemical formulas. The page does not run it itself:
+`skbref/test-page.py` loads it into the page with the other suites (see
+`skbref/README.md`).
 
 Add a case to `GUIDE_FIXTURE_CASES` whenever a rule is added or a false
 positive is fixed, so it cannot come back.

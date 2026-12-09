@@ -1,27 +1,25 @@
 /* ==========================================================================
    SKB REFERENCE CHECKER — shell
 
-   Analysis state, and the status line, progress bar and reset that frame
-   every run.
+   The state of the analysis on screen, and the status line, progress bar
+   and reset that frame every run.
 
-   Part of the page script that used to live inline in skbref.html. The
-   modules share one global scope, as classic scripts do, and are loaded in
-   the order they were written in; skbref-boot.js runs everything.
-
-   The four-space indent is from the <script> block this came out of, and is
-   kept deliberately: removing it would also remove four spaces from every
-   line inside a multi-line template literal, changing the whitespace of the
-   HTML this page generates.
+   One of the skbref-*.js classic scripts, which share one global scope; the
+   four-space indent is deliberate (README-skbref.md says why).
    ========================================================================== */
 'use strict';
 
+    let currentFile = null;
+    let currentFormat = 'docx';
+    let currentFilename = '';
+    /* 'sv' or 'en': the language the report is written in, which decides the
+       Swedish or English forms of a formatted reference. */
+    let currentLanguage = 'en';
     let currentReport = null;
     let currentRuleFindings = { official: [], citation: [], review: [] };
     let currentRefEntries = [];
-    let currentFilename = '';
     const activeInlineZoteroSearches = new Map();
     const zoteroSearchCache = new Map();
-
 
     function showStatus(message) { statusMsg.textContent = message; statusBar.classList.add('show'); }
     function hideStatus() { statusBar.classList.remove('show'); }
@@ -38,15 +36,11 @@
       progressTrack.setAttribute('aria-valuenow', '0');
     }
     function yieldToBrowser() { return new Promise(resolve => setTimeout(resolve, 0)); }
-    function withTimeout(promise, milliseconds, message) {
-      let timer;
-      const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), milliseconds); });
-      return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
-    }
 
     function resetUI() {
       for (const controller of activeInlineZoteroSearches.values()) controller.abort();
       activeInlineZoteroSearches.clear();
+      zoteroFormattedReferenceStore.clear();
       dropzone.style.display = '';
       statusBar.classList.remove('show');
       docInfo.classList.remove('show');
@@ -60,5 +54,10 @@
       currentReport = null;
       currentRuleFindings = { official: [], citation: [], review: [] };
       currentRefEntries = [];
+      /* Forgotten too, or a rule pack changed after "New document" would
+         bring the last report back on to the page. */
+      currentFile = null;
+      currentFormat = 'docx';
       currentFilename = '';
+      currentLanguage = 'en';
     }

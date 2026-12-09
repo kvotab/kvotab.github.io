@@ -52,11 +52,6 @@
     'character-styles': true
   });
 
-  const DOCX_CAPABILITIES = Object.freeze({
-    'space-characters': true, 'underline': true, 'field-codes': true,
-    'table-context': true, 'paragraph-styles': true, 'character-styles': true
-  });
-
   /* --------------------------- text repair --------------------------- */
 
   /*
@@ -651,7 +646,7 @@
   }
 
   return {
-    PDF_CAPABILITIES, DOCX_CAPABILITIES,
+    PDF_CAPABILITIES,
     reconstructDocument, itemsFromPdfJs, fontStyleFromName, fontStyleFromFont,
     normalisePdfText,
     /* exported for the geometry tests */

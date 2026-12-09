@@ -4,21 +4,10 @@
    Reading a PDF: loading pdf.js with an integrity check, extracting each
    page's text and fonts, and the notice saying what a PDF cannot carry.
 
-   Part of the page script that used to live inline in skbref.html. The
-   modules share one global scope, as classic scripts do, and are loaded in
-   the order they were written in; skbref-boot.js runs everything.
-
-   The four-space indent is from the <script> block this came out of, and is
-   kept deliberately: removing it would also remove four spaces from every
-   line inside a multi-line template literal, changing the whitespace of the
-   HTML this page generates.
+   One of the skbref-*.js classic scripts, which share one global scope; the
+   four-space indent is deliberate (README-skbref.md says why).
    ========================================================================== */
 'use strict';
-
-    let currentFile = null;
-    let currentFormat = 'docx';
-
-    /* ─────────────────────────── PDF INPUT ─────────────────────────── */
 
     /*
       pdf.js is pinned to the last release that ships a UMD build, because this
@@ -217,20 +206,19 @@
           text: paragraph.text,
           fields: [],                 /* a PDF carries no field codes */
           formatSpans: paragraph.formatSpans,
-          hasZoteroBibliography: false,
           joins: paragraph.joins,
           style: paragraph.style,
-          isInTable: false, tableDepth: 0, numId: '',
+          isInTable: false, numId: '',
           pageNumber: paragraph.pageNumber,
           language: language.language, languageConfidence: language.confidence,
-          languageSource: language.source, languageEvidence: language.evidence,
+          languageEvidence: language.evidence,
           languageRanges: []
         };
         (paragraph.region === 'footnote' ? auxiliary : main).push(converted);
       }
 
-      /* Locations read as "Page 12 paragraph 3", which is what a reader of the
-         PDF itself can actually navigate to. */
+      /* Locations read as "Page 12, paragraph 3", which is what a reader of
+         the PDF itself can actually navigate to. */
       const perPage = new Map();
       const label = paragraph => {
         const count = perPage.get(paragraph.pageNumber) || 0;
@@ -248,12 +236,7 @@
         paragraph.sourceLabel = paragraph.regionLabel;
       });
 
-      let section = '';
-      for (const paragraph of main) {
-        if (headingLevel(paragraph.style) && paragraph.text) section = paragraph.text;
-        paragraph.section = section;
-      }
-
+      assignSections(main);
       return { paragraphs: main, auxiliaryParagraphs: auxiliary, diagnostics };
     }
 
@@ -292,10 +275,4 @@
         Headings, paragraph boundaries and the reference list are reconstructed from the
         layout. For the complete check, upload the .docx.`;
       notice.classList.add('show');
-    }
-
-    /* Reloading a rule pack changes the findings, so re-run the last document. */
-    async function reanalyseCurrentDocument() {
-      if (!currentFile) return;
-      await handleFile(currentFile);
     }

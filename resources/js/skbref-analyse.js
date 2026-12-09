@@ -1,17 +1,11 @@
 /* ==========================================================================
    SKB REFERENCE CHECKER — analyse
 
-   handleFile — the pipeline both formats run through, from the dropped
-   file to the rendered report.
+   handleFile: the pipeline both formats run through, from the dropped file
+   to the rendered report.
 
-   Part of the page script that used to live inline in skbref.html. The
-   modules share one global scope, as classic scripts do, and are loaded in
-   the order they were written in; skbref-boot.js runs everything.
-
-   The four-space indent is from the <script> block this came out of, and is
-   kept deliberately: removing it would also remove four spaces from every
-   line inside a multi-line template literal, changing the whitespace of the
-   HTML this page generates.
+   One of the skbref-*.js classic scripts, which share one global scope; the
+   four-space indent is deliberate (README-skbref.md says why).
    ========================================================================== */
 'use strict';
 
@@ -42,41 +36,24 @@
          standing over an error message. */
       renderFormatNotice(null);
       try {
-        let paragraphs;
-        let auxiliaryParagraphs;
-        let capabilities = FULL_CAPABILITIES;
-        let pdfDiagnostics = null;
-        if (isPdf) {
-          const read = await readPdfDocument(file);
-          paragraphs = read.paragraphs;
-          auxiliaryParagraphs = read.auxiliaryParagraphs;
-          pdfDiagnostics = read.diagnostics;
-          capabilities = { ...FULL_CAPABILITIES, ...SkbPdf.PDF_CAPABILITIES,
-            'character-styles': pdfDiagnostics.characterStyles };
-        } else {
-          const zip = await JSZip.loadAsync(await file.arrayBuffer());
-          setProgress(15);
-          showStatus('Unzipping .docx…');
-          const docXml = await zip.file('word/document.xml')?.async('string');
-          const stylesXml = await zip.file('word/styles.xml')?.async('string') || '';
-          const auxiliaryPartNames = Object.keys(zip.files).filter(name => /^word\/(?:footnotes|endnotes|comments|header\d+|footer\d+)\.xml$/i.test(name));
-          if (!docXml) throw new Error('word/document.xml not found — is this a valid .docx?');
-          setProgress(30);
-          showStatus('Parsing document…');
-          await yieldToBrowser();
-          const mainParsed = parseDocXml(docXml, stylesXml);
-          paragraphs = mainParsed.paragraphs;
-          paragraphs.forEach((paragraph,index)=>{paragraph.index=index;paragraph.localIndex=index;paragraph.sourcePart='word/document.xml';paragraph.sourceLabel='Main document';});
-          auxiliaryParagraphs=[];
-          for(const partName of auxiliaryPartNames){const xml=await zip.file(partName).async('string'),parsed=parseDocXml(xml,stylesXml),base=paragraphs.length+auxiliaryParagraphs.length,label=/footnotes/i.test(partName)?'Footnotes':/endnotes/i.test(partName)?'Endnotes':/comments/i.test(partName)?'Comments':/header(\d+)/i.test(partName)?`Header ${partName.match(/header(\d+)/i)[1]}`:`Footer ${partName.match(/footer(\d+)/i)?.[1]||''}`;parsed.paragraphs.forEach((paragraph,index)=>{paragraph.localIndex=index;paragraph.index=base+index;paragraph.sourcePart=partName;paragraph.sourceLabel=label;paragraph.documentRegion='auxiliary';paragraph.regionLabel=label;});auxiliaryParagraphs.push(...parsed.paragraphs);}
-        }
-        renderFormatNotice(pdfDiagnostics);
-        const allParagraphs=[...paragraphs,...auxiliaryParagraphs];
-        const languageProfile=calculateDocumentLanguage(allParagraphs),isSwedish=languageProfile.language==='sv';
+        /* A footnote, header or comment is searched for citations and checked
+           against the rules, but is never where the reference list is. */
+        const { paragraphs, auxiliaryParagraphs, diagnostics = null } = isPdf
+          ? await readPdfDocument(file)
+          : await readDocxDocument(file);
+        const capabilities = diagnostics
+          ? { ...FULL_CAPABILITIES, ...SkbPdf.PDF_CAPABILITIES, 'character-styles': diagnostics.characterStyles }
+          : FULL_CAPABILITIES;
+        renderFormatNotice(diagnostics);
+        const allParagraphs = [...paragraphs, ...auxiliaryParagraphs];
+        const languageProfile = calculateDocumentLanguage(allParagraphs);
+        const isSwedish = languageProfile.language === 'sv';
+        currentLanguage = isSwedish ? 'sv' : 'en';
         setProgress(42);
         showStatus('Finding reference list…');
         await yieldToBrowser();
         const { refListParagraphs, bodyParagraphs, refListStart, refListEnd } = splitAtRefList(paragraphs);
+        const citingParagraphs = [...bodyParagraphs, ...auxiliaryParagraphs];
         /*
           Mark the reference list before any rule runs. Terminology preferences
           apply to what SKB writes, not to the titles of the works being cited,
@@ -86,10 +63,12 @@
         setProgress(45);
         showStatus('Applying rules…');
         await yieldToBrowser();
-        let forbiddenMatches = findForbiddenWordMatches(allParagraphs);
-        let officialWritingIssues = findOfficialSkbTextIssues(allParagraphs, languageProfile, capabilities);
-        officialWritingIssues.push(...findFormattingIssues(allParagraphs, capabilities));
-        let potentialInvalidCitations = findPotentialInvalidCitations([...bodyParagraphs, ...auxiliaryParagraphs]);
+        const review = findForbiddenWordMatches(allParagraphs);
+        const official = [
+          ...findOfficialSkbTextIssues(allParagraphs, languageProfile, capabilities),
+          ...findFormattingIssues(allParagraphs, capabilities)
+        ];
+        const citation = findPotentialInvalidCitations(citingParagraphs);
         console.info('Reference-list detection', {
           totalParagraphCount: paragraphs.length,
           refListStart,
@@ -108,24 +87,16 @@
         showStatus('Extracting references…');
         await yieldToBrowser();
         const refEntries = extractRefEntries(refListParagraphs);
-        officialWritingIssues.push(
+        official.push(
           ...findOfficialSkbReferenceIssues(refEntries, refListParagraphs, isSwedish, capabilities),
           ...findReferenceListOrderIssues(refEntries),
           ...findYearSuffixIssues(refEntries)
         );
-        const deduplicatedFindings = deduplicateRuleFindings(officialWritingIssues, potentialInvalidCitations, forbiddenMatches);
-        officialWritingIssues = deduplicatedFindings.official;
-        potentialInvalidCitations = deduplicatedFindings.citation;
-        forbiddenMatches = deduplicatedFindings.review;
-        currentRuleFindings = {
-          official: officialWritingIssues,
-          citation: potentialInvalidCitations,
-          review: forbiddenMatches
-        };
+        currentRuleFindings = deduplicateRuleFindings(official, citation, review);
         setProgress(70);
         showStatus('Finding in-text citations…');
         await yieldToBrowser();
-        const inTextCites = findInTextCites([...bodyParagraphs, ...auxiliaryParagraphs], refEntries);
+        const inTextCites = findInTextCites(citingParagraphs, refEntries);
         setProgress(82);
         showStatus('Cross-referencing…');
         await yieldToBrowser();
@@ -148,11 +119,21 @@
         setProgress(100);
         hideStatus();
         setTimeout(hideProgress, 450);
-        renderResults(file.name, refEntries, inTextCites, report, formatIssues, forbiddenMatches, potentialInvalidCitations, officialWritingIssues, allParagraphs.length, refListStart, isSwedish, languageProfile);
+        renderResults({
+          filename: file.name,
+          paragraphCount: allParagraphs.length,
+          refListStart,
+          languageProfile,
+          entries: refEntries,
+          citations: inTextCites,
+          report,
+          formatIssues,
+          findings: currentRuleFindings
+        });
       } catch (error) {
         hideStatus();
         hideProgress();
-        results.innerHTML = `<div style="color:var(--color-kvot-accent);padding:16px;background:var(--bg-secondary);border:1px solid var(--color-kvot-accent);border-radius:8px"><strong>Error:</strong> ${escHtml(error.message)}</div>`;
+        results.innerHTML = `<div class="analysis-error"><strong>Error:</strong> ${escHtml(error.message)}</div>`;
         resetBtn.classList.add('show');
       }
     }

@@ -1,16 +1,12 @@
 /* ==========================================================================
    SKB REFERENCE CHECKER — util
 
-   Small shared helpers: section shells, escaping and bold-run rendering.
+   What the other modules share: result-section shells, escaping, text with
+   its bold runs, the context around a match, where a paragraph is,
+   de-duplication, and saving a file.
 
-   Part of the page script that used to live inline in skbref.html. The
-   modules share one global scope, as classic scripts do, and are loaded in
-   the order they were written in; skbref-boot.js runs everything.
-
-   The four-space indent is from the <script> block this came out of, and is
-   kept deliberately: removing it would also remove four spaces from every
-   line inside a multi-line template literal, changing the whitespace of the
-   HTML this page generates.
+   One of the skbref-*.js classic scripts, which share one global scope; the
+   four-space indent is deliberate (README-skbref.md says why).
    ========================================================================== */
 'use strict';
 
@@ -50,3 +46,60 @@
       return html + escHtml(value.slice(cursor));
     }
     function truncate(value,length){return value.length>length?`${value.slice(0,length)}…`:value;}
+    function escapeRegExp(text) { return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+
+    /* The text around start..end, radius characters either side, with an
+       ellipsis where it was cut. */
+    function contextAround(text, start, end, radius) {
+      const from = Math.max(0, start - radius);
+      const to = Math.min(text.length, end + radius);
+      return `${from > 0 ? '…' : ''}${text.slice(from, to)}${to < text.length ? '…' : ''}`;
+    }
+
+    /*
+      Where a paragraph is, as every finding and reference entry records it:
+      its index within its part, the part (word/document.xml,
+      word/footnotes.xml, pdf/page-4) and the part's name for a reader. A
+      paragraph that names no part is in the main document.
+    */
+    function paragraphPlace(paragraph) {
+      return {
+        localIndex: paragraph?.localIndex ?? paragraph?.index ?? null,
+        sourcePart: paragraph?.sourcePart || 'word/document.xml',
+        sourceLabel: paragraph?.sourceLabel || 'Main document'
+      };
+    }
+
+    /* The items whose key has not been seen before, in their order. */
+    function uniqueBy(items, keyOf) {
+      const seen = new Set();
+      return items.filter(item => {
+        const key = keyOf(item);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+    }
+
+    /* What a saved file is called: the document's name without its extension
+       and with everything but letters, digits, _ and - made a hyphen. */
+    function reportBaseName() {
+      return (currentFilename || 'skb-reference-report').replace(/\.(?:docx|pdf)$/i, '').replace(/[^a-z0-9_-]+/gi, '-');
+    }
+
+    /*
+      Save content as a file. The link is in the document while it is clicked,
+      as Firefox wants, and its address is let go a moment later rather than at
+      once: revoked straight after the click, a download that has not started
+      yet can fail.
+    */
+    function downloadFile(content, type, filename) {
+      const url = URL.createObjectURL(new Blob([content], { type }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }

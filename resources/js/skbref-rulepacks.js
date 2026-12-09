@@ -1,16 +1,23 @@
 /* ==========================================================================
    SKB REFERENCE CHECKER — rulepacks
 
-   Loading, storing and exporting the project terminology rule packs.
+   Loading, storing and exporting the project terminology rule packs, and
+   the panel they are managed in.
 
-   Part of the page script that used to live inline in skbref.html. The
-   modules share one global scope, as classic scripts do, and are loaded in
-   the order they were written in; skbref-boot.js runs everything.
+   The three official SKB guides are built in and always apply. Everything
+   beyond them is project-specific: extra terminology and house preferences
+   that differ between, say, a PSAR and an FSAR. Those live in rule packs,
+   which are plain JSON files that can be kept in version control, reviewed
+   and swapped per project without touching this page.
 
-   The four-space indent is from the <script> block this came out of, and is
-   kept deliberately: removing it would also remove four spaces from every
-   line inside a multi-line template literal, changing the whitespace of the
-   HTML this page generates.
+   A pack is either a bare array of rules or an object:
+     { "name": "PSAR PSU 2026", "description": "...", "rules": [ ... ] }
+   and each rule is
+     { "pattern": "\\bflux\\b", "description": "Use release",
+       "enabled": true, "flags": "gu", "language": "en", "severity": "review" }
+
+   One of the skbref-*.js classic scripts, which share one global scope; the
+   four-space indent is deliberate (README-skbref.md says why).
    ========================================================================== */
 'use strict';
 
@@ -120,6 +127,44 @@
       if (added.length) await reanalyseCurrentDocument();
     }
 
+    /* A rule pack added, switched or removed changes the findings: the
+       document on the page is read again. */
+    async function reanalyseCurrentDocument() {
+      if (!currentFile) return;
+      await handleFile(currentFile);
+    }
+
+    function initialiseRulePackControls() {
+      loadedRulePacks = readStoredRulePacks()
+        .map(pack => { try { return normaliseRulePack(pack, pack.name); } catch (error) { return null; } })
+        .filter(Boolean);
+      renderRulePackList();
+
+      const input = document.getElementById('rule-pack-input');
+      document.getElementById('rule-pack-load')?.addEventListener('click', () => input?.click());
+      input?.addEventListener('change', async () => {
+        await addRulePackFiles([...input.files]);
+        input.value = '';
+      });
+      document.getElementById('rule-pack-export')?.addEventListener('click', exportRulePacks);
+      document.getElementById('rule-pack-list')?.addEventListener('change', async event => {
+        const index = event.target?.dataset?.packIndex;
+        if (index === undefined) return;
+        loadedRulePacks[Number(index)].enabled = event.target.checked;
+        storeRulePacks();
+        renderRulePackList();
+        await reanalyseCurrentDocument();
+      });
+      document.getElementById('rule-pack-list')?.addEventListener('click', async event => {
+        const index = event.target?.dataset?.removePack;
+        if (index === undefined) return;
+        loadedRulePacks.splice(Number(index), 1);
+        storeRulePacks();
+        renderRulePackList();
+        await reanalyseCurrentDocument();
+      });
+    }
+
     function exportRulePacks() {
       const payload = {
         name: 'skbref active rules',
@@ -136,11 +181,5 @@
           ...(rule.packName ? { pack: rule.packName } : {})
         }))
       };
-      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = 'skbref-rules.json';
-      link.click();
-      URL.revokeObjectURL(url);
+      downloadFile(JSON.stringify(payload, null, 2), 'application/json', 'skbref-rules.json');
     }
