@@ -46,6 +46,11 @@ browser's and the other scripts' own, which the test lists, each under the
 script that holds it; and every action in the markup (`data-on-click="rtm:…"`)
 is registered by one file, and every one registered is asked for.
 
+The checks themselves are `../ui-files.js`, which ensdf.html's files, made
+the same way, are checked by too (`../ensdf/test-ui-files.js`); this test gives
+it what is rtm.html's own: the page, the files' names, `RtmUI`, the actions'
+prefix and the names the files may use.
+
 All but the first few of these need the files parsed. Node carries a parser
 (acorn) and lends it when started with `--expose-internals`, so the test starts
 itself again that way; an `acorn` that Node finds installed is used before

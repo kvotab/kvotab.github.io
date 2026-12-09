@@ -238,9 +238,20 @@ async def main():
         await asyncio.sleep(0.3)
         check('an unknown name is answered, not ignored', await page.ev("(document.querySelector('.failure-banner.show') || {}).textContent || ''"), lambda t: 'No nuclide called' in t)
 
+        # ---------------------------------------------------------- a decay ENSDF does not give
+        # Marked on the Nuclide tab, with why: an excited state given no decay
+        # decays by gamma emission (68mCu, IT); a ground state's only open beta
+        # branch is taken from the Q-values (68Cu, beta-minus).
+        inf = json.loads(await page.ev("""(async () => { const out = {};
+          for (const q of ['Cu-68m', 'Cu-68']) { ENSDFPage.select(q); await new Promise(r => setTimeout(r, 150));
+            out[q] = [...document.querySelectorAll('#nzPaneNuclide .nz-inferred[title]')].map(s => [s.closest('li').querySelector('.nz-mode').textContent, s.title.split('. ')[0]]); }
+          return JSON.stringify(out); })()"""))
+        check('a decay ENSDF does not give is marked and says why: IT for an excited state given none (68mCu), the Q-values for a ground state (68Cu)',
+              (inf['Cu-68m'], inf['Cu-68']), ([['IT', 'ENSDF gives no decay mode for this excited state']], [['β−', 'ENSDF gives no percentage for this mode']]))
+
         # ---------------------------------------------------------- the hover card
-        # Verdana has only the Latin-1 superscripts, so a Unicode "²³⁸" mixes two
-        # fonts; the card must set its superscripts as <sup>.
+        # IBM Plex Sans has the superscript digits but not ⁺, ⁻ or ᵐ, so a Unicode
+        # "⁹⁹ᵐ" or "β⁻" mixes two fonts; the card must set its superscripts as <sup>.
         await page.ev('ENSDFPage.chart.centreOn(92, 238, 44); "ok"')
         await asyncio.sleep(0.3)
         rect = json.loads(await page.ev("JSON.stringify(document.querySelector('#nzChart canvas').getBoundingClientRect())"))
@@ -357,6 +368,20 @@ async def main():
         picked = json.loads(picked)
         check('a box in the chain opens that member in the panel', picked['sel'], {'z': 88, 'a': 226, 'k': 0})
         check('... and the chain keeps its start', picked['root'], {'z': 92, 'a': 238, 'k': 0})
+        # A share that is only a lower bound -- 131In reaches 131Sn by a branch
+        # with no percentage -- says so in a box's title and card, as in the table.
+        low = json.loads(await page.ev("""(async () => { ENSDFPage.select('In-131'); await new Promise(r => setTimeout(r, 300));
+          const g = document.querySelector('#nzChainSvg .nz-node[data-key="50,131,0"]');
+          const out = { title: g.querySelector('title').textContent };
+          g.dispatchEvent(new MouseEvent('mouseenter')); await new Promise(r => setTimeout(r, 50));
+          out.tip = document.getElementById('nzTip').hidden ? '' : document.getElementById('nzTip').textContent;
+          g.dispatchEvent(new MouseEvent('mouseleave'));
+          const tr = [...document.querySelectorAll('#nzChainTable tbody tr')].find(r => r.firstElementChild.textContent === '131Sn');
+          out.row = tr ? tr.lastElementChild.textContent : null;
+          return JSON.stringify(out); })()"""))
+        check('a share that is only a lower bound says so in the box’s title, its card and the table: 131In reaches 131Sn 81.5 % or more',
+              ('81.5 % or more of the decays of the first nuclide' in low['title'], '81.5 % or more of the decays pass through here' in low['tip'], low['row']),
+              (True, True, '81.5 % or more'))
 
         # ---------------------------------------------------------- the series layout
         # The chain drawn as Radionuclide Decay Chains (rdc.html) draws it: a circle
@@ -678,6 +703,16 @@ async def main():
         await page.call('Emulation.setDeviceMetricsOverride', {'width': 1280, 'height': 900, 'deviceScaleFactor': 1, 'mobile': False}, session=page.sid)
         check('the tab rows of the main area and the panel end at one line, with the chain settings above the view tabs (1100 px) or beside them (1600 px)',
               [[abs(r[0] - r[1]) < 0.5, abs(r[2] - r[3]) < 0.5, r[4]] for r in lines], [[True, True, True], [True, True, False]])
+        # The panel's handle stepped with the arrow keys stops where a drag does:
+        # at 330 px, and where the chart keeps 360 px of the window.
+        steps = json.loads(await page.ev("""(async () => { const h = document.getElementById('nzResize');
+          const step = async (key, n) => { for (let i = 0; i < n; i++) h.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true}));
+            await new Promise(r => setTimeout(r, 100));
+            return [ENSDFPage.state.panelWidth, Math.round(document.querySelector('.nz-main').getBoundingClientRect().width)]; };
+          const out = { wide: await step('ArrowLeft', 60), narrow: await step('ArrowRight', 80), room: innerWidth };
+          h.dispatchEvent(new MouseEvent('dblclick', {bubbles: true})); return JSON.stringify(out); })()"""))
+        check('the panel’s handle, stepped with the arrow keys, stops where a drag does: the chart keeps 360 px, and the panel 330 px',
+              (steps['wide'], steps['narrow'][0]), ([steps['room'] - 360, 360], 330))
         for tab, probe in (('levels', "t => t.includes('286 levels') && document.querySelector('#nzPaneLevels [data-on-click=\"nz:levelsAll\"]')"),
                            ('radiation', "t => t.includes('1332.492') && t.includes('1173.228')"),
                            ('datasets', "t => t.includes('ADOPTED LEVELS, GAMMAS') && t.includes('60CO IT DECAY')")):
@@ -851,8 +886,8 @@ async def main():
         check('... Tab from a field just typed in stays on the unit, the mark gone', (tab['focus'], tab['bad'], tab['amount']), ('unit', None, [7, 'Bq']))
         check('... and a unit picked before the amount is kept for it', (first['unit'], first['amount']), ('g', [2, 'g']))
         # Every column holds the widest thing it can show, measured to the
-        # fraction of a pixel (1.96×10⁻¹⁵ is 70.4 px, and a column with 70 px
-        # inside cut it to "1.96×10⁻…"): every shape numText() writes, every
+        # fraction of a pixel (in Verdana 1.96×10⁻¹⁵ was 70.4 px, and a column
+        # with 70 px inside cut it to "1.96×10⁻…"): every shape numText() writes, every
         # half-life in the release as it lays out (wrapped before its unit),
         # every name, the amount field with its unit menu; and the table fits
         # the panel as it opens, with a scroll bar beside it.

@@ -1,6 +1,7 @@
 # Tests for ensdf.html
 
-Two suites. The first needs only Node; the second a server and headless Chrome.
+Three suites. The first two need only Node; the third a server and headless
+Chrome.
 
 ## The reader, the chains and the release on the site
 
@@ -71,6 +72,22 @@ release), which is what the About tab says was checked.
 Part 4 reads the committed data, so run it again after `scripts/gen-ensdf.mjs`
 installs a release.
 
+## The page's files keep to their rules
+
+    node resources/tests/ensdf/test-ui-files.js
+
+The page script is five files, `ensdf-ui-core.js` to `ensdf-ui.js`, that
+share one object, `EnsdfUI`, as rtm.html's do; `ensdf-ui-core.js` lists them
+and the rules they keep. The files are read, not run, and checked by
+`../ui-files.js`, the checks rtm.html's files are held to (its README says
+what each is): loaded once each, stamped, in the order listed; what a file
+takes from another at its top given by that file, loaded before it; what it
+reads as `ui.name` given by a later one and read only inside a function;
+nothing taken, given or declared that nothing uses; no name used that is
+neither the file's own nor taken, but the language's, the browser's and
+those of the page's other scripts, which this test lists; and each `nz:`
+action in the markup registered by one file. 14 checks.
+
 ## The page in a browser
 
 Start the server and the browser as in `../rb/README.md`
@@ -90,14 +107,18 @@ page's scripts run). It closes its tab however the run ends. Another tab of
 the same origin that holds `kvot-ensdf` open stops it at once, with a message
 saying so.
 
-171 checks: the built-in release loads; the tab icon (drawn by
+174 checks: the built-in release loads; the tab icon (drawn by
 `scripts/gen-ensdf-icon.py`) is linked as a 32-pixel PNG, then an SVG, and a
 180-pixel touch icon, each decodes at its size, and the SVG is XML, in the
 64-unit square, named for the page and drawn in the kvot mark's three tones
 only; the hover card sets its superscripts as
-`<sup>` and draws no Unicode superscript character (Verdana has only ¹ ² ³, so
-"²³⁸" came out in two fonts); a nuclide is reached by address
-(`#60Co`), by search, by a click on the chart and by the arrow keys; every
+`<sup>` and draws no Unicode superscript character (IBM Plex Sans has the
+superscript digits but not ⁺, ⁻ or ᵐ, so "⁹⁹ᵐ" or "β⁻" would come out in two
+fonts); a nuclide is reached by address
+(`#60Co`), by search, by a click on the chart and by the arrow keys; a decay
+ENSDF does not give is marked on the Nuclide tab and says why (IT for an
+excited state given none, 68mCu; taken from the Q-values for a ground state,
+68Cu); every
 colour mode draws its legend; the 238U chain draws every member with no
 branch label on a box, bends the arrows that would cross a box and leaves the
 others straight, and has no Unicode superscripts in its text; the half-life
@@ -110,7 +131,8 @@ unlabelled arrow, 234Th → 234U is marked via 234mPa, and the view opens
 with 234Th's daughters in it); the crowded 101Br
 chain, full of β-delayed neutron branches, has no label on another label or
 on a box; a box in the chain opens its member without moving the start of
-the chain; the series layout (the chain as Radionuclide Decay Chains draws it)
+the chain; a share that is only a lower bound says so in a box's title and
+card as in the table (131In reaches 131Sn 81.5 % or more); the series layout (the chain as Radionuclide Decay Chains draws it)
 draws every member of the 238U chain as a circle and no box, 234Th straight
 under 238U, 214Bi a step of 141.4 px to the right of 214Pb on its row, 234mPa
 over 234Pa, every arrow labelled with its mode over its share (α over 100 %),
@@ -142,7 +164,9 @@ where the chart has room, its two parts one over the other where it has
 not, inside the chart either way; the six
 panel tabs fit with no scroll bar of their own, also dragged to 330 px, and
 the panel's row of tabs ends at the same line as the main area's, whether
-the chain settings stand beside the view tabs or above them; the
+the chain settings stand beside the view tabs or above them; the panel's
+handle, stepped with the arrow keys, stops where a drag does (at 330 px, and
+where the chart keeps 360 px of the window); the
 Levels, Radiation and Data
 sets tabs fill; the four downloads produce files; the Inventory tab draws
 the 238U chain over time with 1 Bq at its start and that box full, turns
@@ -160,9 +184,9 @@ which the inventory is worked out again, stays as typed (6.21E12 Bq of
 text that is no number is marked when the field is left, and the amount in
 use stays; Tab from a field just typed in stays on its unit, and a unit
 picked before the amount is kept for it; every column of the table holds the
-widest thing it can show, measured to the fraction of a pixel (1.96×10⁻¹⁵ is
-70.4 px, and a column with 70 px inside cut it to "1.96×10⁻…"): every shape
-of number the values take, every half-life in the release as it lays out,
+widest thing it can show, measured to the fraction of a pixel (in Verdana
+1.96×10⁻¹⁵ was 70.4 px, and a column with 70 px inside cut it to "1.96×10⁻…"):
+every shape of number the values take, every half-life in the release as it lays out,
 wrapped before its unit, every name, and the amount field with its unit
 menu, in the panel as it opens and at 330 px, where the table scrolls; as it
 opens the table fits beside the pane's scroll bar;

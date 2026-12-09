@@ -1548,7 +1548,6 @@
     if (a >= 1e5 || a < 1e-4) return x.toExponential(3).replace(/\.?0+e/, 'e');
     return String(+x.toPrecision(4));
   }
-  function fmtOr(x) { return Number.isFinite(x) ? fmtNum(x) : ''; }
 
   /**
    * A computed value and its absolute uncertainty written the NDS way: the

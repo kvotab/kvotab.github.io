@@ -14,12 +14,13 @@
 
    One global: KVOT_ENSDF_INVENTORY.
    ========================================================================== */
-/* global KVOT_ENSDF_CORE */
+/* global KVOT_ENSDF_CORE, KVOT_ENSDF_DOM */
 (function () {
   'use strict';
 
   const C = KVOT_ENSDF_CORE;
-  const NS = 'http://www.w3.org/2000/svg';
+  const DOM = KVOT_ENSDF_DOM;
+  const { el, richText } = DOM;
 
   /*
     Line colours: the eight slots of the validated categorical palette, in
@@ -38,26 +39,6 @@
   function lineStyle(i, theme) {
     const hues = HUES[theme] || HUES.light;
     return { color: hues[i % hues.length], dash: DASHES[Math.floor(i / hues.length) % DASHES.length] };
-  }
-
-  function el(tag, attrs, parent) {
-    const e = document.createElementNS(NS, tag);
-    for (const [k, v] of Object.entries(attrs || {})) if (v !== undefined && v !== null && v !== '') e.setAttribute(k, v);
-    if (parent) parent.appendChild(e);
-    return e;
-  }
-
-  /* Text with its superscripts raised, as the chain drawing sets them. */
-  function richText(textEl, text, size) {
-    const rise = Math.round(size * 0.4);
-    let up = false;
-    for (const r of C.supRuns(text)) {
-      const t = el('tspan', {}, textEl);
-      if (r.sup) { t.setAttribute('font-size', Math.round(size * 0.72)); t.setAttribute('dy', up ? 0 : -rise); up = true; }
-      else if (up) { t.setAttribute('dy', rise); up = false; }
-      t.textContent = r.t;
-    }
-    return textEl;
   }
 
   /* A number for an axis or a tooltip: 3 significant digits, powers of ten outside 0.01 .. 10 000. */
@@ -117,11 +98,8 @@
     const els = { lines: [], total: null, cursor: null, cursorLabel: null, plot: null };
 
     function colours() {
-      const css = getComputedStyle(document.documentElement);
-      const v = (name, fb) => (css.getPropertyValue(name).trim() || fb);
-      const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+      const v = DOM.cssVar;
       return {
-        theme,
         bg: v('--bg-surface', '#f8f9fb'), ink: v('--text-primary', '#161b22'), muted: v('--text-muted', '#5d6773'),
         grid: v('--border-color', '#dbe0e6'), axis: v('--text-secondary', '#454e59'), accent: v('--accent-line', '#b0682a'),
       };
@@ -146,7 +124,7 @@
       svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
       svg.setAttribute('width', W);
       svg.setAttribute('height', H);
-      svg.setAttribute('font-family', '"IBM Plex Sans", verdana, sans-serif');
+      svg.setAttribute('font-family', DOM.FONT);
       el('rect', { x: 0, y: 0, width: W, height: H, fill: col.bg }, svg);
       if (!d || !d.series.length) {
         const t = el('text', { x: W / 2, y: H / 2, 'text-anchor': 'middle', 'font-size': 12, fill: col.muted }, svg);
@@ -360,10 +338,7 @@
     /* A span with its superscripts as <sup>, text only. */
     function supSpan(text) {
       const span = document.createElement('span');
-      for (const r of C.supRuns(text)) {
-        if (r.sup) { const s = document.createElement('sup'); s.textContent = r.t; span.appendChild(s); }
-        else span.appendChild(document.createTextNode(r.t));
-      }
+      span.appendChild(DOM.supNodes(text));
       return span;
     }
 
@@ -376,10 +351,8 @@
       get cursor() { return cursor; },
       /** The drawing as a stand-alone SVG file. */
       svgFile() {
-        const copy = svg.cloneNode(true);
-        copy.setAttribute('xmlns', NS);
-        copy.querySelectorAll('rect[style]').forEach((r) => r.remove());
-        return '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(copy);
+        /* Less the rectangle over the plot that takes the pointer. */
+        return DOM.svgFile(svg, (copy) => copy.querySelectorAll('rect[style]').forEach((r) => r.remove()));
       },
       get svg() { return svg; },
     };

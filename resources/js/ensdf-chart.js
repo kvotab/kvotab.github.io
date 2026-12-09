@@ -14,21 +14,18 @@
 
    One global: KVOT_ENSDF_CHART.
    ========================================================================== */
-/* global KVOT_ENSDF_CORE */
+/* global KVOT_ENSDF_CORE, KVOT_ENSDF_DOM */
 (function () {
   'use strict';
 
   const C = KVOT_ENSDF_CORE;
+  const DOM = KVOT_ENSDF_DOM;
+  const FONT = DOM.FONT;
   const MAGIC = [2, 8, 20, 28, 50, 82, 126];
   const GUTTER_LEFT = 30;
   const GUTTER_BOTTOM = 20;
   const MIN_CELL = 2;
   const MAX_CELL = 140;
-
-  function cssVar(name, fallback) {
-    const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-    return v || fallback;
-  }
 
   /**
    * @param {HTMLElement} host - positioned container; the canvas fills it
@@ -51,7 +48,7 @@
       view: { s: 6, cx: 90, cy: 60 }, W: 0, H: 0, dpr: 1, fitted: false,
       hover: null, sel: null, chain: null, highlight: null,
       rowSpan: new Map(), colSpan: new Map(),
-      ink: '#161b22', muted: '#5d6773', bg: '#ffffff', line: '#dbe0e6', accent: '#b0682a', select: '#b4533f',
+      ink: '#161b22', muted: '#5d6773', bg: '#ffffff', line: '#dbe0e6', select: '#b4533f',
       frame: 0,
     };
 
@@ -120,13 +117,13 @@
 
     /* ---------------- colours ---------------- */
     function readTheme() {
-      st.theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
-      st.ink = cssVar('--text-primary', '#161b22');
-      st.muted = cssVar('--text-muted', '#5d6773');
-      st.bg = cssVar('--nz-chart-bg', cssVar('--bg-primary', '#ffffff'));
-      st.line = cssVar('--nz-magic', cssVar('--border-color', '#dbe0e6'));
-      st.accent = cssVar('--accent-line', '#b0682a');
-      st.select = cssVar('--nz-select', cssVar('--color-kvot-accent', '#b4533f'));
+      const v = DOM.cssVar;
+      st.theme = DOM.theme();
+      st.ink = v('--text-primary', '#161b22');
+      st.muted = v('--text-muted', '#5d6773');
+      st.bg = v('--nz-chart-bg', v('--bg-primary', '#ffffff'));
+      st.line = v('--nz-magic', v('--border-color', '#dbe0e6'));
+      st.select = v('--nz-select', v('--color-kvot-accent', '#b4533f'));
     }
 
     function recolour() {
@@ -227,7 +224,7 @@
         ctx.fillStyle = st.muted;
         ctx.textAlign = 'right';
         ctx.textBaseline = 'middle';
-        ctx.font = `${Math.min(15, Math.max(9, s * 0.55))}px "IBM Plex Sans", verdana, sans-serif`;
+        ctx.font = `${Math.min(15, Math.max(9, s * 0.55))}px ${FONT}`;
         for (const [z, r] of st.rowSpan) {
           if (z < zMin || z > zMax) continue;
           const el = C.ELEMENTS[z] ? C.ELEMENTS[z][0] : '';
@@ -273,14 +270,14 @@
       const lines = s >= 64 ? 3 : s >= 44 ? 2 : 1;
       const cy = y + s / 2 - (lines - 1) * small * 0.72;
       /* Mass number set small and high before the symbol. */
-      ctx.font = `600 ${big}px "IBM Plex Sans", verdana, sans-serif`;
+      ctx.font = `600 ${big}px ${FONT}`;
       const symW = ctx.measureText(nm.sym).width;
-      ctx.font = `${big * 0.62}px "IBM Plex Sans", verdana, sans-serif`;
+      ctx.font = `${big * 0.62}px ${FONT}`;
       const massW = nm.mass ? ctx.measureText(nm.mass).width : 0;
       const x0 = x + s / 2 - (symW + massW) / 2;
       ctx.textAlign = 'left';
       if (nm.mass) ctx.fillText(nm.mass, x0, cy - big * 0.28);
-      ctx.font = `600 ${big}px "IBM Plex Sans", verdana, sans-serif`;
+      ctx.font = `600 ${big}px ${FONT}`;
       ctx.fillText(nm.sym, x0 + massW, cy);
       if (lines >= 2 && g) drawRich(C.halfLifeShort(g), x + s / 2, cy + small * 1.45, small, s - 4);
       if (lines >= 3 && g) {
@@ -292,15 +289,15 @@
 
     /**
      * Text centred on (cx, y) with its superscripts set small and raised,
-     * rather than drawn as Unicode superscript characters, which Verdana
-     * mostly lacks. Shrinks to fit maxW.
+     * rather than drawn as the Unicode superscript characters ensdf-core.js
+     * hands out (why not, its supRuns() says). Shrinks to fit maxW.
      */
     function drawRich(text, cx, y, size, maxW) {
       const runs = C.supRuns(text);
       if (!runs.length) return;
       let px = size;
       const width = () => runs.reduce((t, r) => {
-        ctx.font = `${r.sup ? px * 0.7 : px}px "IBM Plex Sans", verdana, sans-serif`;
+        ctx.font = `${r.sup ? px * 0.7 : px}px ${FONT}`;
         r.w = ctx.measureText(r.t).width;
         return t + r.w;
       }, 0);
@@ -309,7 +306,7 @@
       ctx.textAlign = 'left';
       let at = cx - total / 2;
       for (const r of runs) {
-        ctx.font = `${r.sup ? px * 0.7 : px}px "IBM Plex Sans", verdana, sans-serif`;
+        ctx.font = `${r.sup ? px * 0.7 : px}px ${FONT}`;
         ctx.fillText(r.t, at, r.sup ? y - px * 0.36 : y);
         at += r.w;
       }
@@ -370,13 +367,12 @@
       ctx.fillRect(0, H - GUTTER_BOTTOM, W, GUTTER_BOTTOM);
       ctx.globalAlpha = 1;
       ctx.fillStyle = st.muted;
-      ctx.font = '10px "IBM Plex Sans", verdana, sans-serif';
+      ctx.font = `10px ${FONT}`;
       const step = s >= 18 ? 1 : s >= 9 ? 2 : s >= 5 ? 5 : 10;
-      const step10 = Math.max(step, 1);
       ctx.textAlign = 'right';
       ctx.textBaseline = 'middle';
       for (let z = Math.ceil(worldZ(H)); z <= Math.floor(worldZ(0)); z++) {
-        if (z < 0 || z % step10) continue;
+        if (z < 0 || z % step) continue;
         const y = py(z);
         if (y > H - GUTTER_BOTTOM - 4) continue;
         ctx.fillText(String(z), GUTTER_LEFT - 5, y);
@@ -384,7 +380,7 @@
       ctx.textAlign = 'center';
       ctx.textBaseline = 'alphabetic';
       for (let n = Math.ceil(worldN(GUTTER_LEFT)); n <= Math.floor(worldN(W)); n++) {
-        if (n < 0 || n % step10) continue;
+        if (n < 0 || n % step) continue;
         ctx.fillText(String(n), px(n), H - 6);
       }
       /* Axis names in the corners the gutters leave free of numbers. */
@@ -393,7 +389,7 @@
       ctx.fillRect(0, 0, GUTTER_LEFT, 18);
       ctx.textAlign = 'left';
       ctx.fillStyle = st.ink;
-      ctx.font = '600 10px "IBM Plex Sans", verdana, sans-serif';
+      ctx.font = `600 10px ${FONT}`;
       ctx.fillText('N →', 3, H - 6);
       ctx.fillText('Z ↑', 3, 12);
     }
@@ -492,7 +488,7 @@
       if (k === '0') { fit(); ev.preventDefault(); return; }
       const dir = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [1, 0], ArrowDown: [-1, 0] }[k];
       if (!dir) {
-        if (k === 'Enter' && st.sel && hooks.onSelect) hooks.onSelect({ z: st.sel.z, a: st.sel.a, k: 0, via: 'key', open: true });
+        if (k === 'Enter' && st.sel && hooks.onSelect) hooks.onSelect({ z: st.sel.z, a: st.sel.a, k: 0, via: 'key' });
         return;
       }
       ev.preventDefault();
@@ -522,7 +518,6 @@
     readTheme();
 
     return {
-      canvas,
       setIndex(idx) {
         st.idx = idx;
         spans();
@@ -530,10 +525,8 @@
         if (st.W) { if (!st.fitted) fit(); else redraw(); }
       },
       setMode(mode) { st.mode = mode; recolour(); redraw(); },
-      get mode() { return st.mode; },
       get domain() { return st.domain; },
       get theme() { return st.theme; },
-      classOf(n) { return st.classes.get(n.z * 1000 + n.a); },
       select(sel, centre) {
         st.sel = sel ? { z: sel.z, a: sel.a } : null;
         if (sel && centre) {
@@ -568,11 +561,9 @@
         clampView();
         redraw();
       },
-      redraw,
       resize,
       /** The chart as it is on screen, for saving. */
       toBlob(cb) { canvas.toBlob(cb, 'image/png'); },
-      get view() { return { ...st.view }; },
     };
   }
 

@@ -12,6 +12,8 @@
      optgroups()    groups of entries as the menu's markup
      afterRead()    what the menu holds once files a visitor opened are read
      getDialog()    the dialog for a release to download from NNDC
+     showGet()      that dialog shown in the page's <dialog>
+     closeGet()     and closed
      filesToRead()  of the files chosen or dropped, those to read
      dropFiles()    files dropped anywhere on the page opened
 
@@ -104,6 +106,32 @@
   }
 
   /**
+   * The dialog for a release that is not to hand, shown: getDialog()'s
+   * title, body and button in the page's <dialog id="`id`">, whose parts
+   * are `id`Title, `id`Body and `id`Open. Nothing for a release the
+   * archive does not list.
+   * @param {string} id - the <dialog>'s id
+   * @param {Object} archive
+   * @param {string} release - the release's id in the archive
+   * @param {Object} page - the page's classes and words, as getDialog() takes them
+   */
+  function showGet(id, archive, release, page) {
+    const get = getDialog(archive, release, page);
+    if (!get) return;
+    document.getElementById(`${id}Title`).textContent = get.title;
+    document.getElementById(`${id}Body`).innerHTML = get.body;
+    document.getElementById(`${id}Open`).textContent = get.button;
+    const dlg = document.getElementById(id);
+    if (!dlg.open) dlg.showModal();
+  }
+
+  /** The <dialog id="`id`"> closed, if it is open. */
+  function closeGet(id) {
+    const dlg = document.getElementById(id);
+    if (dlg.open) dlg.close();
+  }
+
+  /**
    * Of the files a visitor chose or dropped, those to read: the ones that
    * hold something, or null if none does or, together, they are more than
    * the page reads (the visitor is told so). `before` runs once there is a
@@ -147,5 +175,5 @@
     });
   }
 
-  window.KVOT_ENSDF_MENU = { entries, optgroups, afterRead, getDialog, filesToRead, dropFiles };
+  window.KVOT_ENSDF_MENU = { entries, optgroups, afterRead, getDialog, showGet, closeGet, filesToRead, dropFiles };
 })();

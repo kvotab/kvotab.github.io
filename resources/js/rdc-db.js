@@ -285,24 +285,16 @@ function changeChainSettings() {
     }
 }
 
-/* A release in NNDC's archive that is not to hand, in this page's words
-   (ensdf-menu.js). */
+/* A release in NNDC's archive that is not to hand: the dialog that says how
+   to get it, in this page's words (ensdf-menu.js). */
 var GET_WORDS = { dim: 'db-get-dim', warn: 'db-get-warn', list: '', lacks: 'it will have', kept: 'in the menu here and on the Chart of Nuclides' };
 
 function showGet(id) {
-    var get = MENU.getDialog(DBS.archive, id, GET_WORDS);
-    if (!get) return;
-    document.getElementById('dbGetTitle').textContent = get.title;
-    document.getElementById('dbGetBody').innerHTML = get.body;
-    document.getElementById('dbGetOpen').textContent = get.button;
-    var dlg = document.getElementById('dbGet');
-    if (typeof dlg.showModal === 'function') { if (!dlg.open) dlg.showModal(); } else dlg.setAttribute('open', '');
+    MENU.showGet('dbGet', DBS.archive, id, GET_WORDS);
 }
 
 function closeGet() {
-    var dlg = document.getElementById('dbGet');
-    if (!dlg.open) return;
-    if (typeof dlg.close === 'function') dlg.close(); else dlg.removeAttribute('open');
+    MENU.closeGet('dbGet');
 }
 
 /* The bar wraps on a narrow screen; what is laid out under it follows its

@@ -27,12 +27,13 @@
 
    One global: KVOT_ENSDF_CHAIN.
    ========================================================================== */
-/* global KVOT_ENSDF_CORE */
+/* global KVOT_ENSDF_CORE, KVOT_ENSDF_DOM */
 (function () {
   'use strict';
 
   const C = KVOT_ENSDF_CORE;
-  const NS = 'http://www.w3.org/2000/svg';
+  const DOM = KVOT_ENSDF_DOM;
+  const { el, richText } = DOM;
 
   /* The gap between two boxes in a row (cellW - boxW), between rows
      (rowPad) and between an isomer and the state below it (vGap) is where the
@@ -64,6 +65,67 @@
      the same cell. Their labels carry the share alone. */
   const PLAIN = new Set(['B-', 'EC+B+', 'EC', 'B+', 'A', 'IT']);
 
+  /*
+    What the two layouts share. Several states of one nuclide share a cell,
+    stacked, isomers on top; there is a row for each mass number that holds
+    a member, heaviest at the top, as tall as its highest stack.
+  */
+  function stacks(chain) {
+    const members = chain.nodes.filter((n) => n.kind !== 'fission');
+    const cell = new Map();
+    for (const n of members) {
+      const k = `${n.z},${n.a}`;
+      if (!cell.has(k)) cell.set(k, []);
+      cell.get(k).push(n);
+    }
+    for (const list of cell.values()) list.sort((p, q) => q.k - p.k);
+    return {
+      members, cell,
+      fissions: chain.nodes.filter((n) => n.kind === 'fission'),
+      rowsA: [...new Set(members.map((n) => n.a))].sort((p, q) => q - p),
+    };
+  }
+
+  /* The rows, from y down, `gap` and what grow adds between each two; a row
+     is at least least(a) boxes high, where that is given. Returns them, and
+     the foot of the last. */
+  function stackRows(S, g, y, gap, grow, least) {
+    const rows = [];
+    S.rowsA.forEach((a, i) => {
+      let stack = 1;
+      for (const [k, list] of S.cell) if (+k.split(',')[1] === a) stack = Math.max(stack, list.length);
+      if (least) stack = Math.max(stack, least(a));
+      const h = stack * g.boxH + (stack - 1) * g.vGap;
+      rows.push({ a, y, h });
+      y += h + (i < S.rowsA.length - 1 ? gap + (grow[i + 1] || 0) : 0);
+    });
+    return { rows, foot: y };
+  }
+
+  /* Each stack in the middle of its row, at xOf(z, a) across. */
+  function placeStacks(S, rows, g, xOf) {
+    const boxes = new Map();
+    for (const [k, list] of S.cell) {
+      const [z, a] = k.split(',').map(Number);
+      const row = rows.find((r) => r.a === a);
+      const h = list.length * g.boxH + (list.length - 1) * g.vGap;
+      const y0 = row.y + (row.h - h) / 2;
+      const x = xOf(z, a);
+      list.forEach((n, i) => boxes.set(n.key, { x, y: y0 + i * (g.boxH + g.vGap), w: g.boxW, h: g.boxH }));
+    }
+    return boxes;
+  }
+
+  /* The gaps between the rows, the free strips where labels go: from `top`
+     to the first row, between each two, and from the last to the foot of
+     the drawing. */
+  function bandsOf(rows, top, height) {
+    const last = rows[rows.length - 1];
+    const bands = rows.map((r, i) => ({ top: i ? rows[i - 1].y + rows[i - 1].h : top, bottom: r.y }));
+    bands.push({ top: last.y + last.h, bottom: height - 2 });
+    return bands;
+  }
+
   /**
    * Where every box goes.
    *
@@ -72,66 +134,38 @@
    * @param {number[]} [grow] - extra height for each gap between rows, the
    *   one above the first row being 0 and the one below the last rows.length
    * @returns {{width: number, height: number, boxes: Map, cols: Array, rows: Array,
-   *   bands: Array<{top: number, bottom: number}>, fissionX: number|null}}
-   *   bands are those gaps: the free strips where labels go.
+   *   bands: Array<{top: number, bottom: number}>, fissionX: number|null, reserved: Array}}
+   *   bands are those gaps (bandsOf()).
    */
   function layout(chain, g = GEOM, grow = []) {
-    const members = chain.nodes.filter((n) => n.kind !== 'fission');
-    const fissions = chain.nodes.filter((n) => n.kind === 'fission');
-    const zs = members.map((n) => n.z);
+    const S = stacks(chain);
+    const zs = S.members.map((n) => n.z);
     const zMin = Math.min(...zs), zMax = Math.max(...zs);
-    const rowsA = [...new Set(members.map((n) => n.a))].sort((p, q) => q - p);
-    /* Stacks: several states of one nuclide share a cell, isomers on top. */
-    const cell = new Map();
-    for (const n of members) {
-      const k = `${n.z},${n.a}`;
-      if (!cell.has(k)) cell.set(k, []);
-      cell.get(k).push(n);
-    }
-    for (const list of cell.values()) list.sort((p, q) => q.k - p.k);
-    const parentRow = new Map();
+    /* Fission ends in the column at the far right, on its parent's row. */
     const fissionByRow = new Map();
-    for (const f of fissions) {
+    for (const f of S.fissions) {
       const parent = chain.nodes.find((n) => n.key === f.parent);
-      const a = parent ? parent.a : rowsA[0];
-      parentRow.set(f.key, a);
+      const a = parent ? parent.a : S.rowsA[0];
       if (!fissionByRow.has(a)) fissionByRow.set(a, []);
       fissionByRow.get(a).push(f);
     }
-    const rows = [];
-    let y = g.top + (grow[0] || 0);
-    rowsA.forEach((a, i) => {
-      let stack = 1;
-      for (const [k, list] of cell) if (+k.split(',')[1] === a) stack = Math.max(stack, list.length);
-      stack = Math.max(stack, (fissionByRow.get(a) || []).length);
-      const h = stack * g.boxH + (stack - 1) * g.vGap;
-      rows.push({ a, y, h });
-      y += h + (i < rowsA.length - 1 ? g.rowPad + (grow[i + 1] || 0) : 0);
-    });
-    const height = y + g.bottom + (grow[rowsA.length] || 0);
+    const { rows, foot } = stackRows(S, g, g.top + (grow[0] || 0), g.rowPad, grow, (a) => (fissionByRow.get(a) || []).length);
+    const height = foot + g.bottom + (grow[S.rowsA.length] || 0);
     /* The column heads take the top 24 px. */
-    const bands = rows.map((r, i) => ({ top: i ? rows[i - 1].y + rows[i - 1].h : 24, bottom: r.y }));
-    bands.push({ top: y, bottom: height - 2 });
+    const bands = bandsOf(rows, 24, height);
     const colX = (z) => g.left + (z - zMin) * g.cellW;
     const cols = [];
     for (let z = zMin; z <= zMax; z++) cols.push({ z, x: colX(z) });
-    const fissionX = fissions.length ? colX(zMax + 1) + g.fissionGap : null;
+    const fissionX = S.fissions.length ? colX(zMax + 1) + g.fissionGap : null;
     const width = (fissionX !== null ? fissionX + g.cellW : colX(zMax + 1)) + g.right;
-    const boxes = new Map();
-    for (const [k, list] of cell) {
-      const [z, a] = k.split(',').map(Number);
-      const row = rows.find((r) => r.a === a);
-      const h = list.length * g.boxH + (list.length - 1) * g.vGap;
-      const y0 = row.y + (row.h - h) / 2;
-      list.forEach((n, i) => boxes.set(n.key, { x: colX(z) + (g.cellW - g.boxW) / 2, y: y0 + i * (g.boxH + g.vGap), w: g.boxW, h: g.boxH }));
-    }
+    const boxes = placeStacks(S, rows, g, (z) => colX(z) + (g.cellW - g.boxW) / 2);
     for (const [a, list] of fissionByRow) {
       const row = rows.find((r) => r.a === a);
       list.forEach((f, i) => boxes.set(f.key, { x: fissionX + (g.cellW - g.boxW) / 2, y: row.y + i * (g.boxH + g.vGap), w: g.boxW, h: g.boxH }));
     }
     /* The column heads and the row labels, where no label may go. */
     const reserved = [{ x: 0, y: 0, w: width, h: 24 }, { x: 0, y: 0, w: g.left - 2, h: height }];
-    return { width, height, boxes, cols, rows, bands, fissionX, zMin, zMax, reserved };
+    return { width, height, boxes, cols, rows, bands, fissionX, reserved };
   }
 
   /* The distance from (px, py) to the segment from (ax, ay) to (bx, by). */
@@ -155,41 +189,17 @@
    */
   function layoutSeries(chain, g = SERIES, grow = [], side = { left: 0, right: 0 }) {
     const D = g.d;
-    const members = chain.nodes.filter((n) => n.kind !== 'fission');
-    const fissions = chain.nodes.filter((n) => n.kind === 'fission');
-    const cMin = Math.min(...members.map((n) => 2 * n.z - n.a));
-    const rowsA = [...new Set(members.map((n) => n.a))].sort((p, q) => q - p);
-    const cell = new Map();
-    for (const n of members) {
-      const k = `${n.z},${n.a}`;
-      if (!cell.has(k)) cell.set(k, []);
-      cell.get(k).push(n);
-    }
-    for (const list of cell.values()) list.sort((p, q) => q.k - p.k);
-    const rows = [];
-    let y = 0;
-    rowsA.forEach((a, i) => {
-      let stack = 1;
-      for (const [k, list] of cell) if (+k.split(',')[1] === a) stack = Math.max(stack, list.length);
-      const h = stack * D + (stack - 1) * g.vGap;
-      rows.push({ a, y, h });
-      y += h + (i < rowsA.length - 1 ? g.rowGap + (grow[i + 1] || 0) : 0);
-    });
-    const boxes = new Map();
-    for (const [k, list] of cell) {
-      const [z, a] = k.split(',').map(Number);
-      const row = rows.find((r) => r.a === a);
-      const h = list.length * D + (list.length - 1) * g.vGap;
-      const y0 = row.y + (row.h - h) / 2;
-      const x = (2 * z - a - cMin) * g.unit;
-      list.forEach((n, i) => boxes.set(n.key, { x, y: y0 + i * (D + g.vGap), w: D, h: D, round: true }));
-    }
+    const S = stacks(chain);
+    const cMin = Math.min(...S.members.map((n) => 2 * n.z - n.a));
+    const { rows } = stackRows(S, g, 0, g.rowGap, grow);
+    const boxes = placeStacks(S, rows, g, (z, a) => (2 * z - a - cMin) * g.unit);
+    for (const b of boxes.values()) b.round = true;
     /* Fission ends in a point off the state that splits: up and to the
        right, as rdc.html draws it, or at the first other corner where the
        point and the way to it are clear of the circles and of the others. */
     const discs = [...boxes.values()];
     const points = [];
-    for (const f of fissions) {
+    for (const f of S.fissions) {
       const pb = boxes.get(f.parent);
       if (!pb) continue;
       const cx = pb.x + D / 2, cy = pb.y + D / 2, s = g.fissionReach;
@@ -221,11 +231,8 @@
     for (const b of boxes.values()) { b.x += dx; b.y += dy; }
     for (const r of rows) r.y += dy;
     const width = x1 + dx + g.margin + side.right;
-    const height = y1 + dy + g.margin + (grow[rowsA.length] || 0);
-    const last = rows[rows.length - 1];
-    const bands = rows.map((r, i) => ({ top: i ? rows[i - 1].y + rows[i - 1].h : 2, bottom: r.y }));
-    bands.push({ top: last.y + last.h, bottom: height - 2 });
-    return { width, height, boxes, cols: [], rows, bands, fissionX: null, reserved: [] };
+    const height = y1 + dy + g.margin + (grow[S.rowsA.length] || 0);
+    return { width, height, boxes, cols: [], rows, bands: bandsOf(rows, 2, height), fissionX: null, reserved: [] };
   }
 
   /* Where the segment from a box's centre towards (tx, ty) leaves the box,
@@ -273,14 +280,30 @@
      make by the million in a chain of a few hundred members. */
   const cellId = (i, j) => (i + 4096) * 65536 + (j + 4096);
 
-  function routeEdges(chain, L) {
-    const routes = new Map();
-    const boxes = [...L.boxes.entries()].map(([key, b]) => ({ key, x: b.x - 4, y: b.y - 4, w: b.w + 8, h: b.h + 8 }));
-    const centre = (b) => [b.x + b.w / 2, b.y + b.h / 2];
-    /* Points of the arrows already placed, in 8 px cells, to find crowding quickly. */
+  const centre = (b) => [b.x + b.w / 2, b.y + b.h / 2];
+
+  /* The arrows to route, each with its two boxes and the distance between
+     their centres: shortest first, and of two arrows between the same
+     boxes the direct one, so the one through a left-out isomer is the one
+     that bends. */
+  function routeOrder(chain, L) {
+    return chain.edges
+      .map((e) => ({ e, b0: L.boxes.get(e.from.key), b1: L.boxes.get(e.to.key) }))
+      .filter((x) => x.b0 && x.b1)
+      .map((x) => ({ ...x, len: Math.hypot(centre(x.b1)[0] - centre(x.b0)[0], centre(x.b1)[1] - centre(x.b0)[1]) }))
+      .sort((p, q) => (p.len - q.len) || (p.e.via.length - q.e.via.length));
+  }
+
+  /*
+    The points of the arrows already placed, filed in 8 px cells, to find
+    crowding quickly. Crossing another arrow is fine; running along one for
+    a stretch is not, and a few close points are what a crossing looks like:
+    along() counts the points of a curve, less two at either end, that come
+    within 6 px of an arrow already placed, and gives those past the fourth.
+  */
+  function crowding() {
     const grid = new Map();
-    const cellKey = (x, y) => cellId(Math.floor(x / 8), Math.floor(y / 8));
-    const crowded = (x, y) => {
+    const near = (x, y) => {
       const cx = Math.floor(x / 8), cy = Math.floor(y / 8);
       for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
         const list = grid.get(cellId(cx + i, cy + j));
@@ -288,17 +311,38 @@
       }
       return false;
     };
-    const todo = chain.edges
-      .map((e) => ({ e, b0: L.boxes.get(e.from.key), b1: L.boxes.get(e.to.key) }))
-      .filter((x) => x.b0 && x.b1)
-      .map((x) => ({ ...x, len: Math.hypot(centre(x.b1)[0] - centre(x.b0)[0], centre(x.b1)[1] - centre(x.b0)[1]) }))
-      /* Shortest first; of two arrows between the same boxes, the direct one,
-         so the one through a left-out isomer is the one that bends. */
-      .sort((p, q) => (p.len - q.len) || (p.e.via.length - q.e.via.length));
-    for (const { e, b0, b1 } of todo) {
+    return {
+      along(pts) {
+        let n = 0;
+        for (let i = 2; i < pts.length - 2; i++) if (near(pts[i][0], pts[i][1])) n++;
+        return Math.max(0, n - 4);
+      },
+      /** The arrow placed: its points, less two at either end. */
+      add(pts) {
+        for (const [x, y] of pts.slice(2, -2)) {
+          const k = cellId(Math.floor(x / 8), Math.floor(y / 8));
+          if (!grid.has(k)) grid.set(k, []);
+          grid.get(k).push([x, y]);
+        }
+      },
+    };
+  }
+
+  /* The box round a curve's points: [x0, y0, x1, y1]. */
+  function bounds(pts) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const [x, y] of pts) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    return [x0, y0, x1, y1];
+  }
+
+  function routeEdges(chain, L) {
+    const routes = new Map();
+    const boxes = [...L.boxes.entries()].map(([key, b]) => ({ key, x: b.x - 4, y: b.y - 4, w: b.w + 8, h: b.h + 8 }));
+    const crowd = crowding();
+    for (const { e, b0, b1, len: span } of routeOrder(chain, L)) {
       const c0 = centre(b0), c1 = centre(b1);
       const dx = c1[0] - c0[0], dy = c1[1] - c0[1];
-      const len = Math.hypot(dx, dy) || 1;
+      const len = span || 1;
       const nx = -dy / len, ny = dx / len;
       const stacked = e.from.z === e.to.z && e.from.a === e.to.a;
       let best = null;
@@ -311,8 +355,7 @@
         const Q = [2 * M[0] - (P0[0] + P1[0]) / 2, 2 * M[1] - (P0[1] + P1[1]) / 2];
         const pts = [];
         for (let i = 0; i <= SAMPLES; i++) pts.push(bezier(P0, Q, P1, i / SAMPLES));
-        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-        for (const [x, y] of pts) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+        const [x0, y0, x1, y1] = bounds(pts);
         let hits = 0;
         for (const r of boxes) {
           /* A box clear of the curve's bounding box holds none of its points. */
@@ -320,20 +363,12 @@
           if (r.key === e.from.key || r.key === e.to.key) continue;
           if (pts.some(([x, y]) => x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h)) hits++;
         }
-        /* Crossing another arrow is fine; running along one for a stretch is
-           not, and a few close points are what a crossing looks like. */
-        let near = 0;
-        for (let i = 2; i < pts.length - 2; i++) if (crowded(pts[i][0], pts[i][1])) near++;
-        const along = Math.max(0, near - 4);
+        const along = crowd.along(pts);
         const cost = hits * 1000 + along * 2 + (Math.abs(bend) / len) * 12;
         if (!best || cost < best.cost) best = { cost, P0, Q, P1, bend, pts };
         if (!hits && !along) break;
       }
-      for (const [x, y] of best.pts.slice(2, -2)) {
-        const k = cellKey(x, y);
-        if (!grid.has(k)) grid.set(k, []);
-        grid.get(k).push([x, y]);
-      }
+      crowd.add(best.pts);
       routes.set(e.key, best);
     }
     return routes;
@@ -359,23 +394,8 @@
     const routes = new Map();
     /* Every circle 4 px wider; the end of a fission arrow, a point, 8. */
     const discs = [...L.boxes.entries()].map(([key, b]) => ({ key, cx: b.x + b.w / 2, cy: b.y + b.h / 2, r: (b.round ? b.w / 2 : 4) + 4 }));
-    const centre = (b) => [b.x + b.w / 2, b.y + b.h / 2];
-    const grid = new Map();
-    const cellKey = (x, y) => cellId(Math.floor(x / 8), Math.floor(y / 8));
-    const crowded = (x, y) => {
-      const cx = Math.floor(x / 8), cy = Math.floor(y / 8);
-      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
-        const list = grid.get(cellId(cx + i, cy + j));
-        if (list && list.some(([u, v]) => Math.abs(u - x) < 6 && Math.abs(v - y) < 6)) return true;
-      }
-      return false;
-    };
-    const todo = chain.edges
-      .map((e) => ({ e, b0: L.boxes.get(e.from.key), b1: L.boxes.get(e.to.key) }))
-      .filter((x) => x.b0 && x.b1)
-      .map((x) => ({ ...x, len: Math.hypot(centre(x.b1)[0] - centre(x.b0)[0], centre(x.b1)[1] - centre(x.b0)[1]) }))
-      .sort((p, q) => (p.len - q.len) || (p.e.via.length - q.e.via.length));
-    for (const { e, b0, b1, len: span } of todo) {
+    const crowd = crowding();
+    for (const { e, b0, b1, len: span } of routeOrder(chain, L)) {
       const c0 = centre(b0), c1 = centre(b1);
       const dx = c1[0] - c0[0], dy = c1[1] - c0[1];
       const len = span || 1;
@@ -405,8 +425,7 @@
         }
         const pts = [];
         for (let i = 0; i <= n; i++) pts.push(bezier(P0, Q, P1, i / n));
-        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-        for (const [x, y] of pts) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+        const [x0, y0, x1, y1] = bounds(pts);
         let hits = 0, depth = 0;
         for (const d of discs) {
           if (d.cx - d.r >= x1 || d.cx + d.r <= x0 || d.cy - d.r >= y1 || d.cy + d.r <= y0) continue;
@@ -415,18 +434,12 @@
           for (const [x, y] of pts) { const q = Math.hypot(x - d.cx, y - d.cy); if (q < m) m = q; }
           if (m < d.r) { hits++; depth += d.r - m; }
         }
-        let near = 0;
-        for (let i = 2; i < pts.length - 2; i++) if (crowded(pts[i][0], pts[i][1])) near++;
-        const along = Math.max(0, near - 4);
+        const along = crowd.along(pts);
         const cost = hits * 300 + depth * 20 + along * 2 + (Math.abs(bend) / len) * 12 + (at === 0.5 ? 0 : 1);
         if (!best || cost < best.cost) best = { cost, hits, P0, Q, P1, bend, pts };
         if (!hits && !along) break;
       }
-      for (const [x, y] of best.pts.slice(2, -2)) {
-        const k = cellKey(x, y);
-        if (!grid.has(k)) grid.set(k, []);
-        grid.get(k).push([x, y]);
-      }
+      crowd.add(best.pts);
       routes.set(e.key, best);
     }
     return routes;
@@ -453,9 +466,7 @@
     for (const rt of routes.values()) { move(rt.P0); move(rt.Q); move(rt.P1); rt.pts.forEach(move); }
     L.width = x1 + sx;
     L.height = y1 + sy;
-    const last = L.rows[L.rows.length - 1];
-    L.bands = L.rows.map((r, i) => ({ top: i ? L.rows[i - 1].y + L.rows[i - 1].h : 2, bottom: r.y }));
-    L.bands.push({ top: last.y + last.h, bottom: L.height - 2 });
+    L.bands = bandsOf(L.rows, 2, L.height);
   }
 
   /* A label is a line of 11 px text in a rounded box 16 px high (GEOM.labelH)
@@ -512,7 +523,7 @@
     let w = 0;
     for (const r of C.supRuns(text)) {
       const px = r.sup ? Math.round(size * 0.72) : size;
-      if (measurer) { measurer.font = `${bold ? 'bold ' : ''}${px}px "IBM Plex Sans", verdana, sans-serif`; w += measurer.measureText(r.t).width; }
+      if (measurer) { measurer.font = `${bold ? 'bold ' : ''}${px}px ${DOM.FONT}`; w += measurer.measureText(r.t).width; }
       else w += r.t.length * px * (bold ? 0.7 : 0.62);
     }
     return w;
@@ -720,34 +731,10 @@
     return { spots, missed, wide };
   }
 
-  /*
-    SVG text with its superscripts raised by dy and set smaller, rather than
-    drawn as Unicode superscript characters (Verdana lacks most of them), or
-    with baseline-shift (which Firefox ignores).
-  */
-  function richText(textEl, text, size) {
-    const rise = Math.round(size * 0.4);
-    let up = false;
-    for (const r of C.supRuns(text)) {
-      const t = el('tspan', {}, textEl);
-      if (r.sup) { t.setAttribute('font-size', Math.round(size * 0.72)); t.setAttribute('dy', up ? 0 : -rise); up = true; }
-      else if (up) { t.setAttribute('dy', rise); up = false; }
-      t.textContent = r.t;
-    }
-  }
-
-  function el(tag, attrs, parent) {
-    const e = document.createElementNS(NS, tag);
-    for (const [k, v] of Object.entries(attrs || {})) if (v !== undefined && v !== null) e.setAttribute(k, v);
-    if (parent) parent.appendChild(e);
-    return e;
-  }
-
   /** Colours for one theme, read once per render so a saved file carries plain values. */
   function themeColours() {
-    const css = getComputedStyle(document.documentElement);
-    const v = (name, fb) => (css.getPropertyValue(name).trim() || fb);
-    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+    const v = DOM.cssVar;
+    const theme = DOM.theme();
     return {
       theme,
       bg: v('--nz-chart-bg', v('--bg-primary', '#ffffff')),
@@ -771,10 +758,10 @@
     crowded chain grows only where it is crowded. One lane more may not be
     enough: the labels of the level arrows take the lanes next to their
     rows, and those of the arrows crossing the gap need a third. Worked out
-    once for each chain and kept: the panel's small copy and the big drawing
-    are the same chain, and the parents of a heavy stable nuclide, a few
-    hundred members, take a good part of a second. Kept for each way of
-    drawing it, grid or series.
+    once for each chain and kept, for each way of drawing it, grid or
+    series: a box clicked, the theme switched or the Inventory tab opened
+    draws the same chain again, and the parents of a heavy stable nuclide,
+    a few hundred members, take a good part of a second to lay out.
   */
   const arranged = new WeakMap();
   function arrange(chain, g = GEOM) {
@@ -832,13 +819,13 @@
     /* The series draws its arrows in ink, thin and all of one width, as
        rdc.html does; the grid's are thicker for the larger branches. */
     const lineCol = series ? col.ink : col.line;
-    /* Marker ids must be unique in the document: the panel carries a small
-       copy of the drawing beside the big one. */
+    /* The arrowheads' and the clips' ids begin with the drawing's own, so
+       that two drawings in one document do not take each other's. */
     const mid = (svg.id || 'nzChain') + 'Arrow';
     svg.setAttribute('viewBox', `0 0 ${L.width} ${L.height}`);
     svg.setAttribute('width', L.width);
     svg.setAttribute('height', L.height);
-    svg.setAttribute('font-family', '"IBM Plex Sans", verdana, sans-serif');
+    svg.setAttribute('font-family', DOM.FONT);
     el('rect', { x: 0, y: 0, width: L.width, height: L.height, fill: col.bg }, svg);
 
     const defs = el('defs', {}, svg);
@@ -1067,21 +1054,29 @@
     return C.plainName(n.z, n.a, n.k, n.nuc);
   }
 
-  /* A box's tooltip. Going down, the share is of the first nuclide's
-     decays; going up, of the member's own decays that reach the start. */
+  /**
+   * A member's share, as text: going down, of the first nuclide's decays
+   * that pass through it; going up, of its own decays that reach the start.
+   * "81.5 %", "81.5 % or more" where part of the way has no percentage, "?"
+   * where none of it has.
+   */
+  function cumText(n) {
+    return n.cumUnknown && !n.cum ? '?' : `${C.pctText(n.cum * 100)}${n.cumUnknown ? ' or more' : ''}`;
+  }
+
+  /* A box's tooltip. */
   function nodeTitle(n, chain) {
     if (n.kind === 'fission') return 'Spontaneous fission: the chain ends in fission fragments.';
     const nm = C.plainName(n.z, n.a, n.k, n.nuc);
     if (n.kind === 'missing') return `${nm}: no adopted data for this nuclide in the database.`;
     const life = n.st.st ? 'stable' : `T½ ${C.halfLifeText(n.st, true)}`;
     const head = `${nm}${n.k > 0 ? ` (${n.st.e} keV)` : ''}: ${life}`;
+    const known = !(n.cumUnknown && !n.cum);
     if (chain && chain.up) {
       if (n === chain.root) return `${head}; the parents drawn are those that decay to it.`;
-      const share = n.cumUnknown && !n.cum ? 'a share not known' : `${C.pctText(n.cum * 100)}${n.cumUnknown ? ' or more' : ''}`;
-      return `${head}; ${share} of its decays reach ${nodeName(chain.root)}.`;
+      return `${head}; ${known ? cumText(n) : 'a share not known'} of its decays reach ${nodeName(chain.root)}.`;
     }
-    const reached = n.cumUnknown && !n.cum ? 'share not known' : `${C.pctText(n.cum * 100)} of the decays of the first nuclide pass through here`;
-    return `${head}; ${reached}.`;
+    return `${head}; ${known ? `${cumText(n)} of the decays of the first nuclide pass through here` : 'share not known'}.`;
   }
 
   /**
@@ -1092,9 +1087,8 @@
    * over either. A circle of the series fills with yellow, as in rdc.html.
    */
   function setLevels(svg, levels) {
-    const css = getComputedStyle(document.documentElement);
-    const halo = css.getPropertyValue('--bg-surface').trim() || '#f8f9fb';
-    const ink = css.getPropertyValue('--text-primary').trim() || '#161b22';
+    const halo = DOM.cssVar('--bg-surface', '#f8f9fb');
+    const ink = DOM.cssVar('--text-primary', '#161b22');
     svg.querySelectorAll('.nz-node').forEach((g) => {
       const base = g.querySelector('rect');
       const lv = g.querySelector('.nz-level');
@@ -1141,33 +1135,37 @@
     if (!key) return;
     const g = [...svg.querySelectorAll('.nz-node')].find((x) => x.dataset.key === key);
     if (!g) return;
-    const css = getComputedStyle(document.documentElement);
+    const stroke = DOM.cssVar('--accent-line', '#b0682a');
     const disc = g.querySelector('.nz-disc');
     if (disc) {
       g.appendChild(el('circle', {
         class: 'nz-hot-ring', cx: disc.getAttribute('cx'), cy: disc.getAttribute('cy'), r: +disc.getAttribute('r') + 7,
-        fill: 'none', stroke: css.getPropertyValue('--accent-line').trim() || '#b0682a', 'stroke-width': 3, 'pointer-events': 'none',
+        fill: 'none', stroke, 'stroke-width': 3, 'pointer-events': 'none',
       }));
       return;
     }
     const b = g.querySelector('rect');
     if (!b) return;
-    const ring = el('rect', {
+    g.appendChild(el('rect', {
       class: 'nz-hot-ring', x: +b.getAttribute('x') - 4, y: +b.getAttribute('y') - 4, width: +b.getAttribute('width') + 8, height: +b.getAttribute('height') + 8,
-      rx: 8, fill: 'none', stroke: css.getPropertyValue('--accent-line').trim() || '#b0682a', 'stroke-width': 3, 'pointer-events': 'none',
-    });
-    g.appendChild(ring);
+      rx: 8, fill: 'none', stroke, 'stroke-width': 3, 'pointer-events': 'none',
+    }));
+  }
+
+  /** The drawing's own size, from its viewBox, however it is zoomed on screen; null while nothing is drawn. */
+  function drawnSize(svg) {
+    const vb = (svg.getAttribute('viewBox') || '').split(' ').map(Number);
+    return vb.length === 4 ? { width: vb[2], height: vb[3] } : null;
   }
 
   /** The drawing as a stand-alone SVG file, at its own size however it is zoomed on screen. */
   function svgFile(svg) {
-    const copy = svg.cloneNode(true);
-    copy.setAttribute('xmlns', NS);
-    const vb = (svg.getAttribute('viewBox') || '').split(' ').map(Number);
-    if (vb.length === 4) { copy.setAttribute('width', vb[2]); copy.setAttribute('height', vb[3]); }
-    copy.querySelectorAll('[tabindex],[role]').forEach((e) => { e.removeAttribute('tabindex'); e.removeAttribute('role'); });
-    return '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(copy);
+    return DOM.svgFile(svg, (copy) => {
+      const size = drawnSize(svg);
+      if (size) { copy.setAttribute('width', size.width); copy.setAttribute('height', size.height); }
+      copy.querySelectorAll('[tabindex],[role]').forEach((e) => { e.removeAttribute('tabindex'); e.removeAttribute('role'); });
+    });
   }
 
-  window.KVOT_ENSDF_CHAIN = { layout, layoutSeries, render, svgFile, setLevels, setHot, nodeName, nodeTitle, viaNames, viaText, edgeAbout, shareText, GEOM, SERIES };
+  window.KVOT_ENSDF_CHAIN = { render, svgFile, drawnSize, setLevels, setHot, nodeName, viaText, edgeAbout, shareText, cumText };
 })();

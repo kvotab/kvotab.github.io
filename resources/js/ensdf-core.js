@@ -88,11 +88,11 @@
 
   /*
     Unicode superscripts are how this module hands out 99m, x10^-5 and beta-minus,
-    but they must not be drawn as they are: Verdana has glyphs for ¹ ² ³ only
-    (they are Latin-1), so in "²³⁸U" two digits come from Verdana and the third
-    from a fallback font of another size. Every place that draws text splits it
-    into runs first and sets the superscript runs itself -- <sup> in markup,
-    raised tspans in SVG, a smaller raised font on the canvas.
+    but they must not be drawn as they are: IBM Plex Sans, the site's face, has
+    the superscript digits but not ⁺, ⁻ or ᵐ, so in "⁹⁹ᵐTc" or "β⁻" one character
+    would come from a fallback font of another size and weight. Every place that
+    draws text splits it into runs first and sets the superscript runs itself --
+    <sup> in markup, raised tspans in SVG, a smaller raised font on the canvas.
   */
   const SUP_PLAIN = { '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9', '⁺': '+', '⁻': '−', 'ᵐ': 'm' };
 
@@ -215,7 +215,7 @@
     const unit = UNIT_TEXT[m[3].toUpperCase()] || m[3].toLowerCase();
     if (m[1] === '>' || m[1] === '<') parts.q = m[1];
     if (m[1] === '~') parts.q = '≈';
-    return Object.assign(parts, { unit, doubtful: !!m[4], width: !!st.w });
+    return Object.assign(parts, { unit, doubtful: !!m[4] });
   }
 
   /** '1925.28 d' in plain text, uncertainty after it: for tooltips, cells and CSV. */
@@ -275,7 +275,7 @@
     let r = /^(EC\+B\+|B-|B\+|EC)(.+)$/.exec(m);
     if (r) {
       const head = r[1] === 'EC+B+' || r[1] === 'EC' ? 'ε' : MODE_TEXT[r[1]];
-      return head + r[2].replace(/SF/, 'SF').replace(/A/g, 'α').replace(/N/g, 'n').replace(/P/g, 'p').replace(/D/g, 'd').replace(/T/g, 't');
+      return head + r[2].replace(/A/g, 'α').replace(/N/g, 'n').replace(/P/g, 'p').replace(/D/g, 'd').replace(/T/g, 't');
     }
     r = /^(\d{1,2})([A-Z]{1,2})$/.exec(m);
     if (r) { const el = ELEMENTS.find(([s]) => s.toUpperCase() === r[2]); return sup(r[1]) + (el ? el[0] : r[2]); }
@@ -335,7 +335,7 @@
       const p = b[1] === null ? -1 : b[1];
       if (!best || p > best.p) best = { m: b[0], p };
     }
-    if (!best) return st.ts !== undefined ? 'unknown' : 'unknown';
+    if (!best) return 'unknown';
     return modeFamily(best.m);
   }
 
@@ -1153,8 +1153,8 @@
     ELEMENTS, index, name, plainName, sup, supRuns, asciiText, isomerLabel, parseQuery, stateForLabel, chainEmission, parentsOf,
     decaySystem, decayAt, AVOGADRO, LIFE_OPTIONS, DEFAULT_LIFE, BRANCH_OPTIONS,
     expText, valueParts, uncertaintyText, halfLifeParts, halfLifeText, halfLifeAlt, halfLifeShort,
-    modeText, modeMeaning, modeStated, pctText, sharePct, isLimit, primaryMode, modeFamily,
-    HALF_LIFE_CLASSES, PALETTE, MODE_LEGEND, halfLifeClass, halfLifeColour, along, luminance, inkOn,
+    modeText, modeMeaning, modeStated, pctText, sharePct, isLimit, primaryMode,
+    HALF_LIFE_CLASSES, PALETTE, MODE_LEGEND, halfLifeClass, halfLifeColour, inkOn,
     COLOUR_MODES, scaleDomain, scaleColour, nuclideColour, buildChain, YEAR_S,
   };
 });
