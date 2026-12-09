@@ -192,6 +192,7 @@ export function logOf(base, def, toBase, fromBase) {
   if (base.mean && base.variance && !def.logMoments) fam.logMoments = (p) => [base.mean(toBase(p)), base.variance(toBase(p))];
   if (base.isf && !def.isf) fam.isf = (q, p) => Math.exp(base.isf(q, toBase(p)));
   if (base.breaks && !def.breaks) fam.breaks = (p) => base.breaks(toBase(p));
+  if (base.reach && !def.reach) fam.reach = (p) => base.reach(toBase(p)).map((v) => Math.exp(v));
   if (base.logcdf && !def.logcdf) fam.logcdf = (x, p) => (x > 0 ? base.logcdf(Math.log(x), toBase(p)) : -Infinity);
   if (base.logsf && !def.logsf) fam.logsf = (x, p) => (x > 0 ? base.logsf(Math.log(x), toBase(p)) : 0);
   if (base.entropy && base.mean && !def.entropy) fam.entropy = (p) => base.entropy(toBase(p)) + base.mean(toBase(p));

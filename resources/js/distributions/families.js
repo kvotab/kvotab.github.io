@@ -9,6 +9,9 @@
      defaults      canonical values a new distribution starts from
      validate(p)   '' or why the combination is impossible
      support(p)    [lowest, highest], either possibly infinite
+     reach(p)      [lowest, highest] over every member with p's fixed
+                   parameters, for a family whose free parameters move
+                   its support (the uniform's ends); left out, support(p)
      logpdf(x, p)  ln of the density (or of the probability, if discrete)
      cdf, sf       P(X <= x) and P(X > x); logcdf, logsf where precise
      quantile(u, p), isf(q, p)   the inverses of cdf and sf
@@ -68,6 +71,11 @@ export function parameterisationsOf(fam) {
     });
   }
   return list;
+}
+
+/** Where a family's members lie: [lowest, highest] over every member with p's fixed parameters. */
+export function reachOf(fam, p) {
+  return fam.reach ? fam.reach(p) : fam.support(p);
 }
 
 /** The parameters a family keeps fixed while solving or fitting (beta's ends, PERT's λ). */

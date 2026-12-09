@@ -4,11 +4,11 @@
    ========================================================================== */
 
 export async function run({ check, close, imp, ref }) {
-  const { FAMILIES, familyById, parameterisationsOf, KNOWN } = await imp('families.js');
+  const { FAMILIES, familyById, parameterisationsOf, KNOWN, fixedKeys, reachOf } = await imp('families.js');
   const { makeDistribution } = await imp('dist.js');
   const { fitAll, fitFamily, rankFits } = await imp('fit.js');
   const { describeSample, sampleQuantile } = await imp('kit.js');
-  const { solveKnown, propertyValue } = await imp('solve.js');
+  const { solveKnown, propertyValue, rowLabel, matchFamily } = await imp('solve.js');
   const { makeRng } = await imp('rng.js');
   const { parseExpression, evaluateExpression } = await imp('expr.js');
   const { drawSample } = await imp('sampling.js');
@@ -147,15 +147,106 @@ export async function run({ check, close, imp, ref }) {
     try { solveKnown(cg.fam, gamRows, gam.defaults, 1.5, { timeMs: 100 }); } catch (e) { cut = e; }
     check('known: a search out of time says so', cut && cut.message === 'No gamma distribution with these values was found within 0.1 seconds.', cut ? cut.message : 'solved');
     check('known: and gives the nearest member it found, with its values', cut && cut.closest && Number.isFinite(cut.closest.k) && Number.isFinite(cut.closest.theta) && cut.closestValues && cut.closestValues.length === 2 && cut.closestValues.every(Number.isFinite), cut && JSON.stringify([cut.closest, cut.closestValues]));
-    /* an F whose statistics take minutes (its incomplete beta's continued
-       fraction does not converge there): the search started there stops
-       within its time all the same */
-    const F = familyById('f');
+    /* a beta whose median takes two seconds (shapes of 10^20, where the
+       incomplete beta's continued fraction runs all its ten million terms):
+       the search started there stops within its time all the same, the
+       evaluation it is in included */
+    const Be = familyById('beta');
     const t0 = performance.now();
     let stuck = null;
-    try { solveKnown(F, [{ prop: 'gm', value: 2 }, { prop: 'gsd', value: 2 }], { d1: 3.015090736372537e-8, d2: 3.3595988206214285e+59 }, 1.5, { timeMs: 200 }); } catch (e) { stuck = e.message; }
+    try { solveKnown(Be, [{ prop: 'median', value: 0.5 }, { prop: 'sd', value: 1e-11 }], { alpha: 1e20, beta: 1e20, lo: 0, hi: 1 }, 0, { timeMs: 200 }); } catch (e) { stuck = e.message; }
     const took = performance.now() - t0;
-    check('known: an evaluation that would take minutes stops at the time limit', stuck === 'No f distribution with these values was found within 0.2 seconds.' && took < 5000, `${stuck} (${took.toFixed(0)} ms)`);
+    check('known: an evaluation that takes longer than the time left stops at the time limit', stuck === 'No beta distribution with these values was found within 0.2 seconds.' && took < 2500, `${stuck} (${took.toFixed(0)} ms)`);
+  }
+
+  /* A mean, median, mode, percentile or geometric mean where no member of
+     the family lies, moved by the shift, is refused before any search (one
+     heads for ever more extreme members, for seconds) */
+  {
+    const REFUSED = [
+      ['gamma', [['mean', -1], ['sd', 1]], {}, 0, 'The mean must be above 0: every gamma distribution lies above 0.'],
+      ['invgamma', [['gm', 0.8], ['gsd', 2]], {}, 1.5, 'The geometric mean must be above 1.5: every inverse gamma distribution lies above 0, and the shift moves it by 1.5.'],
+      ['weibull', [['q', 1, 1], ['sd', 1]], {}, 2, 'The 1st percentile must be above 2: every Weibull distribution lies above 0, and the shift moves it by 2.'],
+      ['gamma', [['mode', 1], ['sd', 1]], {}, 1.5, 'The mode cannot be below 1.5: every gamma distribution lies above 0, and the shift moves it by 1.5.'],
+      ['beta', [['mean', 8], ['sd', 0.5]], { lo: 2, hi: 7 }, 0, 'The mean must be between 2 and 7: every beta distribution here lies between 2 and 7.'],
+      ['beta', [['mean', 3], ['sd', 0.5]], { lo: 7, hi: 2 }, 0, 'The upper end must be above the lower end.'],
+      ['loguniform', [['median', 0], ['sd', 1]], {}, 0, 'The median must be above 0: every log-uniform distribution lies above 0.'],
+      ['genpareto', [['mean', 2], ['sd', 1]], { mu: 3 }, 0, 'The mean must be above 3: every generalized Pareto distribution here lies above 3.'],
+    ];
+    const asRows = (list) => list.map(([prop, a, b]) => (prop === 'q' ? { prop, p: a, value: b } : { prop, value: a }));
+    for (const [id, list, p0, shift, want] of REFUSED) {
+      const fam = familyById(id);
+      const c = counted(fam);
+      let said = 'solved';
+      try { solveKnown(c.fam, asRows(list), { ...fam.defaults, ...p0 }, shift); } catch (e) { said = e.message; }
+      const given = Object.entries(p0).map(([key, v]) => ` ${key} ${v}`).join('');
+      check(`known: ${id}${given} ${list.map((r) => r[0]).join(', ')}${shift ? ` + ${shift}` : ''} refused before any search`, said === want && c.n === 0, `${said} (${c.n} evaluations)`);
+    }
+    /* at an end, or inside once moved by the shift: solved */
+    const INSIDE = [
+      ['gamma', [['mode', 0], ['sd', 1]], {}, 0],
+      ['gamma', [['mode', 1.5], ['sd', 1]], {}, 1.5],
+      ['beta', [['mode', 0], ['mean', 0.2]], {}, 0],
+      ['beta', [['mean', 8], ['sd', 0.5]], { lo: 2, hi: 7 }, 1.5],
+      ['exponential', [['mean', 1.2]], {}, 1],
+    ];
+    for (const [id, list, p0, shift] of INSIDE) {
+      const fam = familyById(id);
+      const rows = asRows(list);
+      let got = null;
+      try { got = solveKnown(fam, rows, { ...fam.defaults, ...p0 }, shift); } catch (e) { check(`known: ${id} ${list.map((r) => r[0]).join(', ')}${shift ? ` + ${shift}` : ''} solved`, false, e.message); continue; }
+      const D = makeDistribution({ family: id, params: got, shift });
+      const met = rows.every((r) => close(propertyValue(fam, D, got, r, shift), r.value, 1e-8, 1e-12));
+      check(`known: ${id} ${list.map((r) => r[0]).join(', ')}${shift ? ` + ${shift}` : ''} solved`, met, JSON.stringify(got));
+    }
+    /* every member lies where its family says its members lie: a family
+       whose free parameters move its support (the uniform's ends) says so,
+       or the check above would refuse values its members have */
+    const rnd = makeRng(20261209);
+    const gauss = () => Math.sqrt(-2 * Math.log(rnd())) * Math.cos(2 * Math.PI * rnd());
+    for (const fam of FAMILIES) {
+      if (fam.kind !== 'continuous' || !fam.free) continue;
+      const base = { ...fam.defaults };
+      const reach = reachOf(fam, base);
+      let members = 0;
+      let outside = '';
+      for (let i = 0; i < 300; i++) {
+        const z = fam.free.to(base).map((v) => v + 4 * gauss());
+        const p = { ...base, ...fam.free.from(z, base) };
+        for (const key of fixedKeys(fam)) p[key] = base[key];
+        if (fam.validate && fam.validate(p)) continue;
+        members++;
+        const [lo, hi] = fam.support(p);
+        if (!outside && (lo < reach[0] || hi > reach[1])) outside = `[${lo}, ${hi}] at ${JSON.stringify(p)}`;
+      }
+      check(`known: every ${fam.id} lies within the family's reach`, members >= 200 && !outside, outside || `${members} members`);
+    }
+    /* a percentile is named as said */
+    const said = [[1, '1st'], [2, '2nd'], [3, '3rd'], [4, '4th'], [11, '11th'], [12, '12th'], [13, '13th'], [21, '21st'], [22, '22nd'], [95, '95th'], [0.1, '0.1st'], [2.5, '2.5th'], [99.9, '99.9th']]
+      .filter(([p, word]) => rowLabel({ prop: 'q', p }) !== `the ${word} percentile`).map(([p]) => rowLabel({ prop: 'q', p }));
+    check('known: percentiles named 1st, 2nd, 3rd, 11th, 21st, 2.5th', said.length === 0, said.join('; '));
+  }
+
+  /* A switch of family starts from the member with the same mean and SD, or
+     from the family's defaults when it has none, or only a spike */
+  {
+    const N = (mu, sigma, shift = 0) => makeDistribution({ family: 'normal', params: { mu, sigma }, shift });
+    const gam = familyById('gamma');
+    const c = counted(gam);
+    const m0 = matchFamily(c.fam, N(0, 1), 0);
+    check('switch: a family that cannot have the mean starts from its defaults, at once', m0.k === 2 && m0.theta === 1 && c.n === 0, `${JSON.stringify(m0)} (${c.n} evaluations)`);
+    const m1 = matchFamily(gam, N(0, 1, 5), 5);
+    check('switch: so with the shift kept, matched before it', m1.k === 2 && m1.theta === 1, JSON.stringify(m1));
+    /* the gamma with the mean and SD of N(0.1, 1) has k = 0.01: its middle half lies below 2e-12 */
+    const m2 = matchFamily(gam, N(0.1, 1));
+    check('switch: a member with the mean and SD that is a spike is not taken', m2.k === 2 && m2.theta === 1, JSON.stringify(m2));
+    const m3 = matchFamily(gam, N(5, 1));
+    check('switch: one that is no spike is', close(m3.k, 25, 1e-8) && close(m3.theta, 0.2, 1e-8), JSON.stringify(m3));
+    const m4 = matchFamily(familyById('exponential'), N(0.001, 1));
+    check('switch: an exponential with a small mean is no spike', close(m4.lambda, 1000, 1e-8), JSON.stringify(m4));
+    const m5 = matchFamily(familyById('studentt'), N(0, 1));
+    const st5 = makeDistribution({ family: 'studentt', params: m5 }).stats();
+    check('switch: a t matched to a normal has its mean and SD', Math.abs(st5.mean) < 1e-8 && close(st5.sd, 1, 1e-8), JSON.stringify(m5));
   }
 
   /* ---- 4. the method of moments meets the sample's moments ------------------------------------------ */
@@ -466,8 +557,8 @@ export async function run({ check, close, imp, ref }) {
         check(`review: betaIncInv(${a}, ${b}, ${p}) inverts`, ok, `${show(x)} → ${show(x > 0 ? betaInc(a, b, x, y)[0] : 0)}`);
       }
     }
-    /* parameters whose continued fraction overflows (a known-value search
-       goes there) end it at once: all ten million of its terms took a fifth
+    /* parameters at which the continued fraction overflowed (a known-value
+       search goes there) are quick: all ten million of its terms took a fifth
        of a second, and a beta's statistics there minutes */
     {
       const t0 = performance.now();
@@ -475,16 +566,108 @@ export async function run({ check, close, imp, ref }) {
       const ms = performance.now() - t0;
       check('review: the incomplete beta at overflowing parameters is quick', ms < 500, `${ms.toFixed(0)} ms for ten`);
     }
-    /* a continued fraction that does not converge (1 - x rounds to 1) stops
-       at a deadline set for it, and runs on when none is */
+    /* a continued fraction that runs all its terms (both shapes 10^20, at
+       x = 1/2) stops at a deadline set for it, and runs on when none is */
     {
       const { withDeadline, TIME_UP } = await imp('special.js');
       let thrown = null;
-      try { withDeadline(performance.now() - 1, () => betaInc(1.5e-8, 1.7e59, 1.2e-59)); } catch (e) { thrown = e; }
+      try { withDeadline(performance.now() - 1, () => betaInc(1e20, 1e20, 0.5)); } catch (e) { thrown = e; }
       check('review: a long loop past its deadline throws TIME_UP', thrown === TIME_UP, String(thrown));
       let after = null;
-      try { after = betaInc(1.5e-8, 1.7e59, 1.2e-59); } catch (e) { after = e; }
+      try { after = betaInc(1e20, 1e20, 0.5); } catch (e) { after = e; }
       check('review: and the deadline ends with withDeadline', Array.isArray(after), String(after));
+    }
+
+    /* One shape large and the other not: the incomplete beta as a sum of
+       incomplete gammas of the small variable, never of 1 - x, which within
+       1/b of 1 has lost the digits the function turns on (the continued
+       fraction was off in the fourth figure at b = 10^13, and at 10^17 and
+       up gave 0 for 0.95). Against mpmath at 40 digits; each case also with
+       the shapes swapped and x, 1 - x passed the other way round */
+    {
+      const LARGE = [
+        [0.5, 1e13, 3e-13, 0.9856941215645764393797221, 0.01430587843542356062027793],
+        [0.01, 1e17, 5e-18, 0.9943732438060328162715662, 0.00562675619396718372843379],
+        [1, 1e20, 3e-20, 0.9502129316321360713043009, 0.04978706836786392869569911],
+        [3, 1e59, 3e-58, 0.9999999999549898335198788, 4.501016648012124314323717e-11],
+        [1.5, 1e30, 3e-28, 1, 1.007843592164555569970834e-129],
+        [10, 1e9, 3e-8, 0.9999928782521064537057093, 7.121747893546294290709615e-6],
+        [0.9, 1e5, 1e-7, 0.01640118257649506289201426, 0.9835988174235049371079857],
+      ];
+      for (const [a, b, x, I, J] of LARGE) {
+        const [gi, gj] = betaInc(a, b, x);
+        const [si, sj] = betaInc(b, a, 1 - x, x);
+        check(`review: betaInc(${a}, ${b}, ${x}) and with the shapes swapped (mpmath)`, close(gi, I, 1e-13) && close(gj, J, 1e-13) && close(sj, I, 1e-13) && close(si, J, 1e-13), `${show(gi)} ${show(gj)} / ${show(sj)} ${show(si)}`);
+      }
+      /* and inverted, in either tail: the small variable is solved for, from
+         where the incomplete gamma puts it (the large one's was within
+         10^-16 of 1, and the solve ran its 300 steps to a wrong answer); a
+         subnormal answer (0.01, 1e17 at 0.001 is 5.66e-318, where x^(a-1)
+         is past the largest double) is as near as its grain allows */
+      let worst = 0;
+      let at = '';
+      for (const [a, b] of [[0.5, 1e13], [0.01, 1e17], [3, 1e59], [30, 1e9], [1e13, 0.5], [1e9, 30]]) {
+        for (const u of [1e-12, 0.001, 0.3, 0.9, 0.999999]) {
+          const [x, y] = betaIncInv(a, b, u, 1 - u);
+          let miss;
+          /* an answer that underflows (0.01, 1e17 at 1e-12 is near 1e-1217) is
+             right when the smallest double already holds more than u */
+          if (x === 0) miss = betaInc(a, b, Number.MIN_VALUE)[0] > u ? 0 : 1;
+          else if (y === 0) miss = betaInc(a, b, 1, Number.MIN_VALUE)[1] > 1 - u ? 0 : 1;
+          else {
+            const [gi, gj] = betaInc(a, b, x, y);
+            const tail = u < 0.5 ? u : 1 - u;
+            miss = (u < 0.5 ? Math.abs(gi - u) : Math.abs(gj - (1 - u))) / tail;
+            if (x < 2.2250738585072014e-308) miss -= Math.abs(betaInc(a, b, x + Number.MIN_VALUE)[0] - gi) / tail;
+            else if (y < 2.2250738585072014e-308) miss -= Math.abs(betaInc(a, b, 1, y + Number.MIN_VALUE)[1] - gj) / tail;
+          }
+          if (!(miss <= worst)) { worst = miss; at = `${a}, ${b}, ${u}: ${show(x)}, ${show(y)}`; }
+        }
+      }
+      check('review: betaIncInv with one shape large inverts in either tail', worst < 1e-12, `${show(worst)} at ${at}`);
+    }
+
+    /* The incomplete gamma with a shape below 1, where Q is near a E1(x):
+       for x below 1 it was 1 - P, which keeps only P's rounding (Q(1e-8, 0.5)
+       was off by a relative 5e-7, and the incomplete beta above inherits it
+       at its smallest shapes); now worked out without the subtraction, and
+       from x = 1 on by the continued fraction. Against mpmath at 60 and 110
+       digits */
+    {
+      const { gammaInc } = await imp('special.js');
+      const SMALL = [
+        [1e-8, 0.5, 0.9999999944022640229004129, 5.597735977099587104886037e-9],
+        [1e-8, 1, 0.9999999978061606335972932, 2.19383936640270680861285e-9],
+        [1e-100, 0.99, 1, 2.230998257901772446944396e-101],
+        [0.001, 0.9, 0.999739570300178182195697, 0.0002604296998218178043029986],
+        [0.3, 0.7, 0.8668625855062952369561015, 0.1331374144937047630438985],
+        [0.7, 1.2, 0.8111850967723921947397336, 0.1888149032276078052602664],
+        [0.99, 0.01, 0.01046317165351247998029924, 0.9895368283464875200197008],
+      ];
+      for (const [a, x, P, Q] of SMALL) {
+        const [gp, gq] = gammaInc(a, x);
+        check(`review: gammaInc(${a}, ${x}) (mpmath)`, close(gp, P, 1e-14) && close(gq, Q, 1e-14), `${show(gp)} ${show(gq)}`);
+      }
+    }
+
+    /* Families whose incomplete beta has one shape large, against mpmath (the
+       series of DLMF 8.17.8, at two precisions): the F's cdf was off in the
+       fourth figure at d2 = 1e15, and the F member a known-value search went
+       to gave an isf wrong by 73 orders of magnitude, its statistics taking
+       minutes */
+    {
+      const F = makeDistribution({ family: 'f', params: { d1: 3, d2: 1e15 } });
+      check('review: F(3, 1e15) cdf and sf at 2 (mpmath)', close(F.cdf(2), 0.8883897749052867102403714, 1e-14) && close(F.sf(2), 0.1116102250947132897596286, 1e-14), `${show(F.cdf(2))} ${show(F.sf(2))}`);
+      const Bn = makeDistribution({ family: 'binomial', params: { n: 1e15, p: 3e-15 } });
+      check('review: Binomial(1e15, 3e-15) cdf and sf at 2 (mpmath)', close(Bn.cdf(2), 0.4231900811268432154028359, 1e-14) && close(Bn.sf(2), 0.5768099188731567845971641, 1e-14), `${show(Bn.cdf(2))} ${show(Bn.sf(2))}`);
+      const Be = makeDistribution({ family: 'beta', params: { alpha: 0.5, beta: 1e13, lo: 0, hi: 1 } });
+      check('review: Beta(0.5, 1e13) median (mpmath)', close(Be.quantile(0.5), 2.274682115597894755871838e-14, 1e-13), show(Be.quantile(0.5)));
+      const Ft = makeDistribution({ family: 'f', params: { d1: 3.015090736372537e-8, d2: 3.3595988206214285e+59 } });
+      check('review: an F with d1 = 3e-8, d2 = 3e59: isf(1e-6) (mpmath)', close(Ft.isf(1e-6), 5.794016857782145300742006e-22, 1e-12), show(Ft.isf(1e-6)));
+      const t0 = performance.now();
+      const st = Ft.stats();
+      const took = performance.now() - t0;
+      check('review: and its statistics are quick', took < 2000 && st.mean === 1, `${took.toFixed(0)} ms, mean ${show(st.mean)}`);
     }
 
     /* the shortest interval of a count is the narrowest run of values */

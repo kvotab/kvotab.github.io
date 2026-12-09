@@ -84,7 +84,7 @@ export function infoTopics(app) {
         lead: `The family of the distribution: ${continuous} continuous families, grouped by what they describe, and ${discrete} discrete ones for counts. Under **No family** are the three other kinds: an empirical distribution made from data, a table typed in, and a Monte Carlo expression of other distributions.`,
         facts: [['Now', fam ? fam.label : d ? { empirical: 'Empirical, from data', table: 'Table, typed in', mc: 'Monte Carlo of an expression' }[d.kind] : '—']],
         sections: [{
-          text: 'Choosing another family starts it at the same mean and standard deviation as the distribution had, when the new family can have them (a family of one parameter takes the mean alone), and at its defaults when it cannot. Choosing **Empirical** starts it with 200 percentiles of the distribution as it was.',
+          text: 'Choosing another family starts it at the same mean and standard deviation as the distribution had, when the new family can have them (a family of one parameter takes the mean alone, one of three the median as well), and at its defaults when it cannot, or when the only member with them is a spike with a long tail: a gamma with the mean and SD of a normal centred near 0 has nearly all its values next to 0. Choosing **Empirical** starts it with 200 percentiles of the distribution as it was.',
         }, fam ? { heading: fam.label, text: fam.blurb } : {}],
         more: more('The families', 'help-families'),
       };
@@ -105,6 +105,7 @@ export function infoTopics(app) {
             list: [
               'Each row is a property (mean, median, mode, standard deviation, variance, coefficient of variation, a percentile, geometric mean or geometric SD) and its value; a percentile takes its level in per cent.',
               'The parameters are searched for until every value is met to about twelve significant figures. When no member of the family has the values, the distribution is not drawn until they are possible, and the message names the nearest member and the values it has.',
+              'A mean, median, mode, percentile or geometric mean outside where every member of the family lies (above 0 for a gamma, between the ends for a beta, moved by any shift) is refused at once, and the message says where they lie.',
               `A search is given ${KNOWN_TIME_MS / 1000} seconds: one that has not met the values by then stops and says so, again with the nearest member it found.`,
               ...(fixed.length ? [`This family keeps ${fixed.join(', ')} as given while it solves.`] : []),
             ],

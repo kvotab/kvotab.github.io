@@ -9,11 +9,17 @@
    polished by Newton's method until the values are met to about twelve
    figures. When no member of the family has the values (a lognormal whose
    mean is below its median), the nearest is reported, not used. With a
-   shift the values are those of the shifted distribution, X + shift.
+   shift the values are those of the shifted distribution, X + shift. A
+   mean, median, mode, percentile or geometric mean outside where the
+   family's members lie is refused before any search.
+
+   Also here: the member of a family nearest a distribution, which a switch
+   of family starts from.
    ========================================================================== */
 
 import { makeDistribution } from './dist.js';
-import { fixedKeys } from './families.js';
+import { fixedKeys, reachOf } from './families.js';
+import { fmtField } from './format.js';
 import { propertyById } from './kit.js';
 import { nelderMead, newtonSystem } from './numeric.js';
 import { TIME_UP, withDeadline } from './special.js';
@@ -62,9 +68,15 @@ export function propertyValue(fam, D, params, row, shift = 0) {
   }
 }
 
+/* 1st, 2nd, 3rd, 4th, 11th to 13th, 21st, 0.1st, 2.5th: by the last figure, as said */
+function ordinal(v) {
+  const s = String(v);
+  return s + (/1[123]$/.test(s) ? 'th' : { 1: 'st', 2: 'nd', 3: 'rd' }[s.slice(-1)] || 'th');
+}
+
 /** The label of a known-value row, as a message names it. */
 export function rowLabel(row) {
-  if (row.prop === 'q') return `the ${+row.p}th percentile`;
+  if (row.prop === 'q') return `the ${ordinal(+row.p)} percentile`;
   const p = propertyById(row.prop);
   return p ? `the ${p.label.toLowerCase()}` : row.prop;
 }
@@ -73,6 +85,34 @@ export function rowLabel(row) {
 function rowLabelCapital(row) {
   const label = rowLabel(row);
   return label[0].toUpperCase() + label.slice(1);
+}
+
+/* A family's name in running text: "gamma", "inverse Gaussian", but "Weibull" and "F" */
+function familyName(fam) {
+  const label = fam.label;
+  return /^(?:[A-Z]+\b|Pareto|Weibull|Gumbel|Cauchy|Laplace|Student|Rayleigh)/.test(label) ? label : label[0].toLowerCase() + label.slice(1);
+}
+
+/* Why a row's value of where the distribution lies is none of the family's
+   members', moved by the shift, or ''. `reach` is where the members lie,
+   before the shift. A mode can be at an end (a gamma's, for a shape of 1 or
+   less); the other values lie strictly inside. */
+function outsideReach(fam, row, [lo, hi], shift) {
+  const low = lo + shift;
+  const high = hi + shift;
+  const v = row.value;
+  const mode = row.prop === 'mode';
+  if (mode ? v >= low && v <= high : v > low && v < high) return '';
+  const n = fmtField;
+  const both = Number.isFinite(low) && Number.isFinite(high);
+  const must = both ? (mode ? `must be from ${n(low)} to ${n(high)}` : `must be between ${n(low)} and ${n(high)}`)
+    : Number.isFinite(low) ? (mode ? `cannot be below ${n(low)}` : `must be above ${n(low)}`)
+      : (mode ? `cannot be above ${n(high)}` : `must be below ${n(high)}`);
+  const lies = both ? `between ${n(lo)} and ${n(hi)}` : Number.isFinite(lo) ? `above ${n(lo)}` : `below ${n(hi)}`;
+  /* with fixed parameters (beta's ends) the members lie there only here */
+  const here = fixedKeys(fam).length ? ' here' : '';
+  const moved = shift ? `, and the shift moves it by ${n(shift)}` : '';
+  return `${rowLabelCapital(row)} ${must}: every ${familyName(fam)} distribution${here} lies ${lies}${moved}.`;
 }
 
 /**
@@ -119,6 +159,16 @@ export function solveKnown(fam, rows, p0, shift = 0, { timeMs = Infinity } = {})
   const fixed = {};
   for (const key of fixedKeys(fam)) fixed[key] = p0 && Number.isFinite(p0[key]) ? p0[key] : fam.defaults[key];
   const base = { ...fam.defaults, ...fixed };
+  /* fixed parameters no member can have (beta's ends the wrong way round) */
+  const invalid = fam.validate ? fam.validate(base) : '';
+  if (invalid) throw new Error(invalid);
+  /* A value of where the distribution lies, outside where the members lie:
+     a search would head for ever more extreme members, for seconds */
+  const reach = reachOf(fam, base);
+  for (const row of rows) {
+    const why = WHERE.includes(row.prop) ? outsideReach(fam, row, reach, shift) : '';
+    if (why) throw new Error(why);
+  }
   /* The time is looked at before each evaluation, and within one by the
      special functions' long loops (one at extreme parameters can take
      minutes); they throw TIME_UP when it is up */
@@ -187,9 +237,9 @@ export function solveKnown(fam, rows, p0, shift = 0, { timeMs = Infinity } = {})
     outOfTime = true;
     if (nearest && (!best || nearest.f < best.f)) best = nearest;
   }
-  const label = fam.label.toLowerCase();
-  const notFound = () => `No ${label} distribution with these values was found within ${seconds(timeMs)}.`;
-  if (!best || !Number.isFinite(best.f)) throw new Error(outOfTime ? notFound() : `No ${label} distribution has these values.`);
+  const name = familyName(fam);
+  const notFound = () => `No ${name} distribution with these values was found within ${seconds(timeMs)}.`;
+  if (!best || !Number.isFinite(best.f)) throw new Error(outOfTime ? notFound() : `No ${name} distribution has these values.`);
   /* Newton's method from the best point found (a search cut short gives it
      a quarter of its time again), then the values there, with a quarter of
      the time of their own */
@@ -213,12 +263,54 @@ export function solveKnown(fam, rows, p0, shift = 0, { timeMs = Infinity } = {})
   const params = { ...base, ...fam.free.from(z, base), ...fixed };
   const miss = r ? Math.max(...r.map(Math.abs)) : Infinity;
   if (!(miss < 1e-9)) {
-    const err = new Error(outOfTime ? notFound() : `No ${label} distribution has exactly these values.`);
+    const err = new Error(outOfTime ? notFound() : `No ${name} distribution has exactly these values.`);
     err.closest = params;
     if (v) err.closestValues = v;
     throw err;
   }
   return params;
+}
+
+/**
+ * The member of fam nearest the distribution `previous` (dist.js's), which a
+ * switch of family starts from: the one with the same mean and SD (the mean
+ * alone for a family of one parameter, and the median as well for one of
+ * three). The family's defaults when it has no such member, or when the one
+ * it has is a spike with a long tail: its middle half, measured in its SD,
+ * under a thousandth of the distribution's (a gamma with the mean and SD of
+ * a normal centred near 0 has nearly all of it next to 0). `shift` is the
+ * one the new member will have, so it matches the values before it.
+ */
+export function matchFamily(fam, previous, shift = 0, { timeMs = Infinity } = {}) {
+  const p0 = { ...fam.defaults };
+  if (!previous) return p0;
+  const st = previous.stats();
+  const mean = st.mean - shift;
+  const sd = st.sd;
+  if (!(Number.isFinite(mean) && Number.isFinite(sd) && sd > 0)) return p0;
+  if (fam.kind === 'continuous' && fam.free) {
+    const k = fam.free.keys.length;
+    const rows = [{ prop: 'mean', value: mean }, { prop: 'sd', value: sd }, { prop: 'median', value: st.median - shift }].slice(0, k);
+    if (rows.length < k) return p0;
+    let params;
+    try { params = solveKnown(fam, rows, p0, 0, { timeMs }); } catch (e) { return p0; }
+    const bulk = (D, sdOf) => (D.quantile(0.75) - D.quantile(0.25)) / sdOf;
+    try {
+      const was = bulk(previous, sd);
+      const now = withDeadline(performance.now() + timeMs, () => { const D = makeDistribution({ family: fam.id, params }); return bulk(D, propertyValue(fam, D, params, { prop: 'sd' })); });
+      if (was > 0 && !(now >= 1e-3 * was)) return p0;
+    } catch (e) { return p0; }
+    return params;
+  }
+  if (fam.kind === 'discrete' && mean > 0) {
+    try {
+      if (fam.id === 'poisson') return { lambda: mean };
+      if (fam.id === 'geometric') return { p: 1 / (1 + mean) };
+      if (fam.id === 'negbinomial' && sd * sd > mean) return { r: mean * mean / (sd * sd - mean), p: mean / (sd * sd) };
+      if (fam.id === 'binomial' && sd * sd < mean) { const p = 1 - sd * sd / mean; const n = Math.max(1, Math.round(mean / p)); return { n, p: Math.min(1, mean / n) }; }
+    } catch (e) { /* defaults */ }
+  }
+  return p0;
 }
 
 /* Starts for the families given by their ends and corners (a, c, b, d):

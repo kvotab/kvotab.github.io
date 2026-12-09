@@ -447,14 +447,36 @@ function gammaIncTemme(a, x) {
   return [P, 1 - P];
 }
 
+/* P and Q for a < 1 and x < 1, where Q is near a E1(x) and so small when a
+   is: 1 - P would keep only the 1e-16 of P's rounding (a relative 5e-8 at
+   a = 1e-8). By Abramowitz and Stegun 6.5.29, P = x^a / Gamma(1 + a) (1 + s)
+   with s = a sum_n>=1 (-x)^n / (n! (a + n)), and Q = 1 - P is worked out as
+   -(s + t + s t), t = x^a / Gamma(1 + a) - 1 from expm1. */
+function gammaIncSmall(a, x) {
+  let s = 0;
+  let c = a;
+  for (let n = 1; n < 100; n++) {
+    c *= -x / n;
+    const term = c / (a + n);
+    s += term;
+    if (Math.abs(term) <= 1e-17 * Math.abs(s)) break;
+  }
+  const lf = a * Math.log(x) - (a < 0.2 ? lgamma1pSeries(a) : lgamma(1 + a));
+  const t = Math.expm1(lf);
+  return [Math.min(1, Math.exp(lf) * (1 + s)), Math.min(1, Math.max(0, -(s + t + s * t)))];
+}
+
 /* [P(a, x), Q(a, x)], the regularized lower and upper incomplete gamma
-   functions; the smaller of the two is computed directly. */
+   functions; the smaller of the two is computed directly. With a < 1 that
+   is Q from x = 1 on: the continued fraction there, where the series would
+   give it as 1 - P. */
 export function gammaInc(a, x) {
   if (!(a > 0) || Number.isNaN(x)) return [NaN, NaN];
   if (x <= 0) return [0, 1];
   if (x === Infinity) return [1, 0];
   if (a >= TEMME_MIN_A) return gammaIncTemme(a, x);
-  if (x < a + 1) {
+  if (a < 1 && x < 1) return gammaIncSmall(a, x);
+  if (x < a + 1 && a >= 1) {
     let sum = 1;
     let term = 1;
     let ap = a;
@@ -600,12 +622,93 @@ function betaContinuedFraction(a, b, x) {
   return h;
 }
 
+/* One parameter large, q, and the other, p, not. In u = -ln(1 - t) the
+   integral of t^(p-1) (1-t)^(q-1) is that of u^(p-1) e^(-wu) times
+   [sinh(u/2) / (u/2)]^(p-1), w = q + (p-1)/2, and that factor's series in
+   u^2 makes I_s(p, q) a sum of incomplete gammas at w ln(1/(1-s)):
+
+     I = R sum_j c_j (p)_2j w^-2j P(p + 2j, z),   1 - I = the same with Q,
+     z = -w log1p(-s),   R = Gamma(p + q) / (Gamma(q) w^p),
+
+   c_j the coefficients of exp((p-1) ln(sinh(u/2)/(u/2))) in u^2j. A term is
+   about (p^3 / 24w^2)^j / j! of the first, or (2j)! / (2 pi w)^2j for a small
+   p; both tails come out directly, from s itself. It is the expansion
+   Algorithm 708 uses for one parameter much larger than the other (A. R.
+   DiDonato and A. H. Morris, ACM Transactions on Mathematical Software 18,
+   1992); the coefficients here come from the series below. */
+
+/* B_2n / (2n (2n)!), n = 1, 2, ...: ln(sinh(u/2) / (u/2)) = sum of these times u^2n */
+const SINH_LOG = [1 / 24, -1 / 2880, 1 / 181440, -1 / 9676800, 1 / 479001600, -691 / 15692092416000,
+  1 / 1046139494400, -3617 / 170729965486080000];
+
+/* ln R by Stirling's series in w (with Bernoulli polynomials, Gamma(w + c)
+   for c = (p+1)/2 and (1-p)/2), which has only even powers:
+   ln R = -sum_m B_2m+1(1/2 + p/2) / (m (2m+1) w^2m). Row m holds that
+   polynomial in y = p/2, divided by m (2m+1), highest power first. */
+const ODD_BERNOULLI = [
+  [1 / 3, -1 / 12],
+  [1 / 10, -1 / 12, 7 / 480],
+  [1 / 21, -1 / 12, 7 / 144, -31 / 4032],
+  [1 / 36, -1 / 12, 49 / 480, -31 / 576, 127 / 15360],
+  [1 / 55, -1 / 12, 7 / 40, -31 / 160, 127 / 1280, -511 / 33792],
+];
+
+/* Where the expansion is used: q this large, and p^3 below q^2 / 1000 */
+const LARGE_Q = 1e4;
+
+/* [I_s(p, q), 1 - I_s(p, q)] for a large q, from s (s = 1 - t of the
+   large parameter's side is never formed: within 1/q of 1 it has lost the
+   digits the function turns on). */
+function betaIncLargeQ(p, q, s) {
+  const w = q + (p - 1) / 2;
+  const z = -w * Math.log1p(-s);
+  const y = p / 2;
+  let lnR = 0;
+  let wm = 1;
+  for (const row of ODD_BERNOULLI) {
+    wm /= w * w;
+    let v = 0;
+    for (const k of row) v = v * y * y + k;
+    lnR -= v * y * wm;
+  }
+  const R = Math.exp(lnR);
+  const c = [1];
+  let pw = 1;   // (p)_2j / w^2j
+  let sumP = 0;
+  let sumQ = 0;
+  for (let j = 0; j <= SINH_LOG.length; j++) {
+    if (j > 0) {
+      let cj = 0;
+      for (let n = 1; n <= j; n++) cj += n * SINH_LOG[n - 1] * c[j - n];
+      c.push((p - 1) * cj / j);
+      pw *= (p + 2 * j - 2) * (p + 2 * j - 1) / (w * w);
+    }
+    const [P, Q] = gammaInc(p + 2 * j, z);
+    const tP = c[j] * pw * P;
+    const tQ = c[j] * pw * Q;
+    sumP += tP;
+    sumQ += tQ;
+    if (Math.abs(tP) <= 1e-17 * Math.abs(sumP) && Math.abs(tQ) <= 1e-17 * Math.abs(sumQ)) break;
+  }
+  return [Math.min(1, R * sumP), Math.min(1, R * sumQ)];
+}
+
 /* [I_x(a, b), 1 - I_x(a, b)], with y = 1 - x passed in when the caller
    knows it more accurately than 1 - x can be computed. */
 export function betaInc(a, b, x, y = 1 - x) {
   if (!(a > 0) || !(b > 0) || Number.isNaN(x)) return [NaN, NaN];
   if (x <= 0) return [0, 1];
   if (y <= 0) return [1, 0];
+  /* One parameter large and the other not: the continued fractions below
+     would work in 1 - x where the function changes within 1/b of x = 0
+     (or in 1 - y, a the large one), where it has lost the digits needed */
+  const large = Math.max(a, b);
+  const small = Math.min(a, b);
+  if (large >= LARGE_Q && small <= 0.1 * Math.pow(large, 2 / 3)) {
+    if (b >= a) return betaIncLargeQ(a, b, x);
+    const [J, I] = betaIncLargeQ(b, a, y);
+    return [I, J];
+  }
   /* The front factor x^a y^b / B(a, b). When both a and b are large it is
      the binomial probability of a in a + b (Loader's form) times ab/(a + b),
      which keeps its precision where a ln x + b ln y - ln B(a, b) would lose
@@ -627,39 +730,52 @@ export function betaInc(a, b, x, y = 1 - x) {
   return [1 - J, J];
 }
 
-/* x^(a-1) (1-x)^(b-1) / B(a, b). */
-function betaDensity(a, b, x, y) {
-  if (x <= 0 || y <= 0) return 0;
+/* ln of x^(a-1) (1-x)^(b-1) / B(a, b), the density. */
+function betaLogDensity(a, b, x, y) {
+  if (x <= 0 || y <= 0) return -Infinity;
   const lx = x < 0.5 ? Math.log(x) : Math.log1p(-y);
   const ly = y < 0.5 ? Math.log(y) : Math.log1p(-x);
-  return Math.exp((a - 1) * lx + (b - 1) * ly - lbeta(a, b));
+  return (a - 1) * lx + (b - 1) * ly - lbeta(a, b);
 }
 
-/* Solve I_x(a, b) = p for x <= one half or so, starting from x0; returns
-   [x, 1 - x]. */
-function betaSolve(a, b, p, x0) {
+/* Solve I_x(a, b) = p for x <= one half or so, starting from x0 (with
+   upper, 1 - I_x(a, b) = p: the upper tail, in x all the same); returns x. */
+function betaSolve(a, b, p, x0, upper = false) {
   let x = x0;
   let lo = 0;
   let hi = 1;
   const logP = Math.log(p);
   for (let it = 0; it < 300; it++) {
     const y = 1 - x;
-    const [I] = betaInc(a, b, x, y);
-    if (I < p) lo = x; else hi = x;
-    const dens = betaDensity(a, b, x, y);
+    const [I, J] = betaInc(a, b, x, y);
+    const T = upper ? J : I;
+    /* T rises with x for the lower tail and falls for the upper one */
+    if (upper ? T > p : T < p) lo = x; else hi = x;
+    const logDens = betaLogDensity(a, b, x, y);
+    const dens = Math.exp(logDens);
+    const slope = upper ? -dens : dens;
+    /* a density past the largest double (x^(a-1) with a < 1 at a subnormal
+       x, below 1e-308) gives its step in logs */
+    const sign = upper ? -1 : 1;
+    const huge = dens === Infinity;
     let xn = NaN;
-    if (I > 0 && dens > 0 && Number.isFinite(dens)) {
+    if (T > 0 && dens > 0 && Number.isFinite(logDens)) {
       if (p < 1e-3) {
-        xn = x - (Math.log(I) - logP) / (dens / I);
+        xn = x - (huge ? sign * (Math.log(T) - logP) * Math.exp(Math.log(T) - logDens) : (Math.log(T) - logP) / (slope / T));
       } else {
-        let dx = (I - p) / dens;
+        let dx = huge ? sign * (T - p) * Math.exp(-logDens) : (T - p) / slope;
         const corr = 1 - 0.5 * dx * ((a - 1) / x - (b - 1) / y);
         if (corr > 0.5 && corr < 2) dx /= corr;
         xn = x - dx;
       }
+      /* a step within the last bits ends it here: the test of the bracket
+         below fails a step of nothing, x having just become one of its ends
+         (among subnormals, the last bit is the least double) */
+      if (Math.abs(xn - x) <= Math.max(4 * EPS * x, Number.MIN_VALUE)) return xn;
     }
     if (!(xn > lo && xn < hi)) {
-      if (lo > 0 && hi / lo > 4) xn = Math.sqrt(lo * hi);
+      /* the mean in logs; split where lo hi would underflow */
+      if (lo > 0 && hi / lo > 4) xn = lo * hi > 1e-300 ? Math.sqrt(lo * hi) : Math.sqrt(lo) * Math.sqrt(hi);
       else if (lo === 0) xn = hi / 4;
       else xn = 0.5 * (lo + hi);
     }
@@ -675,6 +791,21 @@ export function betaIncInv(a, b, p, q = 1 - p) {
   if (!(a > 0) || !(b > 0) || Number.isNaN(p)) return [NaN, NaN];
   if (p <= 0) return [0, 1];
   if (q <= 0) return [1, 0];
+  /* One parameter large: the variable on its side lies within 1/q of 1,
+     past what a double holds, so the other variable is solved for, from
+     either tail, starting where the leading incomplete gamma puts it */
+  const large = Math.max(a, b);
+  const small = Math.min(a, b);
+  if (large >= LARGE_Q && small <= 0.1 * Math.pow(large, 2 / 3)) {
+    const [ps, qs] = b >= a ? [p, q] : [q, p];   // the small variable's tails
+    const w = large + (small - 1) / 2;
+    /* below the smallest double where P(small, z) ~ z^small / Gamma(small + 1) is */
+    const lnz = ((ps <= qs ? Math.log(ps) : Math.log1p(-qs)) + lgamma(small + 1)) / small;
+    const s0 = lnz - Math.log(w) < -745 ? 0 : -Math.expm1(-gammaIncInv(small, ps, qs) / w);
+    if (!(s0 > 0)) return b >= a ? [0, 1] : [1, 0];
+    const s = ps <= qs ? betaSolve(small, large, ps, s0) : betaSolve(small, large, qs, s0, true);
+    return b >= a ? [s, 1 - s] : [1 - s, s];
+  }
   /* the starting point, and from it which variable to solve for */
   let x;
   let y;

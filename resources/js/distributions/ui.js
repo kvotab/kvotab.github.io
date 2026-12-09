@@ -22,7 +22,7 @@
 import { FAMILIES, familyById, GROUPS, parameterisationsOf, KNOWN, fixedKeys } from './families.js';
 import { makeDistribution } from './dist.js';
 import { DOMAINS, PROPERTIES, propertyById } from './kit.js';
-import { solveKnown, KNOWN_TIME_MS } from './solve.js';
+import { solveKnown, matchFamily, KNOWN_TIME_MS } from './solve.js';
 import { EMPIRICAL_METHODS, BIN_RULES, BANDWIDTH_RULES } from './empirical.js';
 import { parseExpression } from './expr.js';
 import { MC_MAX } from './mc.js';
@@ -976,39 +976,6 @@ function setPath(obj, path, value) {
   o[parts[parts.length - 1]] = value;
 }
 
-/* The member of a new family nearest the distribution as it is: the same
-   mean and SD (or mean alone, for one parameter), when the family can have
-   them. */
-function matchFamily(fam, previous, shift = 0) {
-  const p0 = { ...fam.defaults };
-  if (!previous) return p0;
-  const st = previous.stats();
-  /* the new family takes the same shift, so it matches the values before it */
-  const mean = st.mean - shift;
-  const sd = st.sd;
-  if (!(Number.isFinite(mean) && Number.isFinite(sd) && sd > 0)) return p0;
-  if (fam.kind === 'continuous' && fam.free) {
-    const k = fam.free.keys.length;
-    const rows = k === 1 ? [{ prop: 'mean', value: mean }] : k === 2 ? [{ prop: 'mean', value: mean }, { prop: 'sd', value: sd }] : null;
-    if (rows) {
-      try { return solveKnown(fam, rows, p0, 0, { timeMs: KNOWN_TIME_MS }); } catch (e) { /* the family cannot have them */ }
-    }
-    if (k === 3) {
-      try { return solveKnown(fam, [{ prop: 'mean', value: mean }, { prop: 'sd', value: sd }, { prop: 'median', value: st.median - shift }], p0, 0, { timeMs: KNOWN_TIME_MS }); } catch (e) { /* nor these */ }
-    }
-    return p0;
-  }
-  if (fam.kind === 'discrete' && mean > 0) {
-    try {
-      if (fam.id === 'poisson') return { lambda: mean };
-      if (fam.id === 'geometric') return { p: 1 / (1 + mean) };
-      if (fam.id === 'negbinomial' && sd * sd > mean) return { r: mean * mean / (sd * sd - mean), p: mean / (sd * sd) };
-      if (fam.id === 'binomial' && sd * sd < mean) { const p = 1 - sd * sd / mean; const n = Math.max(1, Math.round(mean / p)); return { n, p: Math.min(1, mean / n) }; }
-    } catch (e) { /* defaults */ }
-  }
-  return p0;
-}
-
 function setFamily(d, value) {
   const prev = (derived.get(d.id) || {}).D || null;
   if (value.startsWith('kind:')) {
@@ -1033,7 +1000,7 @@ function setFamily(d, value) {
      new family is matched to the values before the shift it will have */
   const famShift = fam.kind === 'discrete' && !Number.isInteger(shiftOf(d)) ? 0 : shiftOf(d);
   if (famShift !== shiftOf(d)) d.shift = '';
-  const params = matchFamily(fam, prev, famShift);
+  const params = matchFamily(fam, prev, famShift, { timeMs: KNOWN_TIME_MS });
   d.kind = 'family';
   d.family = fam.id;
   const par = parameterisationsOf(fam)[0];

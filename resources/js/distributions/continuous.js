@@ -144,6 +144,7 @@ export const uniform = {
   defaults: { a: 0, b: 1 },
   validate: (p) => (p.b > p.a ? '' : 'The maximum must be above the minimum.'),
   support: (p) => [p.a, p.b],
+  reach: () => [-Infinity, Infinity],
   logpdf: (x, p) => (x >= p.a && x <= p.b ? -Math.log(p.b - p.a) : -Infinity),
   cdf: (x, p) => (x <= p.a ? 0 : x >= p.b ? 1 : (x - p.a) / (p.b - p.a)),
   sf: (x, p) => (x <= p.a ? 1 : x >= p.b ? 0 : (p.b - x) / (p.b - p.a)),
@@ -248,6 +249,7 @@ export const triangular = {
   defaults: { a: 0, c: 1, b: 3 },
   validate: triangleValidate,
   support: (p) => [p.a, p.b],
+  reach: () => [-Infinity, Infinity],
   logpdf: (x, p) => {
     if (x < p.a || x > p.b) return -Infinity;
     if (x < p.c) return Math.log(2 * (x - p.a) / ((p.b - p.a) * (p.c - p.a)));
@@ -370,6 +372,7 @@ export const dtriangular = {
   defaults: { a: 0, c: 1, b: 3 },
   validate: (p) => { const e = triangleValidate(p); if (e) return e; return p.c > p.a && p.c < p.b ? '' : 'The mode must lie strictly between the minimum and the maximum.'; },
   support: (p) => [p.a, p.b],
+  reach: () => [-Infinity, Infinity],
   logpdf: (x, p) => {
     if (x < p.a || x > p.b) return -Infinity;
     if (x <= p.c) return Math.log((x - p.a) / sq(p.c - p.a));
@@ -586,6 +589,7 @@ export const pert = {
   defaults: { a: 0, c: 1, b: 3, lambda: 4 },
   validate: (p) => triangleValidate(p) || (p.lambda > 0 ? '' : 'λ must be above 0.'),
   support: (p) => [p.a, p.b],
+  reach: () => [-Infinity, Infinity],
   logpdf: (x, p) => pertParts(p).logpdf(x),
   cdf: (x, p) => pertParts(p).cdf(x),
   sf: (x, p) => pertParts(p).sf(x),
@@ -1147,6 +1151,7 @@ export const gev = locationScale({
   blurb: 'The three kinds of block maximum in one: Gumbel (ξ = 0), Fréchet with a heavy upper tail (ξ > 0) and reversed Weibull with an upper bound (ξ < 0).',
   params: [field('mu', 'Location μ', 'real'), field('sigma', 'Scale σ', 'pos'), field('xi', 'Shape ξ', 'real')],
   defaults: { mu: 0, sigma: 1, xi: 0.1 },
+  reach: () => [-Infinity, Infinity],
   parameterisations: [
     direct('loc-scale-shape', 'Location, scale and shape', [field('mu', 'Location μ', 'real'), field('sigma', 'Scale σ', 'pos'), field('xi', 'Shape ξ', 'real')]),
   ],
@@ -1238,6 +1243,7 @@ export const genpareto = locationScale({
   blurb: 'Exceedances over a high threshold (peaks over threshold): exponential for ξ = 0, a heavy tail for ξ > 0, an upper bound for ξ < 0.',
   params: [field('mu', 'Threshold μ', 'real'), field('sigma', 'Scale σ', 'pos'), field('xi', 'Shape ξ', 'real')],
   defaults: { mu: 0, sigma: 1, xi: 0.2 },
+  reach: (p) => [p.mu, Infinity],
   parameterisations: [
     direct('loc-scale-shape', 'Threshold, scale and shape', [field('mu', 'Threshold μ', 'real'), field('sigma', 'Scale σ', 'pos'), field('xi', 'Shape ξ', 'real')]),
   ],
@@ -1516,6 +1522,7 @@ export const pareto = {
   params: [field('xm', 'Minimum xₘ', 'pos'), field('alpha', 'Shape α', 'pos')],
   defaults: { xm: 1, alpha: 3 },
   support: (p) => [p.xm, Infinity],
+  reach: () => [0, Infinity],
   logpdf: (x, p) => (x >= p.xm ? Math.log(p.alpha) + p.alpha * Math.log(p.xm) - (p.alpha + 1) * Math.log(x) : -Infinity),
   /* ln(x/xm) as log1p of the difference, which is exact near xm where the
      ratio would be rounded first */
@@ -1734,6 +1741,7 @@ export const trapezoidal = {
   defaults: { a: 0, b: 1, c: 2, d: 4 },
   validate: (p) => (p.a <= p.b && p.b <= p.c && p.c <= p.d && p.a < p.d ? '' : 'Need a ≤ b ≤ c ≤ d with a < d.'),
   support: (p) => [p.a, p.d],
+  reach: () => [-Infinity, Infinity],
   logpdf: (x, p) => {
     const h = trapH(p);
     if (x < p.a || x > p.d) return -Infinity;

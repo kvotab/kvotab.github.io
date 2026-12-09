@@ -24,8 +24,10 @@ tab drawing every distribution by itself, a seed bringing back the same
 draws, Latin hypercube and Sobol means, the power-of-two note, draws in the
 chart, CSV and Excel files of them, Fit these, and a large sample that waits
 for Draw. Then a shift (the mean moves, the SD stays, a change of family
-keeps both, a count takes a whole number only, and known values no member
-has stop the search after two seconds, saying so), the numbers under the chart
+keeps both, or starts from the family's defaults when it cannot have the
+mean; a count takes a whole number only; a geometric mean below the shift is
+refused at once, and a search the values send to ever more extreme members
+stops after two seconds, saying so), the numbers under the chart
 with the draws' below them, the histograms' bins in the chart and in the
 Fit tab, and a Monte Carlo sum by the Sobol sequence.
 
@@ -253,7 +255,7 @@ async def run(p):
     check('and the 95th percentile 20', near(q95, 20, 1e-9), True)
     await p.ev(f"({SET})('[data-path=\"known.1.value\"]', '3')")
     await asyncio.sleep(1.0)
-    check('a 95th percentile below the median is refused', 'No weibull distribution has exactly these values.' in (await p.ev("document.getElementById('dsEditorError').textContent") or ''), True)
+    check('a 95th percentile below the median is refused', 'No Weibull distribution has exactly these values.' in (await p.ev("document.getElementById('dsEditorError').textContent") or ''), True)
     await p.ev(f"({SET})('[data-path=\"known.1.value\"]', '20')")
     await asyncio.sleep(0.8)
     await p.shot('known')
@@ -629,8 +631,8 @@ async def run(p):
     check('a shift of 5 moves the mean by 5', near(await p.stat('mean'), m0 + 5, 1e-12), True)
     check('and leaves the SD as it was', near(await p.stat('sd'), s0, 1e-12), True)
     check('the list says it is shifted', 'shifted by 5' in (await p.active_desc() or ''), True)
-    # a family that can have the mean (0 before the shift) and the SD: a gamma cannot, and the one that
-    # comes nearest is a spike at the shift
+    # a family that can have the mean (0 before the shift) and the SD: a gamma cannot, and starts from its
+    # defaults (below)
     await p.ev(f"({CHOOSE})('#dsFamily', 'logistic')")
     await asyncio.sleep(0.6)
     check('a change of family keeps the shift, the mean and the SD', await p.ev("document.querySelector('[data-path=\"shift\"]').value") == '5' and near(await p.stat('mean'), m0 + 5, 1e-8) and near(await p.stat('sd'), s0, 1e-8), True)
@@ -653,31 +655,61 @@ async def run(p):
     check('and takes a whole one: Poisson(λ) − 1 starts at −1, its mean λ − 1', await p.ev("document.getElementById('dsEditorError').hidden") and info[0] == -1 and near(info[2], info[1] - 1, 1e-12), True)
     await p.ev("document.querySelector('#dsList .ds-item.active .ds-remove').click()")
     await asyncio.sleep(0.4)
-    # known values that no member has, of a shifted inverse gamma (a GM below the shift): the search, half a minute
-    # to the end, stops after two seconds and says so
+    # a family that cannot have the mean (0 before the shift) starts from its defaults, the shift kept: the gamma
+    # with the mean and SD was a spike at the shift. The new distribution is made N(0, 1) here, as what Add makes
+    # depends on what the page holds
     await p.ev("document.getElementById('dsAdd').click()")
     await asyncio.sleep(0.3)
-    await p.ev(f"({CHOOSE})('#dsFamily', 'invgamma')")
+    await p.ev(f"({CHOOSE})('#dsFamily', 'normal')")
+    await asyncio.sleep(0.4)
+    await p.ev(f"({SET})('[data-path=\"values.mu-sigma.mu\"]', '0')")
+    await p.ev(f"({SET})('[data-path=\"values.mu-sigma.sigma\"]', '1')")
     await asyncio.sleep(0.4)
     await p.ev("document.getElementById('dsShiftBox').open = true")
-    await p.ev(f"({SET})('[data-path=\"shift\"]', '1.5')")
-    await asyncio.sleep(0.4)
-    await p.ev(f"({CHOOSE})('#dsParam', 'known')")
+    await p.ev(f"({SET})('[data-path=\"shift\"]', '5')")
     await asyncio.sleep(0.5)
-    await p.ev(f"({CHOOSE})('[data-path=\"known.0.prop\"]', 'gm')")
-    await asyncio.sleep(0.4)
-    await p.ev(f"({CHOOSE})('[data-path=\"known.1.prop\"]', 'gsd')")
-    await asyncio.sleep(0.4)
-    await p.ev(f"({SET})('[data-path=\"known.1.value\"]', '2')")
+    await p.ev(f"({CHOOSE})('#dsFamily', 'gamma')")
     await asyncio.sleep(0.6)
+    info = await p.ev(f"(async () => {{ const ui = {ui}; const it = ui.items().find((x) => x.key === ui.app.state.active); return [it.D.params.k, it.D.params.theta, it.D.stats().mean]; }})()")
+    check('a family that cannot have the mean starts from its defaults, the shift kept', info == [2, 1, 7] and await p.ev("document.querySelector('[data-path=\"shift\"]').value") == '5', True)
+    await p.ev("document.querySelector('#dsList .ds-item.active .ds-remove').click()")
+    await asyncio.sleep(0.4)
+    # known values of a shifted family: a GM below the shift is refused at once, as no member lies there; a GM just
+    # above it is reached by members ever more extreme, a search of 13 seconds, which stops after two and says so
+    async def known_gm_gsd(family, gsd):
+        await p.ev("document.getElementById('dsAdd').click()")
+        await asyncio.sleep(0.3)
+        await p.ev(f"({CHOOSE})('#dsFamily', '{family}')")
+        await asyncio.sleep(0.4)
+        await p.ev("document.getElementById('dsShiftBox').open = true")
+        await p.ev(f"({SET})('[data-path=\"shift\"]', '1.5')")
+        await asyncio.sleep(0.4)
+        await p.ev(f"({CHOOSE})('#dsParam', 'known')")
+        await asyncio.sleep(0.5)
+        await p.ev(f"({CHOOSE})('[data-path=\"known.0.prop\"]', 'gm')")
+        await asyncio.sleep(0.4)
+        await p.ev(f"({CHOOSE})('[data-path=\"known.1.prop\"]', 'gsd')")
+        await asyncio.sleep(0.4)
+        await p.ev(f"({SET})('[data-path=\"known.1.value\"]', '{gsd}')")
+        await asyncio.sleep(0.6)
+    error = "(document.getElementById('dsEditorError').textContent || '')"
+    await known_gm_gsd('invgamma', '2')
     t0 = time.monotonic()
     await p.ev(f"({SET})('[data-path=\"known.0.value\"]', '0.8')")
-    ok = await p.until("(document.getElementById('dsEditorError').textContent || '').includes('was found within')", 60)
+    ok = await p.until(f"{error}.includes('must be above')", 10)
     took = time.monotonic() - t0
-    said = await p.ev("document.getElementById('dsEditorError').textContent") or ''
-    check('known values no member has: the search stops after two seconds and says so, with the nearest member',
-          ok and said.startswith('No inverse gamma distribution with these values was found within 2 seconds. The nearest'), True)
-    check('in seconds, not the half minute the whole search takes', took < 10, True)
+    check('a GM below the shift is refused at once, saying why',
+          ok and await p.ev(error) == 'The geometric mean must be above 1.5: every inverse gamma distribution lies above 0, and the shift moves it by 1.5.' and took < 1.5, True)
+    await p.ev("document.querySelector('#dsList .ds-item.active .ds-remove').click()")
+    await asyncio.sleep(0.4)
+    await known_gm_gsd('gamma', '2.2')
+    t0 = time.monotonic()
+    await p.ev(f"({SET})('[data-path=\"known.0.value\"]', '1.53')")
+    ok = await p.until(f"{error}.includes('was found within')", 60)
+    took = time.monotonic() - t0
+    check('a search the values send to extreme members stops after two seconds and says so, with the nearest member',
+          ok and (await p.ev(error)).startswith('No gamma distribution with these values was found within 2 seconds. The nearest'), True)
+    check('in seconds, not the 13 the whole search takes', took < 10, True)
     await p.ev("document.querySelector('#dsList .ds-item.active .ds-remove').click()")
     await asyncio.sleep(0.4)
 
