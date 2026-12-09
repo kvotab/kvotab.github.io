@@ -29,7 +29,7 @@
   </script>
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261031a">
   <link rel="stylesheet" href="./resources/css/kvot-info.css?v=20261031">
-  <link rel="stylesheet" href="./resources/css/distributions.css?v=20261124b">
+  <link rel="stylesheet" href="./resources/css/distributions.css?v=20261209">
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
 </head>
@@ -518,8 +518,8 @@
           </ul>
           <p>Each distribution draws from a stream of its own, made from the seed and its letter, so its draws do
             not change when another distribution is added, changed or left out, and a seed always gives the same
-            draws. A simple random or Latin hypercube sample is exactly what a Monte Carlo expression with the same
-            seed draws from that distribution. In the two sequences the letter is also the dimension, A the first
+            draws. A sample is exactly what a Monte Carlo expression with the same seed and scheme draws from that
+            distribution. In the two sequences the letter is also the dimension, A the first
             and P the sixteenth, so that the samples of several distributions together fill the space of their
             probabilities evenly. No correlation is imposed between distributions.</p>
           <p>The table sets each statistic of the draws (the mean, the SD with n − 1, the ends and the percentiles,
@@ -669,6 +669,6 @@
       kvot-info                 the (i) next to each setting and its panel
   -->
   <script src="./resources/js/kvot-info.js?v=20261004a"></script>
-  <script type="module" src="./resources/js/distributions/ui.js?v=20261124"></script>
+  <script type="module" src="./resources/js/distributions/ui.js?v=20261209"></script>
 </body>
 </html>

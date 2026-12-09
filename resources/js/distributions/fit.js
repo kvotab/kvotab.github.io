@@ -52,7 +52,7 @@ export const CRITERIA = [
 
 /** '' or why a family cannot be fitted to this sample. */
 export function whyNot(fam, s, opts = {}) {
-  if (!fam.fit) return 'is not fitted';
+  if (!fam.fit) return fam.notFitted ? `is not fitted: ${fam.notFitted}` : 'is not fitted';
   if (s.n < FIT_MIN_SAMPLE) return `needs at least ${FIT_MIN_SAMPLE} values`;
   if (!s.distinct) return 'needs values that differ';
   const reason = fam.fit.applicable ? fam.fit.applicable(s, opts) : '';
@@ -61,24 +61,17 @@ export function whyNot(fam, s, opts = {}) {
 
 /** The families of a kind ('continuous' or 'discrete') that can be fitted at all. */
 export function fittable(kind) {
-  return FAMILIES.filter((f) => f.kind === kind && f.fit && !(f.fit.applicable && /is not fitted/.test(f.fit.applicable({}) || '')));
+  return FAMILIES.filter((f) => f.kind === kind && f.fit);
 }
 
 /* ---- one fit --------------------------------------------------------------------------- */
 
 function normalise(out) {
-  if (out == null) return { why: 'could not be fitted to this sample' };
-  if (typeof out !== 'object') return { why: 'could not be fitted to this sample' };
-  if ('params' in out || 'why' in out) {
-    if (!out.params) return { why: out.why || 'could not be fitted to this sample' };
-    return out;
-  }
-  return { params: out };
+  if (!out || typeof out !== 'object') return { why: 'could not be fitted to this sample' };
+  if (!('params' in out || 'why' in out)) return { params: out };
+  return out.params ? out : { why: out.why || 'could not be fitted to this sample' };
 }
 
-/* The method of moments for a family that has no formula for it: the
-   parameters whose mean and variance (and skewness, for three) are the
-   sample's, by Nelder-Mead on the family's free parameters. */
 /* A family's first k moments: its closed forms where it has them (they are
    what makes a search over parameters affordable), its numerical
    statistics where it does not. */
@@ -94,6 +87,9 @@ function momentsOf(fam, p, k) {
   return out;
 }
 
+/* The method of moments for a family that has no formula for it: the
+   parameters whose mean and variance (and skewness, for three) are the
+   sample's, by Nelder-Mead on the family's free parameters. */
 function genericMom(fam, s) {
   if (!fam.free) return null;
   const k = fam.free.keys.length;
@@ -210,6 +206,28 @@ export function fitFamily(fam, s, method, opts = {}) {
 
 /* ---- scores ------------------------------------------------------------------------------ */
 
+/**
+ * Kolmogorov-Smirnov's D of sorted values against D: the largest gap
+ * between their empirical CDF and its CDF. For a discrete distribution the
+ * CDF is taken at each distinct value, below it and at it.
+ */
+export function ksDistance(D, sorted) {
+  const n = sorted.length;
+  let d = 0;
+  if (D.kind === 'discrete') {
+    for (let i = 0; i < n;) {
+      let j = i;
+      while (j < n && sorted[j] === sorted[i]) j++;
+      const F = D.cdf(sorted[i]);
+      d = Math.max(d, Math.abs(i / n - (F - D.pdf(sorted[i]))), Math.abs(j / n - F));
+      i = j;
+    }
+  } else {
+    for (let i = 0; i < n; i++) { const F = D.cdf(sorted[i]); d = Math.max(d, (i + 1) / n - F, F - i / n); }
+  }
+  return d;
+}
+
 /** Kolmogorov's limiting distribution with Stephens' correction for n. */
 export function ksPValue(d, n) {
   const sq = Math.sqrt(n);
@@ -289,17 +307,7 @@ export function scoreFit(D, s, k, { edges = false } = {}) {
 /* D against a step CDF, and Pearson's chi-square over cells of expected count >= 5. */
 function discreteTests(D, s, k) {
   const n = s.n;
-  const [values, counts] = tally(s.x);
-  let d = 0;
-  let cum = 0;
-  for (let i = 0; i < values.length; i++) {
-    const v = values[i];
-    const F = D.cdf(v);
-    const below = F - D.pdf(v);   // P(X < v)
-    d = Math.max(d, Math.abs(cum / n - below));
-    cum += counts[i];
-    d = Math.max(d, Math.abs(cum / n - F));
-  }
+  const d = ksDistance(D, s.x);
   /* Cells cut at the fitted distribution's own quantiles, each value whole,
      merged until every expected count is at least five: as many cells as
      the data allow, however wide the support. */
@@ -315,6 +323,7 @@ function discreteTests(D, s, k) {
     }
     /* cells (-inf, c1], (c1, c2], ..., (c_last, inf) */
     const edges = [...cuts, Infinity];
+    const [values, counts] = tally(s.x);
     const cells = [];
     let prevF = 0;
     let j = 0;

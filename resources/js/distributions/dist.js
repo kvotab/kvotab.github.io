@@ -386,7 +386,6 @@ export function makeDistribution(spec) {
   D.atoms = (eps = 1e-15) => atomsOf(D, base, eps);
   let cache = null;
   D.stats = () => (cache || (cache = statistics(D, base)));
-  D.sample = (n, rng, lhs = false) => sampleOf(D, n, rng, lhs);
   return D;
 }
 
@@ -399,8 +398,6 @@ function atomsOf(D, base, eps) {
   if (D.kind !== 'discrete') return null;
   let a = Number.isFinite(D.support[0]) ? D.support[0] : D.quantile(eps / 2);
   let b = Number.isFinite(D.support[1]) ? D.support[1] : D.isf(eps / 2);
-  if (!Number.isFinite(a)) a = D.quantile(eps / 2);
-  if (!Number.isFinite(b)) b = D.isf(eps / 2);
   if (b - a > MAX_ATOMS) {
     a = D.quantile(eps / 2);
     b = D.isf(eps / 2);
@@ -432,14 +429,13 @@ function missingMoment(support, tails, k, odd) {
 function closedValue(base, name) {
   if (base.truncated) return undefined;
   const f = base.closed[name];
-  if (!f) return undefined;
-  const v = f();
-  return v === undefined ? undefined : v;
+  return f ? f() : undefined;
 }
 
 function statistics(D, base) {
   const s = {};
-  const { support, tails } = { support: D.support, tails: base.tails || { left: Infinity, right: Infinity } };
+  const support = D.support;
+  const tails = base.tails || { left: Infinity, right: Infinity };
   /* median, quartiles, the percentiles shown */
   s.median = closedValue(base, 'median');
   if (s.median === undefined) s.median = D.quantile(0.5);
@@ -457,7 +453,7 @@ function statistics(D, base) {
   const positive = support[0] >= 0;
   const needNumeric = Object.values(want).some((v) => v === undefined) || (positive && lm === undefined);
   let num = null;
-  if (needNumeric) num = D.kind === 'discrete' ? discreteNumeric(D, support, tails) : continuousNumeric(D, support, tails, s.median, base.breaks);
+  if (needNumeric) num = D.kind === 'discrete' ? discreteNumeric(D) : continuousNumeric(D, support, tails, s.median, base.breaks);
   const pick = (name) => (want[name] !== undefined ? want[name] : num ? num[name] : NaN);
   s.mean = pick('mean');
   s.variance = pick('variance');
@@ -594,32 +590,4 @@ function medianAbsoluteDeviation(D, m) {
   let hi = Math.max(D.quantile(0.75) - m, m - D.quantile(0.25), 1e-300);
   for (let i = 0; i < 200 && g(hi) < 0; i++) hi *= 2;
   return brentRoot(g, 0, hi);
-}
-
-/* ---- sampling -------------------------------------------------------------------------------- */
-
-/**
- * n draws by inverse transform from rng() (uniform on (0, 1)); with lhs,
- * one draw from each of n equal-probability strata, in random order.
- */
-function sampleOf(D, n, rng, lhs) {
-  const out = new Float64Array(n);
-  /* a kernel density draws from its table of quantiles, which is exact to
-     far below its bandwidth and needs no root finding per draw */
-  const at = D.fastAt ? (u, uc) => D.fastAt(u <= 0.5 ? u : 1 - uc) : D.at;
-  if (lhs) {
-    const order = Array.from({ length: n }, (_, i) => i);
-    for (let i = n - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); const t = order[i]; order[i] = order[j]; order[j] = t; }
-    for (let i = 0; i < n; i++) {
-      const k = order[i];
-      const r = rng();
-      out[i] = at((k + r) / n, (n - k - r) / n);
-    }
-    return out;
-  }
-  for (let i = 0; i < n; i++) {
-    const u = rng();
-    out[i] = at(u, 1 - u);
-  }
-  return out;
 }

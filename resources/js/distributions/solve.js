@@ -17,6 +17,11 @@ import { fixedKeys } from './families.js';
 import { propertyById } from './kit.js';
 import { nelderMead, newtonSystem } from './numeric.js';
 
+/* The properties that say where a distribution lies, and of them the ones
+   a shift moves by its own amount (a geometric mean is not one). */
+const WHERE = ['mean', 'median', 'mode', 'q', 'gm'];
+const MOVED_BY_SHIFT = ['mean', 'median', 'mode', 'q'];
+
 /**
  * A property of a distribution: closed forms first, the evaluated statistics
  * after. D is the distribution with the shift; params are the family's
@@ -54,6 +59,12 @@ export function rowLabel(row) {
   return p ? `the ${p.label.toLowerCase()}` : row.prop;
 }
 
+/** The same, to begin a sentence. */
+function rowLabelCapital(row) {
+  const label = rowLabel(row);
+  return label[0].toUpperCase() + label.slice(1);
+}
+
 /**
  * The parameters of the member of fam whose properties are the rows'.
  *
@@ -72,16 +83,16 @@ export function solveKnown(fam, rows, p0, shift = 0) {
     if (!Number.isFinite(row.value)) throw new Error(`Give a value for ${rowLabel(row)}.`);
     if (row.prop === 'q' && !(row.p > 0 && row.p < 100)) throw new Error('A percentile must be between 0 and 100.');
     const prop = propertyById(row.prop);
-    if (prop && prop.domain === 'pos' && !(row.value > 0)) throw new Error(`${rowLabel(row)[0].toUpperCase()}${rowLabel(row).slice(1)} must be above zero.`);
+    if (prop && prop.domain === 'pos' && !(row.value > 0)) throw new Error(`${rowLabelCapital(row)} must be above zero.`);
     if (prop && prop.domain === 'gt1' && !(row.value > 1)) throw new Error('The geometric SD must be above 1.');
     const key = row.prop === 'q' ? `q${row.p}` : row.prop;
-    if (seen.has(key)) throw new Error(`${rowLabel(row)[0].toUpperCase()}${rowLabel(row).slice(1)} is given twice.`);
+    if (seen.has(key)) throw new Error(`${rowLabelCapital(row)} is given twice.`);
     seen.add(key);
   }
   /* The scale a miss is measured against: the value itself, or for a value
      at zero the spread the other values imply. */
   const spread = (() => {
-    const loc = rows.filter((r) => ['mean', 'median', 'mode', 'q', 'gm'].includes(r.prop)).map((r) => r.value);
+    const loc = rows.filter((r) => WHERE.includes(r.prop)).map((r) => r.value);
     const sd = rows.find((r) => r.prop === 'sd');
     const v = rows.find((r) => r.prop === 'var');
     if (sd) return sd.value;
@@ -117,8 +128,7 @@ export function solveKnown(fam, rows, p0, shift = 0) {
     } catch (e) { /* not a start */ }
   };
   /* the starts are placed by the values before the shift */
-  const LOCATIONS = ['mean', 'median', 'mode', 'q'];
-  const unshifted = shift ? rows.map((r) => (LOCATIONS.includes(r.prop) ? { ...r, value: r.value - shift } : r)) : rows;
+  const unshifted = shift ? rows.map((r) => (MOVED_BY_SHIFT.includes(r.prop) ? { ...r, value: r.value - shift } : r)) : rows;
   if (p0) add(p0);
   add(fam.defaults);
   add(scaledDefaults(fam, unshifted));
@@ -152,7 +162,7 @@ function rangeStarts(fam, rows) {
   const keys = fam.params.map((p) => p.key);
   if (!keys.includes('a') || !keys.includes('b')) return [];
   const logShape = fam.support(fam.defaults)[0] >= 0 && /^log/.test(fam.id);
-  const where = rows.filter((r) => ['mean', 'median', 'mode', 'q', 'gm'].includes(r.prop)).map((r) => r.value);
+  const where = rows.filter((r) => WHERE.includes(r.prop)).map((r) => r.value);
   if (!where.length || (logShape && where.some((v) => !(v > 0)))) return [];
   const tx = logShape ? Math.log : (v) => v;
   const back = logShape ? Math.exp : (v) => v;
@@ -178,7 +188,7 @@ function rangeStarts(fam, rows) {
 /* The defaults moved to where the values are: a start nearer than the
    defaults when the values are far from them. */
 function scaledDefaults(fam, rows) {
-  const loc = rows.find((r) => ['mean', 'median', 'mode', 'q', 'gm'].includes(r.prop));
+  const loc = rows.find((r) => WHERE.includes(r.prop));
   const out = { ...fam.defaults };
   if (!loc) return out;
   for (const def of fam.params) {

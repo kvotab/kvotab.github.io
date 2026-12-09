@@ -24,13 +24,7 @@
   font-size: 13px;
   color: var(--text-primary);
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .ds {
-    --ds-c1: #3987e5; --ds-c2: #d95926; --ds-c3: #199e70; --ds-c4: #c98500;
-    --ds-c5: #d55181; --ds-c6: #008300; --ds-c7: #9085e9; --ds-c8: #e66767;
-    --ds-data: #8d97a3;
-  }
-}
+/* the page's head sets data-theme before the first paint, from the visitor's choice or the system's */
 :root[data-theme="dark"] .ds {
   --ds-c1: #3987e5; --ds-c2: #d95926; --ds-c3: #199e70; --ds-c4: #c98500;
   --ds-c5: #d55181; --ds-c6: #008300; --ds-c7: #9085e9; --ds-c8: #e66767;
@@ -265,8 +259,6 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
 .ds-spacer { flex: 1 1 auto; }
 .ds-empty { margin: 0; padding: 24px 4px 40px; color: var(--text-muted); font-size: 12px; }
 .ds-empty[hidden] { display: none; }
-.ds-h3 { margin: 18px 0 8px; font: 700 1rem var(--font-sans); color: var(--text-primary); display: flex; align-items: center; gap: 8px; }
-.ds-h3 .ds-spacer + .kvot-info-slot { margin-left: auto; }
 
 /* ---- charts ------------------------------------------------------------------------ */
 .ds-plot { width: 100%; height: 400px; margin: 0 0 6px; }
@@ -278,7 +270,7 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
 .ds-strip:empty { display: none; }
 /* the numbers under the chart: a row for each shown distribution, one for its draws below it */
 .ds-below th:first-child, .ds-below td:first-child { min-width: 12em; }
-.ds-below td:first-child .ds-key { margin-right: 6px; }
+.ds-table td .ds-key { margin-right: 6px; }
 .ds-below tr.active td { font-weight: 700; }
 .ds-below tr.ds-below-draws td { color: var(--text-secondary); }
 .ds-below tr.ds-below-draws td:first-child { padding-left: 18px; font-size: 11.5px; }
@@ -327,7 +319,6 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
 .ds-fit-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px 22px; align-items: start; }
 .ds-card { border: 1px solid var(--border-color); border-radius: 9px; background: var(--bg-surface); padding: 10px 12px 12px; min-width: 0; }
 .ds-card > .ds-card-head { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font: 700 0.95rem var(--font-sans); color: var(--text-primary); }
-.ds-card > .ds-card-head .ds-spacer { flex: 1 1 auto; }
 .ds-card-sub { margin: 0 0 8px; font-size: 11.5px; line-height: 1.5; color: var(--text-secondary); }
 .ds-drop { position: relative; }
 .ds-drop.dragover textarea { border-color: var(--color-kvot-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-kvot-accent) 20%, transparent); }
@@ -357,8 +348,6 @@ details.ds-sub[open] > summary.ds-sub-title::before { transform: rotate(90deg); 
 .ds-calc .ds-inline input.num { width: 7.5em; padding: 3px 5px; border: 1px solid var(--input-border); border-radius: 4px; background: var(--input-bg); color: var(--input-text); font: 12.5px var(--font-mono); }
 .ds-calc .ds-inline input.wide { width: 100%; flex: 1 1 14em; }
 .ds-calc .ds-inline select { padding: 3px 5px; border: 1px solid var(--input-border); border-radius: 4px; background: var(--input-bg); color: var(--input-text); font-size: 12px; max-width: 100%; }
-.ds-preview { margin: 6px 0 0; padding: 6px 8px; border-radius: 6px; background: var(--bg-primary); border: 1px solid var(--border-color); font: 11.5px/1.5 var(--font-mono); color: var(--text-secondary); white-space: pre-wrap; word-break: break-all; max-height: 7.5em; overflow: auto; }
-.ds-preview:empty { display: none; }
 
 /* ---- help ----------------------------------------------------------------------------------- */
 .ds-help { max-width: 62rem; font-size: 13px; line-height: 1.6; color: var(--text-primary); }

@@ -16,12 +16,12 @@
 
 import {
   EULER, LN2, LN10, LN_SQRT_2PI, LN_2PI,
-  normPdf, normLogPdf, normCdf, normSf, normLogCdf, normLogSf, normQuantile, normIsf,
+  normLogPdf, normCdf, normSf, normLogCdf, normLogSf, normQuantile, normIsf,
   erf, erfc, lgamma, digamma, trigamma, lbeta, gammaFn,
   logDpoisRaw, gammaInc, gammaIncInv, betaInc, betaIncInv, log1mexp, log1pexp,
 } from './special.js';
 import { brentRoot, nelderMead, newtonSystem } from './numeric.js';
-import { field, locationScale, logOf, centralZ, logistic, logit, describeSample } from './kit.js';
+import { field, direct, locationScale, logOf, centralZ, logistic, logit, describeSample } from './kit.js';
 import { triangleMle, triangleMom, logTriangleMom, logUniformMom, solveShape } from './shapes.js';
 
 const R = String.raw;
@@ -30,8 +30,10 @@ const Z95 = 1.6448536269514722;
 const SQRT2 = Math.SQRT2;
 
 const sq = (v) => v * v;
-/* A value that must be finite and positive, or an error for the user. */
+/* A condition the values must meet, or an error for the user. */
 function need(cond, message) { if (!cond) throw new Error(message); }
+/* Whether a family on positive values can be fitted to the sample: '' or why not. */
+const positiveOnly = (s) => (s.positive ? '' : 'needs every value above zero');
 
 /* ======================================================================
    Normal
@@ -60,8 +62,7 @@ export const normal = locationScale({
   params: [field('mu', 'Mean μ', 'real'), field('sigma', 'Standard deviation σ', 'pos')],
   defaults: { mu: 0, sigma: 1 },
   parameterisations: [
-    { id: 'mu-sigma', label: 'Mean μ and SD σ', fields: [field('mu', 'Mean μ', 'real'), field('sigma', 'SD σ', 'pos')],
-      to: (v) => ({ mu: v.mu, sigma: v.sigma }), from: (p) => ({ mu: p.mu, sigma: p.sigma }) },
+    direct('mu-sigma', 'Mean μ and SD σ', [field('mu', 'Mean μ', 'real'), field('sigma', 'SD σ', 'pos')]),
     { id: 'mean-var', label: 'Mean and variance', fields: [field('mean', 'Mean', 'real'), field('var', 'Variance σ²', 'pos')],
       to: (v) => ({ mu: v.mean, sigma: Math.sqrt(v.var) }), from: (p) => ({ mean: p.mu, var: p.sigma * p.sigma }) },
     { id: 'mean-cv', label: 'Mean and CV', fields: [field('mean', 'Mean', 'real'), field('cv', 'Coefficient of variation', 'pos')],
@@ -100,8 +101,7 @@ export const lognormal = logOf(normal, {
   kurtosis: (p) => { const s2 = p.sigma * p.sigma; return Math.exp(4 * s2) + 2 * Math.exp(3 * s2) + 3 * Math.exp(2 * s2) - 6; },
   mode: (p) => Math.exp(p.mu - p.sigma * p.sigma),
   parameterisations: [
-    { id: 'mu-sigma', label: 'μ and σ of ln X', fields: [field('mu', 'μ (mean of ln X)', 'real'), field('sigma', 'σ (SD of ln X)', 'pos')],
-      to: (v) => ({ mu: v.mu, sigma: v.sigma }), from: (p) => ({ mu: p.mu, sigma: p.sigma }) },
+    direct('mu-sigma', 'μ and σ of ln X', [field('mu', 'μ (mean of ln X)', 'real'), field('sigma', 'σ (SD of ln X)', 'pos')]),
     { id: 'log10', label: 'Mean and SD of log₁₀ X', fields: [field('m10', 'Mean of log₁₀ X', 'real'), field('s10', 'SD of log₁₀ X', 'pos')],
       to: (v) => ({ mu: v.m10 * LN10, sigma: v.s10 * LN10 }), from: (p) => ({ m10: p.mu / LN10, s10: p.sigma / LN10 }) },
     { id: 'gm-gsd', label: 'Geometric mean and GSD', fields: [field('gm', 'Geometric mean (median)', 'pos'), field('gsd', 'Geometric SD', 'gt1')],
@@ -121,7 +121,7 @@ export const lognormal = logOf(normal, {
   free: { keys: ['mu', 'sigma'], to: (p) => [p.mu, Math.log(p.sigma)], from: (z) => ({ mu: z[0], sigma: Math.exp(z[1]) }) },
   fit: {
     k: 2,
-    applicable: (s) => (s.positive ? '' : 'needs every value above zero'),
+    applicable: positiveOnly,
     mle: (s) => ({ mu: s.meanLog, sigma: s.sdLog }),
     mom: (s) => { const s2 = Math.log1p(s.var / (s.mean * s.mean)); return { mu: Math.log(s.mean) - s2 / 2, sigma: Math.sqrt(s2) }; },
   },
@@ -158,8 +158,7 @@ export const uniform = {
   modeText: () => 'any value from a to b',
   median: (p) => (p.a + p.b) / 2,
   parameterisations: [
-    { id: 'a-b', label: 'Minimum and maximum', fields: [field('a', 'Minimum a', 'real'), field('b', 'Maximum b', 'real')],
-      to: (v) => ({ a: v.a, b: v.b }), from: (p) => ({ a: p.a, b: p.b }) },
+    direct('a-b', 'Minimum and maximum', [field('a', 'Minimum a', 'real'), field('b', 'Maximum b', 'real')]),
     { id: 'mean-half', label: 'Mean and half-width', fields: [field('mean', 'Mean', 'real'), field('half', 'Half-width', 'pos')],
       to: (v) => ({ a: v.mean - v.half, b: v.mean + v.half }), from: (p) => ({ mean: (p.a + p.b) / 2, half: (p.b - p.a) / 2 }) },
     { id: 'mean-sd', label: 'Mean and SD', fields: [field('mean', 'Mean', 'real'), field('sd', 'Standard deviation', 'pos')],
@@ -192,15 +191,14 @@ export const loguniform = logOf(uniform, {
   mean: (p) => (p.b - p.a) / Math.log1p((p.b - p.a) / p.a),
   mode: (p) => p.a,
   parameterisations: [
-    { id: 'a-b', label: 'Minimum and maximum', fields: [field('a', 'Minimum a', 'pos'), field('b', 'Maximum b', 'pos')],
-      to: (v) => ({ a: v.a, b: v.b }), from: (p) => ({ a: p.a, b: p.b }) },
+    direct('a-b', 'Minimum and maximum', [field('a', 'Minimum a', 'pos'), field('b', 'Maximum b', 'pos')]),
     { id: 'log10', label: 'log₁₀ of minimum and maximum', fields: [field('la', 'log₁₀ minimum', 'real'), field('lb', 'log₁₀ maximum', 'real')],
       to: (v) => ({ a: Math.pow(10, v.la), b: Math.pow(10, v.lb) }), from: (p) => ({ la: Math.log10(p.a), lb: Math.log10(p.b) }) },
   ],
   free: { keys: ['a', 'b'], to: (p) => [Math.log(p.a), Math.log(Math.log(p.b) - Math.log(p.a))], from: (z) => ({ a: Math.exp(z[0]), b: Math.exp(z[0] + Math.exp(z[1])) }) },
   fit: {
     k: 2, regular: false,
-    applicable: (s) => (s.positive ? '' : 'needs every value above zero'),
+    applicable: positiveOnly,
     mle: (s) => (s.positive ? { params: { a: s.min, b: s.max }, edges: true } : null),
     mom: (s) => { const got = logUniformMom(s); return got ? { a: got.min, b: got.max } : null; },
   },
@@ -227,6 +225,21 @@ const triFree = {
   to: (p) => { const r = Math.min(1 - 1e-12, Math.max(1e-12, (p.c - p.a) / (p.b - p.a))); return [p.a, Math.log(p.b - p.a), logit(r)]; },
   from: (z) => { const w = Math.exp(z[1]); return { a: z[0], c: z[0] + w * logistic(z[2]), b: z[0] + w }; },
 };
+
+/** A triangle shape fitted by moments (shapes.js), or null: `note` when the sample is beyond its reach. */
+const peakFit = (g, note) => (g ? { params: { a: g.min, c: g.mode, b: g.max }, note: g.clamped ? note : '' } : null);
+
+/**
+ * The triangle on ln X of largest likelihood, carried back to X. A mode on a
+ * value is that value itself, not exp of its logarithm, and a hair under it
+ * when the double triangle wants it there.
+ */
+function logTriangleMle(s, double) {
+  const g = triangleMle(Float64Array.from(s.x, Math.log), double);
+  let mode = g.at < 0 ? Math.exp(g.min) : g.at >= s.n ? Math.exp(g.max) : s.x[g.at];
+  if (g.below) mode -= Math.abs(mode) * Number.EPSILON;
+  return { a: Math.exp(g.min), c: mode, b: Math.exp(g.max) };
+}
 
 export const triangular = {
   id: 'triangular', label: 'Triangular', kind: 'continuous', group: 'Bounded',
@@ -284,17 +297,13 @@ export const triangular = {
   mode: (p) => p.c,
   median: (p) => (p.c >= (p.a + p.b) / 2 ? p.a + Math.sqrt((p.b - p.a) * (p.c - p.a) / 2) : p.b - Math.sqrt((p.b - p.a) * (p.b - p.c) / 2)),
   parameterisations: [
-    { id: 'a-c-b', label: 'Minimum, mode and maximum', fields: triFields(),
-      to: (v) => ({ a: v.a, c: v.c, b: v.b }), from: (p) => ({ a: p.a, c: p.c, b: p.b }) },
+    direct('a-c-b', 'Minimum, mode and maximum', triFields()),
   ],
   free: triFree,
   fit: {
     k: 3, regular: false,
     mle: (s) => { const g = triangleMle(s.x, false); return { a: g.min, c: g.mode, b: g.max }; },
-    mom: (s) => {
-      const g = triangleMom(s, false);
-      return { params: { a: g.min, c: g.mode, b: g.max }, note: g.clamped ? 'the sample is more skewed than a triangle can be; this is the most skewed one' : '' };
-    },
+    mom: (s) => peakFit(triangleMom(s, false), 'the sample is more skewed than a triangle can be; this is the most skewed one'),
   },
   tex: {
     pdf: R`f(x)=\begin{cases}\frac{2(x-a)}{(b-a)(c-a)} & a\le x<c\\[2pt] \frac{2(b-x)}{(b-a)(b-c)} & c\le x\le b\end{cases}`,
@@ -313,8 +322,7 @@ export const logtriangular = logOf(triangular, {
   /* Of X itself: e^(a'+1) while the rise in ln x reaches that far, else c. */
   mode: (p) => Math.exp(Math.min(Math.log(p.a) + 1, Math.log(p.c))),
   parameterisations: [
-    { id: 'a-c-b', label: 'Minimum, mode (of ln X) and maximum', fields: [field('a', 'Minimum a', 'pos'), field('c', 'Mode c (of ln X)', 'pos'), field('b', 'Maximum b', 'pos')],
-      to: (v) => ({ a: v.a, c: v.c, b: v.b }), from: (p) => ({ a: p.a, c: p.c, b: p.b }) },
+    direct('a-c-b', 'Minimum, mode (of ln X) and maximum', [field('a', 'Minimum a', 'pos'), field('c', 'Mode c (of ln X)', 'pos'), field('b', 'Maximum b', 'pos')]),
   ],
   free: {
     keys: ['a', 'c', 'b'],
@@ -323,17 +331,9 @@ export const logtriangular = logOf(triangular, {
   },
   fit: {
     k: 3, regular: false,
-    applicable: (s) => (s.positive ? '' : 'needs every value above zero'),
-    mle: (s) => {
-      const g = triangleMle(Float64Array.from(s.x, Math.log), false);
-      const mode = g.at < 0 ? Math.exp(g.min) : g.at >= s.n ? Math.exp(g.max) : s.x[g.at];
-      return { a: Math.exp(g.min), c: mode, b: Math.exp(g.max) };
-    },
-    mom: (s) => {
-      const g = logTriangleMom(s, false);
-      if (!g) return null;
-      return { params: { a: g.min, c: g.mode, b: g.max }, note: g.clamped ? 'no log-triangle has both the sample’s spread and its skewness; this is the nearest' : '' };
-    },
+    applicable: positiveOnly,
+    mle: (s) => logTriangleMle(s, false),
+    mom: (s) => peakFit(logTriangleMom(s, false), 'no log-triangle has both the sample’s spread and its skewness; this is the nearest'),
   },
   tex: {
     pdf: R`f(x)=\frac{g(\ln x)}{x},\ g=\text{triangular on }[\ln a,\ln b]\text{ with mode }\ln c`,
@@ -389,17 +389,13 @@ export const dtriangular = {
   median: (p) => p.c,
   breaks: () => [0.5],
   parameterisations: [
-    { id: 'a-c-b', label: 'Minimum, mode and maximum', fields: triFields(),
-      to: (v) => ({ a: v.a, c: v.c, b: v.b }), from: (p) => ({ a: p.a, c: p.c, b: p.b }) },
+    direct('a-c-b', 'Minimum, mode and maximum', triFields()),
   ],
   free: triFree,
   fit: {
     k: 3, regular: false,
     mle: (s) => { const g = triangleMle(s.x, true); return { a: g.min, c: g.mode, b: g.max }; },
-    mom: (s) => {
-      const g = triangleMom(s, true);
-      return { params: { a: g.min, c: g.mode, b: g.max }, note: g.clamped ? 'the sample is more skewed than this shape can be; this is the most skewed one' : '' };
-    },
+    mom: (s) => peakFit(triangleMom(s, true), 'the sample is more skewed than this shape can be; this is the most skewed one'),
   },
   tex: {
     pdf: R`f(x)=\begin{cases}\frac{x-a}{(c-a)^2} & a\le x\le c\\[2pt] \frac{b-x}{(b-c)^2} & c<x\le b\end{cases}`,
@@ -425,24 +421,14 @@ export const logdtriangular = logOf(dtriangular, {
     return f2 > f1 ? p.c : x1;
   },
   parameterisations: [
-    { id: 'a-c-b', label: 'Minimum, mode (of ln X) and maximum', fields: [field('a', 'Minimum a', 'pos'), field('c', 'Mode c (of ln X)', 'pos'), field('b', 'Maximum b', 'pos')],
-      to: (v) => ({ a: v.a, c: v.c, b: v.b }), from: (p) => ({ a: p.a, c: p.c, b: p.b }) },
+    direct('a-c-b', 'Minimum, mode (of ln X) and maximum', [field('a', 'Minimum a', 'pos'), field('c', 'Mode c (of ln X)', 'pos'), field('b', 'Maximum b', 'pos')]),
   ],
   free: logtriangular.free,
   fit: {
     k: 3, regular: false,
-    applicable: (s) => (s.positive ? '' : 'needs every value above zero'),
-    mle: (s) => {
-      const g = triangleMle(Float64Array.from(s.x, Math.log), true);
-      let mode = g.at < 0 ? Math.exp(g.min) : g.at >= s.n ? Math.exp(g.max) : s.x[g.at];
-      if (g.below && g.at >= 0 && g.at < s.n) mode = mode - Math.abs(mode) * Number.EPSILON;
-      return { a: Math.exp(g.min), c: mode, b: Math.exp(g.max) };
-    },
-    mom: (s) => {
-      const g = logTriangleMom(s, true);
-      if (!g) return null;
-      return { params: { a: g.min, c: g.mode, b: g.max }, note: g.clamped ? 'no shape of this kind has both the sample’s spread and its skewness; this is the nearest' : '' };
-    },
+    applicable: positiveOnly,
+    mle: (s) => logTriangleMle(s, true),
+    mom: (s) => peakFit(logTriangleMom(s, true), 'no shape of this kind has both the sample’s spread and its skewness; this is the nearest'),
   },
   tex: {
     pdf: R`f(x)=\frac{g(\ln x)}{x},\ g=\text{double-triangular on }[\ln a,\ln b]\text{ with mode }\ln c`,
@@ -511,8 +497,7 @@ export const beta = {
   mode: (p) => betaParts(p.alpha, p.beta, p.lo, p.hi).mode(),
   modeText: (p) => (p.alpha === 1 && p.beta === 1 ? 'any value between the ends' : p.alpha < 1 && p.beta < 1 ? 'both ends' : ''),
   parameterisations: [
-    { id: 'shapes', label: 'Shapes α and β', fields: [field('alpha', 'Shape α', 'pos'), field('beta', 'Shape β', 'pos'), ...betaBounds()],
-      to: (v) => ({ alpha: v.alpha, beta: v.beta, lo: v.lo, hi: v.hi }), from: (p) => ({ alpha: p.alpha, beta: p.beta, lo: p.lo, hi: p.hi }) },
+    direct('shapes', 'Shapes α and β', [field('alpha', 'Shape α', 'pos'), field('beta', 'Shape β', 'pos'), ...betaBounds()]),
     { id: 'mean-sd', label: 'Mean and SD', fields: [field('mean', 'Mean', 'real'), field('sd', 'Standard deviation', 'pos'), ...betaBounds()],
       to: (v) => {
         need(v.hi > v.lo, 'The upper end must be above the lower end.');
@@ -613,8 +598,7 @@ export const pert = {
   entropy: (p) => pertParts(p).entropy(),
   mode: (p) => p.c,
   parameterisations: [
-    { id: 'a-c-b', label: 'Minimum, mode, maximum (and λ)', fields: [...triFields(), field('lambda', 'Shape λ (4 is the classic PERT)', 'pos')],
-      to: (v) => ({ a: v.a, c: v.c, b: v.b, lambda: v.lambda }), from: (p) => ({ a: p.a, c: p.c, b: p.b, lambda: p.lambda }) },
+    direct('a-c-b', 'Minimum, mode, maximum (and λ)', [...triFields(), field('lambda', 'Shape λ (4 is the classic PERT)', 'pos')]),
   ],
   free: { keys: ['a', 'c', 'b'], to: triFree.to, from: (z, p0) => ({ ...triFree.from(z), lambda: p0 ? p0.lambda : 4 }) },
   fit: {
@@ -695,8 +679,7 @@ export const gamma = {
   mode: (p) => (p.k >= 1 ? (p.k - 1) * p.theta : 0),
   logMoments: (p) => [digamma(p.k) + Math.log(p.theta), trigamma(p.k)],
   parameterisations: [
-    { id: 'shape-scale', label: 'Shape k and scale θ', fields: [field('k', 'Shape k', 'pos'), field('theta', 'Scale θ', 'pos')],
-      to: (v) => ({ k: v.k, theta: v.theta }), from: (p) => ({ k: p.k, theta: p.theta }) },
+    direct('shape-scale', 'Shape k and scale θ', [field('k', 'Shape k', 'pos'), field('theta', 'Scale θ', 'pos')]),
     { id: 'shape-rate', label: 'Shape k and rate β', fields: [field('k', 'Shape k', 'pos'), field('rate', 'Rate β = 1/θ', 'pos')],
       to: (v) => ({ k: v.k, theta: 1 / v.rate }), from: (p) => ({ k: p.k, rate: 1 / p.theta }) },
     { id: 'mean-sd', label: 'Mean and SD', fields: [field('mean', 'Mean', 'pos'), field('sd', 'Standard deviation', 'pos')],
@@ -709,7 +692,7 @@ export const gamma = {
   free: { keys: ['k', 'theta'], to: (p) => [Math.log(p.k), Math.log(p.theta)], from: (z) => ({ k: Math.exp(z[0]), theta: Math.exp(z[1]) }) },
   fit: {
     k: 2,
-    applicable: (s) => (s.positive ? '' : 'needs every value above zero'),
+    applicable: positiveOnly,
     mle: (s) => { const k = gammaShapeFor(Math.log(s.mean) - s.meanLog); return k > 0 ? { k, theta: s.mean / k } : null; },
     mom: (s) => ({ k: s.mean * s.mean / s.var, theta: s.var / s.mean }),
   },
@@ -741,7 +724,7 @@ export const exponential = {
   median: (p) => LN2 / p.lambda,
   logMoments: (p) => [-EULER - Math.log(p.lambda), Math.PI * Math.PI / 6],
   parameterisations: [
-    { id: 'rate', label: 'Rate λ', fields: [field('lambda', 'Rate λ', 'pos')], to: (v) => ({ lambda: v.lambda }), from: (p) => ({ lambda: p.lambda }) },
+    direct('rate', 'Rate λ', [field('lambda', 'Rate λ', 'pos')]),
     { id: 'mean', label: 'Mean (scale)', fields: [field('mean', 'Mean 1/λ', 'pos')], to: (v) => ({ lambda: 1 / v.mean }), from: (p) => ({ mean: 1 / p.lambda }) },
     { id: 'half-life', label: 'Half-life (median)', fields: [field('half', 'Half-life ln 2/λ', 'pos')], to: (v) => ({ lambda: LN2 / v.half }), from: (p) => ({ half: LN2 / p.lambda }) },
   ],
@@ -775,12 +758,12 @@ export const chisquare = {
   mode: (p) => Math.max(p.k - 2, 0),
   logMoments: (p) => [digamma(p.k / 2) + LN2, trigamma(p.k / 2)],
   parameterisations: [
-    { id: 'df', label: 'Degrees of freedom', fields: [field('k', 'Degrees of freedom k', 'pos')], to: (v) => ({ k: v.k }), from: (p) => ({ k: p.k }) },
+    direct('df', 'Degrees of freedom', [field('k', 'Degrees of freedom k', 'pos')]),
   ],
   free: { keys: ['k'], to: (p) => [Math.log(p.k)], from: (z) => ({ k: Math.exp(z[0]) }) },
   fit: {
     k: 1,
-    applicable: (s) => (s.positive ? '' : 'needs every value above zero'),
+    applicable: positiveOnly,
     mle: (s) => {
       const target = s.meanLog - LN2;
       const f = (lk) => digamma(Math.exp(lk) / 2) - target;
@@ -831,15 +814,14 @@ export const weibull = {
   median: (p) => p.lambda * Math.pow(LN2, 1 / p.k),
   logMoments: (p) => [Math.log(p.lambda) - EULER / p.k, Math.PI * Math.PI / (6 * p.k * p.k)],
   parameterisations: [
-    { id: 'shape-scale', label: 'Shape k and scale λ', fields: [field('k', 'Shape k', 'pos'), field('lambda', 'Scale λ', 'pos')],
-      to: (v) => ({ k: v.k, lambda: v.lambda }), from: (p) => ({ k: p.k, lambda: p.lambda }) },
+    direct('shape-scale', 'Shape k and scale λ', [field('k', 'Shape k', 'pos'), field('lambda', 'Scale λ', 'pos')]),
     { id: 'shape-mean', label: 'Shape k and mean', fields: [field('k', 'Shape k', 'pos'), field('mean', 'Mean', 'pos')],
       to: (v) => ({ k: v.k, lambda: v.mean / gammaFn(1 + 1 / v.k) }), from: (p) => ({ k: p.k, mean: p.lambda * gammaFn(1 + 1 / p.k) }) },
   ],
   free: { keys: ['k', 'lambda'], to: (p) => [Math.log(p.k), Math.log(p.lambda)], from: (z) => ({ k: Math.exp(z[0]), lambda: Math.exp(z[1]) }) },
   fit: {
     k: 2,
-    applicable: (s) => (s.positive ? '' : 'needs every value above zero'),
+    applicable: positiveOnly,
     mle: (s) => {
       /* the profile equation in k, on values scaled by the largest so that
          x^k cannot overflow */
@@ -887,8 +869,7 @@ export const logisticFam = locationScale({
   params: [field('mu', 'Location μ', 'real'), field('s', 'Scale s', 'pos')],
   defaults: { mu: 0, s: 1 },
   parameterisations: [
-    { id: 'loc-scale', label: 'Location μ and scale s', fields: [field('mu', 'Location μ', 'real'), field('s', 'Scale s', 'pos')],
-      to: (v) => ({ mu: v.mu, s: v.s }), from: (p) => ({ mu: p.mu, s: p.s }) },
+    direct('loc-scale', 'Location μ and scale s', [field('mu', 'Location μ', 'real'), field('s', 'Scale s', 'pos')]),
     { id: 'mean-sd', label: 'Mean and SD', fields: [field('mean', 'Mean', 'real'), field('sd', 'Standard deviation', 'pos')],
       to: (v) => ({ mu: v.mean, s: v.sd * Math.sqrt(3) / Math.PI }), from: (p) => ({ mean: p.mu, sd: p.s * Math.PI / Math.sqrt(3) }) },
   ],
@@ -949,13 +930,12 @@ export const loglogistic = logOf(logisticFam, {
   mode: (p) => (p.beta > 1 ? p.alpha * Math.pow((p.beta - 1) / (p.beta + 1), 1 / p.beta) : 0),
   tails: (p) => ({ left: Infinity, right: p.beta }),
   parameterisations: [
-    { id: 'scale-shape', label: 'Scale α and shape β', fields: [field('alpha', 'Scale α (the median)', 'pos'), field('beta', 'Shape β', 'pos')],
-      to: (v) => ({ alpha: v.alpha, beta: v.beta }), from: (p) => ({ alpha: p.alpha, beta: p.beta }) },
+    direct('scale-shape', 'Scale α and shape β', [field('alpha', 'Scale α (the median)', 'pos'), field('beta', 'Shape β', 'pos')]),
   ],
   free: { keys: ['alpha', 'beta'], to: (p) => [Math.log(p.alpha), Math.log(p.beta)], from: (z) => ({ alpha: Math.exp(z[0]), beta: Math.exp(z[1]) }) },
   fit: {
     k: 2,
-    applicable: (s) => (s.positive ? '' : 'needs every value above zero'),
+    applicable: positiveOnly,
     /* CV² + 1 = tan(b)/b with b = π/β < π/2, then the scale from the mean */
     mom: (s) => {
       const cv2 = s.var / (s.mean * s.mean);
@@ -977,8 +957,7 @@ export const laplace = locationScale({
   params: [field('mu', 'Location μ', 'real'), field('b', 'Scale b', 'pos')],
   defaults: { mu: 0, b: 1 },
   parameterisations: [
-    { id: 'loc-scale', label: 'Location μ and scale b', fields: [field('mu', 'Location μ', 'real'), field('b', 'Scale b', 'pos')],
-      to: (v) => ({ mu: v.mu, b: v.b }), from: (p) => ({ mu: p.mu, b: p.b }) },
+    direct('loc-scale', 'Location μ and scale b', [field('mu', 'Location μ', 'real'), field('b', 'Scale b', 'pos')]),
     { id: 'mean-sd', label: 'Mean and SD', fields: [field('mean', 'Mean', 'real'), field('sd', 'Standard deviation', 'pos')],
       to: (v) => ({ mu: v.mean, b: v.sd / SQRT2 }), from: (p) => ({ mean: p.mu, sd: p.b * SQRT2 }) },
   ],
@@ -1013,8 +992,7 @@ export const cauchy = locationScale({
   params: [field('x0', 'Location x₀ (median)', 'real'), field('gamma', 'Scale γ (half the IQR)', 'pos')],
   defaults: { x0: 0, gamma: 1 },
   parameterisations: [
-    { id: 'loc-scale', label: 'Location x₀ and scale γ', fields: [field('x0', 'Location x₀ (median)', 'real'), field('gamma', 'Scale γ', 'pos')],
-      to: (v) => ({ x0: v.x0, gamma: v.gamma }), from: (p) => ({ x0: p.x0, gamma: p.gamma }) },
+    direct('loc-scale', 'Location x₀ and scale γ', [field('x0', 'Location x₀ (median)', 'real'), field('gamma', 'Scale γ', 'pos')]),
     { id: 'median-q3', label: 'Median and upper quartile', fields: [field('x0', 'Median', 'real'), field('q3', 'Upper quartile (P75)', 'real')],
       to: (v) => { need(v.q3 > v.x0, 'The upper quartile must be above the median.'); return { x0: v.x0, gamma: v.q3 - v.x0 }; }, from: (p) => ({ x0: p.x0, q3: p.x0 + p.gamma }) },
   ],
@@ -1078,7 +1056,7 @@ export const gumbel = locationScale({
   params: gumbelParams(),
   defaults: { mu: 0, beta: 1 },
   parameterisations: [
-    { id: 'loc-scale', label: 'Location μ and scale β', fields: gumbelParams(), to: (v) => ({ mu: v.mu, beta: v.beta }), from: (p) => ({ mu: p.mu, beta: p.beta }) },
+    direct('loc-scale', 'Location μ and scale β', gumbelParams()),
     { id: 'mean-sd', label: 'Mean and SD', fields: [field('mean', 'Mean', 'real'), field('sd', 'Standard deviation', 'pos')],
       to: (v) => { const b = v.sd * Math.sqrt(6) / Math.PI; return { mu: v.mean - EULER * b, beta: b }; }, from: (p) => ({ mean: p.mu + EULER * p.beta, sd: p.beta * Math.PI / Math.sqrt(6) }) },
   ],
@@ -1107,7 +1085,7 @@ export const gumbelmin = locationScale({
   params: gumbelParams(),
   defaults: { mu: 0, beta: 1 },
   parameterisations: [
-    { id: 'loc-scale', label: 'Location μ and scale β', fields: gumbelParams(), to: (v) => ({ mu: v.mu, beta: v.beta }), from: (p) => ({ mu: p.mu, beta: p.beta }) },
+    direct('loc-scale', 'Location μ and scale β', gumbelParams()),
     { id: 'mean-sd', label: 'Mean and SD', fields: [field('mean', 'Mean', 'real'), field('sd', 'Standard deviation', 'pos')],
       to: (v) => { const b = v.sd * Math.sqrt(6) / Math.PI; return { mu: v.mean + EULER * b, beta: b }; }, from: (p) => ({ mean: p.mu - EULER * p.beta, sd: p.beta * Math.PI / Math.sqrt(6) }) },
   ],
@@ -1170,8 +1148,7 @@ export const gev = locationScale({
   params: [field('mu', 'Location μ', 'real'), field('sigma', 'Scale σ', 'pos'), field('xi', 'Shape ξ', 'real')],
   defaults: { mu: 0, sigma: 1, xi: 0.1 },
   parameterisations: [
-    { id: 'loc-scale-shape', label: 'Location, scale and shape', fields: [field('mu', 'Location μ', 'real'), field('sigma', 'Scale σ', 'pos'), field('xi', 'Shape ξ', 'real')],
-      to: (v) => ({ mu: v.mu, sigma: v.sigma, xi: v.xi }), from: (p) => ({ mu: p.mu, sigma: p.sigma, xi: p.xi }) },
+    direct('loc-scale-shape', 'Location, scale and shape', [field('mu', 'Location μ', 'real'), field('sigma', 'Scale σ', 'pos'), field('xi', 'Shape ξ', 'real')]),
   ],
   free: { keys: ['mu', 'sigma', 'xi'], to: (p) => [p.mu, Math.log(p.sigma), p.xi], from: (z) => ({ mu: z[0], sigma: Math.exp(z[1]), xi: z[2] }) },
   fit: {
@@ -1262,8 +1239,7 @@ export const genpareto = locationScale({
   params: [field('mu', 'Threshold μ', 'real'), field('sigma', 'Scale σ', 'pos'), field('xi', 'Shape ξ', 'real')],
   defaults: { mu: 0, sigma: 1, xi: 0.2 },
   parameterisations: [
-    { id: 'loc-scale-shape', label: 'Threshold, scale and shape', fields: [field('mu', 'Threshold μ', 'real'), field('sigma', 'Scale σ', 'pos'), field('xi', 'Shape ξ', 'real')],
-      to: (v) => ({ mu: v.mu, sigma: v.sigma, xi: v.xi }), from: (p) => ({ mu: p.mu, sigma: p.sigma, xi: p.xi }) },
+    direct('loc-scale-shape', 'Threshold, scale and shape', [field('mu', 'Threshold μ', 'real'), field('sigma', 'Scale σ', 'pos'), field('xi', 'Shape ξ', 'real')]),
   ],
   free: { keys: ['sigma', 'xi'], to: (p) => [Math.log(p.sigma), p.xi], from: (z, p0) => ({ mu: p0 ? p0.mu : 0, sigma: Math.exp(z[0]), xi: z[1] }) },
   fit: {
@@ -1370,8 +1346,7 @@ export const studentt = locationScale({
   params: [field('nu', 'Degrees of freedom ν', 'pos'), field('mu', 'Location μ', 'real'), field('sigma', 'Scale σ', 'pos')],
   defaults: { nu: 5, mu: 0, sigma: 1 },
   parameterisations: [
-    { id: 'df-loc-scale', label: 'ν, location and scale', fields: [field('nu', 'Degrees of freedom ν', 'pos'), field('mu', 'Location μ', 'real'), field('sigma', 'Scale σ', 'pos')],
-      to: (v) => ({ nu: v.nu, mu: v.mu, sigma: v.sigma }), from: (p) => ({ nu: p.nu, mu: p.mu, sigma: p.sigma }) },
+    direct('df-loc-scale', 'ν, location and scale', [field('nu', 'Degrees of freedom ν', 'pos'), field('mu', 'Location μ', 'real'), field('sigma', 'Scale σ', 'pos')]),
     { id: 'df-mean-sd', label: 'ν, mean and SD (ν > 2)', fields: [field('nu', 'Degrees of freedom ν', 'pos'), field('mean', 'Mean', 'real'), field('sd', 'Standard deviation', 'pos')],
       to: (v) => { need(v.nu > 2, 'The SD exists only for ν above 2.'); return { nu: v.nu, mu: v.mean, sigma: v.sd * Math.sqrt((v.nu - 2) / v.nu) }; },
       from: (p) => ({ nu: p.nu, mean: p.mu, sd: p.nu > 2 ? p.sigma * Math.sqrt(p.nu / (p.nu - 2)) : NaN }) },
@@ -1487,13 +1462,12 @@ export const fdist = {
   mode: (p) => (p.d1 > 2 ? (p.d1 - 2) / p.d1 * p.d2 / (p.d2 + 2) : 0),
   tails: (p) => ({ left: Infinity, right: p.d2 / 2 }),
   parameterisations: [
-    { id: 'df', label: 'Degrees of freedom', fields: [field('d1', 'Numerator d₁', 'pos'), field('d2', 'Denominator d₂', 'pos')],
-      to: (v) => ({ d1: v.d1, d2: v.d2 }), from: (p) => ({ d1: p.d1, d2: p.d2 }) },
+    direct('df', 'Degrees of freedom', [field('d1', 'Numerator d₁', 'pos'), field('d2', 'Denominator d₂', 'pos')]),
   ],
   free: { keys: ['d1', 'd2'], to: (p) => [Math.log(p.d1), Math.log(p.d2)], from: (z) => ({ d1: Math.exp(z[0]), d2: Math.exp(z[1]) }) },
   fit: {
     k: 2,
-    applicable: (s) => (s.positive ? '' : 'needs every value above zero'),
+    applicable: positiveOnly,
     mle: (s) => {
       const lx = Float64Array.from(s.x, Math.log);
       let sumLx = 0;
@@ -1560,13 +1534,12 @@ export const pareto = {
   logMoments: (p) => [Math.log(p.xm) + 1 / p.alpha, 1 / (p.alpha * p.alpha)],
   tails: (p) => ({ left: Infinity, right: p.alpha }),
   parameterisations: [
-    { id: 'scale-shape', label: 'Minimum xₘ and shape α', fields: [field('xm', 'Minimum xₘ', 'pos'), field('alpha', 'Shape α', 'pos')],
-      to: (v) => ({ xm: v.xm, alpha: v.alpha }), from: (p) => ({ xm: p.xm, alpha: p.alpha }) },
+    direct('scale-shape', 'Minimum xₘ and shape α', [field('xm', 'Minimum xₘ', 'pos'), field('alpha', 'Shape α', 'pos')]),
   ],
   free: { keys: ['xm', 'alpha'], to: (p) => [Math.log(p.xm), Math.log(p.alpha)], from: (z) => ({ xm: Math.exp(z[0]), alpha: Math.exp(z[1]) }) },
   fit: {
     k: 2, regular: false,
-    applicable: (s) => (s.positive ? '' : 'needs every value above zero'),
+    applicable: positiveOnly,
     mle: (s) => {
       let t = 0;
       for (let i = 0; i < s.n; i++) t += Math.log(s.x[i] / s.min);
@@ -1602,7 +1575,7 @@ export const rayleigh = {
   median: (p) => p.sigma * Math.sqrt(2 * LN2),
   logMoments: (p) => [Math.log(p.sigma) + (LN2 - EULER) / 2, Math.PI * Math.PI / 24],
   parameterisations: [
-    { id: 'scale', label: 'Scale σ', fields: [field('sigma', 'Scale σ (the mode)', 'pos')], to: (v) => ({ sigma: v.sigma }), from: (p) => ({ sigma: p.sigma }) },
+    direct('scale', 'Scale σ', [field('sigma', 'Scale σ (the mode)', 'pos')]),
     { id: 'mean', label: 'Mean', fields: [field('mean', 'Mean', 'pos')], to: (v) => ({ sigma: v.mean * Math.sqrt(2 / Math.PI) }), from: (p) => ({ mean: p.sigma * Math.sqrt(Math.PI / 2) }) },
   ],
   free: { keys: ['sigma'], to: (p) => [Math.log(p.sigma)], from: (z) => ({ sigma: Math.exp(z[0]) }) },
@@ -1643,7 +1616,7 @@ export const halfnormal = {
   median: (p) => p.sigma * normIsf(0.25),
   logMoments: (p) => [Math.log(p.sigma) - (EULER + LN2) / 2, Math.PI * Math.PI / 8],
   parameterisations: [
-    { id: 'scale', label: 'Scale σ', fields: [field('sigma', 'Scale σ', 'pos')], to: (v) => ({ sigma: v.sigma }), from: (p) => ({ sigma: p.sigma }) },
+    direct('scale', 'Scale σ', [field('sigma', 'Scale σ', 'pos')]),
     { id: 'mean', label: 'Mean', fields: [field('mean', 'Mean', 'pos')], to: (v) => ({ sigma: v.mean * Math.sqrt(Math.PI / 2) }), from: (p) => ({ mean: p.sigma * Math.sqrt(2 / Math.PI) }) },
   ],
   free: { keys: ['sigma'], to: (p) => [Math.log(p.sigma)], from: (z) => ({ sigma: Math.exp(z[0]) }) },
@@ -1686,15 +1659,14 @@ export const invgauss = {
   kurtosis: (p) => 15 * p.mu / p.lambda,
   mode: (p) => p.mu * (Math.sqrt(1 + 9 * p.mu * p.mu / (4 * p.lambda * p.lambda)) - 3 * p.mu / (2 * p.lambda)),
   parameterisations: [
-    { id: 'mean-shape', label: 'Mean μ and shape λ', fields: [field('mu', 'Mean μ', 'pos'), field('lambda', 'Shape λ', 'pos')],
-      to: (v) => ({ mu: v.mu, lambda: v.lambda }), from: (p) => ({ mu: p.mu, lambda: p.lambda }) },
+    direct('mean-shape', 'Mean μ and shape λ', [field('mu', 'Mean μ', 'pos'), field('lambda', 'Shape λ', 'pos')]),
     { id: 'mean-sd', label: 'Mean and SD', fields: [field('mean', 'Mean', 'pos'), field('sd', 'Standard deviation', 'pos')],
       to: (v) => ({ mu: v.mean, lambda: v.mean ** 3 / (v.sd * v.sd) }), from: (p) => ({ mean: p.mu, sd: Math.sqrt(p.mu ** 3 / p.lambda) }) },
   ],
   free: { keys: ['mu', 'lambda'], to: (p) => [Math.log(p.mu), Math.log(p.lambda)], from: (z) => ({ mu: Math.exp(z[0]), lambda: Math.exp(z[1]) }) },
   fit: {
     k: 2,
-    applicable: (s) => (s.positive ? '' : 'needs every value above zero'),
+    applicable: positiveOnly,
     mle: (s) => { let t = 0; for (let i = 0; i < s.n; i++) t += 1 / s.x[i] - 1 / s.mean; return t > 0 ? { mu: s.mean, lambda: s.n / t } : null; },
     mom: (s) => ({ mu: s.mean, lambda: s.mean ** 3 / s.var }),
   },
@@ -1726,8 +1698,7 @@ export const invgamma = {
   logMoments: (p) => [Math.log(p.beta) - digamma(p.alpha), trigamma(p.alpha)],
   tails: (p) => ({ left: Infinity, right: p.alpha }),
   parameterisations: [
-    { id: 'shape-scale', label: 'Shape α and scale β', fields: [field('alpha', 'Shape α', 'pos'), field('beta', 'Scale β', 'pos')],
-      to: (v) => ({ alpha: v.alpha, beta: v.beta }), from: (p) => ({ alpha: p.alpha, beta: p.beta }) },
+    direct('shape-scale', 'Shape α and scale β', [field('alpha', 'Shape α', 'pos'), field('beta', 'Scale β', 'pos')]),
     { id: 'mean-sd', label: 'Mean and SD', fields: [field('mean', 'Mean', 'pos'), field('sd', 'Standard deviation', 'pos')],
       to: (v) => { const a = 2 + sq(v.mean / v.sd); return { alpha: a, beta: v.mean * (a - 1) }; },
       from: (p) => ({ mean: p.alpha > 1 ? p.beta / (p.alpha - 1) : NaN, sd: p.alpha > 2 ? p.beta / ((p.alpha - 1) * Math.sqrt(p.alpha - 2)) : NaN }) },
@@ -1735,7 +1706,7 @@ export const invgamma = {
   free: { keys: ['alpha', 'beta'], to: (p) => [Math.log(p.alpha), Math.log(p.beta)], from: (z) => ({ alpha: Math.exp(z[0]), beta: Math.exp(z[1]) }) },
   fit: {
     k: 2,
-    applicable: (s) => (s.positive ? '' : 'needs every value above zero'),
+    applicable: positiveOnly,
     mle: (s) => {
       const inv = describeSample(Array.from(s.x, (v) => 1 / v));
       const k = gammaShapeFor(Math.log(inv.mean) - inv.meanLog);
@@ -1806,8 +1777,7 @@ export const trapezoidal = {
   modeText: (p) => (p.c > p.b ? 'any value from b to c' : ''),
   breaks: (p) => { const h = trapH(p); return [h * (p.b - p.a) / 2, 1 - h * (p.d - p.c) / 2]; },
   parameterisations: [
-    { id: 'abcd', label: 'The four corners', fields: [field('a', 'Minimum a', 'real'), field('b', 'Start of the top b', 'real'), field('c', 'End of the top c', 'real'), field('d', 'Maximum d', 'real')],
-      to: (v) => ({ a: v.a, b: v.b, c: v.c, d: v.d }), from: (p) => ({ a: p.a, b: p.b, c: p.c, d: p.d }) },
+    direct('abcd', 'The four corners', [field('a', 'Minimum a', 'real'), field('b', 'Start of the top b', 'real'), field('c', 'End of the top c', 'real'), field('d', 'Maximum d', 'real')]),
   ],
   free: {
     keys: ['a', 'b', 'c', 'd'],

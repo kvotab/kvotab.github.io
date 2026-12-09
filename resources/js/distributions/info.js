@@ -13,7 +13,9 @@ import { EMPIRICAL_METHODS, BIN_RULES, BANDWIDTH_RULES } from './empirical.js';
 import { CRITERIA } from './fit.js';
 import { EXPRESSION_FUNCTIONS } from './expr.js';
 import { MC_MAX } from './mc.js';
-import { SCHEMES, SAMPLE_MAX, SAMPLE_TOTAL_MAX } from './sampling.js';
+import { SCHEMES, SAMPLE_MAX, SAMPLE_TOTAL_MAX, SEQUENCE_DIMENSIONS, LETTERS } from './sampling.js';
+import { FIT_AUTO_MAX } from './fitpanel.js';
+import { SAMPLE_AUTO_MAX } from './samplepanel.js';
 
 const more = (label, id) => ({ label, id });
 
@@ -30,7 +32,7 @@ export function infoTopics(app) {
       return {
         kicker: 'Section', title: 'Distributions',
         lead: 'Every distribution on the page, each with its letter, colour and name. The charts draw them together, the Statistics tab lists them side by side, and the Monte Carlo expressions name them by their letters.',
-        facts: [['On the page', `${ds.length} of 16`], ['Selected', active() ? app.fullName(active()) : '—'], ['Hidden in the charts', hidden.length ? hidden.join(', ') : 'none']],
+        facts: [['On the page', `${ds.length} of ${LETTERS.length}`], ['Selected', active() ? app.fullName(active()) : '—'], ['Hidden in the charts', hidden.length ? hidden.join(', ') : 'none']],
         sections: [{
           heading: 'On each row',
           list: [
@@ -172,7 +174,7 @@ export function infoTopics(app) {
 
     'set:empData': {
       kicker: 'Setting', title: 'Data',
-      lead: 'The values the distribution is made from, separated by spaces, commas, semicolons or new lines. Text that is not a number is skipped. Up to 5,000 values are shown here; a larger set is kept but not shown, and pasting replaces it.',
+      lead: `The values the distribution is made from, separated by spaces, commas, semicolons or new lines. Text that is not a number is skipped. Up to ${app.showDataMax.toLocaleString('en')} values are shown here; a larger set is kept but not shown, and pasting replaces it.`,
       sections: [{ text: 'The Fit tab’s **Or no family** buttons make an empirical distribution from the data entered there, file and column included.' }],
       more: more('Empirical distributions', 'help-empirical'),
     },
@@ -317,7 +319,7 @@ export function infoTopics(app) {
       const f = app.state.fit;
       return {
         kicker: 'Fit', title: 'Fit',
-        lead: 'Which families are fitted, how, and how the fits are ranked. The fits are redone by themselves when the data or these settings change; **Fit and rank** starts them for more than 20,000 values.',
+        lead: `Which families are fitted, how, and how the fits are ranked. The fits are redone by themselves when the data or these settings change; **Fit and rank** starts them for more than ${FIT_AUTO_MAX.toLocaleString('en')} values.`,
         sections: [{
           heading: 'Families',
           choices: [
@@ -451,9 +453,9 @@ export function infoTopics(app) {
           ],
         }, {
           list: [
-            `**Draws of each**: from 1 to ${SAMPLE_MAX.toLocaleString('en')} for each distribution, ${SAMPLE_TOTAL_MAX.toLocaleString('en')} in all. Up to 200,000 in all they are drawn by themselves when anything changes; above that, **Draw** takes them.`,
-            '**Seed**: any whole number. Each distribution draws from a stream of its own made from the seed and its letter, so its draws do not change when another distribution is added, changed or left out. A simple random or Latin hypercube sample is the same draws a Monte Carlo expression with that seed takes.',
-            'In the two sequences the letter is also the dimension, A the first, so draws of several distributions taken together fill the space of their probabilities evenly; they have 16 dimensions, for the letters A to P.',
+            `**Draws of each**: from 1 to ${SAMPLE_MAX.toLocaleString('en')} for each distribution, ${SAMPLE_TOTAL_MAX.toLocaleString('en')} in all. Up to ${SAMPLE_AUTO_MAX.toLocaleString('en')} in all they are drawn by themselves when anything changes; above that, **Draw** takes them.`,
+            '**Seed**: any whole number. Each distribution draws from a stream of its own made from the seed and its letter, so its draws do not change when another distribution is added, changed or left out. A sample is the same draws a Monte Carlo expression with that seed and scheme takes.',
+            `In the two sequences the letter is also the dimension, ${LETTERS[0]} the first, so draws of several distributions taken together fill the space of their probabilities evenly; they have ${SEQUENCE_DIMENSIONS} dimensions, for the letters ${LETTERS[0]} to ${LETTERS[SEQUENCE_DIMENSIONS - 1]}.`,
             'The draws of different distributions are independent of each other: no correlation is imposed.',
             '**show in the chart** draws them there: a histogram behind each density, steps beside each cumulative curve (the chart’s **samples** box is the same setting).',
             'The table sets each statistic of the draws over the distribution’s own, below it. K–S D is the largest gap between the draws’ cumulative curve and the distribution’s, with its p-value: a low-discrepancy or Latin hypercube sample has a smaller D than a random one would, and so a p-value near 1.',

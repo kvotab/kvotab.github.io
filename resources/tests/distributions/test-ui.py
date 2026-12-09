@@ -10,14 +10,15 @@ duplicating and removing behave; the Statistics table says "undefined" and
 "∞" where it should; a pasted sample is fitted and ranked, its best fit and
 an empirical distribution are added, and the diagnostics draw; a table and a
 Monte Carlo distribution are made; the Calculate tab's numbers are right; a
-random sample goes to the Fit tab; the page comes back after a reload and
-starts again on request; the dark theme reaches the charts; and a phone has
+random sample goes to the Fit tab; the page comes back after a reload (the
+Fit tab's data with their name) and starts again on request; the dark theme reaches the charts; and a phone has
 no sideways scroll. Then what a review found: known values follow the
 distribution after a detour through other numbers, the fit's family choices
 are kept per kind, outdated fit results are dimmed and an answer for old
 data is dropped, a Monte Carlo draw stopped with the fits is drawn again, a
 hypergeometric with a million in its population draws at once, and a
-damaged stored state does not stop the page. And the samples: truncation at
+damaged stored state does not stop the page (a sampling scheme it does not
+know is simple random). And the samples: truncation at
 percentiles (and switching to values and back keeps the bounds), the Sample
 tab drawing every distribution by itself, a seed bringing back the same
 draws, Latin hypercube and Sobol means, the power-of-two note, draws in the
@@ -352,7 +353,9 @@ async def run(p):
       const m = await import('./resources/js/distributions/dist.js');
       const r = await import('./resources/js/distributions/rng.js');
       const D = m.makeDistribution({family: 'gamma', params: {k: 3, theta: 2}});
-      return Array.from(D.sample(400, r.makeRng(11))).map((v) => +v.toPrecision(8)).join('\\n');
+      /* 400 draws by inverse transform from one stream */
+      const rng = r.makeRng(11);
+      return Array.from({length: 400}, () => { const u = rng(); return +D.at(u, 1 - u).toPrecision(8); }).join('\\n');
     })()""")
     await p.tab('fit')
     await p.ev(f"({SET})('#dsFitText', {json.dumps(data)})")
@@ -683,9 +686,11 @@ async def run(p):
 
     # ---- a reload, and starting again -------------------------------------------------------------------------------------
     names = await p.ev("Array.from(document.querySelectorAll('#dsList .ds-item-name')).map((e) => e.textContent).join(' | ')")
+    fit_label = await p.ev(f"(async () => {{ const ui = {ui}; return ui.app.state.fit.fileLabel; }})()")
     await asyncio.sleep(0.8)
     await p.load()
     check('a reload brings the distributions back', await p.ev("Array.from(document.querySelectorAll('#dsList .ds-item-name')).map((e) => e.textContent).join(' | ')"), names)
+    check('and the name of the Fit tab\'s data (the draws handed to it)', bool(fit_label) and await p.ev(f"(async () => {{ const ui = {ui}; return ui.app.state.fit.fileLabel; }})()") == fit_label, True)
     check('no script error after the reload', p.errors, [])
     await p.ev("window.confirm = () => true")
     await p.tab('help')
@@ -699,11 +704,11 @@ async def run(p):
         'v': 1, 'active': 99, 'tab': 'nope', 'sideWidth': 'wide', 'chart': 'x',
         'stats': {'digits': 1e9, 'percentiles': {}},
         'fit': {'families': ['gamma'], 'kind': 42, 'text': 5, 'column': -3, 'plot': {}, 'mle': 'yes'},
-        'calc': {'x': {}, 'cover': 95, 'shade': 'no', 'cx': 4},
+        'calc': {'x': {}, 'cover': 95, 'shade': 'no', 'cx': 4, 'mcScheme': 'bogus'},
         'sample': {'n': {}, 'scheme': 'bogus', 'seed': [], 'skip': 'x'},
         'dists': [
             {'slot': 0, 'id': 7, 'kind': 'family', 'family': 'nonexistent', 'values': 5, 'known': 'abc', 'trunc': 7, 'name': {}, 'mc': [], 'emp': None, 'data': 'x'},
-            {'slot': 1, 'kind': 'mc', 'mc': {'expr': {'a': 1}, 'n': [], 'seed': None}},
+            {'slot': 1, 'kind': 'mc', 'mc': {'expr': {'a': 1}, 'n': [], 'seed': None, 'scheme': 'nope'}},
             {'slot': 1, 'kind': 'family', 'family': 'gamma'},
             'not a distribution',
         ]})
@@ -716,6 +721,9 @@ async def run(p):
     check('its two distributions with a place are repaired', await p.ev("document.querySelectorAll('#dsList .ds-item').length"), 2)
     check('the unknown family is a normal', await p.ev("document.querySelector('#dsList .ds-item .ds-item-name').textContent.includes('Normal')"), True)
     check('the settings are their defaults', await p.ev("JSON.stringify([document.getElementById('dsDigits').value, document.getElementById('dsCalcX').value, document.getElementById('dsTop').value])"), '["5","","pdf"]')
+    check('a scheme unknown to the page is simple random, in the Sample tab, the calculator and a Monte Carlo distribution',
+          await p.ev(f"(async () => {{ const ui = {ui}; const s = ui.app.state; return JSON.stringify([s.sample.scheme, s.calc.mcScheme, s.dists.find((d) => d.kind === 'mc').mc.scheme, document.getElementById('dsSampleScheme').value, document.getElementById('dsCalcMcScheme').value]); }})()"),
+          '["random","random","random","random","random"]')
     check('and the chart draws', await p.ev("!!document.getElementById('dsPlotTop').data"), True)
     await p.ev("window.confirm = () => true")
     await p.tab('help')

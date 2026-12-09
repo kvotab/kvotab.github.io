@@ -20,15 +20,15 @@
 
    Every distribution draws from a stream of its own, made from the seed and
    its letter (rng.js), so its sample does not depend on which others are
-   drawn; with the same seed a simple random or Latin hypercube sample is the
-   draws a Monte Carlo expression takes. In the two sequences the letter is
-   also the dimension (A the first), so that samples taken together fill the
-   unit cube of their probabilities evenly.
+   drawn; with the same seed and scheme a sample is the draws a Monte Carlo
+   expression takes (mc.js). In the two sequences the letter is also the
+   dimension (A the first), so that samples taken together fill the unit
+   cube of their probabilities evenly.
    ========================================================================== */
 
 import { makeRng, streamSeed } from './rng.js';
 import { makeDistribution } from './dist.js';
-import { ksPValue } from './fit.js';
+import { ksDistance, ksPValue } from './fit.js';
 import { sampleQuantile } from './kit.js';
 
 export const SCHEMES = [
@@ -38,6 +38,9 @@ export const SCHEMES = [
   ['sobol', 'Sobol sequence, scrambled'],
   ['halton', 'Halton sequence, scrambled'],
 ];
+
+/** A stored scheme when it is one of SCHEMES, else simple random. */
+export const knownScheme = (scheme) => (SCHEMES.some(([k]) => k === scheme) ? scheme : 'random');
 
 /** The schemes in a few words, for tables. */
 export const SCHEME_SHORT = { random: 'simple random', lhs: 'Latin hypercube', 'lhs-centred': 'centred Latin hypercube', sobol: 'Sobol', halton: 'Halton' };
@@ -49,8 +52,12 @@ export const SAMPLE_PERCENTILES = [1, 5, 50, 95, 99];
 export const SAMPLE_MAX = 1000000;
 export const SAMPLE_TOTAL_MAX = 4000000;
 
-/* The dimensions the sequences have: one for each letter the page gives. */
-export const SEQUENCE_DIMENSIONS = 16;
+/* The letters the page gives its distributions: each one's stream, and in
+   the sequences its dimension, of which there are as many. */
+export const LETTERS = 'ABCDEFGHIJKLMNOP';
+export const SEQUENCE_DIMENSIONS = LETTERS.length;
+/** Why a sequence draws no distribution past the last letter. */
+export const SEQUENCE_LIMIT = `The sequences have ${SEQUENCE_DIMENSIONS} dimensions, for the letters ${LETTERS[0]} to ${LETTERS[SEQUENCE_DIMENSIONS - 1]}.`;
 
 /* ---- Sobol ------------------------------------------------------------------------------------ */
 
@@ -210,7 +217,7 @@ export function uniforms(scheme, n, seed, letter) {
   if (scheme === 'random') {
     for (let i = 0; i < n; i++) { u[i] = rng(); uc[i] = 1 - u[i]; }
   } else if (scheme === 'lhs' || scheme === 'lhs-centred') {
-    /* the order and the places as dist.js's sampler takes them from the stream */
+    /* the strata in a random order (Fisher-Yates), then a place in each */
     const order = Array.from({ length: n }, (_, i) => i);
     for (let i = n - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); const t = order[i]; order[i] = order[j]; order[j] = t; }
     for (let i = 0; i < n; i++) {
@@ -241,8 +248,8 @@ export function uniforms(scheme, n, seed, letter) {
 
 /** A letter's dimension in the sequences: A the first. */
 export function dimensionOf(letter) {
-  const d = String(letter).charCodeAt(0) - 65;
-  if (!(d >= 0 && d < SEQUENCE_DIMENSIONS)) throw new Error(`The sequences have ${SEQUENCE_DIMENSIONS} dimensions, for the letters A to P.`);
+  const d = LETTERS.indexOf(String(letter)[0]);
+  if (d < 0) throw new Error(SEQUENCE_LIMIT);
   return d;
 }
 
@@ -254,12 +261,16 @@ export function dimensionOf(letter) {
  */
 export function drawSample(D, scheme, n, seed, letter) {
   const { u, uc } = uniforms(scheme, n, seed, letter);
-  /* a kernel density draws from its table of quantiles, as dist.js's sampler does */
+  /* a kernel density draws from its table of quantiles, which is exact to
+     far below its bandwidth and needs no root finding per draw */
   const at = D.fastAt ? (p, q) => D.fastAt(p <= 0.5 ? p : 1 - q) : D.at;
   const values = new Float64Array(n);
   for (let i = 0; i < n; i++) values[i] = at(u[i], uc[i]);
   return { values, u };
 }
+
+/* What the uniforms of a continuous distribution's draws are measured against. */
+const UNIFORM = { kind: 'continuous', cdf: (u) => u };
 
 /**
  * A sample against its distribution: n, mean, SD (n - 1), the ends, the
@@ -275,20 +286,7 @@ export function summarise(D, values, u) {
   for (let i = 0; i < n; i++) mean += (sorted[i] - mean) / (i + 1);
   let ss = 0;
   for (let i = 0; i < n; i++) ss += (sorted[i] - mean) ** 2;
-  let d = 0;
-  if (D.kind === 'discrete') {
-    for (let i = 0; i < n;) {
-      let j = i;
-      while (j < n && sorted[j] === sorted[i]) j++;
-      const F = D.cdf(sorted[i]);
-      const below = F - D.pdf(sorted[i]);
-      d = Math.max(d, Math.abs(i / n - below), Math.abs(j / n - F));
-      i = j;
-    }
-  } else {
-    const us = Float64Array.from(u).sort();
-    for (let i = 0; i < n; i++) d = Math.max(d, (i + 1) / n - us[i], us[i] - i / n);
-  }
+  const d = D.kind === 'discrete' ? ksDistance(D, sorted) : ksDistance(UNIFORM, Float64Array.from(u).sort());
   return {
     n, mean, sd: n > 1 ? Math.sqrt(ss / (n - 1)) : NaN, min: sorted[0], max: sorted[n - 1],
     q: SAMPLE_PERCENTILES.map((p) => sampleQuantile(sorted, p / 100)),

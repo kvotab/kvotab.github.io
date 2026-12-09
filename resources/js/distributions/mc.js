@@ -15,10 +15,7 @@
 
 import { makeDistribution } from './dist.js';
 import { parseExpression, evaluateExpression } from './expr.js';
-import { streamSeed } from './rng.js';
 import { drawSample, SCHEMES } from './sampling.js';
-
-export { streamSeed };
 
 export const MC_MAX = 1000000;
 
@@ -27,19 +24,18 @@ export const MC_MAX = 1000000;
  * @param {string} expr
  * @param {number} n
  * @param {number} seed
- * @param {string|boolean} scheme   one of sampling.js's SCHEMES (true and false: Latin hypercube or simple random)
+ * @param {string} [scheme]   one of sampling.js's SCHEMES
  * @returns {{values: Float64Array, dropped: number}}
  */
-export function runMonteCarlo(specs, expr, n, seed, scheme) {
-  const how = scheme === true ? 'lhs' : scheme === false || scheme == null ? 'random' : String(scheme);
-  if (!SCHEMES.some(([k]) => k === how)) throw new Error(`Unknown sampling scheme ${how}.`);
+export function runMonteCarlo(specs, expr, n, seed, scheme = 'random') {
+  if (!SCHEMES.some(([k]) => k === scheme)) throw new Error(`Unknown sampling scheme ${scheme}.`);
   if (!(Number.isInteger(n) && n >= 2 && n <= MC_MAX)) throw new Error(`The number of draws must be a whole number from 2 to ${MC_MAX.toLocaleString('en')}.`);
   const { tree, variables } = parseExpression(expr, (name) => Object.prototype.hasOwnProperty.call(specs, name));
   if (!variables.length) throw new Error('The expression names no distribution.');
   const env = {};
   for (const letter of variables) {
     const D = makeDistribution(specs[letter]);
-    env[letter] = drawSample(D, how, n, seed, letter).values;
+    env[letter] = drawSample(D, scheme, n, seed, letter).values;
   }
   const raw = evaluateExpression(tree, env, n);
   const all = typeof raw === 'number' ? new Float64Array(n).fill(raw) : raw;

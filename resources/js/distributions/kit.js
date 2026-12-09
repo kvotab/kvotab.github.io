@@ -34,6 +34,13 @@ export const DOMAINS = {
 /** A field: key in the values object, label shown, domain, and an optional hint. */
 export const field = (key, label, domain = 'real', hint = '') => ({ key, label, domain, hint });
 
+/** A parameterisation whose fields are the canonical parameters themselves. */
+export function direct(id, label, fields) {
+  const keys = fields.map((f) => f.key);
+  const pick = (o) => Object.fromEntries(keys.map((key) => [key, o[key]]));
+  return { id, label, fields, to: pick, from: pick };
+}
+
 /** The symbol of a parameter, the one-letter word of its label ('Mean μ' -> μ, 'Minimum xₘ' -> xₘ), or its key. */
 export function symbolOf(param) {
   const m = String(param.label).match(/(?:^|\s)([A-Za-z\u0391-\u03c9][\u2080-\u2089\u2098]?)(?=$|[\s)])/u);

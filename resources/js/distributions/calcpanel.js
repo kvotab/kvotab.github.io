@@ -12,7 +12,7 @@
 import { probabilities, centralInterval, shortestInterval, tailStats, compare } from './calcmath.js';
 import { fmt, parseNum, parseNumberList } from './format.js';
 import { parseExpression } from './expr.js';
-import { theme, slotStyle } from './chart.js';
+import { theme, colourKey } from './chart.js';
 import { SCHEMES } from './sampling.js';
 
 export function setupCalc(app) {
@@ -27,7 +27,7 @@ export function setupCalc(app) {
     $('dsCalcMcExpr').value = s.mcExpr; $('dsCalcMcN').value = s.mcN; $('dsCalcMcSeed').value = s.mcSeed;
     const sel = $('dsCalcMcScheme');
     if (!sel.options.length) for (const [k, label] of SCHEMES) sel.append(new Option(label, k));
-    sel.value = SCHEMES.some(([k]) => k === s.mcScheme) ? s.mcScheme : 'random';
+    sel.value = s.mcScheme;
   }
   function store() {
     const s = c();
@@ -66,12 +66,7 @@ export function setupCalc(app) {
     for (const it of its) {
       const tr = body.insertRow();
       const name = tr.insertCell();
-      const { colour, dash } = slotStyle(it.slot, th);
-      const key = document.createElement('span');
-      key.className = 'ds-key' + (dash === 'dash' ? ' dashed' : '');
-      key.style.setProperty('--ds-colour', colour);
-      key.style.marginRight = '6px';
-      name.append(key, document.createTextNode(it.name));
+      name.append(colourKey(it.slot, th), document.createTextNode(it.name));
       if (!it.D) {
         const td = tr.insertCell();
         td.colSpan = cols.length;

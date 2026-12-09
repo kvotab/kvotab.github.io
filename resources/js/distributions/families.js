@@ -22,12 +22,12 @@
      free          { keys, to(p) -> z in R^k, from(z, p0) -> p } for solvers
      fit           { k, mle(sample, opts), mom(sample, opts), applicable(sample, opts),
                      regular (false: no standard errors), note }
+     notFitted     for a family without fit: why it is never fitted
      tex, scipy    for the Help
    ========================================================================== */
 
 import { CONTINUOUS } from './continuous.js';
 import { DISCRETE } from './discrete.js';
-import { field } from './kit.js';
 
 export const FAMILIES = [...CONTINUOUS, ...DISCRETE];
 
@@ -74,9 +74,4 @@ export function parameterisationsOf(fam) {
 export function fixedKeys(fam) {
   if (!fam.free) return [];
   return fam.params.map((p) => p.key).filter((key) => !fam.free.keys.includes(key));
-}
-
-/** The canonical parameter fields, as a parameterisation would list them. */
-export function canonicalFields(fam) {
-  return fam.params.map((p) => field(p.key, p.label, p.domain));
 }

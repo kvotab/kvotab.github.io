@@ -14,7 +14,7 @@
 
 import { lchoose, lbeta, logDbinomRaw, logDpoisRaw, gammaInc, betaInc, normQuantile } from './special.js';
 import { brentMin, nelderMead } from './numeric.js';
-import { field } from './kit.js';
+import { field, direct } from './kit.js';
 
 const R = String.raw;
 const isInt = Number.isInteger;
@@ -81,7 +81,14 @@ export function tally(x) {
   return [values, counts];
 }
 
+/* Whether a family of counts can be fitted to the sample: '' or why not. */
 const countsApplicable = (s) => (s.allInteger && s.nonneg ? '' : 'needs whole numbers of zero or above');
+/* The same, for a family that needs a count above zero to fit. */
+const someCounts = (s) => countsApplicable(s) || (s.mean > 0 ? '' : 'needs at least one count above zero');
+/* The number of trials n the fit settings give, or 0 when they give none. */
+const givenTrials = (opts) => (Number.isInteger(opts.trials) && opts.trials > 0 ? opts.trials : 0);
+/* The binomial of the given n whose mean is the sample's. */
+const binomialGiven = (s, n) => ({ params: { n, p: s.mean / n }, k: 1, note: `n = ${n} given` });
 
 /* The probabilities of a family whose CDF is a sum (hypergeometric,
    beta-binomial) summed once per parameter set from both ends of the
@@ -119,14 +126,14 @@ function sumTable(key, lo, hi, logpmf) {
 }
 /* P(X <= k) and P(X > k) from a table, k inside the support. */
 function tableCdf(t, k) {
-  const L = t.left[k - t.lo];
-  const R = t.right[k - t.lo];
-  return Math.min(1, Math.max(0, L <= R ? L : 1 - R));
+  const atOrBelow = t.left[k - t.lo];
+  const above = t.right[k - t.lo];
+  return Math.min(1, Math.max(0, atOrBelow <= above ? atOrBelow : 1 - above));
 }
 function tableSf(t, k) {
-  const L = t.left[k - t.lo];
-  const R = t.right[k - t.lo];
-  return Math.min(1, Math.max(0, R <= L ? R : 1 - L));
+  const atOrBelow = t.left[k - t.lo];
+  const above = t.right[k - t.lo];
+  return Math.min(1, Math.max(0, above <= atOrBelow ? above : 1 - atOrBelow));
 }
 
 /* ======================================================================
@@ -152,7 +159,7 @@ export const bernoulli = {
   mode: (p) => (p.p > 0.5 ? 1 : 0),
   modeText: (p) => (p.p === 0.5 ? '0 and 1' : ''),
   parameterisations: [
-    { id: 'p', label: 'Probability of success', fields: [field('p', 'Probability of success p', 'probc')], to: (v) => ({ p: v.p }), from: (p) => ({ p: p.p }) },
+    direct('p', 'Probability of success', [field('p', 'Probability of success p', 'probc')]),
   ],
   fit: {
     k: 1, keys: ['p'],
@@ -212,8 +219,7 @@ export const binomial = {
   mode: (p) => Math.min(p.n, Math.floor((p.n + 1) * p.p)),
   modeText: (p) => { const t = (p.n + 1) * p.p; return p.p > 0 && p.p < 1 && isInt(t) && t >= 1 && t <= p.n ? `${t - 1} and ${t}` : ''; },
   parameterisations: [
-    { id: 'n-p', label: 'Trials and probability', fields: [field('n', 'Trials n', 'nonnegint'), field('p', 'Probability of success p', 'probc')],
-      to: (v) => ({ n: v.n, p: v.p }), from: (p) => ({ n: p.n, p: p.p }) },
+    direct('n-p', 'Trials and probability', [field('n', 'Trials n', 'nonnegint'), field('p', 'Probability of success p', 'probc')]),
     { id: 'n-mean', label: 'Trials and mean', fields: [field('n', 'Trials n', 'posint'), field('mean', 'Mean number of successes', 'nonneg')],
       to: (v) => { if (!(v.mean <= v.n)) throw new Error('The mean cannot exceed the number of trials.'); return { n: v.n, p: v.mean / v.n }; },
       from: (p) => ({ n: p.n, mean: p.n * p.p }) },
@@ -225,10 +231,8 @@ export const binomial = {
        is searched from the largest count up. A sample at least as spread
        as its mean has no binomial: the profile rises towards the Poisson. */
     mle: (s, opts = {}) => {
-      if (Number.isInteger(opts.trials) && opts.trials > 0) {
-        if (s.max > opts.trials) return { params: null, why: `a count is above the ${opts.trials} trials given` };
-        return { params: { n: opts.trials, p: s.mean / opts.trials }, k: 1, note: `n = ${opts.trials} given` };
-      }
+      const given = givenTrials(opts);
+      if (given) return s.max > given ? { params: null, why: `a count is above the ${given} trials given` } : binomialGiven(s, given);
       if (!(s.mean > 0)) return null;
       const [values, counts] = tally(s.x);
       const lo = s.max;
@@ -250,7 +254,8 @@ export const binomial = {
       return { params: { n: best, p: s.mean / best }, note: 'n estimated' };
     },
     mom: (s, opts = {}) => {
-      if (Number.isInteger(opts.trials) && opts.trials > 0) return { params: { n: opts.trials, p: s.mean / opts.trials }, k: 1, note: `n = ${opts.trials} given` };
+      const given = givenTrials(opts);
+      if (given) return binomialGiven(s, given);
       if (!(s.var < s.mean)) return { params: null, why: 'the variance is not below the mean, which a binomial needs' };
       const p0 = 1 - s.var / s.mean;
       const n = Math.max(Math.round(s.mean / p0), s.max);
@@ -284,13 +289,13 @@ export const poisson = {
   mode: (p) => Math.floor(p.lambda),
   modeText: (p) => (isInt(p.lambda) && p.lambda >= 1 ? `${p.lambda - 1} and ${p.lambda}` : ''),
   parameterisations: [
-    { id: 'rate', label: 'Mean λ', fields: [field('lambda', 'Mean λ', 'pos')], to: (v) => ({ lambda: v.lambda }), from: (p) => ({ lambda: p.lambda }) },
+    direct('rate', 'Mean λ', [field('lambda', 'Mean λ', 'pos')]),
     { id: 'rate-exposure', label: 'Rate and exposure', fields: [field('rate', 'Rate (events per unit)', 'pos'), field('exposure', 'Exposure (units)', 'pos')],
       to: (v) => ({ lambda: v.rate * v.exposure }), from: (p, v) => { const t = v && v.exposure > 0 ? v.exposure : 1; return { rate: p.lambda / t, exposure: t }; } },
   ],
   fit: {
     k: 1, keys: ['lambda'],
-    applicable: (s) => countsApplicable(s) || (s.mean > 0 ? '' : 'needs at least one count above zero'),
+    applicable: someCounts,
     mle: (s) => ({ lambda: s.mean }),
     mom: (s) => ({ lambda: s.mean }),
   },
@@ -334,8 +339,7 @@ export const negbinomial = {
   kurtosis: (p) => 6 / p.r + p.p * p.p / (p.r * (1 - p.p)),
   mode: (p) => (p.r > 1 ? Math.floor((p.r - 1) * (1 - p.p) / p.p) : 0),
   parameterisations: [
-    { id: 'r-p', label: 'Successes r and probability p', fields: [field('r', 'Successes r', 'pos'), field('p', 'Probability of success p', 'prob')],
-      to: (v) => ({ r: v.r, p: v.p }), from: (p) => ({ r: p.r, p: p.p }) },
+    direct('r-p', 'Successes r and probability p', [field('r', 'Successes r', 'pos'), field('p', 'Probability of success p', 'prob')]),
     { id: 'mean-r', label: 'Mean and dispersion r', fields: [field('mean', 'Mean', 'pos'), field('r', 'Dispersion r', 'pos')],
       to: (v) => ({ r: v.r, p: v.r / (v.r + v.mean) }), from: (p) => ({ mean: p.r * (1 - p.p) / p.p, r: p.r }) },
     { id: 'mean-var', label: 'Mean and variance', fields: [field('mean', 'Mean', 'pos'), field('var', 'Variance (above the mean)', 'pos')],
@@ -344,7 +348,7 @@ export const negbinomial = {
   ],
   fit: {
     k: 2, keys: ['r', 'p'],
-    applicable: (s) => countsApplicable(s) || (s.mean > 0 ? '' : 'needs at least one count above zero'),
+    applicable: someCounts,
     mle: (s) => {
       const [values, counts] = tally(s.x);
       const nll = (lr) => {
@@ -384,12 +388,12 @@ export const geometric = {
   entropy: (p) => (-(1 - p.p) * Math.log1p(-p.p) - p.p * Math.log(p.p)) / p.p,
   mode: () => 0,
   parameterisations: [
-    { id: 'p', label: 'Probability of success', fields: [field('p', 'Probability of success p', 'prob')], to: (v) => ({ p: v.p }), from: (p) => ({ p: p.p }) },
+    direct('p', 'Probability of success', [field('p', 'Probability of success p', 'prob')]),
     { id: 'mean', label: 'Mean number of failures', fields: [field('mean', 'Mean', 'pos')], to: (v) => ({ p: 1 / (1 + v.mean) }), from: (p) => ({ mean: (1 - p.p) / p.p }) },
   ],
   fit: {
     k: 1, keys: ['p'],
-    applicable: (s) => countsApplicable(s) || (s.mean > 0 ? '' : 'needs at least one count above zero'),
+    applicable: someCounts,
     mle: (s) => ({ p: 1 / (1 + s.mean) }),
     mom: (s) => ({ p: 1 / (1 + s.mean) }),
   },
@@ -470,10 +474,9 @@ export const hypergeometric = {
   },
   mode: (p) => Math.floor((p.n + 1) * (p.K + 1) / (p.N + 2)),
   parameterisations: [
-    { id: 'N-K-n', label: 'Population, successes and draws', fields: [field('N', 'Population N', 'posint'), field('K', 'Successes in the population K', 'nonnegint'), field('n', 'Draws n', 'nonnegint')],
-      to: (v) => ({ N: v.N, K: v.K, n: v.n }), from: (p) => ({ N: p.N, K: p.K, n: p.n }) },
+    direct('N-K-n', 'Population, successes and draws', [field('N', 'Population N', 'posint'), field('K', 'Successes in the population K', 'nonnegint'), field('n', 'Draws n', 'nonnegint')]),
   ],
-  fit: { applicable: () => 'is not fitted: its population and draws are known, not estimated' },
+  notFitted: 'its population and draws are known, not estimated',
   tex: { pdf: R`P(X=k)=\frac{\binom Kk\binom{N-K}{n-k}}{\binom Nn}`, cdf: R`\text{a sum of the probabilities}`, mean: R`n\frac KN`, variance: R`n\frac KN\frac{N-K}{N}\frac{N-n}{N-1}` },
   scipy: 'hypergeom(M=N, n=K, N=n)',
 };
@@ -502,7 +505,7 @@ export const discreteuniform = {
   mode: (p) => p.a,
   modeText: (p) => (p.b > p.a ? 'every value from a to b' : ''),
   parameterisations: [
-    { id: 'a-b', label: 'Lowest and highest', fields: [field('a', 'Lowest a', 'int'), field('b', 'Highest b', 'int')], to: (v) => ({ a: v.a, b: v.b }), from: (p) => ({ a: p.a, b: p.b }) },
+    direct('a-b', 'Lowest and highest', [field('a', 'Lowest a', 'int'), field('b', 'Highest b', 'int')]),
   ],
   fit: {
     k: 2, regular: false,
@@ -563,18 +566,17 @@ export const betabinomial = {
     return (a + b + 2 * n) * (b - a) / (a + b + 2) * Math.sqrt((1 + a + b) / (n * a * b * (n + a + b)));
   },
   parameterisations: [
-    { id: 'n-shapes', label: 'Trials and shapes α, β', fields: [field('n', 'Trials n', 'nonnegint'), field('alpha', 'Shape α', 'pos'), field('beta', 'Shape β', 'pos')],
-      to: (v) => ({ n: v.n, alpha: v.alpha, beta: v.beta }), from: (p) => ({ n: p.n, alpha: p.alpha, beta: p.beta }) },
+    direct('n-shapes', 'Trials and shapes α, β', [field('n', 'Trials n', 'nonnegint'), field('alpha', 'Shape α', 'pos'), field('beta', 'Shape β', 'pos')]),
     { id: 'n-mean-rho', label: 'Trials, mean probability and correlation', fields: [field('n', 'Trials n', 'nonnegint'), field('pi', 'Mean probability π', 'prob'), field('rho', 'Intra-class correlation ρ', 'prob')],
       to: (v) => { const s = 1 / v.rho - 1; return { n: v.n, alpha: v.pi * s, beta: (1 - v.pi) * s }; },
       from: (p) => ({ n: p.n, pi: p.alpha / (p.alpha + p.beta), rho: 1 / (p.alpha + p.beta + 1) }) },
   ],
   fit: {
     k: 2, keys: ['alpha', 'beta'],
-    applicable: (s, opts = {}) => countsApplicable(s) || (Number.isInteger(opts.trials) && opts.trials > 0 ? '' : 'needs the number of trials n, given in the fit settings'),
+    applicable: (s, opts = {}) => countsApplicable(s) || (givenTrials(opts) ? '' : 'needs the number of trials n, given in the fit settings'),
     mle: (s, opts = {}) => {
-      const n = opts.trials;
-      if (!(Number.isInteger(n) && n > 0)) return null;
+      const n = givenTrials(opts);
+      if (!n) return null;
       if (s.max > n) return { params: null, why: `a count is above the ${n} trials given` };
       const [values, counts] = tally(s.x);
       const nll = ([la, lb]) => {
@@ -588,8 +590,8 @@ export const betabinomial = {
       return { params: { n, alpha: Math.exp(got.x[0]), beta: Math.exp(got.x[1]) }, note: `n = ${n} given` };
     },
     mom: (s, opts = {}) => {
-      const n = opts.trials;
-      if (!(Number.isInteger(n) && n > 0)) return null;
+      const n = givenTrials(opts);
+      if (!n) return null;
       const m1 = s.mean;
       const m2 = s.var + s.mean * s.mean;
       const den = n * (m2 / m1 - m1 - 1) + m1;

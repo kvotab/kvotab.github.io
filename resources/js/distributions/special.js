@@ -464,9 +464,6 @@ export function gammaInc(a, x) {
   return [1 - Q, Q];
 }
 
-export function gammaP(a, x) { return gammaInc(a, x)[0]; }
-export function gammaQ(a, x) { return gammaInc(a, x)[1]; }
-
 /* x^(a-1) e^-x / Gamma(a), the derivative of P(a, x) in x. */
 function gammaDensity(a, x) {
   if (x <= 0) return a < 1 ? Infinity : (a === 1 ? 1 : 0);
@@ -704,13 +701,4 @@ export function log1pexp(x) {
   if (x <= 18) return Math.log1p(Math.exp(x));
   if (x <= 33.3) return x + Math.exp(-x);
   return x;
-}
-
-export function logSumExp(values) {
-  let m = -Infinity;
-  for (const v of values) if (v > m) m = v;
-  if (m === -Infinity || m === Infinity) return m;
-  let s = 0;
-  for (const v of values) s += Math.exp(v - m);
-  return m + Math.log(s);
 }

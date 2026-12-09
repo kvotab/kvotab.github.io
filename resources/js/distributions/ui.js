@@ -21,26 +21,29 @@
 
 import { FAMILIES, familyById, GROUPS, parameterisationsOf, KNOWN, fixedKeys } from './families.js';
 import { makeDistribution } from './dist.js';
-import { DOMAINS, PROPERTIES, propertyById, field, describeSample } from './kit.js';
+import { DOMAINS, PROPERTIES, propertyById } from './kit.js';
 import { solveKnown } from './solve.js';
 import { EMPIRICAL_METHODS, BIN_RULES, BANDWIDTH_RULES } from './empirical.js';
 import { parseExpression } from './expr.js';
-import { MC_MAX, runMonteCarlo } from './mc.js';
-import { SCHEMES, SCHEME_SHORT } from './sampling.js';
+import { MC_MAX } from './mc.js';
+import { SCHEMES, SCHEME_SHORT, LETTERS, knownScheme } from './sampling.js';
+import { runJobHere } from './jobs.js';
+import { specKey } from './signature.js';
 import { setupSample } from './samplepanel.js';
-import { fmt, fmtField, parseNum, parseNumberList, parsePairs, csvText, download } from './format.js';
-import { figure, theme, slotStyle, curveRows, describeParams, PLOT_CONFIG, fillBins, syncBinsField, HIST_BINS } from './chart.js';
+import { fmt, fmtField, fmtStat, parseNum, parseNumberList, parsePairs, csvText, download } from './format.js';
+import { figure, theme, slotStyle, colourKey, curveRows, describeParams, PLOT_CONFIG, fillBins, syncBinsField, HIST_BINS } from './chart.js';
 import { renderStatsTable, statsCsvRows } from './statstable.js';
 import { setupFit } from './fitpanel.js';
 import { setupCalc } from './calcpanel.js';
 import { buildHelp } from './help.js';
+import { el } from './dom.js';
 import { infoTopics } from './info.js';
 
 /* ---- constants ------------------------------------------------------------------- */
 
 const STORAGE_KEY = 'kvot-distributions';
-export const MAX_DISTS = 16;
-export const LETTERS = 'ABCDEFGHIJKLMNOP';
+/* a distribution's letter is its slot's: as many as the letters, which are as many as the sequences' dimensions */
+const MAX_DISTS = LETTERS.length;
 const KINDS = [['empirical', 'Empirical, from data'], ['table', 'Table, typed in'], ['mc', 'Monte Carlo of an expression']];
 const SHOW_DATA_MAX = 5000;
 
@@ -50,17 +53,10 @@ const $ = (id) => document.getElementById(id);
 
 function uid() { return 'd' + Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4); }
 
-/** A new distribution in the first free slot, or null when all sixteen are taken. */
-function blankDist(kind = 'family', family = 'normal') {
-  const taken = new Set(state.dists.map((d) => d.slot));
-  let slot = 0;
-  while (taken.has(slot)) slot++;
-  if (slot >= MAX_DISTS) return null;
-  const fam = familyById(family) || familyById('normal');
-  const par = parameterisationsOf(fam)[0];
+/* A distribution as a new one starts, all but its slot: a stored one lacking a part takes it from here too. */
+function distDefaults() {
   return {
-    id: uid(), slot, name: '', visible: true, kind,
-    family: fam.id, param: par.id, values: { [par.id]: valuesFor(par, fam.defaults) },
+    id: uid(), name: '', visible: true, kind: 'family', family: 'normal', param: '', values: {},
     known: [], shift: '', trunc: { lo: '', hi: '', by: 'value' },
     data: null, dataLabel: '', fitInfo: null,
     emp: { method: 'kde', bw: 'silverman', bwValue: '', log: false, bins: 'sturges', binCount: '' },
@@ -69,12 +65,23 @@ function blankDist(kind = 'family', family = 'normal') {
   };
 }
 
+/** A new distribution in the first free slot, or null when every slot is taken. */
+function blankDist(kind = 'family', family = 'normal') {
+  const taken = new Set(state.dists.map((d) => d.slot));
+  let slot = 0;
+  while (taken.has(slot)) slot++;
+  if (slot >= MAX_DISTS) return null;
+  const fam = familyById(family) || familyById('normal');
+  const par = parameterisationsOf(fam)[0];
+  return { ...distDefaults(), slot, kind, family: fam.id, param: par.id, values: { [par.id]: valuesFor(par, fam.defaults) } };
+}
+
 function initialState() {
   return {
     v: 1, dists: [], active: null, tab: 'chart', sideWidth: null,
     chart: { top: 'pdf', bottom: 'cdf', logx: false, logy: false, showData: true, showSamples: false, pmin: '0.1', pmax: '99.9', xmin: '', xmax: '', bins: { rule: 'fd', value: '' } },
     stats: { digits: 5, percentiles: '1, 5, 10, 25, 50, 75, 90, 95, 99' },
-    fit: { text: '', comma: false, column: 0, kind: 'auto', mle: true, mom: false, criterion: 'aic', trials: '', families: null, plot: 'pdf', plotLogx: false, bins: { rule: 'fd', value: '' } },
+    fit: { text: '', fileLabel: '', comma: false, column: 0, kind: 'auto', mle: true, mom: false, criterion: 'aic', trials: '', families: null, plot: 'pdf', plotLogx: false, bins: { rule: 'fd', value: '' } },
     calc: { x: '', a: '', b: '', shade: false, pcts: '0.1, 2.5, 50, 97.5, 99.9', cover: '95', t: '', level: '95', cx: null, cy: null, mcExpr: '', mcN: '10000', mcSeed: '1', mcScheme: 'random' },
     sample: { n: '1000', scheme: 'random', seed: '1', skip: [] },
   };
@@ -123,35 +130,36 @@ function load() {
       return Object.fromEntries(Object.entries(base[name]).map(([k, def]) => [k, k in g ? like(def, g[k]) : def]));
     };
     const oneOf = (v, list, def) => (list.includes(v) ? v : def);
-    state = {
+    /* built aside: a stored state that fails half way leaves the page's as it was */
+    const next = {
       ...base,
-      dists: got.dists,
       active: typeof got.active === 'string' ? got.active : null,
       tab: oneOf(got.tab, ['chart', 'stats', 'sample', 'fit', 'calc', 'help'], 'chart'),
       sideWidth: Number.isFinite(got.sideWidth) && got.sideWidth > 0 ? got.sideWidth : null,
       chart: section('chart'), stats: section('stats'), fit: section('fit'), calc: section('calc'), sample: section('sample'),
     };
-    state.sample.scheme = oneOf(state.sample.scheme, SCHEMES.map(([k]) => k), 'random');
+    next.sample.scheme = knownScheme(next.sample.scheme);
+    next.calc.mcScheme = knownScheme(next.calc.mcScheme);
     /* a histogram's bins: a rule, or a number or width typed */
     const binsOf = (b) => ({ rule: oneOf(obj(b).rule, HIST_BINS.map(([k]) => k), 'fd'), value: typeof obj(b).value === 'string' ? obj(b).value : '' });
-    state.chart.bins = binsOf(obj(got.chart).bins);
-    state.fit.bins = binsOf(obj(got.fit).bins);
-    state.calc.mcScheme = oneOf(state.calc.mcScheme, SCHEMES.map(([k]) => k), obj(got.calc).mcLhs === true ? 'lhs' : 'random');
+    next.chart.bins = binsOf(obj(got.chart).bins);
+    next.fit.bins = binsOf(obj(got.fit).bins);
     const skip = obj(got.sample).skip;
-    state.sample.skip = Array.isArray(skip) ? skip.filter((x) => typeof x === 'string') : [];
+    next.sample.skip = Array.isArray(skip) ? skip.filter((x) => typeof x === 'string') : [];
     const FNS = ['pdf', 'cdf', 'sf', 'quantile', 'hazard'];
-    state.chart.top = oneOf(state.chart.top, FNS, base.chart.top);
-    state.chart.bottom = oneOf(state.chart.bottom, [...FNS, 'none'], base.chart.bottom);
-    state.stats.digits = oneOf(state.stats.digits, [3, 4, 5, 6, 8, 10, 15], base.stats.digits);
-    state.fit.kind = oneOf(state.fit.kind, ['auto', 'continuous', 'discrete'], 'auto');
-    state.fit.plot = oneOf(state.fit.plot, ['pdf', 'cdf', 'pp', 'qq'], 'pdf');
-    state.fit.column = Number.isInteger(state.fit.column) && state.fit.column >= 0 ? state.fit.column : 0;
+    next.chart.top = oneOf(next.chart.top, FNS, base.chart.top);
+    next.chart.bottom = oneOf(next.chart.bottom, [...FNS, 'none'], base.chart.bottom);
+    next.stats.digits = oneOf(next.stats.digits, [3, 4, 5, 6, 8, 10, 15], base.stats.digits);
+    next.fit.kind = oneOf(next.fit.kind, ['auto', 'continuous', 'discrete'], 'auto');
+    next.fit.plot = oneOf(next.fit.plot, ['pdf', 'cdf', 'pp', 'qq'], 'pdf');
+    next.fit.column = Number.isInteger(next.fit.column) && next.fit.column >= 0 ? next.fit.column : 0;
     const fams = obj(got.fit).families;
     const names = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : null);
-    state.fit.families = fams && typeof fams === 'object' && !Array.isArray(fams) ? { continuous: names(fams.continuous), discrete: names(fams.discrete) } : null;
+    next.fit.families = fams && typeof fams === 'object' && !Array.isArray(fams) ? { continuous: names(fams.continuous), discrete: names(fams.discrete) } : null;
     const seen = new Set();
-    state.dists = state.dists.filter((d) => d && typeof d === 'object' && Number.isInteger(d.slot) && d.slot >= 0 && d.slot < MAX_DISTS && !seen.has(d.slot) && seen.add(d.slot)).map(repairDist);
-    if (!state.dists.find((d) => d.id === state.active)) state.active = state.dists.length ? state.dists[0].id : null;
+    next.dists = got.dists.filter((d) => d && typeof d === 'object' && Number.isInteger(d.slot) && d.slot >= 0 && d.slot < MAX_DISTS && !seen.has(d.slot) && seen.add(d.slot)).map(repairDist);
+    if (!next.dists.find((d) => d.id === next.active)) next.active = next.dists.length ? next.dists[0].id : null;
+    state = next;
     return true;
   } catch (e) {
     return false;
@@ -160,12 +168,7 @@ function load() {
 
 /* A stored distribution with any part it lacks filled in (and an unknown family replaced). */
 function repairDist(d) {
-  const blank = {
-    id: uid(), name: '', visible: true, kind: 'family', family: 'normal', param: '', values: {}, known: [], trunc: { lo: '', hi: '', by: 'value' },
-    data: null, dataLabel: '', fitInfo: null,
-    emp: { method: 'kde', bw: 'silverman', bwValue: '', log: false, bins: 'sturges', binCount: '' },
-    table: { mode: 'cdf', text: '' }, mc: { expr: '', n: '10000', seed: '1', scheme: 'random', method: 'kde' }, shift: '',
-  };
+  const blank = distDefaults();
   const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
   const out = { ...blank, ...d, emp: { ...blank.emp, ...obj(d.emp) }, table: { ...blank.table, ...obj(d.table) }, mc: { ...blank.mc, ...obj(d.mc) }, trunc: { ...blank.trunc, ...obj(d.trunc) } };
   /* what a field holds is text, whatever the storage held */
@@ -182,9 +185,7 @@ function repairDist(d) {
   out.table.text = text(out.table.text);
   out.table.mode = out.table.mode === 'pmf' ? 'pmf' : 'cdf';
   for (const k of ['expr', 'n', 'seed']) out.mc[k] = text(out.mc[k]);
-  /* a stored Latin hypercube flag is the scheme it was */
-  out.mc.scheme = SCHEMES.some(([k]) => k === out.mc.scheme) ? out.mc.scheme : (out.mc.lhs === true ? 'lhs' : 'random');
-  delete out.mc.lhs;
+  out.mc.scheme = knownScheme(out.mc.scheme);
   out.shift = text(out.shift);
   out.emp.log = !!out.emp.log;
   for (const k of ['bwValue', 'binCount']) out.emp[k] = text(out.emp[k]);
@@ -231,7 +232,11 @@ function save() {
 
 const activeDist = () => state.dists.find((d) => d.id === state.active) || null;
 const distById = (id) => state.dists.find((d) => d.id === id) || null;
-export const letterOf = (d) => LETTERS[d.slot];
+const letterOf = (d) => LETTERS[d.slot];
+const distByLetter = (letter) => state.dists.find((d) => letterOf(d) === letter) || null;
+const isLetter = (name) => name.length === 1 && LETTERS.includes(name);
+/* Two numbers the same to nine figures: what was typed is kept while it still gives what is there. */
+const closeTo = (a, b) => Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b), 1e-300);
 
 function kindLabel(d) {
   if (d.kind === 'empirical') return `Empirical (${(EMPIRICAL_METHODS.find((m) => m[0] === d.emp.method) || ['', 'interpolated'])[1].split(' (')[0].toLowerCase()})`;
@@ -242,7 +247,7 @@ function kindLabel(d) {
 }
 
 /** The name shown: what the user typed, or the family. */
-export function distName(d) { return (d.name || '').trim() || kindLabel(d); }
+function distName(d) { return (d.name || '').trim() || kindLabel(d); }
 const fullName = (d) => `${letterOf(d)}: ${distName(d)}`;
 
 /* ---- parameterisation values --------------------------------------------------------------- */
@@ -265,11 +270,32 @@ function currentParams(d) {
 
 const knownCache = new Map();
 
-/** The shift typed for a distribution, as a number (0 for none or a bad one). */
-function shiftOf(d) {
+/** The shift typed for a distribution: 0 for none, NaN for one that is not a number. */
+function typedShift(d) {
   const t = String(d.shift ?? '').trim();
-  const v = t === '' ? 0 : parseNum(t);
+  return t === '' ? 0 : parseNum(t);
+}
+
+/** The same, 0 for a bad one too. */
+function shiftOf(d) {
+  const v = typedShift(d);
   return Number.isFinite(v) ? v : 0;
+}
+
+/* A known-value row as numbers, or which of its fields is wrong. */
+function readKnownRow(r) {
+  const value = parseNum(r.value);
+  if (!Number.isFinite(value)) return { bad: 'value' };
+  if (r.prop !== 'q') return { row: { prop: r.prop, value } };
+  const p = parseNum(r.p);
+  return p > 0 && p < 100 ? { row: { prop: 'q', p, value } } : { bad: 'p' };
+}
+
+/* A known-value row's property of D: a percentile (p in per cent), or one of its statistics. */
+function statOf(D, prop, p) {
+  if (prop === 'q') return p > 0 && p < 100 ? D.quantile(p / 100) : NaN;
+  const st = D.stats();
+  return { mean: st.mean, median: st.median, mode: st.mode, sd: st.sd, var: st.variance, cv: st.cv, gm: st.gm, gsd: st.gsd }[prop];
 }
 
 function solveKnownCached(fam, rows, fixed, start, shift = 0) {
@@ -337,8 +363,7 @@ function convertTrunc(d, by) {
 function buildSpec(d, specs) {
   const fieldErrors = {};
   const fail = (error) => ({ spec: null, error, fieldErrors, note: '' });
-  const shiftText = String(d.shift ?? '').trim();
-  const shift = shiftText === '' ? 0 : parseNum(shiftText);
+  const shift = typedShift(d);
   if (!Number.isFinite(shift)) { fieldErrors.shift = 'not a number'; return fail('The shift is not a number.'); }
   const done = (spec, note = '') => ({ spec: shift ? { ...spec, shift } : spec, error: '', fieldErrors, note });
   const trunc = truncOf(d, fieldErrors);
@@ -403,12 +428,10 @@ function buildSpec(d, specs) {
     }
     const rows = [];
     for (let i = 0; i < d.known.length; i++) {
-      const r = d.known[i];
-      const value = parseNum(r.value);
-      const p = r.prop === 'q' ? parseNum(r.p) : undefined;
-      if (!Number.isFinite(value)) { fieldErrors[`known.${i}.value`] = 'missing'; return fail('Give every value.'); }
-      if (r.prop === 'q' && !(p > 0 && p < 100)) { fieldErrors[`known.${i}.p`] = 'between 0 and 100'; return fail('A percentile must be between 0 and 100.'); }
-      rows.push(r.prop === 'q' ? { prop: 'q', p, value } : { prop: r.prop, value });
+      const got = readKnownRow(d.known[i]);
+      if (got.bad === 'value') { fieldErrors[`known.${i}.value`] = 'missing'; return fail('Give every value.'); }
+      if (got.bad === 'p') { fieldErrors[`known.${i}.p`] = 'between 0 and 100'; return fail('A percentile must be between 0 and 100.'); }
+      rows.push(got.row);
     }
     let params;
     try {
@@ -440,22 +463,13 @@ function buildSpec(d, specs) {
 }
 
 function describeRow(row, D) {
-  const st = D.stats();
   const label = row.prop === 'q' ? `P${+row.p}` : (propertyById(row.prop) || { label: row.prop }).label.toLowerCase();
-  const v = row.prop === 'q' ? D.quantile(row.p / 100) : { mean: st.mean, median: st.median, mode: st.mode, sd: st.sd, var: st.variance, cv: st.cv, gm: st.gm, gsd: st.gsd }[row.prop];
-  return `${label} ${fmt(v, 5)}`;
+  return `${label} ${fmt(statOf(D, row.prop, row.p), 5)}`;
 }
 
 /* ---- Monte Carlo runs ------------------------------------------------------------------------- */
 
 const mcRuns = new Map();   // id -> { sig, status, values, dropped, error }
-
-/* FNV-1a over a string: a short signature of a spec, data and all. */
-function hash(text) {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193); }
-  return (h >>> 0).toString(36);
-}
 
 /** What a Monte Carlo distribution's draws depend on, or why it cannot be drawn. */
 function mcSignature(d, specs) {
@@ -467,19 +481,19 @@ function mcSignature(d, specs) {
   if (!Number.isInteger(seed)) return { error: 'The seed must be a whole number.' };
   let vars;
   try {
-    vars = parseExpression(expr, (name) => /^[A-P]$/.test(name) && state.dists.some((x) => letterOf(x) === name)).variables;
+    vars = parseExpression(expr, (name) => !!distByLetter(name)).variables;
   } catch (e) { return { error: e.message }; }
   if (!vars.length) return { error: 'The expression names no distribution.' };
   const deps = {};
   for (const letter of vars) {
-    const dep = state.dists.find((x) => letterOf(x) === letter);
+    const dep = distByLetter(letter);
     if (dep.id === d.id) return { error: 'The expression uses this distribution itself.' };
     const s = specs.get(dep.id);
     if (!s || !s.spec) return { error: s && s.pending ? 'Waiting for the distributions it uses.' : `${letter} has an error; it cannot be drawn.` };
     deps[letter] = s.spec;
   }
-  const scheme = SCHEMES.some(([k]) => k === d.mc.scheme) ? d.mc.scheme : 'random';
-  const sig = hash(JSON.stringify([expr, n, seed, scheme, Object.keys(deps).sort().map((k) => [k, deps[k]])]));
+  const scheme = d.mc.scheme;
+  const sig = JSON.stringify([expr, n, seed, scheme]) + Object.keys(deps).sort().map((k) => `|${k}:${specKey(deps[k])}`).join('');
   return { sig, deps, expr, n, seed, scheme };
 }
 
@@ -516,39 +530,24 @@ function getWorker() {
 }
 
 /** A job in the worker, or in the page when there is no worker. */
-export function runJob(type, payload, progress) {
+function runJob(type, payload, progress) {
   const w = getWorker();
-  if (!w) return Promise.resolve().then(() => localJob(type, payload, progress));
+  if (!w) return Promise.resolve().then(() => runJobHere(type, payload, progress));
   return new Promise((resolve, reject) => {
     const id = ++jobId;
     jobs.set(id, { resolve, reject, progress });
     w.postMessage({ id, type, payload });
   }).catch((e) => {
-    if (e.message === 'worker failed') return localJob(type, payload, progress);
+    if (e.message === 'worker failed') return runJobHere(type, payload, progress);
     throw e;
   });
 }
 
 /** Stop every job in the worker (a fit the user stopped). */
-export function stopJobs() {
+function stopJobs() {
   if (worker) { worker.terminate(); worker = null; }
   for (const [, job] of jobs) job.reject(new Error('stopped'));
   jobs.clear();
-}
-
-let localFit = null;
-let localSample = null;
-async function localJob(type, payload, progress) {
-  if (type === 'mc') return runMonteCarlo(payload.specs, payload.expr, payload.n, payload.seed, payload.scheme);
-  if (type === 'sample') {
-    if (!localSample) localSample = await import('./sampling.js');
-    return localSample.sampleJob(payload, progress);
-  }
-  if (type === 'fit') {
-    if (!localFit) localFit = await import('./fit.js');
-    return localFit.fitAll(payload.values, payload.opts, progress);
-  }
-  throw new Error('unknown job');
 }
 
 function requestMc(d, want) {
@@ -587,8 +586,8 @@ function evaluationOrder() {
     for (const d of mc) {
       if (placed.has(d.id)) continue;
       let uses = [];
-      try { uses = parseExpression(String(d.mc.expr || ''), (n) => /^[A-P]$/.test(n)).variables; } catch (e) { uses = []; }
-      const ready = uses.every((l) => { const dep = state.dists.find((x) => letterOf(x) === l); return !dep || dep.kind !== 'mc' || placed.has(dep.id) || dep.id === d.id; });
+      try { uses = parseExpression(String(d.mc.expr || ''), isLetter).variables; } catch (e) { uses = []; }
+      const ready = uses.every((l) => { const dep = distByLetter(l); return !dep || dep.kind !== 'mc' || placed.has(dep.id) || dep.id === d.id; });
       if (ready) { order.push(d); placed.add(d.id); progress = true; }
     }
   }
@@ -618,26 +617,34 @@ function recompute() {
   for (const id of [...mcRuns.keys()]) if (!distById(id)) mcRuns.delete(id);
 }
 
+/* Data sorted once per data set: an edit makes a new array, and nothing sorts or writes these in place. */
+const sortedData = new WeakMap();
+function sortedOf(data) {
+  let s = sortedData.get(data);
+  if (!s) { s = Float64Array.from(data).sort(); sortedData.set(data, s); }
+  return s;
+}
+
 /** Every distribution as the charts and tables take it. */
 export function items() {
   return state.dists.map((d) => {
     const r = derived.get(d.id) || {};
-    const data = d.kind === 'family' && d.data && d.data.length ? Float64Array.from(d.data).sort() : (d.kind === 'empirical' && d.data ? Float64Array.from(d.data).sort() : null);
+    const data = d.data && (d.kind === 'empirical' || (d.kind === 'family' && d.data.length)) ? sortedOf(d.data) : null;
     const sample = samplePanel ? samplePanel.sortedSample(d.id, letterOf(d)) : null;
-    return { key: d.id, dist: d, name: fullName(d), shortName: distName(d), letter: letterOf(d), slot: d.slot, D: r.D || null, error: r.error || '', pending: !!r.pending, visible: d.visible, data, sample };
+    return { key: d.id, dist: d, name: fullName(d), kind: kindLabel(d), letter: letterOf(d), slot: d.slot, D: r.D || null, error: r.error || '', pending: !!r.pending, visible: d.visible, data, sample };
   });
 }
 
 /* ---- the status line ---------------------------------------------------------------------------- */
 
 let statusTimer = null;
-export function status(text, tone = '') {
-  const el = $('dsStatus');
-  if (!el) return;
-  el.textContent = text || '';
-  el.classList.toggle('error', tone === 'error');
+function status(text, tone = '') {
+  const line = $('dsStatus');
+  if (!line) return;
+  line.textContent = text || '';
+  line.classList.toggle('error', tone === 'error');
   clearTimeout(statusTimer);
-  if (text && tone !== 'sticky') statusTimer = setTimeout(() => { if (el.textContent === text) el.textContent = ''; }, 9000);
+  if (text && tone !== 'sticky') statusTimer = setTimeout(() => { if (line.textContent === text) line.textContent = ''; }, 9000);
 }
 
 /* ---- the list ------------------------------------------------------------------------------------ */
@@ -709,21 +716,6 @@ function describeItem(d, r) {
 }
 
 /* ---- the editor ------------------------------------------------------------------------------------ */
-
-function el(tag, attrs = {}, ...children) {
-  const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v === undefined || v === null || v === false) continue;
-    if (k === 'class') e.className = v;
-    else if (k === 'text') e.textContent = v;
-    else if (k.startsWith('data-')) e.setAttribute(k, v);
-    else if (k === 'value') e.value = v;
-    else if (k === 'checked') e.checked = !!v;
-    else e.setAttribute(k, v === true ? '' : v);
-  }
-  for (const c of children) if (c !== null && c !== undefined && c !== false) e.append(c);
-  return e;
-}
 
 /* A labelled row of the editor with an (i) on its label line. */
 function row(label, infoKey, control, forId) {
@@ -906,7 +898,7 @@ function renderMcEditor(box, d) {
     el('label', { class: 'ds-field' }, el('span', { text: 'Seed' }), inputField('mc.seed', d.mc.seed, 'Seed', { inputmode: 'numeric' }))));
   const ssel = el('select', { id: 'dsMcScheme', 'data-path': 'mc.scheme', 'data-on-change': 'ds:editStructure' });
   for (const [k, label] of SCHEMES) ssel.append(el('option', { value: k, text: label }));
-  ssel.value = SCHEMES.some(([k]) => k === d.mc.scheme) ? d.mc.scheme : 'random';
+  ssel.value = d.mc.scheme;
   box.append(row('Sampling scheme', 'set:mcScheme', ssel, 'dsMcScheme'));
   const msel = el('select', { id: 'dsMcMethod', 'data-path': 'mc.method', 'data-on-change': 'ds:editStructure' });
   for (const [k, label] of EMPIRICAL_METHODS) msel.append(el('option', { value: k, text: label }));
@@ -961,16 +953,11 @@ function truncNote(d, D) {
   return `The bounds hold ${share}.`;
 }
 
-export function supportText(D) {
+function supportText(D) {
   const [a, b] = D.support;
   if (D.kind === 'discrete' && D.integer) return `{${Number.isFinite(a) ? fmt(a, 8) : '…'}, …, ${Number.isFinite(b) ? fmt(b, 8) : '∞'}}`;
   if (D.kind === 'discrete') return `${D.atoms()[0].length.toLocaleString('en')} values from ${fmt(a, 6)} to ${fmt(b, 6)}`;
   return `${Number.isFinite(a) ? '[' + fmt(a, 6) : '(−∞'}, ${Number.isFinite(b) ? fmt(b, 6) + ']' : '∞)'}`;
-}
-
-export function fmtStat(v, sig = 5) {
-  if (Number.isNaN(v)) return 'undefined';
-  return fmt(v, sig);
 }
 
 /* ---- changing a distribution ---------------------------------------------------------------------- */
@@ -1094,8 +1081,7 @@ function sameParams(fam, par, values, params) {
   return fam.params.every((def) => {
     const a = p[def.key];
     const b = params[def.key];
-    if (a === undefined) return true;
-    return Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b), 1e-300);
+    return a === undefined || closeTo(a, b);
   });
 }
 
@@ -1117,27 +1103,18 @@ function defaultKnownRows(fam, params, shift = 0) {
 function knownValue(fam, params, row, shift = 0) {
   let D;
   try { D = makeDistribution({ family: fam.id, params, shift }); } catch (e) { return ''; }
-  const st = D.stats();
-  const p = parseNum(row.p);
-  const v = row.prop === 'q' ? (p > 0 && p < 100 ? D.quantile(p / 100) : NaN)
-    : { mean: st.mean, median: st.median, mode: st.mode, sd: st.sd, var: st.variance, cv: st.cv, gm: st.gm, gsd: st.gsd }[row.prop];
-  return fmtField(v);
+  return fmtField(statOf(D, row.prop, parseNum(row.p)));
 }
 
 /* Whether known-value rows solve to these parameters (to nine figures). */
 function knownRowsGive(fam, rows, store, params, shift = 0) {
-  const parsed = [];
-  for (const r of rows) {
-    const value = parseNum(r.value);
-    const p = parseNum(r.p);
-    if (!Number.isFinite(value) || (r.prop === 'q' && !(p > 0 && p < 100))) return false;
-    parsed.push(r.prop === 'q' ? { prop: 'q', p, value } : { prop: r.prop, value });
-  }
+  const read = rows.map(readKnownRow);
+  if (read.some((x) => !x.row)) return false;
   const fixed = {};
   for (const key of fixedKeys(fam)) fixed[key] = parseNum(store[key]);
   let got;
-  try { got = solveKnownCached(fam, parsed, fixed, params, shift); } catch (e) { return false; }
-  return fam.free.keys.every((key) => Math.abs(got[key] - params[key]) <= 1e-9 * Math.max(Math.abs(got[key]), Math.abs(params[key]), 1e-300));
+  try { got = solveKnownCached(fam, read.map((x) => x.row), fixed, params, shift); } catch (e) { return false; }
+  return fam.free.keys.every((key) => closeTo(got[key], params[key]));
 }
 
 function refillKnown(d, i) {
@@ -1154,7 +1131,7 @@ function refreshSoon() {
   refreshTimer = setTimeout(() => refresh(), 90);
 }
 
-export function refresh({ editor = false } = {}) {
+function refresh({ editor = false } = {}) {
   clearTimeout(refreshTimer);
   recompute();
   renderList();
@@ -1245,15 +1222,14 @@ function drawCharts() {
   if (s.logx && visible.some((it) => it.D.support[0] < 0)) notes.push('A logarithmic x-axis shows only the positive part of a distribution that reaches below zero.');
   if (visible.some((it) => it.D.kind === 'discrete') && visible.some((it) => it.D.kind === 'continuous') && (state.chart.top === 'pdf' || state.chart.bottom === 'pdf')) notes.push('Stems are probabilities, curves densities: comparable where the values are one apart.');
   $('dsChartNote').textContent = notes.join(' ');
-  renderStrip();
+  renderStrip(visible);
 }
 
 /* The main numbers of every distribution the chart shows, under it, and of
    each one's draws where the chart shows them too; the selected one in bold. */
-function renderStrip() {
+function renderStrip(its) {
   const strip = $('dsStrip');
   strip.replaceChildren();
-  const its = items().filter((it) => it.visible && it.D);
   if (!its.length) return;
   const digits = statsSettings().digits;
   const th = theme();
@@ -1263,20 +1239,15 @@ function renderStrip() {
   const body = table.createTBody();
   for (const it of its) {
     const st = it.D.stats();
-    const { colour, dash } = slotStyle(it.slot, th);
-    const key = el('span', { class: 'ds-key' + (dash === 'dash' ? ' dashed' : '') });
-    key.style.setProperty('--ds-colour', colour);
     const tr = body.insertRow();
     if (it.key === state.active) tr.classList.add('active');
-    tr.insertCell().append(key, document.createTextNode(it.name));
+    tr.insertCell().append(colourKey(it.slot, th), document.createTextNode(it.name));
     for (const v of [fmtStat(st.mean, digits), fmtStat(st.sd, digits), fmt(st.median, digits), st.modeText || fmt(st.mode, digits), fmt(it.D.quantile(0.05), digits), fmt(it.D.isf(0.05), digits)]) tr.insertCell().textContent = v;
     const sm = samplePanel ? samplePanel.summaryFor(it.key, it.letter) : null;
     if (sm) {
       const dr = body.insertRow();
       dr.className = 'ds-below-draws';
-      const k2 = el('span', { class: 'ds-key dotted' });
-      k2.style.setProperty('--ds-colour', colour);
-      dr.insertCell().append(k2, document.createTextNode(`its ${sm.n.toLocaleString('en')} draws (${SCHEME_SHORT[state.sample.scheme] || state.sample.scheme})`));
+      dr.insertCell().append(colourKey(it.slot, th, true), document.createTextNode(`its ${sm.n.toLocaleString('en')} draws (${SCHEME_SHORT[state.sample.scheme] || state.sample.scheme})`));
       for (const v of [fmt(sm.mean, digits), fmt(sm.sd, digits), fmt(sm.q[2], digits), '—', fmt(sm.q[1], digits), fmt(sm.q[3], digits)]) dr.insertCell().textContent = v;
     }
   }
@@ -1295,7 +1266,7 @@ function addDist(d) {
 }
 
 /** A new distribution from a fit or a sample, for the other panels. */
-export function addFromPanel(make) {
+function addFromPanel(make) {
   const d = blankDist('family');
   if (!d) { status(`At most ${MAX_DISTS} distributions. Remove one first.`, 'error'); return null; }
   make(d);
@@ -1389,7 +1360,7 @@ registerActions({
       if (!x || !y) return !x && !y;
       const u = parseNum(x);
       const v = parseNum(y);
-      return Number.isFinite(u) && Number.isFinite(v) && Math.abs(u - v) <= 1e-9 * Math.max(Math.abs(u), Math.abs(v), 1e-300);
+      return Number.isFinite(u) && Number.isFinite(v) && closeTo(u, v);
     };
     const kept = d.trunc.kept;
     const next = kept && kept.by === input.value && same(kept.lo, conv.lo) && same(kept.hi, conv.hi) ? { lo: kept.lo, hi: kept.hi } : conv;
@@ -1536,8 +1507,10 @@ function applySettingsToControls() {
 /** What the other panels need of the page. */
 export const app = {
   get state() { return state; },
-  items, refresh, status, saveSoon, addFromPanel, runJob, stopJobs, theme, letterOf, distName, fullName,
-  activeDist, distById, derived: (id) => derived.get(id) || {}, supportText, fmtStat,
+  items, refresh, status, saveSoon, addFromPanel, runJob, stopJobs, fullName, activeDist,
+  derived: (id) => derived.get(id) || {},
+  /** The most values the data box shows; a larger set is kept but not shown. */
+  showDataMax: SHOW_DATA_MAX,
   redraw: () => renderPane(),
   /** Samples in the chart, on or off, from either place that sets it. */
   setShowSamples(on) {

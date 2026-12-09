@@ -15,33 +15,15 @@
    not shown.
    ========================================================================== */
 
-import { SCHEMES, SAMPLE_MAX, SAMPLE_TOTAL_MAX, SEQUENCE_DIMENSIONS, SAMPLE_PERCENTILES } from './sampling.js';
+import { SCHEMES, SAMPLE_MAX, SAMPLE_TOTAL_MAX, SEQUENCE_DIMENSIONS, SEQUENCE_LIMIT, SAMPLE_PERCENTILES } from './sampling.js';
 import { fmt, parseNum, csvText, download } from './format.js';
-import { theme, slotStyle } from './chart.js';
+import { theme, colourKey } from './chart.js';
+import { loadScript } from './dom.js';
+import { specKey } from './signature.js';
 
-const AUTO_MAX = 200000;
+/** Up to this many draws in all are taken by themselves; above it, Draw takes them. */
+export const SAMPLE_AUTO_MAX = 200000;
 const PREVIEW_ROWS = 12;
-
-/* ---- signatures ------------------------------------------------------------------------------- */
-
-/* FNV-1a over the bits of the numbers: data are compared by content, not by
-   writing a million numbers into a string */
-const bits = new Float64Array(1);
-const words = new Uint32Array(bits.buffer);
-function digest(values) {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < values.length; i++) {
-    bits[0] = values[i];
-    h = Math.imul(h ^ words[0], 0x01000193);
-    h = Math.imul(h ^ words[1], 0x01000193);
-  }
-  return `${values.length}:${h >>> 0}`;
-}
-
-function specKey(spec) {
-  const { data, ...rest } = spec;
-  return JSON.stringify(rest) + (data ? `|${digest(data)}` : '');
-}
 
 /* ---- the panel ------------------------------------------------------------------------------- */
 
@@ -58,8 +40,7 @@ export function setupSample(app) {
     const s = st();
     const n = parseNum(s.n);
     const seed = parseNum(s.seed);
-    const scheme = SCHEMES.some(([k]) => k === s.scheme) ? s.scheme : 'random';
-    return { n, seed, scheme, nOk: Number.isInteger(n) && n >= 1 && n <= SAMPLE_MAX, seedOk: Number.isInteger(seed) };
+    return { n, seed, scheme: s.scheme, nOk: Number.isInteger(n) && n >= 1 && n <= SAMPLE_MAX, seedOk: Number.isInteger(seed) };
   }
 
   /** The distributions to draw: chosen, and with no error. */
@@ -93,7 +74,7 @@ export function setupSample(app) {
     const { set, list } = wanted();
     const missing = list.filter((w) => { const r = runs.get(w.it.key); return !r || r.sig !== w.sig; });
     if (!missing.length) return;
-    if (set.n * list.length > AUTO_MAX) return;
+    if (set.n * list.length > SAMPLE_AUTO_MAX) return;
     timer = setTimeout(() => draw(false), 250);
   }
 
@@ -180,7 +161,7 @@ export function setupSample(app) {
     $('dsSampleSeed').value = s.seed;
     const sel = $('dsSampleScheme');
     if (!sel.options.length) for (const [k, label] of SCHEMES) sel.append(new Option(label, k));
-    sel.value = SCHEMES.some(([k]) => k === s.scheme) ? s.scheme : 'random';
+    sel.value = s.scheme;
     $('dsSampleShow').checked = !!app.state.chart.showSamples;
   }
 
@@ -197,11 +178,7 @@ export function setupSample(app) {
       cb.checked = !skip.has(it.key);
       cb.dataset.key = it.key;
       cb.dataset.onChange = 'ds:sampleWhich';
-      const key = document.createElement('span');
-      const { colour, dash } = slotStyle(it.slot, th);
-      key.className = 'ds-key' + (dash === 'dash' ? ' dashed' : '');
-      key.style.setProperty('--ds-colour', colour);
-      label.append(cb, key, document.createTextNode(it.name));
+      label.append(cb, colourKey(it.slot, th), document.createTextNode(it.name));
       box.append(label);
     }
   }
@@ -218,10 +195,10 @@ export function setupSample(app) {
     if (!set.seedOk) msgs.push('The seed must be a whole number.');
     const total = set.nOk ? set.n * its.filter((it) => it.D).length : 0;
     if (total > SAMPLE_TOTAL_MAX) msgs.push(`At most ${SAMPLE_TOTAL_MAX.toLocaleString('en')} draws in all.`);
-    if ((set.scheme === 'sobol' || set.scheme === 'halton') && its.some((it) => it.slot >= SEQUENCE_DIMENSIONS)) msgs.push(`The sequences have ${SEQUENCE_DIMENSIONS} dimensions, for the letters A to P.`);
+    if ((set.scheme === 'sobol' || set.scheme === 'halton') && its.some((it) => it.slot >= SEQUENCE_DIMENSIONS)) msgs.push(SEQUENCE_LIMIT);
     if (set.scheme === 'sobol' && set.nOk && (set.n & (set.n - 1)) !== 0) msgs.push('A Sobol sample is balanced when n is a power of two (512, 1024, 2048, …).');
     const missing = its.some((it) => it.D && !current(it, set) && !(runs.get(it.key) || {}).status?.startsWith('run'));
-    if (set.nOk && set.seedOk && missing && total > AUTO_MAX && total <= SAMPLE_TOTAL_MAX) msgs.push(`${total.toLocaleString('en')} draws: press Draw to take them.`);
+    if (set.nOk && set.seedOk && missing && total > SAMPLE_AUTO_MAX && total <= SAMPLE_TOTAL_MAX) msgs.push(`${total.toLocaleString('en')} draws: press Draw to take them.`);
     const note = $('dsSampleNote');
     note.textContent = msgs.join(' ');
     note.hidden = !msgs.length;
@@ -248,11 +225,7 @@ export function setupSample(app) {
     head.append(corner);
     for (const it of its) {
       const c = document.createElement('th');
-      const { colour, dash } = slotStyle(it.slot, th);
-      const key = document.createElement('span');
-      key.className = 'ds-key' + (dash === 'dash' ? ' dashed' : '');
-      key.style.setProperty('--ds-colour', colour);
-      c.append(key, document.createTextNode(it.name));
+      c.append(colourKey(it.slot, th), document.createTextNode(it.name));
       head.append(c);
     }
     const body = table.createTBody();
@@ -328,6 +301,15 @@ export function setupSample(app) {
     return `samples-${set.scheme}-n${set.n}-seed${set.seed}`;
   }
 
+  /* The distributions left out of the draws. The chart is on another tab,
+     drawn again when it is opened. */
+  function setSkip(keys) {
+    st().skip = keys;
+    app.saveSoon();
+    render();
+    update();
+  }
+
   registerActions({
     'ds:sampleSetting': () => {
       const s = st();
@@ -341,14 +323,10 @@ export function setupSample(app) {
     'ds:sampleWhich': (ev, cb) => {
       const skip = new Set(st().skip || []);
       if (cb.checked) skip.delete(cb.dataset.key); else skip.add(cb.dataset.key);
-      st().skip = [...skip];
-      app.saveSoon();
-      render();
-      update();
-      if (app.state.chart.showSamples) app.redraw();
+      setSkip([...skip]);
     },
-    'ds:sampleAll': () => { st().skip = []; app.saveSoon(); render(); update(); },
-    'ds:sampleNone': () => { st().skip = app.items().map((it) => it.key); app.saveSoon(); render(); },
+    'ds:sampleAll': () => setSkip([]),
+    'ds:sampleNone': () => setSkip(app.items().map((it) => it.key)),
     'ds:sampleDraw': () => draw(true),
     'ds:sampleStop': () => { job = null; app.stopJobs(); },
     'ds:sampleShow': (ev, cb) => { app.setShowSamples(cb.checked); },
@@ -373,16 +351,6 @@ export function setupSample(app) {
   /* ---- Excel: the writer and JSZip are loaded the first time they are asked for ---- */
 
   let excelReady = null;
-  function loadScript(src, integrity) {
-    return new Promise((resolve, reject) => {
-      const s = document.createElement('script');
-      s.src = src;
-      if (integrity) { s.integrity = integrity; s.crossOrigin = 'anonymous'; }
-      s.onload = () => resolve();
-      s.onerror = () => reject(new Error(`${src} could not be loaded`));
-      document.head.append(s);
-    });
-  }
   async function saveExcel() {
     const cols = columns();
     if (!cols.length) return;
@@ -412,15 +380,7 @@ export function setupSample(app) {
       xlsx.writeData(data, 'Samples', { header: cols.map((c) => c.it.name) });
       xlsx.writeData(about, 'Settings', { header: ['', 'Exact mean (or the setting)', 'Exact SD'] });
       /* save() builds the file; handing it over is the page's to do */
-      const blob = await xlsx.save();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${fileStem()}.xlsx`;
-      document.body.append(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      download(`${fileStem()}.xlsx`, await xlsx.save());
     } catch (e) {
       app.status(`Excel could not be written: ${e.message}. Save as CSV instead.`, 'error');
     }

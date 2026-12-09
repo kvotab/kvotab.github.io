@@ -54,6 +54,15 @@ export function slotStyle(slot, th) {
   return { colour: th.series[slot % 8], dash: slot >= 8 ? 'dash' : 'solid' };
 }
 
+/** The key of a slot's curve in a table or a list: a short line in its colour and dash, or dotted for its draws. */
+export function colourKey(slot, th, dotted = false) {
+  const { colour, dash } = slotStyle(slot, th);
+  const key = document.createElement('span');
+  key.className = dotted ? 'ds-key dotted' : dash === 'dash' ? 'ds-key dashed' : 'ds-key';
+  key.style.setProperty('--ds-colour', colour);
+  return key;
+}
+
 export function withAlpha(colour, alpha) {
   const hex = String(colour).replace('#', '');
   const n = parseInt(hex.length === 3 ? hex.replace(/./g, (c) => c + c) : hex, 16);
@@ -62,6 +71,11 @@ export function withAlpha(colour, alpha) {
 
 /* ---- the x-axis ------------------------------------------------------------------------ */
 
+/* The percentiles asked for as probabilities: pmin below a half, pmax above it, both clear of 0 and 1. */
+function probRange(s) {
+  return [Math.min(Math.max(s.pmin / 100, 1e-12), 0.49), Math.max(Math.min(s.pmax / 100, 1 - 1e-12), 0.51)];
+}
+
 /**
  * The x-range covering every item's [Q(pmin), Q(pmax)] (and its data, when
  * shown), or the values given. For a log axis, positive.
@@ -69,8 +83,7 @@ export function withAlpha(colour, alpha) {
 export function axisRange(items, s) {
   let lo = Infinity;
   let hi = -Infinity;
-  const pmin = Math.min(Math.max(s.pmin / 100, 1e-12), 0.49);
-  const pmax = Math.max(Math.min(s.pmax / 100, 1 - 1e-12), 0.51);
+  const [pmin, pmax] = probRange(s);
   for (const it of items) {
     const D = it.D;
     let a = D.quantile(pmin);
@@ -120,10 +133,9 @@ function valueGrid(D, lo, hi, s) {
     xs.push(s.logx ? Math.exp(Math.log(lo) + t * (Math.log(hi) - Math.log(lo))) : lo + t * (hi - lo));
   }
   /* quantiles evenly spread in normal scores, for the tails */
-  const pmin = Math.min(Math.max(s.pmin / 100, 1e-12), 0.49);
-  const pmax = Math.max(Math.min(s.pmax / 100, 1 - 1e-12), 0.51);
+  const [pmin, pmax] = probRange(s);
   const z0 = normQuantile(pmin);
-  const z1 = normQuantile(1 - (1 - pmax));
+  const z1 = normQuantile(pmax);
   const M = 160;
   for (let i = 0; i <= M; i++) {
     const z = z0 + (z1 - z0) * i / M;
@@ -144,6 +156,14 @@ function valueGrid(D, lo, hi, s) {
 }
 
 function clean(v) { return Number.isFinite(v) ? v : null; }
+
+/* A discrete curve's stems, from 0 up to each probability and moved along x by off: one line with gaps. */
+function stemLines(c, off) {
+  const x = [];
+  const y = [];
+  for (let i = 0; i < c.x.length; i++) { x.push(c.x[i] + off, c.x[i] + off, null); y.push(0, c.y[i], null); }
+  return { x, y };
+}
 
 /**
  * One distribution's curve of function fn over [lo, hi]: { x, y, stems }
@@ -189,8 +209,7 @@ function discreteCurve(D, fn, lo, hi) {
 }
 
 function quantileCurve(D, s) {
-  const pmin = Math.min(Math.max(s.pmin / 100, 1e-12), 0.49);
-  const pmax = Math.max(Math.min(s.pmax / 100, 1 - 1e-12), 0.51);
+  const [pmin, pmax] = probRange(s);
   const us = [];
   const N = 300;
   for (let i = 0; i <= N; i++) us.push(pmin + (pmax - pmin) * i / N);
@@ -235,8 +254,8 @@ export function histogramBins(vals, bins) {
   const a = vals[0];
   const b = vals[n - 1];
   const rule = (bins && bins.rule) || 'fd';
-  const v = bins ? parseFloat(String(bins.value ?? '').replace(',', '.')) : NaN;
-  if (rule === 'width' && v > 0) {
+  const v = bins ? parseNum(bins.value) : NaN;
+  if (rule === 'width' && v > 0 && Number.isFinite(v)) {
     const a0 = Math.floor(a / v) * v;
     const k = Math.min(MAX_BINS, Math.max(1, Math.ceil((b - a0) / v)));
     return { a: a0, width: Math.max(v, (b - a0) / k), k };
@@ -249,8 +268,7 @@ export function histogramBins(vals, bins) {
   return { a, width: (b - a) / k, k };
 }
 
-/* The bins setting as a select and its field (the chart's and the Fit tab's). */
-/** The select's choices and the stored setting, put into a select and its field. */
+/** The bins setting put into its select and field (the chart's and the Fit tab's): the choices, the rule and the value. */
 export function fillBins(sel, input, bins) {
   if (!sel.options.length) for (const [k, label] of HIST_BINS) sel.append(new Option(label, k));
   sel.value = bins.rule;
@@ -265,7 +283,7 @@ export function syncBinsField(sel, input, bins) {
   input.placeholder = bins.rule === 'count' ? 'bins' : 'width';
   input.setAttribute('aria-label', bins.rule === 'count' ? 'Number of bins' : 'Bin width (in decades on a logarithmic x-axis)');
   const v = parseNum(bins.value);
-  const ok = !needs || String(bins.value).trim() === '' || (bins.rule === 'count' ? Number.isInteger(v) && v >= 1 && v <= 2000 : v > 0);
+  const ok = !needs || String(bins.value).trim() === '' || (bins.rule === 'count' ? Number.isInteger(v) && v >= 1 && v <= MAX_BINS : v > 0 && Number.isFinite(v));
   input.setAttribute('aria-invalid', String(!ok));
 }
 
@@ -351,6 +369,24 @@ function quantileMarkers(data, colour, key, what) {
   return { type: 'scatter', mode: 'markers', x: px, y: py, marker: { size: 4, color: withAlpha(colour, 0.5), symbol: what === 'sample' ? 'diamond' : 'circle' }, hoverinfo: 'skip', showlegend: false, legendgroup: key, name: what };
 }
 
+/* ---- what every chart shares ------------------------------------------------------------------------- */
+
+const FONT = '"IBM Plex Sans", verdana, sans-serif';
+
+/* An axis in the theme's colours. */
+const axisBase = (th) => ({ gridcolor: th.grid, linecolor: th.grid, zeroline: false, color: th.text2, tickfont: { size: 11, color: th.text2 }, automargin: true });
+
+/* A layout in the theme's colours and the site's font, with the legend above the plot; b is the bottom margin. */
+function layoutBase(th, several, b) {
+  return {
+    paper_bgcolor: th.bg, plot_bgcolor: th.bg,
+    font: { family: FONT, size: 11, color: th.text2 },
+    margin: { l: 58, r: 14, t: several ? 34 : 12, b },
+    legend: { orientation: 'h', x: 0, xanchor: 'left', y: 1.01, yanchor: 'bottom', font: { size: 11, color: th.text }, bgcolor: 'rgba(0,0,0,0)' },
+    hoverlabel: { bgcolor: th.bg, bordercolor: th.grid, font: { color: th.text, size: 12, family: FONT } },
+  };
+}
+
 /* ---- one figure --------------------------------------------------------------------------------------- */
 
 /**
@@ -397,10 +433,7 @@ export function figure(items, fn, s, th, opts = {}) {
     }
     if (c.stems) {
       const off = offsetOf(it);
-      const sx2 = [];
-      const sy2 = [];
-      for (let i = 0; i < c.x.length; i++) { sx2.push(c.x[i] + off, c.x[i] + off, null); sy2.push(0, c.y[i], null); }
-      traces.push({ type: 'scatter', mode: 'lines', x: sx2, y: sy2, line: { color: colour, width: c.x.length > 300 ? 1 : 2, dash }, hoverinfo: 'skip', name, legendgroup: key, showlegend: several });
+      traces.push({ type: 'scatter', mode: 'lines', ...stemLines(c, off), line: { color: colour, width: c.x.length > 300 ? 1 : 2, dash }, hoverinfo: 'skip', name, legendgroup: key, showlegend: several });
       traces.push({
         type: 'scatter', mode: 'markers', x: off ? c.x.map((v) => v + off) : c.x, y: c.y, customdata: c.x, name, legendgroup: key, showlegend: false,
         marker: c.x.length <= 80 ? { size: 9, color: colour, line: { color: th.bg, width: 2 } } : { size: 6, color: colour, opacity: 0 },
@@ -433,10 +466,7 @@ export function figure(items, fn, s, th, opts = {}) {
     pdf: anyDiscrete && anyContinuous ? (logx ? 'Density per decade / probability' : 'Density / probability') : anyDiscrete ? 'Probability' : logx ? 'Density per decade, x·f(x)·ln 10' : 'Density',
     cdf: 'P(X ≤ x)', sf: 'P(X > x)', quantile: 'Value', hazard: 'Hazard rate',
   }[fn];
-  const axis = {
-    gridcolor: th.grid, linecolor: th.grid, zeroline: false, color: th.text2, tickfont: { size: 11, color: th.text2 },
-    showspikes: false, automargin: true,
-  };
+  const axis = { ...axisBase(th), showspikes: false };
   const xaxis = {
     ...axis,
     title: { text: fn === 'quantile' ? 'Cumulative probability p' : 'x', font: { size: 12, color: th.text2 }, standoff: 6 },
@@ -453,14 +483,12 @@ export function figure(items, fn, s, th, opts = {}) {
     exponentformat: 'e',
   };
   if (fn === 'cdf' && !s.logy) yaxis.range = [0, 1.02];
+  const base = layoutBase(th, several, 40);
   const layout = {
-    paper_bgcolor: th.bg, plot_bgcolor: th.bg,
-    font: { family: '"IBM Plex Sans", verdana, sans-serif', size: 11, color: th.text2 },
-    margin: { l: 58, r: 14, t: several ? 34 : 12, b: 40 },
+    ...base,
     showlegend: several,
-    legend: { orientation: 'h', x: 0, xanchor: 'left', y: 1.01, yanchor: 'bottom', font: { size: 11, color: th.text }, bgcolor: 'rgba(0,0,0,0)', itemclick: 'toggle', itemdoubleclick: false },
+    legend: { ...base.legend, itemclick: 'toggle', itemdoubleclick: false },
     hovermode: 'x unified',
-    hoverlabel: { bgcolor: th.bg, bordercolor: th.grid, font: { color: th.text, size: 12, family: '"IBM Plex Sans", verdana, sans-serif' } },
     xaxis, yaxis,
   };
   return { data: [...fills, ...traces], layout, range: [lo, hi] };
@@ -504,10 +532,7 @@ export function fitFigure(data, fits, kind, th, logx, bins) {
       const c = curve(f.D, 'pdf', lo, hi, s);
       if (c.stems) {
         const off = dodge ? (j - (fits.length - 1) / 2) * dodge : 0;
-        const sx2 = [];
-        const sy2 = [];
-        for (let i = 0; i < c.x.length; i++) { sx2.push(c.x[i] + off, c.x[i] + off, null); sy2.push(0, c.y[i], null); }
-        traces.push({ type: 'scatter', mode: 'lines', x: sx2, y: sy2, name: name(f), legendgroup: f.key, line: { color: f.colour, width: 2 }, hoverinfo: 'skip' });
+        traces.push({ type: 'scatter', mode: 'lines', ...stemLines(c, off), name: name(f), legendgroup: f.key, line: { color: f.colour, width: 2 }, hoverinfo: 'skip' });
         traces.push({ type: 'scatter', mode: 'markers', x: c.x.map((v) => v + off), y: c.y, customdata: c.x, name: name(f), legendgroup: f.key, showlegend: false, marker: { size: 8, color: f.colour, line: { color: th.bg, width: 2 } }, hovertemplate: `<b>%{y:.4~g}</b>  ${name(f)} at %{customdata}<extra></extra>` });
       } else {
         traces.push({ type: 'scatter', mode: 'lines', x: c.x, y: c.y, name: name(f), line: { color: f.colour, width: 2 }, hovertemplate: `<b>%{y:.4~g}</b>  ${name(f)}<extra></extra>` });
@@ -554,18 +579,14 @@ export function fitFigure(data, fits, kind, th, logx, bins) {
     xtitle = 'Fitted quantile Q((i − ½)/n)';
     ytitle = 'Data, sorted';
   }
-  const axis = { gridcolor: th.grid, linecolor: th.grid, zeroline: false, color: th.text2, tickfont: { size: 11, color: th.text2 }, automargin: true };
+  const axis = axisBase(th);
   const logAxes = s.logx && (kind === 'pdf' || kind === 'cdf' || kind === 'qq');
   return {
     data: traces,
     layout: {
-      paper_bgcolor: th.bg, plot_bgcolor: th.bg,
-      font: { family: '"IBM Plex Sans", verdana, sans-serif', size: 11, color: th.text2 },
-      margin: { l: 58, r: 14, t: several ? 34 : 12, b: 42 },
+      ...layoutBase(th, several, 42),
       showlegend: true,
-      legend: { orientation: 'h', x: 0, xanchor: 'left', y: 1.01, yanchor: 'bottom', font: { size: 11, color: th.text }, bgcolor: 'rgba(0,0,0,0)' },
       hovermode: kind === 'pp' || kind === 'qq' ? 'closest' : 'x unified',
-      hoverlabel: { bgcolor: th.bg, bordercolor: th.grid, font: { color: th.text, size: 12 } },
       xaxis: { ...axis, title: { text: xtitle, font: { size: 12, color: th.text2 } }, type: logAxes ? 'log' : 'linear', range: kind === 'pdf' || kind === 'cdf' ? (logAxes ? [Math.log10(lo), Math.log10(hi)] : [lo, hi]) : undefined, hoverformat: '.5~g' },
       yaxis: { ...axis, title: { text: ytitle, font: { size: 12, color: th.text2 } }, type: kind === 'qq' && logAxes ? 'log' : 'linear', rangemode: kind === 'pdf' ? 'tozero' : 'normal' },
     },

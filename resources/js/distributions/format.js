@@ -20,6 +20,11 @@ export function fmt(v, sig = 5) {
   return `${mant}e${e.replace('+', '')}`;
 }
 
+/** A statistic: 'undefined' where it does not exist (NaN), as fmt shows it otherwise. */
+export function fmtStat(v, sig = 5) {
+  return Number.isNaN(v) ? 'undefined' : fmt(v, sig);
+}
+
 /** A number written into a field: twelve figures, which is what a person would type, without the noise of the last bits. */
 export function fmtField(v) {
   if (!Number.isFinite(v)) return '';
@@ -81,16 +86,15 @@ export function parseColumns(text, decimalComma = false) {
   }
   if (!delim) return null;
   const rows = lines.map((l) => l.split(delim).map((c) => c.trim().replace(/^"(.*)"$/, '$1')));
-  /* a cell with one comma is a decimal comma unless the comma is the delimiter */
-  const read = (c) => parseNum(c);
-  const headerLike = rows[0].some((c) => c && !Number.isFinite(read(c)));
+  /* parseNum reads a cell's one comma as the decimal mark; split by commas, a cell has none left */
+  const headerLike = rows[0].some((c) => c && !Number.isFinite(parseNum(c)));
   const header = headerLike ? rows[0] : rows[0].map((_, i) => `Column ${i + 1}`);
   const body = headerLike ? rows.slice(1) : rows;
   const columns = header.map((_, j) => {
     const values = [];
     let skipped = 0;
     for (const r of body) {
-      const v = read(r[j] ?? '');
+      const v = parseNum(r[j] ?? '');
       if (Number.isFinite(v)) values.push(v); else skipped++;
     }
     return { name: header[j] || `Column ${j + 1}`, values, skipped };
@@ -128,9 +132,9 @@ export function csvText(rows) {
   return '﻿' + rows.map((r) => r.map(csvCell).join(',')).join('\r\n');
 }
 
-/** Save text as a file. */
-export function download(name, text, type = 'text/csv;charset=utf-8') {
-  const blob = new Blob([text], { type });
+/** Save text, or a Blob as it is, as a file. */
+export function download(name, content, type = 'text/csv;charset=utf-8') {
+  const blob = content instanceof Blob ? content : new Blob([content], { type });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

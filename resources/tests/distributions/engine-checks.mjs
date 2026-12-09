@@ -11,6 +11,9 @@ export async function run({ check, close, imp, ref }) {
   const { solveKnown, propertyValue } = await imp('solve.js');
   const { makeRng } = await imp('rng.js');
   const { parseExpression, evaluateExpression } = await imp('expr.js');
+  const { drawSample } = await imp('sampling.js');
+  /* n simple random (or another scheme's) draws of D, from a seed */
+  const draws = (D, n, seed, scheme = 'random') => drawSample(D, scheme, n, seed, 'A').values;
 
   const show = (v) => (typeof v === 'number' ? v.toPrecision(10) : String(v));
 
@@ -176,7 +179,7 @@ export async function run({ check, close, imp, ref }) {
   {
     const D = makeDistribution({ family: 'gamma', params: { k: 2.5, theta: 3 } });
     const n = 20000;
-    const x = D.sample(n, makeRng(11));
+    const x = draws(D, n, 11);
     let m = 0;
     for (const v of x) m += v;
     m /= n;
@@ -186,13 +189,13 @@ export async function run({ check, close, imp, ref }) {
     let d = 0;
     for (let i = 0; i < n; i++) d = Math.max(d, (i + 1) / n - D.cdf(xs[i]), D.cdf(xs[i]) - i / n);
     check('gamma sample: K-S D below 1.63/√n (p > 0.01)', d < 1.63 / Math.sqrt(n), show(d));
-    const again = D.sample(n, makeRng(11));
+    const again = draws(D, n, 11);
     check('the same seed gives the same draws', again.every((v, i) => v === x[i]));
-    const L = D.sample(1000, makeRng(3), true);
+    const L = draws(D, 1000, 3, 'lhs');
     const strata = new Set(Array.from(L, (v) => Math.floor(D.cdf(v) * 1000)));
     check('Latin hypercube: one draw in each of 1000 strata', strata.size === 1000, String(strata.size));
     const P2 = makeDistribution({ family: 'poisson', params: { lambda: 3.3 } });
-    const y = P2.sample(20000, makeRng(5));
+    const y = draws(P2, 20000, 5);
     check('Poisson draws are whole numbers', y.every(Number.isInteger));
     check('Poisson sample mean', Math.abs(y.reduce((a, b) => a + b, 0) / y.length - 3.3) < 4 * Math.sqrt(3.3 / 20000));
   }
@@ -250,7 +253,7 @@ export async function run({ check, close, imp, ref }) {
     check('calc: P(X > Y) + P(X < Y) + P(X = Y) = 1 for two Poissons', close(cp.pGreater + cp.pLess + cp.pEqual, 1, 1e-12));
     const same = C.compare(N12, makeDistribution({ family: 'normal', params: { mu: 1, sigma: 2 } }));
     check('calc: a distribution against itself: overlap 1, distances 0', close(same.overlap, 1, 1e-7) && same.ks < 1e-12 && same.wasserstein < 1e-9 && same.hellinger < 1e-4, JSON.stringify(same));
-    const mc = runMonteCarlo({ A: { family: 'normal', params: { mu: 1, sigma: 1 } }, B: { family: 'normal', params: { mu: 2, sigma: 2 } } }, 'A + B', 200000, 9, false);
+    const mc = runMonteCarlo({ A: { family: 'normal', params: { mu: 1, sigma: 1 } }, B: { family: 'normal', params: { mu: 2, sigma: 2 } } }, 'A + B', 200000, 9, 'random');
     let m = 0;
     for (const v of mc.values) m += v;
     m /= mc.values.length;
@@ -258,16 +261,16 @@ export async function run({ check, close, imp, ref }) {
     for (const v of mc.values) v2 += (v - m) ** 2;
     v2 /= mc.values.length;
     check('mc: A + B of N(1,1) and N(2,2) has mean 3 and variance 5', Math.abs(m - 3) < 4 * Math.sqrt(5 / 200000) && Math.abs(v2 - 5) < 0.05, `${show(m)}, ${show(v2)}`);
-    const again = runMonteCarlo({ A: { family: 'normal', params: { mu: 1, sigma: 1 } }, B: { family: 'normal', params: { mu: 2, sigma: 2 } } }, 'A + B', 1000, 9, true);
-    const again2 = runMonteCarlo({ A: { family: 'normal', params: { mu: 1, sigma: 1 } }, B: { family: 'normal', params: { mu: 2, sigma: 2 } } }, 'A + B', 1000, 9, true);
+    const again = runMonteCarlo({ A: { family: 'normal', params: { mu: 1, sigma: 1 } }, B: { family: 'normal', params: { mu: 2, sigma: 2 } } }, 'A + B', 1000, 9, 'lhs');
+    const again2 = runMonteCarlo({ A: { family: 'normal', params: { mu: 1, sigma: 1 } }, B: { family: 'normal', params: { mu: 2, sigma: 2 } } }, 'A + B', 1000, 9, 'lhs');
     check('mc: a seed gives the same draws', again.values.every((x, i) => x === again2.values[i]));
-    const logs = runMonteCarlo({ A: { family: 'normal', params: { mu: 0, sigma: 1 } } }, 'ln(A)', 10000, 3, false);
+    const logs = runMonteCarlo({ A: { family: 'normal', params: { mu: 0, sigma: 1 } } }, 'ln(A)', 10000, 3);
     check('mc: draws with no finite result are dropped and counted', logs.dropped > 4000 && logs.dropped < 6000 && logs.values.length + logs.dropped === 10000, String(logs.dropped));
   }
 
   /* ---- 10. a ranking ----------------------------------------------------------------------------------------------- */
   {
-    const g = makeDistribution({ family: 'gamma', params: { k: 3, theta: 2 } }).sample(500, makeRng(99));
+    const g = draws(makeDistribution({ family: 'gamma', params: { k: 3, theta: 2 } }), 500, 99);
     const { results } = fitAll(Array.from(g), { kind: 'continuous', methods: ['mle'] });
     const ranked = rankFits(results, 'aic');
     check('ranking: every result has a rank or a reason', ranked.every((r) => Number.isFinite(r.rank) || r.why));
@@ -275,7 +278,7 @@ export async function run({ check, close, imp, ref }) {
     check('ranking: a gamma sample puts the gamma in the top five by AIC', top.includes('gamma'), top.join(', '));
     const w = ranked.filter((r) => r.method === 'mle').reduce((a, r) => a + (r.weight || 0), 0);
     check('ranking: Akaike weights add up to 1', close(w, 1, 1e-12), show(w));
-    const pois = makeDistribution({ family: 'poisson', params: { lambda: 3.7 } }).sample(300, makeRng(4));
+    const pois = draws(makeDistribution({ family: 'poisson', params: { lambda: 3.7 } }), 300, 4);
     const dr = rankFits(fitAll(Array.from(pois), { kind: 'discrete', methods: ['mle'] }).results, 'aic');
     const p = dr.find((r) => r.family === 'poisson');
     check('ranking: a Poisson sample fits a Poisson with a χ² p above 0.001', p && p.chi2p > 0.001, p && show(p.chi2p));
@@ -359,7 +362,7 @@ export async function run({ check, close, imp, ref }) {
 
     /* standard errors do not depend on where the data are */
     for (const [family, params] of [['logistic', { mu: 0, s: 1 }], ['gumbel', { mu: 0, beta: 1 }]]) {
-      const x0 = Array.from(dist(family, params).sample(400, makeRng(1)));
+      const x0 = Array.from(draws(dist(family, params), 400, 1));
       const x1 = x0.map((v) => v + 1e6);
       const r0 = fitFamily(familyById(family), describeSample(x0), 'mle');
       const r1 = fitFamily(familyById(family), describeSample(x1), 'mle');
@@ -367,7 +370,7 @@ export async function run({ check, close, imp, ref }) {
       check(`review: ${family} standard errors at a location of 10^6 are those at 0`, keys.length === 2 && r1.se && keys.every((k) => close(r1.se[k], r0.se[k], 1e-4)), `${JSON.stringify(r0.se)} vs ${JSON.stringify(r1.se)}`);
     }
     {
-      const x = Array.from(dist('logistic', { mu: 0, s: 1 }).sample(4000, makeRng(8)));
+      const x = Array.from(draws(dist('logistic', { mu: 0, s: 1 }), 4000, 8));
       const r = fitFamily(familyById('logistic'), describeSample(x), 'mle');
       /* the Fisher information of the logistic: n/(3s²) for μ, n(π² + 3)/(9s²) for s */
       check('review: logistic standard errors near the Fisher information', close(r.se.mu, r.params.s * Math.sqrt(3 / 4000), 0.05) && close(r.se.s, r.params.s * Math.sqrt(9 / (4000 * (Math.PI ** 2 + 3))), 0.05), JSON.stringify(r.se));
@@ -462,7 +465,6 @@ export async function run({ check, close, imp, ref }) {
   /* ---- 12. samples: the schemes, against SciPy's sequences and their own promises ------------------------- */
   {
     const S = await imp('sampling.js');
-    const { streamSeed } = await imp('mc.js');
     const fs = await import('node:fs');
     const qref = JSON.parse(fs.readFileSync(new URL('./qmc-ref.json', import.meta.url), 'utf8'));
     let sobolOff = 0;
@@ -499,14 +501,16 @@ export async function run({ check, close, imp, ref }) {
       const other = S.uniforms(scheme, 4096, 12, 'B').u;
       check(`samples: ${scheme}: the same seed gives the same draws, another seed others`, again.every((v, i) => v === u[i]) && (scheme === 'lhs-centred' ? !other.every((v, i) => v === u[i]) : other.some((v, i) => v !== u[i])));
     }
-    /* simple random and Latin hypercube draws are a Monte Carlo expression's */
+    /* a sample is the draws a Monte Carlo expression takes, by every scheme */
     {
-      const D = makeDistribution({ family: 'gamma', params: { k: 2.5, theta: 3 } });
-      const a = S.drawSample(D, 'random', 500, 9, 'D').values;
-      const b = D.sample(500, makeRng(streamSeed(9, 'D')), false);
-      const c = S.drawSample(D, 'lhs', 500, 9, 'D').values;
-      const e = D.sample(500, makeRng(streamSeed(9, 'D')), true);
-      check('samples: simple random and Latin hypercube draws are those a Monte Carlo expression takes', a.every((v, i) => v === b[i]) && c.every((v, i) => v === e[i]));
+      const { runMonteCarlo } = await imp('mc.js');
+      const spec = { family: 'gamma', params: { k: 2.5, theta: 3 } };
+      const D = makeDistribution(spec);
+      check('samples: by every scheme, the draws a Monte Carlo expression of the same letter takes', S.SCHEMES.every(([scheme]) => {
+        const a = S.drawSample(D, scheme, 500, 9, 'D').values;
+        const b = runMonteCarlo({ D: spec }, 'D', 500, 9, scheme).values;
+        return a.length === 500 && a.every((v, i) => v === b[i]);
+      }));
     }
     /* the summary: K–S from the uniforms is K–S from the CDF */
     {
@@ -584,8 +588,8 @@ export async function run({ check, close, imp, ref }) {
     check('shift: an empirical CDF moves its values', JSON.stringify(E.atoms()) === JSON.stringify([[1.5, 2.5, 5.5], [0.25, 0.5, 0.25]]) && E.stats().mean === 3);
     const K0 = makeDistribution({ family: 'empirical', method: 'kde', data: [1, 2, 2.5, 3, 4, 5, 7, 8, 9, 12], bw: 1 });
     const K = makeDistribution({ family: 'empirical', method: 'kde', data: [1, 2, 2.5, 3, 4, 5, 7, 8, 9, 12], bw: 1, shift: -100 });
-    const k0 = K0.sample(50, makeRng(2), false);
-    const k1 = K.sample(50, makeRng(2), false);
+    const k0 = draws(K0, 50, 2);
+    const k1 = draws(K, 50, 2);
     check('shift: a kernel density draws its own draws, moved', k1.every((v, i) => v === k0[i] - 100) && close(K.stats().mean, K0.stats().mean - 100, 1e-13));
     /* known values describe the shifted distribution */
     const g = familyById('gamma');
@@ -609,11 +613,9 @@ export async function run({ check, close, imp, ref }) {
     for (const scheme of ['lhs', 'lhs-centred', 'sobol', 'halton']) {
       check(`mc: ${scheme}: the sum's mean within 1e-4 of the exact (random draws: 5e-3)`, Math.abs(meanOf(scheme) - exact) / exact < 1e-4, show(meanOf(scheme)));
     }
-    const legacy = runMonteCarlo(specs, 'A * B', 500, 3, true).values;
-    const lhs = runMonteCarlo(specs, 'A * B', 500, 3, 'lhs').values;
-    const plain = runMonteCarlo(specs, 'A * B', 500, 3, false).values;
+    const plain = runMonteCarlo(specs, 'A * B', 500, 3).values;
     const random = runMonteCarlo(specs, 'A * B', 500, 3, 'random').values;
-    check('mc: a stored Latin hypercube flag draws what the scheme does', legacy.every((v, i) => v === lhs[i]) && plain.every((v, i) => v === random[i]));
+    check('mc: no scheme is simple random', plain.every((v, i) => v === random[i]));
     let threw = '';
     try { runMonteCarlo(specs, 'A', 10, 1, 'bogus'); } catch (e) { threw = e.message; }
     check('mc: an unknown scheme is refused', /Unknown sampling scheme/.test(threw), threw);
@@ -631,5 +633,51 @@ export async function run({ check, close, imp, ref }) {
     const w = histogramBins(v, { rule: 'width', value: '0,5' });
     check('bins: a width, the edges at its multiples (a decimal comma read)', w.width === 0.5 && w.a === -3 && w.a + w.k * w.width >= v[999] && w.a + (w.k - 1) * w.width < v[999], JSON.stringify(w));
     check('bins: no number falls back to Freedman–Diaconis', k({ rule: 'count', value: '' }) === k({ rule: 'fd' }) && k(undefined) === k({ rule: 'fd' }));
+    check('bins: typed text read as the field reads it (an infinite width or "2abc" is no number, "1 000" is a thousand)', k({ rule: 'width', value: 'Infinity' }) === k({ rule: 'fd' }) && k({ rule: 'width', value: '2abc' }) === k({ rule: 'fd' }) && k({ rule: 'count', value: '1 000' }) === 1000);
+  }
+
+  /* ---- 17. what the page's parts share: the jobs, the signatures, K–S's D ------------------------------- */
+  {
+    const J = await imp('jobs.js');
+    const { runMonteCarlo } = await imp('mc.js');
+    const specs = { A: { family: 'normal', params: { mu: 0, sigma: 1 } }, B: { family: 'gamma', params: { k: 2, theta: 1 } } };
+    const viaJob = J.runJobHere('mc', { specs, expr: 'A + B', n: 300, seed: 4, scheme: 'sobol' });
+    const direct = runMonteCarlo(specs, 'A + B', 300, 4, 'sobol');
+    check('jobs: a Monte Carlo job is runMonteCarlo, its values handed over', viaJob.values.length === 300 && viaJob.values.every((v, i) => v === direct.values[i]) && J.transferables('mc', viaJob)[0] === viaJob.values.buffer);
+    const steps = [];
+    const sj = J.runJobHere('sample', { items: [{ key: 'a', letter: 'A', spec: specs.A }, { key: 'b', letter: 'B', spec: specs.B }], n: 50, scheme: 'lhs', seed: 2 }, (done, total, label) => steps.push(`${done}/${total} ${label}`));
+    check('jobs: a sample job draws each item, says how far it is and hands over its columns', sj.columns.length === 2 && steps.join() === '0/2 A,1/2 B' && J.transferables('sample', sj).length === 2, steps.join());
+    const fj = J.runJobHere('fit', { values: Array.from(draws(makeDistribution(specs.B), 200, 5)), opts: { kind: 'continuous', methods: ['mle'], families: ['gamma', 'normal'] } });
+    check('jobs: a fit job fits the families asked for', fj.results.length === 2 && fj.results.every((r) => !r.why), JSON.stringify(fj.results.map((r) => r.why || r.family)));
+    let threw = '';
+    try { J.runJobHere('nonsense', {}); } catch (e) { threw = e.message; }
+    check('jobs: an unknown job is refused', /Unknown job nonsense/.test(threw), threw);
+
+    const { digest, specKey } = await imp('signature.js');
+    const a = [1, 2, 3.5];
+    check('signatures: the same numbers, the same digest; one changed, or one more, another', digest(a) === digest([1, 2, 3.5]) && digest(a) === digest(Float64Array.from(a)) && digest([1, 2, 3.25]) !== digest(a) && digest([1, 2, 3.5, 0]) !== digest(a));
+    check('signatures: a spec by its settings and the content of its data', specKey({ family: 'empirical', method: 'kde', data: [1, 2, 3.5] }) === specKey({ family: 'empirical', method: 'kde', data: a }) && specKey({ family: 'empirical', method: 'ecdf', data: a }) !== specKey({ family: 'empirical', method: 'kde', data: a }));
+
+    const { ksDistance } = await imp('fit.js');
+    /* a discrete D from the tally of the values, as fit.js counted it before */
+    const P = makeDistribution({ family: 'poisson', params: { lambda: 2.5 } });
+    const xs = Float64Array.from(draws(P, 400, 6)).sort();
+    let byTally = 0;
+    let cum = 0;
+    for (let i = 0; i < xs.length;) {
+      let j = i;
+      while (j < xs.length && xs[j] === xs[i]) j++;
+      const F = P.cdf(xs[i]);
+      byTally = Math.max(byTally, Math.abs(cum / xs.length - (F - P.pdf(xs[i]))));
+      cum += j - i;
+      byTally = Math.max(byTally, Math.abs(cum / xs.length - F));
+      i = j;
+    }
+    check('K–S: a discrete D, the empirical CDF against the CDF below and at each value', ksDistance(P, xs) === byTally && byTally > 0, `${show(ksDistance(P, xs))} vs ${show(byTally)}`);
+    const W = makeDistribution({ family: 'weibull', params: { k: 1.7, lambda: 4 } });
+    const ws = Float64Array.from(draws(W, 300, 7)).sort();
+    let dc = 0;
+    for (let i = 0; i < ws.length; i++) dc = Math.max(dc, (i + 1) / ws.length - W.cdf(ws[i]), W.cdf(ws[i]) - i / ws.length);
+    check('K–S: a continuous D', ksDistance(W, ws) === dc && dc > 0);
   }
 }

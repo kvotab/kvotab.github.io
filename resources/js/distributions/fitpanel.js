@@ -15,12 +15,14 @@
 
 import { CRITERIA, rankFits, whyNot, fittable, FIT_MIN_SAMPLE } from './fit.js';
 import { familyById, parameterisationsOf } from './families.js';
-import { describeSample, symbolOf } from './kit.js';
+import { describeSample, sampleQuantile, symbolOf } from './kit.js';
 import { makeDistribution } from './dist.js';
 import { fmt, parseNum, parseNumberList, parseColumns, csvText, download } from './format.js';
 import { fitFigure, theme, PLOT_CONFIG, fillBins, syncBinsField } from './chart.js';
+import { digest } from './signature.js';
 
-const AUTO_MAX = 20000;
+/** Up to this many values a fit is redone by itself; above it, Fit and rank starts it. */
+export const FIT_AUTO_MAX = 20000;
 
 export function setupFit(app) {
   const $ = (id) => document.getElementById(id);
@@ -61,7 +63,7 @@ export function setupFit(app) {
     for (const r of document.querySelectorAll('input[name="dsFitPlot"]')) r.checked = r.value === (f.plot || 'pdf');
     $('dsFitPlotLogX').checked = !!f.plotLogx;
     fillBins($('dsFitBins'), $('dsFitBinsValue'), f.bins || { rule: 'fd', value: '' });
-    fileLabel = f.fileLabel || '';
+    fileLabel = f.fileLabel;
   }
 
   /* ---- the data ---- */
@@ -102,7 +104,6 @@ export function setupFit(app) {
     box.replaceChildren();
     if (!sample) return;
     const s = sample;
-    const q = (p) => { const h = (s.n - 1) * p; const i = Math.floor(h); return s.x[i] + (h - i) * (s.x[Math.min(i + 1, s.n - 1)] - s.x[i]); };
     const chip = (label, v) => {
       const d = document.createElement('div');
       const b = document.createElement('b');
@@ -116,7 +117,7 @@ export function setupFit(app) {
     chip('mean', fmt(s.mean));
     chip('SD (n − 1)', fmt(s.sd1));
     chip('minimum', fmt(s.min));
-    chip('median', fmt(q(0.5)));
+    chip('median', fmt(sampleQuantile(s.x, 0.5)));
     chip('maximum', fmt(s.max));
     chip('skewness', fmt(s.skew, 4));
     chip('excess kurtosis', fmt(s.kurt, 4));
@@ -196,13 +197,17 @@ export function setupFit(app) {
   }
 
   /* ---- running ---- */
-  function signature(opts) {
-    let h = 0x811c9dc5;
-    for (const v of parsed.values) { const t = String(v); for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 0x01000193); } h ^= 44; }
-    return `${h >>> 0}|${parsed.values.length}|${JSON.stringify(opts)}`;
-  }
+  const signature = (opts) => `${digest(parsed.values)}|${JSON.stringify(opts)}`;
 
-  const fitsByItself = () => !!(sample && sample.distinct && sample.n >= FIT_MIN_SAMPLE && sample.n <= AUTO_MAX);
+  const fitsByItself = () => !!(sample && sample.distinct && sample.n >= FIT_MIN_SAMPLE && sample.n <= FIT_AUTO_MAX);
+
+  /* The controls as they are while no fit runs. */
+  function idle() {
+    running = null;
+    $('dsFitProgress').hidden = true;
+    $('dsFitRun').disabled = false;
+    $('dsFitStop').hidden = true;
+  }
 
   /* After a change: the next fit after a pause, or the old results cleared
      and the reason no fit comes. */
@@ -277,12 +282,7 @@ export function setupFit(app) {
       if (running !== me) return;
       state.textContent = e.message === 'stopped' ? 'Stopped.' : `The fit failed: ${e.message}`;
     } finally {
-      if (running === me) {
-        running = null;
-        bar.hidden = true;
-        $('dsFitRun').disabled = false;
-        $('dsFitStop').hidden = true;
-      }
+      if (running === me) idle();
     }
     if (outdated) { scheduleAuto(); return; }
     renderResults();
@@ -494,7 +494,7 @@ export function setupFit(app) {
     'ds:fitAllFamilies': () => { setPick(effectiveKind(), null); renderFamilies(); saveSettings(); scheduleAuto(); },
     'ds:fitNoFamilies': () => { setPick(effectiveKind(), []); renderFamilies(); saveSettings(); scheduleAuto(); },
     'ds:fitRun': () => run(true),
-    'ds:fitStop': () => { running = null; app.stopJobs(); $('dsFitState').textContent = 'Stopped.'; $('dsFitProgress').hidden = true; $('dsFitRun').disabled = false; $('dsFitStop').hidden = true; },
+    'ds:fitStop': () => { idle(); app.stopJobs(); $('dsFitState').textContent = 'Stopped.'; },
     'ds:fitAdd': (ev, b) => { const r = ranked.find((x) => keyOf(x) === b.dataset.key); if (r) addResult(r); },
     'ds:fitAddBest': () => { const r = ranked.find((x) => !x.why); if (r) addResult(r); },
     'ds:fitToggle': (ev, cb) => {

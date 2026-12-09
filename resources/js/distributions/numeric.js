@@ -424,52 +424,18 @@ export function integrate(f, a, b, opts = {}) {
 }
 
 /**
- * The integral over (0, 1) of f(u, 1 - u) by tanh-sinh quadrature. f gets
- * both u and its complement, computed separately, so that a quantile
- * function can use its upper-tail form near 1 where 1 - u is not
- * representable. Endpoint singularities that are integrable (a quantile
- * function at 0 or 1, a logarithm) are what the method is for.
- */
-export function integrate01(f, opts = {}) {
-  const rtol = opts.rtol ?? 1e-11;
-  const maxLevel = opts.maxLevel ?? 9;
-  /* At t = 6 the points are 1e-275 from the ends: far enough for a heavy
-     tail's share of a moment, and still a double. */
-  const tmax = opts.tmax ?? 6;
-  let h = 0.5;
-  let sum = (Math.PI / 4) * f(0.5, 0.5);
-  const term = (t) => {
-    const s = 0.5 * Math.PI * Math.sinh(t);
-    const e = Math.exp(-2 * s);
-    const small = e / (1 + e);   // the point near 0; its partner near 1 is 1 - small
-    if (small === 0) return 0;
-    const large = 1 / (1 + e);
-    const w = Math.PI * Math.cosh(t) * e / ((1 + e) * (1 + e));
-    const v = w * (f(small, large) + f(large, small));
-    return Number.isFinite(v) ? v : 0;
-  };
-  for (let k = 1; k * h <= tmax; k++) sum += term(k * h);
-  let estimate = sum * h;
-  for (let level = 1; level <= maxLevel; level++) {
-    h /= 2;
-    let add = 0;
-    for (let k = 1; k * h <= tmax; k += 2) add += term(k * h);
-    sum += add;
-    const next = sum * h;
-    const done = Math.abs(next - estimate) <= rtol * Math.abs(next);
-    estimate = next;
-    if (done) break;
-  }
-  return estimate;
-}
-
-/**
- * integrate01 for a vector of integrands at once: f(u, 1 - u) returns an
- * array, every element of which is integrated over (0, 1). The levels are
- * refined until every element has settled (relative to the largest of its
- * own magnitude and `scale[i]`). `breaks` splits (0, 1) where the integrand
- * has a kink or a jump (a quantile function at a density's corner), so that
- * each piece is smooth inside, which is what the method needs.
+ * Integrals over (0, 1) of a vector of integrands at once, by tanh-sinh
+ * quadrature: f(u, 1 - u) returns an array, every element of which is
+ * integrated. f gets both u and its complement, computed separately, so
+ * that a quantile function can use its upper-tail form near 1 where 1 - u
+ * is not representable; endpoint singularities that are integrable (a
+ * quantile function at 0 or 1, a logarithm) are what the method is for.
+ * The levels are refined until every element has settled (relative to the
+ * largest of its own magnitude and `scale[i]`). `breaks` splits (0, 1)
+ * where the integrand has a kink or a jump (a quantile function at a
+ * density's corner), so that each piece is smooth inside, which is what
+ * the method needs. At t = 6 the points are 1e-275 from the ends: far
+ * enough for a heavy tail's share of a moment, and still a double.
  */
 export function integrate01Vec(f, dims, opts = {}) {
   const rtol = opts.rtol ?? 1e-10;

@@ -8,12 +8,9 @@
    to the significant figures chosen.
    ========================================================================== */
 
-import { fmt } from './format.js';
-import { theme, slotStyle, describeParams } from './chart.js';
-import { familyById } from './families.js';
-
-/* A moment that does not exist reads "undefined"; anything else missing "—". */
-const moment = (v, sig) => (Number.isNaN(v) ? 'undefined' : fmt(v, sig));
+import { fmt, fmtStat } from './format.js';
+import { theme, colourKey, describeParams } from './chart.js';
+import { ksDistance } from './fit.js';
 
 function supportOf(D, sig) {
   const [a, b] = D.support;
@@ -21,39 +18,26 @@ function supportOf(D, sig) {
   return `${Number.isFinite(a) ? fmt(a, sig) : '−∞'} to ${Number.isFinite(b) ? fmt(b, sig) : '∞'}`;
 }
 
-/* How well a distribution describes the data it carries: log-likelihood and K-S D. */
+/* How well a distribution describes the data it carries, sorted: log-likelihood and K-S D. */
 function dataFit(D, data) {
   let ll = 0;
   for (const x of data) ll += D.logpdf(x);
-  const n = data.length;
-  let d = 0;
-  if (D.kind === 'continuous') {
-    for (let i = 0; i < n; i++) { const F = D.cdf(data[i]); d = Math.max(d, (i + 1) / n - F, F - i / n); }
-  } else {
-    let i = 0;
-    while (i < n) {
-      let j = i;
-      while (j + 1 < n && data[j + 1] === data[i]) j++;
-      const F = D.cdf(data[i]);
-      const below = F - D.pdf(data[i]);
-      d = Math.max(d, Math.abs(i / n - below), Math.abs((j + 1) / n - F));
-      i = j + 1;
-    }
-  }
-  return { ll, ks: d };
+  return { ll, ks: ksDistance(D, data) };
 }
 
 /**
- * The rows: [label, kind, value of each item], kind 'group' for a heading.
- * Each value is [shown, exact] so the CSV can carry the exact one.
+ * The rows: { label, values } for a statistic, `text` set where the values
+ * are words; { label, group } for a heading. Each value is [shown, exact]
+ * so the CSV can carry the exact one.
  */
-export function statsRows(items, settings) {
+function statsRows(items, settings) {
   const sig = settings.digits;
   const rows = [];
   const group = (label) => rows.push({ label, group: true });
-  const add = (label, get) => {
+  const add = (label, get, text = false) => {
     rows.push({
       label,
+      text,
       values: items.map((it) => {
         if (!it.D) return ['—', ''];
         try { return get(it.D, it.D.stats(), it); } catch (e) { return ['—', '']; }
@@ -61,19 +45,16 @@ export function statsRows(items, settings) {
     });
   };
   const num = (v) => [fmt(v, sig), Number.isFinite(v) ? String(v) : (v === Infinity ? 'inf' : v === -Infinity ? '-inf' : '')];
-  const mom = (v) => [moment(v, sig), Number.isFinite(v) ? String(v) : (v === Infinity ? 'inf' : v === -Infinity ? '-inf' : Number.isNaN(v) ? 'undefined' : '')];
+  /* a moment that does not exist reads "undefined"; anything else missing "—" */
+  const mom = (v) => [fmtStat(v, sig), Number.isFinite(v) ? String(v) : (v === Infinity ? 'inf' : v === -Infinity ? '-inf' : Number.isNaN(v) ? 'undefined' : '')];
 
   group('The distribution');
-  add('Kind', (D, s, it) => {
-    const d = it.dist;
-    const text = d.kind === 'family' ? familyById(d.family).label : d.kind === 'empirical' ? `Empirical (${d.emp.method})` : d.kind === 'table' ? (d.table.mode === 'pmf' ? 'Probability table' : 'Cumulative table') : `Monte Carlo: ${d.mc.expr}`;
-    return [text, text];
-  });
-  add('Parameters', (D) => { const t = describeParams(D, sig); return [t || '—', describeParams(D, 17)]; });
-  add('Support', (D) => { const t = supportOf(D, sig); return [t, supportOf(D, 17)]; });
+  add('Kind', (D, s, it) => [it.kind, it.kind], true);
+  add('Parameters', (D) => { const t = describeParams(D, sig); return [t || '—', describeParams(D, 17)]; }, true);
+  add('Support', (D) => { const t = supportOf(D, sig); return [t, supportOf(D, 17)]; }, true);
   if (items.some((it) => it.D && it.D.shift)) add('Shift', (D) => num(D.shift || 0));
   if (items.some((it) => it.D && it.D.truncated)) {
-    add('Truncated to', (D) => (D.truncated ? [`${fmt(D.truncated.lo, sig)} to ${fmt(D.truncated.hi, sig)}`, `${D.truncated.lo} to ${D.truncated.hi}`] : ['—', '']));
+    add('Truncated to', (D) => (D.truncated ? [`${fmt(D.truncated.lo, sig)} to ${fmt(D.truncated.hi, sig)}`, `${D.truncated.lo} to ${D.truncated.hi}`] : ['—', '']), true);
     add('Probability kept', (D) => (D.truncated ? num(D.truncated.mass) : ['—', '']));
   }
 
@@ -125,11 +106,7 @@ export function renderStatsTable(table, items, settings) {
   head.append(corner);
   for (const it of items) {
     const c = document.createElement('th');
-    const { colour, dash } = slotStyle(it.slot, th);
-    const key = document.createElement('span');
-    key.className = 'ds-key' + (dash === 'dash' ? ' dashed' : '');
-    key.style.setProperty('--ds-colour', colour);
-    c.append(key, document.createTextNode(it.name));
+    c.append(colourKey(it.slot, th), document.createTextNode(it.name));
     if (!it.visible) {
       c.classList.add('dim');
       const note = document.createElement('span');
@@ -164,7 +141,7 @@ export function renderStatsTable(table, items, settings) {
       const td = tr.insertCell();
       td.textContent = shown;
       if (shown === 'undefined' || shown === '—') td.classList.add('dim');
-      if (r.label === 'Kind' || r.label === 'Parameters' || r.label === 'Support' || r.label === 'Truncated to') td.classList.add('text');
+      if (r.text) td.classList.add('text');
     }
   }
 }

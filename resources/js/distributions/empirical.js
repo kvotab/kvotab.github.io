@@ -145,6 +145,17 @@ export const BIN_RULES = [
   ['sqrt', 'Square root: √n bins'],
 ];
 
+/* The standard deviation (n - 1) of values. */
+function sdOf(values) {
+  const n = values.length;
+  let m = 0;
+  for (const v of values) m += v;
+  m /= n;
+  let s = 0;
+  for (const v of values) s += (v - m) * (v - m);
+  return Math.sqrt(s / (n - 1));
+}
+
 /** The number of bins a rule gives for a sorted sample. */
 export function binCount(sorted, rule) {
   const n = sorted.length;
@@ -153,16 +164,9 @@ export function binCount(sorted, rule) {
   if (Number.isFinite(rule) && rule >= 1) return Math.round(rule);
   if (rule === 'sqrt') return Math.max(1, Math.ceil(Math.sqrt(n)));
   if (rule === 'fd' || rule === 'scott') {
-    let width;
-    if (rule === 'fd') width = 2 * (sampleQuantile(sorted, 0.75) - sampleQuantile(sorted, 0.25)) / Math.cbrt(n);
-    else {
-      let m = 0;
-      for (const v of sorted) m += v;
-      m /= n;
-      let s = 0;
-      for (const v of sorted) s += (v - m) * (v - m);
-      width = 3.49 * Math.sqrt(s / (n - 1)) / Math.cbrt(n);
-    }
+    const width = rule === 'fd'
+      ? 2 * (sampleQuantile(sorted, 0.75) - sampleQuantile(sorted, 0.25)) / Math.cbrt(n)
+      : 3.49 * sdOf(sorted) / Math.cbrt(n);
     if (width > 0) return Math.min(10000, Math.max(1, Math.ceil(range / width)));
   }
   return Math.max(1, Math.ceil(Math.log2(n) + 1));
@@ -201,12 +205,7 @@ export const BANDWIDTH_RULES = [
 /** The bandwidth a rule gives for a sorted sample (of ln x when log is set). */
 export function bandwidth(sorted, rule) {
   const n = sorted.length;
-  let m = 0;
-  for (const v of sorted) m += v;
-  m /= n;
-  let s2 = 0;
-  for (const v of sorted) s2 += (v - m) * (v - m);
-  const sd = Math.sqrt(s2 / (n - 1));
+  const sd = sdOf(sorted);
   const iqr = sampleQuantile(sorted, 0.75) - sampleQuantile(sorted, 0.25);
   if (rule === 'scott') return 1.06 * sd * Math.pow(n, -0.2);
   const spread = iqr > 0 ? Math.min(sd, iqr / 1.34) : sd;
@@ -290,25 +289,26 @@ export function kde(sorted, h, log = false) {
   }
   const yLo = raw[0] - cutoff * h;
   const yHi = raw[n - 1] + cutoff * h;
-  /* quantiles: a table of the CDF to start from, then Brent */
-  const G = 1024;
+  /* the CDF at G points evenly across the kernels, and the cell [a, a + 1]
+     of such a table in which it reaches F */
+  const cdfTable = (G) => {
+    const t = { y: new Float64Array(G), F: new Float64Array(G) };
+    for (let i = 0; i < G; i++) { const y = yLo + (yHi - yLo) * i / (G - 1); t.y[i] = y; t.F[i] = cdfY(y); }
+    return t;
+  };
+  const cellOf = (t, F) => {
+    let a = 0; let b = t.F.length - 1;
+    while (b - a > 1) { const mid = (a + b) >> 1; if (t.F[mid] < F) a = mid; else b = mid; }
+    return a;
+  };
+  /* quantiles: a table of 1,024 points to start from, then Brent (on the
+     survival function for an upper tail) */
   let table = null;
   const quantileY = (u, upper) => {
-    if (!table) {
-      table = { y: new Float64Array(G), F: new Float64Array(G) };
-      for (let i = 0; i < G; i++) { const y = yLo + (yHi - yLo) * i / (G - 1); table.y[i] = y; table.F[i] = cdfY(y); }
-    }
-    const target = upper ? 1 - u : u;
-    let a = 0; let b = G - 1;
-    while (b - a > 1) { const mid = (a + b) >> 1; if (table.F[mid] < target) a = mid; else b = mid; }
-    let ya = table.y[a]; let yb = table.y[b];
-    if (upper) {
-      const f = (y) => u - sfY(y);
-      if (!(f(ya) <= 0)) ya = yLo - 30 * h;
-      if (!(f(yb) >= 0)) yb = yHi + 30 * h;
-      return brentRoot(f, ya, yb, { rtol: 1e-13 });
-    }
-    const f = (y) => cdfY(y) - u;
+    if (!table) table = cdfTable(1024);
+    const a = cellOf(table, upper ? 1 - u : u);
+    let ya = table.y[a]; let yb = table.y[a + 1];
+    const f = upper ? (y) => u - sfY(y) : (y) => cdfY(y) - u;
     if (!(f(ya) <= 0)) ya = yLo - 30 * h;
     if (!(f(yb) >= 0)) yb = yHi + 30 * h;
     return brentRoot(f, ya, yb, { rtol: 1e-13 });
@@ -364,17 +364,13 @@ export function kde(sorted, h, log = false) {
      binary search instead of a root finding over every kernel. */
   let inv = null;
   d.fastAt = (u) => {
-    if (!inv) {
-      const G = 8192;
-      inv = { y: new Float64Array(G), F: new Float64Array(G) };
-      for (let i = 0; i < G; i++) { const y = yLo + (yHi - yLo) * i / (G - 1); inv.y[i] = y; inv.F[i] = cdfY(y); }
-    }
+    if (!inv) inv = cdfTable(8192);
     const { y, F } = inv;
     let v;
     if (u <= F[0] || u >= F[F.length - 1]) v = quantileY(u <= F[0] ? u : 1 - u, u > F[0]);
     else {
-      let a = 0; let b = F.length - 1;
-      while (b - a > 1) { const m = (a + b) >> 1; if (F[m] < u) a = m; else b = m; }
+      const a = cellOf(inv, u);
+      const b = a + 1;
       const dF = F[b] - F[a];
       v = dF > 0 ? y[a] + (y[b] - y[a]) * (u - F[a]) / dF : y[b];
     }
@@ -474,10 +470,5 @@ export const EMPIRICAL_METHODS = [
   ['kde', 'Kernel density (Gaussian kernels)'],
   ['histogram', 'Histogram'],
   ['ecdf', 'Empirical CDF (1/n at each value)'],
-];
-
-export const TABLE_MODES = [
-  ['cdf', 'Cumulative table: x and F(x), straight lines between'],
-  ['pmf', 'Probability table: x and P(X = x)'],
 ];
 
