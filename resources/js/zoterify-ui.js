@@ -53,7 +53,27 @@
 
   /* ---------------------------------------------------------------------
      Settings, remembered in this browser
+
+     Those with a control: the key in state.settings (which holds the
+     defaults), the control, and its kind -- the property that holds its
+     value, how that value is read, and which stored values are taken:
+     those the control could have given.
      --------------------------------------------------------------------- */
+  const CHECK = { prop: 'checked', read: (v) => v, valid: (v) => typeof v === 'boolean' };
+  const STEP = { prop: 'value', read: Number, valid: (v) => [0, 1, 2].includes(v) }; // a slider of three steps
+  const AUTHOR = { prop: 'value', read: (v) => v.trim().slice(0, 80) || 'Zoterify', valid: (v) => typeof v === 'string' && !!v.trim() };
+  const NAMES = { prop: 'value', read: (v) => v.slice(0, NAMES_MAX), valid: (v) => typeof v === 'string' };
+  // The comment options were off by default before version 2 of these
+  // settings: an "off" stored then was the old default, not a choice.
+  const CHECK_SINCE_V2 = Object.assign({}, CHECK, { since: 2 });
+  const CONTROLS = [
+    ['author', 'zfAuthor', AUTHOR], ['track', 'zfTrack', CHECK], ['keepTracking', 'zfKeepTracking', CHECK],
+    ['recodeOther', 'zfRecodeOther', CHECK], ['recodeZotero', 'zfRecodeZotero', CHECK],
+    ['comment', 'zfComment', CHECK_SINCE_V2], ['summary', 'zfSummaryComment', CHECK_SINCE_V2],
+    ['names', 'zfNames', NAMES], ['boldNames', 'zfBoldNames', CHECK],
+    ['level', 'zfLevel', STEP], ['yearTolerance', 'zfYearTolerance', STEP],
+  ];
+
   function saveSettings() {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state.settings)); } catch (e) { /* storage unavailable */ }
   }
@@ -63,14 +83,9 @@
       const s = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
       if (!s || typeof s !== 'object') return;
       const t = state.settings;
-      if (typeof s.author === 'string' && s.author.trim()) t.author = s.author.slice(0, 80);
-      for (const k of ['track', 'keepTracking', 'recodeOther', 'recodeZotero', 'boldNames']) if (typeof s[k] === 'boolean') t[k] = s[k];
-      if (typeof s.names === 'string') t.names = s.names.slice(0, NAMES_MAX);
-      // The comment options were off by default before version 2 of these
-      // settings; an "off" stored then was the old default, not a choice.
-      if (s.v >= 2) for (const k of ['comment', 'summary']) if (typeof s[k] === 'boolean') t[k] = s[k];
-      if ([0, 1, 2].includes(s.level)) t.level = s.level;
-      if ([0, 1, 2].includes(s.yearTolerance)) t.yearTolerance = s.yearTolerance;
+      for (const [key, , kind] of CONTROLS) {
+        if ((!kind.since || s.v >= kind.since) && kind.valid(s[key])) t[key] = kind.read(s[key]);
+      }
       if (['review', 'linked', 'all', 'refs', 'help'].includes(s.tab)) t.tab = s.tab;
       if (Number.isFinite(s.sideWidth)) t.sideWidth = s.sideWidth;
       if (s.sections && typeof s.sections === 'object') t.sections = s.sections;
@@ -78,35 +93,19 @@
   }
 
   function writeControls() {
-    const t = state.settings;
-    $('zfAuthor').value = t.author;
-    $('zfTrack').checked = t.track;
-    $('zfKeepTracking').checked = t.keepTracking;
-    $('zfRecodeOther').checked = t.recodeOther;
-    $('zfRecodeZotero').checked = t.recodeZotero;
-    $('zfComment').checked = t.comment;
-    $('zfSummaryComment').checked = t.summary;
-    $('zfNames').value = t.names;
-    $('zfBoldNames').checked = t.boldNames;
-    $('zfLevel').value = t.level;
-    $('zfYearTolerance').value = t.yearTolerance;
-    $('zfAuthor').disabled = !t.track && !t.comment && !t.summary;
+    for (const [key, id, kind] of CONTROLS) $(id)[kind.prop] = state.settings[key];
+    greyAuthor();
     renderNames();
   }
 
   function readControls() {
+    for (const [key, id, kind] of CONTROLS) state.settings[key] = kind.read($(id)[kind.prop]);
+    greyAuthor();
+  }
+
+  /** Nothing carries the author's name when no change is tracked and no comment written. */
+  function greyAuthor() {
     const t = state.settings;
-    t.author = $('zfAuthor').value.trim().slice(0, 80) || 'Zoterify';
-    t.track = $('zfTrack').checked;
-    t.keepTracking = $('zfKeepTracking').checked;
-    t.recodeOther = $('zfRecodeOther').checked;
-    t.recodeZotero = $('zfRecodeZotero').checked;
-    t.comment = $('zfComment').checked;
-    t.summary = $('zfSummaryComment').checked;
-    t.names = $('zfNames').value.slice(0, NAMES_MAX);
-    t.boldNames = $('zfBoldNames').checked;
-    t.level = Number($('zfLevel').value);
-    t.yearTolerance = Number($('zfYearTolerance').value);
     $('zfAuthor').disabled = !t.track && !t.comment && !t.summary;
   }
 
@@ -186,6 +185,9 @@
   const plural = (n, one, many) => `${n.toLocaleString('en')} ${n === 1 ? one : (many || `${one}s`)}`;
   const clip = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
   const pct = (x) => `${Math.round(x * 100)}%`;
+
+  /** The document's name without .docx or .docm, for the files saved from it. */
+  const fileStem = () => state.doc.name.replace(/\.(docx|docm)$/i, '');
 
   function download(name, data, type) {
     const blob = new Blob([data], { type });
@@ -272,56 +274,24 @@
       const SQL = await ZFZotero.loadSqlJs();
       setProgress(0.4);
       await tick();
-      db.walMode = db.bytes[18] === 2;
-      const prep = ZFZotero.prepareDatabase(db.bytes, db.walBytes);
-      db.sqldb = new SQL.Database(prep.bytes);
-      db.walFrames = prep.walFrames;
-      db.walNote = prep.walNote;
-      db.info = ZFZotero.readInfo(db.sqldb);
+      Object.assign(db, ZFZotero.openDatabase(SQL, db.bytes, db.walBytes));
       setProgress(0.7);
       await tick();
       db.items = ZFZotero.readItems(db.sqldb, db.info);
-      fillScope();
+      ZFZotero.fillScope($('zfScope'), db.info, db.items);
       invalidate();
       renderDbInfo();
       setStatus(state.doc ? 'Press Analyse.' : 'Now open the Word document.', 'ok');
     } catch (e) {
       if (db.sqldb) { try { db.sqldb.close(); } catch (e2) { /* already gone */ } }
       db.sqldb = null;
+      ZFZotero.fillScope($('zfScope'), null);
       setStatus(`${db.name}: ${e.message}`, 'error');
       renderDbInfo();
     }
     setProgress(null);
     updateButtons();
     KvotInfo.refresh();
-  }
-
-  function fillScope() {
-    const sel = $('zfScope');
-    const { info, items } = state.db;
-    const count = (lib) => items.filter((it) => it.libraryId === lib).length;
-    const parts = [`<option value="">All libraries (${items.length.toLocaleString('en')})</option>`];
-    const libs = info.libraries.filter((l) => l.type === 'user' || l.type === 'group');
-    if (libs.length > 1) {
-      for (const l of libs) parts.push(`<option value="lib:${l.libraryID}">${esc(l.name)} (${count(l.libraryID).toLocaleString('en')})</option>`);
-    }
-    if (info.collections.length) {
-      parts.push('<optgroup label="Collections, with their subcollections">');
-      for (const c of info.collections) {
-        const label = libs.length > 1 ? `${c.libraryName} / ${c.path}` : c.path;
-        parts.push(`<option value="col:${c.id}">${esc(label)} (${c.itemCount})</option>`);
-      }
-      parts.push('</optgroup>');
-    }
-    sel.innerHTML = parts.join('');
-    sel.disabled = false;
-  }
-
-  function scopeFromSelect() {
-    const v = $('zfScope').value;
-    if (v.startsWith('lib:')) return { libraryID: Number(v.slice(4)) };
-    if (v.startsWith('col:')) return { collectionId: Number(v.slice(4)) };
-    return {};
   }
 
   function renderDocInfo() {
@@ -352,13 +322,10 @@
     if (!db) { box.hidden = true; return; }
     const lines = [`<div class="zf-file-name">${esc(db.name)}${db.walName ? ` + ${esc(db.walName)}` : ''}</div>`];
     if (db.sqldb && db.items) {
-      const libs = db.info.libraries.filter((l) => l.type === 'user' || l.type === 'group');
+      const libs = ZFZotero.citableLibraries(db.info);
       lines.push(`<div class="zf-file-meta">${plural(db.items.length, 'citable item')} in ${esc(libs.map((l) => l.name).join(' and '))}.</div>`);
-      if (db.walName) {
-        lines.push(`<div class="zf-file-meta">${db.walFrames ? `${plural(db.walFrames, 'page')} of recent changes replayed from the WAL file.` : esc(`The WAL file: ${db.walNote || 'nothing to replay'}.`)}</div>`);
-      } else if (db.walMode) {
-        lines.push('<div class="zf-file-warn">If Zotero is running, add zotero.sqlite-wal from the same folder: without it, items added since Zotero last saved to the database are not seen.</div>');
-      }
+      const wal = ZFZotero.walStatus(db);
+      if (wal) lines.push(`<div class="${wal.warn ? 'zf-file-warn' : 'zf-file-meta'}">${esc(wal.text)}</div>`);
     }
     box.innerHTML = lines.join('');
     box.hidden = false;
@@ -383,11 +350,12 @@
     updateButtons();
     const t0 = performance.now();
     try {
+      const scope = $('zfScope');
       const options = {
         recode: recodeOptions(),
         level: LEVEL_NAMES[state.settings.level],
         yearTolerance: state.settings.yearTolerance,
-        scope: scopeFromSelect(),
+        scope: ZFZotero.scopeFromValue(scope.value),
       };
       setStatus('Reading the document…');
       setProgress(0.02);
@@ -400,7 +368,8 @@
       setStatus(`Found ${plural(parsed.refs.length, 'reference')}. Reading the library…`);
       setProgress(0.1);
       await tick();
-      const library = ZFZotero.readItems(state.db.sqldb, state.db.info, options.scope);
+      // All libraries is what opening the database read.
+      const library = scope.value ? ZFZotero.readItems(state.db.sqldb, state.db.info, options.scope) : state.db.items;
       const matcher = ZFMatch.createMatcher(library, { level: options.level, yearTolerance: options.yearTolerance });
 
       setStatus(`Matching ${plural(parsed.refs.length, 'reference')} against ${plural(library.length, 'item')}…`);
@@ -412,13 +381,19 @@
           await tick();
         }
       }
+      // The Zotero citations left as they are: not read again, but cited.
       const kept = options.recode.zotero ? [] : inventory.existingZotero;
       const alsoCited = kept.flatMap((e) => e.items.map((it) => [it.surname, it.year])).filter(([s]) => s);
       // How many places cite each abbreviated name without its being in bold.
       const notBold = new Map();
       for (const r of parsed.refs) if (r.at && r.bold === false) notBold.set(r.key, (notBold.get(r.key) || 0) + 1);
       state.run = {
-        options, parsed, results, library, inventory, notBold,
+        options, parsed, results, library, inventory, kept, notBold,
+        // What it was matched against, for the views and the summary: the
+        // controls may change before a save, and another database fail to open.
+        dbName: state.db.name, scopeLabel: scope.selectedOptions[0] ? scope.selectedOptions[0].textContent : 'all libraries',
+        multiLibrary: new Set(library.map((it) => it.libraryId)).size > 1,
+        libraryNames: new Map(state.db.info.libraries.map((l) => [l.libraryID, l.name])),
         labels: locationLabels(analysed.models),
         paraTexts: analysed.paras.map((p) => p.text),
         shown: analysed.models.map((m) => m.shown),
@@ -513,15 +488,16 @@
   /* ---------------------------------------------------------------------
      Rendering
      --------------------------------------------------------------------- */
-  const multiLibrary = () => new Set(state.run.library.map((it) => it.libraryId)).size > 1;
-  const libraryName = (id) => ((state.db.info.libraries.find((l) => l.libraryID === id) || {}).name || '');
+  const libraryName = (id) => state.run.libraryNames.get(id) || '';
+  /** The names an item is cited by: its authors, or failing them its editors. */
+  const creators = (item) => (item.authors.length ? item.authors : item.editors);
 
   function itemLine(item) {
     if (!item) return '<span class="zf-itemline">(the item is not in the library any more)</span>';
-    const names = item.authors.length ? item.authors : item.editors;
+    const names = creators(item);
     let who = names.slice(0, 3).join('; ');
     if (names.length > 3) who += ' et al.';
-    const lib = multiLibrary() ? ` · ${libraryName(item.libraryId)}` : '';
+    const lib = state.run.multiLibrary ? ` · ${libraryName(item.libraryId)}` : '';
     return `<span class="zf-itemline">${esc(who || '—')} <span class="zf-year">(${esc(item.year || 'n.d.')})</span> ${esc(clip(item.title, 120))} <span class="zf-key">${esc(item.key)}${esc(lib)}</span></span>`;
   }
 
@@ -559,8 +535,18 @@
   const BY = { report: 'report number · ', designation: 'designation · ', key: 'item key · ', words: 'words · ' };
   const noteHint = (r) => (r.note ? `<div class="zf-hint">${esc(r.note)}</div>` : '');
 
-  function candidateList(i, r, note) {
-    return `<ul class="zf-cands">${r.candidates.map((c) => `<li>${itemLine(c.item)}<span class="zf-conf">${BY[c.by] || (c.entryConfirmed ? 'title in list · ' : '')}${pct(c.confidence)}</span><button type="button" class="zf-btn tiny" data-on-click="zf:choose" data-row="${i}" data-item="${c.item.itemId}">Use</button></li>`).join('')}</ul>${note || ''}`;
+  function candidateList(i, r) {
+    return `<ul class="zf-cands">${r.candidates.map((c) => `<li>${itemLine(c.item)}<span class="zf-conf">${BY[c.by] || (c.entryConfirmed ? 'title in list · ' : '')}${pct(c.confidence)}</span><button type="button" class="zf-btn tiny" data-on-click="zf:choose" data-row="${i}" data-item="${c.item.itemId}">Use</button></li>`).join('')}</ul>`;
+  }
+
+  /** Under a reference not found: what the user did about it, and a number the list lacks. */
+  function notFoundHints(i, status) {
+    const r = state.run.results[i];
+    const hints = [];
+    if (status === 'unlinked') hints.push(`<div class="zf-hint">You unlinked the match: ${itemLine(r.item)} <button type="button" class="zf-btn tiny secondary" data-on-click="zf:undo" data-row="${i}">Restore</button></div>`);
+    if (status === 'dismissed') hints.push(`<div class="zf-hint">None of the items offered. <button type="button" class="zf-btn tiny secondary" data-on-click="zf:undo" data-row="${i}">Undo</button></div>`);
+    if (r.ref.num !== null && !r.ref.entry) hints.push('<div class="zf-hint">The reference list has no entry with this number.</div>');
+    return hints.join('');
   }
 
   function searchBox(i) {
@@ -569,8 +555,18 @@
 
   function reviewItem(i, count, tone, body, actions) {
     const r = state.run.results[i];
-    return `<div class="zf-item ${tone}"><div class="zf-item-head"><span class="zf-cite">${esc(r.ref.label)}</span>${nameTag(i, count)}${where(i, count)}<span class="zf-spacer"></span>${actions || ''}</div>${context(i)}${body}</div>`;
+    return `<div class="zf-item ${tone}"><div class="zf-item-head"><span class="zf-cite">${esc(r.ref.label)}</span>${nameTag(i, count)}${where(i, count)}<span class="zf-spacer"></span>${actions}</div>${context(i)}${body}</div>`;
   }
+
+  // The groups of To review, in this order: the states each takes, its
+  // tone, whether it offers items to choose from (with "None of these")
+  // and whether it has a search box.
+  const REVIEW_GROUPS = [
+    { states: ['ambiguous'], tone: 'amb', offers: true, title: 'Choose the item<small>more than one fits equally well</small>' },
+    { states: ['year'], tone: 'sug', offers: true, title: 'The year differs<small>the authors fit an item from another year</small>' },
+    { states: ['possible'], tone: 'sug', offers: true, search: true, title: 'Possible matches<small>only looser fits, of any year</small>' },
+    { states: ['none', 'dismissed', 'unlinked'], tone: 'none', search: true, title: 'Not found<small>search the library, or leave it as text</small>' },
+  ];
 
   function renderReview() {
     const host = $('zfReview');
@@ -587,45 +583,16 @@
       [run.uncited.length, 'uncited entries'],
     ].map(([n, label]) => `<div class="zf-stat"><b>${n.toLocaleString('en')}</b><span>${label}</span></div>`).join('');
 
-    const buckets = { ambiguous: [], year: [], possible: [], none: [] };
-    for (const { i, count } of distinct()) {
-      const s = statusOf(i);
-      if (buckets[s]) buckets[s].push([i, count]);
-      else if (s === 'dismissed' || s === 'unlinked') buckets.none.push([i, count]);
-    }
-    const none = (i) => `<button type="button" class="zf-btn tiny secondary" data-on-click="zf:dismiss" data-row="${i}">None of these</button>`;
+    const listed = distinct().map((d) => Object.assign(d, { status: statusOf(d.i) }));
     const out = [];
-    if (buckets.ambiguous.length) {
-      out.push('<h3 class="zf-group-title">Choose the item<small>more than one fits equally well</small></h3>');
-      for (const [i, count] of buckets.ambiguous) {
+    for (const g of REVIEW_GROUPS) {
+      const members = listed.filter((d) => g.states.includes(d.status));
+      if (members.length) out.push(`<h3 class="zf-group-title">${g.title}</h3>`);
+      for (const { i, count, status } of members) {
         const r = run.results[i];
-        out.push(reviewItem(i, count, 'amb', entryHint(r.ref) + noteHint(r) + candidateList(i, r), none(i)));
-      }
-    }
-    if (buckets.year.length) {
-      out.push('<h3 class="zf-group-title">The year differs<small>the authors fit an item from another year</small></h3>');
-      for (const [i, count] of buckets.year) {
-        const r = run.results[i];
-        out.push(reviewItem(i, count, 'sug', entryHint(r.ref) + noteHint(r) + candidateList(i, r), none(i)));
-      }
-    }
-    if (buckets.possible.length) {
-      out.push('<h3 class="zf-group-title">Possible matches<small>only looser fits, of any year</small></h3>');
-      for (const [i, count] of buckets.possible) {
-        const r = run.results[i];
-        out.push(reviewItem(i, count, 'sug', entryHint(r.ref) + noteHint(r) + candidateList(i, r) + searchBox(i), none(i)));
-      }
-    }
-    if (buckets.none.length) {
-      out.push('<h3 class="zf-group-title">Not found<small>search the library, or leave it as text</small></h3>');
-      for (const [i, count] of buckets.none) {
-        const r = run.results[i];
-        const s = statusOf(i);
-        const hints = [];
-        if (s === 'unlinked') hints.push(`<div class="zf-hint">You unlinked the match: ${itemLine(r.item)} <button type="button" class="zf-btn tiny secondary" data-on-click="zf:undo" data-row="${i}">Restore</button></div>`);
-        if (s === 'dismissed') hints.push(`<div class="zf-hint">None of the items offered. <button type="button" class="zf-btn tiny secondary" data-on-click="zf:undo" data-row="${i}">Undo</button></div>`);
-        if (r.ref.num !== null && !r.ref.entry) hints.push('<div class="zf-hint">The reference list has no entry with this number.</div>');
-        out.push(reviewItem(i, count, 'none', entryHint(r.ref) + noteHint(r) + hints.join('') + searchBox(i)));
+        const body = entryHint(r.ref) + noteHint(r) + (g.offers ? candidateList(i, r) : notFoundHints(i, status)) + (g.search ? searchBox(i) : '');
+        const none = g.offers ? `<button type="button" class="zf-btn tiny secondary" data-on-click="zf:dismiss" data-row="${i}">None of these</button>` : '';
+        out.push(reviewItem(i, count, g.tone, body, none));
       }
     }
     if (!out.length) out.push('<p class="zf-empty">Nothing left to decide: every reference is resolved. Save the document.</p>');
@@ -659,9 +626,8 @@
     const host = $('zfSaveReport');
     const rep = state.report;
     if (!rep) { host.innerHTML = ''; return; }
-    const n = rep.written.reduce((k, w) => k + w.group.refs.length, 0);
     const parts = [`<div class="zf-report${rep.skipped.length ? ' warn' : ''}"><h4>Saved ${esc(rep.fileName)}</h4>`
-      + `${plural(n, 'reference')} written as ${plural(rep.written.length, 'Zotero citation')}${rep.track ? `, each a tracked change by “${esc(rep.author)}”` : ''}.`
+      + `${plural(referencesIn(rep.written), 'reference')} written as ${plural(rep.written.length, 'Zotero citation')}${rep.track ? `, each a tracked change by “${esc(rep.author)}”` : ''}.`
       + ` Track Changes is ${rep.keepTracking ? 'on' : 'off'} in the saved document.`];
     const named = namedCitations(rep.written);
     if (named.citations) {
@@ -669,8 +635,7 @@
     }
     if (rep.summarised) parts.push(' A comment at the start of the document says what was done and what was not.');
     if (rep.skipped.length) {
-      const commented = rep.skipped.filter((s) => s.commented).length;
-      parts.push(`<br>${plural(rep.skipped.length, 'place')} left as text${commented ? `, ${commented === rep.skipped.length ? 'each' : commented} with a Word comment saying why` : ''}:<ul>`);
+      parts.push(`<br>${placesLeft(rep.skipped, 'with a Word comment saying why')}:<ul>`);
       for (const s of rep.skipped.slice(0, 60)) {
         parts.push(`<li><b>${esc(clip(s.group.text, 120))}</b> <span class="zf-where">${esc(state.run.labels[s.group.para])}</span>: ${esc(s.reason)}.</li>`);
       }
@@ -712,11 +677,10 @@
     }
     out.push(`<h3>Entries nothing cites<small class="zf-where"> ${run.uncited.length}</small></h3>`);
     out.push(run.uncited.length ? `<ol class="zf-reflist">${run.uncited.map((e) => `<li>${esc(e.text)}</li>`).join('')}</ol>` : '<p>Every entry that was read is cited somewhere.</p>');
-    const kept = run.options.recode.zotero ? [] : run.inventory.existingZotero;
-    out.push(`<h3>Zotero citations already in the document<small class="zf-where"> ${kept.length}</small></h3>`);
-    if (kept.length) {
+    out.push(`<h3>Zotero citations already in the document<small class="zf-where"> ${run.kept.length}</small></h3>`);
+    if (run.kept.length) {
       out.push('<p>Left as they are, and counted as cited above.</p><ul class="zf-reflist">');
-      for (const e of kept.slice(0, 300)) out.push(`<li>${esc(e.items.map((it) => `${it.surname || '?'} ${it.year || ''}`.trim()).join('; ') || '(no item data)')}</li>`);
+      for (const e of run.kept.slice(0, 300)) out.push(`<li>${esc(e.items.map((it) => `${it.surname || '?'} ${it.year || ''}`.trim()).join('; ') || '(no item data)')}</li>`);
       out.push('</ul>');
     } else {
       out.push('<p>None.</p>');
@@ -822,20 +786,28 @@
     return { citations: named.length, notBold: named.reduce((k, w) => k + w.group.refs.filter((r) => r.at && r.bold === false).length, 0) };
   }
 
-  /** The lines of the comment at the start of the document. */
+  /** How many references the citations written hold. */
+  const referencesIn = (written) => written.reduce((k, w) => k + w.group.refs.length, 0);
+
+  /** "3 places left as text, each with a comment": `commented` says what each comment is. */
+  function placesLeft(skipped, commented) {
+    const n = skipped.filter((s) => s.commented).length;
+    return `${plural(skipped.length, 'place')} left as text${n ? `, ${n === skipped.length ? 'each' : n} ${commented}` : ''}`;
+  }
+
+  /** The lines of the comment at the start of the document: what the
+      analysis read and matched against, and what the save did. */
   function summaryLines(result) {
     const run = state.run;
     const s = state.settings;
     const d = new Date();
     const two = (n) => String(n).padStart(2, '0');
     const when = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
-    const scope = $('zfScope').selectedOptions[0];
     const lines = [
-      `Zoterify, ${when}: this document was matched against ${state.db.name} (${scope ? scope.textContent : 'all libraries'}), with ${LEVEL_NAMES[s.level]} matching.`,
+      `Zoterify, ${when}: this document was matched against ${run.dbName} (${run.scopeLabel}), with ${run.options.level} matching.`,
       `Found: ${plural(run.parsed.refs.length, 'reference')} in ${plural(run.parsed.groups.length, 'in-text citation')}.`,
     ];
-    const n = result.written.reduce((k, w) => k + w.group.refs.length, 0);
-    lines.push(`Converted: ${plural(n, 'reference')} in ${plural(result.written.length, 'Zotero citation')}${s.track ? `, each a tracked change by ${s.author}` : ''}.`);
+    lines.push(`Converted: ${plural(referencesIn(result.written), 'reference')} in ${plural(result.written.length, 'Zotero citation')}${s.track ? `, each a tracked change by ${s.author}` : ''}.`);
     if (result.skipped.length) {
       lines.push(`Left as text: ${plural(result.skipped.length, 'citation')} (${leftAsText(result.skipped)})${s.comment ? '; each has a comment saying why' : ''}.`);
     } else {
@@ -847,8 +819,7 @@
       const plain = !named.notBold ? '' : `; ${plural(named.notBold, 'name was', 'names were')} not in bold${s.boldNames ? now : ''}`;
       lines.push(`By abbreviated name: ${plural(named.citations, 'citation')}, each keeping the name as its text, which Zotero leaves as it is${plain}.`);
     }
-    const kept = run.options.recode.zotero ? 0 : run.inventory.existingZotero.length;
-    if (kept) lines.push(`Left as they were: ${plural(kept, 'Zotero citation')} already in the document.`);
+    if (run.kept.length) lines.push(`Left as they were: ${plural(run.kept.length, 'Zotero citation')} already in the document.`);
     const list = run.parsed.list;
     if (!list) lines.push('No reference list was found, so none was checked.');
     else if (!run.uncited.length) lines.push(`Reference list: ${plural(list.entries.length, 'entry', 'entries')}, every one cited.`);
@@ -893,14 +864,12 @@
       });
       setProgress(0.8);
       const bytes = await ZFDocx.save(pkg);
-      const fileName = `${state.doc.name.replace(/\.(docx|docm)$/i, '')}_zotero.${/\.docm$/i.test(state.doc.name) ? 'docm' : 'docx'}`;
+      const fileName = `${fileStem()}_zotero.${/\.docm$/i.test(state.doc.name) ? 'docm' : 'docx'}`;
       state.lastSaved = bytes;
       download(fileName, bytes, DOCX_TYPE);
       state.report = Object.assign(result, { fileName, track: s.track, author: s.author, keepTracking: s.keepTracking });
-      const n = result.written.reduce((k, w) => k + w.group.refs.length, 0);
-      const commented = result.skipped.filter((k) => k.commented).length;
-      setStatus(`Saved ${fileName}: ${plural(n, 'reference')} in ${plural(result.written.length, 'Zotero citation')}`
-        + `${result.skipped.length ? `; ${plural(result.skipped.length, 'place')} left as text${commented ? `, ${commented === result.skipped.length ? 'each' : commented} with a comment` : ''} (see “Resolved”)` : ''}`
+      setStatus(`Saved ${fileName}: ${plural(referencesIn(result.written), 'reference')} in ${plural(result.written.length, 'Zotero citation')}`
+        + `${result.skipped.length ? `; ${placesLeft(result.skipped, 'with a comment')} (see “Resolved”)` : ''}`
         + `${result.summarised ? '; a summary comment at the start' : ''}.`
         + ' In Word, accept the changes, then press Refresh in the Zotero tab.', result.skipped.length ? 'warn' : 'ok');
       renderLinked();
@@ -918,7 +887,7 @@
   function exportCsv() {
     const run = state.run;
     if (!run) return;
-    const itemText = (item) => (item ? `${(item.authors.length ? item.authors : item.editors).slice(0, 3).join('; ')} (${item.year || 'n.d.'}) ${item.title}` : '');
+    const itemText = (item) => (item ? `${creators(item).slice(0, 3).join('; ')} (${item.year || 'n.d.'}) ${item.title}` : '');
     const rows = [['where', 'citation', 'reference', 'state', 'zotero key', 'zotero item', 'reference list entry']];
     run.results.forEach((res, i) => {
       const r = resolve(i);
@@ -928,7 +897,7 @@
     });
     for (const e of run.uncited) rows.push([run.labels[e.para], '', '', 'uncited entry', '', '', e.text]);
     const csv = rows.map((row) => row.map(kvotCsvCell).join(',')).join('\r\n');
-    download(`${state.doc.name.replace(/\.(docx|docm)$/i, '')}_zoterify.csv`, `﻿${csv}\r\n`, 'text/csv;charset=utf-8');
+    download(`${fileStem()}_zoterify.csv`, `﻿${csv}\r\n`, 'text/csv;charset=utf-8');
   }
 
   /* ---------------------------------------------------------------------
@@ -984,27 +953,23 @@
      --------------------------------------------------------------------- */
   const rowKey = (el) => state.run.results[Number(el.dataset.row)].ref.key;
 
+  /** A control changed: keep it; one the analysis uses (`what`) applies at the next Analyse. */
+  function settingChanged(what) {
+    readControls();
+    saveSettings();
+    KvotInfo.refresh();
+    if (what && state.run) setStatus(`The changed ${what} takes effect when you press Analyse again; the choices made so far are then cleared.`, 'warn');
+  }
+
   registerActions({
     'zf:tab': (ev, el) => showTab(el.dataset.tab),
     'zf:openDoc': () => $('zfDocFile').click(),
-    'zf:docChosen': async (ev, el) => { const files = Array.from(el.files || []); el.value = ''; await addFiles(files); },
     'zf:openDb': () => $('zfDbFile').click(),
-    'zf:dbChosen': async (ev, el) => { const files = Array.from(el.files || []); el.value = ''; await addFiles(files); },
-    'zf:optionChanged': () => {
-      readControls();
-      saveSettings();
-      KvotInfo.refresh();
-      if (state.run) setStatus('The changed setting takes effect when you press Analyse again; the choices made so far are then cleared.', 'warn');
-    },
-    'zf:trackChanged': () => { readControls(); saveSettings(); KvotInfo.refresh(); },
+    'zf:filesChosen': async (ev, el) => { const files = Array.from(el.files || []); el.value = ''; await addFiles(files); },
+    'zf:optionChanged': () => settingChanged('setting'),
+    'zf:trackChanged': () => settingChanged(null),
     'zf:namesTyped': () => { renderNames(); KvotInfo.refresh(); },
-    'zf:namesChanged': () => {
-      readControls();
-      saveSettings();
-      renderNamesToAdd();
-      KvotInfo.refresh();
-      if (state.run) setStatus('The changed list takes effect when you press Analyse again; the choices made so far are then cleared.', 'warn');
-    },
+    'zf:namesChanged': () => { settingChanged('list'); renderNamesToAdd(); },
     'zf:addNames': () => addListedNames(),
     'zf:analyse': () => analyse(),
     'zf:save': () => save(),
@@ -1024,8 +989,7 @@
     'zf:unlink': (ev, el) => { state.choices.unlinked.add(rowKey(el)); renderAll(); },
     'zf:undo': (ev, el) => {
       const k = rowKey(el);
-      for (const m of ['chosen', 'picked']) state.choices[m].delete(k);
-      for (const m of ['dismissed', 'unlinked']) state.choices[m].delete(k);
+      for (const made of Object.values(state.choices)) made.delete(k);
       renderAll();
     },
     'zf:search': (ev, el) => {

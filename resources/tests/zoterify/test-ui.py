@@ -383,6 +383,11 @@ async def run_checks(page):
 
     # --- saving with comments ----------------------------------------------
     await page.ev("(() => { for (const id of ['zfComment', 'zfSummaryComment']) { const b = document.getElementById(id); b.checked = true; b.dispatchEvent(new Event('change', { bubbles: true })); } })()")
+    # A level and a place to look chosen after Analyse take effect at the next
+    # one: the summary names those this analysis used (check_comments).
+    set_level_scope = ("(() => { const l = document.getElementById('zfLevel'); l.value = '%s'; l.dispatchEvent(new Event('change', { bubbles: true }));"
+                       " const s = document.getElementById('zfScope'); s.value = '%s'; s.dispatchEvent(new Event('change', { bubbles: true })); })()")
+    await page.ev(set_level_scope % ('2', 'lib:2'))
     await page.ev('ZFPage.save()')
     status = await page.ev("document.getElementById('zfStatus').textContent")
     print('      ', status)
@@ -390,6 +395,7 @@ async def run_checks(page):
           ['3 places left as text, each with a comment' in status, 'a summary comment at the start' in status], [True, True])
     commented = await saved_bytes(page)
     check_comments(original, saved, commented)
+    await page.ev(set_level_scope % ('1', ''))
     await page.ev("(() => { for (const id of ['zfComment', 'zfSummaryComment']) { const b = document.getElementById(id); b.checked = false; b.dispatchEvent(new Event('change', { bubbles: true })); } })()")
 
     # A document with no comments part yet: the writer makes one.
@@ -412,6 +418,8 @@ async def run_checks(page):
     # Last, as they analyse again and so clear the choices made above.
     await check_names(page)
     await check_names_from_list(page)
+    await check_failed_open(page)
+    await check_file_inputs(page)
     check('no script errors at the end', page.errors, [])
 
 
@@ -626,6 +634,57 @@ async def check_names_from_list(page):
           [r for r in rows if r[0] in ('Data report', 'Climate report')], [['Data report', 'matched', 'BROWN019'], ['Climate report', 'matched', 'OHMAN014']])
 
 
+async def check_failed_open(page):
+    """A file that is not a database: the list of where to look is again the
+    one the page starts with, as no library is open, and a save of the
+    analysis made before names the database that analysis used."""
+    js = ("(async () => { await ZFPage.addFiles([new File([new TextEncoder().encode('not a database at all')], 'broken.sqlite')]);"
+          " const s = document.getElementById('zfScope');"
+          " return JSON.stringify([document.getElementById('zfStatus').textContent, [...s.options].map(o => o.textContent), s.disabled]); })()")
+    status, options, disabled = json.loads(await page.ev(js))
+    check('a file that is not SQLite is refused with the reason', status.startswith('broken.sqlite: This is not an SQLite database.'), True)
+    check('... and the list of where to look is the one the page starts with', [options, disabled], [['All libraries'], True])
+    await page.ev('ZFPage.save()')
+    z = zipfile.ZipFile(io.BytesIO(await saved_bytes(page)))
+    first = [lines[0] for lines in comment_texts(z.read('word/comments.xml'), 'Zoterify').values() if lines and lines[0].startswith('Zoterify, ')]
+    check('a save of the analysis made before names the database that analysis used',
+          [re.sub(r'^Zoterify, [\d-]+ [\d:]+: ', '', line) for line in first],
+          ['this document was matched against fixture-wal.sqlite (All libraries (13)), with balanced matching.'])
+
+
+async def check_file_inputs(page):
+    """The two file fields, which every other check here goes around: what is
+    chosen in them is read, the database with its -wal from one choice, and
+    each is emptied after, so that the same file can be chosen again."""
+    await page.call('DOM.enable', session=page.sid)
+
+    async def choose(selector, names, done):
+        doc = await page.call('DOM.getDocument', {'depth': 0}, session=page.sid)
+        node = await page.call('DOM.querySelector', {'nodeId': doc['result']['root']['nodeId'], 'selector': selector}, session=page.sid)
+        await page.call('DOM.setFileInputFiles', {'nodeId': node['result']['nodeId'],
+                                                  'files': [os.path.join(HERE, 'fixtures', n) for n in names]}, session=page.sid)
+        for _ in range(150):
+            if await page.ev(done):
+                break
+            await asyncio.sleep(0.2)
+        return await page.ev(f"document.querySelector('{selector}').value")
+
+    left = await choose('#zfDbFile', ['fixture-wal.sqlite', 'fixture-wal.sqlite-wal'],
+                        "document.getElementById('zfStatus').textContent === 'Press Analyse.'")
+    check('the database field opens the database and its -wal',
+          [await page.ev("document.getElementById('zfStatus').textContent"),
+           '11 pages of recent changes replayed from the WAL file' in await page.ev("document.getElementById('zfDbInfo').textContent"),
+           await page.ev("document.getElementById('zfScope').options[0].textContent")],
+          ['Press Analyse.', True, 'All libraries (13)'])
+    check('... and the field is emptied after', left, '')
+    await page.ev('window.__docBefore = ZFPage.getState().doc')
+    left = await choose('#zfDocFile', ['fixture.docx'],
+                        "ZFPage.getState().doc !== window.__docBefore && document.getElementById('zfStatus').textContent === 'Press Analyse.'")
+    check('the document field reads the document', await page.ev(
+        "ZFPage.getState().doc !== window.__docBefore && ZFPage.getState().doc.name === 'fixture.docx'"), True)
+    check('... and that field is emptied after too', left, '')
+
+
 async def check_stored_settings(page):
     """Settings remembered in the browser: an "off" stored before the comment
     options were on by default is the old default and is ignored; one stored
@@ -726,6 +785,9 @@ def check_comments(original, first_save, saved):
           ['Zoterify matched this citation to the Zotero library but could not convert it: the text contains a footnote reference.'])
     summary = by_text['']
     print('       summary:', summary)
+    check('the summary names the database, the libraries and the level the analysis used, not those chosen since',
+          re.sub(r'^Zoterify, \d{4}-\d\d-\d\d \d\d:\d\d: ', '', summary[0]),
+          'this document was matched against fixture-wal.sqlite (All libraries (13)), with balanced matching.')
     check('the summary says what was found and converted',
           [summary[1], summary[2]], ['Found: 24 references in 21 in-text citations.', 'Converted: 20 references in 18 Zotero citations, each a tracked change by Zoterify.'])
     check('... what was left as text and why',

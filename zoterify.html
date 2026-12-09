@@ -29,7 +29,7 @@
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
   <link rel="stylesheet" href="./resources/css/kvot-info.css?v=20261031">
-  <link rel="stylesheet" href="./resources/css/zoterify.css?v=20261124">
+  <link rel="stylesheet" href="./resources/css/zoterify.css?v=20261209">
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
 </head>
@@ -50,7 +50,7 @@
               <div class="zf-drop" id="zfDocDrop">Drop a .docx here, or
                 <button type="button" class="zf-btn secondary small" data-on-click="zf:openDoc">Open…</button>
               </div>
-              <input type="file" id="zfDocFile" accept=".docx,.docm,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden data-on-change="zf:docChosen">
+              <input type="file" id="zfDocFile" accept=".docx,.docm,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden data-on-change="zf:filesChosen">
               <div class="zf-file" id="zfDocInfo" hidden></div>
             </details>
           </div>
@@ -63,7 +63,7 @@
               <div class="zf-drop" id="zfDbDrop">Drop zotero.sqlite here, or
                 <button type="button" class="zf-btn secondary small" data-on-click="zf:openDb">Open…</button>
               </div>
-              <input type="file" id="zfDbFile" multiple hidden data-on-change="zf:dbChosen">
+              <input type="file" id="zfDbFile" multiple hidden data-on-change="zf:filesChosen">
               <div class="zf-file" id="zfDbInfo" hidden></div>
               <div class="zf-row">
                 <div class="kvot-info-line zf-label-line"><label for="zfScope">Look for items in</label><span class="kvot-info-slot" data-info-key="set:scope"></span></div>
@@ -347,11 +347,11 @@
       kvot-info         the (i) beside each setting and its panel (shared by the tool pages)
       zoterify-ui       this page
   -->
-  <script src="./resources/js/zoterify-parse.js?v=20260923a"></script>
-  <script src="./resources/js/zoterify-match.js?v=20260923a"></script>
-  <script src="./resources/js/zoterify-zotero.js?v=20260923"></script>
-  <script src="./resources/js/zoterify-docx.js?v=20260923b"></script>
+  <script src="./resources/js/zoterify-parse.js?v=20261209"></script>
+  <script src="./resources/js/zoterify-match.js?v=20261209"></script>
+  <script src="./resources/js/zoterify-zotero.js?v=20261209"></script>
+  <script src="./resources/js/zoterify-docx.js?v=20261209"></script>
   <script src="./resources/js/kvot-info.js?v=20261004a"></script>
-  <script src="./resources/js/zoterify-ui.js?v=20260926"></script>
+  <script src="./resources/js/zoterify-ui.js?v=20261209"></script>
 </body>
 </html>

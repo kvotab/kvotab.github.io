@@ -189,6 +189,7 @@
   /**
    * Bytes sql.js can open: the WAL replayed, and the header switched from
    * WAL to rollback journalling, which an in-memory database needs.
+   * walMode: the file was in WAL mode, so a -wal file may hold changes.
    */
   function prepareDatabase(dbBytes, walBytes) {
     const db = dbBytes instanceof Uint8Array ? dbBytes : new Uint8Array(dbBytes);
@@ -202,7 +203,45 @@
     const bytes = applied.bytes === db ? new Uint8Array(db) : applied.bytes;
     if (bytes[18] === 2) bytes[18] = 1;
     if (bytes[19] === 2) bytes[19] = 1;
-    return { bytes, walFrames: applied.frames, walNote: applied.note };
+    return { bytes, walMode: db[18] === 2, walFrames: applied.frames, walNote: applied.note };
+  }
+
+  /**
+   * A Zotero database opened with sql.js (`SQL`, from loadSqlJs) from its
+   * bytes and its -wal file's: { sqldb, walMode, walFrames, walNote, info }.
+   * Throws, leaving nothing open, when the file is not a Zotero database.
+   * The items are read apart, by readItems, which takes the longest.
+   */
+  function openDatabase(SQL, dbBytes, walBytes) {
+    const prep = prepareDatabase(dbBytes, walBytes);
+    const sqldb = new SQL.Database(prep.bytes);
+    try {
+      return { sqldb, walMode: prep.walMode, walFrames: prep.walFrames, walNote: prep.walNote, info: readInfo(sqldb) };
+    } catch (e) {
+      sqldb.close();
+      throw e;
+    }
+  }
+
+  /**
+   * What the box under an open database says about its -wal file, as
+   * { text, warn }, or null: the changes replayed from it, why nothing was,
+   * or, for a database in WAL mode opened without one, that the newest
+   * items may be missing. `db` holds walName and what openDatabase gives.
+   */
+  function walStatus(db) {
+    if (db.walName) {
+      const n = db.walFrames;
+      return {
+        warn: false,
+        text: n ? `${n.toLocaleString('en')} ${n === 1 ? 'page' : 'pages'} of recent changes replayed from the WAL file.`
+          : `The WAL file: ${db.walNote || 'nothing to replay'}.`,
+      };
+    }
+    if (db.walMode) {
+      return { warn: true, text: 'If Zotero is running, add zotero.sqlite-wal from the same folder: without it, items added since Zotero last saved to the database are not seen.' };
+    }
+    return null;
   }
 
   /* ---------------------------------------------------------------------
@@ -292,6 +331,9 @@
     return { userId, localUserKey, libraries, collections: listCollections(db, libraries) };
   }
 
+  /** The libraries whose items can be cited: My Library and the groups, not feeds. */
+  const citableLibraries = (info) => info.libraries.filter((l) => l.type === 'user' || l.type === 'group');
+
   /** The item URI Zotero writes into a citation, per library. */
   function uriBase(info, libraryID) {
     const lib = info.libraries.find((l) => l.libraryID === libraryID);
@@ -345,6 +387,52 @@
   }
 
   /* ---------------------------------------------------------------------
+     The "Look for items in" list, which zoterify.html and skbref.html both
+     show under an open database
+     --------------------------------------------------------------------- */
+
+  /**
+   * Fill the list: all libraries; each library, when there is more than
+   * one; then every collection, which stands for its subcollections too.
+   * Without `info` (no database, or one that failed to open) it is the list
+   * the pages start with, "All libraries" and disabled.
+   */
+  function fillScope(select, info, items) {
+    const options = document.createDocumentFragment();
+    if (!info) {
+      options.append(new Option('All libraries', ''));
+      select.replaceChildren(options);
+      select.disabled = true;
+      return;
+    }
+    const libs = citableLibraries(info);
+    options.append(new Option(`All libraries (${items.length.toLocaleString('en')})`, ''));
+    if (libs.length > 1) {
+      for (const l of libs) {
+        const n = items.filter((it) => it.libraryId === l.libraryID).length;
+        options.append(new Option(`${l.name} (${n.toLocaleString('en')})`, `lib:${l.libraryID}`));
+      }
+    }
+    if (info.collections.length) {
+      const group = document.createElement('optgroup');
+      group.label = 'Collections, with their subcollections';
+      for (const c of info.collections) {
+        group.append(new Option(`${libs.length > 1 ? `${c.libraryName} / ${c.path}` : c.path} (${c.itemCount})`, `col:${c.id}`));
+      }
+      options.append(group);
+    }
+    select.replaceChildren(options);
+    select.disabled = false;
+  }
+
+  /** The scope readItems takes for a value of that list. */
+  function scopeFromValue(value) {
+    if (value.startsWith('lib:')) return { libraryID: Number(value.slice(4)) };
+    if (value.startsWith('col:')) return { collectionId: Number(value.slice(4)) };
+    return {};
+  }
+
+  /* ---------------------------------------------------------------------
      Items
      --------------------------------------------------------------------- */
 
@@ -371,14 +459,13 @@
    *
    * @param {Object} db       an open sql.js Database
    * @param {Object} info     from readInfo()
-   * @param {{libraryID?: number, collectionId?: number}} [scope]
-   * @param {function(number, number)} [progress]
+   * @param {{libraryID?: number, collectionId?: number}} [scope]  from scopeFromValue
    * @returns {Array<Object>}
    */
-  function readItems(db, info, scope = {}, progress) {
+  function readItems(db, info, scope = {}) {
     const typeName = new Map(rows(db, 'SELECT itemTypeID, typeName FROM itemTypes'));
     const skipTypes = [...typeName].filter(([, n]) => n === 'attachment' || n === 'note' || n === 'annotation').map(([id]) => id);
-    const citableLibs = info.libraries.filter((l) => l.type === 'user' || l.type === 'group').map((l) => l.libraryID);
+    const citableLibs = citableLibraries(info).map((l) => l.libraryID);
 
     let where = `i.itemTypeID NOT IN (${skipTypes.join(',') || -1}) AND i.libraryID IN (${citableLibs.join(',') || -1})`;
     if (hasTable(db, 'deletedItems')) where += ' AND i.itemID NOT IN (SELECT itemID FROM deletedItems)';
@@ -392,7 +479,6 @@
       params.push(scope.libraryID);
     }
     const base = rows(db, `SELECT i.itemID, i.key, i.libraryID, i.itemTypeID FROM items i WHERE ${where} ORDER BY i.dateAdded DESC, i.itemID DESC`, params);
-    if (progress) progress(1, 4);
 
     const byId = new Map();
     for (const [itemID, key, libraryID, itemTypeID] of base) {
@@ -403,7 +489,6 @@
       const rec = byId.get(itemID);
       if (rec && fieldName) rec.fields[fieldName] = value === null ? '' : String(value);
     }
-    if (progress) progress(2, 4);
 
     const primary = new Map();
     for (const [itemTypeID, creatorTypeID] of tryRows(db, 'SELECT itemTypeID, creatorTypeID FROM itemTypeCreatorTypes WHERE primaryField = 1') || []) {
@@ -417,11 +502,9 @@
       const isPrimary = primary.get(rec.itemTypeID) === creatorTypeID;
       rec.creators.push({ firstName: firstName || '', lastName: lastName || '', fieldMode: Number(fieldMode) || 0, type: creatorType || 'author', isPrimary });
     }
-    if (progress) progress(3, 4);
 
     const items = [];
     for (const rec of byId.values()) items.push(buildItem(rec, info));
-    if (progress) progress(4, 4);
     return items;
   }
 
@@ -521,7 +604,8 @@
   }
 
   return {
-    applyWal, prepareDatabase, readInfo, readItems, listCollections, descendantIds, uriBase,
-    extractYear, cslDate, CSL_TYPE, loadSqlJs, itemFromApi,
+    loadSqlJs, openDatabase, readItems, citableLibraries, fillScope, scopeFromValue, walStatus, itemFromApi,
+    // the steps of openDatabase, and the URI of an item, for the tests
+    applyWal, prepareDatabase, readInfo, uriBase,
   };
 }));

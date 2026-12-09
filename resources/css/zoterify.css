@@ -14,6 +14,9 @@
   font-family: var(--font-sans);
   font-size: 13px;
 }
+/* What the page hides stays hidden whatever display its class gives it: the
+   browser's own [hidden] rule gives way to any display set here. */
+.zf [hidden] { display: none !important; }
 
 /* ---- the settings column ------------------------------------------------ */
 .zf-side {
@@ -56,6 +59,9 @@
   cursor: pointer;
   list-style: none;
   position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 .zf-sec > summary::-webkit-details-marker { display: none; }
 .zf-sec > summary::before {
@@ -84,7 +90,6 @@
 
 /* How each line of the list of abbreviated names was read. */
 .zf-names { margin: -4px 0 8px; font-size: 11px; line-height: 1.45; color: var(--text-secondary); }
-.zf-names[hidden], .zf-names-add[hidden] { display: none; }
 .zf-names ul { margin: 0; padding: 0; list-style: none; max-height: 9.5em; overflow-y: auto; overflow-wrap: anywhere; }
 .zf-names b { color: var(--text-primary); font-weight: 600; }
 .zf-names .zf-names-problem { color: var(--text-primary); border-left: 3px solid var(--color-kvot-bright); padding-left: 6px; }
@@ -100,7 +105,6 @@
 /* ---- the (i): at the right-hand end of a heading, a label or a checkbox --
    The button and its panel are kvot-info.css; these are the lines it sits
    on. A checkbox line keeps the (i) level with its first line of text. */
-.zf-sec > summary { display: flex; align-items: center; gap: 6px; }
 .zf-sec > summary .zf-sec-title { flex: 1 1 auto; min-width: 0; }
 .zf-label-line { margin: 0 0 2px; }
 .zf-label-line label { margin: 0; }
@@ -131,7 +135,6 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.zf-file[hidden] { display: none; }
 .zf-file .zf-file-name { font-weight: 600; color: var(--text-primary); }
 .zf-file .zf-file-meta { color: var(--text-secondary); }
 .zf-file .zf-file-warn { color: var(--text-primary); border-left: 3px solid var(--color-kvot-bright); padding-left: 6px; margin-top: 3px; }
@@ -154,7 +157,6 @@
 .zf-btn:focus-visible { outline: 2px solid var(--color-kvot-bright); outline-offset: 1px; }
 
 .zf-progress { height: 4px; margin-top: 8px; border-radius: 2px; background: var(--border-color); overflow: hidden; }
-.zf-progress[hidden] { display: none; }
 .zf-progress > div { height: 100%; width: 0; background: var(--color-kvot-accent); transition: width 0.15s; }
 
 /* The status well: fixed height, scrolls, so the buttons above it do not move. */
@@ -253,7 +255,6 @@
   padding: 10px 14px 24px;
   background: var(--bg-primary);
 }
-.zf-pane[hidden] { display: none; }
 /* The line at the top of a result tab, with its (i) at the right: of the
    tables in Resolved and All citations, and in the other two over the
    right-hand edge of a card's content (64rem inside 4px border + 10px). */
@@ -261,7 +262,6 @@
 .zf-toolbar.zf-measure { max-width: calc(64rem + 14px); }
 .zf-toolbar .zf-summary { margin: 0; }
 .zf-empty { margin: 0; padding: 24px 12px 40px; color: var(--text-muted); font-size: 12px; line-height: 1.6; max-width: 46rem; }
-.zf-empty[hidden] { display: none; }
 
 /* ---- summary ------------------------------------------------------------ */
 .zf-summary {
@@ -270,7 +270,6 @@
   gap: 8px;
   margin: 0 0 12px;
 }
-.zf-summary[hidden] { display: none; }
 .zf-stat {
   padding: 6px 12px;
   border: 1px solid var(--border-color);
@@ -325,7 +324,7 @@
   line-height: 1.4;
 }
 .zf-cands li:first-child { border-top: 0; }
-.zf-cands .zf-conf, .zf-conf { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); white-space: nowrap; }
+.zf-conf { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); white-space: nowrap; }
 .zf-itemline { overflow-wrap: anywhere; }
 .zf-itemline .zf-year { color: var(--text-secondary); }
 .zf-itemline .zf-key { font-family: var(--font-mono); font-size: 10.5px; color: var(--text-muted); }

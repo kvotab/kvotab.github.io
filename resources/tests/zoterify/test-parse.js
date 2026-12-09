@@ -370,6 +370,7 @@ console.log(`${CASES.length} paragraphs: ${checks} checks`);
 if (failures.length) {
   console.log(`${failures.length} FAILED:`);
   for (const f of failures) console.log(`  ${f}`);
-  process.exit(1);
+  process.exitCode = 1; // not process.exit(): it can cut the output short in a pipe
+} else {
+  console.log('all passed');
 }
-console.log('all passed');

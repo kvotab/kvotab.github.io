@@ -7,8 +7,8 @@ citations, as tracked changes in the document itself.
 | --- | --- | --- |
 | `test-parse.js` | the citation finder on 120 paragraphs written out by hand -- parenthetical, narrative, numbered, nested and bare citations, years and locators, the words kept around references, what is not a citation, and SKB's forms: report numbers, designations ("SSMFS 2008:37"), initials after a name -- then reference-list entries with their report numbers, abbreviated names, headings, and whole documents with SKB's two-part list; the user's list of abbreviated names -- how each line is read, and a listed name found in running text in bold or written as listed, not in a heading, a field's result or another citation, nor alone on its line | Node |
 | `test-match.js` | Jaro–Winkler against Winkler's published values; the matcher on a small library: folding, co-authors and "et al.", acronyms, year tolerance, the reference list settling a choice, numbered and undated references, the three strictness levels; on a second, SKB library: report numbers and designations in items' numbers and titles, a number no item has, another regulation of the same year, an entry's number settling "SKB 2011", abbreviated names, initials; names from the user's list by report number (SKB's alone when the list says so), designation, item key or URI, author and year, or title words | Node |
-| `test-zotero.js` | reading `zotero.sqlite`, the `-wal` replay (clean, torn, foreign, empty), URIs, CSL-JSON, collections and scopes | Node, `sql.js` |
-| `test-ui.py` | the page in Chrome: loads the fixtures, analyses, decides, saves, then takes the saved `.docx` apart (see below); on the way, the (i) beside each section, setting and tab -- every slot has a topic and every "Read more in Help" a target (`KvotInfo.audit()`), each (i) opens its own topic, the ×, the same (i) and Escape close it, a list of choices marks the current setting, the panel sits between header and footer, no `title` tooltip is left, and no control is inside a `<summary>` (a section heading's (i) is in the slot before its `<details>`, centred on its line: Chrome reports any control inside a summary) | Python `websockets`, Chrome |
+| `test-zotero.js` | reading `zotero.sqlite`, the `-wal` replay (clean, torn, foreign, empty), URIs, CSL-JSON, collections and scopes; opening a database as both pages do (`openDatabase`, which closes an SQLite file that is not Zotero's), what the box under it says about the `-wal` (`walStatus`), the citable libraries and the values of the scope list | Node, `sql.js` |
+| `test-ui.py` | the page in Chrome: loads the fixtures, analyses, decides, saves, then takes the saved `.docx` apart (see below); on the way, the (i) beside each section, setting and tab -- every slot has a topic and every "Read more in Help" a target (`KvotInfo.audit()`), each (i) opens its own topic, the ×, the same (i) and Escape close it, a list of choices marks the current setting, the panel sits between header and footer, no `title` tooltip is left, and no control is inside a `<summary>` (a section heading's (i) is in the slot before its `<details>`, centred on its line: Chrome reports any control inside a summary); a file that is no database resets the scope list, and the analysis before it can still be seen and saved | Python `websockets`, Chrome |
 
     node resources/tests/zoterify/test-parse.js
     node resources/tests/zoterify/test-match.js
@@ -42,8 +42,10 @@ non-zero on a failure. `build-fixtures.py` rebuilds `fixtures/`.
 - With the comment options on, each citation left as text gets a Word
   comment over exactly its text saying why -- the reference not found, the
   other one matched, the footnote reference in the way -- and a summary
-  comment sits at the start of the document; comment ids are new, each with
-  its range and reference; the text and the fields are as without comments.
+  comment sits at the start of the document, naming the database, the part
+  of it and the strictness the analysis used, not what the controls say by
+  the time of the save; comment ids are new, each with its range and
+  reference; the text and the fields are as without comments.
   A document with no comments gets `comments.xml` with its relationship and
   content type, and a citation in a footnote gets its comment on the note's
   mark in the body text.
@@ -110,6 +112,17 @@ On 2026-09-22, with documents and a library that are not part of the site:
   validator: only two errors in a chart the original already had. It rejected
   comments anchored inside footnotes -- the standard allows them, but the
   SDK does not resolve them -- so those now go on the note's mark.
+
+On 2026-12-09, when the page's scripts were simplified, the old and the
+new page were run side by side, each on its own port, on four such
+reports (two coded with Zotero, two SKB safety-assessment reports) and the
+same library: seven runs (the default settings, Zotero fields
+recoded, lenient and strict, one group library, names added from a
+document's own list) gave the same results, views, (i) panels and CSV, and
+saved documents whose parts were the same once the random `citationID`s,
+the revision dates and the summary's time were set aside. The computed
+style of every element was compared the same way, with each version of
+`zoterify.css` in turn on the same page.
 
 To repeat the accuracy check: take a `.docx` coded with Zotero, analyse it
 with `ZFDocx.analyse(pkg, { recode: { zotero: true } })` so the fields read

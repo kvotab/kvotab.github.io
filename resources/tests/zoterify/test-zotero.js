@@ -11,8 +11,9 @@
    Checks: the WAL replay against a database copied while a transaction
    was in its -wal file (and against a torn, a foreign and an empty -wal
    file); which items are citable; the URIs Zotero writes; the CSL-JSON;
-   collections and scopes; an item from the web API read into the same
-   form.
+   collections and scopes; opening a database as both pages do, and what
+   the box under it says of the -wal file; an item from the web API read
+   into the same form.
 
    Exit status is 0 when every check passes. */
 'use strict';
@@ -21,12 +22,12 @@ const fs = require('fs');
 const path = require('path');
 const Z = require('../../js/zoterify-zotero.js');
 
-let initSqlJs;
+let initSqlJs = null;
 try {
   initSqlJs = require(path.join(__dirname, 'node_modules', 'sql.js'));
 } catch (e) {
   console.log('sql.js is not installed here: cd resources/tests/zoterify && npm install --no-save sql.js@1.14.2');
-  process.exit(2);
+  process.exitCode = 2;
 }
 
 const F = (name) => fs.readFileSync(path.join(__dirname, 'fixtures', name));
@@ -42,7 +43,7 @@ function check(label, got, want) {
   if (a !== b) failures.push(`${label}\n     got  ${a}\n     want ${b}`);
 }
 
-(async () => {
+if (initSqlJs) (async () => {
   const SQL = await initSqlJs();
   const open = (db, wal) => {
     const prep = Z.prepareDatabase(db, wal);
@@ -114,6 +115,35 @@ function check(label, got, want) {
     keys(Z.readItems(lib.sqldb, lib.info, { collectionId: 1 })), ['JONES20B', 'JONES20A', 'SMITH020']);
   check('one library', keys(Z.readItems(lib.sqldb, lib.info, { libraryID: 2 })), ['LANE0014', 'OHMAN014']);
 
+  /* ---- opening a database, and the box and list under it, as both pages do */
+  const both = Z.openDatabase(SQL, db, wal);
+  check('openDatabase: in WAL mode, the -wal file replayed, the libraries and collections read',
+    [both.walMode, both.walFrames, both.walNote, both.info], [true, withWal.prep.walFrames, withWal.prep.walNote, withWal.info]);
+  check('and the items read from it are those of the steps one by one', keys(Z.readItems(both.sqldb, both.info)), keys(withWal.items));
+  both.sqldb.close();
+  check('a database not in WAL mode says so', Z.openDatabase(SQL, F('fixture.sqlite'), null).walMode, false);
+  const other = new SQL.Database();
+  other.run('CREATE TABLE notes (id INTEGER)');
+  const made = [];
+  class Tracked extends SQL.Database {
+    constructor(bytes) { super(bytes); made.push(this); this.closedByOpen = false; }
+    close() { this.closedByOpen = true; return super.close(); }
+  }
+  let notZotero = '';
+  try { Z.openDatabase({ Database: Tracked }, other.export(), null); } catch (e) { notZotero = e.message; }
+  check('an SQLite file that is not Zotero\'s is refused, and the database opened for it closed',
+    [notZotero !== '', made.length, made.length > 0 && made[0].closedByOpen], [true, 1, true]);
+  check('the box, with the -wal file: the pages replayed', Z.walStatus({ walName: 'zotero.sqlite-wal', walFrames: 11 }),
+    { warn: false, text: '11 pages of recent changes replayed from the WAL file.' });
+  check('one page is "1 page"', Z.walStatus({ walName: 'zotero.sqlite-wal', walFrames: 1 }).text, '1 page of recent changes replayed from the WAL file.');
+  check('nothing replayed, and why', Z.walStatus({ walName: 'zotero.sqlite-wal', walFrames: 0, walNote: 'the -wal file is empty' }),
+    { warn: false, text: 'The WAL file: the -wal file is empty.' });
+  check('a database in WAL mode without its -wal file: a warning', Z.walStatus({ walName: '', walMode: true }).warn, true);
+  check('one not in WAL mode, alone: nothing to say', Z.walStatus({ walName: '', walMode: false }), null);
+  check('citable libraries: the user\'s and the groups, not the feed', Z.citableLibraries(lib.info).map((l) => l.name), ['My Library', 'Team references']);
+  check('the values of the list as scopes', ['', 'lib:2', 'col:1'].map((v) => Z.scopeFromValue(v)), [{}, { libraryID: 2 }, { collectionId: 1 }]);
+  check('which readItems takes', keys(Z.readItems(lib.sqldb, lib.info, Z.scopeFromValue('col:1'))), ['JONES20B', 'JONES20A', 'SMITH020']);
+
   /* ---- an item from the web API, as skbref.html matches it ---------------- */
   const api = Z.itemFromApi({
     key: 'BROWN019', library: { type: 'group', id: 777 },
@@ -138,7 +168,8 @@ function check(label, got, want) {
   if (failures.length) {
     console.log(`${failures.length} FAILED:`);
     for (const f of failures) console.log(`  ${f}`);
-    process.exit(1);
+    process.exitCode = 1; // not process.exit(): it can cut the output short in a pipe
+  } else {
+    console.log('all passed');
   }
-  console.log('all passed');
 })();

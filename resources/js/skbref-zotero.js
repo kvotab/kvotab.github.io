@@ -300,25 +300,21 @@
         if (zoteroDatabase !== database) return;
         if (database.sqldb) { try { database.sqldb.close(); } catch (error) { /* already closed */ } }
         database.sqldb = null;
-        database.walMode = database.bytes[18] === 2;
-        const prepared = ZFZotero.prepareDatabase(database.bytes, database.walBytes);
-        database.sqldb = new SQL.Database(prepared.bytes);
-        database.walFrames = prepared.walFrames;
-        database.walNote = prepared.walNote;
-        database.info = ZFZotero.readInfo(database.sqldb);
+        Object.assign(database, ZFZotero.openDatabase(SQL, database.bytes, database.walBytes));
         database.items = ZFZotero.readItems(database.sqldb, database.info);
         database.byUri = new Map(database.items.map(item => [item.uri, item]));
         database.byKey = new Map();
         for (const item of database.items) if (!database.byKey.has(item.key)) database.byKey.set(item.key, item);
         database.matcher = null;
         database.matcherKey = '';
-        fillZoteroScope();
+        ZFZotero.fillScope(zoteroDbScope, database.info, database.items);
         useZoteroDatabaseSource();
         renderZoteroDatabaseInfo();
       } catch (error) {
         if (database.sqldb) { try { database.sqldb.close(); } catch (closeError) { /* already closed */ } }
         database.sqldb = null;
         database.items = null;
+        ZFZotero.fillScope(zoteroDbScope, null);
         renderZoteroDatabaseInfo(`${database.name}: ${error.message}`);
       }
       updateZoteroBulkBars();
@@ -336,43 +332,14 @@
       if (error) { zoteroDbInfo.innerHTML = `<div class="zotero-db-warn">${escHtml(error)}</div>`; return; }
       if (progress) { zoteroDbInfo.innerHTML = `<div class="zotero-db-meta">${escHtml(progress)}</div>`; return; }
       if (!database?.items) { zoteroDbInfo.innerHTML = ''; return; }
-      const libraries = database.info.libraries.filter(library => library.type === 'user' || library.type === 'group');
+      const libraries = ZFZotero.citableLibraries(database.info);
       const lines = [
         `<div class="zotero-db-name">${escHtml(database.name)}${database.walName ? ` + ${escHtml(database.walName)}` : ''}</div>`,
         `<div class="zotero-db-meta">${database.items.length.toLocaleString('en')} items in ${libraries.length === 1 ? 'one library' : `${libraries.length} libraries`}. It is read here and nothing is uploaded.</div>`
       ];
-      if (database.walName) {
-        lines.push(`<div class="zotero-db-meta">${database.walFrames ? `${database.walFrames.toLocaleString('en')} pages of recent changes replayed from the WAL file.` : escHtml(`The WAL file: ${database.walNote || 'nothing to replay'}.`)}</div>`);
-      } else if (database.walMode) {
-        lines.push('<div class="zotero-db-warn">If Zotero is running, add zotero.sqlite-wal from the same folder: without it, items added since Zotero last saved to the database are not seen.</div>');
-      }
+      const wal = ZFZotero.walStatus(database);
+      if (wal) lines.push(`<div class="${wal.warn ? 'zotero-db-warn' : 'zotero-db-meta'}">${escHtml(wal.text)}</div>`);
       zoteroDbInfo.innerHTML = lines.join('');
-    }
-
-    function fillZoteroScope() {
-      const { info, items } = zoteroDatabase;
-      const count = libraryID => items.filter(item => item.libraryId === libraryID).length;
-      const parts = [`<option value="">All libraries (${items.length.toLocaleString('en')})</option>`];
-      const libraries = info.libraries.filter(library => library.type === 'user' || library.type === 'group');
-      if (libraries.length > 1) {
-        for (const library of libraries) parts.push(`<option value="lib:${library.libraryID}">${escHtml(library.name)} (${count(library.libraryID).toLocaleString('en')})</option>`);
-      }
-      if (info.collections.length) {
-        parts.push('<optgroup label="Collections, with their subcollections">');
-        for (const collection of info.collections) {
-          const label = libraries.length > 1 ? `${collection.libraryName} / ${collection.path}` : collection.path;
-          parts.push(`<option value="col:${collection.id}">${escHtml(label)} (${collection.itemCount})</option>`);
-        }
-        parts.push('</optgroup>');
-      }
-      zoteroDbScope.innerHTML = parts.join('');
-      zoteroDbScope.disabled = false;
-    }
-
-    function zoteroScopeFromValue(value) {
-      if (value.startsWith('lib:')) return { libraryID: Number(value.slice(4)) };
-      if (value.startsWith('col:')) return { collectionId: Number(value.slice(4)) };
-      return {};
     }
 
     /** The matcher over the chosen part of the library, rebuilt only when
@@ -383,7 +350,7 @@
       const options = zoteroMatchOptions();
       const key = `${scope}|${options.level}|${options.yearTolerance}`;
       if (database.matcherKey !== key) {
-        database.scopeItems = scope ? ZFZotero.readItems(database.sqldb, database.info, zoteroScopeFromValue(scope)) : database.items;
+        database.scopeItems = scope ? ZFZotero.readItems(database.sqldb, database.info, ZFZotero.scopeFromValue(scope)) : database.items;
         database.matcher = ZFMatch.createMatcher(database.scopeItems, options);
         database.matcherKey = key;
       }

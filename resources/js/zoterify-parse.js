@@ -296,9 +296,12 @@
   }
   const squeeze = (words) => words.join('').toUpperCase();
 
+  // A whole designation: its name, and its year and number.
+  const DESIGNATION_RE = /^(.*\S)\s+((?:1[6-9]|20)\d{2}:\d{1,4}[a-z]?)$/u;
+
   /** "SSMFS 2008:37" -> "SSMFS 2008:37", "SKI Report 2008:12" -> "SKI 2008:12", as compared. */
   function designationKey(designation) {
-    const m = /^(.*\S)\s+((?:1[6-9]|20)\d{2}:\d{1,4}[a-z]?)$/u.exec(String(designation).trim());
+    const m = DESIGNATION_RE.exec(String(designation).trim());
     return m ? `${squeeze(designationWords(m[1]))} ${m[2]}` : String(designation).toUpperCase();
   }
 
@@ -379,6 +382,7 @@
   const isSpace = (lx) => !!lx && lx.type === 's';
   const isPunct = (lx, ch) => !!lx && lx.type === 'p' && lx.s === ch;
   const back = (L, j) => { while (j >= 0 && isSpace(L[j])) j--; return j; };
+  const ahead = (L, k, hi = L.length) => { while (k < hi && isSpace(L[k])) k++; return k; };
   const stripPossessive = (s) => s.replace(/['’]s$/u, '');
   const isInitial = (lx) => !!lx && lx.type === 'w' && INITIALS.test(lx.s) && !NOT_NAMES.has(lx.s);
 
@@ -476,19 +480,17 @@
 
   /** A locator after lexeme i: ", p. 12", ": 45–47", ", kap. 3", ", 141 f." */
   function locatorAfter(L, i, hi) {
-    let k = i + 1;
-    while (k < hi && isSpace(L[k])) k++;
+    let k = ahead(L, i + 1, hi);
     if (!(isPunct(L[k], ',') || isPunct(L[k], ':'))) return null;
     const colon = isPunct(L[k], ':');
-    k++;
-    while (k < hi && isSpace(L[k])) k++;
+    k = ahead(L, k + 1, hi);
     let label = null;
     if (L[k] && (L[k].type === 'w' || isPunct(L[k], '§'))) {
       label = LOCATOR_LABELS.get(L[k].s) || LOCATOR_LABELS.get(L[k].s.toLowerCase()) || null;
       if (!label) return null;
       k++;
       if (isPunct(L[k], '.')) k++;
-      while (k < hi && isSpace(L[k])) k++;
+      k = ahead(L, k, hi);
     }
     const first = L[k];
     if (label && first && first.type === 'w' && /^[ivxlc]+$/iu.test(first.s)) return { label, value: first.s, end: k };
@@ -501,12 +503,10 @@
       value += `.${L[end + 2].s}`;
       end += 2;
     }
-    let m = end + 1;
-    while (m < hi && isSpace(L[m])) m++;
+    const m = ahead(L, end + 1, hi);
     const dash = L[m] && L[m].type === 'p' && /[-–—‐]/u.test(L[m].s);
     if (dash) {
-      let n = m + 1;
-      while (n < hi && isSpace(L[n])) n++;
+      const n = ahead(L, m + 1, hi);
       if (L[n] && (L[n].type === 'n' || (L[n].type === 'year' && L[n].year))) {
         value += `–${L[n].type === 'year' ? L[n].year : L[n].s}`;
         end = n;
@@ -598,6 +598,13 @@
     return groups.sort((x, y) => x.start - y.start);
   }
 
+  /** The line [start, end) that [a, b) stands in: a paragraph's lines and
+      a table row's cells are cut by line breaks and tabs. */
+  function lineAround(text, a, b) {
+    const after = text.slice(b).search(/[\n\t]/u);
+    return [Math.max(text.lastIndexOf('\n', a), text.lastIndexOf('\t', a)) + 1, after < 0 ? text.length : b + after];
+  }
+
   /** Whether every character of [a, b) but spaces lies in one of the ranges. */
   function isCovered(ranges, text, a, b) {
     for (let k = a; k < b; k++) {
@@ -638,10 +645,9 @@
         if (used.some(([x, y]) => a < y && b > x) || format.fixed.some(([x, y]) => a < y && b > x)) continue;
         const bold = isCovered(format.bold, text, a, b);
         if (!sameStart(m[0], ab.name) || (!bold && squash(m[0]) !== squash(ab.name))) continue;
-        const from = Math.max(text.lastIndexOf('\n', a), text.lastIndexOf('\t', a)) + 1;
-        const to = text.slice(b).search(/[\n\t]/u);
+        const [from, to] = lineAround(text, a, b);
         const before = text.slice(from, a);
-        if (!/[\p{L}\p{N}]/u.test(before + text.slice(b, to < 0 ? text.length : b + to))) continue;
+        if (!/[\p{L}\p{N}]/u.test(before + text.slice(b, to))) continue;
         if (!bold && (!before.trim() || QUALIFIER.test(before))) continue;
         used.push([a, b]);
         out.push({
@@ -744,9 +750,8 @@
         const lead = trimSeparators(text.slice(L[lo].b, lx.a)).trim();
         if (lead && !LEAD_INS.test(lead) && !(prev && JOINS_ONLY.test(lead))) continue;
         unit = { names: NO_NAMES, abbrev: span.name, target: span.target, at: [lx.a, L[span.end].b], startIdx: y, y: null, endIdx: span.end };
-        let k = span.end + 1;
-        while (k < close && isSpace(L[k])) k++;
-        if (isPunct(L[k], ',')) { k++; while (k < close && isSpace(L[k])) k++; }
+        let k = ahead(L, span.end + 1, close);
+        if (isPunct(L[k], ',')) k = ahead(L, k + 1, close);
         if (k < close && L[k].type === 'year') { unit.y = k; unit.endIdx = k; }
       } else {
         let j = back(L, y - 1);
@@ -805,11 +810,9 @@
       const yl = unit.y !== null ? L[unit.y] : null;
       let k = unit.endIdx + 1;
       while (yl && yl.type === 'year' && yl.letter) {
-        let m = k;
-        while (m < close && isSpace(L[m])) m++;
+        let m = ahead(L, k, close);
         if (!isPunct(L[m], ',')) break;
-        m++;
-        while (m < close && isSpace(L[m])) m++;
+        m = ahead(L, m + 1, close);
         const w = L[m];
         const after = L[m + 1];
         if (!(w && w.type === 'w' && /^\p{Ll}$/u.test(w.s))) break;
@@ -904,9 +907,7 @@
       if (lx.type !== 'report' || !lx.year || pairs.some(([o, c]) => o < y && y < c)) return;
       const j = back(L, y - 1);
       if (!(j >= 0 && L[j].type === 'w' && L[j].s === 'SKB')) return;
-      const lineStart = Math.max(text.lastIndexOf('\n', L[j].a), text.lastIndexOf('\t', L[j].a)) + 1;
-      const lineEnd = text.slice(lx.b).search(/[\n\t]/u);
-      const line = text.slice(lineStart, lineEnd < 0 ? text.length : lx.b + lineEnd);
+      const line = text.slice(...lineAround(text, L[j].a, lx.b));
       if (line.trim().length < lx.b - L[j].a + 12) return;
       out.push({
         para, story, kind: 'narrative', start: lx.a, end: lx.b, text: lx.s, authorStart: L[j].a,
@@ -920,24 +921,23 @@
   /** "[3]", "[1, 4–6]" */
   function readNumbered(text, L, para, story) {
     const out = [];
-    const skip = (k) => { while (isSpace(L[k])) k++; return k; };
     for (let i = 0; i < L.length; i++) {
       if (!isPunct(L[i], '[')) continue;
       const nums = [];
       let k = i + 1;
       let ok = false;
       for (;;) {
-        k = skip(k);
+        k = ahead(L, k);
         const t = L[k];
         if (!t || !/^\d{1,4}$/u.test(t.s)) break;
         const a = Number(t.s);
-        k = skip(k + 1);
+        k = ahead(L, k + 1);
         if (L[k] && L[k].type === 'p' && /[-–—‐]/u.test(L[k].s)) {
-          k = skip(k + 1);
+          k = ahead(L, k + 1);
           const u = L[k];
           if (!u || !/^\d{1,4}$/u.test(u.s) || Number(u.s) < a || Number(u.s) - a > 300) break;
           for (let v = a; v <= Number(u.s); v++) nums.push(v);
-          k = skip(k + 1);
+          k = ahead(L, k + 1);
         } else {
           nums.push(a);
         }
@@ -962,6 +962,12 @@
   const ENTRY_NUMBER_RE = /^\s*(?:\[(\d{1,4})\]|(\d{1,4})[.)])\s+/u;
   const LEAD_REPORT_RE = new RegExp(`^\\s*SKB[\\s-]*(?:${SKB_SERIES.join('|')})[-‐‑‒–— ]?\\d{2}[-‐‑‒–—]\\d{1,4}[a-z]?(?![\\p{L}\\p{N}])`, 'u');
 
+  /** An entry's number -- "[12]", "12.", "12)" -- and the text after it. */
+  function entryNumber(text) {
+    const m = ENTRY_NUMBER_RE.exec(text);
+    return m ? { num: Number(m[1] || m[2]), body: text.slice(m[0].length) } : { num: null, body: text };
+  }
+
   /**
    * An entry of a reference list -- number, authors, year -- or null when
    * the paragraph does not begin like one. The authors must come first, as
@@ -969,9 +975,7 @@
    * "Smith J, 2020. Title." from "The results (Smith, 2020) show".
    */
   function readEntry(text) {
-    const numMatch = ENTRY_NUMBER_RE.exec(text);
-    const num = numMatch ? Number(numMatch[1] || numMatch[2]) : null;
-    const body = numMatch ? text.slice(numMatch[0].length) : text;
+    const { num, body } = entryNumber(text);
     if (body.trim().length < 12 || body.length > 3000) return null;
     // The report's own number comes after its title ("... SKB TR-11-01,
     // Svensk Kärnbränslehantering AB."), so the last one is taken: one in
@@ -1017,12 +1021,11 @@
   /** "Data report, 2010. Data report for the safety assessment SR-Site.
       SKB TR-10-52, ..." under "References with abbreviated names". */
   function readAbbreviatedEntry(text) {
-    const numMatch = ENTRY_NUMBER_RE.exec(text);
-    const body = numMatch ? text.slice(numMatch[0].length) : text;
+    const { num, body } = entryNumber(text);
     const m = /^\s*(.+?)\s*,\s*((?:1[6-9]|20)\d{2})([a-z]?)\s*\./u.exec(body);
     if (!m || m[1].length > 120 || AUTHOR_LIST_END.test(m[1]) || /[()]/u.test(m[1])) return null;
     return {
-      num: numMatch ? Number(numMatch[1] || numMatch[2]) : null, authors: [], year: m[2], letter: m[3], yearKey: m[2],
+      num, authors: [], year: m[2], letter: m[3], yearKey: m[2],
       report: reportsIn(body, true).pop() || '', designation: '', abbrev: tidy(m[1]), text: text.trim(),
     };
   }
@@ -1065,7 +1068,13 @@
   }
 
   const isListHeading = (text) => text.length < 60 && LIST_HEADINGS.has(normaliseHeading(text));
-  const isPartHeading = (text) => text.length < 60 && (ABBREVIATED_HEADINGS.has(normaliseHeading(text)) || OTHER_HEADINGS.has(normaliseHeading(text)));
+
+  /** 'abbreviated' or 'other' for the heading of either part of SKB's list, else ''. */
+  function partHeading(text) {
+    if (text.length >= 60) return '';
+    const h = normaliseHeading(text);
+    return ABBREVIATED_HEADINGS.has(h) ? 'abbreviated' : OTHER_HEADINGS.has(h) ? 'other' : '';
+  }
 
   /**
    * Where the reference list is, as body paragraph indexes { start, end,
@@ -1076,7 +1085,8 @@
     const n = texts.length;
     let abbreviated = false;
     const entryAt = texts.map((t) => {
-      if (isPartHeading(t)) { abbreviated = ABBREVIATED_HEADINGS.has(normaliseHeading(t)); return null; }
+      const part = partHeading(t);
+      if (part) { abbreviated = part === 'abbreviated'; return null; }
       if (!t.trim()) return null;
       return (abbreviated && readAbbreviatedEntry(t)) || readEntry(t);
     });
@@ -1096,7 +1106,7 @@
     // The last list heading followed by entries; failing that, the heading
     // of SKB's abbreviated names, which may stand without one.
     let start = -1;
-    for (const isHeading of [isListHeading, (t) => isPartHeading(t) && ABBREVIATED_HEADINGS.has(normaliseHeading(t))]) {
+    for (const isHeading of [isListHeading, (t) => partHeading(t) === 'abbreviated']) {
       for (let h = n - 1; h >= 0 && start < 0; h--) {
         if (!isHeading(texts[h])) continue;
         let seen = 0;
@@ -1114,7 +1124,7 @@
       const own = levels ? levels[start] : null;
       if (Number.isInteger(own)) {
         end = n;
-        for (let i = start + 1; i < n; i++) if (Number.isInteger(levels[i]) && levels[i] <= own && !isPartHeading(texts[i])) { end = i; break; }
+        for (let i = start + 1; i < n; i++) if (Number.isInteger(levels[i]) && levels[i] <= own && !partHeading(texts[i])) { end = i; break; }
       } else {
         end = endOfRun(start + 1);
       }
@@ -1163,7 +1173,7 @@
     const report = reportsIn(text)[0];
     // "SKB TR-12-01" is SKB's alone; "TR-12-01" may be anyone's.
     if (report) return { kind: 'report', report, skb: reportsIn(text, true)[0] === report, text };
-    if (/^(.*\S)\s+((?:1[6-9]|20)\d{2}:\d{1,4}[a-z]?)$/u.test(text)) return { kind: 'designation', designation: text, text };
+    if (DESIGNATION_RE.test(text)) return { kind: 'designation', designation: text, text };
     const key = ITEM_KEY_RE.exec(text);
     if (key) return { kind: 'key', key: key[2], library: key[1] || '', text };
     const gs = findInParagraph(`(${text})`);
@@ -1380,8 +1390,8 @@
   }
 
   return {
-    parseDocument, findInParagraph, findReferenceList, readEntry, readAbbreviatedEntry, isListHeading, uncitedEntries,
-    readNameList, nameTarget, nameLine,
-    fold, lexemes, refKey, refLabel, entryKey, reportsIn, designationsIn, designationKey, PARTICLES,
+    parseDocument, findInParagraph, readEntry, readAbbreviatedEntry, isListHeading, uncitedEntries,
+    readNameList, nameLine,
+    fold, refKey, refLabel, reportsIn, designationsIn, designationKey,
   };
 }));

@@ -49,7 +49,7 @@
    as in Word, a comment is not a tracked change.
 
    Needs JSZip, DOMParser and XMLSerializer: the browser, or the page under
-   headless Chrome for resources/tests/zoterify/test-docx.py.
+   headless Chrome for resources/tests/zoterify/test-ui.py.
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -72,6 +72,7 @@
   const CT_SETTINGS = 'application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml';
   const CT_COMMENTS = 'application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml';
   const CSL_SCHEMA = 'https://github.com/citation-style-language/schema/raw/master/csl-citation.json';
+  const XML_DECL = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 
   // Elements that hold runs and may be kept around a deletion or split.
   const SPLITTABLE = new Set(['ins', 'hyperlink', 'smartTag', 'customXml', 'dir', 'bdo']);
@@ -96,6 +97,23 @@
 
   const isW = (el, local) => el && el.nodeType === 1 && el.namespaceURI === W && (!local || el.localName === local);
   const kids = (el) => Array.from(el.childNodes).filter((n) => n.nodeType === 1);
+  /** The first w:`local` child of `el`; nothing when `el` is nothing. */
+  const childW = (el, local) => el && kids(el).find((c) => isW(c, local));
+  /** A property such as w:b or w:trackRevisions: on unless its w:val says off. */
+  const onOff = (el) => !['0', 'false', 'off'].includes(el.getAttributeNS(W, 'val'));
+
+  /** The prefix the part `doc` gives namespace `ns`, else `fallback`. */
+  const prefixIn = (doc, ns, fallback) => doc.documentElement.lookupPrefix(ns) || fallback;
+
+  /** A new element of namespace `ns` for the part `doc`, and its attributes,
+      under the prefix the part gives that namespace, else `fallback`. */
+  function newEl(doc, ns, fallback, local, attrs) {
+    const pfx = prefixIn(doc, ns, fallback);
+    const e = doc.createElementNS(ns, `${pfx}:${local}`);
+    for (const [k, v] of Object.entries(attrs || {})) e.setAttributeNS(ns, `${pfx}:${k}`, v);
+    return e;
+  }
+  const wEl = (doc, local, attrs) => newEl(doc, W, 'w', local, attrs);
 
   /* ---------------------------------------------------------------------
      The package
@@ -133,7 +151,7 @@
     const text = await file.async('string');
     const decl = /^\s*<\?xml[^>]*\?>/.exec(text);
     const doc = parseXml(text, path);
-    pkg.parts.set(path, { doc, decl: decl ? decl[0].trim() : '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', dirty: false });
+    pkg.parts.set(path, { doc, decl: decl ? decl[0].trim() : XML_DECL, dirty: false });
     return doc;
   }
 
@@ -160,7 +178,7 @@
     } catch (e) {
       throw new Error('This is not a Word document (.docx): it is not a zip package. A .doc file must first be saved as .docx in Word.');
     }
-    const pkg = { zip, parts: new Map(), mainPath: '', rels: null, relsPath: '', nextId: 1, prefix: 'w' };
+    const pkg = { zip, parts: new Map(), mainPath: '', rels: null, relsPath: '', nextId: 1 };
     const rootRelsDoc = await readPart(pkg, '_rels/.rels');
     if (!rootRelsDoc) throw new Error('This zip file is not a Word document: it has no _rels/.rels.');
     const officeDoc = relationships(rootRelsDoc).find((r) => relType(r, 'officeDocument'));
@@ -172,7 +190,6 @@
       throw new Error('This document is saved as "Strict Open XML", which this page does not read. In Word, save it as "Word Document (.docx)" and try again.');
     }
     if (main.documentElement.namespaceURI !== W) throw new Error('The main part is not a WordprocessingML document.');
-    pkg.prefix = main.documentElement.lookupPrefix(W) || '';
 
     pkg.relsPath = relsPathFor(pkg.mainPath);
     pkg.relsDoc = await readPart(pkg, pkg.relsPath);
@@ -186,8 +203,7 @@
     pkg.settingsPath = partFor('settings');
     pkg.commentsPath = partFor('comments');
     pkg.stylesPath = partFor('styles');
-    const peopleRel = pkg.rels.find((x) => x.type === REL_PEOPLE && !x.external);
-    pkg.peoplePath = peopleRel ? resolveTarget(pkg.mainPath, peopleRel.target) : null;
+    pkg.peoplePath = partFor('people');
     for (const p of [pkg.footnotesPath, pkg.endnotesPath, pkg.settingsPath, pkg.stylesPath]) if (p) await readPart(pkg, p);
 
     // Revision ids must be unique: start above every w:id in every part
@@ -298,15 +314,7 @@
      the paragraph; the model leaves it as it stands at the end.
      --------------------------------------------------------------------- */
 
-  function childLength(ch) {
-    if (!isW(ch)) return 0;
-    switch (ch.localName) {
-      case 't': return ch.textContent.length;
-      case 'tab': case 'ptab': case 'br': case 'cr': case 'noBreakHyphen': case 'sym': return 1;
-      default: return 0;
-    }
-  }
-
+  /** What a w: child of a run adds to the paragraph's text. */
   function childText(ch) {
     switch (ch.localName) {
       case 't': return ch.textContent;
@@ -317,6 +325,9 @@
       default: return '';
     }
   }
+
+  /** The length of that text, for any node of a run. */
+  const childLength = (ch) => (isW(ch) ? childText(ch).length : 0);
 
   function buildModel(p, stack, options, fieldSerial) {
     const model = { p, text: '', shown: '', runs: [], fields: [] };
@@ -392,105 +403,86 @@
   }
 
   /* ---------------------------------------------------------------------
+     Styles: a paragraph's outline level and a run's bold, from its own
+     properties, else its style's, following w:basedOn.
+
      Outline levels: which paragraphs are headings, and of what level (0 for
-     Heading 1). From the paragraph's own w:outlineLvl, else its style's,
-     following w:basedOn; a style named "heading N" is level N-1 even without
-     one. Level 9 is body text. The parser uses this to find where a
-     reference list under a heading ends.
-     --------------------------------------------------------------------- */
-  function styleLevels(pkg) {
-    const out = new Map();
-    const part = pkg.stylesPath && pkg.parts.get(pkg.stylesPath);
-    if (!part) return { of: () => null, fallback: null };
-    const styles = new Map();
-    let defaultId = null;
-    for (const st of part.doc.getElementsByTagNameNS(W, 'style')) {
-      if (st.getAttributeNS(W, 'type') !== 'paragraph') continue;
-      const id = st.getAttributeNS(W, 'styleId');
-      const child = (name) => kids(st).find((c) => isW(c, name));
-      const pPr = child('pPr');
-      const lvl = pPr && kids(pPr).find((c) => isW(c, 'outlineLvl'));
-      const name = child('name');
-      const based = child('basedOn');
-      styles.set(id, {
-        outline: lvl ? Number(lvl.getAttributeNS(W, 'val')) : null,
-        name: name ? name.getAttributeNS(W, 'val') : '',
-        basedOn: based ? based.getAttributeNS(W, 'val') : null,
-      });
-      if (st.getAttributeNS(W, 'default') === '1') defaultId = id;
-    }
-    const of = (id, depth = 0) => {
-      if (id === null || !styles.has(id) || depth > 20) return null;
-      if (out.has(id)) return out.get(id);
-      const st = styles.get(id);
-      let level;
-      if (Number.isInteger(st.outline)) level = st.outline >= 9 ? null : st.outline;
-      else if (/^heading\s*([1-9])$/i.test(st.name)) level = Number(/([1-9])$/.exec(st.name)[1]) - 1;
-      else level = of(st.basedOn, depth + 1);
-      out.set(id, level);
-      return level;
-    };
-    return { of, fallback: defaultId };
-  }
+     Heading 1). From the paragraph's own w:outlineLvl, else its style's; a
+     style named "heading N" is level N-1 even without one. Level 9 is body
+     text. The parser uses this to find where a reference list under a
+     heading ends.
 
-  function paragraphLevel(p, levels) {
-    const pPr = kids(p).find((c) => isW(c, 'pPr'));
-    if (pPr) {
-      const own = kids(pPr).find((c) => isW(c, 'outlineLvl'));
-      if (own) {
-        const v = Number(own.getAttributeNS(W, 'val'));
-        return Number.isInteger(v) && v < 9 ? v : null;
-      }
-      const ps = kids(pPr).find((c) => isW(c, 'pStyle'));
-      if (ps) return levels.of(ps.getAttributeNS(W, 'val'));
-    }
-    return levels.of(levels.fallback);
-  }
-
-  /* ---------------------------------------------------------------------
      Bold: the run's own w:b, else its character style's, else its
-     paragraph style's, else the document default, each style following
-     w:basedOn. Word toggles bold between the style levels; here a style
-     that sets it simply sets it, which is right unless styles are stacked
-     against each other. The parser uses this to tell an abbreviated name
-     in bold from the same words in prose.
+     paragraph style's, else the document default. Word toggles bold between
+     the style levels; here a style that sets it simply sets it, which is
+     right unless styles are stacked against each other. The parser uses
+     this to tell an abbreviated name in bold from the same words in prose.
      --------------------------------------------------------------------- */
-  const onOff = (el) => !['0', 'false', 'off'].includes(el.getAttributeNS(W, 'val'));
-  const childW = (el, local) => el && kids(el).find((c) => isW(c, local));
-
-  function styleBold(pkg) {
+  function readStyles(pkg) {
     const part = pkg.stylesPath && pkg.parts.get(pkg.stylesPath);
-    const styles = new Map();
+    const styles = new Map(); // "type:styleId" -> what the style sets itself
     let paraDefault = null;
-    let docDefault = false;
+    let docBold = false;
     if (part) {
       const b = childW(childW(childW(part.doc.getElementsByTagNameNS(W, 'docDefaults')[0], 'rPrDefault'), 'rPr'), 'b');
-      docDefault = b ? onOff(b) : false;
+      docBold = b ? onOff(b) : false;
       for (const st of part.doc.getElementsByTagNameNS(W, 'style')) {
         const type = st.getAttributeNS(W, 'type');
         const id = st.getAttributeNS(W, 'styleId');
-        const own = childW(childW(st, 'rPr'), 'b');
-        const based = childW(st, 'basedOn');
-        styles.set(`${type}:${id}`, { b: own ? onOff(own) : null, basedOn: based ? based.getAttributeNS(W, 'val') : null });
         if (type === 'paragraph' && st.getAttributeNS(W, 'default') === '1') paraDefault = id;
+        if (id === null) continue; // nothing can name it
+        const lvl = childW(childW(st, 'pPr'), 'outlineLvl');
+        const name = childW(st, 'name');
+        const bold = childW(childW(st, 'rPr'), 'b');
+        const based = childW(st, 'basedOn');
+        styles.set(`${type}:${id}`, {
+          outline: lvl ? Number(lvl.getAttributeNS(W, 'val')) : null,
+          name: name ? name.getAttributeNS(W, 'val') : '',
+          bold: bold ? onOff(bold) : null,
+          basedOn: based ? based.getAttributeNS(W, 'val') : null,
+        });
       }
     }
-    const of = (type, id, depth = 0) => {
+    /** What `own` says of the style, or where it says nothing (undefined)
+        of the style it is based on, and so on; null if none says. */
+    const inherited = (type, id, own, depth = 0) => {
       const st = id !== null && styles.get(`${type}:${id}`);
       if (!st || depth > 20) return null;
-      return st.b !== null ? st.b : of(type, st.basedOn, depth + 1);
+      const v = own(st);
+      return v !== undefined ? v : inherited(type, st.basedOn, own, depth + 1);
     };
-    /** Whether the text of run `r` in paragraph `p` is bold. */
-    return (r, p) => {
-      const rPr = childW(r, 'rPr');
-      const own = childW(rPr, 'b');
-      if (own) return onOff(own);
-      const rs = childW(rPr, 'rStyle');
-      const byChar = rs ? of('character', rs.getAttributeNS(W, 'val')) : null;
-      if (byChar !== null) return byChar;
-      const ps = childW(childW(p, 'pPr'), 'pStyle');
-      const byPara = of('paragraph', ps ? ps.getAttributeNS(W, 'val') : paraDefault);
-      return byPara !== null ? byPara : docDefault;
+    const ownLevel = (st) => {
+      if (Number.isInteger(st.outline)) return st.outline >= 9 ? null : st.outline;
+      const heading = /^heading\s*([1-9])$/i.exec(st.name);
+      return heading ? Number(heading[1]) - 1 : undefined;
+    };
+    const ownBold = (st) => (st.bold !== null ? st.bold : undefined);
+    const styleOf = (pPr) => {
+      const ps = childW(pPr, 'pStyle');
+      return ps ? ps.getAttributeNS(W, 'val') : paraDefault;
+    };
+    return {
+      /** The outline level of paragraph `p`, null for body text. */
+      level(p) {
+        const pPr = childW(p, 'pPr');
+        const own = childW(pPr, 'outlineLvl');
+        if (own) {
+          const v = Number(own.getAttributeNS(W, 'val'));
+          return Number.isInteger(v) && v < 9 ? v : null;
+        }
+        return inherited('paragraph', styleOf(pPr), ownLevel);
+      },
+      /** Whether the text of run `r` in paragraph `p` is bold. */
+      bold(r, p) {
+        const rPr = childW(r, 'rPr');
+        const own = childW(rPr, 'b');
+        if (own) return onOff(own);
+        const rs = childW(rPr, 'rStyle');
+        const byChar = rs ? inherited('character', rs.getAttributeNS(W, 'val'), ownBold) : null;
+        if (byChar !== null) return byChar;
+        const byPara = inherited('paragraph', styleOf(childW(p, 'pPr')), ownBold);
+        return byPara !== null ? byPara : docBold;
+      },
     };
   }
 
@@ -520,8 +512,7 @@
     const models = [];
     const fields = [];
     const fieldSerial = { next: 1 };
-    const levels = styleLevels(pkg);
-    const isBold = styleBold(pkg);
+    const styles = readStyles(pkg);
     for (const s of stories(pkg)) {
       const stack = [];
       for (const p of s.paragraphs) {
@@ -534,8 +525,8 @@
         models.push(model);
         fields.push(...model.fields);
         paras.push({
-          text: model.text, story: s.story, level: s.story === 'body' ? paragraphLevel(p, levels) : null,
-          bold: rangesWhere(model, (rec) => isBold(rec.run, p)),
+          text: model.text, story: s.story, level: s.story === 'body' ? styles.level(p) : null,
+          bold: rangesWhere(model, (rec) => styles.bold(rec.run, p)),
           fixed: rangesWhere(model, (rec) => rec.stack.some((e) => !e.field.recode)),
         });
       }
@@ -566,11 +557,9 @@
   }
 
   function trackingIsOn(pkg) {
-    if (!pkg.settingsPath || !pkg.parts.has(pkg.settingsPath)) return false;
-    const el = pkg.parts.get(pkg.settingsPath).doc.getElementsByTagNameNS(W, 'trackRevisions')[0];
-    if (!el) return false;
-    const v = el.getAttributeNS(W, 'val');
-    return !(v === 'false' || v === '0' || v === 'off');
+    const part = pkg.settingsPath && pkg.parts.get(pkg.settingsPath);
+    const track = part && part.doc.getElementsByTagNameNS(W, 'trackRevisions')[0];
+    return !!track && onOff(track);
   }
 
   /* ---------------------------------------------------------------------
@@ -639,22 +628,17 @@
      Editing
      --------------------------------------------------------------------- */
 
-  function qn(pkg, local) { return pkg.prefix ? `${pkg.prefix}:${local}` : local; }
-
-  function el(pkg, doc, local, attrs) {
-    const e = doc.createElementNS(W, qn(pkg, local));
-    for (const [k, v] of Object.entries(attrs || {})) e.setAttributeNS(W, qn(pkg, k), v);
-    return e;
-  }
-
   function preserve(t) { t.setAttributeNS(XML_NS, 'xml:space', 'preserve'); }
+
+  /** A new w:id on `e`, a revision mark or a copy of one: ids must be unique. */
+  function freshId(pkg, e) { e.setAttributeNS(W, `${prefixIn(e.ownerDocument, W, 'w')}:id`, String(pkg.nextId++)); }
 
   function revisionAttrs(pkg, rev) {
     return { id: String(pkg.nextId++), author: rev.author, date: rev.date };
   }
 
-  function renameW(pkg, node, local) {
-    const n = node.ownerDocument.createElementNS(W, qn(pkg, local));
+  function renameW(node, local) {
+    const n = wEl(node.ownerDocument, local);
     for (const a of Array.from(node.attributes)) n.setAttributeNS(a.namespaceURI, a.name, a.value);
     while (node.firstChild) n.appendChild(node.firstChild);
     node.parentNode.replaceChild(n, node);
@@ -664,13 +648,13 @@
   /** Split a run so that its first k visible characters stay in it. */
   function splitRun(pkg, run, k) {
     const right = run.cloneNode(false);
-    const rPr = kids(run).find((c) => isW(c, 'rPr'));
+    const rPr = childW(run, 'rPr');
     if (rPr) {
       // A tracked formatting change (w:rPrChange) in the properties carries
       // an id, which the copy must not share.
       const copy = rPr.cloneNode(true);
       for (const e of copy.getElementsByTagNameNS(W, '*')) {
-        if (e.hasAttributeNS(W, 'id')) e.setAttributeNS(W, qn(pkg, 'id'), String(pkg.nextId++));
+        if (e.hasAttributeNS(W, 'id')) freshId(pkg, e);
       }
       right.appendChild(copy);
     }
@@ -698,6 +682,27 @@
     run.parentNode.insertBefore(right, run.nextSibling);
   }
 
+  /** Where a span's edges fall inside one of `runs`, as [run, offset]: the
+      right edge first, so that cutting in this order leaves the left
+      offset counting from its run's own start. */
+  function edgesInside(runs, start, end) {
+    const out = [];
+    for (const at of [end, start]) {
+      const rec = runs.find((r) => r.start < at && at < r.end);
+      if (rec) out.push([rec, at]);
+    }
+    return out;
+  }
+
+  /** A run holding a field character or instruction, which is never cut. */
+  const holdsFieldCode = ([rec]) => rec.fieldChars.length > 0 || rec.hasInstr;
+
+  /** Cut the runs there and read the paragraph again. */
+  function cutAt(pkg, model, cuts, options) {
+    for (const [rec, at] of cuts) splitRun(pkg, rec.run, at - rec.start);
+    return rebuild(model, options);
+  }
+
   /** Split every container between `node` and `p` after `node`; the top-
       level element after which new content can go at node's position. */
   function splitAfter(pkg, node, p) {
@@ -711,7 +716,7 @@
         const clone = parent.cloneNode(false);
         const props = kids(parent).find((c) => c.namespaceURI === W && /Pr$/.test(c.localName));
         if (props) clone.appendChild(props.cloneNode(true));
-        if (REVISION.has(parent.localName)) clone.setAttributeNS(W, qn(pkg, 'id'), String(pkg.nextId++));
+        if (REVISION.has(parent.localName)) freshId(pkg, clone);
         while (node.nextSibling) clone.appendChild(node.nextSibling);
         parent.parentNode.insertBefore(clone, parent.nextSibling);
       }
@@ -727,7 +732,7 @@
   /** A run's properties for new text: without its revision marks, and
       without the character style of a hyperlink it stood in. */
   function runProps(rec) {
-    const rPr = kids(rec.run).find((c) => isW(c, 'rPr'));
+    const rPr = childW(rec.run, 'rPr');
     if (!rPr) return null;
     const copy = rPr.cloneNode(true);
     for (const c of kids(copy)) {
@@ -744,14 +749,14 @@
   const BEFORE_BOLD = new Set(['rStyle', 'rFonts']);
 
   /** Run properties made bold: w:b where the schema puts it, or switched on. */
-  function withBold(pkg, doc, rPr) {
-    const props = rPr || el(pkg, doc, 'rPr');
-    const b = kids(props).find((c) => isW(c, 'b'));
+  function withBold(doc, rPr) {
+    const props = rPr || wEl(doc, 'rPr');
+    const b = childW(props, 'b');
     if (b) {
       b.removeAttributeNS(W, 'val');
     } else {
       const before = kids(props).find((c) => !(c.namespaceURI === W && BEFORE_BOLD.has(c.localName)));
-      props.insertBefore(el(pkg, doc, 'b'), before || null);
+      props.insertBefore(wEl(doc, 'b'), before || null);
     }
     return props;
   }
@@ -761,7 +766,7 @@
    * of the run it comes from, and those inside the `bold` ranges bold:
    * the result of a citation whose text is kept.
    */
-  function keptRuns(pkg, doc, model, pl, bold) {
+  function keptRuns(doc, model, pl, bold) {
     const out = [];
     for (const rec of pl.runs) {
       const a = Math.max(rec.start, pl.start);
@@ -774,11 +779,11 @@
         const [x, y] = [cuts[k], cuts[k + 1]];
         const text = model.shown.slice(x, y).replace(/[\t\n]/g, ' ').replace(/￼/g, '');
         if (!text) continue;
-        const r = el(pkg, doc, 'r');
+        const r = wEl(doc, 'r');
         let rPr = runProps(rec);
-        if (bold.some(([u, v]) => x >= u && y <= v)) rPr = withBold(pkg, doc, rPr);
+        if (bold.some(([u, v]) => x >= u && y <= v)) rPr = withBold(doc, rPr);
         if (rPr) r.appendChild(rPr);
-        const t = el(pkg, doc, 't');
+        const t = wEl(doc, 't');
         preserve(t);
         t.textContent = text;
         r.appendChild(t);
@@ -790,9 +795,7 @@
 
   function randomId(n = 8) {
     const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-    const bytes = new Uint8Array(n);
-    (typeof crypto !== 'undefined' && crypto.getRandomValues ? crypto.getRandomValues(bytes) : bytes.forEach((_, i) => { bytes[i] = Math.floor(Math.random() * 256); }));
-    return Array.from(bytes, (b) => abc[b % abc.length]).join('');
+    return Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => abc[b % abc.length]).join('');
   }
 
   /**
@@ -835,18 +838,11 @@
     let pl = plan(model, start, end);
     if (pl.error) return { ok: false, reason: pl.error };
 
-    // Cut the runs at the span's edges, the right edge first so the left
-    // cut still counts from the run's own start, then read again.
-    const cuts = [];
-    for (const at of [pl.end, pl.start]) {
-      const rec = pl.runs.find((r) => r.start < at && at < r.end);
-      if (!rec) continue;
-      if (rec.fieldChars.length || rec.hasInstr) return { ok: false, reason: 'its edge falls inside a field character run' };
-      cuts.push([rec, at]);
-    }
-    for (const [rec, at] of cuts) splitRun(pkg, rec.run, at - rec.start);
+    // Cut the runs at the span's edges, then read again.
+    const cuts = edgesInside(pl.runs, pl.start, pl.end);
+    if (cuts.some(holdsFieldCode)) return { ok: false, reason: 'its edge falls inside a field character run' };
     if (cuts.length) {
-      model = rebuild(model, options);
+      model = cutAt(pkg, model, cuts, options);
       pl = plan(model, pl.start, pl.end);
       if (pl.error) return { ok: false, reason: pl.error };
     }
@@ -855,7 +851,7 @@
     const shown = model.shown.slice(pl.start, pl.end);
     const display = shown.replace(/[\t\n]/g, ' ').replace(/￼/g, '');
     const rPr = how.keep ? null : resultRunProps(pl.runs);
-    const kept = how.keep ? keptRuns(pkg, doc, model, pl, how.bold || []) : null;
+    const kept = how.keep ? keptRuns(doc, model, pl, how.bold || []) : null;
 
     const last = pl.runs[pl.runs.length - 1].run;
     const marker = doc.createComment('zoterify');
@@ -878,12 +874,12 @@
     const touched = new Set(pl.runs.flatMap((r) => r.containers));
     for (const g of groups) {
       if (rev) {
-        const del = el(pkg, doc, 'del', revisionAttrs(pkg, rev));
+        const del = wEl(doc, 'del', revisionAttrs(pkg, rev));
         g[0].parentNode.insertBefore(del, g[0]);
         for (const run of g) {
           del.appendChild(run);
-          for (const t of Array.from(run.getElementsByTagNameNS(W, 't'))) renameW(pkg, t, 'delText');
-          for (const t of Array.from(run.getElementsByTagNameNS(W, 'instrText'))) renameW(pkg, t, 'delInstrText');
+          for (const t of Array.from(run.getElementsByTagNameNS(W, 't'))) renameW(t, 'delText');
+          for (const t of Array.from(run.getElementsByTagNameNS(W, 'instrText'))) renameW(t, 'delInstrText');
         }
       } else {
         for (const run of g) run.parentNode.removeChild(run);
@@ -893,11 +889,11 @@
     // The new field: begin, instruction, separate, text, end -- as Zotero
     // writes it, with the formatting on the text run only.
     const runs = [];
-    const fld = (type) => { const r = el(pkg, doc, 'r'); r.appendChild(el(pkg, doc, 'fldChar', { fldCharType: type })); return r; };
+    const fld = (type) => { const r = wEl(doc, 'r'); r.appendChild(wEl(doc, 'fldChar', { fldCharType: type })); return r; };
     runs.push(fld('begin'));
     if (options.created) options.created.add(runs[0]);
-    const ir = el(pkg, doc, 'r');
-    const it = el(pkg, doc, 'instrText');
+    const ir = wEl(doc, 'r');
+    const it = wEl(doc, 'instrText');
     preserve(it);
     it.textContent = citationInstruction(members, display, !!how.keep);
     ir.appendChild(it);
@@ -906,9 +902,9 @@
     if (kept) {
       runs.push(...kept);
     } else {
-      const tr = el(pkg, doc, 'r');
+      const tr = wEl(doc, 'r');
       if (rPr) tr.appendChild(rPr);
-      const t = el(pkg, doc, 't');
+      const t = wEl(doc, 't');
       preserve(t);
       t.textContent = display;
       tr.appendChild(t);
@@ -919,7 +915,7 @@
     const anchor = splitAfter(pkg, marker, model.p);
     const where = anchor.nextSibling;
     if (rev) {
-      const ins = el(pkg, doc, 'ins', revisionAttrs(pkg, rev));
+      const ins = wEl(doc, 'ins', revisionAttrs(pkg, rev));
       for (const r of runs) ins.appendChild(r);
       model.p.insertBefore(ins, where);
     } else {
@@ -956,15 +952,10 @@
   async function setTracking(pkg, on) {
     if (!pkg.settingsPath) {
       if (!on) return;
-      pkg.settingsPath = resolveTarget(pkg.mainPath, 'settings.xml');
-      const doc = parseXml(`<w:settings xmlns:w="${W}"/>`, 'settings.xml');
-      pkg.parts.set(pkg.settingsPath, { doc, decl: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', dirty: true });
-      addRelationship(pkg, `${REL_BASE}settings`, 'settings.xml');
-      await addOverride(pkg, `/${pkg.settingsPath}`, CT_SETTINGS);
+      pkg.settingsPath = await newPart(pkg, 'settings.xml', `<w:settings xmlns:w="${W}"/>`, `${REL_BASE}settings`, CT_SETTINGS, false);
     }
     const doc = pkg.parts.get(pkg.settingsPath).doc;
     const settings = doc.documentElement;
-    const pfx = settings.lookupPrefix(W) || '';
     const existing = settings.getElementsByTagNameNS(W, 'trackRevisions')[0];
     if (!on) {
       if (existing) { existing.parentNode.removeChild(existing); markDirty(pkg, pkg.settingsPath); }
@@ -973,9 +964,8 @@
     if (existing) {
       if (existing.hasAttributeNS(W, 'val')) existing.removeAttributeNS(W, 'val');
     } else {
-      const track = doc.createElementNS(W, pfx ? `${pfx}:trackRevisions` : 'trackRevisions');
       const before = kids(settings).find((c) => !(c.namespaceURI === W && SETTINGS_BEFORE_TRACK.has(c.localName)));
-      settings.insertBefore(track, before || null);
+      settings.insertBefore(wEl(doc, 'trackRevisions'), before || null);
     }
     markDirty(pkg, pkg.settingsPath);
   }
@@ -983,7 +973,7 @@
   function addRelationship(pkg, type, target) {
     if (!pkg.relsDoc) {
       pkg.relsDoc = parseXml(`<Relationships xmlns="${PKG_RELS}"/>`, pkg.relsPath);
-      pkg.parts.set(pkg.relsPath, { doc: pkg.relsDoc, decl: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', dirty: true });
+      pkg.parts.set(pkg.relsPath, { doc: pkg.relsDoc, decl: XML_DECL, dirty: true });
     }
     const ids = new Set(relationships(pkg.relsDoc).map((r) => r.id));
     let n = ids.size + 1;
@@ -1008,29 +998,31 @@
     markDirty(pkg, '[Content_Types].xml');
   }
 
+  /**
+   * A new part beside the main document, with its relationship and its
+   * content type; its path. `name`, or with `unique` the first of name,
+   * name2, name3 ... that the package does not hold.
+   */
+  async function newPart(pkg, name, rootXml, type, contentType, unique) {
+    let path = resolveTarget(pkg.mainPath, name);
+    for (let n = 2; unique && (pkg.zip.file(path) || pkg.parts.has(path)); n++) path = resolveTarget(pkg.mainPath, name.replace(/\.xml$/, `${n}.xml`));
+    pkg.parts.set(path, { doc: parseXml(rootXml, path), decl: XML_DECL, dirty: true });
+    addRelationship(pkg, type, path.slice(dirOf(pkg.mainPath).length));
+    await addOverride(pkg, `/${path}`, contentType);
+    return path;
+  }
+
   /** List the revision author in word/people.xml, as Word itself does. */
   async function addPerson(pkg, author) {
     if (!pkg.peoplePath) {
-      let path = resolveTarget(pkg.mainPath, 'people.xml');
-      for (let n = 2; pkg.zip.file(path) || pkg.parts.has(path); n++) path = resolveTarget(pkg.mainPath, `people${n}.xml`);
-      pkg.peoplePath = path;
-      const doc = parseXml(`<w15:people xmlns:mc="${MC}" xmlns:w15="${W15}" mc:Ignorable="w15"/>`, path);
-      pkg.parts.set(path, { doc, decl: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', dirty: true });
-      addRelationship(pkg, REL_PEOPLE, path.slice(dirOf(pkg.mainPath).length));
-      await addOverride(pkg, `/${path}`, CT_PEOPLE);
+      pkg.peoplePath = await newPart(pkg, 'people.xml', `<w15:people xmlns:mc="${MC}" xmlns:w15="${W15}" mc:Ignorable="w15"/>`, REL_PEOPLE, CT_PEOPLE, true);
     }
     const doc = await readPart(pkg, pkg.peoplePath);
-    const people = doc.documentElement;
     const exists = Array.from(doc.getElementsByTagNameNS(W15, 'person')).some((p) => p.getAttributeNS(W15, 'author') === author);
     if (exists) return;
-    const pfx = people.lookupPrefix(W15) || 'w15';
-    const person = doc.createElementNS(W15, `${pfx}:person`);
-    person.setAttributeNS(W15, `${pfx}:author`, author);
-    const info = doc.createElementNS(W15, `${pfx}:presenceInfo`);
-    info.setAttributeNS(W15, `${pfx}:providerId`, 'None');
-    info.setAttributeNS(W15, `${pfx}:userId`, author);
-    person.appendChild(info);
-    people.appendChild(person);
+    const person = newEl(doc, W15, 'w15', 'person', { author });
+    person.appendChild(newEl(doc, W15, 'w15', 'presenceInfo', { providerId: 'None', userId: author }));
+    doc.documentElement.appendChild(person);
     markDirty(pkg, pkg.peoplePath);
   }
 
@@ -1038,26 +1030,11 @@
      Comments
      --------------------------------------------------------------------- */
 
-  /** An element in the W namespace of a part other than the one the
-      package's prefix was read from. */
-  function wIn(doc, local, attrs) {
-    const pfx = doc.documentElement.lookupPrefix(W) || 'w';
-    const e = doc.createElementNS(W, `${pfx}:${local}`);
-    for (const [k, v] of Object.entries(attrs || {})) e.setAttributeNS(W, `${pfx}:${k}`, v);
-    return e;
-  }
-
   /** word/comments.xml, made with its relationship and content type when
       the document has no comments yet. */
   async function commentsPart(pkg) {
     if (!pkg.commentsPath) {
-      let path = resolveTarget(pkg.mainPath, 'comments.xml');
-      for (let n = 2; pkg.zip.file(path) || pkg.parts.has(path); n++) path = resolveTarget(pkg.mainPath, `comments${n}.xml`);
-      pkg.commentsPath = path;
-      const doc = parseXml(`<w:comments xmlns:w="${W}"/>`, path);
-      pkg.parts.set(path, { doc, decl: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', dirty: true });
-      addRelationship(pkg, `${REL_BASE}comments`, path.slice(dirOf(pkg.mainPath).length));
-      await addOverride(pkg, `/${path}`, CT_COMMENTS);
+      pkg.commentsPath = await newPart(pkg, 'comments.xml', `<w:comments xmlns:w="${W}"/>`, `${REL_BASE}comments`, CT_COMMENTS, true);
     }
     return readPart(pkg, pkg.commentsPath);
   }
@@ -1067,16 +1044,16 @@
     const doc = await commentsPart(pkg);
     const id = String(pkg.nextId++);
     const initials = who.author.split(/\s+/).filter(Boolean).map((w) => Array.from(w)[0]).join('').toUpperCase().slice(0, 9);
-    const c = wIn(doc, 'comment', { id, author: who.author, date: who.date, initials: initials || 'Z' });
+    const c = wEl(doc, 'comment', { id, author: who.author, date: who.date, initials: initials || 'Z' });
     lines.forEach((line, k) => {
-      const p = wIn(doc, 'p');
+      const p = wEl(doc, 'p');
       if (k === 0) {
-        const mark = wIn(doc, 'r');
-        mark.appendChild(wIn(doc, 'annotationRef'));
+        const mark = wEl(doc, 'r');
+        mark.appendChild(wEl(doc, 'annotationRef'));
         p.appendChild(mark);
       }
-      const r = wIn(doc, 'r');
-      const t = wIn(doc, 't');
+      const r = wEl(doc, 'r');
+      const t = wEl(doc, 't');
       preserve(t);
       t.textContent = line;
       r.appendChild(t);
@@ -1101,15 +1078,9 @@
   async function addComment(pkg, model, start, end, lines, who, options) {
     let runs = coveredRuns(model, start, end);
     if (!runs.length) return false;
-    let cut = false;
-    for (const at of [end, start]) {
-      const rec = runs.find((r) => r.start < at && at < r.end);
-      if (!rec || rec.fieldChars.length || rec.hasInstr) continue;
-      splitRun(pkg, rec.run, at - rec.start);
-      cut = true;
-    }
-    if (cut) {
-      model = rebuild(model, options);
+    const cuts = edgesInside(runs, start, end).filter((c) => !holdsFieldCode(c));
+    if (cuts.length) {
+      model = cutAt(pkg, model, cuts, options);
       runs = coveredRuns(model, start, end);
     }
     let first = runs[0].run;
@@ -1120,22 +1091,22 @@
     const f1 = outer(runs[runs.length - 1]);
     if (f1 && f1.endRun && model.p.contains(f1.endRun)) last = f1.endRun;
 
-    markAround(pkg, model.p, first, last, await newComment(pkg, lines, who));
+    markAround(model.p, first, last, await newComment(pkg, lines, who));
     markDirty(pkg, model.part);
     return true;
   }
 
   /** Range marks from before `first` to after `last`, and the comment
       reference after them at the level of the paragraph. */
-  function markAround(pkg, p, first, last, id) {
+  function markAround(p, first, last, id) {
     const doc = p.ownerDocument;
-    first.parentNode.insertBefore(el(pkg, doc, 'commentRangeStart', { id }), first);
-    const rangeEnd = el(pkg, doc, 'commentRangeEnd', { id });
+    first.parentNode.insertBefore(wEl(doc, 'commentRangeStart', { id }), first);
+    const rangeEnd = wEl(doc, 'commentRangeEnd', { id });
     last.parentNode.insertBefore(rangeEnd, last.nextSibling);
     let top = rangeEnd;
     while (top.parentNode !== p) top = top.parentNode;
-    const ref = el(pkg, doc, 'r');
-    ref.appendChild(el(pkg, doc, 'commentReference', { id }));
+    const ref = wEl(doc, 'r');
+    ref.appendChild(wEl(doc, 'commentReference', { id }));
     p.insertBefore(ref, top.nextSibling);
   }
 
@@ -1157,7 +1128,7 @@
     const body = run && analysed.models.find((m) => m.story === 'body' && m.p.contains(run));
     if (!body) return false;
     const where = note.localName === 'footnote' ? 'footnote' : 'endnote';
-    markAround(pkg, body.p, run, run, await newComment(pkg, [`In the ${where} marked here, at “${text}”:`, ...lines], who));
+    markAround(body.p, run, run, await newComment(pkg, [`In the ${where} marked here, at “${text}”:`, ...lines], who));
     markDirty(pkg, pkg.mainPath);
     return true;
   }
@@ -1171,9 +1142,9 @@
     const doc = p.ownerDocument;
     const id = await newComment(pkg, lines, who);
     const at = kids(p).find((c) => !isW(c, 'pPr')) || null;
-    const ref = el(pkg, doc, 'r');
-    ref.appendChild(el(pkg, doc, 'commentReference', { id }));
-    for (const node of [el(pkg, doc, 'commentRangeStart', { id }), el(pkg, doc, 'commentRangeEnd', { id }), ref]) p.insertBefore(node, at);
+    const ref = wEl(doc, 'r');
+    ref.appendChild(wEl(doc, 'commentReference', { id }));
+    for (const node of [wEl(doc, 'commentRangeStart', { id }), wEl(doc, 'commentRangeEnd', { id }), ref]) p.insertBefore(node, at);
     markDirty(pkg, model.part);
     return true;
   }
@@ -1263,9 +1234,5 @@
     return pkg.zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE', compressionOptions: { level: 6 } });
   }
 
-  return {
-    open, analyse, inventory, writeCitations, save, citedItems, classifyInstr, trackingIsOn,
-    // for the tests
-    plan, buildModel, stories,
-  };
+  return { open, analyse, inventory, writeCitations, save };
 }));

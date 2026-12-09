@@ -150,6 +150,16 @@
     strict: { name: 0.94, margin: 0.08 },
   };
 
+  /** No item for the reference; `note` says why when that is not plain. */
+  const nothing = (ref, note) => Object.assign({ ref, status: 'none', item: null, confidence: 0, candidates: [] }, note ? { note } : {});
+
+  /** The items that carry the number, key or words a reference gives, `by`
+      which of them: matched when there is one, else ambiguous. */
+  const carrying = (ref, items, by) => ({
+    ref, status: items.length === 1 ? 'matched' : 'ambiguous', item: items[0], confidence: 1, entryConfirmed: false, by,
+    candidates: items.slice(0, 6).map((item) => ({ item, confidence: 1, entryConfirmed: false, by })),
+  });
+
   function createMatcher(library, options = {}) {
     const level = LEVELS[options.level] || LEVELS.balanced;
     const tolerance = Number.isInteger(options.yearTolerance) ? options.yearTolerance : 1;
@@ -284,9 +294,7 @@
       for (const [by, key, fromEntry] of tries) {
         const hits = ((by === 'report' ? byReport : byDesignation).get(key) || [])
           .filter((p) => !fromEntry || fitsEntry(p)).sort((a, b) => a.item.itemId - b.item.itemId);
-        if (!hits.length) continue;
-        const candidates = hits.slice(0, 6).map((p) => ({ item: p.item, confidence: 1, entryConfirmed: false, by }));
-        return { ref, status: hits.length === 1 ? 'matched' : 'ambiguous', item: hits[0].item, confidence: 1, entryConfirmed: false, by, candidates };
+        if (hits.length) return carrying(ref, hits.map((p) => p.item), by);
       }
       return null;
     }
@@ -295,7 +303,7 @@
     const titleCache = new Map();
     function byTitle(ref) {
       const e = ref.entry;
-      if (!e) return { ref, status: 'none', item: null, confidence: 0, candidates: [] };
+      if (!e) return nothing(ref);
       if (titleCache.has(e.text)) return Object.assign({}, titleCache.get(e.text), { ref });
       const words = titleWords(e.text);
       const scored = [];
@@ -316,7 +324,7 @@
       } else if (scored.length) {
         result = { status: 'possible', item: null, confidence: 0, candidates: scored.slice(0, 5).map(candidate) };
       } else {
-        result = { status: 'none', item: null, confidence: 0, candidates: [] };
+        result = nothing(null);
       }
       titleCache.set(e.text, result);
       return Object.assign({}, result, { ref });
@@ -340,7 +348,7 @@
       if (off.length) return { ref, status: 'year', item: off[0].item, confidence: off[0].conf * 0.85, candidates: off.slice(0, 4).map(candidate) };
       const loose = scored.filter((s) => s.name >= level.name - 0.06).sort((a, b) => (b.name - a.name) || ((a.dy === null ? 99 : a.dy) - (b.dy === null ? 99 : b.dy)));
       if (loose.length) return { ref, status: 'possible', item: null, confidence: 0, candidates: loose.slice(0, 5).map(candidate) };
-      return { ref, status: 'none', item: null, confidence: 0, candidates: [] };
+      return nothing(ref);
     }
 
     /** A name from the user's list: the items that carry the report number
@@ -362,13 +370,10 @@
         hits = searchLibrary(library, t.text, 7);
         by = 'words';
       }
-      const candidates = hits.slice(0, 6).map((item) => ({ item, confidence: 1, entryConfirmed: false, by }));
-      if (hits.length) {
-        return { ref, status: hits.length === 1 ? 'matched' : 'ambiguous', item: hits[0], confidence: 1, entryConfirmed: false, by, candidates };
-      }
+      if (hits.length) return carrying(ref, hits, by);
       const what = { report: `the report number ${t.report}`, designation: `the designation ${t.designation}`, key: `the key ${t.key}` }[t.kind]
         || `all the words “${t.text}”`;
-      return { ref, status: 'none', item: null, confidence: 0, candidates: [], note: `No item in the library has ${what}, which your list gives for “${ref.abbrev}”.` };
+      return nothing(ref, `No item in the library has ${what}, which your list gives for “${ref.abbrev}”.`);
     }
 
     function match(ref) {
@@ -394,7 +399,7 @@
       return Object.assign(result, { note });
     }
 
-    return { match, matchAll: (refs) => refs.map(match) };
+    return { match };
   }
 
   /* ---------------------------------------------------------------------
@@ -427,5 +432,5 @@
     return scored.sort((a, b) => (b[1] - a[1]) || (a[0].itemId - b[0].itemId)).slice(0, limit).map(([item]) => item);
   }
 
-  return { createMatcher, searchLibrary, jaroWinkler, nameSimilarity, titleWords, LEVELS };
+  return { createMatcher, searchLibrary, jaroWinkler, nameSimilarity, LEVELS };
 }));
