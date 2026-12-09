@@ -227,6 +227,11 @@ async def start(p):
         [True, True, 12])
     check('the marker is on it', await p.js("map.hasLayer(map_marker) && map_marker.getLatLng().equals([59.329323, 18.068581])"))
     check('both zones are outlined', await p.js("map.hasLayer(zone_layers.rt90) && map.hasLayer(zone_layers.sweref99)"))
+    check('... each by Sweden\'s territory, solid, and its central meridian; no coastline', await p.js(
+        "['rt90', 'sweref99'].map(g => zone_layers[g].getLayers()"
+        ".map(l => [l.getLatLngs().length, l.options.weight, l.options.dashArray || null])).concat([typeof sweden_border])"),
+        await p.js("(() => { const t = sweden_territory.map(r => [r.length + 1, 3, null]).concat([[2, 1.5, '4,6']]);"
+                   " return [t, t, 'undefined']; })()"))
     check('no panel is flagged in Stockholm', await p.js("document.querySelectorAll('.out-of-zone').length"), 0)
     attribution = await p.js("(() => { const a = document.querySelector('.leaflet-control-attribution');"
                              " return a && [a.getBoundingClientRect().height > 0, a.innerText]; })()")
@@ -259,6 +264,11 @@ async def links(p):
         "[zone_layers.rt90.getLayers()[0].getPopup().getContent().includes(rt90_zones['rt90_5.0_gon_o'].name),"
         " zone_layers.sweref99.getLayers()[0].getPopup().getContent().includes(sweref99_zones['sweref_99_1800'].name)]"),
         [True, True])
+    check('... the local RT 90 zone drawn as the territory cut to its band, dashed', await p.js(
+        "zone_layers.rt90.getLayers().map(l => [l.getLatLngs().length, l.options.dashArray])"),
+        await p.js("(() => { const b = get_zone_bounds('rt90_5.0_gon_o');"
+                   " return sweden_territory.map(r => clip_ring_to_strip(r, b.west, b.east)).filter(Boolean)"
+                   ".map(r => [r.length + 1, '6,4']).concat([[2, '4,6']]); })()"))
     check('... and the grids are in them', await p.value('#n_sweref99'),
           await p.js("String(to_grid('sweref_99_1800', 65.58, 22.15)[0])"))
     await p.go('?rt90=bogus&sweref=bogus')

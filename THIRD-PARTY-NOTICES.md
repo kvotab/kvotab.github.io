@@ -176,12 +176,10 @@ the visitor's browser from their publishers and are not redistributed here.
 - **Map tiles** are © OpenStreetMap contributors (ODbL) via Jawg Maps;
   **transit data** are from Trafiklab (CC BY) and Trafikverket. Both are
   credited on the pages that use them.
-- **Sweden's coastline, territory and local SWEREF 99 zones**
+- **Sweden's territory and local SWEREF 99 zones**
   (`resources/js/sweref99-zones.js`, which `proj.html` draws and tests points
-  against): the coastline is Natural Earth's 1:10m Admin 0 countries (public
-  domain), generalised to 100 m. The territory and the local zones are made by
-  `scripts/gen-sweref99-zones.py` from Lantmäteriet's Kommun, Län och Rike
-  Nedladdning, © Lantmäteriet, under CC BY 4.0
+  against) are made by `scripts/gen-sweref99-zones.py` from Lantmäteriet's
+  Kommun, Län och Rike Nedladdning, © Lantmäteriet, under CC BY 4.0
   (https://creativecommons.org/licenses/by/4.0/): its municipalities joined
   into the zones and generalised to about 200 m, and joined again into the
   territory on land and in the territorial waters. Lantmäteriet's file itself

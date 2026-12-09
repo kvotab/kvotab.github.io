@@ -44,8 +44,10 @@ any field (the others follow at once, the field typed in is written as read
 when left, and tabbing through the fields never moves the position), typed in
 a grid (spaces between the thousands, a decimal comma, a field that holds no
 number), and clicked on the map. The grid panels: another projection, Show
-zone, the outline (a local SWEREF 99 zone's municipalities dashed, the sea
-beyond them dotted) and the out-of-zone flag, the panel typed in too, and
+zone, the outline (a national zone Sweden's territory, solid, and no
+coastline; a local RT 90 zone the territory cut to its band, dashed; a
+local SWEREF 99 zone's municipalities dashed, the sea beyond them dotted)
+and the out-of-zone flag, the panel typed in too, and
 Malmö and Ven in 13 30. The map's buttons and the help text, and the site's
 footer kept over the map in a window too short for it. The bulk list:
 the delimiter (spaces too, and decimal commas between them), a header row,

@@ -291,14 +291,14 @@ function clip_ring_to_strip(ring, west, east) {
   ...) and take their colour from proj.css, so they follow the light/dark
   switch with no redraw.
 
-  A zone is drawn twice over. A national zone is the coastline, solid, and
-  dotted Sweden's territory, which decides whether a point is in it: the
-  land border, and at sea the maritime boundary (sweden_territory); a local
-  RT 90 zone both of those cut to its strip. A local SWEREF 99 zone is its
-  municipalities, dashed, with their lakes and their sea out to the
-  territorial limit, and dotted the economic zone beyond them that is
-  nearest them; both decide (sweref99_zone_areas). The straight dashed line
-  is the central meridian.
+  The outline is what decides whether a point is in the zone. A national
+  zone is Sweden's territory, solid: the land border, and at sea the
+  maritime boundary (sweden_territory); a local RT 90 zone is the territory
+  cut to its strip, dashed. A local SWEREF 99 zone is its municipalities,
+  dashed, with their lakes and their sea out to the territorial limit, and
+  dotted the economic zone beyond them that is nearest them
+  (sweref99_zone_areas). The coast is the base map's: no line is drawn
+  along it. The straight dashed line is the central meridian.
 */
 function show_zone_outline(grid, projection) {
 	map_wants.zones[grid] = projection;
@@ -321,31 +321,22 @@ function draw_zone(grid) {
 		options.className = cls;
 		L.polyline(ring.concat([ring[0]]), options).bindPopup(popup).addTo(group);
 	}
-	var have_border = typeof sweden_border !== 'undefined';
-	var have_territory = typeof sweden_territory !== 'undefined';
-	var decides = { weight: 1.5, dashArray: '2,6', opacity: 0.75 };
+	var territory = typeof sweden_territory !== 'undefined' ? sweden_territory : [];
 	var r;
 	if (zone.national) {
-		if (have_border) {
-			for (r = 0; r < sweden_border.length; r++) outline(sweden_border[r], { weight: 3 });
-		}
-		for (r = 0; have_territory && r < sweden_territory.length; r++) outline(sweden_territory[r], decides);
+		for (r = 0; r < territory.length; r++) outline(territory[r], { weight: 3 });
 	} else if (bounds.area) {
 		var area = typeof sweref99_zone_areas !== 'undefined' && sweref99_zone_areas[projection];
 		for (r = 0; area && r < area.municipalities.length; r++) {
 			outline(area.municipalities[r], { weight: 3, dashArray: '6,4' });
 		}
-		for (r = 0; area && r < area.beyond.length; r++) outline(area.beyond[r], decides);
-	} else {
-		if (have_border) {
-			for (r = 0; r < sweden_border.length; r++) {
-				var coast = clip_ring_to_strip(sweden_border[r], bounds.west, bounds.east);
-				if (coast) outline(coast, { weight: 3, dashArray: '6,4' });
-			}
+		for (r = 0; area && r < area.beyond.length; r++) {
+			outline(area.beyond[r], { weight: 1.5, dashArray: '2,6', opacity: 0.75 });
 		}
-		for (r = 0; have_territory && r < sweden_territory.length; r++) {
-			var sea = clip_ring_to_strip(sweden_territory[r], bounds.west, bounds.east);
-			if (sea) outline(sea, decides);
+	} else {
+		for (r = 0; r < territory.length; r++) {
+			var strip = clip_ring_to_strip(territory[r], bounds.west, bounds.east);
+			if (strip) outline(strip, { weight: 3, dashArray: '6,4' });
 		}
 	}
 	L.polyline([[55.0, zone.central_meridian], [69.1, zone.central_meridian]],

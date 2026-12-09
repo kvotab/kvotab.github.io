@@ -92,9 +92,10 @@ BLOCK_END = '/* end of sweden_territory and sweref99_zone_areas */'
 TERRITORY_COMMENT = """/*
   What counts as Sweden. A national grid's zone holds a point when these
   rings do, a local RT 90 zone when they do and its band of longitude does
-  (point_in_zone_bounds in proj-grids.js), and the map draws them dotted. On
-  land, and at sea out to the limit of the territorial sea, they are Sweden
-  as Lantm\u00e4teriet's municipal borders draw it (Kommun, L\u00e4n och Rike
+  (point_in_zone_bounds in proj-grids.js), and the map draws them as the
+  zone's outline, cut to the band for a local RT 90 zone. On land, and at
+  sea out to the limit of the territorial sea, they are Sweden as
+  Lantm\u00e4teriet's municipal borders draw it (Kommun, L\u00e4n och Rike
   Nedladdning, \u00a9 Lantm\u00e4teriet, CC BY 4.0): the municipalities of the
   zones below, joined, so that the border with Norway and Finland is
   simplified as theirs are, to about 200 m. Beyond is the economic zone, out
