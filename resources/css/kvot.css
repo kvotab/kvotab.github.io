@@ -793,6 +793,11 @@ footer {
    bottom: 0;
    left: 0;
    right: 0;
+   /* Above the page's own layers, which the page scrolls under the footer -
+      a map, a table's sticky header row, a resize handle, all under 10 -
+      and below its overlays: toasts, panels and menus, 20 and up. With no
+      z-index, any of the page's layers covered the footer. */
+   z-index: 10;
    border-top: 1px solid rgba(255, 255, 255, 0.09);
    background: var(--footer-bg);
    color: var(--footer-text);

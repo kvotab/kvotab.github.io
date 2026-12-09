@@ -1307,6 +1307,29 @@ wholly on the screen, not running off the sides, with the switch clear of
 the last icon and the map button kept. At 1400 the address is still there.
 There are 45 checks.
 
+## test-chrome-footer-on-top.py
+
+The site footer on top of the page it is fixed over. The page scrolls under
+the footer, and a layer of the page's own with a z-index (a map, a table's
+sticky header row, a resize handle) passed over it while the footer had
+none: proj.html's map covered the footer in a window too short to show the
+map above it. The footer's z-index is 10 (kvot.css): above the page's own
+layers, which keep under 10, and below its overlays (toasts, panels, menus),
+at 20 and up.
+
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-footer-on-top.py
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 FOOTER_PAGES=proj.html,rdc.html python3 test-chrome-footer-on-top.py
+
+Every page in the repository's root that links kvot.css, in a window of
+1100 by 480 and one of 390 by 664, scrolled from top to bottom: at each step
+the element on top at five points along the middle of the footer must be the
+footer or inside it. Then a layer of the page's own is put in its content,
+reaching under the footer with a z-index one below the footer's (at most 9),
+and the footer must be on top of that too; without the footer's z-index this
+fails on every page that sets none of its own. A page that shows no footer
+(the phone pages at 390, a full window) is passed over and named. There are
+136 checks.
+
 ## test-chrome-nav-menu.py
 
 The site menu, with every project under its heading. As one list it had
