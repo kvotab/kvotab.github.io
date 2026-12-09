@@ -245,9 +245,13 @@ const KVOT = (() => {
     const style = TILE_STYLES[theme] || TILE_STYLES.light;
     return `https://tile.jawg.io/${style}/{z}/{x}/{y}.png?access-token=${TILE_ACCESS_TOKEN}`;
   }
+  // The credit Jawg's terms (5.6) ask for on every map, always visible in a
+  // corner of it: "© JawgMaps" linked to jawg.io, then "© OpenStreetMap"
+  // linked to its copyright page, which OpenStreetMap's own guidelines accept
+  // ("OSM" they do not). It may not be hidden or collapsed.
   const TILE_ATTRIBUTION =
     '<a href="https://www.jawg.io" title="Tiles Courtesy of Jawg Maps" target="_blank" rel="noopener noreferrer">&copy; <b>Jawg</b>Maps</a>' +
-    ' | <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">&copy; OSM contributors</a>';
+    ' | <a href="https://www.openstreetmap.org/copyright" title="OpenStreetMap is open data licensed under ODbL" target="_blank" rel="noopener noreferrer">&copy; OpenStreetMap</a>';
   const TILE_MAX_ZOOM = 22;
 
   // Leaflet is only needed when a map is actually revealed, so it is fetched
@@ -682,6 +686,9 @@ const KVOT = (() => {
     });
 
     const map = L.map(el).setView(OFFICE_COORDS, 14);
+    // The tiles' credit alone in the corner: Leaflet's own link is a courtesy
+    // its licence does not ask of a page.
+    map.attributionControl.setPrefix(false);
     themedTileLayer({ attribution: TILE_ATTRIBUTION, maxZoom: TILE_MAX_ZOOM }).addTo(map);
     L.marker(OFFICE_COORDS, { icon: svgMarker, title: 'kvot ab, valhallagatan 16, uppsala' }).addTo(map);
 

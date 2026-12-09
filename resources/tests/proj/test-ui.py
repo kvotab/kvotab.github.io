@@ -235,7 +235,9 @@ async def start(p):
     check('no panel is flagged in Stockholm', await p.js("document.querySelectorAll('.out-of-zone').length"), 0)
     attribution = await p.js("(() => { const a = document.querySelector('.leaflet-control-attribution');"
                              " return a && [a.getBoundingClientRect().height > 0, a.innerText]; })()")
-    check('the tiles\' attribution shows', bool(attribution and attribution[0] and 'OSM contributors' in attribution[1]))
+    check('the tiles\' attribution shows', bool(attribution and attribution[0] and 'OpenStreetMap' in attribution[1]))
+    check('... the credits alone, with no link to Leaflet', attribution and attribution[1].strip(),
+          '\u00a9 JawgMaps | \u00a9 OpenStreetMap')
     check('the help text is closed', await p.js(
         "[document.getElementById('info_button').getAttribute('aria-expanded'),"
         " getComputedStyle(document.getElementById('wgs84_info')).display]"), ['false', 'none'])
@@ -421,7 +423,9 @@ async def on_the_map(p):
     await p.click('#map_layer_btn')
     check('the layer button: satellite on, and the button offers the map', await layer_state(),
           ['satellite', False, True, 'Map'])
-    check('... with its attribution', 'Esri' in await p.js("document.querySelector('.leaflet-control-attribution').innerText"))
+    check('... with its attribution, the sources Esri names', (await p.js(
+        "document.querySelector('.leaflet-control-attribution').innerText")).strip(),
+        '\u00a9 Esri \u2014 Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community')
     await p.click('#map_layer_btn')
     check('... and back', await layer_state(), ['street', True, False, 'Satellite'])
 

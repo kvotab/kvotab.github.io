@@ -144,6 +144,10 @@ function map_init(lat, lon, zoom, on_click) {
 /* The map, made when Leaflet has come, on what it is to show by then. */
 function map_make(container, on_click) {
 	map = L.map(container, { zoomControl: false });
+	/* No link to Leaflet in the corner: it is a courtesy, which Leaflet's
+	   licence does not ask of a page. The tiles' credits stay: Jawg's terms
+	   and OpenStreetMap's want them in a corner of the map, always visible. */
+	map.attributionControl.setPrefix(false);
 	map_show_view(map_wants.view);
 	/* The street layer is the site's (site.js), and follows its light/dark
 	   switch, also while it is off the map. */
@@ -151,7 +155,8 @@ function map_make(container, on_click) {
 		street: KVOT.themedTileLayer({ attribution: KVOT.TILE_ATTRIBUTION, maxZoom: KVOT.TILE_MAX_ZOOM }),
 		satellite: L.tileLayer(
 			'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-			{ maxZoom: 19, attribution: '&copy; Esri' }),
+			/* The sources the service itself names (its copyrightText). */
+			{ maxZoom: 19, attribution: '&copy; Esri &mdash; Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community' }),
 		active: 'street'
 	};
 	map_layers.street.addTo(map);

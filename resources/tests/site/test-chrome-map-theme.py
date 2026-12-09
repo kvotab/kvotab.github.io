@@ -126,6 +126,11 @@ async def footer_case(bws, failures):
             ".backgroundColor")
         check(failures, 'dark: attribution is not white', attrib not in ('rgba(255, 255, 255, 0.8)',
                                                                         'rgb(255, 255, 255)'), True)
+        # The credit Jawg's terms ask for, in words OpenStreetMap accepts, and
+        # no link to Leaflet.
+        credit = await page.ev("document.querySelector('#kvotmap .leaflet-control-attribution').innerText")
+        check(failures, 'the credit: Jawg and OpenStreetMap alone', (credit or '').strip(),
+              '\u00a9 JawgMaps | \u00a9 OpenStreetMap')
     finally:
         await page.send('Target.closeTarget', {'targetId': tid})
 

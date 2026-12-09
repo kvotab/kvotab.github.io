@@ -1274,7 +1274,7 @@ Both maps on the site follow the light/dark switch.
 
     python3 resources/tests/serve.py 8765
     "$CHROME" --headless=new --remote-debugging-port=9222 --user-data-dir=/tmp/p
-    python3 resources/tests/site/test-chrome-map-theme.py    # expect 12/12
+    python3 resources/tests/site/test-chrome-map-theme.py    # expect 13/13
 
 The coordinate map on proj.html and the office map in every page's footer were
 both nailed to Jawg's light cartography, so a visitor in dark mode got a white
@@ -1283,7 +1283,7 @@ rectangle in the middle of a dark page. They now take their basemap from
 publishes the same cartography dark, so nothing on the map moves across the
 switch.
 
-Twelve checks, and each is something that was easy to get wrong:
+Thirteen checks, and each is something that was easy to get wrong:
 
 - the tiles change in **both** directions, checked at the layer's URL and at
   the `img.leaflet-tile` elements that actually made it into the DOM — the
@@ -1297,7 +1297,11 @@ Twelve checks, and each is something that was easy to get wrong:
   exactly this reason: the light-mode goldenrod sinks into the dark basemap,
   and the alternative was redrawing every overlay on each switch;
 - Leaflet's own furniture is tinted. The attribution strip is checked because
-  it is the one piece that is white in *both* of Leaflet's defaults.
+  it is the one piece that is white in *both* of Leaflet's defaults;
+- the office map's credit is the one Jawg's terms ask for on every map,
+  "© JawgMaps | © OpenStreetMap" (OpenStreetMap's guidelines do not accept
+  "OSM"), with no link to Leaflet: the strip may not be hidden, so it is kept
+  short.
 
 The theme is driven through `KVOT.toggleTheme`, not by setting the attribute:
 the toggle is what a visitor has, and it is what fires the event the layers
