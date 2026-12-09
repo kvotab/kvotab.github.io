@@ -26,8 +26,9 @@
 (function (root) {
   'use strict';
   const PL = root.PL || (root.PL = {});
-  const { el, Emitter, icon } = PL;
-  const L = () => PL.lang;
+  const U = PL.util;
+  const L = PL.lang;
+  const { el, Emitter } = U;
 
   const UNIT = '    ';
   /* insertText takes time as the lines it puts in times the lines of the
@@ -95,7 +96,7 @@
       };
       this.gutter.addEventListener('pointerdown', (ev) => {
         // a click sets or clears; a right click (or Ctrl+click on a Mac) opens the breakpoint's menu instead
-        if (ev.button !== 0 || (PL.util.isMac && ev.ctrlKey)) return;
+        if (ev.button !== 0 || (U.isMac && ev.ctrlKey)) return;
         const line = lineAt(ev);
         if (line) { ev.preventDefault(); this.emit('gutter', line); }
       });
@@ -133,9 +134,9 @@
         const sy = this.ta.scrollTop;
         const text = this.ta.value;
         this._lines = text.split('\n').length;
-        if (this.language === 'python') this.hl.innerHTML = L().highlightPython(text);
+        if (this.language === 'python') this.hl.innerHTML = L.highlightPython(text);
         else if (text.length > 400000) this.hl.textContent = text;
-        else this.hl.innerHTML = L().highlight(text);
+        else this.hl.innerHTML = L.highlight(text);
         if ((sx || sy) && document.activeElement === this.ta) {
           this.ta.scrollLeft = 0;
           this.ta.scrollTop = 0;
@@ -186,7 +187,7 @@
       const text = this.ta.value;
       if (!/^\s*%%(\s|$)/m.test(text)) { this.sectionBg.hidden = true; return; }
       const line = this.cursorLine() - 1;
-      const secs = L().sections(text);
+      const secs = L.sections(text);
       const s = secs.find((x) => line >= x.start && line <= x.end);
       if (!s) { this.sectionBg.hidden = true; return; }
       const lh = this._lh();
@@ -344,7 +345,9 @@
       return { a, b, text: v.slice(a, b) };
     }
 
+    // (a text that reads only is never changed: the Python of a file is shown so)
     _mapLines(fn, keepSel = true) {
+      if (this.readOnly) return;
       const { a, b, text } = this._selLines();
       const lines = text.split('\n');
       const out = fn(lines);
@@ -376,7 +379,7 @@
 
     smartIndent() {
       const v = this.ta.value;
-      const all = L().indent(v, UNIT).split('\n');
+      const all = L.indent(v, UNIT).split('\n');
       const { a, b } = this._selLines();
       const first = v.slice(0, a).split('\n').length - 1;
       const count = v.slice(a, b).split('\n').length;
@@ -386,14 +389,14 @@
     _key(ev) {
       if (this.emit('key', ev), ev.defaultPrevented) return;
       if (this.readOnly) return;
-      const mod = PL.util.mod(ev);
+      const mod = U.mod(ev);
       const ta = this.ta;
       // undo and redo: a step the Editor keeps (see BIG) here, any other the browser's
       if (mod && !ev.altKey && (ev.key === 'z' || ev.key === 'Z')) {
         if (this._history(ev.shiftKey ? 1 : -1)) ev.preventDefault();
         return;
       }
-      if (!PL.util.isMac && ev.ctrlKey && !ev.altKey && !ev.shiftKey && (ev.key === 'y' || ev.key === 'Y')) {
+      if (!U.isMac && ev.ctrlKey && !ev.altKey && !ev.shiftKey && (ev.key === 'y' || ev.key === 'Y')) {
         if (this._history(1)) ev.preventDefault();
         return;
       }
@@ -417,7 +420,7 @@
         // indented: a function's body may not be)
         const first = /^\s*([a-z]+)\b/.exec(line);
         if (first && ['end', 'else', 'elseif', 'case', 'otherwise', 'catch'].includes(first[1])) {
-          const want = L().blockIndent(v.slice(0, ls), first[1], UNIT);
+          const want = L.blockIndent(v.slice(0, ls), first[1], UNIT);
           const cur = /^\s*/.exec(line)[0];
           if (want != null && cur !== want) {
             this.replaceRange(ls, ls + cur.length, want);
@@ -428,7 +431,7 @@
             ta.setSelectionRange(s + d, e + d);
           }
         }
-        const ind = L().nextIndent(line, UNIT);
+        const ind = L.nextIndent(line, UNIT);
         const s2 = ta.selectionStart;
         this.replaceRange(s2, ta.selectionEnd, `\n${ind}`);
         return;
@@ -455,7 +458,7 @@
     }
 
     async askLine() {
-      const r = await PL.util.prompt('Go to line', `Line (1–${this._lines})`, String(this.cursorLine()));
+      const r = await U.prompt('Go to line', `Line (1–${this._lines})`, String(this.cursorLine()));
       const n = parseInt(r, 10);
       if (Number.isFinite(n)) this.gotoLine(Math.max(1, Math.min(this._lines, n)));
     }
@@ -510,11 +513,11 @@
         if (ev.key === 'Escape') { ev.preventDefault(); close(); }
       });
       const close = () => { this.findbar.remove(); this.findbar = null; this.focus(); };
-      const btn = (name, title, fn) => { const b = el('button', { class: 'pl-iconbtn', type: 'button', title, 'aria-label': title }, icon(name)); b.addEventListener('click', fn); return b; };
-      this.findbar = el('div', { class: 'pl-findbar' }, input, count, btn('back', 'Previous match', () => go(-1)), btn('fwd', 'Next match', () => go(1)),
-        this.readOnly ? null : rep, this.readOnly ? null : el('button', { class: 'pl-btn', type: 'button', onclick: replace, style: { padding: '1px 8px', fontSize: '12px' } }, 'Replace'),
-        this.readOnly ? null : el('button', { class: 'pl-btn', type: 'button', onclick: replaceAll, style: { padding: '1px 8px', fontSize: '12px' } }, 'All'),
-        btn('close', 'Close', close));
+      const textBtn = (label, fn) => el('button', { class: 'pl-btn', type: 'button', onclick: fn, style: { padding: '1px 8px', fontSize: '12px' } }, label);
+      this.findbar = el('div', { class: 'pl-findbar' }, input, count,
+        U.iconBtn('back', 'Previous match', () => go(-1)), U.iconBtn('fwd', 'Next match', () => go(1)),
+        this.readOnly ? null : [rep, textBtn('Replace', replace), textBtn('All', replaceAll)],
+        U.iconBtn('close', 'Close', close));
       this.el.parentElement.append(this.findbar);
       const sel = this.selectedText();
       if (sel && !sel.includes('\n')) input.value = sel;

@@ -8,7 +8,8 @@
        await PL.engine.call('complete', text, pos)  -> what worker_api returns
        await PL.engine.fs('read', { path })         -> text (or an ArrayBuffer)
 
-   Events: 'status' (text while loading), 'ready', 'fatal', 'busy' (true or
+   Events: 'status' (text while loading), 'slow' (loading has taken more
+   than SLOW_AFTER seconds), 'ready', 'fatal', 'restart', 'busy' (true or
    false), and the messages Python sends: 'out', 'figures', 'input',
    'request', 'dbg', 'dbgwait', 'cwd', 'files', 'edit', 'clc', 'raise', 'web',
    and 'pool' (a parfor loop's progress on the parallel pool).
@@ -19,7 +20,7 @@
 (function (root) {
   'use strict';
   const PL = root.PL || (root.PL = {});
-  const { Emitter } = PL;
+  const { Emitter } = PL.util;
 
   const WORKER = './resources/js/pylab-worker.mjs';
   const SLOW_AFTER = 90;
@@ -34,13 +35,10 @@
     constructor() {
       super();
       this.state = 'off';
-      this.text = '';
       this.worker = null;
       this.seq = 0;
       this.pending = new Map();
       this.runs = 0;
-      this.info = null;
-      this.versions = null;
       this.version = '';
       this.startedAt = 0;
     }
@@ -49,8 +47,7 @@
       this.version = version || '';
       if (typeof WebAssembly !== 'object' || !moduleWorkers()) {
         this.state = 'error';
-        this.text = 'This browser cannot run the Python engine (it needs WebAssembly and module workers).';
-        this.emit('fatal', this.text);
+        this.emit('fatal', 'This browser cannot run the Python engine (it needs WebAssembly and module workers).');
         return;
       }
       this.state = 'loading';
@@ -60,8 +57,7 @@
       w.onmessage = (ev) => this._message(ev.data);
       w.onerror = (ev) => {
         this.state = 'error';
-        this.text = `The Python engine failed to start: ${ev.message || 'unknown error'}`;
-        this.emit('fatal', this.text);
+        this.emit('fatal', `The Python engine failed to start: ${ev.message || 'unknown error'}`);
       };
       const base = new URL('./', location.href).href;
       w.postMessage({ type: 'init', base, version: this.version });
@@ -85,51 +81,46 @@
     _message(m) {
       switch (m.type) {
         case 'status':
-          this.text = m.text;
           this.emit('status', m.text);
           break;
         case 'ready':
           this.state = 'ready';
-          this.info = m.info;
-          this.versions = m.versions;
           this.emit('ready', m.info, m.versions);
           break;
         case 'fatal':
           this.state = 'error';
-          this.text = m.message;
           this.emit('fatal', m.message);
           break;
         case 'py':
           this.emit(m.msg.type, m.msg);
           break;
-        case 'done': {
-          const p = this.pending.get(m.id);
-          this.pending.delete(m.id);
+        case 'done':
+          // a run ended
           this.runs = Math.max(0, this.runs - 1);
           if (!this.runs) this.emit('busy', false);
-          if (p) {
-            if (m.error) p.reject(new Error(m.error)); else p.resolve(m.result);
-          }
-          this.emit('done', m.result);
+          this._settle(m);
           break;
-        }
-        case 'answer': {
-          const p = this.pending.get(m.id);
-          this.pending.delete(m.id);
-          if (p) { if (m.error) p.reject(new Error(m.error)); else p.resolve(m.result); }
+        case 'answer':
+          // a call or a file operation
+          this._settle(m);
           break;
-        }
         default:
           break;
       }
     }
 
+    _settle(m) {
+      const p = this.pending.get(m.id);
+      this.pending.delete(m.id);
+      if (p) { if (m.error) p.reject(new Error(m.error)); else p.resolve(m.result); }
+    }
+
     _send(msg, transfer) {
+      if (!this.worker) return Promise.reject(new Error('the engine is not running'));
       const id = ++this.seq;
       msg.id = id;
       return new Promise((resolve, reject) => {
         this.pending.set(id, { resolve, reject });
-        if (!this.worker) { reject(new Error('the engine is not running')); return; }
         this.worker.postMessage(msg, transfer || []);
       });
     }

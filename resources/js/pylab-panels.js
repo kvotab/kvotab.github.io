@@ -14,14 +14,29 @@
 (function (root) {
   'use strict';
   const PL = root.PL || (root.PL = {});
-  const { el, Emitter, icon } = PL;
-  const U = () => PL.util;
+  const U = PL.util;
+  const { el, Emitter } = U;
+
+  /* A table's header row, a click on a column sorting the rows by it (again: the other way); the order is
+     kept under storeKey. cols: [key, label, width]; owner.sort is the order, owner.render() draws it. */
+  function sortHead(owner, cols, storeKey) {
+    return el('tr', null, cols.map(([k, label, width]) => {
+      const th = el('th', { scope: 'col', style: { width } }, label,
+        owner.sort.key === k ? el('span', { class: 'pl-sortmark' }, owner.sort.dir > 0 ? '▲' : '▼') : null);
+      th.addEventListener('click', () => {
+        owner.sort = { key: k, dir: owner.sort.key === k ? -owner.sort.dir : 1 };
+        U.store.set(storeKey, owner.sort);
+        owner.render();
+      });
+      return th;
+    }));
+  }
 
   /* ---- history ------------------------------------------------------------- */
   class History extends Emitter {
     constructor() {
       super();
-      this.items = U().store.get('history', []);      // [{c, t, s (session start), e (error)}]
+      this.items = U.store.get('history', []);      // [{c, t, s (session start), e (error)}]
       this.session = Date.now();
       this.max = 5000;
     }
@@ -52,7 +67,7 @@
     }
 
     clear() { this.items = []; this.save(); this.emit('change'); }
-    save() { U().store.set('history', this.items); }
+    save() { U.store.set('history', this.items); }
   }
 
   class HistoryPanel {
@@ -85,14 +100,14 @@
         row.addEventListener('contextmenu', (ev) => {
           ev.preventDefault();
           if (!this.sel.has(i)) { this.sel = new Set([i]); this.render(); }
-          U().menu(ev.clientX, ev.clientY, [
+          U.menu(ev.clientX, ev.clientY, [
             { label: 'Evaluate selection', action: () => this.runSelected() },
             { label: 'Copy', action: () => navigator.clipboard?.writeText(this.selectedText()) },
             { label: 'Put in the Command Window', action: () => this.app.cmd.setLine(this.selectedText()) },
             { label: 'Create script from selection', action: () => this.app.newScript(this.selectedText()) },
             '-',
             { label: 'Delete selection', action: () => { this.h.remove([...this.sel]); this.sel.clear(); } },
-            { label: 'Clear Command History…', action: async () => { if (await U().confirm('Clear Command History', 'Remove every command from the history?', 'Clear')) this.h.clear(); } },
+            { label: 'Clear Command History…', action: () => this.askClear() },
           ]);
         });
         frag.append(row);
@@ -106,7 +121,7 @@
       if (ev.shiftKey && this.anchor != null) {
         const [a, b] = [Math.min(this.anchor, i), Math.max(this.anchor, i)];
         this.sel = new Set(Array.from({ length: b - a + 1 }, (_, k) => a + k));
-      } else if (U().mod(ev)) {
+      } else if (U.mod(ev)) {
         if (this.sel.has(i)) this.sel.delete(i); else this.sel.add(i);
         this.anchor = i;
       } else { this.sel = new Set([i]); this.anchor = i; }
@@ -117,6 +132,10 @@
 
     selectedText() { return [...this.sel].sort((a, b) => a - b).map((i) => this.h.items[i].c).join('\n'); }
     runSelected() { const t = this.selectedText(); if (t) this.app.runCommand(t); }
+
+    async askClear() {
+      if (await U.confirm('Clear Command History', 'Remove every command from the history?', 'Clear')) this.h.clear();
+    }
   }
 
   /* A modification time as short as the column: the time today, the day and
@@ -146,8 +165,8 @@
       this.app = app;
       this.rows = [];
       this.sel = new Set();
-      this.sort = U().store.get('wsSort', { key: 'name', dir: 1 });
-      this.cols = [['name', 'Name'], ['value', 'Value'], ['size', 'Size'], ['class', 'Class']];
+      this.sort = U.store.get('wsSort', { key: 'name', dir: 1 });
+      this.cols = [['name', 'Name', '30%'], ['value', 'Value', '34%'], ['size', 'Size', '18%'], ['class', 'Class', '18%']];
       this.table = el('table', { class: 'pl-table' });
       this.el = el('div', { class: 'pl-wspanel', tabindex: '0' }, this.table);
       this.el.addEventListener('keydown', (ev) => {
@@ -157,13 +176,19 @@
       this.el.addEventListener('contextmenu', (ev) => {
         if (ev.target.closest('tr[data-name]')) return;
         ev.preventDefault();
-        U().menu(ev.clientX, ev.clientY, [
-          { label: 'New variable…', action: () => this.app.newVariable() },
-          { label: 'Save workspace…', action: () => this.app.saveWorkspace() },
-          { label: 'Clear workspace', action: () => this.app.runCommand('clear') },
-        ]);
+        U.menu(ev.clientX, ev.clientY, this.menuItems());
       });
       this.render();
+    }
+
+    /* The workspace's own menu (its title bar's, and a right-click on no variable). */
+    menuItems() {
+      return [
+        { label: 'New variable…', action: () => this.app.newVariable() },
+        { label: 'Save workspace…', action: () => this.app.saveWorkspace() },
+        { label: 'Load MAT-file…', action: () => this.app.importData() },
+        { label: 'Clear workspace', action: () => this.app.runCommand('clear') },
+      ];
     }
 
     update(rows) {
@@ -178,12 +203,7 @@
     selected() { return this.rows.filter((r) => this.sel.has(r.name)); }
 
     render() {
-      const head = el('tr', null, this.cols.map(([k, label]) => {
-        const th = el('th', { scope: 'col', style: { width: k === 'name' ? '30%' : k === 'value' ? '34%' : '18%' } }, label,
-          this.sort.key === k ? el('span', { class: 'pl-sortmark' }, this.sort.dir > 0 ? '▲' : '▼') : null);
-        th.addEventListener('click', () => { this.sort = { key: k, dir: this.sort.key === k ? -this.sort.dir : 1 }; U().store.set('wsSort', this.sort); this.render(); });
-        return th;
-      }));
+      const head = sortHead(this, this.cols, 'wsSort');
       const rows = [...this.rows].sort((a, b) => {
         const k = this.sort.key;
         const x = k === 'size' ? a.numel : String(a[k]).toLowerCase(), y = k === 'size' ? b.numel : String(b[k]).toLowerCase();
@@ -203,7 +223,7 @@
           ev.preventDefault();
           if (!this.sel.has(r.name)) { this.sel = new Set([r.name]); this.render(); this.emit('selection', this.selected()); }
           const names = [...this.sel];
-          U().menu(ev.clientX, ev.clientY, [
+          U.menu(ev.clientX, ev.clientY, [
             { label: 'Open selection', action: () => names.forEach((n) => this.app.openVariable(n)) },
             { label: 'Plot selection', disabled: !this.app.plotGallery.canPlot('plot'), action: () => this.app.plotGallery.plot('plot') },
             '-',
@@ -227,7 +247,7 @@
         const names = rows.map((r) => r.name);
         const a = names.indexOf(this.anchor), b = names.indexOf(name);
         this.sel = new Set(names.slice(Math.min(a, b), Math.max(a, b) + 1));
-      } else if (U().mod(ev)) {
+      } else if (U.mod(ev)) {
         if (this.sel.has(name)) this.sel.delete(name); else this.sel.add(name);
         this.anchor = name;
       } else { this.sel = new Set([name]); this.anchor = name; }
@@ -237,10 +257,6 @@
   }
 
   /* ---- the current folder ---------------------------------------------------- */
-  function fileIcon(kind) {
-    return icon({ folder: 'folder', mfile: 'mfile', mat: 'matfile', fig: 'figure', text: 'textfile', image: 'image' }[kind] || 'file', 'pl-ficon');
-  }
-
   class FolderPanel extends Emitter {
     constructor(app) {
       super();
@@ -248,7 +264,7 @@
       this.path = '';
       this.items = [];
       this.sel = null;
-      this.sort = U().store.get('fileSort', { key: 'name', dir: 1 });
+      this.sort = U.store.get('fileSort', { key: 'name', dir: 1 });
       this.table = el('table', { class: 'pl-table' });
       this.el = el('div', { class: 'pl-folder', tabindex: '0', style: { position: 'relative', minHeight: '100%' } }, this.table);
       this.el.addEventListener('keydown', (ev) => {
@@ -293,9 +309,9 @@
       for (const tr of this.table.querySelectorAll('tr.is-droptarget')) if (!it || tr !== row) tr.classList.remove('is-droptarget');
       if (row === false) { this.zone?.remove(); this.zone = null; this.dropInto = null; return; }
       if (it) row.classList.add('is-droptarget');
-      this.dropInto = it ? U().joinPath(this.path, it.name) : null;
+      this.dropInto = it ? U.joinPath(this.path, it.name) : null;
       if (!this.zone) { this.zone = el('div', { class: 'pl-dropzone' }); this.el.append(this.zone); }
-      this.zone.textContent = `Drop to upload into ${it ? it.name : U().basename(this.path) || '/'}`;
+      this.zone.textContent = `Drop to upload into ${it ? it.name : U.basename(this.path) || '/'}`;
       this.zoneTimer = setTimeout(() => this.dropTarget(false), 250);
     }
 
@@ -311,7 +327,7 @@
     }
 
     folderMenu(x, y) {
-      U().menu(x, y, this.folderItems());
+      U.menu(x, y, this.folderItems());
     }
 
     async show(path) {
@@ -339,16 +355,12 @@
     }
 
     render(error) {
-      const head = el('tr', null, [['name', 'Name', '62%'], ['mtime', 'Date modified', '38%']].map(([k, label, w]) => {
-        const th = el('th', { scope: 'col', style: { width: w } }, label, this.sort.key === k ? el('span', { class: 'pl-sortmark' }, this.sort.dir > 0 ? '▲' : '▼') : null);
-        th.addEventListener('click', () => { this.sort = { key: k, dir: this.sort.key === k ? -this.sort.dir : 1 }; U().store.set('fileSort', this.sort); this.render(); });
-        return th;
-      }));
+      const head = sortHead(this, [['name', 'Name', '62%'], ['mtime', 'Date modified', '38%']], 'fileSort');
       const body = el('tbody');
       for (const it of this.sorted()) {
         const d = new Date(it.mtime * 1000);
         const tr = el('tr', { 'data-name': it.name, class: this.sel && this.sel.name === it.name ? 'is-sel' : '', draggable: 'true' },
-          el('td', { title: it.dir ? it.name : `${it.name} (${U().fmtBytes(it.size)})` }, el('span', { class: 'pl-name' }, fileIcon(it.kind), el('span', null, it.name))),
+          el('td', { title: it.dir ? it.name : `${it.name} (${U.fmtBytes(it.size)})` }, el('span', { class: 'pl-name' }, U.fileIcon(it.kind), el('span', null, it.name))),
           el('td', { class: 'pl-mono', style: { color: 'var(--pl-muted)' }, title: `${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` }, shortDate(d)));
         tr.addEventListener('click', () => this.select(it));
         tr.addEventListener('dblclick', () => this.open(it));
@@ -356,24 +368,20 @@
         tr.addEventListener('contextmenu', (ev) => {
           ev.preventDefault();
           this.select(it);
-          const p = U().joinPath(this.path, it.name);
-          U().menu(ev.clientX, ev.clientY, [
+          const p = U.joinPath(this.path, it.name);
+          U.menu(ev.clientX, ev.clientY, [
             { label: it.dir ? 'Open folder' : 'Open', action: () => this.open(it) },
             it.kind === 'mfile' ? { label: 'Run', kbd: 'F5', action: () => this.app.runFile(p) } : null,
             it.kind === 'mfile' && PL.designer ? { label: 'Open in App Designer', action: () => PL.designer.open(p) } : null,
-            it.kind === 'mat' && U().mstr(p) ? { label: 'Load into the workspace', action: () => this.app.runCommand(`load(${U().mstr(p)})`) } : null,
-            it.dir && U().mstr(p) ? { label: 'Add to path', action: () => this.app.runCommand(`addpath(${U().mstr(p)})`) } : null,
+            it.kind === 'mat' && U.mstr(p) ? { label: 'Load into the workspace', action: () => this.app.runCommand(`load(${U.mstr(p)})`) } : null,
+            it.dir && U.mstr(p) ? { label: 'Add to path', action: () => this.app.runCommand(`addpath(${U.mstr(p)})`) } : null,
             '-',
             !it.dir ? { label: 'Download', action: () => this.app.downloadFile(p) } : null,
             { label: 'Rename…', action: () => this.rename(it) },
             { label: 'Duplicate', disabled: it.dir, action: () => this.app.duplicateFile(p) },
             { label: 'Delete', kbd: 'Del', action: () => this.remove(it) },
             '-',
-            { label: 'New script', action: () => this.app.newFile('script', this.path) },
-            { label: 'New function', action: () => this.app.newFile('function', this.path) },
-            { label: 'New folder…', action: () => this.app.newFolder(this.path) },
-            { label: 'Upload files…', action: () => this.app.pickUpload(this.path) },
-            { label: 'Refresh', action: () => this.refresh() },
+            ...this.folderItems(),
           ]);
         });
         body.append(tr);
@@ -386,34 +394,34 @@
     select(it) {
       this.sel = it;
       for (const tr of this.table.querySelectorAll('tr[data-name]')) tr.classList.toggle('is-sel', tr.dataset.name === it.name);
-      this.emit('select', it.dir ? null : U().joinPath(this.path, it.name), it);
+      this.emit('select', it.dir ? null : U.joinPath(this.path, it.name), it);
     }
 
     open(it) {
-      const p = U().joinPath(this.path, it.name);
+      const p = U.joinPath(this.path, it.name);
       if (it.dir) this.app.cd(p);
-      else if (it.kind === 'mat') { if (U().mstr(p)) this.app.runCommand(`load(${U().mstr(p)})`); }
-      else if (it.kind === 'fig') { if (U().mstr(p)) this.app.runCommand(`openfig(${U().mstr(p)})`); }
+      else if (it.kind === 'mat') { if (U.mstr(p)) this.app.runCommand(`load(${U.mstr(p)})`); }
+      else if (it.kind === 'fig') { if (U.mstr(p)) this.app.runCommand(`openfig(${U.mstr(p)})`); }
       else if (it.kind === 'image') this.app.previewImage(p);
       else this.app.openFile(p);
     }
 
     async rename(it) {
-      const name = await U().prompt('Rename', 'New name', it.name);
+      const name = await U.prompt('Rename', 'New name', it.name);
       if (!name || name === it.name) return;
-      if (/[\/\\]/.test(name)) { U().toast('A name cannot hold a slash.'); return; }
-      const from = U().joinPath(this.path, it.name), to = U().joinPath(this.path, name);
+      if (/[\/\\]/.test(name)) { U.toast('A name cannot hold a slash.'); return; }
+      const from = U.joinPath(this.path, it.name), to = U.joinPath(this.path, name);
       try {
         await PL.engine.fs('rename', { from, to });
         this.app.fileRenamed(from, to);
-      } catch (e) { U().toast(`Could not rename: ${e.message}`); }
+      } catch (e) { U.toast(`Could not rename: ${e.message}`); }
       this.refresh();
     }
 
     async remove(it) {
-      const p = U().joinPath(this.path, it.name);
-      if (!(await U().confirm('Delete', `Delete ${it.dir ? 'the folder' : ''} ${it.name}${it.dir ? ' and everything in it' : ''}? This cannot be undone.`, 'Delete'))) return;
-      try { await PL.engine.fs('remove', { path: p }); } catch (e) { U().toast(`Could not delete: ${e.message}`); }
+      const p = U.joinPath(this.path, it.name);
+      if (!(await U.confirm('Delete', `Delete ${it.dir ? 'the folder' : ''} ${it.name}${it.dir ? ' and everything in it' : ''}? This cannot be undone.`, 'Delete'))) return;
+      try { await PL.engine.fs('remove', { path: p }); } catch (e) { U.toast(`Could not delete: ${e.message}`); }
       this.app.fileRemoved(p);
       this.refresh();
     }
@@ -426,7 +434,7 @@
 
     async show(path) {
       if (!path) { this.el.replaceChildren(el('span', { class: 'pl-muted' }, 'Select a file to see its details.')); return; }
-      const name = U().basename(path);
+      const name = U.basename(path);
       if (!/\.(m|mat)$/i.test(name)) { this.el.replaceChildren(el('h4', null, name), el('span', { class: 'pl-muted' }, 'No preview for this kind of file.')); return; }
       let info;
       try { info = await PL.engine.call('file_info', path); } catch (e) { return; }
@@ -458,7 +466,6 @@
     async refresh() {
       let v;
       try { v = await PL.engine.call('var_view', this.name, 0, 0, 500, 100); } catch (e) { return; }
-      this.data = v;
       if (v.error) { this.el.replaceChildren(el('div', { class: 'pl-varhead' }, `${this.name}: ${v.error}`)); return; }
       const head = el('div', { class: 'pl-varhead' }, `${v.name}  ·  ${v.size} ${v.class}`);
       if (v.kind === 'struct' || v.kind === 'object') {
@@ -467,7 +474,7 @@
         for (const f of v.fields) {
           const name = el('td', { class: `txt${f.open ? ' open' : ''}` }, f.name);
           // a field opens by its name, or quoted (s.('…')) when that is no name: a field's name never becomes code
-          const q = U().isName(f.name) ? f.name : U().mstr(f.name) && `(${U().mstr(f.name)})`;
+          const q = U.isName(f.name) ? f.name : U.mstr(f.name) && `(${U.mstr(f.name)})`;
           if (f.open && q) name.addEventListener('click', () => this.app.openVariable(`${this.name}.${q}`));
           b.append(el('tr', null, name, el('td', { class: 'txt' }, f.value), el('td', { class: 'txt' }, f.size || ''), el('td', { class: 'txt' }, f.class || '')));
         }
@@ -527,7 +534,11 @@
       td.replaceChildren(input);
       input.focus();
       input.select();
+      // the edit ends once: Escape or Enter takes the box away, which must not count as leaving it (a blur)
+      let over = false;
       const done = async (save) => {
+        if (over) return;
+        over = true;
         if (save && input.value.trim() && input.value !== old) {
           await this.app.runCommand(`${this.name}(${i},${j}) = ${input.value};`, { silent: true, noHistory: true });
           this.refresh();
@@ -537,7 +548,7 @@
         if (ev.key === 'Enter') { ev.preventDefault(); done(true); }
         if (ev.key === 'Escape') { ev.preventDefault(); done(false); }
       });
-      input.addEventListener('blur', () => done(true), { once: true });
+      input.addEventListener('blur', () => done(true));
     }
   }
 

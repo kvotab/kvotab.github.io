@@ -7,7 +7,8 @@
 (function (root) {
   'use strict';
   const PL = root.PL || (root.PL = {});
-  const { el } = PL;
+  const U = PL.util;
+  const { el } = U;
 
   const CATEGORIES = [
     ['The language', 'if elseif else for while switch case otherwise try catch function end break continue return global persistent classdef'],
@@ -106,10 +107,7 @@
   // arrays most figures share (the default colormap) are kept once in index.json;
   // arrays kept in single precision are widened to the doubles the renderer reads
   function single(o) {
-    const bin = atob(o.$);
-    const u8 = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
-    return { data: Float64Array.from(new Float32Array(u8.buffer)), shape: o.shape };
+    return { data: Float64Array.from(new Float32Array(U.bytesOf(o.$).buffer)), shape: o.shape };
   }
 
   function withShared(o, shared) {
@@ -189,9 +187,7 @@
       canvas.style.height = `${h}px`;
       const ctx = canvas.getContext('2d');
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const before = PL.figureCtx;
-      PL.figureCtx = ctx;
-      try { new PL.FigureRenderer().draw(ctx, fig, w, h); } finally { PL.figureCtx = before; }
+      new PL.FigureRenderer().draw(ctx, fig, w, h);
       if (layer) layer.style.transform = `scale(${w / fig.width})`;
     };
     if (typeof ResizeObserver === 'function') new ResizeObserver(draw).observe(box);
@@ -202,7 +198,7 @@
   /* Every function's one-line summary, fetched from the engine once. */
   let summaries = null;
   function helpSummaries() {
-    if (!summaries) summaries = PL.engine.call('help_summaries').then((r) => (typeof r === 'string' ? JSON.parse(r) : r) || {}).catch(() => { summaries = null; return {}; });
+    if (!summaries) summaries = PL.engine.call('help_summaries').then((r) => r || {}).catch(() => { summaries = null; return {}; });
     return summaries;
   }
 
@@ -267,7 +263,7 @@
       const input = el('input', { type: 'search', placeholder: 'Find a function', 'aria-label': 'Find a function',
         spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', role: 'combobox', 'aria-expanded': 'false' });
       this.findInput = input;
-      this.findBox = el('label', { class: 'pl-helpfind' }, PL.icon('find'), input);
+      this.findBox = el('label', { class: 'pl-helpfind' }, U.icon('find'), input);
       this.list = null;
       input.addEventListener('input', () => this.suggest());
       input.addEventListener('focus', () => { helpSummaries(); if (input.value.trim()) this.suggest(); });
@@ -275,10 +271,10 @@
       input.addEventListener('keydown', (ev) => {
         if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
           ev.preventDefault();
-          if (!this.list) this.suggest(); else this.moveSel(ev.key === 'ArrowDown' ? 1 : -1);
+          if (!this.list) this.suggest(); else this.list.move(ev.key === 'ArrowDown' ? 1 : -1);
         } else if (ev.key === 'Enter') {
           ev.preventDefault();
-          const it = this.list && this.list.items[this.list.sel];
+          const it = this.list && this.list.chosen();
           const name = it || input.value.trim();
           if (name) this.openFound(name);
         } else if (ev.key === 'Tab' && !ev.shiftKey && input.value.trim()) {
@@ -302,45 +298,27 @@
     async completeName() {
       const input = this.findInput;
       const q = input.value.trim().toLowerCase();
-      const starts = findMatches(q, null).filter((n) => n.toLowerCase().startsWith(q));
-      if (starts.length) {
-        let common = starts[0];
-        for (const n of starts) while (!n.toLowerCase().startsWith(common.toLowerCase())) common = common.slice(0, -1);
-        if (common.length > q.length) input.value = common;
-      }
+      const common = U.commonStart(findMatches(q, null).filter((n) => n.toLowerCase().startsWith(q)), true);
+      if (common.length > q.length) input.value = common;
       await this.suggest();
     }
 
     openList(items, sums) {
       this.closeList();
       if (!items.length) return;
-      const box = el('div', { class: 'pl-complete is-help', role: 'listbox' });
-      items.slice(0, 200).forEach((n, i) => {
-        const row = el('div', { role: 'option', class: i === 0 ? 'is-sel' : '', title: (sums && sums[n]) || '' },
-          el('span', { class: 'n' }, n), el('span', { class: 's' }, (sums && sums[n]) || ''));
-        row.addEventListener('mousedown', (ev) => { ev.preventDefault(); this.openFound(n); });
-        box.append(row);
-      });
-      document.body.append(box);
+      const sum = (n) => (sums && sums[n]) || '';
+      this.list = U.suggest(items.slice(0, 200), (n) => el('div', { title: sum(n) }, el('span', { class: 'n' }, n), el('span', { class: 's' }, sum(n))),
+        (n) => this.openFound(n), 'is-help');
+      const box = this.list.box;
       const r = this.findBox.getBoundingClientRect();
       box.style.left = `${Math.max(4, Math.min(r.left, window.innerWidth - 470))}px`;
       box.style.top = `${r.bottom + 2}px`;
       box.style.minWidth = `${Math.round(r.width)}px`;
-      this.list = { box, items: items.slice(0, 200), sel: 0 };
       this.findInput.setAttribute('aria-expanded', 'true');
     }
 
-    moveSel(d) {
-      const c = this.list;
-      const rows = c.box.children;
-      rows[c.sel].classList.remove('is-sel');
-      c.sel = (c.sel + d + rows.length) % rows.length;
-      rows[c.sel].classList.add('is-sel');
-      rows[c.sel].scrollIntoView({ block: 'nearest' });
-    }
-
     closeList() {
-      if (this.list) { this.list.box.remove(); this.list = null; }
+      if (this.list) { this.list.close(); this.list = null; }
       if (this.findInput) this.findInput.setAttribute('aria-expanded', 'false');
     }
 
@@ -394,21 +372,15 @@
     /* Back and Forward through the views visited, the list of all functions, and the search field, at the top of
        every view, as the address bar is drawn over the desktop. */
     navRow(onHome) {
-      const btn = (name, title, enabled, go) => {
-        const b = el('button', { class: 'pl-iconbtn', type: 'button', title, 'aria-label': title }, PL.icon(name));
-        b.disabled = !enabled;
-        b.addEventListener('click', go);
-        return b;
-      };
       return el('div', { class: 'pl-helpnav' },
-        btn('back', 'Back', this.pos > 0, () => this.back()),
-        btn('fwd', 'Forward', this.pos < this.hist.length - 1, () => this.forward()),
-        btn('home', 'All functions', !onHome, () => this.home()),
+        U.iconBtn('back', 'Back', () => this.back(), { disabled: this.pos <= 0 }),
+        U.iconBtn('fwd', 'Forward', () => this.forward(), { disabled: this.pos >= this.hist.length - 1 }),
+        U.iconBtn('home', 'All functions', () => this.home(), { disabled: onHome }),
         this.findBox);
     }
 
     async homeParts() {
-      const k = PL.util.modName;
+      const k = U.modName;
       const lists = CATEGORIES.map(([title, names]) => {
         const list = el('div', { class: 'pl-fnlist' });
         for (const n of names.split(' ')) {
@@ -544,15 +516,10 @@
 
     example(ex, known) {
       // over the code's upper right corner: Run, Open in Editor, Copy
-      const btn = (name, title, fn, cls) => {
-        const b = el('button', { class: 'pl-iconbtn', type: 'button', title, 'aria-label': title }, PL.icon(name, cls));
-        b.addEventListener('click', fn);
-        return b;
-      };
       const tools = el('div', { class: 'pl-doc-tools', role: 'toolbar', 'aria-label': `Example: ${ex.title}` },
-        btn('run', 'Run the example in the Command Window', () => { this.app.activePanel?.(this.app.pCmd); this.app.runCommand(ex.code); }, 'pl-ic-run'),
-        btn('newscript', 'Open the example in the Editor, as a new script', () => this.app.newScript(`${ex.code}\n`)),
-        btn('copy', 'Copy the code', () => { navigator.clipboard?.writeText(ex.code); U().toast('Copied.'); }));
+        U.iconBtn('run', 'Run the example in the Command Window', () => { this.app.activePanel(this.app.pCmd); this.app.runCommand(ex.code); }, { iconCls: 'pl-ic-run' }),
+        U.iconBtn('newscript', 'Open the example in the Editor, as a new script', () => this.app.newScript(`${ex.code}\n`)),
+        U.iconBtn('copy', 'Copy the code', () => { navigator.clipboard?.writeText(ex.code); U.toast('Copied.'); }));
       const sec = el('section', { class: 'pl-doc-ex' }, el('h4', null, ex.title));
       if (ex.intro) sec.append(el('p', { class: 'pl-doc-p' }, ...inline(ex.intro, known)));
       sec.append(el('div', { class: 'pl-doc-codebox' }, codeBlock(ex.code, 'pl-doc-code'), tools));
@@ -562,8 +529,6 @@
       return sec;
     }
   }
-
-  const U = () => PL.util;
 
   function keysTable(k) {
     const rows = [
@@ -583,5 +548,4 @@
 
   PL.HelpView = HelpView;
   PL.helpDocs = { names: docNames, page: docPage };
-  PL.helpCategories = CATEGORIES;
 })(window);

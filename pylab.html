@@ -27,8 +27,8 @@
     })();
   </script>
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
-  <link rel="stylesheet" href="./resources/css/pylab.css?v=20261106r">
-  <link rel="stylesheet" href="./resources/css/pylab-dock.css?v=20261106r">
+  <link rel="stylesheet" href="./resources/css/pylab.css?v=20261209">
+  <link rel="stylesheet" href="./resources/css/pylab-dock.css?v=20261209">
   <link rel="icon" href="./resources/images/pylab-icon-32.png" sizes="32x32" type="image/png">
   <link rel="icon" href="./resources/images/pylab-icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./resources/images/pylab-icon-180.png">
@@ -66,32 +66,37 @@
   </script>
   <!--
     The page's scripts, in the order they need each other (all deferred):
-      pylab-util     DOM building, events, small helpers
-      pylab-engine   the Python engine (pylab-worker.mjs, a module worker)
-      pylab-lang     the language's tokens: colours, and whether a line is complete
-      pylab-editor   the code editor (a textarea over coloured lines)
-      pylab-figure   figure windows and the drawing of axes, lines, surfaces
-      pylab-basemap  basemaps of geographic axes: map tiles, Natural Earth's land
-      pylab-cmd      the Command Window
-      pylab-panels   Current Folder, Workspace, Command History, variables
-      pylab-help     the Help panel
-      pylab-app      the desktop: toolstrip, layout, files, debugging
+      pylab-util       DOM building, dialogs, menus, and the helpers the others share
+      pylab-engine     the Python engine (pylab-worker.mjs, a module worker)
+      pylab-lang       the language's tokens: colours, complete lines, indenting
+      pylab-editor     the code editor (a textarea over coloured lines)
+      pylab-ui         a program's controls, menus, toolbars and dialogs
+      pylab-designer   the app designer
+      pylab-figure     figure windows and the drawing of axes, lines, surfaces
+      pylab-inspector  a figure's property editor
+      pylab-basemap    basemaps of geographic axes: map tiles, Natural Earth's land
+      pylab-export     figures written as SVG, PDF and EPS (BMP and TIFF too)
+      pylab-cmd        the Command Window
+      pylab-panels     Current Folder, Workspace, Command History, variables
+      pylab-help       the Help panel
+      pylab-dock       the desktop's windows: tabs in groups, the groups in splits
+      pylab-app        the desktop: toolstrip, layout, files, debugging
   -->
-  <script defer src="./resources/js/pylab-util.js?v=20261106r"></script>
-  <script defer src="./resources/js/pylab-engine.js?v=20261106r"></script>
-  <script defer src="./resources/js/pylab-lang.js?v=20261106r"></script>
-  <script defer src="./resources/js/pylab-editor.js?v=20261124"></script>
-  <script defer src="./resources/js/pylab-ui.js?v=20261123"></script>
-  <script defer src="./resources/js/pylab-designer.js?v=20261106r"></script>
-  <script defer src="./resources/js/pylab-figure.js?v=20261123"></script>
-  <script defer src="./resources/js/pylab-inspector.js?v=20261106r"></script>
-  <script defer src="./resources/js/pylab-basemap.js?v=20261106r"></script>
-  <script defer src="./resources/js/pylab-export.js?v=20261106r"></script>
-  <script defer src="./resources/js/pylab-cmd.js?v=20261106r"></script>
-  <script defer src="./resources/js/pylab-panels.js?v=20261106r"></script>
-  <script defer src="./resources/js/pylab-help.js?v=20261106r"></script>
-  <script defer src="./resources/js/pylab-dock.js?v=20261106r"></script>
-  <script defer src="./resources/js/pylab-app.js?v=20261106r"></script>
+  <script defer src="./resources/js/pylab-util.js?v=20261209"></script>
+  <script defer src="./resources/js/pylab-engine.js?v=20261209"></script>
+  <script defer src="./resources/js/pylab-lang.js?v=20261209"></script>
+  <script defer src="./resources/js/pylab-editor.js?v=20261209"></script>
+  <script defer src="./resources/js/pylab-ui.js?v=20261209"></script>
+  <script defer src="./resources/js/pylab-designer.js?v=20261209"></script>
+  <script defer src="./resources/js/pylab-figure.js?v=20261209"></script>
+  <script defer src="./resources/js/pylab-inspector.js?v=20261209"></script>
+  <script defer src="./resources/js/pylab-basemap.js?v=20261209"></script>
+  <script defer src="./resources/js/pylab-export.js?v=20261209"></script>
+  <script defer src="./resources/js/pylab-cmd.js?v=20261209"></script>
+  <script defer src="./resources/js/pylab-panels.js?v=20261209"></script>
+  <script defer src="./resources/js/pylab-help.js?v=20261209"></script>
+  <script defer src="./resources/js/pylab-dock.js?v=20261209"></script>
+  <script defer src="./resources/js/pylab-app.js?v=20261209"></script>
   <script>
     document.addEventListener('DOMContentLoaded', function () {
       PL.app = new PL.App(document.getElementById('plApp'));

@@ -1,14 +1,28 @@
 /* ==========================================================================
-   PYLAB.HTML: SMALL HELPERS
+   PYLAB.HTML: SMALL HELPERS, as PL.util
 
-   PL.el(tag, attrs, ...children)   an element (attrs: class, style, on*, data)
-   PL.Emitter                        on / off / emit
-   PL.icon(name)                     an inline SVG icon (currentColor strokes)
-   PL.menu(x, y, items)              a context menu; items {label, kbd, action,
-                                     disabled, checked} or '-' or {heading}
-   PL.dialog({title, body, buttons}) a modal; resolves with the button's value
-   PL.toast(text)                    a short note at the bottom
-   PL.store.get/set(key, value)      localStorage with JSON, never throwing
+   el(tag, attrs, ...children)     an element (attrs: class, style, on*,
+                                   dataset, html, text, any attribute)
+   Emitter                         on / off / emit
+   icon(name, cls)                 an inline SVG icon (currentColor strokes)
+   fileIcon(kind)                  a file's icon in a folder's list
+   iconBtn(name, title, fn, opts)  a button with an icon only
+   menu(x, y, items)               a context menu; items {label, kbd, title,
+                                   action, disabled, checked}, '-' or {heading}
+   dialog({title, body, buttons, onOpen, width})
+                                   a modal; resolves with the button's value
+   prompt, confirm, toast          a line asked for, a yes or no, a short note
+   suggest(items, row, pick, cls)  a list of choices under a field
+   store.get/set(key, value)       localStorage with JSON, never throwing
+   download(name, data, type)      a file for the person to save
+   bytesOf(b64), base64Of(bytes)   base64 to bytes and back
+   hexOf(rgb), rgbOf(hex)          a colour [r g b] (0 to 1) and '#rrggbb'
+   PHONE, isPhone()                the width at which the desktop is a phone's
+   commonStart(strings, fold)      the longest start they all share
+   isMac, mod(ev), modName         the platform's command key
+   basename, dirname, joinPath     paths
+   mstr(s), isName(s)              a text as a char vector, a bare name
+   fmtBytes(n)                     a size in B, KB or MB
    ========================================================================== */
 (function (root) {
   'use strict';
@@ -149,6 +163,19 @@
     return s;
   }
 
+  /* A file's picture in a folder's list, by the kind the engine's list_dir gives it ('up': the folder above). */
+  const FILE_ICONS = { folder: 'folder', up: 'up', mfile: 'mfile', mat: 'matfile', fig: 'figure', text: 'textfile', image: 'image' };
+  const fileIcon = (kind) => icon(FILE_ICONS[kind] || 'file', 'pl-ficon');
+
+  /* A button with an icon only, its title both its tooltip and its name; fn(button, event) on a click.
+     opts: cls (classes of its own), iconCls (the icon's), pressed (a toggle: its state), disabled. */
+  function iconBtn(name, title, fn, { cls, iconCls, pressed, disabled } = {}) {
+    const b = el('button', { class: cls ? `pl-iconbtn ${cls}` : 'pl-iconbtn', type: 'button', title, 'aria-label': title,
+      'aria-pressed': pressed == null ? null : String(!!pressed), disabled: !!disabled }, icon(name, iconCls));
+    if (fn) b.addEventListener('click', (ev) => fn(b, ev));
+    return b;
+  }
+
   /* ---- menus ----------------------------------------------------------------- */
   let openMenu = null;
 
@@ -181,7 +208,7 @@
       if (!it) continue;
       if (it === '-') { m.append(el('hr')); continue; }
       if (it.heading) { m.append(el('div', { class: 'pl-menu-label' }, it.heading)); continue; }
-      const b = el('button', { role: 'menuitem', disabled: !!it.disabled, type: 'button' },
+      const b = el('button', { role: 'menuitem', disabled: !!it.disabled, type: 'button', title: it.title },
         it.checked !== undefined ? el('span', { class: 'chk' }, it.checked ? '✓' : '') : null,
         el('span', null, it.label), it.kbd ? el('span', { class: 'kbd' }, it.kbd) : null);
       b.addEventListener('click', () => { closeMenu(); if (it.action) it.action(); });
@@ -203,6 +230,8 @@
   }
 
   /* ---- dialogs ---------------------------------------------------------------------- */
+  /* onOpen(body, submit) once it is shown: submit() answers as the primary button does (a double-click on a
+     list's row, a choice made in the body). */
   function dialog({ title, body, buttons = [{ label: 'OK', value: true, primary: true }], onOpen, width }) {
     return new Promise((resolve) => {
       const back = el('div', { class: 'pl-modal-back' });
@@ -211,38 +240,37 @@
       const bodyEl = el('div', { class: 'pl-dbody' }, body);
       const foot = el('div', { class: 'pl-dfoot' });
       const done = (v) => { back.remove(); document.removeEventListener('keydown', onKey, true); resolve(v); };
+      const answer = (b) => done(typeof b.value === 'function' ? b.value(bodyEl) : b.value);
+      const primary = buttons.find((b) => b.primary);
+      const submit = () => { if (primary) answer(primary); };
       for (const b of buttons) {
         const btn = el('button', { class: `pl-btn${b.primary ? ' is-primary' : ''}`, type: 'button' }, b.label);
-        btn.addEventListener('click', () => done(typeof b.value === 'function' ? b.value(bodyEl) : b.value));
+        btn.addEventListener('click', () => answer(b));
         foot.append(btn);
       }
       const onKey = (ev) => {
         if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); done(null); }
-        if (ev.key === 'Enter' && ev.target.tagName !== 'TEXTAREA' && ev.target.tagName !== 'BUTTON') {
-          const p = buttons.find((b) => b.primary);
-          if (p) { ev.preventDefault(); done(typeof p.value === 'function' ? p.value(bodyEl) : p.value); }
-        }
+        if (ev.key === 'Enter' && ev.target.tagName !== 'TEXTAREA' && ev.target.tagName !== 'BUTTON' && primary) { ev.preventDefault(); submit(); }
       };
       document.addEventListener('keydown', onKey, true);
       box.append(el('header', null, el('span', null, title)), bodyEl, foot);
       back.append(box);
       document.body.append(back);
-      if (onOpen) onOpen(bodyEl);
+      if (onOpen) onOpen(bodyEl, submit);
       const f = bodyEl.querySelector('input, select, textarea') || foot.querySelector('.is-primary');
       if (f) setTimeout(() => { f.focus(); if (f.select) f.select(); }, 0);
     });
   }
 
-  async function prompt(title, label, value = '') {
-    const r = await dialog({
+  function prompt(title, label, value = '') {
+    return dialog({
       title,
       body: el('label', null, label, el('input', { type: 'text', value, spellcheck: 'false', autocomplete: 'off' })),
       buttons: [{ label: 'Cancel', value: null }, { label: 'OK', primary: true, value: (b) => b.querySelector('input').value }],
     });
-    return r;
   }
 
-  async function confirm(title, text, ok = 'OK') {
+  function confirm(title, text, ok = 'OK') {
     return dialog({ title, body: el('p', { style: { margin: 0 } }, text), buttons: [{ label: 'Cancel', value: false }, { label: ok, primary: true, value: true }] });
   }
 
@@ -277,6 +305,67 @@
     setTimeout(() => URL.revokeObjectURL(url), 4000);
   }
 
+  /* A list of choices under a field (Tab in the Command Window, the Help view's search), the first one chosen:
+     row(item) makes an item's row; pick(item) runs on a press of one, the field keeping the focus. The list's
+     move(d) chooses the next (1) or the one before (-1), chosen() is the item chosen, close() takes it away.
+     The caller places it (list.box). */
+  function suggest(items, row, pick, cls) {
+    const box = el('div', { class: cls ? `pl-complete ${cls}` : 'pl-complete', role: 'listbox' });
+    items.forEach((it, i) => {
+      const r = row(it);
+      r.setAttribute('role', 'option');
+      if (i === 0) r.classList.add('is-sel');
+      r.addEventListener('mousedown', (ev) => { ev.preventDefault(); pick(it); });
+      box.append(r);
+    });
+    document.body.append(box);
+    const list = {
+      box,
+      items,
+      sel: 0,
+      move(d) {
+        const rows = box.children;
+        rows[list.sel].classList.remove('is-sel');
+        list.sel = (list.sel + d + rows.length) % rows.length;
+        rows[list.sel].classList.add('is-sel');
+        rows[list.sel].scrollIntoView({ block: 'nearest' });
+      },
+      chosen: () => items[list.sel],
+      close: () => box.remove(),
+    };
+    return list;
+  }
+
+  /* The longest start every one of strings has (as the first has it), letter case aside when fold. */
+  function commonStart(strings, fold = false) {
+    const key = (s) => (fold ? s.toLowerCase() : s);
+    let common = strings.length ? strings[0] : '';
+    for (const s of strings) while (!key(s).startsWith(key(common))) common = common.slice(0, -1);
+    return common;
+  }
+
+  /* Base64 to its bytes, and bytes (a Uint8Array) to base64: by pieces, which String.fromCharCode takes as
+     arguments (all of a large file at once runs past the stack). */
+  function bytesOf(b64) {
+    const bin = atob(b64);
+    const u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    return u8;
+  }
+  function base64Of(u8) {
+    let s = '';
+    for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
+
+  /* A colour [r g b] of values 0 to 1 as '#rrggbb' (each value kept within 0 and 1), and back. */
+  const hexOf = (rgb) => `#${rgb.map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('')}`;
+  const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+
+  /* At this width and below the desktop is laid out for a phone (the groups stacked, the page scrolling). */
+  const PHONE = '(max-width: 760px)';
+  const isPhone = () => typeof matchMedia === 'function' && matchMedia(PHONE).matches;
+
   const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   const mod = (ev) => (isMac ? ev.metaKey : ev.ctrlKey);
   const modName = isMac ? '⌘' : 'Ctrl+';
@@ -301,8 +390,8 @@
     return `${(n / 1024 / 1024).toFixed(1)} MB`;
   }
 
-  PL.util = { el, Emitter, icon, menu, closeMenu, dialog, prompt, confirm, toast, store, download, isMac, mod, modName, basename, dirname, joinPath, mstr, isName, fmtBytes };
-  PL.el = el;
-  PL.Emitter = Emitter;
-  PL.icon = icon;
+  PL.util = {
+    el, Emitter, icon, fileIcon, iconBtn, menu, closeMenu, dialog, prompt, confirm, toast, suggest, store, download,
+    bytesOf, base64Of, hexOf, rgbOf, PHONE, isPhone, commonStart, isMac, mod, modName, basename, dirname, joinPath, mstr, isName, fmtBytes,
+  };
 })(window);

@@ -15,8 +15,8 @@
      { type: 'call', id, fn, args }               a worker_api function that
                                                   returns JSON (complete, var_view,
                                                   lint, python_of, file_info, ...)
-     { type: 'fs', id, op, ... }                  files: ls, read, write, mkdir,
-                                                  rename, remove, upload, download
+     { type: 'fs', id, op, ... }                  files: read, write, mkdir,
+                                                  rename, remove, exists
    Messages out:
      { type: 'status', text }                     while loading
      { type: 'ready', info, versions }

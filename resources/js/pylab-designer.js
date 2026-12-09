@@ -6,8 +6,8 @@
    back from the class, so what was written in the Editor stays. */
 (() => {
   'use strict';
-  const { el } = PL;
   const U = PL.util;
+  const { el } = U;
 
   // kind: the palette's label, the call that makes it, its class, size, properties and callback
   const KINDS = {
@@ -63,7 +63,7 @@
           PL.app.cmd.write(`The app file ${path} could not be read: ${e.message || e}\n`, 'err');
           return;
         }
-        this.app.name = path.split('/').pop().replace(/\.m$/, '');
+        this.app.name = U.basename(path).replace(/\.m$/, '');
       }
       this.build();
       this.draw();
@@ -451,10 +451,10 @@
 
     /* ---- saving and running ---------------------------------------------------------- */
     async save() {
-      const path = this.path || `${PL.app.cwd}/${this.app.name}.m`;
+      const path = this.path || U.joinPath(PL.app.cwd, `${this.app.name}.m`);
       if (!this.path) {
         const exists = await PL.engine.fs('exists', { path });
-        if (exists && !window.confirm(`${this.app.name}.m is there already. Write over it?`)) return null;
+        if (exists && !(await U.confirm('Replace file', `${this.app.name}.m is there already. Write over it?`, 'Replace'))) return null;
       }
       await PL.engine.fs('write', { path, data: this.code() });
       this.path = path;

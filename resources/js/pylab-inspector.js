@@ -14,7 +14,8 @@
 (function (root) {
   'use strict';
   const PL = root.PL || (root.PL = {});
-  const { el, icon } = PL.util;
+  const U = PL.util;
+  const { el, icon } = U;
 
   // the friendlier names of some choices
   const NAMES = {
@@ -30,8 +31,6 @@
   const COLORS = ['none', 'red', 'green', 'blue', 'cyan', 'magenta', 'yellow', 'black', 'white', 'auto', 'flat', 'interp'];
   const OPEN = new Set(['Common', 'Labels']);       // groups open until a person closes them
 
-  const hex = (c) => '#' + c.map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('');
-  const unhex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
   const rgbText = (c) => `[${c.map((v) => String(+v.toFixed(4))).join(' ')}]`;
   let uid = 0;
 
@@ -42,10 +41,9 @@
       this.id = null;            // the object shown
       this.data = null;
       this.shape = '';           // the properties' names, to know when the fields must be made anew
-      this.open = PL.util.store.get('inspgroups', null) || [...OPEN];
+      this.open = U.store.get('inspgroups', null) || [...OPEN];
       this.title = el('span', { class: 't' }, 'Property Editor');
-      const close = el('button', { class: 'pl-iconbtn', type: 'button', title: 'Close the property editor', 'aria-label': 'Close the property editor' }, icon('close'));
-      close.addEventListener('click', () => this.close());
+      const close = U.iconBtn('close', 'Close the property editor', () => this.close());
       this.titlebar = el('div', { class: 'pl-figtitle' }, icon('inspector', 'pl-ficon'), this.title, close);
       this.tree = el('div', { class: 'pl-insp-tree', role: 'listbox', 'aria-label': 'The figure\u2019s objects', tabindex: '-1' });
       this.find = el('input', { type: 'search', class: 'pl-insp-find', placeholder: 'Find a property', 'aria-label': 'Find a property', spellcheck: 'false' });
@@ -121,10 +119,7 @@
 
     async call(fn, ...args) {
       if (!PL.engine || PL.engine.state !== 'ready') return null;
-      try {
-        const r = await PL.engine.call(fn, ...args);
-        return typeof r === 'string' ? JSON.parse(r) : r;
-      } catch (e) { return null; }
+      try { return await PL.engine.call(fn, ...args); } catch (e) { return null; }
     }
 
     async load(id) {
@@ -216,7 +211,7 @@
           head.setAttribute('aria-expanded', String(now));
           this.open = this.open.filter((n) => n !== g.name);
           if (now) this.open.push(g.name);
-          PL.util.store.set('inspgroups', this.open);
+          U.store.set('inspgroups', this.open);
         });
         return el('section', { class: 'pl-insp-group', 'data-group': g.name }, head, body);
       });
@@ -270,12 +265,12 @@
           t.setAttribute('list', list.id);
           f.set = (q) => {
             const rgb = Array.isArray(q.value);
-            sw.value = rgb ? hex(q.value) : '#ffffff';
+            sw.value = rgb ? U.hexOf(q.value) : '#ffffff';
             sw.classList.toggle('is-word', !rgb);
             t.value = rgb ? rgbText(q.value) : q.value;
             list.replaceChildren(...[...new Set(q.options.concat(COLORS.filter((c) => !['auto', 'flat', 'interp'].includes(c) || q.options.includes(c))))].map((o) => el('option', { value: o })));
           };
-          sw.addEventListener('change', () => send({ value: unhex(sw.value) }));
+          sw.addEventListener('change', () => send({ value: U.rgbOf(sw.value) }));
           t.addEventListener('change', () => send({ value: t.value }));
           f.input = t;
           r.append(el('div', { class: 'v pl-insp-color' }, sw, t, list));

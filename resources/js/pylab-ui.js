@@ -21,7 +21,8 @@
 (function (root) {
   'use strict';
   const PL = root.PL || (root.PL = {});
-  const { el } = PL;
+  const U = PL.util;
+  const { el } = U;
 
   const UNIT_PX = { pixels: [1, 1], points: [4 / 3, 4 / 3], inches: [96, 96], centimeters: [96 / 2.54, 96 / 2.54], characters: [5, 13] };
   const MONO = 'ui-monospace, "IBM Plex Mono", Menlo, Consolas, monospace';
@@ -53,7 +54,7 @@
   /* '&File' is File (the letter after & is a menu's mnemonic); '&&' is &. */
   function label(s) { return String(s || '').replace(/&&|&/g, (m) => (m === '&&' ? '&' : '')); }
 
-  function accelText(a) { return a ? (PL.util.isMac ? `⌘${a.toUpperCase()}` : `Ctrl+${a.toUpperCase()}`) : ''; }
+  function accelText(a) { return a ? `${U.modName}${a.toUpperCase()}` : ''; }
 
   /* A node's children made these, through a fragment: a list's items, a text's lines or a folder's
      files spread into replaceChildren run past the stack at some 125,000. */
@@ -69,18 +70,50 @@
     if (!cd || !cd.rgba) return null;
     const key = cd.rgba;
     if (iconCache.has(key)) return iconCache.get(key);
-    const bin = atob(cd.rgba);
     const c = document.createElement('canvas');
     c.width = cd.w;
     c.height = cd.h;
     const ctx = c.getContext('2d');
     const img = ctx.createImageData(cd.w, cd.h);
-    for (let i = 0; i < bin.length; i++) img.data[i] = bin.charCodeAt(i);
+    img.data.set(U.bytesOf(cd.rgba).subarray(0, img.data.length));
     ctx.putImageData(img, 0, 0);
     const url = c.toDataURL('image/png');
     if (iconCache.size > 400) iconCache.clear();
     iconCache.set(key, url);
     return url;
+  }
+
+  /* A button's or a text's picture, or none. */
+  function setIcon(img, cd) {
+    const url = iconURL(cd);
+    img.hidden = !url;
+    if (url) { img.src = url; img.width = cd.w; img.height = cd.h; }
+  }
+
+  /* A control's face, weight and slant (each kind works out its size). */
+  function setFont(s, c) {
+    s.fontFamily = family(c.fontName);
+    s.fontWeight = c.fontWeight === 'bold' ? '600' : '400';
+    s.fontStyle = c.fontAngle === 'italic' ? 'italic' : 'normal';
+  }
+
+  /* A slider's, knob's or gauge's major ticks within its limits, each with its label: MajorTickLabels
+     name the ticks in their order, those outside the limits too, and a tick past the last label has none. */
+  function tickMarks(c, lo, hi) {
+    const labels = c.majorTickLabels;
+    const out = [];
+    (c.majorTicks || []).forEach((t, i) => {
+      if (t >= lo && t <= hi) out.push([t, labels ? labels[i] ?? '' : String(+t.toPrecision(6))]);
+    });
+    return out;
+  }
+
+  /* An SVG element with these attributes (and text). */
+  function svgEl(tag, attrs, text) {
+    const n = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [a, v] of Object.entries(attrs)) n.setAttribute(a, v);
+    if (text != null) n.textContent = text;
+    return n;
   }
 
   function place(elm, c) {
@@ -349,7 +382,7 @@
 
     /* Ctrl (⌘ on a Mac) and a menu's Accelerator chooses it. */
     accelerator(ev) {
-      if (!(PL.util.isMac ? ev.metaKey : ev.ctrlKey) || ev.altKey || ev.key.length !== 1) return false;
+      if (!U.mod(ev) || ev.altKey || ev.key.length !== 1) return false;
       const want = ev.key.toLowerCase();
       const find = (list, ok) => {
         for (const m of list || []) {
@@ -482,7 +515,7 @@
           rec.input.addEventListener('focus', () => { rec.start = rec.input.value; });
           rec.input.addEventListener('blur', commit);
           rec.input.addEventListener('keydown', (ev) => {
-            if (ev.key === 'Enter' && (!multi || PL.util.mod(ev))) { ev.preventDefault(); commit(); }
+            if (ev.key === 'Enter' && (!multi || U.mod(ev))) { ev.preventDefault(); commit(); }
           });
           break;
         }
@@ -565,9 +598,7 @@
         const box = c.units === 'normalized' ? null : c.pos[3] * (UNIT_PX[c.units] || [1, 1])[1];
         const s = e.style;
         s.fontSize = `${fontPx(c, box || e.getBoundingClientRect().height)}px`;
-        s.fontFamily = family(c.fontName);
-        s.fontWeight = c.fontWeight === 'bold' ? '600' : '400';
-        s.fontStyle = c.fontAngle === 'italic' ? 'italic' : 'normal';
+        setFont(s, c);
         s.color = color(c.fg, '#000');
         s.backgroundColor = ['slider', 'checkbox', 'radiobutton', 'text', 'frame', 'listbox', 'popupmenu', 'edit'].includes(style) ? color(c.bg, '') : '';
         if (style === 'pushbutton' || style === 'togglebutton') s.setProperty('--ui-bg', color(c.bg, '#f0f0f0'));
@@ -581,9 +612,7 @@
         case 'togglebutton': {
           e.disabled = c.enable !== 'on';
           rec.text.textContent = lines[0] ?? '';
-          const url = iconURL(c.cdata);
-          rec.img.hidden = !url;
-          if (url) { rec.img.src = url; rec.img.width = c.cdata.w; rec.img.height = c.cdata.h; }
+          setIcon(rec.img, c.cdata);
           if (style === 'togglebutton') e.setAttribute('aria-pressed', String((c.value || [])[0] === c.max));
           break;
         }
@@ -605,9 +634,7 @@
         }
         case 'text': {
           setKids(rec.text, lines.map((l) => el('div', null, l || ' ')));
-          const url = iconURL(c.cdata);
-          rec.img.hidden = !url;
-          if (url) { rec.img.src = url; rec.img.width = c.cdata.w; rec.img.height = c.cdata.h; }
+          setIcon(rec.img, c.cdata);
           break;
         }
         case 'slider': {
@@ -734,7 +761,7 @@
           rec.input.addEventListener('blur', commit);
           rec.input.addEventListener('input', () => { if (k !== 'numericeditfield') changing(rec.input.value); });
           rec.input.addEventListener('keydown', (ev) => {
-            if (ev.key === 'Enter' && (!area || PL.util.mod(ev))) { ev.preventDefault(); commit(); }
+            if (ev.key === 'Enter' && (!area || U.mod(ev))) { ev.preventDefault(); commit(); }
           });
           break;
         }
@@ -817,7 +844,7 @@
         case 'knob':
         case 'discreteknob':
         case 'gauge': {
-          rec.svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          rec.svg = svgEl('svg', {});
           e = box(k === 'gauge' ? 'gauge' : 'knob', rec.svg);
           if (k !== 'gauge') {
             const valueAt = (ev) => {
@@ -875,9 +902,7 @@
       const e = rec.el;
       const s = e.style;
       s.fontSize = `${c.fontSize || 12}px`;
-      s.fontFamily = family(c.fontName);
-      s.fontWeight = c.fontWeight === 'bold' ? '600' : '400';
-      s.fontStyle = c.fontAngle === 'italic' ? 'italic' : 'normal';
+      setFont(s, c);
       s.color = color(c.fg, '#000');
       s.setProperty('--ua-bg', Array.isArray(c.bg) ? color(c.bg, '') : 'transparent');
       e.classList.toggle('is-off', c.enable !== 'on');
@@ -971,15 +996,13 @@
           i.disabled = c.enable !== 'on';
           const vertical = c.orientation === 'vertical';
           e.classList.toggle('is-vertical', vertical);
-          const ticks = c.majorTicks || [];
-          const labels = c.majorTickLabels || ticks.map((t) => String(+t.toPrecision(6)));
-          const key = JSON.stringify([ticks, labels, lo, hi]);
+          const marks = tickMarks(c, lo, hi);
+          const key = JSON.stringify([marks, lo, hi]);
           if (key !== rec.tickKey) {
             rec.tickKey = key;
-            rec.ticks.replaceChildren(...ticks.filter((t) => t >= lo && t <= hi).map((t, n) => {
-              const f = (t - lo) / (hi - lo || 1);
-              const m = el('span', { class: 'tick' }, el('i'), el('b', null, labels[ticks.indexOf(t)] ?? ''));
-              m.style.setProperty('--f', String(f));
+            setKids(rec.ticks, marks.map(([t, label]) => {
+              const m = el('span', { class: 'tick' }, el('i'), el('b', null, label));
+              m.style.setProperty('--f', String((t - lo) / (hi - lo || 1)));
               return m;
             }));
           }
@@ -1015,8 +1038,6 @@
       const svg = rec.svg;
       const [, , w, h] = c.pos;
       const size = Math.max(10, Math.min(w, h));
-      const NS = 'http://www.w3.org/2000/svg';
-      const mk = (tag, attrs, text) => { const n = document.createElementNS(NS, tag); for (const [a, v] of Object.entries(attrs)) n.setAttribute(a, v); if (text != null) n.textContent = text; return n; };
       svg.setAttribute('viewBox', `${-w / 2} ${-h / 2} ${w} ${h}`);
       const R = size * 0.32;
       const ang = (f) => (225 - 270 * f) * Math.PI / 180;
@@ -1025,31 +1046,28 @@
       const items = c.items || [];
       const [lo, hi] = c.limits || [0, 100];
       const marks = discrete ? items.map((x, i) => [items.length > 1 ? i / (items.length - 1) : 0, x])
-        : (c.majorTicks || []).filter((t) => t >= lo && t <= hi).map((t, i) => [(t - lo) / (hi - lo || 1), (c.majorTickLabels || [])[i] ?? String(+t.toPrecision(6))]);
+        : tickMarks(c, lo, hi).map(([t, label]) => [(t - lo) / (hi - lo || 1), label]);
       for (const [f, label] of marks) {
         const a = ang(f);
-        kids.push(mk('line', { x1: (R * 1.08) * Math.cos(a), y1: -(R * 1.08) * Math.sin(a), x2: (R * 1.22) * Math.cos(a), y2: -(R * 1.22) * Math.sin(a), class: 'tk' }));
-        kids.push(mk('text', { x: (R * 1.5) * Math.cos(a), y: -(R * 1.5) * Math.sin(a), class: 'lb', 'text-anchor': 'middle', 'dominant-baseline': 'middle' }, label));
+        kids.push(svgEl('line', { x1: (R * 1.08) * Math.cos(a), y1: -(R * 1.08) * Math.sin(a), x2: (R * 1.22) * Math.cos(a), y2: -(R * 1.22) * Math.sin(a), class: 'tk' }));
+        kids.push(svgEl('text', { x: (R * 1.5) * Math.cos(a), y: -(R * 1.5) * Math.sin(a), class: 'lb', 'text-anchor': 'middle', 'dominant-baseline': 'middle' }, label));
       }
-      kids.push(mk('circle', { cx: 0, cy: 0, r: R, class: 'dial' }));
+      kids.push(svgEl('circle', { cx: 0, cy: 0, r: R, class: 'dial' }));
       let f = 0;
       if (discrete) f = rec.dragF ?? (items.length > 1 ? ((c.selected || [0])[0] || 0) / (items.length - 1) : 0);
       else f = ((rec.dragV ?? c.value ?? lo) - lo) / (hi - lo || 1);
       const a = ang(Math.min(1, Math.max(0, f)));
-      kids.push(mk('circle', { cx: R * 0.7 * Math.cos(a), cy: -R * 0.7 * Math.sin(a), r: Math.max(2, R * 0.12), class: 'dot' }));
-      svg.replaceChildren(...kids);
+      kids.push(svgEl('circle', { cx: R * 0.7 * Math.cos(a), cy: -R * 0.7 * Math.sin(a), r: Math.max(2, R * 0.12), class: 'dot' }));
+      setKids(svg, kids);
     }
 
     /* A gauge: circular, semicircular, ninety-degree or linear; its scale colours, ticks, labels and needle. */
     drawGauge(rec, c) {
       const svg = rec.svg;
       const [, , w, h] = c.pos;
-      const NS = 'http://www.w3.org/2000/svg';
-      const mk = (tag, attrs, text) => { const n = document.createElementNS(NS, tag); for (const [a, v] of Object.entries(attrs)) n.setAttribute(a, v); if (text != null) n.textContent = text; return n; };
       const [lo, hi] = c.limits || [0, 100];
       const frac = (v) => Math.min(1, Math.max(0, (v - lo) / (hi - lo || 1)));
-      const ticks = (c.majorTicks || []).filter((t) => t >= lo && t <= hi);
-      const labels = c.majorTickLabels || ticks.map((t) => String(+t.toPrecision(6)));
+      const marks = tickMarks(c, lo, hi);
       const kids = [];
       const style = c.style || 'circular';
       const colors = c.scaleColors || [];
@@ -1058,12 +1076,12 @@
         svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
         const x0 = 8, x1 = w - 8, y = h * 0.45;
         const X = (v) => x0 + frac(v) * (x1 - x0);
-        kids.push(mk('rect', { x: x0, y: y - 4, width: x1 - x0, height: 8, class: 'track' }));
-        colors.forEach((col, i) => { const l = climits.slice(i * 2, i * 2 + 2); if (l.length === 2) kids.push(mk('rect', { x: X(l[0]), y: y - 4, width: X(l[1]) - X(l[0]), height: 8, fill: color(col, '#ccc') })); });
-        ticks.forEach((t, i) => { kids.push(mk('line', { x1: X(t), y1: y + 6, x2: X(t), y2: y + 11, class: 'tk' })); kids.push(mk('text', { x: X(t), y: y + 21, class: 'lb', 'text-anchor': 'middle' }, labels[i] ?? '')); });
+        kids.push(svgEl('rect', { x: x0, y: y - 4, width: x1 - x0, height: 8, class: 'track' }));
+        colors.forEach((col, i) => { const l = climits.slice(i * 2, i * 2 + 2); if (l.length === 2) kids.push(svgEl('rect', { x: X(l[0]), y: y - 4, width: X(l[1]) - X(l[0]), height: 8, fill: color(col, '#ccc') })); });
+        for (const [t, label] of marks) { kids.push(svgEl('line', { x1: X(t), y1: y + 6, x2: X(t), y2: y + 11, class: 'tk' })); kids.push(svgEl('text', { x: X(t), y: y + 21, class: 'lb', 'text-anchor': 'middle' }, label)); }
         const v = X(c.value ?? lo);
-        kids.push(mk('path', { d: `M ${v} ${y + 4} L ${v - 5} ${y - 9} L ${v + 5} ${y - 9} Z`, class: 'needle' }));
-        svg.replaceChildren(...kids);
+        kids.push(svgEl('path', { d: `M ${v} ${y + 4} L ${v - 5} ${y - 9} L ${v + 5} ${y - 9} Z`, class: 'needle' }));
+        setKids(svg, kids);
         return;
       }
       // the arc: circular 240 degrees, semicircular 180, ninety degrees a quarter
@@ -1077,19 +1095,19 @@
       const A = (f) => (start - span * f) * Math.PI / 180;
       const P = (f, r) => [cx + r * Math.cos(A(f)), cy - r * Math.sin(A(f))];
       const arc = (f0, f1, r) => { const [ax, ay] = P(f0, r); const [bx, by] = P(f1, r); return `M ${ax} ${ay} A ${r} ${r} 0 ${span * (f1 - f0) > 180 ? 1 : 0} 1 ${bx} ${by}`; };
-      kids.push(mk('path', { d: arc(0, 1, R), class: 'trackline' }));
-      colors.forEach((col, i) => { const l = climits.slice(i * 2, i * 2 + 2); if (l.length === 2) kids.push(mk('path', { d: arc(frac(l[0]), frac(l[1]), R), class: 'band', stroke: color(col, '#ccc') })); });
-      ticks.forEach((t, i) => {
+      kids.push(svgEl('path', { d: arc(0, 1, R), class: 'trackline' }));
+      colors.forEach((col, i) => { const l = climits.slice(i * 2, i * 2 + 2); if (l.length === 2) kids.push(svgEl('path', { d: arc(frac(l[0]), frac(l[1]), R), class: 'band', stroke: color(col, '#ccc') })); });
+      for (const [t, label] of marks) {
         const [ax, ay] = P(frac(t), R * 0.9);
         const [bx, by] = P(frac(t), R * 1.04);
-        kids.push(mk('line', { x1: ax, y1: ay, x2: bx, y2: by, class: 'tk' }));
+        kids.push(svgEl('line', { x1: ax, y1: ay, x2: bx, y2: by, class: 'tk' }));
         const [lx, ly] = P(frac(t), R * 0.72);
-        kids.push(mk('text', { x: lx, y: ly, class: 'lb', 'text-anchor': 'middle', 'dominant-baseline': 'middle' }, labels[i] ?? ''));
-      });
+        kids.push(svgEl('text', { x: lx, y: ly, class: 'lb', 'text-anchor': 'middle', 'dominant-baseline': 'middle' }, label));
+      }
       const [nx, ny] = P(frac(c.value ?? lo), R * 0.85);
-      kids.push(mk('line', { x1: cx, y1: cy, x2: nx, y2: ny, class: 'needleline' }));
-      kids.push(mk('circle', { cx, cy, r: Math.max(2.5, R * 0.07), class: 'hub' }));
-      svg.replaceChildren(...kids);
+      kids.push(svgEl('line', { x1: cx, y1: cy, x2: nx, y2: ny, class: 'needleline' }));
+      kids.push(svgEl('circle', { cx, cy, r: Math.max(2.5, R * 0.07), class: 'hub' }));
+      setKids(svg, kids);
     }
 
     showTab(rec, id) {
@@ -1209,8 +1227,6 @@
   }
 
   /* ---- the dialogs a program asks the page for -------------------------------------------------- */
-  const U = () => PL.util;
-
   /* '*.m;*.mat' as a test of a file's name. */
   function globTest(patterns) {
     const res = String(patterns || '*.*').split(';').map((p) => p.trim()).filter(Boolean)
@@ -1241,7 +1257,7 @@
       if (d !== '/') rows.push({ name: '..', dir: true, up: true });
       for (const it of res.items || []) if (it.dir || (!dirOnly && test(it.name))) rows.push(it);
       setKids(list, rows.map((it) => {
-        const row = el('div', { class: `pl-pick-row${it.dir ? ' is-dir' : ''}`, role: 'option', tabindex: '-1' }, el('span', { class: 'ic', 'aria-hidden': 'true' }, it.dir ? '▸' : ''), el('span', null, it.name));
+        const row = el('div', { class: `pl-pick-row${it.dir ? ' is-dir' : ''}`, role: 'option', tabindex: '-1' }, U.fileIcon(it.up ? 'up' : it.kind), el('span', null, it.name));
         const path = it.up ? d.replace(/\/[^/]*$/, '') || '/' : `${d.replace(/\/$/, '')}/${it.name}`;
         row.addEventListener('click', (ev) => {
           if (it.dir) return;
@@ -1256,7 +1272,7 @@
     };
     if (filterSel) filterSel.addEventListener('change', () => show(dir));
     const body = [pathEl, list, nameIn ? el('label', null, 'File name', nameIn) : null, filterSel ? el('label', null, 'Files of type', filterSel) : null];
-    const result = await U().dialog({
+    const result = await U.dialog({
       title: req.title || (save ? 'Save as' : dirOnly ? 'Select a folder' : 'Open'),
       body,
       width: 520,
@@ -1276,30 +1292,28 @@
           return chosen.length ? { path: dir, names: chosen, filter } : null;
         },
       }],
-      onOpen: (b) => {
+      onOpen: (b, submit) => {
         b.closest('.pl-dialog').classList.add('is-picker');
-        finish = () => b.closest('.pl-dialog').querySelector('.pl-dfoot .is-primary').click();
+        finish = submit;
         show(dir);
       },
     });
     if (result && save) {
       const full = `${result.path.replace(/\/$/, '')}/${result.names[0]}`;
       const there = await PL.engine.fs('exists', { path: full }).catch(() => false);
-      if (there && !(await U().confirm('Replace file', `${result.names[0]} is already in ${result.path}. Replace it?`, 'Replace'))) return null;
+      if (there && !(await U.confirm('Replace file', `${result.names[0]} is already in ${result.path}. Replace it?`, 'Replace'))) return null;
     }
     return result;
   }
 
-  function hex(rgb) { return `#${rgb.map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('')}`; }
-
   PL.asks = {
-    questdlg: (app, req) => U().dialog({
+    questdlg: (app, req) => U.dialog({
       title: req.title || 'Question',
       body: el('div', { class: 'pl-ask' }, ...req.question.map((l) => el('p', null, l || ' '))),
       buttons: req.buttons.map((b) => ({ label: b, value: b, primary: b === req.default })),
     }).then((r) => r ?? ''),
 
-    inputdlg: (app, req) => U().dialog({
+    inputdlg: (app, req) => U.dialog({
       title: req.title || 'Input',
       body: req.prompts.map((p, i) => {
         const rows = req.rows[i] || 1;
@@ -1316,26 +1330,26 @@
       for (const i of req.initial || []) if (sel.options[i]) sel.options[i].selected = true;
       const all = req.multiple ? el('button', { type: 'button', class: 'pl-btn' }, 'Select all') : null;
       if (all) all.addEventListener('click', () => { for (const o of sel.options) o.selected = true; });
-      return U().dialog({
+      return U.dialog({
         title: req.title || 'Select',
         body: [...(req.prompt || []).map((l) => el('p', { class: 'pl-ask' }, l)), sel, all],
         buttons: [{ label: req.cancel || 'Cancel', value: null }, { label: req.ok || 'OK', primary: true, value: () => [...sel.selectedOptions].map((o) => Number(o.value)) }],
-        onOpen: (b) => sel.addEventListener('dblclick', () => { if (!req.multiple) b.closest('.pl-dialog').querySelector('.pl-dfoot .is-primary').click(); }),
+        onOpen: (b, submit) => sel.addEventListener('dblclick', () => { if (!req.multiple) submit(); }),
       });
     },
 
     pickfile: pickFile,
 
     color: (app, req) => {
-      const inp = el('input', { type: 'color', value: hex(req.value || [1, 1, 1]), class: 'pl-ask-color' });
-      return U().dialog({
+      const inp = el('input', { type: 'color', value: U.hexOf(req.value || [1, 1, 1]), class: 'pl-ask-color' });
+      return U.dialog({
         title: req.title || 'Color',
         body: el('label', null, 'Colour', inp),
-        buttons: [{ label: 'Cancel', value: null }, { label: 'OK', primary: true, value: () => [1, 3, 5].map((k) => parseInt(inp.value.slice(k, k + 2), 16) / 255) }],
+        buttons: [{ label: 'Cancel', value: null }, { label: 'OK', primary: true, value: () => U.rgbOf(inp.value) }],
       });
     },
 
-    menu: (app, req) => U().dialog({
+    menu: (app, req) => U.dialog({
       title: req.title || 'Menu',
       body: el('div'),
       buttons: [...req.items.map((t, i) => ({ label: t, value: i, primary: i === 0 })), { label: 'Cancel', value: null }],
@@ -1370,6 +1384,5 @@
   PL.FigureUI = FigureUI;
   PL.uiKeys = keyInfo;
   PL.uiMods = modsOf;
-  PL.uiMenus = menus;
   PL.uiUnits = UNIT_PX;
 })(window);

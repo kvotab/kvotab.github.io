@@ -197,9 +197,9 @@
   function drawTiles(ctx, fr, spec, renderer) {
     const r = fr.r;
     const s = Math.max(1, Math.min(2, Math.abs(ctx.getTransform().a) || 1));
-    const { xa, xb } = view(fr);
-    let { ya, yb } = view(fr);
-    ya = Math.max(ya, -MAXLAT); yb = Math.min(yb, MAXLAT);
+    const v = view(fr);
+    const { xa, xb } = v;
+    const ya = Math.max(v.ya, -MAXLAT), yb = Math.min(v.yb, MAXLAT);
     if (!(xb > xa) || !(yb > ya) || r.w < 2 || r.h < 2) return spec.note;
     const ppd = r.w * s / (xb - xa);
     let z = Math.max(0, Math.min(spec.max ?? 18, Math.round(Math.log2(ppd * 360 / 256))));

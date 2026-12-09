@@ -24,7 +24,8 @@
 (function (root) {
   'use strict';
   const PL = root.PL || (root.PL = {});
-  const { el, icon, Emitter } = PL;
+  const U = PL.util;
+  const { el, icon, Emitter } = U;
 
   const FONT = 'Helvetica, Arial, "IBM Plex Sans", sans-serif';
   const PT = 1.25;                // points to CSS pixels on screen
@@ -42,19 +43,22 @@
     if (spec.data) return spec;
     const hit = decodeCache.get(spec);
     if (hit) return hit;
-    const bin = atob(spec.$);
-    const buf = new ArrayBuffer(bin.length);
-    const u8 = new Uint8Array(buf);
-    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
-    const out = { data: new Float64Array(buf), shape: spec.shape };
+    const out = { data: new Float64Array(U.bytesOf(spec.$).buffer), shape: spec.shape };
     decodeCache.set(spec, out);
     return out;
+  }
+
+  /* How far a point is from a segment. */
+  function segDist(px, py, x1, y1, x2, y2) {
+    const dx = x2 - x1, dy = y2 - y1, L = dx * dx + dy * dy;
+    const t = L ? Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / L)) : 0;
+    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
   }
 
   /* Row-major access to a 2-D array that may be a vector. */
   function at2(a, i, j) {
     const sh = a.shape;
-    if (sh.length === 1) return a.data[j * 0 + i];
+    if (sh.length === 1) return a.data[i];
     return a.data[i * sh[1] + j];
   }
 
@@ -2752,12 +2756,8 @@
       this.tips = [];
       this.selection = null;            // the object the property editor shows (outlined while it is open)
       this.title = el('span', { class: 't' });
-      const tb = (name, title, fn, toggle) => {
-        const b = el('button', { class: 'pl-iconbtn', type: 'button', title, 'aria-label': title }, icon(name));
-        if (toggle) b.setAttribute('aria-pressed', 'false');
-        b.addEventListener('click', (ev) => { ev.stopPropagation(); fn(b); });
-        return b;
-      };
+      // (a click on one is not a click on the window under it)
+      const tb = (name, title, fn, toggle) => U.iconBtn(name, title, (b, ev) => { ev.stopPropagation(); fn(b); }, { pressed: toggle ? false : null });
       this.btnClose = tb('close', 'Close the figure', () => this.mgr.requestClose(this));
       this.btnSave = tb('image', 'Copy to the clipboard, or save as a picture or a drawing (PNG, SVG, PDF, EPS, JPEG)', () => this.saveMenu());
       this.btnDock = tb('dock', 'Dock the figure in the desktop, as a tab', () => this.mgr.toggleDock(this));
@@ -2877,7 +2877,6 @@
       this.canvas.style.height = `${h}px`;
       const ctx = this.canvas.getContext('2d');
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      PL.figureCtx = ctx;
       this.renderer.draw(ctx, this.fig, w, h);
       this.drawTips(ctx);
       this.lastSize = { w, h };
@@ -2898,10 +2897,8 @@
       c.height = Math.max(1, Math.round(h * scale));
       const ctx = c.getContext('2d');
       ctx.setTransform(scale, 0, 0, scale, 0, 0);
-      PL.figureCtx = ctx;
       const r = new Renderer();
       r.draw(ctx, this.fig, w, h);
-      PL.figureCtx = this.canvas.getContext('2d');
       return { canvas: c, renderer: r, w, h };
     }
 
@@ -2930,10 +2927,10 @@
       if (format === 'svg' || format === 'pdf' || format === 'eps') {
         const { w, h } = this.exportSize();
         const title = this.title.textContent || `Figure ${this.fig.number}`;
-        return X.base64(await X.vector(format, w, h, (ctx) => new Renderer().draw(ctx, this.fig, w, h), title));
+        return U.base64Of(await X.vector(format, w, h, (ctx) => new Renderer().draw(ctx, this.fig, w, h), title));
       }
       const { canvas } = this.rasterize(scale);
-      if (format === 'bmp' || format === 'tif') return X.base64(X.raster(format, canvas, 96 * scale));
+      if (format === 'bmp' || format === 'tif') return U.base64Of(X.raster(format, canvas, 96 * scale));
       const url = canvas.toDataURL(format === 'jpg' ? 'image/jpeg' : 'image/png', 0.92);
       return url.slice(url.indexOf(',') + 1);
     }
@@ -2962,14 +2959,14 @@
         const a = d[j + 3] / 255;
         rgb[i] = Math.round(d[j] * a + 255 * (1 - a)); rgb[i + 1] = Math.round(d[j + 1] * a + 255 * (1 - a)); rgb[i + 2] = Math.round(d[j + 2] * a + 255 * (1 - a));
       }
-      return { width: x1 - x0, height: y1 - y0, data: PL.figureExport.base64(rgb) };
+      return { width: x1 - x0, height: y1 - y0, data: U.base64Of(rgb) };
     }
 
     /* The save button's choice of file: a picture, or a drawing whose lines and text stay sharp at any size. */
     saveMenu() {
       const r = this.btnSave.getBoundingClientRect();
-      PL.util.menu(r.left, r.bottom + 2, [
-        { label: 'Copy to Clipboard', action: () => this.copyPicture().then((ok) => PL.util.toast(ok ? 'The figure is on the clipboard, as a picture.' : 'The browser did not let the page copy the figure to the clipboard.')) },
+      U.menu(r.left, r.bottom + 2, [
+        { label: 'Copy to Clipboard', action: () => this.copyPicture().then((ok) => U.toast(ok ? 'The figure is on the clipboard, as a picture.' : 'The browser did not let the page copy the figure to the clipboard.')) },
         '-',
         { heading: 'Save the figure as' },
         ...SAVE_KINDS.map(([f, label]) => ({ label, action: () => this.savePicture(f) })),
@@ -2997,22 +2994,7 @@
        JPEG, written as saveas writes them (pylab-export.js for the drawings). */
     async savePicture(format = 'png') {
       const [, , ext, type] = SAVE_KINDS.find((k) => k[0] === format) || SAVE_KINDS[0];
-      let url;
-      if (format === 'png') {
-        await this.ready(2);
-        url = this.renderTo(2);
-      } else {
-        const b64 = await this.fileData(format, 2);
-        const bin = atob(b64);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        url = URL.createObjectURL(new Blob([bytes], { type }));
-      }
-      const a = el('a', { href: url, download: `figure${this.fig.number}.${ext}` });
-      document.body.append(a);
-      a.click();
-      a.remove();
-      if (url.startsWith('blob:')) setTimeout(() => URL.revokeObjectURL(url), 10000);
+      U.download(`figure${this.fig.number}.${ext}`, U.bytesOf(await this.fileData(format, 2)), type);
     }
 
     setTool(t) {
@@ -3048,10 +3030,7 @@
         const b = shapeBox(a, W, H);
         if (!b || a.visible === false) continue;
         if (b.line) {
-          const [x1, y1, x2, y2] = b.line;
-          const dx = x2 - x1, dy = y2 - y1, L = dx * dx + dy * dy;
-          const t = L ? Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / L)) : 0;
-          if (Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy)) <= 5) return a.id;
+          if (segDist(px, py, ...b.line) <= 5) return a.id;
         } else if (px >= b.x - 3 && px <= b.x + b.w + 3 && py >= b.y - 3 && py <= b.y + b.h + 3) return a.id;
       }
       const axes = fs.filter((f) => f.ax && !f.yyRight);
@@ -3176,10 +3155,7 @@
       const near = (pts, tol) => {
         for (let i = 1; i < pts.length; i++) {
           const [x1, y1] = pts[i - 1], [x2, y2] = pts[i];
-          const dx = x2 - x1, dy = y2 - y1;
-          const L = dx * dx + dy * dy;
-          const t = L ? Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / L)) : 0;
-          if (Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy)) <= tol) return true;
+          if (segDist(px, py, x1, y1, x2, y2) <= tol) return true;
         }
         return pts.length === 1 && Math.hypot(px - pts[0][0], py - pts[0][1]) <= tol;
       };
@@ -3514,11 +3490,7 @@
         if (!d) return;
         d = null;
         const { w, h } = this.canvasSize();
-        const fl = this.fig.flags || {};
-        this.figSize = { w, h };
-        // a program that listens (SizeChangedFcn) hears it; the size is set either way
-        if (fl.size || fl.resize) this.mgr.ui({ type: 'resize', id: this.id, width: w, height: h });
-        else this.mgr.send({ type: 'resize', id: this.id, width: w, height: h });
+        this._sendSize(w, h);
         this.mgr.savePlaces();
       };
       this.grip.addEventListener('pointerup', up);
@@ -3535,6 +3507,11 @@
       if (!this.stage.offsetParent) return;
       const { w, h } = this.canvasSize();
       if (this.figSize && this.figSize.w === w && this.figSize.h === h) return;
+      this._sendSize(w, h);
+    }
+
+    // a program that listens (SizeChangedFcn) hears the new size; it is set either way
+    _sendSize(w, h) {
       this.figSize = { w, h };
       const fl = this.fig.flags || {};
       if (fl.size || fl.resize) this.mgr.ui({ type: 'resize', id: this.id, width: w, height: h });
@@ -3570,8 +3547,8 @@
       this.current = null;
       this.engineCurrent = null;     // gcf as the engine last told it
       this.ginput = null;
-      this.places = PL.util.store.get('figplaces', {});
-      this.dockNew = !!PL.util.store.get('dockFigures', false);
+      this.places = U.store.get('figplaces', {});
+      this.dockNew = !!U.store.get('dockFigures', false);
     }
 
     /* Figures docked into the desktop (WindowStyle 'docked'): the desktop
@@ -3599,7 +3576,7 @@
 
     setDockNew(on) {
       this.dockNew = !!on;
-      PL.util.store.set('dockFigures', this.dockNew);
+      U.store.set('dockFigures', this.dockNew);
     }
 
     send(ev) { this.emit('event', ev); }
@@ -3727,16 +3704,18 @@
 
     /* The veil over every other window, the modal windows over it (in their order). */
     restackModal() {
-      const modal = [...this.wins.values()].filter((w) => w.el.classList.contains('is-modal'))
-        .sort((p, q) => (+p.el.style.zIndex || 0) - (+q.el.style.zIndex || 0));
       this.veil.style.zIndex = String(++this.z);
-      for (const w of modal) w.el.style.zIndex = String(++this.z);
-      return modal;
+      for (const w of this.modalWins()) w.el.style.zIndex = String(++this.z);
+    }
+
+    // the modal windows, the lowest first
+    modalWins() {
+      return [...this.wins.values()].filter((w) => w.el.classList.contains('is-modal'))
+        .sort((p, q) => (+p.el.style.zIndex || 0) - (+q.el.style.zIndex || 0));
     }
 
     modalFocus() {
-      const modal = [...this.wins.values()].filter((w) => w.el.classList.contains('is-modal'))
-        .sort((p, q) => (+p.el.style.zIndex || 0) - (+q.el.style.zIndex || 0));
+      const modal = this.modalWins();
       const top = modal[modal.length - 1];
       if (top && !top.el.contains(document.activeElement)) top.el.focus({ preventScroll: true });
     }
@@ -3776,7 +3755,7 @@
         if (w.fig.dialog || w.docked) continue;
         this.places[w.fig.number] = { l: w.el.offsetLeft, t: w.el.offsetTop, w: w.el.offsetWidth, h: w.el.offsetHeight };
       }
-      PL.util.store.set('figplaces', this.places);
+      U.store.set('figplaces', this.places);
     }
 
     focus(w, tell = true) {
@@ -3865,5 +3844,4 @@
 
   PL.Figures = Figures;
   PL.FigureRenderer = Renderer;
-  PL.figureTicks = { niceTicks, tickLabels };
 })(window);

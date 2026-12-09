@@ -1,15 +1,22 @@
 /* ==========================================================================
    PYLAB.HTML: THE LANGUAGE ON THE PAGE'S SIDE
 
-   PL.lang.tokens(text)      [[class, text], ...] per line (class: k keyword,
+   PL.lang.lineTokens(line, state)
+                             [[class, text], ...] of a line (class: k keyword,
                              s string, c comment, sc section title, w command
-                             word, x shell, e unfinished string, null plain)
+                             word, x shell, e unfinished string, null plain);
+                             state carries open block comments and brackets
+                             from line to line
    PL.lang.highlight(text)   HTML of the coloured lines (one .ln per line)
+   PL.lang.highlightPython(src)  the same for Python
    PL.lang.complete(text)    whether a command can run as typed, or Enter
                              should open another line (an open block or
                              bracket)
    PL.lang.sections(text)    the line ranges of the %% sections
-   PL.lang.indent(text)      the text indented by its blocks (smart indent)
+   PL.lang.indent(text, unit)  the text indented by its blocks (smart indent)
+   PL.lang.blockIndent(before, word, unit)  where an end or a block's middle
+                             typed on a new line belongs
+   PL.lang.nextIndent(line, unit)  the indentation of the line after line
    ========================================================================== */
 (function (root) {
   'use strict';
@@ -33,7 +40,6 @@
     if (/^[=(]/.test(rest) && !/^==/.test(rest)) return -1;
     if (/^[;,%]/.test(rest) || rest.startsWith('...')) return -1;
     if (/^(==|~=|<=|>=|&&|\|\||\.\^|\.\*|\.\/|\.\\|[-+*\/\\^<>&|:])(\s|$)/.test(rest)) return -1;
-    if (/^'/.test(rest)) return m[0].length;
     return m[0].length;
   }
 
@@ -57,9 +63,8 @@
     let depth = state.depth || 0;
     const cmdAt = depth === 0 ? commandWords(line) : -1;
     if (cmdAt > 0) {
-      const head = line.slice(0, cmdAt);
-      const word = /\S+/.exec(head);
-      out.push([null, head]);
+      // the command's own name stays plain
+      out.push([null, line.slice(0, cmdAt)]);
       // the words up to a comment, a ; or a , outside quotes
       let j = cmdAt;
       let q = false;
@@ -72,7 +77,6 @@
       }
       out.push(['w', line.slice(cmdAt, j)]);
       i = j;
-      if (word) { /* the command's own name stays plain */ }
     }
     while (i < n) {
       const c = line[i];
@@ -147,14 +151,16 @@
     return out;
   }
 
+  /* The tokens of every line of a text; a [ or { left open carries over to the lines after it. */
   function tokens(text) {
     const state = { block: 0, depth: 0 };
-    return text.split('\n').map((line) => {
-      const t = lineTokens(line, state);
-      // a line inside brackets goes on; outside, the depth ends with the line
-      if (state.depth < 0) state.depth = 0;
-      return t;
-    });
+    return text.split('\n').map((line) => lineTokens(line, state));
+  }
+
+  /* A line's keywords, and the first when the line starts with it. */
+  function keywordsOf(line, toks) {
+    const words = toks.filter(([c]) => c === 'k').map(([, s]) => s);
+    return { words, first: words.length && line.trim().startsWith(words[0]) ? words[0] : null };
   }
 
   function lineHtml(toks) {
@@ -168,7 +174,7 @@
 
   function highlight(text) {
     const lines = tokens(text);
-    return lines.map((toks) => `<span class="ln">${lineHtml(toks) || ''}</span>`).join('');
+    return lines.map((toks) => `<span class="ln">${lineHtml(toks)}</span>`).join('');
   }
 
   /* Whether a command is complete: no block left open and no [ or {
@@ -219,25 +225,17 @@
     return out.filter((s) => s.end >= s.start);
   }
 
-  /* The indentation each line should have, from the blocks around it. */
-  function indentLevels(text, unit = '    ') {
+  /* The indentation (in units) each line should have, from the blocks around it. A switch opens two levels, so that
+     its cases, a level out from their bodies like any block's middle, sit one level inside it. */
+  function indentLevels(text) {
     const state = { block: 0, depth: 0 };
     const lines = text.split('\n');
     let level = 0;
     const out = [];
     const stack = [];
     for (const line of lines) {
-      const toks = lineTokens(line, state);
-      const words = toks.filter(([c]) => c === 'k').map(([, s]) => s);
-      const first = words.length && line.trim().startsWith(words[0]) ? words[0] : null;
-      let my = level;
-      if (first === 'end') my = Math.max(0, level - 1);
-      else if (first && MIDDLES.has(first)) my = Math.max(0, level - 1);
-      if (first === 'case' || first === 'otherwise') {
-        // cases sit one level inside the switch
-        my = Math.max(0, level - 1);
-      }
-      out.push(my);
+      const { words, first } = keywordsOf(line, lineTokens(line, state));
+      out.push(first === 'end' || MIDDLES.has(first) ? Math.max(0, level - 1) : level);
       for (const w of words) {
         if (OPENERS.has(w)) { level += 1; stack.push(w); if (w === 'switch') { level += 1; } }
         else if (w === 'end') {
@@ -249,15 +247,11 @@
     return out;
   }
 
-  function indent(text, unit = '    ', functionsIndented = false) {
-    const lines = text.split('\n');
-    const levels = indentLevels(text, unit);
-    const fileHasEnd = /^\s*function\b/m.test(text);
-    return lines.map((l, i) => {
+  function indent(text, unit = '    ') {
+    const levels = indentLevels(text);
+    return text.split('\n').map((l, i) => {
       const t = l.replace(/^\s+/, '');
-      if (!t) return '';
-      let lv = levels[i];
-      return unit.repeat(lv) + t;
+      return t ? unit.repeat(levels[i]) + t : '';
     }).join('\n');
   }
 
@@ -271,10 +265,8 @@
     const stack = [];
     for (const line of before.split('\n')) {
       const inComment = state.block > 0;
-      const toks = lineTokens(line, state);
-      const words = toks.filter(([c]) => c === 'k').map(([, s]) => s);
+      const { words, first } = keywordsOf(line, lineTokens(line, state));
       const lead = /^\s*/.exec(line)[0];
-      const first = words.length && line.trim().startsWith(words[0]) ? words[0] : null;
       const top = stack[stack.length - 1];
       if ((first === 'case' || first === 'otherwise') && top && top.w === 'switch' && top.cases == null) top.cases = lead;
       if (!inComment && /^\s*(properties|methods|events|enumeration|arguments)\b\s*(\([^)]*\))?\s*(%.*)?$/.test(line)) stack.push({ w: 'section', lead });
@@ -292,16 +284,13 @@
   /* The indentation to give a new line after `line` (Enter in the Editor). */
   function nextIndent(prevLine, unit = '    ') {
     const lead = /^\s*/.exec(prevLine)[0];
-    const state = { block: 0, depth: 0 };
-    const toks = lineTokens(prevLine, state);
-    const words = toks.filter(([c]) => c === 'k').map(([, s]) => s);
+    const { words, first } = keywordsOf(prevLine, lineTokens(prevLine, { block: 0, depth: 0 }));
     let delta = 0;
     for (const w of words) {
       if (OPENERS.has(w)) delta += 1;
       else if (w === 'end') delta -= 1;
     }
-    const first = words.length && prevLine.trim().startsWith(words[0]) ? words[0] : null;
-    if (first && MIDDLES.has(first)) delta += 1;
+    if (MIDDLES.has(first)) delta += 1;
     if (first === 'function' && delta > 0) delta = 0;
     if (delta > 0) return lead + unit;
     if (delta < 0 && first !== 'end') return lead.slice(0, Math.max(0, lead.length - unit.length));
@@ -334,5 +323,5 @@
     return `${html}</span>`;
   }
 
-  PL.lang = { tokens, lineTokens, highlight, lineHtml, complete, sections, indent, indentLevels, blockIndent, nextIndent, highlightPython, KEYWORDS, esc };
+  PL.lang = { lineTokens, highlight, highlightPython, complete, sections, indent, blockIndent, nextIndent };
 })(window);

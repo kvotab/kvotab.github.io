@@ -1,11 +1,11 @@
 /* ==========================================================================
    PYLAB.HTML: THE DESKTOP
 
-   A toolstrip over the address bar, then three columns: the Current Folder
-   (with its Details) at the left, the Editor over the Command Window in the
-   middle, the Workspace over the Command History at the right. Figures
-   float over it all in windows of their own. The handles between panels lie
-   over the boundaries and show only on hover.
+   A toolstrip over the address bar, then the desktop's windows as tabs in
+   groups (pylab-dock.css): by default the Current Folder over Details at the
+   left, the open files over the Command Window in the middle, the Workspace
+   over the Command History at the right. Figures float over it all in
+   windows of their own, or are docked as tabs.
    ========================================================================== */
 
 :root {
@@ -21,16 +21,13 @@
   --pl-hover: color-mix(in oklab, var(--text-primary) 6%, transparent);
   --pl-err: #b3261e;
   --pl-warn: #9a5400;
-  --pl-ok: #2f6b2f;
   --pl-link: #1d4ed8;
   --pl-kw: #1a46c8;
   --pl-str: #8a2bb8;
   --pl-com: #2a7a2a;
   --pl-cmdword: #8a2bb8;
-  --pl-num: inherit;
   --pl-sys: #a0522d;
   --pl-section: color-mix(in oklab, #f2e9b8 55%, var(--bg-primary));
-  --pl-section-line: #c9b779;
   --pl-bp: #c62828;
   --pl-bp-cond: #d89400;
   --pl-arrow: #2e7d32;
@@ -39,14 +36,11 @@
   --pl-shadow: 0 6px 24px rgba(19, 23, 28, 0.22), 0 1px 3px rgba(19, 23, 28, 0.18);
   --pl-mono-size: 13px;
   --pl-ui-size: 13px;
-  --pl-side-w: 230px;
-  --pl-right-w: 300px;
 }
 
 [data-theme="dark"] {
   --pl-err: #ff7b72;
   --pl-warn: #f0b35a;
-  --pl-ok: #8fd18f;
   --pl-link: #8ab4ff;
   --pl-kw: #7aa7ff;
   --pl-str: #d39cff;
@@ -54,7 +48,6 @@
   --pl-cmdword: #d39cff;
   --pl-sys: #e3a36f;
   --pl-section: color-mix(in oklab, #6b5f2a 30%, var(--bg-primary));
-  --pl-section-line: #8a7b44;
   --pl-bp: #ff6b6b;
   --pl-bp-cond: #f2c14e;
   --pl-arrow: #7fd27f;
@@ -77,7 +70,6 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
   font-family: var(--font-sans);
   font-size: var(--pl-ui-size);
   overflow: hidden;
-  --pl-gutter: 6px;
 }
 .pl [hidden] { display: none !important; }
 .pl button { font: inherit; color: inherit; }
@@ -221,28 +213,7 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-crumbs .pl-sep { color: var(--pl-muted); padding: 0 1px; }
 .pl-crumbs input { flex: 1; border: none; background: transparent; color: var(--input-text); outline: none; font-family: var(--font-mono); font-size: 12.5px; }
 
-/* ---- the desktop's columns ------------------------------------------------------ */
-.pl-main {
-  display: grid;
-  grid-template-columns: var(--pl-side-w) 0 minmax(240px, 1fr) 0 var(--pl-right-w);
-  min-height: 0;
-  background: var(--pl-chrome);
-  gap: 0;
-}
-.pl-main.no-left { grid-template-columns: 0 0 minmax(240px, 1fr) 0 var(--pl-right-w); }
-.pl-main.no-right { grid-template-columns: var(--pl-side-w) 0 minmax(240px, 1fr) 0 0; }
-.pl-main.no-left.no-right { grid-template-columns: 0 0 minmax(240px, 1fr) 0 0; }
-.pl-colstack { display: grid; min-height: 0; min-width: 0; overflow: hidden; }
-/* every part keeps its row, also when the one above is hidden */
-.pl-colstack > :nth-child(1) { grid-row: 1; }
-.pl-colstack > :nth-child(2) { grid-row: 2; }
-.pl-colstack > :nth-child(3) { grid-row: 3; }
-.pl-left { grid-template-rows: minmax(60px, var(--pl-left-top, 2fr)) 0 minmax(36px, var(--pl-left-bot, 1fr)); }
-.pl-center { grid-template-rows: minmax(36px, var(--pl-center-top, 1.2fr)) 0 minmax(60px, var(--pl-center-bot, 1fr)); }
-.pl-center.no-editor { grid-template-rows: 0 0 minmax(60px, 1fr); }
-.pl-center.no-editor > .pl-sash { display: none; }
-.pl-right { grid-template-rows: minmax(60px, var(--pl-right-top, 1.4fr)) 0 minmax(36px, var(--pl-right-bot, 1fr)); }
-
+/* ---- the windows ------------------------------------------------------------------ */
 .pl-panel {
   display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; min-width: 0; overflow: hidden;
   background: var(--pl-panel); border: 1px solid var(--pl-border); margin: 2px;
@@ -258,16 +229,6 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-panel-head .pl-iconbtn { width: 22px; height: 20px; }
 .pl-panel-head .pl-iconbtn svg { width: 14px; height: 14px; }
 .pl-panel-body { min-height: 0; overflow: auto; position: relative; }
-
-/* the handles over the boundaries */
-.pl-sash { position: relative; z-index: 5; }
-.pl-sash::before { content: ''; position: absolute; background: transparent; transition: background 0.15s; }
-.pl-sash.v { cursor: col-resize; }
-.pl-sash.v::before { top: 0; bottom: 0; left: -4px; width: 8px; }
-.pl-sash.h { cursor: row-resize; }
-.pl-sash.h::before { left: 0; right: 0; top: -4px; height: 8px; }
-.pl-sash:hover::before, .pl-sash.is-drag::before, .pl-sash:focus-visible::before { background: color-mix(in oklab, var(--accent-line) 55%, transparent); }
-.pl-sash:focus-visible { outline: none; }
 
 /* ---- the status bar ---------------------------------------------------------------- */
 .pl-status {
@@ -298,7 +259,6 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-table tr { cursor: default; }
 .pl-table tbody tr:hover td { background: var(--pl-hover); }
 .pl-table tr.is-sel td { background: var(--pl-sel); }
-.pl-table tr.is-sel.is-focus td { background: var(--pl-sel-strong); }
 .pl-table td.pl-mono, .pl-mono { font-family: var(--font-mono); font-size: 12px; }
 .pl-table tr.is-new td { animation: pl-flash 1.2s ease-out; }
 @keyframes pl-flash { from { background: color-mix(in oklab, var(--accent-line) 30%, transparent); } }
@@ -349,7 +309,7 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-cmd-out .o-echo { color: var(--pl-text); }
 .pl-cmd-out .o-echo .pl-prompt-echo { color: var(--pl-muted); }
 .pl-cmd-out .o-info { color: var(--pl-muted); }
-.pl-cmd-out a, .pl-link { color: var(--pl-link); text-decoration: underline; cursor: pointer; }
+.pl-cmd-out a { color: var(--pl-link); text-decoration: underline; cursor: pointer; }
 .pl-cmd-in { display: grid; grid-template-columns: auto 1fr; align-items: start; gap: 0; }
 .pl-prompt { white-space: pre; color: var(--pl-text); user-select: none; padding-right: 0; }
 .pl-prompt.is-debug { color: var(--pl-bp); }
@@ -371,11 +331,6 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-complete .k { font-size: 10px; color: var(--pl-muted); width: 54px; flex: 0 0 auto; text-transform: uppercase; letter-spacing: 0.04em; }
 
 /* ---- the Editor ------------------------------------------------------------------------ */
-.pl-edtabs {
-  display: flex; align-items: flex-end; gap: 1px; padding: 3px 4px 0; background: var(--pl-chrome); border-bottom: 1px solid var(--pl-border);
-  overflow-x: auto; overflow-y: hidden; scrollbar-width: none; min-height: 28px;
-}
-.pl-edtabs::-webkit-scrollbar { display: none; }
 .pl-edtab {
   display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px 4px 10px; border: 1px solid transparent; border-bottom: none;
   border-radius: var(--radius-sm) var(--radius-sm) 0 0; background: transparent; cursor: pointer; font-family: var(--font-mono);
@@ -389,10 +344,7 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-edtab .x:hover { background: var(--pl-hover); color: var(--pl-text); }
 .pl-edtab.is-dirty .t::after { content: ' *'; }
 .pl-edtab.is-var .t { font-style: italic; }
-.pl-edbody { position: relative; min-height: 0; height: 100%; overflow: hidden; background: var(--pl-panel); }
 .pl-edview { position: absolute; inset: 0; display: none; }
-.pl-edview.is-shown { display: block; }
-.pl-edempty { display: grid; place-content: center; height: 100%; color: var(--pl-muted); text-align: center; gap: 6px; padding: 12px; }
 
 /* Lines a whole number of pixels apart: the gutter places its numbers by that
    step, and every line has its leading split the same way. The gutter stays at
@@ -436,11 +388,8 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 }
 .ple-ta::selection { background: color-mix(in oklab, #3d7bd9 30%, transparent); color: transparent; }
 .ple .ln { display: block; height: var(--ple-lh); }
-.ple .ln.is-section { box-shadow: inset 0 1px 0 var(--pl-section-line); }
 .ple-sectionbg { position: absolute; left: 0; right: 0; background: var(--pl-section); pointer-events: none; z-index: 0; }
 .ple-curline { position: absolute; left: 0; right: 0; height: var(--ple-lh); background: var(--pl-current-line); pointer-events: none; z-index: 0; }
-.ple-lintline { position: absolute; left: 0; right: 0; height: 2px; background: repeating-linear-gradient(90deg, var(--pl-err) 0 3px, transparent 3px 6px); pointer-events: none; }
-.ple-match { background: color-mix(in oklab, #e0b000 35%, transparent); border-radius: 2px; }
 .t-k { color: var(--pl-kw); }
 .t-s { color: var(--pl-str); }
 .t-c { color: var(--pl-com); }
@@ -548,10 +497,6 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-figcanvas { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden; background: #f0f0f0; }
 .pl-figcanvas canvas { position: absolute; left: 0; top: 0; display: block; }
 .pl-figcanvas .pl-zoombox { position: absolute; border: 1px solid #333; background: rgba(80, 120, 200, 0.12); pointer-events: none; }
-.pl-figcanvas .pl-tip {
-  position: absolute; z-index: 3; background: #fffef2; color: #111; border: 1px solid #555; border-radius: 3px; padding: 2px 6px; font: 11px/1.3 var(--font-mono);
-  white-space: pre; pointer-events: none; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
-}
 .pl-figgrip { position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize; z-index: 4; touch-action: none;
   background: linear-gradient(135deg, transparent 50%, var(--pl-muted) 50%, var(--pl-muted) 58%, transparent 58%, transparent 70%, var(--pl-muted) 70%, var(--pl-muted) 78%, transparent 78%); opacity: 0.6; }
 .pl-figwin.is-docked { position: relative; inset: auto; box-shadow: none; border-radius: 0; height: 100%; width: 100% !important; left: 0 !important; top: 0 !important; }
@@ -678,10 +623,9 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-dialog textarea { padding: 5px 8px; border: 1px solid var(--input-border); border-radius: var(--radius-sm); background: var(--input-bg); color: var(--input-text); font-family: var(--font-mono); resize: vertical; }
 .pl-dialog .pl-pick-path { font-size: 12px; color: var(--pl-muted); overflow-wrap: anywhere; }
 .pl-dialog .pl-pick-list { height: 240px; overflow: auto; border: 1px solid var(--pl-border); border-radius: var(--radius-sm); }
-.pl-pick-row { display: flex; gap: 6px; padding: 2px 8px; font-size: 12.5px; cursor: default; user-select: none; }
+.pl-pick-row { display: flex; align-items: center; gap: 6px; padding: 2px 8px; font-size: 12.5px; cursor: default; user-select: none; }
 .pl-pick-row:hover { background: var(--pl-hover); }
 .pl-pick-row.is-sel { background: var(--pl-sel-strong); }
-.pl-pick-row .ic { width: 1em; color: var(--pl-muted); }
 
 /* ---- the Help panel -------------------------------------------------------------------------------- */
 .pl-help { position: absolute; inset: 0; overflow: auto; padding: 14px 18px 30px; font-size: 13.5px; line-height: 1.5; }
@@ -742,16 +686,7 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 .pl-help canvas.pl-doc-fig { display: block; border: 1px solid var(--pl-border); border-radius: var(--radius-sm); }
 
 /* ---- narrow windows and phones --------------------------------------------------------------------- */
-@media (max-width: 900px) {
-  .pl { --pl-side-w: 190px; --pl-right-w: 230px; }
-}
 @media (max-width: 760px) {
-  .pl-main, .pl-main.no-left, .pl-main.no-right, .pl-main.no-left.no-right { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; overflow: auto; }
-  .pl-main > .pl-sash { display: none; }
-  .pl-left, .pl-right { display: none; }
-  .pl-main.show-files .pl-left { display: grid; height: 60dvh; }
-  .pl-main.show-vars .pl-right { display: grid; height: 60dvh; }
-  .pl-center { min-height: calc(100dvh - var(--header-height) - var(--footer-height) - 160px); }
   .pl-strip { min-height: 0; }
   .pl-big { min-width: 44px; }
   .pl-big span { display: none; }
@@ -761,7 +696,7 @@ body:has(.pl) .content { padding: 0; max-width: none; height: calc(100dvh - var(
 }
 @media print {
   html:has(.pl) { overflow: visible; }
-  .pl-tabs, .pl-strip, .pl-address, .pl-status, .pl-left, .pl-right { display: none !important; }
+  .pl-tabs, .pl-strip, .pl-address, .pl-status { display: none !important; }
 }
 
 /* ---- the components of apps (uifigure and its kin) ---------------------------------------------- */

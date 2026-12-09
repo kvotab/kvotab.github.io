@@ -22,6 +22,7 @@
 (function (root) {
   'use strict';
   const PL = root.PL || (root.PL = {});
+  const U = PL.util;
 
   const TAU = 2 * Math.PI;
   const mul = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3],
@@ -43,7 +44,7 @@
     g.fillStyle = s;
     const v = g.fillStyle;
     let c;
-    if (v[0] === '#') c = [1, 3, 5].map((i) => parseInt(v.slice(i, i + 2), 16) / 255).concat(1);
+    if (v[0] === '#') c = U.rgbOf(v).concat(1);
     else {
       const p = (v.match(/\(([^)]*)\)/) || [0, '0,0,0,0'])[1].split(',').map(Number);
       c = [p[0] / 255, p[1] / 255, p[2] / 255, p.length > 3 ? p[3] : 1];
@@ -271,11 +272,6 @@
     for (const p of parts) { out.set(p, k); k += p.length; }
     return out;
   };
-  function base64(u8) {
-    let s = '';
-    for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
-    return btoa(s);
-  }
   /* zlib-wrapped deflate (what PDF and PostScript call FlateDecode); null where the browser has none. */
   async function deflate(u8) {
     if (typeof CompressionStream !== 'function') return null;
@@ -380,8 +376,7 @@
   /* ---- SVG ------------------------------------------------------------------------------ */
   const xmlText = (s) => String(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '')
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const hex2 = (v) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0');
-  const svgColor = (c) => `#${hex2(c[0])}${hex2(c[1])}${hex2(c[2])}`;
+  const svgColor = (c) => U.hexOf(c.slice(0, 3));
   const svgPath = (path) => path.map((g) => (g[0] === 'Z' ? 'Z' : g[0] + g.slice(1).map((v) => num(v)).join(' '))).join('');
 
   function toSVG(rec, unit, title) {
@@ -434,8 +429,10 @@
       + body.join('\n') + '\n</svg>\n';
   }
 
-  /* ---- PDF ------------------------------------------------------------------------------ */
-  const pdfPath = (path) => {
+  /* ---- PDF and EPS alike ---------------------------------------------------------------- */
+  /* A path as m, l, c and h (PDF's operators, and the EPS prologue's names for moveto, lineto, curveto and
+     closepath); nothing for a path that draws nothing. */
+  const pathOps = (path) => {
     let s = '';
     let drawn = false;
     for (const g of path) {
@@ -446,6 +443,10 @@
     }
     return drawn ? s : '';
   };
+  // a line's caps and joins, as both number them
+  const CAP = { butt: 0, round: 1, square: 2 }, JOIN = { miter: 0, round: 1, bevel: 2 };
+
+  /* ---- PDF ------------------------------------------------------------------------------ */
   const hexBytes = (bytes) => bytes.map((b) => b.toString(16).padStart(2, '0')).join('');
   /* A PDF text string: plain ASCII as such, anything else as UTF-16. */
   function pdfString(s) {
@@ -486,17 +487,16 @@
       return `/Pattern ${stroke ? 'CS' : 'cs'} /${name} ${stroke ? 'SCN' : 'scn'}`;
     };
     const alphaOf = (p) => (p.color ? p.color[3] : p.stops[0][1][3]);
-    const CAP = { butt: 0, round: 1, square: 2 }, JOIN = { miter: 0, round: 1, bevel: 2 };
 
     const out = [`q ${B.map((v) => num(v, 6)).join(' ')} cm`];
     let depth = 0;
     for (const o of rec.ops) {
-      if (o.op === 'save') { out.push('q'); depth++; } else if (o.op === 'restore') { if (depth > 0) { out.push('Q'); depth--; } } else if (o.op === 'clip') out.push(`${pdfPath(o.path) || '0 0 m 0 0 l h '}W${o.evenodd ? '*' : ''} n`);
+      if (o.op === 'save') { out.push('q'); depth++; } else if (o.op === 'restore') { if (depth > 0) { out.push('Q'); depth--; } } else if (o.op === 'clip') out.push(`${pathOps(o.path) || '0 0 m 0 0 l h '}W${o.evenodd ? '*' : ''} n`);
       else if (o.op === 'fill') {
-        const p = pdfPath(o.path);
+        const p = pathOps(o.path);
         if (p) out.push(withAlpha(alphaOf(o.paint), `${paintOp(o.paint, false)} ${p}f${o.evenodd ? '*' : ''}`));
       } else if (o.op === 'stroke') {
-        const p = pdfPath(o.path);
+        const p = pathOps(o.path);
         if (p) {
           out.push(withAlpha(alphaOf(o.paint), `${paintOp(o.paint, true)} ${num(o.width, 3)} w ${CAP[o.cap] ?? 0} J ${JOIN[o.join] ?? 0} j ${num(o.miter)} M`
             + ` [${o.dash.map((v) => num(v, 3)).join(' ')}] ${num(o.dashOffset, 3)} d ${p}S`));
@@ -564,17 +564,6 @@
   }
 
   /* ---- EPS ------------------------------------------------------------------------------ */
-  const psPath = (path) => {
-    let s = '';
-    let drawn = false;
-    for (const g of path) {
-      if (g[0] === 'M') s += `${num(g[1])} ${num(g[2])} m `;
-      else if (g[0] === 'L') { s += `${num(g[1])} ${num(g[2])} l `; drawn = true; }
-      else if (g[0] === 'C') { s += `${g.slice(1).map((v) => num(v)).join(' ')} c `; drawn = true; }
-      else s += 'h ';
-    }
-    return drawn ? s : '';
-  };
   const psString = (bytes) => `(${bytes.map((b) => (b === 0x28 || b === 0x29 || b === 0x5c ? `\\${String.fromCharCode(b)}`
     : b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : `\\${b.toString(8).padStart(3, '0')}`)).join('')})`;
   /* A line of PostScript broken at spaces outside strings, so that no line is
@@ -653,7 +642,6 @@
     const k = 0.75 / unit;
     const PW = rec.width * 0.75, PH = rec.height * 0.75;
     const fonts = new Set();
-    const CAP = { butt: 0, round: 1, square: 2 }, JOIN = { miter: 0, round: 1, bevel: 2 };
     const rgb = (c) => overWhite(c).map((v) => num(v, 4)).join(' ');
     const shading = (p) => `<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [${p.grad.map((v) => num(v)).join(' ')}]`
       + ` /Function ${gradientFunction(p.stops, overWhite)} /Extend [true true] >> shfill`;
@@ -662,14 +650,14 @@
     const out = [];
     let depth = 0;
     for (const o of rec.ops) {
-      if (o.op === 'save') { out.push('gsave'); depth++; } else if (o.op === 'restore') { if (depth > 0) { out.push('grestore'); depth--; } } else if (o.op === 'clip') out.push(`newpath ${psPath(o.path) || '0 0 m 0 0 l h '}${o.evenodd ? 'eoclip' : 'clip'} newpath`);
+      if (o.op === 'save') { out.push('gsave'); depth++; } else if (o.op === 'restore') { if (depth > 0) { out.push('grestore'); depth--; } } else if (o.op === 'clip') out.push(`newpath ${pathOps(o.path) || '0 0 m 0 0 l h '}${o.evenodd ? 'eoclip' : 'clip'} newpath`);
       else if (o.op === 'fill') {
-        const p = psPath(o.path);
+        const p = pathOps(o.path);
         if (!p) continue;
         if (o.paint.color) out.push(`${rgb(o.paint.color)} setrgbcolor newpath ${p}${o.evenodd ? 'eofill' : 'fill'}`);
         else out.push(`gsave newpath ${p}${o.evenodd ? 'eoclip' : 'clip'} newpath ${shading(o.paint)} grestore`);
       } else if (o.op === 'stroke') {
-        const p = psPath(o.path);
+        const p = pathOps(o.path);
         if (!p) continue;
         if (o.paint.color) out.push(`${rgb(o.paint.color)} setrgbcolor ${lineState(o)} newpath ${p}stroke`);
         else out.push(`gsave ${lineState(o)} newpath ${p}strokepath clip newpath ${shading(o.paint)} grestore`);
@@ -776,6 +764,5 @@
     raster(format, canvas, dpi) {
       return format === 'bmp' ? toBMP(canvas, dpi) : toTIFF(canvas, dpi);
     },
-    base64,
   };
 })(window);

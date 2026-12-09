@@ -42,7 +42,7 @@
 .pl-dk-tabs .pl-tooltab .t { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase; }
 .pl-dk-tabs .pl-figtab .pl-tabicon { width: 13px; height: 13px; flex: none; color: var(--pl-muted); margin-right: -2px; }
 .pl-figwin.is-docked .pl-figtools .gap ~ .pl-iconbtn:nth-last-child(2) { margin-left: 8px; }
-.pl-split-many .pl-dk-group.is-focused .pl-edtab.is-active, .pl-dk-split .pl-dk-group.is-focused .pl-edtab.is-active { box-shadow: inset 0 2px 0 var(--accent-line); }
+.pl-dk-split .pl-dk-group.is-focused .pl-edtab.is-active { box-shadow: inset 0 2px 0 var(--accent-line); }
 
 /* The bar between two parts: a line, with room either side to take hold of. */
 .pl-dk-sash { flex: none; position: relative; z-index: 7; touch-action: none; }

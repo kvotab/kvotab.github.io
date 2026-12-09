@@ -15,12 +15,43 @@
 (function (root) {
   'use strict';
   const PL = root.PL || (root.PL = {});
-  const { el, icon, Emitter } = PL;
   const U = PL.util;
+  const { el, icon, Emitter } = U;
 
   const HOME = '/home/user';
-  const SCRIPT_TEMPLATE = '';
   const FUNCTION_TEMPLATE = (name) => `function output = ${name}(input)\n%${name.toUpperCase()}  One line about what ${name} does.\n%   output = ${name}(input) says more.\n\noutput = input;\nend\n`;
+
+  /* A toolstrip button: big (its icon over its label) or small (beside it). */
+  function stripBtn(cls, name, label, title, fn, iconCls) {
+    const b = el('button', { class: cls, type: 'button', title: title || label }, icon(name, iconCls), el('span', null, label));
+    b.addEventListener('click', (ev) => fn(b, ev));
+    return b;
+  }
+  const big = (...a) => stripBtn('pl-big', ...a);
+  const small = (...a) => stripBtn('pl-small', ...a);
+
+  /* A tab's button, as the desktop's tabs all have it: its title and a × (a middle click is the × too); a
+     click shows the tab, a right-click opens its menu. o: { cls, tip, closeTip, iconName, show, close, menu }. */
+  function tabButton(title, o) {
+    const x = el('button', { class: 'x', type: 'button', title: o.closeTip, 'aria-label': `Close ${title}` }, '×');
+    x.addEventListener('click', (ev) => { ev.stopPropagation(); o.close(); });
+    const btn = el('div', { class: o.cls ? `pl-edtab ${o.cls}` : 'pl-edtab', role: 'tab', tabindex: '0', title: o.tip || title },
+      o.iconName ? icon(o.iconName, 'pl-tabicon') : null, el('span', { class: 't' }, title), x);
+    btn.addEventListener('click', () => o.show());
+    btn.addEventListener('auxclick', (ev) => { if (ev.button === 1) o.close(); });
+    btn.addEventListener('contextmenu', (ev) => { ev.preventDefault(); o.menu(ev); });
+    return btn;
+  }
+
+  /* Files picked from the computer through a file input of the moment (gone again when they are, or when
+     the picking is given up). */
+  function pickFiles(attrs, fn) {
+    const input = el('input', Object.assign({ type: 'file', style: { display: 'none' } }, attrs));
+    input.addEventListener('change', () => { const files = [...input.files]; input.remove(); fn(files); });
+    input.addEventListener('cancel', () => input.remove());
+    document.body.append(input);
+    input.click();
+  }
 
   /* ---- the plot gallery (PLOTS tab) ------------------------------------------------- */
   class PlotGallery {
@@ -80,14 +111,8 @@
       this.key = key;
       this.title = title;
       this.view = el('div', { class: 'pl-edview' });
-      this.tab = el('div', { class: `pl-edtab${kind === 'var' ? ' is-var' : ''}`, role: 'tab', tabindex: '0', title: key },
-        el('span', { class: 't' }, title));
-      const x = el('button', { class: 'x', type: 'button', title: 'Close', 'aria-label': `Close ${title}` }, '×');
-      x.addEventListener('click', (ev) => { ev.stopPropagation(); app.closeDoc(this); });
-      this.tab.append(x);
-      this.tab.addEventListener('click', () => app.showDoc(this));
-      this.tab.addEventListener('auxclick', (ev) => { if (ev.button === 1) app.closeDoc(this); });
-      this.tab.addEventListener('contextmenu', (ev) => { ev.preventDefault(); app.tabMenu(this, ev); });
+      this.tab = tabButton(title, { cls: kind === 'var' ? 'is-var' : '', tip: key, closeTip: 'Close',
+        show: () => app.showDoc(this), close: () => app.closeDoc(this), menu: (ev) => app.tabMenu(this, ev) });
       this.dirty = false;
     }
 
@@ -109,6 +134,8 @@
     }
 
     setTitle(t) { this.title = t; this.tab.querySelector('.t').textContent = t; }
+    // a file's new path (Save As, a rename)
+    setKey(path) { this.key = path; this.setTitle(U.basename(path)); this.tab.title = path; }
     setDirty(d) { this.dirty = d; this.tab.classList.toggle('is-dirty', d); }
   }
 
@@ -157,21 +184,21 @@
         this.tabsEl.append(t);
       }
       const themeBtn = el('button', { class: 'pl-iconbtn theme-toggle pl-fullonly', type: 'button', 'data-on-click': 'kvot:toggleTheme', title: 'Switch theme' }, document.documentElement.dataset.theme === 'dark' ? '☀️' : '🌙');
-      this.fullBtn = el('button', { class: 'pl-iconbtn', type: 'button', title: 'Full window (no site header and footer)', 'aria-pressed': String(document.documentElement.classList.contains('pl-full')) }, icon('full'));
-      this.fullBtn.addEventListener('click', () => this.toggleFull());
+      this.fullBtn = U.iconBtn('full', 'Full window (no site header and footer)', () => this.toggleFull(),
+        { pressed: document.documentElement.classList.contains('pl-full') });
       this.tabsEl.append(el('div', { class: 'pl-tabs-end' }, themeBtn, this.fullBtn));
       this.strips = { home: this.buildHome(), plots: this.buildPlots(), editor: this.buildEditorStrip() };
 
       // address bar
-      this.btnBack = this.iconBtn('back', 'Back', () => this.goBack());
-      this.btnFwd = this.iconBtn('fwd', 'Forward', () => this.goFwd());
-      this.btnUp = this.iconBtn('up', 'Up one folder', () => this.cd(U.dirname(this.cwd)));
+      this.btnBack = U.iconBtn('back', 'Back', () => this.goBack());
+      this.btnFwd = U.iconBtn('fwd', 'Forward', () => this.goFwd());
+      this.btnUp = U.iconBtn('up', 'Up one folder', () => this.cd(U.dirname(this.cwd)));
       this.crumbs = el('div', { class: 'pl-crumbs', title: 'The current folder (click to type a path)' });
       this.crumbs.addEventListener('dblclick', () => this.editPath());
       this.crumbs.addEventListener('click', (ev) => { if (ev.target === this.crumbs) this.editPath(); });
-      const browse = this.iconBtn('browse', 'Browse for a folder', () => this.editPath());
+      const browse = U.iconBtn('browse', 'Browse for a folder', () => this.editPath());
       this.address = el('div', { class: 'pl-address' }, this.btnBack, this.btnFwd, this.btnUp, browse, this.crumbs,
-        this.iconBtn('refresh', 'Refresh the Current Folder', () => this.folder.refresh()));
+        U.iconBtn('refresh', 'Refresh the Current Folder', () => this.folder.refresh()));
 
       // panels
       this.folder = new PL.FolderPanel(this);
@@ -183,7 +210,7 @@
       // a window's actions (its tab's menu, and the ⋮ of its group)
       const panel = (key, title, body, menu) => {
         const head = el('div', { class: 'pl-panel-head' }, el('span', { class: 'pl-ptitle' }, title));
-        if (menu) head.append(this.iconBtn('more', `${title} actions`, (b, ev) => U.menu(ev.clientX, ev.clientY, menu())));
+        if (menu) head.append(U.iconBtn('more', `${title} actions`, (b, ev) => U.menu(ev.clientX, ev.clientY, menu())));
         const p = el('section', { class: `pl-panel pl-p-${key}`, 'aria-label': title }, head, el('div', { class: 'pl-panel-body' }, body));
         p._menu = menu || null;
         return p;
@@ -195,19 +222,14 @@
         { label: 'Copy all', action: () => navigator.clipboard?.writeText(this.cmd.out.textContent) },
         { label: 'Stop the program', kbd: 'Ctrl+C', disabled: !PL.engine.busy, action: () => this.interrupt() },
         { label: 'Restart Python…', action: () => this.restartEngine() },
-        ...(this.isPhone() ? ['-',
+        ...(U.isPhone() ? ['-',
           { label: 'Current Folder', checked: this.toolShown('folder'), action: () => this.togglePanel('left') },
           { label: 'Workspace and Command History', checked: this.toolShown('ws'), action: () => this.togglePanel('right') }] : []),
       ]);
       this.pCmd.querySelector('.pl-panel-body').style.overflow = 'hidden';
-      this.pWs = panel('ws', 'Workspace', this.ws.el, () => [
-        { label: 'New variable…', action: () => this.newVariable() },
-        { label: 'Save workspace…', action: () => this.saveWorkspace() },
-        { label: 'Load MAT-file…', action: () => this.importData() },
-        { label: 'Clear workspace', action: () => this.runCommand('clear') },
-      ]);
+      this.pWs = panel('ws', 'Workspace', this.ws.el, () => this.ws.menuItems());
       this.pHist = panel('hist', 'Command History', this.histPanel.el, () => [
-        { label: 'Clear Command History…', action: async () => { if (await U.confirm('Clear Command History', 'Remove every command from the history?', 'Clear')) this.history.clear(); } },
+        { label: 'Clear Command History…', action: () => this.histPanel.askClear() },
       ]);
 
       // the windows: tabs in groups, the groups in splits (pylab-dock.js)
@@ -239,35 +261,18 @@
       this.figures.on('retitle', (w) => { const tb = this.figTabs.get(w.id); if (tb) tb.setTitle(w.title.textContent); });
       r.replaceChildren(this.tabsEl, this.stripEl, this.address, this.main, this.status, this.figLayer);
       this.wireDrops();
-      this.figLayer.style.top = '0';
+      // the code's font size chosen in Preferences
+      const fontSize = U.store.get('fontSize', null);
+      if (fontSize) r.style.setProperty('--pl-mono-size', `${fontSize}px`);
       this.restoreLayout();
       // at phone width the groups stack and the side windows wait to be asked for; wider, the saved layout comes back
-      window.matchMedia('(max-width: 760px)').addEventListener('change', (ev) => {
+      window.matchMedia(U.PHONE).addEventListener('change', (ev) => {
         if (ev.matches) this.phoneLayout();
         else this.restoreLayout();
       });
       this.showStrip('home');
       this.renderCrumbs();
-      this.renderEdTabs();
       this.cmd.write('PyLAB: programs in the MATLAB language, compiled to Python and run in this tab.\nType help for an overview, or open the examples folder.\n\n', 'info');
-    }
-
-    iconBtn(name, title, fn) {
-      const b = el('button', { class: 'pl-iconbtn', type: 'button', title, 'aria-label': title }, icon(name));
-      b.addEventListener('click', (ev) => fn(b, ev));
-      return b;
-    }
-
-    big(name, label, title, fn, cls) {
-      const b = el('button', { class: 'pl-big', type: 'button', title: title || label }, icon(name, cls), el('span', null, label));
-      b.addEventListener('click', (ev) => fn(b, ev));
-      return b;
-    }
-
-    small(name, label, title, fn, cls) {
-      const b = el('button', { class: 'pl-small', type: 'button', title: title || label }, icon(name, cls), el('span', null, label));
-      b.addEventListener('click', (ev) => fn(b, ev));
-      return b;
     }
 
     group(label, ...items) {
@@ -278,28 +283,28 @@
       const k = U.modName;
       return [
         this.group('File',
-          this.big('newscript', 'New Script', `A new script (${k}N)`, () => this.newFile('script')),
+          big('newscript', 'New Script', `A new script (${k}N)`, () => this.newFile('script')),
           el('div', { class: 'pl-col' },
-            this.small('newfunc', 'New Function', 'A new function file', () => this.newFile('function')),
-            this.small('newapp', 'Design App', 'Lay out an app and write its class file (appdesigner)', () => PL.designer && PL.designer.open(null)),
-            this.small('open', 'Open…', `Open a file (${k}O)`, () => this.openDialog()),
-            this.small('upload', 'Upload Files…', 'Copy files from your computer into the current folder', () => this.pickUpload(this.cwd)))),
+            small('newfunc', 'New Function', 'A new function file', () => this.newFile('function')),
+            small('newapp', 'Design App', 'Lay out an app and write its class file (appdesigner)', () => PL.designer && PL.designer.open(null)),
+            small('open', 'Open…', `Open a file (${k}O)`, () => this.openDialog()),
+            small('upload', 'Upload Files…', 'Copy files from your computer into the current folder', () => this.pickUpload(this.cwd)))),
         this.group('Variable',
           el('div', { class: 'pl-col' },
-            this.small('import', 'Load MAT-File…', 'Load the variables of a MAT-file (from your computer)', () => this.importData()),
-            this.small('savews', 'Save Workspace…', 'Save the workspace as a MAT-file', () => this.saveWorkspace()),
-            this.small('variable', 'Open Variable…', 'Open a variable as a table', () => this.openVariableAsk())),
+            small('import', 'Load MAT-File…', 'Load the variables of a MAT-file (from your computer)', () => this.importData()),
+            small('savews', 'Save Workspace…', 'Save the workspace as a MAT-file', () => this.saveWorkspace()),
+            small('variable', 'Open Variable…', 'Open a variable as a table', () => this.openVariableAsk())),
           el('div', { class: 'pl-col' },
-            this.small('clearws', 'Clear Workspace', 'Remove every variable (clear)', () => this.runCommand('clear')),
-            this.small('clear', 'Clear Commands', 'Empty the Command Window (clc)', () => this.cmd.clear()))),
+            small('clearws', 'Clear Workspace', 'Remove every variable (clear)', () => this.runCommand('clear')),
+            small('clear', 'Clear Commands', 'Empty the Command Window (clc)', () => this.cmd.clear()))),
         this.group('Environment',
-          this.big('layout', 'Layout', 'Show, hide and arrange the windows', (b) => this.layoutMenu(b)),
-          this.big('prefs', 'Preferences', 'Number format and fonts', () => this.preferences())),
+          big('layout', 'Layout', 'Show, hide and arrange the windows', (b) => this.layoutMenu(b)),
+          big('prefs', 'Preferences', 'Number format and fonts', () => this.preferences())),
         this.group('Resources',
-          this.big('help', 'Help', 'How the desktop works, and every function', () => this.openHelp()),
+          big('help', 'Help', 'How the desktop works, and every function', () => this.openHelp()),
           el('div', { class: 'pl-col' },
-            this.small('examples', 'Examples', 'Go to the examples folder', () => this.cd(`${HOME}/examples`)),
-            this.small('python', 'Python Engine', 'What runs the programs', () => this.engineInfo()))),
+            small('examples', 'Examples', 'Go to the examples folder', () => this.cd(`${HOME}/examples`)),
+            small('python', 'Python Engine', 'What runs the programs', () => this.engineInfo()))),
       ];
     }
 
@@ -309,46 +314,46 @@
 
     buildEditorStrip() {
       const k = U.modName;
-      this.runBtn = this.big('run', 'Run', 'Run the file (F5)', () => this.runCurrent(), 'pl-ic-run');
-      this.runSecBtn = this.big('runsec', 'Run Section', `Run the section under the cursor (${k}Enter)`, () => this.runSection(false), 'pl-ic-run');
-      this.runAdvBtn = this.small('runadv', 'Run and Advance', 'Run the section, then go to the next', () => this.runSection(true), 'pl-ic-run');
-      this.runSelBtn = this.small('runsel', 'Run Selection', 'Run the selected lines (F9)', () => this.runSelection(), 'pl-ic-run');
-      this.pauseBtn = this.small('pause', 'Pause', 'Stop at the next line and debug', () => this.pauseRun());
-      this.stepBtn = this.big('step', 'Step', 'Run the next line (F10)', () => this.dbg('step'));
-      this.stepInBtn = this.small('stepin', 'Step In', 'Into the function on this line (F11)', () => this.dbg('stepin'));
-      this.stepOutBtn = this.small('stepout', 'Step Out', 'Run to the end of this function (Shift+F11)', () => this.dbg('stepout'));
-      this.contBtn = this.big('cont', 'Continue', 'Run to the next breakpoint (F5)', () => this.dbg('continue'), 'pl-ic-run');
-      this.quitBtn = this.big('quitdbg', 'Quit Debugging', 'Stop the program (Shift+F5)', () => this.dbg('quit'), 'pl-ic-stop');
+      this.runBtn = big('run', 'Run', 'Run the file (F5)', () => this.runCurrent(), 'pl-ic-run');
+      this.runSecBtn = big('runsec', 'Run Section', `Run the section under the cursor (${k}Enter)`, () => this.runSection(false), 'pl-ic-run');
+      this.runAdvBtn = small('runadv', 'Run and Advance', 'Run the section, then go to the next', () => this.runSection(true), 'pl-ic-run');
+      this.runSelBtn = small('runsel', 'Run Selection', 'Run the selected lines (F9)', () => this.runSelection(), 'pl-ic-run');
+      this.pauseBtn = small('pause', 'Pause', 'Stop at the next line and debug', () => this.pauseRun());
+      this.stepBtn = big('step', 'Step', 'Run the next line (F10)', () => this.dbg('step'));
+      this.stepInBtn = small('stepin', 'Step In', 'Into the function on this line (F11)', () => this.dbg('stepin'));
+      this.stepOutBtn = small('stepout', 'Step Out', 'Run to the end of this function (Shift+F11)', () => this.dbg('stepout'));
+      this.contBtn = big('cont', 'Continue', 'Run to the next breakpoint (F5)', () => this.dbg('continue'), 'pl-ic-run');
+      this.quitBtn = big('quitdbg', 'Quit Debugging', 'Stop the program (Shift+F5)', () => this.dbg('quit'), 'pl-ic-stop');
       this.runGroup = this.group('Run', this.runBtn, this.runSecBtn, el('div', { class: 'pl-col' }, this.runAdvBtn, this.runSelBtn, this.pauseBtn));
       this.debugGroup = this.group('Debug', this.stepBtn, el('div', { class: 'pl-col' }, this.stepInBtn, this.stepOutBtn), this.contBtn, this.quitBtn);
       return [
         this.group('File',
-          this.big('save', 'Save', `Save (${k}S)`, () => this.save()),
+          big('save', 'Save', `Save (${k}S)`, () => this.save()),
           el('div', { class: 'pl-col' },
-            this.small('saveas', 'Save As…', 'Save under another name', () => this.saveAs()),
-            this.small('download', 'Download', 'Download the file to your computer', () => this.current && this.current.kind === 'file' && this.downloadFile(this.current.key)),
-            this.small('newscript', 'New', 'A new script', () => this.newFile('script')))),
+            small('saveas', 'Save As…', 'Save under another name', () => this.saveAs()),
+            small('download', 'Download', 'Download the file to your computer', () => this.current && this.current.kind === 'file' && this.downloadFile(this.current.key)),
+            small('newscript', 'New', 'A new script', () => this.newFile('script')))),
         this.group('Navigate',
           el('div', { class: 'pl-col' },
-            this.small('find', 'Find', `Find and replace (${k}F)`, () => this.withEditor((e) => e.find())),
-            this.small('goto', 'Go To…', `Go to a line (${k}G)`, () => this.withEditor((e) => e.askLine())))),
+            small('find', 'Find', `Find and replace (${k}F)`, () => this.withEditor((e) => e.find())),
+            small('goto', 'Go To…', `Go to a line (${k}G)`, () => this.withEditor((e) => e.askLine())))),
         this.group('Edit',
           el('div', { class: 'pl-col' },
-            this.small('comment', 'Comment', `Comment the lines out (${k}/)`, () => this.withEditor((e) => e.commentLines(true))),
-            this.small('comment', 'Uncomment', 'Take the comment marks away', () => this.withEditor((e) => e.commentLines(false))),
-            this.small('indent', 'Smart Indent', `Indent by the blocks (${k}I)`, () => this.withEditor((e) => e.smartIndent())))),
+            small('comment', 'Comment', `Comment the lines out (${k}/)`, () => this.withEditor((e) => e.commentLines(true))),
+            small('comment', 'Uncomment', 'Take the comment marks away', () => this.withEditor((e) => e.commentLines(false))),
+            small('indent', 'Smart Indent', `Indent by the blocks (${k}I)`, () => this.withEditor((e) => e.smartIndent())))),
         this.group('Breakpoints',
           el('div', { class: 'pl-col' },
-            this.small('bp', 'Set/Clear', 'A breakpoint on the cursor line (F12)', () => this.toggleBreakpointHere()),
-            this.small('bpoff', 'Enable/Disable', 'Turn the breakpoint on the cursor line off, keeping it, or on again', () => this.withBreakpointHere((d, ln) => this.enableBreakpoint(d, ln))),
-            this.small('bpcond', 'Set Condition', 'Stop at the cursor line only when an expression is true', () => this.withBreakpointHere((d, ln) => this.breakpointCondition(d, ln))),
-            this.small('bpclear', 'Clear All', 'Remove every breakpoint', () => this.clearAllBreakpoints()))),
+            small('bp', 'Set/Clear', 'A breakpoint on the cursor line (F12)', () => this.withBreakpointHere((d, ln) => this.toggleBreakpoint(d, ln))),
+            small('bpoff', 'Enable/Disable', 'Turn the breakpoint on the cursor line off, keeping it, or on again', () => this.withBreakpointHere((d, ln) => this.enableBreakpoint(d, ln))),
+            small('bpcond', 'Set Condition', 'Stop at the cursor line only when an expression is true', () => this.withBreakpointHere((d, ln) => this.breakpointCondition(d, ln))),
+            small('bpclear', 'Clear All', 'Remove every breakpoint', () => this.clearAllBreakpoints()))),
         this.runGroup,
         this.debugGroup,
         this.group('Python',
-          this.big('python', 'View Python', 'The Python this file compiles to', () => this.viewPython())),
+          big('python', 'View Python', 'The Python this file compiles to', () => this.viewPython())),
         this.group('App',
-          this.designBtn = this.big('newapp', 'Design App', 'Open this app in the app designer (for an app made there)', () => this.current && PL.designer.open(this.current.key))),
+          this.designBtn = big('newapp', 'Design App', 'Open this app in the app designer (for an app made there)', () => this.current && PL.designer.open(this.current.key))),
       ];
     }
 
@@ -364,12 +369,9 @@
        Details are tabs as the open files, Help, variables and docked
        figures are; Layout shows and hides them, and the layout is kept. */
     toolTab(key, title, view) {
-      const x = el('button', { class: 'x', type: 'button', title: `Close ${title}`, 'aria-label': `Close ${title}` }, '×');
-      const btn = el('div', { class: 'pl-edtab pl-tooltab', role: 'tab', tabindex: '0', title }, el('span', { class: 't' }, title), x);
-      const tab = { id: `tool:${key}`, key, kind: 'tool', title, btn, view, menuItems: view._menu };
-      x.addEventListener('click', (ev) => { ev.stopPropagation(); this.hideTool(key); });
-      btn.addEventListener('click', () => this.showTab(tab));
-      btn.addEventListener('contextmenu', (ev) => { ev.preventDefault(); this.tabMenu(tab, ev); });
+      const tab = { id: `tool:${key}`, key, kind: 'tool', title, view, menuItems: view._menu };
+      tab.btn = tabButton(title, { cls: 'pl-tooltab', closeTip: `Close ${title}`,
+        show: () => this.showTab(tab), close: () => this.hideTool(key), menu: (ev) => this.tabMenu(tab, ev) });
       return tab;
     }
 
@@ -465,7 +467,7 @@
           { split: 'col', sizes: [0.65, 0.35], parts: [{ tabs: ['tool:folder'] }, { tabs: ['tool:details'] }] },
           center,
           { split: 'col', sizes: [0.6, 0.4], parts: [{ tabs: ['tool:ws'] }, { tabs: ['tool:hist'] }] }] },
-        active: docs.length ? 2 : 2,
+        active: 2,      // the first group in the middle: the files, or the Command Window
       };
     }
 
@@ -499,7 +501,7 @@
     }
 
     saveLayout() {
-      if (this.isPhone() || this._restoring) return;
+      if (U.isPhone() || this._restoring) return;
       U.store.set('dock', {
         tree: this.dock.layout((t) => this.tabRef(t)),
         hidden: Object.keys(this.toolTabs).filter((k) => !this.toolTabs[k].group),
@@ -526,7 +528,7 @@
         this.arrangeDefault();
         if (saved && saved.tree) this.arrangeSaved(saved.tree);
       } finally { this._restoring = false; }
-      if (this.isPhone()) this.phoneLayout();
+      if (U.isPhone()) this.phoneLayout();
     }
 
     /* At phone width: one group under another, the Current Folder and the
@@ -555,8 +557,6 @@
       ]);
     }
 
-    isPhone() { return window.matchMedia('(max-width: 760px)').matches; }
-
     /* The left side (Current Folder and Details) or the right (Workspace
        and Command History) shown or hidden together. */
     togglePanel(which) {
@@ -564,7 +564,7 @@
       if (keys.some((k) => this.toolShown(k))) keys.forEach((k) => this.hideTool(k));
       else {
         keys.forEach((k) => this.showTool(k));
-        if (this.isPhone()) this.toolTabs[keys[0]].view.closest('.pl-dk-group').scrollIntoView({ block: 'start' });
+        if (U.isPhone()) this.toolTabs[keys[0]].view.closest('.pl-dk-group').scrollIntoView({ block: 'start' });
       }
     }
 
@@ -613,17 +613,15 @@
       let tb = this.figTabs.get(w.id);
       if (!tb) {
         const title = w.title.textContent || `Figure ${w.fig.number}`;
-        const x = el('button', { class: 'x', type: 'button', title: 'Close the figure', 'aria-label': `Close ${title}` }, '×');
-        const btn = el('div', { class: 'pl-edtab pl-figtab', role: 'tab', tabindex: '0', title }, icon('figure', 'pl-tabicon'), el('span', { class: 't' }, title), x);
-        tb = { id: `fig:${w.id}`, kind: 'figure', title, btn, view: el('div', { class: 'pl-figdock' }), win: w };
+        tb = { id: `fig:${w.id}`, kind: 'figure', title, view: el('div', { class: 'pl-figdock' }), win: w };
+        const btn = tabButton(title, { cls: 'pl-figtab', closeTip: 'Close the figure', iconName: 'figure',
+          show: () => this.showTab(tb), close: () => this.figures.requestClose(w), menu: (ev) => this.tabMenu(tb, ev) });
+        tb.btn = btn;
         tb.menuItems = () => [
           { label: 'Undock', action: () => this.figures.undock(w) },
           { label: 'Close the figure', action: () => this.figures.requestClose(w) },
         ];
         tb.setTitle = (s) => { tb.title = s; btn.title = s; btn.querySelector('.t').textContent = s; };
-        x.addEventListener('click', (ev) => { ev.stopPropagation(); this.figures.requestClose(w); });
-        btn.addEventListener('click', () => this.showTab(tb));
-        btn.addEventListener('contextmenu', (ev) => { ev.preventDefault(); this.tabMenu(tb, ev); });
         this.figTabs.set(w.id, tb);
       }
       tb.view.append(w.el);
@@ -759,7 +757,7 @@
     /* Run code as a command line. opts: silent (no output but errors),
        noHistory, echoed (already shown). */
     async runCommand(code, opts = {}) {
-      if (PL.engine.state !== 'ready') { this.cmd.write('Python is still starting: the command will run when it is ready.\n', 'info'); await new Promise((r) => PL.engine.on('ready', r)); }
+      if (PL.engine.state !== 'ready' && !(await this.whenReady('the command will run'))) { this.cmd.write('Python is not running: restart it, then run the command again.\n', 'err'); return null; }
       if (!opts.echoed && !opts.silent) this.cmd.echo(code);
       if (!opts.noHistory && !opts.silent) this.history.add(code);
       const t = code.trim();
@@ -782,13 +780,18 @@
       }
       if (res) {
         if (!opts.noHistory && !opts.silent) this.history.markLast(res.ok);
-        this.ws.update(res.ws);
-        if (res.cwd !== this.cwd) this.setCwd(res.cwd, true);
-        this.refreshVariableViews();
+        this.afterRun(res);
         // callbacks the run left waiting (a window's SizeChangedFcn when it is first shown) run now
         if (res.pending) this.runCallbacks();
       }
       return res;
+    }
+
+    /* The desktop after a run: the workspace, the current folder and the variables open. */
+    afterRun(res) {
+      this.ws.update(res.ws);
+      if (res.cwd !== this.cwd) this.setCwd(res.cwd, true);
+      this.refreshVariableViews();
     }
 
     interrupt() {
@@ -828,15 +831,13 @@
     }
 
     async pageRequest(req) {
-      if (req.type === 'render') {
+      if (req.type === 'render' || req.type === 'frame') {
+        // a figure as a picture (print, saveas), or an axes' frame (getframe), once it is drawn
         await new Promise((r) => requestAnimationFrame(r));
         let data = null;
-        try { data = await this.figures.render(req.figure, req.format, req.scale || 2); } catch (e) { console.error(e); }
-        PL.engine.reply(req.id, data);
-      } else if (req.type === 'frame') {
-        await new Promise((r) => requestAnimationFrame(r));
-        let data = null;
-        try { data = await this.figures.frame(req.figure, req.axes, req.rect); } catch (e) { console.error(e); }
+        try {
+          data = await (req.type === 'render' ? this.figures.render(req.figure, req.format, req.scale || 2) : this.figures.frame(req.figure, req.axes, req.rect));
+        } catch (e) { console.error(e); }
         PL.engine.reply(req.id, data);
       } else if (req.type === 'drawn') {
         // drawnow: the figures sent before this were drawn as their message came (in order), so the program may go on
@@ -882,11 +883,7 @@
       this._callbacks = true;
       PL.engine.run('', { callbacks: true }).then((res) => {
         this._callbacks = false;
-        if (res) {
-          this.ws.update(res.ws);
-          if (res.cwd !== this.cwd) this.setCwd(res.cwd, true);
-          this.refreshVariableViews();
-        }
+        if (res) this.afterRun(res);
         // what came in while they ran
         if (this._callbacksAgain || (res && res.pending)) { this._callbacksAgain = false; this.runCallbacks(); }
       }).catch(() => { this._callbacks = false; });
@@ -921,10 +918,7 @@
         if (!AC) return;
         const ctx = this.audio || (this.audio = new AC());
         if (ctx.state === 'suspended') ctx.resume();
-        const bin = atob(m.data);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        const all = new Float32Array(bytes.buffer);
+        const all = new Float32Array(U.bytesOf(m.data).buffer);
         const n = all.length / m.channels;
         const len = Math.max(1, Math.round(n * ctx.sampleRate / m.rate));
         const buf = ctx.createBuffer(m.channels, len, ctx.sampleRate);
@@ -1006,10 +1000,7 @@
       const all = new Float32Array(n * rec.channels);
       for (let c = 0; c < rec.channels; c++) { let k = c * n; for (const a of rec.chunks[c]) { all.set(a, k); k += a.length; } }
       if (!stop) { rec.chunks = Array.from({ length: rec.channels }, () => []); }
-      const bytes = new Uint8Array(all.buffer);
-      let bin = '';
-      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-      return { data: btoa(bin), channels: rec.channels, rate: rec.rate };
+      return { data: U.base64Of(new Uint8Array(all.buffer)), channels: rec.channels, rate: rec.rate };
     }
 
     /* ---- the debugger --------------------------------------------------------------------- */
@@ -1111,7 +1102,11 @@
 
     /* A comment, a blank line or an end is never reached: no breakpoint there. */
     noStatement(line) {
-      const msg = `Line ${line} has no statement to stop at: a breakpoint goes where a statement begins.`;
+      this.flashStatus(`Line ${line} has no statement to stop at: a breakpoint goes where a statement begins.`);
+    }
+
+    /* A note in the status bar for five seconds. */
+    flashStatus(msg) {
       this.statusText.textContent = msg;
       setTimeout(() => { if (this.statusText.textContent === msg) this.statusText.textContent = ''; }, 5000);
     }
@@ -1123,11 +1118,16 @@
       const info = this.bpInfo[path] || {};
       for (const k of Object.keys(info)) if (!lines.includes(+k) || (!info[k].cond && info[k].on !== false)) delete info[k];
       if (Object.keys(info).length) this.bpInfo[path] = info; else delete this.bpInfo[path];
+      this.keepBreakpoints(path);
+      PL.engine.call('set_breakpoints', path, JSON.stringify(lines), JSON.stringify(this.bpInfo[path] || {})).catch(() => {});
+    }
+
+    /* The breakpoints to the page's store, and a file's to its Editor when it is open. */
+    keepBreakpoints(path) {
       U.store.set('breakpoints', this.breakpoints);
       U.store.set('breakpointInfo', this.bpInfo);
       const doc = this.docs.find((d) => d.kind === 'file' && d.key === path);
-      if (doc && doc.editor) doc.editor.setBreakpoints(lines, this.bpInfo[path]);
-      PL.engine.call('set_breakpoints', path, JSON.stringify(lines), JSON.stringify(this.bpInfo[path] || {})).catch(() => {});
+      if (doc && doc.editor) doc.editor.setBreakpoints(this.breakpoints[path] || [], this.bpInfo[path]);
     }
 
     /* A condition for the breakpoint at a line, one set there if there is none: the program stops there only when the
@@ -1147,12 +1147,7 @@
     /* The breakpoint at a line turned off (kept, but the program goes past it) or on again; on undefined turns it over. */
     enableBreakpoint(doc, line, on) {
       const path = doc.key;
-      if (!(this.breakpoints[path] || []).includes(line)) {
-        const msg = `Line ${line} has no breakpoint to turn off or on.`;
-        this.statusText.textContent = msg;
-        setTimeout(() => { if (this.statusText.textContent === msg) this.statusText.textContent = ''; }, 5000);
-        return;
-      }
+      if (!(this.breakpoints[path] || []).includes(line)) { this.flashStatus(`Line ${line} has no breakpoint to turn off or on.`); return; }
       const cur = (this.bpInfo[path] || {})[line] || { cond: '', on: true };
       (this.bpInfo[path] || (this.bpInfo[path] = {}))[line] = { cond: cur.cond || '', on: on === undefined ? cur.on === false : !!on };
       this.syncBreakpoints(path);
@@ -1204,15 +1199,7 @@
     breakpointsFromEngine(path, lines, info = {}) {
       if (lines.length) this.breakpoints[path] = [...lines].sort((a, b) => a - b); else delete this.breakpoints[path];
       if (Object.keys(info).length) this.bpInfo[path] = info; else delete this.bpInfo[path];
-      U.store.set('breakpoints', this.breakpoints);
-      U.store.set('breakpointInfo', this.bpInfo);
-      const doc = this.docs.find((d) => d.kind === 'file' && d.key === path);
-      if (doc && doc.editor) doc.editor.setBreakpoints(this.breakpoints[path] || [], this.bpInfo[path]);
-    }
-
-    toggleBreakpointHere() {
-      const d = this.current;
-      if (d && d.kind === 'file') this.toggleBreakpoint(d, d.editor.cursorLine());
+      this.keepBreakpoints(path);
     }
 
     clearAllBreakpoints() {
@@ -1294,7 +1281,7 @@
       let candidate = name;
       while (await exists(candidate)) { n += 1; candidate = `${name}${n}`; }
       const path = U.joinPath(dir, `${candidate}.m`);
-      const text = kind === 'function' ? FUNCTION_TEMPLATE(candidate) : SCRIPT_TEMPLATE;
+      const text = kind === 'function' ? FUNCTION_TEMPLATE(candidate) : '';
       await PL.engine.fs('write', { path, data: text });
       this.folder.refresh();
       const doc = await this.openFile(path);
@@ -1314,42 +1301,11 @@
       this.folder.refresh();
     }
 
+    /* Open: the folders as a program's uigetfile shows them (pylab-ui.js). */
     async openDialog() {
-      let dir = this.cwd;
-      const list = el('div', { style: { maxHeight: '320px', overflow: 'auto', border: '1px solid var(--pl-border)', borderRadius: '3px' } });
-      const pathEl = el('div', { class: 'pl-mono', style: { fontSize: '12px' } });
-      let chosen = null;
-      const show = async (d) => {
-        dir = d;
-        pathEl.textContent = d;
-        const res = await PL.engine.call('list_dir', d);
-        const t = el('table', { class: 'pl-table' });
-        const b = el('tbody');
-        if (d !== '/') {
-          const tr = el('tr', null, el('td', null, el('span', { class: 'pl-name' }, icon('up', 'pl-ficon'), el('span', null, '..'))));
-          tr.addEventListener('dblclick', () => show(U.dirname(d)));
-          b.append(tr);
-        }
-        for (const it of res.items || []) {
-          const tr = el('tr', null, el('td', null, el('span', { class: 'pl-name' }, icon(it.dir ? 'folder' : it.kind === 'mfile' ? 'mfile' : it.kind === 'fig' ? 'figure' : it.kind === 'mat' ? 'matfile' : 'file', 'pl-ficon'), el('span', null, it.name))));
-          tr.addEventListener('click', () => { for (const x of b.children) x.classList.remove('is-sel'); tr.classList.add('is-sel'); chosen = it.dir ? null : U.joinPath(d, it.name); });
-          tr.addEventListener('dblclick', () => { if (it.dir) show(U.joinPath(d, it.name)); else { chosen = U.joinPath(d, it.name); close?.(); } });
-          b.append(tr);
-        }
-        t.append(b);
-        list.replaceChildren(t);
-      };
-      let close = null;
-      await show(dir);
-      const p = U.dialog({
-        title: 'Open',
-        body: [pathEl, list],
-        width: 520,
-        buttons: [{ label: 'Cancel', value: null }, { label: 'Open', primary: true, value: () => chosen }],
-        onOpen: (body) => { close = () => body.closest('.pl-dialog').querySelector('.is-primary').click(); },
-      });
-      const r = await p;
-      if (!r) return;
+      const got = await PL.asks.pickfile(this, { mode: 'open', start: this.cwd, filters: [] });
+      if (!got) return;
+      const r = U.joinPath(got.path, got.names[0]);
       // a figure opens as a figure, a MAT-file loads, a picture shows; the rest goes to the Editor
       const how = this.opens(r);
       const q = U.mstr(r);
@@ -1435,12 +1391,10 @@
       this.updateRunButtons();
     }
 
-    renderEdTabs() { /* the dock shows the tabs */ }
-
+    // the Editor shown (a file's, or the Python of one, which reads only: its text never changes)
     withEditor(fn) {
       const d = this.current;
-      if (d && d.editor && !d.editor.readOnly) fn(d.editor);
-      else if (d && d.editor && d.kind === 'python') fn(d.editor);
+      if (d && d.editor) fn(d.editor);
     }
 
     async save(doc = this.current) {
@@ -1463,9 +1417,7 @@
       const path = name.startsWith('/') ? name : U.joinPath(U.dirname(doc.key), /\.\w+$/.test(name) ? name : `${name}.m`);
       try { await PL.engine.fs('write', { path, data: doc.editor.value }); } catch (e) { U.toast(e.message); return; }
       const old = doc.key;
-      doc.key = path;
-      doc.setTitle(U.basename(path));
-      doc.tab.title = path;
+      doc.setKey(path);
       doc.saved = doc.editor.value;
       doc.setDirty(false);
       this.folder.refresh();
@@ -1475,11 +1427,7 @@
 
     fileRenamed(from, to) {
       for (const d of this.docs) {
-        if (d.kind === 'file' && (d.key === from || d.key.startsWith(`${from}/`))) {
-          d.key = to + d.key.slice(from.length);
-          d.setTitle(U.basename(d.key));
-          d.tab.title = d.key;
-        }
+        if (d.kind === 'file' && (d.key === from || d.key.startsWith(`${from}/`))) d.setKey(to + d.key.slice(from.length));
       }
       if (this.breakpoints[from]) { this.breakpoints[to] = this.breakpoints[from]; delete this.breakpoints[from]; U.store.set('breakpoints', this.breakpoints); }
       if (this.bpInfo[from]) { this.bpInfo[to] = this.bpInfo[from]; delete this.bpInfo[from]; U.store.set('breakpointInfo', this.bpInfo); }
@@ -1510,10 +1458,7 @@
     }
 
     pickUpload(dir) {
-      const input = el('input', { type: 'file', multiple: true, style: { display: 'none' } });
-      input.addEventListener('change', () => { this.upload([...input.files], dir); input.remove(); });
-      document.body.append(input);
-      input.click();
+      pickFiles({ multiple: true }, (files) => this.upload(files, dir));
     }
 
     upload(files, dir) {
@@ -1572,12 +1517,17 @@
       return null;
     }
 
-    /* True once Python is ready (at once if it is), false if it is not running. */
-    whenReady() {
+    /* True once Python is ready (at once if it is), false if it is not running or fails to start; while it
+       starts, the Command Window says what waits ('the files will be copied'). */
+    whenReady(waits) {
       if (PL.engine.state === 'ready') return Promise.resolve(true);
       if (PL.engine.state !== 'loading') return Promise.resolve(false);
-      this.cmd.write('Python is still starting: the files will be copied when it is ready.\n', 'info');
-      return new Promise((resolve) => { const off = PL.engine.on('ready', () => { off(); resolve(true); }); });
+      this.cmd.write(`Python is still starting: ${waits} when it is ready.\n`, 'info');
+      return new Promise((resolve) => {
+        const offs = [];
+        const end = (ok) => { offs.forEach((off) => off()); resolve(ok); };
+        offs.push(PL.engine.on('ready', () => end(true)), PL.engine.on('fatal', () => end(false)));
+      });
     }
 
     /* Files (and folders, as entries) copied into a folder; with open, each
@@ -1614,7 +1564,7 @@
         U.toast(`Not copied: at most ${MAX_COUNT} files and 1 GB at a time (these are ${files.length} files, ${U.fmtBytes(total)}).`, 6000);
         return null;
       }
-      if (!(await this.whenReady())) { U.toast('Python is not running: restart it, then copy the files again.', 5000); return null; }
+      if (!(await this.whenReady('the files will be copied'))) { U.toast('Python is not running: restart it, then copy the files again.', 5000); return null; }
       const exists = (p) => PL.engine.fs('exists', { path: p }).catch(() => false);
       const rename = new Map();
       const clash = [];
@@ -1753,7 +1703,7 @@
           if (exists === 'file') await this.openFile(p);
         }
         // the files back in the groups they were in
-        if (saved && saved.tree && !this.isPhone()) this.arrangeSaved(saved.tree);
+        if (saved && saved.tree && !U.isPhone()) this.arrangeSaved(saved.tree);
       } finally { this._restoring = false; }
       const cur = this.docs.find((d) => d.key === o.current);
       if (cur) this.showDoc(cur);
@@ -1917,10 +1867,7 @@
     }
 
     importData() {
-      const input = el('input', { type: 'file', accept: '.mat,.csv,.txt,.dat', style: { display: 'none' } });
-      input.addEventListener('change', async () => {
-        const f = input.files[0];
-        input.remove();
+      pickFiles({ accept: '.mat,.csv,.txt,.dat' }, async ([f]) => {
         if (!f) return;
         const got = await this.upload([f], this.cwd);
         if (!got || !got.length) return;
@@ -1933,8 +1880,6 @@
           this.runCommand(`${U.isName(v) ? v : 'data'} = readmatrix(${q})`);
         }
       });
-      document.body.append(input);
-      input.click();
     }
 
     complete(text, pos) {

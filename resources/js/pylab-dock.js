@@ -32,12 +32,12 @@
 (function (root) {
   'use strict';
   const PL = root.PL || (root.PL = {});
-  const { el } = PL;
+  const U = PL.util;
+  const { el } = U;
 
   const MIME = 'application/x-pylab-tab';
   const EDGE = 0.26;            // the part of a group's width or height, at an edge, that splits it
   const MIN = 80;               // the smallest a bar makes a part (px)
-  const phone = () => typeof matchMedia === 'function' && matchMedia('(max-width: 760px)').matches;
   const hasTab = (ev) => !!(ev.dataTransfer && [...ev.dataTransfer.types].includes(MIME));
   const inside = (e, ev) => { const r = e.getBoundingClientRect(); return ev.clientX > r.left && ev.clientX < r.right && ev.clientY > r.top && ev.clientY < r.bottom; };
   const unmark = (strip) => strip.querySelectorAll('.drop-before, .drop-after').forEach((b) => b.classList.remove('drop-before', 'drop-after'));
@@ -61,8 +61,7 @@
       this.active = null;          // the tab it shows
       this.parent = null;
       this.strip = el('div', { class: 'pl-dk-tabs', role: 'tablist', 'aria-label': 'Windows' });
-      this.more = el('button', { class: 'pl-iconbtn pl-dk-more', type: 'button', title: 'Actions of this window', 'aria-label': 'Actions of this window' }, PL.icon('more'));
-      this.more.addEventListener('click', (ev) => { if (this.active) dock.app.tabMenu(this.active, ev, this.more); });
+      this.more = U.iconBtn('more', 'Actions of this window', (b, ev) => { if (this.active) dock.app.tabMenu(this.active, ev, b); }, { cls: 'pl-dk-more' });
       this.head = el('div', { class: 'pl-dk-head' }, this.strip, this.more);
       this.overlay = el('div', { class: 'pl-dk-dropzone', hidden: true, 'aria-hidden': 'true' });
       this.empty = el('div', { class: 'pl-dk-empty' }, 'No windows here: open one from Layout on the HOME tab.');
@@ -116,8 +115,7 @@
       this.shelf = el('div', { class: 'pl-dk-shelf', hidden: true });
       const g = this._group();
       this.root = g;
-      this.active = g;
-      g.el.classList.add('is-focused');
+      this._setActive(g);
       host.append(g.el, this.shelf);
       this.dragging = null;
       document.addEventListener('dragend', () => this._clear());
@@ -156,10 +154,15 @@
     // The group in use (a click or focus in it): the app follows its tab.
     focus(g) {
       if (!g || this.active === g) return;
+      this._setActive(g);
+      if (g.active && this.app._activate) this.app._activate(g.active);
+    }
+
+    // the group in use, outlined
+    _setActive(g) {
       if (this.active) this.active.el.classList.remove('is-focused');
       this.active = g;
       g.el.classList.add('is-focused');
-      if (g.active && this.app._activate) this.app._activate(g.active);
     }
 
     /* A view kept in the page but in no group. */
@@ -190,32 +193,37 @@
        under the target. */
     place(tab, target, side, share = 0.5) {
       if (!target) { this.add(tab); return; }
-      if (phone()) side = 'bottom';
+      let g = null;
+      this._keepScroll(() => { g = this._beside(target, side, share); });
+      this.add(tab, { group: g });
+    }
+
+    // A new group beside `target` (under it at phone width), taking `share` of their room.
+    _beside(target, side, share) {
+      if (U.isPhone()) side = 'bottom';
       const dir = side === 'left' || side === 'right' ? 'row' : 'col';
       const before = side === 'left' || side === 'top';
       const g = this._group();
-      this._keepScroll(() => {
-        const p = target.parent;
-        if (p && p.dir === dir) {
-          const k = p.children.indexOf(target);
-          const s = p.sizes[k];
-          p.sizes[k] = s * (1 - share);
-          const at = before ? k : k + 1;
-          p.children.splice(at, 0, g);
-          p.sizes.splice(at, 0, s * share);
-          g.parent = p;
-          p.render();
-        } else {
-          const s = new Split(this, dir);
-          this._replace(target, s);
-          s.children = before ? [g, target] : [target, g];
-          s.sizes = before ? [share, 1 - share] : [1 - share, share];
-          g.parent = s;
-          target.parent = s;
-          s.render();
-        }
-      });
-      this.add(tab, { group: g });
+      const p = target.parent;
+      if (p && p.dir === dir) {
+        const k = p.children.indexOf(target);
+        const s = p.sizes[k];
+        p.sizes[k] = s * (1 - share);
+        const at = before ? k : k + 1;
+        p.children.splice(at, 0, g);
+        p.sizes.splice(at, 0, s * share);
+        g.parent = p;
+        p.render();
+      } else {
+        const s = new Split(this, dir);
+        this._replace(target, s);
+        s.children = before ? [g, target] : [target, g];
+        s.sizes = before ? [share, 1 - share] : [1 - share, share];
+        g.parent = s;
+        target.parent = s;
+        s.render();
+      }
+      return g;
     }
 
     /* The tab shown in its group; focus: that group becomes the one in use. */
@@ -234,11 +242,7 @@
       }
       if (tab.view._moved) { tab.view._moved = false; putScroll(tab.view); }
       tab.btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-      if (focus && this.active !== g) {
-        if (this.active) this.active.el.classList.remove('is-focused');
-        this.active = g;
-        g.el.classList.add('is-focused');
-      }
+      if (focus && this.active !== g) this._setActive(g);
       if (was && this.app._shown) this.app._shown(tab);
     }
 
@@ -297,32 +301,7 @@
     split(tab, target, side) {
       if (!target || !tab.group) return false;
       if (tab.group === target && target.tabs.length === 1) return false;
-      if (phone()) side = 'bottom';
-      const dir = side === 'left' || side === 'right' ? 'row' : 'col';
-      const before = side === 'left' || side === 'top';
-      this._keepScroll(() => {
-        const g = this._group();
-        const p = target.parent;
-        if (p && p.dir === dir) {
-          const k = p.children.indexOf(target);
-          const half = p.sizes[k] / 2;
-          p.sizes[k] = half;
-          const at = before ? k : k + 1;
-          p.children.splice(at, 0, g);
-          p.sizes.splice(at, 0, half);
-          g.parent = p;
-          p.render();
-        } else {
-          const s = new Split(this, dir);
-          this._replace(target, s);
-          s.children = before ? [g, target] : [target, g];
-          s.sizes = [0.5, 0.5];
-          g.parent = s;
-          target.parent = s;
-          s.render();
-        }
-        this._move(tab, g, 0);
-      });
+      this._keepScroll(() => this._move(tab, this._beside(target, side, 0.5), 0));
       this._changed();
       this.app.showTab(tab);
       return true;
@@ -463,7 +442,7 @@
     menuFor(tab) {
       const groups = this.groups, g = tab.group;
       if (!g) return [];
-      const small = phone(), alone = g.tabs.length === 1;
+      const small = U.isPhone(), alone = g.tabs.length === 1;
       const why = small ? 'Not at phone width, where the groups stack' : alone ? 'The only tab of its group: drag another tab beside it instead' : undefined;
       const side = (label, where) => ({ label, disabled: small || alone, title: why, action: () => this.split(tab, g, where) });
       const items = [side('Split Right', 'right'), side('Split Down', 'bottom'), side('Split Left', 'left'), side('Split Up', 'top')];
@@ -548,9 +527,7 @@
       for (const g of this.groups.slice()) if (!g.tabs.length) this._drop(g);
       const act = leaves.find(([, q]) => q.no === Number(saved.active));
       const g = act && act[0].tabs.length ? act[0] : this.groups[0];
-      if (this.active) this.active.el.classList.remove('is-focused');
-      this.active = g;
-      g.el.classList.add('is-focused');
+      this._setActive(g);
       this._changed();
       return g.active;
     }
@@ -604,7 +581,7 @@
     // group), an edge (a new group there), or 'none'
     _zone(g, ev, tab) {
       let z = 'center';
-      if (!phone()) {
+      if (!U.isPhone()) {
         const r = g.views.getBoundingClientRect();
         const fx = (ev.clientX - r.left) / r.width, fy = (ev.clientY - r.top) / r.height;
         const [side, v] = Object.entries({ left: fx, right: 1 - fx, top: fy, bottom: 1 - fy }).sort((a, b) => a[1] - b[1])[0];
@@ -669,5 +646,4 @@
   }
 
   PL.Dock = Dock;
-  PL.dockParts = { Group, Split, MIME };
 })(window);

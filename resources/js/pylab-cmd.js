@@ -17,7 +17,8 @@
 (function (root) {
   'use strict';
   const PL = root.PL || (root.PL = {});
-  const { el, Emitter } = PL;
+  const U = PL.util;
+  const { el, Emitter } = U;
   const MAX_CHARS = 400000;
 
   class CommandWindow extends Emitter {
@@ -38,7 +39,7 @@
       this.histPrefix = '';
       this.draft = '';
       this.chars = 0;
-      this.pendingText = '';
+      this.pendingRuns = [];           // output not drawn yet: [text, kind]
       this._raf = 0;
       // made smaller (the Editor opening above it), it keeps the prompt in view if it was at the end
       this.atEnd = true;
@@ -78,16 +79,14 @@
     /* Output arrives in pieces; it is drawn once per frame. */
     write(text, kind = 'out') {
       if (!text) return;
-      this.pendingRuns = this.pendingRuns || [];
       this.pendingRuns.push([text, kind]);
       if (!this._raf) this._raf = requestAnimationFrame(() => this._flush());
     }
 
     _flush() {
       this._raf = 0;
-      const runs = this.pendingRuns || [];
+      const runs = this.pendingRuns;
       this.pendingRuns = [];
-      const atEnd = this.el.scrollTop + this.el.clientHeight >= this.el.scrollHeight - 30;
       const frag = document.createDocumentFragment();
       for (const [text, kind] of runs) {
         const span = el('span', { class: `o-${kind}` });
@@ -97,7 +96,7 @@
       }
       this.out.append(frag);
       this._trim();
-      if (atEnd || true) this.scrollEnd();
+      this.scrollEnd();
     }
 
     _trim() {
@@ -121,6 +120,13 @@
     }
 
     _flushNow() { if (this._raf) { cancelAnimationFrame(this._raf); this._flush(); } }
+
+    /* A line typed and done with (an answer to input(), a line given up with Ctrl+C), shown as it was. */
+    _echoLine(prompt, text) {
+      this._flushNow();
+      this.out.append(el('span', { class: 'o-echo' }, prompt, text, '\n'));
+      this.chars += prompt.length + text.length + 1;
+    }
 
     clear() {
       cancelAnimationFrame(this._raf);
@@ -168,9 +174,7 @@
       if (this.mode === 'input') {
         this.ta.value = '';
         this._fit();
-        const p = this.prompt.textContent;
-        this._flushNow();
-        this.out.append(el('span', { class: 'o-echo' }, p, code, '\n'));
+        this._echoLine(this.prompt.textContent, code);
         this.emit('reply', code);
         return;
       }
@@ -228,8 +232,8 @@
 
     _key(ev) {
       const ta = this.ta;
-      if (this.completeBox) {
-        if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { ev.preventDefault(); this._moveComplete(ev.key === 'ArrowDown' ? 1 : -1); return; }
+      if (this.completeList) {
+        if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { ev.preventDefault(); this.completeList.move(ev.key === 'ArrowDown' ? 1 : -1); return; }
         if (ev.key === 'Enter' || ev.key === 'Tab') { ev.preventDefault(); this._acceptComplete(); return; }
         if (ev.key === 'Escape') { ev.preventDefault(); this._closeComplete(); return; }
       }
@@ -238,8 +242,7 @@
           ev.preventDefault();
           if (this.busy || this.mode === 'input') this.emit('interrupt');
           else {
-            this._flushNow();
-            this.out.append(el('span', { class: 'o-echo' }, this.prompt.textContent, ta.value, '\n'));
+            this._echoLine(this.prompt.textContent, ta.value);
             ta.value = '';
             this._fit();
           }
@@ -292,9 +295,7 @@
       const word = text.slice(res.start, pos);
       if (res.items.length === 1) { this._applyComplete(res.start, pos, res.items[0].label); return; }
       // the longest common start first
-      const labels = res.items.map((i) => i.label);
-      let common = labels[0];
-      for (const l of labels) { while (!l.startsWith(common)) common = common.slice(0, -1); }
+      const common = U.commonStart(res.items.map((i) => i.label));
       if (common.length > word.length) { this._applyComplete(res.start, pos, common); return; }
       this._openComplete(res.start, pos, res.items);
     }
@@ -307,39 +308,25 @@
 
     _openComplete(start, end, items) {
       this._closeComplete();
-      const box = el('div', { class: 'pl-complete', role: 'listbox' });
-      items.slice(0, 200).forEach((it, i) => {
-        const row = el('div', { role: 'option', class: i === 0 ? 'is-sel' : '' }, el('span', { class: 'k' }, it.kind), el('span', null, it.label));
-        row.addEventListener('mousedown', (ev) => { ev.preventDefault(); this._applyComplete(start, end, it.label); });
-        box.append(row);
-      });
-      document.body.append(box);
+      const list = U.suggest(items.slice(0, 200), (it) => el('div', null, el('span', { class: 'k' }, it.kind), el('span', null, it.label)),
+        (it) => this._applyComplete(start, end, it.label));
+      const box = list.box;
       const r = this.ta.getBoundingClientRect();
       const lineH = parseFloat(getComputedStyle(this.ta).lineHeight) || 18;
       const lines = this.ta.value.slice(0, end).split('\n');
       const top = r.top + (lines.length) * lineH + 2;
       box.style.left = `${Math.min(r.left + 8 * (lines[lines.length - 1].length), window.innerWidth - 260)}px`;
       box.style.top = `${Math.min(top, window.innerHeight - 230)}px`;
-      this.completeBox = box;
-      this.completeAt = { start, end, items, sel: 0 };
-    }
-
-    _moveComplete(d) {
-      const c = this.completeAt;
-      const rows = this.completeBox.children;
-      rows[c.sel].classList.remove('is-sel');
-      c.sel = (c.sel + d + rows.length) % rows.length;
-      rows[c.sel].classList.add('is-sel');
-      rows[c.sel].scrollIntoView({ block: 'nearest' });
+      this.completeList = Object.assign(list, { start, end });
     }
 
     _acceptComplete() {
-      const c = this.completeAt;
-      this._applyComplete(c.start, c.end, c.items[c.sel].label);
+      const c = this.completeList;
+      this._applyComplete(c.start, c.end, c.chosen().label);
     }
 
     _closeComplete() {
-      if (this.completeBox) { this.completeBox.remove(); this.completeBox = null; }
+      if (this.completeList) { this.completeList.close(); this.completeList = null; }
     }
   }
 
@@ -353,31 +340,20 @@
       const b = text.indexOf('\x02', a);
       const c = text.indexOf('\x03', b);
       if (b < 0 || c < 0) { parent.append(text.slice(a)); break; }
-      const target = text.slice(a + 1, b);
-      if (target.startsWith('help:')) {
-        // a function named in help text: a click shows its help
-        const name = target.slice(5);
-        parent.append(el('a', { href: '#', class: 'pl-helplink', 'data-help': name, 'data-run': `help ${name}` }, text.slice(b + 1, c)));
-        i = c + 1;
-        continue;
+      const target = text.slice(a + 1, b), label = text.slice(b + 1, c);
+      const kind = /^(help|props|doc):/.exec(target);
+      if (kind) {
+        // a function named in help text (a click shows its help), an object's display (every property, written
+        // below by the Command Window) or a function's page in the Help panel
+        const arg = target.slice(kind[0].length);
+        const data = kind[1] === 'help' ? { 'data-help': arg, 'data-run': `help ${arg}` } : kind[1] === 'props' ? { 'data-props': arg } : { 'data-run': `doc ${arg}` };
+        parent.append(el('a', { href: '#', class: 'pl-helplink', ...data }, label));
+      } else {
+        // a place in a file: a link to it, where the file has a path
+        const k = target.lastIndexOf(':');
+        const path = target.slice(0, k), line = target.slice(k + 1);
+        parent.append(path === 'command' || !path.startsWith('/') ? label : el('a', { href: '#', 'data-path': path, 'data-line': line }, label));
       }
-      if (target.startsWith('props:')) {
-        // an object's display: every property, written below by the Command Window
-        parent.append(el('a', { href: '#', class: 'pl-helplink', 'data-props': target.slice(6) }, text.slice(b + 1, c)));
-        i = c + 1;
-        continue;
-      }
-      if (target.startsWith('doc:')) {
-        // a function's page in the Help panel
-        parent.append(el('a', { href: '#', class: 'pl-helplink', 'data-run': `doc ${target.slice(4)}` }, text.slice(b + 1, c)));
-        i = c + 1;
-        continue;
-      }
-      const k = target.lastIndexOf(':');
-      const path = target.slice(0, k), line = target.slice(k + 1);
-      const link = el('a', { href: '#', 'data-path': path, 'data-line': line }, text.slice(b + 1, c));
-      if (path === 'command' || !path.startsWith('/')) parent.append(text.slice(b + 1, c));
-      else parent.append(link);
       i = c + 1;
     }
   }
