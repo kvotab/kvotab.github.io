@@ -994,7 +994,7 @@ function solveWithEvents(system, f, solver, grid, y0, opts) {
  * @param {'y'|'X'|'P'} source which row array holds it
  */
 export function describeEntry(layout, entry, kind, source) {
-	const { indexSpace, materialUnits } = layout;
+	const { indexSpace } = layout;
 	const dims = entry.dims ?? [];
 	// A waste package's inventories are in the inventory unit while the
 	// block's own unit is its release's, so the entry may say its own.
@@ -1020,15 +1020,14 @@ export function describeEntry(layout, entry, kind, source) {
 			// Ecolego's auto-managed unit -- `Compartment.getUnit(indices)`
 			// reads the material at the index and returns its unit. So a
 			// compartment on the catalogue of a model that carries stable
-			// carbon reads kgC at that index and Bq at its radionuclides.
-			// An event is the exception: its value is the crossing function,
-			// `first - second`, a difference between two expressions whose
-			// quantity nothing here knows. Falling back for it labelled a
-			// dose-minus-a-limit as becquerels, in the legend, the table and
-			// the CSV -- and, once the editor started showing what a block
-			// comes to at the start, under the boxes as well.
-			unit: unit || (material && kind !== 'trigger'
-				? materialUnits?.get(material) ?? '' : ''),
+			// carbon reads kgC at that index and Bq at its radionuclides
+			// (`unitAt`). An event is the exception: its value is the
+			// crossing function, `first - second`, a difference between two
+			// expressions whose quantity nothing here knows. Falling back for
+			// it labelled a dose-minus-a-limit as becquerels, in the legend,
+			// the table and the CSV -- and, once the editor started showing
+			// what a block comes to at the start, under the boxes as well.
+			unit: kind === 'trigger' ? unit : unitAt(layout, entry, material),
 			source, offset: entry.base + off, ...still(entry.base + off),
 		});
 	}
@@ -1074,6 +1073,22 @@ export function materialDim(layout, dims) {
 		const l = indexSpace.get(d);
 		return !l.mapping && l.rootName === materialRoot;
 	}) ?? null;
+}
+
+/**
+ * What a state, a slot or a parameter is counted in at an index whose
+ * material is `material` (null at an index on none): what its block states,
+ * at every index, and where it states none the unit of the material there --
+ * so in mol where a block states mol, though the model's decay unit is Bq,
+ * and stable carbon in kgC beside C-14 in Bq on a catalogue that carries
+ * both. A waste package's inventories say their own (`entry.unit`), since the
+ * block's unit is its release's. The rule `describeEntry` labels every series
+ * of a run by, for what reads a run's states without its series: the
+ * diagram's holdings and Where it goes (./flows.js), a profile
+ * (./profiles.js) and a scene's arrows (./sceneflows.js).
+ */
+export function unitAt(layout, entry, material) {
+	return (entry.unit ?? entry.block?.unit ?? '') || (material ? layout.materialUnits?.get(material) ?? '' : '');
 }
 
 /**

@@ -27,6 +27,7 @@ import { transportPaths, roleOf } from '../domain/transport.js';
 import { systemOf } from '../domain/systems.js';
 import { ALL_NUCLIDES } from '../domain/scenevalues.js';
 import { nuclideDims, positions } from './flows.js';
+import { unitAt } from './runner.js';
 
 /**
  * The most numbers one reading hands over: a quarter of a gigabyte of them.
@@ -173,6 +174,17 @@ function pathProfile(results, entry, asked) {
 	};
 }
 
+/**
+ * What the run's own series of Begin are in, at the nuclides read (`unitAt`
+ * in ./runner.js): what the compartment states, and where it states none the
+ * unit of each nuclide -- stable carbon in kgC on a catalogue that carries
+ * it. Null where the nuclides added up are in more than one.
+ */
+function chainUnit(layout, first, materials) {
+	const units = new Set(materials.map((material) => unitAt(layout, first, material)));
+	return units.size > 1 ? null : units.values().next().value ?? '';
+}
+
 /** A transport, compartment by compartment. */
 function transportProfile(results, path, asked) {
 	const { project, system, t, y } = results;
@@ -205,9 +217,7 @@ function transportProfile(results, path, asked) {
 		kind: 'transport',
 		nuclide,
 		nuclides: names,
-		// What the run's own series of Begin are in: the unit the run has the
-		// compartment in, which is its own or, where it has none, the model's.
-		unit: first.block?.unit ?? '',
+		unit: chainUnit(layout, first, picked ? picked.map((i) => names[i]) : [null]),
 		along: states.length,
 		release: states.length,
 		layers: 0,

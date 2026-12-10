@@ -69,7 +69,9 @@ export const RAMP_STOPS = ['#e3effe', '#9dc8f7', '#4a97ee', '#1b64be', '#0e3d7e'
  *
  * @param {object} reply  what `heldAndCarried` returns
  * @returns {object} `{family, families, unit, times, held, carried}`, `held`
- *   and `carried` each a Map from a qualified name to its series
+ *   and `carried` each a Map from a qualified name to its series; `unit` ''
+ *   where the blocks have none and null where they are counted in more than
+ *   one
  */
 export function readHoldings(reply) {
 	const held = new Map((reply?.held ?? []).map((e) => [e.name, e.series]));
@@ -81,7 +83,7 @@ export function readHoldings(reply) {
 	return {
 		family: reply?.family ?? null,
 		families,
-		unit: reply?.unit ?? '',
+		unit: reply?.unit === null ? null : reply?.unit ?? '',
 		times,
 		held,
 		carried,

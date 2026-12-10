@@ -33,6 +33,7 @@
 import { UNINDEXED } from '../domain/massbalance.js';
 import { heldCells } from '../domain/farfield.js';
 import { decayTables } from './builder.js';
+import { unitAt } from './runner.js';
 
 /** Where a route ends that is not a compartment of the account. */
 export const OUTSIDE = '(outside)';
@@ -300,14 +301,15 @@ function ratesOf(results, routes) {
  * @param {object} [opts]
  * @param {string|null} [opts.family]  the nuclide; the one with the most
  *   inventory at the start when not given, or the run's only family
- * @returns {object} `{family, families, t, places, links, held}`: `places` a
- *   compartment state each, `{key, label, block, series}`; `links` a route
+ * @returns {object} `{family, families, unit, t, places, links}`: `unit`
+ *   what the places are counted in, '' none and null more than one; `places`
+ *   a compartment state each, `{key, label, block, series}`; `links` a route
  *   each, `{kind, name, from, to, cum}`, where `kind` is 'transfer', 'in',
  *   'out', 'decay', 'ingrowth' or 'other', `from` and `to` a place's key or
  *   `OUTSIDE`, and `cum` the amount carried from the start to each output time
  */
 export function flowAccount(results, { family = null } = {}) {
-	const { project } = results;
+	const { system } = results;
 	const t = results.t;
 	const y = results.y;
 	const T = t.length;
@@ -355,9 +357,6 @@ export function flowAccount(results, { family = null } = {}) {
 		for (let k = 0; k < T; k++) biggest = Math.max(biggest, Math.abs(other[k]));
 		if (biggest > 0) links.push({ kind: 'other', name: 'other', from: OUTSIDE, to: p.key, cum: other });
 	}
-	// The inventory's unit: the model's decay unit for a nuclide, a compartment's
-	// own for the family that is not one.
-	const unit = familyUnit(project, chosen, places, stateByName);
 	// Nor is a place that never held anything and that no route touches.
 	const touched = new Set();
 	for (const l of links) { touched.add(l.from); touched.add(l.to); }
@@ -365,7 +364,9 @@ export function flowAccount(results, { family = null } = {}) {
 	return {
 		family: chosen,
 		families,
-		unit,
+		// What the places shown are counted in; of a family with nothing in
+		// it, what all of them are.
+		unit: familyUnit(system.layout, chosen, kept.length ? kept : places, stateByName),
 		t: Array.from(t),
 		places: kept.map((p) => ({ key: p.key, label: p.label, block: p.block, series: series.get(p.key) })),
 		links,
@@ -373,12 +374,21 @@ export function flowAccount(results, { family = null } = {}) {
 }
 
 /**
- * What a family is counted in: the model's decay unit for a nuclide, a
- * compartment's own for the family that is not one.
+ * What a family is counted in: what its places are, as the run's outputs
+ * count them (`unitAt` in ./runner.js) -- in mol where the blocks state mol,
+ * though the model's decay unit is Bq, and stable carbon in kgC on a catalogue
+ * that carries it. Empty where they have none, and null where they are
+ * counted in more than one, which no one label can say.
  */
-function familyUnit(project, chosen, places, stateByName) {
-	if (chosen !== UNINDEXED) return project.decayUnit ?? '';
-	return stateByName.get(places[0]?.block)?.block?.unit ?? '';
+function familyUnit(layout, chosen, places, stateByName) {
+	const material = chosen === UNINDEXED ? null : chosen;
+	let unit;
+	for (const p of places) {
+		const u = unitAt(layout, stateByName.get(p.block), material);
+		if (unit === undefined) unit = u;
+		else if (u !== unit) return null;
+	}
+	return unit ?? '';
 }
 
 /**
@@ -403,12 +413,14 @@ function familyUnit(project, chosen, places, stateByName) {
  * @param {object} [opts]
  * @param {string|null} [opts.family]  the nuclide; the one with the most
  *   inventory at the start when not given
- * @returns {object} `{family, families, unit, held, carried}`: `held` a block
- *   each, `{name, series}`, and `carried` a transfer or source each, the same,
- *   `name` the qualified name and `series` a value per output time
+ * @returns {object} `{family, families, unit, held, carried}`: `unit` what
+ *   the family's blocks are counted in, '' none and null more than one;
+ *   `held` a block each, `{name, series}`, and `carried` a transfer or source
+ *   each, the same, `name` the qualified name and `series` a value per output
+ *   time, which is the unit per unit of the model's time
  */
 export function heldAndCarried(results, { family = null } = {}) {
-	const { project, system } = results;
+	const { system } = results;
 	const layout = system.layout;
 	const space = layout.indexSpace;
 	const y = results.y;
@@ -468,7 +480,7 @@ export function heldAndCarried(results, { family = null } = {}) {
 	return {
 		family: chosen,
 		families,
-		unit: familyUnit(project, chosen, places, stateByName),
+		unit: familyUnit(layout, chosen, places, stateByName),
 		held: [...held].map(([name, series]) => ({ name, series })),
 		carried: [...carried].filter(([, series]) => moves(series)).map(([name, series]) => ({ name, series })),
 	};

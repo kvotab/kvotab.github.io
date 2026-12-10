@@ -1859,7 +1859,8 @@ export function paintHoldings(host, shown) {
 	}
 	const plan = view.heldPlan;
 	const { k, ramp } = shown;
-	const unit = rateUnit(h.unit, shown.timeUnit);
+	// Blocks counted in more than one unit say their numbers bare: the key says why.
+	const unit = h.unit == null ? '' : rateUnit(h.unit, shown.timeUnit);
 	for (const tile of plan.tiles) {
 		const value = tile.series[k];
 		const tint = tintAt(ramp, positionOn(plan.held, value) ?? 0);

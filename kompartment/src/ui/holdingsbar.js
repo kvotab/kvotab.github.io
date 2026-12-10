@@ -162,7 +162,7 @@ export class HoldingsBar {
 	key(s) {
 		const { held, carried } = s.legend ?? {};
 		const unit = s.holdings.unit;
-		const said = [held?.top, held?.floor, held?.log, carried?.top, carried?.floor, unit, s.timeUnit].join('|');
+		const said = [held?.top, held?.floor, held?.log, carried?.top, carried?.floor, JSON.stringify(unit), s.timeUnit].join('|');
 		if (this.said === said && this.saidRamp === s.ramp) return;
 		this.said = said;
 		this.saidRamp = s.ramp;
@@ -173,9 +173,11 @@ export class HoldingsBar {
 			low.textContent = scale.log ? `≤ ${amountText(scale.floor)}` : '0';
 			top.textContent = amountText(scale.top, u);
 		};
-		write(this.heldKey, this.heldLow, this.heldTop, held, unit);
+		// Blocks counted in more than one unit say their numbers bare, and the
+		// keys say why.
+		write(this.heldKey, this.heldLow, this.heldTop, held, unit ?? 'mixed units');
 		this.swatch.style.setProperty('background-image', gradient);
-		write(this.carriedKey, this.carriedLow, this.carriedTop, carried, rateUnit(unit, s.timeUnit));
+		write(this.carriedKey, this.carriedLow, this.carriedTop, carried, unit == null ? 'mixed units' : rateUnit(unit, s.timeUnit));
 		if (this.lines !== 'weight') this.carriedMark.style.setProperty('background-image', gradient);
 	}
 }

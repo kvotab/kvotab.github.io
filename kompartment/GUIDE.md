@@ -2694,6 +2694,9 @@ it draws the run on show as an account, at the time the slider names:
 
 A line above them says it in a sentence: of so much at the start and so much
 that came in, how much is held, how much has decayed and how much has left.
+The amounts are in the unit of the compartments shown, as the run's series of
+them say it; where those are in more than one, the amounts are written bare and
+the chart and the table say *mixed units*.
 
 **Show** says what a box stands for: each compartment, or the sub-systems at a
 depth — a box per vault of an assessment rather than one per compartment of it
@@ -2763,7 +2766,7 @@ scale are one choice for both views.
 | **The slider** | Goes over the run's output times one by one — by their order, not by the clock, so a run reported densely in its first century is not squeezed into the first hair of the slider. The arrow keys step it, and the time is written beside it. It opens at the last time. |
 | **The nuclide** | The ones the model's compartments are indexed by, the one with the most at the start first, which is also the one shown to begin with. A model whose compartments are not indexed by nuclide has one entry. |
 | **The scale** | **Log**, over three, six, nine or twelve decades below the most, places an amount by its order of magnitude; **Linear** by its share of the most. Six decades to begin with: a release is often a millionth of what the waste holds, which a linear scale draws as nothing. The choice is remembered by this browser. |
-| **held · carried** | The keys: the least and the most the colours and the widths stand for, with their units — the compartments' own for what is held, that per unit of the model's time for what is carried. On a log scale the least is written with ≤: everything at or below it is drawn alike. |
+| **held · carried** | The keys: the least and the most the colours and the widths stand for, with their units — the compartments' own for what is held, as the run's series of them say it, that per unit of the model's time for what is carried. Compartments that state mol are in mol, whatever the model's decay unit, and stable carbon on a catalogue that carries it is in its own kgC. Where the compartments are in more than one unit, the amounts are written bare and the keys say *mixed units*. On a log scale the least is written with ≤: everything at or below it is drawn alike. |
 | **×** | Stops showing the run, as a second press of **Results** does. |
 
 **A colour means the same amount at every time.** Each view's scale runs up to

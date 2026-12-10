@@ -1898,7 +1898,7 @@ where the page takes it.
 
 Kompartment's last run shown on the Build diagram and on the Matrix.
 
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-holdings.py    # expect 49/49
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-holdings.py    # expect 55/55
 
 **Results**, on the bar over the diagram and beside the grid's zoom, shows the
 last run on the model: each block that holds some of one nuclide is filled by
@@ -1935,8 +1935,13 @@ it is out of date and what changed, and a new run clears the line and is shown
 at the same time and nuclide; × puts every block, line and tile back as the
 model has them, on both views; the grid's own Results brings it back for both,
 and the canvas menu's Show ▸ the run, on the diagram puts it away again; a
-reload opens with it put away and the scale remembered; and the page raised
-nothing.
+reload opens with it put away and the scale remembered; two boxes written into
+the model's text, which state mol in a model whose decay unit is Bq, say mol
+on their blocks, their tiles, the transfer's square, both strips' keys and in
+**Where it goes** (its chart's upright axis, its table's column of amounts and
+its first sentence), and with one in mol and the other in the model's Bq the
+amounts are bare and the keys and Where it goes say *mixed units*; and the
+page raised nothing.
 
 Four things about driving it. The nuclide and the scale are chosen by setting
 the list's value and sending its `change`: a list's own menu is the browser's

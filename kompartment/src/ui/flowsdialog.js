@@ -175,7 +175,8 @@ export function openFlowsDialog({ timeUnit = '', unit = '', onFamily, stale = fa
 					.sort((p, q) => peak(q.series) - peak(p.series))
 					.map((p, i) => [p.key, (i % 8) + 1]));
 				const now = accountAt(g, state.k);
-				const u = a.unit ?? unit;
+				// Null where the places are counted in more than one unit.
+				const u = a.unit === undefined ? unit : a.unit;
 				summaryHost.replaceChildren(...summary(now, u));
 				pictureHost.replaceChildren(flowPicture(now, tones));
 				chartHost.replaceChildren(stackChart(g, state.k, timeUnit, u, tones));
@@ -537,7 +538,7 @@ function stackChart(a, k, timeUnit, unit, tone) {
 		class: 'flows-tick-label', x: 12, y: TOP + (H - TOP - B) / 2, 'text-anchor': 'middle',
 		transform: `rotate(-90 12 ${TOP + (H - TOP - B) / 2})`,
 	});
-	yTitle.textContent = unit || 'amount';
+	yTitle.textContent = unit == null ? 'mixed units' : unit || 'amount';
 	g.append(yTitle);
 	// The time shown.
 	const xk = xOf(a.t[k]);
@@ -558,7 +559,7 @@ function routesTable(now, unit) {
 	const table = el('table', { className: 'opt-table flows-routes' });
 	table.append(el('thead', {}, el('tr', {},
 		el('th', {}, 'Route'), el('th', {}, 'From'), el('th', {}, 'To'),
-		el('th', {}, `Carried${unit ? ` (${unit})` : ''}`), el('th', {}, 'Of all'))));
+		el('th', {}, `Carried${unit == null ? ' (mixed units)' : unit ? ` (${unit})` : ''}`), el('th', {}, 'Of all'))));
 	const tb = el('tbody');
 	const name = (r) => (r.kind === 'decay' ? 'decay' : r.kind === 'ingrowth' ? 'ingrowth from its parents'
 		: r.kind === 'other' ? 'not accounted for' : r.name);

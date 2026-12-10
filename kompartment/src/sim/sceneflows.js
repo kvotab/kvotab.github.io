@@ -40,7 +40,7 @@ import { ALL_NUCLIDES } from '../domain/scenevalues.js';
 import {
 	OUTSIDE, nuclideDims, positions, locator,
 } from './flows.js';
-import { materialDim } from './runner.js';
+import { materialDim, unitAt } from './runner.js';
 
 /**
  * The most numbers a reading hands over: arrows times output times. A scene of
@@ -121,15 +121,14 @@ export function sceneFlows(results, { shapes = [], nuclide = null } = {}) {
 		const tuple = dims.length ? space.tupleAt(dims, off - entry.base) : [];
 		const m = dims.findIndex(isNuclide);
 		const family = m >= 0 ? tuple[m] : UNINDEXED;
-		// Counted in what the run's outputs say it holds (`describeEntry` in
+		// Counted in what the run's outputs say it holds (`unitAt` in
 		// ./runner.js), and so in what the shapes say: what its block states, at
 		// every index, and where it states none the unit of the material at the
 		// index. A path's unit is its release's, a rate: no help.
 		let unit;
 		if (entry.kind === 'compartment' || entry.kind === 'waste_package') {
 			const md = materialDim(layout, dims);
-			const material = md ? tuple[dims.indexOf(md)] ?? null : null;
-			unit = (entry.unit ?? entry.block?.unit ?? '') || (material ? layout.materialUnits?.get(material) ?? '' : '');
+			unit = unitAt(layout, entry, md ? tuple[dims.indexOf(md)] ?? null : null);
 		}
 		return {
 			block: entry.qname ?? entry.name, dims, tuple, family, unit,

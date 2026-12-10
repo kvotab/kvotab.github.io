@@ -9133,6 +9133,22 @@ most nuclides of an assessment is most lines. One family at a time: every
 family at once, on a model of a thousand compartments and fifty nuclides, is a
 gigabyte.
 
+**The unit** a family is counted in is what its places are, as the run's
+series of them say it (`familyUnit`): `unitAt` in sim/runner.js, the rule
+`describeEntry` labels every series by -- what a block states, at every index,
+and where it states none the unit of the material at the index; a set of waste
+packages' inventories in the model's decay unit. So mol where the blocks state
+mol, though the decay unit is Bq, and kgC for stable carbon on a catalogue that
+carries it beside C-14 in Bq. Where the places are in more than one there is
+no one unit: null, kept so by `readHoldings`, and the numbers on the blocks,
+the tiles and the squares are written bare while the keys say *mixed units*.
+*Where it goes* takes the unit of the places it shows, or of all the family's
+where it shows none, and says *mixed units* over its chart and its table. A
+far-field path's cells are counted in what goes into it, and are not asked.
+Until this rule a nuclide's family was counted in the model's decay unit and
+the family that is not one in its first block's unit: a model whose blocks
+state mol said Bq, and stable carbon said Bq too.
+
 **Where it is worked out.** In the worker that holds the run: `holdings`,
 `{id, seq, family}`, answered `{ok, holdings}` with every series' buffer handed
 over, not copied; a run an engine holds is brought over first (`materialize`),
@@ -9201,10 +9217,16 @@ of the time on a canvas of 660 blocks and 2,900 lines, all of them drawn, 5 to
 in 240 steps at most.
 
 test/run.js has the numbers against the mass-balance audit, the account of
-*Where it goes* and models worked by hand, the reading and the colours, and
-the wiring (*a run on the model: …*, three tests);
-resources/tests/site/test-chrome-kompartment-holdings.py drives both views on
-the bundled biosphere model.
+*Where it goes* and models worked by hand, the unit against what the run's own
+series say -- mol, none, kgC, a family in more than one, a trigger by nuclide,
+which has none, a place the account does not show, and the bundled models --
+the reading and the colours, and the wiring (*a run on the model: …*, four
+tests); resources/tests/site/test-chrome-kompartment-holdings.py drives both
+views on the bundled biosphere model, and on two boxes in mol and in mixed
+units. Twenty-six deliberate breaks of the unit's rule, the readings and the
+views each fail a test in Node -- the last to be caught, a trigger given its
+nuclide's unit, by the trigger added for it -- and the eleven the page can
+show fail the page's as well.
 
 ## Apps on a model
 
@@ -9512,12 +9534,17 @@ own, as `heldCells` has them.
 
 *One nuclide a reading,* or all added up: the far-field example is 17 MB a
 nuclide at its 4,176 output times. The page keeps a reading for as long as a
-part reads it (`profileOf` in app.js: one entry a chain and a nuclide, shared
-by the parts that read it, dropped when the last of them asks for another),
+part reads it (`readingOf` in app.js, the store a scene's arrows share: one
+entry a chain and a nuclide, shared by the parts that read it, dropped when
+the last of them asks for another),
 with the run it is of, so a new run takes its readings with it. An answer is
 filed under the nuclide it turned out to be of as well as the one asked for,
 which may have been none. `PROFILE_MOST` refuses a reading of more than 32
-million numbers before it is made.
+million numbers before it is made. A transport's reading is counted in what
+the run's series of its Begin say (`chainUnit`, by `unitAt`): its stated unit,
+or each nuclide's own -- kgC for stable carbon -- and null for nuclides added
+up that are in more than one; a path's in its release's unit with the time
+taken off, as the path's own series are.
 
 *Depths.* The rows of a path are the water in the fracture and then each
 matrix layer, and a map per metre of depth needs how deep each is.
@@ -10072,10 +10099,11 @@ model from the shape that shows it. Decay and ingrowth move nothing from one
 place to another and are not there. An arrow that never carries anything is
 left out, and so is a transfer that never does from the names on an arrow,
 and a unit only such are counted in. What an end holds is counted in as the
-run's outputs count it -- the rule of `describeEntry` (sim/runner.js): what
-its block states, at every index, and where it states none the unit of the
-material at the index -- and so as the shapes say it: in mol where the blocks
-state mol, though the model's decay unit is Bq. A series an arrow, of one
+run's outputs count it -- `unitAt` (sim/runner.js), the rule `describeEntry`
+labels every series by: what its block states, at every index, and where it
+states none the unit of the material at the index -- and so as the shapes say
+it: in mol where the blocks state mol, though the model's decay unit is Bq. The
+diagram's run is counted by the same rule. A series an arrow, of one
 nuclide or all of them added up; `FLOWS_MOST` (32 million numbers) refuses a
 reading before any series is made.
 

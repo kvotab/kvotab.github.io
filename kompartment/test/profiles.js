@@ -276,6 +276,24 @@ test('a transport is read slice by slice, the ones between Begin and End include
 	const plain = column(3, ['Cs-137']);
 	for (const c of plain.compartments) delete c.unit;
 	assert(chainProfile(run(new Project(plain)), { chain: 'Col' }).unit === 'Bq');
+	// And on a catalogue that carries stable carbon beside C-14, each nuclide's own, as Begin's series of it say:
+	// kgC, and Bq; the two added up are in no one unit.
+	const carbon = column(3);
+	carbon.index_lists = [
+		{ name: 'Contaminants', for_contaminants: true, indices: [{ name: 'C-14' }, { name: 'Carbon_12', unit: 'kgC' }] },
+		{ name: 'Radionuclides', for_nuclides: true, sub_set_of: 'Contaminants', indices: [{ name: 'C-14' }] },
+	];
+	for (const b of [...carbon.compartments, ...carbon.transfers, ...carbon.expressions.filter((e) => e.name === 'Total')]) {
+		if (b.name === 'Top_2') continue;
+		b.index_lists = ['Contaminants'];
+		delete b.unit;
+	}
+	const kr = run(new Project(carbon));
+	for (const [nuclide, want] of [['Carbon_12', 'kgC'], ['C-14', 'Bq'], [ALL_NUCLIDES, null]]) {
+		const p = chainProfile(kr, { chain: 'Col', nuclide });
+		const said = kr.outputs().find((o) => o.block === 'Col.Top' && o.nuclide === nuclide)?.unit;
+		assert(p.nuclide === nuclide && p.unit === want && (nuclide === ALL_NUCLIDES || said === want), `${nuclide}: ${p.unit}, its series ${said}`);
+	}
 });
 
 test('a name that is no chain of the run is refused, with what is wrong: a block, nothing, a path with no cells, a reading too large', () => {

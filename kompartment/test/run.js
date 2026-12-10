@@ -19427,6 +19427,135 @@ test('a run on the model: what each block holds and each line carries, by the ru
 		'the series are copied to the page rather than handed over');
 });
 
+test('a run on the model: counted in what the run’s outputs say -- mol where the blocks state mol, kgC for stable carbon -- and blocks in more than one unit said as such', async () => {
+	const F = await import('../src/sim/flows.js');
+	const H = await import('../src/ui/holdings.js');
+	const { UNINDEXED } = await import('../src/domain/massbalance.js');
+	const { readFileSync } = await import('node:fs');
+	const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+	// What the run's outputs say a family's compartments are in: their one unit, none, or null for more than one.
+	const said = (r, family) => {
+		const units = new Set(r.outputs().filter((o) => o.kind === 'compartment'
+			&& (family === UNINDEXED ? o.nuclide == null : o.nuclide === family)).map((o) => o.unit));
+		return units.size > 1 ? null : units.values().next().value ?? '';
+	};
+	// Boxes and three nuclides that do not decay, A handing on to B, written in the `nuclides` shorthand and
+	// read as the page reads one; `units` what each box states it holds, or none. N3 is nowhere and goes nowhere.
+	const boxes = (units, decay = null) => {
+		const raw = ed.migrateKeys({
+			name: 'units', nuclides: ['N1', 'N2', 'N3'], half_lives: { N1: 'stable', N2: 'stable', N3: 'stable' },
+			...(decay ? { decay_unit: decay } : {}),
+			simulation: {
+				start_time: 0, end_time: 10, output_points: 21, spacing: 'linear',
+				solver: 'ndf', rtol: 1e-10, abstol: 1e-14, time_unit: 'year',
+			},
+			parameters: [],
+			compartments: units.map((unit, i) => ({
+				name: 'ABC'[i], initial: i ? '0' : { N1: '100', N2: '50', N3: '0' }, ...(unit != null ? { unit } : {}),
+			})),
+			transfers: [{ name: 'There', from: 'A', to: 'B', rate: '0.5' }],
+		});
+		ed.materialiseShorthand(raw);
+		return raw;
+	};
+	for (const [units, decay, want] of [
+		// The blocks state mol, though the model's decay unit is Bq: mol, as their series say.
+		[['mol', 'mol'], null, 'mol'],
+		// They state none: the model's own, Bq or mol.
+		[[null, null], null, 'Bq'],
+		[[null, null], 'mol', 'mol'],
+		// One states mol and the other none, in Bq: no one unit is true of both.
+		[['mol', null], null, null],
+	]) {
+		const r = run(boxes(units, decay));
+		for (const family of ['N1', 'N2']) {
+			const hc = F.heldAndCarried(r, { family });
+			const acc = F.flowAccount(r, { family });
+			assert(hc.family === family && acc.family === family && hc.carried.length === 1, `${units}: ${hc.family}`);
+			assert(hc.unit === want && acc.unit === want && said(r, family) === want,
+				`${units} ${decay}, ${family}: holdings ${hc.unit}, account ${acc.unit}, outputs ${said(r, family)}`);
+		}
+	}
+	// Not a trigger by nuclide, whose value is a difference whose quantity nothing knows: it has no unit at any
+	// index, not the nuclide's, which a block that states none takes.
+	const tripped = boxes([null, null]);
+	tripped.triggers = [{ name: 'Low', first: 'A', second: '10', direction: 'falling', index_lists: tripped.compartments[0].index_lists }];
+	const tr = run(tripped).outputs().filter((o) => o.block === 'Low' || o.block === 'A');
+	assert(tr.length === 6 && tr.every((o) => (o.kind === 'trigger' ? o.unit === '' : o.unit === 'Bq') && o.nuclide),
+		JSON.stringify(tr.map((o) => [o.kind, o.nuclide, o.unit])));
+	// The account says what the places it shows are in; the diagram, which draws every block, what they all are. C
+	// states mol and holds nothing: on the diagram, and not in the account. A nuclide in nothing at all is said in
+	// what its blocks are.
+	const idle = run(boxes([null, null, 'mol']));
+	const idleN1 = F.flowAccount(idle, { family: 'N1' });
+	assert(idleN1.unit === 'Bq' && !idleN1.places.some((pl) => pl.block === 'C') && F.heldAndCarried(idle, { family: 'N1' }).unit === null,
+		JSON.stringify([idleN1.unit, idleN1.places.map((pl) => pl.block)]));
+	const nothing = F.flowAccount(run(boxes(['mol', 'mol'])), { family: 'N3' });
+	assert(nothing.family === 'N3' && !nothing.links.length && nothing.unit === 'mol', JSON.stringify([nothing.family, nothing.unit]));
+	// A block on a catalogue that states no unit, holding stable carbon beside C-14: each in its own, as its series
+	// are -- kgC, and Bq.
+	const catalogue = run({
+		name: 'two kinds',
+		simulation: {
+			start_time: 0, end_time: 10, output_points: 3, spacing: 'linear',
+			solver: 'ndf', rtol: 1e-10, abstol: 1e-16, time_unit: 'year',
+		},
+		index_lists: [
+			{ name: 'Contaminants', for_contaminants: true, indices: [{ name: 'C-14' }, { name: 'Carbon_12', unit: 'kgC' }] },
+			{ name: 'Radionuclides', for_nuclides: true, sub_set_of: 'Contaminants', indices: [{ name: 'C-14' }] },
+		],
+		compartments: [
+			{ name: 'Pool', initial: '1', index_lists: ['Contaminants'] },
+			{ name: 'Sink', initial: '0', index_lists: ['Contaminants'] },
+		],
+		transfers: [{ name: 'Drain', from: 'Pool', to: 'Sink', rate: '0.1', index_lists: ['Contaminants'] }],
+	});
+	for (const [material, want] of [['Carbon_12', 'kgC'], ['C-14', 'Bq']]) {
+		const hc = F.heldAndCarried(catalogue, { family: material });
+		const acc = F.flowAccount(catalogue, { family: material });
+		assert(hc.family === material && hc.unit === want && acc.unit === want && said(catalogue, material) === want,
+			`${material}: holdings ${hc.unit}, account ${acc.unit}, outputs ${said(catalogue, material)}`);
+	}
+	// Not by nuclide: what the blocks state, all of them -- not the first one's for every one.
+	const plain = (prey, predator) => run({
+		name: 'not by nuclide',
+		simulation: {
+			start_time: 0, end_time: 5, output_points: 6, spacing: 'linear',
+			solver: 'ndf', rtol: 1e-10, abstol: 1e-12, time_unit: 'year',
+		},
+		compartments: [{ name: 'Prey', initial: '10', unit: prey }, { name: 'Predator', initial: '1', unit: predator }],
+		transfers: [{ name: 'Eaten', from: 'Prey', to: 'Predator', rate: '0.1' }],
+	});
+	const same = plain('kg', 'kg');
+	const unlike = plain('rabbits', 'foxes');
+	assert(F.heldAndCarried(same).family === UNINDEXED && F.heldAndCarried(same).unit === 'kg' && F.flowAccount(same).unit === 'kg'
+		&& said(same, UNINDEXED) === 'kg');
+	assert(F.heldAndCarried(unlike).unit === null && F.flowAccount(unlike).unit === null && said(unlike, UNINDEXED) === null,
+		String(F.heldAndCarried(unlike).unit));
+	// The bundled models say what their series say, a set of waste packages and a far-field path among them.
+	for (const name of ['biosphere', 'waste-packages', 'farfield']) {
+		const r = run(JSON.parse(read(`examples/${name}.json`)));
+		const hc = F.heldAndCarried(r);
+		assert(hc.unit === said(r, hc.family) && F.flowAccount(r, { family: hc.family }).unit === hc.unit && hc.unit === 'Bq', `${name}: ${hc.unit}`);
+	}
+
+	// --- the views: numbers in more than one unit said bare, and the keys and the account say why ---------------
+	assert(H.readHoldings({ unit: null }).unit === null && H.readHoldings({ unit: 'mol' }).unit === 'mol'
+		&& H.readHoldings({}).unit === '' && H.readHoldings(null).unit === '', 'a reply’s unit is not kept as it was');
+	const strip = read('src/ui/holdingsbar.js');
+	assert(/write\(this\.heldKey, this\.heldLow, this\.heldTop, held, unit \?\? 'mixed units'\);/.test(strip)
+		&& /write\(this\.carriedKey, this\.carriedLow, this\.carriedTop, carried, unit == null \? 'mixed units' : rateUnit\(unit, s\.timeUnit\)\);/.test(strip),
+		'the strip’s keys give a unit to numbers in more than one');
+	// The keys are written again when the unit is no longer one, though the scales are as they were.
+	assert(/carried\?\.floor, JSON\.stringify\(unit\), s\.timeUnit\]\.join\('\|'\);/.test(strip), 'a key is kept when its unit turns mixed');
+	assert(/const unit = h\.unit == null \? '' : rateUnit\(h\.unit, shown\.timeUnit\);/.test(read('src/ui/matrix.js')), 'the grid gives a unit to numbers in more than one');
+	const dialog = read('src/ui/flowsdialog.js');
+	assert(/const u = a\.unit === undefined \? unit : a\.unit;/.test(dialog)
+		&& /yTitle\.textContent = unit == null \? 'mixed units' : unit \|\| 'amount';/.test(dialog)
+		&& /`Carried\$\{unit == null \? ' \(mixed units\)' : unit \? ` \(\$\{unit\}\)` : ''\}`/.test(dialog),
+		'Where it goes gives a unit to numbers in more than one');
+});
+
 test('a run on the model: the scale a view reads on, and the colour and the weight a place on it is drawn in', async () => {
 	const H = await import('../src/ui/holdings.js');
 	const { readFileSync } = await import('node:fs');

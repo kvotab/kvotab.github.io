@@ -41,13 +41,17 @@ numbers at the start are the file's own:
   - closing the strip puts every block, line and tile back as the model has
     them, on both views; the canvas menu's Show brings it back; and a reload
     opens with it put away;
+  - blocks that state mol, in a model whose decay unit is Bq, say mol on the
+    diagram, on the grid, in the keys and in Where it goes, as the run's own
+    series say; blocks in more than one unit say their numbers bare, and the
+    keys and Where it goes say they are in mixed units;
   - and that the page raised nothing.
 
 Serve the repository and start headless Chrome (the recipe is in README.md),
 by default on ports 8765 and 9222; SITE_HTTP_PORT and SITE_CDP_PORT choose
 others. Exit status is 0 when every check passes.
 """
-import asyncio, json, os, sys, urllib.request
+import asyncio, json, os, re, sys, urllib.request
 import websockets
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -168,6 +172,36 @@ def amount(text):
 
 def near(a, b, tol=2e-3):
     return abs(a - b) <= tol * max(abs(a), abs(b), 1e-300)
+
+
+def boxes(units):
+    """Two boxes and two nuclides that do not decay, A handing on to B, in a model whose decay unit is Bq: `units`
+    what each box states it holds, None for none."""
+    return {
+        'name': 'Units',
+        'nuclides': ['N1', 'N2'],
+        'half_lives': {'N1': 'stable', 'N2': 'stable'},
+        'simulation': {'start_time': 0, 'end_time': 10, 'output_points': 21, 'spacing': 'linear', 'solver': 'ndf',
+                       'rtol': 1e-10, 'abstol': 1e-14, 'time_unit': 'year'},
+        'parameters': [],
+        'compartments': [dict({'name': name, 'initial': {'N1': '100', 'N2': '50'} if name == 'A' else '0'},
+                              **({'unit': unit} if unit else {})) for name, unit in zip('AB', units)],
+        'transfers': [{'name': 'There', 'from': 'A', 'to': 'B', 'rate': '0.5'}],
+    }
+
+
+def bare(text):
+    """Whether an amount is said with no unit: `1.5e2`, `≤ 3.2e-4`."""
+    return bool(re.fullmatch(r'(≤ )?[−-]?[0-9.]+(e[−+-]?[0-9]+)?', text or ''))
+
+
+# Where it goes: what its chart's upright axis, its table's column of amounts and its first sentence say.
+ACCOUNT = """JSON.stringify({
+  y: [...document.querySelectorAll('.flows-stack text.flows-tick-label')]
+    .find((t) => (t.getAttribute('transform') || '').startsWith('rotate(-90'))?.textContent ?? null,
+  carried: [...document.querySelectorAll('.flows-routes th')][3]?.textContent ?? null,
+  summary: document.querySelector('.flows-summary')?.textContent ?? null,
+})"""
 
 
 async def main():
@@ -547,6 +581,58 @@ async def main():
         s = await strip()
         check(s['scale'] == 'log9', 'the scale is not remembered: %s' % s['scale'])
         await ev("localStorage.removeItem('kompartment.holdingsScale')")
+
+        # --- counted in what the run's own series say -----------------------------------
+        # Blocks that state mol, though the model's decay unit is Bq, say mol everywhere the run is
+        # shown; blocks in more than one unit -- one in mol, the other in the model's Bq -- say their
+        # numbers bare, and the keys and Where it goes say why.
+        for units, unit in ((['mol', 'mol'], 'mol'), (['mol', None], None)):
+            await ev("document.querySelector('.tab[data-tab=\"model\"]').click()")
+            await asyncio.sleep(0.4)
+            await ev("""(() => { const t = document.querySelector('#json'); t.value = %s;
+              t.dispatchEvent(new Event('input', { bubbles: true })); })()""" % json.dumps(json.dumps(boxes(units))))
+            await asyncio.sleep(0.8)
+            await ev("document.querySelector('#apply').click()")
+            await asyncio.sleep(0.8)
+            await click("document.querySelector('.tab[data-tab=build]')")
+            if (await strip())['hidden']:
+                await click(RESULTS)
+            ran = await run_model()
+            await ev("%s.querySelector('.holdings-time').focus()" % ON_DIAGRAM)
+            await key('End')
+            s = await strip()
+            d = await diagram()
+            subs = [(d['nodes'].get(n) or {}).get('sub') for n in 'AB']
+            if unit:
+                said = ran and all((t or '').endswith(' mol') for t in subs) and s['keys'][0] and s['keys'][0][1].endswith(' mol') \
+                    and s['keys'][1] and s['keys'][1][1].endswith(' mol/year')
+            else:
+                said = ran and all(bare(t) for t in subs) and s['keys'][0] and s['keys'][0][1].endswith(' mixed units') \
+                    and s['keys'][1] and s['keys'][1][1].endswith(' mixed units')
+            check(said, 'blocks in %s: the blocks say %s, the keys %s' % (units, subs, s['keys']))
+            await click("document.querySelector('.tab[data-tab=matrix]')")
+            await until("!!%s && !%s.hidden" % (ON_GRID, ON_GRID), 5)
+            g = await grid()
+            sg = await strip(ON_GRID)
+            held = [(g['tiles'].get(n) or {}).get('held') for n in 'AB']
+            rate = (g['flows'].get('There') or {}).get('rate')
+            if unit:
+                said = all((t or '').endswith(' mol') for t in held) and (rate or '').endswith(' mol/year') \
+                    and sg['keys'][1] and sg['keys'][1][1].endswith(' mol/year')
+            else:
+                said = all(bare(t) for t in held) and bare(rate) and sg['keys'][1] and sg['keys'][1][1].endswith(' mixed units')
+            check(said, 'blocks in %s: on the grid the tiles say %s, the transfer %s, the key %s' % (units, held, rate, sg['keys']))
+            await click("document.querySelector('.tab[data-tab=build]')")
+            await ev("document.querySelector('.sb-flows').click(), true")
+            await until("!!document.querySelector('.flows-stack') && !!document.querySelector('.flows-routes')")
+            a = json.loads(await ev(ACCOUNT))
+            if unit:
+                said = a['y'] == 'mol' and a['carried'] == 'Carried (mol)' and re.match(r'Of \S+ mol at the start', a['summary'] or '')
+            else:
+                said = a['y'] == 'mixed units' and a['carried'] == 'Carried (mixed units)' and re.match(r'Of [−0-9.e+-]+ at the start', a['summary'] or '')
+            check(said, 'blocks in %s: Where it goes says %s' % (units, a))
+            await click("[...document.querySelectorAll('dialog[open] .pdf-foot button')].find((b) => b.textContent === 'Close')")
+            await until("!document.querySelector('dialog[open]')", 5)
 
         errors = await ev('window.__errors')
         check(not errors, 'the page raised: %s' % errors)
