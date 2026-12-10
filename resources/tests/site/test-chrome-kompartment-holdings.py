@@ -33,6 +33,9 @@ numbers at the start are the file's own:
   - the grid has a strip of its own saying the same time and nuclide, its
     tiles say what the diagram's blocks say, its transfers are coloured with
     their flux in Bq/year, and a step there is the diagram's step too;
+  - the slider of each strip, and the one in Where it goes, takes its thumb
+    to both ends of its track: at its least and its most the thumb's edge is
+    at the track's end, read off a picture of the slider;
   - an edit leaves the picture, with a line saying it is out of date and what
     changed; a new run clears the line and stays at the same time;
   - closing the strip puts every block, line and tile back as the model has
@@ -60,6 +63,49 @@ addEventListener('unhandledrejection', e => window.__errors.push('rejected: ' + 
 BUTTON = "[...document.querySelectorAll('.canvas-bar button')].find((b) => b.getAttribute('aria-label') === %s)"
 ITEM = "[...document.querySelectorAll('.menu-layer .menu-panel:last-child .menu-item')].find((b) => b.textContent.replace('\\u2713', '').trim().startsWith(%s))"
 RESULTS = BUTTON % json.dumps('Show the run on the diagram')
+
+# How far the thumb of a slider stands from each end of its track, in CSS pixels, read off a
+# picture of the slider: the browser draws one, and nothing of the drawing can be asked of the
+# page. The picture is decoded by the browser itself. It is taken with the thumb at one end, so
+# the middle column of the picture crosses the track alone, and what is drawn above and below
+# the track is the thumb.
+ENDS = """(async (png, cssWidth, end) => {
+  const bytes = Uint8Array.from(atob(png), (c) => c.charCodeAt(0));
+  const picture = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+  const g = new OffscreenCanvas(picture.width, picture.height).getContext('2d');
+  g.drawImage(picture, 0, 0);
+  const { data, width: W, height: H } = g.getImageData(0, 0, picture.width, picture.height);
+  const at = 4 * (H >> 1) * W;
+  const ground = [data[at], data[at + 1], data[at + 2]];
+  const drawn = (x, y) => { const i = 4 * (y * W + x);
+    return Math.max(Math.abs(data[i] - ground[0]), Math.abs(data[i + 1] - ground[1]), Math.abs(data[i + 2] - ground[2])) > 6; };
+  const track = [];
+  for (let y = 0; y < H; y++) if (drawn(W >> 1, y)) track.push(y);
+  if (!track.length) return null;
+  const top = track[0], foot = track[track.length - 1];
+  const thumb = [];
+  for (let y = 0; y < H; y++) {
+    if (y >= top && y <= foot) continue;
+    for (let x = 0; x < W; x++) if (drawn(x, y)) { thumb.push(y); break; }
+  }
+  const chord = [];
+  for (let x = 0; x < W; x++) if (drawn(x, top - 1)) chord.push(x);
+  if (!thumb.length || !chord.length) return null;
+  const centre = (chord[0] + chord[chord.length - 1] + 1) / 2;
+  const radius = (thumb[thumb.length - 1] - thumb[0] + 1) / 2;
+  const line = (top + foot) >> 1;
+  let left = 0;
+  while (left < W && !drawn(left, line)) left++;
+  let right = W - 1;
+  while (right >= 0 && !drawn(right, line)) right--;
+  const k = W / cssWidth;
+  return (end === 'min' ? centre - radius - left : right + 1 - centre - radius) / k;
+})"""
+
+
+def flush(gaps):
+    """Whether the thumb stood at the ends of its slider's track, by `ends`: within a pixel and a half of each."""
+    return bool(gaps) and all(g is not None and abs(g) <= 1.5 for g in gaps)
 ON_DIAGRAM = "document.querySelector('#graph .holdings-bar')"
 ON_GRID = "document.querySelector('#panel-matrix .holdings-bar')"
 
@@ -215,6 +261,22 @@ async def main():
             await click("document.querySelector('#run')")
             return await until("!%s.querySelector('.holdings-time').disabled && !%s.querySelector('.holdings-note:not([hidden])')"
                                % (ON_DIAGRAM, ON_DIAGRAM))
+
+        async def ends(slider):
+            """How far the thumb stands from each end of a slider's track, at the slider's least and its most.
+
+            The slider is set from the script, with no event, and put back: the page goes on as it was."""
+            await ev("document.activeElement?.blur(), true")
+            was = await ev("%s.value" % slider)
+            gaps = []
+            for end in ('min', 'max'):
+                x, y, w, h = await ev("""(() => { const e = %s; e.scrollIntoView({ block: 'nearest' }); e.value = e.%s;
+                  const r = e.getBoundingClientRect(); return [r.x - 3, r.y - 3, r.width + 6, r.height + 6]; })()""" % (slider, end))
+                await asyncio.sleep(0.2)
+                shot = await cmd('Page.captureScreenshot', {'format': 'png', 'clip': {'x': x, 'y': y, 'width': w, 'height': h, 'scale': 1}}, session)
+                gaps.append(await ev('%s(%s, %s, %s)' % (ENDS, json.dumps(shot['result']['data']), w, json.dumps(end))))
+            await ev("%s.value = %s, true" % (slider, json.dumps(was)))
+            return gaps
 
         failures = []
         passed = [0]
@@ -407,11 +469,25 @@ async def main():
         inside = await ev("""(() => { const p = document.querySelector('#panel-matrix').getBoundingClientRect();
           const b = %s.getBoundingClientRect(); return b.left >= p.left && b.right <= p.right + 0.5; })()""" % ON_GRID)
         check(inside, 'the grid’s strip runs out of its panel')
+        gaps = await ends(ON_GRID + ".querySelector('.holdings-time')")
+        check(flush(gaps), 'on the grid’s strip the thumb stops %s px from the ends of its track' % gaps)
         await click("document.querySelector('.tab[data-tab=build]')")
         s = await strip()
         d = await diagram()
         check(s['k'] == 41 and d['nodes']['Geosphere']['sub'] == g2['tiles']['Geosphere']['held'],
               'back on the diagram the time is %s and the geosphere %s' % (s['k'], d['nodes']['Geosphere']['sub']))
+
+        # --- the thumb goes the whole of its track -------------------------------------
+        # A slider is the browser's to draw, and a box given to it -- padding, a border --
+        # lies inside its track and stops the thumb short of both ends.
+        gaps = await ends(ON_DIAGRAM + ".querySelector('.holdings-time')")
+        check(flush(gaps), 'on the diagram’s strip the thumb stops %s px from the ends of its track' % gaps)
+        await ev("document.querySelector('.sb-flows').click(), true")
+        await until("!!document.querySelector('.flows-svg')")
+        gaps = await ends("document.querySelector('.flows-slider input')")
+        check(flush(gaps), 'in Where it goes the thumb stops %s px from the ends of its track' % gaps)
+        await click("[...document.querySelectorAll('dialog[open] .pdf-foot button')].find((b) => b.textContent === 'Close')")
+        await until("!document.querySelector('dialog[open]')", 5)
 
         # --- out of date, and run again ---------------------------------------------
         changed = await ev("""(() => { const i = [...document.querySelectorAll('aside input')].find((x) => x.value === '0.000001');

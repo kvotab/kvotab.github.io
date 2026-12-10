@@ -37,19 +37,19 @@ whose own scene is a section from the repository to the well:
   - on the running app the bundled scene opens on its part's nuclide at the
     first output time, the repository holding what the model file starts it
     with in the deepest colour of the look's ramp and the rest nothing in the
-    palest; Home, End and the arrow keys move the slider, a press on its
-    track goes there, and a step keeps the canvas; play starts again from the
-    first time, a second press pauses it, and a press on the track while it
-    plays takes the time over; another nuclide and all of them together bring
-    their own amounts; the time, the nuclide and the scale are kept across
-    the app's pages; Save offers the picture and, once there is a run, the
-    run: SVG writes a drawing named after the part with the caption, the
-    shapes' names and the key in it, Animation (GIF) a picture for each time
-    play steps through at twice the size, whose first, fifty-first and last
-    are filled as the screen is at those times on the page's own ground, with
-    the picture and its strip held while it is made and as they were after,
-    and For Tecplot a text file
-    of a zone a time;
+    palest; the slider takes its thumb to both ends of its track; Home, End
+    and the arrow keys move it, a press on its track goes there, and a step
+    keeps the canvas; play starts again from the first time, a second press
+    pauses it, and a press on the track while it plays takes the time over;
+    another nuclide and all of them together bring their own amounts; the
+    time, the nuclide and the scale are kept across the app's pages; Save
+    offers the picture and, once there is a run, the run: SVG writes a drawing
+    named after the part with the caption, the shapes' names and the key in
+    it, Animation (GIF) a picture for each time play steps through at twice
+    the size, whose first, fifty-first and last are filled as the screen is at
+    those times on the page's own ground, with the picture and its strip held
+    while it is made and as they were after, and For Tecplot a text file of a
+    zone a time;
   - back in the designer the part shows the same run, its colours follow the
     page from dark to light, and a dark look of the app paints it in that
     look's colours on a light page;
@@ -88,6 +88,49 @@ IN = "document.querySelector('#panel-app %s')"
 PROP = "document.querySelector('#panel-app [data-prop=%s]')"
 CANVAS = IN % '.scene-edit-canvas'
 RUN = "document.querySelector('#app-run %s')"
+
+# How far the thumb of a slider stands from each end of its track, in CSS pixels, read off a
+# picture of the slider: the browser draws one, and nothing of the drawing can be asked of the
+# page. The picture is decoded by the browser itself. It is taken with the thumb at one end, so
+# the middle column of the picture crosses the track alone, and what is drawn above and below
+# the track is the thumb.
+ENDS = """(async (png, cssWidth, end) => {
+  const bytes = Uint8Array.from(atob(png), (c) => c.charCodeAt(0));
+  const picture = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+  const g = new OffscreenCanvas(picture.width, picture.height).getContext('2d');
+  g.drawImage(picture, 0, 0);
+  const { data, width: W, height: H } = g.getImageData(0, 0, picture.width, picture.height);
+  const at = 4 * (H >> 1) * W;
+  const ground = [data[at], data[at + 1], data[at + 2]];
+  const drawn = (x, y) => { const i = 4 * (y * W + x);
+    return Math.max(Math.abs(data[i] - ground[0]), Math.abs(data[i + 1] - ground[1]), Math.abs(data[i + 2] - ground[2])) > 6; };
+  const track = [];
+  for (let y = 0; y < H; y++) if (drawn(W >> 1, y)) track.push(y);
+  if (!track.length) return null;
+  const top = track[0], foot = track[track.length - 1];
+  const thumb = [];
+  for (let y = 0; y < H; y++) {
+    if (y >= top && y <= foot) continue;
+    for (let x = 0; x < W; x++) if (drawn(x, y)) { thumb.push(y); break; }
+  }
+  const chord = [];
+  for (let x = 0; x < W; x++) if (drawn(x, top - 1)) chord.push(x);
+  if (!thumb.length || !chord.length) return null;
+  const centre = (chord[0] + chord[chord.length - 1] + 1) / 2;
+  const radius = (thumb[thumb.length - 1] - thumb[0] + 1) / 2;
+  const line = (top + foot) >> 1;
+  let left = 0;
+  while (left < W && !drawn(left, line)) left++;
+  let right = W - 1;
+  while (right >= 0 && !drawn(right, line)) right--;
+  const k = W / cssWidth;
+  return (end === 'min' ? centre - radius - left : right + 1 - centre - radius) / k;
+})"""
+
+
+def flush(gaps):
+    """Whether the thumb stood at the ends of its slider's track, by `ends`: within a pixel and a half of each."""
+    return bool(gaps) and all(g is not None and abs(g) <= 1.5 for g in gaps)
 
 # The designer: its tabs, the scene editor's lists and boxes, and what the page last said.
 EDITOR = """JSON.stringify((() => {
@@ -141,11 +184,19 @@ STRIP = """JSON.stringify((() => {
   };
 })())"""
 
-# The colour of the picture at places given as fractions of its box.
+# The colour of the picture at places given as fractions of its box, where it is flat round the place.
 PIXELS = """JSON.stringify((() => {
   const canvas = %s.querySelector('.scene-canvas');
   const ctx = canvas.getContext('2d');
-  return %s.map(([fx, fy]) => [...ctx.getImageData(Math.round(fx * canvas.width), Math.round(fy * canvas.height), 1, 1).data].slice(0, 3));
+  // A place's colour where the picture is flat round it -- the same a pixel away on every side -- and
+  // null where it is not: an edge or a letter is no shape's fill, and a place can fall on one.
+  const flat = (ctx, x, y) => {
+    const d = ctx.getImageData(x - 1, y - 1, 3, 3).data;
+    const at = (i) => [d[4 * i], d[4 * i + 1], d[4 * i + 2]];
+    const c = at(4);
+    return [1, 3, 5, 7].every((i) => at(i).every((v, k) => v === c[k])) ? c : null;
+  };
+  return %s.map(([fx, fy]) => flat(ctx, Math.round(fx * canvas.width), Math.round(fy * canvas.height)));
 })())"""
 
 # The menu that is open: its headings, and each item with whether it is greyed and what it says beside its name.
@@ -167,6 +218,14 @@ MOVING = """(async () => {
     ms: [], size: null, at: {} };
   const want = %s;
   const places = %s;
+  // A place's colour where the picture is flat round it -- the same a pixel away on every side -- and
+  // null where it is not: an edge or a letter is no shape's fill, and a place can fall on one.
+  const flat = (ctx, x, y) => {
+    const d = ctx.getImageData(x - 1, y - 1, 3, 3).data;
+    const at = (i) => [d[4 * i], d[4 * i + 1], d[4 * i + 2]];
+    const c = at(4);
+    return [1, 3, 5, 7].every((i) => at(i).every((v, k) => v === c[k])) ? c : null;
+  };
   for (let i = 0; i < track.frameCount; i++) {
     const { image } = await decoder.decode({ frameIndex: i });
     out.ms.push(Math.round(image.duration / 1000));
@@ -176,7 +235,7 @@ MOVING = """(async () => {
       const ctx = canvas.getContext('2d');
       ctx.drawImage(image, 0, 0);
       const head = %d;
-      out.at[i] = places.map(([fx, fy]) => [...ctx.getImageData(Math.round(fx * canvas.width), head + Math.round(fy * (canvas.height - head)), 1, 1).data].slice(0, 3));
+      out.at[i] = places.map(([fx, fy]) => flat(ctx, Math.round(fx * canvas.width), head + Math.round(fy * (canvas.height - head))));
     }
     image.close();
   }
@@ -210,9 +269,12 @@ def parts_in(components):
 
 
 def most(colours):
-    """The colour most of a shape's places are: its fill, whatever its words cover."""
+    """The colour most of a shape's places are: its fill, whatever its words cover. A place read as None,
+    where the picture is not flat round it, is not counted."""
     seen = {}
     for c in colours:
+        if c is None:
+            continue
         seen[tuple(c)] = seen.get(tuple(c), 0) + 1
     return list(max(seen, key=seen.get)) if seen else None
 
@@ -341,6 +403,22 @@ async def main():
 
         async def strip(view):
             return json.loads(await ev(STRIP % view))
+
+        async def ends(slider):
+            """How far the thumb stands from each end of a slider's track, at the slider's least and its most.
+
+            The slider is set from the script, with no event, and put back: the page goes on as it was."""
+            await ev("document.activeElement?.blur(), true")
+            was = await ev("%s.value" % slider)
+            gaps = []
+            for end in ('min', 'max'):
+                x, y, w, h = await ev("""(() => { const e = %s; e.scrollIntoView({ block: 'nearest' }); e.value = e.%s;
+                  const r = e.getBoundingClientRect(); return [r.x - 3, r.y - 3, r.width + 6, r.height + 6]; })()""" % (slider, end))
+                await asyncio.sleep(0.2)
+                shot = await cmd('Page.captureScreenshot', {'format': 'png', 'clip': {'x': x, 'y': y, 'width': w, 'height': h, 'scale': 1}}, session)
+                gaps.append(await ev('%s(%s, %s, %s)' % (ENDS, json.dumps(shot['result']['data']), w, json.dumps(end))))
+            await ev("%s.value = %s, true" % (slider, json.dumps(was)))
+            return gaps
 
         async def pixels(view, places):
             return json.loads(await ev(PIXELS % (view, json.dumps(places))))
@@ -639,6 +717,10 @@ async def main():
                   and s['nuclide'] == 'Tc-99' and s['scale'] == 'log6' and s['glyph'] == '▶'
                   and s['caption'] == 'From the repository to the well · Section 0 m north · 0 year · Tc-99',
                   'the strip opens as %s' % {k: s[k] for k in ('max', 'k', 'when', 'off', 'nuclides', 'nuclide', 'scale', 'caption')})
+            # A slider is the browser's to draw, and a box given to it -- padding, a border -- lies
+            # inside its track and stops the thumb short of both ends.
+            gaps = await ends(VIEW + ".querySelector('.holdings-time')")
+            check(flush(gaps), 'on the scene’s strip the thumb stops %s px from the ends of its track' % gaps)
 
             # Where each shape is on the picture, by what the strip says under the pointer.
             x, y, w, h = s['box']
@@ -803,7 +885,9 @@ async def main():
                   and moving['size'] == [2 * round(w), 2 * (round(h) + 20)] and moving['ms'] == [90] * (len(played) - 1) + [1500],
                   'the moving picture is %s (%s): %s pictures of %s, %s; play steps through %d of the run’s %d output times and the picture is %d by %d on screen'
                   % (moving['name'], moving['type'], moving['frames'], moving['size'], sorted(set(moving['ms'])), len(played), points, round(w), round(h)))
-            apart = {k: {n: max(abs(a - b) for a, b in zip(fills_of(moving['at'][frame[k]])[n], shown[k][n])) for n in SHAPES} for k in shown if frame[k] in moving['at']}
+            def off(a, b):
+                return max(abs(u - v) for u, v in zip(a, b)) if a and b else 255
+            apart = {k: {n: off(fills_of(moving['at'][frame[k]])[n], shown[k][n]) for n in SHAPES} for k in shown if frame[k] in moving['at']}
             check(len(apart) == 3 and all(v <= 6 for d in apart.values() for v in d.values()) and shown[0] != shown[mid] != shown[points - 1] != shown[0],
                   'the pictures of the first time, of the fifty-first played and of the last are off what the screen shows at those times by %s of 255;'
                   ' the screen has %s' % (apart, shown))

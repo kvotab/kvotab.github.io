@@ -1898,7 +1898,7 @@ where the page takes it.
 
 Kompartment's last run shown on the Build diagram and on the Matrix.
 
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-holdings.py    # expect 46/46
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-holdings.py    # expect 49/49
 
 **Results**, on the bar over the diagram and beside the grid's zoom, shows the
 last run on the model: each block that holds some of one nuclide is filled by
@@ -1929,7 +1929,8 @@ time, nuclide and scale, its tiles say what the diagram's blocks say, its
 transfers are coloured and say their flux in Bq/year (the release's is the
 leach rate times what the repository's tile says), a step there keeps the
 tile's element and is the diagram's step too, and the strip stays inside its
-panel; an edit of the relative tolerance leaves the picture with a line saying
+panel; the slider of each strip, and the one in **Where it goes**, takes its
+thumb to both ends of its track; an edit of the relative tolerance leaves the picture with a line saying
 it is out of date and what changed, and a new run clears the line and is shown
 at the same time and nuclide; × puts every block, line and tile back as the
 model has them, on both views; the grid's own Results brings it back for both,
@@ -1937,18 +1938,24 @@ and the canvas menu's Show ▸ the run, on the diagram puts it away again; a
 reload opens with it put away and the scale remembered; and the page raised
 nothing.
 
-Three things about driving it. The nuclide and the scale are chosen by setting
+Four things about driving it. The nuclide and the scale are chosen by setting
 the list's value and sending its `change`: a list's own menu is the browser's
 and out of a page's reach. The scale is kept in the browser's storage as
 `kompartment.holdingsScale`, which every test of this origin shares, so the
-test takes it away as it starts and as it ends. And the grid's strip is hidden,
-not taken out of its panel, while the run is put away.
+test takes it away as it starts and as it ends. A slider is the browser's to
+draw, and nothing of the drawing can be asked of the page, so where its thumb
+stands is read off a picture of it, which the browser itself decodes: the
+slider is set from the script, with no event, to its least and then its most
+and put back after, and with the thumb at one end the middle column of the
+picture crosses the track alone, so what is drawn above and below the track
+is the thumb. And the grid's strip is hidden, not taken out of its panel,
+while the run is put away.
 
 ## test-chrome-kompartment-scenes.py
 
 Kompartment's scenes: a model drawn as what it stands for, and a run shown on it.
 
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-scenes.py    # expect 68/68
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-scenes.py    # expect 69/69
 
 A scene places forms in space, in metres, each showing some of the model's
 series (`kompartment/src/domain/scenes.js`, `scenegeom.js`, `scenevalues.js`).
@@ -1986,9 +1993,9 @@ scene has is refused and the
 box put back, and a rename follows into the tab and the part; on the running
 app the bundled scene opens on its part's nuclide at the first output time,
 the repository saying what the model file starts it with in the deepest colour
-of the ramp and the other three nothing in the palest; Home, End and the arrow
-keys move the slider, a press on the middle of its track goes there, and a step
-keeps the canvas; play starts again from the first time when it is at the last,
+of the ramp and the other three nothing in the palest; the slider takes its
+thumb to both ends of its track; Home, End and the arrow keys move it, a press
+on the middle of its track goes there, and a step keeps the canvas; play starts again from the first time when it is at the last,
 a second press pauses it, and a press on the track while it plays takes the
 time over and stops it; another nuclide, and all of them together, bring their
 own amounts; the time, the nuclide and the scale are still the viewer's after
@@ -2013,13 +2020,18 @@ that look's colours on the light page; every Enter, Esc and Delete sent was
 taken by the page and the browser opened no page of its own; and the page
 raised nothing.
 
-Six things about driving it. A part in the designer is drawn, not used: its
+Seven things about driving it. A part in the designer is drawn, not used: its
 picture and strip are `inert`, so no press reaches its **Save**, and the
 check before a run opens that menu from the page (`.click()`), the one place
 where this test does not press. A shape's place on the picture is found by
 moving the pointer over a grid of points and reading what the strip says is
-under it, and its fill is the colour most of those points have, since a
-shape's name and number are painted over its middle. The pointer's place in
+under it, and its fill is the colour most of those points have where the
+picture is flat round them -- the same a pixel away on every side -- since a
+shape's name and number are painted over its middle, and a point can fall on
+its edge, where the edge blends into the fill: a picture six pixels taller once
+put half of the repository's points on one. The moving picture is read the
+same way. A slider's thumb is found on a picture of it, as in the test of
+Results, since the browser draws it. The pointer's place in
 metres is read off the line under the drawing, which is how a drag is checked
 against the grid without the test knowing the picture's scale. A key the page
 acts on has to be cancelled by it: an Enter that left a box without being
