@@ -22,6 +22,9 @@ import {
 	allComponents, readApp, timeParts, INPUT_TYPES, OUTPUT_TYPES, CURVE_TYPES, APP_COLUMNS, APP_PERCENTILES,
 } from './apps.js';
 import { readScenes, findScene } from './scenes.js';
+import { usesCells } from './farfield.js';
+import { transportPaths } from './transport.js';
+import { qualifiedName, systemOf } from './systems.js';
 import { supportOf, parsePDF, complete as pdfComplete } from './pdf.js';
 
 /** The distributions whose spread is in the logarithm: a slider over one is too. */
@@ -519,6 +522,79 @@ function scenePartProblem(raw, c, outputs) {
 	return null;
 }
 
+// --- a chain, for a Profile ---------------------------------------------------------------
+
+/**
+ * What the block a Profile part names is, as a chain to read by place: a
+ * far-field path, with whether it is worked out on cells, which is what gives
+ * it places; a transport, by its Begin or its End; or null for anything else.
+ *
+ * @returns {{kind: 'farfield', block: string, cells: boolean}|{kind: 'transport', block: string, path: string}|null}
+ */
+export function chainOf(raw, name) {
+	const found = name ? ed.findBlock(raw, name) : null;
+	if (!found) return null;
+	if (found.collection === 'farfields') return { kind: 'farfield', block: name, cells: usesCells(found.block) };
+	const role = found.block.transport;
+	if (found.collection !== 'compartments' || (role !== 'begin' && role !== 'end')) return null;
+	const path = systemOf(found.block);
+	return transportPaths(raw).includes(path) ? { kind: 'transport', block: name, path } : null;
+}
+
+/**
+ * The chains of a model a Profile part can read by place, for the designer's
+ * choice: every far-field path worked out on cells, and every transport, by
+ * its Begin -- a block each, so that a rename or a move carries the choice
+ * along.
+ *
+ * @returns {Array<{block: string, kind: 'farfield'|'transport', label: string}>}
+ *   `label` what the chain is called: the path's name, the transport's sub-system
+ */
+export function chainChoices(raw) {
+	const out = [];
+	for (const b of raw?.farfields ?? []) {
+		if (b?.name && usesCells(b)) out.push({ block: qualifiedName(b), kind: 'farfield', label: qualifiedName(b) });
+	}
+	const paths = new Set(transportPaths(raw));
+	for (const c of raw?.compartments ?? []) {
+		if (c?.name && c.transport === 'begin' && paths.has(systemOf(c))) {
+			out.push({ block: qualifiedName(c), kind: 'transport', label: systemOf(c) });
+		}
+	}
+	return out;
+}
+
+/**
+ * What keeps a Profile part from showing its chain, or null: the chain is in
+ * the model and has places, a map is of a far-field path, and the blocks
+ * listed instead of a chain are in the model.
+ */
+function profilePartProblem(raw, c, outputs) {
+	if (c.chain) {
+		const chain = chainOf(raw, c.chain.block);
+		if (!chain) {
+			return ed.findBlock(raw, c.chain.block)
+				? `'${c.chain.block}' is no far-field path and no Begin or End of a transport.`
+				: `'${c.chain.block}' is not in the model.`;
+		}
+		if (chain.kind === 'farfield' && !chain.cells) {
+			return `'${c.chain.block}' is worked out semi-analytically and has no cells to show: a path worked out on cells has.`;
+		}
+		if (c.view === 'map' && chain.kind !== 'farfield') {
+			return 'A map is of a far-field path, along it and into the rock: show a curve of this chain, or name a path.';
+		}
+		return null;
+	}
+	if (!c.series?.length) return 'Choose the chain it shows, or list the blocks along it.';
+	if (c.view === 'map') return 'A map is of a far-field path, along it and into the rock: name a path, or show a curve of the blocks listed.';
+	const blocks = blocksByName(raw, outputs);
+	for (const ref of c.series) {
+		const wrong = seriesRefProblem(raw, ref, outputs, blocks);
+		if (wrong) return wrong;
+	}
+	return null;
+}
+
 /** The ids of the parts on a page that has a Time slider, for each app looked at: an edit writes an app back whole. */
 const timedParts = new WeakMap();
 
@@ -570,6 +646,7 @@ export function componentProblem(raw, c, outputs) {
 	if (c.type === 'button' || c.type === 'time' || c.type === 'text' || c.type === 'panel' || c.type === 'tabs') return null;
 	if (c.type === 'image') return c.src ? null : 'Choose a picture for it.';
 	if (c.type === 'scene') return scenePartProblem(raw, c, outputs);
+	if (c.type === 'profile') return profilePartProblem(raw, c, outputs);
 	if (!c.series?.length) return 'Choose what it shows.';
 	if (c.statistic === 'at' && c.at == null) return 'Choose the time it reads the value at.';
 	if (c.statistic === 'now' && !onTimedPage(raw, c.id)) {

@@ -45,6 +45,7 @@ import { sortedColumn, describeSample, histogram } from '../domain/distribution.
 import { calibrate, calibrationPrecision, variablesOf } from '../sim/calibrate.js';
 import { checkRun } from '../sim/checkrun.js';
 import { flowAccount, heldAndCarried } from '../sim/flows.js';
+import { chainProfile } from '../sim/profiles.js';
 import { runSensitivity, elasticity } from '../sim/localsens.js';
 import { checkJacobian, jacobianPattern } from '../sim/jaccheck.js';
 import { isScipySolver, loadScipy, scipyReady } from '../ode/scipy.js';
@@ -2211,6 +2212,24 @@ self.onmessage = async (ev) => {
 			self.postMessage({ type: 'holdings', id: msg.id, seq: msg.seq ?? null, ok: true, holdings }, buffers);
 		} catch (e) {
 			self.postMessage({ type: 'holdings', id: msg.id, seq: msg.seq ?? null, ok: false, message: e.message ?? String(e) });
+		}
+		return;
+	}
+
+	// A chain by place: what each compartment of a transport, or each cell of
+	// a far-field path, holds of one nuclide at each output time of the run
+	// this worker holds. See `chainProfile` in ../sim/profiles.js. For the run
+	// on show and no other; `key` is the asker's own name for the question.
+	if (msg.type === 'profile') {
+		try {
+			if (!last || last.id !== msg.id) throw new Error('The run on show is no longer held here: run it again.');
+			const held = await materialize(last);
+			const profile = chainProfile(held, { chain: msg.chain, nuclide: msg.nuclide ?? null });
+			// Handed over, not copied: megabytes for a path of many cells.
+			const buffers = [profile.values.buffer, ...(profile.depth ? [profile.depth.buffer] : [])];
+			self.postMessage({ type: 'profile', id: msg.id, key: msg.key, ok: true, profile }, buffers);
+		} catch (e) {
+			self.postMessage({ type: 'profile', id: msg.id, key: msg.key, ok: false, message: e.message ?? String(e) });
 		}
 		return;
 	}

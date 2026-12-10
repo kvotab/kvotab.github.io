@@ -53,12 +53,14 @@ def _each_part(raw: Mapping[str, Any], fn: Callable[[Dict[str, Any]], None]) -> 
 
 
 def _each_reference(raw: Mapping[str, Any], fn: Callable[[Dict[str, Any]], None]) -> None:
-    """Every reference to the model that is drawn from it: an app's targets
-    and its series, wherever the part is, and the series the shapes of the
-    model's scenes show."""
+    """Every reference to the model that is drawn from it: an app's targets,
+    its series and the chain a Profile reads, wherever the part is, and the
+    series the shapes of the model's scenes show."""
     def part(c: Dict[str, Any]) -> None:
         if isinstance(c.get('target'), dict):
             fn(c['target'])
+        if isinstance(c.get('chain'), dict):
+            fn(c['chain'])
         if isinstance(c.get('series'), list):
             for s in c['series']:
                 if isinstance(s, dict):

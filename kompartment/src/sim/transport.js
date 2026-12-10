@@ -85,7 +85,11 @@ for (const [kind, plural] of Object.entries(RECORDER_COLLECTION)) {
 /**
  * The project with every transport unrolled, or the project itself when it has
  * none. A new `Project`, built from the old one's JSON with the chains written
- * out; the old one is not touched.
+ * out; the old one is not touched. It says which compartments each chain was
+ * written out as -- `transportElements`, a transport's path to the qualified
+ * names of its compartments from the first to the last -- which nothing else
+ * can tell: the ones in the middle are named so as to be clear of every name
+ * the model has.
  */
 export function expandTransports(project) {
 	const paths = transportPaths(project).filter((p) => project.systems.includes(p));
@@ -112,9 +116,13 @@ export function expandTransports(project) {
 
 	// The parts of a transport that is switched off, which go with it.
 	const off = new Set();
-	for (const path of paths) expandOne(project, raw, path, known, taken, off);
+	// The compartments each chain is written out as, from its first to its
+	// last: what a picture of the chain by place is read along.
+	const chains = new Map();
+	for (const path of paths) expandOne(project, raw, path, known, taken, off, chains);
 
 	const derived = new Project(raw);
+	derived.transportElements = chains;
 	// The names the original switched off, so that a reference to one is
 	// still answered with "that is disabled" rather than "unknown name".
 	derived.disabled = new Set([...project.disabled, ...derived.disabled, ...off]);
@@ -218,7 +226,7 @@ function rewriteCalls(text, system, target, fnName, elements, arity, known, owne
 	return out + src.slice(cursor);
 }
 
-function expandOne(project, raw, path, known, taken, off) {
+function expandOne(project, raw, path, known, taken, off, chains) {
 	const parts = transportParts(project, path);
 	// A transport is switched off by switching off its Begin or its End: the
 	// chain has nowhere to start or to stop, so the whole of it is left out
@@ -340,6 +348,7 @@ function expandOne(project, raw, path, known, taken, off) {
 	const elemQ = (e) => qualify(path, elemLocal[e]);
 	const elements = [];
 	for (let e = 1; e <= n; e++) elements.push(elemQ(e));
+	chains.set(path, elements);
 
 	const copyKey = (q, e) => `${q} ${e}`;
 	const copyName = new Map();

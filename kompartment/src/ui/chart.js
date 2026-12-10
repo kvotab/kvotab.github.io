@@ -1814,7 +1814,7 @@ export class TimeChart {
 
 // --- tick helpers ---------------------------------------------------------
 
-function logTicks(min, max) {
+export function logTicks(min, max) {
 	const lo = Math.floor(Math.log10(min));
 	const hi = Math.ceil(Math.log10(max));
 	const decades = hi - lo;
@@ -1845,7 +1845,7 @@ function logTicks(min, max) {
 	return out;
 }
 
-function linTicks(min, max, target = 8) {
+export function linTicks(min, max, target = 8) {
 	const span = max - min;
 	if (!(span > 0)) return [min];
 	const raw = span / target;
@@ -1860,7 +1860,7 @@ function linTicks(min, max, target = 8) {
 	return out;
 }
 
-function fmtTick(v, isLog) {
+export function fmtTick(v, isLog) {
 	if (v === 0) return '0';
 	const a = Math.abs(v);
 	if (isLog) {

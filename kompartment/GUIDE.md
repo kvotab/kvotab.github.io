@@ -6003,7 +6003,9 @@ runs, Begin and End stand at the two ends of a chain of N compartments, every
 transfer drawn between them is repeated N−1 times, once per pair of
 neighbours, and everything from outside arrives at the first slice or leaves
 from the last. Begin, End and the rest of the model report as usual; the
-slices in between take part in the run and stay out of the results. The node
+slices in between take part in the run and stay out of the results — a
+**Profile** part of an app draws them all, slice by slice: see
+[A profile on an app](#a-profile-on-an-app). The node
 on the diagram says `chain of N`, and the panel says how long the chain is and
 between which two blocks.
 
@@ -7036,8 +7038,10 @@ than you asked for.
 - **`<name>.F3`, `<name>.M3_1`** — every cell, when **Report every cell** is
   on: the third fracture cell, and the first matrix layer behind it. A 20 × 20
   path over ten nuclides is 4,200 series, which is not a list anyone can read,
-  so it is off until it is wanted. It is how you see the profile down the
-  fracture and into the rock.
+  so it is off until it is wanted: it is how one cell is charted against
+  time. The profile down the fracture and into the rock at one time needs none
+  of it: a **Profile** part of an app draws it from any run, see
+  [A profile on an app](#a-profile-on-an-app).
 
 A path starts empty. There is no way to write an initial inventory for one —
 it would need a value per cell per nuclide, and a cell is numerics rather than
@@ -8670,13 +8674,14 @@ will be before the app is run.
 | **Drop-down**, **Option buttons** | Choose one of a list: the model's scenario, or a parameter's value from the **choices** listed under it, each a label and a number. |
 | **Switch** | On or off: whether a block takes part in the run, or a parameter at its **On** or **Off** value — 1 and 0 unless set. |
 | **Button** | **Run the model** at the values the controls hold, **run the spread** there (see [The spread of the results](#the-spread-of-the-results)), or **put the controls back** where the model has them. |
-| **Time slider** | Moves the time its page shows, along the run's output times, with a button that plays the run. The page's charts, tables and scenes follow it, and so do the values, gauges and bar charts set to. See [One time for a page](#one-time-for-a-page). |
+| **Time slider** | Moves the time its page shows, along the run's output times, with a button that plays the run. The page's charts, tables, scenes and profiles follow it, and so do the values, gauges and bar charts set to. See [One time for a page](#one-time-for-a-page). |
 | **Chart** | The series named, over time, drawn as the Chart tab draws them, on logarithmic or linear axes; drag to zoom, double-click for everything. **Spread** draws the percentile bands of a sampled run behind each line, and the mean as a line of its own. |
 | **Value** | One number read off one series, large, with its unit. A **Limit** turns it red above and green below, and it says which. **Of** reads it off the run at the controls, or off the mean, the median or a percentile of a sampled run. |
 | **Gauge** | One number as an arc on a dial between **Min** and **Max** — left empty, nought and a round number above the value and the limit. |
 | **Bar chart** | One number from each of several series, as bars: the peak dose of every radionuclide. Logarithmic by default, over the six decades below the largest. |
 | **Table** | The series named, a column each, at the **Times** given — or at **Rows** of the run's own output times, spread evenly along its list. |
 | **Scene** | A scene of the model — its shapes where they are, in plan, from a side or as solids to turn — each filled by what it holds in the run, with a slider along the run's output times. See [A scene on an app](#a-scene-on-an-app). |
+| **Profile** | A chain by place: what each slice of a transport, or each cell of a far-field path, holds at one of the run's output times, as a curve along the chain — and of a path as a map too, along it one way and into the rock the other. See [A profile on an app](#a-profile-on-an-app). |
 | **Text** | Words on the page, as Markdown: `**bold**`, `*italic*`, lists, and web addresses as links. **Style** makes it a title, a heading or a note. |
 | **Panel** | A titled box with a grid of its own, for parts that belong together. |
 | **Tabs** | Several grids in the space of one, a tab each, one showing at a time. |
@@ -8793,6 +8798,7 @@ the run they already have.
 | **Chart** | A line down the plot marks the time on show, with a dot on each curve where it crosses. A click on the plot moves the time there; a drag still zooms. The line is in a picture saved of the chart. |
 | **Table** | The row at the time on show is marked. Where the table has no row at that time, one is put in for it, in its place among the others. |
 | **Scene** | Drawn at the time on show. Its own play button and slider are put away, the strip under it keeps the time in words, and **Opens at** is the Time slider's to say. |
+| **Profile** | Drawn at the time on show, as a scene is, its own play button and slider put away. The curves at the times named under **Also at** stay where they are, for the one at the time on show to be watched against. |
 
 The slider goes over the run's output times one by one — by their order, not by
 the clock, as a scene's does: a run reported closely through its first century
@@ -8814,8 +8820,103 @@ is open and saved nowhere.
 One Time slider serves the whole of its page, the parts in its panels and tabs
 too, wherever on the page it is put; two on a page move the same time. A page
 without one has no time on show: each part goes by its own settings, and a
-scene has its own slider. A value, a gauge or a bar chart reading *At the time
+scene or a profile has its own slider. A value, a gauge or a bar chart reading *At the time
 on show* on such a page says what it is missing, and shows the end of the run.
+
+### A profile on an app
+
+A run lists a chain by its ends: what a transport's Begin and End hold, and the
+release from a far-field path with what the path holds in all. A **Profile**
+part draws the places between — what each holds at one of the run's output
+times, against where it is along the chain. Nothing is run again for it: every
+slice of a transport and every cell of a path is among what the run worked
+out, and the part reads them from the run the page already has.
+
+**Along** is the chain, one of three things:
+
+- **A far-field path** worked out on cells: its fracture cells from the inlet
+  to the release point, and behind each the layers of the rock matrix. A path
+  worked out semi-analytically has no cells, and the part says so.
+- **A transport**: its slices from Begin to End, the ones between included,
+  which the run reports nowhere else. The part names the transport by its
+  Begin, so a rename or a move follows. A transport that is switched off has
+  no slices in the run, and the part says so.
+- **The blocks listed below**, a place each in the order they are listed:
+  compartments drawn one by one along a route, or an expression worked out for
+  each of them — a concentration by depth is a profile too. These are read off
+  the run's series, as a chart's are.
+
+A place holds what it holds of the nuclide on show — or of all of them, with
+**All together** — added up over anything else the chain is indexed by: a path
+per landscape object is drawn as all of them together.
+
+| Setting | What it does |
+|---|---|
+| **Picture** | For a far-field path: *a curve along the path*, or *a map, along it and into the rock*. Any other chain is drawn as a curve. |
+| **Of** | For a curve along a path: *everything at each place* — the fracture cell and the rock beside it, added up — or *what is in the fracture*, or *what is in the rock beside it*. |
+| **Colours** | For a map: *what each cell holds per metre of depth*, or *what each cell holds*. |
+| **Depth** | For a map: the depth into the rock on a logarithmic axis, or on a linear one. |
+| **Scale** | Linear, from nought to the most, or logarithmic over three, six, nine or twelve decades below the most. |
+| **Length**, **Unit** | What the chain measures to the point its release is taken at, and the unit that is in. Left empty, the places are numbered from 1 at the inlet, or named where the names fit. |
+| **Also at** | For a curve: up to eight times at which it is drawn as well as at the time on show, each at the output time nearest it and in a colour of its own, with a legend under the plot. |
+| **Opens on**, **Opens at** | The nuclide and the time the picture starts at. Left alone, the first nuclide and the first output time. On a page with a Time slider the time is the page's, and **Opens at** is not offered. |
+
+**A curve** has a mark for every place and a line through them: a place holds
+one amount, and the line is there to carry the eye from one to the next. On a
+logarithmic scale a line that falls under the least the scale shows is drawn
+to the foot of the plot and stops there, and is taken up again where it comes
+back over it; a place under the least has no mark.
+
+**A map** is of a far-field path: a rectangle a cell, as wide as its place
+along the path and as tall as its layer is deep, pale where it holds little
+and deep in colour where it holds much. The fracture is a band of its own
+along the top, with the water going from left to right, and the rock is under
+it: the wall of the fracture at the top, the deepest rock modelled at the
+foot. Half an aperture against metres of rock is nothing to draw to scale, so
+the band is at none. The layers of a path grow with depth, and on the
+logarithmic axis each has room; on the linear one the picture is the rock as
+it lies, nearly all of it the deepest few layers.
+
+*Per metre of depth* divides what a cell holds by how deep the cell is — a
+layer's thickness, and for the water in the fracture half its aperture — which
+is a concentration up to the wetted surface every cell of a path shares. It is
+what shows a front going into the rock: by amount alone a thick layer deep in
+the rock outweighs a thin one at the wall that is far stronger. A path indexed
+by more than its nuclides has no one depth to its layers; it is drawn by
+amount, its layers as equal rows, numbered.
+
+**Past the release point.** Where a path's rock goes on beyond the point its
+release is measured at, the cells beyond are drawn too, past a dashed rule
+marked *release point*: what is in them has been released.
+
+**Length.** A path has a travel time and no length, and a transport is N of
+one slice, so the places are numbered. With a **Length** the axis is a
+distance, and each place an equal stretch of it: a transport's slices are one
+slice repeated, and a path's fracture cells are equal shares of its travel
+time, which are equal lengths where the water keeps one speed. The length is
+to the release point; cells past it go on beyond it at the same stretch each.
+
+The strip under the picture is the one [a scene has](#a-scene-on-an-app): **▶**
+and the slider over the run's output times, the nuclide, the scale, and
+**Save**. **The picture** is what is on show as SVG, PNG or JPEG, with a line
+over it saying what it is of. **The numbers** has **Table (CSV)**, the same as
+a file a spreadsheet opens: a row a place, with a column for each curve, or of
+a map a column for the fracture and one for each layer. Pointing at a place or
+a cell says its name and what it holds — a cell of a path is named as its
+series are, `F3` the third fracture cell and `M3_2` the second layer behind
+it — and on a map how deep it lies.
+
+**A colour, and a height on the axis, mean the same amount at every time.**
+The scale runs up to the most any place holds at any output time, for the
+nuclide on show, so the picture can be watched changing: a front moving along
+the fracture while the rock behind it fills.
+
+On a page with a **Time slider** the picture is at the page's time, with every
+other part of the page: **▶** and the slider leave the strip, which keeps the
+time in words. See [One time for a page](#one-time-for-a-page). What is chosen
+on the strip is kept for as long as the page is open and saved nowhere.
+
+`examples/farfield.json` has an app with both pictures of its path.
 
 ### The spread of the results
 
@@ -9673,7 +9774,7 @@ it.
 | `examples/post-processing.json` | No compartments at all: a released inventory, a dilution and a dose, evaluated over the time span |
 | `examples/recorders.json` | All five blocks that remember: a peak dose, the year the limit was crossed, a mean from that year on, and the dose a century earlier |
 | `examples/scenarios.json` | The same model under three climates, one live at a time |
-| `examples/farfield.json` | A FARFCOMP far-field pathway: a vault leaking into a fracture, 20 × 20 cells of rock per nuclide, and a well at the other end |
+| `examples/farfield.json` | A FARFCOMP far-field pathway: a vault leaking into a fracture, 20 × 20 cells of rock per nuclide, and a well at the other end; its app draws the path by place, along the fracture and into the rock |
 | `examples/waste-packages.json` | 4,500 canisters failing on a Weibull, an instant-release fraction and a dissolving fuel matrix, with an earthquake as a Poisson event and a glaciation at a fixed time |
 
 The picker's second group, **ODE test problems**, holds the problems solvers

@@ -111,6 +111,7 @@ export const COMPONENTS = {
 	bars: { group: 'output', name: 'Bar chart', w: 6, h: 6, minW: 3, minH: 3 },
 	table: { group: 'output', name: 'Table', w: 6, h: 6, minW: 3, minH: 3 },
 	scene: { group: 'output', name: 'Scene', w: 8, h: 8, minW: 3, minH: 4 },
+	profile: { group: 'output', name: 'Profile', w: 8, h: 8, minW: 3, minH: 4 },
 	panel: { group: 'layout', name: 'Panel', w: 6, h: 6, minW: 2, minH: 2 },
 	tabs: { group: 'layout', name: 'Tabs', w: 8, h: 8, minW: 3, minH: 2 },
 	text: { group: 'static', name: 'Text', w: 6, h: 2, minW: 1, minH: 1 },
@@ -134,7 +135,9 @@ export const INPUT_TYPES = new Set(Object.keys(COMPONENTS).filter((t) => COMPONE
 
 /**
  * The types that show a run. Each carries `series`, but a Scene, which names
- * a scene of the model instead (./scenes.js) and shows what its shapes do.
+ * a scene of the model instead (./scenes.js) and shows what its shapes do;
+ * and a Profile may name a chain of the model instead, and shows what its
+ * places hold (./profiles.js).
  */
 export const OUTPUT_TYPES = new Set(Object.keys(COMPONENTS).filter((t) => COMPONENTS[t].group === 'output'));
 
@@ -249,6 +252,29 @@ export const SCENE_PER = ['amount', 'volume'];
  * ../ui/holdings.js, which is where each is defined.
  */
 export const SCENE_SCALES = ['linear', 'log3', 'log6', 'log9', 'log12'];
+
+/**
+ * The pictures a Profile part can draw of its chain: a curve of what each
+ * place along it holds, or -- of a far-field path -- a map of the path, along
+ * it one way and into the rock the other.
+ */
+export const PROFILE_VIEWS = ['curve', 'map'];
+
+/**
+ * What a curve along a far-field path is of: everything at each place, what
+ * is in the fracture there, or what is in the rock beside it.
+ */
+export const PROFILE_WHAT = ['all', 'fracture', 'matrix'];
+
+/**
+ * What a map's colours are of: what each cell holds over its depth, which is
+ * a concentration and falls from the fracture inwards where the rock is being
+ * filled, or what the cell holds, which grows with the layers' thickness.
+ */
+export const PROFILE_PER = ['depth', 'amount'];
+
+/** How many times a curve can be drawn at besides the time on show. */
+export const MAX_PROFILE_TIMES = 8;
 
 /**
  * The looks an app can wear when it runs -- the styles of designprompts.dev
@@ -383,6 +409,17 @@ export function readSeriesRef(v) {
 	return index ? { block, index } : { block };
 }
 
+/**
+ * The chain a Profile part reads: a block, by its qualified name -- a
+ * far-field path, or the Begin of a transport -- or null for none. Written as
+ * a series is, `{block}`, so that a rename of the block follows into it
+ * (`eachReference`).
+ */
+export function readChain(v) {
+	const block = str(isObject(v) ? v.block : v, 400);
+	return block ? { block } : null;
+}
+
 function readSeriesList(v, max = MAX_SERIES) {
 	if (!Array.isArray(v)) return [];
 	const out = [];
@@ -496,6 +533,14 @@ const PROPS = {
 		per: oneOf(c.per, SCENE_PER), scale: oneOf(c.scale, SCENE_SCALES, 'log6'),
 		nuclide: str(c.nuclide, 80), at: num(c.at),
 		labels: c.labels !== false, key: c.key !== false,
+	}),
+	profile: (c) => ({
+		title: str(c.title), chain: readChain(c.chain), series: readSeriesList(c.series),
+		view: oneOf(c.view, PROFILE_VIEWS), what: oneOf(c.what, PROFILE_WHAT), per: oneOf(c.per, PROFILE_PER),
+		scale: oneOf(c.scale, SCENE_SCALES, 'log6'), depth_scale: oneOf(c.depth_scale, SCALES, 'log'),
+		length: positive(c.length), length_unit: str(c.length_unit, 12, 'm').trim() || 'm',
+		times: Array.isArray(c.times) ? c.times.map(num).filter((t) => t != null).slice(0, MAX_PROFILE_TIMES) : [],
+		nuclide: str(c.nuclide, 80), at: num(c.at),
 	}),
 	panel: (c, depth, ctx) => ({ title: str(c.title), components: readList(c.components, depth + 1, ctx) }),
 	tabs: (c, depth, ctx) => ({ tabs: readTabs(c.tabs, depth + 1, ctx) }),
@@ -1156,13 +1201,15 @@ function eachPart(raw, fn) {
 }
 
 /**
- * Every reference to the model that is drawn from it: an app's targets and
- * its series, wherever the part is, and the series the shapes of the model's
- * scenes show (./scenes.js), which name the model the same way.
+ * Every reference to the model that is drawn from it: an app's targets, its
+ * series and the chain a Profile reads, wherever the part is, and the series
+ * the shapes of the model's scenes show (./scenes.js), which name the model
+ * the same way.
  */
 function eachReference(raw, fn) {
 	eachPart(raw, (c) => {
 		if (isObject(c.target)) fn(c.target);
+		if (isObject(c.chain)) fn(c.chain);
 		if (Array.isArray(c.series)) for (const s of c.series) if (isObject(s)) fn(s);
 	});
 	const scenes = raw?.scenes;

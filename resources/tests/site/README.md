@@ -2227,3 +2227,90 @@ a click and the double-click after it. And the saved files are taken as the
 page hands them over, as in the scenes' tests: `URL.createObjectURL` and the
 press on the link are wrapped while a file is saved, and the moving picture is
 read by the browser's own decoder.
+
+## test-chrome-kompartment-profile.py
+
+Kompartment's apps: a Profile part, a chain of the model drawn by place.
+
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-profile.py    # expect 66/66
+
+A run lists a chain by its ends. A **Profile** part reads every place between
+out of the run the page has -- each slice of a transport, each cell of a
+far-field path -- and draws what each holds at one of the run's output times
+against where it is: a curve along the chain, and of a path a map as well,
+along it one way and into the rock the other
+(`kompartment/src/sim/profiles.js`, `src/domain/profiles.js`,
+`src/ui/profileview.js`, `profilepaint.js`, and `profilePart` in
+`appwidgets.js`). With real presses, keys and a moving pointer, first on the
+bundled far-field example, whose app has a page with a Time slider, a map of
+its path and a curve of it: in the designer the part is in the list of parts
+after the Scene, and before a run the two pictures wait and say so, their own
+play buttons and sliders put away; the map is set by its chain, its picture,
+its colours, its depth axis, its scale, a length and a nuclide, the curve by
+what it is of and the times it is drawn at besides, and neither by a time of
+its own; the (i) of *Along* and of *Picture* each open their topic, which
+leads to the Guide, and the Time slider's settings count two profiles; the
+running app draws both at the time the slider opens at and of the nuclide they
+open on, with the path's three nuclides and *All together* to choose from, the
+map deep in colour at the wall by the inlet and pale deep in the rock at the
+far end; pointing at a cell of the map says its name, what it holds a metre of
+depth and how deep it lies, at the band along the top the fracture cell, at a
+place of the curve the fracture cell with the rock beside it, and past the
+release point that it is past it; Save is a menu of the picture and of the
+numbers; the table of the curve has a column for the time on show and one for
+each time named, and what its places this side of the release point hold
+together is what the run says the path holds, at three of those times; the
+table of the map has the fracture and every layer per metre of depth, each
+place of it times the depths is that place of the curve, and the number the
+pointer was told is the table's; the picture saved as SVG says what it is of
+in a line over it, letters its axes, marks the release point and carries a
+key, and the curve's is lettered in decades on its logarithmic scale and from
+nought on a linear one, with a legend of its four curves; a PNG is saved under
+the part's name; another nuclide is read with the picture left up meanwhile,
+on that part alone, and all of them together; the page's slider moves both
+pictures, by a key and while it plays; and the pictures follow the page's
+theme, as does the ground a picture is saved on. The example's parts are then
+set to what they are not by themselves -- the curve to what is in the
+fracture, with no nuclide named and then another, the map to amounts with its
+depths laid out evenly -- and run again: the curve is called one of the
+fracture and says so under the pointer, its numbers are the first column of
+the map's, and the point of the map that was a shallow layer is a deep one
+holding an amount; and a map taken off its path and put back is a curve. Then
+on a model written in the test, a
+column as a transport of twelve slices whose answer is known in closed form:
+the designer offers the transport as a chain by its sub-system's name, and no
+map of it; a length typed gives the places a distance and a unit, which is
+typed over; times typed with spaces and a semicolon are read; a part added
+from the list says what it is missing until a chain is chosen, and lists
+blocks instead where that is chosen; it is given the chain again, with no
+length, and another is added and left as it comes; the running app draws the
+column at the time the part opens at, on a strip of its own with a play button
+and a slider; its table has the slices by name and by distance in the unit
+typed, and every number of it is the closed form's to a millionth; pointing at
+a slice says its name and its amount; the keys step the time, play from the
+end starts at the beginning and a second press stops it; blocks listed are a
+place each, read off the run's series, the sink holding what has left the
+column by the closed form; saved as SVG the column's axis is a distance in its
+unit with the time on show told from the three others, the part with no length
+is slice by slice at the first time on the scale a part comes with, and the
+blocks listed stand under their names; a part with no chain says it is not
+connected and has no table to save; on a window as narrow as a phone each
+picture fits its part; back in the designer the parts show the run; and with
+the column's transport switched off, the part that names it says so in the
+run's own words, and a part of one block listed with no title is called by the
+block. The page raised nothing.
+
+Five things about driving it. The numbers the pictures are checked against are
+not the page's: for the far-field example the test runs the model itself, in
+the page, by the modules the worker runs it with, and reads what the path
+holds off that run's series; for the column they are the closed form, 100
+(kt)^(j-1) / (j-1)! e^(-kt) mol in slice j. The pictures themselves are read
+two ways: a pixel of the canvas where a colour is the point, and the SVG the
+part saves where words are -- the same painter draws both. What whoever looks
+has chosen on a part is kept under the part's id while the page is open, and
+putting another model in through the JSON tab does not end that: the column's
+parts are given ids the example's do not have. A reading arrives within a
+frame or two of being asked for, so "the picture stays up meanwhile" is seen
+only with the question held back: the test wraps `Worker.prototype.postMessage`
+to keep a `profile` message for two seconds, looks, and puts it back. And the
+saved files are taken as the page hands them over, as in the scenes' tests.

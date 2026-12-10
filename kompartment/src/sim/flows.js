@@ -42,7 +42,7 @@ export const OUTSIDE = '(outside)';
  * any sub-set of it -- not a mapping onto it, which decays along nothing. The
  * builder's own rule (`isNuclideDim`).
  */
-function nuclideDims(project, space) {
+export function nuclideDims(project, space) {
 	const list = project.materialListName;
 	if (!list) return () => false;
 	const root = space.get(list)?.rootName;
@@ -53,7 +53,7 @@ function nuclideDims(project, space) {
 }
 
 /** The position along each of `dims` of the tuple at `off`. */
-function positions(space, dims, off) {
+export function positions(space, dims, off) {
 	const strides = space.strides(dims);
 	const out = new Int32Array(dims.length);
 	let rest = off;

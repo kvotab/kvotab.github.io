@@ -93,6 +93,7 @@ import { openOptimiseDialog } from './optdialog.js';
 import { openCheckRunDialog } from './checkdialog.js';
 import { openFlowsDialog } from './flowsdialog.js';
 import { flowAccount, heldAndCarried } from '../sim/flows.js';
+import { chainProfile } from '../sim/profiles.js';
 import { HoldingsBar } from './holdingsbar.js';
 import { readHoldings, rampOf, scaleKind } from './holdings.js';
 import { tokensOf } from './canvasparts.js';
@@ -1209,9 +1210,11 @@ export function messageIsCurrent(m, runId) {
 	// to a question the reader had just asked went nowhere at all.
 	// `holdings` is about the run on show, as `columns` is: asked under that
 	// run's id and checked against it where it is taken (`acceptHoldings`).
+	// And `profile`, a chain of that run by place (`acceptProfile`).
 	return PROB_REPLIES.has(m.type) || OWN_ID_REPLIES.has(m.type)
 		|| m.type === 'columns' || m.type === 'columns-failed' || m.type === 'dataset'
 		|| m.type === 'holdings'
+		|| m.type === 'profile'
 		|| m.id === runId;
 }
 
@@ -1307,6 +1310,7 @@ function ensureWorker() {
 			return;
 		}
 		if (m.type === 'holdings') { acceptHoldings(m); return; }
+		if (m.type === 'profile') { acceptProfile(m); return; }
 		if (m.type === 'prob-hist') { acceptHistograms(m); return; }
 		if (m.type === 'prob-points') { acceptPoints(m); return; }
 		if (m.type === 'reused') { acceptReuseRefused(m); return; }
@@ -16688,7 +16692,98 @@ function appResults() {
 		ready: (indices) => ((!r.local && r.detached)
 			? Promise.reject(new Error('The run on show is no longer held: run the model again, then save.'))
 			: ensureColumns(r, indices)),
+		// For a part that draws a chain by place, which no series of the run
+		// holds: see `profileOf`.
+		profile: (chain, nuclide, user) => profileOf(r, chain, nuclide, user),
 	};
+}
+
+/**
+ * A chain of a run read by place, for a Profile part of the app
+ * (./profileview.js): what each compartment of a transport, or each cell of
+ * a far-field path, holds of one nuclide at every output time
+ * (`chainProfile` in ../sim/profiles.js).
+ *
+ * Asked of whoever holds the run -- the worker, or the results themselves
+ * where they are in this thread -- once for a chain and a nuclide, and drawn
+ * when it arrives: until then the answer is `pending`. Kept with the run for
+ * as long as a part reads it and no longer: a reading is megabytes, and a
+ * viewer who steps through twenty nuclides should hold one of them, not
+ * twenty. `user` is the part that asks, which reads one chain and one nuclide
+ * at a time; what it read before is let go of when nobody else reads it.
+ *
+ * @returns {{data: object|null, error: string|null, pending: boolean}}
+ */
+function profileOf(r, chain, nuclide, user) {
+	const store = (r.profiles ??= { byKey: new Map(), ofUser: new Map() });
+	const key = `${chain}\u0000${nuclide ?? ''}`;
+	let entry = store.byKey.get(key);
+	const was = store.ofUser.get(user);
+	if (was && was !== entry) {
+		was.users.delete(user);
+		if (!was.users.size) for (const k of was.keys) store.byKey.delete(k);
+	}
+	if (!entry) {
+		entry = {
+			data: null, error: null, pending: true, users: new Set(), keys: [key],
+		};
+		store.byKey.set(key, entry);
+		askProfile(r, entry, key, chain, nuclide);
+	}
+	entry.users.add(user);
+	store.ofUser.set(user, entry);
+	return entry;
+}
+
+/** Asks for one reading: of the worker that holds the run, or of the results where they are here. */
+function askProfile(r, entry, key, chain, nuclide) {
+	const failed = (message) => {
+		entry.pending = false;
+		entry.error = message;
+	};
+	if (r.local) {
+		// After the part has said that it is being worked out.
+		setTimeout(() => {
+			try {
+				acceptProfile({ id: r.runId, key, ok: true, profile: chainProfile(r.local.results, { chain, nuclide }) }, r);
+			} catch (e) {
+				acceptProfile({ id: r.runId, key, ok: false, message: e.message ?? String(e) }, r);
+			}
+		}, 0);
+		return;
+	}
+	if (!worker || r.detached) {
+		failed('The run on show is no longer held: run the model again to see it here.');
+		return;
+	}
+	ensureWorker().postMessage({ type: 'profile', id: r.runId, key, chain, nuclide: nuclide ?? null });
+}
+
+/**
+ * A reading arrives, for the run it was asked of and for no other. It is
+ * filed under the nuclide it turned out to be of as well as under the one
+ * asked for, which may have been none: the part asks for that one from now
+ * on, and should find what it has.
+ */
+function acceptProfile(m, of = state.results) {
+	const r = of;
+	if (!r || m.id !== r.runId) return;
+	const store = r.profiles;
+	const entry = store?.byKey.get(m.key);
+	if (!entry || !entry.pending) return;
+	entry.pending = false;
+	if (m.ok) {
+		entry.data = m.profile;
+		const chain = String(m.key).split('\u0000')[0];
+		const named = `${chain}\u0000${m.profile.nuclide ?? ''}`;
+		if (!store.byKey.has(named)) {
+			store.byKey.set(named, entry);
+			entry.keys.push(named);
+		}
+	} else {
+		entry.error = m.message ?? 'The chain could not be read.';
+	}
+	if (r === state.results) renderAppResults();
 }
 
 /**

@@ -169,6 +169,27 @@ const PARTS = {
 			+ 'a picture that moves (GIF) or as files that ParaView or Tecplot open.',
 		],
 	},
+	profile: {
+		lead: 'A chain of the model by place: a curve of what each slice of a transport, each cell of a '
+			+ 'far-field path or each of the blocks listed holds, or a map of a path, along it and into the '
+			+ 'rock, with a slider along the run’s output times.',
+		list: [
+			'**Along** — the chain: a far-field path worked out on cells, a transport, or **the blocks listed '
+			+ 'below**, a place each in the order they are listed.',
+			'**Picture**, for a path — a curve along it, or a map: a cell a rectangle, as wide as its place '
+			+ 'along the path and as tall as its layer is deep.',
+			'**Scale** — linear, or logarithmic over so many decades below the most in the run. One scale for '
+			+ 'the whole run, so the picture can be watched changing.',
+			'**Length** — what the chain measures to the point its release is taken at, so that the places are '
+			+ 'lettered by distance. Left empty they are lettered by number, or by name where the names fit.',
+			'**Also at** — times a curve is drawn at besides the time on show, each a line of its own.',
+			'**Opens on** and **Opens at** — the nuclide and the time it starts at. Whoever uses the app moves '
+			+ 'the time or plays it, chooses the nuclide and the scale, and points at a place for its number.',
+			'On a page with a **Time slider**, the picture is at the page’s time: its own play button and slider '
+			+ 'are put away.',
+			'**Save**, under the picture, writes what is on show as SVG, PNG or JPEG, and its numbers as a table.',
+		],
+	},
 	text: {
 		lead: 'Words on the page: a title, a heading, a note, or a paragraph that says what the app is for.',
 		list: [
@@ -586,6 +607,57 @@ export function appTopic(key) {
 			}],
 			more: 'A scene on an app',
 		};
+		case 'profile': return {
+			kicker: KICKER,
+			title: 'The chain a profile is along',
+			lead: 'A run lists a chain by its ends: what a transport’s Begin and End hold, and what a far-field '
+				+ 'path holds in all. A **Profile** part reads every place between out of the run, and draws what '
+				+ 'each holds against where it is.',
+			sections: [{
+				choices: [
+					['A far-field path', 'its fracture cells from the inlet to the release point, and the matrix '
+						+ 'layers behind each. A path worked out semi-analytically has no cells, and no profile.'],
+					['A transport', 'its slices from Begin to End, the ones between included, which the run reports '
+						+ 'nowhere else. It is named by its Begin, so a rename follows.'],
+					['The blocks listed below', 'a place each, in the order they are listed: compartments '
+						+ 'drawn one by one along a route, or an expression worked out for each of them.'],
+				],
+			}, {
+				list: [
+					'A place holds what it holds of the nuclide on show, added up over anything else the chain '
+					+ 'is indexed by.',
+					'Where a path’s rock goes on past the release point, the cells beyond it are drawn too, past '
+					+ 'a dashed rule: what is in them has been released.',
+					'Nothing is run again: the places are read out of the run the page already has.',
+				],
+			}],
+			more: 'A profile on an app',
+		};
+		case 'profile-view': return {
+			kicker: KICKER,
+			title: 'A curve or a map',
+			lead: 'A far-field path is cells along a fracture with layers of rock behind each. A curve adds the '
+				+ 'layers up and shows the path by place; a map shows every cell.',
+			sections: [{
+				choices: [
+					['A curve along the path', 'what each place holds: everything there, what is in the fracture, '
+						+ 'or what is in the rock beside it, as **Of** says.'],
+					['A map, along it and into the rock', 'the fracture as a band over the rock, and each layer '
+						+ 'under it at its depth. **Depth** lays the layers out by the logarithm, which gives the '
+						+ 'thin ones next to the fracture room, or evenly.'],
+				],
+			}, {
+				list: [
+					'**Colours** of a map — what each cell holds per metre of depth, which is a concentration '
+					+ 'and falls from the fracture inwards while the rock fills; or what each cell holds, which '
+					+ 'grows with the layers’ thickness.',
+					'The water in the fracture is taken over its own depth, half the aperture, so the band and '
+					+ 'the rock are on one scale.',
+					'Pointing at a cell gives its name, its depth and its number.',
+				],
+			}],
+			more: 'A profile on an app',
+		};
 		default: return null;
 	}
 }
@@ -593,5 +665,5 @@ export function appTopic(key) {
 /** Every key a topic answers to, for the test that checks them. */
 export const APP_TOPICS = ['designer', 'target', 'series', 'statistic', 'app', 'page', 'spread', 'theme',
 	'scene', 'scene-editor', 'scene-shape', 'scene-place', 'scene-shows', 'scene-row', 'scene-view', 'scene-from', 'scene-cut',
-	'scene-colours',
+	'scene-colours', 'profile', 'profile-view',
 	...Object.keys(COMPONENTS).map((t) => `part:${t}`)];

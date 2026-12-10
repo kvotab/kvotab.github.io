@@ -22,13 +22,14 @@ import { el, svg, enterLeaves } from './parts.js';
 import { TimeChart, MAX_SERIES, styleOf } from './chart.js';
 import { renderMarkdown } from './markdown.js';
 import { SceneView } from './sceneview.js';
+import { ProfileView } from './profileview.js';
 import { readScenes, findScene } from '../domain/scenes.js';
 import {
 	COMPONENTS, STATISTICS, SINGLE_SERIES, CURVES, CONTAINER_TYPES, statistic, valueAt, tableTimes, tableRows, stackOrder,
 	slotsOf,
 } from '../domain/apps.js';
 import {
-	describeTarget, targetUnit, matchSeries, seriesLabel,
+	describeTarget, targetUnit, matchSeries, seriesLabel, chainOf,
 } from '../domain/appinputs.js';
 
 /**
@@ -41,9 +42,12 @@ import {
  *   input moved; `final` once it has come to rest (a slider let go, a box left),
  *   and `from` the id of the component that moved it
  * @property {(action: string) => void} act  a button: `run` or `reset`
- * @property {{t: ArrayLike<number>, outputs: object[], column: (i: number) => ArrayLike<number>, ready?: (indices: number[]) => Promise<void>}|null} results
+ * @property {{t: ArrayLike<number>, outputs: object[], column: (i: number) => ArrayLike<number>, ready?: (indices: number[]) => Promise<void>, profile?: (chain: string, nuclide: string|null, user: string) => object}|null} results
  *   `column` hands back a series that has not arrived yet as NaN and asks for
- *   it; `ready` resolves once every one of the series it is given is here
+ *   it; `ready` resolves once every one of the series it is given is here;
+ *   `profile` is a chain of the run read by place, for the part `user`:
+ *   `{data, error, pending}`, `data` what `chainProfile` returns
+ *   (../sim/profiles.js) once it is here
  * @property {string} timeUnit
  * @property {string[]} scenarios  the model's, for a scenario control
  * @property {(c: object) => string|null} problemOf  what keeps a component
@@ -1012,6 +1016,54 @@ function scenePart(c, ctx) {
 	return { node, update: draw, tick: () => view.tick(), destroy: () => view.destroy(), redraw: () => view.redraw() };
 }
 
+/** What a Profile part is called where it has no title: its chain, or the blocks it lists. */
+function profileName(c, ctx) {
+	if (c.chain) {
+		const chain = chainOf(ctx.raw, c.chain.block);
+		return chain?.kind === 'transport' ? chain.path : c.chain.block;
+	}
+	return (c.series ?? []).map(seriesLabel).join(', ');
+}
+
+/**
+ * A chain of the model by place with the run on it (./profileview.js): the
+ * curve of what each place along it holds, or the map of a far-field path,
+ * and the strip the time is moved from. Before a run it is an empty picture.
+ */
+function profilePart(c, ctx) {
+	const view = new ProfileView({ state: ctx.viewOf?.(c.id) ?? {} });
+	const node = frame(c, ctx, outputHeading(c, ctx, profileName(c, ctx)), view.el);
+	const head = node.querySelector('.app-part-label');
+	const draw = (next) => {
+		ctx = next ?? ctx;
+		const name = c.title || profileName(c, ctx) || COMPONENTS.profile.name;
+		if (!c.title) head.textContent = name;
+		view.show({
+			chain: c.chain?.block ?? null,
+			series: c.series,
+			view: c.view,
+			what: c.what,
+			per: c.per,
+			scale: c.scale,
+			depthScale: c.depth_scale,
+			length: c.length,
+			lengthUnit: c.length_unit,
+			times: c.times,
+			nuclide: c.nuclide,
+			at: c.at,
+			results: ctx.results,
+			timeUnit: ctx.timeUnit,
+			name,
+			user: c.id,
+			// The time of its page, where the page has one: the picture is at
+			// it, and its own slider is put away.
+			clock: ctx.clock ?? null,
+		});
+	};
+	draw();
+	return { node, update: draw, tick: () => view.tick(), destroy: () => view.destroy(), redraw: () => view.redraw() };
+}
+
 function image(c, ctx) {
 	const pic = c.src
 		? el('img', { className: `app-image is-${c.fit}`, src: c.src, alt: c.alt || '', decoding: 'async', draggable: false })
@@ -1024,7 +1076,7 @@ function image(c, ctx) {
 
 const BUILDERS = {
 	slider, number: numberField, dropdown, radio, switch: toggle, button, time: timePart,
-	chart: chartPart, value: valuePart, gauge, bars, table, scene: scenePart,
+	chart: chartPart, value: valuePart, gauge, bars, table, scene: scenePart, profile: profilePart,
 	panel: panelPart, tabs: tabsPart, text, image,
 };
 

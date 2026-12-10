@@ -497,6 +497,7 @@ const ICON_PATHS = {
 	bars: 'M3 13V9M7 13V4M11 13V7M2 13h12',
 	table: 'M2 3h12v10H2zM2 6h12M2 9.5h12M6 3v10',
 	scene: 'M2 3h12v10H2zM4.5 5.5h7v5h-7zM7 7.5h2v1.5H7z',
+	profile: 'M2 2v12h12M4 4.5h2.5v3H9v3h2.5v2H14',
 	panel: 'M2 3h12v10H2zM2 6h12',
 	tabs: 'M2 5h12v8H2zM2 5V3h4v2M6 3h4v2',
 	text: 'M3 4h10M8 4v9M6 13h4',
@@ -1265,6 +1266,9 @@ function partSettings(app, c, found) {
 	} else if (c.type === 'scene') {
 		out.push(row('Title', textBox('title', c.title, (v) => patch(c, { title: v }), { placeholder: c.scene || 'from its scene' })));
 		out.push(...scenePartRows(c));
+	} else if (c.type === 'profile') {
+		out.push(row('Title', textBox('title', c.title, (v) => patch(c, { title: v }), { placeholder: 'from its chain' })));
+		out.push(...profileRows(c));
 	} else if (spec.group === 'output') {
 		out.push(row('Title', textBox('title', c.title, (v) => patch(c, { title: v }), { placeholder: 'from what it shows' })));
 		out.push(...seriesRows(c));
@@ -1644,6 +1648,93 @@ function scenePartRows(c) {
 	return out;
 }
 
+/**
+ * The nuclides a Profile part can open on, as far as the model's series say:
+ * the ones the blocks it lists are of, or the ones its chain reports -- a
+ * far-field path's `held`, a transport's Begin.
+ */
+function profileNuclides(c, outputs) {
+	if (!outputs) return [];
+	if (!c.chain) return sceneNuclides(outputs, (c.series ?? []).map((ref, i) => ({ id: String(i), series: [ref] })));
+	const out = [];
+	for (const o of outputs) {
+		if (o.nuclide == null || (o.block !== c.chain.block && o.block !== `${c.chain.block} held`)) continue;
+		if (!out.includes(o.nuclide)) out.push(o.nuclide);
+	}
+	return out;
+}
+
+/**
+ * A Profile part's settings: the chain it is along, the picture of it, and
+ * how the run is read onto it.
+ */
+function profileRows(c) {
+	const raw = hooks.raw();
+	const out = [];
+	const chains = ai.chainChoices(raw);
+	const named = c.chain?.block ?? '';
+	const opts = [['', 'the blocks listed below'],
+		...chains.map((x) => [x.block, `${x.label} (${x.kind === 'farfield' ? 'far-field path' : 'transport'})`])];
+	const chain = named ? ai.chainOf(raw, named) : null;
+	if (named && !chains.some((x) => x.block === named)) {
+		// A transport named by its End is one; anything else is said to be none.
+		opts.push([named, chain?.kind === 'transport' ? `${chain.path} (transport)` : `${named} (no chain of the model)`]);
+	}
+	out.push(row('Along', choice('chain', opts, named, (v) => {
+		// A map is of a far-field path: another chain is drawn as a curve.
+		const path = v ? ai.chainOf(raw, v)?.kind === 'farfield' : false;
+		patch(c, { chain: v ? { block: v } : null, ...(path ? {} : { view: 'curve' }) }, 'choose a chain');
+	}), info('profile')));
+	if (!named) {
+		out.push(...seriesRows(c));
+		out.push(el('p', { className: 'hint appd-note' }, 'A place each, in the order they are listed.'));
+	}
+	const path = chain?.kind === 'farfield';
+	const map = path && c.view === 'map';
+	if (path) {
+		out.push(row('Picture', choice('view', [['curve', 'a curve along the path'], ['map', 'a map, along it and into the rock']], c.view,
+			(v) => patch(c, { view: v }, 'choose a picture')), info('profile-view')));
+	}
+	if (path && !map) {
+		out.push(row('Of', choice('what', [['all', 'everything at each place'], ['fracture', 'what is in the fracture'], ['matrix', 'what is in the rock beside it']],
+			c.what, (v) => patch(c, { what: v }))));
+	}
+	if (map) {
+		out.push(row('Colours', choice('per', [['depth', 'what each cell holds per metre of depth'], ['amount', 'what each cell holds']], c.per,
+			(v) => patch(c, { per: v }))));
+		out.push(row('Depth', choice('depth_scale', [['log', 'Logarithmic'], ['linear', 'Linear']], c.depth_scale, (v) => patch(c, { depth_scale: v }))));
+	}
+	out.push(row('Scale', choice('scale', PICTURE_SCALES.map((s) => [s.id, s.label]), c.scale, (v) => patch(c, { scale: v }))));
+	if (named) {
+		out.push(row('Length', lengthBox('length', c.length, (v) => patch(c, { length: v }, 'give a chain a length'),
+			{ placeholder: 'places by number' })));
+		if (c.length != null) {
+			out.push(row('Unit', textBox('length_unit', c.length_unit, (v) => patch(c, { length_unit: v.trim() || 'm' }), { placeholder: 'm' })));
+		}
+	}
+	const unit = raw?.simulation?.time_unit ?? 'year';
+	if (!map) {
+		out.push(row('Also at', textBox('times', (c.times ?? []).join(', '), (text) => {
+			const times = text.split(/[,;\s]+/).filter(Boolean).map(Number).filter(Number.isFinite);
+			patch(c, { times }, 'choose the times of a profile');
+		}, { placeholder: `no other times (${unit})` })));
+	}
+	const nuclides = profileNuclides(c, hooks.outputs());
+	if (nuclides.length > 1 || c.nuclide) {
+		const picks = [['', 'the first'], ...nuclides.map((n) => [n, n])];
+		if (nuclides.length > 1) picks.push([ALL_NUCLIDES, 'all together']);
+		if (c.nuclide && !picks.some(([v]) => v === c.nuclide)) picks.push([c.nuclide, `${c.nuclide} (not shown by it)`]);
+		out.push(row('Opens on', choice('nuclide', picks, c.nuclide, (v) => patch(c, { nuclide: v }))));
+	}
+	// Where its page has a Time slider the picture is at the page's time, and this says nothing.
+	if (apps.timeParts(currentPage(apps.readApp(raw)).components).length) {
+		out.push(el('p', { className: 'hint appd-note' }, 'Shown at the time on the page’s Time slider.'));
+	} else {
+		out.push(row('Opens at', lengthBox('at', c.at, (v) => patch(c, { at: v }), { placeholder: `the first time (${unit})` })));
+	}
+	return out;
+}
+
 /** A reach as two numbers, each as short as it can be said. */
 function fmtSpan([from, to]) {
 	const short = (v) => String(Number(v.toPrecision(4))).replace('-', '−');
@@ -1663,7 +1754,7 @@ function spreadNote(app) {
  * time on show, and the ones that mark it or stand at it of themselves.
  */
 function timeNote(parts) {
-	const count = { reads: 0, chart: 0, table: 0, scene: 0 };
+	const count = { reads: 0, chart: 0, table: 0, scene: 0, profile: 0 };
 	const walk = (list) => {
 		for (const c of list ?? []) {
 			if (c.statistic === 'now' && (c.type === 'value' || c.type === 'gauge' || c.type === 'bars')) count.reads += 1;
@@ -1678,9 +1769,10 @@ function timeNote(parts) {
 		some(count.chart, 'a chart, which marks it', 'charts, which mark it'),
 		some(count.table, 'a table, with a row at it', 'tables, with a row at it'),
 		some(count.scene, 'a scene, drawn at it', 'scenes, drawn at it'),
+		some(count.profile, 'a profile, drawn at it', 'profiles, drawn at it'),
 	].filter(Boolean);
 	if (!said.length) {
-		return 'Nothing on this page follows it yet. A chart, a table and a scene do of themselves; a value, a gauge and a bar chart do where they read At the time on show.';
+		return 'Nothing on this page follows it yet. A chart, a table, a scene and a profile do of themselves; a value, a gauge and a bar chart do where they read At the time on show.';
 	}
 	const list = said.length > 1 ? `${said.slice(0, -1).join('; ')}; and ${said[said.length - 1]}` : said[0];
 	return `Followed on this page by ${list}. A value, a gauge and a bar chart follow it where they read At the time on show.`;

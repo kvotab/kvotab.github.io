@@ -49323,6 +49323,13 @@ for (const [name, fn] of (await import('./scenes3d.js')).TESTS) test(name, fn);
 section('scene files');
 for (const [name, fn] of (await import('./scenefiles.js')).TESTS) test(name, fn);
 
+// A chain by place -- a run read slice by slice along a transport and cell by
+// cell along a far-field path, the arithmetic of the curve and the map drawn
+// of it, the Profile part as data, and the two pictures as they are painted --
+// in a file of their own as well.
+section('profiles');
+for (const [name, fn] of (await import('./profiles.js')).TESTS) test(name, fn);
+
 // =========================================================================
 await Promise.all(pending);
 

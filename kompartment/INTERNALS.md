@@ -9478,6 +9478,99 @@ two. And a rule written to put a scene's own play button and slider away
 was no rule at all: neither sets a `display`, so the `hidden` attribute hides
 them unaided, and the rule was taken out.
 
+**A chain by place.** A run lists a chain by its ends -- a transport's Begin
+and End, a far-field path's release and what it holds in all -- and a Profile
+part draws the places between. They are not among the run's series and never
+were: a transport's slices are `hidden`, and a path's cells are reported only
+where it is asked to, since a 20 × 20 path over ten nuclides is 4,200 of them.
+They are all among its states, so `chainProfile` (sim/profiles.js) reads them
+out of the run where the run is held, by a message of its own to the worker
+(`profile`, answered with the numbers transferred, not copied) or in the
+page's thread where the results are there (`r.local`). Nothing is solved
+again, and a model is not asked to report more in order to be drawn.
+
+*What a chain is.* A far-field path is found by its state entry (`kind:
+'farfield'`), and its cells by `cellIndex`: a state for each place along it,
+each layer and each nuclide, times whatever else the block is indexed by,
+which is added up. A transport is found by the chain the run was built with:
+`expandTransports` keeps, beside the project it writes out, the qualified
+names of each chain's elements in order (`transportElements`, a `Map` by
+sub-system), since the names of the ones between are made up as it goes and
+nothing else records which belong to which. A part names a transport by its
+Begin -- a block, so that `eachReference` carries a rename, a move and a
+sub-system's rename into `chain` as it does into any series -- and the reader
+takes the sub-system or either end, and nothing else: a compartment may stand
+in a transport's sub-system without being of the chain. A Begin that is
+switched off is not among the project's blocks, and takes its transport with
+it: the reader knows the name by `project.disabled` and by the sub-system
+having lost an end, and says the transport is switched off, which is what a
+part that names it then shows. The cells of a path
+that are past its release point are the ones of an outlet where the rock goes
+on (`downstream`); the extra cells of the reference outlets are the path's
+own, as `heldCells` has them.
+
+*One nuclide a reading,* or all added up: the far-field example is 17 MB a
+nuclide at its 4,176 output times. The page keeps a reading for as long as a
+part reads it (`profileOf` in app.js: one entry a chain and a nuclide, shared
+by the parts that read it, dropped when the last of them asks for another),
+with the run it is of, so a new run takes its readings with it. An answer is
+filed under the nuclide it turned out to be of as well as the one asked for,
+which may have been none. `PROFILE_MOST` refuses a reading of more than 32
+million numbers before it is made.
+
+*Depths.* The rows of a path are the water in the fracture and then each
+matrix layer, and a map per metre of depth needs how deep each is.
+`FarfPath.geometryAt` gives the layers as the path itself lays them out -- the
+matched ones at the run's first instant, which is when they are fixed -- and
+the wetted surface, whose reciprocal is half the aperture: the water's own
+depth, which puts the fracture's band on the scale of the rock under it. A
+path indexed by more than its nuclides has no one depth to a layer, and gets
+none: it is drawn by amount, its layers as equal rows.
+
+*The pictures* (ui/profilepaint.js) are two painters that keep to the calls a
+picture of lines can take (svgcanvas.js), so the file saved is the painter run
+again, as a chart's is. The curve is not a `TimeChart`: its axis is places,
+by name where the names fit, it has a rule at the release point, and it shares
+a strip and a scale with the map. On a logarithmic scale a line that goes
+under the floor is drawn to where it crosses the foot of the plot and taken up
+where it comes back -- clamped to the foot it would say the least the scale
+shows, for as far as it ran along it. The map's layers fall by depth
+(`depthRows`): by the logarithm unless set otherwise, with the first layer's
+near edge, which is at no depth, put as far above its far edge as that is
+above the second layer's. The scale of either picture is of every time of the
+run, as a scene's is, so a colour is one amount throughout.
+
+*The view* (ui/profileview.js) is a `SceneView`'s shape: the same strip, the
+viewer's choices kept by the part's id for the session, the page's clock read
+through `get k()` where the page has one, its own play button and slider
+`hidden` then. A reading on its way leaves the last one of the same chain up:
+a control moved on a running app is a new run and so a new reading, and a
+picture that went blank between the two would blink at every step of a
+slider. Blocks listed instead of a chain need no reading at all
+(`listedProfile`): a place each, added up from the run's series as a shape of
+a scene is.
+
+test/profiles.js is the reader against what the run itself reports -- each
+cell against the series of that name where a path reports its cells, on a path
+over two lists whose two legs differ; a path's cells this side of the release
+point against its `held` series for each nuclide; a transport's slices against
+its own operation over the chain -- the depths against the Guide's numbers for
+the example and against `layerDepths`, what is refused and why, the arithmetic
+of the two pictures, the part as data with its renames and its problems, the
+example's page, and the painters through a picture of lines, cell by cell: where
+each rectangle is, how large, and in which colour of the ramp (*profiles: …*,
+21 tests). resources/tests/site/test-chrome-kompartment-profile.py
+is the page: the designer's settings, both pictures of the example checked
+against a run of the test's own, the pointer, the files saved, the page's time
+and theme, the settings the example leaves alone, a column of twelve slices
+whose every number is the closed form's, and a transport that is switched off.
+Each was run against deliberate breaks of what it is of -- 151 of the reader,
+the arithmetic, the part as data and the painters, 102 of the view, the
+widget, the designer's rows, the page's store and the worker's answer -- and
+fails on every one; the breaks the first drafts let through were mostly a
+painter's (which cell, which colour, which line) and a setting the two models
+left at what it is by itself, and one was the switched-off Begin above.
+
 **Not done.** A sample is drawn only under the run at its controls; the
 designer shows whatever sample is on screen, to see the parts with one. A
 link is a copy of the model when it was made; nothing keeps two in step. The
@@ -9485,7 +9578,18 @@ time on show is always one of the output times: a time typed in is not
 offered, and the bands of a sample are not read at it. A table on a page with
 a Time slider keeps all its rows; it is not cut down to the one. A page's
 Time sliders all move one time: two times on a page, to compare, would be two
-clocks and a way to say which part follows which.
+clocks and a way to say which part follows which. A profile is of the run at
+the controls: not of a sample's median or percentiles, and not of two runs
+side by side. A transport that is switched off is said on its part when the
+app runs, in the reader's words, and not in the designer, where a chart's
+series of a block that is off is flagged once the model's series are known:
+the part names the chain by its Begin, which is in the model all the same. A
+path worked out semi-analytically has no cells and so no profile; its
+transfer function could be turned into one, and is not. A
+reading a part no longer shows is let go of when the part asks for another,
+not when the part goes: a page left for another keeps its readings until the
+next run. And a path has no length of its own, so the axis is the author's to
+give one; nothing checks it against the travel time.
 
 ## Scenes
 

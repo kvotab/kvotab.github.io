@@ -1,6 +1,6 @@
 {
   "name": "Fractured rock: a far-field path",
-  "description": "A waste vault leaks into a fracture in the host rock; the nuclides travel along it by advection, sorb on the fracture coating and diffuse into the pore water of the rock matrix beside it, and what survives the journey reaches a well. The rock is one FARFCOMP block — a dual-porosity transport model ported from SKB's own farf_comp, with 20 fracture cells and 20 matrix layers per nuclide behind it, and the rock going on past the point the release is measured, as in FARF31 — and the whole thing is solved as one system with the two compartments.\n\nThe three nuclides are a decay chain, and they decay and grow into one another everywhere: in the vault, in every cell of the fracture, in every layer of the rock, and in the well. Th-230 hardly reaches the well as itself; almost all of what arrives grew in on the way.\n\nTry: the travel time TW and the flow resistance F are what a hydrogeological model supplies, so change them and watch the arrival move. Turn on \"Report every cell\" in the block's Discretisation section to chart the profile down the fracture and into the rock.",
+  "description": "A waste vault leaks into a fracture in the host rock; the nuclides travel along it by advection, sorb on the fracture coating and diffuse into the pore water of the rock matrix beside it, and what survives the journey reaches a well. The rock is one FARFCOMP block — a dual-porosity transport model ported from SKB's own farf_comp, with 20 fracture cells and 20 matrix layers per nuclide behind it, and the rock going on past the point the release is measured, as in FARF31 — and the whole thing is solved as one system with the two compartments.\n\nThe three nuclides are a decay chain, and they decay and grow into one another everywhere: in the vault, in every cell of the fracture, in every layer of the rock, and in the well. Th-230 hardly reaches the well as itself; almost all of what arrives grew in on the way.\n\nTry: the travel time TW and the flow resistance F are what a hydrogeological model supplies, so change them and watch the arrival move. Run app draws the rock at one time of the run, along the fracture and into the matrix beside it, and its slider moves the time. Turn on \"Report every cell\" in the block's Discretisation section to chart any one cell against time.",
   "simulation": {
     "start_time": 0,
     "end_time": 1000000,
@@ -193,6 +193,94 @@
     }
   ],
   "inflows": [],
+  "app": {
+    "title": "Along the fracture",
+    "description": "Where the three nuclides are in the rock at one time of the run: along the fracture, and into the rock beside it.",
+    "run": "button",
+    "open": "editor",
+    "edit_button": true,
+    "theme": "standard",
+    "realisations": 200,
+    "spread_when": "button",
+    "pages": [
+      {
+        "name": "Along the path",
+        "components": [
+          {
+            "id": "c1",
+            "type": "time",
+            "x": 0,
+            "y": 0,
+            "w": 12,
+            "h": 2,
+            "label": "Time on show",
+            "at": 10000
+          },
+          {
+            "id": "c2",
+            "type": "profile",
+            "x": 0,
+            "y": 2,
+            "w": 7,
+            "h": 12,
+            "title": "In the fracture and in the rock beside it",
+            "chain": {
+              "block": "Rock"
+            },
+            "series": [],
+            "view": "map",
+            "what": "all",
+            "per": "depth",
+            "scale": "log6",
+            "depth_scale": "log",
+            "length": null,
+            "length_unit": "m",
+            "times": [],
+            "nuclide": "U-238",
+            "at": null
+          },
+          {
+            "id": "c3",
+            "type": "profile",
+            "x": 7,
+            "y": 2,
+            "w": 5,
+            "h": 8,
+            "title": "Along the fracture",
+            "chain": {
+              "block": "Rock"
+            },
+            "series": [],
+            "view": "curve",
+            "what": "all",
+            "per": "depth",
+            "scale": "log6",
+            "depth_scale": "log",
+            "length": null,
+            "length_unit": "m",
+            "times": [
+              100,
+              1000,
+              100000
+            ],
+            "nuclide": "U-238",
+            "at": null
+          },
+          {
+            "id": "c4",
+            "type": "text",
+            "x": 7,
+            "y": 10,
+            "w": 5,
+            "h": 4,
+            "text": "The slider at the top moves the time for the whole page. The map is the rock at it: the fracture along the top, the water going from left to right, and the rock matrix under it. The curve is each fracture cell with the rock beside it added up, at the time on show and at three times that stay. What is beyond the dashed rule has been released.",
+            "style": "note",
+            "align": "left"
+          }
+        ]
+      }
+    ]
+  },
   "layout": {
     "Vault": {
       "x": 60,

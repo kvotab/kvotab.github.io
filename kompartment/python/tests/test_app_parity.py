@@ -373,6 +373,28 @@ class EditingAModel(unittest.TestCase):
             {'block': 'Downstream', 'index': {'Compartments': 'Lakewater'}},
         ])
 
+    def test_the_chain_a_profile_is_along_follows_a_rename_as_the_application_s_does(self):
+        # A Profile part names the chain it draws -- a far-field path, or a
+        # transport by its Begin -- as a series names its block: the bundled
+        # far-field example has two of them, and a rename, a move into a
+        # sub-system and that sub-system's rename all follow into both.
+        raw = example('farfield')
+        before = [c['chain'] for c in raw['app']['pages'][0]['components'] if c['type'] == 'profile']
+        self.assertEqual(before, [{'block': 'Rock'}, {'block': 'Rock'}])
+        ops = [['renameBlock', 'Rock', 'Path'], ['addSystem', {'name': 'Sub'}], ['moveBlock', 'Path', 'Sub'],
+               ['renameSystem', 'Sub', 'Geosphere']]
+        js = app('edit', model=raw, ops=ops)
+        self.assertNotIn('error', js)
+        m = kp.Model(raw)
+        m.rename_block('Rock', 'Path')
+        m.add_system('Sub')
+        m.move_block('Path', 'Sub')
+        m.rename_system('Sub', 'Geosphere')
+        self.assertEqual(differences(m.to_dict(), js['model']), [])
+        self.assertEqual(dumps(m.to_dict()['app']), dumps(js['model']['app']))
+        after = [c['chain'] for c in m.to_dict()['app']['pages'][0]['components'] if c['type'] == 'profile']
+        self.assertEqual(after, [{'block': 'Geosphere.Path'}, {'block': 'Geosphere.Path'}])
+
     def test_a_rename_reaches_inside_panels_and_tabs_as_the_application_s_does(self):
         # Parts inside a panel, inside a tab of a set of tabs, and a file
         # nested far deeper than an app is read: both walks stop at the same

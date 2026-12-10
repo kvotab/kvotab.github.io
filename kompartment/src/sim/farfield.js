@@ -23,7 +23,7 @@
 import {
 	cellStructure, cellValues, coefficients, coefficientsTangent,
 	releaseCells, releaseWeights, FARF_EQUATION_KEYS,
-	effectiveStructure, matchedGrid, wettedSurface, rockSettingProblem, FarfError, coarseLayersWarning,
+	effectiveStructure, matchedGrid, layerDepths, wettedSurface, rockSettingProblem, FarfError, coarseLayersWarning,
 } from '../domain/farfield.js';
 
 /**
@@ -218,6 +218,25 @@ export class FarfPath {
 		return matchedGrid({
 			penDep: s.pen_dep, nm: s.nm, first: s.pen_dep_0, aw, tw: s.tw, pe: s.pe, nucs,
 		});
+	}
+
+	/**
+	 * The rock one combination of the path is laid out over, as a run that
+	 * starts from these values has it: each matrix layer's thickness, in
+	 * metres from the fracture inwards, and the flow-wetted surface per volume
+	 * of water, whose inverse is the water's own depth in front of the first
+	 * layer. For a picture of the path, which is drawn to them. Nothing of the
+	 * path is changed: the layers a run holds are laid out when it starts.
+	 *
+	 * @returns {{d: Float64Array, aw: number}}
+	 */
+	geometryAt(X, o) {
+		const s = this._read(X, o, 0, {});
+		const aw = wettedSurface(s);
+		const d = this.grid === 'matched'
+			? this._layOut(X, o).d
+			: layerDepths(s.pen_dep, s.nm, aw, s.pen_dep_0);
+		return { d: Float64Array.from(d), aw };
 	}
 
 	/** Recomputes the rates for every slot whose settings have moved. */
