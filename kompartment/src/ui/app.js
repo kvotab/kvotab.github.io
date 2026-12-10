@@ -16676,7 +16676,16 @@ function appValueOf(target) {
 function appResults() {
 	const r = state.results;
 	if (!r || r.rev !== state.rev || r.replayed != null || !r.outputs?.length) return null;
-	return { t: r.t, outputs: r.outputs, column: (i) => column(r, i) };
+	return {
+		t: r.t,
+		outputs: r.outputs,
+		column: (i) => column(r, i),
+		// For a part that writes a file of the run, which needs the whole of
+		// what it writes: `column` hands back what has not arrived as NaN.
+		ready: (indices) => ((!r.local && r.detached)
+			? Promise.reject(new Error('The run on show is no longer held: run the model again, then save.'))
+			: ensureColumns(r, indices)),
+	};
 }
 
 /**

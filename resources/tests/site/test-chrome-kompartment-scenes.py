@@ -42,8 +42,14 @@ whose own scene is a section from the repository to the well:
     first time, a second press pauses it, and a press on the track while it
     plays takes the time over; another nuclide and all of them together bring
     their own amounts; the time, the nuclide and the scale are kept across
-    the app's pages; Save picture writes an SVG named after the part with the
-    caption, the shapes' names and the key in it;
+    the app's pages; Save offers the picture and, once there is a run, the
+    run: SVG writes a drawing named after the part with the caption, the
+    shapes' names and the key in it, Animation (GIF) a picture for each time
+    play steps through at twice the size, whose first, fifty-first and last
+    are filled as the screen is at those times on the page's own ground, with
+    the picture and its strip held while it is made and as they were after,
+    and For Tecplot a text file
+    of a zone a time;
   - back in the designer the part shows the same run, its colours follow the
     page from dark to light, and a dark look of the app paints it in that
     look's colours on a light page;
@@ -141,6 +147,41 @@ PIXELS = """JSON.stringify((() => {
   const ctx = canvas.getContext('2d');
   return %s.map(([fx, fy]) => [...ctx.getImageData(Math.round(fx * canvas.width), Math.round(fy * canvas.height), 1, 1).data].slice(0, 3));
 })())"""
+
+# The menu that is open: its headings, and each item with whether it is greyed and what it says beside its name.
+MENU = """JSON.stringify((() => {
+  const p = document.querySelector('.menu-layer .menu-panel:last-child');
+  return !p ? null : { headings: [...p.querySelectorAll('.menu-heading')].map((h) => h.textContent.trim()),
+    items: [...p.querySelectorAll('.menu-item')].map((b) => [b.querySelector('.menu-label').textContent.trim(), b.disabled, b.querySelector('.menu-hint')?.textContent ?? '']) };
+})())"""
+
+# A GIF the page saved, read by the browser's own decoder: how many pictures, how long each stays, and the colours
+# of some of them at places given as fractions of the picture on screen, under the line that says what it is of.
+MOVING = """(async () => {
+  const blob = window.__blob;
+  const decoder = new ImageDecoder({ data: await blob.arrayBuffer(), type: 'image/gif' });
+  await decoder.tracks.ready;
+  await decoder.completed;
+  const track = decoder.tracks.selectedTrack;
+  const out = { name: window.__name, type: blob.type, bytes: blob.size, frames: track.frameCount, forever: track.repetitionCount === Infinity,
+    ms: [], size: null, at: {} };
+  const want = %s;
+  const places = %s;
+  for (let i = 0; i < track.frameCount; i++) {
+    const { image } = await decoder.decode({ frameIndex: i });
+    out.ms.push(Math.round(image.duration / 1000));
+    out.size = [image.displayWidth, image.displayHeight];
+    if (want.includes(i)) {
+      const canvas = new OffscreenCanvas(image.displayWidth, image.displayHeight);
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(image, 0, 0);
+      const head = %d;
+      out.at[i] = places.map(([fx, fy]) => [...ctx.getImageData(Math.round(fx * canvas.width), head + Math.round(fy * (canvas.height - head)), 1, 1).data].slice(0, 3));
+    }
+    image.close();
+  }
+  return JSON.stringify(out);
+})()"""
 
 NUCLIDES = ['I-129', 'Cl-36', 'Tc-99', 'Se-79']
 SHAPES = ['Geosphere', 'Repository', 'Soil', 'Well']
@@ -551,6 +592,17 @@ async def main():
                   and (e['status'] or '').startswith('18 parts on 3 pages') and e['props'].get('scene') == 'Scene 1'
                   and e['undo'].startswith('Undo the app: add a scene'),
                   'Put it on the app: page %s, the scene parts %s, %s (%s)' % (e['page'], placed, e['status'], e['undo']))
+            # Before the model has run the part saves its picture; of a run it says when there will be one to save.
+            # A part in the designer is drawn, not used, so its button is pressed by the page's own click here: on
+            # the app this is what its menu holds for as long as a run takes.
+            await ev("%s.click()" % (IN % '.scene-view .scene-save'))
+            await asyncio.sleep(0.3)
+            menu = json.loads(await ev(MENU))
+            await key('Escape')
+            check(menu and menu['headings'] == ['The picture', 'The run']
+                  and menu['items'] == [[k, False, ''] for k in ('SVG', 'PNG', 'JPEG')] + [[k, True, 'after a run'] for k in ('Animation (GIF)', 'For ParaView', 'For Tecplot')]
+                  and not await ev("!!document.querySelector('.menu-layer .menu-panel')"),
+                  'before a run Save offers %s' % menu)
             await click(IN % '.appd-scene-tab[data-scene="Scene 1"]')
             await typed(PROP % json.dumps('scene-name'), 'Section')
             await key('Enter')
@@ -584,6 +636,7 @@ async def main():
             x, y, w, h = s['box']
             spots = {}
             says = {}
+            bare = []       # and where no shape is: the ground
             for i in range(1, 30):
                 for j in range(1, 20):
                     fx, fy = i / 30, j / 20
@@ -592,6 +645,8 @@ async def main():
                     if ':' in said:
                         spots.setdefault(said.split(':')[0], []).append([fx, fy])
                         says[said.split(':')[0]] = said
+                    else:
+                        bare.append([fx, fy])
             await mouse('mouseMoved', x + w / 2, y + h + 60)
             check(sorted(spots) == SHAPES, 'under the pointer the picture has %s' % sorted(spots))
             check(sorted(spots) == SHAPES and near(amount(says['Repository']), start['Tc-99']) and says['Repository'].endswith(' Bq')
@@ -671,25 +726,109 @@ async def main():
             s = await strip(VIEW)
             check([s['k'], s['nuclide'], s['scale']] == [5, '*', 'linear'], 'back on the page the picture is at %s' % [s['k'], s['nuclide'], s['scale']])
 
-            # Save picture: an SVG of what is on show, its name the part's.
+            # Save, the picture: an SVG of what is on show, its name the part's. With a run on it the run's three are there to choose.
             await ev("""(() => { window.__made = URL.createObjectURL; window.__press = HTMLAnchorElement.prototype.click; window.__blob = null; window.__name = null;
               URL.createObjectURL = (b) => { window.__blob = b; return window.__made.call(URL, b); };
               HTMLAnchorElement.prototype.click = function () { window.__name = this.download; }; })()""")
+            pick = "[...document.querySelectorAll('.menu-layer .menu-panel:last-child .menu-item')].find((b) => b.textContent.trim() === %s)"
             await click("%s.querySelector('.scene-save')" % VIEW)
-            kinds = await ev("[...document.querySelectorAll('.menu-layer .menu-panel:last-child .menu-item')].map((b) => b.textContent.trim())")
-            await click("[...document.querySelectorAll('.menu-layer .menu-panel:last-child .menu-item')].find((b) => b.textContent.trim() === 'SVG')")
+            menu = json.loads(await ev(MENU))
+            await click(pick % json.dumps('SVG'))
             await until('!!window.__blob', 5)
             saved = json.loads(await ev("""(async () => { const t = window.__blob ? await window.__blob.text() : '';
-              URL.createObjectURL = window.__made; HTMLAnchorElement.prototype.click = window.__press;
               return JSON.stringify({ name: window.__name, type: window.__blob?.type ?? null, head: t.slice(0, 60), paths: (t.match(/<path/g) ?? []).length,
                 title: (t.match(/<title>([^<]*)<\\/title>/) ?? [])[1] ?? null, texts: [...t.matchAll(/<text[^>]*>([^<]*)<\\/text>/g)].map((m) => m[1]) }); })()"""))
             s = await strip(VIEW)
-            check(kinds == ['SVG', 'PNG', 'JPEG'] and saved['name'] == 'From the repository to the well - scene.svg' and saved['type'] == 'image/svg+xml'
+            check(menu['headings'] == ['The picture', 'The run']
+                  and menu['items'] == [[k, False, ''] for k in ('SVG', 'PNG', 'JPEG', 'Animation (GIF)', 'For ParaView', 'For Tecplot')],
+                  'with a run on the picture Save offers %s' % menu)
+            check(saved['name'] == 'From the repository to the well - scene.svg' and saved['type'] == 'image/svg+xml'
                   and saved['head'].startswith('<?xml') and '<svg' in saved['head'],
-                  'Save picture offers %s and writes %s (%s): %r' % (kinds, saved['name'], saved['type'], saved['head']))
+                  'Save, SVG writes %s (%s): %r' % (saved['name'], saved['type'], saved['head']))
             check(saved['title'] == s['caption'] and s['caption'] in saved['texts'] and 'Geosphere' in saved['texts'] and 'all nuclides · Bq' in saved['texts']
                   and '0' in saved['texts'] and saved['paths'] >= 4 + 40,
                   'the picture saved says %s in %d paths; the one on show is %s' % (saved['texts'], saved['paths'], s['caption']))
+
+            # Save, the run, as a moving picture: the times play steps through -- of this run's 400 every second, and
+            # the last -- as the picture on show draws each, twice its size, each for as long as play shows it. What
+            # the shapes are filled with at three of the times, read off the screen first, is what the pictures of
+            # those times have.
+            stride = max(1, -(-points // 240))
+            played = list(range(0, points, stride))
+            if played[-1] != points - 1:
+                played.append(points - 1)
+            # The first, the last, and one well into the run, where the shapes are filled as at neither.
+            mid = played[50]
+            places = [p for n in SHAPES for p in spots[n][:12]]
+            owner = [n for n in SHAPES for _ in spots[n][:12]]
+
+            def fills_of(colours):
+                return {n: most([c for c, o in zip(colours, owner) if o == n]) for n in SHAPES}
+
+            await mouse('mouseMoved', x + w / 2, y + h + 60)
+            # On the logarithmic scale, where what has reached the rock and the soil has a colour of its own.
+            await choose("%s.querySelector('.holdings-scale')" % VIEW, 'log6')
+            shown = {}
+            await ev("%s.querySelector('.holdings-time').focus()" % VIEW)
+            for k, name in ((points - 1, 'End'), (0, 'Home')):
+                await key(name)
+                shown[k] = fills_of(await pixels(VIEW, places))
+            for _ in range(mid):
+                await key('ArrowRight', pause=0.02)
+            shown[mid] = fills_of(await pixels(VIEW, places))
+            before = await strip(VIEW)
+            await ev("""(() => { window.__blob = null; window.__name = null; window.__said = [];
+              const r = %s.querySelector('.scene-readout');
+              window.__watch = new MutationObserver(() => { window.__said.push(r.textContent); });
+              window.__watch.observe(r, { childList: true, characterData: true, subtree: true }); })()""" % VIEW)
+            await click("%s.querySelector('.scene-save')" % VIEW)
+            await click(pick % json.dumps('Animation (GIF)'))
+            held = json.loads(await ev("JSON.stringify([%s.classList.contains('is-saving'), %s.querySelector('.scene-wrap').inert, [...%s.querySelectorAll('.holdings-row')].map((r) => r.inert)])" % (VIEW, VIEW, VIEW)))
+            check(await until('!!window.__blob', 120), 'no moving picture was saved: the strip says %r' % await ev(VIEW + ".querySelector('.scene-readout').textContent"))
+            moving = json.loads(await ev(MOVING % (json.dumps([0, 50, len(played) - 1]), json.dumps(places + bare), 40)))
+            frame = {0: '0', mid: '50', points - 1: str(len(played) - 1)}
+            after = await strip(VIEW)
+            said = await ev('window.__said')
+            free = json.loads(await ev("JSON.stringify([%s.classList.contains('is-saving'), %s.querySelector('.scene-wrap').inert, [...%s.querySelectorAll('.holdings-row')].map((r) => r.inert)])" % (VIEW, VIEW, VIEW)))
+            check(moving['name'] == 'From the repository to the well - scene.gif' and moving['type'] == 'image/gif' and moving['forever']
+                  and moving['frames'] == len(played) == 201 and stride == 2
+                  and moving['size'] == [2 * round(w), 2 * (round(h) + 20)] and moving['ms'] == [90] * (len(played) - 1) + [1500],
+                  'the moving picture is %s (%s): %s pictures of %s, %s; play steps through %d of the run’s %d output times and the picture is %d by %d on screen'
+                  % (moving['name'], moving['type'], moving['frames'], moving['size'], sorted(set(moving['ms'])), len(played), points, round(w), round(h)))
+            apart = {k: {n: max(abs(a - b) for a, b in zip(fills_of(moving['at'][frame[k]])[n], shown[k][n])) for n in SHAPES} for k in shown if frame[k] in moving['at']}
+            check(len(apart) == 3 and all(v <= 6 for d in apart.values() for v in d.values()) and shown[0] != shown[mid] != shown[points - 1] != shown[0],
+                  'the pictures of the first time, of the fifty-first played and of the last are off what the screen shows at those times by %s of 255;'
+                  ' the screen has %s' % (apart, shown))
+            # The ground is the page's: the painter fills none, so it is whatever the picture was given to stand on.
+            grounds = {i: most(at[len(places):]) for i, at in moving['at'].items()}
+            surface = rgb(before['surface'])
+            check(len(bare) >= 40 and len(grounds) == 3 and all(g is not None and max(abs(a - b) for a, b in zip(g, surface)) <= 6 for g in grounds.values()),
+                  'where no shape is, at %d places, the moving picture is %s; the page’s ground is %s (%s)' % (len(bare), grounds, surface, before['surface']))
+            check(held == [True, True, [True, True]] and free == [False, False, [False, False]]
+                  and said[:1] == ['Saving the run…'] and 'Saving the run: picture %d of %d…' % (len(played), len(played)) in said
+                  and after['readout'] == 'Saved as a moving picture: 201 times, from 0 to 1e6 year: every 2nd of the run\'s 400 output times, and the last.',
+                  'while it is saved the picture and its strip are %s, and after %s; the strip said %s … and then %r' % (held, free, said[:3], after['readout']))
+            check([after['k'], after['nuclide'], after['scale'], after['caption']] == [before['k'], before['nuclide'], before['scale'], before['caption']]
+                  and after['k'] == mid and fills_of(await pixels(VIEW, places)) == shown[mid],
+                  'after it the picture on show is at %s, and was at %s' % ([after['k'], after['caption']], [before['k'], before['caption']]))
+
+            # And as a file for Tecplot, of a flat view as of any: what is written is the scene, not the view of it.
+            await ev('window.__blob = null; window.__name = null; window.__said = []')
+            await click("%s.querySelector('.scene-save')" % VIEW)
+            await click(pick % json.dumps('For Tecplot'))
+            check(await until('!!window.__blob', 60), 'no file for Tecplot was saved: the strip says %r' % await ev(VIEW + ".querySelector('.scene-readout').textContent"))
+            tec = json.loads(await ev("""(async () => { const t = await window.__blob.text();
+              window.__watch.disconnect(); URL.createObjectURL = window.__made; HTMLAnchorElement.prototype.click = window.__press;
+              return JSON.stringify({ name: window.__name, type: window.__blob.type, notes: t.split('\\n').filter((l) => l.startsWith('#')),
+                variables: (t.match(/^VARIABLES = (.*)$/m) ?? [])[1] ?? null, zones: [...t.matchAll(/^ZONE T="([^"]*)"$/gm)].map((m) => m[1]),
+                times: [...t.matchAll(/SOLUTIONTIME=([^\\s,]+)/g)].map((m) => Number(m[1])) }); })()"""))
+            told = await ev(VIEW + ".querySelector('.scene-readout').textContent")
+            check(tec['name'] == 'From the repository to the well - Tecplot.dat' and tec['type'] == 'text/plain'
+                  and tec['variables'] == '"X [m]" "Y [m]" "Z [m]" "Shape" ' + ' '.join('"%s [Bq]"' % n for n in NUCLIDES + ['All nuclides'])
+                  and len(tec['zones']) == points and tec['zones'][0] == '0 year' and tec['times'][0] == 0 and tec['times'][-1] == 1e6
+                  and tec['notes'][0] == '# From the repository to the well: a scene of a compartment model with a run on it, written by Kompartment for Tecplot.'
+                  and told == 'Saved for Tecplot: %d times, from 0 to 1e6 year, with 5 variables.' % points,
+                  'for Tecplot: %s (%s), %s, %d zones from %s; %r' % (tec['name'], tec['type'], tec['variables'], len(tec['zones']), tec['zones'][:1], told))
 
             # --- back in the designer: the same run, in the page's colours and in a look's -----------------
             await ev("%s.querySelector('.holdings-time').focus()" % VIEW)

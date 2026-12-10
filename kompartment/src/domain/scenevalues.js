@@ -144,6 +144,98 @@ export function sceneValues(shapes, picks, column, times, per = 'amount') {
 }
 
 /**
+ * What a file of a run on a scene says of each shape: the variables a program
+ * that opens it is given to colour the shapes by.
+ *
+ * One for each nuclide the shapes' series are of, and one more of all of them
+ * together where there are several -- the choices a picture offers, all at
+ * once, since a file is opened by a program that has a list to choose from
+ * and a picture has one colour a shape. Where nothing the shapes show is per
+ * nuclide there is one variable. Each is named for a list of that kind:
+ * `Tc-99 [Bq]`, `All nuclides [Bq/m³]`, `Amount [m³]`.
+ *
+ * @param {object[]} outputs  the run's
+ * @param {object[]} shapes
+ * @param {'amount'|'volume'} per
+ * @returns {{variables: Array<{nuclide: string|null, name: string, what: string, unit: string|null, picks: Map<string, number[]>}>, needs: number[]}}
+ *   `what` the variable in words, for a page that explains a file; `unit` as
+ *   the variable is in, with the volume it is over where it is; `needs` the
+ *   series the variables are made of, by their place in `outputs`
+ */
+export function sceneVariables(outputs, shapes, per = 'amount') {
+	const nuclides = sceneNuclides(outputs, shapes);
+	const choices = nuclides.length > 1 ? [...nuclides, ALL_NUCLIDES] : nuclides.length ? nuclides : [null];
+	const needs = new Set();
+	const variables = choices.map((nuclide) => {
+		const picks = scenePicks(outputs, shapes, nuclide);
+		for (const list of picks.values()) for (const i of list) needs.add(i);
+		const own = sceneUnit(outputs, picks);
+		const unit = own == null ? null : per === 'volume' ? `${own || '1'}/m³` : own;
+		const of = nuclide === ALL_NUCLIDES ? 'All nuclides' : (nuclide ?? 'Amount');
+		let what = 'what the shape holds';
+		if (nuclide === ALL_NUCLIDES) what += ' of all the nuclides together';
+		else if (nuclide != null) what += ` of ${nuclide}`;
+		if (per === 'volume') what += ', over the volume of the shape';
+		return { nuclide, name: unit ? `${of} [${unit}]` : of, what, unit, picks };
+	});
+	return { variables, needs: [...needs].sort((a, b) => a - b) };
+}
+
+/**
+ * A variable of `sceneVariables` at some of the run's output times: a number
+ * a shape at each, in the shapes' order.
+ *
+ * @param {number[]} steps  the output times wanted, by their place in the run
+ * @returns {Float64Array[]} one a step. NaN for a shape that shows nothing
+ *   of the variable, and where a series is not a number
+ */
+export function variableValues(shapes, variable, column, times, per, steps) {
+	const out = steps.map(() => new Float64Array(shapes.length).fill(NaN));
+	shapes.forEach((shape, s) => {
+		const v = shapeValues(column, variable.picks.get(shape.id), times, per === 'volume' ? volumeOf(shape) : null);
+		if (v) steps.forEach((k, j) => { out[j][s] = v[k]; });
+	});
+	return out;
+}
+
+/**
+ * Which of a run's output times a file of it holds, where every one of them
+ * would make it larger than `most`: the first, then every so many, and the
+ * last whatever the step.
+ *
+ * @param {number} times  how many output times the run has
+ * @param {number} each  what one of them takes of the file, in any unit
+ * @param {number} most  what the file may come to, in that unit
+ * @returns {{steps: number[], stride: number}}
+ */
+export function stepsWithin(times, each, most) {
+	const room = Math.max(2, Math.floor(most / Math.max(each, 1e-9)));
+	const stride = times <= room ? 1 : Math.ceil((times - 1) / (room - 1));
+	const steps = [];
+	for (let k = 0; k < times; k += stride) steps.push(k);
+	if (times && steps[steps.length - 1] !== times - 1) steps.push(times - 1);
+	return { steps, stride };
+}
+
+/**
+ * The output times a run is played through: every one of a run of up to
+ * `most`, of a longer run every so many from the first, and the last whatever
+ * the step. What a play button steps through, and so what a moving picture of
+ * the run is made of.
+ *
+ * @param {number} times  how many output times the run has
+ * @param {number} most  the most steps a run is played in
+ * @returns {{steps: number[], stride: number}}
+ */
+export function playedSteps(times, most) {
+	const stride = Math.max(1, Math.ceil(times / most));
+	const steps = [];
+	for (let k = 0; k < times; k += stride) steps.push(k);
+	if (times && steps[steps.length - 1] !== times - 1) steps.push(times - 1);
+	return { steps, stride };
+}
+
+/**
  * What is wrong with what a shape shows, in a sentence, or null: checked
  * against a run's series where they are known and against the model's blocks
  * where they are not, as a result of an app is.

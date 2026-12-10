@@ -1948,7 +1948,7 @@ not taken out of its panel, while the run is put away.
 
 Kompartment's scenes: a model drawn as what it stands for, and a run shown on it.
 
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-scenes.py    # expect 58/58
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-scenes.py    # expect 68/68
 
 A scene places forms in space, in metres, each showing some of the model's
 series (`kompartment/src/domain/scenes.js`, `scenegeom.js`, `scenevalues.js`).
@@ -1957,7 +1957,9 @@ It is drawn in the App designer, on a tab of its own after the app's pages
 with the run on it: each shape filled by what it holds of one nuclide at one of
 the run's output times, over a strip that moves the time, plays it and chooses
 the nuclide and the scale (`kompartment/src/ui/sceneview.js`,
-`scenepaint.js`). With real presses, drags and keys, on the bundled biosphere
+`scenepaint.js`), and saves the picture or the whole run
+(`kompartment/src/ui/scenesave.js`, `kompartment/src/io/gif.js` and
+`scenefiles.js`). With real presses, drags and keys, on the bundled biosphere
 model, whose own scene is a section from the repository to the well: the
 page opens with nothing of an earlier visit offered over it; the
 designer lists that scene after the app's pages, and **+** adds an empty one
@@ -1978,7 +1980,9 @@ a cut that is no number is said and its box emptied; the table has a row a
 shape under the columns' names, a table with two wrong rows says which and why
 and changes nothing, and one that reads becomes the scene in one undo step,
 the view reaching the shaft it added; **Put it on the app** places a Scene part
-on the page that was up, selected; a name another scene has is refused and the
+on the page that was up, selected, and before any run its **Save** menu has
+the three ways to save a run greyed, each saying *after a run*; a name another
+scene has is refused and the
 box put back, and a rename follows into the tab and the part; on the running
 app the bundled scene opens on its part's nuclide at the first output time,
 the repository saying what the model file starts it with in the deepest colour
@@ -1988,15 +1992,31 @@ keeps the canvas; play starts again from the first time when it is at the last,
 a second press pauses it, and a press on the track while it plays takes the
 time over and stops it; another nuclide, and all of them together, bring their
 own amounts; the time, the nuclide and the scale are still the viewer's after
-another page of the app has been shown; **Save picture** offers three formats
-and writes an SVG named after the part with the caption, the shapes' names and
-the key in it; back in the designer the part shows the same run, its colours
+another page of the app has been shown; **Save** is a menu in two parts,
+**The picture** and **The run**, with every item of both to be had after a
+run, and writes an SVG named after the part with the caption, the shapes'
+names and the key in it; **Animation (GIF)** writes a moving picture that the
+browser's own decoder reads as 201 pictures -- every second of the run's 400
+output times and the last, which is what play steps through -- at twice the
+size of the picture on screen, each for 90 ms and the last for a second and a
+half, going round for ever, with the shapes of its first, its fifty-first and
+its last filled as the screen fills them at those times and the ground
+between them, at a couple of hundred places, the page's own; while it is
+made the
+picture and its strip cannot be reached and the strip counts the pictures,
+then says what was saved, and the picture on show is at the time it was at;
+**For Tecplot** writes one text file of a zone for each of the 400 times,
+with a variable a nuclide and one for all of them, and the strip says so;
+back in the designer the part shows the same run, its colours
 follow the page from dark to light, and a dark look of the app paints it in
 that look's colours on the light page; every Enter, Esc and Delete sent was
 taken by the page and the browser opened no page of its own; and the page
 raised nothing.
 
-Five things about driving it. A shape's place on the picture is found by
+Six things about driving it. A part in the designer is drawn, not used: its
+picture and strip are `inert`, so no press reaches its **Save**, and the
+check before a run opens that menu from the page (`.click()`), the one place
+where this test does not press. A shape's place on the picture is found by
 moving the pointer over a grid of points and reading what the strip says is
 under it, and its fill is the colour most of those points have, since a
 shape's name and number are painted over its middle. The pointer's place in
@@ -2015,3 +2035,114 @@ load finds its own model kept and is offered nothing -- and at the end loads
 it afresh and discards the model it edited, which that page is offered. What
 stays behind is the example as it comes, as after any visit. And the page's
 theme is cycled by its own button and cycled back.
+
+## test-chrome-kompartment-scenes-3d.py
+
+Kompartment's scenes in three dimensions: the picture the graphics card draws, and the part and the editor that show it.
+
+    python3 test-chrome-kompartment-scenes-3d.py    # expect 132/132; CHROME=... names another browser
+
+**It starts a server and a Chrome of its own**, on ports the system hands it,
+and stops them when it ends -- also when it is stopped from outside. The
+picture is drawn through WebGL 2, and the Chrome of the recipe above is
+started with `--disable-gpu`, which offers none; this one is started without,
+muted, on a profile in a folder made for the run and removed after it.
+Nothing else has to be running, and nothing of the browser's storage is
+shared with the other tests.
+
+A Scene part whose view is **3D**, and the fourth view of a scene's tab in the
+App designer, draw the scene as lit solids that are turned by hand
+(`kompartment/src/domain/scenemesh.js` and `scenecamera.js`,
+`kompartment/src/ui/scene3d.js` and `scenespace.js`), and the part saves the
+run whole from either kind of picture (`kompartment/src/ui/scenesave.js`,
+`kompartment/src/domain/scenecells.js`, `kompartment/src/io/scenefiles.js`
+and `gif.js`). First the picture
+itself, of a small scene made in the page for it -- a rock with a lid flush
+in its top and waste inside it, a drum beside it and a block behind -- drawn
+by the page's own renderer and read back pixel by pixel: every face is its
+shape's colour times what the light makes of the way it looks, at the place
+the page's own arithmetic says the point is; a shape inside another is
+hidden; the lid is the lid's colour at 49 points from each of eighty-four
+places round and above, never the rock's -- two rings of them a hundredth and
+a thousandth of a degree off straight above, the only looks at which the
+step a level is brought forward by in depth is what tells the two faces
+apart -- and from straight above the lid's own edges are drawn on it whole,
+not the half of them that lies over the rock; a cut takes away the side the picture
+opens from and shows each shape's cut face, the inner over the outer, is
+seen from outside from behind, and takes the other side away when the picture
+opens from there; a marked shape's edges are bold on it and change nothing
+elsewhere, and show through what hides them at three tenths and no more,
+where three of them meet too; new colours leave the surfaces on the card;
+two device pixels a pixel is the same picture; five thousand drums are each
+found where they are, in their own colour, past the 255th and the 1,024th;
+and the card's surface taken away is said, and drawn again when it is given
+back, with no error reported. Then, with real presses, drags, the wheel and
+keys on the bundled biosphere model: the designer offers 3D among a part's
+views with where it opens from and what it is cut across, each with an (i)
+that opens its own topic, and stores what the reader reads; on the running
+app the picture is reached by the keys and says the shape under the pointer;
+pointing at a shape resizes nothing, in a narrow window either; the names are
+painted where their shapes are seen; the wheel is the page's until the
+picture has been clicked and the picture's with Ctrl at once; a drag turns
+it, shift-drag moves it by what the pointer moved, the arrows turn it a step,
++ and - bring it closer and take it away, and Home, a double click and
+**Reset view** each put it back pixel for pixel; every key it acts on is
+taken, and one it does not is left; **Save** offers the picture as PNG and
+JPEG and writes the picture on screen at twice the size, and offers the run
+three ways. **Animation (GIF)**, of the picture turned four steps to the
+east first, is 201 pictures at twice the size, each for as long as play
+shows it and the last held, and is the scene as it was turned and not as it
+opens: of 73 places spread over it hardly one is off what the screen shows
+at the first and at the last time (none, where it was written; three are
+allowed, for an edge that falls between two dots), while ten or more are off
+the picture as it opened and several change over the run; its first picture
+is a PNG saved of the same picture dot for dot -- none of 1.4 million dots
+off by more than 24 of 255, where solids drawn at one dot a pixel and blown
+up are off at some 2,600 -- and once either is saved the pointer, close
+under the upper edge of a shape, finds that shape and not the one the saved
+picture, which is drawn twenty pixels lower under its caption, has there;
+the picture and its strip are held while it is
+made and are as they were after. **For ParaView** is an archive that Python
+unpacks and reads: `scene.pvd` names 400 grids at times that rise from 0 to a
+million years, each grid's arrays are decoded from their base64, every cell
+has its corners the right way round (its volume, by its corners in order, is
+above nought), the cells of a shape come to the volume `shapes.csv` gives it
+to five digits, the repository holds at the start what the model file starts
+it with and the rock at the end what the strip says, and the page of text is
+plain ASCII. **For Tecplot** is one file read by its keywords: 400 zones on
+one strand, each after the first sharing the first's points and cells, its
+bricks of the same volumes as the grids' cells and its numbers theirs to
+seven digits. A step of the time is new
+colours on the same canvas; on a screen of two dots a pixel the picture has
+four times the dots, a shape is still found under the pointer, and the PNG
+is the picture on screen dot for dot, off its words (two canvases need not
+draw a letter with one weight); cut across north the repository shows in its
+rock in the deepest colour of the ramp; with the surface taken away the part
+says so and saves no picture, still or moving -- the strip saying why -- while
+the file for Tecplot, which needs no picture, is made as ever, and the
+picture comes back with the surface; the picture follows the
+page from dark to light; in the scene's tab a click selects a shape,
+shift-click one more and a click on nothing none, a drag and the arrows turn
+it, a double click puts it back, and it is cut across any of the three
+directions; and in a second tab whose pages are offered no WebGL at all, the
+part and the editor say so in a sentence, no picture is saved, still or
+moving, the archive for ParaView is made as ever, and the flat views draw
+the scene as they did.
+
+Five things about driving it. A saved file is taken as the page hands it
+over: `URL.createObjectURL` and the press on the link the page makes are
+wrapped for the length of the test, so the test holds the very bytes and the
+name, and nothing lands in a downloads folder; the readers of the files are
+the test's own, in Python, written from the formats. No wait of it is without an end: what the
+browser is asked must be answered within a time, and a wait in the page for
+an event of the card's is a race with a clock -- `Runtime.evaluate`'s own
+`timeout` ends a script that runs on, not a promise that never settles, and
+the first run of this test stood still on one. That promise was the test's
+own fault: it asked the card's surface back
+(`WEBGL_lose_context.restoreContext`) from inside the `webglcontextlost`
+event, which Chrome refuses, since it notes that the event was taken only
+once every listener has returned; the test asks a task later. The (i) panel
+lies over the settings it explains, so it is closed before the next (i) is
+pressed. And what a picture says where it cannot be drawn is painted when it
+is drawn, not when the pointer moves: the words painted on a canvas are
+gathered from before the page that paints them is shown.

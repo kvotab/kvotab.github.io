@@ -11,9 +11,14 @@
  * **Drawn in plan, sized in numbers.** A form chosen on the left is dragged
  * out on the plan -- a box from corner to corner, a cylinder from its centre,
  * an outline corner by corner -- and lands with the height of the last one.
- * In every view a shape is moved by dragging it and sized by the handles on
- * its sides, on a grid that follows the zoom; and its place and its size are
- * boxes on the right, for the numbers a drawing was made from.
+ * In every flat view a shape is moved by dragging it and sized by the handles
+ * on its sides, on a grid that follows the zoom; and its place and its size
+ * are boxes on the right, for the numbers a drawing was made from.
+ *
+ * **Looked at in three dimensions.** The fourth view is the scene as solids
+ * (./scenespace.js), turned by dragging it: for seeing that what was drawn
+ * stands where it should, and for choosing a shape on it. Nothing is drawn or
+ * moved there -- a drag across a picture seen aslant says no one place.
  *
  * **Every change is an edit of the model**, made once, when a gesture ends:
  * the undo stack records it and the tab is drawn again from the model. While
@@ -33,17 +38,25 @@ import * as sc from '../domain/scenes.js';
 import {
 	VIEWS, pictureOf, frameOf, outlineOf, boxOf, reachOf,
 } from '../domain/scenegeom.js';
+import { CUT_AXES, cutPlane } from '../domain/scenecamera.js';
 import { shapeProblems } from '../domain/scenevalues.js';
 import {
-	sceneColours, washOf, viewport, shapeAt, placeLabels, paintScene, niceBelow,
+	sceneColours, washOf, viewport, shapeAt, placeLabels, paintScene, paintOver, paintNote, niceBelow,
 } from './scenepaint.js';
-import { pictureLabel } from './sceneview.js';
+import { pictureLabel, SPACE } from './sceneview.js';
+import {
+	SpacePicture, lookAt, lookText, pressOf, draggedLook, wheeledLook, keyedLook, spaceTrouble, NO_SPACE,
+} from './scenespace.js';
+import { renderer } from './scene3d.js';
 
 /** What an empty scene is drawn on: twenty metres by fifteen about the origin. */
 const EMPTY_FRAME = [-10, -7.5, 10, 7.5];
 
 /** How far the pointer moves before a press is a drag, in pixels. */
 const SLOP = 4;
+
+/** How long a picture being zoomed or turned by keys stands still before its names are placed again. */
+const SETTLE_MS = 160;
 
 /** A handle's side, in pixels, and how near it a press takes it. */
 const HANDLE = 7;
@@ -75,18 +88,31 @@ const st = {
 	/** A row being set up: `{count, step, along}`, and the shape it is of. */
 	row: null,
 	rowOf: null,
+	/** In three dimensions: where the scene is looked at from, and the axis it is cut across. */
+	look: null,
+	cutAxis: 'z',
 };
 
 /** What is on screen now: the scene as read, the canvas, and a gesture in hand. */
 let live = null;
 
+/** The scene in three dimensions, kept from one drawing of the tab to the next: its surfaces are on the card. */
+let space = null;
+
+/** The card has given its surface back: the picture is drawn again. */
+const again = () => paintSoon();
+
 /** Forgets everything of the tab's: a different model has arrived. */
 export function resetSceneEditor() {
 	live?.observer?.disconnect();
+	clearTimeout(live?.settling);
 	live = null;
+	space?.destroy();
+	space = null;
 	Object.assign(st, {
 		scene: null, selected: new Set(), tool: null, view: 'plan', cut: null,
 		zoom: 1, pan: [0, 0], frame: null, frameFor: '', height: null, row: null, rowOf: null,
+		look: null, cutAxis: 'z',
 	});
 }
 
@@ -107,9 +133,10 @@ const tidy = (v) => Math.round(v * 1e6) / 1e6 + 0;
 export function renderSceneEditor(scene, kit) {
 	live?.observer?.disconnect();
 	if (live?.raf) cancelAnimationFrame(live.raf);
+	clearTimeout(live?.settling);
 	if (st.scene !== scene.name) {
 		Object.assign(st, {
-			scene: scene.name, selected: new Set(), tool: null, cut: null, frame: null, row: null, rowOf: null,
+			scene: scene.name, selected: new Set(), tool: null, cut: null, frame: null, row: null, rowOf: null, look: null,
 		});
 	}
 	const ids = new Set(scene.shapes.map((s) => s.id));
@@ -117,7 +144,7 @@ export function renderSceneEditor(scene, kit) {
 	if (st.view !== 'plan') st.tool = null;
 	const problems = shapeProblems(kit.raw(), scene.shapes, kit.outputs());
 	live = {
-		scene, kit, problems, gesture: null, preview: null, draft: null, colours: null, raf: 0,
+		scene, kit, problems, gesture: null, preview: null, draft: null, colours: null, raf: 0, settling: 0, places: null, placedFor: '',
 	};
 	const body = el('div', { className: 'appd-body scene-editor' });
 	body.append(shapesColumn(), drawingColumn(), settingsColumn());
@@ -141,6 +168,11 @@ function change(label, fn, opts = {}) {
  * @param {object} raw  the model, as the edit has left it
  */
 function fitIfOutside(raw) {
+	if (st.view === SPACE) {
+		// In three dimensions a picture is fitted to the scene whole: seen from as far off again, it shows what was made.
+		if (st.look) st.look = { ...st.look, zoom: 1, pan: [0, 0] };
+		return;
+	}
 	const { port, canvas } = live ?? {};
 	const f = frameOf(sc.findScene(sc.readScenes(raw), st.scene)?.shapes ?? [], st.view);
 	if (!f) return;
@@ -186,7 +218,8 @@ function duplicateSelected() {
 	if (!ids.length) return;
 	const step = gridStep();
 	const by = [0, 0, 0];
-	const v = VIEWS[st.view];
+	// A step across the view and down it; in three dimensions, as on the plan.
+	const v = VIEWS[st.view] ?? VIEWS.plan;
 	by[AXIS[v.across]] = step;
 	by[AXIS[v.up]] = -step;
 	change(ids.length === 1 ? 'duplicate a shape' : 'duplicate shapes', (raw, name) => {
@@ -270,11 +303,16 @@ function syncTool() {
 		b.setAttribute('aria-pressed', String(on));
 		b.disabled = st.view !== 'plan';
 	}
-	if (L.canvas) L.canvas.style.cursor = st.tool ? 'crosshair' : '';
+	if (L.canvas) L.canvas.style.cursor = st.tool ? 'crosshair' : st.view === SPACE ? 'grab' : '';
 	if (L.hint) L.hint.textContent = hintNow();
 }
 
 function hintNow() {
+	if (st.view === SPACE) {
+		return SpacePicture.can()
+			? 'Drag to turn the scene, shift-drag to move it; the wheel zooms. Click a shape to select it. Shapes are drawn, moved and sized in the other views.'
+			: NO_SPACE;
+	}
 	if (st.tool === 'box') return 'Drag from one corner to the other. Esc puts the form down.';
 	if (st.tool === 'cylinder' || st.tool === 'ring') return 'Drag from the centre outwards. Esc puts the form down.';
 	if (st.tool === 'outline') return 'Click each corner, and double-click the last. Backspace takes one back; Esc drops it.';
@@ -287,11 +325,11 @@ function hintNow() {
 function drawingColumn() {
 	const L = live;
 	const views = el('div', { className: 'appd-pages scene-views', role: 'tablist', 'aria-label': 'View' });
-	for (const [id, v] of Object.entries(VIEWS)) {
+	for (const [id, name] of [...Object.entries(VIEWS).map(([key, v]) => [key, v.name]), [SPACE, '3D']]) {
 		const on = st.view === id;
 		const b = el('button', {
 			type: 'button', className: `appd-page${on ? ' is-on' : ''}`, role: 'tab', 'aria-selected': String(on),
-		}, v.name);
+		}, name);
 		b.dataset.view = id;
 		b.addEventListener('click', () => {
 			if (st.view === id) return;
@@ -303,11 +341,14 @@ function drawingColumn() {
 		});
 		views.append(b);
 	}
-	const reach = reachOf(L.scene.shapes, st.view);
+	// In three dimensions the scene is cut as one of the flat views is, and which is chosen here.
+	const spatial = st.view === SPACE;
+	const cutAs = spatial ? CUT_AXES[st.cutAxis] : st.view;
+	const reach = reachOf(L.scene.shapes, cutAs);
 	const cut = el('input', {
 		type: 'text', className: 'scene-cut', spellcheck: false,
 		placeholder: reach ? `whole (${span(reach)} m)` : 'whole',
-		'aria-label': CUT_LABEL[st.view],
+		'aria-label': CUT_LABEL[cutAs],
 	});
 	cut.dataset.prop = 'scene-cut';
 	cut.value = st.cut == null ? '' : String(st.cut);
@@ -323,21 +364,38 @@ function drawingColumn() {
 		paintSoon();
 	});
 	cut.addEventListener('keydown', (ev) => enterLeaves(ev, cut));
+	let cutName = CUT_LABEL[cutAs];
+	if (spatial) {
+		cutName = el('select', { className: 'scene-cut-axis', 'aria-label': 'Which way the scene is cut' });
+		cutName.dataset.prop = 'scene-cut-axis';
+		for (const [axis, flat] of Object.entries(CUT_AXES)) cutName.append(el('option', { value: axis, selected: axis === st.cutAxis }, CUT_LABEL[flat]));
+		cutName.addEventListener('change', () => {
+			L.kit.leaveField();
+			st.cutAxis = cutName.value;
+			st.cut = null;
+			L.kit.redraw();
+		});
+	}
 	const fit = el('button', { type: 'button', className: 'ghost appd-small' }, 'Fit');
 	fit.dataset.prop = 'scene-fit';
-	fit.addEventListener('click', () => { st.frame = null; paintSoon(); });
+	fit.addEventListener('click', () => {
+		st.frame = null;
+		// In three dimensions: whole and in the middle, seen from where it is seen from now.
+		if (st.look) st.look = { ...st.look, zoom: 1, pan: [0, 0], fitted: [st.look.bearing, st.look.elevation] };
+		paintSoon();
+	});
 	const table = el('button', { type: 'button', className: 'ghost appd-small' }, 'Table…');
 	table.dataset.prop = 'scene-table';
 	table.addEventListener('click', () => openTable());
 	const bar = el('div', { className: 'scene-edit-bar' },
 		views,
-		el('label', { className: 'scene-cut-label' }, CUT_LABEL[st.view], cut),
+		el(spatial ? 'span' : 'label', { className: 'scene-cut-label' }, cutName, cut),
 		el('span', { className: 'spacer' }),
 		fit, table, L.kit.info('scene-editor'));
 
 	const canvas = el('canvas', {
 		className: 'scene-edit-canvas', tabIndex: 0, role: 'application',
-		'aria-label': `The scene ${L.scene.name}, ${VIEWS[st.view].name.toLowerCase()}`,
+		'aria-label': `The scene ${L.scene.name}, ${spatial ? 'in three dimensions' : VIEWS[st.view].name.toLowerCase()}`,
 	});
 	canvas.dataset.prop = 'scene-canvas';
 	const wrap = el('div', { className: 'scene-edit-wrap' }, canvas);
@@ -402,6 +460,10 @@ function paint() {
 	if (!made) return;
 	const { ctx, w, h } = made;
 	const c = (L.colours ??= sceneColours(L.canvas));
+	if (st.view === SPACE) {
+		paintSpace(ctx, w, h, c);
+		return;
+	}
 	if (!st.frame || st.frameFor !== `${st.scene}|${st.view}`) fitFrame();
 	const port = viewport(st.frame, w, h, { zoom: st.zoom, pan: st.pan, foot: 26 });
 	L.port = port;
@@ -426,6 +488,69 @@ function paint() {
 		grid: niceBelow(60 / port.s),
 	});
 	paintOverlay(ctx, port, c);
+}
+
+/**
+ * The scene in three dimensions: its shapes as solids, the selected ones
+ * marked, and their names where they are seen. It is looked at and chosen
+ * from; what is drawn on is the flat views.
+ */
+function paintSpace(ctx, w, h, c) {
+	const L = live;
+	L.port = null;
+	L.items = [];
+	space ??= new SpacePicture();
+	renderer()?.waiting.add(again);
+	space.of(L.scene.shapes);
+	st.look ??= lookAt(null);
+	const look = (shape) => {
+		const name = pictureLabel(shape);
+		// No dashes on a solid: a shape that shows what the model has not got is tinted as a fault is.
+		if (L.problems.has(shape.id)) return { fill: washOf(c.danger, c.surface, 0.3), ink: c.danger, dim: c.faint, name, value: '' };
+		if (!shape.series?.length) {
+			const colour = c.shapes[shape.colour];
+			return { fill: washOf(colour ?? c.faint, c.surface, colour ? 0.34 : 0.16), ink: c.muted, dim: c.faint, name, value: '' };
+		}
+		return { fill: washOf(c.select, c.surface, 0.24), ink: c.text, dim: c.muted, name, value: '' };
+	};
+	const camera = space.paint(ctx, w, h, {
+		look: st.look,
+		plane: st.cut == null ? null : cutPlane(st.cutAxis, st.cut),
+		colours: c,
+		fill: (shape) => look(shape).fill,
+		marked: st.selected,
+		ratio: window.devicePixelRatio || 1,
+		foot: 26,
+	});
+	if (!camera) {
+		paintNote(ctx, w, h, spaceTrouble(), c);
+		return;
+	}
+	// The names are placed for a picture that stands still, and kept while it does.
+	let places = null;
+	if (!L.gesture?.moved && !L.settling) {
+		const standing = `${w}x${h}|${space.standing()}`;
+		if (!L.places || L.placedFor !== standing) {
+			L.places = space.places(ctx, (shape) => ({ name: pictureLabel(shape), valued: false }), c.font);
+			L.placedFor = standing;
+		}
+		places = L.places;
+	}
+	paintOver(ctx, w, h, {
+		items: L.scene.shapes.map((shape) => ({ shape })), port: camera, colours: c, look, places, bar: true, axes: space.axes(), key: null,
+	});
+}
+
+/** The look is changing by the wheel or a key: the names are left off until it has stood still a moment. */
+function settle() {
+	const L = live;
+	clearTimeout(L.settling);
+	L.settling = setTimeout(() => {
+		L.settling = 0;
+		L.places = null;
+		if (L === live) paintSoon();
+	}, SETTLE_MS);
+	paintSoon();
 }
 
 /** What is drawn over the scene: the handles of the shape selected, and a gesture in hand. */
@@ -588,7 +713,7 @@ function along(dA, dU) {
 
 function onDown(ev) {
 	const L = live;
-	if (!L?.port) return;
+	if (!L || (st.view !== SPACE && !L.port)) return;
 	// What a field holds is saved before anything is made of the press, and
 	// the scene read again where that changed it.
 	const typing = document.activeElement?.closest?.('.appd-props, .scene-edit-bar');
@@ -599,6 +724,17 @@ function onDown(ev) {
 		if (again) L.scene = again;
 	}
 	L.canvas.focus({ preventScroll: true });
+	if (st.view === SPACE) {
+		// In three dimensions a press turns the scene or moves it across; one that goes nowhere chooses.
+		if (!space?.camera || ev.button > 2) return;
+		if (ev.button === 1) ev.preventDefault();
+		const box = L.canvas.getBoundingClientRect();
+		begin(ev, {
+			kind: 'look', how: pressOf(ev), look0: st.look, camera: space.camera, x: ev.clientX - box.left, y: ev.clientY - box.top,
+			additive: ev.shiftKey || ev.metaKey || ev.ctrlKey, button: ev.button,
+		});
+		return;
+	}
 	const p = at(ev);
 	if (ev.button === 1) {
 		ev.preventDefault();
@@ -659,8 +795,34 @@ function begin(ev, gesture) {
 	try { live.canvas.setPointerCapture(ev.pointerId); } catch { /* a pointer already gone */ }
 }
 
+/** The pointer over the scene in three dimensions: a drag turns it or moves it, and what is under the pointer is said. */
+function moveSpace(ev) {
+	const L = live;
+	const box = L.canvas.getBoundingClientRect();
+	const x = ev.clientX - box.left;
+	const y = ev.clientY - box.top;
+	const g = L.gesture;
+	if (!g) {
+		const over = space?.camera && !L.settling ? space.shapeAt(x, y) : null;
+		L.where.textContent = over ? pictureLabel(over) || sc.FORMS[over.form].name : `seen ${lookText(st.look)}`;
+		L.canvas.style.cursor = over ? 'pointer' : 'grab';
+		return;
+	}
+	if (g.kind !== 'look') return;
+	if (!g.moved && Math.hypot(x - g.x, y - g.y) < SLOP) return;
+	g.moved = true;
+	L.canvas.style.cursor = 'grabbing';
+	st.look = draggedLook(g.how, g.look0, g.camera, x - g.x, y - g.y);
+	L.where.textContent = `seen ${lookText(st.look)}`;
+	paintSoon();
+}
+
 function onMove(ev) {
 	const L = live;
+	if (L && st.view === SPACE) {
+		moveSpace(ev);
+		return;
+	}
 	if (!L?.port) return;
 	const p = at(ev);
 	const v = VIEWS[st.view];
@@ -720,6 +882,24 @@ function onUp(ev) {
 	try { L.canvas.releasePointerCapture(g.pointer); } catch { /* already released */ }
 	const preview = L.preview;
 	L.preview = null;
+	if (g.kind === 'look') {
+		L.canvas.style.cursor = 'grab';
+		if (g.moved) {
+			L.places = null;
+			paintSoon();
+			return;
+		}
+		// A press that went nowhere is a click: on a shape it chooses it, on nothing it lets go of what was chosen.
+		if (g.button !== 0) return;
+		const hit = space?.shapeAt(g.x, g.y) ?? null;
+		if (hit && g.additive) {
+			const next = new Set(st.selected);
+			if (next.has(hit.id)) next.delete(hit.id); else next.add(hit.id);
+			selectOnly([...next]);
+		} else if (hit) selectOnly([hit.id]);
+		else if (!g.additive && st.selected.size) selectOnly([]);
+		return;
+	}
 	if (g.kind === 'pan') {
 		// A press on the ground that went nowhere is a click on nothing.
 		if (!g.moved && g.clears && st.selected.size) selectOnly([]);
@@ -764,6 +944,7 @@ function dropGesture() {
 	const L = live;
 	if (!L) return;
 	if (L.gesture?.kind === 'pan') st.pan = L.gesture.pan0;
+	if (L.gesture?.kind === 'look') st.look = L.gesture.look0;
 	L.gesture = null;
 	L.preview = null;
 	L.draft = null;
@@ -831,6 +1012,13 @@ function finishOutline() {
 
 function onDouble(ev) {
 	const L = live;
+	if (L && st.view === SPACE) {
+		// Back to where a picture opens: seen from the usual place, whole, in the middle.
+		st.look = lookAt(null);
+		L.places = null;
+		paintSoon();
+		return;
+	}
 	if (st.tool !== 'outline' || !L?.draft) return;
 	ev.preventDefault();
 	// The second press of a double click put a corner down on the first's.
@@ -844,6 +1032,13 @@ function onDouble(ev) {
 
 function onWheel(ev) {
 	const L = live;
+	if (L && st.view === SPACE) {
+		if (!space?.camera) return;
+		ev.preventDefault();
+		st.look = wheeledLook(st.look, space.camera, ev, L.canvas.getBoundingClientRect());
+		settle();
+		return;
+	}
 	if (!L?.port) return;
 	ev.preventDefault();
 	const box = L.canvas.getBoundingClientRect();
@@ -902,6 +1097,16 @@ function onKey(ev) {
 	if (mod && (ev.key === 'a' || ev.key === 'A')) {
 		ev.preventDefault();
 		selectOnly(L.scene.shapes.map((s) => s.id));
+		return;
+	}
+	if (st.view === SPACE) {
+		// In three dimensions the arrows turn the scene: a step across a picture seen aslant is no one way to move a shape.
+		const next = space?.camera ? keyedLook(st.look, space.camera, ev, lookAt(null)) : null;
+		if (next) {
+			ev.preventDefault();
+			st.look = next;
+			settle();
+		}
 		return;
 	}
 	const arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[ev.key];

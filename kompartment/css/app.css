@@ -10650,6 +10650,11 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 .scene-view { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; gap: 2px; }
 .scene-wrap { position: relative; flex: 1 1 auto; min-height: 0; }
 .scene-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+/* A picture in three dimensions is taken hold of and turned. A finger drawn
+   up or down it still scrolls the page it is on; one drawn across turns it. */
+.scene-canvas.is-space { cursor: grab; touch-action: pan-y; outline: none; }
+.scene-canvas.is-space:active { cursor: grabbing; }
+.scene-canvas.is-space:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .scene-bar {
 	display: flex;
 	flex: none;
@@ -10663,11 +10668,20 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 .scene-bar select { height: 26px; padding: 1px 4px; font-size: 12px; }
 .scene-bar select[hidden] { display: none; }
 .scene-bar .holdings-time { width: clamp(90px, 18vw, 240px); }
-.scene-save { height: 26px; padding: 2px 8px; border-color: transparent; font-size: 12px; color: var(--text-secondary); }
-.scene-save:hover { color: var(--text-primary); background: var(--surface-sunken); }
+.scene-save, .scene-home { height: 26px; padding: 2px 8px; border-color: transparent; font-size: 12px; color: var(--text-secondary); }
+.scene-save:hover, .scene-home:hover { color: var(--text-primary); background: var(--surface-sunken); }
+.scene-home[hidden] { display: none; }
+/* A run being saved: nothing of the picture is reached meanwhile, and it shows. */
+.scene-view.is-saving, .scene-view.is-saving .scene-canvas { cursor: progress; }
+.scene-view.is-saving .holdings-row { opacity: 0.55; }
+/* What is pointed at is said here, and the line is there before anything is
+   pointed at: where it has wrapped to a row of its own, that row neither
+   comes nor goes with the pointer, and the picture over it keeps its size. */
 .scene-readout {
 	flex: 1 1 110px;
 	min-width: 0;
+	min-height: 16px;
+	line-height: 16px;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -11101,6 +11115,8 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 .scene-edit-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .scene-cut-label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); }
 .scene-cut { width: 12.5em; padding: 2px 6px; font-size: 11.5px; }
+/* In three dimensions the name of the cut is a choice of three. */
+.scene-cut-axis { height: 24px; padding: 1px 4px; font-size: 12px; }
 .scene-edit-wrap {
 	position: relative;
 	flex: 1 1 auto;

@@ -8675,7 +8675,7 @@ will be before the app is run.
 | **Gauge** | One number as an arc on a dial between **Min** and **Max** — left empty, nought and a round number above the value and the limit. |
 | **Bar chart** | One number from each of several series, as bars: the peak dose of every radionuclide. Logarithmic by default, over the six decades below the largest. |
 | **Table** | The series named, a column each, at the **Times** given — or at **Rows** of the run's own output times, spread evenly along its list. |
-| **Scene** | A scene of the model — its shapes where they are, in plan or from a side — each filled by what it holds in the run, with a slider along the run's output times. See [A scene on an app](#a-scene-on-an-app). |
+| **Scene** | A scene of the model — its shapes where they are, in plan, from a side or as solids to turn — each filled by what it holds in the run, with a slider along the run's output times. See [A scene on an app](#a-scene-on-an-app). |
 | **Text** | Words on the page, as Markdown: `**bold**`, `*italic*`, lists, and web addresses as links. **Style** makes it a title, a heading or a note. |
 | **Panel** | A titled box with a grid of its own, for parts that belong together. |
 | **Tabs** | Several grids in the space of one, a tab each, one showing at a time. |
@@ -8935,9 +8935,10 @@ three landscape objects. Open either, choose the **App designer** tab and press
 
 **A scene is in three dimensions**, whatever picture is drawn of it. A shape
 has a place east, north and up and a size along each; a plan, the scene from
-the south and the scene from the east are three views of it, and each of them
-can be cut through. So one scene serves several pictures: a vault in plan on
-one page of an app and in section on the next.
+the south and the scene from the east are three flat views of it, each of
+which can be cut through, and **3D** is a fourth: the shapes as solids, turned
+by hand. So one scene serves several pictures: a vault in plan on one page of
+an app, in section on the next, and as a solid to look round on a third.
 
 **It is kept in the model file**, under `scenes`, beside the app, so a model
 and its pictures travel as one file. Drawing one is an edit like any other —
@@ -9012,6 +9013,19 @@ the whole of it from outside, at the number typed into it, in metres. Left
 empty, the scene is seen whole, the nearer shapes over those behind them — so
 a cut is one way to reach a shape that is inside another, and the list on the
 left is the other.
+
+**3D** shows the scene as solids, to see that the shapes stand where they
+should: a canister inside its buffer, a tunnel through the rock and not beside
+it. Drag it to turn it and shift-drag to move it; the wheel brings it closer,
+the arrow keys turn it a step, and a double click puts it back as it opened.
+The line under the drawing says where the scene is seen from, or which shape
+the pointer is on. A click selects a shape, and shift-click one more, for the
+settings on the right; what is selected has its edges drawn bold, and faintly
+through whatever stands in front of them, so a shape chosen in the list is
+found inside the one that hides it. The cut beside the views is across any of
+the three directions here — **Cut at level**, **Cut north at** or **Cut east
+at** — and takes away what is above the level, or south or east of the line.
+Shapes are drawn, moved and sized in the flat views.
 
 The settings of a shape:
 
@@ -9117,8 +9131,10 @@ can show one scene, each in a view of its own.
 | Setting | What it does |
 |---|---|
 | **Scene** | Which scene it shows. **Draw the scene** opens the scene to be drawn. |
-| **View** | **Plan**, **From the south** or **From the east**. |
-| **Cut at level**, **Cut north at**, **Cut east at** | Left empty, the view shows the scene whole from outside. With a number it shows the cut through the scene there — a level for the plan, a distance north or east for the other two — and only what the cut passes through: the waste in its vault in the rock, each a band round the next. The box says how far the scene reaches. |
+| **View** | **Plan**, **From the south** and **From the east** are flat. **3D** is the scene as solids, which whoever looks at the app turns; see [A picture in three dimensions](#a-picture-in-three-dimensions). |
+| **Seen from, in degrees** | For 3D, where the picture opens. **Round from the south**: 0 is from the south, 90 from the east, 180 from the north and 270 from the west. **Up from level**: 0 is level with the scene and 90 straight above it. Left empty they are 30 and 30 — a little east of south, and above. |
+| **Cut across** | For 3D, which way its cut goes: *a level, as the plan*, *north, as from the south* or *east, as from the east*. |
+| **Cut at level**, **Cut north at**, **Cut east at** | Left empty, the view shows the scene whole from outside. With a number a flat view shows the cut through the scene there — a level for the plan, a distance north or east for the other two — and only what the cut passes through: the waste in its vault in the rock, each a band round the next. In 3D the cut takes away what lies on the side the picture opens from, and the rest stands with its cut faces showing. The box says how far the scene reaches. |
 | **Colours** | *What each shape holds*, or *that per m³ of the shape* — the same over the volume of the shape as it is drawn, which is a concentration where the shapes are drawn to size. |
 | **Scale** | Linear, from nought to the most, or logarithmic over three, six, nine or twelve decades below the most. |
 | **Opens on**, **Opens at** | The nuclide and the time the picture starts at. Left alone, the first nuclide and the first output time. |
@@ -9142,7 +9158,8 @@ The strip under the picture is like the one
 | **The slider** | Goes over the run's output times one by one — by their order, not by the clock. The arrow keys step it, and the time is written beside it. |
 | **The nuclide** | The nuclides the shapes are of, and **All together**. |
 | **The scale** | The part's own setting, for whoever is looking to change. |
-| **Save picture** | The picture as it stands — its time, its nuclide, its scale — as SVG, PNG or JPEG, with a line over it saying what it is of. |
+| **Save** | A menu in two parts. **The picture** is what is on show — its time, its nuclide, its scale — as SVG, PNG or JPEG, with a line over it saying what it is of; a picture in three dimensions is saved as PNG or JPEG. **The run** is every time of it, as a picture that moves or as files for ParaView or Tecplot: see [The run saved whole](#the-run-saved-whole). |
+| **Reset view** | Under a picture in three dimensions: puts it back as it opened. |
 
 Pointing at a shape outlines it, and the strip says its name and its number.
 
@@ -9160,6 +9177,123 @@ coordinates of a survey.
 What is chosen on the strip — the time, the nuclide, the scale — is kept for as
 long as the page is open and saved nowhere: the part's settings say where a
 picture starts. The picture wears the look of the app, as its charts do.
+
+### A picture in three dimensions
+
+With **3D** for its view a Scene part draws the scene as solids, lit from the
+upper left and with their edges drawn, and whoever looks at the app turns it:
+
+| | |
+|---|---|
+| **Drag** | Turns it: sideways goes round the scene, up and down over it and under it. |
+| **Shift-drag**, or a drag with the right button | Moves it across. |
+| **The wheel** | Brings it closer and takes it away, about the pointer — once the picture has been clicked. Until then the wheel scrolls the page, as it does over anything else on it; with Ctrl or ⌘ held it is the picture's at once. |
+| **The keys** | On a picture that has been clicked, or reached with Tab: the arrows turn it 15° a press, **+** and **−** bring it closer and take it away, and **Home** puts it back. |
+| **A double click**, or **Reset view** | Puts it back as it opened: seen from where its part says, whole, in the middle. |
+| **On a touch screen** | One finger turns it; two bring it closer and move it. |
+
+The run is read onto it as onto a flat view — the slider, the nuclide and the
+scale are the same strip — and a step of the time changes the colours of a
+picture that stays as it was turned.
+
+**It is drawn as from far away.** What is parallel in the scene is parallel on
+the picture and nothing is smaller for being further off, so the scale bar
+holds for whatever lies across the view. Beside the bar three arrows say which
+way east, north and up point as the picture stands, and the line over a saved
+picture says where it is seen from: *3D from the south-east, 30° up*.
+
+**The colours are the key's, lit.** A face that looks into the light has the
+colour the key gives for what its shape holds; a face turned from it is darker,
+by up to three tenths, which is what makes a box look like one. For the number
+itself, point at the shape: its edges are drawn bold, and the strip says its
+name and what it holds.
+
+**A cut opens towards whoever looks.** It takes away what lies on the side the
+picture opens from — above a level, or south or east of a line, for a picture
+seen from the usual place — and what is left stands with the faces the cut
+made, each in its shape's colour: the waste in its vault in the rock. Turning
+the picture does not move the cut; seen from behind, what is left is seen from
+outside.
+
+**Names and numbers** are painted where a shape is seen, on what is seen of it
+where that has room for them, and are left off for the moment the picture is
+being turned. A shape inside another is seen where a cut opens it.
+
+**It is saved as PNG or JPEG**, at twice its size on screen; SVG is for the
+flat views, which are drawings.
+
+**It needs WebGL 2**, which the browser draws it with. Where that is missing or
+switched off the part says so in the picture's place, and the flat views show
+the same scene.
+
+Where a picture has been turned to is kept as the time and the nuclide are: for
+as long as the page is open, and saved nowhere. **Seen from** says where it
+opens.
+
+### The run saved whole
+
+A saved picture is one time of the run. Under **The run**, the **Save** menu
+of the strip has three ways to save all of it:
+
+| | |
+|---|---|
+| **Animation (GIF)** | The picture as it stands — its view, as it is turned and cut, its nuclide and its scale — at each of the times **▶** plays, as one picture that moves. |
+| **For ParaView** | The scene as solids, with the run on them: a `.zip` to unpack and open in ParaView. |
+| **For Tecplot** | The same as one text file, a `.dat`, which Tecplot opens. |
+
+They are there to choose once the model has run and the shapes show something
+of the run; until then the menu says *after a run*, or *nothing to show*.
+While a run is being saved the strip says how far it has come — *Saving the
+run: picture 12 of 240…* — and the picture and its strip wait for it. Then the
+strip says what was saved: *Saved for ParaView: 61 times, from 0 to 1e6 year,
+with 5 variables.*
+
+**The animation** plays wherever a still picture shows: on a page, on a slide,
+in a mail. It has the times the play button shows — every output time of a run
+of up to 240, and of a longer run every so many of them, with the first and
+the last — each for as long as on screen, and the last for a second and a half
+before it starts again. It is drawn at twice its size on screen, or at its
+size on screen where twice would be more than three million dots. A GIF has
+256 colours, and they are chosen once for the whole run, so a colour is the
+same from one picture to the next.
+
+**The files for ParaView and Tecplot hold more than a picture does.** A
+picture is one view of one nuclide. These are the scene itself, every shape a
+solid, with what each shape holds of *every* nuclide at every output time — to
+be cut, coloured, measured and played by a program made for that.
+
+- Each shape is made of cells that fill it: a box of one, a cylinder or a ring
+  of 24 round its axis — fewer in a scene of hundreds of round shapes — and an
+  outline of one for each triangle of its figure. The cells of a shape add up
+  to the volume of the shape: a circle is written as the polygon as large as
+  it, a little wider at its corners.
+- On every cell there is **Shape**, the number of the shape it is a piece of,
+  and a variable for each nuclide the shapes are of — `Tc-99 [Bq]` — with
+  **All nuclides** where there are several. A variable is what the shape
+  holds, or that per m³ of the shape where the part's **Colours** says so, and
+  is the same on every cell of a shape.
+- Lengths are in metres, as the scene has them: x east, y north, z up. Times
+  are in the model's time unit.
+
+**For ParaView** the archive holds `scene.pvd`, a `.vtu` for each time,
+`shapes.csv` — the shapes' numbers, names, forms and volumes, and what each
+shows — and a `README.txt` that says what is what. Unpack it, open `scene.pvd`
+and press **Apply**; then choose the variable that colours the scene, and step
+through the times. A shape that holds nothing of a nuclide, or shows nothing
+at all, is *not a number* there, which ParaView draws in a colour of its own.
+
+**For Tecplot** the file has a zone for each time, all of one strand, so that
+Tecplot steps through them as through a solution, with the variables at the
+centres of the cells. The shapes that show nothing are a zone of their own,
+there at every time. A Tecplot file has no way to say *no number*: a shape
+that holds nothing of a nuclide is 0 in it.
+
+**A file is kept to a size.** Where every nuclide at every time would come to
+more than 128 MB, fewer of the times are written — every second of them, or
+every third, always with the first and the last — and where that would leave
+fewer than 24, the file is of the nuclide on show alone. No file holds more
+than 10,000 times. Which times were written is said on the strip, and in the
+file.
 
 ### A scene from code
 

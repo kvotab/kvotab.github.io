@@ -49305,6 +49305,18 @@ for (const [name, fn] of (await import('./charting.js')).TESTS) test(name, fn);
 section('scenes');
 for (const [name, fn] of (await import('./scenes.js')).TESTS) test(name, fn);
 
+// Scenes in three dimensions -- the shapes as surfaces and what a plane cuts
+// of them, where a picture is seen from, the gestures that turn it, and what
+// is read back off the graphics card -- in a file of their own as well.
+section('scenes in 3D');
+for (const [name, fn] of (await import('./scenes3d.js')).TESTS) test(name, fn);
+
+// A run on a scene saved whole -- the shapes as the cells that fill them, the
+// files ParaView and Tecplot open, each read back by a reader of the test's
+// own, and an animated GIF read bit by bit -- in a file of their own as well.
+section('scene files');
+for (const [name, fn] of (await import('./scenefiles.js')).TESTS) test(name, fn);
+
 // =========================================================================
 await Promise.all(pending);
 

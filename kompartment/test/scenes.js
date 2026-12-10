@@ -1033,16 +1033,27 @@ test('a Scene part is read for what it defines, and says what keeps it from show
 	const read = (c) => apps.readApp({ app: { pages: [{ components: [{ type: 'scene', ...c }] }] } }).pages[0].components[0];
 	// Its defaults: a plan seen whole, of what each shape holds, on six decades, with its names and its key.
 	assert(json(read({})) === json({
-		id: 'c1', type: 'scene', x: 0, y: 0, w: 8, h: 8, title: '', scene: '', view: 'plan', cut: null, per: 'amount', scale: 'log6',
-		nuclide: '', at: null, labels: true, key: true,
+		id: 'c1', type: 'scene', x: 0, y: 0, w: 8, h: 8, title: '', scene: '', view: 'plan', from: null, cut: null, cut_axis: 'z',
+		per: 'amount', scale: 'log6', nuclide: '', at: null, labels: true, key: true,
 	}), json(read({})));
-	const odd = read({ scene: 'S', view: 'above', cut: 'x', per: 'mass', scale: 'log2', nuclide: 5, at: {}, labels: false, key: 0, series: [{ block: 'A' }], onload: 'x' });
+	const odd = read({
+		scene: 'S', view: 'above', from: 'south', cut: 'x', cut_axis: 'w', per: 'mass', scale: 'log2', nuclide: 5, at: {}, labels: false, key: 0,
+		series: [{ block: 'A' }], onload: 'x',
+	});
 	assert(json(odd) === json({ ...read({}), scene: 'S', labels: false }), json(odd));
+	// In three dimensions: where it opens from is two angles, brought within a turn and between straight
+	// below and straight above, or nothing where they are not two numbers; and it is cut across one of three axes.
+	const space = read({ view: '3d', from: [400, 120], cut: 3, cut_axis: 'y' });
+	assert(space.view === '3d' && json(space.from) === '[40,90]' && space.cut === 3 && space.cut_axis === 'y', json(space));
+	assert(json(read({ from: [-90, '-15'] }).from) === '[270,-15]' && read({ from: [30] }).from === null && read({ from: [30, 'up'] }).from === null
+		&& read({ from: { bearing: 30 } }).from === null, 'a place to look from that is no two numbers was read');
+	assert(apps.SCENE_SPACE === '3d' && json(Object.keys(apps.SCENE_CUTS)) === '["z","y","x"]'
+		&& Object.values(apps.SCENE_CUTS).every((flat) => sg.VIEWS[flat]), 'a cut of the 3D picture that no flat view makes');
 	const set = read({ scene: 'S', view: 'side', cut: -12.5, per: 'volume', scale: 'linear', nuclide: 'Tc-99', at: 1000, key: false, title: 'T' });
 	assert(set.view === 'side' && set.cut === -12.5 && set.per === 'volume' && set.scale === 'linear' && set.nuclide === 'Tc-99' && set.at === 1000
 		&& set.key === false && set.title === 'T');
 	// What it offers is what the view and the scales have.
-	assert(json(apps.SCENE_VIEWS) === json(Object.keys(sg.VIEWS)) && json(apps.SCENE_SCALES) === json(H.SCALES.map((s) => s.id))
+	assert(json(apps.SCENE_VIEWS) === json([...Object.keys(sg.VIEWS), '3d']) && json(apps.SCENE_SCALES) === json(H.SCALES.map((s) => s.id))
 		&& H.DEFAULT_SCALE === read({}).scale && json(apps.SCENE_PER) === '["amount","volume"]');
 	assert(apps.COMPONENTS.scene.group === 'output' && apps.OUTPUT_TYPES.has('scene') && !apps.SINGLE_SERIES.has('scene'));
 
@@ -1201,13 +1212,19 @@ test('the shape under a point is the one seen there, and a name goes where its s
 	const rock = places.get('rock');
 	assert(rock && at(port.X(rock.x), port.Y(rock.y)) === 'rock' && rock.lines === 1, json(rock));
 	assert(Math.abs(port.Y(rock.y) - 30) >= 10, 'the rock is named across the vault');
-	// What is too small for its words has none, and neither has a wall narrower than them.
-	assert(!places.has('tiny') && !places.has('pipe'), json([...places.keys()]));
-	// Closer, the wall is wide enough, and the ring is named on it: not in its bore.
+	// What is too small for its words has none.
+	assert(!places.has('tiny'), json([...places.keys()]));
+	// A wall with no room for a number under the name takes the name alone, on the wall and not in the bore.
+	const wall = places.get('pipe');
+	assert(wall && wall.lines === 1 && at(port.X(wall.x), port.Y(wall.y)) === 'pipe', json(wall));
+	// From further off the wall is narrower than the name, and has none.
+	const further = viewport(frame, 800, 600, { zoom: 0.5 });
+	assert(!placeLabels(svg, items, further, words, 'sans-serif').has('pipe'), 'a name is written across a wall narrower than it');
+	// Closer, the wall takes the name and the number.
 	const closer = viewport(frame, 800, 600, { zoom: 6, pan: [35, -12] });
 	const zoomed = placeLabels(svg, items, closer, words, 'sans-serif');
 	const pipe = zoomed.get('pipe');
-	assert(pipe && at(closer.X(pipe.x), closer.Y(pipe.y)) === 'pipe', json(pipe));
+	assert(pipe && pipe.lines === 2 && at(closer.X(pipe.x), closer.Y(pipe.y)) === 'pipe', json(pipe));
 	// A shape with nothing to say has no place kept for it.
 	assert(placeLabels(svg, items, port, () => ({ name: '', valued: false }), 'sans-serif').size === 0);
 });
@@ -1254,9 +1271,10 @@ test('a picture is painted the same on a canvas and as SVG: a path a shape, its 
 	assert(steps.length === 40 && new RegExp(`fill="${c.ramp[0].fill}"`).test(steps[0]) && new RegExp(`fill="${c.ramp[c.ramp.length - 1].fill}"`).test(steps[39]),
 		`${steps.length} steps in the key`);
 	assert(!/Gradient|clip-path|opacity/.test(out), 'the picture uses what a report’s reader may not draw');
-	// The words: names, a value under the vault's, the caption, the directions of the view, the bar and the key.
+	// The words: names, a value under the vault's and none under the ring's, whose wall has room for the
+	// name alone; the caption, the directions of the view, the bar and the key.
 	const texts = [...out.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]);
-	assert(json(texts) === json(['Rock', 'Vault', '12.5', 'Section · 0 m north', 'U', 'E', foot.bar.text, 'Tc-99 · Bq', '≤ 0.001', '1000']), json(texts));
+	assert(json(texts) === json(['Rock', 'Vault', '12.5', 'Waste', 'Section · 0 m north', 'U', 'E', foot.bar.text, 'Tc-99 · Bq', '≤ 0.001', '1000']), json(texts));
 	assert(/<title>A scene<\/title>/.test(out) && /<rect x="0" y="0" width="800" height="600" fill="#ffffff"\/>/.test(out));
 
 	// From the east, north is across; from above, north is up.
@@ -1380,10 +1398,12 @@ test('the view of a scene on a run: its slider is read before the strip is broug
 	const handler = /this\.range\.addEventListener\('input', \(\) => \{([\s\S]*?)\n\t\t\}\);/.exec(view)?.[1] ?? '';
 	assert(handler.indexOf('this.state.k = Number(this.range.value);') >= 0
 		&& handler.indexOf('this.state.k = Number(this.range.value);') < handler.indexOf('this.run(false);'), 'the slider is read after the strip is synced');
-	// One scale over the whole run, and one routine for the screen and the saved picture.
+	// One scale over the whole run, and one routine for the screen, the saved
+	// picture and each picture of a moving one.
 	assert(/this\.scale = scaleFor\(top, state\.scale \?\? cfg\.scale\);/.test(view), 'the scale is not the run’s');
-	assert((view.match(/paintScene\(ctx, w, h, /g) ?? []).length === 2 && /paint: \(ctx\) => paintScene\(ctx, w, h, this\.model\(ctx, w, h, \{ print: true \}\)\)/.test(view),
-		'a saved picture is painted by another routine than the screen');
+	assert((view.match(/paintScene\(ctx, w, h, /g) ?? []).length === 3 && /paint: \(ctx\) => paintScene\(ctx, w, h, this\.model\(ctx, w, h, \{ print: true \}\)\)/.test(view)
+		&& /paintAt\(ctx, w, h, k, ratio\) \{[\s\S]*?\n\t\t\tpaintScene\(ctx, w, h, this\.model\(ctx, w, h, \{ print: true \}\)\);\n\t\t\treturn true;/.test(view),
+		'a saved picture, still or moving, is painted by another routine than the screen');
 	// What the viewer chooses is the page's, by the part, and gone with the model.
 	const app = src('../src/ui/app.js');
 	assert(/appSession: \{ values: new Map\(\), views: new Map\(\), mode: null, fromDesigner: false \}/.test(app)

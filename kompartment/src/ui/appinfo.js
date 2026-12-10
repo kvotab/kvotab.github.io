@@ -133,19 +133,21 @@ const PARTS = {
 		],
 	},
 	scene: {
-		lead: 'A scene of the model — its shapes where they are, in plan or from a side — each filled by what '
-			+ 'it holds in the run, with a slider along the run’s output times.',
+		lead: 'A scene of the model — its shapes where they are, in plan, from a side or as solids — each '
+			+ 'filled by what it holds in the run, with a slider along the run’s output times.',
 		list: [
 			'**Scene** — which of the model’s scenes it shows. **Draw the scene** opens the scene on a tab of '
 			+ 'its own, where its shapes are drawn.',
-			'**View** — the plan, or the scene from the south or from the east. The box under it — **Cut at '
-			+ 'level**, **Cut north at** or **Cut east at**, by the view — shows a cut through the scene at the '
-			+ 'number typed, in place of the whole of it from outside.',
+			'**View** — the plan, the scene from the south or from the east, or **3D**: the scene as solids, '
+			+ 'which whoever looks at the app turns. The box under it — **Cut at level**, **Cut north at** or '
+			+ '**Cut east at** — shows a cut through the scene at the number typed, in place of the whole of '
+			+ 'it from outside.',
 			'**Colours** — what each shape holds, or that per cubic metre of the shape. **Scale** — linear, or '
 			+ 'logarithmic over so many decades below the most in the run.',
 			'**Opens on** and **Opens at** — the nuclide and the time it starts at. Whoever uses the app moves '
 			+ 'the time or plays it, chooses the nuclide and the scale, and points at a shape for its number.',
-			'**Save picture**, under the picture, writes what is on show as SVG, PNG or JPEG.',
+			'**Save**, under the picture, writes what is on show as SVG, PNG or JPEG — and the whole run, as '
+			+ 'a picture that moves (GIF) or as files that ParaView or Tecplot open.',
 		],
 	},
 	text: {
@@ -359,7 +361,8 @@ export function appTopic(key) {
 			kicker: KICKER,
 			title: 'Drawing a scene',
 			lead: 'The shapes on the left, the drawing in the middle, and the settings of what is selected on '
-				+ 'the right. A shape is drawn on the plan, and seen from a side in the other two views.',
+				+ 'the right. A shape is drawn on the plan, seen from a side in two more views, and seen as a '
+				+ 'solid in the fourth.',
 			sections: [{
 				heading: 'Drawing',
 				list: [
@@ -389,6 +392,11 @@ export function appTopic(key) {
 					'**Plan** looks down, **From the south** looks north and **From the east** looks west. The box '
 					+ 'beside them — **Cut at level**, **Cut north at** or **Cut east at** — shows a cut through '
 					+ 'the scene there, in place of the whole of it.',
+					'**3D** shows the shapes as solids, to check that they stand where they should. Drag it to '
+					+ 'turn it and shift-drag to move it; the wheel brings it closer, the arrow keys turn it a '
+					+ 'step, and a double click puts it back. A click selects a shape, for its settings on the '
+					+ 'right, and the cut beside the views can be across any of the three directions. Shapes are '
+					+ 'drawn, moved and sized in the flat views.',
 				],
 			}],
 			more: 'Drawing a scene',
@@ -462,6 +470,57 @@ export function appTopic(key) {
 			}],
 			more: 'A row of shapes',
 		};
+		case 'scene-view': return {
+			kicker: KICKER,
+			title: 'The view of a scene',
+			lead: 'Which picture of its scene the part draws: one of three flat ones, or the scene in three '
+				+ 'dimensions, which whoever looks at it turns by hand.',
+			sections: [{
+				choices: [
+					['Plan', 'looking down, with north up the picture.'],
+					['From the south', 'looking north: east to the right, and up upwards.'],
+					['From the east', 'looking west: north to the right.'],
+					['3D', 'the shapes as solids, lit from the upper left, seen from any side.'],
+				],
+			}, {
+				heading: 'A picture in three dimensions',
+				list: [
+					'**Drag** it to turn it. Shift-drag, or a drag with the right button, moves it across.',
+					'The **wheel** brings it closer once the picture has been clicked — until then it scrolls the '
+					+ 'page — and with Ctrl or ⌘ held it does so at once.',
+					'**Reset view** or a double click puts it back as it opened. With the keys: the arrows turn '
+					+ 'it, + and − bring it closer and take it away, Home puts it back.',
+					'On a touch screen one finger turns it, and two bring it closer and move it.',
+					'It is drawn as from far away: what is parallel in the scene is parallel on the picture, and '
+					+ 'the scale bar holds for whatever lies across it.',
+					'It is saved as PNG or JPEG, a flat view as SVG too.',
+					'It needs WebGL 2 of the browser. Where that is missing the part says so, and the flat views '
+					+ 'show the same scene.',
+				],
+			}],
+			more: 'A scene on an app',
+		};
+		case 'scene-from': return {
+			kicker: KICKER,
+			title: 'Where a 3D picture is seen from',
+			lead: 'Two angles, in degrees: how far round the scene the viewer stands, and how far above it.',
+			sections: [{
+				choices: [
+					['Round from the south', '0 is from the south, as the view **From the south**; 90 from the '
+						+ 'east, as **From the east**; 180 from the north; 270 from the west.'],
+					['Up from level', '0 is level with the scene and 90 straight above it, as the **Plan**. Below '
+						+ 'zero the scene is seen from underneath.'],
+				],
+			}, {
+				list: [
+					'Left empty they are 30 and 30: a little east of south, and above.',
+					'This is where the picture opens, and where **Reset view** puts it back. Turning it on the '
+					+ 'app changes nothing here.',
+					'A cut opens towards the place the picture opens from.',
+				],
+			}],
+			more: 'A scene on an app',
+		};
 		case 'scene-cut': return {
 			kicker: KICKER,
 			title: 'A cut through the scene',
@@ -473,6 +532,8 @@ export function appTopic(key) {
 					['Plan', 'a level, in metres up: the plan at −60 is the floor of a vault 60 m down.'],
 					['From the south', 'so many metres north.'],
 					['From the east', 'so many metres east.'],
+					['3D', 'any of the three, chosen at **Cut across**. What lies on the side the picture opens '
+						+ 'from is taken away, and the rest stands with its cut faces showing.'],
 				],
 			}, {
 				text: 'A cut is where what is inside shows: the canister in its buffer in the rock, each a band '
@@ -508,5 +569,6 @@ export function appTopic(key) {
 
 /** Every key a topic answers to, for the test that checks them. */
 export const APP_TOPICS = ['designer', 'target', 'series', 'statistic', 'app', 'page', 'spread', 'theme',
-	'scene', 'scene-editor', 'scene-shape', 'scene-place', 'scene-shows', 'scene-row', 'scene-cut', 'scene-colours',
+	'scene', 'scene-editor', 'scene-shape', 'scene-place', 'scene-shows', 'scene-row', 'scene-view', 'scene-from', 'scene-cut',
+	'scene-colours',
 	...Object.keys(COMPONENTS).map((t) => `part:${t}`)];

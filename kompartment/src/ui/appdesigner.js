@@ -36,11 +36,13 @@ import { appTopic } from './appinfo.js';
 import { SCALES as PICTURE_SCALES } from './holdings.js';
 import { readNumber } from './readnum.js';
 import { lengthText } from './scenepaint.js';
+import { lookText } from './scenespace.js';
 import { renderSceneEditor, resetSceneEditor, sceneEditorKeeps } from './sceneeditor.js';
 import * as apps from '../domain/apps.js';
 import * as ai from '../domain/appinputs.js';
 import * as sc from '../domain/scenes.js';
 import { VIEWS as SCENE_VIEWS, reachOf } from '../domain/scenegeom.js';
+import { HOME as SCENE_HOME } from '../domain/scenecamera.js';
 import { ALL_NUCLIDES, sceneNuclides } from '../domain/scenevalues.js';
 import { findBlock, effectiveDims } from '../domain/edit.js';
 
@@ -1568,11 +1570,33 @@ function scenePartRows(c) {
 	});
 	out.push(el('div', { className: 'appd-actions' }, open));
 
-	out.push(row('View', choice('view', Object.entries(SCENE_VIEWS).map(([id, v]) => [id, v.name]), c.view,
-		(v) => patch(c, { view: v, cut: null }, 'choose a view'))));
-	const reach = scene ? reachOf(scene.shapes, c.view) : null;
+	const spatial = c.view === apps.SCENE_SPACE;
+	out.push(row('View', choice('view', [...Object.entries(SCENE_VIEWS).map(([id, v]) => [id, v.name]), [apps.SCENE_SPACE, '3D']], c.view,
+		(v) => patch(c, { view: v, cut: null }, 'choose a view')), info('scene-view')));
+	// A picture in three dimensions is cut as one of the flat views is: said, where a flat view is its own.
+	const cutAs = spatial ? apps.SCENE_CUTS[c.cut_axis] : c.view;
+	if (spatial) {
+		// Where it is first seen from: one angle changed, the other as the model holds it.
+		const seen = (i, label) => {
+			const box = numberBox(`from-${i}`, c.from?.[i] ?? null, (v) => patch(c, (part) => {
+				const from = [...(part.from ?? SCENE_HOME)];
+				from[i] = v ?? SCENE_HOME[i];
+				return { from: from[0] === SCENE_HOME[0] && from[1] === SCENE_HOME[1] ? null : from };
+			}, 'choose where a picture is seen from'), { placeholder: String(SCENE_HOME[i]) });
+			box.setAttribute('aria-label', label);
+			return el('label', { className: 'appd-cell' }, el('span', {}, label), box);
+		};
+		out.push(el('div', { className: 'appd-sub' }, 'Seen from, in degrees', info('scene-from')));
+		out.push(el('div', { className: 'appd-cells is-two' }, seen(0, 'Round from the south'), seen(1, 'Up from level')));
+		const [bearing, elevation] = c.from ?? SCENE_HOME;
+		out.push(el('p', { className: 'hint appd-note' },
+			`It opens seen ${lookText({ bearing, elevation })}, and whoever looks at it turns it from there.`));
+		out.push(row('Cut across', choice('cut_axis', [['z', 'a level, as the plan'], ['y', 'north, as from the south'], ['x', 'east, as from the east']],
+			c.cut_axis, (v) => patch(c, { cut_axis: v, cut: null }, 'cut a view'))));
+	}
+	const reach = scene ? reachOf(scene.shapes, cutAs) : null;
 	const span = reach ? `${lengthText(Math.abs(reach[0]))}${reach[0] < 0 ? ' below' : ''} to ${lengthText(Math.abs(reach[1]))}` : '';
-	out.push(row(CUT_LABEL[c.view], lengthBox('cut', c.cut, (v) => patch(c, { cut: v }, 'cut a view'),
+	out.push(row(CUT_LABEL[cutAs], lengthBox('cut', c.cut, (v) => patch(c, { cut: v }, 'cut a view'),
 		{ placeholder: reach ? `whole (${fmtSpan(reach)} m)` : 'seen whole' }), info('scene-cut')));
 	if (reach && c.cut != null && (c.cut < reach[0] || c.cut > reach[1])) {
 		out.push(el('p', { className: 'hint appd-note' }, `The scene runs from ${span}: a cut outside that meets nothing.`));

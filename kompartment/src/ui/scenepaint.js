@@ -166,47 +166,71 @@ export function shapeAt(items, X, Y) {
  *   in pixels; `lines` 2 where there is room for a value under the name
  */
 export function placeLabels(ctx, items, port, wordsOf, font) {
+	return placeWords(ctx, items.map((it) => {
+		const spot = labelSpot(it.rings);
+		return {
+			shape: it.shape,
+			box: [port.x(it.box[0]), port.y(it.box[3]), port.x(it.box[2]), port.y(it.box[1])],
+			spot: spot ? [port.x(spot.x), port.y(spot.y)] : null,
+			seen: (x, y) => shapeAt(items, port.X(x), port.Y(y)) === it,
+		};
+	}), wordsOf, font);
+}
+
+/**
+ * The placing itself, for any picture that can say what is seen where: the
+ * flat ones through `placeLabels`, and one in three dimensions with what its
+ * renderer read off the scene (./scenespace.js).
+ *
+ * @param {Array<{shape: object, box: number[], spot: number[]|null, seen: (x: number, y: number) => boolean}>} seen
+ *   for each shape the box it fills on the picture, `[left, top, right,
+ *   bottom]` in pixels; where its middle is, if that is the place to try
+ *   first; and whether it is the shape seen at a point
+ */
+export function placeWords(ctx, seen, wordsOf, font) {
 	const out = new Map();
-	const size = (it) => (it.box[2] - it.box[0]) * (it.box[3] - it.box[1]);
-	const order = items.map((it, i) => i).sort((a, b) => size(items[b]) - size(items[a])).slice(0, MAX_LABELS);
+	const size = (c) => (c.box[2] - c.box[0]) * (c.box[3] - c.box[1]);
+	const order = seen.map((c, i) => i).sort((a, b) => size(seen[b]) - size(seen[a])).slice(0, MAX_LABELS);
 	ctx.save();
 	ctx.font = `600 11px ${font}`;
 	for (const i of order) {
-		const it = items[i];
-		const { name, valued } = wordsOf(it.shape);
+		const c = seen[i];
+		const { name, valued } = wordsOf(c.shape);
 		if (!name && !valued) continue;
 		const wide = Math.max(name ? ctx.measureText(name).width : 0, valued ? 52 : 0) + 8;
-		const boxW = (it.box[2] - it.box[0]) * port.s;
-		const boxH = (it.box[3] - it.box[1]) * port.s;
+		const boxW = c.box[2] - c.box[0];
+		const boxH = c.box[3] - c.box[1];
 		if (wide > boxW || boxH < 15) continue;
-		const lines = name && valued && boxH >= 30 ? 2 : 1;
-		const tall = lines * 13 + 2;
-		// Whether words centred on a point of the picture are on this shape
-		// and under no other: the middle of their box, its four corners and
-		// the middle of each side -- the corners alone would let a name sit
-		// across the bore of a ring, or across what stands in it.
-		const clear = (X, Y) => {
-			const dx = wide / 2 / port.s;
-			const dy = tall / 2 / port.s;
-			return [[0, 0], [-dx, -dy], [dx, -dy], [-dx, dy], [dx, dy], [0, -dy], [0, dy], [-dx, 0], [dx, 0]]
-				.every(([a, b]) => shapeAt(items, X + a, Y + b) === it);
-		};
-		const spot = labelSpot(it.rings);
-		let at = spot && clear(spot.x, spot.y) ? [spot.x, spot.y] : null;
-		if (!at) {
-			// A grid of places over the shape's box, the nearest its middle first.
-			const mx = (it.box[0] + it.box[2]) / 2;
-			const my = (it.box[1] + it.box[3]) / 2;
-			const tries = [];
-			for (let a = 1; a < 8; a++) {
-				for (let b = 1; b < 8; b++) {
-					tries.push([it.box[0] + ((it.box[2] - it.box[0]) * a) / 8, it.box[1] + ((it.box[3] - it.box[1]) * b) / 8]);
+		const mx = (c.box[0] + c.box[2]) / 2;
+		const my = (c.box[1] + c.box[3]) / 2;
+		let tries = null;
+		const placed = (lines) => {
+			const tall = lines * 13 + 2;
+			// Whether words centred on a point of the picture are on this shape
+			// and under no other: the middle of their box, its four corners and
+			// the middle of each side -- the corners alone would let a name sit
+			// across the bore of a ring, or across what stands in it.
+			const clear = (x, y) => [[0, 0], [-1, 1], [1, 1], [-1, -1], [1, -1], [0, 1], [0, -1], [-1, 0], [1, 0]]
+				.every(([a, b]) => c.seen(x + (a * wide) / 2, y + (b * tall) / 2));
+			if (c.spot && clear(c.spot[0], c.spot[1])) return c.spot;
+			if (!tries) {
+				// A grid of places over the shape's box, the nearest its middle first.
+				tries = [];
+				for (let a = 1; a < 8; a++) {
+					for (let b = 1; b < 8; b++) tries.push([c.box[0] + (boxW * a) / 8, c.box[3] - (boxH * b) / 8]);
 				}
+				tries.sort((p, q) => Math.hypot(p[0] - mx, p[1] - my) - Math.hypot(q[0] - mx, q[1] - my));
 			}
-			tries.sort((p, q) => Math.hypot(p[0] - mx, p[1] - my) - Math.hypot(q[0] - mx, q[1] - my));
-			at = tries.find(([X, Y]) => clear(X, Y)) ?? null;
+			return tries.find(([x, y]) => clear(x, y)) ?? null;
+		};
+		let lines = name && valued && boxH >= 30 ? 2 : 1;
+		let at = placed(lines);
+		// Where a number does not fit under the name anywhere on the shape, the name goes alone.
+		if (!at && lines === 2) {
+			lines = 1;
+			at = placed(1);
 		}
-		if (at) out.set(it.shape.id, { x: port.x(at[0]), y: port.y(at[1]), lines });
+		if (at) out.set(c.shape.id, { x: at[0], y: at[1], lines });
 	}
 	ctx.restore();
 	return out;
@@ -226,6 +250,10 @@ function trace(ctx, rings, port) {
 	}
 }
 
+/** Where a scale bar begins, after the directions before it: two arrows, or three. */
+const BAR_LEAD = 34;
+const AXES_LEAD = 48;
+
 /**
  * What is at the foot of a picture and how tall it is: the scale bar with
  * the directions on the left and the key on the right, on one row where
@@ -241,7 +269,9 @@ export function footOf(ctx, w, m) {
 	if (m.bar) {
 		const metres = niceBelow(90 / m.port.s);
 		const text = lengthText(metres);
-		bar = { metres, text, width: 34 + metres * m.port.s + 6 + ctx.measureText(text).width };
+		// The directions stand before the bar: two arrows of a flat view, three of one seen from anywhere.
+		const lead = m.axes ? AXES_LEAD : BAR_LEAD;
+		bar = { metres, text, lead, width: lead + metres * m.port.s + 6 + ctx.measureText(text).width };
 	}
 	let key = null;
 	if (m.key && !m.key.scale.empty) {
@@ -281,6 +311,9 @@ export function footOf(ctx, w, m) {
  * @param {string} [m.caption]  a line over the picture: what it is of
  * @param {number} [m.grid]  a grid's spacing in metres, for a picture being drawn on
  * @param {object} [m.foot]  `footOf`, where it has been worked out already
+ * @param {number[][]|boolean} [m.axes]  of a picture that is none of the three
+ *   flat views: which way east, north and up point on it (`axesOf` in
+ *   ../domain/scenecamera.js), or true where only the room for them is asked
  */
 export function paintScene(ctx, w, h, m) {
 	const c = m.colours;
@@ -334,27 +367,38 @@ export function paintScene(ctx, w, h, m) {
 		}
 	}
 
-	if (m.places) {
-		ctx.textAlign = 'center';
-		ctx.textBaseline = 'middle';
-		for (const it of m.items) {
-			const at = m.places.get(it.shape.id);
-			const look = looks.get(it.shape.id);
-			if (!at || !look) continue;
-			const two = at.lines === 2 && look.name && look.value;
-			if (look.name) {
-				ctx.font = `600 11px ${c.font}`;
-				ctx.fillStyle = look.ink;
-				ctx.fillText(look.name, at.x, at.y - (two ? 6.5 : 0));
-			}
-			if (look.value && (two || !look.name)) {
-				ctx.font = `10.5px ${c.font}`;
-				ctx.fillStyle = look.dim;
-				ctx.fillText(look.value, at.x, at.y + (two ? 6.5 : 0));
-			}
+	paintWords(ctx, m, looks);
+	paintFrame(ctx, w, h, m);
+	ctx.restore();
+}
+
+/** The names and the numbers on the shapes, where `m.places` puts them. */
+function paintWords(ctx, m, looks) {
+	if (!m.places) return;
+	const c = m.colours;
+	ctx.textAlign = 'center';
+	ctx.textBaseline = 'middle';
+	for (const it of m.items) {
+		const at = m.places.get(it.shape.id);
+		const look = looks.get(it.shape.id);
+		if (!at || !look) continue;
+		const two = at.lines === 2 && look.name && look.value;
+		if (look.name) {
+			ctx.font = `600 11px ${c.font}`;
+			ctx.fillStyle = look.ink;
+			ctx.fillText(look.name, at.x, at.y - (two ? 6.5 : 0));
+		}
+		if (look.value && (two || !look.name)) {
+			ctx.font = `10.5px ${c.font}`;
+			ctx.fillStyle = look.dim;
+			ctx.fillText(look.value, at.x, at.y + (two ? 6.5 : 0));
 		}
 	}
+}
 
+/** What stands round a picture: the line over it, and at its foot the scale bar and the key. */
+function paintFrame(ctx, w, h, m) {
+	const c = m.colours;
 	if (m.caption) {
 		ctx.font = `11px ${c.font}`;
 		ctx.textAlign = 'left';
@@ -362,10 +406,49 @@ export function paintScene(ctx, w, h, m) {
 		ctx.fillStyle = c.muted;
 		ctx.fillText(m.caption, PAD, 8);
 	}
-
 	const foot = m.foot ?? footOf(ctx, w, m);
 	if (foot.bar) paintBar(ctx, PAD, h - 6 - (foot.rows === 2 ? FOOT_ROW : 0) - FOOT_ROW / 2, foot.bar, m);
 	if (foot.key) paintKey(ctx, w - PAD - foot.key.width, h - 6 - FOOT_ROW / 2, foot.key, m);
+}
+
+/**
+ * What is painted over a picture whose shapes something else has drawn -- a
+ * scene in three dimensions, which the graphics card draws (./scene3d.js):
+ * the words on the shapes, the line over the picture, and its foot. The
+ * model is `paintScene`'s, with `m.axes` where the picture is not one of the
+ * three flat views.
+ */
+export function paintOver(ctx, w, h, m) {
+	ctx.save();
+	const looks = new Map();
+	if (m.places) for (const it of m.items) if (m.places.has(it.shape.id)) looks.set(it.shape.id, m.look(it.shape));
+	paintWords(ctx, m, looks);
+	paintFrame(ctx, w, h, m);
+	ctx.restore();
+}
+
+/**
+ * A sentence or two in a picture's place, in lines that fit its width, about
+ * its middle: why there is no picture.
+ */
+export function paintNote(ctx, w, h, text, colours) {
+	ctx.save();
+	ctx.font = `12px ${colours.font}`;
+	ctx.textAlign = 'center';
+	ctx.textBaseline = 'middle';
+	ctx.fillStyle = colours.muted;
+	const room = Math.max(60, Math.min(w - 2 * PAD, 420));
+	const lines = [];
+	let line = '';
+	for (const word of String(text).split(/\s+/)) {
+		const longer = line ? `${line} ${word}` : word;
+		if (line && ctx.measureText(longer).width > room) {
+			lines.push(line);
+			line = word;
+		} else line = longer;
+	}
+	if (line) lines.push(line);
+	lines.forEach((words, i) => ctx.fillText(words, w / 2, h / 2 + (i - (lines.length - 1) / 2) * 17));
 	ctx.restore();
 }
 
@@ -377,26 +460,30 @@ function paintBar(ctx, x, y, bar, m) {
 	ctx.fillStyle = c.faint;
 	ctx.strokeStyle = c.muted;
 	ctx.lineWidth = 1;
-	// Which way is which: an arrow across and an arrow up, each with its letter.
-	const ax = x + 3;
-	const ay = y + 7;
-	ctx.beginPath();
-	ctx.moveTo(ax, ay - 14);
-	ctx.lineTo(ax, ay);
-	ctx.lineTo(ax + 14, ay);
-	ctx.moveTo(ax - 2.5, ay - 11);
-	ctx.lineTo(ax, ay - 14);
-	ctx.lineTo(ax + 2.5, ay - 11);
-	ctx.moveTo(ax + 11, ay - 2.5);
-	ctx.lineTo(ax + 14, ay);
-	ctx.lineTo(ax + 11, ay + 2.5);
-	ctx.stroke();
-	ctx.textAlign = 'left';
-	ctx.textBaseline = 'middle';
-	ctx.fillText(AXIS_NAMES[v.up][0].toUpperCase(), ax + 4, ay - 11);
-	ctx.fillText(AXIS_NAMES[v.across][0].toUpperCase(), ax + 16, ay - 1);
+	if (Array.isArray(m.axes)) {
+		paintAxes(ctx, x + 20, y + 2, m.axes);
+	} else if (!m.axes) {
+		// Which way is which: an arrow across and an arrow up, each with its letter.
+		const ax = x + 3;
+		const ay = y + 7;
+		ctx.beginPath();
+		ctx.moveTo(ax, ay - 14);
+		ctx.lineTo(ax, ay);
+		ctx.lineTo(ax + 14, ay);
+		ctx.moveTo(ax - 2.5, ay - 11);
+		ctx.lineTo(ax, ay - 14);
+		ctx.lineTo(ax + 2.5, ay - 11);
+		ctx.moveTo(ax + 11, ay - 2.5);
+		ctx.lineTo(ax + 14, ay);
+		ctx.lineTo(ax + 11, ay + 2.5);
+		ctx.stroke();
+		ctx.textAlign = 'left';
+		ctx.textBaseline = 'middle';
+		ctx.fillText(AXIS_NAMES[v.up][0].toUpperCase(), ax + 4, ay - 11);
+		ctx.fillText(AXIS_NAMES[v.across][0].toUpperCase(), ax + 16, ay - 1);
+	}
 
-	const from = x + 34;
+	const from = x + (bar.lead ?? BAR_LEAD);
 	const to = from + bar.metres * m.port.s;
 	ctx.strokeStyle = c.text;
 	ctx.lineWidth = 1.5;
@@ -410,7 +497,42 @@ function paintBar(ctx, x, y, bar, m) {
 	ctx.stroke();
 	ctx.font = `11px ${c.font}`;
 	ctx.fillStyle = c.muted;
+	ctx.textAlign = 'left';
+	ctx.textBaseline = 'middle';
 	ctx.fillText(bar.text, to + 6, y);
+}
+
+/**
+ * Which way is which on a picture seen from anywhere: east, north and up as
+ * three arrows from one point, each as long as it lies across the picture --
+ * one that points at the viewer is a dot -- the farthest drawn first.
+ *
+ * @param {number[][]} axes  `axesOf` in ../domain/scenecamera.js
+ */
+function paintAxes(ctx, x, y, axes) {
+	const reach = 13;
+	const order = [0, 1, 2].sort((a, b) => axes[a][2] - axes[b][2]);
+	ctx.textAlign = 'center';
+	ctx.textBaseline = 'middle';
+	for (const k of order) {
+		const [across, up] = axes[k];
+		const len = Math.hypot(across, up);
+		const tx = x + across * reach;
+		const ty = y - up * reach;
+		ctx.beginPath();
+		ctx.moveTo(x, y);
+		ctx.lineTo(tx, ty);
+		if (len > 0.25) {
+			// The head: two short strokes back from the tip.
+			const ux = across / len;
+			const uy = -up / len;
+			ctx.moveTo(tx - 3.5 * ux + 2.2 * uy, ty - 3.5 * uy - 2.2 * ux);
+			ctx.lineTo(tx, ty);
+			ctx.lineTo(tx - 3.5 * ux - 2.2 * uy, ty - 3.5 * uy + 2.2 * ux);
+		}
+		ctx.stroke();
+		if (len > 0.25) ctx.fillText('ENU'[k], x + (across / len) * (reach * len + 7), y - (up / len) * (reach * len + 7));
+	}
 }
 
 /** The key: what the colours are of, the least, the ramp in flat steps, and the most. */

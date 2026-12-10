@@ -9404,16 +9404,24 @@ A scene is the model drawn as what it stands for: forms placed in space, each
 showing some of the model's series, coloured by a run and moved through its
 output times by a slider (GUIDE.md, *Scenes*). It is kept in the model file
 under `scenes`, drawn on a tab of the App designer, and shown by the app's
-Scene part. Six files, a module of the Python package, and a little in the
-app's own files:
+Scene part. Fourteen files, a module of the Python package, and a little in
+the app's own files:
 
 | File | What it is |
 |---|---|
 | `src/domain/scenes.js` | A scene as data: the reader every path goes through, the edits, and a scene as the table a spreadsheet takes |
 | `src/domain/scenegeom.js` | A shape as a solid, and what a view shows of it, whole or cut |
 | `src/domain/scenevalues.js` | A scene against a run: the series each shape adds up, the nuclides to choose between, the numbers |
+| `src/domain/scenemesh.js` | A scene as surfaces, for a picture in three dimensions: the triangles and the edge lines of every shape, and the faces a plane cuts of them |
+| `src/domain/scenecamera.js` | Where such a picture is seen from, and what that makes of a point of the scene |
 | `src/ui/scenepaint.js` | The painter: one picture, on a canvas or as SVG |
+| `src/ui/scene3d.js` | The renderer: a scene's surfaces through the graphics card (WebGL 2), and which shape is seen where |
+| `src/ui/scenespace.js` | A picture in three dimensions as a view holds one, and what a drag, the wheel and a key make of where it is seen from |
 | `src/ui/sceneview.js` | The picture with a run on it and the strip under it, which is what a Scene part is |
+| `src/domain/scenecells.js` | A scene as the cells that fill its shapes, for a program that draws solids itself |
+| `src/io/scenefiles.js` | A run on those cells as the files ParaView and Tecplot open |
+| `src/io/gif.js` | Pictures one after another as an animated GIF |
+| `src/ui/scenesave.js` | A run on a scene saved whole: the moving picture, the files, and the size they are kept to |
 | `src/ui/sceneeditor.js` | Drawing a scene, in the App designer |
 | `python/kompartment/scenes.py` | The reader and the edits again, for a scene written by a program |
 
@@ -9446,19 +9454,23 @@ families: an upright solid standing on its footprint -- a box, a cylinder or a
 ring on end, an outline raised -- and a cylinder or a ring lying along a
 horizontal axis; `turn` turns either about the vertical through `at`.
 `outlineOf` gives what a view shows of one as rings of `[across, up]`, filled
-by the even-odd rule, so a bore stays open. Nothing is meshed. Seen whole, an
+by the even-odd rule, so a bore stays open. Nothing is meshed for a flat
+picture. Seen whole, an
 upright solid from the side is the rectangle of its width and its height;
 cut, the rectangles of its chords (`chords`, by the even-odd rule too, so a
 hook-shaped outline is cut in two). A lying cylinder cut beside its axis is
 the rectangle of its chord, across it its circle, and at an angle the part of
 the ellipse that lies within its length (`clipBetween`). A circle is a polygon
 of `CIRCLE_SIDES` (72), the one approximation, and `volumeOf` goes by the
-form's own numbers, not the polygon's. `pictureOf` puts the outlines in the
+form's own numbers, not the polygon's -- an outline's by the area it is drawn
+with (`drawnArea`): one that crosses itself is filled by the even-odd rule,
+and the area its corners add up to is the difference of its loops, nothing
+for a bow. `pictureOf` puts the outlines in the
 order to draw them: seen whole, the farther first; cut, the larger first,
 which is barriers inside each other drawn as they are. `frameOf` is the box a
 view fills *uncut*, so a picture stays where it is while a cut is moved
-through it. No key of the file says which picture is drawn: a 3D view, later,
-reads the same scenes.
+through it. No key of the file says which picture is drawn: the picture in
+three dimensions reads the same scenes.
 
 **What a shape shows** is its `series`, each `{block}` or `{block, index}` as
 a result of an app names one (`readSeriesRef`, 32 at most), *added up*: a
@@ -9565,6 +9577,237 @@ Enter or Esc with a page of its own, the test's tab is then hidden, a hidden
 tab is given no animation frames, and a canvas painted on a frame stays
 blank. resources/tests/site/README.md has the rest of that.
 
+**In three dimensions** a picture is drawn by the graphics card from the
+scene's surfaces, and everything else about it is the flat pictures': the run
+read onto the shapes, the strip, and the names and the foot, which
+scenepaint.js paints over what the card drew (`paintOver`, with `placeWords`
+for the names and three arrows for the directions, `axesOf`). A Scene part
+asks for it with `view: '3d'` (`SCENE_SPACE`), `from` -- `[bearing,
+elevation]`, or null for `HOME`, 30 and 30 (`readFrom`) -- and `cut_axis`,
+`z`, `y` or `x`, with the `cut` the flat views have.
+
+*The surfaces* (scenemesh.js, pure). Every form is a figure raised
+(`raisedOf`): a box, a cylinder or a ring on end and an outline are a figure
+in plan raised between two levels, a cylinder or a ring lying down a circle
+raised along its axis. So one routine makes them all: a wall over each side
+of the figure, and the figure at each end. A wall is smooth across a corner
+that turns less than 30 degrees and creased at a sharper one, and a crease is
+an edge line. The ends are cut into triangles of the figure's own corners
+(`earsOf`), and the thing to keep is that **no triangle's side runs past a
+corner lying on it**. A corner on the straight between its neighbours is a
+corner still; a fan is cut of a figure only where every corner turns; and an
+ear is cut only where no other corner is in it or on its sides. A side that
+runs past a point is two triangles on one side of it and one on the other,
+which the card draws with hairs of the ground showing between them. An
+outline that crosses itself is filled as the flat pictures fill it:
+`crossingsOf` finds the levels its sides cross at, `fillOf` cuts it into the
+strips between them, and its walls are drawn from both sides. Positions are
+metres from `origin`, the middle of the scene's box: a card counts in single
+precision, seven digits, which at a national grid's coordinates is half a
+metre. `sidesFor` gives a circle 72 sides in a scene of up to 300 round
+shapes and fewer in a larger one, down to 24. `cutMesh` is the faces a plane
+across an axis makes of the shapes (`sectionOf`: the figure itself where the
+plane is across the raising, its chords raised where it is along it, and the
+circle clipped for a lying cylinder that is turned), the larger shape first.
+It cuts the polygons the walls are made of, so a cut face meets its walls
+exactly -- and its area is the polygon's, within half a per cent of what a
+flat picture, which cuts the circle itself, shows of a round form.
+
+*Where it is seen from* (scenecamera.js, pure). From far away, not from a
+point: parallel lines stay parallel, one length is one size wherever it
+stands, and the picture from straight above or from level at the south or
+the east is the flat view. A *look* is `{bearing, elevation, zoom, pan,
+fitted}`. `cameraOf` fits the scene's box as seen from `fitted` -- where the
+picture opened, or was last fitted from -- and keeps that scale while it is
+turned, so that turning does not make it swell and shrink; it gives
+`project`, a point to pixels, and the same as the sixteen numbers of a
+`matrix` for the card, which a test holds to each other. `turned` is 0.4
+degrees a pixel, `zoomedAbout` keeps what is under the pointer there, and
+`panned` moves by what the pointer moved. The light (`lightOf`) is fixed to
+the picture, upper left and towards the viewer, not to the scene: a face
+goes between `LIGHT_LEAST` (0.7) and full as the scene is turned and never
+dark, and `shadeOf` is the shader's arithmetic in the page, for the tests.
+`cutPlane` says which side of a cut is taken away: the side the picture
+*opens* from, so a cut does not flip as the picture is turned past it.
+
+*The card* (scene3d.js). One WebGL 2 context for the page, on a canvas that
+is never in it (`renderer`), because a browser allows a page only so many
+and an app may show a scene in several parts. A picture is drawn in the
+corner of that surface, which only grows, and copied onto the view's own
+canvas (`drawImage`); a picture saved to a file is made the same way at twice
+the size, which is why it is the picture on screen. Three things in it are
+there for a reason that does not show:
+
+* **A colour is a look-up.** Each corner carries the number of its shape, and
+  the colours are a texture with a texel a shape, 1,024 to a row
+  (`setLooks`). A step of the time writes four bytes a shape and draws again;
+  the triangles stay on the card for as long as their mesh is (`held`). The
+  fourth byte is the shape's level, with `MARKED` added where it is pointed
+  at or selected.
+* **Two faces in one plane** -- a lid flush with what it closes, a layer in
+  its rock -- are drawn by a card in stripes of the two. `levelsOf` gives
+  every shape a level: one more than the highest among the larger shapes its
+  box runs into. A level deeper is brought forward by `LEVEL_STEPS` of the
+  smallest steps the depth is told apart by, which settles a face seen square
+  on, and set back less by `LEVEL_SLOPE` of the offset every face is given
+  for its edges to show, which settles one seen aslant; the triangles are
+  kept level by level (`runs`) for that. 127 levels at most, since the
+  eighth bit is `MARKED`.
+* **Which shape is where** is the scene drawn once more, into a texture of
+  its own, with each shape in the colour that is its number (`idsOf`), read
+  back whole and kept for as long as the picture stands as it is
+  (`SpacePicture.seeing`). `seenIn` is that as look-ups -- the shape at a
+  point, and the pixels each shape is seen in -- and `seenParts` what
+  `placeWords` places the names by. So the shape under the pointer costs
+  nothing, a name is written where its shape is *seen*, and a shape that is
+  hidden has none. While a picture is being turned the words are left off
+  and nothing is read back (`settle`, 160 ms).
+
+A cut is a fragment thrown away beyond the plane, with `CUT_SLACK` so that a
+face lying in the plane is whole or absent and not specks, and the faces of
+`cutMesh` drawn over everything where the side that was taken away looks at
+the viewer. An edge is a strip of four corners a line, a pixel wide; a marked
+shape's edges are drawn again two pixels wide in the selection's colour where
+they are seen, and at three tenths through whatever stands in front of them
+-- once a pixel, by a count in the stencil, or a corner where three edges
+meet would show as a dot.
+
+The card may take its surface away. `webglcontextlost` is answered with
+`preventDefault` -- without it the browser never gives the context back --
+the views say `SPACE_AWAY` in the picture's place (`paintNote`), and on
+`webglcontextrestored` the renderer makes its programs again (`start`) and
+every view that waits (`waiting`) draws. Where the browser offers no WebGL 2
+`renderer()` is null, a view says `NO_SPACE`, a picture is not saved, and the
+flat views are untouched.
+
+*The views.* `SpacePicture` (scenespace.js) is what `SceneView` and the
+editor each hold: `of(shapes)` makes the mesh when the shapes change,
+`paint` draws and copies, `shapeAt` and `places` are the look-ups. The look
+is the view's: a part's is `state.look`, kept with the time and the nuclide
+and put back to the part's `from` when that changes, the editor's `st.look`.
+What a drag, the wheel, a key and two fingers make of a look are routines
+here (`draggedLook`, `wheeledLook`, `keyedLook`, `pinchedLook`), tested
+without a page. On a page of an app the wheel is the page's until the picture
+has the focus, or Ctrl or ⌘ is held: a picture that took every wheel would
+stop the page scrolling under the pointer. The canvas is `role="application"`
+with a `tabIndex`, and every key it acts on it takes. In the editor the
+fourth view selects and nothing more: forms are drawn in plan, and the arrow
+keys, which move a shape in a flat view, turn the scene.
+
+**The run saved whole.** A saved picture is one time of the run. The same
+menu saves all of them (`saveRun` in sceneview.js, scenesave.js), two ways
+that have nothing in common but the strip that says how far they have come.
+
+*A moving picture* (`animationOf`) is the picture as it stands painted at
+each time the play button shows -- `playedSteps` in scenevalues.js is the one
+reckoning of both, every time of a run of up to 240 and of a longer one every
+so many, with the last: 241 pictures at most -- by `paintAt`, which is the
+painting of a saved picture with the time set for it and put back. Two dots a
+pixel, as a saved picture, unless that is more than `MOVING_DOTS` (three
+million) a picture; each for `PLAY_MS`, the last for a second and a half. It
+is a GIF because that is the one moving picture which plays wherever a still
+one shows and which needs nothing of the browser to write -- no encoder it
+may or may not have. gif.js is the writer, and three things in it are there
+for a reason:
+
+* **One list of colours for the run** (`Colours`), chosen from forty of its
+  times at most and not from each picture: a list a picture makes a flat
+  area flicker as each chooses a slightly other colour for it. Colours are
+  counted each as it is, by pixels and not by stretches, up to 32,768 of
+  them (past that in bins of eight levels a side), and shared out among 255
+  by cutting the box of them at its median, always the box whose colours
+  lie furthest from their mean. Pictures of no more than 255 colours keep
+  every one; of a drawing with more the flat areas come through as they
+  are, since what is rounded off lies along the edges between them.
+* **Only what changes is written** (`GifWriter.add`): a picture after the
+  first is the box round the pixels that differ from the one before, the
+  rest of it see-through (the 256th colour), each left standing for the
+  next. A scene's ground, key and names stand still, which is most of it.
+* **The end is said a bit wider** where the picture's last run is the one
+  that fills the width of the codes. Whoever reads makes a run of the last
+  one as of every other, and so reads the end at the wider width; said at
+  the old one the file stops a bit short. Nearly always the last byte has
+  room for that bit anyway, which is how such a file passes: in a table's
+  first two fillings it always has, and of the first twenty thousand lengths
+  of one noise it is one, at 8,662 pixels, that a strict reader refuses.
+  The reader in test/scenefiles.js is strict, and that length is among its
+  cases.
+
+The pictures are made between turns of the page (`breathe`, a message and
+not a timer: a page that is not looked at runs its timers once a second, and
+240 pictures would take four minutes).
+
+*The scene itself, for a program that draws solids* (`runFile`). Not what is
+on show but everything the shapes show: every nuclide and all of them
+together (`sceneVariables`: a variable a nuclide, named with its unit, and
+the series it needs), at every output time (`variableValues`), over the
+shape's volume where the part's **Colours** says so.
+
+The shapes are written as cells (scenecells.js), not as the surfaces the
+card draws: a box is one brick, a cylinder a wedge a side about a point on
+its axis, a ring a brick a side, an outline a wedge on every triangle of its
+figure (`earsOf`, or the bands of `fillOf` where its line crosses itself --
+which is why a bow is four wedges, each half cut at the level of the
+crossing). A circle is the polygon *as large as it*, its corners a little
+outside the circle, so that the cells of a shape come to the shape's volume
+whatever the number of sides: 24, fewer as round shapes multiply
+(`cellSides`), since every side is a cell and a cell is said again at every
+time. Points are the scene's own metres in double, a national grid's to the
+last digit, and no point is shared between two shapes. `cellVolume` measures
+a cell by its corners in order, above nought the right way round, for the
+tests and for anyone who doubts the order.
+
+*For ParaView* (`paraviewFiles`): VTK's XML, a `.vtu` a time and a `.pvd`
+that lists them with their times, in an archive with `shapes.csv` and a page
+of text. An array is its numbers as bytes in base64 behind a four-byte count
+(`format="binary"`, `header_type="UInt32"`), not compressed: the archive
+does that. Each grid says the cells again, the format having no way to say
+them once for several files, which is what makes this the larger of the two.
+A shape that holds nothing of a variable is NaN. **The corners of a wedge
+are not in the order VTK's own account of one gives.** They are as a
+hexahedron's: the lower face anticlockwise seen from the upper. Written as
+the account has it, VTK 9.7 measures every wedge as a volume below nought
+(`vtkCellSizeFilter`) and reports it turned inside out (`vtkCellValidator`);
+written as here, every cell is valid and the cells of a shape come to its
+volume. `vtuSize` is what a grid weighs without writing it, to the byte: the
+grid of no cells with the same variables written and weighed, and what the
+scene's numbers add to each array.
+
+*For Tecplot* (`tecplotOf`): one text file. The shapes that show something
+are a zone a time (`ZONETYPE=FEBRICK`, `DATAPACKING=BLOCK`, the variables
+`CELLCENTERED` and all in `DOUBLE`) on one strand with its `SOLUTIONTIME`,
+so that Tecplot steps through them as through a solution; every zone after
+the first takes the points and the cells from it (`VARSHARELIST`,
+`CONNECTIVITYSHAREZONE`), so they are written once. A wedge is a brick with
+its third and its sixth corner said twice. The shapes that show nothing are
+a zone before them with no time and the variables passive
+(`PASSIVEVARLIST`). The format has no NaN, so nothing is 0. A number is
+seven digits in the shorter of its two ways of writing -- an inventory of
+1.5e15 Bq written out is sixteen characters, and a file is a million
+numbers -- and a coordinate twelve digits, a hundredth of a millimetre on a
+national grid.
+
+**A file is kept to a size** (`fitRun`): `BYTES_MOST`, 128 MB before it is
+packed, since it is made in the page's memory. Every variable at every time
+where that fits; fewer of the times where it does not (`stepsWithin`: the
+first, every so many, and the last); and where that leaves fewer than
+`TIMES_LEAST` (24), the variable on show alone. `TIMES_MOST` (10,000) is
+the most times of any file: a time is a file of the archive, which holds
+65,535 without the ZIP64 this writer does not produce, and a zone of the
+text file. The archive is packed with `inflateLimit: Infinity`: the
+allowance `zip` keeps to is that of this page's own reader, which these
+files are not for.
+
+**The whole of the run has to be there.** A part reads a run through
+`column(i)`, which hands back NaN for a series the worker has not sent yet
+and asks for it -- right for a picture, which is drawn again when it comes,
+and wrong for a file. `appResults` in app.js therefore gives a part
+`ready(indices)` as well: resolved when those series are here
+(`ensureColumns`), refused in a sentence where the run on show is no longer
+held. While a run is saved the picture and its strip are `inert` (`busy`),
+and a run that arrives or a setting that changes under it ends the saving
+with a sentence and no file (`still`).
+
 **A scene as a table** is `sceneTable` and `readSceneTable`: tab-separated
 rows under a row of column names (`TABLE_COLUMNS`), which is what a
 spreadsheet gives copied and takes pasted. Columns in any order and any left
@@ -9601,16 +9844,30 @@ at 400 output times: the scene read, 4 ms; `pictureOf` 25 to 40 ms and
 thousand `shapeAt`, under 35 ms; `sceneValues`, 41 ms; the nuclides 11 ms and
 the picks 2 to 4, each 1.1 to 1.2 s before the series were filed; a Scene
 part's check 8 ms, from 1.5 s; the table written in 7.5 ms and read in 15, of
-300 kB; one edit, 3 ms.
+300 kB; one edit, 3 ms. And in a headless Chrome on the same machine, 5,000
+upright cylinders in three dimensions: the surfaces made in 140 ms -- 460,000
+triangles -- the first picture drawn in 17 ms, the next in 2, and the shapes
+read back off a picture of 1,280 by 720 in about 30. The run of the bundled
+biosphere model saved from its app, 4 shapes at 400 output times: the moving
+picture of the section, 201 pictures of 1,818 by 826 dots, in 7.4 s and
+981 kB, and of the scene in three dimensions in 3.7 s; the archive for
+ParaView in 0.2 s, 400 grids of 27 cells each, 655 kB packed; the file for
+Tecplot in less than a tenth of a second, 611 kB.
 
 **Not done.** A picture is at one scale both ways, so a section two
 kilometres long and fifty metres deep is a line: there is no vertical
 exaggeration. A shape wholly behind another in a view is chosen from the list
 or through a cut. A shape shows blocks, and not what a sub-system or a group
-holds in all, which the diagram's `heldUnder` and `heldBy` work out. There is
-no 3D view, no run saved as a moving picture, no file for a visualisation
-program, and no map under a plan. The table is the designer's alone, and the
-Julia package makes no scene.
+holds in all, which the diagram's `heldUnder` and `heldBy` work out. In three
+dimensions a shape is chosen and not drawn or moved, nothing is seen through
+-- what is inside shows where a cut opens it -- and the picture is dots, not
+SVG. A run is saved as a GIF and not as a film: an MP4 or a WebM would be
+smaller and in more colours, and is written by an encoder a browser may or
+may not have. The files for ParaView and Tecplot are of what the shapes
+hold, not of what moves between them, and the Tecplot file has been read
+back by this project's own reader and by no Tecplot: there is none here. No
+map lies under a plan. The table is the designer's alone, and the Julia
+package makes no scene.
 
 test/scenes.js is the reading, every edit and its refusals, the table, the
 geometry against cases worked by hand, the numbers of a run, the lookup
@@ -9621,6 +9878,61 @@ through both packages and compares the files; the Julia package's edit
 fixtures carry scenes through the renames of the `apps` case;
 resources/tests/site/test-chrome-kompartment-scenes.py draws a scene on the
 bundled biosphere model, puts it on the app and runs it.
+
+test/scenes3d.js is what of the picture in three dimensions needs no card
+(*scenes in 3D: …*, 19 tests): every form a closed surface of the right
+volume, the triangles of a figure with no side past a point, an outline that
+crosses itself, a scene far from the origin, the cuts against the flat
+pictures' areas, the levels, the camera against its matrix, what a drag, the
+wheel, a key and two fingers make of a look, the read-back look-ups on bytes
+made by hand, and the wiring. The card's own work is
+resources/tests/site/test-chrome-kompartment-scenes-3d.py, which starts a
+Chrome that has its graphics card -- the other page tests' Chrome is started
+without -- and reads the picture back pixel by pixel: the faces lit as
+`shadeOf` says, a flush lid from eighty-four places, the cuts, the marked
+edges, 5,000 shapes, the surface taken away and given back, and then the part
+and the editor with real presses, the wheel and the keys, on a screen of one
+dot a pixel and of two. Two of its places are a hundredth and a thousandth of
+a degree off straight above, and are there for `LEVEL_STEPS`: at every other
+look tried the slope of the depth alone tells a lid from the face it lies in,
+and exactly square on the two are at one depth to the last bit and the later
+drawn wins; in between, the lid is lost over most of its face without the
+step. One trap it met: a
+context asked back (`WEBGL_lose_context.restoreContext`) from inside the
+`webglcontextlost` event is refused, since the browser notes that the event
+was taken only once every listener has returned, and nothing is restored
+then; the test asks a task later.
+
+test/scenefiles.js is the run saved whole (*scene files: …*, 20 tests), and
+every file in it is read back by a reader written for the test from the
+format's own account, not from the writer: the cells of every form the right
+way round and of the form's volume; a `.vtu` by its tags and its base64; the
+archive unpacked; a Tecplot file by its keywords, its bricks measured from
+its own coordinates; a GIF bit by bit, with the width of its codes kept as
+the format says, at every length up to where the codes have grown twice and
+about where they grow again; the colours; `fitRun` and the size a file is
+kept to, to the byte for a grid; and `animationOf` on a canvas of the test's
+own. Ninety-four deliberate breaks of the code under it each fail a test.
+Outside the suite the same files were given to others: VTK 9.7 reads every
+grid, finds every cell valid and measures the cells of each shape at the
+volume the table has; Pillow reads every picture of a GIF as it was given,
+with its times, and ffmpeg decodes it without a word. In a browser, the two
+page tests above save from the menu with real presses: the 2D one a moving
+picture of a flat view, whose pictures are filled as the screen is at their
+times on the page's own ground, and a Tecplot file; the 3D one a moving
+picture of the scene as it was turned, its first picture a PNG of the same
+dot for dot, the archive for ParaView read back to its cells and its numbers
+-- the repository at the start holding what the model starts it with, the
+rock at the end what the strip says -- and the Tecplot file held against it.
+Twenty-one deliberate breaks of the page's saving each fail one of the two.
+Three of them passed at first, and what they were is worth knowing: the
+painter of a flat picture fills no ground, so the ground of a moving picture
+is the colour `animationOf` is handed and nothing else; and a picture in
+three dimensions that is painted to keep leaves the card's last picture
+twenty pixels lower than the one on screen, under its caption, so
+`savePicture` and `saveRun` draw the screen's again when they are done --
+without that the pointer finds, close under a shape's upper edge, the shape
+above it.
 
 ## Faults found by building
 

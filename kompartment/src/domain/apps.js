@@ -44,6 +44,7 @@
  */
 
 import { VIEWS as SCENE_VIEW_TABLE } from './scenegeom.js';
+import { lookFrom, CUT_AXES } from './scenecamera.js';
 
 /** Columns across the page, and across every container. Twelve divide into halves, thirds and quarters. */
 export const APP_COLUMNS = 12;
@@ -215,8 +216,17 @@ export const FITS = ['contain', 'cover'];
 /** What a button does. */
 export const ACTIONS = ['run', 'sample', 'reset'];
 
-/** The pictures a Scene part can draw of its scene: see ./scenegeom.js. */
-export const SCENE_VIEWS = Object.keys(SCENE_VIEW_TABLE);
+/** The view of a Scene part that is no flat one: its scene in three dimensions, to be turned by hand. */
+export const SCENE_SPACE = '3d';
+
+/**
+ * The pictures a Scene part can draw of its scene: the flat views of
+ * ./scenegeom.js, and the scene in three dimensions.
+ */
+export const SCENE_VIEWS = [...Object.keys(SCENE_VIEW_TABLE), SCENE_SPACE];
+
+/** The axes a picture in three dimensions can be cut across, each as the flat view that cuts the same way. */
+export const SCENE_CUTS = CUT_AXES;
 
 /**
  * What a Scene part's colours are of: what each shape holds, or that over
@@ -303,6 +313,16 @@ function int(v, lo, hi, fallback) {
 /** One of `choices`, or the first of them. */
 function oneOf(v, choices, fallback = choices[0]) {
 	return choices.includes(v) ? v : fallback;
+}
+
+/**
+ * Where a picture in three dimensions is first seen from: `[bearing,
+ * elevation]` in degrees (./scenecamera.js), or null for the usual place.
+ */
+function readFrom(v) {
+	if (!Array.isArray(v)) return null;
+	const [bearing, elevation] = [num(v[0]), num(v[1])];
+	return bearing == null || elevation == null ? null : lookFrom(bearing, elevation);
 }
 
 /**
@@ -462,7 +482,8 @@ const PROPS = {
 	}),
 	scene: (c) => ({
 		title: str(c.title), scene: str(c.scene, NAME_MAX),
-		view: oneOf(c.view, SCENE_VIEWS), cut: num(c.cut),
+		view: oneOf(c.view, SCENE_VIEWS), from: readFrom(c.from),
+		cut: num(c.cut), cut_axis: oneOf(c.cut_axis, Object.keys(SCENE_CUTS)),
 		per: oneOf(c.per, SCENE_PER), scale: oneOf(c.scale, SCENE_SCALES, 'log6'),
 		nuclide: str(c.nuclide, 80), at: num(c.at),
 		labels: c.labels !== false, key: c.key !== false,

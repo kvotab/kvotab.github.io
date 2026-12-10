@@ -4,8 +4,9 @@
  * the strip the time is moved from.
  *
  * A scene (../domain/scenes.js) places forms in space and says which of the
- * model's series each one shows. This is one view of it -- a plan, or the
- * scene from a side, whole or cut -- with the run read onto it
+ * model's series each one shows. This is one view of it -- a plan, the scene
+ * from a side, or the scene in three dimensions, to be turned by hand
+ * (./scenespace.js); whole or cut -- with the run read onto it
  * (../domain/scenevalues.js): a slider over the output times and a button
  * that plays them, the nuclide the picture is of, and the scale its colours
  * are placed on. The colours are the ones a run is shown in on the diagram
@@ -21,34 +22,68 @@
  * times in its first century and a hundred more to a hundred thousand years
  * would spend all but a hair of a clock's slider on the second half.
  *
- * What is chosen here -- the time, the nuclide, the scale -- is the
- * viewer's, kept by the page for as long as it is open (`state`) and written
- * nowhere: the part's settings say where a picture starts.
+ * What is chosen here -- the time, the nuclide, the scale, and where a
+ * picture in three dimensions is looked at from -- is the viewer's, kept by
+ * the page for as long as it is open (`state`) and written nowhere: the
+ * part's settings say where a picture starts.
+ *
+ * **Saved two ways**, from one menu. The picture as it stands is a picture:
+ * SVG, PNG or JPEG. The run is all of its times: a moving picture of what is
+ * on show, or the scene itself with every nuclide on it, for ParaView or
+ * Tecplot (./scenesave.js).
  */
 
 import { el } from './parts.js';
 import { openMenu } from './menu.js';
 import { freshCanvas } from './canvasparts.js';
 import { savePainted } from './chart.js';
-import { PICTURE_KINDS, fileName } from './picture.js';
+import { PICTURE_KINDS, fileName, saveBlob } from './picture.js';
+import { RUN_KINDS, animationOf, runFile } from './scenesave.js';
+import { timesSaid } from '../io/scenefiles.js';
 import {
 	SCALES, scaleFor, scaleKind, positionOn, tintAt, amountText,
 } from './holdings.js';
 import { fmtTime as fmtNumber } from './summary.js';
 import { VIEWS, pictureOf, frameOf } from '../domain/scenegeom.js';
+import { cutPlane } from '../domain/scenecamera.js';
 import {
-	ALL_NUCLIDES, sceneNuclides, scenePicks, sceneUnit, sceneValues,
+	ALL_NUCLIDES, sceneNuclides, scenePicks, sceneUnit, sceneValues, playedSteps,
 } from '../domain/scenevalues.js';
 import {
-	sceneColours, washOf, viewport, shapeAt, placeLabels, footOf, paintScene, lengthText,
+	sceneColours, washOf, viewport, shapeAt, placeLabels, footOf, paintScene, paintOver, paintNote, lengthText,
 } from './scenepaint.js';
+import {
+	SpacePicture, lookAt, lookText, pressOf, draggedLook, wheeledLook, keyedLook, pinchedLook, spaceTrouble,
+} from './scenespace.js';
+import { renderer } from './scene3d.js';
 
 /** How long a step of a run being played stays up, and the most steps one is played in. */
 const PLAY_MS = 90;
 const PLAY_STEPS = 240;
 
+/**
+ * A run saved as a moving picture has two dots a pixel, as a picture saved of
+ * one of its times has -- up to so many dots a picture: one of a large part
+ * on a large screen is written at the part's own size, or every picture of
+ * the run would be several million dots to read back and pack.
+ */
+const MOVING_DOTS = 3e6;
+
 /** What the choice of every nuclide is called. */
 const ALL_LABEL = 'All together';
+
+/** The view that is no flat one: the scene in three dimensions. */
+export const SPACE = '3d';
+
+/** What a cut across each axis is called after its place: `12 m north`. */
+const CUT_WORD = { x: 'east', y: 'north', z: 'up' };
+
+/** How far the pointer moves before a press is a drag, in pixels. */
+const SLOP = 4;
+
+/** How long a picture being zoomed or turned by keys stands still before its words are placed again. */
+const SETTLE_MS = 160;
+
 
 /**
  * What a shape is called on a picture: its name, or what it shows without
@@ -64,11 +99,21 @@ export function pictureLabel(shape) {
 	return `${base}${index.length ? ` [${index.join(', ')}]` : ''}${more}`;
 }
 
-/** What a view is called over a picture: `Plan`, `Section 12 m north`. */
-export function viewCaption(view, cut = null) {
+/**
+ * What a view is called over a picture: `Plan`, `Section 12 m north`, `3D
+ * from the south-east, 30° up, cut 12 m north`.
+ *
+ * @param {{axis?: string, look?: object}} [space]  of a picture in three
+ *   dimensions: the axis it is cut across, and where it is looked at from
+ */
+export function viewCaption(view, cut = null, { axis = 'z', look = null } = {}) {
+	const cutting = cut != null && Number.isFinite(cut);
+	const at = cutting ? `${cut < 0 ? '−' : ''}${lengthText(Math.abs(cut))}` : '';
+	if (view === SPACE) {
+		return `3D ${lookText(look)}${cutting ? `, cut ${at} ${CUT_WORD[axis] ?? CUT_WORD.z}` : ''}`;
+	}
 	const v = VIEWS[view] ?? VIEWS.plan;
-	if (cut == null || !Number.isFinite(cut)) return v.name;
-	const at = `${cut < 0 ? '−' : ''}${lengthText(Math.abs(cut))}`;
+	if (!cutting) return v.name;
 	if (view === 'plan' || !VIEWS[view]) return `Plan ${at} up`;
 	return `Section ${at} ${view === 'front' ? 'north' : 'east'}`;
 }
@@ -100,14 +145,31 @@ export class SceneView {
 		this.timer = 0;
 		this.raf = 0;
 		this.hover = null;
+		/** The picture in three dimensions, where that is the view; a drag of it in hand; and its fingers. */
+		this.space = null;
+		this.gesture = null;
+		this.fingers = new Map();
+		this.moving = false;
+		this.settling = 0;
+		/** What the strip says while a run is being saved, and what it said of the last one that was. */
+		this.saving = '';
+		this.told = '';
+		this.again = () => this.draw();
 		this.build();
 	}
 
 	build() {
 		this.canvas = el('canvas', { className: 'scene-canvas', role: 'img' });
 		this.wrap = el('div', { className: 'scene-wrap' }, this.canvas);
-		this.canvas.addEventListener('pointermove', (ev) => this.pointAt(ev));
-		this.canvas.addEventListener('pointerleave', () => this.point(null));
+		this.canvas.addEventListener('pointermove', (ev) => this.moved(ev));
+		this.canvas.addEventListener('pointerleave', () => { if (!this.gesture) this.point(null); });
+		this.canvas.addEventListener('pointerdown', (ev) => this.pressed(ev));
+		this.canvas.addEventListener('pointerup', (ev) => this.released(ev));
+		this.canvas.addEventListener('pointercancel', (ev) => this.released(ev));
+		this.canvas.addEventListener('wheel', (ev) => this.wheeled(ev), { passive: false });
+		this.canvas.addEventListener('dblclick', () => { if (this.spatial()) this.home(); });
+		this.canvas.addEventListener('keydown', (ev) => this.keyed(ev));
+		this.canvas.addEventListener('contextmenu', (ev) => { if (this.spatial()) ev.preventDefault(); });
 
 		this.play = el('button', { type: 'button', className: 'ghost holdings-play' });
 		this.play.addEventListener('click', () => this.run());
@@ -137,22 +199,39 @@ export class SceneView {
 			this.sync();
 			this.draw();
 		});
-		this.save = el('button', { type: 'button', className: 'ghost scene-save' }, 'Save picture');
+		this.save = el('button', { type: 'button', className: 'ghost scene-save' }, 'Save');
 		this.save.addEventListener('click', () => {
 			const box = this.save.getBoundingClientRect();
+			// The run is saved once there is one on the picture.
+			const run = this.times > 0 && !!this.values?.size;
+			const why = this.cfg?.results ? 'nothing to show' : 'after a run';
 			openMenu({
 				x: box.left,
 				y: box.bottom + 2,
-				items: Object.entries(PICTURE_KINDS).map(([kind, spec]) => ({
-					label: spec.label,
-					onPick: () => { this.savePicture(kind).catch(() => {}); },
-				})),
+				items: [
+					{ heading: 'The picture' },
+					// What the graphics card draws is saved as it is drawn: in dots, not in lines.
+					...Object.entries(PICTURE_KINDS).filter(([kind]) => kind !== 'svg' || !this.spatial()).map(([kind, spec]) => ({
+						label: spec.label,
+						onPick: () => { this.savePicture(kind).catch(() => {}); },
+					})),
+					{ separator: true },
+					{ heading: 'The run' },
+					...Object.entries(RUN_KINDS).map(([kind, spec]) => ({
+						label: spec.label,
+						disabled: !run,
+						hint: run ? '' : why,
+						onPick: () => { this.saveRun(kind); },
+					})),
+				],
 			});
 		});
+		this.back = el('button', { type: 'button', className: 'ghost scene-home', hidden: true }, 'Reset view');
+		this.back.addEventListener('click', () => this.home());
 		this.readout = el('span', { className: 'scene-readout', role: 'status' });
 		this.bar = el('div', { className: 'scene-bar', role: 'group', 'aria-label': 'The run on the scene' },
 			el('span', { className: 'holdings-row holdings-controls' }, this.play, this.range, this.when),
-			el('span', { className: 'holdings-row' }, this.nuclideBox, this.scaleBox, this.save),
+			el('span', { className: 'holdings-row' }, this.nuclideBox, this.scaleBox, this.back, this.save),
 			this.readout);
 		this.el = el('div', { className: 'scene-view' }, this.wrap, this.bar);
 
@@ -183,16 +262,147 @@ export class SceneView {
 	 */
 	show(cfg) {
 		const moved = !this.cfg || this.cfg.shapes !== cfg.shapes || this.cfg.view !== cfg.view
-			|| this.cfg.cut !== cfg.cut || this.cfg.labels !== cfg.labels;
+			|| this.cfg.cut !== cfg.cut || this.cfg.labels !== cfg.labels || this.cfg.cutAxis !== cfg.cutAxis;
 		this.cfg = cfg;
-		if (moved) {
+		const spatial = cfg.view === SPACE;
+		if (spatial) {
+			this.space ??= new SpacePicture();
+			this.space.of(cfg.shapes);
+			renderer()?.waiting.add(this.again);
+			// Where it is looked at from is the viewer's, until the part says another place to start from.
+			const from = JSON.stringify(cfg.from ?? null);
+			if (!this.state.look || this.state.lookOf !== from) {
+				this.state.look = lookAt(cfg.from);
+				this.state.lookOf = from;
+			}
+			this.items = [];
+			this.frame = null;
+			if (moved) this.places = null;
+		} else if (moved) {
 			this.items = pictureOf(cfg.shapes, cfg.view, cfg.cut);
 			this.frame = frameOf(cfg.shapes, cfg.view);
 			this.places = null;
 		}
+		this.canvas.classList.toggle('is-space', spatial);
+		// One that is turned takes the keys, and is reached by them; a flat one is a picture and no more.
+		if (spatial) this.canvas.tabIndex = 0;
+		else this.canvas.removeAttribute('tabindex');
+		this.canvas.setAttribute('role', spatial ? 'application' : 'img');
+		this.back.hidden = !spatial;
 		this.read();
 		this.sync();
 		this.draw();
+	}
+
+	/** Whether the picture is the one in three dimensions. */
+	spatial() {
+		return this.cfg?.view === SPACE;
+	}
+
+	/** The plane the picture in three dimensions is cut by, or null for whole. */
+	plane() {
+		const { cut, cutAxis, from } = this.cfg;
+		if (cut == null || !Number.isFinite(cut)) return null;
+		return cutPlane(cutAxis ?? 'z', cut, from);
+	}
+
+	/** Puts the picture back as it opened: seen from where its part says, fitted, in the middle. */
+	home() {
+		if (!this.spatial()) return;
+		this.state.look = lookAt(this.cfg.from);
+		this.places = null;
+		this.draw();
+	}
+
+	/** The look is changing: the words are left off until it has stood still a moment. */
+	settle() {
+		this.moving = true;
+		clearTimeout(this.settling);
+		this.settling = setTimeout(() => {
+			this.moving = false;
+			this.places = null;
+			this.draw();
+		}, SETTLE_MS);
+		this.draw();
+	}
+
+	pressed(ev) {
+		if (!this.spatial() || !this.space?.camera) return;
+		this.canvas.focus({ preventScroll: true });
+		const box = this.canvas.getBoundingClientRect();
+		if (ev.pointerType === 'touch') {
+			this.fingers.set(ev.pointerId, [ev.clientX - box.left, ev.clientY - box.top]);
+			if (this.fingers.size === 2) {
+				// A second finger: the two of them bring the picture closer and move it.
+				this.gesture = {
+					kind: 'pinch', from: [...this.fingers.values()].map((p) => [...p]), look: this.state.look, camera: this.space.camera, moved: true,
+				};
+				return;
+			}
+			if (this.fingers.size > 2) return;
+		} else if (ev.button > 2) return;
+		if (ev.button === 1) ev.preventDefault();
+		this.gesture = {
+			kind: pressOf(ev), x: ev.clientX, y: ev.clientY, look: this.state.look, camera: this.space.camera, moved: false, pointer: ev.pointerId,
+		};
+		try { this.canvas.setPointerCapture(ev.pointerId); } catch { /* a pointer already gone */ }
+	}
+
+	moved(ev) {
+		const g = this.gesture;
+		if (!g) { this.pointAt(ev); return; }
+		if (g.kind === 'pinch') {
+			if (!this.fingers.has(ev.pointerId)) return;
+			const box = this.canvas.getBoundingClientRect();
+			this.fingers.set(ev.pointerId, [ev.clientX - box.left, ev.clientY - box.top]);
+			if (this.fingers.size === 2) this.state.look = pinchedLook(g.look, g.camera, g.from, [...this.fingers.values()]);
+			this.draw();
+			return;
+		}
+		const dx = ev.clientX - g.x;
+		const dy = ev.clientY - g.y;
+		if (!g.moved && Math.hypot(dx, dy) < SLOP) return;
+		g.moved = true;
+		this.hover = null;
+		this.state.look = draggedLook(g.kind, g.look, g.camera, dx, dy);
+		this.draw();
+	}
+
+	released(ev) {
+		this.fingers.delete(ev.pointerId);
+		const g = this.gesture;
+		if (!g) return;
+		if (g.kind === 'pinch' && this.fingers.size >= 2) return;
+		this.gesture = null;
+		if (g.pointer != null) {
+			try { this.canvas.releasePointerCapture(g.pointer); } catch { /* already released */ }
+		}
+		if (g.moved) {
+			this.places = null;
+			this.say();
+			this.draw();
+		}
+	}
+
+	wheeled(ev) {
+		if (!this.spatial() || !this.space?.camera) return;
+		// The wheel is the page's until the picture has been taken hold of: a
+		// page of an app scrolls under it. With Ctrl it is the picture's
+		// anywhere, which is also what a pinch on a trackpad arrives as.
+		if (document.activeElement !== this.canvas && !ev.ctrlKey && !ev.metaKey) return;
+		ev.preventDefault();
+		this.state.look = wheeledLook(this.state.look, this.space.camera, ev, this.canvas.getBoundingClientRect());
+		this.settle();
+	}
+
+	keyed(ev) {
+		if (!this.spatial() || !this.space?.camera) return;
+		const next = keyedLook(this.state.look, this.space.camera, ev, lookAt(this.cfg.from));
+		if (!next) return;
+		// Taken: a key the page acts on and leaves is the browser's too.
+		ev.preventDefault();
+		this.state.look = next;
+		this.settle();
 	}
 
 	/** Reads the run onto the shapes: the nuclides, what each shape adds up, the scale. */
@@ -265,7 +475,8 @@ export class SceneView {
 	say() {
 		let text = '';
 		const shape = this.hover ? this.cfg?.shapes.find((s) => s.id === this.hover) : null;
-		if (shape) {
+		if (this.saving) text = this.saving;
+		else if (shape) {
 			const name = pictureLabel(shape) || 'A shape';
 			const v = this.values?.get(shape.id)?.[this.state.k];
 			if (!shape.series?.length) text = `${name}: shows nothing`;
@@ -274,6 +485,7 @@ export class SceneView {
 		} else if (!this.cfg?.results) text = 'Results appear here once the model has run.';
 		else if (!this.values?.size) text = '';
 		else if (this.waiting) text = 'Working out what the shapes hold…';
+		else if (this.told) text = this.told;
 		else if (this.scale.empty) text = 'Nothing above zero to show.';
 		if (this.readout.textContent !== text) this.readout.textContent = text;
 	}
@@ -302,7 +514,7 @@ export class SceneView {
 			const last = this.times - 1;
 			if (this.state.k >= last) this.state.k = 0;
 			// A run of thousands of output times is played in steps of several.
-			const stride = Math.max(1, Math.ceil(this.times / PLAY_STEPS));
+			const { stride } = playedSteps(this.times, PLAY_STEPS);
 			this.playing = true;
 			this.timer = setInterval(() => {
 				const end = this.times - 1;
@@ -321,8 +533,14 @@ export class SceneView {
 	}
 
 	pointAt(ev) {
-		if (!this.port) return;
 		const box = this.canvas.getBoundingClientRect();
+		if (this.spatial()) {
+			// Asked of the picture as it stands: not of one that is still being turned.
+			if (this.moving || !this.space?.camera) return;
+			this.point(this.space.shapeAt(ev.clientX - box.left, ev.clientY - box.top)?.id ?? null);
+			return;
+		}
+		if (!this.port) return;
 		const it = shapeAt(this.items, this.port.X(ev.clientX - box.left), this.port.Y(ev.clientY - box.top));
 		this.point(it?.shape.id ?? null);
 	}
@@ -330,6 +548,8 @@ export class SceneView {
 	point(id) {
 		if (this.hover === id) return;
 		this.hover = id;
+		// What was said of a run saved has been read by whoever now points at a shape.
+		if (id) this.told = '';
 		this.say();
 		this.draw();
 	}
@@ -347,6 +567,7 @@ export class SceneView {
 	redraw() {
 		this.colours = null;
 		this.places = null;
+		this.space?.fresh();
 		this.draw();
 	}
 
@@ -355,10 +576,65 @@ export class SceneView {
 		const made = freshCanvas(this.canvas, 320, 220);
 		if (!made) return;
 		const { ctx, w, h } = made;
-		const m = this.model(ctx, w, h);
-		this.port = m.port;
-		paintScene(ctx, w, h, m);
+		if (this.spatial()) {
+			this.port = null;
+			this.paintSpace(ctx, w, h, { ratio: window.devicePixelRatio || 1 });
+		} else {
+			const m = this.model(ctx, w, h);
+			this.port = m.port;
+			paintScene(ctx, w, h, m);
+		}
 		this.canvas.setAttribute('aria-label', this.caption());
+	}
+
+	/**
+	 * Paints the picture in three dimensions: the solids by the graphics
+	 * card, and over them the words and the foot the flat pictures have.
+	 *
+	 * @param {{print?: boolean, ratio?: number}} [opts]  `print` for a
+	 *   picture to keep; `ratio` the device pixels a pixel of it
+	 * @returns {boolean} whether it could be drawn
+	 */
+	paintSpace(ctx, w, h, { print = false, ratio = 1 } = {}) {
+		const { cfg, state, space } = this;
+		const c = (this.colours ??= sceneColours(this.el));
+		const look = this.lookOf();
+		const key = cfg.key && this.values?.size
+			? { scale: this.scale, title: keyTitle(this.nuclide, this.unit, cfg.per) } : null;
+		const room = { head: print ? 20 : 0, foot: 0 };
+		// As on a flat picture: the foot's scale bar is as long as the scale
+		// makes it, and the scale is what the foot leaves room for.
+		const draft = { colours: c, bar: true, axes: true, key, port: space.cameraFor(state.look, w, h, room) };
+		room.foot = footOf(ctx, w, draft).height;
+		const camera = space.paint(ctx, w, h, {
+			look: state.look, plane: this.plane(), colours: c, fill: (shape) => look(shape).fill,
+			marked: !print && this.hover ? new Set([this.hover]) : null, ratio, ...room,
+		});
+		if (!camera) {
+			// Why not is said where the picture would be.
+			paintNote(ctx, w, h, spaceTrouble(), c);
+			return false;
+		}
+		const foot = footOf(ctx, w, { ...draft, port: camera });
+		// The words are placed for a picture that stands still, and kept while it does.
+		let places = null;
+		if (cfg.labels && !(this.gesture?.moved || this.moving)) {
+			const placed = `${w}x${h}|${space.standing()}`;
+			if (print) {
+				places = space.places(ctx, this.wordsOf, c.font);
+			} else {
+				if (!this.places || this.placedFor !== placed) {
+					this.places = space.places(ctx, this.wordsOf, c.font);
+					this.placedFor = placed;
+				}
+				places = this.places;
+			}
+		}
+		paintOver(ctx, w, h, {
+			items: cfg.shapes.map((shape) => ({ shape })), port: camera, colours: c, look, places,
+			bar: true, axes: space.axes(), key, foot, caption: print ? this.caption() : '',
+		});
+		return true;
 	}
 
 	/** What the picture is of, in a line: the scene, the view, the time and the nuclide. */
@@ -366,7 +642,7 @@ export class SceneView {
 		const { cfg, state } = this;
 		const when = this.values?.size && this.times ? `${fmtNumber(cfg.results.t[state.k])} ${cfg.timeUnit}` : '';
 		const of = this.nuclide === ALL_NUCLIDES ? 'all nuclides' : (this.nuclide ?? '');
-		return [cfg.name, viewCaption(cfg.view, cfg.cut), when, of].filter(Boolean).join(' · ');
+		return [cfg.name, viewCaption(cfg.view, cfg.cut, { axis: cfg.cutAxis, look: state.look }), when, of].filter(Boolean).join(' · ');
 	}
 
 	/**
@@ -377,25 +653,9 @@ export class SceneView {
 	 *   caption written on it, and nothing of the pointer
 	 */
 	model(ctx, w, h, { print = false } = {}) {
-		const { cfg, state } = this;
+		const { cfg } = this;
 		const c = (this.colours ??= sceneColours(this.el));
-		const k = state.k ?? 0;
-		const look = (shape) => {
-			const name = cfg.labels ? pictureLabel(shape) : '';
-			if (!shape.series?.length) {
-				const colour = c.shapes[shape.colour];
-				return {
-					fill: washOf(colour ?? c.faint, c.surface, colour ? 0.34 : 0.16), ink: c.muted, dim: c.faint, name, value: '',
-				};
-			}
-			const v = this.values?.get(shape.id)?.[k];
-			const p = v === undefined ? null : positionOn(this.scale, v);
-			if (p == null) return { fill: c.surface, dashed: true, ink: c.muted, dim: c.faint, name, value: '' };
-			const tint = tintAt(c.ramp, p);
-			return {
-				fill: tint.fill, ink: tint.strong, dim: tint.dim, name, value: cfg.labels ? amountText(v) : '',
-			};
-		};
+		const look = this.lookOf();
 		const key = cfg.key && this.values?.size
 			? { scale: this.scale, title: keyTitle(this.nuclide, this.unit, cfg.per) } : null;
 		const head = print ? 20 : 0;
@@ -433,6 +693,32 @@ export class SceneView {
 		};
 	}
 
+	/**
+	 * How each shape is drawn now, at the time and for the nuclide on show:
+	 * `{fill, ink, dim, name, value, dashed}`, for either kind of picture.
+	 */
+	lookOf() {
+		const { cfg, state } = this;
+		const c = (this.colours ??= sceneColours(this.el));
+		const k = state.k ?? 0;
+		return (shape) => {
+			const name = cfg.labels ? pictureLabel(shape) : '';
+			if (!shape.series?.length) {
+				const colour = c.shapes[shape.colour];
+				return {
+					fill: washOf(colour ?? c.faint, c.surface, colour ? 0.34 : 0.16), ink: c.muted, dim: c.faint, name, value: '',
+				};
+			}
+			const v = this.values?.get(shape.id)?.[k];
+			const p = v === undefined ? null : positionOn(this.scale, v);
+			if (p == null) return { fill: c.surface, dashed: true, ink: c.muted, dim: c.faint, name, value: '' };
+			const tint = tintAt(c.ramp, p);
+			return {
+				fill: tint.fill, ink: tint.strong, dim: tint.dim, name, value: cfg.labels ? amountText(v) : '',
+			};
+		};
+	}
+
 	/** What a shape's label is made of, for placing it: its name, and whether a number goes under it. */
 	wordsOf = (shape) => ({ name: pictureLabel(shape), valued: !!shape.series?.length });
 
@@ -449,7 +735,7 @@ export class SceneView {
 		const w = Math.max(1, this.wrap.clientWidth);
 		const h = Math.max(1, this.wrap.clientHeight) + 20;
 		const c = sceneColours(this.el);
-		return savePainted({
+		const pic = {
 			kind,
 			file: fileName([this.cfg.name, 'scene'], spec.extension),
 			width: w,
@@ -457,15 +743,132 @@ export class SceneView {
 			scale: 2,
 			background: c.surface,
 			title: this.caption(),
-			paint: (ctx) => paintScene(ctx, w, h, this.model(ctx, w, h, { print: true })),
-		});
+		};
+		if (this.spatial()) {
+			if (kind === 'svg') throw new Error('A picture in three dimensions is saved as PNG or JPEG.');
+			// Where none can be drawn the view says so, and no file is made of the saying.
+			if (!SpacePicture.drawing()) throw new Error(spaceTrouble());
+			const saved = await savePainted({ ...pic, paint: (ctx) => { this.paintSpace(ctx, w, h, { print: true, ratio: pic.scale }); } });
+			// The same surface drew the saved picture: the one on screen is drawn again.
+			this.draw();
+			return saved;
+		}
+		return savePainted({ ...pic, paint: (ctx) => paintScene(ctx, w, h, this.model(ctx, w, h, { print: true })) });
+	}
+
+	/**
+	 * Paints the picture as it is at one of the run's output times, to keep:
+	 * with its caption, and nothing of the pointer.
+	 *
+	 * @returns {boolean} whether it could be drawn
+	 */
+	paintAt(ctx, w, h, k, ratio) {
+		const { state } = this;
+		const now = state.k;
+		state.k = k;
+		try {
+			if (this.spatial()) return this.paintSpace(ctx, w, h, { print: true, ratio });
+			paintScene(ctx, w, h, this.model(ctx, w, h, { print: true }));
+			return true;
+		} finally {
+			state.k = now;
+		}
+	}
+
+	/** While a run is being saved the picture is not changed under it: nothing of it is reached. */
+	busy(on) {
+		for (const part of [this.wrap, ...this.bar.querySelectorAll('.holdings-row')]) part.inert = on;
+		this.el.classList.toggle('is-saving', on);
+	}
+
+	/**
+	 * Saves the run on the picture, all of its times: as a moving picture of
+	 * what is on show, or as the scene itself for ParaView or for Tecplot
+	 * (./scenesave.js). The strip says how far it has got, and then what was
+	 * written -- or why nothing was.
+	 *
+	 * @param {'gif'|'paraview'|'tecplot'} kind
+	 * @returns {Promise<string|null>} the file's name, or null where none was made
+	 */
+	async saveRun(kind) {
+		const spec = RUN_KINDS[kind];
+		const { cfg } = this;
+		if (!spec || this.saving || !cfg?.results || !this.times || !this.values?.size) return null;
+		this.run(false, { quiet: true });
+		const tell = (text) => { this.saving = text; this.say(); };
+		// Given up where the picture becomes another while it is saved: a new run, or other settings of its part.
+		const of = (c) => [c?.shapes.length, c?.view, c?.cut, c?.cutAxis, JSON.stringify(c?.from ?? null), c?.per, c?.labels, c?.key].join('|');
+		const was = of(cfg);
+		const still = () => {
+			if (!this.el.isConnected || this.cfg?.results?.t !== cfg.results.t || of(this.cfg) !== was) {
+				throw new Error('The picture changed while its run was being saved: save it again.');
+			}
+		};
+		this.told = '';
+		this.busy(true);
+		tell('Saving the run…');
+		let file = null;
+		try {
+			let blob;
+			let said;
+			if (kind === 'gif') {
+				// Where none can be drawn the view says so, and no file is made of the saying.
+				if (this.spatial() && !SpacePicture.drawing()) throw new Error(spaceTrouble());
+				const w = Math.max(1, this.wrap.clientWidth);
+				const h = Math.max(1, this.wrap.clientHeight) + 20;
+				const scale = 4 * w * h <= MOVING_DOTS ? 2 : 1;
+				// The times the play button shows from the first, each for as long as it shows it.
+				const { steps, stride } = playedSteps(this.times, PLAY_STEPS);
+				blob = await animationOf({
+					width: w,
+					height: h,
+					scale,
+					background: sceneColours(this.el).surface,
+					steps,
+					ms: PLAY_MS,
+					paint: (ctx, k) => { still(); return this.paintAt(ctx, w, h, k, scale); },
+					onStep: (done, all) => tell(`Saving the run: picture ${done} of ${all}…`),
+				});
+				said = timesSaid(steps.map((k) => cfg.results.t[k]), this.times, cfg.timeUnit, stride, fmtNumber);
+			} else {
+				({ blob, said } = await runFile(kind, {
+					name: cfg.name,
+					shapes: cfg.shapes,
+					labelOf: pictureLabel,
+					results: cfg.results,
+					timeUnit: cfg.timeUnit,
+					per: cfg.per,
+					shown: this.nuclide,
+					fmt: fmtNumber,
+					onStep: (done, all) => { still(); tell(all > 1 ? `Saving the run: time ${done} of ${all}…` : 'Saving the run…'); },
+				}));
+			}
+			still();
+			file = fileName([cfg.name, kind === 'gif' ? 'scene' : spec.words], spec.extension);
+			saveBlob(file, blob);
+			this.told = `Saved ${kind === 'gif' ? 'as a moving picture' : `for ${spec.words}`}: ${said}.`;
+		} catch (err) {
+			this.told = err?.message || 'The run could not be saved.';
+		}
+		this.saving = '';
+		this.busy(false);
+		this.say();
+		// The same surface drew the moving picture: the one on screen is drawn again.
+		this.draw();
+		return file;
 	}
 
 	destroy() {
 		clearInterval(this.timer);
 		this.timer = 0;
+		clearTimeout(this.settling);
 		if (this.raf) cancelAnimationFrame(this.raf);
 		this.raf = 0;
 		this.observer?.disconnect();
+		if (this.space) {
+			renderer()?.waiting.delete(this.again);
+			this.space.destroy();
+			this.space = null;
+		}
 	}
 }

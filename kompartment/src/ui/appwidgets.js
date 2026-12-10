@@ -41,7 +41,9 @@ import {
  *   input moved; `final` once it has come to rest (a slider let go, a box left),
  *   and `from` the id of the component that moved it
  * @property {(action: string) => void} act  a button: `run` or `reset`
- * @property {{t: ArrayLike<number>, outputs: object[], column: (i: number) => ArrayLike<number>}|null} results
+ * @property {{t: ArrayLike<number>, outputs: object[], column: (i: number) => ArrayLike<number>, ready?: (indices: number[]) => Promise<void>}|null} results
+ *   `column` hands back a series that has not arrived yet as NaN and asks for
+ *   it; `ready` resolves once every one of the series it is given is here
  * @property {string} timeUnit
  * @property {string[]} scenarios  the model's, for a scenario control
  * @property {(c: object) => string|null} problemOf  what keeps a component
@@ -864,7 +866,9 @@ function scenePart(c, ctx) {
 		view.show({
 			shapes: scene?.shapes ?? [],
 			view: c.view,
+			from: c.from,
 			cut: c.cut,
+			cutAxis: c.cut_axis,
 			per: c.per,
 			scale: c.scale,
 			nuclide: c.nuclide,

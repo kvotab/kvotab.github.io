@@ -48,7 +48,7 @@ export const VIEWS = {
 const rad = (deg) => (deg * Math.PI) / 180;
 
 /** A circle of radius `r` about the origin of a plane, as a polygon. */
-function circle(r, sides = CIRCLE_SIDES) {
+export function circle(r, sides = CIRCLE_SIDES) {
 	const out = [];
 	for (let i = 0; i < sides; i++) {
 		const a = (2 * Math.PI * i) / sides;
@@ -72,14 +72,27 @@ export function signedArea(ring) {
 export function areaOf(rings) {
 	// Every ring here is either apart from the others or wholly inside one
 	// (a ring's bore, the two strips of a cut pipe): a ring inside an odd
-	// number of others is a hole.
+	// number of others is a hole. Inside is asked of a ring's middle, not of
+	// one of its corners: the strip a level cuts of a lying pipe's bore is as
+	// long as the pipe's own, and its corners are on the pipe's ends. And of
+	// the larger rings only, a bore's middle being its ring's middle too.
+	const areas = rings.map((ring) => Math.abs(signedArea(ring)));
 	let total = 0;
 	rings.forEach((ring, i) => {
-		const a = Math.abs(signedArea(ring));
-		const inside = rings.filter((other, j) => j !== i && ring.length && pointInRing(ring[0], other)).length;
-		total += inside % 2 ? -a : a;
+		const mid = middleOf(ring);
+		const inside = rings.filter((other, j) => j !== i && mid && areas[j] > areas[i] && pointInRing(mid, other)).length;
+		total += inside % 2 ? -areas[i] : areas[i];
 	});
 	return total;
+}
+
+/** The mean of a ring's points: inside it, for the convex rings a bore or a strip is. */
+function middleOf(ring) {
+	if (!ring.length) return null;
+	let x = 0;
+	let y = 0;
+	for (const p of ring) { x += p[0]; y += p[1]; }
+	return [x / ring.length, y / ring.length];
 }
 
 /** Whether a point is inside one ring. */
@@ -99,6 +112,101 @@ export function pointInRings(p, rings) {
 	let n = 0;
 	for (const ring of rings) if (pointInRing(p, ring)) n++;
 	return n % 2 === 1;
+}
+
+/** Twice the area of the triangle `o`, `a`, `b`: positive where it goes anticlockwise. */
+export function cross2(o, a, b) {
+	return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+}
+
+/**
+ * Where a ring crosses itself: the level of each crossing of two of its
+ * edges that are not neighbours, or none for a ring that does not.
+ */
+export function crossingsOf(ring) {
+	const n = ring.length;
+	const out = [];
+	for (let i = 0; i < n; i++) {
+		const a = ring[i];
+		const b = ring[(i + 1) % n];
+		for (let j = i + 2; j < n; j++) {
+			if (i === 0 && j === n - 1) continue;
+			const c = ring[j];
+			const d = ring[(j + 1) % n];
+			const d1 = cross2(c, d, a);
+			const d2 = cross2(c, d, b);
+			const d3 = cross2(a, b, c);
+			const d4 = cross2(a, b, d);
+			if (!((d1 > 0) !== (d2 > 0) && (d3 > 0) !== (d4 > 0)) || d1 === d2) continue;
+			const t = d1 / (d1 - d2);
+			out.push(a[1] + t * (b[1] - a[1]));
+		}
+	}
+	return out;
+}
+
+/**
+ * The inside of a set of rings as triangles, by the even-odd rule: `[[a, b,
+ * c], …]`, each a triangle of three points.
+ *
+ * In bands between the levels of the rings' points: within a band the edges
+ * that cross it, from left to right, and what lies between the first and the
+ * second, the third and the fourth. Rings that touch along an edge, a ring
+ * inside another and several apart are all the same to it, which an
+ * ear-cutter is not; it makes points of its own along the edges, which is why
+ * the ends of a solid are not made this way (./scenemesh.js).
+ *
+ * @param {number[][][]} rings
+ * @param {number[]} [more]  levels to cut the bands at besides: those where
+ *   a ring crosses itself (`crossingsOf`), so that no two edges cross within
+ *   a band
+ */
+export function fillOf(rings, more = []) {
+	const levels = [];
+	for (const y of more) levels.push(y);
+	const edges = [];
+	for (const ring of rings) {
+		for (let i = 0, n = ring.length; i < n; i++) {
+			const p = ring[i];
+			const q = ring[(i + 1) % n];
+			levels.push(p[1]);
+			if (p[1] !== q[1]) edges.push(p[1] < q[1] ? [p, q] : [q, p]);
+		}
+	}
+	levels.sort((a, b) => a - b);
+	const out = [];
+	const across = (e, y) => (y === e[0][1] ? e[0][0] : y === e[1][1] ? e[1][0]
+		: e[0][0] + ((y - e[0][1]) / (e[1][1] - e[0][1])) * (e[1][0] - e[0][0]));
+	for (let k = 0; k + 1 < levels.length; k++) {
+		const y0 = levels[k];
+		const y1 = levels[k + 1];
+		if (!(y1 > y0)) continue;
+		const row = [];
+		for (const e of edges) {
+			if (e[0][1] <= y0 && e[1][1] >= y1) row.push([across(e, y0), across(e, y1)]);
+		}
+		row.sort((a, b) => (a[0] + a[1]) - (b[0] + b[1]));
+		for (let i = 0; i + 1 < row.length; i += 2) {
+			const [l0, l1] = row[i];
+			const [r0, r1] = row[i + 1];
+			if (r0 > l0) out.push([[l0, y0], [r0, y0], [r1, y1]]);
+			if (r1 > l1) out.push([[l0, y0], [r1, y1], [l1, y1]]);
+		}
+	}
+	return out;
+}
+
+/**
+ * The area of a figure drawn as one line, as a picture fills it: by the
+ * even-odd rule, which for a line that crosses itself is not what its signed
+ * area comes to -- a bow of two equal halves has none.
+ */
+export function drawnArea(ring) {
+	const levels = crossingsOf(ring);
+	if (!levels.length) return Math.abs(signedArea(ring));
+	let area = 0;
+	for (const [a, b, c] of fillOf([ring], levels)) area += Math.abs(cross2(a, b, c)) / 2;
+	return area;
 }
 
 /** The box round a set of rings: `[left, bottom, right, top]`, or null for none. */
@@ -133,13 +241,16 @@ const rect = (h0, v0, h1, v1) => [[h0, v0], [h1, v0], [h1, v1], [h0, v1]];
  * that every height is upward from `z`.
  *
  * @param {object} s  a shape, as ./scenes.js reads one
+ * @param {number} [sides]  how many sides a circle of it is written with:
+ *   fewer than `CIRCLE_SIDES` for a scene of thousands of them meshed
+ *   (./scenemesh.js)
  * @returns {object|null} `{upright: true, rings, z0, z1}` with the footprint's
  *   rings in plan (the second a bore), or `{upright: false, c, u, w, half, r,
  *   ri, zc}` -- the middle of the axis, its direction and the horizontal
  *   across it, half its length, its radii and the level of the axis; null for
  *   a shape that is no solid
  */
-export function solidOf(s) {
+export function solidOf(s, sides = CIRCLE_SIDES) {
 	const [x, y, z] = s.at ?? [0, 0, 0];
 	const turn = rad(s.turn ?? 0);
 	const cos = Math.cos(turn);
@@ -160,8 +271,8 @@ export function solidOf(s) {
 		const ri = s.form === 'ring' ? s.inner : 0;
 		if (!(r > 0) || !(s.height > 0) || !(ri >= 0) || !(ri < r)) return null;
 		if ((s.axis ?? 'z') === 'z') {
-			const rings = [place(circle(r))];
-			if (ri > 0) rings.push(place(circle(ri)));
+			const rings = [place(circle(r, sides))];
+			if (ri > 0) rings.push(place(circle(ri, sides)));
 			return { upright: true, rings, z0: z, z1: z + s.height };
 		}
 		const a = turn + (s.axis === 'y' ? Math.PI / 2 : 0);
@@ -187,6 +298,8 @@ export function volumeOf(s) {
 	// By the forms' own numbers, not the polygon a circle is written as.
 	if (s.form === 'cylinder') return Math.PI * s.radius ** 2 * s.height;
 	if (s.form === 'ring') return Math.PI * (s.radius ** 2 - s.inner ** 2) * s.height;
+	// An outline is a line drawn by hand, and is what a picture fills of it.
+	if (s.form === 'outline') return drawnArea(solid.rings[0]) * (solid.z1 - solid.z0);
 	return areaOf(solid.rings) * (solid.z1 - solid.z0);
 }
 
