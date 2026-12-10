@@ -752,6 +752,150 @@
             "align": "left"
           }
         ]
+      },
+      {
+        "name": "Through time",
+        "components": [
+          {
+            "id": "c18",
+            "type": "time",
+            "x": 0,
+            "y": 0,
+            "w": 12,
+            "h": 2,
+            "label": "Time on show",
+            "at": 10000
+          },
+          {
+            "id": "c19",
+            "type": "chart",
+            "x": 0,
+            "y": 2,
+            "w": 7,
+            "h": 9,
+            "title": "Dose to somebody drinking from the well",
+            "series": [
+              {
+                "block": "Dose"
+              }
+            ],
+            "x_scale": "log",
+            "y_scale": "log",
+            "legend": true,
+            "spread": "none",
+            "mean": false
+          },
+          {
+            "id": "c20",
+            "type": "bars",
+            "x": 7,
+            "y": 2,
+            "w": 5,
+            "h": 6,
+            "title": "Dose from each radionuclide",
+            "series": [
+              {
+                "block": "Dose"
+              }
+            ],
+            "statistic": "now",
+            "at": null,
+            "scale": "log",
+            "sort": false,
+            "curve": "run"
+          },
+          {
+            "id": "c21",
+            "type": "value",
+            "x": 7,
+            "y": 8,
+            "w": 5,
+            "h": 3,
+            "title": "Dose from I-129",
+            "series": [
+              {
+                "block": "Dose",
+                "index": {
+                  "Radionuclides": "I-129"
+                }
+              }
+            ],
+            "statistic": "now",
+            "at": null,
+            "digits": 3,
+            "limit": null,
+            "curve": "run"
+          },
+          {
+            "id": "c22",
+            "type": "scene",
+            "x": 0,
+            "y": 11,
+            "w": 7,
+            "h": 12,
+            "title": "Where the I-129 is",
+            "scene": "Section",
+            "view": "front",
+            "from": null,
+            "cut": 0,
+            "cut_axis": "z",
+            "per": "amount",
+            "scale": "log6",
+            "nuclide": "I-129",
+            "at": null,
+            "labels": true,
+            "key": true
+          },
+          {
+            "id": "c23",
+            "type": "table",
+            "x": 7,
+            "y": 11,
+            "w": 5,
+            "h": 9,
+            "title": "What each compartment holds of I-129",
+            "series": [
+              {
+                "block": "Repository",
+                "index": {
+                  "Radionuclides": "I-129"
+                }
+              },
+              {
+                "block": "Geosphere",
+                "index": {
+                  "Radionuclides": "I-129"
+                }
+              },
+              {
+                "block": "Soil",
+                "index": {
+                  "Radionuclides": "I-129"
+                }
+              },
+              {
+                "block": "Well",
+                "index": {
+                  "Radionuclides": "I-129"
+                }
+              }
+            ],
+            "rows": 10,
+            "times": [],
+            "curve": "run"
+          },
+          {
+            "id": "c24",
+            "type": "text",
+            "x": 7,
+            "y": 20,
+            "w": 5,
+            "h": 3,
+            "text": "The slider at the top moves the time for the whole page. The chart marks it, the bars and the number are read at it, the table has a row at it, and the section is drawn at it. Press play to watch the release pass, or click on the chart to go to a time.",
+            "style": "note",
+            "align": "left"
+          }
+        ]
       }
     ]
   },

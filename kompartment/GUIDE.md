@@ -8670,6 +8670,7 @@ will be before the app is run.
 | **Drop-down**, **Option buttons** | Choose one of a list: the model's scenario, or a parameter's value from the **choices** listed under it, each a label and a number. |
 | **Switch** | On or off: whether a block takes part in the run, or a parameter at its **On** or **Off** value — 1 and 0 unless set. |
 | **Button** | **Run the model** at the values the controls hold, **run the spread** there (see [The spread of the results](#the-spread-of-the-results)), or **put the controls back** where the model has them. |
+| **Time slider** | Moves the time its page shows, along the run's output times, with a button that plays the run. The page's charts, tables and scenes follow it, and so do the values, gauges and bar charts set to. See [One time for a page](#one-time-for-a-page). |
 | **Chart** | The series named, over time, drawn as the Chart tab draws them, on logarithmic or linear axes; drag to zoom, double-click for everything. **Spread** draws the percentile bands of a sampled run behind each line, and the mean as a line of its own. |
 | **Value** | One number read off one series, large, with its unit. A **Limit** turns it red above and green below, and it says which. **Of** reads it off the run at the controls, or off the mean, the median or a percentile of a sampled run. |
 | **Gauge** | One number as an arc on a dial between **Min** and **Max** — left empty, nought and a round number above the value and the limit. |
@@ -8772,11 +8773,49 @@ and a bar chart one number per series. **Reads** says which:
 | Lowest | the smallest value |
 | At the start | the value at the first output time |
 | At a time | the value at a time given, on the straight line between the output times either side |
+| At the time on show | the value at the time the page's Time slider stands at: see [One time for a page](#one-time-for-a-page) |
 | Mean over the run | the average over the span of the run, each stretch weighted by how long it lasts |
 
 They are read off the run's output times, so a peak between two of them is the
 larger of the two; a peak worked out as a model output is in [Numbers read off
 a finished curve](#numbers-read-off-a-finished-curve).
+
+### One time for a page
+
+A **Time slider** gives its page a *time on show*: one of the run's output
+times, which whoever uses the app moves, and at which every part of the page
+that follows it is read. Moving it runs nothing: the parts show another time of
+the run they already have.
+
+| Part | With a Time slider on its page |
+|---|---|
+| **Value**, **Gauge**, **Bar chart** | Show their number at the time on show where **Reads** is *At the time on show*, and say the time under it. With any other reading they are what they are on any page: a peak stays the peak. |
+| **Chart** | A line down the plot marks the time on show, with a dot on each curve where it crosses. A click on the plot moves the time there; a drag still zooms. The line is in a picture saved of the chart. |
+| **Table** | The row at the time on show is marked. Where the table has no row at that time, one is put in for it, in its place among the others. |
+| **Scene** | Drawn at the time on show. Its own play button and slider are put away, the strip under it keeps the time in words, and **Opens at** is the Time slider's to say. |
+
+The slider goes over the run's output times one by one — by their order, not by
+the clock, as a scene's does: a run reported closely through its first century
+and sparsely to a million years has as much of the slider for the one as for
+the other. The arrow keys step it, and the time is written beside its name.
+**▶** plays the run from the time on show to its last, and from the first where
+it is at the last; a second press, or a hand on the slider or on a chart, stops
+it. A run of more than 240 output times is played in steps of several.
+
+**Opens at**, among the slider's settings, is where the time stands when the
+app opens: the output time nearest the number given, and the end of the run
+where it is left empty, since at the start of a run most numbers are nought.
+Once it has been moved the time is the viewer's. It stays where it was put
+through a new run — at the nearest output time, where the new run reports
+others — and another page with a Time slider is at the same time, so what was
+found on one page is looked at on the next. It is kept for as long as the page
+is open and saved nowhere.
+
+One Time slider serves the whole of its page, the parts in its panels and tabs
+too, wherever on the page it is put; two on a page move the same time. A page
+without one has no time on show: each part goes by its own settings, and a
+scene has its own slider. A value, a gauge or a bar chart reading *At the time
+on show* on such a page says what it is missing, and shows the end of the run.
 
 ### The spread of the results
 
@@ -8910,7 +8949,7 @@ whole model, so send it where the file could go.
 
 The link is the model as it was when the link was made; anything changed after
 is not in it, so make a new one then. How long it is depends on the model — the
-example's is about three thousand characters — and the dialog says whether it
+example's is about four thousand characters — and the dialog says whether it
 is short enough to go anywhere, long enough that some mail and chat programs
 break it (it still works pasted whole), or too long for a browser to take, when
 the file is the way to send it. A model opened from a link is not kept as this
@@ -9137,7 +9176,7 @@ can show one scene, each in a view of its own.
 | **Cut at level**, **Cut north at**, **Cut east at** | Left empty, the view shows the scene whole from outside. With a number a flat view shows the cut through the scene there — a level for the plan, a distance north or east for the other two — and only what the cut passes through: the waste in its vault in the rock, each a band round the next. In 3D the cut takes away what lies on the side the picture opens from, and the rest stands with its cut faces showing. The box says how far the scene reaches. |
 | **Colours** | *What each shape holds*, or *that per m³ of the shape* — the same over the volume of the shape as it is drawn, which is a concentration where the shapes are drawn to size. |
 | **Scale** | Linear, from nought to the most, or logarithmic over three, six, nine or twelve decades below the most. |
-| **Opens on**, **Opens at** | The nuclide and the time the picture starts at. Left alone, the first nuclide and the first output time. |
+| **Opens on**, **Opens at** | The nuclide and the time the picture starts at. Left alone, the first nuclide and the first output time. On a page with a Time slider the time is the page's, and **Opens at** is not offered. |
 | **Names and numbers on the shapes** | Each shape's name, and under it what it holds at the time on show, on every shape large enough for them. |
 | **A key to the colours** | The key at the foot of the picture. |
 
@@ -9177,6 +9216,12 @@ coordinates of a survey.
 What is chosen on the strip — the time, the nuclide, the scale — is kept for as
 long as the page is open and saved nowhere: the part's settings say where a
 picture starts. The picture wears the look of the app, as its charts do.
+
+On a page with a **Time slider** the picture is at the page's time, with every
+other part of the page: **▶** and the slider leave the strip, which keeps the
+time in words, the nuclide, the scale and **Save**. Two scenes on such a page —
+a plan beside a section, say — move together. See
+[One time for a page](#one-time-for-a-page).
 
 ### A picture in three dimensions
 

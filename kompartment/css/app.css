@@ -10581,6 +10581,32 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	font-variant-numeric: tabular-nums;
 }
 
+/* The Time slider: the time in words beside its name, over a play button and
+   a slider that takes what the row has left. Before a run it says so, in the
+   voice of a note. */
+.app-time { gap: 1px; padding: 5px var(--app-px, 10px) 4px; }
+.app-time-when {
+	flex: none;
+	font-family: var(--mono);
+	font-size: 11.5px;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	color: var(--text-primary);
+}
+.app-time.is-waiting .app-time-when { font-family: inherit; font-size: 11px; color: var(--text-muted); }
+.app-time-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.app-time-row .app-range { flex: 1 1 auto; width: auto; min-width: 0; margin: 0; }
+.app-time-play {
+	flex: none;
+	min-width: 28px;
+	height: 26px;
+	padding: 2px 7px;
+	border-color: transparent;
+	font-size: 11px;
+	color: var(--text-secondary);
+}
+.app-time-play:hover:not(:disabled) { color: var(--text-primary); background: var(--surface-sunken); }
+
 .app-select { width: 100%; min-width: 0; padding: 3px 6px; }
 
 .app-radios { display: flex; flex-direction: column; gap: 2px; overflow: auto; min-height: 0; }
@@ -10750,6 +10776,10 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 }
 .app-table-grid thead th { position: sticky; top: 0; background: var(--surface-1); font-weight: 600; }
 .app-table-grid tbody th { font-weight: 500; color: var(--text-secondary); }
+/* The row at the time on show, where the page has one: tinted, and said by
+   more than the tint -- a bar at its head and its time in the ink of text. */
+.app-table-grid tr.is-now > * { background: color-mix(in oklab, var(--accent) 14%, var(--surface-1)); }
+.app-table-grid tr.is-now > th { box-shadow: inset 3px 0 0 var(--accent); font-weight: 600; color: var(--text-primary); }
 
 /* Text: frameless, since it is words on the page and not a control. */
 .app-part.app-text { padding: 2px 4px; border: 1px solid transparent; background: transparent; box-shadow: none; }
@@ -11962,9 +11992,9 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	--app-title-spacing: 0.04em;
 	--app-title-weight: 800;
 }
-[data-app-theme="bauhaus"] .app-part:is(.app-slider, .app-number, .app-dropdown, .app-radio, .app-chart, .app-value, .app-gauge, .app-bars, .app-table, .app-scene, .app-image) { border-left-width: 8px; }
+[data-app-theme="bauhaus"] .app-part:is(.app-slider, .app-number, .app-dropdown, .app-radio, .app-time, .app-chart, .app-value, .app-gauge, .app-bars, .app-table, .app-scene, .app-image) { border-left-width: 8px; }
 [data-app-theme="bauhaus"] .app-part:is(.app-slider, .app-number, .app-dropdown, .app-radio) { border-left-color: #f0c020; }
-[data-app-theme="bauhaus"] .app-part:is(.app-chart, .app-value, .app-gauge, .app-bars, .app-table, .app-scene, .app-image) { border-left-color: #1957d2; }
+[data-app-theme="bauhaus"] .app-part:is(.app-time, .app-chart, .app-value, .app-gauge, .app-bars, .app-table, .app-scene, .app-image) { border-left-color: #1957d2; }
 [data-app-theme="bauhaus"] .app-part:is(.app-panel, .app-tabs) {
 	box-shadow: inset 0 0 0 2px #111111, inset 8px 0 0 0 #d4241b;
 	padding-left: 16px;

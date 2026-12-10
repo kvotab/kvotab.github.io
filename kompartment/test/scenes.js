@@ -1406,7 +1406,7 @@ test('the view of a scene on a run: its slider is read before the strip is broug
 		'a saved picture, still or moving, is painted by another routine than the screen');
 	// What the viewer chooses is the page's, by the part, and gone with the model.
 	const app = src('../src/ui/app.js');
-	assert(/appSession: \{ values: new Map\(\), views: new Map\(\), mode: null, fromDesigner: false \}/.test(app)
+	assert(/appSession: \{ values: new Map\(\), views: new Map\(\), time: \{\}, mode: null, fromDesigner: false \}/.test(app)
 		&& /state\.appSession\.views\.clear\(\);/.test(app) && /viewOf: appViewOf,/.test(app), 'a Scene’s time and nuclide are not the session’s');
 	// The painter uses no more of a canvas than the SVG writer has.
 	const paint = src('../src/ui/scenepaint.js');

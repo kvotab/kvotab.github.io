@@ -104,6 +104,7 @@ export const COMPONENTS = {
 	radio: { group: 'input', name: 'Option buttons', w: 3, h: 3, minW: 2, minH: 2 },
 	switch: { group: 'input', name: 'Switch', w: 3, h: 1, minW: 2, minH: 1 },
 	button: { group: 'input', name: 'Button', w: 2, h: 1, minW: 1, minH: 1 },
+	time: { group: 'input', name: 'Time slider', w: 6, h: 2, minW: 3, minH: 2 },
 	chart: { group: 'output', name: 'Chart', w: 8, h: 8, minW: 3, minH: 4 },
 	value: { group: 'output', name: 'Value', w: 3, h: 2, minW: 2, minH: 2 },
 	gauge: { group: 'output', name: 'Gauge', w: 3, h: 4, minW: 2, minH: 3 },
@@ -124,8 +125,12 @@ export const COMPONENT_GROUPS = [
 	{ id: 'static', name: 'Text and pictures' },
 ];
 
-/** The types that set something, and so carry a `target`. */
-export const INPUT_TYPES = new Set(Object.keys(COMPONENTS).filter((t) => COMPONENTS[t].group === 'input' && t !== 'button'));
+/**
+ * The types that set something, and so carry a `target`. A button sets
+ * nothing, and neither does a Time slider: it moves the time the results of
+ * its page are read at, which no run depends on.
+ */
+export const INPUT_TYPES = new Set(Object.keys(COMPONENTS).filter((t) => COMPONENTS[t].group === 'input' && t !== 'button' && t !== 'time'));
 
 /**
  * The types that show a run. Each carries `series`, but a Scene, which names
@@ -158,7 +163,9 @@ export const TARGET_KINDS = ['value', 'enabled', 'scenario', 'end_time'];
  * The one number a value, a gauge or a bar reads off a series.
  *
  * `max_time` is the time of the peak rather than its height -- the year a dose
- * is highest is as often the question as how high it gets.
+ * is highest is as often the question as how high it gets. `now` is the value
+ * at the time on show, which the Time slider of the part's page moves (see
+ * `timeParts`): the one statistic that is not of the run alone.
  */
 export const STATISTICS = {
 	final: 'At the end',
@@ -167,6 +174,7 @@ export const STATISTICS = {
 	min: 'Lowest',
 	initial: 'At the start',
 	at: 'At a time',
+	now: 'At the time on show',
 	mean: 'Mean over the run',
 };
 
@@ -449,6 +457,7 @@ const PROPS = {
 		on: num(c.on) ?? 1, off: num(c.off) ?? 0,
 	}),
 	button: (c) => ({ label: str(c.label), action: oneOf(c.action, ACTIONS) }),
+	time: (c) => ({ label: str(c.label), at: num(c.at) }),
 	chart: (c) => ({
 		title: str(c.title), series: readSeriesList(c.series),
 		x_scale: oneOf(c.x_scale, SCALES, 'log'), y_scale: oneOf(c.y_scale, SCALES, 'log'),
@@ -1326,6 +1335,7 @@ export function statistic(t, values, stat, at = null) {
 			return stat === 'max_time' ? when : best;
 		}
 		case 'at':
+		case 'now':
 			return valueAt(t, values, at == null ? NaN : at);
 		case 'mean': {
 			let area = 0;
@@ -1359,4 +1369,88 @@ export function tableTimes(t, rows) {
 	const out = [];
 	for (let k = 0; k < want; k++) out.push(t[Math.round((k * (n - 1)) / (want - 1))]);
 	return [...new Set(out)];
+}
+
+// --- the time on show ---------------------------------------------------------------------
+
+/**
+ * The Time sliders among some parts: a page's own, with what its panels and
+ * its tabs hold, whichever tab is showing.
+ *
+ * Where a page has one, the page has a *time on show*: a value, a gauge and a
+ * bar chart that read `now` read it there, a chart marks it, a table has a
+ * row at it, and a Scene part is at it. A page without one is read as it
+ * always was, each part by its own settings.
+ */
+export function timeParts(list) {
+	const out = [];
+	const walk = (parts) => {
+		for (const c of parts ?? []) {
+			if (c.type === 'time') out.push(c);
+			for (const inner of slotsOf(c)) walk(inner);
+		}
+	};
+	walk(list);
+	return out;
+}
+
+/**
+ * The output time nearest `at`, as its place in `t`; the last where no time
+ * is asked for, and -1 where there are no times at all. The end of a run is
+ * where a page of numbers has something to say: at its start most of them
+ * are nought.
+ */
+export function timeIndex(t, at = null) {
+	const n = t?.length ?? 0;
+	if (!n) return -1;
+	if (at == null || !Number.isFinite(at)) return n - 1;
+	let best = 0;
+	for (let k = 1; k < n; k++) if (Math.abs(t[k] - at) < Math.abs(t[best] - at)) best = k;
+	return best;
+}
+
+/**
+ * Where a time kept from before is among a run's output times.
+ *
+ * The same place, where the time there is still that time: two output times
+ * may be equal, either side of an event, and the nearest to their time is
+ * always the first of them. Otherwise the nearest to the time kept, since a
+ * run at other controls may report other times -- a control that sets how
+ * long the run is does. And with nothing kept, the place the page opens at.
+ *
+ * @param {ArrayLike<number>|null} t  the run's output times
+ * @param {{k?: number, time?: number}|null} kept
+ * @param {number|null} [at]  the time a page opens at: see `timeIndex`
+ */
+export function timeKept(t, kept, at = null) {
+	const n = t?.length ?? 0;
+	if (!n) return -1;
+	if (kept && Number.isInteger(kept.k) && kept.k >= 0 && kept.k < n && t[kept.k] === kept.time) return kept.k;
+	return timeIndex(t, kept && Number.isFinite(kept.time) ? kept.time : at);
+}
+
+/** Whether two times are one row of a table: equal, to what a time typed in and the same time worked out differ by. */
+const sameTime = (a, b) => a === b || Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b));
+
+/**
+ * A table's rows with the time on show among them: the row at that time
+ * marked, and where the table has no row there, one put in for it before
+ * the first row that is later.
+ *
+ * @param {number[]} times  the table's own
+ * @param {number|null} [now]  the time on show, or null where the page has none
+ * @returns {Array<{time: number, now: boolean}>}
+ */
+export function tableRows(times, now = null) {
+	const rows = Array.from(times ?? [], (time) => ({ time, now: false }));
+	if (now == null || !Number.isFinite(now)) return rows;
+	const at = rows.findIndex((r) => sameTime(r.time, now));
+	if (at >= 0) {
+		rows[at].now = true;
+		return rows;
+	}
+	let i = 0;
+	while (i < rows.length && rows[i].time < now) i++;
+	rows.splice(i, 0, { time: now, now: true });
+	return rows;
 }

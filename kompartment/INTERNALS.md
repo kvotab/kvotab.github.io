@@ -9209,7 +9209,7 @@ the bundled biosphere model.
 
 The App designer tab lays out a page of controls and results over the model,
 and *Run app* shows that page and nothing else (GUIDE.md, *Apps on a model*).
-Seven files, and one section of app.js:
+Eight files, and one section of app.js:
 
 | File | What it is |
 |---|---|
@@ -9218,6 +9218,7 @@ Seven files, and one section of app.js:
 | `src/ui/appwidgets.js` | Each kind of part drawn, and brought up to date in place |
 | `src/ui/appdesigner.js` | The tab: the list of parts, the page and its gestures, the settings form |
 | `src/ui/apprun.js` | The app running on its own |
+| `src/ui/appclock.js` | The time on show on a page that has a Time slider |
 | `src/ui/appinfo.js` | The (i) topics |
 | `src/io/applink.js` | A model as a link: `#m=` and the compressed file after it |
 
@@ -9394,9 +9395,97 @@ yellow is under 3:1, the relief the page's own palette also takes, which the
 app's legend and table part carry. A test holds every style in `THEMES` to a
 block in the stylesheet with the tokens the parts read.
 
+**One time for a page.** A page that holds a Time slider (`timeParts`, which
+walks its panels and tabs) has a *time on show*, and a page that holds none
+has not: there is no setting of the page for it, so a page laid out before
+there was such a part is read exactly as it was, and what turns the behaviour
+on is a thing the author can see on the page. `PageClock` (appclock.js) is that
+time: a place `k` among the run's output times, moved by `set` (a hand) and
+`play`. It draws nothing. `renderAppRun` makes one with the page
+(`pageClock`), `contextNow` reads the run into it and hands it to every part
+as `ctx.clock` -- the same object for as long as the page is up, so a part may
+keep its context -- and `onMove` is `tickAll`.
+
+*A tick is not an update.* `update(ctx)` is what a part does when a run
+arrives: a chart sets its data and lays its axes out again, a table is built
+again. A run played is eleven steps a second, so a part that follows the time
+has `tick()` beside `update`, and does in it only what the time changes: the
+chart moves a line (`TimeChart.setMark`, one repaint at the next frame), the
+table unmarks one row and marks or puts in another (`tableRows` says which,
+and the table's own rows are never rebuilt for it), a value, a gauge and a
+bar chart read their number again only where they read `now`, a scene paints
+its next frame, and a panel or a set of tabs passes the tick to what it
+holds. A part with no `tick` is not touched.
+
+*The time is kept as a time.* The slider is over the output times by their
+order, as a scene's is, but a run at other controls may report other times, so
+what is kept across runs is `{k, time}` and `timeKept` finds it again: the same
+place where the time there is still that time -- two output times either side
+of an event are equal, and only the place tells them apart -- and otherwise
+the nearest. Nothing is kept until the viewer moves the time: until then each
+run is opened where the slider's **Opens at** says (`timeIndex`: the nearest
+output time, the last where it says nothing), so an author who changes *Opens
+at* sees it. From the first move it is the session's
+(`state.appSession.time`, one object for every page), which is why a second
+page with a Time slider is at the time the first was left at.
+
+*Read at the time on show.* `now` is a statistic like `at`, with the time
+supplied by the page (`readAt` in appwidgets.js) instead of by the part. The
+time on show is always an output time, so `valueAt` returns the column's own
+value there. On a page with no Time slider a `now` part reads the end of the
+run and `componentProblem` says what it is missing; `onTimedPage` answers
+that from a set of ids worked out once per stored app (a `WeakMap` on
+`raw.app`, which every edit replaces).
+
+*The chart.* The mark is drawn in `_paint`, before the crosshair, in the ink
+of text: every hue on a chart is a series. It is in a saved picture, where the
+crosshair is not, because it is part of what the page is showing. A press let
+go where it was made is a pick (`onPick`); a drag still zooms. A double-click
+is two picks and then *show everything*, so the chart remembers the mark
+before the first click of a pair and `_onDblClick` puts it back: waiting to
+see whether a second click follows would make every click slow.
+
+*The scene.* `SceneView` reads its time through `get k()`: the frame being
+painted to keep (`frameK`), else the page's clock, else its own `state.k`.
+`paintAt` used to move `state.k` and put it back; with a clock that would
+have been the page's time, and every part would have run through the times
+while one of them was saved. With a clock the strip's play button and slider
+are `hidden` -- two sliders for one time is one too many -- and saving a run
+stops the page playing, since each step would paint the screen's picture
+between two of the pictures being kept. `PLAY_MS` and `PLAY_STEPS` are
+appclock.js's, and sceneview.js imports them: a run is played at one pace
+wherever it is played.
+
+*In the designer* the page's clock is made for each drawing of the page with
+nothing kept, so the page stands where it opens, and its slider is off like
+every control there.
+
+test/apptime.js is the part as data, the Time sliders a page has, a time's
+place among a run's output times and a kept time found again, a result read
+at the time on show, a table's rows with it among them, the clock -- what it
+keeps and when, and a run played with the timer in the test's hands -- the
+example's page, and the wiring (*one time for a page: …*, 13 tests).
+resources/tests/site/test-chrome-kompartment-app-time.py is the page itself,
+in the designer and running, with real presses, drags and keys: every part at
+the slider's time, the chart's line found on its canvas and the scene's
+colours read off its picture, a moving picture saved while the page stays
+where it was, the time kept across pages and through a new run. Forty
+deliberate breaks of the code under the first each fail one of its tests, and
+forty-one of the page each fail the second. Two of the page's passed at
+first. Without the rule that fits the slider to its row it still fills the
+row, and stands one pixel under its play button: the test now measures the
+two. And a rule written to put a scene's own play button and slider away
+was no rule at all: neither sets a `display`, so the `hidden` attribute hides
+them unaided, and the rule was taken out.
+
 **Not done.** A sample is drawn only under the run at its controls; the
 designer shows whatever sample is on screen, to see the parts with one. A
-link is a copy of the model when it was made; nothing keeps two in step.
+link is a copy of the model when it was made; nothing keeps two in step. The
+time on show is always one of the output times: a time typed in is not
+offered, and the bands of a sample are not read at it. A table on a page with
+a Time slider keeps all its rows; it is not cut down to the one. A page's
+Time sliders all move one time: two times on a page, to compare, would be two
+clocks and a way to say which part follows which.
 
 ## Scenes
 
@@ -9528,7 +9617,9 @@ part's id (`state.appSession.views`, `ctx.viewOf`) and writes nowhere; the
 part's settings say where a picture starts. One scale over the whole run, the
 slider over the output times by their order, a run played a step every 90 ms
 in 240 steps at most: as on the diagram (*A run on the diagram and the
-grid*), and the strip wears that strip's classes. Two things to keep:
+grid*), and the strip wears that strip's classes. On a page with a Time slider
+the time is the page's instead (`cfg.clock`; *One time for a page* under
+*Apps on a model*). Two things to keep:
 
 * The slider's handler reads the slider *before* anything else. Stopping a
   run that is being played brings the strip up to date, and that puts the

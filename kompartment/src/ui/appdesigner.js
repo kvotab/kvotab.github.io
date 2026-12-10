@@ -32,6 +32,7 @@ import { el, svg } from './parts.js';
 import { openMenu } from './menu.js';
 import { infoButton } from './infopanel.js';
 import { buildComponent, placeOnGrid } from './appwidgets.js';
+import { pageClock } from './appclock.js';
 import { appTopic } from './appinfo.js';
 import { SCALES as PICTURE_SCALES } from './holdings.js';
 import { readNumber } from './readnum.js';
@@ -223,7 +224,7 @@ function watchPointer() {
  */
 export function refreshAppDesigner() {
 	if (!host || !hooks || !host.isConnected) return;
-	const ctx = hooks.context();
+	const ctx = contextOf(currentPage(apps.readApp(hooks.raw())));
 	for (const d of drawn) {
 		d.widget?.update?.(ctx);
 		d.item.classList.toggle('has-problem', !!ctx.problemOf(d.c));
@@ -489,6 +490,7 @@ const ICON_PATHS = {
 	radio: 'M5 5.5a2 2 0 1 1 0 .01M5 10.5a2 2 0 1 1 0 .01M9 5.5h5M9 10.5h5',
 	switch: 'M5 5h6a3 3 0 0 1 0 6H5a3 3 0 0 1 0-6zM11 8h.01',
 	button: 'M2 5h12v6H2zM6 8h4',
+	time: 'M2.5 3l4.5 3-4.5 3zM9.5 6h4.5M2 12.5h12M10 10.5v4',
 	chart: 'M2 2v12h12M4 11l3-4 3 2 4-6',
 	value: 'M3 4v8M3 4l2 0M6 12h2M10 4h3l-2 4h2l-3 4',
 	gauge: 'M2 12a6 6 0 0 1 12 0M8 12l3-4',
@@ -562,9 +564,20 @@ export function wearTheme(node, app) {
 	else node.dataset.appTheme = theme;
 }
 
+/**
+ * The parts' context on a page as it is drawn here: with a time on show where
+ * the page has a Time slider, standing where the page opens, since nothing
+ * moves it on a page that is being laid out.
+ */
+function contextOf(page) {
+	const ctx = hooks.context();
+	ctx.clock = pageClock(page?.components ?? [])?.read(ctx.results) ?? null;
+	return ctx;
+}
+
 function canvas(app) {
 	const page = currentPage(app);
-	const ctx = hooks.context();
+	const ctx = contextOf(page);
 	const grid = gridFor(page.components, pageWhere(), apps.rowsOf(page.components) + ROOM_BELOW, ctx, true);
 	grid.addEventListener('pointerdown', (ev) => {
 		// The page itself, not a part on it: nothing is selected.
@@ -1236,7 +1249,12 @@ function partSettings(app, c, found) {
 	const out = [heading(spec.name, `part:${c.type}`)];
 	const problem = hooks.context().problemOf(c);
 	if (problem) out.push(el('p', { className: 'appd-problem', role: 'status' }, problem));
-	if (spec.group === 'input' && c.type !== 'button') {
+	if (c.type === 'time') {
+		out.push(row('Label', textBox('label', c.label, (v) => patch(c, { label: v }), { placeholder: 'Time' })));
+		out.push(row('Opens at', lengthBox('at', c.at, (v) => patch(c, { at: v }),
+			{ placeholder: `the end of the run (${hooks.raw()?.simulation?.time_unit ?? 'year'})` })));
+		out.push(el('p', { className: 'hint appd-note' }, timeNote(currentPage(app).components)));
+	} else if (spec.group === 'input' && c.type !== 'button') {
 		out.push(row('Label', textBox('label', c.label, (v) => patch(c, { label: v }), { placeholder: ai.describeTarget(c.target) })));
 		out.push(...targetRows(c));
 		out.push(...inputRows(c));
@@ -1613,8 +1631,13 @@ function scenePartRows(c) {
 		if (c.nuclide && !opts.some(([v]) => v === c.nuclide)) opts.push([c.nuclide, `${c.nuclide} (not shown by it)`]);
 		out.push(row('Opens on', choice('nuclide', opts, c.nuclide, (v) => patch(c, { nuclide: v }))));
 	}
-	out.push(row('Opens at', lengthBox('at', c.at, (v) => patch(c, { at: v }),
-		{ placeholder: `the first time (${raw?.simulation?.time_unit ?? 'year'})` })));
+	// Where its page has a Time slider the picture is at the page's time, and this says nothing.
+	if (apps.timeParts(currentPage(apps.readApp(raw)).components).length) {
+		out.push(el('p', { className: 'hint appd-note' }, 'Shown at the time on the page’s Time slider.'));
+	} else {
+		out.push(row('Opens at', lengthBox('at', c.at, (v) => patch(c, { at: v }),
+			{ placeholder: `the first time (${raw?.simulation?.time_unit ?? 'year'})` })));
+	}
 	out.push(el('div', { className: 'appd-actions' },
 		tick('labels', c.labels, (v) => patch(c, { labels: v }), 'Names and numbers on the shapes'),
 		tick('key', c.key, (v) => patch(c, { key: v }), 'A key to the colours')));
@@ -1633,6 +1656,34 @@ function spreadNote(app) {
 	return app?.spread_when === 'change'
 		? `The spread is sampled, ${n} realisations, after every change of a control: see the app’s settings.`
 		: `The spread is sampled, ${n} realisations, when Run the spread is pressed: see the app’s settings.`;
+}
+
+/**
+ * What follows a page's Time slider, in a sentence: the parts that read the
+ * time on show, and the ones that mark it or stand at it of themselves.
+ */
+function timeNote(parts) {
+	const count = { reads: 0, chart: 0, table: 0, scene: 0 };
+	const walk = (list) => {
+		for (const c of list ?? []) {
+			if (c.statistic === 'now' && (c.type === 'value' || c.type === 'gauge' || c.type === 'bars')) count.reads += 1;
+			else if (c.type in count) count[c.type] += 1;
+			for (const inner of apps.slotsOf(c)) walk(inner);
+		}
+	};
+	walk(parts);
+	const some = (n, one, many) => (n ? `${n === 1 ? one : `${n} ${many}`}` : '');
+	const said = [
+		some(count.reads, 'a result read at the time on show', 'results read at the time on show'),
+		some(count.chart, 'a chart, which marks it', 'charts, which mark it'),
+		some(count.table, 'a table, with a row at it', 'tables, with a row at it'),
+		some(count.scene, 'a scene, drawn at it', 'scenes, drawn at it'),
+	].filter(Boolean);
+	if (!said.length) {
+		return 'Nothing on this page follows it yet. A chart, a table and a scene do of themselves; a value, a gauge and a bar chart do where they read At the time on show.';
+	}
+	const list = said.length > 1 ? `${said.slice(0, -1).join('; ')}; and ${said[said.length - 1]}` : said[0];
+	return `Followed on this page by ${list}. A value, a gauge and a bar chart follow it where they read At the time on show.`;
 }
 
 function outputRows(c, app) {

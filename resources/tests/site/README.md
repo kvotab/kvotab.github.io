@@ -2146,3 +2146,72 @@ lies over the settings it explains, so it is closed before the next (i) is
 pressed. And what a picture says where it cannot be drawn is painted when it
 is drawn, not when the pointer moves: the words painted on a canvas are
 gathered from before the page that paints them is shown.
+
+## test-chrome-kompartment-app-time.py
+
+Kompartment's apps: one time for a page, moved by a Time slider.
+
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-app-time.py    # expect 63/63
+
+A **Time slider** gives its page a time on show: one of the run's output
+times, which whoever uses the app moves, and at which every part of the page
+that follows it is read (`kompartment/src/ui/appclock.js`, and `timeParts` in
+`kompartment/src/domain/apps.js`). A chart marks it and a click on the chart
+moves it (`chart.js`), a value, a gauge and a bar chart show their number at
+it where they read *At the time on show*, a table has a row at it, and a scene
+is drawn at it and puts its own slider away (`appwidgets.js`, `sceneview.js`).
+With real presses, drags and keys, on the bundled biosphere model, whose app
+has a page, *Through time*, laid out round such a slider: in the designer the
+part is in the list of parts and, before a run, the page's slider waits and
+says so; its settings are a label, where it opens and what on the page follows
+it, a scene on the page says its time is the slider's and offers no *Opens at*
+of its own, and *At the time on show* is among what a value reads; a value set
+to read it on a page with no Time slider says what it is missing, on the page
+and in the count over it, a Time slider clicked in the list serves it, *Opens
+at* typed with a decimal comma is read when the box is left and a word is said
+to be no number, and Undo takes it all back; the running app opens the page at
+the time its slider says, with the slider, the time beside it, the value and
+the bars with the time under them, the table's marked row and the scene all at
+it, the value the bar of the same series, and the scene's shape holding what
+the table's row says it does; the arrow keys, Home and End move the time, and
+at the first output time the doses are nought and the repository holds what
+the model file starts it with; a press on the track goes there; the line down
+the chart is in the ink of the page's text, and stands as far from 100 to
+10,000 years as from 10,000 to a million on the logarithmic axis; the scene's
+picture is painted at the time -- the rock in the palest colour of its ramp at
+the first time, when it holds nought, and filled, differently, at two later
+ones; a time between two of
+the table's rows has a row put in for it in its place, tinted and with a bar at
+its head, and a time that is one of them marks that row and adds none; a click
+on the chart moves the time there and the line with it, a drag zooms and
+leaves the time, and a double-click shows everything again and leaves it too;
+play steps through the run two places at a time with every part following, a
+second press pauses it, at the last time it starts from the first, and a press
+on the chart while it plays takes the time over; a run saved from the scene's
+menu stops the page playing, and a moving picture saved there has a picture
+for each time play steps through, its first and its last filled as the page is
+at those times, while the page and the picture on it stay where they were; a
+page left while it plays has stopped when it is come back to; a page without a
+Time slider keeps its scene's own play button and slider at its own time; the
+time is kept across the app's pages and through a new run at other controls,
+whose numbers it then shows; on a window as narrow as a phone the slider fits
+its part, and on a wide one it is level with its play button and takes the row
+from it to the end; back in the designer the page stands where it opens with its slider
+off, and a press on its chart moves nothing; a value reading the time on show
+on a page with no Time slider shows the end of the run and says what it is
+missing; a table made too short for its rows keeps the row at the time on show
+in sight -- drawn, run again, at the last time, at the first, and drawn afresh
+at the last -- by scrolling its own box; on a light page the chart's line is
+in that page's ink; and the page raised nothing.
+
+Four things about driving it. The time is moved by the keys wherever the test
+needs one place exactly: Home, then a press of the right arrow for each place,
+with no wait between them -- the slider's value is not set from the script. The
+chart's line is found on the chart's own canvas, as the column with the
+longest run of the ink of text; nothing else on a chart is in that ink for
+more than the height of a letter. A double-click is told from a click by the
+chart for a second after the first press, so the test waits that long between
+a click and the double-click after it. And the saved files are taken as the
+page hands them over, as in the scenes' tests: `URL.createObjectURL` and the
+press on the link are wrapped while a file is saved, and the moving picture is
+read by the browser's own decoder.

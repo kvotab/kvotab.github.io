@@ -1209,7 +1209,9 @@ test('the run is saved from the picture’s own menu, after the picture: three k
 	assert(view.includes("disabled: !run,") && view.includes("hint: run ? '' : why,") && view.includes("'after a run'"));
 	// While it is saved nothing of the picture is reached, and the picture on screen keeps its own time.
 	assert(/busy\(on\) \{\s*for \(const part of \[this\.wrap, \.\.\.this\.bar\.querySelectorAll\('\.holdings-row'\)\]\) part\.inert = on;/.test(view));
-	assert(/state\.k = k;\s*try \{[\s\S]*?\} finally \{\s*state\.k = now;\s*\}/.test(view));
+	// Not by moving the time on show, which may be a whole page's: the picture to keep has a time of its own.
+	assert(/this\.frameK = k;\s*try \{[\s\S]*?\} finally \{\s*this\.frameK = null;\s*\}/.test(view)
+		&& /get k\(\) \{\s*if \(this\.frameK != null\) return this\.frameK;/.test(view) && !/state\.k = k;/.test(view));
 	// A moving picture is of the times the play button shows, each for as long: both step by the one reckoning.
 	assert(view.split('playedSteps(this.times, PLAY_STEPS)').length === 3 && view.includes('ms: PLAY_MS,') && !view.includes('stepsWithin'));
 	// The page hands a part the way to wait for the series a file needs.

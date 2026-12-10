@@ -56,10 +56,8 @@ import {
 	SpacePicture, lookAt, lookText, pressOf, draggedLook, wheeledLook, keyedLook, pinchedLook, spaceTrouble,
 } from './scenespace.js';
 import { renderer } from './scene3d.js';
-
-/** How long a step of a run being played stays up, and the most steps one is played in. */
-const PLAY_MS = 90;
-const PLAY_STEPS = 240;
+// A run is played at one pace wherever it is played.
+import { PLAY_MS, PLAY_STEPS } from './appclock.js';
 
 /**
  * A run saved as a moving picture has two dots a pixel, as a picture saved of
@@ -154,8 +152,22 @@ export class SceneView {
 		/** What the strip says while a run is being saved, and what it said of the last one that was. */
 		this.saving = '';
 		this.told = '';
+		/** The output time a picture to keep is being painted at, while it is. */
+		this.frameK = null;
 		this.again = () => this.draw();
 		this.build();
+	}
+
+	/**
+	 * The place of the output time on show: the page's, where the page has
+	 * one time for all its parts (`cfg.clock`), and otherwise the picture's
+	 * own, which its strip moves.
+	 */
+	get k() {
+		if (this.frameK != null) return this.frameK;
+		const clock = this.cfg?.clock;
+		if (clock && clock.k >= 0 && clock.k < this.times) return clock.k;
+		return this.state.k ?? 0;
 	}
 
 	build() {
@@ -259,6 +271,10 @@ export class SceneView {
 	 * @param {object|null} cfg.results  `{t, outputs, column}`
 	 * @param {string} cfg.timeUnit
 	 * @param {string} cfg.name  what the picture is called, for a file of it
+	 * @param {object|null} [cfg.clock]  the time on show on the page the
+	 *   picture is on (./appclock.js), where the page has one: the picture is
+	 *   at that time, `tick()` brings it there when the time moves, and its own
+	 *   play button and slider are put away
 	 */
 	show(cfg) {
 		const moved = !this.cfg || this.cfg.shapes !== cfg.shapes || this.cfg.view !== cfg.view
@@ -448,7 +464,13 @@ export class SceneView {
 	sync() {
 		const { cfg, state } = this;
 		const ready = this.times > 0 && !!this.values?.size;
-		for (const part of [this.play, this.range]) part.disabled = !ready || this.times < 2;
+		// The page's time is moved by the page's slider: two sliders for one
+		// time would be one too many, so the strip keeps the time in words.
+		const timed = !!cfg?.clock;
+		for (const part of [this.play, this.range]) {
+			part.disabled = !ready || this.times < 2;
+			part.hidden = timed;
+		}
 		this.nuclideBox.disabled = !ready;
 		this.scaleBox.disabled = !ready;
 		this.when.hidden = !ready;
@@ -464,8 +486,8 @@ export class SceneView {
 		this.setPlaying(ready && this.playing);
 		if (ready) {
 			this.range.max = String(this.times - 1);
-			if (this.range.value !== String(state.k)) this.range.value = String(state.k);
-			const when = `${fmtNumber(cfg.results.t[state.k])} ${cfg.timeUnit}`;
+			if (this.range.value !== String(this.k)) this.range.value = String(this.k);
+			const when = `${fmtNumber(cfg.results.t[this.k])} ${cfg.timeUnit}`;
 			if (this.when.textContent !== when) this.when.textContent = when;
 		}
 		this.say();
@@ -478,7 +500,7 @@ export class SceneView {
 		if (this.saving) text = this.saving;
 		else if (shape) {
 			const name = pictureLabel(shape) || 'A shape';
-			const v = this.values?.get(shape.id)?.[this.state.k];
+			const v = this.values?.get(shape.id)?.[this.k];
 			if (!shape.series?.length) text = `${name}: shows nothing`;
 			else if (v === undefined) text = `${name}: nothing of ${this.nuclide === ALL_NUCLIDES ? 'these nuclides' : (this.nuclide ?? 'this')}`;
 			else text = `${name}: ${amountText(v, this.unitText())}`;
@@ -528,6 +550,13 @@ export class SceneView {
 			}, PLAY_MS);
 		}
 		if (quiet) return;
+		this.sync();
+		this.draw();
+	}
+
+	/** The page's time has moved: the strip and the picture are brought to it. */
+	tick() {
+		if (!this.cfg) return;
 		this.sync();
 		this.draw();
 	}
@@ -640,7 +669,7 @@ export class SceneView {
 	/** What the picture is of, in a line: the scene, the view, the time and the nuclide. */
 	caption() {
 		const { cfg, state } = this;
-		const when = this.values?.size && this.times ? `${fmtNumber(cfg.results.t[state.k])} ${cfg.timeUnit}` : '';
+		const when = this.values?.size && this.times ? `${fmtNumber(cfg.results.t[this.k])} ${cfg.timeUnit}` : '';
 		const of = this.nuclide === ALL_NUCLIDES ? 'all nuclides' : (this.nuclide ?? '');
 		return [cfg.name, viewCaption(cfg.view, cfg.cut, { axis: cfg.cutAxis, look: state.look }), when, of].filter(Boolean).join(' · ');
 	}
@@ -698,9 +727,9 @@ export class SceneView {
 	 * `{fill, ink, dim, name, value, dashed}`, for either kind of picture.
 	 */
 	lookOf() {
-		const { cfg, state } = this;
+		const { cfg } = this;
 		const c = (this.colours ??= sceneColours(this.el));
-		const k = state.k ?? 0;
+		const k = this.k;
 		return (shape) => {
 			const name = cfg.labels ? pictureLabel(shape) : '';
 			if (!shape.series?.length) {
@@ -763,15 +792,16 @@ export class SceneView {
 	 * @returns {boolean} whether it could be drawn
 	 */
 	paintAt(ctx, w, h, k, ratio) {
-		const { state } = this;
-		const now = state.k;
-		state.k = k;
+		// Not by moving the time on show: that may be the page's, and a page
+		// whose every part jumped through the run while one of them was saved
+		// would be saving more than was asked.
+		this.frameK = k;
 		try {
 			if (this.spatial()) return this.paintSpace(ctx, w, h, { print: true, ratio });
 			paintScene(ctx, w, h, this.model(ctx, w, h, { print: true }));
 			return true;
 		} finally {
-			state.k = now;
+			this.frameK = null;
 		}
 	}
 
@@ -795,6 +825,9 @@ export class SceneView {
 		const { cfg } = this;
 		if (!spec || this.saving || !cfg?.results || !this.times || !this.values?.size) return null;
 		this.run(false, { quiet: true });
+		// A page playing its run stops too: every step of it would draw this
+		// picture again between two of the pictures being kept.
+		if (cfg.clock?.playing) cfg.clock.play(false);
 		const tell = (text) => { this.saving = text; this.say(); };
 		// Given up where the picture becomes another while it is saved: a new run, or other settings of its part.
 		const of = (c) => [c?.shapes.length, c?.view, c?.cut, c?.cutAxis, JSON.stringify(c?.from ?? null), c?.per, c?.labels, c?.key].join('|');

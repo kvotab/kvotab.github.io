@@ -19,7 +19,7 @@
 
 import * as ed from './edit.js';
 import {
-	allComponents, readApp, INPUT_TYPES, OUTPUT_TYPES, CURVE_TYPES, APP_COLUMNS, APP_PERCENTILES,
+	allComponents, readApp, timeParts, INPUT_TYPES, OUTPUT_TYPES, CURVE_TYPES, APP_COLUMNS, APP_PERCENTILES,
 } from './apps.js';
 import { readScenes, findScene } from './scenes.js';
 import { supportOf, parsePDF, complete as pdfComplete } from './pdf.js';
@@ -519,6 +519,24 @@ function scenePartProblem(raw, c, outputs) {
 	return null;
 }
 
+/** The ids of the parts on a page that has a Time slider, for each app looked at: an edit writes an app back whole. */
+const timedParts = new WeakMap();
+
+/** Whether the page a part is on has a Time slider, which is what moves the time on show there. */
+function onTimedPage(raw, id) {
+	const key = raw?.app;
+	if (!key || typeof key !== 'object') return false;
+	let ids = timedParts.get(key);
+	if (!ids) {
+		ids = new Set();
+		const app = readApp(raw);
+		const timed = new Set((app?.pages ?? []).map((p, i) => (timeParts(p.components).length ? i : -1)));
+		for (const { page, component } of allComponents(app)) if (timed.has(page)) ids.add(component.id);
+		timedParts.set(key, ids);
+	}
+	return ids.has(id);
+}
+
 /**
  * What keeps a component from doing its job, in a sentence, or null.
  *
@@ -549,11 +567,14 @@ export function componentProblem(raw, c, outputs) {
 		}
 		return null;
 	}
-	if (c.type === 'button' || c.type === 'text' || c.type === 'panel' || c.type === 'tabs') return null;
+	if (c.type === 'button' || c.type === 'time' || c.type === 'text' || c.type === 'panel' || c.type === 'tabs') return null;
 	if (c.type === 'image') return c.src ? null : 'Choose a picture for it.';
 	if (c.type === 'scene') return scenePartProblem(raw, c, outputs);
 	if (!c.series?.length) return 'Choose what it shows.';
 	if (c.statistic === 'at' && c.at == null) return 'Choose the time it reads the value at.';
+	if (c.statistic === 'now' && !onTimedPage(raw, c.id)) {
+		return 'It reads the time on show, and its page has no Time slider to move that: add one, or have it read something else.';
+	}
 	if (c.type === 'gauge' && c.min != null && c.max != null && !(c.max > c.min)) {
 		return 'Its highest value has to be above its lowest.';
 	}

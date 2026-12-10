@@ -49293,6 +49293,12 @@ for (const [name, fn] of (await import('./farfield-laplace.js')).TESTS) test(nam
 section('apps on a model');
 for (const [name, fn] of (await import('./apps.js')).TESTS) test(name, fn);
 
+// One time for a page of an app -- the Time slider, the place of a time among
+// a run's output times, a result read at the time on show, and the page's
+// clock -- in a file of their own as well.
+section('one time for a page');
+for (const [name, fn] of (await import('./apptime.js')).TESTS) test(name, fn);
+
 // Charting and tabulating -- what the Chart draws from what is picked, the
 // looks of named lines, panels, the Table's layouts and the saved views -- in
 // a file of their own as well.

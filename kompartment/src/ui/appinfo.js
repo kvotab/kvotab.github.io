@@ -60,6 +60,19 @@ const PARTS = {
 				+ 'distribution; the results that read the spread show it.',
 		],
 	},
+	time: {
+		lead: 'Moves the time its page shows: one of the run’s output times, at which every part of the page '
+			+ 'that follows it is read. It sets nothing in the model, and moving it runs nothing.',
+		list: [
+			'**What follows it** — a chart draws a line at the time, and a click on the chart moves the time '
+				+ 'there; a table has a row at it; a scene is drawn at it, and puts its own slider away; and a '
+				+ 'value, a gauge and a bar chart show their number at it where **Reads** is **At the time on show**.',
+			'**Opens at** — where the time stands when the app opens. Empty is the end of the run.',
+			'The play button steps through the run, from the time on show to the last, as a scene’s does.',
+			'Once somebody using the app has moved the time it is theirs: it stays through a new run, and '
+				+ 'another page with a Time slider is at it too. It is not saved.',
+		],
+	},
 	chart: {
 		lead: 'The series you name, over time, as the Chart tab draws them: drag to zoom, double-click for '
 			+ 'everything.',
@@ -68,6 +81,8 @@ const PARTS = {
 			'**X axis** and **Y axis** — logarithmic or linear. A chart of up to 32 lines.',
 			'**Spread** — the percentile bands of a sampled run behind each line, 5–95 and 25–75; and **the mean** '
 				+ 'of the realisations as a line of its own.',
+			'On a page with a **Time slider**, a line down the chart marks the time on show, and a click on the '
+				+ 'chart moves the time there.',
 		],
 	},
 	value: {
@@ -103,6 +118,8 @@ const PARTS = {
 			'**Times** — the times the rows are at, separated by commas; a time between two output times is '
 			+ 'read off the straight line between them.',
 			'**Rows** — with no times given, this many of the run’s own output times, evenly along its list.',
+			'On a page with a **Time slider**, the row at the time on show is marked; where the table has no row '
+				+ 'at that time, one is put in for it.',
 		],
 	},
 	panel: {
@@ -146,6 +163,8 @@ const PARTS = {
 			+ 'logarithmic over so many decades below the most in the run.',
 			'**Opens on** and **Opens at** — the nuclide and the time it starts at. Whoever uses the app moves '
 			+ 'the time or plays it, chooses the nuclide and the scale, and points at a shape for its number.',
+			'On a page with a **Time slider**, the picture is at the page’s time: its own play button and slider '
+			+ 'are put away, and **Opens at** is the Time slider’s to say.',
 			'**Save**, under the picture, writes what is on show as SVG, PNG or JPEG — and the whole run, as '
 			+ 'a picture that moves (GIF) or as files that ParaView or Tecplot open.',
 		],
@@ -182,6 +201,7 @@ export function appTopic(key) {
 			}],
 			more: {
 				panel: 'Panels and tabs', tabs: 'Panels and tabs', image: 'Pictures', scene: 'A scene on an app',
+				time: 'One time for a page',
 			}[type] ?? 'The parts of an app',
 		};
 	}
@@ -254,7 +274,8 @@ export function appTopic(key) {
 		case 'statistic': return {
 			kicker: KICKER,
 			title: 'The number read off a series',
-			lead: 'A value, a gauge and a bar chart each show one number per series, read off the whole run.',
+			lead: 'A value, a gauge and a bar chart each show one number per series, read off the whole run — or, '
+				+ 'for one of them, at the time the page is showing.',
 			sections: [{
 				choices: Object.entries(STATISTICS).map(([k, name]) => [name, {
 					final: 'the value at the last output time.',
@@ -263,6 +284,8 @@ export function appTopic(key) {
 					min: 'the smallest value it reaches.',
 					initial: 'the value at the first output time.',
 					at: 'the value at a time you give, read off the straight line between the output times either side.',
+					now: 'the value at the time the page’s **Time slider** stands at, which whoever uses the app '
+						+ 'moves. It needs a Time slider on the same page.',
 					mean: 'the average over the span of the run, weighting each stretch by how long it lasts.',
 				}[k]]),
 			}],

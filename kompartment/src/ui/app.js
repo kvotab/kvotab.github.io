@@ -754,11 +754,13 @@ const state = {
 	 * file, and a run of the app is made on a copy with these written in (see
 	 * ../domain/appinputs.js). `views` is what the viewer has chosen on a part
 	 * that has something to choose -- the time, the nuclide and the scale of a
-	 * Scene -- by the part's id. `mode` is `'run'` while the app is showing on
-	 * its own, and `fromDesigner` says it was opened from the App designer's
-	 * button, which is what makes Esc the way back.
+	 * Scene -- by the part's id. `time` is the time on show on a page with a
+	 * Time slider, once the viewer has moved it: `{k, time}`, the app's on
+	 * every such page (./appclock.js). `mode` is `'run'` while the app is
+	 * showing on its own, and `fromDesigner` says it was opened from the App
+	 * designer's button, which is what makes Esc the way back.
 	 */
-	appSession: { values: new Map(), views: new Map(), mode: null, fromDesigner: false },
+	appSession: { values: new Map(), views: new Map(), time: {}, mode: null, fromDesigner: false },
 	/**
 	 * What the run in flight was asked to be: `state.preview` as it stood when
 	 * the run started, stamped onto its results when they land -- the same
@@ -16389,6 +16391,7 @@ function setModel(raw, source) {
 	// page, with nothing selected in the designer.
 	state.appSession.values.clear();
 	state.appSession.views.clear();
+	state.appSession.time = {};
 	state.preview = null;
 	state.runPreview = null;
 	state.probPreview = null;
@@ -17158,6 +17161,7 @@ function drawAppRun() {
 	renderAppRun($('#app-run'), {
 		raw: () => state.raw,
 		context: () => appContext(true),
+		time: () => state.appSession.time,
 		status: appStatus,
 		run: runApp,
 		stop: () => cancelSimulation({ keepAutoRun: true }),

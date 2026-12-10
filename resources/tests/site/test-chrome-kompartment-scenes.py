@@ -203,6 +203,12 @@ def near(a, b, tol=6e-3):
     return abs(a - b) <= tol * max(abs(a), abs(b), 1e-300)
 
 
+def parts_in(components):
+    """How many parts a list of an app's parts holds, with what its panels and its tabs hold."""
+    return sum(1 + parts_in(c.get('components', [])) + sum(parts_in(t.get('components', [])) for t in c.get('tabs', []))
+               for c in components)
+
+
 def most(colours):
     """The colour most of a shape's places are: its fill, whatever its words cover."""
     seen = {}
@@ -373,13 +379,15 @@ async def main():
             start = {n: float(v) for n, v in next(c for c in MODEL['compartments'] if c['name'] == 'Repository')['initial'].items()}
             points = MODEL['simulation']['output_points']
             own_scene = MODEL['scenes'][0]
+            own_pages = [p['name'] for p in MODEL['app']['pages']]
+            own_parts = sum(parts_in(p['components']) for p in MODEL['app']['pages'])
 
             offered = await ev(OFFERED)
             check(offered is None, 'the page opens offered what an earlier visit left: %s' % offered)
 
             # --- the scenes of the model, after the app's pages --------------------
             e = await editor()
-            check(e['pages'] == ['Dose', 'Inventories', 'Section'] and e['scenes'] == ['Section'] and e['scene'] is None and not e['editor'],
+            check(e['pages'] == own_pages and own_pages[:3] == ['Dose', 'Inventories', 'Section'] and e['scenes'] == ['Section'] and e['scene'] is None and not e['editor'],
                   'the designer opens on %s with the scenes %s, %s open' % (e['pages'], e['scenes'], e['scene']))
 
             # --- a new scene --------------------------------------------------------
@@ -589,7 +597,7 @@ async def main():
             e = await editor()
             placed = [part for part in e['parts'] if part[1] == 'scene']
             check(e['scene'] is None and not e['editor'] and e['page'] == 'Dose' and len(placed) == 1 and placed[0][2] == 'Scene 1' and placed[0][3]
-                  and (e['status'] or '').startswith('18 parts on 3 pages') and e['props'].get('scene') == 'Scene 1'
+                  and (e['status'] or '').startswith('%d parts on %d pages' % (own_parts + 1, len(own_pages))) and e['props'].get('scene') == 'Scene 1'
                   and e['undo'].startswith('Undo the app: add a scene'),
                   'Put it on the app: page %s, the scene parts %s, %s (%s)' % (e['page'], placed, e['status'], e['undo']))
             # Before the model has run the part saves its picture; of a run it says when there will be one to save.

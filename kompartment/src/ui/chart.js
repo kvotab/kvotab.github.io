@@ -396,6 +396,14 @@ export function spreadLabels(wanted, plot, gap = 13) {
 /** How far a drag has to go before it is a zoom rather than a click. */
 const ZOOM_SLOP = 6;
 
+/**
+ * How long after a click a double-click may still come, at the most: longer
+ * than any system lets the two be apart, since the browser decides whether
+ * there was a double-click and this only whether the click before it was
+ * part of it.
+ */
+const DOUBLE_MS = 1000;
+
 const LEGEND_COL = 180;
 const LEGEND_ROW = 16;
 const LEGEND_PAD = 16;
@@ -569,6 +577,26 @@ export class TimeChart {
 		 * charts telling each other cannot go round in a loop.
 		 */
 		this.onWindow = null;
+		/**
+		 * A time marked on the chart, as the index of one of its times, or
+		 * null: a line down the plot that stays where it is put, for a page
+		 * that shows one time everywhere. Not the crosshair, which follows the
+		 * pointer and is gone when it leaves; and unlike it, in a picture of
+		 * the chart, since the mark is part of what the chart is showing.
+		 */
+		this.mark = null;
+		/**
+		 * Told the index of the time nearest a press on the plot that was let
+		 * go where it was made -- a click, not a drag, which zooms or pans.
+		 *
+		 * A double-click is two of those and then something else: it shows
+		 * everything again. So the first click of one is told at once, as any
+		 * click is, and when the double-click comes the mark is put back where
+		 * it was before the pair (`_picked`): waiting to see whether a second
+		 * click follows would make every click a slow one.
+		 */
+		this.onPick = null;
+		this._picked = null;
 		this.drag = null;
 		/**
 		 * What a plain drag does: draw a zoom rectangle, or pan.
@@ -660,6 +688,18 @@ export class TimeChart {
 		if (axisX !== undefined) this.axisX = !!axisX;
 		this.hover = null;
 		this.draw();
+	}
+
+	/**
+	 * Marks one of the chart's times, by its index, or none for null. Kept
+	 * across new data, since the page that set it sets it again when it has
+	 * read the run; a mark past the end of the data is not drawn.
+	 */
+	setMark(i) {
+		const mark = Number.isInteger(i) && i >= 0 ? i : null;
+		if (mark === this.mark) return;
+		this.mark = mark;
+		this._scheduleDraw();
 	}
 
 	/**
@@ -1299,6 +1339,10 @@ export class TimeChart {
 		// nobody can name -- which is the one thing a chart must not be.
 		if (legend) this._paintLegend(ctx, w, h, c);
 
+		// --- the time marked ---
+		// Under the crosshair, and in a picture too.
+		if (this.mark != null) this._drawMark(c, ctx);
+
 		// --- crosshair ---
 		// Never in a picture: it says where the pointer was.
 		if (hover && this.hover != null) this._drawHover(c, ctx);
@@ -1359,6 +1403,53 @@ export class TimeChart {
 			kind, file, width: w, height: h + band, scale, background, title,
 			paint: (ctx) => this._paint(ctx, w, h, opts),
 		});
+	}
+
+	/**
+	 * The time marked: a solid line down the plot with a tab at its head, in
+	 * the ink of the text rather than a colour, since every colour on a chart
+	 * is a series; and a dot on each line where it crosses.
+	 */
+	_drawMark(c, ctx = this.ctx) {
+		const { t, series } = this.data;
+		const i = this.mark;
+		if (i == null || i < 0 || i >= t.length || !this.plot || !this.sx) return;
+		if (this.xLog && !(t[i] > 0)) return;
+		const px = this.sx(t[i]);
+		if (!Number.isFinite(px)) return;
+		if (px < this.plot.x - 0.5 || px > this.plot.x + this.plot.w + 0.5) return;
+		const x = Math.round(px) + 0.5;
+
+		ctx.save();
+		ctx.setLineDash([]);
+		ctx.lineWidth = 1;
+		ctx.strokeStyle = c.text;
+		ctx.fillStyle = c.text;
+		ctx.beginPath();
+		ctx.moveTo(x, this.plot.y);
+		ctx.lineTo(x, this.plot.y + this.plot.h);
+		ctx.stroke();
+		ctx.beginPath();
+		ctx.moveTo(x - 4.5, this.plot.y - 6);
+		ctx.lineTo(x + 4.5, this.plot.y - 6);
+		ctx.lineTo(x, this.plot.y);
+		ctx.closePath();
+		ctx.fill();
+
+		series.forEach((s, si) => {
+			const y = s.values[i];
+			if (!Number.isFinite(y)) return;
+			if (this.yLog && !(y > 0)) return;
+			if (y < this.ext.yMin || y > this.ext.yMax) return;
+			ctx.beginPath();
+			ctx.arc(px, this.sy(y), 3.5, 0, Math.PI * 2);
+			ctx.fillStyle = lineLook(series[si], si, c).stroke;
+			ctx.fill();
+			ctx.lineWidth = 1.5;
+			ctx.strokeStyle = c.surface;
+			ctx.stroke();
+		});
+		ctx.restore();
 	}
 
 	_drawHover(c, ctx = this.ctx) {
@@ -1561,6 +1652,18 @@ export class TimeChart {
 		if (!d) return;
 		this.canvas.releasePointerCapture?.(ev.pointerId);
 		this.canvas.style.cursor = this.dragPans ? 'grab' : 'crosshair';
+		// A press let go where it was made is a click: it picks the time
+		// under it. Not a press that was called off, and not the middle
+		// button, which pans.
+		if (!d.moved && this.onPick && ev.type === 'pointerup' && ev.button === 0) {
+			const i = this._nearestIndex(ev.clientX);
+			if (i != null) {
+				const at = Date.now();
+				// The second click of a pair keeps what the first one found.
+				if (!this._picked || at - this._picked.at > DOUBLE_MS) this._picked = { was: this.mark, at };
+				this.onPick(i);
+			}
+		}
 		if (!d.moved || d.pan) { this.draw(); return; }
 		const wide = Math.abs(d.x1 - d.x0) >= ZOOM_SLOP;
 		const tall = Math.abs(d.y1 - d.y0) >= ZOOM_SLOP;
@@ -1577,7 +1680,12 @@ export class TimeChart {
 		this.zoomToRect(box);
 	}
 
-	_onDblClick() { this.resetZoom(); }
+	_onDblClick() {
+		const p = this._picked;
+		this._picked = null;
+		if (p && p.was != null && this.onPick && Date.now() - p.at <= DOUBLE_MS) this.onPick(p.was);
+		this.resetZoom();
+	}
 
 	_onWheel(ev) {
 		if (!this.plot) return;

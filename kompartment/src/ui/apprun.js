@@ -9,10 +9,17 @@
  * context, see ./appwidgets.js); when the run it asks for comes back, the
  * page calls `refreshAppRun` and the results are drawn again in place, so a
  * chart that has been zoomed into stays zoomed.
+ *
+ * A page that holds a Time slider has a time on show (./appclock.js): the
+ * page's clock is made with the page, handed to every part in its context,
+ * and when the time moves each part that follows it is told (`tick`) -- told,
+ * not updated, because a slider played at eleven steps a second must not
+ * lay out every chart again at each of them.
  */
 
 import { el } from './parts.js';
 import { buildComponent, gridItem } from './appwidgets.js';
+import { pageClock } from './appclock.js';
 import { wearTheme } from './appdesigner.js';
 import * as apps from '../domain/apps.js';
 import { usesSpread } from '../domain/appinputs.js';
@@ -24,6 +31,20 @@ let hooks = null;
 let drawn = [];
 /** Which page is up. The page's, not the model's. */
 let page = 0;
+/** The time on show on the page that is up, where it has a Time slider. */
+let clock = null;
+
+/** The time on show moved, or began or stopped being played: every part that follows it. */
+function tickAll() {
+	for (const d of drawn) d.widget.tick?.();
+}
+
+/** The parts' context, with the page's time read from the run in it. */
+function contextNow() {
+	const ctx = hooks.context();
+	ctx.clock = clock?.read(ctx.results) ?? null;
+	return ctx;
+}
 
 /** Back to the first page: a different model, or a fresh start of the app. */
 export function resetAppRun(at = 0) {
@@ -36,14 +57,16 @@ export function resetAppRun(at = 0) {
  * @param {HTMLElement} host
  * @param {object} h  what the page provides: `raw()`, `context()` (see
  *   ./appwidgets.js), `status()` -- `{running, sampling, fraction, owed,
- *   spreadOwed, problem}` --, `run()`, `sample()`, `stop()`, `canEdit()` and
- *   `leave()`
+ *   spreadOwed, problem}` --, `run()`, `sample()`, `stop()`, `canEdit()`,
+ *   `leave()` and `time()`, the time on show as the session keeps it
  */
 export function renderAppRun(host, h) {
 	root = host;
 	hooks = h;
 	for (const d of drawn) d.widget.destroy?.();
 	drawn = [];
+	clock?.stop();
+	clock = null;
 	const app = apps.readApp(hooks.raw());
 	if (!app) { host.replaceChildren(); return; }
 	page = Math.min(page, app.pages.length - 1);
@@ -98,7 +121,8 @@ export function renderAppRun(host, h) {
 	const grid = el('div', { className: 'app-grid app-run-grid' });
 	const shown = app.pages[page].components;
 	grid.style.setProperty('--rows', String(Math.max(1, apps.rowsOf(shown))));
-	const ctx = hooks.context();
+	clock = pageClock(shown, { kept: hooks.time?.() ?? {}, onMove: tickAll });
+	const ctx = contextNow();
 	// In the order the page is read in, which is the order it is tabbed
 	// through and stacked in on a narrow window: see `stackOrder`.
 	for (const c of apps.stackOrder(shown)) {
@@ -123,7 +147,7 @@ export function renderAppRun(host, h) {
  */
 export function refreshAppRun({ inputs = true, outputs = true, except = null } = {}) {
 	if (!root || !hooks || root.hidden) return;
-	const ctx = hooks.context();
+	const ctx = contextNow();
 	for (const d of drawn) {
 		const isInput = apps.INPUT_TYPES.has(d.c.type);
 		if (isInput ? (!inputs || d.id === except) : !outputs) continue;
@@ -136,6 +160,8 @@ export function refreshAppRun({ inputs = true, outputs = true, except = null } =
 export function closeAppRun() {
 	for (const d of drawn) d.widget.destroy?.();
 	drawn = [];
+	clock?.stop();
+	clock = null;
 	root?.replaceChildren();
 }
 

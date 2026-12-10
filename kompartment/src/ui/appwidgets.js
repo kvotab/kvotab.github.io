@@ -24,7 +24,7 @@ import { renderMarkdown } from './markdown.js';
 import { SceneView } from './sceneview.js';
 import { readScenes, findScene } from '../domain/scenes.js';
 import {
-	COMPONENTS, STATISTICS, SINGLE_SERIES, CURVES, CONTAINER_TYPES, statistic, valueAt, tableTimes, stackOrder,
+	COMPONENTS, STATISTICS, SINGLE_SERIES, CURVES, CONTAINER_TYPES, statistic, valueAt, tableTimes, tableRows, stackOrder,
 	slotsOf,
 } from '../domain/apps.js';
 import {
@@ -51,6 +51,12 @@ import {
  * @property {(id: string) => object} [viewOf]  what the viewer has chosen on a
  *   part that has something to choose -- the time, the nuclide and the scale
  *   of a Scene -- kept for as long as the page is open, and written nowhere
+ * @property {object|null} [clock]  the time on show, where the page the part
+ *   is on has a Time slider (./appclock.js): `k`, the place among the run's
+ *   output times it is at, -1 before a run; `time`; `times`, how many there
+ *   are; `playing`; `set(k)` and `play(on)`. Null where the page has none,
+ *   and every part is then read by its own settings alone. The same object
+ *   for as long as the page is up: a part's `tick` is called when it moves
  * @property {object|null} sample  what a sampled run of the app made of each
  *   series, or null: `ready` (it is a sample at the controls as they stand),
  *   `iterations`, `t`, `curve(label, which)` on `t` -- `which` a key of
@@ -201,9 +207,29 @@ function commonUnit(outputs, indices) {
 	return units.size === 1 ? [...units][0] : '';
 }
 
+/** The time on show, where the part's page has one and there is a run; else null. */
+function shownTime(ctx) {
+	const clock = ctx?.clock;
+	return clock && clock.k >= 0 ? clock.time : null;
+}
+
+/**
+ * The time a part that reads one number at a time reads it at: the time its
+ * settings give, or the time on show -- and the end of the run where its page
+ * has no Time slider to say another, which its problem says in the designer.
+ */
+function readAt(c, ctx) {
+	if (c.statistic !== 'now') return c.at;
+	const t = ctx.results?.t;
+	return shownTime(ctx) ?? (t?.length ? t[t.length - 1] : null);
+}
+
 /** What a statistic is called on a caption: `peak`, `at 1000 year`. */
-function statCaption(c, timeUnit) {
-	if (c.statistic === 'at') return `at ${fmtNumber(c.at)} ${timeUnit}`;
+function statCaption(c, ctx) {
+	if (c.statistic === 'at' || c.statistic === 'now') {
+		const at = readAt(c, ctx);
+		return at == null ? '' : `at ${fmtNumber(at)} ${ctx.timeUnit}`;
+	}
 	return STATISTICS[c.statistic]?.toLowerCase() ?? '';
 }
 
@@ -419,6 +445,53 @@ function button(c, ctx) {
 	return { node: frame(c, ctx, null, b), update: () => {} };
 }
 
+/**
+ * The time on show, and the hand on it: a button that plays the run, a
+ * slider over its output times by their order, and the time in words. The
+ * slider of a page: what follows it is said under `clock` in `AppContext`.
+ */
+function timePart(c, ctx) {
+	const name = c.label || 'Time';
+	const play = el('button', { type: 'button', className: 'ghost app-time-play' });
+	const range = el('input', {
+		type: 'range', min: '0', max: '0', step: '1', value: '0', className: 'app-range app-time-range', 'aria-label': name,
+	});
+	// No live region: a run being played would be read out eleven times a second.
+	const when = el('span', { className: 'app-time-when' });
+	const node = frame(c, ctx,
+		el('span', { className: 'app-part-row' }, el('span', { className: 'app-part-label' }, name), when),
+		el('div', { className: 'app-time-row' }, play, range));
+	const show = (next) => {
+		ctx = next ?? ctx;
+		const clock = ctx.clock;
+		const ready = !!clock && clock.k >= 0;
+		const last = ready ? clock.times - 1 : 0;
+		range.disabled = !ctx.live || !ready || last < 1;
+		play.disabled = range.disabled;
+		if (range.max !== String(last)) range.max = String(last);
+		const at = String(ready ? clock.k : 0);
+		if (range.value !== at) range.value = at;
+		range.style.setProperty('--fill', `${last ? (100 * Number(at)) / last : 0}%`);
+		const said = ready ? `${fmtNumber(clock.time)} ${ctx.timeUnit}` : (ctx.results ? '' : 'after a run');
+		if (when.textContent !== said) when.textContent = said;
+		if (ready) range.setAttribute('aria-valuetext', said);
+		else range.removeAttribute('aria-valuetext');
+		const on = ready && clock.playing;
+		play.textContent = on ? '❚❚' : '▶';
+		// Named for a screen reader, and with no tooltip: what the part does is in the designer's (i).
+		play.setAttribute('aria-label', on ? 'Pause' : 'Play');
+		node.classList.toggle('is-waiting', !ready);
+	};
+	range.addEventListener('input', () => {
+		ctx.clock?.set(Number(range.value));
+		// Where the page had nothing to tell, the slider still says where it is.
+		show();
+	});
+	play.addEventListener('click', () => ctx.clock?.play());
+	show();
+	return { node, update: show, tick: () => show() };
+}
+
 // --- outputs ---------------------------------------------------------------------------
 
 /** What an output says in place of a picture it has nothing to draw with. */
@@ -435,6 +508,9 @@ function chartPart(c, ctx) {
 	const node = frame(c, ctx, heading, el('div', { className: 'app-chart-body' }, host, empty), note, legend);
 	const chart = new TimeChart(host);
 	chart.setDragPans(false);
+	// A click on the plot, where the page has a time on show, takes it there.
+	chart.onPick = (k) => { if (ctx.live) ctx.clock?.set(k); };
+	const mark = () => chart.setMark(ctx.clock && ctx.clock.k >= 0 ? ctx.clock.k : null);
 	const draw = (next) => {
 		ctx = next ?? ctx;
 		const r = ctx.results;
@@ -475,6 +551,7 @@ function chartPart(c, ctx) {
 		}
 		chart.setScales({ xLog: c.x_scale === 'log', yLog: c.y_scale === 'log' });
 		chart.setData(r.t, series.slice(0, MAX_SERIES), { xLabel: `Time (${ctx.timeUnit})`, yLabel: commonUnit(r.outputs, idx) });
+		mark();
 		legend.hidden = !c.legend || series.length < 2;
 		if (!legend.hidden) {
 			series.forEach((s, k) => {
@@ -490,7 +567,7 @@ function chartPart(c, ctx) {
 		if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => chart.draw());
 	};
 	draw();
-	return { node, update: draw, destroy: () => chart.destroy(), redraw: () => chart.draw() };
+	return { node, update: draw, tick: mark, destroy: () => chart.destroy(), redraw: () => chart.draw() };
 }
 
 /**
@@ -513,8 +590,11 @@ function curveOf(c, ctx, i) {
 /** The one number a value, a gauge or a bar reads off series `i`, or NaN. */
 function oneNumber(c, ctx, i) {
 	const cur = curveOf(c, ctx, i);
-	return cur ? statistic(cur.t, cur.values, c.statistic, c.at) : NaN;
+	return cur ? statistic(cur.t, cur.values, c.statistic, readAt(c, ctx)) : NaN;
 }
+
+/** A part that reads one number is read again when the time on show moves, where that is the time it reads at. */
+const tickOf = (c, draw) => () => { if (c.statistic === 'now') draw(); };
 
 /** Which curve a part reads, as a caption says it: nothing for the run itself. */
 function curveCaption(c, ctx) {
@@ -559,7 +639,7 @@ function valuePart(c, ctx) {
 			const when = statistic(cur.t, cur.values, 'max_time');
 			if (Number.isFinite(when)) parts.push(`at ${fmtNumber(when)} ${ctx.timeUnit}`);
 		} else if (c.statistic !== 'max_time') {
-			parts.push(statCaption(c, ctx.timeUnit));
+			parts.push(statCaption(c, ctx));
 		}
 		const which = curveCaption(c, ctx);
 		if (which) parts.push(which);
@@ -571,7 +651,7 @@ function valuePart(c, ctx) {
 		caption.textContent = parts.join(' · ');
 	};
 	draw();
-	return { node, update: draw };
+	return { node, update: draw, tick: tickOf(c, draw) };
 }
 
 /** A round number at or above `v`: 1, 2 or 5 times a power of ten. */
@@ -673,11 +753,11 @@ function gauge(c, ctx) {
 		pic.setAttribute('aria-label', o ? `${o.label}: ${fmtNumber(v)} ${c.statistic === 'max_time' ? ctx.timeUnit : o.unit ?? ''}` : 'No value yet');
 		const unit = c.statistic === 'max_time' ? ctx.timeUnit : o?.unit;
 		caption.textContent = o
-			? [unit, statCaption(c, ctx.timeUnit), curveCaption(c, ctx), c.limit != null ? `limit ${fmtNumber(c.limit)}` : null].filter(Boolean).join(' · ')
+			? [unit, statCaption(c, ctx), curveCaption(c, ctx), c.limit != null ? `limit ${fmtNumber(c.limit)}` : null].filter(Boolean).join(' · ')
 			: (r ? 'Nothing to show.' : 'Appears once the model has run.');
 	};
 	draw();
-	return { node, update: draw };
+	return { node, update: draw, tick: tickOf(c, draw) };
 }
 
 function bars(c, ctx) {
@@ -724,21 +804,64 @@ function bars(c, ctx) {
 				el('span', { className: 'app-bar-value' }, fmtNumber(row.v, 3))));
 		}
 		const unit = c.statistic === 'max_time' ? ctx.timeUnit : commonUnit(r.outputs, idx);
-		foot.textContent = [unit, c.statistic === 'at' ? statCaption(c, ctx.timeUnit) : null,
+		foot.textContent = [unit, c.statistic === 'at' || c.statistic === 'now' ? statCaption(c, ctx) : null,
 			curveCaption(c, ctx), c.scale === 'log' ? 'logarithmic' : null].filter(Boolean).join(' · ');
 	};
 	draw();
-	return { node, update: draw };
+	return { node, update: draw, tick: tickOf(c, draw) };
 }
 
 function table(c, ctx) {
 	const wrap = el('div', { className: 'app-table-wrap' });
 	const node = frame(c, ctx, outputHeading(c, ctx, c.series?.length ? c.series.map(seriesLabel).join(', ') : ''), wrap);
+	/** What is drawn: the table's own times, its columns, the body they are rows of, and the row of the time on show. */
+	let drawn = null;
+	const rowAt = (time, cols) => el('tr', {},
+		el('th', { scope: 'row' }, fmtNumber(time)),
+		...cols.map((col) => el('td', {}, col ? fmtNumber(valueAt(col.t, col.values, time), 4) : '—')));
+	/**
+	 * The time on show, among the rows: the row at it marked, or a row put
+	 * in for it (`tableRows`). The table's own rows stay as they are, so a
+	 * step of the time is one row changed, however long the table.
+	 */
+	const mark = (follow = false) => {
+		if (!drawn) return;
+		const { times, cols, body } = drawn;
+		if (drawn.now) {
+			if (drawn.put) drawn.now.remove();
+			else {
+				drawn.now.classList.remove('is-now');
+				drawn.now.removeAttribute('aria-current');
+			}
+			drawn.now = null;
+		}
+		const rows = tableRows(times, shownTime(ctx));
+		const at = rows.findIndex((row) => row.now);
+		if (at < 0) return;
+		drawn.put = rows.length > times.length;
+		if (drawn.put) {
+			drawn.now = rowAt(rows[at].time, cols);
+			body.insertBefore(drawn.now, body.children[at] ?? null);
+		} else drawn.now = body.children[at];
+		drawn.now.classList.add('is-now');
+		drawn.now.setAttribute('aria-current', 'true');
+		if (follow) inSight();
+	};
+	/** The row of the time on show, kept in sight in the table's own box, which scrolls: never by scrolling the page. */
+	const inSight = () => {
+		if (!drawn?.now || !wrap.isConnected) return;
+		const box = wrap.getBoundingClientRect();
+		const row = drawn.now.getBoundingClientRect();
+		const head = drawn.body.parentNode.tHead?.getBoundingClientRect().height ?? 0;
+		if (row.top < box.top + head) wrap.scrollTop -= box.top + head - row.top;
+		else if (row.bottom > box.bottom) wrap.scrollTop += row.bottom - box.bottom;
+	};
 	const draw = (next) => {
 		ctx = next ?? ctx;
 		const r = ctx.results;
 		const idx = seriesOf(c, r);
 		wrap.replaceChildren();
+		drawn = null;
 		if (!idx.length) { wrap.append(waiting(ctx)); return; }
 		const times = c.times?.length ? c.times : tableTimes(r.t, c.rows);
 		// Each column the curve the table reads, on its own times; none where
@@ -752,17 +875,18 @@ function table(c, ctx) {
 			...idx.map((i, k) => el('th', { scope: 'col', title: r.outputs[i].label }, labels[k],
 				r.outputs[i].unit ? el('span', { className: 'app-unit' }, ` ${r.outputs[i].unit}`) : null)))));
 		const body = el('tbody');
-		for (const time of times) {
-			body.append(el('tr', {},
-				el('th', { scope: 'row' }, fmtNumber(time)),
-				...cols.map((col) => el('td', {}, col ? fmtNumber(valueAt(col.t, col.values, time), 4) : '—'))));
-		}
+		for (const time of times) body.append(rowAt(time, cols));
 		t.append(body);
 		wrap.append(t);
 		if (which) wrap.append(el('p', { className: 'app-value-caption app-table-note' }, which));
+		drawn = { times, cols, body, now: null, put: false };
+		mark();
+		// A table drawn again starts at its head, and the first time it is drawn it is on no page yet.
+		if (wrap.isConnected) inSight();
+		else requestAnimationFrame(inSight);
 	};
 	draw();
-	return { node, update: draw };
+	return { node, update: draw, tick: () => mark(true) };
 }
 
 function text(c, ctx) {
@@ -805,6 +929,7 @@ function containerWidget(node, kids) {
 	return {
 		node,
 		update: (next) => { for (const k of kids()) k.update?.(next); },
+		tick: () => { for (const k of kids()) k.tick?.(); },
 		destroy: () => { for (const k of kids()) k.destroy?.(); },
 		redraw: () => { for (const k of kids()) k.redraw?.(); },
 	};
@@ -878,10 +1003,13 @@ function scenePart(c, ctx) {
 			results: ctx.results,
 			timeUnit: ctx.timeUnit,
 			name: c.title || c.scene,
+			// The time of its page, where the page has one: the picture is at
+			// it, and its own slider is put away.
+			clock: ctx.clock ?? null,
 		});
 	};
 	draw();
-	return { node, update: draw, destroy: () => view.destroy(), redraw: () => view.redraw() };
+	return { node, update: draw, tick: () => view.tick(), destroy: () => view.destroy(), redraw: () => view.redraw() };
 }
 
 function image(c, ctx) {
@@ -895,7 +1023,7 @@ function image(c, ctx) {
 }
 
 const BUILDERS = {
-	slider, number: numberField, dropdown, radio, switch: toggle, button,
+	slider, number: numberField, dropdown, radio, switch: toggle, button, time: timePart,
 	chart: chartPart, value: valuePart, gauge, bars, table, scene: scenePart,
 	panel: panelPart, tabs: tabsPart, text, image,
 };
@@ -905,7 +1033,8 @@ const BUILDERS = {
  *
  * @param {object} c  the component, as ../domain/apps.js reads it
  * @param {AppContext} ctx
- * @returns {{node: HTMLElement, update: (ctx?: AppContext) => void, destroy?: () => void, redraw?: () => void}}
+ * @returns {{node: HTMLElement, update: (ctx?: AppContext) => void, tick?: () => void, destroy?: () => void, redraw?: () => void}}
+ *   `tick` where the part follows the time on show: called when that moves
  */
 export function buildComponent(c, ctx) {
 	const make = BUILDERS[c.type];
