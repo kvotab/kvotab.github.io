@@ -66,6 +66,7 @@ exercise `domain/` and `sim/` directly, which is why they can be plain Node.
 | `src/domain/apps.js`, `src/domain/appinputs.js` | An app on the model: its data, grid and edits, and what its controls set and its results read. See *Apps on a model* |
 | `src/domain/scenes.js`, `src/domain/scenegeom.js`, `src/domain/scenevalues.js` | A scene of the model: forms placed in space, what a view shows of them, and what each shows of a run. See *Scenes* |
 | `src/ui/scenepaint.js`, `src/ui/sceneview.js`, `src/ui/sceneeditor.js` | A scene painted, on a canvas or as SVG; with a run on it, as the app's Scene part; and drawn, in the App designer. See *Scenes* |
+| `src/sim/sceneflows.js`, `src/ui/scenearrows.js` | What the run carries between a scene's shapes, and the arrows drawn of it. See *Scenes* |
 | `src/domain/wastepackage.js` | Packages that fail, a waste form that degrades, an instant release |
 | `src/domain/disruption.js` | Timed and Poisson events with consequences |
 | `src/domain/derived.js` | Quantities worked out from a finished curve, and reporting periods |
@@ -9597,7 +9598,7 @@ A scene is the model drawn as what it stands for: forms placed in space, each
 showing some of the model's series, coloured by a run and moved through its
 output times by a slider (GUIDE.md, *Scenes*). It is kept in the model file
 under `scenes`, drawn on a tab of the App designer, and shown by the app's
-Scene part. Fourteen files, a module of the Python package, and a little in
+Scene part. Sixteen files, a module of the Python package, and a little in
 the app's own files:
 
 | File | What it is |
@@ -9611,6 +9612,8 @@ the app's own files:
 | `src/ui/scene3d.js` | The renderer: a scene's surfaces through the graphics card (WebGL 2), and which shape is seen where |
 | `src/ui/scenespace.js` | A picture in three dimensions as a view holds one, and what a drag, the wheel and a key make of where it is seen from |
 | `src/ui/sceneview.js` | The picture with a run on it and the strip under it, which is what a Scene part is |
+| `src/sim/sceneflows.js` | What the model's transfers carry between the shapes over a run, read where the run is held |
+| `src/ui/scenearrows.js` | That as arrows: which there are, where each goes on a picture, how wide, and their key |
 | `src/domain/scenecells.js` | A scene as the cells that fill its shapes, for a program that draws solids itself |
 | `src/io/scenefiles.js` | A run on those cells as the files ParaView and Tecplot open |
 | `src/io/gif.js` | Pictures one after another as an animated GIF |
@@ -10049,7 +10052,89 @@ picture of the section, 201 pictures of 1,818 by 826 dots, in 7.4 s and
 ParaView in 0.2 s, 400 grids of 27 cells each, 655 kB packed; the file for
 Tecplot in less than a tenth of a second, 611 kB.
 
-**Not done.** A picture is at one scale both ways, so a section two
+**Arrows between the shapes.** A Scene part set to draw them (`arrows`, one
+of `SCENE_ARROWS`: none, net, each) asks the page what the run carries between
+its shapes (`r.flows(shapes, nuclide, user)` in `appResults`), and the page
+asks where the run is held: `sceneFlows` (sim/sceneflows.js) in the worker, by
+a message of its own (`scene-flows`, answered with the series transferred, not
+copied), or in the page's thread for a run that is there (`r.local`). It is
+the account's arithmetic (sim/flows.js: the algebra evaluated at each output
+time, `locator`, `positions`) over the transfers, the sources and the
+releases, with each element's two ends looked for among the shapes as
+`matchSeries` matches an app's series: by block, and at each index a shape
+names, along the dimension that names it. An element from what one shape shows
+to what another shows is that pair's, booked to every such pair, so two
+shapes that show one block both have its arrows; one with a single end shown
+leaves or enters the scene, and names the block or the source at its other
+end (`OUTSIDE` for out of the model); one within a shape is none. A release no
+transfer carries -- a set of waste packages', a far-field path's -- leaves the
+model from the shape that shows it. Decay and ingrowth move nothing from one
+place to another and are not there. An arrow that never carries anything is
+left out, and so is a transfer that never does from the names on an arrow,
+and a unit only such are counted in. What an end holds is counted in as the
+run's outputs count it -- the rule of `describeEntry` (sim/runner.js): what
+its block states, at every index, and where it states none the unit of the
+material at the index -- and so as the shapes say it: in mol where the blocks
+state mol, though the model's decay unit is Bq. A series an arrow, of one
+nuclide or all of them added up; `FLOWS_MOST` (32 million numbers) refuses a
+reading before any series is made.
+
+*One store of readings.* A profile's reading and this one go through one store
+in app.js (`READINGS`, `readingOf`, `askReading`, `acceptReading`): a reading a
+question -- its kind and the question as JSON -- shared by the parts that ask
+it, let go of when the last of them asks for another, kept with the run it is
+of, and with `done`, a promise a saving waits on: a moving picture begins only
+once its arrows are there, so that every picture of it has them.
+
+*Which arrows there are* (ui/scenearrows.js, `arrowRoutes`) is the run's: one
+each way, or one a pair for the net flux, reckoned from the shape first in the
+scene, so that it keeps its key while the flux turns and is drawn the other
+way round while it is less than nothing; what leaves a shape's edge and what
+enters it, one arrow reckoned outwards. *Where each goes* (`placeRoutes`) is
+the picture's, kept while the picture stands (`arrowPlaces`, by what the
+picture is and which arrows there are), and asked of the `seen(x, y)` a
+picture gives of each shape -- the flat painter's `seenOnPicture`, the
+renderer's read-back through `SpacePicture.parts` -- so the same code places
+arrows on both. Shapes that meet along the straight line between where each
+is seen are joined by a short arrow across the middle of the edge they share
+(`middleOf`, followed along it), square to whichever of the two shapes' edges
+is straighter there (`across`: of 32 points round it, how many a straight edge
+would put on the wrong side), which is why a well sunk in a corner of the soil
+is entered square through its own side and not slantwise across the corner.
+Shapes apart are joined by a quadratic bow to the right, its pull 0.24 of
+the distance off the line, from where it leaves the one to where it reaches
+the other, found by bisection along it. One each way is set to its right only
+once it is placed: set aside first, the line from a shape to one inside it can
+miss the one it starts from, and was dropped as hidden. What leaves the scene
+goes through an edge with nothing beyond it, straight and facing away from the
+middle of what the shapes fill, out of 32 ways tried; from a shape with others
+all round it, across as little of them as it can, to where nothing is; and it
+is kept on the picture at its longest (`keptInside`). *How wide* is the
+time's: `widthOf`, from 1.5 pixels to 10 on the part's own scale up to the
+most any arrow carries at any time; nothing now, or no number, is no arrow.
+The arrows at a time (`arrowsAt`: the widths, a net arrow turned while it
+carries the other way, the thinnest first and the one pointed at last), the
+count of those that cannot be drawn (`hiddenOf`), what words keep clear of
+(`keptClear`) and what the strip says of an arrow (`arrowText`) are worked
+out there too, out of the view, which keeps what is on screen and asks.
+
+*Painted* (`paintArrows`) each as one outline in the ink of the text, edged in
+the ground, after the shapes and their outlines and before their words: on a
+flat picture by `paintScene` and over one in three dimensions by `paintOver`,
+so a picture saved has them; the one pointed at in the colour of a choice.
+Names keep clear of where any arrow is drawn at its widest (`avoid` in
+`placeWords`), so they do not move as the time does, and go over an arrow
+only where their shape has no other room. The key (`arrowKeyOf`) takes its
+place at the foot (`footOf`): the keys from the right, the colours' first,
+and the scale bar on the lowest row with room. While a picture in three
+dimensions is being turned, its arrows and its words wait for it to stand
+still, since both are asked of the shapes it shows, which are read back only
+then.
+
+**Not done.** An arrow is what moves at the time on show: nothing draws what
+has moved over the whole run, and nothing splits what a shape holds by where
+it came from. An arrow is placed on the picture, not in the scene, and goes
+nowhere a shape is not seen. A picture is at one scale both ways, so a section two
 kilometres long and fifty metres deep is a line: there is no vertical
 exaggeration. A shape wholly behind another in a view is chosen from the list
 or through a cut. A shape shows blocks, and not what a sub-system or a group
@@ -10128,6 +10213,56 @@ twenty pixels lower than the one on screen, under its caption, so
 `savePicture` and `saveRun` draw the screen's again when they are done --
 without that the pointer finds, close under a shape's upper edge, the shape
 above it.
+
+test/sceneflows.js is the reading and the arrows made of it (*scene arrows:
+…*, 22 tests): each move's rate against what the run itself reports -- a
+transfer's coefficient times its donor, an absolute flux, a source by nuclide
+and zone, what goes into a far-field path and its release, a set of waste
+packages' release carried on or leaving the model, of a nuclide past the
+first and of two sets -- what a shape that shows a block at some of its
+indices is reached by, what stays within a shape, two shapes of one block,
+the far end of what leaves, the unit -- a nuclide's as the outputs count it
+--, a time the model gives no number at, and the limit; the arrows one each
+way and net, reckoned from the shape first in the scene; the widths on the
+part's scale; where a shape is seen, a sliver included; the arrow across
+where two shapes meet, square to the straighter edge -- a well sunk in a
+corner of the soil -- the bow between shapes apart, what leaves through a
+free edge, and not past a wall however thin, and what leaves from among
+others; the line and the outline; the arrows at a time and what the strip
+says of each; the painting on a canvas and as SVG, and over a picture in
+three dimensions; the foot with its two keys; the names kept clear; and the
+wiring. resources/tests/site/test-chrome-kompartment-scene-arrows.py is the
+page (33 checks), on the bundled biosphere model and on three boxes written
+in the test: the designer's row, the arrows found as a person finds them --
+by the ink of the page's text, then pointed at -- each against a run of the
+test's own, the picture saved as SVG measured arrow by arrow, the question
+held back on its way to the worker, a moving picture waiting for its arrows,
+another nuclide's arrows coming while the app's spread is held on its way to
+the worker -- an answer about the run on show, not the one going -- a view
+from above where two cannot be drawn, the page's Time slider, between boxes
+that touch the net flux turning round and one each way, and of two nuclides
+on the boxes the one that goes further chosen where its reading is already
+held, its arrow placed anew; the 3D one finds them over a picture the
+graphics card draws, and the one inside the rock not drawn. Of 115 deliberate
+breaks of the reading, the arrows, the painters, the view and the part's
+data, every one fails one of these tests but a head a little narrower, which
+is the look and not a fault; 26 breaks of the page each fail the page's.
+The first draft let 27 of 105 through. Twelve were the view's widths and
+words, worked out in the view and so out of reach of the tests in Node: they
+are worked out in ui/scenearrows.js now (`arrowsAt`, `hiddenOf`, `keptClear`,
+`arrowText`) and tested there. Two were code that changed nothing -- a guard
+on an end that no end could fail, and a shape kept out of what lies beyond
+its own edge, where it never is -- and are gone. The rest were cases no test
+had: a time with no number, a source by nuclide and zone, a release of a
+nuclide past the first, the states of a set of waste packages; a sliver found
+at its first point and not its middle, a wall too thin to be seen past, a bow
+each way not set aside, a short arrow with less shaft than head, a head
+longer than its arrow, the ends of a line and of a box measured past them,
+and the arrows over a picture in three dimensions. The page's breaks found
+two more: an answer about the run on show while another run goes, and the
+arrows placed for the last nuclide kept for one that goes elsewhere; and the
+model written for the second found the arrows counted in the decay unit where
+the blocks state another, as the shapes beside them were not.
 
 ## Faults found by building
 

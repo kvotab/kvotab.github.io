@@ -69,7 +69,7 @@ export function positions(space, dims, off) {
  * `stateOffsetExpr`, evaluated rather than written as code. Null where the
  * projection cannot be made.
  */
-function locator(space, sourceDims, entry, owner) {
+export function locator(space, sourceDims, entry, owner) {
 	if (!entry) return null;
 	if (!entry.dims.length) return () => entry.base;
 	let terms;

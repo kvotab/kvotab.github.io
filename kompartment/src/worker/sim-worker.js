@@ -46,6 +46,7 @@ import { calibrate, calibrationPrecision, variablesOf } from '../sim/calibrate.j
 import { checkRun } from '../sim/checkrun.js';
 import { flowAccount, heldAndCarried } from '../sim/flows.js';
 import { chainProfile } from '../sim/profiles.js';
+import { sceneFlows } from '../sim/sceneflows.js';
 import { runSensitivity, elasticity } from '../sim/localsens.js';
 import { checkJacobian, jacobianPattern } from '../sim/jaccheck.js';
 import { isScipySolver, loadScipy, scipyReady } from '../ode/scipy.js';
@@ -2230,6 +2231,24 @@ self.onmessage = async (ev) => {
 			self.postMessage({ type: 'profile', id: msg.id, key: msg.key, ok: true, profile }, buffers);
 		} catch (e) {
 			self.postMessage({ type: 'profile', id: msg.id, key: msg.key, ok: false, message: e.message ?? String(e) });
+		}
+		return;
+	}
+
+	// What moves between the shapes of a scene: for one nuclide, or all of
+	// them, what the model's transfers carry from what one shape shows to what
+	// another does, at each output time of the run this worker holds. See
+	// ../sim/sceneflows.js. For the run on show and no other, as `profile` is.
+	if (msg.type === 'scene-flows') {
+		try {
+			if (!last || last.id !== msg.id) throw new Error('The run on show is no longer held here: run it again.');
+			const held = await materialize(last);
+			const flows = sceneFlows(held, { shapes: msg.shapes ?? [], nuclide: msg.nuclide ?? null });
+			// Handed over, not copied: an arrow a pair of shapes at every output time.
+			const buffers = flows.arrows.map((a) => a.series.buffer);
+			self.postMessage({ type: 'scene-flows', id: msg.id, key: msg.key, ok: true, flows }, buffers);
+		} catch (e) {
+			self.postMessage({ type: 'scene-flows', id: msg.id, key: msg.key, ok: false, message: e.message ?? String(e) });
 		}
 		return;
 	}

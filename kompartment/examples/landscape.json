@@ -645,7 +645,8 @@
             "nuclide": "",
             "at": null,
             "labels": true,
-            "key": true
+            "key": true,
+            "arrows": "net"
           },
           {
             "id": "c2",

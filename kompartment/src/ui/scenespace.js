@@ -269,15 +269,27 @@ export class SpacePicture {
 	}
 
 	/**
+	 * What the picture last painted shows of each shape, as a flat picture
+	 * says it (`seenOnPicture` in ./scenepaint.js): for placing words on the
+	 * shapes, and arrows between them. Empty where nothing could be read.
+	 */
+	parts() {
+		const seen = this.seeing();
+		if (!seen || !this.camera) return [];
+		return seenParts(seen, this.shapes);
+	}
+
+	/**
 	 * Where each shape's words go on the picture last painted: where the
 	 * shape is seen, as on a flat picture (`placeWords` in ./scenepaint.js).
 	 *
+	 * @param {(box: number[]) => boolean} [avoid]  as `placeWords` takes it
 	 * @returns {Map<string, {x: number, y: number, lines: number}>}
 	 */
-	places(ctx, wordsOf, font) {
-		const seen = this.seeing();
-		if (!seen || !this.camera) return new Map();
-		return placeWords(ctx, seenParts(seen, this.shapes), wordsOf, font);
+	places(ctx, wordsOf, font, avoid = null) {
+		const parts = this.parts();
+		if (!parts.length) return new Map();
+		return placeWords(ctx, parts, wordsOf, font, avoid);
 	}
 
 	/** Which way east, north and up point on the picture last painted, for its foot. */

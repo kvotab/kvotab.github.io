@@ -49330,6 +49330,12 @@ for (const [name, fn] of (await import('./scenefiles.js')).TESTS) test(name, fn)
 section('profiles');
 for (const [name, fn] of (await import('./profiles.js')).TESTS) test(name, fn);
 
+// Arrows on a scene -- what the run carries between the shapes, read where it
+// is held, the arrows made of it and where each goes on a picture, and the
+// arrows and their key as painted -- in a file of their own as well.
+section('scene arrows');
+for (const [name, fn] of (await import('./sceneflows.js')).TESTS) test(name, fn);
+
 // =========================================================================
 await Promise.all(pending);
 

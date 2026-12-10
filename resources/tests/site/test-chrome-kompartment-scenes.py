@@ -732,6 +732,8 @@ async def main():
                     fx, fy = i / 30, j / 20
                     await mouse('mouseMoved', x + fx * w, y + fy * h)
                     said = await ev(VIEW + ".querySelector('.scene-readout').textContent")
+                    if ' → ' in said:
+                        continue    # an arrow over the shapes: what moves between them
                     if ':' in said:
                         spots.setdefault(said.split(':')[0], []).append([fx, fy])
                         says[said.split(':')[0]] = said

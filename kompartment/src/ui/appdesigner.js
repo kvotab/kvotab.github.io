@@ -1627,6 +1627,8 @@ function scenePartRows(c) {
 	out.push(row('Colours', choice('per', [['amount', 'what each shape holds'], ['volume', 'that per m³ of the shape']], c.per,
 		(v) => patch(c, { per: v })), info('scene-colours')));
 	out.push(row('Scale', choice('scale', PICTURE_SCALES.map((s) => [s.id, s.label]), c.scale, (v) => patch(c, { scale: v }))));
+	out.push(row('Arrows', choice('arrows', [['none', 'none'], ['net', 'the net flux between shapes'], ['each', 'one each way']], c.arrows,
+		(v) => patch(c, { arrows: v })), info('scene-arrows')));
 	const outputs = hooks.outputs();
 	const nuclides = scene && outputs ? sceneNuclides(outputs, scene.shapes) : [];
 	if (nuclides.length > 1 || c.nuclide) {
@@ -1644,7 +1646,7 @@ function scenePartRows(c) {
 	}
 	out.push(el('div', { className: 'appd-actions' },
 		tick('labels', c.labels, (v) => patch(c, { labels: v }), 'Names and numbers on the shapes'),
-		tick('key', c.key, (v) => patch(c, { key: v }), 'A key to the colours')));
+		tick('key', c.key, (v) => patch(c, { key: v }), c.arrows === 'none' ? 'A key to the colours' : 'Keys to the colours and the arrows')));
 	return out;
 }
 

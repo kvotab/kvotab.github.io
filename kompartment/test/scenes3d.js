@@ -932,8 +932,9 @@ test('the 3D picture of a part: turned by hand, the wheel the page’s until it 
 		&& /if \(kind === 'svg'\) throw new Error\('A picture in three dimensions is saved as PNG or JPEG\.'\);/.test(view)
 		&& /if \(!SpacePicture\.drawing\(\)\) throw new Error\(spaceTrouble\(\)\);/.test(view));
 	assert(/paintNote\(ctx, w, h, spaceTrouble\(\), c\);/.test(view), 'why there is no picture is not said in its place');
-	// The words are left off while it is turned, and the shape under the pointer is asked of a picture that stands still.
-	assert(/if \(cfg\.labels && !\(this\.gesture\?\.moved \|\| this\.moving\)\)/.test(view) && /if \(this\.moving \|\| !this\.space\?\.camera\) return;/.test(view));
+	// The words and the arrows are left off while it is turned, and the shape under the pointer is asked of a picture that stands still.
+	assert(/const still = !\(this\.gesture\?\.moved \|\| this\.moving\);\n\t\tif \(still\) \{\n\t\t\tconst placed = /.test(view)
+		&& /if \(this\.moving \|\| !this\.space\?\.camera\) return;/.test(view));
 	// The strip's line of words keeps its height, so that pointing at a shape does not resize the picture.
 	const readout = /\.scene-readout \{([^}]*)\}/.exec(css)?.[1] ?? '';
 	assert(/min-height: 16px;/.test(readout) && /line-height: 16px;/.test(readout), 'the readout line comes and goes with the pointer');

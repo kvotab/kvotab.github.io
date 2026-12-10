@@ -19,6 +19,7 @@
 import { VIEWS, pointInRings, labelSpot } from '../domain/scenegeom.js';
 import { SCENE_COLOURS } from '../domain/scenes.js';
 import { tintAt, rampOf, amountText } from './holdings.js';
+import { paintArrows, arrowKeyOf, paintArrowKey } from './scenearrows.js';
 import { tokensOf } from './canvasparts.js';
 import { fmtTime as fmtNumber } from './summary.js';
 
@@ -162,11 +163,27 @@ export function shapeAt(items, X, Y) {
  * @param {object[]} items
  * @param {object} port  a `viewport`
  * @param {(shape: object) => {name: string, valued: boolean}} wordsOf
+ * @param {string} font
+ * @param {(box: number[]) => boolean} [avoid]  whether words in a box,
+ *   `[left, top, right, bottom]` in pixels, would be on something else drawn
+ *   over the shapes -- an arrow -- and so go elsewhere: over it only where
+ *   the shape has no other place for them
  * @returns {Map<string, {x: number, y: number, lines: number}>} by shape id,
  *   in pixels; `lines` 2 where there is room for a value under the name
  */
-export function placeLabels(ctx, items, port, wordsOf, font) {
-	return placeWords(ctx, items.map((it) => {
+export function placeLabels(ctx, items, port, wordsOf, font, avoid = null) {
+	return placeWords(ctx, seenOnPicture(items, port), wordsOf, font, avoid);
+}
+
+/**
+ * What a flat picture shows of each shape, in pixels, for placing what goes
+ * on the shapes -- their words, and arrows between them: the box each fills,
+ * where its middle is, and whether it is the shape seen at a point.
+ *
+ * @returns {Array<{shape: object, box: number[], spot: number[]|null, seen: (x: number, y: number) => boolean}>}
+ */
+export function seenOnPicture(items, port) {
+	return items.map((it) => {
 		const spot = labelSpot(it.rings);
 		return {
 			shape: it.shape,
@@ -174,7 +191,7 @@ export function placeLabels(ctx, items, port, wordsOf, font) {
 			spot: spot ? [port.x(spot.x), port.y(spot.y)] : null,
 			seen: (x, y) => shapeAt(items, port.X(x), port.Y(y)) === it,
 		};
-	}), wordsOf, font);
+	});
 }
 
 /**
@@ -186,8 +203,9 @@ export function placeLabels(ctx, items, port, wordsOf, font) {
  *   for each shape the box it fills on the picture, `[left, top, right,
  *   bottom]` in pixels; where its middle is, if that is the place to try
  *   first; and whether it is the shape seen at a point
+ * @param {(box: number[]) => boolean} [avoid]  as `placeLabels` takes it
  */
-export function placeWords(ctx, seen, wordsOf, font) {
+export function placeWords(ctx, seen, wordsOf, font, avoid = null) {
 	const out = new Map();
 	const size = (c) => (c.box[2] - c.box[0]) * (c.box[3] - c.box[1]);
 	const order = seen.map((c, i) => i).sort((a, b) => size(seen[b]) - size(seen[a])).slice(0, MAX_LABELS);
@@ -204,14 +222,15 @@ export function placeWords(ctx, seen, wordsOf, font) {
 		const mx = (c.box[0] + c.box[2]) / 2;
 		const my = (c.box[1] + c.box[3]) / 2;
 		let tries = null;
-		const placed = (lines) => {
+		const placed = (lines, apart = true) => {
 			const tall = lines * 13 + 2;
 			// Whether words centred on a point of the picture are on this shape
 			// and under no other: the middle of their box, its four corners and
 			// the middle of each side -- the corners alone would let a name sit
 			// across the bore of a ring, or across what stands in it.
 			const clear = (x, y) => [[0, 0], [-1, 1], [1, 1], [-1, -1], [1, -1], [0, 1], [0, -1], [-1, 0], [1, 0]]
-				.every(([a, b]) => c.seen(x + (a * wide) / 2, y + (b * tall) / 2));
+				.every(([a, b]) => c.seen(x + (a * wide) / 2, y + (b * tall) / 2))
+				&& !(apart && avoid?.([x - wide / 2, y - tall / 2, x + wide / 2, y + tall / 2]));
 			if (c.spot && clear(c.spot[0], c.spot[1])) return c.spot;
 			if (!tries) {
 				// A grid of places over the shape's box, the nearest its middle first.
@@ -223,12 +242,22 @@ export function placeWords(ctx, seen, wordsOf, font) {
 			}
 			return tries.find(([x, y]) => clear(x, y)) ?? null;
 		};
-		let lines = name && valued && boxH >= 30 ? 2 : 1;
+		const most = name && valued && boxH >= 30 ? 2 : 1;
+		let lines = most;
 		let at = placed(lines);
 		// Where a number does not fit under the name anywhere on the shape, the name goes alone.
 		if (!at && lines === 2) {
 			lines = 1;
 			at = placed(1);
+		}
+		// Where what else is drawn leaves the words no room, they go over it.
+		if (!at && avoid) {
+			lines = most;
+			at = placed(lines, false);
+			if (!at && lines === 2) {
+				lines = 1;
+				at = placed(1, false);
+			}
 		}
 		if (at) out.set(c.shape.id, { x: at[0], y: at[1], lines });
 	}
@@ -256,13 +285,15 @@ const AXES_LEAD = 48;
 
 /**
  * What is at the foot of a picture and how tall it is: the scale bar with
- * the directions on the left and the key on the right, on one row where
- * there is room for both and on two where there is not.
+ * the directions on the left, and on the right the key to the colours and
+ * the key to the arrows' widths -- on one row where there is room for all of
+ * them, and otherwise each a row higher than the last that had none for it.
  *
- * @returns {{height: number, bar: object|null, key: object|null}}
+ * @returns {{height: number, bar: object|null, key: object|null, arrows: object|null, rows: number, at: object}}
+ *   `at` the row of each, counted from the foot, and where along it it begins
  */
 export function footOf(ctx, w, m) {
-	if (!m.bar && !m.key) return { height: 0, bar: null, key: null };
+	if (!m.bar && !m.key && !m.arrowKey) return { height: 0, bar: null, key: null, arrows: null, rows: 0, at: {} };
 	ctx.save();
 	ctx.font = `11px ${m.colours.font}`;
 	let bar = null;
@@ -283,10 +314,30 @@ export function footOf(ctx, w, m) {
 		const ramp = Math.max(40, Math.min(110, w - 2 * PAD - words));
 		key = { low, top, title, ramp, width: words + ramp };
 	}
+	const arrows = m.arrowKey ? arrowKeyOf(ctx, m.arrowKey) : null;
 	ctx.restore();
-	const both = bar && key;
-	const rows = both && bar.width + key.width + 24 > w - 2 * PAD ? 2 : 1;
-	return { height: rows * FOOT_ROW + 4, bar, key, rows };
+	// The keys from the right, the colours' first; the bar on the lowest row with room for it.
+	const room = w - 2 * PAD;
+	const used = [];
+	const at = {};
+	for (const [name, item] of [['key', key], ['arrows', arrows]]) {
+		if (!item) continue;
+		let row = 0;
+		while ((used[row] ?? 0) && used[row] + 16 + item.width > room) row++;
+		const before = used[row] ?? 0;
+		used[row] = before + (before ? 16 : 0) + item.width;
+		at[name] = { row, x: w - PAD - used[row] };
+	}
+	if (bar) {
+		let row = 0;
+		while ((used[row] ?? 0) && used[row] + 24 + bar.width > room) row++;
+		used[row] = (used[row] ?? 0) + bar.width;
+		at.bar = { row, x: PAD };
+	}
+	const rows = Math.max(1, used.length);
+	return {
+		height: rows * FOOT_ROW + 4, bar, key, arrows, rows, at,
+	};
 }
 
 /**
@@ -308,6 +359,10 @@ export function footOf(ctx, w, m) {
  * @param {boolean} [m.bar]  a scale bar, with the directions
  * @param {string} [m.view]  the view, for the directions
  * @param {{scale: object, title: string}|null} [m.key]  the colour key
+ * @param {Array<{outline: number[][], marked?: boolean}>} [m.arrows]  what
+ *   moves between the shapes, as arrows to paint over them (./scenearrows.js)
+ * @param {{scale: object, title: string}|null} [m.arrowKey]  the key to the
+ *   arrows' widths
  * @param {string} [m.caption]  a line over the picture: what it is of
  * @param {number} [m.grid]  a grid's spacing in metres, for a picture being drawn on
  * @param {object} [m.foot]  `footOf`, where it has been worked out already
@@ -367,6 +422,8 @@ export function paintScene(ctx, w, h, m) {
 		}
 	}
 
+	// What moves between the shapes, over them and under their words.
+	paintArrows(ctx, m.arrows, c);
 	paintWords(ctx, m, looks);
 	paintFrame(ctx, w, h, m);
 	ctx.restore();
@@ -407,8 +464,13 @@ function paintFrame(ctx, w, h, m) {
 		ctx.fillText(m.caption, PAD, 8);
 	}
 	const foot = m.foot ?? footOf(ctx, w, m);
-	if (foot.bar) paintBar(ctx, PAD, h - 6 - (foot.rows === 2 ? FOOT_ROW : 0) - FOOT_ROW / 2, foot.bar, m);
-	if (foot.key) paintKey(ctx, w - PAD - foot.key.width, h - 6 - FOOT_ROW / 2, foot.key, m);
+	const rowY = (row) => h - 6 - row * FOOT_ROW - FOOT_ROW / 2;
+	if (foot.bar) paintBar(ctx, foot.at.bar.x, rowY(foot.at.bar.row), foot.bar, m);
+	if (foot.key) paintKey(ctx, foot.at.key.x, rowY(foot.at.key.row), foot.key, m);
+	if (foot.arrows) {
+		ctx.font = `11px ${c.font}`;
+		paintArrowKey(ctx, foot.at.arrows.x, rowY(foot.at.arrows.row), foot.arrows, c);
+	}
 }
 
 /**
@@ -422,6 +484,7 @@ export function paintOver(ctx, w, h, m) {
 	ctx.save();
 	const looks = new Map();
 	if (m.places) for (const it of m.items) if (m.places.has(it.shape.id)) looks.set(it.shape.id, m.look(it.shape));
+	paintArrows(ctx, m.arrows, m.colours);
 	paintWords(ctx, m, looks);
 	paintFrame(ctx, w, h, m);
 	ctx.restore();

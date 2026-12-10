@@ -1066,7 +1066,7 @@ export function timeDependentOf(layout, kind, source, offset) {
  * ones. Asking for one name gave `nuclide: null` for every series of every
  * block indexed by the other, which is what a chart filters on.
  */
-function materialDim(layout, dims) {
+export function materialDim(layout, dims) {
 	const { indexSpace, materialList } = layout;
 	const materialRoot = materialList ? indexSpace.get(materialList).rootName : null;
 	return dims.find((d) => {

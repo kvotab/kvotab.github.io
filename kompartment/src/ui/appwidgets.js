@@ -1004,9 +1004,12 @@ function scenePart(c, ctx) {
 			at: c.at,
 			labels: c.labels,
 			key: c.key,
+			arrows: c.arrows,
 			results: ctx.results,
 			timeUnit: ctx.timeUnit,
 			name: c.title || c.scene,
+			// Whose reading of what moves between the shapes it is: see `readingOf` in ./app.js.
+			user: c.id,
 			// The time of its page, where the page has one: the picture is at
 			// it, and its own slider is put away.
 			clock: ctx.clock ?? null,

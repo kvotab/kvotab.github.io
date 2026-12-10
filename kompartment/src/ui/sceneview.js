@@ -27,6 +27,13 @@
  * the page for as long as it is open (`state`) and written nowhere: the
  * part's settings say where a picture starts.
  *
+ * **What moves between the shapes** is drawn over them as arrows, where the
+ * part asks for it: worked out where the run is held (../sim/sceneflows.js),
+ * asked for once a nuclide, and placed on the picture with its words
+ * (./scenearrows.js). An arrow is as wide as what it carries at the time on
+ * show, on a scale of its own over the whole run, of the kind the colours are
+ * on.
+ *
  * **Saved two ways**, from one menu. The picture as it stands is a picture:
  * SVG, PNG or JPEG. The run is all of its times: a moving picture of what is
  * on show, or the scene itself with every nuclide on it, for ParaView or
@@ -50,8 +57,11 @@ import {
 	ALL_NUCLIDES, sceneNuclides, scenePicks, sceneUnit, sceneValues, playedSteps,
 } from '../domain/scenevalues.js';
 import {
-	sceneColours, washOf, viewport, shapeAt, placeLabels, footOf, paintScene, paintOver, paintNote, lengthText,
+	sceneColours, washOf, viewport, shapeAt, placeLabels, seenOnPicture, footOf, paintScene, paintOver, paintNote, lengthText,
 } from './scenepaint.js';
+import {
+	arrowRoutes, topOf, placeRoutes, arrowAt, arrowsAt, hiddenOf, keptClear, fluxUnit, arrowText,
+} from './scenearrows.js';
 import {
 	SpacePicture, lookAt, lookText, pressOf, draggedLook, wheeledLook, keyedLook, pinchedLook, spaceTrouble,
 } from './scenespace.js';
@@ -154,6 +164,23 @@ export class SceneView {
 		this.told = '';
 		/** The output time a picture to keep is being painted at, while it is. */
 		this.frameK = null;
+		/**
+		 * What moves between the shapes: the page's reading of it (`flows`, with
+		 * `data`, `error` and `pending`), the reading the arrows on show are of
+		 * (`shown`: this one's, or the last while this one is on its way), the
+		 * arrows it makes, where each goes on the picture as it stands, what was
+		 * last painted of them, how many cannot be drawn from here, and the one
+		 * under the pointer.
+		 */
+		this.flows = null;
+		this.shown = null;
+		this.routes = [];
+		this.arrowScale = scaleFor(0);
+		this.arrowPlaces = null;
+		this.arrowsFor = '';
+		this.drawnArrows = [];
+		this.hidden = 0;
+		this.hoverArrow = null;
 		this.again = () => this.draw();
 		this.build();
 	}
@@ -174,7 +201,7 @@ export class SceneView {
 		this.canvas = el('canvas', { className: 'scene-canvas', role: 'img' });
 		this.wrap = el('div', { className: 'scene-wrap' }, this.canvas);
 		this.canvas.addEventListener('pointermove', (ev) => this.moved(ev));
-		this.canvas.addEventListener('pointerleave', () => { if (!this.gesture) this.point(null); });
+		this.canvas.addEventListener('pointerleave', () => { if (!this.gesture) this.point(null, null); });
 		this.canvas.addEventListener('pointerdown', (ev) => this.pressed(ev));
 		this.canvas.addEventListener('pointerup', (ev) => this.released(ev));
 		this.canvas.addEventListener('pointercancel', (ev) => this.released(ev));
@@ -248,7 +275,7 @@ export class SceneView {
 		this.el = el('div', { className: 'scene-view' }, this.wrap, this.bar);
 
 		this.observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
-			this.places = null;
+			this.unplace();
 			this.draw();
 		});
 		this.observer?.observe(this.wrap);
@@ -293,11 +320,11 @@ export class SceneView {
 			}
 			this.items = [];
 			this.frame = null;
-			if (moved) this.places = null;
+			if (moved) this.unplace();
 		} else if (moved) {
 			this.items = pictureOf(cfg.shapes, cfg.view, cfg.cut);
 			this.frame = frameOf(cfg.shapes, cfg.view);
-			this.places = null;
+			this.unplace();
 		}
 		this.canvas.classList.toggle('is-space', spatial);
 		// One that is turned takes the keys, and is reached by them; a flat one is a picture and no more.
@@ -326,8 +353,14 @@ export class SceneView {
 	home() {
 		if (!this.spatial()) return;
 		this.state.look = lookAt(this.cfg.from);
-		this.places = null;
+		this.unplace();
 		this.draw();
+	}
+
+	/** Where the words and the arrows go is worked out again: the picture is not the one they were placed on. */
+	unplace() {
+		this.places = null;
+		this.arrowPlaces = null;
 	}
 
 	/** The look is changing: the words are left off until it has stood still a moment. */
@@ -336,7 +369,7 @@ export class SceneView {
 		clearTimeout(this.settling);
 		this.settling = setTimeout(() => {
 			this.moving = false;
-			this.places = null;
+			this.unplace();
 			this.draw();
 		}, SETTLE_MS);
 		this.draw();
@@ -380,6 +413,7 @@ export class SceneView {
 		if (!g.moved && Math.hypot(dx, dy) < SLOP) return;
 		g.moved = true;
 		this.hover = null;
+		this.hoverArrow = null;
 		this.state.look = draggedLook(g.kind, g.look, g.camera, dx, dy);
 		this.draw();
 	}
@@ -394,7 +428,7 @@ export class SceneView {
 			try { this.canvas.releasePointerCapture(g.pointer); } catch { /* already released */ }
 		}
 		if (g.moved) {
-			this.places = null;
+			this.unplace();
 			this.say();
 			this.draw();
 		}
@@ -434,7 +468,11 @@ export class SceneView {
 		this.unit = '';
 		this.waiting = false;
 		this.scale = scaleFor(0, state.scale ?? cfg?.scale);
-		if (!times) return;
+		if (!times) {
+			// No run: no arrows left over from the last one.
+			this.readFlows();
+			return;
+		}
 		this.nuclides = sceneNuclides(r.outputs, cfg.shapes);
 		const choices = this.nuclides.length > 1 ? [...this.nuclides, ALL_NUCLIDES] : this.nuclides;
 		this.choices = choices;
@@ -448,6 +486,86 @@ export class SceneView {
 		this.waiting = waiting;
 		this.scale = scaleFor(top, state.scale ?? cfg.scale);
 		if (!Number.isInteger(state.k) || state.k < 0 || state.k >= times) state.k = this.startAt();
+		this.readFlows();
+	}
+
+	/**
+	 * What moves between the shapes, for the nuclide on show: asked of the
+	 * page, which has it worked out where the run is held and draws the part
+	 * again when it comes. Nothing where the part draws no arrows.
+	 */
+	readFlows() {
+		const { cfg, state } = this;
+		const r = cfg?.results;
+		const before = this.shown;
+		this.flows = null;
+		this.shown = null;
+		this.routes = [];
+		const mode = cfg?.arrows;
+		if ((mode === 'net' || mode === 'each') && r?.flows && this.times) {
+			const shapes = cfg.shapes.map((s) => ({ id: s.id, series: s.series ?? [] }));
+			this.flows = r.flows(shapes, this.nuclide, cfg.user ?? null);
+			// A reading on its way leaves the arrows of the last one up, as a
+			// profile's does: a control moved on a running app is a new run and so
+			// a new reading, and arrows that went between the two would blink.
+			const data = this.flows?.data ?? (this.flows?.pending ? before : null);
+			if (data) {
+				this.shown = data;
+				this.routes = arrowRoutes(data, mode, cfg.shapes.map((s) => s.id));
+			}
+		}
+		this.arrowScale = scaleFor(topOf(this.routes), state.scale ?? cfg?.scale);
+	}
+
+	/**
+	 * Which arrows there are, in a word, for knowing when they are others:
+	 * other arrows are placed again, and the same ones stay where they are.
+	 */
+	routesSaid() {
+		return `${this.cfg?.arrows ?? ''}|${this.routes.map((r) => r.key).join('\u0000')}`;
+	}
+
+	/** What moves is counted in, per unit of the model's time: `Bq/year`. */
+	flowUnit() {
+		return fluxUnit(this.shown?.unit, this.cfg.timeUnit);
+	}
+
+	/** The key to the arrows' widths, where the part has keys: none where nothing moves (`arrowKeyOf`). */
+	arrowKey() {
+		if (!this.cfg.key) return null;
+		return { scale: this.arrowScale, title: `Flux · ${this.flowUnit()}` };
+	}
+
+	/**
+	 * Where each arrow goes on a picture, from what it shows of each shape:
+	 * placed again only where the picture or the arrows are not the ones they
+	 * were placed for, except for a picture to keep, which is placed on its own.
+	 *
+	 * @param {string} placed  what the picture is, in a word
+	 * @param {() => object[]} partsOf  what it shows of each shape (`seenOnPicture`)
+	 * @param {number[]} bounds  where on it the scene is drawn, `[left, top, right, bottom]`
+	 */
+	arrowsPlaced(placed, partsOf, bounds, print) {
+		if (!this.routes.length) return null;
+		const said = `${placed}|${this.routesSaid()}`;
+		if (!print && this.arrowPlaces && this.arrowsFor === said) return this.arrowPlaces;
+		const parts = partsOf();
+		let box = null;
+		for (const p of parts) {
+			box = box ? [Math.min(box[0], p.box[0]), Math.min(box[1], p.box[1]), Math.max(box[2], p.box[2]), Math.max(box[3], p.box[3])] : [...p.box];
+		}
+		const centre = box ? [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2] : [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2];
+		const lay = placeRoutes(this.routes, new Map(parts.map((p) => [p.shape.id, p])), { centre, bounds, mode: this.cfg.arrows });
+		if (!print) {
+			this.arrowPlaces = lay;
+			this.arrowsFor = said;
+		}
+		return lay;
+	}
+
+	/** The arrows as they are at the time on show (`arrowsAt`), the one pointed at marked on the screen's. */
+	arrowsNow(lay, print) {
+		return arrowsAt(this.routes, lay, this.k, this.arrowScale, print ? null : this.hoverArrow);
 	}
 
 	/** The output time a picture opens at: the one nearest the time its part names, or the first. */
@@ -497,7 +615,16 @@ export class SceneView {
 	say() {
 		let text = '';
 		const shape = this.hover ? this.cfg?.shapes.find((s) => s.id === this.hover) : null;
+		// Said at the time on show, which may have moved since the arrow was drawn.
+		const route = this.hoverArrow ? this.routes.find((r) => r.key === this.hoverArrow) : null;
 		if (this.saving) text = this.saving;
+		else if (route) {
+			text = arrowText(route, this.k, {
+				named: (id) => pictureLabel(this.cfg.shapes.find((s) => s.id === id)) || 'a shape',
+				unit: this.flowUnit(),
+				net: this.cfg.arrows === 'net',
+			});
+		}
 		else if (shape) {
 			const name = pictureLabel(shape) || 'A shape';
 			const v = this.values?.get(shape.id)?.[this.k];
@@ -507,8 +634,13 @@ export class SceneView {
 		} else if (!this.cfg?.results) text = 'Results appear here once the model has run.';
 		else if (!this.values?.size) text = '';
 		else if (this.waiting) text = 'Working out what the shapes hold…';
+		else if (this.flows?.pending) text = 'Working out what moves between the shapes…';
 		else if (this.told) text = this.told;
+		else if (this.flows?.error) text = this.flows.error;
 		else if (this.scale.empty) text = 'Nothing above zero to show.';
+		else if (this.hidden) {
+			text = `${this.hidden} ${this.hidden === 1 ? 'arrow is' : 'arrows are'} not drawn: a shape at one end is hidden from this view.`;
+		}
 		if (this.readout.textContent !== text) this.readout.textContent = text;
 	}
 
@@ -563,22 +695,32 @@ export class SceneView {
 
 	pointAt(ev) {
 		const box = this.canvas.getBoundingClientRect();
+		const x = ev.clientX - box.left;
+		const y = ev.clientY - box.top;
+		// An arrow is over the shapes, and is what is pointed at where there is one.
+		const arrow = arrowAt(this.drawnArrows, x, y);
+		if (arrow) {
+			this.point(null, arrow.key);
+			return;
+		}
 		if (this.spatial()) {
 			// Asked of the picture as it stands: not of one that is still being turned.
 			if (this.moving || !this.space?.camera) return;
-			this.point(this.space.shapeAt(ev.clientX - box.left, ev.clientY - box.top)?.id ?? null);
+			this.point(this.space.shapeAt(x, y)?.id ?? null);
 			return;
 		}
 		if (!this.port) return;
-		const it = shapeAt(this.items, this.port.X(ev.clientX - box.left), this.port.Y(ev.clientY - box.top));
+		const it = shapeAt(this.items, this.port.X(x), this.port.Y(y));
 		this.point(it?.shape.id ?? null);
 	}
 
-	point(id) {
-		if (this.hover === id) return;
+	/** The shape under the pointer, or the arrow: by the shape's id, or by the arrow's key. */
+	point(id, arrow = null) {
+		if (this.hover === id && this.hoverArrow === arrow) return;
 		this.hover = id;
+		this.hoverArrow = arrow;
 		// What was said of a run saved has been read by whoever now points at a shape.
-		if (id) this.told = '';
+		if (id || arrow) this.told = '';
 		this.say();
 		this.draw();
 	}
@@ -595,7 +737,7 @@ export class SceneView {
 	/** The colours are read again: the theme has changed. */
 	redraw() {
 		this.colours = null;
-		this.places = null;
+		this.unplace();
 		this.space?.fresh();
 		this.draw();
 	}
@@ -605,15 +747,23 @@ export class SceneView {
 		const made = freshCanvas(this.canvas, 320, 220);
 		if (!made) return;
 		const { ctx, w, h } = made;
+		const hidden = this.hidden;
 		if (this.spatial()) {
 			this.port = null;
 			this.paintSpace(ctx, w, h, { ratio: window.devicePixelRatio || 1 });
 		} else {
 			const m = this.model(ctx, w, h);
 			this.port = m.port;
+			this.drawnArrows = m.arrows;
+			this.hidden = m.hidden;
 			paintScene(ctx, w, h, m);
 		}
 		this.canvas.setAttribute('aria-label', this.caption());
+		// An arrow pointed at that is no longer drawn is no longer pointed at.
+		if (this.hoverArrow && !this.drawnArrows.some((d) => d.key === this.hoverArrow)) {
+			this.hoverArrow = null;
+			this.say();
+		} else if (hidden !== this.hidden) this.say();
 	}
 
 	/**
@@ -633,7 +783,9 @@ export class SceneView {
 		const room = { head: print ? 20 : 0, foot: 0 };
 		// As on a flat picture: the foot's scale bar is as long as the scale
 		// makes it, and the scale is what the foot leaves room for.
-		const draft = { colours: c, bar: true, axes: true, key, port: space.cameraFor(state.look, w, h, room) };
+		const draft = {
+			colours: c, bar: true, axes: true, key, arrowKey: this.arrowKey(), port: space.cameraFor(state.look, w, h, room),
+		};
 		room.foot = footOf(ctx, w, draft).height;
 		const camera = space.paint(ctx, w, h, {
 			look: state.look, plane: this.plane(), colours: c, fill: (shape) => look(shape).fill,
@@ -645,23 +797,35 @@ export class SceneView {
 			return false;
 		}
 		const foot = footOf(ctx, w, { ...draft, port: camera });
-		// The words are placed for a picture that stands still, and kept while it does.
+		// The words and the arrows are placed for a picture that stands still, and kept while it does.
 		let places = null;
-		if (cfg.labels && !(this.gesture?.moved || this.moving)) {
+		let lay = null;
+		const still = !(this.gesture?.moved || this.moving);
+		if (still) {
 			const placed = `${w}x${h}|${space.standing()}`;
-			if (print) {
-				places = space.places(ctx, this.wordsOf, c.font);
-			} else {
-				if (!this.places || this.placedFor !== placed) {
-					this.places = space.places(ctx, this.wordsOf, c.font);
-					this.placedFor = placed;
+			lay = this.arrowsPlaced(placed, () => space.parts(), [0, room.head, w, h - room.foot], print);
+			if (cfg.labels) {
+				const words = `${placed}|${lay ? this.routesSaid() : ''}`;
+				if (print) {
+					places = space.places(ctx, this.wordsOf, c.font, keptClear(lay));
+				} else {
+					if (!this.places || this.placedFor !== words) {
+						this.places = space.places(ctx, this.wordsOf, c.font, keptClear(lay));
+						this.placedFor = words;
+					}
+					places = this.places;
 				}
-				places = this.places;
 			}
 		}
+		const arrows = this.arrowsNow(lay, print);
+		if (!print) {
+			this.drawnArrows = arrows;
+			// While it is turned the arrows are left off, and nothing is said of the ones that cannot be drawn.
+			this.hidden = still ? hiddenOf(lay) : this.hidden;
+		}
 		paintOver(ctx, w, h, {
-			items: cfg.shapes.map((shape) => ({ shape })), port: camera, colours: c, look, places,
-			bar: true, axes: space.axes(), key, foot, caption: print ? this.caption() : '',
+			items: cfg.shapes.map((shape) => ({ shape })), port: camera, colours: c, look, places, arrows,
+			bar: true, axes: space.axes(), key, arrowKey: draft.arrowKey, foot, caption: print ? this.caption() : '',
 		});
 		return true;
 	}
@@ -691,18 +855,22 @@ export class SceneView {
 		// The foot's scale bar is as long as the picture's scale makes it, and
 		// the picture's scale is what the foot leaves room for: fitted without
 		// a foot first, which settles how many rows the foot takes.
-		const draft = { colours: c, bar: true, key, port: viewport(this.frame, w, h, { head }) };
+		const draft = {
+			colours: c, bar: true, key, arrowKey: this.arrowKey(), port: viewport(this.frame, w, h, { head }),
+		};
 		const port = viewport(this.frame, w, h, { head, foot: footOf(ctx, w, draft).height });
 		const foot = footOf(ctx, w, { ...draft, port });
 		const placed = `${w}x${h}|${head}|${foot.height}`;
+		const lay = this.arrowsPlaced(placed, () => seenOnPicture(this.items, port), [0, head, w, h - foot.height], print);
 		let places = null;
 		if (cfg.labels) {
+			const words = `${placed}|${lay ? this.routesSaid() : ''}`;
 			if (print) {
-				places = placeLabels(ctx, this.items, port, this.wordsOf, c.font);
+				places = placeLabels(ctx, this.items, port, this.wordsOf, c.font, keptClear(lay));
 			} else {
-				if (!this.places || this.placedFor !== placed) {
-					this.places = placeLabels(ctx, this.items, port, this.wordsOf, c.font);
-					this.placedFor = placed;
+				if (!this.places || this.placedFor !== words) {
+					this.places = placeLabels(ctx, this.items, port, this.wordsOf, c.font, keptClear(lay));
+					this.placedFor = words;
 				}
 				places = this.places;
 			}
@@ -714,9 +882,12 @@ export class SceneView {
 			look,
 			places,
 			selected: !print && this.hover ? new Set([this.hover]) : null,
+			arrows: this.arrowsNow(lay, print),
+			hidden: hiddenOf(lay),
 			bar: true,
 			view: cfg.view,
 			key,
+			arrowKey: draft.arrowKey,
 			foot,
 			caption: print ? this.caption() : '',
 		};
@@ -830,7 +1001,7 @@ export class SceneView {
 		if (cfg.clock?.playing) cfg.clock.play(false);
 		const tell = (text) => { this.saving = text; this.say(); };
 		// Given up where the picture becomes another while it is saved: a new run, or other settings of its part.
-		const of = (c) => [c?.shapes.length, c?.view, c?.cut, c?.cutAxis, JSON.stringify(c?.from ?? null), c?.per, c?.labels, c?.key].join('|');
+		const of = (c) => [c?.shapes.length, c?.view, c?.cut, c?.cutAxis, JSON.stringify(c?.from ?? null), c?.per, c?.labels, c?.key, c?.arrows].join('|');
 		const was = of(cfg);
 		const still = () => {
 			if (!this.el.isConnected || this.cfg?.results?.t !== cfg.results.t || of(this.cfg) !== was) {
@@ -847,6 +1018,14 @@ export class SceneView {
 			if (kind === 'gif') {
 				// Where none can be drawn the view says so, and no file is made of the saying.
 				if (this.spatial() && !SpacePicture.drawing()) throw new Error(spaceTrouble());
+				// The arrows are in every picture of it, or in none: they are waited for.
+				if (this.flows?.pending) {
+					tell('Working out what moves between the shapes…');
+					await this.flows.done;
+					still();
+					this.readFlows();
+					tell('Saving the run…');
+				}
 				const w = Math.max(1, this.wrap.clientWidth);
 				const h = Math.max(1, this.wrap.clientHeight) + 20;
 				const scale = 4 * w * h <= MOVING_DOTS ? 2 : 1;

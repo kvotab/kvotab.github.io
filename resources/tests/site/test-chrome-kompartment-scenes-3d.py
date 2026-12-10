@@ -42,6 +42,10 @@ bundled biosphere model:
     under the pointer and what it holds; pointing at a shape does not resize
     the picture, in a narrow window either;
   - the names are painted where their shapes are seen;
+  - arrows are drawn over the picture of what moves between the shapes, and
+    said under the pointer: at the last time into the soil, into the well and
+    out of it, and the strip says that the one from the repository, inside
+    the rock, is not drawn;
   - the wheel is the page's until the picture has been clicked, and the
     picture's with Ctrl at once; a drag turns it, shift-drag moves it by what
     the pointer moved, the arrows turn it a step, + and - bring it closer and
@@ -437,7 +441,26 @@ SCAN = """JSON.stringify((() => {
     for (let i = 2; i < r.width - 2; i += %d) {
       c.dispatchEvent(new PointerEvent('pointermove', { clientX: r.x + i, clientY: r.y + j, bubbles: true }));
       const said = view.querySelector('.scene-readout').textContent;
-      if (said.includes(':')) (out[said.split(':')[0]] ??= []).push([i, j]);
+      // An arrow over the shapes says what moves between them, and off them the strip may say how many
+      // arrows cannot be drawn: neither is a shape.
+      if (said.includes(':') && !said.includes(' → ') && !/ not drawn: /.test(said)) (out[said.split(':')[0]] ??= []).push([i, j]);
+    }
+  }
+  c.dispatchEvent(new PointerEvent('pointerleave', {}));
+  return out;
+})())"""
+
+# The arrows on a picture, found as SCAN finds the shapes: {'A → B': [what the strip says, at how many points]}.
+ARROWS = """JSON.stringify((() => {
+  const view = %s;
+  const c = view.querySelector('.scene-canvas');
+  const r = c.getBoundingClientRect();
+  const out = {};
+  for (let j = 2; j < r.height - 2; j += %d) {
+    for (let i = 2; i < r.width - 2; i += %d) {
+      c.dispatchEvent(new PointerEvent('pointermove', { clientX: r.x + i, clientY: r.y + j, bubbles: true }));
+      const said = view.querySelector('.scene-readout').textContent;
+      if (said.includes(' → ')) (out[said.split(':')[0]] ??= [said, 0])[1]++;
     }
   }
   c.dispatchEvent(new PointerEvent('pointerleave', {}));
@@ -947,7 +970,9 @@ async def run(http_port, cdp_port):
             await until("!!document.querySelector('#app.is-app-run')", 5)
             await click("[...document.querySelectorAll('#app-run .app-run-page')].find((b) => b.textContent.trim() === 'Section')")
             view = RUN % '.scene-view'
-            return await until("!!%s && !%s.querySelector('.holdings-time').disabled" % (view, view))
+            # The run on the part, and what moves between its shapes.
+            return (await until("!!%s && !%s.querySelector('.holdings-time').disabled" % (view, view))
+                    and await until("!%s.querySelector('.scene-readout').textContent.startsWith('Working out')" % view))
 
         async def edit_app():
             await click(RUN % '.app-run-edit')
@@ -1102,7 +1127,11 @@ async def run(http_port, cdp_port):
             said = await strip(VIEW)
             check(said['readout'] == 'Well: 0 Bq', 'on the well’s rim the strip says %r' % said['readout'])
             await away()
-            check((await seen(VIEW))['hash'] == first['hash'] and (await strip(VIEW))['readout'] == '', 'the pointer gone, the picture is not as it was')
+            # Off the shapes the strip says what it said before: here that the repository's arrow cannot be drawn,
+            # the repository being inside the rock.
+            gone = await strip(VIEW)
+            check((await seen(VIEW))['hash'] == first['hash'] and gone['readout'] == s['readout'],
+                  'the pointer gone, the picture is not as it was, or the strip says %r and not %r' % (gone['readout'], s['readout']))
 
             # The names are painted where their shapes are seen.
             await ev('window.__texts.length = 0')
@@ -1116,6 +1145,24 @@ async def run(http_port, cdp_port):
                 said = (await strip(VIEW))['readout']
                 check(said.startswith(name + ':'), 'the name %s is painted at %s, where the strip says %r' % (name, [round(tx), round(ty)], said))
             await away()
+
+            # Arrows over the picture: at the last time what moves into the soil, into the well and out of it, each
+            # said under the pointer; the repository's, inside the rock, is not drawn, and the strip says so.
+            await ev(VIEW + ".querySelector('.holdings-time').focus()")
+            await key('End')
+            await settled()
+            late = json.loads(await ev(ARROWS % (VIEW, 4, 4)))
+            await away()
+            told = (await strip(VIEW))['readout']
+            check(sorted(late) == ['Geosphere → Soil', 'Soil → Well', 'Well → outside the model']
+                  and all(late[n][0].endswith(by) for n, by in (('Geosphere → Soil', ', by Migration'), ('Soil → Well', ', by Leaching'),
+                                                                 ('Well → outside the model', ', by Flushing')))
+                  and told == '1 arrow is not drawn: a shape at one end is hidden from this view.',
+                  'at the last time the arrows over the picture are %s, and the strip says %r' % ({n: a[0] for n, a in late.items()}, told))
+            await ev(VIEW + ".querySelector('.holdings-time').focus()")
+            await key('Home')
+            await settled()
+            check((await seen(VIEW))['hash'] == first['hash'], 'back at the first time, the picture is not as it was')
 
             # The wheel: the page's until the picture is taken hold of; with Ctrl the picture's at once.
             await ev('window.__wheels.length = 0')

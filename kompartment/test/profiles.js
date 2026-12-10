@@ -337,21 +337,25 @@ test('the run is read where it is held, for the page that asks: the worker’s a
 	assert(/self\.postMessage\(\{ type: 'profile', id: msg\.id, key: msg\.key, ok: false, message: e\.message \?\? String\(e\) \}\);/.test(worker));
 	const app = src('../src/ui/app.js');
 	const at = (name) => app.slice(app.indexOf(`\nfunction ${name}(`), app.indexOf('\n}\n', app.indexOf(`\nfunction ${name}(`)));
-	assert(/profile: \(chain, nuclide, user\) => profileOf\(r, chain, nuclide, user\),/.test(at('appResults')), 'a part cannot ask');
-	assert(/if \(m\.type === 'profile'\) \{ acceptProfile\(m\); return; \}/.test(app) && /\|\| m\.type === 'profile'\n/.test(app), 'the answer does not reach the page');
-	// One reading a chain and a nuclide, shared by the parts that read it; what a part read before goes when nobody reads it.
-	const of = at('profileOf');
+	assert(/profile: \(chain, nuclide, user\) => readingOf\(r, 'profile', \{ chain, nuclide: nuclide \?\? null \}, user\),/.test(at('appResults')), 'a part cannot ask');
+	assert(/if \(m\.type === 'profile' \|\| m\.type === 'scene-flows'\) \{ acceptReading\(m\); return; \}/.test(app) && /\|\| m\.type === 'profile'\n/.test(app), 'the answer does not reach the page');
+	// A profile is read where the run is, carried in the answer's `profile`, and filed under the nuclide it turned out to be of too.
+	assert(/profile: \{\s+work: chainProfile,\s+field: 'profile',[\s\S]*?also: \(question, data\) => \(\{ chain: question\.chain, nuclide: data\.nuclide \?\? null \}\),\s+failed: 'The chain could not be read\.',/.test(app),
+		'a profile is not read as a profile');
+	// One reading a question, shared by the parts that read it; what a part read before goes when nobody reads it.
+	const of = at('readingOf');
+	assert(/const key = `\$\{kind\}\\u0000\$\{JSON\.stringify\(question\)\}`;/.test(of), 'two questions are filed as one');
 	assert(/const was = store\.ofUser\.get\(user\);\s+if \(was && was !== entry\) \{\s+was\.users\.delete\(user\);\s+if \(!was\.users\.size\) for \(const k of was\.keys\) store\.byKey\.delete\(k\);/.test(of), 'a reading nobody reads is kept');
-	assert(/if \(!entry\) \{[\s\S]*?askProfile\(r, entry, key, chain, nuclide\);\s+\}\s+entry\.users\.add\(user\);/.test(of), 'a reading is asked for twice');
-	const ask = at('askProfile');
-	assert(/if \(r\.local\) \{[\s\S]*?chainProfile\(r\.local\.results, \{ chain, nuclide \}\)/.test(ask), 'a run in this thread is not read here');
+	assert(/if \(!entry\) \{[\s\S]*?askReading\(r, entry, key, kind, question\);\s+\}\s+entry\.users\.add\(user\);/.test(of), 'a reading is asked for twice');
+	const ask = at('askReading');
+	assert(/if \(r\.local\) \{[\s\S]*?const \{ work, field \} = READINGS\[kind\];[\s\S]*?\[field\]: work\(r\.local\.results, question\)/.test(ask), 'a run in this thread is not read here');
 	assert(/if \(!worker \|\| r\.detached\) \{\s+failed\('The run on show is no longer held: run the model again to see it here\.'\);/.test(ask), 'a run nobody holds is asked for');
-	assert(/ensureWorker\(\)\.postMessage\(\{ type: 'profile', id: r\.runId, key, chain, nuclide: nuclide \?\? null \}\);/.test(ask));
-	// An answer for the run it was asked of, filed under the nuclide it turned out to be of too.
-	const accept = at('acceptProfile');
-	assert(/if \(!r \|\| m\.id !== r\.runId\) return;/.test(accept) && /if \(!entry \|\| !entry\.pending\) return;/.test(accept), 'an old answer is drawn');
-	assert(/const named = `\$\{chain\}\\u0000\$\{m\.profile\.nuclide \?\? ''\}`;\s+if \(!store\.byKey\.has\(named\)\) \{\s+store\.byKey\.set\(named, entry\);\s+entry\.keys\.push\(named\);/.test(accept));
-	assert(/if \(r === state\.results\) renderAppResults\(\);/.test(accept));
+	assert(/ensureWorker\(\)\.postMessage\(\{ type: kind, id: r\.runId, key, \.\.\.question \}\);/.test(ask));
+	// An answer for the run it was asked of, filed under whatever else its kind says it answers.
+	const accept = at('acceptReading');
+	assert(/if \(!r \|\| m\.id !== r\.runId\) return;/.test(accept) && /if \(!entry \|\| !entry\.pending \|\| !kind\) return;/.test(accept), 'an old answer is drawn');
+	assert(/const named = also \? `\$\{m\.type\}\\u0000\$\{JSON\.stringify\(also\)\}` : null;\s+if \(named && !store\.byKey\.has\(named\)\) \{\s+store\.byKey\.set\(named, entry\);\s+entry\.keys\.push\(named\);/.test(accept));
+	assert(/entry\.settle\(\);\s+if \(r === state\.results\) renderAppResults\(\);/.test(accept));
 });
 
 // --- the arithmetic of the pictures --------------------------------------------------------

@@ -2052,7 +2052,7 @@ theme is cycled by its own button and cycled back.
 
 Kompartment's scenes in three dimensions: the picture the graphics card draws, and the part and the editor that show it.
 
-    python3 test-chrome-kompartment-scenes-3d.py    # expect 132/132; CHROME=... names another browser
+    python3 test-chrome-kompartment-scenes-3d.py    # expect 134/134; CHROME=... names another browser
 
 **It starts a server and a Chrome of its own**, on ports the system hands it,
 and stops them when it ends -- also when it is stopped from outside. The
@@ -2094,7 +2094,11 @@ views with where it opens from and what it is cut across, each with an (i)
 that opens its own topic, and stores what the reader reads; on the running
 app the picture is reached by the keys and says the shape under the pointer;
 pointing at a shape resizes nothing, in a narrow window either; the names are
-painted where their shapes are seen; the wheel is the page's until the
+painted where their shapes are seen; arrows of what moves between the shapes
+are drawn over the picture and said under the pointer -- at the last time
+into the soil, into the well and out of it -- while the strip says that the
+one from the repository, inside the rock, is not drawn, and back at the first
+time the picture is as it was; the wheel is the page's until the
 picture has been clicked and the picture's with Ctrl at once; a drag turns
 it, shift-drag moves it by what the pointer moved, the arrows turn it a step,
 + and - bring it closer and take it away, and Home, a double click and
@@ -2314,3 +2318,64 @@ frame or two of being asked for, so "the picture stays up meanwhile" is seen
 only with the question held back: the test wraps `Worker.prototype.postMessage`
 to keep a `profile` message for two seconds, looks, and puts it back. And the
 saved files are taken as the page hands them over, as in the scenes' tests.
+
+## test-chrome-kompartment-scene-arrows.py
+
+Kompartment's scenes: arrows over a Scene part, for what the model's transfers carry between the shapes.
+
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-scene-arrows.py    # expect 33/33
+
+A Scene part set to draw **arrows** asks the page what the run carries from
+what one shape shows to what another shows; the page reads it where the run
+is held, and the part draws each arrow as wide as what it carries at the time
+on show (`kompartment/src/sim/sceneflows.js`, `src/ui/scenearrows.js`, and the
+arrows in `sceneview.js` and `scenepaint.js`). With real presses, keys and a
+moving pointer, first on the bundled biosphere example, whose Section page
+shows its scene with the net flux: in the designer the part's *Arrows* comes
+after its scale and offers none, the net flux and one each way; the key's tick
+is called the keys to the colours and the arrows, and the key to the colours
+alone with none; the (i) opens its topic, which leads to the Guide. On the
+running app, at the first output time, there is one arrow, from the
+repository to the geosphere across the repository's top: pointed at, it says
+what it carries and by which transfer, the number a run of the test's own
+gives, and it is drawn in the colour of a choice while it is pointed at. At
+the last time there are all four -- up into the soil across its foot, into
+the well across its side, and out of the well, which says that it goes out of
+the model -- each with its number. The picture saved as SVG has the four,
+thinnest first, each as wide as the test works out from its own run on the
+part's scale, and the key to them, from "≤" the least to the most carried.
+Another nuclide is asked for with the question held back on its way to the
+worker: the arrows on show stay up and the strip says the new ones are being
+worked out, and a moving picture asked for meanwhile waits for them, its first
+picture having them where the screen has. With another run going -- the app's
+spread, held on its way to the worker -- another nuclide's arrows come all the
+same, being of the run on show and not of the one going. Seen from above, the
+two arrows of the shapes under the soil are not drawn, and the strip says so.
+On the page with a Time slider the arrows are at the page's time, and follow
+the slider.
+Then on a model written in the test, three boxes in a row, the first two
+touching, fed from a source, with a transfer back between the two and one out
+of the model at the far end: the net arrow between the touching two points
+the way more goes and says what goes each way: in the picture saved its head
+is in the first box at the first time, when more comes back from the second,
+and in the second at the last; the source enters the first box from outside,
+what leaves the last goes out of the model, and the box apart is reached by a
+longer arrow; and a part beside it draws one arrow each way, each with its
+own number, by its own transfer. Last, on the same boxes with two nuclides,
+one of which goes no further than the second box, a part showing that one is
+switched to the other, whose reading the part beside it holds and so is there
+at once: the arrow on to the third box, which it had not, is placed and
+drawn. The page raised nothing.
+
+Three things about driving it. An arrow is found as a person finds it: the
+picture is looked over for pixels in the ink of the page's text, away from the
+names and the foot, the pointer is moved to each, and what the strip says
+there is the arrow -- its two ends, its number and what carries it. The
+numbers it is checked against are the test's own, from the model run in the
+page by the modules the worker runs it with: the release from the repository
+is its transfer's coefficient times what the repository holds, at that time.
+And in the SVG an arrow is two paths of one outline, a line in the page's
+colour three wide round it and then the outline filled with the ink: its
+width is measured across its tail, between the first point of the outline and
+the last, and which way it points from the middle of its tail to its tip, the
+outline's middle point; a shape is a path filled even-odd.

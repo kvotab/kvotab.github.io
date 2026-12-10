@@ -161,6 +161,8 @@ const PARTS = {
 			+ 'it from outside.',
 			'**Colours** — what each shape holds, or that per cubic metre of the shape. **Scale** — linear, or '
 			+ 'logarithmic over so many decades below the most in the run.',
+			'**Arrows** — what the model’s transfers carry between the shapes, drawn over them as arrows as wide '
+			+ 'as what each carries: the net flux between each pair, or one arrow each way.',
 			'**Opens on** and **Opens at** — the nuclide and the time it starts at. Whoever uses the app moves '
 			+ 'the time or plays it, chooses the nuclide and the scale, and points at a shape for its number.',
 			'On a page with a **Time slider**, the picture is at the page’s time: its own play button and slider '
@@ -607,6 +609,32 @@ export function appTopic(key) {
 			}],
 			more: 'A scene on an app',
 		};
+		case 'scene-arrows': return {
+			kicker: KICKER,
+			title: 'Arrows between the shapes',
+			lead: 'What the model’s transfers carry from what one shape shows to what another shows, at the time on '
+				+ 'the slider, drawn over the picture as arrows — each as wide as what it carries.',
+			sections: [{
+				choices: [
+					['None', 'the shapes alone.'],
+					['The net flux between shapes', 'one arrow between two shapes, pointing the way more goes: what goes '
+						+ 'one way less what comes back. Pointed at, it says both.'],
+					['One each way', 'an arrow for each way something goes, side by side.'],
+				],
+			}, {
+				list: [
+					'What leaves a shape for something no shape shows — another block, or out of the model — is a short '
+					+ 'arrow out through its edge, and what comes in from there one in.',
+					'Shapes that meet are joined by a short arrow across where they meet; shapes apart, by an arrow '
+					+ 'from the one to the other.',
+					'Widths are on a scale of their own, up to the most any arrow carries at any time, of the kind '
+					+ 'the colours are on. The key gives its two ends, per unit of the model’s time.',
+					'An arrow to a shape hidden from the view is not drawn: the strip says how many. A cut, or the '
+					+ 'scene seen from another side, shows them.',
+				],
+			}],
+			more: 'Arrows between the shapes',
+		};
 		case 'profile': return {
 			kicker: KICKER,
 			title: 'The chain a profile is along',
@@ -665,5 +693,5 @@ export function appTopic(key) {
 /** Every key a topic answers to, for the test that checks them. */
 export const APP_TOPICS = ['designer', 'target', 'series', 'statistic', 'app', 'page', 'spread', 'theme',
 	'scene', 'scene-editor', 'scene-shape', 'scene-place', 'scene-shows', 'scene-row', 'scene-view', 'scene-from', 'scene-cut',
-	'scene-colours', 'profile', 'profile-view',
+	'scene-colours', 'scene-arrows', 'profile', 'profile-view',
 	...Object.keys(COMPONENTS).map((t) => `part:${t}`)];

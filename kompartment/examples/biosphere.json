@@ -738,7 +738,8 @@
             "nuclide": "Tc-99",
             "at": null,
             "labels": true,
-            "key": true
+            "key": true,
+            "arrows": "net"
           },
           {
             "id": "c17",
@@ -747,7 +748,7 @@
             "y": 0,
             "w": 4,
             "h": 13,
-            "text": "The model drawn as what it stands for: a cut through the rock, looking north. The **repository** is 500 m down in the **geosphere**; the **soil** lies on top, and the **well** is sunk through it.\n\nEach shape is filled by what it holds of one nuclide at the time on the slider. Move the slider, or press play, to watch the release work its way up; choose another nuclide beside it.\n\nThe sizes are for the picture. The model itself has no lengths in it.",
+            "text": "The model drawn as what it stands for: a cut through the rock, looking north. The **repository** is 500 m down in the **geosphere**; the **soil** lies on top, and the **well** is sunk through it.\n\nEach shape is filled by what it holds of one nuclide at the time on the slider. Move the slider, or press play, to watch the release work its way up; choose another nuclide beside it. The arrows are what moves from one to the next, each as wide as what it carries: point at one for its number.\n\nThe sizes are for the picture. The model itself has no lengths in it.",
             "style": "note",
             "align": "left"
           }
@@ -844,7 +845,8 @@
             "nuclide": "I-129",
             "at": null,
             "labels": true,
-            "key": true
+            "key": true,
+            "arrows": "net"
           },
           {
             "id": "c23",

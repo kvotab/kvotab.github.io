@@ -1034,11 +1034,11 @@ test('a Scene part is read for what it defines, and says what keeps it from show
 	// Its defaults: a plan seen whole, of what each shape holds, on six decades, with its names and its key.
 	assert(json(read({})) === json({
 		id: 'c1', type: 'scene', x: 0, y: 0, w: 8, h: 8, title: '', scene: '', view: 'plan', from: null, cut: null, cut_axis: 'z',
-		per: 'amount', scale: 'log6', nuclide: '', at: null, labels: true, key: true,
+		per: 'amount', scale: 'log6', nuclide: '', at: null, labels: true, key: true, arrows: 'none',
 	}), json(read({})));
 	const odd = read({
 		scene: 'S', view: 'above', from: 'south', cut: 'x', cut_axis: 'w', per: 'mass', scale: 'log2', nuclide: 5, at: {}, labels: false, key: 0,
-		series: [{ block: 'A' }], onload: 'x',
+		arrows: 'both', series: [{ block: 'A' }], onload: 'x',
 	});
 	assert(json(odd) === json({ ...read({}), scene: 'S', labels: false }), json(odd));
 	// In three dimensions: where it opens from is two angles, brought within a turn and between straight
@@ -1049,9 +1049,10 @@ test('a Scene part is read for what it defines, and says what keeps it from show
 		&& read({ from: { bearing: 30 } }).from === null, 'a place to look from that is no two numbers was read');
 	assert(apps.SCENE_SPACE === '3d' && json(Object.keys(apps.SCENE_CUTS)) === '["z","y","x"]'
 		&& Object.values(apps.SCENE_CUTS).every((flat) => sg.VIEWS[flat]), 'a cut of the 3D picture that no flat view makes');
-	const set = read({ scene: 'S', view: 'side', cut: -12.5, per: 'volume', scale: 'linear', nuclide: 'Tc-99', at: 1000, key: false, title: 'T' });
+	const set = read({ scene: 'S', view: 'side', cut: -12.5, per: 'volume', scale: 'linear', nuclide: 'Tc-99', at: 1000, key: false, title: 'T', arrows: 'each' });
 	assert(set.view === 'side' && set.cut === -12.5 && set.per === 'volume' && set.scale === 'linear' && set.nuclide === 'Tc-99' && set.at === 1000
-		&& set.key === false && set.title === 'T');
+		&& set.key === false && set.title === 'T' && set.arrows === 'each');
+	assert(json(apps.SCENE_ARROWS) === '["none","net","each"]' && read({ arrows: 'net' }).arrows === 'net');
 	// What it offers is what the view and the scales have.
 	assert(json(apps.SCENE_VIEWS) === json([...Object.keys(sg.VIEWS), '3d']) && json(apps.SCENE_SCALES) === json(H.SCALES.map((s) => s.id))
 		&& H.DEFAULT_SCALE === read({}).scale && json(apps.SCENE_PER) === '["amount","volume"]');

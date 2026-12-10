@@ -254,6 +254,15 @@ export const SCENE_PER = ['amount', 'volume'];
 export const SCENE_SCALES = ['linear', 'log3', 'log6', 'log9', 'log12'];
 
 /**
+ * What a Scene part draws of what moves between its shapes: nothing; an
+ * arrow between each pair of shapes for the net flux from the one to the
+ * other, and one through a shape's edge for what leaves the scene or enters
+ * it; or an arrow each way. As wide as what each carries, at the time on show
+ * (../ui/scenearrows.js).
+ */
+export const SCENE_ARROWS = ['none', 'net', 'each'];
+
+/**
  * The pictures a Profile part can draw of its chain: a curve of what each
  * place along it holds, or -- of a far-field path -- a map of the path, along
  * it one way and into the rock the other.
@@ -533,6 +542,7 @@ const PROPS = {
 		per: oneOf(c.per, SCENE_PER), scale: oneOf(c.scale, SCENE_SCALES, 'log6'),
 		nuclide: str(c.nuclide, 80), at: num(c.at),
 		labels: c.labels !== false, key: c.key !== false,
+		arrows: oneOf(c.arrows, SCENE_ARROWS),
 	}),
 	profile: (c) => ({
 		title: str(c.title), chain: readChain(c.chain), series: readSeriesList(c.series),

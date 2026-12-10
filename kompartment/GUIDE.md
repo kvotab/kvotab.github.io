@@ -9277,9 +9277,10 @@ can show one scene, each in a view of its own.
 | **Cut at level**, **Cut north at**, **Cut east at** | Left empty, the view shows the scene whole from outside. With a number a flat view shows the cut through the scene there — a level for the plan, a distance north or east for the other two — and only what the cut passes through: the waste in its vault in the rock, each a band round the next. In 3D the cut takes away what lies on the side the picture opens from, and the rest stands with its cut faces showing. The box says how far the scene reaches. |
 | **Colours** | *What each shape holds*, or *that per m³ of the shape* — the same over the volume of the shape as it is drawn, which is a concentration where the shapes are drawn to size. |
 | **Scale** | Linear, from nought to the most, or logarithmic over three, six, nine or twelve decades below the most. |
+| **Arrows** | *None*, *the net flux between shapes* or *one each way*: what the model's transfers carry from one shape to another, drawn over the picture as arrows as wide as what each carries. See [Arrows between the shapes](#arrows-between-the-shapes). |
 | **Opens on**, **Opens at** | The nuclide and the time the picture starts at. Left alone, the first nuclide and the first output time. On a page with a Time slider the time is the page's, and **Opens at** is not offered. |
 | **Names and numbers on the shapes** | Each shape's name, and under it what it holds at the time on show, on every shape large enough for them. |
-| **A key to the colours** | The key at the foot of the picture. |
+| **A key to the colours** | The key at the foot of the picture. With arrows drawn it is **Keys to the colours and the arrows**, and the key to their widths stands beside it. |
 
 Before the model has run, the picture is the scene alone. With a run, every
 shape that shows something is filled by what it holds at one of the run's
@@ -9301,7 +9302,8 @@ The strip under the picture is like the one
 | **Save** | A menu in two parts. **The picture** is what is on show — its time, its nuclide, its scale — as SVG, PNG or JPEG, with a line over it saying what it is of; a picture in three dimensions is saved as PNG or JPEG. **The run** is every time of it, as a picture that moves or as files for ParaView or Tecplot: see [The run saved whole](#the-run-saved-whole). |
 | **Reset view** | Under a picture in three dimensions: puts it back as it opened. |
 
-Pointing at a shape outlines it, and the strip says its name and its number.
+Pointing at a shape outlines it, and the strip says its name and its number;
+pointing at an arrow, what it carries.
 
 **A colour means the same amount at every time.** The scale runs up to the
 most any shape of the picture holds at any output time, for the nuclide on
@@ -9323,6 +9325,56 @@ other part of the page: **▶** and the slider leave the strip, which keeps the
 time in words, the nuclide, the scale and **Save**. Two scenes on such a page —
 a plan beside a section, say — move together. See
 [One time for a page](#one-time-for-a-page).
+
+### Arrows between the shapes
+
+With **Arrows** set, a Scene part draws over its shapes what the model's
+transfers carry from one shape to another at the time on show, each arrow as
+wide as what it carries:
+
+| | |
+|---|---|
+| **The net flux between shapes** | One arrow between two shapes, pointing the way more goes: what goes one way less what comes back. It turns round when the flux does. |
+| **One each way** | An arrow for each way something goes, side by side. |
+
+- **What counts.** A transfer from a block one shape shows to a block another
+  shows is that pair's. A source into a block a shape shows enters the scene,
+  and a transfer to a block no shape shows, or out of the model, leaves it.
+  What moves between two blocks of one shape stays in it and is no arrow. A
+  shape that shows a block at some of its indices — one zone of several, say —
+  has the arrows of those alone. A far-field path counts as a block, with what
+  goes into it and its release, and so does a set of waste packages, with its
+  release. Decay and ingrowth move nothing from one place to another and are
+  not drawn.
+- **Where they go.** Shapes that meet are joined by a short arrow across the
+  middle of the edge they share. Shapes apart are joined by an arrow that bows
+  a little to its right, from where it leaves the one to where it reaches the
+  other. What leaves the scene is a short arrow out through an edge of its shape
+  that faces away from the middle of the picture and has nothing beyond it;
+  from a shape with others all round it the arrow crosses as little of them as
+  it can, out to where nothing is. What enters the scene is the same arrow
+  pointing in. Names and numbers keep clear of where an arrow is drawn at any
+  time of the run, and go over one only where their shape has no other room.
+- **How wide.** The part's **Scale** sets the widths too, up to the most any
+  arrow carries at any output time: the thickest arrow is that most, and the
+  thinnest is what is at the foot of the scale or under it. An arrow that
+  carries nothing at the time on show is not drawn. The key to the widths says
+  what they are counted in: the unit of what the shapes hold, per unit of the
+  model's time, *Flux · Bq/year*.
+- **Pointing at an arrow** marks it, and the strip says what it carries at the
+  time on show and by which transfers: *Repository → Geosphere: 2.198e5
+  Bq/year, by Release*. Of a net arrow with something going both ways it says
+  how much goes each way.
+- **A shape that cannot be seen** from where the picture is seen — under
+  another in a plan, or inside another in three dimensions — has none of its
+  arrows drawn, and the strip says how many are not.
+- The arrows are worked out from the run on show, once for each nuclide chosen;
+  until they come the strip says *Working out what moves between the shapes…*
+  and the arrows already drawn stay as they are.
+  They are in a picture saved as SVG, PNG or JPEG, and in a moving picture. The
+  files for ParaView and Tecplot hold what each shape holds, not the arrows.
+- While a picture in three dimensions is being turned, its arrows wait until
+  it stands still.
 
 ### A picture in three dimensions
 
