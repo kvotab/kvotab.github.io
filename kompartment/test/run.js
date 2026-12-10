@@ -19463,8 +19463,11 @@ test('a run on the model: the scale a view reads on, and the colour and the weig
 	const css = readFileSync(new URL('../css/app.css', import.meta.url), 'utf8');
 	const tokens = [...css.matchAll(/--held-1: (#[0-9a-f]{6});\n\t+--held-2: (#[0-9a-f]{6});\n\t+--held-3: (#[0-9a-f]{6});\n\t+--held-4: (#[0-9a-f]{6});\n\t+--held-5: (#[0-9a-f]{6});/g)]
 		.map((m) => m.slice(1));
-	// Light once; dark twice, for the system's choice and for the page's.
-	assert(tokens.length === 3 && tokens[1].join() === tokens[2].join() && tokens[0].join() !== tokens[1].join(),
+	// Light once; dark twice, for the system's choice and for the page's; and
+	// each once more for an app in a look that is light or dark whatever the
+	// page is, where a Scene is painted on the look's ground (test/scenes.js).
+	assert(tokens.length === 5 && tokens[1].join() === tokens[2].join() && tokens[0].join() !== tokens[1].join()
+		&& tokens[3].join() === tokens[0].join() && tokens[4].join() === tokens[1].join(),
 		`${tokens.length} sets of --held colours`);
 	assert(tokens[0].join() === H.RAMP_STOPS.join(), 'the built-in ramp is not the stylesheet’s');
 	// OKLab, by Ottosson's matrices, written out here to check the module's own against.
@@ -49295,6 +49298,12 @@ for (const [name, fn] of (await import('./apps.js')).TESTS) test(name, fn);
 // a file of their own as well.
 section('charting and tabulating');
 for (const [name, fn] of (await import('./charting.js')).TESTS) test(name, fn);
+
+// Scenes -- a model drawn as what it stands for: the shapes as data and their
+// edits, the geometry of a view, what a shape shows of a run, and the picture
+// painted of it -- in a file of their own as well.
+section('scenes');
+for (const [name, fn] of (await import('./scenes.js')).TESTS) test(name, fn);
 
 // =========================================================================
 await Promise.all(pending);

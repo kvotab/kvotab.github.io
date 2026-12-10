@@ -73,6 +73,7 @@ import { pathLayouts, cellEquivalent } from '../sim/pathlayout.js';
 import { shorthandPoints } from '../domain/project.js';
 import { ecolegoEquation, readsOf, unsupportedCalls, TO_ROUNDING, WORKED_OTHERWISE } from './ecoequation.js';
 import { countAppParts } from '../domain/apps.js';
+import { countScenes } from '../domain/scenes.js';
 
 export class ExportError extends Error {
 	constructor(message) {
@@ -3403,6 +3404,13 @@ function writeSimulation(w, raw, ctx) {
 	if (parts) {
 		report.warn(`The app built on the model is this tool’s own and is not written (${parts} part`
 			+ `${parts === 1 ? '' : 's'}): an Ecolego project has nothing to hold it.`);
+	}
+	// And so are the scenes drawn of it (see ../domain/scenes.js).
+	const drawing = countScenes(raw);
+	if (drawing.scenes) {
+		report.warn(`The scenes drawn of the model are this tool’s own and are not written (${drawing.scenes} scene`
+			+ `${drawing.scenes === 1 ? '' : 's'}, ${drawing.shapes} shape${drawing.shapes === 1 ? '' : 's'}): `
+			+ 'an Ecolego project has nothing to hold them.');
 	}
 }
 

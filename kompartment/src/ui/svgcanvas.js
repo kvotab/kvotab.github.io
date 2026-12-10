@@ -13,10 +13,11 @@
  * about a tick label or a dash pattern within a month. The chart's own paint
  * routine takes a context and does not care which of these it is.
  *
- * Only the members that chart uses are here -- twenty-two of them -- and
- * anything else is deliberately absent rather than a silent no-op: a call this
- * does not implement should be a loud failure while the drawing code is being
- * changed, not a shape missing from a report.
+ * Only the members the pictures use are here -- the chart's, and the two a
+ * scene adds for a shape with a hole in it (`closePath`, and `fill` by the
+ * even-odd rule) -- and anything else is deliberately absent rather than a
+ * silent no-op: a call this does not implement should be a loud failure while
+ * the drawing code is being changed, not a shape missing from a report.
  *
  * `measureText` is delegated to a real canvas context. Text metrics are the one
  * thing that cannot be worked out from the values here, and getting them
@@ -157,6 +158,9 @@ export class SvgCanvas {
 
 	lineTo(x, y) { this._path.push(`L ${r(x)} ${r(y)}`); }
 
+	/** Ends the outline being drawn where it began; the next `moveTo` starts another. */
+	closePath() { if (this._path.length) this._path.push('Z'); }
+
 	/**
 	 * Circles and arcs, as the chart's hover markers use them.
 	 *
@@ -192,11 +196,17 @@ export class SvgCanvas {
 		});
 	}
 
-	fill() {
+	/**
+	 * @param {'nonzero'|'evenodd'} [rule]  `evenodd` for a path of an outline
+	 *   and the hole in it: a ring's bore is left unfilled
+	 */
+	fill(rule = 'nonzero') {
 		if (!this._path.length) return;
+		const closed = this._path[this._path.length - 1] === 'Z';
 		this._emit('path', {
-			d: `${this._path.join(' ')} Z`,
+			d: closed ? this._path.join(' ') : `${this._path.join(' ')} Z`,
 			fill: this.fillStyle,
+			...(rule === 'evenodd' ? { 'fill-rule': 'evenodd' } : {}),
 			stroke: 'none',
 		});
 	}

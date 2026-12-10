@@ -24,8 +24,11 @@ import { NOT_NUMERIC, canonical } from './fingerprint.js';
 /** Fields of a block that change how it is drawn or described, and no number. */
 const BLOCK_LOOKS = new Set([...NOT_NUMERIC, 'line_width', 'dash', 'symbol', 'qa']);
 
-/** Fields of the model itself that describe it, and change no number. */
-const MODEL_LOOKS = new Set(['name', 'description', 'author', 'app']);
+/**
+ * Fields of the model itself that describe it or are drawn from it -- the app
+ * built on it, the scenes drawn of it -- and change no number.
+ */
+const MODEL_LOOKS = new Set(['name', 'description', 'author', 'app', 'scenes']);
 
 /**
  * Fields of the model that are the diagram: where the blocks are drawn, what

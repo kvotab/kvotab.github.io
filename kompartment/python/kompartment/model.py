@@ -45,6 +45,7 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optio
 
 from . import decay as _decay
 from .apps import rename_app_index, rename_app_index_list, retarget_app_indexes, retarget_app_names
+from . import scenes as _scenes
 from .blocks import (
     AGGREGATE_OPERATIONS, DIRECTIONS, EVENT_DEFAULTS, EVENT_EQUATION_KEYS, EXTREMES, FARF_DEFAULTS,
     FARF_EQUATION_KEYS, FARF_NUCLIDE_KEYS, FARF_OPTIONAL_KEYS, INTERPOLATIONS, KINDS, OPERATIONS, SINGULAR,
@@ -4533,6 +4534,92 @@ class Model:
         self._raw['derived'] = [d for d in self.derived if d.get('name') != name]
         if len(self._raw['derived']) == before:
             raise EditError(f"No derived output named '{name}'")
+
+    # --- scenes: the model drawn as what it stands for -----------------------------------------------
+
+    @property
+    def scenes(self) -> List[Dict[str, Any]]:
+        """The scenes the model carries, read: each ``{'name': ..., 'shapes': [...]}``,
+        a shape a form (``box``, ``cylinder``, ``ring`` or ``outline``) with its
+        place and its size in metres and the series it shows. A copy: change a
+        scene with the methods below. See :mod:`kompartment.scenes`."""
+        return _scenes.read_scenes(self._raw)
+
+    def add_scene(self, name: str = '') -> str:
+        """Adds a scene and returns its name: the one asked for, or ``Scene 1``,
+        ``Scene 2``..."""
+        return _scenes.add_scene(self._raw, name)
+
+    def rename_scene(self, old: str, new: str) -> str:
+        """Renames a scene; the parts of the app that show it follow."""
+        return _scenes.rename_scene(self._raw, old, new)
+
+    def remove_scene(self, name: str) -> None:
+        """Takes a scene off the model, with its shapes."""
+        _scenes.remove_scene(self._raw, name)
+
+    def duplicate_scene(self, name: str) -> str:
+        """Copies a scene, shapes and all, and returns the copy's name."""
+        return _scenes.duplicate_scene(self._raw, name)
+
+    def add_scene_shape(self, scene: str, form: str, **props: Any) -> str:
+        """Adds a shape to a scene and returns its id.
+
+        ``form`` is ``box``, ``cylinder``, ``ring`` or ``outline``. In metres,
+        x east, y north and z up: ``at=[x, y, z]`` is its centre in plan and
+        the level of its underside; a box takes ``size=[east, north, up]``; a
+        cylinder and a ring ``radius`` and ``height`` (a ring its ``inner``
+        radius too, and ``axis='x'`` or ``'y'`` lays either down); an outline
+        ``points=[[east, north], ...]`` from ``at``, and ``height``.
+
+        ``series`` is what it shows, added up: ``[{'block': 'Waste', 'index':
+        {'Package': 'p1'}}]``, each a block and optionally which of its
+        indices. ``name``, ``turn`` (degrees anticlockwise from above) and
+        ``colour`` (for a shape that shows nothing) are the rest. ::
+
+            m.add_scene('Vault')
+            m.add_scene_shape('Vault', 'box', at=[0, 0, -60], size=[20, 160, 12],
+                              series=[{'block': 'Waste'}])
+        """
+        return _scenes.add_scene_shape(self._raw, scene, form, props)
+
+    def update_scene_shape(self, scene: str, shape_id: str, **props: Any) -> None:
+        """Changes some of a shape's settings: the keys :meth:`add_scene_shape` takes."""
+        _scenes.update_scene_shape(self._raw, scene, shape_id, props)
+
+    def reform_scene_shape(self, scene: str, shape_id: str, form: str) -> bool:
+        """Makes a box, a cylinder or a ring one of the other two, as near its
+        size as the new form has. False where it is that form already."""
+        return _scenes.reform_scene_shape(self._raw, scene, shape_id, form)
+
+    def remove_scene_shapes(self, scene: str, ids: Iterable[str]) -> int:
+        """Takes shapes off a scene, and returns how many there were."""
+        return _scenes.remove_scene_shapes(self._raw, scene, [ids] if isinstance(ids, str) else ids)
+
+    def move_scene_shapes(self, scene: str, ids: Iterable[str], by: Sequence[float]) -> int:
+        """Moves shapes by so much east, north and up, in metres."""
+        return _scenes.move_scene_shapes(self._raw, scene, [ids] if isinstance(ids, str) else ids, by)
+
+    def duplicate_scene_shapes(self, scene: str, ids: Iterable[str], by: Sequence[float] = (0, 0, 0)) -> List[str]:
+        """Copies shapes within their scene, each copy ``by`` east, north and
+        up of what it copies, and returns the copies' ids."""
+        return _scenes.duplicate_scene_shapes(self._raw, scene, [ids] if isinstance(ids, str) else ids, by)
+
+    def repeat_scene_shape(self, scene: str, shape_id: str, count: int, step: Sequence[float],
+                           along: str = '') -> List[str]:
+        """Makes a row of a shape: ``count`` of it in all, each ``step`` east,
+        north and up of the one before, and returns the ids of the ones made.
+
+        ``along`` names an index list the shape shows one index of: each shape
+        of the row then shows the next index, and the row ends where the list
+        does -- ten packages down a tunnel from one line::
+
+            m.repeat_scene_shape('Tunnel', first, 10, [0, 6, 0], along='Package')
+        """
+        how: Dict[str, Any] = {'count': count, 'step': step}
+        if along:
+            how['along'] = along
+        return _scenes.repeat_scene_shape(self._raw, scene, shape_id, how)
 
     # --- review tracking -------------------------------------------------------------------------
 

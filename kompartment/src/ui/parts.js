@@ -129,6 +129,23 @@ export function throttled(fn, ms) {
 	};
 }
 
+/**
+ * Enter in a box that is read when it is left: the box is left, and the key
+ * is taken. For a box's `keydown`.
+ *
+ * Taken, because a key the page acts on and does not cancel is still the
+ * browser's to act on as well; and not while a word is being composed, when
+ * Enter is the input method's.
+ *
+ * @returns {boolean} whether the key was Enter and the box was left
+ */
+export function enterLeaves(ev, box) {
+	if (ev.key !== 'Enter' || ev.isComposing) return false;
+	ev.preventDefault();
+	box.blur();
+	return true;
+}
+
 /** A size as people say one: 640 kB, 29 MB, 1.2 GB -- never a handful of bytes. */
 export function sizeText(bytes) {
 	return bytes >= 1073741824 ? `${(bytes / 1073741824).toFixed(1)} GB`
@@ -201,8 +218,22 @@ function fitTools(frame) {
 	}
 	f.seen = true;
 	const shown = f.summary.getClientRects().length > 0;
-	f.bar.hidden = !shown;
-	if (!shown) return;
+	if (!shown) {
+		f.bar.hidden = true;
+		return;
+	}
+	if (f.bar.hidden) {
+		// Back in sight -- the panels were away while an app ran -- and the
+		// bar comes back a frame later, not in the observer's own turn: the
+		// bar is watched as well, and a size changed while sizes are being
+		// reported is an error the browser raises on the window.
+		f.owed ||= requestAnimationFrame(() => {
+			f.owed = 0;
+			f.bar.hidden = false;
+			fitTools(frame);
+		});
+		return;
+	}
 	// To the fraction of a pixel: offsetWidth rounds, and a room pushed to
 	// the right-hand end would start half a pixel away from the controls.
 	const size = f.bar.getBoundingClientRect();

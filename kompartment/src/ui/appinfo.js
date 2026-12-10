@@ -1,7 +1,8 @@
 /**
  * What the App designer's parts are, for the information panel
  * (./infopanel.js): the tab itself, each kind of component, what an input can
- * be pointed at, what a result can show, and the app's own settings.
+ * be pointed at, what a result can show, the app's own settings, and the
+ * scenes drawn beside it.
  *
  * Plain data, like the other topic files. Every topic ends on the heading of
  * the Guide section that says the rest, and a test holds each of those to a
@@ -131,6 +132,22 @@ const PARTS = {
 			'**Describes** is what a screen reader says for it; **Fits** shows it whole or fills the box with it.',
 		],
 	},
+	scene: {
+		lead: 'A scene of the model — its shapes where they are, in plan or from a side — each filled by what '
+			+ 'it holds in the run, with a slider along the run’s output times.',
+		list: [
+			'**Scene** — which of the model’s scenes it shows. **Draw the scene** opens the scene on a tab of '
+			+ 'its own, where its shapes are drawn.',
+			'**View** — the plan, or the scene from the south or from the east. The box under it — **Cut at '
+			+ 'level**, **Cut north at** or **Cut east at**, by the view — shows a cut through the scene at the '
+			+ 'number typed, in place of the whole of it from outside.',
+			'**Colours** — what each shape holds, or that per cubic metre of the shape. **Scale** — linear, or '
+			+ 'logarithmic over so many decades below the most in the run.',
+			'**Opens on** and **Opens at** — the nuclide and the time it starts at. Whoever uses the app moves '
+			+ 'the time or plays it, chooses the nuclide and the scale, and points at a shape for its number.',
+			'**Save picture**, under the picture, writes what is on show as SVG, PNG or JPEG.',
+		],
+	},
 	text: {
 		lead: 'Words on the page: a title, a heading, a note, or a paragraph that says what the app is for.',
 		list: [
@@ -142,7 +159,7 @@ const PARTS = {
 
 /**
  * @param {string} key  `designer`, `part:<type>`, `target`, `series`,
- *   `statistic`, `app` or `page`
+ *   `statistic`, `app`, `page`, or one of the scenes' (`scene`, `scene-...`)
  * @returns {object|null}
  */
 export function appTopic(key) {
@@ -161,7 +178,9 @@ export function appTopic(key) {
 					+ 'it; the arrow keys move it a cell at a time and shift with an arrow resizes it. What it '
 					+ 'lands on moves down out of the way.',
 			}],
-			more: { panel: 'Panels and tabs', tabs: 'Panels and tabs', image: 'Pictures' }[type] ?? 'The parts of an app',
+			more: {
+				panel: 'Panels and tabs', tabs: 'Panels and tabs', image: 'Pictures', scene: 'A scene on an app',
+			}[type] ?? 'The parts of an app',
 		};
 	}
 	switch (key) {
@@ -181,6 +200,8 @@ export function appTopic(key) {
 					'**Start from the model** makes a first app: sliders for the parameters that carry a '
 					+ 'distribution, a chart of the endpoints, and their peak.',
 					'**Panels** and **tabs** hold parts of their own; a **picture** is dropped on the page as a file.',
+					'**Scenes**, after the pages, are the model drawn as what it stands for: **+** adds one, its '
+					+ 'tab opens it to be drawn, and a **Scene** part shows it on a page with the run on it.',
 					'**Share…** makes a link that opens the model as its app, in anybody’s browser.',
 				],
 			}, {
@@ -317,10 +338,175 @@ export function appTopic(key) {
 			}],
 			more: 'Designing an app',
 		};
+		case 'scene': return {
+			kicker: KICKER,
+			title: 'Scenes',
+			lead: 'A scene is the model drawn as what it stands for: boxes, cylinders, rings and outlines, each '
+				+ 'with a place and a size in metres, and each showing blocks of the model. A **Scene** part on an '
+				+ 'app fills them by the run.',
+			sections: [{
+				list: [
+					'A scene is drawn on a tab of its own here: **+** after **Scenes** adds one, and '
+					+ 'right-clicking a scene’s tab renames it, copies it or deletes it.',
+					'It is kept in the model file beside the app, and any number of parts can show it: the same '
+					+ 'vault in plan on one page and cut through on another.',
+					'A scene changes no number the model computes, and a rename in the model follows into it.',
+				],
+			}],
+			more: 'Scenes',
+		};
+		case 'scene-editor': return {
+			kicker: KICKER,
+			title: 'Drawing a scene',
+			lead: 'The shapes on the left, the drawing in the middle, and the settings of what is selected on '
+				+ 'the right. A shape is drawn on the plan, and seen from a side in the other two views.',
+			sections: [{
+				heading: 'Drawing',
+				list: [
+					'Choose a form on the left and drag it out on the plan: a **box** from corner to corner, a '
+					+ '**cylinder** or a **ring** from its centre outwards.',
+					'An **outline** is clicked corner by corner, and ended by a double click or a click on its '
+					+ 'first corner.',
+					'A new shape is as tall as the last one, and stands on level 0 — or on the level the plan is cut at.',
+					'**Table…** is the scene as rows, to copy into a spreadsheet and paste back.',
+				],
+			}, {
+				heading: 'Changing',
+				list: [
+					'**Click** a shape to select it. Shift-click adds one to the selection, and shift-drag on the '
+					+ 'ground draws a box round several.',
+					'**Drag** a shape to move it, with whatever else is selected. Drag a handle on its side to size '
+					+ 'it, and a corner of an outline to move the corner.',
+					'What is dragged lands on the grid, which follows the zoom; hold **Alt** for anywhere.',
+					'The arrow keys move the selection a step of the grid, **Delete** removes it, ⌘D duplicates it '
+					+ 'and ⌘A selects every shape. **Esc** drops what is in hand.',
+				],
+			}, {
+				heading: 'Looking',
+				list: [
+					'The wheel zooms about the pointer, and dragging the ground moves the view. **Fit** shows the '
+					+ 'whole scene.',
+					'**Plan** looks down, **From the south** looks north and **From the east** looks west. The box '
+					+ 'beside them — **Cut at level**, **Cut north at** or **Cut east at** — shows a cut through '
+					+ 'the scene there, in place of the whole of it.',
+				],
+			}],
+			more: 'Drawing a scene',
+		};
+		case 'scene-shape': return {
+			kicker: KICKER,
+			title: 'A shape',
+			lead: 'One piece of the scene: a form, where it is, how large it is, and what of the model it shows.',
+			sections: [{
+				choices: [
+					['Box', 'so far east, north and up.'],
+					['Cylinder', 'a radius and a height, upright or lying down — a canister, a borehole, a tunnel.'],
+					['Ring', 'a cylinder with a bore through it: the buffer round a canister, the lining of a shaft.'],
+					['Outline', 'any outline drawn on the plan, raised to a height: a lake, a field, a rock domain.'],
+				],
+			}, {
+				list: [
+					'**Name** is what it is called on the picture. Without one it is called by what it shows.',
+					'**Form** makes a box a cylinder or a ring as near its size as that form goes, and the other way. '
+					+ 'An outline stays an outline.',
+					'**Turned** turns it about the upright through its middle, in degrees anticlockwise from above.',
+					'A shape that shows nothing is drawn pale, in a **colour** of its own: the rock, a wall, the ground.',
+				],
+			}],
+			more: 'Drawing a scene',
+		};
+		case 'scene-place': return {
+			kicker: KICKER,
+			title: 'Where a shape is',
+			lead: 'In metres from a point of your choosing: so far **east**, so far **north**, and the level of '
+				+ 'its underside **up**.',
+			sections: [{
+				list: [
+					'East and north are the middle of the shape as the plan shows it; up is the level it stands on. '
+					+ 'A cylinder lying down is placed the same way, by its middle and its lowest level.',
+					'A depth is a level below zero: a vault with its floor 60 m down stands at −60.',
+					'A number is typed as it is said here: `2,5` is two and a half.',
+				],
+			}],
+			more: 'Drawing a scene',
+		};
+		case 'scene-shows': return {
+			kicker: KICKER,
+			title: 'What a shape shows',
+			lead: 'The blocks of the model the shape stands for, named as a result of an app names them. The '
+				+ 'shape is filled by what they hold, added up.',
+			sections: [{
+				list: [
+					'A block, and at which of its indices. An index left at **every one** is added up — but the '
+					+ 'nuclides, which a picture shows one at a time or all together.',
+					'Several series make one shape of several blocks: the waste and the backfill of a vault as one box.',
+					'Anything a run reports can be shown — a compartment, an expression, a flux — by the name it has '
+					+ 'in the tree. What is added up should be in one unit.',
+					'A shape that shows something the model has not got is drawn dashed in red here, and says what it lacks.',
+				],
+			}],
+			more: 'What a shape shows',
+		};
+		case 'scene-row': return {
+			kicker: KICKER,
+			title: 'A row of shapes',
+			lead: 'Copies of the shape, each a step on from the one before: the canisters along a tunnel, the '
+				+ 'vaults side by side, the layers of a soil.',
+			sections: [{
+				list: [
+					'**How many** counts the shape itself: 5 makes four more.',
+					'**Step** is how far each is from the one before — east, north and up, in metres.',
+					'**Each shows** — *the same in each*, or *the next of* an index list the shape shows one index of: '
+					+ 'the first shape shows package 1, the next package 2, and the row ends where the list does.',
+				],
+			}],
+			more: 'A row of shapes',
+		};
+		case 'scene-cut': return {
+			kicker: KICKER,
+			title: 'A cut through the scene',
+			lead: 'Left empty, a view shows the scene whole from outside, the nearer shapes over the ones behind '
+				+ 'them. Given a number, it shows the cut through the scene there: every shape the cut passes '
+				+ 'through, as the cut meets it.',
+			sections: [{
+				choices: [
+					['Plan', 'a level, in metres up: the plan at −60 is the floor of a vault 60 m down.'],
+					['From the south', 'so many metres north.'],
+					['From the east', 'so many metres east.'],
+				],
+			}, {
+				text: 'A cut is where what is inside shows: the canister in its buffer in the rock, each a band '
+					+ 'round the next.',
+			}],
+			more: 'A scene on an app',
+		};
+		case 'scene-colours': return {
+			kicker: KICKER,
+			title: 'The colours of a scene',
+			lead: 'Each shape is filled by what it shows at the time on the slider, faint for little and strong '
+				+ 'for much, on one scale for the whole run: a shape that empties is seen to fade.',
+			sections: [{
+				choices: [
+					['What each shape holds', 'the run’s numbers for what the shape shows, added up.'],
+					['That per m³ of the shape', 'the same over the volume of the shape as it is drawn — a '
+						+ 'concentration, where the shapes are drawn to size.'],
+				],
+			}, {
+				list: [
+					'**Scale** — linear from nought to the most any shape holds at any time, or logarithmic over '
+					+ 'three, six, nine or twelve decades below that. What is under a logarithmic scale’s foot is '
+					+ 'drawn as its foot is.',
+					'The key at the foot of the picture gives the two ends in numbers. A shape with nothing of the '
+					+ 'nuclide on show is dashed, and one that shows nothing is pale.',
+				],
+			}],
+			more: 'A scene on an app',
+		};
 		default: return null;
 	}
 }
 
 /** Every key a topic answers to, for the test that checks them. */
 export const APP_TOPICS = ['designer', 'target', 'series', 'statistic', 'app', 'page', 'spread', 'theme',
+	'scene', 'scene-editor', 'scene-shape', 'scene-place', 'scene-shows', 'scene-row', 'scene-cut', 'scene-colours',
 	...Object.keys(COMPONENTS).map((t) => `part:${t}`)];

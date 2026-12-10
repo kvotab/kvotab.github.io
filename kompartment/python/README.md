@@ -166,8 +166,9 @@ editor does: every equation (written from wherever it is written), transfer
 ends, reduction targets, trigger names, event actions, values keyed by a
 compartment's or a transfer's name, the diagram, and an app laid out on the
 model in the App designer -- its controls and results name blocks and indices
-too, and an index or a list renamed follows into it as well. The app itself is
-kept in the file as it is. They refuse what it refuses, and the error says why:
+too, and an index or a list renamed follows into it as well -- and what the
+shapes of a scene show (see *Scenes*). The app itself is kept in the file as
+it is. They refuse what it refuses, and the error says why:
 
 - a delete while something still reads the block (a compartment's transfers
   and inflows go with it);
@@ -274,6 +275,53 @@ m.review_tracking = True
 m.record_review('Kd', by='A. Author', reviewer='A. Reviewer')
 m.review_status()                             # approved, stale, review or none, per block
 ```
+
+## Scenes
+
+A scene is the model drawn as what it stands for: forms placed in space, in
+metres, each showing some of the model's series. The application draws one in
+its App designer and colours it by a run; here one is written, so a scene of a
+thousand shapes can come out of a loop.
+
+```python
+m.add_scene('Tunnel')
+m.add_scene_shape('Tunnel', 'box', name='Rock', at=[0, 0, -70], size=[120, 30, 30], colour='slate')
+m.add_scene_shape('Tunnel', 'cylinder', at=[0, 0, -62], radius=4, height=110, axis='x',
+                  series=[{'block': 'Backfill'}])
+first = m.add_scene_shape('Tunnel', 'cylinder', at=[-50, 0, -60], radius=0.5, height=5,
+                          series=[{'block': 'Waste', 'index': {'Package': 'p1'}}])
+m.repeat_scene_shape('Tunnel', first, count=20, step=[5, 0, 0], along='Package')
+
+m.update_scene_shape('Tunnel', first, height=4.8, name='First package')
+m.move_scene_shapes('Tunnel', [first], [0, 0, -1])
+m.scenes                                      # the scenes as read: each a name and its shapes
+```
+
+x is east, y north and z up. `at` is a shape's centre in plan and the level of
+its underside. A `box` has a `size`, east, north and up; a `cylinder` a
+`radius` and a `height`, and `axis='x'` or `'y'` where it lies down; a `ring`
+those and its `inner` radius; an `outline` its `points`, as easts and norths
+from `at`, and a `height`. `turn` is degrees anticlockwise seen from above.
+`series` is what the shape shows, added up: each a block and optionally which
+of its indices, as a result of an app names one. A shape with none only stands
+there, in its `colour`. `add_scene_shape` returns the shape's id, which the
+other methods take.
+
+`repeat_scene_shape` makes a row: `count` shapes in all, each `step` on from
+the one before. With `along` it is the row an index list is -- each shape
+shows the next index, and the row ends where the list does.
+
+`duplicate_scene_shapes`, `remove_scene_shapes`, `reform_scene_shape` (a box,
+a cylinder and a ring made of one another), `rename_scene`, `duplicate_scene`
+and `remove_scene` are the rest. All of them keep the application's rules and
+refuse what it refuses in the same words, as `kp.EditError`. A block, an index
+or a list renamed in the model follows into what the shapes show, and a scene
+renamed follows into the parts of an app that show it.
+
+A scene changes no number: a run does not read one. The part of an app that
+puts a scene on a page is added in the App designer, as the rest of an app is,
+and the application's table of a scene, for a spreadsheet, is not here: a
+program has the shapes themselves.
 
 ## Checking a model
 

@@ -10930,6 +10930,17 @@ export function decayDimensionOf(project, block) {
 // project object, so it is the editor that has to rename an old file's keys.
 export { migrateKeys, LEGACY_KEYS } from './keys.js';
 
+// --- scenes -----------------------------------------------------------------
+
+// A scene drawn of the model is edited through this module like the rest of
+// the file, which is also where the Python package's tests find an edit by its
+// name (python/tests/node/app.mjs). The edits themselves are in ./scenes.js.
+export {
+	addScene, renameScene, removeScene, duplicateScene,
+	addSceneShape, updateSceneShape, reformSceneShape, removeSceneShapes,
+	moveSceneShapes, duplicateSceneShapes, repeatSceneShape,
+} from './scenes.js';
+
 // --- what a block is called on screen ---------------------------------------
 
 // Reached through this module like everything else the editor does; the parse

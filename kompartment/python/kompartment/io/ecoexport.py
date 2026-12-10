@@ -59,6 +59,7 @@ from decimal import Decimal
 from typing import Any, Dict, Iterable, List, Mapping, NamedTuple, Optional, Sequence, Tuple, Union
 
 from ..apps import count_app_parts
+from ..scenes import count_scenes
 from ..blocks import TIMINGS, dependent_moves
 from ..decay import default_chains, half_life
 from ..equations import EquationSyntaxError, tokenize
@@ -3392,6 +3393,12 @@ def _write_simulation(w: _XmlWriter, raw: Dict[str, Any], ctx: _Context) -> None
     if parts:
         report.warn(f"The app built on the model is this tool’s own and is not written ({parts} part"
                     f"{'' if parts == 1 else 's'}): an Ecolego project has nothing to hold it.")
+    # And so are the scenes drawn of it.
+    scenes, shapes = count_scenes(raw)
+    if scenes:
+        report.warn(f"The scenes drawn of the model are this tool’s own and are not written ({scenes} scene"
+                    f"{'' if scenes == 1 else 's'}, {shapes} shape{'' if shapes == 1 else 's'}): "
+                    'an Ecolego project has nothing to hold them.')
 
 
 def _normalise_series(raw: Any) -> List[Dict[str, Any]]:

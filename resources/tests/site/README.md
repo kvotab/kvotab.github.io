@@ -1943,3 +1943,75 @@ and out of a page's reach. The scale is kept in the browser's storage as
 `kompartment.holdingsScale`, which every test of this origin shares, so the
 test takes it away as it starts and as it ends. And the grid's strip is hidden,
 not taken out of its panel, while the run is put away.
+
+## test-chrome-kompartment-scenes.py
+
+Kompartment's scenes: a model drawn as what it stands for, and a run shown on it.
+
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-scenes.py    # expect 58/58
+
+A scene places forms in space, in metres, each showing some of the model's
+series (`kompartment/src/domain/scenes.js`, `scenegeom.js`, `scenevalues.js`).
+It is drawn in the App designer, on a tab of its own after the app's pages
+(`kompartment/src/ui/sceneeditor.js`), and a **Scene** part shows it on a page
+with the run on it: each shape filled by what it holds of one nuclide at one of
+the run's output times, over a strip that moves the time, plays it and chooses
+the nuclide and the scale (`kompartment/src/ui/sceneview.js`,
+`scenepaint.js`). With real presses, drags and keys, on the bundled biosphere
+model, whose own scene is a section from the repository to the well: the
+page opens with nothing of an earlier visit offered over it; the
+designer lists that scene after the app's pages, and **+** adds an empty one
+and opens it on its plan with the four forms ready; a box dragged out lands
+where the pointer was to a step of the grid, selected, with the form put down,
+and is stored as its form, its place and its size and nothing else; Esc puts a
+form down; an outline is clicked corner by corner, the last twice, and Delete
+takes it off; a height typed as `2,5` is read when its box is left, and the box
+is the same box all the while it is typed in; **Add a series** has the shape
+show a block, an index chosen names it, and the shape is called by what it
+shows; a shape dragged moves by what the pointer moved, Undo puts it back, and
+three presses of an arrow key and one of another are steps of the grid and one
+undo between them; a row along the nuclides makes a shape a nuclide, each a
+step on and showing the next, says where the list ran out, and the view is
+fitted again so that the whole row is in it; from the south no form can be
+taken in hand, the cut is of the north, the pointer is said in east and up, and
+a cut that is no number is said and its box emptied; the table has a row a
+shape under the columns' names, a table with two wrong rows says which and why
+and changes nothing, and one that reads becomes the scene in one undo step,
+the view reaching the shaft it added; **Put it on the app** places a Scene part
+on the page that was up, selected; a name another scene has is refused and the
+box put back, and a rename follows into the tab and the part; on the running
+app the bundled scene opens on its part's nuclide at the first output time,
+the repository saying what the model file starts it with in the deepest colour
+of the ramp and the other three nothing in the palest; Home, End and the arrow
+keys move the slider, a press on the middle of its track goes there, and a step
+keeps the canvas; play starts again from the first time when it is at the last,
+a second press pauses it, and a press on the track while it plays takes the
+time over and stops it; another nuclide, and all of them together, bring their
+own amounts; the time, the nuclide and the scale are still the viewer's after
+another page of the app has been shown; **Save picture** offers three formats
+and writes an SVG named after the part with the caption, the shapes' names and
+the key in it; back in the designer the part shows the same run, its colours
+follow the page from dark to light, and a dark look of the app paints it in
+that look's colours on the light page; every Enter, Esc and Delete sent was
+taken by the page and the browser opened no page of its own; and the page
+raised nothing.
+
+Five things about driving it. A shape's place on the picture is found by
+moving the pointer over a grid of points and reading what the strip says is
+under it, and its fill is the colour most of those points have, since a
+shape's name and number are painted over its middle. The pointer's place in
+metres is read off the line under the drawing, which is how a drag is checked
+against the grid without the test knowing the picture's scale. A key the page
+acts on has to be cancelled by it: an Enter that left a box without being
+taken opened the browser's own *About* page here, which hides the test's page,
+and a hidden page paints no frame -- the canvas stays blank and the next drag
+meets no shape. The test would have looked like a broken editor; it asserts
+that every such key was taken. The page keeps what a tab was working on for
+the next visit (`ecolego.draft.v1` in the browser's storage), written whenever
+the page is left, edited or not, and every test of this origin shares it:
+taking the key away does nothing, since the page that is open writes it again
+as it goes. So the test loads the page twice before it starts -- the second
+load finds its own model kept and is offered nothing -- and at the end loads
+it afresh and discards the model it edited, which that page is offered. What
+stays behind is the example as it comes, as after any visit. And the page's
+theme is cycled by its own button and cycled back.

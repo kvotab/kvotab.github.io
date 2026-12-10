@@ -502,6 +502,28 @@ const TOPICS = {
 		}],
 		more: 'Handing an app to someone',
 	},
+	'scene-table': {
+		title: 'A scene as a table',
+		lead: 'The shapes of the scene as rows of text, a column a setting, with a tab between two: what a '
+			+ 'spreadsheet takes pasted and gives back copied.',
+		sections: [{
+			list: [
+				'**Copy** it into a spreadsheet, change it there — or make the rows there from a drawing’s '
+				+ 'coordinates — and paste it back. **Use these shapes** makes the scene’s shapes the rows.',
+				'`form` is `box`, `cylinder`, `ring` or `outline`. `x`, `y` and `z` are its place: east, north '
+				+ 'and up, in metres.',
+				'A box takes `dx`, `dy` and `dz`. A cylinder and a ring take `radius` and `height`, a ring its '
+				+ '`inner` radius too, and `axis` at `x` or `y` lays either down. An outline takes `height` and '
+				+ '`points`: its corners from its place, as `0 0; 10 0; 10 5`.',
+				'`shows` names what it shows: `Waste [Package=p1]; Backfill`.',
+				'The columns can come in any order, and one left out is as a new shape has it. A decimal comma is read.',
+			],
+		}, {
+			text: 'A row that cannot be read is named with what is wrong with it, and nothing is changed until '
+				+ 'every row can.',
+		}],
+		more: 'A scene as a table',
+	},
 };
 
 /**

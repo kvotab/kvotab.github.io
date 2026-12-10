@@ -8647,6 +8647,8 @@ the settings of what is selected on the right.
   See [Panels and tabs](#panels-and-tabs).
 - **Drop a picture file** onto the page for a picture there; see
   [Pictures](#pictures).
+- **Draw the model as what it stands for** on a scene's tab, after the pages,
+  and show it on a page with a **Scene** part; see [Scenes](#scenes).
 
 With nothing selected, the right-hand column holds the page and the app.
 **Pages** are the tabs across the top of the running app — the controls and
@@ -8673,6 +8675,7 @@ will be before the app is run.
 | **Gauge** | One number as an arc on a dial between **Min** and **Max** — left empty, nought and a round number above the value and the limit. |
 | **Bar chart** | One number from each of several series, as bars: the peak dose of every radionuclide. Logarithmic by default, over the six decades below the largest. |
 | **Table** | The series named, a column each, at the **Times** given — or at **Rows** of the run's own output times, spread evenly along its list. |
+| **Scene** | A scene of the model — its shapes where they are, in plan or from a side — each filled by what it holds in the run, with a slider along the run's output times. See [A scene on an app](#a-scene-on-an-app). |
 | **Text** | Words on the page, as Markdown: `**bold**`, `*italic*`, lists, and web addresses as links. **Style** makes it a title, a heading or a note. |
 | **Panel** | A titled box with a grid of its own, for parts that belong together. |
 | **Tabs** | Several grids in the space of one, a tab each, one showing at a time. |
@@ -8915,6 +8918,299 @@ tab's draft until it is edited, so opening somebody's link does not replace
 the unsaved work of your own that the tab would offer back; see [The tab
 remembers what you were working on](#the-tab-remembers-what-you-were-working-on).
 
+## Scenes
+
+A compartment model is boxes and arrows, and what it stands for is a vault in
+rock, a lake in a valley, a canister in clay. A **scene** is the model drawn as
+that: boxes, cylinders, rings and outlines, each with a place and a size in
+metres, and each saying which blocks of the model it shows. A **Scene** part on
+an app then fills every shape by what it holds in the run, with a slider along
+the run's output times — where the inventory is, as the run goes, on a picture
+of where it is.
+
+`examples/biosphere.json` carries one, a section from the repository up to the
+well, on the third page of its app; `examples/landscape.json` carries a plan of
+three landscape objects. Open either, choose the **App designer** tab and press
+**Run app**.
+
+**A scene is in three dimensions**, whatever picture is drawn of it. A shape
+has a place east, north and up and a size along each; a plan, the scene from
+the south and the scene from the east are three views of it, and each of them
+can be cut through. So one scene serves several pictures: a vault in plan on
+one page of an app and in section on the next.
+
+**It is kept in the model file**, under `scenes`, beside the app, so a model
+and its pictures travel as one file. Drawing one is an edit like any other —
+Undo takes it back — and it changes no number the model computes, so nothing is
+run and nothing goes out of date. A rename in the model follows into what the
+shapes show, as it follows into an app. A model holds up to 24 scenes, and a
+scene up to 5,000 shapes.
+
+There are three ways to make one, and they make the same thing:
+
+- **draw it**, on a tab of its own in the App designer — see
+  [Drawing a scene](#drawing-a-scene);
+- **paste it** from a spreadsheet, a row a shape, which is the way to a hundred
+  canisters whose coordinates are already in a table — see
+  [A scene as a table](#a-scene-as-a-table); or
+- **write it**, in the JSON tab or from a program — see
+  [A scene from code](#a-scene-from-code).
+
+A scene is not written into an `.eco` export; see
+[Importing Ecolego projects](#importing-ecolego-projects).
+
+### Drawing a scene
+
+On the App designer's toolbar, after the pages of the app, are the **Scenes**
+of the model. **+** adds one and opens it, a scene's tab opens it in place of a
+page, and right-clicking the tab renames the scene, copies it or deletes it.
+
+An open scene is three columns, as a page is: the forms and the shapes on the
+left, the drawing in the middle, and on the right the settings of what is
+selected — or, with nothing selected, of the scene.
+
+**Drawing.** Choose a form under **Draw** and draw it on the plan:
+
+- a **box** is dragged from one corner to the other;
+- a **cylinder** and a **ring** — a cylinder with a bore through it — are
+  dragged from the centre outwards; and
+- an **outline** is clicked corner by corner, and ended by a double click, by a
+  click on its first corner or by Enter. Backspace takes the last corner back.
+
+What is drawn is the shape's footprint. It is given the height of the last
+shape drawn or typed — the first is as tall as it is wide — and it stands on
+level 0, or on the level the plan is cut at; its height and its level are
+numbers on the right. A click without a drag puts down a shape of a size to be
+seen. **Esc** drops a shape half drawn; pressed again, it puts the form down.
+
+**Selecting and changing.**
+
+- **Click** a shape, on the drawing or in the list, to select it. Shift-click
+  adds it to the selection or takes it out, shift-drag from the ground draws a
+  box round several, and ⌘A selects them all. A click on the ground, or Esc,
+  selects nothing.
+- **Drag** a shape to move it, with everything else that is selected. It moves
+  in round steps that follow the zoom — a metre from far off, a centimetre from
+  close by — and **Alt** lets it land anywhere; **Shift** keeps the move to one
+  direction. The arrow keys move the selection a step, and ten with Shift.
+- **Size** a shape by the handles on its four sides, in any view. An outline
+  has a handle on each corner instead, on the plan. A shape that is turned is
+  sized by its numbers.
+- **Delete** removes what is selected, and ⌘D duplicates it.
+
+**Looking.** **Plan** looks down, with north up; **From the south** looks
+north, with east to the right; **From the east** looks west, with north to the
+right. The wheel zooms about the pointer, dragging the ground moves the view,
+and **Fit** shows the whole scene — which a row or a table that puts shapes
+out of sight does by itself. The line under the drawing says where the
+pointer is, in metres. Shapes are drawn on the plan; in the two views from a
+side they are moved and sized.
+
+The box beside the views — **Cut at level** on the plan, **Cut north at** and
+**Cut east at** on the other two — shows a cut through the scene in place of
+the whole of it from outside, at the number typed into it, in metres. Left
+empty, the scene is seen whole, the nearer shapes over those behind them — so
+a cut is one way to reach a shape that is inside another, and the list on the
+left is the other.
+
+The settings of a shape:
+
+| Setting | What it is |
+|---|---|
+| **Name** | What the shape is called on a picture. Without one it is called by what it shows. |
+| **Form** | Makes a box a cylinder or a ring, or the other way, as near its size as the form goes: a cylinder as wide as the box's narrower side, a box round the cylinder. An outline stays an outline. |
+| **Place** | So far **east** and **north** — the middle of the shape as the plan shows it — and the level of its underside **up**, in metres from a point of your choosing. A depth is a level below zero: a vault whose floor is 60 m down stands at −60. A cylinder lying down is placed the same way, by its middle and its lowest level. |
+| **Size** | A box's lengths east, north and up; a cylinder's **radius** and **height**, and a ring's **bore radius** too; an outline's **height**. |
+| **Stands** | *Upright*, or lying east to west or north to south, for a cylinder or a ring: a tunnel, a pipe, a borehole driven sideways. Its height is then its length. |
+| **Turned** | Degrees about the upright through its place, anticlockwise seen from above. |
+| **Shows** | The blocks it stands for; see [What a shape shows](#what-a-shape-shows). |
+| **Colour** | For a shape that shows nothing — the rock, a wall, the ground — one of ten colours, or plain. |
+
+A number is typed as it is said here: `2,5` is two and a half. One that a shape
+cannot take — a radius of nothing, a bore as wide as its ring — is refused with
+a line saying why, and the box goes back to what the shape has.
+
+With nothing selected the right-hand column is the scene: its **name**, how
+many shapes it has and how many of them show something, **Put it on the app**,
+which adds a Scene part showing it to the page of the app that was last open,
+**Table…**, **Make a copy** and **Delete the scene**.
+
+### What a shape shows
+
+Under **Shows** a shape names series as [a result of an app](#what-a-result-shows)
+does: a block and, for each of its index lists, **every one** or the one index
+chosen. **Add a series** adds another.
+
+What a shape shows is **added up**. A waste form indexed by package and left at
+*every one* is all the packages in one shape, and with one package chosen it is
+that package; a shape given the waste and the backfill of a vault holds what
+the two hold. The nuclides are the exception: a picture is of one nuclide at a
+time, or of all of them together, and whoever looks at it chooses which. What
+is added up should be counted in one unit, since the key of a picture gives
+one — over several it says *mixed units*.
+
+Anything a run reports can be shown — a compartment, an expression, a
+transfer, what a far-field path holds — by the name it has in the tree.
+
+A shape without a name is called by what it shows, without the sub-systems its
+block is in and with the index chosen: `Waste [p3]`. A shape that shows nothing
+is only drawn — pale, in its colour — and says what is there: the rock a vault
+is in, the ground over it.
+
+A shape that shows something the model has not got — a block since deleted, an
+index that is gone — is dashed in red on the drawing and marked in the list,
+and its settings say what it lacks.
+
+### A row of shapes
+
+Under **A row of it**, in a shape's settings, the shape is repeated: the
+canisters along a tunnel, the vaults side by side, the layers of a soil.
+
+| Setting | What it is |
+|---|---|
+| **How many** | In all, counting the shape itself: 5 makes four more. |
+| **Step** | How far each is from the one before: east, north and up, in metres. |
+| **Each shows** | *The same in each*, or *the next of* an index list the shape shows one index of. |
+
+**Make the row** makes them, after the shape in the list, and selects the row.
+Along an index list the first shape shows the index it was given, the next the
+index after it, and so on down the list: a canister showing `Waste [p1]`,
+repeated along `Package`, is a row of canisters showing `p1`, `p2`, `p3` and
+on. The row ends where the list does, however many were asked for, and a line
+says how long it came to. What the shape shows besides — a series of no index
+of that list — every shape of the row shows alike.
+
+### A scene as a table
+
+**Table…**, over the drawing, shows the shapes of the scene as text: a row a
+shape under a row of column names, with a tab between two cells, which is what
+a spreadsheet takes pasted and gives back copied. **Copy** puts it on the
+clipboard. Change it in the spreadsheet — or make the rows there, from the
+coordinates of a drawing — paste it back over the text, and **Use these
+shapes** makes the rows the scene's shapes, in one step that Undo takes back.
+
+| Column | What it holds |
+|---|---|
+| `name` | What the shape is called. |
+| `form` | `box`, `cylinder`, `ring` or `outline`. The one column a table must have. |
+| `x`, `y`, `z` | Its place: east, north and up, in metres. |
+| `dx`, `dy`, `dz` | A box's lengths east, north and up. |
+| `radius`, `inner`, `height` | A cylinder's or a ring's radius, a ring's bore radius, and the height — an outline's too. |
+| `axis` | `x` or `y` for a cylinder or a ring lying along it; empty for one that stands. |
+| `turn` | Degrees anticlockwise. |
+| `points` | An outline's corners, from its place: `0 0; 10 0; 10 5`. |
+| `colour` | For a shape that shows nothing: `slate`, `blue`, `teal`, `green`, `olive`, `amber`, `orange`, `red`, `purple` or `brown`. |
+| `shows` | What it shows: `Waste [Package=p1]; Backfill`. |
+
+The columns can come in any order, and one left out — or a cell left empty — is
+as a new shape has it: a metre each way, at the origin. A decimal comma is
+read, as in `2,5`, and so are spaces between thousands. A row that cannot be
+read is named with what is wrong with it — *Row 14: 'abc' in 'x' is not a
+number* — and nothing is changed until every row can.
+
+### A scene on an app
+
+A **Scene** part shows a scene on a page of the app: drag it from the list of
+parts, or press **Put it on the app** in the scene's settings. Several parts
+can show one scene, each in a view of its own.
+
+| Setting | What it does |
+|---|---|
+| **Scene** | Which scene it shows. **Draw the scene** opens the scene to be drawn. |
+| **View** | **Plan**, **From the south** or **From the east**. |
+| **Cut at level**, **Cut north at**, **Cut east at** | Left empty, the view shows the scene whole from outside. With a number it shows the cut through the scene there — a level for the plan, a distance north or east for the other two — and only what the cut passes through: the waste in its vault in the rock, each a band round the next. The box says how far the scene reaches. |
+| **Colours** | *What each shape holds*, or *that per m³ of the shape* — the same over the volume of the shape as it is drawn, which is a concentration where the shapes are drawn to size. |
+| **Scale** | Linear, from nought to the most, or logarithmic over three, six, nine or twelve decades below the most. |
+| **Opens on**, **Opens at** | The nuclide and the time the picture starts at. Left alone, the first nuclide and the first output time. |
+| **Names and numbers on the shapes** | Each shape's name, and under it what it holds at the time on show, on every shape large enough for them. |
+| **A key to the colours** | The key at the foot of the picture. |
+
+Before the model has run, the picture is the scene alone. With a run, every
+shape that shows something is filled by what it holds at one of the run's
+output times, pale for the least and deep for the most. A shape with nothing of
+the nuclide on show is left empty, with a dashed edge, and a shape that shows
+nothing stays pale in its own colour. At the foot of the picture are a scale
+bar with the directions of the view, and the key: the nuclide and the unit, and
+the least and the most the colours stand for.
+
+The strip under the picture is like the one
+[a run on the diagram](#a-run-on-the-diagram-and-the-grid) has:
+
+| | |
+|---|---|
+| **▶** | Plays the run from the time on show to its last, and from the first where it is at the last. A second press, or a hand on the slider, stops it. |
+| **The slider** | Goes over the run's output times one by one — by their order, not by the clock. The arrow keys step it, and the time is written beside it. |
+| **The nuclide** | The nuclides the shapes are of, and **All together**. |
+| **The scale** | The part's own setting, for whoever is looking to change. |
+| **Save picture** | The picture as it stands — its time, its nuclide, its scale — as SVG, PNG or JPEG, with a line over it saying what it is of. |
+
+Pointing at a shape outlines it, and the strip says its name and its number.
+
+**A colour means the same amount at every time.** The scale runs up to the
+most any shape of the picture holds at any output time, for the nuclide on
+show, so the picture can be watched changing: a vault paling while the rock
+round it deepens.
+
+**A picture is drawn to one scale both ways.** A metre across is a metre up, as
+on a drawing, and nothing is stretched. A section through something much wider
+than it is deep is therefore a thin picture; a scene meant to be read as a
+section is better drawn in the proportions it should be read in than to the
+coordinates of a survey.
+
+What is chosen on the strip — the time, the nuclide, the scale — is kept for as
+long as the page is open and saved nowhere: the part's settings say where a
+picture starts. The picture wears the look of the app, as its charts do.
+
+### A scene from code
+
+In the model file a scene is a `name` and its `shapes`, and the **JSON** tab
+takes one typed or pasted:
+
+```json
+"scenes": [{
+  "name": "Tunnel",
+  "shapes": [
+    { "id": "s1", "name": "Rock", "form": "box",
+      "at": [0, 0, -70], "size": [120, 30, 30], "colour": "slate" },
+    { "id": "s2", "form": "cylinder", "at": [0, 0, -62], "radius": 4, "height": 110, "axis": "x",
+      "series": [{ "block": "Backfill" }] },
+    { "id": "s3", "form": "cylinder", "at": [-50, 0, -60], "radius": 0.5, "height": 5,
+      "series": [{ "block": "Waste", "index": { "Package": "p1" } }] }
+  ]
+}]
+```
+
+`at` is east, north and the level of the underside, in metres. A box has a
+`size` — east, north and up; a cylinder a `radius` and a `height`, and an
+`axis` of `x` or `y` where it lies down; a ring those and its `inner` radius;
+an outline its `points`, as easts and norths from `at`, and a `height`. `name`,
+`turn`, `colour` and `series` are there where they are set, and `series` names
+what the shape shows as a result of an app does. An `id` left out is given.
+
+From Python the same scene is a few lines, and a row along an index list is
+one:
+
+```python
+import kompartment as kp
+
+m = kp.Model.load('repository.json')
+m.add_scene('Tunnel')
+m.add_scene_shape('Tunnel', 'box', name='Rock', at=[0, 0, -70], size=[120, 30, 30], colour='slate')
+m.add_scene_shape('Tunnel', 'cylinder', at=[0, 0, -62], radius=4, height=110, axis='x',
+                  series=[{'block': 'Backfill'}])
+first = m.add_scene_shape('Tunnel', 'cylinder', at=[-50, 0, -60], radius=0.5, height=5,
+                          series=[{'block': 'Waste', 'index': {'Package': 'p1'}}])
+m.repeat_scene_shape('Tunnel', first, count=20, step=[5, 0, 0], along='Package')
+m.save('repository.json')
+```
+
+`update_scene_shape`, `move_scene_shapes`, `duplicate_scene_shapes`,
+`remove_scene_shapes`, `reform_scene_shape`, `rename_scene`, `duplicate_scene`
+and `remove_scene` are the rest, and `m.scenes` is the scenes as read. They
+keep the rules the designer keeps, and refuse what it refuses in the same
+words. The part of the app that shows a scene is put on a page in the App
+designer.
+
 ## The project format
 
 A model is one JSON object. The smallest useful one:
@@ -8961,6 +9257,7 @@ Blocks:
 | `systems` | The sub-systems the model is organised into, as dotted paths. A block's `system` says which one holds it. |
 | `transports` | Which of those sub-systems are transports — chains of N compartments drawn as two. The parts inside carry `transport`: `begin` or `end` on a compartment, `number`, `counter` or `operation` on an expression. See *Transports*. |
 | `app` | An app laid out on the model: `title`, `description`, `theme`, `run` (`change` or `button`), `open` (`editor` or `app`), `edit_button`, `realisations` and `spread_when` (`button` or `change`) for its spread, and `pages`, each a `name` and its `components` — a `type`, an `id`, a place on the grid (`x`, `y`, `w`, `h` in cells), and the settings of its type: `target` for an input, `series` for a result, `components` for a panel, `tabs` (each a `name` and its `components`) for a set of tabs, and `src` for a picture, as a `data:image/…;base64,` address. Ignored by the solver. See [Apps on a model](#apps-on-a-model). |
+| `scenes` | The model drawn as what it stands for: each a `name` and its `shapes`, a shape an `id`, a `form` (`box`, `cylinder`, `ring` or `outline`), a place `at` and the size of its form, in metres, and the `series` it shows. Ignored by the solver. See [A scene from code](#a-scene-from-code). |
 
 Every block also takes `index_lists` (its dimensions) and `entries` (values per
 index combination).
@@ -9181,7 +9478,9 @@ the data files of *Save data* go both ways. Calibration and local sensitivity
 are there too, and projects read in as in
 [Importing Ecolego projects](#importing-ecolego-projects) come through
 `Model.from_eco`. `validate()` checks a model with this tool's own code,
-through Node. Its README has the whole of it.
+through Node. A scene is made there as well, shape by shape or a row at a
+time; see [A scene from code](#a-scene-from-code). Its README has the whole of
+it.
 
 ## Bundled examples
 
@@ -9189,8 +9488,8 @@ through Node. Its README has the whole of it.
 |---|---|
 | `examples/four-compartment.json` | A four-compartment test model: one source draining two ways, rejoining, and discharging |
 | `examples/decay-chain.json` | Ingrowth down the 4n+1 chain, Pu-241 to Th-229 |
-| `examples/biosphere.json` | Repository to geosphere to soil to well, with a dose calculation — and the one to open for a probabilistic run: 15 of its parameters carry distributions. It carries an app too: two pages of sliders, charts and numbers on the App designer tab |
-| `examples/landscape.json` | Two dimensions: 4 nuclides × 3 landscape objects, a sub-set list, and three reductions; solved with ndf |
+| `examples/biosphere.json` | Repository to geosphere to soil to well, with a dose calculation — and the one to open for a probabilistic run: 15 of its parameters carry distributions. It carries an app too, on the App designer tab: two pages of sliders, charts and numbers, and a third with the model drawn as a section from the repository up to the well, coloured by the run |
+| `examples/landscape.json` | Two dimensions: 4 nuclides × 3 landscape objects, a sub-set list, and three reductions; solved with ndf. Its app shows the three objects in plan as a scene, each an outline, with the run on them |
 | `examples/lookup-driver.json` | Two lookup tables driving the model: groundwater flow over a glacial cycle, and a lake silting up |
 | `examples/post-processing.json` | No compartments at all: a released inventory, a dilution and a dose, evaluated over the time span |
 | `examples/recorders.json` | All five blocks that remember: a peak dose, the year the limit was crossed, a mean from that year on, and the dose a century earlier |

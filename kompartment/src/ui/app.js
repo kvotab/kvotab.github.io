@@ -180,7 +180,7 @@ import * as sitechrome from './sitechrome.js';
  * caused more than one "the code says otherwise" puzzle. Serve with serve.py,
  * which disables caching.
  */
-const BUILD = '2026-12-09';
+const BUILD = '2026-12-10';
 
 const EXAMPLES = [
 	{ file: 'four-compartment.json', title: 'Four-compartment test model' },
@@ -752,11 +752,13 @@ const state = {
 	 * `values` is where each of its inputs stands, by `targetKey` -- the
 	 * session's, never the model's: moving a slider changes no number in the
 	 * file, and a run of the app is made on a copy with these written in (see
-	 * ../domain/appinputs.js). `mode` is `'run'` while the app is showing on
+	 * ../domain/appinputs.js). `views` is what the viewer has chosen on a part
+	 * that has something to choose -- the time, the nuclide and the scale of a
+	 * Scene -- by the part's id. `mode` is `'run'` while the app is showing on
 	 * its own, and `fromDesigner` says it was opened from the App designer's
 	 * button, which is what makes Esc the way back.
 	 */
-	appSession: { values: new Map(), mode: null, fromDesigner: false },
+	appSession: { values: new Map(), views: new Map(), mode: null, fromDesigner: false },
 	/**
 	 * What the run in flight was asked to be: `state.preview` as it stood when
 	 * the run started, stamped onto its results when they land -- the same
@@ -8726,7 +8728,7 @@ const MODEL_WORDS = {
 	nuclides: 'The radionuclides', half_lives: 'The half-lives', decay_unit: 'Decay unit',
 	chains: 'The decay chains', scenario: 'Scenario', systems: 'The sub-systems',
 	transports: 'The transports', disabled_systems: 'The sub-systems switched off',
-	derived: 'The post-processing', app: 'The app',
+	derived: 'The post-processing', app: 'The app', scenes: 'The scenes',
 };
 
 const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -16386,6 +16388,7 @@ function setModel(raw, source) {
 	// just closed; the one arriving starts at its own values, on its first
 	// page, with nothing selected in the designer.
 	state.appSession.values.clear();
+	state.appSession.views.clear();
 	state.preview = null;
 	state.runPreview = null;
 	state.probPreview = null;
@@ -16705,7 +16708,19 @@ function appContext(live) {
 		timeUnit: String(state.raw?.simulation?.time_unit ?? 'year'),
 		scenarios: ed.scenarioNames(state.raw),
 		problemOf: (c) => appIn.componentProblem(state.raw, c, outputs),
+		viewOf: appViewOf,
 	};
+}
+
+/**
+ * What the viewer has chosen on a part of the app that has something to
+ * choose -- a Scene's time, nuclide and scale: the session's, as where an
+ * input stands is, and gone with the model.
+ */
+function appViewOf(id) {
+	const views = state.appSession.views;
+	if (!views.has(id)) views.set(id, {});
+	return views.get(id);
 }
 
 /**
@@ -17085,8 +17100,9 @@ function renderAppDesignerView() {
 		raw: () => state.raw,
 		// Laying out an app moves no number: recorded for Undo, and nothing
 		// is run or marked out of date.
+		// A scene is drawn on this tab too, and an edit of one says so.
 		commit: (label, opts = {}) => modelChanged({
-			layoutOnly: true, appOnly: true, label: `the app: ${label}`, coalesce: opts.coalesce ?? null,
+			layoutOnly: true, appOnly: true, label: `${opts.of ?? 'the app'}: ${label}`, coalesce: opts.coalesce ?? null,
 		}),
 		context: () => appContext(false),
 		outputs: () => outputsNow(),

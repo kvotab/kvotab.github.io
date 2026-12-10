@@ -64,6 +64,8 @@ exercise `domain/` and `sim/` directly, which is why they can be plain Node.
 | `src/domain/farfield.js`, `src/sim/farfield.js` | The dual-porosity far-field pathway (SKB TR-19-06 App. B; TR-90-01 ch. 3) |
 | `src/domain/availability.js` | Solubility limits and Langmuir sorption |
 | `src/domain/apps.js`, `src/domain/appinputs.js` | An app on the model: its data, grid and edits, and what its controls set and its results read. See *Apps on a model* |
+| `src/domain/scenes.js`, `src/domain/scenegeom.js`, `src/domain/scenevalues.js` | A scene of the model: forms placed in space, what a view shows of them, and what each shows of a run. See *Scenes* |
+| `src/ui/scenepaint.js`, `src/ui/sceneview.js`, `src/ui/sceneeditor.js` | A scene painted, on a canvas or as SVG; with a run on it, as the app's Scene part; and drawn, in the App designer. See *Scenes* |
 | `src/domain/wastepackage.js` | Packages that fail, a waste form that degrades, an instant release |
 | `src/domain/disruption.js` | Timed and Poisson events with consequences |
 | `src/domain/derived.js` | Quantities worked out from a finished curve, and reporting periods |
@@ -9395,6 +9397,230 @@ block in the stylesheet with the tokens the parts read.
 **Not done.** A sample is drawn only under the run at its controls; the
 designer shows whatever sample is on screen, to see the parts with one. A
 link is a copy of the model when it was made; nothing keeps two in step.
+
+## Scenes
+
+A scene is the model drawn as what it stands for: forms placed in space, each
+showing some of the model's series, coloured by a run and moved through its
+output times by a slider (GUIDE.md, *Scenes*). It is kept in the model file
+under `scenes`, drawn on a tab of the App designer, and shown by the app's
+Scene part. Six files, a module of the Python package, and a little in the
+app's own files:
+
+| File | What it is |
+|---|---|
+| `src/domain/scenes.js` | A scene as data: the reader every path goes through, the edits, and a scene as the table a spreadsheet takes |
+| `src/domain/scenegeom.js` | A shape as a solid, and what a view shows of it, whole or cut |
+| `src/domain/scenevalues.js` | A scene against a run: the series each shape adds up, the nuclides to choose between, the numbers |
+| `src/ui/scenepaint.js` | The painter: one picture, on a canvas or as SVG |
+| `src/ui/sceneview.js` | The picture with a run on it and the strip under it, which is what a Scene part is |
+| `src/ui/sceneeditor.js` | Drawing a scene, in the App designer |
+| `python/kompartment/scenes.py` | The reader and the edits again, for a scene written by a program |
+
+**The file.** `scenes` is a list of `{name, shapes}`, and a shape is `{id,
+form, at, …}` with the keys `SHAPE_KEYS` lists for its form: a `box` has a
+`size`, a `cylinder` a `radius` and a `height`, a `ring` those and its
+`inner` radius, an `outline` its `points` and a `height`; `name`, `turn`,
+`colour` and `series` are any form's, and `axis` lays a cylinder or a ring
+down. Metres, x east, y north, z up; `at` is the centre in plan and the level
+of the underside, so every height is upward from `at[2]`. A shape carries
+only what is not its default -- no `turn` of nothing, no `axis` of a standing
+cylinder, no empty `series` -- because a scene of a repository is thousands of
+shapes: 24 scenes of 5,000 shapes at most, an outline of 400 points.
+
+**Stored as read**, as an app is. `readScenes` is the only reader: those keys
+and no others, every number within `REACH`, a form it does not know and an
+outline of fewer than three points read as nothing, a scene's name made its
+own, and ids made unique once the whole scene is read, so that a missing or
+repeated one takes the next free `s<n>` and not one a later shape has. Every
+edit is `editScenes`: made on that reading and written back whole. Where a
+reading puts right what it is given, an *edit* refuses it (`checked`), in a
+sentence that says what a shape takes, since an edit is made by somebody who
+can be told. The bundled examples' scenes are stored in the form they are
+read in, and a test holds them there.
+
+**Three dimensions, whatever is drawn.** A picture is a *view* of the scene
+(`VIEWS`: the plan, and the scene from the south and from the east), whole or
+cut by a plane across the axis that runs into it. `solidOf` knows two
+families: an upright solid standing on its footprint -- a box, a cylinder or a
+ring on end, an outline raised -- and a cylinder or a ring lying along a
+horizontal axis; `turn` turns either about the vertical through `at`.
+`outlineOf` gives what a view shows of one as rings of `[across, up]`, filled
+by the even-odd rule, so a bore stays open. Nothing is meshed. Seen whole, an
+upright solid from the side is the rectangle of its width and its height;
+cut, the rectangles of its chords (`chords`, by the even-odd rule too, so a
+hook-shaped outline is cut in two). A lying cylinder cut beside its axis is
+the rectangle of its chord, across it its circle, and at an angle the part of
+the ellipse that lies within its length (`clipBetween`). A circle is a polygon
+of `CIRCLE_SIDES` (72), the one approximation, and `volumeOf` goes by the
+form's own numbers, not the polygon's. `pictureOf` puts the outlines in the
+order to draw them: seen whole, the farther first; cut, the larger first,
+which is barriers inside each other drawn as they are. `frameOf` is the box a
+view fills *uncut*, so a picture stays where it is while a cut is moved
+through it. No key of the file says which picture is drawn: a 3D view, later,
+reads the same scenes.
+
+**What a shape shows** is its `series`, each `{block}` or `{block, index}` as
+a result of an app names one (`readSeriesRef`, 32 at most), *added up*: a
+waste form indexed by package, with no package chosen, is every package.
+`sceneNuclides` is the nuclides those series are of; `scenePicks` each
+shape's positions in the run's outputs for the nuclide chosen (a series of no
+nuclide counts whichever is chosen); `sceneValues` the sums at every output
+time -- over the shape's volume where the picture is of concentrations -- and
+the most any of them comes to, which the scale runs up to.
+
+`matchSeries` in appinputs.js is the lookup under all of that, and under an
+app's results. It used to pass over every series of the run for every
+reference, which for an app's dozen results is nothing and for a scene of
+5,000 shapes against 20,000 series is a hundred million comparisons, in each
+of the two passes a picture makes. Now a run's series are filed once by block
+(`byBlock`) and, for a block that is asked about with an index, by each index
+of each of its lists (`byIndex`); both are cached on the outputs array (a
+`WeakMap`, so they go with the run), and a reference is answered from the
+shortest list its indices name. What it returns is what the pass returned, in
+the same order; a test holds the two to each other and counts the reads.
+`shapeProblems` asks what is wrong with every shape of a scene at once, with
+the model's blocks by name read once (`blocksByName`) where there is no run
+to ask.
+
+**One painter.** `paintScene(ctx, w, h, m)` draws on anything shaped like a
+canvas's 2D context, and `SvgCanvas` is one, so the picture saved for a
+report is the picture on screen (`savePainted`, as a chart's is). It uses
+nothing `SvgCanvas` lacks -- no gradient, no clip, no transparency: a shape
+that shows nothing is a *wash*, its colour mixed flat into the surface
+(`washOf`), and the key's ramp is forty flat steps. `SvgCanvas` gained
+`closePath` and `fill('evenodd')` for a shape with a hole in it. `viewport`
+fits a frame at one scale both ways -- a picture of something real is not
+stretched -- and gives the two ways between metres and pixels; `shapeAt` is
+the shape seen at a point, the last one drawn there. `placeLabels` puts a
+name where its shape is seen and only where it fits: at the middle
+(`labelSpot`, which for a ring is its wall), and otherwise at the nearest
+clear place of a grid over the shape's box, clear meaning that nine points of
+the words' box are all on this shape and under no other -- the corners alone
+let a name lie across a bore. The 400 largest shapes are tried. `footOf` is
+the scale bar with the two directions, and the key, on one row or on two.
+
+The colours are the stylesheet's. `sceneColours` reads the tokens off the
+element the picture is in, so a picture in an app wearing a style is in that
+style's: `--held-1` to `--held-5` for the ramp, the diagram's, and
+`--shape-…` for a shape that shows nothing, which every `data-app-theme`
+block defines beside its own surface. A test reads each block for them.
+
+**The view.** `SceneView` is what `scenePart` in appwidgets.js builds.
+`show(cfg)` takes the shapes, the view, the cut and the run (`{t, outputs,
+column}`); `read` works out the nuclides, the picks, the values and the
+scale; `sync` brings the strip up to date; `draw` paints at the next frame,
+once however often it is asked. What a viewer chooses -- the time by its
+number `k`, the nuclide, the scale -- is `state`, which the page keeps by the
+part's id (`state.appSession.views`, `ctx.viewOf`) and writes nowhere; the
+part's settings say where a picture starts. One scale over the whole run, the
+slider over the output times by their order, a run played a step every 90 ms
+in 240 steps at most: as on the diagram (*A run on the diagram and the
+grid*), and the strip wears that strip's classes. Two things to keep:
+
+* The slider's handler reads the slider *before* anything else. Stopping a
+  run that is being played brings the strip up to date, and that puts the
+  slider back at the time on show -- the place the viewer has just dragged it
+  away from.
+* Labels are placed once for a geometry and a size (`places`): a step of the
+  time changes a number, not where it is written, and placing is most of what
+  a frame of a large scene costs.
+
+A value that is not a number at the run's first time is taken for a series
+still on its way from the worker (`waiting`), and the strip says so.
+`scenePartProblem` is what a part says when it cannot show its scene, and
+`appOutputBlocks` counts the blocks its shapes name among the app's results.
+
+**The editor** is a mode of the App designer, not a tab of the page. The
+toolbar's scene tabs set `view.scene`, and the designer draws
+`renderSceneEditor(scene, sceneKit())` where a page's body would be; `kit`
+is the designer's own rows and boxes, so the settings on the right are the
+settings form's. Every change is one edit of the model, made when a gesture
+ends: `kit.edit(label, fn)`, which is the designer's `edit` and so
+`modelChanged({ layoutOnly: true, appOnly: true })` -- an undo step named *a
+scene: …*, no new revision, no run out of date -- and the tab is drawn again
+from the model. While a shape is dragged what is drawn is `live.preview`,
+and Esc drops it; a run of arrow presses is one undo step (`coalesce`).
+Where the drawing is looked at from, how close, what is selected and which
+form is in hand are `st`, the tab's own and saved nowhere.
+
+A form is drawn in plan only, where a drag says its place and its size
+across, and lands with the height of the last one (`st.height`); in every
+view a shape is moved by its body and sized by the handles on its sides
+(`handlesNow`, `resized`), in steps of the round length under ten pixels
+(`gridStep`). The frame is fitted once for a scene and a view and then left,
+so the drawing does not jump as shapes are added; `fitIfOutside` fits again
+only after an edit that puts shapes out of sight -- a row made, a table
+applied. A shape that names what the model has not got is drawn dashed, in
+the danger colour (`shapeProblems`), and the words are left off a scene of
+more than 300 shapes while it is dragged.
+
+**Keys.** The canvas takes focus (`tabIndex`), and a key it acts on it also
+takes: `preventDefault`, and for Esc `stopPropagation`, whatever Esc then
+does. A box that is read when it is left ends on Enter through `enterLeaves`
+(parts.js), which leaves the box *and takes the key*; the designer's text
+boxes and the running app's number boxes do the same. A key the page acts on
+and does not take is the browser's as well: headless Chrome answers such an
+Enter or Esc with a page of its own, the test's tab is then hidden, a hidden
+tab is given no animation frames, and a canvas painted on a frame stays
+blank. resources/tests/site/README.md has the rest of that.
+
+**A scene as a table** is `sceneTable` and `readSceneTable`: tab-separated
+rows under a row of column names (`TABLE_COLUMNS`), which is what a
+spreadsheet gives copied and takes pasted. Columns in any order and any left
+out but `form`; a number with a decimal comma; `shows` as `Waste
+[Package=p1]; Backfill`, or as the file's own JSON where a name holds the
+cell's punctuation. `setSceneTable` is all or nothing: a table with a row
+wrong changes nothing and says what is wrong row by row. It *replaces* the
+scene's shapes and numbers them again by row, so it is a way to write a scene
+and to change one wholesale, not to change one shape of it.
+
+**Renames follow, and nothing else does.** `eachReference` in apps.js, which
+the four walks of *Apps on a model* go through, walks the scenes' series after
+the app's parts, so a block renamed or moved and an index or a list renamed
+reach what the shapes show with no code of their own. The Python package's
+walk does the same (`_each_reference` in apps.py) and so does the Julia
+package's (`_app_each_reference` in `julia/src/model/edit_base.jl`), which
+knows nothing else of a scene: it carries one through its edits and makes
+none. `renameScene` follows into the Scene parts that show it
+(`renameAppScene`). A delete is not refused over a scene: the shape says it
+shows what is not there, in the editor. `scenes` is in `MODEL_LOOKS`
+(changes.js), with the app: no number of the model, so an edit of one puts no
+run out of date and a comparison of two versions calls it a look. An export
+to Ecolego leaves the scenes out and says how many (`countScenes`).
+
+**Python.** `python/kompartment/scenes.py` is scenes.js function for
+function -- the same reading, the same refusals in the same words, the same
+file afterwards key for key -- and `Model` has a method for each edit. The
+table is not there, and neither is the geometry or the picture: a program has
+the shapes themselves, and nothing in the package draws.
+
+**Measured**, in Node, on a scene of 4,951 shapes and a run of 19,800 series
+at 400 output times: the scene read, 4 ms; `pictureOf` 25 to 40 ms and
+`frameOf` 25; the labels placed, 2 to 4 ms; painted as SVG, 18 to 65 ms; a
+thousand `shapeAt`, under 35 ms; `sceneValues`, 41 ms; the nuclides 11 ms and
+the picks 2 to 4, each 1.1 to 1.2 s before the series were filed; a Scene
+part's check 8 ms, from 1.5 s; the table written in 7.5 ms and read in 15, of
+300 kB; one edit, 3 ms.
+
+**Not done.** A picture is at one scale both ways, so a section two
+kilometres long and fifty metres deep is a line: there is no vertical
+exaggeration. A shape wholly behind another in a view is chosen from the list
+or through a cut. A shape shows blocks, and not what a sub-system or a group
+holds in all, which the diagram's `heldUnder` and `heldBy` work out. There is
+no 3D view, no run saved as a moving picture, no file for a visualisation
+program, and no map under a plan. The table is the designer's alone, and the
+Julia package makes no scene.
+
+test/scenes.js is the reading, every edit and its refusals, the table, the
+geometry against cases worked by hand, the numbers of a run, the lookup
+against the pass it replaced with its reads counted, the painter on a canvas
+and as SVG, the colours in every style of an app, the bundled examples, and
+the wiring (*scenes: …*, 36 tests); `test_app_parity.py` makes the same edits
+through both packages and compares the files; the Julia package's edit
+fixtures carry scenes through the renames of the `apps` case;
+resources/tests/site/test-chrome-kompartment-scenes.py draws a scene on the
+bundled biosphere model, puts it on the app and runs it.
 
 ## Faults found by building
 

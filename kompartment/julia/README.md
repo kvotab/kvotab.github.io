@@ -122,6 +122,11 @@ refuse throws an `EditError` in its words. The edits are checked against the
 Python package's, the model's file after each one byte for byte
 (`tools/edit_fixtures.py`, `test/model/edit.jl`).
 
+An app laid out on the model and the scenes drawn of it are kept in the file
+as they are, and a block, an index or a list renamed follows into what they
+name. Neither is made or changed here: see *What the Python package has and
+this does not*.
+
 ## Running
 
 ```julia
@@ -479,6 +484,9 @@ end
   screening realisations by categories.
 - Writing an Ecolego project (`.eco`), validating through the application's
   own checks in Node, the App designer, and reading or writing data tables.
+- **Scenes**: the Python package's `add_scene`, `add_scene_shape` and the
+  rest. A model's scenes come through an edit and a save unchanged but for
+  the renames they follow.
 
 ## How it agrees with the Python package
 

@@ -33,8 +33,15 @@ import { openMenu } from './menu.js';
 import { infoButton } from './infopanel.js';
 import { buildComponent, placeOnGrid } from './appwidgets.js';
 import { appTopic } from './appinfo.js';
+import { SCALES as PICTURE_SCALES } from './holdings.js';
+import { readNumber } from './readnum.js';
+import { lengthText } from './scenepaint.js';
+import { renderSceneEditor, resetSceneEditor, sceneEditorKeeps } from './sceneeditor.js';
 import * as apps from '../domain/apps.js';
 import * as ai from '../domain/appinputs.js';
+import * as sc from '../domain/scenes.js';
+import { VIEWS as SCENE_VIEWS, reachOf } from '../domain/scenegeom.js';
+import { ALL_NUCLIDES, sceneNuclides } from '../domain/scenevalues.js';
 import { findBlock, effectiveDims } from '../domain/edit.js';
 
 /** A row's height and the gap between cells, in pixels: css/app.css says the same. */
@@ -59,8 +66,12 @@ const PICTURE_AS_IS = 600000;
 /** The longest side a picture is made smaller to. */
 const PICTURE_SIDE = 1600;
 
-/** The page on screen, the part selected and the tab of each set showing: the tab's, never the model's. */
-const view = { page: 0, selected: null, tabs: new Map() };
+/**
+ * The page on screen, the part selected and the tab of each set showing: the
+ * tab's, never the model's. `scene` is the scene being drawn in place of a
+ * page, by name, or null for a page (./sceneeditor.js).
+ */
+const view = { page: 0, selected: null, tabs: new Map(), scene: null };
 
 let host = null;
 let hooks = null;
@@ -99,6 +110,8 @@ export function resetDesigner() {
 	view.page = 0;
 	view.selected = null;
 	view.tabs.clear();
+	view.scene = null;
+	resetSceneEditor();
 	gesture = null;
 }
 
@@ -128,16 +141,48 @@ export function renderAppDesigner(panel, h) {
 	if (app) view.page = Math.min(Math.max(0, view.page), app.pages.length - 1);
 	else view.page = 0;
 	if (view.selected && !apps.findComponent(app, view.selected)) view.selected = null;
+	const scenes = sc.readScenes(hooks.raw());
+	if (view.scene && !sc.findScene(scenes, view.scene)) view.scene = null;
 	const focus = rememberFocus() ?? (refocus ? { prop: refocus } : null);
 	refocus = null;
 	for (const d of drawn) d.widget?.destroy?.();
 	drawn = [];
 	gridWhere = new WeakMap();
 	host.replaceChildren(
-		toolbar(app),
-		el('div', { className: 'appd-body' }, palette(), canvas(app), properties(app)),
+		toolbar(app, scenes),
+		// A scene is drawn where a page is laid out: its shapes on the left,
+		// the drawing in the middle, and the settings of what is selected on
+		// the right.
+		view.scene
+			? renderSceneEditor(sc.findScene(scenes, view.scene), sceneKit())
+			: el('div', { className: 'appd-body' }, palette(), canvas(app), properties(app)),
 	);
 	restoreFocus(focus);
+}
+
+/**
+ * What the scene editor is given of this tab (./sceneeditor.js): the model
+ * and how an edit of it is recorded, and the rows a settings form is made of,
+ * so that a shape is set up in the same form a part is.
+ */
+function sceneKit() {
+	return {
+		raw: () => hooks.raw(),
+		outputs: () => hooks.outputs(),
+		flash: (text, tone) => hooks.flash(text, tone),
+		edit: (label, fn, opts = {}) => edit(label, fn, { ...opts, of: 'a scene' }),
+		redraw: () => renderAppDesigner(host, hooks),
+		leaveField,
+		// The scene is called something else: the tab follows it.
+		renamed: (name) => { view.scene = name; },
+		closed: () => { view.scene = null; },
+		// A Scene part showing it, on the page that was up, and that page shown.
+		place: (name) => {
+			view.scene = null;
+			addPart('scene', pageWhere(), null, { scene: name });
+		},
+		row, subRow, info, heading, textBox, lengthBox, choice, tick, formButton, seriesPicker,
+	};
 }
 
 /** A redraw once the pointer is up, or on the next turn if it already is. */
@@ -196,6 +241,8 @@ function edit(label, fn, opts = {}) {
 	} catch (e) {
 		fieldSaving = false;
 		hooks.flash(e?.message ?? String(e), 'warn');
+		// What a field shows is put back to what the model holds.
+		if (opts.of) oweRedraw();
 		return undefined;
 	}
 	hooks.commit(label, opts);
@@ -278,18 +325,20 @@ function patch(c, change, label = 'change a part', opts = {}) {
 
 // --- the toolbar -------------------------------------------------------------------------
 
-function toolbar(app) {
+function toolbar(app, scenes = []) {
 	const pages = el('div', { className: 'appd-pages', role: 'tablist', 'aria-label': 'Pages of the app' });
 	(app?.pages ?? [{ name: 'Main', components: [] }]).forEach((p, i) => {
-		const on = i === view.page;
+		const on = i === view.page && !view.scene;
 		const b = el('button', {
 			type: 'button', className: `appd-page${on ? ' is-on' : ''}`, role: 'tab',
 			'aria-selected': String(on), title: 'Right-click to rename, move or delete the page',
 		}, p.name);
 		b.dataset.page = String(i);
 		b.addEventListener('click', () => {
-			if (view.page === i) return;
+			if (view.page === i && !view.scene) return;
+			leaveField();
 			view.page = i;
+			view.scene = null;
 			view.selected = null;
 			renderAppDesigner(host, hooks);
 		});
@@ -304,8 +353,39 @@ function toolbar(app) {
 	}, '+');
 	add.addEventListener('click', () => edit('add a page', (raw) => {
 		view.page = apps.addPage(raw);
+		view.scene = null;
 		view.selected = null;
 	}));
+
+	// The scenes drawn of the model, after the pages: each opens in place of
+	// a page, to be drawn.
+	const sceneTabs = el('div', { className: 'appd-pages appd-scenes', role: 'tablist', 'aria-label': 'Scenes of the model' });
+	sceneTabs.append(el('span', { className: 'appd-scenes-label' }, 'Scenes'));
+	scenes.forEach((scene) => {
+		const on = view.scene === scene.name;
+		const b = el('button', {
+			type: 'button', className: `appd-page appd-scene-tab${on ? ' is-on' : ''}`, role: 'tab',
+			'aria-selected': String(on),
+		}, scene.name);
+		b.dataset.scene = scene.name;
+		b.addEventListener('click', () => {
+			if (on) return;
+			leaveField();
+			view.scene = scene.name;
+			renderAppDesigner(host, hooks);
+		});
+		b.addEventListener('contextmenu', (ev) => {
+			ev.preventDefault();
+			sceneMenu(scene, ev);
+		});
+		sceneTabs.append(b);
+	});
+	const addScene = el('button', {
+		type: 'button', className: 'appd-page appd-page-add appd-scene-add', 'aria-label': 'Add a scene',
+	}, '+');
+	addScene.disabled = scenes.length >= sc.MAX_SCENES;
+	addScene.addEventListener('click', () => edit('add a scene', (raw) => { view.scene = sc.addScene(raw); }, { of: 'a scene' }));
+	sceneTabs.append(addScene);
 
 	const all = app ? apps.allComponents(app) : [];
 	const ctx = hooks.context();
@@ -329,8 +409,39 @@ function toolbar(app) {
 	run.disabled = !all.length;
 	run.addEventListener('click', () => hooks.runApp());
 	return el('div', { className: 'toolbar appd-toolbar' },
-		pages, add, el('span', { className: 'spacer' }), status, share, run,
+		pages, add, el('span', { className: 'tb-sep', 'aria-hidden': 'true' }), sceneTabs,
+		el('span', { className: 'spacer' }), status, share, run,
 		infoButton('app:designer', () => appTopic('designer')));
+}
+
+function sceneMenu(scene, ev) {
+	openMenu({
+		x: ev.clientX, y: ev.clientY, title: scene.name,
+		items: [
+			{
+				label: 'Rename…', onPick: () => {
+					view.scene = scene.name;
+					sceneEditorKeeps({ selected: [] });
+					renderAppDesigner(host, hooks);
+					const box = host.querySelector('[data-prop="scene-name"]');
+					box?.focus();
+					box?.select();
+				},
+			},
+			{
+				label: 'Make a copy', onPick: () => edit('copy a scene', (raw) => { view.scene = sc.duplicateScene(raw, scene.name); }, { of: 'a scene' }),
+			},
+			{ separator: true },
+			{
+				label: 'Delete the scene', danger: true,
+				hint: `${scene.shapes.length} shape${scene.shapes.length === 1 ? '' : 's'} go with it`,
+				onPick: () => edit('delete a scene', (raw) => {
+					sc.removeScene(raw, scene.name);
+					if (view.scene === scene.name) view.scene = null;
+				}, { of: 'a scene' }),
+			},
+		],
+	});
 }
 
 function pageMenu(app, i, ev) {
@@ -381,6 +492,7 @@ const ICON_PATHS = {
 	gauge: 'M2 12a6 6 0 0 1 12 0M8 12l3-4',
 	bars: 'M3 13V9M7 13V4M11 13V7M2 13h12',
 	table: 'M2 3h12v10H2zM2 6h12M2 9.5h12M6 3v10',
+	scene: 'M2 3h12v10H2zM4.5 5.5h7v5h-7zM7 7.5h2v1.5H7z',
 	panel: 'M2 3h12v10H2zM2 6h12',
 	tabs: 'M2 5h12v8H2zM2 5V3h4v2M6 3h4v2',
 	text: 'M3 4h10M8 4v9M6 13h4',
@@ -1036,7 +1148,9 @@ function textBox(prop, value, commit, { placeholder = '', area = false } = {}) {
 	});
 	if (!area) {
 		input.addEventListener('keydown', (ev) => {
-			if (ev.key !== 'Enter') return;
+			if (ev.key !== 'Enter' || ev.isComposing) return;
+			// Taken: a key the page acts on and leaves is the browser's too.
+			ev.preventDefault();
 			refocus = prop;
 			input.blur();
 		});
@@ -1051,6 +1165,24 @@ function numberBox(prop, value, commit, { placeholder = '' } = {}) {
 		if (!t) { commit(null); return; }
 		const n = Number(t.replace(/−/g, '-'));
 		if (!Number.isFinite(n)) {
+			hooks.flash(`'${t}' is not a number.`, 'warn');
+			renderAppDesigner(host, hooks);
+			return;
+		}
+		commit(n);
+	}, { placeholder });
+}
+
+/**
+ * A box for a number typed as people here type one -- `2,5` is two and a
+ * half -- that is put back where it is no number. Empty is null.
+ */
+function lengthBox(prop, value, commit, { placeholder = '' } = {}) {
+	return textBox(prop, value == null ? '' : String(value), (typed) => {
+		const t = typed.trim();
+		if (!t) { commit(null); return; }
+		const n = readNumber(t);
+		if (n == null) {
 			hooks.flash(`'${t}' is not a number.`, 'warn');
 			renderAppDesigner(host, hooks);
 			return;
@@ -1110,6 +1242,9 @@ function partSettings(app, c, found) {
 		out.push(row('Does', choice('action', BUTTON_ACTIONS, c.action, (v) => patch(c, { action: v }))));
 		out.push(row('Label', textBox('label', c.label, (v) => patch(c, { label: v }), { placeholder: BUTTON_PLACEHOLDER[c.action] })));
 		if (c.action === 'sample') out.push(el('p', { className: 'hint appd-note' }, spreadNote(app)));
+	} else if (c.type === 'scene') {
+		out.push(row('Title', textBox('title', c.title, (v) => patch(c, { title: v }), { placeholder: c.scene || 'from its scene' })));
+		out.push(...scenePartRows(c));
 	} else if (spec.group === 'output') {
 		out.push(row('Title', textBox('title', c.title, (v) => patch(c, { title: v }), { placeholder: 'from what it shows' })));
 		out.push(...seriesRows(c));
@@ -1316,22 +1451,40 @@ const SERIES_GROUPS = [
 
 /** What an output shows: a row per block, with its indices. */
 function seriesRows(c) {
+	return seriesPicker(c.series ?? [], {
+		single: apps.SINGLE_SERIES.has(c.type),
+		current: () => now(c).series ?? [],
+		set: (change, label) => patch(c, (cur) => ({ series: change(cur.series ?? []) }), label),
+	});
+}
+
+/**
+ * The rows that choose series: a row per block with its indices, and a
+ * button for another. For a result of the app, and for a shape of a scene,
+ * which names series the same way.
+ *
+ * @param {object[]} refs  the series as they are drawn
+ * @param {object} how
+ * @param {boolean} [how.single]  one series, at one index of each list
+ * @param {() => object[]} how.current  the series as the model holds them now
+ * @param {(change: (have: object[]) => object[], label: string) => void} how.set
+ *   makes a change to them, and records it
+ * @param {string} [how.key]  the (i) beside the heading
+ */
+function seriesPicker(refs, { single = false, current, set, key = 'series' }) {
 	const outputs = hooks.outputs();
-	const single = apps.SINGLE_SERIES.has(c.type);
 	const choices = ai.seriesChoices(outputs ?? []);
-	const out = [el('div', { className: 'appd-sub' }, 'Shows', info('series'))];
+	const out = [el('div', { className: 'appd-sub' }, 'Shows', info(key))];
 	if (!outputs) {
 		out.push(el('p', { className: 'hint appd-note' },
 			'The model does not build as it stands, so what it reports cannot be listed. The series named are kept.'));
 	}
-	const refs = c.series ?? [];
-	refs.forEach((ref, k) => out.push(seriesRow(c, refs, k, choices, single)));
+	refs.forEach((ref, k) => out.push(seriesRow(refs, k, choices, single, current, set)));
 	if (!single || !refs.length) {
-		const add = formButton(single ? 'Choose a series' : 'Add a series', 'series-add', () => patch(c, (cur) => {
-			const have = cur.series ?? [];
+		const add = formButton(single ? 'Choose a series' : 'Add a series', 'series-add', () => set((have) => {
 			const used = new Set(have.map((r) => r.block));
 			const pick = choices.find((x) => !used.has(x.block) && x.kind !== 'parameter') ?? choices[0];
-			return { series: [...have, refFor(pick, single)] };
+			return [...have, refFor(pick, single)];
 		}, 'add a series'));
 		add.disabled = !choices.length || refs.length >= apps.MAX_SERIES;
 		out.push(el('div', { className: 'appd-actions' }, add));
@@ -1348,7 +1501,7 @@ function refFor(entry, single) {
 	return { block: entry.block, index };
 }
 
-function seriesRow(c, refs, k, choices, single) {
+function seriesRow(refs, k, choices, single, current, set) {
 	const ref = refs[k];
 	const s = el('select', { 'aria-label': 'Which block' });
 	s.dataset.prop = `series-${k}`;
@@ -1364,11 +1517,11 @@ function seriesRow(c, refs, k, choices, single) {
 		s.append(g);
 	}
 	if (!seen.has(ref.block)) s.prepend(el('option', { value: ref.block, selected: true }, `${ref.block || 'Choose…'}${ref.block ? ' (not reported)' : ''}`));
-	const replace = (next) => patch(c, (cur) => ({ series: (cur.series ?? []).map((r, j) => (j === k ? next : r)) }), 'change what a result shows');
+	const replace = (next) => set((have) => have.map((r, j) => (j === k ? next : r)), 'change what is shown');
 	s.addEventListener('change', () => replace(refFor(choices.find((x) => x.block === s.value), single)));
 	const drop = el('button', { type: 'button', className: 'ghost appd-x', 'aria-label': 'Remove the series', title: 'Remove the series' }, '×');
 	drop.dataset.prop = `series-drop-${k}`;
-	drop.addEventListener('click', () => patch(c, (cur) => ({ series: (cur.series ?? []).filter((_, j) => j !== k) }), 'remove a series'));
+	drop.addEventListener('click', () => set((have) => have.filter((_, j) => j !== k), 'remove a series'));
 	const line = el('div', { className: 'appd-series' }, s, drop);
 	const out = el('div', { className: 'appd-series-block' }, line);
 	const entry = choices.find((x) => x.block === ref.block);
@@ -1376,12 +1529,78 @@ function seriesRow(c, refs, k, choices, single) {
 		const every = !Object.prototype.hasOwnProperty.call(ref.index ?? {}, d);
 		const opts = [...(single ? [] : [['', 'every one']]), ...entry.indices[j].map((i) => [`=${i}`, i])];
 		out.append(subRow(d, choice(`series-${k}-${d}`, opts, every ? '' : `=${ref.index[d]}`, (v) => {
-			const index = { ...(now(c).series?.[k]?.index ?? {}) };
+			const index = { ...(current()[k]?.index ?? {}) };
 			if (v) index[d] = v.slice(1); else delete index[d];
 			replace(Object.keys(index).length ? { block: ref.block, index } : { block: ref.block });
 		})));
 	});
 	return out;
+}
+
+/** What a cut of each view is a cut at, for the row that asks. */
+const CUT_LABEL = { plan: 'Cut at level', front: 'Cut north at', side: 'Cut east at' };
+
+/**
+ * A Scene part's settings: which scene, the view of it, and how the run is
+ * read onto it. The scene itself is drawn on its own tab of this one.
+ */
+function scenePartRows(c) {
+	const raw = hooks.raw();
+	const scenes = sc.readScenes(raw);
+	const scene = sc.findScene(scenes, c.scene);
+	const out = [];
+	const names = scenes.map((s) => [s.name, s.name]);
+	if (c.scene && !scene) names.unshift([c.scene, `${c.scene} (not in the model)`]);
+	if (!c.scene) names.unshift(['', 'Choose a scene…']);
+	out.push(row('Scene', choice('scene', names, c.scene, (v) => patch(c, { scene: v }, 'choose a scene')), info('scene')));
+	const open = formButton(scene ? 'Draw the scene' : 'Add a scene', 'scene-open', () => {
+		if (scene) {
+			leaveField();
+			view.scene = scene.name;
+			renderAppDesigner(host, hooks);
+			return;
+		}
+		edit('add a scene', (model) => {
+			const name = sc.addScene(model);
+			apps.updateComponent(model, c.id, { scene: name });
+			view.scene = name;
+		}, { of: 'a scene' });
+	});
+	out.push(el('div', { className: 'appd-actions' }, open));
+
+	out.push(row('View', choice('view', Object.entries(SCENE_VIEWS).map(([id, v]) => [id, v.name]), c.view,
+		(v) => patch(c, { view: v, cut: null }, 'choose a view'))));
+	const reach = scene ? reachOf(scene.shapes, c.view) : null;
+	const span = reach ? `${lengthText(Math.abs(reach[0]))}${reach[0] < 0 ? ' below' : ''} to ${lengthText(Math.abs(reach[1]))}` : '';
+	out.push(row(CUT_LABEL[c.view], lengthBox('cut', c.cut, (v) => patch(c, { cut: v }, 'cut a view'),
+		{ placeholder: reach ? `whole (${fmtSpan(reach)} m)` : 'seen whole' }), info('scene-cut')));
+	if (reach && c.cut != null && (c.cut < reach[0] || c.cut > reach[1])) {
+		out.push(el('p', { className: 'hint appd-note' }, `The scene runs from ${span}: a cut outside that meets nothing.`));
+	}
+
+	out.push(row('Colours', choice('per', [['amount', 'what each shape holds'], ['volume', 'that per m³ of the shape']], c.per,
+		(v) => patch(c, { per: v })), info('scene-colours')));
+	out.push(row('Scale', choice('scale', PICTURE_SCALES.map((s) => [s.id, s.label]), c.scale, (v) => patch(c, { scale: v }))));
+	const outputs = hooks.outputs();
+	const nuclides = scene && outputs ? sceneNuclides(outputs, scene.shapes) : [];
+	if (nuclides.length > 1 || c.nuclide) {
+		const opts = [['', 'the first'], ...nuclides.map((n) => [n, n])];
+		if (nuclides.length > 1) opts.push([ALL_NUCLIDES, 'all together']);
+		if (c.nuclide && !opts.some(([v]) => v === c.nuclide)) opts.push([c.nuclide, `${c.nuclide} (not shown by it)`]);
+		out.push(row('Opens on', choice('nuclide', opts, c.nuclide, (v) => patch(c, { nuclide: v }))));
+	}
+	out.push(row('Opens at', lengthBox('at', c.at, (v) => patch(c, { at: v }),
+		{ placeholder: `the first time (${raw?.simulation?.time_unit ?? 'year'})` })));
+	out.push(el('div', { className: 'appd-actions' },
+		tick('labels', c.labels, (v) => patch(c, { labels: v }), 'Names and numbers on the shapes'),
+		tick('key', c.key, (v) => patch(c, { key: v }), 'A key to the colours')));
+	return out;
+}
+
+/** A reach as two numbers, each as short as it can be said. */
+function fmtSpan([from, to]) {
+	const short = (v) => String(Number(v.toPrecision(4))).replace('-', '−');
+	return `${short(from)} to ${short(to)}`;
 }
 
 /** Where a result reading a sample stands: which sample, and when it runs. */

@@ -529,9 +529,27 @@ function _app_walk(fn, components, depth::Int)
     return
 end
 
+# Every reference to the model that is drawn from it: an app's targets and its
+# series, and the series the shapes of the model's scenes show
+# (src/domain/scenes.js), which name the model the same way.
 function _app_each_reference(fn, raw::AbstractDict)
     for page in _app_pages(raw)
         page isa AbstractDict && _app_walk(fn, get(page, "components", nothing), 0)
+    end
+    scenes = get(raw, "scenes", nothing)
+    scenes isa AbstractVector || return
+    for scene in scenes
+        scene isa AbstractDict || continue
+        shapes = get(scene, "shapes", nothing)
+        shapes isa AbstractVector || continue
+        for shape in shapes
+            shape isa AbstractDict || continue
+            series = get(shape, "series", nothing)
+            series isa AbstractVector || continue
+            for s in series
+                s isa AbstractDict && fn(s)
+            end
+        end
     end
     return
 end
@@ -554,7 +572,7 @@ function _app_follow_name(name::AbstractString, new_name_of)
     return name
 end
 
-"""Follows a rename or a move of blocks into the app."""
+"""Follows a rename or a move of blocks into the app, and into the scenes."""
 function retarget_app_names!(raw::AbstractDict, new_name_of)
     _app_each_reference(raw) do ref
         b = get(ref, "block", nothing)

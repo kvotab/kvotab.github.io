@@ -10643,6 +10643,39 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 .app-chart-host.chart-root { min-height: 0; height: 100%; background: transparent; }
 .app-legend { flex: 0 0 auto; max-height: 34%; overflow: auto; margin-top: 0; padding-top: 4px; gap: 2px 12px; }
 
+/* A scene (src/ui/sceneview.js): the picture takes whatever the part has left
+   under its title, and the strip the time is moved from is under the picture
+   -- the diagram's own strip in its parts, laid in the part rather than over
+   it, in rows that wrap as wholes. */
+.scene-view { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; gap: 2px; }
+.scene-wrap { position: relative; flex: 1 1 auto; min-height: 0; }
+.scene-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.scene-bar {
+	display: flex;
+	flex: none;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 2px 10px;
+	min-width: 0;
+	font-size: 12px;
+	color: var(--text-secondary);
+}
+.scene-bar select { height: 26px; padding: 1px 4px; font-size: 12px; }
+.scene-bar select[hidden] { display: none; }
+.scene-bar .holdings-time { width: clamp(90px, 18vw, 240px); }
+.scene-save { height: 26px; padding: 2px 8px; border-color: transparent; font-size: 12px; color: var(--text-secondary); }
+.scene-save:hover { color: var(--text-primary); background: var(--surface-sunken); }
+.scene-readout {
+	flex: 1 1 110px;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 11.5px;
+	text-align: right;
+	color: var(--text-secondary);
+}
+
 /* One number. */
 /* Two rows is 64px, and a title, a number and its caption have to fit in it. */
 .app-value { justify-content: center; gap: 0; padding: 3px var(--app-px, 10px); }
@@ -11022,6 +11055,105 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 .appd-cell input { width: 100%; min-width: 0; padding: 2px 4px; font-size: 11.5px; }
 .appd-tick { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); }
 
+/* --- a scene being drawn, on its tab of the App designer ---------------------- */
+
+/* The scenes' tabs, after the pages': the word that says what they are, then
+   one tab a scene and the button that adds one. */
+.appd-scenes { align-items: center; }
+.appd-scenes-label {
+	margin-right: 4px;
+	font-size: 10.5px;
+	font-weight: 600;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--text-muted);
+}
+
+/* On the left the forms to draw and the shapes drawn, the list of them
+   taking what height is left. */
+.scene-forms { overflow: hidden; }
+.scene-tool, .scene-tool:active { cursor: pointer; }
+.scene-tool.is-on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.scene-tool.is-on .appd-icon { color: inherit; }
+.scene-shape-list { display: flex; flex-direction: column; flex: 1 1 0; gap: 1px; min-height: 60px; overflow: auto; }
+.scene-shape-row {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 7px;
+	padding: 3px 6px;
+	font-size: 12px;
+	text-align: left;
+	background: transparent;
+	border-color: transparent;
+}
+.scene-shape-row:hover:not(.is-on) { background: var(--surface-sunken); }
+.scene-shape-row.is-on { background: color-mix(in oklab, var(--select) 16%, transparent); border-color: var(--select); }
+.scene-shape-row.is-plain { color: var(--text-secondary); }
+.scene-shape-row.has-problem { color: var(--danger); }
+.scene-shape-row.has-problem .appd-icon { color: inherit; }
+.scene-shape-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scene-none { margin-top: 2px; }
+
+/* In the middle the drawing under its bar: which way it is looked at on the
+   left of the bar, what is done with it on the right. */
+.scene-edit { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 0; }
+.scene-edit-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.scene-cut-label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); }
+.scene-cut { width: 12.5em; padding: 2px 6px; font-size: 11.5px; }
+.scene-edit-wrap {
+	position: relative;
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow: hidden;
+	background: var(--surface-1);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+}
+.scene-edit-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
+.scene-edit-canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.scene-edit-status {
+	display: flex;
+	justify-content: space-between;
+	gap: 12px;
+	min-height: 1.45em;
+	font-size: 11.5px;
+	color: var(--text-muted);
+}
+.scene-edit-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scene-edit-where { flex: none; font-variant-numeric: tabular-nums; }
+
+/* On the right a shape's numbers: three to a row, or two. */
+.appd-cells.is-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.appd-cells.is-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.appd-cell select { width: 100%; min-width: 0; padding: 2px 4px; font-size: 11.5px; }
+/* A row of the shape is set up in a box of its own, with the one button that makes it. */
+.scene-row-box {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: 7px 8px 8px;
+	background: var(--surface-sunken);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+}
+.scene-row-box .appd-actions { justify-content: flex-end; }
+
+/* The scene as a table: the rows as they would be in a spreadsheet. */
+.scene-table-text {
+	display: block;
+	width: 100%;
+	height: min(52vh, 460px);
+	padding: 8px 10px;
+	font: 11.5px/1.5 var(--mono);
+	tab-size: 12;
+	white-space: pre;
+	resize: vertical;
+}
+.scene-table-problems { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; }
+.scene-table-problems:empty { display: none; }
+.scene-table-problems .appd-problem { margin: 0; }
+
 /* A part is moved by touch as by a pointer, not scrolled past. */
 .appd-item, .appd-handle { touch-action: none; }
 
@@ -11035,6 +11167,9 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	.appd-pal-head { width: 100%; margin: 4px 0 0; }
 	.appd-pal-hint { display: none; }
 	.appd-props { overflow: visible; min-height: max-content; }
+	/* A scene's shapes are a short list above the drawing, as the parts are above the page. */
+	.scene-forms { overflow: visible; }
+	.scene-shape-list { flex: none; flex-direction: row; flex-wrap: wrap; width: 100%; max-height: 96px; }
 }
 
 /* --- the app, running ------------------------------------------------------- */
@@ -11115,8 +11250,8 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 .app-run-empty { margin: 40px auto; text-align: center; color: var(--text-muted); }
 /* While a run is going, what it will replace fades -- late, so a quick run
    that is over before anybody could read the old numbers does not flicker. */
-.app-run-body .app-part:is(.app-chart, .app-value, .app-gauge, .app-bars, .app-table) { transition: opacity 0.2s; }
-.app-run-body.is-running .app-part:is(.app-chart, .app-value, .app-gauge, .app-bars, .app-table) { opacity: 0.55; transition-delay: 0.25s; }
+.app-run-body .app-part:is(.app-chart, .app-value, .app-gauge, .app-bars, .app-table, .app-scene) { transition: opacity 0.2s; }
+.app-run-body.is-running .app-part:is(.app-chart, .app-value, .app-gauge, .app-bars, .app-table, .app-scene) { opacity: 0.55; transition-delay: 0.25s; }
 
 /* --- Share as a link ------------------------------------------------------ */
 
@@ -11171,6 +11306,49 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	color: var(--text-primary);
 }
 .appd-canvas[data-app-theme] { background-color: var(--surface-0); }
+
+/* A theme that is light or dark whatever the page is brings the colours a
+   Scene is painted in for its own ground: the hue a run is shown in, from
+   next to the part to far from it, and the ten a shape that only stands for
+   something can be. The standard look sets neither, and has the page's. */
+[data-app-theme]:is([data-app-theme="saas"], [data-app-theme="swiss"], [data-app-theme="neo-brutalism"],
+	[data-app-theme="bauhaus"], [data-app-theme="flat"], [data-app-theme="neumorphism"],
+	[data-app-theme="claymorphism"], [data-app-theme="newsprint"], [data-app-theme="academia"],
+	[data-app-theme="luxury"], [data-app-theme="organic"], [data-app-theme="retro"]) {
+	--held-1: #e3effe;
+	--held-2: #9dc8f7;
+	--held-3: #4a97ee;
+	--held-4: #1b64be;
+	--held-5: #0e3d7e;
+	--shape-slate: #5b6470;
+	--shape-blue: #2a78d6;
+	--shape-teal: #0f8f96;
+	--shape-green: #1baf7a;
+	--shape-olive: #6f8f2a;
+	--shape-amber: #c98a00;
+	--shape-orange: #eb6834;
+	--shape-red: #e34948;
+	--shape-purple: #6a53c9;
+	--shape-brown: #8a5a34;
+}
+[data-app-theme]:is([data-app-theme="modern-dark"], [data-app-theme="terminal"], [data-app-theme="cyberpunk"],
+	[data-app-theme="art-deco"]) {
+	--held-1: #1b2a3d;
+	--held-2: #1d4f8f;
+	--held-3: #2f7fdb;
+	--held-4: #7bb5f5;
+	--held-5: #d3e7fe;
+	--shape-slate: #8b95a3;
+	--shape-blue: #3987e5;
+	--shape-teal: #2aa7ad;
+	--shape-green: #2fb98a;
+	--shape-olive: #96b247;
+	--shape-amber: #d9a422;
+	--shape-orange: #e07a4a;
+	--shape-red: #e66767;
+	--shape-purple: #9085e9;
+	--shape-brown: #b0794c;
+}
 
 [data-app-theme="saas"] {
 	color-scheme: light;
@@ -11768,9 +11946,9 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	--app-title-spacing: 0.04em;
 	--app-title-weight: 800;
 }
-[data-app-theme="bauhaus"] .app-part:is(.app-slider, .app-number, .app-dropdown, .app-radio, .app-chart, .app-value, .app-gauge, .app-bars, .app-table, .app-image) { border-left-width: 8px; }
+[data-app-theme="bauhaus"] .app-part:is(.app-slider, .app-number, .app-dropdown, .app-radio, .app-chart, .app-value, .app-gauge, .app-bars, .app-table, .app-scene, .app-image) { border-left-width: 8px; }
 [data-app-theme="bauhaus"] .app-part:is(.app-slider, .app-number, .app-dropdown, .app-radio) { border-left-color: #f0c020; }
-[data-app-theme="bauhaus"] .app-part:is(.app-chart, .app-value, .app-gauge, .app-bars, .app-table, .app-image) { border-left-color: #1957d2; }
+[data-app-theme="bauhaus"] .app-part:is(.app-chart, .app-value, .app-gauge, .app-bars, .app-table, .app-scene, .app-image) { border-left-color: #1957d2; }
 [data-app-theme="bauhaus"] .app-part:is(.app-panel, .app-tabs) {
 	box-shadow: inset 0 0 0 2px #111111, inset 8px 0 0 0 #d4241b;
 	padding-left: 16px;
@@ -11855,7 +12033,7 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 [data-app-theme="newsprint"] .app-run-bar { background: var(--surface-0); border-bottom: 4px double #141414; }
 [data-app-theme="newsprint"] .app-run-pages { background: var(--surface-0); }
 [data-app-theme="newsprint"] .app-run-title { font-size: 26px; }
-[data-app-theme="newsprint"] .app-part:is(.app-chart, .app-panel, .app-tabs) { --app-top-w: 3px; }
+[data-app-theme="newsprint"] .app-part:is(.app-chart, .app-scene, .app-panel, .app-tabs) { --app-top-w: 3px; }
 [data-app-theme="newsprint"] .app-part:is(.app-panel, .app-tabs) { padding-left: 0; padding-right: 0; }
 
 /* Academia: parchment, a book face, small capitals, and a ruled double

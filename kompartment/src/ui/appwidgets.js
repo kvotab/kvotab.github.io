@@ -18,9 +18,11 @@
  * knows nothing about runs, workers or the editor's state.
  */
 
-import { el, svg } from './parts.js';
+import { el, svg, enterLeaves } from './parts.js';
 import { TimeChart, MAX_SERIES, styleOf } from './chart.js';
 import { renderMarkdown } from './markdown.js';
+import { SceneView } from './sceneview.js';
+import { readScenes, findScene } from '../domain/scenes.js';
 import {
 	COMPONENTS, STATISTICS, SINGLE_SERIES, CURVES, CONTAINER_TYPES, statistic, valueAt, tableTimes, stackOrder,
 	slotsOf,
@@ -44,6 +46,9 @@ import {
  * @property {string[]} scenarios  the model's, for a scenario control
  * @property {(c: object) => string|null} problemOf  what keeps a component
  *   from working, or null
+ * @property {(id: string) => object} [viewOf]  what the viewer has chosen on a
+ *   part that has something to choose -- the time, the nuclide and the scale
+ *   of a Scene -- kept for as long as the page is open, and written nowhere
  * @property {object|null} sample  what a sampled run of the app made of each
  *   series, or null: `ready` (it is a sample at the controls as they stand),
  *   `iterations`, `t`, `curve(label, which)` on `t` -- `which` a key of
@@ -292,7 +297,7 @@ function slider(c, ctx) {
 		ctx.set(c.target, v, true, c.id);
 		show();
 	});
-	box.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') box.blur(); });
+	box.addEventListener('keydown', (ev) => enterLeaves(ev, box));
 	show();
 	return { node, update: show };
 }
@@ -323,7 +328,7 @@ function numberField(c, ctx) {
 		ctx.set(c.target, v, true, c.id);
 		show();
 	});
-	box.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') box.blur(); });
+	box.addEventListener('keydown', (ev) => enterLeaves(ev, box));
 	show();
 	return { node, update: show };
 }
@@ -845,6 +850,36 @@ function tabsPart(c, ctx) {
 	return w;
 }
 
+/**
+ * A scene of the model with the run on it (./sceneview.js): the shapes of
+ * the scene the part names, in the view it names, and the strip the time is
+ * moved from. Before a run it is the scene alone, which is how it is placed.
+ */
+function scenePart(c, ctx) {
+	const view = new SceneView({ state: ctx.viewOf?.(c.id) ?? {} });
+	const node = frame(c, ctx, outputHeading(c, ctx, c.scene), view.el);
+	const draw = (next) => {
+		ctx = next ?? ctx;
+		const scene = c.scene ? findScene(readScenes(ctx.raw), c.scene) : null;
+		view.show({
+			shapes: scene?.shapes ?? [],
+			view: c.view,
+			cut: c.cut,
+			per: c.per,
+			scale: c.scale,
+			nuclide: c.nuclide,
+			at: c.at,
+			labels: c.labels,
+			key: c.key,
+			results: ctx.results,
+			timeUnit: ctx.timeUnit,
+			name: c.title || c.scene,
+		});
+	};
+	draw();
+	return { node, update: draw, destroy: () => view.destroy(), redraw: () => view.redraw() };
+}
+
 function image(c, ctx) {
 	const pic = c.src
 		? el('img', { className: `app-image is-${c.fit}`, src: c.src, alt: c.alt || '', decoding: 'async', draggable: false })
@@ -857,7 +892,7 @@ function image(c, ctx) {
 
 const BUILDERS = {
 	slider, number: numberField, dropdown, radio, switch: toggle, button,
-	chart: chartPart, value: valuePart, gauge, bars, table,
+	chart: chartPart, value: valuePart, gauge, bars, table, scene: scenePart,
 	panel: panelPart, tabs: tabsPart, text, image,
 };
 

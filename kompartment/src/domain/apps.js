@@ -43,6 +43,8 @@
  * they are in ./appinputs.js.
  */
 
+import { VIEWS as SCENE_VIEW_TABLE } from './scenegeom.js';
+
 /** Columns across the page, and across every container. Twelve divide into halves, thirds and quarters. */
 export const APP_COLUMNS = 12;
 
@@ -106,6 +108,7 @@ export const COMPONENTS = {
 	gauge: { group: 'output', name: 'Gauge', w: 3, h: 4, minW: 2, minH: 3 },
 	bars: { group: 'output', name: 'Bar chart', w: 6, h: 6, minW: 3, minH: 3 },
 	table: { group: 'output', name: 'Table', w: 6, h: 6, minW: 3, minH: 3 },
+	scene: { group: 'output', name: 'Scene', w: 8, h: 8, minW: 3, minH: 4 },
 	panel: { group: 'layout', name: 'Panel', w: 6, h: 6, minW: 2, minH: 2 },
 	tabs: { group: 'layout', name: 'Tabs', w: 8, h: 8, minW: 3, minH: 2 },
 	text: { group: 'static', name: 'Text', w: 6, h: 2, minW: 1, minH: 1 },
@@ -123,7 +126,10 @@ export const COMPONENT_GROUPS = [
 /** The types that set something, and so carry a `target`. */
 export const INPUT_TYPES = new Set(Object.keys(COMPONENTS).filter((t) => COMPONENTS[t].group === 'input' && t !== 'button'));
 
-/** The types that show a run, and so carry `series`. */
+/**
+ * The types that show a run. Each carries `series`, but a Scene, which names
+ * a scene of the model instead (./scenes.js) and shows what its shapes do.
+ */
 export const OUTPUT_TYPES = new Set(Object.keys(COMPONENTS).filter((t) => COMPONENTS[t].group === 'output'));
 
 /** The types that show one number, read off one series. */
@@ -208,6 +214,23 @@ export const FITS = ['contain', 'cover'];
 
 /** What a button does. */
 export const ACTIONS = ['run', 'sample', 'reset'];
+
+/** The pictures a Scene part can draw of its scene: see ./scenegeom.js. */
+export const SCENE_VIEWS = Object.keys(SCENE_VIEW_TABLE);
+
+/**
+ * What a Scene part's colours are of: what each shape holds, or that over
+ * the shape's volume, which is a concentration where the shape is as large
+ * as what it stands for.
+ */
+export const SCENE_PER = ['amount', 'volume'];
+
+/**
+ * How a Scene part places a value between nothing and the most it shows:
+ * evenly, or by its logarithm over so many decades. The ids of `SCALES` in
+ * ../ui/holdings.js, which is where each is defined.
+ */
+export const SCENE_SCALES = ['linear', 'log3', 'log6', 'log9', 'log12'];
 
 /**
  * The looks an app can wear when it runs -- the styles of designprompts.dev
@@ -436,6 +459,13 @@ const PROPS = {
 		rows: int(c.rows, 2, 200, 10),
 		times: Array.isArray(c.times) ? c.times.map(num).filter((t) => t != null).slice(0, 200) : [],
 		curve: oneOf(c.curve, Object.keys(CURVES)),
+	}),
+	scene: (c) => ({
+		title: str(c.title), scene: str(c.scene, NAME_MAX),
+		view: oneOf(c.view, SCENE_VIEWS), cut: num(c.cut),
+		per: oneOf(c.per, SCENE_PER), scale: oneOf(c.scale, SCENE_SCALES, 'log6'),
+		nuclide: str(c.nuclide, 80), at: num(c.at),
+		labels: c.labels !== false, key: c.key !== false,
 	}),
 	panel: (c, depth, ctx) => ({ title: str(c.title), components: readList(c.components, depth + 1, ctx) }),
 	tabs: (c, depth, ctx) => ({ tabs: readTabs(c.tabs, depth + 1, ctx) }),
@@ -1079,14 +1109,13 @@ export function removeApp(raw) {
  */
 const WALK_DEPTH = 8;
 
-/** Every reference to the model an app holds -- its targets and its series -- wherever the part is. */
-function eachReference(raw, fn) {
+/** Every part of an app as a file holds it, wherever the part is: a container before what it holds. */
+function eachPart(raw, fn) {
 	const walk = (list, depth) => {
 		if (!Array.isArray(list) || depth > WALK_DEPTH) return;
 		for (const c of list) {
 			if (!isObject(c)) continue;
-			if (isObject(c.target)) fn(c.target);
-			if (Array.isArray(c.series)) for (const s of c.series) if (isObject(s)) fn(s);
+			fn(c);
 			walk(c.components, depth + 1);
 			if (Array.isArray(c.tabs)) for (const t of c.tabs) if (isObject(t)) walk(t.components, depth + 1);
 		}
@@ -1094,6 +1123,27 @@ function eachReference(raw, fn) {
 	const pages = raw?.app?.pages;
 	if (!Array.isArray(pages)) return;
 	for (const page of pages) if (isObject(page)) walk(page.components, 0);
+}
+
+/**
+ * Every reference to the model that is drawn from it: an app's targets and
+ * its series, wherever the part is, and the series the shapes of the model's
+ * scenes show (./scenes.js), which name the model the same way.
+ */
+function eachReference(raw, fn) {
+	eachPart(raw, (c) => {
+		if (isObject(c.target)) fn(c.target);
+		if (Array.isArray(c.series)) for (const s of c.series) if (isObject(s)) fn(s);
+	});
+	const scenes = raw?.scenes;
+	if (!Array.isArray(scenes)) return;
+	for (const scene of scenes) {
+		if (!isObject(scene) || !Array.isArray(scene.shapes)) continue;
+		for (const shape of scene.shapes) {
+			if (!isObject(shape) || !Array.isArray(shape.series)) continue;
+			for (const s of shape.series) if (isObject(s)) fn(s);
+		}
+	}
 }
 
 /**
@@ -1113,7 +1163,7 @@ function followName(name, newNameOf) {
 }
 
 /**
- * Follows a rename or a move of blocks into the app.
+ * Follows a rename or a move of blocks into the app, and into the scenes.
  *
  * Called by every edit in ./edit.js that changes what a block is called --
  * `renameBlock`, and the moves and sub-system renames through `retargetAll` --
@@ -1165,6 +1215,16 @@ export function renameAppIndexList(raw, from, to) {
 		if (!isObject(ref.index) || !Object.prototype.hasOwnProperty.call(ref.index, from)) return;
 		ref.index[to] = ref.index[from];
 		delete ref.index[from];
+	});
+}
+
+/**
+ * Follows a scene's rename into the parts that show it. Written into the
+ * model as the file holds it, as every rename here is.
+ */
+export function renameAppScene(raw, from, to) {
+	eachPart(raw, (c) => {
+		if (c.type === 'scene' && c.scene === from) c.scene = to;
 	});
 }
 

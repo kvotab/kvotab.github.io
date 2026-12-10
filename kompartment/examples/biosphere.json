@@ -716,7 +716,121 @@
             "align": "left"
           }
         ]
+      },
+      {
+        "name": "Section",
+        "components": [
+          {
+            "id": "c16",
+            "type": "scene",
+            "x": 0,
+            "y": 0,
+            "w": 8,
+            "h": 13,
+            "title": "From the repository to the well",
+            "scene": "Section",
+            "view": "front",
+            "cut": 0,
+            "per": "amount",
+            "scale": "log6",
+            "nuclide": "Tc-99",
+            "at": null,
+            "labels": true,
+            "key": true
+          },
+          {
+            "id": "c17",
+            "type": "text",
+            "x": 8,
+            "y": 0,
+            "w": 4,
+            "h": 13,
+            "text": "The model drawn as what it stands for: a cut through the rock, looking north. The **repository** is 500 m down in the **geosphere**; the **soil** lies on top, and the **well** is sunk through it.\n\nEach shape is filled by what it holds of one nuclide at the time on the slider. Move the slider, or press play, to watch the release work its way up; choose another nuclide beside it.\n\nThe sizes are for the picture. The model itself has no lengths in it.",
+            "style": "note",
+            "align": "left"
+          }
+        ]
       }
     ]
-  }
+  },
+  "scenes": [
+    {
+      "name": "Section",
+      "shapes": [
+        {
+          "id": "s1",
+          "form": "box",
+          "at": [
+            0,
+            0,
+            -560
+          ],
+          "size": [
+            800,
+            400,
+            520
+          ],
+          "series": [
+            {
+              "block": "Geosphere"
+            }
+          ]
+        },
+        {
+          "id": "s2",
+          "form": "box",
+          "at": [
+            -150,
+            0,
+            -500
+          ],
+          "size": [
+            260,
+            160,
+            40
+          ],
+          "series": [
+            {
+              "block": "Repository"
+            }
+          ]
+        },
+        {
+          "id": "s3",
+          "form": "box",
+          "at": [
+            0,
+            0,
+            -40
+          ],
+          "size": [
+            800,
+            400,
+            40
+          ],
+          "series": [
+            {
+              "block": "Soil"
+            }
+          ]
+        },
+        {
+          "id": "s4",
+          "form": "cylinder",
+          "at": [
+            250,
+            0,
+            -70
+          ],
+          "radius": 25,
+          "height": 70,
+          "series": [
+            {
+              "block": "Well"
+            }
+          ]
+        }
+      ]
+    }
+  ]
 }

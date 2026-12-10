@@ -275,5 +275,408 @@
       "unit": "Bq",
       "comment": "Regolith and water together, object by object."
     }
-  ]
+  ],
+  "scenes": [
+    {
+      "name": "Landscape",
+      "shapes": [
+        {
+          "id": "s1",
+          "form": "outline",
+          "at": [
+            -260,
+            80,
+            -3
+          ],
+          "points": [
+            [
+              -220,
+              -150
+            ],
+            [
+              -60,
+              -200
+            ],
+            [
+              140,
+              -170
+            ],
+            [
+              230,
+              -40
+            ],
+            [
+              200,
+              130
+            ],
+            [
+              40,
+              200
+            ],
+            [
+              -150,
+              170
+            ],
+            [
+              -240,
+              30
+            ]
+          ],
+          "height": 3,
+          "series": [
+            {
+              "block": "Regolith",
+              "index": {
+                "Object": "Forest"
+              }
+            }
+          ]
+        },
+        {
+          "id": "s2",
+          "form": "outline",
+          "at": [
+            160,
+            60,
+            -3
+          ],
+          "points": [
+            [
+              -130,
+              -60
+            ],
+            [
+              -40,
+              -100
+            ],
+            [
+              80,
+              -80
+            ],
+            [
+              140,
+              -10
+            ],
+            [
+              110,
+              80
+            ],
+            [
+              10,
+              110
+            ],
+            [
+              -100,
+              70
+            ]
+          ],
+          "height": 3,
+          "series": [
+            {
+              "block": "Regolith",
+              "index": {
+                "Object": "Mire"
+              }
+            }
+          ]
+        },
+        {
+          "id": "s3",
+          "form": "outline",
+          "at": [
+            520,
+            120,
+            -3
+          ],
+          "points": [
+            [
+              -180,
+              -40
+            ],
+            [
+              -120,
+              -110
+            ],
+            [
+              -20,
+              -130
+            ],
+            [
+              90,
+              -100
+            ],
+            [
+              170,
+              -30
+            ],
+            [
+              160,
+              60
+            ],
+            [
+              70,
+              120
+            ],
+            [
+              -60,
+              110
+            ],
+            [
+              -150,
+              50
+            ]
+          ],
+          "height": 3,
+          "series": [
+            {
+              "block": "Regolith",
+              "index": {
+                "Object": "Lake"
+              }
+            }
+          ]
+        },
+        {
+          "id": "s4",
+          "form": "outline",
+          "at": [
+            -260,
+            80,
+            0
+          ],
+          "points": [
+            [
+              -132,
+              -90
+            ],
+            [
+              -36,
+              -120
+            ],
+            [
+              84,
+              -102
+            ],
+            [
+              138,
+              -24
+            ],
+            [
+              120,
+              78
+            ],
+            [
+              24,
+              120
+            ],
+            [
+              -90,
+              102
+            ],
+            [
+              -144,
+              18
+            ]
+          ],
+          "height": 1,
+          "series": [
+            {
+              "block": "Water",
+              "index": {
+                "Object": "Forest"
+              }
+            }
+          ]
+        },
+        {
+          "id": "s5",
+          "form": "outline",
+          "at": [
+            160,
+            60,
+            0
+          ],
+          "points": [
+            [
+              -78,
+              -36
+            ],
+            [
+              -24,
+              -60
+            ],
+            [
+              48,
+              -48
+            ],
+            [
+              84,
+              -6
+            ],
+            [
+              66,
+              48
+            ],
+            [
+              6,
+              66
+            ],
+            [
+              -60,
+              42
+            ]
+          ],
+          "height": 1,
+          "series": [
+            {
+              "block": "Water",
+              "index": {
+                "Object": "Mire"
+              }
+            }
+          ]
+        },
+        {
+          "id": "s6",
+          "form": "outline",
+          "at": [
+            520,
+            120,
+            0
+          ],
+          "points": [
+            [
+              -108,
+              -24
+            ],
+            [
+              -72,
+              -66
+            ],
+            [
+              -12,
+              -78
+            ],
+            [
+              54,
+              -60
+            ],
+            [
+              102,
+              -18
+            ],
+            [
+              96,
+              36
+            ],
+            [
+              42,
+              72
+            ],
+            [
+              -36,
+              66
+            ],
+            [
+              -90,
+              30
+            ]
+          ],
+          "height": 1,
+          "series": [
+            {
+              "block": "Water",
+              "index": {
+                "Object": "Lake"
+              }
+            }
+          ]
+        },
+        {
+          "id": "s7",
+          "form": "box",
+          "at": [
+            840,
+            80,
+            -3
+          ],
+          "size": [
+            120,
+            460,
+            4
+          ],
+          "series": [
+            {
+              "block": "Downstream"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "app": {
+    "title": "Three landscape objects",
+    "description": "Where the release is, object by object, as the run goes.",
+    "run": "change",
+    "open": "editor",
+    "edit_button": true,
+    "theme": "standard",
+    "realisations": 200,
+    "spread_when": "button",
+    "pages": [
+      {
+        "name": "Main",
+        "components": [
+          {
+            "id": "c1",
+            "type": "scene",
+            "x": 0,
+            "y": 0,
+            "w": 8,
+            "h": 13,
+            "title": "The landscape, from above",
+            "scene": "Landscape",
+            "view": "plan",
+            "cut": null,
+            "per": "amount",
+            "scale": "log6",
+            "nuclide": "",
+            "at": null,
+            "labels": true,
+            "key": true
+          },
+          {
+            "id": "c2",
+            "type": "chart",
+            "x": 8,
+            "y": 0,
+            "w": 4,
+            "h": 8,
+            "title": "Downstream",
+            "series": [
+              {
+                "block": "Downstream"
+              }
+            ],
+            "x_scale": "log",
+            "y_scale": "log",
+            "legend": true,
+            "spread": "none",
+            "mean": false
+          },
+          {
+            "id": "c3",
+            "type": "text",
+            "x": 8,
+            "y": 8,
+            "w": 4,
+            "h": 5,
+            "text": "The three landscape objects as outlines, each with its **water** in the middle of its **regolith**, and the compartment they drain to on the right. A shape is filled by what it holds of the nuclide chosen, at the time on the slider.",
+            "style": "note",
+            "align": "left"
+          }
+        ]
+      }
+    ]
+  }
 }

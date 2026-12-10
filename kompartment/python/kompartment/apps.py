@@ -6,6 +6,10 @@ qualified names and indices by list, so a rename in the model has to follow
 into it, as it does in the application (``src/domain/apps.js``): these are the
 same four walks, called from the same edits in :mod:`kompartment.model`.
 
+The shapes of a model's scenes (``scenes``, see :mod:`kompartment.scenes`)
+name what they show the same way, and the same walks follow a rename into
+them.
+
 Nothing else about the app is read here. It is kept in the file as it is, and
 a model with one round-trips through this package unchanged.
 """
@@ -27,19 +31,15 @@ def _pages(raw: Mapping[str, Any]) -> List[Any]:
     return pages if isinstance(pages, list) else []
 
 
-def _each_reference(raw: Mapping[str, Any], fn: Callable[[Dict[str, Any]], None]) -> None:
+def _each_part(raw: Mapping[str, Any], fn: Callable[[Dict[str, Any]], None]) -> None:
+    """Every part of an app as a file holds it, wherever the part is: a container before what it holds."""
     def walk(components: Any, depth: int) -> None:
         if not isinstance(components, list) or depth > _WALK_DEPTH:
             return
         for c in components:
             if not isinstance(c, dict):
                 continue
-            if isinstance(c.get('target'), dict):
-                fn(c['target'])
-            if isinstance(c.get('series'), list):
-                for s in c['series']:
-                    if isinstance(s, dict):
-                        fn(s)
+            fn(c)
             # A panel holds parts, and a set of tabs holds a grid of them per tab.
             walk(c.get('components'), depth + 1)
             if isinstance(c.get('tabs'), list):
@@ -50,6 +50,33 @@ def _each_reference(raw: Mapping[str, Any], fn: Callable[[Dict[str, Any]], None]
     for page in _pages(raw):
         if isinstance(page, dict):
             walk(page.get('components'), 0)
+
+
+def _each_reference(raw: Mapping[str, Any], fn: Callable[[Dict[str, Any]], None]) -> None:
+    """Every reference to the model that is drawn from it: an app's targets
+    and its series, wherever the part is, and the series the shapes of the
+    model's scenes show."""
+    def part(c: Dict[str, Any]) -> None:
+        if isinstance(c.get('target'), dict):
+            fn(c['target'])
+        if isinstance(c.get('series'), list):
+            for s in c['series']:
+                if isinstance(s, dict):
+                    fn(s)
+
+    _each_part(raw, part)
+    scenes = raw.get('scenes')
+    if not isinstance(scenes, list):
+        return
+    for scene in scenes:
+        if not isinstance(scene, dict) or not isinstance(scene.get('shapes'), list):
+            continue
+        for shape in scene['shapes']:
+            if not isinstance(shape, dict) or not isinstance(shape.get('series'), list):
+                continue
+            for s in shape['series']:
+                if isinstance(s, dict):
+                    fn(s)
 
 
 def count_app_parts(raw: Mapping[str, Any]) -> int:
@@ -130,3 +157,11 @@ def rename_app_index_list(raw: Mapping[str, Any], old: str, new: str) -> None:
         if isinstance(index, dict) and old in index:
             index[new] = index.pop(old)
     _each_reference(raw, one)
+
+
+def rename_app_scene(raw: Mapping[str, Any], old: str, new: str) -> None:
+    """Follows a scene's rename into the parts of the app that show it."""
+    def one(c: Dict[str, Any]) -> None:
+        if c.get('type') == 'scene' and isinstance(c.get('scene'), str) and c['scene'] == old:
+            c['scene'] = new
+    _each_part(raw, one)

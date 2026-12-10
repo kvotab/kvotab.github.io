@@ -21,6 +21,7 @@ import * as ed from './edit.js';
 import {
 	allComponents, readApp, INPUT_TYPES, OUTPUT_TYPES, CURVE_TYPES, APP_COLUMNS, APP_PERCENTILES,
 } from './apps.js';
+import { readScenes, findScene } from './scenes.js';
 import { supportOf, parsePDF, complete as pdfComplete } from './pdf.js';
 
 /** The distributions whose spread is in the logarithm: a slider over one is too. */
@@ -370,18 +371,60 @@ function byBlock(outputs) {
 	return map;
 }
 
+const byIndexCache = new WeakMap();
+
+/**
+ * A block's series by the index they are at along each of its index lists --
+ * list, then index, then their places in the run's order -- worked out once
+ * per run and block, the first time a reference picks among them.
+ */
+function byIndex(outputs, block) {
+	let blocks = byIndexCache.get(outputs);
+	if (!blocks) byIndexCache.set(outputs, blocks = new Map());
+	let lists = blocks.get(block);
+	if (lists) return lists;
+	lists = new Map();
+	for (const i of byBlock(outputs).get(block) ?? []) {
+		const o = outputs[i];
+		const dims = o.dims ?? [];
+		const at = o.index;
+		for (let d = 0; d < dims.length; d++) {
+			// A list named twice counts where it is named first.
+			if (dims.indexOf(dims[d]) !== d) continue;
+			let values = lists.get(dims[d]);
+			if (!values) lists.set(dims[d], values = new Map());
+			const hits = values.get(at?.[d]);
+			if (hits) hits.push(i);
+			else values.set(at?.[d], [i]);
+		}
+	}
+	blocks.set(block, lists);
+	return lists;
+}
+
 /**
  * Which of a run's series an output names, in the run's own order.
  *
  * Every series of the block at every index the reference leaves open: `Dose`
  * is the dose for each radionuclide, `Dose [I-129]` is one of them.
+ *
+ * Looked up, not searched for: a scene asks this once for each of its shapes,
+ * and five thousand packages each read out of a waste form's twenty thousand
+ * series was a second of every picture. The fewest series any one index of the
+ * reference leaves are the only ones looked at.
  */
 export function matchSeries(outputs, ref) {
 	if (!outputs?.length || !ref?.block) return [];
-	const list = byBlock(outputs).get(ref.block) ?? [];
 	const index = Object.entries(ref.index ?? {});
-	if (!index.length) return list;
-	return list.filter((i) => {
+	if (!index.length) return byBlock(outputs).get(ref.block) ?? [];
+	const lists = byIndex(outputs, ref.block);
+	let few = null;
+	for (const [l, v] of index) {
+		const hits = lists.get(l)?.get(v);
+		if (!hits) return [];
+		if (!few || hits.length < few.length) few = hits;
+	}
+	return few.filter((i) => {
 		const o = outputs[i];
 		return index.every(([l, v]) => {
 			const d = (o.dims ?? []).indexOf(l);
@@ -430,6 +473,53 @@ export function seriesProblem(outputs, ref) {
 }
 
 /**
+ * What is wrong with a series reference, or null: against a run's series --
+ * or the ones the model would report -- where they are known, and against the
+ * model's blocks where they are not.
+ *
+ * @param {Map} [blocks]  the model's blocks by name, from `blocksByName`, for
+ *   a caller asking about many references where no series are known: finding
+ *   a block reads through the model, and a scene asks once a shape
+ */
+export function seriesRefProblem(raw, ref, outputs, blocks = null) {
+	if (outputs) return seriesProblem(outputs, ref);
+	if (!ref?.block) return 'Choose what it shows.';
+	// A series a run names after a block -- `Rock held` -- counts for the
+	// block at the front of it.
+	const cut = Math.max(ref.block.lastIndexOf(' '), ref.block.lastIndexOf('.'));
+	const head = ed.findBlock(raw, ref.block, blocks)
+		?? (cut > 0 ? ed.findBlock(raw, ref.block.slice(0, cut), blocks) : null);
+	return head ? null : `'${ref.block}' is not in the model.`;
+}
+
+/**
+ * The model's blocks by name, for `seriesRefProblem` asked of many references
+ * at once -- or nothing where a run's series are known, which are what it
+ * checks against then.
+ */
+export function blocksByName(raw, outputs) {
+	return outputs ? null : ed.blockIndex(raw);
+}
+
+/**
+ * What keeps a Scene part from showing its scene, or null: the scene is
+ * there, has shapes, and what they show is in the model.
+ */
+function scenePartProblem(raw, c, outputs) {
+	if (!c.scene) return 'Choose the scene it shows.';
+	const scene = findScene(readScenes(raw), c.scene);
+	if (!scene) return `There is no scene called '${c.scene}'.`;
+	if (!scene.shapes.length) return `'${c.scene}' has no shapes yet.`;
+	const showing = scene.shapes.filter((s) => s.series?.length);
+	if (!showing.length) return `No shape of '${c.scene}' shows anything yet.`;
+	const blocks = blocksByName(raw, outputs);
+	// One shape that shows something of the model is enough.
+	const found = showing.some((s) => !s.series.some((ref) => seriesRefProblem(raw, ref, outputs, blocks)));
+	if (!found) return `Nothing the shapes of '${c.scene}' show is in the model.`;
+	return null;
+}
+
+/**
  * What keeps a component from doing its job, in a sentence, or null.
  *
  * An input: what it sets, and whether it has a range or choices to set it
@@ -461,21 +551,14 @@ export function componentProblem(raw, c, outputs) {
 	}
 	if (c.type === 'button' || c.type === 'text' || c.type === 'panel' || c.type === 'tabs') return null;
 	if (c.type === 'image') return c.src ? null : 'Choose a picture for it.';
+	if (c.type === 'scene') return scenePartProblem(raw, c, outputs);
 	if (!c.series?.length) return 'Choose what it shows.';
 	if (c.statistic === 'at' && c.at == null) return 'Choose the time it reads the value at.';
 	if (c.type === 'gauge' && c.min != null && c.max != null && !(c.max > c.min)) {
 		return 'Its highest value has to be above its lowest.';
 	}
 	for (const ref of c.series) {
-		if (!outputs) {
-			// A series a run names after a block -- `Rock held` -- counts for
-			// the block at the front of it.
-			const cut = Math.max(ref.block.lastIndexOf(' '), ref.block.lastIndexOf('.'));
-			const head = ed.findBlock(raw, ref.block) ?? (cut > 0 ? ed.findBlock(raw, ref.block.slice(0, cut)) : null);
-			if (!head) return `'${ref.block}' is not in the model.`;
-			continue;
-		}
-		const wrong = seriesProblem(outputs, ref);
+		const wrong = seriesRefProblem(raw, ref, outputs);
 		if (wrong) return wrong;
 	}
 	return null;
@@ -581,8 +664,16 @@ export function sampleModel(raw, changes) {
 export function appOutputBlocks(raw) {
 	const app = readApp(raw);
 	const out = new Set();
+	let scenes = null;
 	for (const { component: c } of allComponents(app)) {
-		if (OUTPUT_TYPES.has(c.type)) for (const s of c.series ?? []) out.add(s.block);
+		if (!OUTPUT_TYPES.has(c.type)) continue;
+		for (const s of c.series ?? []) out.add(s.block);
+		if (c.type !== 'scene') continue;
+		// A Scene part shows what the shapes of its scene show.
+		scenes ??= readScenes(raw);
+		for (const shape of findScene(scenes, c.scene)?.shapes ?? []) {
+			for (const s of shape.series ?? []) out.add(s.block);
+		}
 	}
 	return [...out];
 }

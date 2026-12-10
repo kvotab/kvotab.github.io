@@ -1286,6 +1286,21 @@ def case_apps():
                 {'id': 'c5', 'type': 'chart', 'series': [{'block': 'Water', 'index': {'Object': 'Lake'}}]}]}]}]},
         deep, 7, None,
     ]}, 'not a page']}
+    # The scenes drawn of the model name it as the app does, and follow the same
+    # renames: the example's own, and one written as a file might write it.
+    raw['scenes'] = list(raw.get('scenes') or []) + [
+        {'name': 'Odd', 'shapes': [
+            {'id': 's1', 'form': 'box', 'at': [0, 0, 0], 'size': [1, 1, 1], 'series': [
+                {'block': 'Water', 'index': {'Radionuclides': 'Tc-99', 'Object': 'Lake'}},
+                {'block': 'Regolith held', 'index': {'Object': 'Mire'}},
+                {'block': 'Kd', 'index': {'Radionuclides': 'Tc-99'}},
+                {'block': 'Water.x', 'index': {'Object': ['Lake'], 'Radionuclides': 5}},
+                {'block': 7}, {'index': {'Object': 'Lake'}}, 'not a series', 7, None]},
+            {'id': 's2', 'form': 'cylinder', 'at': [5, 0, 0], 'radius': 1, 'height': 2, 'series': 'not a list'},
+            {'id': 's3', 'form': 'ring', 'at': [9, 0, 0], 'radius': 2, 'inner': 1, 'height': 1},
+            'not a shape', None]},
+        {'name': 'Bare'}, {'name': 'Unlisted', 'shapes': 'not a list'}, 'not a scene', None,
+    ]
     c = Case('apps', data=raw)
     c.m('rename_block', 'Water', 'Lakewater').m('rename_block', 'Regolith', 'Soil')
     c.m('rename_index', 'Radionuclides', 'Tc-99', 'Tc99').m('rename_index_list', 'Object', 'Site')

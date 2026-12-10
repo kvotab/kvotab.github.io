@@ -683,5 +683,322 @@ class TheSolverCatalogue(unittest.TestCase):
         self.assertEqual(mine, [spelt(d) for d in js['added']])
 
 
+def scene_edit(m: kp.Model, op: List[Any]) -> Any:
+    """One edit of a scene, spelt as edit.js spells it, made through this package: by the model's
+    own method where the edit can be written as one, and by the function under it where what is
+    asked is not something a keyword could carry."""
+    from kompartment import scenes as sc
+    fn, *a = op
+    plain = len(a) > 2 and isinstance(a[2], dict) and all(isinstance(k, str) and k.isidentifier() for k in a[2])
+    if fn == 'addScene':
+        return m.add_scene(*a)
+    if fn == 'renameScene':
+        return m.rename_scene(*a)
+    if fn == 'removeScene':
+        return m.remove_scene(*a)
+    if fn == 'duplicateScene':
+        return m.duplicate_scene(*a)
+    if fn == 'addSceneShape':
+        if len(a) == 2:
+            return m.add_scene_shape(*a)
+        return m.add_scene_shape(a[0], a[1], **a[2]) if plain else sc.add_scene_shape(m.raw, *a)
+    if fn == 'updateSceneShape':
+        return m.update_scene_shape(a[0], a[1], **a[2]) if plain else sc.update_scene_shape(m.raw, *a)
+    if fn == 'reformSceneShape':
+        return m.reform_scene_shape(*a)
+    if fn == 'removeSceneShapes':
+        return m.remove_scene_shapes(*a)
+    if fn == 'moveSceneShapes':
+        return m.move_scene_shapes(*a)
+    if fn == 'duplicateSceneShapes':
+        return m.duplicate_scene_shapes(*a)
+    if fn == 'repeatSceneShape':
+        how = a[2]
+        if isinstance(how, dict) and set(how) <= {'count', 'step', 'along'} and 'count' in how and 'step' in how:
+            return m.repeat_scene_shape(a[0], a[1], how['count'], how['step'], how.get('along', ''))
+        return sc.repeat_scene_shape(m.raw, *a)
+    raise AssertionError(f'no scene edit called {fn}')
+
+
+@needs_app
+class Scenes(unittest.TestCase):
+    """A scene -- the model drawn as what it stands for -- read and edited as the application's
+    src/domain/scenes.js reads and edits one: the same file afterwards, and the same refusals."""
+
+    def both(self, raw: Any, ops: List[List[Any]]) -> Any:
+        """The edits made by the application and by this package; the two models, or the two refusals."""
+        js = app('edit', model=raw, ops=ops)
+        m = kp.Model(raw)
+        refused = None
+        done = 0
+        try:
+            for op in ops:
+                scene_edit(m, op)
+                done += 1
+        except kp.EditError as e:
+            refused = str(e)
+        if 'error' in js:
+            self.assertEqual(refused, js['error'])
+            self.assertEqual(done, js['at'])
+        else:
+            self.assertIsNone(refused, f'Python refused what the application did: {refused}')
+        self.assertEqual(differences(m.to_dict(), js['model']), [])
+        self.assertEqual(dumps(m.to_dict().get('scenes')), dumps(js['model'].get('scenes')))
+        return m, js
+
+    def test_a_scene_is_built_as_the_application_builds_it(self):
+        raw = example('waste-packages')
+        ops = [
+            ['addScene'], ['addScene', '  Vault  '], ['addScene', ''],
+            ['addSceneShape', 'Vault', 'box'],
+            ['addSceneShape', 'Vault', 'box', {'at': [0, 0, -60], 'size': [20, 160.5, 12], 'name': 'Rock'}],
+            ['addSceneShape', 'Vault', 'cylinder', {'at': [1.5, -2, -55], 'radius': 0.525, 'height': 4.8,
+                                                    'series': [{'block': 'NearField'}]}],
+            ['addSceneShape', 'Vault', 'cylinder', {'radius': 2, 'height': 30, 'axis': 'y', 'turn': 30}],
+            ['addSceneShape', 'Vault', 'ring', {'radius': 0.9, 'inner': 0.525, 'height': 5, 'colour': 'amber'}],
+            ['addSceneShape', 'Vault', 'ring', {'radius': 3}],
+            ['addSceneShape', 'Vault', 'outline', {'at': [100, 50, 0], 'height': 2.5,
+                                                   'points': [[-10, -5], [12.25, -4], [9, 8], [-7, 6.5]],
+                                                   'series': [{'block': 'Biosphere', 'index': {'Radionuclides': 'Cs-137'}},
+                                                              {'block': 'Geosphere'}]}],
+            ['updateSceneShape', 'Vault', 's2', {'turn': 45, 'colour': 'slate', 'name': ''}],
+            ['updateSceneShape', 'Vault', 's2', {'turn': 0, 'colour': '', 'size': [1, 2, 3]}],
+            ['updateSceneShape', 'Vault', 's4', {'axis': 'z'}],
+            ['updateSceneShape', 'Vault', 's3', {'axis': 'x', 'series': []}],
+            ['updateSceneShape', 'Vault', 's5', {'radius': 2, 'inner': 1.25}],
+            ['reformSceneShape', 'Vault', 's1', 'cylinder'],
+            ['reformSceneShape', 'Vault', 's1', 'ring'],
+            ['reformSceneShape', 'Vault', 's3', 'box'],
+            ['reformSceneShape', 'Vault', 's4', 'box'],
+            ['reformSceneShape', 'Vault', 's5', 'ring'],
+            ['moveSceneShapes', 'Vault', ['s1', 's7', 'nope'], [0.1, 0.2, -0.3]],
+            ['moveSceneShapes', 'Vault', ['s1'], [0.2, 0.1, 0.3]],
+            ['moveSceneShapes', 'Vault', ['s2'], [1e-7, -1e-7, 4.9999995e-7]],
+            ['moveSceneShapes', 'Vault', ['s2'], [-2.5e-6, 2.5e-6, -1.5e-6]],
+            ['duplicateSceneShapes', 'Vault', ['s7', 's2']],
+            ['duplicateSceneShapes', 'Vault', ['s3'], [5, 0, 0.125]],
+            ['repeatSceneShape', 'Vault', 's3', {'count': 4, 'step': [0, 6.1, 0]}],
+            ['removeSceneShapes', 'Vault', ['s9', 's2', 'nope']],
+            ['duplicateScene', 'Vault'], ['duplicateScene', 'Vault'],
+            ['renameScene', 'Vault copy', 'The vault, again'],
+            ['removeScene', 'Scene 1'],
+        ]
+        m, js = self.both(raw, ops)
+        self.assertEqual([s['name'] for s in js['model']['scenes']], ['Vault', 'Vault copy 2', 'The vault, again', 'Scene 2'])
+        self.assertEqual([s['name'] for s in m.scenes], ['Vault', 'Vault copy 2', 'The vault, again', 'Scene 2'])
+        # Each step of the way, too: an edit's own answer is the application's file after it.
+        for upto in (4, 9, 15, 20, 24, 28):
+            with self.subTest(upto=upto):
+                self.both(raw, ops[:upto])
+
+    def test_a_row_steps_through_an_index_list_and_ends_where_the_list_does(self):
+        raw = example('landscape')
+        ops = [
+            ['addScene', 'Row'],
+            ['addSceneShape', 'Row', 'box', {'series': [{'block': 'Water', 'index': {'Object': 'Lake'}},
+                                                        {'block': 'Regolith', 'index': {'Object': 'Mire', 'Radionuclides': 'Tc-99'}},
+                                                        {'block': 'Downstream'}]}],
+            ['repeatSceneShape', 'Row', 's1', {'count': 10, 'step': [30, 0, 0], 'along': 'Object'}],
+            ['repeatSceneShape', 'Row', 's1', {'count': 3, 'step': [0, 0.1, 0], 'along': 'Radionuclides'}],
+            ['repeatSceneShape', 'Row', 's2', {'count': 2, 'step': [0, 0, 1]}],
+        ]
+        m, js = self.both(raw, ops)
+        shown = [[(s['block'], s.get('index')) for s in shape.get('series', [])] for shape in m.scenes[-1]['shapes']]
+        self.assertEqual(shown[0][0], ('Water', {'Object': 'Lake'}))
+        self.assertIn(('Water', {'Object': 'Mire'}), [s[0] for s in shown])
+        # One step is all the list has after the Mire, so the row along Object is two long whatever
+        # was asked: the shape, and one more. Along the nuclides it is three, and the last row two.
+        ids = [shape['id'] for shape in m.scenes[-1]['shapes']]
+        self.assertEqual(ids, ['s1', 's3', 's4', 's2', 's5'])
+        self.assertEqual([s[1][1] for s in shown], [
+            {'Object': 'Mire', 'Radionuclides': 'Tc-99'}, {'Object': 'Mire', 'Radionuclides': 'Ra-226'},
+            {'Object': 'Mire', 'Radionuclides': 'Pb-210'}, {'Object': 'Forest', 'Radionuclides': 'Tc-99'},
+            {'Object': 'Forest', 'Radionuclides': 'Tc-99'}])
+
+    def test_a_scene_follows_the_model_and_its_part_follows_the_scene(self):
+        # The bundled examples carry scenes: a rename of a block, of an index and of a list, and a
+        # move into a sub-system, follow into what their shapes show; and a scene's rename into the
+        # part of the app that shows it.
+        raw = example('landscape')
+        ops = [['renameBlock', 'Water', 'Lakewater'], ['renameIndex', 'Object', 'Mire', 'Bog'],
+               ['renameIndexList', 'Object', 'Site'], ['addSystem', {'name': 'Sub'}], ['moveBlock', 'Regolith', 'Sub'],
+               ['renameSystem', 'Sub', 'Ground'], ['renameScene', 'Landscape', 'From above']]
+        js = app('edit', model=raw, ops=ops)
+        self.assertNotIn('error', js)
+        m = kp.Model(raw)
+        m.rename_block('Water', 'Lakewater')
+        m.rename_index('Object', 'Mire', 'Bog')
+        m.rename_index_list('Object', 'Site')
+        m.add_system('Sub')
+        m.move_block('Regolith', 'Sub')
+        m.rename_system('Sub', 'Ground')
+        self.assertEqual(m.rename_scene('Landscape', 'From above'), 'From above')
+        self.assertEqual(differences(m.to_dict(), js['model']), [])
+        self.assertEqual(dumps(m.to_dict()['scenes']), dumps(js['model']['scenes']))
+        shown = [s for shape in m.scenes[0]['shapes'] for s in shape.get('series', [])]
+        self.assertIn({'block': 'Lakewater', 'index': {'Site': 'Bog'}}, shown)
+        self.assertIn({'block': 'Ground.Regolith', 'index': {'Site': 'Lake'}}, shown)
+        part = m.raw['app']['pages'][0]['components'][0]
+        self.assertEqual((part['type'], part['scene']), ('scene', 'From above'))
+
+    def test_whatever_a_file_holds_for_scenes_is_read_as_the_application_reads_it(self):
+        # Every edit reads the scenes and writes them back whole, so an edit that changes nothing
+        # else shows what the reading keeps of a file written by hand, or by something else.
+        long = 'n' * 70
+        emoji = '\U0001F600' * 40
+        shapes: List[Any] = [
+            {'form': 'box'}, {'form': 'Box'}, {'form': 'sphere'}, {'form': 5}, 'box', None, 7, [], {},
+            {'id': 's3', 'form': 'box', 'at': [1, '2', None], 'size': [0, -1, 2.5]},
+            {'id': 's3', 'form': 'box', 'at': 'here', 'size': {'0': 1}},
+            {'id': 'a b', 'form': 'box', 'at': [1e9, -1e9, 1.0000001e9], 'size': [1e9, 1e10, 1e-300]},
+            {'id': 'ok_id-1', 'form': 'box', 'at': [True, False, 0.5], 'size': [True, 1, 1], 'extra': 1, 'radius': 9},
+            {'id': 's' + '9' * 9, 'form': 'box', 'name': long, 'turn': 0, 'colour': 'pink'},
+            {'id': 's' + '9' * 10, 'form': 'box', 'name': emoji, 'turn': -0.0, 'colour': 'RED'},
+            {'id': 'x' * 41, 'form': 'box', 'name': 7, 'turn': 360, 'colour': 'red'},
+            {'form': 'box', 'turn': 360.5}, {'form': 'box', 'turn': -360}, {'form': 'box', 'turn': '30'},
+            {'form': 'cylinder'}, {'form': 'cylinder', 'radius': 0, 'height': -1, 'axis': 'z'},
+            {'form': 'cylinder', 'radius': 2, 'height': 3, 'axis': 'x', 'inner': 1, 'size': [1, 1, 1]},
+            {'form': 'cylinder', 'axis': 'Y'}, {'form': 'cylinder', 'axis': ['x']},
+            {'form': 'ring'}, {'form': 'ring', 'radius': 2, 'inner': 2}, {'form': 'ring', 'radius': 2, 'inner': 3},
+            {'form': 'ring', 'radius': 2, 'inner': 1.5, 'axis': 'y'}, {'form': 'ring', 'radius': 3, 'inner': '1'},
+            {'form': 'outline'}, {'form': 'outline', 'points': [[0, 0], [1, 0]]},
+            {'form': 'outline', 'points': [[0, 0], [1, 0], [1, 1]], 'height': 0},
+            {'form': 'outline', 'points': [[0, 0], [1], 'p', [1, 0, 5], [None, 1], [1, 1], ['2', 2], [2, 3]]},
+            {'form': 'outline', 'points': [[k, k * k % 7] for k in range(450)], 'height': 2},
+            {'form': 'box', 'series': 'Water'}, {'form': 'box', 'series': []},
+            {'form': 'box', 'series': [{'block': 'Water'}, {'block': ''}, {'block': 5}, 'Water', None, {},
+                                       {'block': 'Water', 'index': {}}, {'block': 'Water', 'index': []},
+                                       {'block': 'Water', 'index': {'Object': 'Lake', '': 'x', '__proto__': 'y',
+                                                                   'N': 5, 'F': 1.5, 'B': True, 'L': ['a'], 'Z': None}},
+                                       {'block': 'W' * 450, 'index': {'10': 'a', 'b': 'c', '2': 'd', '01': 'e', '-1': 'f'}},
+                                       {'block': 'Water', 'extra': 1, 'index': {f'k{i}': 'v' for i in range(20)}}]},
+            {'form': 'box', 'series': [{'block': f'B{i}'} for i in range(40)]},
+        ]
+        scenes: List[Any] = [
+            {'name': 'A', 'shapes': shapes}, {'name': 'A', 'shapes': shapes[:12]}, {'name': ' A ', 'shapes': 'none'},
+            {'name': '', 'shapes': []}, {'shapes': [{'form': 'box'}]}, {'name': 5}, {'name': 'Scene 1'}, {'name': long},
+            {'name': emoji}, 'a scene', None, 3, [], {'name': '  padded ﻿', 'more': True},
+        ]
+        for label, value in [('a list of everything', scenes), ('not a list', {'name': 'A'}), ('text', 'scenes'),
+                             ('empty', []), ('nothing in it', [None, 5]), ('too many', [{'name': f'S{i}'} for i in range(30)])]:
+            with self.subTest(scenes=label):
+                raw = example('landscape')
+                raw['scenes'] = value
+                self.both(raw, [['addScene', 'One more']])
+        # A scene of more shapes than one may have keeps the first of them.
+        raw = example('landscape')
+        raw['scenes'] = [{'name': 'Many', 'shapes': [{'form': 'box', 'at': [k, 0, 0]} for k in range(5003)]}]
+        m, js = self.both(raw, [['moveSceneShapes', 'Many', ['s1', 's5000'], [0, 1, 0]]])
+        self.assertEqual(len(m.scenes[0]['shapes']), 5000)
+
+    def test_an_edit_of_a_scene_is_refused_in_the_application_s_words(self):
+        base = [['addScene', 'V'], ['addSceneShape', 'V', 'box'], ['addSceneShape', 'V', 'ring', {'radius': 2, 'inner': 1}],
+                ['addSceneShape', 'V', 'outline', {'points': [[0, 0], [4, 0], [4, 3]]}],
+                ['addSceneShape', 'V', 'cylinder', {'series': [{'block': 'Water', 'index': {'Object': 'Lake'}}]}],
+                ['addSceneShape', 'V', 'box', {'at': [6e8, 0, 0]}]]
+        refusals = [
+            ['addScene', 'V'], ['addScene', ' V '], ['renameScene', 'W', 'X'], ['renameScene', 'V', '  '],
+            ['renameScene', 'Landscape', 'V'], ['removeScene', 'W'], ['removeScene', 5], ['duplicateScene', None],
+            ['addSceneShape', 'W', 'box'], ['addSceneShape', 'V', 'sphere'], ['addSceneShape', 'V', 5],
+            ['addSceneShape', 'V', 'outline'], ['addSceneShape', 'V', 'outline', {'points': [[0, 0], [1, 1]]}],
+            ['addSceneShape', 'V', 'box', {'radius': 1}], ['addSceneShape', 'V', 'box', {'id': 's9'}],
+            ['addSceneShape', 'V', 'cylinder', {'size': [1, 1, 1]}], ['addSceneShape', 'V', 'cylinder', {'inner': 1}],
+            ['addSceneShape', 'V', 'box', {'name': 5}], ['addSceneShape', 'V', 'box', {'at': [0, 0]}],
+            ['addSceneShape', 'V', 'box', {'at': [0, 0, '1']}], ['addSceneShape', 'V', 'box', {'at': [0, 0, 2e9]}],
+            ['addSceneShape', 'V', 'box', {'size': [1, 0, 1]}], ['addSceneShape', 'V', 'box', {'size': 3}],
+            ['addSceneShape', 'V', 'cylinder', {'radius': 0}], ['addSceneShape', 'V', 'cylinder', {'radius': '1'}],
+            ['addSceneShape', 'V', 'cylinder', {'height': -2}], ['addSceneShape', 'V', 'cylinder', {'axis': 'up'}],
+            ['addSceneShape', 'V', 'cylinder', {'axis': 5}],
+            ['addSceneShape', 'V', 'ring', {'inner': 0.5}], ['addSceneShape', 'V', 'ring', {'inner': 0.75}],
+            ['addSceneShape', 'V', 'ring', {'radius': 1, 'inner': 1}], ['addSceneShape', 'V', 'ring', {'inner': 'a'}],
+            ['addSceneShape', 'V', 'outline', {'points': [[0, 0], [1, 1], [2]]}],
+            ['addSceneShape', 'V', 'outline', {'points': [[k, k % 3] for k in range(401)]}],
+            ['addSceneShape', 'V', 'box', {'turn': 400}], ['addSceneShape', 'V', 'box', {'turn': 'east'}],
+            ['addSceneShape', 'V', 'box', {'colour': 'pink'}], ['addSceneShape', 'V', 'box', {'colour': 5}],
+            ['addSceneShape', 'V', 'box', {'colour': ['red']}], ['addSceneShape', 'V', 'box', {'colour': {'a': 1}}],
+            ['addSceneShape', 'V', 'box', {'series': 'Water'}], ['addSceneShape', 'V', 'box', {'series': [{'block': ''}]}],
+            ['addSceneShape', 'V', 'box', {'series': [{'block': f'B{i}'} for i in range(33)]}],
+            ['updateSceneShape', 'V', 's9', {'turn': 1}], ['updateSceneShape', 'V', 5, {'turn': 1}],
+            ['updateSceneShape', 'V', 's1', {'form': 'ring'}], ['updateSceneShape', 'V', 's1', {'radius': 1}],
+            ['updateSceneShape', 'V', 's2', {'radius': 1}], ['updateSceneShape', 'V', 's2', {'radius': 0.5}],
+            ['updateSceneShape', 'V', 's2', {'inner': 2}], ['updateSceneShape', 'V', 's3', {'points': []}],
+            ['updateSceneShape', 'V', 's3', {'size': [1, 1, 1]}],
+            ['reformSceneShape', 'V', 's3', 'box'], ['reformSceneShape', 'V', 's1', 'outline'],
+            ['reformSceneShape', 'V', 's1', None], ['reformSceneShape', 'V', 's8', 'ring'],
+            ['moveSceneShapes', 'V', ['s1'], [1, 2]], ['moveSceneShapes', 'V', ['s1'], [1, 2, 'x']],
+            ['moveSceneShapes', 'V', ['s5'], [6e8, 0, 0]], ['moveSceneShapes', 'W', ['s1'], [1, 2, 3]],
+            ['duplicateSceneShapes', 'V', ['s1'], [0, 0]], ['duplicateSceneShapes', 'W', ['s1']],
+            ['duplicateSceneShapes', 'V', ['s1', 's5'], [6e8, -6e8, 6e8]],
+            ['repeatSceneShape', 'V', 's1', {'count': 1, 'step': [1, 0, 0]}],
+            ['repeatSceneShape', 'V', 's1', {'count': 2.5, 'step': [1, 0, 0]}],
+            ['repeatSceneShape', 'V', 's1', {'count': 5001, 'step': [1, 0, 0]}],
+            ['repeatSceneShape', 'V', 's1', {'count': '3', 'step': [1, 0, 0]}],
+            ['repeatSceneShape', 'V', 's1', {'count': 3, 'step': [1, 0]}],
+            ['repeatSceneShape', 'V', 's1', {'count': 3, 'step': [1, 0, 0], 'along': 'Nope'}],
+            ['repeatSceneShape', 'V', 's1', {'count': 3, 'step': [1, 0, 0], 'along': 'Object'}],
+            ['repeatSceneShape', 'V', 's4', {'count': 3, 'step': [1, 0, 0], 'along': 'Radionuclides'}],
+            ['repeatSceneShape', 'V', 's9', {'count': 3, 'step': [1, 0, 0]}],
+            ['repeatSceneShape', 'V', 's5', {'count': 3, 'step': [3e8, 0, 0]}],
+        ]
+        said = set()
+        for op in refusals:
+            with self.subTest(op=json.dumps(op)[:90]):
+                raw = example('landscape')
+                js = app('edit', model=raw, ops=base + [op])
+                self.assertIn('error', js, 'the application took this')
+                self.assertEqual(js['at'], len(base))
+                self.both(raw, base + [op])
+                said.add(js['error'])
+        # And these, which look as if they might be refused, are taken by both.
+        for op in [['updateSceneShape', 'V', 's2', {'radius': 1.5}], ['repeatSceneShape', 'V', 's1', {'count': 3.0, 'step': [1, 0, 0]}],
+                   ['addSceneShape', 'V', 'box', {'colour': None}], ['addSceneShape', 'V', 'box', {'colour': ''}],
+                   ['addSceneShape', 'V', 'box', 'not settings'], ['moveSceneShapes', 'V', ['s1'], [1e9, 0, -1e9]],
+                   ['repeatSceneShape', 'V', 's4', {'count': 9, 'step': [1, 0, 0], 'along': 'Object'}]]:
+            with self.subTest(op=json.dumps(op)[:90]):
+                raw = example('landscape')
+                self.assertNotIn('error', app('edit', model=raw, ops=base + [op]))
+                self.both(raw, base + [op])
+        self.assertGreater(len(said), 20)
+
+    def test_the_limits_are_the_application_s(self):
+        raw = example('landscape')
+        ops = [['addScene', f'S{k}'] for k in range(24)]
+        m, js = self.both(raw, ops)
+        self.assertEqual(len(m.scenes), 24)
+        self.assertIn('at most 24 scenes', js['error'])
+        ops = [['addScene', 'Full'], ['addSceneShape', 'Full', 'box'], ['repeatSceneShape', 'Full', 's1', {'count': 5000, 'step': [1, 0, 0]}]]
+        m, js = self.both(raw, ops + [['addSceneShape', 'Full', 'box']])
+        self.assertIn('at most 5000 shapes', js['error'])
+        self.both(raw, ops + [['duplicateSceneShapes', 'Full', ['s7']]])
+        self.both(raw, ops + [['repeatSceneShape', 'Full', 's1', {'count': 2, 'step': [0, 1, 0]}]])
+
+    def test_a_scene_is_made_from_code_and_counted(self):
+        from kompartment import scenes as sc
+        m = kp.Model(example('waste-packages'))
+        self.assertEqual(m.scenes, [])
+        self.assertEqual(m.add_scene('Tunnel'), 'Tunnel')
+        first = m.add_scene_shape('Tunnel', 'cylinder', at=(0, 0, -500), radius=0.525, height=4.8, axis='y',
+                                  series=[{'block': 'NearField'}])
+        made = m.repeat_scene_shape('Tunnel', first, 5, (0, 6, 0))
+        self.assertEqual((first, made), ('s1', ['s2', 's3', 's4', 's5']))
+        self.assertEqual(m.move_scene_shapes('Tunnel', 's5', (0, 0, 0.25)), 1)
+        self.assertEqual(m.scenes[0]['shapes'][4]['at'], [0, 24, -499.75])
+        m.update_scene_shape('Tunnel', 's2', name='Second', colour='amber')
+        self.assertTrue(m.reform_scene_shape('Tunnel', 's2', 'box'))
+        self.assertFalse(m.reform_scene_shape('Tunnel', 's2', 'box'))
+        self.assertEqual(m.scenes[0]['shapes'][1]['size'], [1.05, 4.8, 1.05])
+        self.assertEqual(m.duplicate_scene_shapes('Tunnel', ['s1'], [2, 0, 0]), ['s6'])
+        self.assertEqual(m.remove_scene_shapes('Tunnel', 's6'), 1)
+        self.assertEqual(sc.count_scenes(m.raw), (1, 5))
+        # What comes back is a copy: the model is changed by its edits.
+        m.scenes[0]['shapes'].clear()
+        self.assertEqual(len(m.scenes[0]['shapes']), 5)
+        # The file is the application's, and a model saved and opened again has the scene.
+        js = app('normalise', model=m.to_dict())['model']
+        self.assertEqual(dumps(kp.Model(json.loads(m.to_json())).raw['scenes']), dumps(js['scenes']))
+        m.remove_scene('Tunnel')
+        self.assertNotIn('scenes', m.raw)
+
+
 if __name__ == '__main__':
     unittest.main()

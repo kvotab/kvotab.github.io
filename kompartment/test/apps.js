@@ -525,7 +525,9 @@ test('the bundled example’s app is stored as it is read, and every part of it 
 	assert(json(apps.readApp(raw)) === json(raw.app), 'reading the example’s app changes it');
 	const outputs = outputsOfModel(raw);
 	const all = apps.allComponents(apps.readApp(raw));
-	assert(all.length >= 10 && apps.readApp(raw).pages.length === 2, String(all.length));
+	// Two pages of controls and results, and one of the model drawn as a section.
+	assert(all.length >= 10 && apps.readApp(raw).pages.length === 3, String(all.length));
+	assert(all.some(({ component: c }) => c.type === 'scene'), 'the example shows no scene');
 	for (const { component: c } of all) assert(ai.componentProblem(raw, c, outputs) === null, `${c.id}: ${ai.componentProblem(raw, c, outputs)}`);
 });
 
@@ -1007,10 +1009,52 @@ test('every (i) of the App designer has something to say, and its link lands on 
 		}
 	}
 	assert(appTopic('nonsense') === null && appTopic('part:nonsense') === null);
-	// Every (i) the designer draws names a topic there is.
-	const src = readFileSync(new URL('../src/ui/appdesigner.js', import.meta.url), 'utf8');
-	for (const m of src.matchAll(/info\('([a-z:]+)'\)|heading\([^,]+, '([a-z:]+)'\)/g)) {
-		const key = m[1] ?? m[2];
-		assert(APP_TOPICS.includes(key), `the designer draws an (i) for ${key}, which has no topic`);
+	// Every (i) the designer draws names a topic there is: on its own form,
+	// and on the form of a scene being drawn, which is given the designer's
+	// rows and names its topics the same way.
+	let drawn = 0;
+	for (const file of ['appdesigner.js', 'sceneeditor.js']) {
+		const src = readFileSync(new URL(`../src/ui/${file}`, import.meta.url), 'utf8');
+		for (const m of src.matchAll(/info\('([a-z:-]+)'\)|heading\([^,\n]+, '([a-z:-]+)'\)|\bkey: '([a-z:-]+)'/g)) {
+			const key = m[1] ?? m[2] ?? m[3];
+			assert(APP_TOPICS.includes(key), `${file} draws an (i) for ${key}, which has no topic`);
+			drawn++;
+		}
 	}
+	assert(drawn >= 15, `only ${drawn} (i) found on the designer`);
+	// And every topic a scene has is one the designer draws.
+	const both = ['appdesigner.js', 'sceneeditor.js'].map((f) => readFileSync(new URL(`../src/ui/${f}`, import.meta.url), 'utf8')).join('\n');
+	for (const key of APP_TOPICS.filter((k) => k.startsWith('scene'))) {
+		assert(both.includes(`'${key}'`), `nothing draws the (i) for ${key}`);
+	}
+});
+
+test('Enter in a box that is read when it is left is the page’s: the box is left, and the key is taken', async () => {
+	const { enterLeaves } = await import('../src/ui/parts.js');
+	const made = [];
+	const box = { blur: () => made.push('left') };
+	const key = (k, more = {}) => ({ key: k, isComposing: false, preventDefault: () => made.push('taken'), ...more });
+	assert(enterLeaves(key('Enter'), box) === true && json(made) === '["taken","left"]', json(made));
+	made.length = 0;
+	// Another key is the box's own, and Enter while a word is being composed is the input method's.
+	assert(enterLeaves(key('a'), box) === false && enterLeaves(key('Escape'), box) === false
+		&& enterLeaves(key('Enter', { isComposing: true }), box) === false && made.length === 0, json(made));
+
+	// A key the page acts on and does not cancel is the browser's as well: every
+	// box of a running app, of the designer and of a scene being drawn that
+	// Enter leaves takes it.
+	const src = (file) => readFileSync(new URL(`../src/ui/${file}`, import.meta.url), 'utf8');
+	assert((src('appwidgets.js').match(/addEventListener\('keydown', \(ev\) => enterLeaves\(ev, box\)\)/g) ?? []).length === 2, 'a control’s number box');
+	const designer = src('appdesigner.js');
+	const at = designer.indexOf("if (ev.key !== 'Enter' || ev.isComposing) return;");
+	assert(at > 0 && /ev\.preventDefault\(\);\s+refocus = prop;\s+input\.blur\(\);/.test(designer.slice(at, at + 400)), 'a box of the settings form');
+	for (const file of ['appwidgets.js', 'appdesigner.js', 'apprun.js', 'sceneeditor.js', 'sceneview.js']) {
+		assert(!/key === 'Enter'\) \w+\.blur\(\)/.test(src(file)), `${file} leaves a box on Enter and leaves the key to the browser`);
+	}
+
+	// The bar of a panel's heading comes back a frame after its panel does --
+	// an app has stopped running -- and not in the turn sizes are reported in.
+	const parts = src('parts.js');
+	assert(/if \(f\.bar\.hidden\) \{[\s\S]{0,500}?f\.owed \|\|= requestAnimationFrame\(\(\) => \{\s+f\.owed = 0;\s+f\.bar\.hidden = false;\s+fitTools\(frame\);/.test(parts),
+		'a heading’s bar is shown again in the observer’s own turn');
 });
