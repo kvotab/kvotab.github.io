@@ -1960,7 +1960,7 @@ while the run is put away.
 
 Kompartment's scenes: a model drawn as what it stands for, and a run shown on it.
 
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-scenes.py    # expect 70/70
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-scenes.py    # expect 72/72
 
 A scene places forms in space, in metres, each showing some of the model's
 series (`kompartment/src/domain/scenes.js`, `scenegeom.js`, `scenevalues.js`).
@@ -2022,7 +2022,9 @@ then says what was saved, and the picture on show is at the time it was at;
 with a variable a nuclide and one for all of them, and the strip says so;
 back in the designer the part shows the same run, its colours
 follow the page from dark to light, and a dark look of the app paints it in
-that look's colours on the light page; every Enter, Esc and Delete sent was
+that look's colours on the light page; its **Colour scale** offers blue,
+green, orange and grey, and green draws it in the look's green and is stored
+with the part, blue again as it was; every Enter, Esc and Delete sent was
 taken by the page and the browser opened no page of its own; and the page
 raised nothing.
 
@@ -2256,7 +2258,7 @@ read by the browser's own decoder.
 
 Kompartment's apps: a Profile part, a chain of the model drawn by place.
 
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-profile.py    # expect 66/66
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-profile.py    # expect 67/67
 
 A run lists a chain by its ends. A **Profile** part reads every place between
 out of the run the page has -- each slice of a transport, each cell of a
@@ -2270,7 +2272,7 @@ bundled far-field example, whose app has a page with a Time slider, a map of
 its path and a curve of it: in the designer the part is in the list of parts
 after the Scene, and before a run the two pictures wait and say so, their own
 play buttons and sliders put away; the map is set by its chain, its picture,
-its colours, its depth axis, its scale, a length and a nuclide, the curve by
+its colours, its depth axis, its colour scale, its scale, a length and a nuclide, the curve by
 what it is of and the times it is drawn at besides, and neither by a time of
 its own; the (i) of *Along* and of *Picture* each open their topic, which
 leads to the Guide, and the Time slider's settings count two profiles; the
@@ -2296,7 +2298,8 @@ pictures, by a key and while it plays; and the pictures follow the page's
 theme, as does the ground a picture is saved on. The example's parts are then
 set to what they are not by themselves -- the curve to what is in the
 fracture, with no nuclide named and then another, the map to amounts with its
-depths laid out evenly -- and run again: the curve is called one of the
+depths laid out evenly and in orange -- and run again, a cell of the map that
+holds something being red over green over blue: the curve is called one of the
 fracture and says so under the pointer, its numbers are the first column of
 the map's, and the point of the map that was a shallow layer is a deep one
 holding an amount; and a map taken off its path and put back is a curve. Then

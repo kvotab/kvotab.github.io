@@ -970,6 +970,30 @@ async def main():
                 clicks += 1
             check((await ev('document.documentElement.dataset.theme ?? null')) == theme, 'the page’s theme is not put back')
 
+            # A colour scale of its own: chosen green, the part is drawn in the green its look has -- the geosphere,
+            # holding nothing yet, in the palest of it -- and stores it; blue again, as it was.
+            await click("[...document.querySelectorAll('#panel-app .appd-item')].find((i) => i.querySelector('.app-part')?.dataset.type === 'scene')")
+            await asyncio.sleep(0.3)
+            # The part chosen, by its id: the app has a Scene part on more than one page.
+            chosen = await ev("document.querySelector('#panel-app .appd-item.is-selected')?.dataset.id ?? null")
+            SCALE_ROW = PROP % json.dumps('colour_scale')
+            options = await ev("%s ? [...%s.options].map((o) => o.value) : null" % (SCALE_ROW, SCALE_ROW))
+            blue_ground = most(await pixels(DRAWN, ground))
+            await choose(SCALE_ROW, 'green')
+            await asyncio.sleep(0.4)
+            tokens = await ev("[1, 2, 3, 4, 5].map((i) => getComputedStyle(%s).getPropertyValue('--held-green-' + i).trim())" % DRAWN)
+            green_ground = most(await pixels(DRAWN, ground))
+            m = await model_now()
+            stored = next((c.get('colour_scale') for page in m['app']['pages'] for c in page['components'] if c.get('id') == chosen), None)
+            check(chosen and options == ['blue', 'green', 'orange', 'grey'] and green_ground == rgb(tokens[0]) and green_ground != blue_ground and stored == 'green',
+                  'the Colour scale offers %s; chosen green, the geosphere is %s (the palest green %s, blue %s), and the part stores %r'
+                  % (options, green_ground, tokens[0], blue_ground, stored))
+            await choose(SCALE_ROW, 'blue')
+            await asyncio.sleep(0.4)
+            again = most(await pixels(DRAWN, ground))
+            stored = next((c.get('colour_scale') for page in (await model_now())['app']['pages'] for c in page['components'] if c.get('id') == chosen), None)
+            check(again == blue_ground and stored == 'blue', 'blue again: the geosphere %s for %s, stored %r' % (again, blue_ground, stored))
+
             # Every Enter, Esc and Delete sent was the page's to take: one it leaves is the browser's, and
             # this browser makes a page of its own of it.
             keys = await ev('window.__keys')

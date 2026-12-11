@@ -1006,6 +1006,8 @@ function scenePart(c, ctx) {
 			cutAxis: c.cut_axis,
 			per: c.per,
 			scale: c.scale,
+			// The hue what is held is drawn in.
+			colourScale: c.colour_scale ?? 'blue',
 			nuclide: c.nuclide,
 			at: c.at,
 			labels: c.labels,
@@ -1068,6 +1070,8 @@ function profilePart(c, ctx) {
 			what: c.what,
 			per: c.per,
 			scale: c.scale,
+			// The hue what is held is drawn in.
+			colourScale: c.colour_scale ?? 'blue',
 			depthScale: c.depth_scale,
 			length: c.length,
 			lengthUnit: c.length_unit,

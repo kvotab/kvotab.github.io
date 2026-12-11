@@ -8874,6 +8874,7 @@ per landscape object is drawn as all of them together.
 | **Of** | For a curve along a path: *everything at each place* — the fracture cell and the rock beside it, added up — or *what is in the fracture*, or *what is in the rock beside it*. |
 | **Colours** | For a map: *what each cell holds per metre of depth*, or *what each cell holds*. |
 | **Depth** | For a map: the depth into the rock on a logarithmic axis, or on a linear one. |
+| **Colour scale** | For a map: *blue*, *green*, *orange* or *grey* — the hue what each cell holds is drawn in, as a Scene part's is. |
 | **Scale** | Linear, from nought to the most, or logarithmic over three, six, nine or twelve decades below the most. |
 | **Length**, **Unit** | What the chain measures to the point its release is taken at, and the unit that is in. Left empty, the places are numbered from 1 at the inlet, or named where the names fit. |
 | **Also at** | For a curve: up to eight times at which it is drawn as well as at the time on show, each at the output time nearest it and in a colour of its own, with a legend under the plot. |
@@ -9365,6 +9366,7 @@ can show one scene, each in a view of its own.
 | **Against** | *Nothing*, or *a run kept*: the picture is then of the difference from it, either side of nought. See [Set against a run kept](#set-against-a-run-kept). |
 | **When** | *At the time on show*, which the strip moves; *at several times, side by side*, a picture for each of the **Times** named; *at the peak over the run*; or *the time of the peak*. See [At several times, and at the peak](#at-several-times-and-at-the-peak). |
 | **Scale** | Linear, from nought to the most, or logarithmic over three, six, nine or twelve decades below the most. |
+| **Colour scale** | *Blue*, *green*, *orange* or *grey*: the hue what the shapes hold is drawn in, from next to the page for the least to far from it for the most. Each is one hue at the same lightnesses, so a step means as much in each; grey has no hue, for print in black and white. A picture of when the peak falls keeps its violet, and one set against a run kept its red and blue. |
 | **Heights** | For a picture from a side, or in three dimensions: heights *as long as lengths across*, or so many times as long. See [Heights drawn longer](#heights-drawn-longer). |
 | **Shapes** | In three dimensions: how the picture opens drawing each shape — *solid*, *see-through 25 %*, *50 %* or *75 %*, or *hidden* — chosen from the menu of them whoever looks at it has. See [A picture in three dimensions](#a-picture-in-three-dimensions). |
 | **Arrows**, **Drawn** | *None*, *the net flux between shapes* or *one each way*: what the model's transfers carry from one shape to another, drawn over the picture as arrows as wide as what each carries; **Drawn**, *every one* or *the largest* 10 to 200. See [Arrows between the shapes](#arrows-between-the-shapes). |

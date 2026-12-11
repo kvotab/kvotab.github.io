@@ -434,6 +434,8 @@ export class SceneView {
 	 *   play button and slider are put away
 	 */
 	show(cfg) {
+		// Its colours read again where its colour scale is another.
+		if ((this.cfg?.colourScale ?? 'blue') !== (cfg.colourScale ?? 'blue')) this.colours = null;
 		const moved = !this.cfg || this.cfg.shapes !== cfg.shapes || this.cfg.view !== cfg.view
 			|| this.cfg.cut !== cfg.cut || this.cfg.labels !== cfg.labels || this.cfg.cutAxis !== cfg.cutAxis
 			|| (this.cfg.stretch ?? 1) !== (cfg.stretch ?? 1);
@@ -1519,7 +1521,7 @@ export class SceneView {
 		print = false, ratio = 1, bare = false, caption = '',
 	} = {}) {
 		const { cfg, state, space } = this;
-		const c = (this.colours ??= sceneColours(this.el));
+		const c = (this.colours ??= sceneColours(this.el, this.cfg?.colourScale));
 		const look = this.lookOf();
 		const key = bare ? null : this.keyOf();
 		const room = { head: bare ? PANEL_HEAD : (print ? 20 : 0), foot: 0 };
@@ -1582,7 +1584,7 @@ export class SceneView {
 	 */
 	paintStrip(ctx, w, h, { print = false, ratio = 1 } = {}) {
 		const { cfg, space } = this;
-		const c = (this.colours ??= sceneColours(this.el));
+		const c = (this.colours ??= sceneColours(this.el, this.cfg?.colourScale));
 		const spatial = this.spatial();
 		const head = print ? 20 : 0;
 		const key = this.keyOf();
@@ -1647,7 +1649,7 @@ export class SceneView {
 		if (this.kept) {
 			// Either side of nought, on a ramp of its own; on a scale of decades, what grey is.
 			const s = this.scale;
-			const c = (this.colours ??= sceneColours(this.el));
+			const c = (this.colours ??= sceneColours(this.el, this.cfg?.colourScale));
 			const timed = this.mode === 'peak_time';
 			const of = timed ? cfg.timeUnit : keyTitle(this.nuclide, this.unit, cfg.per);
 			const what = timed ? 'Time of the peak, difference' : (this.mode === 'peak' ? 'Peak, difference' : 'Difference');
@@ -1659,7 +1661,7 @@ export class SceneView {
 		}
 		if (this.mode === 'peak_time') {
 			const s = this.whenScale;
-			const c = (this.colours ??= sceneColours(this.el));
+			const c = (this.colours ??= sceneColours(this.el, this.cfg?.colourScale));
 			return {
 				scale: s, title: `Time of the peak · ${cfg.timeUnit}`, tints: c.when,
 				low: `${s.before ? '≤ ' : ''}${fmtNumber(s.from)}`, top: fmtNumber(s.to),
@@ -1701,7 +1703,7 @@ export class SceneView {
 	 */
 	model(ctx, w, h, { print = false, bare = false, caption = '' } = {}) {
 		const { cfg } = this;
-		const c = (this.colours ??= sceneColours(this.el));
+		const c = (this.colours ??= sceneColours(this.el, this.cfg?.colourScale));
 		const look = this.lookOf();
 		const key = bare ? null : this.keyOf();
 		const head = bare ? PANEL_HEAD : (print ? 20 : 0);
@@ -1749,7 +1751,7 @@ export class SceneView {
 	 */
 	lookOf() {
 		const { cfg } = this;
-		const c = (this.colours ??= sceneColours(this.el));
+		const c = (this.colours ??= sceneColours(this.el, this.cfg?.colourScale));
 		const k = this.k;
 		const timed = this.mode === 'peak_time';
 		// A difference either side of nought, of amounts or of times, on a ramp of its own.
@@ -1789,7 +1791,7 @@ export class SceneView {
 	mapOf() {
 		const { cfg } = this;
 		if (!cfg?.map || cfg.view !== 'plan') return null;
-		const c = (this.colours ??= sceneColours(this.el));
+		const c = (this.colours ??= sceneColours(this.el, this.cfg?.colourScale));
 		const pic = mapPicture(cfg.map, c.surface);
 		if (!pic || pic.image) return pic?.image ? pic : null;
 		if (!pic.error && this.mapWaits !== pic) {
@@ -1807,7 +1809,7 @@ export class SceneView {
 	async mapMade() {
 		const { cfg } = this;
 		if (!cfg?.map || cfg.view !== 'plan') return;
-		const pic = mapPicture(cfg.map, (this.colours ??= sceneColours(this.el)).surface);
+		const pic = mapPicture(cfg.map, (this.colours ??= sceneColours(this.el, this.cfg?.colourScale)).surface);
 		if (pic && !pic.image && !pic.error) await pic.ready;
 	}
 
@@ -1826,7 +1828,7 @@ export class SceneView {
 		if (!spec) throw new Error(`'${kind}' is not a picture format`);
 		const w = Math.max(1, this.wrap.clientWidth);
 		const h = Math.max(1, this.wrap.clientHeight) + 20;
-		const c = sceneColours(this.el);
+		const c = sceneColours(this.el, this.cfg?.colourScale);
 		const pic = {
 			kind,
 			file: fileName([this.cfg.name, 'scene'], spec.extension),
@@ -1962,7 +1964,7 @@ export class SceneView {
 					width: w,
 					height: h,
 					scale,
-					background: sceneColours(this.el).surface,
+					background: sceneColours(this.el, this.cfg?.colourScale).surface,
 					steps,
 					ms: PLAY_MS,
 					paint: (ctx, k) => { still(); return this.paintAt(ctx, w, h, k, scale); },

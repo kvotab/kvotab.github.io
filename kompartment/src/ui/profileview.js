@@ -181,6 +181,8 @@ export class ProfileView {
 	 *   picture is on (./appclock.js), where the page has one
 	 */
 	show(cfg) {
+		// Its colours read again where its colour scale is another.
+		if ((this.cfg?.colourScale ?? 'blue') !== (cfg.colourScale ?? 'blue')) this.colours = null;
 		this.cfg = cfg;
 		this.read();
 		this.sync();
@@ -449,7 +451,7 @@ export class ProfileView {
 	paintOn(ctx, w, h, { print = false } = {}) {
 		const { cfg, reading } = this;
 		const m = this.make();
-		const c = (this.colours ??= profileColours(this.el));
+		const c = (this.colours ??= profileColours(this.el, this.cfg?.colourScale));
 		const k = this.k;
 		const { along } = reading;
 		const shared = {
@@ -517,7 +519,7 @@ export class ProfileView {
 		if (!spec) throw new Error(`'${kind}' is not a picture format`);
 		const w = Math.max(1, this.wrap.clientWidth);
 		const h = Math.max(1, this.wrap.clientHeight) + 20;
-		const c = profileColours(this.el);
+		const c = profileColours(this.el, this.cfg?.colourScale);
 		return savePainted({
 			kind,
 			file: fileName([this.cfg.name, 'profile'], spec.extension),

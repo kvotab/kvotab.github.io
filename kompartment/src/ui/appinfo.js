@@ -722,6 +722,28 @@ export function appTopic(key) {
 			}],
 			more: 'A picture in three dimensions',
 		};
+		case 'colour-scale': return {
+			kicker: KICKER,
+			title: 'Colour scale',
+			lead: 'The hue a picture draws what is held in: from next to the page for the least to far from it for '
+				+ 'the most.',
+			sections: [{
+				choices: [
+					['Blue', 'the hue a picture starts in.'],
+					['Green, Orange', 'the same steps in another hue: for two pictures side by side that are of '
+						+ 'different things.'],
+					['Grey', 'no hue at all: for a picture printed in black and white.'],
+				],
+			}, {
+				list: [
+					'Each is one hue at the same five lightnesses, with as much colour at each, so a step means as much '
+					+ 'in every one; the lightness says how much, not the hue.',
+					'A picture of when the peak falls keeps its violet, and one set against a run kept its red and blue.',
+					'The key under the picture, a picture saved and a moving picture are in it too.',
+				],
+			}],
+			more: 'A scene on an app',
+		};
 		case 'scene-when': return {
 			kicker: KICKER,
 			title: 'When a scene is drawn at',
@@ -862,5 +884,5 @@ export function appTopic(key) {
 /** Every key a topic answers to, for the test that checks them. */
 export const APP_TOPICS = ['designer', 'target', 'series', 'statistic', 'app', 'page', 'spread', 'theme',
 	'scene', 'scene-editor', 'scene-shape', 'scene-place', 'scene-shows', 'scene-row', 'scene-map', 'scene-view', 'scene-from', 'scene-cut',
-	'scene-colours', 'scene-arrows', 'scene-stretch', 'scene-shapes', 'scene-when', 'scene-spread', 'scene-against', 'profile', 'profile-view',
+	'scene-colours', 'colour-scale', 'scene-arrows', 'scene-stretch', 'scene-shapes', 'scene-when', 'scene-spread', 'scene-against', 'profile', 'profile-view',
 	...Object.keys(COMPONENTS).map((t) => `part:${t}`)];

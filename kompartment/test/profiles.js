@@ -492,12 +492,15 @@ test('a Profile is a result of the palette: a chain or a list of blocks, a pictu
 	assert(spec && spec.group === 'output' && spec.name === 'Profile' && apps.OUTPUT_TYPES.has('profile'), json(spec));
 	assert(!apps.SINGLE_SERIES.has('profile') && !apps.CURVE_TYPES.has('profile') && !apps.INPUT_TYPES.has('profile'));
 	const c = apps.readComponent({ type: 'profile' });
-	assert(json(Object.keys(c)) === json(['id', 'type', 'x', 'y', 'w', 'h', 'title', 'chain', 'series', 'view', 'what', 'per', 'scale', 'depth_scale',
-		'length', 'length_unit', 'times', 'nuclide', 'at']), json(Object.keys(c)));
+	assert(json(Object.keys(c)) === json(['id', 'type', 'x', 'y', 'w', 'h', 'title', 'chain', 'series', 'view', 'what', 'per', 'scale', 'colour_scale',
+		'depth_scale', 'length', 'length_unit', 'times', 'nuclide', 'at']), json(Object.keys(c)));
 	assert(json({ ...c, id: 0, x: 0, y: 0, w: 0, h: 0 }) === json({
 		id: 0, type: 'profile', x: 0, y: 0, w: 0, h: 0, title: '', chain: null, series: [], view: 'curve', what: 'all', per: 'depth', scale: 'log6',
-		depth_scale: 'log', length: null, length_unit: 'm', times: [], nuclide: '', at: null,
+		colour_scale: 'blue', depth_scale: 'log', length: null, length_unit: 'm', times: [], nuclide: '', at: null,
 	}), json(c));
+	// Its map in a colour scale of its own, as a Scene part's is; one it does not know, the blue one.
+	assert(apps.readComponent({ type: 'profile', colour_scale: 'orange' }).colour_scale === 'orange'
+		&& apps.readComponent({ type: 'profile', colour_scale: 'violet' }).colour_scale === 'blue');
 	assert(c.w === 8 && c.h === 8, 'the size it arrives at');
 	assert(json(apps.PROFILE_VIEWS) === '["curve","map"]' && json(apps.PROFILE_WHAT) === '["all","fracture","matrix"]' && json(apps.PROFILE_PER) === '["depth","amount"]'
 		&& apps.MAX_PROFILE_TIMES === 8);

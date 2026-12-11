@@ -9807,6 +9807,24 @@ style's: `--held-1` to `--held-5` for the ramp, the diagram's, and
 `--shape-…` for a shape that shows nothing, which every `data-app-theme`
 block defines beside its own surface. A test reads each block for them.
 
+**A colour scale of its own.** A Scene part and a Profile part have
+`colour_scale`, one of `SCENE_COLOUR_SCALES`: `blue`, the ramp above, or
+`green`, `orange` or `grey`, each `--held-<scale>-1` to `-5` in the same five
+places of app.css, light and dark (`scaleTokens`, and `SCALE_STOPS` in
+holdings.js where the stylesheet gives none). Each is the blue ramp's five
+OKLab lightnesses step for step, with as much chroma at each as blue has --
+less only where sRGB cannot hold it, orange at its dark end -- in the hue of
+the reference palette's orange and green, or in none: one hue from next to
+the page to far from it, so a step means as much in each and the lightness,
+not the hue, says how much. Matching the share of the most chroma sRGB holds
+instead made the green neon, there being far more green than blue to be had
+at a high lightness. Not violet, which the time of a peak is in, nor red, which
+is more than a run kept. `sceneColours(node, scale)` and
+`profileColours(node, scale)` read it, and the views (`colourScale` in their
+cfg) read their colours again when it changes; the key, a picture saved and a
+moving picture follow, being painted from the same colours. A test reads
+every block for every scale, each stepping one way at blue's lightnesses.
+
 **The view.** `SceneView` is what `scenePart` in appwidgets.js builds.
 `show(cfg)` takes the shapes, the view, the cut and the run (`{t, outputs,
 column}`); `read` works out the nuclides, the picks, the values and the

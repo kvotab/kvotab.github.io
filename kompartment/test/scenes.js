@@ -1034,13 +1034,13 @@ test('a Scene part is read for what it defines, and says what keeps it from show
 	// Its defaults: a plan seen whole, of what each shape holds, on six decades, with its names and its key.
 	assert(json(read({})) === json({
 		id: 'c1', type: 'scene', x: 0, y: 0, w: 8, h: 8, title: '', scene: '', view: 'plan', from: null, hidden: [], see_through: null, cut: null, cut_axis: 'z',
-		per: 'amount', scale: 'log6', nuclide: '', at: null, labels: true, key: true, arrows: 'none', arrows_most: 0, stretch: 1,
+		per: 'amount', scale: 'log6', colour_scale: 'blue', nuclide: '', at: null, labels: true, key: true, arrows: 'none', arrows_most: 0, stretch: 1,
 		shows: 'time', times: [], curve: 'run', limit: null, against: 'none',
 	}), json(read({})));
 	const odd = read({
 		scene: 'S', view: 'above', from: 'south', cut: 'x', cut_axis: 'w', per: 'mass', scale: 'log2', nuclide: 5, at: {}, labels: false, key: 0,
 		arrows: 'both', series: [{ block: 'A' }], onload: 'x', shows: 'later', times: '100', curve: 'p99', limit: 'low', against: 'other',
-		arrows_most: 7, stretch: '10', hidden: 's1', see_through: ['s1'],
+		arrows_most: 7, stretch: '10', hidden: 's1', see_through: ['s1'], colour_scale: 'purple',
 	});
 	assert(json(odd) === json({ ...read({}), scene: 'S', labels: false }), json(odd));
 	// The shapes it hides in three dimensions: by their ids, each once, in the order given, and nothing that is not an id.
@@ -1347,7 +1347,58 @@ test('the colours a scene is painted in are the stylesheet’s, on the page and 
 	assert(of('light').length + of('dark').length === apps.THEMES.length - 1 && of('page').join() === 'standard');
 	// The painter reads the ten by name, and the token of each.
 	const paint = src('../src/ui/scenepaint.js');
-	assert(/for \(const name of SCENE_COLOURS\) shapes\[name\] = v\(`--shape-\$\{name\}`/.test(paint) && /\[1, 2, 3, 4, 5\]\.map\(\(i\) => v\(`--held-\$\{i\}`/.test(paint));
+	assert(/for \(const name of SCENE_COLOURS\) shapes\[name\] = v\(`--shape-\$\{name\}`/.test(paint)
+		&& /ramp: rampOf\(scaleTokens\(scale\)\.map\(\(t\) => v\(t, ''\)\), SCALE_STOPS\[scale\] \?\? RAMP_STOPS\),/.test(paint));
+});
+
+test('a Scene part and a Profile part are drawn in their own colour scale: their views read it, and read their colours again when it changes', () => {
+	const view = src('../src/ui/sceneview.js');
+	const profile = src('../src/ui/profileview.js');
+	// Every reading of the colours is in the part's scale, and the colours kept are let go of when it is another.
+	assert(!/sceneColours\(this\.el\)/.test(view) && (view.match(/sceneColours\(this\.el, this\.cfg\?\.colourScale\)/g) ?? []).length === 10);
+	assert(!/profileColours\(this\.el\)/.test(profile) && (profile.match(/profileColours\(this\.el, this\.cfg\?\.colourScale\)/g) ?? []).length === 2);
+	const again = /if \(\(this\.cfg\?\.colourScale \?\? 'blue'\) !== \(cfg\.colourScale \?\? 'blue'\)\) this\.colours = null;/;
+	assert(again.test(view) && again.test(profile), 'the colours are not read again for another scale');
+	// Each part's own setting reaches its view.
+	assert((src('../src/ui/appwidgets.js').match(/colourScale: c\.colour_scale \?\? 'blue',/g) ?? []).length === 2);
+	// The designer's row: on a Scene part where its picture is of what is held, on a Profile part with its map.
+	const designer = src('../src/ui/appdesigner.js');
+	assert(/if \(c\.shows !== 'peak_time' && c\.against !== 'kept'\) out\.push\(colourScaleRow\(c\)\);/.test(designer)
+		&& /out\.push\(row\('Depth', [\s\S]{0,200}?\n\t\tout\.push\(colourScaleRow\(c\)\);\n\t\}/.test(designer)
+		&& /return row\('Colour scale', choice\('colour_scale', apps\.SCENE_COLOUR_SCALES\.map\(\(k\) => \[k, k\]\), c\.colour_scale \?\? 'blue',/.test(designer)
+		&& /info\('colour-scale'\)/.test(designer));
+});
+
+test('a part draws what is held in a colour scale of its own: one hue each at the blue scale’s lightnesses, light and dark, on the page and in every look', () => {
+	const css = src('../css/app.css');
+	assert(json(apps.SCENE_COLOUR_SCALES) === '["blue","green","orange","grey"]' && json(Object.keys(H.SCALE_STOPS)) === json(apps.SCENE_COLOUR_SCALES));
+	assert(json(H.scaleTokens('blue')) === json([1, 2, 3, 4, 5].map((i) => `--held-${i}`)) && H.scaleTokens('green')[4] === '--held-green-5'
+		&& H.scaleTokens('nothing')[0] === '--held-1');
+	const L = (hex) => H.oklabOf(hex)[0];
+	// Each scale set five times -- the page light and dark twice over, and each kind of look of an app -- in the
+	// places the blue one is, the light ones the fallbacks the painter has where the stylesheet gives none.
+	const sets = (scale) => [...css.matchAll(new RegExp(`(?:\\t+--held-${scale === 'blue' ? '' : `${scale}-`}[1-5]: #[0-9a-f]{6};\\n){5}`, 'g'))]
+		.map((m) => [...m[0].matchAll(/: (#[0-9a-f]{6});/g)].map((x) => x[1]));
+	const blue = sets('blue');
+	assert(blue.length === 5, `${blue.length} sets of the blue scale`);
+	for (const scale of apps.SCENE_COLOUR_SCALES) {
+		const got = sets(scale);
+		assert(got.length === 5 && json(got[0]) === json(H.SCALE_STOPS[scale]), `${scale}: ${json(got)}`);
+		got.forEach((stops, k) => {
+			const light = L(stops[0]) > 0.5;
+			// From next to the page to far from it: darker step by step on a light page, lighter on a dark one --
+			// and at the blue scale's own lightness, step for step, so that a step means as much in each.
+			assert(stops.every((s, i) => i === 0 || (light ? L(s) < L(stops[i - 1]) : L(s) > L(stops[i - 1]))), `${scale} ${k}: ${json(stops)}`);
+			assert(stops.every((s, i) => Math.abs(L(s) - L(blue[k][i])) < 0.005), `${scale} ${k} is not at the blue scale's lightnesses: ${json(stops)}`);
+		});
+	}
+	// Grey has no hue; the others are one hue each.
+	assert(sets('grey').flat().every((s) => Math.hypot(H.oklabOf(s)[1], H.oklabOf(s)[2]) < 0.002));
+	const hue = (s) => Math.atan2(H.oklabOf(s)[2], H.oklabOf(s)[1]);
+	for (const scale of ['green', 'orange']) {
+		const hues = H.SCALE_STOPS[scale].slice(1).map(hue);
+		assert(Math.max(...hues) - Math.min(...hues) < 0.08, `${scale} is of more than one hue: ${json(hues)}`);
+	}
 });
 
 test('the Python package reads a scene by the same numbers and the same lists', () => {

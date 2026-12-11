@@ -63,6 +63,25 @@ const RAMP_STEPS = 64;
 export const RAMP_STOPS = ['#e3effe', '#9dc8f7', '#4a97ee', '#1b64be', '#0e3d7e'];
 
 /**
+ * The ramps a Scene or a Profile part may be coloured in where the stylesheet
+ * gives none, by their names (`SCENE_COLOUR_SCALES` in ../domain/apps.js), as
+ * `--held-green-1` and the rest are: the blue ramp's five lightnesses, and as
+ * much colour at each, in a hue of their own -- or in none.
+ */
+export const SCALE_STOPS = {
+	blue: RAMP_STOPS,
+	green: ['#e5f2e4', '#a5d2a3', '#54ac54', '#147c1d', '#034f0b'],
+	orange: ['#fde9e1', '#f1b499', '#de723f', '#a74306', '#6b2802'],
+	grey: ['#ededed', '#c4c4c4', '#949494', '#666666', '#404040'],
+};
+
+/** The tokens of the stylesheet a colour scale's five steps are, by its name: blue's are `--held-1` to `--held-5`. */
+export function scaleTokens(scale) {
+	const head = scale && scale !== 'blue' && SCALE_STOPS[scale] ? `--held-${scale}-` : '--held-';
+	return [1, 2, 3, 4, 5].map((i) => `${head}${i}`);
+}
+
+/**
  * The ramp a time is coloured on where the stylesheet gives none -- when a
  * shape holds the most, on a picture of a scene -- as `--when-1` to
  * `--when-5` are: the same five lightnesses as the ramp of amounts, in a hue
@@ -281,7 +300,7 @@ const toLinear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
 const toGamma = (c) => (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
 
 /** A `#rrggbb` or `#rgb` colour in OKLab, or null for anything else. */
-function oklabOf(color) {
+export function oklabOf(color) {
 	const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(color ?? '').trim());
 	if (!m) return null;
 	let hex = m[1];

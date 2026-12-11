@@ -21,7 +21,9 @@
  */
 
 import { tokensOf } from './canvasparts.js';
-import { rampOf, positionOn, tintAt, amountText } from './holdings.js';
+import {
+	rampOf, positionOn, tintAt, amountText, scaleTokens, SCALE_STOPS, RAMP_STOPS,
+} from './holdings.js';
 import {
 	SERIES_COLORS, logTicks, linTicks, fmtTick, lineLook, legendBand, paintLegendBand,
 } from './chart.js';
@@ -47,7 +49,7 @@ const FONT_STACK = 'ui-sans-serif, -apple-system, "Segoe UI", system-ui, sans-se
  * The colours a profile is painted in, as the element it is in has them: the
  * page's tokens, or the theme's of an app that wears one.
  */
-export function profileColours(node) {
+export function profileColours(node, scale = 'blue') {
 	const v = tokensOf(node);
 	return {
 		surface: v('--surface-1', '#fcfcfb'),
@@ -58,7 +60,8 @@ export function profileColours(node) {
 		axis: v('--axis', 'rgba(0,0,0,0.25)'),
 		select: v('--select', '#2a78d6'),
 		series: Array.from({ length: SERIES_COLORS }, (_, i) => v(`--series-${i + 1}`, '#2a78d6')),
-		ramp: rampOf([1, 2, 3, 4, 5].map((i) => v(`--held-${i}`, ''))),
+		// What is held, in the part's colour scale (`SCENE_COLOUR_SCALES` in ../domain/apps.js).
+		ramp: rampOf(scaleTokens(scale).map((t) => v(t, '')), SCALE_STOPS[scale] ?? RAMP_STOPS),
 		font: v('--chart-font', '') || FONT_STACK,
 	};
 }

@@ -21,7 +21,7 @@
 import { VIEWS, pointInRings, labelSpot } from '../domain/scenegeom.js';
 import { SCENE_COLOURS } from '../domain/scenes.js';
 import {
-	tintAt, rampOf, amountText, WHEN_STOPS, DIFF_STOPS,
+	tintAt, rampOf, amountText, WHEN_STOPS, DIFF_STOPS, RAMP_STOPS, SCALE_STOPS, scaleTokens,
 } from './holdings.js';
 import { paintArrows, arrowKeyOf, paintArrowKey } from './scenearrows.js';
 import { tokensOf } from './canvasparts.js';
@@ -65,7 +65,7 @@ const HALO = 3;
  * The colours a picture is painted in, as the element it is in has them: the
  * page's tokens, or the theme's of an app that wears one.
  */
-export function sceneColours(node) {
+export function sceneColours(node, scale = 'blue') {
 	const v = tokensOf(node);
 	const shapes = {};
 	for (const name of SCENE_COLOURS) shapes[name] = v(`--shape-${name}`, '#5b6470');
@@ -81,7 +81,8 @@ export function sceneColours(node) {
 		select: v('--select', '#2a78d6'),
 		danger: v('--danger', '#b3261e'),
 		shapes,
-		ramp: rampOf([1, 2, 3, 4, 5].map((i) => v(`--held-${i}`, ''))),
+		// What is held, in the part's colour scale (`SCENE_COLOUR_SCALES` in ../domain/apps.js).
+		ramp: rampOf(scaleTokens(scale).map((t) => v(t, '')), SCALE_STOPS[scale] ?? RAMP_STOPS),
 		// When a shape holds the most, in a hue of its own; and a difference, either side of a grey.
 		when: rampOf([1, 2, 3, 4, 5].map((i) => v(`--when-${i}`, '')), WHEN_STOPS),
 		diff: rampOf([1, 2, 3, 4, 5].map((i) => v(`--diff-${i}`, '')), DIFF_STOPS),

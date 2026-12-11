@@ -1566,6 +1566,12 @@ function seriesRow(refs, k, choices, single, current, set) {
 	return out;
 }
 
+/** The row of the hue a Scene or a Profile part draws what is held in (`SCENE_COLOUR_SCALES`). */
+function colourScaleRow(c) {
+	return row('Colour scale', choice('colour_scale', apps.SCENE_COLOUR_SCALES.map((k) => [k, k]), c.colour_scale ?? 'blue',
+		(v) => patch(c, { colour_scale: v })), info('colour-scale'));
+}
+
 /** What a cut of each view is a cut at, for the row that asks. */
 const CUT_LABEL = { plan: 'Cut at level', front: 'Cut north at', side: 'Cut east at' };
 
@@ -1683,6 +1689,8 @@ function scenePartRows(c) {
 		}, { placeholder: `up to ${apps.MAX_SCENE_TIMES} (${unit})` })));
 	}
 	out.push(row('Scale', choice('scale', PICTURE_SCALES.map((s) => [s.id, s.label]), c.scale, (v) => patch(c, { scale: v }))));
+	// The hue what is held is drawn in, where the picture is of what is held: not of when, nor of a difference.
+	if (c.shows !== 'peak_time' && c.against !== 'kept') out.push(colourScaleRow(c));
 	out.push(row('Arrows', choice('arrows', [['none', 'none'], ['net', 'the net flux between shapes'], ['each', 'one each way']], c.arrows,
 		(v) => patch(c, { arrows: v })), info('scene-arrows')));
 	if (c.arrows !== 'none' && c.curve === 'run' && c.against !== 'kept' && c.shows !== 'peak_time') {
@@ -1776,6 +1784,7 @@ function profileRows(c) {
 		out.push(row('Colours', choice('per', [['depth', 'what each cell holds per metre of depth'], ['amount', 'what each cell holds']], c.per,
 			(v) => patch(c, { per: v }))));
 		out.push(row('Depth', choice('depth_scale', [['log', 'Logarithmic'], ['linear', 'Linear']], c.depth_scale, (v) => patch(c, { depth_scale: v }))));
+		out.push(colourScaleRow(c));
 	}
 	out.push(row('Scale', choice('scale', PICTURE_SCALES.map((s) => [s.id, s.label]), c.scale, (v) => patch(c, { scale: v }))));
 	if (named) {

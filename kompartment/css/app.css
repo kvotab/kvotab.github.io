@@ -107,6 +107,26 @@
 	--held-3: #4a97ee;
 	--held-4: #1b64be;
 	--held-5: #0e3d7e;
+	/* The same five lightnesses, and as much colour at each, in the other hues
+	   a Scene or a Profile part may be coloured in (its Colour scale,
+	   `SCENE_COLOUR_SCALES` in src/domain/apps.js): green, orange, and a grey
+	   with none -- each one hue from next to the page to far from it. Not
+	   violet, which is when, and not red, which is more than a run kept. */
+	--held-green-1: #e5f2e4;
+	--held-green-2: #a5d2a3;
+	--held-green-3: #54ac54;
+	--held-green-4: #147c1d;
+	--held-green-5: #034f0b;
+	--held-orange-1: #fde9e1;
+	--held-orange-2: #f1b499;
+	--held-orange-3: #de723f;
+	--held-orange-4: #a74306;
+	--held-orange-5: #6b2802;
+	--held-grey-1: #ededed;
+	--held-grey-2: #c4c4c4;
+	--held-grey-3: #949494;
+	--held-grey-4: #666666;
+	--held-grey-5: #404040;
 
 	/* When a shape of a scene holds the most: the five lightnesses of the
 	   ramp above in a hue of their own, violet, so that a map of when is not
@@ -220,6 +240,22 @@
 		--held-3: #2f7fdb;
 		--held-4: #7bb5f5;
 		--held-5: #d3e7fe;
+		/* And the other hues of a part's Colour scale, stepped likewise. */
+		--held-green-1: #1d2e1c;
+		--held-green-2: #1c5f1f;
+		--held-green-3: #359638;
+		--held-green-4: #85c383;
+		--held-green-5: #d6ecd5;
+		--held-orange-1: #3a2218;
+		--held-orange-2: #823509;
+		--held-orange-3: #c9581a;
+		--held-orange-4: #eb9975;
+		--held-orange-5: #fcddd1;
+		--held-grey-1: #292929;
+		--held-grey-2: #505050;
+		--held-grey-3: #7f7f7f;
+		--held-grey-4: #b0b0b0;
+		--held-grey-5: #e4e4e4;
 
 		/* The same two, stepped for a dark ground. */
 		--when-1: #2c243a;
@@ -310,6 +346,21 @@
 	--held-3: #2f7fdb;
 	--held-4: #7bb5f5;
 	--held-5: #d3e7fe;
+	--held-green-1: #1d2e1c;
+	--held-green-2: #1c5f1f;
+	--held-green-3: #359638;
+	--held-green-4: #85c383;
+	--held-green-5: #d6ecd5;
+	--held-orange-1: #3a2218;
+	--held-orange-2: #823509;
+	--held-orange-3: #c9581a;
+	--held-orange-4: #eb9975;
+	--held-orange-5: #fcddd1;
+	--held-grey-1: #292929;
+	--held-grey-2: #505050;
+	--held-grey-3: #7f7f7f;
+	--held-grey-4: #b0b0b0;
+	--held-grey-5: #e4e4e4;
 
 	/* The same two, stepped for a dark ground. */
 	--when-1: #2c243a;
@@ -11424,6 +11475,21 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	--held-3: #4a97ee;
 	--held-4: #1b64be;
 	--held-5: #0e3d7e;
+	--held-green-1: #e5f2e4;
+	--held-green-2: #a5d2a3;
+	--held-green-3: #54ac54;
+	--held-green-4: #147c1d;
+	--held-green-5: #034f0b;
+	--held-orange-1: #fde9e1;
+	--held-orange-2: #f1b499;
+	--held-orange-3: #de723f;
+	--held-orange-4: #a74306;
+	--held-orange-5: #6b2802;
+	--held-grey-1: #ededed;
+	--held-grey-2: #c4c4c4;
+	--held-grey-3: #949494;
+	--held-grey-4: #666666;
+	--held-grey-5: #404040;
 	--when-1: #f0eafc;
 	--when-2: #cbb8f1;
 	--when-3: #a47de2;
@@ -11452,6 +11518,21 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	--held-3: #2f7fdb;
 	--held-4: #7bb5f5;
 	--held-5: #d3e7fe;
+	--held-green-1: #1d2e1c;
+	--held-green-2: #1c5f1f;
+	--held-green-3: #359638;
+	--held-green-4: #85c383;
+	--held-green-5: #d6ecd5;
+	--held-orange-1: #3a2218;
+	--held-orange-2: #823509;
+	--held-orange-3: #c9581a;
+	--held-orange-4: #eb9975;
+	--held-orange-5: #fcddd1;
+	--held-grey-1: #292929;
+	--held-grey-2: #505050;
+	--held-grey-3: #7f7f7f;
+	--held-grey-4: #b0b0b0;
+	--held-grey-5: #e4e4e4;
 	--when-1: #2c243a;
 	--when-2: #5b3d86;
 	--when-3: #8f64cf;

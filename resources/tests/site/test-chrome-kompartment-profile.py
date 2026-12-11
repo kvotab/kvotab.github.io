@@ -424,14 +424,15 @@ async def main():
             await click(IN % ('.appd-item[data-id=%s]' % chart['id']))
             e = await editor()
             check(e['head'] == 'Profile'
-                  and e['rows'][:8] == ['Title', 'Along', 'Picture', 'Colours', 'Depth', 'Scale', 'Length', 'Opens on']
-                  and {k: v[0] for k, v in e['props'].items() if k in ('chain', 'view', 'per', 'depth_scale', 'scale', 'length', 'nuclide')}
-                  == {'chain': 'Rock', 'view': 'map', 'per': 'depth', 'depth_scale': 'log', 'scale': 'log6', 'length': '', 'nuclide': 'U-238'}
+                  and e['rows'][:9] == ['Title', 'Along', 'Picture', 'Colours', 'Depth', 'Colour scale', 'Scale', 'Length', 'Opens on']
+                  and {k: v[0] for k, v in e['props'].items() if k in ('chain', 'view', 'per', 'depth_scale', 'colour_scale', 'scale', 'length', 'nuclide')}
+                  == {'chain': 'Rock', 'view': 'map', 'per': 'depth', 'depth_scale': 'log', 'colour_scale': 'blue', 'scale': 'log6', 'length': '', 'nuclide': 'U-238'}
                   and not {'at', 'what', 'times', 'length_unit'} & set(e['props']) and e['problem'] is None,
                   'the map is set by %s: %s' % (e['rows'], {k: v[0] for k, v in e['props'].items()}))
             check(e['options']['chain'] == ['the blocks listed below', 'Rock (far-field path)']
                   and e['options']['view'] == ['a curve along the path', 'a map, along it and into the rock']
                   and e['options']['per'] == ['what each cell holds per metre of depth', 'what each cell holds']
+                  and e['options']['colour_scale'] == ['blue', 'green', 'orange', 'grey']
                   and e['options']['nuclide'] == ['all together'] + names
                   and e['props']['length'][1] == 'places by number'
                   and any('Time slider' in n for n in e['notes']),
@@ -641,8 +642,11 @@ async def main():
             await click(IN % ('.appd-item[data-id=%s]' % chart['id']))
             await choose(PROP % 'per', 'amount')
             await choose(PROP % 'depth_scale', 'linear')
+            # And drawn in orange.
+            await choose(PROP % 'colour_scale', 'orange')
             e = await editor()
-            check({k: e['props'][k][0] for k in ('per', 'depth_scale')} == {'per': 'amount', 'depth_scale': 'linear'} and e['problem'] is None,
+            check({k: e['props'][k][0] for k in ('per', 'depth_scale', 'colour_scale')} == {'per': 'amount', 'depth_scale': 'linear', 'colour_scale': 'orange'}
+                  and e['problem'] is None,
                   'the map is now set to %s' % {k: v[0] for k, v in e['props'].items()})
             await click("[...document.querySelectorAll('#panel-app button')].find((b) => b.textContent.includes('Run app'))")
             drawn = "[...document.querySelectorAll('#app-run .profile-view .holdings-when')].filter((w) => !w.hidden && w.textContent).length === 2"
@@ -663,6 +667,9 @@ async def main():
             await mouse('mouseMoved', 5, 5)
             check(even is not None and cell is not None and int(even.group(2)) >= int(cell.group(2)) + 5 and int(cell.group(2)) < 14,
                   'with its depths laid out evenly the map says %r where it said %r' % (said, cell and cell.group(0)))
+            # In orange: a cell that holds something is red over green over blue, as no step of the blue scale is.
+            r, g, b, _ = json.loads(await ev(PIXEL % (json.dumps('#app-run'), 0, json.dumps([0.3, 0.45]))))
+            check(r > g > b and r - b > 30, 'in the orange scale that cell of the map is %s' % [r, g, b])
             # The curve's numbers are the fracture's alone: of the nuclide the map is of, they are the map's first column.
             await choose(part(1, '.holdings-family'), 'U-238')
             await until("document.querySelectorAll('#app-run .profile-canvas')[1].getAttribute('aria-label').endsWith('U-238')", 20)

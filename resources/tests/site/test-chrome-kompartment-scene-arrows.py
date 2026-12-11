@@ -512,7 +512,8 @@ async def main():
             await click(IN % ('.appd-item[data-id=%s]' % part['id']))
             e = json.loads(await ev(EDITOR))
             rows = e['rows']
-            check(e['head'] == 'Scene' and 'Arrows' in rows and rows.index('Arrows') == rows.index('Scale') + 1 and e['props'].get('arrows') == 'net'
+            check(e['head'] == 'Scene' and 'Arrows' in rows and rows.index('Arrows') == rows.index('Colour scale') + 1 == rows.index('Scale') + 2
+                  and e['props'].get('arrows') == 'net'
                   and e['options'].get('arrows') == [['none', 'none'], ['net', 'the net flux between shapes'], ['each', 'one each way']]
                   and 'Keys to the colours and the arrows' in e['ticks'],
                   'the Scene part is set by %s, arrows %r of %s, its ticks %s' % (rows, e['props'].get('arrows'), e['options'].get('arrows'), e['ticks']))

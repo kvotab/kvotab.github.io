@@ -291,6 +291,14 @@ export const SCENE_STRETCH = [1, 2, 5, 10, 20, 50, 100];
 export const SCENE_SEE_THROUGH = [25, 50, 75];
 
 /**
+ * The colour scales a Scene or a Profile part may draw what is held in: one
+ * hue each from next to the page to far from it, at the same lightnesses
+ * (`--held-*` in css/app.css). Not violet, which a picture of when the peak
+ * falls is in, and not red, which is more than a run kept.
+ */
+export const SCENE_COLOUR_SCALES = ['blue', 'green', 'orange', 'grey'];
+
+/**
  * What a Scene part's colours are of in time: what each shape holds at the
  * time on show, which the strip moves; at several times named in the part, a
  * picture each, side by side on one scale; the most each shape holds over the
@@ -632,7 +640,7 @@ const PROPS = {
 		title: str(c.title), scene: str(c.scene, NAME_MAX),
 		view: oneOf(c.view, SCENE_VIEWS), from: readFrom(c.from), hidden: readHidden(c.hidden), see_through: readSeeThrough(c.see_through),
 		cut: num(c.cut), cut_axis: oneOf(c.cut_axis, Object.keys(SCENE_CUTS)),
-		per: oneOf(c.per, SCENE_PER), scale: oneOf(c.scale, SCENE_SCALES, 'log6'),
+		per: oneOf(c.per, SCENE_PER), scale: oneOf(c.scale, SCENE_SCALES, 'log6'), colour_scale: oneOf(c.colour_scale, SCENE_COLOUR_SCALES),
 		nuclide: str(c.nuclide, 80), at: num(c.at),
 		labels: c.labels !== false, key: c.key !== false,
 		arrows: oneOf(c.arrows, SCENE_ARROWS), arrows_most: oneOf(c.arrows_most, SCENE_ARROWS_MOST),
@@ -645,7 +653,7 @@ const PROPS = {
 	profile: (c) => ({
 		title: str(c.title), chain: readChain(c.chain), series: readSeriesList(c.series),
 		view: oneOf(c.view, PROFILE_VIEWS), what: oneOf(c.what, PROFILE_WHAT), per: oneOf(c.per, PROFILE_PER),
-		scale: oneOf(c.scale, SCENE_SCALES, 'log6'), depth_scale: oneOf(c.depth_scale, SCALES, 'log'),
+		scale: oneOf(c.scale, SCENE_SCALES, 'log6'), colour_scale: oneOf(c.colour_scale, SCENE_COLOUR_SCALES), depth_scale: oneOf(c.depth_scale, SCALES, 'log'),
 		length: positive(c.length), length_unit: str(c.length_unit, 12, 'm').trim() || 'm',
 		times: Array.isArray(c.times) ? c.times.map(num).filter((t) => t != null).slice(0, MAX_PROFILE_TIMES) : [],
 		nuclide: str(c.nuclide, 80), at: num(c.at),
