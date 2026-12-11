@@ -972,8 +972,9 @@ function made_prob(spec)
     rows = isempty(flat) ? 0 : length(flat) ÷ n
     samples = reshape(flat, rows, n)
     project = K.Project(models_[spec["model"]])
+    # Kept at the output times alone: no realisation's own times (`own_t`, `own_values`).
     return K.ProbabilisticResults{T}(t, outs, values, samples, K.JDict[], String[], inputs, ran, n, 1:n, spec["precision"],
-                                     K.OrderedDict{String,Any}(), project, nothing)
+                                     K.OrderedDict{String,Any}(), project, nothing, nothing, nothing)
 end
 
 for c in made_
