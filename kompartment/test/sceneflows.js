@@ -811,7 +811,7 @@ test('a Scene part draws arrows none, of the net flux, or one each way; the desi
 	const topic = info.slice(info.indexOf("case 'scene-arrows':"), info.indexOf('case ', info.indexOf("case 'scene-arrows':") + 5));
 	assert(/case 'scene-arrows':/.test(info) && /more: 'Arrows between the shapes'/.test(topic), 'the (i) has no topic, or leads nowhere');
 	const guide = src('../GUIDE.md');
-	assert(/^### Arrows between the shapes$/m.test(guide) && /\| \*\*Arrows\*\* \|/.test(guide), 'the Guide says nothing of the arrows');
+	assert(/^### Arrows between the shapes$/m.test(guide) && /\| \*\*Arrows\*\*(?:, \*\*Drawn\*\*)? \|/.test(guide), 'the Guide says nothing of the arrows');
 	// The bundled examples draw them: the biosphere's two pictures of the run.
 	// Its page of the spread draws none, as no picture of the spread can.
 	const bio = JSON.parse(src('../examples/biosphere.json'));

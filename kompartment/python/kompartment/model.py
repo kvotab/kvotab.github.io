@@ -3309,8 +3309,16 @@ class Model:
             return ref if r is None else reference_from(r[0], r[1], known)
 
         self._each_target(target)
-        # An app built on the model names blocks by their qualified names too.
-        retarget_app_names(self._raw, new_name_of)
+        # An app built on the model names blocks by their qualified names too;
+        # and a shape of a scene may name a sub-system by its path, standing
+        # for what it holds, which goes where the sub-system goes.
+        def app_name_of(n: str) -> Optional[str]:
+            to = new_name_of(n)
+            if to:
+                return to
+            where = new_system_of(n, None)
+            return where if where and where != n else None
+        retarget_app_names(self._raw, app_name_of)
         moves: Dict[str, Dict[str, str]] = {}
         for collection, list_name in (('compartments', COMPARTMENT_LIST), ('transfers', TRANSFER_LIST)):
             m = {}

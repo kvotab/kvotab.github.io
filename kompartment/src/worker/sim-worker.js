@@ -29,13 +29,15 @@ import { buildSystem } from '../sim/builder.js';
 import { valuesAtStart } from '../sim/atstart.js';
 import * as fdlibm from '../domain/fdlibm.js';
 import { Project } from '../domain/project.js';
+import { stateCount } from '../domain/edit.js';
+import { heldSums, namesSubSystem } from '../domain/appinputs.js';
 import {
 	runProbabilistic, runRealization, designFor, valueSet, quantiles, meanOf, medianSpread, timeMajor,
 } from '../sim/probabilistic.js';
 import {
 	percentilesFor, addSeries, overVolume, sampleStatistic, SPREAD_MOST, SPREAD_BATCH,
 } from '../sim/spread.js';
-import { runPool, workersFor } from './prob-pool.js';
+import { runPool, workersFor, realisationBytes } from './prob-pool.js';
 import { ranked, overTime, regressionMeasures, firstOrderIndex } from '../domain/sensitivity.js';
 import { categoriesOf, classify, includeMask, statisticOf } from '../domain/categories.js';
 import {
@@ -244,27 +246,67 @@ function canNest() {
 }
 
 /**
+ * Which series of a run a sample keeps, from the blocks it was asked for
+ * (`msg.blocks`): each of them. Null for every series, where none is named.
+ * A name that is a sub-system's path is kept as sums instead (`heldSums`
+ * in ../domain/appinputs.js).
+ *
+ * @returns {((name: string) => boolean)|null}
+ */
+function keepOf(blocks) {
+	if (!Array.isArray(blocks) || !blocks.length) return null;
+	const names = new Set(blocks);
+	return (name) => names.has(name);
+}
+
+/**
  * How many workers this run should use, and why when it is fewer than asked.
  *
  * `msg.cores` is the reader's number from the dialog, `msg.workers` the
  * address's ceiling; with neither, the arithmetic in `workersFor` decides.
+ * And the memory, which bounds them all: what each worker will hold of a
+ * realisation (`each`, in bytes), from how many states the model has and
+ * how many times it is reported at -- `msg.shape` where a design has built
+ * the model already, else counted off the model (`modelShape`).
  */
 function poolSize(msg) {
 	const iterations = Math.max(1, Math.round(msg.iterations ?? 100));
 	const asked = msg.cores ?? null;
-	if (msg.workers === 1) return { workers: 1, asked, why: 'address' };
-	if (!canNest()) return { workers: 1, asked, why: 'nesting' };
-	const workers = workersFor({
+	if (msg.workers === 1) return { workers: 1, asked, why: 'address', each: null };
+	if (!canNest()) return { workers: 1, asked, why: 'nesting', each: null };
+	const counted = {
 		iterations,
 		cores: (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || null,
 		buildMs: lastCost.buildMs,
 		solveMs: lastCost.solveMs,
 		want: msg.workers ?? null,
 		exact: asked,
-	});
-	const why = asked == null ? 'auto'
-		: workers < asked ? (workers >= iterations ? 'work' : 'cap') : null;
-	return { workers, asked, why };
+	};
+	const unbounded = workersFor(counted);
+	// Worked out only where it can matter: a pool of one is the run here,
+	// which holds no more than a run does.
+	const each = unbounded > 1 ? realisationBytes(msg.shape ?? modelShape(msg.project) ?? {}) : null;
+	const deviceMemory = (typeof navigator !== 'undefined' && Number(navigator.deviceMemory)) || null;
+	const workers = workersFor({ ...counted, bytesEach: each, deviceMemory });
+	const why = workers < unbounded ? 'memory'
+		: asked == null ? 'auto'
+			: workers < asked ? (workers >= iterations ? 'work' : 'cap') : null;
+	return { workers, asked, why, each };
+}
+
+/**
+ * How many states a model has and how many times it is reported at: what a
+ * worker of a pool holds of a realisation follows from the two. Counted off
+ * the model as written, with no build (`stateCount`); null for a model that
+ * will not read, which its realisations will say for themselves.
+ */
+function modelShape(project) {
+	if (!project) return null;
+	try {
+		return { states: stateCount(project), times: new Project(project).timeGrid().length };
+	} catch {
+		return null;
+	}
 }
 
 /**
@@ -293,7 +335,7 @@ function startSlice(msg, keep, slice, on) {
 		};
 		worker.onmessage = (ev) => {
 			const m = ev.data;
-			if (m.type === 'prob-slice-progress') { on.progress?.(m.done, m.of); return; }
+			if (m.type === 'prob-slice-progress') { on.progress?.(m.done, m.of, m.part ?? 0); return; }
 			if (m.type === 'prob-slice-done') { done(resolve, m.part); return; }
 			if (m.type === 'prob-slice-error') {
 				done(reject, Object.assign(new Error(m.message), { name: m.name }));
@@ -825,13 +867,17 @@ async function holdSample(id, sample, project, { keep = true } = {}) {
 async function runDesign(msg) {
 	const { id, project } = msg;
 	const keep = Array.isArray(msg.blocks) && msg.blocks.length ? new Set(msg.blocks) : null;
+	const keeps = keepOf(msg.blocks);
 	let lastPost = 0;
-	const onProgress = (done, total) => {
+	// How many are in, and how far along the ones being solved are between
+	// them (`part`, in realisations): the bar moves while a realisation of
+	// minutes solves, and the count is what the time left is reckoned from.
+	const onProgress = (done, total, part = 0) => {
 		const now = Date.now();
 		if (now - lastPost > 80 || done === total) {
 			lastPost = now;
 			self.postMessage({
-				type: 'progress', id, fraction: done / total, at: null,
+				type: 'progress', id, fraction: Math.min(1, (done + part) / total), at: null,
 				realisation: done, of: total,
 			});
 		}
@@ -843,15 +889,20 @@ async function runDesign(msg) {
 	// one every slice draws for itself from the same seed.
 	let iterations = msg.iterations;
 	let gsaDesign = null;
+	// How large the model is, for what each worker of a pool will hold: as
+	// the page says, from the run it has, or from the build a design needs.
+	let shape = msg.shape?.states > 0 && msg.shape?.times > 0 ? msg.shape : null;
 	if (msg.tornado || msg.gsa) {
 		const p = new Project(project);
-		const d = designFor(p, buildSystem(p), {
+		const system = buildSystem(p);
+		const d = designFor(p, system, {
 			tornado: msg.tornado ?? null, gsa: msg.gsa ?? null, varied: msg.varied ?? null, seed: msg.seed,
 		});
 		iterations = d.iterations;
 		gsaDesign = d.gsaDesign ?? null;
+		shape ??= { states: system.layout.nstate, times: p.timeGrid().length };
 	}
-	const shaped = { ...msg, iterations, keep: keep ? (name) => keep.has(name) : null };
+	const shaped = { ...msg, iterations, shape, keep: keeps, sums: heldSums(msg.blocks) };
 	// Said before anything is built, so the footer can say how many cores the
 	// run is on from its first moment rather than only once it has finished.
 	const pool = poolSize(shaped);
@@ -870,12 +921,19 @@ async function runDesign(msg) {
 			tornado: only.tornado ?? null,
 			gsa: only.gsa ?? null,
 			keep: only.keep,
+			sums: only.sums,
 			signal: only.signal,
 			onProgress: only.onProgress,
 		}),
 	}).then((result) => {
 		if (result && gsaDesign) result.gsaDesign = gsaDesign;
 		return result;
+	}, (e) => {
+		// One slice failing fails the run, and the others are let go of now:
+		// left alone they would go on integrating for nobody, each with a
+		// core and its share of the tab's memory, until the page was closed.
+		closePool();
+		throw e;
 	});
 }
 
@@ -1642,8 +1700,7 @@ self.onmessage = async (ev) => {
 		cancelled = false;
 		const { id } = msg;
 		try {
-			const keep = Array.isArray(msg.blocks) && msg.blocks.length
-				? new Set(msg.blocks) : null;
+			const keeps = keepOf(msg.blocks);
 			let lastPost = 0;
 			const r = runProbabilistic(msg.project, {
 				iterations: msg.iterations,
@@ -1652,15 +1709,16 @@ self.onmessage = async (ev) => {
 				varied: msg.varied ?? null,
 				tornado: msg.tornado ?? null,
 				gsa: msg.gsa ?? null,
-				keep: keep ? (name) => keep.has(name) : null,
+				keep: keeps,
+				sums: heldSums(msg.blocks),
 				large: msg.large === true,
 				range: { from: msg.from, to: msg.to },
 				signal: { get aborted() { return cancelled; } },
-				onProgress: (done, total) => {
+				onProgress: (done, total, part = 0) => {
 					const now = Date.now();
 					if (now - lastPost > 80 || done === total) {
 						lastPost = now;
-						self.postMessage({ type: 'prob-slice-progress', id, done, of: total });
+						self.postMessage({ type: 'prob-slice-progress', id, done, of: total, part });
 					}
 				},
 			});
@@ -1698,7 +1756,13 @@ self.onmessage = async (ev) => {
 		try {
 			// A sample on an engine, where the page asked for one. A tornado
 			// or a sensitivity design is drawn here: their analyses live here.
-			// Where that engine does not draw samples, here, which the bar says.
+			// Where that engine does not draw samples, here, which the bar says;
+			// and one that keeps a sub-system, which is kept as sums of what it
+			// holds and only here (`heldSums`), here as well.
+			if (msg.engine && !msg.tornado && !msg.gsa && namesSubSystem(msg.project, msg.blocks)) {
+				self.postMessage({ type: 'loading', id, stage: 'engine-elsewhere', detail: msg.engine.name });
+				msg.engine = null;
+			}
 			if (msg.engine && !msg.tornado && !msg.gsa) {
 				try {
 					await probabilisticOnEngine(msg);

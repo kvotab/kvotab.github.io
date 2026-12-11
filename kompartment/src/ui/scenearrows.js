@@ -50,6 +50,73 @@ const SIDE = ARROW_THICK / 2 + 2;
 /** How wide a key's arrow is drawn, in pixels. */
 const KEY_GLYPH = 64;
 
+/**
+ * How large the shapes a picture's arrows join are, in pixels across at
+ * their median, for the arrows to be drawn at their full size: on smaller
+ * ones they are drawn smaller -- every arrow of a picture alike, so that a
+ * width still says how much an arrow carries against another.
+ */
+export const FULL_SHAPE = 80;
+
+/** The least share of their full size a picture's arrows are drawn at: under it they are left out (`arrowFit`). */
+export const LEAST_FIT = 0.15;
+
+/** The thinnest a shaft is drawn, at any size of the arrows. */
+export const ARROW_FLOOR = 0.75;
+
+/**
+ * The size a picture's arrows are drawn at, as a share of their full size:
+ * from how large the shapes they join are on it -- the median of each one's
+ * size across, the square root of the box it is seen in -- against
+ * `FULL_SHAPE`. Nought where that is under `LEAST_FIT`: the shapes are too
+ * small on the picture to carry an arrow, and none is drawn. One where no
+ * shape an arrow joins is seen.
+ *
+ * @param {object[]} routes  `arrowRoutes`
+ * @param {Map<string, {box: number[]}>} parts  what the picture shows of
+ *   each shape, by its id: the box it is seen in, `[left, top, right, bottom]`
+ */
+export function arrowFit(routes, parts) {
+	const sizes = [];
+	const counted = new Set();
+	for (const r of routes) {
+		for (const id of [r.a, r.b]) {
+			if (id == null || counted.has(id)) continue;
+			counted.add(id);
+			const box = parts.get(id)?.box;
+			if (!box) continue;
+			const w = box[2] - box[0];
+			const h = box[3] - box[1];
+			if (w > 0 && h > 0) sizes.push(Math.sqrt(w * h));
+		}
+	}
+	if (!sizes.length) return 1;
+	sizes.sort((x, y) => x - y);
+	const fit = Math.min(1, sizes[Math.floor(sizes.length / 2)] / FULL_SHAPE);
+	return fit < LEAST_FIT ? 0 : fit;
+}
+
+/**
+ * The largest `most` of a picture's arrows, by the most each carries at any
+ * time of the run either way, in the order they came; every one where `most`
+ * is nought or there are no more. By the run, not the time on show, so that
+ * the same arrows are drawn at every time.
+ */
+export function largestRoutes(routes, most) {
+	if (!(most > 0) || routes.length <= most) return routes;
+	const peak = (r) => {
+		let top = 0;
+		for (let k = 0; k < r.series.length; k++) {
+			const v = Math.abs(r.series[k]);
+			if (v > top && v !== Infinity) top = v;
+		}
+		return top;
+	};
+	const keep = new Set(routes.map((r, i) => [peak(r), i])
+		.sort((a, b) => b[0] - a[0] || a[1] - b[1]).slice(0, most).map(([, i]) => i));
+	return routes.filter((_, i) => keep.has(i));
+}
+
 /** How long a short arrow -- across where two shapes meet, or through an edge -- is at a width. */
 export function shortLength(w) {
 	return 20 + 2.6 * w;
@@ -445,7 +512,7 @@ const OUT_REACH = 16;
  * @param {(x: number, y: number) => boolean} seenAny  whether a shape is seen
  *   at a point: off the shape itself, whether another is
  */
-function edge(part, P, centre, bounds, side, inward, seenAny) {
+function edge(part, P, centre, bounds, side, inward, seenAny, fit = 1) {
 	if (!part || !P) return null;
 	const within = (x, y) => x >= bounds[0] && x <= bounds[2] && y >= bounds[1] && y <= bounds[3];
 	const inside = (x, y) => within(x, y) && part.seen(x, y);
@@ -503,7 +570,7 @@ function edge(part, P, centre, bounds, side, inward, seenAny) {
 	// The way it points, and to its right.
 	const u = inward ? [-best.u[0], -best.u[1]] : best.u;
 	const c = [c0[0] - u[1] * side, c0[1] + u[0] * side];
-	return { c: keptInside(c, u, shortLength(ARROW_THICK) / 2, bounds), u, gap: 0, points: null };
+	return { c: keptInside(c, u, (shortLength(ARROW_THICK) * fit) / 2, bounds), u, gap: 0, points: null };
 }
 
 /**
@@ -520,26 +587,39 @@ function edge(part, P, centre, bounds, side, inward, seenAny) {
  *   the scene points away from
  * @param {number[]} how.bounds  the picture, `[left, top, right, bottom]`
  * @param {'net'|'each'} how.mode
+ * @param {((x: number, y: number) => string|null)|null} [how.seenAt]  the id of
+ *   the shape seen at a point, where the picture can say it in one question
  * @returns {Map<string, object|null>}
  */
-export function placeRoutes(routes, parts, { centre, bounds, mode }) {
+export function placeRoutes(routes, parts, { centre, bounds, mode, seenAt = null, fit = 1 }) {
 	const spots = new Map();
 	const spotOf = (id) => {
 		if (!spots.has(id)) spots.set(id, seenSpot(parts.get(id)));
 		return spots.get(id);
 	};
-	const side = mode === 'each' ? SIDE : 0;
+	// One each way is set aside by half the widest arrow and a gap: of arrows at their size.
+	const side = mode === 'each' ? (SIDE - 2) * fit + 2 : 0;
+	// Whether any shape is seen at a point: asked once of the picture where it
+	// can say which (`seenAt`), else of each shape -- which is every shape of
+	// the picture for every point looked at, and seconds on a scene of hundreds.
 	const all = [...parts.values()];
-	const seenAny = (x, y) => all.some((p) => p.seen(x, y));
+	const seenAny = seenAt
+		? (x, y) => {
+			const id = seenAt(x, y);
+			return id != null && parts.has(id);
+		}
+		: (x, y) => all.some((p) => p.seen(x, y));
 	const out = new Map();
 	for (const r of routes) {
 		if (r.a != null && r.b != null) {
 			out.set(r.key, between(parts.get(r.a), parts.get(r.b), spotOf(r.a), spotOf(r.b), side));
 		} else {
 			const id = r.a ?? r.b;
-			out.set(r.key, edge(parts.get(id), spotOf(id), centre, bounds, side, r.a == null, seenAny));
+			out.set(r.key, edge(parts.get(id), spotOf(id), centre, bounds, side, r.a == null, seenAny, fit));
 		}
 	}
+	// The size they are placed for, which they are drawn at (`arrowsAt`).
+	out.fit = fit;
 	return out;
 }
 
@@ -549,9 +629,9 @@ export function placeRoutes(routes, parts, { centre, bounds, mode }) {
  * short arrow about its middle. Turned round for a net arrow that is carrying
  * the other way now.
  */
-export function arrowLine(place, w, reversed = false) {
+export function arrowLine(place, w, reversed = false, fit = 1) {
 	if (!place) return null;
-	const len = shortLength(w);
+	const len = shortLength(w) * fit;
 	let pts;
 	if (place.points && place.gap >= len) pts = place.points;
 	else {
@@ -566,16 +646,19 @@ export function arrowLine(place, w, reversed = false) {
  * The outline of an arrow along a line at a width: its shaft and its head,
  * as one ring of points to fill.
  */
-export function arrowOutline(pts, w) {
+export function arrowOutline(pts, w, fit = 1) {
 	if (!pts || pts.length < 2) return null;
 	const cum = [0];
 	for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
 	const S = cum[cum.length - 1];
 	if (!(S > 0)) return null;
-	const head = headOf(w);
+	const full = headOf(w);
+	const head = { long: full.long * fit, half: full.half * fit };
 	// A head never more than most of a short arrow, and as much narrower.
 	const long = Math.min(head.long, S * 0.7);
 	const half = head.half * (long / head.long);
+	// The shaft as wide as the arrows' size makes it, and never thinner than a line.
+	const shaftW = Math.max(ARROW_FLOOR, w * fit);
 	const baseAt = S - long;
 	const shaft = [];
 	let i = 0;
@@ -602,8 +685,8 @@ export function arrowOutline(pts, w) {
 			nx = -(tip[1] - base[1]) / hl;
 			ny = (tip[0] - base[0]) / hl;
 		}
-		left.push([shaft[k][0] - (nx * w) / 2, shaft[k][1] - (ny * w) / 2]);
-		right.push([shaft[k][0] + (nx * w) / 2, shaft[k][1] + (ny * w) / 2]);
+		left.push([shaft[k][0] - (nx * shaftW) / 2, shaft[k][1] - (ny * shaftW) / 2]);
+		right.push([shaft[k][0] + (nx * shaftW) / 2, shaft[k][1] + (ny * shaftW) / 2]);
 	}
 	const hl = Math.hypot(tip[0] - base[0], tip[1] - base[1]) || 1;
 	const hx = -(tip[1] - base[1]) / hl;
@@ -699,13 +782,16 @@ export function arrowsAt(routes, lay, k, scale, marked = null) {
 		const at = typeof k === 'function' ? k(route) : k;
 		if (!(at >= 0)) continue;
 		const value = route.series[at];
-		const width = widthOf(scale, value);
-		if (width == null) continue;
-		const line = arrowLine(place, width, value < 0);
-		const outline = arrowOutline(line, width);
+		const full = widthOf(scale, value);
+		if (full == null) continue;
+		// At the size the picture's arrows are placed for: see `arrowFit`.
+		const fit = lay.fit ?? 1;
+		const line = arrowLine(place, full, value < 0, fit);
+		const outline = arrowOutline(line, full, fit);
 		if (!outline) continue;
 		out.push({
-			key: route.key, route, value, width, line, outline, marked: marked != null && marked === route.key,
+			key: route.key, route, value, width: Math.max(ARROW_FLOOR, full * fit), line, outline,
+			marked: marked != null && marked === route.key,
 		});
 	}
 	out.sort((a, b) => (a.marked - b.marked) || (a.width - b.width));
@@ -726,10 +812,11 @@ export function hiddenOf(lay) {
  */
 export function keptClear(lay) {
 	if (!lay) return null;
+	const fit = lay.fit ?? 1;
 	const lines = [];
-	for (const place of lay.values()) if (place) lines.push(arrowLine(place, ARROW_THICK));
+	for (const place of lay.values()) if (place) lines.push(arrowLine(place, ARROW_THICK, false, fit));
 	if (!lines.length) return null;
-	const r = ARROW_THICK / 2 + 3;
+	const r = (ARROW_THICK * fit) / 2 + 3;
 	return (box) => lines.some((line) => boxNearLine(box, line, r));
 }
 
@@ -841,7 +928,7 @@ export function arrowKeyOf(ctx, key) {
 	const low = scale.log ? `≤ ${amountText(scale.floor)}` : '0';
 	const top = amountText(scale.top);
 	const words = (title ? ctx.measureText(title).width + 8 : 0) + ctx.measureText(low).width + ctx.measureText(top).width + 12;
-	return { low, top, title, width: words + KEY_GLYPH };
+	return { low, top, title, width: words + KEY_GLYPH, fit: key.fit ?? 1 };
 }
 
 /** Paints the key to the widths, from `x` rightwards about the line `y`. */
@@ -858,20 +945,24 @@ export function paintArrowKey(ctx, x, y, key, colours) {
 	ctx.fillStyle = colours.text;
 	ctx.fillText(key.low, at, y);
 	at += ctx.measureText(key.low).width + 6;
-	// A shaft that widens from the thinnest arrow to the thickest, and a head.
-	const head = headOf(ARROW_THICK);
+	// A shaft that widens from the thinnest arrow to the thickest, and a head:
+	// at the size the picture's arrows are drawn at.
+	const fit = key.fit ?? 1;
+	const full = headOf(ARROW_THICK);
+	const head = { long: full.long * fit, half: full.half * fit };
 	const long = Math.min(head.long, KEY_GLYPH * 0.3);
 	const half = Math.min(head.half * (long / head.long), 9);
 	const base = at + KEY_GLYPH - long;
-	const thick = Math.min(ARROW_THICK, 2 * half - 2);
+	const thick = Math.max(ARROW_FLOOR, Math.min(ARROW_THICK * fit, 2 * half - 2));
+	const thin = Math.max(ARROW_FLOOR, ARROW_THIN * fit);
 	ctx.beginPath();
-	ctx.moveTo(at, y - ARROW_THIN / 2);
+	ctx.moveTo(at, y - thin / 2);
 	ctx.lineTo(base, y - thick / 2);
 	ctx.lineTo(base, y - half);
 	ctx.lineTo(at + KEY_GLYPH, y);
 	ctx.lineTo(base, y + half);
 	ctx.lineTo(base, y + thick / 2);
-	ctx.lineTo(at, y + ARROW_THIN / 2);
+	ctx.lineTo(at, y + thin / 2);
 	ctx.closePath();
 	ctx.fillStyle = colours.text;
 	ctx.fill();

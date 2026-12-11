@@ -10754,9 +10754,12 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 .scene-view.is-saving .holdings-row { opacity: 0.55; }
 /* What is pointed at is said here, and the line is there before anything is
    pointed at: where it has wrapped to a row of its own, that row neither
-   comes nor goes with the pointer, and the picture over it keeps its size. */
+   comes nor goes with the pointer, and the picture over it keeps its size.
+   It takes that row where the strip has not room enough beside its controls
+   for a sentence of what is pointed at -- in a part half a page wide -- and
+   then has the whole width of the part to say it in. */
 .scene-readout {
-	flex: 1 1 110px;
+	flex: 1 1 360px;
 	min-width: 0;
 	min-height: 16px;
 	line-height: 16px;

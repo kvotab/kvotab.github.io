@@ -498,6 +498,16 @@ export function appTopic(key) {
 					+ 'in the tree. What is added up should be in one unit.',
 					'A shape that shows something the model has not got is drawn dashed in red here, and says what it lacks.',
 				],
+			}, {
+				heading: 'A sub-system as one shape',
+				list: [
+					'A sub-system, chosen by its path among **Sub-systems**: everything in it that holds an amount — its '
+					+ 'compartments, its waste packages, its far-field paths, and those of the sub-systems inside it — added '
+					+ 'up. A vault of hundreds of compartments is one shape.',
+					'What moves between it and another shape is an arrow; what moves inside it is none.',
+					'A shape shows at most 32 series. A file that lists more has the first shown, and the shape says '
+					+ 'so here: the sub-system they are in shows them all.',
+				],
 			}],
 			more: 'What a shape shows',
 		};
@@ -655,9 +665,35 @@ export function appTopic(key) {
 					+ 'the colours are on. The key gives its two ends, per unit of the model’s time.',
 					'An arrow to a shape hidden from the view is not drawn: the strip says how many. A cut, or the '
 					+ 'scene seen from another side, shows them.',
+					'Arrows are as large as the shapes on the picture make room for, every one alike, so that a width '
+					+ 'still says how much. Where the shapes are too small to carry one, they are left out and the strip '
+					+ 'says so: a cut, or heights drawn longer, brings them back.',
+				],
+			}, {
+				heading: 'Drawn',
+				choices: [
+					['Every one', 'all the arrows there are.'],
+					['The largest so many', 'only those that carry most, by the most each carries over the run — the same '
+						+ 'ones at every time. The strip says how many of how many are drawn.'],
 				],
 			}],
 			more: 'Arrows between the shapes',
+		};
+		case 'scene-stretch': return {
+			kicker: KICKER,
+			title: 'Heights drawn longer',
+			lead: 'How many times as long as lengths across the picture draws heights. A section through something '
+				+ 'thin — a vault eight metres high and two hundred long, soil centimetres thick over hundreds of '
+				+ 'metres — is a line where both are drawn alike.',
+			sections: [{
+				list: [
+					'On a picture from a side, and in three dimensions; a plan has no heights to draw longer.',
+					'The scale bar is of lengths across, and says how much longer heights are drawn: **20 m · heights ×10**.',
+					'What the picture says in metres — a cut, a level — is of the scene as it is; so is a file for '
+					+ 'ParaView or Tecplot.',
+				],
+			}],
+			more: 'Heights drawn longer',
 		};
 		case 'scene-when': return {
 			kicker: KICKER,
@@ -799,5 +835,5 @@ export function appTopic(key) {
 /** Every key a topic answers to, for the test that checks them. */
 export const APP_TOPICS = ['designer', 'target', 'series', 'statistic', 'app', 'page', 'spread', 'theme',
 	'scene', 'scene-editor', 'scene-shape', 'scene-place', 'scene-shows', 'scene-row', 'scene-map', 'scene-view', 'scene-from', 'scene-cut',
-	'scene-colours', 'scene-arrows', 'scene-when', 'scene-spread', 'scene-against', 'profile', 'profile-view',
+	'scene-colours', 'scene-arrows', 'scene-stretch', 'scene-when', 'scene-spread', 'scene-against', 'profile', 'profile-view',
 	...Object.keys(COMPONENTS).map((t) => `part:${t}`)];

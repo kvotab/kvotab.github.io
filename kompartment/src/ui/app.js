@@ -102,7 +102,7 @@ import { tightenTolerances } from '../sim/checkrun.js';
 import { checkOnEngine } from '../sim/enginecheck.js';
 import { findBlock } from '../domain/blocks.js';
 import {
-	describeDataset, describeSampleMeta, sampleBytes, sampleBuffers, MOST_SAMPLE_BYTES, readDataset,
+	describeDataset, describeSampleMeta, sampleBytes, datasetBuffers, failedText, MOST_SAMPLE_BYTES, readDataset,
 } from '../io/dataset.js';
 import { blocksOf, indicesFor } from './endpoints.js';
 import {
@@ -1274,8 +1274,9 @@ function ensureWorker() {
 				return;
 			}
 			// A sampled run says how many of how many realisations are in,
-			// which is what the time it has left is worked out from.
-			if (m.of) noteRealisations(m.realisation, m.of);
+			// and how far it is along with the ones it is solving -- which is
+			// what the time it has left is worked out from.
+			if (m.of) noteRealisations(m.realisation, m.of, m.fraction);
 			setProgress(m.fraction, m.at);
 			return;
 		}
@@ -2396,7 +2397,7 @@ function acceptProbabilistic(payload, runId, { opened = false } = {}) {
 		flash(`${payload.iterations.toLocaleString()} realisations in `
 			+ `${(stats.ms / 1000).toFixed(1)} s`
 			+ (stats.workers > 1 ? ` over ${stats.workers} cores` : ' on one core')
-			+ `${stats.failed ? `, ${stats.failed} of them failed` : ''}.`, 'info');
+			+ `${failedText(stats)}.`, stats.failed ? 'warn' : 'info');
 	}
 	renderResults();
 	// The panel too: *What drove it* appears only once there is a sample to
@@ -2836,7 +2837,7 @@ function acceptGsa(m) {
 	const first = state.selected.length ? state.results?.outputs[state.selected[0]]?.label : null;
 	const k = first ? m.outputs.findIndex((o) => o.label === first) : -1;
 	state.gsa = { ...m, runId: m.id, rev: state.gsaRev ?? state.rev };
-	const failed = m.stats.failed ? `, ${m.stats.failed} of them failed` : '';
+	const failed = failedText(m.stats);
 	flash(`Sensitivity: ${m.points.toLocaleString()} runs in ${(m.stats.ms / 1000).toFixed(1)} s`
 		+ (m.stats.workers > 1 ? ` over ${m.stats.workers} cores` : ' on one core') + `${failed}.`,
 	m.stats.failed ? 'warn' : 'info');
@@ -3319,7 +3320,7 @@ function paintProgress() {
  * number sees it met -- or, in the tooltip, why it was not.
  */
 function acceptPool(m) {
-	state.pool = { workers: m.workers, asked: m.asked ?? null, why: m.why ?? null };
+	state.pool = { workers: m.workers, asked: m.asked ?? null, why: m.why ?? null, each: m.each ?? null };
 	const bar = $('#progress');
 	const stage = bar.getAttribute('data-loading');
 	if (stage) setLoadingStage(stage);
@@ -5246,7 +5247,7 @@ function paintRunClock() {
 	node.title = left == null ? ''
 		: finishing ? `All ${e.of.toLocaleString('en-US')} are in, and are being put together.`
 			: `Expected to finish at about ${clockOf(new Date(now + left))}: ${e.done.toLocaleString('en-US')} `
-				+ `of ${e.of.toLocaleString('en-US')} are in, at the pace they have come in since the first, `
+				+ `of ${e.of.toLocaleString('en-US')} are in, at the pace the run has kept since its first report, `
 				+ `${fmtElapsed((e.tLast - e.t0) / 1000)} ago. An estimate, and a better one the longer the run `
 				+ 'has gone on; putting them together at the end is not in it.';
 }
@@ -5259,26 +5260,29 @@ function paintRunClock() {
 const ETA_MIN_MS = 2000;
 
 /**
- * A sampled run's count of realisations in, as the worker reports it, for the
- * time it has left.
+ * A sampled run's count of realisations in, and how far along it is, as the
+ * worker reports them, for the time it has left.
  *
- * The pace is measured from the first realisation to finish, not from the
- * press of Run: everything before it -- building the model, starting the
- * cores, the first integration on each -- is paid once, and counting it as the
- * pace of the rest made the first minutes of an estimate far too long. And it
- * is the average since then rather than the latest step, so that a burst of
- * realisations landing together -- eight cores finishing their first at once
- * -- does not swing it. A tornado and a sensitivity design report the same
- * way, and are estimated the same way.
+ * How far along (`fraction`) is the realisations in and the share done of
+ * the ones being solved, which the workers report as they go: so the pace is
+ * there while realisations of minutes solve, and a burst of them landing
+ * together -- every core finishing its first at once -- is no pace of its
+ * own. It is measured from the first report, not from the press of Run:
+ * building the model and starting the cores come before any, are paid once,
+ * and counted as the pace of the rest made the first minutes of an estimate
+ * far too long. A tornado and a sensitivity design report the same way, and
+ * are estimated the same way.
  */
-function noteRealisations(done, of) {
+function noteRealisations(done, of, fraction = null) {
 	if (!Number.isFinite(done) || !Number.isFinite(of) || of <= 0) return;
 	const now = Date.now();
+	const p = Number.isFinite(fraction) ? Math.max(done / of, Math.min(1, fraction)) : done / of;
 	const e = runClock.eta;
 	if (!e || e.run !== state.runId) {
-		runClock.eta = { run: state.runId, t0: now, done0: done, tLast: now, done, of };
+		runClock.eta = { run: state.runId, t0: now, p0: p, tLast: now, p, done, of };
 	} else {
 		e.tLast = now;
+		e.p = Math.max(e.p, p);
 		e.done = done;
 		e.of = of;
 	}
@@ -5298,16 +5302,23 @@ function etaLeft(now = Date.now()) {
 }
 
 /**
- * The arithmetic of it, on its own: `e` is `{t0, done0, tLast, done, of}` --
- * when the first report came and what it said, when the latest came and what
- * it said, and how many there are in all.
+ * How far along a sampled run must have gone since its first report before
+ * it says how long it has left: one part in a hundred.
+ */
+const ETA_MIN_SHARE = 0.01;
+
+/**
+ * The arithmetic of it, on its own: `e` is `{t0, p0, tLast, p, done, of}` --
+ * when the first report came and how far along the run was then, when the
+ * latest came and how far along it was, and how many realisations are in of
+ * how many.
  */
 export function timeLeft(e, now) {
 	const spent = e.tLast - e.t0;
-	const since = e.done - e.done0;
-	if (spent < ETA_MIN_MS || since < 2) return null;
+	const moved = e.p - e.p0;
+	if (spent < ETA_MIN_MS || !(moved >= ETA_MIN_SHARE)) return null;
 	if (e.done >= e.of) return 0;
-	return Math.max(0, ((e.of - e.done) * spent) / since - (now - e.tLast));
+	return Math.max(0, ((1 - e.p) * spent) / moved - (now - e.tLast));
 }
 
 /**
@@ -14361,9 +14372,17 @@ function startBeside(run, project, data) {
 	w.onmessage = (ev) => acceptBesideMessage(run, ev.data);
 	w.onerror = (e) => failBeside(run, e.message ?? 'its worker failed');
 	// A probabilistic run in the file comes as its bands and nothing more
-	// (`keep: false`): a run beside is drawn, not asked about.
-	w.postMessage({ type: 'open-dataset', id: run.runId, project, data, keep: false },
-		sampleBuffers(data.sample));
+	// (`keep: false`): a run beside is drawn, not asked about. Its states
+	// are handed over, not copied: an assessment's are a gigabyte, more than
+	// a browser will copy into one message. And a message it will not send
+	// all the same is said, and the run let go of, rather than left in the
+	// list with nothing in it.
+	try {
+		w.postMessage({ type: 'open-dataset', id: run.runId, project, data, keep: false },
+			datasetBuffers(data));
+	} catch (e) {
+		failBeside(run, e.message ?? String(e));
+	}
 }
 
 function acceptBesideMessage(run, m) {
@@ -15329,11 +15348,19 @@ function openDataset(data, fileName) {
 		flash(`${fileName} carries a probabilistic run that could not be read: `
 			+ `${data.sampleProblem}. The run beside it opens without it.`, 'warn');
 	}
-	// The sample handed over rather than copied: it was read into arrays of its
-	// own for this, and it is the largest thing a file brings.
-	ensureWorker().postMessage({
-		type: 'open-dataset', id: state.runId, project: engineRaw(), data,
-	}, sampleBuffers(data.sample));
+	// Handed over rather than copied, the states and the sample: they were
+	// read into arrays of their own for this, and an assessment's states are
+	// more than a browser will copy into one message. One it will not send
+	// all the same is said, and the model stays open without its run.
+	try {
+		ensureWorker().postMessage({
+			type: 'open-dataset', id: state.runId, project: engineRaw(), data,
+		}, datasetBuffers(data));
+	} catch (e) {
+		setRunning(false);
+		flash(`${fileName} carries a saved run that could not be opened: ${e.message ?? e} `
+			+ 'The model opened without it.', 'warn');
+	}
 }
 
 /**
@@ -16960,7 +16987,9 @@ function appSampleView(live) {
 		// since: not drawn under a run at others -- see `currentProb` -- but
 		// there, and said to be, so its bands going is not a mystery.
 		const held = appSampleHeld();
-		return live && held ? { ready: false, iterations: held.iterations } : null;
+		return live && held ? {
+			ready: false, iterations: held.iterations, failed: held.stats?.failed ?? 0, trouble: held.stats?.trouble ?? [],
+		} : null;
 	}
 	// Running, only the app's own: the editor's samples every input with a
 	// distribution, a moved slider's included, and keeps other series. To
@@ -16988,6 +17017,10 @@ function appSampleView(live) {
 	return {
 		ready,
 		iterations: p.iterations,
+		// How many of them failed, and what they said: a picture of the
+		// spread is of the ones that ran, and says so.
+		failed: p.stats?.failed ?? 0,
+		trouble: p.stats?.trouble ?? [],
 		t: p.t,
 		curve,
 		onto,
@@ -16996,6 +17029,9 @@ function appSampleView(live) {
 		// asked to -- and a statistic of what each shape holds, which no band
 		// is: read of the sample by the worker that holds it (`readingOf`).
 		kOf: (label) => byLabel.get(label),
+		// And what it keeps, for a shape standing for a sub-system, which a
+		// sample keeps as sums of what is inside (`sampleKs`).
+		outputs: p.outputs ?? [],
 		scene: (question, user) => readingOf(p, 'scene-spread', question, user),
 		bands: (label) => {
 			const k = byLabel.get(label);

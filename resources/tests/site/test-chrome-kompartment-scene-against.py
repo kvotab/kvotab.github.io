@@ -129,9 +129,9 @@ DIFF_TINTS = """(async () => {
   return JSON.stringify(%s.map((v) => H.tintAt(ramp, H.positionAcross(scale, v)).fill));
 })()"""
 
-AT_TIME = re.compile(r'^(.+): ([^ ]+) ([^ ]+) (more|less) than in the run (.+?) \(([^ ]+) [^ ]+ against ([^ ]+) [^ ]+\)$')
+AT_TIME = re.compile(r'^(.+): ([^ ]+) ([^ ]+)(?: \([^)]*%\))? (more|less) than in the run (.+?) \(([^ ]+) [^ ]+ against ([^ ]+) [^ ]+\)$')
 AS_MUCH = re.compile(r'^(.+): as much as in the run (.+?) \(([^ ]+) [^ ]+\)$')
-PEAKS = re.compile(r'^(.+): a peak (?:([^ ]+) [^ ]+ (higher|lower) than|as high as) in the run (.+?) '
+PEAKS = re.compile(r'^(.+): a peak (?:([^ ]+) [^ ]+(?: \([^)]*%\))? (higher|lower) than|as high as) in the run (.+?) '
                    r'\(([^ ]+) [^ ]+ at ([^ ]+) year against ([^ ]+) [^ ]+ at ([^ ]+) year\)$')
 WHEN = re.compile(r'^(.+): its peak comes (?:([^ ]+) year (later|sooner) than|when it does) in the run (.+?) \(at ([^ ]+) year against ([^ ]+) year\)$')
 NEVER = re.compile(r'^(.+): nothing above nought at any time in (.+)$')
@@ -396,6 +396,14 @@ async def main():
             for shows, view in VIEW.items():
                 ok = await until("%s.querySelector('.scene-readout').textContent.startsWith(%s)" % (view, json.dumps(reds[shows])), 60)
                 check(ok, 'with the slider moved the %s part says %r' % (shows, (await strip(view))['readout']))
+
+            # The parts name no nuclide, and open on all of them together: one is chosen on each, as a reader would.
+            for view in VIEW.values():
+                await ev("""(() => { const s = %s.querySelector('.holdings-family');
+                  s.value = [...s.options].map((o) => o.value).find((v) => v !== '*');
+                  s.dispatchEvent(new Event('change', { bubbles: true })); })()""" % view)
+            for view in VIEW.values():
+                await until("!/^(Working out|Reading|Waiting)/.test(%s.querySelector('.scene-readout').textContent)" % view, 60)
 
             # Two runs of the test's own: the model as it is, and with the drainage the slider gave it.
             nuclide = (await strip(VIEW['time']))['nuclide']

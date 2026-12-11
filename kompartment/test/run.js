@@ -9831,7 +9831,7 @@ test('a probabilistic run goes into Model with results and comes back as it was'
 	// Through a real archive and back, every number as it was -- NaN and all.
 	const archive = await zip([{ name: 'm.json', bytes: new TextEncoder().encode('{}') }, ...entries]);
 	const back = D.readSample(await unzip(archive));
-	assert(back && D.describeSampleMeta(back.meta) === '4 realisations of 1 series, 1 of them failed',
+	assert(back && D.describeSampleMeta(back.meta) === '4 realisations of 1 series, 1 of them failed (realisation 3: it would not)',
 		D.describeSampleMeta(back?.meta));
 	const r = D.sampleResult(back);
 	assert(r.values[0] instanceof Float32Array && same(r.values[0], a), 'the kept series came back different');
@@ -46327,32 +46327,42 @@ test('a run clears the last one’s numbers and says when it started and for how
 		'the clock is not in the progress slot, which keeps its space');
 });
 
-test('a sampled run says how long it has left, from the pace of its realisations since the first', async () => {
+test('a sampled run says how long it has left, from how far along it is since its first report', async () => {
 	const { timeLeft, fmtLeft } = await import('../src/ui/app.js');
-	// Ten realisations a second since the first report, 900 to go: 90 s, less
-	// the time since the latest report, and never below nothing.
-	const e = { t0: 0, done0: 8, tLast: 10000, done: 108, of: 1008 };
-	assert(timeLeft(e, 10000) === 90000 && timeLeft(e, 15000) === 85000, `${timeLeft(e, 10000)} ${timeLeft(e, 15000)}`);
+	// A tenth of the way since the first report, ten seconds ago: ninety seconds
+	// for the rest, less the time since the latest report, and never below nothing.
+	const e = { t0: 0, p0: 0.05, tLast: 10000, p: 0.15, done: 120, of: 1000 };
+	assert(timeLeft(e, 10000) === 85000 && timeLeft(e, 15000) === 80000, `${timeLeft(e, 10000)} ${timeLeft(e, 15000)}`);
 	assert(timeLeft(e, 200000) === 0, 'the countdown went below nothing');
-	// Nothing said on too little evidence: under two seconds, or fewer than
-	// two realisations since the first.
-	assert(timeLeft({ ...e, tLast: 1500 }, 1500) === null && timeLeft({ ...e, done: 9 }, 10000) === null);
-	assert(timeLeft({ ...e, done: 1008 }, 10000) === 0, 'a finished run has time left');
+	// Nothing said on too little evidence: under two seconds, or under a hundredth of the way.
+	assert(timeLeft({ ...e, tLast: 1500 }, 1500) === null && timeLeft({ ...e, p: 0.059 }, 10000) === null);
+	assert(timeLeft({ ...e, done: 1000 }, 10000) === 0, 'a finished run has time left');
+	// Five workers finishing their first realisations together, the second five
+	// still to solve: the first report came as solving began, so the pace is of
+	// the whole first round, not of the seconds between the first five landing.
+	const burst = { t0: 0, p0: 0, tLast: 990000, p: 0.5, done: 5, of: 10 };
+	assert(Math.abs(timeLeft(burst, 990000) - 990000) < 1, `a burst read as a pace: ${timeLeft(burst, 990000)}`);
 	// Rounded as far as an estimate deserves, and up.
 	const cases = [[4000, 'a few seconds'], [9900, 'about 10 s'], [10200, 'about 10 s'], [33000, 'about 35 s'], [59900, 'about 1 min'], [200000, 'about 3 min 20 s'],
 		[175000, 'about 3 min'], [599000, 'about 10 min'], [1500000, 'about 25 min'], [3599000, 'about 1 h 00 min'],
 		[7260000, 'about 2 h 05 min']];
 	for (const [ms, want] of cases) assert(fmtLeft(ms) === want, `${ms} ms: ${fmtLeft(ms)}, not ${want}`);
-	// Fed by the worker's count, which it sends with every report of a sampled
-	// run, a tornado and a sensitivity design alike; kept per run; gone when
-	// the run is; and in the clock beside the bar, with the count by the bar.
+	// Fed by the worker's count and how far along it is, which it sends with every
+	// report of a sampled run, a tornado and a sensitivity design alike -- the
+	// realisations being solved counted by how far each has got; kept per run;
+	// gone when the run is; and in the clock beside the bar, with the count by the bar.
 	const { readFileSync } = await import('node:fs');
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
 	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
-	assert(/type: 'progress', id, fraction: done \/ total, at: null,\n\t\t\t\trealisation: done, of: total,/.test(worker), 'the worker no longer sends the count');
-	assert(/if \(m\.of\) noteRealisations\(m\.realisation, m\.of\);\n\t\t\tsetProgress\(m\.fraction, m\.at\);/.test(app), 'the count is not taken');
-	assert(/if \(!e \|\| e\.run !== state\.runId\) \{\n\t\trunClock\.eta = \{ run: state\.runId, t0: now, done0: done, tLast: now, done, of \};/.test(app),
-		'the pace is not measured from the first realisation of this run');
+	const pool = readFileSync(new URL('../src/worker/prob-pool.js', import.meta.url), 'utf8');
+	assert(/type: 'progress', id, fraction: Math\.min\(1, \(done \+ part\) \/ total\), at: null,\n\t\t\t\trealisation: done, of: total,/.test(worker),
+		'the worker no longer sends the count and how far along');
+	assert(/self\.postMessage\(\{ type: 'prob-slice-progress', id, done, of: total, part \}\);/.test(worker)
+		&& /on\.progress\?\.\(m\.done, m\.of, m\.part \?\? 0\)/.test(worker), 'a slice does not say how far along its realisation is');
+	assert(/onProgress\?\.\(total, iterations, along\);/.test(pool), 'the pool does not add up how far along its slices are');
+	assert(/if \(m\.of\) noteRealisations\(m\.realisation, m\.of, m\.fraction\);\n\t\t\tsetProgress\(m\.fraction, m\.at\);/.test(app), 'the count is not taken');
+	assert(/if \(!e \|\| e\.run !== state\.runId\) \{\n\t\trunClock\.eta = \{ run: state\.runId, t0: now, p0: p, tLast: now, p, done, of \};/.test(app),
+		'the pace is not measured from the first report of this run');
 	assert(/runClock\.started = 0;\n\trunClock\.eta = null;/.test(app), 'an estimate outlives its run');
 	assert(/\+ \(left == null \? '' : finishing \? ' \\u00b7 all in, finishing' : ` \\u00b7 \$\{fmtLeft\(left\)\} left`\);/.test(app),
 		'the clock does not say the time left, or that the realisations are in and being put together');
@@ -49491,6 +49501,22 @@ for (const [name, fn] of (await import('./sceneagainst.js')).TESTS) test(name, f
 // draws, the map in an SVG and under a part's plan -- in ./scenemap.js.
 section('scene map');
 for (const [name, fn] of (await import('./scenemap.js')).TESTS) test(name, fn);
+
+// Runs of an assessment's size -- a run kept or opened handed to its worker
+// rather than copied, a pool as large as the memory has room for and let go
+// of when a slice fails, a slice that outlives its first realisation failing,
+// how far along a sample is, what is said of realisations that failed, and
+// the keep list of an app's spread -- in ./largeruns.js.
+section('large runs');
+for (const [name, fn] of (await import('./largeruns.js')).TESTS) test(name, fn);
+
+// Scenes of an assessment's size -- shapes looked for by place, arrows placed
+// by asking once what is seen, as large as the shapes make room for or left
+// out, the largest so many, heights drawn longer, a sub-system as one shape
+// and its rename, where a picture opens, a difference as a share -- in
+// ./largescenes.js.
+section('large scenes');
+for (const [name, fn] of (await import('./largescenes.js')).TESTS) test(name, fn);
 
 // =========================================================================
 await Promise.all(pending);

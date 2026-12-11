@@ -1034,12 +1034,13 @@ test('a Scene part is read for what it defines, and says what keeps it from show
 	// Its defaults: a plan seen whole, of what each shape holds, on six decades, with its names and its key.
 	assert(json(read({})) === json({
 		id: 'c1', type: 'scene', x: 0, y: 0, w: 8, h: 8, title: '', scene: '', view: 'plan', from: null, cut: null, cut_axis: 'z',
-		per: 'amount', scale: 'log6', nuclide: '', at: null, labels: true, key: true, arrows: 'none',
+		per: 'amount', scale: 'log6', nuclide: '', at: null, labels: true, key: true, arrows: 'none', arrows_most: 0, stretch: 1,
 		shows: 'time', times: [], curve: 'run', limit: null, against: 'none',
 	}), json(read({})));
 	const odd = read({
 		scene: 'S', view: 'above', from: 'south', cut: 'x', cut_axis: 'w', per: 'mass', scale: 'log2', nuclide: 5, at: {}, labels: false, key: 0,
 		arrows: 'both', series: [{ block: 'A' }], onload: 'x', shows: 'later', times: '100', curve: 'p99', limit: 'low', against: 'other',
+		arrows_most: 7, stretch: '10',
 	});
 	assert(json(odd) === json({ ...read({}), scene: 'S', labels: false }), json(odd));
 	// In three dimensions: where it opens from is two angles, brought within a turn and between straight

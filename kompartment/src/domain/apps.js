@@ -267,6 +267,23 @@ export const SCENE_SCALES = ['linear', 'log3', 'log6', 'log9', 'log12'];
 export const SCENE_ARROWS = ['none', 'net', 'each'];
 
 /**
+ * How many of its arrows a Scene part draws: all of them (0), or only the
+ * largest so many -- by the most each carries over the run, so that the same
+ * arrows are drawn at every time. A scene of hundreds of shapes has hundreds
+ * of arrows, and the few that carry most are what a reader looks for.
+ */
+export const SCENE_ARROWS_MOST = [0, 10, 20, 50, 100, 200];
+
+/**
+ * How many times a Scene part draws heights as long as lengths across: a
+ * section through something thin -- a vault eight metres high and two hundred
+ * long, layers of soil centimetres thick over hundreds of metres -- is a line
+ * at one scale both ways. A picture from a side, or in three dimensions;
+ * a plan has no heights to stretch.
+ */
+export const SCENE_STRETCH = [1, 2, 5, 10, 20, 50, 100];
+
+/**
  * What a Scene part's colours are of in time: what each shape holds at the
  * time on show, which the strip moves; at several times named in the part, a
  * picture each, side by side on one scale; the most each shape holds over the
@@ -572,7 +589,8 @@ const PROPS = {
 		per: oneOf(c.per, SCENE_PER), scale: oneOf(c.scale, SCENE_SCALES, 'log6'),
 		nuclide: str(c.nuclide, 80), at: num(c.at),
 		labels: c.labels !== false, key: c.key !== false,
-		arrows: oneOf(c.arrows, SCENE_ARROWS),
+		arrows: oneOf(c.arrows, SCENE_ARROWS), arrows_most: oneOf(c.arrows_most, SCENE_ARROWS_MOST),
+		stretch: oneOf(c.stretch, SCENE_STRETCH),
 		shows: oneOf(c.shows, SCENE_SHOWS),
 		times: Array.isArray(c.times) ? c.times.map(num).filter((t) => t != null).slice(0, MAX_SCENE_TIMES) : [],
 		curve: oneOf(c.curve, SCENE_CURVES), limit: num(c.limit),

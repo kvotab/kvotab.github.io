@@ -4276,6 +4276,19 @@ was by the same layout signature. A run with no worker behind it -- one solved
 on the page -- is kept as it stands, since the next run makes new results
 rather than writing over these.
 
+**Handed over, not copied.** What crosses to the new worker is the run's
+buffers, in the message's transfer list (`datasetBuffers` in
+`src/io/dataset.js`): a browser copies a message whole before it sends it, and
+the states of an assessment's run -- 315,085 states at 428 times, 1.08 GB -- are
+more than it will copy, refused as out of memory (`DataCloneError`), thrown by
+`postMessage` itself. A view into a larger buffer, an archive's entry read in
+place, is given a buffer of its own first, so that nothing else crosses with
+it. A post that fails all the same is caught: the run is let go of and said
+(`failBeside`), rather than left in the list with nothing in it and a scene
+set against it saying none is kept. The page's own `open-dataset`, for a model
+opened with its run, hands its buffers over the same way, and says a run it
+cannot send.
+
 A kept or opened run then behaves as a scenario run beside the selected one
 does. `done` gives the list of its outputs and none of their values; a column
 is asked of its own worker when it is drawn, since `resultsLive` names the run
@@ -4998,13 +5011,58 @@ coordinator posts `{type: 'pool', workers, asked, why}` once it has sized the
 pool and before anything is built, and the footer shows the count beside the
 bar for the rest of the run, with `why` in its tooltip.
 
+**Memory, as well as the cores.** Every worker of a pool runs in the page's
+process and holds a whole realisation while it solves one -- a realisation is
+solved whole, never in parts: the states at every output time, and the factors
+of the model's Jacobian the stiff solver keeps. `realisationBytes` puts that at
+`BYTES_PER_STATE_TIME` (24: the states, the last realisation's while it is let
+go of, and room for the factors) times states times output times, and
+`WORKER_BYTES` besides; `memoryRoom` divides `POOL_BYTES` (8 GB), or half the
+machine where the browser says what it has, by it; and `workersFor` takes the
+smaller of that and what the cores and the work allow -- the reader's own
+number too, since a pool past it loses the realisations it has no memory for.
+The states and the times come from the model as written (`stateCount`, and
+the grid of `Project`), or from the build a design makes anyway; the pool's
+`why` is `memory` where it decided, and the footer's note says what a worker
+holds. On an assessment of 315,085 states at 428 times a worker is 3.4 GB, and
+a sample runs on two. Measured on that model with five workers at once: about
+ten gigabytes in, Chrome refused to grow the sparse LU's factors (`_growU`,
+`_growL` in `src/ode/core/sparse.js`, which double and copy), and two
+realisations of ten were lost.
+
+**A slice's first realisation is no different.** What a slice keeps, and how
+large that is, is worked out before anything is solved: what a realisation
+reports is a fact about the model (`outputsOf`), not about a solution, so a
+sample too large for the tab is refused in a moment, not after a first
+realisation of minutes. A failure of the first is counted as any realisation's
+is, and the next tried, up to `FIRST_TRIES` (3): past that it is the model that
+will not solve, not a draw. Once its series
+are taken, the first run is let go of rather than held through the slice -- on
+an assessment it is a gigabyte a worker. A realisation's failure keeps what it
+said (`stats.trouble`), and the page says how many failed and why, the browser
+having no memory for them where that is what they said (`failedText`,
+`whyFailed`): in the notice at the end, and on a Scene part coloured by the
+spread, which is of the realisations that ran.
+
+**How far along.** A slice reports, with each realisation's count, how far the
+one it is solving has got -- its output times passed, as the page's bar reads a
+run (`part`, from `run`'s `onProgress`) -- and the coordinator sends the sum
+with the count in `progress`. So the bar moves, and the time left is reckoned,
+while realisations of minutes solve: from the share done since the first
+report, not since the press of Run (`timeLeft` in `src/ui/app.js`). A count of
+realisations alone reads five workers finishing their first together as a pace
+of seconds a realisation.
+
 **Stopping.** Terminating the coordinator would leave its children holding a
 core and a matrix each with nothing able to talk to them. A `cancel` message
 *does* reach the coordinator during a pool run — it is awaiting messages, not
 solving, which is the one time a message gets through — so it kills the pool and
 answers `cancelled`, and the page waits 250 ms for that before terminating it.
 A deterministic run never answers, because it is one long synchronous call,
-which is why terminating exists at all.
+which is why terminating exists at all. A slice that fails fails the run, and
+`runDesign` lets the others go on its way out (`closePool`): left alone they
+would integrate their realisations for nobody, each with a core and its share
+of the tab's memory, until the page was closed.
 
 **Not done.** The pool is sized per run and torn down after it; a long session
 pays the start-up each time. Ecolego's own setting for the number of processors
@@ -6714,7 +6772,8 @@ be 831,314 series by 356 times by 1,000, which is 2.4 terabytes. So a run keeps
 the series it is asked for -- the model's endpoints by default, where it has
 them -- and for those keeps every realisation, because quantiles need them.
 What that costs is said before it is spent and refused past a gigabyte rather
-than attempted.
+than attempted -- by the dialog, and by the run itself before it solves
+anything, for a keep list no dialog made (an app's spread).
 
 **What the model says, and what it is not allowed to do.** Ecolego's
 probabilistic settings carry the number of simulations, the sampling and the
@@ -9378,7 +9437,14 @@ no distribution) or, for a factor, scaling its distribution (`scalePdf`, every
 quantile times the factor: the location and scale parameters of each kind, a
 sample's values, a truncation at a value but not at a probability). A control
 still at the model's value is no change and leaves its parameter sampled. The
-copy asks for `APP_PERCENTILES`, and the worker keeps only `appOutputBlocks`.
+copy asks for `APP_PERCENTILES`, and the worker keeps only `appOutputBlocks`:
+the blocks of the parts that read the sample (`readsSpread` -- a chart's bands
+or mean, a number at a statistic, a scene coloured by the spread), not of every
+result on the app. A scene of the run on another page, of hundreds of shapes,
+would otherwise be most of what a sample holds. An app that samples with
+nothing reading it keeps what all its results show, since an empty list would
+be read as every series. A sub-system's path among them is kept as the sums of
+what it holds (`heldSums`; see "A sub-system as one shape" under Scenes).
 `state.probPreview` stamps the sample with the controls it was taken at, as
 `runPreview` does a run, and `state.probApp` marks it the app's; `currentProb`
 draws a sample only under a run at the same values -- an app's sample of
@@ -10158,6 +10224,97 @@ and the scale bar on the lowest row with room. While a picture in three
 dimensions is being turned, its arrows and its words wait for it to stand
 still, since both are asked of the shapes it shows, which are read back only
 then.
+
+**Placing them on hundreds of shapes.** Placing an arrow asks where shapes are
+seen at a few hundred points along its ways out. `shapeAt` files a picture's
+shapes by place once (`filedOf`: a grid of about as many cells as shapes, each
+listing the shapes whose box reaches into it, in the order drawn) and looks at
+the few in a point's cell, the last drawn first -- the same shape a look at
+every one finds. And whether any shape is seen at a point is one question of
+the picture (`seenAt`, from `seenOnPicture` and from a 3D picture's
+`seenParts`), where it was a question of every shape, each asking `shapeAt`. On
+a plan of 442 shapes and 558 arrows that is 51 ms against 1.5 s, with the same
+places. A picture to keep is placed apart from the screen's, so the screen's
+stands, but once for all the frames of a moving picture and all the pictures
+of a strip (`printPlaces`, `printWords`), which are one picture at other times.
+
+**As large as the shapes make room for.** Widths, heads and short arrows are
+in pixels, and on a picture of small shapes -- a caisson 45 by 22 pixels with
+walls 1.4 thick -- full-sized arrows bury them. `arrowFit` gives a picture's
+arrows a size, as a share of their full one: the median, over the shapes they
+join, of each one's size across, against `FULL_SHAPE` (80 px). Every arrow of a
+picture is drawn at it -- lengths, heads, the side an each-way pair is set by,
+what names keep clear of, the key's glyph -- so that a width still says how much
+against another; a shaft is never thinner than `ARROW_FLOOR`. Under
+`LEAST_FIT` (0.15) none is placed (`lay.fit` 0), the key to the arrows goes,
+and the strip says the shapes are too small to carry them -- as soon as a
+painting finds it (`arrowsState`, compared before and after `paint`), which in
+three dimensions is once the picture stands still. **Drawn** keeps
+the largest so many (`arrows_most`, `largestRoutes`), by the most each carries
+over the run so that the same ones are drawn at every time; the strip says how
+many of how many.
+
+**Heights drawn longer.** `stretch` on a Scene part draws heights so many times
+as long as lengths across, on a picture whose up is the height. A flat one
+stretches what `pictureOf` made (`stretchedPicture`, `stretchedFrame` in
+`scenegeom.js`) -- the outlines' second coordinate, which carries every form's
+shape, a lying cylinder's ellipse included; in three dimensions the camera does
+(`cameraOf`'s `stretch`, the height in its projection and the fit of the
+scene), so the solids, their cuts and what is seen at each pixel are of the
+scene as it is. The scale bar is of lengths across and says the stretch; the
+files for ParaView and Tecplot are of the shapes as they are.
+
+**A sub-system as one shape.** A shape's series may name a sub-system by its
+path, for what everything in it holds: `matchShapeSeries` (appinputs.js) is
+`matchSeries` where a block has the name, and otherwise every series of
+`HELD_KINDS` -- compartments, waste packages, a far-field path's whole
+inventory -- whose block is inside the path, filed once per run and path. The
+scene's readers go through it (`scenePicks`, `sceneNuclides`, the shapes'
+problems, the designer's choice, which lists `systemChoices` with the
+dimensions what each holds shares). What holds an amount is what the run on
+the diagram counts: a waste package's inventories, intact and exposed
+(`waste_inventory`), not the series of kind `waste_package`, which is a set's
+release. `sceneFlows` books an end to the shapes that show its block and to
+those that show a sub-system it is in, each looked up along the block's path,
+so what moves inside the sub-system is no arrow. A sample keeps a path it is
+asked for as sums (`heldSums`, which the worker hands `runProbabilistic` as
+`sums`): in each realisation, what holds an amount inside it added up, one
+series for each unit and index of the parts, of kind `system` (`SUMMED_KIND`)
+with the path for its block -- not the parts, which for an assessment's vaults
+were tens of thousands of series, a gigabyte for ten realisations, refused.
+Read in a few hundred at a time (`SUM_BATCH`) and added in double. A picture of
+the spread reads a shape standing for the sub-system off those sums, and a
+block by its label (`sampleKs` in scenevalues.js); a shape the sample keeps
+not all of shows nothing, as before.
+A rename of the sub-system follows into the shape: the app's names are
+retargeted with `newNameOf`, else where `newSystemOf` moves the name as a
+path -- in edit.js, Python's `_retarget_all` and Julia's alike. A file that
+lists more than `MAX_SERIES` on a shape is read to the first 32, and the
+shape carries the count it listed, not enumerable so never written back
+(`listed`), for its problem to say.
+
+**Names beside the shapes.** A shape too small for its name -- a vault four
+pixels wide on a plan of a few hundred metres -- had none, and nothing but
+pointing at it said which it was. Given the picture's room, `placeWords` puts
+the names of up to `MAX_BESIDE` (24) such shapes beside them (`placeBeside`),
+the largest first, once every shape large enough has its own: to the right of
+the shape, to its left, over it or under it, `BESIDE_GAP` (6 px) off its edge
+-- the first of those inside the room whose box is on no shape (nine points of
+it, asked of the picture's `seenAt`), on no name put beside another and on no
+arrow (`avoid`). The place carries `beside`, the point of the shape's edge, and
+`paintWords` draws a thin line in the muted ink from the name's box to it, then
+the name in the page's text ink on a halo of the ground: a shape's own ink is
+chosen against its colour, and this name is not on it. The name alone, since
+what the shape holds is said when it is pointed at. The app's pictures, flat
+and in three dimensions, and the editor's drawing give the room; a caller that
+gives none has no names beside, as before.
+
+**Where a picture opens.** A Scene or a Profile part with no time of its own
+opens at the end of the run, as a page's Time slider does, and with no nuclide
+of its own on all of them together where there are several: the first output
+time of a run is where nothing has moved yet, and the first nuclide is no more
+the one looked for than any other. The strip's sentence takes a row of its own
+where the part is too narrow for it beside the controls.
 
 **Pictures for print.** A Scene part's `shows` (one of `SCENE_SHOWS`) says
 what its colours are of in time: `time`, what each shape holds at the time on

@@ -508,7 +508,8 @@ function paint() {
 	// The words are left off a large scene while it is being dragged: placing
 	// them is most of what a frame of one costs.
 	const quick = !!L.gesture && shapes.length > 300;
-	const places = quick ? null : placeLabels(ctx, items, port, (s) => ({ name: pictureLabel(s), valued: false }), c.font);
+	// A shape too small for its name has it beside it, in the room over the foot.
+	const places = quick ? null : placeLabels(ctx, items, port, (s) => ({ name: pictureLabel(s), valued: false }), c.font, null, [0, 0, w, h - 26]);
 	const map = st.view === 'plan' ? mapNow(c) : null;
 	paintScene(ctx, w, h, {
 		items, port, colours: c, look, places, selected: st.selected, bar: true, view: st.view, key: null,
@@ -578,7 +579,7 @@ function paintSpace(ctx, w, h, c) {
 	if (!L.gesture?.moved && !L.settling) {
 		const standing = `${w}x${h}|${space.standing()}`;
 		if (!L.places || L.placedFor !== standing) {
-			L.places = space.places(ctx, (shape) => ({ name: pictureLabel(shape), valued: false }), c.font);
+			L.places = space.places(ctx, (shape) => ({ name: pictureLabel(shape), valued: false }), c.font, null, [0, 0, w, h - 26]);
 			L.placedFor = standing;
 		}
 		places = L.places;
@@ -1259,6 +1260,8 @@ function shapeSettings(shape) {
 	// What it shows.
 	out.push(...kit.seriesPicker(shape.series ?? [], {
 		key: 'scene-shows',
+		// A shape may stand for a sub-system, showing all it holds.
+		systems: true,
 		current: () => shapeNow(id)?.series ?? [],
 		set: (changeOf, label) => change(label, (raw, name) => {
 			const have = sc.findScene(sc.readScenes(raw), name)?.shapes.find((s) => s.id === id)?.series ?? [];
@@ -1537,7 +1540,8 @@ function openTable() {
 			});
 			body.append(area, said, el('div', { className: 'pdf-foot' },
 				el('span', { className: 'pdf-note' },
-					`Columns: ${sc.TABLE_COLUMNS.join(', ')}. A box takes dx, dy and dz; the others radius and height.`),
+					`Columns: ${sc.TABLE_COLUMNS.join(', ')}. x and y are the middle of a shape as the plan shows it, and z the level `
+						+ 'of its underside, in metres. A box takes dx, dy and dz; the others radius and height.'),
 				copy, cancel, apply));
 		},
 	});

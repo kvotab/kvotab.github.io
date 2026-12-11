@@ -45,7 +45,7 @@ import * as sc from '../domain/scenes.js';
 import { VIEWS as SCENE_VIEWS, reachOf } from '../domain/scenegeom.js';
 import { HOME as SCENE_HOME } from '../domain/scenecamera.js';
 import { ALL_NUCLIDES, sceneNuclides, scenePicks, sceneUnit } from '../domain/scenevalues.js';
-import { findBlock, effectiveDims } from '../domain/edit.js';
+import { findBlock, effectiveDims, systems as systemPaths } from '../domain/edit.js';
 
 /** A row's height and the gap between cells, in pixels: css/app.css says the same. */
 export const ROW = 28;
@@ -1495,9 +1495,10 @@ function seriesRows(c) {
  *   makes a change to them, and records it
  * @param {string} [how.key]  the (i) beside the heading
  */
-function seriesPicker(refs, { single = false, current, set, key = 'series' }) {
+function seriesPicker(refs, { single = false, current, set, key = 'series', systems = false }) {
 	const outputs = hooks.outputs();
-	const choices = ai.seriesChoices(outputs ?? []);
+	// And, for a shape of a scene, the sub-systems it can stand for: what each holds, added up.
+	const choices = [...ai.seriesChoices(outputs ?? []), ...(systems ? ai.systemChoices(outputs ?? [], systemPaths(hooks.raw())) : [])];
 	const out = [el('div', { className: 'appd-sub' }, 'Shows', info(key))];
 	if (!outputs) {
 		out.push(el('p', { className: 'hint appd-note' },
@@ -1530,8 +1531,8 @@ function seriesRow(refs, k, choices, single, current, set) {
 	const s = el('select', { 'aria-label': 'Which block' });
 	s.dataset.prop = `series-${k}`;
 	const seen = new Set();
-	for (const [kind, label] of [...SERIES_GROUPS, ['*', 'Other results']]) {
-		const members = choices.filter((x) => (kind === '*' ? !SERIES_GROUPS.some(([g]) => g === x.kind) : x.kind === kind));
+	for (const [kind, label] of [...SERIES_GROUPS, ['*', 'Other results'], ['system', 'Sub-systems: all each holds']]) {
+		const members = choices.filter((x) => (kind === '*' ? x.kind !== 'system' && !SERIES_GROUPS.some(([g]) => g === x.kind) : x.kind === kind));
 		if (!members.length) continue;
 		const g = el('optgroup', { label });
 		for (const x of members) {
@@ -1623,6 +1624,11 @@ function scenePartRows(c) {
 	if (reach && c.cut != null && (c.cut < reach[0] || c.cut > reach[1])) {
 		out.push(el('p', { className: 'hint appd-note' }, `The scene runs from ${span}: a cut outside that meets nothing.`));
 	}
+	// Heights drawn longer, on a picture that has heights: from a side, or in three dimensions.
+	if (spatial || SCENE_VIEWS[c.view]?.up === 'z') {
+		out.push(row('Heights', choice('stretch', apps.SCENE_STRETCH.map((k) => [k, k === 1 ? 'as long as lengths across' : `${k} times as long`]),
+			c.stretch ?? 1, (v) => patch(c, { stretch: Number(v) })), info('scene-stretch')));
+	}
 
 	out.push(row('Colours', choice('per', [['amount', 'what each shape holds'], ['volume', 'that per m³ of the shape']], c.per,
 		(v) => patch(c, { per: v })), info('scene-colours')));
@@ -1655,6 +1661,10 @@ function scenePartRows(c) {
 	out.push(row('Scale', choice('scale', PICTURE_SCALES.map((s) => [s.id, s.label]), c.scale, (v) => patch(c, { scale: v }))));
 	out.push(row('Arrows', choice('arrows', [['none', 'none'], ['net', 'the net flux between shapes'], ['each', 'one each way']], c.arrows,
 		(v) => patch(c, { arrows: v })), info('scene-arrows')));
+	if (c.arrows !== 'none' && c.curve === 'run' && c.against !== 'kept' && c.shows !== 'peak_time') {
+		out.push(row('Drawn', choice('arrows_most', apps.SCENE_ARROWS_MOST.map((n) => [n, n ? `the ${n} largest` : 'every one']),
+			c.arrows_most ?? 0, (v) => patch(c, { arrows_most: Number(v) }))));
+	}
 	if (c.arrows !== 'none' && c.curve !== 'run') {
 		out.push(el('p', { className: 'hint appd-note' }, 'A picture of the spread draws no arrows: what moves is of the run, not of the realisations.'));
 	} else if (c.arrows !== 'none' && c.against === 'kept') {
@@ -1664,10 +1674,11 @@ function scenePartRows(c) {
 	}
 	const nuclides = scene && outputs ? sceneNuclides(outputs, scene.shapes) : [];
 	if (nuclides.length > 1 || c.nuclide) {
-		const opts = [['', 'the first'], ...nuclides.map((n) => [n, n])];
-		if (nuclides.length > 1) opts.push([ALL_NUCLIDES, 'all together']);
-		if (c.nuclide && !opts.some(([v]) => v === c.nuclide)) opts.push([c.nuclide, `${c.nuclide} (not shown by it)`]);
-		out.push(row('Opens on', choice('nuclide', opts, c.nuclide, (v) => patch(c, { nuclide: v }))));
+		// Unnamed, it opens on all of them together, where there are several.
+		const opts = [['', nuclides.length > 1 ? 'all together' : 'the first'], ...nuclides.map((n) => [n, n])];
+		const value = c.nuclide === ALL_NUCLIDES ? '' : c.nuclide;
+		if (value && !opts.some(([v]) => v === value)) opts.push([value, `${value} (not shown by it)`]);
+		out.push(row('Opens on', choice('nuclide', opts, value, (v) => patch(c, { nuclide: v }))));
 	}
 	// Where its page has a Time slider the picture is at the page's time, and this says nothing.
 	// One that stands still -- of peaks, or of several times -- has no time on show.
@@ -1678,7 +1689,7 @@ function scenePartRows(c) {
 		out.push(el('p', { className: 'hint appd-note' }, 'Shown at the time on the page’s Time slider.'));
 	} else {
 		out.push(row('Opens at', lengthBox('at', c.at, (v) => patch(c, { at: v }),
-			{ placeholder: `the first time (${unit})` })));
+			{ placeholder: `the end of the run (${unit})` })));
 	}
 	out.push(el('div', { className: 'appd-actions' },
 		tick('labels', c.labels, (v) => patch(c, { labels: v }), 'Names and numbers on the shapes'),
@@ -1759,16 +1770,17 @@ function profileRows(c) {
 	}
 	const nuclides = profileNuclides(c, hooks.outputs());
 	if (nuclides.length > 1 || c.nuclide) {
-		const picks = [['', 'the first'], ...nuclides.map((n) => [n, n])];
-		if (nuclides.length > 1) picks.push([ALL_NUCLIDES, 'all together']);
-		if (c.nuclide && !picks.some(([v]) => v === c.nuclide)) picks.push([c.nuclide, `${c.nuclide} (not shown by it)`]);
-		out.push(row('Opens on', choice('nuclide', picks, c.nuclide, (v) => patch(c, { nuclide: v }))));
+		// Unnamed, it opens on all of them together, where there are several.
+		const picks = [['', nuclides.length > 1 ? 'all together' : 'the first'], ...nuclides.map((n) => [n, n])];
+		const value = c.nuclide === ALL_NUCLIDES ? '' : c.nuclide;
+		if (value && !picks.some(([v]) => v === value)) picks.push([value, `${value} (not shown by it)`]);
+		out.push(row('Opens on', choice('nuclide', picks, value, (v) => patch(c, { nuclide: v }))));
 	}
 	// Where its page has a Time slider the picture is at the page's time, and this says nothing.
 	if (apps.timeParts(currentPage(apps.readApp(raw)).components).length) {
 		out.push(el('p', { className: 'hint appd-note' }, 'Shown at the time on the page’s Time slider.'));
 	} else {
-		out.push(row('Opens at', lengthBox('at', c.at, (v) => patch(c, { at: v }), { placeholder: `the first time (${unit})` })));
+		out.push(row('Opens at', lengthBox('at', c.at, (v) => patch(c, { at: v }), { placeholder: `the end of the run (${unit})` })));
 	}
 	return out;
 }

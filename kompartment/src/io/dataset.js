@@ -608,6 +608,31 @@ export function sampleBuffers(sample) {
 }
 
 /**
+ * Every buffer a run read by `readDataset` holds -- its states, the steps
+ * held at zero, its sample -- to hand over to a worker rather than copy.
+ *
+ * A browser copies a message whole before it crosses, and the states of an
+ * assessment's run are a gigabyte (315,085 states at 428 times): a copy that
+ * size is refused as out of memory, where a hand-over costs nothing. A view
+ * into a larger buffer -- an entry of an archive read in place -- is given a
+ * buffer of its own first, so that what crosses takes nothing else with it;
+ * `data` is changed to hold the copy.
+ *
+ * @param {object} data  from `readDataset`
+ * @returns {ArrayBuffer[]} each once
+ */
+export function datasetBuffers(data) {
+	const out = new Set(sampleBuffers(data?.sample));
+	for (const key of ['flat', 'held']) {
+		const a = data?.[key];
+		if (!a?.buffer) continue;
+		if (a.byteOffset !== 0 || a.byteLength !== a.buffer.byteLength) data[key] = a.slice();
+		out.add(data[key].buffer);
+	}
+	return [...out];
+}
+
+/**
  * A sample read from an archive, as the result a probabilistic run hands
  * back: the kept series as views into the one array they came in, and each
  * varied parameter put back from its draws, NaN where a realisation failed --
@@ -658,5 +683,38 @@ export function describeSampleMeta(meta) {
 	const n = meta.iterations ?? 0;
 	const k = meta.kept ?? 0;
 	return `${n.toLocaleString()} realisation${n === 1 ? '' : 's'} of ${k.toLocaleString()} `
-		+ `series${meta.stats?.failed ? `, ${meta.stats.failed} of them failed` : ''}`;
+		+ `series${failedText(meta.stats)}`;
+}
+
+/** What a browser says of an allocation it would not make, in any of its words for it. */
+const NO_MEMORY = /allocation failed|out of memory|invalid (typed )?array length/i;
+
+/**
+ * Why runs of a sample failed, as a reader is told it: that the browser had
+ * no more memory for them, where that is what any of them said -- which is
+ * the machine, not the model, and fewer cores at once would have room -- and
+ * otherwise what the first of them said. Empty where none said why.
+ *
+ * @param {string[]} [trouble]  `stats.trouble`: `realisation 3: …`, the first few
+ * @returns {{memory: boolean, text: string}}
+ */
+export function whyFailed(trouble = []) {
+	const said = (trouble ?? []).filter((t) => typeof t === 'string' && t);
+	if (!said.length) return { memory: false, text: '' };
+	if (said.some((t) => NO_MEMORY.test(t))) return { memory: true, text: 'the browser had no more memory to give them' };
+	return { memory: false, text: said[0] };
+}
+
+/**
+ * How many of a sample's runs failed and why, to follow a count of them:
+ * `, 2 of them failed: the browser had no more memory to give them`, or
+ * `, 1 of them failed (realisation 34: …)`. Empty where none failed.
+ *
+ * @param {{failed?: number, trouble?: string[]}|null} stats
+ */
+export function failedText(stats) {
+	const n = stats?.failed ?? 0;
+	if (!n) return '';
+	const why = whyFailed(stats.trouble);
+	return `, ${n.toLocaleString()} of them failed${why.memory ? `: ${why.text}` : why.text ? ` (${why.text})` : ''}`;
 }

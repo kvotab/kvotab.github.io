@@ -314,11 +314,11 @@ test('a picture set against a run kept says what it is of: its key, its caption,
 	// The strip: which way is red, and what grey is.
 	assert(said(view) === `Red where this run holds more than the run kept at 10:00, blue where it holds less. Grey within ±${H.amountText(310 / 1e6, 'Bq')}.`,
 		said(view));
-	// A shape pointed at: by how much, and the two numbers.
-	assert(pointed(view, 'rock') === 'Rock: 100 Bq more than in the run kept at 10:00 (400 Bq against 300 Bq)', pointed(view, 'rock'));
+	// A shape pointed at: by how much, as a share of what the run kept holds, and the two numbers.
+	assert(pointed(view, 'rock') === 'Rock: 100 Bq (33 %) more than in the run kept at 10:00 (400 Bq against 300 Bq)', pointed(view, 'rock'));
 	assert(pointed(view, 'soil') === 'Soil: as much as in the run kept at 10:00 (0 Bq)', pointed(view, 'soil'));
 	view.state.k = 1;
-	assert(pointed(view, 'vault') === 'Vault: 100 Bq less than in the run kept at 10:00 (500 Bq against 600 Bq)', pointed(view, 'vault'));
+	assert(pointed(view, 'vault') === 'Vault: 100 Bq (17 %) less than in the run kept at 10:00 (500 Bq against 600 Bq)', pointed(view, 'vault'));
 	// Linear: no grey to say.
 	view.state.scale = 'linear';
 	view.read();
@@ -327,7 +327,7 @@ test('a picture set against a run kept says what it is of: its key, its caption,
 	const peak = site({ shows: 'peak' });
 	assert(peak.keyOf().title.startsWith('Peak, difference from the run kept at 10:00 · A · Bq') && peak.caption() === 'Site · Plan · peak over the run · difference from the run kept at 10:00 · A');
 	assert(said(peak).startsWith('Red where a peak is higher than in the run kept at 10:00, blue where lower.'), said(peak));
-	assert(pointed(peak, 'rock') === 'Rock: a peak 50 Bq higher than in the run kept at 10:00 (400 Bq at 100 year against 350 Bq at 10 year)', pointed(peak, 'rock'));
+	assert(pointed(peak, 'rock') === 'Rock: a peak 50 Bq (14 %) higher than in the run kept at 10:00 (400 Bq at 100 year against 350 Bq at 10 year)', pointed(peak, 'rock'));
 	assert(pointed(peak, 'vault') === 'Vault: a peak as high as in the run kept at 10:00 (1000 Bq at 0 year against 1000 Bq at 0 year)', pointed(peak, 'vault'));
 
 	const when = site({ shows: 'peak_time' });
@@ -345,7 +345,7 @@ test('a picture set against a run kept says what it is of: its key, its caption,
 
 	// A strip of several times: a shape at the time of the picture it is pointed at on.
 	const strip = site({ shows: 'times', times: [10, 1000] });
-	assert(pointed(strip, 'rock', 1) === 'Rock at 10 year: 310 Bq less than in the run kept at 10:00 (40 Bq against 350 Bq)', pointed(strip, 'rock', 1));
+	assert(pointed(strip, 'rock', 1) === 'Rock at 10 year: 310 Bq (89 %) less than in the run kept at 10:00 (40 Bq against 350 Bq)', pointed(strip, 'rock', 1));
 	// Nothing differs: nothing is coloured either way, and the strip says so.
 	const equal = site({ beside: [keptRun({ series: SHOWN })] });
 	assert(equal.scale.empty && said(equal) === 'No difference from the run kept at 10:00.' && equal.keyOf() !== null, said(equal));

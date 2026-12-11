@@ -286,7 +286,8 @@ test('the worker sums a shape a few series at a time and hands its curves over, 
 	// Running, a sample of other controls than those on show is not ready, and a part says so rather than drawing it.
 	assert(/const ready = !live \|\| previewKey\(p\.preview\) === previewKey\(appPreviewNow\(\)\);/.test(view) && /return \{\s+ready,/.test(view),
 		'a sample of other controls is drawn');
-	assert(/kOf: \(label\) => byLabel\.get\(label\),\s+scene: \(question, user\) => readingOf\(p, 'scene-spread', question, user\),/.test(view));
+	// And what the sample keeps, for a shape standing for a sub-system, which it keeps as sums (`sampleKs`).
+	assert(/kOf: \(label\) => byLabel\.get\(label\),\s+(?:\/\/[^\n]*\n\s+)*outputs: p\.outputs \?\? \[\],\s+scene: \(question, user\) => readingOf\(p, 'scene-spread', question, user\),/.test(view));
 	// New categories: what was read of the realisations kept before goes.
 	assert(/prob\.bands = m\.bands;\s+\/\/[^\n]*\n\s+\/\/[^\n]*\n\s+prob\.readings = null;/.test(bodyOf(app, 'function acceptCategories(')));
 });

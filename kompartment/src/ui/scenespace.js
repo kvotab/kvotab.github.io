@@ -142,6 +142,11 @@ export function seenParts(seen, shapes) {
 			seen: (x, y) => seen.at(x, y) === i,
 		});
 	}
+	// And which shape is seen at a point, asked once rather than of each.
+	list.seenAt = (x, y) => {
+		const i = seen.at(x, y);
+		return i >= 0 && i < shapes.length && regions[i * 7 + 6] ? shapes[i].id : null;
+	};
 	return list;
 }
 
@@ -174,7 +179,9 @@ export class SpacePicture {
 	 * they are other shapes: a scene read again from the same file is the
 	 * same scene.
 	 */
-	of(shapes) {
+	of(shapes, { stretch = 1 } = {}) {
+		// Its heights drawn so many times as long as its lengths across: by the camera, not the solids.
+		this.stretch = stretch > 0 ? stretch : 1;
 		if (shapes === this.shapes) return;
 		const said = JSON.stringify(shapes ?? []);
 		this.shapes = shapes ?? [];
@@ -194,7 +201,7 @@ export class SpacePicture {
 
 	/** The camera a look makes of a picture `w` by `h`, without drawing it. */
 	cameraFor(look, w, h, room) {
-		return this.mesh ? cameraOf(look, this.mesh, w, h, room) : null;
+		return this.mesh ? cameraOf(look, this.mesh, w, h, { ...room, stretch: this.stretch ?? 1 }) : null;
 	}
 
 	/**
@@ -218,7 +225,7 @@ export class SpacePicture {
 	paint(ctx, w, h, { look, plane = null, colours, fill, marked = null, ratio = 1, head = 0, foot = 0 }) {
 		const r = renderer();
 		if (!r || !this.mesh) return null;
-		const camera = cameraOf(look, this.mesh, w, h, { head, foot });
+		const camera = cameraOf(look, this.mesh, w, h, { head, foot, stretch: this.stretch ?? 1 });
 		const { looks, shapes } = this;
 		for (let i = 0; i < shapes.length; i++) {
 			const css = fill(shapes[i]);
@@ -240,6 +247,13 @@ export class SpacePicture {
 		const got = r.draw(pic);
 		if (!got) return null;
 		ctx.drawImage(got.canvas, got.x, got.y, got.w, got.h, 0, 0, w, h);
+		// The room between the head and the foot is the picture's: one turned or
+		// brought close runs past it, and is not drawn over its own key and scale
+		// bar -- the head and the foot are the ground again, and so are painted
+		// whole every time, as the rest of the picture is.
+		ctx.fillStyle = colours.surface;
+		if (head > 0) ctx.fillRect(0, 0, w, head);
+		if (foot > 0) ctx.fillRect(0, h - foot, w, foot);
 		this.camera = camera;
 		this.drawn = pic;
 		return camera;
@@ -284,12 +298,13 @@ export class SpacePicture {
 	 * shape is seen, as on a flat picture (`placeWords` in ./scenepaint.js).
 	 *
 	 * @param {(box: number[]) => boolean} [avoid]  as `placeWords` takes it
+	 * @param {number[]} [room]  the picture's room, for names put beside their shapes
 	 * @returns {Map<string, {x: number, y: number, lines: number}>}
 	 */
-	places(ctx, wordsOf, font, avoid = null) {
+	places(ctx, wordsOf, font, avoid = null, room = null) {
 		const parts = this.parts();
 		if (!parts.length) return new Map();
-		return placeWords(ctx, parts, wordsOf, font, avoid);
+		return placeWords(ctx, parts, wordsOf, font, avoid, room);
 	}
 
 	/** Which way east, north and up point on the picture last painted, for its foot. */

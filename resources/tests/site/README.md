@@ -1960,7 +1960,7 @@ while the run is put away.
 
 Kompartment's scenes: a model drawn as what it stands for, and a run shown on it.
 
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-scenes.py    # expect 69/69
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-scenes.py    # expect 70/70
 
 A scene places forms in space, in metres, each showing some of the model's
 series (`kompartment/src/domain/scenes.js`, `scenegeom.js`, `scenevalues.js`).
@@ -1996,8 +1996,9 @@ on the page that was up, selected, and before any run its **Save** menu has
 the three ways to save a run greyed, each saying *after a run*; a name another
 scene has is refused and the
 box put back, and a rename follows into the tab and the part; on the running
-app the bundled scene opens on its part's nuclide at the first output time,
-the repository saying what the model file starts it with in the deepest colour
+app the bundled scene opens on its part's nuclide at the end of the run, as a
+page's Time slider does, and Home takes it to the first output time, the
+repository saying what the model file starts it with in the deepest colour
 of the ramp and the other three nothing in the palest; the slider takes its
 thumb to both ends of its track; Home, End and the arrow keys move it, a press
 on the middle of its track goes there, and a step keeps the canvas; play starts again from the first time when it is at the last,
@@ -2057,7 +2058,7 @@ theme is cycled by its own button and cycled back.
 
 Kompartment's scenes in three dimensions: the picture the graphics card draws, and the part and the editor that show it.
 
-    python3 test-chrome-kompartment-scenes-3d.py    # expect 134/134; CHROME=... names another browser
+    python3 test-chrome-kompartment-scenes-3d.py    # expect 135/135; CHROME=... names another browser
 
 **It starts a server and a Chrome of its own**, on ports the system hands it,
 and stops them when it ends -- also when it is stopped from outside. The
@@ -2097,7 +2098,8 @@ back, with no error reported. Then, with real presses, drags, the wheel and
 keys on the bundled biosphere model: the designer offers 3D among a part's
 views with where it opens from and what it is cut across, each with an (i)
 that opens its own topic, and stores what the reader reads; on the running
-app the picture is reached by the keys and says the shape under the pointer;
+app the picture opens at the end of the run, and at the first output time, its
+view reset, it is reached by the keys and says the shape under the pointer;
 pointing at a shape resizes nothing, in a narrow window either; the names are
 painted where their shapes are seen; arrows of what moves between the shapes
 are drawn over the picture and said under the pointer -- at the last time
@@ -2301,7 +2303,7 @@ end starts at the beginning and a second press stops it; blocks listed are a
 place each, read off the run's series, the sink holding what has left the
 column by the closed form; saved as SVG the column's axis is a distance in its
 unit with the time on show told from the three others, the part with no length
-is slice by slice at the first time on the scale a part comes with, and the
+is slice by slice at the end of the run on the scale a part comes with, and the
 blocks listed stand under their names; a part with no chain says it is not
 connected and has no table to save; on a window as narrow as a phone each
 picture fits its part; back in the designer the parts show the run; and with
@@ -2328,7 +2330,7 @@ saved files are taken as the page hands them over, as in the scenes' tests.
 
 Kompartment's scenes: arrows over a Scene part, for what the model's transfers carry between the shapes.
 
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-scene-arrows.py    # expect 33/33
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-scene-arrows.py    # expect 34/34
 
 A Scene part set to draw **arrows** asks the page what the run carries from
 what one shape shows to what another shows; the page reads it where the run
@@ -2340,7 +2342,8 @@ shows its scene with the net flux: in the designer the part's *Arrows* comes
 after its scale and offers none, the net flux and one each way; the key's tick
 is called the keys to the colours and the arrows, and the key to the colours
 alone with none; the (i) opens its topic, which leads to the Guide. On the
-running app, at the first output time, there is one arrow, from the
+running app the section opens at the end of the run; at the first output time
+there is one arrow, from the
 repository to the geosphere across the repository's top: pointed at, it says
 what it carries and by which transfer, the number a run of the test's own
 gives, and it is drawn in the colour of a choice while it is pointed at. At
@@ -2473,9 +2476,11 @@ the (i) opens its topic, which leads to the Guide; the button's *Does* is Keep
 this run. On the running app each part first says no run is kept and offers
 none; Keep this run is pressed and each says there is no difference and offers
 the run kept; the slider is moved to its end with the keyboard and each says
-which way is red. The picture at the time on show is set to a time of the
-test's own and the pointer moved over a grid of places on each part: every
-shape says by how much it differs, how much higher or lower its peak is, or
+which way is red. The parts name no nuclide, and so open on all of them
+together: one is chosen on each, as a reader would. The picture at the time on
+show is set to a time of the test's own and the pointer moved over a grid of
+places on each part: every shape says by how much it differs -- in its unit,
+and as a share of what the run kept holds -- how much higher or lower its peak is, or
 how much later or sooner it comes -- or that it never holds anything -- and
 the two numbers, each against the test's own two runs. Saved as SVG, every
 shape is in the colour of its difference under a key from minus the most to

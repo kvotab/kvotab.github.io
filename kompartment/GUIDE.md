@@ -158,8 +158,11 @@ what the machine's memory allows rather than a tab's (see *How much a sample
 holds* under the probabilistic run). **Save → Model with results** brings every
 realisation over to write it. The engine keeps one sample for each page, beside
 its run, the next probabilistic run taking its place, and lets it go as it lets
-a run go — and when the sample is discarded. The footer says which engine solved
-a run, and the run log starts with the engine's own account of it. **Stop**
+a run go — and when the sample is discarded. An app's spread with a picture
+whose shape stands for a sub-system is sampled in the browser instead, which
+keeps what the sub-system holds added up in each realisation; the bar says so.
+The footer says which engine solved a run, and the run log starts with the
+engine's own account of it. **Stop**
 reaches the engine too: a run stops at its next progress report, a probabilistic
 run at its next realisation — or, where that takes more than a couple of
 seconds, the engine is ended, and started again for the next run.
@@ -7482,14 +7485,25 @@ the progress bar, from the moment it starts building — hover it for why, when
 that is fewer than you asked for — the notice at the end says it again, and the
 estimate before it starts is divided by them.
 
+**And as many as the memory has room for.** Each worker holds a whole
+realisation while it solves it — the model's states at every output time, and
+the factors of its Jacobian — and every worker of a tab shares the tab's
+memory. An assessment of 315,000 states reported at 428 times is about three
+gigabytes a worker, so a sample of it runs on two at once however many cores
+there are; the footer says so. A realisation the browser has no memory for
+fails like any other, and the pictures of the spread and the notice at the end
+say how many did and why.
+
 **It says how long it has left.** Beside the percentage is the count of
-realisations in — `15% · 1 234 of 8 150` — and in the clock, once a couple of
-seconds of realisations have come in, the time left:
-`started 14:32:05 · 3 min 05 s · about 12 min left`. The pace is measured from
-the first realisation to finish, not from the press of Run, since building the
-model and starting the cores is paid once and would make the early estimates
-far too long. It is the average since then, so a batch of cores finishing
-together does not swing it. Between reports the estimate counts down. Hover the
+realisations in — `15% · 1 234 of 8 150` — and in the clock, once the run has
+gone a hundredth of the way, the time left:
+`started 14:32:05 · 3 min 05 s · about 12 min left`. The percentage counts the
+part done of the realisations being solved as well as those in, so the bar
+moves while a realisation of minutes is solved. The pace is that of the
+percentage since the first report, not since the press of Run, since building
+the model and starting the cores is paid once and would make the early
+estimates far too long; and a batch of cores finishing together is no pace of
+its own. Between reports the estimate counts down. Hover the
 clock for the time of day the run is expected to finish. Once every realisation
 is in, the clock says *all in, finishing* while they are put together, which on a
 large sample takes seconds of its own and is not in the estimate. The tornado
@@ -7507,8 +7521,8 @@ tenth of the way to a file or a pipe.
 **Cores** in the dialog sets the number yourself: *auto*, which says what it
 comes to, or any number from 1 to the cores the machine has. A number is used
 as it stands — fewer to keep the machine free for something else, or all of
-them, the one auto leaves for the page included — bounded only by the number of
-realisations. It is remembered in this browser rather than in the model, since
+them, the one auto leaves for the page included — bounded by the number of
+realisations and by the memory. It is remembered in this browser rather than in the model, since
 it is a fact about the machine and changes no number, and the tornado and the
 sensitivity designs use it too.
 
@@ -8863,7 +8877,7 @@ per landscape object is drawn as all of them together.
 | **Scale** | Linear, from nought to the most, or logarithmic over three, six, nine or twelve decades below the most. |
 | **Length**, **Unit** | What the chain measures to the point its release is taken at, and the unit that is in. Left empty, the places are numbered from 1 at the inlet, or named where the names fit. |
 | **Also at** | For a curve: up to eight times at which it is drawn as well as at the time on show, each at the output time nearest it and in a colour of its own, with a legend under the plot. |
-| **Opens on**, **Opens at** | The nuclide and the time the picture starts at. Left alone, the first nuclide and the first output time. On a page with a Time slider the time is the page's, and **Opens at** is not offered. |
+| **Opens on**, **Opens at** | The nuclide and the time the picture starts at. Left alone, all the nuclides together — or the one, where the chain has one — and the end of the run, as a page's Time slider opens. On a page with a Time slider the time is the page's, and **Opens at** is not offered. |
 
 **A curve** has a mark for every place and a line through them: a place holds
 one amount, and the line is there to carry the eye from one to the next. On a
@@ -8955,8 +8969,11 @@ A sample is of the controls as they stood when it ran. Move one and its bands
 go, and the parts that read it say the spread is of other values until it is
 run again — or, with **Sampled** at *after every change*, it is run again by
 itself once each run of the app is in, which suits a quick model. It keeps
-only the series the app shows, so a thousand realisations of a large model
-cost what the page needs, not what the model reports. It is also the editor's
+only the series the parts that read it show — or, where none does, the series
+the app shows — and a shape that stands for a sub-system as what the
+sub-system holds, added up in each realisation, not as each block in it. So a
+thousand realisations of a large model cost what the page needs, not what the
+model reports. It is also the editor's
 sample: the Chart tab draws it, saying it is at the app's controls, and it
 replaces any sample the editor held — asking first when that one was the
 larger.
@@ -9150,7 +9167,9 @@ right. The wheel zooms about the pointer, dragging the ground moves the view,
 and **Fit** shows the whole scene — which a row or a table that puts shapes
 out of sight does by itself. The line under the drawing says where the
 pointer is, in metres. Shapes are drawn on the plan; in the two views from a
-side they are moved and sized.
+side they are moved and sized. A shape's name is written on it where it
+fits; a shape too small for it has it beside it, joined to it by a short
+line, where the drawing has clear room.
 
 The box beside the views — **Cut at level** on the plan, **Cut north at** and
 **Cut east at** on the other two — shows a cut through the scene in place of
@@ -9213,6 +9232,17 @@ one — over several it says *mixed units*.
 Anything a run reports can be shown — a compartment, an expression, a
 transfer, what a far-field path holds — by the name it has in the tree.
 
+**A sub-system can be one shape.** Chosen by its path among **Sub-systems: all
+each holds**, a shape shows everything in the sub-system that holds an amount —
+its compartments, its waste packages and its far-field paths, and those of the
+sub-systems inside it — added up: a vault of hundreds of compartments is one
+box. With [arrows](#arrows-between-the-shapes), what moves between it and
+another shape is drawn, and what moves inside it is not. A nuclide can still be
+chosen, along the index lists everything in it shares.
+
+A shape shows at most 32 series. One read from a file that lists more shows the
+first 32, and its settings say so: the sub-system they are in shows them all.
+
 A shape without a name is called by what it shows, without the sub-systems its
 block is in and with the index chosen: `Waste [p3]`. A shape that shows nothing
 is only drawn — pale, in its colour — and says what is there: the rock a vault
@@ -9254,7 +9284,7 @@ shapes** makes the rows the scene's shapes, in one step that Undo takes back.
 |---|---|
 | `name` | What the shape is called. |
 | `form` | `box`, `cylinder`, `ring` or `outline`. The one column a table must have. |
-| `x`, `y`, `z` | Its place: east, north and up, in metres. |
+| `x`, `y`, `z` | Its place, in metres: east and north of its middle as the plan shows it, and the level of its underside. |
 | `dx`, `dy`, `dz` | A box's lengths east, north and up. |
 | `radius`, `inner`, `height` | A cylinder's or a ring's radius, a ring's bore radius, and the height — an outline's too. |
 | `axis` | `x` or `y` for a cylinder or a ring lying along it; empty for one that stands. |
@@ -9262,7 +9292,7 @@ shapes** makes the rows the scene's shapes, in one step that Undo takes back.
 | `points` | An outline's corners, from its place: `0 0; 10 0; 10 5`. |
 | `colour` | For a shape that shows nothing: `slate`, `blue`, `teal`, `green`, `olive`, `amber`, `orange`, `red`, `purple` or `brown`. |
 | `hollow` | `yes` for a shape drawn as its outline; empty, or `no`, for one filled. |
-| `shows` | What it shows: `Waste [Package=p1]; Backfill`. |
+| `shows` | What it shows: `Waste [Package=p1]; Backfill` — or a sub-system by its path, for all it holds: `Vault.NearField`. |
 
 The columns can come in any order, and one left out — or a cell left empty — is
 as a new shape has it: a metre each way, at the origin. A decimal comma is
@@ -9335,9 +9365,10 @@ can show one scene, each in a view of its own.
 | **Against** | *Nothing*, or *a run kept*: the picture is then of the difference from it, either side of nought. See [Set against a run kept](#set-against-a-run-kept). |
 | **When** | *At the time on show*, which the strip moves; *at several times, side by side*, a picture for each of the **Times** named; *at the peak over the run*; or *the time of the peak*. See [At several times, and at the peak](#at-several-times-and-at-the-peak). |
 | **Scale** | Linear, from nought to the most, or logarithmic over three, six, nine or twelve decades below the most. |
-| **Arrows** | *None*, *the net flux between shapes* or *one each way*: what the model's transfers carry from one shape to another, drawn over the picture as arrows as wide as what each carries. See [Arrows between the shapes](#arrows-between-the-shapes). |
-| **Opens on**, **Opens at** | The nuclide and the time the picture starts at. Left alone, the first nuclide and the first output time. On a page with a Time slider the time is the page's, and **Opens at** is not offered; nor is it for a picture that stands still. |
-| **Names and numbers on the shapes** | Each shape's name, and under it what it holds at the time on show, on every shape large enough for them. |
+| **Heights** | For a picture from a side, or in three dimensions: heights *as long as lengths across*, or so many times as long. See [Heights drawn longer](#heights-drawn-longer). |
+| **Arrows**, **Drawn** | *None*, *the net flux between shapes* or *one each way*: what the model's transfers carry from one shape to another, drawn over the picture as arrows as wide as what each carries; **Drawn**, *every one* or *the largest* 10 to 200. See [Arrows between the shapes](#arrows-between-the-shapes). |
+| **Opens on**, **Opens at** | The nuclide and the time the picture starts at. Left alone, all the nuclides together — or the one, where the shapes show one — and the end of the run, as a page's Time slider opens. On a page with a Time slider the time is the page's, and **Opens at** is not offered; nor is it for a picture that stands still. |
+| **Names and numbers on the shapes** | Each shape's name, and under it what it holds at the time on show, on every shape large enough for them. A shape too small for its name has the name alone beside it, joined to it by a short line, where the picture has clear room for it — on no shape, no other name and no arrow: up to 24 of them, the largest shapes first. |
 | **A key to the colours** | The key at the foot of the picture. With arrows drawn it is **Keys to the colours and the arrows**, and the key to their widths stands beside it. |
 
 Before the model has run, the picture is the scene alone — over its map, on
@@ -9369,11 +9400,8 @@ most any shape of the picture holds at any output time, for the nuclide on
 show, so the picture can be watched changing: a vault paling while the rock
 round it deepens.
 
-**A picture is drawn to one scale both ways.** A metre across is a metre up, as
-on a drawing, and nothing is stretched. A section through something much wider
-than it is deep is therefore a thin picture; a scene meant to be read as a
-section is better drawn in the proportions it should be read in than to the
-coordinates of a survey.
+**A picture is drawn to one scale both ways,** a metre across a metre up, as on
+a drawing — unless its **Heights** are drawn longer: see below.
 
 What is chosen on the strip — the time, the nuclide, the scale — is kept for as
 long as the page is open and saved nowhere: the part's settings say where a
@@ -9384,6 +9412,22 @@ other part of the page: **▶** and the slider leave the strip, which keeps the
 time in words, the nuclide, the scale and **Save**. Two scenes on such a page —
 a plan beside a section, say — move together. See
 [One time for a page](#one-time-for-a-page).
+
+### Heights drawn longer
+
+A section through something thin is a line where a metre up is drawn as long as
+a metre across: a vault eight metres high and two hundred long, layers of soil
+centimetres thick over hundreds of metres. **Heights** on a Scene part draws
+them 2, 5, 10, 20, 50 or 100 times as long as lengths across, on a picture from
+a side and on one in three dimensions; a plan has no heights to draw longer.
+
+- The scale bar is of lengths across, and says by how much heights are drawn
+  longer: *20 m · heights ×10*.
+- Everything the picture says in metres — a cut, how far the scene reaches —
+  is of the scene as it is, and so are the files for ParaView and Tecplot,
+  which those programs stretch for themselves.
+- Arrows are drawn on the picture as it is drawn, and so have more room on a
+  section drawn longer: see below.
 
 ### Arrows between the shapes
 
@@ -9434,6 +9478,19 @@ wide as what it carries:
   files for ParaView and Tecplot hold what each shape holds, not the arrows.
 - While a picture in three dimensions is being turned, its arrows wait until
   it stands still.
+- **How large.** Arrows are drawn as large as the shapes on the picture make
+  room for: at their full size where the shapes they join are about eighty
+  pixels across, smaller on smaller ones — every arrow of a picture alike, so
+  that a width still says how much one carries against another. Where the
+  shapes are too small to carry an arrow at all, the arrows are left out and
+  the strip says *The arrows are left out: the shapes are too small on this
+  picture to carry them*; a cut, a larger part, or [heights drawn
+  longer](#heights-drawn-longer) brings them back.
+- **Drawn.** *Every one*, or only *the largest* 10, 20, 50, 100 or 200 — by the
+  most each carries at any time of the run, so that the same arrows are drawn
+  at every time. A scene of hundreds of shapes has hundreds of arrows, and
+  those that carry most are what is looked for. The strip says how many of how
+  many are drawn.
 
 ### At several times, and at the peak
 
@@ -9500,8 +9557,9 @@ the one run at the controls. **Of**, in its settings:
 - The realisations are the ones the *Categories of realisation* keep, where
   they have been narrowed in the editor, as the bands are.
 - A shape whose series the sample does not keep shows nothing, and the strip
-  says how many there are. The app's own sample keeps everything its scenes
-  show; one the editor ran keeps what it was asked to.
+  says how many there are. The app's own sample keeps what its pictures of the
+  spread show, a shape that stands for a sub-system as one sum for each
+  nuclide; one the editor ran keeps what it was asked to.
 - No arrows are drawn: what moves is of the run, not of the realisations.
 - **Save** keeps the picture, and a moving picture of it. The files for
   ParaView and Tecplot are of the run, and are not offered for a picture of the
@@ -9540,7 +9598,12 @@ run kept beside it. **Against**, in its settings:
   many there are. Where the run kept was reported at other output times, it is
   read at this run's on a straight line between its own; outside its times it
   has no number.
-- Pointing at a shape says by how much it differs, and the two numbers.
+- Pointing at a shape says by how much it differs — in its unit, and as a share
+  of what the run kept holds — and the two numbers: *Waste 02: 223 Bq (0.001 %)
+  less than in the run kept at 07:55 (2.164e7 Bq against 2.164e7 Bq)*. On a
+  scale of decades a difference that small can still be a deep colour, since
+  the scale is of the differences, not of the amounts: the share says how
+  large it is.
 - No arrows are drawn: what moves is of one run. **Save** keeps the picture,
   and a moving picture of it; the files for ParaView and Tecplot are of the
   run, and are not offered for a picture of a difference.
@@ -9586,8 +9649,8 @@ the picture does not move the cut; seen from behind, what is left is seen from
 outside.
 
 **Names and numbers** are painted where a shape is seen, on what is seen of it
-where that has room for them, and are left off for the moment the picture is
-being turned. A shape inside another is seen where a cut opens it.
+where that has room for them — or the name beside it, as on a flat picture —
+and are left off for the moment the picture is being turned. A shape inside another is seen where a cut opens it.
 
 **It is saved as PNG or JPEG**, at twice its size on screen; SVG is for the
 flat views, which are drawings.

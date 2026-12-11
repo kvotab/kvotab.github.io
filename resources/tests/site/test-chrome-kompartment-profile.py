@@ -432,7 +432,7 @@ async def main():
             check(e['options']['chain'] == ['the blocks listed below', 'Rock (far-field path)']
                   and e['options']['view'] == ['a curve along the path', 'a map, along it and into the rock']
                   and e['options']['per'] == ['what each cell holds per metre of depth', 'what each cell holds']
-                  and e['options']['nuclide'] == ['the first'] + names + ['all together']
+                  and e['options']['nuclide'] == ['all together'] + names
                   and e['props']['length'][1] == 'places by number'
                   and any('Time slider' in n for n in e['notes']),
                   'the map’s choices are %s, and it says %s' % (e['options'], e['notes']))
@@ -632,10 +632,10 @@ async def main():
             # The curve of what is in the fracture, opening on another nuclide; the map by amount, its depths laid out evenly.
             await click(IN % ('.appd-item[data-id=%s]' % curve['id']))
             await choose(PROP % 'what', 'fracture')
-            # A part that names no nuclide still has them to choose from.
+            # A part that names no nuclide still has them to choose from, and opens on all of them together.
             await choose(PROP % 'nuclide', '')
             e = await editor()
-            check('Opens on' in e['rows'] and e['props'].get('nuclide', [None])[0] == '' and e['options'].get('nuclide') == ['the first'] + names + ['all together'],
+            check('Opens on' in e['rows'] and e['props'].get('nuclide', [None])[0] == '' and e['options'].get('nuclide') == ['all together'] + names,
                   'with no nuclide named the curve opens on %s of %s' % (e['props'].get('nuclide'), e['options'].get('nuclide')))
             await choose(PROP % 'nuclide', 'Th-230')
             await click(IN % ('.appd-item[data-id=%s]' % chart['id']))
@@ -695,7 +695,7 @@ async def main():
             check(e['options']['chain'] == ['the blocks listed below', 'Column (transport)'] and e['props']['chain'][0] == 'Column.Top'
                   and e['rows'][:6] == ['Title', 'Along', 'Scale', 'Length', 'Also at', 'Opens at']
                   and not {'view', 'what', 'per', 'depth_scale', 'nuclide', 'length_unit'} & set(e['props'])
-                  and e['props']['times'][0] == '2, 10' and number(e['props']['at'][0]) == 5 and e['props']['at'][1] == 'the first time (year)'
+                  and e['props']['times'][0] == '2, 10' and number(e['props']['at'][0]) == 5 and e['props']['at'][1] == 'the end of the run (year)'
                   and e['props']['title'][1] == 'from its chain' and not any(p[3] for p in e['parts']),
                   'a transport’s profile is set by %s: %s, of %s' % (e['rows'], {k: v[0] for k, v in e['props'].items()}, e['options']['chain']))
             # A length gives the places a distance, and a unit to say it in.
@@ -779,12 +779,12 @@ async def main():
                   and near(number(rows[2][2]), sink_holds(20), 1e-6),
                   'the blocks listed: %s at %r, %s, %s against %s' % (b['title'], b['when'], head, rows, [slice_holds(1, 20), slice_holds(SLICES, 20), sink_holds(20)]))
             # The pictures saved: the column by its length, in the unit it was given; the part with no length slice by slice,
-            # at the first time and on the scale a part comes with; the blocks listed a place each, under their names.
+            # at the end of the run and on the scale a part comes with; the blocks listed a place each, under their names.
             said = words((await save(0, 'SVG'))['text'])
             check(all(w in said for w in ('Distance along it (cm)', 'mol', '%s (on show)' % a['when'], '2 year', '10 year', '30 year')) and 'Top' not in said,
                   'the column saved as SVG says %s' % said)
             said = words((await save(2, 'SVG'))['text'])
-            check(plain['title'] == 'Column' and plain['when'] == '0 year' and plain['scale'] == 'log6' and plain['k'] == 0
+            check(plain['title'] == 'Column' and plain['when'] == '40 year' and plain['scale'] == 'log6' and plain['k'] == 80
                   and 'Slice' in said and 'mol' in said and not any('on show' in w for w in said),
                   'the part with no length is %s and says %s' % ({k: plain[k] for k in ('title', 'when', 'scale', 'k')}, said))
             said = words((await save(1, 'SVG'))['text'])

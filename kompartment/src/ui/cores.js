@@ -94,11 +94,16 @@ export function coresRow({ auto, value, onChange }) {
 		sel);
 }
 
+/** A size in bytes, as the note says it: `3.4 GB`, `450 MB`. */
+function bytesWords(n) {
+	return n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`;
+}
+
 /**
  * What the footer says about a pool while it runs: `7 cores`, and in the
  * tooltip why it is that many when that is not what was asked for.
  *
- * @param {{workers: number, asked: number|null, why: string|null}|null} pool
+ * @param {{workers: number, asked: number|null, why: string|null, each?: number|null}|null} pool
  * @returns {{text: string, title: string}}
  */
 export function poolNote(pool) {
@@ -114,6 +119,8 @@ export function poolNote(pool) {
 		work: 'no more than there are runs to share out',
 		cap: machineCores() ? `no more than the ${machineCores()} cores this machine has`
 			: `${MOST_WORKERS} at most`,
+		memory: 'no more than the memory of the tab has room for: each holds a whole realisation as it solves it'
+			+ (pool.each > 0 ? `, about ${bytesWords(pool.each)} of this model` : ''),
 	}[pool.why] ?? null;
 	const asked = pool.asked == null || pool.asked === n ? ''
 		: n === 1 ? `, not the ${pool.asked} asked for` : ` of the ${pool.asked} asked for`;

@@ -364,6 +364,19 @@ export function amountText(value, unit = '') {
 	return `${fmtNumber(value)}${unit ? ` ${unit}` : ''}`;
 }
 
+/**
+ * A difference as a share of what it is a difference from, in a few figures:
+ * `0.001 %`, `1.5 %`, `12 %` -- what says whether a difference is large,
+ * where the two numbers it is between read alike. Empty where it is nought,
+ * or there is nothing to be a share of.
+ */
+export function shareText(d, of) {
+	if (!Number.isFinite(d) || !Number.isFinite(of) || of === 0) return '';
+	const p = Math.abs(d / of) * 100;
+	if (!(p > 0)) return '';
+	return `${String(p >= 10 ? Math.round(p) : Number(p.toPrecision(2)))} %`;
+}
+
 /** A difference with its sign, as the views say it: `+1.234e9 Bq`, `−3 Bq`, `0 Bq`. */
 export function signedText(value, unit = '') {
 	if (value == null || Number.isNaN(value)) return '—';

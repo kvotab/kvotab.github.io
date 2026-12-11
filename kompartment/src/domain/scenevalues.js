@@ -13,7 +13,9 @@
  * Pure: a run's outputs and its columns in, numbers out.
  */
 
-import { blocksByName, matchSeries, seriesRefProblem } from './appinputs.js';
+import { blocksByName, matchShapeSeries, shapeRefProblem, SUMMED_KIND } from './appinputs.js';
+import { MAX_SERIES } from './apps.js';
+import { systemPaths } from './systems.js';
 import { volumeOf } from './scenegeom.js';
 
 /** The choice of every nuclide added up, where a picture is offered one. */
@@ -29,7 +31,7 @@ export function sceneNuclides(outputs, shapes) {
 	const marked = new Set();
 	for (const shape of shapes ?? []) {
 		for (const ref of shape.series ?? []) {
-			for (const i of matchSeries(outputs, ref)) {
+			for (const i of matchShapeSeries(outputs, ref)) {
 				if (marked.has(i)) continue;
 				marked.add(i);
 				if (outputs[i].nuclide != null) seen.add(i);
@@ -62,7 +64,7 @@ export function scenePicks(outputs, shapes, nuclide) {
 		if (!shape.series?.length) continue;
 		const picked = new Set();
 		for (const ref of shape.series) {
-			for (const i of matchSeries(outputs, ref)) {
+			for (const i of matchShapeSeries(outputs, ref)) {
 				const of = outputs[i].nuclide;
 				if (every || of == null || of === nuclide) picked.add(i);
 			}
@@ -70,6 +72,53 @@ export function scenePicks(outputs, shapes, nuclide) {
 		out.set(shape.id, [...picked].sort((a, b) => a - b));
 	}
 	return out;
+}
+
+/**
+ * Where a shape's series are in a sample, for a picture of the spread: each
+ * by its label, as a sample keeps a block's series; and a sub-system the
+ * shape stands for as the sums the sample made of it, which it keeps in place
+ * of what is inside (`SUMMED_KIND`). Null where the sample keeps not all of
+ * the shape: a statistic of some of its series would be of a smaller amount,
+ * not of the shape.
+ *
+ * @param {object[]} runOutputs  the run's, which the picture's shapes are picked from
+ * @param {object[]} sampleOutputs  the sample's kept series
+ * @param {(label: string) => number|undefined} kOf  a run's series in the sample, by its label
+ * @param {object} shape
+ * @param {string|null} nuclide  as `scenePicks` takes it
+ * @returns {number[]|null} positions in `sampleOutputs`
+ */
+export function sampleKs(runOutputs, sampleOutputs, kOf, shape, nuclide) {
+	const summed = summedIn(sampleOutputs);
+	const ks = new Set();
+	for (const ref of shape.series ?? []) {
+		const one = [{ id: '', series: [ref] }];
+		if (ref?.block && summed.has(ref.block)) {
+			for (const k of scenePicks(sampleOutputs, one, nuclide).get('')) ks.add(k);
+			continue;
+		}
+		for (const i of scenePicks(runOutputs, one, nuclide).get('') ?? []) {
+			const k = kOf(runOutputs[i].label);
+			if (k === undefined) return null;
+			ks.add(k);
+		}
+	}
+	return [...ks].sort((a, b) => a - b);
+}
+
+const summedCache = new WeakMap();
+
+/** The sub-systems a sample keeps as sums, by path: once per sample. */
+function summedIn(outputs) {
+	if (!Array.isArray(outputs)) return new Set();
+	let set = summedCache.get(outputs);
+	if (!set) {
+		set = new Set();
+		for (const o of outputs) if (o?.kind === SUMMED_KIND) set.add(o.block);
+		summedCache.set(outputs, set);
+	}
+	return set;
 }
 
 /**
@@ -363,9 +412,9 @@ export function playedSteps(times, most) {
  * @param {Map} [blocks]  the model's blocks by name, from `blocksByName`, for
  *   a caller asking about every shape of a scene
  */
-export function shapeProblem(raw, shape, outputs, blocks = null) {
+export function shapeProblem(raw, shape, outputs, blocks = null, pathsOf = null) {
 	for (const ref of shape?.series ?? []) {
-		const wrong = seriesRefProblem(raw, ref, outputs, blocks);
+		const wrong = shapeRefProblem(raw, ref, outputs, blocks, pathsOf);
 		if (wrong) return wrong;
 	}
 	return null;
@@ -379,10 +428,19 @@ export function shapeProblem(raw, shape, outputs, blocks = null) {
  */
 export function shapeProblems(raw, shapes, outputs) {
 	const blocks = blocksByName(raw, outputs);
+	// A sub-system a shape names stands for what it holds: the model's are
+	// read once, where one is asked about, off the blocks already in hand.
+	let paths = null;
+	const pathsOf = () => (paths ??= new Set(systemPaths(raw, blocks ? [...blocks.values()].map((e) => e.block) : null)));
 	const out = new Map();
 	for (const shape of shapes ?? []) {
-		const wrong = shape.series?.length ? shapeProblem(raw, shape, outputs, blocks) : null;
+		const wrong = shape.series?.length ? shapeProblem(raw, shape, outputs, blocks, pathsOf) : null;
 		if (wrong) out.set(shape.id, wrong);
+		else if (shape.listed > MAX_SERIES) {
+			// Listed in the file, and more than a shape shows: the first are shown.
+			out.set(shape.id, `It lists ${shape.listed.toLocaleString('en')} series and shows the first ${MAX_SERIES}: `
+				+ 'have it stand for the sub-system they are in, by its path, rather than list them.');
+		}
 	}
 	return out;
 }

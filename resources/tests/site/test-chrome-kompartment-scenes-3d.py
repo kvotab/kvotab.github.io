@@ -1095,9 +1095,26 @@ async def run(http_port, cdp_port):
             await away()
             await settled()
             s = await strip(VIEW)
+            # It opens at the end of the run, as a page's Time slider does.
             check(s['space'] and s['role'] == 'application' and s['tab'] == '0' and s['home'] is True and not s['focused']
-                  and s['caption'] == 'From the repository to the well · 3D from the south-east, 30° up · 0 year · Tc-99',
+                  and s['caption'] == 'From the repository to the well · 3D from the south-east, 30° up · 1e6 year · Tc-99',
                   'the picture on the app: %s' % {k: s[k] for k in ('space', 'role', 'tab', 'home', 'focused', 'caption')})
+            # Its slider to the first time, where the rock, the soil and the well hold nothing yet: moved as a
+            # hand moves it, with no key -- one would reach the picture too, which takes Home and the arrows.
+            await ev("""(() => { const r = %s.querySelector('.holdings-time'); r.value = '0';
+              r.dispatchEvent(new Event('input', { bubbles: true })); r.dispatchEvent(new Event('change', { bubbles: true })); })()""" % VIEW)
+            # Its names were placed where it opened, for the amounts of the end of the run, and are kept as the
+            # time moves; Reset view places them again, here, as every later return to how it opened does.
+            await ev("%s.querySelector('.scene-home').click()" % VIEW)
+            await away()
+            await settled()
+            # Painted again at that time, its words and arrows placed: what it is now is what it opened as.
+            await frames(4)
+            await asyncio.sleep(0.8)
+            await frames(2)
+            s = await strip(VIEW)
+            check(s['caption'] == 'From the repository to the well · 3D from the south-east, 30° up · 0 year · Tc-99' and not s['focused'],
+                  'Home: the picture is %r' % s['caption'])
             x, y, w, h = s['box']
             first = await seen(VIEW)
             check(first['n'] > 20000 and first['box'], 'the picture is %s' % first)

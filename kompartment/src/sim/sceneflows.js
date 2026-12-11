@@ -92,20 +92,34 @@ export function sceneFlows(results, { shapes = [], nuclide = null } = {}) {
 			shows.get(ref.block).push({ i, index: Object.entries(ref.index ?? {}) });
 		}
 	});
-	/** The shapes that show an end, by their place in the list: none for an end no shape shows. */
+	/**
+	 * The shapes that show an end, by their place in the list: none for an end
+	 * no shape shows. A shape shows its block's ends, and a shape that names a
+	 * sub-system by its path shows the ends of everything in it -- so that what
+	 * moves inside a vault drawn as one shape is no arrow, and what crosses its
+	 * edge is.
+	 */
 	const seenBy = (end) => {
-		const list = end ? shows.get(end.block) : null;
-		if (!list) return NONE;
-		const out = [];
-		for (const { i, index } of list) {
-			if (out.includes(i)) continue;
-			// As an app's result matches a series: each index named, along the dimension it names.
-			if (index.every(([l, v]) => {
-				const d = end.dims.indexOf(l);
-				return d >= 0 && end.tuple[d] === v;
-			})) out.push(i);
+		if (!end) return NONE;
+		let out = null;
+		const take = (list) => {
+			for (const { i, index } of list) {
+				if (out?.includes(i)) continue;
+				// As an app's result matches a series: each index named, along the dimension it names.
+				if (index.every(([l, v]) => {
+					const d = end.dims.indexOf(l);
+					return d >= 0 && end.tuple[d] === v;
+				})) (out ??= []).push(i);
+			}
+		};
+		const own = shows.get(end.block);
+		if (own) take(own);
+		// The sub-systems the block is in, the nearest first.
+		for (let cut = end.block.lastIndexOf('.'); cut > 0; cut = end.block.lastIndexOf('.', cut - 1)) {
+			const within = shows.get(end.block.slice(0, cut));
+			if (within) take(within);
 		}
-		return out;
+		return out ?? NONE;
 	};
 
 	// --- the ends of a move ------------------------------------------------------

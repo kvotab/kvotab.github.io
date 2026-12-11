@@ -39,6 +39,16 @@ const FOOT_ROW = 22;
 /** How many shapes of one picture are given a label: the largest of them. */
 const MAX_LABELS = 400;
 
+/**
+ * How many names a picture puts beside their shapes, where the shapes are
+ * too small for them: the largest first, and no more, so that a scene of
+ * hundreds of small shapes is not buried in its own names.
+ */
+export const MAX_BESIDE = 24;
+
+/** How far from its shape a name put beside it is, in pixels. */
+const BESIDE_GAP = 6;
+
 /** How many flat steps a key's ramp is painted in. */
 const KEY_STEPS = 40;
 
@@ -157,12 +167,82 @@ export function viewport(frame, w, h, { head = 0, foot = 0, zoom = 1, pan = [0, 
  * @param {number} Y  up, in metres
  */
 export function shapeAt(items, X, Y) {
-	for (let i = items.length - 1; i >= 0; i--) {
-		const { box, rings } = items[i];
+	if (items.length < FILED_FROM) {
+		for (let i = items.length - 1; i >= 0; i--) {
+			const { box, rings } = items[i];
+			if (X < box[0] || X > box[2] || Y < box[1] || Y > box[3]) continue;
+			if (pointInRings([X, Y], rings)) return items[i];
+		}
+		return null;
+	}
+	const f = filedOf(items);
+	if (!(X >= f.x0 && X <= f.x1 && Y >= f.y0 && Y <= f.y1)) return null;
+	const list = f.cells[cellIndex(f.y0, f.dy, f.ny, Y) * f.nx + cellIndex(f.x0, f.dx, f.nx, X)];
+	for (let j = list.length - 1; j >= 0; j--) {
+		const it = items[list[j]];
+		const { box } = it;
 		if (X < box[0] || X > box[2] || Y < box[1] || Y > box[3]) continue;
-		if (pointInRings([X, Y], rings)) return items[i];
+		if (pointInRings([X, Y], it.rings)) return it;
 	}
 	return null;
+}
+
+/**
+ * How many shapes a picture has before `shapeAt` files them by place: under
+ * it, looking at every one is as quick as filing them.
+ */
+const FILED_FROM = 48;
+
+/** The shapes of a picture filed by place, by the picture's items. */
+const FILED = new WeakMap();
+
+/** Which cell of `n` from `from`, each `d` wide, a coordinate is in: the last for the far edge itself. */
+function cellIndex(from, d, n, v) {
+	if (!(d > 0)) return 0;
+	return Math.max(0, Math.min(n - 1, Math.floor((v - from) / d)));
+}
+
+/**
+ * The shapes of a picture filed by place, for `shapeAt`: the picture cut
+ * into a grid of about as many cells as shapes, each listing the shapes whose
+ * box reaches into it in the order they are drawn -- so that the shape at a
+ * point is looked for among the few there, last drawn first, rather than
+ * among every one. Placing a scene's arrows and names asks where shapes are
+ * hundreds of thousands of times, and a scene of hundreds of shapes asked of
+ * each was seconds a picture. Made once for a picture's items, and kept with
+ * them.
+ */
+function filedOf(items) {
+	let f = FILED.get(items);
+	if (f) return f;
+	let x0 = Infinity;
+	let y0 = Infinity;
+	let x1 = -Infinity;
+	let y1 = -Infinity;
+	for (const { box } of items) {
+		if (box[0] < x0) x0 = box[0];
+		if (box[1] < y0) y0 = box[1];
+		if (box[2] > x1) x1 = box[2];
+		if (box[3] > y1) y1 = box[3];
+	}
+	const side = Math.max(1, Math.min(256, Math.ceil(Math.sqrt(items.length))));
+	const nx = x1 > x0 ? side : 1;
+	const ny = y1 > y0 ? side : 1;
+	const dx = (x1 - x0) / nx;
+	const dy = (y1 - y0) / ny;
+	const cells = Array.from({ length: nx * ny }, () => []);
+	items.forEach(({ box }, i) => {
+		const ax = cellIndex(x0, dx, nx, box[0]);
+		const bx = cellIndex(x0, dx, nx, box[2]);
+		const ay = cellIndex(y0, dy, ny, box[1]);
+		const by = cellIndex(y0, dy, ny, box[3]);
+		for (let cy = ay; cy <= by; cy++) {
+			for (let cx = ax; cx <= bx; cx++) cells[cy * nx + cx].push(i);
+		}
+	});
+	f = { x0, y0, x1, y1, nx, ny, dx, dy, cells };
+	FILED.set(items, f);
+	return f;
 }
 
 /**
@@ -173,7 +253,10 @@ export function shapeAt(items, X, Y) {
  * A label goes where its shape is seen, and only where it fits: at the
  * middle of the shape where that is not under another, and otherwise at the
  * nearest place within it that is clear -- which is where the name of a
- * barrier goes, in the band of it that shows round what is inside.
+ * barrier goes, in the band of it that shows round what is inside. A shape
+ * too small for its name has the name beside it instead, joined to it by a
+ * line, where the picture has clear room round it (`room`): to its right,
+ * its left, over it or under it, on no shape, no other name and no arrow.
  *
  * @param {object} ctx  to measure text with
  * @param {object[]} items
@@ -184,11 +267,15 @@ export function shapeAt(items, X, Y) {
  *   `[left, top, right, bottom]` in pixels, would be on something else drawn
  *   over the shapes -- an arrow -- and so go elsewhere: over it only where
  *   the shape has no other place for them
- * @returns {Map<string, {x: number, y: number, lines: number}>} by shape id,
- *   in pixels; `lines` 2 where there is room for a value under the name
+ * @param {number[]} [room]  the picture's room, `[left, top, right, bottom]`
+ *   in pixels, for names put beside their shapes; none without it
+ * @returns {Map<string, {x: number, y: number, lines: number, beside?: number[]}>}
+ *   by shape id, in pixels; `lines` 2 where there is room for a value under
+ *   the name; `beside` for a name put beside its shape, the point of the
+ *   shape's edge the line to it goes to
  */
-export function placeLabels(ctx, items, port, wordsOf, font, avoid = null) {
-	return placeWords(ctx, seenOnPicture(items, port), wordsOf, font, avoid);
+export function placeLabels(ctx, items, port, wordsOf, font, avoid = null, room = null) {
+	return placeWords(ctx, seenOnPicture(items, port), wordsOf, font, avoid, room);
 }
 
 /**
@@ -197,9 +284,10 @@ export function placeLabels(ctx, items, port, wordsOf, font, avoid = null) {
  * where its middle is, and whether it is the shape seen at a point.
  *
  * @returns {Array<{shape: object, box: number[], spot: number[]|null, seen: (x: number, y: number) => boolean}>}
+ *   with `seenAt(x, y)`: the id of the shape seen at a point, or null
  */
 export function seenOnPicture(items, port) {
-	return items.map((it) => {
+	const parts = items.map((it) => {
 		const spot = labelSpot(it.rings);
 		return {
 			shape: it.shape,
@@ -208,6 +296,9 @@ export function seenOnPicture(items, port) {
 			seen: (x, y) => shapeAt(items, port.X(x), port.Y(y)) === it,
 		};
 	});
+	// And which shape is seen at a point, asked once rather than of each.
+	parts.seenAt = (x, y) => shapeAt(items, port.X(x), port.Y(y))?.shape.id ?? null;
+	return parts;
 }
 
 /**
@@ -220,8 +311,9 @@ export function seenOnPicture(items, port) {
  *   bottom]` in pixels; where its middle is, if that is the place to try
  *   first; and whether it is the shape seen at a point
  * @param {(box: number[]) => boolean} [avoid]  as `placeLabels` takes it
+ * @param {number[]} [room]  as `placeLabels` takes it
  */
-export function placeWords(ctx, seen, wordsOf, font, avoid = null) {
+export function placeWords(ctx, seen, wordsOf, font, avoid = null, room = null) {
 	const out = new Map();
 	const size = (c) => (c.box[2] - c.box[0]) * (c.box[3] - c.box[1]);
 	const order = seen.map((c, i) => i).sort((a, b) => size(seen[b]) - size(seen[a])).slice(0, MAX_LABELS);
@@ -277,8 +369,56 @@ export function placeWords(ctx, seen, wordsOf, font, avoid = null) {
 		}
 		if (at) out.set(c.shape.id, { x: at[0], y: at[1], lines });
 	}
+	if (room) placeBeside(ctx, seen, order, out, wordsOf, avoid, room);
 	ctx.restore();
 	return out;
+}
+
+/**
+ * The names of shapes too small for them, beside the shapes (`placeWords`):
+ * the largest shapes first, at most `MAX_BESIDE`, each name to the right of
+ * its shape, to its left, over it or under it -- the first of those within
+ * the room that is on no shape, on no name put beside another and on no
+ * arrow -- with the point of the shape's edge a line goes to. The name alone:
+ * what the shape holds is said when it is pointed at.
+ */
+function placeBeside(ctx, seen, order, out, wordsOf, avoid, room) {
+	const anyAt = seen.seenAt ?? ((x, y) => (seen.some((p) => p.seen(x, y)) ? true : null));
+	const taken = [];
+	const tall = 13;
+	let n = 0;
+	for (const i of order) {
+		if (n >= MAX_BESIDE) break;
+		const c = seen[i];
+		if (out.has(c.shape.id)) continue;
+		const { name } = wordsOf(c.shape);
+		if (!name) continue;
+		const [l, t, r, b] = c.box;
+		// Too small to be seen is too small to be named.
+		if (r - l < 1.5 || b - t < 1.5) continue;
+		const wide = ctx.measureText(name).width + 6;
+		const cx = (l + r) / 2;
+		const cy = (t + b) / 2;
+		const ways = [
+			[r + BESIDE_GAP + wide / 2, cy, [r, cy]],
+			[l - BESIDE_GAP - wide / 2, cy, [l, cy]],
+			[cx, t - BESIDE_GAP - tall / 2, [cx, t]],
+			[cx, b + BESIDE_GAP + tall / 2, [cx, b]],
+		];
+		for (const [x, y, to] of ways) {
+			const box = [x - wide / 2, y - tall / 2, x + wide / 2, y + tall / 2];
+			if (box[0] < room[0] || box[1] < room[1] || box[2] > room[2] || box[3] > room[3]) continue;
+			if (taken.some((o) => o[0] < box[2] && box[0] < o[2] && o[1] < box[3] && box[1] < o[3])) continue;
+			if (avoid?.(box)) continue;
+			// On the ground: its middle, its corners and the middle of each side over no shape.
+			if ([[0, 0], [-1, 1], [1, 1], [-1, -1], [1, -1], [0, 1], [0, -1], [-1, 0], [1, 0]]
+				.some(([a, d]) => anyAt(x + (a * wide) / 2, y + (d * tall) / 2) != null)) continue;
+			out.set(c.shape.id, { x, y, lines: 1, beside: to });
+			taken.push(box);
+			n++;
+			break;
+		}
+	}
 }
 
 /**
@@ -355,7 +495,8 @@ export function footOf(ctx, w, m) {
 	let bar = null;
 	if (m.bar) {
 		const metres = niceBelow(90 / m.port.s);
-		const text = lengthText(metres);
+		// A length across; and where heights are drawn longer, by how much.
+		const text = lengthText(metres) + (m.stretch > 1 ? ` · heights ×${m.stretch}` : '');
 		// The directions stand before the bar: two arrows of a flat view, three of one seen from anywhere.
 		const lead = m.axes ? AXES_LEAD : BAR_LEAD;
 		bar = { metres, text, lead, width: lead + metres * m.port.s + 6 + ctx.measureText(text).width };
@@ -517,6 +658,28 @@ function paintWords(ctx, m, looks) {
 		const at = m.places.get(it.shape.id);
 		const look = looks.get(it.shape.id);
 		if (!at || !look) continue;
+		if (at.beside) {
+			// A name beside its shape: on the ground, in the ink of the page's
+			// text, joined to the shape's edge by a line from the side facing it.
+			if (!look.name) continue;
+			ctx.font = `600 11px ${c.font}`;
+			const half = ctx.measureText(look.name).width / 2 + 3;
+			const fromX = Math.max(at.x - half, Math.min(at.x + half, at.beside[0]));
+			const fromY = Math.max(at.y - 6.5, Math.min(at.y + 6.5, at.beside[1]));
+			ctx.strokeStyle = c.muted;
+			ctx.lineWidth = 0.75;
+			ctx.beginPath();
+			ctx.moveTo(fromX, fromY);
+			ctx.lineTo(at.beside[0], at.beside[1]);
+			ctx.stroke();
+			ctx.strokeStyle = c.surface;
+			ctx.lineWidth = HALO;
+			ctx.lineJoin = 'round';
+			ctx.strokeText(look.name, at.x, at.y);
+			ctx.fillStyle = c.text;
+			ctx.fillText(look.name, at.x, at.y);
+			continue;
+		}
 		const two = at.lines === 2 && look.name && look.value;
 		// A hollow shape's words are on whatever is under it: on a ground of their own.
 		const write = (text, x, y) => {

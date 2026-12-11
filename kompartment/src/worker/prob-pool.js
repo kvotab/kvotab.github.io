@@ -33,6 +33,61 @@
 /** Never more than this, whatever the machine claims. */
 export const MOST_WORKERS = 16;
 
+/*
+ * MEMORY. Every worker of a pool runs in the page's process, and each holds a
+ * whole realisation while it solves one -- a realisation is solved whole,
+ * never in parts: the states at every output time, and the factors of the
+ * model's Jacobian that a stiff solver keeps. On an assessment of 315,085
+ * states reported at 428 times the states alone are 1.08 GB a worker; five
+ * such workers asked the tab for more than Chrome would give it, about ten
+ * gigabytes in ("Array buffer allocation failed"), and the realisations
+ * whose factors could not grow were lost. So a pool is as large as the
+ * memory has room for, as well as the cores and the work: what one worker
+ * holds (`realisationBytes`) against a share of the tab (`POOL_BYTES`), or
+ * half the machine's memory where the browser says what that is.
+ */
+
+/** The share of a tab's memory a pool may plan to fill between its workers. */
+export const POOL_BYTES = 8e9;
+
+/**
+ * Bytes a worker holds per state per output time while it solves a
+ * realisation: the states at every output time, the last realisation's while
+ * it is let go of, and room for the factors of the Jacobian -- eight bytes
+ * each.
+ */
+export const BYTES_PER_STATE_TIME = 24;
+
+/** What a worker holds besides: the model built, its code, the modules. */
+export const WORKER_BYTES = 2e8;
+
+/**
+ * What one worker of a pool holds at the most while it solves a realisation
+ * of a model of `states` states reported at `times` times; null where either
+ * is not known.
+ */
+export function realisationBytes({ states = null, times = null } = {}) {
+	if (!(states > 0) || !(times > 0)) return null;
+	return WORKER_BYTES + BYTES_PER_STATE_TIME * states * times;
+}
+
+/**
+ * How many workers the memory has room for, each holding `bytesEach`: at
+ * least one, which is the serial path and holds no more than a run here
+ * does; no bound where what a worker holds is not known.
+ *
+ * @param {object} o
+ * @param {number|null} [o.bytesEach]     from `realisationBytes`
+ * @param {number|null} [o.deviceMemory]  the machine's memory in GB, where the browser says
+ * @param {number} [o.budget]
+ */
+export function memoryRoom({ bytesEach = null, deviceMemory = null, budget = POOL_BYTES } = {}) {
+	if (!(bytesEach > 0)) return Infinity;
+	let room = budget;
+	if (Number.isFinite(deviceMemory) && deviceMemory > 0) room = Math.min(room, 0.5 * deviceMemory * 1e9);
+	return Math.max(1, Math.floor(room / bytesEach));
+}
+
 /**
  * What one worker costs to have, before it does anything.
  *
@@ -49,7 +104,7 @@ export const STARTUP_MS = 60;
 /**
  * How many workers a run of this shape should use.
  *
- * Three things bound it, and each of them has bitten:
+ * Four things bound it, and each of them has bitten:
  *
  *   - **the cores.** `hardwareConcurrency` is what the browser will admit to,
  *     and it is a hint rather than a promise. One is left for the page, so a
@@ -62,6 +117,8 @@ export const STARTUP_MS = 60;
  *     measured build and solve time this is arithmetic; with neither it is a
  *     guess, and the guess is to fan out, because the common case is a model
  *     that builds in milliseconds.
+ *   - **the memory.** Each worker holds a whole realisation, and all of them
+ *     share the tab's: see *MEMORY* above.
  *
  * @param {object} o
  * @param {number} o.iterations
@@ -71,10 +128,19 @@ export const STARTUP_MS = 60;
  * @param {number} [o.want]       a ceiling, from `?workers=`: the arithmetic
  *   below still applies under it
  * @param {number} [o.exact]      the number the reader chose in the dialog:
- *   that many, bounded only by the machine's cores and by the realisations
+ *   that many, bounded only by the machine's cores, by the realisations and
+ *   by the memory
+ * @param {number|null} [o.bytesEach]  what one worker holds, from
+ *   `realisationBytes`; null where not known, which bounds nothing
+ * @param {number|null} [o.deviceMemory]  the machine's memory in GB, where the browser says
  * @returns {number} 1 means "do it here", which is always allowed
  */
-export function workersFor({ iterations, cores, buildMs = null, solveMs = null, want = null, exact = null }) {
+export function workersFor({
+	iterations, cores, buildMs = null, solveMs = null, want = null, exact = null, bytesEach = null, deviceMemory = null,
+}) {
+	// The memory bounds every way of counting, the reader's own number too: a
+	// pool past it loses the realisations whose memory it could not have.
+	const room = memoryRoom({ bytesEach, deviceMemory });
 	// Chosen, not worked out: someone who asks for eight cores on a model that
 	// builds slowly has been told what that costs. Never more than the cores
 	// the machine reports, which is as far as the dialog counts -- all of
@@ -84,14 +150,14 @@ export function workersFor({ iterations, cores, buildMs = null, solveMs = null, 
 	// machine does not say, MOST_WORKERS stands in for it.
 	if (exact != null && Number.isFinite(Number(exact))) {
 		const most = Number(cores) >= 1 ? Math.floor(Number(cores)) : MOST_WORKERS;
-		return Math.max(1, Math.min(most, Math.floor(Number(exact)), Math.floor(iterations)));
+		return Math.max(1, Math.min(most, Math.floor(Number(exact)), Math.floor(iterations), room));
 	}
 	const machine = Math.max(1, Math.floor(Number(cores) || 1));
 	// One core for the page. On a single-core machine that leaves one, which
 	// is the serial path and correct.
 	let n = Math.max(1, Math.min(MOST_WORKERS, machine - 1));
 	if (want != null) n = Math.max(1, Math.min(MOST_WORKERS, Math.floor(want)));
-	n = Math.min(n, Math.max(1, Math.floor(iterations / 2)));
+	n = Math.min(n, Math.max(1, Math.floor(iterations / 2)), room);
 	if (n <= 1) return 1;
 
 	// Would it pay? Serial is `build + n*solve`. Parallel is the same build --
@@ -226,14 +292,21 @@ export async function runPool(msg, { runSlice, workers, onProgress, signal, here
 	// "realisation 400 of 1,000" means 400 have been integrated somewhere, not
 	// that the run is at its 400th.
 	const done = new Array(cut.length).fill(0);
+	// And how far along the realisation each is solving has got, which is
+	// what moves the bar while realisations of minutes are solved.
+	const part = new Array(cut.length).fill(0);
 	const report = () => {
 		let total = 0;
-		for (const d of done) total += d;
-		onProgress?.(total, iterations);
+		let along = 0;
+		for (let w = 0; w < cut.length; w++) {
+			total += done[w];
+			along += part[w];
+		}
+		onProgress?.(total, iterations, along);
 	};
 
 	const parts = await Promise.all(cut.map((slice, w) => runSlice(slice, {
-		progress: (n) => { done[w] = n; report(); },
+		progress: (n, _of, p = 0) => { done[w] = n; part[w] = p; report(); },
 	})));
 	if (signal?.aborted) return null;
 	return stitch(parts, iterations);

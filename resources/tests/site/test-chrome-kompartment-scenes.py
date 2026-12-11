@@ -713,14 +713,20 @@ async def main():
             await click("[...document.querySelectorAll('#app-run .app-run-page')].find((b) => b.textContent.trim() === 'Section')")
             check(await until("!!%s && !%s.querySelector('.holdings-time').disabled" % (VIEW, VIEW)), 'the run did not arrive on the scene')
             s = await strip(VIEW)
-            check(s['max'] == points - 1 and s['k'] == 0 and s['when'] == '0 year' and not any(s['off']) and s['nuclides'] == NUCLIDES + ['*']
+            # A part with no time of its own opens at the end of the run, as a page's Time slider does.
+            check(s['max'] == points - 1 and s['k'] == s['max'] and s['when'] == '1e6 year' and not any(s['off']) and s['nuclides'] == NUCLIDES + ['*']
                   and s['nuclide'] == 'Tc-99' and s['scale'] == 'log6' and s['glyph'] == '▶'
-                  and s['caption'] == 'From the repository to the well · Section 0 m north · 0 year · Tc-99',
+                  and s['caption'] == 'From the repository to the well · Section 0 m north · 1e6 year · Tc-99',
                   'the strip opens as %s' % {k: s[k] for k in ('max', 'k', 'when', 'off', 'nuclides', 'nuclide', 'scale', 'caption')})
             # A slider is the browser's to draw, and a box given to it -- padding, a border -- lies
             # inside its track and stops the thumb short of both ends.
             gaps = await ends(VIEW + ".querySelector('.holdings-time')")
             check(flush(gaps), 'on the scene’s strip the thumb stops %s px from the ends of its track' % gaps)
+            # Home takes it to the first time, where what follows reads it.
+            await ev("%s.querySelector('.holdings-time').focus()" % VIEW)
+            await key('Home')
+            s = await strip(VIEW)
+            check(s['k'] == 0 and s['when'] == '0 year' and s['caption'].endswith('· 0 year · Tc-99'), 'Home: %s, %s, %s' % (s['k'], s['when'], s['caption']))
 
             # Where each shape is on the picture, by what the strip says under the pointer.
             x, y, w, h = s['box']

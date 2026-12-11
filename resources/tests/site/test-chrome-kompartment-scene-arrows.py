@@ -547,8 +547,13 @@ async def main():
             def flux(line, donor, nuclide, k):
                 return ser['%s [%s]' % (line, nuclide)][k] * ser['%s [%s]' % (donor, nuclide)][k]
 
-            check(s['k'] == 0 and s['nuclide'] == part['nuclide'] and s['readout'] == '' and len(T) == s['max'] + 1,
-                  'the section opens at %s on %s, the strip saying %r' % (s['k'], s['nuclide'], s['readout']))
+            # It opens at the end of the run, as a page's Time slider does; Home takes it to the first time.
+            check(s['k'] == s['max'] and s['nuclide'] == part['nuclide'] and len(T) == s['max'] + 1,
+                  'the section opens at %s of %s on %s' % (s['k'], s['max'], s['nuclide']))
+            await ev("%s.querySelector('.holdings-time').focus()" % VIEW)
+            await key('Home')
+            s = await strip(VIEW)
+            check(s['k'] == 0 and s['readout'] == '', 'Home: at %s, the strip saying %r' % (s['k'], s['readout']))
             where = await shapes(VIEW, ['Repository', 'Geosphere', 'Soil', 'Well'])
             check(sorted(where) == ['Geosphere', 'Repository', 'Soil', 'Well'], 'the shapes found are %s' % sorted(where))
             first = await arrows(VIEW)
@@ -754,6 +759,9 @@ async def main():
             check(A is not None and B is not None, 'the test’s own run has no series of the boxes: %s' % list(mine['series']))
             if A is None or B is None:
                 return
+            # Both open at the end of the run; Home takes the one of the net flux to the first time.
+            await ev("%s.querySelector('.holdings-time').focus()" % NET)
+            await key('Home')
             net0 = {n: parse(a['said']) for n, a in (await arrows(NET)).items()}
             check(set(net0) == {'B → A', 'B → C', 'Feed → A'}
                   and near(net0['B → A']['value'], 0.1 * B[0] - 0.5 * A[0]) and net0['B → A']['there'] == 0.1 * B[0] and net0['B → A']['back'] == 0

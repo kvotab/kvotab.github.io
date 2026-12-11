@@ -395,6 +395,36 @@ class EditingAModel(unittest.TestCase):
         after = [c['chain'] for c in m.to_dict()['app']['pages'][0]['components'] if c['type'] == 'profile']
         self.assertEqual(after, [{'block': 'Geosphere.Path'}, {'block': 'Geosphere.Path'}])
 
+    def test_a_shape_that_stands_for_a_sub_system_follows_it_as_the_application_s_does(self):
+        # A shape of a scene may name a sub-system by its path, for all it
+        # holds: a rename of the sub-system follows into it, as into the
+        # names of the blocks inside it, and so does a move into another.
+        raw = {
+            'name': 'Vault in rock',
+            'simulation': {'startTime': 0, 'endTime': 100, 'solver': 'ode15s'},
+            'systems': ['Vault'],
+            'compartments': [
+                {'name': 'Waste', 'system': 'Vault', 'initial': '1'},
+                {'name': 'Rock', 'initial': '0'},
+            ],
+            'transfers': [{'name': 'escape', 'from': 'Vault.Waste', 'to': 'Rock', 'rate': '0.1'}],
+            'scenes': [{'name': 'Site', 'shapes': [
+                {'id': 'v', 'form': 'box', 'at': [0, 0, 0], 'size': [1, 1, 1], 'series': [{'block': 'Vault'}]},
+                {'id': 'w', 'form': 'box', 'at': [2, 0, 0], 'size': [1, 1, 1], 'series': [{'block': 'Vault.Waste'}]},
+                {'id': 'r', 'form': 'box', 'at': [4, 0, 0], 'size': [1, 1, 1], 'series': [{'block': 'Rock'}]},
+            ]}],
+        }
+        ops = [['renameSystem', 'Vault', 'Silo'], ['addSystem', {'name': 'Area'}], ['moveSystem', 'Silo', 'Area']]
+        js = app('edit', model=raw, ops=ops)
+        self.assertNotIn('error', js)
+        m = kp.Model(raw)
+        m.rename_system('Vault', 'Silo')
+        m.add_system('Area')
+        m.move_system('Silo', 'Area')
+        self.assertEqual(differences(m.to_dict(), js['model']), [])
+        shapes = m.to_dict()['scenes'][0]['shapes']
+        self.assertEqual([s['series'][0]['block'] for s in shapes], ['Area.Silo', 'Area.Silo.Waste', 'Rock'])
+
     def test_a_rename_reaches_inside_panels_and_tabs_as_the_application_s_does(self):
         # Parts inside a panel, inside a tab of a set of tabs, and a file
         # nested far deeper than an app is read: both walks stop at the same

@@ -514,6 +514,8 @@ function _app_walk(fn, components, depth::Int)
     for c in components
         c isa AbstractDict || continue
         get(c, "target", nothing) isa AbstractDict && fn(c["target"])
+        # The chain a Profile part reads, named as a series names its block.
+        get(c, "chain", nothing) isa AbstractDict && fn(c["chain"])
         if get(c, "series", nothing) isa AbstractVector
             for s in c["series"]
                 s isa AbstractDict && fn(s)
@@ -529,8 +531,8 @@ function _app_walk(fn, components, depth::Int)
     return
 end
 
-# Every reference to the model that is drawn from it: an app's targets and its
-# series, and the series the shapes of the model's scenes show
+# Every reference to the model that is drawn from it: an app's targets, its
+# series and the chain a Profile reads, and the series the shapes of the model's scenes show
 # (src/domain/scenes.js), which name the model the same way.
 function _app_each_reference(fn, raw::AbstractDict)
     for page in _app_pages(raw)

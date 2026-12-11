@@ -6071,8 +6071,15 @@ function retargetAll(project, newNameOf, newSystemOf, alsoKnown = null) {
 		return referenceFrom(to, where, known);
 	});
 	// An app names blocks by their qualified names, which is exactly what a
-	// move or a sub-system rename changes.
-	retargetAppNames(project, newNameOf);
+	// move or a sub-system rename changes; and a shape of a scene may name a
+	// sub-system by its path, standing for what it holds, which goes where the
+	// sub-system goes.
+	retargetAppNames(project, (n) => {
+		const to = newNameOf(n);
+		if (to) return to;
+		const where = newSystemOf(n, null);
+		return where && where !== n ? where : null;
+	});
 	// A compartment's and a transfer's *qualified* name is an index of the
 	// dimension made of them, so a move or a sub-system rename renames indices
 	// too -- and everything keyed by one has to follow. `renameBlock` has

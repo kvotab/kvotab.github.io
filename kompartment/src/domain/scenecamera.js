@@ -110,7 +110,7 @@ export function extentOf(half, basis) {
  *   viewer; `matrix` does the same on a graphics card, sixteen numbers by
  *   columns
  */
-export function cameraOf(look, mesh, w, h, { head = 0, foot = 0, pad = 12 } = {}) {
+export function cameraOf(look, mesh, w, h, { head = 0, foot = 0, pad = 12, stretch = 1 } = {}) {
 	const [bearing, elevation] = lookFrom(look?.bearing, look?.elevation);
 	const basis = basisOf(bearing, elevation);
 	const fitted = basisOf(...lookFrom(look?.fitted?.[0] ?? bearing, look?.fitted?.[1] ?? elevation));
@@ -118,12 +118,20 @@ export function cameraOf(look, mesh, w, h, { head = 0, foot = 0, pad = 12 } = {}
 	const pan = look?.pan ?? [0, 0];
 	const roomW = Math.max(10, w - 2 * pad);
 	const roomH = Math.max(10, h - head - foot - 2 * pad);
-	const [across, up] = extentOf(mesh.half, fitted);
+	// Heights drawn `stretch` times as long as lengths across, by the
+	// picture rather than the solids: their places, their cuts and the light
+	// on them are of the scene as it is (see `stretchedPicture` in ./scenegeom.js).
+	const k = stretch > 0 ? stretch : 1;
+	const half = k === 1 ? mesh.half : [mesh.half[0], mesh.half[1], mesh.half[2] * k];
+	const [across, up] = extentOf(half, fitted);
 	const s = Math.min(roomW / Math.max(2 * across, 1e-9), roomH / Math.max(2 * up, 1e-9)) * zoom;
 	const ox = w / 2;
 	const oy = head + pad + roomH / 2;
-	const { right, up: upward, toward } = basis;
-	const deep = Math.max(mesh.radius, 1e-9) * 1.05;
+	const stretched = (v) => (k === 1 ? v : [v[0], v[1], v[2] * k]);
+	const right = stretched(basis.right);
+	const upward = stretched(basis.up);
+	const toward = stretched(basis.toward);
+	const deep = Math.max(k === 1 ? mesh.radius : Math.hypot(half[0], half[1], half[2]), 1e-9) * 1.05;
 	const project = (p) => [
 		ox + (p[0] * right[0] + p[1] * right[1] + p[2] * right[2] - pan[0]) * s,
 		oy - (p[0] * upward[0] + p[1] * upward[1] + p[2] * upward[2] - pan[1]) * s,

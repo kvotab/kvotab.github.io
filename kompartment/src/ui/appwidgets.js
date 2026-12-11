@@ -1007,6 +1007,10 @@ function scenePart(c, ctx) {
 			at: c.at,
 			labels: c.labels,
 			key: c.key,
+			// Its heights drawn so many times as long as its lengths across.
+			stretch: c.stretch ?? 1,
+			// All its arrows, or only the largest so many.
+			arrowsMost: c.arrows_most ?? 0,
 			arrows: c.arrows,
 			// At the time on show, at several times side by side, or the peaks.
 			shows: c.shows,

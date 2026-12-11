@@ -568,9 +568,11 @@ async def main():
             texts = re.findall(r'<text[^>]*>([^<]*)</text>', svg_strip)
             captions = ['%s year' % own['times'][k] for k in steps_at]
             at = [texts.index(c) if c in texts else -1 for c in captions]
+            # The nuclide as a picture writes it: all of them together, where the part names none, as 'all nuclides'.
+            written = 'all nuclides' if nuclide == '*' else nuclide
             check(all(a >= 0 for a in at) and at == sorted(at) and all(texts.count(c) == 1 for c in captions)
-                  and texts.count('%s · Plan · at 4 times · %s' % (parts['times']['title'], nuclide)) == 1
-                  and texts.count('%s · %s' % (nuclide, own['unit'])) == 1,
+                  and texts.count('%s · Plan · at 4 times · %s' % (parts['times']['title'], written)) == 1
+                  and texts.count('%s · %s' % (written, own['unit'])) == 1,
                   'the strip saved writes %s' % texts)
             texts = re.findall(r'<text[^>]*>([^<]*)</text>', svg_when)
             check('Time of the peak · year' in texts and any(t.startswith('≤ ') for t in texts), 'the key of the times of the peaks says %s' % texts[-4:])

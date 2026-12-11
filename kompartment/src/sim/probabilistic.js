@@ -37,7 +37,7 @@
 import { sampleOccurrences } from '../domain/disruption.js';
 import { Project } from '../domain/project.js';
 import { buildSystem, tupleByList } from './builder.js';
-import { run } from './runner.js';
+import { run, outputsOf } from './runner.js';
 import { effectiveValue, canBeEndpoint } from '../domain/edit.js';
 import { streamFor, uniforms, valueAtProbability, distributedSlots } from '../domain/sample.js';
 import { correlationPairs, imanConover } from '../domain/correlate.js';
@@ -109,6 +109,20 @@ export function estimate({ series, times, iterations, precision = 'double' }) {
  * than this is not started unless the reader says to go ahead.
  */
 export const MOST_BYTES = 1073741824;
+
+/**
+ * How many realisations a slice tries for its first before the failure is
+ * taken to be the model's rather than a draw's: one that will not solve at
+ * all fails the run after three, rather than after every realisation of
+ * every slice has failed in turn.
+ */
+export const FIRST_TRIES = 3;
+
+/**
+ * How many parts of a sum are read at once (`opts.sums`): their series are
+ * the run's length each, and a sub-system holds thousands of them.
+ */
+export const SUM_BATCH = 256;
 
 /**
  * What a run may hold once the reader has said to go ahead.
@@ -205,6 +219,13 @@ export function samplingPlan(project, system) {
  *                                     instead of a sample: see `designFor`
  * @param {(name: string) => boolean} [opts.keep]  which series to hold on to;
  *                                     never an input, see `inputs`
+ * @param {(outputs: object[]) => Array<{output: object, members: number[]}>} [opts.sums]
+ *                                     series to hold as sums of others, each
+ *                                     after the ones kept: `output` says what
+ *                                     the sum is, `members` which outputs it adds
+ *                                     up -- what a sub-system holds, which a
+ *                                     picture of the spread reads and nothing
+ *                                     reads in parts
  * @param {(done: number, total: number) => void} [opts.onProgress]
  * @param {{aborted: boolean}} [opts.signal]
  * @returns {{t: Float64Array, outputs: Array, values: Float64Array[], plan: Array,
@@ -636,12 +657,31 @@ export function runProbabilistic(input, opts = {}) {
 		for (let k = 0; k < plan.length; k++) samples[k][i - from] = set[k];
 	};
 
-	apply(from);
-	// `onGrid`, always: see `steps` in ../sim/runner.js. A realisation must be
-	// reported at the times every other realisation is reported at, and the
-	// solver's own steps are different in each one.
-	const first = run(project, { system, signal: opts.signal, onGrid: true });
-	const outputs = first.outputs();
+	// The output times every realisation is reported at (see below), and how
+	// far along them the one being solved is: for a bar that moves while a
+	// realisation solves, which on an assessment is minutes. The times it has
+	// passed, as the page's own bar reads a run.
+	const grid = Array.from(project.timeGrid());
+	const times = grid.length;
+	const partOf = (i) => (opts.onProgress
+		? (_fraction, at) => {
+			if (!Number.isFinite(at)) return;
+			let lo = 0;
+			let hi = times;
+			while (lo < hi) {
+				const mid = (lo + hi) >> 1;
+				if (grid[mid] <= at) lo = mid + 1; else hi = mid;
+			}
+			opts.onProgress(i - from, span, lo / Math.max(1, times));
+		}
+		: undefined);
+
+	// What a realisation reports is a fact about the model, not about a
+	// solution (`outputsOf`), and so is what the run keeps of it and how large
+	// that is: a run too large for a tab is refused here, before anything is
+	// solved, rather than after its first realisation, which on an
+	// assessment is minutes.
+	const outputs = outputsOf(system, project);
 	// **No input is in the matrix** -- no parameter and no lookup table
 	// (`canBeEndpoint`). A parameter is a constant, so in each realisation it
 	// is the one number the design set -- which `samples` already holds -- and
@@ -657,6 +697,13 @@ export function runProbabilistic(input, opts = {}) {
 	// run already says.
 	const wanted = outputs.map((o, k) => k).filter((k) => canBeEndpoint(outputs[k].kind)
 		&& (!opts.keep || opts.keep(outputs[k].block ?? outputs[k].label ?? '', outputs[k])));
+	// And sums of others, after them: what a sub-system holds, one series for
+	// each index of what is in it, which is all a picture of the spread reads
+	// of a shape standing for it. Kept as their parts, the vaults of an
+	// assessment are tens of thousands of series, a gigabyte for ten
+	// realisations; as sums, a few hundred. See `heldSums` in
+	// ../domain/appinputs.js.
+	const sums = (opts.sums ? opts.sums(outputs) : []).filter((g) => g?.output && g.members?.length);
 	// Not for a tornado or a sensitivity design: their points are not
 	// realisations of anything, and their tables are read off the outputs.
 	const column = new Map();
@@ -682,8 +729,6 @@ export function runProbabilistic(input, opts = {}) {
 	// every realisation. On a decay model with the solver's own error tuned out
 	// of the way that is 2% where a grid run is 7e-8. On the grid the search
 	// finds every time exactly and the fallback is only ever the extra corners.
-	const grid = Array.from(project.timeGrid());
-	const times = grid.length;
 	const rowsOf = (results) => {
 		if (results.t.length === times) return null; // the grid itself
 		const idx = new Int32Array(times);
@@ -698,13 +743,14 @@ export function runProbabilistic(input, opts = {}) {
 	// Held in double while that fits a tab, and in float32 past it -- see
 	// `holdPrecision`. Past `MOST_BYTES` even so, only when the reader has
 	// said to go ahead (`opts.large`), and never past `MOST_BYTES_ASKED`.
-	const precision = holdPrecision({ series: wanted.length, times, iterations });
-	const size = estimate({ series: wanted.length, times, iterations, precision });
+	const series = wanted.length + sums.length;
+	const precision = holdPrecision({ series, times, iterations });
+	const size = estimate({ series, times, iterations, precision });
 	if (size.bytes > (opts.large ? MOST_BYTES_ASKED : MOST_BYTES)) {
 		const designed = design.stats.tornado || design.stats.gsa;
 		const askable = !opts.large && size.bytes <= MOST_BYTES_ASKED;
 		throw new Error(`${iterations} ${designed ? 'runs' : 'realisations'} of `
-			+ `${wanted.length.toLocaleString()} series over ${times} times is ${size.text}`
+			+ `${series.toLocaleString()} series over ${times} times is ${size.text}`
 			+ `${precision === 'float32' ? ' even held as float32' : ''}, `
 			+ (askable
 				? 'which is more than every machine can give a tab. The probabilistic dialog '
@@ -719,7 +765,8 @@ export function runProbabilistic(input, opts = {}) {
 	// order a quantile reads them in, so neither pass strides.
 	// Indexed from the start of the *slice*: `[(i - from) * times + j]`.
 	const Held = precision === 'float32' ? Float32Array : Float64Array;
-	const values = wanted.map(() => new Held(span * times));
+	const sum = new Float64Array(times);
+	const values = Array.from({ length: series }, () => new Held(span * times));
 	const take = (i, results) => {
 		const at = (i - from) * times;
 		const rows = rowsOf(results);
@@ -731,21 +778,67 @@ export function runProbabilistic(input, opts = {}) {
 				for (let j = 0; j < times; j++) values[w][at + j] = v[rows[j]];
 			}
 		}
+		// A sum is added up in double whatever it is held in, its parts read a
+		// few hundred at a time: a sub-system of thousands of series read at
+		// once would be their whole length again, for a moment, in every worker.
+		for (let g = 0; g < sums.length; g++) {
+			const { members } = sums[g];
+			sum.fill(0);
+			for (let m = 0; m < members.length; m += SUM_BATCH) {
+				const got = results.seriesMany(members.slice(m, m + SUM_BATCH).map((k) => outputs[k]));
+				for (const v of got) {
+					if (!rows) for (let j = 0; j < times; j++) sum[j] += v[j];
+					else for (let j = 0; j < times; j++) sum[j] += v[rows[j]];
+				}
+			}
+			values[wanted.length + g].set(sum, at);
+		}
 	};
-	take(from, first);
-	opts.onProgress?.(1, span);
-
+	// A realisation that fails is counted and the run goes on (see the loop
+	// below) -- the first of a slice too: the next one is tried, up to
+	// `FIRST_TRIES`, past which it is the model that will not solve rather
+	// than one draw.
 	let failed = 0;
 	const trouble = [];
 	// Which realisations integrated, 1 each, so that what is read from the
 	// draws rather than the matrix -- a varied parameter -- can leave out the
 	// ones that failed, as every kept series does with its NaN.
 	const ran = new Uint8Array(span).fill(1);
-	for (let i = from + 1; i < to; i++) {
+	const early = [];
+	let first = null;
+	let start = from;
+	for (;; start++) {
+		apply(start);
+		try {
+			// `onGrid`, always: see `steps` in ../sim/runner.js. A realisation
+			// must be reported at the times every other realisation is
+			// reported at, and the solver's own steps are different in each one.
+			first = run(project, { system, signal: opts.signal, onGrid: true, onProgress: partOf(start) });
+			break;
+		} catch (e) {
+			if (opts.signal?.aborted || start + 1 >= to || early.length + 1 >= FIRST_TRIES) throw e;
+			early.push(start);
+			failed++;
+			if (trouble.length < 5) trouble.push(`realisation ${start + 1}: ${e.message}`);
+			ran[start - from] = 0;
+			opts.onProgress?.(start - from + 1, span, 0);
+		}
+	}
+	for (const i of early) {
+		const at = (i - from) * times;
+		for (const v of values) v.fill(NaN, at, at + times);
+	}
+	take(start, first);
+	// Not kept while the rest run: the states of a realisation of an
+	// assessment are a gigabyte, and every worker of a pool holds its own.
+	first = null;
+	opts.onProgress?.(start - from + 1, span, 0);
+
+	for (let i = start + 1; i < to; i++) {
 		if (opts.signal?.aborted) break;
 		apply(i);
 		try {
-			const r = run(project, { system, signal: opts.signal, onGrid: true });
+			const r = run(project, { system, signal: opts.signal, onGrid: true, onProgress: partOf(i) });
 			take(i, r);
 		} catch (e) {
 			// One realisation in a thousand can land on a combination the
@@ -759,14 +852,14 @@ export function runProbabilistic(input, opts = {}) {
 			if (trouble.length < 5) trouble.push(`realisation ${i + 1}: ${e.message}`);
 			ran[i - from] = 0;
 			const at = (i - from) * times;
-			for (let w = 0; w < wanted.length; w++) values[w].fill(NaN, at, at + times);
+			for (const v of values) v.fill(NaN, at, at + times);
 		}
-		opts.onProgress?.(i - from + 1, span);
+		opts.onProgress?.(i - from + 1, span, 0);
 	}
 
 	return {
 		t: Float64Array.from(grid),
-		outputs: wanted.map((k) => outputs[k]),
+		outputs: [...wanted.map((k) => outputs[k]), ...sums.map((g) => g.output)],
 		values,
 		plan,
 		samples,

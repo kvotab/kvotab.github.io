@@ -510,6 +510,34 @@ export function pictureOf(shapes, view, cut = null) {
 }
 
 /**
+ * A picture from a side with its heights drawn `stretch` times as long as
+ * its lengths across: a section through something thin -- a vault eight
+ * metres high and two hundred long, layers of soil centimetres thick -- is a
+ * line at one scale both ways. The second coordinate of a view whose up is
+ * the height (`VIEWS[view].up`) is stretched; a plan has no height in it
+ * and is left as it is. What a picture says in metres is said of the scene,
+ * not of the stretched picture.
+ *
+ * @param {object[]} items  `pictureOf`
+ * @returns {object[]} the same, or new ones stretched
+ */
+export function stretchedPicture(items, view, stretch = 1) {
+	if (!(stretch > 0) || stretch === 1 || VIEWS[view]?.up !== 'z') return items;
+	return items.map((it) => ({
+		...it,
+		rings: it.rings.map((ring) => ring.map(([x, y]) => [x, y * stretch])),
+		box: [it.box[0], it.box[1] * stretch, it.box[2], it.box[3] * stretch],
+		area: it.area * stretch,
+	}));
+}
+
+/** A view's frame (`frameOf`) with its heights stretched as `stretchedPicture` stretches them. */
+export function stretchedFrame(frame, view, stretch = 1) {
+	if (!frame || !(stretch > 0) || stretch === 1 || VIEWS[view]?.up !== 'z') return frame;
+	return [frame[0], frame[1] * stretch, frame[2], frame[3] * stretch];
+}
+
+/**
  * The box a view of a scene fills, whatever it is cut at: every shape's
  * outline seen from outside. A picture framed by this stays where it is as a
  * cut is moved through it.

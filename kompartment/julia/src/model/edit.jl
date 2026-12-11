@@ -2126,8 +2126,15 @@ function _ed_retarget_all!(m::Model, new_name_of, new_system_of, also_known=())
         r = moved(q, system, blk)
         return r === nothing ? ref : reference_from(r[1], r[2], known)
     end
-    # An app built on the model names blocks by their qualified names too.
-    retarget_app_names!(m.raw, new_name_of)
+    # An app built on the model names blocks by their qualified names too;
+    # and a shape of a scene may name a sub-system by its path, standing for
+    # what it holds, which goes where the sub-system goes.
+    retarget_app_names!(m.raw, function (n)
+        to = new_name_of(n)
+        to === nothing || return to
+        where_ = new_system_of(n, nothing)
+        return where_ !== nothing && where_ != n ? where_ : nothing
+    end)
     moves = OrderedDict{String,OrderedDict{String,String}}()
     for (collection, list_name) in (("compartments", COMPARTMENT_LIST), ("transfers", TRANSFER_LIST))
         mv = OrderedDict{String,String}()

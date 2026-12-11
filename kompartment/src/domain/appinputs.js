@@ -24,7 +24,7 @@ import {
 import { readScenes, findScene } from './scenes.js';
 import { usesCells } from './farfield.js';
 import { transportPaths } from './transport.js';
-import { qualifiedName, systemOf } from './systems.js';
+import { qualifiedName, systemOf, systemPaths } from './systems.js';
 import { supportOf, parsePDF, complete as pdfComplete } from './pdf.js';
 
 /** The distributions whose spread is in the logarithm: a slider over one is too. */
@@ -436,6 +436,132 @@ export function matchSeries(outputs, ref) {
 	});
 }
 
+/**
+ * What holds an amount, among a run's outputs: what a sub-system's total is
+ * the sum of -- its compartments, its waste packages' inventories (intact
+ * and exposed; the series of kind `waste_package` is a set's release, a
+ * rate), and each far-field path's whole inventory (not its cells as well,
+ * which are in it). What the run on the diagram counts as held.
+ */
+export const HELD_KINDS = new Set(['compartment', 'waste_inventory', 'farfield_inventory']);
+
+/**
+ * The kind of a series a sample keeps for a sub-system: what everything in it
+ * holds, added up in each realisation, one for each index (`heldSums`). Its
+ * block is the sub-system's path, so a shape standing for the sub-system
+ * finds it as it would a block's series.
+ */
+export const SUMMED_KIND = 'system';
+
+/**
+ * What a sample keeps of a sub-system named among the blocks it was asked
+ * for (`msg.blocks`) -- a shape of a scene that stands for all the
+ * sub-system holds: what holds an amount inside it (`HELD_KINDS`), added up
+ * in each realisation, one sum for each unit and index of the parts, as one
+ * series of the sub-system's own (`SUMMED_KIND`, block the path), which is
+ * all a picture of the spread reads of the shape. Kept as its parts, a sample
+ * of an assessment's vaults is a gigabyte for ten realisations; as sums, a
+ * few hundred series. A name that is a block's is that block, kept as it is
+ * (`keepOf` in ../worker/sim-worker.js). Null where none is named.
+ *
+ * @returns {((outputs: object[]) => Array<{output: object, members: number[]}>)|null}
+ */
+export function heldSums(blocks) {
+	if (!Array.isArray(blocks) || !blocks.length) return null;
+	return (outputs) => {
+		const named = new Set(outputs.map((o) => o.block));
+		const groups = [];
+		for (const path of new Set(blocks)) {
+			if (typeof path !== 'string' || !path || named.has(path)) continue;
+			const head = `${path}.`;
+			const byKey = new Map();
+			outputs.forEach((o, k) => {
+				if (!HELD_KINDS.has(o.kind) || typeof o.block !== 'string' || !o.block.startsWith(head)) return;
+				const key = JSON.stringify([o.unit ?? '', o.dims ?? [], o.index ?? null]);
+				let g = byKey.get(key);
+				if (!g) {
+					g = { output: summedOutput(path, o), members: [] };
+					byKey.set(key, g);
+					groups.push(g);
+				}
+				g.members.push(k);
+			});
+		}
+		return groups;
+	};
+}
+
+/** The series a sum of a sub-system's parts is kept as: the path for its block, and the index and unit its parts share. */
+function summedOutput(path, part) {
+	const index = Array.isArray(part.index) ? [...part.index] : null;
+	return {
+		kind: SUMMED_KIND,
+		block: path,
+		nuclide: part.nuclide ?? null,
+		index,
+		dims: [...(part.dims ?? [])],
+		label: index?.length ? `${path} [${index.join(', ')}]` : path,
+		unit: part.unit ?? '',
+		source: 'S',
+	};
+}
+
+/**
+ * Whether a list of series to keep names a sub-system rather than a block --
+ * a shape standing for all the sub-system holds -- which a sample keeps as
+ * sums of what is inside (`heldSums`). Only the browser makes them: an engine
+ * keeps the blocks it is asked for, and of a path, nothing.
+ */
+export function namesSubSystem(raw, blocks) {
+	if (!Array.isArray(blocks) || !blocks.length) return false;
+	const paths = new Set(systemPaths(raw));
+	return blocks.some((b) => paths.has(b));
+}
+
+const withinCache = new WeakMap();
+
+/**
+ * The series of a run held inside a sub-system, by its path: what holds an
+ * amount in it, and in the sub-systems inside it. Worked out once per run and
+ * path; empty for a path nothing is in.
+ */
+function heldWithin(outputs, path) {
+	let paths = withinCache.get(outputs);
+	if (!paths) withinCache.set(outputs, paths = new Map());
+	let list = paths.get(path);
+	if (list) return list;
+	list = [];
+	const head = `${path}.`;
+	outputs.forEach((o, i) => {
+		if (HELD_KINDS.has(o.kind) && typeof o.block === 'string' && o.block.startsWith(head)) list.push(i);
+	});
+	paths.set(path, list);
+	return list;
+}
+
+/**
+ * The series of a run a shape of a scene shows for one of its references: a
+ * block's, as `matchSeries` finds them; or, for one that names a sub-system
+ * by its path rather than a block, what everything in it holds -- which the
+ * shape adds up to the sub-system's total, a vault of hundreds of
+ * compartments as one shape. Each index the reference names along its
+ * dimension, as for a block.
+ */
+export function matchShapeSeries(outputs, ref) {
+	const own = matchSeries(outputs, ref);
+	if (own.length || !outputs?.length || !ref?.block) return own;
+	const list = heldWithin(outputs, ref.block);
+	const index = Object.entries(ref.index ?? {});
+	if (!index.length) return list;
+	return list.filter((i) => {
+		const o = outputs[i];
+		return index.every(([l, v]) => {
+			const d = (o.dims ?? []).indexOf(l);
+			return d >= 0 && o.index?.[d] === v;
+		});
+	});
+}
+
 /** A series reference, as a person reads it: `Dose`, or `Dose [I-129]`. */
 export function seriesLabel(ref) {
 	return ref ? `${ref.block}${indexText(ref.index)}` : '';
@@ -462,6 +588,39 @@ export function seriesChoices(outputs) {
 			const col = entry.indices[entry.dims.indexOf(d)];
 			if (col && name != null && !col.includes(name)) col.push(name);
 		});
+	}
+	return out;
+}
+
+/**
+ * The sub-systems a shape of a scene can stand for, for the designer's
+ * choice, as `seriesChoices` gives blocks: each that holds something, by its
+ * path (`paths`, shallowest first), with the dimensions everything it holds
+ * shares and the indices along them -- the nuclides of a vault -- so that a
+ * shape can show one of them.
+ *
+ * @param {object[]} outputs  a run's
+ * @param {string[]} paths  the model's sub-systems, from `ed.systems`
+ */
+export function systemChoices(outputs, paths) {
+	const out = [];
+	for (const path of paths ?? []) {
+		const held = outputs?.length ? heldWithin(outputs, path) : [];
+		if (!held.length) continue;
+		let dims = null;
+		for (const i of held) {
+			const own = outputs[i].dims ?? [];
+			dims = dims ? dims.filter((d) => own.includes(d)) : [...own];
+		}
+		const indices = (dims ?? []).map(() => []);
+		for (const i of held) {
+			const o = outputs[i];
+			(dims ?? []).forEach((d, k) => {
+				const v = o.index?.[(o.dims ?? []).indexOf(d)];
+				if (v != null && !indices[k].includes(v)) indices[k].push(v);
+			});
+		}
+		out.push({ block: path, kind: SUMMED_KIND, unit: '', dims: dims ?? [], indices, count: held.length });
 	}
 	return out;
 }
@@ -496,6 +655,22 @@ export function seriesRefProblem(raw, ref, outputs, blocks = null) {
 }
 
 /**
+ * What is wrong with one thing a shape of a scene shows, or null: as with a
+ * result's series (`seriesRefProblem`), except that a sub-system named by its
+ * path stands for what it holds (`matchShapeSeries`). The model's sub-systems
+ * are read only for a name no block has.
+ *
+ * @param {(() => Set<string>)|null} [pathsOf]  the model's sub-systems, from
+ *   `ed.systems`, read once for a caller asking about every shape of a scene
+ */
+export function shapeRefProblem(raw, ref, outputs, blocks = null, pathsOf = null) {
+	const wrong = seriesRefProblem(raw, ref, outputs, blocks);
+	if (!wrong || !ref?.block) return wrong;
+	if (outputs) return matchShapeSeries(outputs, ref).length ? null : wrong;
+	return (pathsOf ? pathsOf() : new Set(ed.systems(raw))).has(ref.block) ? null : wrong;
+}
+
+/**
  * The model's blocks by name, for `seriesRefProblem` asked of many references
  * at once -- or nothing where a run's series are known, which are what it
  * checks against then.
@@ -516,8 +691,10 @@ function scenePartProblem(raw, c, outputs) {
 	const showing = scene.shapes.filter((s) => s.series?.length);
 	if (!showing.length) return `No shape of '${c.scene}' shows anything yet.`;
 	const blocks = blocksByName(raw, outputs);
+	let paths = null;
+	const pathsOf = () => (paths ??= new Set(systemPaths(raw, blocks ? [...blocks.values()].map((e) => e.block) : null)));
 	// One shape that shows something of the model is enough.
-	const found = showing.some((s) => !s.series.some((ref) => seriesRefProblem(raw, ref, outputs, blocks)));
+	const found = showing.some((s) => !s.series.some((ref) => shapeRefProblem(raw, ref, outputs, blocks, pathsOf)));
 	if (!found) return `Nothing the shapes of '${c.scene}' show is in the model.`;
 	if (c.shows === 'times' && !c.times?.length) return 'Name the times it draws a picture at.';
 	if (c.curve === 'over' && c.limit == null) return 'Name the limit it gives the chance of being over.';
@@ -758,16 +935,30 @@ export function sampleModel(raw, changes) {
 }
 
 /**
- * The blocks an app's results name, which is all a sampled run of it has to
- * keep: a thousand realisations of the few series on the page, not of every
- * series the model has.
+ * The blocks the parts of an app that read its sample show, which is all a
+ * sampled run of it has to keep: realisations of the few series drawn by
+ * the spread, not of every series the app or the model has. A part of the
+ * run alone -- a chart without bands or mean, a number at the run's own
+ * curve, a scene of the run or set against a run kept, a profile -- reads
+ * no realisation, and its series are not kept: on an assessment the
+ * compartments of a scene of the run were most of what a sample held.
+ *
+ * An app that samples with nothing on it reading the sample keeps what all
+ * its results show, as the page's Chart draws the sample too: an empty list
+ * would be read as every series of the model.
  */
 export function appOutputBlocks(raw) {
 	const app = readApp(raw);
+	const reading = blocksShown(raw, app, readsSpread);
+	return reading.length ? reading : blocksShown(raw, app, () => true);
+}
+
+/** The blocks the results of an app that pass `which` show: their series, and a scene's shapes'. */
+function blocksShown(raw, app, which) {
 	const out = new Set();
 	let scenes = null;
 	for (const { component: c } of allComponents(app)) {
-		if (!OUTPUT_TYPES.has(c.type)) continue;
+		if (!OUTPUT_TYPES.has(c.type) || !which(c)) continue;
 		for (const s of c.series ?? []) out.add(s.block);
 		if (c.type !== 'scene') continue;
 		// A Scene part shows what the shapes of its scene show.
@@ -780,13 +971,18 @@ export function appOutputBlocks(raw) {
 }
 
 /**
- * Whether anything on an app reads a sample: a chart's bands, a percentile, a
- * scene coloured by the spread, a button that samples.
+ * Whether a part of an app reads its sample: a chart's bands or the
+ * realisations' mean, a number or a bar at a statistic of them, a scene
+ * coloured by the spread.
  */
+export function readsSpread(c) {
+	return (c.type === 'chart' && (c.spread === 'bands' || !!c.mean))
+		|| ((CURVE_TYPES.has(c.type) || c.type === 'scene') && c.curve !== 'run');
+}
+
+/** Whether anything on an app reads a sample (`readsSpread`), or is a button that samples. */
 export function usesSpread(app) {
-	return allComponents(app).some(({ component: c }) => (c.type === 'chart' && c.spread === 'bands')
-		|| ((CURVE_TYPES.has(c.type) || c.type === 'scene') && c.curve !== 'run')
-		|| (c.type === 'button' && c.action === 'sample'));
+	return allComponents(app).some(({ component: c }) => readsSpread(c) || (c.type === 'button' && c.action === 'sample'));
 }
 
 // --- a first app ------------------------------------------------------------------------

@@ -203,7 +203,8 @@ export class ProfileView {
 			this.readingOf = null;
 			return;
 		}
-		const asked = state.nuclide ?? (cfg.nuclide || null);
+		// One the part names; else all of them together, where there are several.
+		const asked = state.nuclide ?? (cfg.nuclide || ALL_NUCLIDES);
 		let next = null;
 		if (cfg.chain) {
 			const got = r.profile?.(cfg.chain, asked, cfg.user) ?? { error: 'This run cannot be read by place.' };
@@ -220,7 +221,10 @@ export class ProfileView {
 		else if (!this.waiting || this.readingOf !== of) this.reading = null;
 		this.readingOf = this.reading ? of : null;
 		if (!this.reading) return;
-		if (!Number.isInteger(state.k) || state.k < 0 || state.k >= times) state.k = nearestTime(r.t, cfg.at);
+		// At the time the part names, or the end of the run, as a page's Time slider opens.
+		if (!Number.isInteger(state.k) || state.k < 0 || state.k >= times) {
+			state.k = cfg.at == null || !Number.isFinite(cfg.at) ? times - 1 : nearestTime(r.t, cfg.at);
+		}
 	}
 
 	/** Which picture is drawn: a map of a reading that has layers where a map is asked for, and otherwise a curve. */

@@ -209,6 +209,11 @@ export function readShape(v) {
 	if (v.hollow === true) out.hollow = true;
 	const series = readSeries(v.series);
 	if (series.length) out.series = series;
+	// More than a shape shows, in a file written by hand or by another tool:
+	// the first so many are shown, and the designer says how many were listed
+	// (`shapeProblems`). Not a field of the shape, so it is never written back.
+	const listed = Array.isArray(v.series) ? v.series.length : 0;
+	if (listed > MAX_SERIES) Object.defineProperty(out, 'listed', { value: listed, enumerable: false });
 	return out;
 }
 

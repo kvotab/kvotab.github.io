@@ -1298,6 +1298,8 @@ def case_apps():
                 {'block': 7}, {'index': {'Object': 'Lake'}}, 'not a series', 7, None]},
             {'id': 's2', 'form': 'cylinder', 'at': [5, 0, 0], 'radius': 1, 'height': 2, 'series': 'not a list'},
             {'id': 's3', 'form': 'ring', 'at': [9, 0, 0], 'radius': 2, 'inner': 1, 'height': 1},
+            # A sub-system by its path, for all it holds: it follows the sub-system's rename.
+            {'id': 's4', 'form': 'box', 'at': [12, 0, 0], 'size': [1, 1, 1], 'series': [{'block': 'Sub'}, {'block': 'Sub', 'index': {'Radionuclides': 'Tc-99'}}]},
             'not a shape', None]},
         {'name': 'Bare'}, {'name': 'Unlisted', 'shapes': 'not a list'}, 'not a scene', None,
     ]
