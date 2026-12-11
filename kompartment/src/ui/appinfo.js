@@ -666,15 +666,15 @@ export function appTopic(key) {
 					'An arrow to a shape hidden from the view is not drawn: the strip says how many. A cut, or the '
 					+ 'scene seen from another side, shows them.',
 					'Arrows are as large as the shapes on the picture make room for, every one alike, so that a width '
-					+ 'still says how much. Where the shapes are too small to carry one, they are left out and the strip '
-					+ 'says so: a cut, or heights drawn longer, brings them back.',
+					+ 'still says how much. An arrow whose shapes are too small to carry one is left out, arrow by arrow, '
+					+ 'and the strip says how many: a cut, or heights drawn longer, brings them back.',
 				],
 			}, {
 				heading: 'Drawn',
 				choices: [
 					['Every one', 'all the arrows there are.'],
-					['The largest so many', 'only those that carry most, by the most each carries over the run — the same '
-						+ 'ones at every time. The strip says how many of how many are drawn.'],
+					['The largest so many', 'only those that carry most, of those the picture has room for, by the most each '
+						+ 'carries over the run — the same ones at every time. The strip says how many of how many are drawn.'],
 				],
 			}],
 			more: 'Arrows between the shapes',

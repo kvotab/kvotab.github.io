@@ -26,7 +26,7 @@ import { viewport, seenOnPicture, shapeAt, footOf, placeLabels, paintScene, MAX_
 import { SvgCanvas } from '../src/ui/svgcanvas.js';
 import {
 	placeRoutes, arrowFit, largestRoutes, arrowsAt, keptClear, arrowOutline, arrowLine, shortLength, headOf,
-	ARROW_THICK, ARROW_FLOOR, FULL_SHAPE, LEAST_FIT,
+	chooseRoutes, routeSize, arrowTally, ARROW_THICK, ARROW_FLOOR, FULL_SHAPE, LEAST_FIT, LEAST_SHAPE,
 } from '../src/ui/scenearrows.js';
 import { SceneView, pictureLabel } from '../src/ui/sceneview.js';
 import { run } from '../src/sim/runner.js';
@@ -193,11 +193,11 @@ test('the largest so many arrows, by the most each carries at any time either wa
 });
 
 /** A Scene part's view as a page has it once shown a run, without the page: `shapes` with `routes` read for them. */
-function viewOf(shapes, { routes = [], routesAll = routes.length, view = 'plan', cut = null, stretch = 1, arrows = 'net' } = {}) {
+function viewOf(shapes, { routes = [], most = 0, view = 'plan', cut = null, stretch = 1, arrows = 'net' } = {}) {
 	const t = Float64Array.from([0, 10, 100]);
 	const outputs = shapes.map((s) => ({ block: s.series?.[0]?.block ?? s.id, nuclide: null, dims: [], index: [], unit: 'Bq', label: s.id }));
 	const cfg = {
-		shapes, view, cut, per: 'amount', scale: 'log6', nuclide: null, at: null, labels: false, key: true, arrows, stretch,
+		shapes, view, cut, per: 'amount', scale: 'log6', nuclide: null, at: null, labels: false, key: true, arrows, arrowsMost: most, stretch,
 		shows: 'time', times: [], curve: 'run', limit: null, sample: null, against: 'none', beside: [], user: 'c1',
 		results: { t, outputs, column: () => Float64Array.from([1, 2, 3]) }, timeUnit: 'year', name: 'Scene', clock: null,
 	};
@@ -205,7 +205,7 @@ function viewOf(shapes, { routes = [], routesAll = routes.length, view = 'plan',
 	Object.assign(view_, {
 		state: {}, cfg, items: sg.stretchedPicture(sg.pictureOf(shapes, view, cut), view, stretch), frame: sg.stretchedFrame(sg.frameOf(shapes, view), view, stretch),
 		values: null, times: 3, playing: false, timer: 0, hover: null, frameK: null, saving: '', told: '',
-		flows: null, shown: null, routes, routesAll, arrowsFit: 1, arrowScale: H.scaleFor(0), arrowPlaces: null, arrowsFor: '', drawnArrows: [], hidden: 0,
+		flows: null, shown: null, routes, arrowScale: H.scaleFor(0), arrowPlaces: null, arrowsFor: '', drawnArrows: [], arrowTally: null,
 		hoverArrow: null, mode: 'time', peaks: null, whenScale: H.timeScaleFor(null), steps: [], panels: [], hoverK: null,
 		places: null, placedFor: '', readout: { textContent: '' }, scale: H.scaleFor(3), kept: null,
 		wordsOf: (shape) => ({ name: pictureLabel(shape), valued: !!shape.series?.length }),
@@ -213,50 +213,110 @@ function viewOf(shapes, { routes = [], routesAll = routes.length, view = 'plan',
 	return view_;
 }
 
-test('a Scene part leaves out arrows its shapes cannot carry and says so, says how many of how many it draws, and keys them at their size', () => {
+/** Each route with a series of its own, the i-th carrying i + 1 at the second time: the later, the larger. */
+const withSeries = (rs) => rs.map((x, i) => ({ ...x, series: Float64Array.from([0, i + 1, 1]) }));
+
+test('a Scene part leaves out the arrows its shapes cannot carry and says so, says how many of how many it draws, and keys them at their size', () => {
 	const { shapes, routes } = caissons(4);
-	const series = (rs) => rs.map((x, i) => ({ ...x, series: Float64Array.from([0, i + 1, 1]) }));
-	// The plan of the caissons in a picture this small: walls of a pixel or two.
-	const small = viewOf(shapes, { routes: series(routes) });
+	// The plan of the caissons in a picture this small: walls of a pixel or two, and every arrow has one at an end.
+	const small = viewOf(shapes, { routes: withSeries(routes) });
 	const port = viewport(small.frame, 320, 160);
 	const lay = small.arrowsPlaced('320x160', () => seenOnPicture(small.items, port), [0, 0, 320, 160], false);
-	assert(lay.fit === 0 && lay.size === 0 && small.arrowsFit === 0, `${lay.fit}`);
+	const told = arrowTally(lay);
+	assert(lay.fit === 0 && lay.size === 0 && json(told) === json({ total: routes.length, drawn: 0, small: routes.length, hidden: 0, cut: 0 }), json(told));
 	small.values = new Map([['s0', Float64Array.from([1, 2, 3])]]);
+	small.arrowTally = told;
 	small.say();
 	assert(small.readout.textContent === 'The arrows are left out: the shapes are too small on this picture to carry them.', small.readout.textContent);
-	// And said as soon as a painting finds it, which in three dimensions is only once the picture stands still: what the
+	assert(small.fittedKey({ arrows: { width: 9 } }, lay).arrows === null, 'a key to arrows not drawn');
+	// Said as soon as a painting finds it, which in three dimensions is only once the picture stands still: what the
 	// sentence turns on changes, and the strip is spoken again.
-	const fresh = viewOf(shapes, { routes: series(routes) });
+	const fresh = viewOf(shapes, { routes: withSeries(routes) });
 	const before = fresh.arrowsState();
-	fresh.arrowsPlaced('320x160', () => seenOnPicture(fresh.items, port), [0, 0, 320, 160], false);
+	fresh.arrowTally = told;
 	assert(fresh.arrowsState() !== before && viewOf(shapes).arrowsState() === viewOf(shapes, { routes: [] }).arrowsState());
-	const code = readFileSync(new URL('../src/ui/sceneview.js', import.meta.url), 'utf8');
+	const code = src('../src/ui/sceneview.js');
 	assert(/\tpaint\(\) \{\n(?:\t\t[^\n]*\n)*?\t\tconst said = this\.arrowsState\(\);\n/.test(code)
 		&& /\} else if \(said !== this\.arrowsState\(\)\) this\.say\(\);\n\t\}/.test(code), 'the strip is not spoken again when painting finds the arrows left out');
-	assert(small.fittedKey({ arrows: { width: 9 } }, lay).arrows === null, 'a key to arrows not drawn');
 	// Large on the screen: drawn at a size, the key at it too.
 	const large = viewOf(shapes.slice(0, 1).concat({ id: 'z', form: 'box', at: [200, 0, 0], size: [100, 100, 1], series: [{ block: 'Z' }] }),
-		{ routes: series([{ key: 's0>z', a: 's0', b: 'z' }]) });
+		{ routes: withSeries([{ key: 's0>z', a: 's0', b: 'z' }]) });
 	const portL = viewport(large.frame, 900, 500);
 	const layL = large.arrowsPlaced('900x500', () => seenOnPicture(large.items, portL), [0, 0, 900, 500], false);
 	assert(layL.fit > 0 && layL.size === 1 && large.fittedKey({ arrows: { width: 9 } }, layL).arrows.fit === layL.fit, `${layL.fit}`);
-	// The largest of more: how many of how many, and those hidden among them.
-	const cut = viewOf(shapes, { routes: series(routes).slice(0, 20), routesAll: routes.length });
-	cut.values = small.values;
-	cut.say();
-	assert(cut.readout.textContent === `The 20 largest of ${routes.length} arrows are drawn.`, cut.readout.textContent);
-	cut.hidden = 3;
-	cut.say();
-	assert(cut.readout.textContent === `The 20 largest of ${routes.length} arrows are drawn, but for 3 with a shape at one end hidden from this view.`, cut.readout.textContent);
-	// All of them, some hidden: the sentence it always said.
-	const all = viewOf(shapes, { routes: series(routes) });
-	all.values = small.values;
-	all.hidden = 2;
-	all.say();
-	assert(all.readout.textContent === '2 arrows are not drawn: a shape at one end is hidden from this view.', all.readout.textContent);
-	// The part keeps the largest where it is told to, by its setting.
-	const view = src('../src/ui/sceneview.js');
-	assert(/this\.routes = largestRoutes\(all, cfg\.arrowsMost \?\? 0\);/.test(view) && /arrowsMost: c\.arrows_most \?\? 0,/.test(src('../src/ui/appwidgets.js')));
+	// How it is said, every way the arrows can come out: the two sentences a picture says most as they always were.
+	const say = (o) => {
+		const v = viewOf(shapes);
+		v.values = small.values;
+		v.arrowTally = {
+			total: 815, drawn: 815, small: 0, hidden: 0, cut: 0, ...o,
+		};
+		v.say();
+		return v.readout.textContent;
+	};
+	assert(say({}) === '' && say({ drawn: 50, cut: 765 }) === 'The 50 largest of 815 arrows are drawn.');
+	assert(say({ drawn: 813, hidden: 2 }) === '2 arrows are not drawn: a shape at one end is hidden from this view.');
+	assert(say({ drawn: 814, hidden: 1 }) === '1 arrow is not drawn: a shape at one end is hidden from this view.');
+	assert(say({ drawn: 0, small: 815 }) === 'The arrows are left out: the shapes are too small on this picture to carry them.');
+	assert(say({ drawn: 500, small: 312, hidden: 3 }) === '500 of 815 arrows are drawn (312 with shapes too small here, 3 with a shape hidden from view).');
+	assert(say({ drawn: 50, small: 312, hidden: 1, cut: 452 })
+		=== 'The 50 largest of 815 arrows are drawn (312 with shapes too small here, 1 with a shape hidden from view).');
+	assert(say({ drawn: 0, small: 1, hidden: 814 }) === 'No arrow is drawn (1 with a shape too small here, 814 with a shape hidden from view).');
+	assert(say({ total: 1500, drawn: 1000, small: 500 }) === '1,000 of 1,500 arrows are drawn (500 with shapes too small here).');
+	assert(say({ total: 41, drawn: 1, small: 40 }) === '1 of 41 arrows is drawn (40 with shapes too small here).');
+	// Short enough for a part half a page wide, as the trial's section had it.
+	assert(say({ drawn: 50, small: 156, hidden: 450, cut: 159 }).length <= 110);
+	assert(say({ drawn: 0, hidden: 815 }) === '815 arrows are not drawn: a shape at one end is hidden from this view.');
+	// The part draws the largest where it is told to, by its setting -- of those the picture can carry.
+	assert(/const chosen = chooseRoutes\(this\.routes, byId, this\.cfg\.arrowsMost \?\? 0\);/.test(code) && /arrowsMost: c\.arrows_most \?\? 0,/.test(src('../src/ui/appwidgets.js')));
+});
+
+test('arrows are drawn arrow by arrow: those whose shapes have room on the picture, all at the size those make room for, and of them the largest so many; the rest counted, too small or hidden', () => {
+	const part = (w, h = w) => ({ box: [0, 0, w, h] });
+	const parts = new Map([['big', part(120)], ['mid', part(40)], ['tiny', part(4)], ['wall', part(2, 200)]]);
+	const r = (key, a, b, peak) => ({ key, a, b, series: Float64Array.from([0, peak]) });
+	const routes = [
+		r('big>mid', 'big', 'mid', 5), r('big>tiny', 'big', 'tiny', 50), r('mid>', 'mid', null, 3), r('tiny>', 'tiny', null, 9),
+		r('big>gone', 'big', 'gone', 7), r('wall>big', 'wall', 'big', 1),
+	];
+	// Each by the smaller of its shapes: a wall 2 by 200 is 20 across, room enough; one of 4 is not; one not seen is hidden.
+	assert(routeSize(routes[0], parts) === 40 && routeSize(routes[2], parts) === 40 && routeSize(routes[1], parts) === 4
+		&& routeSize(routes[4], parts) === null && routeSize(routes[5], parts) === 20);
+	assert(LEAST_SHAPE === LEAST_FIT * FULL_SHAPE && LEAST_SHAPE > 4 && LEAST_SHAPE < 20);
+	const every = chooseRoutes(routes, parts);
+	assert(json(every.routes.map((x) => x.key)) === json(['big>mid', 'mid>', 'wall>big']) && every.small === 2 && every.hidden === 1 && every.cut === 0,
+		json(every));
+	// All at the size the shapes those join make room for: the median of the wall, mid and big against the full size.
+	assert(every.fit === 40 / FULL_SHAPE && every.fit === arrowFit(every.routes, parts), String(every.fit));
+	// The largest two of those that can be drawn -- not the largest of all, which joins a shape too small.
+	const two = chooseRoutes(routes, parts, 2);
+	assert(json(two.routes.map((x) => x.key)) === json(['big>mid', 'mid>']) && two.cut === 1 && two.small === 2 && two.hidden === 1, json(two));
+	// None with room: left out, at nought; none seen: hidden, at the full size.
+	assert(chooseRoutes([routes[1], routes[3]], parts).fit === 0 && chooseRoutes([routes[4]], parts).fit === 1 && chooseRoutes([routes[4]], parts).hidden === 1);
+
+	// On a picture: a caisson whose walls are too small here to carry an arrow, and the rock beside it, which is not.
+	const { shapes, routes: inside } = caissons(1);
+	const rock = { id: 'rock', form: 'box', at: [40, 8, 0], size: [20, 16, 1], series: [{ block: 'Rock' }] };
+	const all = withSeries([...inside, { key: 's0>rock', a: 's0', b: 'rock' }]);
+	const view = viewOf([...shapes, rock], { routes: all });
+	const port = viewport(view.frame, 450, 250);
+	const lay = view.arrowsPlaced('450x250', () => seenOnPicture(view.items, port), [0, 0, 450, 250], false);
+	const told = arrowTally(lay);
+	assert(json(told) === json({ total: all.length, drawn: 1, small: inside.length, hidden: 0, cut: 0 }) && lay.fit === 1, `${json(told)} ${lay.fit}`);
+	// What is drawn is what was chosen: the caisson to the rock, and no arrow to a wall -- at the second time, on widths
+	// up to the most any carries.
+	view.state.k = 1;
+	view.arrowScale = H.scaleFor(all.length);
+	const drawn = view.arrowsNow(lay, true);
+	assert(json(drawn.map((d) => d.key)) === '["s0>rock"]', json(drawn.map((d) => d.key)));
+	view.values = new Map([['s0', Float64Array.from([1, 2, 3])]]);
+	view.arrowTally = told;
+	view.say();
+	assert(view.readout.textContent === `1 of ${all.length} arrows is drawn (${inside.length} with shapes too small here).`, view.readout.textContent);
+	// Larger, the walls have room too, and every arrow is drawn.
+	const portL = viewport(view.frame, 1800, 1000);
+	const layL = view.arrowsPlaced('1800x1000', () => seenOnPicture(view.items, portL), [0, 0, 1800, 1000], false);
+	assert(arrowTally(layL).drawn === all.length && arrowTally(layL).small === 0, json(arrowTally(layL)));
 });
 
 test('a picture to keep places its arrows once for every frame and every picture of a strip, and leaves the screen’s as they were', () => {

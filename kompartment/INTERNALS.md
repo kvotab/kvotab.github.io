@@ -10240,19 +10240,28 @@ of a strip (`printPlaces`, `printWords`), which are one picture at other times.
 
 **As large as the shapes make room for.** Widths, heads and short arrows are
 in pixels, and on a picture of small shapes -- a caisson 45 by 22 pixels with
-walls 1.4 thick -- full-sized arrows bury them. `arrowFit` gives a picture's
-arrows a size, as a share of their full one: the median, over the shapes they
-join, of each one's size across, against `FULL_SHAPE` (80 px). Every arrow of a
-picture is drawn at it -- lengths, heads, the side an each-way pair is set by,
-what names keep clear of, the key's glyph -- so that a width still says how much
-against another; a shaft is never thinner than `ARROW_FLOOR`. Under
-`LEAST_FIT` (0.15) none is placed (`lay.fit` 0), the key to the arrows goes,
-and the strip says the shapes are too small to carry them -- as soon as a
-painting finds it (`arrowsState`, compared before and after `paint`), which in
-three dimensions is once the picture stands still. **Drawn** keeps
-the largest so many (`arrows_most`, `largestRoutes`), by the most each carries
-over the run so that the same ones are drawn at every time; the strip says how
-many of how many.
+walls 1.4 thick -- full-sized arrows bury them. Which arrows a picture draws is
+decided arrow by arrow (`chooseRoutes`): one whose shapes are each at least
+`LEAST_SHAPE` (12 px) across -- the square root of the box each is seen in, the
+smaller of its two (`routeSize`) -- is drawn; one with a shape smaller than
+that is left out and counted, and one with a shape hidden from the view is not
+drawn either. So a section of caissons in a vault draws the arrows between the
+caissons, the vault and the rock, and leaves out those between the small shapes
+inside, where a size for the whole picture, from the median of every shape the
+arrows join, had left out all of them for the many small ones. Those drawn are
+all of one size, as a share of their full one (`arrowFit`): the median, over
+the shapes they join, of each one's size across, against `FULL_SHAPE` (80 px) --
+lengths, heads, the side an each-way pair is set by, what names keep clear of,
+the key's glyph -- so that a width still says how much against another; a
+shaft is never thinner than `ARROW_FLOOR`. Where every arrow seen is too small
+(`lay.fit` 0) the key to the arrows goes. **Drawn** keeps the largest so many
+of those the picture can carry (`arrows_most`, `largestRoutes`), by the most
+each carries over the run, so that the same ones are drawn at every time. What
+a picture made of its arrows -- how many it draws, and how many are too small,
+hidden or not among the largest -- is set on its placing (`arrowTally`), and
+the strip says it as soon as a painting finds it (`arrowsState`, compared
+before and after `paint`), which in three dimensions is once the picture
+stands still.
 
 **Heights drawn longer.** `stretch` on a Scene part draws heights so many times
 as long as lengths across, on a picture whose up is the height. A flat one

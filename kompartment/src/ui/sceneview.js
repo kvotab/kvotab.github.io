@@ -79,7 +79,7 @@ import {
 	paintFrame, panelsOf, PANEL_HEAD,
 } from './scenepaint.js';
 import {
-	arrowRoutes, topOf, placeRoutes, arrowAt, arrowsAt, hiddenOf, keptClear, fluxUnit, arrowText, peakStep, arrowFit, largestRoutes,
+	arrowRoutes, topOf, placeRoutes, arrowAt, arrowsAt, arrowTally, keptClear, fluxUnit, arrowText, peakStep, chooseRoutes,
 } from './scenearrows.js';
 import {
 	SpacePicture, lookAt, lookText, pressOf, draggedLook, wheeledLook, keyedLook, pinchedLook, spaceTrouble,
@@ -229,10 +229,9 @@ export class SceneView {
 		this.arrowPlaces = null;
 		this.arrowsFor = '';
 		this.drawnArrows = [];
-		this.hidden = 0;
-		// How many arrows the reading has, before the part keeps only its largest; and the size they are drawn at.
-		this.routesAll = 0;
-		this.arrowsFit = 1;
+		// What the screen's picture made of its arrows (`arrowTally`): how many it
+		// draws, and why it draws no more -- too small, hidden, not the largest.
+		this.arrowTally = null;
 		this.hoverArrow = null;
 		/**
 		 * What the colours are of in time (`SCENE_SHOWS` in ../domain/apps.js):
@@ -886,7 +885,6 @@ export class SceneView {
 		this.flows = null;
 		this.shown = null;
 		this.routes = [];
-		this.routesAll = 0;
 		const mode = cfg?.arrows;
 		// A picture of when each shape holds the most has no time to draw what
 		// moves at; one of the spread, no run of what moves; one set against a
@@ -901,10 +899,9 @@ export class SceneView {
 			const data = this.flows?.data ?? (this.flows?.pending ? before : null);
 			if (data) {
 				this.shown = data;
-				const all = arrowRoutes(data, mode, cfg.shapes.map((s) => s.id));
-				this.routesAll = all.length;
-				// All of them, or only the largest so many, by the most each carries over the run.
-				this.routes = largestRoutes(all, cfg.arrowsMost ?? 0);
+				// Every arrow there is: which of them a picture draws is the picture's,
+				// by the room its shapes have on it (`chooseRoutes`, in `arrowsPlaced`).
+				this.routes = arrowRoutes(data, mode, cfg.shapes.map((s) => s.id));
 			}
 		}
 		this.arrowScale = scaleFor(topOf(this.routes), state.scale ?? cfg?.scale);
@@ -915,7 +912,7 @@ export class SceneView {
 	 * other arrows are placed again, and the same ones stay where they are.
 	 */
 	routesSaid() {
-		return `${this.cfg?.arrows ?? ''}|${this.routes.map((r) => r.key).join('\u0000')}`;
+		return `${this.cfg?.arrows ?? ''}|${this.cfg?.arrowsMost ?? 0}|${this.routes.map((r) => r.key).join('\u0000')}`;
 	}
 
 	/** What moves is counted in, per unit of the model's time: `Bq/year`. */
@@ -941,37 +938,36 @@ export class SceneView {
 	 * @param {number[]} bounds  where on it the scene is drawn, `[left, top, right, bottom]`
 	 */
 	arrowsPlaced(placed, partsOf, bounds, print) {
-		if (!this.routes.length) {
-			if (!print) this.arrowsFit = 1;
-			return null;
-		}
+		if (!this.routes.length) return null;
 		const said = `${placed}|${this.routesSaid()}`;
 		if (!print && this.arrowPlaces && this.arrowsFor === said) return this.arrowPlaces;
 		const kept = this.printPlaces;
 		if (print && kept && kept.said === said && kept.items === this.items) return kept.lay;
 		const parts = partsOf();
 		const byId = new Map(parts.map((p) => [p.shape.id, p]));
-		// As large as the shapes they join make room for, every arrow alike; none
-		// where the shapes are too small on the picture to carry one.
-		const fit = arrowFit(this.routes, byId);
+		// Arrow by arrow, those whose shapes are large enough here to carry one --
+		// or the largest so many of those -- every one as large as the shapes
+		// they join make room for, alike.
+		const chosen = chooseRoutes(this.routes, byId, this.cfg.arrowsMost ?? 0);
 		let lay;
-		if (fit === 0) {
-			lay = new Map();
-			lay.fit = 0;
-		} else {
+		if (!chosen.routes.length) lay = new Map();
+		else {
 			let box = null;
 			for (const p of parts) {
 				box = box ? [Math.min(box[0], p.box[0]), Math.min(box[1], p.box[1]), Math.max(box[2], p.box[2]), Math.max(box[3], p.box[3])] : [...p.box];
 			}
 			const centre = box ? [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2] : [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2];
-			lay = placeRoutes(this.routes, byId, {
-				centre, bounds, mode: this.cfg.arrows, seenAt: parts.seenAt ?? null, fit,
+			lay = placeRoutes(chosen.routes, byId, {
+				centre, bounds, mode: this.cfg.arrows, seenAt: parts.seenAt ?? null, fit: chosen.fit,
 			});
 		}
+		// Which are drawn (`arrowsNow`), and what that comes to, for the strip (`arrowTally`).
+		Object.assign(lay, {
+			fit: chosen.fit, routes: chosen.routes, total: this.routes.length, small: chosen.small, hidden: chosen.hidden, cut: chosen.cut,
+		});
 		if (!print) {
 			this.arrowPlaces = lay;
 			this.arrowsFor = said;
-			this.arrowsFit = fit;
 		} else this.printPlaces = { said, items: this.items, lay };
 		return lay;
 	}
@@ -987,19 +983,30 @@ export class SceneView {
 	}
 
 	/**
-	 * What the strip says of the arrows, where it is not all of them: that only
-	 * the largest are drawn, and that some cannot be, a shape at one end being
-	 * hidden from this view. Empty where every arrow is drawn.
+	 * What the strip says of the arrows, where the picture does not draw all of
+	 * them (`arrowTally`): how many it draws -- the largest so many, where the
+	 * part keeps only those -- and why not the others: their shapes too small
+	 * on the picture to carry one, or one of them hidden from the view. Empty
+	 * where every arrow is drawn, or none is placed yet.
 	 */
 	arrowsText() {
-		const n = this.routes.length;
-		const cut = this.routesAll > n ? this.routesAll : 0;
-		const hidden = this.hidden;
-		if (!cut) {
-			return hidden ? `${hidden} ${hidden === 1 ? 'arrow is' : 'arrows are'} not drawn: a shape at one end is hidden from this view.` : '';
-		}
-		return `The ${n.toLocaleString('en')} largest of ${cut.toLocaleString('en')} arrows are drawn`
-			+ (hidden ? `, but for ${hidden.toLocaleString('en')} with a shape at one end hidden from this view` : '') + '.';
+		const t = this.arrowTally;
+		if (!t || t.drawn >= t.total) return '';
+		const {
+			total, drawn, small, hidden, cut,
+		} = t;
+		// The two things a picture says most, in the words it always said them in.
+		if (!drawn && small && !hidden) return 'The arrows are left out: the shapes are too small on this picture to carry them.';
+		if (!small && !cut) return `${hidden} ${hidden === 1 ? 'arrow is' : 'arrows are'} not drawn: a shape at one end is hidden from this view.`;
+		const n = (v) => v.toLocaleString('en');
+		let lead = `${n(drawn)} of ${n(total)} arrows ${drawn === 1 ? 'is' : 'are'} drawn`;
+		if (!drawn) lead = 'No arrow is drawn';
+		else if (cut) lead = drawn === 1 ? `The largest of ${n(total)} arrows is drawn` : `The ${n(drawn)} largest of ${n(total)} arrows are drawn`;
+		// Short enough for the strip of a part half a page wide: the reasons in a word each.
+		const why = [];
+		if (small) why.push(`${n(small)} with ${small === 1 ? 'a shape' : 'shapes'} too small here`);
+		if (hidden) why.push(`${n(hidden)} with a shape hidden from view`);
+		return why.length ? `${lead} (${why.join(', ')}).` : `${lead}.`;
 	}
 
 	/**
@@ -1030,7 +1037,7 @@ export class SceneView {
 	 * own peak, on a picture of peaks -- the one pointed at marked on the screen's.
 	 */
 	arrowsNow(lay, print) {
-		return arrowsAt(this.routes, lay, this.mode === 'peak' ? (route) => peakStep(route.series) : this.k,
+		return arrowsAt(lay?.routes ?? this.routes, lay, this.mode === 'peak' ? (route) => peakStep(route.series) : this.k,
 			this.arrowScale, print ? null : this.hoverArrow);
 	}
 
@@ -1135,11 +1142,8 @@ export class SceneView {
 		else if (this.unkept) text = this.unkeptText();
 		else if (this.keptNote) text = this.keptNote;
 		else if (this.scale.empty) text = this.kept ? `No difference from ${this.kept.said}.` : 'Nothing above zero to show.';
-		else if (this.routes.length && this.arrowsFit === 0) {
-			text = 'The arrows are left out: the shapes are too small on this picture to carry them.';
-		} else if (this.hidden || this.routesAll > this.routes.length) {
-			text = this.arrowsText();
-		} else if (this.spreadOf()) {
+		else if (this.arrowsText()) text = this.arrowsText();
+		else if (this.spreadOf()) {
 			// What the colours are of, which nothing else on the screen says in full.
 			const said = this.spreadText();
 			const why = this.failedNote();
@@ -1393,7 +1397,7 @@ export class SceneView {
 		if (this.mode === 'times') {
 			this.port = null;
 			this.drawnArrows = [];
-			this.hidden = this.paintStrip(ctx, w, h, { ratio: window.devicePixelRatio || 1 });
+			this.arrowTally = this.paintStrip(ctx, w, h, { ratio: window.devicePixelRatio || 1 });
 		} else if (this.spatial()) {
 			this.port = null;
 			this.paintSpace(ctx, w, h, { ratio: window.devicePixelRatio || 1 });
@@ -1401,7 +1405,7 @@ export class SceneView {
 			const m = this.model(ctx, w, h);
 			this.port = m.port;
 			this.drawnArrows = m.arrows;
-			this.hidden = m.hidden;
+			this.arrowTally = m.tally;
 			paintScene(ctx, w, h, m);
 		}
 		this.canvas.setAttribute('aria-label', this.caption());
@@ -1413,9 +1417,9 @@ export class SceneView {
 		} else if (said !== this.arrowsState()) this.say();
 	}
 
-	/** What the strip's sentence about the arrows turns on: how many are hidden from the view, and whether all are left out. */
+	/** What the strip's sentence about the arrows turns on: how many are drawn, and why no more (`arrowTally`). */
 	arrowsState() {
-		return `${this.hidden}|${this.routes.length > 0 && this.arrowsFit === 0}`;
+		return JSON.stringify(this.arrowTally);
 	}
 
 	/**
@@ -1468,11 +1472,11 @@ export class SceneView {
 		const arrows = this.arrowsNow(lay, print);
 		if (!print) {
 			this.drawnArrows = arrows;
-			// While it is turned the arrows are left off, and nothing is said of the ones that cannot be drawn.
-			this.hidden = still ? hiddenOf(lay) : this.hidden;
+			// While it is turned the arrows are left off, and what was said of them stands.
+			if (still) this.arrowTally = arrowTally(lay);
 		}
-		// What a strip of several says of the arrows it cannot draw: one picture's, as they all are seen from one place.
-		this.paintedHidden = still ? hiddenOf(lay) : 0;
+		// What a strip of several says of its arrows: one picture's, as they all are seen from one place.
+		this.paintedTally = still ? arrowTally(lay) : null;
 		paintOver(ctx, w, h, {
 			items: cfg.shapes.map((shape) => ({ shape })), port: camera, colours: c, look, places, arrows,
 			bar: !bare, axes: space.axes(), key, arrowKey: draft.arrowKey, foot: this.fittedKey(foot, lay),
@@ -1490,8 +1494,8 @@ export class SceneView {
 	 * is kept, for what the pointer is on.
 	 *
 	 * @param {{print?: boolean, ratio?: number}} [opts]  as `paintSpace` takes them
-	 * @returns {number} how many arrows cannot be drawn, a shape at one end
-	 *   hidden from the view
+	 * @returns {object|null} what the pictures made of their arrows
+	 *   (`arrowTally`), placed once for them all
 	 */
 	paintStrip(ctx, w, h, { print = false, ratio = 1 } = {}) {
 		const { cfg, space } = this;
@@ -1514,7 +1518,7 @@ export class SceneView {
 		const panels = panelsOf(this.steps.length, aspect, w, h, { head, foot: footOf(ctx, w, draft).height });
 		const port = portOf(panels[0]);
 		const foot = footOf(ctx, w, { ...draft, port });
-		let hidden = 0;
+		let tally = null;
 		panels.forEach((p, i) => {
 			const k = this.steps[i];
 			ctx.save();
@@ -1526,12 +1530,12 @@ export class SceneView {
 					this.paintSpace(ctx, p.w, p.h, {
 						print: true, ratio, bare: true, caption: this.timeText(k),
 					});
-					hidden = this.paintedHidden;
+					tally = this.paintedTally;
 					if (!print) this.panels.push({ ...p, k, port: null, arrows: [] });
 				} else {
 					const m = this.model(ctx, p.w, p.h, { print, bare: true, caption: this.timeText(k) });
 					paintScene(ctx, p.w, p.h, m);
-					hidden = m.hidden;
+					tally = m.tally;
 					if (!print) this.panels.push({ ...p, k, port: m.port, arrows: m.arrows });
 				}
 			} finally {
@@ -1546,7 +1550,7 @@ export class SceneView {
 			colours: c, view: cfg.view, port, foot: this.fittedKey(foot, laid), bar: true, axes: spatial ? space.axes() : undefined, key, arrowKey,
 			caption: print ? this.caption() : '',
 		});
-		return hidden;
+		return tally;
 	}
 
 	/**
@@ -1645,7 +1649,7 @@ export class SceneView {
 			map: map ? { image: map.image, box: cfg.map.box, room: [0, head, w, h - foot.height] } : null,
 			selected: !print && this.hover ? new Set([this.hover]) : null,
 			arrows: this.arrowsNow(lay, print),
-			hidden: hiddenOf(lay),
+			tally: arrowTally(lay),
 			bar: !bare,
 			view: cfg.view,
 			key,

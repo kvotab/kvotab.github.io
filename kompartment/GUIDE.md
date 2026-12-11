@@ -9481,16 +9481,21 @@ wide as what it carries:
 - **How large.** Arrows are drawn as large as the shapes on the picture make
   room for: at their full size where the shapes they join are about eighty
   pixels across, smaller on smaller ones — every arrow of a picture alike, so
-  that a width still says how much one carries against another. Where the
-  shapes are too small to carry an arrow at all, the arrows are left out and
-  the strip says *The arrows are left out: the shapes are too small on this
-  picture to carry them*; a cut, a larger part, or [heights drawn
-  longer](#heights-drawn-longer) brings them back.
-- **Drawn.** *Every one*, or only *the largest* 10, 20, 50, 100 or 200 — by the
-  most each carries at any time of the run, so that the same arrows are drawn
-  at every time. A scene of hundreds of shapes has hundreds of arrows, and
-  those that carry most are what is looked for. The strip says how many of how
-  many are drawn.
+  that a width still says how much one carries against another. An arrow whose
+  shapes are too small on the picture to carry one, under about twelve pixels
+  across, is left out, arrow by arrow: a section of caissons in a vault draws
+  the arrows between the caissons, the vault and the rock, and leaves out those
+  between the small shapes inside. The strip says how many are drawn and why
+  not the others — *500 of 815 arrows are drawn (312 with shapes too small
+  here, 3 with a shape hidden from view)* — or, where none can be, *The arrows
+  are left out: the shapes are too small on this picture to carry them*. A cut,
+  a larger part, or [heights drawn longer](#heights-drawn-longer) brings them
+  back.
+- **Drawn.** *Every one*, or only *the largest* 10, 20, 50, 100 or 200 of those
+  the picture has room for — by the most each carries at any time of the run,
+  so that the same arrows are drawn at every time. A scene of hundreds of
+  shapes has hundreds of arrows, and those that carry most are what is looked
+  for. The strip says how many of how many are drawn.
 
 ### At several times, and at the peak
 

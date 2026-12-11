@@ -371,9 +371,10 @@ test('a strip of the scene at several times: a picture of each time named, side 
 	const view = site('times', [10, 1000, 999]);
 	const c = view.colours;
 	const svg = new SvgCanvas(800, 600);
-	const hidden = view.paintStrip(svg, 800, 600, { print: true });
+	// What its pictures made of their arrows: none, of a part that draws none.
+	const tally = view.paintStrip(svg, 800, 600, { print: true });
 	const out = svg.toSVG({ background: c.surface, title: view.caption() });
-	assert(hidden === 0 && !/NaN|undefined|Infinity/.test(out), 'the strip has a number that is none');
+	assert(tally === null && !/NaN|undefined|Infinity/.test(out), 'the strip has a number that is none');
 	assert(!/Gradient|clip-path|opacity/.test(out), 'the strip uses what a report’s reader may not draw');
 	const words = texts(out);
 	// The time of each picture once, in the order named; the line over them all, the directions, the bar and the key once.

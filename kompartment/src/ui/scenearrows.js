@@ -8,8 +8,10 @@
  * or one each way, and the same for what leaves the scene or enters it. That
  * is the run's, and does not change as the time moves. **Where each goes**
  * (`placeRoutes`): that is the picture's, and is kept while the picture
- * stands. **How wide each is now** (`widthOf`, `arrowsAt`), and **what is said
- * of it** (`arrowText`).
+ * stands, as is **which of them it draws** (`chooseRoutes`): those whose
+ * shapes are large enough on it to carry one, or the largest so many of those.
+ * **How wide each is now** (`widthOf`, `arrowsAt`), and **what is said of it**
+ * (`arrowText`).
  *
  * **Where an arrow goes.** Shapes that meet along the straight line between
  * where each is seen are joined by a short arrow across where they meet,
@@ -58,8 +60,15 @@ const KEY_GLYPH = 64;
  */
 export const FULL_SHAPE = 80;
 
-/** The least share of their full size a picture's arrows are drawn at: under it they are left out (`arrowFit`). */
+/** The least share of their full size a picture's arrows are drawn at (`arrowFit`). */
 export const LEAST_FIT = 0.15;
+
+/**
+ * How large, in pixels across, each shape an arrow joins has to be on a
+ * picture for the arrow to be drawn there (`chooseRoutes`): one at the least
+ * size the arrows are drawn at, `LEAST_FIT` of `FULL_SHAPE`.
+ */
+export const LEAST_SHAPE = LEAST_FIT * FULL_SHAPE;
 
 /** The thinnest a shaft is drawn, at any size of the arrows. */
 export const ARROW_FLOOR = 0.75;
@@ -68,9 +77,9 @@ export const ARROW_FLOOR = 0.75;
  * The size a picture's arrows are drawn at, as a share of their full size:
  * from how large the shapes they join are on it -- the median of each one's
  * size across, the square root of the box it is seen in -- against
- * `FULL_SHAPE`. Nought where that is under `LEAST_FIT`: the shapes are too
- * small on the picture to carry an arrow, and none is drawn. One where no
- * shape an arrow joins is seen.
+ * `FULL_SHAPE`. Nought where that is under `LEAST_FIT`, which for the arrows
+ * `chooseRoutes` keeps it never is. One where no shape an arrow joins is
+ * seen.
  *
  * @param {object[]} routes  `arrowRoutes`
  * @param {Map<string, {box: number[]}>} parts  what the picture shows of
@@ -94,6 +103,62 @@ export function arrowFit(routes, parts) {
 	sizes.sort((x, y) => x - y);
 	const fit = Math.min(1, sizes[Math.floor(sizes.length / 2)] / FULL_SHAPE);
 	return fit < LEAST_FIT ? 0 : fit;
+}
+
+/**
+ * How large an arrow's shapes are on a picture, in pixels across: the smaller
+ * of the two it joins -- the one, for what leaves the scene or enters it --
+ * each the square root of the box it is seen in. Null where a shape at an end
+ * is not seen: hidden from the view, which is said apart from too small.
+ *
+ * @param {{a: string|null, b: string|null}} route
+ * @param {Map<string, {box: number[]}>} parts  as `arrowFit` takes them
+ */
+export function routeSize(route, parts) {
+	let least = Infinity;
+	for (const id of [route.a, route.b]) {
+		if (id == null) continue;
+		const box = parts.get(id)?.box;
+		if (!box) return null;
+		const w = box[2] - box[0];
+		const h = box[3] - box[1];
+		least = Math.min(least, w > 0 && h > 0 ? Math.sqrt(w * h) : 0);
+	}
+	return least === Infinity ? null : least;
+}
+
+/**
+ * Which of a picture's arrows it draws, decided arrow by arrow: each whose
+ * shapes are large enough on it to carry one, at least `LEAST_SHAPE` across
+ * (`routeSize`) -- or of those the largest `most` -- and the size they are all
+ * drawn at, from the shapes those join (`arrowFit`), every one alike so that
+ * a width still says how much one carries against another. An arrow with a
+ * shape at an end hidden from the view is not drawn either. A section of
+ * caissons in a vault draws the arrows between the caissons, the vault and
+ * the rock, and leaves out those between the small shapes inside, rather than
+ * leaving out all of them for the many small ones.
+ *
+ * @param {object[]} routes  `arrowRoutes`
+ * @param {Map<string, {box: number[]}>} parts  as `arrowFit` takes them
+ * @param {number} [most]  the largest so many, as `largestRoutes`; nought for all
+ * @returns {{routes: object[], fit: number, small: number, hidden: number, cut: number}}
+ *   `routes` those to draw, at `fit` of their full size -- nought where every
+ *   arrow seen is too small -- and how many are not: too `small` on the
+ *   picture, `hidden` from the view, `cut` as smaller than the largest so many
+ */
+export function chooseRoutes(routes, parts, most = 0) {
+	const fitting = [];
+	let small = 0;
+	let hidden = 0;
+	for (const r of routes) {
+		const size = routeSize(r, parts);
+		if (size == null) hidden++;
+		else if (size < LEAST_SHAPE) small++;
+		else fitting.push(r);
+	}
+	const chosen = largestRoutes(fitting, most);
+	const fit = chosen.length ? arrowFit(chosen, parts) : (small ? 0 : 1);
+	return { routes: chosen, fit, small, hidden, cut: fitting.length - chosen.length };
 }
 
 /**
@@ -798,11 +863,35 @@ export function arrowsAt(routes, lay, k, scale, marked = null) {
 	return out;
 }
 
-/** How many arrows cannot be drawn on a picture (`placeRoutes`): a shape at one end is hidden there. */
+/**
+ * How many arrows cannot be drawn on a picture (`placeRoutes`): a shape at one
+ * end is hidden there -- those `chooseRoutes` set aside, and those placing
+ * found no way for.
+ */
 export function hiddenOf(lay) {
-	let n = 0;
-	if (lay) for (const place of lay.values()) if (!place) n++;
-	return n;
+	return arrowTally(lay)?.hidden ?? 0;
+}
+
+/**
+ * What a picture's arrows come to, as placed: how many there are, how many
+ * are drawn, and why the others are not -- a shape at an end too small on the
+ * picture to carry one, one hidden from the view, or not among the largest so
+ * many (`chooseRoutes`, set on the placing as `total`, `small`, `hidden` and
+ * `cut`). What the strip says of them. Null where none is placed.
+ *
+ * @returns {{total: number, drawn: number, small: number, hidden: number, cut: number}|null}
+ */
+export function arrowTally(lay) {
+	if (!lay) return null;
+	let drawn = 0;
+	let unplaced = 0;
+	for (const place of lay.values()) {
+		if (place) drawn++;
+		else unplaced++;
+	}
+	return {
+		total: lay.total ?? lay.size, drawn, small: lay.small ?? 0, hidden: (lay.hidden ?? 0) + unplaced, cut: lay.cut ?? 0,
+	};
 }
 
 /**
