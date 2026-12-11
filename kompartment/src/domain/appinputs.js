@@ -509,13 +509,44 @@ function summedOutput(path, part) {
 /**
  * Whether a list of series to keep names a sub-system rather than a block --
  * a shape standing for all the sub-system holds -- which a sample keeps as
- * sums of what is inside (`heldSums`). Only the browser makes them: an engine
- * keeps the blocks it is asked for, and of a path, nothing.
+ * sums of what is inside (`heldSums`), here and on an engine alike.
  */
 export function namesSubSystem(raw, blocks) {
 	if (!Array.isArray(blocks) || !blocks.length) return false;
 	const paths = new Set(systemPaths(raw));
 	return blocks.some((b) => paths.has(b));
+}
+
+/** The blocks whose series hold an amount (`HELD_KINDS`): compartments, waste packages, far-field paths. */
+const HOLDING = ['compartments', 'waste_packages', 'farfields'];
+
+/**
+ * The sub-systems named among the series a sample keeps (`blocks`) that it
+ * came back without a sum of, though something switched on inside them holds
+ * an amount: what a sample from an engine that keeps no sums looks like -- one
+ * started before the engines kept them -- whose pictures of those shapes would
+ * be blank. A name that is a block's is that block, and is never a sum.
+ *
+ * @param {object} raw  the model
+ * @param {string[]|null} blocks  what the sample was asked to keep
+ * @param {object[]} outputs  the series it holds
+ * @returns {string[]} the paths
+ */
+export function sumsMissing(raw, blocks, outputs) {
+	if (!namesSubSystem(raw, blocks)) return [];
+	const paths = new Set(systemPaths(raw));
+	const named = new Set();
+	const holders = [];
+	for (const kind of HOLDING) {
+		for (const b of raw?.[kind] ?? []) {
+			if (!b?.name) continue;
+			named.add(qualifiedName(b));
+			if (b.enabled !== false) holders.push(systemOf(b));
+		}
+	}
+	const summed = new Set((outputs ?? []).filter((o) => o?.kind === SUMMED_KIND).map((o) => o.block));
+	return [...new Set(blocks)].filter((path) => paths.has(path) && !named.has(path) && !summed.has(path)
+		&& holders.some((at) => at === path || at.startsWith(`${path}.`)));
 }
 
 const withinCache = new WeakMap();

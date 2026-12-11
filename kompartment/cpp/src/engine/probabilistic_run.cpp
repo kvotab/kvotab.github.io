@@ -8,6 +8,7 @@
 #include <cmath>
 #include <exception>
 #include <limits>
+#include <map>
 #include <mutex>
 #include <new>
 #include <set>
@@ -47,6 +48,91 @@ std::string keep_name(const Json& o) {
     const Json& l = o.get("label");
     if (l.is_null() || l == "") return "";
     return l.is_string() ? l.as_string() : julia_string(l);
+}
+
+/// What holds an amount, among a run's outputs (`HELD_KINDS`): what a sub-system's total is the
+/// sum of -- its compartments, its waste packages' inventories (the series of kind
+/// `waste_package` is a set's release, a rate), and each far-field path's whole inventory (not
+/// its cells as well, which are in it).
+bool held_kind(const Json& kind) {
+    return kind == "compartment" || kind == "waste_inventory" || kind == "farfield_inventory";
+}
+
+/// How many of a sum's parts are read at once (`_PB_SUM_BATCH`).
+constexpr std::size_t SUM_BATCH = 256;
+
+/// A series a sample keeps for a sub-system (`held_sums`): its descriptor, and its parts --
+/// positions in the run's outputs, from 0 -- in the order they are added.
+struct HeldSum {
+    Json output;
+    std::vector<std::size_t> members;
+};
+
+/// The series a sum of a sub-system's parts is kept as: the path for its block, and the index
+/// and unit its parts share (`_pb_summed_output`, the application's `summedOutput`).
+Json summed_output(const std::string& path, const Json& part) {
+    const Json& index = part.get("index");
+    const Json& dims = part.get("dims");
+    const Json& unit = part.get("unit");
+    // `${path} [${index.join(', ')}]`, a gap where an index is none.
+    std::string label = path;
+    if (index.is_array() && !index.empty()) {
+        label += " [";
+        for (std::size_t k = 0; k < index.size(); k++) {
+            if (k) label += ", ";
+            const Json& v = index[k];
+            if (!v.is_null()) label += v.is_string() ? v.as_string() : js_text(v);
+        }
+        label += "]";
+    }
+    return Json::object({{"kind", Json("system")},
+                         {"block", Json(path)},
+                         {"nuclide", part.get("nuclide").copy()},
+                         {"index", index.is_array() ? index.copy() : Json()},
+                         {"dims", dims.is_array() ? dims.copy() : Json::array()},
+                         {"label", Json(label)},
+                         {"unit", unit.is_null() ? Json("") : unit.copy()},
+                         {"source", Json("S")}});
+}
+
+/// What a sample keeps of a sub-system named in `keep` (`held_sums`, the application's
+/// `heldSums`): a name that is no block's but a sub-system's path stands for what holds an
+/// amount inside it (`held_kind`), added up in each realisation, one sum for each unit and index
+/// of its parts. None where `keep_by` decides, or nothing is named; a name that is a block's is
+/// kept as it is.
+std::vector<HeldSum> held_sums(const ProbabilisticOptions& o, const std::vector<Json>& outputs) {
+    std::vector<HeldSum> groups;
+    if (o.keep_by || !o.keep) return groups;
+    std::set<std::string> named;
+    for (const Json& out : outputs)
+        if (out.get("block").is_string()) named.insert(out.get("block").as_string());
+    std::set<std::string> seen;
+    for (const std::string& path : *o.keep) {
+        if (path.empty() || !seen.insert(path).second || named.count(path)) continue;
+        const std::string head = path + ".";
+        std::map<std::string, std::size_t> by_key;
+        for (std::size_t k = 0; k < outputs.size(); k++) {
+            const Json& out = outputs[k];
+            const Json& block = out.get("block");
+            if (!held_kind(out.get("kind")) || !block.is_string() || block.as_string().compare(0, head.size(), head) != 0) continue;
+            // `JSON.stringify([o.unit ?? '', o.dims ?? [], o.index ?? null])`.
+            const Json& unit = out.get("unit");
+            const Json& dims = out.get("dims");
+            const std::string key = json_text(
+                Json::array({unit.is_null() ? Json("") : unit.copy(), dims.is_null() ? Json::array() : dims.copy(), out.get("index").copy()}), 0);
+            auto it = by_key.find(key);
+            std::size_t g = 0;
+            if (it == by_key.end()) {
+                g = groups.size();
+                by_key.emplace(key, g);
+                groups.push_back({summed_output(path, out), {}});
+            } else {
+                g = it->second;
+            }
+            groups[g].members.push_back(k);
+        }
+    }
+    return groups;
 }
 
 /// Where each kept series is read from (`_PBTake`): a state or a sum of states, an algebraic
@@ -195,7 +281,8 @@ void take_own(Held<T>& values, std::vector<T>& own, std::vector<double>& own_t, 
     const std::size_t n = res.t.size();
     const std::vector<std::size_t> rows = grid_rows(res.t, grid);
     std::vector<std::vector<double>> cols = res.series_many(kept);
-    std::vector<T> mine(kept.size() * n);
+    // Room for the sums too, which `take_sums` writes after the kept series.
+    std::vector<T> mine(values.size() * n);
     for (std::size_t w = 0; w < cols.size(); w++) {
         const std::vector<double>& c = cols[w];
         T* M = values[w].data() + col * times;
@@ -205,6 +292,56 @@ void take_own(Held<T>& values, std::vector<T>& own, std::vector<double>& own_t, 
     }
     own = std::move(mine);
     own_t = res.t;
+}
+
+/// A realisation's sums (`held_sums`) into the matrices after the `nk` kept series, at row
+/// `col` (`_pb_take_sums!`): each sum's parts read a batch at a time and added in their order,
+/// in double, from nought -- the application's sum, to the bit -- onto the sample's grid as a
+/// kept series is read. With `own` (the realisation on its own times, `own_times`), every row
+/// of the run as well.
+template <typename T>
+void take_sums(Held<T>& values, Results& res, const std::vector<Json>& outputs, const std::vector<HeldSum>& sums, std::size_t nk,
+               std::size_t col, const std::vector<double>& grid, std::vector<T>* own) {
+    if (sums.empty()) return;
+    const std::size_t times = grid.size();
+    const std::vector<double>& t = res.t;
+    std::vector<std::size_t> rows;
+    bool by_rows = false;
+    if (own) {
+        rows = grid_rows(t, grid);
+    } else if (t.size() != times) {
+        // `searchsortedfirst`, then no further than the last row, as `take_rows` reads them.
+        by_rows = true;
+        rows.resize(times);
+        for (std::size_t j = 0; j < times; j++) {
+            std::size_t r = static_cast<std::size_t>(std::lower_bound(t.begin(), t.end(), grid[j]) - t.begin());
+            rows[j] = std::min(r, t.empty() ? 0 : t.size() - 1);
+        }
+    }
+    const std::size_t n = own ? t.size() : times;
+    std::vector<double> acc(n);
+    for (std::size_t g = 0; g < sums.size(); g++) {
+        std::fill(acc.begin(), acc.end(), 0.0);
+        const std::vector<std::size_t>& members = sums[g].members;
+        for (std::size_t m = 0; m < members.size(); m += SUM_BATCH) {
+            std::vector<Json> batch;
+            for (std::size_t k = m; k < members.size() && k < m + SUM_BATCH; k++) batch.push_back(outputs[members[k]]);
+            for (const std::vector<double>& c : res.series_many(batch)) {
+                if (by_rows)
+                    for (std::size_t j = 0; j < n; j++) acc[j] += c.at(rows[j]);
+                else
+                    for (std::size_t j = 0; j < n; j++) acc[j] += c.at(j);
+            }
+        }
+        T* M = values[nk + g].data() + col * times;
+        if (own) {
+            for (std::size_t j = 0; j < times; j++) M[j] = static_cast<T>(acc[rows[j]]);
+            T* O = own->data() + (nk + g) * n;
+            for (std::size_t j = 0; j < n; j++) O[j] = static_cast<T>(acc[j]);
+        } else {
+            for (std::size_t j = 0; j < times; j++) M[j] = static_cast<T>(acc[j]);
+        }
+    }
 }
 
 /// Where the realisations on their own times go (`own_times`), one entry per realisation of
@@ -241,6 +378,7 @@ template <typename T>
 std::pair<int, std::vector<Failure>> run_parallel(Held<T>& values, std::vector<std::uint8_t>& ran, const std::shared_ptr<const Project>& project,
                                                   const std::shared_ptr<System>& sys, const SampleDesign& design, const ValueTable& eff,
                                                   long long frm, long long to, const std::vector<Json>& kept, const Take& tk,
+                                                  const std::vector<HeldSum>& sums,
                                                   const std::shared_ptr<const OutputIndex>& outs, const std::vector<double>& grid,
                                                   const RealisationProgress& on_progress, int threads, OwnHeld<T>* own = nullptr) {
     std::vector<Failure> failures;
@@ -271,11 +409,16 @@ std::pair<int, std::vector<Failure>> run_parallel(Held<T>& values, std::vector<s
                 options.rows = &pool;
                 Results r = run_project(project, s, options);
                 r.share_outputs(outs);
-                if (own)
+                if (own) {
                     take_own(values, own->values[static_cast<std::size_t>(row)], own->t[static_cast<std::size_t>(row)], r, kept,
                              static_cast<std::size_t>(row), grid);
-                else
+                    take_sums(values, r, outs->outputs, sums, kept.size(), static_cast<std::size_t>(row), grid,
+                              &own->values[static_cast<std::size_t>(row)]);
+                } else {
                     take(values, r, kept, tk, static_cast<std::size_t>(row), grid, buf);
+                    take_sums(values, r, outs->outputs, sums, kept.size(), static_cast<std::size_t>(row), grid,
+                              static_cast<std::vector<T>*>(nullptr));
+                }
             } catch (...) {
                 if (i == frm) {
                     // A failure in the first realisation fails the run, and the others stop.
@@ -292,7 +435,7 @@ std::pair<int, std::vector<Failure>> run_parallel(Held<T>& values, std::vector<s
                 if (own) {
                     // The output times, and NaN at them.
                     own->t[static_cast<std::size_t>(row)] = grid;
-                    own->values[static_cast<std::size_t>(row)].assign(kept.size() * times, static_cast<T>(NaN));
+                    own->values[static_cast<std::size_t>(row)].assign(values.size() * times, static_cast<T>(NaN));
                 }
             }
             std::lock_guard<std::mutex> hold(progress_lock);
@@ -351,19 +494,20 @@ template <typename T>
 std::pair<int, std::vector<Failure>> fill_values(Held<T>& values, std::vector<std::uint8_t>& ran, const std::shared_ptr<const Project>& project,
                                                  const std::shared_ptr<System>& sys, const SampleDesign& design, const ValueTable& eff,
                                                  long long frm, long long to, const std::vector<Json>& kept,
+                                                 const std::vector<HeldSum>& sums,
                                                  const std::shared_ptr<const OutputIndex>& outs, const std::vector<double>& grid,
                                                  const ProbabilisticOptions& o, std::vector<std::vector<T>>& own_values,
                                                  std::vector<std::vector<double>>& own_t) {
-    values = make_held<T>(kept.size(), static_cast<long long>(grid.size()), to - frm);
+    values = make_held<T>(kept.size() + sums.size(), static_cast<long long>(grid.size()), to - frm);
     Take tk = make_take(kept);
     // 0: every core; any other number as Julia's `threads` (clamped to at least one).
     int threads = o.threads == 0 ? most_threads() : o.threads;
-    if (!o.own_times) return run_parallel(values, ran, project, sys, design, eff, frm, to, kept, tk, outs, grid, o.on_progress, threads);
+    if (!o.own_times) return run_parallel(values, ran, project, sys, design, eff, frm, to, kept, tk, sums, outs, grid, o.on_progress, threads);
     // An entry per realisation, each written by the thread that runs it.
     OwnHeld<T> own;
     own.values.resize(static_cast<std::size_t>(std::max(0LL, to - frm)));
     own.t.resize(own.values.size());
-    auto out = run_parallel(values, ran, project, sys, design, eff, frm, to, kept, tk, outs, grid, o.on_progress, threads, &own);
+    auto out = run_parallel(values, ran, project, sys, design, eff, frm, to, kept, tk, sums, outs, grid, o.on_progress, threads, &own);
     own_values = std::move(own.values);
     own_t = std::move(own.t);
     return out;
@@ -400,6 +544,8 @@ ProbabilisticResults run_design(const std::shared_ptr<const Project>& project, c
         }
         wanted.push_back(k);
     }
+    // And sums of others, after them: a sub-system named in `keep`, what it holds added up.
+    const std::vector<HeldSum> sums = held_sums(o, outs->outputs);
     std::unordered_map<long long, long long> column;   // a varied input's slot -> its row, from 1
     if (!design.is_designed())
         for (std::size_t k = 0; k < plan.size(); k++)
@@ -412,7 +558,7 @@ ProbabilisticResults run_design(const std::shared_ptr<const Project>& project, c
     }
     std::vector<double> grid = project->time_grid();
     const long long times = static_cast<long long>(grid.size());
-    const long long series = static_cast<long long>(wanted.size());
+    const long long series = static_cast<long long>(wanted.size() + sums.size());
     std::string precision = hold_precision(series, times, iterations, o.most_bytes);
     ShapeEstimate size = estimate(series, times, iterations, precision);
     if (size.bytes > (o.large ? o.asked_bytes : o.most_bytes)) {
@@ -426,11 +572,15 @@ ProbabilisticResults run_design(const std::shared_ptr<const Project>& project, c
         throw JuliaError("ErrorException", std::to_string(iterations) + " " + what + " of " + std::to_string(series) + " series over " +
                                                std::to_string(times) + " times is " + size.text + extra + how);
     }
-    for (std::size_t k : wanted) r.outputs.push_back(outs->outputs[k]);
+    // Read off each run as they are; the run holds them and the sums after them.
+    std::vector<Json> kept;
+    for (std::size_t k : wanted) kept.push_back(outs->outputs[k]);
+    r.outputs = kept;
+    for (const HeldSum& g : sums) r.outputs.push_back(g.output);
     r.ran.assign(static_cast<std::size_t>(to - frm), 1);
     std::pair<int, std::vector<Failure>> ranit =
-        precision == "float32" ? fill_values(r.values32, r.ran, project, sys, design, eff, frm, to, r.outputs, outs, grid, o, r.own_values32, r.own_t)
-                               : fill_values(r.values, r.ran, project, sys, design, eff, frm, to, r.outputs, outs, grid, o, r.own_values, r.own_t);
+        precision == "float32" ? fill_values(r.values32, r.ran, project, sys, design, eff, frm, to, kept, sums, outs, grid, o, r.own_values32, r.own_t)
+                               : fill_values(r.values, r.ran, project, sys, design, eff, frm, to, kept, sums, outs, grid, o, r.own_values, r.own_t);
     r.on_own_times = o.own_times;
     const std::vector<Failure>& failures = ranit.second;
     Json trouble = Json::array();

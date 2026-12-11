@@ -324,7 +324,11 @@ runs on the threads, each on a copy of the built system that shares the
 compiled code, its kept series read straight into the results. `seed` and `latin` are the
 sampling's (1 and Latin hypercube by default; the model's own are
 `simulation(m)["seed"]` and `simulation(m)["sampling"]`). `keep` names the
-blocks or series kept, every endpoint by default; `threads`, `range` (a slice
+blocks or series kept, every endpoint by default; a sub-system's path among
+them keeps what it holds -- its compartments, waste packages' inventories and
+far-field paths -- added up in each realisation, one series of its own for each
+index, as the application keeps a scene's shape standing for it
+(`held_sums`). `threads`, `range` (a slice
 of the design), `varied` and `progress=true` (a progress line) are as in
 Python. A realisation that fails is recorded (its row NaN, `prob.ran` 0) and
 the run goes on.

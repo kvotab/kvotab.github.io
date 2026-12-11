@@ -10426,7 +10426,18 @@ asked for as sums (`heldSums`, which the worker hands `runProbabilistic` as
 series for each unit and index of the parts, of kind `system` (`SUMMED_KIND`)
 with the path for its block -- not the parts, which for an assessment's vaults
 were tens of thousands of series, a gigabyte for ten realisations, refused.
-Read in a few hundred at a time (`SUM_BATCH`) and added in double. A picture of
+Read in a few hundred at a time (`SUM_BATCH`) and added in double. The engines
+make the same sums from the same list -- the names a sample keeps, which the
+page sends them as `blocks` -- in their sample runners (`held_sums` in the
+Python package's engine/probabilistic.py, the Julia package's, and the C++
+engine's probabilistic_run.cpp): the same groups, the same descriptors, the
+parts added in the same order from nought, so a sum is the browser's to the bit
+wherever its parts are; on a realisation's own times too (`own_times`). The
+page sends such a sample to the engine chosen as any other; one that comes back
+without a sum of a sub-system named, though something switched on in it holds an
+amount (`sumsMissing` in appinputs.js), is drawn in the browser instead, as for
+a model that engine does not run (`NotOnThisEngine`): an engine process started
+from code that keeps no sums keeps nothing of a path. A picture of
 the spread reads a shape standing for the sub-system off those sums, and a
 block by its label (`sampleKs` in scenevalues.js); a shape the sample keeps
 not all of shows nothing, as before.

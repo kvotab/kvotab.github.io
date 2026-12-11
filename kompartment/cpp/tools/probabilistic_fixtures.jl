@@ -16,7 +16,8 @@
 # and semi-analytical, histories, a model with no states. Each under seeds,
 # Latin hypercube or not, varied lists, keep lists by block and by label, a range
 # of realisations, tornadoes, every sensitivity method with a small design,
-# float32 holding forced by a small `most_bytes`, and the size refusal.
+# float32 holding forced by a small `most_bytes`, and the size refusal; sub-systems
+# named in a keep list, kept as what each holds added up.
 #
 # For each run: the times, the kept series' descriptors and every value, the
 # samples, which ran, the inputs, the statistics (without "ms" and "threads"),
@@ -116,6 +117,23 @@ model("small", """{"name": "small", "simulation": $SIM,
  "compartments": [{"name": "X", "initial": "a * 10"}, {"name": "Y", "initial": "0"}],
  "transfers": [{"name": "XY", "from": "X", "to": "Y", "rate": "b * c * 0.1"}, {"name": "Lost", "from": "Y", "to": null, "rate": "d * 0.05"}],
  "expressions": [{"name": "Sum", "equation": "X + Y"}], "inflows": []}""")
+
+# Sub-systems, one inside the other, for a keep list naming them: what each holds kept as sums (`held_sums`) --
+# a scalar compartment its own sum beside the indexed ones, an expression inside no part of one.
+model("sub-systems", """{"name": "sub-systems", "simulation": $SIM,
+ "index_lists": [{"name": "N", "indices": [{"name": "a"}, {"name": "b"}]}],
+ "systems": ["Vault", "Vault.Inner"],
+ "parameters": [{"name": "k", "value": 0.05, "unit": "1/year", "pdf": {"kind": "logu", "params": {"min": 0.01, "max": 0.2}}}],
+ "compartments": [{"name": "Waste", "system": "Vault", "initial": "1", "index_lists": ["N"]},
+                  {"name": "Buffer", "system": "Vault", "initial": "0", "index_lists": ["N"]},
+                  {"name": "Core", "system": "Vault.Inner", "initial": "2", "index_lists": ["N"]},
+                  {"name": "Lone", "system": "Vault", "initial": "3"},
+                  {"name": "Rock", "initial": "0", "index_lists": ["N"]}],
+ "transfers": [{"name": "leach", "from": "Vault.Waste", "to": "Vault.Buffer", "rate": "k", "index_lists": ["N"]},
+               {"name": "core", "from": "Vault.Inner.Core", "to": "Vault.Buffer", "rate": "k * 0.5", "index_lists": ["N"]},
+               {"name": "escape", "from": "Vault.Buffer", "to": "Rock", "rate": "0.5", "index_lists": ["N"]},
+               {"name": "lone", "from": "Vault.Lone", "to": null, "rate": "k"}],
+ "expressions": [{"name": "Twice", "system": "Vault", "equation": "k * 2"}], "inflows": []}""")
 
 model("groups and correlations", """{"name": "groups", "simulation": {"start_time": 0, "end_time": 10, "output_points": 5,
   "spacing": "linear", "solver": "ndf", "time_unit": "year", "correlations": [
@@ -353,6 +371,11 @@ case("carry", J("iterations" => 12, "seed" => 12, "range" => Any[4, 7]))
 case("derived", J("iterations" => 6, "seed" => 1))
 case("derived", J("iterations" => 6, "seed" => 1, "keep" => Any["Rate", "B at 33", "Flux"], "most_bytes" => 10, "large" => true, "asked_bytes" => 100000))
 case("no states", J("iterations" => 5, "seed" => 2))
+# A sub-system named among the series kept is kept as what it holds, added up: the sums after the blocks, a name
+# given twice summed once, a path nothing is in nothing; in float32; and counted in the size refused.
+case("sub-systems", J("iterations" => 6, "seed" => 3, "keep" => Any["Vault", "Vault.Inner", "Rock", "Vault", "Nowhere"]))
+case("sub-systems", J("iterations" => 6, "seed" => 3, "keep" => Any["Vault"], "most_bytes" => 10, "large" => true, "asked_bytes" => 100000))
+case("sub-systems", J("iterations" => 6, "seed" => 3, "keep" => Any["Vault", "Rock"], "most_bytes" => 10))
 case("history", J("iterations" => 6, "seed" => 5))
 case("far field", J("iterations" => 4, "seed" => 2))
 case("scenarios with distributions", J("iterations" => 6, "seed" => 3))

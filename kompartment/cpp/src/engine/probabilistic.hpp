@@ -291,7 +291,9 @@ using RealisationProgress = std::function<void(long long done, long long total)>
 /// hypercube or not, the inputs varied, a tornado or a sensitivity design), and these.
 struct ProbabilisticOptions : DesignOptions {
     /// The series kept, by block name or label: none for every endpoint (anything but an
-    /// input). `keep_by`, where given, decides instead.
+    /// input). A sub-system's path among them keeps what it holds added up in each
+    /// realisation, one series of its own for each index (`held_sums`, as the application
+    /// keeps a scene's shape that stands for it). `keep_by`, where given, decides instead.
     std::optional<std::vector<std::string>> keep;
     KeepFunction keep_by;
     /// How many threads share the realisations (at most the machine's cores, at least one);

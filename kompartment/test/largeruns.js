@@ -271,13 +271,28 @@ test('a sample keeps a sub-system as what it holds, added up in each realisation
 	assert(ai.heldSums(['Rock', 'Nowhere'])(outputs).length === 0 && ai.heldSums(['Vault'])(outputs).every((g) => g.members.length === 2));
 });
 
-test('a sample that keeps a sub-system is drawn in the browser, which alone keeps it as sums; one of blocks may go to an engine', () => {
+test('a sample that keeps a sub-system goes to an engine, which keeps it as sums too; one that came back without them is drawn here', () => {
 	const model = vaultSample();
 	assert(ai.namesSubSystem(model, ['Vault', 'Rock']) && !ai.namesSubSystem(model, ['Rock', 'Vault.Waste']));
 	assert(!ai.namesSubSystem(model, []) && !ai.namesSubSystem(model, null));
+	// What a sample without the sums looks like: the sub-system named, something in it holding, no sum of it.
+	const rock = [{ kind: 'compartment', block: 'Rock', index: ['a'] }];
+	const summed = [...rock, { kind: 'system', block: 'Vault', index: ['a'] }];
+	assert(json(ai.sumsMissing(model, ['Vault', 'Rock'], rock)) === '["Vault"]', json(ai.sumsMissing(model, ['Vault', 'Rock'], rock)));
+	assert(!ai.sumsMissing(model, ['Vault', 'Rock'], summed).length && !ai.sumsMissing(model, ['Rock'], rock).length
+		&& !ai.sumsMissing(model, null, rock).length, 'a sample with its sums, or none asked for, is said to lack them');
+	// A sub-system with nothing switched on in it has no sum to lack; nor has a name that is a block's.
+	const off = { ...model, compartments: model.compartments.map((c) => (c.system === 'Vault' ? { ...c, enabled: false } : c)) };
+	assert(!ai.sumsMissing(off, ['Vault'], rock).length, 'an empty sub-system lacks a sum');
+	const nested = { ...model, systems: ['Vault', 'Vault.Inner'], compartments: model.compartments.map((c) => (c.name === 'Waste' ? { ...c, system: 'Vault.Inner' } : c)) };
+	assert(json(ai.sumsMissing(nested, ['Vault.Inner', 'Vault'], summed)) === '["Vault.Inner"]', json(ai.sumsMissing(nested, ['Vault.Inner', 'Vault'], summed)));
+	const both = { ...model, compartments: [...model.compartments, { name: 'Vault', initial: '0' }] };
+	assert(!ai.sumsMissing(both, ['Vault'], rock).length, 'a block named as a sub-system is said to lack a sum');
+	// The worker no longer keeps such a sample from an engine, and draws one here that came back without its sums.
 	const worker = src('../src/worker/sim-worker.js');
-	assert(/if \(msg\.engine && !msg\.tornado && !msg\.gsa && namesSubSystem\(msg\.project, msg\.blocks\)\) \{\n\t+self\.postMessage\(\{ type: 'loading', id, stage: 'engine-elsewhere', detail: msg\.engine\.name \}\);\n\t+msg\.engine = null;\n\t+\}\n\t+if \(msg\.engine && !msg\.tornado && !msg\.gsa\) \{/.test(worker),
-		'a sample keeping a sub-system goes to an engine');
+	assert(!/namesSubSystem/.test(worker) && /if \(msg\.engine && !msg\.tornado && !msg\.gsa\) \{/.test(worker), 'a sample keeping a sub-system is kept from an engine');
+	assert(/const missing = sumsMissing\(project, msg\.blocks, result\.outputs\);\n\t\tif \(missing\.length\) \{\n\t\t\tthrow Object\.assign\(new Error\(`The \$\{engineLabel\(engine\)\} engine kept no sums of \$\{missing\.join\(', '\)\}\.`\),\n\t\t\t\t\{ name: 'NotOnThisEngine' \}\);/.test(worker),
+		'a sample without its sums is held as it came');
 });
 
 test('a sample too large for a tab is refused before anything is solved, with the sums counted', () => {

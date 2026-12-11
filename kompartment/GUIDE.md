@@ -159,8 +159,10 @@ holds* under the probabilistic run). **Save → Model with results** brings ever
 realisation over to write it. The engine keeps one sample for each page, beside
 its run, the next probabilistic run taking its place, and lets it go as it lets
 a run go — and when the sample is discarded. An app's spread with a picture
-whose shape stands for a sub-system is sampled in the browser instead, which
-keeps what the sub-system holds added up in each realisation; the bar says so.
+whose shape stands for a sub-system keeps what the sub-system holds added up in
+each realisation, on the engine as in the browser, to the same numbers; a sample
+an engine sends back without those sums is drawn in the browser instead, and the
+bar says so.
 The footer says which engine solved a run, and the run log starts with the
 engine's own account of it. **Stop**
 reaches the engine too: a run stops at its next progress report, a probabilistic

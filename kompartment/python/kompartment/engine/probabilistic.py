@@ -47,6 +47,96 @@ def can_be_endpoint(kind: Optional[str]) -> bool:
     return kind not in ('parameter', 'lookup')
 
 
+#: What holds an amount, among a run's outputs: what a sub-system's total is the
+#: sum of -- its compartments, its waste packages' inventories (the series of kind
+#: ``waste_package`` is a set's release, a rate), and each far-field path's whole
+#: inventory (not its cells as well, which are in it). The application's
+#: ``HELD_KINDS`` (src/domain/appinputs.js).
+HELD_KINDS = ('compartment', 'waste_inventory', 'farfield_inventory')
+
+#: The kind of a series a sample keeps for a sub-system (``held_sums``): its block
+#: is the sub-system's path.
+SUMMED_KIND = 'system'
+
+#: How many of a sum's parts are read at once (``series_many``): a sub-system of
+#: thousands of series read at once would be their whole length again, for a moment.
+SUM_BATCH = 256
+
+
+def held_sums(keep: Any, outputs: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """What a sample keeps of a sub-system named in ``keep`` -- a list of names in
+    which a name that is no block's but a sub-system's path stands for all the
+    sub-system holds: what holds an amount inside it (``HELD_KINDS``), added up
+    in each realisation, one sum for each unit and index of its parts, as one
+    series of the sub-system's own (``SUMMED_KIND``, its block the path). The
+    application's ``heldSums`` (src/domain/appinputs.js): the same groups, the
+    same descriptors, their parts (``members``, positions in ``outputs``) in the
+    same order. Kept as its parts, a sample of an assessment's vaults is a
+    gigabyte for ten realisations; as sums, a few hundred series. None for a
+    ``keep`` that is no list of names, and for a name that is a block's, which
+    is kept as it is."""
+    if keep is None or callable(keep) or isinstance(keep, (str, bytes)):
+        return []
+    named = {o.get('block') for o in outputs}
+    groups: List[Dict[str, Any]] = []
+    seen = set()
+    for path in keep:
+        if not isinstance(path, str) or not path or path in seen:
+            continue
+        seen.add(path)
+        if path in named:
+            continue
+        head = path + '.'
+        by_key: Dict[Any, Dict[str, Any]] = {}
+        for k, o in enumerate(outputs):
+            block = o.get('block')
+            if o.get('kind') not in HELD_KINDS or not isinstance(block, str) or not block.startswith(head):
+                continue
+            # `JSON.stringify([o.unit ?? '', o.dims ?? [], o.index ?? null])`.
+            unit, dims, index = o.get('unit'), o.get('dims'), o.get('index')
+            key = ('' if unit is None else unit, tuple(dims or ()), None if index is None else tuple(index))
+            g = by_key.get(key)
+            if g is None:
+                g = by_key[key] = {'output': _summed_output(path, o), 'members': []}
+                groups.append(g)
+            g['members'].append(k)
+    return groups
+
+
+def _summed_output(path: str, part: Dict[str, Any]) -> Dict[str, Any]:
+    """The series a sum of a sub-system's parts is kept as: the path for its block,
+    and the index and unit its parts share (the application's ``summedOutput``)."""
+    index = list(part['index']) if isinstance(part.get('index'), list) else None
+    return {
+        'kind': SUMMED_KIND,
+        'block': path,
+        'nuclide': part.get('nuclide'),
+        'index': index,
+        'dims': list(part.get('dims') or []),
+        # `${path} [${index.join(', ')}]`, a gap where an index is none.
+        'label': f"{path} [{', '.join('' if v is None else js_text(v) for v in index)}]" if index else path,
+        'unit': '' if part.get('unit') is None else part.get('unit'),
+        'source': 'S',
+    }
+
+
+def _sum_rows(r: Any, outputs: Sequence[Dict[str, Any]], members: Sequence[int],
+              rows: Optional[np.ndarray], times: Optional[int]) -> np.ndarray:
+    """A sum's value at the rows of a run a sample keeps (``rows``, or the first
+    ``times``; all of them with ``times`` None): its parts read a batch at a time
+    and added in their order, in double, from nought -- the application's sum, to
+    the bit."""
+    acc: Optional[np.ndarray] = None
+    for m in range(0, len(members), SUM_BATCH):
+        for c in r.series_many([outputs[k] for k in members[m:m + SUM_BATCH]]):
+            c = np.asarray(c, dtype=np.float64)
+            v = c if times is None else (c[:times] if rows is None else c[rows])
+            if acc is None:
+                acc = np.zeros(v.shape[0], dtype=np.float64)
+            acc += v
+    return acc if acc is not None else np.zeros(0 if times is None else times, dtype=np.float64)
+
+
 def group_of(entry: Dict[str, Any]) -> Optional[str]:
     g = (entry.get('spec') or {}).get('group') if isinstance(entry.get('spec'), dict) else None
     t = '' if g is None else js_text(g).strip(JS_WHITESPACE)  # `String(g).trim()`
@@ -441,6 +531,9 @@ def run_probabilistic(model: Any, *, iterations: int = 100, seed: int = 1, latin
 
     ``keep``: which series to hold -- None for every endpoint (anything but an
     input), a list of block names or labels, or a function ``(name, output)``.
+    A sub-system's path in the list keeps what it holds added up in each
+    realisation (``held_sums``), as the application keeps a scene's shape that
+    stands for it.
     ``workers`` > 1 shares the realisations out between processes; the design
     is drawn whole in each, so the answer does not depend on how many.
     ``tornado={'low': .05, 'high': .95}`` swings each input alone;
@@ -540,6 +633,9 @@ def _frame(project: Project, system: Any, design: Design, keep: Any, large: bool
     keep_fn = _keep_fn(keep)
     wanted = [k for k, o in enumerate(outputs) if can_be_endpoint(o.get('kind'))
               and (keep_fn is None or keep_fn(o.get('block') or o.get('label') or '', o))]
+    # And sums of others, after them: a sub-system named in ``keep``, what it holds
+    # added up (``held_sums``).
+    sums = held_sums(keep, outputs)
     column: Dict[int, int] = {}
     if not design.stats.get('tornado') and not design.stats.get('gsa'):
         for k, e in enumerate(plan):
@@ -549,8 +645,9 @@ def _frame(project: Project, system: Any, design: Design, keep: Any, large: bool
               if o['source'] == 'P' and o['offset'] in column]
     grid = project.time_grid()
     times = grid.size
-    precision = hold_precision(len(wanted), times, iterations, most)
-    size = estimate(len(wanted), times, iterations, precision)
+    series = len(wanted) + len(sums)
+    precision = hold_precision(series, times, iterations, most)
+    size = estimate(series, times, iterations, precision)
     if size['bytes'] > (asked if large else most):
         designed = design.stats.get('tornado') or design.stats.get('gsa')
         what = 'runs' if designed else 'realisations'
@@ -561,10 +658,13 @@ def _frame(project: Project, system: Any, design: Design, keep: Any, large: bool
         how = (f'; pass large=True to go ahead on a machine with the memory for it, or choose fewer endpoints, '
                f'or {fewer}.' if not large and size['bytes'] <= asked
                else f', more than a run may hold with large=True or without; choose fewer endpoints, or {fewer}.')
-        raise MemoryError(f'{iterations} {what} of {len(wanted)} series over {times} times is '
+        raise MemoryError(f'{iterations} {what} of {series} series over {times} times is '
                           f'{size["text"]}{extra}{how}')
-    return {'kept': [outputs[k] for k in wanted], 'inputs': inputs, 'grid': grid, 'times': times,
-            'precision': precision, 'own_times': bool(own_times)}
+    kept = [outputs[k] for k in wanted]
+    # ``kept`` are read off each run as they are; ``held`` is every series the run
+    # holds, the sums after them.
+    return {'kept': kept, 'sums': sums, 'outputs': outputs, 'held': kept + [g['output'] for g in sums],
+            'inputs': inputs, 'grid': grid, 'times': times, 'precision': precision, 'own_times': bool(own_times)}
 
 
 def _grid_rows(t: np.ndarray, grid: np.ndarray) -> np.ndarray:
@@ -589,10 +689,12 @@ def _realisations(project: Project, system: Any, design: Design, frame: Dict[str
     realisation ``fatal`` fails the run; any other is recorded, its row NaN."""
     plan = design.plan
     kept, grid, times = frame['kept'], frame['grid'], frame['times']
+    sums, outputs = frame.get('sums') or [], frame.get('outputs')
     own_times = frame.get('own_times', False)
     span = hi - lo
     dtype = np.float32 if frame['precision'] == 'float32' else np.float64
-    values = [np.zeros((span, times), dtype=dtype) for _ in kept]
+    held = len(kept) + len(sums)
+    values = [np.zeros((span, times), dtype=dtype) for _ in range(held)]
     samples = np.zeros((len(plan), span))
     ran = np.ones(span, dtype=np.uint8)
     # On its own times: each realisation's times, and its kept series at them (kept x times).
@@ -614,10 +716,17 @@ def _realisations(project: Project, system: Any, design: Design, frame: Dict[str
             cols = r.series_many(kept)
             for w, c in enumerate(cols):
                 values[w][i - lo] = c[:times] if rows is None else c[rows]
+            # A sum on the run's every row where it is kept on its own times too,
+            # read at the grid's rows as a kept series is.
+            summed = [_sum_rows(r, outputs, g['members'], rows, None if own_times else times) for g in sums]
+            for g, c in enumerate(summed):
+                values[len(kept) + g][i - lo] = c[rows] if own_times else c
             if own_times:
-                mine = np.empty((len(kept), r.t.size), dtype=dtype)
+                mine = np.empty((held, r.t.size), dtype=dtype)
                 for w, c in enumerate(cols):
                     mine[w] = c
+                for g, c in enumerate(summed):
+                    mine[len(kept) + g] = c
                 own_t.append(np.array(r.t, dtype=np.float64))
                 own_values.append(mine)
         except Exception as e:  # noqa: BLE001 - one realisation failing is reported, not fatal
@@ -627,13 +736,13 @@ def _realisations(project: Project, system: Any, design: Design, frame: Dict[str
             if len(trouble) < 5:
                 trouble.append(f'realisation {i + 1}: {e}')
             ran[i - lo] = 0
-            for w in range(len(kept)):
+            for w in range(held):
                 values[w][i - lo] = np.nan
             if own_times:
                 # The output times, and NaN at them (what of it was taken before the failure goes).
                 del own_t[i - lo:], own_values[i - lo:]
                 own_t.append(np.array(grid, dtype=np.float64))
-                own_values.append(np.full((len(kept), times), np.nan, dtype=dtype))
+                own_values.append(np.full((held, times), np.nan, dtype=dtype))
         if on_progress:
             on_progress(i - lo + 1, span)
     out = {'values': values, 'samples': samples, 'ran': ran, 'failed': failed, 'trouble': trouble}
@@ -652,7 +761,7 @@ def _run_slice(project: Project, system: Any, design: Design, keep: Any, range_:
     to = max(frm + 1, min(iterations, int(round(range_[1])) if range_ else iterations))
     got = _realisations(project, system, design, frame, frm, to, frm, on_progress, compiled)
     return ProbabilisticResults({
-        't': frame['grid'].copy(), 'outputs': frame['kept'], 'values': got['values'], 'plan': plan,
+        't': frame['grid'].copy(), 'outputs': frame['held'], 'values': got['values'], 'plan': plan,
         'samples': got['samples'], 'inputs': frame['inputs'], 'ran': got['ran'], 'iterations': iterations,
         'from': frm, 'to': to, 'precision': frame['precision'], 'names': design.names,
         'gsa_design': design.gsa_design, 'own_t': got.get('own_t'), 'own_values': got.get('own_values'),
@@ -744,7 +853,7 @@ def _run_pool(raw: Dict[str, Any], opts: Dict[str, Any], workers: int,
     # that the realisations are never held twice -- what a sample as large as half
     # the machine's memory needs (``most_bytes``, ``asked_bytes``).
     dtype = np.float32 if frame['precision'] == 'float32' else np.float64
-    values = [np.empty((total, frame['times']), dtype=dtype) for _ in frame['kept']]
+    values = [np.empty((total, frame['times']), dtype=dtype) for _ in frame['held']]
     samples = np.empty((len(design.plan), total))
     ran = np.empty(total, dtype=np.uint8)
     own: Optional[Dict[str, List[Any]]] = ({'own_t': [None] * total, 'own_values': [None] * total}
@@ -801,7 +910,7 @@ def _run_pool(raw: Dict[str, Any], opts: Dict[str, Any], workers: int,
     stats = {'failed': failed, 'trouble': trouble, 'ms': (time.perf_counter() - started) * 1000, **design.stats,
              'workers': workers}
     return ProbabilisticResults({
-        't': frame['grid'].copy(), 'outputs': frame['kept'], 'values': values, 'plan': design.plan,
+        't': frame['grid'].copy(), 'outputs': frame['held'], 'values': values, 'plan': design.plan,
         'samples': samples, 'inputs': frame['inputs'], 'ran': ran, 'iterations': total, 'from': 0, 'to': total,
         'precision': frame['precision'], 'names': design.names, 'gsa_design': design.gsa_design, 'stats': stats,
         **(own or {}),

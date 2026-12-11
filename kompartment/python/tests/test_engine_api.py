@@ -8,6 +8,7 @@ are made up or the bundled examples.
 
 from __future__ import annotations
 
+import json
 import math
 import tempfile
 import unittest
@@ -392,6 +393,102 @@ class Probabilistic(unittest.TestCase):
             a = np.asarray(mine.values[k], dtype=float).ravel()
             b = np.array([number(v) for v in np.ravel(js['values'][js['labels'].index(label)])])
             self.assertLess(float(np.max(np.abs(a - b)) / np.max(np.abs(b))), 1e-9, label)
+
+    @staticmethod
+    def _sub_systems(spacing: str = 'linear') -> dict:
+        """Sub-systems, one inside the other: an indexed compartment in each, a scalar one beside them, an
+        expression that holds nothing, and a compartment outside them all."""
+        return {
+            'name': 'sub-systems',
+            'simulation': {'start_time': 0, 'end_time': 10, 'output_points': 5, 'spacing': spacing, 'solver': 'ndf',
+                           'rtol': 1e-6, 'abstol': 1e-9, 'time_unit': 'year'},
+            'index_lists': [{'name': 'N', 'indices': [{'name': 'a'}, {'name': 'b'}]}],
+            'systems': ['Vault', 'Vault.Inner'],
+            'parameters': [{'name': 'k', 'value': 0.05, 'unit': '1/year',
+                            'pdf': {'kind': 'logu', 'params': {'min': 0.01, 'max': 0.2}}}],
+            'compartments': [{'name': 'Waste', 'system': 'Vault', 'initial': '1', 'index_lists': ['N']},
+                             {'name': 'Buffer', 'system': 'Vault', 'initial': '0', 'index_lists': ['N']},
+                             {'name': 'Core', 'system': 'Vault.Inner', 'initial': '2', 'index_lists': ['N']},
+                             {'name': 'Lone', 'system': 'Vault', 'initial': '3'},
+                             {'name': 'Rock', 'initial': '0', 'index_lists': ['N']}],
+            'transfers': [{'name': 'leach', 'from': 'Vault.Waste', 'to': 'Vault.Buffer', 'rate': 'k', 'index_lists': ['N']},
+                          {'name': 'core', 'from': 'Vault.Inner.Core', 'to': 'Vault.Buffer', 'rate': 'k * 0.5',
+                           'index_lists': ['N']},
+                          {'name': 'escape', 'from': 'Vault.Buffer', 'to': 'Rock', 'rate': '0.5', 'index_lists': ['N']},
+                          {'name': 'lone', 'from': 'Vault.Lone', 'to': None, 'rate': 'k'}],
+            'expressions': [{'name': 'Twice', 'system': 'Vault', 'equation': 'k * 2'}],
+            'inflows': [],
+        }
+
+    @needs_app
+    def test_a_sub_system_named_in_keep_is_kept_as_what_it_holds_added_up(self) -> None:
+        # As the application keeps one for a scene's shape that stands for it (`heldSums`): a series of
+        # the sub-system's own for each unit and index of what holds an amount inside it, after the
+        # blocks kept -- a name given twice summed once, a path nothing is in nothing, an expression
+        # in it no part of it -- the same descriptors as the application's, and its numbers.
+        from test_engine_lang import engine, number
+
+        from kompartment.engine.probabilistic import held_sums, run_probabilistic
+        from kompartment.engine.builder import build_system
+        from kompartment.engine.project import Project
+        from kompartment.engine.runner import outputs_of
+        raw = self._sub_systems()
+        keep = ['Vault', 'Vault.Inner', 'Rock', 'Vault', 'Nowhere']
+        js = engine('probabilistic', model=raw, opts={'iterations': 8, 'seed': 3}, keep=keep, sums=True)
+        self.assertNotIn('error', js, js.get('error'))
+        mine = run_probabilistic(raw, iterations=8, seed=3, keep=keep)
+        self.assertEqual(json.dumps(mine.outputs), json.dumps(js['outputs']))
+        self.assertEqual(mine.labels, ['Rock [a]', 'Rock [b]', 'Vault [a]', 'Vault [b]', 'Vault', 'Vault.Inner [a]',
+                                       'Vault.Inner [b]'])
+        for k, label in enumerate(mine.labels):
+            a = np.asarray(mine.values[k], dtype=float).ravel()
+            b = np.array([number(v) for v in np.ravel(js['values'][k])])
+            self.assertLess(float(np.max(np.abs(a - b)) / np.max(np.abs(b))), 1e-9, label)
+        # Each sum is its parts in the same realisation, added in their order: to the bit.
+        parts = run_probabilistic(raw, iterations=8, seed=3, keep=['Vault.Waste', 'Vault.Buffer', 'Vault.Inner.Core',
+                                                                   'Vault.Lone'])
+        at = {o['label']: k for k, o in enumerate(parts.outputs)}
+        for x in ('a', 'b'):
+            want = np.zeros_like(np.asarray(parts.values[0], dtype=float))
+            for member in ('Vault.Waste', 'Vault.Buffer', 'Vault.Inner.Core'):
+                want = want + np.asarray(parts.values[at[f'{member} [{x}]']], dtype=float)
+            self.assertTrue(np.array_equal(np.asarray(mine[f'Vault [{x}]'], dtype=float), want), x)
+            self.assertTrue(np.array_equal(np.asarray(mine[f'Vault.Inner [{x}]'], dtype=float),
+                                           np.asarray(parts.values[at[f'Vault.Inner.Core [{x}]']], dtype=float)), x)
+        self.assertTrue(np.array_equal(np.asarray(mine['Vault'], dtype=float),
+                                       np.asarray(parts.values[at['Vault.Lone']], dtype=float)))
+        ends = np.asarray(mine['Vault [a]'], dtype=float)[:, -1]
+        self.assertEqual(len(set(ends.tolist())), 8, 'the realisations are all the same')
+        # Shared between processes, the same numbers.
+        pooled = run_probabilistic(raw, iterations=8, seed=3, keep=keep, workers=2)
+        self.assertEqual(json.dumps(pooled.outputs), json.dumps(mine.outputs))
+        for k in range(len(mine.outputs)):
+            self.assertTrue(np.array_equal(np.asarray(pooled.values[k]), np.asarray(mine.values[k])), mine.labels[k])
+        # On its own times too: a sum is its parts there as well, and at the output times what the
+        # run on the grid keeps.
+        own_raw = self._sub_systems('both')
+        own = run_probabilistic(own_raw, iterations=4, seed=3, keep=['Vault', 'Vault.Waste', 'Vault.Buffer',
+                                                                    'Vault.Inner.Core'], own_times=True)
+        on = {o['label']: k for k, o in enumerate(own.outputs)}
+        for i in range(4):
+            got = np.asarray(own.own('Vault [b]', i), dtype=float)
+            want = np.zeros_like(got)
+            for member in ('Vault.Waste', 'Vault.Buffer', 'Vault.Inner.Core'):
+                want = want + np.asarray(own.own(f'{member} [b]', i), dtype=float)
+            self.assertTrue(np.array_equal(got, want), i)
+            self.assertGreater(got.size, own.t.size, 'no steps between the output times')
+        self.assertTrue(all(own.labels[k] == lab for lab, k in on.items()))
+        # Which names are sums: a list of names, never a function or a block's name; counted in the size.
+        project = Project(raw)
+        outs = outputs_of(build_system(project), project)
+        self.assertEqual([g['output']['label'] for g in held_sums(['Vault.Inner', 'Rock', 'Vault.Waste'], outs)],
+                         ['Vault.Inner [a]', 'Vault.Inner [b]'])
+        self.assertEqual(held_sums(lambda name, o: True, outs), [])
+        self.assertEqual(held_sums('Vault', outs), [])
+        self.assertEqual(held_sums(None, outs), [])
+        with self.assertRaises(MemoryError) as said:
+            run_probabilistic(raw, iterations=8, seed=3, keep=['Vault', 'Rock'], most_bytes=10)
+        self.assertIn('8 realisations of 5 series over 5 times', str(said.exception))
 
     def test_a_parameter_given_a_distribution_per_scenario_draws_from_the_scenario_that_runs(self) -> None:
         # A run reads the scenario's value, so a realisation draws from the

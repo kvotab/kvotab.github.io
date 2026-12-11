@@ -30,7 +30,7 @@ import { valuesAtStart } from '../sim/atstart.js';
 import * as fdlibm from '../domain/fdlibm.js';
 import { Project } from '../domain/project.js';
 import { stateCount } from '../domain/edit.js';
-import { heldSums, namesSubSystem } from '../domain/appinputs.js';
+import { heldSums, sumsMissing } from '../domain/appinputs.js';
 import {
 	runProbabilistic, runRealization, designFor, valueSet, quantiles, meanOf, medianSpread, timeMajor, sampleFrame,
 } from '../sim/probabilistic.js';
@@ -1400,6 +1400,15 @@ async function probabilisticOnEngine(msg) {
 		if (!sample) throw engineFault(engine, 'sent back no sample');
 		self.postMessage({ type: 'loading', id, stage: 'engine-reading', detail: engine.name });
 		const result = sampleResult(sample);
+		// An engine started before the engines kept a sub-system's sums keeps
+		// nothing of one, and the pictures of its shapes would be blank: the
+		// sample is drawn here instead, as for any model that engine does not
+		// run (`NotOnThisEngine`).
+		const missing = sumsMissing(project, msg.blocks, result.outputs);
+		if (missing.length) {
+			throw Object.assign(new Error(`The ${engineLabel(engine)} engine kept no sums of ${missing.join(', ')}.`),
+				{ name: 'NotOnThisEngine' });
+		}
 		const held = sample.meta.onEngine ? new EngineSample(result, { engine, job }) : new LocalSample(result);
 		payload = await holdSample(id, held, project);
 	} catch (e) {
@@ -1912,15 +1921,11 @@ self.onmessage = async (ev) => {
 		cancelled = false;
 		const { id, project } = msg;
 		try {
-			// A sample on an engine, where the page asked for one. A tornado
-			// or a sensitivity design is drawn here: their analyses live here.
-			// Where that engine does not draw samples, here, which the bar says;
-			// and one that keeps a sub-system, which is kept as sums of what it
-			// holds and only here (`heldSums`), here as well.
-			if (msg.engine && !msg.tornado && !msg.gsa && namesSubSystem(msg.project, msg.blocks)) {
-				self.postMessage({ type: 'loading', id, stage: 'engine-elsewhere', detail: msg.engine.name });
-				msg.engine = null;
-			}
+			// A sample on an engine, where the page asked for one -- a
+			// sub-system among what it keeps kept there as here, as sums of
+			// what it holds (`heldSums`). A tornado or a sensitivity design is
+			// drawn here: their analyses live here. Where that engine does not
+			// draw samples, or kept no sums, here, which the bar says.
 			if (msg.engine && !msg.tornado && !msg.gsa) {
 				try {
 					await probabilisticOnEngine(msg);

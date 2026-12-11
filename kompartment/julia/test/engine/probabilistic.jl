@@ -98,7 +98,10 @@ function _check_run(prob, fx; rtol::Float64=0.0)
     @test _same(prob.t, _unhex(fx["t"]))
     @test [o["label"] for o in prob.outputs] == [o["label"] for o in fx["outputs"]]
     @test [o["kind"] for o in prob.outputs] == [o["kind"] for o in fx["outputs"]]
-    @test [o["offset"] for o in prob.outputs] == [o["offset"] for o in fx["outputs"]]
+    # What the fixtures keep of each descriptor; a sum of a sub-system's parts (`held_sums`) is read from
+    # no one slot, and has no offset.
+    @test [Any[get(o, k, nothing) for k in ("block", "source", "offset")] for o in prob.outputs] ==
+          [Any[get(o, k, nothing) for k in ("block", "source", "offset")] for o in fx["outputs"]]
     # Every realisation of every series, realisation-major as Python holds them.
     for (w, flat) in enumerate(fx["values"])
         M = prob.values[w]
@@ -470,6 +473,74 @@ end
     @test !haskey(big.children["time"].attrs, "n_times") && big.children["time"].dims[2] == n
     listed = big.children["time_n_times"]
     @test listed.dt == K.H5I32 && Float64.(listed.data) == Float64[length(K.times_of(many, i)) for i in 1:n]
+end
+
+@testset "a sub-system named among the series kept is kept as what it holds, added up" begin
+    # As the application keeps one for a scene's shape that stands for it (`heldSums`): a series of the
+    # sub-system's own for each unit and index of what holds an amount inside it, after the blocks kept --
+    # a name given twice summed once, a path nothing is in nothing, an expression in it no part of it.
+    text = """{"name": "sub-systems", "simulation": {"start_time": 0, "end_time": 10, "output_points": 5,
+      "spacing": "linear", "solver": "ndf", "rtol": 1e-6, "abstol": 1e-9, "time_unit": "year"},
+     "index_lists": [{"name": "N", "indices": [{"name": "a"}, {"name": "b"}]}],
+     "systems": ["Vault", "Vault.Inner"],
+     "parameters": [{"name": "k", "value": 0.05, "unit": "1/year", "pdf": {"kind": "logu", "params": {"min": 0.01, "max": 0.2}}}],
+     "compartments": [{"name": "Waste", "system": "Vault", "initial": "1", "index_lists": ["N"]},
+                      {"name": "Buffer", "system": "Vault", "initial": "0", "index_lists": ["N"]},
+                      {"name": "Core", "system": "Vault.Inner", "initial": "2", "index_lists": ["N"]},
+                      {"name": "Lone", "system": "Vault", "initial": "3"},
+                      {"name": "Rock", "initial": "0", "index_lists": ["N"]}],
+     "transfers": [{"name": "leach", "from": "Vault.Waste", "to": "Vault.Buffer", "rate": "k", "index_lists": ["N"]},
+                   {"name": "core", "from": "Vault.Inner.Core", "to": "Vault.Buffer", "rate": "k * 0.5", "index_lists": ["N"]},
+                   {"name": "escape", "from": "Vault.Buffer", "to": "Rock", "rate": "0.5", "index_lists": ["N"]},
+                   {"name": "lone", "from": "Vault.Lone", "to": null, "rate": "k"}],
+     "expressions": [{"name": "Twice", "system": "Vault", "equation": "k * 2"}], "inflows": []}"""
+    sub(spacing="linear") = K.from_json(replace(text, "\"linear\"" => "\"$spacing\""))
+    m = sub()
+    keep = ["Vault", "Vault.Inner", "Rock", "Vault", "Nowhere"]
+    r = K.run_probabilistic(m, 8; seed=3, keep=keep, threads=1)
+    @test [o["label"] for o in r.outputs] == ["Rock [a]", "Rock [b]", "Vault [a]", "Vault [b]", "Vault", "Vault.Inner [a]",
+                                              "Vault.Inner [b]"]
+    @test all(o -> o["kind"] == K.SUMMED_KIND && o["source"] == "S" && !haskey(o, "offset"), r.outputs[3:end])
+    # Each sum is its parts in the same realisation, added in their order: to the bit.
+    parts = K.run_probabilistic(m, 8; seed=3, keep=["Vault.Waste", "Vault.Buffer", "Vault.Inner.Core", "Vault.Lone"], threads=1)
+    at = Dict(o["label"] => k for (k, o) in enumerate(parts.outputs))
+    for x in ("a", "b")
+        want = zeros(size(parts.values[1]))
+        for member in ("Vault.Waste", "Vault.Buffer", "Vault.Inner.Core")
+            want = want .+ parts.values[at["$member [$x]"]]
+        end
+        @test isequal(K.realisations(r, "Vault [$x]"), want)
+        @test isequal(K.realisations(r, "Vault.Inner [$x]"), parts.values[at["Vault.Inner.Core [$x]"]])
+    end
+    @test isequal(K.realisations(r, "Vault"), parts.values[at["Vault.Lone"]])
+    @test length(unique(K.realisations(r, "Vault [a]")[:, end])) == 8
+    # On every thread Julia was started with, the same.
+    many = K.run_probabilistic(m, 8; seed=3, keep=keep, threads=Threads.nthreads())
+    @test all(isequal(many.values[w], r.values[w]) for w in eachindex(r.values))
+    # On its own times, a sum is its parts there too.
+    own = K.run_probabilistic(sub("both"), 4; seed=3, keep=["Vault", "Vault.Waste", "Vault.Buffer", "Vault.Inner.Core"],
+                              own_times=true, threads=1)
+    for i in 1:4
+        got = K.own_series(own, "Vault [b]", i)
+        want = zeros(length(got))
+        for member in ("Vault.Waste", "Vault.Buffer", "Vault.Inner.Core")
+            want = want .+ K.own_series(own, "$member [b]", i)
+        end
+        @test isequal(got, want) && length(got) > length(own.t)
+    end
+    # Which names are sums: those of a list, never of a function or of one name alone, nor a block's.
+    p = K.project(m)
+    outs = K.outputs_of(K.build_system(p), p)
+    @test [g[1]["label"] for g in K.held_sums(["Vault.Inner", "Rock", "Vault.Waste"], outs)] == ["Vault.Inner [a]", "Vault.Inner [b]"]
+    @test isempty(K.held_sums((name, o) -> true, outs)) && isempty(K.held_sums("Vault", outs)) && isempty(K.held_sums(nothing, outs))
+    # Counted in the size a run is refused at.
+    err = try
+        K.run_probabilistic(m, 8; seed=3, keep=["Vault", "Rock"], most_bytes=10)
+        nothing
+    catch e
+        e
+    end
+    @test err isa ErrorException && occursin("8 realisations of 5 series over 5 times", err.msg)
 end
 
 @testset "probabilistic runs against the Python package" begin

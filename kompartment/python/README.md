@@ -471,7 +471,15 @@ p.what_drove('Dose [I-129]', at='max')         # which inputs the spread came fr
 
 m.run_probabilistic(tornado={'low': 0.05, 'high': 0.95})
 m.run_probabilistic(gsa={'method': 'sobol', 'options': {'samples': 512}})
+m.run_probabilistic(100, keep=['Vault', 'Dose'])  # a sub-system: what it holds, added up
 ```
+
+`keep` names the blocks or series kept, every endpoint by default. A
+sub-system's path among them keeps what it holds -- its compartments, waste
+packages' inventories and far-field paths -- added up in each realisation, one
+series of its own for each index (`Vault [I-129]`, of kind `system`), as the
+application keeps a scene's shape that stands for it
+(`kompartment.engine.probabilistic.held_sums`).
 
 The design is drawn whole in every process, from the same named streams the
 application draws from, so the samples are the application's and the answer

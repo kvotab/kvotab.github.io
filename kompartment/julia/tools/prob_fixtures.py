@@ -270,7 +270,34 @@ SPREAD = ['bouncing-ball', 'brusselator', 'decay-chain', 'exponential-decay', 'f
           'oregonator', 'post-processing', 'recorders', 'robertson', 'scenarios', 'sir-epidemic', 'thermostat',
           'van-der-pol-stiff', 'van-der-pol', 'waste-packages']
 
+def model_subsystems() -> dict:
+    """Sub-systems, one inside the other, for a keep list naming them: what each holds kept as
+    sums (``held_sums``) -- a scalar compartment its own sum beside the indexed ones, an expression
+    inside no part of one."""
+    return {
+        'name': 'sub-systems',
+        'simulation': {'start_time': 0, 'end_time': 10, 'output_points': 5, 'spacing': 'linear', 'solver': 'ndf',
+                       'rtol': 1e-6, 'abstol': 1e-9, 'time_unit': 'year'},
+        'index_lists': [{'name': 'N', 'indices': [{'name': 'a'}, {'name': 'b'}]}],
+        'systems': ['Vault', 'Vault.Inner'],
+        'parameters': [{'name': 'k', 'value': 0.05, 'unit': '1/year', 'pdf': pdf('logu', min=0.01, max=0.2)}],
+        'compartments': [{'name': 'Waste', 'system': 'Vault', 'initial': '1', 'index_lists': ['N']},
+                         {'name': 'Buffer', 'system': 'Vault', 'initial': '0', 'index_lists': ['N']},
+                         {'name': 'Core', 'system': 'Vault.Inner', 'initial': '2', 'index_lists': ['N']},
+                         {'name': 'Lone', 'system': 'Vault', 'initial': '3'},
+                         {'name': 'Rock', 'initial': '0', 'index_lists': ['N']}],
+        'transfers': [{'name': 'leach', 'from': 'Vault.Waste', 'to': 'Vault.Buffer', 'rate': 'k', 'index_lists': ['N']},
+                      {'name': 'core', 'from': 'Vault.Inner.Core', 'to': 'Vault.Buffer', 'rate': 'k * 0.5',
+                       'index_lists': ['N']},
+                      {'name': 'escape', 'from': 'Vault.Buffer', 'to': 'Rock', 'rate': '0.5', 'index_lists': ['N']},
+                      {'name': 'lone', 'from': 'Vault.Lone', 'to': None, 'rate': 'k'}],
+        'expressions': [{'name': 'Twice', 'system': 'Vault', 'equation': 'k * 2'}],
+        'inflows': [],
+    }
+
+
 MADE_UP = {
+    'subsystems': model_subsystems,
     'kinds': model_kinds, 'correlations': model_correlations, 'lookup': model_lookup, 'events': model_events,
     'failing': model_failing, 'carry': model_carry, 'varied': model_varied,
     **{f'{stem}_spread': with_spread(stem) for stem in SPREAD},
@@ -296,6 +323,10 @@ CASES = [
     ('failing', 'failing', {'iterations': 14, 'seed': 8}),
     ('carry', 'carry', {'iterations': 12, 'seed': 12}),
     ('varied', 'varied', {'iterations': 15, 'seed': 13, 'keep': ['Mix']}),
+    # A sub-system named among the series kept: what it holds, added up, after the blocks; a name
+    # given twice summed once, and a path nothing is in, nothing.
+    ('subsystems', 'subsystems', {'iterations': 8, 'seed': 3, 'keep': ['Vault', 'Vault.Inner', 'Rock', 'Vault',
+                                                                      'Nowhere']}),
     *[(f'{stem}_spread', f'{stem}_spread', {'iterations': 12, 'seed': 21, 'keep': 'small'}) for stem in SPREAD],
 ]
 

@@ -238,5 +238,52 @@ int main() {
             for (std::size_t i = 0; i < c.size(); i++) CHECK_EQ(c[i], static_cast<double>(many.own_t[i].size()));
         }
     }
+    // A sub-system named among the series kept (`held_sums`): on its own times a sum is its parts there,
+    // added in their order, to the bit -- on one thread and on several -- and at the output times what a run
+    // on them alone keeps.
+    {
+        auto sub = std::make_shared<const Project>(parse_json(R"({"name": "sub-systems", "simulation": {"start_time": 0,
+            "end_time": 10, "output_points": 5, "spacing": "both", "solver": "ndf", "rtol": 1e-6, "abstol": 1e-9, "time_unit": "year"},
+          "index_lists": [{"name": "N", "indices": [{"name": "a"}, {"name": "b"}]}],
+          "systems": ["Vault", "Vault.Inner"],
+          "parameters": [{"name": "k", "value": 0.05, "unit": "1/year", "pdf": {"kind": "logu", "params": {"min": 0.01, "max": 0.2}}}],
+          "compartments": [{"name": "Waste", "system": "Vault", "initial": "1", "index_lists": ["N"]},
+                           {"name": "Buffer", "system": "Vault", "initial": "0", "index_lists": ["N"]},
+                           {"name": "Core", "system": "Vault.Inner", "initial": "2", "index_lists": ["N"]},
+                           {"name": "Rock", "initial": "0", "index_lists": ["N"]}],
+          "transfers": [{"name": "leach", "from": "Vault.Waste", "to": "Vault.Buffer", "rate": "k", "index_lists": ["N"]},
+                        {"name": "core", "from": "Vault.Inner.Core", "to": "Vault.Buffer", "rate": "k * 0.5", "index_lists": ["N"]},
+                        {"name": "escape", "from": "Vault.Buffer", "to": "Rock", "rate": "0.5", "index_lists": ["N"]}],
+          "expressions": [], "inflows": []})"));
+        const std::vector<std::string> keep{"Vault", "Vault.Waste", "Vault.Buffer", "Vault.Inner.Core"};
+        ProbabilisticOptions on_grid = options(4, 1, false);
+        on_grid.keep = keep;
+        const ProbabilisticResults grid_only = run_probabilistic(sub, on_grid);
+        for (int threads : {1, 4}) {
+            ProbabilisticOptions o = options(4, threads, true);
+            o.keep = keep;
+            const ProbabilisticResults r = run_probabilistic(sub, o);
+            auto at = [&](const std::string& label) {
+                for (std::size_t w = 0; w < r.outputs.size(); w++)
+                    if (r.outputs[w].get("label").is_string() && r.outputs[w].get("label").as_string() == label) return w;
+                return r.outputs.size();
+            };
+            const std::size_t sum = at("Vault [b]");
+            CHECK_MSG(sum < r.outputs.size() && r.outputs[sum].get("kind") == "system", "no sum of Vault [b]");
+            if (sum >= r.outputs.size()) continue;
+            for (long long i = 0; i < 4; i++) {
+                const std::vector<double> got = r.own_series(sum, i);
+                std::vector<double> want(got.size(), 0.0);
+                for (const char* member : {"Vault.Waste [b]", "Vault.Buffer [b]", "Vault.Inner.Core [b]"}) {
+                    const std::vector<double> part = r.own_series(at(member), i);
+                    CHECK_EQ(part.size(), got.size());
+                    for (std::size_t j = 0; j < want.size() && j < part.size(); j++) want[j] += part[j];
+                }
+                CHECK(got.size() > r.t.size());
+                for (std::size_t j = 0; j < got.size(); j++) CHECK_BITS(got[j], want[j]);
+                for (std::size_t j = 0; j < r.t.size(); j++) CHECK_BITS(r.value(sum, i, j), grid_only.value(sum, i, j));
+            }
+        }
+    }
     return check::summary("test_own_times");
 }

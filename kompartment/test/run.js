@@ -34846,6 +34846,9 @@ test('a sample solved a realisation at a time in its parts is the sample solved 
 		readFileSync(new URL('../src/ui/siminfo.js', import.meta.url), 'utf8')), 'the (i) topic does not say it');
 	assert(coresText({ workers: 4, parts: 4 }) === ', each split over 4 cores' && coresText({ workers: 3 }) === ' over 3 cores'
 		&& coresText({ workers: 1 }) === ' on one core', 'the run says the wrong cores');
+	// An engine's threads, as the Julia and C++ engines count them.
+	assert(coresText({ threads: 10 }) === ' over 10 cores' && coresText({ threads: 1 }) === ' on one core' && coresText({}) === ' on one core',
+		'an engine’s threads are not said');
 });
 
 test('a path’s Jacobian is exact over the matched layers and the rock going on, however its surface is given', () => {

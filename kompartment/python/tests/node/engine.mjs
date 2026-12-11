@@ -63,6 +63,7 @@ const { parse } = await load('parser/parser.js');
 const { FUNCTIONS } = await load('parser/functions.js');
 const { run } = await load('sim/runner.js');
 const prob = await load('sim/probabilistic.js');
+const { heldSums } = await load('domain/appinputs.js');
 const { valuesAtStart } = await load('sim/atstart.js');
 const { LU } = await load('ode/core/linalg.js');
 const { iterationMatrix, SparseLU, makeMiterBuilder, reverseCuthillMcKee } = await load('ode/core/sparse.js');
@@ -485,9 +486,11 @@ switch (req.task) {
 		try {
 			const o = { ...(req.opts ?? {}) };
 			if (req.keep) o.keep = (name, out) => req.keep.includes(name) || req.keep.includes(out.label);
+			// A sub-system among the names kept, kept as what it holds added up, as the page keeps it.
+			if (req.sums) o.sums = heldSums(req.keep);
 			const r = prob.runProbabilistic(req.model, o);
 			out = {
-				t: r.t, labels: r.outputs.map((x) => x.label), values: r.values, samples: r.samples,
+				t: r.t, labels: r.outputs.map((x) => x.label), outputs: r.outputs, values: r.values, samples: r.samples,
 				names: r.plan.map(prob.slotName), iterations: r.iterations, ran: r.ran,
 				stats: { ...r.stats, ms: undefined },
 				quantiles: r.outputs.length

@@ -581,6 +581,132 @@ function _pb_keep_name(o::AbstractDict)
     return (l === nothing || l == "") ? "" : l
 end
 
+"""
+What holds an amount, among a run's outputs: what a sub-system's total is the sum
+of -- its compartments, its waste packages' inventories (the series of kind
+`waste_package` is a set's release, a rate), and each far-field path's whole
+inventory (not its cells as well, which are in it). The application's `HELD_KINDS`.
+"""
+const HELD_KINDS = ("compartment", "waste_inventory", "farfield_inventory")
+
+"""The kind of a series a sample keeps for a sub-system (`held_sums`): its block is the path."""
+const SUMMED_KIND = "system"
+
+"""How many of a sum's parts are read at once (`series_many`)."""
+const _PB_SUM_BATCH = 256
+
+"""
+    held_sums(keep, outs) -> Vector{Tuple{JDict,Vector{Int}}}
+
+What a sample keeps of a sub-system named in `keep` -- a list of names in which a
+name that is no block's but a sub-system's path stands for all the sub-system
+holds: what holds an amount inside it (`HELD_KINDS`), added up in each
+realisation, one sum for each unit and index of its parts, as one series of the
+sub-system's own (`SUMMED_KIND`, its block the path), and its parts (positions in
+`outs`, from 1). The application's `heldSums`: the same groups, the same
+descriptors, the parts in the same order. None for a `keep` that is no list of
+names, and for a name that is a block's, which is kept as it is.
+"""
+function held_sums(keep, outs::AbstractVector)
+    groups = Tuple{JDict,Vector{Int}}[]
+    (keep === nothing || keep isa Function || keep isa AbstractString) && return groups
+    named = Set{Any}(get(o, "block", nothing) for o in outs)
+    seen = Set{String}()
+    for path in keep
+        (path isa AbstractString && !isempty(path)) || continue
+        p = String(path)
+        p in seen && continue
+        push!(seen, p)
+        p in named && continue
+        head = p * "."
+        by_key = Dict{Any,Int}()
+        for (k, o) in enumerate(outs)
+            b = get(o, "block", nothing)
+            (get(o, "kind", nothing) in HELD_KINDS && b isa AbstractString && startswith(b, head)) || continue
+            # `JSON.stringify([o.unit ?? '', o.dims ?? [], o.index ?? null])`.
+            unit, dims, index = get(o, "unit", nothing), get(o, "dims", nothing), get(o, "index", nothing)
+            key = (unit === nothing ? "" : unit, dims === nothing ? Any[] : Any[d for d in dims],
+                   index === nothing ? nothing : Any[v for v in index])
+            g = get(by_key, key, 0)
+            if g == 0
+                push!(groups, (_pb_summed_output(p, o), Int[]))
+                g = by_key[key] = length(groups)
+            end
+            push!(groups[g][2], k)
+        end
+    end
+    return groups
+end
+
+"""The series a sum of a sub-system's parts is kept as: the path for its block, and the
+index and unit its parts share (the application's `summedOutput`)."""
+function _pb_summed_output(path::String, part::AbstractDict)
+    index = get(part, "index", nothing)
+    idx = index isa AbstractVector ? Any[v for v in index] : nothing
+    dims = get(part, "dims", nothing)
+    unit = get(part, "unit", nothing)
+    o = JDict()
+    o["kind"] = SUMMED_KIND
+    o["block"] = path
+    o["nuclide"] = get(part, "nuclide", nothing)
+    o["index"] = idx
+    o["dims"] = dims === nothing ? Any[] : Any[d for d in dims]
+    # `${path} [${index.join(', ')}]`, a gap where an index is none.
+    o["label"] = idx === nothing || isempty(idx) ? path :
+                 string(path, " [", join((v === nothing ? "" : js_string(v) for v in idx), ", "), "]")
+    o["unit"] = unit === nothing ? "" : unit
+    o["source"] = "S"
+    return o
+end
+
+"""
+A realisation's sums (`held_sums`) into the matrices after the `nk` kept series, at
+column `col`: each sum's parts read a batch at a time and added in their order, in
+double, from nought -- the application's sum, to the bit -- onto the sample's grid
+as a kept series is read. With `own` (the realisation's matrix on its own times,
+`own_times`), every row of the run as well.
+"""
+function _pb_take_sums!(values::Vector{Matrix{T}}, res::Results, outs::AbstractVector, sums, nk::Int, col::Int,
+                        grid::Vector{Float64}, own=nothing) where {T}
+    isempty(sums) && return nothing
+    times = length(grid)
+    t = res.t
+    n = own === nothing ? min(times, length(t)) : length(t)
+    rows = own !== nothing ? _pb_grid_rows(t, grid) :
+           length(t) == times ? nothing : Int[min(searchsortedfirst(t, g), length(t)) for g in grid]
+    acc = zeros(Float64, own === nothing && rows !== nothing ? times : n)
+    for (g, (_, members)) in enumerate(sums)
+        fill!(acc, 0.0)
+        for m in 1:_PB_SUM_BATCH:length(members)
+            for c in series_many(res, outs[members[m:min(end, m + _PB_SUM_BATCH - 1)]])
+                if own === nothing && rows !== nothing
+                    @inbounds for j in eachindex(acc)
+                        acc[j] += c[rows[j]]
+                    end
+                else
+                    @inbounds for j in eachindex(acc)
+                        acc[j] += c[j]
+                    end
+                end
+            end
+        end
+        M = values[nk + g]
+        if own === nothing
+            @inbounds for j in 1:times
+                M[j, col] = acc[j]
+            end
+        else
+            @inbounds for j in 1:times
+                M[j, col] = acc[rows[j]]
+            end
+            @inbounds for j in 1:n
+                own[nk + g, j] = acc[j]
+            end
+        end
+    end
+    return nothing
+end
+
 """Where each kept series is read from: a state or a sum of states, an algebraic slot or a sum
 of them, a parameter (indices from 1), or a derived series (by position in `kept`)."""
 struct _PBTake
@@ -747,7 +873,8 @@ function _pb_take_own!(values::Vector{Matrix{T}}, own_values::Vector{Matrix{T}},
     t = res.t
     n = length(t)
     rows = _pb_grid_rows(t, grid)
-    mine = Matrix{T}(undef, length(kept), n)
+    # Room for the sums too, which `_pb_take_sums!` writes after the kept series.
+    mine = Matrix{T}(undef, length(values), n)
     for (w, c) in enumerate(series_many(res, kept))
         M = values[w]
         @inbounds for j in eachindex(grid)
@@ -771,7 +898,9 @@ Runs `iterations` realisations of a model (a `Model` or a `Project`) over its
 distributions and keeps the series asked for.
 
 `keep` says which: `nothing` for every endpoint (anything but an input), a list
-of block names or labels, or a function `(name, descriptor) -> Bool`. Every
+of block names or labels, or a function `(name, descriptor) -> Bool`. A
+sub-system's path in the list keeps what it holds added up in each realisation
+(`held_sums`), as the application keeps a scene's shape that stands for it. Every
 varied parameter is kept as its draws, in `samples`. `seed` and `latin`
 (Latin hypercube, else random) are the sampling's; the model's own settings
 are `simulation(m)["seed"]` and `simulation(m)["sampling"] == "latin"`.
@@ -894,6 +1023,9 @@ function _pb_run(project::Project, sys::System, design::SampleDesign, keep, rang
     keep_fn = _pb_keep_fn(keep)
     wanted = Int[k for (k, o) in enumerate(outs) if can_be_endpoint(get(o, "kind", nothing)) &&
                                                      (keep_fn === nothing || keep_fn(_pb_keep_name(o), o))]
+    # And sums of others, after them: a sub-system named in `keep`, what it holds added up.
+    sums = held_sums(keep, outs)
+    nheld = length(wanted) + length(sums)
     column = Dict{Int,Int}()
     if !is_designed(design)
         for (k, e) in enumerate(plan)
@@ -904,8 +1036,8 @@ function _pb_run(project::Project, sys::System, design::SampleDesign, keep, rang
                    if o["source"] == "P" && haskey(column, o["offset"])]
     grid = time_grid(project)
     times = length(grid)
-    precision = hold_precision(length(wanted), times, iterations, most)
-    size_ = estimate(length(wanted), times, iterations, precision)
+    precision = hold_precision(nheld, times, iterations, most)
+    size_ = estimate(nheld, times, iterations, precision)
     if size_.bytes > (large ? asked : most)
         what = is_designed(design) ? "runs" : "realisations"
         fewer = is_tornado(design) ? "fewer inputs" : is_gsa(design) ? "a smaller design" : "fewer realisations"
@@ -915,18 +1047,18 @@ function _pb_run(project::Project, sys::System, design::SampleDesign, keep, rang
               "; pass large=true to go ahead on a machine with the memory for it, or choose fewer endpoints, " *
               "or $fewer." :
               ", more than a run may hold with large=true or without; choose fewer endpoints, or $fewer."
-        throw(ErrorException("$iterations $what of $(length(wanted)) series over $times times is " *
+        throw(ErrorException("$iterations $what of $nheld series over $times times is " *
                              "$(size_.text)$extra$how"))
     end
     kept = outs[wanted]
     T = precision == "float32" ? Float32 : Float64
-    values = [Matrix{T}(undef, times, span) for _ in wanted]
+    values = [Matrix{T}(undef, times, span) for _ in 1:nheld]
     take = _PBTake(kept)
     ran = ones(UInt8, span)
     # On their own times: an entry per realisation, each written by the thread that runs it.
     own = own_times ? (t=Vector{Vector{Float64}}(undef, span), values=Vector{Matrix{T}}(undef, span)) : nothing
     ntasks, failures = _pb_parallel!(values, ran, project, sys, design, eff, frm, to, kept, take, outs, label_index,
-                                     grid, on_progress, threads, own)
+                                     grid, on_progress, threads, own; sums=sums)
     # A realisation per row, as the results hold them: each turned round in turn, so no more
     # than one series is held twice.
     for w in eachindex(values)
@@ -937,7 +1069,8 @@ function _pb_run(project::Project, sys::System, design::SampleDesign, keep, rang
                                     "ms" => 1000 * (time() - started))
     merge!(stats, design.stats)
     stats["threads"] = max(1, ntasks)
-    return ProbabilisticResults{T}(grid, kept, values, samples, plan, design.names, inputs, ran, iterations,
+    held = isempty(sums) ? kept : vcat(kept, JDict[g[1] for g in sums])
+    return ProbabilisticResults{T}(grid, held, values, samples, plan, design.names, inputs, ran, iterations,
                                    frm+1:to, precision, stats, project, design.gsa_design,
                                    own === nothing ? nothing : own.t, own === nothing ? nothing : own.values)
 end
@@ -972,7 +1105,7 @@ ran and the failures, by realisation.
 function _pb_parallel!(values::Vector{Matrix{T}}, ran::Vector{UInt8}, project::Project, sys::System,
                        design::SampleDesign, eff::Matrix{Float64}, frm::Int, to::Int, kept::Vector{JDict},
                        take::_PBTake, outs::Vector{JDict}, label_index, grid::Vector{Float64}, on_progress,
-                       threads::Integer, own=nothing) where {T}
+                       threads::Integer, own=nothing; sums=Tuple{JDict,Vector{Int}}[]) where {T}
     failures = Tuple{Int,String}[]
     span = to - frm
     span <= 0 && return (0, failures)
@@ -1002,8 +1135,10 @@ function _pb_parallel!(values::Vector{Matrix{T}}, ran::Vector{UInt8}, project::P
                 r.label_index = label_index
                 if own === nothing
                     _pb_take!(values, r, kept, take, row, grid, buf)
+                    _pb_take_sums!(values, r, outs, sums, length(kept), row, grid)
                 else
                     _pb_take_own!(values, own.values, own.t, r, kept, row, grid)
+                    _pb_take_sums!(values, r, outs, sums, length(kept), row, grid, own.values[row])
                 end
             catch e
                 e isa InterruptException && rethrow()
@@ -1023,7 +1158,7 @@ function _pb_parallel!(values::Vector{Matrix{T}}, ran::Vector{UInt8}, project::P
                 if own !== nothing
                     # The output times, and NaN at them.
                     own.t[row] = copy(grid)
-                    own.values[row] = fill(T(NaN), length(kept), length(grid))
+                    own.values[row] = fill(T(NaN), length(values), length(grid))
                 end
             end
             lock(progress_lock) do
