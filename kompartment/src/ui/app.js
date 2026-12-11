@@ -2714,6 +2714,8 @@ function openTornado() {
 				type: 'tornado', id: state.runId, project: structuredClone(engineRaw()),
 				tornado: { low: choice.low, high: choice.high },
 				splitTimes: splitTimes(),
+				// This machine's memory, for an engine's runs at once.
+				limits: engineFor() ? sampleLimits() : null,
 				// On the engine chosen beside Run, where there is one.
 				engine: engineFor(),
 				blocks: choice.blocks,
@@ -2827,6 +2829,8 @@ function openGsa() {
 				type: 'gsa', id: state.runId, project: structuredClone(engineRaw()),
 				gsa: { method: choice.method, options: choice.options },
 				splitTimes: splitTimes(),
+				// This machine's memory, for an engine's runs at once.
+				limits: engineFor() ? sampleLimits() : null,
 				// On the engine chosen beside Run, where there is one.
 				engine: engineFor(),
 				seed: choice.seed,

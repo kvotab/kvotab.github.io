@@ -88,6 +88,79 @@ export function memoryRoom({ bytesEach = null, deviceMemory = null, budget = POO
 	return Math.max(1, Math.floor(room / bytesEach));
 }
 
+/*
+ * AN ENGINE'S MEMORY. An engine on this machine (serve.py) solves the
+ * realisations of a sample side by side -- the C++ and Julia engines one a
+ * thread, as many as the machine has cores, the Python engine one a process,
+ * one unless asked for more -- and each holds what a browser's worker does:
+ * the realisation's states at every output time, while its series are taken,
+ * and a thread's copy of the model's system with the factors of its
+ * Jacobian. Measured by the engine's peak physical footprint (macOS's
+ * resident memory leaves out what it compresses, by a sixth here) on an
+ * assessment of 315,085 states at 429 times: one realisation at a time 4.6 GB
+ * on the C++ engine and five at once 16.2 GB, 2.9 GB a realisation; on the
+ * Julia engine one 4.4 GB and three 8.2 GB, 1.9 GB a realisation -- 21.5 and
+ * 14 bytes a state and time. On a model of 100,000 states at 1,000 times whose
+ * system is two compartments, 0.78 GB a realisation on either, eight bytes:
+ * what a realisation costs beyond its states is the model's. The Python
+ * engine's is a process with a build of the model of its own. A laptop of
+ * sixteen gigabytes and as many cores would run out of memory on ten of the
+ * assessment's at once and lose the whole sample, so an engine is sent no
+ * more at once than six tenths of the machine's memory has room for at what
+ * the browser's pool reckons a realisation (`realisationBytes`), above both
+ * engines' measured: two of the assessment's on sixteen gigabytes (about
+ * 7.5 GB, measured), five on thirty-two, and every core of this machine's ten
+ * on its sixty-four.
+ */
+
+/** Bytes an engine holds a state and an output time of each realisation it solves: the browser's pool's reckoning, above the 21.5 the C++ engine was measured at. */
+export const ENGINE_BYTES_PER_STATE_TIME = BYTES_PER_STATE_TIME;
+
+/**
+ * What an engine holds besides for each realisation at once: the pool's
+ * reckoning for the C++ and Julia engines' threads, and a Python process's
+ * build of the model of its own.
+ */
+export const ENGINE_EACH_BYTES = { cpp: WORKER_BYTES, julia: WORKER_BYTES, python: 2e9 };
+
+/** The share of the machine's memory an engine's realisations at once may plan to fill between them. */
+export const ENGINE_MEMORY_SHARE = 0.6;
+
+/**
+ * What an engine holds for each realisation it solves at once of a model of
+ * `states` states reported at `times` times; null where either is not known.
+ */
+export function engineRealisationBytes(engine, { states = null, times = null } = {}) {
+	if (!(states > 0) || !(times > 0)) return null;
+	return ENGINE_BYTES_PER_STATE_TIME * states * times + (ENGINE_EACH_BYTES[engine] ?? ENGINE_EACH_BYTES.python);
+}
+
+/**
+ * How many realisations an engine is sent to solve at once (its `workers`):
+ * the reader's own number where they chose one, the engine's otherwise (null)
+ * -- the C++ and Julia engines' every core, the Python engine's one -- and
+ * never more than six tenths of the machine's memory has room for
+ * (`engineRealisationBytes`), the reader's number included: an engine out of
+ * memory loses the whole sample.
+ *
+ * @param {object} o
+ * @param {string} o.engine  `cpp`, `julia` or `python`
+ * @param {{states: number, times: number}|null} o.shape  the model's
+ * @param {number|null} o.memory  the machine's, in bytes, as serve.py says it
+ * @param {number|null} [o.cores]  the machine's
+ * @param {number|null} [o.asked]  the reader's number, where they chose one
+ * @returns {{workers: number|null, why: 'memory'|null, each: number|null}}
+ */
+export function engineWorkers({ engine, shape = null, memory = null, cores = null, asked = null }) {
+	const chosen = Number.isInteger(asked) && asked >= 1 ? asked : null;
+	const each = engineRealisationBytes(engine, shape ?? {});
+	if (!each || !(Number.isFinite(memory) && memory > 0)) return { workers: chosen, why: null, each };
+	const room = Math.max(1, Math.floor((ENGINE_MEMORY_SHARE * memory) / each));
+	// What the engine would run at once otherwise.
+	const would = chosen ?? (engine === 'python' ? 1 : (Number.isInteger(cores) && cores >= 1 ? cores : Infinity));
+	return room < would ? { workers: room, why: 'memory', each } : { workers: chosen, why: null, each };
+}
+
 /**
  * What one worker costs to have, before it does anything.
  *

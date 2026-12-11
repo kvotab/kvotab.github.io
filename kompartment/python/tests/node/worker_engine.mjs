@@ -298,5 +298,19 @@ if (held) {
 		differ,
 	};
 }
+// A sample the machine's memory holds to fewer realisations at once than were asked for: the engine is
+// sent no more (`engineWorkers`), and the footer is told why. Six tenths of 8 GB is room for two of the
+// Python engine's processes, each reckoned at two gigabytes with its own build of the model.
+got = await send({
+	type: 'probabilistic', id: 101, project: bio, iterations: 6, seed: 3, engine, cores: 4,
+	limits: { most: 2 ** 30, asked: 2 ** 32, memory: 8e9 },
+});
+const capped = got.find((m) => m.type === 'probabilistic-done');
+const told = got.find((m) => m.type === 'pool');
+out.capped = {
+	workers: capped?.payload.stats?.workers ?? null,
+	pool: told ? { workers: told.workers, why: told.why, asked: told.asked } : null,
+	error: got.find((m) => m.type === 'error')?.message ?? null,
+};
 process.stdout.write(JSON.stringify(out));
 process.exit(0);

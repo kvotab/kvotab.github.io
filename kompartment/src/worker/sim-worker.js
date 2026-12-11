@@ -39,7 +39,7 @@ import { openPart, runSplitRealisations } from '../sim/splitdesign.js';
 import {
 	percentilesFor, addSeries, overVolume, sampleStatistic, SPREAD_MOST, SPREAD_BATCH,
 } from '../sim/spread.js';
-import { runPool, workersFor, realisationBytes } from './prob-pool.js';
+import { runPool, workersFor, realisationBytes, engineWorkers } from './prob-pool.js';
 import { ranked, overTime, regressionMeasures, firstOrderIndex } from '../domain/sensitivity.js';
 import { categoriesOf, classify, includeMask, statisticOf } from '../domain/categories.js';
 import {
@@ -1508,6 +1508,30 @@ async function sensitivityOnEngine(msg) {
 }
 
 /**
+ * How many realisations an engine is to solve at once for this run (its
+ * `workers`): the reader's number, or the engine's own, and no more than this
+ * machine's memory has room for (`engineWorkers`), from the model's size
+ * and the memory serve.py says the machine has. Said to the footer where the
+ * memory decided, as a pool here says it.
+ */
+function engineAtOnce(msg, iterations = null) {
+	const sized = engineWorkers({
+		engine: msg.engine?.name,
+		shape: msg.shape?.states > 0 && msg.shape?.times > 0 ? msg.shape : modelShape(msg.project),
+		memory: Number.isFinite(msg.limits?.memory) ? msg.limits.memory : null,
+		cores: (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || null,
+		asked: Number.isFinite(msg.cores) ? msg.cores : null,
+	});
+	if (sized.why === 'memory') {
+		self.postMessage({
+			type: 'pool', id: msg.id, workers: sized.workers, asked: Number.isFinite(msg.cores) ? msg.cores : null,
+			why: 'engine-memory', each: sized.each, iterations,
+		});
+	}
+	return sized.workers;
+}
+
+/**
  * A probabilistic run on an engine, held as one made here -- by the engine,
  * which keeps the realisations and answers for them as they are asked for (see
  * ./engine-sample.js). An engine that sends the series anyway is held here.
@@ -1522,8 +1546,8 @@ async function probabilisticOnEngine(msg) {
 		varied: msg.varied ?? null,
 		large: msg.large === true,
 		// The reader's own number of cores, where they chose one; otherwise
-		// the engine's.
-		workers: Number.isFinite(msg.cores) ? msg.cores : null,
+		// the engine's -- either no more than the memory has room for.
+		workers: engineAtOnce(msg, msg.iterations ?? null),
 		keep: true,
 		// What the engine may hold, which the page drew from this machine's
 		// memory (`engineLimits`): the tab's limits are not the engine's.
@@ -1587,7 +1611,7 @@ async function designOnEngine(msg) {
 		blocks: Array.isArray(msg.blocks) && msg.blocks.length ? msg.blocks : null,
 		varied: msg.varied ?? null,
 		large: msg.large === true,
-		workers: Number.isFinite(msg.cores) ? msg.cores : null,
+		workers: engineAtOnce(msg),
 		tornado: msg.tornado ?? null,
 		gsa: msg.gsa ?? null,
 	});

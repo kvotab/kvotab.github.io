@@ -295,6 +295,43 @@ test('a sample that keeps a sub-system goes to an engine, which keeps it as sums
 		'a sample without its sums is held as it came');
 });
 
+test('an engine is sent no more realisations at once than the machine’s memory has room for', () => {
+	// What one realisation in flight holds on each engine, as the browser's pool reckons it -- above the 2.9 GB
+	// (C++) and 1.9 GB (Julia) measured on an assessment -- and a Python process's build of the model besides.
+	const assessment = { states: 315085, times: 429 };
+	const each = 24 * 315085 * 429 + 2e8;
+	assert(pool.engineRealisationBytes('cpp', assessment) === each && pool.realisationBytes(assessment) === each
+		&& pool.engineRealisationBytes('julia', assessment) === each
+		&& pool.engineRealisationBytes('python', assessment) === 24 * 315085 * 429 + 2e9, 'not the pool’s reckoning');
+	assert(pool.engineRealisationBytes('cpp', {}) === null && pool.engineRealisationBytes('cpp', { states: 5 }) === null);
+	const gb = 2 ** 30;
+	// On this machine (64 GB, ten cores) every core: nothing sent, nothing said.
+	assert(json(pool.engineWorkers({ engine: 'cpp', shape: assessment, memory: 64 * gb, cores: 10 })) === json({ workers: null, why: null, each }));
+	// On a laptop of sixteen gigabytes and ten cores, two at once (7.5 GB measured) -- no more though eight were
+	// asked for, and one where one was; on thirty-two, five.
+	const laptop = { engine: 'cpp', shape: assessment, memory: 16 * gb, cores: 10 };
+	assert(json(pool.engineWorkers(laptop)) === json({ workers: 2, why: 'memory', each }), json(pool.engineWorkers(laptop)));
+	assert(pool.engineWorkers({ ...laptop, asked: 8 }).workers === 2 && pool.engineWorkers({ ...laptop, asked: 1 }).workers === 1
+		&& pool.engineWorkers({ ...laptop, asked: 1 }).why === null, 'the reader’s number is not bounded, or is when it fits');
+	assert(pool.engineWorkers({ ...laptop, memory: 32 * gb }).workers === 5);
+	// One at least, however little room.
+	assert(pool.engineWorkers({ ...laptop, memory: gb }).workers === 1);
+	// The Python engine runs one process unless asked: nothing to bound then; asked for four, as many as fit.
+	assert(pool.engineWorkers({ ...laptop, engine: 'python' }).workers === null
+		&& pool.engineWorkers({ ...laptop, engine: 'python', asked: 4, memory: 8e9, shape: { states: 16, times: 400 } }).workers === 2);
+	// Where the memory or the model's size is not known, the reader's number or the engine's own.
+	assert(pool.engineWorkers({ ...laptop, memory: null, asked: 6 }).workers === 6 && pool.engineWorkers({ ...laptop, shape: null }).workers === null);
+	// The worker asks it for every run of many on an engine, and the footer says why where the memory decided.
+	const worker = src('../src/worker/sim-worker.js');
+	assert((worker.match(/workers: engineAtOnce\(msg/g) ?? []).length === 2, 'a sample or a design goes to an engine unbounded');
+	assert(/why: 'engine-memory', each: sized\.each, iterations,/.test(worker), 'the footer is not told why');
+	assert(poolNote({ workers: 2, asked: 8, why: 'engine-memory', each }).title === 'The runs are shared over 2 cores of the 8 '
+		+ 'asked for — no more than this machine’s memory has room for: the engine holds each realisation as it solves it, '
+		+ 'about 3.4 GB of this model.', poolNote({ workers: 2, asked: 8, why: 'engine-memory', each }).title);
+	// The page sends the machine's memory with a tornado and a sensitivity design too.
+	assert((src('../src/ui/app.js').match(/limits: engineFor\(\) \? sampleLimits\(\) : null,/g) ?? []).length === 4, 'a design goes without the memory');
+});
+
 test('an engine says how far along the realisations it is solving are, and the bar moves with them', () => {
 	// The page reads the share beside the count, as the pool here says it: (done + part) / total.
 	const worker = src('../src/worker/sim-worker.js');

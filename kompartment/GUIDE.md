@@ -164,6 +164,13 @@ each realisation, on the engine as in the browser, to the same numbers; a sample
 an engine sends back without those sums is drawn in the browser instead, and the
 bar says so. The bar moves while an engine solves a sample, as it does in the
 browser: the realisations in, and how far along the ones being solved are.
+An engine solves as many realisations at once as **Cores** says — every core,
+on the C++ and Julia engines, where it says *auto*; one on the Python engine —
+and no more than the machine's memory has room for: each holds a realisation's
+states at every output time while it solves it, which on an assessment is
+gigabytes, and an engine out of memory loses the whole sample. On a laptop of
+sixteen gigabytes an assessment's sample is solved two at a time; the footer
+says how many, and why.
 The footer says which engine solved a run, and the run log starts with the
 engine's own account of it. **Stop**
 reaches the engine too: a run stops at its next progress report, a probabilistic

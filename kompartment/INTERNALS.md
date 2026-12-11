@@ -6635,6 +6635,21 @@ its realisations' runs through their own progress hook and says the sum at most
 ten times a second (`on_part`, `PART_EVERY`); serve.py passes `part` on with the
 rest. The numbers are the same with it or without: the hook only listens.
 
+**How many at once.** An engine solves a sample's realisations side by side,
+the C++ and Julia engines on a thread each, every core by default, the Python
+engine on a process each, one by default; and each holds what a worker of the
+pool here does. So the worker sends it `workers` no more than six tenths of
+the machine's memory -- which serve.py says, and the page sends as
+`limits.memory` -- has room for (`engineWorkers`, `engineRealisationBytes` in
+src/worker/prob-pool.js), at the pool's own reckoning of a realisation, and
+says so to the footer (`engine-memory`) where that decided. Measured by the
+engine's peak physical footprint on an assessment of 315,085 states at 429
+times, a realisation came to 2.9 GB on the C++ engine and 1.9 GB on the Julia
+one, under the pool's 3.4 GB; the Python engine's process is reckoned 2 GB
+more for its build. Resident memory is no measure of it on macOS, which
+compresses what is not in use: five at once were 13.7 GB resident and
+16.2 GB in all.
+
 **Stop.** The worker tells the server (`fetch(…, {keepalive: true})`, since the
 page may end the worker next) and the server tells the engine. A run stops at
 its next progress report -- Python through `signal`, Julia by returning `false`

@@ -49527,7 +49527,7 @@ test('a sample too large for double is held as float32, and past a gigabyte runs
 	// The page draws them from the memory serve.py says the machine has, gives them
 	// to the dialog and sends them with the run; the worker hands them to the engine.
 	assert(/limits: sampleLimits\(\),/.test(app) && /\.\.\.engineLimits\(memory\)/.test(app)
-		&& (app.match(/limits: engineFor\(\) \? sampleLimits\(\) : null,/g) ?? []).length === 2, 'the page does not send the limits');
+		&& (app.match(/limits: engineFor\(\) \? sampleLimits\(\) : null,/g) ?? []).length === 4, 'the page does not send the limits');
 	assert(/most: Number\.isFinite\(msg\.limits\?\.most\) \? msg\.limits\.most : null,/.test(worker)
 		&& /asked: Number\.isFinite\(msg\.limits\?\.asked\) \? msg\.limits\.asked : null,/.test(worker), 'the engine is not told them');
 	const serve = readFileSync(new URL('../serve.py', import.meta.url), 'utf8');

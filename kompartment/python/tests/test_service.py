@@ -585,6 +585,9 @@ class Server(unittest.TestCase):
         self.assertTrue(sample['bands'] and sample['screenedBands'] and sample['payload'], sample)
         self.assertLess(sample['kept'], sample['iterations'])
         self.assertEqual(sample['differ'], [])
+        # Four asked for, on a machine whose memory has room for two at once: two, and the footer told why.
+        self.assertEqual(got['capped'], {'workers': 2, 'pool': {'workers': 2, 'why': 'engine-memory', 'asked': 4}, 'error': None},
+                         got['capped'])
 
     def test_a_run_its_engine_holds_is_checked_there(self):
         """Check the run, made where the run is held: the run solved again more

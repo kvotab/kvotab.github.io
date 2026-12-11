@@ -123,6 +123,8 @@ export function poolNote(pool) {
 			: `${MOST_WORKERS} at most`,
 		memory: 'no more than the memory of the tab has room for: each holds a whole realisation as it solves it'
 			+ (pool.each > 0 ? `, about ${bytesWords(pool.each)} of this model` : ''),
+		'engine-memory': 'no more than this machine’s memory has room for: the engine holds each realisation as it '
+			+ `solves it${pool.each > 0 ? `, about ${bytesWords(pool.each)} of this model` : ''}`,
 		split: `the memory of the tab has room for ${pool.pool > 1 ? `${pool.pool} whole runs side by side`
 			: 'one whole run at a time'}, and in its parts each is done sooner`,
 	}[pool.why] ?? null;
