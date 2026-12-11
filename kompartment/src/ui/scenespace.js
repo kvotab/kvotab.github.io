@@ -150,6 +150,18 @@ export function seenParts(seen, shapes) {
 	return list;
 }
 
+/**
+ * How much of a shape a picture draws, as the renderer is told it (`setShown`
+ * in ./scene3d.js): nought for a shape left out (`look` 0), 255 for one solid
+ * (null), and for one seen through by so many per cent, that much less --
+ * never nought or 255, which say the other two.
+ */
+export function seenByte(look) {
+	if (look === 0) return 0;
+	if (!(look > 0)) return 255;
+	return Math.min(254, Math.max(1, Math.round(255 * (1 - look / 100))));
+}
+
 export class SpacePicture {
 	constructor() {
 		this.shapes = null;
@@ -161,6 +173,9 @@ export class SpacePicture {
 		this.seen = null;
 		this.seenFor = '';
 		this.tints = new Map();
+		// How much of each shape is drawn, a byte a shape (`setShown` in ./scene3d.js), and which are not solid, in a word.
+		this.shown = null;
+		this.seenSaid = '';
 	}
 
 	/** Whether this browser can draw one at all. */
@@ -190,6 +205,7 @@ export class SpacePicture {
 		renderer()?.forget(this.mesh);
 		this.mesh = sceneMesh(this.shapes);
 		this.looks = new Uint8Array(Math.max(1, this.shapes.length) * 4);
+		this.shown = new Uint8Array(Math.max(1, this.shapes.length));
 		this.seen = null;
 		this.seenFor = '';
 	}
@@ -216,17 +232,29 @@ export class SpacePicture {
 	 * @param {object} how.colours  `sceneColours` in ./scenepaint.js
 	 * @param {(shape: object) => string} how.fill  the colour a shape is drawn in
 	 * @param {Set<string>|null} [how.marked]  the ids of shapes drawn as chosen
+	 * @param {Set<string>|null} [how.hidden]  the ids of shapes left out of the
+	 *   picture: not drawn, not found under the pointer, given no words
+	 * @param {Map<string, number>|null} [how.through]  shapes seen through, by
+	 *   id: how much of what lies behind each shows through it, in per cent
 	 * @param {number} [how.ratio]  device pixels a unit of `ctx`
 	 * @param {number} [how.head]  what is kept clear above the scene, and below it
 	 * @param {number} [how.foot]
 	 * @returns {object|null} the camera it was drawn with; null where it
 	 *   could not be drawn, which the view says in its place
 	 */
-	paint(ctx, w, h, { look, plane = null, colours, fill, marked = null, ratio = 1, head = 0, foot = 0 }) {
+	paint(ctx, w, h, {
+		look, plane = null, colours, fill, marked = null, hidden = null, through = null, ratio = 1, head = 0, foot = 0,
+	}) {
 		const r = renderer();
 		if (!r || !this.mesh) return null;
 		const camera = cameraOf(look, this.mesh, w, h, { head, foot, stretch: this.stretch ?? 1 });
-		const { looks, shapes } = this;
+		const { looks, shapes, shown } = this;
+		const said = [];
+		for (let i = 0; i < shapes.length; i++) {
+			shown[i] = seenByte(hidden?.has(shapes[i].id) ? 0 : through?.get(shapes[i].id) ?? null);
+			if (shown[i] !== 255) said.push(`${i}:${shown[i]}`);
+		}
+		this.seenSaid = said.join(',');
 		for (let i = 0; i < shapes.length; i++) {
 			const css = fill(shapes[i]);
 			let rgb = this.tints.get(css);
@@ -241,7 +269,7 @@ export class SpacePicture {
 			looks[i * 4 + 3] = this.mesh.levels[i] + (marked?.has(shapes[i].id) ? MARKED : 0);
 		}
 		const pic = {
-			mesh: this.mesh, camera, looks, plane, ratio,
+			mesh: this.mesh, camera, looks, shown, plane, ratio,
 			surface: rgbaOf(colours.surface, [1, 1, 1, 1]), line: rgbaOf(colours.line, [0, 0, 0, 0.22]), select: rgbaOf(colours.select, [0.16, 0.47, 0.84, 1]),
 		};
 		const got = r.draw(pic);
@@ -263,7 +291,8 @@ export class SpacePicture {
 	standing() {
 		const p = this.drawn;
 		if (!p) return '';
-		return `${p.camera.w}x${p.camera.h}|${Array.from(p.camera.matrix).join(',')}|${p.plane ? `${p.plane.axis},${p.plane.at},${p.plane.away}` : ''}|${this.said.length}`;
+		return `${p.camera.w}x${p.camera.h}|${Array.from(p.camera.matrix).join(',')}|${p.plane ? `${p.plane.axis},${p.plane.at},${p.plane.away}` : ''}|${this.said.length}`
+			+ `|${this.seenSaid}`;
 	}
 
 	/** Which shape is seen at each point of the picture last painted: read off the card once, and kept. */

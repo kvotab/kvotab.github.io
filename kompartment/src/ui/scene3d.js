@@ -26,13 +26,32 @@
  * **Which shape is where** is read off a second drawing of the scene with
  * each shape in a colour that is its number (`idsOf`): the shape under the
  * pointer is then a look-up too, and a name is put where its shape is seen.
+ *
+ * **Which shapes are drawn** is a look-up as well: a byte a shape in a second
+ * small texture (`setShown`), nought for a shape left out of the picture,
+ * whose every corner is then put off it -- in its faces, its edges, its cut
+ * and the drawing shapes are read off alike, so nothing of it is seen or
+ * found. Leaving one out is a texel written, not a scene built again.
+ *
+ * **A shape seen through** has a byte between: how much of it is seen. The
+ * solid shapes are drawn first, and then those seen through, blended over
+ * them one shape at a time, the farthest first and each its far side before
+ * its near one (`throughs`) -- which is right for a solid of one piece seen
+ * through and near enough for several, where an order for every pixel would
+ * cost a drawing surface a pass. Their faces leave the depth as the solids
+ * set it, so what lies behind them is drawn, its edges too; and where shapes
+ * are read off, a solid shape seen through one is the one found there, and
+ * one seen through only where nothing solid is seen through it.
  */
 
-import { cutMesh } from '../domain/scenemesh.js';
+import { cutMesh, LEVEL_RUNS } from '../domain/scenemesh.js';
 import { LIGHT_LEAST, LIGHT_FULL } from '../domain/scenecamera.js';
 
-/** How many shapes' colours one row of the colours' texture holds. */
+/** How many shapes' colours one row of the colours' texture holds -- and of the texture of which are drawn. */
 const LOOKS_WIDE = 1024;
+
+/** Where a corner of a shape left out of the picture is put: off it, so that nothing of the shape is drawn. */
+const OFF = 'vec4(2.0, 2.0, 2.0, 1.0)';
 
 /** The largest picture drawn, in pixels a side: beyond it a picture is drawn coarser. */
 const SIZE_MOST = 4096;
@@ -74,12 +93,15 @@ const FACE_VS = `#version 300 es
 precision highp float;
 uniform mat4 uMatrix;
 uniform sampler2D uLooks;
+uniform sampler2D uShown;
 uniform float uStep;
+uniform highp int uPass;
 in vec3 aPosition;
 in vec3 aNormal;
 in float aShape;
 flat out vec4 vLook;
 flat out vec4 vId;
+flat out float vSeen;
 out vec3 vNormal;
 out vec3 vPlace;
 void main() {
@@ -91,6 +113,11 @@ void main() {
 	vPlace = aPosition;
 	gl_Position = uMatrix * vec4(aPosition, 1.0);
 	gl_Position.z -= float(int(vLook.a * 255.0 + 0.5) & ${MARKED_BITS}) * uStep;
+	// How much of the shape is seen: none, all of it, or a part, for one seen through. Off the picture where
+	// it is none -- and in a pass of the solid shapes or of those seen through, where it is not of the pass.
+	vSeen = texelFetch(uShown, ivec2(i % ${LOOKS_WIDE}, i / ${LOOKS_WIDE}), 0).r;
+	bool solid = vSeen > 254.5 / 255.0;
+	if (vSeen < 0.5 / 255.0 || (uPass == 1 && !solid) || (uPass == 2 && solid)) gl_Position = ${OFF};
 }`;
 
 const FACE_FS = `#version 300 es
@@ -101,8 +128,10 @@ uniform bool uCut;
 uniform bool uIds;
 uniform vec3 uLight;
 uniform vec2 uShade;
+uniform highp int uPass;
 flat in vec4 vLook;
 flat in vec4 vId;
+flat in float vSeen;
 in vec3 vNormal;
 in vec3 vPlace;
 out vec4 colour;
@@ -110,7 +139,7 @@ void main() {
 	if (uCut && dot(vPlace, uPlane.xyz) > uPlane.w + uSlack) discard;
 	if (uIds) { colour = vId; return; }
 	float lit = max(dot(normalize(vNormal), uLight), 0.0);
-	colour = vec4(vLook.rgb * (uShade.x + (uShade.y - uShade.x) * lit), 1.0);
+	colour = vec4(vLook.rgb * (uShade.x + (uShade.y - uShade.x) * lit), uPass == 2 ? vSeen : 1.0);
 }`;
 
 const LINE_VS = `#version 300 es
@@ -120,6 +149,7 @@ uniform vec2 uSize;
 uniform float uWidth;
 uniform float uStep;
 uniform sampler2D uLooks;
+uniform sampler2D uShown;
 uniform bool uMarked;
 in vec2 aCorner;
 in vec3 aFrom;
@@ -139,7 +169,8 @@ void main() {
 	int i = int(aShape + 0.5);
 	int said = int(texelFetch(uLooks, ivec2(i % ${LOOKS_WIDE}, i / ${LOOKS_WIDE}), 0).a * 255.0 + 0.5);
 	p.z -= float(said & ${MARKED_BITS}) * uStep;
-	if (uMarked && said < ${MARKED}) p = vec4(2.0, 2.0, 2.0, 1.0);
+	if (uMarked && said < ${MARKED}) p = ${OFF};
+	if (texelFetch(uShown, ivec2(i % ${LOOKS_WIDE}, i / ${LOOKS_WIDE}), 0).r < 0.5 / 255.0) p = ${OFF};
 	gl_Position = p;
 }`;
 
@@ -203,9 +234,9 @@ class Renderer {
 		this.held = new WeakMap();
 		this.cuts = new WeakMap();
 		this.face = this.program(FACE_VS, FACE_FS, ['aPosition', 'aNormal', 'aShape'],
-			['uMatrix', 'uLooks', 'uStep', 'uPlane', 'uSlack', 'uCut', 'uIds', 'uLight', 'uShade']);
+			['uMatrix', 'uLooks', 'uShown', 'uStep', 'uPass', 'uPlane', 'uSlack', 'uCut', 'uIds', 'uLight', 'uShade']);
 		this.line = this.program(LINE_VS, LINE_FS, ['aCorner', 'aFrom', 'aTo', 'aShape'],
-			['uMatrix', 'uSize', 'uWidth', 'uStep', 'uLooks', 'uMarked', 'uPlane', 'uSlack', 'uCut', 'uColour']);
+			['uMatrix', 'uSize', 'uWidth', 'uStep', 'uLooks', 'uShown', 'uMarked', 'uPlane', 'uSlack', 'uCut', 'uColour']);
 		// A level's worth of depth, for the surface a picture is drawn on and for the one shapes are read off.
 		this.step = (2 * LEVEL_STEPS) / 2 ** Math.max(16, gl.getParameter(gl.DEPTH_BITS) || 16);
 		this.stepIds = (2 * LEVEL_STEPS) / 2 ** 24;
@@ -218,6 +249,15 @@ class Renderer {
 			[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, key, value);
 		this.looksRows = 0;
 		this.looksData = null;
+		// Which shapes are drawn, a byte a shape, on a texture unit of its own.
+		this.shown = gl.createTexture();
+		gl.activeTexture(gl.TEXTURE2);
+		gl.bindTexture(gl.TEXTURE_2D, this.shown);
+		for (const [key, value] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST],
+			[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, key, value);
+		gl.activeTexture(gl.TEXTURE0);
+		this.shownRows = 0;
+		this.shownData = null;
 		this.target = null;
 		gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
 		gl.pixelStorei(gl.PACK_ALIGNMENT, 1);
@@ -355,6 +395,26 @@ class Renderer {
 		gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, LOOKS_WIDE, rows, gl.RGBA, gl.UNSIGNED_BYTE, this.looksData);
 	}
 
+	/**
+	 * Which shapes are drawn, written to their texture: a byte a shape, nought
+	 * for one left out of the picture; every one drawn where none is said.
+	 */
+	setShown(shown, count) {
+		const { gl } = this;
+		const rows = Math.max(1, Math.ceil(count / LOOKS_WIDE));
+		gl.activeTexture(gl.TEXTURE2);
+		gl.bindTexture(gl.TEXTURE_2D, this.shown);
+		if (rows !== this.shownRows) {
+			this.shownRows = rows;
+			this.shownData = new Uint8Array(rows * LOOKS_WIDE);
+			gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, LOOKS_WIDE, rows, 0, gl.RED, gl.UNSIGNED_BYTE, null);
+		}
+		this.shownData.fill(255);
+		if (shown) this.shownData.set(shown.subarray(0, Math.min(shown.length, count)));
+		gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, LOOKS_WIDE, rows, gl.RED, gl.UNSIGNED_BYTE, this.shownData);
+		gl.activeTexture(gl.TEXTURE0);
+	}
+
 	/** The plane of a cut as the card is told it, in metres from the mesh's origin. */
 	planeOf(mesh, plane) {
 		if (!plane) return null;
@@ -365,9 +425,11 @@ class Renderer {
 
 	/**
 	 * The solids and the faces of a cut, drawn: in their colours, or each in
-	 * the colour that is its shape's number.
+	 * the colour that is its shape's number. Every shape drawn, or the solid
+	 * ones alone where some are seen through (`pass` 1), which are drawn after
+	 * (`throughs`).
 	 */
-	solids(pic, ids) {
+	solids(pic, ids, pass = 0) {
 		const { gl, face } = this;
 		const { mesh, camera } = pic;
 		const h = this.hold(mesh);
@@ -375,6 +437,7 @@ class Renderer {
 		gl.useProgram(face.made);
 		gl.uniformMatrix4fv(face.at.uMatrix, false, camera.matrix);
 		gl.uniform1i(face.at.uLooks, 0);
+		gl.uniform1i(face.at.uShown, 2);
 		gl.uniform1i(face.at.uIds, ids ? 1 : 0);
 		gl.uniform3fv(face.at.uLight, camera.light);
 		gl.uniform2f(face.at.uShade, LIGHT_LEAST, LIGHT_FULL);
@@ -382,6 +445,7 @@ class Renderer {
 		if (plane) gl.uniform4f(face.at.uPlane, plane.n[0], plane.n[1], plane.n[2], plane.w);
 		gl.uniform1f(face.at.uSlack, mesh.radius * CUT_SLACK);
 		gl.uniform1f(face.at.uStep, ids ? this.stepIds : this.step);
+		gl.uniform1i(face.at.uPass, pass);
 		gl.enable(gl.DEPTH_TEST);
 		gl.depthFunc(gl.LEQUAL);
 		gl.depthMask(true);
@@ -419,6 +483,75 @@ class Renderer {
 		return { h, cut, plane };
 	}
 
+	/**
+	 * The shapes seen through, over the solid ones: each on its own, the
+	 * farthest first -- by the middle of its box along the way the picture is
+	 * seen from -- its far side and then its near one, blended, leaving the
+	 * depth the solids set; or, where shapes are read off, each in the colour
+	 * that is its number where no solid one was drawn (the stencil `idsOf`
+	 * sets), the nearest of them there. And the faces a cut makes of them,
+	 * over everything, as the solids' are.
+	 *
+	 * @param {number[]} list  the shapes seen through, by their place in the scene
+	 */
+	throughs(pic, ids, plane, list) {
+		const { gl, face } = this;
+		const { mesh, camera } = pic;
+		const h = this.hold(mesh);
+		const { toward } = camera.basis;
+		const b = mesh.bounds;
+		const depth = (k) => ((b[k * 6] + b[k * 6 + 3]) * toward[0] + (b[k * 6 + 1] + b[k * 6 + 4]) * toward[1]
+			+ (b[k * 6 + 2] + b[k * 6 + 5]) * toward[2]) / 2;
+		const order = list.filter((k) => mesh.spans[k * 2 + 1] > 0).sort((p, q) => depth(p) - depth(q));
+		gl.useProgram(face.made);
+		gl.uniform1i(face.at.uPass, 2);
+		gl.uniform1i(face.at.uCut, plane ? 1 : 0);
+		gl.enable(gl.DEPTH_TEST);
+		gl.depthFunc(gl.LEQUAL);
+		if (ids) {
+			gl.disable(gl.BLEND);
+			gl.depthMask(true);
+		} else {
+			gl.enable(gl.BLEND);
+			gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+			gl.depthMask(false);
+		}
+		gl.enable(gl.CULL_FACE);
+		gl.enable(gl.POLYGON_OFFSET_FILL);
+		gl.bindVertexArray(h.vao);
+		for (const k of order) {
+			gl.polygonOffset(1 - LEVEL_SLOPE * Math.min(mesh.levels[k], LEVEL_RUNS - 1), 1);
+			const first = mesh.spans[k * 2] * 4;
+			const count = mesh.spans[k * 2 + 1];
+			// Its far side first, which its near one is then laid over; read off, the near side alone.
+			if (!ids) {
+				gl.cullFace(gl.FRONT);
+				gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, first);
+			}
+			gl.cullFace(gl.BACK);
+			gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, first);
+		}
+		gl.polygonOffset(1, 1);
+		const { toward: t } = camera.basis;
+		if (plane && plane.n[0] * t[0] + plane.n[1] * t[1] + plane.n[2] * t[2] > 1e-6) {
+			const cut = this.holdCut(mesh, pic.plane);
+			if (cut.count) {
+				gl.uniform1i(face.at.uCut, 0);
+				gl.disable(gl.CULL_FACE);
+				gl.depthFunc(gl.ALWAYS);
+				gl.bindVertexArray(cut.vao);
+				gl.vertexAttrib3f(1, plane.n[0], plane.n[1], plane.n[2]);
+				gl.drawArrays(gl.TRIANGLES, 0, cut.count);
+				gl.depthFunc(gl.LEQUAL);
+			}
+		}
+		gl.disable(gl.POLYGON_OFFSET_FILL);
+		gl.cullFace(gl.BACK);
+		gl.depthMask(true);
+		gl.disable(gl.BLEND);
+		gl.bindVertexArray(null);
+	}
+
 	/** One pass of edge lines. */
 	edges(lines, pic, { colour, width, plane, marked, W, H }) {
 		if (!lines?.count) return;
@@ -428,6 +561,7 @@ class Renderer {
 		gl.uniform2f(line.at.uSize, W, H);
 		gl.uniform1f(line.at.uWidth, width);
 		gl.uniform1i(line.at.uLooks, 0);
+		gl.uniform1i(line.at.uShown, 2);
 		gl.uniform1i(line.at.uMarked, marked ? 1 : 0);
 		gl.uniform1i(line.at.uCut, plane ? 1 : 0);
 		if (plane) gl.uniform4f(line.at.uPlane, plane.n[0], plane.n[1], plane.n[2], plane.w);
@@ -448,6 +582,9 @@ class Renderer {
 	 * @param {Uint8Array} pic.looks  four bytes a shape: its colour, and its
 	 *   level (`levelsOf` in ../domain/scenemesh.js) with `MARKED` added
 	 *   where it is marked -- pointed at, or selected
+	 * @param {Uint8Array|null} [pic.shown]  a byte a shape: nought for one left
+	 *   out of the picture, 255 for one drawn solid, and between for one seen
+	 *   through, how much of it is seen; every one drawn where none is said
 	 * @param {object|null} pic.plane  `cutPlane` in ../domain/scenecamera.js
 	 * @param {number} pic.ratio  device pixels a pixel of the picture
 	 * @param {number[]} pic.surface  the ground's colour, `[r, g, b]` from 0 to 1
@@ -478,7 +615,10 @@ class Renderer {
 		gl.depthMask(true);
 		gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 		this.setLooks(pic.looks, pic.mesh.count);
-		const { h, cut, plane } = this.solids(pic, false);
+		this.setShown(pic.shown ?? null, pic.mesh.count);
+		const see = seenThrough(pic.shown, pic.mesh.count);
+		const { h, cut, plane } = this.solids(pic, false, see.length ? 1 : 0);
+		if (see.length) this.throughs(pic, false, plane, see);
 		// The edges over the faces, where they are not behind one.
 		gl.enable(gl.BLEND);
 		gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -536,13 +676,14 @@ class Renderer {
 			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
 			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
 			gl.activeTexture(gl.TEXTURE0);
+			// A stencil beside the depth: where a solid shape was drawn, which one seen through is not found over.
 			const depth = gl.createRenderbuffer();
 			gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
-			gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+			gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH24_STENCIL8, w, h);
 			const frame = gl.createFramebuffer();
 			gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
 			gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, colour, 0);
-			gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+			gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, depth);
 			t = { w, h, frame, colour, depth };
 			this.target = t;
 		}
@@ -551,15 +692,38 @@ class Renderer {
 		gl.disable(gl.SCISSOR_TEST);
 		gl.clearColor(0, 0, 0, 0);
 		gl.clearDepth(1);
+		gl.clearStencil(0);
 		gl.depthMask(true);
-		gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+		gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
 		this.setLooks(pic.looks, pic.mesh.count);
-		this.solids(pic, true);
+		this.setShown(pic.shown ?? null, pic.mesh.count);
+		const see = seenThrough(pic.shown, pic.mesh.count);
+		if (!see.length) this.solids(pic, true);
+		else {
+			// The solid shapes, marking where they are; then those seen through, where none of them is.
+			gl.enable(gl.STENCIL_TEST);
+			gl.stencilFunc(gl.ALWAYS, 1, 0xff);
+			gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+			const { plane } = this.solids(pic, true, 1);
+			gl.stencilFunc(gl.EQUAL, 0, 0xff);
+			gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+			this.throughs(pic, true, plane, see);
+			gl.disable(gl.STENCIL_TEST);
+		}
 		const data = new Uint8Array(w * h * 4);
 		gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
 		gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 		return seenIn(data, w, h);
 	}
+}
+
+/** The shapes seen through, by their place in the scene: those whose byte (`setShown`) is neither nought nor 255. */
+export function seenThrough(shown, count) {
+	const out = [];
+	if (!shown) return out;
+	const n = Math.min(shown.length, count);
+	for (let k = 0; k < n; k++) if (shown[k] > 0 && shown[k] < 255) out.push(k);
+	return out;
 }
 
 /**

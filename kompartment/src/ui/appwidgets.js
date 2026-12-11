@@ -999,6 +999,9 @@ function scenePart(c, ctx) {
 			map: scene?.map ?? null,
 			view: c.view,
 			from: c.from,
+			// The shapes a picture in three dimensions opens without, and those it opens seen through.
+			hidden: c.hidden ?? [],
+			through: c.see_through ?? null,
 			cut: c.cut,
 			cutAxis: c.cut_axis,
 			per: c.per,

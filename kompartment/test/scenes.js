@@ -1033,16 +1033,21 @@ test('a Scene part is read for what it defines, and says what keeps it from show
 	const read = (c) => apps.readApp({ app: { pages: [{ components: [{ type: 'scene', ...c }] }] } }).pages[0].components[0];
 	// Its defaults: a plan seen whole, of what each shape holds, on six decades, with its names and its key.
 	assert(json(read({})) === json({
-		id: 'c1', type: 'scene', x: 0, y: 0, w: 8, h: 8, title: '', scene: '', view: 'plan', from: null, cut: null, cut_axis: 'z',
+		id: 'c1', type: 'scene', x: 0, y: 0, w: 8, h: 8, title: '', scene: '', view: 'plan', from: null, hidden: [], see_through: null, cut: null, cut_axis: 'z',
 		per: 'amount', scale: 'log6', nuclide: '', at: null, labels: true, key: true, arrows: 'none', arrows_most: 0, stretch: 1,
 		shows: 'time', times: [], curve: 'run', limit: null, against: 'none',
 	}), json(read({})));
 	const odd = read({
 		scene: 'S', view: 'above', from: 'south', cut: 'x', cut_axis: 'w', per: 'mass', scale: 'log2', nuclide: 5, at: {}, labels: false, key: 0,
 		arrows: 'both', series: [{ block: 'A' }], onload: 'x', shows: 'later', times: '100', curve: 'p99', limit: 'low', against: 'other',
-		arrows_most: 7, stretch: '10',
+		arrows_most: 7, stretch: '10', hidden: 's1', see_through: ['s1'],
 	});
 	assert(json(odd) === json({ ...read({}), scene: 'S', labels: false }), json(odd));
+	// The shapes it hides in three dimensions: by their ids, each once, in the order given, and nothing that is not an id.
+	assert(json(read({ hidden: ['s2', 's1', 's2', 'not an id', 7, null, 'x'.repeat(41), 'Wall-3_b'] }).hidden) === json(['s2', 's1', 'Wall-3_b']));
+	// And those it sees through, each by a quarter, half or three quarters; nothing else, and nothing where none is.
+	assert(json(read({ see_through: { s1: 50, s2: 30, 'bad id': 25, s3: '75', s4: 75 } }).see_through) === json({ s1: 50, s4: 75 })
+		&& read({ see_through: { s1: 10 } }).see_through === null && json(apps.SCENE_SEE_THROUGH) === '[25,50,75]');
 	// In three dimensions: where it opens from is two angles, brought within a turn and between straight
 	// below and straight above, or nothing where they are not two numbers; and it is cut across one of three axes.
 	const space = read({ view: '3d', from: [400, 120], cut: 3, cut_axis: 'y' });

@@ -695,6 +695,33 @@ export function appTopic(key) {
 			}],
 			more: 'Heights drawn longer',
 		};
+		case 'scene-shapes': return {
+			kicker: KICKER,
+			title: 'How the shapes are drawn',
+			lead: 'Each shape of a picture in three dimensions drawn solid, seen through, or left out: to see what is '
+				+ 'inside a shape, or to look at a few of many.',
+			sections: [{
+				choices: [
+					['Solid', 'as a shape is drawn where nothing else is said.'],
+					['See-through 25 %, 50 %, 75 %', 'so much of what lies behind it shows through it. What is inside it, '
+						+ 'or behind, is drawn, its edges too.'],
+					['Hidden', 'not drawn, not found by the pointer and given no name; an arrow to it is not drawn, and '
+						+ 'the strip counts it.'],
+				],
+			}, {
+				list: [
+					'Chosen from a menu of the scene’s shapes. A scene of many is listed by group — a row of shapes made '
+					+ 'together, **Gravel E 01** to **Gravel E 13**, is one — each group with the same choices for all of it.',
+					'Whoever looks at the app changes them too: the part’s **Shapes** button opens the same menu, and a '
+					+ 'right-click on a shape hides it or sees through it, or its group, or hides all but it. '
+					+ '**Reset view** brings back how the part opens.',
+					'The pointer finds a solid shape seen through another, and the one seen through where nothing solid '
+					+ 'is behind it.',
+					'A picture saved is as it is drawn. A file for ParaView or Tecplot holds every shape.',
+				],
+			}],
+			more: 'A picture in three dimensions',
+		};
 		case 'scene-when': return {
 			kicker: KICKER,
 			title: 'When a scene is drawn at',
@@ -835,5 +862,5 @@ export function appTopic(key) {
 /** Every key a topic answers to, for the test that checks them. */
 export const APP_TOPICS = ['designer', 'target', 'series', 'statistic', 'app', 'page', 'spread', 'theme',
 	'scene', 'scene-editor', 'scene-shape', 'scene-place', 'scene-shows', 'scene-row', 'scene-map', 'scene-view', 'scene-from', 'scene-cut',
-	'scene-colours', 'scene-arrows', 'scene-stretch', 'scene-when', 'scene-spread', 'scene-against', 'profile', 'profile-view',
+	'scene-colours', 'scene-arrows', 'scene-stretch', 'scene-shapes', 'scene-when', 'scene-spread', 'scene-against', 'profile', 'profile-view',
 	...Object.keys(COMPONENTS).map((t) => `part:${t}`)];

@@ -276,10 +276,12 @@ export function levelsOf(bounds, count) {
  * @param {{sides?: number}} [opts]  how many sides a circle has, where it is
  *   not left to `sidesFor`
  * @returns {object} `{count, sides, origin, half, radius, raised, bounds,
- *   levels, runs, pos, nor, ids, index, segA, segB, segIds}`: `levels` is
- *   `levelsOf`, and `runs` the triangles of each level as a stretch of
+ *   levels, runs, spans, pos, nor, ids, index, segA, segB, segIds}`: `levels`
+ *   is `levelsOf`, and `runs` the triangles of each level as a stretch of
  *   `index` -- `{level, first, count}` in numbers of `index` -- for a renderer
- *   that draws a level a little before the one it lies in; `pos` three
+ *   that draws a level a little before the one it lies in; `spans` two
+ *   numbers a shape, the first of its triangles' corners in `index` and how
+ *   many there are, none for a shape that is no solid; `pos` three
  *   numbers a corner in
  *   metres from `origin`; `nor` four bytes a corner, the direction its face
  *   looks in (the fourth nothing); `ids` the shape each corner is of, by its
@@ -369,9 +371,20 @@ export function sceneMesh(shapes, { sides = sidesFor(shapes) } = {}) {
 		segIds.a[segIds.n++] = shape;
 	};
 
+	// Where each shape's triangles are in `index`, which they are made into one
+	// shape after another: for a renderer that draws a few shapes on their own,
+	// as one does those it shows what lies behind through, the farthest first.
+	const spans = new Uint32Array(count * 2);
+	let open = -1;
+	const close = () => {
+		if (open >= 0) spans[open * 2 + 1] = index.n - spans[open * 2];
+	};
 	for (const s of order) {
 		const r = raised[s];
 		if (!r) continue;
+		close();
+		open = s;
+		spans[s * 2] = index.n;
 		if (runs[runs.length - 1]?.level !== run(s)) runs.push({ level: run(s), first: index.n, count: 0 });
 		const { e1, e2, e3, h0, h1 } = r;
 		if (r.crossed) {
@@ -471,6 +484,8 @@ export function sceneMesh(shapes, { sides = sidesFor(shapes) } = {}) {
 		}
 	}
 
+	close();
+
 	return {
 		count,
 		sides,
@@ -481,6 +496,7 @@ export function sceneMesh(shapes, { sides = sidesFor(shapes) } = {}) {
 		bounds,
 		levels,
 		runs: runs.map((span, i) => ({ ...span, count: (runs[i + 1]?.first ?? index.n) - span.first })).filter((span) => span.count > 0),
+		spans,
 		pos: pos.done(),
 		nor: nor.done(),
 		ids: ids.done(),

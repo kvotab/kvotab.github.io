@@ -10273,6 +10273,39 @@ scene), so the solids, their cuts and what is seen at each pixel are of the
 scene as it is. The scale bar is of lengths across and says the stretch; the
 files for ParaView and Tecplot are of the shapes as they are.
 
+**Shapes left out, and seen through.** A Scene part in three dimensions has
+`hidden`, the ids of the shapes its picture opens without, and `see_through`,
+those it opens seen through, each with 25, 50 or 75 per cent
+(`SCENE_SEE_THROUGH`; `readHidden`, `readSeeThrough` in apps.js: an id no
+shape has kept and drawing nothing). The renderer is told how much of each
+shape it draws by a byte a shape in a texture of its own (`setShown` in
+scene3d.js, texture unit 2; `seenByte` in scenespace.js): nought left out,
+255 solid, and between, seen through. The face and the edge shaders put a
+left-out shape's corners off the picture in every pass -- its faces, its
+edges, its cut and the drawing shapes are read off -- so nothing of it is
+drawn, found under the pointer or given words, and an arrow to it is one with
+a shape hidden: a texel written, not a mesh made again. Where some are seen
+through, the solid shapes are drawn first (`uPass` 1), and then those seen
+through (`throughs`): each on its own by its stretch of the mesh's triangles
+(`spans` in scenemesh.js), the farthest first by the middle of its box, its
+far side and then its near one, blended at its byte and leaving the depth the
+solids set, so what is behind it is drawn, and the edges after all. That is
+right for one solid seen through and near enough for several; an order for
+every pixel would cost a drawing surface a pass. Where shapes are read off
+(`idsOf`), the solid ones are drawn first, marking a stencil, and those seen
+through only where it is unmarked: the pointer finds a solid shape seen
+through another, and the one seen through where nothing solid is. `SpacePicture.paint`
+takes `hidden` and `through`, and its `standing()` says the bytes, so what is
+seen where, the words and the arrows are found again when they change. The
+viewer's looks are `state.looks` -- the part's until changed, as the look is,
+and the part's again when the part's own change (`looksOf`) or the view is
+reset -- from the part's **Shapes** button or a right-click not dragged
+(`shapeMenuAt`), both menus of ./sceneshapes.js, which the designer's
+**Shapes** row opens on the part's own (`partLooks`, `looksOfPart`). A scene
+of more than `LISTED_ALONE` (24) shapes is listed by group (`shapeGroups` in
+scenes.js: a name less the number it ends in). The files for ParaView and
+Tecplot hold every shape.
+
 **A sub-system as one shape.** A shape's series may name a sub-system by its
 path, for what everything in it holds: `matchShapeSeries` (appinputs.js) is
 `matchSeries` where a block has the name, and otherwise every series of

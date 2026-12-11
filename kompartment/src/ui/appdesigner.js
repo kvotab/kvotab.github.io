@@ -38,6 +38,10 @@ import { SCALES as PICTURE_SCALES } from './holdings.js';
 import { readNumber } from './readnum.js';
 import { lengthText } from './scenepaint.js';
 import { lookText } from './scenespace.js';
+import {
+	shapesMenu, partLooks, looksOfPart, looksText,
+} from './sceneshapes.js';
+import { pictureLabel } from './sceneview.js';
 import { renderSceneEditor, resetSceneEditor, sceneEditorKeeps } from './sceneeditor.js';
 import * as apps from '../domain/apps.js';
 import * as ai from '../domain/appinputs.js';
@@ -1628,6 +1632,26 @@ function scenePartRows(c) {
 	if (spatial || SCENE_VIEWS[c.view]?.up === 'z') {
 		out.push(row('Heights', choice('stretch', apps.SCENE_STRETCH.map((k) => [k, k === 1 ? 'as long as lengths across' : `${k} times as long`]),
 			c.stretch ?? 1, (v) => patch(c, { stretch: Number(v) })), info('scene-stretch')));
+	}
+	// How a picture in three dimensions opens drawing its shapes -- which it leaves out, and which it sees
+	// through: from the menu of them a viewer has.
+	if (spatial) {
+		const said = scene ? looksText(scene.shapes, partLooks(c.hidden, c.see_through)) : '';
+		const pick = formButton(said ? `${said[0].toUpperCase()}${said.slice(1)}` : 'All solid', 'shapes', () => {
+			if (!scene) return;
+			const box = pick.getBoundingClientRect();
+			openMenu({
+				x: box.left,
+				y: box.bottom + 2,
+				items: shapesMenu({
+					shapes: scene.shapes, labelOf: pictureLabel, looks: () => partLooks(now(c).hidden, now(c).see_through),
+					set: (looks) => patch(c, looksOfPart(looks), 'draw the shapes of a scene'),
+				}),
+			});
+		});
+		pick.setAttribute('aria-haspopup', 'menu');
+		pick.disabled = !scene?.shapes.length;
+		out.push(row('Shapes', pick, info('scene-shapes')));
 	}
 
 	out.push(row('Colours', choice('per', [['amount', 'what each shape holds'], ['volume', 'that per m³ of the shape']], c.per,

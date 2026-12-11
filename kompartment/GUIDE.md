@@ -9366,6 +9366,7 @@ can show one scene, each in a view of its own.
 | **When** | *At the time on show*, which the strip moves; *at several times, side by side*, a picture for each of the **Times** named; *at the peak over the run*; or *the time of the peak*. See [At several times, and at the peak](#at-several-times-and-at-the-peak). |
 | **Scale** | Linear, from nought to the most, or logarithmic over three, six, nine or twelve decades below the most. |
 | **Heights** | For a picture from a side, or in three dimensions: heights *as long as lengths across*, or so many times as long. See [Heights drawn longer](#heights-drawn-longer). |
+| **Shapes** | In three dimensions: how the picture opens drawing each shape — *solid*, *see-through 25 %*, *50 %* or *75 %*, or *hidden* — chosen from the menu of them whoever looks at it has. See [A picture in three dimensions](#a-picture-in-three-dimensions). |
 | **Arrows**, **Drawn** | *None*, *the net flux between shapes* or *one each way*: what the model's transfers carry from one shape to another, drawn over the picture as arrows as wide as what each carries; **Drawn**, *every one* or *the largest* 10 to 200. See [Arrows between the shapes](#arrows-between-the-shapes). |
 | **Opens on**, **Opens at** | The nuclide and the time the picture starts at. Left alone, all the nuclides together — or the one, where the shapes show one — and the end of the run, as a page's Time slider opens. On a page with a Time slider the time is the page's, and **Opens at** is not offered; nor is it for a picture that stands still. |
 | **Names and numbers on the shapes** | Each shape's name, and under it what it holds at the time on show, on every shape large enough for them. A shape too small for its name has the name alone beside it, joined to it by a short line, where the picture has clear room for it — on no shape, no other name and no arrow: up to 24 of them, the largest shapes first. |
@@ -9652,6 +9653,27 @@ seen from the usual place — and what is left stands with the faces the cut
 made, each in its shape's colour: the waste in its vault in the rock. Turning
 the picture does not move the cut; seen from behind, what is left is seen from
 outside.
+
+**Shapes can be seen through, or left out.** **Shapes**, beside **Reset
+view**, lists the scene's shapes, with a tick on each that is drawn; each
+opens the ways it can be: *Solid*, *See-through 25 %*, *50 %* or *75 %* —
+that much of what lies behind it shows through it — or *Hidden*. To see what
+is inside a shape, see through it or hide it; to look at a few shapes of
+many, hide the rest. A scene of more than two dozen shapes is listed by group,
+a row of shapes made together being one (`Gravel E 01` to `Gravel E 13` are
+*Gravel E*), each group with the same ways for all of it at the top. A
+right-click on a shape, without a drag, offers to hide it or see through it,
+its group likewise, or to hide all but it or all but its group, and to show
+every shape solid again.
+
+What lies behind a shape seen through is drawn, its edges too, and the
+pointer finds a solid shape seen through another — and the one seen through
+where nothing solid is behind it. A shape left out is not drawn, not found
+under the pointer and given no name, and an arrow to it is counted among
+those with a shape hidden from view. The button says how many are hidden and
+how many seen through; **Reset view** brings back how the part opens, which
+its settings say under **Shapes**. A picture saved is as it is drawn; the
+files for ParaView and Tecplot hold every shape.
 
 **Names and numbers** are painted where a shape is seen, on what is seen of it
 where that has room for them — or the name beside it, as on a flat picture —

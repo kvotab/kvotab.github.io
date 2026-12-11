@@ -284,6 +284,13 @@ export const SCENE_ARROWS_MOST = [0, 10, 20, 50, 100, 200];
 export const SCENE_STRETCH = [1, 2, 5, 10, 20, 50, 100];
 
 /**
+ * How much of what lies behind a shape a picture in three dimensions shows
+ * through it, in per cent: a shape seen through is drawn by a quarter, half or
+ * three quarters less than solid.
+ */
+export const SCENE_SEE_THROUGH = [25, 50, 75];
+
+/**
  * What a Scene part's colours are of in time: what each shape holds at the
  * time on show, which the strip moves; at several times named in the part, a
  * picture each, side by side on one scale; the most each shape holds over the
@@ -413,6 +420,45 @@ function readFrom(v) {
 	if (!Array.isArray(v)) return null;
 	const [bearing, elevation] = [num(v[0]), num(v[1])];
 	return bearing == null || elevation == null ? null : lookFrom(bearing, elevation);
+}
+
+/** What a shape's id is, as ./scenes.js reads one (which imports this file, so not from there). */
+const SHAPE_ID = /^[A-Za-z0-9_-]{1,40}$/;
+
+/** As many shapes as a scene holds (`MAX_SHAPES` in ./scenes.js). */
+const MOST_SHAPES = 5000;
+
+/**
+ * The shapes of its scene a Scene part leaves out of its picture in three
+ * dimensions, by their ids: each once, in the order given. An id no shape has
+ * draws nothing, and is kept -- the scene may have it again.
+ */
+function readHidden(v) {
+	if (!Array.isArray(v)) return [];
+	const seen = new Set();
+	for (const id of v) {
+		if (seen.size >= MOST_SHAPES) break;
+		if (typeof id === 'string' && SHAPE_ID.test(id)) seen.add(id);
+	}
+	return [...seen];
+}
+
+/**
+ * The shapes of its scene a Scene part's picture in three dimensions shows
+ * what lies behind through, by their ids, each with how much in per cent (one
+ * of `SCENE_SEE_THROUGH`). Null where it names none.
+ */
+function readSeeThrough(v) {
+	if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+	const out = {};
+	let n = 0;
+	for (const [id, pct] of Object.entries(v)) {
+		if (n >= MOST_SHAPES) break;
+		if (!SHAPE_ID.test(id) || !SCENE_SEE_THROUGH.includes(pct)) continue;
+		out[id] = pct;
+		n += 1;
+	}
+	return n ? out : null;
 }
 
 /**
@@ -584,7 +630,7 @@ const PROPS = {
 	}),
 	scene: (c) => ({
 		title: str(c.title), scene: str(c.scene, NAME_MAX),
-		view: oneOf(c.view, SCENE_VIEWS), from: readFrom(c.from),
+		view: oneOf(c.view, SCENE_VIEWS), from: readFrom(c.from), hidden: readHidden(c.hidden), see_through: readSeeThrough(c.see_through),
 		cut: num(c.cut), cut_axis: oneOf(c.cut_axis, Object.keys(SCENE_CUTS)),
 		per: oneOf(c.per, SCENE_PER), scale: oneOf(c.scale, SCENE_SCALES, 'log6'),
 		nuclide: str(c.nuclide, 80), at: num(c.at),

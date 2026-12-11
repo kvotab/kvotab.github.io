@@ -352,6 +352,32 @@ export function shapeLabel(shape) {
 	return shape.series.length > 1 ? `${label} + ${shape.series.length - 1} more` : label;
 }
 
+/**
+ * A scene's shapes in groups by what they are called, for choosing many at
+ * once: a row of shapes made together -- `Gravel E 01` to `Gravel E 13`,
+ * `Layer1` to `Layer5` -- is one group, named by what they are called less
+ * the number each ends in. In the order of the scene, each group where its
+ * first shape is; a shape called nothing goes by its id.
+ *
+ * @param {object[]} shapes
+ * @param {(shape: object) => string} [labelOf]  what a shape is called
+ * @returns {Array<{name: string, shapes: object[]}>}
+ */
+export function shapeGroups(shapes, labelOf = shapeLabel) {
+	const groups = new Map();
+	for (const shape of shapes ?? []) {
+		const label = String(labelOf(shape) ?? '').trim() || String(shape?.id ?? '');
+		const name = label.replace(/[\s_.-]*\d+$/, '').trim() || label;
+		let group = groups.get(name);
+		if (!group) {
+			group = { name, shapes: [] };
+			groups.set(name, group);
+		}
+		group.shapes.push(shape);
+	}
+	return [...groups.values()];
+}
+
 // --- editing ----------------------------------------------------------------------
 
 /**

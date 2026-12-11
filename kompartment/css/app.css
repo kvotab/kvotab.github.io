@@ -10746,9 +10746,9 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 .scene-bar select { height: 26px; padding: 1px 4px; font-size: 12px; }
 .scene-bar select[hidden] { display: none; }
 .scene-bar .holdings-time { width: clamp(90px, 18vw, 240px); }
-.scene-save, .scene-home { height: 26px; padding: 2px 8px; border-color: transparent; font-size: 12px; color: var(--text-secondary); }
-.scene-save:hover, .scene-home:hover { color: var(--text-primary); background: var(--surface-sunken); }
-.scene-home[hidden] { display: none; }
+.scene-save, .scene-home, .scene-shapes { height: 26px; padding: 2px 8px; border-color: transparent; font-size: 12px; color: var(--text-secondary); }
+.scene-save:hover, .scene-home:hover, .scene-shapes:hover { color: var(--text-primary); background: var(--surface-sunken); }
+.scene-home[hidden], .scene-shapes[hidden] { display: none; }
 /* A run being saved: nothing of the picture is reached meanwhile, and it shows. */
 .scene-view.is-saving, .scene-view.is-saving .scene-canvas { cursor: progress; }
 .scene-view.is-saving .holdings-row { opacity: 0.55; }

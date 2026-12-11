@@ -327,6 +327,22 @@ RENDERER = r"""(async () => {
     out.through = { changed: list.length, outside: list.filter((k) => !inBox(k, box, 3)).length, off, most };
   }
 
+  // Seen through, and left out. The rock seen through by half: where the waste is inside it, the picture is half the
+  // rock's colour and half the waste's, and the waste is found there; where nothing solid is behind it, the rock is
+  // found, lighter than solid. Left out, nothing of the rock is drawn or found, and the waste is its own colour.
+  {
+    const inside = [-4, -2, 3.5];
+    camera = paint(look(30, 30), { through: new Map([['rock', 50]]) });
+    const waste = lit(camera, 'waste', [0, -1, 0]);
+    out.seeThrough = {
+      over: pix(camera, inside), want: lit(camera, 'rock', [0, -1, 0]).map((v, k) => (v + waste[k]) / 2),
+      clear: pix(camera, [6, -5, 3]), solid: lit(camera, 'rock', [0, -1, 0]), error: gl.getError(),
+    };
+    camera = paint(look(30, 30), { hidden: new Set(['rock']) });
+    out.leftOut = { over: pix(camera, inside), want: waste, clear: pix(camera, [6, -5, 3]), seen: seenOf(), error: gl.getError() };
+    camera = paint(look(30, 30));
+  }
+
   // Other colours: the look-up written, and the surfaces on the card the ones that were there.
   const held = r.held.get(pic.mesh);
   camera = pic.paint(ctx, W, H, { look: look(30, 30), colours, fill: (shape) => (shape.id === 'rock' ? '#102030' : FILL[shape.id]), ratio: 1 });
@@ -551,6 +567,13 @@ def middle(spots):
     cx = sum(p[0] for p in spots) / len(spots)
     cy = sum(p[1] for p in spots) / len(spots)
     return min(spots, key=lambda p: (p[0] - cx) ** 2 + (p[1] - cy) ** 2)
+
+
+def off_words(spots, by=80):
+    """A place of a shape a way to the left of its middle, where its name and its number are painted: what a picture
+    saved and the one on screen are compared at is the shape's colour, not the edge of a letter drawn at another size."""
+    mx, my = middle(spots)
+    return min(spots, key=lambda p: (p[0] - (mx - by)) ** 2 + (p[1] - my) ** 2)
 
 
 # The menu that is open: its headings, and each item with whether it is greyed and what it says beside its name.
@@ -1033,6 +1056,16 @@ async def run(http_port, cdp_port):
             check(m['bold'] > 150 and m['outside'] == 0 and m['changed'] < 6000, 'a marked drum: %s' % m)
             t = r['through']
             check(t['changed'] > 60 and t['outside'] == 0 and t['off'] == 0 and 0.85 <= t['most'] <= 1.1, 'marked waste, through the rock: %s' % t)
+            st = r['seeThrough']
+            check(close_to(st['over']['rgb'], st['want'], 4) and st['over']['id'] == 'waste' and st['clear']['id'] == 'rock'
+                  and all(c > w + 5 for c, w in zip(st['clear']['rgb'], st['solid'])) and st['error'] == 0,
+                  'the rock seen through by half: over the waste inside it %s for %s, found %s; where nothing is behind it %s against %s solid, found %s'
+                  % (st['over']['rgb'], [round(v) for v in st['want']], st['over']['id'], st['clear']['rgb'], [round(v) for v in st['solid']], st['clear']['id']))
+            lo = r['leftOut']
+            check(close_to(lo['over']['rgb'], lo['want']) and lo['over']['id'] == 'waste' and lo['clear']['id'] is None
+                  and lo['clear']['rgb'] == [255, 255, 255] and lo['seen']['rock'] == 0 and lo['error'] == 0,
+                  'the rock left out: the waste %s for %s, found %s; beside it %s, found %s; the rock in %s pixels'
+                  % (lo['over']['rgb'], [round(v) for v in lo['want']], lo['over']['id'], lo['clear']['rgb'], lo['clear']['id'], lo['seen']['rock']))
             c = r['recoloured']
             check(c['same'] and close_to(c['got'], c['want']), 'other colours: the surfaces kept %s, the rock’s top %s for %s' % (c['same'], c['got'], c['want']))
             s = r['sharp']
@@ -1088,6 +1121,36 @@ async def run(http_port, cdp_port):
             s = await strip(DRAWN)
             check(part.get('from', 0) is None and s['space'] and '3D from the south-east, 30° up' in (s['caption'] or ''),
                   'back at the usual place: stored %s, the picture %r' % (part.get('from', 'nothing'), s['caption']))
+            # How it opens drawing its shapes: the Shapes row opens the menu of them a viewer has, and what is chosen is
+            # the part's own -- the soil seen through by half and the repository left out -- until every shape is shown.
+            SHAPES_ROW = PROP % '"shapes"'
+            PANEL_ROWS = "[...document.querySelectorAll('.menu-layer .menu-panel:%s .menu-item')]"
+            PANEL_NAMES = "JSON.stringify(%s.map((b) => b.querySelector('.menu-label').textContent))"
+            said_before = await ev(SHAPES_ROW + '.textContent')
+
+            async def look_of(name, way):
+                await click(SHAPES_ROW)
+                root = PANEL_ROWS % 'first-child'
+                await click('%s[%d]' % (root, json.loads(await ev(PANEL_NAMES % root)).index(name)))
+                last = PANEL_ROWS % 'last-child'
+                await click('%s[%d]' % (last, json.loads(await ev(PANEL_NAMES % last)).index(way)))
+                await ev("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))")
+
+            await look_of('Soil', 'See-through 50 %')
+            await look_of('Repository', 'Hidden')
+            m = await model_now()
+            # Called by what each shows, as a shape with no name is.
+            ids = {sh.get('name') or (sh.get('series') or [{}])[0].get('block'): sh.get('id') for sc in m.get('scenes', []) for sh in sc.get('shapes', [])}
+            part = part_of(m)
+            said_after = await ev(SHAPES_ROW + '.textContent')
+            check(said_before == 'All solid' and part.get('see_through') == {ids.get('Soil'): 50} and part.get('hidden') == [ids.get('Repository')]
+                  and said_after == '1 hidden, 1 see-through',
+                  'the Shapes row said %r, then %r; the part stores %s and %s' % (said_before, said_after, part.get('hidden'), part.get('see_through')))
+            await click(SHAPES_ROW)
+            await click('%s[0]' % (PANEL_ROWS % 'first-child'))
+            part = part_of(await model_now())
+            check(part.get('hidden') == [] and part.get('see_through') is None and await ev(SHAPES_ROW + '.textContent') == 'All solid',
+                  'every shape shown again, the part stores %s and %s' % (part.get('hidden'), part.get('see_through')))
 
             # --- on the running app ---------------------------------------------------------------------
             VIEW = RUN % '.scene-view'
@@ -1217,6 +1280,74 @@ async def run(http_port, cdp_port):
             await settled()
             check((await seen(VIEW))['hash'] == first['hash'], 'a double click does not put the picture back as it opened')
 
+            # How the shapes are drawn. The Shapes button's menu has each shape, ticked where it is drawn, opening the ways
+            # it can be; the soil seen through by half draws what is under it -- the geosphere is found where the soil's
+            # name was -- and left out, the soil is not found there either; the menu stays open as they change.
+            SHAPE_ROWS = "[...document.querySelectorAll('.menu-layer .menu-panel:last-child .menu-item')]"
+            SHAPE_TICKS = "JSON.stringify(%s.map((b) => [b.querySelector('.menu-label').textContent, b.querySelector('.menu-tick')?.textContent ?? null, b.querySelector('.menu-hint')?.textContent ?? null]))" % SHAPE_ROWS
+            SHAPES_BUTTON = VIEW + ".querySelector('.scene-shapes')"
+            LOOKS = ['Solid', 'See-through 25 %', 'See-through 50 %', 'See-through 75 %', 'Hidden']
+            check(await ev(SHAPES_BUTTON + '.textContent') == 'Shapes' and not await ev(SHAPES_BUTTON + '.hidden'), 'no Shapes button on the picture')
+
+            async def soil_to(look):
+                await click(SHAPES_BUTTON)
+                rows = json.loads(await ev(SHAPE_TICKS))
+                soil = [i[0] for i in rows].index('Soil')
+                await click('%s[%d]' % (SHAPE_ROWS, soil))
+                ways = json.loads(await ev(SHAPE_TICKS))
+                await click('%s[%d]' % (SHAPE_ROWS, LOOKS.index(look)))
+                await frames(3)
+                after = json.loads(await ev(SHAPE_TICKS))
+                still = await ev("!!document.querySelector('.menu-layer')")
+                await ev("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))")
+                await away()
+                await settled()
+                return rows, ways, after, still
+
+            rows, ways, after, still = await soil_to('See-through 50 %')
+            check(rows[0][0] == 'Show every shape' and sorted(i[0] for i in rows[1:]) == SHAPES and all(i[1] == '\u2713' for i in rows[1:]),
+                  'the menu of the shapes is %s' % rows)
+            check([w[0] for w in ways] == LOOKS and [w[1] for w in ways] == ['\u2713', '', '', '', ''] and still
+                  and [w[1] for w in after] == ['', '', '\u2713', '', ''],
+                  'the soil opens %s, and after See-through 50 %% %s (the menu open: %s)' % (ways, after, still))
+            seen_through = await seen(VIEW)
+            sx, sy = named['Soil']
+            await mouse('mouseMoved', x + sx, y + sy)
+            said = (await strip(VIEW))['readout']
+            await away()
+            check(seen_through['hash'] != first['hash'] and await ev(SHAPES_BUTTON + '.textContent') == 'Shapes · 1 see-through' and said.startswith('Geosphere:')
+                  and not await ev("!!document.querySelector('.menu-layer')"),
+                  'the soil seen through: the button says %r, and where its name was the strip says %r' % (await ev(SHAPES_BUTTON + '.textContent'), said))
+            rows, ways, after, still = await soil_to('Hidden')
+            without = await seen(VIEW)
+            await mouse('mouseMoved', x + sx, y + sy)
+            said = (await strip(VIEW))['readout']
+            await away()
+            check([w[1] for w in after] == ['', '', '', '', '\u2713'] and without['hash'] not in (first['hash'], seen_through['hash'])
+                  and await ev(SHAPES_BUTTON + '.textContent') == 'Shapes · 1 hidden' and not said.startswith('Soil:'),
+                  'without the soil the button says %r, and where its name was the strip says %r' % (await ev(SHAPES_BUTTON + '.textContent'), said))
+            # A right-click on a shape, not dragged: the menu of that shape. All but it leaves the geosphere alone.
+            gx2, gy2 = named['Geosphere']
+            await mouse('mouseMoved', x + gx2, y + gy2)
+            await mouse('mousePressed', x + gx2, y + gy2, buttons=2, button='right')
+            await mouse('mouseReleased', x + gx2, y + gy2, buttons=0, button='right')
+            await frames(2)
+            rows = json.loads(await ev(SHAPE_TICKS))
+            check([i[0] for i in rows] == ['Hide Geosphere', 'See through Geosphere', 'Hide all but Geosphere', 'Show every shape'] and rows[3][2] == '1 hidden',
+                  'a right-click on the geosphere opens %s' % rows)
+            await click('%s[2]' % SHAPE_ROWS)
+            await away()
+            await settled()
+            alone = await seen(VIEW)
+            check(await ev(SHAPES_BUTTON + '.textContent') == 'Shapes · 3 hidden' and alone['hash'] not in (first['hash'], without['hash']),
+                  'with all but the geosphere left out, the button says %r' % await ev(SHAPES_BUTTON + '.textContent'))
+            # Reset view: as it opened, every shape the part draws, solid.
+            await click(VIEW + ".querySelector('.scene-home')")
+            await away()
+            await settled()
+            check((await seen(VIEW))['hash'] == first['hash'] and await ev(SHAPES_BUTTON + '.textContent') == 'Shapes',
+                  'Reset view does not bring the shapes back: %r' % await ev(SHAPES_BUTTON + '.textContent'))
+
             # A drag turns it; with shift it is moved, by what the pointer moved.
             await drag(x + gx, y + gy, x + gx - 150, y + gy)
             await away()
@@ -1292,7 +1423,7 @@ async def run(http_port, cdp_port):
             menu = json.loads(await ev(MENU))
             await click(PICK % json.dumps('PNG'))
             await until('!!window.__blob', 8)
-            places = [[gx, gy], middle(spots['Soil']), [3, 3]]
+            places = [[gx, gy], off_words(spots['Soil']), [3, 3]]
             saved = json.loads(await ev("""(async () => { const b = window.__blob;
               URL.createObjectURL = window.__made; HTMLAnchorElement.prototype.click = window.__press;
               if (!b) return JSON.stringify({ name: window.__name, type: null });

@@ -20,9 +20,12 @@ import * as sc from '../src/domain/scenes.js';
 import * as apps from '../src/domain/apps.js';
 import * as ed from '../src/domain/edit.js';
 import * as space from '../src/ui/scenespace.js';
-import { seenIn, MARKED } from '../src/ui/scene3d.js';
+import { seenIn, seenThrough, MARKED } from '../src/ui/scene3d.js';
 import { viewport, placeWords } from '../src/ui/scenepaint.js';
-import { viewCaption, SPACE } from '../src/ui/sceneview.js';
+import { viewCaption, SPACE, SceneView, pictureLabel } from '../src/ui/sceneview.js';
+import {
+	shapesMenu, shapeMenu, looksAfter, looksText, partLooks, looksOfPart, LISTED_ALONE,
+} from '../src/ui/sceneshapes.js';
 import { SvgCanvas } from '../src/ui/svgcanvas.js';
 
 /** [name, fn] for the suite. */
@@ -884,7 +887,7 @@ test('the picture is one drawing surface, its colours a look-up, and each level 
 	// Every uniform a shader reads is one the program is asked the place of, and the other way round: one
 	// that is not asked for is never set, and the card says nothing.
 	const shader = (name) => new RegExp(`const ${name} = \`([\\s\\S]*?)\`;`).exec(card)?.[1] ?? '';
-	const uniformsOf = (...names) => [...new Set(names.flatMap((n) => [...shader(n).matchAll(/uniform \w+ (\w+);/g)].map((m) => m[1])))].sort();
+	const uniformsOf = (...names) => [...new Set(names.flatMap((n) => [...shader(n).matchAll(/uniform (?:(?:lowp|mediump|highp) )?\w+ (\w+);/g)].map((m) => m[1])))].sort();
 	const asked = [...card.matchAll(/this\.program\((\w+), (\w+), \[([^\]]*)\],\s*\[([^\]]*)\]\)/g)].map((m) => ({
 		vs: m[1], fs: m[2], attributes: m[3].split(',').map((s) => s.trim().replace(/'/g, '')), uniforms: m[4].split(',').map((s) => s.trim().replace(/'/g, '')).sort(),
 	}));
@@ -929,7 +932,9 @@ test('the 3D picture of a part: turned by hand, the wheel the page’s until it 
 		&& /this\.canvas\.setAttribute\('role', spatial \? 'application' : 'img'\);/.test(view));
 	// Put back by a button of its own, which is not the Save button's class.
 	assert(/this\.back = el\('button', \{ type: 'button', className: 'ghost scene-home', hidden: true \}, 'Reset view'\);/.test(view)
-		&& /this\.back\.hidden = !spatial;/.test(view) && /\.scene-home\[hidden\] \{ display: none; \}/.test(css));
+		&& /this\.back\.hidden = !spatial;/.test(view) && /\.scene-home\[hidden\], \.scene-shapes\[hidden\] \{ display: none; \}/.test(css));
+	// And beside it the button of the shapes, likewise only in three dimensions.
+	assert(/this\.shapesButton\.hidden = !spatial;/.test(view) && /\.scene-save, \.scene-home, \.scene-shapes \{/.test(css));
 	// Saved as it is drawn: no SVG of it, and no file of the sentence that says it cannot be drawn.
 	assert(/filter\(\(\[kind\]\) => kind !== 'svg' \|\| !this\.spatial\(\)\)/.test(view)
 		&& /if \(kind === 'svg'\) throw new Error\('A picture in three dimensions is saved as PNG or JPEG\.'\);/.test(view)
@@ -960,4 +965,159 @@ test('the 3D picture of a part: turned by hand, the wheel the page’s until it 
 		assert(parts.length > 0, `${file} has no Scene part`);
 		for (const c of parts) assert('from' in c && 'cut_axis' in c && apps.SCENE_VIEWS.includes(c.view), `${file}: ${json(c)}`);
 	}
+});
+
+// --- shapes left out, and seen through -------------------------------------------------------------
+
+test('a picture in three dimensions is told how much of each shape it draws by a byte a shape: left out in every pass, seen through after the solids', () => {
+	const r = src('../src/ui/scene3d.js');
+	// The faces: off the picture where nothing of the shape is drawn, and in a pass of the solid shapes or of those
+	// seen through where it is not of the pass; blended by how much is seen of it in the pass of those seen through.
+	assert(/vSeen = texelFetch\(uShown, ivec2\(i % \$\{LOOKS_WIDE\}, i \/ \$\{LOOKS_WIDE\}\), 0\)\.r;\n\tbool solid = vSeen > 254\.5 \/ 255\.0;\n\tif \(vSeen < 0\.5 \/ 255\.0 \|\| \(uPass == 1 && !solid\) \|\| \(uPass == 2 && solid\)\) gl_Position = \$\{OFF\};/.test(r),
+		'the faces are not drawn by how much of them is seen');
+	assert(/colour = vec4\(vLook\.rgb \* \(uShade\.x \+ \(uShade\.y - uShade\.x\) \* lit\), uPass == 2 \? vSeen : 1\.0\);/.test(r));
+	// Of one precision in both shaders, or the program does not link -- and a browser with WebGL is told it has none.
+	assert((r.match(/uniform highp int uPass;/g) ?? []).length === 2 && !/uniform (?:lowp |mediump )?int uPass;/.test(r), 'the pass is of two precisions');
+	// The edges: of every shape drawn, solid or seen through.
+	assert(/if \(texelFetch\(uShown, ivec2\(i % \$\{LOOKS_WIDE\}, i \/ \$\{LOOKS_WIDE\}\), 0\)\.r < 0\.5 \/ 255\.0\) p = \$\{OFF\};/.test(r));
+	// Written before each drawing -- the picture and the one shapes are read off -- on a unit of its own.
+	assert((r.match(/this\.setShown\(pic\.shown \?\? null, pic\.mesh\.count\);/g) ?? []).length === 2 && /gl\.uniform1i\(face\.at\.uShown, 2\);/.test(r)
+		&& /gl\.uniform1i\(line\.at\.uShown, 2\);/.test(r) && /this\.shownData\.fill\(255\);/.test(r));
+	// The solid ones first, then those seen through; read off, those seen through where no solid one was drawn.
+	assert(/const \{ h, cut, plane \} = this\.solids\(pic, false, see\.length \? 1 : 0\);\n\t\tif \(see\.length\) this\.throughs\(pic, false, plane, see\);/.test(r));
+	assert(/gl\.renderbufferStorage\(gl\.RENDERBUFFER, gl\.DEPTH24_STENCIL8, w, h\);/.test(r) && /gl\.DEPTH_STENCIL_ATTACHMENT/.test(r)
+		&& /gl\.stencilOp\(gl\.KEEP, gl\.KEEP, gl\.REPLACE\);\n\t\t\tconst \{ plane \} = this\.solids\(pic, true, 1\);\n\t\t\tgl\.stencilFunc\(gl\.EQUAL, 0, 0xff\);/.test(r));
+	// Each seen through on its own, the farthest first, its far side before its near one, blended over the solids' depth.
+	const through = r.slice(r.indexOf('\tthroughs(pic, ids, plane, list) {'));
+	assert(/\.sort\(\(p, q\) => depth\(p\) - depth\(q\)\)/.test(through) && /gl\.cullFace\(gl\.FRONT\);\n\t\t\t\tgl\.drawElements\(gl\.TRIANGLES, count, gl\.UNSIGNED_INT, first\);\n\t\t\t\}\n\t\t\tgl\.cullFace\(gl\.BACK\);/.test(through)
+		&& /gl\.depthMask\(false\);/.test(through) && /gl\.uniform1i\(face\.at\.uPass, 2\);/.test(through));
+	// The shapes seen through, off the bytes: neither nought nor all.
+	assert(json(seenThrough(Uint8Array.from([255, 0, 128, 64, 255, 1]), 5)) === '[2,3]' && seenThrough(null, 3).length === 0);
+	// The byte of a look: nought left out, all of it solid, and so much less for one seen through.
+	assert(json([0, null, undefined, 25, 50, 75].map(space.seenByte)) === '[0,255,255,191,128,64]');
+	// What the picture stands as says them, so what is seen where is read again when they change.
+	const sp = src('../src/ui/scenespace.js');
+	assert(/shown\[i\] = seenByte\(hidden\?\.has\(shapes\[i\]\.id\) \? 0 : through\?\.get\(shapes\[i\]\.id\) \?\? null\);/.test(sp) && /\+ `\|\$\{this\.seenSaid\}`;/.test(sp)
+		&& /mesh: this\.mesh, camera, looks, shown, plane, ratio,/.test(sp));
+	// Where each shape's triangles are, for drawing one on its own: its own corners, every triangle once.
+	const mesh = sm.sceneMesh([{ id: 'a', form: 'box', at: [0, 0, 0], size: [10, 10, 10] }, { id: 'b', form: 'cylinder', at: [20, 0, 0], radius: 3, height: 5 },
+		{ id: 'c', form: 'box', at: [2, 2, 1], size: [2, 2, 2] }]);
+	let own = true;
+	for (let k = 0; k < 3; k++) for (let i = mesh.spans[k * 2]; i < mesh.spans[k * 2] + mesh.spans[k * 2 + 1]; i++) if (mesh.ids[mesh.index[i]] !== k) own = false;
+	assert(own && mesh.spans[1] + mesh.spans[3] + mesh.spans[5] === mesh.index.length && mesh.spans[5] > 0, json([...mesh.spans]));
+	// What a drawing without a shape says of it: nothing, so no part of it -- no words, no arrows.
+	const shapes = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+	const data = new Uint8Array(4 * 4 * 4);
+	for (let px = 0; px < 16; px++) data[px * 4] = px < 8 ? 1 : 3;
+	const parts = space.seenParts(seenIn(data, 4, 4), shapes);
+	assert(json(parts.map((p) => p.shape.id)) === '["a","c"]' && parts.seenAt(1, 1) === 'c' && parts.seenAt(1, 3) === 'a', json(parts.map((p) => p.box)));
+});
+
+test('the menu of a scene’s shapes: the ways each can be drawn, by group where there are many, a group drawn so at once; and the menu of one shape', () => {
+	const shape = (name, id) => ({ id, name });
+	const few = [shape('Rock', 'r'), shape('Vault', 'v'), shape('Waste', 'w')];
+	let looks = new Map([['w', 0]]);
+	const sets = [];
+	const hooks = (shapes) => ({ shapes, labelOf: pictureLabel, looks: () => looks, set: (m) => { sets.push([...m]); looks = new Map(m); } });
+	// How they are drawn after a change: in the scene's order, only of its shapes, the solid ones not said.
+	assert(json([...looksAfter(few, new Map([['w', 0], ['gone', 50]]), [few[0]], 25)]) === '[["r",25],["w",0]]'
+		&& json([...looksAfter(few, new Map([['w', 0]]), [few[2]], null)]) === '[]');
+	assert(looksText(few, new Map([['r', 50], ['v', 0], ['w', 0], ['gone', 0]])) === '2 hidden, 1 see-through' && looksText(few, new Map()) === '');
+	// As a part says them, and back: the hidden a list, those seen through a map, or nothing.
+	const both = partLooks(['v'], { r: 75, v: 25 });
+	assert(json([...both]) === '[["r",75],["v",0]]' && json(looksOfPart(both)) === '{"hidden":["v"],"see_through":{"r":75}}'
+		&& json(looksOfPart(new Map())) === '{"hidden":[],"see_through":null}');
+	// A scene of a few: every shape, ticked where it is drawn, each opening the ways it can be.
+	const menu = shapesMenu(hooks(few));
+	assert(json(menu.map((i) => i.label ?? (i.separator ? '-' : ''))) === '["Show every shape","-","Rock","Vault","Waste"]', json(menu));
+	assert(menu[2].checked() && !menu[4].checked());
+	const rock = menu[2].items;
+	assert(json(rock.map((i) => i.label)) === json(['Solid', 'See-through 25 %', 'See-through 50 %', 'See-through 75 %', 'Hidden'])
+		&& rock[0].checked() && !rock[2].checked() && rock.every((i) => i.keepOpen), json(rock.map((i) => i.label)));
+	rock[2].onPick();
+	assert(json(sets.at(-1)) === '[["r",50],["w",0]]' && rock[2].checked() && !rock[0].checked() && menu[2].checked());
+	rock[4].onPick();
+	assert(json(sets.at(-1)) === '[["r",0],["w",0]]' && !menu[2].checked());
+	menu[0].onPick();
+	assert(json(sets.at(-1)) === '[]');
+	// A scene of many: by group, a row of shapes made together one, with the ways for all of it, then its shapes.
+	const many = [
+		...Array.from({ length: 13 }, (_, i) => shape(`Gravel E ${String(i + 1).padStart(2, '0')}`, `g${i}`)),
+		shape('Rock', 'rock'),
+		...Array.from({ length: 13 }, (_, i) => shape(`Waste${i + 1}`, `w${i}`)),
+	];
+	assert(many.length > LISTED_ALONE);
+	looks = new Map();
+	const big = shapesMenu(hooks(many));
+	assert(json(big.map((i) => i.label ?? '-')) === '["Show every shape","-","Gravel E (13)","Rock","Waste (13)"]', json(big.map((i) => i.label)));
+	const gravel = big[2].items;
+	assert(gravel[0].heading === 'All 13' && json(gravel.slice(1, 6).map((i) => i.label)) === json(['Solid', 'See-through 25 %', 'See-through 50 %', 'See-through 75 %', 'Hidden'])
+		&& gravel[6].separator && gravel.length === 20 && gravel[7].label === 'Gravel E 01' && gravel[7].items.length === 5);
+	gravel[3].onPick();
+	assert(sets.at(-1).length === 13 && sets.at(-1).every(([id, look]) => id.startsWith('g') && look === 50) && gravel[3].checked() && !gravel[1].checked());
+	gravel[7].items[4].onPick();
+	assert(sets.at(-1)[0][1] === 0 && !gravel[3].checked() && !gravel[1].checked(), json(sets.at(-1).slice(0, 2)));
+	gravel[1].onPick();
+	assert(json(sets.at(-1)) === '[]' && gravel[1].checked());
+	// The menu of one shape: hide it or see through it, its group likewise, all but it or its group; and every shape solid.
+	looks = new Map([['rock', 0], ['g4', 25]]);
+	const one = shapeMenu({ shape: many[4], ...hooks(many) });
+	assert(json(one.map((i) => i.label ?? '-')) === json(['Hide Gravel E 05', 'See through Gravel E 05', 'Draw Gravel E 05 solid', 'Hide every Gravel E (13)',
+		'See through every Gravel E (13)', 'Hide all but Gravel E 05', 'Hide all but the Gravel E (13)', '-', 'Show every shape']), json(one.map((i) => i.label)));
+	assert(json(one[1].items.map((i) => [i.label, i.checked])) === '[["25 %",true],["50 %",false],["75 %",false]]' && one[8].hint === '1 hidden, 1 see-through');
+	one[0].onPick();
+	assert(json(sets.at(-1)) === '[["g4",0],["rock",0]]');
+	one[1].items[2].onPick();
+	assert(json(sets.at(-1)) === '[["g4",75],["rock",0]]');
+	one[2].onPick();
+	assert(json(sets.at(-1)) === '[["rock",0]]');
+	one[4].items[1].onPick();
+	assert(sets.at(-1).filter(([, look]) => look === 50).length === 13);
+	// All but it: everything else left out, and it as it was drawn, seen through.
+	one[5].onPick();
+	assert(sets.at(-1).length === many.length && json(sets.at(-1).find(([id]) => id === 'g4')) === '["g4",25]' && sets.at(-1).filter(([, look]) => look === 0).length === many.length - 1);
+	one[6].onPick();
+	assert(sets.at(-1).filter(([, look]) => look === 0).length === many.length - 13);
+	// Of no shape, all solid: drawing every shape solid again, which there is nothing to do.
+	looks = new Map();
+	const none = shapeMenu({ shape: null, ...hooks(many) });
+	assert(none.length === 1 && none[0].disabled && none[0].hint === 'all are solid');
+	// A shape on its own, called nothing: by its id; and one drawn solid has no Draw solid.
+	const lone = shapeMenu({ shape: { id: 's9' }, ...hooks([{ id: 's9' }, { id: 's8' }]) });
+	assert(lone[0].label === 'Hide s9' && !lone.some((i) => i.label?.startsWith('Draw')));
+});
+
+test('a Scene part in three dimensions opens drawing its shapes as it says; the viewer’s choice stands until the part’s changes or the view is reset', () => {
+	const shapes = [{ id: 's1', name: 'Rock' }, { id: 's2', name: 'Vault' }, { id: 's3', name: 'Waste' }];
+	const view = Object.create(SceneView.prototype);
+	Object.assign(view, {
+		state: {}, cfg: { view: SPACE, shapes, hidden: ['s1', 'gone'], through: { s2: 50 }, from: null }, shapesButton: { textContent: '' },
+		places: null, arrowPlaces: null, printPlaces: null, printWords: null,
+	});
+	view.say = () => {};
+	view.draw = () => {};
+	assert(json([...view.hiddenNow()]) === '["s1","gone"]' && json([...view.throughNow()]) === '[["s2",50]]');
+	view.syncShapes();
+	// An id the scene does not have is not counted.
+	assert(view.shapesButton.textContent === 'Shapes · 1 hidden, 1 see-through', view.shapesButton.textContent);
+	view.setLooks(new Map([['s3', 75]]));
+	assert(view.hiddenNow().size === 0 && json([...view.throughNow()]) === '[["s3",75]]' && view.shapesButton.textContent === 'Shapes · 1 see-through');
+	view.setLooks(new Map());
+	assert(view.hiddenNow().size === 0 && view.throughNow().size === 0 && view.shapesButton.textContent === 'Shapes');
+	// Reset view: as it opened, the part's again.
+	view.setLooks(new Map([['s3', 0]]));
+	view.home();
+	assert(view.state.looks === null && json([...view.hiddenNow()]) === '["s1","gone"]' && view.shapesButton.textContent === 'Shapes · 1 hidden, 1 see-through');
+	// The part's own are followed where they change, as where it is seen from is; and handed to the picture.
+	const code = src('../src/ui/sceneview.js');
+	assert(/const looks = JSON\.stringify\(\[cfg\.hidden \?\? \[\], cfg\.through \?\? null\]\);\s+if \(this\.state\.looksOf !== looks\) \{\s+this\.state\.looks = null;\s+this\.state\.looksOf = looks;/.test(code));
+	assert(/hidden: this\.hiddenNow\(\), through: this\.throughNow\(\), ratio, \.\.\.room,/.test(code));
+	// A right-click not dragged opens the menu of the shape there; the button the menu of them all.
+	assert(/\} else if \(g\.button === 2\) this\.shapeMenuAt\(ev\);/.test(code) && /items: shapesMenu\(this\.shapesHooks\(\)\)/.test(code));
+	// The designer's row, for a picture in three dimensions, on the part's own.
+	const designer = src('../src/ui/appdesigner.js');
+	assert(/out\.push\(row\('Shapes', pick, info\('scene-shapes'\)\)\);/.test(designer)
+		&& /looks: \(\) => partLooks\(now\(c\)\.hidden, now\(c\)\.see_through\),\s+set: \(looks\) => patch\(c, looksOfPart\(looks\), 'draw the shapes of a scene'\),/.test(designer));
+	// And the part's settings reach its view.
+	assert(/hidden: c\.hidden \?\? \[\],\s+through: c\.see_through \?\? null,/.test(src('../src/ui/appwidgets.js')), 'the part’s shapes do not reach its view');
 });

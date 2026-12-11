@@ -2058,7 +2058,7 @@ theme is cycled by its own button and cycled back.
 
 Kompartment's scenes in three dimensions: the picture the graphics card draws, and the part and the editor that show it.
 
-    python3 test-chrome-kompartment-scenes-3d.py    # expect 135/135; CHROME=... names another browser
+    python3 test-chrome-kompartment-scenes-3d.py    # expect 147/147; CHROME=... names another browser
 
 **It starts a server and a Chrome of its own**, on ports the system hands it,
 and stops them when it ends -- also when it is stopped from outside. The
@@ -2090,14 +2090,21 @@ opens from and shows each shape's cut face, the inner over the outer, is
 seen from outside from behind, and takes the other side away when the picture
 opens from there; a marked shape's edges are bold on it and change nothing
 elsewhere, and show through what hides them at three tenths and no more,
-where three of them meet too; new colours leave the surfaces on the card;
+where three of them meet too; the rock seen through by half is half its
+colour and half the waste's where the waste is inside it, the waste being
+found there, and the rock found, lighter than solid, where nothing is behind
+it; left out, nothing of it is drawn or found, and the waste is its own
+colour; new colours leave the surfaces on the card;
 two device pixels a pixel is the same picture; five thousand drums are each
 found where they are, in their own colour, past the 255th and the 1,024th;
 and the card's surface taken away is said, and drawn again when it is given
 back, with no error reported. Then, with real presses, drags, the wheel and
 keys on the bundled biosphere model: the designer offers 3D among a part's
 views with where it opens from and what it is cut across, each with an (i)
-that opens its own topic, and stores what the reader reads; on the running
+that opens its own topic, and stores what the reader reads; its **Shapes** row
+says *All solid*, opens the menu of the shapes, and stores the soil seen
+through by half and the repository left out as the part's own, until *Show
+every shape* stores none again; on the running
 app the picture opens at the end of the run, and at the first output time, its
 view reset, it is reached by the keys and says the shape under the pointer;
 pointing at a shape resizes nothing, in a narrow window either; the names are
@@ -2109,7 +2116,13 @@ time the picture is as it was; the wheel is the page's until the
 picture has been clicked and the picture's with Ctrl at once; a drag turns
 it, shift-drag moves it by what the pointer moved, the arrows turn it a step,
 + and - bring it closer and take it away, and Home, a double click and
-**Reset view** each put it back pixel for pixel; every key it acts on is
+**Reset view** each put it back pixel for pixel; **Shapes** lists the
+scene's shapes, each ticked and opening the ways it can be drawn: the soil
+seen through by half lets the geosphere under it be found where the soil's
+name was, and left out it is not found there either, the menu staying open
+and the button saying so each time; a right-click on the geosphere, not
+dragged, offers to hide it, see through it or hide all but it, and all but it
+leaves it alone; Reset view brings every shape back, solid; every key it acts on is
 taken, and one it does not is left; **Save** offers the picture as PNG and
 JPEG and writes the picture on screen at twice the size, and offers the run
 three ways. **Animation (GIF)**, of the picture turned four steps to the

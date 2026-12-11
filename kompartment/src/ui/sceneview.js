@@ -54,6 +54,7 @@
 
 import { el } from './parts.js';
 import { openMenu } from './menu.js';
+import { shapesMenu, shapeMenu, partLooks, looksText } from './sceneshapes.js';
 import { freshCanvas } from './canvasparts.js';
 import { savePainted } from './chart.js';
 import { PICTURE_KINDS, fileName, saveBlob } from './picture.js';
@@ -367,12 +368,18 @@ export class SceneView {
 				],
 			});
 		});
+		// Which shapes a picture in three dimensions draws: the viewer's, from a menu of them.
+		this.shapesButton = el('button', { type: 'button', className: 'ghost scene-shapes', hidden: true, 'aria-haspopup': 'menu' }, 'Shapes');
+		this.shapesButton.addEventListener('click', () => {
+			const box = this.shapesButton.getBoundingClientRect();
+			openMenu({ x: box.left, y: box.bottom + 2, items: shapesMenu(this.shapesHooks()) });
+		});
 		this.back = el('button', { type: 'button', className: 'ghost scene-home', hidden: true }, 'Reset view');
 		this.back.addEventListener('click', () => this.home());
 		this.readout = el('span', { className: 'scene-readout', role: 'status' });
 		this.bar = el('div', { className: 'scene-bar', role: 'group', 'aria-label': 'The run on the scene' },
 			el('span', { className: 'holdings-row holdings-controls' }, this.play, this.range, this.when),
-			el('span', { className: 'holdings-row' }, this.nuclideBox, this.againstBox, this.scaleBox, this.back, this.save),
+			el('span', { className: 'holdings-row' }, this.nuclideBox, this.againstBox, this.scaleBox, this.shapesButton, this.back, this.save),
 			this.readout);
 		this.el = el('div', { className: 'scene-view' }, this.wrap, this.bar);
 
@@ -392,6 +399,10 @@ export class SceneView {
 	 * @param {object|null} [cfg.map]  the map under its plan (`readMap` in
 	 *   ../domain/scenes.js), drawn under a plan of it
 	 * @param {string} cfg.view  one of `VIEWS`
+	 * @param {string[]} [cfg.hidden]  the ids of the shapes a picture in three
+	 *   dimensions opens without, which whoever looks at it can change
+	 * @param {object|null} [cfg.through]  and of those it opens seen through,
+	 *   each with how much in per cent (`see_through` in ../domain/apps.js)
 	 * @param {number|null} cfg.cut  where the view is cut, or null for whole
 	 * @param {'amount'|'volume'} cfg.per
 	 * @param {string} cfg.scale  the scale the picture starts on
@@ -438,6 +449,13 @@ export class SceneView {
 				this.state.look = lookAt(cfg.from);
 				this.state.lookOf = from;
 			}
+			// And how it draws its shapes, likewise -- which it leaves out, and which it sees through: the
+			// part's, until the viewer changes them.
+			const looks = JSON.stringify([cfg.hidden ?? [], cfg.through ?? null]);
+			if (this.state.looksOf !== looks) {
+				this.state.looks = null;
+				this.state.looksOf = looks;
+			}
 			this.items = [];
 			this.frame = null;
 			if (moved) this.unplace();
@@ -452,9 +470,56 @@ export class SceneView {
 		else this.canvas.removeAttribute('tabindex');
 		this.canvas.setAttribute('role', spatial ? 'application' : 'img');
 		this.back.hidden = !spatial;
+		this.shapesButton.hidden = !spatial;
+		this.syncShapes();
 		this.read();
 		this.sync();
 		this.draw();
+	}
+
+	/**
+	 * How the picture in three dimensions draws each shape, by id -- 0 left
+	 * out, 25, 50 or 75 seen through by so much, solid where none is said
+	 * (./sceneshapes.js): the viewer's where they have chosen, else the part's.
+	 */
+	looksNow() {
+		return this.state.looks ?? partLooks(this.cfg?.hidden, this.cfg?.through);
+	}
+
+	/** The shapes left out, by id. */
+	hiddenNow() {
+		const out = new Set();
+		for (const [id, look] of this.looksNow()) if (look === 0) out.add(id);
+		return out;
+	}
+
+	/** The shapes seen through, by id: how much of what lies behind each shows through it, in per cent. */
+	throughNow() {
+		const out = new Map();
+		for (const [id, look] of this.looksNow()) if (look > 0) out.set(id, look);
+		return out;
+	}
+
+	/** Draws the shapes so: the viewer's, until the page is closed or the view reset. */
+	setLooks(looks) {
+		this.state.looks = looks;
+		this.syncShapes();
+		this.say();
+		this.draw();
+	}
+
+	/** What the menus of the shapes are told: the scene's shapes, what each is called, and how each is drawn (./sceneshapes.js). */
+	shapesHooks() {
+		return {
+			shapes: this.cfg?.shapes ?? [], labelOf: pictureLabel, looks: () => this.looksNow(), set: (looks) => this.setLooks(looks),
+		};
+	}
+
+	/** The Shapes button says how many the picture leaves out, and how many it sees through. */
+	syncShapes() {
+		const said = looksText(this.cfg?.shapes ?? [], this.looksNow());
+		const text = said ? `Shapes · ${said}` : 'Shapes';
+		if (this.shapesButton.textContent !== text) this.shapesButton.textContent = text;
 	}
 
 	/** Whether the picture is the one in three dimensions. */
@@ -484,6 +549,9 @@ export class SceneView {
 	home() {
 		if (!this.spatial()) return;
 		this.state.look = lookAt(this.cfg.from);
+		// As it opened: its shapes drawn as its part draws them.
+		this.state.looks = null;
+		this.syncShapes();
 		this.unplace();
 		this.draw();
 	}
@@ -526,6 +594,7 @@ export class SceneView {
 		if (ev.button === 1) ev.preventDefault();
 		this.gesture = {
 			kind: pressOf(ev), x: ev.clientX, y: ev.clientY, look: this.state.look, camera: this.space.camera, moved: false, pointer: ev.pointerId,
+			button: ev.button,
 		};
 		try { this.canvas.setPointerCapture(ev.pointerId); } catch { /* a pointer already gone */ }
 	}
@@ -564,7 +633,21 @@ export class SceneView {
 			this.unplace();
 			this.say();
 			this.draw();
-		}
+		} else if (g.button === 2) this.shapeMenuAt(ev);
+	}
+
+	/**
+	 * A right-click on the picture in three dimensions, not dragged: the menu of
+	 * the shape there -- leave it out, or its group, or all but it -- or of no
+	 * shape, which draws every shape again.
+	 */
+	shapeMenuAt(ev) {
+		if (!this.spatial() || !this.space?.camera) return;
+		const box = this.canvas.getBoundingClientRect();
+		const shape = this.panels.length ? null : this.space.shapeAt(ev.clientX - box.left, ev.clientY - box.top);
+		// A little off the pointer: where the browser says its own right-click after the button is let go, as some
+		// do, it is then on the picture, which keeps it, and not on the menu.
+		openMenu({ x: ev.clientX + 2, y: ev.clientY + 2, items: shapeMenu({ shape, ...this.shapesHooks() }) });
 	}
 
 	wheeled(ev) {
@@ -1449,7 +1532,7 @@ export class SceneView {
 		room.foot = footOf(ctx, w, draft).height;
 		const camera = space.paint(ctx, w, h, {
 			look: state.look, plane: this.plane(), colours: c, fill: (shape) => look(shape).fill,
-			marked: !print && this.hover ? new Set([this.hover]) : null, ratio, ...room,
+			marked: !print && this.hover ? new Set([this.hover]) : null, hidden: this.hiddenNow(), through: this.throughNow(), ratio, ...room,
 		});
 		if (!camera) {
 			// Why not is said where the picture would be.
