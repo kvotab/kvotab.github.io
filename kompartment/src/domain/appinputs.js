@@ -519,6 +519,9 @@ function scenePartProblem(raw, c, outputs) {
 	// One shape that shows something of the model is enough.
 	const found = showing.some((s) => !s.series.some((ref) => seriesRefProblem(raw, ref, outputs, blocks)));
 	if (!found) return `Nothing the shapes of '${c.scene}' show is in the model.`;
+	if (c.shows === 'times' && !c.times?.length) return 'Name the times it draws a picture at.';
+	if (c.curve === 'over' && c.limit == null) return 'Name the limit it gives the chance of being over.';
+	if (c.against === 'kept' && c.curve !== 'run') return 'A difference is of two runs, not of a spread: have it show the run.';
 	return null;
 }
 
@@ -776,10 +779,13 @@ export function appOutputBlocks(raw) {
 	return [...out];
 }
 
-/** Whether anything on an app reads a sample: a chart's bands, a percentile, a button that samples. */
+/**
+ * Whether anything on an app reads a sample: a chart's bands, a percentile, a
+ * scene coloured by the spread, a button that samples.
+ */
 export function usesSpread(app) {
 	return allComponents(app).some(({ component: c }) => (c.type === 'chart' && c.spread === 'bands')
-		|| (CURVE_TYPES.has(c.type) && c.curve !== 'run')
+		|| ((CURVE_TYPES.has(c.type) || c.type === 'scene') && c.curve !== 'run')
 		|| (c.type === 'button' && c.action === 'sample'));
 }
 

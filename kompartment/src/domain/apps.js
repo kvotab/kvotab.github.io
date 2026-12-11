@@ -224,8 +224,12 @@ export const ALIGNS = ['left', 'center', 'right'];
 /** How a picture fills its box: all of it shown, or the box filled and the rest cut off. */
 export const FITS = ['contain', 'cover'];
 
-/** What a button does. */
-export const ACTIONS = ['run', 'sample', 'reset'];
+/**
+ * What a button does: runs the model, or its spread; puts the controls back;
+ * or keeps the run on show beside the next ones, for a Scene part to set them
+ * against (`SCENE_AGAINST`).
+ */
+export const ACTIONS = ['run', 'sample', 'reset', 'keep'];
 
 /** The view of a Scene part that is no flat one: its scene in three dimensions, to be turned by hand. */
 export const SCENE_SPACE = '3d';
@@ -261,6 +265,32 @@ export const SCENE_SCALES = ['linear', 'log3', 'log6', 'log9', 'log12'];
  * (../ui/scenearrows.js).
  */
 export const SCENE_ARROWS = ['none', 'net', 'each'];
+
+/**
+ * What a Scene part's colours are of in time: what each shape holds at the
+ * time on show, which the strip moves; at several times named in the part, a
+ * picture each, side by side on one scale; the most each shape holds over the
+ * whole run; or when it first holds that most. The last three are pictures for
+ * print, and stand still.
+ */
+export const SCENE_SHOWS = ['time', 'times', 'peak', 'peak_time'];
+
+/** How many times a Scene part can draw a picture at, side by side. */
+export const MAX_SCENE_TIMES = 12;
+
+/**
+ * What of a run a Scene part's colours are: the run at the controls, or --
+ * of the app's sample of the spread -- the mean of the realisations or one of
+ * their percentiles, each of what a shape adds up in each realisation; or the
+ * chance that a shape is over the part's limit. See `CURVES`.
+ */
+export const SCENE_CURVES = [...Object.keys(CURVES), 'over'];
+
+/**
+ * What a Scene part sets its run against: nothing, or a run kept beside it --
+ * the picture is then of the difference, on a scale either side of nought.
+ */
+export const SCENE_AGAINST = ['none', 'kept'];
 
 /**
  * The pictures a Profile part can draw of its chain: a curve of what each
@@ -543,6 +573,10 @@ const PROPS = {
 		nuclide: str(c.nuclide, 80), at: num(c.at),
 		labels: c.labels !== false, key: c.key !== false,
 		arrows: oneOf(c.arrows, SCENE_ARROWS),
+		shows: oneOf(c.shows, SCENE_SHOWS),
+		times: Array.isArray(c.times) ? c.times.map(num).filter((t) => t != null).slice(0, MAX_SCENE_TIMES) : [],
+		curve: oneOf(c.curve, SCENE_CURVES), limit: num(c.limit),
+		against: oneOf(c.against, SCENE_AGAINST),
 	}),
 	profile: (c) => ({
 		title: str(c.title), chain: readChain(c.chain), series: readSeriesList(c.series),

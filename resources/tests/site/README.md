@@ -2384,3 +2384,151 @@ colour three wide round it and then the outline filled with the ink: its
 width is measured across its tail, between the first point of the outline and
 the last, and which way it points from the middle of its tail to its tip, the
 outline's middle point; a shape is a path filled even-odd.
+
+## test-chrome-kompartment-scene-pictures.py
+
+Kompartment's scenes: pictures for print -- the peak over the run, the time of the peak, and several times side by side -- and scenes coloured by the spread of a sample.
+
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-scene-pictures.py    # expect 44/44
+
+A Scene part's **When** says what its colours are of in time: what each shape
+holds at the time on show, which the strip moves; the most each shape holds
+over the whole run; when it first holds that most, on a ramp of times of its
+own; or the scene at several times named, a picture each, side by side on one
+scale (`SCENE_SHOWS` in `kompartment/src/domain/apps.js`, and `sceneview.js`
+and `scenepaint.js`). The last three stand still. With real presses and a
+moving pointer, first on the bundled landscape example, whose page For a
+report shows its scene each of the three ways: in the designer *When* comes
+after *Colours* and offers the four; a still part is not opened at a time, one
+at several times asks for them in the row after, and keeps them when moved to
+the time on show and back, and keeps times typed when opened again, read as
+numbers whatever is between them; the time of the peak with arrows asked for says it
+draws none; the (i) opens its topic, which leads to the Guide. On the running
+app no still part has a slider or a play button, and each strip says what it
+is of. The pointer is moved over a grid of places on each: on the peaks every
+shape says the most it holds and when, and on the times of the peaks the
+same, or that it is never above nought -- each against a run of the test's
+own; on the strip each shape says what it holds at the time of the picture
+the pointer is on, all four times found. Each picture saved as SVG has every
+shape in the colour the run makes it: of its peak on the ramp of amounts, of
+the time of its peak on the ramp of times, and on the strip of what it holds
+at each time named, the four times written over their pictures in order and
+one key under them all. The Save menu of a still part offers no moving
+picture and says why, and the strip saved as PNG is as wide as the part. Set
+to three dimensions, the strip has a picture of each time, each drawn by the
+graphics card. Then on the bundled biosphere example, whose page Through time
+has a Time slider: the part there at the time on show is painted otherwise
+across its fills when the page's slider moves, and the slider's note in the
+designer names a scene among what follows it; set to its peaks, the note names
+a chart and no scene, and moving the slider changes none of the part's fills.
+
+On the biosphere example's page The spread, three Scene parts of its section
+are coloured by the spread of the app's sample rather than by the run: the
+median, the 95th percentile, and the chance of holding more than 10⁹ Bq
+(`SCENE_CURVES` in `kompartment/src/domain/apps.js`; the worker's
+`scene-spread`). In the designer a part's *Of* offers the run and the
+statistics, the chance asks for a *Limit* in the unit of the colours, arrows
+asked for are said not to be drawn, and the (i) opens its topic. On the running
+app each part first says the spread is to be run; the page's *Run the spread*
+is pressed and the page's Time slider set to a time of the test's own. The
+pointer is then moved over each part: every shape says its median, its 95th
+percentile, or its chance of being over the limit, each the number the test's
+own sample gives. The chance saved as SVG has every shape in the colour of its
+chance, on a scale from nothing to certain under a key in percent; the Save
+menu offers a moving picture of it but not the files of the run, and says
+why. A control moved on another page makes each part say the spread is of the
+controls as they were. The page raised nothing.
+
+Three things about driving it. The numbers are the test's own: the model run in
+the page by the modules the worker runs it with, what each shape adds up read
+off that run, and the peaks, the times of the peaks and the output times
+nearest those named worked out in the test; and the sample drawn in the page by
+those modules with the app's realisations and seed, each realisation's sum
+for a shape sorted by the test. A picture is compared with itself
+by its fills only -- a pixel the same as the four beside it, away from the
+edges: a canvas whose pixels the page has been asked for may be drawn again in
+software, and its smoothed edges then differ by a unit or two where nothing
+else does. And a picture in three dimensions is looked for where the page lays
+the pictures of a strip out, by its own `panelsOf`, the middle of each in
+more than a couple of colours.
+
+## test-chrome-kompartment-scene-against.py
+
+Kompartment's scenes set against a run kept: each shape coloured by what it holds in the run on show less what it holds in a run kept beside it, either side of nought.
+
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-scene-against.py    # expect 24/24
+
+A Scene part's **Against** sets the run on show against a run kept beside it:
+red where a shape holds more than there, blue where less, on a scale either
+side of nought; of peaks, the difference of the two peaks, and of when they
+fall, how much later or sooner (`SCENE_AGAINST` in
+`kompartment/src/domain/apps.js`, `readAgainst` in `sceneview.js`, and
+`keepRun` and `appBeside` in `app.js`). With real presses and a moving pointer
+on the bundled landscape example, whose page Against a run kept has a slider
+on the drainage, a button that keeps the run, and a scene set against the run
+kept at the time on show, at its peaks and by when they fall. In the designer
+*Against* comes after *Of* and offers nothing or a run kept, the note says a
+button of the app keeps one, arrows asked for are said not to be drawn, and
+the (i) opens its topic, which leads to the Guide; the button's *Does* is Keep
+this run. On the running app each part first says no run is kept and offers
+none; Keep this run is pressed and each says there is no difference and offers
+the run kept; the slider is moved to its end with the keyboard and each says
+which way is red. The picture at the time on show is set to a time of the
+test's own and the pointer moved over a grid of places on each part: every
+shape says by how much it differs, how much higher or lower its peak is, or
+how much later or sooner it comes -- or that it never holds anything -- and
+the two numbers, each against the test's own two runs. Saved as SVG, every
+shape is in the colour of its difference under a key from minus the most to
+plus it; the Save menu offers a moving picture of it but not the files of the
+run, and says why. A second run kept is offered as well and the part is set
+against it; the first chosen again on the strip, against that. The page raised
+nothing.
+
+The numbers are the test's own: the model settled as the page settles one it
+opens, run in the page by the modules the worker runs it with, as it is and
+with the slider's factor written in as the app writes it, what each shape adds
+up read off each run, and the differences, the peaks and their times worked
+out in the test.
+
+## test-chrome-kompartment-scene-map.py
+
+Kompartment's map under a scene's plan: a site map or a drawing, placed by its edges in metres, that the shapes are drawn over.
+
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-scene-map.py    # expect 41/41
+
+A scene's map is a picture kept in the model file and placed by its edges,
+drawn under the plan alone, paled towards the picture's ground and in greys
+where asked (`kompartment/src/ui/scenemap.js`, `mapSettings` in
+`sceneeditor.js`, `mapPart` in `scenepaint.js`). With real presses and keys on
+the bundled landscape example, whose scene On the map has its landscape
+objects as outlines over a map of the site, on a page of its app. The map is
+read by the browser's own decoder at every place where it is of one colour,
+and each place found on the picture by the shapes' own metres. On the running
+app the part has the map paled a quarter of the way to its ground at every
+such place outside the shapes and inside the outlines. Saved as SVG it holds
+the map once, as one window whose edges lie where the shapes put them in
+metres and where the room of the picture cuts them, under the caption and
+over the key; the browser draws that file with the map as the screen has it.
+A moving picture has the map under its first picture, at twice the size; in
+the dark theme it is paled towards the dark ground -- the page is opened light
+whatever the computer is set to (`Emulation.setEmulatedMedia`), since it
+follows the system's scheme where no theme is chosen, and opened dark the
+theme would change nothing. From the south the
+part's picture has no map; a strip of three times holds it once, drawn in
+each picture and in none beside it. In the scene editor the settings say the
+edges under their names, how pale, the colours and the size in the file; the
+drawing is fitted round the map and draws it as the scene says; an edge typed
+moves it, *very pale*, *greys* and *its own* colours again are drawn as
+chosen, Take the map away takes it off, and each is put back by Undo. Replace... keeps the edges and takes the picture
+chosen byte for byte. A shape drawn as its outline shows the map inside it,
+filled it does not, and four chosen are filled in one step. On a scene with
+no map, Put a map under the plan... lays a picture of 4,096 by 2,048 across
+what the plan showed, made 2,048 by 1,024 and said to be, half pale, and the
+drawing is fitted round it; a picture too large as a PNG is kept as a JPEG
+between the same edges; one of noise too large even so, a file of words and a
+picture that cannot be read are each refused in words and the map kept; the
+(i) leads to the Guide. The page raised nothing.
+
+The pictures chosen are made by the test, in a folder of its own that it
+takes away after: four quarters of colour, small and large, one smooth to the
+eye but grainy in its last bits, and one of noise.

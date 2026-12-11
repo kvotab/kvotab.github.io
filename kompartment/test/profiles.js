@@ -366,14 +366,15 @@ test('the run is read where it is held, for the page that asks: the worker’s a
 	assert(/const was = store\.ofUser\.get\(user\);\s+if \(was && was !== entry\) \{\s+was\.users\.delete\(user\);\s+if \(!was\.users\.size\) for \(const k of was\.keys\) store\.byKey\.delete\(k\);/.test(of), 'a reading nobody reads is kept');
 	assert(/if \(!entry\) \{[\s\S]*?askReading\(r, entry, key, kind, question\);\s+\}\s+entry\.users\.add\(user\);/.test(of), 'a reading is asked for twice');
 	const ask = at('askReading');
-	assert(/if \(r\.local\) \{[\s\S]*?const \{ work, field \} = READINGS\[kind\];[\s\S]*?\[field\]: work\(r\.local\.results, question\)/.test(ask), 'a run in this thread is not read here');
-	assert(/if \(!worker \|\| r\.detached\) \{\s+failed\('The run on show is no longer held: run the model again to see it here\.'\);/.test(ask), 'a run nobody holds is asked for');
+	assert(/if \(r\.local && READINGS\[kind\]\.work\) \{[\s\S]*?const \{ work, field \} = READINGS\[kind\];[\s\S]*?\[field\]: work\(r\.local\.results, question\)/.test(ask), 'a run in this thread is not read here');
+	assert(/if \(!worker \|\| r\.detached\) \{\s+failed\(READINGS\[kind\]\.gone\);/.test(ask), 'a run nobody holds is asked for');
+	assert(/failed: 'The chain could not be read\.',\s+gone: 'The run on show is no longer held: run the model again to see it here\.',/.test(app), 'a chain nobody holds is not said to be gone');
 	assert(/ensureWorker\(\)\.postMessage\(\{ type: kind, id: r\.runId, key, \.\.\.question \}\);/.test(ask));
 	// An answer for the run it was asked of, filed under whatever else its kind says it answers.
 	const accept = at('acceptReading');
 	assert(/if \(!r \|\| m\.id !== r\.runId\) return;/.test(accept) && /if \(!entry \|\| !entry\.pending \|\| !kind\) return;/.test(accept), 'an old answer is drawn');
 	assert(/const named = also \? `\$\{m\.type\}\\u0000\$\{JSON\.stringify\(also\)\}` : null;\s+if \(named && !store\.byKey\.has\(named\)\) \{\s+store\.byKey\.set\(named, entry\);\s+entry\.keys\.push\(named\);/.test(accept));
-	assert(/entry\.settle\(\);\s+if \(r === state\.results\) renderAppResults\(\);/.test(accept));
+	assert(/entry\.settle\(\);\s+if \(r === state\.results \|\| r === state\.prob\) renderAppResults\(\);/.test(accept));
 });
 
 // --- the arithmetic of the pictures --------------------------------------------------------

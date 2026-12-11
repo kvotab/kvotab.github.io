@@ -17344,7 +17344,7 @@ test('a run kept from the screen, or opened from a file, stands beside the next 
 	// file opens it, in a worker of its own: the page's worker keeps its
 	// states, so the next edit that does not move them is still only worked
 	// out again rather than solved.
-	const keep = /async function keepRun\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
+	const keep = /async function keepRun\(\{ app = false \} = \{\}\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
 	assert(/const parts = await requestDataset\('model\.json'\);/.test(keep)
 		&& /readDataset\(new Map\(parts\.map\(\(part\) => \[part\.name, part\.bytes\]\)\)\)/.test(keep)
 		&& /startBeside\(run, project, data\);/.test(keep), 'a run is not kept the way a saved one opens');
@@ -17353,7 +17353,7 @@ test('a run kept from the screen, or opened from a file, stands beside the next 
 	assert(/w\.postMessage\(\{ type: 'open-dataset', id: run\.runId, project, data, keep: false \},/.test(app), 'no worker of its own');
 	// Only the run on screen, current, and of the model at its own values --
 	// and not without limit, each being a worker with its states.
-	const refusal = /function keepRefusal\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
+	const refusal = /function keepRefusal\(\{ app = false \} = \{\}\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
 	for (const [rule, what] of [
 		[/resultsAreStale\(\)/, 'a run of an older model'], [/r\.replayed != null/, 'a realisation'],
 		[/r\.preview/, 'a run at other values'], [/heldBeside\(\) >= MOST_HELD/, 'without limit'],
@@ -31344,7 +31344,7 @@ test('a sample an engine holds is asked for what each question needs, and answer
 	// Questions about the sample are answered in the order asked.
 	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
 	for (const type of ['prob-bands', 'prob-categories', 'prob-summary', 'prob-hist', 'prob-points', 'sensitivity',
-		'prob-matrix', 'sample-entries']) {
+		'prob-matrix', 'sample-entries', 'scene-spread']) {
 		const branch = new RegExp(`if \\(msg\\.type === '${type}'\\) \\{([\\s\\S]*?)\\n\\t\\}`).exec(worker)?.[1] ?? '';
 		assert(/^\s*(\/\/[^\n]*\n\s*)*await inTurn\(async \(\) => \{/.test(branch), `${type} is not answered in turn`);
 	}
@@ -49464,6 +49464,33 @@ for (const [name, fn] of (await import('./profiles.js')).TESTS) test(name, fn);
 // arrows and their key as painted -- in a file of their own as well.
 section('scene arrows');
 for (const [name, fn] of (await import('./sceneflows.js')).TESTS) test(name, fn);
+
+// Pictures of a scene for print -- the peak each shape comes to, when it
+// comes to it, the scene at several times side by side -- the arithmetic,
+// the view's reading of a run each way and the strip as painted, in a file
+// of their own as well.
+section('scene pictures');
+for (const [name, fn] of (await import('./scenepictures.js')).TESTS) test(name, fn);
+
+// A scene coloured by the spread -- the statistics of what each shape holds
+// in each realisation, worked out where the sample is held and checked
+// against every realisation's own numbers, and the view that draws and says
+// them -- in a file of their own as well, with the suite's worker.
+section('scene spread');
+for (const [name, fn] of (await import('./scenespread.js')).withWorker(simWorker)) test(name, fn);
+
+// A scene set against a run kept -- the difference either side of nought, the
+// run kept read at the run's times, the view that draws and says it, the
+// button that keeps a run and the page that hands the runs kept to the parts
+// -- in a file of their own as well.
+section('scene against');
+for (const [name, fn] of (await import('./sceneagainst.js')).TESTS) test(name, fn);
+
+// A map under a scene's plan, and shapes drawn as their outlines over it --
+// the map in the file, what is made of its picture, the part of it a picture
+// draws, the map in an SVG and under a part's plan -- in ./scenemap.js.
+section('scene map');
+for (const [name, fn] of (await import('./scenemap.js')).TESTS) test(name, fn);
 
 // =========================================================================
 await Promise.all(pending);

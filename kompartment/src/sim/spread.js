@@ -76,3 +76,74 @@ export function meanOf(values, times, iterations, mask = null) {
 	}
 	return out;
 }
+
+/**
+ * The chance at each time that a realisation is over a limit: of those that
+ * ran, the share above it -- above, not at it. NaN at a time none ran at.
+ */
+export function chanceOver(values, times, iterations, limit, mask = null) {
+	const out = new Float64Array(times);
+	for (let j = 0; j < times; j++) {
+		let over = 0;
+		let n = 0;
+		for (let i = 0; i < iterations; i++) {
+			if (mask && !mask[i]) continue;
+			const v = values[i * times + j];
+			if (!Number.isFinite(v)) continue;
+			n++;
+			if (v > limit) over++;
+		}
+		out[j] = n ? over / n : NaN;
+	}
+	return out;
+}
+
+/**
+ * One series of a sample added into a running sum, realisation by realisation
+ * and time by time: what a shape of a scene holds in each realisation is the
+ * sum of its series, as it is in a run (`shapeValues` in
+ * ../domain/scenevalues.js). A varied parameter, one number a realisation
+ * (`stride` 1), counts that number at every time. A realisation that failed is
+ * NaN in every series, and so in the sum.
+ *
+ * @param {Float64Array} sum  `iterations * times`, realisation-major
+ * @param {ArrayLike<number>} values  `iterations * stride`
+ */
+export function addSeries(sum, values, iterations, times, stride = times) {
+	if (stride === times) {
+		for (let x = 0; x < sum.length; x++) sum[x] += values[x];
+		return sum;
+	}
+	for (let i = 0; i < iterations; i++) {
+		const v = values[i * stride];
+		for (let j = 0; j < times; j++) sum[i * times + j] += v;
+	}
+	return sum;
+}
+
+/** A sum over a shape's volume, for a picture of concentrations: divided, as a run's is. */
+export function overVolume(sum, volume) {
+	if (volume != null) for (let x = 0; x < sum.length; x++) sum[x] /= volume;
+	return sum;
+}
+
+/**
+ * One statistic of a series of a sample at each time, by name: the `mean`, the
+ * percentile `q` (`quantiles`), or the chance of being `over` the `limit`.
+ */
+export function sampleStatistic(values, times, iterations, { which, q, limit }, mask = null) {
+	if (which === 'mean') return meanOf(values, times, iterations, mask);
+	if (which === 'over') return chanceOver(values, times, iterations, Number(limit), mask);
+	return quantiles(values, times, iterations, [Number.isFinite(q) ? q : 0.5], mask)[0].y;
+}
+
+/**
+ * The most numbers a reading of the spread on a scene reads -- every series of
+ * every shape, at every realisation and output time -- before it is refused:
+ * two hundred million is 1.6 GB read, which a sample an engine holds sends
+ * over the network, and some seconds of adding up.
+ */
+export const SPREAD_MOST = 2e8;
+
+/** How many series of a shape are read at once: memory held a shape, not the whole of its nuclides. */
+export const SPREAD_BATCH = 8;

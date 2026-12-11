@@ -70,13 +70,24 @@ SCENE_COLOURS = ['slate', 'blue', 'teal', 'green', 'olive', 'amber', 'orange', '
 #: ``points``  an outline in plan, as easts and norths from ``at``
 #: ``turn``    degrees about the vertical through ``at``, anticlockwise from above
 #: ``colour``  what it is drawn in while it shows nothing
+#: ``hollow``  True where a flat picture draws its outline and not its face, so that what is under it is seen
 #: ``series``  what it shows: the model's series it adds up, each ``{block}`` or ``{block, index}``
 SHAPE_KEYS: Dict[str, List[str]] = {
-    'box': ['name', 'at', 'size', 'turn', 'colour', 'series'],
-    'cylinder': ['name', 'at', 'radius', 'height', 'axis', 'turn', 'colour', 'series'],
-    'ring': ['name', 'at', 'radius', 'inner', 'height', 'axis', 'turn', 'colour', 'series'],
-    'outline': ['name', 'at', 'points', 'height', 'turn', 'colour', 'series'],
+    'box': ['name', 'at', 'size', 'turn', 'colour', 'hollow', 'series'],
+    'cylinder': ['name', 'at', 'radius', 'height', 'axis', 'turn', 'colour', 'hollow', 'series'],
+    'ring': ['name', 'at', 'radius', 'inner', 'height', 'axis', 'turn', 'colour', 'hollow', 'series'],
+    'outline': ['name', 'at', 'points', 'height', 'turn', 'colour', 'hollow', 'series'],
 }
+
+#: A map under a scene's plan: a picture held in the file itself, as a data URL of one of
+#: ``MAP_TYPES`` and no longer than ``MAP_MOST`` characters, with ``box`` where its edges are
+#: (west, south, east and north, in metres), ``pale`` how far it is drawn towards the ground the
+#: picture is on (nothing to ``MAP_PALEST``) and ``grey`` True where its colours are drawn as greys.
+MAP_KEYS = ['src', 'box', 'pale', 'grey']
+MAP_TYPES = ['image/png', 'image/jpeg', 'image/webp']
+MAP_MOST = 2 * 1024 * 1024
+MAP_PALEST = 0.9
+_MAP_SRC_RE = re.compile(r'data:image/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}')
 
 _ID_RE = re.compile(r'[A-Za-z0-9_-]{1,40}')
 _NUMBERED_RE = re.compile(r's([0-9]{1,9})')
@@ -244,9 +255,46 @@ def read_shape(v: Any) -> Optional[Dict[str, Any]]:
     colour = v.get('colour')
     if isinstance(colour, str) and colour in SCENE_COLOURS:
         out['colour'] = colour
+    if v.get('hollow') is True:
+        out['hollow'] = True
     series = _read_series(v.get('series'))
     if series:
         out['series'] = series
+    return out
+
+
+def _read_map_src(v: Any) -> Optional[str]:
+    """A map's picture as the file holds one, or None for anything else."""
+    return v if isinstance(v, str) and len(v) <= MAP_MOST and _MAP_SRC_RE.fullmatch(v) else None
+
+
+def _read_map_box(v: Any) -> Optional[List[float]]:
+    """A map's edges: four numbers within reach, the east beyond the west and the north beyond the
+    south; or None."""
+    if not _is_list(v) or len(v) != 4:
+        return None
+    box = [_num(x) for x in v]
+    if any(n is None for n in box) or not (box[0] < box[2] and box[1] < box[3]):
+        return None
+    return box
+
+
+def read_map(v: Any) -> Optional[Dict[str, Any]]:
+    """A map under a scene, as this module understands one, or None: a picture it cannot read, or
+    edges that are not, are no map. How pale it is is held to its range, and nothing is written of
+    a map drawn as it is."""
+    if not isinstance(v, dict):
+        return None
+    src = _read_map_src(v.get('src'))
+    box = _read_map_box(v.get('box'))
+    if not src or not box:
+        return None
+    out: Dict[str, Any] = {'src': src, 'box': box}
+    pale = _num(v.get('pale'))
+    if pale is not None and pale > 0:
+        out['pale'] = min(pale, MAP_PALEST)
+    if v.get('grey') is True:
+        out['grey'] = True
     return out
 
 
@@ -321,7 +369,11 @@ def read_scenes(raw: Mapping[str, Any]) -> List[Dict[str, Any]]:
             continue
         name = _free_name(taken, _clean_name(s.get('name')))
         taken.add(name)
-        out.append({'name': name, 'shapes': _read_shapes(s.get('shapes'))})
+        scene: Dict[str, Any] = {'name': name, 'shapes': _read_shapes(s.get('shapes'))}
+        found = read_map(s.get('map'))
+        if found:
+            scene['map'] = found
+        out.append(scene)
     return out
 
 
@@ -417,14 +469,49 @@ def remove_scene(raw: Dict[str, Any], name: Any) -> bool:
 
 
 def duplicate_scene(raw: Dict[str, Any], name: Any) -> str:
-    """Copies a scene, shapes and all, and returns the copy's name."""
+    """Copies a scene, shapes, map and all, and returns the copy's name."""
     def edit(scenes: List[Dict[str, Any]]) -> str:
         scene = _scene_named(scenes, name)
         if len(scenes) >= MAX_SCENES:
             raise EditError(f'A model holds at most {MAX_SCENES} scenes.')
         made = _free_name((s['name'] for s in scenes), _clean_name(f"{_text(scene['name'], _NAME_MAX - 6)} copy"))
-        scenes.insert(scenes.index(scene) + 1, {'name': made, 'shapes': _read_shapes(scene['shapes'])})
+        copy: Dict[str, Any] = {'name': made, 'shapes': _read_shapes(scene['shapes'])}
+        if scene.get('map'):
+            copy['map'] = read_map(scene['map'])
+        scenes.insert(scenes.index(scene) + 1, copy)
         return made
+    return edit_scenes(raw, edit)
+
+
+def set_scene_map(raw: Dict[str, Any], scene: Any, patch: Any) -> bool:
+    """Puts a map under a scene's plan, or changes the one there: what is given of ``MAP_KEYS``
+    replaces what was, and a scene with no map yet needs its picture and its edges. ``None`` takes
+    the map away. Returns whether the scene has one after."""
+    if patch is not None and not isinstance(patch, dict):
+        raise EditError('A map is its picture, its edges, and how pale and how grey it is drawn.')
+    given: Dict[str, Any] = dict(_entries(patch)) if isinstance(patch, dict) else {}
+    for key in given:
+        if key not in MAP_KEYS:
+            raise EditError(f"A map has no '{key}'.")
+    if 'src' in given and not _read_map_src(given['src']):
+        raise EditError(f'A map is a picture held in the file: a PNG, a JPEG or a WebP, as a data URL of at most '
+                        f'{MAP_MOST // 1048576} MB.')
+    if 'box' in given and not _read_map_box(given['box']):
+        raise EditError("A map's edges are four numbers in metres, west, south, east and north, the east beyond the west and the north beyond the south.")  # noqa: E501
+    if 'pale' in given and not (_is_number(given['pale']) and 0 <= given['pale'] <= MAP_PALEST):
+        raise EditError(f'How pale a map is drawn is a number from 0, as it is, to {MAP_PALEST}.')
+    if 'grey' in given and not isinstance(given['grey'], bool):
+        raise EditError('Whether a map is drawn in greys is true or false.')
+
+    def edit(scenes: List[Dict[str, Any]]) -> bool:
+        target = _scene_named(scenes, scene)
+        if patch is None:
+            target.pop('map', None)
+            return False
+        if not target.get('map') and not ('src' in given and 'box' in given):
+            raise EditError(f"'{target['name']}' has no map yet: give its picture and its edges.")
+        target['map'] = read_map({**(target.get('map') or {}), **given})
+        return True
     return edit_scenes(raw, edit)
 
 
@@ -475,6 +562,8 @@ def _checked(form: str, patch: Any, now: Optional[Dict[str, Any]]) -> Dict[str, 
         blank = colour is None or (isinstance(colour, str) and colour == '')
         if not blank and not (isinstance(colour, str) and colour in SCENE_COLOURS):
             raise EditError(f"'{js_text(colour)}' is not a colour a shape can be ({', '.join(SCENE_COLOURS)}).")
+    if 'hollow' in given and not isinstance(given['hollow'], bool):
+        raise EditError('Whether a shape is drawn as its outline alone is true or false.')
     if 'series' in given:
         listed = given['series']
         if not (_is_list(listed) and len(listed) <= MAX_SERIES and all(read_series_ref(s) for s in listed)):
@@ -537,7 +626,8 @@ def reform_scene_shape(raw: Dict[str, Any], scene: Any, ident: Any, form: Any) -
         if now['form'] == form:
             return False
         made: Dict[str, Any] = {'id': now['id'], 'name': now.get('name'), 'form': form, 'at': now['at'],
-                                'turn': now.get('turn'), 'colour': now.get('colour'), 'series': now.get('series')}
+                                'turn': now.get('turn'), 'colour': now.get('colour'), 'hollow': now.get('hollow'),
+                                'series': now.get('series')}
         if form == 'box':
             across = 2 * now['radius']
             if now.get('axis') == 'x':

@@ -13,9 +13,11 @@
  * about a tick label or a dash pattern within a month. The chart's own paint
  * routine takes a context and does not care which of these it is.
  *
- * Only the members the pictures use are here -- the chart's, and the two a
- * scene adds for a shape with a hole in it (`closePath`, and `fill` by the
- * even-odd rule) -- and anything else is deliberately absent rather than a
+ * Only the members the pictures use are here -- the chart's, the two a scene
+ * adds for a shape with a hole in it (`closePath`, and `fill` by the even-odd
+ * rule), and the two for a map under its plan (`drawImage` of a part of a
+ * picture, and `strokeText` for the ground round a name over it) -- and
+ * anything else is deliberately absent rather than a
  * silent no-op: a call this does not implement should be a loud failure while
  * the drawing code is being changed, not a shape missing from a report.
  *
@@ -27,6 +29,7 @@
  */
 
 const NS = 'http://www.w3.org/2000/svg';
+const XLINK = 'http://www.w3.org/1999/xlink';
 
 /** Rounded, because 14 decimal places of a pixel is noise in a file. */
 const r = (v) => (Number.isFinite(v) ? Math.round(v * 100) / 100 : 0);
@@ -75,6 +78,9 @@ export class SvgCanvas {
 		this._path = [];
 		this._m = [...IDENTITY];
 		this._stack = [];
+		// Each picture drawn, written once: by the picture, its id.
+		this._images = new Map();
+		this._defs = [];
 
 		// Canvas defaults, so a drawing that sets none of these gets what it
 		// would have got on a canvas.
@@ -234,19 +240,75 @@ export class SvgCanvas {
 	 * into `y`, which every reader gets right.
 	 */
 	fillText(text, x, y) {
-		const attrs = fontAttrs(this.font);
 		this._emit('text', {
 			x: r(x),
 			y: r(y + this._baselineShift()),
 			fill: this.fillStyle,
-			...attrs,
+			...this._textAttrs(),
+		}, esc(text));
+	}
+
+	/**
+	 * Text's outline, as `fillText` places it: the ground round a name over a
+	 * map, written before the name itself, which every reader then draws over
+	 * it -- not one element painted stroke first, which not every reader does.
+	 */
+	strokeText(text, x, y) {
+		this._emit('text', {
+			x: r(x),
+			y: r(y + this._baselineShift()),
+			fill: 'none',
+			stroke: this.strokeStyle,
+			'stroke-width': r(this.lineWidth),
+			...(this.lineJoin !== 'miter' ? { 'stroke-linejoin': this.lineJoin } : {}),
+			...this._textAttrs(),
+		}, esc(text));
+	}
+
+	_textAttrs() {
+		return {
+			...fontAttrs(this.font),
 			...(this.textAlign && this.textAlign !== 'start' && this.textAlign !== 'left'
 				? { 'text-anchor': this.textAlign === 'center' ? 'middle' : 'end' }
 				: {}),
 			// Whitespace at either end of a label is meaningful to nobody, but
 			// a reader that collapses it would shift the text.
 			'xml:space': 'preserve',
-		}, esc(text));
+		};
+	}
+
+	// --- pictures ---------------------------------------------------------
+
+	/**
+	 * A part of a picture, as a canvas draws one: `drawImage(image, sx, sy,
+	 * sw, sh, dx, dy, dw, dh)`, the one form a scene's map is drawn in. The
+	 * picture is written once, under `<defs>`, and each drawing of it is a
+	 * viewport onto it -- an `<svg>` the size of where it goes, looking at the
+	 * part drawn -- so a strip of twelve pictures of a scene holds its map
+	 * once and not twelve times, and what lies outside the part is left out
+	 * by the viewport and not by a clip.
+	 *
+	 * The picture's bytes are what it gives as a canvas does (`toDataURL`),
+	 * in the type its `dataset.type` names, or else its `src`.
+	 */
+	drawImage(image, ...at) {
+		if (at.length !== 8) throw new Error('An SVG is drawn a part of a picture: drawImage(image, sx, sy, sw, sh, dx, dy, dw, dh).');
+		const [sx, sy, sw, sh, dx, dy, dw, dh] = at;
+		let id = this._images.get(image);
+		if (!id) {
+			const type = image.dataset?.type || 'image/png';
+			const href = typeof image.toDataURL === 'function' ? image.toDataURL(type, 0.9) : String(image.src ?? '');
+			id = `picture${this._images.size + 1}`;
+			this._images.set(image, id);
+			this._defs.push(`<image id="${id}" width="${r(image.width)}" height="${r(image.height)}" `
+				+ `preserveAspectRatio="none" xlink:href="${esc(href)}"/>`);
+		}
+		const view = `<svg x="${r(dx)}" y="${r(dy)}" width="${r(dw)}" height="${r(dh)}" viewBox="${r(sx)} ${r(sy)} ${r(sw)} ${r(sh)}" `
+			+ `preserveAspectRatio="none" overflow="hidden"><use xlink:href="#${id}"/></svg>`;
+		const m = this._m;
+		// A viewport takes no transform in every reader: one round it does.
+		const moved = m.some((v, i) => v !== IDENTITY[i]);
+		this._out.push(moved ? `<g transform="matrix(${m.map(r).join(' ')})">${view}</g>` : view);
 	}
 
 	_baselineShift() {
@@ -286,7 +348,7 @@ export class SvgCanvas {
 	 * @returns {string} a standalone SVG document
 	 */
 	toSVG({ background = '', title = '' } = {}) {
-		const head = `<svg xmlns="${NS}" width="${r(this.width)}" `
+		const head = `<svg xmlns="${NS}"${this._defs.length ? ` xmlns:xlink="${XLINK}"` : ''} width="${r(this.width)}" `
 			+ `height="${r(this.height)}" viewBox="0 0 ${r(this.width)} ${r(this.height)}">`;
 		const bg = background
 			? `<rect x="0" y="0" width="${r(this.width)}" height="${r(this.height)}" `
@@ -296,6 +358,7 @@ export class SvgCanvas {
 			'<?xml version="1.0" encoding="UTF-8"?>',
 			head,
 			title ? `<title>${esc(title)}</title>` : '',
+			this._defs.length ? `<defs>\n${this._defs.join('\n')}\n</defs>` : '',
 			bg,
 			...this._out,
 			'</svg>',

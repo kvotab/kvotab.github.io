@@ -433,11 +433,12 @@ function toggle(c, ctx) {
 	return { node, update: show };
 }
 
-const BUTTON_LABEL = { run: 'Run', sample: 'Run the spread', reset: 'Reset' };
+const BUTTON_LABEL = { run: 'Run', sample: 'Run the spread', reset: 'Reset', keep: 'Keep this run' };
 const BUTTON_TITLE = {
 	run: 'Run the model at the values the controls hold',
 	sample: 'Run the model many times at the controls, drawing the inputs that are uncertain, to see the spread of the results',
 	reset: 'Put every control back to the value the model holds',
+	keep: 'Keep the run on show, to set the next ones against it',
 };
 
 function button(c, ctx) {
@@ -994,6 +995,8 @@ function scenePart(c, ctx) {
 		const scene = c.scene ? findScene(readScenes(ctx.raw), c.scene) : null;
 		view.show({
 			shapes: scene?.shapes ?? [],
+			// Under the plan, where the scene has a map.
+			map: scene?.map ?? null,
 			view: c.view,
 			from: c.from,
 			cut: c.cut,
@@ -1005,6 +1008,16 @@ function scenePart(c, ctx) {
 			labels: c.labels,
 			key: c.key,
 			arrows: c.arrows,
+			// At the time on show, at several times side by side, or the peaks.
+			shows: c.shows,
+			times: c.times,
+			// Of the run, or of the app's sample of the spread.
+			curve: c.curve,
+			limit: c.limit,
+			sample: ctx.sample ?? null,
+			// Or of the difference from a run kept beside it.
+			against: c.against,
+			beside: ctx.beside ?? [],
 			results: ctx.results,
 			timeUnit: ctx.timeUnit,
 			name: c.title || c.scene,

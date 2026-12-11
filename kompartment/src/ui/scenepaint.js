@@ -7,7 +7,9 @@
  * a second picture, and the two would disagree about a label within a month.
  * So nothing here uses more of a canvas than `SvgCanvas` has -- no gradient,
  * no clip, no transparency of its own -- and a colour key is a row of flat
- * steps rather than a gradient.
+ * steps rather than a gradient. A map under a plan is a picture of its own,
+ * paled before it comes here (./scenemap.js), and cut to the picture's room
+ * by the part of it that is drawn rather than by a clip (`mapPart`).
  *
  * What is painted is decided elsewhere. ../domain/scenegeom.js says what a
  * view shows of each shape, in metres; the view that owns the picture
@@ -18,7 +20,9 @@
 
 import { VIEWS, pointInRings, labelSpot } from '../domain/scenegeom.js';
 import { SCENE_COLOURS } from '../domain/scenes.js';
-import { tintAt, rampOf, amountText } from './holdings.js';
+import {
+	tintAt, rampOf, amountText, WHEN_STOPS, DIFF_STOPS,
+} from './holdings.js';
 import { paintArrows, arrowKeyOf, paintArrowKey } from './scenearrows.js';
 import { tokensOf } from './canvasparts.js';
 import { fmtTime as fmtNumber } from './summary.js';
@@ -37,6 +41,15 @@ const MAX_LABELS = 400;
 
 /** How many flat steps a key's ramp is painted in. */
 const KEY_STEPS = 40;
+
+/**
+ * How wide the band a hollow shape is drawn as, in pixels: its colour, between
+ * two lines of the edges' a pixel wide.
+ */
+export const HOLLOW_BAND = 3;
+
+/** How wide the ground round a name over a map, in pixels: so the name is read over whatever the map has there. */
+const HALO = 3;
 
 /**
  * The colours a picture is painted in, as the element it is in has them: the
@@ -59,6 +72,9 @@ export function sceneColours(node) {
 		danger: v('--danger', '#b3261e'),
 		shapes,
 		ramp: rampOf([1, 2, 3, 4, 5].map((i) => v(`--held-${i}`, ''))),
+		// When a shape holds the most, in a hue of its own; and a difference, either side of a grey.
+		when: rampOf([1, 2, 3, 4, 5].map((i) => v(`--when-${i}`, '')), WHEN_STOPS),
+		diff: rampOf([1, 2, 3, 4, 5].map((i) => v(`--diff-${i}`, '')), DIFF_STOPS),
 		font: font || FONT_STACK,
 	};
 }
@@ -265,6 +281,46 @@ export function placeWords(ctx, seen, wordsOf, font, avoid = null) {
 	return out;
 }
 
+/**
+ * The part of a map within a picture's room, and where it goes: the map's own
+ * pixels it is drawn from (`sx`, `sy`, `sw`, `sh`) and the picture's it is
+ * drawn to (`dx`, `dy`, `dw`, `dh`). A map larger than the scene is cut at
+ * the room's edges, and so is never drawn over the picture's head or foot, or
+ * over the picture beside it in a strip. Null where none of it is in the room.
+ *
+ * @param {{box: number[], width: number, height: number}} map  its edges in
+ *   metres -- west, south, east, north -- and its size in pixels
+ * @param {object} port  `viewport`
+ * @param {number[]} room  `[left, top, right, bottom]` in the picture's pixels
+ */
+export function mapPart(map, port, room) {
+	const [w0, s0, e0, n0] = map.box;
+	const west = Math.max(w0, port.X(room[0]));
+	const east = Math.min(e0, port.X(room[2]));
+	const south = Math.max(s0, port.Y(room[3]));
+	const north = Math.min(n0, port.Y(room[1]));
+	if (!(east > west && north > south) || !(map.width > 0 && map.height > 0)) return null;
+	const kx = map.width / (e0 - w0);
+	const ky = map.height / (n0 - s0);
+	return {
+		sx: (west - w0) * kx,
+		sy: (n0 - north) * ky,
+		sw: (east - west) * kx,
+		sh: (north - south) * ky,
+		dx: port.x(west),
+		dy: port.y(north),
+		dw: (east - west) * port.s,
+		dh: (north - south) * port.s,
+	};
+}
+
+/** A map under the plan: the part of it in the picture's room. */
+function paintMap(ctx, map, port) {
+	const part = mapPart({ box: map.box, width: map.image.width, height: map.image.height }, port, map.room);
+	if (!part) return;
+	ctx.drawImage(map.image, part.sx, part.sy, part.sw, part.sh, part.dx, part.dy, part.dw, part.dh);
+}
+
 /** A shape's outline as the current path. */
 function trace(ctx, rings, port) {
 	ctx.beginPath();
@@ -307,12 +363,15 @@ export function footOf(ctx, w, m) {
 	let key = null;
 	if (m.key && !m.key.scale.empty) {
 		const { scale, title } = m.key;
-		const low = scale.log ? `≤ ${amountText(scale.floor)}` : '0';
-		const top = amountText(scale.top);
+		// A key of amounts says its ends itself; one of anything else -- times, differences -- is told them.
+		const low = m.key.low ?? (scale.log ? `≤ ${amountText(scale.floor)}` : '0');
+		const top = m.key.top ?? amountText(scale.top);
 		const words = (title ? ctx.measureText(title).width + 8 : 0)
 			+ ctx.measureText(low).width + ctx.measureText(top).width + 12;
 		const ramp = Math.max(40, Math.min(110, w - 2 * PAD - words));
-		key = { low, top, title, ramp, width: words + ramp };
+		key = {
+			low, top, title, ramp, width: words + ramp, tints: m.key.tints ?? null,
+		};
 	}
 	const arrows = m.arrowKey ? arrowKeyOf(ctx, m.arrowKey) : null;
 	ctx.restore();
@@ -352,7 +411,8 @@ export function footOf(ctx, w, m) {
  * @param {object} m.port  where the picture sits (`viewport`)
  * @param {object} m.colours  `sceneColours`
  * @param {(shape: object) => object} m.look  how a shape is drawn now:
- *   `{fill, ink, dim, name, value, dashed}`
+ *   `{fill, ink, dim, name, value, dashed, hollow}` -- a hollow one as a band
+ *   of its `fill` round its outline, and its words on a ground of their own
  * @param {Map<string, object>|null} [m.places]  where the labels go
  *   (`placeLabels`); none for a picture without them
  * @param {Set<string>} [m.selected]  shapes drawn as chosen
@@ -365,6 +425,10 @@ export function footOf(ctx, w, m) {
  *   arrows' widths
  * @param {string} [m.caption]  a line over the picture: what it is of
  * @param {number} [m.grid]  a grid's spacing in metres, for a picture being drawn on
+ * @param {{image: object, box: number[], room: number[]}} [m.map]  a map
+ *   under the plan: a picture as a canvas takes one, its edges in metres
+ *   (west, south, east, north), and the room of the picture it may be drawn
+ *   in, `[left, top, right, bottom]` in pixels
  * @param {object} [m.foot]  `footOf`, where it has been worked out already
  * @param {number[][]|boolean} [m.axes]  of a picture that is none of the three
  *   flat views: which way east, north and up point on it (`axesOf` in
@@ -375,6 +439,9 @@ export function paintScene(ctx, w, h, m) {
 	const { port } = m;
 	ctx.save();
 	ctx.lineJoin = 'round';
+
+	// A map under the plan, under everything else.
+	if (m.map) paintMap(ctx, m.map, port);
 
 	if (m.grid > 0 && m.grid * port.s >= 6) {
 		ctx.strokeStyle = c.grid;
@@ -403,11 +470,22 @@ export function paintScene(ctx, w, h, m) {
 		const look = m.look(it.shape);
 		looks.set(it.shape.id, look);
 		trace(ctx, it.rings, port);
+		ctx.setLineDash(look.dashed ? [4, 3] : []);
+		if (look.hollow) {
+			// Its outline alone, as a band of its colour between two lines, which
+			// reads on any ground: what is under it -- a map, a shape -- is seen.
+			ctx.strokeStyle = look.edge ?? c.line;
+			ctx.lineWidth = HOLLOW_BAND + 2;
+			ctx.stroke();
+			ctx.strokeStyle = look.fill;
+			ctx.lineWidth = HOLLOW_BAND;
+			ctx.stroke();
+			continue;
+		}
 		ctx.fillStyle = look.fill;
 		ctx.fill('evenodd');
 		ctx.strokeStyle = look.edge ?? c.line;
 		ctx.lineWidth = 1;
-		ctx.setLineDash(look.dashed ? [4, 3] : []);
 		ctx.stroke();
 	}
 	ctx.setLineDash([]);
@@ -440,21 +518,36 @@ function paintWords(ctx, m, looks) {
 		const look = looks.get(it.shape.id);
 		if (!at || !look) continue;
 		const two = at.lines === 2 && look.name && look.value;
+		// A hollow shape's words are on whatever is under it: on a ground of their own.
+		const write = (text, x, y) => {
+			if (look.hollow) {
+				ctx.strokeStyle = c.surface;
+				ctx.lineWidth = HALO;
+				ctx.lineJoin = 'round';
+				ctx.strokeText(text, x, y);
+			}
+			ctx.fillText(text, x, y);
+		};
 		if (look.name) {
 			ctx.font = `600 11px ${c.font}`;
 			ctx.fillStyle = look.ink;
-			ctx.fillText(look.name, at.x, at.y - (two ? 6.5 : 0));
+			write(look.name, at.x, at.y - (two ? 6.5 : 0));
 		}
 		if (look.value && (two || !look.name)) {
 			ctx.font = `10.5px ${c.font}`;
 			ctx.fillStyle = look.dim;
-			ctx.fillText(look.value, at.x, at.y + (two ? 6.5 : 0));
+			write(look.value, at.x, at.y + (two ? 6.5 : 0));
 		}
 	}
 }
 
-/** What stands round a picture: the line over it, and at its foot the scale bar and the key. */
-function paintFrame(ctx, w, h, m) {
+/**
+ * What stands round a picture: the line over it, and at its foot the scale
+ * bar and the key. Painted by `paintScene` and `paintOver` for a picture of
+ * their own, and by itself round a strip of several (`panelsOf`), which have
+ * one foot between them.
+ */
+export function paintFrame(ctx, w, h, m) {
 	const c = m.colours;
 	if (m.caption) {
 		ctx.font = `11px ${c.font}`;
@@ -471,6 +564,50 @@ function paintFrame(ctx, w, h, m) {
 		ctx.font = `11px ${c.font}`;
 		paintArrowKey(ctx, foot.at.arrows.x, rowY(foot.at.arrows.row), foot.arrows, c);
 	}
+}
+
+/** The room between two pictures of a strip, and over each for the time it is at. */
+const PANEL_GAP = 8;
+export const PANEL_HEAD = 20;
+
+/**
+ * Where each picture of a strip goes -- a scene at several times, a picture a
+ * time, side by side on one scale -- in as many columns as make each of them
+ * largest for a scene of its proportions: along a row in the order the times
+ * are named, then the next row down. On whole pixels, so that a line one
+ * pixel wide stays one.
+ *
+ * @param {number} n  how many pictures
+ * @param {number} aspect  the scene's width over its height, as it is drawn
+ * @param {number} w  the whole picture's width
+ * @param {number} h  and its height
+ * @param {{head?: number, foot?: number}} [room]  what is over the pictures and
+ *   under them
+ * @returns {Array<{x: number, y: number, w: number, h: number}>}
+ */
+export function panelsOf(n, aspect, w, h, { head = 0, foot = 0 } = {}) {
+	if (!(n > 0)) return [];
+	const roomW = Math.max(1, w);
+	const roomH = Math.max(1, h - head - foot);
+	const a = aspect > 0 && Number.isFinite(aspect) ? aspect : 1;
+	let best = null;
+	for (let cols = 1; cols <= n; cols++) {
+		const rows = Math.ceil(n / cols);
+		const pw = Math.floor((roomW - (cols - 1) * PANEL_GAP) / cols);
+		const ph = Math.floor((roomH - (rows - 1) * PANEL_GAP) / rows);
+		// How wide the scene is drawn in one, fitted whole in what is left of it round the scene.
+		const s = Math.min(pw - 2 * PAD, (ph - PANEL_HEAD - 2 * PAD) * a);
+		if (!best || s > best.s) best = { cols, pw, ph, s };
+	}
+	const out = [];
+	for (let i = 0; i < n; i++) {
+		const col = i % best.cols;
+		const row = Math.floor(i / best.cols);
+		out.push({
+			x: col * (best.pw + PANEL_GAP), y: Math.round(head) + row * (best.ph + PANEL_GAP), w: Math.max(1, best.pw), h: Math.max(1, best.ph),
+		});
+	}
+	return out;
 }
 
 /**
@@ -614,8 +751,9 @@ function paintKey(ctx, x, y, key, m) {
 	ctx.fillText(key.low, at, y);
 	at += ctx.measureText(key.low).width + 6;
 	const step = key.ramp / KEY_STEPS;
+	const tints = key.tints ?? c.ramp;
 	for (let i = 0; i < KEY_STEPS; i++) {
-		ctx.fillStyle = tintAt(c.ramp, i / (KEY_STEPS - 1)).fill;
+		ctx.fillStyle = tintAt(tints, i / (KEY_STEPS - 1)).fill;
 		ctx.beginPath();
 		ctx.moveTo(at + i * step, y - 5);
 		// A hair over the next, so that no ground shows between two steps.

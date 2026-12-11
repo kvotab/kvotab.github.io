@@ -182,7 +182,7 @@ import * as sitechrome from './sitechrome.js';
  * caused more than one "the code says otherwise" puzzle. Serve with serve.py,
  * which disables caching.
  */
-const BUILD = '2026-12-10';
+const BUILD = '2026-12-11';
 
 const EXAMPLES = [
 	{ file: 'four-compartment.json', title: 'Four-compartment test model' },
@@ -1245,7 +1245,7 @@ const OWN_ID_REPLIES = new Set(['optimise', 'optimise-progress', 'variables', 'c
 const PROB_REPLIES = new Set([
 	'prob-matrix', 'prob-bands', 'prob-categories', 'prob-summary', 'prob-hist',
 	'prob-points', 'sensitivity', 'tornado', 'tornado-table', 'gsa', 'gsa-table',
-	'sample-entries',
+	'sample-entries', 'scene-spread',
 ]);
 
 function ensureWorker() {
@@ -1314,6 +1314,7 @@ function ensureWorker() {
 		}
 		if (m.type === 'holdings') { acceptHoldings(m); return; }
 		if (m.type === 'profile' || m.type === 'scene-flows') { acceptReading(m); return; }
+		if (m.type === 'scene-spread') { acceptReading(m, state.prob); return; }
 		if (m.type === 'prob-hist') { acceptHistograms(m); return; }
 		if (m.type === 'prob-points') { acceptPoints(m); return; }
 		if (m.type === 'reused') { acceptReuseRefused(m); return; }
@@ -2502,6 +2503,9 @@ function acceptCategories(m) {
 	prob.screen = m.screen;
 	prob.quantiles = m.quantiles;
 	prob.bands = m.bands;
+	// What a scene read of the sample is of the realisations kept before: let
+	// go, so that it is asked again over these (`readingOf`).
+	prob.readings = null;
 	catModal?.update({ screen: m.screen, iterations: prob.iterations });
 	renderResults();
 	// What drove it, if it is up, is now about a different set of realisations:
@@ -14146,9 +14150,15 @@ function showBeside(k) {
 	renderRunKind();
 }
 
-/** Puts a run on the list beside this one, and shows it unless told not to. */
+/**
+ * Puts a run on the list beside this one, and shows it unless told not to.
+ * Each has a key of its own, which a part set against it knows it by: two
+ * runs opened from files may have one name.
+ */
+let besideKeys = 0;
 function addBeside(run, { show = true } = {}) {
 	state.stored ??= { runs: [], shown: -1, drawn: false };
+	run.key ??= `run${++besideKeys}`;
 	state.stored.runs.push(run);
 	if (show) showBeside(state.stored.runs.length - 1);
 }
@@ -14169,6 +14179,8 @@ function forgetBeside(run) {
 	run.worker = null;
 	if (storedViewCache?.run === run) storedViewCache = null;
 	if (!s.runs.length) state.stored = null;
+	// A part of the app set against it is set against another, or none.
+	renderAppResults();
 	if (!wasShown) return;
 	if (!state.results) clearResultsViews();
 	renderResults();
@@ -14187,20 +14199,29 @@ function heldBeside() {
 	return (state.stored?.runs ?? []).filter((run) => run.source !== 'ecolego').length;
 }
 
-/** Why the run on screen cannot be kept, or '' when it can. */
-function keepRefusal() {
+/**
+ * Why the run on screen cannot be kept, or '' when it can. From the app
+ * (`app`) a run at its controls can be, and one it kept before makes room for
+ * it: the app has no list of runs beside to forget one from.
+ */
+function keepRefusal({ app = false } = {}) {
 	const r = state.results;
 	if (!r) return 'Run the model first: what is kept is the run on screen.';
 	if (state.running) return 'Wait for the run to finish.';
 	if (resultsAreStale()) return 'The model has changed since this run: run it again, and keep that.';
 	if (r.replayed != null) return 'This is one realisation of the probabilistic run, not the model at its own values.';
-	if (r.preview) return 'This is a run at other values than the model holds.';
+	if (r.preview && !(app && r.preview.from === 'app')) return 'This is a run at other values than the model holds.';
 	if (!r.local && r.detached) return 'The run’s worker was stopped, so the run is no longer held: run it again.';
-	if (heldBeside() >= MOST_HELD) {
+	if (heldBeside() >= MOST_HELD && !(app && oldestAppKept())) {
 		return `${MOST_HELD} runs are held beside this one already, each with its states in memory: `
 			+ 'forget one first.';
 	}
 	return '';
+}
+
+/** The run the app kept longest ago, which makes room for the next it keeps; null for none. */
+function oldestAppKept() {
+	return (state.stored?.runs ?? []).find((run) => run.source === 'kept' && run.app) ?? null;
 }
 
 /** A kept run's name: when it was kept, which is what tells two apart. */
@@ -14222,9 +14243,10 @@ function keptName(when) {
  * behind it is kept as it is: a later run makes new results rather than
  * writing over these.
  */
-async function keepRun() {
-	const why = keepRefusal();
+async function keepRun({ app = false } = {}) {
+	const why = keepRefusal({ app });
 	if (why) { flash(why, 'warn'); return; }
+	if (app && heldBeside() >= MOST_HELD) forgetBeside(oldestAppKept());
 	const r = state.results;
 	const when = Date.now();
 	// Its probabilistic run too, where one stands of the model at its own
@@ -14232,7 +14254,7 @@ async function keepRun() {
 	// beside draws -- the realisations stay where they are.
 	const prob = currentProb();
 	const run = {
-		source: 'kept', name: keptName(when), date: when,
+		source: 'kept', name: keptName(when), date: when, app,
 		timeUnit: state.raw.simulation?.time_unit ?? 'year', r: null, worker: null, runId: 0,
 		sample: prob && !prob.app && prob.preview == null ? besideSample(prob) : null,
 	};
@@ -14248,6 +14270,8 @@ async function keepRun() {
 	// -- copied, since this one goes on being edited, and with its lists of
 	// values in it, since the worker that opens it builds it.
 	const project = structuredClone(engineRaw());
+	// A run of the app's is of the model at its controls, and so is the model it is kept with.
+	if (r.preview?.from === 'app') appIn.applyInputs(project, r.preview.changes);
 	addBeside(run);
 	let data;
 	try {
@@ -14350,6 +14374,10 @@ function acceptBesideMessage(run, m) {
 		if (!r || m.id !== r.runId) return;
 		m.indices.forEach((i, k) => { r.columns[i] = m.columns[k]; });
 		if (shownBeside() === run) { renderChart(); renderTable(); }
+		// A part of the app set against it, and whatever waits for them to save one.
+		renderAppResults();
+		for (const done of r.onColumns ?? []) done();
+		r.onColumns = [];
 		return;
 	}
 	if (m.id !== run.runId) return;
@@ -14382,8 +14410,11 @@ function acceptBesideMessage(run, m) {
 function besideReady(run) {
 	const sample = run.sample ? `, with the bands of its ${run.sample.iterations.toLocaleString()} realisations` : '';
 	flash(run.source === 'kept'
-		? `Kept as “${run.name}”${sample}: change the model and run it again to see the two together.`
+		? (run.app ? `Kept as “${run.name}”: change the controls to set the next runs against it.`
+			: `Kept as “${run.name}”${sample}: change the model and run it again to see the two together.`)
 		: `The run in ${run.file} is beside this one.`, 'info');
+	// A part of the app set against the runs kept has one more to be set against.
+	renderAppResults();
 	if (shownBeside() !== run) return;
 	storedViewCache = null;
 	if (!state.results) clearResultsViews();
@@ -16713,6 +16744,10 @@ function appResults() {
  *                path, holds of one nuclide (`chainProfile`)
  *   scene-flows  what moves between the shapes of a scene, for a Scene part
  *                that draws it as arrows (./sceneview.js; `sceneFlows`)
+ *   scene-spread what each shape of a scene holds as a statistic of a sample,
+ *                for a Scene part drawn by the spread: read of the sample, not
+ *                of the run, and only by the worker that holds it (see
+ *                `scene-spread` in ../worker/sim-worker.js)
  */
 const READINGS = {
 	profile: {
@@ -16723,12 +16758,21 @@ const READINGS = {
 		// from now on, and should find what it has.
 		also: (question, data) => ({ chain: question.chain, nuclide: data.nuclide ?? null }),
 		failed: 'The chain could not be read.',
+		gone: 'The run on show is no longer held: run the model again to see it here.',
 	},
 	'scene-flows': {
 		work: sceneFlows,
 		field: 'flows',
 		also: null,
 		failed: 'What moves between the shapes could not be worked out.',
+		gone: 'The run on show is no longer held: run the model again to see it here.',
+	},
+	'scene-spread': {
+		work: null,
+		field: 'spread',
+		also: null,
+		failed: 'The spread on the shapes could not be worked out.',
+		gone: 'The realisations are no longer held: sample the spread again.',
 	},
 };
 
@@ -16777,7 +16821,7 @@ function askReading(r, entry, key, kind, question) {
 		entry.error = message;
 		entry.settle();
 	};
-	if (r.local) {
+	if (r.local && READINGS[kind].work) {
 		// After the part has said that it is being worked out.
 		setTimeout(() => {
 			const { work, field } = READINGS[kind];
@@ -16790,7 +16834,7 @@ function askReading(r, entry, key, kind, question) {
 		return;
 	}
 	if (!worker || r.detached) {
-		failed('The run on show is no longer held: run the model again to see it here.');
+		failed(READINGS[kind].gone);
 		return;
 	}
 	ensureWorker().postMessage({ type: kind, id: r.runId, key, ...question });
@@ -16820,7 +16864,7 @@ function acceptReading(m, of = state.results) {
 		entry.error = m.message ?? kind.failed;
 	}
 	entry.settle();
-	if (r === state.results) renderAppResults();
+	if (r === state.results || r === state.prob) renderAppResults();
 }
 
 /**
@@ -16845,15 +16889,44 @@ function appContext(live) {
 		act: (action) => {
 			if (action === 'reset') resetAppValues();
 			else if (action === 'sample') runAppSample();
+			else if (action === 'keep') keepRun({ app: true });
 			else runApp();
 		},
 		sample: appSampleView(live),
 		results: appResults(),
+		beside: appBeside(),
 		timeUnit: String(state.raw?.simulation?.time_unit ?? 'year'),
 		scenarios: ed.scenarioNames(state.raw),
 		problemOf: (c) => appIn.componentProblem(state.raw, c, outputs),
 		viewOf: appViewOf,
 	};
+}
+
+/**
+ * The runs beside this one a Scene part of the app can be set against
+ * (`SCENE_AGAINST` in ../domain/apps.js), the latest last: this tool's own,
+ * kept or opened from a file, once each is in. An assessment's stored runs
+ * are not among them: they are read only while one is shown on Results, and
+ * name their series as the assessment does.
+ *
+ * @returns {Array<{key: string, name: string, said: string, timeUnit: string, t: Float64Array, outputs: object[], column: Function, ready: Function}>}
+ */
+function appBeside() {
+	return (state.stored?.runs ?? []).filter((run) => run.source !== 'ecolego' && run.r?.t && run.r.outputs?.length)
+		.map((run) => {
+			const r = run.r;
+			return {
+				key: run.key,
+				name: run.name,
+				// In a sentence: `the run kept at 15:42`, `the run in base.json`.
+				said: besideName(run),
+				timeUnit: run.timeUnit,
+				t: r.t,
+				outputs: r.outputs,
+				column: (i) => column(r, i),
+				ready: (indices) => ensureColumns(r, indices),
+			};
+		});
 }
 
 /**
@@ -16918,6 +16991,12 @@ function appSampleView(live) {
 		t: p.t,
 		curve,
 		onto,
+		// For a Scene part drawn by the spread: where a series of the run is
+		// in the sample, if it is -- a sample keeps only the series it was
+		// asked to -- and a statistic of what each shape holds, which no band
+		// is: read of the sample by the worker that holds it (`readingOf`).
+		kOf: (label) => byLabel.get(label),
+		scene: (question, user) => readingOf(p, 'scene-spread', question, user),
 		bands: (label) => {
 			const k = byLabel.get(label);
 			const band = k === undefined ? null : bandOf(p, k);

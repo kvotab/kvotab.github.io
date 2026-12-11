@@ -87,15 +87,36 @@ export const SCENE_COLOURS = [
  *   points   an outline in plan, as easts and norths from `at`
  *   turn     degrees about the vertical through `at`, anticlockwise from above
  *   colour   what it is drawn in while it shows nothing
+ *   hollow   true where a flat picture draws its outline and not its face,
+ *            so that what is under it -- a map, another shape -- is seen
  *   series   what it shows: the model's series it adds up, each
  *            `{block}` or `{block, index}`, as an app's results name them
  */
 export const SHAPE_KEYS = {
-	box: ['name', 'at', 'size', 'turn', 'colour', 'series'],
-	cylinder: ['name', 'at', 'radius', 'height', 'axis', 'turn', 'colour', 'series'],
-	ring: ['name', 'at', 'radius', 'inner', 'height', 'axis', 'turn', 'colour', 'series'],
-	outline: ['name', 'at', 'points', 'height', 'turn', 'colour', 'series'],
+	box: ['name', 'at', 'size', 'turn', 'colour', 'hollow', 'series'],
+	cylinder: ['name', 'at', 'radius', 'height', 'axis', 'turn', 'colour', 'hollow', 'series'],
+	ring: ['name', 'at', 'radius', 'inner', 'height', 'axis', 'turn', 'colour', 'hollow', 'series'],
+	outline: ['name', 'at', 'points', 'height', 'turn', 'colour', 'hollow', 'series'],
 };
+
+/**
+ * A map under a scene's plan: a picture held in the file itself, as a data
+ * URL of one of `MAP_TYPES`, and no longer than `MAP_MOST` characters -- a
+ * model with a map is still a file to send, and a draft the browser keeps
+ * (../ui/autosave.js keeps one of three megabytes at most).
+ *
+ *   src    the picture, `data:image/png;base64,…`
+ *   box    where its edges are in the scene: west, south, east and north, in
+ *          metres
+ *   pale   how far it is drawn towards the ground the picture is on, from
+ *          nothing to 0.9, so that the colours of the shapes over it read
+ *   grey   true where its colours are drawn as greys
+ */
+export const MAP_KEYS = ['src', 'box', 'pale', 'grey'];
+export const MAP_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+export const MAP_MOST = 2 * 1024 * 1024;
+export const MAP_PALEST = 0.9;
+const MAP_SRC_RE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 
 const ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
 const NUMBERED_RE = /^s(\d{1,9})$/;
@@ -185,8 +206,38 @@ export function readShape(v) {
 	const turn = num(v.turn);
 	if (turn != null && turn !== 0 && Math.abs(turn) <= 360) out.turn = turn;
 	if (typeof v.colour === 'string' && SCENE_COLOURS.includes(v.colour)) out.colour = v.colour;
+	if (v.hollow === true) out.hollow = true;
 	const series = readSeries(v.series);
 	if (series.length) out.series = series;
+	return out;
+}
+
+/** A map's picture as the file holds one, or null for anything else. */
+function readMapSrc(v) {
+	return typeof v === 'string' && v.length <= MAP_MOST && MAP_SRC_RE.test(v) ? v : null;
+}
+
+/** A map's edges: four numbers within reach, the east beyond the west and the north beyond the south; or null. */
+function readMapBox(v) {
+	if (!Array.isArray(v) || v.length !== 4) return null;
+	const box = v.map(num);
+	return box.every((n) => n != null) && box[0] < box[2] && box[1] < box[3] ? box : null;
+}
+
+/**
+ * A map under a scene, as this file understands one, or null: a picture it
+ * cannot read, or edges that are not, are no map. How pale it is is held to
+ * its range, and nothing is written of a map drawn as it is.
+ */
+export function readMap(v) {
+	if (!isObject(v)) return null;
+	const src = readMapSrc(v.src);
+	const box = readMapBox(v.box);
+	if (!src || !box) return null;
+	const out = { src, box };
+	const pale = num(v.pale);
+	if (pale != null && pale > 0) out.pale = Math.min(pale, MAP_PALEST);
+	if (v.grey === true) out.grey = true;
 	return out;
 }
 
@@ -239,7 +290,8 @@ function freeName(taken, wanted) {
  * else, every scene with a name of its own and every shape with an id of its
  * own in its scene.
  *
- * @returns {Array<{name: string, shapes: object[]}>} empty for a model with none
+ * @returns {Array<{name: string, shapes: object[], map?: object}>} empty for a
+ *   model with none
  */
 export function readScenes(raw) {
 	const out = [];
@@ -251,7 +303,10 @@ export function readScenes(raw) {
 		if (!isObject(s)) continue;
 		const name = freeName(taken, cleanName(s.name));
 		taken.add(name);
-		out.push({ name, shapes: readShapes(s.shapes) });
+		const scene = { name, shapes: readShapes(s.shapes) };
+		const map = readMap(s.map);
+		if (map) scene.map = map;
+		out.push(scene);
 	}
 	return out;
 }
@@ -363,14 +418,53 @@ export function removeScene(raw, name) {
 	});
 }
 
-/** Copies a scene, shapes and all, and returns the copy's name. */
+/** Copies a scene, shapes, map and all, and returns the copy's name. */
 export function duplicateScene(raw, name) {
 	return editScenes(raw, (scenes) => {
 		const scene = sceneNamed(scenes, name);
 		if (scenes.length >= MAX_SCENES) throw new Error(`A model holds at most ${MAX_SCENES} scenes.`);
 		const made = freeName(new Set(scenes.map((s) => s.name)), cleanName(`${text(scene.name, NAME_MAX - 6)} copy`));
-		scenes.splice(scenes.indexOf(scene) + 1, 0, { name: made, shapes: readShapes(scene.shapes) });
+		const copy = { name: made, shapes: readShapes(scene.shapes) };
+		if (scene.map) copy.map = readMap(scene.map);
+		scenes.splice(scenes.indexOf(scene) + 1, 0, copy);
 		return made;
+	});
+}
+
+/**
+ * Puts a map under a scene's plan, or changes the one there: what is given
+ * of `MAP_KEYS` replaces what was, and a scene with no map yet needs its
+ * picture and its edges. `null` takes the map away. Returns whether the scene
+ * has one after.
+ *
+ * @param {object|null} patch  `{src, box, pale, grey}`, or some of them
+ */
+export function setSceneMap(raw, scene, patch) {
+	if (patch !== null && !isObject(patch)) throw new Error('A map is its picture, its edges, and how pale and how grey it is drawn.');
+	const given = patch ?? {};
+	for (const key of Object.keys(given)) {
+		if (!MAP_KEYS.includes(key)) throw new Error(`A map has no '${key}'.`);
+	}
+	const has = (key) => own(given, key);
+	if (has('src') && !readMapSrc(given.src)) {
+		throw new Error(`A map is a picture held in the file: a PNG, a JPEG or a WebP, as a data URL of at most ${MAP_MOST / 1048576} MB.`);
+	}
+	if (has('box') && !readMapBox(given.box)) {
+		throw new Error("A map's edges are four numbers in metres, west, south, east and north, the east beyond the west and the north beyond the south.");
+	}
+	if (has('pale') && !(isNumber(given.pale) && given.pale >= 0 && given.pale <= MAP_PALEST)) {
+		throw new Error(`How pale a map is drawn is a number from 0, as it is, to ${MAP_PALEST}.`);
+	}
+	if (has('grey') && typeof given.grey !== 'boolean') throw new Error('Whether a map is drawn in greys is true or false.');
+	return editScenes(raw, (scenes) => {
+		const target = sceneNamed(scenes, scene);
+		if (patch === null) {
+			delete target.map;
+			return false;
+		}
+		if (!target.map && !(has('src') && has('box'))) throw new Error(`'${target.name}' has no map yet: give its picture and its edges.`);
+		target.map = readMap({ ...target.map, ...given });
+		return true;
 	});
 }
 
@@ -427,6 +521,7 @@ function checked(form, patch, now) {
 	if (has('colour') && given.colour !== '' && given.colour != null && !SCENE_COLOURS.includes(given.colour)) {
 		throw new Error(`'${given.colour}' is not a colour a shape can be (${SCENE_COLOURS.join(', ')}).`);
 	}
+	if (has('hollow') && typeof given.hollow !== 'boolean') throw new Error('Whether a shape is drawn as its outline alone is true or false.');
 	if (has('series')) {
 		const list = given.series;
 		const ok = Array.isArray(list) && list.length <= MAX_SERIES && list.every((s) => readSeriesRef(s));
@@ -488,7 +583,9 @@ export function reformSceneShape(raw, scene, id, form) {
 		const now = target.shapes[at];
 		if (now.form === 'outline') throw new Error('An outline is drawn, not sized: it stays an outline.');
 		if (now.form === form) return false;
-		const next = { id: now.id, name: now.name, form, at: now.at, turn: now.turn, colour: now.colour, series: now.series };
+		const next = {
+			id: now.id, name: now.name, form, at: now.at, turn: now.turn, colour: now.colour, hollow: now.hollow, series: now.series,
+		};
 		if (form === 'box') {
 			const across = 2 * now.radius;
 			if (now.axis === 'x') next.size = [now.height, across, across];
@@ -654,7 +751,7 @@ export function repeatSceneShape(raw, scene, id, how) {
  */
 export const TABLE_COLUMNS = [
 	'name', 'form', 'x', 'y', 'z', 'dx', 'dy', 'dz', 'radius', 'inner', 'height',
-	'axis', 'turn', 'points', 'colour', 'shows',
+	'axis', 'turn', 'points', 'colour', 'hollow', 'shows',
 ];
 
 const UNSAFE_IN_SHOWS = /[;,=[\]\t\r\n"]/;
@@ -690,6 +787,7 @@ export function sceneTable(scene) {
 			axis: s.axis ?? '',
 			turn: s.turn ?? '',
 			colour: s.colour ?? '',
+			hollow: s.hollow ? 'yes' : '',
 			shows: s.series?.length ? showsText(s.series) : '',
 		};
 		if (s.form === 'box') [row.dx, row.dy, row.dz] = s.size;
@@ -817,6 +915,9 @@ export function readSceneTable(tableText) {
 			}
 			put('turn', number('turn'));
 			put('colour', get('colour').toLowerCase());
+			const hollow = get('hollow').toLowerCase();
+			if (['yes', 'true', '1', 'x'].includes(hollow)) props.hollow = true;
+			else if (hollow && !['no', 'false', '0'].includes(hollow)) throw new Error(`'${get('hollow')}' in 'hollow' is not yes or no.`);
 			const series = showsOf(get('shows'));
 			if (series.length) props.series = series;
 			const shape = readShape({ ...checked(form, props, null), form });

@@ -63,6 +63,21 @@ const RAMP_STEPS = 64;
 export const RAMP_STOPS = ['#e3effe', '#9dc8f7', '#4a97ee', '#1b64be', '#0e3d7e'];
 
 /**
+ * The ramp a time is coloured on where the stylesheet gives none -- when a
+ * shape holds the most, on a picture of a scene -- as `--when-1` to
+ * `--when-5` are: the same five lightnesses as the ramp of amounts, in a hue
+ * of their own, so that a map of when is not read as one of how much.
+ */
+export const WHEN_STOPS = ['#f0eafc', '#cbb8f1', '#a47de2', '#764bb2', '#4b2c75'];
+
+/**
+ * The ramp a difference is coloured on where the stylesheet gives none, as
+ * `--diff-1` to `--diff-5` are: blue for less, red for more, and a grey with
+ * no hue for nothing between them, the two arms in equal steps of lightness.
+ */
+export const DIFF_STOPS = ['#0c54a0', '#74a7e8', '#efefef', '#e1897f', '#932b27'];
+
+/**
  * What the worker sent of a run, ready to be read: the series by name, and
  * the nuclides there are to choose from, the one with the most to begin with
  * first.
@@ -195,6 +210,57 @@ export function scaleFor(top, id = DEFAULT_SCALE) {
 }
 
 /**
+ * Where a difference falls on a scale either side of nought -- `scaleFor` of
+ * the most it comes to either way, its size placed on it evenly or by
+ * decades: ½ at nought and at any size below the scale's foot, 0 at the most
+ * it is less and 1 at the most it is more. Null for a value that is not a
+ * number.
+ */
+export function positionAcross(scale, value) {
+	const p = positionOn(scale, value);
+	if (p == null) return null;
+	return value < 0 ? 0.5 - p / 2 : 0.5 + p / 2;
+}
+
+/**
+ * The scale a time is placed on, for a picture of when something happens:
+ * from the run's first output time to its last -- evenly, or by the logarithm
+ * from its first output time after nought where the part's scale is a
+ * logarithmic one, since a run reported to a million years is read in decades
+ * of time as it is in decades of amount.
+ *
+ * @param {ArrayLike<number>} t  the run's output times, in order
+ * @param {string} [id]  one of `SCALES`
+ * @returns {{from: number, to: number, log: boolean, empty: boolean, before: boolean}}
+ *   `before` where the run has output times before `from`, which the scale
+ *   places at its foot
+ */
+export function timeScaleFor(t, id = DEFAULT_SCALE) {
+	const n = t?.length ?? 0;
+	if (!n) return { from: 0, to: 0, log: false, empty: true, before: false };
+	const first = t[0];
+	const to = t[n - 1];
+	if (scaleKind(id).decades != null) {
+		let from = NaN;
+		for (let k = 0; k < n; k++) {
+			if (t[k] > 0) { from = t[k]; break; }
+		}
+		if (from > 0 && to > from) return { from, to, log: true, empty: false, before: first < from };
+	}
+	return { from: first, to, log: false, empty: !(to > first), before: false };
+}
+
+/** Where a time falls on a scale of times: 0 at its start or before it, 1 at its end; null for no time. */
+export function positionInTime(scale, time) {
+	if (time == null || !Number.isFinite(time)) return null;
+	if (scale.empty) return 0;
+	const f = scale.log
+		? (time <= scale.from ? 0 : Math.log10(time / scale.from) / Math.log10(scale.to / scale.from))
+		: (time - scale.from) / (scale.to - scale.from);
+	return Math.min(1, Math.max(0, f));
+}
+
+/**
  * Where a value falls on a scale: 0 at its foot or below it, 1 at its top. By
  * size, so that a flux against its arrow weighs what it carries. Null for a
  * value that is not a number, which is drawn as no value rather than as none
@@ -254,11 +320,12 @@ function hexOf([L, a, b]) {
  *
  * @param {string[]} stops  hex colours, the least first; what is not a hex
  *   colour is left out, and fewer than two is the built-in ramp
+ * @param {string[]} [fallback]  the built-in ramp: of amounts, unless said
  * @returns {Array<{fill: string, strong: string, dim: string}>}
  */
-export function rampOf(stops) {
+export function rampOf(stops, fallback = RAMP_STOPS) {
 	let lab = (stops ?? []).map(oklabOf).filter(Boolean);
-	if (lab.length < 2) lab = RAMP_STOPS.map(oklabOf);
+	if (lab.length < 2) lab = fallback.map(oklabOf);
 	const out = [];
 	for (let i = 0; i <= RAMP_STEPS; i++) {
 		const x = (i / RAMP_STEPS) * (lab.length - 1);
@@ -295,6 +362,13 @@ export function amountText(value, unit = '') {
 	if (value == null || Number.isNaN(value)) return '—';
 	if (!Number.isFinite(value)) return value > 0 ? 'infinite' : 'minus infinity';
 	return `${fmtNumber(value)}${unit ? ` ${unit}` : ''}`;
+}
+
+/** A difference with its sign, as the views say it: `+1.234e9 Bq`, `−3 Bq`, `0 Bq`. */
+export function signedText(value, unit = '') {
+	if (value == null || Number.isNaN(value)) return '—';
+	const said = amountText(Math.abs(value), unit);
+	return value > 0 ? `+${said}` : (value < 0 ? `−${said}` : said);
 }
 
 /** What a flux is counted in: the amount's unit per unit of the model's time. */

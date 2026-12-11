@@ -10938,7 +10938,7 @@ export { migrateKeys, LEGACY_KEYS } from './keys.js';
 export {
 	addScene, renameScene, removeScene, duplicateScene,
 	addSceneShape, updateSceneShape, reformSceneShape, removeSceneShapes,
-	moveSceneShapes, duplicateSceneShapes, repeatSceneShape,
+	moveSceneShapes, duplicateSceneShapes, repeatSceneShape, setSceneMap,
 } from './scenes.js';
 
 // --- what a block is called on screen ---------------------------------------

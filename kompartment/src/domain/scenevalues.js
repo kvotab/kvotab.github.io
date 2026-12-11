@@ -144,6 +144,126 @@ export function sceneValues(shapes, picks, column, times, per = 'amount') {
 }
 
 /**
+ * The most a shape shows over the run, and the output time it first shows it
+ * at: what a map of peaks and a map of when they fall are drawn from. Read as
+ * a Value part reads its peak (`statistic` in ./apps.js): the largest number
+ * -- not the largest size -- over the times that are numbers.
+ *
+ * @param {ArrayLike<number>|null} values  a shape's, from `sceneValues`
+ * @returns {{value: number, k: number}} the peak and the place of its time
+ *   among the run's; NaN and -1 where no time is a number
+ */
+export function peakOf(values) {
+	let value = NaN;
+	let k = -1;
+	const n = values?.length ?? 0;
+	for (let i = 0; i < n; i++) {
+		const v = values[i];
+		if (!Number.isFinite(v)) continue;
+		if (k < 0 || v > value) {
+			value = v;
+			k = i;
+		}
+	}
+	return { value, k };
+}
+
+/** The peak of what each shape shows (`peakOf`), by the shape's id. */
+export function scenePeaks(values) {
+	const out = new Map();
+	for (const [id, series] of values ?? []) out.set(id, peakOf(series));
+	return out;
+}
+
+/**
+ * Where each shape's series of a run are in another run, one kept beside it
+ * to set it against: the same series, by what they are called, in the same
+ * unit. A shape one of whose series the other run has not got, or counts in
+ * another unit, is null: a sum of some of them would be another sum, and its
+ * difference no difference of the two runs.
+ *
+ * @param {object[]} outputs  the run's
+ * @param {Map<string, number[]>} picks  each shape's series in the run (`scenePicks`)
+ * @param {object[]} other  the other run's outputs
+ * @returns {Map<string, number[]|null>} by the shape's id, places in `other`
+ */
+export function keptPicks(outputs, picks, other) {
+	const at = new Map();
+	(other ?? []).forEach((o, i) => { if (!at.has(o.label)) at.set(o.label, i); });
+	const out = new Map();
+	for (const [id, picked] of picks) {
+		const found = picked.map((i) => {
+			const j = at.get(outputs[i].label);
+			return j !== undefined && (other[j].unit ?? '') === (outputs[i].unit ?? '') ? j : undefined;
+		});
+		out.set(id, found.some((j) => j === undefined) ? null : found);
+	}
+	return out;
+}
+
+/**
+ * A series read at other times: what a run reported at its own output times
+ * holds at another run's -- between two of its times on the straight line
+ * between them, and before its first or after its last no number. At the
+ * same times it is the same numbers.
+ *
+ * @param {ArrayLike<number>} values  at the times `from`
+ * @param {ArrayLike<number>} from  its times, in order
+ * @param {ArrayLike<number>} to  the times it is wanted at
+ * @returns {Float64Array}
+ */
+export function ontoTimes(values, from, to) {
+	const out = new Float64Array(to.length);
+	const n = from.length;
+	if (n === to.length && Array.prototype.every.call(to, (t, k) => t === from[k])) {
+		for (let k = 0; k < n; k++) out[k] = values[k];
+		return out;
+	}
+	let j = 0;
+	for (let k = 0; k < to.length; k++) {
+		const t = to[k];
+		if (!n || !(t >= from[0] && t <= from[n - 1])) {
+			out[k] = NaN;
+			continue;
+		}
+		if (from[j] > t) j = 0;
+		// To the last of its times at or before this one: a time the two have in
+		// common is read as it is, not as the far end of a line, which loses it
+		// beside a number many decades larger.
+		while (j < n - 1 && from[j + 1] <= t) j++;
+		if (from[j] === t || j === n - 1) {
+			out[k] = values[j];
+			continue;
+		}
+		const f = (t - from[j]) / (from[j + 1] - from[j]);
+		out[k] = values[j] + (values[j + 1] - values[j]) * f;
+	}
+	return out;
+}
+
+/**
+ * The output times a picture is drawn at for each of the times named, in the
+ * order they are named: the nearest to each. Two names nearest one output
+ * time are one picture, and a name that is not a number is none.
+ *
+ * @param {ArrayLike<number>} t  the run's output times
+ * @param {number[]} times  the times named, in the model's time unit
+ * @returns {number[]} places among the run's output times
+ */
+export function nearestSteps(t, times) {
+	const out = [];
+	const n = t?.length ?? 0;
+	if (!n) return out;
+	for (const at of times ?? []) {
+		if (!Number.isFinite(at)) continue;
+		let best = 0;
+		for (let k = 1; k < n; k++) if (Math.abs(t[k] - at) < Math.abs(t[best] - at)) best = k;
+		if (!out.includes(best)) out.push(best);
+	}
+	return out;
+}
+
+/**
  * What a file of a run on a scene says of each shape: the variables a program
  * that opens it is given to colour the shapes by.
  *

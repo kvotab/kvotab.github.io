@@ -108,6 +108,23 @@
 	--held-4: #1b64be;
 	--held-5: #0e3d7e;
 
+	/* When a shape of a scene holds the most: the five lightnesses of the
+	   ramp above in a hue of their own, violet, so that a map of when is not
+	   read as one of how much. And a difference from a run kept beside:
+	   blue for less, red for more, a grey with no hue for nothing between
+	   them, the two arms in equal steps of lightness (OKLab L 0.45, 0.72,
+	   0.95 here; 0.82, 0.58, 0.34 on a dark ground, where they brighten
+	   away from the grey). See `rampOf` in src/ui/holdings.js. */
+	--when-1: #f0eafc;
+	--when-2: #cbb8f1;
+	--when-3: #a47de2;
+	--when-4: #764bb2;
+	--when-5: #4b2c75;
+	--diff-1: #0c54a0;
+	--diff-2: #74a7e8;
+	--diff-3: #efefef;
+	--diff-4: #e1897f;
+	--diff-5: #932b27;
 
 	/* Shapes drawn on the canvas -- annotation, not data. One token per
 	   colour: the line takes it as it is and the fill is mixed down from the
@@ -204,6 +221,18 @@
 		--held-4: #7bb5f5;
 		--held-5: #d3e7fe;
 
+		/* The same two, stepped for a dark ground. */
+		--when-1: #2c243a;
+		--when-2: #5b3d86;
+		--when-3: #8f64cf;
+		--when-4: #bba0ed;
+		--when-5: #e8dffb;
+		--diff-1: #9dc7fe;
+		--diff-2: #407bc5;
+		--diff-3: #383838;
+		--diff-4: #bb584f;
+		--diff-5: #feaba1;
+
 		/* The same ten, stepped for a dark ground rather than inverted. */
 		--shape-slate: #8b95a3;
 		--shape-blue: #3987e5;
@@ -281,6 +310,18 @@
 	--held-3: #2f7fdb;
 	--held-4: #7bb5f5;
 	--held-5: #d3e7fe;
+
+	/* The same two, stepped for a dark ground. */
+	--when-1: #2c243a;
+	--when-2: #5b3d86;
+	--when-3: #8f64cf;
+	--when-4: #bba0ed;
+	--when-5: #e8dffb;
+	--diff-1: #9dc7fe;
+	--diff-2: #407bc5;
+	--diff-3: #383838;
+	--diff-4: #bb584f;
+	--diff-5: #feaba1;
 
 	/* The same ten, stepped for a dark ground rather than inverted. */
 	--shape-slate: #8b95a3;
@@ -11380,6 +11421,16 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	--held-3: #4a97ee;
 	--held-4: #1b64be;
 	--held-5: #0e3d7e;
+	--when-1: #f0eafc;
+	--when-2: #cbb8f1;
+	--when-3: #a47de2;
+	--when-4: #764bb2;
+	--when-5: #4b2c75;
+	--diff-1: #0c54a0;
+	--diff-2: #74a7e8;
+	--diff-3: #efefef;
+	--diff-4: #e1897f;
+	--diff-5: #932b27;
 	--shape-slate: #5b6470;
 	--shape-blue: #2a78d6;
 	--shape-teal: #0f8f96;
@@ -11398,6 +11449,16 @@ input.ix-unit { width: 130px; padding: 2px 6px; font-size: 11.5px; }
 	--held-3: #2f7fdb;
 	--held-4: #7bb5f5;
 	--held-5: #d3e7fe;
+	--when-1: #2c243a;
+	--when-2: #5b3d86;
+	--when-3: #8f64cf;
+	--when-4: #bba0ed;
+	--when-5: #e8dffb;
+	--diff-1: #9dc7fe;
+	--diff-2: #407bc5;
+	--diff-3: #383838;
+	--diff-4: #bb584f;
+	--diff-5: #feaba1;
 	--shape-slate: #8b95a3;
 	--shape-blue: #3987e5;
 	--shape-teal: #2aa7ad;

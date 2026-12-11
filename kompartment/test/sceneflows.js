@@ -812,10 +812,13 @@ test('a Scene part draws arrows none, of the net flux, or one each way; the desi
 	assert(/case 'scene-arrows':/.test(info) && /more: 'Arrows between the shapes'/.test(topic), 'the (i) has no topic, or leads nowhere');
 	const guide = src('../GUIDE.md');
 	assert(/^### Arrows between the shapes$/m.test(guide) && /\| \*\*Arrows\*\* \|/.test(guide), 'the Guide says nothing of the arrows');
-	// The bundled examples draw them.
+	// The bundled examples draw them: the biosphere's two pictures of the run.
+	// Its page of the spread draws none, as no picture of the spread can.
 	const bio = JSON.parse(src('../examples/biosphere.json'));
 	const parts = bio.app.pages.flatMap((p) => p.components).filter((p) => p.type === 'scene');
-	assert(parts.length === 2 && parts.every((p) => p.arrows === 'net'), json(parts.map((p) => p.arrows)));
+	const ran = parts.filter((p) => p.curve === 'run');
+	assert(ran.length === 2 && ran.every((p) => p.arrows === 'net'), json(parts.map((p) => p.arrows)));
+	assert(parts.length === 5 && parts.filter((p) => p.curve !== 'run').every((p) => p.arrows === 'none'), json(parts.map((p) => [p.curve, p.arrows])));
 	const land = JSON.parse(src('../examples/landscape.json'));
 	assert(land.app.pages[0].components.find((p) => p.type === 'scene').arrows === 'net');
 });
@@ -834,7 +837,9 @@ test('what moves is read where the run is held, for the part that asks; the answ
 	const view = src('../src/ui/sceneview.js');
 	assert(/if \(!times\) \{\s+\/\/ No run: no arrows left over from the last one\.\s+this\.readFlows\(\);\s+return;\s+\}/.test(view), 'the last run’s arrows stay');
 	assert(/readFlows\(\) \{[\s\S]*?this\.flows = null;\s+this\.shown = null;\s+this\.routes = \[\];/.test(view));
-	assert(/const mode = cfg\?\.arrows;\s+if \(\(mode === 'net' \|\| mode === 'each'\) && r\?\.flows && this\.times\) \{/.test(view), 'one of the two ways of drawing arrows is never read');
+	// None on a picture of when the peaks fall, which has no one time to draw them at.
+	// Nor on a picture of the spread, which is of no run of what moves; nor on one set against a run kept, two runs of it.
+	assert(/const mode = cfg\?\.arrows;\s+(?:\/\/[^\n]*\s+)*if \(\(mode === 'net' \|\| mode === 'each'\) && r\?\.flows && this\.times && this\.mode !== 'peak_time' && !this\.spreadOf\(\)\s+&& cfg\.against !== 'kept'\) \{/.test(view), 'one of the two ways of drawing arrows is never read');
 	// A reading on its way leaves the last arrows up, and the strip says it is coming.
 	assert(/const data = this\.flows\?\.data \?\? \(this\.flows\?\.pending \? before : null\);/.test(view), 'the arrows blink between two readings');
 	assert(/else if \(this\.flows\?\.pending\) text = 'Working out what moves between the shapes…';/.test(view));

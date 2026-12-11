@@ -34,6 +34,18 @@
  * show, on a scale of its own over the whole run, of the kind the colours are
  * on.
  *
+ * **Of the spread**, where the part asks for it: each shape coloured by a
+ * statistic of what it holds in each realisation of the app's sample -- the
+ * mean, a percentile, or the chance of being over a limit -- worked out where
+ * the sample is held, as what moves is, and drawn as the run is. A shape is
+ * its own sum in each realisation first and a statistic after.
+ *
+ * **Set against a run kept**, where the part asks for it: each shape coloured
+ * by what it holds in the run on show less what it holds in a run kept
+ * beside it, on a scale either side of nought -- red where it holds more,
+ * blue where less, grey where the two are the same. Of peaks, the difference
+ * of the two peaks, and of when they fall, of the two times.
+ *
  * **Saved two ways**, from one menu. The picture as it stands is a picture:
  * SVG, PNG or JPEG. The run is all of its times: a moving picture of what is
  * on show, or the scene itself with every nuclide on it, for ParaView or
@@ -48,24 +60,29 @@ import { PICTURE_KINDS, fileName, saveBlob } from './picture.js';
 import { RUN_KINDS, animationOf, runFile } from './scenesave.js';
 import { timesSaid } from '../io/scenefiles.js';
 import {
-	SCALES, scaleFor, scaleKind, positionOn, tintAt, amountText,
+	SCALES, scaleFor, scaleKind, positionOn, tintAt, amountText, timeScaleFor, positionInTime,
+	positionAcross, signedText,
 } from './holdings.js';
 import { fmtTime as fmtNumber } from './summary.js';
-import { VIEWS, pictureOf, frameOf } from '../domain/scenegeom.js';
+import { VIEWS, pictureOf, frameOf, volumeOf } from '../domain/scenegeom.js';
+import { CURVE_QUANTILE } from '../domain/apps.js';
 import { cutPlane } from '../domain/scenecamera.js';
 import {
-	ALL_NUCLIDES, sceneNuclides, scenePicks, sceneUnit, sceneValues, playedSteps,
+	ALL_NUCLIDES, sceneNuclides, scenePicks, sceneUnit, sceneValues, playedSteps, scenePeaks, nearestSteps,
+	shapeValues, peakOf, keptPicks, ontoTimes,
 } from '../domain/scenevalues.js';
 import {
 	sceneColours, washOf, viewport, shapeAt, placeLabels, seenOnPicture, footOf, paintScene, paintOver, paintNote, lengthText,
+	paintFrame, panelsOf, PANEL_HEAD,
 } from './scenepaint.js';
 import {
-	arrowRoutes, topOf, placeRoutes, arrowAt, arrowsAt, hiddenOf, keptClear, fluxUnit, arrowText,
+	arrowRoutes, topOf, placeRoutes, arrowAt, arrowsAt, hiddenOf, keptClear, fluxUnit, arrowText, peakStep,
 } from './scenearrows.js';
 import {
 	SpacePicture, lookAt, lookText, pressOf, draggedLook, wheeledLook, keyedLook, pinchedLook, spaceTrouble,
 } from './scenespace.js';
 import { renderer } from './scene3d.js';
+import { mapPicture } from './scenemap.js';
 // A run is played at one pace wherever it is played.
 import { PLAY_MS, PLAY_STEPS } from './appclock.js';
 
@@ -91,6 +108,30 @@ const SLOP = 4;
 
 /** How long a picture being zoomed or turned by keys stands still before its words are placed again. */
 const SETTLE_MS = 160;
+
+/**
+ * What a picture that stands still is of, where the strip says the time on
+ * show of one that moves: the most each shape holds, or when it first holds it.
+ */
+const STILL_WORDS = { peak: 'Peak over the run', peak_time: 'Time of the peak' };
+
+/** The proportions a picture in three dimensions is given in a strip of several, as near as can be said before one is drawn. */
+const SPACE_ASPECT = 4 / 3;
+
+/**
+ * What a picture of the spread is of, in words: the statistic of what each
+ * shape holds in each realisation (`SCENE_CURVES` in ../domain/apps.js). The
+ * chance of being over a limit is said with its limit.
+ */
+const SPREAD_WORDS = {
+	mean: 'mean', p50: 'median', p5: '5th percentile', p25: '25th percentile', p75: '75th percentile', p95: '95th percentile',
+};
+
+/** A chance, as a picture of the spread says it: `12.5%`. */
+export function chanceText(v) {
+	if (v == null || Number.isNaN(v)) return '—';
+	return `${fmtNumber(100 * v)}%`;
+}
 
 
 /**
@@ -124,6 +165,12 @@ export function viewCaption(view, cut = null, { axis = 'z', look = null } = {}) 
 	if (!cutting) return v.name;
 	if (view === 'plan' || !VIEWS[view]) return `Plan ${at} up`;
 	return `Section ${at} ${view === 'front' ? 'north' : 'east'}`;
+}
+
+/** A flat view's width over its height: what a strip of several of it is laid out by. */
+function frameAspect(frame) {
+	if (!frame) return 1;
+	return (frame[2] - frame[0]) / Math.max(frame[3] - frame[1], 1e-9);
 }
 
 /**
@@ -181,6 +228,37 @@ export class SceneView {
 		this.drawnArrows = [];
 		this.hidden = 0;
 		this.hoverArrow = null;
+		/**
+		 * What the colours are of in time (`SCENE_SHOWS` in ../domain/apps.js):
+		 * the time on show, several times side by side, the peak, or when it
+		 * falls. The peak of each shape where the picture is of peaks; the output
+		 * times of a strip of several, where they are drawn, the picture of each
+		 * time on the screen, and which of them the pointer is on.
+		 */
+		this.mode = 'time';
+		this.peaks = null;
+		this.whenScale = timeScaleFor(null);
+		this.steps = [];
+		this.panels = [];
+		this.hoverK = null;
+		/**
+		 * Where the picture is of the spread: the page's reading of it (`data`,
+		 * `error`, `pending`), what the strip says in place of a picture where
+		 * there is none to draw, and how many shapes show nothing because the
+		 * sample does not keep what they show.
+		 */
+		this.spread = null;
+		this.spreadNote = '';
+		this.missing = 0;
+		/**
+		 * Where the picture is set against a run kept beside it: that run, what
+		 * each shape holds in it and in the run on show, and the peaks it has
+		 * (`kept`); what the strip says where no difference is drawn; and how
+		 * many shapes show nothing because the run kept has not got what they show.
+		 */
+		this.kept = null;
+		this.keptNote = '';
+		this.unkept = 0;
 		this.again = () => this.draw();
 		this.build();
 	}
@@ -230,6 +308,14 @@ export class SceneView {
 			this.sync();
 			this.draw();
 		});
+		// Which run kept the picture is set against, where its part sets it against one.
+		this.againstBox = el('select', { className: 'holdings-against', 'aria-label': 'Set against', hidden: true });
+		this.againstBox.addEventListener('change', () => {
+			this.state.against = this.againstBox.value;
+			this.read();
+			this.sync();
+			this.draw();
+		});
 		this.scaleBox = el('select', { className: 'holdings-scale', 'aria-label': 'Scale' });
 		for (const s of SCALES) this.scaleBox.append(el('option', { value: s.id }, s.label));
 		this.scaleBox.addEventListener('change', () => {
@@ -256,12 +342,23 @@ export class SceneView {
 					})),
 					{ separator: true },
 					{ heading: 'The run' },
-					...Object.entries(RUN_KINDS).map(([kind, spec]) => ({
-						label: spec.label,
-						disabled: !run,
-						hint: run ? '' : why,
-						onPick: () => { this.saveRun(kind); },
-					})),
+					...Object.entries(RUN_KINDS).map(([kind, spec]) => {
+						// A picture that moves is of the time on show: one that stands still has none to move.
+						const moves = kind !== 'gif' || !this.still();
+						// A file of the scene holds the run, every nuclide of it: not a statistic of the sample,
+						// nor a difference from another run.
+						const ran = kind === 'gif' || (!this.spreadOf() && !this.kept);
+						let hint = '';
+						if (!run) hint = why;
+						else if (!moves) hint = 'of a picture at the time on show';
+						else if (!ran) hint = this.kept ? 'of the run, not of a difference' : 'of the run, not of its spread';
+						return {
+							label: spec.label,
+							disabled: !run || !moves || !ran,
+							hint,
+							onPick: () => { this.saveRun(kind); },
+						};
+					}),
 				],
 			});
 		});
@@ -270,7 +367,7 @@ export class SceneView {
 		this.readout = el('span', { className: 'scene-readout', role: 'status' });
 		this.bar = el('div', { className: 'scene-bar', role: 'group', 'aria-label': 'The run on the scene' },
 			el('span', { className: 'holdings-row holdings-controls' }, this.play, this.range, this.when),
-			el('span', { className: 'holdings-row' }, this.nuclideBox, this.scaleBox, this.back, this.save),
+			el('span', { className: 'holdings-row' }, this.nuclideBox, this.againstBox, this.scaleBox, this.back, this.save),
 			this.readout);
 		this.el = el('div', { className: 'scene-view' }, this.wrap, this.bar);
 
@@ -287,6 +384,8 @@ export class SceneView {
 	 *
 	 * @param {object} cfg
 	 * @param {object[]} cfg.shapes  the scene's shapes
+	 * @param {object|null} [cfg.map]  the map under its plan (`readMap` in
+	 *   ../domain/scenes.js), drawn under a plan of it
 	 * @param {string} cfg.view  one of `VIEWS`
 	 * @param {number|null} cfg.cut  where the view is cut, or null for whole
 	 * @param {'amount'|'volume'} cfg.per
@@ -295,6 +394,21 @@ export class SceneView {
 	 * @param {number|null} cfg.at  the time it starts at
 	 * @param {boolean} cfg.labels
 	 * @param {boolean} cfg.key
+	 * @param {string} [cfg.shows]  what the colours are of in time, one of
+	 *   `SCENE_SHOWS` in ../domain/apps.js: the time on show, by default
+	 * @param {number[]} [cfg.times]  the times a strip of several is drawn at
+	 * @param {string} [cfg.curve]  what of the run the colours are
+	 *   (`SCENE_CURVES` in ../domain/apps.js): the run, by default, or a
+	 *   statistic of the app's sample
+	 * @param {number|null} [cfg.limit]  the limit a picture of the chance of
+	 *   being over one is of, in the unit of the colours
+	 * @param {object|null} [cfg.sample]  the app's sample, where there is one
+	 *   (`appSampleView` in ./app.js)
+	 * @param {string} [cfg.against]  what the run is set against
+	 *   (`SCENE_AGAINST` in ../domain/apps.js): nothing, by default, or a run
+	 *   kept beside it
+	 * @param {object[]} [cfg.beside]  the runs kept that it can be, the latest
+	 *   last (`appBeside` in ./app.js)
 	 * @param {object|null} cfg.results  `{t, outputs, column}`
 	 * @param {string} cfg.timeUnit
 	 * @param {string} cfg.name  what the picture is called, for a file of it
@@ -463,11 +577,23 @@ export class SceneView {
 		if (times !== this.times) this.run(false, { quiet: true });
 		this.times = times;
 		this.values = null;
+		this.spread = null;
+		this.spreadNote = '';
+		this.missing = 0;
+		this.kept = null;
+		this.keptNote = '';
+		this.unkept = 0;
 		this.nuclides = [];
 		this.nuclide = null;
 		this.unit = '';
 		this.waiting = false;
 		this.scale = scaleFor(0, state.scale ?? cfg?.scale);
+		this.peaks = null;
+		this.whenScale = timeScaleFor(r?.t, state.scale ?? cfg?.scale);
+		// A strip of several times is drawn at the output times nearest those its
+		// part names; one that names none that can be drawn is the time on show.
+		this.steps = cfg?.shows === 'times' ? nearestSteps(r?.t, cfg.times) : [];
+		this.mode = cfg?.shows === 'times' && !this.steps.length ? 'time' : (cfg?.shows ?? 'time');
 		if (!times) {
 			// No run: no arrows left over from the last one.
 			this.readFlows();
@@ -481,12 +607,228 @@ export class SceneView {
 		this.nuclide = nuclide;
 		const picks = scenePicks(r.outputs, cfg.shapes, nuclide);
 		this.unit = sceneUnit(r.outputs, picks);
-		const { values, top, waiting } = sceneValues(cfg.shapes, picks, r.column, times, cfg.per);
+		const { values, top, waiting } = this.spreadOf()
+			? this.readSpread(picks)
+			: sceneValues(cfg.shapes, picks, r.column, times, cfg.per);
 		this.values = values;
 		this.waiting = waiting;
-		this.scale = scaleFor(top, state.scale ?? cfg.scale);
+		if (this.mode === 'peak' || this.mode === 'peak_time') this.peaks = scenePeaks(values);
+		if (cfg.against === 'kept' && !this.spreadOf()) {
+			const run = this.againstOf();
+			if (run) this.readAgainst(run, picks, values);
+			else this.keptNote = 'No run is kept to set this one against: keep this run, then change the controls.';
+		}
+		if (this.kept) {
+			// Up to the most it comes to either way, each way from nought (`positionAcross`).
+			this.scale = scaleFor(this.kept.top, state.scale ?? cfg.scale);
+		} else {
+			// The peaks are on the scale the times are: up to the most any shape holds at any time.
+			// A chance is on one from nothing to certain, whatever the most it comes to.
+			this.scale = scaleFor(this.spreadOf() === 'over' ? 1 : top, state.scale ?? cfg.scale);
+		}
 		if (!Number.isInteger(state.k) || state.k < 0 || state.k >= times) state.k = this.startAt();
 		this.readFlows();
+	}
+
+	/** Whether the picture stands still: of the peaks, or of several times side by side. */
+	still() {
+		return this.mode !== 'time';
+	}
+
+	/**
+	 * The run kept that the picture is set against: the one chosen on its
+	 * strip, or the one kept last. None where no run is kept.
+	 */
+	againstOf() {
+		const runs = this.cfg?.beside ?? [];
+		return runs.find((b) => b.key === this.state.against) ?? runs[runs.length - 1] ?? null;
+	}
+
+	/**
+	 * The picture set against a run kept: what each shape holds in it, read at
+	 * the run's own output times where it was reported at others
+	 * (`ontoTimes`), and what the shape holds in the run on show less that --
+	 * which is then what the picture draws (`values`). The peak of each in its
+	 * own run, for a picture of peaks. A shape whose series the run kept has
+	 * not got, in the same unit, shows nothing and is counted; one whose series
+	 * are on their way stands empty until they come.
+	 *
+	 * @param {object} run  one of `cfg.beside`
+	 * @param {Map<string, number[]>} picks  the shapes' series in the run
+	 * @param {Map<string, Float64Array>} values  what each shape holds in the run
+	 */
+	readAgainst(run, picks, values) {
+		const { cfg } = this;
+		const r = cfg.results;
+		if (run.timeUnit !== cfg.timeUnit) {
+			this.keptNote = `${run.said[0].toUpperCase()}${run.said.slice(1)} counts time in ${run.timeUnit}, this one in ${cfg.timeUnit}: `
+				+ 'no difference is drawn.';
+			return;
+		}
+		const found = keptPicks(r.outputs, picks, run.outputs);
+		const diffs = new Map();
+		const onto = new Map();
+		const peaks = new Map();
+		const indices = [];
+		const n = run.t.length;
+		let top = 0;
+		let waiting = false;
+		for (const shape of cfg.shapes) {
+			const own = values.get(shape.id);
+			if (!own) continue;
+			const at = found.get(shape.id);
+			if (!at) {
+				this.unkept += 1;
+				continue;
+			}
+			for (const i of at) indices.push(i);
+			const theirs = shapeValues(run.column, at, n, cfg.per === 'volume' ? volumeOf(shape) : null);
+			if (n && Number.isNaN(theirs[0])) waiting = true;
+			const there = ontoTimes(theirs, run.t, r.t);
+			const d = new Float64Array(own.length);
+			for (let k = 0; k < d.length; k++) {
+				d[k] = own[k] - there[k];
+				const a = Math.abs(d[k]);
+				if (a > top && a !== Infinity) top = a;
+			}
+			diffs.set(shape.id, d);
+			onto.set(shape.id, there);
+			const p = peakOf(theirs);
+			peaks.set(shape.id, { ...p, time: p.k < 0 ? NaN : run.t[p.k] });
+		}
+		this.values = diffs;
+		this.waiting ||= waiting;
+		this.kept = {
+			key: run.key, name: run.name, said: run.said, run, own: values, onto, peaks, indices, top: 0,
+		};
+		// Of peaks, up to the most the difference of two peaks comes to as well -- of
+		// when they fall, that and nothing else, in the model's time.
+		if (this.mode === 'peak' || this.mode === 'peak_time') {
+			if (this.mode === 'peak_time') top = 0;
+			for (const id of diffs.keys()) {
+				const a = Math.abs(this.numberOf(id));
+				if (a > top && a !== Infinity) top = a;
+			}
+		}
+		this.kept.top = top;
+	}
+
+	/** What statistic of the app's sample the picture is of, or null where it is of the run. */
+	spreadOf() {
+		const c = this.cfg?.curve;
+		return c && c !== 'run' ? c : null;
+	}
+
+	/**
+	 * What each shape shows of the app's sample, where the picture is of the
+	 * spread: asked of the page, which has it worked out where the sample is
+	 * held and draws the part again when it comes -- until then every shape
+	 * stands empty. Read onto the run's output times, which the strip and the
+	 * peaks go by. A shape whose series the sample does not keep shows nothing,
+	 * rather than a sum of some of them, and is counted.
+	 *
+	 * @param {Map<string, number[]>} picks  the shapes' series in the run
+	 * @returns {{values: Map<string, Float64Array>, top: number, waiting: boolean}}
+	 *   as `sceneValues`
+	 */
+	readSpread(picks) {
+		const { cfg } = this;
+		const which = this.spreadOf();
+		const s = cfg.sample;
+		const out = { values: new Map(), top: 0, waiting: false };
+		if (which === 'over' && cfg.limit == null) {
+			this.spreadNote = 'No limit to give the chance of being over: name one in the part’s settings.';
+			return out;
+		}
+		if (!s?.ready) {
+			this.spreadNote = s
+				? 'The spread is of the controls as they were: run it again for these.'
+				: 'The spread appears once it has been run: Run the spread.';
+			return out;
+		}
+		const r = cfg.results;
+		const shapes = [];
+		for (const shape of cfg.shapes) {
+			const picked = picks.get(shape.id);
+			if (!picked?.length) continue;
+			const ks = picked.map((i) => s.kOf(r.outputs[i].label));
+			if (ks.some((k) => k === undefined)) {
+				this.missing += 1;
+				continue;
+			}
+			shapes.push({ id: shape.id, ks, volume: cfg.per === 'volume' ? volumeOf(shape) : null });
+		}
+		if (!shapes.length) return out;
+		const question = { shapes, which: which === 'mean' || which === 'over' ? which : 'q' };
+		if (which === 'over') question.limit = cfg.limit;
+		else if (which !== 'mean') question.q = CURVE_QUANTILE[which];
+		this.spread = s.scene(question, cfg.user ?? null);
+		const data = this.spread.data;
+		if (!data) {
+			// On its way, or refused: the shapes stand empty, and the strip says which.
+			if (this.spread.error) this.spreadNote = this.spread.error;
+			else out.waiting = true;
+			for (const shape of shapes) out.values.set(shape.id, new Float64Array(this.times).fill(NaN));
+			return out;
+		}
+		for (const [id, v] of data.values) {
+			const on = s.onto(v);
+			out.values.set(id, on);
+			for (let k = 0; k < on.length; k++) {
+				const a = Math.abs(on[k]);
+				if (a > out.top && a !== Infinity) out.top = a;
+			}
+		}
+		return out;
+	}
+
+	/**
+	 * The statistic the picture is of, in words for its caption: `median of
+	 * 200 realisations`, `chance over 10 Bq of 200 realisations`; nothing for
+	 * a picture of the run.
+	 */
+	spreadText() {
+		const which = this.spreadOf();
+		const n = this.cfg?.sample?.iterations;
+		if (!which || !n) return '';
+		const of = `of ${n.toLocaleString('en')} realisations`;
+		return which === 'over' ? `chance over ${this.limitText()} ${of}` : `${SPREAD_WORDS[which]} ${of}`;
+	}
+
+	/** The limit a picture of a chance is of, with the unit of the colours: `10 Bq`. */
+	limitText() {
+		return amountText(this.cfg.limit, this.unitText());
+	}
+
+	/** A number of the picture as a shape's label says it: an amount, or a chance. */
+	numberText(v) {
+		return this.spreadOf() === 'over' ? chanceText(v) : amountText(v);
+	}
+
+	/**
+	 * The number a shape is drawn by, and said: what it holds at output time
+	 * `k`, its peak, or the time of its peak. Undefined for a shape that shows
+	 * nothing of the nuclide on show; NaN where there is no number -- a time of
+	 * a peak where it never holds anything above nought.
+	 */
+	numberOf(id, k = this.k) {
+		const series = this.values?.get(id);
+		if (series === undefined) return undefined;
+		if (this.kept && (this.mode === 'peak' || this.mode === 'peak_time')) {
+			// The difference of the two peaks, or of the times they fall at.
+			const a = this.peaks?.get(id);
+			const b = this.kept.peaks.get(id);
+			if (!a || a.k < 0 || !b || b.k < 0) return NaN;
+			if (this.mode === 'peak') return a.value - b.value;
+			return a.value > 0 && b.value > 0 ? this.cfg.results.t[a.k] - b.time : NaN;
+		}
+		if (this.mode === 'peak' || this.mode === 'peak_time') {
+			const p = this.peaks?.get(id);
+			if (!p || p.k < 0) return NaN;
+			if (this.mode === 'peak') return p.value;
+			return p.value > 0 ? this.cfg.results.t[p.k] : NaN;
+		}
+		return series[k];
 	}
 
 	/**
@@ -502,7 +844,11 @@ export class SceneView {
 		this.shown = null;
 		this.routes = [];
 		const mode = cfg?.arrows;
-		if ((mode === 'net' || mode === 'each') && r?.flows && this.times) {
+		// A picture of when each shape holds the most has no time to draw what
+		// moves at; one of the spread, no run of what moves; one set against a
+		// run kept, two runs of it.
+		if ((mode === 'net' || mode === 'each') && r?.flows && this.times && this.mode !== 'peak_time' && !this.spreadOf()
+			&& cfg.against !== 'kept') {
 			const shapes = cfg.shapes.map((s) => ({ id: s.id, series: s.series ?? [] }));
 			this.flows = r.flows(shapes, this.nuclide, cfg.user ?? null);
 			// A reading on its way leaves the arrows of the last one up, as a
@@ -563,9 +909,13 @@ export class SceneView {
 		return lay;
 	}
 
-	/** The arrows as they are at the time on show (`arrowsAt`), the one pointed at marked on the screen's. */
+	/**
+	 * The arrows as they are at the time on show (`arrowsAt`) -- or each at its
+	 * own peak, on a picture of peaks -- the one pointed at marked on the screen's.
+	 */
 	arrowsNow(lay, print) {
-		return arrowsAt(this.routes, lay, this.k, this.arrowScale, print ? null : this.hoverArrow);
+		return arrowsAt(this.routes, lay, this.mode === 'peak' ? (route) => peakStep(route.series) : this.k,
+			this.arrowScale, print ? null : this.hoverArrow);
 	}
 
 	/** The output time a picture opens at: the one nearest the time its part names, or the first. */
@@ -583,8 +933,9 @@ export class SceneView {
 		const { cfg, state } = this;
 		const ready = this.times > 0 && !!this.values?.size;
 		// The page's time is moved by the page's slider: two sliders for one
-		// time would be one too many, so the strip keeps the time in words.
-		const timed = !!cfg?.clock;
+		// time would be one too many, so the strip keeps the time in words. A
+		// picture that stands still has no time to move, and says what it is of.
+		const timed = !!cfg?.clock || this.still();
 		for (const part of [this.play, this.range]) {
 			part.disabled = !ready || this.times < 2;
 			part.hidden = timed;
@@ -600,15 +951,38 @@ export class SceneView {
 		}
 		this.nuclideBox.hidden = !choices.length;
 		if (choices.length) this.nuclideBox.value = this.nuclide ?? '';
+		// The runs kept, where the picture is set against one, the one it is set against chosen.
+		const runs = cfg?.against === 'kept' && !this.spreadOf() ? (cfg.beside ?? []) : [];
+		const listed = runs.map((b) => `${b.key}\u0000${b.name}`).join('\u0001');
+		if (this.filledRuns !== listed) {
+			this.filledRuns = listed;
+			this.againstBox.replaceChildren(...runs.map((b) => el('option', { value: b.key }, `Against ${b.name}`)));
+		}
+		this.againstBox.hidden = !runs.length;
+		this.againstBox.disabled = !ready;
+		if (this.kept) this.againstBox.value = this.kept.key;
 		this.scaleBox.value = scaleKind(state.scale ?? cfg?.scale).id;
 		this.setPlaying(ready && this.playing);
 		if (ready) {
 			this.range.max = String(this.times - 1);
 			if (this.range.value !== String(this.k)) this.range.value = String(this.k);
-			const when = `${fmtNumber(cfg.results.t[this.k])} ${cfg.timeUnit}`;
+			const when = this.whenText();
 			if (this.when.textContent !== when) this.when.textContent = when;
 		}
 		this.say();
+	}
+
+	/** What the picture is at in time, in words: `1000 year`, `At 4 times`, `Peak over the run`. */
+	whenText() {
+		const { cfg } = this;
+		if (this.mode === 'times') return `At ${this.steps.length} times`;
+		if (STILL_WORDS[this.mode]) return STILL_WORDS[this.mode];
+		return `${fmtNumber(cfg.results.t[this.k])} ${cfg.timeUnit}`;
+	}
+
+	/** An output time in words: `1000 year`. */
+	timeText(k) {
+		return `${fmtNumber(this.cfg.results.t[k])} ${this.cfg.timeUnit}`;
 	}
 
 	/** What the strip says beside its controls: the shape under the pointer, or how things stand. */
@@ -619,29 +993,143 @@ export class SceneView {
 		const route = this.hoverArrow ? this.routes.find((r) => r.key === this.hoverArrow) : null;
 		if (this.saving) text = this.saving;
 		else if (route) {
-			text = arrowText(route, this.k, {
+			// On a picture of peaks an arrow is drawn, and said, at its own.
+			const k = this.mode === 'peak' ? peakStep(route.series) : (this.hoverK ?? this.k);
+			text = arrowText(route, k, {
 				named: (id) => pictureLabel(this.cfg.shapes.find((s) => s.id === id)) || 'a shape',
 				unit: this.flowUnit(),
 				net: this.cfg.arrows === 'net',
 			});
+			if (this.mode === 'peak') text += `, at its most at ${this.timeText(k)}`;
+			else if (this.mode === 'times') text = `At ${this.timeText(k)}: ${text}`;
 		}
-		else if (shape) {
-			const name = pictureLabel(shape) || 'A shape';
-			const v = this.values?.get(shape.id)?.[this.k];
-			if (!shape.series?.length) text = `${name}: shows nothing`;
-			else if (v === undefined) text = `${name}: nothing of ${this.nuclide === ALL_NUCLIDES ? 'these nuclides' : (this.nuclide ?? 'this')}`;
-			else text = `${name}: ${amountText(v, this.unitText())}`;
-		} else if (!this.cfg?.results) text = 'Results appear here once the model has run.';
-		else if (!this.values?.size) text = '';
-		else if (this.waiting) text = 'Working out what the shapes hold…';
+		else if (shape) text = this.shapeText(shape);
+		else if (!this.cfg?.results) text = 'Results appear here once the model has run.';
+		else if (this.spreadNote) text = this.spreadNote;
+		else if (!this.values?.size) text = this.missing ? this.missingText() : (this.unkept ? this.unkeptText() : '');
+		else if (this.waiting) text = this.spreadOf() ? 'Working out the spread on the shapes…' : 'Working out what the shapes hold…';
 		else if (this.flows?.pending) text = 'Working out what moves between the shapes…';
 		else if (this.told) text = this.told;
 		else if (this.flows?.error) text = this.flows.error;
-		else if (this.scale.empty) text = 'Nothing above zero to show.';
+		else if (this.missing) text = this.missingText();
+		else if (this.unkept) text = this.unkeptText();
+		else if (this.keptNote) text = this.keptNote;
+		else if (this.scale.empty) text = this.kept ? `No difference from ${this.kept.said}.` : 'Nothing above zero to show.';
 		else if (this.hidden) {
 			text = `${this.hidden} ${this.hidden === 1 ? 'arrow is' : 'arrows are'} not drawn: a shape at one end is hidden from this view.`;
-		}
+		} else if (this.spreadOf()) {
+			// What the colours are of, which nothing else on the screen says in full.
+			const said = this.spreadText();
+			text = said ? `${said[0].toUpperCase()}${said.slice(1)}.` : '';
+		} else if (this.kept) text = this.howRead();
 		if (this.readout.textContent !== text) this.readout.textContent = text;
+	}
+
+	/** How many shapes show nothing of the run kept, in a sentence. */
+	unkeptText() {
+		const n = this.unkept;
+		const said = this.kept?.said ?? this.againstOf()?.said ?? 'the run kept';
+		return `${n} ${n === 1 ? 'shape shows' : 'shapes show'} nothing: ${said} has not got what ${n === 1 ? 'it shows' : 'they show'}, `
+			+ 'in the same unit.';
+	}
+
+	/**
+	 * How a picture set against a run kept is read, which its colours alone do
+	 * not say: which way is red, and on a scale of decades what grey is.
+	 */
+	howRead() {
+		const { said } = this.kept;
+		const s = this.scale;
+		const timed = this.mode === 'peak_time';
+		let text = timed ? `Red where a peak comes later than in ${said}, blue where sooner.`
+			: (this.mode === 'peak' ? `Red where a peak is higher than in ${said}, blue where lower.`
+				: `Red where this run holds more than ${said}, blue where it holds less.`);
+		if (s.log && !s.empty) text += ` Grey within ±${timed ? `${fmtNumber(s.floor)} ${this.cfg.timeUnit}` : amountText(s.floor, this.unitText())}.`;
+		return text;
+	}
+
+	/** How many shapes show nothing of the sample, in a sentence. */
+	missingText() {
+		const n = this.missing;
+		return `${n} ${n === 1 ? 'shape shows' : 'shapes show'} nothing: the spread does not keep what ${n === 1 ? 'it shows' : 'they show'}. Run the spread from the app.`;
+	}
+
+	/**
+	 * What the strip says of a shape pointed at: what it holds at the time on
+	 * show -- or at the time of the picture it is pointed at on, in a strip of
+	 * several -- or, on a picture of peaks, the most it holds and when. Of the
+	 * spread, the statistic is said with it: `median 5 Bq`, `12% chance over
+	 * 10 Bq`.
+	 */
+	shapeText(shape) {
+		const name = pictureLabel(shape) || 'A shape';
+		if (!shape.series?.length) return `${name}: shows nothing`;
+		if (!this.values?.has(shape.id)) {
+			// Of the spread, a shape that shows something of the run may have nothing drawn for another reason.
+			if (this.spreadOf() && this.choicesOf(shape)) return `${name}: ${this.spreadNote ? 'no spread to show' : 'not kept by the spread'}`;
+			if (this.kept && this.choicesOf(shape)) return `${name}: not in ${this.kept.said}`;
+			return `${name}: nothing of ${this.nuclide === ALL_NUCLIDES ? 'these nuclides' : (this.nuclide ?? 'this')}`;
+		}
+		if (this.kept) return this.againstText(shape, name);
+		const unit = this.unitText();
+		const which = this.spreadOf();
+		const lead = !which ? '' : (which === 'over' ? `chance over ${this.limitText()} ` : `${SPREAD_WORDS[which]} `);
+		const said = (v) => (which === 'over' ? chanceText(v) : amountText(v, unit));
+		if (this.mode === 'peak' || this.mode === 'peak_time') {
+			const p = this.peaks?.get(shape.id);
+			if (!p || p.k < 0) return `${name}: no number at any time`;
+			if (this.mode === 'peak_time' && !(p.value > 0)) return `${name}: nothing above nought at any time`;
+			return `${name}: ${lead}at most ${said(p.value)}, at ${this.timeText(p.k)}`;
+		}
+		const k = this.hoverK ?? this.k;
+		const v = this.values.get(shape.id)[k];
+		const now = which === 'over' ? `${chanceText(v)} chance over ${this.limitText()}` : `${lead}${amountText(v, unit)}`;
+		return this.mode === 'times' ? `${name} at ${this.timeText(k)}: ${now}` : `${name}: ${now}`;
+	}
+
+	/**
+	 * What the strip says of a shape pointed at on a picture set against a
+	 * run kept: how much more or less it holds than in that run, and the two
+	 * numbers -- or how much higher or lower its peak is, or how much later or
+	 * sooner it comes, and the two peaks.
+	 */
+	againstText(shape, name) {
+		const { said, peaks, own, onto } = this.kept;
+		const unit = this.unitText();
+		const tu = this.cfg.timeUnit;
+		if (this.mode === 'peak' || this.mode === 'peak_time') {
+			const a = this.peaks?.get(shape.id);
+			const b = peaks.get(shape.id);
+			if (!a || a.k < 0 || !b || b.k < 0) return `${name}: no number at any time in ${!a || a.k < 0 ? 'this run' : said}`;
+			if (this.mode === 'peak_time') {
+				if (!(a.value > 0) || !(b.value > 0)) return `${name}: nothing above nought at any time in ${!(a.value > 0) ? 'this run' : said}`;
+				const d = this.cfg.results.t[a.k] - b.time;
+				const how = d > 0 ? `${fmtNumber(d)} ${tu} later than in ${said}`
+					: (d < 0 ? `${fmtNumber(-d)} ${tu} sooner than in ${said}` : `when it does in ${said}`);
+				return `${name}: its peak comes ${how} (at ${this.timeText(a.k)} against ${fmtNumber(b.time)} ${tu})`;
+			}
+			const d = a.value - b.value;
+			const how = d > 0 ? `${amountText(d, unit)} higher than in ${said}`
+				: (d < 0 ? `${amountText(-d, unit)} lower than in ${said}` : `as high as in ${said}`);
+			return `${name}: a peak ${how} (${amountText(a.value, unit)} at ${this.timeText(a.k)} against ${amountText(b.value, unit)} at ${fmtNumber(b.time)} ${tu})`;
+		}
+		const k = this.hoverK ?? this.k;
+		const mine = own.get(shape.id)[k];
+		const theirs = onto.get(shape.id)[k];
+		const d = mine - theirs;
+		let now;
+		if (Number.isNaN(theirs)) now = `${amountText(mine, unit)}, and ${said} has no number at this time`;
+		else if (Number.isNaN(mine)) now = 'no number at this time';
+		else if (d > 0) now = `${amountText(d, unit)} more than in ${said} (${amountText(mine, unit)} against ${amountText(theirs, unit)})`;
+		else if (d < 0) now = `${amountText(-d, unit)} less than in ${said} (${amountText(mine, unit)} against ${amountText(theirs, unit)})`;
+		else now = `as much as in ${said} (${amountText(mine, unit)})`;
+		return this.mode === 'times' ? `${name} at ${this.timeText(k)}: ${now}` : `${name}: ${now}`;
+	}
+
+	/** Whether a shape shows anything of the nuclide on show in the run, which the spread may not keep. */
+	choicesOf(shape) {
+		const r = this.cfg?.results;
+		return !!r && !!scenePicks(r.outputs, [shape], this.nuclide).get(shape.id)?.length;
 	}
 
 	/** The unit a value of the picture is said in. */
@@ -697,6 +1185,24 @@ export class SceneView {
 		const box = this.canvas.getBoundingClientRect();
 		const x = ev.clientX - box.left;
 		const y = ev.clientY - box.top;
+		if (this.panels.length) {
+			// A strip of several times: the picture the pointer is on, and the
+			// point on it. In three dimensions what each picture shows is read
+			// off the graphics card, which keeps the last one drawn only.
+			const p = this.panels.find((q) => x >= q.x && x < q.x + q.w && y >= q.y && y < q.y + q.h);
+			if (!p) {
+				this.point(null);
+				return;
+			}
+			const arrow = arrowAt(p.arrows, x - p.x, y - p.y);
+			if (arrow) {
+				this.point(null, arrow.key, p.k);
+				return;
+			}
+			const it = p.port ? shapeAt(this.items, p.port.X(x - p.x), p.port.Y(y - p.y)) : null;
+			this.point(it?.shape.id ?? null, null, it ? p.k : null);
+			return;
+		}
 		// An arrow is over the shapes, and is what is pointed at where there is one.
 		const arrow = arrowAt(this.drawnArrows, x, y);
 		if (arrow) {
@@ -714,11 +1220,16 @@ export class SceneView {
 		this.point(it?.shape.id ?? null);
 	}
 
-	/** The shape under the pointer, or the arrow: by the shape's id, or by the arrow's key. */
-	point(id, arrow = null) {
-		if (this.hover === id && this.hoverArrow === arrow) return;
+	/**
+	 * The shape under the pointer, or the arrow: by the shape's id, or by the
+	 * arrow's key; and in a strip of several times, the output time of the
+	 * picture it is on.
+	 */
+	point(id, arrow = null, k = null) {
+		if (this.hover === id && this.hoverArrow === arrow && this.hoverK === k) return;
 		this.hover = id;
 		this.hoverArrow = arrow;
+		this.hoverK = k;
 		// What was said of a run saved has been read by whoever now points at a shape.
 		if (id || arrow) this.told = '';
 		this.say();
@@ -748,7 +1259,12 @@ export class SceneView {
 		if (!made) return;
 		const { ctx, w, h } = made;
 		const hidden = this.hidden;
-		if (this.spatial()) {
+		this.panels = [];
+		if (this.mode === 'times') {
+			this.port = null;
+			this.drawnArrows = [];
+			this.hidden = this.paintStrip(ctx, w, h, { ratio: window.devicePixelRatio || 1 });
+		} else if (this.spatial()) {
 			this.port = null;
 			this.paintSpace(ctx, w, h, { ratio: window.devicePixelRatio || 1 });
 		} else {
@@ -760,7 +1276,8 @@ export class SceneView {
 		}
 		this.canvas.setAttribute('aria-label', this.caption());
 		// An arrow pointed at that is no longer drawn is no longer pointed at.
-		if (this.hoverArrow && !this.drawnArrows.some((d) => d.key === this.hoverArrow)) {
+		const drawn = this.panels.length ? this.panels.flatMap((p) => p.arrows) : this.drawnArrows;
+		if (this.hoverArrow && !drawn.some((d) => d.key === this.hoverArrow)) {
 			this.hoverArrow = null;
 			this.say();
 		} else if (hidden !== this.hidden) this.say();
@@ -770,21 +1287,24 @@ export class SceneView {
 	 * Paints the picture in three dimensions: the solids by the graphics
 	 * card, and over them the words and the foot the flat pictures have.
 	 *
-	 * @param {{print?: boolean, ratio?: number}} [opts]  `print` for a
-	 *   picture to keep; `ratio` the device pixels a pixel of it
+	 * @param {{print?: boolean, ratio?: number, bare?: boolean, caption?: string}} [opts]
+	 *   `print` for a picture to keep; `ratio` the device pixels a pixel of it;
+	 *   `bare` for one of a strip of several, with no foot of its own and
+	 *   `caption` over it
 	 * @returns {boolean} whether it could be drawn
 	 */
-	paintSpace(ctx, w, h, { print = false, ratio = 1 } = {}) {
+	paintSpace(ctx, w, h, {
+		print = false, ratio = 1, bare = false, caption = '',
+	} = {}) {
 		const { cfg, state, space } = this;
 		const c = (this.colours ??= sceneColours(this.el));
 		const look = this.lookOf();
-		const key = cfg.key && this.values?.size
-			? { scale: this.scale, title: keyTitle(this.nuclide, this.unit, cfg.per) } : null;
-		const room = { head: print ? 20 : 0, foot: 0 };
+		const key = bare ? null : this.keyOf();
+		const room = { head: bare ? PANEL_HEAD : (print ? 20 : 0), foot: 0 };
 		// As on a flat picture: the foot's scale bar is as long as the scale
 		// makes it, and the scale is what the foot leaves room for.
 		const draft = {
-			colours: c, bar: true, axes: true, key, arrowKey: this.arrowKey(), port: space.cameraFor(state.look, w, h, room),
+			colours: c, bar: !bare, axes: true, key, arrowKey: bare ? null : this.arrowKey(), port: space.cameraFor(state.look, w, h, room),
 		};
 		room.foot = footOf(ctx, w, draft).height;
 		const camera = space.paint(ctx, w, h, {
@@ -823,40 +1343,154 @@ export class SceneView {
 			// While it is turned the arrows are left off, and nothing is said of the ones that cannot be drawn.
 			this.hidden = still ? hiddenOf(lay) : this.hidden;
 		}
+		// What a strip of several says of the arrows it cannot draw: one picture's, as they all are seen from one place.
+		this.paintedHidden = still ? hiddenOf(lay) : 0;
 		paintOver(ctx, w, h, {
 			items: cfg.shapes.map((shape) => ({ shape })), port: camera, colours: c, look, places, arrows,
-			bar: true, axes: space.axes(), key, arrowKey: draft.arrowKey, foot, caption: print ? this.caption() : '',
+			bar: !bare, axes: space.axes(), key, arrowKey: draft.arrowKey, foot, caption: bare ? caption : (print ? this.caption() : ''),
 		});
 		return true;
+	}
+
+	/**
+	 * Paints a strip of the scene at several times (`SCENE_SHOWS`): a picture
+	 * of each time named, side by side on the one scale and each with its time
+	 * over it, and under them all one foot -- the scale bar, the key, the key
+	 * to the arrows. Each picture is the one the time on show would be at its
+	 * time, painted by the same routine. On the screen, where each picture is
+	 * is kept, for what the pointer is on.
+	 *
+	 * @param {{print?: boolean, ratio?: number}} [opts]  as `paintSpace` takes them
+	 * @returns {number} how many arrows cannot be drawn, a shape at one end
+	 *   hidden from the view
+	 */
+	paintStrip(ctx, w, h, { print = false, ratio = 1 } = {}) {
+		const { cfg, space } = this;
+		const c = (this.colours ??= sceneColours(this.el));
+		const spatial = this.spatial();
+		const head = print ? 20 : 0;
+		const key = this.keyOf();
+		const arrowKey = this.arrowKey();
+		const aspect = spatial ? SPACE_ASPECT : frameAspect(this.frame);
+		const portOf = (p) => (spatial
+			? space.cameraFor(this.state.look, p.w, p.h, { head: PANEL_HEAD, foot: 0 })
+			: viewport(this.frame, p.w, p.h, { head: PANEL_HEAD }));
+		// The foot's scale bar is as long as a picture's scale makes it, and a
+		// picture's scale is what the foot leaves room for: laid out without a
+		// foot first, which settles how many rows the foot takes.
+		const draft = {
+			colours: c, bar: true, axes: spatial || undefined, key, arrowKey,
+			port: portOf(panelsOf(this.steps.length, aspect, w, h, { head })[0]),
+		};
+		const panels = panelsOf(this.steps.length, aspect, w, h, { head, foot: footOf(ctx, w, draft).height });
+		const port = portOf(panels[0]);
+		const foot = footOf(ctx, w, { ...draft, port });
+		let hidden = 0;
+		panels.forEach((p, i) => {
+			const k = this.steps[i];
+			ctx.save();
+			ctx.translate(p.x, p.y);
+			// At its own time, as a picture of a moving one is: the time on show stays where it is.
+			this.frameK = k;
+			try {
+				if (spatial) {
+					this.paintSpace(ctx, p.w, p.h, {
+						print: true, ratio, bare: true, caption: this.timeText(k),
+					});
+					hidden = this.paintedHidden;
+					if (!print) this.panels.push({ ...p, k, port: null, arrows: [] });
+				} else {
+					const m = this.model(ctx, p.w, p.h, { print, bare: true, caption: this.timeText(k) });
+					paintScene(ctx, p.w, p.h, m);
+					hidden = m.hidden;
+					if (!print) this.panels.push({ ...p, k, port: m.port, arrows: m.arrows });
+				}
+			} finally {
+				this.frameK = null;
+				ctx.restore();
+			}
+		});
+		paintFrame(ctx, w, h, {
+			colours: c, view: cfg.view, port, foot, bar: true, axes: spatial ? space.axes() : undefined, key, arrowKey,
+			caption: print ? this.caption() : '',
+		});
+		return hidden;
+	}
+
+	/**
+	 * The key to the colours, where the part has one and the picture has
+	 * colours: of what the shapes hold, at a time or at their peaks, or of when
+	 * the peaks fall, on a ramp of its own.
+	 */
+	keyOf() {
+		const { cfg } = this;
+		if (!cfg.key || !this.values?.size) return null;
+		if (this.kept) {
+			// Either side of nought, on a ramp of its own; on a scale of decades, what grey is.
+			const s = this.scale;
+			const c = (this.colours ??= sceneColours(this.el));
+			const timed = this.mode === 'peak_time';
+			const of = timed ? cfg.timeUnit : keyTitle(this.nuclide, this.unit, cfg.per);
+			const what = timed ? 'Time of the peak, difference' : (this.mode === 'peak' ? 'Peak, difference' : 'Difference');
+			const said = (v) => (timed ? fmtNumber(v) : amountText(v));
+			return {
+				scale: s, title: `${what} from ${this.kept.said} · ${of}${s.log ? ` · grey within ±${said(s.floor)}` : ''}`, tints: c.diff,
+				low: `\u2212${said(s.top)}`, top: `+${said(s.top)}`,
+			};
+		}
+		if (this.mode === 'peak_time') {
+			const s = this.whenScale;
+			const c = (this.colours ??= sceneColours(this.el));
+			return {
+				scale: s, title: `Time of the peak · ${cfg.timeUnit}`, tints: c.when,
+				low: `${s.before ? '≤ ' : ''}${fmtNumber(s.from)}`, top: fmtNumber(s.to),
+			};
+		}
+		const which = this.spreadOf();
+		if (which === 'over') {
+			// Of a chance: from nothing to certain, on the part's scale.
+			const of = this.nuclide === ALL_NUCLIDES ? 'all nuclides' : (this.nuclide ?? '');
+			const title = [`${this.mode === 'peak' ? 'Peak chance' : 'Chance'} over ${this.limitText()}`, of].filter(Boolean).join(' · ');
+			return {
+				scale: this.scale, title, low: this.scale.log ? `≤ ${chanceText(this.scale.floor)}` : '0%', top: chanceText(this.scale.top),
+			};
+		}
+		const title = keyTitle(this.nuclide, this.unit, cfg.per);
+		const word = which ? SPREAD_WORDS[which] : '';
+		if (this.mode === 'peak') return { scale: this.scale, title: `Peak${word ? ` of the ${word}` : ''} · ${title}` };
+		return { scale: this.scale, title: word ? `${word[0].toUpperCase()}${word.slice(1)} · ${title}` : title };
 	}
 
 	/** What the picture is of, in a line: the scene, the view, the time and the nuclide. */
 	caption() {
 		const { cfg, state } = this;
-		const when = this.values?.size && this.times ? `${fmtNumber(cfg.results.t[this.k])} ${cfg.timeUnit}` : '';
+		const when = this.values?.size && this.times ? (this.mode === 'time' ? this.timeText(this.k) : this.whenText().toLowerCase()) : '';
 		const of = this.nuclide === ALL_NUCLIDES ? 'all nuclides' : (this.nuclide ?? '');
-		return [cfg.name, viewCaption(cfg.view, cfg.cut, { axis: cfg.cutAxis, look: state.look }), when, of].filter(Boolean).join(' · ');
+		const spread = this.values?.size ? this.spreadText() : '';
+		const against = this.values?.size && this.kept ? `difference from ${this.kept.said}` : '';
+		return [cfg.name, viewCaption(cfg.view, cfg.cut, { axis: cfg.cutAxis, look: state.look }), when, spread, against, of].filter(Boolean).join(' · ');
 	}
 
 	/**
 	 * What is painted: `paintScene`'s model, for a picture `w` by `h`.
 	 *
 	 * @param {object} ctx  what it will be painted on, to measure its words with
-	 * @param {{print?: boolean}} [opts]  `print` for a picture to keep: its
-	 *   caption written on it, and nothing of the pointer
+	 * @param {{print?: boolean, bare?: boolean, caption?: string}} [opts]
+	 *   `print` for a picture to keep: its caption written on it, and nothing
+	 *   of the pointer; `bare` for one of a strip of several, with no foot of
+	 *   its own and `caption` over it
 	 */
-	model(ctx, w, h, { print = false } = {}) {
+	model(ctx, w, h, { print = false, bare = false, caption = '' } = {}) {
 		const { cfg } = this;
 		const c = (this.colours ??= sceneColours(this.el));
 		const look = this.lookOf();
-		const key = cfg.key && this.values?.size
-			? { scale: this.scale, title: keyTitle(this.nuclide, this.unit, cfg.per) } : null;
-		const head = print ? 20 : 0;
+		const key = bare ? null : this.keyOf();
+		const head = bare ? PANEL_HEAD : (print ? 20 : 0);
 		// The foot's scale bar is as long as the picture's scale makes it, and
 		// the picture's scale is what the foot leaves room for: fitted without
 		// a foot first, which settles how many rows the foot takes.
 		const draft = {
-			colours: c, bar: true, key, arrowKey: this.arrowKey(), port: viewport(this.frame, w, h, { head }),
+			colours: c, bar: !bare, key, arrowKey: bare ? null : this.arrowKey(), port: viewport(this.frame, w, h, { head }),
 		};
 		const port = viewport(this.frame, w, h, { head, foot: footOf(ctx, w, draft).height });
 		const foot = footOf(ctx, w, { ...draft, port });
@@ -875,48 +1509,94 @@ export class SceneView {
 				places = this.places;
 			}
 		}
+		const map = this.mapOf();
 		return {
 			items: this.items,
 			port,
 			colours: c,
 			look,
 			places,
+			// Under the plan, in the picture's room between its head and its foot.
+			map: map ? { image: map.image, box: cfg.map.box, room: [0, head, w, h - foot.height] } : null,
 			selected: !print && this.hover ? new Set([this.hover]) : null,
 			arrows: this.arrowsNow(lay, print),
 			hidden: hiddenOf(lay),
-			bar: true,
+			bar: !bare,
 			view: cfg.view,
 			key,
 			arrowKey: draft.arrowKey,
 			foot,
-			caption: print ? this.caption() : '',
+			caption: bare ? caption : (print ? this.caption() : ''),
 		};
 	}
 
 	/**
-	 * How each shape is drawn now, at the time and for the nuclide on show:
+	 * How each shape is drawn now, at the time and for the nuclide on show --
+	 * or at its peak, or by when its peak falls, on a ramp of times:
 	 * `{fill, ink, dim, name, value, dashed}`, for either kind of picture.
 	 */
 	lookOf() {
 		const { cfg } = this;
 		const c = (this.colours ??= sceneColours(this.el));
 		const k = this.k;
+		const timed = this.mode === 'peak_time';
+		// A difference either side of nought, of amounts or of times, on a ramp of its own.
+		const diff = !!this.kept;
+		const ramp = diff ? c.diff : (timed ? c.when : c.ramp);
+		// A hollow shape is its outline alone on a flat picture -- a band of its
+		// colour, its words in the ink of the page's text on a ground of their
+		// own -- and in three dimensions the solid any other is.
+		const flat = !this.spatial();
 		return (shape) => {
 			const name = cfg.labels ? pictureLabel(shape) : '';
+			const hollow = flat && !!shape.hollow;
 			if (!shape.series?.length) {
 				const colour = c.shapes[shape.colour];
+				if (hollow) return { fill: colour ?? c.muted, hollow, ink: c.muted, dim: c.faint, name, value: '' };
 				return {
 					fill: washOf(colour ?? c.faint, c.surface, colour ? 0.34 : 0.16), ink: c.muted, dim: c.faint, name, value: '',
 				};
 			}
-			const v = this.values?.get(shape.id)?.[k];
-			const p = v === undefined ? null : positionOn(this.scale, v);
-			if (p == null) return { fill: c.surface, dashed: true, ink: c.muted, dim: c.faint, name, value: '' };
-			const tint = tintAt(c.ramp, p);
+			const v = this.numberOf(shape.id, k);
+			let p = null;
+			if (v !== undefined) p = diff ? positionAcross(this.scale, v) : (timed ? positionInTime(this.whenScale, v) : positionOn(this.scale, v));
+			if (p == null) return { fill: c.surface, dashed: true, ...(hollow ? { hollow } : {}), ink: c.muted, dim: c.faint, name, value: '' };
+			const tint = tintAt(ramp, p);
 			return {
-				fill: tint.fill, ink: tint.strong, dim: tint.dim, name, value: cfg.labels ? amountText(v) : '',
+				fill: tint.fill, ink: hollow ? c.text : tint.strong, dim: hollow ? c.muted : tint.dim, ...(hollow ? { hollow } : {}), name,
+				value: cfg.labels ? (diff ? signedText(v) : (timed ? amountText(v) : this.numberText(v))) : '',
 			};
 		};
+	}
+
+	/**
+	 * The map under the plan, made to be drawn on the picture's ground
+	 * (./scenemap.js), or null: of a plan only, and once it is made -- the
+	 * picture is drawn again then.
+	 */
+	mapOf() {
+		const { cfg } = this;
+		if (!cfg?.map || cfg.view !== 'plan') return null;
+		const c = (this.colours ??= sceneColours(this.el));
+		const pic = mapPicture(cfg.map, c.surface);
+		if (!pic || pic.image) return pic?.image ? pic : null;
+		if (!pic.error && this.mapWaits !== pic) {
+			this.mapWaits = pic;
+			pic.ready.then(() => {
+				if (this.mapWaits !== pic) return;
+				this.mapWaits = null;
+				this.draw();
+			});
+		}
+		return null;
+	}
+
+	/** Until the map under the plan is made, where it is being: a picture saved has it. */
+	async mapMade() {
+		const { cfg } = this;
+		if (!cfg?.map || cfg.view !== 'plan') return;
+		const pic = mapPicture(cfg.map, (this.colours ??= sceneColours(this.el)).surface);
+		if (pic && !pic.image && !pic.error) await pic.ready;
 	}
 
 	/** What a shape's label is made of, for placing it: its name, and whether a number goes under it. */
@@ -944,15 +1624,25 @@ export class SceneView {
 			background: c.surface,
 			title: this.caption(),
 		};
+		// A strip of several times is saved as it stands, the pictures side by side under one line.
+		const strip = this.mode === 'times';
+		// The map under the plan is in the picture: waited for where it is still being made.
+		await this.mapMade();
 		if (this.spatial()) {
 			if (kind === 'svg') throw new Error('A picture in three dimensions is saved as PNG or JPEG.');
 			// Where none can be drawn the view says so, and no file is made of the saying.
 			if (!SpacePicture.drawing()) throw new Error(spaceTrouble());
-			const saved = await savePainted({ ...pic, paint: (ctx) => { this.paintSpace(ctx, w, h, { print: true, ratio: pic.scale }); } });
+			const saved = await savePainted({
+				...pic,
+				paint: strip
+					? (ctx) => { this.paintStrip(ctx, w, h, { print: true, ratio: pic.scale }); }
+					: (ctx) => { this.paintSpace(ctx, w, h, { print: true, ratio: pic.scale }); },
+			});
 			// The same surface drew the saved picture: the one on screen is drawn again.
 			this.draw();
 			return saved;
 		}
+		if (strip) return savePainted({ ...pic, paint: (ctx) => { this.paintStrip(ctx, w, h, { print: true, ratio: pic.scale }); } });
 		return savePainted({ ...pic, paint: (ctx) => paintScene(ctx, w, h, this.model(ctx, w, h, { print: true })) });
 	}
 
@@ -995,16 +1685,22 @@ export class SceneView {
 		const spec = RUN_KINDS[kind];
 		const { cfg } = this;
 		if (!spec || this.saving || !cfg?.results || !this.times || !this.values?.size) return null;
+		if (kind === 'gif' && this.still()) return null;
+		if (kind !== 'gif' && (this.spreadOf() || this.kept)) return null;
 		this.run(false, { quiet: true });
 		// A page playing its run stops too: every step of it would draw this
 		// picture again between two of the pictures being kept.
 		if (cfg.clock?.playing) cfg.clock.play(false);
 		const tell = (text) => { this.saving = text; this.say(); };
 		// Given up where the picture becomes another while it is saved: a new run, or other settings of its part.
-		const of = (c) => [c?.shapes.length, c?.view, c?.cut, c?.cutAxis, JSON.stringify(c?.from ?? null), c?.per, c?.labels, c?.key, c?.arrows].join('|');
+		const of = (c) => [c?.shapes.length, c?.view, c?.cut, c?.cutAxis, JSON.stringify(c?.from ?? null), c?.per, c?.labels, c?.key, c?.arrows, c?.shows,
+			c?.curve, c?.limit, c?.against].join('|');
 		const was = of(cfg);
+		// Set against a run kept, against that one: not another chosen, or kept, while it is saved.
+		const against = this.kept?.key ?? null;
 		const still = () => {
-			if (!this.el.isConnected || this.cfg?.results?.t !== cfg.results.t || of(this.cfg) !== was) {
+			if (!this.el.isConnected || this.cfg?.results?.t !== cfg.results.t || of(this.cfg) !== was
+				|| (this.spreadOf() && this.cfg?.sample?.t !== cfg.sample?.t) || (this.kept?.key ?? null) !== against) {
 				throw new Error('The picture changed while its run was being saved: save it again.');
 			}
 		};
@@ -1026,6 +1722,25 @@ export class SceneView {
 					this.readFlows();
 					tell('Saving the run…');
 				}
+				// And so is the spread.
+				if (this.spread?.pending) {
+					tell('Working out the spread on the shapes…');
+					await this.spread.done;
+					still();
+					this.read();
+					tell('Saving the run…');
+				}
+				// And what the shapes hold in the run kept, where the picture is set against one.
+				if (this.kept && this.waiting) {
+					tell('Reading the run kept…');
+					await this.kept.run.ready(this.kept.indices);
+					still();
+					this.read();
+					tell('Saving the run…');
+				}
+				// And the map under the plan, in every picture of it.
+				await this.mapMade();
+				still();
 				const w = Math.max(1, this.wrap.clientWidth);
 				const h = Math.max(1, this.wrap.clientHeight) + 20;
 				const scale = 4 * w * h <= MOVING_DOTS ? 2 : 1;
@@ -1076,6 +1791,8 @@ export class SceneView {
 		clearTimeout(this.settling);
 		if (this.raf) cancelAnimationFrame(this.raf);
 		this.raf = 0;
+		// A map still being made draws nothing once it is.
+		this.mapWaits = null;
 		this.observer?.disconnect();
 		if (this.space) {
 			renderer()?.waiting.delete(this.again);

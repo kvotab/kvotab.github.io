@@ -1206,7 +1206,12 @@ test('the run is saved from the picture’s own menu, after the picture: three k
 	// One menu, in two groups: the picture, then the run.
 	assert(/\{ heading: 'The picture' \},[\s\S]*\{ separator: true \},\s*\{ heading: 'The run' \},\s*\.\.\.Object\.entries\(RUN_KINDS\)/.test(view));
 	// The run's kinds are there before a run, and not to be chosen, with why.
-	assert(view.includes("disabled: !run,") && view.includes("hint: run ? '' : why,") && view.includes("'after a run'"));
+	// A moving picture is of the time on show: not to be chosen for a picture that stands still.
+	assert(view.includes("disabled: !run || !moves || !ran,") && view.includes("if (!run) hint = why;")
+		&& view.includes("else if (!moves) hint = 'of a picture at the time on show';")
+		&& view.includes("else if (!ran) hint = this.kept ? 'of the run, not of a difference' : 'of the run, not of its spread';")
+		&& view.includes("'after a run'") && view.includes("const moves = kind !== 'gif' || !this.still();")
+		&& view.includes("const ran = kind === 'gif' || (!this.spreadOf() && !this.kept);"));
 	// While it is saved nothing of the picture is reached, and the picture on screen keeps its own time.
 	assert(/busy\(on\) \{\s*for \(const part of \[this\.wrap, \.\.\.this\.bar\.querySelectorAll\('\.holdings-row'\)\]\) part\.inert = on;/.test(view));
 	// Not by moving the time on show, which may be a whole page's: the picture to keep has a time of its own.

@@ -15,6 +15,12 @@
  * on its sides, on a grid that follows the zoom; and its place and its size
  * are boxes on the right, for the numbers a drawing was made from.
  *
+ * **Drawn over a map.** A scene may have a map under its plan -- a site map,
+ * a drawing -- placed by its edges in metres (./scenemap.js): drawn under
+ * the plan here, to draw the shapes over, and under every plan of the scene
+ * an app shows. A shape drawn hollow is its outline alone, so the map is
+ * seen through it.
+ *
  * **Looked at in three dimensions.** The fourth view is the scene as solids
  * (./scenespace.js), turned by dragging it: for seeing that what was drawn
  * stands where it should, and for choosing a shape on it. Nothing is drawn or
@@ -48,6 +54,7 @@ import {
 	SpacePicture, lookAt, lookText, pressOf, draggedLook, wheeledLook, keyedLook, spaceTrouble, NO_SPACE,
 } from './scenespace.js';
 import { renderer } from './scene3d.js';
+import { mapPicture, mapFromFile, mapBoxIn, sizeText } from './scenemap.js';
 
 /** What an empty scene is drawn on: twenty metres by fifteen about the origin. */
 const EMPTY_FRAME = [-10, -7.5, 10, 7.5];
@@ -421,18 +428,33 @@ function span([from, to]) {
 	return `${short(from)} to ${short(to)}`;
 }
 
-/** The frame the view is fitted to: the scene with room round it to draw in. */
+/**
+ * The frame a view of a scene is fitted to, `[left, bottom, right, top]` in
+ * metres: its shapes with room round them to draw in -- on the plan, the map
+ * under them as well, which is what the shapes are drawn over -- or null
+ * where there is nothing to fit.
+ *
+ * @param {object[]} shapes
+ * @param {string} view  'plan', 'front' or 'side'
+ * @param {{box: number[]}|null|undefined} map  the scene's map, if it has one
+ */
+export function fittedFrame(shapes, view, map) {
+	let f = frameOf(shapes, view);
+	const box = view === 'plan' ? map?.box : null;
+	if (box) f = f ? [Math.min(f[0], box[0]), Math.min(f[1], box[1]), Math.max(f[2], box[2]), Math.max(f[3], box[3])] : [...box];
+	if (!f) return null;
+	const w = (f[2] - f[0]) || 1;
+	const h = (f[3] - f[1]) || 1;
+	const cx = (f[0] + f[2]) / 2;
+	const cy = (f[1] + f[3]) / 2;
+	// Less room round a map, which is the drawing's ground and goes to its edges.
+	const half = box ? 0.53 : 0.65;
+	return [cx - w * half, cy - h * half, cx + w * half, cy + h * half];
+}
+
+/** The view fitted to the scene (`fittedFrame`), unzoomed and unmoved. */
 function fitFrame() {
-	const f = frameOf(live.scene.shapes, st.view);
-	if (!f) {
-		st.frame = [...EMPTY_FRAME];
-	} else {
-		const w = (f[2] - f[0]) || 1;
-		const h = (f[3] - f[1]) || 1;
-		const cx = (f[0] + f[2]) / 2;
-		const cy = (f[1] + f[3]) / 2;
-		st.frame = [cx - w * 0.65, cy - h * 0.65, cx + w * 0.65, cy + h * 0.65];
-	}
+	st.frame = fittedFrame(live.scene.shapes, st.view, live.scene.map) ?? [...EMPTY_FRAME];
 	st.zoom = 1;
 	st.pan = [0, 0];
 	st.frameFor = `${st.scene}|${st.view}`;
@@ -472,22 +494,47 @@ function paint() {
 	L.items = items;
 	const look = (shape) => {
 		const name = pictureLabel(shape);
-		if (L.problems.has(shape.id)) return { fill: c.surface, dashed: true, edge: c.danger, ink: c.danger, dim: c.faint, name, value: '' };
+		// One drawn hollow is a band round its outline: the map under it is seen.
+		const hollow = !!shape.hollow;
+		const as = hollow ? { hollow } : {};
+		if (L.problems.has(shape.id)) return { fill: c.surface, dashed: true, edge: c.danger, ...as, ink: c.danger, dim: c.faint, name, value: '' };
 		if (!shape.series?.length) {
 			const colour = c.shapes[shape.colour];
+			if (hollow) return { fill: colour ?? c.muted, hollow, ink: c.muted, dim: c.faint, name, value: '' };
 			return { fill: washOf(colour ?? c.faint, c.surface, colour ? 0.34 : 0.16), ink: c.muted, dim: c.faint, name, value: '' };
 		}
-		return { fill: washOf(c.select, c.surface, 0.24), ink: c.text, dim: c.muted, name, value: '' };
+		return { fill: washOf(c.select, c.surface, hollow ? 0.5 : 0.24), ...as, ink: c.text, dim: c.muted, name, value: '' };
 	};
 	// The words are left off a large scene while it is being dragged: placing
 	// them is most of what a frame of one costs.
 	const quick = !!L.gesture && shapes.length > 300;
 	const places = quick ? null : placeLabels(ctx, items, port, (s) => ({ name: pictureLabel(s), valued: false }), c.font);
+	const map = st.view === 'plan' ? mapNow(c) : null;
 	paintScene(ctx, w, h, {
 		items, port, colours: c, look, places, selected: st.selected, bar: true, view: st.view, key: null,
 		grid: niceBelow(60 / port.s),
+		map: map ? { image: map.image, box: L.scene.map.box, room: [0, 0, w, h - 26] } : null,
 	});
 	paintOverlay(ctx, port, c);
+}
+
+/**
+ * The scene's map, made to be drawn on the drawing's ground, or null: none,
+ * or not made yet -- the drawing is painted again when it is.
+ */
+function mapNow(c) {
+	const L = live;
+	const pic = mapPicture(L.scene.map, c.surface);
+	if (!pic || pic.image) return pic?.image ? pic : null;
+	if (!pic.error && L.mapWaits !== pic) {
+		L.mapWaits = pic;
+		pic.ready.then(() => {
+			if (L !== live || L.mapWaits !== pic) return;
+			L.mapWaits = null;
+			paintSoon();
+		});
+	}
+	return null;
 }
 
 /**
@@ -1223,6 +1270,8 @@ function shapeSettings(shape) {
 		out.push(kit.row('Colour', kit.choice('shape-colour', [['', 'plain'], ...sc.SCENE_COLOURS.map((c) => [c, c])],
 			shape.colour ?? '', (v) => set({ colour: v }, 'colour a shape'))));
 	}
+	out.push(kit.row('Drawn', kit.choice('shape-hollow', DRAWN, shape.hollow ? 'hollow' : '',
+		(v) => set({ hollow: v === 'hollow' }, 'draw a shape hollow')), kit.info('scene-map')));
 
 	out.push(...rowSetup(shape));
 	out.push(el('div', { className: 'appd-actions' },
@@ -1292,10 +1341,19 @@ function rowSetup(shape) {
 function manySettings(chosen) {
 	const { kit } = live;
 	const showing = chosen.filter((s) => s.series?.length).length;
+	const hollow = chosen.filter((s) => s.hollow).length;
+	const drawn = hollow === chosen.length ? 'hollow' : (hollow ? 'some' : '');
 	return [
 		kit.heading(`${chosen.length} shapes`, 'scene-shape'),
 		el('p', { className: 'hint appd-note' },
 			`${showing} of them show${showing === 1 ? 's' : ''} something. Drag one to move them all; the arrow keys move them a step.`),
+		kit.row('Drawn', kit.choice('shape-hollow', drawn === 'some' ? [...DRAWN, ['some', 'some of each']] : DRAWN, drawn, (v) => {
+			if (v === 'some') return;
+			const ids = chosen.map((s) => s.id);
+			change(v === 'hollow' ? 'draw shapes hollow' : 'fill shapes', (raw, name) => {
+				for (const id of ids) sc.updateSceneShape(raw, name, id, { hollow: v === 'hollow' });
+			});
+		}), kit.info('scene-map')),
 		el('div', { className: 'appd-actions' },
 			kit.formButton('Duplicate', 'shape-duplicate', () => duplicateSelected()),
 			kit.formButton('Delete', 'shape-delete', () => removeSelected(), { danger: true })),
@@ -1330,6 +1388,91 @@ function sceneSettings() {
 		kit.formButton('Delete the scene', 'scene-delete', () => change('delete a scene', (raw, name) => {
 			sc.removeScene(raw, name);
 			kit.closed();
+		}), { danger: true })));
+	out.push(...mapSettings());
+	return out;
+}
+
+/** How a shape is drawn on a flat picture: its face filled, or its outline alone. */
+const DRAWN = [['', 'filled'], ['hollow', 'as its outline']];
+
+/** How pale a map is drawn, as offered: from as it is to very pale. */
+const PALES = [[0, 'as it is'], [0.25, 'a little pale'], [0.5, 'pale'], [0.75, 'very pale']];
+
+/**
+ * Where a map is put when it is first put under the scene: across what the
+ * plan shows, or where it is not up, the plan of the shapes.
+ */
+function planFrame() {
+	const { port, canvas } = live;
+	if (st.view === 'plan' && port && canvas?.clientWidth) {
+		return [port.X(0), port.Y(canvas.clientHeight - 26), port.X(canvas.clientWidth), port.Y(0)];
+	}
+	return frameOf(live.scene.shapes, 'plan') ?? [...EMPTY_FRAME];
+}
+
+/**
+ * The map under the plan: put there from a picture, placed by its edges,
+ * paled and greyed, replaced, or taken away.
+ */
+function mapSettings() {
+	const { kit, scene } = live;
+	const map = scene.map;
+	const out = [el('div', { className: 'appd-sub' }, 'Map under the plan', kit.info('scene-map'))];
+	const file = el('input', {
+		type: 'file', accept: sc.MAP_TYPES.join(','), className: 'scene-map-file', hidden: true,
+	});
+	file.addEventListener('change', async () => {
+		const chosen = file.files?.[0];
+		file.value = '';
+		if (!chosen) return;
+		let made;
+		try {
+			made = await mapFromFile(chosen);
+		} catch (err) {
+			kit.flash(err.message, 'warn');
+			return;
+		}
+		if (!live) return;
+		const had = !!live.scene.map;
+		const box = had ? null : mapBoxIn(planFrame(), made.width, made.height);
+		change(had ? 'replace the map' : 'put a map under a scene', (raw, name) => {
+			sc.setSceneMap(raw, name, had ? { src: made.src } : { src: made.src, box, pale: 0.5 });
+			st.frame = null;
+		});
+		if (made.note) kit.flash(`The map was ${made.note}.`, 'info');
+	});
+	if (!map) {
+		out.push(el('p', { className: 'hint appd-note' }, 'A site map or a drawing under the plan, to draw the shapes over: a PNG, a JPEG or a WebP picture.'));
+		out.push(el('div', { className: 'appd-actions' }, kit.formButton('Put a map under the plan…', 'scene-map-add', () => file.click()), file));
+		return out;
+	}
+	// Each edge changed alone, the other three as the model holds them.
+	const edge = (i) => kit.lengthBox(`scene-map-${i}`, map.box[i], (v) => {
+		if (v == null) { kit.redraw(); return; }
+		const box = [...map.box];
+		box[i] = v;
+		change('place the map', (raw, name) => {
+			sc.setSceneMap(raw, name, { box });
+			st.frame = null;
+		});
+	});
+	out.push(el('div', { className: 'appd-sub' }, 'Its edges, in metres'));
+	out.push(cells(['West', edge(0)], ['East', edge(2)]));
+	out.push(cells(['South', edge(1)], ['North', edge(3)]));
+	const pale = map.pale ?? 0;
+	const pales = PALES.some(([v]) => v === pale) ? PALES : [...PALES, [pale, String(pale)]].sort((a, b) => a[0] - b[0]);
+	out.push(kit.row('Drawn', kit.choice('scene-map-pale', pales.map(([v, label]) => [String(v), label]), String(pale),
+		(v) => change('pale the map', (raw, name) => sc.setSceneMap(raw, name, { pale: Number(v) })))));
+	out.push(kit.row('Colours', kit.choice('scene-map-grey', [['', 'its own'], ['grey', 'greys']], map.grey ? 'grey' : '',
+		(v) => change(v ? 'draw the map in greys' : 'draw the map in its colours', (raw, name) => sc.setSceneMap(raw, name, { grey: v === 'grey' })))));
+	out.push(el('p', { className: 'hint appd-note' },
+		`${sizeText(map.src)} in the model file. Under the plan here and in the app’s pictures of the plan; not in the views from the south and the east, nor in three dimensions.`));
+	out.push(el('div', { className: 'appd-actions' },
+		kit.formButton('Replace…', 'scene-map-replace', () => file.click()), file,
+		kit.formButton('Take the map away', 'scene-map-remove', () => change('take the map away', (raw, name) => {
+			sc.setSceneMap(raw, name, null);
+			st.frame = null;
 		}), { danger: true })));
 	return out;
 }

@@ -244,7 +244,7 @@ MOVING = """(async () => {
 
 NUCLIDES = ['I-129', 'Cl-36', 'Tc-99', 'Se-79']
 SHAPES = ['Geosphere', 'Repository', 'Soil', 'Well']
-COLUMNS = ['name', 'form', 'x', 'y', 'z', 'dx', 'dy', 'dz', 'radius', 'inner', 'height', 'axis', 'turn', 'points', 'colour', 'shows']
+COLUMNS = ['name', 'form', 'x', 'y', 'z', 'dx', 'dy', 'dz', 'radius', 'inner', 'height', 'axis', 'turn', 'points', 'colour', 'hollow', 'shows']
 
 
 def rgb(hex_colour):

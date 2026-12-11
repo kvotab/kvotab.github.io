@@ -402,7 +402,7 @@ async def main():
             types = [t for t, _ in e['palette']]
             check(['time', 'Time slider'] in e['palette'] and types.index('time') < types.index('chart') and types.index('time') > types.index('slider'),
                   'the list of parts has the Time slider at %s' % e['palette'])
-            check(e['pages'][-1] == THROUGH, 'the example’s pages are %s' % e['pages'])
+            check(THROUGH in e['pages'], 'the example’s pages are %s' % e['pages'])
             await click(DESIGNER_PAGE % json.dumps(THROUGH))
             e = await editor()
             s = await shown('#panel-app')

@@ -32,7 +32,9 @@ import { Project } from '../domain/project.js';
 import {
 	runProbabilistic, runRealization, designFor, valueSet, quantiles, meanOf, medianSpread, timeMajor,
 } from '../sim/probabilistic.js';
-import { percentilesFor } from '../sim/spread.js';
+import {
+	percentilesFor, addSeries, overVolume, sampleStatistic, SPREAD_MOST, SPREAD_BATCH,
+} from '../sim/spread.js';
 import { runPool, workersFor } from './prob-pool.js';
 import { ranked, overTime, regressionMeasures, firstOrderIndex } from '../domain/sensitivity.js';
 import { categoriesOf, classify, includeMask, statisticOf } from '../domain/categories.js';
@@ -1868,6 +1870,61 @@ self.onmessage = async (ev) => {
 				}, [column.buffer]);
 			} catch (e) {
 				sampleFailed('prob-summary', msg, e, held);
+			}
+		});
+		return;
+	}
+
+	// What a Scene part colours its shapes by when it is drawn by the spread
+	// (../ui/sceneview.js): each shape's series added up in every realisation,
+	// over its volume for a picture of concentrations, and one statistic of
+	// that sum at each time -- the mean, a percentile, or the chance of being
+	// over a limit -- over the realisations the categories keep, as the bands
+	// are. A shape is its own sum first and a statistic after: the median of a
+	// shape is not the sum of its series' medians. Answered under the page's
+	// `key` whatever happens, ok or not, as a reading is (`readingOf` in
+	// ../ui/app.js).
+	if (msg.type === 'scene-spread') {
+		await inTurn(async () => {
+			const refuse = (message) => self.postMessage({ type: 'scene-spread', id: msg.id, key: msg.key, ok: false, message });
+			const gone = 'The realisations are no longer held: sample the spread again.';
+			if (!lastProb || lastProb.id !== msg.id) {
+				refuse(gone);
+				return;
+			}
+			const held = lastProb;
+			try {
+				const { result, mask } = held;
+				const times = result.t.length;
+				const n = result.iterations;
+				const shapes = (msg.shapes ?? []).map((s) => ({ ...s, ks: (s.ks ?? []).filter((k) => result.outputs[k]) }));
+				const reads = shapes.reduce((sum, s) => sum + s.ks.length, 0) * n * times;
+				if (reads > SPREAD_MOST) {
+					throw new Error(`The spread on these shapes reads ${reads.toLocaleString('en')} numbers, more than `
+						+ `${SPREAD_MOST.toLocaleString('en')}: choose one nuclide rather than all of them, or sample fewer realisations.`);
+				}
+				const values = [];
+				for (const shape of shapes) {
+					if (!shape.ks.length) continue;
+					const sum = new Float64Array(n * times);
+					for (let at = 0; at < shape.ks.length; at += SPREAD_BATCH) {
+						const batch = shape.ks.slice(at, at + SPREAD_BATCH);
+						const got = await held.sample.series(batch);
+						if (lastProb !== held) {
+							refuse(gone);
+							return;
+						}
+						got.forEach((v, j) => addSeries(sum, v, n, times, strideOf(result, batch[j])));
+					}
+					overVolume(sum, shape.volume ?? null);
+					values.push([shape.id, sampleStatistic(sum, times, n, msg, mask)]);
+				}
+				// Handed over, not copied: a curve a shape.
+				self.postMessage({ type: 'scene-spread', id: msg.id, key: msg.key, ok: true, spread: { values } },
+					values.map(([, v]) => v.buffer));
+			} catch (e) {
+				if (e?.gone && lastProb === held) lastProb = null;
+				refuse(e?.gone ? gone : (e?.message ?? String(e)));
 			}
 		});
 		return;

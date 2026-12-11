@@ -44,7 +44,7 @@ import * as ai from '../domain/appinputs.js';
 import * as sc from '../domain/scenes.js';
 import { VIEWS as SCENE_VIEWS, reachOf } from '../domain/scenegeom.js';
 import { HOME as SCENE_HOME } from '../domain/scenecamera.js';
-import { ALL_NUCLIDES, sceneNuclides } from '../domain/scenevalues.js';
+import { ALL_NUCLIDES, sceneNuclides, scenePicks, sceneUnit } from '../domain/scenevalues.js';
 import { findBlock, effectiveDims } from '../domain/edit.js';
 
 /** A row's height and the gap between cells, in pixels: css/app.css says the same. */
@@ -1242,8 +1242,8 @@ function heading(text, key) {
 	return el('div', { className: 'appd-props-head' }, el('b', {}, text), el('span', { className: 'spacer' }), key ? info(key) : null);
 }
 
-const BUTTON_ACTIONS = [['run', 'Run the model'], ['sample', 'Run the spread'], ['reset', 'Put the controls back']];
-const BUTTON_PLACEHOLDER = { run: 'Run', sample: 'Run the spread', reset: 'Reset' };
+const BUTTON_ACTIONS = [['run', 'Run the model'], ['sample', 'Run the spread'], ['reset', 'Put the controls back'], ['keep', 'Keep this run']];
+const BUTTON_PLACEHOLDER = { run: 'Run', sample: 'Run the spread', reset: 'Reset', keep: 'Keep this run' };
 
 function partSettings(app, c, found) {
 	const spec = apps.COMPONENTS[c.type];
@@ -1626,10 +1626,42 @@ function scenePartRows(c) {
 
 	out.push(row('Colours', choice('per', [['amount', 'what each shape holds'], ['volume', 'that per m³ of the shape']], c.per,
 		(v) => patch(c, { per: v })), info('scene-colours')));
+	// Of the run, or of the app's sample: a statistic of what each shape holds in each realisation.
+	out.push(row('Of', choice('curve', [...Object.entries(apps.CURVES), ['over', 'The chance of being over a limit']], c.curve,
+		(v) => patch(c, { curve: v })), info('scene-spread')));
+	const outputs = hooks.outputs();
+	if (c.curve === 'over') {
+		// In the unit the colours would be in: what the shapes hold, over their volume or not.
+		const picks = scene && outputs ? scenePicks(outputs, scene.shapes, c.nuclide || null) : null;
+		const own = picks ? sceneUnit(outputs, picks) : null;
+		const said = own == null ? 'in the unit of the colours' : (c.per === 'volume' ? `${own || '1'}/m³` : (own || 'no unit'));
+		out.push(row('Limit', numberBox('limit', c.limit, (v) => patch(c, { limit: v }), { placeholder: said })));
+	}
+	if (c.curve !== 'run') out.push(el('p', { className: 'hint appd-note' }, spreadNote(apps.readApp(raw))));
+	// Or of how the run differs from a run kept beside it.
+	out.push(row('Against', choice('against', [['none', 'nothing: the run as it is'], ['kept', 'a run kept: the difference from it']], c.against,
+		(v) => patch(c, { against: v })), info('scene-against')));
+	if (c.against === 'kept') out.push(el('p', { className: 'hint appd-note' }, againstNote(apps.readApp(raw), c)));
+	const unit = raw?.simulation?.time_unit ?? 'year';
+	out.push(row('When', choice('shows', [['time', 'at the time on show'], ['times', 'at several times, side by side'],
+		['peak', 'at the peak over the run'], ['peak_time', 'the time of the peak']], c.shows,
+	(v) => patch(c, { shows: v })), info('scene-when')));
+	if (c.shows === 'times') {
+		out.push(row('Times', textBox('times', (c.times ?? []).join(', '), (text) => {
+			const times = text.split(/[,;\s]+/).filter(Boolean).map(Number).filter(Number.isFinite);
+			patch(c, { times }, 'choose the times of a scene');
+		}, { placeholder: `up to ${apps.MAX_SCENE_TIMES} (${unit})` })));
+	}
 	out.push(row('Scale', choice('scale', PICTURE_SCALES.map((s) => [s.id, s.label]), c.scale, (v) => patch(c, { scale: v }))));
 	out.push(row('Arrows', choice('arrows', [['none', 'none'], ['net', 'the net flux between shapes'], ['each', 'one each way']], c.arrows,
 		(v) => patch(c, { arrows: v })), info('scene-arrows')));
-	const outputs = hooks.outputs();
+	if (c.arrows !== 'none' && c.curve !== 'run') {
+		out.push(el('p', { className: 'hint appd-note' }, 'A picture of the spread draws no arrows: what moves is of the run, not of the realisations.'));
+	} else if (c.arrows !== 'none' && c.against === 'kept') {
+		out.push(el('p', { className: 'hint appd-note' }, 'A picture set against a run kept draws no arrows: what moves is of one run.'));
+	} else if (c.arrows !== 'none' && c.shows === 'peak_time') {
+		out.push(el('p', { className: 'hint appd-note' }, 'A picture of when the peaks fall draws no arrows: there is no one time to draw them at.'));
+	}
 	const nuclides = scene && outputs ? sceneNuclides(outputs, scene.shapes) : [];
 	if (nuclides.length > 1 || c.nuclide) {
 		const opts = [['', 'the first'], ...nuclides.map((n) => [n, n])];
@@ -1638,11 +1670,15 @@ function scenePartRows(c) {
 		out.push(row('Opens on', choice('nuclide', opts, c.nuclide, (v) => patch(c, { nuclide: v }))));
 	}
 	// Where its page has a Time slider the picture is at the page's time, and this says nothing.
-	if (apps.timeParts(currentPage(apps.readApp(raw)).components).length) {
+	// One that stands still -- of peaks, or of several times -- has no time on show.
+	const timed = apps.timeParts(currentPage(apps.readApp(raw)).components).length > 0;
+	if (c.shows !== 'time') {
+		if (timed) out.push(el('p', { className: 'hint appd-note' }, 'It stands still: the page’s Time slider does not move it.'));
+	} else if (timed) {
 		out.push(el('p', { className: 'hint appd-note' }, 'Shown at the time on the page’s Time slider.'));
 	} else {
 		out.push(row('Opens at', lengthBox('at', c.at, (v) => patch(c, { at: v }),
-			{ placeholder: `the first time (${raw?.simulation?.time_unit ?? 'year'})` })));
+			{ placeholder: `the first time (${unit})` })));
 	}
 	out.push(el('div', { className: 'appd-actions' },
 		tick('labels', c.labels, (v) => patch(c, { labels: v }), 'Names and numbers on the shapes'),
@@ -1752,6 +1788,20 @@ function spreadNote(app) {
 }
 
 /**
+ * What a Scene part set against a run kept says under its settings: that it
+ * is of the run, where it is of a spread; and how a run comes to be kept --
+ * by a button of the app, or by the editor's own.
+ */
+function againstNote(app, c) {
+	if (c.curve !== 'run') return 'A difference is of two runs, not of a spread: have it show the run.';
+	const keeps = !!app && apps.allComponents(app).some(({ component: b }) => b.type === 'button' && b.action === 'keep');
+	return keeps
+		? 'Red where the run on show holds more than the run kept, blue where less. A button of the app keeps the run: Keep this run.'
+		: 'Red where the run on show holds more than the run kept, blue where less. No button of the app keeps a run: add one that '
+			+ 'does, Keep this run, or keep one in the editor with Run beside → Keep this run.';
+}
+
+/**
  * What follows a page's Time slider, in a sentence: the parts that read the
  * time on show, and the ones that mark it or stand at it of themselves.
  */
@@ -1760,6 +1810,8 @@ function timeNote(parts) {
 	const walk = (list) => {
 		for (const c of list ?? []) {
 			if (c.statistic === 'now' && (c.type === 'value' || c.type === 'gauge' || c.type === 'bars')) count.reads += 1;
+			// A scene of peaks, or of several times side by side, stands still.
+			else if (c.type === 'scene' && c.shows !== 'time') continue;
 			else if (c.type in count) count[c.type] += 1;
 			for (const inner of apps.slotsOf(c)) walk(inner);
 		}

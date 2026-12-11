@@ -282,8 +282,8 @@ test('the clock plays a run in at most so many steps, from the first where it is
 test('the bundled example has a page that follows one time: a slider, and each kind of part that follows it', () => {
 	const raw = JSON.parse(src('../examples/biosphere.json'));
 	const app = apps.readApp(raw);
-	const page = app.pages.find((p) => apps.timeParts(p.components).length);
-	assert(page && page.name === 'Through time' && app.pages.indexOf(page) === app.pages.length - 1, page?.name);
+	const page = app.pages.find((p) => p.name === 'Through time');
+	assert(page && apps.timeParts(page.components).length === 1, page?.name);
 	const types = page.components.map((c) => c.type);
 	for (const type of ['time', 'chart', 'bars', 'value', 'table', 'scene']) assert(types.includes(type), `${type} is not on the page`);
 	const reads = page.components.filter((c) => c.statistic === 'now').map((c) => c.type).sort();
@@ -294,8 +294,11 @@ test('the bundled example has a page that follows one time: a slider, and each k
 	const at = page.components.find((c) => c.type === 'time').at;
 	assert(at > raw.simulation.start_time && at < raw.simulation.end_time, String(at));
 	for (const c of page.components) assert(ai.componentProblem(raw, c, null) === null, `${c.id}: ${ai.componentProblem(raw, c, null)}`);
-	// The other pages have no Time slider, and nothing on them reads one.
-	for (const p of app.pages.filter((x) => x !== page)) {
+	// And the page of the spread, whose three pictures are compared at one
+	// time. The other pages have no Time slider, and nothing on them reads one.
+	const timed = app.pages.filter((p) => apps.timeParts(p.components).length).map((p) => p.name);
+	assert(json(timed) === '["Through time","The spread"]', json(timed));
+	for (const p of app.pages.filter((x) => !timed.includes(x.name))) {
 		assert(!apps.allComponents({ pages: [p] }).some(({ component: c }) => c.statistic === 'now' || c.type === 'time'), p.name);
 	}
 });
@@ -353,8 +356,10 @@ test('a chart marks a time and tells of a click, and a scene on a page with a cl
 	const view = src('../src/ui/sceneview.js');
 	assert(/get k\(\) \{\s+if \(this\.frameK != null\) return this\.frameK;\s+const clock = this\.cfg\?\.clock;\s+if \(clock && clock\.k >= 0 && clock\.k < this\.times\) return clock\.k;\s+return this\.state\.k \?\? 0;/.test(view));
 	// Its own play button and slider are put away, and nothing of the picture reads the strip's own place.
-	assert(/const timed = !!cfg\?\.clock;\s+for \(const part of \[this\.play, this\.range\]\) \{\s+part\.disabled = !ready \|\| this\.times < 2;\s+part\.hidden = timed;/.test(view));
-	assert((view.match(/\[this\.k\]/g) ?? []).length === 3 && /const k = this\.k;/.test(view) && !/\[state\.k\]|\[this\.state\.k\]/.test(view), 'a part of the picture reads the strip’s own time');
+	// So are they on a picture that stands still -- of peaks, or of several times -- which has no time to move.
+	assert(/const timed = !!cfg\?\.clock \|\| this\.still\(\);\s+for \(const part of \[this\.play, this\.range\]\) \{\s+part\.disabled = !ready \|\| this\.times < 2;\s+part\.hidden = timed;/.test(view));
+	assert((view.match(/\[this\.k\]/g) ?? []).length === 1 && /const k = this\.k;/.test(view) && /numberOf\(id, k = this\.k\) \{/.test(view)
+		&& !/\[state\.k\]|\[this\.state\.k\]/.test(view), 'a part of the picture reads the strip’s own time');
 	assert(/tick\(\) \{\s+if \(!this\.cfg\) return;\s+this\.sync\(\);\s+this\.draw\(\);/.test(view));
 	// A run being saved stops the page playing.
 	assert(/if \(cfg\.clock\?\.playing\) cfg\.clock\.play\(false\);/.test(view));

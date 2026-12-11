@@ -4559,8 +4559,21 @@ class Model:
         _scenes.remove_scene(self._raw, name)
 
     def duplicate_scene(self, name: str) -> str:
-        """Copies a scene, shapes and all, and returns the copy's name."""
+        """Copies a scene, shapes, map and all, and returns the copy's name."""
         return _scenes.duplicate_scene(self._raw, name)
+
+    def set_scene_map(self, scene: str, map: Optional[Dict[str, Any]]) -> bool:
+        """Puts a map under a scene's plan, or changes the one there; None takes it away.
+
+        ``src`` is the picture, a PNG, JPEG or WebP as a ``data:`` URL of at most 2 MB; ``box`` where
+        its edges are, ``[west, south, east, north]`` in metres; ``pale`` how far it is drawn towards
+        the ground, from 0 to 0.9; ``grey`` True to draw it in greys. A scene with no map yet needs
+        ``src`` and ``box``; after that any of the four changes alone. ::
+
+            m.set_scene_map('Landscape', {'src': png, 'box': [0, 0, 2000, 1500], 'pale': 0.5})
+            m.set_scene_map('Landscape', {'grey': True})
+        """
+        return _scenes.set_scene_map(self._raw, scene, map)
 
     def add_scene_shape(self, scene: str, form: str, **props: Any) -> str:
         """Adds a shape to a scene and returns its id.
@@ -4574,8 +4587,10 @@ class Model:
 
         ``series`` is what it shows, added up: ``[{'block': 'Waste', 'index':
         {'Package': 'p1'}}]``, each a block and optionally which of its
-        indices. ``name``, ``turn`` (degrees anticlockwise from above) and
-        ``colour`` (for a shape that shows nothing) are the rest. ::
+        indices. ``name``, ``turn`` (degrees anticlockwise from above),
+        ``colour`` (for a shape that shows nothing) and ``hollow`` (True to
+        draw it on a flat picture as its outline alone, the map under the plan
+        seen through it) are the rest. ::
 
             m.add_scene('Vault')
             m.add_scene_shape('Vault', 'box', at=[0, 0, -60], size=[20, 160, 12],

@@ -130,6 +130,26 @@ export function topOf(routes) {
 }
 
 /**
+ * The output time an arrow carries the most at, by size -- either way, for a
+ * net arrow -- the first where it carries that most twice: where a picture of
+ * peaks draws it. -1 for one that never carries anything that is a number.
+ */
+export function peakStep(series) {
+	let k = -1;
+	let most = 0;
+	const n = series?.length ?? 0;
+	for (let i = 0; i < n; i++) {
+		const v = Math.abs(series[i]);
+		if (!Number.isFinite(v)) continue;
+		if (k < 0 || v > most) {
+			most = v;
+			k = i;
+		}
+	}
+	return k;
+}
+
+/**
  * The width an arrow is drawn at for what it carries, on a scale: null for
  * one that carries nothing now, or no number, which is not drawn.
  */
@@ -662,7 +682,9 @@ export function arrowAt(drawn, x, y) {
  *
  * @param {object[]} routes  `arrowRoutes`
  * @param {Map<string, object|null>|null} lay  `placeRoutes`
- * @param {number} k  the output time, by its place among them
+ * @param {number|((route: object) => number)} k  the output time, by its
+ *   place among them; or the time of each arrow -- `peakStep` of what it
+ *   carries, on a picture of peaks
  * @param {object} scale  what the widths are on (`widthOf`)
  * @param {string|null} [marked]  the key of the one pointed at
  * @returns {Array<{key: string, route: object, value: number, width: number, line: number[][], outline: number[][], marked: boolean}>}
@@ -673,7 +695,10 @@ export function arrowsAt(routes, lay, k, scale, marked = null) {
 	for (const route of routes) {
 		const place = lay.get(route.key);
 		if (!place) continue;
-		const value = route.series[k];
+		// One time for every arrow, or a time of each arrow's own: its peak, on a picture of peaks.
+		const at = typeof k === 'function' ? k(route) : k;
+		if (!(at >= 0)) continue;
+		const value = route.series[at];
 		const width = widthOf(scale, value);
 		if (width == null) continue;
 		const line = arrowLine(place, width, value < 0);

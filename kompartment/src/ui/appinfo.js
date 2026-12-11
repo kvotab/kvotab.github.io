@@ -516,6 +516,30 @@ export function appTopic(key) {
 			}],
 			more: 'A row of shapes',
 		};
+		case 'scene-map': return {
+			kicker: KICKER,
+			title: 'A map under the plan',
+			lead: 'A site map, an air photo or a drawing laid under the plan of a scene, placed by its edges in '
+				+ 'the scene’s own metres: the shapes are drawn over what they stand for.',
+			sections: [{
+				list: [
+					'**Put a map under the plan…**, in the scene’s settings, takes a PNG, a JPEG or a WebP picture '
+					+ 'and lays it across what the plan shows, its proportions kept.',
+					'**Its edges** are where the picture’s sides lie, in metres east and north as the shapes are '
+					+ 'placed. Typed, they put a map whose corners are known where it belongs; the picture is '
+					+ 'stretched to them.',
+					'**Drawn** washes it towards the ground of the picture, so the colours of the shapes stand out '
+					+ 'over it, and **Colours** draws it in greys.',
+					'A shape **Drawn as its outline** is a band round its outline, its inside open to the map under '
+					+ 'it: a lake, a field, a landscape object. It is a solid in three dimensions.',
+					'A picture is kept in the model file, at most 2,048 pixels across and 2 MB: a larger one is '
+					+ 'made smaller when it is put in.',
+					'Only the plan has it, in the editor and in an app’s pictures of the plan, saved and moving '
+					+ 'ones too; not the views from the south and the east, nor **3D**.',
+				],
+			}],
+			more: 'A map under the plan',
+		};
 		case 'scene-view': return {
 			kicker: KICKER,
 			title: 'The view of a scene',
@@ -635,6 +659,88 @@ export function appTopic(key) {
 			}],
 			more: 'Arrows between the shapes',
 		};
+		case 'scene-when': return {
+			kicker: KICKER,
+			title: 'When a scene is drawn at',
+			lead: 'A picture that moves is read on a screen. One for a report stands still, and says in one picture '
+				+ 'what the run does.',
+			sections: [{
+				choices: [
+					['At the time on show', 'what each shape holds at the time on the slider, which is played or moved '
+						+ 'by hand.'],
+					['At several times, side by side', 'a picture for each of the **Times** named, nearest the run’s '
+						+ 'own output times, on the one scale and under one key.'],
+					['At the peak over the run', 'the most each shape holds at any time, each at its own: where the '
+						+ 'inventory gets highest, whenever that is. Arrows are drawn each at its own peak.'],
+					['The time of the peak', 'when each shape first holds its most, on a scale of times in a colour '
+						+ 'of its own, from the run’s first time to its last.'],
+				],
+			}, {
+				list: [
+					'The last three stand still: the slider leaves the strip, and the page’s Time slider does not '
+					+ 'move them. Pointing at a shape says its number, and when.',
+					'A logarithmic **Scale** lays the times of the peaks out by their logarithm too, from the first '
+					+ 'output time after nought.',
+					'**Save** keeps what is on show, as SVG, PNG or JPEG. A picture that moves is of the time on show '
+					+ 'only.',
+				],
+			}],
+			more: 'At several times, and at the peak',
+		};
+		case 'scene-spread': return {
+			kicker: KICKER,
+			title: 'A scene of the spread',
+			lead: 'Where the app samples its spread, a scene can be coloured by what each shape holds across the '
+				+ 'realisations rather than in the one run at the controls.',
+			sections: [{
+				choices: [
+					['The run at the controls', 'what each shape holds in the run, as without a sample.'],
+					['Mean, median or a percentile', 'of what a shape holds in each realisation: its series added '
+						+ 'up in each, then the statistic over them. The median of a shape is not its blocks’ '
+						+ 'medians added up.'],
+					['The chance of being over a limit', 'the share of the realisations in which the shape holds '
+						+ 'more than the **Limit**, in the unit of the colours, from 0% to 100%.'],
+				],
+			}, {
+				list: [
+					'It is drawn once the spread has been run at the controls as they stand: **Run the spread**, '
+					+ 'or the app samples it after every change, as its settings say.',
+					'With **When** at the peak, each shape is at the peak of its statistic: the most its median '
+					+ 'comes to, not the median of its peaks.',
+					'No arrows: what moves is of the run, not of the realisations.',
+					'**Save** keeps the picture and a moving picture of it. Files for ParaView and Tecplot are '
+					+ 'of the run.',
+				],
+			}],
+			more: 'Coloured by the spread',
+		};
+		case 'scene-against': return {
+			kicker: KICKER,
+			title: 'A scene set against a run kept',
+			lead: 'A scene can be coloured by how the run on show differs from a run kept beside it: what each '
+				+ 'shape holds in this run less what it holds in that one.',
+			sections: [{
+				choices: [
+					['Nothing', 'the run as it is.'],
+					['A run kept', 'red where this run holds more, blue where it holds less, grey where the two '
+						+ 'are the same, on a scale either side of nought. With **When** at the peak, the difference '
+						+ 'of the two peaks; at the time of the peak, how much later or sooner it comes.'],
+				],
+			}, {
+				list: [
+					'A run is kept by a button of the app whose action is **Keep this run**, or in the editor with '
+					+ '**Run beside → Keep this run**. Then change the controls: each run after is set against it.',
+					'With more than one kept, the strip under the picture chooses which. Until one is kept the '
+					+ 'picture is of the run, and says so.',
+					'A shape is set against the same series in the run kept, in the same unit: one the run kept has '
+					+ 'not got shows nothing, and is counted.',
+					'On a scale of decades, grey is everything nearer nought than its last decade, either way.',
+					'No arrows: what moves is of one run. **Save** keeps the picture and a moving picture of it; '
+					+ 'files for ParaView and Tecplot are of the run.',
+				],
+			}],
+			more: 'Set against a run kept',
+		};
 		case 'profile': return {
 			kicker: KICKER,
 			title: 'The chain a profile is along',
@@ -692,6 +798,6 @@ export function appTopic(key) {
 
 /** Every key a topic answers to, for the test that checks them. */
 export const APP_TOPICS = ['designer', 'target', 'series', 'statistic', 'app', 'page', 'spread', 'theme',
-	'scene', 'scene-editor', 'scene-shape', 'scene-place', 'scene-shows', 'scene-row', 'scene-view', 'scene-from', 'scene-cut',
-	'scene-colours', 'scene-arrows', 'profile', 'profile-view',
+	'scene', 'scene-editor', 'scene-shape', 'scene-place', 'scene-shows', 'scene-row', 'scene-map', 'scene-view', 'scene-from', 'scene-cut',
+	'scene-colours', 'scene-arrows', 'scene-when', 'scene-spread', 'scene-against', 'profile', 'profile-view',
 	...Object.keys(COMPONENTS).map((t) => `part:${t}`)];

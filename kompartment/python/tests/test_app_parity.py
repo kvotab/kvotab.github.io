@@ -739,6 +739,8 @@ def scene_edit(m: kp.Model, op: List[Any]) -> Any:
         if isinstance(how, dict) and set(how) <= {'count', 'step', 'along'} and 'count' in how and 'step' in how:
             return m.repeat_scene_shape(a[0], a[1], how['count'], how['step'], how.get('along', ''))
         return sc.repeat_scene_shape(m.raw, *a)
+    if fn == 'setSceneMap':
+        return m.set_scene_map(*a)
     raise AssertionError(f'no scene edit called {fn}')
 
 
@@ -993,6 +995,152 @@ class Scenes(unittest.TestCase):
         self.assertIn('at most 5000 shapes', js['error'])
         self.both(raw, ops + [['duplicateSceneShapes', 'Full', ['s7']]])
         self.both(raw, ops + [['repeatSceneShape', 'Full', 's1', {'count': 2, 'step': [0, 1, 0]}]])
+
+    def test_a_map_and_a_shape_drawn_as_its_outline_are_kept_as_the_application_keeps_them(self):
+        png = 'data:image/png;base64,iVBORw0KGgo' + 'A' * 40 + '=='
+        jpeg = 'data:image/jpeg;base64,/9j/' + 'Bc+/' * 8
+        far = [6400000, 1500000, 6402000.125, 1501500]
+        raw = example('landscape')
+        ops = [
+            ['addScene', 'Site'],
+            ['addSceneShape', 'Site', 'outline', {'points': [[0, 0], [40, 0], [40, 25]], 'hollow': True,
+                                                   'series': [{'block': 'Water', 'index': {'Object': 'Lake'}}]}],
+            ['addSceneShape', 'Site', 'box', {'hollow': False, 'colour': 'green'}],
+            ['updateSceneShape', 'Site', 's2', {'hollow': True}],
+            ['reformSceneShape', 'Site', 's2', 'ring'],
+            ['setSceneMap', 'Site', {'src': png, 'box': [-120.5, -80, 130, 95.25], 'pale': 0.5}],
+            ['setSceneMap', 'Site', {'grey': True}],
+            ['setSceneMap', 'Site', {'pale': 0.9, 'box': far}],
+            ['duplicateScene', 'Site'],
+            ['setSceneMap', 'Site', {'src': jpeg, 'pale': 0, 'grey': False}],
+            ['setSceneMap', 'Site', {}],
+            ['setSceneMap', 'Site copy', None],
+            ['setSceneMap', 'Site copy', None],
+            ['updateSceneShape', 'Site', 's1', {'hollow': False}],
+            ['duplicateSceneShapes', 'Site', ['s2'], [5, 0, 0]],
+        ]
+        m, js = self.both(raw, ops)
+        named = {s['name']: s for s in m.scenes}
+        # Drawn as it is and in its own colours, a map writes neither.
+        self.assertEqual(named['Site']['map'], {'src': jpeg, 'box': far})
+        self.assertNotIn('map', named['Site copy'])
+        self.assertEqual([(s['form'], s.get('hollow')) for s in named['Site']['shapes']],
+                         [('outline', None), ('ring', True), ('ring', True)])
+        # The copy took the map as it was, and every step of the way is the application's.
+        m, js = self.both(raw, ops[:9])
+        self.assertEqual({s['name']: s for s in m.scenes}['Site copy']['map'],
+                         {'src': png, 'box': far, 'pale': 0.9, 'grey': True})
+        for upto in (2, 5, 6, 7, 10, 12):
+            with self.subTest(upto=upto):
+                self.both(raw, ops[:upto])
+        # What an edit answers: whether the scene has a map after it.
+        m = kp.Model(example('landscape'))
+        m.add_scene('Mapped')
+        self.assertIs(m.set_scene_map('Mapped', {'src': png, 'box': [0, 0, 1, 1]}), True)
+        self.assertIs(m.set_scene_map('Mapped', {'pale': 0.25}), True)
+        self.assertIs(m.set_scene_map('Mapped', None), False)
+
+    def test_a_map_is_refused_in_the_application_s_words(self):
+        from kompartment import scenes as sc
+        png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=='
+        head = 'data:image/png;base64,'
+        longest = head + 'A' * (sc.MAP_MOST - len(head))
+        base = [['addScene', 'V'], ['addSceneShape', 'V', 'box'], ['addScene', 'W'],
+                ['setSceneMap', 'W', {'src': png, 'box': [0, 0, 10, 10]}]]
+        refusals = [
+            ['setSceneMap', 'V', 'a map'], ['setSceneMap', 'V', [png, [0, 0, 1, 1]]], ['setSceneMap', 'V', 5],
+            ['setSceneMap', 'V', True], ['setSceneMap', 'V', {'src': png, 'box': [0, 0, 1, 1], 'opacity': 0.5}],
+            ['setSceneMap', 'V', {'url': png}], ['setSceneMap', 'V', {'b': 1, '1': 2}],
+            ['setSceneMap', 'V', {'src': png}], ['setSceneMap', 'V', {'box': [0, 0, 1, 1]}], ['setSceneMap', 'V', {}],
+            ['setSceneMap', 'V', {'pale': 0.5}], ['setSceneMap', 'Nope', {'src': png, 'box': [0, 0, 1, 1]}],
+            ['setSceneMap', 'Nope', None], ['setSceneMap', 5, None], ['setSceneMap', 'Nope', {'pale': 5}],
+            ['setSceneMap', 'W', {'src': 'data:image/svg+xml;base64,PHN2Zz4='}],
+            ['setSceneMap', 'W', {'src': 'data:image/gif;base64,R0lGODlh'}],
+            ['setSceneMap', 'W', {'src': 'https://example.org/map.png'}], ['setSceneMap', 'W', {'src': png + '\n'}],
+            ['setSceneMap', 'W', {'src': png + '='}], ['setSceneMap', 'W', {'src': head}],
+            ['setSceneMap', 'W', {'src': longest + 'A'}], ['setSceneMap', 'W', {'src': 'data:image/PNG;base64,AAAA'}],
+            ['setSceneMap', 'W', {'src': head + 'AA AA'}], ['setSceneMap', 'W', {'src': head + 'AAé'}],
+            ['setSceneMap', 'W', {'src': None}], ['setSceneMap', 'W', {'src': 5}],
+            ['setSceneMap', 'W', {'box': [0, 0, 10]}], ['setSceneMap', 'W', {'box': [10, 0, 0, 10]}],
+            ['setSceneMap', 'W', {'box': [0, 10, 10, 10]}], ['setSceneMap', 'W', {'box': ['0', 0, 10, 10]}],
+            ['setSceneMap', 'W', {'box': [0, 0, 2e9, 10]}], ['setSceneMap', 'W', {'box': [False, False, True, True]}],
+            ['setSceneMap', 'W', {'box': None}], ['setSceneMap', 'W', {'box': {'west': 0}}],
+            ['setSceneMap', 'W', {'box': [0, 0, 10, 10, 20]}],
+            ['setSceneMap', 'W', {'pale': -0.1}], ['setSceneMap', 'W', {'pale': 0.95}], ['setSceneMap', 'W', {'pale': 1}],
+            ['setSceneMap', 'W', {'pale': '0.5'}], ['setSceneMap', 'W', {'pale': None}], ['setSceneMap', 'W', {'pale': True}],
+            ['setSceneMap', 'W', {'grey': 'yes'}], ['setSceneMap', 'W', {'grey': 1}], ['setSceneMap', 'W', {'grey': None}],
+            ['setSceneMap', 'W', {'pale': 0.5, 'grey': 'yes'}], ['setSceneMap', 'W', {'src': 5, 'box': 5}],
+            ['addSceneShape', 'V', 'box', {'hollow': 'yes'}], ['addSceneShape', 'V', 'box', {'hollow': 1}],
+            ['addSceneShape', 'V', 'box', {'hollow': None}], ['updateSceneShape', 'V', 's1', {'hollow': 0}],
+        ]
+        said = set()
+        for op in refusals:
+            with self.subTest(op=json.dumps(op)[:90]):
+                raw = example('landscape')
+                js = app('edit', model=raw, ops=base + [op])
+                self.assertIn('error', js, 'the application took this')
+                self.assertEqual(js['at'], len(base))
+                self.both(raw, base + [op])
+                said.add(js['error'])
+        # And these, which look as if they might be refused, are taken by both.
+        for op in [['setSceneMap', 'W', {'src': longest}], ['setSceneMap', 'W', {'pale': 0.9}],
+                   ['setSceneMap', 'W', {'pale': 0}], ['setSceneMap', 'W', {'grey': False}], ['setSceneMap', 'W', {}],
+                   ['setSceneMap', 'V', None], ['setSceneMap', 'W', {'box': [-1e9, -1e9, 1e9, 1e9]}],
+                   ['setSceneMap', 'W', {'box': [0.5, 0, 0.5000001, 1e-9]}],
+                   ['setSceneMap', 'W', {'src': 'data:image/webp;base64,UklGR+/='}],
+                   ['setSceneMap', 'V', {'grey': True, 'box': [-5, -5, 5, 5], 'src': png}],
+                   ['addSceneShape', 'V', 'outline', {'points': [[0, 0], [1, 0], [1, 1]], 'hollow': True}],
+                   ['updateSceneShape', 'V', 's1', {'hollow': False}]]:
+            with self.subTest(op=json.dumps(op)[:90]):
+                raw = example('landscape')
+                self.assertNotIn('error', app('edit', model=raw, ops=base + [op]))
+                self.both(raw, base + [op])
+        self.assertGreaterEqual(len(said), 10)
+
+    def test_whatever_a_file_holds_for_a_map_is_read_as_the_application_reads_it(self):
+        from kompartment import scenes as sc
+        png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=='
+        head = 'data:image/png;base64,'
+        ok = [0, 0, 100, 50]
+        maps = [
+            ('not an object', 'map', None), ('a list', [png, ok], None), ('nothing', None, None), ('empty', {}, None),
+            ('no picture', {'box': ok}, None), ('no edges', {'src': png}, None),
+            ('an SVG', {'src': 'data:image/svg+xml;base64,PHN2Zz4=', 'box': ok}, None),
+            ('a link', {'src': 'https://example.org/map.png', 'box': ok}, None),
+            ('a newline after it', {'src': png + '\n', 'box': ok}, None),
+            ('three = at its end', {'src': png + '=', 'box': ok}, None),
+            ('one over the most', {'src': head + 'A' * (sc.MAP_MOST - len(head) + 1), 'box': ok}, None),
+            ('the most', {'src': head + 'A' * (sc.MAP_MOST - len(head)), 'box': ok}, 'kept'),
+            ('edges the wrong way', {'src': png, 'box': [100, 0, 0, 50]}, None),
+            ('edges of no height', {'src': png, 'box': [0, 50, 100, 50]}, None),
+            ('three edges', {'src': png, 'box': [0, 0, 100]}, None),
+            ('edges as text', {'src': png, 'box': ['0', 0, 100, 50]}, None),
+            ('edges out of reach', {'src': png, 'box': [0, 0, 2e9, 50]}, None),
+            ('edges true and false', {'src': png, 'box': [False, False, True, True]}, None),
+            ('very pale', {'src': png, 'box': ok, 'pale': 5}, {'src': png, 'box': ok, 'pale': 0.9}),
+            ('pale below nothing', {'src': png, 'box': ok, 'pale': -1}, {'src': png, 'box': ok}),
+            ('pale as text', {'src': png, 'box': ok, 'pale': '0.5'}, {'src': png, 'box': ok}),
+            ('pale as true', {'src': png, 'box': ok, 'pale': True}, {'src': png, 'box': ok}),
+            ('grey as text', {'src': png, 'box': ok, 'grey': 'yes'}, {'src': png, 'box': ok}),
+            ('grey as one', {'src': png, 'box': ok, 'grey': 1}, {'src': png, 'box': ok}),
+            ('all of it, and more', {'grey': True, 'more': 1, 'pale': 0.25, 'box': [-0.5, 1e-3, 1e9, 2], 'src': png},
+             {'src': png, 'box': [-0.5, 1e-3, 1e9, 2], 'pale': 0.25, 'grey': True}),
+        ]
+        hollows = [True, False, 1, 'yes', None, [True]]
+        for label, value, kept in maps:
+            with self.subTest(map=label):
+                raw = example('landscape')
+                raw['scenes'] = [{'name': 'A', 'map': value, 'shapes': [{'form': 'box', 'hollow': h} for h in hollows]}]
+                m, js = self.both(raw, [['addScene', 'One more']])
+                read = m.scenes[0]
+                if kept == 'kept':
+                    self.assertEqual(read['map'], value)
+                elif kept is None:
+                    self.assertNotIn('map', read)
+                else:
+                    self.assertEqual(read['map'], kept)
+                # Only true draws a shape as its outline.
+                self.assertEqual([s.get('hollow') for s in read['shapes']], [True] + [None] * (len(hollows) - 1))
 
     def test_a_scene_is_made_from_code_and_counted(self):
         from kompartment import scenes as sc

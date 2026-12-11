@@ -3182,7 +3182,8 @@ after this one's. The legend and the column heads say which run it is:
   solver setting, the output times — run again, and the kept run stands beside
   the new one. What can be kept is a current run of the model at its own
   values: not one the model has moved on from, not one realisation of a
-  sample, and not a run at an app's controls.
+  sample, and not a run at an app's controls — which the app's own *Keep this
+  run* button keeps; see [Set against a run kept](#set-against-a-run-kept).
 - **Open a run…** reads a file saved with **Save → Model with results** and
   sets its run beside this one, without opening its model in place of this
   one: a run from yesterday, or of another version of the model. An
@@ -8676,7 +8677,7 @@ will be before the app is run.
 | **Number field** | Sets a number typed into a box, within an optional **Min** and **Max**. |
 | **Drop-down**, **Option buttons** | Choose one of a list: the model's scenario, or a parameter's value from the **choices** listed under it, each a label and a number. |
 | **Switch** | On or off: whether a block takes part in the run, or a parameter at its **On** or **Off** value — 1 and 0 unless set. |
-| **Button** | **Run the model** at the values the controls hold, **run the spread** there (see [The spread of the results](#the-spread-of-the-results)), or **put the controls back** where the model has them. |
+| **Button** | **Run the model** at the values the controls hold, **run the spread** there (see [The spread of the results](#the-spread-of-the-results)), **put the controls back** where the model has them, or **keep this run**, for a scene to set the next runs against (see [Set against a run kept](#set-against-a-run-kept)). |
 | **Time slider** | Moves the time its page shows, along the run's output times, with a button that plays the run. The page's charts, tables, scenes and profiles follow it, and so do the values, gauges and bar charts set to. See [One time for a page](#one-time-for-a-page). |
 | **Chart** | The series named, over time, drawn as the Chart tab draws them, on logarithmic or linear axes; drag to zoom, double-click for everything. **Spread** draws the percentile bands of a sampled run behind each line, and the mean as a line of its own. |
 | **Value** | One number read off one series, large, with its unit. A **Limit** turns it red above and green below, and it says which. **Of** reads it off the run at the controls, or off the mean, the median or a percentile of a sampled run. |
@@ -9053,10 +9054,10 @@ whole model, so send it where the file could go.
 
 The link is the model as it was when the link was made; anything changed after
 is not in it, so make a new one then. How long it is depends on the model — the
-example's is about four thousand characters — and the dialog says whether it
-is short enough to go anywhere, long enough that some mail and chat programs
-break it (it still works pasted whole), or too long for a browser to take, when
-the file is the way to send it. A model opened from a link is not kept as this
+example's is about four and a half thousand characters — and the dialog says
+whether it is short enough to go anywhere, long enough that some mail and chat
+programs break it (it still works pasted whole), or too long for a browser to
+take, when the file is the way to send it. A model opened from a link is not kept as this
 tab's draft until it is edited, so opening somebody's link does not replace
 the unsaved work of your own that the tab would offer back; see [The tab
 remembers what you were working on](#the-tab-remembers-what-you-were-working-on).
@@ -9073,8 +9074,9 @@ of where it is.
 
 `examples/biosphere.json` carries one, a section from the repository up to the
 well, on the third page of its app; `examples/landscape.json` carries a plan of
-three landscape objects. Open either, choose the **App designer** tab and press
-**Run app**.
+three landscape objects, and on the last page of its app the same objects drawn
+as their outlines over a map of the site. Open either, choose the **App
+designer** tab and press **Run app**.
 
 **A scene is in three dimensions**, whatever picture is drawn of it. A shape
 has a place east, north and up and a size along each; a plan, the scene from
@@ -9182,6 +9184,7 @@ The settings of a shape:
 | **Turned** | Degrees about the upright through its place, anticlockwise seen from above. |
 | **Shows** | The blocks it stands for; see [What a shape shows](#what-a-shape-shows). |
 | **Colour** | For a shape that shows nothing — the rock, a wall, the ground — one of ten colours, or plain. |
+| **Drawn** | *Filled*, or *as its outline*: a band round the shape with its inside open, so that a map under the plan shows through it. See [A map under the plan](#a-map-under-the-plan). |
 
 A number is typed as it is said here: `2,5` is two and a half. One that a shape
 cannot take — a radius of nothing, a bore as wide as its ring — is refused with
@@ -9190,7 +9193,8 @@ a line saying why, and the box goes back to what the shape has.
 With nothing selected the right-hand column is the scene: its **name**, how
 many shapes it has and how many of them show something, **Put it on the app**,
 which adds a Scene part showing it to the page of the app that was last open,
-**Table…**, **Make a copy** and **Delete the scene**.
+**Table…**, **Make a copy** and **Delete the scene** — and, under them, **Map
+under the plan**: see [A map under the plan](#a-map-under-the-plan).
 
 ### What a shape shows
 
@@ -9257,6 +9261,7 @@ shapes** makes the rows the scene's shapes, in one step that Undo takes back.
 | `turn` | Degrees anticlockwise. |
 | `points` | An outline's corners, from its place: `0 0; 10 0; 10 5`. |
 | `colour` | For a shape that shows nothing: `slate`, `blue`, `teal`, `green`, `olive`, `amber`, `orange`, `red`, `purple` or `brown`. |
+| `hollow` | `yes` for a shape drawn as its outline; empty, or `no`, for one filled. |
 | `shows` | What it shows: `Waste [Package=p1]; Backfill`. |
 
 The columns can come in any order, and one left out — or a cell left empty — is
@@ -9264,6 +9269,53 @@ as a new shape has it: a metre each way, at the origin. A decimal comma is
 read, as in `2,5`, and so are spaces between thousands. A row that cannot be
 read is named with what is wrong with it — *Row 14: 'abc' in 'x' is not a
 number* — and nothing is changed until every row can.
+
+### A map under the plan
+
+A scene can lie over a map: a site map, an air photo, a drawing of the
+facility — a picture placed by its edges in the scene's own metres, so that
+the shapes are drawn over what they stand for, and an app's pictures of the
+plan show where the inventory is on the ground it is in.
+
+With nothing selected, the scene's settings end in **Map under the plan**.
+**Put a map under the plan…** takes a PNG, a JPEG or a WebP picture and lays it
+across what the plan shows, as large as fits, its proportions kept, and drawn
+pale. Then:
+
+| Setting | What it does |
+|---|---|
+| **Its edges** | Where the picture's sides lie, in metres: **West** and **East**, **South** and **North**, as the shapes are placed. A map whose corners are known in the coordinates the scene is drawn in is put where it belongs by typing them. The picture is stretched to its edges. |
+| **Drawn** | *As it is*, *a little pale*, *pale* or *very pale*: the picture washed towards the ground of the picture it is under, so that the colours of the shapes stand out over it. |
+| **Colours** | *Its own*, or *greys*: a map in colour drawn in greys, so that its colours are not taken for what a shape holds. |
+| **Replace…** | Another picture in its place, between the same edges. |
+| **Take the map away** | Takes it out of the scene. Undo puts it back, as it does every change here. |
+
+**A shape drawn as its outline.** A filled shape hides the map under it. Under
+**Drawn**, in a shape's settings, **as its outline** draws it as a band round
+its outline, the inside open to the map: a lake, a field, a landscape object
+over the map of it. One that shows something is banded in the colour of what
+it holds, as it would have been filled, and its name and its number are
+written on a halo of the ground, to be read over the map. In three dimensions
+it is a solid, as any shape is.
+
+**Where it is drawn.** The map is under the plan, cut through or not: in the
+editor, and in every picture an app draws of the plan — on the page, saved as
+a picture, in a strip of times and in a picture that moves — between the
+picture's title and its key. It is not under the views from the south and the
+east, nor in three dimensions, nor in the files of the run for ParaView and
+Tecplot. On the dark theme it is washed towards the dark ground.
+
+**It is kept in the model file**, as the picture itself, so that a model and
+its map travel as one file. That is why a map is kept small: at most 2,048
+pixels along its longer side, and 2 MB in the file. A larger picture is made
+smaller as it is put in — in its own type, or as a JPEG where only that fits —
+and a line says what was done to it. 2,048 pixels across a few kilometres is a
+pixel to a metre or two; for a closer look, a map of only the part the scene
+is in.
+
+**A map is a picture, not a survey.** It carries no coordinates of its own: a
+world file or a georeferenced TIFF is not read, the edges are typed, and the
+top of the picture is the north of the scene.
 
 ### A scene on an app
 
@@ -9279,13 +9331,17 @@ can show one scene, each in a view of its own.
 | **Cut across** | For 3D, which way its cut goes: *a level, as the plan*, *north, as from the south* or *east, as from the east*. |
 | **Cut at level**, **Cut north at**, **Cut east at** | Left empty, the view shows the scene whole from outside. With a number a flat view shows the cut through the scene there — a level for the plan, a distance north or east for the other two — and only what the cut passes through: the waste in its vault in the rock, each a band round the next. In 3D the cut takes away what lies on the side the picture opens from, and the rest stands with its cut faces showing. The box says how far the scene reaches. |
 | **Colours** | *What each shape holds*, or *that per m³ of the shape* — the same over the volume of the shape as it is drawn, which is a concentration where the shapes are drawn to size. |
+| **Of**, **Limit** | *The run at the controls*; or, of the app's sample, the mean, the median or a percentile of what each shape holds in each realisation, or *the chance of being over a limit* — the **Limit**, in the unit of the colours. See [Coloured by the spread](#coloured-by-the-spread). |
+| **Against** | *Nothing*, or *a run kept*: the picture is then of the difference from it, either side of nought. See [Set against a run kept](#set-against-a-run-kept). |
+| **When** | *At the time on show*, which the strip moves; *at several times, side by side*, a picture for each of the **Times** named; *at the peak over the run*; or *the time of the peak*. See [At several times, and at the peak](#at-several-times-and-at-the-peak). |
 | **Scale** | Linear, from nought to the most, or logarithmic over three, six, nine or twelve decades below the most. |
 | **Arrows** | *None*, *the net flux between shapes* or *one each way*: what the model's transfers carry from one shape to another, drawn over the picture as arrows as wide as what each carries. See [Arrows between the shapes](#arrows-between-the-shapes). |
-| **Opens on**, **Opens at** | The nuclide and the time the picture starts at. Left alone, the first nuclide and the first output time. On a page with a Time slider the time is the page's, and **Opens at** is not offered. |
+| **Opens on**, **Opens at** | The nuclide and the time the picture starts at. Left alone, the first nuclide and the first output time. On a page with a Time slider the time is the page's, and **Opens at** is not offered; nor is it for a picture that stands still. |
 | **Names and numbers on the shapes** | Each shape's name, and under it what it holds at the time on show, on every shape large enough for them. |
 | **A key to the colours** | The key at the foot of the picture. With arrows drawn it is **Keys to the colours and the arrows**, and the key to their widths stands beside it. |
 
-Before the model has run, the picture is the scene alone. With a run, every
+Before the model has run, the picture is the scene alone — over its map, on
+a plan of a scene that has one. With a run, every
 shape that shows something is filled by what it holds at one of the run's
 output times, pale for the least and deep for the most. A shape with nothing of
 the nuclide on show is left empty, with a dashed edge, and a shape that shows
@@ -9378,6 +9434,119 @@ wide as what it carries:
   files for ParaView and Tecplot hold what each shape holds, not the arrows.
 - While a picture in three dimensions is being turned, its arrows wait until
   it stands still.
+
+### At several times, and at the peak
+
+A picture that moves is read on a screen; one for a report has to say what the
+run does standing still. **When**, in a Scene part's settings, gives three
+pictures that do:
+
+| | |
+|---|---|
+| **At several times, side by side** | A picture of the scene at each of the **Times** named — up to twelve, in the model's time unit, typed as `100, 1000, 1e4` — in as many rows and columns as make each picture largest, each with its time over it. They are on one scale, the scale of the whole run, under one key and one scale bar, so that one colour is one amount in all of them. |
+| **At the peak over the run** | Each shape filled by the most it holds at any time, each at its own time: where the inventory gets highest, whenever that is. The colours and the key are the ones the picture has at a time, so a peak reads against the run. |
+| **The time of the peak** | Each shape filled by when it first holds its most, on a scale of times from the run's first output time to its last, in a colour of its own — violet, from pale for early to deep for late — so that it is not read as an amount. |
+
+- A time named is drawn at the run's output time nearest to it, as the table
+  of a Table part is; two names nearest the same output time are one picture.
+- The time of a peak is laid out by its logarithm where the part's **Scale**
+  is logarithmic, from the first output time after nought — every output time
+  before it is at the foot of the scale — and evenly where it is linear.
+- A shape that never holds anything above nought has no time of a peak, and
+  is left empty with a dashed edge.
+- **Arrows** at several times are drawn on each picture at its time. On the
+  picture of the peaks each arrow is drawn at its own peak, the most it
+  carries either way at any time, and pointing at it says when that was. The
+  picture of when the peaks fall draws no arrows: it has no one time to draw
+  them at.
+- The three stand still: the play button and the slider leave the strip, which
+  says what the picture is of, and the page's Time slider, where there is one,
+  does not move them. Pointing at a shape says its number and when: *Vault: at
+  most 2.4e10 Bq, at 3000 year*, or on a picture of several times, the time of
+  the picture pointed at.
+- **Save** keeps what is on show: the pictures side by side are one file, with
+  a line over them saying what they are of. *Animation (GIF)* is for the time
+  on show only; the files for ParaView and Tecplot are the whole run as ever.
+- In three dimensions the pictures side by side are each seen from where the
+  first is, and turned together; pointing at a shape there names it on a single
+  picture only.
+
+### Coloured by the spread
+
+Where the app samples its spread (*The spread of the results*), a Scene part
+can be coloured by what each shape holds across the realisations rather than in
+the one run at the controls. **Of**, in its settings:
+
+| | |
+|---|---|
+| **The run at the controls** | What each shape holds in the run, as a scene is drawn without a sample. |
+| **Mean**, **median** or a **percentile** | Of what the shape holds in each realisation: its series added up realisation by realisation — over its volume, where its colours are per m³ — and then the mean, or the 5th, 25th, 50th, 75th or 95th percentile of those sums at each output time. A percentile is the value at its place among the realisations sorted, as the bands of a chart are. |
+| **The chance of being over a limit** | The share of the realisations in which the shape holds more than the **Limit** at each output time — more than, not as much as — from 0% to 100%. The limit is in the unit of the colours: `Bq` where they are of what a shape holds, `Bq/m³` where they are per m³. |
+
+- A shape is its own sum first and a statistic after. The median of a shape of
+  three compartments is the median of what the three hold together, not the
+  three medians added up, which is what no one realisation held.
+- It is drawn once the spread has been run at the controls as they stand —
+  **Run the spread**, or after every change of a control, as the app's
+  settings say. Move a control and the strip says the spread is of the
+  controls as they were until it is run again.
+- A chance is on a scale from nothing to certain, whatever the most it comes
+  to: evenly, or by its logarithm, down to one in a million on *Log, 6
+  decades*, which is the scale for rare exceedances.
+- With **When** at the peak each shape is at the peak of its statistic: the
+  most its median comes to at any time, which is the peak of the curve a chart
+  of the median draws — not the median of each realisation's own peak. At the
+  time of the peak, when that is.
+- The realisations are the ones the *Categories of realisation* keep, where
+  they have been narrowed in the editor, as the bands are.
+- A shape whose series the sample does not keep shows nothing, and the strip
+  says how many there are. The app's own sample keeps everything its scenes
+  show; one the editor ran keeps what it was asked to.
+- No arrows are drawn: what moves is of the run, not of the realisations.
+- **Save** keeps the picture, and a moving picture of it. The files for
+  ParaView and Tecplot are of the run, and are not offered for a picture of the
+  spread.
+- A picture of the spread reads every series of every shape at every
+  realisation and output time, up to two hundred million numbers; more is
+  refused, and one nuclide rather than all of them together is the way round.
+
+### Set against a run kept
+
+A Scene part can be coloured by how the run on show differs from another: a
+run kept beside it. **Against**, in its settings:
+
+| | |
+|---|---|
+| **Nothing** | The run as it is. |
+| **A run kept** | What each shape holds in the run on show less what it holds in the run kept, at each output time: red where this run holds more, blue where it holds less, grey where the two are the same — on a scale either side of nought, up to the most the difference comes to either way over the run. |
+
+- A run is kept by a button of the app whose **Does** is *Keep this run*, or in
+  the editor with **Run beside → Keep this run**; one opened with **Run beside
+  → Open a run…** can be set against too. Keep one, change the controls — a
+  scenario, a value — and every run after is set against it. A run the app
+  keeps is of the model at the app's controls.
+- With more than one run kept, the strip under the picture chooses which, and
+  starts on the one kept last. Until a run is kept the picture is of the run
+  itself, and the strip says so.
+- With **When** at the peak each shape is coloured by the difference of the two
+  peaks: the most it holds in this run less the most it holds in the run kept,
+  whenever each comes. At the time of the peak, by how much later or sooner it
+  comes, in the model's time.
+- On a scale of decades a difference is placed by its size either way: on
+  *Log, 6 decades* everything nearer nought than a millionth of the most is
+  grey, and the key says where that is.
+- A shape is set against the same series in the run kept, by name and in the
+  same unit. One the run kept has not got shows nothing, and the strip says how
+  many there are. Where the run kept was reported at other output times, it is
+  read at this run's on a straight line between its own; outside its times it
+  has no number.
+- Pointing at a shape says by how much it differs, and the two numbers.
+- No arrows are drawn: what moves is of one run. **Save** keeps the picture,
+  and a moving picture of it; the files for ParaView and Tecplot are of the
+  run, and are not offered for a picture of a difference.
+- Six runs can be kept at once. The app's button makes room for one more by
+  letting go of the oldest it kept. The runs an assessment stored are not
+  among those a scene can be set against.
 
 ### A picture in three dimensions
 
@@ -9519,8 +9688,13 @@ takes one typed or pasted:
 `size` — east, north and up; a cylinder a `radius` and a `height`, and an
 `axis` of `x` or `y` where it lies down; a ring those and its `inner` radius;
 an outline its `points`, as easts and norths from `at`, and a `height`. `name`,
-`turn`, `colour` and `series` are there where they are set, and `series` names
-what the shape shows as a result of an app does. An `id` left out is given.
+`turn`, `colour`, `hollow` and `series` are there where they are set, and
+`series` names what the shape shows as a result of an app does. An `id` left
+out is given.
+
+A scene's `map` is its picture, `src`, as a data URL of a PNG, a JPEG or a
+WebP; its edges, `box`, as `[west, south, east, north]` in metres; and, where
+they are set, `pale`, from 0 to 0.9, and `grey`, `true`.
 
 From Python the same scene is a few lines, and a row along an index list is
 one:
@@ -9540,8 +9714,8 @@ m.save('repository.json')
 ```
 
 `update_scene_shape`, `move_scene_shapes`, `duplicate_scene_shapes`,
-`remove_scene_shapes`, `reform_scene_shape`, `rename_scene`, `duplicate_scene`
-and `remove_scene` are the rest, and `m.scenes` is the scenes as read. They
+`remove_scene_shapes`, `reform_scene_shape`, `rename_scene`, `duplicate_scene`,
+`remove_scene` and `set_scene_map` are the rest, and `m.scenes` is the scenes as read. They
 keep the rules the designer keeps, and refuse what it refuses in the same
 words. The part of the app that shows a scene is put on a page in the App
 designer.

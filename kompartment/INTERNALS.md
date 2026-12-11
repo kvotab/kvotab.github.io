@@ -10159,10 +10159,217 @@ dimensions is being turned, its arrows and its words wait for it to stand
 still, since both are asked of the shapes it shows, which are read back only
 then.
 
+**Pictures for print.** A Scene part's `shows` (one of `SCENE_SHOWS`) says
+what its colours are of in time: `time`, what each shape holds at the time on
+show; `peak`, the most each shape holds over the run; `peak_time`, the output
+time it first holds that most; `times`, a picture at each of the part's
+`times` (at most `MAX_SCENE_TIMES`, twelve), side by side. The last three
+stand still (`still()`): the strip's slider and play button are put away as
+under a page's Time slider, the page's slider does not move them -- and the
+designer's note on a Time slider does not count them (`timeNote`) -- and no
+moving picture is made of them (`saveRun`; the menu says why). A peak is
+`peakOf` (domain/scenevalues.js): the largest number over the times that are
+numbers and the first time it is reached, as a Value part's `statistic`
+reads `max` and `max_time` -- the largest number, not the largest size, so a
+series below nought peaks nearest it. The peaks are on the scale the times
+are, up to the most any shape holds at any time, so a picture of peaks and a
+picture of a time read on one key. The time of a peak has a scale of its own
+(`timeScaleFor`, ui/holdings.js): the run from its first output time to its
+last, evenly; or, where the part's scale is logarithmic, by the logarithm
+from its first output time after nought, the times before it at the foot
+(`before`: the key's `≤`), since a run reported to a million years is read in
+decades of time as it is in decades of amount. It is coloured on a ramp of
+its own, `--when-1` to `--when-5`: the five lightnesses of the ramp of
+amounts in violet, so that a map of when is not read as one of how much,
+light to dark on a light ground and the other way on a dark one; the
+painter falls back on `WHEN_STOPS`, the light ones. A shape never above
+nought has no time of its peak, and is drawn as one that shows nothing of
+the nuclide, dashed. The key is told its ends and its ramp (`low`, `top` and
+`tints` in `footOf`), as a key of anything but amounts is. On a picture of
+peaks each arrow is drawn at the time it carries the most, either way
+(`peakStep`; `arrowsAt` takes a time an arrow), and says when; a picture of
+when the peaks fall draws none, there being no one time to draw them at, and
+does not ask for them.
+
+*A strip of several times* (`paintStrip`) lays its pictures out by
+`panelsOf` (ui/scenepaint.js): in as many columns as make each picture
+largest for the scene's proportions -- a flat view's frame, 4:3 in three
+dimensions -- along a row in the order the times are named and then down, on
+whole pixels. The times are the output times nearest those named
+(`nearestSteps`), each once; a part that names none it can draw is at the
+time on show. Each picture is painted by the routine that paints one at the
+time on show (`model` and `paintScene`, or `paintSpace`), `bare` -- no foot,
+and its time over it in `PANEL_HEAD` pixels -- at its own output time through
+`frameK`, as a picture of a moving one is, and translated to its place; then
+`paintFrame` draws one foot under them all, the scale bar, the key and the
+key to the arrows, and on a picture to keep the line over the whole. On the
+screen each picture's place, time, viewport and arrows are kept (`panels`),
+so the pointer finds the picture it is on and the strip says a shape or an
+arrow at that picture's time (`hoverK`). In three dimensions the card keeps
+the last picture drawn and no other, so the pointer reads nothing off a strip
+of several there. A strip is saved as it stands, as SVG, PNG or JPEG -- in
+three dimensions PNG or JPEG.
+
+**Coloured by the spread.** A Scene part's `curve` (one of `SCENE_CURVES`)
+says what of the run its colours are: `run`, the run at the controls; `mean`
+or a percentile (`p5` to `p95`, `CURVE_QUANTILE`) of what each shape holds in
+each realisation of the app's sample; or `over`, the chance of holding more
+than the part's `limit`, in the unit of the colours. It is read where the
+sample is held, as what moves is where the run is: the view asks the page
+(`scene` of `appSampleView`, a reading filed with the sample by `readingOf`)
+and the worker answers `scene-spread` -- each shape's series added up in each
+realisation, a few series at a time (`SPREAD_BATCH`) so that all the nuclides
+of a large shape are never held at once, a varied parameter counted at every
+time (`addSeries`), divided by the shape's volume for concentrations
+(`overVolume`, a division as `shapeValues` makes it), and then one statistic
+at each time over the realisations the categories keep (`sampleStatistic` in
+sim/spread.js: the sort and the rounding the bands are read with, and
+`chanceOver`, above the limit and not at it, of the realisations that ran).
+The sum comes first and the statistic after, so the median of a shape of
+three blocks is the median of what the three hold together, not the three
+medians added up. A shape's series are found in the sample by their labels
+(`kOf`); a shape whose series the sample does not keep is not drawn, rather
+than drawn as a sum of some of them, and the strip counts them. The answer is
+under the sample's id (`PROB_REPLIES`), whatever has run since, and under the
+page's key whether it is an answer or a refusal; it is filed with the sample,
+for which `acceptReading` draws the app again as it does for the run, and new
+categories let go of what was read over the old (`acceptCategories`). The
+curves come back on the sample's times and are brought onto the run's
+(`onto`), so the strip, the peaks and a strip of several times read them as
+they read a run: the peak of a picture of the median is the peak of the
+median's curve, which is what a Value part reading `p50` at its peak says --
+not the median of the realisations' own peaks. A chance is on a scale from
+nought to one whatever the most it comes to (`scaleFor(1, …)`) and said in
+percent (`chanceText`); the key, the caption, the strip and a shape pointed at
+each say the statistic (`spreadText`, `SPREAD_WORDS`). No arrows are asked
+for: what moves is of the run. The files for ParaView and Tecplot hold every
+nuclide of the run and are not offered (`saveRun`, and the menu's hint); a
+moving picture is, and waits for the spread as it waits for the arrows. A
+reading reads at most `SPREAD_MOST` numbers, two hundred million -- 1.6 GB
+sent where an engine holds the sample -- and more is refused, the way round
+said.
+
+**Set against a run kept.** A Scene part's `against` (one of `SCENE_AGAINST`)
+says what its colours are measured from: `none`, nought, the run as it is;
+`kept`, a run kept beside this one -- each shape coloured by what it holds in
+the run on show less what it holds in that, on a diverging ramp of its own,
+`--diff-1` to `--diff-5`: blue where it holds less, grey where as much, red
+where more, the ends darker on a light ground and lighter on a dark one, and
+the painter falls back on `DIFF_STOPS`. The runs a part can be set against
+are the page's runs beside (`appBeside`, handed to the part as `beside`):
+this tool's own, kept or opened from a file, once each is in, the latest
+last; the strip lists them by name (`againstBox`) and starts on the last
+(`againstOf`). An assessment's stored runs are not among them: they are read
+only while one is shown on Results, and name their series as the assessment
+does. Each run beside has a key of its own for the session (`addBeside`), by
+which the viewer's choice is kept. A run is kept from the editor, as before,
+or from the app by a button whose `action` is `keep` (`ACTIONS`):
+`keepRun({ app: true })` keeps the run at the app's controls -- which
+`keepRefusal` refuses from the editor, as a run at other values than the
+model holds -- with the controls written into the model it is kept with
+(`applyInputs`, as `r.preview.changes` holds them), and where six runs are
+held lets go of the oldest the app kept (`oldestAppKept`), since the app has
+no list of runs beside to forget one from. Of a part set against a run kept
+with none kept, the picture is of the run as it is, and the strip says how
+to keep one. A shape's series are found in the run kept by their labels and
+units (`keptPicks`, domain/scenevalues.js): a shape any of whose series it
+has not got, in the same unit, shows nothing, rather than a difference of
+some of them, and the strip counts them, as a picture of a spread does. The
+run kept is read at this run's output times (`ontoTimes`): the same numbers
+where the times are the same, on a straight line between its own where they
+are not, and no number outside its span -- not its end held on, so a run
+kept to a thousand years says nothing of this one at a million. A run kept
+that counts time in another unit is not set against at all, and the strip
+says why. Its series are read as the run's own are (`ensureColumns`, the
+`ready` of a run beside), and a picture stands empty until they come
+(`waiting`); a moving picture waits for them, as it does for the arrows. Of
+peaks, the difference is of the two peaks, each at its own time; of when the
+peaks fall, of the two times, with no number where either run's peak is
+never above nought (`numberOf`). The scale is the part's own, linear or in
+decades (`scaleFor`), a size laid out on it each way from nought
+(`positionAcross`, ui/holdings.js): up to the most the difference comes to at any
+time, as a run's scale goes up to the most a shape holds; of peaks, up to
+that or the most the peaks differ by, whichever is more; of when the peaks
+fall, up to the most the times differ by, in the model's time. On decades, a
+difference closer to nought than the floor is grey, and the key's title says
+how far grey goes. A number carries its sign (`signedText`, a minus and not a
+hyphen). The key, the caption, the strip and a shape pointed at say what the
+picture is set against (`howRead`, `againstText`): how much more or less a
+shape holds than in the run kept, and the two numbers. No arrows are asked
+for -- what moves is of one run, and the designer says so where arrows are
+chosen -- and the files for ParaView and Tecplot, of one run's every nuclide,
+are not offered; a moving picture is. The designer's Against row says whether
+a button of the app keeps a run (`againstNote`), and `scenePartProblem`
+refuses a difference of anything but the run: a spread less a run kept is no
+one thing.
+
+**A map under the plan.** A scene's `map` (`readMap`, domain/scenes.js) is a
+picture, `src`, a data URL of one of `MAP_TYPES` -- PNG, JPEG or WebP -- no
+longer than `MAP_MOST`, 2 MB; placed by `box`, its edges west, south, east
+and north in the scene's metres; and drawn `pale` of the way to the ground,
+from nought to `MAP_PALEST`, and in greys where `grey`. It is kept in the
+model file, so that a model and its map travel as one, and it is the scene's,
+not a part's: every part that shows the scene draws it, as the editor does.
+It is drawn under the plan alone (`mapOf` in ui/sceneview.js, `mapNow` in
+ui/sceneeditor.js) -- not from the south or the east, where it would lie edge
+on, nor in three dimensions, nor in the files of the run. What is drawn is
+made once (`mapPicture`, ui/scenemap.js): the picture decoded, held within
+`MAP_SIDE` pixels, 2,048, and paled and greyed in its own pixels
+(`paleInPlace`) towards the ground of the picture it is under -- a
+see-through pixel laid on that ground first -- rather than drawn see-through:
+a canvas would, but the picture saved as SVG would then ask for opacity,
+which not every reader of SVG honours. The last `HELD` made, four, are kept,
+found by the picture itself and how it is drawn: two parts and the editor
+showing one scene make it once, a theme changed makes it again on the new
+ground, and no key is built of a picture of up to 2 MB at every frame. Until
+it is made a picture is drawn without it and again when it is (`mapWaits`,
+which a view let go of clears, so that nothing is drawn for it); a picture
+saved waits for it (`mapMade`). The painter draws it under everything else
+(`paintMap`, ui/scenepaint.js), cut by `mapPart` to the picture's room,
+between its head and its foot -- the part of the map within the room, in the
+map's pixels and in the picture's -- so a map larger than the scene is never
+drawn over the caption, the key or the picture beside it in a strip. As SVG
+(`drawImage`, ui/svgcanvas.js) the picture is written once under `<defs>`, as
+its canvas gives it in the type it was given in, and each drawing of it is a
+nested `<svg>` whose viewBox looks at the part drawn: a strip of twelve holds
+the map once, and what lies outside the part is left out by the viewport, not
+by a clip. A shape's `hollow` draws it on a flat picture as a band of its
+colour (`HOLLOW_BAND`) between two edges, the inside open to what is under
+it, and its words on a halo of the ground (`HALO`, `strokeText`); in three
+dimensions it is the solid any shape is.
+
+In the editor (`mapSettings`) a picture chosen is made what the file keeps by
+`mapFromFile`: kept as it is where it is within `MAP_SIDE` and short enough;
+else drawn within `MAP_SIDE` and written in its own type, or where that is too
+long as a JPEG at falling qualities (`JPEG_QUALITIES`), its see-through pixels
+made white; and refused, in words, where even that is too long, where it is no
+picture of `MAP_TYPES`, and where it cannot be read. The first map is laid
+across what the plan shows (`mapBoxIn` of `planFrame`), as large as fits with
+its proportions kept, half pale; a map replaced keeps its edges, and the
+drawing is fitted round the map as well as the shapes (`fittedFrame`), with
+less room round it, since it is the ground. How a picture is read, a canvas
+made and a file read whole is the page's (`maker`): a test with no page puts
+its own on the module, not on the globals, which the tests that wait share
+while they run interleaved. A file too long to keep as it is is not read
+whole: it is drawn again at once. The Python package reads, edits and writes a
+map as the page does (`set_scene_map`), and refuses what the page refuses.
+
 **Not done.** An arrow is what moves at the time on show: nothing draws what
 has moved over the whole run, and nothing splits what a shape holds by where
-it came from. An arrow is placed on the picture, not in the scene, and goes
-nowhere a shape is not seen. A picture is at one scale both ways, so a section two
+it came from. A picture of peaks has each shape at its own peak, not the
+scene at the time it peaks as a whole, and says nothing of how long a shape
+stays near its peak. A picture of the spread is a statistic at each time:
+nothing draws how a shape's own peak, or the time of it, is spread over the
+realisations, and its chance is of being over the limit at a time, not of
+ever being over it; nor is a file of the run written of the spread. A run
+set against another is set against it by difference and not by ratio, and
+not where the two count time in different units, which could be converted;
+the difference of two spreads, or of a spread from a run, is not drawn, nor
+are the arrows of a difference; an assessment's stored runs are not offered;
+and the time of a peak set against another on a scale in decades is grey
+within the part's floor, in the model's time, as an amount is. An arrow
+is placed on the picture, not in the scene, and goes nowhere a shape is not
+seen. A picture is at one scale both ways, so a section two
 kilometres long and fifty metres deep is a line: there is no vertical
 exaggeration. A shape wholly behind another in a view is chosen from the list
 or through a cut. A shape shows blocks, and not what a sub-system or a group
@@ -10173,9 +10380,12 @@ SVG. A run is saved as a GIF and not as a film: an MP4 or a WebM would be
 smaller and in more colours, and is written by an encoder a browser may or
 may not have. The files for ParaView and Tecplot are of what the shapes
 hold, not of what moves between them, and the Tecplot file has been read
-back by this project's own reader and by no Tecplot: there is none here. No
-map lies under a plan. The table is the designer's alone, and the Julia
-package makes no scene.
+back by this project's own reader and by no Tecplot: there is none here. A
+map is placed by four edges typed in: no world file or georeferenced picture
+is read, and a map cannot be turned. It is under the plan alone -- not a
+section, nor three dimensions, nor the files of the run -- and no part can
+leave it out. The table is the designer's alone, and the Julia package makes
+no scene.
 
 test/scenes.js is the reading, every edit and its refusals, the table, the
 geometry against cases worked by hand, the numbers of a run, the lookup
@@ -10291,6 +10501,167 @@ two more: an answer about the run on show while another run goes, and the
 arrows placed for the last nuclide kept for one that goes elsewhere; and the
 model written for the second found the arrows counted in the decay unit where
 the blocks state another, as the shapes beside them were not.
+
+test/scenepictures.js is the pictures for print (*scene pictures: …*, 12
+tests): a shape's peak in series written by hand -- the largest number and
+the first time it is reached, nearest nought where all are below it -- and
+the output times nearest those named, each once; the scale of times, evenly
+and in decades, the times before its first after nought at its foot; the
+columns of a strip against the most room each picture can have; a key of
+times told its ends and its colours, and the ramps of times and of
+differences against the stylesheet's; the number each shape is drawn by at
+the time on show, at its peak and at the time of its peak, and the colour it
+is drawn in; what the strip, the caption and the key say, and a shape
+pointed at; a strip painted as SVG, each picture's shapes where its own time
+puts them, in its place under its time, on one scale with one foot under
+them all; an arrow of peaks drawn and said at its own peak, and on a strip
+at the time of the picture it is on; and the part's data, the designer's
+When row, and a page's Time slider leaving a still part be.
+resources/tests/site/test-chrome-kompartment-scene-pictures.py is the page
+(44 checks, the spread's among them), on the landscape example's page For a
+report and the biosphere example's Through time: the designer's row, each
+still part pointed at over a grid of places and every shape's words held
+against a run of the test's own, each picture saved as SVG in the colours
+that run makes it, the Save menu, a strip in three dimensions drawn by the
+graphics card, and the page's slider moving the part at the time on show and
+not the one of peaks. Of 51 deliberate breaks of the code under it, 49
+failed a test at first. The two that lived were an arrow on a picture of
+peaks drawn at the time on show, which no test had drawn at another, and a
+strip's pictures drawn over the room left for their times: the room was
+measured with the routine that painted them, so the two were wrong together.
+A test of each fails them now, the second measured against a viewport of its
+own. Of nine breaks of the page's code, the page's test failed seven at first;
+the two that lived -- a still part counted among what follows the page's Time
+slider, and the times of a strip typed and not kept -- fail checks of the page
+now.
+
+test/scenespread.js is the spread on the shapes (*scene spread: …*, 12
+tests, with the suite's worker): a shape summed in each realisation first
+and a statistic after, number for number against sums made by hand; the
+chance of being over a limit, of the realisations that ran, above it and not
+at it, a varied parameter counted at every time; the worker reading a sample
+of its own over the realisations the categories keep, and refusing what it
+cannot; the sum taken a few series at a time and the curves handed over, and
+the answer let through to the sample it was asked of and to no other; the
+view asking once for each shape, by the sample's own places, and drawing
+what comes back on the run's times; what the key, the caption, the strip and
+a shape pointed at say, and a chance in percent on a scale from nothing to
+certain; why nothing is drawn -- no sample, one of other controls, no limit,
+on its way, refused, a series not kept; no arrows and no files of the run;
+the part's data, the designer, the (i) and the Guide; and a reading taken
+under the sample's own id, whatever has run since it was sampled. The page is
+test-chrome-kompartment-scene-pictures.py again, on the biosphere example's
+page The spread: the designer's Of and Limit, the spread run with the page's
+button, each shape's median, 95th percentile and chance pointed at and held
+against a sample drawn in the test with the app's realisations and seed, the
+chance saved as SVG, the Save menu, and what the parts say once a control
+has moved. Of 74 deliberate breaks of the code under it, 71 failed a test at
+first; the three that lived -- the worker taking series the run has not read,
+a shape drawn by those of its series the spread keeps where it should show
+nothing, and the 95th percentile named short -- each fail a test now. Of nine
+breaks of the page's code, the page's test failed six; the three that lived
+-- the worker's answer about the spread dropped once another run has begun
+(`PROB_REPLIES`), a spread of other controls drawn as if of these, and a limit
+typed and not kept -- fail tests in Node now.
+
+test/sceneagainst.js is a run set against a run kept (*scene against: …*,
+12 tests): a difference placed either side of nought on each scale, a run
+read at another's times, and a shape's series found by name and unit; what
+each shape is drawn by and in, at each time, against two runs written by
+hand whose series are in different orders; of peaks the two peaks wherever
+each falls, of when they fall the two times, and none where a shape never
+holds anything; a run kept at other output times, with no number outside
+them; what the key, the caption, the strip and a shape pointed at say; why
+nothing is set against -- none kept, time counted otherwise, a series not
+kept or in another unit, series on their way, a spread; the run chosen on
+the strip, or the last; no arrows, no files of the run, and a moving picture
+waiting for the run kept; the part's data and its problem; the page keeping
+an app's run and handing the runs kept to the parts; the designer, the (i)
+and the Guide; and the landscape example's page.
+resources/tests/site/test-chrome-kompartment-scene-against.py is the page
+(24 checks), on that page: the designer's row and its notes, the parts before
+a run is kept and after, the slider moved by the keyboard, every shape
+pointed at over a grid of places and held against two runs the test makes of
+the model -- as it is, and with the slider's factor written in by
+`applyInputs` -- the picture saved as SVG in the colours of its differences,
+the Save menu, and a second run kept chosen and then the first again. Of 106
+deliberate breaks of the code under it, 94 failed a test at first. One of the
+twelve that lived showed a fault: a time the two runs have in common was read
+as the far end of a line from the output time before it, and beside a number
+many decades larger that end is lost -- 1 after 10²⁰ was read as nought.
+`ontoTimes` walks to the time itself now and reads it as it is. Another
+changes nothing: where a run has no peak for a shape, its peak is no number,
+and so is the difference, with the guard in `numberOf` or without it. The
+other ten fail tests added since. Of fifteen breaks of the page's
+code, the page's test failed thirteen; the two that lived -- the app drawn
+again for a run kept only where it is the one Results shows, and a run kept
+with the model at its own values rather than at the app's controls -- fail
+tests in Node now.
+
+test/scenemap.js is the map under a plan and the shape drawn as its outline
+(*scene map: …*, 11 tests): the map read from a file -- its picture by its
+type and length, its edges, how pale, held to its range, and greys only by
+true -- and put, changed, copied with its scene and taken away by an edit,
+each refusal with it; `hollow` kept through a change of form, a copy and a
+row, written in the table and read from it; the part of a map in a room, cut
+at each edge, against cases worked by hand; a map's pixels paled towards a
+ground, in greys of their lightness, the see-through laid on the ground, every
+one opaque; the sizes a picture is kept at and the place a first map is given;
+an SVG holding the picture once and a window onto it for each drawing, moved
+with its picture, and text's outline under the text; the painter's order --
+the map, the grid, the shapes, the words on their halo; the map made once for
+the pictures that draw it, from pictures and canvases of the test's own
+(`maker`), and one that cannot be read said; a picture chosen kept as it is,
+drawn again in its own type, or as a JPEG on white at the first quality that
+fits -- and as a JPEG where the browser writes a PNG for the type asked, as
+Safari does for a WebP -- and each refusal in its words, from files of the
+test's own; a part drawing it under the plan alone, made for the ground it is
+drawn on, in its room and in every picture of a strip, once it is made, and a
+picture saved waiting for it; the editor's frame fitted round the map on the
+plan, with less room round it (`fittedFrame`), and its map drawn under the
+plan alone, over the drawing's foot, and again once it is made; the editor's
+settings, the (i), the Guide and the limits they say; and the landscape
+example's page. `test_app_parity.py`
+makes the map's edits and refusals through both packages and compares the
+files. resources/tests/site/test-chrome-kompartment-scene-map.py is the page
+(41 checks), on that page and in the editor, with pictures of its own made
+for it: the map read by the browser's own decoder at every place where it is
+of one colour, and each place found on the picture by the shapes' own metres
+-- on the screen, in the SVG as the browser draws it, in the first picture of
+a moving one and on the dark theme; the window's edges in metres; a section
+with no map; a strip holding it once; the editor's settings and every edit
+with its Undo; a picture put in its place byte for byte; outlines filled and
+hollow again; and a picture made smaller, one kept as a JPEG, and three
+refused.
+
+Of 105 deliberate breaks of what it is made of -- 97 of the page's code, one
+of its Guide, one of its example and six of the Python package's -- 76 failed
+a test in Node or Python at first. Fifteen that lived fail tests added since:
+nine were the reading of a picture chosen, which needs a browser to decode and
+write it and is run now through `maker` on files, pictures and canvases of the
+test's own, Safari's PNG for a WebP among them; one was a map made for a white
+ground whatever the part's; and five were the editor's frame round the map,
+now `fittedFrame`, and its map under the plan alone, over the drawing's foot
+and drawn again once made. The fourteen that still pass in Node are the
+editor's settings, which only a page has, and the page's test fails each of
+them. Two more, of the editor's frame as `fittedFrame` has it, each fail a
+test in Node. Of 45 breaks of the page's code, the page's test failed 36 at
+first. The nine that lived each fail a test now, eight of them in Node: a
+picture saved, still or moving, before its map is made, and a part or the
+editor not drawn again once it is, which a quick computer never shows; a map
+read from its foot, which looks the same on the example, whose map is centred
+on what the plan shows, so that the room cuts it evenly; a file too long read
+whole before it is drawn again, which costs time and changes nothing on the
+page; the editor's frame round the map; and the (i)'s topic left out of the
+list the tests go through. The ninth, a map made for one ground and drawn on
+another, showed a fault in the page's test: written on a computer set dark, it
+opened the page dark -- the page follows the system where no theme is chosen
+-- so its dark theme changed nothing. It opens the page light now, whatever
+the computer is set to, and fails that break. And the first run of the breaks
+in Node went past midnight, UTC: from then on every break of a source file
+failed the test of the build stamp, which reads the newest file's date in UTC,
+whatever the break did, and those breaks were run again with the stamp moved
+on.
 
 ## Faults found by building
 

@@ -480,19 +480,19 @@ test('a scene is written as a table a spreadsheet takes, and read back as the sc
 		['cylinder', { at: [1.5, -2, -55], radius: 0.525, height: 4.8, series: [{ block: 'Waste', index: { P: 'p1' } }, { block: 'Rock' }] }],
 		['cylinder', { name: 'Tunnel', radius: 2, height: 30, axis: 'y' }],
 		['ring', { radius: 0.9, inner: 0.525, height: 5, colour: 'amber', series: [{ block: 'Total' }] }],
-		['outline', { at: [100, 50, 0], height: 2.5, points: [[-10, -5], [12.25, -4], [9, 8], [-7, 6.5]], series: [{ block: 'A;B', index: { 'L=1': 'x, y' } }] }],
+		['outline', { at: [100, 50, 0], height: 2.5, points: [[-10, -5], [12.25, -4], [9, 8], [-7, 6.5]], hollow: true, series: [{ block: 'A;B', index: { 'L=1': 'x, y' } }] }],
 	);
 	const scene = sc.findScene(sc.readScenes(raw), 'S');
 	const table = sc.sceneTable(scene);
 	const rows = table.split('\n');
-	assert(rows[0] === 'name\tform\tx\ty\tz\tdx\tdy\tdz\tradius\tinner\theight\taxis\tturn\tpoints\tcolour\tshows' && rows[0] === sc.TABLE_COLUMNS.join('\t'));
-	assert(rows.length === 7 && rows[6] === '' && rows.slice(0, 6).every((r) => r.split('\t').length === 16), 'one row a shape, each of every column');
-	assert(rows[1] === 'Rock\tbox\t0\t0\t-60\t20\t160.5\t12\t\t\t\t\t30\t\tslate\t', json(rows[1]));
-	assert(rows[2] === '\tcylinder\t1.5\t-2\t-55\t\t\t\t0.525\t\t4.8\t\t\t\t\tWaste [P=p1]; Rock', json(rows[2]));
-	assert(rows[3] === 'Tunnel\tcylinder\t0\t0\t0\t\t\t\t2\t\t30\ty\t\t\t\t', json(rows[3]));
-	assert(rows[4] === '\tring\t0\t0\t0\t\t\t\t0.9\t0.525\t5\t\t\t\tamber\tTotal', json(rows[4]));
-	// A name with the cell's own punctuation in it is written as the file writes it.
-	assert(rows[5] === '\toutline\t100\t50\t0\t\t\t\t\t\t2.5\t\t\t-10 -5; 12.25 -4; 9 8; -7 6.5\t\t[{"block":"A;B","index":{"L=1":"x, y"}}]', json(rows[5]));
+	assert(rows[0] === 'name\tform\tx\ty\tz\tdx\tdy\tdz\tradius\tinner\theight\taxis\tturn\tpoints\tcolour\thollow\tshows' && rows[0] === sc.TABLE_COLUMNS.join('\t'));
+	assert(rows.length === 7 && rows[6] === '' && rows.slice(0, 6).every((r) => r.split('\t').length === 17), 'one row a shape, each of every column');
+	assert(rows[1] === 'Rock\tbox\t0\t0\t-60\t20\t160.5\t12\t\t\t\t\t30\t\tslate\t\t', json(rows[1]));
+	assert(rows[2] === '\tcylinder\t1.5\t-2\t-55\t\t\t\t0.525\t\t4.8\t\t\t\t\t\tWaste [P=p1]; Rock', json(rows[2]));
+	assert(rows[3] === 'Tunnel\tcylinder\t0\t0\t0\t\t\t\t2\t\t30\ty\t\t\t\t\t', json(rows[3]));
+	assert(rows[4] === '\tring\t0\t0\t0\t\t\t\t0.9\t0.525\t5\t\t\t\tamber\t\tTotal', json(rows[4]));
+	// A name with the cell's own punctuation in it is written as the file writes it; a hollow shape is yes.
+	assert(rows[5] === '\toutline\t100\t50\t0\t\t\t\t\t\t2.5\t\t\t-10 -5; 12.25 -4; 9 8; -7 6.5\t\tyes\t[{"block":"A;B","index":{"L=1":"x, y"}}]', json(rows[5]));
 	const back = sc.readSceneTable(table);
 	assert(json(back.problems) === '[]' && json(back.shapes) === json(scene.shapes), json(back));
 	// And an empty scene is a table of its column names.
@@ -1035,10 +1035,11 @@ test('a Scene part is read for what it defines, and says what keeps it from show
 	assert(json(read({})) === json({
 		id: 'c1', type: 'scene', x: 0, y: 0, w: 8, h: 8, title: '', scene: '', view: 'plan', from: null, cut: null, cut_axis: 'z',
 		per: 'amount', scale: 'log6', nuclide: '', at: null, labels: true, key: true, arrows: 'none',
+		shows: 'time', times: [], curve: 'run', limit: null, against: 'none',
 	}), json(read({})));
 	const odd = read({
 		scene: 'S', view: 'above', from: 'south', cut: 'x', cut_axis: 'w', per: 'mass', scale: 'log2', nuclide: 5, at: {}, labels: false, key: 0,
-		arrows: 'both', series: [{ block: 'A' }], onload: 'x',
+		arrows: 'both', series: [{ block: 'A' }], onload: 'x', shows: 'later', times: '100', curve: 'p99', limit: 'low', against: 'other',
 	});
 	assert(json(odd) === json({ ...read({}), scene: 'S', labels: false }), json(odd));
 	// In three dimensions: where it opens from is two angles, brought within a turn and between straight
@@ -1053,6 +1054,15 @@ test('a Scene part is read for what it defines, and says what keeps it from show
 	assert(set.view === 'side' && set.cut === -12.5 && set.per === 'volume' && set.scale === 'linear' && set.nuclide === 'Tc-99' && set.at === 1000
 		&& set.key === false && set.title === 'T' && set.arrows === 'each');
 	assert(json(apps.SCENE_ARROWS) === '["none","net","each"]' && read({ arrows: 'net' }).arrows === 'net');
+	// When it is drawn at: the time on show, several times, the peak or its time; the times as numbers, so many of them.
+	assert(json(apps.SCENE_SHOWS) === '["time","times","peak","peak_time"]' && apps.MAX_SCENE_TIMES === 12);
+	const timed = read({ shows: 'times', times: [100, '1e4', 'soon', null, 2.5] });
+	assert(timed.shows === 'times' && json(timed.times) === '[100,10000,2.5]', json(timed));
+	assert(read({ times: Array.from({ length: 20 }, (_, i) => i) }).times.length === 12 && read({ shows: 'peak_time' }).shows === 'peak_time');
+	// Of what: the run, or the app's sample of the spread, by the curves a result reads and the chance of being over a limit.
+	assert(json(apps.SCENE_CURVES) === json([...Object.keys(apps.CURVES), 'over']) && json(apps.SCENE_AGAINST) === '["none","kept"]');
+	const over = read({ curve: 'over', limit: '1e-3', against: 'kept' });
+	assert(over.curve === 'over' && over.limit === 1e-3 && over.against === 'kept' && read({ curve: 'p95' }).curve === 'p95', json(over));
 	// What it offers is what the view and the scales have.
 	assert(json(apps.SCENE_VIEWS) === json([...Object.keys(sg.VIEWS), '3d']) && json(apps.SCENE_SCALES) === json(H.SCALES.map((s) => s.id))
 		&& H.DEFAULT_SCALE === read({}).scale && json(apps.SCENE_PER) === '["amount","volume"]');
@@ -1074,6 +1084,12 @@ test('a Scene part is read for what it defines, and says what keeps it from show
 	// One shape that shows something there is, is a picture.
 	sc.addSceneShape(raw, 'S', 'cylinder', { series: [{ block: 'Waste', index: { P: 'p1' } }] });
 	assert(problem() === null && problem(null) === null);
+	// Several times side by side are of the times it names.
+	apps.updateComponent(raw, id, { shows: 'times' });
+	assert(problem() === 'Name the times it draws a picture at.', problem());
+	apps.updateComponent(raw, id, { times: [10, 100] });
+	assert(problem() === null);
+	apps.updateComponent(raw, id, { shows: 'time', times: [] });
 	// A run for the app reports what the shapes of its scene show.
 	assert(json(ai.appOutputBlocks(raw).sort()) === '["Gone","Waste"]', json(ai.appOutputBlocks(raw)));
 });
@@ -1401,7 +1417,7 @@ test('the view of a scene on a run: its slider is read before the strip is broug
 		&& handler.indexOf('this.state.k = Number(this.range.value);') < handler.indexOf('this.run(false);'), 'the slider is read after the strip is synced');
 	// One scale over the whole run, and one routine for the screen, the saved
 	// picture and each picture of a moving one.
-	assert(/this\.scale = scaleFor\(top, state\.scale \?\? cfg\.scale\);/.test(view), 'the scale is not the run’s');
+	assert(/this\.scale = scaleFor\(this\.spreadOf\(\) === 'over' \? 1 : top, state\.scale \?\? cfg\.scale\);/.test(view), 'the scale is not the run’s');
 	assert((view.match(/paintScene\(ctx, w, h, /g) ?? []).length === 3 && /paint: \(ctx\) => paintScene\(ctx, w, h, this\.model\(ctx, w, h, \{ print: true \}\)\)/.test(view)
 		&& /paintAt\(ctx, w, h, k, ratio\) \{[\s\S]*?\n\t\t\tpaintScene\(ctx, w, h, this\.model\(ctx, w, h, \{ print: true \}\)\);\n\t\t\treturn true;/.test(view),
 		'a saved picture, still or moving, is painted by another routine than the screen');

@@ -526,8 +526,9 @@ test('the bundled example’s app is stored as it is read, and every part of it 
 	const outputs = outputsOfModel(raw);
 	const all = apps.allComponents(apps.readApp(raw));
 	// Two pages of controls and results, one of the model drawn as a section,
-	// and one that follows a Time slider (./apptime.js).
-	assert(all.length >= 10 && apps.readApp(raw).pages.length === 4, String(all.length));
+	// one that follows a Time slider (./apptime.js), and one of the section
+	// coloured by the spread (./scenespread.js).
+	assert(all.length >= 10 && apps.readApp(raw).pages.length === 5, String(all.length));
 	assert(all.some(({ component: c }) => c.type === 'scene'), 'the example shows no scene');
 	for (const { component: c } of all) assert(ai.componentProblem(raw, c, outputs) === null, `${c.id}: ${ai.componentProblem(raw, c, outputs)}`);
 });
@@ -793,9 +794,9 @@ test('a model as a link: the whole of it after #m=, read back as it went, and a 
 	assert(link === `https://example.org/kompartment.html?app#m=${payload}`, link.slice(0, 120));
 	assert(L.linkFor('https://example.org/k/', payload, { app: false }) === `https://example.org/k/#m=${payload}`);
 	assert(L.modelInHash(new URL(link).hash) === payload && L.modelInHash('#x=1&m=abc') === 'abc' && L.modelInHash('#nothing') === null);
-	// The example's app goes in about four thousand characters, which any
-	// program a link is sent through will take.
-	assert(link.length < 4500 && L.linkAdvice(link.length).tone === 'info', String(link.length));
+	// The example's app goes in about four and a half thousand characters,
+	// which any program a link is sent through will take.
+	assert(link.length < 5000 && L.linkAdvice(link.length).tone === 'info', String(link.length));
 	assert(L.linkAdvice(L.LINK_LONG + 1).tone === 'warn' && L.linkAdvice(L.LINK_MAX + 1).ok === false);
 	// Every byte back, however it was written.
 	for (let n = 0; n < 9; n++) {

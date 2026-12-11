@@ -876,7 +876,10 @@ test('the picture is one drawing surface, its colours a look-up, and each level 
 	assert(users.length === 1 && users[0] === card && (card.match(/getContext\('webgl2'/g) ?? []).length === 1, 'a second WebGL context');
 	assert(/if \(typeof document === 'undefined'\) return shared;/.test(card), 'the renderer asks for a page where there is none');
 	// It is copied onto the view's own canvas, and the words are painted over it by the flat pictures' routines.
-	assert(/ctx\.drawImage\(got\.canvas, got\.x, got\.y, got\.w, got\.h, 0, 0, w, h\);/.test(spacePic) && !/drawImage/.test(paint));
+	// The flat painter draws one picture of its own: a map under a plan.
+	assert(/ctx\.drawImage\(got\.canvas, got\.x, got\.y, got\.w, got\.h, 0, 0, w, h\);/.test(spacePic)
+		&& (paint.match(/drawImage/g) ?? []).length === 1
+		&& /ctx\.drawImage\(map\.image, part\.sx, part\.sy, part\.sw, part\.sh, part\.dx, part\.dy, part\.dw, part\.dh\);/.test(paint));
 	assert(/paintOver\(ctx, w, h, \{/.test(view) && /paintOver\(ctx, w, h, \{/.test(editor), 'a 3D picture’s words are painted by a routine of its own');
 	// Every uniform a shader reads is one the program is asked the place of, and the other way round: one
 	// that is not asked for is never set, and the card says nothing.
