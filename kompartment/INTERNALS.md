@@ -10352,7 +10352,12 @@ made and a file read whole is the page's (`maker`): a test with no page puts
 its own on the module, not on the globals, which the tests that wait share
 while they run interleaved. A file too long to keep as it is is not read
 whole: it is drawn again at once. The Python package reads, edits and writes a
-map as the page does (`set_scene_map`), and refuses what the page refuses.
+map as the page does (`set_scene_map`), and refuses what the page refuses. The
+landscape example's map is as made up as its site:
+scripts/gen-kompartment-landscape-map.py draws it from nothing but numbers of
+its own -- no survey and no map data -- and puts it in the example, the rest
+of the file left as it is; `--check` says whether the example's map is still
+the one it draws.
 
 **Not done.** An arrow is what moves at the time on show: nothing draws what
 has moved over the whole run, and nothing splits what a shape holds by where
