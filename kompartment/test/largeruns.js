@@ -295,6 +295,21 @@ test('a sample that keeps a sub-system goes to an engine, which keeps it as sums
 		'a sample without its sums is held as it came');
 });
 
+test('an engine says how far along the realisations it is solving are, and the bar moves with them', () => {
+	// The page reads the share beside the count, as the pool here says it: (done + part) / total.
+	const worker = src('../src/worker/sim-worker.js');
+	assert(/const part = Number\.isFinite\(s\.part\) && s\.part > 0 \? s\.part : 0;\n\t+self\.postMessage\(\{\n\t+type: 'progress', id, fraction: Math\.min\(1, \(s\.done \+ part\) \/ s\.total\), at: null,\n\t+realisation: s\.done, of: s\.total,/.test(worker),
+		'the page does not read how far along an engine is');
+	// serve.py passes it on, and each engine's service says it.
+	assert(/\("fraction", "at", "done", "total", "part", "detail"\)/.test(src('../serve.py')), 'serve.py drops the share');
+	assert(/on_part=lambda done, total, part: throttled\(done=int\(done\), total=int\(total\), part=float\(part\)\),/.test(src('../python/kompartment/service.py')),
+		'the Python engine does not say it');
+	assert(/on_part=\(done, total, part\) -> tell\("done" => Int\(done\), "total" => Int\(total\), "part" => Float64\(part\)\)/.test(src('../julia/src/service.jl')),
+		'the Julia engine does not say it');
+	assert(/po\.on_part = \[&\]\(long long done, long long total, double part\) \{/.test(src('../cpp/src/service.cpp'))
+		&& /\{"part", Json\(part\)\}/.test(src('../cpp/src/service.cpp')), 'the C++ engine does not say it');
+});
+
 test('a sample too large for a tab is refused before anything is solved, with the sums counted', () => {
 	let progressed = 0;
 	let said = '';

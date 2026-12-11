@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <variant>
 #include <vector>
 
@@ -283,6 +284,33 @@ int main() {
                 for (std::size_t j = 0; j < got.size(); j++) CHECK_BITS(got[j], want[j]);
                 for (std::size_t j = 0; j < r.t.size(); j++) CHECK_BITS(r.value(sum, i, j), grid_only.value(sum, i, j));
             }
+        }
+    }
+    // How far along the realisations being solved are (`on_part`): heard while they are solved, within
+    // bounds, the count rising, the last with nothing being solved -- and no number changed by it.
+    {
+        CHECK(grid_share({0, 10, 20, 30}, 15) == 0.5 && grid_share({0, 10, 20, 30}, -1) == 0.0 && grid_share({0, 10, 20, 30}, 30) == 1.0 &&
+              grid_share({0, 10, 20, 30}, 0) == 0.25 && grid_share({0, 10, 20, 30}, std::nan("")) == 0.0);
+        auto bio = std::make_shared<const Project>(biosphere("both"));
+        for (int threads : {1, 4}) {
+            std::vector<std::tuple<long long, long long, double>> heard;
+            ProbabilisticOptions told = options(6, threads, false);
+            told.on_part = [&](long long done, long long total, double part) { heard.emplace_back(done, total, part); };
+            const ProbabilisticResults with = run_probabilistic(bio, told);
+            const ProbabilisticResults plain = run_probabilistic(bio, options(6, threads, false));
+            for (std::size_t w = 0; w < plain.outputs.size(); w++)
+                for (long long i = 0; i < 6; i++)
+                    for (std::size_t j = 0; j < plain.t.size(); j++) CHECK_BITS(with.value(w, i, j), plain.value(w, i, j));
+            bool bounded = !heard.empty(), some = false, rising = true;
+            long long was = 0;
+            for (const auto& [done, total, part] : heard) {
+                bounded = bounded && total == 6 && done >= 0 && done <= 6 && part >= 0.0 && part <= threads;
+                some = some || part > 0.0;
+                rising = rising && done >= was;
+                was = done;
+            }
+            CHECK_MSG(bounded && some && rising, "on " + std::to_string(threads) + " threads: " + std::to_string(heard.size()) + " heard");
+            CHECK(!heard.empty() && std::get<0>(heard.back()) == 6 && std::get<2>(heard.back()) == 0.0);
         }
     }
     return check::summary("test_own_times");

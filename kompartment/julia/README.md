@@ -330,8 +330,10 @@ far-field paths -- added up in each realisation, one series of its own for each
 index, as the application keeps a scene's shape standing for it
 (`held_sums`). `threads`, `range` (a slice
 of the design), `varied` and `progress=true` (a progress line) are as in
-Python. A realisation that fails is recorded (its row NaN, `prob.ran` 0) and
-the run goes on.
+Python, and so are `on_progress=(done, total) -> ...`, after every realisation,
+and `on_part=(done, total, part) -> ...`, while they are solved: how far along
+the ones being solved are between them, in realisations. A realisation that
+fails is recorded (its row NaN, `prob.ran` 0) and the run goes on.
 
 The realisations are kept at the output times, which every one of them was
 reported at. `own_times=true` keeps each on its own times as well: the

@@ -286,6 +286,15 @@ using KeepFunction = std::function<bool(const std::string& name, const Json& des
 /// rising. What it throws stops the run (every thread finishes the realisation it is on) and
 /// comes out of `run_probabilistic` once every thread has stopped.
 using RealisationProgress = std::function<void(long long done, long long total)>;
+/// `on_part(done, total, part)`: called while the realisations are solved, at most ten times a
+/// second, one call at a time -- how many are in, and how far along the ones being solved are
+/// between them, in realisations: each its share of the output times passed (`grid_share`).
+using RealisationPart = std::function<void(long long done, long long total, double part)>;
+
+/// How far along a realisation is that its solver has taken to `at`: the share of the output
+/// times it has passed, as the application's bar reads a run (`gridShare`). Not its share of the
+/// span, which on an assessment's grid stands still for most of the time a run takes.
+double grid_share(const std::vector<double>& grid, double at);
 
 /// What a probabilistic run is asked for: the design's settings (seed, iterations, Latin
 /// hypercube or not, the inputs varied, a tornado or a sensitivity design), and these.
@@ -300,6 +309,9 @@ struct ProbabilisticOptions : DesignOptions {
     /// 0 for every core.
     int threads = 0;
     RealisationProgress on_progress;
+    /// How far along the realisations being solved are, so that a display moves while a
+    /// realisation of minutes is solved (`RealisationPart`). Neither changes a number.
+    RealisationPart on_part;
     /// A run that would hold more than `most_bytes` even as float32 is refused, unless `large`
     /// asks for up to `asked_bytes` -- a tab's limits by default (a gigabyte, four), the
     /// application's own, drawn from this machine's memory, for a sample the engine holds.

@@ -331,6 +331,9 @@ def run_job(job: Dict[str, Any], say: Callable[..., None], stopped: Callable[[],
                 keep=list(blocks) if blocks else None,
                 workers=max(1, int(options.get('workers') or 1)),
                 on_progress=tick,
+                # And how far along the realisations being solved are, so that the
+                # page's bar moves while a realisation of minutes is solved.
+                on_part=lambda done, total, part: throttled(done=int(done), total=int(total), part=float(part)),
                 large=options.get('large') is True,
                 # A tornado, or a sensitivity design, in place of a sample.
                 tornado=_unless_false(options.get('tornado')),

@@ -6609,6 +6609,17 @@ Python answers as the same sample opened in the page does, to the bit
 (`python/tests/node/worker_engine.mjs`), and `test/run.js` drives the worker
 against an engine of its own making through every question.
 
+**How far along a sample is.** A sample's progress events carry `done` and
+`total`, after each realisation, and `part` while the realisations are solved:
+how far along the ones being solved are between them, in realisations -- each
+its share of the output times passed (`grid_share`, the reading `gridShare`
+makes here), summed over the engine's threads or processes -- so the page's bar
+moves while a realisation of minutes is solved, as the pool here moves it
+(`(done + part) / total` in `engineArchive`). Each engine's sample runner hears
+its realisations' runs through their own progress hook and says the sum at most
+ten times a second (`on_part`, `PART_EVERY`); serve.py passes `part` on with the
+rest. The numbers are the same with it or without: the hook only listens.
+
 **Stop.** The worker tells the server (`fetch(…, {keepalive: true})`, since the
 page may end the worker next) and the server tells the engine. A run stops at
 its next progress report -- Python through `signal`, Julia by returning `false`

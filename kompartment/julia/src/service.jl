@@ -205,7 +205,10 @@ function _service_job(job::AbstractDict, say, stopped, kept=nothing, kept_lock=R
                 on_progress=(done, total) -> begin
                     stopped() && throw(_ServiceStopped())
                     tell("done" => Int(done), "total" => Int(total))
-                end)
+                end,
+                # And how far along the realisations being solved are, so that the page's
+                # bar moves while a realisation of minutes is solved.
+                on_part=(done, total, part) -> tell("done" => Int(done), "total" => Int(total), "part" => Float64(part)))
             say(OrderedDict{String,Any}("id" => id, "event" => "stage", "stage" => "writing"))
             # A sample the page asked the engine to keep goes without its series.
             write(string(job["out"]), sample_archive(prob; series=!keeping))

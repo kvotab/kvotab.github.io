@@ -499,6 +499,12 @@ struct Service {
                     if (stopped(id)) throw ServiceStopped();
                     tell(Json::object({{"id", Json(id)}, {"event", Json("progress")}, {"done", Json(done)}, {"total", Json(total)}}));
                 };
+                // And how far along the realisations being solved are, so that the page's bar
+                // moves while a realisation of minutes is solved.
+                po.on_part = [&](long long done, long long total, double part) {
+                    tell(Json::object({{"id", Json(id)}, {"event", Json("progress")}, {"done", Json(done)}, {"total", Json(total)},
+                                       {"part", Json(part)}}));
+                };
                 auto prob = std::make_shared<ProbabilisticResults>(run_probabilistic(project_of(), po));
                 stage("writing");
                 // A sample the page asked the engine to keep goes without its series.

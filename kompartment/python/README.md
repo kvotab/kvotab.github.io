@@ -533,7 +533,11 @@ It goes to standard error (standard output in a notebook), or to a stream
 given as `progress=`; written to a file, it is a line per tenth of the way.
 The time left is the pace since the first realisation, which also builds and
 compiles the model. For a display of your own, `on_progress=lambda done,
-total: ...` is called after every realisation, with `workers` or without.
+total: ...` is called after every realisation, with `workers` or without, and
+`on_part=lambda done, total, part: ...` while they are solved, at most ten
+times a second: how far along the ones being solved are between them, in
+realisations, each its share of the output times passed -- so that a display
+moves while a realisation of minutes is solved.
 
 ### Sensitivity and calibration
 

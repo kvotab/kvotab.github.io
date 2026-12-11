@@ -162,7 +162,8 @@ a run go — and when the sample is discarded. An app's spread with a picture
 whose shape stands for a sub-system keeps what the sub-system holds added up in
 each realisation, on the engine as in the browser, to the same numbers; a sample
 an engine sends back without those sums is drawn in the browser instead, and the
-bar says so.
+bar says so. The bar moves while an engine solves a sample, as it does in the
+browser: the realisations in, and how far along the ones being solved are.
 The footer says which engine solved a run, and the run log starts with the
 engine's own account of it. **Stop**
 reaches the engine too: a run stops at its next progress report, a probabilistic

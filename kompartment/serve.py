@@ -314,7 +314,7 @@ class Engine:
             if kind == "stage":
                 job.stage = event.get("stage")
             elif kind == "progress":
-                job.progress = {k: event[k] for k in ("fraction", "at", "done", "total", "detail") if k in event}
+                job.progress = {k: event[k] for k in ("fraction", "at", "done", "total", "part", "detail") if k in event}
             elif kind in ("done", "error", "cancelled"):
                 del self.running[job.id]
                 if job.state == "running":

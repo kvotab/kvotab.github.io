@@ -69,6 +69,10 @@ class Protocol(unittest.TestCase):
             self.assertFalse(os.path.exists(f'{d}/c1.zip'))
             stages = [e['stage'] for e in events if e.get('id') == 'r1' and e.get('event') == 'stage']
             self.assertEqual(stages, ['building', 'solving', 'writing'])
+            # A sample says how many of its realisations are in, and how far along the ones being solved are
+            # between them, in realisations: the page's bar moves while one is solved.
+            said = [e for e in events if e.get('id') == 'p1' and e.get('event') == 'progress']
+            self.assertTrue(any('part' in e and 0 <= e['part'] <= 1 and e['total'] == 10 for e in said), said[:3])
             problem = next(e for e in events if e.get('id') == 'x1' and e.get('event') == 'error')
             self.assertIn("'draw' is not a kind of job", problem['message'])
 
@@ -504,6 +508,31 @@ class Server(unittest.TestCase):
         self.assertEqual(self.call(f'/engine/jobs/{job}/archive', **ok)[0], 404)
         # A kind the engines do not run, refused before anything is started.
         self.assertEqual(self.call('/engine/jobs', {'kind': 'draw', 'engine': 'python', 'model': model}, **ok)[0], 400)
+
+    def test_a_sample_says_how_far_along_the_realisations_being_solved_are(self):
+        # As the page polls a job: while a sample's realisations are solved its status says how many are in
+        # (`done` of `total`) and how far along the ones being solved are between them (`part`, in
+        # realisations), which moves the page's bar while a realisation of minutes is solved.
+        ok = {'X-Kompartment-Token': self.token}
+        model = json.loads((EXAMPLES / 'farfield.json').read_text())
+        model['simulation'] = {**model['simulation'], 'spacing': 'log'}
+        model['simulation'].pop('output_times', None)
+        next(p for p in model['parameters'] if p['name'] == 'leach_rate')['pdf'] = {
+            'kind': 'unif', 'params': {'min': 5e-5, 'max': 2e-4}}
+        code, body = self.call('/engine/jobs', {'kind': 'probabilistic', 'engine': 'python', 'client': 'p', 'model': model,
+                                                'options': {'iterations': 3, 'seed': 2, 'blocks': ['Rock']}}, **ok)
+        self.assertEqual(code, 202, body)
+        job = json.loads(body)['id']
+        seen = []
+        for _ in range(6000):
+            state = json.loads(self.call(f'/engine/jobs/{job}', **ok)[1])
+            if 'part' in state:
+                seen.append((state['done'], state['total'], state['part']))
+            if state['state'] not in ('queued', 'running'):
+                break
+            time.sleep(0.02)
+        self.assertEqual(state['state'], 'done', state)
+        self.assertTrue(any(0 < part <= 1 and total == 3 and 0 <= done < 3 for done, total, part in seen), seen[:5])
 
     def finished(self, model, client, kind='run', **options):
         """A run kept by its engine for this client: its job id and the archive it sent."""

@@ -595,6 +595,23 @@ const SUMMED_KIND = "system"
 """How many of a sum's parts are read at once (`series_many`)."""
 const _PB_SUM_BATCH = 256
 
+"""How often `on_part` hears how far the realisations being solved have got, at most: seconds between two calls."""
+const _PB_PART_EVERY = 0.1
+
+"""
+    grid_share(grid, at) -> Float64
+
+How far along a realisation is that its solver has taken to `at`: the share of
+the output times it has passed, as the application's bar reads a run
+(`gridShare`). Not its share of the span, which on an assessment's grid -- a few
+times a year at first, every thousand years at the end -- stands still for most
+of the time it takes.
+"""
+function grid_share(grid::AbstractVector{Float64}, at::Real)
+    isfinite(at) || return 0.0
+    return (searchsortedlast(grid, Float64(at))) / max(1, length(grid))
+end
+
 """
     held_sums(keep, outs) -> Vector{Tuple{JDict,Vector{Int}}}
 
@@ -918,7 +935,12 @@ others stop); any other that fails is recorded -- its row NaN, `ran` 0,
 run goes on.
 
 `on_progress(done, total)` is called after every realisation, from whichever
-thread finished it, one call at a time and `done` rising; `progress=true`
+thread finished it, one call at a time and `done` rising. `on_part(done, total,
+part)` is called as well while the realisations are solved, at most ten times a
+second, one call at a time: how far along the ones being solved are between
+them, in realisations -- each its share of the output times passed
+(`grid_share`) -- so that a display moves while a realisation of minutes is
+solved, as the application's bar does. Neither changes a number. `progress=true`
 draws a progress line on standard error (or on an `IO` passed as
 `progress`). A run that would hold more than a gigabyte of doubles keeps
 float32; past 1 GB even so it is refused unless `large=true` (4 GB). Those are
@@ -945,7 +967,7 @@ function run_probabilistic(project::Project, iterations=100; seed=1, latin::Bool
                            keep=nothing, threads::Integer=Threads.nthreads(), on_progress=nothing, progress=false,
                            large::Bool=false, range=nothing, tornado=nothing, gsa=nothing,
                            most_bytes::Integer=PROB_MOST_BYTES, asked_bytes::Integer=PROB_MOST_BYTES_ASKED,
-                           own_times::Bool=false)
+                           own_times::Bool=false, on_part=nothing)
     started = time()
     line = nothing
     if progress !== false && progress !== nothing
@@ -961,7 +983,7 @@ function run_probabilistic(project::Project, iterations=100; seed=1, latin::Bool
         design = design_for(project, sys; seed, iterations, latin, varied, tornado, gsa)
         line === nothing || set_total!(line, design.iterations)
         res = _pb_run(project, sys, design, keep, range, tell, large, started, threads, most_bytes, asked_bytes,
-                      own_times)
+                      own_times; on_part=on_part)
     catch
         line === nothing || close_line!(line; stopped=true)
         rethrow()
@@ -1000,7 +1022,7 @@ end
 
 function _pb_run(project::Project, sys::System, design::SampleDesign, keep, range, on_progress, large::Bool,
                  started::Float64, threads::Integer, most::Integer=PROB_MOST_BYTES,
-                 asked::Integer=PROB_MOST_BYTES_ASKED, own_times::Bool=false)
+                 asked::Integer=PROB_MOST_BYTES_ASKED, own_times::Bool=false; on_part=nothing)
     plan, iterations = design.plan, design.iterations
     if own_times && project.output_mode != "both"
         throw(ArgumentError("own_times keeps each realisation on its own times, the solver's steps and the output " *
@@ -1058,7 +1080,7 @@ function _pb_run(project::Project, sys::System, design::SampleDesign, keep, rang
     # On their own times: an entry per realisation, each written by the thread that runs it.
     own = own_times ? (t=Vector{Vector{Float64}}(undef, span), values=Vector{Matrix{T}}(undef, span)) : nothing
     ntasks, failures = _pb_parallel!(values, ran, project, sys, design, eff, frm, to, kept, take, outs, label_index,
-                                     grid, on_progress, threads, own; sums=sums)
+                                     grid, on_progress, threads, own; sums=sums, on_part=on_part)
     # A realisation per row, as the results hold them: each turned round in turn, so no more
     # than one series is held twice.
     for w in eachindex(values)
@@ -1105,7 +1127,7 @@ ran and the failures, by realisation.
 function _pb_parallel!(values::Vector{Matrix{T}}, ran::Vector{UInt8}, project::Project, sys::System,
                        design::SampleDesign, eff::Matrix{Float64}, frm::Int, to::Int, kept::Vector{JDict},
                        take::_PBTake, outs::Vector{JDict}, label_index, grid::Vector{Float64}, on_progress,
-                       threads::Integer, own=nothing; sums=Tuple{JDict,Vector{Int}}[]) where {T}
+                       threads::Integer, own=nothing; sums=Tuple{JDict,Vector{Int}}[], on_part=nothing) where {T}
     failures = Tuple{Int,String}[]
     span = to - frm
     span <= 0 && return (0, failures)
@@ -1119,9 +1141,26 @@ function _pb_parallel!(values::Vector{Matrix{T}}, ran::Vector{UInt8}, project::P
     for _ in 2:ntasks
         push!(systems, _pb_clone(sys))
     end
-    function work(s::System)
+    # How far along the realisation each task is solving has got (`on_part`), each
+    # task writing its own; and when that was last said.
+    shares = zeros(Float64, ntasks)
+    last_part = Ref(0.0)
+    function work(s::System, slot::Int)
         buf = _pb_take_buffer(kept, grid)
         pool = RowPool()
+        hear = on_part === nothing ? nothing : (_fraction, at) -> begin
+            shares[slot] = grid_share(grid, at)
+            now_ = time()
+            if now_ - last_part[] >= _PB_PART_EVERY
+                lock(progress_lock) do
+                    if now_ - last_part[] >= _PB_PART_EVERY
+                        last_part[] = now_
+                        on_part(done[], span, sum(shares))
+                    end
+                end
+            end
+            return nothing
+        end
         while !stop[]
             i = Threads.atomic_add!(next, 1)
             i >= to && break
@@ -1130,7 +1169,7 @@ function _pb_parallel!(values::Vector{Matrix{T}}, ran::Vector{UInt8}, project::P
             message = nothing
             try
                 # On its own times, the run reports the solver's steps besides the output times.
-                r = run_project(project; system=s, on_grid=own === nothing, rows=pool)
+                r = run_project(project; system=s, on_grid=own === nothing, rows=pool, on_progress=hear)
                 r.outputs_cache = outs
                 r.label_index = label_index
                 if own === nothing
@@ -1161,22 +1200,24 @@ function _pb_parallel!(values::Vector{Matrix{T}}, ran::Vector{UInt8}, project::P
                     own.values[row] = fill(T(NaN), length(values), length(grid))
                 end
             end
+            shares[slot] = 0.0
             lock(progress_lock) do
                 message === nothing || push!(failures, (i, message))
                 done[] += 1
                 on_progress === nothing || on_progress(done[], span)
+                on_part === nothing || on_part(done[], span, sum(shares))
             end
         end
         return nothing
     end
     tasks = [Threads.@spawn begin
                  try
-                     work($s)
+                     work($s, $k)
                  catch e
                      stop[] = true
                      e
                  end
-             end for s in systems]
+             end for (k, s) in enumerate(systems)]
     local errors
     try
         errors = [fetch(t) for t in tasks]

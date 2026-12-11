@@ -575,17 +575,33 @@ int main() {
                                Json::object({{"iterations", Json(10)}, {"seed", Json(4)}, {"keep", Json(true)}, {"workers", Json(2)}})));
         const auto events = out_buffer.until_ended("p1");
         CHECK_MSG(name_of(events) == "done", "a kept sample ends done: " + name_of(events) + " " + message_of(events));
-        bool building = false, writing = false, rising = true;
+        bool building = false, writing = false, rising = true, parted = false;
         long long last_done = 0;
         for (const Json& e : events) {
             if (e.get("event") == "stage" && e.get("stage") == "building") building = true;
             if (e.get("event") == "stage" && e.get("stage") == "writing") writing = true;
             if (e.get("event") == "progress") {
-                rising = rising && e.get("done").as_int() > last_done && e.get("total").as_int() == n;
-                last_done = e.get("done").as_int();
+                const long long done = e.get("done").as_int();
+                if (e.has("part")) {
+                    // How far along the realisations being solved are, said between the counts: the
+                    // count as it stands, the share within the two threads asked for.
+                    const double part = e.get("part").as_double();
+                    parted = true;
+                    rising = rising && done >= last_done && e.get("total").as_int() == n && part >= 0.0 && part <= 2.0;
+                } else {
+                    rising = rising && done > last_done && e.get("total").as_int() == n;
+                }
+                last_done = done;
             }
         }
-        CHECK(building && writing && rising && last_done >= 1);
+        std::string said;
+        for (const Json& e : events)
+            if (e.get("event") == "progress") said += json_text(e, 0) + " ";
+        // Said at most ten times a second: a sample this quick may say only how far along its first
+        // realisations are before it is done.
+        CHECK_MSG(building && writing && rising && parted && !said.empty(),
+                  std::string("building ") + (building ? "1" : "0") + " writing " + (writing ? "1" : "0") + " rising " + (rising ? "1" : "0") +
+                      " parted " + (parted ? "1" : "0") + ": " + said);
         const std::string zip = check::read_file((scratch / "p1.zip").string());
         const Json meta = sample_meta("p1");
         CHECK(meta.get("onEngine") == Json(true));

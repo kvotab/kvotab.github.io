@@ -475,6 +475,24 @@ end
     @test listed.dt == K.H5I32 && Float64.(listed.data) == Float64[length(K.times_of(many, i)) for i in 1:n]
 end
 
+@testset "how far along the realisations being solved are is heard, and changes no number" begin
+    # `on_part(done, total, part)`: while the realisations are solved, how many are in and how far along
+    # the ones being solved are between them, in realisations -- each its share of the output times
+    # passed -- so that the application's bar moves while a realisation of minutes is solved on an engine.
+    @test [K.grid_share([0.0, 10.0, 20.0, 30.0], at) for at in (15, -1, 30, 0, NaN)] == [0.5, 0.0, 1.0, 0.25, 0.0]
+    m = K.load(joinpath(PROB_EXAMPLES, "biosphere.json"))
+    for threads in unique((1, Threads.nthreads()))
+        heard = Tuple{Int,Int,Float64}[]
+        told = K.run_probabilistic(m, 6; seed=3, keep=["Dose"], threads=threads, on_part=(d, t, p) -> push!(heard, (d, t, p)))
+        plain = K.run_probabilistic(m, 6; seed=3, keep=["Dose"], threads=threads)
+        @test all(isequal(told.values[w], plain.values[w]) for w in eachindex(plain.values))
+        @test !isempty(heard) && all(h -> h[2] == 6 && 0 <= h[1] <= 6 && 0 <= h[3] <= threads, heard)
+        @test any(h -> h[3] > 0, heard)
+        @test issorted(first.(heard))
+        @test heard[end][1] == 6 && heard[end][3] == 0.0
+    end
+end
+
 @testset "a sub-system named among the series kept is kept as what it holds, added up" begin
     # As the application keeps one for a scene's shape that stands for it (`heldSums`): a series of the
     # sub-system's own for each unit and index of what holds an amount inside it, after the blocks kept --

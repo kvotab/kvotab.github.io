@@ -61,6 +61,10 @@ bool held_kind(const Json& kind) {
 /// How many of a sum's parts are read at once (`_PB_SUM_BATCH`).
 constexpr std::size_t SUM_BATCH = 256;
 
+/// How often `on_part` hears how far the realisations being solved have got, at most: seconds
+/// between two calls (`_PB_PART_EVERY`).
+constexpr double PART_EVERY = 0.1;
+
 /// A series a sample keeps for a sub-system (`held_sums`): its descriptor, and its parts --
 /// positions in the run's outputs, from 0 -- in the order they are added.
 struct HeldSum {
@@ -380,7 +384,8 @@ std::pair<int, std::vector<Failure>> run_parallel(Held<T>& values, std::vector<s
                                                   long long frm, long long to, const std::vector<Json>& kept, const Take& tk,
                                                   const std::vector<HeldSum>& sums,
                                                   const std::shared_ptr<const OutputIndex>& outs, const std::vector<double>& grid,
-                                                  const RealisationProgress& on_progress, int threads, OwnHeld<T>* own = nullptr) {
+                                                  const RealisationProgress& on_progress, const RealisationPart& on_part, int threads,
+                                                  OwnHeld<T>* own = nullptr) {
     std::vector<Failure> failures;
     const long long span = to - frm;
     if (span <= 0) return {0, failures};
@@ -393,7 +398,17 @@ std::pair<int, std::vector<Failure>> run_parallel(Held<T>& values, std::vector<s
     std::vector<std::shared_ptr<System>> systems{sys};
     for (int k = 1; k < ntasks; k++) systems.push_back(clone_for_thread(*sys));
     const std::size_t times = grid.size();
-    auto work = [&](const std::shared_ptr<System>& s) {
+    // How far along the realisation each task is solving has got (`on_part`), each task writing
+    // its own; and when that was last said.
+    std::unique_ptr<std::atomic<double>[]> shares(new std::atomic<double>[static_cast<std::size_t>(ntasks)]);
+    for (int k = 0; k < ntasks; k++) shares[static_cast<std::size_t>(k)].store(0.0);
+    std::atomic<double> last_part{-std::numeric_limits<double>::infinity()};
+    auto shared_out = [&]() {
+        double sum = 0.0;
+        for (int k = 0; k < ntasks; k++) sum += shares[static_cast<std::size_t>(k)].load();
+        return sum;
+    };
+    auto work = [&](const std::shared_ptr<System>& s, int slot) {
         std::vector<double> buf(kept.size() * times, 0.0);
         RowPool pool;
         while (!stop.load()) {
@@ -407,6 +422,18 @@ std::pair<int, std::vector<Failure>> run_parallel(Held<T>& values, std::vector<s
                 // On its own times, the run reports the solver's steps besides the output times.
                 options.on_grid = own == nullptr;
                 options.rows = &pool;
+                if (on_part)
+                    options.on_progress = [&, slot](double, double at) {
+                        shares[static_cast<std::size_t>(slot)].store(grid_share(grid, at));
+                        const double t = now_s();
+                        if (t - last_part.load() < PART_EVERY) return true;
+                        std::lock_guard<std::mutex> hold(progress_lock);
+                        if (t - last_part.load() >= PART_EVERY) {
+                            last_part.store(t);
+                            on_part(done, span, shared_out());
+                        }
+                        return true;
+                    };
                 Results r = run_project(project, s, options);
                 r.share_outputs(outs);
                 if (own) {
@@ -438,17 +465,19 @@ std::pair<int, std::vector<Failure>> run_parallel(Held<T>& values, std::vector<s
                     own->values[static_cast<std::size_t>(row)].assign(values.size() * times, static_cast<T>(NaN));
                 }
             }
+            shares[static_cast<std::size_t>(slot)].store(0.0);
             std::lock_guard<std::mutex> hold(progress_lock);
             if (message) failures.push_back({i, std::move(*message)});
             done++;
             if (on_progress) on_progress(done, span);
+            if (on_part) on_part(done, span, shared_out());
         }
     };
     std::vector<std::exception_ptr> errors(static_cast<std::size_t>(ntasks));
     std::vector<std::thread> helpers;
     auto task = [&](int k) {
         try {
-            work(systems[static_cast<std::size_t>(k)]);
+            work(systems[static_cast<std::size_t>(k)], k);
         } catch (...) {
             stop.store(true);
             errors[static_cast<std::size_t>(k)] = std::current_exception();
@@ -502,12 +531,13 @@ std::pair<int, std::vector<Failure>> fill_values(Held<T>& values, std::vector<st
     Take tk = make_take(kept);
     // 0: every core; any other number as Julia's `threads` (clamped to at least one).
     int threads = o.threads == 0 ? most_threads() : o.threads;
-    if (!o.own_times) return run_parallel(values, ran, project, sys, design, eff, frm, to, kept, tk, sums, outs, grid, o.on_progress, threads);
+    if (!o.own_times)
+        return run_parallel(values, ran, project, sys, design, eff, frm, to, kept, tk, sums, outs, grid, o.on_progress, o.on_part, threads);
     // An entry per realisation, each written by the thread that runs it.
     OwnHeld<T> own;
     own.values.resize(static_cast<std::size_t>(std::max(0LL, to - frm)));
     own.t.resize(own.values.size());
-    auto out = run_parallel(values, ran, project, sys, design, eff, frm, to, kept, tk, sums, outs, grid, o.on_progress, threads, &own);
+    auto out = run_parallel(values, ran, project, sys, design, eff, frm, to, kept, tk, sums, outs, grid, o.on_progress, o.on_part, threads, &own);
     own_values = std::move(own.values);
     own_t = std::move(own.t);
     return out;
@@ -602,6 +632,13 @@ ProbabilisticResults run_design(const std::shared_ptr<const Project>& project, c
 }
 
 }  // namespace
+
+double grid_share(const std::vector<double>& grid, double at) {
+    if (!std::isfinite(at)) return 0.0;
+    // How many output times are at or before `at` (Julia's `searchsortedlast`).
+    const std::size_t n = static_cast<std::size_t>(std::upper_bound(grid.begin(), grid.end(), at) - grid.begin());
+    return static_cast<double>(n) / static_cast<double>(std::max<std::size_t>(1, grid.size()));
+}
 
 std::vector<double> ProbabilisticResults::realisations(std::size_t w) const {
     if (!single()) return values.at(w);

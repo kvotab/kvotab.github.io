@@ -490,6 +490,30 @@ class Probabilistic(unittest.TestCase):
             run_probabilistic(raw, iterations=8, seed=3, keep=['Vault', 'Rock'], most_bytes=10)
         self.assertIn('8 realisations of 5 series over 5 times', str(said.exception))
 
+    def test_how_far_along_the_realisations_being_solved_are_is_heard_and_changes_no_number(self) -> None:
+        # `on_part(done, total, part)`: while the realisations are solved, how many are in and how far along
+        # the ones being solved are between them, in realisations -- each its share of the output times
+        # passed -- so that the application's bar moves while a realisation of minutes is solved on an engine.
+        from kompartment.engine.probabilistic import grid_share, run_probabilistic
+        self.assertEqual([grid_share([0, 10, 20, 30], at) for at in (15, -1, 30, 0, math.nan)], [0.5, 0, 1, 0.25, 0])
+        raw = example('biosphere')
+        heard: List[Any] = []
+        told = run_probabilistic(raw, iterations=6, seed=3, keep=['Dose'], on_part=lambda *a: heard.append(a))
+        plain = run_probabilistic(raw, iterations=6, seed=3, keep=['Dose'])
+        for k in range(len(plain.outputs)):
+            self.assertTrue(np.array_equal(np.asarray(told.values[k]), np.asarray(plain.values[k])), plain.labels[k])
+        self.assertTrue(heard, 'nothing was heard')
+        self.assertTrue(all(total == 6 and 0 <= done <= 6 and 0 <= part <= 1 for done, total, part in heard), heard)
+        self.assertTrue(any(0 < part < 1 for _, _, part in heard), heard)
+        self.assertEqual([d for d, _, _ in heard], sorted(d for d, _, _ in heard), 'the count went back')
+        # Shared between processes: each process's realisation heard, at most one each.
+        pooled: List[Any] = []
+        shared = run_probabilistic(raw, iterations=6, seed=3, keep=['Dose'], workers=2, on_part=lambda *a: pooled.append(a))
+        for k in range(len(plain.outputs)):
+            self.assertTrue(np.array_equal(np.asarray(shared.values[k]), np.asarray(plain.values[k])), plain.labels[k])
+        self.assertTrue(pooled and all(total == 6 and 0 <= part <= 2 for _, total, part in pooled), pooled)
+        self.assertEqual(pooled[-1][0], 6)
+
     def test_a_parameter_given_a_distribution_per_scenario_draws_from_the_scenario_that_runs(self) -> None:
         # A run reads the scenario's value, so a realisation draws from the
         # scenario's distribution -- with a spread of the block's own or without

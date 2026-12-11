@@ -31396,7 +31396,7 @@ test('the analyses go to the engine that has them, and come back as the page’s
 	assert(/'engine-elsewhere': '\{engine\} does not do this: doing it in the browser…',/.test(app), 'the bar does not say where it went');
 	// The server takes each kind, and passes a job's own account of its progress on.
 	assert(/if kind not in \("run", "probabilistic", "replay", "calibrate", "local-sensitivity", "check-run", "re-evaluate"\):/.test(serve)
-		&& /\("fraction", "at", "done", "total", "detail"\)/.test(serve), 'the server refuses the analyses');
+		&& /\("fraction", "at", "done", "total", "part", "detail"\)/.test(serve), 'the server refuses the analyses');
 });
 
 test('an expression or a parameter added is worked out over the states the run has, and a compartment added is solved', async () => {

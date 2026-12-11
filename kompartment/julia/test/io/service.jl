@@ -60,6 +60,10 @@ end
     problem = only(e for e in events if get(e, "id", "") == "x1" && e["event"] == "error")
     # The message without its type in front: the page shows the name beside it.
     @test problem["name"] == "ArgumentError" && startswith(problem["message"], "'draw' is not a kind of job")
+    # A sample says how many of its realisations are in, and how far along the ones being solved are
+    # between them, in realisations: the page's bar moves while one is solved.
+    said = [e for e in events if get(e, "id", "") == "p1" && e["event"] == "progress"]
+    @test any(e -> haskey(e, "part") && 0 <= e["part"] <= Threads.nthreads() && e["total"] == 6, said)
 end
 
 @testset "a kept run: sent without its states, asked about, let go of" begin

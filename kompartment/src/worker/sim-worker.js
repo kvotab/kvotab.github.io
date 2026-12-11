@@ -1201,8 +1201,14 @@ async function engineArchive(msg, kind, options, { raw = false, onDetail = null 
 			} else if (Number.isFinite(s.fraction)) {
 				self.postMessage({ type: 'progress', id, fraction: s.fraction, at: s.at ?? null });
 			} else if (s.total) {
+				// How many realisations are in, and how far along the ones being
+				// solved are between them (`part`, in realisations), as the pool
+				// here says it: the bar moves while a realisation of minutes is
+				// solved on the engine.
+				const part = Number.isFinite(s.part) && s.part > 0 ? s.part : 0;
 				self.postMessage({
-					type: 'progress', id, fraction: s.done / s.total, at: null, realisation: s.done, of: s.total,
+					type: 'progress', id, fraction: Math.min(1, (s.done + part) / s.total), at: null,
+					realisation: s.done, of: s.total,
 				});
 			}
 		}
