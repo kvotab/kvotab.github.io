@@ -8520,6 +8520,11 @@ read back from the run: the draws are a function of the seed and each input's
 name, so the same settings rebuild it to the last digit, and the run need not
 still be held.
 
+It is solved as a run of the model is: in the model's independent parts at
+once where **Split into parts** would split a run of it, which on an
+assessment is about a minute where whole it is several, with the bar moving
+as it goes. The status line says it was split, and the log why or why not.
+
 This is how an outlier gets looked at. A category picks out the realisations
 where the dose peaked; the summary says which percentile they are; this shows
 one of them in full. A tornado's points replay the same way — double-click a

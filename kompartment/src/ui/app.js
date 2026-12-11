@@ -2672,6 +2672,9 @@ function replayRealisation(settings, index) {
 		index, ...settings,
 		// On the engine chosen beside Run, where there is one.
 		engine: engineFor(),
+		// What this browser has timed the model's solves to take, whole and in
+		// parts: a replay is split as a run of the model is.
+		splitTimes: splitTimes(),
 	});
 }
 

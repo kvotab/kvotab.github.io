@@ -32,7 +32,8 @@ import { Project } from '../domain/project.js';
 import { stateCount } from '../domain/edit.js';
 import { heldSums, sumsMissing } from '../domain/appinputs.js';
 import {
-	runProbabilistic, runRealization, designFor, valueSet, quantiles, meanOf, medianSpread, timeMajor, sampleFrame,
+	runProbabilistic, realisationOf, designFor, valueSet, quantiles, meanOf, medianSpread, timeMajor, sampleFrame,
+	inputsOf,
 } from '../sim/probabilistic.js';
 import { openPart, runSplitRealisations } from '../sim/splitdesign.js';
 import {
@@ -429,6 +430,135 @@ let heldPart = null;
 function postPart(outcome) {
 	const { t, y, held } = outcome;
 	self.postMessage({ type: 'part-done', ...outcome }, [t.buffer, y.buffer, ...(held ? [held.buffer] : [])]);
+}
+
+/**
+ * Whether a run of this model is solved in its parts here, and how
+ * (`planSplit`): by the model's own **Split into parts**, on as many cores as
+ * this run may have (`splitWorkers`) and the page's memory allows
+ * (`partWorkerCap`), weighed by what this model's solves have taken here
+ * under these simulation settings -- the page's record where it sends its
+ * own, which it keeps between visits, and this worker's otherwise (see
+ * *MEASURED* in ../sim/split.js). With the model's text the parts would be
+ * sent, where it is to be split; and the record, under its key, for what the
+ * run then times. A run of the model and a realisation replayed are weighed
+ * alike.
+ *
+ * @returns {{plan: object, record: object|null, timesKey: string, text: string|null}}
+ */
+function runSplitPlan(msg, whole, system, buildMs) {
+	const timesKey = `${shortName(layoutSignature(system))}.${shortName(solveSettingsKey(msg.project.simulation))}`;
+	const record = readRecord(msg.splitTimes ? msg.splitTimes[timesKey] : splitMemory.get(timesKey));
+	const splitOptions = {
+		mode: whole.simulation.split ?? 'auto',
+		workers: splitWorkers(msg),
+		nest: canNest(),
+		scipy: isScipySolver(whole.simulation.solver),
+		buildMs,
+	};
+	// How the model would be divided if it were, asked before anything
+	// measured is weighed: which measurement applies depends on how many
+	// cores a split would have. And how many workers the memory allows:
+	// every worker holds the model's text and a build of the whole
+	// model's size, and they share the page's memory. Worked out from
+	// the text the workers would be sent, so only for a model that can
+	// be split.
+	const would = splitOptions.mode === 'off' ? null : planSplit(system, whole, { ...splitOptions, mode: 'on' });
+	let text = null;
+	let memoryCap = Infinity;
+	if (would?.use) {
+		text = JSON.stringify(whole.toJSON());
+		const cap = partWorkerCap({
+			modelChars: text.length,
+			codeChars: codeChars(system),
+			compiledChars: compiledChars(system),
+			deviceMemory: typeof navigator !== 'undefined' ? navigator.deviceMemory ?? null : null,
+		});
+		if (cap.workers < would.bins.length) memoryCap = cap.workers;
+	}
+	const cores = would?.use ? Math.min(would.bins.length, memoryCap) : 0;
+	const plan = planSplit(system, whole, { ...splitOptions, memoryCap, known: knownFrom(record, cores) });
+	if (!plan.use) text = null;
+	// Not "measured", where the whole solve it is weighed against was
+	// given up before its end and is remembered by less than it took.
+	if (record?.projected && plan.why.includes('measured at')) {
+		plan.why = plan.why.replace('measured at', 'put at')
+			+ (plan.use ? ', by a whole solve given up part of the way' : '');
+	}
+	return {
+		plan, record, timesKey, text,
+	};
+}
+
+/**
+ * A realisation replayed, solved in the model's parts at once as a run of the
+ * model is (`runSplit`): each part is sent the model with its materials, as
+ * there, and the realisation's inputs by name with the seed and its number
+ * for its events, as a part of a sample solved in parts is (`part-solve`, see
+ * `runSplitDesign`); solved on the output grid with the whole model's
+ * far-field layers for those inputs (`wholeLayers`), and its states filed
+ * into one run of the whole model. Throws where the parts do not add up, and
+ * the caller solves it whole instead.
+ *
+ * @param {number} id  the run, for its progress
+ * @param {object} real  the realisation set into the whole model's build (`realisationOf`)
+ * @param {object} plan  `runSplitPlan`'s
+ * @param {string} text  the model, as the parts are sent it
+ * @returns {Promise<{solution: object, wallMs: number, jobs: object[]}>}
+ */
+async function runReplaySplit(id, real, plan, text) {
+	const { project, system, design, index } = real;
+	const { jobs: work, owner } = binJobs(plan);
+	const payload = {
+		inputs: {
+			...inputsOf(system, design), i: index, seed: design.seed ?? 1,
+			// A tornado's points draw no events (`applyPoint`).
+			sample: !design.stats?.tornado && !design.stats?.gsa,
+		},
+		layers: wholeLayers(system, project),
+	};
+	// How far along: the parts on average, and the slowest part's clock, as
+	// `runSplit` says a run's.
+	const progress = work.map(() => ({ fraction: 0, at: -Infinity }));
+	let lastPost = 0;
+	const report = () => {
+		const now = Date.now();
+		if (now - lastPost < 80) return;
+		lastPost = now;
+		const fraction = progress.reduce((sum, p) => sum + p.fraction, 0) / progress.length;
+		const at = Math.min(...progress.map((p) => p.at));
+		self.postMessage({ type: 'progress', id, fraction, ...(Number.isFinite(at) ? { at } : {}) });
+	};
+	const started = Date.now();
+	const workers = work.map(() => partWorker());
+	let outcome;
+	try {
+		outcome = await Promise.all(work.map(async (job, b) => {
+			if (cancelled) throw STOPPED;
+			try {
+				return await workers[b].job({ ...payload, text, materials: job.materials },
+					(fraction, at) => { progress[b] = { fraction, at: at ?? progress[b].at }; report(); }, 'part-solve');
+			} finally {
+				// Its memory given back to the page while the others finish.
+				workers[b].close();
+				progress[b] = { fraction: 1, at: Infinity };
+			}
+		}));
+	} finally {
+		for (const w of workers) w.close();
+	}
+	const wallMs = Date.now() - started;
+	const { t, rows, stats } = assembleParts({ keys: plan.keys, owner }, outcome);
+	return {
+		solution: { t, y: rows, stats },
+		wallMs,
+		jobs: work.map((job, b) => ({
+			materials: job.materials, states: job.states,
+			nsteps: outcome[b].stats?.nsteps ?? null,
+			buildMs: outcome[b].timing?.buildMs ?? null,
+			solveMs: outcome[b].timing?.solveMs ?? null,
+		})),
+	};
 }
 
 /**
@@ -2288,7 +2418,8 @@ self.onmessage = async (ev) => {
 	}
 
 	// One realisation, run again as an ordinary run -- every series of it,
-	// not only the ones the band kept. See `runRealization`.
+	// not only the ones the band kept. See `realisationOf`; solved in its
+	// parts where a run of the model would be (`runReplaySplit`).
 	if (msg.type === 'replay') {
 		cancelled = false;
 		const { id, project } = msg;
@@ -2306,13 +2437,61 @@ self.onmessage = async (ev) => {
 			}
 			self.postMessage({ type: 'loading', id, stage: 'building' });
 			const started = Date.now();
-			const r = runRealization(project, {
+			const r = realisationOf(project, {
 				seed: msg.seed, iterations: msg.iterations, latin: msg.latin !== false,
 				varied: msg.varied ?? null, tornado: msg.tornado ?? null,
-				signal: { get aborted() { return cancelled; } },
 			}, msg.index);
-			const { results } = r;
-			results.timing = { ...results.timing, totalMs: Date.now() - started };
+			const buildMs = Date.now() - started;
+			// Solved in its parts at once where a run of the model would be
+			// (`runSplitPlan`): on an assessment, about a minute where whole
+			// it is several. Nothing it takes is kept as the model's timing:
+			// its inputs are one realisation's, not the model's.
+			const { plan, text } = runSplitPlan(msg, r.project, r.system, buildMs);
+			let results = null;
+			if (plan.use) {
+				self.postMessage({ type: 'loading', id, stage: 'solving' });
+				try {
+					const split = await runReplaySplit(id, r, plan, text);
+					results = new Results({
+						project: r.project, system: r.system, solution: split.solution,
+						timing: { buildMs, solveMs: split.wallMs, totalMs: Date.now() - started },
+					});
+					plan.jobs = split.jobs;
+					plan.wallMs = split.wallMs;
+				} catch (e) {
+					// Stopped is stopped; a split that did not add up is solved
+					// whole instead, as a run's is.
+					if (cancelled || e === STOPPED) throw new SolverError('Simulation aborted', 0);
+					plan.use = false;
+					plan.why = `tried, and solved whole instead: ${e.message ?? e}`;
+				}
+			}
+			if (!results) {
+				let lastPost = 0;
+				results = run(r.project, {
+					system: r.system,
+					signal: { get aborted() { return cancelled; } },
+					onStage: (stage) => self.postMessage({ type: 'loading', id, stage }),
+					onProgress: (fraction, at) => {
+						const now = Date.now();
+						if (now - lastPost > 80) {
+							lastPost = now;
+							self.postMessage({ type: 'progress', id, fraction, at });
+						}
+					},
+				});
+				results.timing = { ...results.timing, buildMs, totalMs: Date.now() - started };
+			}
+			// Split or not, and why, for the status line and the log, as a run says it.
+			results.stats = {
+				...results.stats,
+				split: {
+					used: !!plan.use, mode: plan.mode, why: plan.why, predicted: plan.predicted ?? null,
+					...(plan.use ? {
+						parts: plan.parts, workers: plan.bins.length, jobs: plan.jobs, wallMs: plan.wallMs,
+					} : {}),
+				},
+			};
 			const outputs = results.outputs();
 			last = { id, results, outputs, rev: msg.rev ?? null };
 			self.postMessage({
@@ -3278,48 +3457,12 @@ self.onmessage = async (ev) => {
 		const whole = new Project(project);
 		let system = buildSystem(whole);
 		const buildMs = Date.now() - buildStarted;
-		// What this model's solves have taken here under these simulation
-		// settings: the page's record where it sends its own, which it keeps
-		// between visits, and this worker's otherwise. See *MEASURED* in
-		// ../sim/split.js.
-		const timesKey = `${shortName(layoutSignature(system))}.${shortName(solveSettingsKey(project.simulation))}`;
-		let record = readRecord(msg.splitTimes ? msg.splitTimes[timesKey] : splitMemory.get(timesKey));
-		const splitOptions = {
-			mode: whole.simulation.split ?? 'auto',
-			workers: splitWorkers(msg),
-			nest: canNest(),
-			scipy: isScipySolver(whole.simulation.solver),
-			buildMs,
-		};
-		// How the model would be divided if it were, asked before anything
-		// measured is weighed: which measurement applies depends on how many
-		// cores a split would have. And how many workers the memory allows:
-		// every worker holds the model's text and a build of the whole
-		// model's size, and they share the page's memory. Worked out from
-		// the text the workers would be sent, so only for a model that can
-		// be split.
-		const would = splitOptions.mode === 'off' ? null : planSplit(system, whole, { ...splitOptions, mode: 'on' });
-		let splitText = null;
-		let memoryCap = Infinity;
-		if (would?.use) {
-			splitText = JSON.stringify(whole.toJSON());
-			const cap = partWorkerCap({
-				modelChars: splitText.length,
-				codeChars: codeChars(system),
-				compiledChars: compiledChars(system),
-				deviceMemory: typeof navigator !== 'undefined' ? navigator.deviceMemory ?? null : null,
-			});
-			if (cap.workers < would.bins.length) memoryCap = cap.workers;
-		}
-		const cores = would?.use ? Math.min(would.bins.length, memoryCap) : 0;
-		let plan = planSplit(system, whole, { ...splitOptions, memoryCap, known: knownFrom(record, cores) });
-		if (!plan.use) splitText = null;
-		// Not "measured", where the whole solve it is weighed against was
-		// given up before its end and is remembered by less than it took.
-		if (record?.projected && plan.why.includes('measured at')) {
-			plan.why = plan.why.replace('measured at', 'put at')
-				+ (plan.use ? ', by a whole solve given up part of the way' : '');
-		}
+		// Whether to solve it in parts, and how: see `runSplitPlan`.
+		const planned = runSplitPlan(msg, whole, system, buildMs);
+		const { timesKey } = planned;
+		let { record, plan } = planned;
+		let splitText = planned.text;
+		planned.text = null;
 
 		/** The whole model solved here; `watch` may ask for it to be given up. */
 		const solveWhole = (watch = null) => {

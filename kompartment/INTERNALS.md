@@ -5149,8 +5149,23 @@ of the tab's memory, until the page was closed.
 pays the start-up each time. Ecolego's own setting for the number of processors
 is not read from the file; *Cores* sets the number by hand, and `?workers=` caps it.
 A sample solved in parts times nothing into the model's record: a part built
-once and solved many times is not the run the record times. A replay of one
-realisation is solved whole.
+once and solved many times is not the run the record times, and nor does a
+replayed realisation, whose inputs are one realisation's.
+
+**A replayed realisation is split as a run is.** `realisationOf`
+(src/sim/probabilistic.js) sets the realisation into a build of the model,
+and the worker weighs a split of it as of a run of the model -- one decision
+for both, `runSplitPlan`, by the model's **Split into parts**, the cores, the
+memory and what the model's solves have taken here (the page sends its
+timings with a replay too). Split, `runReplaySplit` sends each part the
+model with its materials and the realisation's inputs by name, with the seed
+and its number for its events (`part-solve`, as a part of a sample solved in
+parts is), and the whole model's far-field layers for those inputs; the
+parts are filed into one run of the whole model, and a split that does not
+add up is solved whole instead. Whole or split, the bar moves as it goes,
+and the run's statistics say how it was solved (`stats.split`), for the
+status line and the log. Not compared with a whole solve first, as a run of
+a model only ever split is.
 
 ## Global sensitivity, from GlobalSensitivity.jl
 

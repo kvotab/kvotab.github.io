@@ -15,6 +15,9 @@ the biosphere example (four nuclides, four parts) told it is large:
     before, and says nothing of parts;
   - a Stop in the middle is answered, no sample comes back after it, and the worker solves the next run in its
     parts as it did the first;
+  - one realisation replayed is solved in the model's parts where a run of it would be -- its statistics say so,
+    over four cores -- and is the realisation solved whole, every series within a ten-thousandth of the larger of
+    its peak and the model's absolute tolerance;
   - and that the page raised nothing.
 
 Serve the repository and start headless Chrome (the recipe is in README.md), by default on ports 8765 and 9222;
@@ -64,6 +67,28 @@ window.__probe = (msg, { stopAt = null, fresh = false } = {}) => new Promise((re
       stopped = true;
       w.postMessage({ type: 'cancel' });
     }
+  };
+  w.postMessage(msg);
+});
+// One realisation replayed: what the worker answers, and every series of the run it made, asked for as the page asks.
+window.__replay = (msg) => new Promise((resolve) => {
+  window.__worker?.terminate();
+  const w = window.__worker = new Worker(new URL('src/worker/sim-worker.js', location.href), { type: 'module' });
+  const heard = [];
+  w.onmessage = (ev) => {
+    const m = ev.data;
+    if (m.type === 'done') {
+      const n = m.payload.outputs.length;
+      heard.push({ type: 'done', split: m.payload.stats?.split ?? null, replayed: m.replayed, t: Array.from(m.payload.t) });
+      w.onmessage = (ev2) => {
+        if (ev2.data.type !== 'columns') return;
+        resolve({ heard, labels: m.payload.outputs.map((o) => o.label), columns: ev2.data.columns.map((c) => Array.from(c)) });
+      };
+      w.postMessage({ type: 'columns', id: msg.id, indices: Array.from({ length: n }, (_, k) => k) });
+      return;
+    }
+    heard.push(m.type === 'progress' ? { type: 'progress', fraction: m.fraction } : { type: m.type, message: m.message ?? null });
+    if (m.type === 'error') resolve({ heard, labels: [], columns: [] });
   };
   w.postMessage(msg);
 });
@@ -222,6 +247,33 @@ async def main():
         done = [m for m in heard if m['type'] == 'probabilistic-done']
         check(len(done) == 1 and done[0]['stats'].get('parts') == 4 and done[0]['stats'].get('failed') == 0,
               'after a Stop the next run came back as %r' % ([d['stats'] for d in done] or [m for m in heard if m['type'] == 'error']))
+
+        # 5. One realisation replayed: in its parts, as a run of the model is split, and the realisation solved whole.
+        def replay(project, id):
+            return {'type': 'replay', 'id': id, 'project': project, 'index': 3, 'seed': 5, 'iterations': 8, 'latin': True,
+                    'varied': None, 'tornado': None, 'engine': None}
+        parted = await ev('window.__replay(%s)' % json.dumps(replay(split_on, 8)))
+        whole = await ev('window.__replay(%s)' % json.dumps(replay(off, 9)))
+        done_p = next((m for m in parted['heard'] if m['type'] == 'done'), None)
+        done_w = next((m for m in whole['heard'] if m['type'] == 'done'), None)
+        check(done_p and done_p['split'] and done_p['split'].get('used') is True and done_p['split'].get('workers') == 4
+              and done_p['replayed']['index'] == 3, 'the replay was not split: %r' % ((done_p or {}).get('split'),))
+        check(done_w and done_w['split'] and done_w['split'].get('used') is False, 'the replay switched off was split: %r'
+              % ((done_w or {}).get('split'),))
+        if done_p and done_w:
+            check(done_p['t'] == done_w['t'] and parted['labels'] == whole['labels'] and len(parted['labels']) >= 40,
+                  'not the same run: %d times and %d series against %d and %d' % (len(done_p['t']), len(parted['labels']),
+                                                                                   len(done_w['t']), len(whole['labels'])))
+            abstol = model['simulation'].get('abstol', 0) or 0
+            worst = 0.0
+            for a, b in zip(parted['columns'], whole['columns']):
+                finite = [abs(x) for x in b if x is not None and x == x]
+                scale = max(max(finite, default=0.0), abstol) or 1.0
+                for x, y in zip(a, b):
+                    if x is None or y is None:
+                        continue
+                    worst = max(worst, abs(x - y) / scale)
+            check(worst < 1e-4, 'the replay in parts differs from it whole by %.3g' % worst)
 
         await ev('window.__worker?.terminate(); true')
         errors = await ev('window.__errors')

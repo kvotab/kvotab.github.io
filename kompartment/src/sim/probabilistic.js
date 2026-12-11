@@ -643,14 +643,35 @@ export function drawDisruptions(system, seed, i, { sample = true } = {}) {
  *   values: Array<{name: string, value: number, held: boolean}>}}
  */
 export function runRealization(input, opts, index) {
+	const r = realisationOf(input, opts, index);
+	const results = run(r.project, { system: r.system, signal: opts.signal });
+	return {
+		results, index: r.index, iterations: r.iterations, values: r.values,
+	};
+}
+
+/**
+ * One realisation of a probabilistic run set into a build of the model, ready
+ * to be solved -- whole (`runRealization`), or in its parts at once as a run
+ * of the model is (`runReplaySplit` in ../worker/sim-worker.js), which sends
+ * each part the inputs it was set with by name (`inputsOf`).
+ *
+ * @param {object|Project} input
+ * @param {object} opts  the run's settings, as `runRealization` takes them
+ * @param {number} index  which realisation, from 0
+ * @returns {{project: Project, system: object, design: object, index: number, iterations: number,
+ *   values: Array<{name: string, value: number, held: boolean}>}}
+ */
+export function realisationOf(input, opts, index) {
 	const project = input instanceof Project ? input : new Project(input);
 	const system = buildSystem(project);
 	const design = designFor(project, system, opts);
 	const i = Math.min(design.iterations - 1, Math.max(0, Math.round(Number(index)) || 0));
 	const set = applyPoint(system, design, i);
-	const results = run(project, { system, signal: opts.signal });
 	return {
-		results,
+		project,
+		system,
+		design,
 		index: i,
 		iterations: design.iterations,
 		// Held: not varied, at the model's value in a tornado's point, or

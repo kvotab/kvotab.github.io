@@ -10188,7 +10188,7 @@ test('one realisation can be run again in full, and a tornado is a design of the
 	// says which realisation is on screen.
 	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
-	assert(/if \(msg\.type === 'replay'\)/.test(worker) && /runRealization\(project/.test(worker),
+	assert(/if \(msg\.type === 'replay'\)/.test(worker) && /const r = realisationOf\(project, \{/.test(worker),
 		'the worker cannot replay a realisation');
 	// Through `designHere`, which is the pool here and an engine's runs where the page chose one.
 	assert(/if \(msg\.type === 'tornado'\)/.test(worker) && /await designHere\(\{ \.\.\.msg, tornado/.test(worker)
@@ -34827,7 +34827,8 @@ test('a sample solved a realisation at a time in its parts is the sample solved 
 		&& /layersOf: \(\) => wholeLayers\(system, project\),/.test(worker)
 		&& /why: 'split',/.test(worker), 'the worker does not split a sample');
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
-	assert((app.match(/^\t+splitTimes: splitTimes\(\),$/gm) ?? []).length === 4, 'a run of many goes without the split times');
+	// With every run of many, and with a replayed realisation, which is split as a run of the model is.
+	assert((app.match(/^\t+splitTimes: splitTimes\(\),$/gm) ?? []).length === 5, 'a run of many goes without the split times');
 	const { poolNote, coresText } = await import('../src/ui/cores.js');
 	const note = poolNote({ workers: 4, asked: null, why: 'split', each: 3e9, pool: 2 });
 	assert(note.text === '4 cores' && note.title === 'The runs are done one after another, each split over 4 cores, in its '
@@ -34849,6 +34850,95 @@ test('a sample solved a realisation at a time in its parts is the sample solved 
 	// An engine's threads, as the Julia and C++ engines count them.
 	assert(coresText({ threads: 10 }) === ' over 10 cores' && coresText({ threads: 1 }) === ' on one core' && coresText({}) === ' on one core',
 		'an engine’s threads are not said');
+});
+
+test('a replayed realisation solved in its parts is the realisation solved whole', async () => {
+	// What the worker does for a replay where a run of the model would be split (`runReplaySplit`), on one
+	// thread: the realisation set into the whole model (`realisationOf`), each part sent its inputs by name with
+	// the seed and its number, and the whole model's far-field layers for those inputs; the parts filed into one
+	// run of the whole model, against the replay solved whole (`runRealization`).
+	const { readFileSync } = await import('node:fs');
+	const split = await import('../src/sim/split.js');
+	const { realisationOf, runRealization, inputsOf } = await import('../src/sim/probabilistic.js');
+	const { openPart } = await import('../src/sim/splitdesign.js');
+	const { Results } = await import('../src/sim/runner.js');
+	const example = (name) => JSON.parse(readFileSync(new URL(`../examples/${name}.json`, import.meta.url), 'utf8'));
+	const inParts = (raw, opts, i, layersFor = null) => {
+		const r = realisationOf(structuredClone(raw), opts, i);
+		const plan = split.planSplit(r.system, r.project, { mode: 'on', workers: 4, nest: true });
+		assert(plan.use, plan.why);
+		const { jobs, owner } = split.binJobs(plan);
+		const json = r.project.toJSON();
+		const payload = {
+			inputs: { ...inputsOf(r.system, r.design), i: r.index, seed: r.design.seed ?? 1, sample: !r.design.stats?.tornado },
+			layers: layersFor ? layersFor() : split.wholeLayers(r.system, r.project),
+		};
+		const outcomes = jobs.map((job) => openPart(split.partModel(json, job.materials)).solve(structuredClone(payload)));
+		const { t, rows, stats } = split.assembleParts({ keys: plan.keys, owner }, outcomes);
+		return { results: new Results({ project: r.project, system: r.system, solution: { t, y: rows, stats } }), parts: jobs.length, r };
+	};
+	// Every series at every time, each within so much of the larger of its peak and the model's absolute
+	// tolerance: a series held below that is not one the solver answers for more closely.
+	const worstOf = (a, b, abstol) => {
+		assert(a.t.length === b.t.length && a.t.every((v, j) => v === b.t[j]), `${a.t.length} times against ${b.t.length}`);
+		const A = a.seriesMany(a.outputs());
+		const B = b.seriesMany(b.outputs());
+		assert(A.length === B.length && a.outputs().every((o, k) => o.label === b.outputs()[k].label), 'not the same series');
+		let worst = 0;
+		A.forEach((col, k) => {
+			let peak = 0;
+			for (const x of col) if (Number.isFinite(x)) peak = Math.max(peak, Math.abs(x));
+			for (let j = 0; j < col.length; j++) worst = Math.max(worst, Math.abs(col[j] - B[k][j]) / Math.max(peak, abstol));
+		});
+		return worst;
+	};
+	const bio = example('biosphere');
+	const wp = example('waste-packages');
+	wp.parameters.find((p) => p.name === 'quake_rate').pdf = {
+		kind: 'logu', params: { min: 1e-6, max: 1e-4 }, values: null, trmin: null, trmax: null, inorder: true, pos: 0,
+	};
+	const ff = example('farfield');
+	ff.nuclides = [...ff.nuclides, 'I-129'];
+	ff.simulation = { ...ff.simulation, spacing: 'log' };
+	delete ff.simulation.output_times;
+	ff.expressions = [];
+	ff.compartments[0].entries = [...(ff.compartments[0].entries ?? []), { index: { Radionuclides: 'I-129' }, initial: '1e12' }];
+	const kd = ff.parameters.find((p) => p.name === 'Kd_matrix');
+	kd.entries.push({ index: { Radionuclides: 'I-129' }, value: 0 });
+	kd.pdf = { kind: 'unif', params: { min: 0.0005, max: 0.002 } };
+	for (const [name, raw, opts, i, most] of [
+		['the biosphere', bio, { iterations: 8, seed: 5 }, 3, 1e-4],
+		// An earthquake at a rate drawn: every part draws its occurrences from the seed and the number.
+		['the waste packages', wp, { iterations: 8, seed: 5 }, 6, 1e-4],
+		// A far-field path laid out for the realisation's draws.
+		['the far field', ff, { iterations: 5, seed: 7 }, 2, 1e-8],
+		// A tornado's point draws no events.
+		['a tornado of the biosphere', bio, { tornado: { low: 0.05, high: 0.95 } }, 4, 1e-4],
+	]) {
+		const whole = runRealization(structuredClone(raw), opts, i).results;
+		const { results, parts } = inParts(raw, opts, i);
+		assert(parts >= 2, `${name}: ${parts} parts`);
+		const worst = worstOf(results, whole, raw.simulation.abstol ?? 0);
+		assert(worst < most, `${name}: the parts differ from the whole by ${worst.toExponential(2)}`);
+	}
+	// The far field's layers are the realisation's: laid out at the model's own values instead, the parts
+	// solve another path.
+	const own = new Project(structuredClone(ff));
+	const ownLayers = split.wholeLayers(buildSystem(own), own);
+	const atOwn = inParts(ff, { iterations: 5, seed: 7 }, 2, () => ownLayers);
+	const ffWhole = runRealization(structuredClone(ff), { iterations: 5, seed: 7 }, 2).results;
+	assert(worstOf(atOwn.results, ffWhole, 0) > 100 * worstOf(inParts(ff, { iterations: 5, seed: 7 }, 2).results, ffWhole, 0),
+		'the model’s own layers did as well as the realisation’s');
+	// The worker splits a replay as it splits a run -- one decision for both (`runSplitPlan`) -- shows it going,
+	// says it was split, and keeps no timing of it; the page sends it the model's timings.
+	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
+	assert((worker.match(/= runSplitPlan\(msg, /g) ?? []).length === 2, 'a run and a replay are split by different rules');
+	assert(/const split = await runReplaySplit\(id, r, plan, text\);/.test(worker)
+		&& /plan\.why = `tried, and solved whole instead: \$\{e\.message \?\? e\}`;/.test(worker), 'a replay is not split, or not solved whole when its split fails');
+	assert(/'part-solve'\);/.test(worker.slice(worker.indexOf('async function runReplaySplit'), worker.indexOf('async function runSplit('))),
+		'a replay’s parts are not sent its inputs');
+	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
+	assert(/type: 'replay', id: state\.runId,[^]{0,400}splitTimes: splitTimes\(\),/.test(app), 'a replay goes without the model’s timings');
 });
 
 test('a path’s Jacobian is exact over the matched layers and the rock going on, however its surface is given', () => {
@@ -46087,7 +46177,7 @@ test('whether to split is a setting, with an automatic choice that says why', as
 	// the whole model, and says in the run's statistics what it did.
 	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
 	assert(/const would = splitOptions\.mode === 'off' \? null : planSplit\(system, whole, \{ \.\.\.splitOptions, mode: 'on' \}\);/.test(worker)
-		&& /let plan = planSplit\(system, whole, \{ \.\.\.splitOptions, memoryCap, known: knownFrom\(record, cores\) \}\);/.test(worker),
+		&& /const plan = planSplit\(system, whole, \{ \.\.\.splitOptions, memoryCap, known: knownFrom\(record, cores\) \}\);/.test(worker),
 	'the worker does not plan');
 	assert(/plan\.why = `tried, and solved whole instead: \$\{e\.message \?\? e\}`;/.test(worker),
 		'a split that fails is not solved whole');
@@ -46173,7 +46263,7 @@ test('a split starts no more workers than the page’s memory can hold, and buil
 	// worker per bin, gives each its bin as one job and closes it when that is
 	// in, and a part's worker lets go of the text and the code's text.
 	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
-	assert(/const cap = partWorkerCap\(\{\n\t+modelChars: splitText\.length,\n\t+codeChars: codeChars\(system\),\n\t+compiledChars: compiledChars\(system\),\n\t+deviceMemory:/.test(worker)
+	assert(/const cap = partWorkerCap\(\{\n\t+modelChars: text\.length,\n\t+codeChars: codeChars\(system\),\n\t+compiledChars: compiledChars\(system\),\n\t+deviceMemory:/.test(worker)
 		&& /if \(cap\.workers < would\.bins\.length\) memoryCap = cap\.workers;/.test(worker)
 		&& /const cores = would\?\.use \? Math\.min\(would\.bins\.length, memoryCap\) : 0;/.test(worker), 'no cap');
 	assert(/const \{ jobs: work, owner \} = binJobs\(plan\);/.test(worker) && /\} finally \{\n\t+workers\[b\]\.close\(\);/.test(worker),
@@ -46321,8 +46411,8 @@ test('a split is weighed against a whole solve that was timed, and a model only 
 
 	// What the worker does with it.
 	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
-	assert(/const timesKey = `\$\{shortName\(layoutSignature\(system\)\)\}\.\$\{shortName\(solveSettingsKey\(project\.simulation\)\)\}`;/.test(worker)
-		&& /let record = readRecord\(msg\.splitTimes \? msg\.splitTimes\[timesKey\] : splitMemory\.get\(timesKey\)\);/.test(worker),
+	assert(/const timesKey = `\$\{shortName\(layoutSignature\(system\)\)\}\.\$\{shortName\(solveSettingsKey\(msg\.project\.simulation\)\)\}`;/.test(worker)
+		&& /const record = readRecord\(msg\.splitTimes \? msg\.splitTimes\[timesKey\] : splitMemory\.get\(timesKey\)\);/.test(worker),
 	'the record is not the page’s where it sends one');
 	assert(/if \(plan\.use && plan\.mode === 'auto' && msg\.hidden !== true && compareDue\(record, plan\.bins\.length\)\) \{/.test(worker),
 		'no comparison, or one with the page out of sight, or under "always"');
