@@ -540,6 +540,56 @@ export function applyPoint(system, design, i) {
 }
 
 /**
+ * Where a build of the model keeps each input a design sets, by the name it
+ * goes by in every build: a sampled parameter's or a lookup point's slot by
+ * `slotName`, a table read whole per realisation by where it is. A part of a
+ * model -- built with the other materials switched off (../sim/split.js) --
+ * has its slots elsewhere than the whole model has them, and some not at all.
+ *
+ * @returns {{slots: Map<string, number>, tables: Map<string, number[]>}}
+ */
+export function namedInputs(project, system) {
+	const slots = new Map();
+	for (const entry of samplingPlan(project, system)) slots.set(slotName(entry), entry.slot);
+	const tables = new Map((system.layout.realisationTables ?? []).map((t) => [t.where, t.slots]));
+	return { slots, tables };
+}
+
+/**
+ * A realisation's inputs as a build has them set (`applyPoint`), by name, for
+ * another build to set (`setInputs`): each input of the design, and each
+ * table read whole per realisation, with what it holds now.
+ */
+export function inputsOf(system, design) {
+	const P = system.parameterValues;
+	return {
+		values: design.plan.map((e) => [slotName(e), P[e.slot]]),
+		tables: (design.tables ?? []).map((t) => [t.where, t.slots.map((slot) => P[slot])]),
+	};
+}
+
+/**
+ * A realisation's inputs, set by name in a build (`namedInputs`) -- each it
+ * has; one it does not is of a part it is not -- and what was worked out from
+ * the old ones worked out again, as `applyPoint` does. Its random events are
+ * drawn after, by `drawDisruptions`, from the run's seed and the
+ * realisation's number, which every build draws alike.
+ */
+export function setInputs(system, named, inputs) {
+	const P = system.parameterValues;
+	for (const [name, value] of inputs?.values ?? []) {
+		const slot = named.slots.get(name);
+		if (slot != null) P[slot] = value;
+	}
+	for (const [where, row] of inputs?.tables ?? []) {
+		const slots = named.tables.get(where);
+		if (!slots) continue;
+		for (let j = 0; j < slots.length && j < row.length; j++) P[slots[j]] = row[j];
+	}
+	system.evaluateInvariant();
+}
+
+/**
  * The occurrences of this realisation's random events.
  *
  * Each disruptive event that samples draws its own times from a stream keyed
@@ -614,11 +664,47 @@ export function runRealization(input, opts, index) {
 	};
 }
 
-export function runProbabilistic(input, opts = {}) {
+/**
+ * How far along a realisation is that the solver has taken to `at`: the
+ * share of the output times it has passed, as the page's own bar reads a
+ * run. Not its share of the span, which on an assessment's grid -- a few
+ * times a year at first, every thousand years at the end -- stands still
+ * for most of the time it takes.
+ */
+export function gridShare(grid, at) {
+	let lo = 0;
+	let hi = grid.length;
+	while (lo < hi) {
+		const mid = (lo + hi) >> 1;
+		if (grid[mid] <= at) lo = mid + 1; else hi = mid;
+	}
+	return lo / Math.max(1, grid.length);
+}
+
+/**
+ * A probabilistic run set out, with nothing solved: the model built, the
+ * design drawn, which of its realisations are this call's, what of each is
+ * kept -- and its size checked, before anything is solved -- and the ways to
+ * apply a realisation's inputs (`apply`), take what one came to (`take`),
+ * count one that failed (`fail`) and say what the whole came to (`finish`).
+ * How a realisation is solved is the caller's: whole, here
+ * (`runProbabilistic`), or in its parts at once, in workers of their own
+ * (`runSplitRealisations` in ./splitdesign.js), which takes a run assembled
+ * from them as it would one solved whole.
+ *
+ * @param {object|Project} input
+ * @param {object} opts  the run's: the options listed above `designFor` --
+ *   `iterations`, `seed`, `latin`, `varied`, `tornado`, `gsa`, `keep`, `sums`,
+ *   `large` -- and `range`, the realisations that are this call's, and
+ *   `system`, the model built already, where the caller has built it
+ */
+export function sampleFrame(input, opts = {}) {
 	const project = input instanceof Project ? input : new Project(input);
 	const started = Date.now();
 
-	const system = buildSystem(project);
+	// Built here, or handed in where the caller has built it already -- to
+	// plan the parts of a split by -- which is seconds of an assessment.
+	const system = opts.system ?? buildSystem(project);
 	const design = designFor(project, system, opts);
 	const { plan, iterations } = design;
 
@@ -665,14 +751,7 @@ export function runProbabilistic(input, opts = {}) {
 	const times = grid.length;
 	const partOf = (i) => (opts.onProgress
 		? (_fraction, at) => {
-			if (!Number.isFinite(at)) return;
-			let lo = 0;
-			let hi = times;
-			while (lo < hi) {
-				const mid = (lo + hi) >> 1;
-				if (grid[mid] <= at) lo = mid + 1; else hi = mid;
-			}
-			opts.onProgress(i - from, span, lo / Math.max(1, times));
+			if (Number.isFinite(at)) opts.onProgress(i - from, span, gridShare(grid, at));
 		}
 		: undefined);
 
@@ -794,70 +873,31 @@ export function runProbabilistic(input, opts = {}) {
 			values[wanted.length + g].set(sum, at);
 		}
 	};
-	// A realisation that fails is counted and the run goes on (see the loop
-	// below) -- the first of a slice too: the next one is tried, up to
-	// `FIRST_TRIES`, past which it is the model that will not solve rather
-	// than one draw.
+	// A realisation that fails is counted and the run goes on: its series are
+	// no numbers (`fail`), and what it said is kept to report. Which
+	// realisations integrated, 1 each, so that what is read from the draws
+	// rather than the matrix -- a varied parameter -- can leave out the ones
+	// that failed, as every kept series does with its NaN.
 	let failed = 0;
 	const trouble = [];
-	// Which realisations integrated, 1 each, so that what is read from the
-	// draws rather than the matrix -- a varied parameter -- can leave out the
-	// ones that failed, as every kept series does with its NaN.
 	const ran = new Uint8Array(span).fill(1);
-	const early = [];
-	let first = null;
-	let start = from;
-	for (;; start++) {
-		apply(start);
-		try {
-			// `onGrid`, always: see `steps` in ../sim/runner.js. A realisation
-			// must be reported at the times every other realisation is
-			// reported at, and the solver's own steps are different in each one.
-			first = run(project, { system, signal: opts.signal, onGrid: true, onProgress: partOf(start) });
-			break;
-		} catch (e) {
-			if (opts.signal?.aborted || start + 1 >= to || early.length + 1 >= FIRST_TRIES) throw e;
-			early.push(start);
-			failed++;
-			if (trouble.length < 5) trouble.push(`realisation ${start + 1}: ${e.message}`);
-			ran[start - from] = 0;
-			opts.onProgress?.(start - from + 1, span, 0);
-		}
-	}
-	for (const i of early) {
+	const fail = (i, e) => {
+		// One realisation in a thousand can land on a combination the solver
+		// cannot carry -- a rate that makes the model far stiffer than any
+		// single value does. That is a fact about the model worth reporting,
+		// not a reason to lose the other 999.
+		failed++;
+		// Named by its number in the whole run, not in this slice: "the 734th
+		// realisation" means something to the reader and "the 22nd of worker
+		// three" does not.
+		if (trouble.length < 5) trouble.push(`realisation ${i + 1}: ${e?.message ?? e}`);
+		ran[i - from] = 0;
 		const at = (i - from) * times;
 		for (const v of values) v.fill(NaN, at, at + times);
-	}
-	take(start, first);
-	// Not kept while the rest run: the states of a realisation of an
-	// assessment are a gigabyte, and every worker of a pool holds its own.
-	first = null;
-	opts.onProgress?.(start - from + 1, span, 0);
+	};
 
-	for (let i = start + 1; i < to; i++) {
-		if (opts.signal?.aborted) break;
-		apply(i);
-		try {
-			const r = run(project, { system, signal: opts.signal, onGrid: true, onProgress: partOf(i) });
-			take(i, r);
-		} catch (e) {
-			// One realisation in a thousand can land on a combination the
-			// solver cannot carry -- a rate that makes the model far stiffer
-			// than any single value does. That is a fact about the model worth
-			// reporting, not a reason to lose the other 999.
-			failed++;
-			// Named by its number in the whole run, not in this slice: "the
-			// 734th realisation" means something to the reader and "the 22nd
-			// of worker three" does not.
-			if (trouble.length < 5) trouble.push(`realisation ${i + 1}: ${e.message}`);
-			ran[i - from] = 0;
-			const at = (i - from) * times;
-			for (const v of values) v.fill(NaN, at, at + times);
-		}
-		opts.onProgress?.(i - from + 1, span, 0);
-	}
-
-	return {
+	/** What the run comes to: its realisations' kept series, the draws, and what failed. */
+	const finish = () => ({
 		t: Float64Array.from(grid),
 		outputs: [...wanted.map((k) => outputs[k]), ...sums.map((g) => g.output)],
 		values,
@@ -878,7 +918,68 @@ export function runProbabilistic(input, opts = {}) {
 			ms: Date.now() - started,
 			...design.stats,
 		},
+	});
+
+	return {
+		project, system, design, plan, iterations, from, to, span, grid, times, apply, partOf, take, fail, finish,
+		failed: () => failed,
 	};
+}
+
+/**
+ * Runs `iterations` realisations and keeps the series asked for: each
+ * realisation solved whole, here, on the frame `sampleFrame` sets out. A
+ * slice of a pool is one of these over its range; a run whose realisations
+ * are each solved in parts uses the same frame (./splitdesign.js).
+ *
+ * @param {object|Project} input
+ * @param {object} opts  as `sampleFrame` takes them (listed above `designFor`), and
+ * @param {(done: number, total: number, part?: number) => void} [opts.onProgress]
+ * @param {{aborted: boolean}} [opts.signal]
+ */
+export function runProbabilistic(input, opts = {}) {
+	const frame = sampleFrame(input, opts);
+	const {
+		project, system, from, to, span, apply, partOf, take, fail,
+	} = frame;
+	// The first of a slice too is counted where it fails, and the next tried,
+	// up to `FIRST_TRIES`, past which it is the model that will not solve
+	// rather than one draw.
+	let early = 0;
+	let first = null;
+	let start = from;
+	for (;; start++) {
+		apply(start);
+		try {
+			// `onGrid`, always: see `steps` in ../sim/runner.js. A realisation
+			// must be reported at the times every other realisation is
+			// reported at, and the solver's own steps are different in each one.
+			first = run(project, { system, signal: opts.signal, onGrid: true, onProgress: partOf(start) });
+			break;
+		} catch (e) {
+			if (opts.signal?.aborted || start + 1 >= to || early + 1 >= FIRST_TRIES) throw e;
+			early += 1;
+			fail(start, e);
+			opts.onProgress?.(start - from + 1, span, 0);
+		}
+	}
+	take(start, first);
+	// Not kept while the rest run: the states of a realisation of an
+	// assessment are a gigabyte, and every worker of a pool holds its own.
+	first = null;
+	opts.onProgress?.(start - from + 1, span, 0);
+
+	for (let i = start + 1; i < to; i++) {
+		if (opts.signal?.aborted) break;
+		apply(i);
+		try {
+			take(i, run(project, { system, signal: opts.signal, onGrid: true, onProgress: partOf(i) }));
+		} catch (e) {
+			fail(i, e);
+		}
+		opts.onProgress?.(i - from + 1, span, 0);
+	}
+	return frame.finish();
 }
 
 /**

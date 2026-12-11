@@ -5030,6 +5030,87 @@ ten gigabytes in, Chrome refused to grow the sparse LU's factors (`_growU`,
 `_growL` in `src/ode/core/sparse.js`, which double and copy), and two
 realisations of ten were lost.
 
+**Or a realisation at a time, in its parts.** Where `poolSize` says `memory`
+-- the pool held below what the cores and the work allow -- `splitDesignFor`
+(src/worker/sim-worker.js) asks whether the run is better solved a realisation
+at a time, each in the model's independent parts at once
+(src/sim/splitdesign.js). It builds the whole model in the coordinator, or
+takes the build a tornado or a sensitivity design made to count its points,
+and plans a split as a run of the model is planned: `planSplit` in `on` mode
+first, which says whether the model falls apart and into how many bins, so that
+a model that does not, or into no more bins than the pool has workers, is let
+go before its text is written; then the text the part workers are sent,
+`partWorkerCap`'s cap on them, the model's record of solves (`msg.splitTimes`,
+which the page now sends with every run of many, else this worker's
+`splitMemory`) and `planSplit` in the model's own mode. It is taken where that
+plan is `use` with more bins than the pool has workers: *never* never splits a
+sample, *always* splits it wherever the memory holds the pool back, and *auto*
+where a run of the model would be split, by the same measured gain or the same
+prediction. Nothing more is asked of it, because the pool's few workers are
+slower than their count: they share the tab's memory and its room for compiled
+code, and two at once on the 315,085-state assessment took about 300 s a
+realisation each, against about 70 s for a run of it in parts.
+
+`runSplitDesign` sets the run out with `sampleFrame` (src/sim/probabilistic.js)
+on the coordinator's build -- `runProbabilistic` is that frame and a loop of
+whole solves, `runSplitRealisations` the same frame and a loop of split ones --
+and starts a worker for each bin (`partWorker`). A worker's first `part-solve`
+carries the model's text and its bin's materials: it builds its part
+(`openPart`: `partModel`, `buildPart`, and `namedInputs` and `stateKeys` once)
+and keeps it in `heldPart`, and every realisation after carries only what it
+sets. For each realisation the coordinator applies the design point to the
+whole model (`apply`) and sends every part its inputs by name (`inputsOf`): a
+sampled input by `slotName`, a table read whole per realisation by its
+`where`, with the realisation's number, the seed, and whether it draws events.
+A part sets those it has (`setInputs`, then `evaluateInvariant`) -- its slots
+are elsewhere than the whole model's, and some it has not got -- and draws its
+events with `drawDisruptions` from the seed and the number, as the whole model
+does. The draws themselves are made once, by the whole model: Iman-Conover's
+correlation is a permutation of whole columns, which a part cannot make alone.
+A far-field path's layers are laid out from the whole model after each
+`apply` (`wholeLayers`), since they follow what the realisation draws. The
+parts are awaited together (`Promise.allSettled`, so that no worker is handed
+the next realisation behind the one it is solving), their states filed into
+one run of the whole model (`assembleParts`) and taken as a realisation solved
+whole is (`take`), its series worked out from the whole model's system with
+the realisation's parameters in it.
+
+A part that fails fails its realisation, counted as one solved whole is
+(`fail`); the first `FIRST_TRIES` failing with none solved, or the last of the
+run, throw, and so do parts that come back on different times, upon which
+`runDesign` posts the pool again and solves the run on it, as a split run that
+does not add up is solved whole. A Stop ends the parts through `pool`
+(`closePool`), which answers their jobs with STOPPED, and the run comes back
+as null. How far along: the realisations in, and the one solving by its
+parts' share of the output times passed, averaged (`gridShare`, the reading
+`partOf` makes of a whole solve). The coordinator posts `pool` twice -- the
+pool's own first, before the build, then `{why: 'split', workers, pool}` --
+and the result's statistics carry `parts`, which the notice at the end reads
+(`coresText`, src/ui/cores.js). Where the pool is one worker after all, the
+coordinator's build is handed to `runProbabilistic` rather than made again;
+otherwise it is let go of. Measured on the 315,085-state assessment, ten
+realisations in Chrome 159 on a ten-core Mac with other work on it: 581 s from
+the press to the last in parts on four cores (576 s by the run's own clock),
+against 1,656 s on the pool of two (1,387 s by its own: each worker's build of
+the model is before its clock starts), the same hour. The tab peaked at
+10.5 GB in parts against 9.2 GB on the pool: while the parts solve it holds
+their builds and the coordinator's, about 8.5 GB, and for a moment each
+realisation's states twice over, the parts' and the whole model's rows they
+are filed into -- as a split run of the model does.
+
+The test `a sample solved a realisation at a time in its parts is the sample
+solved whole` (test/run.js) solves, in parts on one thread through `openPart`,
+the biosphere example (fifteen inputs, four parts), the waste packages with a
+sampled earthquake rate, a model with a table read whole per realisation, and
+the far-field example with I-129 beside its chain, against `runProbabilistic`:
+the draws to the bit and every series within the tolerance; on the first
+realisation's layers throughout, the far field is three thousand times further
+out. And failures, a Stop, how far along, and the wiring.
+resources/tests/site/test-chrome-kompartment-split-sample.py drives the page's
+own worker in Chrome: told the biosphere is large, it is split over four
+cores, its bands within a ten-thousandth of the run solved whole, a Stop is
+answered and the next run is split again.
+
 **A slice's first realisation is no different.** What a slice keeps, and how
 large that is, is worked out before anything is solved: what a realisation
 reports is a fact about the model (`outputsOf`), not about a solution, so a
@@ -5067,6 +5148,9 @@ of the tab's memory, until the page was closed.
 **Not done.** The pool is sized per run and torn down after it; a long session
 pays the start-up each time. Ecolego's own setting for the number of processors
 is not read from the file; *Cores* sets the number by hand, and `?workers=` caps it.
+A sample solved in parts times nothing into the model's record: a part built
+once and solved many times is not the run the record times. A replay of one
+realisation is solved whole.
 
 ## Global sensitivity, from GlobalSensitivity.jl
 

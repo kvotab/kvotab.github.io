@@ -32,8 +32,9 @@ import { Project } from '../domain/project.js';
 import { stateCount } from '../domain/edit.js';
 import { heldSums, namesSubSystem } from '../domain/appinputs.js';
 import {
-	runProbabilistic, runRealization, designFor, valueSet, quantiles, meanOf, medianSpread, timeMajor,
+	runProbabilistic, runRealization, designFor, valueSet, quantiles, meanOf, medianSpread, timeMajor, sampleFrame,
 } from '../sim/probabilistic.js';
+import { openPart, runSplitRealisations } from '../sim/splitdesign.js';
 import {
 	percentilesFor, addSeries, overVolume, sampleStatistic, SPREAD_MOST, SPREAD_BATCH,
 } from '../sim/spread.js';
@@ -65,9 +66,9 @@ import { inSeconds } from '../domain/runlog.js';
 import { EngineResults } from './engine-results.js';
 import { EngineSample, columnOf, rowOf } from './engine-sample.js';
 import {
-	planSplit, partModel, assembleParts, stateKeys, wholeSolveMs, buildPart, binJobs, partWorkerCap, codeChars,
+	planSplit, partModel, assembleParts, wholeSolveMs, buildPart, binJobs, partWorkerCap, codeChars,
 	compiledChars, knownFrom, compareDue, behindSplit, timesAfter, readRecord, shortName,
-	wholeLayers,
+	wholeLayers, partOutcome,
 	MOST_PART_WORKERS,
 } from '../sim/split.js';
 
@@ -386,7 +387,9 @@ function splitWorkers(msg) {
 }
 
 /**
- * A worker for a run's parts, which takes its jobs one after another.
+ * A worker for a run's parts, which takes its jobs one after another: a part
+ * built and solved (`part-run`), or a realisation of a part it keeps built
+ * (`part-solve`, see `runSplitDesign`).
  *
  * Held in `pool` like a slice's, so a Stop terminates it and the job it was
  * doing is answered with STOPPED rather than waited on for ever.
@@ -399,7 +402,7 @@ function partWorker() {
 	worker.onmessage = (ev) => waiting?.(ev.data);
 	worker.onerror = (e) => waiting?.({ type: 'part-error', name: 'Error', message: e.message ?? 'a worker failed' });
 	return {
-		job: (payload, onProgress) => new Promise((resolve, reject) => {
+		job: (payload, onProgress, type = 'part-run') => new Promise((resolve, reject) => {
 			member.abort = reject;
 			waiting = (m) => {
 				if (m.type === 'part-progress') { onProgress?.(m.fraction, m.at); return; }
@@ -407,13 +410,25 @@ function partWorker() {
 				if (m.type === 'part-done') resolve(m);
 				else reject(Object.assign(new Error(m.message ?? 'a part failed'), { name: m.name ?? 'Error' }));
 			};
-			worker.postMessage({ type: 'part-run', ...payload });
+			worker.postMessage({ type, ...payload });
 		}),
 		close: () => {
 			pool.delete(member);
 			try { worker.terminate(); } catch { /* done with it either way */ }
 		},
 	};
+}
+
+/**
+ * A part of a probabilistic run solved in parts, kept built between its
+ * realisations in the worker that solves them (`part-solve`).
+ */
+let heldPart = null;
+
+/** A part's run, to the worker splitting the run: its arrays moved, not copied. */
+function postPart(outcome) {
+	const { t, y, held } = outcome;
+	self.postMessage({ type: 'part-done', ...outcome }, [t.buffer, y.buffer, ...(held ? [held.buffer] : [])]);
 }
 
 /**
@@ -858,6 +873,119 @@ async function holdSample(id, sample, project, { keep = true } = {}) {
 }
 
 /**
+ * Whether a run of many realisations that the memory holds to a few workers
+ * is solved faster a realisation at a time, each in its model's independent
+ * parts at once (see ../sim/splitdesign.js) -- and if so how.
+ *
+ * Only where the memory is what holds the pool back: with room for a worker
+ * on every core, realisations side by side use them all with nothing to pay,
+ * and a split pays for its parts' builds and its waits. Where it is, the
+ * model is large, its few workers slow each other down by more than their
+ * count suggests, and splitting is weighed as a run of the model is
+ * (`planSplit`, from what this model's runs have taken here), and taken if it
+ * puts more cores to work than the pool would. The model is built here to
+ * plan it: seconds of a run of minutes, and what the parts are solved against.
+ *
+ * @param {object} msg  the run, as `runDesign` has it
+ * @param {{workers: number, why: string|null}} pool  `poolSize`
+ * @param {{project: Project, system: object, buildMs: number}|null} built
+ *   the model, where the design has built it already
+ * @returns {{built: object|null, split: {plan: object, text: string}|null}}
+ *   the model, where it is built by now, and the split, where it is to be
+ */
+function splitDesignFor(msg, pool, built = null) {
+	const no = { built, split: null };
+	if (pool.why !== 'memory' || !canNest()) return no;
+	const mode = msg.project?.simulation?.split ?? 'auto';
+	if (mode === 'off' || isScipySolver(msg.project?.simulation?.solver)) return no;
+	if (!built) {
+		const started = Date.now();
+		const p = new Project(msg.project);
+		built = { project: p, system: buildSystem(p), buildMs: 0 };
+		built.buildMs = Date.now() - started;
+	}
+	const { project, system, buildMs } = built;
+	const none = { built, split: null };
+	const options = {
+		mode, workers: splitWorkers(msg), nest: true, scipy: false, buildMs,
+	};
+	const would = planSplit(system, project, { ...options, mode: 'on' });
+	if (!would.use || would.bins.length <= pool.workers) return none;
+	// As many part workers as the memory has room for, as a run of the
+	// model has (`partWorkerCap`).
+	const text = JSON.stringify(project.toJSON());
+	const cap = partWorkerCap({
+		modelChars: text.length,
+		codeChars: codeChars(system),
+		compiledChars: compiledChars(system),
+		deviceMemory: typeof navigator !== 'undefined' ? navigator.deviceMemory ?? null : null,
+	});
+	const memoryCap = cap.workers < would.bins.length ? cap.workers : Infinity;
+	const cores = Math.min(would.bins.length, memoryCap);
+	const timesKey = `${shortName(layoutSignature(system))}.${shortName(solveSettingsKey(project.simulation))}`;
+	const record = readRecord(msg.splitTimes ? msg.splitTimes[timesKey] : splitMemory.get(timesKey));
+	const plan = planSplit(system, project, { ...options, memoryCap, known: knownFrom(record, cores) });
+	if (!plan.use || plan.bins.length <= pool.workers) return none;
+	return { built, split: { plan, text } };
+}
+
+/**
+ * A design solved a realisation at a time, each in the model's parts at once
+ * (`runSplitRealisations` in ../sim/splitdesign.js): a worker for each bin of
+ * the plan, which builds its part with its first realisation and keeps it for
+ * the rest. The workers are in `pool`, so a Stop ends them, and are closed
+ * when the run is over, however it ends.
+ *
+ * @returns {Promise<object|null>} as `runProbabilistic`; null where stopped
+ */
+async function runSplitDesign(msg, { project, system }, split, onProgress) {
+	const { plan } = split;
+	// The model's text, for each worker's first realisation; let go of once
+	// every worker has it.
+	let text = split.text;
+	split.text = null;
+	const frame = sampleFrame(project, {
+		iterations: msg.iterations,
+		seed: msg.seed,
+		latin: msg.latin !== false,
+		large: msg.large === true,
+		varied: msg.varied ?? null,
+		tornado: msg.tornado ?? null,
+		gsa: msg.gsa ?? null,
+		keep: msg.keep,
+		sums: msg.sums,
+		system,
+	});
+	const { jobs, owner } = binJobs(plan);
+	const workers = jobs.map(() => partWorker());
+	const opened = jobs.map(() => false);
+	try {
+		const parts = jobs.map((job, b) => ({
+			solve: (payload, onPart) => {
+				const sent = opened[b] ? payload : { ...payload, text, materials: job.materials };
+				opened[b] = true;
+				if (opened.every(Boolean)) text = null;
+				return workers[b].job(sent, onPart, 'part-solve');
+			},
+		}));
+		const result = await runSplitRealisations(frame, {
+			keys: plan.keys,
+			owner,
+			parts,
+			// The far-field paths' layers as the whole model lays them out
+			// for this realisation's draws: see `wholeLayers`.
+			layersOf: () => wholeLayers(system, project),
+			stopped: () => cancelled,
+			onProgress,
+		});
+		if (result) result.stats = { ...result.stats, workers: jobs.length, parts: jobs.length };
+		return result;
+	} finally {
+		for (const w of workers) w.close();
+	}
+}
+
+/**
  * Runs a design -- a sample or a tornado -- over the pool, or here.
  *
  * The one launch for both, so a tornado gets the same cores, the same progress
@@ -892,9 +1020,12 @@ async function runDesign(msg) {
 	// How large the model is, for what each worker of a pool will hold: as
 	// the page says, from the run it has, or from the build a design needs.
 	let shape = msg.shape?.states > 0 && msg.shape?.times > 0 ? msg.shape : null;
+	let built = null;
 	if (msg.tornado || msg.gsa) {
+		const started = Date.now();
 		const p = new Project(project);
 		const system = buildSystem(p);
+		built = { project: p, system, buildMs: Date.now() - started };
 		const d = designFor(p, system, {
 			tornado: msg.tornado ?? null, gsa: msg.gsa ?? null, varied: msg.varied ?? null, seed: msg.seed,
 		});
@@ -907,12 +1038,39 @@ async function runDesign(msg) {
 	// run is on from its first moment rather than only once it has finished.
 	const pool = poolSize(shaped);
 	self.postMessage({ type: 'pool', id, ...pool, iterations });
+	// A model the memory holds to a few workers, solved instead a
+	// realisation at a time in its parts, where that is faster; and in the
+	// pool after all where the parts do not add up, as a run of the model is
+	// solved whole where its split does not.
+	const look = splitDesignFor(shaped, pool, built);
+	built = look.built;
+	if (look.split) {
+		self.postMessage({
+			type: 'pool', id, workers: look.split.plan.bins.length, asked: pool.asked, why: 'split',
+			each: pool.each, pool: pool.workers, iterations,
+		});
+		try {
+			const result = await runSplitDesign(shaped, built, look.split, onProgress);
+			if (result && gsaDesign) result.gsaDesign = gsaDesign;
+			return result;
+		} catch (e) {
+			if (cancelled || e === STOPPED) return null;
+			self.postMessage({ type: 'pool', id, ...pool, iterations });
+		}
+	}
+	look.split = null;
+	// The model built here is the run's own where it is run here, on one
+	// core; a pool's workers build their own, and it is let go of.
+	const ownBuild = pool.workers <= 1 ? built : null;
+	built = null;
+	look.built = null;
 	return runPool(shaped, {
 		workers: pool.workers,
 		onProgress,
 		signal: { get aborted() { return cancelled; } },
 		runSlice: (slice, on) => startSlice(shaped, keep, slice, on),
-		here: (only) => runProbabilistic(project, {
+		here: (only) => runProbabilistic(ownBuild?.project ?? project, {
+			system: ownBuild?.system,
 			iterations: only.iterations,
 			seed: only.seed,
 			latin: only.latin !== false,
@@ -3020,19 +3178,43 @@ self.onmessage = async (ev) => {
 					}
 				},
 			});
-			const layout = results.system.layout;
-			const keys = stateKeys(layout);
-			if (!keys) throw new Error('two states of this part share a name');
-			const np = layout.nstate;
-			const T = results.t.length;
-			const y = new Float64Array(T * np);
-			for (let i = 0; i < T; i++) y.set(results.y[i], i * np);
-			const t = Float64Array.from(results.t);
-			const held = results.stats.held ? Float64Array.from(results.stats.held) : null;
-			const { held: _held, ...stats } = results.stats;
-			self.postMessage({
-				type: 'part-done', t, y, np, keys, held, stats, timing: { ...results.timing, buildMs },
-			}, [t.buffer, y.buffer, ...(held ? [held.buffer] : [])]);
+			postPart(partOutcome(results, { timing: { buildMs } }));
+		} catch (e) {
+			self.postMessage({ type: 'part-error', name: e.name ?? 'Error', message: e.message ?? String(e) });
+		}
+		return;
+	}
+
+	// One realisation of a part of a probabilistic run another worker is
+	// solving in parts (`runSplitDesign`): the part built with the first --
+	// which brings the model's text -- and kept for the rest, each of which
+	// brings only what its realisation sets.
+	if (msg.type === 'part-solve') {
+		cancelled = false;
+		try {
+			if (msg.text != null) {
+				heldPart = null;
+				const built = Date.now();
+				let model = partModel(JSON.parse(msg.text), msg.materials ?? [], { copy: false });
+				msg.text = null;
+				heldPart = openPart(model);
+				model = null;
+				heldPart.buildMs = Date.now() - built;
+			}
+			if (!heldPart) throw new Error('this part was not built');
+			let lastPost = 0;
+			const outcome = heldPart.solve({ inputs: msg.inputs, layers: msg.layers ?? null }, {
+				signal: { get aborted() { return cancelled; } },
+				onProgress: (fraction, at) => {
+					const now = Date.now();
+					if (now - lastPost > 80) {
+						lastPost = now;
+						self.postMessage({ type: 'part-progress', fraction, at });
+					}
+				},
+			});
+			outcome.timing.buildMs = heldPart.buildMs;
+			postPart(outcome);
 		} catch (e) {
 			self.postMessage({ type: 'part-error', name: e.name ?? 'Error', message: e.message ?? String(e) });
 		}

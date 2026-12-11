@@ -2851,6 +2851,11 @@ workers slow each other down more than they share out, since their solves
 share the machine's memory and caches, and a large model's split on eight
 workers can take longer than its whole solve.
 
+**A probabilistic run is split as well, where the memory says so.** Its
+realisations are solved side by side, each whole on a core of its own, as many
+at once as the memory has room for; where that is fewer than the cores, they
+are solved one after another, each in its parts. See *A probabilistic run*.
+
 **The parts agree with a whole solve to within the tolerance, not to the last
 digit.** Each part takes the steps its own states need rather than the steps
 the stiffest state anywhere needs, which is the point. The setting is part of
@@ -7493,6 +7498,28 @@ gigabytes a worker, so a sample of it runs on two at once however many cores
 there are; the footer says so. A realisation the browser has no memory for
 fails like any other, and the pictures of the spread and the notice at the end
 say how many did and why.
+
+**Or one at a time, each in its parts.** Where the memory holds the run to
+fewer workers than the machine has cores, and the model falls apart into
+independent parts as a run of it does (*Solving a model in parts*), the
+realisations are solved one after another instead, each in its parts at once,
+on up to four cores. Each core builds its share of the model once, for the
+whole run, and keeps it, so the memory holds one realisation and the parts
+rather than several realisations, and each realisation takes about what a run
+of the model takes. The few workers the memory has room for are slower than
+their count suggests, since they share the tab's memory and its room for
+compiled code: on the assessment above, ten realisations took 9.7 minutes
+from the press to the last, against 27.6 on the two workers the memory had
+room for, on the same machine at the same time. The footer says *4 cores*,
+and hovering it, that each run is split over them; the notice at the end says
+*each split over 4 cores*.
+**Split into parts** decides it as it decides a run: *never* never, *always*
+wherever the memory holds the pool back, and *auto* where a run of the model
+would be split too. The draws are those of the run solved whole, and the
+numbers agree with it to within the tolerance, not to the last digit, as a
+split run's do. A realisation one of whose parts fails is counted as any that
+fails; parts that do not add up are solved on the pool after all. A tornado
+and a sensitivity design are solved the same way.
 
 **It says how long it has left.** Beside the percentage is the count of
 realisations in — `15% · 1 234 of 8 150` — and in the clock, once the run has

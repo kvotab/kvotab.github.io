@@ -79,7 +79,7 @@ import * as shared from './clipboard.js';
 import { workersFor } from '../worker/prob-pool.js';
 import { SPLIT_MODES } from '../sim/split.js';
 import { splitTimes, keepSplitTimes } from './splittimes.js';
-import { chosenCores, chooseCores, poolNote, machineCores } from './cores.js';
+import { chosenCores, chooseCores, poolNote, machineCores, coresText } from './cores.js';
 import {
 	scenariosToRun, otherScenarios, scenarioModel, scenarioLabel, runsAtOnce, withScenarios,
 } from './scenarios.js';
@@ -2328,6 +2328,11 @@ function startProbabilistic(choice) {
 		engine: engineFor(),
 		// And what an engine holding it may hold: this machine's limits.
 		limits: engineFor() ? sampleLimits() : null,
+		// What this browser has timed the model's solves to take, whole and
+		// in parts: a model the memory holds to a few workers may be solved
+		// a realisation at a time in its parts instead (see `splitDesignFor`
+		// in ../worker/sim-worker.js).
+		splitTimes: splitTimes(),
 	});
 }
 
@@ -2396,7 +2401,7 @@ function acceptProbabilistic(payload, runId, { opened = false } = {}) {
 		}
 		flash(`${payload.iterations.toLocaleString()} realisations in `
 			+ `${(stats.ms / 1000).toFixed(1)} s`
-			+ (stats.workers > 1 ? ` over ${stats.workers} cores` : ' on one core')
+			+ coresText(stats)
 			+ `${failedText(stats)}.`, stats.failed ? 'warn' : 'info');
 	}
 	renderResults();
@@ -2705,6 +2710,7 @@ function openTornado() {
 			w.postMessage({
 				type: 'tornado', id: state.runId, project: structuredClone(engineRaw()),
 				tornado: { low: choice.low, high: choice.high },
+				splitTimes: splitTimes(),
 				// On the engine chosen beside Run, where there is one.
 				engine: engineFor(),
 				blocks: choice.blocks,
@@ -2726,7 +2732,7 @@ function acceptTornado(m) {
 	const k = first ? m.outputs.findIndex((o) => o.label === first) : -1;
 	state.tornado = { ...m, runId: m.id, rev: state.tornadoRev ?? state.rev };
 	flash(`Tornado: ${m.points.toLocaleString()} runs in ${(m.stats.ms / 1000).toFixed(1)} s`
-		+ (m.stats.workers > 1 ? ` over ${m.stats.workers} cores` : ' on one core') + '.', 'info');
+		+ coresText(m.stats) + '.', 'info');
 	if (k >= 0 && k !== m.table.index) {
 		ensureWorker().postMessage({ type: 'tornado-table', id: m.id, index: k, stat: m.table.stat, at: m.table.at });
 	}
@@ -2817,6 +2823,7 @@ function openGsa() {
 			w.postMessage({
 				type: 'gsa', id: state.runId, project: structuredClone(engineRaw()),
 				gsa: { method: choice.method, options: choice.options },
+				splitTimes: splitTimes(),
 				// On the engine chosen beside Run, where there is one.
 				engine: engineFor(),
 				seed: choice.seed,
@@ -2839,7 +2846,7 @@ function acceptGsa(m) {
 	state.gsa = { ...m, runId: m.id, rev: state.gsaRev ?? state.rev };
 	const failed = failedText(m.stats);
 	flash(`Sensitivity: ${m.points.toLocaleString()} runs in ${(m.stats.ms / 1000).toFixed(1)} s`
-		+ (m.stats.workers > 1 ? ` over ${m.stats.workers} cores` : ' on one core') + `${failed}.`,
+		+ coresText(m.stats) + `${failed}.`,
 	m.stats.failed ? 'warn' : 'info');
 	if (k >= 0 && k !== m.answer.index) {
 		ensureWorker().postMessage({ type: 'gsa-table', id: m.id, index: k, stat: m.answer.stat, at: m.answer.at });
@@ -3320,7 +3327,9 @@ function paintProgress() {
  * number sees it met -- or, in the tooltip, why it was not.
  */
 function acceptPool(m) {
-	state.pool = { workers: m.workers, asked: m.asked ?? null, why: m.why ?? null, each: m.each ?? null };
+	state.pool = {
+		workers: m.workers, asked: m.asked ?? null, why: m.why ?? null, each: m.each ?? null, pool: m.pool ?? null,
+	};
 	const bar = $('#progress');
 	const stage = bar.getAttribute('data-loading');
 	if (stage) setLoadingStage(stage);
@@ -17106,6 +17115,7 @@ function runAppSample() {
 		large: false,
 		engine: engineFor(),
 		limits: engineFor() ? sampleLimits() : null,
+		splitTimes: splitTimes(),
 	});
 	paintAppStatus();
 }

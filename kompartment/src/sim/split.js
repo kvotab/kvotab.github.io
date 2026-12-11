@@ -1014,6 +1014,28 @@ export function assembleParts({ keys, owner }, outcomes) {
 }
 
 /**
+ * A part's run as the coordinator takes it back (`assembleParts`): its times,
+ * its states row after row, their names, the solver's account and its tally of
+ * states held at nought, and what it took. The names may be handed in, worked
+ * out once for a part solved many times.
+ */
+export function partOutcome(results, { keys = null, timing = {} } = {}) {
+	const layout = results.system.layout;
+	const named = keys ?? stateKeys(layout);
+	if (!named) throw new Error('two states of this part share a name');
+	const np = layout.nstate;
+	const T = results.t.length;
+	const y = new Float64Array(T * np);
+	for (let i = 0; i < T; i++) y.set(results.y[i], i * np);
+	const t = Float64Array.from(results.t);
+	const held = results.stats.held ? Float64Array.from(results.stats.held) : null;
+	const { held: _held, ...stats } = results.stats;
+	return {
+		t, y, np, keys: named, held, stats, timing: { ...results.timing, ...timing },
+	};
+}
+
+/**
  * A job's model, built -- switching back on any material its equations name
  * outright.
  *

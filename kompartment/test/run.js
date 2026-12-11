@@ -34628,6 +34628,226 @@ test('a far-field path in several parts of a split run is solved on the whole mo
 		&& /layers: msg\.layers \?\? null,/.test(worker), 'the page’s parts are not handed the whole model’s layers');
 });
 
+test('a sample solved a realisation at a time in its parts is the sample solved whole', async () => {
+	const { readFileSync } = await import('node:fs');
+	const split = await import('../src/sim/split.js');
+	const {
+		sampleFrame, runProbabilistic, namedInputs, inputsOf, setInputs, gridShare, FIRST_TRIES,
+	} = await import('../src/sim/probabilistic.js');
+	const { openPart, runSplitRealisations } = await import('../src/sim/splitdesign.js');
+	const unif = (min, max) => ({ kind: 'unif', params: { min, max }, values: null, trmin: null, trmax: null, inorder: true, pos: 0 });
+	const example = (name) => JSON.parse(readFileSync(new URL(`../examples/${name}.json`, import.meta.url), 'utf8'));
+	// The model built and planned as the worker plans it, and each part built
+	// once and handed what crosses to a worker: a copy, as a message is.
+	const setOut = (raw) => {
+		const project = new Project(structuredClone(raw));
+		const system = buildSystem(project);
+		const plan = split.planSplit(system, project, { mode: 'on', workers: 4, nest: true });
+		assert(plan.use, plan.why);
+		const { jobs, owner } = split.binJobs(plan);
+		const json = project.toJSON();
+		const built = jobs.map((job) => openPart(split.partModel(json, job.materials)));
+		const parts = built.map((part) => ({
+			solve: async (payload, onProgress) => part.solve(structuredClone(payload), { onProgress }),
+		}));
+		return { project, system, plan, owner, built, parts };
+	};
+	const inParts = async (raw, opts, how = {}) => {
+		const set = setOut(raw);
+		const frame = sampleFrame(set.project, { ...opts, system: set.system });
+		const result = await runSplitRealisations(frame, {
+			keys: set.plan.keys, owner: set.owner, parts: set.parts,
+			layersOf: () => split.wholeLayers(set.system, set.project), ...how,
+		});
+		return { result, set };
+	};
+	// The draws to the bit, the same series, and each within `tol` of its
+	// peak: each part takes the steps its own states need.
+	const worstOf = (a, b) => {
+		a.samples.forEach((col, k) => col.forEach((v, i) => assert(Object.is(v, b.samples[k][i]), `draw ${k} of realisation ${i}`)));
+		assert(a.outputs.map((o) => o.label).join('|') === b.outputs.map((o) => o.label).join('|'), 'not the same series');
+		assert([...a.ran].join() === [...b.ran].join(), `${[...a.ran]} against ${[...b.ran]}`);
+		let worst = 0;
+		a.values.forEach((col, k) => {
+			const peak = Math.max(...Array.from(col, Math.abs)) || 1;
+			for (let i = 0; i < col.length; i++) worst = Math.max(worst, Math.abs(col[i] - b.values[k][i]) / peak);
+		});
+		return worst;
+	};
+	const opts = { iterations: 5, seed: 7 };
+
+	// Fifteen inputs, four of them one per nuclide, in four parts.
+	const bio = example('biosphere');
+	const bioWhole = runProbabilistic(structuredClone(bio), opts);
+	const bioParts = await inParts(bio, opts);
+	assert(bioParts.set.plan.bins.length === 4 && bioWhole.plan.length === 15, `${bioParts.set.plan.bins.length} parts`);
+	let worst = worstOf(bioWhole, bioParts.result);
+	assert(worst < 1e-4, `the biosphere in parts differs by ${worst.toExponential(2)} of a peak`);
+	// Each part sets what it has of the realisation, by name, at the slots it
+	// keeps them in.
+	const frame = sampleFrame(bioParts.set.project, { ...opts, system: bioParts.set.system });
+	frame.apply(3);
+	const sent = structuredClone(inputsOf(bioParts.set.system, frame.design));
+	const P = bioParts.set.system.parameterValues;
+	const wholeAt = new Map(frame.design.plan.map((e) => [e.name + JSON.stringify(e.index ?? {}), P[e.slot]]));
+	for (const part of bioParts.set.built) {
+		setInputs(part.system, namedInputs(part.project, part.system), sent);
+		const own = namedInputs(part.project, part.system);
+		let found = 0;
+		for (const [name, value] of sent.values) {
+			const slot = own.slots.get(name);
+			if (slot == null) continue;
+			found += 1;
+			assert(part.system.parameterValues[slot] === value, `${name} is not set in a part`);
+		}
+		assert(found > 0 && found < sent.values.length, `a part found ${found} of ${sent.values.length}`);
+	}
+	assert(wholeAt.size === sent.values.length, 'an input was sent twice or not at all');
+
+	// An event drawn at a rate that is itself drawn: every part draws the
+	// same occurrences from the run's seed.
+	const wp = example('waste-packages');
+	wp.parameters.find((p) => p.name === 'quake_rate').pdf = {
+		kind: 'logu', params: { min: 1e-6, max: 1e-4 }, values: null, trmin: null, trmax: null, inorder: true, pos: 0,
+	};
+	const wpWhole = runProbabilistic(structuredClone(wp), opts);
+	worst = worstOf(wpWhole, (await inParts(wp, opts)).result);
+	assert(worst < 1e-4, `the waste packages in parts differ by ${worst.toExponential(2)} of a peak`);
+	// A tornado's points likewise, which draw no events.
+	const swing = { tornado: { low: 0.05, high: 0.95 } };
+	const twWhole = runProbabilistic(structuredClone(wp), swing);
+	const twParts = (await inParts(wp, swing)).result;
+	assert(twWhole.stats.tornado && twParts.stats.tornado && twParts.iterations === twWhole.iterations, 'not the same tornado');
+	worst = worstOf(twWhole, twParts);
+	assert(worst < 1e-4, `the tornado in parts differs by ${worst.toExponential(2)} of a peak`);
+
+	// A table read whole per realisation, beside an input per nuclide.
+	const curves = {
+		name: 'curves2', nuclides: ['I-129', 'Cl-36'],
+		simulation: { start_time: 0, end_time: 60, output_points: 7, spacing: 'linear', solver: 'ndf', rtol: 1e-9, abstol: 1e-13, time_unit: 'year' },
+		parameters: [
+			{ name: 'k', unit: '1/year', value: 0.05, index_lists: [], pdf: unif(0.03, 0.07) },
+			{ name: 'kd', unit: '', value: 1, index_lists: ['Radionuclides'], pdf: unif(0.5, 1.5) },
+		],
+		lookups: [{ name: 'g', interpolation: 'linear', index_lists: [], points: [[0, 1], [30, 1.5], [60, 2]],
+			realisations: { values: Array.from({ length: 5 }, (_, r) => [0.5 + r / 4, 1.5, 1.5 + r / 3]), pos: 1 } }],
+		compartments: [{ name: 'A', initial: '1', index_lists: ['Radionuclides'] }, { name: 'B', initial: '0', index_lists: ['Radionuclides'] }],
+		transfers: [{ name: 'out', from: 'A', to: 'B', rate: 'k * g * kd', index_lists: ['Radionuclides'] }],
+		expressions: [], inflows: [],
+	};
+	const curvesWhole = runProbabilistic(structuredClone(curves), { iterations: 7, seed: 3 });
+	assert(JSON.stringify(curvesWhole.stats.tables) === JSON.stringify([{ name: 'g', rows: 5, pos: 1 }]), JSON.stringify(curvesWhole.stats.tables));
+	worst = worstOf(curvesWhole, (await inParts(curves, { iterations: 7, seed: 3 })).result);
+	assert(worst < 1e-7, `the curves in parts differ by ${worst.toExponential(2)} of a peak`);
+
+	// A far-field path's layers are laid out by what each realisation draws,
+	// as a run of it lays them out at its start: on the first realisation's
+	// layers throughout, the parts solve other paths.
+	const ff = example('farfield');
+	ff.nuclides = [...ff.nuclides, 'I-129'];
+	ff.simulation = { ...ff.simulation, spacing: 'log' };
+	delete ff.simulation.output_times;
+	ff.expressions = [];
+	ff.compartments[0].entries = [...(ff.compartments[0].entries ?? []), { index: { Radionuclides: 'I-129' }, initial: '1e12' }];
+	const kd = ff.parameters.find((p) => p.name === 'Kd_matrix');
+	kd.entries.push({ index: { Radionuclides: 'I-129' }, value: 0 });
+	kd.pdf = unif(0.0005, 0.002);
+	ff.parameters.find((p) => p.name === 'De_matrix').pdf = unif(2e-5, 5e-5);
+	ff.parameters.find((p) => p.name === 'leach_rate').pdf = unif(5e-5, 2e-4);
+	const ffWhole = runProbabilistic(structuredClone(ff), opts);
+	const ffParts = await inParts(ff, opts);
+	assert(ffParts.set.plan.bins.length === 2, `${ffParts.set.plan.bins.length} parts`);
+	worst = worstOf(ffWhole, ffParts.result);
+	assert(worst < 1e-7, `the far field in parts differs by ${worst.toExponential(2)} of a peak`);
+	let first = null;
+	const stale = await inParts(ff, opts, { layersOf: () => (first ??= split.wholeLayers(ffParts.set.system, ffParts.set.project)) });
+	const staleWorst = worstOf(ffWhole, stale.result);
+	assert(staleWorst > 100 * worst, `the first realisation's layers did as well: ${staleWorst.toExponential(2)}`);
+
+	// How far along: the realisations in, and the one solving by its parts'
+	// share of the output times between them; one in at a time, in order.
+	const heard = [];
+	await inParts(curves, { iterations: 3, seed: 3 }, { onProgress: (done, total, part) => heard.push([done, total, part]) });
+	assert(heard.every(([done, total, part]) => total === 3 && done >= 0 && done <= 3 && part >= 0 && part <= 1), JSON.stringify(heard));
+	assert(JSON.stringify(heard.filter(([, , part]) => part === 0).map(([done]) => done)) === '[1,2,3]', JSON.stringify(heard));
+	assert(heard.some(([, , part]) => part > 0 && part < 1), 'nothing was heard while a realisation solved');
+	assert(gridShare([0, 10, 20, 30], 15) === 0.5 && gridShare([0, 10, 20, 30], -1) === 0 && gridShare([0, 10], 10) === 1);
+
+	// A part that fails fails its realisation, which is counted and the run
+	// goes on, once one has solved; the first ones failing, as many as a
+	// slice tries, are the model that will not solve.
+	const failing = (fails) => async (raw, o) => {
+		const set = setOut(raw);
+		const parts = set.parts.map((part, b) => ({
+			solve: (payload, on) => (b === 1 && fails(payload.inputs.i)
+				? Promise.reject(new Error(`part ${b} of ${payload.inputs.i} failed`)) : part.solve(payload, on)),
+		}));
+		const f = sampleFrame(set.project, { ...o, system: set.system });
+		return runSplitRealisations(f, { keys: set.plan.keys, owner: set.owner, parts });
+	};
+	const once = await failing((i) => i === 2)(curves, { iterations: 4, seed: 3 });
+	assert(once.stats.failed === 1 && [...once.ran].join('') === '1101' && /realisation 3: part 1 of 2 failed/.test(once.stats.trouble[0]),
+		JSON.stringify(once.stats));
+	assert(once.values.every((v) => v.subarray(2 * 7, 3 * 7).every(Number.isNaN)), 'a failed realisation holds numbers');
+	const early = await failing((i) => i === 0)(curves, { iterations: 4, seed: 3 });
+	assert(early.stats.failed === 1 && [...early.ran].join('') === '0111', JSON.stringify(early.stats));
+	let threw = null;
+	try { await failing(() => true)(curves, { iterations: 6, seed: 3 }); } catch (e) { threw = e.message; }
+	assert(threw === `part 1 of ${FIRST_TRIES - 1} failed`, threw);
+	threw = null;
+	try { await failing(() => true)(curves, { iterations: 2, seed: 3 }); } catch (e) { threw = e.message; }
+	assert(threw === 'part 1 of 1 failed', `the last of a run with none solved: ${threw}`);
+	// Parts that come back on other times do not add up.
+	const set = setOut(curves);
+	const skewed = set.parts.map((part, b) => ({
+		solve: async (payload, on) => {
+			const o = await part.solve(payload, on);
+			return b === 0 ? o : { ...o, t: o.t.map((v, j) => (j === 3 ? v + 1 : v)) };
+		},
+	}));
+	threw = null;
+	try {
+		await runSplitRealisations(sampleFrame(set.project, { iterations: 4, seed: 3, system: set.system }),
+			{ keys: set.plan.keys, owner: set.owner, parts: skewed });
+	} catch (e) { threw = e.message; }
+	assert(threw === 'the parts came back on different output times', threw);
+	// Stopped between realisations, nothing is made of what is in.
+	let calls = 0;
+	const stopped = await inParts(curves, { iterations: 4, seed: 3 }, { stopped: () => ++calls > 2 });
+	assert(stopped.result === null, 'a stopped run came back');
+
+	// The worker plans it only where the memory holds the pool back, builds
+	// each part once and keeps it, and the page sends what the model's solves
+	// have taken here with every run of many, and says the cores it is split over.
+	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
+	assert(/if \(pool\.why !== 'memory' \|\| !canNest\(\)\) return no;/.test(worker)
+		&& /if \(!plan\.use \|\| plan\.bins\.length <= pool\.workers\) return none;/.test(worker)
+		&& /heldPart = openPart\(model\);/.test(worker)
+		&& /return workers\[b\]\.job\(sent, onPart, 'part-solve'\);/.test(worker)
+		&& /layersOf: \(\) => wholeLayers\(system, project\),/.test(worker)
+		&& /why: 'split',/.test(worker), 'the worker does not split a sample');
+	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
+	assert((app.match(/^\t+splitTimes: splitTimes\(\),$/gm) ?? []).length === 4, 'a run of many goes without the split times');
+	const { poolNote, coresText } = await import('../src/ui/cores.js');
+	const note = poolNote({ workers: 4, asked: null, why: 'split', each: 3e9, pool: 2 });
+	assert(note.text === '4 cores' && note.title === 'The runs are done one after another, each split over 4 cores, in its '
+		+ 'independent parts — the memory of the tab has room for 2 whole runs side by side, and in its parts each is done sooner.', note.title);
+	const asked = poolNote({ workers: 4, asked: 8, why: 'split', each: 3e9, pool: 1 }).title;
+	assert(asked === 'The runs are done one after another, each split over 4 cores of the 8 asked for, in its independent parts '
+		+ '— the memory of the tab has room for one whole run at a time, and in its parts each is done sooner.', asked);
+	// The pool's own notes as they were.
+	assert(poolNote({ workers: 2, asked: 8, why: 'memory', each: 3.4e9 }).title === 'The runs are shared over 2 cores of the 8 '
+		+ 'asked for — no more than the memory of the tab has room for: each holds a whole realisation as it solves it, about '
+		+ '3.4 GB of this model.', poolNote({ workers: 2, asked: 8, why: 'memory', each: 3.4e9 }).title);
+	assert(poolNote({ workers: 1, asked: 4, why: 'nesting' }).title.startsWith('The runs are done on one core, not the 4 asked for — '),
+		poolNote({ workers: 1, asked: 4, why: 'nesting' }).title);
+	// The (i) topic of Split into parts says it of a sample.
+	assert(/they are solved one after another, each in its parts, wherever a run of the model would /.test(
+		readFileSync(new URL('../src/ui/siminfo.js', import.meta.url), 'utf8')), 'the (i) topic does not say it');
+	assert(coresText({ workers: 4, parts: 4 }) === ', each split over 4 cores' && coresText({ workers: 3 }) === ' over 3 cores'
+		&& coresText({ workers: 1 }) === ' on one core', 'the run says the wrong cores');
+});
+
 test('a path’s Jacobian is exact over the matched layers and the rock going on, however its surface is given', () => {
 	const base = (extra = {}) => ({
 		name: 'jac2',
@@ -49220,9 +49440,11 @@ test('a sample too large for double is held as float32, and past a gigabyte runs
 	const serve = readFileSync(new URL('../serve.py', import.meta.url), 'utf8');
 	assert(/"memory": MEMORY,/.test(serve) && /os\.sysconf\("SC_PHYS_PAGES"\)/.test(serve), 'the server does not say the machine’s memory');
 	// Three places a slice is run here, the fourth hands the sample to an
-	// engine on this machine (`probabilisticOnEngine`), and the fifth a
-	// tornado's or a sensitivity design's runs (`designOnEngine`).
-	assert((worker.match(/large: (msg|only)\.large === true,/g) ?? []).length === 5, 'a slice runs without the answer');
+	// engine on this machine (`probabilisticOnEngine`), the fifth a
+	// tornado's or a sensitivity design's runs (`designOnEngine`), and the
+	// sixth a sample solved a realisation at a time in its parts
+	// (`runSplitDesign`).
+	assert((worker.match(/large: (msg|only)\.large === true,/g) ?? []).length === 6, 'a slice runs without the answer');
 });
 
 test('influences reach the blocks that read the model through settings, and show for none, all or the selection', async () => {

@@ -484,6 +484,10 @@ function splitTopic(sim) {
 				'A model is solved whole whatever this says when it carries a delay, a snapshot or a '
 				+ 'discrete event; when it reports the solver’s own steps; with a SciPy solver; or when '
 				+ 'it is one part. The status line says when a run was split, and the run log why or why not.',
+				'A probabilistic run, a tornado or a sensitivity design solves its runs side by side, each '
+				+ 'whole, as many at once as the memory has room for. Where that is fewer than the cores, '
+				+ 'they are solved one after another, each in its parts, wherever a run of the model would '
+				+ 'be split: **always** wherever the memory holds them back, **never** never.',
 			],
 		}],
 	};

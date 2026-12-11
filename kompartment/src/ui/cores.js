@@ -89,7 +89,9 @@ export function coresRow({ auto, value, onChange }) {
 				+ 'model on each would cost more than it saves. A number is used as it '
 				+ 'stands, up to every core the machine has. The results are the same to '
 				+ 'the last digit either way; this is remembered in this browser, not in '
-				+ 'the model.',
+				+ 'the model. Where the memory has room for fewer copies than cores, a model '
+				+ 'that falls apart into independent parts is run one copy at a time instead, '
+				+ 'each split over up to four of them.',
 		}, 'Cores'),
 		sel);
 }
@@ -121,12 +123,27 @@ export function poolNote(pool) {
 			: `${MOST_WORKERS} at most`,
 		memory: 'no more than the memory of the tab has room for: each holds a whole realisation as it solves it'
 			+ (pool.each > 0 ? `, about ${bytesWords(pool.each)} of this model` : ''),
+		split: `the memory of the tab has room for ${pool.pool > 1 ? `${pool.pool} whole runs side by side`
+			: 'one whole run at a time'}, and in its parts each is done sooner`,
 	}[pool.why] ?? null;
 	const asked = pool.asked == null || pool.asked === n ? ''
 		: n === 1 ? `, not the ${pool.asked} asked for` : ` of the ${pool.asked} asked for`;
+	// Split, the cores asked for are the cores each run is split over.
+	const shared = pool.why === 'split'
+		? `The runs are done one after another, each split over ${text}${asked}, in its independent parts`
+		: `${n === 1 ? 'The runs are done on one core' : `The runs are shared over ${text}`}${asked}`;
 	return {
 		text,
-		title: `${n === 1 ? 'The runs are done on one core' : `The runs are shared over ${text}`}`
-			+ `${asked}${why ? ` — ${why}` : ''}.`,
+		title: `${shared}${why ? ` — ${why}` : ''}.`,
 	};
+}
+
+/**
+ * On how many cores a run of many was solved, for the line that says it is
+ * done: shared over them, or each run split over them (`stats.parts`; see
+ * ../sim/splitdesign.js).
+ */
+export function coresText(stats) {
+	if (stats?.parts > 1) return `, each split over ${stats.parts} cores`;
+	return stats?.workers > 1 ? ` over ${stats.workers} cores` : ' on one core';
 }
