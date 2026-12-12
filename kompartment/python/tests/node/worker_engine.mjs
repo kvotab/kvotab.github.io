@@ -50,8 +50,37 @@ const done = got.find((m) => m.type === 'done');
 const indices = done.payload.outputs.map((_, i) => i).slice(0, 24);
 got = await send({ type: 'columns', id: 1, indices });
 const fetched = got.find((m) => m.type === 'columns').columns;
+// What the diagram and a scene's arrows read of the run, asked of the engine that holds it -- the run
+// not brought over for them -- and then, once it has been brought over for a save, worked out here.
+const bioShapes = bio.compartments.map((c) => ({ id: c.name, series: [{ block: c.name }] }));
+const readings = async () => {
+	const h = await send({ type: 'holdings', id: 1, seq: 1, family: null });
+	const f = await send({ type: 'scene-flows', id: 1, key: 'k', shapes: bioShapes, nuclide: '*' });
+	return {
+		holdings: h.find((m) => m.type === 'holdings')?.holdings ?? null,
+		flows: f.find((m) => m.type === 'scene-flows')?.flows ?? null,
+		brought: [...h, ...f].some((m) => m.type === 'materialized'),
+	};
+};
+const there = await readings();
 got = await send({ type: 'dataset', id: 1, project: bio, inner: 'model.json' });
 const saved = got.find((m) => m.type === 'dataset');
+const here = await readings();
+const sameSeries = (a, b) => a.length === b.length && Array.prototype.every.call(a, (v, i) => Object.is(v, b[i]));
+const sameNamed = (a, b) => a.length === b.length && a.every((x, i) => x.name === b[i].name && sameSeries(x.series, b[i].series));
+out.readings = {
+	fromEngine: !!there.holdings && !!there.flows && !there.brought,
+	holdings: !!there.holdings && !!here.holdings && there.holdings.family === here.holdings.family
+		&& there.holdings.unit === here.holdings.unit && there.holdings.held.length > 0
+		&& sameNamed(there.holdings.held, here.holdings.held) && sameNamed(there.holdings.carried, here.holdings.carried),
+	arrows: there.flows?.arrows.length ?? 0,
+	flows: !!there.flows && !!here.flows && there.flows.unit === here.flows.unit
+		&& there.flows.arrows.length === here.flows.arrows.length
+		&& there.flows.arrows.every((a, i) => a.from === here.flows.arrows[i].from && a.to === here.flows.arrows[i].to
+			&& JSON.stringify(a.lines) === JSON.stringify(here.flows.arrows[i].lines)
+			&& JSON.stringify(a.others) === JSON.stringify(here.flows.arrows[i].others)
+			&& sameSeries(a.series, here.flows.arrows[i].series)),
+};
 got = await send({ type: 'columns', id: 1, indices });
 // What the page reads of the run besides its series, as the engine said it,
 // against what the browser's own run of the model says.

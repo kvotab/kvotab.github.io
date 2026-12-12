@@ -272,7 +272,9 @@ interactive thread is where a cancel is heard while every other thread solves.
 It runs everything the page hands an engine: a run, a probabilistic run, a
 tornado, a sensitivity design's runs, a replayed realisation, a calibration,
 dy/dp, Check the run of a run it holds (`check_run`: the careful run solved
-beside it and set against it here, only the report sent back), and an edit worked
+beside it and set against it here, only the report sent back), what the diagram
+shows of a run it holds and what a scene's arrows carry (`held_and_carried`,
+`scene_flows`: worked out over its states, only they sent back), and an edit worked
 out over the states of a run it holds, held in its place.
 
 ## The built model
@@ -518,6 +520,12 @@ The engine is checked against the Python package's, with fixtures the
 Each tool runs on the Python package (`PYTHONPATH=../python`). `julia
 --project=. test/runtests.jl` runs every test file, each parity test where its
 variable is set and the rest of it regardless. These tests switch parity on.
+
+What the diagram and a scene's arrows show of a run (`test/engine/flows.jl`) is
+checked against the browser itself, with no tool to run: `../test/fixtures/flows.json`,
+which `node test/flows-fixtures.mjs` writes from the application's folder, holds
+the browser's own states of the bundled examples and what it read from them, and
+every series read here from those states is the browser's to the bit.
 
 With parity on, every bundled example runs to the same bits as the Python
 package, sparse ones too: both factorise with the application's own LUs. A

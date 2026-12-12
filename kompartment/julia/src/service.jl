@@ -69,7 +69,10 @@ function _service_ready()
                             "julia" => string(VERSION), "threads" => Threads.nthreads(),
                             "cores" => Sys.CPU_THREADS,
                             # Jobs at once: one a thread, each a task of its own.
-                            "concurrent" => max(1, Threads.nthreads()))
+                            "concurrent" => max(1, Threads.nthreads()),
+                            # What it works out of a run it holds besides its series: serve.py asks an
+                            # engine no reading it does not name, since one built before it would never answer.
+                            "readings" => Any["holdings", "scene-flows"])
 end
 
 function _service_error(id::String, e)
@@ -375,6 +378,13 @@ function _service_query(q::AbstractDict, kept::AbstractDict, kept_lock, say)
             write(string(q["out"]), collect(reinterpret(UInt8, htol.(data))))
         elseif op == "archive"
             write(string(q["out"]), dataset_archive(res))
+        elseif op == "holdings" || op == "scene-flows"
+            # What the diagram and a scene's arrows read of the run, worked out here where the run is
+            # held: only that goes to the page, not every state of it.
+            which = get(q, op == "holdings" ? "family" : "nuclide", nothing)
+            which = which isa AbstractString ? String(which) : nothing
+            write(string(q["out"]), op == "holdings" ? holdings_answer(held_and_carried(res; family=which), length(res.t)) :
+                                    scene_flows_answer(scene_flows(res; shapes=get(q, "shapes", Any[]), nuclide=which), length(res.t)))
         elseif op in _SERVICE_SAMPLE_QUERIES
             throw(ArgumentError("That run is not a probabilistic run: it has no realisations to ask about."))
         else
@@ -477,7 +487,7 @@ function serve_stdio(; input::IO=stdin, output::IO=stdout)
                     lock(() -> push!(cancelled, string(get(msg, "id", ""))), cancel_lock)
                 elseif op == "job"
                     put!(jobs, msg)
-                elseif op in ("series", "archive", "forget") || op in _SERVICE_SAMPLE_QUERIES
+                elseif op in ("series", "archive", "forget", "holdings", "scene-flows") || op in _SERVICE_SAMPLE_QUERIES
                     put!(queries, msg)
                 end
             end

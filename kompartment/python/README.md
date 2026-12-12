@@ -667,8 +667,10 @@ analyses the page hands it as well: a tornado or a sensitivity design (a
 a calibration (`calibrate`, its best so far said on the way), dy/dp
 (`local-sensitivity`), Check the run of a run it holds (`check-run`: the
 careful run solved beside it and set against it here, only the report sent back;
-`kompartment.engine.checkrun`), and an edit worked out over the states of a run
-it holds (`re-evaluate`, held in its place). See the module's notes for the
+`kompartment.engine.checkrun`), what the diagram shows of a run it holds and what
+a scene's arrows carry between its shapes (`holdings`, `scene-flows`: worked out
+over its states, only they sent back; `kompartment.engine.flows`), and an edit
+worked out over the states of a run it holds (`re-evaluate`, held in its place). See the module's notes for the
 protocol.
 
 ### Importing
@@ -874,7 +876,11 @@ optimisers, the importer and the file formats. `test_eco_export.py` exports
 every bundled example and the made-up models of `test/eco-export-fixture.js`
 through `tests/node/eco_export.mjs` and here, and compares the archives byte
 for byte; then reads each export back with both importers, compares what
-comes back with the model that went out, and runs the two. `test_engine_split.py` compares
+comes back with the model that went out, and runs the two. `test_engine_flows.py`
+reads what each block holds and each line carries, and what moves between a
+scene's shapes, from the browser's own states of the bundled examples
+(`../test/fixtures/flows.json`, written by `node test/flows-fixtures.mjs`), and
+asks for the browser's numbers to the bit. `test_engine_split.py` compares
 the partition and the plan of a split run with the application's, and split
 runs with whole ones; `KOMPARTMENT_SPLIT_TIMING=1` adds a timing of a large
 made-up model, whole against split. `test_engine_compiled.py` runs the bundled

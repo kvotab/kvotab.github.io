@@ -10246,6 +10246,54 @@ test('a replay and dy/dp count the bar from the first output time; a page waitin
 		'a job serve.py stopped is said as the reader’s own Stop');
 });
 
+test('a reading an engine sends -- what the diagram holds, a scene’s arrows -- is read as the page reads it', async () => {
+	const { readReading } = await import('../src/worker/engine-results.js');
+	// As the engines write one: the header's length, the header, zeros to eight, the series.
+	const answer = (header, series) => {
+		const text = new TextEncoder().encode(JSON.stringify(header));
+		const at = Math.ceil((4 + text.length) / 8) * 8;
+		const buffer = new ArrayBuffer(at + series.flat().length * 8);
+		new DataView(buffer).setUint32(0, text.length, true);
+		new Uint8Array(buffer, 4, text.length).set(text);
+		new Float64Array(buffer, at).set(series.flat());
+		return buffer;
+	};
+	const h = readReading(answer({
+		family: 'I-129', families: [{ name: 'I-129', start: 1e12 }], unit: 'Bq', held: ['Soil', 'Well'], carried: ['Leaching'], times: 3,
+	}, [[1, 2, 3], [4, 5, 6], [7, NaN, 9]]));
+	assert(h.family === 'I-129' && h.unit === 'Bq' && h.families[0].start === 1e12, JSON.stringify(h));
+	assert(h.held.map((x) => x.name).join() === 'Soil,Well' && h.carried[0].name === 'Leaching');
+	assert(Array.from(h.held[1].series).join() === '4,5,6' && Number.isNaN(h.carried[0].series[1]));
+	// Each series its own buffer: they are handed to the page one by one.
+	const buffers = [...h.held, ...h.carried].map((x) => x.series.buffer);
+	assert(new Set(buffers).size === 3 && buffers.every((b) => b.byteLength === 24), 'the series share a buffer');
+	// A header whose length makes the zeros needed, and arrows with their ends, lines and far ends.
+	const f = readReading(answer({
+		nuclide: '*', unit: null, arrows: [{ from: 's1', to: null, lines: ['Flushing'], others: ['(outside)'] }], times: 2, pad: 'x',
+	}, [[0.5, 0.25]]));
+	assert(f.nuclide === '*' && f.unit === null && f.arrows[0].from === 's1' && f.arrows[0].to === null, JSON.stringify(f));
+	assert(f.arrows[0].lines[0] === 'Flushing' && f.arrows[0].others[0] === '(outside)' && Array.from(f.arrows[0].series).join() === '0.5,0.25');
+	// One that does not hold what it names is refused rather than read short.
+	let said = '';
+	try { readReading(answer({ nuclide: null, unit: '', arrows: [{ from: 'a', to: 'b', lines: [], others: [] }], times: 4 }, [[1, 2]])); } catch (e) { said = e.message; }
+	assert(/holds 2 numbers for 1 series of 4 times/.test(said), said);
+	// Brought over and read here where the engine or the server is from before the readings, and
+	// only there: a run let go of, an engine that does not answer, a refusal of its own are said.
+	const { notAskedThere } = await import('../src/worker/engine-results.js');
+	const asked = (status, message) => notAskedThere(status, new Error(message));
+	assert(asked(502, "'holdings' is not something this engine is asked: the cpp engine was built before it could be."));
+	assert(asked(502, "'scene-flows' is not something this engine is asked"));
+	assert(asked(404, 'there is no such job'), 'a server from before the readings');
+	for (const [status, message] of [
+		[404, 'No engine holds that run any more: it was left unasked about for two hours, or the page has had a newer one since. Run it again.'],
+		[410, 'The cpp engine has been restarted since the run and no longer holds it. Run it again.'],
+		[502, 'The cpp engine did not answer within 900 s.'],
+		[502, 'What moves between the shapes is 40,000 arrows at 1,000 output times, which is more than can be drawn: report the run at fewer times.'],
+		[404, 'there is no such job — it may have finished long ago'],
+		[400, "'nuclide' is text, or null"],
+	]) assert(!asked(status, message), `${status} ${message}`);
+});
+
 test('a tornado’s ends are read as numbers are read: text as the number it says, null as no end given', async () => {
 	// `Number(tornado.low ?? 0.05)`, which the Julia, C++ and Python engines read the same way.
 	const { designFor } = await import('../src/sim/probabilistic.js');
@@ -19461,8 +19509,13 @@ test('a run on the model: what each block holds and each line carries, by the ru
 	const no = stale.find((m) => m.type === 'holdings');
 	assert(no?.ok === false && no.seq === 8 && /no longer held/.test(no.message), JSON.stringify(stale));
 	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
-	assert(/if \(msg\.type === 'holdings'\) \{[\s\S]*?const held = await materialize\(last\);\n\t\t\tconst holdings = heldAndCarried\(held, \{ family: msg\.family \?\? null \}\);/.test(worker),
-		'a run an engine holds is not brought over before it is read');
+	// Asked of the engine that holds the run, where one does; read here where the run was brought
+	// over while it was being asked (the engine let go of it then), and brought over and read here
+	// where the engine does not answer (one built before it was asked these).
+	assert(/if \(msg\.type === 'holdings'\) \{[\s\S]*?const holdings = await readHeld\(last, 'holdings', \{ family \}, \(r\) => heldAndCarried\(r, \{ family \}\)\);/.test(worker),
+		'the diagram’s reading is not asked where the run is held');
+	assert(/async function readHeld\(held, op, asked, here\) \{\n\tconst results = held\.results;\n\tif \(results\.onEngine\) \{\n\t\tlet got;\n\t\ttry \{\n\t\t\tgot = await results\.reading\(op, asked\);\n\t\t\} catch \(e\) \{\n\t\t\tif \(held\.results === results \|\| held\.results\.onEngine\) throw e;\n\t\t\treturn here\(held\.results\);\n\t\t\}\n\t\tif \(got\) return got;\n\t\}\n\treturn here\(await materialize\(held\)\);\n\}/.test(worker),
+		'a reading is not asked of the engine, read here once the run is here, or brought over where the engine does not answer');
 	assert(/const buffers = \[\.\.\.holdings\.held, \.\.\.holdings\.carried\]\.map\(\(e\) => e\.series\.buffer\);\n\t\t\tself\.postMessage\(\{ type: 'holdings', id: msg\.id, seq: msg\.seq \?\? null, ok: true, holdings \}, buffers\);/.test(worker),
 		'the series are copied to the page rather than handed over');
 });

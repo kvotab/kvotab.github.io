@@ -14,9 +14,11 @@
  *
  * A series is asked of the engine when the page asks for it (`fetchSeries`),
  * by its label, and the engine works it out from its states as `seriesMany`
- * would here. What needs every state -- saving the run, keeping it beside,
- * working an edit out over it -- fetches the whole run first (`fetchArchive`),
- * and the engine is then told it may let go of it.
+ * would here. So are what the diagram's blocks hold and its lines carry, and
+ * what moves between a scene's shapes (`reading`): only those come over. What
+ * needs every state -- saving the run, keeping it beside, working an edit out
+ * over it -- fetches the whole run first (`fetchArchive`), and the engine is
+ * then told it may let go of it.
  */
 
 import { Results } from '../sim/runner.js';
@@ -39,6 +41,62 @@ export async function refusal(res, handle) {
 			? 'Run the model again to have its results here.'
 			: 'Is serve.py still running? Its window says what the engine printed.',
 	});
+}
+
+/**
+ * A reading as the engines send it (`holdings_answer`, `scene_flows_answer`):
+ * the header's length (four bytes, little-endian), the header as JSON, zeros to
+ * the next multiple of eight bytes, and every series it names after it, each
+ * `times` long, as little-endian doubles. Read into what `heldAndCarried` or
+ * `sceneFlows` (../sim) give, each series its own buffer: they are handed to
+ * the page one by one.
+ *
+ * @param {ArrayBuffer} buffer
+ * @returns {object} `{family, families, unit, held, carried}` or `{nuclide, unit, arrows}`
+ */
+export function readReading(buffer) {
+	const n = new DataView(buffer).getUint32(0, true);
+	const header = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, n)));
+	const at = Math.ceil((4 + n) / 8) * 8;
+	const T = header.times;
+	const holdings = Array.isArray(header.held);
+	const count = holdings ? header.held.length + header.carried.length : header.arrows.length;
+	if (!Number.isInteger(T) || buffer.byteLength - at !== count * T * 8) {
+		throw Object.assign(new Error(`The engine's answer holds ${(buffer.byteLength - at) / 8} numbers for ${count} series `
+			+ `of ${T} times.`), { name: 'Engine' });
+	}
+	const data = new Float64Array(buffer, at, count * T);
+	let k = 0;
+	const next = () => data.slice(T * k, T * ++k);
+	if (holdings) {
+		return {
+			family: header.family, families: header.families, unit: header.unit,
+			held: header.held.map((name) => ({ name, series: next() })),
+			carried: header.carried.map((name) => ({ name, series: next() })),
+		};
+	}
+	return {
+		nuclide: header.nuclide, unit: header.unit,
+		arrows: header.arrows.map((a) => ({
+			from: a.from, to: a.to, series: next(), lines: a.lines, others: a.others,
+		})),
+	};
+}
+
+/**
+ * Whether a refusal of a reading says no more than that it is not asked
+ * there, and the run is to be brought over and read here: an engine from
+ * before the readings, which serve.py does not ask (`is not something this
+ * engine is asked`), or a serve.py from before them, left running while the
+ * page was updated, which has no way to ask and answers as it answers for a
+ * job it does not have.
+ *
+ * @param {number} status  the server's answer's status
+ * @param {Error} error    the refusal, as `refusal` reads it
+ */
+export function notAskedThere(status, error) {
+	return /is not something this engine is asked/.test(error?.message ?? '')
+		|| (status === 404 && error?.message === 'there is no such job');
 }
 
 export class EngineResults extends Results {
@@ -121,6 +179,35 @@ export class EngineResults extends Results {
 		}
 		asked.forEach((k, j) => cols[k].set(flat.subarray(j * n, (j + 1) * n)));
 		return cols;
+	}
+
+	/**
+	 * What the diagram reads of the run (`holdings`: `{family}`) or a scene's
+	 * arrows (`scene-flows`: `{shapes, nuclide}`), worked out by the engine where
+	 * the run is held, as `heldAndCarried` and `sceneFlows` work it out here: on
+	 * an assessment a few megabytes come over where the run is hundreds, and the
+	 * worker is not kept for a minute bringing it. Null from an engine that does
+	 * not work them out, for the run to be brought over and them worked out here.
+	 */
+	async reading(op, asked) {
+		let res;
+		try {
+			res = await fetch(`/engine/runs/${this.handle.job}/${op}`, {
+				method: 'POST',
+				headers: { ...this.headers, 'Content-Type': 'application/json' },
+				body: JSON.stringify(asked),
+			});
+		} catch (e) {
+			throw Object.assign(new Error(`The ${engineName(this.handle)} engine could not be reached `
+				+ `(${e.message ?? e}).`), { name: 'Engine', hint: 'Is serve.py still running?' });
+		}
+		if (!res.ok) {
+			const error = await refusal(res, this.handle);
+			// An engine or a server from before it was asked these: worked out here instead.
+			if (notAskedThere(res.status, error)) return null;
+			throw error;
+		}
+		return readReading(await res.arrayBuffer());
 	}
 
 	/** The whole run, as the archive *Save with results* writes it, from the engine. */

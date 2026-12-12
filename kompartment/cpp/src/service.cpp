@@ -19,6 +19,7 @@
 #include "engine/checkrun.hpp"
 #include "engine/errorinfo.hpp"
 #include "engine/farfield.hpp"
+#include "engine/flows.hpp"
 #include "engine/jacobian.hpp"
 #include "engine/localsens.hpp"
 #include "engine/probabilistic.hpp"
@@ -608,6 +609,14 @@ struct Service {
                     ArchiveOptions archive;
                     archive.log = run_log_of(res);
                     write_file(js_str(q.get("out")), dataset_archive(res, archive));
+                } else if (op == "holdings" || op == "scene-flows") {
+                    // What the diagram and a scene's arrows read of the run, worked out here where the run
+                    // is held: only that goes to the page, not every state of it.
+                    const Json& said = q.get(op == "holdings" ? "family" : "nuclide");
+                    const std::optional<std::string> which = said.is_string() ? std::optional<std::string>(said.as_string()) : std::nullopt;
+                    write_file(js_str(q.get("out")), op == "holdings" ? holdings_answer(held_and_carried(res, which), res.t.size())
+                                                                      : scene_flows_answer(scene_flows(res, scene_shapes(q.get("shapes")), which),
+                                                                                           res.t.size()));
                 } else if (sample_query(op)) {
                     throw ArgumentError("That run is not a probabilistic run: it has no realisations to ask about.");
                 } else {
@@ -724,7 +733,7 @@ void serve_stdio(std::istream& input, std::ostream& output) {
                 service.cancelled.insert(js_str(msg.get("id").is_null() ? Json("") : msg.get("id")));
             } else if (op == "job") {
                 jobs.put(msg);
-            } else if (op == "series" || op == "archive" || op == "forget" || sample_query(op)) {
+            } else if (op == "series" || op == "archive" || op == "forget" || op == "holdings" || op == "scene-flows" || sample_query(op)) {
                 queries.put(msg);
             }
         }
@@ -736,8 +745,11 @@ void serve_stdio(std::istream& input, std::ostream& output) {
         Json q;
         while (queries.take(q)) service.query(q);
     });
+    // `readings`: what it works out of a run it holds besides its series -- serve.py asks an engine
+    // no reading it does not name, since one built before it would never answer.
     service.say(Json::object({{"event", Json("ready")}, {"engine", Json("cpp")}, {"version", Json(ENGINE_VERSION)}, {"threads", Json(cores)},
-                              {"cores", Json(cores)}, {"concurrent", Json(cores)}}));
+                              {"cores", Json(cores)}, {"concurrent", Json(cores)},
+                              {"readings", Json::array({Json("holdings"), Json("scene-flows")})}}));
     // Each job a thread of its own, as many at once as the server sends -- which is as many
     // as `concurrent` says.
     std::vector<std::thread> running;

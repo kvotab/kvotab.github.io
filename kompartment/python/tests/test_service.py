@@ -55,6 +55,8 @@ class Protocol(unittest.TestCase):
             events = [json.loads(line) for line in out.getvalue().splitlines()]
             self.assertEqual(events[0]['event'], 'ready')
             self.assertEqual(events[0]['engine'], 'python')
+            # The readings it answers, which serve.py asks of it and of no engine that does not say so.
+            self.assertEqual(events[0]['readings'], ['holdings', 'scene-flows'])
             ends = {e['id']: e['event'] for e in events if e.get('event') in ('done', 'error', 'cancelled')}
             self.assertEqual(ends, {'r1': 'done', 'p1': 'done', 'c1': 'cancelled', 'x1': 'error'})
             # A run is the archive Save with results writes; a sample the model and results/sample/.
@@ -201,6 +203,7 @@ class Kept(unittest.TestCase):
         four = (EXAMPLES / 'four-compartment.json').read_text()
         made = run(json.loads(four))
         labels = [o['label'] for o in made.outputs()]
+        shapes = [{'id': c['name'], 'series': [{'block': c['name']}]} for c in json.loads(four)['compartments']]
         with tempfile.TemporaryDirectory() as d:
             out = _Said('r1')
 
@@ -210,6 +213,9 @@ class Kept(unittest.TestCase):
                 # Asked about once it is done, as the server asks.
                 for q in ({'op': 'series', 'id': 'q1', 'run': 'r1', 'labels': labels, 'out': f'{d}/q1.f64'},
                           {'op': 'series', 'id': 'q2', 'run': 'r1', 'labels': ['Nowhere [Xx-0]'], 'out': f'{d}/q2'},
+                          {'op': 'holdings', 'id': 'qh', 'run': 'r1', 'family': None, 'out': f'{d}/qh.bin'},
+                          {'op': 'scene-flows', 'id': 'qf', 'run': 'r1', 'shapes': shapes, 'nuclide': '*',
+                           'out': f'{d}/qf.bin'},
                           {'op': 'archive', 'id': 'q3', 'run': 'r1', 'out': f'{d}/q3.zip'},
                           {'op': 'forget', 'id': 'q4', 'run': 'r1'},
                           {'op': 'series', 'id': 'q5', 'run': 'r1', 'labels': labels, 'out': f'{d}/q5.f64'}):
@@ -219,7 +225,13 @@ class Kept(unittest.TestCase):
             ends = {e['id']: e for e in (json.loads(x) for x in out.getvalue().splitlines()) if 'id' in e
                     and e.get('event') in ('done', 'error')}
             self.assertEqual({k: e['event'] for k, e in ends.items()},
-                             {'r1': 'done', 'q1': 'done', 'q2': 'error', 'q3': 'done', 'q4': 'done', 'q5': 'error'})
+                             {'r1': 'done', 'q1': 'done', 'q2': 'error', 'qh': 'done', 'qf': 'done', 'q3': 'done',
+                              'q4': 'done', 'q5': 'error'})
+            # What the diagram and a scene's arrows read of the run, worked out where it is held:
+            # the answers this package gives of the same run, as they are sent.
+            from kompartment.engine.flows import held_and_carried, holdings_answer, scene_flows, scene_flows_answer
+            self.assertEqual(Path(f'{d}/qh.bin').read_bytes(), holdings_answer(held_and_carried(made, None), len(made.t)))
+            self.assertEqual(Path(f'{d}/qf.bin').read_bytes(), scene_flows_answer(scene_flows(made, shapes, '*'), len(made.t)))
             # Without its states, saying so, with the run's audit.
             with zipfile.ZipFile(f'{d}/r1.zip') as z:
                 names = set(z.namelist())
@@ -549,6 +561,88 @@ class ManyAtOnce(unittest.TestCase):
                 engines.close()
 
 
+READING_ENGINE = """
+import json, sys
+# Says it answers the readings it is given as arguments, and answers those; any other question it
+# drops, as an engine built before it was asked them does.
+answers = sys.argv[1:]
+print(json.dumps({'event': 'ready', 'engine': 'fake', 'concurrent': 1, 'readings': answers}), flush=True)
+for line in sys.stdin:
+    m = json.loads(line)
+    if m.get('op') in answers:
+        with open(m['out'], 'wb') as f:
+            f.write(b'answer')
+        print(json.dumps({'id': m['id'], 'event': 'done'}), flush=True)
+"""
+
+
+class ReadingsAsked(unittest.TestCase):
+    """serve.py asks an engine only the readings it says it answers: one built before them never
+    answers one, so it is refused at once, in the words the page's worker takes for bringing the
+    run over -- not after waiting out the answer that does not come."""
+
+    def test_a_reading_is_asked_only_of_an_engine_that_says_it_answers_it(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('kompartment_serve_asked', APP / 'serve.py')
+        server = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(server)
+        with tempfile.TemporaryDirectory() as d:
+            fake = Path(d) / 'reading_engine.py'
+            fake.write_text(READING_ENGINE)
+            for says, answered in [(['holdings'], {'holdings'}), ([], set())]:
+                engine = server.Engine('fake', [sys.executable, str(fake), *says], dict(os.environ))
+                try:
+                    with engine.lock:
+                        engine.start()
+                    t0 = time.time()
+                    while engine.ready is None and time.time() - t0 < 20:
+                        time.sleep(0.02)
+                    self.assertIsNotNone(engine.ready)
+                    for op in server.READINGS:
+                        t0 = time.time()
+                        reply = engine.ask(op, engine.generation, timeout=20, run='r1', out=str(Path(d) / op))
+                        took = time.time() - t0
+                        self.assertLess(took, 5, f'{op} of an engine that says {says}: {took:.1f} s')
+                        if op in answered:
+                            self.assertEqual(reply['event'], 'done', reply)
+                        else:
+                            self.assertEqual(reply['event'], 'error', reply)
+                            self.assertIn(f"'{op}' is not something this engine is asked", reply['message'])
+                finally:
+                    engine.stop()
+
+
+class ReadingQuestion(unittest.TestCase):
+    """What serve.py lets through to an engine of a reading asked of a held run: what the page
+    and the engines read -- a nothing included, read as nothing shown -- and no more."""
+
+    def test_what_is_let_through_and_what_is_refused(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('kompartment_serve_readings', APP / 'serve.py')
+        server = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(server)
+        ask = server.reading_question
+        self.assertEqual(ask('holdings', {}), {'family': None})
+        self.assertEqual(ask('holdings', {'family': 'I-129', 'shapes': 'not asked'}), {'family': 'I-129'})
+        shapes = [{'id': 's1', 'series': [{'block': 'Soil'}, {'block': 'Well', 'index': {'zone': 'z1'}}]},
+                  None, {'id': 's2'}, {'id': 's3', 'series': None}, {'id': 's4', 'series': [None, {'block': 'Lake', 'index': None}]}]
+        self.assertEqual(ask('scene-flows', {'shapes': shapes, 'nuclide': '*'}), {'shapes': shapes, 'nuclide': '*'})
+        self.assertEqual(ask('scene-flows', {}), {'shapes': [], 'nuclide': None})
+        for op, asked, said in [
+            ('holdings', [], 'a dictionary of what is asked'),
+            ('holdings', {'family': 3}, "'family' is text, or null"),
+            ('scene-flows', {'nuclide': ['I-129']}, "'nuclide' is text, or null"),
+            ('scene-flows', {'shapes': {'s1': {}}}, 'the shapes are a list'),
+            ('scene-flows', {'shapes': ['s1']}, 'a shape is a dictionary'),
+            ('scene-flows', {'shapes': [{'series': {'block': 'Soil'}}]}, 'a list of blocks'),
+            ('scene-flows', {'shapes': [{'series': ['Soil']}]}, 'each a dictionary with its block'),
+            ('scene-flows', {'shapes': [{'series': [{'block': 'Soil', 'index': ['z1']}]}]}, 'index is a dictionary'),
+        ]:
+            with self.assertRaises(ValueError) as caught:
+                ask(op, asked)
+            self.assertIn(said, str(caught.exception))
+
+
 class Watched(unittest.TestCase):
     """serve.py stops a job only when its page has gone: one nobody asks after goes on while its
     page says it is there -- a page's worker cannot ask while it works on something else --,
@@ -621,8 +715,9 @@ class Server(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.port = _free_port()
+        # No C++ engine: serve.py would build the user's own again, unasked, whenever its source is newer.
         cls.proc = subprocess.Popen([sys.executable, str(APP / 'serve.py'), str(cls.port), '--engine', 'python',
-                                     '--no-julia'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                     '--no-julia', '--no-cpp'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         cls.base = f'http://127.0.0.1:{cls.port}'
         page = None
         for _ in range(200):
@@ -740,6 +835,11 @@ class Server(unittest.TestCase):
         self.assertEqual(got['summary'], {'differ': [], 'code': True})
         self.assertEqual((got['run']['engine'], got['run']['saved']), ('python', True))
         self.assertLessEqual(got['run']['worst'], 1e-12)
+        # What the diagram and a scene's arrows read of a run its engine holds, asked of the engine --
+        # the run not brought over -- and what the page works out of the same run brought over.
+        self.assertEqual(got['readings'], {'fromEngine': True, 'holdings': True, 'arrows': got['readings']['arrows'],
+                                           'flows': True})
+        self.assertGreater(got['readings']['arrows'], 0)
         self.assertTrue(got['tornado']['onEngine'] and got['tornado']['same'], got['tornado'])
         self.assertEqual(got['tornado']['points'], 31)
         self.assertTrue(got['gsa']['onEngine'] and got['gsa']['same'], got['gsa'])

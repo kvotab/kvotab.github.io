@@ -18,6 +18,8 @@ and talks to it in lines of JSON, one message a line. In, on standard input::
     {"op": "realisations", "id": "q5", "run": "j2", "series": [0, 3], "out": "..."}
     {"op": "column", "id": "q6", "run": "j2", "series": [0, 3], "at": 120, "out": "..."}
     {"op": "realisation", "id": "q7", "run": "j2", "series": [0, 3], "index": 17, "out": "..."}
+    {"op": "holdings", "id": "q8", "run": "j1", "family": "I-129", "out": "..."}
+    {"op": "scene-flows", "id": "q9", "run": "j1", "shapes": [...], "nuclide": "*", "out": "..."}
 
 Out, on standard output -- the protocol's own, and nothing else: anything the
 engine prints goes to standard error::
@@ -152,6 +154,9 @@ def _engine_detail() -> Dict[str, Any]:
         'python': sys.version.split()[0], 'cores': os.cpu_count() or 1,
         # Jobs at once: one, since a run holds the interpreter while it solves.
         'concurrent': 1,
+        # What it works out of a run it holds besides its series: serve.py asks an engine no
+        # reading it does not name, since one built before it would never answer.
+        'readings': ['holdings', 'scene-flows'],
     }
     try:
         import numba  # noqa: F401
@@ -472,6 +477,16 @@ def answer_query(query: Dict[str, Any], kept: Dict[str, Any], say: Callable[...,
         elif op == 'archive':
             from .io.dataset import write_dataset
             write_dataset(res, query['out'], project=raw)
+        elif op in ('holdings', 'scene-flows'):
+            # What the diagram and a scene's arrows read of the run, worked out here
+            # where the run is held: only that goes to the page, not every state of it.
+            from .engine.flows import held_and_carried, holdings_answer, scene_flows, scene_flows_answer
+            which = query.get('family' if op == 'holdings' else 'nuclide')
+            which = which if isinstance(which, str) else None
+            data = (holdings_answer(held_and_carried(res, which), len(res.t)) if op == 'holdings'
+                    else scene_flows_answer(scene_flows(res, query.get('shapes') or [], which), len(res.t)))
+            with open(query['out'], 'wb') as f:
+                f.write(data)
         elif op in SAMPLE_QUERIES:
             raise LookupError('That run is not a probabilistic run: it has no realisations to ask about.')
         else:
@@ -572,7 +587,7 @@ def serve(stdin: Optional[TextIO] = None, stdout: Optional[TextIO] = None) -> No
                 cancelled.add(str(msg.get('id')))
             elif op == 'job':
                 jobs.put(msg)
-            elif op in ('series', 'archive', 'forget', *SAMPLE_QUERIES):
+            elif op in ('series', 'archive', 'forget', 'holdings', 'scene-flows', *SAMPLE_QUERIES):
                 queries.put(msg)
         jobs.put(None)
         queries.put(None)

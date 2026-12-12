@@ -13148,12 +13148,11 @@ function holdingsNote(h) {
 		};
 	}
 	if (holdings.pending) {
-		// The run an engine still holds comes over before anything is worked out.
+		// The engine that holds the run works them out there, over its states.
 		const engine = r.engineRun ? ENGINE_NAMES[r.engine] ?? 'the engine' : null;
 		return {
 			tone: 'info',
-			text: engine ? `Fetching the run from ${engine}, then working out what each block holds…`
-				: 'Working out what each block holds…',
+			text: engine ? `Working out what each block holds on ${engine}…` : 'Working out what each block holds…',
 		};
 	}
 	if (holdings.error) return { tone: 'warn', text: holdings.error };

@@ -52,6 +52,8 @@ end
     K.serve_stdio(; input=IOBuffer(join(lines, "\n") * "\n"), output=out)
     events = [K.parse_json(l) for l in split(String(take!(out)), '\n') if !isempty(l)]
     @test events[1]["event"] == "ready" && events[1]["engine"] == "julia"
+    # The readings it answers, which serve.py asks of it and of no engine that does not say so.
+    @test events[1]["readings"] == Any["holdings", "scene-flows"]
     ends = Dict(e["id"] => e["event"] for e in events if get(e, "event", "") in ("done", "error", "cancelled"))
     @test ends == Dict("r1" => "done", "p1" => "done", "c1" => "cancelled", "x1" => "error")
     @test haskey(K._ds_unzip(read(joinpath(dir, "r1.zip"))), "results/meta.json")
@@ -97,6 +99,16 @@ end
     @test reinterpret(Float64, read(joinpath(dir, "q1.f64"))) == reduce(vcat, K.series_many(made, labels))
     ask(Dict("op" => "series", "id" => "q2", "run" => "r1", "labels" => ["Nowhere"], "out" => joinpath(dir, "q2")))
     @test occursin("no series called 'Nowhere'", ended("q2")["message"])
+    # What the diagram and a scene's arrows read of the run, worked out where it is held: the answers
+    # this package gives of the same run, as they are sent.
+    ask(Dict("op" => "holdings", "id" => "qh", "run" => "r1", "family" => nothing, "out" => joinpath(dir, "qh.bin")))
+    @test ended("qh")["event"] == "done"
+    @test read(joinpath(dir, "qh.bin")) == K.holdings_answer(K.held_and_carried(made), length(made.t))
+    shapes = Any[Dict("id" => c["name"], "series" => Any[Dict("block" => c["name"])]) for c in K.parse_json(four)["compartments"]]
+    ask(Dict("op" => "scene-flows", "id" => "qf", "run" => "r1", "shapes" => shapes, "nuclide" => K.ALL_NUCLIDES,
+             "out" => joinpath(dir, "qf.bin")))
+    @test ended("qf")["event"] == "done"
+    @test read(joinpath(dir, "qf.bin")) == K.scene_flows_answer(K.scene_flows(made; shapes, nuclide=K.ALL_NUCLIDES), length(made.t))
     # The whole run, states and all.
     ask(Dict("op" => "archive", "id" => "q3", "run" => "r1", "out" => joinpath(dir, "q3.zip")))
     @test ended("q3")["event"] == "done"

@@ -133,8 +133,11 @@ series as the chart, the table or an export shows it — so the run of a large
 assessment, whose states come to well over a hundred megabytes, is on screen as
 soon as it is solved. The chart, the table, the mass-balance audit and every
 export work on it as on a run made in the browser. What needs every state brings
-the whole run over first: **Save → Model with results**, **Keep this run**, and
-an edit worked out over the states (below). The engine keeps one run for each
+the whole run over first: **Save → Model with results**, **Keep this run**,
+*Where it goes* and a **Profile** part of an app. What the diagram and the grid
+show of the run, the arrows between a scene's shapes, **Check the run…** and an
+edit worked out over the states are worked out by the engine, over the states it
+keeps, and only their answers come over. The engine keeps one run for each
 page, and one for each scenario run beside the chosen one, the next run of each
 taking its place; it lets go of a scenario that is no longer ticked, of
 everything it held for a page that is closed, of a run nobody has asked about
@@ -2798,8 +2801,9 @@ The numbers are the run's own, read as they stand: nothing is solved again, and
 a negative amount a solver left behind in an emptied compartment is written as
 it is. Choosing another nuclide works its numbers out afresh, which on a model
 of a thousand compartments takes a second or two; moving the time does not. A
-run kept by an engine on this machine comes over first, as it does for *Where
-it goes*.
+run kept by an engine on this machine is read by the engine, over the states it
+keeps, and only these numbers come to the page: the run stays where it is, and
+on a large assessment a nuclide's numbers come in under a second.
 
 After an edit the run stays in view, with a line on the strip saying that it is
 out of date and what has changed, as the chart has over its curves. A new run
@@ -9522,7 +9526,8 @@ wide as what it carries:
   arrows drawn, and the strip says how many are not.
 - The arrows are worked out from the run on show, once for each nuclide chosen;
   until they come the strip says *Working out what moves between the shapes…*
-  and the arrows already drawn stay as they are.
+  and the arrows already drawn stay as they are. A run kept by an engine on this
+  machine is read by the engine, and only the arrows come to the page.
   They are in a picture saved as SVG, PNG or JPEG, and in a moving picture. The
   files for ParaView and Tecplot hold what each shape holds, not the arrows.
 - While a picture in three dimensions is being turned, its arrows wait until

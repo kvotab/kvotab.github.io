@@ -37,6 +37,7 @@
 #include "engine/project.hpp"
 #include "engine/runlog.hpp"
 #include "engine/checkrun.hpp"
+#include "engine/flows.hpp"
 #include "engine/runner.hpp"
 #include "engine/system.hpp"
 #include "io/dataset.hpp"
@@ -229,6 +230,8 @@ int main() {
         CHECK(ready.get("engine") == "cpp");
         CHECK(ready.get("version") == Json(std::string(ENGINE_VERSION)));
         CHECK(ready.get("concurrent").is_number() && ready.get("concurrent").as_double() >= 1);
+        // The readings it answers, which serve.py asks of it and of no engine that does not say so.
+        CHECK(ready.get("readings") == Json::array({Json("holdings"), Json("scene-flows")}));
     }
 
     // A run, written as Save with results writes it.
@@ -343,6 +346,28 @@ int main() {
         const auto refused = out_buffer.until_ended("q2");
         CHECK(name_of(refused) == "ArgumentError");
         CHECK(message_of(refused) == "The engine's run has no series called 'No such series'.");
+
+        // What the diagram and a scene's arrows read of the run, worked out where it is held: the
+        // answers this engine gives of a run made here, as they are sent.
+        {
+            const std::string held = (scratch / "holdings.bin").string(), moving = (scratch / "flows.bin").string();
+            in_buffer.put(json_text(Json::object({{"op", Json("holdings")}, {"id", Json("qh")}, {"run", Json("b")}, {"family", Json()},
+                                                  {"out", Json(held)}}), 0));
+            const auto h = out_buffer.until_ended("qh");
+            CHECK_MSG(name_of(h) == "done", "the holdings are answered: " + name_of(h) + " " + message_of(h));
+            CHECK_MSG(fs::exists(held) && check::read_file(held) == holdings_answer(held_and_carried(here, std::nullopt), here.t.size()),
+                      "the holdings handed over are the run's, to the bit");
+            Json shapes = Json::array();
+            for (const Json& c : parse_json(model_text).get("compartments").arr())
+                shapes.push(Json::object({{"id", c.get("name")}, {"series", Json::array({Json::object({{"block", c.get("name")}})})}}));
+            in_buffer.put(json_text(Json::object({{"op", Json("scene-flows")}, {"id", Json("qf")}, {"run", Json("b")}, {"shapes", shapes},
+                                                  {"nuclide", Json(ALL_NUCLIDES)}, {"out", Json(moving)}}), 0));
+            const auto f = out_buffer.until_ended("qf");
+            CHECK_MSG(name_of(f) == "done", "the arrows are answered: " + name_of(f) + " " + message_of(f));
+            CHECK_MSG(fs::exists(moving) && check::read_file(moving) == scene_flows_answer(scene_flows(here, scene_shapes(shapes), std::string(ALL_NUCLIDES)),
+                                                                                          here.t.size()),
+                      "the arrows handed over are the run's, to the bit");
+        }
 
         // The whole run, when the page wants every state after all.
         const std::string later = (scratch / "later.zip").string();

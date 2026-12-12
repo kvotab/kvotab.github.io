@@ -82,6 +82,7 @@ include("engine/switchtimes.jl")
 include("engine/derived.jl")
 include("engine/massbalance.jl")
 include("engine/runner.jl")
+include("engine/flows.jl")
 include("engine/nonfinite.jl")
 include("engine/split.jl")
 

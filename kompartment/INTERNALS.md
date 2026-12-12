@@ -6555,7 +6555,8 @@ out there (Julia's renamed to the page's fields).
   `/engine/runs/<id>/archive`, restored over the same build, and the engine
   told to let go of it; asked twice at once it is fetched once, and a series
   fetch caught by the engine letting go is answered here.
-- *The engines* answer `series`, `archive` and `forget` beside the jobs (a
+- *The engines* answer `series`, `archive`, `forget` and the readings below
+  beside the jobs (a
   thread of their own in Python, a task in Julia), so a page reading one run is
   not kept waiting by the next solving; each ends with `done` or `error` under
   its own id.
@@ -6573,6 +6574,50 @@ the examples: Python's run of `four-compartment.json` matches the browser's to
 1e-15 of each series' peak, Julia's (fast by default) to 1.7e-5; the two
 engines' samples of `biosphere.json` have identical draws -- the design is the
 same -- and series within 1.9e-5.
+
+**Readings an engine works out.** What the diagram shows of a run -- what each
+block holds and each line carries at every output time (`heldAndCarried`, in
+sim/flows.js) -- and what moves between a scene's shapes (`sceneFlows`, in
+sim/sceneflows.js) read every state but come to a few series. Over a run an
+engine holds, the worker posts the question to `/engine/runs/<id>/holdings`
+(`{family}`) or `/engine/runs/<id>/scene-flows` (`{shapes, nuclide}`, each
+shape its `id` and the blocks it shows, `series` of `{block, index}`; serve.py
+checks their kinds first), and the engine works the answer out over its states: the Python
+package's `kompartment/engine/flows.py`, the Julia package's `engine/flows.jl`
+and the C++ engine's `engine/flows.cpp`, each the page's arithmetic step for
+step and in its order, so the numbers are the page's to the bit. The answer
+(`holdings_answer`, `scene_flows_answer`; read by `readReading` in
+`src/worker/engine-results.js`) is the header's length (four bytes,
+little-endian), the header as JSON -- `{family, families, unit, held, carried,
+times}` or `{nuclide, unit, arrows: [{from, to, lines, others}], times}` --
+zeros to the next multiple of eight bytes, then every series it names, `times`
+little-endian doubles each, in the header's order; a family's start that is
+not finite is null in the header, as `JSON.stringify` writes it. More than
+`FLOWS_MOST` numbers of arrows are refused in the page's words. An engine says
+in `ready` which readings it answers (`readings`): one from before them drops a
+question it does not know and never answers, so serve.py asks an engine no
+reading it does not name and says at once that it *is not something this engine
+is asked*. A serve.py from before them, left running while the page was
+updated, has no route for them and answers 404 *there is no such job*. On
+either (`notAskedThere`) the worker brings the run over and works the answer out
+itself (`materialize`), and it reads one here too when the run was brought over
+while the engine was being asked (`readHeld`). The check is `test/fixtures/flows.json`, which
+`test/flows-fixtures.mjs` writes from the browser's own runs of the bundled
+examples at a few output times -- the biosphere at its top level and as a
+sub-system, the landscape's scenes, the waste packages, the far field with its
+paths, recorders, a decay chain -- with their states and what the page read
+from them: 89 series, each engine's equal to the bit from the same states
+(`test_flows`, `test/engine/flows.jl`, `test_engine_flows.py`).
+
+Measured on an assessment's model of the scene trials, run on the C++ engine
+(20.7 s), its app's first page three Scene parts drawing net arrows: the arrows
+were drawn 4.1 s after the run, the engine answering the three in turn (0.9,
+2.1 and 2.9 s after they were asked), where with an engine or a server that
+does not answer them the worker brought the run over (8.4 s) and worked them out
+(3.7 s more), 12.9 s in all. What the diagram shows took 0.8 s a nuclide on the
+engine, as in the worker once the run is there, which would first have brought
+it over. The tab's renderer held 2.2 to 3.1 GB, and 5.7 to 5.8 GB with the run
+brought over.
 
 **Samples an engine holds.** A sample is every realisation of every kept series
 -- 2,000 realisations of `biosphere.json`'s 40 kept series over 400 times is
@@ -9369,8 +9414,10 @@ state mol said Bq, and stable carbon said Bq too.
 
 **Where it is worked out.** In the worker that holds the run: `holdings`,
 `{id, seq, family}`, answered `{ok, holdings}` with every series' buffer handed
-over, not copied; a run an engine holds is brought over first (`materialize`),
-as for `flows`. A run made in the page's own thread (`r.local`) is read there.
+over, not copied. Over a run an engine holds, the engine works them out and
+sends only them (see *Readings an engine works out*); one that does not know
+the question has the run brought over first (`materialize`), as for `flows`. A
+run made in the page's own thread (`r.local`) is read there.
 `app.js` keeps one object, `holdings`: the switch (`on`, this session's, never
 stored: showing a run is a pass over it after every run), the nuclide asked
 for, the time on show by its number (`k`, null for the last, where a run that
@@ -10327,7 +10374,8 @@ of `SCENE_ARROWS`: none, net, each) asks the page what the run carries between
 its shapes (`r.flows(shapes, nuclide, user)` in `appResults`), and the page
 asks where the run is held: `sceneFlows` (sim/sceneflows.js) in the worker, by
 a message of its own (`scene-flows`, answered with the series transferred, not
-copied), or in the page's thread for a run that is there (`r.local`). It is
+copied) -- over a run an engine holds, by the engine (see *Readings an engine
+works out*) -- or in the page's thread for a run that is there (`r.local`). It is
 the account's arithmetic (sim/flows.js: the algebra evaluated at each output
 time, `locator`, `positions`) over the transfers, the sources and the
 releases, with each element's two ends looked for among the shapes as

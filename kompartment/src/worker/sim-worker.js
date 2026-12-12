@@ -1740,6 +1740,30 @@ async function materialize(held) {
 }
 
 /**
+ * A reading of the run `held` holds -- what the diagram shows of it
+ * (`holdings`) or what a scene's arrows carry (`scene-flows`) -- worked out
+ * where the run is: by the engine that holds it, which sends only the reading
+ * (`EngineResults.reading`), or by `here` over the states. A run brought here
+ * whole while the engine was being asked -- the engine let go of it then -- is
+ * read here, as a series fetch caught so is (`columns`); so is one held by an
+ * engine that does not know the question, brought over first.
+ */
+async function readHeld(held, op, asked, here) {
+	const results = held.results;
+	if (results.onEngine) {
+		let got;
+		try {
+			got = await results.reading(op, asked);
+		} catch (e) {
+			if (held.results === results || held.results.onEngine) throw e;
+			return here(held.results);
+		}
+		if (got) return got;
+	}
+	return here(await materialize(held));
+}
+
+/**
  * One sensitivity method's table for one output, and the ranking index over
  * time for the inputs that lead it.
  *
@@ -2707,8 +2731,10 @@ self.onmessage = async (ev) => {
 	if (msg.type === 'holdings') {
 		try {
 			if (!last || last.id !== msg.id) throw new Error('The run on show is no longer held here: run it again.');
-			const held = await materialize(last);
-			const holdings = heldAndCarried(held, { family: msg.family ?? null });
+			// Worked out where the run is held: an engine that holds it answers, and
+			// only what the diagram reads comes over, not every state of the run.
+			const family = msg.family ?? null;
+			const holdings = await readHeld(last, 'holdings', { family }, (r) => heldAndCarried(r, { family }));
 			// Handed over, as the account is: a series for each of an
 			// assessment's thousand blocks and its thousands of lines.
 			const buffers = [...holdings.held, ...holdings.carried].map((e) => e.series.buffer);
@@ -2744,8 +2770,9 @@ self.onmessage = async (ev) => {
 	if (msg.type === 'scene-flows') {
 		try {
 			if (!last || last.id !== msg.id) throw new Error('The run on show is no longer held here: run it again.');
-			const held = await materialize(last);
-			const flows = sceneFlows(held, { shapes: msg.shapes ?? [], nuclide: msg.nuclide ?? null });
+			// Worked out where the run is held, as the holdings are.
+			const asked = { shapes: msg.shapes ?? [], nuclide: msg.nuclide ?? null };
+			const flows = await readHeld(last, 'scene-flows', asked, (r) => sceneFlows(r, asked));
 			// Handed over, not copied: an arrow a pair of shapes at every output time.
 			const buffers = flows.arrows.map((a) => a.series.buffer);
 			self.postMessage({ type: 'scene-flows', id: msg.id, key: msg.key, ok: true, flows }, buffers);

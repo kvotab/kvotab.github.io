@@ -160,8 +160,14 @@ SAMPLE_QUESTIONS = {
     "realisation": ("series", "index"),
 }
 
+#: What a page asks of a held run besides its series: what the diagram's blocks hold and its
+#: lines carry of one nuclide (`holdings`), and what moves between a scene's shapes
+#: (`scene-flows`) -- worked out by the engine where the run is, so that a run of an
+#: assessment's size is not sent over for a picture.
+READINGS = ("holdings", "scene-flows")
+
 #: The questions a page asks as it draws, which the console is not told about.
-ASKED_OFTEN = ("/series", *(f"/{q}" for q in SAMPLE_QUESTIONS))
+ASKED_OFTEN = ("/series", *(f"/{q}" for q in SAMPLE_QUESTIONS), *(f"/{q}" for q in READINGS))
 
 
 class Job:
@@ -433,6 +439,12 @@ class Engine:
                 return {"event": "error", "name": "Gone", "gone": True,
                         "message": f"The {self.name} engine has been restarted since the run and no longer "
                                    "holds it. Run it again."}
+            if op in READINGS and op not in (self.ready.get("readings") or ()):
+                # An engine built before it was asked this drops the question and never answers: said
+                # at once, in the words the page's worker takes for bringing the run over instead.
+                return {"event": "error", "name": "ArgumentError",
+                        "message": f"'{op}' is not something this engine is asked: the {self.name} engine was "
+                                   "built before it could be."}
             self.questions[qid] = waiter
             try:
                 self.proc.stdin.write(json.dumps({"op": op, "id": qid, **fields}) + "\n")
@@ -814,7 +826,15 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
                 return
             self._json(202, job.status())
             return
-        m = re.fullmatch(r"/engine/runs/([0-9a-f]+)/(series|forget|bands|realisations|column|realisation)", path)
+        m = re.fullmatch(r"/engine/runs/([0-9a-f]+)/(series|forget|bands|realisations|column|realisation|holdings|scene-flows)", path)
+        if m and m.group(2) in READINGS:
+            try:
+                fields = reading_question(m.group(2), json.loads(body or b"{}"))
+            except (ValueError, AttributeError, TypeError) as e:
+                self._json(400, {"error": str(e)})
+                return
+            self._held_answer(ENGINES.ask(m.group(1), m.group(2), **fields), "application/octet-stream")
+            return
         if m and m.group(2) == "forget":
             ENGINES.let_go(m.group(1))
             self._json(200, {"forgotten": m.group(1)})
@@ -905,6 +925,44 @@ def sample_question(op, asked):
         if mask is not None and not (isinstance(mask, list) and all(v in (0, 1) for v in mask)):
             raise ValueError("the mask is 0 or 1 for each realisation, or null")
     return fields
+
+
+def reading_question(op, asked):
+    """The fields of a reading asked of a held run, checked: a nuclide or a family is text,
+    or null for the engine's choice -- the family with the most at the start, or what is of
+    no nuclide; a scene's shapes a list, each with what it shows: blocks by name, each
+    perhaps at some of its indices. What the page and the engines read as nothing shown --
+    a shape, a list of what it shows, a block or an index that is null -- is let through as
+    they read it; what none of them could read is refused."""
+    if not isinstance(asked, dict):
+        raise ValueError("ask with a dictionary of what is asked")
+    key = "family" if op == "holdings" else "nuclide"
+    which = asked.get(key)
+    if which is not None and not isinstance(which, str):
+        raise ValueError(f"'{key}' is text, or null")
+    if op == "holdings":
+        return {"family": which}
+    shapes = asked.get("shapes")
+    if shapes is None:
+        shapes = []
+    if not isinstance(shapes, list):
+        raise ValueError("the shapes are a list")
+    for sh in shapes:
+        if sh is None:
+            continue
+        if not isinstance(sh, dict):
+            raise ValueError("a shape is a dictionary: its id and what it shows")
+        series = sh.get("series")
+        if series is not None and not isinstance(series, list):
+            raise ValueError("what a shape shows is a list of blocks")
+        for ref in series or []:
+            if ref is None:
+                continue
+            if not isinstance(ref, dict):
+                raise ValueError("what a shape shows is a list, each a dictionary with its block")
+            if not isinstance(ref.get("index") or {}, dict):
+                raise ValueError("a shape's index is a dictionary of lists and their indices")
+    return {"shapes": shapes, "nuclide": which}
 
 
 class Server(socketserver.ThreadingTCPServer):

@@ -825,7 +825,9 @@ test('a Scene part draws arrows none, of the net flux, or one each way; the desi
 
 test('what moves is read where the run is held, for the part that asks; the answer hands its numbers over, and a part with no run has no arrows', () => {
 	const worker = src('../src/worker/sim-worker.js');
-	assert(/if \(msg\.type === 'scene-flows'\) \{\s+try \{\s+if \(!last \|\| last\.id !== msg\.id\) throw new Error\('The run on show is no longer held here: run it again\.'\);\s+const held = await materialize\(last\);\s+const flows = sceneFlows\(held, \{ shapes: msg\.shapes \?\? \[\], nuclide: msg\.nuclide \?\? null \}\);\s+(?:\/\/[^\n]*\s+)?const buffers = flows\.arrows\.map\(\(a\) => a\.series\.buffer\);\s+self\.postMessage\(\{ type: 'scene-flows', id: msg\.id, key: msg\.key, ok: true, flows \}, buffers\);/.test(worker),
+	// Asked of the engine that holds the run, where one does; brought over and read here where it
+	// does not answer (`readHeld`).
+	assert(/if \(msg\.type === 'scene-flows'\) \{\s+try \{\s+if \(!last \|\| last\.id !== msg\.id\) throw new Error\('The run on show is no longer held here: run it again\.'\);\s+(?:\/\/[^\n]*\s+)*const asked = \{ shapes: msg\.shapes \?\? \[\], nuclide: msg\.nuclide \?\? null \};\s+const flows = await readHeld\(last, 'scene-flows', asked, \(r\) => sceneFlows\(r, asked\)\);\s+(?:\/\/[^\n]*\s+)?const buffers = flows\.arrows\.map\(\(a\) => a\.series\.buffer\);\s+self\.postMessage\(\{ type: 'scene-flows', id: msg\.id, key: msg\.key, ok: true, flows \}, buffers\);/.test(worker),
 		'the worker does not read what moves');
 	assert(/self\.postMessage\(\{ type: 'scene-flows', id: msg\.id, key: msg\.key, ok: false, message: e\.message \?\? String\(e\) \}\);/.test(worker));
 	const app = src('../src/ui/app.js');
