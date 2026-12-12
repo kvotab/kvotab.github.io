@@ -12,12 +12,6 @@ namespace kompartment {
 
 namespace {
 
-std::string f64_bytes(const std::vector<double>& v) {
-    std::string out(v.size() * 8, '\0');
-    if (!v.empty()) std::memcpy(out.data(), v.data(), out.size());   // little-endian, as every machine this builds for
-    return out;
-}
-
 // The run's statistics and timings as the application names them.
 Json stats_named(const Json& stats) {
     std::vector<std::string> keys = stats.is_object() ? stats.obj().keys() : std::vector<std::string>{};
@@ -113,15 +107,21 @@ std::string slug(const Json& name) {
     return s.empty() ? "model" : s;
 }
 
-std::string dataset_archive(Results& res, const ArchiveOptions& options) {
+namespace {
+
+/// The bytes of numbers as they lie, little-endian, as every machine this builds for holds them.
+template <typename T>
+const char* bytes_of(const std::vector<T>& v) {
+    return reinterpret_cast<const char*>(v.data());
+}
+
+/// A model and its run as an archive's entries, read from where the run holds them: the
+/// states a time at a time and the recorders' histories one after another, as the archive
+/// lays them end to end -- not copied end to end first.
+std::vector<ZipSource> dataset_sources(Results& res, const ArchiveOptions& options) {
     const Json& raw = res.project->raw;
     std::string inner = slug(raw.get("name")) + ".json";
     std::size_t nstate = res.y.empty() ? 0 : res.y[0].size();
-    std::vector<double> y;
-    if (options.states) {
-        y.reserve(res.y.size() * nstate);
-        for (const auto& row : res.y) y.insert(y.end(), row.begin(), row.end());
-    }
     std::string held;
     if (res.stats.get("held").is_array()) {
         for (const Json& h : res.stats.get("held").arr()) {
@@ -130,12 +130,11 @@ std::string dataset_archive(Results& res, const ArchiveOptions& options) {
         }
     }
     // Every recorder's history end to end, its times then its values, as the run left them.
-    std::vector<double> mem;
+    std::uint64_t mem_size = 0;
     Json recorders = Json::array();
     if (options.states)
         for (const Recorder& m : res.kept.mem) {
-            mem.insert(mem.end(), m.history.t.begin(), m.history.t.end());
-            mem.insert(mem.end(), m.history.v.begin(), m.history.v.end());
+            mem_size += (m.history.t.size() + m.history.v.size()) * 8;
             recorders.push(Json::object({{"kind", Json(recorder_kind(m.kind))}, {"n", Json(static_cast<long long>(m.history.t.size()))},
                                          {"recording", Json(m.recording)}, {"totalTime", Json(m.total_time)}, {"lastTime", Json(m.last_time)},
                                          {"resetSum", Json(m.reset_sum)}}));
@@ -146,7 +145,7 @@ std::string dataset_archive(Results& res, const ArchiveOptions& options) {
         {"kind", Json("ecolego-results")},
         {"model", Json(inner)},
         {"name", name.is_null() ? Json("") : name},
-        {"stamp", Json(iso_utc(std::chrono::system_clock::now()))},
+        {"stamp", options.stamp ? *options.stamp : Json(iso_utc(std::chrono::system_clock::now()))},
         {"times", Json(static_cast<long long>(res.t.size()))},
         {"states", Json(static_cast<long long>(nstate))},
         {"outputs", Json(static_cast<long long>(res.outputs().size()))},
@@ -159,14 +158,45 @@ std::string dataset_archive(Results& res, const ArchiveOptions& options) {
     if (!options.states) meta.set("onEngine", Json(true));
     if (options.extra.is_object())
         for (const auto& [k, v] : options.extra.obj()) meta.set(k, v);
-    std::vector<std::pair<std::string, std::string>> entries;
-    entries.emplace_back(inner, json_text(raw, 2));
-    entries.emplace_back("results/meta.json", json_text(meta, 2));
-    entries.emplace_back("results/t.f64", f64_bytes(res.t));
-    if (options.states) entries.emplace_back("results/y.f64", f64_bytes(y));
-    if (!held.empty()) entries.emplace_back("results/held.i32", held);
-    if (!mem.empty()) entries.emplace_back("results/mem.f64", f64_bytes(mem));
-    return zip_archive(entries, options.compress);
+    std::vector<ZipSource> entries;
+    entries.push_back(zip_bytes(inner, json_text(raw, 2)));
+    entries.push_back(zip_bytes("results/meta.json", json_text(meta, 2)));
+    entries.push_back(zip_view("results/t.f64", bytes_of(res.t), res.t.size() * 8));
+    if (options.states) {
+        ZipSource y;
+        y.name = "results/y.f64";
+        for (const auto& row : res.y) y.size += row.size() * 8;
+        const auto* rows = &res.y;
+        y.each = [rows](const ZipSource::Put& put) {
+            for (const auto& row : *rows) put(bytes_of(row), row.size() * 8);
+        };
+        entries.push_back(std::move(y));
+    }
+    if (!held.empty()) entries.push_back(zip_bytes("results/held.i32", std::move(held)));
+    if (mem_size) {
+        ZipSource mem;
+        mem.name = "results/mem.f64";
+        mem.size = mem_size;
+        const auto* kept = &res.kept.mem;
+        mem.each = [kept](const ZipSource::Put& put) {
+            for (const Recorder& m : *kept) {
+                put(bytes_of(m.history.t), m.history.t.size() * 8);
+                put(bytes_of(m.history.v), m.history.v.size() * 8);
+            }
+        };
+        entries.push_back(std::move(mem));
+    }
+    return entries;
+}
+
+}  // namespace
+
+std::string dataset_archive(Results& res, const ArchiveOptions& options) {
+    return zip_archive(dataset_sources(res, options), options.compress);
+}
+
+void write_dataset_archive(Results& res, const ArchiveOptions& options, const std::string& path) {
+    write_zip(path, dataset_sources(res, options), options.compress);
 }
 
 }  // namespace kompartment

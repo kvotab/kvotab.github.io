@@ -57,4 +57,8 @@ struct SampleArchiveOptions {
 /// under `results/sample/` (`sample_archive`).
 std::string sample_archive(const ProbabilisticResults& r, const SampleArchiveOptions& options = {});
 
+/// The same archive, byte for byte, written to `path` as it is made: the series read where the
+/// sample holds them, and never laid end to end in memory.
+void write_sample_archive(const ProbabilisticResults& r, const SampleArchiveOptions& options, const std::string& path);
+
 }  // namespace kompartment

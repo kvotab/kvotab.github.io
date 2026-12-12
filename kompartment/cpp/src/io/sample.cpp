@@ -61,7 +61,24 @@ Json sample_stats(const Json& stats) {
     return out;
 }
 
-std::vector<std::pair<std::string, std::string>> sample_entries(const ProbabilisticResults& r, const Json& stamp, bool series) {
+namespace {
+
+/// The series a row to a series, one after another, read where the sample holds them.
+template <typename T>
+ZipSource rows_source(std::string name, const std::vector<std::vector<T>>& rows) {
+    ZipSource s;
+    s.name = std::move(name);
+    for (const auto& row : rows) s.size += row.size() * sizeof(T);
+    const auto* held = &rows;
+    s.each = [held](const ZipSource::Put& put) {
+        for (const auto& row : *held) put(reinterpret_cast<const char*>(row.data()), row.size() * sizeof(T));
+    };
+    return s;
+}
+
+/// The sample as an archive's entries, its series read where the sample holds them rather than
+/// laid end to end first (`sample_entries`).
+std::vector<ZipSource> sample_sources(const ProbabilisticResults& r, const Json& stamp, bool series) {
     const long long n = r.iterations;
     const std::size_t times = r.t.size();
     const std::size_t kept = r.single() ? r.values32.size() : r.values.size();
@@ -106,33 +123,48 @@ std::vector<std::pair<std::string, std::string>> sample_entries(const Probabilis
         {"stats", sample_stats(r.stats)},
     });
     if (!series) meta.set("onEngine", Json(true));
-    std::vector<std::pair<std::string, std::string>> entries;
-    entries.emplace_back(std::string(SAMPLE_DIR) + "meta.json", json_text(meta, 1));
-    entries.emplace_back(std::string(SAMPLE_DIR) + "t.f64", le_bytes(r.t));
+    std::vector<ZipSource> entries;
+    entries.push_back(zip_bytes(std::string(SAMPLE_DIR) + "meta.json", json_text(meta, 1)));
+    entries.push_back(zip_view(std::string(SAMPLE_DIR) + "t.f64", reinterpret_cast<const char*>(r.t.data()), r.t.size() * sizeof(double)));
     if (series) {
-        if (r.single()) {
-            std::vector<float> held;
-            for (const auto& m : r.values32) held.insert(held.end(), m.begin(), m.end());
-            entries.emplace_back(std::string(SAMPLE_DIR) + "series.f32", le_bytes(held));
-        } else {
-            std::vector<double> held;
-            for (const auto& m : r.values) held.insert(held.end(), m.begin(), m.end());
-            entries.emplace_back(std::string(SAMPLE_DIR) + "series.f64", le_bytes(held));
-        }
+        if (r.single()) entries.push_back(rows_source(std::string(SAMPLE_DIR) + "series.f32", r.values32));
+        else entries.push_back(rows_source(std::string(SAMPLE_DIR) + "series.f64", r.values));
     }
-    entries.emplace_back(std::string(SAMPLE_DIR) + "draws.f64", le_bytes(draws));
-    entries.emplace_back(std::string(SAMPLE_DIR) + "ran.u8", std::string(r.ran.begin(), r.ran.end()));
+    entries.push_back(zip_bytes(std::string(SAMPLE_DIR) + "draws.f64", le_bytes(draws)));
+    entries.push_back(zip_bytes(std::string(SAMPLE_DIR) + "ran.u8", std::string(r.ran.begin(), r.ran.end())));
+    return entries;
+}
+
+/// The model and the sample as an archive's entries (`sample_archive`).
+std::vector<ZipSource> sample_archive_sources(const ProbabilisticResults& r, const SampleArchiveOptions& options) {
+    const Json& raw = options.project ? *options.project : r.project->raw;
+    std::string name = options.inner ? *options.inner : slug(raw.get("name")) + ".json";
+    std::vector<ZipSource> entries;
+    entries.push_back(zip_bytes(name, json_text(raw, 2)));
+    Json stamp = options.stamp ? *options.stamp : Json(iso_utc(std::chrono::system_clock::now()));
+    for (auto& e : sample_sources(r, stamp, options.series)) entries.push_back(std::move(e));
+    return entries;
+}
+
+}  // namespace
+
+std::vector<std::pair<std::string, std::string>> sample_entries(const ProbabilisticResults& r, const Json& stamp, bool series) {
+    std::vector<std::pair<std::string, std::string>> entries;
+    for (const ZipSource& s : sample_sources(r, stamp, series)) {
+        std::string bytes;
+        bytes.reserve(static_cast<std::size_t>(s.size));
+        s.each([&](const char* data, std::size_t size) { bytes.append(data, size); });
+        entries.emplace_back(s.name, std::move(bytes));
+    }
     return entries;
 }
 
 std::string sample_archive(const ProbabilisticResults& r, const SampleArchiveOptions& options) {
-    const Json& raw = options.project ? *options.project : r.project->raw;
-    std::string name = options.inner ? *options.inner : slug(raw.get("name")) + ".json";
-    std::vector<std::pair<std::string, std::string>> entries;
-    entries.emplace_back(name, json_text(raw, 2));
-    Json stamp = options.stamp ? *options.stamp : Json(iso_utc(std::chrono::system_clock::now()));
-    for (auto& e : sample_entries(r, stamp, options.series)) entries.push_back(std::move(e));
-    return zip_archive(entries, options.compress, options.modified);
+    return zip_archive(sample_archive_sources(r, options), options.compress, options.modified);
+}
+
+void write_sample_archive(const ProbabilisticResults& r, const SampleArchiveOptions& options, const std::string& path) {
+    write_zip(path, sample_archive_sources(r, options), options.compress, options.modified);
 }
 
 }  // namespace kompartment

@@ -6724,6 +6724,31 @@ biosphere example on the Python engine, saved through the dialog, cancelled
 there and downloaded: no message between the page and its worker, the file
 read back by the page's own reader, and the run still held on the engine.
 
+**The C++ engine writes an archive as it makes it.** Every archive it writes --
+a run's after its job, the one `archive` asks for (a save put together by
+serve.py, a run brought over), a sample's, a results file of the command line
+-- goes to its file an entry at a time (`write_zip`, cpp/src/io/zip.cpp):
+`write_dataset_archive` hands it the states a time at a time and the recorders'
+histories one after another, `write_sample_archive` the series a series at a
+time, each read where the run or the sample holds it (`ZipSource`). Made whole
+first, the states were laid end to end, copied into bytes and copied again into
+the archive beside the run that holds them: on an assessment, 1.1 GB of states
+took the engine from 3.0 GB to 7.3 GB, and its allocator kept them. The bytes
+are those the archive made whole has: an entry's check sum and sizes are known
+before its header -- one stored is read once for its sum and once to be
+written, one deflated (only while the deflated total stays within what the
+page's reader inflates, so at most 256 MB) is deflated a piece at a time, which
+zlib makes the same bytes of as of it whole -- and the sum is zlib's where
+there is zlib, the same sum many times quicker. An archive that would pass 4 GB
+is refused, as `zip` refuses it here, where its offsets wrapped before; a file
+not written whole is removed. The check: test_zip.cpp, against the writer as it
+was (kept in the test) for entries handed over in pieces of a byte to a
+megabyte, deflated and stored, under and past the allowance, and a run's and a
+sample's archive written as made against the same made whole. On the
+assessment, Save → Model with results took 3.2 s where it took 6.3, and the
+engine held no more for it. The Python and Julia engines still make an archive
+whole before they write it.
+
 **Samples an engine holds.** A sample is every realisation of every kept series
 -- 2,000 realisations of `biosphere.json`'s 40 kept series over 400 times is
 256 MB -- and the page draws their bands. So a `probabilistic` job that is a

@@ -1198,7 +1198,7 @@ std::string save_results(Results& res, const std::string& path, const SaveOption
     } else if (ends(".zip")) {
         if (options.blocks || options.which || options.time_origin != 0)
             throw ArgumentError("an archive keeps the whole run: `blocks`, `outputs` and `time_origin` are for a result file or a table");
-        write_file(path, dataset_archive(res, options.archive));
+        write_dataset_archive(res, options.archive, path);
     } else if (ends(".csv")) {
         const bool more = options.project || options.model || options.index_lists || options.now.kind != Stamp::Kind::Now || options.column ||
                           options.realisations || options.sample;

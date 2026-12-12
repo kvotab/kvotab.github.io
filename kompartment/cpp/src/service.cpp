@@ -297,14 +297,14 @@ struct Service {
             extra.set("massBalance", res.mass_balance());
             extra.set("page", page_of(res));
             archive.extra = extra;
-            write_file(out_path, dataset_archive(res, archive));
+            write_dataset_archive(res, archive, out_path);
             auto held = std::make_shared<Kept>();
             held->results = std::move(res);
             std::lock_guard<std::mutex> hold(kept_mutex);
             kept[id] = held;
         } else {
             if (!extra.empty()) archive.extra = extra;
-            write_file(out_path, dataset_archive(res, archive));
+            write_dataset_archive(res, archive, out_path);
         }
     }
 
@@ -524,7 +524,7 @@ struct Service {
                 // A sample the page asked the engine to keep goes without its series.
                 SampleArchiveOptions archive;
                 archive.series = !keeping;
-                write_file(out_path, sample_archive(*prob, archive));
+                write_sample_archive(*prob, archive, out_path);
                 if (keeping) {
                     auto held = std::make_shared<Kept>();
                     held->sample = prob;
@@ -556,7 +556,7 @@ struct Service {
     // parameter.
     void sample_answer(const Json& op, const ProbabilisticResults& prob, const Json& q) {
         if (op == "archive") {
-            write_file(js_str(q.get("out")), sample_archive(prob));
+            write_sample_archive(prob, {}, js_str(q.get("out")));
             return;
         }
         write_file(js_str(q.get("out")), sample_answer_bytes(op, prob, q));
@@ -607,9 +607,11 @@ struct Service {
                         for (const auto& col : res.series_many(outs)) data += f64_bytes(col);
                     write_file(js_str(q.get("out")), data);
                 } else if (op == "archive") {
+                    // Written as it is made: the run's states go from where the run holds them to
+                    // the file, not into an archive in memory beside them first.
                     ArchiveOptions archive;
                     archive.log = run_log_of(res);
-                    write_file(js_str(q.get("out")), dataset_archive(res, archive));
+                    write_dataset_archive(res, archive, js_str(q.get("out")));
                 } else if (op == "holdings" || op == "scene-flows") {
                     // What the diagram and a scene's arrows read of the run, worked out here where the run
                     // is held: only that goes to the page, not every state of it.

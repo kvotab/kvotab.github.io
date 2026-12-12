@@ -15,6 +15,7 @@
 
 #pragma once
 
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -50,9 +51,14 @@ struct ArchiveOptions {
     Json extra;               // set over the meta, key by key
     Json log;                 // the run log as lines; null for none
     bool compress = true;
+    std::optional<Json> stamp;  // when, as the meta says it; now (`toISOString`) when none is given
 };
 
 /// A model and its run as the archive *Save with results* writes.
 std::string dataset_archive(Results& res, const ArchiveOptions& options = {});
+
+/// The same archive, byte for byte, written to `path` as it is made: the run's states read
+/// from where the run holds them, a time at a time, and never laid end to end in memory.
+void write_dataset_archive(Results& res, const ArchiveOptions& options, const std::string& path);
 
 }  // namespace kompartment
