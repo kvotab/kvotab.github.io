@@ -54,8 +54,12 @@ reads a file somebody opened.
 
 A run the page asks to be kept (`"keep": true`) comes back without its states:
 the engine holds it, and the page asks for the series it shows as it shows them
-(`/engine/runs/<id>/series`), and for the whole run only to save it, keep it
-beside or work an edit out over it (`/engine/runs/<id>/archive`). A probabilistic
+(`/engine/runs/<id>/series`), and for the whole run only to keep it beside or
+work an edit out over it where the engine cannot (`/engine/runs/<id>/archive`).
+A run saved with its results is put together here, from what the page sends --
+the model, the data file it carries, its account of the run and a sample -- and
+the engine's archive of the run, and fetched once by the ticket it is kept under
+(`/engine/runs/<id>/save`, then `/engine/saves/<ticket>`). A probabilistic
 run kept the same way comes back without its realisations: the page asks for
 its bands, for every realisation of a series, for one time across them all and
 for one realisation (`/engine/runs/<id>/bands`, `realisations`, `column` and
@@ -74,7 +78,9 @@ the size a sample may come to is drawn from this machine's memory, which
 `/engine/info` says (`memory`), rather than from what a tab may hold.
 
 The engines answer only the page this server served. Every request under
-`/engine/` carries a token the server writes into that page, and must come from
+`/engine/` carries a token the server writes into that page -- but for the
+fetch of a file put together to save, which a download makes without a header
+of its own: its ticket, good for one fetch, is the secret -- and must come from
 this machine under this server's own name: a model is code to an engine, and
 any other web page open in the same browser could otherwise send it one.
 """
@@ -87,11 +93,13 @@ import re
 import secrets
 import shutil
 import socketserver
+import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import zlib
 
 # A few types the stdlib guesses wrongly or not at all on some systems.
 EXTRA_TYPES = {
@@ -112,6 +120,11 @@ import enginesetup  # noqa: E402
 #: How large a model a page may send: the largest assessment as JSON is a few
 #: tens of megabytes.
 MOST_BODY = 512 * 1024 * 1024
+
+#: How large a save a page may send (`save_request`): the model and the data file it carries, and
+#: a sample saved with the run, which the page caps at a gigabyte (`MOST_SAMPLE_BYTES` in
+#: src/io/dataset.js).
+MOST_SAVE_BODY = MOST_BODY + 1024 * 1024 * 1024
 
 #: A job nobody has asked about for this long, from a page that has not said it is
 #: still there either (`Engines.alive`), is one whose page went without a word: it
@@ -134,6 +147,24 @@ GRACE = 2.0
 
 #: A run an engine holds for its page is let go of once nobody has asked about it for this long.
 KEPT_RUN_FOR = 7200.0
+
+#: How much deflated data the page's reader inflates in one archive (`MAX_ARCHIVE_INFLATED` in
+#: src/io/zip.js): an entry that would take a file past it is stored, as the page's own writer
+#: stores it, so that what is saved here opens there.
+INFLATE_ALLOWANCE = 256 * 1024 * 1024
+
+#: How long a file put together for the page to save waits to be fetched (`/engine/saves/<ticket>`).
+SAVE_KEPT_FOR = 600.0
+
+#: The entries of a run's archive, in the order the page writes them (`datasetEntries`).
+RUN_META = "results/meta.json"
+
+#: The fields of a run's meta, in the page's order; the page's account of the save is the
+#: first of each pair -- what the file is called inside, the model's name, when, how long the
+#: run took as the page tells it, and the run log -- and the engine's the rest.
+META_KEYS = ("format", "kind", "model", "name", "stamp", "times", "states", "outputs", "signature", "stats",
+             "timing", "recorders", "log")
+PAGE_META = ("model", "name", "stamp", "timing", "log")
 
 #: How long an engine has to answer a question about a run it holds: the whole of
 #: the largest assessment's run, written out, takes a while.
@@ -503,6 +534,8 @@ class Engines:
         self.kept = {}
         # When each page last said it was there (`alive`), by client.
         self.heard = {}
+        # Files put together for a page to save, by ticket: fetched once (`take_save`).
+        self.saves = {}
         self.lock = threading.Lock()
         threading.Thread(target=self._sweep, daemon=True).start()
 
@@ -674,12 +707,36 @@ class Engines:
                 elif job.finished is not None and now - job.finished > KEPT_FOR:
                     self.forget(job)
             with self.lock:
+                stale = [k for k, s in self.saves.items() if now - s["made"] > SAVE_KEPT_FOR]
+            for k in stale:
+                self.drop_save(k)
+            with self.lock:
                 # A run kept beside lives while its page is heard from, asked about or not.
                 idle = [k for k, r in self.kept.items()
                         if now - max(r["seen"], heard.get(r["client"].split("#", 1)[0], 0.0) if r["slot"] == "kept" else 0.0)
                         > KEPT_RUN_FOR]
             for k in idle:
                 self.let_go(k)
+
+    def keep_save(self, path, name):
+        """A file put together for a page to save, kept for one fetch: its ticket."""
+        ticket = secrets.token_hex(16)
+        with self.lock:
+            self.saves[ticket] = {"path": path, "name": name, "made": time.time()}
+        return ticket
+
+    def take_save(self, ticket):
+        """The file a ticket is for, which the caller deletes once it is sent; None for no such ticket."""
+        with self.lock:
+            return self.saves.pop(ticket, None)
+
+    def drop_save(self, ticket):
+        s = self.take_save(ticket)
+        if s is not None:
+            try:
+                os.remove(s["path"])
+            except OSError:
+                pass
 
     def close(self):
         for e in self.engines.values():
@@ -773,8 +830,10 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def _allowed(self):
-        """From this machine, under this server's own name, with the page's token.
+    def _allowed(self, token=True):
+        """From this machine, under this server's own name, with the page's token -- but for a
+        file a page saves (`token` false), which it fetches by a download that carries no header
+        of its own: the ticket it was given is the secret, good for one fetch.
 
         The name matters as much as the token: a page elsewhere can point a
         name of its own at 127.0.0.1 and then ask as if it were this one.
@@ -785,7 +844,7 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
         origin = self.headers.get("Origin")
         if origin is not None and origin not in {f"http://{n}" for n in names}:
             return "the request came from another page"
-        if not TOKEN or not secrets.compare_digest(self.headers.get("X-Kompartment-Token", ""), TOKEN):
+        if token and (not TOKEN or not secrets.compare_digest(self.headers.get("X-Kompartment-Token", ""), TOKEN)):
             return "the request does not carry this server's token"
         return None
 
@@ -793,6 +852,14 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
         self._json(403, {"error": why})
 
     def _engine_get(self, path):
+        m = re.fullmatch(r"/engine/saves/([0-9a-f]{32})", path)
+        if m:
+            why = self._allowed(token=False)
+            if why:
+                self._refuse(why)
+                return
+            self._send_save(m.group(1))
+            return
         why = self._allowed()
         if why:
             self._refuse(why)
@@ -828,14 +895,41 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _send_save(self, ticket):
+        """A file put together for the page to save, sent as it lies on disk and then let go of."""
+        s = ENGINES.take_save(ticket)
+        if s is None:
+            self._json(404, {"error": "That file is no longer waiting to be saved: save again."})
+            return
+        try:
+            size = os.path.getsize(s["path"])
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Length", str(size))
+            name = re.sub(r'[^A-Za-z0-9._ -]', "_", s["name"] or "results.zip")
+            self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            with open(s["path"], "rb") as f:
+                shutil.copyfileobj(f, self.wfile, 1 << 20)
+        except OSError:
+            pass
+        finally:
+            try:
+                os.remove(s["path"])
+            except OSError:
+                pass
+
     def _engine_post(self, path):
         why = self._allowed()
         if why:
             self._refuse(why)
             return
         length = int(self.headers.get("Content-Length") or 0)
-        if length > MOST_BODY:
-            self._json(413, {"error": "the model is larger than this server takes"})
+        saving = re.fullmatch(r"/engine/runs/[0-9a-f]+/save", path) is not None
+        if length > (MOST_SAVE_BODY if saving else MOST_BODY):
+            self._json(413, {"error": "the file to save is larger than this server takes" if saving
+                             else "the model is larger than this server takes"})
             return
         body = self.rfile.read(length) if length else b""
         if path == "/engine/jobs":
@@ -852,6 +946,15 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
                 self._json(400, {"error": str(e)})
                 return
             self._json(202, job.status())
+            return
+        m = re.fullmatch(r"/engine/saves/([0-9a-f]{32})/forget", path)
+        if m:
+            ENGINES.drop_save(m.group(1))
+            self._json(200, {"forgotten": m.group(1)})
+            return
+        m = re.fullmatch(r"/engine/runs/([0-9a-f]+)/save", path)
+        if m:
+            self._save_run(m.group(1), body)
             return
         m = re.fullmatch(r"/engine/runs/([0-9a-f]+)/(series|forget|keep|bands|realisations|column|realisation|holdings|scene-flows|profile|account)", path)
         if m and m.group(2) in READINGS:
@@ -909,6 +1012,46 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
         ENGINES.cancel(job)
         self._json(200, job.status())
 
+
+    def _save_run(self, run_id, body):
+        """Save -> Model with results of a run an engine holds, put together here: the page's model,
+        data file, account of the run and sample, with the run's own entries from the engine's
+        archive as they lie in it. Kept for the page to fetch once: `{ticket, bytes, raw}`."""
+        try:
+            file, meta, before, after = save_request(body)
+        except ValueError as e:
+            self._json(400, {"error": str(e)})
+            return
+        asked = ENGINES.ask(run_id, "archive")
+        if asked is None:
+            self._json(404, {"error": "No engine holds that run any more: it was left unasked about for two hours, "
+                                      "or the page has had a newer one since. Run it again."})
+            return
+        reply, path = asked
+        if reply.get("event") != "done":
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+            self._json(410 if reply.get("gone") else 502,
+                       {"error": reply.get("message") or "the engine could not write the run out", "name": reply.get("name")})
+            return
+        out = os.path.join(ENGINES.folder, "save-" + secrets.token_hex(8))
+        try:
+            size, raw = assemble_save(path, out, meta, before, after)
+        except (OSError, ValueError, KeyError) as e:
+            try:
+                os.remove(out)
+            except OSError:
+                pass
+            self._json(502, {"error": f"The file could not be put together: {e}"})
+            return
+        finally:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        self._json(200, {"ticket": ENGINES.keep_save(out, file), "bytes": size, "raw": raw})
 
     def _held_answer(self, asked, kind):
         """What an engine wrote for a question about a run it holds, sent and then let go of."""
@@ -1004,6 +1147,171 @@ def reading_question(op, asked):
             if not isinstance(ref.get("index") or {}, dict):
                 raise ValueError("a shape's index is a dictionary of lists and their indices")
     return {"shapes": shapes, "nuclide": which}
+
+
+def save_request(body):
+    """A save asked of a run an engine holds, as the page sends it: the header's length (four
+    bytes, little-endian), the header as JSON -- `{file, meta, entries: [{name, size, after}]}`
+    -- and each entry's bytes after it, in the header's order. `(file, meta, before, after)`,
+    `before` and `after` lists of `(name, data)`, the data views of the body, not copies -- a
+    sample saved with the run is up to a gigabyte: the page's own entries, to go before the run's
+    (the model and the data file it carries) or after them (a sample's)."""
+    if len(body) < 4:
+        raise ValueError("ask with the save's header and its entries")
+    n = struct.unpack("<I", body[:4])[0]
+    try:
+        header = json.loads(body[4:4 + n].decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as e:
+        raise ValueError(f"the save's header is not JSON: {e}") from None
+    if not isinstance(header, dict):
+        raise ValueError("the save's header is a dictionary")
+    meta = header.get("meta")
+    if not isinstance(meta, dict) or not all(k in meta for k in PAGE_META):
+        raise ValueError("the save says what the page writes of the run: " + ", ".join(PAGE_META))
+    entries = header.get("entries")
+    if not isinstance(entries, list):
+        raise ValueError("the save's entries are a list")
+    at = 4 + n
+    view = memoryview(body)
+    before, after = [], []
+    for e in entries:
+        name, size = (e.get("name"), e.get("size")) if isinstance(e, dict) else (None, None)
+        if not isinstance(name, str) or not name or name.startswith("/") or ".." in name.split("/"):
+            raise ValueError("an entry of the save is named by a path inside the file")
+        if name == RUN_META or (name.startswith("results/") and not name.startswith("results/sample/")):
+            raise ValueError(f"'{name}' is the run's own, which comes from the engine")
+        if not isinstance(size, int) or isinstance(size, bool) or size < 0 or at + size > len(body):
+            raise ValueError(f"'{name}' is not as long as the save says")
+        (after if e.get("after") is True else before).append((name, view[at:at + size]))
+        at += size
+    if at != len(body):
+        raise ValueError("the save holds more than its entries")
+    file = header.get("file")
+    return (file if isinstance(file, str) else None), meta, before, after
+
+
+def _finite(v):
+    """What JSON can hold of a value: a number that is not finite as null, as `JSON.stringify` writes it."""
+    if isinstance(v, float) and not (v == v and abs(v) != float("inf")):
+        return None
+    if isinstance(v, dict):
+        return {k: _finite(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_finite(x) for x in v]
+    return v
+
+
+class _ZipOut:
+    """A ZIP archive written entry by entry, as the page's own writer writes one: each entry's
+    sizes known before it is written (no data descriptors), and no ZIP64 -- refused past 4 GB,
+    as the page refuses."""
+
+    def __init__(self, f, when):
+        self.f, self.at, self.central = f, 0, []
+        t = time.localtime(when)
+        self.time = (t.tm_hour << 11) | (t.tm_min << 5) | (t.tm_sec // 2)
+        self.date = (max(0, t.tm_year - 1980) << 9) | (t.tm_mon << 5) | t.tm_mday
+        self.inflated = 0     # what the deflated entries come to, inflated
+
+    def add(self, name, method, crc, csize, usize, chunks):
+        if max(csize, usize, self.at) > 0xFFFFFFFF:
+            raise ValueError(f"'{name}' would take the file past 4 GB, which a ZIP without its 64-bit "
+                             "extension cannot hold")
+        nb = name.encode("utf-8")
+        flags = 0x0800 if any(c > 0x7F for c in nb) else 0
+        offset = self.at
+        local = struct.pack("<IHHHHHIIIHH", 0x04034B50, 20, flags, method, self.time, self.date, crc, csize, usize,
+                            len(nb), 0) + nb
+        self.f.write(local)
+        self.at += len(local)
+        for c in chunks:
+            self.f.write(c)
+            self.at += len(c)
+        if method == 8:
+            self.inflated += usize
+        self.central.append((nb, flags, method, crc, csize, usize, offset))
+
+    def put(self, name, data, allowance):
+        """Bytes of the page's: deflated where that makes them smaller and keeps the file's deflated
+        data within what the page's reader inflates (`allowance`); stored otherwise."""
+        crc = zlib.crc32(data) & 0xFFFFFFFF
+        if self.inflated + len(data) <= allowance:
+            co = zlib.compressobj(6, zlib.DEFLATED, -15)
+            packed = co.compress(data) + co.flush()
+            if len(packed) < len(data):
+                self.add(name, 8, crc, len(packed), len(data), [packed])
+                return
+        self.add(name, 0, crc, len(data), len(data), [data])
+
+    def close(self):
+        start = self.at
+        for nb, flags, method, crc, csize, usize, offset in self.central:
+            rec = struct.pack("<IHHHHHHIIIHHHHHII", 0x02014B50, 20, 20, flags, method, self.time, self.date, crc, csize,
+                              usize, len(nb), 0, 0, 0, 0, 0, offset) + nb
+            self.f.write(rec)
+            self.at += len(rec)
+        if len(self.central) > 0xFFFF or start > 0xFFFFFFFF or self.at > 0xFFFFFFFF:
+            raise ValueError("the file would be past what a ZIP without its 64-bit extension can hold")
+        self.f.write(struct.pack("<IHHHHIIH", 0x06054B50, 0, 0, len(self.central), len(self.central), self.at - start,
+                                 start, 0))
+        self.at += 22
+
+
+def _stored_bytes(path, info):
+    """An entry of an archive as it lies in it -- compressed or not -- a megabyte at a time."""
+    with open(path, "rb") as f:
+        f.seek(info.header_offset)
+        local = f.read(30)
+        if len(local) < 30 or local[:4] != b"PK\x03\x04":
+            raise ValueError(f"the engine's archive has no entry where it says '{info.filename}' is")
+        n, m = struct.unpack("<HH", local[26:30])
+        f.seek(info.header_offset + 30 + n + m)
+        left = info.compress_size
+        while left > 0:
+            chunk = f.read(min(left, 1 << 20))
+            if not chunk:
+                raise ValueError(f"the engine's archive ends inside '{info.filename}'")
+            left -= len(chunk)
+            yield chunk
+
+
+def assemble_save(engine_zip, out, meta, before, after, when=None, allowance=INFLATE_ALLOWANCE):
+    """The file Save -> Model with results writes of a run an engine holds, put together from the
+    page's entries and the engine's archive of the run: the page's first -- the model, and the
+    data file it carries -- then the run's meta, the engine's with the page's account of the save
+    in place of the engine's own (`PAGE_META`), in the page's order of fields; then the run's
+    arrays as the engine wrote them, their bytes copied as they lie in its archive, compressed or
+    not; then the page's others, a sample's. What the page writes of the same run, entry for
+    entry. The file's size, and what its entries come to uncompressed."""
+    import zipfile
+    with zipfile.ZipFile(engine_zip) as src:
+        infos = src.infolist()
+        engine_meta = json.loads(src.read(RUN_META).decode("utf-8"))
+    run = [i for i in infos if i.filename.startswith("results/") and i.filename != RUN_META]
+    for i in run:
+        if i.compress_type not in (0, 8) or i.flag_bits & 0x1:
+            raise ValueError(f"'{i.filename}' is in the engine's archive in a way this server does not copy")
+    merged = {k: (meta.get(k) if k in PAGE_META else engine_meta.get(k)) for k in META_KEYS}
+    # The marks of what was held at zero are an entry of their own, not a statistic (`datasetEntries`).
+    if isinstance(merged["stats"], dict):
+        merged["stats"] = {k: v for k, v in merged["stats"].items() if k != "held"}
+    meta_bytes = json.dumps(_finite(merged), indent=2, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    raw = 0
+    with open(out, "wb") as f:
+        z = _ZipOut(f, time.time() if when is None else when)
+        # What the file is made of, as the page says it: the run's numbers and a sample's, not the model.
+        for name, data in before:
+            z.put(name, data, allowance)
+        z.put(RUN_META, meta_bytes, allowance)
+        raw += len(meta_bytes)
+        for i in run:
+            z.add(i.filename, i.compress_type, i.CRC, i.compress_size, i.file_size, _stored_bytes(engine_zip, i))
+            raw += i.file_size
+        for name, data in after:
+            z.put(name, data, allowance)
+            raw += len(data)
+        z.close()
+        return z.at, raw
 
 
 class Server(socketserver.ThreadingTCPServer):

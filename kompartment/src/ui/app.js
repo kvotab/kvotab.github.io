@@ -14736,10 +14736,26 @@ function tableMenu(ev) {
  *
  * @returns {Promise<{name: string, body: string|Uint8Array, type: string}>}
  */
+/**
+ * What a ZIP of the model holds before anything else: the model, first and at
+ * the root -- where a reader that knows nothing about results looks for it,
+ * which is what keeps a results file an ordinary model file as well -- and the
+ * data file it keeps its lists of values in, where it carries one, named as the
+ * model names it, so that the archive opens as it is wherever it goes (see
+ * ../domain/datalinks.js). Save -> Model with results writes the run after these.
+ */
+function modelEntries(model) {
+	const carried = linksOf(model).length && dataFileFits(state.dataFile, model) ? state.dataFile : null;
+	const zipped = JSON.stringify(carried ? { ...model, data_file: { ...model.data_file, path: carried.name } } : model, null, 2);
+	return [
+		{ name: `${slug(model?.name)}.json`, bytes: new TextEncoder().encode(zipped) },
+		...(carried ? [{ name: carried.name, bytes: carried.bytes }] : []),
+	];
+}
+
 export async function modelFileFor(name, model = state.raw, { extra = null, prepared = null } = {}) {
 	const text = JSON.stringify(model, null, 2);
 	const lower = name.toLowerCase();
-	const inner = `${slug(model?.name)}.json`;
 
 	// An Ecolego project: the model written in another tool's terms, with a
 	// report of what those terms have no place for. See ../io/ecoexport.js.
@@ -14756,21 +14772,7 @@ export async function modelFileFor(name, model = state.raw, { extra = null, prep
 
 	if (lower.endsWith('.zip')) {
 		const { zip } = await import('../io/zip.js');
-		// A model that keeps its lists of values in a data file carries the
-		// file in the archive, named as the model names it, so that the archive
-		// opens as it is wherever it goes. See ../domain/datalinks.js.
-		const carried = linksOf(model).length && dataFileFits(state.dataFile, model) ? state.dataFile : null;
-		const zipped = carried
-			? JSON.stringify({ ...model, data_file: { ...model.data_file, path: carried.name } }, null, 2)
-			: text;
-		// The model first and at the root, whatever else is in the archive:
-		// that is where a reader that knows nothing about results looks for it,
-		// which is what keeps a results file an ordinary model file as well.
-		const bytes = await zip([
-			{ name: inner, bytes: new TextEncoder().encode(zipped) },
-			...(carried ? [{ name: carried.name, bytes: carried.bytes }] : []),
-			...(extra ?? []),
-		]);
+		const bytes = await zip([...modelEntries(model), ...(extra ?? [])]);
 		return { name, body: bytes, type: 'application/zip' };
 	}
 	// Only a ZIP can hold two things. Asked for a run inside a `.json` or a
@@ -14830,6 +14832,8 @@ async function saveFile(as = 'json', { prepared = null, sample = false } = {}) {
 	// that asked and then failed.
 	let extra = null;
 	let withSample = null;
+	// The file serve.py put together where an engine holds the run, waiting to be written: see `saveOnEngine`.
+	let onEngine = null;
 	if (as === 'data') {
 		// The model in the archive has to be the model the run was made from,
 		// or the file is a pair of things that do not go together -- a chart of
@@ -14848,19 +14852,23 @@ async function saveFile(as = 'json', { prepared = null, sample = false } = {}) {
 			return;
 		}
 		try {
-			extra = await requestDataset(`${base}.json`);
 			// And the probabilistic run beside it, where it was asked for --
 			// and is still the run of this model, which an edit since the
 			// dialog was open would have ended.
+			let sampleParts = [];
 			if (sample) {
 				const prob = currentProb();
 				const facts = sampleSaveFacts(prob);
 				if (!facts?.ok) {
 					throw new Error(facts?.why ?? 'The probabilistic run is no longer the run of this model.');
 				}
-				extra.push(...await requestSampleEntries(prob));
+				sampleParts = await requestSampleEntries(prob);
 				withSample = facts;
 			}
+			// A run an engine holds is put together where it is held; a server
+			// from before this, and a run here, are written here.
+			onEngine = state.results?.engineRun && engines.token ? await saveOnEngine(base, name, sampleParts) : null;
+			if (!onEngine) extra = [...await requestDataset(`${base}.json`), ...sampleParts];
 		} catch (e) {
 			showError({
 				name: 'Save with results', message: e.message,
@@ -14885,11 +14893,20 @@ async function saveFile(as = 'json', { prepared = null, sample = false } = {}) {
 			// nothing is said. Anything else -- the API refused, the page is
 			// somewhere it may not ask -- falls through to the download, since
 			// the point of pressing Save is to end up with a file.
-			if (e?.name === 'AbortError') return;
+			if (e?.name === 'AbortError') {
+				if (onEngine) dropSavedOnEngine(onEngine);
+				return;
+			}
 			handle = null;
 		}
 		if (handle) {
 			try {
+				if (onEngine) {
+					await writeSavedOnEngine(onEngine, handle);
+					adoptStamps(onEngine.written);
+					flash(`Saved ${handle.name}${savedOnEngineSize(onEngine, withSample)}.${dataFileNote(handle.name)}`, 'info');
+					return;
+				}
 				// By the name it ended up with, not the one that was offered:
 				// the dialog lets the format be changed, and typing `.zip`
 				// should produce a ZIP whichever entry was highlighted.
@@ -14920,6 +14937,13 @@ async function saveFile(as = 'json', { prepared = null, sample = false } = {}) {
 			return;
 		}
 	}
+	if (onEngine) {
+		downloadSavedOnEngine(onEngine, name);
+		adoptStamps(onEngine.written);
+		flash(`Saved ${name}${savedOnEngineSize(onEngine, withSample)} to wherever this browser puts downloads — it has `
+			+ `no "save as" dialog for a page to open.${dataFileNote(name)}`, 'info');
+		return;
+	}
 	const written = modelToWrite(name);
 	const file = await modelFileFor(name, written, { extra, prepared });
 	download(file.name, file.body, file.type);
@@ -14935,6 +14959,91 @@ async function saveFile(as = 'json', { prepared = null, sample = false } = {}) {
 	flash(`Saved ${file.name}${savedSize(file.body, text, extra, withSample)} to wherever this `
 		+ `browser puts downloads — it has no "save as" dialog for a page to open.${dataFileNote(file.name)}`,
 	'info');
+}
+
+/**
+ * Save -> Model with results of a run an engine holds, put together by serve.py
+ * where the run is held: the model and the data file it carries from here, the
+ * page's account of the run -- when it was saved, how long the run took as this
+ * page tells it, the run log -- and a sample's entries where it is saved too,
+ * with the run's own entries copied from the engine's archive as they lie in
+ * it. The file then waits there for the page to write as it comes
+ * (`writeSavedOnEngine`), none of it held in this tab: on an assessment, a
+ * gigabyte not brought over and written out again. `name` is the file's, as
+ * the dialog and a download suggest it: a download takes the server's name for
+ * it over its own. `{ticket, bytes, raw, written}`, or null from a server from
+ * before this, and the run is brought over and written here.
+ */
+async function saveOnEngine(base, name, after = []) {
+	const r = state.results;
+	const written = modelToWrite(name);
+	const meta = {
+		model: `${base}.json`, name: state.raw.name ?? '', stamp: new Date().toISOString(),
+		timing: r.timing ?? null, log: runLogFor().split('\n'),
+	};
+	const res = await fetch(`/engine/runs/${r.engineRun}/save`, {
+		method: 'POST',
+		headers: { 'X-Kompartment-Token': engines.token, 'Content-Type': 'application/octet-stream' },
+		body: frameSave({ file: name, meta }, modelEntries(written), after),
+	});
+	const said = await res.json().catch(() => ({}));
+	if (!res.ok) {
+		// A server from before this has no way to ask for it.
+		if (res.status === 404 && said.error === 'there is no such job') return null;
+		throw new Error(said.error ?? `The server answered ${res.status}.`);
+	}
+	return { ...said, written };
+}
+
+/**
+ * A save asked of serve.py (`save_request`): the header's length (four bytes,
+ * little-endian), the header as JSON -- the file's name, what the page writes of
+ * the run, and each entry's name and size -- and each entry's bytes after it:
+ * the page's own before the run's (the model, the data file it carries) and
+ * after them (a sample's). A Blob of the parts, so that nothing is copied to
+ * make it.
+ */
+export function frameSave({ file, meta }, before, after = []) {
+	const entries = [...before.map((e) => ({ ...e, after: false })), ...after.map((e) => ({ ...e, after: true }))];
+	const header = new TextEncoder().encode(JSON.stringify({
+		file, meta, entries: entries.map((e) => ({ name: e.name, size: e.bytes.byteLength, after: e.after })),
+	}));
+	const length = new Uint8Array(4);
+	new DataView(length.buffer).setUint32(0, header.length, true);
+	return new Blob([length, header, ...entries.map((e) => e.bytes)]);
+}
+
+/** The file serve.py put together, written into the one chosen as it comes, and let go of there. */
+async function writeSavedOnEngine({ ticket }, handle) {
+	if (!/\.zip$/i.test(handle.name)) {
+		dropSavedOnEngine({ ticket });
+		throw new Error(`A run can only be saved inside a .zip, and '${handle.name}' is not one.`);
+	}
+	const res = await fetch(`/engine/saves/${ticket}`, { headers: { 'X-Kompartment-Token': engines.token } });
+	if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `The server answered ${res.status}.`);
+	await res.body.pipeTo(await handle.createWritable());
+}
+
+/** The file serve.py put together, downloaded as it comes by a browser with no "save as" dialog for a page. */
+function downloadSavedOnEngine({ ticket }, name) {
+	const a = el('a', { href: `/engine/saves/${ticket}`, download: name });
+	document.body.append(a);
+	a.click();
+	a.remove();
+}
+
+/** The file serve.py put together and nobody wants after all: let go of there. */
+function dropSavedOnEngine({ ticket }) {
+	fetch(`/engine/saves/${ticket}/forget`, {
+		method: 'POST', headers: { 'X-Kompartment-Token': engines.token }, keepalive: true,
+	}).catch(() => {});
+}
+
+/** How large the file serve.py put together is, and what of, as `savedSize` says it of one written here. */
+function savedOnEngineSize({ bytes, raw }, sample = null) {
+	const also = sample ? `, and ${sample.iterations.toLocaleString()} realisations` : '';
+	return ` — ${Math.round(bytes / 1024).toLocaleString()} kB, model and results${also}, from `
+		+ `${Math.round(raw / 1024).toLocaleString()} kB of numbers`;
 }
 
 /**

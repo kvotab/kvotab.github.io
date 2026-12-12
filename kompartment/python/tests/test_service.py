@@ -12,6 +12,7 @@ import json
 import os
 import re
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -736,6 +737,151 @@ class KeptBeside(unittest.TestCase):
             engines.close()
 
 
+def _js_number(rel, name):
+    """A constant of the page's, written `export const NAME = 256 * 1024 * 1024;`."""
+    expr = re.search(rf'export const {name} = ([0-9 *]+);', (APP / rel).read_text(encoding='utf-8')).group(1)
+    n = 1
+    for x in expr.split('*'):
+        n *= int(x)
+    return n
+
+
+def _save_body(meta, before=(), after=(), file='m.zip'):
+    """A save as the page asks it (`frameSave`): the header's length, the header, the entries' bytes."""
+    entries = [(n, b, False) for n, b in before] + [(n, b, True) for n, b in after]
+    header = json.dumps({'file': file, 'meta': meta,
+                         'entries': [{'name': n, 'size': len(b), 'after': a} for n, b, a in entries]}).encode()
+    return struct.pack('<I', len(header)) + header + b''.join(b for _, b, _ in entries)
+
+
+class SavedStraight(unittest.TestCase):
+    """Save -> Model with results of a run an engine holds, put together by serve.py: the page's
+    entries first, the run's meta -- the engine's, with the page's account of the save -- then the
+    run's own entries as the engine's archive holds them, bytes and compression and all, then a
+    sample's; read from what the page sends, and kept for one fetch."""
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('kompartment_serve_save', APP / 'serve.py')
+        cls.server = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.server)
+
+    META = {'model': 'm.json', 'name': 'M', 'stamp': '2026-12-12T10:00:00.000Z', 'timing': {'solveMs': 5.5},
+            'log': ['ndf', 'held: none']}
+
+    def engine_zip(self, folder):
+        """An archive as an engine writes one: its own model and meta, then the run's arrays."""
+        path = Path(folder) / 'engine.zip'
+        meta = {'format': 1, 'kind': 'ecolego-results', 'model': 'engine-name.json', 'name': 'E', 'stamp': 'then',
+                'times': 3, 'states': 2, 'outputs': 7, 'signature': 'sig', 'stats': {'steps': 12, 'held': [1]},
+                'timing': {'solveMs': 1}, 'recorders': [{'kind': 'peak', 'n': 2}], 'log': ['engine'], 'onEngine': False,
+                'page': {'outputs': []}}
+        self.arrays = {'results/t.f64': struct.pack('<3d', 0, 1, 2), 'results/y.f64': bytes(range(48)),
+                       'results/held.i32': struct.pack('<i', 1), 'results/mem.f64': struct.pack('<4d', 0, 1, 2, 3)}
+        with zipfile.ZipFile(path, 'w') as z:
+            z.writestr('engine-name.json', '{"name": "E"}', zipfile.ZIP_DEFLATED)
+            z.writestr('results/meta.json', json.dumps(meta), zipfile.ZIP_DEFLATED)
+            z.writestr('results/t.f64', self.arrays['results/t.f64'], zipfile.ZIP_DEFLATED)
+            z.writestr('results/y.f64', self.arrays['results/y.f64'], zipfile.ZIP_STORED)
+            z.writestr('results/held.i32', self.arrays['results/held.i32'], zipfile.ZIP_DEFLATED)
+            z.writestr('results/mem.f64', self.arrays['results/mem.f64'], zipfile.ZIP_STORED)
+        return path, meta
+
+    def test_the_file_is_the_pages_with_the_runs_entries_as_the_engine_wrote_them(self):
+        with tempfile.TemporaryDirectory() as d:
+            engine, emeta = self.engine_zip(d)
+            out = Path(d) / 'saved.zip'
+            before = [('m.json', b'{"name": "M"}' * 50), ('lists.csv', b'a,b\n1,2\n')]
+            after = [('results/sample/meta.json', b'{"iterations": 2}'), ('results/sample/series.f64', bytes(64))]
+            size, raw = self.server.assemble_save(engine, out, self.META, before, after, when=1_800_000_000)
+            self.assertEqual(size, out.stat().st_size)
+            with zipfile.ZipFile(out) as z, zipfile.ZipFile(engine) as e:
+                self.assertIsNone(z.testzip())
+                self.assertEqual(z.namelist(), ['m.json', 'lists.csv', 'results/meta.json', 'results/t.f64', 'results/y.f64',
+                                                 'results/held.i32', 'results/mem.f64', 'results/sample/meta.json',
+                                                 'results/sample/series.f64'])
+                for name, data in before + after:
+                    self.assertEqual(z.read(name), data, name)
+                # The run's own entries: the engine's bytes, compressed as the engine compressed them.
+                for name, data in self.arrays.items():
+                    self.assertEqual(z.read(name), data, name)
+                    self.assertEqual((z.getinfo(name).compress_type, z.getinfo(name).compress_size, z.getinfo(name).CRC),
+                                     (e.getinfo(name).compress_type, e.getinfo(name).compress_size, e.getinfo(name).CRC), name)
+                # The meta: the page's fields in the page's order, the page's account of the save, the engine's
+                # of the run, and no statistic of what was held, which has an entry of its own.
+                meta = json.loads(z.read('results/meta.json'))
+            self.assertEqual(list(meta), list(self.server.META_KEYS))
+            for k in self.server.META_KEYS:
+                want = self.META[k] if k in self.server.PAGE_META else emeta[k]
+                self.assertEqual(meta[k], {'steps': 12} if k == 'stats' else want, k)
+            meta_bytes = len(json.dumps(meta, indent=2, ensure_ascii=False).encode())
+            self.assertEqual(raw, meta_bytes + sum(len(v) for v in self.arrays.values()) + sum(len(b) for _, b in after))
+
+    def test_past_what_the_page_reader_inflates_an_entry_is_stored(self):
+        with tempfile.TemporaryDirectory() as d:
+            engine, _ = self.engine_zip(d)
+            out = Path(d) / 'saved.zip'
+            big = b'0' * 4000
+            self.server.assemble_save(engine, out, self.META, [('m.json', big)], [('results/sample/x.f64', big)],
+                                      allowance=6000)
+            with zipfile.ZipFile(out) as z:
+                self.assertEqual(z.getinfo('m.json').compress_type, zipfile.ZIP_DEFLATED)
+                self.assertEqual(z.getinfo('results/sample/x.f64').compress_type, zipfile.ZIP_STORED)
+                self.assertEqual(z.read('results/sample/x.f64'), big)
+
+    def test_a_save_is_read_as_the_page_sends_it_and_what_is_wrong_with_one_refused(self):
+        read = self.server.save_request
+        body = _save_body(self.META, [('m.json', b'{}')], [('results/sample/meta.json', b'[]')])
+        self.assertEqual(read(body), ('m.zip', self.META, [('m.json', b'{}')], [('results/sample/meta.json', b'[]')]))
+        for wrong, said in [
+            (b'', 'header'),
+            (struct.pack('<I', 3) + b'{x}', 'not JSON'),
+            (_save_body({'model': 'm.json'}), 'what the page writes of the run'),
+            (_save_body(self.META, [('results/y.f64', b'')]), "the run's own"),
+            (_save_body(self.META, [('results/meta.json', b'')]), "the run's own"),
+            (_save_body(self.META, [('../x', b'')]), 'a path inside the file'),
+            (_save_body(self.META, [('m.json', b'ab')])[:-1], 'not as long'),
+            (_save_body(self.META, [('m.json', b'ab')]) + b'!', 'more than its entries'),
+        ]:
+            with self.assertRaises(ValueError) as caught:
+                read(wrong)
+            self.assertIn(said, str(caught.exception))
+
+    def test_what_it_takes_and_writes_is_what_the_page_sends_and_reads(self):
+        # The page's reader's allowance, and a save as large as the sample the page saves with a run.
+        self.assertEqual(self.server.INFLATE_ALLOWANCE, _js_number('src/io/inflate.js', 'MAX_INFLATED'))
+        self.assertGreaterEqual(self.server.MOST_SAVE_BODY - self.server.MOST_BODY,
+                                _js_number('src/io/dataset.js', 'MOST_SAMPLE_BYTES'))
+
+    def test_a_file_put_together_is_kept_for_one_fetch_or_until_nobody_wants_it(self):
+        server = self.server
+        was = server.SWEEP_EVERY, server.SAVE_KEPT_FOR
+        server.SWEEP_EVERY, server.SAVE_KEPT_FOR = 0.05, 1.0
+        self.addCleanup(lambda: (setattr(server, 'SWEEP_EVERY', was[0]), setattr(server, 'SAVE_KEPT_FOR', was[1])))
+        with tempfile.TemporaryDirectory() as d:
+            engines = server.Engines({}, 'python', tempfile.mkdtemp(dir=d))
+            try:
+                kept = []
+                for k in range(3):
+                    p = Path(d) / f'f{k}'
+                    p.write_bytes(b'x')
+                    kept.append((engines.keep_save(str(p), 'm.zip'), p))
+                (t0, p0), (t1, p1), (t2, p2) = kept
+                self.assertEqual(len(t0), 32)
+                self.assertEqual(engines.take_save(t0)['path'], str(p0))
+                self.assertIsNone(engines.take_save(t0))
+                engines.drop_save(t1)
+                self.assertFalse(p1.exists())
+                t = time.time()
+                while p2.exists() and time.time() - t < 10:
+                    time.sleep(0.05)
+                self.assertFalse(p2.exists())
+                self.assertIsNone(engines.take_save(t2))
+            finally:
+                engines.close()
+
+
 class Watched(unittest.TestCase):
     """serve.py stops a job only when its page has gone: one nobody asks after goes on while its
     page says it is there -- a page's worker cannot ask while it works on something else --,
@@ -913,6 +1059,67 @@ class Server(unittest.TestCase):
         self.assertEqual(code, 200)
         return job, data
 
+    def test_a_run_an_engine_holds_is_saved_straight_from_it(self):
+        # Put together where the run is held, its run's entries the engine's archive's, fetched once by a
+        # download that carries no token -- and only under this server's own name.
+        ok = {'X-Kompartment-Token': self.token}
+        four = json.loads((EXAMPLES / 'four-compartment.json').read_text())
+        job, _ = self.finished(four, 'saver')
+        meta = {'model': 'four.json', 'name': four.get('name', ''), 'stamp': '2026-12-12T10:00:00.000Z', 'timing': None,
+                'log': ['line']}
+        model = json.dumps(four).encode()
+
+        def post(path, body):
+            req = urllib.request.Request(f'{self.base}{path}', data=body, headers={'Content-Type': 'application/octet-stream', **ok})
+            try:
+                with urllib.request.urlopen(req) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read())
+
+        code, said = post(f'/engine/runs/{job}/save', _save_body(meta, [('four.json', model)], file='four-results.zip'))
+        self.assertEqual(code, 200, said)
+        self.assertEqual(self.call(f'/engine/saves/{said["ticket"]}', Host=f'elsewhere.example:{self.port}')[0], 403)
+        # Under the name the page gives it, which a browser takes over the one its download link suggests.
+        with urllib.request.urlopen(f'{self.base}/engine/saves/{said["ticket"]}') as r:
+            code, data, named = r.status, r.read(), r.headers['Content-Disposition']
+        self.assertEqual((code, len(data), named), (200, said['bytes'], 'attachment; filename="four-results.zip"'))
+        self.assertEqual(self.call(f'/engine/saves/{said["ticket"]}')[0], 404)
+        code, archive = self.call(f'/engine/runs/{job}/archive', **ok)
+        self.assertEqual(code, 200)
+        with zipfile.ZipFile(io.BytesIO(data)) as z, zipfile.ZipFile(io.BytesIO(archive)) as a:
+            self.assertEqual(z.read('four.json'), model)
+            run = [n for n in a.namelist() if n.startswith('results/') and n != 'results/meta.json']
+            self.assertTrue(run and all(z.read(n) == a.read(n) for n in run), run)
+            saved, engine = json.loads(z.read('results/meta.json')), json.loads(a.read('results/meta.json'))
+        self.assertEqual((saved['model'], saved['stamp'], saved['log']), ('four.json', meta['stamp'], ['line']))
+        self.assertEqual((saved['signature'], saved['times'], saved['states']),
+                         (engine['signature'], engine['times'], engine['states']))
+        # Nobody wanted it after all; and a run no engine holds.
+        code, said = post(f'/engine/runs/{job}/save', _save_body(meta, [('four.json', model)]))
+        self.assertEqual(self.call(f'/engine/saves/{said["ticket"]}/forget', {}, **ok)[0], 200)
+        self.assertEqual(self.call(f'/engine/saves/{said["ticket"]}')[0], 404)
+        code, said = post('/engine/runs/0123456789abcdef/save', _save_body(meta, [('four.json', model)]))
+        self.assertEqual(code, 404)
+        self.assertIn('No engine holds that run', said['error'])
+        code, said = post(f'/engine/runs/{job}/save', b'nonsense')
+        self.assertEqual(code, 400)
+        # Larger than a save may be, or a model: refused before a byte of it is read, each saying which.
+        import http.client
+        for path, most, said in [(f'/engine/runs/{job}/save', 1536 * 1024 * 1024, 'the file to save'),
+                                 ('/engine/jobs', 512 * 1024 * 1024, 'the model')]:
+            c = http.client.HTTPConnection('127.0.0.1', self.port, timeout=30)
+            try:
+                c.putrequest('POST', path)
+                c.putheader('X-Kompartment-Token', self.token)
+                c.putheader('Content-Length', str(most + 1))
+                c.endheaders()
+                r = c.getresponse()
+                self.assertEqual(r.status, 413)
+                self.assertIn(said, json.loads(r.read())['error'])
+            finally:
+                c.close()
+
     @unittest.skipUnless(HAVE_APP, 'needs Node and the application')
     def test_the_page_hands_the_engine_its_work_and_gets_back_what_it_works_out_itself(self):
         # The page's own worker, sent what the page sends it -- a run, a tornado, a
@@ -933,6 +1140,10 @@ class Server(unittest.TestCase):
         self.assertEqual(got['readings'], {'fromEngine': True, 'account': True, 'holdings': True,
                                            'arrows': got['readings']['arrows'], 'flows': True})
         self.assertGreater(got['readings']['arrows'], 0)
+        # Save -> Model with results of a run its engine holds, put together by serve.py: what the page itself
+        # writes of the same run, entry for entry, and fetched once.
+        self.assertEqual(got['save'], {'asked': 200, 'again': 404, 'model': True, 'entries': True, 'arrays': True,
+                                       'meta': True})
         # A run kept beside the next ones: kept on the engine, the next run taking the page's place, and read
         # beside it by a worker holding it as the page's worker holds one -- its series the run's own.
         self.assertEqual(got['keep'], {'kept': True, 'opened': True, 'same': True})

@@ -10317,6 +10317,40 @@ test('a reading an engine sends -- what the diagram holds, a scene’s arrows --
 	]) assert(!asked(status, message), `${status} ${message}`);
 });
 
+test('a run an engine holds is saved straight from it: serve.py puts the file together and the page writes it as it comes', async () => {
+	const { readFileSync } = await import('node:fs');
+	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
+	const body = (name) => app.slice(app.indexOf(`function ${name}(`), app.indexOf('\n}\n', app.indexOf(`function ${name}(`)));
+	// What the page sends: the header's length, the header, each entry's bytes -- the page's own before the run's, a sample's after.
+	const { frameSave } = await import('../src/ui/app.js');
+	const blob = frameSave({ file: 'm.zip', meta: { model: 'm.json' } },
+		[{ name: 'm.json', bytes: new Uint8Array([1, 2]) }], [{ name: 'results/sample/x', bytes: new Uint8Array([3]) }]);
+	const bytes = new Uint8Array(await blob.arrayBuffer());
+	const n = new DataView(bytes.buffer).getUint32(0, true);
+	const header = JSON.parse(new TextDecoder().decode(bytes.subarray(4, 4 + n)));
+	assert(header.file === 'm.zip' && header.meta.model === 'm.json'
+		&& JSON.stringify(header.entries) === JSON.stringify([{ name: 'm.json', size: 2, after: false }, { name: 'results/sample/x', size: 1, after: true }]),
+	JSON.stringify(header));
+	assert(Array.from(bytes.subarray(4 + n)).join() === '1,2,3');
+	// Asked of the engine first, a sample's entries with it; a server from before this, and a run here, written here.
+	const save = body('saveFile');
+	assert(/onEngine = state\.results\?\.engineRun && engines\.token \? await saveOnEngine\(base, name, sampleParts\) : null;\s+if \(!onEngine\) extra = \[\.\.\.await requestDataset\(`\$\{base\}\.json`\), \.\.\.sampleParts\];/.test(save),
+		'a run an engine holds is brought over to be saved');
+	assert(/if \(onEngine\) \{\s+await writeSavedOnEngine\(onEngine, handle\);/.test(save) && /if \(onEngine\) \{\s+downloadSavedOnEngine\(onEngine, name\);/.test(save),
+		'the file put together is not the one written');
+	assert(/if \(res\.status === 404 && said\.error === 'there is no such job'\) return null;/.test(body('saveOnEngine')), 'an older server fails the save');
+	assert(/model: `\$\{base\}\.json`, name: state\.raw\.name \?\? '', stamp: new Date\(\)\.toISOString\(\),\s+timing: r\.timing \?\? null, log: runLogFor\(\)\.split\('\\n'\),/.test(body('saveOnEngine')),
+		'the page’s account of the run is not the one the page writes');
+	// Written as it comes, none of it held here; or downloaded from where it waits.
+	assert(/await res\.body\.pipeTo\(await handle\.createWritable\(\)\);/.test(body('writeSavedOnEngine')));
+	assert(/el\('a', \{ href: `\/engine\/saves\/\$\{ticket\}`, download: name \}\)/.test(body('downloadSavedOnEngine')));
+	// The model and its data file, as a ZIP of the model holds them, for the file put together there and here alike;
+	// under the name the dialog and a download suggest, since a download takes the server's name for it over its own.
+	assert(/const bytes = await zip\(\[\.\.\.modelEntries\(model\), \.\.\.\(extra \?\? \[\]\)\]\);/.test(app)
+		&& /async function saveOnEngine\(base, name, after = \[\]\) \{\s+const r = state\.results;\s+const written = modelToWrite\(name\);/.test(app)
+		&& /body: frameSave\(\{ file: name, meta \}, modelEntries\(written\), after\),/.test(app));
+});
+
 test('a run kept beside the next ones stays on the engine that holds it, read by a worker of its own and let go of there', async () => {
 	const { readFileSync } = await import('node:fs');
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
@@ -30910,7 +30944,8 @@ test('Save asks where the file goes, and says nothing when the answer is no', as
 	assert(/suggestedName: name/.test(save), 'the dialog opens with no name in it');
 	// Cancelling is an answer. Reporting it as a failure -- or worse, falling
 	// through and saving anyway -- makes the chooser a thing to be afraid of.
-	assert(/if \(e\?\.name === 'AbortError'\) return;/.test(save),
+	// A file serve.py put together for it is let go of there.
+	assert(/if \(e\?\.name === 'AbortError'\) \{\s+if \(onEngine\) dropSavedOnEngine\(onEngine\);\s+return;\s+\}/.test(save),
 		'cancelling is treated as a failure');
 	// Firefox and Safari have no such API and no page can conjure one, so the
 	// link-and-click download stands in rather than the button doing nothing.
@@ -31146,10 +31181,15 @@ test('a run can be solved on an engine on this machine, and comes back as a run 
 
 	// The server: this machine only, under its own name, with the page's token.
 	assert(/Server\(\("127\.0\.0\.1", port\), NoCacheHandler\)/.test(serve), 'the server listens beyond this machine');
-	const allowed = /def _allowed\(self\):([\s\S]*?)\n {4}def /.exec(serve)?.[1] ?? '';
+	const allowed = /def _allowed\(self, token=True\):([\s\S]*?)\n {4}def /.exec(serve)?.[1] ?? '';
 	assert(/self\.headers\.get\("Host"\) not in names/.test(allowed) && /origin not in/.test(allowed)
-		&& /secrets\.compare_digest\(self\.headers\.get\("X-Kompartment-Token", ""\), TOKEN\)/.test(allowed),
+		&& /if token and \(not TOKEN or not secrets\.compare_digest\(self\.headers\.get\("X-Kompartment-Token", ""\), TOKEN\)\):/.test(allowed),
 	'the engines answer a page this server did not serve');
+	// But for the fetch of a file put together to save, which a download makes without a header of its own: by a
+	// ticket good for one fetch, and still only under the server's own name.
+	assert((serve.match(/_allowed\(token=False\)/g) ?? []).length === 1
+		&& /m = re\.fullmatch\(r"\/engine\/saves\/\(\[0-9a-f\]\{32\}\)", path\)\n\s+if m:\n\s+why = self\._allowed\(token=False\)/.test(serve),
+	'a request other than a save’s fetch goes without the token');
 	assert(/"-m", "kompartment\.service"/.test(serve) && /"--threads=auto,1"/.test(serve)
 		&& /Kompartment\.serve_stdio\(\)/.test(serve), 'the engines are not started as their services');
 });

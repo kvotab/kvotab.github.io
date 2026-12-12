@@ -132,12 +132,15 @@ states. The page checks the run against the model, and asks the engine for each
 series as the chart, the table or an export shows it — so the run of a large
 assessment, whose states come to well over a hundred megabytes, is on screen as
 soon as it is solved. The chart, the table, the mass-balance audit and every
-export work on it as on a run made in the browser. What needs every state brings
-the whole run over first: **Save → Model with results**. *Where it goes*, what
+export work on it as on a run made in the browser. *Where it goes*, what
 the diagram and the grid show of the run, the arrows between a scene's shapes, a
 **Profile** part's chain, **Check the run…** and an edit worked out over the
 states are worked out by the engine, over the states it keeps, and only their
-answers come over. **Keep this run** keeps the run on the engine as well, beside
+answers come over. **Save → Model with results**, which needs every state, is
+put together by `serve.py` from the model and the run as the engine keeps it,
+and written to the file as it arrives: the same file the page writes of a run
+made in the browser, with none of the run held in the tab to write it.
+**Keep this run** keeps the run on the engine as well, beside
 the page's next runs, and the page asks it for the kept run's series as it asks
 for the run on show's. The engine keeps one run for each page, the runs it kept,
 and one for each scenario run beside the chosen one, the next run of each taking

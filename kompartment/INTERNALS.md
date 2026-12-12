@@ -4288,8 +4288,8 @@ series asked of the engine (`startBesideOnEngine`). serve.py keeps it under an
 id of its own, `<page>#kept` in slot `kept` (`keep_beside`), which no later run
 of the page replaces; asked of, the id is the engine's for the run (`of`), and
 the engine lets go of a run only once no id it is held under is left
-(`let_go`), so the run on show replaced by the next, or let go of by a save,
-stays for the run kept from it. A run kept lives while its page is heard from:
+(`let_go`), so the run on show replaced by the next, or let go of once it is
+brought over (`materialize`), stays for the run kept from it. A run kept lives while its page is heard from:
 the page says it is there every ten minutes while it keeps one
 (`KEPT_ALIVE_EVERY`, through `sayAlive`), and the sweep takes the later of the
 two (`KEPT_RUN_FOR`). A run kept let go of on the page is let go of on the
@@ -6573,8 +6573,9 @@ out there (Julia's renamed to the page's fields).
   here unawares). A refusal is posted as `columns-failed`: the page says it as
   the run's problem, keeps the run, unmarks the columns so the next drawing asks
   again, and rejects what was waiting on them (an export says *Not exported*).
-- *What needs every state* -- `dataset` (a save, and Keep this run where the
-  engine cannot keep it, see *Runs beside*), and
+- *What needs every state* -- `dataset` (a save where the server cannot put
+  the file together itself, see below, and Keep this run where the engine
+  cannot keep it, see *Runs beside*), and
   `re-evaluate` where the engine cannot work the edit out itself (see below) --
   calls `materialize`: the whole run fetched from
   `/engine/runs/<id>/archive`, restored over the same build, and the engine
@@ -6675,6 +6676,53 @@ scene in three dimensions: the chain came 0.08 s after it was asked and the
 scene's arrows 0.85 s, where with an engine that does not answer the chain the
 run was brought over first (9.6 s) and the arrows came after it; the tab held
 2.3 GB, and 5.0 GB with the run brought over.
+
+**A run an engine holds is saved where it is held.** Save → Model with results
+needs every state, and written in the page the run would come over whole -- on
+an assessment, seconds of fetching and every state copied into the worker and
+the page -- for `zip` to make the file again in the page. So `saveFile` asks
+serve.py to put the file together (`saveOnEngine`, `POST
+/engine/runs/<id>/save`) and sends what the page writes itself: the model and
+the data file it carries (`modelEntries`, which a ZIP of the model writes too),
+a sample's entries where one is saved as well, and the page's account of the
+save, the fields of the run's meta it writes (`model`, `name`, `stamp`,
+`timing`, `log`). `frameSave` frames them -- the header's length (four bytes,
+little-endian), the header as JSON, `{file, meta, entries: [{name, size,
+after}]}`, then each entry's bytes -- and serve.py reads the frame as views of
+the body, refuses one that does not add up or that names an entry the run's
+own (`save_request`), and takes a body up to `MOST_SAVE_BODY`: a model's limit
+and a gigabyte more for a sample (`MOST_SAMPLE_BYTES`). It asks the engine for
+the run's archive (`archive`, as `materialize` does) and writes the file
+(`assemble_save`) in the page's order -- the page's entries, the run's meta,
+its arrays, a sample's -- the meta the engine's in the page's order of fields
+(`META_KEYS`), with the page's account in place of the engine's and no `held`
+among the statistics, as `datasetEntries` writes it; the arrays copied as they
+lie in the engine's archive, the compressed bytes, CRC and sizes from its
+central directory and the data found past each local header. Its writer,
+`_ZipOut`, writes as `zip` does: sizes before the data, no data descriptors,
+no ZIP64 (refused past 4 GB, as the page refuses), and a page's entry deflated
+only while the file's deflated data stays within what the page's reader
+inflates (`INFLATE_ALLOWANCE`, `MAX_INFLATED`). The file waits under a ticket
+for one fetch, ten minutes at most (`SAVE_KEPT_FOR`, the sweep), and the run
+stays on the engine. With a save dialog the page pipes the fetch into the file
+chosen (`writeSavedOnEngine`), and a dialog cancelled lets the file go
+(`/engine/saves/<ticket>/forget`); without one, a link downloads it
+(`downloadSavedOnEngine`). A link carries no header, so `GET
+/engine/saves/<ticket>` asks for no token -- the ticket is the secret -- while
+its host and origin are checked as every other request's are; and the file is
+named by `Content-Disposition`, which a browser takes over the link's own name,
+so the page sends the name it suggests (`file`). A server from before this
+answers 404 *there is no such job*, and the run is brought over and written in
+the page. The check: test_service.py's `SavedStraight` -- a file put together
+from an archive made for it, the frame's refusals, the tickets, the limits
+against the page's -- and the routes on the Python engine; and
+node/worker_engine.mjs, the file put together where the run is held against
+what the page's worker writes of the same run brought over: the same entries
+in the same order, the arrays byte for byte and every field of the meta, on
+the Python engine in the suite and on C++ and Julia by hand. In a page of the
+biosphere example on the Python engine, saved through the dialog, cancelled
+there and downloaded: no message between the page and its worker, the file
+read back by the page's own reader, and the run still held on the engine.
 
 **Samples an engine holds.** A sample is every realisation of every kept series
 -- 2,000 realisations of `biosphere.json`'s 40 kept series over 400 times is
@@ -6814,8 +6862,11 @@ stateless archive a run sends -- where bringing the run here took 20.9 s and
 **Security.** The server listens on 127.0.0.1 only, and every request under
 `/engine/` must name it as it was started (`Host` -- a page elsewhere can point a
 name of its own at 127.0.0.1), come from it (`Origin`, where sent) and carry the
-token, compared in constant time. A model is code to an engine: without these,
-any page open in the same browser could post one.
+token, compared in constant time -- but for the fetch of a file put together to
+save (`/engine/saves/<ticket>`), which a download makes without a header of its
+own: its ticket, random, unguessable and good for one fetch, is the secret. A
+model is code to an engine: without these, any page open in the same browser
+could post one.
 
 **The analyses on an engine.** The page sends the engine with `tornado`, `gsa`,
 `replay`, `optimise` and `local-sensitivity` too, and the worker hands each to

@@ -65,10 +65,43 @@ const readings = async () => {
 	};
 };
 const there = await readings();
+// Save -> Model with results of the run its engine holds, put together by serve.py where it is held and fetched
+// once as a download fetches it -- set against what the page itself writes of the same run, brought over (below).
+const enc = new TextEncoder();
+const saveMeta = { model: 'model.json', name: bio.name ?? '', stamp: null, timing: done.payload.timing ?? null, log: null };
+const modelBytes = enc.encode(JSON.stringify(bio, null, 2));
+const saveHeader = enc.encode(JSON.stringify({
+	file: 'bio.zip', meta: saveMeta, entries: [{ name: 'model.json', size: modelBytes.length, after: false }],
+}));
+const saveLength = new Uint8Array(4);
+new DataView(saveLength.buffer).setUint32(0, saveHeader.length, true);
+const asked = await realFetch(new URL(`/engine/runs/${done.payload.engineRun}/save`, base), {
+	method: 'POST', headers: { 'X-Kompartment-Token': token, 'Content-Type': 'application/octet-stream' },
+	body: new Blob([saveLength, saveHeader, modelBytes]),
+});
+const saveTicket = asked.ok ? (await asked.json()).ticket : null;
+const savedFile = await realFetch(new URL(`/engine/saves/${saveTicket}`, base));
+const savedZip = savedFile.ok ? await unzip(new Uint8Array(await savedFile.arrayBuffer())) : new Map();
+const savedAgain = await realFetch(new URL(`/engine/saves/${saveTicket}`, base));
 got = await send({ type: 'dataset', id: 1, project: bio, inner: 'model.json' });
 const saved = got.find((m) => m.type === 'dataset');
 const here = await readings();
 const sameSeries = (a, b) => a.length === b.length && Array.prototype.every.call(a, (v, i) => Object.is(v, b[i]));
+{
+	const pageParts = new Map((saved?.parts ?? []).map((p) => [p.name, p.bytes]));
+	const sameBytes = (a, b) => !!a && !!b && a.length === b.length && a.every((v, i) => v === b[i]);
+	const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object'
+		? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
+	const metaOf = (bytes) => (bytes ? sorted(JSON.parse(new TextDecoder().decode(bytes))) : null);
+	out.save = {
+		asked: asked.status,
+		again: savedAgain.status,
+		model: sameBytes(savedZip.get('model.json'), modelBytes),
+		entries: pageParts.size > 0 && [...pageParts.keys()].join() === [...savedZip.keys()].filter((n) => n !== 'model.json').join(),
+		arrays: [...pageParts.keys()].filter((n) => n !== 'results/meta.json').every((n) => sameBytes(pageParts.get(n), savedZip.get(n))),
+		meta: JSON.stringify(metaOf(pageParts.get('results/meta.json'))) === JSON.stringify(metaOf(savedZip.get('results/meta.json'))),
+	};
+}
 const sameNamed = (a, b) => a.length === b.length && a.every((x, i) => x.name === b[i].name && sameSeries(x.series, b[i].series));
 // Where it goes: the same family, places and routes, every series and total to the bit.
 const sameAccount = (a, b) => !!a && !!b && a.family === b.family && a.unit === b.unit
