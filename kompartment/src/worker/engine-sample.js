@@ -211,9 +211,11 @@ export class EngineSample {
 	 * The sample as the entries of `results/sample/`, for Save → Model with
 	 * results: every realisation fetched, a batch of series at a time, into one
 	 * array in the precision the engine holds them in, and written as a sample
-	 * held here is written.
+	 * held here is written. Without the series (`series: false`) nothing is
+	 * fetched: serve.py, putting the file together, takes them from the engine.
 	 */
-	async entries({ stamp = null } = {}) {
+	async entries({ stamp = null, series = true } = {}) {
+		if (!series) return sampleEntries(this.result, { stamp, series: false });
 		const r = this.result;
 		const each = r.iterations * r.t.length;
 		const kept = [];

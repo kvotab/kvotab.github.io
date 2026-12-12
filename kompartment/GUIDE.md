@@ -139,7 +139,9 @@ states are worked out by the engine, over the states it keeps, and only their
 answers come over. **Save → Model with results**, which needs every state, is
 put together by `serve.py` from the model and the run as the engine keeps it,
 and written to the file as it arrives: the same file the page writes of a run
-made in the browser, with none of the run held in the tab to write it.
+made in the browser, with none of the run held in the tab to write it. A
+probabilistic run saved with it comes from the engine the same way, where the
+engine keeps that too: its realisations never pass through the tab.
 **Keep this run** keeps the run on the engine as well, beside
 the page's next runs, and the page asks it for the kept run's series as it asks
 for the run on show's. The engine keeps one run for each page, the runs it kept,

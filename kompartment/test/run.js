@@ -10334,7 +10334,8 @@ test('a run an engine holds is saved straight from it: serve.py puts the file to
 	assert(Array.from(bytes.subarray(4 + n)).join() === '1,2,3');
 	// Asked of the engine first, a sample's entries with it; a server from before this, and a run here, written here.
 	const save = body('saveFile');
-	assert(/onEngine = state\.results\?\.engineRun && engines\.token \? await saveOnEngine\(base, name, sampleParts\) : null;\s+if \(!onEngine\) extra = \[\.\.\.await requestDataset\(`\$\{base\}\.json`\), \.\.\.sampleParts\];/.test(save),
+	assert(/const there = !!\(state\.results\?\.engineRun && engines\.token\);/.test(save)
+		&& /onEngine = there \? await saveOnEngine\(base, name, sampleParts, sampleHeld\) : null;\s+if \(!onEngine\) \{\s+if \(sampleHeld\) \(\{ parts: sampleParts \} = await requestSampleEntries\(prob\)\);\s+extra = \[\.\.\.await requestDataset\(`\$\{base\}\.json`\), \.\.\.sampleParts\];/.test(save),
 		'a run an engine holds is brought over to be saved');
 	assert(/if \(onEngine\) \{\s+await writeSavedOnEngine\(onEngine, handle\);/.test(save) && /if \(onEngine\) \{\s+downloadSavedOnEngine\(onEngine, name\);/.test(save),
 		'the file put together is not the one written');
@@ -10347,8 +10348,55 @@ test('a run an engine holds is saved straight from it: serve.py puts the file to
 	// The model and its data file, as a ZIP of the model holds them, for the file put together there and here alike;
 	// under the name the dialog and a download suggest, since a download takes the server's name for it over its own.
 	assert(/const bytes = await zip\(\[\.\.\.modelEntries\(model\), \.\.\.\(extra \?\? \[\]\)\]\);/.test(app)
-		&& /async function saveOnEngine\(base, name, after = \[\]\) \{\s+const r = state\.results;\s+const written = modelToWrite\(name\);/.test(app)
-		&& /body: frameSave\(\{ file: name, meta \}, modelEntries\(written\), after\),/.test(app));
+		&& /async function saveOnEngine\(base, name, after = \[\], sample = null\) \{\s+const r = state\.results;\s+const written = modelToWrite\(name\);/.test(app)
+		&& /body: frameSave\(\{ file: name, meta, sample \}, modelEntries\(written\), after\),/.test(app));
+});
+
+test('a sample an engine holds is saved with the run from there: serve.py takes its series from the engine, the page gives the rest', async () => {
+	const { readFileSync } = await import('node:fs');
+	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
+	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
+	const engineSample = readFileSync(new URL('../src/worker/engine-sample.js', import.meta.url), 'utf8');
+	const serve = readFileSync(new URL('../serve.py', import.meta.url), 'utf8');
+	const body = (name) => app.slice(app.indexOf(`function ${name}(`), app.indexOf('\n}\n', app.indexOf(`function ${name}(`)));
+	// The sample's entries without its series: the same entries, the series' with no bytes and the bytes they come to.
+	const { sampleEntries } = await import('../src/io/dataset.js');
+	const result = {
+		iterations: 2, t: Float64Array.from([0, 1]), outputs: [{ label: 'A' }, { label: 'p', varied: true }],
+		values: [Float64Array.from([1, 2, 3, 4]), Float64Array.from([0.5, 0.25])], flat: Uint8Array.from([0, 1]),
+		drawnFrom: Int32Array.from([-1, 0]), plan: [{ name: 'p' }], samples: [Float64Array.from([0.5, 0.25])],
+		ran: Uint8Array.from([1, 1]), precision: 'double', stats: {},
+	};
+	const whole = sampleEntries(result, { stamp: 'S' });
+	const lean = sampleEntries({ ...result, values: [null, result.values[1]] }, { stamp: 'S', series: false });
+	assert(lean.length === whole.length && lean.every((e, i) => e.name === whole[i].name
+		&& (e.bytes ? Array.from(e.bytes).join() === Array.from(whole[i].bytes).join()
+			: e.size === whole[i].bytes.byteLength && e.name === 'results/sample/series.f64')),
+	'the sample without its series is not the sample with them');
+	// The frame: the series named and sized in the header, none of their bytes in the body; the sample it is taken from named.
+	const { frameSave } = await import('../src/ui/app.js');
+	const blob = frameSave({ file: 'm.zip', meta: { model: 'm.json' }, sample: '0a1b' }, [{ name: 'm.json', bytes: new Uint8Array([1, 2]) }], lean);
+	const bytes = new Uint8Array(await blob.arrayBuffer());
+	const n = new DataView(bytes.buffer).getUint32(0, true);
+	const header = JSON.parse(new TextDecoder().decode(bytes.subarray(4, 4 + n)));
+	const slot = header.entries.find((e) => e.name === 'results/sample/series.f64');
+	assert(header.sample === '0a1b' && JSON.stringify(slot) === JSON.stringify({ name: 'results/sample/series.f64', size: 0, after: true, fromSample: 32 })
+		&& header.entries.filter((e) => 'fromSample' in e).length === 1, JSON.stringify(header));
+	assert(bytes.length === 4 + n + 2 + lean.filter((e) => e.bytes).reduce((s, e) => s + e.bytes.byteLength, 0), 'the series are in the body');
+	// Asked of a server that says it takes a sample's series from the engine, where the run is on an engine too;
+	// written here, the series fetched after all, where it said nothing of the sort.
+	const save = body('saveFile');
+	assert(/\(\{ parts: sampleParts, engine: sampleHeld \} = await requestSampleEntries\(prob,\s+\{ series: !\(there && engines\.info\?\.saves\?\.includes\('sample'\)\) \}\)\);/.test(save),
+		'a sample is taken from the engine by a server that does not say it can');
+	assert(/worker\.postMessage\(\{ type: 'sample-entries', id: prob\.runId, stamp: new Date\(\)\.toISOString\(\), series \}\);/.test(body('requestSampleEntries'))
+		&& /if \(m\.ok\) resolve\(\{ parts: m\.parts, engine: m\.engine \?\? null \}\);/.test(body('requestSampleEntries')));
+	// The worker leaves the series out only where an engine holds the sample, and says under which id.
+	assert(/const there = msg\.series === false && held\.sample\.onEngine;/.test(worker)
+		&& /type: 'sample-entries', id: msg\.id, ok: true, parts, engine: there \? held\.sample\.handle\.job : null,\s+\}, parts\.filter\(\(e\) => e\.bytes\)\.map\(\(e\) => e\.bytes\.buffer\)\);/.test(worker));
+	assert(/async entries\(\{ stamp = null, series = true \} = \{\}\) \{\s+if \(!series\) return sampleEntries\(this\.result, \{ stamp, series: false \}\);/.test(engineSample),
+		'the sample’s realisations are fetched to be left out');
+	// The server says so, and only one that does is asked.
+	assert(/"saves": \["run", "sample"\]/.test(serve));
 });
 
 test('a run kept beside the next ones stays on the engine that holds it, read by a worker of its own and let go of there', async () => {

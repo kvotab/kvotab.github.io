@@ -328,6 +328,36 @@ if (held) {
 	const [a, b, c] = ks;
 	const saved = (await send({ type: 'sample-entries', id: 12, stamp: 'S' })).find((m) => m.type === 'sample-entries');
 	const r = D.sampleResult(D.readSample(new Map(saved.parts.map((e) => [e.name, e.bytes]))));
+	// The same sample saved with a run its engine holds, put together by serve.py: the sample's own entries
+	// from here without its series -- serve.py takes them from the engine's archive of the sample -- and the
+	// file's sample what the page writes of it, entry for entry.
+	got = await send({ type: 'run', id: 30, project: bio, engine });
+	const sampleRun = got.find((m) => m.type === 'done');
+	const lean = (await send({ type: 'sample-entries', id: 12, stamp: 'S', series: false })).find((m) => m.type === 'sample-entries');
+	const leanParts = lean?.parts ?? [];
+	const leanHeader = enc.encode(JSON.stringify({
+		file: 'm.zip', meta: saveMeta, sample: lean?.engine,
+		entries: [{ name: 'model.json', size: modelBytes.byteLength, after: false },
+			...leanParts.map((e) => (e.bytes ? { name: e.name, size: e.bytes.byteLength, after: true }
+				: { name: e.name, size: 0, after: true, fromSample: e.size }))],
+	}));
+	const leanLength = new Uint8Array(4);
+	new DataView(leanLength.buffer).setUint32(0, leanHeader.length, true);
+	const leanAsked = await realFetch(new URL(`/engine/runs/${sampleRun?.payload.engineRun}/save`, base), {
+		method: 'POST', headers: { 'X-Kompartment-Token': token },
+		body: new Blob([leanLength, leanHeader, modelBytes, ...leanParts.filter((e) => e.bytes).map((e) => e.bytes)]),
+	});
+	const leanTicket = leanAsked.ok ? (await leanAsked.json()).ticket : null;
+	const leanFile = await realFetch(new URL(`/engine/saves/${leanTicket}`, base));
+	const leanZip = leanFile.ok ? await unzip(new Uint8Array(await leanFile.arrayBuffer())) : new Map();
+	const sameBytes = (a, b) => !!a && !!b && a.byteLength === b.byteLength && a.every((v, i) => v === b[i]);
+	out.saveSample = {
+		asked: leanAsked.status,
+		lean: leanParts.filter((e) => !e.bytes).length === 1 && typeof lean?.engine === 'string',
+		entries: saved.parts.every((e) => sameBytes(leanZip.get(e.name), e.bytes)),
+		order: JSON.stringify([...leanZip.keys()].filter((n) => n.startsWith('results/sample/')))
+			=== JSON.stringify(saved.parts.map((e) => e.name)),
+	};
 	const finals = Array.from({ length: r.iterations }, (_, i) => r.values[a][(i + 1) * r.t.length - 1])
 		.filter(Number.isFinite).sort((x, y) => x - y);
 	const categories = [{ label: 'High', output: p.outputs[a].label, stat: 'final', op: '>',

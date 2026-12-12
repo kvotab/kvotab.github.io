@@ -1462,11 +1462,15 @@ let sampleWaiting = null;
  * The probabilistic run on screen as the entries of an archive's
  * `results/sample/` -- see ../io/dataset.js. The realisations are in the
  * worker that ran them, and come back copied out of the arrays it holds them
- * in, so the sample stays there to be asked about.
+ * in, so the sample stays there to be asked about. `series: false` asks for
+ * them without the series where an engine holds the sample, for serve.py to
+ * take from there (`saveOnEngine`); `engine` is then the id it is held under,
+ * and null where the sample is here and its series came with the rest.
  *
- * @returns {Promise<Array<{name: string, bytes: Uint8Array}>>}
+ * @param {{series?: boolean}} [opts]
+ * @returns {Promise<{parts: Array<{name: string, bytes: Uint8Array|null, size?: number}>, engine: string|null}>}
  */
-function requestSampleEntries(prob) {
+function requestSampleEntries(prob, { series = true } = {}) {
 	if (!worker || !prob) {
 		return Promise.reject(new Error('The probabilistic run is no longer held — the worker '
 			+ 'was stopped or replaced. Run it again and save from that.'));
@@ -1482,10 +1486,10 @@ function requestSampleEntries(prob) {
 			if (m.id !== prob.runId) return;
 			clearTimeout(timer);
 			sampleWaiting = null;
-			if (m.ok) resolve(m.parts);
+			if (m.ok) resolve({ parts: m.parts, engine: m.engine ?? null });
 			else reject(new Error(m.why ?? 'The probabilistic run could not be written out.'));
 		};
-		worker.postMessage({ type: 'sample-entries', id: prob.runId, stamp: new Date().toISOString() });
+		worker.postMessage({ type: 'sample-entries', id: prob.runId, stamp: new Date().toISOString(), series });
 	});
 }
 
@@ -14856,19 +14860,29 @@ async function saveFile(as = 'json', { prepared = null, sample = false } = {}) {
 			// and is still the run of this model, which an edit since the
 			// dialog was open would have ended.
 			let sampleParts = [];
+			// The engine holding the sample, where serve.py takes its series from there.
+			let sampleHeld = null;
+			const prob = sample ? currentProb() : null;
+			// A run an engine holds is put together where it is held, and a sample an
+			// engine holds with it by a server that says it takes one (`saves`): one
+			// from before would take a save naming a sample for one without it.
+			const there = !!(state.results?.engineRun && engines.token);
 			if (sample) {
-				const prob = currentProb();
 				const facts = sampleSaveFacts(prob);
 				if (!facts?.ok) {
 					throw new Error(facts?.why ?? 'The probabilistic run is no longer the run of this model.');
 				}
-				sampleParts = await requestSampleEntries(prob);
+				({ parts: sampleParts, engine: sampleHeld } = await requestSampleEntries(prob,
+					{ series: !(there && engines.info?.saves?.includes('sample')) }));
 				withSample = facts;
 			}
-			// A run an engine holds is put together where it is held; a server
-			// from before this, and a run here, are written here.
-			onEngine = state.results?.engineRun && engines.token ? await saveOnEngine(base, name, sampleParts) : null;
-			if (!onEngine) extra = [...await requestDataset(`${base}.json`), ...sampleParts];
+			// A server from before this, and a run here, are written here -- the
+			// sample's series with it, fetched now where serve.py was to take them.
+			onEngine = there ? await saveOnEngine(base, name, sampleParts, sampleHeld) : null;
+			if (!onEngine) {
+				if (sampleHeld) ({ parts: sampleParts } = await requestSampleEntries(prob));
+				extra = [...await requestDataset(`${base}.json`), ...sampleParts];
+			}
 		} catch (e) {
 			showError({
 				name: 'Save with results', message: e.message,
@@ -14967,14 +14981,16 @@ async function saveFile(as = 'json', { prepared = null, sample = false } = {}) {
  * page's account of the run -- when it was saved, how long the run took as this
  * page tells it, the run log -- and a sample's entries where it is saved too,
  * with the run's own entries copied from the engine's archive as they lie in
- * it. The file then waits there for the page to write as it comes
+ * it, and a sample's series from the engine's archive of the sample where an
+ * engine holds that too (`sample`, its id; its entry here has no bytes). The
+ * file then waits there for the page to write as it comes
  * (`writeSavedOnEngine`), none of it held in this tab: on an assessment, a
  * gigabyte not brought over and written out again. `name` is the file's, as
  * the dialog and a download suggest it: a download takes the server's name for
  * it over its own. `{ticket, bytes, raw, written}`, or null from a server from
  * before this, and the run is brought over and written here.
  */
-async function saveOnEngine(base, name, after = []) {
+async function saveOnEngine(base, name, after = [], sample = null) {
 	const r = state.results;
 	const written = modelToWrite(name);
 	const meta = {
@@ -14984,7 +15000,7 @@ async function saveOnEngine(base, name, after = []) {
 	const res = await fetch(`/engine/runs/${r.engineRun}/save`, {
 		method: 'POST',
 		headers: { 'X-Kompartment-Token': engines.token, 'Content-Type': 'application/octet-stream' },
-		body: frameSave({ file: name, meta }, modelEntries(written), after),
+		body: frameSave({ file: name, meta, sample }, modelEntries(written), after),
 	});
 	const said = await res.json().catch(() => ({}));
 	if (!res.ok) {
@@ -15000,17 +15016,21 @@ async function saveOnEngine(base, name, after = []) {
  * little-endian), the header as JSON -- the file's name, what the page writes of
  * the run, and each entry's name and size -- and each entry's bytes after it:
  * the page's own before the run's (the model, the data file it carries) and
- * after them (a sample's). A Blob of the parts, so that nothing is copied to
- * make it.
+ * after them (a sample's). An entry with no bytes is the sample's series, which
+ * serve.py takes from the engine holding the sample (`sample`, its id): the
+ * header says what they come to (`fromSample`), and none of them is here. A
+ * Blob of the parts, so that nothing is copied to make it.
  */
-export function frameSave({ file, meta }, before, after = []) {
+export function frameSave({ file, meta, sample = null }, before, after = []) {
 	const entries = [...before.map((e) => ({ ...e, after: false })), ...after.map((e) => ({ ...e, after: true }))];
 	const header = new TextEncoder().encode(JSON.stringify({
-		file, meta, entries: entries.map((e) => ({ name: e.name, size: e.bytes.byteLength, after: e.after })),
+		file, meta, ...(sample ? { sample } : {}),
+		entries: entries.map((e) => (e.bytes ? { name: e.name, size: e.bytes.byteLength, after: e.after }
+			: { name: e.name, size: 0, after: e.after, fromSample: e.size })),
 	}));
 	const length = new Uint8Array(4);
 	new DataView(length.buffer).setUint32(0, header.length, true);
-	return new Blob([length, header, ...entries.map((e) => e.bytes)]);
+	return new Blob([length, header, ...entries.filter((e) => e.bytes).map((e) => e.bytes)]);
 }
 
 /** The file serve.py put together, written into the one chosen as it comes, and let go of there. */

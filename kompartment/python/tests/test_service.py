@@ -746,12 +746,16 @@ def _js_number(rel, name):
     return n
 
 
-def _save_body(meta, before=(), after=(), file='m.zip'):
-    """A save as the page asks it (`frameSave`): the header's length, the header, the entries' bytes."""
-    entries = [(n, b, False) for n, b in before] + [(n, b, True) for n, b in after]
-    header = json.dumps({'file': file, 'meta': meta,
-                         'entries': [{'name': n, 'size': len(b), 'after': a} for n, b, a in entries]}).encode()
-    return struct.pack('<I', len(header)) + header + b''.join(b for _, b, _ in entries)
+def _save_body(meta, before=(), after=(), file='m.zip', sample=None):
+    """A save as the page asks it (`frameSave`): the header's length, the header, the entries' bytes. An
+    entry `(name, None, size)` of `after` is a sample's series for serve.py to take from the engine that
+    holds the sample (`sample`, its id): `fromSample`, and none of its bytes here."""
+    entries = [(e[0], e[1], False, None) for e in before] + [(e[0], e[1], True, e[2] if e[1] is None else None) for e in after]
+    header = json.dumps({'file': file, 'meta': meta, **({'sample': sample} if sample is not None else {}),
+                         'entries': [{'name': n, 'size': len(b), 'after': a} if b is not None
+                                     else {'name': n, 'size': 0, 'after': a, 'fromSample': s}
+                                     for n, b, a, s in entries]}).encode()
+    return struct.pack('<I', len(header)) + header + b''.join(b for _, b, _, _ in entries if b is not None)
 
 
 class SavedStraight(unittest.TestCase):
@@ -833,7 +837,7 @@ class SavedStraight(unittest.TestCase):
     def test_a_save_is_read_as_the_page_sends_it_and_what_is_wrong_with_one_refused(self):
         read = self.server.save_request
         body = _save_body(self.META, [('m.json', b'{}')], [('results/sample/meta.json', b'[]')])
-        self.assertEqual(read(body), ('m.zip', self.META, [('m.json', b'{}')], [('results/sample/meta.json', b'[]')]))
+        self.assertEqual(read(body), ('m.zip', self.META, [('m.json', b'{}')], [('results/sample/meta.json', b'[]')], None))
         for wrong, said in [
             (b'', 'header'),
             (struct.pack('<I', 3) + b'{x}', 'not JSON'),
@@ -843,6 +847,94 @@ class SavedStraight(unittest.TestCase):
             (_save_body(self.META, [('../x', b'')]), 'a path inside the file'),
             (_save_body(self.META, [('m.json', b'ab')])[:-1], 'not as long'),
             (_save_body(self.META, [('m.json', b'ab')]) + b'!', 'more than its entries'),
+        ]:
+            with self.assertRaises(ValueError) as caught:
+                read(wrong)
+            self.assertIn(said, str(caught.exception))
+
+    def sample_zip(self, folder, deflated):
+        """An engine's archive of a sample it holds: its own model and every entry of the sample, the
+        series -- which deflate makes smaller -- deflated or stored."""
+        path = Path(folder) / ('sample-deflated.zip' if deflated else 'sample.zip')
+        self.series = struct.pack('<16d', *[float(k % 4) for k in range(16)])
+        with zipfile.ZipFile(path, 'w') as z:
+            z.writestr('engine-name.json', '{"name": "E"}', zipfile.ZIP_DEFLATED)
+            z.writestr('results/sample/meta.json', '{"engine": true}', zipfile.ZIP_DEFLATED)
+            z.writestr('results/sample/t.f64', struct.pack('<2d', 0, 1), zipfile.ZIP_DEFLATED)
+            z.writestr('results/sample/series.f64', self.series, zipfile.ZIP_DEFLATED if deflated else zipfile.ZIP_STORED)
+            z.writestr('results/sample/draws.f64', struct.pack('<2d', 0.5, 0.25), zipfile.ZIP_STORED)
+            z.writestr('results/sample/ran.u8', b'\x01\x01', zipfile.ZIP_STORED)
+        return path
+
+    # A sample's entries as the page sends them where an engine holds the sample: its own, and the series
+    # for serve.py to take from the engine (`fromSample`), the bytes they come to.
+    PAGE_SAMPLE = [('results/sample/meta.json', b'{"iterations": 2, "page": true}'),
+                   ('results/sample/t.f64', struct.pack('<2d', 0, 1)), ('results/sample/series.f64', None, 128),
+                   ('results/sample/draws.f64', struct.pack('<2d', 0.5, 0.25)), ('results/sample/ran.u8', b'\x01\x01')]
+
+    def test_a_sample_an_engine_holds_has_its_series_from_the_engines_archive_of_it(self):
+        file, meta, before, after, sample = self.server.save_request(
+            _save_body(self.META, [('m.json', b'{}')], self.PAGE_SAMPLE, sample='0a1b'))
+        self.assertEqual(sample, {'run': '0a1b', 'name': 'results/sample/series.f64', 'size': 128})
+        self.assertEqual([(n, None if d is None else bytes(d)) for n, d in after], [e[:2] for e in self.PAGE_SAMPLE])
+        with tempfile.TemporaryDirectory() as d:
+            engine, _ = self.engine_zip(d)
+            out = Path(d) / 'saved.zip'
+            for deflated in (False, True):
+                held = self.sample_zip(d, deflated)
+                size, raw = self.server.assemble_save(engine, out, self.META, before, after, sample=(held, 128))
+                self.assertEqual(size, out.stat().st_size)
+                with zipfile.ZipFile(out) as z, zipfile.ZipFile(held) as h:
+                    self.assertIsNone(z.testzip())
+                    # The page's entries in the page's order, and the series where the page would write them.
+                    self.assertEqual(z.namelist()[-5:], [e[0] for e in self.PAGE_SAMPLE])
+                    for e in self.PAGE_SAMPLE:
+                        self.assertEqual(z.read(e[0]), self.series if e[1] is None else e[1], e[0])
+                    # The series as they lie in the engine's archive, compressed or not.
+                    got, was = z.getinfo('results/sample/series.f64'), h.getinfo('results/sample/series.f64')
+                    self.assertEqual((got.compress_type, got.compress_size, got.CRC), (was.compress_type, was.compress_size, was.CRC))
+                    self.assertEqual(raw, sum(i.file_size for i in z.infolist() if i.filename.startswith('results/')))
+            # Deflated by the engine, but past what the page's reader inflates of this file with the run's: stored,
+            # as the page's own writer stores it.
+            held = self.sample_zip(d, True)
+            self.server.assemble_save(engine, out, self.META, before, after, sample=(held, 128), allowance=150)
+            with zipfile.ZipFile(out) as z:
+                self.assertIsNone(z.testzip())
+                self.assertEqual(z.getinfo('results/sample/series.f64').compress_type, zipfile.ZIP_STORED)
+                self.assertEqual(z.read('results/sample/series.f64'), self.series)
+            # Not the sample the page has; and one whose deflated series are damaged, found as they are inflated.
+            with self.assertRaises(ValueError) as caught:
+                self.server.assemble_save(engine, out, self.META, before, after, sample=(held, 120))
+            self.assertIn('is not the one the page has', str(caught.exception))
+            data = bytearray(held.read_bytes())
+            with zipfile.ZipFile(held) as h:
+                info = h.getinfo('results/sample/series.f64')
+            n, m = struct.unpack('<HH', data[info.header_offset + 26:info.header_offset + 30])
+            at = info.header_offset + 30 + n + m
+            data[at:at + info.compress_size] = bytes(info.compress_size)
+            held.write_bytes(bytes(data))
+            with self.assertRaises(ValueError) as caught:
+                self.server.assemble_save(engine, out, self.META, before, after, sample=(held, 128), allowance=150)
+            self.assertIn("'results/sample/series.f64' in the engine's archive", str(caught.exception))
+
+    def test_a_save_takes_a_samples_series_from_the_sample_it_names_and_nothing_else(self):
+        read = self.server.save_request
+
+        def framed(entries, sample='0a'):
+            header = json.dumps({'meta': self.META, 'sample': sample, 'entries': entries}).encode()
+            return struct.pack('<I', len(header)) + header
+
+        series = {'name': 'results/sample/series.f64', 'size': 0, 'after': True, 'fromSample': 8}
+        for wrong, said in [
+            (_save_body(self.META, after=[('results/sample/series.f64', None, 8)]), 'cannot come from a sample'),
+            (_save_body(self.META, after=[('results/sample/meta.json', b'{}')], sample='0a'), 'takes nothing from it'),
+            (_save_body(self.META, after=[('results/sample/series.f64', None, 8)] * 2, sample='0a'), 'cannot come from a sample'),
+            (_save_body(self.META, after=[('results/sample/draws.f64', None, 8)], sample='0a'), 'cannot come from a sample'),
+            (_save_body(self.META, after=[('results/sample/series.f64', None, 8)], sample='../0a'), 'the id it is held under'),
+            (framed([{**series, 'fromSample': -1}]), 'none of its bytes here'),
+            (framed([{**series, 'fromSample': True}]), 'none of its bytes here'),
+            (framed([{**series, 'size': 8}]), 'none of its bytes here'),
+            (framed([{**series, 'after': False}]), 'none of its bytes here'),
         ]:
             with self.assertRaises(ValueError) as caught:
                 read(wrong)
@@ -1120,6 +1212,58 @@ class Server(unittest.TestCase):
             finally:
                 c.close()
 
+    def test_a_sample_an_engine_holds_is_saved_with_the_run_from_where_it_is_held(self):
+        # The server says it takes a sample's series from the engine that holds it, and it does: the series in
+        # the file are those of the engine's own archive of the sample, the page's other entries as it sent them.
+        ok = {'X-Kompartment-Token': self.token}
+        self.assertEqual(json.loads(self.call('/engine/info', **ok)[1])['saves'], ['run', 'sample'])
+        four = json.loads((EXAMPLES / 'four-compartment.json').read_text())
+        bio = json.loads((EXAMPLES / 'biosphere.json').read_text())
+        run, _ = self.finished(four, 'sampler')
+        held, light = self.finished(bio, 'sampler', kind='probabilistic', iterations=4, seed=2)
+        with zipfile.ZipFile(io.BytesIO(light)) as z:
+            meta = json.loads(z.read('results/sample/meta.json'))
+            page = {n: z.read(f'results/sample/{n}') for n in ('meta.json', 't.f64', 'draws.f64', 'ran.u8')}
+        single = meta['precision'] == 'float32'
+        name = 'results/sample/series.f32' if single else 'results/sample/series.f64'
+        size = meta['kept'] * meta['iterations'] * meta['times'] * (4 if single else 8)
+
+        def saved(size, sample=held):
+            after = [(f'results/sample/{n}', page[n]) for n in ('meta.json', 't.f64')] + [(name, None, size)] \
+                + [(f'results/sample/{n}', page[n]) for n in ('draws.f64', 'ran.u8')]
+            body = _save_body({'model': 'four.json', 'name': 'F', 'stamp': 'now', 'timing': None, 'log': []},
+                              [('four.json', b'{}')], after, sample=sample)
+            req = urllib.request.Request(f'{self.base}/engine/runs/{run}/save', data=body,
+                                         headers={'Content-Type': 'application/octet-stream', **ok})
+            try:
+                with urllib.request.urlopen(req) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read())
+
+        code, said = saved(size)
+        self.assertEqual(code, 200, said)
+        with urllib.request.urlopen(f'{self.base}/engine/saves/{said["ticket"]}') as r:
+            data = r.read()
+        code, whole = self.call(f'/engine/runs/{held}/archive', **ok)
+        self.assertEqual(code, 200)
+        with zipfile.ZipFile(io.BytesIO(data)) as z, zipfile.ZipFile(io.BytesIO(whole)) as w:
+            self.assertIsNone(z.testzip())
+            self.assertEqual(z.namelist()[-5:], ['results/sample/meta.json', 'results/sample/t.f64', name,
+                                                 'results/sample/draws.f64', 'results/sample/ran.u8'])
+            self.assertEqual(len(z.read(name)), size)
+            self.assertEqual(z.read(name), w.read(name))
+            for n, b in page.items():
+                self.assertEqual(z.read(f'results/sample/{n}'), b, n)
+            self.assertEqual(said['raw'], sum(i.file_size for i in z.infolist() if i.filename.startswith('results/')))
+        # Not the sample the page has, and a sample no engine holds: refused, each saying which.
+        code, said = saved(size + 8)
+        self.assertEqual(code, 502)
+        self.assertIn('is not the one the page has', said['error'])
+        code, said = saved(size, sample='0123456789abcdef')
+        self.assertEqual(code, 404)
+        self.assertIn('No engine holds that probabilistic run', said['error'])
+
     @unittest.skipUnless(HAVE_APP, 'needs Node and the application')
     def test_the_page_hands_the_engine_its_work_and_gets_back_what_it_works_out_itself(self):
         # The page's own worker, sent what the page sends it -- a run, a tornado, a
@@ -1144,6 +1288,9 @@ class Server(unittest.TestCase):
         # writes of the same run, entry for entry, and fetched once.
         self.assertEqual(got['save'], {'asked': 200, 'again': 404, 'model': True, 'entries': True, 'arrays': True,
                                        'meta': True})
+        # A sample saved with the run where the engine holds it too: its series taken from the engine's archive of
+        # it, its other entries from the page -- what the page writes of the same sample, entry for entry.
+        self.assertEqual(got['saveSample'], {'asked': 200, 'lean': True, 'entries': True, 'order': True})
         # A run kept beside the next ones: kept on the engine, the next run taking the page's place, and read
         # beside it by a worker holding it as the page's worker holds one -- its series the run's own.
         self.assertEqual(got['keep'], {'kept': True, 'opened': True, 'same': True})

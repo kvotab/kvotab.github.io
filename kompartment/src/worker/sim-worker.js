@@ -3275,12 +3275,16 @@ self.onmessage = async (ev) => {
 			}
 			const held = lastProb;
 			try {
-				// Every buffer a new one, so they can be handed over and the
-				// sample stays to be asked about -- fetched first, where an
-				// engine holds it.
-				const parts = await held.sample.entries({ stamp: msg.stamp ?? null });
-				self.postMessage({ type: 'sample-entries', id: msg.id, ok: true, parts },
-					parts.map((e) => e.bytes.buffer));
+				// Without its series where an engine holds the sample and the
+				// page has serve.py take them from there (`series: false`): its
+				// realisations not brought here to be sent back. Otherwise every
+				// buffer a new one, so they can be handed over and the sample
+				// stays to be asked about -- fetched first, where an engine holds it.
+				const there = msg.series === false && held.sample.onEngine;
+				const parts = await held.sample.entries({ stamp: msg.stamp ?? null, ...(there ? { series: false } : {}) });
+				self.postMessage({
+					type: 'sample-entries', id: msg.id, ok: true, parts, engine: there ? held.sample.handle.job : null,
+				}, parts.filter((e) => e.bytes).map((e) => e.bytes.buffer));
 			} catch (e) {
 				if (e.gone && lastProb === held) lastProb = null;
 				self.postMessage({ type: 'sample-entries', id: msg.id, ok: false, why: e.gone ? gone : e.message ?? String(e) });

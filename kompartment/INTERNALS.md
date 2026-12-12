@@ -6724,6 +6724,41 @@ biosphere example on the Python engine, saved through the dialog, cancelled
 there and downloaded: no message between the page and its worker, the file
 read back by the page's own reader, and the run still held on the engine.
 
+**A sample an engine holds is saved from there too.** Saved with the run, a
+sample's realisations came over whole -- `EngineSample.entries` fetched every
+one, a batch of series at a time -- only to be sent back to serve.py in the
+save's body. Now the page asks the worker for the sample's entries without
+the series (`requestSampleEntries(prob, { series: false })`): `sampleEntries(…,
+{ series: false })` makes the meta, the times, the draws and which
+realisations ran from what the worker holds anyway, and leaves the series'
+entry without bytes, `size` what they come to. `frameSave` writes it into the
+header as `fromSample` (the size, none of it in the body) and names the sample
+(`sample`, the id it is held under); `save_request` takes one such entry, the
+series, after the run's, and refuses anything else of the kind. serve.py asks
+the engine holding the sample for its archive too, as for the run's, and copies
+the series as they lie in it -- or, where the engine deflated them and the
+file's deflated data would then pass what the page's reader inflates, inflates
+them as they are copied and stores them, as the page's own writer would, the
+sizes and check sum checked against the archive's; a series not the size the
+page has for them is another sample, and refused. A server from before this
+would take a frame naming a sample for one without it and write the file
+without the series, so the page asks only a server that says it takes them
+(`saves` in `/engine/info`: `["run", "sample"]`) -- a server's token is new
+each time it starts, so what a page was told is what the server it talks to
+does. A sample held in the page, a run solved in the page, and a server from
+before this have the sample's entries made in the page, every realisation
+fetched where an engine holds them. The check: test_service.py's
+`SavedStraight` -- the series copied, stored past the allowance, damaged, not
+the page's size, and the frame's refusals -- and the route on the Python
+engine against the engine's own archive of the sample; and
+node/worker_engine.mjs, the file's sample against what the page's worker writes
+of the same sample, entry for entry, on the Python engine in the suite and on
+C++ and Julia by hand. In a page of the biosphere example, 2,000 realisations
+on the C++ engine saved with the run: the tab at 0.30 GB where it went to 0.96,
+serve.py at 44 MB where it held 731, no click of its own for the dialog where
+one was asked, and the two files' entries the same, their arrays to the check
+sum.
+
 **The C++ engine writes an archive as it makes it.** Every archive it writes --
 a run's after its job, the one `archive` asks for (a save put together by
 serve.py, a run brought over), a sample's, a results file of the command line

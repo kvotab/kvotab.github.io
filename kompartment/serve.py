@@ -63,7 +63,10 @@ the engine's archive of the run, and fetched once by the ticket it is kept under
 run kept the same way comes back without its realisations: the page asks for
 its bands, for every realisation of a series, for one time across them all and
 for one realisation (`/engine/runs/<id>/bands`, `realisations`, `column` and
-`realisation`), and for the whole sample only to save it. An engine holds one
+`realisation`); a save put together here takes its series from the engine's
+archive of it, and the page asks for the whole sample only to save it where
+nothing is put together here (a run solved in the page, a server from before
+this). An engine holds one
 run and one sample a page -- a scenario run beside the chosen one asks as a page
 of its own -- the page's next of each replaces it, and one let go of by the
 page, left unasked about for two hours, or held by an engine since restarted,
@@ -158,6 +161,10 @@ SAVE_KEPT_FOR = 600.0
 
 #: The entries of a run's archive, in the order the page writes them (`datasetEntries`).
 RUN_META = "results/meta.json"
+
+#: A sample's series, as many as it keeps of every realisation, double or single (`sampleEntries`):
+#: the one entry of a sample a save takes from the engine that holds it.
+SAMPLE_SERIES = ("results/sample/series.f64", "results/sample/series.f32")
 
 #: The fields of a run's meta, in the page's order; the page's account of the save is the
 #: first of each pair -- what the file is called inside, the model's name, when, how long the
@@ -542,8 +549,12 @@ class Engines:
     def info(self):
         with self.lock:
             held = len(self.kept)
+        # What Save -> Model with results takes from where an engine holds it (`save_request`): a run,
+        # and a sample saved with it. A page asks for the sample's series from here only where this says
+        # so: a server from before would take a save naming a sample for one without it, and write the
+        # file without the series.
         return {"default": self.default, "explicit": self.explicit, "held": held, "memory": MEMORY,
-                "engines": {n: e.info() for n, e in self.engines.items()}}
+                "saves": ["run", "sample"], "engines": {n: e.info() for n, e in self.engines.items()}}
 
     def submit(self, kind, engine, client, model, options):
         if engine not in self.engines:
@@ -1016,29 +1027,43 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
     def _save_run(self, run_id, body):
         """Save -> Model with results of a run an engine holds, put together here: the page's model,
         data file, account of the run and sample, with the run's own entries from the engine's
-        archive as they lie in it. Kept for the page to fetch once: `{ticket, bytes, raw}`."""
+        archive as they lie in it -- and a sample's series from the archive of the sample, where an
+        engine holds that too. Kept for the page to fetch once: `{ticket, bytes, raw}`."""
         try:
-            file, meta, before, after = save_request(body)
+            file, meta, before, after, sample = save_request(body)
         except ValueError as e:
             self._json(400, {"error": str(e)})
             return
-        asked = ENGINES.ask(run_id, "archive")
-        if asked is None:
-            self._json(404, {"error": "No engine holds that run any more: it was left unasked about for two hours, "
-                                      "or the page has had a newer one since. Run it again."})
-            return
-        reply, path = asked
-        if reply.get("event") != "done":
-            try:
-                os.remove(path)
-            except OSError:
-                pass
-            self._json(410 if reply.get("gone") else 502,
-                       {"error": reply.get("message") or "the engine could not write the run out", "name": reply.get("name")})
-            return
+        written = []
+
+        def let_go():
+            for p in written:
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+
+        # The run's archive, then the sample's: each written out by the engine that holds it.
+        for held, what in [(run_id, "run"), *([(sample["run"], "probabilistic run")] if sample else [])]:
+            asked = ENGINES.ask(held, "archive")
+            if asked is None:
+                let_go()
+                self._json(404, {"error": f"No engine holds that {what} any more: it was left unasked about for two "
+                                          "hours, or the page has had a newer one since. Run it again"
+                                          + (", or save without it." if what != "run" else ".")})
+                return
+            reply, path = asked
+            written.append(path)
+            if reply.get("event") != "done":
+                let_go()
+                self._json(410 if reply.get("gone") else 502,
+                           {"error": reply.get("message") or f"the engine could not write the {what} out",
+                            "name": reply.get("name")})
+                return
         out = os.path.join(ENGINES.folder, "save-" + secrets.token_hex(8))
         try:
-            size, raw = assemble_save(path, out, meta, before, after)
+            size, raw = assemble_save(written[0], out, meta, before, after,
+                                      sample=(written[1], sample["size"]) if sample else None)
         except (OSError, ValueError, KeyError) as e:
             try:
                 os.remove(out)
@@ -1047,10 +1072,7 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
             self._json(502, {"error": f"The file could not be put together: {e}"})
             return
         finally:
-            try:
-                os.remove(path)
-            except OSError:
-                pass
+            let_go()
         self._json(200, {"ticket": ENGINES.keep_save(out, file), "bytes": size, "raw": raw})
 
     def _held_answer(self, asked, kind):
@@ -1151,11 +1173,14 @@ def reading_question(op, asked):
 
 def save_request(body):
     """A save asked of a run an engine holds, as the page sends it: the header's length (four
-    bytes, little-endian), the header as JSON -- `{file, meta, entries: [{name, size, after}]}`
-    -- and each entry's bytes after it, in the header's order. `(file, meta, before, after)`,
-    `before` and `after` lists of `(name, data)`, the data views of the body, not copies -- a
-    sample saved with the run is up to a gigabyte: the page's own entries, to go before the run's
-    (the model and the data file it carries) or after them (a sample's)."""
+    bytes, little-endian), the header as JSON -- `{file, meta, sample?, entries: [{name, size,
+    after, fromSample?}]}` -- and each entry's bytes after it, in the header's order.
+    `(file, meta, before, after, sample)`, `before` and `after` lists of `(name, data)`, the data
+    views of the body, not copies -- a sample saved with the run is up to a gigabyte: the page's
+    own entries, to go before the run's (the model and the data file it carries) or after them (a
+    sample's). Where an engine holds the sample too, its series are not in the body: the entry
+    says how many bytes they are (`fromSample`), its data is None, and `sample` is `{run, name,
+    size}` -- the id the sample is held under, and what is taken from its archive; None otherwise."""
     if len(body) < 4:
         raise ValueError("ask with the save's header and its entries")
     n = struct.unpack("<I", body[:4])[0]
@@ -1171,23 +1196,41 @@ def save_request(body):
     entries = header.get("entries")
     if not isinstance(entries, list):
         raise ValueError("the save's entries are a list")
+    held = header.get("sample")
+    if held is not None and (not isinstance(held, str) or not re.fullmatch(r"[0-9a-f]+", held)):
+        raise ValueError("the sample a save takes its series from is named by the id it is held under")
+    def count(v):
+        return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+
     at = 4 + n
     view = memoryview(body)
-    before, after = [], []
+    before, after, sample = [], [], None
     for e in entries:
         name, size = (e.get("name"), e.get("size")) if isinstance(e, dict) else (None, None)
         if not isinstance(name, str) or not name or name.startswith("/") or ".." in name.split("/"):
             raise ValueError("an entry of the save is named by a path inside the file")
         if name == RUN_META or (name.startswith("results/") and not name.startswith("results/sample/")):
             raise ValueError(f"'{name}' is the run's own, which comes from the engine")
-        if not isinstance(size, int) or isinstance(size, bool) or size < 0 or at + size > len(body):
+        if "fromSample" in e:
+            # The sample's series, from the archive of the sample the engine holds: none of it here.
+            if held is None or sample is not None or name not in SAMPLE_SERIES:
+                raise ValueError(f"'{name}' cannot come from a sample: a save takes a sample's series, once, "
+                                 "from the sample it names")
+            if e.get("after") is not True or size != 0 or not count(e.get("fromSample")):
+                raise ValueError(f"'{name}' is to come from the sample, after the run's, with none of its bytes here")
+            sample = {"run": held, "name": name, "size": e["fromSample"]}
+            after.append((name, None))
+            continue
+        if not count(size) or at + size > len(body):
             raise ValueError(f"'{name}' is not as long as the save says")
         (after if e.get("after") is True else before).append((name, view[at:at + size]))
         at += size
     if at != len(body):
         raise ValueError("the save holds more than its entries")
+    if held is not None and sample is None:
+        raise ValueError("the save names a sample and takes nothing from it")
     file = header.get("file")
-    return (file if isinstance(file, str) else None), meta, before, after
+    return (file if isinstance(file, str) else None), meta, before, after, sample
 
 
 def _finite(v):
@@ -1275,22 +1318,63 @@ def _stored_bytes(path, info):
             yield chunk
 
 
-def assemble_save(engine_zip, out, meta, before, after, when=None, allowance=INFLATE_ALLOWANCE):
+def _inflated_bytes(path, info):
+    """A deflated entry of an archive, inflated a few megabytes at a time, and refused where it does
+    not inflate to the size and check sum its archive says."""
+    d = zlib.decompressobj(-15)
+    crc, n = 0, 0
+    try:
+        for chunk in _stored_bytes(path, info):
+            while chunk:
+                piece = d.decompress(chunk, 1 << 22)
+                chunk = d.unconsumed_tail
+                crc, n = zlib.crc32(piece, crc), n + len(piece)
+                yield piece
+        piece = d.flush()
+    except zlib.error as e:
+        raise ValueError(f"'{info.filename}' in the engine's archive is damaged: {e}") from None
+    crc, n = zlib.crc32(piece, crc), n + len(piece)
+    if piece:
+        yield piece
+    if not d.eof or n != info.file_size or (crc & 0xFFFFFFFF) != info.CRC:
+        raise ValueError(f"'{info.filename}' in the engine's archive does not inflate to what the archive says")
+
+
+def assemble_save(engine_zip, out, meta, before, after, when=None, allowance=INFLATE_ALLOWANCE, sample=None):
     """The file Save -> Model with results writes of a run an engine holds, put together from the
     page's entries and the engine's archive of the run: the page's first -- the model, and the
     data file it carries -- then the run's meta, the engine's with the page's account of the save
     in place of the engine's own (`PAGE_META`), in the page's order of fields; then the run's
     arrays as the engine wrote them, their bytes copied as they lie in its archive, compressed or
-    not; then the page's others, a sample's. What the page writes of the same run, entry for
-    entry. The file's size, and what its entries come to uncompressed."""
+    not; then the page's others, a sample's. Where the engine holds the sample too, its series --
+    the entry of `after` with no data -- comes from the engine's archive of it (`sample`, the
+    archive's path and the size the page has for the series), copied as it lies there; or, where
+    the engine deflated it and the file's deflated data would then pass what the page's reader
+    inflates, stored, as the page's own writer stores it. What the page writes of the same run,
+    entry for entry. The file's size, and what its entries come to uncompressed."""
     import zipfile
     with zipfile.ZipFile(engine_zip) as src:
         infos = src.infolist()
         engine_meta = json.loads(src.read(RUN_META).decode("utf-8"))
-    run = [i for i in infos if i.filename.startswith("results/") and i.filename != RUN_META]
-    for i in run:
+    def copied(i):
         if i.compress_type not in (0, 8) or i.flag_bits & 0x1:
             raise ValueError(f"'{i.filename}' is in the engine's archive in a way this server does not copy")
+        return i
+
+    run = [copied(i) for i in infos if i.filename.startswith("results/") and i.filename != RUN_META]
+    taken = {}
+    if sample is not None:
+        with zipfile.ZipFile(sample[0]) as src:
+            held = {i.filename: i for i in src.infolist()}
+        for name, data in after:
+            if data is not None:
+                continue
+            if name not in held:
+                raise ValueError(f"the engine's archive of the probabilistic run has no '{name}'")
+            if held[name].file_size != sample[1]:
+                raise ValueError(f"the probabilistic run the engine holds is not the one the page has: its series "
+                                 f"are {held[name].file_size} bytes, the page's {sample[1]}")
+            taken[name] = copied(held[name])
     merged = {k: (meta.get(k) if k in PAGE_META else engine_meta.get(k)) for k in META_KEYS}
     # The marks of what was held at zero are an entry of their own, not a statistic (`datasetEntries`).
     if isinstance(merged["stats"], dict):
@@ -1308,6 +1392,14 @@ def assemble_save(engine_zip, out, meta, before, after, when=None, allowance=INF
             z.add(i.filename, i.compress_type, i.CRC, i.compress_size, i.file_size, _stored_bytes(engine_zip, i))
             raw += i.file_size
         for name, data in after:
+            if data is None:
+                i = taken[name]
+                if i.compress_type == 8 and z.inflated + i.file_size > allowance:
+                    z.add(name, 0, i.CRC, i.file_size, i.file_size, _inflated_bytes(sample[0], i))
+                else:
+                    z.add(name, i.compress_type, i.CRC, i.compress_size, i.file_size, _stored_bytes(sample[0], i))
+                raw += i.file_size
+                continue
             z.put(name, data, allowance)
             raw += len(data)
         z.close()

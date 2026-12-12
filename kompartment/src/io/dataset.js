@@ -496,11 +496,17 @@ const plainOnly = (key, v) => (typeof v === 'function' || ArrayBuffer.isView(v) 
  * Every entry is a new buffer, so the caller may hand them over to another
  * thread without taking the run's own arrays with them.
  *
+ * `series: false` leaves the series out -- their entry has no bytes, and
+ * `size` says what they come to -- for a save that serve.py puts together
+ * where an engine holds the sample, which takes them from the engine's own
+ * archive of it (`fromSample`, see ../ui/app.js `frameSave`): a sample's
+ * realisations are not brought here to be sent back.
+ *
  * @param {object} result
- * @param {{stamp?: string}} [opts]
- * @returns {Array<{name: string, bytes: Uint8Array}>}
+ * @param {{stamp?: string, series?: boolean}} [opts]
+ * @returns {Array<{name: string, bytes: Uint8Array|null, size?: number}>}
  */
-export function sampleEntries(result, { stamp = null } = {}) {
+export function sampleEntries(result, { stamp = null, series: withSeries = true } = {}) {
 	const n = result.iterations;
 	const times = result.t.length;
 	const each = n * times;
@@ -509,8 +515,11 @@ export function sampleEntries(result, { stamp = null } = {}) {
 	for (let k = 0; k < result.values.length; k++) if (!flat[k]) kept.push(k);
 	const precision = result.precision === 'float32' ? 'float32' : 'double';
 	const Held = precision === 'float32' ? Float32Array : Float64Array;
-	const series = new Held(kept.length * each);
-	kept.forEach((k, j) => series.set(result.values[k].subarray(0, each), j * each));
+	let series = null;
+	if (withSeries) {
+		series = new Held(kept.length * each);
+		kept.forEach((k, j) => series.set(result.values[k].subarray(0, each), j * each));
+	}
 	const draws = new Float64Array(result.samples.length * n);
 	result.samples.forEach((s, k) => draws.set(s.subarray(0, n), k * n));
 	const ran = result.ran ? Uint8Array.from(result.ran) : new Uint8Array(n).fill(1);
@@ -531,7 +540,8 @@ export function sampleEntries(result, { stamp = null } = {}) {
 	return [
 		{ name: SAMPLE_META, bytes: new TextEncoder().encode(JSON.stringify(meta, plainOnly, 1)) },
 		{ name: SAMPLE_T, bytes: bytesOf(Float64Array.from(result.t)) },
-		{ name: sampleSeries(precision), bytes: bytesOf(series) },
+		series ? { name: sampleSeries(precision), bytes: bytesOf(series) }
+			: { name: sampleSeries(precision), bytes: null, size: kept.length * each * Held.BYTES_PER_ELEMENT },
 		{ name: SAMPLE_DRAWS, bytes: bytesOf(draws) },
 		{ name: SAMPLE_RAN, bytes: ran },
 	];
