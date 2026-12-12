@@ -161,10 +161,11 @@ SAMPLE_QUESTIONS = {
 }
 
 #: What a page asks of a held run besides its series: what the diagram's blocks hold and its
-#: lines carry of one nuclide (`holdings`), and what moves between a scene's shapes
-#: (`scene-flows`) -- worked out by the engine where the run is, so that a run of an
-#: assessment's size is not sent over for a picture.
-READINGS = ("holdings", "scene-flows")
+#: lines carry of one nuclide (`holdings`), what moves between a scene's shapes
+#: (`scene-flows`), and a chain read by place for a Profile part (`profile`) -- worked out by
+#: the engine where the run is, so that a run of an assessment's size is not sent over for a
+#: picture.
+READINGS = ("holdings", "scene-flows", "profile")
 
 #: The questions a page asks as it draws, which the console is not told about.
 ASKED_OFTEN = ("/series", *(f"/{q}" for q in SAMPLE_QUESTIONS), *(f"/{q}" for q in READINGS))
@@ -826,7 +827,7 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
                 return
             self._json(202, job.status())
             return
-        m = re.fullmatch(r"/engine/runs/([0-9a-f]+)/(series|forget|bands|realisations|column|realisation|holdings|scene-flows)", path)
+        m = re.fullmatch(r"/engine/runs/([0-9a-f]+)/(series|forget|bands|realisations|column|realisation|holdings|scene-flows|profile)", path)
         if m and m.group(2) in READINGS:
             try:
                 fields = reading_question(m.group(2), json.loads(body or b"{}"))
@@ -930,8 +931,9 @@ def sample_question(op, asked):
 def reading_question(op, asked):
     """The fields of a reading asked of a held run, checked: a nuclide or a family is text,
     or null for the engine's choice -- the family with the most at the start, or what is of
-    no nuclide; a scene's shapes a list, each with what it shows: blocks by name, each
-    perhaps at some of its indices. What the page and the engines read as nothing shown --
+    no nuclide; a chain is text, or null for none named; a scene's shapes a list, each with
+    what it shows: blocks by name, each perhaps at some of its indices. What the page and the
+    engines read as nothing shown --
     a shape, a list of what it shows, a block or an index that is null -- is let through as
     they read it; what none of them could read is refused."""
     if not isinstance(asked, dict):
@@ -942,6 +944,11 @@ def reading_question(op, asked):
         raise ValueError(f"'{key}' is text, or null")
     if op == "holdings":
         return {"family": which}
+    if op == "profile":
+        chain = asked.get("chain")
+        if chain is not None and not isinstance(chain, str):
+            raise ValueError("'chain' is text, or null")
+        return {"chain": chain, "nuclide": which}
     shapes = asked.get("shapes")
     if shapes is None:
         shapes = []

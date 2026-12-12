@@ -988,6 +988,20 @@ class FarfPath:
                          'rf': 1 + n['kd_f'] * aw})
         return matched_grid(first['pen_dep'], first['nm'], first['pen_dep_0'], aw, first['tw'], first['pe'], nucs)
 
+    def geometry_at(self, X: np.ndarray, o: int) -> Dict[str, Any]:
+        """The rock combination ``o`` of the path is laid out over, as a run that
+        starts from these values has it (``geometryAt``): each matrix layer's
+        thickness, in metres from the fracture inwards, ``d``, and the flow-wetted
+        surface per volume of water, ``aw``, whose inverse is the water's own depth
+        in front of the first layer. For a picture of the path, which is drawn to
+        them. Nothing of the path is changed: the layers a run holds are laid out
+        when it starts."""
+        s = self._setting(X, o * self.nnuc)
+        aw = wetted_surface(s)
+        d = (self._lay_out(X, o)['d'] if self.grid == 'matched'
+             else layer_depths(s['pen_dep'], s['nm'], aw, s['pen_dep_0']))
+        return {'d': np.array(d, dtype=float), 'aw': aw}
+
     def refresh(self, X: np.ndarray) -> None:
         """Works the rates out again for every slot whose settings moved."""
         probe = X[self.setting_idx]

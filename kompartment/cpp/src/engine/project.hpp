@@ -114,6 +114,9 @@ public:
     std::unordered_map<std::string, JArray> switched_off;
     std::vector<std::string> systems;
     std::vector<std::string> transports;
+    /// The compartments each transport was written out as, first to last, on a project whose transports
+    /// are written out (`transportElements`): what a chain by place is read along.
+    std::map<std::string, std::vector<std::string>> transport_elements;
     Json layout;
     Json shapes;
     Json derived;

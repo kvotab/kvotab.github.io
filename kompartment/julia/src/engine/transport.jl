@@ -393,18 +393,23 @@ function _expand_transports(project::Project)
     tokens = Dict{String,Any}()
     read = Dict{Any,Any}()
     ix = _transport_index(project)
+    # The compartments each chain is written out as, from its first to its last: what a picture of
+    # the chain by place is read along.
+    chains = Dict{String,Vector{String}}()
     for path in paths
-        _expand_one!(project, raw, path, known, taken, off, tokens, read, ix)
+        _expand_one!(project, raw, path, known, taken, off, tokens, read, ix, chains)
     end
     # A Project copies what it is given, so raw needs no copy of its own.
     derived = Project(raw)
+    derived.transport_elements = chains
     derived.disabled = union(Set{String}(project.disabled), derived.disabled, off)
     derived.implicitly_disabled = merge(project.implicitly_disabled, derived.implicitly_disabled)
     return derived
 end
 
 function _expand_one!(project::Project, raw::JDict, path::String, known::Set{String}, taken::Set{String},
-                      off::Set{String}, tokens, read, ix::_TransportIndex)
+                      off::Set{String}, tokens, read, ix::_TransportIndex,
+                      chains::Dict{String,Vector{String}}=Dict{String,Vector{String}}())
     parts = transport_parts(project, path, ix)
     switched_off = any(n -> parent_of(n) == path, project.disabled)
     if (isempty(parts.begins) || isempty(parts.ends)) && switched_off
@@ -524,6 +529,7 @@ function _expand_one!(project::Project, raw::JDict, path::String, known::Set{Str
     end
     elem_q(e) = qualify(path, elem_local[e])
     elements = String[elem_q(e) for e in 1:n]
+    chains[path] = elements
     copy_name = Dict{String,String}()
     for e in 1:n-1
         for x in dependent

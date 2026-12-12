@@ -53,7 +53,7 @@ end
     events = [K.parse_json(l) for l in split(String(take!(out)), '\n') if !isempty(l)]
     @test events[1]["event"] == "ready" && events[1]["engine"] == "julia"
     # The readings it answers, which serve.py asks of it and of no engine that does not say so.
-    @test events[1]["readings"] == Any["holdings", "scene-flows"]
+    @test events[1]["readings"] == Any["holdings", "scene-flows", "profile"]
     ends = Dict(e["id"] => e["event"] for e in events if get(e, "event", "") in ("done", "error", "cancelled"))
     @test ends == Dict("r1" => "done", "p1" => "done", "c1" => "cancelled", "x1" => "error")
     @test haskey(K._ds_unzip(read(joinpath(dir, "r1.zip"))), "results/meta.json")
@@ -109,6 +109,10 @@ end
              "out" => joinpath(dir, "qf.bin")))
     @test ended("qf")["event"] == "done"
     @test read(joinpath(dir, "qf.bin")) == K.scene_flows_answer(K.scene_flows(made; shapes, nuclide=K.ALL_NUCLIDES), length(made.t))
+    # A chain read by place: a name that is no chain of the run is refused, in the application's words.
+    ask(Dict("op" => "profile", "id" => "qp", "run" => "r1", "chain" => "A", "nuclide" => nothing, "out" => joinpath(dir, "qp.bin")))
+    qp = ended("qp")
+    @test (qp["event"], qp["name"], qp["message"]) == ("error", "ProfileError", "'A' is no far-field path and no transport of this run.")
     # The whole run, states and all.
     ask(Dict("op" => "archive", "id" => "q3", "run" => "r1", "out" => joinpath(dir, "q3.zip")))
     @test ended("q3")["event"] == "done"

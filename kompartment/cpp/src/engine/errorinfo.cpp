@@ -11,6 +11,7 @@
 #include "engine/localsens.hpp"
 #include "engine/lookup.hpp"
 #include "engine/probabilistic.hpp"
+#include "engine/profiles.hpp"
 #include "engine/project.hpp"
 #include "engine/transport.hpp"
 #include "engine/unitcheck.hpp"
@@ -71,6 +72,8 @@ ErrorInfo error_info(const std::exception_ptr& e) {
         return shown_as(x.kind, x.what());
     } catch (const FarfError& x) {
         return plain("FarfError", x.what());
+    } catch (const ProfileError& x) {
+        return plain("ProfileError", x.what());
     } catch (const lp::LaplacePathError& x) {
         return plain("LaplacePathError", x.what());
     } catch (const lp::JlInexactError& x) {

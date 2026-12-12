@@ -533,6 +533,9 @@ mutable struct Project
     view::Union{Nothing,JDict}
     ends_by_name::Union{Nothing,Dict{String,Any}}
     grid_cache::Any
+    # The compartments each transport was written out as, first to last, on a project whose
+    # transports are written out (`transportElements`): what a chain by place is read along.
+    transport_elements::Dict{String,Vector{String}}
     Project() = new()
 end
 
@@ -741,6 +744,7 @@ function Project(raw0::AbstractDict)
     p.derived = get(raw, "derived", nothing) isa AbstractVector ? jcopy(raw["derived"]) : Any[]
     p.view = js_truthy(get(raw, "view", nothing)) ? JDict(raw["view"]) : nothing
     p.grid_cache = nothing
+    p.transport_elements = Dict{String,Vector{String}}()
     validate!(p)
     return p
 end

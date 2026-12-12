@@ -348,7 +348,8 @@ test('a name that is no chain of the run is refused, with what is wrong: a block
 
 test('the run is read where it is held, for the page that asks: the worker’s answer hands the numbers over, and a part lets go of what it read before', () => {
 	const worker = src('../src/worker/sim-worker.js');
-	assert(/if \(msg\.type === 'profile'\) \{\s+try \{\s+if \(!last \|\| last\.id !== msg\.id\) throw new Error\('The run on show is no longer held here: run it again\.'\);\s+const held = await materialize\(last\);\s+const profile = chainProfile\(held, \{ chain: msg\.chain, nuclide: msg\.nuclide \?\? null \}\);/.test(worker),
+	// Asked of the engine that holds the run, where one does; brought over and read here where it does not answer (`readHeld`).
+	assert(/if \(msg\.type === 'profile'\) \{\s+try \{\s+if \(!last \|\| last\.id !== msg\.id\) throw new Error\('The run on show is no longer held here: run it again\.'\);\s+(?:\/\/[^\n]*\s+)*const asked = \{ chain: msg\.chain \?\? null, nuclide: msg\.nuclide \?\? null \};\s+const profile = await readHeld\(last, 'profile', asked, \(r\) => chainProfile\(r, asked\)\);/.test(worker),
 		'the worker does not read the run it holds');
 	assert(/const buffers = \[profile\.values\.buffer, \.\.\.\(profile\.depth \? \[profile\.depth\.buffer\] : \[\]\)\];\s+self\.postMessage\(\{ type: 'profile', id: msg\.id, key: msg\.key, ok: true, profile \}, buffers\);/.test(worker),
 		'the numbers are copied across');

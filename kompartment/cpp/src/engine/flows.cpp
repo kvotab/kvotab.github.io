@@ -12,13 +12,15 @@
 
 #include "engine/builder.hpp"
 #include "engine/farfield_domain.hpp"
+#include "engine/flows_detail.hpp"
 #include "engine/indexspace.hpp"
 #include "engine/project.hpp"
 #include "engine/system.hpp"
 
 namespace kompartment {
 
-namespace {
+// The helpers of the readings, those engine/flows_detail.hpp names shared with engine/profiles.cpp.
+namespace flows_detail {
 
 constexpr double NaN = std::numeric_limits<double>::quiet_NaN();
 /// Where a route ends that is not a place of the account (`OUTSIDE`).
@@ -317,7 +319,9 @@ std::string with_series(const Json& header, const std::vector<const std::vector<
     return out;
 }
 
-}  // namespace
+}  // namespace flows_detail
+
+using namespace flows_detail;
 
 Holdings held_and_carried(Results& results, const std::optional<std::string>& family) {
     System& sys = *results.system;

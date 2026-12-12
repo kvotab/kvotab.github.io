@@ -133,9 +133,9 @@ series as the chart, the table or an export shows it — so the run of a large
 assessment, whose states come to well over a hundred megabytes, is on screen as
 soon as it is solved. The chart, the table, the mass-balance audit and every
 export work on it as on a run made in the browser. What needs every state brings
-the whole run over first: **Save → Model with results**, **Keep this run**,
-*Where it goes* and a **Profile** part of an app. What the diagram and the grid
-show of the run, the arrows between a scene's shapes, **Check the run…** and an
+the whole run over first: **Save → Model with results**, **Keep this run** and
+*Where it goes*. What the diagram and the grid show of the run, the arrows
+between a scene's shapes, a **Profile** part's chain, **Check the run…** and an
 edit worked out over the states are worked out by the engine, over the states it
 keeps, and only their answers come over. The engine keeps one run for each
 page, and one for each scenario run beside the chosen one, the next run of each
@@ -8898,7 +8898,8 @@ release from a far-field path with what the path holds in all. A **Profile**
 part draws the places between — what each holds at one of the run's output
 times, against where it is along the chain. Nothing is run again for it: every
 slice of a transport and every cell of a path is among what the run worked
-out, and the part reads them from the run the page already has.
+out, and the part reads them from the run on show. A run kept by an engine on
+this machine is read by the engine, and only the chain comes to the page.
 
 **Along** is the chain, one of three things:
 

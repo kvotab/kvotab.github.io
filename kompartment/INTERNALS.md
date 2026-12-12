@@ -6577,23 +6577,34 @@ same -- and series within 1.9e-5.
 
 **Readings an engine works out.** What the diagram shows of a run -- what each
 block holds and each line carries at every output time (`heldAndCarried`, in
-sim/flows.js) -- and what moves between a scene's shapes (`sceneFlows`, in
-sim/sceneflows.js) read every state but come to a few series. Over a run an
-engine holds, the worker posts the question to `/engine/runs/<id>/holdings`
-(`{family}`) or `/engine/runs/<id>/scene-flows` (`{shapes, nuclide}`, each
-shape its `id` and the blocks it shows, `series` of `{block, index}`; serve.py
-checks their kinds first), and the engine works the answer out over its states: the Python
-package's `kompartment/engine/flows.py`, the Julia package's `engine/flows.jl`
-and the C++ engine's `engine/flows.cpp`, each the page's arithmetic step for
-step and in its order, so the numbers are the page's to the bit. The answer
-(`holdings_answer`, `scene_flows_answer`; read by `readReading` in
-`src/worker/engine-results.js`) is the header's length (four bytes,
-little-endian), the header as JSON -- `{family, families, unit, held, carried,
-times}` or `{nuclide, unit, arrows: [{from, to, lines, others}], times}` --
-zeros to the next multiple of eight bytes, then every series it names, `times`
-little-endian doubles each, in the header's order; a family's start that is
-not finite is null in the header, as `JSON.stringify` writes it. More than
-`FLOWS_MOST` numbers of arrows are refused in the page's words. An engine says
+sim/flows.js) --, what moves between a scene's shapes (`sceneFlows`, in
+sim/sceneflows.js) and a chain read by place for a Profile part
+(`chainProfile`, in sim/profiles.js) read every state but come to a few
+series. Over a run an engine holds, the worker posts the question to
+`/engine/runs/<id>/holdings` (`{family}`), `/engine/runs/<id>/scene-flows`
+(`{shapes, nuclide}`, each shape its `id` and the blocks it shows, `series` of
+`{block, index}`) or `/engine/runs/<id>/profile` (`{chain, nuclide}`; serve.py
+checks their kinds first), and the engine works the answer out over its
+states: the Python package's `kompartment/engine/flows.py` and
+`engine/profiles.py`, the Julia package's `engine/flows.jl` and
+`engine/profiles.jl` and the C++ engine's `engine/flows.cpp` and
+`engine/profiles.cpp`, each the page's arithmetic step for step and in its
+order, so the numbers are the page's to the bit -- a far-field path's depths
+too, its layers laid out again from the run's first values as `geometryAt`
+lays them, into arrays of the reading's own, the path's as they were. A
+transport is read along the compartments each engine's expansion of it
+records, as the page's does (`transport_elements`, `transportElements`). The
+answer (`holdings_answer`, `scene_flows_answer`, `profile_answer`; read by
+`readReading` in `src/worker/engine-results.js`) is the header's length (four
+bytes, little-endian), the header as JSON -- `{family, families, unit, held,
+carried, times}`, `{nuclide, unit, arrows: [{from, to, lines, others}],
+times}`, or a chain's fields with `depth` how many depths there are (null for
+none) -- zeros to the next multiple of eight bytes, then the numbers as
+little-endian doubles: every series it names, `times` each, in the header's
+order, or a chain's depths and then its values. A family's start that is not
+finite is null in the header, as `JSON.stringify` writes it. More than
+`FLOWS_MOST` numbers of arrows, or `PROFILE_MOST` of a chain, are refused in
+the page's words, and so is a name that is no chain. An engine says
 in `ready` which readings it answers (`readings`): one from before them drops a
 question it does not know and never answers, so serve.py asks an engine no
 reading it does not name and says at once that it *is not something this engine
@@ -6607,7 +6618,15 @@ examples at a few output times -- the biosphere at its top level and as a
 sub-system, the landscape's scenes, the waste packages, the far field with its
 paths, recorders, a decay chain -- with their states and what the page read
 from them: 89 series, each engine's equal to the bit from the same states
-(`test_flows`, `test/engine/flows.jl`, `test_engine_flows.py`).
+(`test_flows`, `test/engine/flows.jl`, `test_engine_flows.py`). And
+`test/fixtures/profiles.json`, which `test/profiles-fixtures.mjs` writes from
+the cases test/profiles.js asks of the page -- far-field paths on matched and
+on reference layers, with cells of their own at the outlet, of two legs, and
+one worked out semi-analytically; transports of one to five slices, asked by
+each of their names, in units of their own and of stable carbon; and every
+name that is no chain: 40 chains read, values and depths each engine's to the
+bit, and 14 refusals in the page's words (`test_profiles`,
+`test/engine/profiles.jl`, `test_engine_profiles.py`).
 
 Measured on an assessment's model of the scene trials, run on the C++ engine
 (20.7 s), its app's first page three Scene parts drawing net arrows: the arrows
@@ -6617,7 +6636,11 @@ does not answer them the worker brought the run over (8.4 s) and worked them out
 (3.7 s more), 12.9 s in all. What the diagram shows took 0.8 s a nuclide on the
 engine, as in the worker once the run is there, which would first have brought
 it over. The tab's renderer held 2.2 to 3.1 GB, and 5.7 to 5.8 GB with the run
-brought over.
+brought over. On its page of a Profile part's map of a far-field path beside a
+scene in three dimensions: the chain came 0.08 s after it was asked and the
+scene's arrows 0.85 s, where with an engine that does not answer the chain the
+run was brought over first (9.6 s) and the arrows came after it; the tab held
+2.3 GB, and 5.0 GB with the run brought over.
 
 **Samples an engine holds.** A sample is every realisation of every kept series
 -- 2,000 realisations of `biosphere.json`'s 40 kept series over 400 times is
@@ -9780,7 +9803,8 @@ were: a transport's slices are `hidden`, and a path's cells are reported only
 where it is asked to, since a 20 × 20 path over ten nuclides is 4,200 of them.
 They are all among its states, so `chainProfile` (sim/profiles.js) reads them
 out of the run where the run is held, by a message of its own to the worker
-(`profile`, answered with the numbers transferred, not copied) or in the
+(`profile`, answered with the numbers transferred, not copied) -- over a run an
+engine holds, by the engine (see *Readings an engine works out*) -- or in the
 page's thread where the results are there (`r.local`). Nothing is solved
 again, and a model is not asked to report more in order to be drawn.
 

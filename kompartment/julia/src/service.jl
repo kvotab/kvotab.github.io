@@ -72,7 +72,7 @@ function _service_ready()
                             "concurrent" => max(1, Threads.nthreads()),
                             # What it works out of a run it holds besides its series: serve.py asks an
                             # engine no reading it does not name, since one built before it would never answer.
-                            "readings" => Any["holdings", "scene-flows"])
+                            "readings" => Any["holdings", "scene-flows", "profile"])
 end
 
 function _service_error(id::String, e)
@@ -385,6 +385,11 @@ function _service_query(q::AbstractDict, kept::AbstractDict, kept_lock, say)
             which = which isa AbstractString ? String(which) : nothing
             write(string(q["out"]), op == "holdings" ? holdings_answer(held_and_carried(res; family=which), length(res.t)) :
                                     scene_flows_answer(scene_flows(res; shapes=get(q, "shapes", Any[]), nuclide=which), length(res.t)))
+        elseif op == "profile"
+            # A chain read by place, for a Profile part: worked out here too.
+            chain, which = get(q, "chain", nothing), get(q, "nuclide", nothing)
+            write(string(q["out"]), profile_answer(chain_profile(res; chain=chain isa AbstractString ? String(chain) : nothing,
+                                                                 nuclide=which isa AbstractString ? String(which) : nothing)))
         elseif op in _SERVICE_SAMPLE_QUERIES
             throw(ArgumentError("That run is not a probabilistic run: it has no realisations to ask about."))
         else
@@ -487,7 +492,7 @@ function serve_stdio(; input::IO=stdin, output::IO=stdout)
                     lock(() -> push!(cancelled, string(get(msg, "id", ""))), cancel_lock)
                 elseif op == "job"
                     put!(jobs, msg)
-                elseif op in ("series", "archive", "forget", "holdings", "scene-flows") || op in _SERVICE_SAMPLE_QUERIES
+                elseif op in ("series", "archive", "forget", "holdings", "scene-flows", "profile") || op in _SERVICE_SAMPLE_QUERIES
                     put!(queries, msg)
                 end
             end

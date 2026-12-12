@@ -231,7 +231,7 @@ int main() {
         CHECK(ready.get("version") == Json(std::string(ENGINE_VERSION)));
         CHECK(ready.get("concurrent").is_number() && ready.get("concurrent").as_double() >= 1);
         // The readings it answers, which serve.py asks of it and of no engine that does not say so.
-        CHECK(ready.get("readings") == Json::array({Json("holdings"), Json("scene-flows")}));
+        CHECK(ready.get("readings") == Json::array({Json("holdings"), Json("scene-flows"), Json("profile")}));
     }
 
     // A run, written as Save with results writes it.
@@ -367,6 +367,12 @@ int main() {
             CHECK_MSG(fs::exists(moving) && check::read_file(moving) == scene_flows_answer(scene_flows(here, scene_shapes(shapes), std::string(ALL_NUCLIDES)),
                                                                                           here.t.size()),
                       "the arrows handed over are the run's, to the bit");
+            // A chain read by place: a name that is no chain of the run is refused, in the application's words.
+            in_buffer.put(json_text(Json::object({{"op", Json("profile")}, {"id", Json("qp")}, {"run", Json("b")}, {"chain", Json("A")},
+                                                  {"nuclide", Json()}, {"out", Json((scratch / "profile.bin").string())}}), 0));
+            const auto pr = out_buffer.until_ended("qp");
+            CHECK_MSG(name_of(pr) == "ProfileError" && message_of(pr) == "'A' is no far-field path and no transport of this run.",
+                      "a name that is no chain: " + name_of(pr) + " " + message_of(pr));
         }
 
         // The whole run, when the page wants every state after all.

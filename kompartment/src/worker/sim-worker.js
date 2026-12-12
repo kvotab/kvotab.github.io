@@ -1741,7 +1741,8 @@ async function materialize(held) {
 
 /**
  * A reading of the run `held` holds -- what the diagram shows of it
- * (`holdings`) or what a scene's arrows carry (`scene-flows`) -- worked out
+ * (`holdings`), what a scene's arrows carry (`scene-flows`) or a chain read by
+ * place for a Profile part (`profile`) -- worked out
  * where the run is: by the engine that holds it, which sends only the reading
  * (`EngineResults.reading`), or by `here` over the states. A run brought here
  * whole while the engine was being asked -- the engine let go of it then -- is
@@ -2752,8 +2753,9 @@ self.onmessage = async (ev) => {
 	if (msg.type === 'profile') {
 		try {
 			if (!last || last.id !== msg.id) throw new Error('The run on show is no longer held here: run it again.');
-			const held = await materialize(last);
-			const profile = chainProfile(held, { chain: msg.chain, nuclide: msg.nuclide ?? null });
+			// Worked out where the run is held, as the holdings are.
+			const asked = { chain: msg.chain ?? null, nuclide: msg.nuclide ?? null };
+			const profile = await readHeld(last, 'profile', asked, (r) => chainProfile(r, asked));
 			// Handed over, not copied: megabytes for a path of many cells.
 			const buffers = [profile.values.buffer, ...(profile.depth ? [profile.depth.buffer] : [])];
 			self.postMessage({ type: 'profile', id: msg.id, key: msg.key, ok: true, profile }, buffers);

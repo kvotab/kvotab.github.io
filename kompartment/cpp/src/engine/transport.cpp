@@ -410,6 +410,8 @@ struct Expansion {
     TokenCache& tokens;
     ReadCache& read;
     TransportIndex& ix;
+    /// The compartments each chain is written out as, from its first to its last.
+    std::map<std::string, std::vector<std::string>>& chains;
 
     /// The blocks of a list that are none of `names`.
     Json without(const Json& list, const StringSet& names) {
@@ -565,6 +567,7 @@ void Expansion::expand_one(const std::string& path) {
     std::vector<std::string> elements;
     elements.reserve(elem_local.size());
     for (long long e = 1; e <= n; e++) elements.push_back(elem_q(e));
+    chains[path] = elements;
     std::unordered_map<std::string, std::string> copy_name;
     auto copy_key = [](const Json& block, long long e) { return js_str(block.get("qname")) + " " + std::to_string(e); };
     for (long long e = 1; e <= n - 1; e++) {
@@ -847,10 +850,13 @@ std::shared_ptr<const Project> expand_transports(const Project& project) {
         TokenCache tokens;
         ReadCache read;
         TransportIndex ix = transport_index(project);
-        Expansion expansion{project, raw, known, taken, off, tokens, read, ix};
+        // What a picture of each chain by place is read along.
+        std::map<std::string, std::vector<std::string>> chains;
+        Expansion expansion{project, raw, known, taken, off, tokens, read, ix, chains};
         for (const auto& path : paths) expansion.expand_one(path);
         // A Project copies what it is given, so raw needs no copy of its own.
         auto derived = std::make_shared<Project>(raw);
+        derived->transport_elements = std::move(chains);
         derived->disabled.insert(project.disabled.begin(), project.disabled.end());
         derived->disabled.insert(off.begin(), off.end());
         for (const auto& [name, why] : project.implicitly_disabled) derived->implicitly_disabled.emplace(name, why);

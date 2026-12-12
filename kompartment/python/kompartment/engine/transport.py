@@ -212,7 +212,11 @@ def _rewrite_calls(text: Any, system: str, target: str, fn_name: str, elements: 
 
 
 def expand_transports(project: Any) -> Any:
-    """The project with every transport written out as its chain."""
+    """The project with every transport written out as its chain. It says which
+    compartments each chain was written out as -- ``transport_elements``, a
+    transport's path to the qualified names of its compartments from the first to
+    the last (``transportElements``) -- which nothing else can tell: the ones in the
+    middle are named so as to be clear of every name the model has."""
     from .project import Project
     paths = [p for p in transport_paths(project) if p in project.systems]
     if not paths:
@@ -229,10 +233,14 @@ def expand_transports(project: Any) -> Any:
     off: Set[str] = set()
     tokens: Dict[str, Any] = {}
     read: Dict[Any, Any] = {}
+    # The compartments each chain is written out as, from its first to its last:
+    # what a picture of the chain by place is read along.
+    chains: Dict[str, List[str]] = {}
     for path in paths:
-        _expand_one(project, raw, path, known, taken, off, tokens, read)
+        _expand_one(project, raw, path, known, taken, off, tokens, read, chains)
     # A Project copies what it is given, so raw needs no copy of its own.
     derived = Project(raw)
+    derived.transport_elements = chains
     derived.disabled = set(project.disabled) | set(derived.disabled) | off
     derived.implicitly_disabled = {**project.implicitly_disabled, **derived.implicitly_disabled}
     return derived
@@ -240,7 +248,7 @@ def expand_transports(project: Any) -> Any:
 
 def _expand_one(project: Any, raw: Dict[str, Any], path: str, known: Set[str], taken: Set[str],
                 off: Set[str], tokens: Optional[Dict[str, Any]] = None,
-                read: Optional[Dict[Any, Any]] = None) -> None:
+                read: Optional[Dict[Any, Any]] = None, chains: Optional[Dict[str, List[str]]] = None) -> None:
     parts = transport_parts(project, path)
     switched_off = any(parent_of(n) == path for n in project.disabled)
     if (not parts['begins'] or not parts['ends']) and switched_off:
@@ -380,6 +388,8 @@ def _expand_one(project: Any, raw: Dict[str, Any], path: str, known: Set[str], t
         return qualify(path, elem_local[e])  # type: ignore[arg-type]
 
     elements = [elem_q(e) for e in range(1, n + 1)]
+    if chains is not None:
+        chains[path] = elements
     copy_name: Dict[str, str] = {}
     for e in range(1, n):
         for x in dependent:

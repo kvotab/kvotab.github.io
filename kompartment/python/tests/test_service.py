@@ -56,7 +56,7 @@ class Protocol(unittest.TestCase):
             self.assertEqual(events[0]['event'], 'ready')
             self.assertEqual(events[0]['engine'], 'python')
             # The readings it answers, which serve.py asks of it and of no engine that does not say so.
-            self.assertEqual(events[0]['readings'], ['holdings', 'scene-flows'])
+            self.assertEqual(events[0]['readings'], ['holdings', 'scene-flows', 'profile'])
             ends = {e['id']: e['event'] for e in events if e.get('event') in ('done', 'error', 'cancelled')}
             self.assertEqual(ends, {'r1': 'done', 'p1': 'done', 'c1': 'cancelled', 'x1': 'error'})
             # A run is the archive Save with results writes; a sample the model and results/sample/.
@@ -216,6 +216,7 @@ class Kept(unittest.TestCase):
                           {'op': 'holdings', 'id': 'qh', 'run': 'r1', 'family': None, 'out': f'{d}/qh.bin'},
                           {'op': 'scene-flows', 'id': 'qf', 'run': 'r1', 'shapes': shapes, 'nuclide': '*',
                            'out': f'{d}/qf.bin'},
+                          {'op': 'profile', 'id': 'qp', 'run': 'r1', 'chain': 'A', 'nuclide': None, 'out': f'{d}/qp.bin'},
                           {'op': 'archive', 'id': 'q3', 'run': 'r1', 'out': f'{d}/q3.zip'},
                           {'op': 'forget', 'id': 'q4', 'run': 'r1'},
                           {'op': 'series', 'id': 'q5', 'run': 'r1', 'labels': labels, 'out': f'{d}/q5.f64'}):
@@ -225,8 +226,10 @@ class Kept(unittest.TestCase):
             ends = {e['id']: e for e in (json.loads(x) for x in out.getvalue().splitlines()) if 'id' in e
                     and e.get('event') in ('done', 'error')}
             self.assertEqual({k: e['event'] for k, e in ends.items()},
-                             {'r1': 'done', 'q1': 'done', 'q2': 'error', 'qh': 'done', 'qf': 'done', 'q3': 'done',
-                              'q4': 'done', 'q5': 'error'})
+                             {'r1': 'done', 'q1': 'done', 'q2': 'error', 'qh': 'done', 'qf': 'done', 'qp': 'error',
+                              'q3': 'done', 'q4': 'done', 'q5': 'error'})
+            # A block that is no chain is refused in the application's words.
+            self.assertEqual(ends['qp']['message'], "'A' is no far-field path and no transport of this run.")
             # What the diagram and a scene's arrows read of the run, worked out where it is held:
             # the answers this package gives of the same run, as they are sent.
             from kompartment.engine.flows import held_and_carried, holdings_answer, scene_flows, scene_flows_answer
@@ -628,10 +631,14 @@ class ReadingQuestion(unittest.TestCase):
                   None, {'id': 's2'}, {'id': 's3', 'series': None}, {'id': 's4', 'series': [None, {'block': 'Lake', 'index': None}]}]
         self.assertEqual(ask('scene-flows', {'shapes': shapes, 'nuclide': '*'}), {'shapes': shapes, 'nuclide': '*'})
         self.assertEqual(ask('scene-flows', {}), {'shapes': [], 'nuclide': None})
+        self.assertEqual(ask('profile', {'chain': 'Rock', 'nuclide': '*', 'shapes': 'not asked'}), {'chain': 'Rock', 'nuclide': '*'})
+        self.assertEqual(ask('profile', {}), {'chain': None, 'nuclide': None})
         for op, asked, said in [
             ('holdings', [], 'a dictionary of what is asked'),
             ('holdings', {'family': 3}, "'family' is text, or null"),
             ('scene-flows', {'nuclide': ['I-129']}, "'nuclide' is text, or null"),
+            ('profile', {'chain': ['Rock']}, "'chain' is text, or null"),
+            ('profile', {'chain': 'Rock', 'nuclide': 3}, "'nuclide' is text, or null"),
             ('scene-flows', {'shapes': {'s1': {}}}, 'the shapes are a list'),
             ('scene-flows', {'shapes': ['s1']}, 'a shape is a dictionary'),
             ('scene-flows', {'shapes': [{'series': {'block': 'Soil'}}]}, 'a list of blocks'),
@@ -840,6 +847,8 @@ class Server(unittest.TestCase):
         self.assertEqual(got['readings'], {'fromEngine': True, 'holdings': True, 'arrows': got['readings']['arrows'],
                                            'flows': True})
         self.assertGreater(got['readings']['arrows'], 0)
+        # A Profile part's chain, read by place where the far-field example's run is held, and as the page reads it.
+        self.assertEqual(got['profile'], {'engine': 'python', 'fromEngine': True, 'same': True, 'values': 6 * 25 * 21})
         self.assertTrue(got['tornado']['onEngine'] and got['tornado']['same'], got['tornado'])
         self.assertEqual(got['tornado']['points'], 31)
         self.assertTrue(got['gsa']['onEngine'] and got['gsa']['same'], got['gsa'])

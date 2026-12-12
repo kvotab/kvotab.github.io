@@ -10277,6 +10277,19 @@ test('a reading an engine sends -- what the diagram holds, a scene’s arrows --
 	let said = '';
 	try { readReading(answer({ nuclide: null, unit: '', arrows: [{ from: 'a', to: 'b', lines: [], others: [] }], times: 4 }, [[1, 2]])); } catch (e) { said = e.message; }
 	assert(/holds 2 numbers for 1 series of 4 times/.test(said), said);
+	// A chain by place: its depths, where it has any, then its values; and a transport's, with no depths and its names.
+	const p = readReading(answer({
+		chain: 'Rock', kind: 'farfield', nuclide: 'U-234', nuclides: ['U-238', 'U-234'], unit: 'Bq', along: 2, release: 1, layers: 1, depth: 2, times: 2,
+	}, [[5e-4, 0.0036], [1, 2, 3, 4], [5, 6, 7, NaN]]));
+	assert(JSON.stringify(Object.keys(p)) === JSON.stringify(['chain', 'kind', 'nuclide', 'nuclides', 'unit', 'along', 'release', 'layers', 'depth', 'times', 'values']), JSON.stringify(Object.keys(p)));
+	assert(p.chain === 'Rock' && p.release === 1 && Array.from(p.depth).join() === '0.0005,0.0036' && p.values.length === 8 && Number.isNaN(p.values[7]), JSON.stringify(p));
+	assert(p.depth.buffer !== p.values.buffer && p.depth.buffer.byteLength === 16 && p.values.buffer.byteLength === 64, 'the depths and the values share a buffer');
+	const c = readReading(answer({
+		chain: 'Col', kind: 'transport', nuclide: null, nuclides: [], unit: 'mol', along: 3, release: 3, layers: 0, depth: null, names: ['Top', 'Top_2', 'Foot'], times: 1,
+	}, [[10, 0, 0]]));
+	assert(c.depth === null && c.names.join() === 'Top,Top_2,Foot' && Array.from(c.values).join() === '10,0,0', JSON.stringify(c));
+	try { said = ''; readReading(answer({ chain: 'Col', kind: 'transport', along: 3, release: 3, layers: 0, depth: null, times: 2 }, [[1, 2, 3]])); } catch (e) { said = e.message; }
+	assert(/holds 3 numbers for 3 places of 1 rows at 2 times/.test(said), said);
 	// Brought over and read here where the engine or the server is from before the readings, and
 	// only there: a run let go of, an engine that does not answer, a refusal of its own are said.
 	const { notAskedThere } = await import('../src/worker/engine-results.js');

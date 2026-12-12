@@ -341,5 +341,30 @@ out.capped = {
 	pool: told ? { workers: told.workers, why: told.why, asked: told.asked } : null,
 	error: got.find((m) => m.type === 'error')?.message ?? null,
 };
+// A chain read by place, for a Profile part, asked of the engine that holds a run of the far-field example -- the run
+// not brought over for it -- and read here once it has been brought over for a save: the same numbers, to the bit,
+// and the same depths. Last, since the worker holds one run and this one replaces the biosphere's.
+const far = model('farfield');
+far.simulation = { ...far.simulation, output_times: [], output_points: 6, spacing: 'linear' };
+delete far.app;
+delete far.scenes;
+got = await send({ type: 'run', id: 5, project: far, engine });
+const farRan = got.find((m) => m.type === 'done');
+const chainRead = async () => {
+	const p = await send({ type: 'profile', id: 5, key: 'p', chain: 'Rock', nuclide: 'U-234' });
+	return { profile: p.find((m) => m.type === 'profile')?.profile ?? null, brought: p.some((m) => m.type === 'materialized') };
+};
+const farThere = await chainRead();
+await send({ type: 'dataset', id: 5, project: far, inner: 'model.json' });
+const farHere = await chainRead();
+const fields = (p) => p && JSON.stringify({ ...p, values: null, depth: null });
+out.profile = {
+	engine: farRan?.payload.engine ?? null,
+	fromEngine: !!farThere.profile && !farThere.brought,
+	same: !!farThere.profile && !!farHere.profile && fields(farThere.profile) === fields(farHere.profile)
+		&& sameSeries(farThere.profile.values, farHere.profile.values) && !!farThere.profile.depth
+		&& sameSeries(farThere.profile.depth, farHere.profile.depth),
+	values: farThere.profile?.values.length ?? 0,
+};
 process.stdout.write(JSON.stringify(out));
 process.exit(0);
