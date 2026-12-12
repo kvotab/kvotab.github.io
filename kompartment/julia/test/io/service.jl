@@ -306,6 +306,9 @@ end
     # A realisation replayed, counted from 0 as well.
     replayed = K.parse_json(String(copy(K._ds_unzip(read(joinpath(dir, "r1.zip")))["results/meta.json"])))["replayed"]
     @test (replayed["index"], replayed["iterations"], length(replayed["values"])) == (5, 20, 15)
+    # And how far along it is, as a run says it: on an assessment it is minutes.
+    said = [e for e in events if get(e, "id", "") == "r1" && e["event"] == "progress"]
+    @test !isempty(said) && all(e -> 0 <= e["fraction"] <= 1 && e["at"] isa Real, said)
     # A sensitivity design's runs, each factor's inputs counted from 0: the points
     # are the design's, as the page draws it.
     meta = K.parse_json(String(copy(K._ds_unzip(read(joinpath(dir, "g1.zip")))["results/sample/meta.json"])))
@@ -329,4 +332,33 @@ end
     # A calibration that cannot start says why.
     @test ends["e1"]["event"] == "error" && ends["e1"]["name"] == "OptimiseError" &&
           ends["e1"]["message"] == "No endpoint has been given a target value."
+end
+
+@testset "a replay stopped while it solves says so and writes nothing" begin
+    # Stopped as a run is: left to finish, a Stop could only end the engine, and every run and
+    # sample it holds with it. Stopped as soon as it says it is solving, while it builds or solves.
+    bio = read(joinpath(EXAMPLES, "biosphere.json"), String)
+    dir = mktempdir()
+    inp = Pipe()
+    Base.link_pipe!(inp; reader_supports_async=true, writer_supports_async=true)
+    outp = Pipe()
+    Base.link_pipe!(outp; reader_supports_async=true, writer_supports_async=true)
+    server = @async K.serve_stdio(; input=inp.out, output=outp.in)
+    ask(d) = (println(inp.in, K.json_text(d; indent=0)); flush(inp.in))
+    ask(Dict("op" => "job", "id" => "r2", "kind" => "replay", "model" => bio,
+             "options" => Dict("index" => 3, "seed" => 5, "iterations" => 8), "out" => joinpath(dir, "r2.zip")))
+    ended = nothing
+    while ended === nothing
+        e = K.parse_json(readline(outp.out))
+        get(e, "id", "") == "r2" || continue
+        if get(e, "event", "") == "stage" && e["stage"] == "solving"
+            ask(Dict("op" => "cancel", "id" => "r2"))
+        elseif get(e, "event", "") in ("done", "error", "cancelled")
+            ended = e
+        end
+    end
+    @test ended["event"] == "cancelled"
+    @test !isfile(joinpath(dir, "r2.zip"))
+    close(inp.in)
+    wait(server)
 end

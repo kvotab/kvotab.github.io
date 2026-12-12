@@ -462,7 +462,16 @@ struct Service {
                 design.latin = !(option(options, "latin", Json(true)) == Json(false));
                 if (!varied.is_null()) design.varied = option_strings(varied);
                 design.tornado = unless_false(tornado);
-                Replay r = run_realisation(project_of(), number, design);
+                // How far along it is, as a run says it -- on an assessment it is minutes -- and
+                // stopped at the next report, as a run is: left to finish, a Stop could only end
+                // the engine, and every run and sample it holds with it.
+                RunOptions run_options;
+                run_options.on_progress = [&](double fraction, double at) {
+                    tell(Json::object({{"id", Json(id)}, {"event", Json("progress")}, {"fraction", Json(fraction)}, {"at", Json(at)}}));
+                    return !stopped(id);
+                };
+                Replay r = run_realisation(project_of(), number, design, run_options);
+                if (stopped(id)) throw ServiceStopped();
                 stage("writing");
                 Json values = Json::array();
                 for (const auto& v : r.values)

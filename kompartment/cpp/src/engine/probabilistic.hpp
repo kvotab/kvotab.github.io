@@ -375,7 +375,10 @@ struct Replay {
 
 /// Realisation `number` (from 1, brought into the design's range) of a probabilistic run,
 /// as an ordinary run on a system built for it, set as the whole run sets it (an input whose
-/// draw is not a number holding the value drawn before it, `effective_values`).
-Replay run_realisation(std::shared_ptr<const Project> project, long long number, const DesignOptions& options = {});
+/// draw is not a number holding the value drawn before it, `effective_values`). `run` is the
+/// run's own options: its `on_progress` hears how far along it is, as a run's does, and
+/// stops it by returning false.
+Replay run_realisation(std::shared_ptr<const Project> project, long long number, const DesignOptions& options = {},
+                       const RunOptions& run = {});
 
 }  // namespace kompartment

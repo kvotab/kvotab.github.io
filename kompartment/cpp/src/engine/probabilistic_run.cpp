@@ -711,14 +711,15 @@ ProbabilisticResults run_probabilistic(std::shared_ptr<const Project> project, c
     return run_design(project, sys, design, options, started);
 }
 
-Replay run_realisation(std::shared_ptr<const Project> project, long long number, const DesignOptions& options) {
+Replay run_realisation(std::shared_ptr<const Project> project, long long number, const DesignOptions& options,
+                       const RunOptions& run) {
     auto sys = std::make_shared<System>(project);
     SampleDesign design = design_for(*project, *sys, options);
     const long long i = std::min(design.iterations - 1, std::max(0LL, wrap_add(number, -1)));
     ValueTable eff = effective_values(design, i, i + 1);
     apply_realisation(*sys, design, eff, 0, i);
     Replay out;
-    out.results = run_project(project, sys);
+    out.results = run_project(project, sys, run);
     const bool tornado = design.is_tornado();
     for (std::size_t k = 0; k < design.plan.size(); k++) {
         // Held: not varied, at the model's value in a tornado's point, or held over from a

@@ -171,7 +171,14 @@ function _service_job(job::AbstractDict, say, stopped, kept=nothing, kept_lock=R
                 iterations=iterations === nothing ? nothing : Int(iterations),
                 latin=_service_option(options, "latin", true) !== false,
                 varied=varied === nothing ? nothing : String[string(v) for v in varied],
-                tornado=tornado === false ? nothing : tornado)
+                tornado=tornado === false ? nothing : tornado,
+                # How far along it is, as a run says it, and stopped as a run is: left to
+                # finish, a Stop could only end the engine, and all it holds with it.
+                on_progress=(fraction, at) -> begin
+                    tell("fraction" => Float64(fraction), "at" => Float64(at))
+                    !stopped()
+                end)
+            stopped() && throw(_ServiceStopped())
             say(OrderedDict{String,Any}("id" => id, "event" => "stage", "stage" => "writing"))
             replayed = OrderedDict{String,Any}("index" => r.number - 1, "iterations" => r.iterations,
                 "values" => Any[OrderedDict{String,Any}("name" => v.name, "value" => v.value, "held" => v.held)

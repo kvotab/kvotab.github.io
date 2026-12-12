@@ -173,9 +173,12 @@ sixteen gigabytes an assessment's sample is solved two at a time; the footer
 says how many, and why.
 The footer says which engine solved a run, and the run log starts with the
 engine's own account of it. **Stop**
-reaches the engine too: a run stops at its next progress report, a probabilistic
-run at its next realisation — or, where that takes more than a couple of
-seconds, the engine is ended, and started again for the next run.
+reaches the engine too: a run — a replayed realisation among them — stops at its
+next progress report, a probabilistic run at its next realisation — or, where
+that takes more than a couple of seconds, the engine is ended, and started again
+for the next run. A run on an engine goes on for as long as the page is open,
+however long the page is busy with something else meanwhile; closing the page
+stops what it asked of the engines.
 
 A tornado's or a sensitivity design's runs are made on the engine, and their
 tables worked out in the page from what comes back, the inputs of every run
@@ -8527,10 +8530,11 @@ read back from the run: the draws are a function of the seed and each input's
 name, so the same settings rebuild it to the last digit, and the run need not
 still be held.
 
-It is solved as a run of the model is: in the model's independent parts at
-once where **Split into parts** would split a run of it, which on an
-assessment is about a minute where whole it is several, with the bar moving
-as it goes. The status line says it was split, and the log why or why not.
+In the browser it is solved as a run of the model is: in the model's
+independent parts at once where **Split into parts** would split a run of it,
+which on an assessment is about a minute where whole it is several. On an
+engine it is solved whole. Either way the bar moves as it goes, and **Stop**
+stops it. The status line says when it was split, and the log why or why not.
 
 This is how an outlier gets looked at. A category picks out the realisations
 where the dose peaked; the summary says which percentile they are; this shows

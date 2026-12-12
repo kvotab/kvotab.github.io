@@ -514,14 +514,18 @@ def _as_project(model: Any) -> Project:
     return Project(model)
 
 
-def run_realization(model: Any, index: int, **opts: Any) -> Dict[str, Any]:
-    """One realisation of a probabilistic run, as an ordinary run: every series of it."""
+def run_realization(model: Any, index: int, *, on_progress: Optional[Callable[[float, float], Any]] = None,
+                    signal: Any = None, **opts: Any) -> Dict[str, Any]:
+    """One realisation of a probabilistic run, as an ordinary run: every series of it.
+
+    ``on_progress`` and ``signal`` are the run's own (:func:`run`): how far along
+    it is, and what stops it."""
     project = _as_project(model)
     system = build_system(project)
     design = design_for(project, system, **_design_options(opts))
     i = min(design.iterations - 1, max(0, int(round(float(index))) if index is not None else 0))
     values = apply_point(system, design, i)
-    results = run(project, system=system, compiled=opts.get('compiled', 'auto'))
+    results = run(project, system=system, compiled=opts.get('compiled', 'auto'), on_progress=on_progress, signal=signal)
     # Held: not varied, at the model's value in a tornado's point, or held over
     # from a realisation before, the draw being no number.
     return {'results': results, 'index': i, 'iterations': design.iterations,

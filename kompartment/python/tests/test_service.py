@@ -94,6 +94,45 @@ class _Said(io.StringIO):
         return super().write(s)
 
 
+class _Staged(_Said):
+    """Standard output that also says when a job has said a stage."""
+
+    def __init__(self, job_id: str, stage: str) -> None:
+        super().__init__(job_id)
+        self.stage = stage
+        self.staged = threading.Event()
+
+    def write(self, s: str) -> int:
+        for line in s.splitlines():
+            if line.strip():
+                e = json.loads(line)
+                if e.get('id') == self.job_id and e.get('event') == 'stage' and e.get('stage') == self.stage:
+                    self.staged.set()
+        return super().write(s)
+
+
+class Replay(unittest.TestCase):
+    def test_a_replay_stopped_while_it_solves_says_so_and_writes_nothing(self):
+        # Stopped as a run is: left to finish, a Stop could only end the engine, and every
+        # run and sample it holds with it. Stopped as soon as it says it is solving, while
+        # it builds, compiles or solves.
+        bio = (EXAMPLES / 'biosphere.json').read_text()
+        with tempfile.TemporaryDirectory() as d:
+            out = _Staged('r2', 'solving')
+
+            def lines():
+                yield _job('r2', 'replay', bio, f'{d}/r2.zip', index=3, seed=5, iterations=8)
+                out.staged.wait(120)
+                yield json.dumps({'op': 'cancel', 'id': 'r2'})
+                out.ended.wait(120)
+
+            serve(stdin=lines(), stdout=out)
+            events = [json.loads(x) for x in out.getvalue().splitlines() if x.strip()]
+            end = next(e for e in events if e.get('id') == 'r2' and e.get('event') in ('done', 'error', 'cancelled'))
+            self.assertEqual(end['event'], 'cancelled', end)
+            self.assertFalse(os.path.exists(f'{d}/r2.zip'))
+
+
 class Kept(unittest.TestCase):
     def test_a_kept_run_is_sent_without_its_states_and_answers_for_its_series(self):
         four = (EXAMPLES / 'four-compartment.json').read_text()
@@ -301,6 +340,9 @@ class Analyses(unittest.TestCase):
                 self.assertIn('results/y.f64', z.namelist())
                 replayed = json.loads(z.read('results/meta.json'))['replayed']
             self.assertEqual((replayed['index'], replayed['iterations'], len(replayed['values'])), (5, 20, 15))
+            # And how far along it is, as a run says it: on an assessment it is minutes.
+            said = [e for e in events if e.get('id') == 'r1' and e.get('event') == 'progress']
+            self.assertTrue(said and all(0 <= e['fraction'] <= 1 and isinstance(e['at'], float) for e in said), said[:3])
             # A calibration, its best so far said on the way.
             result = json.loads(Path(f'{d}/c1.json').read_text())
             self.assertTrue(result['ok'] and result['matched'], result)
@@ -370,13 +412,20 @@ class Sample(unittest.TestCase):
 FAKE_ENGINE = """
 import json, sys, threading, time
 lock = threading.Lock()
+stopped = set()
 
 def say(event):
     with lock:
         print(json.dumps(event), flush=True)
 
 def job(m):
-    time.sleep(float(m['options'].get('takes', 0.6)))
+    # One that `stops` hears a Stop as it goes, as a run does; any other is deaf to it.
+    until = time.time() + float(m['options'].get('takes', 0.6))
+    while time.time() < until:
+        if m['options'].get('stops') and m['id'] in stopped:
+            say({'id': m['id'], 'event': 'cancelled'})
+            return
+        time.sleep(0.02)
     with open(m['out'], 'wb') as f:
         f.write(b'x')
     say({'id': m['id'], 'event': 'done', 'ms': 1})
@@ -386,6 +435,8 @@ for line in sys.stdin:
     m = json.loads(line)
     if m.get('op') == 'job':
         threading.Thread(target=job, args=(m,), daemon=True).start()
+    elif m.get('op') == 'cancel':
+        stopped.add(m['id'])
 """
 
 
@@ -431,6 +482,66 @@ class ManyAtOnce(unittest.TestCase):
                 self.assertEqual((slow.state, other.state, engine.restarts), ('cancelled', 'running', 0))
                 settle([other])
                 self.assertEqual(other.state, 'done')
+            finally:
+                engines.close()
+
+
+class Watched(unittest.TestCase):
+    """serve.py stops a job only when its page has gone: one nobody asks after goes on while its
+    page says it is there -- a page's worker cannot ask while it works on something else --,
+    one nothing at all is heard of is stopped, a page that goes stops its jobs at once, and a
+    job stopped says why, for the page to tell a Stop of its own from one it did not ask for."""
+
+    def test_a_job_is_stopped_only_when_its_page_has_gone_and_says_why(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('kompartment_serve_watched', APP / 'serve.py')
+        server = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(server)
+        # Seconds rather than minutes.
+        server.UNWATCHED = 0.8
+        server.SWEEP_EVERY = 0.1
+        with tempfile.TemporaryDirectory() as d:
+            fake = Path(d) / 'fake_engine.py'
+            fake.write_text(FAKE_ENGINE)
+            engine = server.Engine('fake', [sys.executable, str(fake)], dict(os.environ))
+            engines = server.Engines({'fake': engine}, 'fake', tempfile.mkdtemp(dir=d))
+            try:
+                def settle(jobs, alive=None, timeout=30.0):
+                    t0 = time.time()
+                    while any(j.state in ('queued', 'running') for j in jobs) and time.time() - t0 < timeout:
+                        if alive:
+                            engines.alive(alive)
+                        time.sleep(0.05)
+
+                # Asked after by nobody for more than twice as long as the server waits, while the
+                # page says it is there: its job and its scenario's beside it carry on to the end.
+                busy = engines.submit('run', 'fake', 'busy', '{}', {'takes': 2.0, 'stops': True})
+                beside = engines.submit('run', 'fake', 'busy#Scenario 2', '{}', {'takes': 2.0, 'stops': True})
+                settle([busy, beside], alive='busy')
+                self.assertEqual([(j.state, j.why) for j in (busy, beside)], [('done', None)] * 2)
+                # Nothing heard of at all: stopped, saying why, and stopped as asked rather than
+                # by ending the engine.
+                started = time.time()
+                quiet = engines.submit('run', 'fake', 'quiet', '{}', {'takes': 10, 'stops': True})
+                settle([quiet])
+                self.assertEqual((quiet.state, quiet.status()['why'], engine.restarts), ('cancelled', 'unwatched', 0))
+                self.assertLess(time.time() - started, 5)
+                # A page that goes stops what it asked for; another page's carries on.
+                mine = engines.submit('run', 'fake', 'leaving', '{}', {'takes': 10, 'stops': True})
+                theirs = engines.submit('run', 'fake', 'staying', '{}', {'takes': 1.0, 'stops': True})
+                time.sleep(0.3)
+                self.assertEqual(engines.let_go_of_client('leaving'), (0, 1))
+                settle([mine, theirs], alive='staying')
+                self.assertEqual([(j.state, j.why) for j in (mine, theirs)], [('cancelled', 'gone'), ('done', None)])
+                # A newer one of its kind from the same page replaces it; one its page stops says so.
+                older = engines.submit('run', 'fake', 'twice', '{}', {'takes': 10, 'stops': True})
+                time.sleep(0.2)
+                newer = engines.submit('run', 'fake', 'twice', '{}', {'takes': 10, 'stops': True})
+                time.sleep(0.2)
+                engines.cancel(newer)
+                settle([older, newer], alive='twice')
+                self.assertEqual([(j.state, j.why) for j in (older, newer)], [('cancelled', 'replaced'), ('cancelled', 'asked')])
+                self.assertEqual(engine.restarts, 0)
             finally:
                 engines.close()
 
@@ -779,9 +890,12 @@ class Server(unittest.TestCase):
         mine = [self.finished(four, 'gone')[0], self.finished(four, 'gone#Scenario 2')[0],
                 self.finished(model, 'gone', kind='probabilistic', iterations=4, seed=2)[0]]
         theirs, _ = self.finished(model, 'gonero', kind='probabilistic', iterations=4, seed=2)
+        self.assertEqual(self.call('/engine/clients/gone/alive', {})[0], 403)
+        code, body = self.call('/engine/clients/gone/alive', {}, **ok)
+        self.assertEqual((code, json.loads(body)), (200, {'alive': 'gone'}))
         self.assertEqual(self.call('/engine/clients/gone/forget', {})[0], 403)
         code, body = self.call('/engine/clients/gone/forget', {}, **ok)
-        self.assertEqual((code, json.loads(body)), (200, {'forgotten': 3}))
+        self.assertEqual((code, json.loads(body)), (200, {'forgotten': 3, 'stopped': 0}))
         for k in mine:
             self.assertEqual(self.call(f'/engine/runs/{k}/archive', **ok)[0], 404)
         self.assertEqual(self.call(f'/engine/runs/{theirs}/column', {'series': [0], 'at': 0}, **ok)[0], 200)

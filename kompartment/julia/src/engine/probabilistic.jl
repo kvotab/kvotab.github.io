@@ -1236,24 +1236,26 @@ function _pb_parallel!(values::Vector{Matrix{T}}, ran::Vector{UInt8}, project::P
 end
 
 """
-    run_realisation(m, number; seed=1, iterations=100, latin=true, varied=nothing, tornado=nothing, gsa=nothing)
+    run_realisation(m, number; seed=1, iterations=100, latin=true, varied=nothing, tornado=nothing, gsa=nothing,
+                    on_progress=nothing)
 
 One realisation of a probabilistic run (`number` from 1), as an ordinary run:
 `(results, number, iterations, values)`, `values` each input's
 `(name, value, held)`. The inputs are set as the whole run sets them
 (`_pb_effective`), on a system built for it: an input whose draw is not a number
 holds the last value drawn for it before this realisation that was one -- the
-model's own value where none was.
+model's own value where none was. `on_progress(fraction, t)` is the run's own
+(`run_project`): how far along it is, and returning `false` stops it.
 """
 function run_realisation(m, number::Integer; seed=1, iterations=nothing, latin::Bool=true, varied=nothing,
-                         tornado=nothing, gsa=nothing)
+                         tornado=nothing, gsa=nothing, on_progress=nothing)
     proj = m isa Project ? m : project(m)
     sys = build_system(proj)
     design = design_for(proj, sys; seed, iterations, latin, varied, tornado, gsa)
     i = min(design.iterations - 1, max(0, Int(number) - 1))
     eff = _pb_effective(design, i, i + 1)
     _pb_apply!(sys, design, eff, 1, i)
-    results = run_project(proj; system=sys)
+    results = run_project(proj; system=sys, on_progress)
     tor = is_tornado(design)
     # Held: not varied, at the model's value in a tornado's point, or held over from
     # a realisation before, the draw being no number.

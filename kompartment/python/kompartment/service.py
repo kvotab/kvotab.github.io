@@ -213,7 +213,15 @@ def run_job(job: Dict[str, Any], say: Callable[..., None], stopped: Callable[[],
             design = {k: options[k] for k in ('seed', 'iterations', 'latin', 'varied', 'tornado')
                       if options.get(k) is not None}
             say(id=job_id, event='stage', stage='solving')
-            r = run_realization(raw, int(options.get('index') or 0), **design)
+
+            def replayed(fraction: float, at: float) -> None:
+                throttled(fraction=float(fraction), at=float(at))
+
+            # How far along it is, as a run says it, and stopped as a run is: left to
+            # finish, a Stop could only end the engine, and all it holds with it.
+            r = run_realization(raw, int(options.get('index') or 0), on_progress=replayed, signal=stopped, **design)
+            if stopped():
+                raise _Stopped()
             say(id=job_id, event='stage', stage='writing')
             _write_run(r['results'], raw, job, options, kept, replayed={
                 'index': int(r['index']), 'iterations': int(r['iterations']),

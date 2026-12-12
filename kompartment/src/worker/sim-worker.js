@@ -1317,7 +1317,16 @@ async function engineArchive(msg, kind, options, { raw = false, onDetail = null 
 				throw engineFault(engine, `stopped answering (${e.message ?? e})`);
 			}
 			if (s.state === 'done') break;
-			if (s.state === 'cancelled') throw aborted();
+			if (s.state === 'cancelled') {
+				// Stopped by the server rather than by this page: it heard nothing
+				// from the page for so long that it took it for closed (`why`). Not a
+				// Stop of the reader's, and not said as one.
+				if (!cancelled && s.why === 'unwatched') {
+					throw Object.assign(new Error(`serve.py stopped the run on ${engineLabel(engine)}: it had heard nothing `
+						+ 'from this page for two minutes, and took it for closed.'), { name: 'Engine', hint: 'Run it again.' });
+				}
+				throw aborted();
+			}
 			if (s.state === 'error') throw engineError(s.error);
 			if (!s.state) throw engineFault(engine, `lost the run: ${s.error ?? 'the server no longer knows it'}`);
 			const now = s.state !== 'queued' ? `engine-${s.stage ?? 'starting'}`

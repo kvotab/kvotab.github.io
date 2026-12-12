@@ -182,7 +182,7 @@ import * as sitechrome from './sitechrome.js';
  * caused more than one "the code says otherwise" puzzle. Serve with serve.py,
  * which disables caching.
  */
-const BUILD = '2026-12-11';
+const BUILD = '2026-12-12';
 
 const EXAMPLES = [
 	{ file: 'four-compartment.json', title: 'Four-compartment test model' },
@@ -1213,11 +1213,16 @@ export function messageIsCurrent(m, runId) {
 	// run's id and checked against it where it is taken (`acceptHoldings`).
 	// And `profile`, a chain of that run by place, and `scene-flows`, what
 	// moves between a scene's shapes in it (`acceptReading`).
+	// And `materialized`, the run on show brought over from the engine that
+	// held it, which can take long enough for another run to start meanwhile:
+	// dropped, the page went on taking the run for one the engine still held.
+	// Checked against the run on show where it is taken.
 	return PROB_REPLIES.has(m.type) || OWN_ID_REPLIES.has(m.type)
 		|| m.type === 'columns' || m.type === 'columns-failed' || m.type === 'dataset'
 		|| m.type === 'holdings'
 		|| m.type === 'profile'
 		|| m.type === 'scene-flows'
+		|| m.type === 'materialized'
 		|| m.id === runId;
 }
 
@@ -2656,6 +2661,7 @@ function openReplay(suggested = 1) {
 
 function replayRealisation(settings, index) {
 	const w = ensureWorker();
+	const raw = engineRaw();
 	state.runId += 1;
 	state.runRev = state.rev;
 	state.runModel = JSON.stringify(state.raw);
@@ -2664,11 +2670,13 @@ function replayRealisation(settings, index) {
 	// its states as if it were.
 	state.runKey = null;
 	state.reusing = false;
+	// The model's output times, which its clock is counted against: see `countAgainst`.
+	countAgainst(raw);
 	setRunning(true);
 	setLoadingStage('building');
 	clearError();
 	w.postMessage({
-		type: 'replay', id: state.runId, project: structuredClone(engineRaw()),
+		type: 'replay', id: state.runId, project: structuredClone(raw),
 		index, ...settings,
 		// On the engine chosen beside Run, where there is one.
 		engine: engineFor(),
@@ -3034,14 +3042,17 @@ function openLocalSensitivity() {
 		exact,
 		onRun: (parameters) => {
 			const w = ensureWorker();
+			const raw = engineRaw();
 			state.runId = (state.runId ?? 0) + 1;
+			// Its clock counted against the model's output times, as a run's is.
+			countAgainst(raw);
 			setRunning(true);
 			setLoadingStage('building');
 			clearError();
 			w.postMessage({
 				type: 'local-sensitivity',
 				id: state.runId,
-				project: structuredClone(engineRaw()),
+				project: structuredClone(raw),
 				parameters,
 				// On the engine chosen beside Run, where there is one.
 				engine: engineFor(),
@@ -3205,6 +3216,8 @@ function setRunning(on, { keepStatus = false } = {}) {
 			statusOwed = true;
 		}
 		startRunClock();
+		// From the first output time: where the last run got to is not this one's.
+		state.gridAt = 0;
 		setProgress(0);
 		paintAppStatus();
 		return;
@@ -3246,6 +3259,22 @@ function setRunning(on, { keepStatus = false } = {}) {
 	if (!state.dirty) return;
 	if (state.autoRun) scheduleAutoRun();
 	else if (manual) runSimulation({ manual: true });
+}
+
+/**
+ * The output times a run of the model in `raw` reports its clock against, for
+ * the bar to count (`setProgress`), from the first. A replay and dy/dp report
+ * a clock as a run does; counted against the times the last run got through,
+ * the bar stood at 99% from their first report. None where the model will not
+ * build -- the run says why -- and the bar keeps the fraction.
+ */
+function countAgainst(raw) {
+	try {
+		state.grid = new Project(structuredClone(raw)).timeGrid();
+	} catch {
+		state.grid = null;
+	}
+	state.gridAt = 0;
 }
 
 /**
@@ -3409,6 +3438,7 @@ async function findEngines() {
 	} catch { /* no server, no engines */ }
 	if (!info?.engines) return;
 	engines.info = info;
+	setInterval(sayAlive, ALIVE_EVERY);
 	const stored = storedText(ENGINE_KEY);
 	const usable = (name) => name === 'browser' || !!info.engines[name]?.available;
 	// The server's --engine, where it was given, is how this session was meant
@@ -3459,6 +3489,28 @@ function forgetEngineClient() {
 	if (!engines.token) return;
 	fetch(`/engine/clients/${encodeURIComponent(engines.client)}/forget`, {
 		method: 'POST', headers: { 'X-Kompartment-Token': engines.token }, keepalive: true,
+	}).catch(() => {});
+}
+
+/**
+ * How often a page waiting on an engine tells serve.py it is still there. Its
+ * worker asks after the job a few times a second, but not while it works on
+ * something else -- bringing an assessment's run over from the engine is a
+ * minute of that -- and a job nothing is heard of for two minutes is taken for
+ * a closed page's, and stopped (`UNWATCHED` in serve.py).
+ */
+const ALIVE_EVERY = 10_000;
+
+/** Whether something this page asked of an engine may be going: a run of any kind, a scenario beside it, a calibration. */
+function waitingOnEngine() {
+	return state.running || scenariosBusy() || !!state.optOpen?.searching;
+}
+
+/** Tells serve.py this page is still there, while it waits on an engine. */
+function sayAlive() {
+	if (!engines.token || !waitingOnEngine()) return;
+	fetch(`/engine/clients/${encodeURIComponent(engines.client)}/alive`, {
+		method: 'POST', headers: { 'X-Kompartment-Token': engines.token },
 	}).catch(() => {});
 }
 

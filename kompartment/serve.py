@@ -64,7 +64,12 @@ run and one sample a page -- a scenario run beside the chosen one asks as a page
 of its own -- the page's next of each replaces it, and one let go of by the
 page, left unasked about for two hours, or held by an engine since restarted,
 is gone: the page then says to run it again. A page that goes lets go of all it
-had held (`/engine/clients/<client>/forget`). Since the engine holds the sample,
+had held, and stops what it had asked for and not yet had
+(`/engine/clients/<client>/forget`). While a page waits on an engine it says it
+is still there (`/engine/clients/<client>/alive`) -- its worker, which asks
+after the job, cannot while it works on something else -- and a job is taken
+for one whose page went without a word only when neither has been heard of for
+two minutes. Since the engine holds the sample,
 the size a sample may come to is drawn from this machine's memory, which
 `/engine/info` says (`memory`), rather than from what a tab may hold.
 
@@ -108,9 +113,18 @@ import enginesetup  # noqa: E402
 #: tens of megabytes.
 MOST_BODY = 512 * 1024 * 1024
 
-#: A job nobody has asked about for this long is one whose page has gone: it is
-#: stopped, so that a closed tab does not leave an engine solving for nobody.
-UNWATCHED = 30.0
+#: A job nobody has asked about for this long, from a page that has not said it is
+#: still there either (`Engines.alive`), is one whose page went without a word: it
+#: is stopped, so that a tab that died does not leave an engine solving for nobody.
+#: A page that closes stops its jobs at once (`Engines.let_go_of_client`), so this
+#: is only for one that could not. Long, because a page's worker cannot ask after
+#: a job while it works on something else -- bringing an assessment's run over from
+#: an engine is a minute of it -- and a hidden tab's own timers, which say the page
+#: is there, run once a minute.
+UNWATCHED = 120.0
+
+#: How often jobs nobody asks about, and runs nobody needs, are looked for.
+SWEEP_EVERY = 5.0
 
 #: How long a finished job's archive is kept for its page to fetch.
 KEPT_FOR = 600.0
@@ -179,11 +193,16 @@ class Job:
         self.finished = None
         # Asked to stop, so that an engine ended for it was ended on purpose.
         self.stopping = False
+        # Why it was stopped, where it was: its page asked ("asked"), the page asked
+        # for a newer one of its kind ("replaced"), the page went ("gone"), or nothing
+        # was heard of the page for `UNWATCHED` ("unwatched"). The page tells a Stop of
+        # its own from one it did not ask for by it.
+        self.why = None
 
     def status(self):
         return {
             "id": self.id, "kind": self.kind, "engine": self.engine, "state": self.state,
-            "stage": self.stage, **self.progress, "error": self.error, "ms": self.ms,
+            "stage": self.stage, **self.progress, "error": self.error, "ms": self.ms, "why": self.why,
         }
 
     def end(self, state):
@@ -467,6 +486,8 @@ class Engines:
         self.jobs = {}
         # The runs engines hold for their pages, by job id.
         self.kept = {}
+        # When each page last said it was there (`alive`), by client.
+        self.heard = {}
         self.lock = threading.Lock()
         threading.Thread(target=self._sweep, daemon=True).start()
 
@@ -499,7 +520,7 @@ class Engines:
                      if j.client == client and j.kind == kind and j.state in ("queued", "running")]
             self.jobs[job.id] = job
         for j in older:
-            self.engines[j.engine].cancel(j)
+            self.cancel(j, "replaced")
         self.engines[engine].submit(job)
         return job
 
@@ -510,8 +531,18 @@ class Engines:
             job.seen = time.time()
         return job
 
-    def cancel(self, job):
+    def cancel(self, job, why="asked"):
+        with self.lock:
+            if job.state in ("queued", "running") and job.why is None:
+                job.why = why
         self.engines[job.engine].cancel(job)
+
+    def alive(self, client):
+        """A page saying it is still there: its jobs, and its scenarios', are not
+        taken for a gone page's however long its worker is too busy to ask after
+        them."""
+        with self.lock:
+            self.heard[client] = time.time()
 
     def take(self, job):
         """The archive of a finished job, read once and then let go of. A run its
@@ -561,12 +592,20 @@ class Engines:
 
     def let_go_of_client(self, client):
         """Every run and sample held for a page that has gone, and for the
-        scenarios it ran beside (`<client>#<scenario>`): how many there were."""
+        scenarios it ran beside (`<client>#<scenario>`), let go of, and every job
+        of theirs not yet done stopped: how many of each."""
+        def mine(c):
+            return c == client or c.startswith(f"{client}#")
+
         with self.lock:
-            gone = [k for k, r in self.kept.items() if r["client"] == client or r["client"].startswith(f"{client}#")]
+            gone = [k for k, r in self.kept.items() if mine(r["client"])]
+            going = [j for j in self.jobs.values() if mine(j.client) and j.state in ("queued", "running")]
+            self.heard.pop(client, None)
         for k in gone:
             self.let_go(k)
-        return len(gone)
+        for j in going:
+            self.cancel(j, "gone")
+        return len(gone), len(going)
 
     def ask(self, run_id, op, **fields):
         """A question about a held run: ``(answer, path)``, the engine's answer and
@@ -582,13 +621,18 @@ class Engines:
 
     def _sweep(self):
         while True:
-            time.sleep(5)
+            time.sleep(SWEEP_EVERY)
             now = time.time()
             with self.lock:
                 jobs = list(self.jobs.values())
+                heard = dict(self.heard)
             for job in jobs:
-                if job.state in ("queued", "running") and now - job.seen > UNWATCHED:
-                    self.cancel(job)
+                # Asked after, or its page heard from -- a scenario's page is the one
+                # it ran beside (`<client>#<scenario>`).
+                page = job.client.split("#", 1)[0]
+                last = max(job.seen, heard.get(job.client, 0.0), heard.get(page, 0.0))
+                if job.state in ("queued", "running") and now - last > UNWATCHED:
+                    self.cancel(job, "unwatched")
                 elif job.finished is not None and now - job.finished > KEPT_FOR:
                     self.forget(job)
             with self.lock:
@@ -642,6 +686,8 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
                 and not self.path.endswith("/archive"):
             return
         if self.path.startswith("/engine/runs/") and self.path.endswith(ASKED_OFTEN):
+            return
+        if self.path.startswith("/engine/clients/") and self.path.endswith("/alive"):
             return
         sys.stderr.write("  %s\n" % (fmt % args))
 
@@ -789,9 +835,14 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
                 return
             self._held_answer(ENGINES.ask(m.group(1), "series", labels=labels), "application/octet-stream")
             return
-        m = re.fullmatch(r"/engine/clients/([0-9A-Za-z_-]+)/forget", path)
+        m = re.fullmatch(r"/engine/clients/([0-9A-Za-z_-]+)/(forget|alive)", path)
+        if m and m.group(2) == "alive":
+            ENGINES.alive(m.group(1))
+            self._json(200, {"alive": m.group(1)})
+            return
         if m:
-            self._json(200, {"forgotten": ENGINES.let_go_of_client(m.group(1))})
+            forgotten, stopped = ENGINES.let_go_of_client(m.group(1))
+            self._json(200, {"forgotten": forgotten, "stopped": stopped})
             return
         m = re.fullmatch(r"/engine/jobs/([0-9a-f]+)/cancel", path)
         job = ENGINES.get(m.group(1)) if m else None

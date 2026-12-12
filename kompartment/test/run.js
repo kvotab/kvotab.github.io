@@ -2890,6 +2890,12 @@ test('a columns reply survives the run id moving on', async () => {
 		'a columns reply was dropped because another run had started');
 	assert(messageIsCurrent({ type: 'columns', id: 99 }, nowRunning),
 		'columns are matched by acceptColumns, not here');
+	// And the run on show brought over from the engine that held it, which can
+	// take long enough for another run to start meanwhile: dropped, the page went
+	// on taking the run for one the engine still held. Matched against the run
+	// on show where it is taken.
+	assert(messageIsCurrent({ type: 'materialized', id: deterministic }, nowRunning),
+		'the run brought over from its engine was dropped because another run had started');
 });
 
 test('a parameter given a distribution per scenario draws from the scenario that runs', async () => {
@@ -10204,6 +10210,40 @@ test('one realisation can be run again in full, and a tornado is a design of the
 	// for a later edit as though they were.
 	const rep = /function replayRealisation\(settings, index\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
 	assert(/state\.runKey = null;/.test(rep), 'a replay offers its states for reuse');
+});
+
+test('a replay and dy/dp count the bar from the first output time; a page waiting on an engine says it is there', async () => {
+	const { readFileSync } = await import('node:fs');
+	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
+	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
+	const body = (name) => new RegExp(`function ${name}\\([^)]*\\) \\{([\\s\\S]*?)\\n\\}`).exec(app)?.[1] ?? '';
+	// The bar counts the output times a run has reached, from where it starts
+	// counting (`setProgress`). A replay and dy/dp report a clock as a run does,
+	// and were counted from where the run before them had got to: 99% from their
+	// first report. See test-chrome-kompartment-run-bar.py for the bar itself.
+	assert(/state\.grid = new Project\(structuredClone\(raw\)\)\.timeGrid\(\);/.test(body('countAgainst'))
+		&& /state\.gridAt = 0;/.test(body('countAgainst')), 'countAgainst does not count from the first output time');
+	const rep = body('replayRealisation');
+	assert(/countAgainst\(raw\);\n\tsetRunning\(true\);/.test(rep), 'a replay counts against the last run’s times');
+	assert(/project: structuredClone\(raw\),/.test(rep), 'a replay sends another model than the one it counts against');
+	const sens = /onRun: \(parameters\) => \{([\s\S]*?)\n\t\t\},/.exec(app)?.[1] ?? '';
+	assert(/countAgainst\(raw\);\n\t\t\tsetRunning\(true\);/.test(sens) && /type: 'local-sensitivity'/.test(sens)
+		&& /project: structuredClone\(raw\),/.test(sens), 'dy/dp counts against the last run’s times');
+	assert(/startRunClock\(\);\n\t\t\/\/ [^\n]*\n\t\tstate\.gridAt = 0;\n\t\tsetProgress\(0\);/.test(body('setRunning')),
+		'a run starts counting where the last one stopped');
+	// A page waiting on an engine says it is there: its worker cannot ask after
+	// the job while it works on something else, and serve.py takes a job nothing
+	// is heard of for two minutes for a closed page's.
+	assert(/setInterval\(sayAlive, ALIVE_EVERY\);/.test(body('findEngines')), 'the page never says it is there');
+	assert(/\/engine\/clients\/\$\{encodeURIComponent\(engines\.client\)\}\/alive/.test(body('sayAlive'))
+		&& /!waitingOnEngine\(\)/.test(body('sayAlive')), 'the page says it is there to nobody, or all the time');
+	assert(/state\.running \|\| scenariosBusy\(\) \|\| !!state\.optOpen\?\.searching/.test(body('waitingOnEngine')),
+		'a run, a scenario beside it or a calibration is not waited on');
+	assert(/get searching\(\) \{ return state\.running != null; \}/
+		.test(readFileSync(new URL('../src/ui/optdialog.js', import.meta.url), 'utf8')), 'a calibration does not say it is searching');
+	// A job the server stopped on its own is said as the server's, not as a Stop.
+	assert(/if \(!cancelled && s\.why === 'unwatched'\) \{/.test(worker) && /serve\.py stopped the run on/.test(worker),
+		'a job serve.py stopped is said as the reader’s own Stop');
 });
 
 test('a tornado’s ends are read as numbers are read: text as the number it says, null as no end given', async () => {
@@ -31339,7 +31379,7 @@ test('a sample an engine holds is asked for what each question needs, and answer
 	const serve = readFileSync(new URL('../serve.py', import.meta.url), 'utf8');
 	assert(/window\.addEventListener\('pagehide', \(ev\) => \{ if \(!ev\.persisted\) forgetEngineClient\(\); \}\);/.test(app)
 		&& /fetch\(`\/engine\/clients\/\$\{encodeURIComponent\(engines\.client\)\}\/forget`/.test(app)
-		&& /r"\/engine\/clients\/\(\[0-9A-Za-z_-\]\+\)\/forget"/.test(serve),
+		&& /r"\/engine\/clients\/\(\[0-9A-Za-z_-\]\+\)\/\(forget\|alive\)"/.test(serve),
 	'a page that goes leaves its runs and its sample on the engine');
 	// Questions about the sample are answered in the order asked.
 	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
@@ -44014,7 +44054,11 @@ test('a page holding a model’s data file hands every run the lists read in, an
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
 	for (const job of ['probabilistic', 'replay', 'tornado', 'gsa', 'local-sensitivity']) {
 		const at = app.indexOf(`type: '${job}'`);
-		assert(at > 0 && /project: structuredClone\(engineRaw\(\)\)/.test(app.slice(at, at + 200)), `the ${job} job is not handed the lists`);
+		// Or the copy read once, where the job's bar also counts against the model's times (`countAgainst`).
+		const handed = /project: structuredClone\(engineRaw\(\)\)/.test(app.slice(at, at + 200))
+			|| (/project: structuredClone\(raw\)/.test(app.slice(at, at + 200))
+				&& /const raw = engineRaw\(\);/.test(app.slice(Math.max(0, at - 1500), at)));
+		assert(at > 0 && handed, `the ${job} job is not handed the lists`);
 	}
 	assert(!/new Project\(structuredClone\(state\.raw\)\)/.test(app), 'a Project is built from the model with its links in it');
 	assert(!/samplingPlan\(new Project\(structuredClone\(state\.raw\)\)\)/.test(app), 'a plan is made from the links');

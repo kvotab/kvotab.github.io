@@ -370,6 +370,8 @@ export function openOptimiseDialog({
 
 	return {
 		handle,
+		/** Whether a search is going: the page tells an engine it is still waiting while one is. */
+		get searching() { return state.running != null; },
 		progress(p) { state.running = p; state.result = null; redraw(); },
 		finished(result) {
 			state.running = null;

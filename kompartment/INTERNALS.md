@@ -5165,7 +5165,14 @@ parts are filed into one run of the whole model, and a split that does not
 add up is solved whole instead. Whole or split, the bar moves as it goes,
 and the run's statistics say how it was solved (`stats.split`), for the
 status line and the log. Not compared with a whole solve first, as a run of
-a model only ever split is.
+a model only ever split is. The bar counts the output times the run's clock
+has passed, and a replay and dy/dp count them against the model's own times
+from the first (`countAgainst`), as a run does: counted on from where the
+run before them stopped, their bar stood at 99% from the first report
+(resources/tests/site/test-chrome-kompartment-run-bar.py, on the far-field
+example, whose run reports its clock to near its end). On an engine a
+replay is solved whole, its progress and Stop a run's (`run_realisation`
+in each engine takes the run's progress callback).
 
 ## Global sensitivity, from GlobalSensitivity.jl
 
@@ -6439,8 +6446,15 @@ pieces:
 - **The server** keeps an `Engine` per engine: one process, started the first
   time it is asked for (the default engine at once), a queue, and the job it is
   on. A new job from the same page and of the same kind cancels the older one;
-  a job nobody has asked about for 30 s is cancelled (its page has gone); an
-  archive is handed over once and kept at most ten minutes.
+  a job is cancelled as one whose page has gone only when nothing is heard of
+  the page for two minutes (`UNWATCHED`): neither its worker asking after the
+  job, which it cannot while it works on something else -- bringing an
+  assessment's run over from its engine is a minute of that -- nor the page
+  saying it is there, which it posts every ten seconds while it waits on an
+  engine (`/engine/clients/<client>/alive`, `sayAlive`). A cancelled job's
+  status says why (`why`: `asked`, `replaced`, `gone`, `unwatched`), and the
+  worker says one the server stopped on its own as the server's rather than as
+  a Stop. An archive is handed over once and kept at most ten minutes.
 - **The engines** are `python3 -m kompartment.service`,
   `Kompartment.serve_stdio()` and `kompartment-cpp --serve`: a line of JSON a
   message, jobs and cancels in,
@@ -6602,7 +6616,8 @@ little: the times, the draws, which realisations ran, the outputs and the plan.
   one run and one sample a page (`slot`: a sample does not replace the run it is
   drawn over), and a page that goes (`pagehide`, unless into the back/forward
   cache) posts `/engine/clients/<client>/forget`, which lets go of everything
-  held for it and for its scenarios (`<client>#<scenario>`).
+  held for it and for its scenarios (`<client>#<scenario>`), and stops their
+  jobs not yet done.
 - *How large.* A tab's limits -- 1 GiB in double without asking, 4 GiB at the
   reader's word -- are about a tab. A sample an engine keeps may come to what the
   machine's memory allows: serve.py says that memory in `/engine/info`
@@ -6653,9 +6668,12 @@ compresses what is not in use: five at once were 13.7 GB resident and
 **Stop.** The worker tells the server (`fetch(…, {keepalive: true})`, since the
 page may end the worker next) and the server tells the engine. A run stops at
 its next progress report -- Python through `signal`, Julia by returning `false`
-from `on_progress`. A probabilistic run stops at its next realisation, raised out
-of the progress callback; if the engine has not stopped 2 s later, the server
-ends the process, and the next job starts it again.
+from `on_progress` -- and a replayed realisation is a run: each engine's
+`run_realisation` takes the run's progress callback, which says how far along
+it is and stops it. A probabilistic run stops at its next realisation, raised
+out of the progress callback; if the engine has not stopped 2 s later, the
+server ends the process, and every run and sample it holds with it, and the
+next job starts it again.
 
 **Reuse.** Pressing Run on an unchanged model works the algebra out again over
 the states held rather than solving (`re-evaluate`). Not across a change of

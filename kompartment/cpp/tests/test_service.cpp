@@ -739,6 +739,11 @@ int main() {
                                Json::object({{"index", Json(5)}, {"seed", Json(11)}, {"iterations", Json(20)}, {"keep", Json(true)}})));
         const auto events = out_buffer.until_ended("r1");
         CHECK_MSG(name_of(events) == "done", "a replay ends done: " + name_of(events) + " " + message_of(events));
+        // And says how far along it is, as a run says it: on an assessment it is minutes.
+        bool told = false;
+        for (const Json& e : events)
+            if (e.get("event") == "progress" && e.get("fraction").is_number() && e.get("at").is_number()) told = true;
+        CHECK_MSG(told, "a replay says how far along it is");
         const std::string zip = check::read_file((scratch / "r1.zip").string());
         const Json meta = parse_json(zip_entry(zip, "results/meta.json"));
         const Json& replayed = meta.get("replayed");
@@ -869,6 +874,32 @@ int main() {
         CHECK_MSG(name_of(events) == "cancelled", "dy/dp stopped while it integrates says so: " + name_of(events) + " " + message_of(events));
         CHECK_MSG(!fs::exists(stopped), "and writes nothing");
         std::printf("dy/dp stopped after %.2f s\n", took);
+
+        // A realisation replayed, stopped while it solves: it says it was cancelled and writes
+        // nothing -- stopped as a run is, where left to finish a Stop could only end the engine,
+        // and every run and sample it holds with it. The same cells over ten times as long, one
+        // rate drawn.
+        Json drawn = cells.copy();
+        drawn["simulation"].set("end_time", Json(10000));
+        drawn["parameters"][0].set("pdf", parse_json(R"({"kind": "unif", "params": {"min": 0.005, "max": 0.02}, "values": null,
+                                                         "trmin": null, "trmax": null, "inorder": true, "pos": 0})"));
+        const std::string replayed = (scratch / "rp-stopped.zip").string();
+        const auto replay_started = std::chrono::steady_clock::now();
+        in_buffer.put(json_text(Json::object({{"op", Json("job")}, {"id", Json("rp-stop")}, {"kind", Json("replay")}, {"model", drawn},
+                                              {"options", Json::object({{"index", Json(2)}, {"seed", Json(3)}, {"iterations", Json(4)}})},
+                                              {"out", Json(replayed)}}), 0));
+        for (int tries = 0; tries < 2000; tries++) {
+            if (out_buffer.has_event("rp-stop", "progress")) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        CHECK_MSG(out_buffer.has_event("rp-stop", "progress"), "the replay says how far it has come");
+        in_buffer.put(json_text(Json::object({{"op", Json("cancel")}, {"id", Json("rp-stop")}}), 0));
+        const auto replay_events = out_buffer.until_ended("rp-stop");
+        CHECK_MSG(name_of(replay_events) == "cancelled",
+                  "a replay stopped while it solves says so: " + name_of(replay_events) + " " + message_of(replay_events));
+        CHECK_MSG(!fs::exists(replayed), "and writes nothing");
+        std::printf("the replay stopped after %.2f s\n",
+                    std::chrono::duration<double>(std::chrono::steady_clock::now() - replay_started).count());
     }
 
     // Calibrations, answered as the Julia engine's service answers them: what is said as the job
