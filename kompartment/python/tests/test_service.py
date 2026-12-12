@@ -654,6 +654,88 @@ class ReadingQuestion(unittest.TestCase):
             self.assertIn(said, str(caught.exception))
 
 
+class KeptBeside(unittest.TestCase):
+    """A run kept beside its page's next runs stays on its engine under an id of its own: asked of by
+    the id the engine holds it by, not replaced by the page's next run, let go of by the engine only
+    once no id it is held under is left, kept while its page is heard from, and let go of with the
+    page."""
+
+    def test_a_run_kept_beside_is_held_by_its_engine_until_no_id_is_left(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('kompartment_serve_kept', APP / 'serve.py')
+        server = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(server)
+        server.SWEEP_EVERY, server.KEPT_RUN_FOR = 0.05, 0.6
+        told = []
+
+        class Stand:
+            """An engine that says what it is told and asked, and answers every question."""
+            name = 'stand'
+
+            def tell(self, op, generation, **fields):
+                told.append((op, fields.get('run')))
+
+            def ask(self, op, generation, **fields):
+                told.append((f'ask {op}', fields.get('run')))
+                return {'event': 'done'}
+
+            def stop(self):
+                pass
+
+        engines = server.Engines({'stand': Stand()}, 'stand', tempfile.mkdtemp())
+        try:
+            def hold(run_id, client='pg', slot='run'):
+                with engines.lock:
+                    engines.kept[run_id] = {'engine': 'stand', 'client': client, 'generation': 1, 'slot': slot,
+                                            'seen': time.time()}
+
+            hold('r1')
+            k1 = engines.keep_beside('r1')
+            self.assertEqual((engines.kept[k1]['client'], engines.kept[k1]['slot'], engines.kept[k1]['of']),
+                             ('pg#kept', 'kept', 'r1'))
+            # Asked of by the id its engine holds it by.
+            engines.ask(k1, 'series', labels=[])
+            self.assertEqual(told[-1], ('ask series', 'r1'))
+            # The run on show let go of -- the page's next run, a save: the engine keeps it for the run kept.
+            engines.let_go('r1')
+            self.assertNotIn(('forget', 'r1'), told)
+            # Kept again from the id it is kept under; the last id let go of lets the engine let go of it.
+            k2 = engines.keep_beside(k1)
+            self.assertEqual(engines.kept[k2]['of'], 'r1')
+            engines.let_go(k1)
+            self.assertNotIn(('forget', 'r1'), told)
+            engines.let_go(k2)
+            self.assertEqual(told[-1], ('forget', 'r1'))
+            # Nothing is kept of a run no engine holds, nor of a sample.
+            hold('s1', slot='sample')
+            self.assertIsNone(engines.keep_beside('gone'))
+            self.assertIsNone(engines.keep_beside('s1'))
+            # Kept while its page is heard from, asked about or not; let go of once it is not.
+            hold('r2')
+            k3 = engines.keep_beside('r2')
+            engines.let_go('r2')
+            for _ in range(15):
+                engines.alive('pg')
+                time.sleep(0.1)
+            self.assertIn(k3, engines.kept)
+            self.assertNotIn(('forget', 'r2'), told)
+            t0 = time.time()
+            while k3 in engines.kept and time.time() - t0 < 5:
+                time.sleep(0.05)
+            self.assertNotIn(k3, engines.kept)
+            self.assertIn(('forget', 'r2'), told)
+            # The page's going lets go of the runs it kept beside.
+            hold('r3')
+            k4 = engines.keep_beside('r3')
+            engines.let_go('r3')
+            gone, _ = engines.let_go_of_client('pg')
+            self.assertGreaterEqual(gone, 1)
+            self.assertNotIn(k4, engines.kept)
+            self.assertIn(('forget', 'r3'), told)
+        finally:
+            engines.close()
+
+
 class Watched(unittest.TestCase):
     """serve.py stops a job only when its page has gone: one nobody asks after goes on while its
     page says it is there -- a page's worker cannot ask while it works on something else --,
@@ -851,6 +933,9 @@ class Server(unittest.TestCase):
         self.assertEqual(got['readings'], {'fromEngine': True, 'account': True, 'holdings': True,
                                            'arrows': got['readings']['arrows'], 'flows': True})
         self.assertGreater(got['readings']['arrows'], 0)
+        # A run kept beside the next ones: kept on the engine, the next run taking the page's place, and read
+        # beside it by a worker holding it as the page's worker holds one -- its series the run's own.
+        self.assertEqual(got['keep'], {'kept': True, 'opened': True, 'same': True})
         # A Profile part's chain, read by place where the far-field example's run is held, and as the page reads it.
         self.assertEqual(got['profile'], {'engine': 'python', 'fromEngine': True, 'same': True, 'values': 6 * 25 * 21})
         self.assertTrue(got['tornado']['onEngine'] and got['tornado']['same'], got['tornado'])

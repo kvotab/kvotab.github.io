@@ -352,6 +352,27 @@ out.capped = {
 	pool: told ? { workers: told.workers, why: told.why, asked: told.asked } : null,
 	error: got.find((m) => m.type === 'error')?.message ?? null,
 };
+// A run kept beside the next ones where its engine holds it: kept there under an id of its own, the page's next run
+// taking its place, and the run kept opened beside, as the page opens it in a worker of its own -- here in place of the
+// run on show -- its series asked of the engine, and the same as the run's own.
+got = await send({ type: 'run', id: 6, project: bio, engine });
+const keptRun = got.find((m) => m.type === 'done');
+const keptIdx = (keptRun?.payload.outputs ?? []).map((_, i) => i).slice(0, 12);
+got = await send({ type: 'columns', id: 6, indices: keptIdx });
+const keptCols = got.find((m) => m.type === 'columns')?.columns ?? [];
+got = await send({ type: 'keep-on-engine', id: 6 });
+const keep = got.find((m) => m.type === 'keep-on-engine');
+got = await send({ type: 'run', id: 7, project: bio, engine });
+got = await send({ type: 'open-engine-run', id: 8, project: bio, data: keep?.data, handle: keep?.handle });
+const besideDone = got.find((m) => m.type === 'done');
+got = await send({ type: 'columns', id: 8, indices: keptIdx });
+const besideCols = got.find((m) => m.type === 'columns')?.columns ?? [];
+out.keep = {
+	kept: !!keep?.ok && typeof keep.handle?.job === 'string' && keep.handle.job !== keptRun?.payload.engineRun,
+	opened: !!besideDone && besideDone.payload.engineRun === keep?.handle?.job,
+	same: keptCols.length === keptIdx.length && keptIdx.length > 0 && besideCols.length === keptCols.length
+		&& besideCols.every((c, i) => sameSeries(c, keptCols[i])),
+};
 // A chain read by place, for a Profile part, asked of the engine that holds a run of the far-field example -- the run
 // not brought over for it -- and read here once it has been brought over for a save: the same numbers, to the bit,
 // and the same depths. Last, since the worker holds one run and this one replaces the biosphere's.

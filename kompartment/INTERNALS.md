@@ -4276,6 +4276,29 @@ was by the same layout signature. A run with no worker behind it -- one solved
 on the page -- is kept as it stands, since the next run makes new results
 rather than writing over these.
 
+**A run an engine holds is kept on the engine.** Written out, it would come
+over whole -- on an assessment seconds of fetching, and a copy of every state in
+the page's worker, in the page and in the worker beside. So Keep first asks the
+page's worker (`keep-on-engine`), which asks the engine's server to keep the
+run beside the page's next ones (`/engine/runs/<id>/keep`, `keepBeside`) and
+hands the page the id it is kept under and all the run's archive held but its
+states (`engineData`, kept by `restoreOnEngine`). A worker of its own then holds
+it as the page's worker holds one (`open-engine-run`): without its states, its
+series asked of the engine (`startBesideOnEngine`). serve.py keeps it under an
+id of its own, `<page>#kept` in slot `kept` (`keep_beside`), which no later run
+of the page replaces; asked of, the id is the engine's for the run (`of`), and
+the engine lets go of a run only once no id it is held under is left
+(`let_go`), so the run on show replaced by the next, or let go of by a save,
+stays for the run kept from it. A run kept lives while its page is heard from:
+the page says it is there every ten minutes while it keeps one
+(`KEPT_ALIVE_EVERY`, through `sayAlive`), and the sweep takes the later of the
+two (`KEPT_RUN_FOR`). A run kept let go of on the page is let go of on the
+engine (`forgetBeside`, `forgetEngineRun`), and so is every one with its page
+(`let_go_of_client`, `<page>#`); one the engine no longer holds -- restarted --
+is said as such when it is next asked for a series, and taken out of the list.
+A server or an engine from before this keeps nothing (`notAskedThere`, as for
+the readings), and the run is written out as before.
+
 **Handed over, not copied.** What crosses to the new worker is the run's
 buffers, in the message's transfer list (`datasetBuffers` in
 `src/io/dataset.js`): a browser copies a message whole before it sends it, and
@@ -4295,8 +4318,9 @@ is asked of its own worker when it is drawn, since `resultsLive` names the run
 and `requestColumn` posts to `r.worker`; and a column on its way is the NaN
 placeholder, which the chart must not take for a series that is zero
 throughout -- `pendingCols` carries the run beside's placeholders too, read
-onto other times or not. Each holds its model and its states in memory, so at
-most six are held (`MOST_HELD`). They outlive the model they were made of, so a
+onto other times or not. Each holds its model and its states in memory -- or,
+kept on an engine, the engine holds its states -- so at most six are held
+(`MOST_HELD`). They outlive the model they were made of, so a
 run of one model can be set beside a run of the next, while an assessment's
 stored runs go with the file that brought them (`dropModelsBesideRuns`).
 
@@ -6549,7 +6573,8 @@ out there (Julia's renamed to the page's fields).
   here unawares). A refusal is posted as `columns-failed`: the page says it as
   the run's problem, keeps the run, unmarks the columns so the next drawing asks
   again, and rejects what was waiting on them (an export says *Not exported*).
-- *What needs every state* -- `dataset` (a save, Keep this run), and
+- *What needs every state* -- `dataset` (a save, and Keep this run where the
+  engine cannot keep it, see *Runs beside*), and
   `re-evaluate` where the engine cannot work the edit out itself (see below) --
   calls `materialize`: the whole run fetched from
   `/engine/runs/<id>/archive`, restored over the same build, and the engine

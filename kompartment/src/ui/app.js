@@ -1217,8 +1217,10 @@ export function messageIsCurrent(m, runId) {
 	// held it, which can take long enough for another run to start meanwhile:
 	// dropped, the page went on taking the run for one the engine still held.
 	// Checked against the run on show where it is taken.
+	// And `keep-on-engine`, the run on show kept on its engine, which the page
+	// waits for whatever runs meanwhile.
 	return PROB_REPLIES.has(m.type) || OWN_ID_REPLIES.has(m.type)
-		|| m.type === 'columns' || m.type === 'columns-failed' || m.type === 'dataset'
+		|| m.type === 'columns' || m.type === 'columns-failed' || m.type === 'dataset' || m.type === 'keep-on-engine'
 		|| m.type === 'holdings'
 		|| m.type === 'profile'
 		|| m.type === 'scene-flows'
@@ -1331,6 +1333,7 @@ function ensureWorker() {
 		if (m.type === 'columns') { acceptColumns(m); return; }
 		if (m.type === 'columns-failed') { acceptColumnsFailed(m); return; }
 		if (m.type === 'dataset') { datasetWaiting?.(m); return; }
+		if (m.type === 'keep-on-engine') { keepWaiting?.(m); return; }
 		if (m.type === 'sample-entries') { sampleWaiting?.(m); return; }
 		// The selected scenario failing is the model failing: the scenarios
 		// beside it are the same model, and are stopped rather than left to
@@ -1376,6 +1379,34 @@ let datasetWaiting = null;
  *
  * @returns {Promise<Array<{name: string, bytes: Uint8Array}>>}
  */
+/** What the page's worker says to the run on show kept on its engine, waited for; null while nothing is asked. */
+let keepWaiting = null;
+
+/**
+ * Has the page's worker ask the engine that holds the run on show to keep it
+ * beside the next ones: `{ok, handle, data}` -- the engine's id for the run
+ * kept and all its archive held but the states -- or `{ok: false, here}` where
+ * no engine keeps it, and the run is to be written out instead.
+ */
+function requestKeepOnEngine(runId) {
+	if (!worker || state.results?.detached) {
+		return Promise.reject(new Error('The run’s worker was stopped, so the run is no longer held: run it again.'));
+	}
+	if (keepWaiting) return Promise.reject(new Error('A run is being kept already.'));
+	return new Promise((resolve, reject) => {
+		const timer = setTimeout(() => {
+			keepWaiting = null;
+			reject(new Error('The worker did not answer in time.'));
+		}, DATASET_WAIT);
+		keepWaiting = (m) => {
+			clearTimeout(timer);
+			keepWaiting = null;
+			resolve(m);
+		};
+		worker.postMessage({ type: 'keep-on-engine', id: runId });
+	});
+}
+
 function requestDataset(inner) {
 	if (state.results?.local) {
 		// No worker in this run: the results are right here, so the file can be
@@ -3506,9 +3537,20 @@ function waitingOnEngine() {
 	return state.running || scenariosBusy() || !!state.optOpen?.searching;
 }
 
-/** Tells serve.py this page is still there, while it waits on an engine. */
+/**
+ * How often a page with runs kept beside it on an engine tells serve.py it is
+ * still there when it waits on nothing: well inside the two hours a run kept
+ * beside lives after its page was last heard from.
+ */
+const KEPT_ALIVE_EVERY = 600_000;
+let keptAliveAt = 0;
+
+/** Tells serve.py this page is still there, while it waits on an engine or has runs kept on one. */
 function sayAlive() {
-	if (!engines.token || !waitingOnEngine()) return;
+	if (!engines.token) return;
+	const keeping = (state.stored?.runs ?? []).some((run) => run.engineRun);
+	if (!waitingOnEngine() && !(keeping && Date.now() - keptAliveAt >= KEPT_ALIVE_EVERY)) return;
+	if (keeping) keptAliveAt = Date.now();
 	fetch(`/engine/clients/${encodeURIComponent(engines.client)}/alive`, {
 		method: 'POST', headers: { 'X-Kompartment-Token': engines.token },
 	}).catch(() => {});
@@ -14255,6 +14297,9 @@ function forgetBeside(run) {
 	else if (wasShown) s.shown = -1;
 	try { run.worker?.terminate(); } catch { /* gone already */ }
 	run.worker = null;
+	// A run its engine keeps beside this one: let go of there too.
+	if (run.engineRun) forgetEngineRun({ engineRun: run.engineRun });
+	run.engineRun = null;
 	if (storedViewCache?.run === run) storedViewCache = null;
 	if (!s.runs.length) state.stored = null;
 	// A part of the app set against it is set against another, or none.
@@ -14351,6 +14396,32 @@ async function keepRun({ app = false } = {}) {
 	// A run of the app's is of the model at its controls, and so is the model it is kept with.
 	if (r.preview?.from === 'app') appIn.applyInputs(project, r.preview.changes);
 	addBeside(run);
+	// Where an engine holds the run, it keeps it beside the next ones, and a
+	// worker beside the page's holds it as the page's own worker does -- its
+	// series asked of the engine -- so nothing of the run comes over. A server
+	// or an engine from before this keeps nothing, and the run is written out.
+	if (r.engineRun) {
+		let got;
+		try {
+			got = await requestKeepOnEngine(r.runId);
+		} catch (e) {
+			failBeside(run, e.message ?? String(e));
+			return;
+		}
+		if (!state.stored?.runs.includes(run)) {
+			// Forgotten while the engine was asked.
+			if (got.ok) forgetEngineRun({ engineRun: got.handle.job });
+			return;
+		}
+		if (got.ok) {
+			startBesideOnEngine(run, project, got);
+			return;
+		}
+		if (!got.here) {
+			failBeside(run, got.message ?? 'its engine did not keep it');
+			return;
+		}
+	}
 	let data;
 	try {
 		const parts = await requestDataset('model.json');
@@ -14452,6 +14523,26 @@ function startBeside(run, project, data) {
 	}
 }
 
+/**
+ * A run an engine keeps beside this one, held by a worker of its own as the
+ * page's worker holds one: without its states, its series asked of the engine.
+ */
+function startBesideOnEngine(run, project, { handle, data }) {
+	run.engineRun = handle.job;
+	let w;
+	try {
+		w = new Worker(new URL('../worker/sim-worker.js', import.meta.url), { type: 'module' });
+	} catch (e) {
+		failBeside(run, e.message ?? String(e));
+		return;
+	}
+	run.worker = w;
+	run.runId = ++besideIds;
+	w.onmessage = (ev) => acceptBesideMessage(run, ev.data);
+	w.onerror = (e) => failBeside(run, e.message ?? 'its worker failed');
+	w.postMessage({ type: 'open-engine-run', id: run.runId, project, data, handle });
+}
+
 function acceptBesideMessage(run, m) {
 	// Forgotten since its worker was asked.
 	if (!state.stored?.runs.includes(run)) return;
@@ -14464,6 +14555,18 @@ function acceptBesideMessage(run, m) {
 		renderAppResults();
 		for (const done of r.onColumns ?? []) done();
 		r.onColumns = [];
+		return;
+	}
+	// A run its engine no longer keeps -- restarted, or let go of with its page
+	// unheard from for two hours: said, and let go of here too.
+	if (m.type === 'columns-failed') {
+		const r = run.r;
+		if (!r || m.id !== r.runId) return;
+		const failed = new Error(m.message ?? 'the series could not be had');
+		for (const done of r.onColumns ?? []) done(failed);
+		r.onColumns = [];
+		forgetBeside(run);
+		flash(`“${run.name}” is no longer kept: ${m.message ?? 'its engine no longer holds it'}`, 'warn');
 		return;
 	}
 	if (m.id !== run.runId) return;

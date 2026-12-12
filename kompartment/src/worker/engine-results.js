@@ -257,6 +257,27 @@ export class EngineResults extends Results {
 		return readReading(await res.arrayBuffer());
 	}
 
+	/**
+	 * Has the engine keep this run beside the page's next ones, under an id of
+	 * its own (`/engine/runs/<id>/keep`): the id, or null from a server from
+	 * before this, which has no way to keep one.
+	 */
+	async keepBeside() {
+		let res;
+		try {
+			res = await fetch(`/engine/runs/${this.handle.job}/keep`, { method: 'POST', headers: this.headers });
+		} catch (e) {
+			throw Object.assign(new Error(`The ${engineName(this.handle)} engine could not be reached `
+				+ `(${e.message ?? e}).`), { name: 'Engine', hint: 'Is serve.py still running?' });
+		}
+		if (!res.ok) {
+			const error = await refusal(res, this.handle);
+			if (notAskedThere(res.status, error)) return null;
+			throw error;
+		}
+		return (await res.json()).kept ?? null;
+	}
+
 	/** The whole run, as the archive *Save with results* writes it, from the engine. */
 	async fetchArchive() {
 		let res;

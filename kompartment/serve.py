@@ -600,10 +600,32 @@ class Engines:
             return r
 
     def let_go(self, run_id):
+        """The run held under this id let go of; its engine told to let go of it once no id
+        is left that it is held under -- the run on show it was kept from, or a run kept
+        beside (`keep_beside`)."""
         with self.lock:
             r = self.kept.pop(run_id, None)
-        if r is not None:
-            self.engines[r["engine"]].tell("forget", r["generation"], run=run_id)
+            if r is None:
+                return
+            held_as = r.get("of", run_id)
+            still = any(k == held_as or v.get("of") == held_as for k, v in self.kept.items())
+        if not still:
+            self.engines[r["engine"]].tell("forget", r["generation"], run=held_as)
+
+    def keep_beside(self, run_id):
+        """The run an engine holds under `run_id` kept beside its page's next runs, under an
+        id of its own: `<page>#kept`, slot "kept", which no later run of the page replaces,
+        which lives while its page is heard from, and which the page's going lets go of. The
+        id, or None where no engine holds the run."""
+        with self.lock:
+            r = self.kept.get(run_id)
+            if r is None or r["slot"] not in ("run", "kept"):
+                return None
+            kept = secrets.token_hex(8)
+            self.kept[kept] = {"engine": r["engine"], "client": f"{r['client'].split('#', 1)[0]}#kept",
+                               "generation": r["generation"], "slot": "kept", "seen": time.time(),
+                               "of": r.get("of", run_id)}
+        return kept
 
     def let_go_of_client(self, client):
         """Every run and sample held for a page that has gone, and for the
@@ -629,7 +651,8 @@ class Engines:
         if r is None:
             return None
         path = os.path.join(self.folder, secrets.token_hex(8))
-        reply = self.engines[r["engine"]].ask(op, r["generation"], run=run_id, out=path, **fields)
+        # A run kept beside is asked of under the id its engine holds it by.
+        reply = self.engines[r["engine"]].ask(op, r["generation"], run=r.get("of", run_id), out=path, **fields)
         if reply.get("gone"):
             self.let_go(run_id)
         return reply, path
@@ -651,7 +674,10 @@ class Engines:
                 elif job.finished is not None and now - job.finished > KEPT_FOR:
                     self.forget(job)
             with self.lock:
-                idle = [k for k, r in self.kept.items() if now - r["seen"] > KEPT_RUN_FOR]
+                # A run kept beside lives while its page is heard from, asked about or not.
+                idle = [k for k, r in self.kept.items()
+                        if now - max(r["seen"], heard.get(r["client"].split("#", 1)[0], 0.0) if r["slot"] == "kept" else 0.0)
+                        > KEPT_RUN_FOR]
             for k in idle:
                 self.let_go(k)
 
@@ -827,7 +853,7 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
                 return
             self._json(202, job.status())
             return
-        m = re.fullmatch(r"/engine/runs/([0-9a-f]+)/(series|forget|bands|realisations|column|realisation|holdings|scene-flows|profile|account)", path)
+        m = re.fullmatch(r"/engine/runs/([0-9a-f]+)/(series|forget|keep|bands|realisations|column|realisation|holdings|scene-flows|profile|account)", path)
         if m and m.group(2) in READINGS:
             try:
                 fields = reading_question(m.group(2), json.loads(body or b"{}"))
@@ -839,6 +865,14 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
         if m and m.group(2) == "forget":
             ENGINES.let_go(m.group(1))
             self._json(200, {"forgotten": m.group(1)})
+            return
+        if m and m.group(2) == "keep":
+            kept = ENGINES.keep_beside(m.group(1))
+            if kept is None:
+                self._json(404, {"error": "No engine holds that run any more: it was left unasked about for two hours, "
+                                          "or the page has had a newer one since. Run it again."})
+            else:
+                self._json(200, {"kept": kept})
             return
         if m and m.group(2) in SAMPLE_QUESTIONS:
             try:

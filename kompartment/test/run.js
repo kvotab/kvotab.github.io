@@ -10317,6 +10317,55 @@ test('a reading an engine sends -- what the diagram holds, a scene’s arrows --
 	]) assert(!asked(status, message), `${status} ${message}`);
 });
 
+test('a run kept beside the next ones stays on the engine that holds it, read by a worker of its own and let go of there', async () => {
+	const { readFileSync } = await import('node:fs');
+	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
+	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
+	const body = (name) => app.slice(app.indexOf(`function ${name}(`), app.indexOf('\n}\n', app.indexOf(`function ${name}(`)));
+	// The engine is asked first; a server or an engine from before this keeps nothing, and the run is written out.
+	const keep = body('keepRun');
+	assert(/if \(r\.engineRun\) \{[\s\S]*?got = await requestKeepOnEngine\(r\.runId\);[\s\S]*?if \(got\.ok\) \{\s+startBesideOnEngine\(run, project, got\);\s+return;\s+\}\s+if \(!got\.here\) \{/.test(keep)
+		&& keep.indexOf('requestKeepOnEngine') < keep.indexOf("requestDataset('model.json')"), 'the engine is not asked to keep the run');
+	assert(/if \(got\.ok\) forgetEngineRun\(\{ engineRun: got\.handle\.job \}\);/.test(keep), 'a run forgotten while it was kept stays on the engine');
+	// Held beside by a worker of its own, and let go of on the engine with it.
+	assert(/w\.postMessage\(\{ type: 'open-engine-run', id: run\.runId, project, data, handle \}\);/.test(body('startBesideOnEngine')));
+	assert(/if \(run\.engineRun\) forgetEngineRun\(\{ engineRun: run\.engineRun \}\);/.test(body('forgetBeside')), 'the engine keeps a run let go of');
+	assert(/if \(m\.type === 'columns-failed'\) \{[\s\S]*?forgetBeside\(run\);/.test(body('acceptBesideMessage')), 'a run its engine let go of stays in the list');
+	// The page says it is there while it keeps one, now and then.
+	assert(/const keeping = \(state\.stored\?\.runs \?\? \[\]\)\.some\(\(run\) => run\.engineRun\);/.test(body('sayAlive'))
+		&& /Date\.now\(\) - keptAliveAt >= KEPT_ALIVE_EVERY/.test(body('sayAlive')), 'the engine lets go of a run kept after two hours');
+	assert(/\|\| m\.type === 'keep-on-engine'/.test(app) && /if \(m\.type === 'keep-on-engine'\) \{ keepWaiting\?\.\(m\); return; \}/.test(app));
+	// The worker asks it and hands over all the archive held but the states; the worker beside holds it so.
+	assert(/if \(msg\.type === 'keep-on-engine'\) \{[\s\S]*?await results\.keepBeside\(\)[\s\S]*?handle: \{ \.\.\.results\.handle, job: kept \}, data: results\.engineData,/.test(worker));
+	assert(/if \(msg\.type === 'open-engine-run'\) \{[\s\S]*?const results = restoreOnEngine\(project, data, handle\);/.test(worker));
+	assert(/const engineData = \{ meta: data\.meta, t: data\.t, held: data\.held \?\? null \};/.test(worker));
+	// `keepBeside`, against a server that keeps it, one from before this, and one whose engine no longer holds the run.
+	const { EngineResults } = await import('../src/worker/engine-results.js');
+	const said = [];
+	const real = globalThis.fetch;
+	const answers = [
+		{ status: 200, body: { kept: 'k9' } },
+		{ status: 404, body: { error: 'there is no such job' } },
+		{ status: 404, body: { error: 'No engine holds that run any more: it was left unasked about for two hours, or the page has had a newer one since. Run it again.' } },
+	];
+	globalThis.fetch = async (url, opts) => {
+		said.push([url, opts.method]);
+		const a = answers.shift();
+		return { ok: a.status === 200, status: a.status, json: async () => a.body };
+	};
+	try {
+		const held = { handle: { engine: { name: 'cpp', token: 't', client: 'c' }, job: 'j1' }, headers: { 'X-Kompartment-Token': 't' } };
+		const keepBeside = EngineResults.prototype.keepBeside;
+		assert(await keepBeside.call(held) === 'k9' && said[0][0] === '/engine/runs/j1/keep' && said[0][1] === 'POST', JSON.stringify(said));
+		assert(await keepBeside.call(held) === null, 'a server from before this is taken for a refusal');
+		let refused = '';
+		try { await keepBeside.call(held); } catch (e) { refused = e.message; }
+		assert(/^No engine holds that run any more/.test(refused), refused);
+	} finally {
+		globalThis.fetch = real;
+	}
+});
+
 test('a tornado’s ends are read as numbers are read: text as the number it says, null as no end given', async () => {
 	// `Number(tornado.low ?? 0.05)`, which the Julia, C++ and Python engines read the same way.
 	const { designFor } = await import('../src/sim/probabilistic.js');
@@ -31210,7 +31259,7 @@ test('a run an engine holds answers for its series as they are asked for', async
 	// built, and checked, when the whole run is brought here.
 	const fn = (src, name) => new RegExp(`\\n(?:async )?function ${name}\\([^)]*\\) \\{([\\s\\S]*?)\\n\\}`).exec(src)?.[1] ?? '';
 	const restore = fn(worker, 'restoreOnEngine');
-	assert(/if \(data\.meta\.page\) return new EngineResults\(\{ \.\.\.common, project: null, system: null, page: data\.meta\.page \}\);/.test(restore)
+	assert(/if \(data\.meta\.page\) \{\s+return Object\.assign\(new EngineResults\(\{ \.\.\.common, project: null, system: null, page: data\.meta\.page \}\), \{ engineData \}\);/.test(restore)
 		&& restore.indexOf('if (data.meta.page)') < restore.indexOf('buildSystem('), 'a run an engine holds is built here anyway');
 	const whole = fn(worker, 'materialize');
 	assert(/system: was\.system \?\? buildSystem\(project\)/.test(whole) && /o\.label !== listed\[i\]\.label/.test(whole),
@@ -39467,7 +39516,7 @@ test('the mass-balance audit closes on what the equations moved, and opens on a 
 	const { readFileSync } = await import('node:fs');
 	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
 	assert(/massBalance: results\.massBalance\(\),/.test(readFileSync(new URL('../src/sim/runner.js', import.meta.url), 'utf8'))
-		&& (worker.match(/donePayload\(results, outputs\)/g) ?? []).length === 7, 'a payload leaves the audit out');
+		&& (worker.match(/donePayload\(results, outputs\)/g) ?? []).length === 8, 'a payload leaves the audit out');
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
 	assert(/boolField\('mass_balance', \{/.test(app), 'no switch under SIMULATION');
 	assert(/parts\.push\(\['mass balance', p\.massBalance\.closed/.test(app) && /className: 'stat-balance'|classList\.add\('stat-balance'\)/.test(app));

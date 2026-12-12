@@ -133,16 +133,19 @@ series as the chart, the table or an export shows it — so the run of a large
 assessment, whose states come to well over a hundred megabytes, is on screen as
 soon as it is solved. The chart, the table, the mass-balance audit and every
 export work on it as on a run made in the browser. What needs every state brings
-the whole run over first: **Save → Model with results** and **Keep this run**.
-*Where it goes*, what the diagram and the grid show of the run, the arrows
-between a scene's shapes, a **Profile** part's chain, **Check the run…** and an
-edit worked out over the states are worked out by the engine, over the states it
-keeps, and only their answers come over. The engine keeps one run for each
-page, and one for each scenario run beside the chosen one, the next run of each
-taking its place; it lets go of a scenario that is no longer ticked, of
-everything it held for a page that is closed, of a run nobody has asked about
-for two hours, and of one it held before it was restarted: the page then says so
-where a series is missing, and **Run** makes the run again. The Julia engine
+the whole run over first: **Save → Model with results**. *Where it goes*, what
+the diagram and the grid show of the run, the arrows between a scene's shapes, a
+**Profile** part's chain, **Check the run…** and an edit worked out over the
+states are worked out by the engine, over the states it keeps, and only their
+answers come over. **Keep this run** keeps the run on the engine as well, beside
+the page's next runs, and the page asks it for the kept run's series as it asks
+for the run on show's. The engine keeps one run for each page, the runs it kept,
+and one for each scenario run beside the chosen one, the next run of each taking
+its place; it lets go of a scenario that is no longer ticked, of a run kept that
+the page lets go of, of everything it held for a page that is closed, of a run
+nobody has asked about for two hours — a run kept, two hours after the page was
+last heard from — and of one it held before it was restarted: the page then says
+so where a series is missing, and **Run** makes the run again. The Julia engine
 solves the scenarios run beside the chosen one side by side, one to a thread, as
 the browser solves them on its cores; the Python engine solves them one after
 another.
@@ -3209,7 +3212,10 @@ after this one's. The legend and the column heads say which run it is:
   the new one. What can be kept is a current run of the model at its own
   values: not one the model has moved on from, not one realisation of a
   sample, and not a run at an app's controls — which the app's own *Keep this
-  run* button keeps; see [Set against a run kept](#set-against-a-run-kept).
+  run* button keeps; see [Set against a run kept](#set-against-a-run-kept). A
+  run an engine on this machine made stays on that engine when it is kept,
+  rather than coming over to the tab: on a large assessment that is gigabytes of
+  the browser's memory a run kept.
 - **Open a run…** reads a file saved with **Save → Model with results** and
   sets its run beside this one, without opening its model in place of this
   one: a run from yesterday, or of another version of the model. An

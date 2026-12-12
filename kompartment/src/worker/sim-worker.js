@@ -1695,11 +1695,16 @@ function restoreOnEngine(project, data, handle) {
 		solution: { t: data.t, y: null, stats }, timing: data.meta.timing ?? null, handle,
 		massBalance: data.meta.massBalance ?? null, raw: project,
 	};
-	if (data.meta.page) return new EngineResults({ ...common, project: null, system: null, page: data.meta.page });
+	// What a worker beside this one needs to hold the same run: all the archive
+	// held but the states, which it did not hold.
+	const engineData = { meta: data.meta, t: data.t, held: data.held ?? null };
+	if (data.meta.page) {
+		return Object.assign(new EngineResults({ ...common, project: null, system: null, page: data.meta.page }), { engineData });
+	}
 	const built = new Project(project);
 	const system = buildSystem(built);
 	checkLayout(system, data.meta);
-	return new EngineResults({ ...common, project: built, system });
+	return Object.assign(new EngineResults({ ...common, project: built, system }), { engineData });
 }
 
 /**
@@ -3281,6 +3286,53 @@ self.onmessage = async (ev) => {
 				self.postMessage({ type: 'sample-entries', id: msg.id, ok: false, why: e.gone ? gone : e.message ?? String(e) });
 			}
 		});
+		return;
+	}
+
+	// The run on show kept beside the next ones where its engine holds it: the
+	// engine keeps it under an id of its own, and a worker beside this one holds
+	// it as this one does -- its series asked of the engine -- so nothing of it
+	// comes over. A run no engine holds, or a server from before this, answers
+	// `here`, and the page writes the run out instead, as Save with results does.
+	if (msg.type === 'keep-on-engine') {
+		const { id } = msg;
+		try {
+			if (!last || last.id !== id) throw new Error('The run on show is no longer held here: run it again.');
+			const results = last.results;
+			const kept = results.onEngine && results.engineData ? await results.keepBeside() : null;
+			if (!kept) {
+				self.postMessage({ type: 'keep-on-engine', id, ok: false, here: true });
+				return;
+			}
+			self.postMessage({
+				type: 'keep-on-engine', id, ok: true, handle: { ...results.handle, job: kept }, data: results.engineData,
+			});
+		} catch (e) {
+			self.postMessage({ type: 'keep-on-engine', id, ok: false, message: e.message ?? String(e) });
+		}
+		return;
+	}
+
+	// A run an engine keeps beside the run on show, held here as the page's own
+	// worker holds one: without its states, its series asked of the engine.
+	if (msg.type === 'open-engine-run') {
+		cancelled = false;
+		const { id, project, data, handle } = msg;
+		try {
+			const results = restoreOnEngine(project, data, handle);
+			results.timing = { ...(data.meta.timing ?? {}), opened: true, engine: handle.engine.name };
+			const outputs = results.outputs();
+			last = { id, results, outputs, rev: null, engine: handle.engine.name };
+			self.postMessage({
+				type: 'done', id, opened: true,
+				payload: { ...donePayload(results, outputs), engine: handle.engine.name, engineRun: handle.job },
+				log: Array.isArray(data.meta.log) ? data.meta.log : null,
+			});
+		} catch (e) {
+			self.postMessage({
+				type: 'error', id, name: e.name ?? 'Results', message: e.message ?? String(e), blockName: null,
+			});
+		}
 		return;
 	}
 
