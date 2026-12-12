@@ -84,6 +84,30 @@ _flows_name(block) = (q = get(block, "qname", nothing); q isa AbstractString ? S
 _flows_text(v) = v isa AbstractString ? String(v) : nothing
 _flows_moves(series) = any(v -> !(v == 0.0), series)
 
+"""
+A way an amount of a family moves (a route of `familyRoutes`): its `kind` ("transfer", "in", "out",
+"decay" or "ingrowth"), `name`, the transfer or source it is of (`line`, `nothing` for decay, ingrowth and
+what a set of waste packages does within itself), its two ends (a place's key or `(outside)`), and what
+its rate is made of -- a slot of the algebra (`slot`, times the donor's inventory where `by_donor`), a
+decay constant times a state's inventory (`lam`, `state`), or the parents' shares (`parents`). States
+and slots from 0; -1 for none.
+"""
+struct _FlowsRoute
+    kind::String
+    name::String
+    line::Union{Nothing,String}
+    from::String
+    to::String
+    slot::Int
+    donor::Int
+    by_donor::Bool
+    lam::Float64
+    state::Int
+    parents::Vector{Tuple{Float64,Int}}
+end
+_flows_slot_route(kind, name, line, from, to, slot, donor, by_donor) =
+    _FlowsRoute(kind, name, line, from, to, slot, donor, by_donor, 0.0, -1, Tuple{Float64,Int}[])
+
 function _flows_nuclide_dim(b::Builder, dims)
     for (i, d) in enumerate(dims)
         is_nuclide_dim(b, d) && return i
@@ -92,8 +116,9 @@ function _flows_nuclide_dim(b::Builder, dims)
 end
 
 """
-One family's places and the routes of its lines (`familyRoutes`, without the decay, the ingrowth and
-what a set of waste packages does within itself, which are of no line).
+One family's places and every route of it (`familyRoutes`): every state that holds some of it, and every
+way an amount of it moves, `_FlowsRoute`s -- the routes of a line those whose `line` is a transfer or a
+source; decay, ingrowth and what a set of waste packages does within itself are of none.
 """
 function _flows_family_routes(results::Results, family)
     b = results.system.builder
@@ -133,7 +158,7 @@ function _flows_family_routes(results::Results, family)
         end
         push!(families, (fam, start))
     end
-    routes = NamedTuple{(:line, :slot, :donor, :by_donor),Tuple{String,Int,Int,Bool}}[]
+    routes = _FlowsRoute[]
     isempty(families) && return (families=families, chosen=nothing, places=places_all[1:0], routes=routes)
     chosen = if family !== nothing && haskey(by_family, family)
         String(family)
@@ -146,6 +171,9 @@ function _flows_family_routes(results::Results, family)
     end
     places = places_all[by_family[chosen]]
     in_family(off) = off >= 0 && get(family_of, off, nothing) == chosen
+    key_of(state) = places_all[place_of[state]].key
+    # The sets of waste packages whose release a transfer carries on to a block.
+    carried = Set{String}()
     for tr in project.blocks["transfers"]
         line = _flows_name(tr)
         alg = get(b.alg_by_name, line, nothing)
@@ -154,6 +182,8 @@ function _flows_family_routes(results::Results, family)
         src = nothing
         if from !== nothing && !isempty(from)
             w = get(b.waste_by_name, from, nothing)
+            # Out of a waste package, the release leaves its exposed inventory.
+            w !== nothing && to !== nothing && !isempty(to) && haskey(state_by_name, to) && push!(carried, w[:q])
             src = w !== nothing ? w[:exposed] : get(state_by_name, from, nothing)
         end
         tgt = (to !== nothing && !isempty(to)) ? get(state_by_name, to, nothing) : nothing
@@ -168,7 +198,24 @@ function _flows_family_routes(results::Results, family)
             from_here = in_family(d) && haskey(place_of, d)
             to_here = in_family(r) && haskey(place_of, r)
             (from_here || to_here) || continue
-            push!(routes, (line=line, slot=alg.base + off, donor=d, by_donor=by_donor))
+            kind = from_here && to_here ? "transfer" : from_here ? "out" : "in"
+            push!(routes, _flows_slot_route(kind, line, line, from_here ? key_of(d) : _FLOWS_OUTSIDE,
+                                            to_here ? key_of(r) : _FLOWS_OUTSIDE, alg.base + off, d, by_donor))
+        end
+    end
+    # A set of waste packages' own moves: what fails, from the intact packages to the exposed
+    # inventory; and a release no transfer carries, out of the model.
+    for W in b.waste_layout
+        intact, exposed = W[:intact], W[:exposed]
+        for off in 0:W.width-1
+            p = intact.base + off
+            e = exposed.base + off
+            in_family(p) || continue
+            push!(routes, _flows_slot_route("transfer", "$(W[:q]) fail", nothing, key_of(p), key_of(e),
+                                            W[:hazard_slot].base, p, true))
+            W[:q] in carried && continue
+            push!(routes, _flows_slot_route("out", "$(W[:q]) release", nothing, key_of(e), _FLOWS_OUTSIDE,
+                                            W[:release_slot].base + off, -1, false))
         end
     end
     for s in project.blocks["inflows"]
@@ -183,7 +230,40 @@ function _flows_family_routes(results::Results, family)
         for off in 0:alg.width-1
             r = _flows_at(find_tgt, _flows_positions(space, alg.dims, off))
             (in_family(r) && haskey(place_of, r)) || continue
-            push!(routes, (line=line, slot=alg.base + off, donor=-1, by_donor=false))
+            push!(routes, _flows_slot_route("in", line, line, _FLOWS_OUTSIDE, key_of(r), alg.base + off, -1, false))
+        end
+    end
+    # Decay and ingrowth, from the same tables the derivative reads.
+    material_list = project.material_list_name
+    tables = Dict{String,DecayTables}()
+    table_for(lst) = get!(tables, lst) do
+        model = lst == material_list ? decay_model(project) : decay_model_for(project, lst)
+        decay_tables(model, list_size(space, lst))
+    end
+    for s in b.states
+        (s.kind == "compartment" || s.kind == "waste_package") || continue
+        material_list === nothing && continue
+        (s.block isa AbstractDict && get(s.block, "handle_decay", nothing) === false) && continue
+        m = _flows_nuclide_dim(b, s.dims)
+        m == 0 && continue
+        D = table_for(s.dims[m])
+        stride_m = strides(space, s.dims)[m]
+        for off in 0:s.width-1
+            si = s.base + off
+            in_family(si) || continue
+            nm = _flows_positions(space, s.dims, off)[m]
+            key = key_of(si)
+            lam = D.lam[nm+1]
+            if lam > 0
+                push!(routes, _FlowsRoute("decay", "decay", nothing, key, _FLOWS_OUTSIDE, -1, -1, false, lam, si,
+                                          Tuple{Float64,Int}[]))
+            end
+            o, c = D.ioff[nm+1], D.icnt[nm+1]
+            if c > 0
+                parents = Tuple{Float64,Int}[(D.icoef[o+q+1], si + (D.ipar[o+q+1] - nm) * stride_m) for q in 0:c-1]
+                push!(routes, _FlowsRoute("ingrowth", "ingrowth", nothing, _FLOWS_OUTSIDE, key, -1, -1, false, 0.0, -1,
+                                          parents))
+            end
         end
     end
     return (families=families, chosen=chosen, places=places, routes=routes)
@@ -244,12 +324,15 @@ function held_and_carried(results::Results; family=nothing)
             held[series].second[k] += row[state+1]
         end
     end
-    rates = [zeros(T) for _ in fr.routes]
-    if !isempty(fr.routes)
+    # Only the routes that are of a line: decay, ingrowth and what a set of waste packages does
+    # within itself are drawn as no line.
+    lined = filter(r -> r.line !== nothing, fr.routes)
+    rates = [zeros(T) for _ in lined]
+    if !isempty(lined)
         for k in 1:T
             row = results.y[k]
             X = evaluate_algebraic!(sys, results.t[k], row)
-            for (j, r) in enumerate(fr.routes)
+            for (j, r) in enumerate(lined)
                 v = r.by_donor ? X[r.slot+1] * (r.donor >= 0 ? row[r.donor+1] : 0.0) : X[r.slot+1]
                 rates[j][k] = isfinite(v) ? v : NaN
             end
@@ -257,7 +340,7 @@ function held_and_carried(results::Results; family=nothing)
     end
     carried = Pair{String,Vector{Float64}}[]
     carried_at = Dict{String,Int}()
-    for (j, r) in enumerate(fr.routes)
+    for (j, r) in enumerate(lined)
         at = get(carried_at, r.line, 0)
         if at == 0
             push!(carried, r.line => rates[j])
@@ -284,6 +367,109 @@ function held_and_carried(results::Results; family=nothing)
         end
     end
     return (family=chosen, families=fr.families, unit=mixed ? nothing : something(unit, ""), held=held, carried=carried)
+end
+
+"""What a family is counted in (`familyUnit`): what its places are, "" where they have none, `nothing`
+where they are counted in more than one."""
+function _flows_family_unit(sys, b::Builder, chosen, places)
+    material = chosen == UNINDEXED_FAMILY ? nothing : chosen
+    units = material_units(sys)
+    state_by_name = Dict{String,Entry}(s.name => s for s in b.states)
+    unit = nothing
+    for p in places
+        e = get(state_by_name, p.block, nothing)
+        u = e === nothing ? "" : _flows_unit_at(e, material, units)
+        if unit === nothing
+            unit = u
+        elseif u != unit
+            return nothing
+        end
+    end
+    return something(unit, "")
+end
+
+"""
+    flow_account(results; family=nothing) -> NamedTuple
+
+Where the inventory goes (`flowAccount`): the account of one family over a run -- what each of its places
+held at every output time, and what each route carried from the start to every output time, added up
+between the output times by the trapezium rule; what no route accounts for is each place's change of
+inventory less every route, a route of its own (`other`). `(family, families, unit, t, places, links)`,
+a place `(key, label, block, series)` and a link `(kind, name, from, to, cum)`; `family` nothing, and
+nothing else, for a run with no compartment.
+"""
+function flow_account(results::Results; family=nothing)
+    sys = results.system
+    b = sys.builder
+    t = Float64.(results.t)
+    T = length(t)
+    y = results.y
+    fr = _flows_family_routes(results, family)
+    Place = NamedTuple{(:key, :label, :block, :series),Tuple{String,String,String,Vector{Float64}}}
+    Link = NamedTuple{(:kind, :name, :from, :to, :cum),Tuple{String,String,String,String,Vector{Float64}}}
+    fr.chosen === nothing && return (family=nothing, families=Tuple{String,Float64}[], unit=nothing, t=t, places=Place[],
+                                      links=Link[], held=0)
+    routes = fr.routes
+    rates = [zeros(T) for _ in routes]
+    needs_x = any(r -> r.kind in ("transfer", "in", "out"), routes)
+    for k in 1:T
+        row = y[k]
+        X = needs_x ? evaluate_algebraic!(sys, t[k], row) : nothing
+        for (j, r) in enumerate(routes)
+            v = if r.slot >= 0
+                r.by_donor ? X[r.slot+1] * (r.donor >= 0 ? row[r.donor+1] : 0.0) : X[r.slot+1]
+            elseif r.kind == "decay"
+                r.lam * row[r.state+1]
+            else
+                g = 0.0
+                for (coef, at) in r.parents
+                    g += coef * row[at+1]
+                end
+                g
+            end
+            rates[j][k] = isfinite(v) ? v : NaN
+        end
+    end
+    # Added up between the output times, where both ends are numbers. A route that never
+    # carried anything is no route of this account.
+    links = Link[]
+    for (j, r) in enumerate(routes)
+        rate = rates[j]
+        cum = zeros(T)
+        total = 0.0
+        for k in 2:T
+            dt = t[k] - t[k-1]
+            a, c = rate[k-1], rate[k]
+            (dt > 0 && isfinite(a) && isfinite(c)) && (total += 0.5 * (a + c) * dt)
+            cum[k] = total
+        end
+        any(v -> v != 0, cum) && push!(links, (kind=r.kind, name=r.name, from=r.from, to=r.to, cum=cum))
+    end
+    # What no route accounts for, place by place: its change of inventory less what the routes
+    # brought and took.
+    series = Dict{String,Vector{Float64}}(p.key => Float64[y[k][p.state+1] for k in 1:T] for p in fr.places)
+    for p in fr.places
+        s = series[p.key]
+        other = Float64[s[k] - s[1] for k in 1:T]
+        for l in links
+            l.to == p.key && (other .-= l.cum)
+            l.from == p.key && (other .+= l.cum)
+        end
+        biggest = 0.0
+        for v in other
+            biggest = max(biggest, abs(v))
+        end
+        biggest > 0 && push!(links, (kind="other", name="other", from=_FLOWS_OUTSIDE, to=p.key, cum=other))
+    end
+    # Nor is a place that never held anything and that no route touches.
+    touched = Set{String}()
+    for l in links
+        push!(touched, l.from, l.to)
+    end
+    kept = filter(p -> p.key in touched || any(v -> v != 0, series[p.key]), fr.places)
+    return (family=fr.chosen, families=fr.families,
+            unit=_flows_family_unit(sys, b, fr.chosen, isempty(kept) ? fr.places : kept), t=t,
+            places=Place[(key=p.key, label=p.key, block=p.block, series=series[p.key]) for p in kept], links=links)
 end
 
 """
@@ -534,6 +720,20 @@ function holdings_answer(h, times::Integer)
                                      "unit" => h.unit, "held" => String[p.first for p in h.held],
                                      "carried" => String[p.first for p in h.carried], "times" => Int(times))
     return _flows_answer(header, [[p.second for p in h.held]; [p.second for p in h.carried]])
+end
+
+"""*Where it goes* as the engines send it to the page (`account_answer`): a header -- the family, the
+families with what each held at the start, the unit, the places and the routes by name -- and then the
+output times, each place's series and each route's total, every one as long as the times."""
+function account_answer(a)
+    header = OrderedDict{String,Any}("family" => a.family,
+                                     "families" => Any[OrderedDict{String,Any}("name" => n, "start" => s) for (n, s) in a.families])
+    a.family === nothing || (header["unit"] = a.unit)
+    header["places"] = Any[OrderedDict{String,Any}("key" => p.key, "label" => p.label, "block" => p.block) for p in a.places]
+    header["links"] = Any[OrderedDict{String,Any}("kind" => l.kind, "name" => l.name, "from" => l.from, "to" => l.to)
+                          for l in a.links]
+    header["times"] = length(a.t)
+    return _flows_answer(header, [[a.t]; [p.series for p in a.places]; [l.cum for l in a.links]])
 end
 
 function scene_flows_answer(f, times::Integer)

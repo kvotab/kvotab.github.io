@@ -51,6 +51,36 @@ struct Holdings {
 /// `family` none: the one with the most inventory at the start.
 Holdings held_and_carried(Results& results, const std::optional<std::string>& family);
 
+/// A place of *Where it goes*: a state of a compartment or a set of waste packages, and what it
+/// held at every output time.
+struct AccountPlace {
+    std::string key, label, block;
+    std::vector<double> series;
+};
+/// A route of *Where it goes*: `kind` "transfer", "in", "out", "decay", "ingrowth" or "other";
+/// `from` and `to` a place's key or `(outside)`; `cum` what it carried from the start to every
+/// output time.
+struct AccountLink {
+    std::string kind, name, from, to;
+    std::vector<double> cum;
+};
+/// Where the inventory goes (`flowAccount`): the account of one family over a run -- what each of
+/// its places held, and what each route carried, added up between the output times by the
+/// trapezium rule; what no route accounts for, each place's change of inventory less every route,
+/// a route of its own (`other`). `family` none, and nothing else, for a run with no compartment;
+/// `unit` "" none and none more than one.
+struct Account {
+    std::optional<std::string> family;
+    std::vector<std::pair<std::string, double>> families;
+    std::optional<std::string> unit;
+    std::vector<double> t;
+    std::vector<AccountPlace> places;
+    std::vector<AccountLink> links;
+};
+
+/// `family` none: the one with the most inventory at the start.
+Account flow_account(Results& results, const std::optional<std::string>& family);
+
 /// A scene's shape as far as what it shows: blocks, each whole or at some of its indices.
 struct SceneShape {
     std::optional<std::string> id;
@@ -91,5 +121,9 @@ std::vector<SceneShape> scene_shapes(const Json& raw);
 /// arrow's series in its order.
 std::string holdings_answer(const Holdings& h, std::size_t times);
 std::string scene_flows_answer(const SceneFlows& f, std::size_t times);
+/// *Where it goes* as the engines send it: a header -- the family, the families with what each held
+/// at the start, the unit, the places and the routes by name -- then the output times, each place's
+/// series and each route's total.
+std::string account_answer(const Account& a);
 
 }  // namespace kompartment

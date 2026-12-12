@@ -56,10 +56,12 @@ const bioShapes = bio.compartments.map((c) => ({ id: c.name, series: [{ block: c
 const readings = async () => {
 	const h = await send({ type: 'holdings', id: 1, seq: 1, family: null });
 	const f = await send({ type: 'scene-flows', id: 1, key: 'k', shapes: bioShapes, nuclide: '*' });
+	const a = await send({ type: 'flows', id: 1, seq: 1, family: null });
 	return {
 		holdings: h.find((m) => m.type === 'holdings')?.holdings ?? null,
 		flows: f.find((m) => m.type === 'scene-flows')?.flows ?? null,
-		brought: [...h, ...f].some((m) => m.type === 'materialized'),
+		account: a.find((m) => m.type === 'flows')?.account ?? null,
+		brought: [...h, ...f, ...a].some((m) => m.type === 'materialized'),
 	};
 };
 const there = await readings();
@@ -68,8 +70,17 @@ const saved = got.find((m) => m.type === 'dataset');
 const here = await readings();
 const sameSeries = (a, b) => a.length === b.length && Array.prototype.every.call(a, (v, i) => Object.is(v, b[i]));
 const sameNamed = (a, b) => a.length === b.length && a.every((x, i) => x.name === b[i].name && sameSeries(x.series, b[i].series));
+// Where it goes: the same family, places and routes, every series and total to the bit.
+const sameAccount = (a, b) => !!a && !!b && a.family === b.family && a.unit === b.unit
+	&& JSON.stringify(a.families) === JSON.stringify(b.families) && sameSeries(a.t, b.t)
+	&& a.places.length === b.places.length && a.links.length === b.links.length && a.places.length > 0
+	&& a.places.every((p, i) => p.key === b.places[i].key && p.label === b.places[i].label && p.block === b.places[i].block
+		&& sameSeries(p.series, b.places[i].series))
+	&& a.links.every((l, i) => l.kind === b.links[i].kind && l.name === b.links[i].name && l.from === b.links[i].from
+		&& l.to === b.links[i].to && sameSeries(l.cum, b.links[i].cum));
 out.readings = {
-	fromEngine: !!there.holdings && !!there.flows && !there.brought,
+	fromEngine: !!there.holdings && !!there.flows && !!there.account && !there.brought,
+	account: sameAccount(there.account, here.account),
 	holdings: !!there.holdings && !!here.holdings && there.holdings.family === here.holdings.family
 		&& there.holdings.unit === here.holdings.unit && there.holdings.held.length > 0
 		&& sameNamed(there.holdings.held, here.holdings.held) && sameNamed(there.holdings.carried, here.holdings.carried),

@@ -1,7 +1,7 @@
-// Writes test/fixtures/flows.json: what a scene's arrows and the diagram's holdings read of a run, as the
-// application works them out (`sceneFlows` in ../src/sim/sceneflows.js, `heldAndCarried` in ../src/sim/flows.js),
-// for the Python, Julia and C++ engines to work out from the same states and compare with: an engine that holds a
-// run answers these itself rather than sending the run over.
+// Writes test/fixtures/flows.json: what a scene's arrows, the diagram's holdings and *Where it goes* read of a run,
+// as the application works them out (`sceneFlows` in ../src/sim/sceneflows.js, `heldAndCarried` and `flowAccount`
+// in ../src/sim/flows.js), for the Python, Julia and C++ engines to work out from the same states and compare with:
+// an engine that holds a run answers these itself rather than sending the run over.
 //
 //     node test/flows-fixtures.mjs
 //
@@ -12,7 +12,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { Project } from '../src/domain/project.js';
 import { run } from '../src/sim/runner.js';
-import { heldAndCarried } from '../src/sim/flows.js';
+import { heldAndCarried, flowAccount } from '../src/sim/flows.js';
 import { sceneFlows } from '../src/sim/sceneflows.js';
 import { ALL_NUCLIDES } from '../src/domain/scenevalues.js';
 
@@ -70,6 +70,19 @@ function add(name, raw, { points = 25, families = [null], flows = [] } = {}) {
 				},
 			};
 		}),
+		// The account of each family the holdings are asked of: what each place held, and every route's total.
+		accounts: families.map((family) => {
+			const a = flowAccount(r, { family });
+			return {
+				family,
+				expected: {
+					family: a.family, families: a.families, ...('unit' in a ? { unit: a.unit } : {}), t: numbers(a.t),
+					places: a.places.map((x) => ({ key: x.key, label: x.label, block: x.block, series: numbers(x.series) })),
+					links: a.links.map((l) => ({ kind: l.kind, name: l.name, from: l.from, to: l.to, cum: numbers(l.cum) })),
+					...('held' in a ? { held: a.held } : {}),
+				},
+			};
+		}),
 		flows: flows.map(({ shapes, nuclide }) => {
 			const f = sceneFlows(r, { shapes, nuclide });
 			return {
@@ -124,10 +137,12 @@ add('a source and a running mean', rec, {
 add('a decay chain', example('decay-chain'), { families: [null, 'Np-237'] });
 
 writeFileSync(new URL('./fixtures/flows.json', import.meta.url), `${JSON.stringify({
-	note: 'Written by test/flows-fixtures.mjs: the readings a scene and the diagram ask of a run, as the application '
-		+ 'works them out, for the engines to work out from the same states.',
+	note: 'Written by test/flows-fixtures.mjs: the readings a scene, the diagram and Where it goes ask of a run, as the '
+		+ 'application works them out, for the engines to work out from the same states.',
 	all_nuclides: ALL_NUCLIDES,
 	cases,
 })}\n`);
 console.log(cases.map((c) => `${c.name}: ${c.y.length} times x ${c.y[0]?.length ?? 0} states, `
-	+ `${c.holdings.length} holdings, ${c.flows.length} flows`).join('\n'));
+	+ `${c.holdings.length} holdings, ${c.accounts.length} accounts `
+	+ `(${c.accounts.map((a) => `${a.expected.places.length} places, ${a.expected.links.length} links`).join('; ')}), `
+	+ `${c.flows.length} flows`).join('\n'));

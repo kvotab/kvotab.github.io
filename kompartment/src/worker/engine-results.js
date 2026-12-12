@@ -15,8 +15,8 @@
  * A series is asked of the engine when the page asks for it (`fetchSeries`),
  * by its label, and the engine works it out from its states as `seriesMany`
  * would here. So are what the diagram's blocks hold and its lines carry, what
- * moves between a scene's shapes and a chain read by place (`reading`): only
- * those come over. What
+ * moves between a scene's shapes, a chain read by place and *Where it goes*
+ * (`reading`): only those come over. What
  * needs every state -- saving the run, keeping it beside, working an edit out
  * over it -- fetches the whole run first (`fetchArchive`), and the engine is
  * then told it may let go of it.
@@ -46,11 +46,12 @@ export async function refusal(res, handle) {
 
 /**
  * A reading as the engines send it (`holdings_answer`, `scene_flows_answer`,
- * `profile_answer`): the header's length (four bytes, little-endian), the
- * header as JSON, zeros to the next multiple of eight bytes, and the numbers it
- * names after it as little-endian doubles -- every series, each `times` long;
- * or a chain's depths, where the header counts any, and then its values. Read
- * into what `heldAndCarried`, `sceneFlows` or `chainProfile` (../sim) give,
+ * `profile_answer`, `account_answer`): the header's length (four bytes,
+ * little-endian), the header as JSON, zeros to the next multiple of eight
+ * bytes, and the numbers it names after it as little-endian doubles -- every
+ * series, each `times` long, an account's output times first; or a chain's
+ * depths, where the header counts any, and then its values. Read into what
+ * `heldAndCarried`, `sceneFlows`, `chainProfile` or `flowAccount` (../sim) give,
  * each array its own buffer: they are handed to the page one by one.
  *
  * @param {ArrayBuffer} buffer
@@ -63,6 +64,7 @@ export function readReading(buffer) {
 	const at = Math.ceil((4 + n) / 8) * 8;
 	const T = header.times;
 	if (header.along !== undefined) return readProfile(buffer, header, at);
+	if (Array.isArray(header.links)) return readAccount(buffer, header, at);
 	const holdings = Array.isArray(header.held);
 	const count = holdings ? header.held.length + header.carried.length : header.arrows.length;
 	if (!Number.isInteger(T) || buffer.byteLength - at !== count * T * 8) {
@@ -84,6 +86,26 @@ export function readReading(buffer) {
 		arrows: header.arrows.map((a) => ({
 			from: a.from, to: a.to, series: next(), lines: a.lines, others: a.others,
 		})),
+	};
+}
+
+/** *Where it goes*, as `flowAccount` gives it: the output times, each place's series, each route's total. */
+function readAccount(buffer, header, at) {
+	const T = header.times;
+	const count = Number.isInteger(T) ? T * (1 + header.places.length + header.links.length) : NaN;
+	if (!Number.isInteger(count) || buffer.byteLength - at !== count * 8) {
+		throw Object.assign(new Error(`The engine's answer holds ${(buffer.byteLength - at) / 8} numbers for `
+			+ `${header.places.length} places and ${header.links.length} routes of ${T} times.`), { name: 'Engine' });
+	}
+	const data = new Float64Array(buffer, at, count);
+	let k = 0;
+	const next = () => data.slice(T * k, T * ++k);
+	const t = Array.from(next());
+	if (header.family === null) return { family: null, families: [], t, places: [], links: [], held: 0 };
+	return {
+		family: header.family, families: header.families, unit: header.unit, t,
+		places: header.places.map((p) => ({ key: p.key, label: p.label, block: p.block, series: next() })),
+		links: header.links.map((l) => ({ kind: l.kind, name: l.name, from: l.from, to: l.to, cum: next() })),
 	};
 }
 

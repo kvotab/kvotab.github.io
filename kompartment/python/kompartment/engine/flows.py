@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 import numpy as np
 
+from .builder import decay_tables
 from .farfield import held_cells
 from .project import js_truthy
 from .runner import _material_dim
@@ -129,9 +130,13 @@ def _rows(results: Any) -> np.ndarray:
 
 
 def _family_routes(results: Any, family: Optional[str]) -> Dict[str, Any]:
-    """One family's places and the routes of its lines (``familyRoutes``, without
-    the decay, the ingrowth and what a set of waste packages does within itself,
-    which are of no line)."""
+    """One family's places and routes in a run (``familyRoutes``): every state that
+    holds some of it, and every way an amount of it moves -- ``{kind, name, line,
+    from, to}`` and what its rate is made of: ``slot`` (and ``donor``, ``by_donor``)
+    for one the algebra gives, ``lam`` and ``state`` for decay, ``parents`` for
+    ingrowth. ``line`` is the transfer or source a route is of, None for decay,
+    ingrowth and what a set of waste packages does within itself, which are of no
+    line."""
     b = results.system.builder
     space = b.space
     Y = _rows(results)
@@ -178,17 +183,23 @@ def _family_routes(results: Any, family: Optional[str]) -> Dict[str, Any]:
     def in_family(off: int) -> bool:
         return off >= 0 and family_of.get(off) == chosen
 
-    routes = []
+    def key_of(state: int) -> str:
+        return every[place_of[state]]['key']
+
+    routes: List[Dict[str, Any]] = []
+    # The sets of waste packages whose release a transfer carries on to a block.
+    carried = set()
     for tr in results.project.transfers:
         line = _name(tr)
         alg = b.alg_by_name.get(line)
         if alg is None:
             continue
         frm, to = _text(tr.get('from')), _text(tr.get('to'))
-        src = None
-        if frm:
-            W = b.waste_by_name.get(frm)
-            src = W.exposed if W is not None else state_by_name.get(frm)
+        W = b.waste_by_name.get(frm) if frm else None
+        # Out of a waste package, the release leaves its exposed inventory.
+        if W is not None and to and to in state_by_name:
+            carried.add(W.q)
+        src = W.exposed if W is not None else (state_by_name.get(frm) if frm else None)
         tgt = state_by_name.get(to) if to else None
         find_src = _Locator(space, alg.dims, src, tr['name'])
         find_tgt = _Locator(space, alg.dims, tgt, tr['name'])
@@ -197,9 +208,27 @@ def _family_routes(results: Any, family: Optional[str]) -> Dict[str, Any]:
             pos = _positions(space, alg.dims, off)
             d = find_src.at(pos) if find_src.ok else -1
             r = find_tgt.at(pos) if find_tgt.ok else -1
-            if not ((in_family(d) and d in place_of) or (in_family(r) and r in place_of)):
+            from_here = in_family(d) and d in place_of
+            to_here = in_family(r) and r in place_of
+            if not (from_here or to_here):
                 continue
-            routes.append({'line': line, 'slot': alg.base + off, 'donor': d, 'by_donor': by_donor})
+            routes.append({'kind': 'transfer' if from_here and to_here else 'out' if from_here else 'in',
+                           'name': line, 'line': line, 'from': key_of(d) if from_here else _OUTSIDE,
+                           'to': key_of(r) if to_here else _OUTSIDE,
+                           'slot': alg.base + off, 'donor': d, 'by_donor': by_donor})
+    # A set of waste packages' own moves: what fails, from the intact packages to the
+    # exposed inventory; and a release no transfer carries, out of the model.
+    for W in b.waste_layout:
+        for off in range(W.width):
+            p = W.intact.base + off
+            e = W.exposed.base + off
+            if not in_family(p):
+                continue
+            routes.append({'kind': 'transfer', 'name': f'{W.q} fail', 'line': None, 'from': key_of(p), 'to': key_of(e),
+                           'slot': W.hazard_slot.base, 'donor': p, 'by_donor': True})
+            if W.q not in carried:
+                routes.append({'kind': 'out', 'name': f'{W.q} release', 'line': None, 'from': key_of(e),
+                               'to': _OUTSIDE, 'slot': W.release_slot.base + off, 'donor': -1, 'by_donor': False})
     for s in results.project.inflows:
         line = _name(s)
         alg = b.alg_by_name.get(line)
@@ -214,7 +243,45 @@ def _family_routes(results: Any, family: Optional[str]) -> Dict[str, Any]:
             r = find_tgt.at(_positions(space, alg.dims, off))
             if not (in_family(r) and r in place_of):
                 continue
-            routes.append({'line': line, 'slot': alg.base + off, 'donor': -1, 'by_donor': False})
+            routes.append({'kind': 'in', 'name': line, 'line': line, 'from': _OUTSIDE, 'to': key_of(r),
+                           'slot': alg.base + off, 'donor': -1, 'by_donor': False})
+    # Decay and ingrowth, from the same tables the derivative reads.
+    project = results.project
+    material_list = project.material_list_name
+    tables: Dict[str, Dict[str, np.ndarray]] = {}
+
+    def table_for(lst: str) -> Dict[str, np.ndarray]:
+        if lst not in tables:
+            model = project.decay_model() if lst == material_list else project.decay_model_for(lst)
+            tables[lst] = decay_tables(model, space.size(lst))
+        return tables[lst]
+
+    for s in b.states:
+        if s.kind not in ('compartment', 'waste_package') or not material_list:
+            continue
+        block = s.get('block')
+        if isinstance(block, dict) and block.get('handle_decay') is False:
+            continue
+        m = _nuclide_dim(b, s.dims)
+        if m < 0:
+            continue
+        D = table_for(s.dims[m])
+        stride_m = space.strides(s.dims)[m]
+        for off in range(s.width):
+            si = s.base + off
+            if not in_family(si):
+                continue
+            nm = _positions(space, s.dims, off)[m]
+            key = key_of(si)
+            lam = float(D['lam'][nm])
+            if lam > 0:
+                routes.append({'kind': 'decay', 'name': 'decay', 'line': None, 'from': key, 'to': _OUTSIDE,
+                               'lam': lam, 'state': si})
+            o, c = int(D['ioff'][nm]), int(D['icnt'][nm])
+            if c > 0:
+                parents = [(float(D['icoef'][o + q]), si + (int(D['ipar'][o + q]) - nm) * stride_m) for q in range(c)]
+                routes.append({'kind': 'ingrowth', 'name': 'ingrowth', 'line': None, 'from': _OUTSIDE, 'to': key,
+                               'parents': parents})
     return {'families': families, 'chosen': chosen, 'places': places, 'routes': routes}
 
 
@@ -268,7 +335,9 @@ def held_and_carried(results: Any, family: Optional[str] = None) -> Dict[str, An
     for series, state in adds:
         held[series]['series'] += Y[:, state]
 
-    routes = fr['routes']
+    # Only the routes that are of a line: decay, ingrowth and what a set of waste
+    # packages does within itself are drawn as no line.
+    routes = [r for r in fr['routes'] if r['line'] is not None]
     rates = [np.zeros(T) for _ in routes]
     if routes:
         for k in range(T):
@@ -301,6 +370,110 @@ def held_and_carried(results: Any, family: Optional[str] = None) -> Dict[str, An
             break
     return {'family': chosen, 'families': fr['families'], 'unit': '' if unit is None and not fr['places'] else unit,
             'held': held, 'carried': [c for c in carried if _moves(c['series'])]}
+
+
+_UNSET = object()
+
+
+def _family_unit(system: Any, b: Any, chosen: str, places: Sequence[Dict[str, Any]]) -> Optional[str]:
+    """What a family is counted in (``familyUnit``): what its places are, '' where they
+    have none, None where they are counted in more than one."""
+    material = None if chosen == UNINDEXED_FAMILY else chosen
+    units = system.layout.material_units
+    state_by_name = _states_by_name(b)
+    unit: Any = _UNSET
+    for p in places:
+        e = state_by_name.get(p['block'])
+        u = _unit_at(e, material, units) if e is not None else ''
+        if unit is _UNSET:
+            unit = u
+        elif u != unit:
+            return None
+    return '' if unit is _UNSET else unit
+
+
+def _route_rates(results: Any, Y: np.ndarray, routes: Sequence[Dict[str, Any]]) -> np.ndarray:
+    """Each route's rate at every output time (``ratesOf``), a row a route: NaN where
+    the model gives no number."""
+    T = len(results.t)
+    rates = np.zeros((len(routes), T))
+    needs_x = any(r['kind'] in ('transfer', 'in', 'out') for r in routes)
+    system = results.system
+    for k in range(T):
+        row = np.ascontiguousarray(Y[k])
+        X = system.evaluate_algebraic(float(results.t[k]), row) if needs_x else None
+        for j, r in enumerate(routes):
+            if 'slot' in r:
+                v = (float(X[r['slot']]) * (float(row[r['donor']]) if r['donor'] >= 0 else 0.0) if r['by_donor']
+                     else float(X[r['slot']]))
+            elif 'lam' in r:
+                v = r['lam'] * float(row[r['state']])
+            else:
+                v = 0.0
+                for coef, at in r['parents']:
+                    v += coef * float(row[at])
+            rates[j, k] = v if math.isfinite(v) else math.nan
+    return rates
+
+
+def flow_account(results: Any, family: Optional[str] = None) -> Dict[str, Any]:
+    """Where the inventory goes (``flowAccount``): the account of one family over a
+    run -- what each of its places held at every output time, and what each route
+    carried from the start to every output time, added up between the output times by
+    the trapezium rule. What no route accounts for is each place's change of inventory
+    less every route, a route of its own (``other``). ``{family, families, unit, t,
+    places: [{key, label, block, series}], links: [{kind, name, from, to, cum}]}``;
+    ``family`` None, and nothing else, for a run with no compartment."""
+    t = np.asarray(results.t, dtype=float)
+    T = len(t)
+    b = results.system.builder
+    fr = _family_routes(results, family)
+    if fr['chosen'] is None:
+        return {'family': None, 'families': [], 't': t.copy(), 'places': [], 'links': [], 'held': 0}
+    Y = _rows(results)
+    routes = fr['routes']
+    rates = _route_rates(results, Y, routes)
+    # Added up between the output times, where both ends are numbers.
+    cum = np.zeros((len(routes), T))
+    total = np.zeros(len(routes))
+    for k in range(1, T):
+        dt = float(t[k] - t[k - 1])
+        a, c = rates[:, k - 1], rates[:, k]
+        if dt > 0:
+            ok = np.isfinite(a) & np.isfinite(c)
+            total[ok] += 0.5 * (a[ok] + c[ok]) * dt
+        cum[:, k] = total
+    # A route that never carried anything is no route of this account.
+    links: List[Dict[str, Any]] = []
+    for j, r in enumerate(routes):
+        if np.any(cum[j] != 0):
+            links.append({'kind': r['kind'], 'name': r['name'], 'from': r['from'], 'to': r['to'], 'cum': cum[j].copy()})
+    # What no route accounts for, place by place: its change of inventory less what the
+    # routes brought and took.
+    series = {p['key']: Y[:, p['state']].astype(float) for p in fr['places']}
+    for p in fr['places']:
+        s = series[p['key']]
+        other = s - s[0]
+        for l in links:
+            if l['to'] == p['key']:
+                other -= l['cum']
+            if l['from'] == p['key']:
+                other += l['cum']
+        # As Math.max takes it: what is not a number is the most, and nothing then.
+        biggest = float(np.max(np.abs(other))) if T else 0.0
+        if biggest > 0:
+            links.append({'kind': 'other', 'name': 'other', 'from': _OUTSIDE, 'to': p['key'], 'cum': other})
+    # Nor is a place that never held anything and that no route touches.
+    touched = {l['from'] for l in links} | {l['to'] for l in links}
+    kept = [p for p in fr['places'] if p['key'] in touched or np.any(series[p['key']] != 0)]
+    return {
+        'family': fr['chosen'],
+        'families': fr['families'],
+        'unit': _family_unit(results.system, b, fr['chosen'], kept if kept else fr['places']),
+        't': t.copy(),
+        'places': [{'key': p['key'], 'label': p['key'], 'block': p['block'], 'series': series[p['key']]} for p in kept],
+        'links': links,
+    }
 
 
 def scene_flows(results: Any, shapes: Sequence[Any], nuclide: Optional[str] = None) -> Dict[str, Any]:
@@ -550,6 +723,23 @@ def holdings_answer(h: Dict[str, Any], times: int) -> bytes:
               'unit': h['unit'], 'held': [x['name'] for x in h['held']], 'carried': [x['name'] for x in h['carried']],
               'times': int(times)}
     return _answer(header, [x['series'] for x in h['held']] + [x['series'] for x in h['carried']])
+
+
+def account_answer(a: Dict[str, Any]) -> bytes:
+    """*Where it goes* as the engines send it to the page: a header -- the family, the
+    families with what each held at the start, the unit, the places and the routes by
+    name -- and then the output times, each place's series and each route's total, every
+    one as long as the times."""
+    header: Dict[str, Any] = {
+        'family': a['family'],
+        'families': [{'name': f['name'], 'start': _finite_or_none(f['start'])} for f in a['families']],
+    }
+    if 'unit' in a:
+        header['unit'] = a['unit']
+    header['places'] = [{'key': p['key'], 'label': p['label'], 'block': p['block']} for p in a['places']]
+    header['links'] = [{'kind': l['kind'], 'name': l['name'], 'from': l['from'], 'to': l['to']} for l in a['links']]
+    header['times'] = len(a['t'])
+    return _answer(header, [a['t'], *[p['series'] for p in a['places']], *[l['cum'] for l in a['links']]])
 
 
 def scene_flows_answer(f: Dict[str, Any], times: int) -> bytes:

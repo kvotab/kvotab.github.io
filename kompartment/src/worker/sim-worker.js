@@ -1741,8 +1741,9 @@ async function materialize(held) {
 
 /**
  * A reading of the run `held` holds -- what the diagram shows of it
- * (`holdings`), what a scene's arrows carry (`scene-flows`) or a chain read by
- * place for a Profile part (`profile`) -- worked out
+ * (`holdings`), what a scene's arrows carry (`scene-flows`), a chain read by
+ * place for a Profile part (`profile`) or one nuclide's account for *Where it
+ * goes* (`account`) -- worked out
  * where the run is: by the engine that holds it, which sends only the reading
  * (`EngineResults.reading`), or by `here` over the states. A run brought here
  * whole while the engine was being asked -- the engine let go of it then -- is
@@ -2712,8 +2713,9 @@ self.onmessage = async (ev) => {
 	if (msg.type === 'flows') {
 		try {
 			if (!last || last.id !== msg.id) throw new Error('The run on show is no longer held here: run it again.');
-			const held = await materialize(last);
-			const account = flowAccount(held, { family: msg.family ?? null });
+			// Worked out where the run is held, as the holdings are.
+			const family = msg.family ?? null;
+			const account = await readHeld(last, 'account', { family }, (r) => flowAccount(r, { family }));
 			// Handed over rather than copied: on an assessment the account is a
 			// thousand places and five thousand routes over every output time,
 			// tens of megabytes, built here a moment ago and not kept.

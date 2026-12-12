@@ -162,10 +162,10 @@ SAMPLE_QUESTIONS = {
 
 #: What a page asks of a held run besides its series: what the diagram's blocks hold and its
 #: lines carry of one nuclide (`holdings`), what moves between a scene's shapes
-#: (`scene-flows`), and a chain read by place for a Profile part (`profile`) -- worked out by
-#: the engine where the run is, so that a run of an assessment's size is not sent over for a
-#: picture.
-READINGS = ("holdings", "scene-flows", "profile")
+#: (`scene-flows`), a chain read by place for a Profile part (`profile`), and one nuclide's
+#: account over the run for *Where it goes* (`account`) -- worked out by the engine where the
+#: run is, so that a run of an assessment's size is not sent over for a picture.
+READINGS = ("holdings", "scene-flows", "profile", "account")
 
 #: The questions a page asks as it draws, which the console is not told about.
 ASKED_OFTEN = ("/series", *(f"/{q}" for q in SAMPLE_QUESTIONS), *(f"/{q}" for q in READINGS))
@@ -827,7 +827,7 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
                 return
             self._json(202, job.status())
             return
-        m = re.fullmatch(r"/engine/runs/([0-9a-f]+)/(series|forget|bands|realisations|column|realisation|holdings|scene-flows|profile)", path)
+        m = re.fullmatch(r"/engine/runs/([0-9a-f]+)/(series|forget|bands|realisations|column|realisation|holdings|scene-flows|profile|account)", path)
         if m and m.group(2) in READINGS:
             try:
                 fields = reading_question(m.group(2), json.loads(body or b"{}"))
@@ -938,11 +938,11 @@ def reading_question(op, asked):
     they read it; what none of them could read is refused."""
     if not isinstance(asked, dict):
         raise ValueError("ask with a dictionary of what is asked")
-    key = "family" if op == "holdings" else "nuclide"
+    key = "family" if op in ("holdings", "account") else "nuclide"
     which = asked.get(key)
     if which is not None and not isinstance(which, str):
         raise ValueError(f"'{key}' is text, or null")
-    if op == "holdings":
+    if op in ("holdings", "account"):
         return {"family": which}
     if op == "profile":
         chain = asked.get("chain")

@@ -122,16 +122,25 @@ struct Place {
     int state = 0;
 };
 
-/// A way an amount moves, for the holdings: a line (a transfer or a source) and its rate.
+/// A way an amount of a family moves (a route of `familyRoutes`): its `kind` ("transfer", "in",
+/// "out", "decay" or "ingrowth"), `name`, the transfer or source it is of (`line`, none for decay,
+/// ingrowth and what a set of waste packages does within itself), its two ends (a place's key or
+/// `OUTSIDE`), and what its rate is made of -- a slot of the algebra (`slot`, times the donor's
+/// inventory where `by_donor`), a decay constant times a state's inventory (`lam`, `state`), or the
+/// parents' shares (`parents`).
 struct Route {
-    std::string line;
-    int slot = 0;
+    std::string kind, name;
+    std::optional<std::string> line;
+    std::string from, to;
+    int slot = -1;
     long long donor = -1;   // the donor's state for one that moves by its inventory; -1 none
     bool by_donor = false;
+    double lam = 0;
+    long long state = -1;
+    std::vector<std::pair<double, long long>> parents;
 };
 
-/// One family's places, and the routes of its lines (`familyRoutes`, without the decay, the
-/// ingrowth and what a set of waste packages does within itself, which are of no line).
+/// One family's places, and every route of it (`familyRoutes`).
 struct FamilyRoutes {
     std::vector<std::pair<std::string, double>> families;
     std::optional<std::string> chosen;
@@ -206,7 +215,24 @@ FamilyRoutes family_routes(Results& results, const std::optional<std::string>& f
         return it != family_of.end() && it->second == *out.chosen;
     };
 
-    // --- the routes of its lines ---------------------------------------------------------------
+    auto key_of = [&](long long state) -> const std::string& { return all[place_of.at(static_cast<int>(state))].key; };
+    auto slot_route = [](const std::string& kind, const std::string& name, const std::optional<std::string>& line,
+                         const std::string& from, const std::string& to, int slot, long long donor, bool by_donor) {
+        Route r;
+        r.kind = kind;
+        r.name = name;
+        r.line = line;
+        r.from = from;
+        r.to = to;
+        r.slot = slot;
+        r.donor = donor;
+        r.by_donor = by_donor;
+        return r;
+    };
+
+    // --- the routes ---------------------------------------------------------------------------
+    // The sets of waste packages whose release a transfer carries on to a block.
+    std::unordered_set<std::string> carried;
     for (const Json& tr : project.blocks_of("transfers")) {
         const std::string line = name_or_qname(tr);
         auto ai = b.alg_by_name.find(line);
@@ -217,6 +243,8 @@ FamilyRoutes family_routes(Results& results, const std::optional<std::string>& f
         if (from && !from->empty()) {
             auto w = b.waste_by_name.find(*from);
             if (w != b.waste_by_name.end()) {
+                // Out of a waste package, the release leaves its exposed inventory.
+                if (to && !to->empty() && state_by_name.count(*to)) carried.insert(w->second->q);
                 src = w->second->exposed;
             } else {
                 auto st = state_by_name.find(*from);
@@ -238,12 +266,21 @@ FamilyRoutes family_routes(Results& results, const std::optional<std::string>& f
             const bool from_here = in_family(d) && place_of.count(static_cast<int>(d));
             const bool to_here = in_family(r) && place_of.count(static_cast<int>(r));
             if (!from_here && !to_here) continue;
-            Route route;
-            route.line = line;
-            route.slot = alg->base + off;
-            route.by_donor = by_donor;
-            route.donor = d;
-            out.routes.push_back(route);
+            out.routes.push_back(slot_route(from_here && to_here ? "transfer" : from_here ? "out" : "in", line, line,
+                                            from_here ? key_of(d) : OUTSIDE, to_here ? key_of(r) : OUTSIDE, alg->base + off, d,
+                                            by_donor));
+        }
+    }
+    // A set of waste packages' own moves: what fails, from the intact packages to the exposed
+    // inventory; and a release no transfer carries, out of the model.
+    for (const EntryPtr& W : b.waste_layout) {
+        for (int off = 0; off < W->width; off++) {
+            const long long p = W->intact->base + off;
+            const long long e = W->exposed->base + off;
+            if (!in_family(p)) continue;
+            out.routes.push_back(slot_route("transfer", W->q + " fail", std::nullopt, key_of(p), key_of(e), W->hazard_slot->base, p, true));
+            if (carried.count(W->q)) continue;
+            out.routes.push_back(slot_route("out", W->q + " release", std::nullopt, key_of(e), OUTSIDE, W->release_slot->base + off, -1, false));
         }
     }
     for (const Json& s : project.blocks_of("inflows")) {
@@ -259,10 +296,58 @@ FamilyRoutes family_routes(Results& results, const std::optional<std::string>& f
         for (int off = 0; off < alg->width; off++) {
             const long long r = find_tgt.at(positions(space, alg->dims, off));
             if (!in_family(r) || !place_of.count(static_cast<int>(r))) continue;
-            Route route;
-            route.line = line;
-            route.slot = alg->base + off;
-            out.routes.push_back(route);
+            out.routes.push_back(slot_route("in", line, line, OUTSIDE, key_of(r), alg->base + off, -1, false));
+        }
+    }
+    // Decay and ingrowth, from the same tables the derivative reads.
+    const std::optional<std::string>& material_list = project.material_list_name;
+    std::unordered_map<std::string, DecayTables> tables;
+    auto table_for = [&](const std::string& list) -> const DecayTables& {
+        auto it = tables.find(list);
+        if (it != tables.end()) return it->second;
+        const DecayModel model = material_list && list == *material_list ? project.decay_model() : project.decay_model_for(list);
+        return tables.emplace(list, decay_tables(model, space.list_size(list))).first->second;
+    };
+    for (const EntryPtr& s : b.states) {
+        if ((s->kind != "compartment" && s->kind != "waste_package") || !material_list) continue;
+        if (s->block.get("handle_decay").is_bool() && !s->block.get("handle_decay").as_bool()) continue;
+        int m = -1;
+        for (std::size_t i = 0; i < s->dims.size(); i++)
+            if (b.is_nuclide_dim(s->dims[i])) {
+                m = static_cast<int>(i);
+                break;
+            }
+        if (m < 0) continue;
+        const DecayTables& D = table_for(s->dims[static_cast<std::size_t>(m)]);
+        const int stride_m = space.strides(s->dims)[static_cast<std::size_t>(m)];
+        for (int off = 0; off < s->width; off++) {
+            const long long si = s->base + off;
+            if (!in_family(si)) continue;
+            const int nm = positions(space, s->dims, off)[static_cast<std::size_t>(m)];
+            const std::string& key = key_of(si);
+            const double lam = D.lam[static_cast<std::size_t>(nm)];
+            if (lam > 0) {
+                Route r;
+                r.kind = "decay";
+                r.name = "decay";
+                r.from = key;
+                r.to = OUTSIDE;
+                r.lam = lam;
+                r.state = si;
+                out.routes.push_back(r);
+            }
+            const int o = D.ioff[static_cast<std::size_t>(nm)], c = D.icnt[static_cast<std::size_t>(nm)];
+            if (c > 0) {
+                Route r;
+                r.kind = "ingrowth";
+                r.name = "ingrowth";
+                r.from = OUTSIDE;
+                r.to = key;
+                for (int q = 0; q < c; q++)
+                    r.parents.emplace_back(D.icoef[static_cast<std::size_t>(o + q)],
+                                           si + static_cast<long long>(D.ipar[static_cast<std::size_t>(o + q)] - nm) * stride_m);
+                out.routes.push_back(std::move(r));
+            }
         }
     }
     return out;
@@ -378,13 +463,18 @@ Holdings held_and_carried(Results& results, const std::optional<std::string>& fa
     }
 
     // --- what each line carries -------------------------------------------------------------------
-    std::vector<std::vector<double>> rates(fr.routes.size(), std::vector<double>(T, 0.0));
-    if (!fr.routes.empty()) {
+    // Only the routes that are of a line: decay, ingrowth and what a set of waste packages does
+    // within itself are drawn as no line.
+    std::vector<Route> lined;
+    for (const Route& r : fr.routes)
+        if (r.line) lined.push_back(r);
+    std::vector<std::vector<double>> rates(lined.size(), std::vector<double>(T, 0.0));
+    if (!lined.empty()) {
         for (std::size_t k = 0; k < T; k++) {
             const Vec& row = results.y[k];
             const std::vector<double>& X = sys.evaluate_algebraic(results.t[k], row.data());
-            for (std::size_t j = 0; j < fr.routes.size(); j++) {
-                const Route& r = fr.routes[j];
+            for (std::size_t j = 0; j < lined.size(); j++) {
+                const Route& r = lined[j];
                 const double v = r.by_donor ? X[static_cast<std::size_t>(r.slot)] * (r.donor >= 0 ? row[static_cast<std::size_t>(r.donor)] : 0.0)
                                             : X[static_cast<std::size_t>(r.slot)];
                 rates[j][k] = std::isfinite(v) ? v : NaN;
@@ -393,11 +483,12 @@ Holdings held_and_carried(Results& results, const std::optional<std::string>& fa
     }
     std::vector<NamedSeries> carried;
     std::unordered_map<std::string, std::size_t> carried_at;
-    for (std::size_t j = 0; j < fr.routes.size(); j++) {
-        auto it = carried_at.find(fr.routes[j].line);
+    for (std::size_t j = 0; j < lined.size(); j++) {
+        const std::string& line = *lined[j].line;
+        auto it = carried_at.find(line);
         if (it == carried_at.end()) {
-            carried_at[fr.routes[j].line] = carried.size();
-            carried.push_back({fr.routes[j].line, rates[j]});
+            carried_at[line] = carried.size();
+            carried.push_back({line, rates[j]});
             continue;
         }
         std::vector<double>& had = carried[it->second].series;
@@ -406,6 +497,92 @@ Holdings held_and_carried(Results& results, const std::optional<std::string>& fa
     for (auto& c : carried)
         if (moves(c.series)) out.carried.push_back(std::move(c));
     out.unit = family_unit(b, chosen, fr.places, material_units(sys));
+    return out;
+}
+
+Account flow_account(Results& results, const std::optional<std::string>& family) {
+    System& sys = *results.system;
+    const Builder& b = *sys.builder;
+    const std::vector<double>& t = results.t;
+    const std::size_t T = t.size();
+    const std::vector<Vec>& y = results.y;
+    FamilyRoutes fr = family_routes(results, family);
+    Account out;
+    out.t = t;
+    if (!fr.chosen) return out;
+    out.family = fr.chosen;
+    out.families = fr.families;
+    const std::vector<Route>& routes = fr.routes;
+    std::vector<std::vector<double>> rates(routes.size(), std::vector<double>(T, 0.0));
+    bool needs_x = false;
+    for (const Route& r : routes) needs_x = needs_x || r.kind == "transfer" || r.kind == "in" || r.kind == "out";
+    for (std::size_t k = 0; k < T; k++) {
+        const Vec& row = y[k];
+        const std::vector<double>* X = needs_x ? &sys.evaluate_algebraic(t[k], row.data()) : nullptr;
+        for (std::size_t j = 0; j < routes.size(); j++) {
+            const Route& r = routes[j];
+            double v;
+            if (r.slot >= 0) {
+                const double x = (*X)[static_cast<std::size_t>(r.slot)];
+                v = r.by_donor ? x * (r.donor >= 0 ? row[static_cast<std::size_t>(r.donor)] : 0.0) : x;
+            } else if (r.kind == "decay") {
+                v = r.lam * row[static_cast<std::size_t>(r.state)];
+            } else {
+                v = 0;
+                for (const auto& [coef, at] : r.parents) v += coef * row[static_cast<std::size_t>(at)];
+            }
+            rates[j][k] = std::isfinite(v) ? v : NaN;
+        }
+    }
+    // Added up between the output times, where both ends are numbers. A route that never carried
+    // anything is no route of this account.
+    for (std::size_t j = 0; j < routes.size(); j++) {
+        const std::vector<double>& rate = rates[j];
+        std::vector<double> cum(T, 0.0);
+        double total = 0;
+        for (std::size_t k = 1; k < T; k++) {
+            const double dt = t[k] - t[k - 1];
+            const double a = rate[k - 1], c = rate[k];
+            if (dt > 0 && std::isfinite(a) && std::isfinite(c)) total += 0.5 * (a + c) * dt;
+            cum[k] = total;
+        }
+        if (moves(cum)) out.links.push_back({routes[j].kind, routes[j].name, routes[j].from, routes[j].to, std::move(cum)});
+    }
+    // What no route accounts for, place by place: its change of inventory less what the routes
+    // brought and took.
+    std::unordered_map<std::string, std::vector<double>> series;
+    for (const Place& p : fr.places) {
+        std::vector<double> s(T);
+        for (std::size_t k = 0; k < T; k++) s[k] = y[k][static_cast<std::size_t>(p.state)];
+        series[p.key] = std::move(s);
+    }
+    for (const Place& p : fr.places) {
+        const std::vector<double>& s = series.at(p.key);
+        std::vector<double> other(T);
+        for (std::size_t k = 0; k < T; k++) other[k] = s[k] - s[0];
+        for (std::size_t li = 0; li < out.links.size(); li++) {
+            const AccountLink& l = out.links[li];
+            if (l.to == p.key)
+                for (std::size_t k = 0; k < T; k++) other[k] -= l.cum[k];
+            if (l.from == p.key)
+                for (std::size_t k = 0; k < T; k++) other[k] += l.cum[k];
+        }
+        // As Math.max takes it: what is not a number is the most, and nothing then.
+        double biggest = 0;
+        for (double v : other) biggest = (std::isnan(biggest) || std::isnan(v)) ? NaN : std::max(biggest, std::fabs(v));
+        if (biggest > 0) out.links.push_back({"other", "other", OUTSIDE, p.key, std::move(other)});
+    }
+    // Nor is a place that never held anything and that no route touches.
+    std::unordered_set<std::string> touched;
+    for (const AccountLink& l : out.links) {
+        touched.insert(l.from);
+        touched.insert(l.to);
+    }
+    std::vector<Place> kept;
+    for (const Place& p : fr.places)
+        if (touched.count(p.key) || moves(series.at(p.key))) kept.push_back(p);
+    out.unit = family_unit(b, *fr.chosen, kept.empty() ? fr.places : kept, material_units(sys));
+    for (const Place& p : kept) out.places.push_back({p.key, p.key, p.block, series.at(p.key)});
     return out;
 }
 
@@ -708,6 +885,26 @@ std::string holdings_answer(const Holdings& h, std::size_t times) {
     }
     Json header = Json::object({{"family", optional_text(h.family)}, {"families", families}, {"unit", optional_text(h.unit)},
                                 {"held", held}, {"carried", carried}, {"times", Json(static_cast<long long>(times))}});
+    return with_series(header, series);
+}
+
+std::string account_answer(const Account& a) {
+    Json families = Json::array(), places = Json::array(), links = Json::array();
+    for (const auto& [name, start] : a.families) families.push(Json::object({{"name", Json(name)}, {"start", Json(start)}}));
+    std::vector<const std::vector<double>*> series{&a.t};
+    for (const AccountPlace& p : a.places) {
+        places.push(Json::object({{"key", Json(p.key)}, {"label", Json(p.label)}, {"block", Json(p.block)}}));
+        series.push_back(&p.series);
+    }
+    for (const AccountLink& l : a.links) {
+        links.push(Json::object({{"kind", Json(l.kind)}, {"name", Json(l.name)}, {"from", Json(l.from)}, {"to", Json(l.to)}}));
+        series.push_back(&l.cum);
+    }
+    Json header = Json::object({{"family", optional_text(a.family)}, {"families", families}});
+    if (a.family) header.set("unit", optional_text(a.unit));
+    header.set("places", places);
+    header.set("links", links);
+    header.set("times", Json(static_cast<long long>(a.t.size())));
     return with_series(header, series);
 }
 

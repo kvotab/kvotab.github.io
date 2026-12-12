@@ -56,7 +56,7 @@ class Protocol(unittest.TestCase):
             self.assertEqual(events[0]['event'], 'ready')
             self.assertEqual(events[0]['engine'], 'python')
             # The readings it answers, which serve.py asks of it and of no engine that does not say so.
-            self.assertEqual(events[0]['readings'], ['holdings', 'scene-flows', 'profile'])
+            self.assertEqual(events[0]['readings'], ['holdings', 'scene-flows', 'profile', 'account'])
             ends = {e['id']: e['event'] for e in events if e.get('event') in ('done', 'error', 'cancelled')}
             self.assertEqual(ends, {'r1': 'done', 'p1': 'done', 'c1': 'cancelled', 'x1': 'error'})
             # A run is the archive Save with results writes; a sample the model and results/sample/.
@@ -217,6 +217,7 @@ class Kept(unittest.TestCase):
                           {'op': 'scene-flows', 'id': 'qf', 'run': 'r1', 'shapes': shapes, 'nuclide': '*',
                            'out': f'{d}/qf.bin'},
                           {'op': 'profile', 'id': 'qp', 'run': 'r1', 'chain': 'A', 'nuclide': None, 'out': f'{d}/qp.bin'},
+                          {'op': 'account', 'id': 'qa', 'run': 'r1', 'family': None, 'out': f'{d}/qa.bin'},
                           {'op': 'archive', 'id': 'q3', 'run': 'r1', 'out': f'{d}/q3.zip'},
                           {'op': 'forget', 'id': 'q4', 'run': 'r1'},
                           {'op': 'series', 'id': 'q5', 'run': 'r1', 'labels': labels, 'out': f'{d}/q5.f64'}):
@@ -227,7 +228,7 @@ class Kept(unittest.TestCase):
                     and e.get('event') in ('done', 'error')}
             self.assertEqual({k: e['event'] for k, e in ends.items()},
                              {'r1': 'done', 'q1': 'done', 'q2': 'error', 'qh': 'done', 'qf': 'done', 'qp': 'error',
-                              'q3': 'done', 'q4': 'done', 'q5': 'error'})
+                              'qa': 'done', 'q3': 'done', 'q4': 'done', 'q5': 'error'})
             # A block that is no chain is refused in the application's words.
             self.assertEqual(ends['qp']['message'], "'A' is no far-field path and no transport of this run.")
             # What the diagram and a scene's arrows read of the run, worked out where it is held:
@@ -235,6 +236,9 @@ class Kept(unittest.TestCase):
             from kompartment.engine.flows import held_and_carried, holdings_answer, scene_flows, scene_flows_answer
             self.assertEqual(Path(f'{d}/qh.bin').read_bytes(), holdings_answer(held_and_carried(made, None), len(made.t)))
             self.assertEqual(Path(f'{d}/qf.bin').read_bytes(), scene_flows_answer(scene_flows(made, shapes, '*'), len(made.t)))
+            # Where it goes, worked out where the run is held, as this package works it out of the same run.
+            from kompartment.engine.flows import account_answer, flow_account
+            self.assertEqual(Path(f'{d}/qa.bin').read_bytes(), account_answer(flow_account(made, None)))
             # Without its states, saying so, with the run's audit.
             with zipfile.ZipFile(f'{d}/r1.zip') as z:
                 names = set(z.namelist())
@@ -844,8 +848,8 @@ class Server(unittest.TestCase):
         self.assertLessEqual(got['run']['worst'], 1e-12)
         # What the diagram and a scene's arrows read of a run its engine holds, asked of the engine --
         # the run not brought over -- and what the page works out of the same run brought over.
-        self.assertEqual(got['readings'], {'fromEngine': True, 'holdings': True, 'arrows': got['readings']['arrows'],
-                                           'flows': True})
+        self.assertEqual(got['readings'], {'fromEngine': True, 'account': True, 'holdings': True,
+                                           'arrows': got['readings']['arrows'], 'flows': True})
         self.assertGreater(got['readings']['arrows'], 0)
         # A Profile part's chain, read by place where the far-field example's run is held, and as the page reads it.
         self.assertEqual(got['profile'], {'engine': 'python', 'fromEngine': True, 'same': True, 'values': 6 * 25 * 21})

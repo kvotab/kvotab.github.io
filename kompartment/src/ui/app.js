@@ -13022,8 +13022,8 @@ function openFlows() {
 		timeUnit: state.raw?.simulation?.time_unit ?? 'year',
 		stale: resultsAreStale(),
 		onFamily: (family) => askFlows(runId, family),
-		// The run an engine still holds comes over before the account is worked out.
-		fetchingFrom: () => (state.results?.runId === runId && state.results.engineRun
+		// The engine that holds the run works the account out there, over its states.
+		workedOn: () => (state.results?.runId === runId && state.results.engineRun
 			? ENGINE_NAMES[state.results.engine] ?? 'the engine' : null),
 	});
 	askFlows(runId, null);

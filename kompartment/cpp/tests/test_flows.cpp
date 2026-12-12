@@ -171,5 +171,60 @@ int main() {
                   "too many arrows at too many times: " + said);
     }
     std::printf("%d series compared, the largest difference %.3g of its peak%s\n", compared, most, most == 0 ? " (all to the bit)" : "");
+    // Where the inventory goes: every family the holdings are asked of, its places and routes to the bit.
+    int accounted = 0;
+    for (const Json& c : fx.get("cases").arr()) {
+        const std::string name = c.get("name").as_string();
+        auto project = std::make_shared<const Project>(c.get("model"));
+        Results r;
+        r.project = project;
+        r.system = std::make_shared<System>(project);
+        r.t = numbers(c.get("t"));
+        for (const Json& row : c.get("y").arr()) r.y.push_back(numbers(row));
+        for (const Json& q : c.get("accounts").arr()) {
+            const Json& want = q.get("expected");
+            const std::string tag = name + " (" + (q.get("family").is_string() ? q.get("family").as_string() : "the most") + ")";
+            const Account a = flow_account(r, text(q.get("family")));
+            CHECK_MSG(a.family == text(want.get("family")), tag + ": the family");
+            bool families = a.families.size() == want.get("families").size();
+            for (std::size_t j = 0; families && j < a.families.size(); j++)
+                families = a.families[j].first == want.get("families")[j].get("name").as_string() &&
+                           check::same_bits(a.families[j].second, want.get("families")[j].get("start").as_double());
+            CHECK_MSG(families, tag + ": the families or what each held at the start");
+            if (want.has("unit")) CHECK_MSG(a.unit == text(want.get("unit")), tag + ": the unit is " + (a.unit ? "'" + *a.unit + "'" : std::string("none")));
+            CHECK_MSG(worst(a.t, numbers(want.get("t"))) == 0, tag + ": the output times");
+            const Json& places = want.get("places");
+            bool named = a.places.size() == places.size();
+            for (std::size_t j = 0; named && j < a.places.size(); j++)
+                named = a.places[j].key == places[j].get("key").as_string() && a.places[j].label == places[j].get("label").as_string() &&
+                        a.places[j].block == places[j].get("block").as_string();
+            CHECK_MSG(named, tag + ": the places are not the application's");
+            for (std::size_t j = 0; named && j < a.places.size(); j++) {
+                const double w = worst(a.places[j].series, numbers(places[j].get("series")));
+                CHECK_MSG(w == 0, tag + ": " + a.places[j].key + " differs by " + std::to_string(w));
+                accounted++;
+            }
+            const Json& links = want.get("links");
+            bool routes = a.links.size() == links.size();
+            for (std::size_t j = 0; routes && j < a.links.size(); j++)
+                routes = a.links[j].kind == links[j].get("kind").as_string() && a.links[j].name == links[j].get("name").as_string() &&
+                         a.links[j].from == links[j].get("from").as_string() && a.links[j].to == links[j].get("to").as_string();
+            CHECK_MSG(routes, tag + ": the routes are not the application's");
+            for (std::size_t j = 0; routes && j < a.links.size(); j++) {
+                const double w = worst(a.links[j].cum, numbers(links[j].get("cum")));
+                CHECK_MSG(w == 0, tag + ": " + a.links[j].kind + " " + a.links[j].name + " to " + a.links[j].to + " differs by " + std::to_string(w));
+                accounted++;
+            }
+            Read sent = read_answer(account_answer(a));
+            std::vector<double> flat = a.t;
+            for (const AccountPlace& p : a.places) flat.insert(flat.end(), p.series.begin(), p.series.end());
+            for (const AccountLink& l : a.links) flat.insert(flat.end(), l.cum.begin(), l.cum.end());
+            CHECK_MSG(worst(sent.data, flat) == 0 && sent.header.get("times").as_int() == static_cast<long long>(a.t.size()) &&
+                          sent.header.get("places").size() == a.places.size() && sent.header.get("links").size() == a.links.size(),
+                      tag + ": the answer as sent does not read back");
+        }
+    }
+    CHECK_MSG(accounted == 101, std::to_string(accounted) + " series of where it goes compared");
+    std::printf("%d series of where it goes compared, all to the bit\n", accounted);
     return check::summary("test_flows");
 }

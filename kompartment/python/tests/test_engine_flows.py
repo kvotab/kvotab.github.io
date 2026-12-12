@@ -1,5 +1,5 @@
-"""What a scene's arrows and the diagram's holdings read of a run
-(``kompartment.engine.flows``), against the application's own
+"""What a scene's arrows, the diagram's holdings and *Where it goes* read of a
+run (``kompartment.engine.flows``), against the application's own
 (test/fixtures/flows.json in the application, written by
 test/flows-fixtures.mjs): the same run's states, as the application solved
 them, given to this package's build of the same model, and every name, unit and
@@ -19,7 +19,8 @@ import numpy as np
 from helpers import APP
 
 from kompartment.engine.builder import build_system
-from kompartment.engine.flows import ALL_NUCLIDES, held_and_carried, holdings_answer, scene_flows, scene_flows_answer
+from kompartment.engine.flows import (ALL_NUCLIDES, account_answer, flow_account, held_and_carried, holdings_answer,
+                                      scene_flows, scene_flows_answer)
 from kompartment.engine.project import Project
 from kompartment.engine.runner import Results
 
@@ -90,6 +91,38 @@ class AsTheApplicationReadsIt(unittest.TestCase):
                     self.assertEqual(len(header['arrows']), len(f['arrows']))
                     self.assertEqual(len(data), len(f['arrows']) * len(r.t))
         self.assertEqual(compared, 89)
+
+    def test_where_it_goes(self) -> None:
+        compared = 0
+        for c in self.fx['cases']:
+            r = run_of(c)
+            for q in c['accounts']:
+                want = q['expected']
+                with self.subTest(c['name'], family=q['family']):
+                    a = flow_account(r, q['family'])
+                    self.assertEqual(a['family'], want['family'])
+                    self.assertEqual([f['name'] for f in a['families']], [f['name'] for f in want['families']])
+                    self.assertTrue(same([f['start'] for f in a['families']], [f['start'] for f in want['families']]))
+                    self.assertEqual(a.get('unit', 'none'), want.get('unit', 'none'))
+                    self.assertTrue(same(a['t'], numbers(want['t'])))
+                    self.assertEqual([(x['key'], x['label'], x['block']) for x in a['places']],
+                                     [(x['key'], x['label'], x['block']) for x in want['places']])
+                    for got, expected in zip(a['places'], want['places']):
+                        self.assertTrue(same(got['series'], numbers(expected['series'])), got['key'])
+                        compared += 1
+                    self.assertEqual([(x['kind'], x['name'], x['from'], x['to']) for x in a['links']],
+                                     [(x['kind'], x['name'], x['from'], x['to']) for x in want['links']])
+                    for got, expected in zip(a['links'], want['links']):
+                        self.assertTrue(same(got['cum'], numbers(expected['cum'])), (got['kind'], got['name'], got['to']))
+                        compared += 1
+                    header, data = read_answer(account_answer(a))
+                    T = len(a['t'])
+                    self.assertEqual((header['family'], header['times'], len(header['places']), len(header['links'])),
+                                     (want['family'], T, len(want['places']), len(want['links'])))
+                    self.assertEqual(len(data), T * (1 + len(a['places']) + len(a['links'])))
+                    flat = [a['t'], *[x['series'] for x in a['places']], *[x['cum'] for x in a['links']]]
+                    self.assertTrue(same(data, np.concatenate(flat)))
+        self.assertEqual(compared, 101)
 
     def test_too_many_numbers_to_draw_are_refused_in_the_applications_words(self) -> None:
         c = self.fx['cases'][2]

@@ -133,8 +133,8 @@ series as the chart, the table or an export shows it — so the run of a large
 assessment, whose states come to well over a hundred megabytes, is on screen as
 soon as it is solved. The chart, the table, the mass-balance audit and every
 export work on it as on a run made in the browser. What needs every state brings
-the whole run over first: **Save → Model with results**, **Keep this run** and
-*Where it goes*. What the diagram and the grid show of the run, the arrows
+the whole run over first: **Save → Model with results** and **Keep this run**.
+*Where it goes*, what the diagram and the grid show of the run, the arrows
 between a scene's shapes, a **Profile** part's chain, **Check the run…** and an
 edit worked out over the states are worked out by the engine, over the states it
 keeps, and only their answers come over. The engine keeps one run for each
@@ -2735,7 +2735,8 @@ time and added up between them by the trapezium rule, as an
 output grid is fine. A waste package's two inventories are in the account too:
 what fails moves from the intact packages to the exposed inventory, and the
 release leaves that. Nothing is solved again and nothing in the model or the run
-changes.
+changes. A run kept by an engine on this machine is accounted for by the engine,
+and only the account comes to the page.
 
 What no route here accounts for — an explicit dy/dt term, a far-field path's
 return, an event's jump, and the summing between the output times — is each

@@ -273,9 +273,10 @@ It runs everything the page hands an engine: a run, a probabilistic run, a
 tornado, a sensitivity design's runs, a replayed realisation, a calibration,
 dy/dp, Check the run of a run it holds (`check_run`: the careful run solved
 beside it and set against it here, only the report sent back), what the diagram
-shows of a run it holds, what a scene's arrows carry and a Profile part's chain
-(`held_and_carried`, `scene_flows`, `chain_profile`: worked out over its states,
-only they sent back), and an edit worked
+shows of a run it holds, *Where it goes*, what a scene's arrows carry and a
+Profile part's chain (`held_and_carried`, `flow_account`, `scene_flows`,
+`chain_profile`: worked out over its states, only they sent back), and an edit
+worked
 out over the states of a run it holds, held in its place.
 
 ## The built model
@@ -522,7 +523,8 @@ Each tool runs on the Python package (`PYTHONPATH=../python`). `julia
 --project=. test/runtests.jl` runs every test file, each parity test where its
 variable is set and the rest of it regardless. These tests switch parity on.
 
-What the diagram and a scene's arrows show of a run (`test/engine/flows.jl`), and
+What the diagram, *Where it goes* and a scene's arrows show of a run
+(`test/engine/flows.jl`), and
 a Profile part's chain (`test/engine/profiles.jl`), are checked against the browser
 itself, with no tool to run: `../test/fixtures/flows.json` and
 `../test/fixtures/profiles.json`, which `node test/flows-fixtures.mjs` and `node

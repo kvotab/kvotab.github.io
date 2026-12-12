@@ -21,6 +21,7 @@ and talks to it in lines of JSON, one message a line. In, on standard input::
     {"op": "holdings", "id": "q8", "run": "j1", "family": "I-129", "out": "..."}
     {"op": "scene-flows", "id": "q9", "run": "j1", "shapes": [...], "nuclide": "*", "out": "..."}
     {"op": "profile", "id": "q10", "run": "j1", "chain": "Rock", "nuclide": "U-234", "out": "..."}
+    {"op": "account", "id": "q11", "run": "j1", "family": "Cs-135", "out": "..."}
 
 Out, on standard output -- the protocol's own, and nothing else: anything the
 engine prints goes to standard error::
@@ -157,7 +158,7 @@ def _engine_detail() -> Dict[str, Any]:
         'concurrent': 1,
         # What it works out of a run it holds besides its series: serve.py asks an engine no
         # reading it does not name, since one built before it would never answer.
-        'readings': ['holdings', 'scene-flows', 'profile'],
+        'readings': ['holdings', 'scene-flows', 'profile', 'account'],
     }
     try:
         import numba  # noqa: F401
@@ -488,6 +489,13 @@ def answer_query(query: Dict[str, Any], kept: Dict[str, Any], say: Callable[...,
                     else scene_flows_answer(scene_flows(res, query.get('shapes') or [], which), len(res.t)))
             with open(query['out'], 'wb') as f:
                 f.write(data)
+        elif op == 'account':
+            # Where it goes: one family's account over the run, worked out here too.
+            from .engine.flows import account_answer, flow_account
+            which = query.get('family')
+            data = account_answer(flow_account(res, which if isinstance(which, str) else None))
+            with open(query['out'], 'wb') as f:
+                f.write(data)
         elif op == 'profile':
             # A chain read by place, for a Profile part: worked out here too.
             from .engine.profiles import chain_profile, profile_answer
@@ -596,7 +604,7 @@ def serve(stdin: Optional[TextIO] = None, stdout: Optional[TextIO] = None) -> No
                 cancelled.add(str(msg.get('id')))
             elif op == 'job':
                 jobs.put(msg)
-            elif op in ('series', 'archive', 'forget', 'holdings', 'scene-flows', 'profile', *SAMPLE_QUERIES):
+            elif op in ('series', 'archive', 'forget', 'holdings', 'scene-flows', 'profile', 'account', *SAMPLE_QUERIES):
                 queries.put(msg)
         jobs.put(None)
         queries.put(None)

@@ -82,3 +82,42 @@ end
     end
     @test occursin("What moves between the shapes is ", said) && occursin("4,000,000 output times", said)
 end
+
+@testset "where the inventory goes, as the application works the account out" begin
+    fx = K.parse_json(read(FIXTURE, String))
+    compared = 0
+    for c in fx["cases"]
+        project = K.Project(c["model"])
+        r = K.Results(project, K.build_system(project), numbers(c["t"]), [numbers(row) for row in c["y"]], Dict{String,Any}(),
+                      Dict{String,Float64}())
+        for q in c["accounts"]
+            want = q["expected"]
+            a = K.flow_account(r; family=text(q["family"]))
+            @test a.family == text(want["family"])
+            @test [n for (n, _) in a.families] == [f["name"] for f in want["families"]]
+            @test same([s for (_, s) in a.families], Float64[f["start"] for f in want["families"]])
+            haskey(want, "unit") && @test a.unit == text(want["unit"])
+            @test same(a.t, numbers(want["t"]))
+            @test [(p.key, p.label, p.block) for p in a.places] == [(p["key"], p["label"], p["block"]) for p in want["places"]]
+            for (p, e) in zip(a.places, want["places"])
+                ok = same(p.series, numbers(e["series"]))
+                ok || println("$(c["name"]): $(p.key) differs")
+                @test ok
+                compared += 1
+            end
+            @test [(l.kind, l.name, l.from, l.to) for l in a.links] == [(l["kind"], l["name"], l["from"], l["to"]) for l in want["links"]]
+            for (l, e) in zip(a.links, want["links"])
+                ok = same(l.cum, numbers(e["cum"]))
+                ok || println("$(c["name"]): $(l.kind) $(l.name) to $(l.to) differs")
+                @test ok
+                compared += 1
+            end
+            header, data = read_answer(K.account_answer(a))
+            T = length(a.t)
+            @test header["family"] == want["family"] && header["times"] == T && length(header["places"]) == length(a.places) &&
+                  length(header["links"]) == length(a.links)
+            @test same(data, reduce(vcat, [[a.t]; [p.series for p in a.places]; [l.cum for l in a.links]]))
+        end
+    end
+    @test compared == 101
+end

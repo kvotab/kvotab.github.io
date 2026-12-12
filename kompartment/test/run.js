@@ -10277,6 +10277,16 @@ test('a reading an engine sends -- what the diagram holds, a scene’s arrows --
 	let said = '';
 	try { readReading(answer({ nuclide: null, unit: '', arrows: [{ from: 'a', to: 'b', lines: [], others: [] }], times: 4 }, [[1, 2]])); } catch (e) { said = e.message; }
 	assert(/holds 2 numbers for 1 series of 4 times/.test(said), said);
+	// Where it goes: the output times, each place's series, each route's total; and an account of nothing.
+	const g = readReading(answer({
+		family: 'Cs-135', families: [{ name: 'Cs-135', start: 3 }], unit: 'Bq',
+		places: [{ key: 'Vault', label: 'Vault', block: 'Vault' }], links: [{ kind: 'decay', name: 'decay', from: 'Vault', to: '(outside)' }], times: 2,
+	}, [[0, 10], [3, 2.5], [0, 0.5]]));
+	assert(JSON.stringify(Object.keys(g)) === JSON.stringify(['family', 'families', 'unit', 't', 'places', 'links']), JSON.stringify(Object.keys(g)));
+	assert(Array.isArray(g.t) && g.t.join() === '0,10' && Array.from(g.places[0].series).join() === '3,2.5' && Array.from(g.links[0].cum).join() === '0,0.5', JSON.stringify(g));
+	assert(g.places[0].series.buffer !== g.links[0].cum.buffer && g.links[0].cum.buffer.byteLength === 16, 'the series share a buffer');
+	const none = readReading(answer({ family: null, families: [], places: [], links: [], times: 3 }, [[0, 1, 2]]));
+	assert(JSON.stringify(none) === JSON.stringify({ family: null, families: [], t: [0, 1, 2], places: [], links: [], held: 0 }), JSON.stringify(none));
 	// A chain by place: its depths, where it has any, then its values; and a transport's, with no depths and its names.
 	const p = readReading(answer({
 		chain: 'Rock', kind: 'farfield', nuclide: 'U-234', nuclides: ['U-238', 'U-234'], unit: 'Bq', along: 2, release: 1, layers: 1, depth: 2, times: 2,
@@ -19333,7 +19343,8 @@ test('where the inventory goes: each route by the run’s own arithmetic, totals
 	assert(/ensureWorker\(\)\.postMessage\(\{ type: 'flows', id: runId, seq, family \}\);/.test(app), 'the account is not asked for');
 	assert(/if \(m\.type === 'flows'\) \{\n\t\t\tif \(m\.seq === flowsSeq\) \{/.test(app), 'the answer is not drawn, or an old one is');
 	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
-	assert(/if \(msg\.type === 'flows'\) \{[\s\S]*?const account = flowAccount\(held, \{ family: msg\.family \?\? null \}\);/.test(worker),
+	// Worked out where the run is held: by the engine that holds it, or here (`readHeld`).
+	assert(/if \(msg\.type === 'flows'\) \{[\s\S]*?const family = msg\.family \?\? null;\s+const account = await readHeld\(last, 'account', \{ family \}, \(r\) => flowAccount\(r, \{ family \}\)\);/.test(worker),
 		'the worker does not work the account out');
 });
 
@@ -31698,8 +31709,11 @@ test('Check the run of a run an engine holds is made there, and one it no longer
 	assert(/self\.postMessage\(\{ type: 'materialized', id: held\.id \}\);/.test(worker)
 		&& /if \(m\.type === 'materialized'\) \{\s*if \(state\.results\?\.runId === m\.id\) state\.results\.engineRun = null;/.test(app),
 	'the page goes on asking the engine about a run it has let go of');
-	assert(/fetchingFrom: \(\) => \(state\.results\?\.runId === runId && state\.results\.engineRun/.test(app),
-		'Where it goes does not say it is fetching the run');
+	assert(/workedOn: \(\) => \(state\.results\?\.runId === runId && state\.results\.engineRun/.test(app),
+		'Where it goes does not say where it is worked out');
+	// Asked of the engine that holds the run, where one does; brought over and read here where it does not answer.
+	assert(/if \(msg\.type === 'flows'\) \{[\s\S]*?const account = await readHeld\(last, 'account', \{ family \}, \(r\) => flowAccount\(r, \{ family \}\)\);/.test(worker),
+		'Where it goes is not asked where the run is held');
 });
 
 test('the scenarios beside the selected one run on the engine, each held as a run of its own', async () => {

@@ -6577,31 +6577,37 @@ same -- and series within 1.9e-5.
 
 **Readings an engine works out.** What the diagram shows of a run -- what each
 block holds and each line carries at every output time (`heldAndCarried`, in
-sim/flows.js) --, what moves between a scene's shapes (`sceneFlows`, in
-sim/sceneflows.js) and a chain read by place for a Profile part
-(`chainProfile`, in sim/profiles.js) read every state but come to a few
-series. Over a run an engine holds, the worker posts the question to
-`/engine/runs/<id>/holdings` (`{family}`), `/engine/runs/<id>/scene-flows`
-(`{shapes, nuclide}`, each shape its `id` and the blocks it shows, `series` of
-`{block, index}`) or `/engine/runs/<id>/profile` (`{chain, nuclide}`; serve.py
-checks their kinds first), and the engine works the answer out over its
-states: the Python package's `kompartment/engine/flows.py` and
+sim/flows.js) --, *Where it goes* (`flowAccount`, beside it), what moves
+between a scene's shapes (`sceneFlows`, in sim/sceneflows.js) and a chain read
+by place for a Profile part (`chainProfile`, in sim/profiles.js) read every
+state but come to a few series. Over a run an engine holds, the worker posts
+the question to `/engine/runs/<id>/holdings` or `/engine/runs/<id>/account`
+(`{family}`), `/engine/runs/<id>/scene-flows` (`{shapes, nuclide}`, each shape
+its `id` and the blocks it shows, `series` of `{block, index}`) or
+`/engine/runs/<id>/profile` (`{chain, nuclide}`; serve.py checks their kinds
+first), and the engine works the answer out over its states: the Python package's `kompartment/engine/flows.py` and
 `engine/profiles.py`, the Julia package's `engine/flows.jl` and
 `engine/profiles.jl` and the C++ engine's `engine/flows.cpp` and
 `engine/profiles.cpp`, each the page's arithmetic step for step and in its
 order, so the numbers are the page's to the bit -- a far-field path's depths
 too, its layers laid out again from the run's first values as `geometryAt`
 lays them, into arrays of the reading's own, the path's as they were. A
-transport is read along the compartments each engine's expansion of it
-records, as the page's does (`transport_elements`, `transportElements`). The
-answer (`holdings_answer`, `scene_flows_answer`, `profile_answer`; read by
-`readReading` in `src/worker/engine-results.js`) is the header's length (four
-bytes, little-endian), the header as JSON -- `{family, families, unit, held,
-carried, times}`, `{nuclide, unit, arrows: [{from, to, lines, others}],
-times}`, or a chain's fields with `depth` how many depths there are (null for
-none) -- zeros to the next multiple of eight bytes, then the numbers as
-little-endian doubles: every series it names, `times` each, in the header's
-order, or a chain's depths and then its values. A family's start that is not
+family's routes are all of them, as `familyRoutes` gives them -- the transfers
+and the sources, what a set of waste packages does within itself, decay and
+ingrowth from the tables the derivative reads -- of which the diagram reads
+those of a line. A transport is read along the compartments each engine's
+expansion of it records, as the page's does (`transport_elements`,
+`transportElements`). The answer (`holdings_answer`, `account_answer`,
+`scene_flows_answer`, `profile_answer`; read by `readReading` in
+`src/worker/engine-results.js`) is the header's length (four bytes,
+little-endian), the header as JSON -- `{family, families, unit, held, carried,
+times}`, `{family, families, unit, places: [{key, label, block}], links:
+[{kind, name, from, to}], times}`, `{nuclide, unit, arrows: [{from, to, lines,
+others}], times}`, or a chain's fields with `depth` how many depths there are
+(null for none) -- zeros to the next multiple of eight bytes, then the numbers
+as little-endian doubles: every series it names, `times` each, in the header's
+order -- an account's output times first, then its places' series and its
+routes' totals -- or a chain's depths and then its values. A family's start that is not
 finite is null in the header, as `JSON.stringify` writes it. More than
 `FLOWS_MOST` numbers of arrows, or `PROFILE_MOST` of a chain, are refused in
 the page's words, and so is a name that is no chain. An engine says
@@ -6617,8 +6623,11 @@ while the engine was being asked (`readHeld`). The check is `test/fixtures/flows
 examples at a few output times -- the biosphere at its top level and as a
 sub-system, the landscape's scenes, the waste packages, the far field with its
 paths, recorders, a decay chain -- with their states and what the page read
-from them: 89 series, each engine's equal to the bit from the same states
-(`test_flows`, `test/engine/flows.jl`, `test_engine_flows.py`). And
+from them: 89 series, and the 101 places and routes of their accounts --
+every kind of route, the waste packages' failures and releases, decay and
+ingrowth and what no route accounts for among them -- each engine's equal to
+the bit from the same states (`test_flows`, `test/engine/flows.jl`,
+`test_engine_flows.py`). And
 `test/fixtures/profiles.json`, which `test/profiles-fixtures.mjs` writes from
 the cases test/profiles.js asks of the page -- far-field paths on matched and
 on reference layers, with cells of their own at the outlet, of two legs, and
@@ -6831,9 +6840,10 @@ the engine as a job of its own kind:
   a run that engine holds for that page in the process it holds it in, and
   answers 410 otherwise; the page then checks the run itself, as it does when
   the server or the engine does not know the job. When the worker brings a run
-  over from its engine -- for *Where it goes*, a save, an edit worked out over
-  its states -- it posts `materialized`, and the page stops asking the engine
-  about it; until then *Where it goes* says it is fetching the run.
+  over from its engine -- for a save, or a reading or an edit the engine cannot
+  work out itself -- it posts `materialized`, and the page stops asking the
+  engine about it; until then *Where it goes* says on which engine it is being
+  worked out.
 - What an engine does not do it refuses before anything runs, as
   `NotOnThisEngine`, and the worker then does it here, posting
   `engine-elsewhere` so the bar says so. Both engines now do everything the
@@ -9439,8 +9449,8 @@ state mol said Bq, and stable carbon said Bq too.
 `{id, seq, family}`, answered `{ok, holdings}` with every series' buffer handed
 over, not copied. Over a run an engine holds, the engine works them out and
 sends only them (see *Readings an engine works out*); one that does not know
-the question has the run brought over first (`materialize`), as for `flows`. A
-run made in the page's own thread (`r.local`) is read there.
+the question has the run brought over first (`materialize`). A run made in the
+page's own thread (`r.local`) is read there.
 `app.js` keeps one object, `holdings`: the switch (`on`, this session's, never
 stored: showing a run is a pass over it after every run), the nuclide asked
 for, the time on show by its number (`k`, null for the last, where a run that
