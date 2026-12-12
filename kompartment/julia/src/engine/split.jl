@@ -894,14 +894,16 @@ function _remembered(sys::System, mem::Vector{Recorder})
 end
 
 """
-One bin, on a thread: the model with its materials alone switched on, built,
-run on the output grid holding the whole model's far-field layers, and its
+One bin, on a thread: the model with its materials alone switched on, built --
+and set as the whole model's build was, where `prepare(sys, project)` says how
+-- run on the output grid holding the whole model's far-field layers, and its
 states, counts and recorders' histories sent back. `hear(fraction, t)` is the
 part's progress; returning `false` from it stops the part.
 """
-function _part_run(model::AbstractDict, materials::Vector{String}, layers, hear)
+function _part_run(model::AbstractDict, materials::Vector{String}, layers, hear; prepare=nothing)
     started = time()
     project, sys, pinned = build_part(part_model(model, materials))
+    prepare === nothing || prepare(sys, project)
     # The parts are what runs side by side: each one's derivative on its own thread.
     set_threads!(sys.assembler, 1)
     build_ms = 1000 * (time() - started)
@@ -928,11 +930,14 @@ is free. What each sends back is filed into the whole model's vector by name,
 and its recorders' histories onto the whole system. `on_progress(fraction, t)`
 hears the parts' mean fraction and the slowest one's clock, about ten times a
 second, from the calling task; returning `false` stops every part and the run
-throws `SolverError` `aborted`. Throws if anything does not add up, and the
-caller solves the whole model instead.
+throws `SolverError` `aborted`. `prepare(sys, project)`, where given, sets each
+part's build as the whole model's was before it is solved -- a realisation
+replayed sets its inputs into each by name and draws its events
+(`run_realisation`). Throws if anything does not add up, and the caller solves
+the whole model instead.
 """
 function run_split(project::Project, sys::System, plan::SplitPlan; threads=nothing, on_progress=nothing,
-                   constants::SplitConstants=SPLIT_CONSTANTS)
+                   constants::SplitConstants=SPLIT_CONSTANTS, prepare=nothing)
     work = bin_jobs(plan)
     jobs = work.jobs
     nb = length(jobs)
@@ -963,7 +968,7 @@ function run_split(project::Project, sys::System, plan::SplitPlan; threads=nothi
                          k = Threads.atomic_add!(next, 1)
                          k > nb && break
                          j = order[k]
-                         outcome[j+1] = _part_run(model, jobs[j+1].materials, layers, hearing(j))
+                         outcome[j+1] = _part_run(model, jobs[j+1].materials, layers, hearing(j); prepare)
                          lock(heard) do
                              progress[j+1] = (1.0, sys.end_time)
                          end
@@ -1223,12 +1228,21 @@ plan's account in `stats["split"]`, as the application gives it. What
 `run_project` does with a project it builds itself. `threads` is how many
 bins the parts are packed into, one per thread (`Threads.nthreads()` by
 default); `nest=false` is a run that is itself one of several side by side.
+
+With `system`, the run is of that build -- a realisation replayed, its inputs
+set into the whole model's build (`build_ms` what that took) -- weighed for a
+split as a run of the model is, by the same plan and what runs of the model
+have measured, and each part's build set as that one was (`prepare`). What it
+takes is not kept as the model's: its inputs are one realisation's.
 """
 function run_whole_or_split(project::Project; on_progress=nothing, on_grid::Bool=false, threads=nothing,
-                            nest::Bool=true)
+                            nest::Bool=true, system::Union{Nothing,System}=nothing, build_ms=nothing, prepare=nothing)
     t0 = time()
-    sys = build_system(project)
-    build_ms = 1000 * (time() - t0)
+    sys = system === nothing ? build_system(project) : system
+    build_ms = system === nothing ? 1000 * (time() - t0) : Float64(something(build_ms, 0.0))
+    # What a run of the model measures is kept for the next; a prepared run's is one
+    # realisation's, not the model's.
+    remember = system === nothing
     key = split_memory_key(layout_signature(sys))
     known = split_recall(key)
     cores = threads === nothing ? Threads.nthreads() : Int(threads)
@@ -1237,7 +1251,7 @@ function run_whole_or_split(project::Project; on_progress=nothing, on_grid::Bool
     results = nothing
     if plan.use
         try
-            split = run_split(project, sys, plan; threads, on_progress)
+            split = run_split(project, sys, plan; threads, on_progress, prepare)
             results = Results(project, sys, split.t, split.y, split.stats,
                               Dict("build_ms" => build_ms, "solve_ms" => split.wall_ms,
                                    "total_ms" => 1000 * (time() - t0)))
@@ -1245,10 +1259,10 @@ function run_whole_or_split(project::Project; on_progress=nothing, on_grid::Bool
             plan.wall_ms = split.wall_ms
             whole_ms = something(_known_value(known, "solve_ms"), split.whole_ms)
             plan.gain = split.expected_ms > 0 ? whole_ms / split.expected_ms : nothing
-            split_remember!(key, Dict{String,Any}("solve_ms" => whole_ms, "gain" => plan.gain,
-                                                  "build_fixed" => build_fixed(split.jobs, sys.nstate, build_ms;
-                                                                               contention=SPLIT_CONSTANTS.build_contention),
-                                                  "bins" => length(plan.bins)))
+            remember && split_remember!(key, Dict{String,Any}("solve_ms" => whole_ms, "gain" => plan.gain,
+                                                              "build_fixed" => build_fixed(split.jobs, sys.nstate, build_ms;
+                                                                                           contention=SPLIT_CONSTANTS.build_contention),
+                                                              "bins" => length(plan.bins)))
         catch e
             (e isa SolverError && e.kind == "aborted") && rethrow()
             e isa InterruptException && rethrow()
@@ -1263,7 +1277,7 @@ function run_whole_or_split(project::Project; on_progress=nothing, on_grid::Bool
         results.timing["total_ms"] = get(results.timing, "total_ms", 0.0) + build_ms
         entry = known === nothing ? Dict{String,Any}() : copy(known)
         entry["solve_ms"] = max(0.0, get(results.timing, "solve_ms", 0.0))
-        split_remember!(key, entry)
+        remember && split_remember!(key, entry)
     end
     account = OrderedDict{String,Any}("used" => plan.use, "mode" => plan.mode, "why" => plan.why,
                                       "predicted" => plan.predicted)

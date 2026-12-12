@@ -297,13 +297,15 @@ std::map<std::string, Recorder> remembered(const System& sys, const std::vector<
     return out;
 }
 
-/// One bin, on a thread: the model with its materials alone switched on, built, run on the
-/// output grid holding the whole model's far-field layers, and its states, counts and
-/// recorders' histories sent back. `hear(fraction, t)` is the part's progress; false from it
-/// stops the part.
-PartRun part_run(const Json& model, const std::vector<std::string>& materials, const FarfLayerMap* layers, const ProgressFunction& hear) {
+/// One bin, on a thread: the model with its materials alone switched on, built -- and set as the
+/// whole model's build was, where `prepare` says how -- run on the output grid holding the
+/// whole model's far-field layers, and its states, counts and recorders' histories sent back.
+/// `hear(fraction, t)` is the part's progress; false from it stops the part.
+PartRun part_run(const Json& model, const std::vector<std::string>& materials, const FarfLayerMap* layers, const ProgressFunction& hear,
+                 const std::function<void(System&, const Project&)>& prepare) {
     double started = now_s();
     BuiltPart built = build_part(part_model(model, materials));
+    if (prepare) prepare(*built.system, *built.project);
     double build_ms = 1000 * (now_s() - started);
     RunOptions options;
     options.on_grid = true;
@@ -1022,7 +1024,8 @@ SplitRun run_split(const std::shared_ptr<const Project>& project, System& sys, c
                 const int k = next.fetch_add(1);
                 if (k >= nb) break;
                 const int j = order[static_cast<std::size_t>(k)];
-                outcome[static_cast<std::size_t>(j)] = part_run(model, jobs[static_cast<std::size_t>(j)].materials, layers ? &*layers : nullptr, hearing(j));
+                outcome[static_cast<std::size_t>(j)] = part_run(model, jobs[static_cast<std::size_t>(j)].materials, layers ? &*layers : nullptr, hearing(j),
+                                                                options.prepare_part);
                 std::lock_guard<std::mutex> hold(heard);
                 progress[static_cast<std::size_t>(j)] = {1.0, end_time};
             }
@@ -1294,10 +1297,13 @@ void split_memory_forget() {
 
 // --- the run ---------------------------------------------------------------------------------------------
 
-Results run_whole_or_split(const std::shared_ptr<const Project>& project, const RunOptions& options) {
+Results run_whole_or_split(const std::shared_ptr<const Project>& project, const RunOptions& options, const PreparedRun* prepared) {
     const double t0 = now_s();
-    auto sys = std::make_shared<System>(project);
-    const double build_ms = 1000 * (now_s() - t0);
+    auto sys = prepared ? prepared->system : std::make_shared<System>(project);
+    const double build_ms = prepared ? prepared->build_ms : 1000 * (now_s() - t0);
+    // What a run of the model measures is kept for the next; a prepared run's is one
+    // realisation's, not the model's.
+    const bool remember = prepared == nullptr;
     const std::string key = split_memory_key(layout_signature(*sys));
     const Json known = split_recall(key);
     const int cores = options.threads ? *options.threads : static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
@@ -1316,6 +1322,7 @@ Results run_whole_or_split(const std::shared_ptr<const Project>& project, const 
             SplitRunOptions so;
             so.threads = options.threads;
             so.on_progress = options.on_progress;
+            if (prepared) so.prepare_part = prepared->prepare;
             SplitRun split = run_split(project, *sys, plan, so);
             Results r;
             r.project = project;
@@ -1331,10 +1338,11 @@ Results run_whole_or_split(const std::shared_ptr<const Project>& project, const 
             const double whole_ms = known_value(known, "solve_ms").value_or(split.whole_ms);
             plan.gain = split.expected_ms > 0 ? std::optional<double>(whole_ms / split.expected_ms) : std::nullopt;
             std::optional<double> fixed = build_fixed(split.jobs, sys->nstate, build_ms, SPLIT_CONSTANTS.build_contention);
-            split_remember(key, Json::object({{"solve_ms", Json(whole_ms)},
-                                              {"gain", plan.gain ? Json(*plan.gain) : Json()},
-                                              {"build_fixed", fixed ? Json(*fixed) : Json()},
-                                              {"bins", Json(static_cast<long long>(plan.bins.size()))}}));
+            if (remember)
+                split_remember(key, Json::object({{"solve_ms", Json(whole_ms)},
+                                                  {"gain", plan.gain ? Json(*plan.gain) : Json()},
+                                                  {"build_fixed", fixed ? Json(*fixed) : Json()},
+                                                  {"bins", Json(static_cast<long long>(plan.bins.size()))}}));
         } catch (const SolverError& e) {
             if (e.kind == "aborted") throw;
             plan.use = false;
@@ -1357,7 +1365,7 @@ Results run_whole_or_split(const std::shared_ptr<const Project>& project, const 
         Json entry = known.is_object() ? known.shallow() : Json::object();
         const Json& solve = r.timing.get("solve_ms");
         entry.set("solve_ms", Json(jl_max(0.0, solve.is_number() ? solve.as_double() : 0.0)));
-        split_remember(key, entry);
+        if (remember) split_remember(key, entry);
         results = std::move(r);
     }
     Json account = Json::object({{"used", Json(plan.use)}, {"mode", Json(plan.mode)}, {"why", Json(plan.why)},

@@ -584,6 +584,40 @@ void apply_realisation(System& sys, const SampleDesign& design, const ValueTable
     draw_disruptions(sys, design.seed, i, !design.is_designed());
 }
 
+NamedInputs inputs_of(const System& sys, const SampleDesign& design) {
+    NamedInputs out;
+    out.values.reserve(design.plan.size());
+    for (const PlanEntry& e : design.plan) out.values.emplace_back(sample_slot_name(e), sys.P[static_cast<std::size_t>(e.slot)]);
+    if (design.tables)
+        for (const auto& t : *design.tables) {
+            std::vector<double> row;
+            row.reserve(t.slots.size());
+            for (int slot : t.slots) row.push_back(sys.P[static_cast<std::size_t>(slot)]);
+            out.tables.emplace_back(t.where, std::move(row));
+        }
+    return out;
+}
+
+void set_inputs(System& sys, const NamedInputs& inputs, const Json& seed, long long i, bool sample) {
+    // Every input the build could sample, whatever the run varies: the inputs are the design's.
+    std::unordered_map<std::string, int> slots;
+    for (const PlanEntry& e : distributed_slots(sys)) slots.emplace(sample_slot_name(e), e.slot);
+    for (const auto& [name, value] : inputs.values) {
+        auto at = slots.find(name);
+        if (at != slots.end()) sys.P[static_cast<std::size_t>(at->second)] = value;
+    }
+    std::unordered_map<std::string, const std::vector<int>*> tables;
+    for (const RealisationTable& t : sys.builder->realisation_tables) tables.emplace(t.where, &t.slots);
+    for (const auto& [where, row] : inputs.tables) {
+        auto at = tables.find(where);
+        if (at == tables.end()) continue;
+        const std::vector<int>& s = *at->second;
+        for (std::size_t j = 0; j < s.size() && j < row.size(); j++) sys.P[static_cast<std::size_t>(s[j])] = row[j];
+    }
+    sys.evaluate_invariant();
+    draw_disruptions(sys, seed, i, sample);
+}
+
 void draw_disruptions(System& sys, const Json& seed, long long i, bool sample) {
     const Builder& b = *sys.builder;
     for (const auto& D : b.disruption_layout) {

@@ -20,6 +20,7 @@
 #include "engine/probabilistic.hpp"
 #include "engine/project.hpp"
 #include "engine/runner.hpp"
+#include "engine/split.hpp"
 #include "engine/system.hpp"
 #include "util/errors.hpp"
 #include "util/jsnum.hpp"
@@ -384,14 +385,16 @@ std::pair<int, std::vector<Failure>> run_parallel(Held<T>& values, std::vector<s
                                                   long long frm, long long to, const std::vector<Json>& kept, const Take& tk,
                                                   const std::vector<HeldSum>& sums,
                                                   const std::shared_ptr<const OutputIndex>& outs, const std::vector<double>& grid,
-                                                  const RealisationProgress& on_progress, const RealisationPart& on_part, int threads,
-                                                  OwnHeld<T>* own = nullptr) {
+                                                  const RealisationProgress& on_progress, const RealisationPart& on_part,
+                                                  const std::function<bool()>& stopped, int threads, OwnHeld<T>* own = nullptr) {
     std::vector<Failure> failures;
     const long long span = to - frm;
     if (span <= 0) return {0, failures};
     const int ntasks = static_cast<int>(std::clamp(static_cast<long long>(std::min(threads, most_threads())), 1LL, span));
     std::atomic<long long> next{frm};
     std::atomic<bool> stop{false};
+    // Stopped (`stopped`), which is not a failure: said once every thread has let go.
+    std::atomic<bool> halted{false};
     std::exception_ptr first_failure;
     std::mutex progress_lock;
     long long done = 0;
@@ -422,8 +425,15 @@ std::pair<int, std::vector<Failure>> run_parallel(Held<T>& values, std::vector<s
                 // On its own times, the run reports the solver's steps besides the output times.
                 options.on_grid = own == nullptr;
                 options.rows = &pool;
-                if (on_part)
+                if (on_part || stopped)
                     options.on_progress = [&, slot](double, double at) {
+                        // Stopped where it is, at its next report: a realisation of minutes is not
+                        // solved to its end for a run nobody wants any more.
+                        if (stopped && stopped()) {
+                            halted.store(true);
+                            return false;
+                        }
+                        if (!on_part) return true;
                         shares[static_cast<std::size_t>(slot)].store(grid_share(grid, at));
                         const double t = now_s();
                         if (t - last_part.load() < PART_EVERY) return true;
@@ -447,6 +457,12 @@ std::pair<int, std::vector<Failure>> run_parallel(Held<T>& values, std::vector<s
                               static_cast<std::vector<T>*>(nullptr));
                 }
             } catch (...) {
+                if (halted.load() || (stopped && stopped())) {
+                    // Stopped, not failed: the others stop too.
+                    halted.store(true);
+                    stop.store(true);
+                    break;
+                }
                 if (i == frm) {
                     // A failure in the first realisation fails the run, and the others stop.
                     first_failure = std::current_exception();
@@ -493,6 +509,7 @@ std::pair<int, std::vector<Failure>> run_parallel(Held<T>& values, std::vector<s
     }
     task(0);
     for (auto& h : helpers) h.join();
+    if (halted.load()) throw SolverError("aborted", "Simulation aborted", 0.0);
     for (const auto& e : errors)
         if (e) std::rethrow_exception(e);
     if (first_failure) std::rethrow_exception(first_failure);
@@ -532,12 +549,14 @@ std::pair<int, std::vector<Failure>> fill_values(Held<T>& values, std::vector<st
     // 0: every core; any other number as Julia's `threads` (clamped to at least one).
     int threads = o.threads == 0 ? most_threads() : o.threads;
     if (!o.own_times)
-        return run_parallel(values, ran, project, sys, design, eff, frm, to, kept, tk, sums, outs, grid, o.on_progress, o.on_part, threads);
+        return run_parallel(values, ran, project, sys, design, eff, frm, to, kept, tk, sums, outs, grid, o.on_progress, o.on_part, o.stopped,
+                            threads);
     // An entry per realisation, each written by the thread that runs it.
     OwnHeld<T> own;
     own.values.resize(static_cast<std::size_t>(std::max(0LL, to - frm)));
     own.t.resize(own.values.size());
-    auto out = run_parallel(values, ran, project, sys, design, eff, frm, to, kept, tk, sums, outs, grid, o.on_progress, o.on_part, threads, &own);
+    auto out = run_parallel(values, ran, project, sys, design, eff, frm, to, kept, tk, sums, outs, grid, o.on_progress, o.on_part, o.stopped,
+                            threads, &own);
     own_values = std::move(own.values);
     own_t = std::move(own.t);
     return out;
@@ -713,13 +732,23 @@ ProbabilisticResults run_probabilistic(std::shared_ptr<const Project> project, c
 
 Replay run_realisation(std::shared_ptr<const Project> project, long long number, const DesignOptions& options,
                        const RunOptions& run) {
+    const double built = now_s();
     auto sys = std::make_shared<System>(project);
     SampleDesign design = design_for(*project, *sys, options);
     const long long i = std::min(design.iterations - 1, std::max(0LL, wrap_add(number, -1)));
     ValueTable eff = effective_values(design, i, i + 1);
     apply_realisation(*sys, design, eff, 0, i);
+    // Solved in the model's parts at once where a run of the model would be, each part's build
+    // set by name as the whole one is: on an assessment, a minute where whole it is several.
+    PreparedRun prepared;
+    prepared.system = sys;
+    prepared.build_ms = 1000 * (now_s() - built);
+    const NamedInputs inputs = inputs_of(*sys, design);
+    const Json seed = design.seed;
+    const bool sample = !design.is_designed();
+    prepared.prepare = [inputs, seed, i, sample](System& part, const Project&) { set_inputs(part, inputs, seed, i, sample); };
     Replay out;
-    out.results = run_project(project, sys, run);
+    out.results = run_whole_or_split(project, run, &prepared);
     const bool tornado = design.is_tornado();
     for (std::size_t k = 0; k < design.plan.size(); k++) {
         // Held: not varied, at the model's value in a tornado's point, or held over from a

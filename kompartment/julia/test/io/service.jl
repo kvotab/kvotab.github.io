@@ -362,3 +362,45 @@ end
     close(inp.in)
     wait(server)
 end
+
+@testset "a sample stopped while its realisations solve stops where they are" begin
+    # Left to finish, a sample of realisations of minutes could be stopped only by ending the
+    # engine, and every run and sample it holds with it. It says it was cancelled, writes
+    # nothing, and goes on answering. The Lorenz example over 20,000 s, its rho drawn: seconds
+    # a realisation.
+    lorenz = K.parse_json(read(joinpath(EXAMPLES, "lorenz.json"), String))
+    lorenz["simulation"]["end_time"] = 20000
+    lorenz["simulation"]["output_points"] = 400
+    lorenz["parameters"][2]["pdf"] = Dict("kind" => "unif", "params" => Dict("min" => 27, "max" => 29), "values" => nothing,
+                                          "trmin" => nothing, "trmax" => nothing, "inorder" => true, "pos" => 0)
+    dir = mktempdir()
+    inp = Pipe()
+    Base.link_pipe!(inp; reader_supports_async=true, writer_supports_async=true)
+    outp = Pipe()
+    Base.link_pipe!(outp; reader_supports_async=true, writer_supports_async=true)
+    server = @async K.serve_stdio(; input=inp.out, output=outp.in)
+    ask(d) = (println(inp.in, K.json_text(d; indent=0)); flush(inp.in))
+    ask(Dict("op" => "job", "id" => "s2", "kind" => "probabilistic", "model" => K.json_text(lorenz; indent=0),
+             "options" => Dict("iterations" => 4, "seed" => 2, "workers" => 2), "out" => joinpath(dir, "s2.zip")))
+    ended = nothing
+    asked = nothing
+    while ended === nothing
+        e = K.parse_json(readline(outp.out))
+        get(e, "id", "") == "s2" || continue
+        if asked === nothing && get(e, "event", "") == "progress" && get(e, "part", 0) > 0
+            # Under way: some share of a realisation solved.
+            asked = time()
+            ask(Dict("op" => "cancel", "id" => "s2"))
+        elseif get(e, "event", "") in ("done", "error", "cancelled")
+            ended = e
+        end
+    end
+    took = asked === nothing ? Inf : time() - asked
+    @test asked !== nothing
+    @test ended["event"] == "cancelled"
+    @test took < 2.0
+    @test !isfile(joinpath(dir, "s2.zip"))
+    println("a sample stopped $(round(took; digits=2)) s after it was asked to")
+    close(inp.in)
+    wait(server)
+end

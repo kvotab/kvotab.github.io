@@ -5171,8 +5171,16 @@ from the first (`countAgainst`), as a run does: counted on from where the
 run before them stopped, their bar stood at 99% from the first report
 (resources/tests/site/test-chrome-kompartment-run-bar.py, on the far-field
 example, whose run reports its clock to near its end). On an engine a
-replay is solved whole, its progress and Stop a run's (`run_realisation`
-in each engine takes the run's progress callback).
+replay is split as a run there is (`run_whole_or_split`, by the same plan
+and what runs of the model measured there, nothing of its own kept): handed
+the realisation's build of the whole model, which lays the far-field paths
+out for its draws, and a way to set each part's build as that one was -- its
+inputs by name and its events drawn from the seed and its number
+(`set_inputs` in C++, `_pb_set_inputs!` in Julia, `set_inputs` in Python,
+whose parts are processes and are given the inputs as data, `inputs_of`).
+Its progress and Stop are a run's (`run_realisation` in each engine takes
+the run's progress callback). Each engine's tests replay the four cases the
+browser's does, split and whole, to the tolerance.
 
 ## Global sensitivity, from GlobalSensitivity.jl
 
@@ -6670,10 +6678,18 @@ page may end the worker next) and the server tells the engine. A run stops at
 its next progress report -- Python through `signal`, Julia by returning `false`
 from `on_progress` -- and a replayed realisation is a run: each engine's
 `run_realisation` takes the run's progress callback, which says how far along
-it is and stops it. A probabilistic run stops at its next realisation, raised
-out of the progress callback; if the engine has not stopped 2 s later, the
-server ends the process, and every run and sample it holds with it, and the
-next job starts it again.
+it is and stops it. A probabilistic run's realisations each stop at their next
+progress report too, however long each is: the sample runners take a stop
+(`stopped` in C++ and Julia, `signal` in Python, which hands an event to the
+processes it shares the realisations with and cancels the chunks not begun),
+ask it in every realisation's progress callback, and raise `SolverError`
+`aborted` once every thread or process has let go -- a stop, not a failure.
+Between realisations, the service's own callback raises as before. If the
+engine has not stopped 2 s later, the server ends the process, and every run
+and sample it holds with it, and the next job starts it again. (Python's
+`SolverError` pickles itself whole, `__reduce__`: a process pool sends an
+error back pickled, and one built from its message alone never arrived -- the
+pool's caller waited for ever.)
 
 **Reuse.** Pressing Run on an unchanged model works the algebra out again over
 the states held rather than solving (`re-evaluate`). Not across a change of

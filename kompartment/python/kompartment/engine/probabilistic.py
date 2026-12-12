@@ -35,7 +35,8 @@ from ..stats.sample import ValueDrawer, distributed_slots, stream_for, uniforms,
 from .. import jsmath
 from .builder import build_system, tuple_by_list
 from .project import Project, js_truthy, value_at
-from .runner import outputs_of, run
+from .runner import _stop_asked, outputs_of, run
+from .solvers import SolverError
 
 MOST_BYTES = 1073741824
 MOST_BYTES_ASKED = 4 * 1073741824
@@ -483,6 +484,47 @@ def apply_point(system: Any, design: Design, i: int) -> List[float]:
     return out
 
 
+def inputs_of(system: Any, design: Design, i: int) -> Dict[str, Any]:
+    """Realisation ``i``'s inputs as a build has them set (:func:`apply_point`), by
+    the names they go by in every build -- each input of the design by
+    :func:`slot_name`, each table read whole per realisation by where it is --
+    with the seed and the number its events are drawn by: for another build to
+    set (:func:`set_inputs`). A part of the model, built with the other materials
+    switched off, has its slots elsewhere, and some not at all. Plain data, for
+    a process of its own."""
+    P = system.P
+    return {
+        'values': [(slot_name(e), float(P[e['slot']])) for e in design.plan],
+        'tables': [(t['where'], [float(P[slot]) for slot in t['slots']]) for t in getattr(design, 'tables', None) or []],
+        'seed': design.seed, 'i': int(i),
+        'sample': not design.stats.get('tornado') and not design.stats.get('gsa'),
+    }
+
+
+def set_inputs(system: Any, inputs: Dict[str, Any]) -> None:
+    """The inputs of :func:`inputs_of` set in ``system`` by name -- each it has;
+    one it has not is of a part it is not -- the invariant algebra worked out
+    again, and the realisation's events drawn, as :func:`apply_point` sets a
+    whole build: so a part of the model is set as the whole was."""
+    P = system.P
+    # Every input the build could sample, whatever the run varies: the inputs are the design's.
+    every = distributed_slots(system.layout, value_at, lambda space, dims, off: tuple_by_list(space, dims, off))
+    slots = {slot_name(e): e['slot'] for e in every}
+    for name, value in inputs.get('values') or []:
+        slot = slots.get(name)
+        if slot is not None:
+            P[slot] = value
+    tables = {t['where']: t['slots'] for t in getattr(system.layout, 'realisation_tables', None) or []}
+    for where, row in inputs.get('tables') or []:
+        s = tables.get(where)
+        if s is None:
+            continue
+        for j in range(min(len(s), len(row))):
+            P[s[j]] = row[j]
+    system.evaluate_invariant()
+    draw_disruptions(system, inputs['seed'], inputs['i'], sample=bool(inputs.get('sample', True)))
+
+
 def draw_disruptions(system: Any, seed: int, i: int, sample: bool = True) -> None:
     """This realisation's occurrences of every random event that draws them."""
     layout = system.layout
@@ -519,13 +561,20 @@ def run_realization(model: Any, index: int, *, on_progress: Optional[Callable[[f
     """One realisation of a probabilistic run, as an ordinary run: every series of it.
 
     ``on_progress`` and ``signal`` are the run's own (:func:`run`): how far along
-    it is, and what stops it."""
+    it is, and what stops it. It is solved in the model's parts at once where a
+    run of the model would be (``run_whole_or_split``, ``stats['split']``), each
+    part's process given the realisation's inputs by name (:func:`inputs_of`):
+    as many processes as ``workers`` says, the machine's cores by default."""
+    from .split import run_whole_or_split
     project = _as_project(model)
+    built = time.perf_counter()
     system = build_system(project)
     design = design_for(project, system, **_design_options(opts))
     i = min(design.iterations - 1, max(0, int(round(float(index))) if index is not None else 0))
     values = apply_point(system, design, i)
-    results = run(project, system=system, compiled=opts.get('compiled', 'auto'), on_progress=on_progress, signal=signal)
+    results = run_whole_or_split(project, on_progress=on_progress, signal=signal, compiled=opts.get('compiled', 'auto'),
+                                 workers=opts.get('workers'), system=system,
+                                 build_ms=(time.perf_counter() - built) * 1000, inputs=inputs_of(system, design, i))
     # Held: not varied, at the model's value in a tornado's point, or held over
     # from a realisation before, the draw being no number.
     return {'results': results, 'index': i, 'iterations': design.iterations,
@@ -546,7 +595,8 @@ def run_probabilistic(model: Any, *, iterations: int = 100, seed: int = 1, latin
                       large: bool = False, range_: Optional[Sequence[int]] = None,
                       compiled: Any = 'auto', most_bytes: int = MOST_BYTES,
                       asked_bytes: int = MOST_BYTES_ASKED, own_times: bool = False,
-                      on_part: Optional[Callable[[int, int, float], Any]] = None) -> 'ProbabilisticResults':
+                      on_part: Optional[Callable[[int, int, float], Any]] = None,
+                      signal: Any = None) -> 'ProbabilisticResults':
     """Runs ``iterations`` realisations and keeps the series asked for.
 
     ``keep``: which series to hold -- None for every endpoint (anything but an
@@ -577,6 +627,10 @@ def run_probabilistic(model: Any, *, iterations: int = 100, seed: int = 1, latin
     solved are between them, in realisations -- each its share of the output
     times passed (``grid_share``) -- so that a display moves while a realisation
     of minutes is solved, as the application's bar does. Neither changes a number.
+    ``signal`` (as :func:`run` takes it) stops the run: each realisation being
+    solved stops at its next progress report rather than being solved to its
+    end, the chunks not begun are not begun, and the run raises its
+    ``SolverError('aborted')`` once they have stopped -- with ``workers`` too.
 
     ``own_times=True`` keeps each realisation on its own times as well, as its
     run reports them: the solver's steps and the output times, which needs the
@@ -604,7 +658,7 @@ def run_probabilistic(model: Any, *, iterations: int = 100, seed: int = 1, latin
                                                     compiled=compiled, most_bytes=most_bytes,
                                                     asked_bytes=asked_bytes, own_times=own_times,
                                                     parts=on_part is not None), workers, tell,
-                             started, line, on_part)
+                             started, line, on_part, signal)
         else:
             system = build_system(project)
             design = design_for(project, system, seed=seed, iterations=iterations, latin=latin, varied=varied,
@@ -612,7 +666,7 @@ def run_probabilistic(model: Any, *, iterations: int = 100, seed: int = 1, latin
             if line is not None:
                 line.set_total(design.iterations)
             res = _run_slice(project, system, design, keep, range_, tell, large, started, compiled,
-                             most_bytes, asked_bytes, own_times, on_part)
+                             most_bytes, asked_bytes, own_times, on_part, signal)
     except BaseException:
         if line is not None:
             line.close(stopped=True)
@@ -710,12 +764,14 @@ def _grid_rows(t: np.ndarray, grid: np.ndarray) -> np.ndarray:
 
 def _realisations(project: Project, system: Any, design: Design, frame: Dict[str, Any], lo: int, hi: int,
                   fatal: int, on_progress: Optional[Callable[[int, int], Any]], compiled: Any,
-                  on_part: Optional[Callable[[int, int, float], Any]] = None) -> Dict[str, Any]:
+                  on_part: Optional[Callable[[int, int, float], Any]] = None, signal: Any = None) -> Dict[str, Any]:
     """Realisations ``lo`` to ``hi - 1`` on ``system``, their kept series into
     arrays of their own, and the values each set (``value_set``). A failure in
     realisation ``fatal`` fails the run; any other is recorded, its row NaN.
     ``on_part(done, span, share)`` hears, at most every ``PART_EVERY``, how far
-    along the realisation being solved is (``grid_share``)."""
+    along the realisation being solved is (``grid_share``). ``signal`` stops the
+    realisation being solved at its next progress report, and the run with it:
+    a stop, not a failure."""
     plan = design.plan
     kept, grid, times = frame['kept'], frame['grid'], frame['times']
     sums, outputs = frame.get('sums') or [], frame.get('outputs')
@@ -734,10 +790,13 @@ def _realisations(project: Project, system: Any, design: Design, frame: Dict[str
     last_part = [0.0]
 
     def part_of(i: int) -> Optional[Callable[[float, float], Any]]:
-        if on_part is None:
+        # A run reads its signal with its progress, so one that can be stopped hears it.
+        if on_part is None and signal is None:
             return None
 
         def hear(_fraction: float, at: float) -> None:
+            if on_part is None:
+                return
             now = time.perf_counter()
             if now - last_part[0] >= PART_EVERY:
                 last_part[0] = now
@@ -748,7 +807,8 @@ def _realisations(project: Project, system: Any, design: Design, frame: Dict[str
         samples[:, i - lo] = apply_point(system, design, i)
         try:
             # On its own times, the run reports the solver's steps besides the output times.
-            r = run(project, system=system, on_grid=not own_times, compiled=compiled, on_progress=part_of(i))
+            r = run(project, system=system, on_grid=not own_times, compiled=compiled, on_progress=part_of(i),
+                    signal=signal)
             rows = None
             if own_times:
                 rows = _grid_rows(r.t, grid)
@@ -772,7 +832,8 @@ def _realisations(project: Project, system: Any, design: Design, frame: Dict[str
                 own_t.append(np.array(r.t, dtype=np.float64))
                 own_values.append(mine)
         except Exception as e:  # noqa: BLE001 - one realisation failing is reported, not fatal
-            if i == fatal:
+            # Stopped, not failed: the run stops with it.
+            if i == fatal or _stop_asked(signal):
                 raise
             failed += 1
             if len(trouble) < 5:
@@ -797,12 +858,12 @@ def _run_slice(project: Project, system: Any, design: Design, keep: Any, range_:
                on_progress: Optional[Callable[[int, int], Any]], large: bool, started: float,
                compiled: Any = 'auto', most: int = MOST_BYTES,
                asked: int = MOST_BYTES_ASKED, own_times: bool = False,
-               on_part: Optional[Callable[[int, int, float], Any]] = None) -> 'ProbabilisticResults':
+               on_part: Optional[Callable[[int, int, float], Any]] = None, signal: Any = None) -> 'ProbabilisticResults':
     plan, iterations = design.plan, design.iterations
     frame = _frame(project, system, design, keep, large, most, asked, own_times)
     frm = max(0, min(iterations - 1, int(round(range_[0])) if range_ else 0))
     to = max(frm + 1, min(iterations, int(round(range_[1])) if range_ else iterations))
-    got = _realisations(project, system, design, frame, frm, to, frm, on_progress, compiled, on_part)
+    got = _realisations(project, system, design, frame, frm, to, frm, on_progress, compiled, on_part, signal)
     return ProbabilisticResults({
         't': frame['grid'].copy(), 'outputs': frame['held'], 'values': got['values'], 'plan': plan,
         'samples': got['samples'], 'inputs': frame['inputs'], 'ran': got['ran'], 'iterations': iterations,
@@ -822,12 +883,12 @@ _SLICE_WORKER: Dict[str, Any] = {}
 _CHUNKS_PER_WORKER = 8
 
 
-def _start_slice_worker(heard: Any, raw: Dict[str, Any], opts: Dict[str, Any]) -> None:
+def _start_slice_worker(heard: Any, raw: Dict[str, Any], opts: Dict[str, Any], stop: Any = None) -> None:
     """A worker process's start: the queue its progress goes back by, which a
-    process can only be given as it starts (as split.py's workers are), and the
-    model it runs."""
+    process can only be given as it starts (as split.py's workers are), the
+    model it runs, and the event that stops the realisation it is solving."""
     _SLICE_WORKER.clear()
-    _SLICE_WORKER.update(heard=heard, raw=raw, opts=opts)
+    _SLICE_WORKER.update(heard=heard, raw=raw, opts=opts, stop=stop)
 
 
 def _slice_context() -> tuple:
@@ -867,17 +928,22 @@ def _pool_chunk(args: tuple) -> Dict[str, Any]:
 
     # Only the design's first realisation fails the run. A realisation sets its inputs
     # from the design alone (``value_set``), so it runs as it would in one process.
+    stop = _SLICE_WORKER.get('stop')
     return _realisations(project, system, design, frame, lo, hi, 0, hear if heard is not None else None,
-                         opts.get('compiled', 'auto'), part if heard is not None and opts.get('parts') else None)
+                         opts.get('compiled', 'auto'), part if heard is not None and opts.get('parts') else None,
+                         stop.is_set if stop is not None else None)
 
 
 def _run_pool(raw: Dict[str, Any], opts: Dict[str, Any], workers: int,
               on_progress: Optional[Callable[[int, int], Any]], started: float,
-              line: Any = None, on_part: Optional[Callable[[int, int, float], Any]] = None) -> 'ProbabilisticResults':
+              line: Any = None, on_part: Optional[Callable[[int, int, float], Any]] = None,
+              signal: Any = None) -> 'ProbabilisticResults':
     """The realisations shared out between processes in chunks, a process taking
     the next as it finishes one, and stitched back in order. Each process says
     how many of its chunk it has run, so ``on_progress`` hears every realisation
-    as it is done, not every chunk."""
+    as it is done, not every chunk. ``signal`` stops them: an event every
+    process reads with its realisation's progress, and the chunks not begun
+    cancelled."""
     import concurrent.futures as cf
     import queue as queue_module
     # The number of runs is the design's, which for a GSA or tornado is not
@@ -918,16 +984,25 @@ def _run_pool(raw: Dict[str, Any], opts: Dict[str, Any], workers: int,
     from .split import _one_thread_each, _without_main
     ctx = mp.get_context('spawn')
     heard = ctx.Queue() if on_progress is not None or on_part is not None else None
+    stop = ctx.Event() if signal is not None else None
+    stopping = False
     counts = [0] * len(chunks)
     # How far along the realisation each chunk is solving has got (``on_part``).
     shares = [0.0] * len(chunks)
     told = [None]
     with cf.ProcessPoolExecutor(max_workers=workers, mp_context=ctx, initializer=_start_slice_worker,
-                                initargs=(heard, raw, opts)) as pool:
+                                initargs=(heard, raw, opts, stop)) as pool:
         with _one_thread_each(), _without_main():
             futures = {pool.submit(_pool_chunk, (lo, hi, n)): n for n, (lo, hi) in enumerate(chunks)}
         pending = set(futures)
         while pending:
+            if not stopping and _stop_asked(signal):
+                # Stopped where they are: each process's realisation at its next progress
+                # report, and the chunks not begun never begun.
+                stopping = True
+                stop.set()
+                for fut in pending:
+                    fut.cancel()
             finished, pending = cf.wait(pending, timeout=0.1, return_when=cf.FIRST_COMPLETED)
             while heard is not None:
                 try:
@@ -941,6 +1016,9 @@ def _run_pool(raw: Dict[str, Any], opts: Dict[str, Any], workers: int,
             for fut in finished:
                 # Taken out of the map, so that the future and the chunk it holds go.
                 n = futures.pop(fut)
+                if stopping:
+                    # Its realisations, or its stop, are nobody's now.
+                    continue
                 part = fut.result()
                 lo, hi = chunks[n]
                 for w, v in enumerate(part['values']):
@@ -955,6 +1033,8 @@ def _run_pool(raw: Dict[str, Any], opts: Dict[str, Any], workers: int,
                 del part
                 counts[n] = hi - lo
                 shares[n] = 0.0
+            if stopping:
+                continue
             if on_progress is not None and sum(counts) > done:
                 done = sum(counts)
                 on_progress(done, total)
@@ -965,6 +1045,8 @@ def _run_pool(raw: Dict[str, Any], opts: Dict[str, Any], workers: int,
                     on_part(now[0], total, now[1])
     if heard is not None:
         heard.close()
+    if stopping:
+        raise SolverError('aborted', 'Simulation aborted', 0.0)
     # The first five troubles in the order of the realisations, as one process meets them.
     trouble = [t for _, chunk in sorted(trouble, key=lambda x: x[0]) for t in chunk][:5]
     stats = {'failed': failed, 'trouble': trouble, 'ms': (time.perf_counter() - started) * 1000, **design.stats,

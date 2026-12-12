@@ -133,6 +133,69 @@ class Replay(unittest.TestCase):
             self.assertFalse(os.path.exists(f'{d}/r2.zip'))
 
 
+class _UnderWay(_Said):
+    """Standard output that also says when a job's realisations are under way -- some share
+    of one solved, said while it solves -- and when the job ended."""
+
+    def __init__(self, job_id: str) -> None:
+        super().__init__(job_id)
+        self.under_way = threading.Event()
+        self.ended_at = None
+
+    def write(self, s: str) -> int:
+        for line in s.splitlines():
+            if line.strip():
+                e = json.loads(line)
+                if e.get('id') == self.job_id and e.get('event') == 'progress' and e.get('part', 0) > 0:
+                    self.under_way.set()
+                if e.get('id') == self.job_id and e.get('event') in ('done', 'error', 'cancelled'):
+                    self.ended_at = time.perf_counter()
+        return super().write(s)
+
+
+class StoppedSample(unittest.TestCase):
+    """A sample stopped while its realisations solve: they stop where they are, not at their
+    end -- left to finish, a sample of realisations of minutes could be stopped only by ending
+    the engine, and every run and sample it holds with it. It says it was cancelled and writes
+    nothing, in one process and shared between processes. The Lorenz example over 20,000 s,
+    its rho drawn: some ten seconds a realisation here."""
+
+    def stopped(self, workers: int) -> float:
+        model = json.loads((EXAMPLES / 'lorenz.json').read_text())
+        model['simulation'].update(end_time=20000, output_points=400)
+        model['parameters'][1]['pdf'] = {'kind': 'unif', 'params': {'min': 27, 'max': 29}, 'values': None,
+                                         'trmin': None, 'trmax': None, 'inorder': True, 'pos': 0}
+        with tempfile.TemporaryDirectory() as d:
+            out = _UnderWay('s1')
+            asked = [0.0]
+
+            def lines():
+                yield _job('s1', 'probabilistic', json.dumps(model), f'{d}/s1.zip', iterations=4, seed=2,
+                           workers=workers)
+                out.under_way.wait(600)
+                asked[0] = time.perf_counter()
+                yield json.dumps({'op': 'cancel', 'id': 's1'})
+                out.ended.wait(600)
+
+            serve(stdin=lines(), stdout=out)
+            events = [json.loads(x) for x in out.getvalue().splitlines() if x.strip()]
+            end = next(e for e in events if e.get('id') == 's1' and e.get('event') in ('done', 'error', 'cancelled'))
+            self.assertTrue(out.under_way.is_set(), 'the realisations never said how far along they were')
+            self.assertEqual(end['event'], 'cancelled', end)
+            self.assertFalse(os.path.exists(f'{d}/s1.zip'))
+            return out.ended_at - asked[0]
+
+    def test_in_one_process(self):
+        took = self.stopped(1)
+        self.assertLess(took, 2.0, 'the realisation was solved to its end: %.2f s' % took)
+
+    def test_shared_between_processes(self):
+        # Each process reads the stop with its realisation's progress, and the chunks not
+        # begun are never begun.
+        took = self.stopped(2)
+        self.assertLess(took, 6.0, 'the realisations were solved to their end: %.2f s' % took)
+
+
 class Kept(unittest.TestCase):
     def test_a_kept_run_is_sent_without_its_states_and_answers_for_its_series(self):
         four = (EXAMPLES / 'four-compartment.json').read_text()

@@ -305,6 +305,10 @@ struct SplitRun {
 struct SplitRunOptions {
     /// How many bins run side by side; none: every bin at once.
     std::optional<int> threads;
+    /// Each part's build set as the whole model's was set before it is solved -- a realisation
+    /// replayed sets its inputs into each by name and draws its events (`run_realisation`); none
+    /// for a run of the model as it is.
+    std::function<void(System&, const Project&)> prepare_part;
     /// The parts' mean fraction and the slowest one's clock, about ten times a second, from
     /// the calling thread; false stops every part, and the run throws `SolverError`
     /// `aborted`. What it throws stops the parts, and comes out once they have stopped.
@@ -377,6 +381,18 @@ bool split_close(const Json& a, const Json& b);
 /// `options.threads` is how many bins the parts are packed into, one per thread (the
 /// machine's cores by default); `options.nest` false is a run that is itself one of several
 /// side by side. `on_progress` and `on_grid` are the run's.
-Results run_whole_or_split(const std::shared_ptr<const Project>& project, const RunOptions& options = {});
+///
+/// With `prepared`, the run is of the build given there -- a realisation replayed, its inputs
+/// set into the whole model's build -- weighed for a split as a run of the model is, by the
+/// same plan and what runs of the model have measured, and each part's build set as that one
+/// was (`PreparedRun::prepare`). What it takes is not kept as the model's: its inputs are one
+/// realisation's.
+struct PreparedRun {
+    std::shared_ptr<System> system;
+    double build_ms = 0.0;
+    std::function<void(System&, const Project&)> prepare;
+};
+Results run_whole_or_split(const std::shared_ptr<const Project>& project, const RunOptions& options = {},
+                           const PreparedRun* prepared = nullptr);
 
 }  // namespace kompartment

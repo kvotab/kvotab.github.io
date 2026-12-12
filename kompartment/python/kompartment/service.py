@@ -98,8 +98,9 @@ probabilistic job writes it otherwise.
 
 Jobs run one at a time, in the order they came -- ``ready`` says so
 (``concurrent``: 1), and the server sends one at a time. A cancel stops a run at
-its next progress report; a probabilistic run stops at the next realisation to
-finish, and the server ends the process if it has not stopped soon after.
+its next progress report, and a probabilistic run's realisations each at theirs
+(``signal``), in this process or in the processes it shares them with; the
+server ends the process if it has not stopped soon after.
 """
 
 from __future__ import annotations
@@ -342,6 +343,9 @@ def run_job(job: Dict[str, Any], say: Callable[..., None], stopped: Callable[[],
                 # And how far along the realisations being solved are, so that the
                 # page's bar moves while a realisation of minutes is solved.
                 on_part=lambda done, total, part: throttled(done=int(done), total=int(total), part=float(part)),
+                # Stopped inside a realisation, not only between two: left to finish one of
+                # minutes, a Stop could only end the engine, and all it holds with it.
+                signal=stopped,
                 large=options.get('large') is True,
                 # A tornado, or a sensitivity design, in place of a sample.
                 tornado=_unless_false(options.get('tornado')),

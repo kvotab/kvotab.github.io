@@ -732,4 +732,67 @@ end
     end
 end
 
+
+@testset "a replayed realisation solved in its parts is the realisation solved whole" begin
+    # Each part set by name as the whole build was (`_pb_set_inputs!`): the biosphere; the waste
+    # packages with an earthquake at a drawn rate, whose occurrences every part draws from the
+    # seed and the number; the far field with a nuclide added and its Kd drawn, whose path's
+    # layers are the realisation's; and a tornado's point, which draws no events -- as the
+    # application's own test of its split replay. Every series at every time, within so much of
+    # the larger of its peak and the model's absolute tolerance.
+    function floor_worst(a, b, abstol)
+        a.t == b.t || return Inf
+        outs = K.outputs(a)
+        [o["label"] for o in outs] == [o["label"] for o in K.outputs(b)] || return Inf
+        ca, cb = K.series_many(a, outs), K.series_many(b, K.outputs(b))
+        out = 0.0
+        for (x, y) in zip(ca, cb)
+            peak = maximum((abs(v) for v in x if isfinite(v)); init=0.0)
+            for i in eachindex(x)
+                out = max(out, abs(x[i] - y[i]) / max(peak, abstol))
+            end
+        end
+        return out
+    end
+    bio = example("biosphere")
+    wp = example("waste-packages")
+    for p in wp["parameters"]
+        p["name"] == "quake_rate" && (p["pdf"] = K.JDict("kind" => "logu", "params" => K.JDict("min" => 1e-6, "max" => 1e-4),
+                                                         "values" => nothing, "trmin" => nothing, "trmax" => nothing,
+                                                         "inorder" => true, "pos" => 0))
+    end
+    ff = example("farfield")
+    push!(ff["nuclides"], "I-129")
+    ff["simulation"]["spacing"] = "log"
+    delete!(ff["simulation"], "output_times")
+    ff["expressions"] = Any[]
+    c0 = ff["compartments"][1]
+    haskey(c0, "entries") || (c0["entries"] = Any[])
+    push!(c0["entries"], K.JDict("index" => K.JDict("Radionuclides" => "I-129"), "initial" => "1e12"))
+    for p in ff["parameters"]
+        if p["name"] == "Kd_matrix"
+            push!(p["entries"], K.JDict("index" => K.JDict("Radionuclides" => "I-129"), "value" => 0))
+            p["pdf"] = K.JDict("kind" => "unif", "params" => K.JDict("min" => 0.0005, "max" => 0.002))
+        end
+    end
+    for (name, raw, kw, number, most) in (("the biosphere", bio, (seed=5, iterations=8), 4, 1e-4),
+                                          ("the waste packages", wp, (seed=5, iterations=8), 7, 1e-4),
+                                          ("the far field", ff, (seed=7, iterations=5), 3, 1e-8),
+                                          ("a tornado of the biosphere", bio,
+                                           (tornado=K.JDict("low" => 0.05, "high" => 0.95),), 5, 1e-4))
+        whole = K.run_realisation(with_split(raw, "off"), number; kw...)
+        parts = K.run_realisation(with_split(raw, "on"), number; kw...)
+        split = parts.results.stats["split"]
+        if Threads.nthreads() >= 2
+            @test split["used"] === true && split["workers"] >= 2
+        end
+        @test whole.results.stats["split"]["used"] === false
+        abstol = Float64(get(raw["simulation"], "abstol", 0.0))
+        worst_ = floor_worst(parts.results, whole.results, abstol)
+        worst_ < most || println("$name: the parts differ from the whole by $worst_")
+        @test worst_ < most
+        @test [(v.name, v.value) for v in parts.values] == [(v.name, v.value) for v in whole.values]
+    end
+end
+
 end # module

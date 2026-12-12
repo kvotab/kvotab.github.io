@@ -811,6 +811,34 @@ int main() {
         CHECK(!fs::exists(scratch / "c1.zip"));
     }
 
+    // Stopped while realisations of seconds solve: they stop where they are, not at their end --
+    // left to finish, a sample of realisations of minutes could be stopped only by ending the
+    // engine, and every run and sample it holds with it. It says it was cancelled, writes
+    // nothing, and goes on answering. The Lorenz example over 20,000 s, its rho drawn: some
+    // five seconds a realisation.
+    {
+        Json lorenz = parse_json(check::read_file(examples + "lorenz.json"));
+        lorenz["simulation"].set("end_time", Json(20000));
+        lorenz["simulation"].set("output_points", Json(400));
+        lorenz["parameters"][1].set("pdf", parse_json(R"({"kind": "unif", "params": {"min": 27, "max": 29}, "values": null,
+                                                           "trmin": null, "trmax": null, "inorder": true, "pos": 0})"));
+        in_buffer.put(job_line("c2", "probabilistic", lorenz, Json::object({{"iterations", Json(4)}, {"workers", Json(2)}})));
+        // Under way: how far along the realisations are, said while they solve.
+        for (int tries = 0; tries < 4000; tries++) {
+            if (out_buffer.has_event("c2", "progress")) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        const auto asked = std::chrono::steady_clock::now();
+        in_buffer.put(json_text(Json::object({{"op", Json("cancel")}, {"id", Json("c2")}}), 0));
+        const auto events = out_buffer.until_ended("c2");
+        const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - asked).count();
+        CHECK_MSG(name_of(events) == "cancelled",
+                  "a sample stopped while its realisations solve says so: " + name_of(events) + " " + message_of(events));
+        CHECK_MSG(took < 1.5, "and they stop where they are, not at their end: " + std::to_string(took) + " s");
+        CHECK(!fs::exists(scratch / "c2.zip"));
+        std::printf("a sample stopped %.2f s after it was asked to\n", took);
+    }
+
     // Local sensitivities, answered as the Julia engine's service answers them: what is said as
     // the job goes, the refusals named as Julia names them, and the answer written -- the times,
     // the parameters, the counts and every state the page shows with its derivatives -- to the bit,

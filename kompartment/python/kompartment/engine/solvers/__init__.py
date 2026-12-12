@@ -28,5 +28,12 @@ class SolverError(RuntimeError):
         self.last_y: Any = None
         self.stats: Any = None
 
+    def __reduce__(self) -> Any:
+        # Rebuilt from its code, message and time, with what was set on it since: a
+        # process pool sends an error back to its caller pickled, and `args` holds only
+        # the message, which this class cannot be built from -- the pool's caller then
+        # waited for a result that never came.
+        return (self.__class__, (self.code, str(self), self.t), dict(self.__dict__))
+
 
 __all__ = ['SolverError']

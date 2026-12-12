@@ -15,12 +15,14 @@
 //
 // KOMPARTMENT_PROB_ONLY=text runs only the cases whose name holds it (for a sanitizer build).
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <functional>
 #include <map>
 #include <memory>
@@ -484,6 +486,89 @@ int main() {
             return std::string();
         });
         CHECK_MSG(failed.rfind("error:SolverError:A starts at Infinity", 0) == 0, "the first realisation's failure fails the run: " + failed);
+    }
+
+    // A replayed realisation solved in its parts, where a run of the model would be split, is the
+    // realisation solved whole: each part set by name as the whole build was (`set_inputs`). The
+    // biosphere; the waste packages with an earthquake at a drawn rate, whose occurrences every
+    // part draws from the seed and the number; the far field with a nuclide added and its Kd
+    // drawn, whose path's layers are the realisation's; and a tornado's point, which draws no
+    // events -- as the application's own test of its split replay. Every series at every time,
+    // within so much of the larger of its peak and the model's absolute tolerance.
+    {
+        set_parity(false);
+        auto load = [](const char* name) { return parse_json(check::read_file(std::string(KOMPARTMENT_REPO) + "/examples/" + name + ".json")); };
+        auto pdf_of = [](const char* text) { return parse_json(text); };
+        Json bio = load("biosphere");
+        Json wp = load("waste-packages");
+        for (std::size_t k = 0; k < wp["parameters"].size(); k++)
+            if (wp["parameters"][k].get("name") == Json("quake_rate"))
+                wp["parameters"][k].set("pdf", pdf_of(R"({"kind": "logu", "params": {"min": 1e-6, "max": 1e-4}, "values": null, "trmin": null, "trmax": null, "inorder": true, "pos": 0})"));
+        Json ff = load("farfield");
+        ff["nuclides"].push(Json("I-129"));
+        ff["simulation"].set("spacing", Json("log"));
+        ff["simulation"].erase("output_times");
+        ff.set("expressions", Json::array());
+        if (!ff["compartments"][0].get("entries").is_array()) ff["compartments"][0].set("entries", Json::array());
+        ff["compartments"][0]["entries"].push(pdf_of(R"({"index": {"Radionuclides": "I-129"}, "initial": "1e12"})"));
+        for (std::size_t k = 0; k < ff["parameters"].size(); k++)
+            if (ff["parameters"][k].get("name") == Json("Kd_matrix")) {
+                ff["parameters"][k]["entries"].push(pdf_of(R"({"index": {"Radionuclides": "I-129"}, "value": 0})"));
+                ff["parameters"][k].set("pdf", pdf_of(R"({"kind": "unif", "params": {"min": 0.0005, "max": 0.002}})"));
+            }
+        auto as_split = [](const Json& m, const char* mode) {
+            Json c = m.copy();
+            c["simulation"].set("split", Json(mode));
+            return std::make_shared<const Project>(c);
+        };
+        auto worst_of = [](Results& a, Results& b, double abstol) {
+            if (a.t != b.t) return std::numeric_limits<double>::infinity();
+            const std::vector<Json>& oa = a.outputs();
+            const std::vector<Json>& ob = b.outputs();
+            if (oa.size() != ob.size()) return std::numeric_limits<double>::infinity();
+            std::vector<std::vector<double>> A = a.series_many(oa), B = b.series_many(ob);
+            double worst = 0;
+            for (std::size_t k = 0; k < A.size(); k++) {
+                if (!(oa[k].get("label") == ob[k].get("label"))) return std::numeric_limits<double>::infinity();
+                double peak = 0;
+                for (double x : A[k])
+                    if (std::isfinite(x)) peak = std::max(peak, std::fabs(x));
+                for (std::size_t j = 0; j < A[k].size(); j++) worst = std::max(worst, std::fabs(A[k][j] - B[k][j]) / std::max(peak, abstol));
+            }
+            return worst;
+        };
+        struct Case {
+            const char* name;
+            Json model;
+            DesignOptions d;
+            long long number;
+            double most;
+        };
+        DesignOptions eight;
+        eight.seed = Json(5);
+        eight.iterations = 8;
+        DesignOptions five;
+        five.seed = Json(7);
+        five.iterations = 5;
+        DesignOptions tornado;
+        tornado.tornado = pdf_of(R"({"low": 0.05, "high": 0.95})");
+        for (const Case& c : {Case{"the biosphere", bio, eight, 4, 1e-4}, Case{"the waste packages", wp, eight, 7, 1e-4},
+                              Case{"the far field", ff, five, 3, 1e-8}, Case{"a tornado of the biosphere", bio, tornado, 5, 1e-4}}) {
+            Replay whole = run_realisation(as_split(c.model, "off"), c.number, c.d);
+            Replay parts = run_realisation(as_split(c.model, "on"), c.number, c.d);
+            const Json& split = parts.results.stats.get("split");
+            CHECK_MSG(split.get("used") == Json(true) && split.get("workers").as_double() >= 2,
+                      std::string(c.name) + ": the replay was not split: " + json_text(split.get("why"), 0));
+            CHECK_MSG(whole.results.stats.get("split").get("used") == Json(false), std::string(c.name) + ": the replay split off was split");
+            const Json& abstol = c.model.get("simulation").get("abstol");
+            const double worst = worst_of(parts.results, whole.results, abstol.is_number() ? abstol.as_double() : 0.0);
+            CHECK_MSG(worst < c.most, std::string(c.name) + ": the parts differ from the whole by " + std::to_string(worst));
+            // The same inputs said either way.
+            bool same = parts.values.size() == whole.values.size();
+            for (std::size_t k = 0; same && k < parts.values.size(); k++)
+                same = parts.values[k].name == whole.values[k].name && check::same_bits(parts.values[k].value, whole.values[k].value);
+            CHECK_MSG(same, std::string(c.name) + ": the replay's inputs differ split and whole");
+        }
     }
 
     set_parity(false);

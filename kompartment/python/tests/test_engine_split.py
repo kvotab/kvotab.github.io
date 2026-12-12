@@ -498,6 +498,72 @@ class OwnConstants(unittest.TestCase):
 
 # --- split runs -----------------------------------------------------------------------------
 
+class SplitReplay(unittest.TestCase):
+    """A replayed realisation solved in its parts, where a run of the model would
+    be split, is the realisation solved whole: each part's process given the
+    realisation's inputs by name with the seed and its number (``inputs_of``,
+    ``set_inputs``). The biosphere; the waste packages with an earthquake at a
+    drawn rate, whose occurrences every part draws from the seed and the number;
+    the far field with a nuclide added and its Kd drawn, whose path's layers are
+    the realisation's; and a tornado's point, which draws no events -- as the
+    application's own test of its split replay. Every series at every time,
+    within so much of the larger of its peak and the model's absolute
+    tolerance."""
+
+    def setUp(self) -> None:
+        patcher = mock.patch.dict(S._MEMORY, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_parts_are_the_whole(self) -> None:
+        from kompartment.engine.probabilistic import run_realization
+
+        def floor_worst(a: Any, b: Any, abstol: float) -> float:
+            outs = a.outputs()
+            self.assertEqual([o['label'] for o in outs], [o['label'] for o in b.outputs()])
+            out = 0.0
+            for x, y in zip(a.series_many(outs), b.series_many(b.outputs())):
+                x = np.asarray(x, dtype=float)
+                y = np.asarray(y, dtype=float)
+                finite = x[np.isfinite(x)]
+                peak = float(np.max(np.abs(finite))) if finite.size else 0.0
+                out = max(out, float(np.max(np.abs(x - y) / max(peak, abstol))) if x.size else 0.0)
+            return out
+
+        bio = example('biosphere')
+        wp = example('waste-packages')
+        next(p for p in wp['parameters'] if p['name'] == 'quake_rate')['pdf'] = {
+            'kind': 'logu', 'params': {'min': 1e-6, 'max': 1e-4}, 'values': None, 'trmin': None, 'trmax': None,
+            'inorder': True, 'pos': 0}
+        ff = example('farfield')
+        ff['nuclides'] = [*ff['nuclides'], 'I-129']
+        ff['simulation'] = {**ff['simulation'], 'spacing': 'log'}
+        ff['simulation'].pop('output_times', None)
+        ff['expressions'] = []
+        ff['compartments'][0]['entries'] = [*(ff['compartments'][0].get('entries') or []),
+                                            {'index': {'Radionuclides': 'I-129'}, 'initial': '1e12'}]
+        kd = next(p for p in ff['parameters'] if p['name'] == 'Kd_matrix')
+        kd['entries'].append({'index': {'Radionuclides': 'I-129'}, 'value': 0})
+        kd['pdf'] = {'kind': 'unif', 'params': {'min': 0.0005, 'max': 0.002}}
+        for name, model, opts, index, most in [
+                ('the biosphere', bio, dict(iterations=8, seed=5), 3, 1e-4),
+                ('the waste packages', wp, dict(iterations=8, seed=5), 6, 1e-4),
+                ('the far field', ff, dict(iterations=5, seed=7), 2, 1e-8),
+                ('a tornado of the biosphere', bio, dict(tornado={'low': 0.05, 'high': 0.95}), 4, 1e-4)]:
+            with self.subTest(name):
+                whole = run_realization(with_split(model, 'off'), index, **opts)
+                parted = run_realization(with_split(model, 'on'), index, workers=2, **opts)
+                account = parted['results'].stats['split']
+                self.assertTrue(account['used'], account['why'])
+                self.assertEqual(account['workers'], 2)
+                self.assertFalse(whole['results'].stats['split']['used'])
+                self.assertTrue(np.array_equal(np.asarray(parted['results'].t), np.asarray(whole['results'].t)))
+                abstol = float(model['simulation'].get('abstol') or 0.0)
+                self.assertLess(floor_worst(parted['results'], whole['results'], abstol), most)
+                self.assertEqual([(v['name'], v['value']) for v in parted['values']],
+                                 [(v['name'], v['value']) for v in whole['values']])
+
+
 class SplitRuns(unittest.TestCase):
     """Runs through :func:`run`, as a script makes them."""
 

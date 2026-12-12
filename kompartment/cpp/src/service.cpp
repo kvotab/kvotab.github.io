@@ -514,6 +514,9 @@ struct Service {
                     tell(Json::object({{"id", Json(id)}, {"event", Json("progress")}, {"done", Json(done)}, {"total", Json(total)},
                                        {"part", Json(part)}}));
                 };
+                // Stopped inside a realisation, not only between two: left to finish one of minutes,
+                // a Stop could only end the engine, and every run and sample it holds with it.
+                po.stopped = [&] { return stopped(id); };
                 auto prob = std::make_shared<ProbabilisticResults>(run_probabilistic(project_of(), po));
                 stage("writing");
                 // A sample the page asked the engine to keep goes without its series.

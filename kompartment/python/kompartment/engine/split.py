@@ -784,14 +784,20 @@ def whole_layers(system: Any, project: Any) -> Optional[Dict[str, Dict[str, Any]
     return out
 
 
-def _part_job(job: int, materials: Sequence[str], layers: Optional[Dict[str, Dict[str, Any]]] = None) -> Dict[str, Any]:
+def _part_job(job: int, materials: Sequence[str], layers: Optional[Dict[str, Dict[str, Any]]] = None,
+              inputs: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """One job, in a worker process: build the part, run it on the grid, and
     send back its states by name, its recorders' histories and its timing.
-    ``layers`` are the whole model's far-field layers, which the part holds."""
+    ``layers`` are the whole model's far-field layers, which the part holds;
+    ``inputs`` a realisation's, set into the part's build as into the whole
+    model's (``set_inputs``) -- a realisation replayed."""
     from .runner import run
     started = time.perf_counter()
     model = part_model(json.loads(_WORKER['text']), materials, copy_it=False)
     project, system, pinned = build_part(model)
+    if inputs is not None:
+        from .probabilistic import set_inputs
+        set_inputs(system, inputs)
     build_ms = (time.perf_counter() - started) * 1000
     heard, stop = _WORKER.get('heard'), _WORKER.get('stop')
     last = [0.0]
@@ -841,7 +847,7 @@ def _aborted(signal: Any) -> bool:
 
 def run_split(project: Any, system: Any, plan: Dict[str, Any], *, workers: Optional[int] = None,
               on_progress: Optional[Callable[[float, float], Any]] = None, signal: Any = None,
-              compiled: Any = 'auto') -> Dict[str, Any]:
+              compiled: Any = 'auto', inputs: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """The whole model, solved in its parts at once, as one run (``runSplit``).
 
     Each bin of the plan is one job (:func:`bin_jobs`): the model with the
@@ -850,7 +856,9 @@ def run_split(project: Any, system: Any, plan: Dict[str, Any], *, workers: Optio
     bin first to whichever process is free. What each sends back is filed
     into the whole model's vector by name, the states each bin owns, and its
     recorders' histories onto the whole system. Each part is run with
-    ``compiled`` as :func:`~kompartment.engine.runner.run` takes it. Returns
+    ``compiled`` as :func:`~kompartment.engine.runner.run` takes it, and given
+    ``inputs`` -- a realisation's, set into its build by name -- where there are
+    some. Returns
     ``{'solution', 'wall_ms', 'jobs', 'whole_ms', 'expected_ms',
     'processes'}``, ``jobs`` a line per bin; raises if anything does not add
     up, and the caller solves the whole model instead.
@@ -885,7 +893,7 @@ def run_split(project: Any, system: Any, plan: Dict[str, Any], *, workers: Optio
     try:
         # A process is started as a job is handed in, while no process is free.
         with _one_thread_each(), _without_main():
-            futures = {executor.submit(_part_job, j, jobs[j]['materials'], layers): j for j in order}
+            futures = {executor.submit(_part_job, j, jobs[j]['materials'], layers, inputs): j for j in order}
         pending = set(futures)
         while pending:
             if _aborted(signal):
@@ -1183,18 +1191,29 @@ def _in_worker_process() -> bool:
 
 def run_whole_or_split(project: Any, *, on_progress: Optional[Callable[[float, float], Any]] = None,
                        on_grid: bool = False, signal: Any = None, workers: Optional[int] = None,
-                       compiled: Any = 'auto') -> Any:
+                       compiled: Any = 'auto', system: Any = None, build_ms: Optional[float] = None,
+                       inputs: Optional[Dict[str, Any]] = None) -> Any:
     """A run of the whole model -- solved in its parts when
     ``simulation.split`` says so and the plan agrees, whole otherwise -- with
     the plan's account in ``stats['split']``, as the application gives it.
     What :func:`kompartment.engine.runner.run` does with a project it builds
-    itself; ``compiled`` goes to every run it makes, the parts' included."""
+    itself; ``compiled`` goes to every run it makes, the parts' included.
+
+    With ``system``, the run is of that build -- a realisation replayed, its
+    inputs set into the whole model's build (``build_ms`` what that took) --
+    weighed for a split as a run of the model is, by the same plan and what runs
+    of the model have measured, each part given ``inputs`` to set as that build
+    was set (``inputs_of``). What it takes is not kept as the model's: its inputs
+    are one realisation's."""
     from ..io.dataset import layout_signature
     from .builder import build_system
     from .runner import Results, run
     t0 = time.perf_counter()
-    system = build_system(project)
-    build_ms = (time.perf_counter() - t0) * 1000
+    prepared = system is not None
+    if not prepared:
+        system = build_system(project)
+        build_ms = (time.perf_counter() - t0) * 1000
+    build_ms = float(build_ms or 0.0)
     compiling = _compiled_on(compiled, project.simulation.get('solver') or 'ndf')
     key = memory_key(layout_signature(system), compiling)
     known = recall(key)
@@ -1207,7 +1226,7 @@ def run_whole_or_split(project: Any, *, on_progress: Optional[Callable[[float, f
             _warm_whole_model(system)
         try:
             split = run_split(project, system, plan, workers=workers, on_progress=on_progress, signal=signal,
-                              compiled=compiled)
+                              compiled=compiled, inputs=inputs)
             results = Results(project, system, split['solution'],
                               {'build_ms': build_ms, 'solve_ms': split['wall_ms'],
                                'total_ms': (time.perf_counter() - t0) * 1000})
@@ -1216,7 +1235,7 @@ def run_whole_or_split(project: Any, *, on_progress: Optional[Callable[[float, f
             remembered = _known_value(known, 'solve_ms')
             whole_ms = remembered if remembered is not None else split['whole_ms']
             plan['gain'] = whole_ms / split['expected_ms'] if split['expected_ms'] > 0 else None
-            if _ran_as(results, compiling):
+            if _ran_as(results, compiling) and not prepared:
                 remember(key, {'solve_ms': whole_ms, 'gain': plan['gain'],
                                'build_fixed': build_fixed(split['jobs'], int(system.layout.nstate), build_ms)})
         except Exception as e:  # noqa: BLE001 - a split that does not add up is solved whole instead
@@ -1233,7 +1252,7 @@ def run_whole_or_split(project: Any, *, on_progress: Optional[Callable[[float, f
         timing['total_ms'] = (timing.get('total_ms') or 0.0) + build_ms
         results.timing = timing
         solving = (timing.get('solve_ms') or 0.0) - (getattr(results, 'compile_ms', 0.0) or 0.0)
-        if _ran_as(results, compiling):
+        if _ran_as(results, compiling) and not prepared:
             remember(key, {**(known or {}), 'solve_ms': max(0.0, solving)})
     account: Dict[str, Any] = {'used': bool(plan['use']), 'mode': plan['mode'], 'why': plan['why'],
                                'predicted': plan.get('predicted')}

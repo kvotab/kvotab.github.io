@@ -401,9 +401,11 @@ class Engine:
                 pass
 
         def end_if_still():
-            # A probabilistic run stops between realisations, and a long one may
-            # not reach the next soon: then the process is ended, and the next
-            # job starts it again -- where every job it is on is being stopped.
+            # A job stops at its next progress report -- a probabilistic run's
+            # realisations each at theirs -- and one that has not stopped by now
+            # has its process ended, and the next job starts it again, every run
+            # and sample it held gone with it -- where every job it is on is being
+            # stopped.
             # Where others are not, this one is let go of for its page, and the
             # engine finishes it in its own time.
             with self.lock:

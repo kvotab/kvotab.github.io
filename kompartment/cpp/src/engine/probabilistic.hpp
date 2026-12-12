@@ -202,6 +202,22 @@ void apply_realisation(System& sys, const SampleDesign& design, const ValueTable
 /// `sample` false (a designed run) every event keeps its deterministic form.
 void draw_disruptions(System& sys, const Json& seed, long long i, bool sample = true);
 
+/// A realisation's inputs as a build has them set (`apply_realisation`), by the names they go by
+/// in every build -- each input of the design by `sample_slot_name`, each table read whole per
+/// realisation by where it is -- for another build to set (`set_inputs`): a part of the model,
+/// built with the other materials switched off, has its slots elsewhere, and some not at all.
+struct NamedInputs {
+    std::vector<std::pair<std::string, double>> values;
+    std::vector<std::pair<std::string, std::vector<double>>> tables;
+};
+NamedInputs inputs_of(const System& sys, const SampleDesign& design);
+
+/// The inputs set in `sys` by name -- each it has; one it has not is of a part it is not -- the
+/// invariant algebra worked out again, and realisation `i`'s events drawn from `seed` (`sample`
+/// false: a designed run's, which draw none), as `apply_realisation` sets a whole build: so a
+/// part of the model is set as the whole was.
+void set_inputs(System& sys, const NamedInputs& inputs, const Json& seed, long long i, bool sample);
+
 // --- what a run keeps ------------------------------------------------------------------------
 
 /// What a probabilistic run kept (`ProbabilisticResults`): every realisation of each kept
@@ -312,6 +328,10 @@ struct ProbabilisticOptions : DesignOptions {
     /// How far along the realisations being solved are, so that a display moves while a
     /// realisation of minutes is solved (`RealisationPart`). Neither changes a number.
     RealisationPart on_part;
+    /// Whether to stop, asked by every realisation being solved at each of its progress
+    /// reports: one of minutes stops where it is rather than being solved to its end, the
+    /// others with it, and the run throws a `SolverError` of kind `aborted` once they have.
+    std::function<bool()> stopped;
     /// A run that would hold more than `most_bytes` even as float32 is refused, unless `large`
     /// asks for up to `asked_bytes` -- a tab's limits by default (a gigabyte, four), the
     /// application's own, drawn from this machine's memory, for a sample the engine holds.
@@ -377,7 +397,9 @@ struct Replay {
 /// as an ordinary run on a system built for it, set as the whole run sets it (an input whose
 /// draw is not a number holding the value drawn before it, `effective_values`). `run` is the
 /// run's own options: its `on_progress` hears how far along it is, as a run's does, and
-/// stops it by returning false.
+/// stops it by returning false. It is solved in the model's parts at once where a run of the
+/// model would be (`run_whole_or_split`, `stats["split"]`), each part set by name as the whole
+/// build was (`set_inputs`).
 Replay run_realisation(std::shared_ptr<const Project> project, long long number, const DesignOptions& options = {},
                        const RunOptions& run = {});
 

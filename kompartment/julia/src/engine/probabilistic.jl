@@ -440,6 +440,46 @@ function _pb_apply!(sys::System, design::SampleDesign, eff::Matrix{Float64}, col
     return sys
 end
 
+"""
+A realisation's inputs as a build has them set (`_pb_apply!`), by the names they
+go by in every build -- each input of the design by `sample_slot_name`, each
+table read whole per realisation by where it is -- for another build to set
+(`_pb_set_inputs!`): a part of the model, built with the other materials
+switched off, has its slots elsewhere, and some not at all.
+"""
+function _pb_inputs_of(sys::System, design::SampleDesign)
+    values = Pair{String,Float64}[sample_slot_name(e) => sys.P[e["slot"]+1] for e in design.plan]
+    tables = Pair{String,Vector{Float64}}[String(t.where) => Float64[sys.P[slot+1] for slot in t.slots] for t in design.tables]
+    return (values=values, tables=tables)
+end
+
+"""
+The inputs set in `sys` by name -- each it has; one it has not is of a part it
+is not -- the invariant algebra worked out again, and realisation `i`'s events
+drawn from `seed` (`sample=false`: a designed run's, which draw none), as
+`_pb_apply!` sets a whole build: so a part of the model is set as the whole was.
+"""
+function _pb_set_inputs!(sys::System, inputs, seed, i::Integer; sample::Bool=true)
+    # Every input the build could sample, whatever the run varies: the inputs are the design's.
+    slots = Dict{String,Int}(sample_slot_name(e) => Int(e["slot"]) for e in distributed_slots(sys))
+    P = sys.P
+    for (name, value) in inputs.values
+        slot = get(slots, name, nothing)
+        slot === nothing || (P[slot+1] = value)
+    end
+    tables = Dict{String,Vector{Int}}(String(t.where) => t.slots for t in sys.builder.realisation_tables)
+    for (where, row) in inputs.tables
+        s = get(tables, where, nothing)
+        s === nothing && continue
+        for j in 1:min(length(s), length(row))
+            P[s[j]+1] = row[j]
+        end
+    end
+    evaluate_invariant!(sys)
+    draw_disruptions!(sys, seed, i; sample)
+    return sys
+end
+
 """This realisation's occurrences (`i` counted from 0) of every random event that draws them."""
 function draw_disruptions!(sys::System, seed, i::Integer; sample::Bool=true)
     for D in sys.builder.disruption_layout
@@ -940,7 +980,11 @@ part)` is called as well while the realisations are solved, at most ten times a
 second, one call at a time: how far along the ones being solved are between
 them, in realisations -- each its share of the output times passed
 (`grid_share`) -- so that a display moves while a realisation of minutes is
-solved, as the application's bar does. Neither changes a number. `progress=true`
+solved, as the application's bar does. Neither changes a number. `stopped()`,
+where given, is asked by every realisation being solved at each of its progress
+reports: true, it stops where it is rather than being solved to its end, the
+others with it, and the run throws a `SolverError` of kind `aborted` once they
+have. `progress=true`
 draws a progress line on standard error (or on an `IO` passed as
 `progress`). A run that would hold more than a gigabyte of doubles keeps
 float32; past 1 GB even so it is refused unless `large=true` (4 GB). Those are
@@ -967,7 +1011,7 @@ function run_probabilistic(project::Project, iterations=100; seed=1, latin::Bool
                            keep=nothing, threads::Integer=Threads.nthreads(), on_progress=nothing, progress=false,
                            large::Bool=false, range=nothing, tornado=nothing, gsa=nothing,
                            most_bytes::Integer=PROB_MOST_BYTES, asked_bytes::Integer=PROB_MOST_BYTES_ASKED,
-                           own_times::Bool=false, on_part=nothing)
+                           own_times::Bool=false, on_part=nothing, stopped=nothing)
     started = time()
     line = nothing
     if progress !== false && progress !== nothing
@@ -983,7 +1027,7 @@ function run_probabilistic(project::Project, iterations=100; seed=1, latin::Bool
         design = design_for(project, sys; seed, iterations, latin, varied, tornado, gsa)
         line === nothing || set_total!(line, design.iterations)
         res = _pb_run(project, sys, design, keep, range, tell, large, started, threads, most_bytes, asked_bytes,
-                      own_times; on_part=on_part)
+                      own_times; on_part=on_part, stopped=stopped)
     catch
         line === nothing || close_line!(line; stopped=true)
         rethrow()
@@ -1022,7 +1066,7 @@ end
 
 function _pb_run(project::Project, sys::System, design::SampleDesign, keep, range, on_progress, large::Bool,
                  started::Float64, threads::Integer, most::Integer=PROB_MOST_BYTES,
-                 asked::Integer=PROB_MOST_BYTES_ASKED, own_times::Bool=false; on_part=nothing)
+                 asked::Integer=PROB_MOST_BYTES_ASKED, own_times::Bool=false; on_part=nothing, stopped=nothing)
     plan, iterations = design.plan, design.iterations
     if own_times && project.output_mode != "both"
         throw(ArgumentError("own_times keeps each realisation on its own times, the solver's steps and the output " *
@@ -1080,7 +1124,7 @@ function _pb_run(project::Project, sys::System, design::SampleDesign, keep, rang
     # On their own times: an entry per realisation, each written by the thread that runs it.
     own = own_times ? (t=Vector{Vector{Float64}}(undef, span), values=Vector{Matrix{T}}(undef, span)) : nothing
     ntasks, failures = _pb_parallel!(values, ran, project, sys, design, eff, frm, to, kept, take, outs, label_index,
-                                     grid, on_progress, threads, own; sums=sums, on_part=on_part)
+                                     grid, on_progress, threads, own; sums=sums, on_part=on_part, stopped=stopped)
     # A realisation per row, as the results hold them: each turned round in turn, so no more
     # than one series is held twice.
     for w in eachindex(values)
@@ -1127,13 +1171,16 @@ ran and the failures, by realisation.
 function _pb_parallel!(values::Vector{Matrix{T}}, ran::Vector{UInt8}, project::Project, sys::System,
                        design::SampleDesign, eff::Matrix{Float64}, frm::Int, to::Int, kept::Vector{JDict},
                        take::_PBTake, outs::Vector{JDict}, label_index, grid::Vector{Float64}, on_progress,
-                       threads::Integer, own=nothing; sums=Tuple{JDict,Vector{Int}}[], on_part=nothing) where {T}
+                       threads::Integer, own=nothing; sums=Tuple{JDict,Vector{Int}}[], on_part=nothing,
+                       stopped=nothing) where {T}
     failures = Tuple{Int,String}[]
     span = to - frm
     span <= 0 && return (0, failures)
     ntasks = clamp(min(Int(threads), Threads.nthreads()), 1, span)
     next = Threads.Atomic{Int}(frm)
     stop = Threads.Atomic{Bool}(false)
+    # Stopped (`stopped`), which is not a failure: said once every thread has let go.
+    halted = Threads.Atomic{Bool}(false)
     first_failure = Ref{Any}(nothing)
     progress_lock = ReentrantLock()
     done = Ref(0)
@@ -1148,7 +1195,14 @@ function _pb_parallel!(values::Vector{Matrix{T}}, ran::Vector{UInt8}, project::P
     function work(s::System, slot::Int)
         buf = _pb_take_buffer(kept, grid)
         pool = RowPool()
-        hear = on_part === nothing ? nothing : (_fraction, at) -> begin
+        hear = on_part === nothing && stopped === nothing ? nothing : (_fraction, at) -> begin
+            # Stopped where it is, at its next report: a realisation of minutes is not
+            # solved to its end for a run nobody wants any more.
+            if stopped !== nothing && stopped()
+                halted[] = true
+                return false
+            end
+            on_part === nothing && return nothing
             shares[slot] = grid_share(grid, at)
             now_ = time()
             if now_ - last_part[] >= _PB_PART_EVERY
@@ -1181,6 +1235,12 @@ function _pb_parallel!(values::Vector{Matrix{T}}, ran::Vector{UInt8}, project::P
                 end
             catch e
                 e isa InterruptException && rethrow()
+                if halted[] || (stopped !== nothing && stopped())
+                    # Stopped, not failed: the others stop too.
+                    halted[] = true
+                    stop[] = true
+                    break
+                end
                 if i == frm
                     # A failure in the first realisation fails the run, and the others stop.
                     first_failure[] = e
@@ -1227,6 +1287,7 @@ function _pb_parallel!(values::Vector{Matrix{T}}, ran::Vector{UInt8}, project::P
         foreach(t -> try wait(t) catch end, tasks)
         rethrow()
     end
+    halted[] && throw(SolverError("aborted", "Simulation aborted", 0.0))
     for e in errors
         e === nothing || throw(e)
     end
@@ -1245,17 +1306,26 @@ One realisation of a probabilistic run (`number` from 1), as an ordinary run:
 (`_pb_effective`), on a system built for it: an input whose draw is not a number
 holds the last value drawn for it before this realisation that was one -- the
 model's own value where none was. `on_progress(fraction, t)` is the run's own
-(`run_project`): how far along it is, and returning `false` stops it.
+(`run_project`): how far along it is, and returning `false` stops it. It is
+solved in the model's parts at once where a run of the model would be
+(`run_whole_or_split`, `stats["split"]`), each part set by name as the whole
+build was (`_pb_set_inputs!`).
 """
 function run_realisation(m, number::Integer; seed=1, iterations=nothing, latin::Bool=true, varied=nothing,
                          tornado=nothing, gsa=nothing, on_progress=nothing)
     proj = m isa Project ? m : project(m)
+    built = time()
     sys = build_system(proj)
     design = design_for(proj, sys; seed, iterations, latin, varied, tornado, gsa)
     i = min(design.iterations - 1, max(0, Int(number) - 1))
     eff = _pb_effective(design, i, i + 1)
     _pb_apply!(sys, design, eff, 1, i)
-    results = run_project(proj; system=sys, on_progress)
+    # Solved in the model's parts at once where a run of the model would be, each part's
+    # build set by name as the whole one is: on an assessment, a minute where whole it is several.
+    inputs = _pb_inputs_of(sys, design)
+    sample = !is_designed(design)
+    results = run_whole_or_split(proj; on_progress, system=sys, build_ms=1000 * (time() - built),
+                                 prepare=(part, _project) -> _pb_set_inputs!(part, inputs, design.seed, i; sample))
     tor = is_tornado(design)
     # Held: not varied, at the model's value in a tornado's point, or held over from
     # a realisation before, the draw being no number.
