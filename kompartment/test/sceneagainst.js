@@ -411,7 +411,7 @@ test('a picture set against a run kept draws no arrows, is not saved as a file o
 	assert(await view.saveRun('paraview') === null && await view.saveRun('tecplot') === null, 'a difference saved as a file of the run');
 	const save = bodyOf(src('../src/ui/sceneview.js'), 'async saveRun(');
 	assert(/if \(kind !== 'gif' && \(this\.spreadOf\(\) \|\| this\.kept\)\) return null;/.test(save));
-	assert(/if \(this\.kept && this\.waiting\) \{\s+tell\('Reading the run kept…'\);\s+await this\.kept\.run\.ready\(this\.kept\.indices\);\s+still\(\);\s+this\.read\(\);/.test(save),
+	assert(/if \(this\.kept && this\.waiting\) \{\s+tell\('Reading the run kept…'\);\s+await \(this\.kept\.run\.sumsReady \? this\.kept\.run\.sumsReady\(this\.kept\.groups\) : this\.kept\.run\.ready\(this\.kept\.indices\)\);\s+still\(\);\s+this\.read\(\);/.test(save),
 		'a moving picture does not wait for the run kept');
 	assert(/const against = this\.kept\?\.key \?\? null;/.test(save) && /\|\| \(this\.kept\?\.key \?\? null\) !== against\) \{/.test(save)
 		&& /c\?\.curve, c\?\.limit, c\?\.against\]\.join\('\|'\)/.test(save), 'a moving picture goes on against another run');
@@ -501,4 +501,53 @@ test('the landscape example has a page of scenes set against a run kept, with a 
 		json(scenes.map((c) => [c.shows, c.against, c.arrows])));
 	assert(parts.some((c) => c.type === 'button' && c.action === 'keep') && parts.some((c) => c.type === 'slider' && c.target.block === 'drainage'));
 	for (const c of parts) assert(ai.componentProblem(raw, c, null) === null, `${c.id}: ${ai.componentProblem(raw, c, null)}`);
+});
+
+test('a picture whose runs add their shapes up where they are reads them so, and none of their series: the same numbers, set against a run kept as well', () => {
+	// The page's runs add a shape's series up where the run is (`groupSums` in
+	// ../src/ui/app.js), and a picture handed one asks for a sum a shape rather
+	// than reading the series: on an assessment those were a quarter of a
+	// gigabyte a run, kept on the page. Here a sum is the series added up in
+	// the order its group lists them, as the worker adds them up.
+	const summing = (run) => {
+		const asked = [];
+		return {
+			...run,
+			asked,
+			column: () => { throw new Error('a series of the run read'); },
+			sums: (groups) => {
+				asked.push(groups);
+				return {
+					values: groups.map((g) => {
+						const o = new Float64Array(run.t.length);
+						for (const i of g) {
+							const c = run.column(i);
+							for (let k = 0; k < o.length; k++) o[k] += c[k];
+						}
+						return o;
+					}),
+					waiting: false,
+				};
+			},
+		};
+	};
+	const same = (a, b) => a.size === b.size && [...a].every(([id, v]) => v.every((x, k) => Object.is(x, b.get(id)[k])));
+	for (const against of ['none', 'kept']) {
+		for (const per of ['amount', 'volume']) {
+			const byColumn = site({ against, per });
+			const kept = summing(keptRun());
+			const view = site({ against, per, results: summing(byColumn.cfg.results), beside: [kept] });
+			assert(same(view.values, byColumn.values) && view.waiting === byColumn.waiting, `${against}, ${per}: not the numbers read series by series`);
+			assert(view.cfg.results.asked.length === 1 && json(view.cfg.results.asked[0]) === '[[0],[1],[2]]', json(view.cfg.results.asked));
+			if (against === 'kept') {
+				// The run kept asked for its shapes' sums, its series found by name in it.
+				assert(same(view.kept.onto, byColumn.kept.onto) && json(kept.asked) === '[[[2],[1],[0]]]' && json(view.kept.groups) === '[[2],[1],[0]]', json(kept.asked));
+			} else {
+				assert(!kept.asked.length);
+			}
+		}
+	}
+	// A sum not here yet: the shapes empty until it is, as a series on its way leaves them.
+	const late = site({ against: 'none', results: { ...site().cfg.results, column: () => { throw new Error('a series read'); }, sums: () => ({ values: null, waiting: true }) } });
+	assert(late.waiting && [...late.values.values()].every((v) => v.every(Number.isNaN)));
 });

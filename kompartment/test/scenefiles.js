@@ -1226,3 +1226,47 @@ test('the run is saved from the picture’s own menu, after the picture: three k
 	const guide = src('../GUIDE.md');
 	for (const kind of Object.values(save.RUN_KINDS)) assert(guide.includes(`**${kind.label}**`), `the Guide does not say ${kind.label}`);
 });
+
+test('a run that adds its shapes up where it is is saved from those sums: the same files, and none of its series read', async () => {
+	// The page's runs add a shape's series up where the run is (`groupSums` in
+	// ../src/ui/app.js), and a file of the run asks for a sum a shape and a
+	// variable it writes, those alone, rather than for every series it is made
+	// of: here, the series added up in the order each group lists them.
+	const run = slowRun(100);
+	await run.results.ready(run.results.outputs.map((_, i) => i));
+	const asked = [];
+	const summing = {
+		...run.results,
+		column: () => { throw new Error('a series of the run read'); },
+		ready: () => { throw new Error('the series of the run asked for'); },
+		sumsReady: async (groups) => {
+			asked.push(groups);
+			await null;
+			return groups.map((g) => {
+				const o = new Float64Array(run.results.t.length);
+				for (const i of g) {
+					const c = run.results.column(i);
+					for (let k = 0; k < o.length; k++) o[k] += c[k];
+				}
+				return o;
+			});
+		},
+	};
+	const opts = { name: 'A vault', shapes: RUN_SHAPES, labelOf: (s) => `The ${s.id}`, timeUnit: 'year', per: 'amount', shown: 'B' };
+	const each = files.vtuSize(cells.sceneCells(RUN_SHAPES), ['A [Bq]', 'B [Bq]', 'All nuclides [Bq]']);
+	const entries = async (blob) => {
+		if (blob.type !== 'application/zip') return new Map([['', await blob.text()]]);
+		const got = await unzip(new Uint8Array(await blob.arrayBuffer()));
+		return new Map([...got].map(([name, data]) => [name, entryText(data)]));
+	};
+	for (const [kind, more, groups] of [['paraview', {}, 3], ['tecplot', {}, 3], ['paraview', { per: 'volume' }, 3], ['paraview', { most: 10.5 * each }, 1]]) {
+		asked.length = 0;
+		const byColumn = await save.runFile(kind, { ...opts, ...more, results: run.results });
+		const bySums = await save.runFile(kind, { ...opts, ...more, results: summing });
+		assert(bySums.said === byColumn.said, `${bySums.said} / ${byColumn.said}`);
+		const [a, b] = [await entries(byColumn.blob), await entries(bySums.blob)];
+		assert(a.size === b.size && [...a].every(([name, text]) => b.get(name) === text), `${kind} ${json(more)}: another file`);
+		// A group a shape and a variable written, the shapes in their order, the variables' after one another.
+		assert(asked.length === 1 && asked[0].length === groups * RUN_SHAPES.length, json(asked.map((g) => g.length)));
+	}
+});

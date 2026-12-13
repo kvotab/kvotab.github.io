@@ -134,6 +134,7 @@ exercise `domain/` and `sim/` directly, which is why they can be plain Node.
 | `src/io/hdf5.js` | An HDF5 writer, in the shape the assessment tools read |
 | `src/io/resultfile.js`, `src/io/dataset.js` | Results files, and a project archive with its run beside it |
 | `src/worker/sim-worker.js`, `src/worker/prob-pool.js` | The solve, off the UI thread, and a pool over the cores |
+| `src/worker/runseries.js` | A run's series as the worker reads them for the page: some of them, or groups of them added up |
 | `python/` | The Python package: a model file read into objects, edited by the same rules as `src/domain/edit.js`, and written back; and run: `kompartment/engine/` ports `src/sim/` (project, builder, runner, probabilistic, sensitivity, calibration) and `src/ode/` (NDF, Rosenbrock 2-3, Dormand-Prince, the Julia-derived solvers), `kompartment/stats/` the samplers and sensitivity methods, `kompartment/io/` the file formats. Equations compile to numpy with the derivative assembled in the builder's order, so the derivative is this tool's to the last bit (a far-field path's aside, whose coefficients go through exp and sqrt). Its tests run this tool's own code beside it through Node (`python/tests/node/*.mjs`) and compare. See `python/README.md` |
 
 ## Behaviours measured, not guessed
@@ -9996,6 +9997,17 @@ file wrote it, so they stop at `WALK_DEPTH` (8), deeper than any reading keeps
 and shallow enough for no stack to mind. `python/kompartment/apps.py` walks to
 the same depth, and a parity test nests a file twelve deep to hold them to it.
 
+**A part keeps the context it is handed now.** A part's closures take the
+context each update hands it (`ctx = next ?? ctx`): `buildComponent`'s wrapper
+round every part's update, the controls, the button and the text part, as the
+outputs already did. A context holds the run on show, the runs beside it and
+the app's sample, and a part that kept the one it was first drawn with kept
+that run whole until the page was drawn afresh -- on an assessment, a run run
+again kept the one before it, 225 MB of its series, through the wrapper's
+`showProblem(out.node, c, next ?? ctx)`; and a drop-down's scenarios were the
+first context's. apps.js draws every kind of part that kept one, hands it
+another, collects the heap, and finds the first gone.
+
 **Pictures** are kept in the file as a data address, and only as one of five
 image types in base64 (`readImageSrc`, at most `IMAGE_MAX` characters): no
 address that fetches, no other media type, no parameters. Drawn with `<img>`,
@@ -10363,6 +10375,42 @@ the same order; a test holds the two to each other and counts the reads.
 `shapeProblems` asks what is wrong with every shape of a scene at once, with
 the model's blocks by name read once (`blocksByName`) where there is no run
 to ask.
+
+**Added up where the run is.** A run on the page keeps every column it is
+asked for (`column`), so that a table scrolled does not work a series out
+afresh at every row; a scene's shapes asked for every series they add up --
+on an assessment every compartment's amount of every nuclide, 72,800 series
+and a quarter of a gigabyte, for every run the page held: the run on show, a
+run kept, and the same run run again or opened beside it. Where the run can,
+a scene asks it for the sums instead (`sums(groups)` on `appResults` and
+`appBeside`, `groupSums` in app.js), a group a shape, added up where the run
+is: by the worker that holds it (`groupSums` in src/worker/runseries.js),
+which reads the engine holding it 8,192 series at a time and lets each batch
+go, or works them out of its states in one pass; and kept on the page by the
+groups asked for, a hundred kilobytes. Each group is added up in the order it
+lists its series, as `shapeValues` adds them, so a picture is the same to the
+bit; a run in the page's own thread adds them up there. A run kept beside a
+picture set against it is read so too, and a file of the run for ParaView or
+Tecplot asks for a group a shape and a variable it writes, those alone
+(`variableGroups`), handed over and not kept (`sumsOnce`): a file of every
+variable on every shape at every time is many times what a picture reads.
+run.js holds the worker's sums to the page's adding up of the same series, to
+the bit, read in batches of every size; sceneagainst.js and scenefiles.js draw
+a picture and write a file from sums -- the same numbers, the same files --
+reading no series. Measured on the assessment run on the C++ engine, its
+pictures and Where it goes, its far field in 3D saved three ways, kept, run
+again, saved, opened, opened beside and run twice more, by the page from
+before this and then by this one, twice each, with a full collection forced
+in the page and every worker before each reading: the page's array buffers 22
+MB after the first run where they were 259, 73 after the run kept where they
+were 546, 82 after Run again where they were 792, and 78 at the end where they
+were 788; the tab 0.62 GB after the first run where it was 0.89 and 0.85 at
+the end where it was 1.7. Each step that hands the page a run took 1.3 to 1.6
+s less. What it costs: a file of the run reads the run again, as a picture of
+its shapes keeps no series to write it from -- on the assessment's far field
+ParaView took 3.1 s where it took 2.5, Tecplot 2.0 where it took 1.4, the same
+files, and the tab peaked at 2.5 to 2.6 GB while they were written where it
+reached 2.1 to 2.2.
 
 **One painter.** `paintScene(ctx, w, h, m)` draws on anything shaped like a
 canvas's 2D context, and `SvgCanvas` is one, so the picture saved for a

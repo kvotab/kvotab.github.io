@@ -308,7 +308,8 @@ function slider(c, ctx) {
 		el('span', { className: 'app-part-row' }, inputHeading(c, ctx),
 			el('span', { className: 'app-box-wrap' }, box, unit ? el('span', { className: 'app-unit' }, unit) : null)),
 		range, ends);
-	const show = () => {
+	const show = (next) => {
+		ctx = next ?? ctx;
 		const v = numberOf(ctx, c.target);
 		// Not while the box is being typed into: the value it would write is
 		// the one being replaced.
@@ -348,7 +349,8 @@ function numberField(c, ctx) {
 	const node = frame(c, ctx, inputHeading(c, ctx),
 		el('span', { className: 'app-box-wrap' }, box, unit ? el('span', { className: 'app-unit' }, unit) : null,
 			bounds ? el('span', { className: 'app-part-note' }, bounds) : null));
-	const show = () => {
+	const show = (next) => {
+		ctx = next ?? ctx;
 		const v = numberOf(ctx, c.target);
 		if (document.activeElement !== box) box.value = Number.isFinite(v) ? fmtNumber(v, 8) : '';
 	};
@@ -375,7 +377,8 @@ function dropdown(c, ctx) {
 	const select = el('select', { className: 'app-select', 'aria-label': c.label || describeTarget(c.target) });
 	select.disabled = !c.target || !ctx.live;
 	const node = frame(c, ctx, inputHeading(c, ctx), select);
-	const show = () => {
+	const show = (next) => {
+		ctx = next ?? ctx;
 		const choices = choicesOf(c, ctx);
 		const now = ctx.valueOf(c.target);
 		select.replaceChildren();
@@ -406,7 +409,8 @@ function radio(c, ctx) {
 	const group = el('div', { className: 'app-radios', role: 'radiogroup', 'aria-label': c.label || describeTarget(c.target) });
 	const name = `app-radio-${++radioGroups}`;
 	const node = frame(c, ctx, inputHeading(c, ctx), group);
-	const show = () => {
+	const show = (next) => {
+		ctx = next ?? ctx;
 		const now = ctx.valueOf(c.target);
 		group.replaceChildren(...choicesOf(c, ctx).map(([label, value]) => {
 			const input = el('input', { type: 'radio', name, checked: value === now });
@@ -427,7 +431,10 @@ function toggle(c, ctx) {
 	const node = frame(c, ctx, null, label);
 	const onValue = () => (c.target?.kind === 'enabled' ? true : c.on);
 	const offValue = () => (c.target?.kind === 'enabled' ? false : c.off);
-	const show = () => { input.checked = ctx.valueOf(c.target) === onValue(); };
+	const show = (next) => {
+		ctx = next ?? ctx;
+		input.checked = ctx.valueOf(c.target) === onValue();
+	};
 	input.addEventListener('change', () => ctx.set(c.target, input.checked ? onValue() : offValue(), true, c.id));
 	show();
 	return { node, update: show };
@@ -447,7 +454,7 @@ function button(c, ctx) {
 	b.disabled = !ctx.live;
 	b.addEventListener('click', () => ctx.act(c.action));
 	b.title = BUTTON_TITLE[c.action];
-	return { node: frame(c, ctx, null, b), update: () => {} };
+	return { node: frame(c, ctx, null, b), update: (next) => { ctx = next ?? ctx; } };
 }
 
 /**
@@ -896,8 +903,10 @@ function table(c, ctx) {
 
 function text(c, ctx) {
 	const body = el('div', { className: `app-textbody is-${c.style} is-${c.align}` });
+	// Read here, so that nothing drawn keeps the context: see `buildComponent`.
+	const live = !!ctx.live;
 	const fill = () => {
-		body.replaceChildren(renderMarkdown(c.text || (ctx.live ? '' : 'Text — write it under Properties.')));
+		body.replaceChildren(renderMarkdown(c.text || (live ? '' : 'Text — write it under Properties.')));
 		// The Help tab's headings carry ids to be linked to; here they would
 		// only be ids a model file chose, on a page that has its own.
 		for (const n of body.querySelectorAll('[id]')) n.removeAttribute('id');
@@ -1107,8 +1116,17 @@ const BUILDERS = {
 	panel: panelPart, tabs: tabsPart, text, image,
 };
 
+/** An update that changes nothing, and keeps nothing of where it was made. */
+const NO_UPDATE = () => {};
+
 /**
  * Draws one component.
+ *
+ * What a part is handed holds the run on show, the runs beside it and the
+ * app's sample of the spread, so each of its closures takes the context each
+ * update hands it (`ctx = next ?? ctx`), and none keeps the one it was drawn
+ * with: one that did kept that run whole after the page had moved on to the
+ * next -- on an assessment, a quarter of a gigabyte of series read.
  *
  * @param {object} c  the component, as ../domain/apps.js reads it
  * @param {AppContext} ctx
@@ -1127,14 +1145,15 @@ export function buildComponent(c, ctx) {
 		return {
 			node: el('div', { className: `app-part app-${c.type} has-problem`, 'data-id': c.id },
 				el('p', { className: 'app-part-problem' }, `This part could not be drawn: ${e?.message ?? e}`)),
-			update: () => {},
+			update: NO_UPDATE,
 		};
 	}
 	out.node.dataset.id = c.id;
 	const draw = out.update;
 	out.update = (next) => {
+		ctx = next ?? ctx;
 		draw(next);
-		showProblem(out.node, c, next ?? ctx);
+		showProblem(out.node, c, ctx);
 	};
 	return out;
 }

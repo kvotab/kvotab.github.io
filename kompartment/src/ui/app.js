@@ -1223,6 +1223,7 @@ export function messageIsCurrent(m, runId) {
 	// waits for whatever runs meanwhile.
 	return PROB_REPLIES.has(m.type) || OWN_ID_REPLIES.has(m.type)
 		|| m.type === 'columns' || m.type === 'columns-failed' || m.type === 'dataset' || m.type === 'keep-on-engine'
+		|| m.type === 'sums' || m.type === 'sums-failed'
 		|| m.type === 'holdings'
 		|| m.type === 'profile'
 		|| m.type === 'scene-flows'
@@ -1340,6 +1341,8 @@ function ensureWorker() {
 		if (m.type === 'local-sensitivity') { acceptLocalSensitivity(m); return; }
 		if (m.type === 'columns') { acceptColumns(m); return; }
 		if (m.type === 'columns-failed') { acceptColumnsFailed(m); return; }
+		if (m.type === 'sums') { if (takeSums(state.results, m)) renderAppResults(); return; }
+		if (m.type === 'sums-failed') { if (sumsFailed(state.results, m)) showError(m); return; }
 		if (m.type === 'dataset') { datasetWaiting?.(m); return; }
 		if (m.type === 'keep-on-engine') { keepWaiting?.(m); return; }
 		if (m.type === 'sample-entries') { sampleWaiting?.(m); return; }
@@ -1760,6 +1763,8 @@ function acceptScenarioMessage(entry, m) {
 	// A scenario that has been dropped since its worker was asked.
 	if (state.scenarioRuns.get(entry.name) !== entry) return;
 	if (m.type === 'columns') { acceptScenarioColumns(entry, m); return; }
+	if (m.type === 'sums') { if (takeSums(entry.r, m)) renderAppResults(); return; }
+	if (m.type === 'sums-failed') { sumsFailed(entry.r, m); return; }
 	if (m.id !== entry.runId) return;
 	if (m.type === 'loading') { entry.stage = m.stage; paintProgress(); return; }
 	if (m.type === 'progress') {
@@ -8446,6 +8451,117 @@ function ensureColumns(r, indices) {
 }
 
 /**
+ * Groups of a run's series, each added up in its own order: what a scene
+ * draws, a group a shape (`sceneValues` in ../domain/scenevalues.js). Added up
+ * where the run is -- its worker, or the engine through it (`groupSums` in
+ * ../worker/sim-worker.js) -- and kept here by the groups asked for, so that
+ * the series themselves never come to the page: a column is kept once read
+ * (`column`), and on an assessment a scene's shapes read 72,800 of them, a
+ * quarter of a gigabyte for every run the page held, where their sums are a
+ * hundred kilobytes. Null values while they are on their way, and the parts
+ * drawn again when they come, as columns are.
+ *
+ * @param {object} r  a run on the page
+ * @param {number[][]} groups  each a list of the run's outputs, by number
+ * @returns {{values: Float64Array[]|null, waiting: boolean}}
+ */
+function groupSums(r, groups) {
+	const key = sumsKey(groups);
+	const got = r.sums?.get(key);
+	if (got) return { values: got, waiting: false };
+	if (r.local) {
+		const values = sumsHere(r, groups);
+		(r.sums ??= new Map()).set(key, values);
+		return { values, waiting: false };
+	}
+	// Drawn, so kept when they come, though a file asked for them first.
+	r.sumsOnce?.delete(key);
+	requestSums(r, key, groups);
+	return { values: null, waiting: true };
+}
+
+/** What a set of groups is known by: every number of every group, in order. */
+function sumsKey(groups) {
+	return groups.map((g) => g.join(',')).join(';');
+}
+
+/** The sums of a run in this thread, added up as the worker adds them up: one pass over the rows for all of them. */
+function sumsHere(r, groups) {
+	const times = r.t.length;
+	const wanted = [...new Set(groups.flat())];
+	const read = r.local.results.seriesMany(wanted.map((i) => r.local.outputs[i]));
+	const col = new Map(wanted.map((i, j) => [i, read[j]]));
+	return groups.map((g) => {
+		const o = new Float64Array(times);
+		for (const i of g) {
+			const c = col.get(i);
+			for (let k = 0; k < times; k++) o[k] += c[k];
+		}
+		return o;
+	});
+}
+
+/** Asks the worker holding the run for these sums, once for as long as they are on their way. */
+function requestSums(r, key, groups) {
+	if (r.detached) {
+		if (!r.saidDetached) {
+			r.saidDetached = true;
+			flash('Some series were not worked out before the run was stopped. Run again to see them.', 'warn');
+		}
+		return;
+	}
+	if (!resultsLive(r)) return;
+	r.sumsAsked ??= new Set();
+	if (r.sumsAsked.has(key)) return;
+	r.sumsAsked.add(key);
+	(r.worker ?? ensureWorker()).postMessage({ type: 'sums', id: r.runId, key, groups });
+}
+
+/**
+ * Resolves with the sums once they are here: for a part that writes a file of
+ * them, which reads them once. Handed over and not kept (`sumsOnce`), unless a
+ * picture asks for the same: a file of every variable on every shape at every
+ * time is many times what a picture of one reads -- on an assessment's far
+ * field a hundred megabytes, kept for as long as the run was.
+ */
+function groupSumsReady(r, groups) {
+	const key = sumsKey(groups);
+	const got = r.sums?.get(key);
+	if (got) return Promise.resolve(got);
+	if (r.local) return Promise.resolve(sumsHere(r, groups));
+	if (!r.sumsAsked?.has(key)) (r.sumsOnce ??= new Set()).add(key);
+	requestSums(r, key, groups);
+	return new Promise((resolve, reject) => {
+		r.onSums ??= new Map();
+		if (!r.onSums.has(key)) r.onSums.set(key, []);
+		r.onSums.get(key).push((failed, values) => (failed ? reject(failed) : resolve(values)));
+	});
+}
+
+/** A worker's sums, filed on the run they were asked of; whatever waited on them told. Whether they were its. */
+function takeSums(r, m) {
+	if (!r || m.id !== r.runId) return false;
+	if (!r.sumsOnce?.delete(m.key)) (r.sums ??= new Map()).set(m.key, m.values);
+	r.sumsAsked?.delete(m.key);
+	const waiting = r.onSums?.get(m.key) ?? [];
+	r.onSums?.delete(m.key);
+	for (const done of waiting) done(null, m.values);
+	return true;
+}
+
+/** Sums the worker could not have: asked again the next time they are drawn, and what waited on them told why. */
+function sumsFailed(r, m) {
+	if (!r || m.id !== r.runId) return false;
+	r.sumsAsked?.delete(m.key);
+	r.sumsOnce?.delete(m.key);
+	const failed = new Error(m.message ?? 'the series could not be had');
+	const waiting = r.onSums?.get(m.key) ?? [];
+	r.onSums?.delete(m.key);
+	for (const done of waiting) done(failed);
+	return true;
+}
+
+/**
  * The runs beside this one: one list, and one of them shown at a time.
  *
  * Three kinds, told apart by `source`. The runs an Ecolego assessment stored
@@ -14656,6 +14772,16 @@ function acceptBesideMessage(run, m) {
 		r.onColumns = [];
 		return;
 	}
+	if (m.type === 'sums') {
+		if (takeSums(run.r, m)) renderAppResults();
+		return;
+	}
+	if (m.type === 'sums-failed') {
+		if (!sumsFailed(run.r, m)) return;
+		forgetBeside(run);
+		flash(`“${run.name}” is no longer kept: ${m.message ?? 'its engine no longer holds it'}`, 'warn');
+		return;
+	}
 	// A run its engine no longer keeps -- restarted, or let go of with its page
 	// unheard from for two hours: said, and let go of here too.
 	if (m.type === 'columns-failed') {
@@ -17228,6 +17354,12 @@ function appResults() {
 		ready: (indices) => ((!r.local && r.detached)
 			? Promise.reject(new Error('The run on show is no longer held: run the model again, then save.'))
 			: ensureColumns(r, indices)),
+		// For a part that draws sums of the run's series -- a scene, a shape at a
+		// time -- added up where the run is, and none of them brought here: see `groupSums`.
+		sums: (groups) => groupSums(r, groups),
+		sumsReady: (groups) => ((!r.local && r.detached)
+			? Promise.reject(new Error('The run on show is no longer held: run the model again, then save.'))
+			: groupSumsReady(r, groups)),
 		// For a part that draws a chain by place, which no series of the run
 		// holds, and one that draws what moves between a scene's shapes: see
 		// `readingOf`.
@@ -17427,6 +17559,8 @@ function appBeside() {
 				outputs: r.outputs,
 				column: (i) => column(r, i),
 				ready: (indices) => ensureColumns(r, indices),
+				sums: (groups) => groupSums(r, groups),
+				sumsReady: (groups) => groupSumsReady(r, groups),
 			};
 		});
 }

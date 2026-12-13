@@ -1060,3 +1060,119 @@ test('Enter in a box that is read when it is left is the page’s: the box is le
 	assert(/if \(f\.bar\.hidden\) \{[\s\S]{0,500}?f\.owed \|\|= requestAnimationFrame\(\(\) => \{\s+f\.owed = 0;\s+f\.bar\.hidden = false;\s+fitTools\(frame\);/.test(parts),
 		'a heading’s bar is shown again in the observer’s own turn');
 });
+
+/** Just enough of a document to build the app's parts in: elements that hold what is put on them. */
+function partsDocument() {
+	class Stub {
+		constructor(tag) {
+			this.tagName = String(tag).toUpperCase();
+			this.nodeType = 1;
+			this.children = [];
+			this.attributes = {};
+			this.dataset = {};
+			this.style = { setProperty() {} };
+			this.className = '';
+			this.text = '';
+			const has = () => this.className.split(/\s+/).filter(Boolean);
+			this.classList = {
+				contains: (k) => has().includes(k),
+				add: (...k) => { this.className = [...new Set([...has(), ...k])].join(' '); },
+				remove: (...k) => { this.className = has().filter((x) => !k.includes(x)).join(' '); },
+				toggle: (k, on) => (on ?? !has().includes(k) ? this.classList.add(k) : this.classList.remove(k)),
+			};
+		}
+
+		setAttribute(k, v) { this.attributes[k] = String(v); }
+
+		getAttribute(k) { return this.attributes[k] ?? null; }
+
+		removeAttribute(k) { delete this.attributes[k]; }
+
+		append(...kids) { this.children.push(...kids); }
+
+		prepend(...kids) { this.children.unshift(...kids); }
+
+		replaceChildren(...kids) { this.children = [...kids]; }
+
+		addEventListener() {}
+
+		querySelector() { return null; }
+
+		querySelectorAll() { return []; }
+
+		remove() {}
+
+		get textContent() { return this.text; }
+
+		set textContent(v) {
+			this.text = String(v);
+			this.children = [];
+		}
+	}
+	return {
+		activeElement: null,
+		createElement: (tag) => new Stub(tag),
+		createTextNode: (t) => ({ nodeType: 3, text: String(t) }),
+		createDocumentFragment: () => new Stub('#fragment'),
+	};
+}
+
+test('a part of the app lets go of what it was drawn with once it is handed what it is drawn with now', async () => {
+	// What a part is handed holds the run on show, the runs beside it and the
+	// app's sample of the spread -- on an assessment a run's series the page has
+	// read are a quarter of a gigabyte -- so a part that kept the context it was
+	// first drawn with kept that run whole, after the page had moved on to the
+	// next. Every kind of part that keeps one: drawn, handed another, and the
+	// first then gone once the heap is collected.
+	const v8 = await import('node:v8');
+	v8.setFlagsFromString('--expose-gc');
+	const gc = (await import('node:vm')).runInNewContext('gc');
+	const settle = () => new Promise((done) => setTimeout(done, 0));
+	const W = await import('../src/ui/appwidgets.js');
+	const context = (tag) => ({
+		live: true, raw: { name: tag }, results: { t: new Float64Array(3), held: new Float64Array(1 << 16) },
+		beside: [], sample: null, timeUnit: 'year', scenarios: [], clock: null,
+		valueOf: () => 1, set() {}, act() {}, viewOf: () => ({}), problemOf: () => null,
+	});
+	const option = [{ label: 'one', value: 1 }];
+	const kinds = [
+		{ type: 'button', action: 'run', label: '' },
+		{ type: 'text', text: 'Words.', style: 'body', align: 'left' },
+		{ type: 'slider', target: null, min: 0, max: 1, scale: 'linear', step: null, label: 'Slider' },
+		{ type: 'number', target: null, min: null, max: null, label: 'Number' },
+		{ type: 'dropdown', target: null, options: option, label: 'Drop-down' },
+		{ type: 'radio', target: null, options: option, label: 'Options' },
+		{ type: 'switch', target: null, on: 1, off: 0, label: 'Switch' },
+		{ type: 'time', label: 'Time', at: null },
+	];
+	// Drawn in a function of its own, so that nothing here but the WeakRef
+	// still knows the first context once it returns.
+	const drawn = (c) => {
+		const first = context('first');
+		return { widget: W.buildComponent({ id: `p-${c.type}`, x: 0, y: 0, w: 2, h: 2, ...c }, first), first: new WeakRef(first) };
+	};
+	// Drawn and handed another while the stand-in document is up, and nothing
+	// awaited meanwhile: the suite's tests run side by side, and another
+	// drawing in this one's turn would draw into it.
+	const previous = globalThis.document;
+	globalThis.document = partsDocument();
+	let parts;
+	try {
+		parts = kinds.map((c) => {
+			const made = drawn(c);
+			made.widget.update(context('now'));
+			return made;
+		});
+	} finally {
+		globalThis.document = previous;
+	}
+	await settle();
+	gc();
+	await settle();
+	gc();
+	for (const [k, c] of kinds.entries()) {
+		assert(parts[k].first.deref() === undefined, `a ${c.type} part keeps the context it was first drawn with, and the run in it`);
+	}
+	// The parts themselves still drawn until here.
+	assert(parts.every((p) => p.widget.node));
+});

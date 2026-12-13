@@ -73,7 +73,7 @@ import { CURVE_QUANTILE } from '../domain/apps.js';
 import { cutPlane } from '../domain/scenecamera.js';
 import {
 	ALL_NUCLIDES, sceneNuclides, scenePicks, sampleKs, sceneUnit, sceneValues, playedSteps, scenePeaks, nearestSteps,
-	shapeValues, peakOf, keptPicks, ontoTimes,
+	shapeValues, summedValues, peakOf, keptPicks, ontoTimes,
 } from '../domain/scenevalues.js';
 import {
 	sceneColours, washOf, viewport, shapeAt, placeLabels, seenOnPicture, footOf, paintScene, paintOver, paintNote, lengthText,
@@ -425,7 +425,10 @@ export class SceneView {
 	 *   kept beside it
 	 * @param {object[]} [cfg.beside]  the runs kept that it can be, the latest
 	 *   last (`appBeside` in ./app.js)
-	 * @param {object|null} cfg.results  `{t, outputs, column}`
+	 * @param {object|null} cfg.results  `{t, outputs, column}`, and `sums`
+	 *   where the run adds a shape's series up where it is (`appResults` in
+	 *   ./app.js): then the shapes are read through that, and no series of
+	 *   the run comes to the page
 	 * @param {string} cfg.timeUnit
 	 * @param {string} cfg.name  what the picture is called, for a file of it
 	 * @param {object|null} [cfg.clock]  the time on show on the page the
@@ -716,7 +719,7 @@ export class SceneView {
 		this.unit = sceneUnit(r.outputs, picks);
 		const { values, top, waiting } = this.spreadOf()
 			? this.readSpread(picks)
-			: sceneValues(cfg.shapes, picks, r.column, times, cfg.per);
+			: sceneValues(cfg.shapes, picks, r.column, times, cfg.per, r.sums ?? null);
 		this.values = values;
 		this.waiting = waiting;
 		if (this.mode === 'peak' || this.mode === 'peak_time') this.peaks = scenePeaks(values);
@@ -780,16 +783,24 @@ export class SceneView {
 		const n = run.t.length;
 		let top = 0;
 		let waiting = false;
+		// The shapes it has a series of, and theirs added up where it is, a group a shape, where it can.
+		const shown = [];
 		for (const shape of cfg.shapes) {
-			const own = values.get(shape.id);
-			if (!own) continue;
+			if (!values.get(shape.id)) continue;
 			const at = found.get(shape.id);
 			if (!at) {
 				this.unkept += 1;
 				continue;
 			}
 			for (const i of at) indices.push(i);
-			const theirs = shapeValues(run.column, at, n, cfg.per === 'volume' ? volumeOf(shape) : null);
+			shown.push({ shape, at });
+		}
+		const groups = shown.map((s) => s.at);
+		const got = run.sums ? run.sums(groups) : null;
+		for (const [j, { shape, at }] of shown.entries()) {
+			const own = values.get(shape.id);
+			const volume = cfg.per === 'volume' ? volumeOf(shape) : null;
+			const theirs = got ? summedValues(got.values?.[j], n, volume) : shapeValues(run.column, at, n, volume);
 			if (n && Number.isNaN(theirs[0])) waiting = true;
 			const there = ontoTimes(theirs, run.t, r.t);
 			const d = new Float64Array(own.length);
@@ -806,7 +817,7 @@ export class SceneView {
 		this.values = diffs;
 		this.waiting ||= waiting;
 		this.kept = {
-			key: run.key, name: run.name, said: run.said, run, own: values, onto, peaks, indices, top: 0,
+			key: run.key, name: run.name, said: run.said, run, own: values, onto, peaks, indices, groups, top: 0,
 		};
 		// Of peaks, up to the most the difference of two peaks comes to as well -- of
 		// when they fall, that and nothing else, in the model's time.
@@ -1947,7 +1958,7 @@ export class SceneView {
 				// And what the shapes hold in the run kept, where the picture is set against one.
 				if (this.kept && this.waiting) {
 					tell('Reading the run kept…');
-					await this.kept.run.ready(this.kept.indices);
+					await (this.kept.run.sumsReady ? this.kept.run.sumsReady(this.kept.groups) : this.kept.run.ready(this.kept.indices));
 					still();
 					this.read();
 					tell('Saving the run…');

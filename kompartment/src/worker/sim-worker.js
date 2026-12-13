@@ -27,6 +27,7 @@
 
 import { run, Results, donePayload } from '../sim/runner.js';
 import { packPayload } from '../sim/byblock.js';
+import { seriesOf, groupSums } from './runseries.js';
 import { buildSystem } from '../sim/builder.js';
 import { valuesAtStart } from '../sim/atstart.js';
 import * as fdlibm from '../domain/fdlibm.js';
@@ -2191,26 +2192,8 @@ self.onmessage = async (ev) => {
 		try {
 			const indices = (Array.isArray(msg.indices) ? msg.indices : [])
 				.filter((i) => Number.isInteger(i) && i >= 0 && i < last.outputs.length);
-			// Read an output at a time where the list is an engine's (`PackedOutputs`).
-			const outputs = indices.map((i) => last.outputs.at(i));
-			// From the engine, where it holds the run; the answer goes to the
-			// run it was asked for, which the page drops if it has moved on. A
-			// run brought here whole while its series were being fetched -- the
-			// engine let go of it then -- answers for them here.
-			const held = last;
-			const results = held.results;
-			let columns;
-			if (results.onEngine) {
-				try {
-					columns = await results.fetchSeries(outputs);
-				} catch (e) {
-					if (held.results === results || held.results.onEngine) throw e;
-					// As the run here lists them: the same series, by the same numbers.
-					columns = held.results.seriesMany(indices.map((i) => held.outputs.at(i)));
-				}
-			} else {
-				columns = results.seriesMany(outputs);
-			}
+			// The answer goes to the run it was asked for, which the page drops if it has moved on.
+			const columns = await seriesOf(last, indices);
 			self.postMessage({ type: 'columns', id: msg.id, indices, columns },
 				columns.map((c) => c.buffer));
 		} catch (e) {
@@ -2219,6 +2202,26 @@ self.onmessage = async (ev) => {
 			if (e.name === 'Engine') {
 				const indices = (Array.isArray(msg.indices) ? msg.indices : []).filter((i) => Number.isInteger(i));
 				self.postMessage({ type: 'columns-failed', id: msg.id, indices, name: e.name, message: e.message,
+					hint: e.hint ?? null });
+				return;
+			}
+			self.postMessage({ type: 'error', id: msg.id, name: e.name, message: e.message, blockName: e.blockName ?? null });
+		}
+		return;
+	}
+
+	if (msg.type === 'sums') {
+		// As `columns`: for the run the page is looking at, and no other.
+		if (!last || last.id !== msg.id) return;
+		try {
+			const n = last.outputs.length;
+			const groups = (Array.isArray(msg.groups) ? msg.groups : [])
+				.map((g) => (Array.isArray(g) ? g.filter((i) => Number.isInteger(i) && i >= 0 && i < n) : []));
+			const values = await groupSums(last, groups);
+			self.postMessage({ type: 'sums', id: msg.id, key: msg.key, values }, values.map((v) => v.buffer));
+		} catch (e) {
+			if (e.name === 'Engine') {
+				self.postMessage({ type: 'sums-failed', id: msg.id, key: msg.key, name: e.name, message: e.message,
 					hint: e.hint ?? null });
 				return;
 			}

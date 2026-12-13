@@ -162,6 +162,24 @@ export function shapeValues(column, picked, times, volume = null) {
 }
 
 /**
+ * A shape's series added up where the run is (`sums`), as `shapeValues` gives
+ * it: a copy, over the shape's volume where there is one -- the same to the
+ * bit, since the sum was made in the same order -- and NaN throughout until
+ * it has come.
+ *
+ * @param {ArrayLike<number>|null|undefined} sum
+ * @param {number} times
+ * @param {number} [volume]
+ * @returns {Float64Array}
+ */
+export function summedValues(sum, times, volume = null) {
+	if (!sum) return new Float64Array(times).fill(NaN);
+	const out = Float64Array.from(sum);
+	if (volume != null) for (let k = 0; k < times; k++) out[k] /= volume;
+	return out;
+}
+
+/**
  * What every shape of a scene shows, by id, with the most any of them comes
  * to over the run, which is what the picture's scale is drawn up to.
  *
@@ -170,25 +188,29 @@ export function shapeValues(column, picked, times, volume = null) {
  * @param {(i: number) => ArrayLike<number>} column
  * @param {number} times
  * @param {'amount'|'volume'} per
+ * @param {((groups: number[][]) => {values: ArrayLike<number>[]|null, waiting: boolean})|null} [sums]
+ *   the run's series added up where it is, a group a shape, where the run can
+ *   do that: then no series of it is read here (`column` is not called)
  * @returns {{values: Map<string, Float64Array>, top: number, waiting: boolean}}
  *   `waiting` where a value is not a number at the run's first time, which is
  *   a series still on its way more often than one that is not a number
  */
-export function sceneValues(shapes, picks, column, times, per = 'amount') {
+export function sceneValues(shapes, picks, column, times, per = 'amount', sums = null) {
 	const values = new Map();
 	let top = 0;
 	let waiting = false;
-	for (const shape of shapes ?? []) {
-		const picked = picks.get(shape.id);
-		if (!picked?.length) continue;
-		const v = shapeValues(column, picked, times, per === 'volume' ? volumeOf(shape) : null);
+	const drawn = (shapes ?? []).filter((shape) => picks.get(shape.id)?.length);
+	const got = sums ? sums(drawn.map((shape) => picks.get(shape.id))) : null;
+	drawn.forEach((shape, j) => {
+		const volume = per === 'volume' ? volumeOf(shape) : null;
+		const v = got ? summedValues(got.values?.[j], times, volume) : shapeValues(column, picks.get(shape.id), times, volume);
 		values.set(shape.id, v);
 		if (times && Number.isNaN(v[0])) waiting = true;
 		for (let k = 0; k < times; k++) {
 			const a = Math.abs(v[k]);
 			if (a > top && a !== Infinity) top = a;
 		}
-	}
+	});
 	return { values, top, waiting };
 }
 
@@ -355,16 +377,33 @@ export function sceneVariables(outputs, shapes, per = 'amount') {
  * a shape at each, in the shapes' order.
  *
  * @param {number[]} steps  the output times wanted, by their place in the run
+ * @param {ArrayLike<number>[]|null} [sums]  the variable's groups
+ *   (`variableGroups`) added up where the run is, where they were: then no
+ *   series is read here
  * @returns {Float64Array[]} one a step. NaN for a shape that shows nothing
  *   of the variable, and where a series is not a number
  */
-export function variableValues(shapes, variable, column, times, per, steps) {
+export function variableValues(shapes, variable, column, times, per, steps, sums = null) {
 	const out = steps.map(() => new Float64Array(shapes.length).fill(NaN));
 	shapes.forEach((shape, s) => {
-		const v = shapeValues(column, variable.picks.get(shape.id), times, per === 'volume' ? volumeOf(shape) : null);
+		const volume = per === 'volume' ? volumeOf(shape) : null;
+		// Added up where the run is, a group a shape (`variableGroups`), where they were.
+		const v = sums ? (variable.picks.get(shape.id)?.length ? summedValues(sums[s], times, volume) : null)
+			: shapeValues(column, variable.picks.get(shape.id), times, volume);
 		if (v) steps.forEach((k, j) => { out[j][s] = v[k]; });
 	});
 	return out;
+}
+
+/**
+ * The groups of a variable's series a run adds up where it is, for
+ * `variableValues`: one a shape, in the shapes' order, empty for a shape that
+ * shows nothing of it.
+ *
+ * @returns {number[][]}
+ */
+export function variableGroups(shapes, variable) {
+	return shapes.map((shape) => variable.picks.get(shape.id) ?? []);
 }
 
 /**

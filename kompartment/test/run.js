@@ -10748,13 +10748,108 @@ test('a run an engine holds is read an output at a time in its worker, never mad
 	// The worker reads it so; the page keys what it works out of a list by the list, and its labels in one index a list.
 	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
-	assert(/const outputs = indices\.map\(\(i\) => last\.outputs\.at\(i\)\);/.test(worker)
-		&& /held\.results\.seriesMany\(indices\.map\(\(i\) => held\.outputs\.at\(i\)\)\)/.test(worker)
+	const runseries = readFileSync(new URL('../src/worker/runseries.js', import.meta.url), 'utf8');
+	assert(/const outputs = indices\.map\(\(i\) => held\.outputs\.at\(i\)\);/.test(runseries)
+		&& /held\.results\.seriesMany\(indices\.map\(\(i\) => held\.outputs\.at\(i\)\)\)/.test(runseries)
+		&& /const columns = await seriesOf\(last, indices\);/.test(worker)
 		&& /this\.listed \?\?= this\.page\.outputs \?\? new PackedOutputs\(this\.page\.byBlock\);/.test(
 			readFileSync(new URL('../src/worker/engine-results.js', import.meta.url), 'utf8')), 'a worker makes the list whole');
 	assert((app.match(/labelIndex\(/g) ?? []).length === 6 && /const at = labelIndex\(view\.outputs\);/.test(app)
 		&& /const key = r\.outputs \?\? r;\s+let o = orderCache\.get\(key\);/.test(app)
 		&& /const key = r\.outputs \?\? r;\s+let m = blockSeriesCache\.get\(key\);/.test(app), 'a label index is made at every drawing');
+});
+
+test('a scene’s shapes are added up where the run is, each in its own order and so the same to the bit, so many series read of an engine at once', async () => {
+	const { groupSums, ENGINE_SUMS_AT_ONCE } = await import('../src/worker/runseries.js');
+	const { shapeValues } = await import('../src/domain/scenevalues.js');
+	const times = 5;
+	// Series whose sum is another in another order: 1e16 + 1 - 1e16 is not 1 - 1e16 + 1e16.
+	const series = (i) => Float64Array.from({ length: times }, (_, k) => [1e16, 1, -1e16, 0.1, 3][(i + k) % 5] * (1 + i * 1e-3));
+	const outputs = { at: (i) => ({ i }) };
+	const asked = [];
+	const read = (os) => {
+		asked.push(os.map((o) => o.i));
+		return os.map((o) => series(o.i));
+	};
+	const here = { results: { t: new Float64Array(times), onEngine: false, seriesMany: read }, outputs };
+	const engine = { results: { t: new Float64Array(times), onEngine: true, fetchSeries: async (os) => read(os) }, outputs };
+	const groups = [[0, 1, 2, 3], [2, 1, 0], [5], [], [7, 7, 8], [3, 0, 9, 4, 6]];
+	const want = groups.map((g) => shapeValues(series, g, times) ?? new Float64Array(times));
+	const same = (a, b) => a.length === b.length && a.every((v, k) => Object.is(v, b[k]));
+	assert(!same(shapeValues(series, [0, 1, 2], times), shapeValues(series, [2, 1, 0], times)), 'the order does not show');
+	// Worked out in the worker: one pass over the rows for every series, each once.
+	const got = await groupSums(here, groups);
+	assert(got.every((v, g) => same(v, want[g])) && asked.length === 1 && JSON.stringify(asked[0]) === '[0,1,2,3,5,7,8,9,4,6]', JSON.stringify(asked));
+	// Of an engine, so many at a time, a group cut wherever a batch ends, each still added up in its order.
+	for (const most of [1, 2, 3, 4, 7, 100]) {
+		asked.length = 0;
+		const by = await groupSums(engine, groups, most);
+		assert(by.every((v, g) => same(v, want[g])), `${most} at a time adds up otherwise`);
+		assert(asked.every((a) => a.length <= most && new Set(a).size === a.length), `${most} at a time read ${JSON.stringify(asked)}`);
+	}
+	// And by default: an engine's 8,192 at a time, the worker's all at once.
+	asked.length = 0;
+	const many = Array.from({ length: 3 }, (_, g) => Array.from({ length: 6000 }, (__, k) => g * 6000 + k));
+	await groupSums({ ...engine, results: { ...engine.results, t: new Float64Array(1) } }, many);
+	assert(ENGINE_SUMS_AT_ONCE === 8192 && JSON.stringify(asked.map((a) => a.length)) === '[8192,8192,1616]', JSON.stringify(asked.map((a) => a.length)));
+	asked.length = 0;
+	await groupSums({ ...here, results: { ...here.results, t: new Float64Array(1) } }, many);
+	assert(JSON.stringify(asked.map((a) => a.length)) === '[18000]', JSON.stringify(asked.map((a) => a.length)));
+});
+
+test('the worker adds a run’s series up for the page, a group at a time, and the page keeps the sums, not the series', async () => {
+	const harness = await simWorker();
+	const model = {
+		name: 'sums',
+		simulation: { start_time: 0, end_time: 10, output_points: 11, spacing: 'linear', solver: 'ndf', rtol: 1e-8, abstol: 1e-12, time_unit: 'year' },
+		parameters: [{ name: 'k', value: '0.3', unit: '1/year' }, { name: 'dc', value: '2', unit: '' }],
+		compartments: [{ name: 'A', initial: '1', unit: 'Bq' }, { name: 'B', initial: '0', unit: 'Bq' }, { name: 'C', initial: '0.5', unit: 'Bq' }],
+		transfers: [{ name: 'AB', from: 'A', to: 'B', rate: 'k', unit: '1/year' }, { name: 'BC', from: 'B', to: 'C', rate: '0.1', unit: '1/year' }],
+		expressions: [{ name: 'Dose', equation: 'dc*B', unit: 'Sv' }],
+	};
+	// Asked in one turn: another test's run in between would be the run the worker holds.
+	const [ran, cols, sums, stale] = await harness.alone(async (ask) => {
+		const done = await ask({ type: 'run', id: 93001, project: model });
+		const n = done.find((m) => m.type === 'done')?.payload.outputs.length ?? 0;
+		const all = Array.from({ length: n }, (_, i) => i);
+		return [done, await ask({ type: 'columns', id: 93001, indices: all }),
+			await ask({ type: 'sums', id: 93001, key: 'k1', groups: [[0, 1, 2], [2, 0], [n - 1, 1.5, n + 7, -1, 1], []] }),
+			await ask({ type: 'sums', id: 93000, key: 'k2', groups: [[0]] })];
+	});
+	const done = ran.find((m) => m.type === 'done');
+	assert(done, JSON.stringify(ran.filter((m) => m.type === 'error')));
+	const columns = cols.find((m) => m.type === 'columns')?.columns;
+	const reply = sums.find((m) => m.type === 'sums');
+	assert(columns && reply && reply.key === 'k1' && reply.values.length === 4, JSON.stringify(sums.map((m) => m.type)));
+	const { shapeValues } = await import('../src/domain/scenevalues.js');
+	const n = done.payload.outputs.length;
+	const times = done.payload.t.length;
+	// What the page made of the series, the same to the bit; what is not an output of the run left out.
+	const want = [[0, 1, 2], [2, 0], [n - 1, 1], []].map((g) => shapeValues((i) => columns[i], g, times) ?? new Float64Array(times));
+	assert(reply.values.every((v, g) => v.length === times && v.every((x, k) => Object.is(x, want[g][k]))), 'the sums are not the series added up');
+	// Of another run than the one it holds, nothing: the page drops what is not its run's anyway.
+	assert(!stale.length, JSON.stringify(stale.map((m) => m.type)));
+
+	// The page: asked of the worker holding the run, once while on their way, kept by the groups asked for,
+	// added up here for a run here, and taken from every worker that holds a run the app reads.
+	const { readFileSync } = await import('node:fs');
+	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
+	const body = (name) => new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{([\\s\\S]*?)\\n\\}`).exec(app)?.[1] ?? '';
+	assert(/if \(r\.sumsAsked\.has\(key\)\) return;\s+r\.sumsAsked\.add\(key\);\s+\(r\.worker \?\? ensureWorker\(\)\)\.postMessage\(\{ type: 'sums', id: r\.runId, key, groups \}\);/.test(body('requestSums')),
+		'sums are asked again while on their way, or of another worker');
+	assert(/const got = r\.sums\?\.get\(key\);/.test(body('groupSums')) && /if \(r\.local\) \{\s+const values = sumsHere\(r, groups\);/.test(body('groupSums'))
+		&& /\(r\.sums \?\?= new Map\(\)\)\.set\(m\.key, m\.values\);/.test(body('takeSums')), 'sums are not kept by their groups');
+	assert(!/columns/.test(body('groupSums')) && !/column\(/.test(body('sumsHere')), 'a sum keeps its series');
+	// A file's sums handed over, not kept, unless a picture asks for the same.
+	assert(/if \(r\.local\) return Promise\.resolve\(sumsHere\(r, groups\)\);\s+if \(!r\.sumsAsked\?\.has\(key\)\) \(r\.sumsOnce \?\?= new Set\(\)\)\.add\(key\);/.test(body('groupSumsReady'))
+		&& /r\.sumsOnce\?\.delete\(key\);\s+requestSums\(r, key, groups\);/.test(body('groupSums'))
+		&& /if \(!r\.sumsOnce\?\.delete\(m\.key\)\) \(r\.sums \?\?= new Map\(\)\)\.set\(m\.key, m\.values\);/.test(body('takeSums')), 'a file’s sums are kept with the run');
+	assert(/\|\| m\.type === 'sums' \|\| m\.type === 'sums-failed'/.test(app)
+		&& /if \(m\.type === 'sums'\) \{ if \(takeSums\(state\.results, m\)\) renderAppResults\(\); return; \}/.test(app)
+		&& /if \(m\.type === 'sums'\) \{ if \(takeSums\(entry\.r, m\)\) renderAppResults\(\); return; \}/.test(app)
+		&& /if \(m\.type === 'sums'\) \{\s+if \(takeSums\(run\.r, m\)\) renderAppResults\(\);/.test(app), 'a worker’s sums are not taken');
+	assert((app.match(/sums: \(groups\) => groupSums\(r, groups\),/g) ?? []).length === 2
+		&& (app.match(/sumsReady: \(groups\) =>/g) ?? []).length === 2, 'the app reads a run, or a run beside, without its sums');
 });
 
 test('a tornado’s ends are read as numbers are read: text as the number it says, null as no end given', async () => {
@@ -13082,7 +13177,8 @@ test('an empty model is a state the interface has something to say about', async
 	// rather than as a column of copies of it.
 	assert(/\.\.\.donePayload\(results, outputs\),/.test(worker)
 		&& /columns: \[\],/.test(readFileSync(new URL('src/sim/runner.js', root), 'utf8')), 'the worker ships every column with the results');
-	assert(/msg\.type === 'columns'/.test(worker) && /seriesMany\(outputs\)/.test(worker),
+	assert(/msg\.type === 'columns'/.test(worker) && /const columns = await seriesOf\(last, indices\);/.test(worker)
+		&& /if \(!results\.onEngine\) return results\.seriesMany\(outputs\);/.test(readFileSync(new URL('src/worker/runseries.js', root), 'utf8')),
 		'the worker does not answer for columns on request');
 	assert(/constant: results\.constantOf\(o\)/.test(readFileSync(new URL('src/sim/runner.js', root), 'utf8')),
 		'a constant travels as a column, or the worker does not send the constant itself');
@@ -31652,8 +31748,10 @@ test('a run an engine holds answers for its series as they are asked for', async
 	assert(/await engineArchive\(msg, 'run', KEPT\)/.test(worker)
 		&& /const KEPT = Object\.freeze\(\{ keep: true, outputs: 'by block' \}\);/.test(worker), 'the engine is not asked to keep the run');
 	const columns = worker.slice(worker.indexOf("if (msg.type === 'columns') {"), worker.indexOf("if (msg.type === 'prob-slice') {"));
-	assert(/columns = await results\.fetchSeries\(outputs\);/.test(columns) && /type: 'columns-failed'/.test(columns),
-		'the page’s series are not asked of the engine, or a refusal ends the run');
+	const seriesOf = /\nexport async function seriesOf\(held, indices\) \{([\s\S]*?)\n\}/.exec(
+		readFileSync(new URL('../src/worker/runseries.js', import.meta.url), 'utf8'))?.[1] ?? '';
+	assert(/const columns = await seriesOf\(last, indices\);/.test(columns) && /return await results\.fetchSeries\(outputs\);/.test(seriesOf)
+		&& /type: 'columns-failed'/.test(columns), 'the page’s series are not asked of the engine, or a refusal ends the run');
 	// Not built here at all where the engine says what the page reads of the run;
 	// built, and checked, when the whole run is brought here.
 	const fn = (src, name) => new RegExp(`\\n(?:async )?function ${name}\\([^)]*\\) \\{([\\s\\S]*?)\\n\\}`).exec(src)?.[1] ?? '';

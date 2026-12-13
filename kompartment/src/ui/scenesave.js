@@ -30,7 +30,7 @@
 
 import { sceneCells } from '../domain/scenecells.js';
 import { volumeOf } from '../domain/scenegeom.js';
-import { sceneVariables, variableValues, stepsWithin } from '../domain/scenevalues.js';
+import { sceneVariables, variableValues, variableGroups, stepsWithin } from '../domain/scenevalues.js';
 import { paraviewFiles, tecplotOf, timesSaid, vtuSize } from '../io/scenefiles.js';
 import { Colours, GifWriter } from '../io/gif.js';
 import { zip } from '../io/zip.js';
@@ -154,7 +154,7 @@ export function fitRun(variables, times, sizeOf, shown, most = BYTES_MOST) {
  * @param {string} opts.name  what the scene is called
  * @param {object[]} opts.shapes
  * @param {(shape: object) => string} opts.labelOf  what a shape is called
- * @param {{t: ArrayLike<number>, outputs: object[], column: Function, ready?: Function}} opts.results
+ * @param {{t: ArrayLike<number>, outputs: object[], column: Function, ready?: Function, sumsReady?: Function}} opts.results
  * @param {string} opts.timeUnit
  * @param {'amount'|'volume'} opts.per
  * @param {string|null} opts.shown  the nuclide on show
@@ -168,8 +168,9 @@ export function fitRun(variables, times, sizeOf, shown, most = BYTES_MOST) {
 export async function runFile(kind, { name, shapes, labelOf, results, timeUnit, per, shown, fmt, onStep = null, most = BYTES_MOST }) {
 	const times = results.t.length;
 	const made = sceneVariables(results.outputs, shapes, per);
-	// The whole of what is written, here before any of it is: a series that has not arrived reads as not a number.
-	await results.ready?.(made.needs);
+	// The whole of what is written, here before any of it is: added up where the run is, below, where it can
+	// (`sumsReady`); else every series it is made of, of which one that has not arrived reads as not a number.
+	if (!results.sumsReady) await results.ready?.(made.needs);
 	const cells = sceneCells(shapes);
 	const shows = shapes.map((s) => !!s.series?.length);
 	let showing = 0;
@@ -181,8 +182,12 @@ export async function runFile(kind, { name, shapes, labelOf, results, timeUnit, 
 		: (list) => ({ once: 60 * cells.points.length / 3 + 70 * cells.cells + 2000, each: 14 * list.length * showing + 260 + 7 * list.length });
 	const fit = fitRun(made.variables, times, sizeOf, shown, most);
 	const at = fit.steps.map((k) => results.t[k]);
-	const variables = fit.variables.map((v) => ({
-		name: v.name, what: v.what, values: variableValues(shapes, v, results.column, times, per, fit.steps),
+	// A group a shape and a variable written, those alone: no series of the run comes here.
+	const summed = results.sumsReady ? await results.sumsReady(fit.variables.flatMap((v) => variableGroups(shapes, v))) : null;
+	const variables = fit.variables.map((v, i) => ({
+		name: v.name, what: v.what,
+		values: variableValues(shapes, v, results.column, times, per, fit.steps,
+			summed ? summed.slice(i * shapes.length, (i + 1) * shapes.length) : null),
 	}));
 	const of = fit.alone
 		? `with ${variables[0].name} alone: all ${made.variables.length} variables would make the file too large`
