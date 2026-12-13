@@ -491,6 +491,29 @@ class Sample(unittest.TestCase):
         self.assertEqual(got['first'], self.prob.values[0].ravel().tolist())
         self.assertEqual(got['drawn'], np.asarray(self.prob.samples[0]).tolist())
 
+    def test_read_back_it_is_the_run_it_was(self):
+        # Read as the page reads it (`readSample`, `sampleResult`): what it writes again is what the run wrote,
+        # entry for entry, with its series and without; one written without them, or damaged, refused.
+        from kompartment.io.dataset import DatasetError, load_sample, read_sample, unzip
+        archive = sample_archive(self.prob, project=self.raw, stamp='then')
+        back = load_sample(archive)
+        for series in (True, False):
+            self.assertEqual([(e['name'], e['bytes']) for e in sample_entries(back, stamp='then', series=series)],
+                             [(e['name'], e['bytes']) for e in sample_entries(self.prob, stamp='then', series=series)])
+        self.assertEqual((back.names, back.iterations), (self.prob.names, self.prob.iterations))
+        with self.assertRaises(DatasetError) as caught:
+            load_sample(sample_archive(self.prob, project=self.raw, series=False))
+        self.assertIn('written without its series', str(caught.exception))
+        entries = dict(unzip(archive))
+        entries['results/sample/ran.u8'] = bytes(entries['results/sample/ran.u8']) + b'\x01'
+        with self.assertRaises(DatasetError) as caught:
+            read_sample(entries)
+        self.assertEqual(str(caught.exception), 'the probabilistic run has 10 realisations where it says 9; the archive is damaged')
+        # An archive of nothing: an end record alone.
+        with self.assertRaises(DatasetError) as caught:
+            load_sample(b'PK\x05\x06' + bytes(18))
+        self.assertIn('no probabilistic run', str(caught.exception))
+
 
 FAKE_ENGINE = """
 import json, sys, threading, time
@@ -974,6 +997,76 @@ class SavedStraight(unittest.TestCase):
                 engines.close()
 
 
+class HandedOver(unittest.TestCase):
+    """A results file a page hands over for an engine to open: written to disk as it arrives, kept for
+    the page that handed it over, let go of when that page says so, when it goes, or when nothing has
+    asked for it for a while -- but not while a job that opens it waits -- and opened by `open` jobs held
+    in the page's run and sample slots."""
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('kompartment_serve_files', APP / 'serve.py')
+        cls.server = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.server)
+
+    def test_an_open_job_is_held_in_the_slot_of_what_it_opens(self):
+        Job = self.server.Job
+        run = Job('open', 'python', 'pg', '{}', {'keep': True, 'part': 'run', 'file': 'f'}, None)
+        sample = Job('open', 'python', 'pg', '{}', {'keep': True, 'part': 'sample', 'file': 'f'}, None)
+        self.assertEqual([(run.keep, run.slot), (sample.keep, sample.slot)], [(True, 'run'), (True, 'sample')])
+        # What the page's writer and serve.py's write at most: no ZIP64.
+        self.assertEqual(self.server.MOST_FILE_BODY, 4 * 2 ** 30)
+
+    def test_a_file_handed_over_is_kept_for_its_page_until_it_is_let_go_of(self):
+        server = self.server
+        was = server.SWEEP_EVERY, server.FILE_KEPT_FOR
+        server.SWEEP_EVERY, server.FILE_KEPT_FOR = 0.05, 1.0
+        self.addCleanup(lambda: (setattr(server, 'SWEEP_EVERY', was[0]), setattr(server, 'FILE_KEPT_FOR', was[1])))
+        with tempfile.TemporaryDirectory() as d:
+            folder = tempfile.mkdtemp(dir=d)
+            engines = server.Engines({}, 'python', folder)
+            try:
+                # Written as it arrives, a piece at a time, under an id of its own; the page's, not another's.
+                body = bytes(range(256)) * 9000
+                f1 = engines.put_file('pg', io.BytesIO(body), len(body))
+                self.assertEqual(len(f1), 32)
+                p1 = engines.file_for(f1, 'pg')
+                self.assertEqual(Path(p1).read_bytes(), body)
+                self.assertIsNone(engines.file_for(f1, 'other'))
+                self.assertIsNone(engines.file_for('0' * 32, 'pg'))
+                # One that stops short is refused, and leaves nothing behind.
+                with self.assertRaises(ValueError) as caught:
+                    engines.put_file('pg', io.BytesIO(body[:1000]), len(body))
+                self.assertIn('stopped after 1,000 of its', str(caught.exception))
+                self.assertEqual(os.listdir(folder), [Path(p1).name])
+                # Let go of when the page says so, and when it goes.
+                self.assertTrue(engines.drop_file(f1))
+                self.assertFalse(Path(p1).exists())
+                self.assertFalse(engines.drop_file(f1))
+                f2 = engines.put_file('pg', io.BytesIO(b'abc'), 3)
+                p2 = engines.file_for(f2, 'pg')
+                engines.let_go_of_client('pg')
+                self.assertFalse(Path(p2).exists())
+                # And when nothing has asked for it for a while -- unless a job that opens it waits.
+                f3 = engines.put_file('pg', io.BytesIO(b'abc'), 3)
+                p3 = engines.file_for(f3, 'pg')
+                f4 = engines.put_file('pg', io.BytesIO(b'abc'), 3)
+                p4 = engines.file_for(f4, 'pg')
+                waiting = server.Job('open', 'python', 'pg', '{}', {'keep': True, 'part': 'run', 'file': f4}, None)
+                with engines.lock:
+                    engines.jobs[waiting.id] = waiting
+                t = time.time()
+                while Path(p3).exists() and time.time() - t < 10:
+                    time.sleep(0.05)
+                self.assertFalse(Path(p3).exists())
+                self.assertIsNone(engines.file_for(f3, 'pg'))
+                time.sleep(0.3)
+                self.assertTrue(Path(p4).exists())
+            finally:
+                engines.close()
+
+
 class Watched(unittest.TestCase):
     """serve.py stops a job only when its page has gone: one nobody asks after goes on while its
     page says it is there -- a page's worker cannot ask while it works on something else --,
@@ -1264,6 +1357,77 @@ class Server(unittest.TestCase):
         self.assertEqual(code, 404)
         self.assertIn('No engine holds that probabilistic run', said['error'])
 
+    def test_a_results_file_handed_over_is_opened_by_the_engine_and_held_as_one_it_made(self):
+        # The run and the sample beside it, in one file as the page saves them, handed over as they lie and opened
+        # by the engine where the file lies -- read against the page's model, and held for the page without being
+        # sent: the engine told the file's path by serve.py alone, never the page's. Refused to another page, and
+        # let go of when the page says so.
+        ok = {'X-Kompartment-Token': self.token}
+        self.assertEqual(json.loads(self.call('/engine/info', **ok)[1])['opens'], ['run', 'sample'])
+        bio = json.loads((EXAMPLES / 'biosphere.json').read_text())
+        _, whole_run = self.finished(bio, 'maker', keep=False)
+        _, whole_sample = self.finished(bio, 'maker', kind='probabilistic', iterations=4, seed=2, keep=False)
+        with zipfile.ZipFile(io.BytesIO(whole_run)) as r, zipfile.ZipFile(io.BytesIO(whole_sample)) as s:
+            entries = [(i.filename, r.read(i)) for i in r.infolist()]
+            entries += [(i.filename, s.read(i)) for i in s.infolist() if i.filename.startswith('results/sample/')]
+        made = io.BytesIO()
+        with zipfile.ZipFile(made, 'w', zipfile.ZIP_STORED) as z:
+            for name, data in entries:
+                z.writestr(name, data)
+        results = made.getvalue()
+        given = dict(entries)
+
+        def put(body, client='opener'):
+            req = urllib.request.Request(f'{self.base}/engine/files?client={client}', data=body,
+                                         headers={'Content-Type': 'application/zip', **ok})
+            try:
+                with urllib.request.urlopen(req) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read())
+
+        self.assertEqual(put(results, client='')[0], 400)
+        self.assertEqual(put(b'')[0], 400)
+        code, said = put(results)
+        self.assertEqual((code, said['size']), (200, len(results)), said)
+        file = said['file']
+        # The run, held without its states, as the file has it -- its stamp and log the file's; a path the page
+        # gives is not the one opened.
+        run, lean = self.finished(bio, 'opener', kind='open', file=file, part='run', path='/nowhere/else.zip')
+        with zipfile.ZipFile(io.BytesIO(lean)) as z:
+            meta = json.loads(z.read('results/meta.json'))
+            self.assertNotIn('results/y.f64', z.namelist())
+        stored = json.loads(given['results/meta.json'])
+        self.assertEqual((meta['onEngine'], meta['stamp'], meta['log'], meta['signature']),
+                         (True, stored['stamp'], stored['log'], stored['signature']))
+        self.assertIn('page', meta)
+        code, held = self.call(f'/engine/runs/{run}/archive', **ok)
+        self.assertEqual(code, 200)
+        with zipfile.ZipFile(io.BytesIO(held)) as z:
+            self.assertEqual(z.read('results/y.f64'), given['results/y.f64'])
+        # The sample beside it, held without its series; its series the file's.
+        sample, lean = self.finished(bio, 'opener', kind='open', file=file, part='sample')
+        with zipfile.ZipFile(io.BytesIO(lean)) as z:
+            self.assertTrue(json.loads(z.read('results/sample/meta.json'))['onEngine'])
+            self.assertNotIn('results/sample/series.f64', z.namelist())
+        code, held = self.call(f'/engine/runs/{sample}/archive', **ok)
+        self.assertEqual(code, 200)
+        with zipfile.ZipFile(io.BytesIO(held)) as z:
+            self.assertEqual(z.read('results/sample/series.f64'), given['results/sample/series.f64'])
+        # Not another page's to open, nor anything but a run or a sample.
+        ask = {'kind': 'open', 'engine': 'python', 'client': 'someone', 'model': bio,
+               'options': {'file': file, 'part': 'run', 'keep': True}}
+        self.assertEqual(self.call('/engine/jobs', ask, **ok)[0], 410)
+        ask['client'] = 'opener'
+        ask['options']['part'] = 'both'
+        self.assertEqual(self.call('/engine/jobs', ask, **ok)[0], 400)
+        # Let go of: then not opened again.
+        self.assertEqual(self.call(f'/engine/files/{file}/forget', {}, **ok)[0], 200)
+        ask['options']['part'] = 'run'
+        code, body = self.call('/engine/jobs', ask, **ok)
+        self.assertEqual(code, 410)
+        self.assertIn('no longer here', json.loads(body)['error'])
+
     @unittest.skipUnless(HAVE_APP, 'needs Node and the application')
     def test_the_page_hands_the_engine_its_work_and_gets_back_what_it_works_out_itself(self):
         # The page's own worker, sent what the page sends it -- a run, a tornado, a
@@ -1291,6 +1455,15 @@ class Server(unittest.TestCase):
         # A sample saved with the run where the engine holds it too: its series taken from the engine's archive of
         # it, its other entries from the page -- what the page writes of the same sample, entry for entry.
         self.assertEqual(got['saveSample'], {'asked': 200, 'lean': True, 'entries': True, 'order': True})
+        # A results file opened on the engine: handed over as it lies, its run and its sample held there as the
+        # engine holds what it made, nothing of either brought into the page, and all asked of them what the same
+        # file opened in the page answers; a file whose run is not of the model, refused there as in the page; with
+        # no engine, read by the worker itself.
+        refused = got['openFile'].pop('refused')
+        self.assertIn('does not describe this model', refused or '')
+        self.assertEqual(got['openFile'], {'error': None, 'handed': True, 'held': True, 'brought': False,
+                                           'columns': True, 'sample': True, 'questions': [], 'here': True,
+                                           'handedFirst': True})
         # A run kept beside the next ones: kept on the engine, the next run taking the page's place, and read
         # beside it by a worker holding it as the page's worker holds one -- its series the run's own.
         self.assertEqual(got['keep'], {'kept': True, 'opened': True, 'same': True})

@@ -9978,7 +9978,7 @@ test('the run that is saved is the run of the model that is saved', async () => 
 
 	// Opening one does not leave the editor thinking it may reuse those states
 	// under a later edit: nothing was integrated, so there is no fingerprint.
-	const open = /function openDataset\(data, fileName\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
+	const open = /function openDataset\(data, fileName(?:, handed = null)?\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
 	assert(/state\.runKey = null;/.test(open), 'an opened run is offered for reuse');
 	assert(/workerAvailable\(\)/.test(open), 'a browser with no worker is not told why');
 });
@@ -10397,6 +10397,100 @@ test('a sample an engine holds is saved with the run from there: serve.py takes 
 		'the sample’s realisations are fetched to be left out');
 	// The server says so, and only one that does is asked.
 	assert(/"saves": \["run", "sample"\]/.test(serve));
+});
+
+test('a results file an engine opens: only its model and what says what the run is read here, the file handed to the engine', async () => {
+	const { readFileSync } = await import('node:fs');
+	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
+	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
+	const serve = readFileSync(new URL('../serve.py', import.meta.url), 'utf8');
+	const body = (name) => app.slice(app.indexOf(`function ${name}(`), app.indexOf('\n}\n', app.indexOf(`function ${name}(`)));
+	const { zip, unzip, zipDirectory, unzipFile } = await import('../src/io/zip.js');
+	const D = await import('../src/io/dataset.js');
+	// A results file as the page saves one: the model, its run, and a probabilistic run beside it.
+	const enc = new TextEncoder();
+	const f64 = (a) => new Uint8Array(Float64Array.from(a).buffer);
+	const sampleMeta = {
+		format: 1, kind: 'kompartment-sample', iterations: 2, times: 2, precision: 'double', kept: 1,
+		outputs: [{ label: 'A' }], flat: [0], drawnFrom: [-1], plan: [], stats: { failed: 0 },
+	};
+	const entries = [
+		{ name: 'm.json', bytes: enc.encode(JSON.stringify({ name: 'M', notes: 'a model '.repeat(200) })) },
+		{ name: 'results/meta.json', bytes: enc.encode(JSON.stringify({ format: 1, times: 2, states: 3000, signature: 's', stats: { solver: 'ndf' } })) },
+		{ name: 'results/t.f64', bytes: f64([0, 1]) },
+		{ name: 'results/y.f64', bytes: f64(Array.from({ length: 6000 }, (_, i) => Math.sin(i))) },
+		{ name: 'results/sample/meta.json', bytes: enc.encode(JSON.stringify(sampleMeta)) },
+		{ name: 'results/sample/t.f64', bytes: f64([0, 1]) },
+		{ name: 'results/sample/series.f64', bytes: f64([1, 2, 3, 4]) },
+		{ name: 'results/sample/draws.f64', bytes: new Uint8Array(0) },
+		{ name: 'results/sample/ran.u8', bytes: Uint8Array.from([1, 1]) },
+	];
+	const bytes = await zip(entries);
+	// A file that says what is read of it.
+	const read = [];
+	const blob = new Blob([bytes]);
+	const file = { size: blob.size, slice: (a, b) => { read.push([a, b]); return blob.slice(a, b); } };
+	const directory = await zipDirectory(file);
+	assert([...directory.keys()].join() === entries.map((e) => e.name).join(), 'the directory does not list the entries in their order');
+	const got = await unzipFile(file, directory, { want: D.readHere });
+	assert([...got.keys()].join() === 'm.json,results/meta.json,results/sample/meta.json', [...got.keys()].join());
+	const whole = await unzip(bytes);
+	assert([...got].every(([n, b]) => Array.from(b).join() === Array.from(whole.get(n)).join()), 'an entry read where it lies is another');
+	assert(directory.get('m.json').method === 8, 'the model was not deflated, and its inflating not tried');
+	// Nothing of the run's numbers, or of the sample's, was read but the end of the file the
+	// directory is found in -- its last 64 kB, which here is all of it: not even their headers.
+	const [tail, ...rest] = read;
+	assert(tail[1] === blob.size && tail[1] - tail[0] <= 0x10000 + 22, JSON.stringify(tail));
+	const untouched = ['results/t.f64', 'results/y.f64', 'results/sample/series.f64', 'results/sample/ran.u8'].map((n) => {
+		const e = directory.get(n);
+		return [e.localOffset, e.localOffset + 30 + n.length + e.compressedSize];
+	});
+	assert(rest.length > 0 && rest.every(([a, b]) => untouched.every(([lo, hi]) => b <= lo || a >= hi)), JSON.stringify(rest));
+	// What the file says of its run, read without it: as `readDataset` says it, with the file to hand over.
+	const account = D.readDatasetAccount(got, file);
+	assert(account.file === file && account.meta.states === 3000 && account.sample.meta.kept === 1
+		&& account.sample.meta.iterations === 2 && account.sampleProblem === null);
+	assert(D.describeDataset(account.meta) === D.describeDataset(D.readDataset(whole).meta)
+		&& D.describeSampleMeta(account.sample.meta) === D.describeSampleMeta(D.readDataset(whole).sample.meta));
+	const unsaid = new Map(got);
+	unsaid.set('results/sample/meta.json', enc.encode('{"iterations": 0}'));
+	const problem = D.readDatasetAccount(unsaid, file);
+	assert(problem.sample === null && /does not say what it holds/.test(problem.sampleProblem), JSON.stringify(problem.sampleProblem));
+	// What is not an archive as this application writes one is read whole, as before.
+	assert(await zipDirectory(new Blob([new Uint8Array(100)])) === null);
+	const wide = bytes.slice();
+	wide[wide.length - 22 + 10] = 0xff;
+	wide[wide.length - 22 + 11] = 0xff;
+	assert(await zipDirectory(new Blob([wide])) === null, 'an archive that needs ZIP64 is read so');
+	// The page: a file with a run, where the engine chosen opens one, read so; handed to the worker as the file.
+	assert(/if \(!engineFor\(\) \|\| !engines\.info\?\.opens\?\.includes\('run'\)\) return null;/.test(body('engineDirectory'))
+		&& /return directory\?\.has\(DATASET_META\) \? directory : null;/.test(body('engineDirectory')));
+	const open = body('openModelFile');
+	assert(/const directory = read \? null : await engineDirectory\(file\)\.catch\(\(\) => null\);/.test(open)
+		&& /readModelFile\(file, \{ onStage: \(stage\) => showOpening\(stage, file\.name\), directory \}\)/.test(open));
+	// Asked first only of what is read here: the run goes to the engine.
+	assert(/\(readHere\(name\) \? e\.uncompressedSize : 0\)/.test(open) && /if \(here > LARGE_FILE\) \{/.test(open));
+	assert(/\? await unzipFile\(file, directory, \{ want: readHere, large \}\)/.test(app)
+		&& /dataset: directory \? readDatasetAccount\(entries, file\) : readDataset\(entries\),/.test(app));
+	assert(/type: 'open-file', id: state\.runId, project: engineRaw\(\), file: data\.file, engine,\s+sample: !!data\.sample, handed: engine \? handed : null,/.test(body('openDataset'))
+		&& /const engine = data\.file \? engineFor\(\) : null;\s+if \(!engine\) letGoOfHanded\(Promise\.resolve\(handed\)\);/.test(body('openDataset')));
+	// Handed over as soon as the file is known to be one, to travel while its model is read; passed on to be opened,
+	// or let go of.
+	assert(/let handing = directory \|\| read\?\.dataset\?\.file \? handOver\(file\) : null;/.test(open)
+		&& open.indexOf('handOver(file)') < open.indexOf('await readModelFile(')
+		&& /const handed = handing && dataset\.file \? await handing : null;\s+if \(handed\) handing = null;\s+openDataset\(dataset, file\.name, handed\);/.test(open)
+		&& /\} finally \{\s+\/\/ Handed over, and not passed on to be opened: let go of\.\s+letGoOfHanded\(handing\);/.test(open));
+	assert(/const handed = \{ file: msg\.handed \?\? null \};\s+if \(!handed\.file\) \{/.test(worker), 'a file the page handed over is handed over again');
+	// The worker hands it over and has the engine open the run, then the sample; reads it itself where it cannot.
+	assert(/if \(msg\.engine && await openOnEngine\(msg\)\) return;/.test(worker)
+		&& /data = readDataset\(await unzip\(await msg\.file\.arrayBuffer\(\)\)\);/.test(worker));
+	assert(/await engineArchive\(msg, 'open', \{ file: handed\.file, part: 'run', keep: true \}\)/.test(worker)
+		&& /await engineArchive\(msg, 'open', \{ file, part: 'sample', keep: true \}\)/.test(worker)
+		&& /if \(\[404, 405, 413, 507\]\.includes\(res\.status\)\) return false;/.test(worker)
+		&& /fetch\(`\/engine\/files\/\$\{handed\.file\}\/forget`/.test(worker));
+	assert(/'engine-handing': 'Handing the file to \{engine\}…',/.test(app) && /'engine-opening': 'Opening the run on \{engine\}…',/.test(app));
+	// The server says it opens them, and only one that does is handed a file.
+	assert(/"opens": \["run", "sample"\]/.test(serve));
 });
 
 test('a run kept beside the next ones stays on the engine that holds it, read by a worker of its own and let go of there', async () => {
@@ -31201,7 +31295,8 @@ test('a run can be solved on an engine on this machine, and comes back as a run 
 		&& /const results = data\.meta\.onEngine \? restoreOnEngine\(project, data, \{ engine, job \}\) : restoreRun\(project, data\);/.test(run)
 		&& /payload: \{ \.\.\.donePayload\(results, outputs\), engine: engine\.name, \.\.\.\(results\.onEngine \? \{ engineRun: job \} : \{\}\) \}/.test(run)
 		&& /log: Array\.isArray\(data\.meta\.log\) \? data\.meta\.log : null/.test(run), 'an engine’s run is not held as a run made here');
-	assert(/const results = restoreRun\(project, data\);/.test(worker.slice(worker.indexOf("if (msg.type === 'open-dataset') {"))),
+	assert(/if \(msg\.type === 'open-dataset'\) \{\s+cancelled = false;\s+await openHere\(msg, msg\.data\);/.test(worker)
+		&& /const results = restoreRun\(project, data\);/.test(fn(worker, 'openHere')),
 		'an opened archive and an engine’s are not read the same way');
 	const prob = fn(worker, 'probabilisticOnEngine');
 	assert(/readSample\(entries\)/.test(prob) && /const result = sampleResult\(sample\);/.test(prob)
@@ -31369,7 +31464,7 @@ test('a run an engine holds answers for its series as they are asked for', async
 		&& /type: 'reused', id, ok: false, why: e\.status === 410 \? 'nothing kept' : e\.message/.test(onEngine)
 		&& /if \(e\.status === 400 \|\| \/is not a kind of job\/\.test/.test(onEngine)
 		&& /engineRun: got\.job/.test(onEngine), 'the engine’s answer to an edit is not read as the page’s');
-	assert(/self\.keep = asked and \(kind in \("run", "replay", "re-evaluate"\)/.test(serve), 'the server does not hold an edited run in place of the old one');
+	assert(/self\.keep = asked and \(kind in \("run", "replay", "re-evaluate", "open"\)/.test(serve), 'the server does not hold an edited run in place of the old one');
 	// The page: a series the engine could not send leaves the run as it was.
 	assert(/if \(m\.type === 'columns-failed'\) \{ acceptColumnsFailed\(m\); return; \}/.test(app)
 		&& /m\.type === 'columns' \|\| m\.type === 'columns-failed'/.test(app), 'a refused series is not heard');
@@ -31649,7 +31744,7 @@ test('the analyses go to the engine that has them, and come back as the page’s
 	}
 	assert(/'engine-elsewhere': '\{engine\} does not do this: doing it in the browser…',/.test(app), 'the bar does not say where it went');
 	// The server takes each kind, and passes a job's own account of its progress on.
-	assert(/if kind not in \("run", "probabilistic", "replay", "calibrate", "local-sensitivity", "check-run", "re-evaluate"\):/.test(serve)
+	assert(/if kind not in \("run", "probabilistic", "replay", "calibrate", "local-sensitivity", "check-run", "re-evaluate",\s+"open"\):/.test(serve)
 		&& /\("fraction", "at", "done", "total", "part", "detail"\)/.test(serve), 'the server refuses the analyses');
 });
 
@@ -38378,7 +38473,7 @@ test('the editor is wired to the importer', async () => {
 
 	// One reader for both routes in, so importing accepts exactly what opening
 	// accepts -- including the .eco archives this is actually for.
-	const read = /async function readModelFile\(file(?:, \{ onStage = null \} = \{\})?\) \{([\s\S]*?)\n\}/.exec(app)?.[1];
+	const read = /async function readModelFile\(file(?:, \{ onStage = null(?:, directory = null)? \} = \{\})?\) \{([\s\S]*?)\n\}/.exec(app)?.[1];
 	assert(read && /importEcoFile/.test(read) && /importModelXML/.test(read),
 		'the file reader does not read the Ecolego forms');
 	const open = /async function openModelFile\(file(?:, \{ read = null(?:, dataGiven = null)? \} = \{\})?\) \{([\s\S]*?)\n\}/.exec(app)?.[1];
@@ -39604,7 +39699,7 @@ test('the mass-balance audit closes on what the equations moved, and opens on a 
 	const { readFileSync } = await import('node:fs');
 	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
 	assert(/massBalance: results\.massBalance\(\),/.test(readFileSync(new URL('../src/sim/runner.js', import.meta.url), 'utf8'))
-		&& (worker.match(/donePayload\(results, outputs\)/g) ?? []).length === 8, 'a payload leaves the audit out');
+		&& (worker.match(/donePayload\(results, outputs\)/g) ?? []).length === 9, 'a payload leaves the audit out');
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
 	assert(/boolField\('mass_balance', \{/.test(app), 'no switch under SIMULATION');
 	assert(/parts\.push\(\['mass balance', p\.massBalance\.closed/.test(app) && /className: 'stat-balance'|classList\.add\('stat-balance'\)/.test(app));
@@ -46791,8 +46886,8 @@ test('opening a file says how far it has got: the import is taken a step at a ti
 	// Between the two, a model that keeps its lists of values in a data file
 	// has the file found or asked for (`dataFileForOpen`), which reads in steps
 	// of its own.
-	assert(/\?\? await readModelFile\(file, \{ onStage: \(stage\) => showOpening\(stage, file\.name\) \}\);\n(?:\t+(?:\/\/.*|const dataFile = await dataFileForOpen\(.*\);|if \(dataFile === undefined\) .*)\n)*\t+await showOpening\('setup', file\.name\);\n\t+setModel\(project, \{ label: file\.name(?:, dataFile)? \}\);/.test(app), 'no steps on the way in');
-	assert(/\} finally \{\n\t\tendOpening\(\);\n\t\}/.test(app) && /function endOpening\(\) \{[\s\S]*?if \(state\.running\) return;/.test(app), 'the bar is left up, or a run’s is taken down');
+	assert(/\?\? await readModelFile\(file, \{ onStage: \(stage\) => showOpening\(stage, file\.name\), directory \}\);\n(?:\t+(?:\/\/.*|const dataFile = await dataFileForOpen\(.*\);|if \(dataFile === undefined\) .*)\n)*\t+await showOpening\('setup', file\.name\);\n\t+setModel\(project, \{ label: file\.name(?:, dataFile)? \}\);/.test(app), 'no steps on the way in');
+	assert(/\} finally \{\n(?:\t\t\/\/.*\n\t\tletGoOfHanded\(handing\);\n)?\t\tendOpening\(\);\n\t\}/.test(app) && /function endOpening\(\) \{[\s\S]*?if \(state\.running\) return;/.test(app), 'the bar is left up, or a run’s is taken down');
 	assert(/requestAnimationFrame\(\(\) => setTimeout\(\(\) => \{ clearTimeout\(t\); resolve\(\); \}, 0\)\);/.test(app), 'no paint between the steps');
 	// Import… reads the file once: opening it from there is what was read.
 	assert((app.match(/run: \(\) => openModelFile\(file, \{ read \}\),/g) ?? []).length === 2, 'Import… reads the file again to open it');

@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "engine/probabilistic.hpp"
+#include "io/zipread.hpp"
 #include "util/json.hpp"
 
 namespace kompartment {
@@ -60,5 +61,14 @@ std::string sample_archive(const ProbabilisticResults& r, const SampleArchiveOpt
 /// The same archive, byte for byte, written to `path` as it is made: the series read where the
 /// sample holds them, and never laid end to end in memory.
 void write_sample_archive(const ProbabilisticResults& r, const SampleArchiveOptions& options, const std::string& path);
+
+/// The probabilistic run in a results file, as the run of `project` it was (the application's
+/// `readSample` and `sampleResult`): each kept series read from where it lies straight into where
+/// the run holds it, in the precision it was held in; each varied parameter one of the inputs it
+/// was drawn as; its statistics counting inputs from 1 again. Refused (`DatasetError`, in the
+/// application's words) where the file carries none, or one from a newer version, one that does
+/// not say what it holds, one written without its series, or one whose arrays are not the
+/// lengths it says. The sample's meta goes to `meta`.
+ProbabilisticResults open_sample(ZipReader& file, std::shared_ptr<const Project> project, Json* meta = nullptr);
 
 }  // namespace kompartment

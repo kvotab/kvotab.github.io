@@ -6784,6 +6784,68 @@ assessment, Save → Model with results took 3.2 s where it took 6.3, and the
 engine held no more for it. The Python and Julia engines still make an archive
 whole before they write it.
 
+**A results file opened on an engine.** A file saved with its run was read
+whole into the tab to be opened -- `file.arrayBuffer()`, unzipped, the states
+read into arrays of their own and handed to the worker -- on an assessment a
+gigabyte, for a run an engine could hold. Where the engine chosen beside Run
+opens files (`opens` in `/engine/info`), `engineDirectory` reads the file's
+directory from its end (`zipDirectory`, src/io/zip.js: null for what needs ZIP64
+or does not read so, which is read whole as before) and `readModelFile` reads
+only what `readHere` says -- everything outside `results/`, and the run's meta
+and the sample's -- from where each lies (`unzipFile`, the same checks and
+allowance as `unzip`). `readDatasetAccount` makes the dataset of that, the file
+in it: the import chooser describes it as before, the size question is asked of
+what is read here, and `openDataset` posts the worker the file (`open-file`),
+which a message carries without its bytes. The file goes to serve.py as a
+request's body (`/engine/files?client=`), which serve.py writes to its folder as
+it arrives (`put_file`): handed over by the page as soon as it knows the file is
+one (`handOver`), so that it travels while the model in it is read and set up,
+and the id it is kept under passed on to the worker (`handed`) -- or let go of,
+where the open goes no further; a worker given none hands the file over itself.
+The worker asks the engine to open it in `open` jobs -- `part` "run", then
+"sample" -- whose path serve.py alone gives (a page's is dropped; another
+page's file is 410). Each engine reads the run as
+the page reads one, against its build of the page's model, refused in the
+page's words (`restore_results`; the C++ engine's `open_run` reads the states
+from where they lie straight into the run's rows through `ZipReader`,
+cpp/src/io/zipread.cpp, a piece at a time, checked against the build before a
+state is read), and the sample as `readSample` and `sampleResult` read it --
+readers new to each engine (`read_sample`, `sample_results` and `load_sample` in
+Python; `read_sample`, `sample_results` in Julia; `open_sample` in C++). Each
+keeps them as a `run` or `probabilistic` job with `keep` keeps one: their
+archives without states or series, with the file's stamp and log rather than
+the engine's, in the slot of what they open (`Job.slot`), so they take the
+place of the page's run and sample. The worker holds them as it holds runs the
+engine made (`restoreOnEngine`, `EngineSample`) and tells serve.py to let the
+file go; serve.py lets one go too when its page goes, and when nothing has asked
+for it for ten minutes -- not while a job that opens it waits. Where the server
+takes no file (404, 405), none this large (413) or has no room for it (507), or
+the engine opens none ("is not a kind of job"), the worker reads the file
+itself (`openHere`, which `open-dataset` uses). The Python and Julia engines
+read the file whole first, as they write one whole. The check: test_service.py's
+`HandedOver` and the route on the Python engine (the states and the series the
+file's, another page's file and a page's path refused); node/worker_engine.mjs,
+a file of a run and a sample opened on the engine against the same file opened
+in the worker -- the columns and every question of the sample the same, to the
+bit, nothing brought over, a run of another model refused, the file read in the
+worker with no engine -- on the Python engine in the suite and on C++ and Julia
+by hand; cpp/tests/test_zipread.cpp, the reader against the writer and its
+refusals, and a run and a sample read back and written again byte for byte;
+Julia's test/io/service.jl. The C++ reader takes nothing a file says on trust
+that would have it make room for more than the file holds or read past what
+it made: a count of the meta past what a double holds whole is none, a stored
+entry that says it is more than it takes is damaged, an entry is checked as it
+would be read (`ZipReader::check`) before the rows or the series are made for
+it, and rows narrower than the build's state vector are refused with the
+layout. On an assessment's results file of 1.1 GB, opened on the C++ engine:
+no question about the file's size, the tab at 1.9 GB where it went to 2.4
+(2.2 GB where 2.7 once the chart is drawn), and 8.5 s where it took 6.9 after
+the question -- the file handed over in 1.8 s, beside the model's reading --
+with the engine holding the run at 3.1 GB. Of the 8.5 s, 2.6 are the engine
+writing what it sends of the run without its states and 1.1 the worker reading
+it: the account of its 688,922 series, 247 MB of indented JSON, which every run
+of that model an engine holds sends.
+
 **Samples an engine holds.** A sample is every realisation of every kept series
 -- 2,000 realisations of `biosphere.json`'s 40 kept series over 400 times is
 256 MB -- and the page draws their bands. So a `probabilistic` job that is a

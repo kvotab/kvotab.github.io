@@ -70,8 +70,9 @@ test('Keep this run, a run opened beside and a model opened with its run hand th
 	// Beside: handed over, and a post that fails lets the run go, said, rather than keeping it with nothing in it.
 	assert(/try \{\n\t\tw\.postMessage\(\{ type: 'open-dataset', id: run\.runId, project, data, keep: false \},\n\t\t\tdatasetBuffers\(data\)\);\n\t\} catch \(e\) \{\n\t\tfailBeside\(run, e\.message \?\? String\(e\)\);\n\t\}/.test(app),
 		'a run beside is copied, or its failure is not said');
-	// The page's own run from a file: handed over, and one that cannot be sent leaves the model open, said.
-	assert(/try \{\n\t\tensureWorker\(\)\.postMessage\(\{\n\t\t\ttype: 'open-dataset', id: state\.runId, project: engineRaw\(\), data,\n\t\t\}, datasetBuffers\(data\)\);\n\t\} catch \(e\) \{\n\t\tsetRunning\(false\);/.test(app),
+	// The page's own run from a file: handed over, and one that cannot be sent leaves the model open, said --
+	// or, where it is still in its file for an engine to open, the file, which a message carries without its bytes.
+	assert(/try \{\n\t\tensureWorker\(\)\.postMessage\(data\.file \? \{\n\t\t\ttype: 'open-file', id: state\.runId, project: engineRaw\(\), file: data\.file, engine,\n\t\t\tsample: !!data\.sample, handed: engine \? handed : null,\n\t\t\} : \{\n\t\t\ttype: 'open-dataset', id: state\.runId, project: engineRaw\(\), data,\n\t\t\}, data\.file \? \[\] : datasetBuffers\(data\)\);\n\t\} catch \(e\) \{\n\t\tsetRunning\(false\);/.test(app),
 		'a saved run is copied, or its failure leaves the page running');
 	assert(!/sampleBuffers\(data\.sample\)\)/.test(app), 'a post hands over the sample alone');
 });

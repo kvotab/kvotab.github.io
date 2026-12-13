@@ -286,10 +286,18 @@ struct Service {
     }
 
     // A run's archive -- without its states, and the run kept, when the page asked for that
-    // -- with which realisation it replays, if it replays one (`_service_write_run`).
-    void write_run(Results res, const std::string& id, const Json& options, const std::string& out_path, const Json& replayed = Json()) {
+    // -- with which realisation it replays, if it replays one (`_service_write_run`); and, for a
+    // run opened from a file, the file's account of it (`account`: its meta, when the run was
+    // made and its log) in place of this engine's.
+    void write_run(Results res, const std::string& id, const Json& options, const std::string& out_path, const Json& replayed = Json(),
+                   const Json& account = Json()) {
         ArchiveOptions archive;
-        archive.log = run_log_of(res);
+        if (account.is_object()) {
+            archive.log = account.get("log");
+            archive.stamp = account.get("stamp");
+        } else {
+            archive.log = run_log_of(res);
+        }
         Json extra = Json::object();
         if (!replayed.is_null()) extra.set("replayed", replayed);
         if (option(options, "keep") == Json(true)) {
@@ -331,7 +339,7 @@ struct Service {
             // (`from_json`, before anything else is said.)
             if (!raw.is_object()) throw ArgumentError("A model is one JSON object");
             if (!(kind == "run" || kind == "probabilistic" || kind == "replay" || kind == "local-sensitivity" || kind == "calibrate" ||
-                  kind == "check-run" || kind == "re-evaluate"))
+                  kind == "check-run" || kind == "re-evaluate" || kind == "open"))
                 throw ArgumentError("'" + julia_string(kind) + "' is not a kind of job this engine runs");
             // The model is read as a project where the Julia engine's job reads it -- after its
             // stage is said and its options are taken -- so that a model it refuses is refused at
@@ -349,6 +357,34 @@ struct Service {
                 if (stopped(id)) throw ServiceStopped();
                 stage("writing");
                 write_run(std::move(res), id, options, out_path);
+            } else if (kind == "open") {
+                // A results file the page handed over, opened here rather than in the tab: its
+                // run read against this build of the page's model, as the page reads one, or the
+                // probabilistic run beside it -- each read from where it lies in the file into
+                // where it is held, and held as one made here is.
+                if (!(option(options, "keep") == Json(true)))
+                    throw ArgumentError("A file is opened here only to be held for the page: ask with \"keep\": true.");
+                stage("opening");
+                ZipReader file(js_str(option(options, "path", Json(""))));
+                Json meta;
+                if (option(options, "part") == Json("sample")) {
+                    auto prob = std::make_shared<ProbabilisticResults>(open_sample(file, project_of(), &meta));
+                    if (stopped(id)) throw ServiceStopped();
+                    stage("writing");
+                    SampleArchiveOptions archive;
+                    archive.series = false;
+                    archive.stamp = meta.get("stamp");
+                    write_sample_archive(*prob, archive, out_path);
+                    auto held = std::make_shared<Kept>();
+                    held->sample = prob;
+                    std::lock_guard<std::mutex> hold(kept_mutex);
+                    kept[id] = held;
+                } else {
+                    Results res = open_run(file, project_of(), &meta);
+                    if (stopped(id)) throw ServiceStopped();
+                    stage("writing");
+                    write_run(std::move(res), id, options, out_path, Json(), meta);
+                }
             } else if (kind == "re-evaluate") {
                 // An edit worked out over the states of a run held here, held in its place: only
                 // the algebra over them changes, which is a build without a single step -- as the

@@ -71,6 +71,14 @@ A ``probabilistic`` job with ``tornado`` or ``gsa`` among its options runs that
 design in place of a sample: every input swung alone, or a sensitivity
 design's points (:func:`kompartment.engine.probabilistic.run_probabilistic`).
 
+An ``open`` job opens a results file the page handed over (``path``, which the
+server gives) rather than solving anything: the run in it (``part`` "run"),
+read against this build of the job's model as the page reads one -- refused
+where it does not describe it -- or the probabilistic run beside it (``part``
+"sample"). It is kept, and written, as a ``run`` or a ``probabilistic`` job with
+``keep`` is kept and written, with the file's own account of the run: when it
+was made, its log, its statistics and timings.
+
 A ``run`` job with ``"keep": true`` among its options is kept here instead, and
 its archive leaves the states out (``onEngine`` in its meta, with the run's
 mass-balance audit and ``page``, what the page reads of a run besides its series,
@@ -364,6 +372,43 @@ def run_job(job: Dict[str, Any], say: Callable[..., None], stopped: Callable[[],
             write_sample_archive(prob, job['out'], project=raw, series=not held)
             if held:
                 kept[job_id] = {'sample': prob, 'model': raw}
+        elif kind == 'open':
+            # A results file the page handed over, opened here rather than in the tab, and held
+            # as a run or a sample made here is.
+            from .engine.builder import build_system
+            from .engine.project import Project
+            from .io.dataset import (DatasetError, read_dataset, read_sample, restore_results, sample_results,
+                                     unzip, write_sample_archive)
+            if options.get('keep') is not True or kept is None:
+                raise ValueError('A file is opened here only to be held for the page: ask with "keep": true.')
+            say(id=job_id, event='stage', stage='opening')
+            with open(str(options.get('path')), 'rb') as f:
+                entries = unzip(f.read())
+            if options.get('part') == 'sample':
+                sample = read_sample(entries)
+                if sample is None:
+                    raise DatasetError('The file carries no probabilistic run.')
+                if sample['series'] is None:
+                    raise DatasetError('The probabilistic run in the file was written without its series.')
+                prob = sample_results(sample)
+                if stopped():
+                    raise _Stopped()
+                say(id=job_id, event='stage', stage='writing')
+                write_sample_archive(prob, job['out'], project=raw, stamp=sample['meta'].get('stamp'), series=False)
+                kept[job_id] = {'sample': prob, 'model': raw}
+            else:
+                data = read_dataset(entries)
+                if data is None:
+                    raise DatasetError('The file holds a model and no run.')
+                # Read against the page's model, built here: refused where its states are laid
+                # out otherwise, as the page refuses it.
+                project = Project(raw)
+                res = restore_results(project, build_system(project), data)
+                if stopped():
+                    raise _Stopped()
+                say(id=job_id, event='stage', stage='writing')
+                meta = data['meta']
+                _write_run(res, raw, job, options, kept, account={'stamp': meta.get('stamp'), 'log': meta.get('log')})
         else:
             raise ValueError(f"'{kind}' is not a kind of job this engine runs")
     except _Stopped:
@@ -427,13 +472,15 @@ def _page(res: Any) -> Dict[str, Any]:
 
 
 def _write_run(res: Any, raw: Any, job: Dict[str, Any], options: Dict[str, Any], kept: Optional[Dict[str, Any]],
-               replayed: Optional[Dict[str, Any]] = None) -> None:
+               replayed: Optional[Dict[str, Any]] = None, account: Optional[Dict[str, Any]] = None) -> None:
     """A run's archive -- without its states, and the run kept, when the page asked
-    for that -- with which realisation it replays, if it replays one."""
+    for that -- with which realisation it replays, if it replays one; and, for a
+    run opened from a file, the file's account of it (``account``: when it was
+    made and its log) in place of this engine's."""
     from .io.dataset import write_dataset
     extra = {'replayed': replayed} if replayed is not None else {}
     if options.get('keep') is True and kept is not None:
-        write_dataset(res, job['out'], project=raw, states=False,
+        write_dataset(res, job['out'], project=raw, states=False, **(account or {}),
                       extra={**extra, 'massBalance': _plain(res.mass_balance()), 'page': _page(res)})
         kept[str(job.get('id'))] = {'results': res, 'model': raw, 'by_label': None}
     else:

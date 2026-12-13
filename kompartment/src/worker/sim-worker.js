@@ -1403,6 +1403,91 @@ async function runOnEngine(msg) {
 }
 
 /**
+ * A results file opened on an engine rather than here: the file handed to
+ * serve.py as it lies (`/engine/files`), then the engine asked to open the run
+ * in it and the probabilistic run beside it (`open` jobs) -- read against its
+ * build of the model, as `restoreRun` reads one here -- and each held here as
+ * a run and a sample the engine made are held: without their states and
+ * realisations, which are asked of it as they are shown. On an assessment the
+ * file is a gigabyte, all of which was read into the tab.
+ *
+ * False where the server takes no file or the engine opens none (one from
+ * before this): the caller reads the file here. A sample that will not open
+ * costs the run nothing, as it costs it nothing here.
+ */
+async function openOnEngine(msg) {
+	const { id, project, engine, file } = msg;
+	const headers = { 'X-Kompartment-Token': engine.token };
+	// Handed over by the page already, as it read the model (`handOver`), or here.
+	const handed = { file: msg.handed ?? null };
+	if (!handed.file) {
+		self.postMessage({ type: 'loading', id, stage: 'engine-handing', detail: engine.name });
+		let res;
+		try {
+			res = await fetch(`/engine/files?client=${encodeURIComponent(engine.client)}`, {
+				method: 'POST', headers: { ...headers, 'Content-Type': 'application/zip' }, body: file,
+			});
+		} catch (e) {
+			throw engineFault(engine, `could not be handed the file (${e.message ?? e})`);
+		}
+		// A server that takes no file, or none this large, or has no room for it.
+		if ([404, 405, 413, 507].includes(res.status)) return false;
+		const said = await res.json().catch(() => ({}));
+		if (!res.ok || !said.file) {
+			throw engineFault(engine, `refused the file: ${said.error ?? `the server answered ${res.status}`}`);
+		}
+		handed.file = said.file;
+	}
+	try {
+		let opened;
+		try {
+			opened = await engineArchive(msg, 'open', { file: handed.file, part: 'run', keep: true });
+		} catch (e) {
+			if (!cancelled && /is not a kind of job/.test(e.message ?? '')) return false;
+			throw e;
+		}
+		const data = readDataset(opened.entries);
+		if (!data?.meta.onEngine) throw engineFault(engine, 'sent back no run of the file that it holds');
+		self.postMessage({ type: 'loading', id, stage: 'engine-reading', detail: engine.name });
+		const results = restoreOnEngine(project, data, { engine, job: opened.job });
+		results.timing = { ...(data.meta.timing ?? {}), opened: true, engine: engine.name };
+		const outputs = results.outputs();
+		last = { id, results, outputs, rev: msg.rev ?? null, engine: engine.name };
+		self.postMessage({
+			type: 'done', id, opened: true,
+			payload: { ...donePayload(results, outputs), engine: engine.name, engineRun: opened.job },
+			// The account the file carries of the run that made it.
+			log: Array.isArray(data.meta.log) ? data.meta.log : null,
+		});
+		if (msg.sample) await openSampleOnEngine(msg, handed.file);
+	} finally {
+		fetch(`/engine/files/${handed.file}/forget`, { method: 'POST', headers }).catch(() => {});
+	}
+	return true;
+}
+
+/** The probabilistic run in a file handed over, opened by the engine after the run beside it. */
+async function openSampleOnEngine(msg, file) {
+	const { id, project, engine } = msg;
+	let job = null;
+	let payload = null;
+	try {
+		const opened = await engineArchive(msg, 'open', { file, part: 'sample', keep: true });
+		job = opened.job;
+		const sample = readSample(opened.entries);
+		if (!sample?.meta.onEngine) throw new Error('the engine sent back no probabilistic run it holds');
+		payload = await holdSample(id, new EngineSample(sampleResult(sample), { engine, job }), project,
+			{ keep: msg.keep !== false });
+	} catch (e) {
+		if (job) new EngineSample(null, { engine, job }).forget();
+		if (cancelled) throw e;
+		self.postMessage({ type: 'sample-refused', id, message: e.message ?? String(e) });
+		return;
+	}
+	self.postMessage({ type: 'probabilistic-done', id, opened: true, payload: { ...payload, engine: engine.name } });
+}
+
+/**
  * An edit worked out over the states an engine holds, on that engine: it
  * builds the edited model, checks that its states are laid out as the run's
  * and that nothing in it remembers the path of the run, and holds the run
@@ -1678,6 +1763,56 @@ function otherDesign(d, result) {
 function restoreRun(project, data) {
 	const system = buildSystem(new Project(project));
 	return restoreResults({ project: new Project(project), system, data, Results });
+}
+
+/**
+ * A stored run opened here, as a run just made is posted: built from the model
+ * and checked against what the archive says its numbers mean (`restoreRun`).
+ * With the probabilistic run the archive carries beside it, under the same id,
+ * after the run it is drawn over: held, as one just run is held, so everything
+ * asked of a sample is answered of this one -- unless `keep` is false, for a
+ * run beside, which is only ever drawn. A sample that cannot be read back
+ * costs the run nothing: it is said, and the run stands.
+ */
+async function openHere(msg, data) {
+	const { id, project } = msg;
+	try {
+		self.postMessage({ type: 'loading', id, stage: 'building' });
+		const started = Date.now();
+		const results = restoreRun(project, data);
+		results.timing = {
+			...(data.meta.timing ?? {}), buildMs: Date.now() - started, opened: true,
+		};
+		const outputs = results.outputs();
+		last = { id, results, outputs, rev: msg.rev ?? null };
+		self.postMessage({
+			type: 'done', id, opened: true, payload: donePayload(results, outputs),
+			// The account the archive carries of the run that made it.
+			log: Array.isArray(data.meta.log) ? data.meta.log : null,
+		});
+		if (data.sample) {
+			let payload = null;
+			try {
+				payload = await holdSample(id, new LocalSample(sampleResult(data.sample)), project,
+					{ keep: msg.keep !== false });
+			} catch (e) {
+				self.postMessage({ type: 'sample-refused', id, message: e.message ?? String(e) });
+			}
+			if (payload) self.postMessage({ type: 'probabilistic-done', id, opened: true, payload });
+		}
+	} catch (e) {
+		postOpenFailed(id, e);
+	}
+}
+
+/** A run in a file that would not open, said as such: the model in the file is open all the same. */
+function postOpenFailed(id, e) {
+	self.postMessage({
+		type: 'error', id, name: e.name ?? 'Results',
+		message: e.message ?? String(e), blockName: null,
+		hint: e.hint ?? 'The model in the file opens on its own — press Open again '
+			+ 'and it will load without the stored run.',
+	});
 }
 
 /**
@@ -3342,48 +3477,31 @@ self.onmessage = async (ev) => {
 
 	if (msg.type === 'open-dataset') {
 		cancelled = false;
-		const { id, project, data } = msg;
+		await openHere(msg, msg.data);
+		return;
+	}
+
+	// A results file whose model the page has opened, and whose run, and the
+	// sample beside it, the page did not read: opened by the engine the page
+	// chose, where it can, and read here where it cannot.
+	if (msg.type === 'open-file') {
+		cancelled = false;
 		try {
-			self.postMessage({ type: 'loading', id, stage: 'building' });
-			const started = Date.now();
-			// Built from the model in the archive, then checked against what
-			// the archive says its numbers mean: see `restoreRun`.
-			const results = restoreRun(project, data);
-			results.timing = {
-				...(data.meta.timing ?? {}), buildMs: Date.now() - started, opened: true,
-			};
-			const outputs = results.outputs();
-			last = { id, results, outputs, rev: msg.rev ?? null };
-			self.postMessage({
-				type: 'done', id, opened: true, payload: donePayload(results, outputs),
-				// The account the archive carries of the run that made it.
-				log: Array.isArray(data.meta.log) ? data.meta.log : null,
-			});
-			// The probabilistic run the archive carries beside it, under the
-			// same id, after the run it is drawn over. Held, as one just run
-			// is held, so everything asked of a sample is answered of this
-			// one -- unless `keep` is false, for a run beside, which is only
-			// ever drawn.
-			// A sample that cannot be read back costs the run nothing: it is
-			// said, and the run stands.
-			if (data.sample) {
-				let payload = null;
-				try {
-					payload = await holdSample(id, new LocalSample(sampleResult(data.sample)), project,
-						{ keep: msg.keep !== false });
-				} catch (e) {
-					self.postMessage({ type: 'sample-refused', id, message: e.message ?? String(e) });
-				}
-				if (payload) self.postMessage({ type: 'probabilistic-done', id, opened: true, payload });
-			}
+			if (msg.engine && await openOnEngine(msg)) return;
 		} catch (e) {
-			self.postMessage({
-				type: 'error', id, name: e.name ?? 'Results',
-				message: e.message ?? String(e), blockName: null,
-				hint: 'The model in the file opens on its own — press Open again '
-					+ 'and it will load without the stored run.',
-			});
+			postOpenFailed(msg.id, e);
+			return;
 		}
+		let data;
+		try {
+			self.postMessage({ type: 'loading', id: msg.id, stage: 'building' });
+			data = readDataset(await unzip(await msg.file.arrayBuffer()));
+			if (!data) throw new Error('The file holds a model and no run.');
+		} catch (e) {
+			postOpenFailed(msg.id, e);
+			return;
+		}
+		await openHere(msg, data);
 		return;
 	}
 

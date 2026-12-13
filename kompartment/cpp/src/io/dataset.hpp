@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "engine/runner.hpp"
+#include "io/zipread.hpp"
 
 namespace kompartment {
 
@@ -60,5 +61,13 @@ std::string dataset_archive(Results& res, const ArchiveOptions& options = {});
 /// The same archive, byte for byte, written to `path` as it is made: the run's states read
 /// from where the run holds them, a time at a time, and never laid end to end in memory.
 void write_dataset_archive(Results& res, const ArchiveOptions& options, const std::string& path);
+
+/// The run in a results file, put back onto a build of `project` as the application opens one
+/// (`readDataset`, then `restoreResults`): its states read from where they lie in the file
+/// straight into the run's rows, the histories of the blocks that remember put back, its
+/// statistics and timings the file's. Refused (`DatasetError`, in the application's words) where
+/// the file holds no run, is from a newer version or damaged, or does not describe the build's
+/// state vector -- which is checked before a state is read. The file's meta goes to `meta`.
+Results open_run(ZipReader& file, std::shared_ptr<const Project> project, Json* meta = nullptr);
 
 }  // namespace kompartment

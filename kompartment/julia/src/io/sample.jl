@@ -116,3 +116,140 @@ function sample_archive(r::ProbabilisticResults; project=nothing, inner=nothing,
     append!(entries, sample_entries(r; stamp, series))
     return _ds_zip(entries; modified, compress)
 end
+
+# --- a probabilistic run, read back ------------------------------------------------------------
+
+"""`Math.round(Number(v))` of a count the meta gives: 0, which no count may be, for what is no number."""
+_sample_count(v) = v isa Real && !(v isa Bool) && isfinite(v) ? floor(Int, v + 0.5) : 0
+
+"""A whole number as the page's `toLocaleString` writes it in English: grouped in threes."""
+_sample_grouped(n::Integer) = (n < 0 ? "-" : "") * replace(string(abs(n)), r"(?<=\d)(?=(\d{3})+$)" => ",")
+
+"""JavaScript's truth of a value of the meta: `flat`'s 1 and 0."""
+_sample_truthy(v) = v === true || (v isa Real && !(v isa Bool) && !(v == 0 || isnan(v))) ||
+                    (v isa AbstractString && !isempty(v)) || v isa AbstractDict || v isa AbstractVector
+
+"""
+    read_sample(entries) -> NamedTuple or nothing
+
+The probabilistic run out of an archive's entries (the application's
+`readSample`): `meta` -- its counts whole numbers, its precision and how many
+series it keeps said -- `t`, `series` (every kept series end to end, a
+realisation's times together, in the precision it was held in; `nothing` where
+an engine holds them, `onEngine`), `draws` (each input's, end to end) and
+`ran`; `nothing` where the archive carries none. Throws `DatasetError` for a
+sample from a newer version, one that does not say what it holds, one without
+an entry it needs, and one whose arrays are not the lengths it says.
+"""
+function read_sample(entries::AbstractDict)
+    haskey(entries, _DS_SAMPLE_META) || return nothing
+    text = String(copy(entries[_DS_SAMPLE_META]))
+    startswith(text, "﻿") && (text = text[nextind(text, 1):end])
+    parsed = parse_json(text)
+    info = parsed isa AbstractDict ? parsed : JDict()
+    fmt = get(info, "format", nothing)
+    if fmt isa Real && fmt > SAMPLE_FORMAT
+        throw(DatasetError("the probabilistic run was written by a newer version of this editor (format " *
+                           "$(js_number(fmt)); this one reads $SAMPLE_FORMAT)"))
+    end
+    n = _sample_count(get(info, "iterations", nothing))
+    times = _sample_count(get(info, "times", nothing))
+    outputs = get(info, "outputs", nothing)
+    flat = get(info, "flat", nothing)
+    plan = get(info, "plan", nothing)
+    outputs isa AbstractVector || (outputs = Any[])
+    flat isa AbstractVector || (flat = Any[])
+    plan isa AbstractVector || (plan = Any[])
+    (n >= 1 && times >= 1 && length(flat) == length(outputs)) ||
+        throw(DatasetError("the probabilistic run does not say what it holds"))
+    precision = get(info, "precision", nothing) == "float32" ? "float32" : "double"
+    T = precision == "float32" ? Float32 : Float64
+    named = "$(_DS_SAMPLE_DIR)series.$(precision == "float32" ? "f32" : "f64")"
+    # An engine holding the sample sends it without its series.
+    on_engine = get(info, "onEngine", nothing) === true
+    for name in (_DS_SAMPLE_T, (on_engine ? () : (named,))..., _DS_SAMPLE_DRAWS, _DS_SAMPLE_RAN)
+        haskey(entries, name) ||
+            throw(DatasetError("the probabilistic run has no $(name[length(_DS_SAMPLE_DIR)+1:end])"))
+    end
+    t = _ds_read(Float64, entries[_DS_SAMPLE_T])
+    series = on_engine ? nothing : _ds_read(T, entries[named])
+    draws = _ds_read(Float64, entries[_DS_SAMPLE_DRAWS])
+    ran = Vector{UInt8}(copy(entries[_DS_SAMPLE_RAN]))
+    kept = count(f -> !_sample_truthy(f), flat)
+    sizes = [(length(t), times, "times"),
+             (series === nothing ? () : ((length(series), kept * n * times, "numbers in its series"),))...,
+             (length(draws), length(plan) * n, "draws"), (length(ran), n, "realisations")]
+    for (got, want, what) in sizes
+        got == want || throw(DatasetError("the probabilistic run has $(_sample_grouped(got)) $what where it says " *
+                                          "$(_sample_grouped(want)); the archive is damaged"))
+    end
+    meta = copy(info)
+    meta["iterations"] = n
+    meta["times"] = times
+    meta["precision"] = precision
+    meta["kept"] = kept
+    return (meta=meta, t=t, series=series, draws=draws, ran=ran)
+end
+
+"""A sample's statistics as a run of it holds them: inputs counted from 1 again (`_sample_stats`'s inverse)."""
+function _sample_stats_back(stats::AbstractDict)
+    out = OrderedDict{String,Any}(stats)
+    tornado = get(stats, "tornado", nothing)
+    if tornado isa AbstractDict && get(tornado, "swung", nothing) isa AbstractVector
+        out["tornado"] = merge(copy(tornado), Dict("swung" => Any[Int(k) + 1 for k in tornado["swung"]]))
+    end
+    gsa = get(stats, "gsa", nothing)
+    if gsa isa AbstractDict && get(gsa, "factors", nothing) isa AbstractVector
+        factors = Any[f isa AbstractDict && get(f, "members", nothing) isa AbstractVector ?
+                      merge(copy(f), Dict("members" => Any[Int(k) + 1 for k in f["members"]])) : f
+                      for f in gsa["factors"]]
+        out["gsa"] = merge(copy(gsa), Dict("factors" => factors))
+    end
+    return out
+end
+
+"""
+    sample_results(sample, project) -> ProbabilisticResults
+
+A sample `read_sample` read, as the run of `project` (a `Project`) that it was
+(the application's `sampleResult`): each kept series a realisations × times
+matrix in the precision it was held in, and each varied parameter one of the
+inputs it was drawn as, as the run held it. Throws `DatasetError` for a sample
+read without its series.
+"""
+function sample_results(sample, project::Project)
+    meta = sample.meta
+    sample.series === nothing &&
+        throw(DatasetError("This probabilistic run was written without its series, by an engine that holds them."))
+    n, times = meta["iterations"], meta["times"]
+    T = meta["precision"] == "float32" ? Float32 : Float64
+    each = n * times
+    drawn = something(get(meta, "drawnFrom", nothing), Any[])
+    outputs, values, inputs = JDict[], Matrix{T}[], JDict[]
+    j = 0
+    for (k, o) in enumerate(meta["outputs"])
+        if !_sample_truthy(meta["flat"][k])
+            push!(outputs, o isa AbstractDict ? JDict(o) : JDict())
+            m = Matrix{T}(undef, n, times)
+            at = j * each
+            for i in 1:n, c in 1:times
+                m[i, c] = sample.series[at+(i-1)*times+c]
+            end
+            push!(values, m)
+            j += 1
+        else
+            d = k <= length(drawn) && drawn[k] isa Real ? Int(drawn[k]) : -1
+            push!(inputs, JDict("output" => o, "k" => d + 1))
+        end
+    end
+    plan = JDict[p isa AbstractDict ? JDict(p) : JDict() for p in something(get(meta, "plan", nothing), Any[])]
+    samples = Matrix{Float64}(undef, length(plan), n)
+    for k in eachindex(plan), i in 1:n
+        samples[k, i] = sample.draws[(k-1)*n+i]
+    end
+    stats = get(meta, "stats", nothing)
+    return ProbabilisticResults{T}(Vector{Float64}(sample.t), outputs, values, samples, plan,
+                                   String[sample_slot_name(p) for p in plan], inputs, sample.ran, n, 1:n,
+                                   meta["precision"], _sample_stats_back(stats isa AbstractDict ? stats : JDict()),
+                                   project, nothing, nothing, nothing)
+end

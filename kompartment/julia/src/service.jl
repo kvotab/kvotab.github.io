@@ -33,6 +33,11 @@
 # laid out as the run's with nothing that remembers in either (`NotReused`
 # otherwise, and the page solves the model), and held again with the edit's
 # algebra over the same states, as a kept run is, in place of the one it replaces.
+# An `open` job opens a results file the page handed over (`path`, which the
+# server gives): the run in it (`part` "run"), read against this build of the
+# job's model as the page reads one, or the probabilistic run beside it (`part`
+# "sample") -- held, and written, as a kept run or sample is, with the file's own
+# account of the run (when it was made, its log).
 
 const _SERVICE_PROGRESS_EVERY = 0.1
 
@@ -226,6 +231,35 @@ function _service_job(job::AbstractDict, say, stopped, kept=nothing, kept_lock=R
             # A sample the page asked the engine to keep goes without its series.
             write(string(job["out"]), sample_archive(prob; series=!keeping))
             keeping && lock(() -> (kept[id] = Dict{String,Any}("sample" => prob)), kept_lock)
+        elseif kind == "open"
+            # A results file the page handed over, opened here rather than in the tab, and
+            # held as a run or a sample made here is.
+            (_service_option(options, "keep", false) === true && kept !== nothing) ||
+                throw(ArgumentError("A file is opened here only to be held for the page: ask with \"keep\": true."))
+            say(OrderedDict{String,Any}("id" => id, "event" => "stage", "stage" => "opening"))
+            entries = _ds_unzip(read(string(_service_option(options, "path", ""))))
+            proj = project(m)
+            if _service_option(options, "part", "run") == "sample"
+                sample = read_sample(entries)
+                sample === nothing && throw(DatasetError("The file carries no probabilistic run."))
+                sample.series === nothing &&
+                    throw(DatasetError("The probabilistic run in the file was written without its series."))
+                prob = sample_results(sample, proj)
+                stopped() && throw(_ServiceStopped())
+                say(OrderedDict{String,Any}("id" => id, "event" => "stage", "stage" => "writing"))
+                write(string(job["out"]), sample_archive(prob; stamp=get(sample.meta, "stamp", nothing), series=false))
+                lock(() -> (kept[id] = Dict{String,Any}("sample" => prob)), kept_lock)
+            else
+                data = read_dataset(entries)
+                data === nothing && throw(DatasetError("The file holds a model and no run."))
+                # Read against the page's model, built here: refused where its states are laid
+                # out otherwise, as the page refuses it.
+                res = restore_results(proj, build_system(proj), data)
+                stopped() && throw(_ServiceStopped())
+                say(OrderedDict{String,Any}("id" => id, "event" => "stage", "stage" => "writing"))
+                _service_write_run(res, job, options, kept, kept_lock;
+                                   account=(stamp=get(data.meta, "stamp", nothing), log=get(data.meta, "log", nothing)))
+            end
         elseif kind == "re-evaluate"
             # An edit worked out over the states of a run held here, held in its place:
             # only the algebra over them changes, which is a build without a single
@@ -331,15 +365,18 @@ end
 
 """
 A run's archive -- without its states, and the run kept, when the page asked for
-that -- with which realisation it replays, if it replays one.
+that -- with which realisation it replays, if it replays one; and, for a run
+opened from a file, the file's account of it (`account`: when it was made and
+its log) in place of this engine's.
 """
-function _service_write_run(res, job, options, kept, kept_lock; replayed=nothing)
+function _service_write_run(res, job, options, kept, kept_lock; replayed=nothing, account=nothing)
     extra = OrderedDict{String,Any}()
     replayed === nothing || (extra["replayed"] = replayed)
     if _service_option(options, "keep", false) === true && kept !== nothing
         extra["massBalance"] = _service_audit(mass_balance(res))
         extra["page"] = _service_page(res)
-        write(string(job["out"]), dataset_archive(res; states=false, extra))
+        write(string(job["out"]), account === nothing ? dataset_archive(res; states=false, extra) :
+                                  dataset_archive(res; states=false, extra, stamp=account.stamp, log=account.log))
         lock(() -> (kept[string(job["id"])] = Dict{String,Any}("results" => res, "labels" => nothing)), kept_lock)
     else
         write(string(job["out"]), dataset_archive(res; extra=isempty(extra) ? nothing : extra))

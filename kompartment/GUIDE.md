@@ -141,7 +141,11 @@ put together by `serve.py` from the model and the run as the engine keeps it,
 and written to the file as it arrives: the same file the page writes of a run
 made in the browser, with none of the run held in the tab to write it. A
 probabilistic run saved with it comes from the engine the same way, where the
-engine keeps that too: its realisations never pass through the tab.
+engine keeps that too: its realisations never pass through the tab. A file
+saved so, opened while an engine is chosen, goes to that engine: the browser
+reads only the model in it, and the engine opens the run and the probabilistic
+run beside it and keeps them as it keeps runs it made (see *Saving a run, and
+opening it again*).
 **Keep this run** keeps the run on the engine as well, beside
 the page's next runs, and the page asks it for the kept run's series as it asks
 for the run on show's. The engine keeps one run for each page, the runs it kept,
@@ -166,8 +170,10 @@ sample takes no more of the browser's memory than its bands and the values its
 inputs were drawn at: 2,000 realisations of the biosphere example are about 250
 MB in the browser and 5 MB with an engine holding them, and a sample may come to
 what the machine's memory allows rather than a tab's (see *How much a sample
-holds* under the probabilistic run). **Save → Model with results** brings every
-realisation over to write it. The engine keeps one sample for each page, beside
+holds* under the probabilistic run). **Save → Model with results** writes the
+realisations from the engine where the run saved with them is on an engine too;
+with a run made in the browser, every realisation comes over to be written.
+The engine keeps one sample for each page, beside
 its run, the next probabilistic run taking its place, and lets it go as it lets
 a run go — and when the sample is discarded. An app's spread with a picture
 whose shape stands for a sub-system keeps what the sub-system holds added up in
@@ -3016,6 +3022,16 @@ go in is a sample of the model in the file at its own values, so one made at an
 app's controls is not offered, and one past a gigabyte is not either: **Save →
 Realisations** writes that as HDF5. A sample that will not read back is said,
 and the run beside it opens without it.
+
+**Opened on an engine.** With an engine on this machine chosen beside **Run**
+(see *Solving on an engine on this machine*), the browser reads only the model
+in the file, and the file goes to the engine as it is. The engine opens the run
+in it, checked against the model as the browser checks it, and then the
+probabilistic run beside it, and keeps both as it keeps a run it made: the
+chart, the table and the rest ask it for what they show. The run of an
+assessment, a gigabyte in its file, opens without its states coming into the
+tab, and opening asks first about a large file only where the model in it is
+large itself. Where the engine cannot open the file, the browser reads it.
 
 ## The chart and the table
 

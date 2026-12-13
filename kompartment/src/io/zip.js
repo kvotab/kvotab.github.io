@@ -304,6 +304,114 @@ export async function unzip(data, opts = {}) {
 	return out;
 }
 
+/**
+ * What an archive on disk holds, and where, read from its end and nothing
+ * else: name to `{method, compressedSize, uncompressedSize, localOffset}`, in
+ * the order its directory lists them, directories left out.
+ *
+ * A results file is a model with a run beside it, and the run of an
+ * assessment is a gigabyte, which an engine on this machine can open where
+ * the file lies (`openModelFile` in ../ui/app.js). Read whole to take the
+ * model out, the run would be in the tab after all; the directory says
+ * where the model is, and `unzipFile` reads just that.
+ *
+ * Only an archive as this application writes one is read so: one that needs
+ * ZIP64, is encrypted, or whose directory does not read is null, and is read
+ * whole with `unzip`, which says what is wrong with it.
+ *
+ * @param {Blob} blob
+ * @returns {Promise<Map<string, object>|null>}
+ */
+export async function zipDirectory(blob) {
+	const size = blob.size;
+	const from = Math.max(0, size - 0x10000 - 22);
+	const tail = new Uint8Array(await blob.slice(from, size).arrayBuffer());
+	let eocd;
+	try {
+		eocd = findEOCD(tail, new DataView(tail.buffer));
+	} catch {
+		return null;
+	}
+	const at = new DataView(tail.buffer);
+	const cdSize = at.getUint32(eocd.offset + 12, true);
+	const { entryCount, cdOffset } = eocd;
+	// The directory ends where the end record begins, as a writer lays it out.
+	if (entryCount === 0xffff || cdOffset === 0xffffffff || cdOffset + cdSize !== from + eocd.offset) return null;
+	const cd = new Uint8Array(await blob.slice(cdOffset, cdOffset + cdSize).arrayBuffer());
+	const view = new DataView(cd.buffer);
+	const out = new Map();
+	let p = 0;
+	for (let i = 0; i < entryCount; i++) {
+		if (p + 46 > cd.length || view.getUint32(p, true) !== CD_SIG) return null;
+		const flags = view.getUint16(p + 8, true);
+		const method = view.getUint16(p + 10, true);
+		const compressedSize = view.getUint32(p + 20, true);
+		const uncompressedSize = view.getUint32(p + 24, true);
+		const nameLen = view.getUint16(p + 28, true);
+		const extraLen = view.getUint16(p + 30, true);
+		const commentLen = view.getUint16(p + 32, true);
+		const localOffset = view.getUint32(p + 42, true);
+		if (p + 46 + nameLen + extraLen + commentLen > cd.length) return null;
+		if (flags & 0x01 || compressedSize === 0xffffffff || uncompressedSize === 0xffffffff
+			|| localOffset === 0xffffffff) return null;
+		const name = decodeName(cd.subarray(p + 46, p + 46 + nameLen));
+		p += 46 + nameLen + extraLen + commentLen;
+		if (name.endsWith('/')) continue;
+		out.set(name, { method, compressedSize, uncompressedSize, localOffset });
+	}
+	return out;
+}
+
+/**
+ * The entries of an archive on disk that `want` asks for, each read from where
+ * `directory` (`zipDirectory`) says it lies, and nothing else read: a Map of
+ * name to bytes as `unzip` gives them, inflated within the same allowance --
+ * a `large` entry within its own, as `unzip` allows one -- and checked as it
+ * checks them.
+ *
+ * @param {Blob} blob
+ * @param {Map<string, object>} directory  from `zipDirectory`
+ * @param {{want?: (name: string) => boolean, large?: (name: string) => boolean,
+ *   inflateLimit?: number, entryLimit?: number, largeLimit?: number}} [opts]
+ * @returns {Promise<Map<string, Uint8Array>>}
+ */
+export async function unzipFile(blob, directory, opts = {}) {
+	const want = opts.want ?? (() => true);
+	const budget = new Budget(opts.inflateLimit ?? MAX_ARCHIVE_INFLATED, opts.entryLimit ?? MAX_INFLATED);
+	const largeLimit = opts.largeLimit ?? MAX_LARGE_INFLATED;
+	const out = new Map();
+	for (const [name, e] of directory) {
+		if (!want(name)) continue;
+		const head = new Uint8Array(await blob.slice(e.localOffset, e.localOffset + 30).arrayBuffer());
+		const view = new DataView(head.buffer);
+		if (head.length < 30 || view.getUint32(0, true) !== LFH_SIG) {
+			throw new ZipError(`The local header for '${name}' is damaged`);
+		}
+		const dataStart = e.localOffset + 30 + view.getUint16(26, true) + view.getUint16(28, true);
+		if (dataStart + e.compressedSize > blob.size) {
+			throw new ZipError(
+				`'${name}' claims ${e.compressedSize} bytes from ${dataStart}, which `
+				+ `runs past the end of this ${blob.size}-byte archive.`,
+			);
+		}
+		const raw = new Uint8Array(await blob.slice(dataStart, dataStart + e.compressedSize).arrayBuffer());
+		if (e.method === 0) {
+			out.set(name, raw);
+		} else if (e.method === 8) {
+			out.set(name, opts.large?.(name)
+				? inflateSync(raw, e.uncompressedSize, name,
+					largeAllowanceFor(e.uncompressedSize, e.compressedSize, name, budget.entry, largeLimit))
+				: await inflateEntry(raw, e.uncompressedSize, name, budget));
+		} else {
+			throw new ZipError(
+				`'${name}' uses compression method ${e.method}, which is not supported ` +
+				`(only stored and deflate are).`,
+			);
+		}
+	}
+	return out;
+}
+
 function findEOCD(bytes, view) {
 	// The end-of-central-directory record sits in the last 64KB, after a
 	// variable-length comment.

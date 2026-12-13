@@ -284,6 +284,72 @@ end
     wait(server)
 end
 
+@testset "a results file opened: its run and its sample held as ones made here" begin
+    bio = read(joinpath(EXAMPLES, "biosphere.json"), String)
+    made = K.run(K.from_json(bio))
+    prob = run_probabilistic(K.from_json(bio), 8; seed=4, threads=1)
+    labels = [String(o["label"]) for o in K.outputs(made)][1:20]
+    dir = mktempdir()
+    # The run and the sample beside it in one file, as the page saves them.
+    archive = K._ds_unzip(K.dataset_archive(made; stamp="then", log=["one", "two"]))
+    entries = Pair{String,Vector{UInt8}}[k => archive[k] for k in keys(archive)]
+    append!(entries, K.sample_entries(prob; stamp="then"))
+    file = joinpath(dir, "both.zip")
+    write(file, K._ds_zip(entries))
+    given = Dict(entries)
+    inp = Pipe()
+    Base.link_pipe!(inp; reader_supports_async=true, writer_supports_async=true)
+    outp = Pipe()
+    Base.link_pipe!(outp; reader_supports_async=true, writer_supports_async=true)
+    server = @async K.serve_stdio(; input=inp.out, output=outp.in)
+    ask(d) = (println(inp.in, K.json_text(d; indent=0)); flush(inp.in))
+    ended(id) = while true
+        e = K.parse_json(readline(outp.out))
+        get(e, "id", "") == id && get(e, "event", "") in ("done", "error") && return e
+    end
+    opening(id, model, part; keep=true) = ask(Dict("op" => "job", "id" => id, "kind" => "open", "model" => model,
+                                                   "options" => Dict("part" => part, "keep" => keep, "path" => file),
+                                                   "out" => joinpath(dir, "$id.zip")))
+    # The run: held without its states, with the file's account of it, its series the run's.
+    opening("o1", bio, "run")
+    @test ended("o1")["event"] == "done"
+    light = K._ds_unzip(read(joinpath(dir, "o1.zip")))
+    meta = K.parse_json(String(copy(light["results/meta.json"])))
+    @test !haskey(light, "results/y.f64") && meta["onEngine"] === true && haskey(meta, "page")
+    @test (meta["stamp"], meta["log"]) == ("then", Any["one", "two"])
+    ask(Dict("op" => "series", "id" => "q1", "run" => "o1", "labels" => labels, "out" => joinpath(dir, "q1.f64")))
+    @test ended("q1")["event"] == "done"
+    @test reinterpret(Float64, read(joinpath(dir, "q1.f64"))) == reduce(vcat, K.series_many(made, labels))
+    ask(Dict("op" => "archive", "id" => "q2", "run" => "o1", "out" => joinpath(dir, "q2.zip")))
+    @test ended("q2")["event"] == "done"
+    @test K._ds_unzip(read(joinpath(dir, "q2.zip")))["results/y.f64"] == given["results/y.f64"]
+    # The sample: held without its series, its meta the file's; asked about as the run that made it.
+    opening("o2", bio, "sample")
+    @test ended("o2")["event"] == "done"
+    light = K._ds_unzip(read(joinpath(dir, "o2.zip")))
+    smeta = K.parse_json(String(copy(light["results/sample/meta.json"])))
+    fmeta = K.parse_json(String(copy(given["results/sample/meta.json"])))
+    @test smeta["onEngine"] === true && !haskey(light, "results/sample/series.f64")
+    @test K.json_text(delete!(copy(smeta), "onEngine")) == K.json_text(fmeta)
+    same(a, b) = length(a) == length(b) && reinterpret(UInt64, collect(a)) == reinterpret(UInt64, collect(b))
+    laid_out(bs) = reduce(vcat, [vcat(b["q"]..., b["mean"], b["sd"].sd, Float64.(b["sd"].n), b["med"]["errLo"],
+                                      b["med"]["errHi"], b["med"]["bodyLo"], b["med"]["bodyHi"]) for b in bs])
+    ask(Dict("op" => "bands", "id" => "q3", "run" => "o2", "percentiles" => [0.05, 0.5, 0.95], "mask" => nothing,
+             "out" => joinpath(dir, "q3")))
+    @test ended("q3")["event"] == "done"
+    @test same(reinterpret(Float64, read(joinpath(dir, "q3"))), laid_out(K.bands(prob; percentiles=[0.05, 0.5, 0.95])))
+    ask(Dict("op" => "archive", "id" => "q4", "run" => "o2", "out" => joinpath(dir, "q4.zip")))
+    @test ended("q4")["event"] == "done"
+    @test K._ds_unzip(read(joinpath(dir, "q4.zip")))["results/sample/series.f64"] == given["results/sample/series.f64"]
+    # Refused: a run not of the model, and a file opened only to be held.
+    opening("o3", read(joinpath(EXAMPLES, "four-compartment.json"), String), "run")
+    @test occursin("does not describe this model", ended("o3")["message"])
+    opening("o4", bio, "run"; keep=false)
+    @test occursin("only to be held", ended("o4")["message"])
+    close(inp.in)
+    wait(server)
+end
+
 @testset "the analyses on the Julia engine" begin
     bio = read(joinpath(EXAMPLES, "biosphere.json"), String)
     decay = read(joinpath(EXAMPLES, "exponential-decay.json"), String)

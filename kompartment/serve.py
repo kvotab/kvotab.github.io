@@ -80,6 +80,18 @@ two minutes. Since the engine holds the sample,
 the size a sample may come to is drawn from this machine's memory, which
 `/engine/info` says (`memory`), rather than from what a tab may hold.
 
+A results file opened in the page goes to the engine the page has chosen rather
+than into the tab, where this server says it takes one (`opens` in
+`/engine/info`): the page hands the file over as it lies on disk
+(`/engine/files`, written here to disk as it arrives, never held), and asks the
+engine to open the run in it and then the probabilistic run beside it -- `open`
+jobs, `part` "run" or "sample", the file by the id it was handed over under,
+whose path only this server tells the engine. The engine reads each against its
+build of the page's model, as the page reads one, and holds it as it holds one
+it made, in place of the page's last; the page reads only the model. The file
+is let go of once they are open (`/engine/files/<id>/forget`), when its page
+goes, or when nothing has asked for it for ten minutes.
+
 The engines answer only the page this server served. Every request under
 `/engine/` carries a token the server writes into that page -- but for the
 fetch of a file put together to save, which a download makes without a header
@@ -102,6 +114,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 import zlib
 
 # A few types the stdlib guesses wrongly or not at all on some systems.
@@ -158,6 +171,14 @@ INFLATE_ALLOWANCE = 256 * 1024 * 1024
 
 #: How long a file put together for the page to save waits to be fetched (`/engine/saves/<ticket>`).
 SAVE_KEPT_FOR = 600.0
+
+#: How large a results file a page may hand over for an engine to open (`/engine/files`): what the
+#: page's writer and this one write at most, since an archive past 4 GB needs ZIP64, which neither
+#: writes.
+MOST_FILE_BODY = 4 * 1024 * 1024 * 1024
+
+#: How long a file handed over for an engine to open waits for a job that opens it.
+FILE_KEPT_FOR = 600.0
 
 #: The entries of a run's archive, in the order the page writes them (`datasetEntries`).
 RUN_META = "results/meta.json"
@@ -221,12 +242,14 @@ class Job:
         self.options = options
         self.out = out
         # A run whose engine holds it for its page, its archive without the states
-        # -- or a sample, without its realisations (never a tornado's or a design's).
+        # -- or a sample, without its realisations (never a tornado's or a design's);
+        # either one opened from a file.
         asked = isinstance(options, dict) and options.get("keep") is True
-        self.keep = asked and (kind in ("run", "replay", "re-evaluate") or kind == "probabilistic"
+        self.keep = asked and (kind in ("run", "replay", "re-evaluate", "open") or kind == "probabilistic"
                                and not options.get("tornado") and not options.get("gsa"))
         # Which of the two a page's held run is: its next of the same kind replaces it.
-        self.slot = "sample" if kind == "probabilistic" else "run"
+        self.slot = "sample" if kind == "probabilistic" or kind == "open" and asked and options.get("part") == "sample" \
+            else "run"
         # The engine's process it ran in: a held run lasts as long as that does.
         self.generation = None
         self.state = "queued"
@@ -543,6 +566,8 @@ class Engines:
         self.heard = {}
         # Files put together for a page to save, by ticket: fetched once (`take_save`).
         self.saves = {}
+        # Results files pages handed over for an engine to open (`put_file`), by id.
+        self.files = {}
         self.lock = threading.Lock()
         threading.Thread(target=self._sweep, daemon=True).start()
 
@@ -552,15 +577,29 @@ class Engines:
         # What Save -> Model with results takes from where an engine holds it (`save_request`): a run,
         # and a sample saved with it. A page asks for the sample's series from here only where this says
         # so: a server from before would take a save naming a sample for one without it, and write the
-        # file without the series.
+        # file without the series. And what an engine opens of a results file a page hands over
+        # (`put_file`, `open` jobs): a page hands one over only where this says so.
         return {"default": self.default, "explicit": self.explicit, "held": held, "memory": MEMORY,
-                "saves": ["run", "sample"], "engines": {n: e.info() for n, e in self.engines.items()}}
+                "saves": ["run", "sample"], "opens": ["run", "sample"],
+                "engines": {n: e.info() for n, e in self.engines.items()}}
 
     def submit(self, kind, engine, client, model, options):
         if engine not in self.engines:
             raise ValueError(f"There is no engine called '{engine}' here.")
-        if kind not in ("run", "probabilistic", "replay", "calibrate", "local-sensitivity", "check-run", "re-evaluate"):
+        if kind not in ("run", "probabilistic", "replay", "calibrate", "local-sensitivity", "check-run", "re-evaluate",
+                        "open"):
             raise ValueError(f"'{kind}' is not a kind of job the engines run.")
+        if kind == "open":
+            # The run, or the probabilistic run, in a results file this page handed over: the
+            # engine is told where the file lies, and by this server alone -- a path the page
+            # gives is not taken.
+            if not isinstance(options, dict) or options.get("part") not in ("run", "sample"):
+                raise ValueError("An open job opens a file's run or its probabilistic run: 'part' is "
+                                 "\"run\" or \"sample\".")
+            path = self.file_for(str(options.get("file") or ""), client)
+            if path is None:
+                raise Gone("The file to open is no longer here: open it again.")
+            options = {**{k: v for k, v in options.items() if k != "path"}, "path": path}
         if kind in ("check-run", "re-evaluate"):
             # A check of a run an engine holds for this page, or an edit worked out
             # over its states, made where it is held: one let go of, held for
@@ -681,11 +720,14 @@ class Engines:
         with self.lock:
             gone = [k for k, r in self.kept.items() if mine(r["client"])]
             going = [j for j in self.jobs.values() if mine(j.client) and j.state in ("queued", "running")]
+            files = [k for k, f in self.files.items() if mine(f["client"])]
             self.heard.pop(client, None)
         for k in gone:
             self.let_go(k)
         for j in going:
             self.cancel(j, "gone")
+        for k in files:
+            self.drop_file(k)
         return len(gone), len(going)
 
     def ask(self, run_id, op, **fields):
@@ -719,8 +761,15 @@ class Engines:
                     self.forget(job)
             with self.lock:
                 stale = [k for k, s in self.saves.items() if now - s["made"] > SAVE_KEPT_FOR]
+                # A file handed over that no job opening it waits for, and nothing has asked
+                # for since `FILE_KEPT_FOR` -- one queued behind a long run is still wanted.
+                wanted = {j.options.get("file") for j in jobs
+                          if j.kind == "open" and j.state in ("queued", "running") and isinstance(j.options, dict)}
+                unopened = [k for k, f in self.files.items() if k not in wanted and now - f["seen"] > FILE_KEPT_FOR]
             for k in stale:
                 self.drop_save(k)
+            for k in unopened:
+                self.drop_file(k)
             with self.lock:
                 # A run kept beside lives while its page is heard from, asked about or not.
                 idle = [k for k, r in self.kept.items()
@@ -748,6 +797,53 @@ class Engines:
                 os.remove(s["path"])
             except OSError:
                 pass
+
+    def put_file(self, client, source, length):
+        """A results file a page hands over for an engine to open, `length` bytes of `source`,
+        written to disk as they arrive rather than held -- an assessment's is a gigabyte: the id it
+        is kept under. ValueError where fewer arrive; OSError where the disk will not take it."""
+        fid = secrets.token_hex(16)
+        path = os.path.join(self.folder, f"{fid}.file")
+        left = length
+        try:
+            with open(path, "wb") as f:
+                while left > 0:
+                    chunk = source.read(min(left, 1 << 20))
+                    if not chunk:
+                        raise ValueError(f"the file stopped after {length - left:,} of its {length:,} bytes")
+                    f.write(chunk)
+                    left -= len(chunk)
+        except BaseException:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+            raise
+        with self.lock:
+            self.files[fid] = {"path": path, "client": client, "seen": time.time()}
+        return fid
+
+    def file_for(self, fid, client):
+        """Where the file a page handed over under `fid` lies, if that page did: marked as asked
+        for. None for no such file, or another page's."""
+        with self.lock:
+            f = self.files.get(fid)
+            if f is None or f["client"] != client:
+                return None
+            f["seen"] = time.time()
+            return f["path"]
+
+    def drop_file(self, fid):
+        """A file handed over let go of: whether there was one."""
+        with self.lock:
+            f = self.files.pop(fid, None)
+        if f is None:
+            return False
+        try:
+            os.remove(f["path"])
+        except OSError:
+            pass
+        return True
 
     def close(self):
         for e in self.engines.values():
@@ -937,6 +1033,9 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
             self._refuse(why)
             return
         length = int(self.headers.get("Content-Length") or 0)
+        if path == "/engine/files":
+            self._put_file(length)
+            return
         saving = re.fullmatch(r"/engine/runs/[0-9a-f]+/save", path) is not None
         if length > (MOST_SAVE_BODY if saving else MOST_BODY):
             self._json(413, {"error": "the file to save is larger than this server takes" if saving
@@ -961,6 +1060,11 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
         m = re.fullmatch(r"/engine/saves/([0-9a-f]{32})/forget", path)
         if m:
             ENGINES.drop_save(m.group(1))
+            self._json(200, {"forgotten": m.group(1)})
+            return
+        m = re.fullmatch(r"/engine/files/([0-9a-f]{32})/forget", path)
+        if m:
+            ENGINES.drop_file(m.group(1))
             self._json(200, {"forgotten": m.group(1)})
             return
         m = re.fullmatch(r"/engine/runs/([0-9a-f]+)/save", path)
@@ -1023,6 +1127,35 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
         ENGINES.cancel(job)
         self._json(200, job.status())
 
+
+    def _put_file(self, length):
+        """A results file the page hands over for an engine to open (`?client=` the page), written to
+        disk as it arrives: the id it is kept under. A file refused is not read, and the connection
+        is not used again, since what is left of it is the file."""
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        client = (query.get("client") or [""])[0]
+        why = None
+        if not re.fullmatch(r"[0-9A-Za-z_-]+", client):
+            code, why = 400, "say which page hands the file over (?client=)"
+        elif length <= 0:
+            code, why = 400, "there is no file in the request"
+        elif length > MOST_FILE_BODY:
+            code, why = 413, "the file is larger than this server takes: an archive past 4 GB is not one the page writes"
+        if why:
+            self.close_connection = True
+            self._json(code, {"error": why})
+            return
+        try:
+            fid = ENGINES.put_file(client, self.rfile, length)
+        except ValueError as e:
+            self.close_connection = True
+            self._json(400, {"error": str(e)})
+            return
+        except OSError as e:
+            self.close_connection = True
+            self._json(507, {"error": f"this machine could not keep the file for the engine: {e}"})
+            return
+        self._json(200, {"file": fid, "size": length})
 
     def _save_run(self, run_id, body):
         """Save -> Model with results of a run an engine holds, put together here: the page's model,

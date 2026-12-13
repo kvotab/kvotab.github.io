@@ -103,6 +103,7 @@ import { checkOnEngine } from '../sim/enginecheck.js';
 import { findBlock } from '../domain/blocks.js';
 import {
 	describeDataset, describeSampleMeta, sampleBytes, datasetBuffers, failedText, MOST_SAMPLE_BYTES, readDataset,
+	readHere, META as DATASET_META,
 } from '../io/dataset.js';
 import { blocksOf, indicesFor } from './endpoints.js';
 import {
@@ -3593,6 +3594,9 @@ const LOADING_STAGE = {
 	'engine-writing': '{engine} is writing the results…',
 	'engine-receiving': 'Fetching the results from {engine}…',
 	'engine-reading': 'Reading the results from {engine}…',
+	// A results file opened on an engine (see `engineDirectory`).
+	'engine-handing': 'Handing the file to {engine}…',
+	'engine-opening': 'Opening the run on {engine}…',
 };
 
 function setLoadingStage(stage, detail) {
@@ -13667,11 +13671,15 @@ async function chooseImport(file) {
 			});
 		} else {
 			// A model file, in whichever of its forms -- and an archive may
-			// carry a run beside it.
+			// carry a run beside it, read here only as far as the engine
+			// chosen beside Run leaves it to be (`engineDirectory`).
 			let read;
 			try {
 				await showOpening('read', file.name);
-				read = await readModelFile(file, { onStage: (stage) => showOpening(stage, file.name) });
+				read = await readModelFile(file, {
+					onStage: (stage) => showOpening(stage, file.name),
+					directory: await engineDirectory(file).catch(() => null),
+				});
 			} finally {
 				endOpening();
 			}
@@ -15247,7 +15255,10 @@ function pickFile(then, accept = OPEN_ACCEPT) {
  *
  * The half of `openModelFile` that turns bytes into a model, so that importing
  * blocks out of a file accepts exactly what opening one does -- including the
- * .eco and .eas archives, which are the files this is actually for.
+ * .eco and .eas archives, which are the files this is actually for. With
+ * `directory` (`engineDirectory`), a results file whose run goes to an engine:
+ * read but for the run, and its dataset what the file says of it
+ * (`readDatasetAccount`), with the file.
  *
  * @returns {Promise<{project: object, report: object|null}>}
  */
@@ -15268,7 +15279,48 @@ function dataEntryOf(project, entries) {
 	return name ? { name, bytes: entries.get(name) } : null;
 }
 
-export async function readModelFile(file, { onStage = null } = {}) {
+/**
+ * The directory of a results file whose run goes to the engine chosen beside
+ * Run rather than into this tab -- that engine opens it where the file lies,
+ * where serve.py says it does (`opens` in /engine/info) -- read from the end of
+ * the file, so that only the model and what says what the run is are read
+ * here. On an assessment the run is a gigabyte, all of which was read here.
+ * Null for any other file, or with no such engine.
+ */
+async function engineDirectory(file) {
+	if (!engineFor() || !engines.info?.opens?.includes('run')) return null;
+	const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+	if (!(head[0] === 0x50 && head[1] === 0x4b && head[2] === 0x03 && head[3] === 0x04)) return null;
+	const { zipDirectory } = await import('../io/zip.js');
+	const directory = await zipDirectory(file);
+	return directory?.has(DATASET_META) ? directory : null;
+}
+
+/**
+ * A results file handed to serve.py for the engine chosen beside Run to open
+ * (`engineDirectory`), begun as soon as the file is known to be one, so that
+ * it travels while the model in it is read and set up -- on an assessment a
+ * gigabyte, two seconds of the open: the id serve.py keeps it under, or null
+ * where it took none, and the worker hands it over itself.
+ */
+function handOver(file) {
+	const engine = engineFor();
+	if (!engine) return Promise.resolve(null);
+	return fetch(`/engine/files?client=${encodeURIComponent(engine.client)}`, {
+		method: 'POST', headers: { 'X-Kompartment-Token': engine.token, 'Content-Type': 'application/zip' }, body: file,
+	}).then(async (res) => (res.ok ? (await res.json()).file ?? null : null)).catch(() => null);
+}
+
+/** A file handed over and then not opened on an engine, let go of there. */
+function letGoOfHanded(handing) {
+	handing?.then((id) => {
+		if (!id || !engines.token) return;
+		fetch(`/engine/files/${id}/forget`, { method: 'POST', headers: { 'X-Kompartment-Token': engines.token } })
+			.catch(() => {});
+	});
+}
+
+export async function readModelFile(file, { onStage = null, directory = null } = {}) {
 	const lower = file.name.toLowerCase();
 	// The name goes in because the file knows things the model does not: every
 	// Ecolego project in the corpus calls itself `model`, and the file's own
@@ -15290,10 +15342,17 @@ export async function readModelFile(file, { onStage = null } = {}) {
 	const isGz = head[0] === 0x1f && head[1] === 0x8b;
 
 	if (isZip) {
-		const { unzip, entryText } = await import('../io/zip.js');
+		const { unzip, unzipFile, entryText } = await import('../io/zip.js');
 		// A data file in the archive is numbers, as a run's results are, and
 		// may be large: outside the allowance a model's text is held to.
-		const entries = await unzip(await file.arrayBuffer(), { large: (n) => HDF5_FILE.test(n) });
+		const large = (n) => HDF5_FILE.test(n);
+		// A results file whose run goes to an engine (`directory`, from
+		// `engineDirectory`): the model and what says what the run is, read
+		// from where they lie in the file -- not the run, which the engine
+		// reads there.
+		const entries = directory
+			? await unzipFile(file, directory, { want: readHere, large })
+			: await unzip(await file.arrayBuffer(), { large });
 		// An Ecolego project is a ZIP too, and it is the one with a model.xml
 		// in it -- so an archive is asked what it holds rather than what it is
 		// called. `.eco` above is the fast path, not the only one.
@@ -15317,10 +15376,13 @@ export async function readModelFile(file, { onStage = null } = {}) {
 		// The model's data file, where it keeps its lists in one and the archive
 		// carries it, as Save writes one.
 		const dataEntry = dataEntryOf(project, entries);
-		const { isDataset, readDataset } = await import('../io/dataset.js');
+		const { isDataset, readDataset, readDatasetAccount } = await import('../io/dataset.js');
 		if (!isDataset(entries)) return { project, report: null, dataEntry };
 		try {
-			return { project, report: null, dataset: readDataset(entries), dataEntry };
+			return {
+				project, report: null, dataEntry,
+				dataset: directory ? readDatasetAccount(entries, file) : readDataset(entries),
+			};
 		} catch (e) {
 			// The model is the thing somebody opened. A run that will not read
 			// is reported and dropped, not allowed to take the file with it.
@@ -15513,18 +15575,26 @@ const HUGE_EXPORT = 512 * 1024 * 1024;
  *   opening it does not read it all again
  */
 async function openModelFile(file, { read = null, dataGiven = null } = {}) {
-	if (file.size > LARGE_FILE) {
-		const mb = Math.round(file.size / 1048576);
+	// A results file whose run goes to the engine chosen beside Run: what is
+	// read here is its model, and only that may be too large for the tab.
+	const directory = read ? null : await engineDirectory(file).catch(() => null);
+	const here = read?.dataset?.file ? 0 : directory
+		? [...directory].reduce((n, [name, e]) => n + (readHere(name) ? e.uncompressedSize : 0), 0)
+		: file.size;
+	if (here > LARGE_FILE) {
+		const mb = Math.round(here / 1048576);
 		const go = window.confirm(
-			`${file.name} is ${mb} MB. Reading it will take a while and may run this `
-			+ 'tab out of memory. Open it anyway?',
+			`${directory ? `The model in ${file.name}` : file.name} is ${mb} MB. Reading it will take a `
+			+ 'while and may run this tab out of memory. Open it anyway?',
 		);
 		if (!go) { flash(`Did not open ${file.name}.`, 'info'); return; }
 	}
+	// Its run handed to that engine now, to travel while the model is read.
+	let handing = directory || read?.dataset?.file ? handOver(file) : null;
 	try {
 		if (!read) await showOpening('read', file.name);
 		const { project, report, dataset, datasetProblem, stored, dataEntry } = read
-			?? await readModelFile(file, { onStage: (stage) => showOpening(stage, file.name) });
+			?? await readModelFile(file, { onStage: (stage) => showOpening(stage, file.name), directory });
 		// Its lists of values, where it keeps them in a data file: given beside
 		// it, in the same archive, already held, or asked for.
 		const dataFile = await dataFileForOpen(project, file.name, { given: dataGiven, entry: dataEntry });
@@ -15539,11 +15609,15 @@ async function openModelFile(file, { read = null, dataGiven = null } = {}) {
 			flash(`${file.name} carries a saved run that could not be read: `
 				+ `${datasetProblem} The model opened without it.`, 'warn');
 		} else if (dataset) {
-			openDataset(dataset, file.name);
+			const handed = handing && dataset.file ? await handing : null;
+			if (handed) handing = null;
+			openDataset(dataset, file.name, handed);
 		}
 	} catch (e) {
 		showError({ name: e.name ?? 'Open', message: e.message });
 	} finally {
+		// Handed over, and not passed on to be opened: let go of.
+		letGoOfHanded(handing);
 		endOpening();
 	}
 }
@@ -15615,10 +15689,12 @@ function endOpening() {
  * a series nobody has looked at yet is worked out when they do.
  *
  * `setModel` has just cleared the results and moved the revision, so the run id
- * is taken here, after it.
+ * is taken here, after it. `handed` is the id serve.py keeps a run still in its
+ * file under, where the page handed the file over already (`handOver`).
  */
-function openDataset(data, fileName) {
+function openDataset(data, fileName, handed = null) {
 	if (!workerAvailable()) {
+		letGoOfHanded(Promise.resolve(handed));
 		flash(`${fileName} carries a saved run, which needs the simulation worker `
 			+ 'this browser is not using. The model opened without it.', 'warn');
 		return;
@@ -15651,10 +15727,19 @@ function openDataset(data, fileName) {
 	// read into arrays of their own for this, and an assessment's states are
 	// more than a browser will copy into one message. One it will not send
 	// all the same is said, and the model stays open without its run.
+	// A run still in its file (`engineDirectory`) goes as the file, which a
+	// message carries without its bytes: the engine chosen opens the run and the
+	// sample beside it, handed the file by the page already or by the worker --
+	// or the worker reads them itself, where that engine cannot.
+	const engine = data.file ? engineFor() : null;
+	if (!engine) letGoOfHanded(Promise.resolve(handed));
 	try {
-		ensureWorker().postMessage({
+		ensureWorker().postMessage(data.file ? {
+			type: 'open-file', id: state.runId, project: engineRaw(), file: data.file, engine,
+			sample: !!data.sample, handed: engine ? handed : null,
+		} : {
 			type: 'open-dataset', id: state.runId, project: engineRaw(), data,
-		}, datasetBuffers(data));
+		}, data.file ? [] : datasetBuffers(data));
 	} catch (e) {
 		setRunning(false);
 		flash(`${fileName} carries a saved run that could not be opened: ${e.message ?? e} `

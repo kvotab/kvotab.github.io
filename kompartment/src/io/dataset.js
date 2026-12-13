@@ -110,6 +110,15 @@
  * in the sample's meta. The worker holds the rest of it -- the times, the draws,
  * which realisations ran -- and asks the engine for the realisations as it
  * needs them (../worker/engine-sample.js).
+ *
+ * ## And a file an engine opens
+ *
+ * A results file opened while such an engine is chosen is read here only as
+ * far as `readHere` says -- the model, and what says what the run is -- and the
+ * engine opens the run, and the sample beside it, where the file lies: it
+ * reads them as `readDataset` and `restoreResults` read them, against its build
+ * of the model, and sends them back as a run and a sample it holds
+ * (`readDatasetAccount`, and `openOnEngine` in ../worker/sim-worker.js).
  */
 
 /** Bumped only for a change that an older reader could not make sense of. */
@@ -570,20 +579,9 @@ function ownFloats(bytes, Kind = Float64Array) {
  */
 export function readSample(entries) {
 	if (!(entries instanceof Map) || !entries.has(SAMPLE_META)) return null;
-	const meta = JSON.parse(new TextDecoder().decode(entries.get(SAMPLE_META)));
-	if (meta.format > SAMPLE_FORMAT) {
-		throw new Error(`the probabilistic run was written by a newer version of this editor `
-			+ `(format ${meta.format}; this one reads ${SAMPLE_FORMAT})`);
-	}
-	const n = Math.round(Number(meta.iterations));
-	const times = Math.round(Number(meta.times));
-	const outputs = Array.isArray(meta.outputs) ? meta.outputs : [];
-	const flat = Array.isArray(meta.flat) ? meta.flat : [];
+	const meta = sampleMetaOf(entries);
+	const { iterations: n, times, precision, kept } = meta;
 	const plan = Array.isArray(meta.plan) ? meta.plan : [];
-	if (!(n >= 1) || !(times >= 1) || flat.length !== outputs.length) {
-		throw new Error('the probabilistic run does not say what it holds');
-	}
-	const precision = meta.precision === 'float32' ? 'float32' : 'double';
 	const Held = precision === 'float32' ? Float32Array : Float64Array;
 	const named = sampleSeries(precision);
 	// An engine holding the sample sends it without its series.
@@ -595,7 +593,6 @@ export function readSample(entries) {
 	const series = onEngine ? null : ownFloats(entries.get(named), Held);
 	const draws = ownFloats(entries.get(SAMPLE_DRAWS));
 	const ran = Uint8Array.from(entries.get(SAMPLE_RAN));
-	const kept = flat.filter((f) => !f).length;
 	const sizes = [
 		[t.length, times, 'times'],
 		...(series ? [[series.length, kept * n * times, 'numbers in its series']] : []),
@@ -608,7 +605,67 @@ export function readSample(entries) {
 				+ `${want.toLocaleString()}; the archive is damaged`);
 		}
 	}
-	return { meta: { ...meta, iterations: n, times, precision, kept }, t, series, draws, ran };
+	return { meta, t, series, draws, ran };
+}
+
+/**
+ * A sample's meta, as `readSample` reads it: refused from a newer version, or
+ * where it does not say what it holds; its counts whole numbers, its precision
+ * and how many series it keeps said.
+ */
+function sampleMetaOf(entries) {
+	const meta = JSON.parse(new TextDecoder().decode(entries.get(SAMPLE_META)));
+	if (meta.format > SAMPLE_FORMAT) {
+		throw new Error(`the probabilistic run was written by a newer version of this editor `
+			+ `(format ${meta.format}; this one reads ${SAMPLE_FORMAT})`);
+	}
+	const n = Math.round(Number(meta.iterations));
+	const times = Math.round(Number(meta.times));
+	const outputs = Array.isArray(meta.outputs) ? meta.outputs : [];
+	const flat = Array.isArray(meta.flat) ? meta.flat : [];
+	if (!(n >= 1) || !(times >= 1) || flat.length !== outputs.length) {
+		throw new Error('the probabilistic run does not say what it holds');
+	}
+	const precision = meta.precision === 'float32' ? 'float32' : 'double';
+	return { ...meta, iterations: n, times, precision, kept: flat.filter((f) => !f).length };
+}
+
+/**
+ * Whether opening a results file whose run an engine opens reads `name` here:
+ * the model and all beside it, and of the run only what says what it is --
+ * its meta, and its probabilistic run's -- never its numbers, which the engine
+ * reads where the file lies.
+ */
+export function readHere(name) {
+	return !name.startsWith(DIR) || name === META || name === SAMPLE_META;
+}
+
+/**
+ * What a results file says of the run in it, read without the run
+ * (`readHere`): what `readDataset` gives but the numbers, for a file whose run
+ * an engine opens where it lies (`file`). A probabilistic run whose meta will
+ * not read is `sampleProblem`, as one that will not read is there.
+ *
+ * @param {Map<string, Uint8Array>} entries  from `unzipFile`
+ * @param {Blob} file
+ * @returns {{meta: object, file: Blob, sample: {meta: object}|null, sampleProblem: string|null}|null}
+ */
+export function readDatasetAccount(entries, file) {
+	if (!isDataset(entries)) return null;
+	const meta = JSON.parse(new TextDecoder().decode(entries.get(META)));
+	if (meta.format > FORMAT) {
+		throw new Error(`These results were written by a newer version of this `
+			+ `editor (format ${meta.format}; this one reads ${FORMAT}). The model `
+			+ 'in the file opens either way.');
+	}
+	let sample = null;
+	let sampleProblem = null;
+	try {
+		sample = entries.has(SAMPLE_META) ? { meta: sampleMetaOf(entries) } : null;
+	} catch (e) {
+		sampleProblem = e.message ?? String(e);
+	}
+	return { meta, file, sample, sampleProblem };
 }
 
 /** The buffers of a sample read by `readSample`, to hand over rather than copy. */

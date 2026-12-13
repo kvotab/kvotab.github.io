@@ -389,6 +389,36 @@ int main() {
         CHECK(name_of(out_buffer.until_ended("q3")) == "done");
         CHECK(fs::exists(later) && fs::file_size(later) > fs::file_size(kept));
 
+        // That file opened again, as a page hands one over: held without its states, with the
+        // file's account of the run -- when it was made, its log -- and its series the run's, to
+        // the bit. Opened only to be held.
+        {
+            const std::string opened = (scratch / "opened.zip").string();
+            in_buffer.put(json_text(Json::object({{"op", Json("job")}, {"id", Json("o1")}, {"kind", Json("open")}, {"model", parse_json(model_text)},
+                                                  {"out", Json(opened)},
+                                                  {"options", Json::object({{"part", Json("run")}, {"keep", Json(true)}, {"path", Json(later)}})}}),
+                                    0));
+            const auto events = out_buffer.until_ended("o1");
+            CHECK_MSG(name_of(events) == "done", "a file opened ends done: " + name_of(events) + " " + message_of(events));
+            const std::string light = fs::exists(opened) ? check::read_file(opened) : "";
+            const Json file_meta = parse_json(zip_entry(check::read_file(later), "results/meta.json"));
+            const Json meta = light.empty() ? Json::object() : parse_json(zip_entry(light, "results/meta.json"));
+            CHECK(meta.get("onEngine") == Json(true) && zip_entry(light, "results/y.f64").empty());
+            CHECK(meta.get("stamp") == file_meta.get("stamp") && meta.get("log") == file_meta.get("log"));
+            const std::string again = (scratch / "series-again.bin").string();
+            in_buffer.put(json_text(Json::object({{"op", Json("series")}, {"id", Json("q5")}, {"run", Json("o1")}, {"labels", labels}, {"out", Json(again)}}), 0));
+            CHECK(name_of(out_buffer.until_ended("q5")) == "done");
+            CHECK_MSG(fs::exists(again) && check::read_file(again) == data, "the series of the file opened are the run's, to the bit");
+            in_buffer.put(json_text(Json::object({{"op", Json("job")}, {"id", Json("o2")}, {"kind", Json("open")}, {"model", parse_json(model_text)},
+                                                  {"out", Json(opened)},
+                                                  {"options", Json::object({{"part", Json("run")}, {"path", Json(later)}})}}),
+                                    0));
+            const auto refused_open = out_buffer.until_ended("o2");
+            CHECK_MSG(name_of(refused_open) == "ArgumentError" &&
+                          message_of(refused_open) == "A file is opened here only to be held for the page: ask with \"keep\": true.",
+                      "a file opened only to be held: " + message_of(refused_open));
+        }
+
         // A question a run of one realisation has no answer to.
         in_buffer.put(json_text(Json::object({{"op", Json("bands")}, {"id", Json("q4")}, {"run", Json("b")}, {"out", Json(series)}}), 0));
         CHECK(message_of(out_buffer.until_ended("q4")) == "That run is not a probabilistic run: it has no realisations to ask about.");

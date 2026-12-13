@@ -64,7 +64,7 @@ from .zipread import unzip as _read_zip
 __all__ = ['FORMAT', 'DIR', 'META', 'DatasetError', 'layout_signature', 'dataset_entries', 'is_dataset',
            'read_dataset', 'rows_of', 'restore_results', 'describe_dataset', 'unzip', 'dataset_archive',
            'write_dataset', 'read_archive', 'load_results', 'SAMPLE_DIR', 'SAMPLE_FORMAT', 'sample_entries',
-           'sample_archive', 'write_sample_archive']
+           'sample_archive', 'write_sample_archive', 'read_sample', 'sample_results', 'load_sample']
 
 #: Bumped only for a change that an older reader could not make sense of.
 FORMAT = 1
@@ -884,3 +884,125 @@ def load_results(source: Any, *, project: Any = None) -> Any:
     results.timing = {**(timing if isinstance(timing, Mapping) else {}),
                       'buildMs': (time.perf_counter() - started) * 1000, 'opened': True}
     return results
+
+
+# --- a probabilistic run, read back --------------------------------------------------------
+
+def _js_round(v: Any) -> float:
+    """``Math.round(Number(v))``: halves up, NaN for what is no number."""
+    x = js_to_number(v) if v is not None else math.nan
+    return math.floor(x + 0.5) if math.isfinite(x) else x
+
+
+def _u8(v: Any) -> int:
+    """A value as ``Uint8Array.from`` holds it."""
+    x = js_to_number(v)
+    return int(x) % 256 if math.isfinite(x) else 0
+
+
+def read_sample(entries: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """The probabilistic run out of an archive, or ``None`` when it carries none
+    (``readSample``): ``{'meta', 't', 'series', 'draws', 'ran'}`` -- the parsed
+    meta, its counts whole numbers, its precision and how many series it keeps
+    said; the times; every kept series end to end, a realisation's times
+    together, in the precision they were held in (``None`` where an engine holds
+    them, ``onEngine``); each input's draws end to end; and 1 for a realisation
+    that integrated. Each array is its own, not a view into the archive.
+
+    Raises :class:`DatasetError` for a sample from a newer version, one that
+    does not say what it holds, one without an entry it needs and one whose
+    arrays are not the lengths it says.
+    """
+    if not isinstance(entries, Mapping) or _SAMPLE_META not in entries:
+        return None
+    meta = _json_parse(_decode(entries[_SAMPLE_META]))
+    info: Mapping[str, Any] = meta if isinstance(meta, Mapping) else {}
+    fmt = info.get('format')
+    if fmt is not None and js_to_number(fmt) > SAMPLE_FORMAT:
+        raise DatasetError(f'the probabilistic run was written by a newer version of this editor '
+                           f'(format {js_string(fmt)}; this one reads {SAMPLE_FORMAT})')
+    n = _js_round(info.get('iterations'))
+    times = _js_round(info.get('times'))
+    outputs = info.get('outputs') if isinstance(info.get('outputs'), list) else []
+    flat = info.get('flat') if isinstance(info.get('flat'), list) else []
+    plan = info.get('plan') if isinstance(info.get('plan'), list) else []
+    if not n >= 1 or not times >= 1 or len(flat) != len(outputs):
+        raise DatasetError('the probabilistic run does not say what it holds')
+    n, times = int(n), int(times)
+    precision = 'float32' if info.get('precision') == 'float32' else 'double'
+    named = f"{SAMPLE_DIR}series.{'f32' if precision == 'float32' else 'f64'}"
+    # An engine holding the sample sends it without its series.
+    on_engine = info.get('onEngine') is True
+    for name in (_SAMPLE_T, *(() if on_engine else (named,)), _SAMPLE_DRAWS, _SAMPLE_RAN):
+        if name not in entries:
+            raise DatasetError(f'the probabilistic run has no {name[len(SAMPLE_DIR):]}')
+    t = _read_floats(entries[_SAMPLE_T]).copy()
+    series = None if on_engine else _read_floats(entries[named], '<f4' if precision == 'float32' else '<f8').copy()
+    draws = _read_floats(entries[_SAMPLE_DRAWS]).copy()
+    ran = np.frombuffer(bytes(entries[_SAMPLE_RAN]), dtype=np.uint8).copy()
+    kept = sum(1 for f in flat if not _truthy(f))
+    sizes = [(t.size, times, 'times'),
+             *([(series.size, kept * n * times, 'numbers in its series')] if series is not None else []),
+             (draws.size, len(plan) * n, 'draws'), (ran.size, n, 'realisations')]
+    for got, want, what in sizes:
+        if got != want:
+            raise DatasetError(f'the probabilistic run has {_locale(got)} {what} where it says {_locale(want)}; '
+                               'the archive is damaged')
+    return {'meta': {**info, 'iterations': n, 'times': times, 'precision': precision, 'kept': kept},
+            't': t, 'series': series, 'draws': draws, 'ran': ran}
+
+
+def sample_results(sample: Mapping[str, Any]) -> Any:
+    """A sample :func:`read_sample` read, as the
+    :class:`kompartment.engine.probabilistic.ProbabilisticResults` the run handed
+    back (``sampleResult``): each kept series a (realisations, times) view into
+    the one array it came in, in the precision it was held in -- ``None`` where an
+    engine holds the sample -- and each varied parameter put back from its draws,
+    one value a realisation and NaN where a realisation failed, as the run put
+    it there (:func:`kompartment.engine.analysis.with_inputs`)."""
+    from ..engine.probabilistic import ProbabilisticResults, slot_name
+    meta = sample['meta']
+    n, times = meta['iterations'], meta['times']
+    each = n * times
+    flat = np.array([_u8(f) for f in meta['flat']], dtype=np.uint8)
+    drawn_from = np.array([_to_int32(js_to_number(x)) for x in (meta.get('drawnFrom') or [])], dtype=np.int64)
+    plan = list(meta.get('plan') or [])
+    draws, ran, series = sample['draws'], sample['ran'], sample['series']
+    samples = [draws[k * n:(k + 1) * n] for k in range(len(plan))]
+    failed = bool(np.any(ran == 0))
+    values: List[Any] = []
+    j = 0
+    for k in range(len(meta['outputs'])):
+        if not flat[k]:
+            values.append(None if series is None else series[j * each:(j + 1) * each].reshape(n, times))
+            j += 1
+            continue
+        frm = int(drawn_from[k]) if k < drawn_from.size else -1
+        drawn = samples[frm].astype(np.float64) if 0 <= frm < len(samples) else np.full(n, np.nan)
+        if failed:
+            drawn[ran == 0] = np.nan
+        values.append(drawn.reshape(-1, 1))
+    stats = meta.get('stats')
+    result = ProbabilisticResults({
+        't': sample['t'], 'outputs': list(meta['outputs']), 'values': values, 'samples': samples, 'plan': plan,
+        'names': [slot_name(e) for e in plan], 'ran': ran, 'iterations': n, 'from': 0, 'to': n,
+        'precision': meta['precision'], 'stats': dict(stats) if isinstance(stats, Mapping) else {}, 'inputs': [],
+    })
+    # The varied parameters are among the series already, so `with_inputs` adds nothing.
+    result.flat = flat
+    result.drawn_from = drawn_from
+    return result
+
+
+def load_sample(source: Any) -> Any:
+    """The probabilistic run a model archive carries beside its run, as the
+    :class:`kompartment.engine.probabilistic.ProbabilisticResults` it was
+    (:func:`sample_results`). ``source`` is the archive's bytes or its path.
+    Raises :class:`DatasetError` when the archive carries none, or one that will
+    not read."""
+    sample = read_sample(unzip(_source_bytes(source)))
+    if sample is None:
+        raise DatasetError('This archive carries no probabilistic run.')
+    if sample['series'] is None:
+        raise DatasetError('This probabilistic run was written without its series, by an engine that holds them.')
+    return sample_results(sample)

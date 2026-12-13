@@ -383,12 +383,61 @@ if (held) {
 	got = await send({ type: 'run', id: 13, project: bio });
 	const runParts = (await send({ type: 'dataset', id: 13, project: bio, inner: 'model.json' }))
 		.find((m) => m.type === 'dataset').parts;
-	const data = D.readDataset(await unzip(await zip([
+	const fileBytes = await zip([
 		{ name: 'model.json', bytes: new TextEncoder().encode(JSON.stringify(bio)) }, ...runParts, ...saved.parts,
-	])));
+	]);
+	const data = D.readDataset(await unzip(fileBytes));
 	got = await send({ type: 'open-dataset', id: 14, project: bio, data });
 	const opened = got.find((m) => m.type === 'probabilistic-done');
 	const here = await questions(14);
+	got = await send({ type: 'columns', id: 14, indices });
+	const openedCols = got.find((m) => m.type === 'columns')?.columns ?? [];
+	// The same file opened on the engine: handed over as it lies, its run and its sample opened there and held as
+	// the engine holds what it made -- nothing of either brought here -- and all asked of them what the file opened
+	// here answers. A file whose run is not of the model the page opened is refused there as here; and with no
+	// engine chosen, the worker reads the file itself.
+	const file = new Blob([fileBytes]);
+	got = await send({ type: 'open-file', id: 15, project: bio, file, engine, sample: true });
+	const fileStages = got.filter((m) => m.type === 'loading').map((m) => m.stage);
+	const fileDone = got.find((m) => m.type === 'done');
+	const fileSample = got.find((m) => m.type === 'probabilistic-done');
+	const fileBrought = got.some((m) => m.type === 'materialized');
+	const fileError = got.find((m) => m.type === 'error' || m.type === 'sample-refused');
+	const fileThere = await questions(15);
+	got = await send({ type: 'columns', id: 15, indices });
+	const fileCols = got.find((m) => m.type === 'columns')?.columns ?? [];
+	// Handed over by the page already, as it read the model: opened without handing it over again.
+	const pageHanded = await realFetch(new URL(`/engine/files?client=${encodeURIComponent(engine.client)}`, base), {
+		method: 'POST', headers: { 'X-Kompartment-Token': token }, body: file,
+	});
+	const handedId = pageHanded.ok ? (await pageHanded.json()).file : null;
+	got = await send({ type: 'open-file', id: 18, project: bio, file, engine, sample: false, handed: handedId });
+	const handedStages = got.filter((m) => m.type === 'loading').map((m) => m.stage);
+	const handedDone = got.find((m) => m.type === 'done');
+	got = await send({ type: 'columns', id: 18, indices });
+	const handedCols = got.find((m) => m.type === 'columns')?.columns ?? [];
+	got = await send({ type: 'open-file', id: 16, project: model('four-compartment'), file, engine, sample: false });
+	const refusedFile = got.find((m) => m.type === 'error');
+	got = await send({ type: 'open-file', id: 17, project: bio, file, engine: null, sample: true });
+	const readHereDone = got.find((m) => m.type === 'done');
+	const readHereSample = got.find((m) => m.type === 'probabilistic-done');
+	got = await send({ type: 'columns', id: 17, indices });
+	const readHereCols = got.find((m) => m.type === 'columns')?.columns ?? [];
+	const sameColumns = (a, b) => a.length === b.length && a.length > 0 && a.every((c, i) => sameSeries(c, b[i]));
+	out.openFile = {
+		error: fileError?.message ?? null,
+		handed: fileStages.includes('engine-handing') && fileStages.includes('engine-sending'),
+		held: !!fileDone?.opened && typeof fileDone.payload.engineRun === 'string' && fileDone.payload.timing?.opened === true,
+		brought: fileBrought,
+		columns: sameColumns(fileCols, openedCols),
+		sample: !!fileSample?.opened && sameDeep({ ...fileSample.payload, engine: undefined }, { ...opened.payload, engine: undefined }),
+		questions: Object.keys(here).filter((k) => !fileThere[k] || fileThere[k].gone || fileThere[k].type === 'error'
+			|| !sameDeep(fileThere[k], here[k])),
+		refused: refusedFile?.message ?? null,
+		here: !!readHereDone && !readHereDone.payload.engineRun && !!readHereSample && sameColumns(readHereCols, openedCols),
+		handedFirst: typeof handedId === 'string' && !handedStages.includes('engine-handing')
+			&& typeof handedDone?.payload.engineRun === 'string' && sameColumns(handedCols, openedCols),
+	};
 	const differ = Object.keys(there).filter((k) => !there[k] || there[k].gone || there[k].type === 'error'
 		|| !sameDeep(there[k], here[k]));
 	out.sample = {

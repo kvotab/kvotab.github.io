@@ -16,6 +16,7 @@
 #include "engine/transport.hpp"
 #include "engine/unitcheck.hpp"
 #include "engine/userfunctions.hpp"
+#include "io/zipread.hpp"
 #include "lang/ast.hpp"
 #include "lang/functions.hpp"
 #include "solvers/matrix.hpp"
@@ -74,6 +75,9 @@ ErrorInfo error_info(const std::exception_ptr& e) {
         return plain("FarfError", x.what());
     } catch (const ProfileError& x) {
         return plain("ProfileError", x.what());
+    } catch (const DatasetError& x) {
+        // A results file that will not open, as the other engines say it.
+        return plain("DatasetError", x.what());
     } catch (const lp::LaplacePathError& x) {
         return plain("LaplacePathError", x.what());
     } catch (const lp::JlInexactError& x) {
