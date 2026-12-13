@@ -257,7 +257,7 @@ std::vector<std::string> run_log_lines(Results& res, const RunLogOptions& option
         out.push_back("  not split (" + js_text(split.get("mode")) + "): " + js_text(split.get("why")));
     }
     out.push_back("  output points: " + std::to_string(res.t.size()));
-    out.push_back("  series: " + std::to_string(res.outputs().size()));
+    out.push_back("  series: " + std::to_string(res.output_count()));
     out.push_back("  compile: " + js_to_fixed(number_or(res.timing.get("build_ms"), 0.0), 1) + " ms, solve: " +
                   js_to_fixed(number_or(res.timing.get("solve_ms"), 0.0), 0) + " ms");
     const std::vector<Json> held = res.held_at_zero();

@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <set>
+#include <unordered_set>
 
 #include "engine/derived.hpp"
 #include "engine/farfield.hpp"
@@ -657,25 +658,48 @@ void describe_entry(std::vector<Json>& out, const System& sys, const Entry& entr
     }
 }
 
-std::vector<Json> outputs_of(System& sys, const Project& project) {
+void each_output(System& sys, const Project& project, const std::function<void(Json&)>& take) {
     std::unordered_map<std::string, std::string> units = material_units(sys);
+    // What the derived values ask after, noted as the series they ask after go by: the unit of
+    // each, the last listed under its label -- not every series kept for it.
+    const std::unordered_set<std::string> wanted =
+        project.derived.arr().empty() ? std::unordered_set<std::string>{} : derived_names(project);
+    std::unordered_map<std::string, Json> named;
+    auto hand = [&](Json& d) {
+        if (!wanted.empty()) {
+            const std::string& label = d.get("label").as_string();
+            if (wanted.count(label)) named[label] = d.get("unit");
+        }
+        take(d);
+    };
+    // A block's series a block at a time: the most of them is a few thousand.
     std::vector<Json> out;
+    auto flush = [&] {
+        for (Json& d : out) hand(d);
+        out.clear();
+    };
     const Builder& b = *sys.builder;
     for (const auto& s : b.states) {
         if (s->kind == "compartment") {
             if (!s->hidden) describe_entry(out, sys, *s, "compartment", "y", units);
+            flush();
             continue;
         }
         if (s->kind == "farfield")
-            for (Json& d : farfield_outputs(sys, *s)) out.push_back(std::move(d));
+            for (Json& d : farfield_outputs(sys, *s)) hand(d);
         if (s->kind == "waste_package") describe_entry(out, sys, *s, "waste_inventory", "y", units);
         if (s->kind == "event") describe_entry(out, sys, *s, "event", "y", units);
+        flush();
     }
     for (const auto& a : b.algebraic) {
         if (a->kind == "inflow" || a->hidden) continue;
         describe_entry(out, sys, *a, a->kind, "X", units);
+        flush();
     }
-    for (const auto& p : b.param_layout) describe_entry(out, sys, *p, "parameter", "P", units);
+    for (const auto& p : b.param_layout) {
+        describe_entry(out, sys, *p, "parameter", "P", units);
+        flush();
+    }
     for (const auto& pt : b.point_layout) {
         // A table read whole per realisation: its curve is the realisation's, not an input with a series.
         if (pt->realisation) continue;
@@ -696,9 +720,15 @@ std::vector<Json> outputs_of(System& sys, const Project& project) {
         Json d = Json::object({{"kind", Json("lookup")}, {"block", Json(pt->name)}, {"nuclide", material}, {"index", Json::array(index)},
                                {"dims", Json::array(dims)}, {"label", Json(pt->name + " [" + join(index, ", ") + "]")}, {"unit", Json(unit)},
                                {"source", Json("P")}, {"offset", Json(pt->slot)}, {"timeDependent", Json(false)}});
-        out.push_back(d);
+        hand(d);
     }
-    for (Json& d : derived_outputs(project, out)) out.push_back(d);
+    if (!wanted.empty())
+        for (Json& d : derived_outputs(project, std::move(named))) take(d);
+}
+
+std::vector<Json> outputs_of(System& sys, const Project& project) {
+    std::vector<Json> out;
+    each_output(sys, project, [&](Json& d) { out.push_back(std::move(d)); });
     return out;
 }
 
@@ -706,15 +736,89 @@ std::shared_ptr<const OutputIndex> index_outputs(std::vector<Json> outputs) {
     auto index = std::make_shared<OutputIndex>();
     index->outputs = std::move(outputs);
     for (std::size_t i = 0; i < index->outputs.size(); i++) index->by_label.emplace(index->outputs[i].get("label").as_string(), i);
+    index->count = index->outputs.size();
     return index;
 }
 
+namespace {
+
+/// One more output in a run's own index: its label, and what its series is read from.
+void note(OutputIndex& index, const Json& d) {
+    const std::size_t k = index.count++;
+    index.by_label.emplace(d.get("label").as_string(), k);
+    OutputIndex::Where w;
+    const Json& source = d.get("source");
+    const std::string s = source.is_string() ? source.as_string() : std::string();
+    w.source = s == "P" || s == "y" || s == "X" || s == "D" ? s[0] : '?';
+    if (w.source == 'D') {
+        w.more = static_cast<int>(index.derived.size());
+        index.derived.push_back(d.get("derived"));
+    } else if (d.has("offsets")) {
+        std::vector<int> offs;
+        for (const Json& x : d.get("offsets").arr()) offs.push_back(static_cast<int>(x.as_int()));
+        w.more = static_cast<int>(index.offsets.size());
+        index.offsets.push_back(std::move(offs));
+    } else if (d.get("offset").is_number()) {
+        w.offset = static_cast<int>(d.get("offset").as_int());
+    }
+    index.where.push_back(w);
+}
+
+}  // namespace
+
+Json output_of(const OutputIndex& index, std::size_t k, const std::string& label) {
+    if (!index.outputs.empty()) return index.outputs[k];
+    const OutputIndex::Where& w = index.where[k];
+    Json d = Json::object({{"label", Json(label)}, {"source", Json(w.source == '?' ? std::string() : std::string(1, w.source))}});
+    if (w.source == 'D') {
+        d.set("derived", index.derived[static_cast<std::size_t>(w.more)]);
+    } else if (w.more >= 0) {
+        Json offs = Json::array();
+        for (int x : index.offsets[static_cast<std::size_t>(w.more)]) offs.push(Json(x));
+        d.set("offsets", offs);
+    } else {
+        d.set("offset", Json(w.offset));
+    }
+    return d;
+}
+
 const OutputIndex& Results::described() {
-    if (!described_) described_ = index_outputs(outputs_of(*system, *project));
+    if (!described_) {
+        auto index = std::make_shared<OutputIndex>();
+        ::kompartment::each_output(*system, *project, [&](Json& d) { note(*index, d); });
+        described_ = std::move(index);
+    }
     return *described_;
 }
 
-const std::vector<Json>& Results::outputs() { return described().outputs; }
+void Results::each_output(const std::function<void(const Json&)>& take) {
+    if (described_) {
+        if (!described_->outputs.empty()) {
+            for (const Json& d : described_->outputs) take(d);
+        } else if (listed_) {
+            for (const Json& d : *listed_) take(d);
+        } else {
+            ::kompartment::each_output(*system, *project, [&](Json& d) { take(d); });
+        }
+        return;
+    }
+    // Indexed in the same pass, where it is not yet.
+    auto index = std::make_shared<OutputIndex>();
+    ::kompartment::each_output(*system, *project, [&](Json& d) {
+        note(*index, d);
+        take(d);
+    });
+    described_ = std::move(index);
+}
+
+std::size_t Results::output_count() { return described().count; }
+
+const std::vector<Json>& Results::outputs() {
+    const OutputIndex& index = described();
+    if (!index.outputs.empty() || index.count == 0) return index.outputs;
+    if (!listed_) listed_ = std::make_shared<const std::vector<Json>>(outputs_of(*system, *project));
+    return *listed_;
+}
 
 std::vector<std::string> Results::labels() {
     std::vector<std::string> out;
@@ -724,11 +828,11 @@ std::vector<std::string> Results::labels() {
 
 bool Results::has(const std::string& label) { return described().by_label.count(label) != 0; }
 
-const Json& Results::find_output(const std::string& label) {
+Json Results::find_output(const std::string& label) {
     const OutputIndex& index = described();
     auto it = index.by_label.find(label);
     if (it == index.by_label.end()) throw std::out_of_range("No output labelled '" + label + "'");
-    return index.outputs[it->second];
+    return output_of(index, it->second, label);
 }
 
 std::vector<double> Results::series(const std::string& label) { return series_many({find_output(label)})[0]; }
@@ -774,7 +878,7 @@ std::vector<std::vector<double>> Results::series_many(const std::vector<Json>& o
             if (from == index.by_label.end()) {
                 std::fill(cols[k].begin(), cols[k].end(), std::numeric_limits<double>::quiet_NaN());
             } else {
-                std::vector<double> src = series_many({index.outputs[from->second]})[0];
+                std::vector<double> src = series_many({output_of(index, from->second, from->first)})[0];
                 // `Number(d.at)` and `Number(d.period)`, as the application reads them: null is 0,
                 // one not there NaN.
                 std::vector<double> v =

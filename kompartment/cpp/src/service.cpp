@@ -174,8 +174,6 @@ struct Kept {
     std::mutex mutex;
     std::optional<Results> results;
     std::shared_ptr<const ProbabilisticResults> sample;
-    std::set<std::string> labels;
-    bool listed = false;
 };
 
 /// An edit that cannot be worked out over a held run's states -- they moved, or the model
@@ -285,44 +283,50 @@ struct Service {
                 blocks.push(Json::array({Json(run_n), Json(run_block), Json(run_kind), Json(run_dims), Json(run_place), Json(run_unit),
                                          Json(run_changes), Json(run_has)}));
         };
-        const auto& outs = res.outputs();
         std::string label, dims_key;
-        for (const Json& o : outs) {
+        std::size_t count = 0;
+        bool fits = true;
+        // An output that is not what its block and its index make of it ends the pass: the list goes whole.
+        auto refuse = [&] { fits = false; };
+        // Each in turn, as it is made: the list whole is a gigabyte and more on an assessment.
+        res.each_output([&](const Json& o) {
+            if (!fits) return;
+            count++;
             const Json& block = o.get("block");
             const Json& kind = o.get("kind");
             const Json& given = o.get("dims");
             const Json& ix = o.get("index");
-            if (!block.is_string() || !kind.is_string() || !(given.is_null() || given.is_array())) return Json();
+            if (!block.is_string() || !kind.is_string() || !(given.is_null() || given.is_array())) return refuse();
             const Json dims = given.is_null() ? Json::array() : given;
             dims_key.clear();
             for (const Json& d : dims.arr()) {
-                if (!d.is_string()) return Json();
+                if (!d.is_string()) return refuse();
                 dims_key += d.as_string();
                 dims_key.push_back('\x1f');
             }
-            if (ix.is_null() != dims.arr().empty()) return Json();
+            if (ix.is_null() != dims.arr().empty()) return refuse();
             label = block.as_string();
             if (!ix.is_null()) {
-                if (!ix.is_array() || ix.size() != dims.size()) return Json();
+                if (!ix.is_array() || ix.size() != dims.size()) return refuse();
                 label += " [";
                 for (std::size_t k = 0; k < ix.size(); k++) {
-                    if (!ix[k].is_string()) return Json();
+                    if (!ix[k].is_string()) return refuse();
                     if (k) label += ", ";
                     label += ix[k].as_string();
                 }
                 label += "]";
             }
-            if (!o.get("label").is_string() || o.get("label").as_string() != label) return Json();
+            if (!o.get("label").is_string() || o.get("label").as_string() != label) return refuse();
             long long place = -1;
             const Json& nuclide = o.get("nuclide");
             if (!nuclide.is_null()) {
-                if (!nuclide.is_string() || ix.is_null()) return Json();
+                if (!nuclide.is_string() || ix.is_null()) return refuse();
                 for (std::size_t k = 0; k < ix.size() && place < 0; k++)
                     if (ix[k].as_string() == nuclide.as_string()) place = static_cast<long long>(k);
-                if (place < 0) return Json();
+                if (place < 0) return refuse();
             }
             const Json& unit = o.get("unit");
-            if (!unit.is_null() && !unit.is_string()) return Json();
+            if (!unit.is_null() && !unit.is_string()) return refuse();
             const long long k = kinds.number(kind.as_string(), kind);
             const long long d = dims_of.number(dims_key, dims);
             if (!ix.is_null())
@@ -341,7 +345,7 @@ struct Service {
             if (run_n && block.as_string() == run_block && k == run_kind && d == run_dims && place == run_place && u == run_unit &&
                 changes == run_changes && has == run_has) {
                 run_n++;
-                continue;
+                return;
             }
             end_run();
             run_n = 1;
@@ -352,9 +356,10 @@ struct Service {
             run_unit = u;
             run_changes = changes;
             run_has = has;
-        }
+        });
+        if (!fits) return Json();
         end_run();
-        return Json::object({{"count", Json(static_cast<long long>(outs.size()))}, {"names", names.list}, {"kinds", kinds.list},
+        return Json::object({{"count", Json(static_cast<long long>(count))}, {"names", names.list}, {"kinds", kinds.list},
                              {"dims", dims_of.list}, {"units", units.list}, {"blocks", blocks}, {"index", index}, {"constants", constants}});
     }
 
@@ -368,14 +373,14 @@ struct Service {
         Json page = Json::object();
         if (listed.is_null()) {
             Json outs = Json::array();
-            for (const Json& o : res.outputs()) {
+            res.each_output([&](const Json& o) {
                 Json d = Json::object({{"kind", o.get("kind")}, {"block", o.get("block")}, {"nuclide", o.get("nuclide")},
                                        {"dims", o.get("dims").is_null() ? Json::array() : o.get("dims")}, {"index", o.get("index")}, {"label", o.get("label")},
                                        {"unit", o.get("unit")},
                                        {"constant", o.get("source") == "P" ? Json(res.system->P[static_cast<std::size_t>(o.get("offset").as_int())]) : Json()}});
                 if (o.get("timeDependent") == Json(false)) d.set("timeDependent", Json(false));
                 outs.push(d);
-            }
+            });
             page.set("outputs", outs);
         } else {
             page.set("byBlock", listed);
@@ -740,13 +745,9 @@ struct Service {
                 if (op == "series") {
                     const Json& asked = q.get("labels");
                     std::vector<std::string> labels = asked.is_null() ? std::vector<std::string>{} : option_strings(asked);
-                    if (!held->listed) {
-                        for (const Json& o : res.outputs()) held->labels.insert(o.get("label").as_string());
-                        held->listed = true;
-                    }
                     std::vector<std::string> missing;
                     for (const auto& l : labels)
-                        if (!held->labels.count(l)) missing.push_back(l);
+                        if (!res.has(l)) missing.push_back(l);
                     if (!missing.empty())
                         throw ArgumentError("The engine's run has no series called '" + missing[0] + "'" +
                                             (missing.size() > 1 ? " (nor " + std::to_string(missing.size() - 1) + " more)" : "") + ".");

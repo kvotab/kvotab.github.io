@@ -36,13 +36,30 @@ struct RunState {
 RunState run_state(const System& sys);
 void restore_run_state(System& sys, const RunState& state);
 
-/// The series a run of a system can report, and where each label first comes among them.
+/// The series a run of a system can report, and where each label first comes among them:
+/// every descriptor (`outputs`, from `index_outputs`), or no more of each than its series is
+/// read by (`where`, a run's own index) -- on the largest assessment the descriptors are
+/// 1.3 GB of a run an engine holds, beside 1.1 GB of states, and this is a tenth of one.
 struct OutputIndex {
     std::vector<Json> outputs;
     std::unordered_map<std::string, std::size_t> by_label;
+    /// What an output's series is read from: its source ('P', 'y', 'X' or 'D'), its slot, and
+    /// the number of the states it sums (`offsets`) or of its rule (`derived`), or -1.
+    struct Where {
+        char source = '?';
+        int offset = 0;
+        int more = -1;
+    };
+    std::vector<Where> where;
+    std::vector<std::vector<int>> offsets;
+    std::vector<Json> derived;
+    std::size_t count = 0;
 };
 /// `outputs` indexed by label (a label listed twice is found as the first).
 std::shared_ptr<const OutputIndex> index_outputs(std::vector<Json> outputs);
+/// What output `k` of an index is, as a descriptor: the one kept, or one with no more than its
+/// series is read by (`source`, `offset` or `offsets`, `derived`) and its label.
+Json output_of(const OutputIndex& index, std::size_t k, const std::string& label = std::string());
 
 /// What a run produced: the states at every output time, and every other series worked
 /// out from them on demand.
@@ -57,15 +74,23 @@ public:
     RunState kept;
 
     /// Every series the run can report, as descriptors (label, block, kind, index, unit,
-    /// source, offset...), in the application's order.
+    /// source, offset...), in the application's order: made whole the first time it is asked
+    /// for, and kept. What a run an engine holds needs of them goes through `each_output`,
+    /// `output_count`, `has` and `find_output`, which keep a tenth as much.
     const std::vector<Json>& outputs();
+    /// Each descriptor in turn, made as it is handed over and not kept: the run's own index
+    /// (`described`) made in the same pass where it is not made yet.
+    void each_output(const std::function<void(const Json&)>& take);
+    /// How many series the run can report.
+    std::size_t output_count();
     /// The series this run reports, described once for its build and handed to every run of
     /// it (a probabilistic run's realisations: Julia's `outputs_cache` and `label_index`),
     /// so that each does not describe them again.
     void share_outputs(std::shared_ptr<const OutputIndex> index) { described_ = std::move(index); }
     std::vector<std::string> labels();
     bool has(const std::string& label);
-    const Json& find_output(const std::string& label);
+    /// The descriptor of the series labelled so, as far as its series is read by it.
+    Json find_output(const std::string& label);
     std::vector<double> series(const std::string& label);
     std::vector<double> series(const Json& output);
     /// Several series at once: one pass over the run.
@@ -85,6 +110,7 @@ public:
 private:
     const OutputIndex& described();
     std::shared_ptr<const OutputIndex> described_;
+    std::shared_ptr<const std::vector<Json>> listed_;   // `outputs`, made whole where it was asked for
 };
 
 /// `on_progress(fraction, t)` is called as the run goes; returning false stops the run.
@@ -148,6 +174,9 @@ void add_method_steps(Json& into, const Json& from);
 
 /// Every series a run of this system can report.
 std::vector<Json> outputs_of(System& sys, const Project& project);
+/// The same descriptors, each handed to `take` as it is made and not kept: on the largest
+/// assessment the list `outputs_of` makes is 1.3 GB.
+void each_output(System& sys, const Project& project, const std::function<void(Json&)>& take);
 
 /// Every material's unit, by its name (`material_units`).
 std::unordered_map<std::string, std::string> material_units(const System& sys);

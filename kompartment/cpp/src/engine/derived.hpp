@@ -7,6 +7,8 @@
 #pragma once
 
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "engine/project.hpp"
@@ -26,7 +28,13 @@ std::vector<double> derived_reduce(const std::string& kind, const std::vector<do
 double derived_value_at(const std::vector<double>& t, const std::vector<double>& values, std::size_t n, double at);
 std::vector<double> derived_integral(const std::vector<double>& t, const std::vector<double>& values, std::size_t n);
 
-/// The derived values a run can report, admitted in passes so one may be of another.
-std::vector<Json> derived_outputs(const Project& project, const std::vector<Json>& known_outputs);
+/// The labels the derived values ask after among the series listed before them: what each is
+/// of, and each one's own name.
+std::unordered_set<std::string> derived_names(const Project& project);
+
+/// The derived values a run can report, admitted in passes so one may be of another -- given,
+/// for each of `derived_names` that is among the series listed before them, its unit (the
+/// last one listed under that label).
+std::vector<Json> derived_outputs(const Project& project, std::unordered_map<std::string, Json> named);
 
 }  // namespace kompartment

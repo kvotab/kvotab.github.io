@@ -6875,6 +6875,32 @@ held 1.6 s in all where it was held 2.1, and the engine holding the run beside
 at 3 GB. Both spend most of a second of the page's thread setting the run
 beside into what is shown.
 
+**And smaller where the C++ engine holds it.** Measured on the largest
+assessment (332,575 states at 429 output times), a run the C++ engine held was
+the model as the engine reads it, 111 MB; its build, 380 MB; the run, 1,227 MB,
+1,141 MB of it the states; and its 688,922 outputs described, 1,339 MB -- a
+JSON object each, its keys as text, its index and dimensions arrays of their
+own -- with 81 MB more of the same labels again in the set the first series
+asked for made. The outputs are now made a descriptor at a time and handed
+over (`each_output`), and a run keeps of them only each label and what its
+series is read from (`OutputIndex::where`: the source, the slot, the states it
+sums or a derived value's rule), from which `find_output` makes the
+descriptor a series is read by. What the archive says of them (`by_block_of`,
+or the list whole for a page from before) is written in the pass that makes
+that index, and a label asked for is looked up in it (`has`). The archive's and
+the run log's counts are the index's (`output_count`). What asks for the list
+whole -- the command line's result files, a calibration -- still has it, made
+then; a probabilistic run's realisations share one index made whole, as before.
+The index is 99 MB where the descriptors were 1,339; held by the engine through
+serve.py, the run on show takes it to 1.7 GB where it took it to 2.9 (at its
+peak 1.8 where it reached 3.0), and with a run opened beside it 3.3 where it
+went to 5.9 -- the same engine before this and then this one, twice each, in
+about the same time. `test_outputs` reads every series of the five models of
+test/fixtures/byblock.json through the index and through the whole descriptor,
+to the bit, and checks the descriptors handed over one at a time against the
+list `outputs_of` makes. The Python and Julia engines still keep a run's
+descriptors whole.
+
 **Samples an engine holds.** A sample is every realisation of every kept series
 -- 2,000 realisations of `biosphere.json`'s 40 kept series over 400 times is
 256 MB -- and the page draws their bands. So a `probabilistic` job that is a

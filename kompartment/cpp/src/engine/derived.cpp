@@ -127,7 +127,17 @@ std::vector<double> derived_reduce(const std::string& kind, const std::vector<do
     return std::vector<double>(t.size(), v);
 }
 
-std::vector<Json> derived_outputs(const Project& project, const std::vector<Json>& known_outputs) {
+std::unordered_set<std::string> derived_names(const Project& project) {
+    std::unordered_set<std::string> names;
+    for (const Json& b : project.derived.arr()) {
+        if (!b.is_object()) continue;
+        if (b.get("of").is_string()) names.insert(b.get("of").as_string());
+        names.insert(js_str(b.get("name")));
+    }
+    return names;
+}
+
+std::vector<Json> derived_outputs(const Project& project, std::unordered_map<std::string, Json> named) {
     std::vector<Json> out;
     std::vector<Json> pending;
     for (const Json& b : project.derived.arr()) {
@@ -138,13 +148,6 @@ std::vector<Json> derived_outputs(const Project& project, const std::vector<Json
         pending.push_back(b);
     }
     if (pending.empty()) return out;
-    std::unordered_set<std::string> known;
-    std::unordered_map<std::string, Json> by_label;
-    for (const Json& o : known_outputs) {
-        const std::string& label = o.get("label").as_string();
-        known.insert(label);
-        by_label[label] = o;
-    }
     Json time_unit = project.simulation.get("time_unit").is_null() ? Json("year") : project.simulation.get("time_unit");
     std::size_t passes = 0;
     while (!pending.empty() && passes <= pending.size()) {
@@ -152,22 +155,21 @@ std::vector<Json> derived_outputs(const Project& project, const std::vector<Json
         for (const Json& d : pending) {
             std::string name = js_str(d.get("name"));
             std::string of = d.get("of").is_string() ? d.get("of").as_string() : js_str(d.get("of"));
-            if (!(d.get("of").is_string() && known.count(of)) || known.count(name)) {
+            if (!(d.get("of").is_string() && named.count(of)) || named.count(name)) {
                 later.push_back(d);
                 continue;
             }
-            auto src = by_label.find(of);
+            auto src = named.find(of);
             const std::string& kind = d.get("kind").as_string();
             Json o = Json::object({
                 {"kind", Json("derived")}, {"source", Json("D")}, {"block", Json(name)}, {"label", Json(name)},
-                {"unit", Json(derived_unit(kind, src == by_label.end() ? Json() : src->second.get("unit"), time_unit))},
+                {"unit", Json(derived_unit(kind, src == named.end() ? Json() : src->second, time_unit))},
                 {"derived", Json::object({{"kind", Json(kind)}, {"of", d.get("of")}, {"at", Json(given_number(d, "at"))},
                                           {"period", Json(given_number(d, "period"))}})},
                 {"dims", Json::array()}, {"index", Json()}});
             if (!is_series_kind(kind)) o.set("timeDependent", Json(false));
-            out.push_back(o);
-            by_label[name] = o;
-            known.insert(name);
+            named[name] = o.get("unit");
+            out.push_back(std::move(o));
         }
         if (later.size() == pending.size()) break;
         pending = std::move(later);

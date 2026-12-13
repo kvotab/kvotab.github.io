@@ -149,7 +149,7 @@ std::vector<ZipSource> dataset_sources(Results& res, const ArchiveOptions& optio
         {"stamp", options.stamp ? *options.stamp : Json(iso_utc(std::chrono::system_clock::now()))},
         {"times", Json(static_cast<long long>(res.t.size()))},
         {"states", Json(static_cast<long long>(nstate))},
-        {"outputs", Json(static_cast<long long>(res.outputs().size()))},
+        {"outputs", Json(static_cast<long long>(res.output_count()))},
         {"signature", Json(layout_signature(*res.system))},
         {"stats", stats_named(res.stats)},
         {"timing", timing_named(res.timing)},
