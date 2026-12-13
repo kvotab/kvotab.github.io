@@ -788,6 +788,55 @@ test('the star beside Collapse shows only the endpoints, in their sub-systems, w
 	assert(/resetFolds\(state\.tree\);/.test(app), 'a model just opened keeps the last one’s folds');
 });
 
+test('a long list of endpoints is drawn to its first 200 and says how many more, and the star opens onto them only when they are fewer', () => {
+	// An imported assessment can name twelve thousand endpoints: drawn whole,
+	// the list at the top of the tree was 119,000 elements of the page, drawn
+	// again at every tick. Here 250, in three sub-systems, and then 200.
+	const modelOf = (n) => {
+		const compartments = Array.from({ length: n }, (_, k) => ({ name: `C${k}`, system: `S${k % 3}`, initial: '0' }));
+		return { name: 'Many', simulation: { endpoints: compartments.map((c) => `${c.system}.${c.name}`) }, compartments };
+	};
+	const hooksFor = (m) => {
+		const starred = new Set(ed.endpoints(m));
+		return {
+			endpoints: [...starred], starred, isEndpoint: (n) => starred.has(n), canStar: (b) => ed.canBeEndpoint(b.kind),
+			star: () => {}, seriesOf: () => null, chartedBlocks: new Set(),
+		};
+	};
+	const previous = globalThis.document;
+	globalThis.document = stubDocument();
+	try {
+		for (const [n, cut] of [[250, true], [200, false]]) {
+			const project = modelOf(n);
+			const host = document.createElement('div');
+			const view = { open: new Set(['']), group: false, endpoints: false };
+			const hooks = { pick: hooksFor(project) };
+			const draw = () => renderBlockTree(host, project, null, hooks, null, view);
+			draw();
+			const children = host.querySelector('.tree').children;
+			const listed = children.filter((c) => c.dataset?.key?.startsWith('e:'));
+			const more = children.filter((c) => c.classList.contains('trow-more'));
+			assert(listed.length === Math.min(n, 200), `${n}: ${listed.length} endpoints listed`);
+			assert(json(listed.slice(0, 2).map((c) => c.dataset.key)) === json(['e:b:S0.C0', 'e:b:S1.C1']), json(listed.slice(0, 2).map((c) => c.dataset.key)));
+			assert(cut ? more.length === 1 && more[0].textContent === '50 more: the star beside Collapse shows every endpoint, by sub-system'
+				: more.length === 0, `${n}: ${more.map((c) => c.textContent)}`);
+			// The star: past 200 the sub-systems they are in, folded, each to open where it is; up to 200, opened down to each.
+			treeTools(project, view, draw, null, true).children.find((b) => b.textContent === '☆').fire('click');
+			const keys = host.querySelector('.tree').children.map((c) => c.dataset?.key);
+			if (cut) assert(json(keys) === json(['', 'S0', 'S1', 'S2']), json(keys));
+			else assert(keys.length === 1 + 3 + 200 && keys.filter((k) => k?.startsWith('b:')).length === 200, `${keys.length} rows`);
+		}
+	} finally {
+		if (previous === undefined) delete globalThis.document;
+		else globalThis.document = previous;
+	}
+	// Each endpoint found through one index made for the drawing, not by a search of every block: twelve thousand
+	// searches were two seconds of every tick in the tree.
+	const tree = src('../src/ui/tree.js');
+	assert(/const index = \(pick\.endpoints\?\.length \?\? 0\) > 1 \? ed\.blockIndex\(project\) : null;\s+for \(const name of pick\.endpoints \?\? \[\]\) \{\s+const found = ed\.findBlock\(project, name, index\);/.test(tree),
+		'the endpoints are each found by a search of every block');
+});
+
 // --- one chart, prefixes, and the tree beside a run that changes ----------------
 
 test('Same chart is one chart whatever the units, and a total never adds two of them', () => {

@@ -3067,15 +3067,18 @@ endpoints](#choosing-endpoints)) — and the chart opens on the first three of
 them. An assessment of forty thousand series opens on the release from the near
 field and from the geosphere, a panel each with every nuclide, rather than on
 whichever compartment happens to be last; one whose list names three hundred
-blocks opens on its first three, and the rest are a tick away. The **star** at the end of a block's row adds it
+blocks opens on its first three, and the rest are a tick away. A list of more
+than 200 shows its first 200 and says how many more there are: the **☆** beside
+**Collapse** shows every one of them, by sub-system. The **star** at the end of a block's row adds it
 to the endpoints or takes it off: it shows on the row the pointer is on, and
 stays on those that are. A star is an edit of the model — undoable, saved with
 it — and runs nothing. A model with no endpoints opens on its compartments.
 
 **Only the endpoints.** The **☆** over the tree, beside **Collapse**, narrows it
 to the endpoints: filled, the tree holds nothing but the blocks whose star is
-filled and the sub-systems they are in, opened down to every one of them, and
-the list at its top goes, since it would be every row twice. **Expand all**,
+filled and the sub-systems they are in, opened down to every one of them where
+there are at most 200 — more, and the sub-systems start folded, to be opened
+one at a time — and the list at its top goes, since it would be every row twice. **Expand all**,
 **Collapse** and the arrows fold it as usual, and the search narrows it further.
 Pressed again, the star brings every block back, folded as it was.
 

@@ -76,6 +76,16 @@ const INDEX_ROWS = 1000;
 const ENDPOINTS_KEY = 'ep:';
 
 /**
+ * How many endpoints the list at the top of a chart's tree draws before it
+ * says how many more there are, and the most the star beside Collapse opens
+ * the tree onto. The list was written for the forty an assessment's chart is
+ * about; an imported assessment can name twelve thousand, a row is ten
+ * elements, and drawn whole that list was most of the page -- 119,000
+ * elements and 310 MB of it, drawn again at every tick in the tree.
+ */
+const ENDPOINT_ROWS = 200;
+
+/**
  * @param {HTMLElement} host
  * @param {object} project
  * @param {{kind: string, name: string}|null} selection
@@ -726,8 +736,12 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 		// themselves, and this would be every row of it twice.
 		if (pick && !filtering && !narrowed) {
 			const eps = [];
+			// Each found through one index of the model's blocks, made here, not
+			// by a search of every block: twelve thousand of those searches were
+			// a second of every tick in the tree.
+			const index = (pick.endpoints?.length ?? 0) > 1 ? ed.blockIndex(project) : null;
 			for (const name of pick.endpoints ?? []) {
-				const found = ed.findBlock(project, name);
+				const found = ed.findBlock(project, name, index);
 				if (found) {
 					eps.push({
 						kind: found.kind, collection: found.collection, name, label: found.block.name, block: found.block,
@@ -748,7 +762,14 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 					onPick: () => { state.endpointsClosed = open; draw(); },
 				}).title = 'The blocks this model keeps as its results, by their full names. '
 					+ 'The star on any block adds it to them or takes it off.';
-				if (open) for (const b of eps) addBlock(b, 2, { prefix: 'e:', full: true });
+				if (open) {
+					for (const b of eps.slice(0, ENDPOINT_ROWS)) addBlock(b, 2, { prefix: 'e:', full: true });
+					if (eps.length > ENDPOINT_ROWS) {
+						put(el('div', { className: 'trow trow-more', style: `padding-left: ${4 + 13}px` },
+							el('span', { className: 'hint' }, `${(eps.length - ENDPOINT_ROWS).toLocaleString()} more: the star beside `
+								+ 'Collapse shows every endpoint, by sub-system')));
+					}
+				}
 			}
 		}
 
@@ -954,7 +975,10 @@ function toggle(state, key, want) {
  * holds the other's until it is back.
  *
  * Narrowed afresh, it opens onto every endpoint: the star is pressed to see
- * them, not a column of folded sub-systems. Turned off, or left for a tab
+ * them, not a column of folded sub-systems -- where they are at most
+ * `ENDPOINT_ROWS`; past that the column of sub-systems is the way to them,
+ * since every one of twelve thousand drawn at once is a page of nothing else.
+ * Turned off, or left for a tab
  * where the tree is not the chart's picker, the whole tree comes back folded
  * as it was -- the endpoints' sub-systems are not left open all over it.
  *
@@ -966,7 +990,9 @@ function foldsFor(state, narrowed, project) {
 	if (!!state.narrowed === !!narrowed) return;
 	const back = state.away ?? null;
 	state.away = state.open;
-	state.open = back ?? (narrowed ? openOnto(project, narrowed) : new Set(['']));
+	// Opened onto them where they are a list to read; more than that, and the
+	// sub-systems they are in are the list, each opened where it is.
+	state.open = back ?? (narrowed && narrowed.size <= ENDPOINT_ROWS ? openOnto(project, narrowed) : new Set(['']));
 	state.narrowed = !!narrowed;
 }
 

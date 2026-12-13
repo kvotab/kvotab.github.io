@@ -4438,7 +4438,31 @@ The star beside Collapse (`view.endpoints`, page state like `group`) narrows
 search: nothing is forced open, so Collapse still works. Its folds are kept
 apart from the whole tree's (`foldsFor`: `open` is always the folds on screen,
 `away` the other's), and each time it is turned on it opens onto every
-endpoint (`openOnto`); a model just opened resets both (`resetFolds`).
+endpoint (`openOnto`) where there are at most 200; a model just opened resets
+both (`resetFolds`).
+
+**A long list of endpoints.** The list at the top of the tree beside a chart
+was written for the forty endpoints an assessment's chart is about, and drew
+every one; but a model saved with its results on the Save dialog's own choice
+names every block with series an endpoint (`runSave`, `archive`) -- 12,314 on
+the largest assessment -- and an imported assessment can name as many. Drawn
+whole, that list was 12,328 rows and 118,843 elements, 350 MB of the page's
+heap for the document, drawn again at every tick in the tree (a tick draws the
+rail again: `pickChanged`), each endpoint found by a search of every block
+(`findBlock`), which was 1.2 s of every drawing. Now it draws its first 200
+(`ENDPOINT_ROWS` in src/ui/tree.js) and a row saying how many more there are
+and that the star beside Collapse shows them all, by sub-system; the star opens
+the tree onto the endpoints only where there are at most as many, and past
+that leaves the sub-systems they are in folded, to be opened one at a time;
+and each endpoint is found through one index made for the drawing
+(`blockIndex`). charting.js draws 250 endpoints and then 200, both ways, and
+pins the index. Measured on that assessment with every block an endpoint, run
+on the C++ engine, the Chart tab after it, by the page from before this and
+then by this one, twice each: 6,682 nodes in the document where there were
+172,093, the tree 215 rows where it was 12,328, the heap for the document 17
+MB where it was 350 to 365; a tick in the tree, to two frames after it, 91 to
+115 ms where it took 2.85 to 3.00 s, and the Chart tab shown again 84 to 102
+ms where it took 2.77 to 2.93 s.
 
 **Saved views and presets** are `view.chart_views` and `view.chart_presets`,
 read through `chartViews` and `chartPresets` in ./src/domain/edit.js, which
