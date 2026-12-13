@@ -1265,6 +1265,14 @@ const ENGINE_POLL = 150;
  */
 const KEPT = Object.freeze({ keep: true, outputs: 'by block' });
 
+/**
+ * What a job that opens a file's run, or its sample, beside the page's own run
+ * (Open a run…) adds: that serve.py hold it beside the page's runs rather than
+ * in place of the one on show -- asked only of a server whose `opens` says
+ * `beside` (`openRunBeside` in ../ui/app.js).
+ */
+const besideOf = (msg) => (msg.beside === true ? { beside: true } : {});
+
 /** The job on an engine, while there is one: what a Stop has to reach. */
 let remote = null;
 
@@ -1435,7 +1443,9 @@ async function runOnEngine(msg) {
  *
  * False where the server takes no file or the engine opens none (one from
  * before this): the caller reads the file here. A sample that will not open
- * costs the run nothing, as it costs it nothing here.
+ * costs the run nothing, as it costs it nothing here. Opened beside the page's
+ * own run (`beside`, by a worker of its own: Open a run…), the run is held
+ * beside it on the engine, and the sample only until its bands are read.
  */
 async function openOnEngine(msg) {
 	const { id, project, engine, file } = msg;
@@ -1463,7 +1473,8 @@ async function openOnEngine(msg) {
 	try {
 		let opened;
 		try {
-			opened = await engineArchive(msg, 'open', { file: handed.file, part: 'run', ...KEPT });
+			// One opened beside the page's own run (Open a run…) is held beside it, not in its place.
+			opened = await engineArchive(msg, 'open', { file: handed.file, part: 'run', ...KEPT, ...besideOf(msg) });
 		} catch (e) {
 			if (!cancelled && /is not a kind of job/.test(e.message ?? '')) return false;
 			throw e;
@@ -1494,12 +1505,14 @@ async function openSampleOnEngine(msg, file) {
 	let job = null;
 	let payload = null;
 	try {
-		const opened = await engineArchive(msg, 'open', { file, part: 'sample', keep: true });
+		const opened = await engineArchive(msg, 'open', { file, part: 'sample', keep: true, ...besideOf(msg) });
 		job = opened.job;
 		const sample = readSample(opened.entries);
 		if (!sample?.meta.onEngine) throw new Error('the engine sent back no probabilistic run it holds');
-		payload = await holdSample(id, new EngineSample(sampleResult(sample), { engine, job }), project,
-			{ keep: msg.keep !== false });
+		const held = new EngineSample(sampleResult(sample), { engine, job });
+		payload = await holdSample(id, held, project, { keep: msg.keep !== false });
+		// A run beside wants the bands and nothing else: the engine need not keep its sample either.
+		if (msg.keep === false) held.forget();
 	} catch (e) {
 		if (job) new EngineSample(null, { engine, job }).forget();
 		if (cancelled) throw e;

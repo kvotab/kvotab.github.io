@@ -10468,7 +10468,7 @@ test('a results file an engine opens: only its model and what says what the run 
 	wide[wide.length - 22 + 11] = 0xff;
 	assert(await zipDirectory(new Blob([wide])) === null, 'an archive that needs ZIP64 is read so');
 	// The page: a file with a run, where the engine chosen opens one, read so; handed to the worker as the file.
-	assert(/if \(!engineFor\(\) \|\| !engines\.info\?\.opens\?\.includes\('run'\)\) return null;/.test(body('engineDirectory'))
+	assert(/if \(!engineFor\(\) \|\| !engines\.info\?\.opens\?\.includes\(beside \? 'beside' : 'run'\)\) return null;/.test(body('engineDirectory'))
 		&& /return directory\?\.has\(DATASET_META\) \? directory : null;/.test(body('engineDirectory')));
 	const open = body('openModelFile');
 	assert(/const directory = read \? null : await engineDirectory\(file\)\.catch\(\(\) => null\);/.test(open)
@@ -10489,13 +10489,47 @@ test('a results file an engine opens: only its model and what says what the run 
 	// The worker hands it over and has the engine open the run, then the sample; reads it itself where it cannot.
 	assert(/if \(msg\.engine && await openOnEngine\(msg\)\) return;/.test(worker)
 		&& /data = readDataset\(await unzip\(await msg\.file\.arrayBuffer\(\)\)\);/.test(worker));
-	assert(/await engineArchive\(msg, 'open', \{ file: handed\.file, part: 'run', \.\.\.KEPT \}\)/.test(worker)
-		&& /await engineArchive\(msg, 'open', \{ file, part: 'sample', keep: true \}\)/.test(worker)
+	assert(/await engineArchive\(msg, 'open', \{ file: handed\.file, part: 'run', \.\.\.KEPT, \.\.\.besideOf\(msg\) \}\)/.test(worker)
+		&& /await engineArchive\(msg, 'open', \{ file, part: 'sample', keep: true, \.\.\.besideOf\(msg\) \}\)/.test(worker)
 		&& /if \(\[404, 405, 413, 507\]\.includes\(res\.status\)\) return false;/.test(worker)
 		&& /fetch\(`\/engine\/files\/\$\{handed\.file\}\/forget`/.test(worker));
 	assert(/'engine-handing': 'Handing the file to \{engine\}…',/.test(app) && /'engine-opening': 'Opening the run on \{engine\}…',/.test(app));
 	// The server says it opens them, and only one that does is handed a file.
-	assert(/"opens": \["run", "sample"\]/.test(serve));
+	assert(/"opens": \["run", "sample", "beside"\]/.test(serve));
+});
+
+test('a run opened beside this one goes to the engine where it opens one so: only the model read here, held there beside the run on show', async () => {
+	const { readFileSync } = await import('node:fs');
+	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
+	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
+	const serve = readFileSync(new URL('../serve.py', import.meta.url), 'utf8');
+	const fn = (src, name) => new RegExp(`\\n(?:async )?function ${name}\\([^)]*\\) \\{([\\s\\S]*?)\\n\\}`).exec(src)?.[1] ?? '';
+	// Only where serve.py says it holds one beside the page's own: one from before would hold it in its place.
+	const open = fn(app, 'openRunBeside');
+	assert(/const directory = await engineDirectory\(file, \{ beside: true \}\)\.catch\(\(\) => null\);\s+let handing = directory \? handOver\(file\) : null;/.test(open)
+		&& /handing = await openRunBesideRead\(file, directory, handing\);\s+\} finally \{\s+\/\/ Handed over, and not passed on to be opened: let go of\.\s+letGoOfHanded\(handing\);/.test(open),
+	'the file is read whole, or handed over and kept');
+	// The model read here, and the run left in the file for the engine; every way out lets the file go.
+	const read = fn(app, 'openRunBesideRead');
+	assert(/read = await readModelFile\(file, \{ directory \}\);/.test(read)
+		&& /if \(read\.dataset\.file\) \{\s+startBesideFromFile\(run, project, read\.dataset, handing\);\s+return null;\s+\}\s+startBeside\(run, project, read\.dataset\);\s+return handing;/.test(read)
+		&& !/\breturn;/.test(read) && (read.match(/return handing;/g) ?? []).length === 6, 'a file handed over is kept where the run is not opened');
+	// A worker of its own has the engine open it, beside, its sample's bands and nothing more.
+	const start = fn(app, 'startBesideFromFile');
+	assert(/type: 'open-file', id: run\.runId, project, file: data\.file, engine, sample: !!data\.sample,\s+handed: engine \? handed : null, beside: true, keep: false,/.test(start)
+		&& /if \(!state\.stored\?\.runs\.includes\(run\) \|\| !engine\) letGoOfHanded\(Promise\.resolve\(handed\)\);/.test(start));
+	// Held there: forgotten there with the run beside, and the page says it is still there while it is.
+	assert(/const payload = unpackPayload\(m\.payload\);\s+\/\/ [^\n]+\s+if \(payload\.engineRun\) run\.engineRun = payload\.engineRun;/.test(fn(app, 'acceptBesideMessage'))
+		&& /if \(run\.engineRun\) forgetEngineRun\(\{ engineRun: run\.engineRun \}\);/.test(fn(app, 'forgetBeside'))
+		&& /const keeping = \(state\.stored\?\.runs \?\? \[\]\)\.some\(\(run\) => run\.engineRun\);/.test(fn(app, 'sayAlive')));
+	// The worker asks for both beside, and lets the sample go once its bands are read.
+	assert(/const besideOf = \(msg\) => \(msg\.beside === true \? \{ beside: true \} : \{\}\);/.test(worker)
+		&& (worker.match(/\.\.\.besideOf\(msg\)/g) ?? []).length === 2
+		&& /payload = await holdSample\(id, held, project, \{ keep: msg\.keep !== false \}\);\s+\/\/ [^\n]+\s+if \(msg\.keep === false\) held\.forget\(\);/.test(worker));
+	// serve.py holds it as a run kept beside is: under `<page>#kept`, replacing nothing.
+	assert(/self\.slot = "kept" if kind == "open" and asked and options\.get\("beside"\) is True/.test(serve)
+		&& /client = f"\{job\.client\.split\('#', 1\)\[0\]\}#kept" if beside else job\.client/.test(serve)
+		&& /older = \[\] if beside else \[k for k, r in self\.kept\.items\(\)/.test(serve));
 });
 
 test('a run kept beside the next ones stays on the engine that holds it, read by a worker of its own and let go of there', async () => {
@@ -17823,7 +17857,7 @@ test('a run kept from the screen, or opened from a file, stands beside the next 
 	assert(/state\.stored\?\.runs\.some\(\(run\) => run\.r === r\)/.test(app), 'a run beside cannot be asked for its series');
 	// A file brings its run, or an assessment the runs it stored; a model with
 	// no run in it is said to have none.
-	const open = /async function openRunBeside\(file\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
+	const open = /async function openRunBesideRead\(file, directory, handing\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
 	assert(/read\.stored\?\.runs\.length/.test(open) && /startBeside\(run, project, read\.dataset\);/.test(open)
 		&& /holds a model and no run/.test(open), 'a file opened beside is not read for its run');
 
@@ -31596,7 +31630,7 @@ test('a run an engine holds answers for its series as they are asked for', async
 		&& /m\.type === 'columns' \|\| m\.type === 'columns-failed'/.test(app), 'a refused series is not heard');
 	// The server: one held run a page and one held sample, let go of after two
 	// hours unasked about.
-	assert(/older = \[k for k, r in self\.kept\.items\(\) if r\["client"\] == job\.client and r\["slot"\] == job\.slot\]/.test(serve)
+	assert(/older = \[\] if beside else \[k for k, r in self\.kept\.items\(\)\s+if r\["client"\] == job\.client and r\["slot"\] == job\.slot\]/.test(serve)
 		&& /KEPT_RUN_FOR = 7200\.0/.test(serve) && /\/engine\/runs\/\(\[0-9a-f\]\+\)\/\(series\|forget\|/.test(serve),
 	'the server does not hold one run a page, or does not answer for it');
 });

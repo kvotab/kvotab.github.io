@@ -439,6 +439,26 @@ if (held) {
 	const handedDone = got.find((m) => m.type === 'done');
 	got = await send({ type: 'columns', id: 18, indices });
 	const handedCols = got.find((m) => m.type === 'columns')?.columns ?? [];
+	// Opened beside the run on show (Open a run…, by a worker of its own in the page): held beside it, replacing
+	// neither it nor the page's sample, the bands of its sample sent and the sample not kept.
+	const heldNow = async () => (await (await realFetch(new URL('/engine/info', base),
+		{ headers: { 'X-Kompartment-Token': token } })).json()).held;
+	const heldBefore = await heldNow();
+	got = await send({ type: 'open-file', id: 19, project: bio, file, engine, sample: true, beside: true, keep: false });
+	const besideDone = got.find((m) => m.type === 'done');
+	const besideSample = got.find((m) => m.type === 'probabilistic-done');
+	got = await send({ type: 'columns', id: 19, indices });
+	const besideCols = got.find((m) => m.type === 'columns')?.columns ?? [];
+	// Its sample let go of without waiting on: settled first.
+	let heldAfter = await heldNow();
+	for (let i = 0; i < 40 && heldAfter !== heldBefore + 1; i++) {
+		await new Promise((r) => setTimeout(r, 50));
+		heldAfter = await heldNow();
+	}
+	const shownAsked = await realFetch(new URL(`/engine/runs/${handedDone?.payload.engineRun}/series`, base), {
+		method: 'POST', headers: { 'X-Kompartment-Token': token, 'Content-Type': 'application/json' },
+		body: JSON.stringify({ labels: [handedDone?.payload.outputs[0].label] }),
+	});
 	got = await send({ type: 'open-file', id: 16, project: model('four-compartment'), file, engine, sample: false });
 	const refusedFile = got.find((m) => m.type === 'error');
 	got = await send({ type: 'open-file', id: 17, project: bio, file, engine: null, sample: true });
@@ -460,6 +480,13 @@ if (held) {
 		here: !!readHereDone && !readHereDone.payload.engineRun && !!readHereSample && sameColumns(readHereCols, openedCols),
 		handedFirst: typeof handedId === 'string' && !handedStages.includes('engine-handing')
 			&& typeof handedDone?.payload.engineRun === 'string' && sameColumns(handedCols, openedCols),
+		beside: {
+			held: typeof besideDone?.payload.engineRun === 'string' && besideDone.payload.engineRun !== handedDone?.payload.engineRun,
+			count: heldAfter - heldBefore,
+			shown: shownAsked.status,
+			columns: sameColumns(besideCols, openedCols),
+			bands: !!besideSample?.opened && sameDeep(besideSample.payload.bands, opened.payload.bands),
+		},
 	};
 	const differ = Object.keys(there).filter((k) => !there[k] || there[k].gone || there[k].type === 'error'
 		|| !sameDeep(there[k], here[k]));

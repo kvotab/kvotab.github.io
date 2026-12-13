@@ -3239,8 +3239,11 @@ after this one's. The legend and the column heads say which run it is:
   the browser's memory a run kept.
 - **Open a run…** reads a file saved with **Save → Model with results** and
   sets its run beside this one, without opening its model in place of this
-  one: a run from yesterday, or of another version of the model. An
-  assessment's stored runs join the same list; see [Importing Ecolego projects](#importing-ecolego-projects).
+  one: a run from yesterday, or of another version of the model. With an
+  engine on this machine chosen beside **Run**, the engine opens the run in
+  the file and keeps it beside this one, as it keeps a run it made, and the
+  browser reads only the model in the file. An assessment's stored runs join
+  the same list; see [Importing Ecolego projects](#importing-ecolego-projects).
 - **A probabilistic run beside.** A run kept while a probabilistic run of it
   stands keeps that run's bands with it, and a file saved with its
   probabilistic run brings them: each series is then drawn as its median — or

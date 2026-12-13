@@ -6846,6 +6846,35 @@ writing what it sends of the run without its states and 1.1 the worker reading
 it: the account of its 688,922 series, 247 MB of indented JSON, which every run
 of that model an engine holds sends.
 
+**And one opened beside.** Open a run… read its file whole in the tab and
+restored the run in a worker of its own, every state in it and the model built
+again there. Where serve.py says it holds a file's run beside the page's own
+(`opens` lists `beside`), the page reads only the model and hands the file over
+as it reads it (`openRunBeside`, `engineDirectory(file, { beside: true })`),
+and a worker of the run's own (`startBesideFromFile`) asks the engine to open
+it as an opened file is opened, with `beside` in the job's options
+(`besideOf`): serve.py holds it under `<page>#kept`, slot "kept", as a run kept
+beside is held -- replacing neither the run on show nor the page's sample, kept
+while the page is heard from, let go of with the page or when it is forgotten
+(the engine run the `done` carries) -- and the sample beside it only until its
+bands are read (`keep: false`, then forgotten on the engine). A server from
+before this would have held it in the run on show's place, so the page asks
+only one that says so; anywhere else the run is read as it was, in the tab or,
+where the engine cannot open the file, in its worker. Tested by serve.py's
+slots and holds (`test_a_run_opened_beside_is_held_beside_the_run_on_show_and_replaces_none`)
+and through the page's worker against each engine (`beside` in
+worker_engine.mjs's `openFile`: held under its own id, one more run held, the
+run on show still answering, the same series and bands). Measured on the
+assessment's results file, opened as the run on show and then beside it on the
+C++ engine, by the page from before this and then by this one, twice: 7.74 and
+7.75 s by the page before, 7.73 and 6.87 by this one -- the engine's open and
+what it sends taking about as long as the tab's own build did -- the tab at 1.9
+to 2.1 GB where it
+went to 3.3 to 3.4 (at its peak 2.1 where it reached 4.4), the page's own thread
+held 1.6 s in all where it was held 2.1, and the engine holding the run beside
+at 3 GB. Both spend most of a second of the page's thread setting the run
+beside into what is shown.
+
 **Samples an engine holds.** A sample is every realisation of every kept series
 -- 2,000 realisations of `biosphere.json`'s 40 kept series over 400 times is
 256 MB -- and the page draws their bands. So a `probabilistic` job that is a

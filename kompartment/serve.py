@@ -88,9 +88,12 @@ engine to open the run in it and then the probabilistic run beside it -- `open`
 jobs, `part` "run" or "sample", the file by the id it was handed over under,
 whose path only this server tells the engine. The engine reads each against its
 build of the page's model, as the page reads one, and holds it as it holds one
-it made, in place of the page's last; the page reads only the model. The file
-is let go of once they are open (`/engine/files/<id>/forget`), when its page
-goes, or when nothing has asked for it for ten minutes.
+it made, in place of the page's last; the page reads only the model. A run
+opened beside the page's own (Open a run…, `beside` in the job's options, which
+`opens` lists) is held as a run kept beside is, replacing none, and the sample
+beside it only until its bands are read. The file is let go of once they are
+open (`/engine/files/<id>/forget`), when its page goes, or when nothing has
+asked for it for ten minutes.
 
 The engines answer only the page this server served. Every request under
 `/engine/` carries a token the server writes into that page -- but for the
@@ -247,8 +250,11 @@ class Job:
         asked = isinstance(options, dict) and options.get("keep") is True
         self.keep = asked and (kind in ("run", "replay", "re-evaluate", "open") or kind == "probabilistic"
                                and not options.get("tornado") and not options.get("gsa"))
-        # Which of the two a page's held run is: its next of the same kind replaces it.
-        self.slot = "sample" if kind == "probabilistic" or kind == "open" and asked and options.get("part") == "sample" \
+        # Which of the two a page's held run is: its next of the same kind replaces it. A file's
+        # run, or its sample, opened beside the page's own (`beside`) is kept beside them instead,
+        # as a run kept beside is (`keep_beside`): nothing replaces it.
+        self.slot = "kept" if kind == "open" and asked and options.get("beside") is True \
+            else "sample" if kind == "probabilistic" or kind == "open" and asked and options.get("part") == "sample" \
             else "run"
         # The engine's process it ran in: a held run lasts as long as that does.
         self.generation = None
@@ -578,9 +584,11 @@ class Engines:
         # and a sample saved with it. A page asks for the sample's series from here only where this says
         # so: a server from before would take a save naming a sample for one without it, and write the
         # file without the series. And what an engine opens of a results file a page hands over
-        # (`put_file`, `open` jobs): a page hands one over only where this says so.
+        # (`put_file`, `open` jobs): a page hands one over only where this says so -- and opens one
+        # beside its own run only where it says `beside`: a server from before would hold it in
+        # place of the run on show.
         return {"default": self.default, "explicit": self.explicit, "held": held, "memory": MEMORY,
-                "saves": ["run", "sample"], "opens": ["run", "sample"],
+                "saves": ["run", "sample"], "opens": ["run", "sample", "beside"],
                 "engines": {n: e.info() for n, e in self.engines.items()}}
 
     def submit(self, kind, engine, client, model, options):
@@ -656,8 +664,12 @@ class Engines:
         self.forget(job, taken=True)
         if job.keep:
             with self.lock:
-                older = [k for k, r in self.kept.items() if r["client"] == job.client and r["slot"] == job.slot]
-                self.kept[job.id] = {"engine": job.engine, "client": job.client, "generation": job.generation,
+                # One opened beside is held as one kept beside: under `<page>#kept`, replacing none.
+                beside = job.slot == "kept"
+                client = f"{job.client.split('#', 1)[0]}#kept" if beside else job.client
+                older = [] if beside else [k for k, r in self.kept.items()
+                                           if r["client"] == job.client and r["slot"] == job.slot]
+                self.kept[job.id] = {"engine": job.engine, "client": client, "generation": job.generation,
                                      "slot": job.slot, "seen": time.time()}
             for k in older:
                 self.let_go(k)

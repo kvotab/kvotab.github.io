@@ -1069,8 +1069,65 @@ class HandedOver(unittest.TestCase):
         run = Job('open', 'python', 'pg', '{}', {'keep': True, 'part': 'run', 'file': 'f'}, None)
         sample = Job('open', 'python', 'pg', '{}', {'keep': True, 'part': 'sample', 'file': 'f'}, None)
         self.assertEqual([(run.keep, run.slot), (sample.keep, sample.slot)], [(True, 'run'), (True, 'sample')])
+        # Opened beside the page's own run (Open a run...): kept beside it, the run and its sample alike.
+        beside = [Job('open', 'python', 'pg', '{}', {'keep': True, 'part': part, 'file': 'f', 'beside': True}, None)
+                  for part in ('run', 'sample')]
+        self.assertEqual([(j.keep, j.slot) for j in beside], [(True, 'kept'), (True, 'kept')])
         # What the page's writer and serve.py's write at most: no ZIP64.
         self.assertEqual(self.server.MOST_FILE_BODY, 4 * 2 ** 30)
+
+    def test_a_run_opened_beside_is_held_beside_the_run_on_show_and_replaces_none(self):
+        server = self.server
+        told = []
+
+        class Stand:
+            """An engine that says what it is told."""
+            name = 'stand'
+
+            def tell(self, op, generation, **fields):
+                told.append((op, fields.get('run')))
+
+            def info(self):
+                return {}
+
+            def stop(self):
+                pass
+
+        with tempfile.TemporaryDirectory() as d:
+            engines = server.Engines({'stand': Stand()}, 'stand', tempfile.mkdtemp(dir=d))
+            try:
+                self.assertIn('beside', engines.info()['opens'])
+
+                def taken(kind, options):
+                    job = server.Job(kind, 'stand', 'pg', '{}', {'keep': True, **options}, os.path.join(d, archive_name()))
+                    Path(job.out).write_bytes(b'archive')
+                    job.state, job.generation = 'done', 1
+                    with engines.lock:
+                        engines.jobs[job.id] = job
+                    engines.take(job)
+                    return job.id
+
+                def archive_name():
+                    return f'{len(os.listdir(d))}-{time.time_ns()}.zip'
+                shown = taken('run', {})
+                sample = taken('probabilistic', {'iterations': 2})
+                a = taken('open', {'part': 'run', 'file': 'f', 'beside': True})
+                b = taken('open', {'part': 'run', 'file': 'f', 'beside': True})
+                c = taken('open', {'part': 'sample', 'file': 'f', 'beside': True})
+                held = {k: (r['client'], r['slot']) for k, r in engines.kept.items()}
+                self.assertEqual(held, {shown: ('pg', 'run'), sample: ('pg', 'sample'), a: ('pg#kept', 'kept'),
+                                        b: ('pg#kept', 'kept'), c: ('pg#kept', 'kept')})
+                self.assertEqual(told, [])
+                # The page's next run replaces the run on show, and nothing opened beside it.
+                after = taken('run', {})
+                self.assertEqual(told, [('forget', shown)])
+                self.assertTrue({after, a, b, c} <= set(engines.kept))
+                # Let go of with the page.
+                engines.let_go_of_client('pg')
+                self.assertEqual(engines.kept, {})
+                self.assertEqual(sorted(told), sorted([('forget', k) for k in (shown, after, sample, a, b, c)]))
+            finally:
+                engines.close()
 
     def test_a_file_handed_over_is_kept_for_its_page_until_it_is_let_go_of(self):
         server = self.server
@@ -1417,7 +1474,7 @@ class Server(unittest.TestCase):
         # sent: the engine told the file's path by serve.py alone, never the page's. Refused to another page, and
         # let go of when the page says so.
         ok = {'X-Kompartment-Token': self.token}
-        self.assertEqual(json.loads(self.call('/engine/info', **ok)[1])['opens'], ['run', 'sample'])
+        self.assertEqual(json.loads(self.call('/engine/info', **ok)[1])['opens'], ['run', 'sample', 'beside'])
         bio = json.loads((EXAMPLES / 'biosphere.json').read_text())
         _, whole_run = self.finished(bio, 'maker', keep=False)
         _, whole_sample = self.finished(bio, 'maker', kind='probabilistic', iterations=4, seed=2, keep=False)
@@ -1521,6 +1578,10 @@ class Server(unittest.TestCase):
         # no engine, read by the worker itself.
         refused = got['openFile'].pop('refused')
         self.assertIn('does not describe this model', refused or '')
+        # Opened beside the run on show: held as a run of its own -- one more held, its sample let go of once
+        # its bands are read -- and the run on show still answers.
+        self.assertEqual(got['openFile'].pop('beside'), {'held': True, 'count': 1, 'shown': 200, 'columns': True,
+                                                         'bands': True})
         self.assertEqual(got['openFile'], {'error': None, 'handed': True, 'held': True, 'brought': False,
                                            'columns': True, 'sample': True, 'questions': [], 'here': True,
                                            'handedFirst': True})

@@ -14463,14 +14463,32 @@ async function keepRun({ app = false } = {}) {
 /**
  * Opens a run saved with its model beside this one, without opening the model
  * in place of this one. An assessment brings the runs Ecolego stored of it.
+ *
+ * With an engine chosen beside Run that opens a file's run beside the page's
+ * own (`engineDirectory`), only the model is read here and the file is handed
+ * to serve.py as it is read: the engine opens the run where the file lies and
+ * holds it beside this one (`startBesideFromFile`). Read here, an assessment's
+ * run is a gigabyte, and every state is held in a worker of the tab's.
  */
 async function openRunBeside(file) {
+	const directory = await engineDirectory(file, { beside: true }).catch(() => null);
+	let handing = directory ? handOver(file) : null;
+	try {
+		handing = await openRunBesideRead(file, directory, handing);
+	} finally {
+		// Handed over, and not passed on to be opened: let go of.
+		letGoOfHanded(handing);
+	}
+}
+
+/** `openRunBeside` past the choice of where its run is opened: what is still handed over and not passed on. */
+async function openRunBesideRead(file, directory, handing) {
 	let read;
 	try {
-		read = await readModelFile(file);
+		read = await readModelFile(file, { directory });
 	} catch (e) {
 		flash(`${file.name} could not be read: ${e.message ?? e}`, 'warn');
-		return;
+		return handing;
 	}
 	if (read.stored?.runs.length) {
 		const from = state.stored?.runs.length ?? 0;
@@ -14483,24 +14501,24 @@ async function openRunBeside(file) {
 			+ (sampled ? ` — ${sampled === n ? (n === 1 ? 'a probabilistic run' : 'all probabilistic')
 				: `${sampled} of them probabilistic`}, drawn as ${sampled === 1 ? 'its' : 'their'} median and band` : '')
 			+ '.', 'info');
-		return;
+		return handing;
 	}
 	if (!read.dataset) {
 		flash(read.datasetProblem
 			? `The run in ${file.name} could not be read: ${read.datasetProblem}`
 			: `${file.name} holds a model and no run. Save one with Save → Model with results `
 				+ 'and open that, or keep the run on screen with Keep this run.', 'warn');
-		return;
+		return handing;
 	}
 	if (!workerAvailable()) {
 		flash('A run opened beside this one needs the simulation worker, which this browser '
 			+ 'is not using.', 'warn');
-		return;
+		return handing;
 	}
 	if (heldBeside() >= MOST_HELD) {
 		flash(`${MOST_HELD} runs are held beside this one already, each with its states in `
 			+ 'memory: forget one first.', 'warn');
-		return;
+		return handing;
 	}
 	// Settled as opening the file would settle it (see `setModel`), which is
 	// what the run in it was checked against when it was saved.
@@ -14512,7 +14530,13 @@ async function openRunBeside(file) {
 		timeUnit: project.simulation?.time_unit ?? 'year', r: null, worker: null, runId: 0,
 	};
 	addBeside(run);
+	// Its run left in the file, for the engine to open: what was read here is the model and its account.
+	if (read.dataset.file) {
+		startBesideFromFile(run, project, read.dataset, handing);
+		return null;
+	}
 	startBeside(run, project, read.dataset);
+	return handing;
 }
 
 /**
@@ -14567,6 +14591,40 @@ function startBesideOnEngine(run, project, { handle, data }) {
 	w.postMessage({ type: 'open-engine-run', id: run.runId, project, data, handle });
 }
 
+/**
+ * A run in a results file opened beside this one on the engine chosen beside
+ * Run (`openRunBeside`): a worker of its own has the engine open it where the
+ * file lies, and holds it as a run kept on an engine is held -- without its
+ * states, its series asked of the engine -- beside the run on show, which it
+ * does not replace (`beside`). Where serve.py or the engine cannot, the worker
+ * reads the file itself, as one opened in this one's place is read.
+ */
+async function startBesideFromFile(run, project, data, handing) {
+	const handed = await handing;
+	const engine = engineFor();
+	// Forgotten, or the engine put down, while the file was handed over.
+	if (!state.stored?.runs.includes(run) || !engine) letGoOfHanded(Promise.resolve(handed));
+	if (!state.stored?.runs.includes(run)) return;
+	let w;
+	try {
+		w = new Worker(new URL('../worker/sim-worker.js', import.meta.url), { type: 'module' });
+	} catch (e) {
+		if (engine) letGoOfHanded(Promise.resolve(handed));
+		failBeside(run, e.message ?? String(e));
+		return;
+	}
+	run.worker = w;
+	run.runId = ++besideIds;
+	w.onmessage = (ev) => acceptBesideMessage(run, ev.data);
+	w.onerror = (e) => failBeside(run, e.message ?? 'its worker failed');
+	// The probabilistic run in the file comes as its bands and nothing more
+	// (`keep: false`), as one read here does: a run beside is drawn, not asked about.
+	w.postMessage({
+		type: 'open-file', id: run.runId, project, file: data.file, engine, sample: !!data.sample,
+		handed: engine ? handed : null, beside: true, keep: false,
+	});
+}
+
 function acceptBesideMessage(run, m) {
 	// Forgotten since its worker was asked.
 	if (!state.stored?.runs.includes(run)) return;
@@ -14595,8 +14653,11 @@ function acceptBesideMessage(run, m) {
 	}
 	if (m.id !== run.runId) return;
 	if (m.type === 'done') {
+		const payload = unpackPayload(m.payload);
+		// Held by an engine, as a file's run opened beside this one on it is: let go of there when it is.
+		if (payload.engineRun) run.engineRun = payload.engineRun;
 		run.r = {
-			...unpackPayload(m.payload), columns: [], runId: run.runId, worker: run.worker,
+			...payload, columns: [], runId: run.runId, worker: run.worker,
 			stored: { timeUnit: run.timeUnit },
 			// A kept run's sample, as the bands it had when it was kept.
 			prob: run.sample ?? null,
@@ -15297,10 +15358,11 @@ function dataEntryOf(project, entries) {
  * where serve.py says it does (`opens` in /engine/info) -- read from the end of
  * the file, so that only the model and what says what the run is are read
  * here. On an assessment the run is a gigabyte, all of which was read here.
- * Null for any other file, or with no such engine.
+ * Null for any other file, or with no such engine -- and, for a run opened
+ * beside this one (`beside`), where serve.py does not say it holds one so.
  */
-async function engineDirectory(file) {
-	if (!engineFor() || !engines.info?.opens?.includes('run')) return null;
+async function engineDirectory(file, { beside = false } = {}) {
+	if (!engineFor() || !engines.info?.opens?.includes(beside ? 'beside' : 'run')) return null;
 	const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
 	if (!(head[0] === 0x50 && head[1] === 0x4b && head[2] === 0x03 && head[3] === 0x04)) return null;
 	const { zipDirectory } = await import('../io/zip.js');
