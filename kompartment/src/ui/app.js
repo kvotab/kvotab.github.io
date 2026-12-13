@@ -120,6 +120,7 @@ import { buildSystem } from '../sim/builder.js';
 // What a run *would* report, from the layout alone -- so the endpoint picker
 // can offer its list before the model has been run.
 import { outputsOf } from '../sim/runner.js';
+import { unpackPayload } from '../sim/byblock.js';
 import {
 	samplingPlan, slotName, groupOf, engineLimits, MOST_BYTES, MOST_BYTES_ASKED,
 } from '../sim/probabilistic.js';
@@ -1288,7 +1289,13 @@ function ensureWorker() {
 			setProgress(m.fraction, m.at);
 			return;
 		}
-		if (m.type === 'done') { keepTimed(m.payload); acceptResults(m.payload, m.replayed ?? null, m.log ?? null); return; }
+		// Its outputs come a block at a time, and are listed again here (../sim/byblock.js).
+		if (m.type === 'done') {
+			const payload = unpackPayload(m.payload);
+			keepTimed(payload);
+			acceptResults(payload, m.replayed ?? null, m.log ?? null);
+			return;
+		}
 		if (m.type === 'prob-bands') { acceptProbBands(m); return; }
 		if (m.type === 'prob-categories') { acceptCategories(m); return; }
 		if (m.type === 'prob-summary') { acceptSummary(m); return; }
@@ -1760,7 +1767,12 @@ function acceptScenarioMessage(entry, m) {
 		paintProgress();
 		return;
 	}
-	if (m.type === 'done') { keepTimed(m.payload); acceptScenario(entry, m.payload); return; }
+	if (m.type === 'done') {
+		const payload = unpackPayload(m.payload);
+		keepTimed(payload);
+		acceptScenario(entry, payload);
+		return;
+	}
 	if (m.type === 'reused') {
 		// Refused, as `acceptReuseRefused` is for the selected scenario: the
 		// states moved after all, so it is solved.
@@ -14584,7 +14596,7 @@ function acceptBesideMessage(run, m) {
 	if (m.id !== run.runId) return;
 	if (m.type === 'done') {
 		run.r = {
-			...m.payload, columns: [], runId: run.runId, worker: run.worker,
+			...unpackPayload(m.payload), columns: [], runId: run.runId, worker: run.worker,
 			stored: { timeUnit: run.timeUnit },
 			// A kept run's sample, as the bands it had when it was kept.
 			prob: run.sample ?? null,

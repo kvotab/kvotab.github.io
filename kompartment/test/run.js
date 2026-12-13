@@ -154,10 +154,13 @@ function simWorker() {
 		});
 		await import('../src/worker/sim-worker.js');
 		assert(handler, 'the worker did not install a handler');
+		// A run's outputs cross a block at a time, and are listed again as the page takes the message.
+		const { unpackPayload } = await import('../src/sim/byblock.js');
+		const asTaken = (m) => (m?.type === 'done' ? { ...m, payload: unpackPayload(m.payload) } : m);
 		let queue = Promise.resolve();
-		const direct = async (msg) => {
+		const direct = async (msg, { raw = false } = {}) => {
 			const got = [];
-			listeners.set(msg.id, (m) => got.push(m));
+			listeners.set(msg.id, (m) => got.push(raw ? m : asTaken(m)));
 			try { await handler({ data: msg }); } finally { listeners.delete(msg.id); }
 			return got;
 		};
@@ -167,8 +170,10 @@ function simWorker() {
 			return next;
 		};
 		return {
-			/** Posts `msg` and resolves with every reply under its id. */
+			/** Posts `msg` and resolves with every reply under its id, as the page takes them. */
 			ask: (msg) => turn(() => direct(msg)),
+			/** The same, the replies as the worker sent them. */
+			askRaw: (msg) => turn(() => direct(msg, { raw: true })),
 			/**
 			 * Several questions with nothing else between them, `fn` asking
 			 * them through the `ask` it is handed. The worker holds one sample,
@@ -10544,19 +10549,17 @@ test('a run kept beside the next ones stays on the engine that holds it, read by
 
 test('a kept run’s outputs a block at a time: what the engines send reads back to the page’s own list, field for field and key for key, and goes whole where it cannot go so or the worker does not ask', async () => {
 	const { readFileSync, readdirSync } = await import('node:fs');
-	const { unpackOutputs, EngineResults } = await import('../src/worker/engine-results.js');
+	const { EngineResults } = await import('../src/worker/engine-results.js');
 	const { outputsOf, donePayload } = await import('../src/sim/runner.js');
-	const { packOutputs, byBlockCases } = await import('./byblock-fixtures.mjs');
+	const { packOutputs, unpackOutputs } = await import('../src/sim/byblock.js');
+	const { byBlockCases } = await import('./byblock-fixtures.mjs');
 	const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-	// A derived value has no nuclide in the page's own list, and null in what an engine sends of it, whole or a block
-	// at a time: the same to whatever reads it.
-	const asSent = (list) => list.map((o) => ({ ...o, nuclide: o.nuclide ?? null }));
 	// The file the Python, Julia and C++ engines compare what they send with is what the application writes now.
 	const fixture = JSON.parse(readFileSync(new URL('./fixtures/byblock.json', import.meta.url), 'utf8'));
 	const cases = byBlockCases();
 	assert(same(fixture.cases, cases.map(({ name, model, byBlock }) => ({ name, model, byBlock }))),
 		'test/fixtures/byblock.json is not what `node test/byblock-fixtures.mjs` writes now: write it again');
-	for (const c of cases) assert(same(unpackOutputs(c.byBlock), asSent(c.outputs)), `${c.name} does not read back`);
+	for (const c of cases) assert(same(unpackOutputs(c.byBlock), c.outputs), `${c.name} does not read back`);
 	// Every example's list, as the page is sent it, a block at a time and back.
 	for (const f of readdirSync(new URL('../examples/', import.meta.url)).filter((x) => x.endsWith('.json'))) {
 		const project = new Project(JSON.parse(readFileSync(new URL(`../examples/${f}`, import.meta.url), 'utf8')));
@@ -10568,7 +10571,7 @@ test('a kept run’s outputs a block at a time: what the engines send reads back
 		};
 		const { outputs } = donePayload(results, outputsOf(system, project));
 		const packed = packOutputs(outputs);
-		assert(packed && same(unpackOutputs(packed), asSent(outputs)), `${f} does not go a block at a time and back`);
+		assert(packed && same(unpackOutputs(packed), outputs), `${f} does not go a block at a time and back`);
 	}
 	// What no case lists: a far-field path's cells, a lookup table's points (an index past the model's lists), and a
 	// value for the run that is not a number, which goes as the whole list sends it -- null.
@@ -10620,13 +10623,48 @@ test('a kept run’s outputs a block at a time: what the engines send reads back
 		solution: { t: [0], y: null, stats: {} }, timing: null,
 	});
 	const byBlock = holding({ byBlock: good });
-	assert(byBlock.outputs() === byBlock.outputs() && same(byBlock.outputs(), asSent(cases[0].outputs)));
+	assert(byBlock.outputs() === byBlock.outputs() && same(byBlock.outputs(), cases[0].outputs));
 	assert(holding({ outputs: cases[0].outputs }).outputs() === cases[0].outputs);
 	// Asked of the engine for every run it keeps -- a run, a file's run opened, an edit worked out, a realisation
 	// replayed -- and not of a sample, which sends no outputs of the run.
 	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
 	assert(/engineArchive\(msg, 'replay', \{\s+\.\.\.KEPT, index: msg\.index,/.test(worker)
 		&& (worker.match(/\bKEPT\b/g) ?? []).length === 5, 'a kept run is not asked for its outputs a block at a time');
+});
+
+test('a finished run crosses to the page with its outputs a block at a time, and the page lists them again as it takes it: the list a run here has, key for key', async () => {
+	const { readFileSync } = await import('node:fs');
+	const { packOutputs, packPayload, unpackPayload } = await import('../src/sim/byblock.js');
+	const { donePayload } = await import('../src/sim/runner.js');
+	const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+	const w = await simWorker();
+	for (const name of ['biosphere', 'landscape']) {
+		const raw = JSON.parse(readFileSync(new URL(`../examples/${name}.json`, import.meta.url), 'utf8'));
+		const sent = (await w.askRaw({ type: 'run', id: 9101, project: raw })).find((m) => m.type === 'done');
+		assert(sent?.payload.byBlock && !('outputs' in sent.payload), `${name}: the run crossed with its outputs listed`);
+		const results = run(raw);
+		const here = donePayload(results, results.outputs());
+		const taken = unpackPayload(sent.payload);
+		assert(same(taken.outputs, here.outputs), `${name}: the page does not list the outputs the run has`);
+		// The rest of the account as it was sent.
+		assert(Object.keys(here).every((k) => k in taken) && !('byBlock' in taken) && same(taken.t, here.t), `${name}: ${Object.keys(taken)}`);
+	}
+	// A list that will not go a block at a time crosses whole; one an engine sent packed is handed on as it came.
+	const odd = { t: [0], outputs: [{ kind: 'x', block: 'A', nuclide: null, dims: [], index: null, label: 'B', unit: '', constant: null }] };
+	assert(packPayload(odd) === odd && unpackPayload(odd) === odd);
+	const listed = [{ kind: 'x', block: 'A', nuclide: null, dims: [], index: null, label: 'A', unit: '', constant: 2 }];
+	const byBlock = packOutputs(listed);
+	assert(packPayload({ t: [0], outputs: listed }, byBlock).byBlock === byBlock);
+	// Every `done` the worker posts goes through `postDone`; the page takes each of the three kinds of worker's
+	// through `unpackPayload` before anything reads it.
+	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
+	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
+	assert(!/self\.postMessage\(\{\s*type: 'done'/.test(worker) && (worker.match(/\n\s*postDone\(\{/g) ?? []).length === 9
+		&& /function postDone\(message, results\) \{\s+self\.postMessage\(\{ \.\.\.message, payload: packPayload\(message\.payload, results\?\.page\?\.byBlock \?\? null\) \}\);/.test(worker),
+	'a run is posted to the page with its outputs listed');
+	assert((app.match(/unpackPayload\(m\.payload\)/g) ?? []).length === 3
+		&& !/acceptResults\(m\.payload|acceptScenario\(entry, m\.payload|\.\.\.m\.payload, columns: \[\]/.test(app),
+	'the page reads a run’s outputs before listing them again');
 });
 
 test('a tornado’s ends are read as numbers are read: text as the number it says, null as no end given', async () => {
@@ -46882,7 +46920,8 @@ test('a split is weighed against a whole solve that was timed, and a model only 
 		&& /if \(!hiddenInRun\) keepSplitTimes\(timed\.key, timed\.record\);/.test(app)
 		&& /document\.addEventListener\('visibilitychange', \(\) => \{\n\t+if \(document\.visibilityState !== 'visible'\) hiddenInRun = true;/.test(app)
 		&& /hiddenInRun = false;\n\t+ensureWorker\(\)\.postMessage\(\{\n\t+type: reuse \? 're-evaluate' : 'run',/.test(app), 'a run in the background is kept');
-	assert((app.match(/keepTimed\(m\.payload\);/g) ?? []).length === 2, 'a finished run’s timings are not kept');
+	assert((app.match(/const payload = unpackPayload\(m\.payload\);\s+keepTimed\(payload\);/g) ?? []).length === 2,
+		'a finished run’s timings are not kept');
 	assert(/comparing: 'Solving whole this once, to compare with solving in parts…',/.test(app), 'the comparison is not said while it runs');
 
 	// And what the log says of a split: against a whole solve timed here, or

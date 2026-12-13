@@ -1498,6 +1498,9 @@ class Server(unittest.TestCase):
         # The outputs sent a block at a time, read back by the worker: the page's own list, of a model with a unit
         # that changes within a block, a nuclide second in its index, values for the run and derived values.
         self.assertEqual(got['byBlock'], {'engine': 'python', 'outputs': 16, 'same': True})
+        # Every run, the engine's and the worker's own, crossed to the page with its outputs a block at a time.
+        self.assertEqual(got['crossed']['whole'], 0, got['crossed'])
+        self.assertGreater(got['crossed']['byBlock'], 10, got['crossed'])
         self.assertEqual((got['run']['engine'], got['run']['saved']), ('python', True))
         self.assertLessEqual(got['run']['worst'], 1e-12)
         # What the diagram and a scene's arrows read of a run its engine holds, asked of the engine --

@@ -1255,13 +1255,16 @@ export function outputsOf(system, project) {
  * No series in it. A run keeps only its states and every other value is worked
  * out when a chart or a table asks, so what reaches the page is the list of
  * outputs and nothing of their values. `dims` and `index` say which index
- * combination a line is, which is what the chart's filters select on.
+ * combination a line is, which is what the chart's filters select on. The
+ * worker sends the list a block at a time (`packPayload` in ./byblock.js); a
+ * derived value's nuclide is null, as an engine says it, so that it reads back
+ * the same.
  */
 export function donePayload(results, outputs) {
 	return {
 		t: results.t,
 		outputs: outputs.map((o) => ({
-			kind: o.kind, block: o.block, nuclide: o.nuclide,
+			kind: o.kind, block: o.block, nuclide: o.nuclide ?? null,
 			dims: o.dims ?? [], index: o.index ?? null,
 			label: o.label, unit: o.unit,
 			constant: results.constantOf(o),

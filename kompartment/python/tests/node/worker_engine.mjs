@@ -12,8 +12,18 @@ import { readFileSync } from 'node:fs';
 
 const [src, base, token, engineName, examples] = process.argv.slice(2);
 const messages = [];
+// A run's outputs cross a block at a time, and are listed again as the page takes the message; how many crossed so.
+const { unpackPayload } = await import(`${src}/sim/byblock.js`);
+const crossed = { byBlock: 0, whole: 0 };
 globalThis.self = globalThis;
-globalThis.postMessage = (m) => { messages.push(m); };
+globalThis.postMessage = (m) => {
+	if (m?.type === 'done') {
+		crossed[m.payload?.byBlock ? 'byBlock' : 'whole']++;
+		messages.push({ ...m, payload: unpackPayload(m.payload) });
+		return;
+	}
+	messages.push(m);
+};
 const realFetch = globalThis.fetch;
 globalThis.fetch = (url, opts) => realFetch(new URL(url, base), opts);
 await import(`${src}/worker/sim-worker.js`);
@@ -523,5 +533,6 @@ out.profile = {
 		&& sameSeries(farThere.profile.depth, farHere.profile.depth),
 	values: farThere.profile?.values.length ?? 0,
 };
+out.crossed = crossed;
 process.stdout.write(JSON.stringify(out));
 process.exit(0);

@@ -7110,14 +7110,14 @@ every index name, kind, list of dimensions and unit once; runs of outputs of
 one block with the same kind, dimensions, place of the nuclide in the index,
 unit, change over the run and one value for it; each output's index as numbers;
 and those values. The worker reads it back into the same list, once
-(`unpackOutputs` in src/worker/engine-results.js, from `EngineResults.outputs`):
+(`unpackOutputs` in src/sim/byblock.js, from `EngineResults.outputs`):
 a label is its block and its index, a nuclide the name at its place. What a
 worker beside is handed of a kept run carries it so (`engineData`), and reads it
 back itself. An output that is not what its block and its index make of it
 sends the list whole, as an engine from before this does, not knowing the
 option, and the worker reads that as it always did. Each engine writes the same
 lists in the same order (`_by_block`, `_service_by_block`, `by_block_of`) as
-test/byblock-fixtures.mjs writes them from the page's own list: each one's
+`packOutputs` there writes them from the page's own list: each one's
 service test compares what it sends of five models with test/fixtures/byblock.json
 -- four examples and one made up for what none has: a unit that changes within
 a block, a nuclide second in its index, an index without one, values for the
@@ -7136,6 +7136,27 @@ engine writing for 1.1 s where it wrote for 2.8, the meta 11.8 MB where it was
 held 4.1; the tab at 1.1 GB where it went to 1.9 (1.4 and 2.3 with a chart
 drawn). What the engine still spends writing is mostly describing the outputs,
 which it needs to answer for a series by its label.
+
+**And to the page a block at a time.** Every finished run crosses from the
+worker to the page so too (`postDone`, `packPayload`), and the page lists the
+outputs again as it takes the message (`unpackPayload`, where it takes a
+`done` from its worker, a scenario's or one beside): cloned whole, the
+assessment's list was 133 MB, 0.4 s serialised in the worker and 0.7 s rebuilt
+on the page's own thread, which can do nothing else meanwhile; packed, 2.6 MB,
+0.2 s packed and 0.1 s read back. A run an engine holds hands on the engine's
+own packing (`page.byBlock`), and a list that will not go so crosses whole. A
+run solved on the page's own thread crosses nothing and is not packed. The
+page's list is the one a run here makes, key for key: `donePayload` gives a
+derived value a null nuclide, as an engine does. The suite's worker harness
+and the engine driver take a `done` as the page does (`askRaw` for what was
+sent). Measured on the assessment's results file opened on the C++ engine, by
+the page from before this and then by this one, twice: the open in 5.2 s where
+it took 6.3, of which from the worker being asked to the run on the page 3.3 s
+where it was 4.2; the page's thread held for 0.20 s at once taking it where it
+was held 0.57; the tab at 0.89 GB where it went to 1.1 (1.2 and 1.4 with a
+chart drawn). (The first pair's open through this page took 12.2 s: its
+upload of the file to serve.py, which the page waits for and which nothing
+here changes, took six seconds longer while the machine was busy.)
 
 ## Asking where a file goes
 

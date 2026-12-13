@@ -256,7 +256,7 @@ struct Service {
     }
 
     // A run's outputs a block at a time (`byBlock`), as the page reads them back (`unpackOutputs` in
-    // the application's src/worker/engine-results.js) and as its test/byblock-fixtures.mjs writes them
+    // the application's src/sim/byblock.js) and as its `packOutputs` there writes them
     // (Julia's `_service_by_block`): every name an index holds, every kind, list of dimensions and
     // unit numbered where it is first met; runs of outputs of one block with the same kind,
     // dimensions, place of the nuclide in the index, unit, change over the run and one value for it;

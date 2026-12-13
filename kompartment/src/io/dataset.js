@@ -104,7 +104,7 @@
  * `onEngine`, with the run's mass-balance audit worked out there and `page`,
  * what the page reads of a run besides its series, so that the worker need not
  * build the model to hold it -- its outputs a block at a time, where the worker
- * asks for them so (`unpackOutputs` in ../worker/engine-results.js). Read here
+ * asks for them so (../sim/byblock.js). Read here
  * as any other, it is restored by the worker against an engine rather than by
  * `restoreResults`.
  *

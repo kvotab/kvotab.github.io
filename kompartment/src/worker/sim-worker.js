@@ -21,10 +21,12 @@
  * page on `done` is the list of outputs and nothing of their values, and the
  * values the page is showing come across on request, a handful at a time. The
  * alternative, a column for every output, was 800 MB on a landscape model
- * before the page had drawn a line.
+ * before the page had drawn a line. The list itself crosses a block at a time
+ * (`postDone`): on the largest assessment it is 688,922 outputs.
  */
 
 import { run, Results, donePayload } from '../sim/runner.js';
+import { packPayload } from '../sim/byblock.js';
 import { buildSystem } from '../sim/builder.js';
 import { valuesAtStart } from '../sim/atstart.js';
 import * as fdlibm from '../domain/fdlibm.js';
@@ -149,6 +151,19 @@ function postError(id, e) {
 		type: 'error', id, name: e.name ?? 'Error',
 		message: e.message ?? String(e), blockName: e.blockName ?? null, hint: e.hint ?? null,
 	});
+}
+
+/**
+ * Tells the page a run is done, with its outputs a block at a time
+ * (`packPayload` in ../sim/byblock.js), which the page reads back as it takes
+ * the message (`unpackPayload`). On the largest assessment the list is 688,922
+ * objects: cloned whole, 0.4 s here and then 0.7 s of rebuilding it on the
+ * page's own thread, which can do nothing else meanwhile; a block at a time it
+ * is a few megabytes, 0.2 s packed here and a tenth of a second read back
+ * there. A run an engine holds hands on what the engine sent packed already.
+ */
+function postDone(message, results) {
+	self.postMessage({ ...message, payload: packPayload(message.payload, results?.page?.byBlock ?? null) });
 }
 
 /** The last tornado, so its table can be read for another output. */
@@ -1245,7 +1260,7 @@ const ENGINE_POLL = 150;
 
 /**
  * What a job whose run the engine keeps asks of it: to keep the run, and to
- * send its outputs a block at a time (`unpackOutputs` in ./engine-results.js).
+ * send its outputs a block at a time (../sim/byblock.js).
  * An engine from before that sends them whole, which is read as it always was.
  */
 const KEPT = Object.freeze({ keep: true, outputs: 'by block' });
@@ -1401,12 +1416,12 @@ async function runOnEngine(msg) {
 	const outputs = results.outputs();
 	// Which engine made these states, for a re-evaluation over them to say.
 	last = { id, results, outputs, rev: msg.rev ?? null, engine: engine.name };
-	self.postMessage({
+	postDone({
 		type: 'done', id,
 		// With the job, where the engine holds the run: the page can let it go.
 		payload: { ...donePayload(results, outputs), engine: engine.name, ...(results.onEngine ? { engineRun: job } : {}) },
 		log: Array.isArray(data.meta.log) ? data.meta.log : null,
-	});
+	}, results);
 }
 
 /**
@@ -1460,12 +1475,12 @@ async function openOnEngine(msg) {
 		results.timing = { ...(data.meta.timing ?? {}), opened: true, engine: engine.name };
 		const outputs = results.outputs();
 		last = { id, results, outputs, rev: msg.rev ?? null, engine: engine.name };
-		self.postMessage({
+		postDone({
 			type: 'done', id, opened: true,
 			payload: { ...donePayload(results, outputs), engine: engine.name, engineRun: opened.job },
 			// The account the file carries of the run that made it.
 			log: Array.isArray(data.meta.log) ? data.meta.log : null,
-		});
+		}, results);
 		if (msg.sample) await openSampleOnEngine(msg, handed.file);
 	} finally {
 		fetch(`/engine/files/${handed.file}/forget`, { method: 'POST', headers }).catch(() => {});
@@ -1530,10 +1545,10 @@ async function reevaluateOnEngine(msg, held) {
 	results.timing = { ...(data.meta.timing ?? {}), reused: true, engine: engine.name };
 	const outputs = results.outputs();
 	last = { id, results, outputs, rev: msg.rev ?? null, engine: engine.name };
-	self.postMessage({
+	postDone({
 		type: 'done', id, reused: true,
 		payload: { ...donePayload(results, outputs), engine: engine.name, ...(results.onEngine ? { engineRun: got.job } : {}) },
-	});
+	}, results);
 	return true;
 }
 
@@ -1556,12 +1571,12 @@ async function replayOnEngine(msg) {
 	const outputs = results.outputs();
 	last = { id, results, outputs, rev: msg.rev ?? null, engine: engine.name };
 	const { index, iterations, values } = data.meta.replayed;
-	self.postMessage({
+	postDone({
 		type: 'done', id,
 		replayed: { index, iterations, seed: msg.seed, tornado: !!msg.tornado, values },
 		payload: { ...donePayload(results, outputs), engine: engine.name },
 		log: Array.isArray(data.meta.log) ? data.meta.log : null,
-	});
+	}, results);
 }
 
 /**
@@ -1792,11 +1807,11 @@ async function openHere(msg, data) {
 		};
 		const outputs = results.outputs();
 		last = { id, results, outputs, rev: msg.rev ?? null };
-		self.postMessage({
+		postDone({
 			type: 'done', id, opened: true, payload: donePayload(results, outputs),
 			// The account the archive carries of the run that made it.
 			log: Array.isArray(data.meta.log) ? data.meta.log : null,
-		});
+		}, results);
 		if (data.sample) {
 			let payload = null;
 			try {
@@ -2700,7 +2715,7 @@ self.onmessage = async (ev) => {
 			};
 			const outputs = results.outputs();
 			last = { id, results, outputs, rev: msg.rev ?? null };
-			self.postMessage({
+			postDone({
 				type: 'done', id,
 				replayed: {
 					index: r.index, iterations: r.iterations, seed: msg.seed,
@@ -2708,7 +2723,7 @@ self.onmessage = async (ev) => {
 					values: r.values,
 				},
 				payload: donePayload(results, outputs),
-			});
+			}, results);
 		} catch (e) {
 			if (cancelled) return;
 			postError(id, e);
@@ -3469,11 +3484,11 @@ self.onmessage = async (ev) => {
 			results.timing = { ...(data.meta.timing ?? {}), opened: true, engine: handle.engine.name };
 			const outputs = results.outputs();
 			last = { id, results, outputs, rev: null, engine: handle.engine.name };
-			self.postMessage({
+			postDone({
 				type: 'done', id, opened: true,
 				payload: { ...donePayload(results, outputs), engine: handle.engine.name, engineRun: handle.job },
 				log: Array.isArray(data.meta.log) ? data.meta.log : null,
-			});
+			}, results);
 		} catch (e) {
 			self.postMessage({
 				type: 'error', id, name: e.name ?? 'Results', message: e.message ?? String(e), blockName: null,
@@ -3562,10 +3577,10 @@ self.onmessage = async (ev) => {
 			// footer says so: only the algebra over them was worked out here.
 			const engine = last.engine ?? null;
 			last = { id, results, outputs, rev: msg.rev ?? null, engine };
-			self.postMessage({
+			postDone({
 				type: 'done', id, reused: true,
 				payload: { ...donePayload(results, outputs), ...(engine ? { engine } : {}) },
-			});
+			}, results);
 		} catch (e) {
 			// A model that will not build is a model that will not build --
 			// reported as it would be from a run, since that is what the page
@@ -3860,7 +3875,7 @@ self.onmessage = async (ev) => {
 			solveMs: plan.use ? record.wholeMs ?? estimatedWholeMs ?? null : results.timing?.solveMs ?? null,
 		};
 
-		self.postMessage({ type: 'done', id, payload });
+		postDone({ type: 'done', id, payload }, results);
 	} catch (e) {
 		postError(id, e);
 	}

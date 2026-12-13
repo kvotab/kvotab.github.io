@@ -8,7 +8,7 @@
  * the engine worked out, and what the page reads of a run besides its series --
  * the outputs as it lists them, each parameter's one value, the nuclides, how
  * df/dy was had, what the zero floor held -- as the engine worked those out
- * (`page`, its outputs a block at a time: `unpackOutputs`), so that the model
+ * (`page`, its outputs a block at a time: ../sim/byblock.js), so that the model
  * is not built here to hold the run. An engine that
  * sends no `page` has the run held against this worker's own build of the model,
  * which it was checked against (`checkLayout` in ../io/dataset.js).
@@ -24,6 +24,7 @@
  */
 
 import { Results } from '../sim/runner.js';
+import { unpackOutputs } from '../sim/byblock.js';
 
 export const engineName = (handle) => (
 	handle.engine?.name === 'julia' ? 'Julia' : handle.engine?.name === 'cpp' ? 'C++' : 'Python');
@@ -129,98 +130,6 @@ function readProfile(buffer, header, at) {
 		times,
 		values: data.slice(depths),
 	};
-}
-
-/**
- * A run's outputs as an engine that keeps the run lists them a block at a time
- * (`page.byBlock`), back into the list the page reads: the objects
- * `donePayload` makes of a run here, field for field and in the same order --
- * the list an engine sends whole (`page.outputs`) where the worker does not
- * ask for it so (`KEPT` in ./sim-worker.js), or where an output is not what
- * its block and its index make of it.
- *
- * On the largest assessment that list is 688,922 objects, 247 MB of JSON
- * written and deflated by the engine and inflated and parsed here, for every
- * run the engine keeps and every file it opens. A block at a time it is a few
- * megabytes, since most of it is what the rest of it says: a label is its
- * block and its index (`Soil [Cs-137, Lake]`, or the block alone), a nuclide
- * is one of the names in its index, and an output's kind, dimensions and
- * unit, whether it changes over the run and whether it has one value for the
- * run are, far more often than not, the output's before it.
- *
- *     count      how many outputs there are
- *     names      every name an index holds, once; `kinds`, `dims` (the lists
- *                of dimensions) and `units` the same
- *     blocks     runs of outputs, [n, block, kind, dims, nuclide, unit,
- *                changes, constant]: n outputs in a row of the block, the
- *                numbers of their kind, dimensions and unit in those lists,
- *                where in each one's index its nuclide is (-1: it has none),
- *                0 where they cannot change over the run (`timeDependent:
- *                false`), and 1 where each has one value for the run, the next
- *                of `constants`
- *     index      each output's index, a number in `names` a dimension, output
- *                after output
- *     constants  those values, in their order
- *
- * Each engine writes it as ../../test/byblock-fixtures.mjs does, and is
- * checked against what that writes.
- *
- * @param {object} byBlock
- * @returns {Array<object>}
- */
-export function unpackOutputs(byBlock) {
-	const bad = (why) => Object.assign(new Error(`The engine's list of the run's series ${why}: the run cannot be read here.`),
-		{ name: 'Engine' });
-	const { count, names, kinds, dims, units, blocks, index, constants } = byBlock ?? {};
-	if (!Number.isInteger(count) || count < 0 || count > 2 ** 32 - 1
-		|| ![names, kinds, dims, units, blocks, index, constants].every(Array.isArray)) {
-		throw bad('is not one this page reads');
-	}
-	const out = new Array(count);
-	let k = 0;
-	let x = 0;
-	let v = 0;
-	for (const run of blocks) {
-		const [n, block, kn, dn, place, un, changes, has] = Array.isArray(run) ? run : [];
-		const kind = kinds[kn];
-		const d = dims[dn];
-		const unit = units[un];
-		if (!Number.isInteger(n) || n < 1 || k + n > count || typeof block !== 'string' || typeof kind !== 'string'
-			|| !Array.isArray(d) || unit === undefined || !Number.isInteger(place) || place < -1 || place >= d.length
-			|| (changes !== 0 && changes !== 1) || (has !== 0 && has !== 1)) {
-			throw bad(`has a run of outputs it cannot have, at its output ${k + 1}`);
-		}
-		const w = d.length;
-		for (const end = k + n; k < end; k++) {
-			let ix = null;
-			let label = block;
-			let nuclide = null;
-			if (w) {
-				if (x + w > index.length) throw bad('runs out of index names');
-				ix = new Array(w);
-				for (let q = 0; q < w; q++) {
-					const name = names[index[x++]];
-					if (typeof name !== 'string') throw bad('names an index name it does not have');
-					ix[q] = name;
-				}
-				label = w === 1 ? `${block} [${ix[0]}]` : `${block} [${ix.join(', ')}]`;
-				if (place >= 0) nuclide = ix[place];
-			}
-			let constant = null;
-			if (has) {
-				constant = constants[v++];
-				if (typeof constant !== 'number') throw bad('runs out of values for the run');
-			}
-			const o = { kind, block, nuclide, dims: d, index: ix, label, unit, constant };
-			if (!changes) o.timeDependent = false;
-			out[k] = o;
-		}
-	}
-	if (k !== count || x !== index.length || v !== constants.length) {
-		throw bad(`does not add up: it says ${count} outputs and lists ${k}, with ${index.length - x} index names `
-			+ `and ${constants.length - v} values over`);
-	}
-	return out;
 }
 
 /**
