@@ -13,7 +13,10 @@
  * worker to the page with every finished run (`packPayload`, `unpackPayload`).
  * Whole, the assessment's list is 247 MB of JSON in an archive and 133 MB to
  * clone into the page, which rebuilds it on its own thread for seven tenths of a
- * second; a block at a time it is a few megabytes, read back in a tenth.
+ * second; a block at a time it is a few megabytes, read back in a tenth. Made
+ * whole again it is a hundred megabytes of objects, so a worker holding a run an
+ * engine keeps reads it an output at a time instead (`PackedOutputs`), and the
+ * page makes it whole once for the runs whose lists are the same (`listOutputs`).
  *
  *     count      how many outputs there are
  *     names      every name an index holds, once; `kinds`, `dims` (the lists
@@ -167,6 +170,144 @@ export function unpackOutputs(byBlock) {
 }
 
 /**
+ * The outputs a block at a time, read as a list an output at a time: `length`,
+ * and `at(k)` the object `unpackOutputs` makes of output `k`, made when it is
+ * asked for (`labelAt(k)` its label alone). What a worker holding a run an
+ * engine keeps holds of its outputs -- the few megabytes the engine sent, where
+ * the list made whole is a hundred megabytes on the largest assessment, and
+ * every worker holding a run beside held one. The runs are checked when it is
+ * made, an output's index names when it is read.
+ */
+export class PackedOutputs {
+	constructor(byBlock) {
+		const bad = (why) => Object.assign(new Error(`The engine's list of the run's series ${why}: the run cannot be read here.`),
+			{ name: 'Engine' });
+		const { count, names, kinds, dims, units, blocks, index, constants } = byBlock ?? {};
+		if (!Number.isInteger(count) || count < 0 || count > 2 ** 32 - 1
+			|| ![names, kinds, dims, units, blocks, index, constants].every(Array.isArray)) {
+			throw bad('is not one this page reads');
+		}
+		// Where each run starts: among the outputs, in `index` and in `constants`.
+		const runs = blocks.length;
+		this.first = new Float64Array(runs + 1);
+		this.indexAt = new Float64Array(runs + 1);
+		this.valueAt = new Float64Array(runs + 1);
+		let k = 0;
+		let x = 0;
+		let v = 0;
+		blocks.forEach((run, r) => {
+			const [n, block, kn, dn, place, un, changes, has] = Array.isArray(run) ? run : [];
+			const d = dims[dn];
+			if (!Number.isInteger(n) || n < 1 || k + n > count || typeof block !== 'string' || typeof kinds[kn] !== 'string'
+				|| !Array.isArray(d) || units[un] === undefined || !Number.isInteger(place) || place < -1 || place >= d.length
+				|| (changes !== 0 && changes !== 1) || (has !== 0 && has !== 1)) {
+				throw bad(`has a run of outputs it cannot have, at its output ${k + 1}`);
+			}
+			this.first[r] = k;
+			this.indexAt[r] = x;
+			this.valueAt[r] = v;
+			k += n;
+			x += n * d.length;
+			v += n * has;
+		});
+		if (k !== count || x !== index.length || v !== constants.length) {
+			throw bad(`does not add up: it says ${count} outputs and lists ${k}, with ${index.length - x} index names `
+				+ `and ${constants.length - v} values over`);
+		}
+		this.first[runs] = k;
+		this.byBlock = byBlock;
+		this.length = count;
+	}
+
+	/** The run output `k` is in. */
+	runOf(k) {
+		let lo = 0;
+		let hi = this.byBlock.blocks.length - 1;
+		while (lo < hi) {
+			const mid = (lo + hi + 1) >> 1;
+			if (this.first[mid] <= k) lo = mid;
+			else hi = mid - 1;
+		}
+		return lo;
+	}
+
+	/** Output `k`'s index names, or null: from where its run's lie in `index`. */
+	namesOf(r, j, w) {
+		const { names, index } = this.byBlock;
+		const ix = new Array(w);
+		const from = this.indexAt[r] + j * w;
+		for (let q = 0; q < w; q++) {
+			const name = names[index[from + q]];
+			if (typeof name !== 'string') {
+				throw Object.assign(new Error('The engine\'s list of the run\'s series names an index name it does not have: '
+					+ 'the run cannot be read here.'), { name: 'Engine' });
+			}
+			ix[q] = name;
+		}
+		return ix;
+	}
+
+	at(k) {
+		if (!Number.isInteger(k) || k < 0 || k >= this.length) return undefined;
+		const { kinds, dims, units, blocks, constants } = this.byBlock;
+		const r = this.runOf(k);
+		const [, block, kn, dn, place, un, changes, has] = blocks[r];
+		const j = k - this.first[r];
+		const d = dims[dn];
+		const w = d.length;
+		const ix = w ? this.namesOf(r, j, w) : null;
+		const label = !w ? block : w === 1 ? `${block} [${ix[0]}]` : `${block} [${ix.join(', ')}]`;
+		const o = {
+			kind: kinds[kn], block, nuclide: ix && place >= 0 ? ix[place] : null, dims: d, index: ix, label,
+			unit: units[un], constant: has ? constants[this.valueAt[r] + j] : null,
+		};
+		if (!changes) o.timeDependent = false;
+		return o;
+	}
+
+	labelAt(k) {
+		if (!Number.isInteger(k) || k < 0 || k >= this.length) return undefined;
+		const r = this.runOf(k);
+		const [, block, , dn] = this.byBlock.blocks[r];
+		const w = this.byBlock.dims[dn].length;
+		return w ? `${block} [${this.namesOf(r, k - this.first[r], w).join(', ')}]` : block;
+	}
+}
+
+/** Two packed lists alike, value for value. */
+function samePacked(a, b) {
+	if (a === b) return true;
+	if (!a || !b || a.count !== b.count) return false;
+	const flat = (p, q) => p.length === q.length && p.every((v, i) => Object.is(v, q[i]));
+	const nested = (p, q) => p.length === q.length && p.every((v, i) => flat(v, q[i]));
+	return flat(a.names, b.names) && flat(a.kinds, b.kinds) && flat(a.units, b.units) && flat(a.index, b.index)
+		&& flat(a.constants, b.constants) && nested(a.dims, b.dims) && nested(a.blocks, b.blocks);
+}
+
+/**
+ * Lists made whole lately, for a run whose list is one of them to share it
+ * rather than hold its own: the run on show and the same model's run run again,
+ * kept, or opened beside it -- each a hundred megabytes on the largest
+ * assessment. Held weakly: a run let go of lets its list go. What reads a list
+ * reads it and writes nothing into it, so the runs sharing one cannot tell.
+ */
+const madeWhole = [];
+const MOST_REMEMBERED = 8;
+
+/** A packed list made whole: one made already of the same list, or made now. */
+export function listOutputs(byBlock) {
+	for (let i = madeWhole.length - 1; i >= 0; i--) {
+		const list = madeWhole[i].list.deref();
+		if (!list) madeWhole.splice(i, 1);
+		else if (samePacked(madeWhole[i].byBlock, byBlock)) return list;
+	}
+	const list = unpackOutputs(byBlock);
+	madeWhole.push({ byBlock, list: new WeakRef(list) });
+	if (madeWhole.length > MOST_REMEMBERED) madeWhole.shift();
+	return list;
+}
+
+/**
  * A finished run's account (`donePayload`) as the worker sends it to the page:
  * its outputs a block at a time (`byBlock`) in place of the list -- packed
  * here, or as an engine sent them packed already. As it was where they will
@@ -182,9 +323,12 @@ export function packPayload(payload, byBlock = null) {
 	return { ...rest, byBlock: packed };
 }
 
-/** And as the page takes it: the same account, its outputs listed again. */
+/**
+ * And as the page takes it: the same account, its outputs listed again -- the
+ * list of a run made lately, where it is the same list (`listOutputs`).
+ */
 export function unpackPayload(payload) {
 	if (!payload?.byBlock) return payload;
 	const { byBlock, ...rest } = payload;
-	return { ...rest, outputs: unpackOutputs(byBlock) };
+	return { ...rest, outputs: listOutputs(byBlock) };
 }

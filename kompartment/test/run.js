@@ -10651,13 +10651,16 @@ test('a kept run’s outputs a block at a time: what the engines send reads back
 		assert(/^Engine: The engine's list of the run's series .+: the run cannot be read here\.$/.test(refusal(byBlock)),
 			`${why}: ${refusal(byBlock) || 'read'}`);
 	}
-	// Held by the worker: read back once; and an engine from before this sends the list whole, held as it came.
+	// Held by the worker an output at a time, never made whole; and an engine from before this sends the list
+	// whole, held as it came.
 	const holding = (page) => new EngineResults({
 		handle: { engine: { name: 'cpp', token: 't' }, job: 'j' }, page, raw: {}, project: null, system: null,
 		solution: { t: [0], y: null, stats: {} }, timing: null,
 	});
 	const byBlock = holding({ byBlock: good });
-	assert(byBlock.outputs() === byBlock.outputs() && same(byBlock.outputs(), cases[0].outputs));
+	const held = byBlock.outputs();
+	assert(held === byBlock.outputs() && !Array.isArray(held) && held.length === cases[0].outputs.length
+		&& same(Array.from({ length: held.length }, (_, k) => held.at(k)), cases[0].outputs));
 	assert(holding({ outputs: cases[0].outputs }).outputs() === cases[0].outputs);
 	// Asked of the engine for every run it keeps -- a run, a file's run opened, an edit worked out, a realisation
 	// replayed -- and not of a sample, which sends no outputs of the run.
@@ -10699,6 +10702,59 @@ test('a finished run crosses to the page with its outputs a block at a time, and
 	assert((app.match(/unpackPayload\(m\.payload\)/g) ?? []).length === 3
 		&& !/acceptResults\(m\.payload|acceptScenario\(entry, m\.payload|\.\.\.m\.payload, columns: \[\]/.test(app),
 	'the page reads a run’s outputs before listing them again');
+});
+
+test('a run an engine holds is read an output at a time in its worker, never made whole there, and runs of one model share one list in the page', async () => {
+	const { readFileSync } = await import('node:fs');
+	const { PackedOutputs, unpackOutputs, listOutputs, unpackPayload } = await import('../src/sim/byblock.js');
+	const { donePayload } = await import('../src/sim/runner.js');
+	const { byBlockCases } = await import('./byblock-fixtures.mjs');
+	const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+	const results = {
+		t: [0], stats: {}, timing: null, nuclides: [], system: null, stateCount: 0, jacobian: null,
+		constantOf: (o) => o.constant ?? null, heldAtZero: () => [], massBalance: () => null,
+	};
+	for (const c of byBlockCases()) {
+		const packed = new PackedOutputs(c.byBlock);
+		const whole = unpackOutputs(c.byBlock);
+		assert(packed.length === whole.length, c.name);
+		for (let k = 0; k < whole.length; k++) {
+			assert(same(packed.at(k), whole[k]) && packed.labelAt(k) === whole[k].label, `${c.name}: output ${k} reads otherwise`);
+		}
+		assert(packed.at(-1) === undefined && packed.at(whole.length) === undefined && packed.labelAt(1.5) === undefined);
+		// Sent on as the engine sent it, with no list made of it to be thrown away.
+		const payload = donePayload(results, packed);
+		assert(payload.byBlock === c.byBlock && !('outputs' in payload), `${c.name}: a list was made to be sent`);
+	}
+	// One list for the runs it is the list of; another for a run at other values.
+	const good = byBlockCases()[0].byBlock;
+	const copy = JSON.parse(JSON.stringify(good));
+	const list = listOutputs(good);
+	assert(listOutputs(copy) === list && unpackPayload({ t: [0], byBlock: copy }).outputs === list, 'two runs of one model hold two lists');
+	const other = { ...copy, constants: copy.constants.map((v, i) => (i ? v : v + 1)) };
+	assert(listOutputs(other) !== list, 'a run at other values reads another run’s list');
+	// A run that does not add up refused when it is held, an index name it does not have when the output is read.
+	const refusal = (make) => {
+		try {
+			make();
+			return '';
+		} catch (e) {
+			return `${e.name}: ${e.message}`;
+		}
+	};
+	assert(/^Engine: The engine's list of the run's series does not add up/.test(refusal(() => new PackedOutputs({ ...good, count: good.count + 1 }))));
+	const misnamed = new PackedOutputs({ ...good, index: good.index.map((x, i) => (i ? x : 99)) });
+	assert(/^Engine: .+names an index name it does not have/.test(refusal(() => misnamed.at(0))));
+	// The worker reads it so; the page keys what it works out of a list by the list, and its labels in one index a list.
+	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
+	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
+	assert(/const outputs = indices\.map\(\(i\) => last\.outputs\.at\(i\)\);/.test(worker)
+		&& /held\.results\.seriesMany\(indices\.map\(\(i\) => held\.outputs\.at\(i\)\)\)/.test(worker)
+		&& /this\.listed \?\?= this\.page\.outputs \?\? new PackedOutputs\(this\.page\.byBlock\);/.test(
+			readFileSync(new URL('../src/worker/engine-results.js', import.meta.url), 'utf8')), 'a worker makes the list whole');
+	assert((app.match(/labelIndex\(/g) ?? []).length === 6 && /const at = labelIndex\(view\.outputs\);/.test(app)
+		&& /const key = r\.outputs \?\? r;\s+let o = orderCache\.get\(key\);/.test(app)
+		&& /const key = r\.outputs \?\? r;\s+let m = blockSeriesCache\.get\(key\);/.test(app), 'a label index is made at every drawing');
 });
 
 test('a tornado’s ends are read as numbers are read: text as the number it says, null as no end given', async () => {
@@ -31605,7 +31661,7 @@ test('a run an engine holds answers for its series as they are asked for', async
 	assert(/if \(data\.meta\.page\) \{\s+return Object\.assign\(new EngineResults\(\{ \.\.\.common, project: null, system: null, page: data\.meta\.page \}\), \{ engineData \}\);/.test(restore)
 		&& restore.indexOf('if (data.meta.page)') < restore.indexOf('buildSystem('), 'a run an engine holds is built here anyway');
 	const whole = fn(worker, 'materialize');
-	assert(/system: was\.system \?\? buildSystem\(project\)/.test(whole) && /o\.label !== listed\[i\]\.label/.test(whole),
+	assert(/system: was\.system \?\? buildSystem\(project\)/.test(whole) && /outputs\[i\]\.label !== labelOf\(i\)/.test(whole),
 		'a run brought here is not built, or not checked against the engine’s list');
 	assert(/generatedSource: results\.system\?\.source \?\? null,/.test(readFileSync(new URL('../src/sim/runner.js', import.meta.url), 'utf8')),
 		'a run with no build here breaks its payload');

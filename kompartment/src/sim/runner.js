@@ -24,6 +24,7 @@ import {
 } from '../ode/solvers.js';
 import { isScipySolver, scipySolver } from '../ode/scipy.js';
 import { csvCell } from '../io/csv.js';
+import { PackedOutputs } from './byblock.js';
 
 // Keyed by id, in the order the catalogue offers them. The SciPy ones are
 // built on demand: scipy.js holds no runtime until something asks it to, so
@@ -1263,15 +1264,18 @@ export function outputsOf(system, project) {
 export function donePayload(results, outputs) {
 	return {
 		t: results.t,
-		outputs: outputs.map((o) => ({
-			kind: o.kind, block: o.block, nuclide: o.nuclide ?? null,
-			dims: o.dims ?? [], index: o.index ?? null,
-			label: o.label, unit: o.unit,
-			constant: results.constantOf(o),
-			// One that cannot change over the run is written to a result file
-			// as one value: see `timeDependentOf`.
-			...(o.timeDependent === false ? { timeDependent: false } : {}),
-		})),
+		// Held a block at a time (a run an engine keeps, `PackedOutputs`), sent on so: the same list.
+		...(outputs instanceof PackedOutputs ? { byBlock: outputs.byBlock } : {
+			outputs: outputs.map((o) => ({
+				kind: o.kind, block: o.block, nuclide: o.nuclide ?? null,
+				dims: o.dims ?? [], index: o.index ?? null,
+				label: o.label, unit: o.unit,
+				constant: results.constantOf(o),
+				// One that cannot change over the run is written to a result file
+				// as one value: see `timeDependentOf`.
+				...(o.timeDependent === false ? { timeDependent: false } : {}),
+			})),
+		}),
 		columns: [],
 		stats: results.stats,
 		timing: results.timing,

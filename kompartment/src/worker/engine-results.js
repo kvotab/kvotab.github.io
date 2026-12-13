@@ -24,7 +24,7 @@
  */
 
 import { Results } from '../sim/runner.js';
-import { unpackOutputs } from '../sim/byblock.js';
+import { PackedOutputs } from '../sim/byblock.js';
 
 export const engineName = (handle) => (
 	handle.engine?.name === 'julia' ? 'Julia' : handle.engine?.name === 'cpp' ? 'C++' : 'Python');
@@ -172,10 +172,15 @@ export class EngineResults extends Results {
 
 	massBalance() { return this.audit; }
 
-	/** The outputs as the engine listed them: read back once where it sent them a block at a time. */
+	/**
+	 * The outputs as the engine listed them: where it sent them a block at a
+	 * time, read an output at a time (`length`, `at`) rather than made whole --
+	 * a hundred megabytes on the largest assessment, in every worker holding
+	 * a run beside as well as this one.
+	 */
 	outputs() {
 		if (!this.page) return super.outputs();
-		this.listed ??= this.page.outputs ?? unpackOutputs(this.page.byBlock);
+		this.listed ??= this.page.outputs ?? new PackedOutputs(this.page.byBlock);
 		return this.listed;
 	}
 

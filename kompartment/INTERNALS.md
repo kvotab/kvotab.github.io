@@ -7213,6 +7213,35 @@ chart drawn). (The first pair's open through this page took 12.2 s: its
 upload of the file to serve.py, which the page waits for and which nothing
 here changes, took six seconds longer while the machine was busy.)
 
+**And held once.** Listed whole, the assessment's outputs are a hundred
+megabytes of objects, and they were listed again wherever a run was held: in
+the worker holding the run on show, in every worker holding a run kept or
+opened beside it, and on the page for every run it had -- the same model's run
+run again, kept, or opened from its file each listing its own. A worker holding
+a run an engine keeps now reads the engine's packing an output at a time
+(`PackedOutputs` in src/sim/byblock.js: `length`; `at(k)`, the object
+`unpackOutputs` makes of output `k`, made when it is asked for; `labelAt(k)`,
+its label alone; output `k`'s run found by halving) and sends it on as it came
+(`donePayload`). The page lists a packing once for the runs whose packings are
+the same, value for value (`listOutputs`, which remembers the last eight lists
+weakly, so that a run let go of lets its list go), and what it works out from a
+list -- the order of its series, its series by block, and where each label is
+(`labelIndex`, which the Chart and the Table worked out again at every drawing
+beside another run) -- is kept by the list, not by the run. Nothing on the page
+writes into a list or into an output in it, so runs sharing one cannot tell.
+run.js reads the packing of each of the five models test/fixtures/byblock.json
+is made from both ways, output for output, and checks that a packing alike
+shares the list and one at other values does not. Measured on the assessment
+run on the C++ engine, kept, run again, saved, opened and opened again beside,
+by the page from before this and then by this one, twice each, with a full
+collection forced in the page and every worker before each reading: the page
+and its workers held 480 MB of heap at the end where they held 880, the page's
+own 370 to 400 MB throughout where it rose to 620 as runs came; a worker
+holding an engine's run 17 MB where it held 114; and the tab 1.6 GB where it
+was 2.0, at its peak 2.3 where it reached 2.9 to 3.0. Each step that hands the
+page a run -- keeping it, running again, opening the file and opening it beside
+-- took 0.7 to 1.3 s less.
+
 ## Asking where a file goes
 
 Save… says *Asks where to put it.* under every kind of file. `saveFile` asks

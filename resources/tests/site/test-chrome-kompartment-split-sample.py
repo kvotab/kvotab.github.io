@@ -71,18 +71,29 @@ window.__probe = (msg, { stopAt = null, fresh = false } = {}) => new Promise((re
   w.postMessage(msg);
 });
 // One realisation replayed: what the worker answers, and every series of the run it made, asked for as the page asks.
+// Its `done` carries the run's outputs a block at a time, read as the page reads them (`unpackPayload`); anything
+// thrown reading it ends the probe with it, rather than leaving the promise unsettled.
+window.__byBlock ??= import(new URL('src/sim/byblock.js', location.href).href);
 window.__replay = (msg) => new Promise((resolve) => {
   window.__worker?.terminate();
   const w = window.__worker = new Worker(new URL('src/worker/sim-worker.js', location.href), { type: 'module' });
   const heard = [];
-  w.onmessage = (ev) => {
+  w.onmessage = async (ev) => {
     const m = ev.data;
     if (m.type === 'done') {
-      const n = m.payload.outputs.length;
-      heard.push({ type: 'done', split: m.payload.stats?.split ?? null, replayed: m.replayed, t: Array.from(m.payload.t) });
+      let payload;
+      try {
+        payload = (await window.__byBlock).unpackPayload(m.payload);
+      } catch (e) {
+        heard.push({ type: 'thrown', message: String(e) });
+        resolve({ heard, labels: [], columns: [] });
+        return;
+      }
+      const n = payload.outputs.length;
+      heard.push({ type: 'done', split: payload.stats?.split ?? null, replayed: m.replayed, t: Array.from(payload.t) });
       w.onmessage = (ev2) => {
         if (ev2.data.type !== 'columns') return;
-        resolve({ heard, labels: m.payload.outputs.map((o) => o.label), columns: ev2.data.columns.map((c) => Array.from(c)) });
+        resolve({ heard, labels: payload.outputs.map((o) => o.label), columns: ev2.data.columns.map((c) => Array.from(c)) });
       };
       w.postMessage({ type: 'columns', id: msg.id, indices: Array.from({ length: n }, (_, k) => k) });
       return;

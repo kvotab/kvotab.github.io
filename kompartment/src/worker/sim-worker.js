@@ -1898,7 +1898,11 @@ async function materialize(held) {
 		// here has to be the same one.
 		const outputs = results.outputs();
 		const listed = held.outputs ?? outputs;
-		if (outputs.length !== listed.length || outputs.some((o, i) => o.label !== listed[i].label)) {
+		// The engine's list read an output at a time (`PackedOutputs`), or one made whole.
+		const labelOf = (i) => (listed.labelAt ? listed.labelAt(i) : listed[i].label);
+		let differs = outputs.length !== listed.length;
+		for (let i = 0; !differs && i < outputs.length; i++) differs = outputs[i].label !== labelOf(i);
+		if (differs) {
 			throw new Error(`The engine listed ${listed.length} series and this build of the model ${outputs.length}, `
 				+ 'or in another order: the run cannot be read here.');
 		}
@@ -2187,7 +2191,8 @@ self.onmessage = async (ev) => {
 		try {
 			const indices = (Array.isArray(msg.indices) ? msg.indices : [])
 				.filter((i) => Number.isInteger(i) && i >= 0 && i < last.outputs.length);
-			const outputs = indices.map((i) => last.outputs[i]);
+			// Read an output at a time where the list is an engine's (`PackedOutputs`).
+			const outputs = indices.map((i) => last.outputs.at(i));
 			// From the engine, where it holds the run; the answer goes to the
 			// run it was asked for, which the page drops if it has moved on. A
 			// run brought here whole while its series were being fetched -- the
@@ -2201,7 +2206,7 @@ self.onmessage = async (ev) => {
 				} catch (e) {
 					if (held.results === results || held.results.onEngine) throw e;
 					// As the run here lists them: the same series, by the same numbers.
-					columns = held.results.seriesMany(indices.map((i) => held.outputs[i]));
+					columns = held.results.seriesMany(indices.map((i) => held.outputs.at(i)));
 				}
 			} else {
 				columns = results.seriesMany(outputs);

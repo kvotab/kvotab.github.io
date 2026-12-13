@@ -8614,7 +8614,7 @@ function storedBeside(r) {
 	const view = state.results && r === state.results ? storedView() : null;
 	if (!view) return null;
 	if (!storedTimeFits(view)) return { note: storedTimeNote(view, 'put beside') };
-	const at = new Map(view.outputs.map((o, k) => [o.label, k]));
+	const at = labelIndex(view.outputs);
 	// A probabilistic run beside: its bands, by label, and how to read them
 	// onto this run's times -- they are on the sample's own grid.
 	const prob = view.prob ?? null;
@@ -9282,7 +9282,7 @@ function renderResults() {
 	// beside -- that put them in the order the run reports them moved every
 	// panel about.
 	if (state.prevLabels) {
-		const at = new Map(shown.outputs.map((o, i) => [o.label, i]));
+		const at = labelIndex(shown.outputs);
 		const remapped = [];
 		for (const old of state.selected) {
 			const i = at.get(state.prevLabels[old]);
@@ -9757,9 +9757,25 @@ function renderPicker() {
  */
 const orderCache = new WeakMap();
 function orderOf(r) {
-	let o = orderCache.get(r);
-	if (!o) orderCache.set(r, (o = indexOrder(r.outputs)));
+	// By the run's list, which runs of the same model share (`listOutputs` in ../sim/byblock.js).
+	const key = r.outputs ?? r;
+	let o = orderCache.get(key);
+	if (!o) orderCache.set(key, (o = indexOrder(r.outputs)));
 	return o;
+}
+
+/**
+ * Where each label is in a run's list: label to number, the last where two
+ * share one. Made once a list, and shared by the runs that share it: the Chart
+ * and the Table made one at every drawing while a run was beside the one shown,
+ * on an assessment's 688,922 outputs a third of a second the first time and a
+ * tenth each time after. Read, never written.
+ */
+const labelCache = new WeakMap();
+function labelIndex(list) {
+	let m = labelCache.get(list);
+	if (!m) labelCache.set(list, (m = new Map(list.map((o, k) => [o.label, k]))));
+	return m;
 }
 
 /**
@@ -9770,7 +9786,8 @@ function orderOf(r) {
  */
 const blockSeriesCache = new WeakMap();
 function seriesByBlock(r) {
-	let m = blockSeriesCache.get(r);
+	const key = r.outputs ?? r;
+	let m = blockSeriesCache.get(key);
 	if (m) return m;
 	m = new Map();
 	r.outputs.forEach((o, i) => {
@@ -9779,7 +9796,7 @@ function seriesByBlock(r) {
 		if (!e) m.set(block, (e = { dims: o.dims ?? [], items: [] }));
 		e.items.push({ i, index: o.index ?? [] });
 	});
-	blockSeriesCache.set(r, m);
+	blockSeriesCache.set(key, m);
 	return m;
 }
 
@@ -10571,7 +10588,7 @@ function applyChartView(v) {
 	const r = shownRun();
 	if (!r) { flash('Run the model first.', 'warn'); return; }
 	const all = seriesByBlock(r);
-	const byLabel = new Map(r.outputs.map((o, i) => [o.label, i]));
+	const byLabel = labelIndex(r.outputs);
 	const next = [];
 	let missing = 0;
 	for (const p of v.picks) {
@@ -11309,7 +11326,7 @@ function renderChart() {
 	const scenarioCols = beside.map((e) => ({
 		name: e.name,
 		at: Math.max(1, runOrder.indexOf(e.name)),
-		byLabel: new Map(e.r.outputs.map((o, j) => [o.label, j])),
+		byLabel: labelIndex(e.r.outputs),
 		onto: ontoAxis(e.r.t, r.t),
 		r: e.r,
 	}));
@@ -11608,7 +11625,7 @@ function scenarioColumns(idx, { hidden = true } = {}) {
 	const showActive = !(hidden && beside.length && state.hiddenScenarios.has(active));
 	const named = beside.length > 0;
 	const lookups = beside.map((e) => ({
-		e, byLabel: new Map(e.r.outputs.map((o, j) => [o.label, j])), onto: ontoAxis(e.r.t, r.t),
+		e, byLabel: labelIndex(e.r.outputs), onto: ontoAxis(e.r.t, r.t),
 	}));
 	const out = [];
 	for (const i of idx) {
