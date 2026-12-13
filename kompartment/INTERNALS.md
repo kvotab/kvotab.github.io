@@ -7100,6 +7100,43 @@ the series as the engine listed them. A run with no build has no generated code
 to show (the code view says so). On the examples the engine's `page` is what
 the page's own run of the model says, field for field.
 
+**Its outputs a block at a time.** That `page` listed every output whole, an
+object each: on the largest assessment 688,922 of them, 247 MB of indented JSON
+written and deflated by the engine and inflated and parsed in the worker, for
+every run an engine kept and every results file it opened. The
+worker now asks for them a block at a time (`KEPT`: `outputs: "by block"`
+beside `keep`), and the engine sends `page.byBlock` in place of `page.outputs`:
+every index name, kind, list of dimensions and unit once; runs of outputs of
+one block with the same kind, dimensions, place of the nuclide in the index,
+unit, change over the run and one value for it; each output's index as numbers;
+and those values. The worker reads it back into the same list, once
+(`unpackOutputs` in src/worker/engine-results.js, from `EngineResults.outputs`):
+a label is its block and its index, a nuclide the name at its place. What a
+worker beside is handed of a kept run carries it so (`engineData`), and reads it
+back itself. An output that is not what its block and its index make of it
+sends the list whole, as an engine from before this does, not knowing the
+option, and the worker reads that as it always did. Each engine writes the same
+lists in the same order (`_by_block`, `_service_by_block`, `by_block_of`) as
+test/byblock-fixtures.mjs writes them from the page's own list: each one's
+service test compares what it sends of five models with test/fixtures/byblock.json
+-- four examples and one made up for what none has: a unit that changes within
+a block, a nuclide second in its index, an index without one, values for the
+run, derived values -- which run.js checks is what the script writes now, and
+reads back, with every example's list, to the page's. The models in it are as
+the page holds them once opened (`setModel`): the Julia engine settles a
+model's derived units when it runs one, and a flux out of a set of waste
+packages then has no unit of its own. A derived value's nuclide is null either
+way, where the page's own list leaves it out. Through the page's own worker
+(`byBlock` in python/tests/node/worker_engine.mjs) the made-up model's run on
+the engine reads as the run here, on all three engines. Measured on the
+assessment's results file of 1.1 GB opened on the C++ engine, by the page from
+before this and then by this one: open in 6.7 s where it took 9.4; the
+engine writing for 1.1 s where it wrote for 2.8, the meta 11.8 MB where it was
+247 and the archive 1.1 MB where it was 7.0, and at most 3.0 GB held where it
+held 4.1; the tab at 1.1 GB where it went to 1.9 (1.4 and 2.3 with a chart
+drawn). What the engine still spends writing is mostly describing the outputs,
+which it needs to answer for a series by its label.
+
 ## Asking where a file goes
 
 Save… says *Asks where to put it.* under every kind of file. `saveFile` asks

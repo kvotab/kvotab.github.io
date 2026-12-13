@@ -17,7 +17,8 @@
 # its targets (`calibrate`), saying each step's best as a progress `detail`, and a
 # `local-sensitivity` one integrates dy/dp (`run_sensitivity`); each writes its
 # answer as JSON. A run asked to be kept (`"keep": true`) is held here, its
-# archive without the states, and `series`, `archive` and `forget` ask about it,
+# archive without the states -- with `"outputs": "by block"`, its outputs a block
+# at a time (`_service_by_block`) -- and `series`, `archive` and `forget` ask about it,
 # answered on a task of their own beside the jobs. A sample asked to be kept is
 # held the same way, its archive without the kept series, and `bands`,
 # `realisations`, `column`, `realisation`, `archive` and `forget` ask about it,
@@ -345,22 +346,99 @@ the outputs as it lists them, each parameter's one value with it, the nuclides,
 the size of the state vector, how df/dy was had and what the zero floor held --
 so that it holds a run the engine holds without building the model itself.
 """
-function _service_page(res)
-    outs = Any[]
-    for o in outputs(res)
-        d = OrderedDict{String,Any}("kind" => get(o, "kind", nothing), "block" => get(o, "block", nothing),
-                                    "nuclide" => get(o, "nuclide", nothing), "dims" => something(get(o, "dims", nothing), Any[]),
-                                    "index" => get(o, "index", nothing), "label" => o["label"],
-                                    "unit" => get(o, "unit", nothing),
-                                    "constant" => get(o, "source", nothing) == "P" ? res.system.P[Int(o["offset"])+1] : nothing)
-        get(o, "timeDependent", true) === false && (d["timeDependent"] = false)
-        push!(outs, d)
+function _service_page(res; by_block::Bool=false)
+    listed = by_block ? _service_by_block(res) : nothing
+    page = OrderedDict{String,Any}()
+    if listed === nothing
+        outs = Any[]
+        for o in outputs(res)
+            d = OrderedDict{String,Any}("kind" => get(o, "kind", nothing), "block" => get(o, "block", nothing),
+                                        "nuclide" => get(o, "nuclide", nothing), "dims" => something(get(o, "dims", nothing), Any[]),
+                                        "index" => get(o, "index", nothing), "label" => o["label"],
+                                        "unit" => get(o, "unit", nothing),
+                                        "constant" => get(o, "source", nothing) == "P" ? res.system.P[Int(o["offset"])+1] : nothing)
+            get(o, "timeDependent", true) === false && (d["timeDependent"] = false)
+            push!(outs, d)
+        end
+        page["outputs"] = outs
+    else
+        page["byBlock"] = listed
     end
     held = Any[OrderedDict{String,Any}("label" => h.label, "steps" => h.steps, "fraction" => h.fraction)
                for h in held_at_zero(res)]
-    return OrderedDict{String,Any}("outputs" => outs, "nuclides" => material_names(res.project),
-                                   "stateCount" => isempty(res.y) ? 0 : length(res.y[1]),
-                                   "jacobian" => _service_jacobian(res), "heldAtZero" => held)
+    page["nuclides"] = material_names(res.project)
+    page["stateCount"] = isempty(res.y) ? 0 : length(res.y[1])
+    page["jacobian"] = _service_jacobian(res)
+    page["heldAtZero"] = held
+    return page
+end
+
+"""
+A run's outputs a block at a time (`byBlock`), as the page reads them back (`unpackOutputs` in the
+application's src/worker/engine-results.js) and as its test/byblock-fixtures.mjs writes them: every
+name an index holds, every kind, list of dimensions and unit numbered where it is first met; runs of
+outputs of one block with the same kind, dimensions, place of the nuclide in the index, unit, change
+over the run and one value for it; each output's index as numbers; and those values. `nothing` where
+an output is not what the page makes of its block and its index -- a label that is not the block and
+the index, a nuclide that is not in it -- for the list to go whole.
+"""
+function _service_by_block(res)
+    tables = [Dict{Any,Int}() for _ in 1:4]
+    lists = [Any[] for _ in 1:4]
+    names, kinds, dims_of, units = 1, 2, 3, 4
+    number(table, key, value) = get!(tables[table], key) do
+        push!(lists[table], value)
+        length(lists[table]) - 1
+    end
+    blocks = Any[]
+    index = Int[]
+    constants = Float64[]
+    last = nothing
+    outs = outputs(res)
+    for o in outs
+        block = get(o, "block", nothing)
+        kind = get(o, "kind", nothing)
+        dims = collect(something(get(o, "dims", nothing), Any[]))
+        ix = get(o, "index", nothing)
+        (block isa AbstractString && kind isa AbstractString && all(d -> d isa AbstractString, dims)) || return nothing
+        (ix === nothing) == isempty(dims) || return nothing
+        if ix !== nothing
+            ix = collect(ix)
+            (length(ix) == length(dims) && all(x -> x isa AbstractString, ix)) || return nothing
+        end
+        get(o, "label", nothing) == (ix === nothing ? block : string(block, " [", join(ix, ", "), "]")) || return nothing
+        nuclide = get(o, "nuclide", nothing)
+        place = -1
+        if nuclide !== nothing
+            at = ix === nothing ? nothing : findfirst(==(nuclide), ix)
+            at === nothing && return nothing
+            place = at - 1
+        end
+        unit = get(o, "unit", nothing)
+        (unit === nothing || unit isa AbstractString) || return nothing
+        k = number(kinds, kind, kind)
+        d = number(dims_of, Tuple(dims), dims)
+        if ix !== nothing
+            for x in ix
+                push!(index, number(names, x, x))
+            end
+        end
+        u = number(units, unit, unit)
+        changes = get(o, "timeDependent", true) === false ? 0 : 1
+        value = get(o, "source", nothing) == "P" ? res.system.P[Int(o["offset"])+1] : nothing
+        has = value isa Real && !(value isa Bool) && isfinite(value) ? 1 : 0
+        has == 1 && push!(constants, Float64(value))
+        if last !== nothing && last[2] == block && last[3] == k && last[4] == d && last[5] == place && last[6] == u &&
+           last[7] == changes && last[8] == has
+            last[1] += 1
+        else
+            last = Any[1, block, k, d, place, u, changes, has]
+            push!(blocks, last)
+        end
+    end
+    return OrderedDict{String,Any}("count" => length(outs), "names" => lists[names], "kinds" => lists[kinds],
+                                   "dims" => lists[dims_of], "units" => lists[units], "blocks" => blocks,
+                                   "index" => index, "constants" => constants)
 end
 
 """
@@ -374,7 +452,7 @@ function _service_write_run(res, job, options, kept, kept_lock; replayed=nothing
     replayed === nothing || (extra["replayed"] = replayed)
     if _service_option(options, "keep", false) === true && kept !== nothing
         extra["massBalance"] = _service_audit(mass_balance(res))
-        extra["page"] = _service_page(res)
+        extra["page"] = _service_page(res; by_block=_service_option(options, "outputs", nothing) == "by block")
         write(string(job["out"]), account === nothing ? dataset_archive(res; states=false, extra) :
                                   dataset_archive(res; states=false, extra, stamp=account.stamp, log=account.log))
         lock(() -> (kept[string(job["id"])] = Dict{String,Any}("results" => res, "labels" => nothing)), kept_lock)

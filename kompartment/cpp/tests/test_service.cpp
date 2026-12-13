@@ -1106,6 +1106,33 @@ int main() {
         CHECK_MSG(name_of(null_model) == "ArgumentError" && message_of(null_model) == "A model is one JSON object", "a null model: " + name_of(null_model));
     }
 
+    // A kept run's outputs a block at a time, as the page reads them back: the lists the application's
+    // test/byblock-fixtures.mjs writes (test/fixtures/byblock.json), in the same order, sent from here;
+    // and, not asked so -- a page from before this -- the list whole.
+    {
+        const Json fixture = parse_json(check::read_file(std::string(KOMPARTMENT_REPO) + "/test/fixtures/byblock.json"));
+        const JArray& cases = fixture.get("cases").arr();
+        CHECK(cases.size() == 5);
+        auto page_of_job = [&](const std::string& id, const Json& model, const Json& options) {
+            const std::string path = (scratch / (id + ".zip")).string();
+            in_buffer.put(json_text(Json::object({{"op", Json("job")}, {"id", Json(id)}, {"kind", Json("run")}, {"model", Json(json_text(model, 0))},
+                                                  {"options", options}, {"out", Json(path)}}), 0));
+            const auto events = out_buffer.until_ended(id);
+            CHECK_MSG(name_of(events) == "done", id + " ends done: " + name_of(events) + " " + message_of(events));
+            return fs::exists(path) ? parse_json(zip_entry(check::read_file(path), "results/meta.json")).get("page") : Json::object();
+        };
+        for (std::size_t i = 0; i < cases.size(); i++) {
+            const Json& c = cases[i];
+            const Json page = page_of_job("bb" + std::to_string(i), c.get("model"),
+                                          Json::object({{"keep", Json(true)}, {"outputs", Json("by block")}}));
+            CHECK_MSG(!page.has("outputs") && page.get("byBlock") == c.get("byBlock"),
+                      c.get("name").as_string() + ": its outputs a block at a time are not the application's");
+        }
+        const Json whole = page_of_job("bbw", cases[0].get("model"), Json::object({{"keep", Json(true)}}));
+        CHECK_MSG(!whole.has("byBlock") && whole.get("outputs").size() == static_cast<std::size_t>(cases[0].get("byBlock").get("count").as_int()),
+                  "not asked so, the list goes whole");
+    }
+
     // A line that is no message is passed over, and the engine goes on answering.
     in_buffer.put("not a message");
     in_buffer.put("[1, 2]");

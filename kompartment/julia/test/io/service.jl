@@ -196,6 +196,32 @@ end
     wait(server)
 end
 
+@testset "a kept run's outputs a block at a time, as the application writes them" begin
+    # test/fixtures/byblock.json, written by the application's test/byblock-fixtures.mjs: each model's outputs a
+    # block at a time, as the page reads them back -- the same lists, in the same order, sent from here.
+    cases = K.parse_json(read(joinpath(@__DIR__, "..", "..", "..", "test", "fixtures", "byblock.json"), String))["cases"]
+    dir = mktempdir()
+    job(id, model; options...) = K.json_text(Dict("op" => "job", "id" => id, "kind" => "run", "model" => K.json_text(model; indent=0),
+                                                  "options" => Dict(string(k) => v for (k, v) in options),
+                                                  "out" => joinpath(dir, "$id.zip")); indent=0)
+    lines = [job("c$i", c["model"]; keep=true, outputs="by block") for (i, c) in enumerate(cases)]
+    # Not asked so -- a page from before this -- the list whole.
+    push!(lines, job("w", cases[1]["model"]; keep=true))
+    out = IOBuffer()
+    K.serve_stdio(; input=IOBuffer(join(lines, "\n") * "\n"), output=out)
+    events = [K.parse_json(l) for l in split(String(take!(out)), '\n') if !isempty(l)]
+    ends = Dict(e["id"] => e["event"] for e in events if get(e, "event", "") in ("done", "error"))
+    page(id) = K.parse_json(String(copy(K._ds_unzip(read(joinpath(dir, "$id.zip")))["results/meta.json"])))["page"]
+    for (i, c) in enumerate(cases)
+        @test get(ends, "c$i", nothing) == "done"
+        got = page("c$i")
+        @test !haskey(got, "outputs")
+        @test got["byBlock"] == c["byBlock"]
+    end
+    whole = page("w")
+    @test !haskey(whole, "byBlock") && length(whole["outputs"]) == cases[1]["byBlock"]["count"]
+end
+
 @testset "a kept sample: sent without its series, asked about, let go of" begin
     bio = read(joinpath(EXAMPLES, "biosphere.json"), String)
     prob = run_probabilistic(K.from_json(bio), 10; seed=4, threads=1)

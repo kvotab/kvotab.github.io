@@ -138,6 +138,19 @@ for (const key of ['outputs', 'nuclides', 'stateCount', 'heldAtZero', 'jacobian'
 	if (JSON.stringify(JSON.parse(pick(done.payload))[key]) !== JSON.stringify(JSON.parse(pick(own))[key])) differ.push(key);
 }
 out.summary = { differ, code: done.payload.generatedSource === null };
+// The same of the model test/fixtures/byblock.json carries -- a unit that changes within a block, a nuclide second in
+// its index, an index without one, values for the run, derived values -- its outputs sent a block at a time.
+{
+	const byBlockModel = JSON.parse(readFileSync(new URL('../../../test/fixtures/byblock.json', import.meta.url), 'utf8')).cases[0].model;
+	const there = (await send({ type: 'run', id: 40, project: byBlockModel, engine })).find((m) => m.type === 'done')?.payload;
+	const here = (await send({ type: 'run', id: 41, project: byBlockModel })).find((m) => m.type === 'done')?.payload;
+	const outputsOf = (p) => JSON.parse(pick(p)).outputs;
+	out.byBlock = {
+		engine: there?.engine ?? null,
+		outputs: there?.outputs.length ?? null,
+		same: !!there && !!here && JSON.stringify(outputsOf(there)) === JSON.stringify(outputsOf(here)),
+	};
+}
 out.run = {
 	engine: done.payload.engine,
 	saved: !!saved?.ok && saved.parts.some((e) => e.name === 'results/y.f64'),

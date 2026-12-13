@@ -82,7 +82,9 @@ was made, its log, its statistics and timings.
 A ``run`` job with ``"keep": true`` among its options is kept here instead, and
 its archive leaves the states out (``onEngine`` in its meta, with the run's
 mass-balance audit and ``page``, what the page reads of a run besides its series,
-so that it need not build the model): the page asks for the series it shows as it shows them --
+so that it need not build the model -- with ``"outputs": "by block"`` among the
+options, its outputs a block at a time, ``byBlock``, a few megabytes where the
+whole list is hundreds): the page asks for the series it shows as it shows them --
 ``series``, the labels' values at the run's times, one series after another as
 little-endian doubles -- and for the whole run only when it needs it, to save it
 or to work an edit out over its states (``archive``). ``forget`` lets it go.
@@ -119,12 +121,13 @@ from __future__ import annotations
 
 import json
 import math
+import numbers
 import os
 import queue
 import sys
 import threading
 import time
-from typing import Any, Callable, Dict, Optional, TextIO
+from typing import Any, Callable, Dict, List, Optional, TextIO
 
 #: Progress is said at most this often: the page polls, and a line per step
 #: of a fast model would be most of the work.
@@ -454,21 +457,96 @@ def _write_json(path: str, value: Any) -> None:
         json.dump(_plain(value), f, allow_nan=False)
 
 
-def _page(res: Any) -> Dict[str, Any]:
+def _by_block(res: Any) -> Optional[Dict[str, Any]]:
+    """A run's outputs a block at a time (``byBlock``), as the page reads them back
+    (``unpackOutputs`` in the application's src/worker/engine-results.js) and as its
+    test/byblock-fixtures.mjs writes them: every name an index holds, every kind,
+    list of dimensions and unit numbered where it is first met; runs of outputs of
+    one block with the same kind, dimensions, place of the nuclide in the index,
+    unit, change over the run and one value for it; each output's index as numbers;
+    and those values. None where an output is not what the page makes of its block
+    and its index -- a label that is not the block and the index, a nuclide that is
+    not in it -- for the list to go whole."""
+    tables: List[Dict[Any, int]] = [{}, {}, {}, {}]
+    lists: List[List[Any]] = [[], [], [], []]
+    names, kinds, dims_of, units = range(4)
+
+    def number(table: int, key: Any, value: Any) -> int:
+        n = tables[table].get(key)
+        if n is None:
+            n = tables[table][key] = len(lists[table])
+            lists[table].append(value)
+        return n
+
+    blocks: List[List[Any]] = []
+    index: List[int] = []
+    constants: List[float] = []
+    last: Optional[List[Any]] = None
+    outputs = res.outputs()
+    for o in outputs:
+        block, kind = o.get('block'), o.get('kind')
+        dims = list(o.get('dims') or [])
+        ix = o.get('index')
+        if not isinstance(block, str) or not isinstance(kind, str) or not all(isinstance(d, str) for d in dims):
+            return None
+        if (ix is None) != (not dims):
+            return None
+        if ix is not None:
+            ix = list(ix)
+            if len(ix) != len(dims) or not all(isinstance(x, str) for x in ix):
+                return None
+        if o.get('label') != (block if ix is None else f"{block} [{', '.join(ix)}]"):
+            return None
+        nuclide = o.get('nuclide')
+        place = -1
+        if nuclide is not None:
+            if ix is None or nuclide not in ix:
+                return None
+            place = ix.index(nuclide)
+        unit = o.get('unit')
+        if unit is not None and not isinstance(unit, str):
+            return None
+        k = number(kinds, kind, kind)
+        d = number(dims_of, tuple(dims), dims)
+        if ix is not None:
+            index.extend(number(names, x, x) for x in ix)
+        u = number(units, unit, unit)
+        changes = 0 if o.get('timeDependent') is False else 1
+        value = res.constant_of(o)
+        has = 1 if isinstance(value, numbers.Real) and not isinstance(value, bool) and math.isfinite(value) else 0
+        if has:
+            constants.append(float(value))
+        if last is not None and last[1:] == [block, k, d, place, u, changes, has]:
+            last[0] += 1
+        else:
+            last = [1, block, k, d, place, u, changes, has]
+            blocks.append(last)
+    return {'count': len(outputs), 'names': lists[names], 'kinds': lists[kinds], 'dims': lists[dims_of],
+            'units': lists[units], 'blocks': blocks, 'index': index, 'constants': constants}
+
+
+def _page(res: Any, by_block: bool = False) -> Dict[str, Any]:
     """What the page reads of a run besides its series (the worker's ``donePayload``):
     the outputs as it lists them, each parameter's one value with it, the nuclides,
     the size of the state vector, how df/dy was had and what the zero floor held --
-    so that it holds a run the engine holds without building the model itself."""
+    so that it holds a run the engine holds without building the model itself. The
+    outputs a block at a time where the page asks for them so (``by_block``:
+    :func:`_by_block`), and whole where it does not or they will not go so."""
     from .engine.runlog import jacobian_of
-    outputs = []
-    for o in res.outputs():
-        d = {'kind': o.get('kind'), 'block': o.get('block'), 'nuclide': o.get('nuclide'), 'dims': o.get('dims') or [],
-             'index': o.get('index'), 'label': o['label'], 'unit': o.get('unit'), 'constant': res.constant_of(o)}
-        if o.get('timeDependent') is False:
-            d['timeDependent'] = False
-        outputs.append(d)
-    return _plain({'outputs': outputs, 'nuclides': list(res.nuclides), 'stateCount': res.system.layout.nstate,
-                   'jacobian': jacobian_of(res), 'heldAtZero': res.held_at_zero()})
+    listed = _by_block(res) if by_block else None
+    if listed is None:
+        outputs = []
+        for o in res.outputs():
+            d = {'kind': o.get('kind'), 'block': o.get('block'), 'nuclide': o.get('nuclide'), 'dims': o.get('dims') or [],
+                 'index': o.get('index'), 'label': o['label'], 'unit': o.get('unit'), 'constant': res.constant_of(o)}
+            if o.get('timeDependent') is False:
+                d['timeDependent'] = False
+            outputs.append(d)
+        listing = {'outputs': _plain(outputs)}
+    else:
+        listing = {'byBlock': listed}
+    return {**listing, **_plain({'nuclides': list(res.nuclides), 'stateCount': res.system.layout.nstate,
+                                 'jacobian': jacobian_of(res), 'heldAtZero': res.held_at_zero()})}
 
 
 def _write_run(res: Any, raw: Any, job: Dict[str, Any], options: Dict[str, Any], kept: Optional[Dict[str, Any]],
@@ -480,8 +558,9 @@ def _write_run(res: Any, raw: Any, job: Dict[str, Any], options: Dict[str, Any],
     from .io.dataset import write_dataset
     extra = {'replayed': replayed} if replayed is not None else {}
     if options.get('keep') is True and kept is not None:
+        page = _page(res, by_block=options.get('outputs') == 'by block')
         write_dataset(res, job['out'], project=raw, states=False, **(account or {}),
-                      extra={**extra, 'massBalance': _plain(res.mass_balance()), 'page': _page(res)})
+                      extra={**extra, 'massBalance': _plain(res.mass_balance()), 'page': page})
         kept[str(job.get('id'))] = {'results': res, 'model': raw, 'by_label': None}
     else:
         write_dataset(res, job['out'], project=raw, extra=extra or None)

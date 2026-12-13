@@ -13,6 +13,7 @@
 #include <mutex>
 #include <set>
 #include <thread>
+#include <unordered_map>
 
 #include "engine/analysis.hpp"
 #include "engine/calibrate.hpp"
@@ -254,25 +255,138 @@ struct Service {
         return out_;
     }
 
+    // A run's outputs a block at a time (`byBlock`), as the page reads them back (`unpackOutputs` in
+    // the application's src/worker/engine-results.js) and as its test/byblock-fixtures.mjs writes them
+    // (Julia's `_service_by_block`): every name an index holds, every kind, list of dimensions and
+    // unit numbered where it is first met; runs of outputs of one block with the same kind,
+    // dimensions, place of the nuclide in the index, unit, change over the run and one value for it;
+    // each output's index as numbers; and those values. Null where an output is not what the page
+    // makes of its block and its index -- a label that is not the block and the index, a nuclide that
+    // is not in it -- for the list to go whole.
+    Json by_block_of(Results& res) {
+        struct Numbered {
+            std::unordered_map<std::string, long long> of;
+            Json list = Json::array();
+            long long number(const std::string& key, const Json& value) {
+                auto it = of.find(key);
+                if (it != of.end()) return it->second;
+                const long long n = static_cast<long long>(list.size());
+                of.emplace(key, n);
+                list.push(value);
+                return n;
+            }
+        } names, kinds, dims_of, units;
+        Json blocks = Json::array(), index = Json::array(), constants = Json::array();
+        // The run of outputs being counted, as its row in `blocks` will say it.
+        long long run_n = 0, run_kind = -1, run_dims = -1, run_place = -2, run_unit = -1, run_changes = -1, run_has = -1;
+        std::string run_block;
+        auto end_run = [&] {
+            if (run_n)
+                blocks.push(Json::array({Json(run_n), Json(run_block), Json(run_kind), Json(run_dims), Json(run_place), Json(run_unit),
+                                         Json(run_changes), Json(run_has)}));
+        };
+        const auto& outs = res.outputs();
+        std::string label, dims_key;
+        for (const Json& o : outs) {
+            const Json& block = o.get("block");
+            const Json& kind = o.get("kind");
+            const Json& given = o.get("dims");
+            const Json& ix = o.get("index");
+            if (!block.is_string() || !kind.is_string() || !(given.is_null() || given.is_array())) return Json();
+            const Json dims = given.is_null() ? Json::array() : given;
+            dims_key.clear();
+            for (const Json& d : dims.arr()) {
+                if (!d.is_string()) return Json();
+                dims_key += d.as_string();
+                dims_key.push_back('\x1f');
+            }
+            if (ix.is_null() != dims.arr().empty()) return Json();
+            label = block.as_string();
+            if (!ix.is_null()) {
+                if (!ix.is_array() || ix.size() != dims.size()) return Json();
+                label += " [";
+                for (std::size_t k = 0; k < ix.size(); k++) {
+                    if (!ix[k].is_string()) return Json();
+                    if (k) label += ", ";
+                    label += ix[k].as_string();
+                }
+                label += "]";
+            }
+            if (!o.get("label").is_string() || o.get("label").as_string() != label) return Json();
+            long long place = -1;
+            const Json& nuclide = o.get("nuclide");
+            if (!nuclide.is_null()) {
+                if (!nuclide.is_string() || ix.is_null()) return Json();
+                for (std::size_t k = 0; k < ix.size() && place < 0; k++)
+                    if (ix[k].as_string() == nuclide.as_string()) place = static_cast<long long>(k);
+                if (place < 0) return Json();
+            }
+            const Json& unit = o.get("unit");
+            if (!unit.is_null() && !unit.is_string()) return Json();
+            const long long k = kinds.number(kind.as_string(), kind);
+            const long long d = dims_of.number(dims_key, dims);
+            if (!ix.is_null())
+                for (const Json& x : ix.arr()) index.push(Json(names.number(x.as_string(), x)));
+            // Null apart from every text, the empty one too.
+            const long long u = units.number(unit.is_null() ? std::string("n") : "s" + unit.as_string(), unit);
+            const long long changes = o.get("timeDependent") == Json(false) ? 0 : 1;
+            long long has = 0;
+            if (o.get("source") == "P") {
+                const double v = res.system->P[static_cast<std::size_t>(o.get("offset").as_int())];
+                if (std::isfinite(v)) {
+                    has = 1;
+                    constants.push(Json(v));
+                }
+            }
+            if (run_n && block.as_string() == run_block && k == run_kind && d == run_dims && place == run_place && u == run_unit &&
+                changes == run_changes && has == run_has) {
+                run_n++;
+                continue;
+            }
+            end_run();
+            run_n = 1;
+            run_block = block.as_string();
+            run_kind = k;
+            run_dims = d;
+            run_place = place;
+            run_unit = u;
+            run_changes = changes;
+            run_has = has;
+        }
+        end_run();
+        return Json::object({{"count", Json(static_cast<long long>(outs.size()))}, {"names", names.list}, {"kinds", kinds.list},
+                             {"dims", dims_of.list}, {"units", units.list}, {"blocks", blocks}, {"index", index}, {"constants", constants}});
+    }
+
     // What the page reads of a run besides its series: the outputs as it lists them, each
     // parameter's one value with it, the nuclides, the size of the state vector, how df/dy
     // was had and what the zero floor held -- so that it holds a run the engine holds
-    // without building the model itself.
-    Json page_of(Results& res) {
-        Json outs = Json::array();
-        for (const Json& o : res.outputs()) {
-            Json d = Json::object({{"kind", o.get("kind")}, {"block", o.get("block")}, {"nuclide", o.get("nuclide")},
-                                   {"dims", o.get("dims").is_null() ? Json::array() : o.get("dims")}, {"index", o.get("index")}, {"label", o.get("label")},
-                                   {"unit", o.get("unit")},
-                                   {"constant", o.get("source") == "P" ? Json(res.system->P[static_cast<std::size_t>(o.get("offset").as_int())]) : Json()}});
-            if (o.get("timeDependent") == Json(false)) d.set("timeDependent", Json(false));
-            outs.push(d);
+    // without building the model itself. The outputs a block at a time where the page asks
+    // for them so (`by_block`: `by_block_of`), and whole where it does not or they will not go so.
+    Json page_of(Results& res, bool by_block) {
+        Json listed = by_block ? by_block_of(res) : Json();
+        Json page = Json::object();
+        if (listed.is_null()) {
+            Json outs = Json::array();
+            for (const Json& o : res.outputs()) {
+                Json d = Json::object({{"kind", o.get("kind")}, {"block", o.get("block")}, {"nuclide", o.get("nuclide")},
+                                       {"dims", o.get("dims").is_null() ? Json::array() : o.get("dims")}, {"index", o.get("index")}, {"label", o.get("label")},
+                                       {"unit", o.get("unit")},
+                                       {"constant", o.get("source") == "P" ? Json(res.system->P[static_cast<std::size_t>(o.get("offset").as_int())]) : Json()}});
+                if (o.get("timeDependent") == Json(false)) d.set("timeDependent", Json(false));
+                outs.push(d);
+            }
+            page.set("outputs", outs);
+        } else {
+            page.set("byBlock", listed);
         }
         Json held = Json::array();
         for (const Json& h : res.held_at_zero()) held.push(h);
-        return Json::object({{"outputs", outs}, {"nuclides", Json::array(res.project->material_names())},
-                             {"stateCount", Json(static_cast<long long>(res.y.empty() ? 0 : res.y[0].size()))}, {"jacobian", jacobian_of(res)},
-                             {"heldAtZero", held}});
+        page.set("nuclides", Json::array(res.project->material_names()));
+        page.set("stateCount", Json(static_cast<long long>(res.y.empty() ? 0 : res.y[0].size())));
+        page.set("jacobian", jacobian_of(res));
+        page.set("heldAtZero", held);
+        return page;
     }
 
     // The run's log as the archive keeps it, a line an entry: the Julia engine's, with this
@@ -303,7 +417,7 @@ struct Service {
         if (option(options, "keep") == Json(true)) {
             archive.states = false;
             extra.set("massBalance", res.mass_balance());
-            extra.set("page", page_of(res));
+            extra.set("page", page_of(res, option(options, "outputs") == Json("by block")));
             archive.extra = extra;
             write_dataset_archive(res, archive, out_path);
             auto held = std::make_shared<Kept>();

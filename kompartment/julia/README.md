@@ -530,7 +530,9 @@ itself, with no tool to run: `../test/fixtures/flows.json` and
 `../test/fixtures/profiles.json`, which `node test/flows-fixtures.mjs` and `node
 test/profiles-fixtures.mjs` write from the application's folder, hold the browser's
 own states and what it read from them, and every number read here from those
-states is the browser's to the bit.
+states is the browser's to the bit. A kept run's outputs sent a block at a time
+(`test/io/service.jl`) are the application's, list for list:
+`../test/fixtures/byblock.json`, which `node test/byblock-fixtures.mjs` writes.
 
 With parity on, every bundled example runs to the same bits as the Python
 package, sparse ones too: both factorise with the application's own LUs. A

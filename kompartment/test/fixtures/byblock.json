@@ -1,0 +1,2594 @@
+{
+ "cases": [
+  {
+   "name": "by block",
+   "model": {
+    "name": "by block",
+    "simulation": {
+     "start_time": 0,
+     "end_time": 10,
+     "output_points": 3,
+     "spacing": "linear",
+     "solver": "ndf",
+     "rtol": 1e-8,
+     "abstol": 1e-12,
+     "time_unit": "year",
+     "split": "off"
+    },
+    "index_lists": [
+     {
+      "name": "Contaminants",
+      "for_contaminants": true,
+      "indices": [
+       {
+        "name": "C-14"
+       },
+       {
+        "name": "Carbon_12",
+        "unit": "kgC"
+       }
+      ]
+     },
+     {
+      "name": "Radionuclides",
+      "for_nuclides": true,
+      "sub_set_of": "Contaminants",
+      "indices": [
+       {
+        "name": "C-14"
+       }
+      ]
+     },
+     {
+      "name": "Objects",
+      "indices": [
+       {
+        "name": "A"
+       },
+       {
+        "name": "B"
+       }
+      ]
+     }
+    ],
+    "parameters": [
+     {
+      "name": "k",
+      "index_lists": [
+       "Objects"
+      ],
+      "value": 0.25,
+      "unit": "1/year",
+      "entries": [
+       {
+        "index": {
+         "Objects": "B"
+        },
+        "value": 0.5
+       }
+      ]
+     },
+     {
+      "name": "c",
+      "value": 3,
+      "index_lists": [
+       "Radionuclides"
+      ]
+     }
+    ],
+    "compartments": [
+     {
+      "name": "Pool",
+      "initial": "1",
+      "index_lists": [
+       "Contaminants"
+      ]
+     },
+     {
+      "name": "Soil",
+      "initial": "1",
+      "index_lists": [
+       "Objects",
+       "Contaminants"
+      ]
+     },
+     {
+      "name": "Cell",
+      "initial": "2",
+      "index_lists": [
+       "Objects"
+      ],
+      "unit": "kg"
+     }
+    ],
+    "transfers": [],
+    "expressions": [
+     {
+      "name": "Twice",
+      "equation": "2 * c",
+      "index_lists": [
+       "Radionuclides"
+      ]
+     },
+     {
+      "name": "Held",
+      "equation": "Cell * k",
+      "index_lists": [
+       "Objects"
+      ],
+      "unit": "kg/year"
+     }
+    ],
+    "derived": [
+     {
+      "name": "Peak",
+      "kind": "max",
+      "of": "Pool [C-14]"
+     },
+     {
+      "name": "Total",
+      "kind": "integral",
+      "of": "Cell [A]"
+     }
+    ]
+   },
+   "byBlock": {
+    "count": 16,
+    "names": [
+     "C-14",
+     "Carbon_12",
+     "A",
+     "B"
+    ],
+    "kinds": [
+     "compartment",
+     "expression",
+     "parameter",
+     "derived"
+    ],
+    "dims": [
+     [
+      "Contaminants"
+     ],
+     [
+      "Objects",
+      "Contaminants"
+     ],
+     [
+      "Objects"
+     ],
+     [
+      "Radionuclides"
+     ],
+     []
+    ],
+    "units": [
+     "Bq",
+     "kgC",
+     "kg",
+     "kg/year",
+     "1/year",
+     "kg year"
+    ],
+    "blocks": [
+     [
+      1,
+      "Pool",
+      0,
+      0,
+      0,
+      0,
+      1,
+      0
+     ],
+     [
+      1,
+      "Pool",
+      0,
+      0,
+      0,
+      1,
+      1,
+      0
+     ],
+     [
+      1,
+      "Soil",
+      0,
+      1,
+      1,
+      0,
+      1,
+      0
+     ],
+     [
+      1,
+      "Soil",
+      0,
+      1,
+      1,
+      1,
+      1,
+      0
+     ],
+     [
+      1,
+      "Soil",
+      0,
+      1,
+      1,
+      0,
+      1,
+      0
+     ],
+     [
+      1,
+      "Soil",
+      0,
+      1,
+      1,
+      1,
+      1,
+      0
+     ],
+     [
+      2,
+      "Cell",
+      0,
+      2,
+      -1,
+      2,
+      1,
+      0
+     ],
+     [
+      1,
+      "Twice",
+      1,
+      3,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      2,
+      "Held",
+      1,
+      2,
+      -1,
+      3,
+      1,
+      0
+     ],
+     [
+      2,
+      "k",
+      2,
+      2,
+      -1,
+      4,
+      0,
+      1
+     ],
+     [
+      1,
+      "c",
+      2,
+      3,
+      0,
+      0,
+      0,
+      1
+     ],
+     [
+      1,
+      "Peak",
+      3,
+      4,
+      -1,
+      0,
+      0,
+      0
+     ],
+     [
+      1,
+      "Total",
+      3,
+      4,
+      -1,
+      5,
+      1,
+      0
+     ]
+    ],
+    "index": [
+     0,
+     1,
+     2,
+     0,
+     2,
+     1,
+     3,
+     0,
+     3,
+     1,
+     2,
+     3,
+     0,
+     2,
+     3,
+     2,
+     3,
+     0
+    ],
+    "constants": [
+     0.25,
+     0.5,
+     3
+    ]
+   }
+  },
+  {
+   "name": "landscape",
+   "model": {
+    "name": "Landscape objects, two dimensions",
+    "index_lists": [
+     {
+      "name": "Contaminants",
+      "for_contaminants": true,
+      "indices": [
+       {
+        "name": "I-129",
+        "enabled": true
+       },
+       {
+        "name": "Tc-99",
+        "enabled": true
+       },
+       {
+        "name": "Ra-226",
+        "enabled": true
+       },
+       {
+        "name": "Pb-210",
+        "enabled": true
+       }
+      ]
+     },
+     {
+      "name": "Radionuclides",
+      "indices": [
+       {
+        "name": "I-129",
+        "enabled": true
+       },
+       {
+        "name": "Tc-99",
+        "enabled": true
+       },
+       {
+        "name": "Ra-226",
+        "enabled": true
+       },
+       {
+        "name": "Pb-210",
+        "enabled": true
+       }
+      ],
+      "for_nuclides": true,
+      "sub_set_of": "Contaminants"
+     },
+     {
+      "name": "Object",
+      "indices": [
+       {
+        "name": "Lake",
+        "enabled": true
+       },
+       {
+        "name": "Mire",
+        "enabled": true
+       },
+       {
+        "name": "Forest",
+        "enabled": true
+       }
+      ]
+     },
+     {
+      "name": "Wetland",
+      "sub_set_of": "Object",
+      "indices": [
+       {
+        "name": "Lake",
+        "enabled": true
+       },
+       {
+        "name": "Mire",
+        "enabled": true
+       }
+      ]
+     }
+    ],
+    "simulation": {
+     "start_time": 0,
+     "end_time": 100000,
+     "output_points": 300,
+     "spacing": "log",
+     "solver": "ndf",
+     "rtol": 0.000001,
+     "abstol": 1e-9,
+     "time_unit": "year"
+    },
+    "parameters": [
+     {
+      "name": "Kd",
+      "index_lists": [
+       "Radionuclides"
+      ],
+      "value": 0.01,
+      "unit": "m^3/kg",
+      "entries": [
+       {
+        "index": {
+         "Radionuclides": "I-129"
+        },
+        "value": 0.001
+       },
+       {
+        "index": {
+         "Radionuclides": "Tc-99"
+        },
+        "value": 0.1
+       },
+       {
+        "index": {
+         "Radionuclides": "Ra-226"
+        },
+        "value": 0.5
+       },
+       {
+        "index": {
+         "Radionuclides": "Pb-210"
+        },
+        "value": 2
+       }
+      ]
+     },
+     {
+      "name": "discharge",
+      "index_lists": [
+       "Object"
+      ],
+      "value": 0.001,
+      "unit": "1/year",
+      "entries": [
+       {
+        "index": {
+         "Object": "Lake"
+        },
+        "value": 0.5
+       },
+       {
+        "index": {
+         "Object": "Mire"
+        },
+        "value": 0.02
+       },
+       {
+        "index": {
+         "Object": "Forest"
+        },
+        "value": 0.005
+       }
+      ]
+     },
+     {
+      "name": "drainage",
+      "value": 0.01,
+      "unit": "1/year",
+      "index_lists": [
+       "Radionuclides"
+      ]
+     },
+     {
+      "name": "rho",
+      "value": 1500,
+      "unit": "kg/m^3",
+      "index_lists": [
+       "Radionuclides"
+      ]
+     },
+     {
+      "name": "porosity",
+      "value": 0.3,
+      "unit": "unitless",
+      "index_lists": [
+       "Radionuclides"
+      ]
+     }
+    ],
+    "compartments": [
+     {
+      "name": "Regolith",
+      "index_lists": [
+       "Radionuclides",
+       "Object"
+      ],
+      "unit": "Bq",
+      "initial": "0",
+      "entries": [
+       {
+        "index": {
+         "Radionuclides": "I-129",
+         "Object": "Mire"
+        },
+        "initial": "1e12"
+       },
+       {
+        "index": {
+         "Radionuclides": "Tc-99",
+         "Object": "Mire"
+        },
+        "initial": "5e12"
+       },
+       {
+        "index": {
+         "Radionuclides": "Ra-226",
+         "Object": "Mire"
+        },
+        "initial": "2e11"
+       }
+      ]
+     },
+     {
+      "name": "Water",
+      "index_lists": [
+       "Radionuclides",
+       "Object"
+      ],
+      "unit": "Bq",
+      "initial": "0"
+     },
+     {
+      "name": "Downstream",
+      "index_lists": [
+       "Radionuclides"
+      ],
+      "unit": "Bq",
+      "initial": "0"
+     }
+    ],
+    "transfers": [
+     {
+      "name": "Release",
+      "from": "Regolith",
+      "to": "Water",
+      "index_lists": [
+       "Radionuclides",
+       "Object"
+      ],
+      "rate": "drainage / (1 + Kd*rho/porosity)",
+      "unit": "1/year"
+     },
+     {
+      "name": "Discharge",
+      "from": "Water",
+      "to": "Downstream",
+      "index_lists": [
+       "Radionuclides",
+       "Object"
+      ],
+      "sum_extra_indices": true,
+      "rate": "discharge",
+      "unit": "1/year"
+     },
+     {
+      "name": "WetlandLoss",
+      "from": "Water",
+      "to": null,
+      "index_lists": [
+       "Radionuclides",
+       "Wetland"
+      ],
+      "rate": "0.02",
+      "unit": "1/year"
+     }
+    ],
+    "index_reductions": [
+     {
+      "name": "TotalWater",
+      "target": "Water",
+      "operation": "sum",
+      "index_lists": [
+       "Object"
+      ],
+      "unit": "Bq"
+     },
+     {
+      "name": "PeakObject",
+      "target": "Inventory",
+      "operation": "max",
+      "index_lists": [
+       "Radionuclides"
+      ],
+      "unit": "Bq"
+     }
+    ],
+    "block_reductions": [
+     {
+      "name": "Inventory",
+      "targets": [
+       "Regolith",
+       "Water"
+      ],
+      "operation": "sum",
+      "index_lists": [
+       "Radionuclides",
+       "Object"
+      ],
+      "unit": "Bq"
+     }
+    ]
+   },
+   "byBlock": {
+    "count": 98,
+    "names": [
+     "I-129",
+     "Lake",
+     "Mire",
+     "Forest",
+     "Tc-99",
+     "Ra-226",
+     "Pb-210"
+    ],
+    "kinds": [
+     "compartment",
+     "transfer",
+     "index_reduction",
+     "block_reduction",
+     "parameter"
+    ],
+    "dims": [
+     [
+      "Radionuclides",
+      "Object"
+     ],
+     [
+      "Radionuclides"
+     ],
+     [
+      "Radionuclides",
+      "Wetland"
+     ],
+     [
+      "Object"
+     ]
+    ],
+    "units": [
+     "Bq",
+     "1/year",
+     "m^3/kg",
+     "kg/m^3",
+     "unitless"
+    ],
+    "blocks": [
+     [
+      12,
+      "Regolith",
+      0,
+      0,
+      0,
+      0,
+      1,
+      0
+     ],
+     [
+      12,
+      "Water",
+      0,
+      0,
+      0,
+      0,
+      1,
+      0
+     ],
+     [
+      4,
+      "Downstream",
+      0,
+      1,
+      0,
+      0,
+      1,
+      0
+     ],
+     [
+      12,
+      "Release",
+      1,
+      0,
+      0,
+      1,
+      0,
+      0
+     ],
+     [
+      12,
+      "Discharge",
+      1,
+      0,
+      0,
+      1,
+      0,
+      0
+     ],
+     [
+      8,
+      "WetlandLoss",
+      1,
+      2,
+      0,
+      1,
+      0,
+      0
+     ],
+     [
+      3,
+      "TotalWater",
+      2,
+      3,
+      -1,
+      0,
+      1,
+      0
+     ],
+     [
+      12,
+      "Inventory",
+      3,
+      0,
+      0,
+      0,
+      1,
+      0
+     ],
+     [
+      4,
+      "PeakObject",
+      2,
+      1,
+      0,
+      0,
+      1,
+      0
+     ],
+     [
+      4,
+      "Kd",
+      4,
+      1,
+      0,
+      2,
+      0,
+      1
+     ],
+     [
+      3,
+      "discharge",
+      4,
+      3,
+      -1,
+      1,
+      0,
+      1
+     ],
+     [
+      4,
+      "drainage",
+      4,
+      1,
+      0,
+      1,
+      0,
+      1
+     ],
+     [
+      4,
+      "rho",
+      4,
+      1,
+      0,
+      3,
+      0,
+      1
+     ],
+     [
+      4,
+      "porosity",
+      4,
+      1,
+      0,
+      4,
+      0,
+      1
+     ]
+    ],
+    "index": [
+     0,
+     1,
+     0,
+     2,
+     0,
+     3,
+     4,
+     1,
+     4,
+     2,
+     4,
+     3,
+     5,
+     1,
+     5,
+     2,
+     5,
+     3,
+     6,
+     1,
+     6,
+     2,
+     6,
+     3,
+     0,
+     1,
+     0,
+     2,
+     0,
+     3,
+     4,
+     1,
+     4,
+     2,
+     4,
+     3,
+     5,
+     1,
+     5,
+     2,
+     5,
+     3,
+     6,
+     1,
+     6,
+     2,
+     6,
+     3,
+     0,
+     4,
+     5,
+     6,
+     0,
+     1,
+     0,
+     2,
+     0,
+     3,
+     4,
+     1,
+     4,
+     2,
+     4,
+     3,
+     5,
+     1,
+     5,
+     2,
+     5,
+     3,
+     6,
+     1,
+     6,
+     2,
+     6,
+     3,
+     0,
+     1,
+     0,
+     2,
+     0,
+     3,
+     4,
+     1,
+     4,
+     2,
+     4,
+     3,
+     5,
+     1,
+     5,
+     2,
+     5,
+     3,
+     6,
+     1,
+     6,
+     2,
+     6,
+     3,
+     0,
+     1,
+     0,
+     2,
+     4,
+     1,
+     4,
+     2,
+     5,
+     1,
+     5,
+     2,
+     6,
+     1,
+     6,
+     2,
+     1,
+     2,
+     3,
+     0,
+     1,
+     0,
+     2,
+     0,
+     3,
+     4,
+     1,
+     4,
+     2,
+     4,
+     3,
+     5,
+     1,
+     5,
+     2,
+     5,
+     3,
+     6,
+     1,
+     6,
+     2,
+     6,
+     3,
+     0,
+     4,
+     5,
+     6,
+     0,
+     4,
+     5,
+     6,
+     1,
+     2,
+     3,
+     0,
+     4,
+     5,
+     6,
+     0,
+     4,
+     5,
+     6,
+     0,
+     4,
+     5,
+     6
+    ],
+    "constants": [
+     0.001,
+     0.1,
+     0.5,
+     2,
+     0.5,
+     0.02,
+     0.005,
+     0.01,
+     0.01,
+     0.01,
+     0.01,
+     1500,
+     1500,
+     1500,
+     1500,
+     0.3,
+     0.3,
+     0.3,
+     0.3
+    ]
+   }
+  },
+  {
+   "name": "recorders",
+   "model": {
+    "name": "Peak dose and when it happened",
+    "nuclides": [
+     "Cs-137"
+    ],
+    "simulation": {
+     "start_time": 0,
+     "end_time": 600,
+     "output_points": 400,
+     "spacing": "linear",
+     "solver": "ros23",
+     "rtol": 1e-7,
+     "abstol": 1e-9,
+     "time_unit": "year"
+    },
+    "parameters": [
+     {
+      "name": "k_out",
+      "value": 0.02,
+      "unit": "1/year",
+      "index_lists": [
+       "Radionuclides"
+      ]
+     },
+     {
+      "name": "Volume",
+      "value": 2000000,
+      "unit": "m3",
+      "index_lists": [
+       "Radionuclides"
+      ]
+     },
+     {
+      "name": "DoseCoeff",
+      "value": 1.3e-8,
+      "unit": "Sv/year/(Bq/m3)",
+      "index_lists": [
+       "Radionuclides"
+      ]
+     },
+     {
+      "name": "Limit",
+      "value": 0.00001,
+      "unit": "Sv/year",
+      "index_lists": [
+       "Radionuclides"
+      ]
+     }
+    ],
+    "lookups": [
+     {
+      "name": "Release",
+      "unit": "Bq/year",
+      "interpolation": "linear",
+      "points": [
+       [
+        0,
+        0
+       ],
+       [
+        40,
+        4000000000
+       ],
+       [
+        90,
+        4000000000
+       ],
+       [
+        140,
+        0
+       ],
+       [
+        600,
+        0
+       ]
+      ],
+      "index_lists": [
+       "Radionuclides"
+      ]
+     }
+    ],
+    "compartments": [
+     {
+      "name": "Lake",
+      "initial": "0",
+      "unit": "Bq",
+      "color": "#4b83c7",
+      "index_lists": [
+       "Radionuclides"
+      ]
+     }
+    ],
+    "inflows": [
+     {
+      "name": "Inflow",
+      "to": "Lake",
+      "rate": "Release",
+      "index_lists": [
+       "Radionuclides"
+      ],
+      "unit": "Bq/year"
+     }
+    ],
+    "transfers": [
+     {
+      "name": "Outflow",
+      "from": "Lake",
+      "to": null,
+      "rate": "k_out",
+      "index_lists": [
+       "Radionuclides"
+      ],
+      "unit": "1/year"
+     }
+    ],
+    "expressions": [
+     {
+      "name": "Conc",
+      "equation": "Lake / Volume",
+      "unit": "Bq/m3",
+      "index_lists": [
+       "Radionuclides"
+      ]
+     },
+     {
+      "name": "Dose",
+      "equation": "Conc * DoseCoeff",
+      "unit": "Sv/year",
+      "index_lists": [
+       "Radionuclides"
+      ]
+     }
+    ],
+    "triggers": [
+     {
+      "name": "Below_limit",
+      "first": "Dose",
+      "second": "Limit",
+      "direction": "falling",
+      "index_lists": [
+       "Radionuclides"
+      ]
+     }
+    ],
+    "min_maxes": [
+     {
+      "name": "Peak_dose",
+      "target": "Dose",
+      "operation": "max",
+      "unit": "Sv/year",
+      "index_lists": [
+       "Radionuclides"
+      ]
+     }
+    ],
+    "snapshots": [
+     {
+      "name": "Year_below_limit",
+      "target": "time",
+      "initial": "-1",
+      "unit": "year",
+      "trigger": "Below_limit",
+      "index_lists": [
+       "Radionuclides"
+      ]
+     }
+    ],
+    "running_means": [
+     {
+      "name": "Mean_dose_after",
+      "target": "Dose",
+      "unit": "Sv/year",
+      "start_trigger": "Below_limit",
+      "index_lists": [
+       "Radionuclides"
+      ]
+     }
+    ],
+    "delays": [
+     {
+      "name": "Dose_a_century_ago",
+      "target": "Dose",
+      "delay": "100",
+      "unit": "Sv/year",
+      "index_lists": [
+       "Radionuclides"
+      ]
+     }
+    ],
+    "layout": {
+     "Lake": {
+      "x": 420,
+      "y": 80
+     },
+     "Conc": {
+      "x": 420,
+      "y": 230
+     },
+     "Dose": {
+      "x": 420,
+      "y": 340
+     },
+     "Release": {
+      "x": 150,
+      "y": 80,
+      "w": 200,
+      "h": 78
+     },
+     "k_out": {
+      "x": 660,
+      "y": 90
+     },
+     "Volume": {
+      "x": 620,
+      "y": 230
+     },
+     "DoseCoeff": {
+      "x": 620,
+      "y": 340
+     },
+     "Limit": {
+      "x": 800,
+      "y": 450
+     },
+     "Below_limit": {
+      "x": 620,
+      "y": 450
+     },
+     "Peak_dose": {
+      "x": 150,
+      "y": 340
+     },
+     "Year_below_limit": {
+      "x": 620,
+      "y": 560
+     },
+     "Mean_dose_after": {
+      "x": 420,
+      "y": 560
+     },
+     "Dose_a_century_ago": {
+      "x": 150,
+      "y": 450
+     }
+    },
+    "view": {
+     "show_expressions": true,
+     "show_parameters": true,
+     "show_lookups": true,
+     "show_reductions": true,
+     "show_recorders": true,
+     "show_influences": true,
+     "show_sinks": true,
+     "connection_label": "name"
+    },
+    "index_lists": [
+     {
+      "name": "Contaminants",
+      "for_contaminants": true,
+      "indices": [
+       {
+        "name": "Cs-137",
+        "enabled": true
+       }
+      ]
+     },
+     {
+      "name": "Radionuclides",
+      "for_nuclides": true,
+      "sub_set_of": "Contaminants",
+      "indices": [
+       {
+        "name": "Cs-137",
+        "enabled": true
+       }
+      ]
+     }
+    ]
+   },
+   "byBlock": {
+    "count": 14,
+    "names": [
+     "Cs-137"
+    ],
+    "kinds": [
+     "compartment",
+     "expression",
+     "transfer",
+     "lookup",
+     "min_max",
+     "running_mean",
+     "snapshot",
+     "delay",
+     "trigger",
+     "parameter"
+    ],
+    "dims": [
+     [
+      "Radionuclides"
+     ]
+    ],
+    "units": [
+     "Bq",
+     "Bq/m3",
+     "Sv/year",
+     "1/year",
+     "Bq/year",
+     "year",
+     "",
+     "m3",
+     "Sv/year/(Bq/m3)"
+    ],
+    "blocks": [
+     [
+      1,
+      "Lake",
+      0,
+      0,
+      0,
+      0,
+      1,
+      0
+     ],
+     [
+      1,
+      "Conc",
+      1,
+      0,
+      0,
+      1,
+      1,
+      0
+     ],
+     [
+      1,
+      "Dose",
+      1,
+      0,
+      0,
+      2,
+      1,
+      0
+     ],
+     [
+      1,
+      "Outflow",
+      2,
+      0,
+      0,
+      3,
+      0,
+      0
+     ],
+     [
+      1,
+      "Release",
+      3,
+      0,
+      0,
+      4,
+      1,
+      0
+     ],
+     [
+      1,
+      "Peak_dose",
+      4,
+      0,
+      0,
+      2,
+      1,
+      0
+     ],
+     [
+      1,
+      "Mean_dose_after",
+      5,
+      0,
+      0,
+      2,
+      1,
+      0
+     ],
+     [
+      1,
+      "Year_below_limit",
+      6,
+      0,
+      0,
+      5,
+      1,
+      0
+     ],
+     [
+      1,
+      "Dose_a_century_ago",
+      7,
+      0,
+      0,
+      2,
+      1,
+      0
+     ],
+     [
+      1,
+      "Below_limit",
+      8,
+      0,
+      0,
+      6,
+      1,
+      0
+     ],
+     [
+      1,
+      "k_out",
+      9,
+      0,
+      0,
+      3,
+      0,
+      1
+     ],
+     [
+      1,
+      "Volume",
+      9,
+      0,
+      0,
+      7,
+      0,
+      1
+     ],
+     [
+      1,
+      "DoseCoeff",
+      9,
+      0,
+      0,
+      8,
+      0,
+      1
+     ],
+     [
+      1,
+      "Limit",
+      9,
+      0,
+      0,
+      2,
+      0,
+      1
+     ]
+    ],
+    "index": [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "constants": [
+     0.02,
+     2000000,
+     1.3e-8,
+     0.00001
+    ]
+   }
+  },
+  {
+   "name": "waste-packages",
+   "model": {
+    "name": "Canisters failing: a source term with barriers, and two disruptive events",
+    "simulation": {
+     "start_time": 0,
+     "end_time": 1000000,
+     "output_points": 200,
+     "spacing": "log",
+     "solver": "ndf",
+     "rtol": 0.000001,
+     "abstol": 0.001,
+     "time_unit": "year",
+     "mass_balance": false
+    },
+    "nuclides": [
+     "Cs-137",
+     "Ni-59",
+     "Cl-36",
+     "Se-79"
+    ],
+    "decay_unit": "Bq",
+    "index_lists": [
+     {
+      "name": "Contaminants",
+      "for_contaminants": true,
+      "indices": [
+       {
+        "name": "Cs-137"
+       },
+       {
+        "name": "Ni-59"
+       },
+       {
+        "name": "Cl-36"
+       },
+       {
+        "name": "Se-79"
+       }
+      ]
+     },
+     {
+      "name": "Radionuclides",
+      "indices": [
+       {
+        "name": "Cs-137"
+       },
+       {
+        "name": "Ni-59"
+       },
+       {
+        "name": "Cl-36"
+       },
+       {
+        "name": "Se-79"
+       }
+      ],
+      "for_nuclides": true,
+      "sub_set_of": "Contaminants"
+     }
+    ],
+    "parameters": [
+     {
+      "name": "t_first_failure",
+      "value": 1000,
+      "unit": "year",
+      "index_lists": []
+     },
+     {
+      "name": "canister_life",
+      "value": 50000,
+      "unit": "year",
+      "index_lists": []
+     },
+     {
+      "name": "matrix_rate",
+      "value": 1e-7,
+      "unit": "1/year",
+      "index_lists": []
+     },
+     {
+      "name": "flush_rate",
+      "value": 0.001,
+      "unit": "1/year",
+      "index_lists": []
+     },
+     {
+      "name": "geo_rate",
+      "value": 0.0002,
+      "unit": "1/year",
+      "index_lists": []
+     },
+     {
+      "name": "quake_rate",
+      "value": 0.00002,
+      "unit": "1/year",
+      "index_lists": []
+     },
+     {
+      "name": "t_glacial",
+      "value": 100000,
+      "unit": "year",
+      "index_lists": []
+     }
+    ],
+    "waste_packages": [
+     {
+      "name": "Canisters",
+      "index_lists": [
+       "Radionuclides"
+      ],
+      "packages": 4500,
+      "inventory": "1e14",
+      "irf": "0.005",
+      "degradation_rate": "matrix_rate",
+      "failure": "weibull",
+      "fail_start": "t_first_failure",
+      "fail_scale": "canister_life",
+      "fail_shape": "2",
+      "handle_decay": true,
+      "unit": "Bq/year",
+      "entries": [
+       {
+        "index": {
+         "Radionuclides": "Cs-137"
+        },
+        "inventory": "5e16",
+        "irf": "0.03"
+       },
+       {
+        "index": {
+         "Radionuclides": "Ni-59"
+        },
+        "inventory": "2e13"
+       },
+       {
+        "index": {
+         "Radionuclides": "Cl-36"
+        },
+        "inventory": "4e12",
+        "irf": "0.08"
+       }
+      ]
+     }
+    ],
+    "compartments": [
+     {
+      "name": "NearField",
+      "index_lists": [
+       "Radionuclides"
+      ],
+      "initial": "0",
+      "unit": "Bq"
+     },
+     {
+      "name": "Geosphere",
+      "index_lists": [
+       "Radionuclides"
+      ],
+      "initial": "0",
+      "unit": "Bq"
+     },
+     {
+      "name": "Biosphere",
+      "index_lists": [
+       "Radionuclides"
+      ],
+      "initial": "0",
+      "unit": "Bq"
+     }
+    ],
+    "transfers": [
+     {
+      "name": "Release",
+      "from": "Canisters",
+      "to": "NearField",
+      "rate": "Canisters",
+      "multiply_by_donor": false,
+      "index_lists": [
+       "Radionuclides"
+      ]
+     },
+     {
+      "name": "Flush",
+      "from": "NearField",
+      "to": "Geosphere",
+      "rate": "flush_rate",
+      "unit": "1/year",
+      "index_lists": [
+       "Radionuclides"
+      ]
+     },
+     {
+      "name": "Transit",
+      "from": "Geosphere",
+      "to": "Biosphere",
+      "rate": "geo_rate",
+      "unit": "1/year",
+      "index_lists": [
+       "Radionuclides"
+      ]
+     },
+     {
+      "name": "Loss",
+      "from": "Biosphere",
+      "to": null,
+      "rate": "1e-2",
+      "unit": "1/year",
+      "index_lists": [
+       "Radionuclides"
+      ]
+     }
+    ],
+    "expressions": [],
+    "inflows": [],
+    "layout": {
+     "Canisters": {
+      "x": 60,
+      "y": 160
+     },
+     "NearField": {
+      "x": 300,
+      "y": 160
+     },
+     "Geosphere": {
+      "x": 520,
+      "y": 160
+     },
+     "Biosphere": {
+      "x": 740,
+      "y": 160
+     },
+     "t_first_failure": {
+      "x": 60,
+      "y": 40
+     },
+     "canister_life": {
+      "x": 60,
+      "y": 290
+     },
+     "matrix_rate": {
+      "x": 300,
+      "y": 40
+     },
+     "flush_rate": {
+      "x": 410,
+      "y": 290
+     },
+     "geo_rate": {
+      "x": 630,
+      "y": 290
+     },
+     "Quake": {
+      "x": 60,
+      "y": 400
+     },
+     "Glaciation": {
+      "x": 740,
+      "y": 400
+     },
+     "quake_rate": {
+      "x": 300,
+      "y": 400
+     },
+     "t_glacial": {
+      "x": 520,
+      "y": 400
+     }
+    },
+    "view": {
+     "show_parameters": true,
+     "show_expressions": false
+    },
+    "events": [
+     {
+      "name": "Quake",
+      "timing": "poisson",
+      "rate": "quake_rate",
+      "from": "",
+      "until": "",
+      "sampled": true,
+      "unit": "",
+      "actions": [
+       {
+        "kind": "fail",
+        "block": "Canisters",
+        "fraction": "0.05"
+       }
+      ],
+      "index_lists": []
+     },
+     {
+      "name": "Glaciation",
+      "timing": "at",
+      "at": "t_glacial",
+      "sampled": true,
+      "unit": "",
+      "actions": [
+       {
+        "kind": "move",
+        "from": "Biosphere",
+        "to": null,
+        "fraction": "0.8"
+       }
+      ],
+      "index_lists": []
+     }
+    ]
+   },
+   "byBlock": {
+    "count": 49,
+    "names": [
+     "Cs-137",
+     "Ni-59",
+     "Cl-36",
+     "Se-79"
+    ],
+    "kinds": [
+     "compartment",
+     "waste_inventory",
+     "event",
+     "waste_package",
+     "transfer",
+     "parameter"
+    ],
+    "dims": [
+     [
+      "Radionuclides"
+     ],
+     []
+    ],
+    "units": [
+     "Bq",
+     "",
+     "Bq/year",
+     "1/year",
+     "year"
+    ],
+    "blocks": [
+     [
+      4,
+      "NearField",
+      0,
+      0,
+      0,
+      0,
+      1,
+      0
+     ],
+     [
+      4,
+      "Geosphere",
+      0,
+      0,
+      0,
+      0,
+      1,
+      0
+     ],
+     [
+      4,
+      "Biosphere",
+      0,
+      0,
+      0,
+      0,
+      1,
+      0
+     ],
+     [
+      4,
+      "Canisters intact",
+      1,
+      0,
+      0,
+      0,
+      1,
+      0
+     ],
+     [
+      4,
+      "Canisters exposed",
+      1,
+      0,
+      0,
+      0,
+      1,
+      0
+     ],
+     [
+      1,
+      "Quake",
+      2,
+      1,
+      -1,
+      1,
+      1,
+      0
+     ],
+     [
+      1,
+      "Glaciation",
+      2,
+      1,
+      -1,
+      1,
+      1,
+      0
+     ],
+     [
+      4,
+      "Canisters",
+      3,
+      0,
+      0,
+      2,
+      1,
+      0
+     ],
+     [
+      4,
+      "Release",
+      4,
+      0,
+      0,
+      0,
+      1,
+      0
+     ],
+     [
+      4,
+      "Flush",
+      4,
+      0,
+      0,
+      3,
+      0,
+      0
+     ],
+     [
+      4,
+      "Transit",
+      4,
+      0,
+      0,
+      3,
+      0,
+      0
+     ],
+     [
+      4,
+      "Loss",
+      4,
+      0,
+      0,
+      3,
+      0,
+      0
+     ],
+     [
+      1,
+      "t_first_failure",
+      5,
+      1,
+      -1,
+      4,
+      0,
+      1
+     ],
+     [
+      1,
+      "canister_life",
+      5,
+      1,
+      -1,
+      4,
+      0,
+      1
+     ],
+     [
+      1,
+      "matrix_rate",
+      5,
+      1,
+      -1,
+      3,
+      0,
+      1
+     ],
+     [
+      1,
+      "flush_rate",
+      5,
+      1,
+      -1,
+      3,
+      0,
+      1
+     ],
+     [
+      1,
+      "geo_rate",
+      5,
+      1,
+      -1,
+      3,
+      0,
+      1
+     ],
+     [
+      1,
+      "quake_rate",
+      5,
+      1,
+      -1,
+      3,
+      0,
+      1
+     ],
+     [
+      1,
+      "t_glacial",
+      5,
+      1,
+      -1,
+      4,
+      0,
+      1
+     ]
+    ],
+    "index": [
+     0,
+     1,
+     2,
+     3,
+     0,
+     1,
+     2,
+     3,
+     0,
+     1,
+     2,
+     3,
+     0,
+     1,
+     2,
+     3,
+     0,
+     1,
+     2,
+     3,
+     0,
+     1,
+     2,
+     3,
+     0,
+     1,
+     2,
+     3,
+     0,
+     1,
+     2,
+     3,
+     0,
+     1,
+     2,
+     3,
+     0,
+     1,
+     2,
+     3
+    ],
+    "constants": [
+     1000,
+     50000,
+     1e-7,
+     0.001,
+     0.0002,
+     0.00002,
+     100000
+    ]
+   }
+  },
+  {
+   "name": "farfield",
+   "model": {
+    "name": "Fractured rock: a far-field path",
+    "simulation": {
+     "start_time": 0,
+     "end_time": 1000000,
+     "output_points": 400,
+     "spacing": "both",
+     "output_times": [
+      {
+       "kind": "log",
+       "points": 400,
+       "from": 1,
+       "to": null
+      }
+     ],
+     "solver": "ndf",
+     "rtol": 1e-8,
+     "abstol": 1e-16,
+     "time_unit": "year"
+    },
+    "nuclides": [
+     "U-238",
+     "U-234",
+     "Th-230"
+    ],
+    "decay_unit": "Bq",
+    "parameters": [
+     {
+      "name": "leach_rate",
+      "value": 0.0001,
+      "unit": "1/year",
+      "index_lists": [
+       "Radionuclides"
+      ]
+     },
+     {
+      "name": "well_flow",
+      "value": 1000,
+      "unit": "m3/year",
+      "index_lists": [
+       "Radionuclides"
+      ]
+     },
+     {
+      "name": "well_volume",
+      "value": 1,
+      "unit": "m3",
+      "index_lists": [
+       "Radionuclides"
+      ]
+     },
+     {
+      "name": "Kd_matrix",
+      "value": 0.001,
+      "unit": "m3/kg",
+      "index_lists": [
+       "Radionuclides"
+      ],
+      "entries": [
+       {
+        "index": {
+         "Radionuclides": "U-238"
+        },
+        "value": 0.0017
+       },
+       {
+        "index": {
+         "Radionuclides": "U-234"
+        },
+        "value": 0.0017
+       },
+       {
+        "index": {
+         "Radionuclides": "Th-230"
+        },
+        "value": 0.05
+       }
+      ]
+     },
+     {
+      "name": "De_matrix",
+      "value": 0.0000315,
+      "unit": "m2/year",
+      "index_lists": [
+       "Radionuclides"
+      ]
+     }
+    ],
+    "compartments": [
+     {
+      "name": "Vault",
+      "initial": "1e12",
+      "unit": "Bq",
+      "index_lists": [
+       "Radionuclides"
+      ],
+      "entries": [
+       {
+        "index": {
+         "Radionuclides": "U-234"
+        },
+        "initial": "0"
+       },
+       {
+        "index": {
+         "Radionuclides": "Th-230"
+        },
+        "initial": "0"
+       }
+      ]
+     },
+     {
+      "name": "Well",
+      "initial": "0",
+      "unit": "Bq",
+      "index_lists": [
+       "Radionuclides"
+      ]
+     }
+    ],
+    "farfields": [
+     {
+      "name": "Rock",
+      "index_lists": [
+       "Radionuclides"
+      ],
+      "tw": "50",
+      "surface": "f",
+      "f": "1e5",
+      "kd_f": "0",
+      "kd_m": "Kd_matrix",
+      "de_m": "De_matrix",
+      "eps_m": "0.0018",
+      "rho_m": "2700",
+      "pe": "10",
+      "pen_dep": "12.5",
+      "pen_dep_0": "",
+      "n_f": 20,
+      "n_m": 20,
+      "o_b": 4,
+      "n_b": "",
+      "grid": "matched",
+      "handle_decay": true,
+      "report_cells": false,
+      "unit": "Bq/year",
+      "method": "discretized"
+     }
+    ],
+    "transfers": [
+     {
+      "name": "Leach",
+      "from": "Vault",
+      "to": "Rock",
+      "rate": "leach_rate",
+      "multiply_by_donor": true,
+      "unit": "1/year",
+      "index_lists": [
+       "Radionuclides"
+      ]
+     },
+     {
+      "name": "Release",
+      "from": "Rock",
+      "to": "Well",
+      "rate": "Rock",
+      "multiply_by_donor": false,
+      "unit": "Bq/year",
+      "index_lists": [
+       "Radionuclides"
+      ]
+     },
+     {
+      "name": "Drawn_off",
+      "from": "Well",
+      "to": null,
+      "rate": "well_flow / well_volume",
+      "multiply_by_donor": true,
+      "unit": "1/year",
+      "index_lists": [
+       "Radionuclides"
+      ]
+     }
+    ],
+    "expressions": [
+     {
+      "name": "Well_concentration",
+      "equation": "Rock / well_flow",
+      "unit": "Bq/m3",
+      "index_lists": [
+       "Radionuclides"
+      ]
+     },
+     {
+      "name": "Total_concentration",
+      "equation": "Well_concentration[U-238] + Well_concentration[U-234] + Well_concentration[Th-230]",
+      "unit": "Bq/m3",
+      "index_lists": []
+     }
+    ],
+    "inflows": [],
+    "layout": {
+     "Vault": {
+      "x": 60,
+      "y": 160
+     },
+     "Rock": {
+      "x": 280,
+      "y": 156
+     },
+     "Well": {
+      "x": 520,
+      "y": 160
+     },
+     "Well_concentration": {
+      "x": 520,
+      "y": 260
+     },
+     "Total_concentration": {
+      "x": 520,
+      "y": 350
+     },
+     "leach_rate": {
+      "x": 60,
+      "y": 60
+     },
+     "well_flow": {
+      "x": 740,
+      "y": 260
+     },
+     "well_volume": {
+      "x": 740,
+      "y": 350
+     },
+     "Kd_matrix": {
+      "x": 280,
+      "y": 40
+     },
+     "De_matrix": {
+      "x": 280,
+      "y": 260
+     }
+    },
+    "view": {
+     "show_parameters": true,
+     "show_expressions": true
+    },
+    "index_lists": [
+     {
+      "name": "Contaminants",
+      "for_contaminants": true,
+      "indices": [
+       {
+        "name": "U-238",
+        "enabled": true
+       },
+       {
+        "name": "U-234",
+        "enabled": true
+       },
+       {
+        "name": "Th-230",
+        "enabled": true
+       }
+      ]
+     },
+     {
+      "name": "Radionuclides",
+      "for_nuclides": true,
+      "sub_set_of": "Contaminants",
+      "indices": [
+       {
+        "name": "U-238",
+        "enabled": true
+       },
+       {
+        "name": "U-234",
+        "enabled": true
+       },
+       {
+        "name": "Th-230",
+        "enabled": true
+       }
+      ]
+     }
+    ]
+   },
+   "byBlock": {
+    "count": 40,
+    "names": [
+     "U-238",
+     "U-234",
+     "Th-230"
+    ],
+    "kinds": [
+     "compartment",
+     "farfield_inventory",
+     "farfield",
+     "expression",
+     "transfer",
+     "parameter"
+    ],
+    "dims": [
+     [
+      "Radionuclides"
+     ],
+     []
+    ],
+    "units": [
+     "Bq",
+     "Bq/year",
+     "Bq/m3",
+     "1/year",
+     "m3/year",
+     "m3",
+     "m3/kg",
+     "m2/year"
+    ],
+    "blocks": [
+     [
+      3,
+      "Vault",
+      0,
+      0,
+      0,
+      0,
+      1,
+      0
+     ],
+     [
+      3,
+      "Well",
+      0,
+      0,
+      0,
+      0,
+      1,
+      0
+     ],
+     [
+      3,
+      "Rock held",
+      1,
+      0,
+      0,
+      0,
+      1,
+      0
+     ],
+     [
+      3,
+      "Rock",
+      2,
+      0,
+      0,
+      1,
+      1,
+      0
+     ],
+     [
+      3,
+      "Well_concentration",
+      3,
+      0,
+      0,
+      2,
+      1,
+      0
+     ],
+     [
+      1,
+      "Total_concentration",
+      3,
+      1,
+      -1,
+      2,
+      1,
+      0
+     ],
+     [
+      3,
+      "Leach",
+      4,
+      0,
+      0,
+      3,
+      0,
+      0
+     ],
+     [
+      3,
+      "Release",
+      4,
+      0,
+      0,
+      1,
+      1,
+      0
+     ],
+     [
+      3,
+      "Drawn_off",
+      4,
+      0,
+      0,
+      3,
+      0,
+      0
+     ],
+     [
+      3,
+      "leach_rate",
+      5,
+      0,
+      0,
+      3,
+      0,
+      1
+     ],
+     [
+      3,
+      "well_flow",
+      5,
+      0,
+      0,
+      4,
+      0,
+      1
+     ],
+     [
+      3,
+      "well_volume",
+      5,
+      0,
+      0,
+      5,
+      0,
+      1
+     ],
+     [
+      3,
+      "Kd_matrix",
+      5,
+      0,
+      0,
+      6,
+      0,
+      1
+     ],
+     [
+      3,
+      "De_matrix",
+      5,
+      0,
+      0,
+      7,
+      0,
+      1
+     ]
+    ],
+    "index": [
+     0,
+     1,
+     2,
+     0,
+     1,
+     2,
+     0,
+     1,
+     2,
+     0,
+     1,
+     2,
+     0,
+     1,
+     2,
+     0,
+     1,
+     2,
+     0,
+     1,
+     2,
+     0,
+     1,
+     2,
+     0,
+     1,
+     2,
+     0,
+     1,
+     2,
+     0,
+     1,
+     2,
+     0,
+     1,
+     2,
+     0,
+     1,
+     2
+    ],
+    "constants": [
+     0.0001,
+     0.0001,
+     0.0001,
+     1000,
+     1000,
+     1000,
+     1,
+     1,
+     1,
+     0.0017,
+     0.0017,
+     0.05,
+     0.0000315,
+     0.0000315,
+     0.0000315
+    ]
+   }
+  }
+ ]
+}

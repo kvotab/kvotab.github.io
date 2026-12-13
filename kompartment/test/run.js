@@ -10484,7 +10484,7 @@ test('a results file an engine opens: only its model and what says what the run 
 	// The worker hands it over and has the engine open the run, then the sample; reads it itself where it cannot.
 	assert(/if \(msg\.engine && await openOnEngine\(msg\)\) return;/.test(worker)
 		&& /data = readDataset\(await unzip\(await msg\.file\.arrayBuffer\(\)\)\);/.test(worker));
-	assert(/await engineArchive\(msg, 'open', \{ file: handed\.file, part: 'run', keep: true \}\)/.test(worker)
+	assert(/await engineArchive\(msg, 'open', \{ file: handed\.file, part: 'run', \.\.\.KEPT \}\)/.test(worker)
 		&& /await engineArchive\(msg, 'open', \{ file, part: 'sample', keep: true \}\)/.test(worker)
 		&& /if \(\[404, 405, 413, 507\]\.includes\(res\.status\)\) return false;/.test(worker)
 		&& /fetch\(`\/engine\/files\/\$\{handed\.file\}\/forget`/.test(worker));
@@ -10540,6 +10540,93 @@ test('a run kept beside the next ones stays on the engine that holds it, read by
 	} finally {
 		globalThis.fetch = real;
 	}
+});
+
+test('a kept run’s outputs a block at a time: what the engines send reads back to the page’s own list, field for field and key for key, and goes whole where it cannot go so or the worker does not ask', async () => {
+	const { readFileSync, readdirSync } = await import('node:fs');
+	const { unpackOutputs, EngineResults } = await import('../src/worker/engine-results.js');
+	const { outputsOf, donePayload } = await import('../src/sim/runner.js');
+	const { packOutputs, byBlockCases } = await import('./byblock-fixtures.mjs');
+	const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+	// A derived value has no nuclide in the page's own list, and null in what an engine sends of it, whole or a block
+	// at a time: the same to whatever reads it.
+	const asSent = (list) => list.map((o) => ({ ...o, nuclide: o.nuclide ?? null }));
+	// The file the Python, Julia and C++ engines compare what they send with is what the application writes now.
+	const fixture = JSON.parse(readFileSync(new URL('./fixtures/byblock.json', import.meta.url), 'utf8'));
+	const cases = byBlockCases();
+	assert(same(fixture.cases, cases.map(({ name, model, byBlock }) => ({ name, model, byBlock }))),
+		'test/fixtures/byblock.json is not what `node test/byblock-fixtures.mjs` writes now: write it again');
+	for (const c of cases) assert(same(unpackOutputs(c.byBlock), asSent(c.outputs)), `${c.name} does not read back`);
+	// Every example's list, as the page is sent it, a block at a time and back.
+	for (const f of readdirSync(new URL('../examples/', import.meta.url)).filter((x) => x.endsWith('.json'))) {
+		const project = new Project(JSON.parse(readFileSync(new URL(`../examples/${f}`, import.meta.url), 'utf8')));
+		const system = buildSystem(project);
+		const results = {
+			t: [], stats: {}, timing: null, nuclides: [], system: null, stateCount: 0, jacobian: null,
+			constantOf: (o) => (o.source === 'P' ? system.parameterValues[o.offset] : null),
+			heldAtZero: () => [], massBalance: () => null,
+		};
+		const { outputs } = donePayload(results, outputsOf(system, project));
+		const packed = packOutputs(outputs);
+		assert(packed && same(unpackOutputs(packed), asSent(outputs)), `${f} does not go a block at a time and back`);
+	}
+	// What no case lists: a far-field path's cells, a lookup table's points (an index past the model's lists), and a
+	// value for the run that is not a number, which goes as the whole list sends it -- null.
+	const cell = { kind: 'farfield_cell', block: 'Rock.F3', nuclide: 'I-129', dims: ['Nuclide'], index: ['I-129'],
+		label: 'Rock.F3 [I-129]', unit: 'Bq', constant: null };
+	const point = { kind: 'lookup', block: 'SRF', nuclide: 'Cs-137', dims: ['Object', 'Nuclide', 'Time point'],
+		index: ['Lake', 'Cs-137', '@8700'], label: 'SRF [Lake, Cs-137, @8700]', unit: '', constant: 0.5, timeDependent: false };
+	const nan = { kind: 'parameter', block: 'x', nuclide: null, dims: [], index: null, label: 'x', unit: '', constant: NaN,
+		timeDependent: false };
+	assert(same(unpackOutputs(packOutputs([cell, point, nan, cell])), [cell, point, { ...nan, constant: null }, cell]));
+	// An output that is not what its block and index make of it sends the list whole.
+	for (const [why, o] of [
+		['a label that is not its block and its index', { ...cell, label: 'Rock F3 [I-129]' }],
+		['a nuclide not in its index', { ...cell, nuclide: 'Cs-137' }],
+		['an empty index', { ...nan, index: [] }],
+		['dimensions and no index', { ...cell, index: null }],
+		['an index name that is no text', { ...cell, index: [129] }],
+	]) assert(packOutputs([point, o]) === null, `${why} went a block at a time`);
+	// What does not add up is refused, said as the engine's.
+	const good = cases[0].byBlock;
+	const refusal = (byBlock) => {
+		try {
+			unpackOutputs(byBlock);
+			return '';
+		} catch (e) {
+			return `${e.name}: ${e.message}`;
+		}
+	};
+	const firstRun = (change) => good.blocks.map((r, i) => (i ? r : change(r)));
+	for (const [why, byBlock] of [
+		['more outputs said than listed', { ...good, count: good.count + 1 }],
+		['fewer', { ...good, count: good.count - 1 }],
+		['an index name over', { ...good, index: [...good.index, 0] }],
+		['an index name short', { ...good, index: good.index.slice(1) }],
+		['a value over', { ...good, constants: [...good.constants, 1] }],
+		['a value short', { ...good, constants: good.constants.slice(1) }],
+		['a kind it does not have', { ...good, blocks: firstRun((r) => [r[0], r[1], 99, ...r.slice(3)]) }],
+		['a nuclide past the index', { ...good, blocks: firstRun((r) => [...r.slice(0, 4), 5, ...r.slice(5)]) }],
+		['an index name it does not have', { ...good, index: good.index.map((x, i) => (i ? x : 99)) }],
+		['no lists', { count: 1 }],
+		['more outputs than an array holds', { ...good, count: 2 ** 32 }],
+	]) {
+		assert(/^Engine: The engine's list of the run's series .+: the run cannot be read here\.$/.test(refusal(byBlock)),
+			`${why}: ${refusal(byBlock) || 'read'}`);
+	}
+	// Held by the worker: read back once; and an engine from before this sends the list whole, held as it came.
+	const holding = (page) => new EngineResults({
+		handle: { engine: { name: 'cpp', token: 't' }, job: 'j' }, page, raw: {}, project: null, system: null,
+		solution: { t: [0], y: null, stats: {} }, timing: null,
+	});
+	const byBlock = holding({ byBlock: good });
+	assert(byBlock.outputs() === byBlock.outputs() && same(byBlock.outputs(), asSent(cases[0].outputs)));
+	assert(holding({ outputs: cases[0].outputs }).outputs() === cases[0].outputs);
+	// Asked of the engine for every run it keeps -- a run, a file's run opened, an edit worked out, a realisation
+	// replayed -- and not of a sample, which sends no outputs of the run.
+	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
+	assert(/engineArchive\(msg, 'replay', \{\s+\.\.\.KEPT, index: msg\.index,/.test(worker)
+		&& (worker.match(/\bKEPT\b/g) ?? []).length === 5, 'a kept run is not asked for its outputs a block at a time');
 });
 
 test('a tornado’s ends are read as numbers are read: text as the number it says, null as no end given', async () => {
@@ -31434,7 +31521,8 @@ test('a run an engine holds answers for its series as they are asked for', async
 	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
 	const serve = readFileSync(new URL('../serve.py', import.meta.url), 'utf8');
-	assert(/await engineArchive\(msg, 'run', \{ keep: true \}\)/.test(worker), 'the engine is not asked to keep the run');
+	assert(/await engineArchive\(msg, 'run', KEPT\)/.test(worker)
+		&& /const KEPT = Object\.freeze\(\{ keep: true, outputs: 'by block' \}\);/.test(worker), 'the engine is not asked to keep the run');
 	const columns = worker.slice(worker.indexOf("if (msg.type === 'columns') {"), worker.indexOf("if (msg.type === 'prob-slice') {"));
 	assert(/columns = await results\.fetchSeries\(outputs\);/.test(columns) && /type: 'columns-failed'/.test(columns),
 		'the page’s series are not asked of the engine, or a refusal ends the run');
@@ -31459,7 +31547,7 @@ test('a run an engine holds answers for its series as they are asked for', async
 	const before = reuse.slice(0, reuse.indexOf('await materialize(held);'));
 	assert(/if \(await reevaluateOnEngine\(msg, held\)\) return;/.test(before), 'an edit over an engine’s run is not worked out there');
 	const onEngine = worker.slice(worker.indexOf('async function reevaluateOnEngine('), worker.indexOf('async function replayOnEngine('));
-	assert(/engineArchive\(\{ \.\.\.msg, engine \}, 're-evaluate', \{ keep: true, run \}\)/.test(onEngine)
+	assert(/engineArchive\(\{ \.\.\.msg, engine \}, 're-evaluate', \{ \.\.\.KEPT, run \}\)/.test(onEngine)
 		&& /if \(e\.name === 'NotReused' \|\| e\.status === 410\)/.test(onEngine)
 		&& /type: 'reused', id, ok: false, why: e\.status === 410 \? 'nothing kept' : e\.message/.test(onEngine)
 		&& /if \(e\.status === 400 \|\| \/is not a kind of job\/\.test/.test(onEngine)

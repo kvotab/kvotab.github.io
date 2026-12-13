@@ -265,6 +265,60 @@ class Kept(unittest.TestCase):
             self.assertIn('no longer holds that run', ends['q5']['message'])
 
 
+class _Listing:
+    """A run whose list of outputs is another one: the rest of it the run's."""
+
+    def __init__(self, res, outputs):
+        self._res, self._outputs = res, outputs
+
+    def outputs(self):
+        return self._outputs
+
+    def __getattr__(self, name):
+        return getattr(self._res, name)
+
+
+class OutputsByBlock(unittest.TestCase):
+    def test_a_kept_run_sends_its_outputs_a_block_at_a_time_as_the_application_writes_them(self):
+        # test/fixtures/byblock.json, written by the application's test/byblock-fixtures.mjs: each model's outputs a
+        # block at a time, as the page reads them back -- the same lists, in the same order, sent from here.
+        cases = json.loads((APP / 'test' / 'fixtures' / 'byblock.json').read_text())['cases']
+        with tempfile.TemporaryDirectory() as d:
+            lines = [_job(f'c{i}', 'run', json.dumps(c['model']), f'{d}/c{i}.zip', keep=True, outputs='by block')
+                     for i, c in enumerate(cases)]
+            # Not asked so -- a page from before this -- the list whole.
+            lines.append(_job('w', 'run', json.dumps(cases[0]['model']), f'{d}/w.zip', keep=True))
+            out = io.StringIO()
+            serve(stdin=io.StringIO('\n'.join(lines) + '\n'), stdout=out)
+            ends = {e['id']: e for e in (json.loads(x) for x in out.getvalue().splitlines())
+                    if e.get('event') in ('done', 'error')}
+
+            def page(name):
+                with zipfile.ZipFile(f'{d}/{name}.zip') as z:
+                    return json.loads(z.read('results/meta.json'))['page']
+            for i, c in enumerate(cases):
+                self.assertEqual(ends[f'c{i}']['event'], 'done', ends[f'c{i}'])
+                got = page(f'c{i}')
+                self.assertNotIn('outputs', got)
+                self.assertEqual(got['byBlock'], c['byBlock'], c['name'])
+            whole = page('w')
+            self.assertNotIn('byBlock', whole)
+            self.assertEqual(len(whole['outputs']), cases[0]['byBlock']['count'])
+
+    def test_an_output_that_is_not_its_block_and_its_index_sends_the_list_whole(self):
+        from kompartment.service import _by_block, _page
+        made = run(json.loads((EXAMPLES / 'four-compartment.json').read_text()))
+        self.assertIsNotNone(_by_block(made))
+        for change in ({'label': 'Nowhere'}, {'nuclide': 'Xx-0'}, {'index': []}):
+            odd = [dict(o) for o in made.outputs()]
+            odd[1].update(change)
+            listing = _Listing(made, odd)
+            self.assertIsNone(_by_block(listing), change)
+            page = _page(listing, by_block=True)
+            self.assertNotIn('byBlock', page)
+            self.assertEqual([o['label'] for o in page['outputs']], [o['label'] for o in odd])
+
+
 class KeptSample(unittest.TestCase):
     def test_a_kept_sample_is_sent_without_its_series_and_answers_for_them(self):
         from kompartment.engine.analysis import bands, with_inputs
@@ -1441,6 +1495,9 @@ class Server(unittest.TestCase):
         # What the page reads of the run besides its series, from the engine
         # without a build of the model in the page: as the page's own run says it.
         self.assertEqual(got['summary'], {'differ': [], 'code': True})
+        # The outputs sent a block at a time, read back by the worker: the page's own list, of a model with a unit
+        # that changes within a block, a nuclide second in its index, values for the run and derived values.
+        self.assertEqual(got['byBlock'], {'engine': 'python', 'outputs': 16, 'same': True})
         self.assertEqual((got['run']['engine'], got['run']['saved']), ('python', True))
         self.assertLessEqual(got['run']['worst'], 1e-12)
         # What the diagram and a scene's arrows read of a run its engine holds, asked of the engine --

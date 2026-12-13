@@ -887,6 +887,9 @@ asks for the browser's numbers to the bit; `test_engine_profiles.py` reads a
 Profile part's chains -- far-field paths and transports -- from the browser's
 states of the cases its own tests ask (`../test/fixtures/profiles.json`, written by
 `node test/profiles-fixtures.mjs`), and asks for its numbers, depths and refusals.
+`test_service.py` has a kept run's outputs sent a block at a time and compares
+them with the application's (`../test/fixtures/byblock.json`, written by `node
+test/byblock-fixtures.mjs`), list for list.
 `test_engine_split.py` compares
 the partition and the plan of a split run with the application's, and split
 runs with whole ones; `KOMPARTMENT_SPLIT_TIMING=1` adds a timing of a large

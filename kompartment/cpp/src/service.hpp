@@ -19,7 +19,8 @@
 // derivatives, as JSON; a `calibrate` one searches for the values that meet its
 // targets (`calibrate`), saying each step's best as a progress `detail`, and writes
 // its answer as JSON. A run asked to be kept (`"keep": true`) is held
-// here, its archive without the states, and `series`, `archive` and `forget` ask
+// here, its archive without the states -- with `"outputs": "by block"`, its
+// outputs a block at a time (`by_block_of`) -- and `series`, `archive` and `forget` ask
 // about it; a sample asked to be kept is held the same way, its archive without
 // the kept series, and `bands`, `realisations`, `column`, `realisation`,
 // `archive` and `forget` ask about it -- answered on a thread of their own beside

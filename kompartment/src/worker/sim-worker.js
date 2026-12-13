@@ -1243,6 +1243,13 @@ async function runDesign(msg) {
 /** How often the job is asked about: a few times a second, which the bar needs and the server barely notices. */
 const ENGINE_POLL = 150;
 
+/**
+ * What a job whose run the engine keeps asks of it: to keep the run, and to
+ * send its outputs a block at a time (`unpackOutputs` in ./engine-results.js).
+ * An engine from before that sends them whole, which is read as it always was.
+ */
+const KEPT = Object.freeze({ keep: true, outputs: 'by block' });
+
 /** The job on an engine, while there is one: what a Stop has to reach. */
 let remote = null;
 
@@ -1377,7 +1384,7 @@ async function engineArchive(msg, kind, options, { raw = false, onDetail = null 
  */
 async function runOnEngine(msg) {
 	const { id, project, engine } = msg;
-	const { entries, job } = await engineArchive(msg, 'run', { keep: true });
+	const { entries, job } = await engineArchive(msg, 'run', KEPT);
 	const data = readDataset(entries);
 	if (!data) throw engineFault(engine, 'sent back no run');
 	self.postMessage({ type: 'loading', id, stage: 'engine-reading', detail: engine.name });
@@ -1441,7 +1448,7 @@ async function openOnEngine(msg) {
 	try {
 		let opened;
 		try {
-			opened = await engineArchive(msg, 'open', { file: handed.file, part: 'run', keep: true });
+			opened = await engineArchive(msg, 'open', { file: handed.file, part: 'run', ...KEPT });
 		} catch (e) {
 			if (!cancelled && /is not a kind of job/.test(e.message ?? '')) return false;
 			throw e;
@@ -1506,7 +1513,7 @@ async function reevaluateOnEngine(msg, held) {
 	const { engine, job: run } = held.results.handle;
 	let got;
 	try {
-		got = await engineArchive({ ...msg, engine }, 're-evaluate', { keep: true, run });
+		got = await engineArchive({ ...msg, engine }, 're-evaluate', { ...KEPT, run });
 	} catch (e) {
 		if (cancelled) throw e;
 		if (e.name === 'NotReused' || e.status === 410) {
@@ -1538,7 +1545,7 @@ async function reevaluateOnEngine(msg, held) {
 async function replayOnEngine(msg) {
 	const { id, project, engine } = msg;
 	const { entries, job } = await engineArchive(msg, 'replay', {
-		keep: true, index: msg.index, seed: msg.seed, iterations: msg.iterations, latin: msg.latin !== false,
+		...KEPT, index: msg.index, seed: msg.seed, iterations: msg.iterations, latin: msg.latin !== false,
 		varied: msg.varied ?? null, tornado: msg.tornado ?? null,
 	});
 	const data = readDataset(entries);
