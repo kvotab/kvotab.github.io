@@ -2480,16 +2480,24 @@ def _read_entries(el: Node, dim_lists: List[Dict[str, Any]], report: ImportRepor
         elif type_ == 'parameter':
             _assign_number_if(rec, 'value', child_text(entry_el, 'value'))
             # The distribution, kept: `function=` names the kind and the
-            # expression the family, and the parser needs both.
+            # expression the family, and the parser needs both. One that
+            # Ecolego 4 or 5 wrote, its numbers in order, is first written out
+            # the way Ecolego 6 writes it (see `_classic_pdf`).
             pdf_el = child(entry_el, 'pdf')
             if pdf_el is not None:
                 from ..stats.pdf import parse_pdf
-                spec = parse_pdf(_or(child_text(pdf_el, 'pdf-value'), ''),
-                                 _or(pdf_el.attrs.get('function'), ''))
+                text = _or(child_text(pdf_el, 'pdf-value'), '')
+                classic = _classic_pdf(text)
+                if classic is False:
+                    spec = None
+                elif classic:
+                    spec = parse_pdf(classic[0], classic[1])
+                else:
+                    spec = parse_pdf(text, _or(pdf_el.attrs.get('function'), ''))
                 if spec:
                     rec['pdf'] = spec
                 else:
-                    rec['pdf_unread'] = _or(child_text(pdf_el, 'pdf-value'), '')
+                    rec['pdf_unread'] = text
         elif type_ in ('min-max', 'running-mean'):
             _assign_if(rec, 'target', child_text(entry_el, 'target-expression'))
             _assign_if(rec, 'reset_trigger', child_text(entry_el, 'reset-event'))
@@ -2549,6 +2557,93 @@ def _as_parameter_component(el: Node) -> Node:
     view.text = el.text
     view.self_closing = el.self_closing
     return view
+
+
+#: The distributions Ecolego wrote with their numbers in order, by every name
+#: its reader knows them by: the kind this tool reads, the family Ecolego 6
+#: spells it with, and its parameters in Ecolego's order -- a number each, but
+#: for a list's values, whether it is taken in order and where it starts.
+#: Ecolego's other families are not here; this tool has no kind for them.
+#: ``CLASSIC_PDF`` in ``src/io/eco.js``.
+_CLASSIC_PDF: Dict[str, Tuple[str, str, Tuple[str, ...]]] = {}
+for _kind, _expr, _names, _params in (
+        ('unif', 'unif', ('unif', 'uniform'), ('min', 'max')),
+        ('triang', 'triang', ('triang', 'triangular'), ('min', 'max', 'mode')),
+        ('norm', 'norm', ('norm', 'normal'), ('mean', 'sd')),
+        ('logu', 'logu', ('logu', 'loguniform', 'logunif'), ('min', 'max')),
+        ('logt', 'logt', ('logt', 'logtriangular', 'logtriang'), ('min', 'max', 'mode')),
+        ('Logn4', 'logn', ('Logn4', 'lognormal4', 'lognorm4'), ('gm', 'gsd')),
+        ('logn', 'logn', ('logn', 'lognormal', 'lognorm'), ('mean', 'sd')),
+        ('logn5', 'logn', ('logn5',), ('p1', 'x1', 'p2', 'x2')),
+        ('pg', 'pg', ('pg',), ('values', 'inorder', 'pos'))):
+    for _name in _names:
+        _CLASSIC_PDF[_name] = (_kind, _expr, _params)
+
+_CLASSIC_EXPRESSION = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)[' + _S + r']*\(([\s\S]*)\)\Z')
+_CLASSIC_BOOLEAN = re.compile(r'[Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]')
+_CLASSIC_INTEGER = re.compile(r'[+-]?[0-9]+')
+
+
+def _is_number_text(t: str) -> bool:
+    """A string ``Number()`` reads as a number, the infinities included."""
+    return t != '' and not math.isnan(to_number(t))
+
+
+def _classic_values(t: str) -> List[str]:
+    """A list's values: Ecolego splits them at spaces as well as at ``;``."""
+    return [v for v in (js_trim(v) for v in re.split('[ ;]', t)) if v != '']
+
+
+def _classic_pdf(text: str) -> Union[Tuple[str, str], bool, None]:
+    """A distribution as Ecolego 4 and 5 wrote it, its numbers in order and
+    none named -- ``Logn4(1.2,2.4,0.39,9.2)`` -- written out as Ecolego 6 writes
+    the same one: ``logn(gm=1.2,gsd=2.4,trmin=0.39,trmax=9.2)``, of the class
+    ``Logn4``. ``classicPDF`` in ``src/io/eco.js``, which says why and how.
+
+    The text as Ecolego 6 writes it and the class it names; False for one with
+    more numbers than the class and its truncation take, which Ecolego refuses
+    too; None for a text not written this way.
+    """
+    m = _CLASSIC_EXPRESSION.match(js_trim(text))
+    cls = _CLASSIC_PDF.get(m.group(1)) if m else None
+    if cls is None:
+        return None
+    kind, expr, params = cls
+    pieces = [js_trim(p) for p in m.group(2).split(',')]
+    is_list = kind == 'pg'
+    for i, p in enumerate(pieces):
+        if p == '':
+            continue
+        if is_list and i == 0:
+            if not all(_is_number_text(v) for v in _classic_values(p)):
+                return None
+        elif is_list and i == 1:
+            if not _CLASSIC_BOOLEAN.fullmatch(p):
+                return None
+        elif is_list and i == 2:
+            if not _CLASSIC_INTEGER.fullmatch(p):
+                return None
+        elif not _is_number_text(p):
+            return None
+    n = len(params)
+    if len(pieces) > n + 2:
+        return False
+    named = []
+    for i, key in enumerate(params):
+        p = pieces[i] if i < len(pieces) else ''
+        if p == '':
+            named.append(key)
+        elif is_list and i == 0:
+            named.append('values=' + ';'.join(_classic_values(p)))
+        elif is_list and i == 1:
+            named.append('inorder=' + ('true' if p.lower() == 'true' else 'false'))
+        else:
+            named.append(f'{key}={p}')
+    if n < len(pieces) and pieces[n]:
+        named.append(f'trmin={pieces[n]}')
+    if n + 1 < len(pieces) and pieces[n + 1]:
+        named.append(f'trmax={pieces[n + 1]}')
+    return f'{expr}({",".join(named)})', kind
 
 
 def _split_targets(text: Any) -> List[str]:

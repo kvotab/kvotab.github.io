@@ -2735,15 +2735,17 @@ function readEntries(el, dimLists, report, blockLabel) {
 			// class and the expression names only the family, so both go to the
 			// parser: three parameterisations of the log-normal spell
 			// themselves `logn(...)` and are told apart by the attribute. See
-			// ../domain/pdf.js.
+			// ../domain/pdf.js. One that Ecolego 4 or 5 wrote, its numbers in
+			// order, is first written out the way Ecolego 6 writes it.
 			const pdfEl = child(entryEl, 'pdf');
 			if (pdfEl) {
-				const spec = parsePDF(
-					childText(pdfEl, 'pdf-value') ?? '',
-					pdfEl.attrs?.function ?? '',
-				);
+				const text = childText(pdfEl, 'pdf-value') ?? '';
+				const classic = classicPDF(text);
+				const spec = classic === false ? null
+					: classic ? parsePDF(classic.expr, classic.fn)
+						: parsePDF(text, pdfEl.attrs?.function ?? '');
 				if (spec) rec.pdf = spec;
-				else rec.pdfUnread = childText(pdfEl, 'pdf-value') ?? '';
+				else rec.pdfUnread = text;
 			}
 		} else if (type === 'min-max' || type === 'running-mean') {
 			// What to watch, and the events that reset it or start and stop
@@ -2809,6 +2811,95 @@ function readEntries(el, dimLists, report, blockLabel) {
  */
 function asParameterComponent(el) {
 	return { ...el, name: 'component', attrs: { ...el.attrs, type: 'parameter' } };
+}
+
+/**
+ * The distributions Ecolego wrote with their numbers in order, by every name
+ * its reader knows them by: the kind this tool reads, the family Ecolego 6
+ * spells it with, and its parameters in Ecolego's order -- a number each, but
+ * for a list's values, whether it is taken in order and where it starts.
+ * Ecolego's other families are not here; this tool has no kind for them.
+ */
+const CLASSIC_PDF = new Map();
+for (const [kind, expr, names, params] of [
+	['unif', 'unif', ['unif', 'uniform'], ['min', 'max']],
+	['triang', 'triang', ['triang', 'triangular'], ['min', 'max', 'mode']],
+	['norm', 'norm', ['norm', 'normal'], ['mean', 'sd']],
+	['logu', 'logu', ['logu', 'loguniform', 'logunif'], ['min', 'max']],
+	['logt', 'logt', ['logt', 'logtriangular', 'logtriang'], ['min', 'max', 'mode']],
+	['Logn4', 'logn', ['Logn4', 'lognormal4', 'lognorm4'], ['gm', 'gsd']],
+	['logn', 'logn', ['logn', 'lognormal', 'lognorm'], ['mean', 'sd']],
+	['logn5', 'logn', ['logn5'], ['p1', 'x1', 'p2', 'x2']],
+	['pg', 'pg', ['pg'], ['values', 'inorder', 'pos']],
+]) {
+	for (const name of names) CLASSIC_PDF.set(name, { kind, expr, params });
+}
+
+const isNumberText = (t) => t !== '' && !Number.isNaN(Number(t));
+
+/** A list's values: Ecolego splits them at spaces as well as at `;`. */
+const classicValues = (t) => t.split(/[ ;]/).map((v) => v.trim()).filter((v) => v !== '');
+
+/**
+ * A distribution as Ecolego 4 and 5 wrote it, its numbers in order and none
+ * named -- `Logn4(1.2,2.4,0.39,9.2)` -- written out as Ecolego 6 writes the
+ * same one: `logn(gm=1.2,gsd=2.4,trmin=0.39,trmax=9.2)`, `function="Logn4"`.
+ *
+ * Ecolego reads a file older than 6 this way and a newer one by names
+ * (EcolegoWorkspacePersistence sets DistributionParser's `classic`), and on
+ * opening an old file writes each distribution out by name (PDF.parse). Here
+ * the text decides: one whose name is a class's, by any of the names Ecolego
+ * knows, and whose every argument is a number -- a list's values, `true` or
+ * `false` for the second of a list's, a whole number for its third -- is read
+ * in order: the class's parameters (DistributionParser.parseParametersClassic),
+ * then the truncation, below and above. Of the files on this machine that is
+ * every one written before Ecolego 6 and none after. Ecolego 6's own
+ * `unif(min,max)`, a kind chosen and not filled in, has no numbers and is
+ * left to the names.
+ *
+ * Unlike Ecolego, an argument left empty is a number not given: Ecolego's
+ * reader skips it, and the rest moves one place left -- which made the three
+ * such texts here a GSD below one, with the upper cut taken for the lower.
+ * Ecolego 5 had marked all three invalid.
+ *
+ * @param {string} text  the `<pdf-value>` text
+ * @returns {{expr: string, fn: string}|false|null} the text as Ecolego 6
+ *   writes it and the class it names; false for one with more numbers than
+ *   the class and its truncation take, which Ecolego refuses too; null for a
+ *   text not written this way.
+ */
+function classicPDF(text) {
+	const m = /^([A-Za-z_][A-Za-z0-9_]*)\s*\(([\s\S]*)\)$/.exec(String(text).trim());
+	const cls = m ? CLASSIC_PDF.get(m[1]) : undefined;
+	if (!cls) return null;
+	const pieces = m[2].split(',').map((p) => p.trim());
+	const isList = cls.kind === 'pg';
+	for (let i = 0; i < pieces.length; i++) {
+		const p = pieces[i];
+		if (p === '') continue;
+		if (isList && i === 0) {
+			if (!classicValues(p).every(isNumberText)) return null;
+		} else if (isList && i === 1) {
+			if (!/^(?:true|false)$/i.test(p)) return null;
+		} else if (isList && i === 2) {
+			if (!/^[+-]?[0-9]+$/.test(p)) return null;
+		} else if (!isNumberText(p)) {
+			return null;
+		}
+	}
+	if (pieces.length > cls.params.length + 2) return false;
+	const named = [];
+	cls.params.forEach((key, i) => {
+		const p = pieces[i] ?? '';
+		if (p === '') named.push(key);
+		else if (isList && i === 0) named.push(`values=${classicValues(p).join(';')}`);
+		else if (isList && i === 1) named.push(`inorder=${p.toLowerCase() === 'true'}`);
+		else named.push(`${key}=${p}`);
+	});
+	const n = cls.params.length;
+	if (pieces[n]) named.push(`trmin=${pieces[n]}`);
+	if (pieces[n + 1]) named.push(`trmax=${pieces[n + 1]}`);
+	return { expr: `${cls.expr}(${named.join(',')})`, fn: cls.kind };
 }
 
 /** An aggregate's targets, as the format joins them. */

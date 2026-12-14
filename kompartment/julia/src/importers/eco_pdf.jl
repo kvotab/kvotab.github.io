@@ -188,3 +188,110 @@ function _eco_parse_pdf(expr, function_name="")
     end
     return spec
 end
+
+# The distributions Ecolego wrote with their numbers in order, by every name
+# its reader knows them by: the kind this tool reads, the family Ecolego 6
+# spells it with, and its parameters in Ecolego's order -- a number each, but
+# for a list's values, whether it is taken in order and where it starts.
+# Ecolego's other families are not here; this tool has no kind for them.
+# `CLASSIC_PDF` in src/io/eco.js.
+const _ECO_CLASSIC_PDF = let d = Dict{String,Tuple{String,String,Vector{String}}}()
+    for (kind, expr, names, params) in (
+            ("unif", "unif", ("unif", "uniform"), ["min", "max"]),
+            ("triang", "triang", ("triang", "triangular"), ["min", "max", "mode"]),
+            ("norm", "norm", ("norm", "normal"), ["mean", "sd"]),
+            ("logu", "logu", ("logu", "loguniform", "logunif"), ["min", "max"]),
+            ("logt", "logt", ("logt", "logtriangular", "logtriang"), ["min", "max", "mode"]),
+            ("Logn4", "logn", ("Logn4", "lognormal4", "lognorm4"), ["gm", "gsd"]),
+            ("logn", "logn", ("logn", "lognormal", "lognorm"), ["mean", "sd"]),
+            ("logn5", "logn", ("logn5",), ["p1", "x1", "p2", "x2"]),
+            ("pg", "pg", ("pg",), ["values", "inorder", "pos"]))
+        for name in names
+            d[name] = (kind, expr, params)
+        end
+    end
+    d
+end
+
+# A string `Number()` reads as a number, the infinities included.
+_eco_is_number_text(t::AbstractString) = !isempty(t) && !isnan(_eco_pdf_string_to_number(String(t)))
+
+# A list's values: Ecolego splits them at spaces as well as at `;`.
+_eco_classic_values(t::AbstractString) =
+    String[String(v) for v in (_eco_js_trim_sub(SubString(x)) for x in split(String(t), (' ', ';'))) if !isempty(v)]
+
+# A whole number as Ecolego's `Integer.parseInt` reads one here: a sign, then digits.
+function _eco_is_integer_text(t::AbstractString)
+    cu = codeunits(t)
+    k = (!isempty(cu) && (cu[1] == UInt8('+') || cu[1] == UInt8('-'))) ? 2 : 1
+    k <= length(cu) || return false
+    for i in k:length(cu)
+        0x30 <= cu[i] <= 0x39 || return false
+    end
+    return true
+end
+
+"""
+    _eco_classic_pdf(text) -> Union{Tuple{String,String},Bool,Nothing}
+
+A distribution as Ecolego 4 and 5 wrote it, its numbers in order and none
+named -- `Logn4(1.2,2.4,0.39,9.2)` -- written out as Ecolego 6 writes the same
+one: `logn(gm=1.2,gsd=2.4,trmin=0.39,trmax=9.2)`, of the class `Logn4`.
+`classicPDF` in src/io/eco.js, which says why and how. The text as Ecolego 6
+writes it and the class it names; `false` for one with more numbers than the
+class and its truncation take, which Ecolego refuses too; `nothing` for a text
+not written this way.
+"""
+function _eco_classic_pdf(text)
+    t = _eco_js_trim(text === nothing ? "" : string(text))
+    isempty(t) && return nothing
+    cu = codeunits(t)
+    n = length(cu)
+    (_eco_is_alpha(cu[1]) || cu[1] == UInt8('_')) || return nothing
+    k = 2
+    while k <= n && _eco_is_ident_char(cu[k])
+        k += 1
+    end
+    cls = get(_ECO_CLASSIC_PDF, String(view(cu, 1:k-1)), nothing)
+    cls === nothing && return nothing
+    while k <= n
+        sp = _eco_js_space_bytes(cu, k, n)
+        sp == 0 && break
+        k += sp
+    end
+    (k <= n && cu[k] == UInt8('(')) || return nothing
+    (n >= k + 1 && cu[n] == UInt8(')')) || return nothing
+    kind, expr, params = cls
+    pieces = String[String(_eco_js_trim_sub(p)) for p in split(_eco_sub(t, k + 1, n - 1), ',')]
+    is_list = kind == "pg"
+    for (i, p) in enumerate(pieces)
+        isempty(p) && continue
+        if is_list && i == 1
+            all(_eco_is_number_text, _eco_classic_values(p)) || return nothing
+        elseif is_list && i == 2
+            (_eco_ascii_ieq(p, "true") || _eco_ascii_ieq(p, "false")) || return nothing
+        elseif is_list && i == 3
+            _eco_is_integer_text(p) || return nothing
+        else
+            _eco_is_number_text(p) || return nothing
+        end
+    end
+    np = length(params)
+    length(pieces) > np + 2 && return false
+    named = String[]
+    for (i, key) in enumerate(params)
+        p = i <= length(pieces) ? pieces[i] : ""
+        if isempty(p)
+            push!(named, key)
+        elseif is_list && i == 1
+            push!(named, "values=" * join(_eco_classic_values(p), ';'))
+        elseif is_list && i == 2
+            push!(named, "inorder=" * (_eco_ascii_ieq(p, "true") ? "true" : "false"))
+        else
+            push!(named, key * "=" * p)
+        end
+    end
+    np + 1 <= length(pieces) && !isempty(pieces[np+1]) && push!(named, "trmin=" * pieces[np+1])
+    np + 2 <= length(pieces) && !isempty(pieces[np+2]) && push!(named, "trmax=" * pieces[np+2])
+    return (expr * "(" * join(named, ',') * ")", kind)
+end

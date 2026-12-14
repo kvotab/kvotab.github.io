@@ -659,6 +659,30 @@ xcase("Ecolego 4 layouts, a parameter model and no block model",
 xcase("Ecolego 4 layouts, an empty parameter model and no block model",
       replace(model(; extra="<parameter-model/>"), "<block-model></block-model>" => ""))
 
+# A distribution Ecolego 4 and 5 wrote with its numbers in order, unnamed, at every corner of
+# reading it so, with the class Ecolego 5 wrote beside it (none for one it could not read): every
+# family by every name, a list split at spaces, an empty number, one too many, a family this tool
+# has no kind for, a name Ecolego does not know, spaces of every kind, the numbers JavaScript
+# reads its own way, a word where a number goes, and Ecolego 6's spellings beside them.
+const IN_ORDER = [
+    ("Logn4", "Logn4(0.3,1.5,0.1,0.9)"), ("Logn4", "lognorm4(2.0,1.5,0.5,8.0)"), ("Logn4", "lognormal4(2,3)"),
+    ("logn5", "logn5(0.05,1.0E-3,0.95,1.0E-1)"), ("logu", "logunif(1,100,2)"), ("logu", "loguniform(1,10)"),
+    ("logu", "logu(1,10)"), ("unif", "uniform(0.2,0.3)"), ("unif", "unif(0,1,0.1,0.9)"),
+    ("norm", "normal(1500.0,100.0,1200.0,1800.0)"), ("norm", "norm(0,1)"), ("logt", "logtriang(0.05,1.0,0.27)"),
+    ("logt", "logtriangular(1,9,3)"), ("logt", "logt(1,9,3,2,8)"), ("logn", "lognormal(0.014,0.01,0.001)"),
+    ("logn", "lognorm(1,2)"), ("logn", "logn(1,2)"), ("triang", "triangular(0,10,4,1)"), ("triang", "triang(0,10,4)"),
+    ("pg", "pg(2.7E-8;2.8E-8 2.9E-8,TRUE,1)"), ("pg", "pg(4;5,True,1,3.5,4.5)"), ("pg", "pg(1;\t;2,true,0)"),
+    ("pg", "pg(1;2,true,+1)"), ("pg", "pg(1;2,true,1.0)"), ("pg", "pg(1;2,yes,0)"), ("pg", "pg(,false)"),
+    ("", "Logn4(0.9,,0.03,27.0)"), ("Logn4", "Logn4(1.2,2.4,)"), ("", "Logn4()"), ("", "unif(1,2,3,4,5)"),
+    ("exp", "exp(100.0)"), ("", "Logt(0,0.000219,0)"), ("logn", "Logn4(1.2,2.4)"), ("Logn4", " Logn4 ( 1.2 , 2.4 ) "),
+    ("Logn4", " Logn4( 1.2,　2.4﻿) "), ("unif", "unif(0x10,Infinity,-Infinity,1e400)"),
+    ("norm", "norm(.5,5.,+1,-0)"), ("norm", "norm(1_0,2)"), ("unif", "unif(min,1)"), ("unif", "unif(min,max)"),
+    ("Logn4", "logn(gm,gsd,trmin=0.4,trmax=14.3)"), ("", "Logn4é(1.2,2.4)"), ("", "constructor(1,2)"),
+]
+xcase("distributions in order", model(; blocks=join(
+    parameter("p$k", "p$k", "1"; more="<pdf function=\"$fn\"><pdf-value>$(cdata(text))</pdf-value></pdf>")
+    for (k, (fn, text)) in enumerate(IN_ORDER))))
+
 # Simulation settings.
 for (k, (inner, prob)) in enumerate((
         (tag("time-unit", "ΟΔΟΣ") * tag("simulation-type", "straße") * tag("java-solver", "java-ﬆiff"), ""),

@@ -195,4 +195,143 @@ std::optional<Json> parse_pdf(std::string_view expr, std::string_view function_n
     return spec;
 }
 
+namespace {
+
+struct Classic {
+    const char* kind;
+    const char* expr;
+    std::vector<const char*> params;
+};
+
+// The distributions Ecolego wrote with their numbers in order, by every name its reader knows
+// them by: the kind this tool reads, the family Ecolego 6 spells it with, and its parameters in
+// Ecolego's order -- a number each, but for a list's values, whether it is taken in order and
+// where it starts. Ecolego's other families are not here; this tool has no kind for them.
+// `CLASSIC_PDF` in src/io/eco.js.
+const Classic* classic_class(std::string_view name) {
+    static const std::vector<std::pair<std::vector<const char*>, Classic>> table = {
+        {{"unif", "uniform"}, {"unif", "unif", {"min", "max"}}},
+        {{"triang", "triangular"}, {"triang", "triang", {"min", "max", "mode"}}},
+        {{"norm", "normal"}, {"norm", "norm", {"mean", "sd"}}},
+        {{"logu", "loguniform", "logunif"}, {"logu", "logu", {"min", "max"}}},
+        {{"logt", "logtriangular", "logtriang"}, {"logt", "logt", {"min", "max", "mode"}}},
+        {{"Logn4", "lognormal4", "lognorm4"}, {"Logn4", "logn", {"gm", "gsd"}}},
+        {{"logn", "lognormal", "lognorm"}, {"logn", "logn", {"mean", "sd"}}},
+        {{"logn5"}, {"logn5", "logn", {"p1", "x1", "p2", "x2"}}},
+        {{"pg"}, {"pg", "pg", {"values", "inorder", "pos"}}},
+    };
+    for (const auto& [names, cls] : table)
+        for (const char* n : names)
+            if (name == n) return &cls;
+    return nullptr;
+}
+
+// A string `Number()` reads as a number, the infinities included.
+bool is_number_text(std::string_view t) { return !t.empty() && !std::isnan(pdf_number(t)); }
+
+// A list's values: Ecolego splits them at spaces as well as at `;`.
+std::vector<std::string> classic_values(std::string_view t) {
+    std::vector<std::string> out;
+    std::size_t a = 0;
+    while (true) {
+        const std::size_t q = t.find_first_of(" ;", a);
+        const std::size_t e = q == std::string_view::npos ? t.size() : q;
+        std::string v = js_trim(t.substr(a, e - a));
+        if (!v.empty()) out.push_back(std::move(v));
+        if (q == std::string_view::npos) break;
+        a = q + 1;
+    }
+    return out;
+}
+
+// A whole number as Ecolego's `Integer.parseInt` reads one here: a sign, then digits.
+bool is_integer_text(std::string_view t) {
+    std::size_t k = (!t.empty() && (t[0] == '+' || t[0] == '-')) ? 1 : 0;
+    if (k >= t.size()) return false;
+    for (; k < t.size(); k++)
+        if (!is_ascii_digit(static_cast<unsigned char>(t[k]))) return false;
+    return true;
+}
+
+}  // namespace
+
+ClassicPdf classic_pdf(std::string_view text_in) {
+    ClassicPdf out;
+    const std::string text = js_trim(text_in);
+    const std::size_t n = text.size();
+    if (n == 0) return out;
+    auto byte = [&](std::size_t i) { return static_cast<unsigned char>(text[i]); };
+    if (!(is_alpha(byte(0)) || byte(0) == '_')) return out;
+    std::size_t k = 1;
+    while (k < n && is_ident_char(byte(k))) k++;
+    const Classic* cls = classic_class(std::string_view(text).substr(0, k));
+    if (!cls) return out;
+    while (k < n) {
+        const std::size_t sp = js_space_bytes(text, k, n);
+        if (sp == 0) break;
+        k += sp;
+    }
+    if (!(k < n && text[k] == '(')) return out;
+    if (!(n >= k + 2 && text[n - 1] == ')')) return out;
+
+    std::vector<std::string> pieces;
+    const std::string_view body = std::string_view(text).substr(k + 1, n - 1 - (k + 1));
+    for (std::size_t a = 0;;) {
+        const std::size_t q = body.find(',', a);
+        const std::size_t e = q == std::string_view::npos ? body.size() : q;
+        pieces.push_back(js_trim(body.substr(a, e - a)));
+        if (q == std::string_view::npos) break;
+        a = q + 1;
+    }
+    const bool is_list = std::string_view(cls->kind) == "pg";
+    for (std::size_t i = 0; i < pieces.size(); i++) {
+        const std::string& p = pieces[i];
+        if (p.empty()) continue;
+        if (is_list && i == 0) {
+            for (const std::string& v : classic_values(p))
+                if (!is_number_text(v)) return out;
+        } else if (is_list && i == 1) {
+            if (!(ascii_ieq(p, "true") || ascii_ieq(p, "false"))) return out;
+        } else if (is_list && i == 2) {
+            if (!is_integer_text(p)) return out;
+        } else if (!is_number_text(p)) {
+            return out;
+        }
+    }
+    const std::size_t np = cls->params.size();
+    if (pieces.size() > np + 2) {
+        out.form = ClassicPdf::Form::refused;
+        return out;
+    }
+    std::string named;
+    auto add = [&](const std::string& part) {
+        if (!named.empty()) named += ',';
+        named += part;
+    };
+    for (std::size_t i = 0; i < np; i++) {
+        const std::string p = i < pieces.size() ? pieces[i] : std::string();
+        const std::string key = cls->params[i];
+        if (p.empty()) {
+            add(key);
+        } else if (is_list && i == 0) {
+            std::string joined;
+            for (const std::string& v : classic_values(p)) {
+                if (!joined.empty()) joined += ';';
+                joined += v;
+            }
+            add("values=" + joined);
+        } else if (is_list && i == 1) {
+            add(std::string("inorder=") + (ascii_ieq(p, "true") ? "true" : "false"));
+        } else {
+            add(key + "=" + p);
+        }
+    }
+    if (np < pieces.size() && !pieces[np].empty()) add("trmin=" + pieces[np]);
+    if (np + 1 < pieces.size() && !pieces[np + 1].empty()) add("trmax=" + pieces[np + 1]);
+    out.form = ClassicPdf::Form::read;
+    out.expr = std::string(cls->expr) + "(" + named + ")";
+    out.kind = cls->kind;
+    return out;
+}
+
 }  // namespace kompartment::eco

@@ -22,4 +22,20 @@ double pdf_number(std::string_view s);
 /// by `;`: `pg(values=1;2;3,inorder=true,pos=0)`.
 std::optional<Json> parse_pdf(std::string_view expr, std::string_view function_name);
 
+/// A distribution as Ecolego 4 and 5 wrote it, its numbers in order and none named --
+/// `Logn4(1.2,2.4,0.39,9.2)` -- written out as Ecolego 6 writes the same one:
+/// `logn(gm=1.2,gsd=2.4,trmin=0.39,trmax=9.2)`, of the class `Logn4`. `classicPDF` in
+/// src/io/eco.js, which says why and how.
+struct ClassicPdf {
+    enum class Form {
+        other,    // not written this way
+        refused,  // more numbers than the class and its truncation take, which Ecolego refuses too
+        read,     // read: `expr` as Ecolego 6 writes it, `kind` the class it names
+    };
+    Form form = Form::other;
+    std::string expr;
+    std::string kind;
+};
+ClassicPdf classic_pdf(std::string_view text);
+
 }  // namespace kompartment::eco

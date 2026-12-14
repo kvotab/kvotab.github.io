@@ -1300,6 +1300,41 @@ def made_up_cases() -> List[Case]:
         e4, e4[e4.index('\t<block-model>'):e4.index('\t<parameter-model>')], '')))
     out.append(xml('Ecolego 4, nothing in a parameter model and no block model', replace(
         e4, e4[e4.index('\t<block-model>'):e4.index('\t<simulation-settings>')], '\t<parameter-model>\n\t</parameter-model>\n')))
+
+    # A distribution Ecolego 4 or 5 wrote with its numbers in order, at its corners, with the
+    # class Ecolego 5 wrote beside it (none for one it could not read): by other names, a list
+    # split at spaces, an empty number, one too many, a family this tool has no kind for and a
+    # name Ecolego does not know, the numbers JavaScript reads its own way, what is not a number
+    # where one goes, and Ecolego 6's spellings beside them.
+    in_order = '<pdf function="Logn4">\n\t\t\t\t\t<pdf-value><![CDATA[Logn4(0.3,1.5,0.1,0.9)]]></pdf-value>'
+    for label, fn, text in (
+            ('by other names', 'Logn4', 'lognorm4(2.0,1.5,0.5,8.0)'),
+            ('the two-quantile log-normal', 'logn5', 'logn5(0.05,1.0E-3,0.95,1.0E-1)'),
+            ('a truncation below only', 'logu', 'logunif(1,100,2)'),
+            ('a list split at spaces', 'pg', 'pg(1 2 3,FALSE,2)'),
+            ('a list with its truncation', 'pg', 'pg(4;5,True,1,3.5,4.5)'),
+            ('a list with a tab between', 'pg', 'pg(1;\t;2,true,0)'),
+            ('a list taken from a signed place', 'pg', 'pg(1;2,true,+1)'),
+            ('a list taken from no whole place', 'pg', 'pg(1;2,true,1.0)'),
+            ('a list neither in order nor not', 'pg', 'pg(1;2,yes,0)'),
+            ('an empty number', '', 'Logn4(0.9,,0.03,27.0)'),
+            ('an empty last number', 'Logn4', 'Logn4(1.2,2.4,)'),
+            ('no numbers', '', 'Logn4()'),
+            ('one number too many', '', 'unif(1,2,3,4,5)'),
+            ('a family this tool lacks', 'exp', 'exp(100.0)'),
+            ('a name Ecolego does not know', '', 'Logt(0,0.000219,0)'),
+            ('another class in the attribute', 'logn', 'Logn4(1.2,2.4)'),
+            ('spaces about the numbers', 'Logn4', ' Logn4 ( 1.2 , 2.4 ) '),
+            ('spaces of every kind', 'Logn4', '\u00a0Logn4(\u20031.2,\u30002.4\ufeff)\u2028'),
+            ('numbers as JavaScript reads them', 'unif', 'unif(0x10,Infinity,-Infinity,1e400)'),
+            ('halves and signs', 'norm', 'norm(.5,5.,+1,-0)'),
+            ('what is not a number', 'norm', 'norm(1_0,2)'),
+            ('a word where a number goes', 'unif', 'unif(min,1)'),
+            ('as Ecolego 6 declares one', 'unif', 'unif(min,max)'),
+            ('as Ecolego 6 declares one, with its truncation', 'Logn4', 'logn(gm,gsd,trmin=0.4,trmax=14.3)'),
+            ('a name with a byte of its own', '', 'Logn4\u00e9(1.2,2.4)')):
+        out.append(xml(f'Ecolego 5, a distribution in order: {label}', replace(
+            e4, in_order, f'<pdf function="{fn}">\n\t\t\t\t\t<pdf-value><![CDATA[{text}]]></pdf-value>')))
     return out
 
 

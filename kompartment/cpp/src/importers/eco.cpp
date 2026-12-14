@@ -1488,14 +1488,19 @@ private:
             } else if (t == "parameter") {
                 assign_number_if(rec, "value", child_text(entry_el, "value"));
                 // The distribution, kept: `function=` names the kind and the expression the
-                // family, and the parser needs both.
+                // family, and the parser needs both. One that Ecolego 4 or 5 wrote, its numbers
+                // in order, is first written out the way Ecolego 6 writes it (see `classic_pdf`).
                 const XmlNode* pdf_el = child(entry_el, "pdf");
                 if (pdf_el) {
                     const OptStr value = child_text(pdf_el, "pdf-value");
                     const OptStr fn = attr(*pdf_el, "function");
-                    std::optional<Json> spec = parse_pdf(value ? *value : "", fn ? *fn : "");
+                    const std::string text = value ? *value : std::string();
+                    const ClassicPdf classic = classic_pdf(text);
+                    std::optional<Json> spec;
+                    if (classic.form == ClassicPdf::Form::read) spec = parse_pdf(classic.expr, classic.kind);
+                    else if (classic.form == ClassicPdf::Form::other) spec = parse_pdf(text, fn ? *fn : "");
                     if (spec && !spec->empty()) rec.set("pdf", *spec);
-                    else rec.set("pdf_unread", Json(value ? *value : std::string()));
+                    else rec.set("pdf_unread", Json(text));
                 }
             } else if (t == "min-max" || t == "running-mean") {
                 assign_if(rec, "target", child_text(entry_el, "target-expression"));

@@ -2636,15 +2636,20 @@ function _eco_read_entries(el::EcoXMLNode, dim_lists::Vector{_EcoList}, report::
         elseif type_ == "parameter"
             _eco_assign_number_if!(rec, "value", _eco_child_text(entry_el, "value"))
             # The distribution, kept: `function=` names the kind and the
-            # expression the family, and the parser needs both.
+            # expression the family, and the parser needs both. One that
+            # Ecolego 4 or 5 wrote, its numbers in order, is first written out
+            # the way Ecolego 6 writes it (see `_eco_classic_pdf`).
             pdf_el = _eco_child(entry_el, "pdf")
             if pdf_el !== nothing
-                spec = _eco_parse_pdf(_eco_or(_eco_child_text(pdf_el, "pdf-value"), ""),
-                                      _eco_or(_eco_attr(pdf_el, "function"), ""))
+                text = _eco_or(_eco_child_text(pdf_el, "pdf-value"), "")
+                classic = _eco_classic_pdf(text)
+                spec = classic === false ? nothing :
+                       classic !== nothing ? _eco_parse_pdf(classic[1], classic[2]) :
+                       _eco_parse_pdf(text, _eco_or(_eco_attr(pdf_el, "function"), ""))
                 if spec !== nothing && !isempty(spec)
                     rec["pdf"] = spec
                 else
-                    rec["pdf_unread"] = _eco_or(_eco_child_text(pdf_el, "pdf-value"), "")
+                    rec["pdf_unread"] = text
                 end
             end
         elseif type_ in ("min-max", "running-mean")

@@ -17725,12 +17725,14 @@ test('an imported sub-system keeps the colour it was given in Ecolego, in its la
 	'a colour moved a number');
 });
 
-test('an Ecolego 4 file comes in as the model Ecolego 6 would have saved: indices by their names, a table\'s times ahead of its entries, the parameters apart', async () => {
+test('an Ecolego 4 file comes in as the model Ecolego 6 would have saved: indices by their names, a table\'s times ahead of its entries, the parameters apart, distributions in order', async () => {
 	// Ecolego 4 wrote an index with a name and no <id>, and named it by that
 	// in entries and mapping pairs; a lookup table's time points once, ahead
-	// of its entries; and the parameters as the <parameter> elements of a
-	// <parameter-model> after the block model. Ecolego reads each as it reads
-	// what Ecolego 6 writes in its place, and so does this tool.
+	// of its entries; the parameters as the <parameter> elements of a
+	// <parameter-model> after the block model; and a distribution's numbers in
+	// order, unnamed. Ecolego reads each as it reads what Ecolego 6 writes in
+	// its place, and so does this tool. What Ecolego 6.5 writes for each
+	// distribution is its own: see ecolego6Spelling.
 	const { project, report } = importModelXML(ECOLEGO4_XML);
 	const six = importModelXML(ecolego6Spelling(ECOLEGO4_XML));
 	assert(!ecolego6Spelling(ECOLEGO4_XML).includes('<parameter-model>'), 'the spelling still has a parameter model');
@@ -17744,6 +17746,17 @@ test('an Ecolego 4 file comes in as the model Ecolego 6 would have saved: indice
 		JSON.stringify(Object.keys(byName)));
 	assert(byName.kd.entries.map((e) => `${e.index.Elements}=${e.value}`).join() === 'Cs=0.27,Sr=0.014', JSON.stringify(byName.kd));
 	assert(byName.dcf.entries.map((e) => `${e.index.Materials}=${e.value}`).join() === 'Cs-137=1.3e-8,Sr-90=2.8e-8', JSON.stringify(byName.dcf));
+	// The distributions, each with its numbers where Ecolego puts them.
+	const shape = (pdf) => pdf && `${pdf.kind}(${Object.entries(pdf.params).map(([k, v]) => `${k}=${v}`).join()})`
+		+ `[${pdf.trmin},${pdf.trmax}]${pdf.values ? `{${pdf.values.join(';')},${pdf.inorder},${pdf.pos}}` : ''}`;
+	const pdfs = [byName.runoff.pdf, byName['Field.depth'].pdf, byName['Field.dens'].pdf,
+		...byName.kd.entries.map((e) => e.pdf), ...byName.dcf.entries.map((e) => e.pdf)].map(shape);
+	assert(JSON.stringify(pdfs) === JSON.stringify([
+		'Logn4(gm=0.3,gsd=1.5)[0.1,0.9]', 'unif(min=0.2,max=0.3)[null,null]', 'norm(mean=1500,sd=100)[1200,1800]',
+		'logt(min=0.05,max=1,mode=0.27)[null,null]', 'logn(mean=0.014,sd=0.01)[0.001,null]',
+		'triang(min=1.2e-8,max=1.4e-8,mode=1.3e-8)[null,null]', 'pg()[null,null]{2.7e-8;2.8e-8;2.9e-8,true,1}',
+	]), JSON.stringify(pdfs));
+	assert(!/could not read/.test(JSON.stringify(report.warnings)), JSON.stringify(report.warnings));
 	// A compartment's entries too, and the mapping from elements to nuclides.
 	const soil = project.compartments.find((c) => c.name === 'Soil');
 	assert(soil.entries.map((e) => `${e.index.Materials}=${e.initial}`).join() === 'Cs-137=1000.0,Sr-90=400.0', JSON.stringify(soil));
@@ -17785,6 +17798,47 @@ test('an Ecolego 4 file comes in as the model Ecolego 6 would have saved: indice
 		assert(Math.abs(got / held - 1) < 1e-5, `${nuclide}: ${got} held, ${held} worked out`);
 		const dose = at(`Dose [${nuclide}]`);
 		assert(Math.abs(dose / (got * dcf / 200) - 1) < 1e-12, `${nuclide}: a dose of ${dose}`);
+	}
+});
+
+test('a distribution Ecolego 4 or 5 wrote with its numbers in order is read in Ecolego\'s order: an empty number not given, one too many refused, a family this tool lacks said so', () => {
+	// Ecolego's own readings of each (DistributionParser in its classic mode),
+	// but for the empty number, which Ecolego's reader skips -- the rest then
+	// moves one place left.
+	const shape = (pdf) => pdf && `${pdf.kind}(${Object.entries(pdf.params).map(([k, v]) => `${k}=${v}`).join()})`
+		+ `[${pdf.trmin},${pdf.trmax}]${pdf.values ? `{${pdf.values.join(';')},${pdf.inorder},${pdf.pos}}` : ''}`;
+	const read = (text, fn = '') => {
+		const { project, report } = importModelXML(ECOLEGO4_XML.replace(
+			'<pdf function="Logn4">\n\t\t\t\t\t<pdf-value><![CDATA[Logn4(0.3,1.5,0.1,0.9)]]>',
+			`<pdf function="${fn}">\n\t\t\t\t\t<pdf-value><![CDATA[${text}]]>`));
+		const unread = report.warnings.some((w) => w.startsWith("'runoff' has a probability distribution this tool could not read"));
+		return unread ? 'unread' : shape(project.parameters.find((p) => p.name === 'runoff').pdf);
+	};
+	assert(read('Logn4(0.3,1.5,0.1,0.9)', 'Logn4') === 'Logn4(gm=0.3,gsd=1.5)[0.1,0.9]', read('Logn4(0.3,1.5,0.1,0.9)', 'Logn4'));
+	for (const [text, fn, want] of [
+		// Every family by another of its names, with a truncation below only.
+		['lognorm4(2.0,1.5,0.5,8.0)', 'Logn4', 'Logn4(gm=2,gsd=1.5)[0.5,8]'],
+		['logn5(0.05,1.0E-3,0.95,1.0E-1)', 'logn5', 'logn5(p1=0.05,x1=0.001,p2=0.95,x2=0.1)[null,null]'],
+		['logunif(1,100,2)', 'logu', 'logu(min=1,max=100)[2,null]'],
+		['triangular(0,10,4,1)', 'triang', 'triang(min=0,max=10,mode=4)[1,null]'],
+		['pg(4;5,True,1,3.5,4.5)', 'pg', 'pg()[3.5,4.5]{4;5,true,1}'],
+		['pg(1 2 3,FALSE,2)', 'pg', 'pg()[null,null]{1;2;3,false,2}'],
+		[' Logn4( 1.2 , 2.4 ) ', '', 'Logn4(gm=1.2,gsd=2.4)[null,null]'],
+		// The text names the class, whatever the attribute says.
+		['Logn4(1.2,2.4)', 'logn', 'Logn4(gm=1.2,gsd=2.4)[null,null]'],
+		// An empty number is one not given, not the next moved into its place.
+		['Logn4(0.9,,0.03,27.0)', '', 'Logn4(gm=0.9,gsd=null)[0.03,27]'],
+		// More numbers than the class and its truncation take: Ecolego refuses it too.
+		['unif(1,2,3,4,5)', 'unif', 'unread'],
+		// A family this tool has no kind for, and a name Ecolego does not know.
+		['exp(100.0)', 'exp', 'unread'],
+		['Logt(0,0.000219,0)', '', 'unread'],
+		// Ecolego 6's spelling still reads by its names: a kind chosen and not filled in.
+		['unif(min,max)', 'unif', 'unif(min=null,max=null)[null,null]'],
+		['logn(gm,gsd,trmin=0.4,trmax=14.3)', 'Logn4', 'Logn4(gm=null,gsd=null)[0.4,14.3]'],
+	]) {
+		const got = read(text, fn);
+		assert(got === want, `${text}: ${got}, not ${want}`);
 	}
 });
 
@@ -50401,7 +50455,7 @@ test('the Help cites no source file of its own and reads none of Ecolego’s', a
 	const guide = read('../GUIDE.md');
 	const cited = [...guide.matchAll(/`(?:src|python)\/[^`]+`|`[^`\s]*\.m?js`/g)].map((m) => m[0]);
 	assert(!cited.length, `the Guide cites source files: ${cited.join(', ')}`);
-	const ecolego = /EOutputMode|JavaSimulator|SolverSettingPage|WorkspacePersistence|SimulationManager|LookupTableClassWriter|java-ode15s|<java-solver>|<output-options>|<simulation-settings>|predefined-type|lower-saturation|transport-begin|```xml/;
+	const ecolego = /EOutputMode|JavaSimulator|SolverSettingPage|WorkspacePersistence|SimulationManager|LookupTableClassWriter|java-ode15s|<java-solver>|<output-options>|<simulation-settings>|predefined-type|lower-saturation|transport-begin|XMLHandler|XMLFilter|DataObject|DistributionParser|<parameter-model>|<lookup-table-|```xml/;
 	for (const file of ['GUIDE.md', 'INTERNALS.md']) {
 		const lines = read(`../${file}`).split('\n');
 		const at = lines.findIndex((l) => ecolego.test(l));

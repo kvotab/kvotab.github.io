@@ -1231,6 +1231,9 @@ export const ECOLEGO4_XML = `<?xml version="1.0" encoding="UTF-8" standalone="ye
 			<entry type="parameter">
 				<entry-unit><![CDATA[m/year]]></entry-unit>
 				<value><![CDATA[0.3]]></value>
+				<pdf function="Logn4">
+					<pdf-value><![CDATA[Logn4(0.3,1.5,0.1,0.9)]]></pdf-value>
+				</pdf>
 			</entry>
 		</parameter>
 		<parameter name="depth" dimension="0">
@@ -1239,6 +1242,9 @@ export const ECOLEGO4_XML = `<?xml version="1.0" encoding="UTF-8" standalone="ye
 			<unit><![CDATA[m]]></unit>
 			<entry type="parameter">
 				<value><![CDATA[0.25]]></value>
+				<pdf function="unif">
+					<pdf-value><![CDATA[uniform(0.2,0.3)]]></pdf-value>
+				</pdf>
 			</entry>
 		</parameter>
 		<parameter name="dens" dimension="0">
@@ -1246,6 +1252,9 @@ export const ECOLEGO4_XML = `<?xml version="1.0" encoding="UTF-8" standalone="ye
 			<sub-system>Field</sub-system>
 			<entry type="parameter">
 				<value><![CDATA[1500.0]]></value>
+				<pdf function="norm">
+					<pdf-value><![CDATA[normal(1500.0,100.0,1200.0,1800.0)]]></pdf-value>
+				</pdf>
 			</entry>
 		</parameter>
 		<parameter name="kd" dimension="1" index-lists="Elements">
@@ -1258,9 +1267,15 @@ export const ECOLEGO4_XML = `<?xml version="1.0" encoding="UTF-8" standalone="ye
 			<entry type="parameter" index="Cs">
 				<entry-reference><![CDATA[made up]]></entry-reference>
 				<value><![CDATA[0.27]]></value>
+				<pdf function="logt">
+					<pdf-value><![CDATA[logtriang(0.05,1.0,0.27)]]></pdf-value>
+				</pdf>
 			</entry>
 			<entry type="parameter" index="Sr">
 				<value><![CDATA[0.014]]></value>
+				<pdf function="logn">
+					<pdf-value><![CDATA[lognormal(0.014,0.01,0.001)]]></pdf-value>
+				</pdf>
 			</entry>
 		</parameter>
 		<parameter name="dcf" dimension="1" index-lists="Materials">
@@ -1271,9 +1286,15 @@ export const ECOLEGO4_XML = `<?xml version="1.0" encoding="UTF-8" standalone="ye
 			</entry>
 			<entry type="parameter" index="Cs&#45;137">
 				<value><![CDATA[1.3E-8]]></value>
+				<pdf function="triang">
+					<pdf-value><![CDATA[triang(1.2E-8,1.4E-8,1.3E-8)]]></pdf-value>
+				</pdf>
 			</entry>
 			<entry type="parameter" index="Sr&#45;90">
 				<value><![CDATA[2.8E-8]]></value>
+				<pdf function="pg">
+					<pdf-value><![CDATA[pg(2.7E-8;2.8E-8 2.9E-8,TRUE,1)]]></pdf-value>
+				</pdf>
 			</entry>
 		</parameter>
 	</parameter-model>
@@ -1288,12 +1309,33 @@ export const ECOLEGO4_XML = `<?xml version="1.0" encoding="UTF-8" standalone="ye
 </data-model>`;
 
 /**
+ * What Ecolego 6.5 writes for each of `ECOLEGO4_XML`'s distributions, its
+ * numbers in order, when it opens the file: the class and the expression by
+ * names, as its own reader and writer made them (DistributionParser in its
+ * classic mode, then createStringNewStyle).
+ */
+const ECOLEGO6_PDF = {
+	'Logn4(0.3,1.5,0.1,0.9)': ['Logn4', 'logn(gm=0.3,gsd=1.5,trmin=0.1,trmax=0.9)'],
+	'uniform(0.2,0.3)': ['unif', 'unif(min=0.2,max=0.3)'],
+	'normal(1500.0,100.0,1200.0,1800.0)': ['norm', 'norm(mean=1500.0,sd=100.0,trmin=1200.0,trmax=1800.0)'],
+	'logtriang(0.05,1.0,0.27)': ['logt', 'logt(min=0.05,max=1.0,mode=0.27)'],
+	'lognormal(0.014,0.01,0.001)': ['logn', 'logn(mean=0.014,sd=0.01,trmin=0.001)'],
+	'triang(1.2E-8,1.4E-8,1.3E-8)': ['triang', 'triang(min=1.2E-8,max=1.4E-8,mode=1.3E-8)'],
+	'pg(2.7E-8;2.8E-8 2.9E-8,TRUE,1)': ['pg', 'pg(values=2.7E-8;2.8E-8;2.9E-8,inorder=true,pos=1)'],
+};
+
+/**
  * `ECOLEGO4_XML`'s model as Ecolego 6 writes it: every index with its `<id>`,
- * a lookup table's time points in each of its entries, and the parameters as
- * components of the block model.
+ * a lookup table's time points in each of its entries, the parameters as
+ * components of the block model, and each distribution by names.
  */
 export function ecolego6Spelling(xml) {
-	let out = xml.replace(/<index name="([^"]*)" enabled="(true|false)"\/>/g,
+	let out = xml.replace(/<pdf function="[^"]*">(\s*)<pdf-value><!\[CDATA\[([^\]]*)\]\]><\/pdf-value>/g,
+		(whole, space, text) => {
+			const [fn, named] = ECOLEGO6_PDF[text];
+			return `<pdf function="${fn}">${space}<pdf-value><![CDATA[${named}]]></pdf-value>`;
+		});
+	out = out.replace(/<index name="([^"]*)" enabled="(true|false)"\/>/g,
 		'<index name="$1" enabled="$2"><id>$1</id></index>');
 	out = out.replace(/(<component name="[^"]*" type="lookup&#45;table"[^>]*>)([\s\S]*?)(<\/component>)/g,
 		(whole, open, body, close) => {

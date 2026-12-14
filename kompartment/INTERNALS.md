@@ -1213,43 +1213,64 @@ named property of the block and Ecolego 5 as an element of its own; both are
 read, the property first, and the export writes the property, which Ecolego
 reads with the line breaks it had (it reads the other too, joining its lines).
 
-### What Ecolego 4 and 5 kept elsewhere
+### What Ecolego 4 and 5 wrote otherwise
 
-Three things an older file keeps where Ecolego 6 does not, each read the way
+Four things an older file writes otherwise than Ecolego 6, each read the way
 Ecolego's own reader (6.5) reads it:
 
 - **The parameters, in a model of their own.** Ecolego 4 wrote a model's
-  parameters as the `<parameter>` elements of a `<parameter-model>`, after the
-  block model. Ecolego reads that model with the block model's reader
-  (`DataModelXMLFilter`) and takes a `<parameter>` element for a parameter
-  wherever it stands (`BlockXMLHandler`), so the importer reads both models in
-  the file's order, and a `<parameter>` as the `<component type="parameter">`
-  it stands for. On this machine two files, both Ecolego 4, hold 981
+  parameters in a parameter model of their own, after the block model.
+  Ecolego reads that model as it reads the block model, and a parameter as a
+  parameter wherever it stands, so the importer reads both models in the
+  file's order. On this machine two files, both Ecolego 4, hold 981
   parameters that way.
 - **A lookup table's time points, once, ahead of its entries.** Ecolego keeps
-  the last `<lookup-table-time-points>` it has read in a block and pairs each
-  `<lookup-table-values>` with them, forgetting them only at the end of the
-  block. So an entry with no times of its own takes the last ones read before
-  it in the block: the table's own, or an earlier entry's. Ecolego 6 writes
-  the times into every entry; 23 files here, most of them Ecolego 5, write
-  them once, for 1,425 tables.
-- **An index known by its name.** Ecolego never reads an index's `<id>`. An
-  index's id is its name (`DefaultDataObject.computeId`), an entry's key is
-  looked up by name, and a mapping pair by that id. Ecolego 4 wrote no `<id>`,
-  so an index without one is taken to have its name as its id. Three files
-  here have 1,250 such indices; in none of the 344 files does an index's
-  `<id>` differ from its name.
+  the last time points it has read in a block and pairs each entry's values
+  with them, forgetting them only at the end of the block. So an entry with
+  no times of its own takes the last ones read before it in the block: the
+  table's own, or an earlier entry's. Ecolego 6 writes the times into every
+  entry; 23 files here, most of them Ecolego 5, write them once, for 1,425
+  tables.
+- **An index known by its name.** Ecolego never reads an index's id: an
+  index's id is its name, an entry's key is looked up by name, and a mapping
+  pair by that id. Ecolego 4 wrote no id, so an index without one is taken
+  to have its name as its id. Three files here have 1,250 such indices; in
+  none of the 344 files does an index's id differ from its name.
+- **A distribution's numbers in order.** Ecolego 4 and 5 wrote
+  `Logn4(1.2,2.4,0.39,9.2)` where Ecolego 6 writes
+  `logn(gm=1.2,gsd=2.4,trmin=0.39,trmax=9.2)`. Ecolego reads a file older
+  than 6, or one that does not say its version, in order, and a newer one by
+  name: the family's numbers first, then the truncation's lower and upper
+  bound, and no more. The name must be one Ecolego knows the family by, case
+  and all -- `Logn4`, `lognormal4`, `unif`, `uniform`, `logtriang` and so on
+  -- and `pg` takes its values, split at spaces and semicolons, then `true`
+  or `false`, then a whole number. The importer reads a text in order when
+  its name is one of these and each number stands where a number goes, and
+  any other text by name. So the text decides, not the version, and on the
+  344 files here it reads in order just the texts Ecolego does: 41,978 in 82
+  files, every one of them Ecolego 4 or 5.
 
-Checked on one Ecolego 4 assessment, where all three apply: its import is the
-import of the same model rewritten as Ecolego 6 writes it, block for block.
-`ECOLEGO4_XML` in `test/eco-fixture.js` is a made-up model in this layout, and
-`ecolego6Spelling` writes it Ecolego 6's way for the tests to compare.
+The first three were checked on one Ecolego 4 assessment, where they all
+apply: its import is the import of the same model rewritten as Ecolego 6
+writes it, block for block. The fourth was checked text by text: Ecolego's
+reader and the importer read each of the 4,203 different distribution texts
+in the files older than 6 here the same, numbers and all, but for the
+families below and the three texts with an empty place. `ECOLEGO4_XML` in
+`test/eco-fixture.js` is a made-up model in this layout, its distributions in
+order, and `ecolego6Spelling` writes it Ecolego 6's way for the tests to
+compare.
 
-Not read: a distribution written with its numbers in order rather than named,
-`Logn4(1.2,2.4,0.39,9.2)` where Ecolego 6 writes
-`logn(gm=1.2,gsd=2.4,trmin=0.39,trmax=9.2)`. Ecolego 4 and 5 wrote them so,
-44,585 of them in 214 files here. Such a distribution comes in with its kind
-and no numbers, which the report does not say.
+One difference from Ecolego, on purpose: an empty place, as in
+`Logn4(0.9,,0.03,27.0)`, is a number not given, as in Ecolego 6's
+`logn(gm=0.9,gsd,trmin=0.03,trmax=27.0)`. Ecolego's reader skips it and moves
+the numbers after it one place left, which gave the three such texts here a
+GSD below one and the upper bound for the lower; Ecolego 5 had marked all
+three invalid.
+
+Not read: `exp` (837 texts here) and `logn2` (14), families this tool has no
+kind for, and `Logt`, `Tri` and `Unif` (30), names Ecolego does not know
+either. Such a parameter comes in without its distribution, and the report
+says so.
 
 ### Not mapped
 
