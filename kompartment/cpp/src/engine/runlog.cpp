@@ -332,7 +332,14 @@ std::vector<std::string> probabilistic_log_lines(const ProbabilisticResults& pro
                           (pos + static_cast<long long>(prob.iterations) > rows ? ", back to the first after the last" : ""));
         }
     const Json& threads = s.has("threads") ? s.get("threads") : Json(1);
-    if (threads.is_int() && threads.as_int() > 1) out.push_back("  over " + std::to_string(threads.as_int()) + " threads");
+    // Solved in the model's parts, two at a time (this engine's own: `realisations_in_parts`), or
+    // side by side, each whole.
+    const Json& parts = s.get("parts");
+    if (parts.is_int() && parts.as_int() > 1)
+        out.push_back("  " + in_parts_text(threads.is_int() ? threads.as_int() : 1) + ", each split over " + std::to_string(parts.as_int()) +
+                      " threads in its independent parts");
+    else if (threads.is_int() && threads.as_int() > 1)
+        out.push_back("  over " + std::to_string(threads.as_int()) + " threads");
     out.push_back("  wall clock: " + js_to_fixed(number_or(s.has("ms") ? s.get("ms") : Json(0.0), 0.0) / 1000, 1) + " s");
     if (js_truthy(s.get("failed"))) {
         out.push_back("  failed realisations: " + text(s.get("failed")));

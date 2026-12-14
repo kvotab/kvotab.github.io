@@ -1297,6 +1297,31 @@ void split_memory_forget() {
 
 // --- the run ---------------------------------------------------------------------------------------------
 
+namespace {
+
+/// What a run of a build is planned under (`run_whole_or_split`): the model's mode, else auto,
+/// what runs of the model have measured here (`known`), its threads -- none: the machine's cores
+/// -- whether it is one of several side by side, and whether it is held to the output grid.
+PlanOptions run_plan_options(const Project& project, const RunOptions& options, double build_ms, const Json& known) {
+    const Json& mode = project.simulation.get("split");
+    PlanOptions po;
+    po.mode = py_truthy(mode) ? mode : Json("auto");
+    po.workers = options.threads ? *options.threads : static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
+    po.nest = options.nest;
+    po.build_ms = build_ms;
+    po.known = known;
+    po.on_grid = options.on_grid;
+    return po;
+}
+
+}  // namespace
+
+SplitPlan run_plan(const Project& project, const System& sys, const RunOptions& options, double build_ms, bool weighed) {
+    PlanOptions po = run_plan_options(project, options, build_ms, split_recall(split_memory_key(layout_signature(sys))));
+    if (weighed && !(po.mode == "off")) po.mode = Json("auto");
+    return plan_split(sys, project, po);
+}
+
 Results run_whole_or_split(const std::shared_ptr<const Project>& project, const RunOptions& options, const PreparedRun* prepared) {
     const double t0 = now_s();
     auto sys = prepared ? prepared->system : std::make_shared<System>(project);
@@ -1306,16 +1331,7 @@ Results run_whole_or_split(const std::shared_ptr<const Project>& project, const 
     const bool remember = prepared == nullptr;
     const std::string key = split_memory_key(layout_signature(*sys));
     const Json known = split_recall(key);
-    const int cores = options.threads ? *options.threads : static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
-    const Json& mode = project->simulation.get("split");
-    PlanOptions po;
-    po.mode = py_truthy(mode) ? mode : Json("auto");
-    po.workers = cores;
-    po.nest = options.nest;
-    po.build_ms = build_ms;
-    po.known = known;
-    po.on_grid = options.on_grid;
-    SplitPlan plan = plan_split(*sys, *project, po);
+    SplitPlan plan = plan_split(*sys, *project, run_plan_options(*project, options, build_ms, known));
     std::optional<Results> results;
     if (plan.use) {
         try {

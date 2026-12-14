@@ -446,9 +446,16 @@ int main(int argc, char** argv) {
                     const Json& failed = prob.stats.get("failed");
                     line->close(failed.is_number() ? static_cast<long long>(failed.as_double()) : 0);
                 }
-                std::printf("%s: %lld realisations of %zu series at %zu times, %zu inputs varied, %s failed, %s on %s threads, read %.3f s, run %.3f s\n",
+                // Shared out side by side, or two at a time, each in the model's parts.
+                const Json& parts = prob.stats.get("parts");
+                const Json& threads = prob.stats.get("threads");
+                const std::string how = parts.is_number()
+                                            ? in_parts_text(threads.is_number() ? static_cast<long long>(threads.as_double()) : 1) +
+                                                  ", each split over " + js_text(parts) + " threads"
+                                            : "on " + js_text(threads) + " threads";
+                std::printf("%s: %lld realisations of %zu series at %zu times, %zu inputs varied, %s failed, %s %s, read %.3f s, run %.3f s\n",
                             shown.c_str(), prob.held(), prob.outputs.size(), prob.t.size(), prob.inputs.size(), js_text(prob.stats.get("failed")).c_str(),
-                            prob.precision.c_str(), js_text(prob.stats.get("threads")).c_str(), t1 - t0, now_s() - r0);
+                            prob.precision.c_str(), how.c_str(), t1 - t0, now_s() - r0);
                 if (prob.on_own_times && !prob.own_t.empty()) {
                     std::size_t least = prob.own_t[0].size(), most = least;
                     for (const auto& ti : prob.own_t) least = std::min(least, ti.size()), most = std::max(most, ti.size());

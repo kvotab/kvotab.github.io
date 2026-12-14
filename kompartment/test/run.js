@@ -35516,6 +35516,9 @@ test('a sample solved a realisation at a time in its parts is the sample solved 
 	// An engine's threads, as the Julia and C++ engines count them.
 	assert(coresText({ threads: 10 }) === ' over 10 cores' && coresText({ threads: 1 }) === ' on one core' && coresText({}) === ' on one core',
 		'an engine’s threads are not said');
+	// The C++ engine's realisations in their parts, two at a time (`stats.threads`), or one after another.
+	assert(coresText({ threads: 2, parts: 8 }) === ', two at a time, each split over 8 cores'
+		&& coresText({ threads: 1, parts: 8 }) === ', each split over 8 cores', coresText({ threads: 2, parts: 8 }));
 });
 
 test('a replayed realisation solved in its parts is the realisation solved whole', async () => {

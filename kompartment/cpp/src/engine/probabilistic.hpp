@@ -58,9 +58,15 @@ namespace kompartment {
 
 class Project;
 class System;
+struct SplitPlan;
 
 inline constexpr long long PROB_MOST_BYTES = 1073741824;
 inline constexpr long long PROB_MOST_BYTES_ASKED = 4LL * 1073741824;
+
+/// How many realisations of a sample are solved in the model's parts at once, each split over
+/// every thread (`realisations_in_parts`): the parts of one leave cores idle while the slowest
+/// of them finishes, and the parts of another fill them.
+inline constexpr int PROB_IN_PARTS_AT_ONCE = 2;
 
 /// Anything but an input: not a parameter, not a lookup table.
 bool can_be_endpoint(const Json& kind);
@@ -361,7 +367,30 @@ struct ProbabilisticOptions : DesignOptions {
 /// the first five in `stats["trouble"]`, in the Julia package's words -- and the run goes
 /// on. A run that would hold more than `most_bytes` of doubles keeps float32; past that even
 /// so it is refused (a Julia `ErrorException`), unless `large` lets it come to `asked_bytes`.
+///
+/// Or, where a run of the model on those threads would be split and is expected to be quick
+/// enough for it (`realisations_in_parts`), the realisations are solved two at a time
+/// (`PROB_IN_PARTS_AT_ONCE`), each in the model's parts on every thread, as a replayed one is
+/// (`run_realisation`): `stats["threads"]` is then how many at once, and `stats["parts"]` how
+/// many threads each was split over. A realisation solved so is within the solver's tolerance
+/// of it solved whole, not the same to the bit, and the Julia package's run of it is a whole
+/// one. Should one be solved whole after all -- its split did not add up -- the rest are shared
+/// out side by side, each whole.
 ProbabilisticResults run_probabilistic(std::shared_ptr<const Project> project, const ProbabilisticOptions& options = {});
+
+/// Whether a sample's realisations are solved in the model's parts on `threads` threads, two at
+/// a time (`PROB_IN_PARTS_AT_ONCE`), rather than side by side, each whole on a thread of its own:
+/// where `plan` -- auto's for a run of the model on those threads, a split asked for weighed as
+/// auto weighs one, nothing where the model switches splitting off (`run_plan`, `weighed`) --
+/// splits it and expects it at least half as many times faster as there are threads. So many
+/// whole runs side by side are slower each than one alone, sharing the machine's memory: on an
+/// assessment of 315,000 states ten realisations took 194 s side by side on ten threads, each
+/// whole, 141 s one after another in their parts and 122 s two at a time.
+bool realisations_in_parts(const SplitPlan& plan, int threads);
+
+/// How realisations solved in the model's parts `at` at once were solved, as the run log and the
+/// command line say it: "one after another", "two at a time".
+std::string in_parts_text(long long at);
 
 /// The realisations a run holds, `frm` to `to - 1` counted from 0: all of them, or those
 /// `range` numbers (from 1, rounded as Julia rounds, a tie to the even one) (`_pb_slice`).

@@ -395,4 +395,11 @@ struct PreparedRun {
 Results run_whole_or_split(const std::shared_ptr<const Project>& project, const RunOptions& options = {},
                            const PreparedRun* prepared = nullptr);
 
+/// The plan `run_whole_or_split` would make for a run of this build, on `options.threads`
+/// threads (none: the machine's cores), `options.nest` and `options.on_grid` as the run's, the
+/// build having taken `build_ms`: by the model's mode and what runs of the model have measured
+/// here. `weighed`: by auto's judgement whatever the model asks -- a split asked for weighed as
+/// auto weighs one, its gain predicted -- unless the model switches splitting off.
+SplitPlan run_plan(const Project& project, const System& sys, const RunOptions& options, double build_ms, bool weighed = false);
+
 }  // namespace kompartment

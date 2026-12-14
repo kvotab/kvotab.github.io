@@ -143,11 +143,15 @@ export function poolNote(pool) {
 /**
  * On how many cores a run of many was solved, for the line that says it is
  * done: shared over them, or each run split over them (`stats.parts`; see
- * ../sim/splitdesign.js). The browser's pool and the Python engine's processes
+ * ../sim/splitdesign.js), one after another or, on the C++ engine, two at a
+ * time (`stats.threads`). The browser's pool and the Python engine's processes
  * say `workers`; the Julia and C++ engines' threads say `threads`.
  */
 export function coresText(stats) {
-	if (stats?.parts > 1) return `, each split over ${stats.parts} cores`;
+	if (stats?.parts > 1) {
+		const at = stats.threads > 1 ? `, ${stats.threads === 2 ? 'two' : stats.threads} at a time` : '';
+		return `${at}, each split over ${stats.parts} cores`;
+	}
 	const n = stats?.workers ?? stats?.threads;
 	return n > 1 ? ` over ${n} cores` : ' on one core';
 }

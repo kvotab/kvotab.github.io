@@ -7025,6 +7025,39 @@ more for its build. Resident memory is no measure of it on macOS, which
 compresses what is not in use: five at once were 13.7 GB resident and
 16.2 GB in all.
 
+**Or two at a time, in their parts, on the C++ engine.** Whole realisations
+side by side slow each other down, sharing the machine's memory: on the
+assessment above ten took 1.8 times as long each as one alone. The C++ engine
+solves a sample's realisations two at a time instead (`PROB_IN_PARTS_AT_ONCE`),
+each on a build of its own and in the model's parts on every thread it has, as
+a replayed realisation is -- `run_whole_or_split` with the realisation's build,
+each part's build set by name (`set_inputs`) -- where a run of the model on
+those threads would be split, by auto's plan, and is expected to be at least
+half as many times faster as there are threads (`realisations_in_parts`).
+`run_plan` with `weighed` makes that plan: a split asked for is weighed as auto
+weighs one, so that *always* on a small model does not have a sample of it
+build its parts in every realisation, and nothing is split where splitting is
+switched off. Two at a time, because the slowest part sets a realisation's time
+while the cores of the parts done wait, and the parts of a second realisation
+fill them: on the assessment the engine kept six of its ten cores busy on
+average one at a time, and seven two at a time. The sample's `stats.threads` is
+then 2 and `stats.parts` the threads each was split over, which the notice at
+the end says (`coresText`: *two at a time, each split over 8 cores*) and the
+run log too. A realisation in parts agrees with it solved whole to within the
+tolerance, as a split run does -- on the assessment a median of 2e-5 of each
+series' peak, and its worst series the one an ordinary run of the model split
+differs most in, by as much, at seventeen times the absolute tolerance -- so
+the sample's bands move in their last digits; and it is its replay to the bit,
+whichever realisation it was solved beside. Should one be solved whole after
+all, its split not adding up, the rest are shared out side by side, each whole,
+as they would have been. On the assessment, ten realisations through the page
+took 122 s two at a time, each split over 8 threads, where one at a time they
+took 141 and side by side, each whole, 194; the engine was 11 GB resident at
+most, where it was 7.8 one at a time and reached 27 side by side. Where the
+memory holds the engine to fewer realisations at once than the cores, each is
+split over that many. The Julia and Python engines solve each realisation
+whole.
+
 **Stop.** The worker tells the server (`fetch(…, {keepalive: true})`, since the
 page may end the worker next) and the server tells the engine. A run stops at
 its next progress report -- Python through `signal`, Julia by returning `false`

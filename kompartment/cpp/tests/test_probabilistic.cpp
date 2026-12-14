@@ -38,6 +38,9 @@
 #include "engine/project.hpp"
 #include "engine/runlog.hpp"
 #include "engine/runner.hpp"
+#include "engine/split.hpp"
+#include "engine/system.hpp"
+#include "io/dataset.hpp"
 #include "io/sample.hpp"
 #include "service.hpp"
 #include "util/errors.hpp"
@@ -354,6 +357,14 @@ std::string take_case(const Json& c, const Json& model) {
 }  // namespace
 
 int main() {
+    // What auto learns of a model is kept in this process only: a sample's realisations are
+    // solved in parts by what it has learned (`realisations_in_parts`), and a file of this
+    // machine's would decide some here.
+#if defined(_WIN32)
+    _putenv_s("KOMPARTMENT_SPLIT_MEMORY", "0");
+#else
+    setenv("KOMPARTMENT_SPLIT_MEMORY", "0", 1);
+#endif
     Json fx = parse_json(check::read_file(std::string(KOMPARTMENT_CPP_DIR) + "/tests/fixtures/probabilistic.json"));
     const char* dumps = std::getenv("KOMPARTMENT_FIXTURE_DUMPS");
     const char* only_env = std::getenv("KOMPARTMENT_PROB_ONLY");
@@ -569,6 +580,200 @@ int main() {
                 same = parts.values[k].name == whole.values[k].name && check::same_bits(parts.values[k].value, whole.values[k].value);
             CHECK_MSG(same, std::string(c.name) + ": the replay's inputs differ split and whole");
         }
+
+        // The rule, on plans made up for it: split, and expected at least half as many times
+        // faster as there are threads.
+        {
+            SplitPlan p;
+            p.use = true;
+            p.predicted = 5.0;
+            CHECK(realisations_in_parts(p, 10));
+            p.predicted = 4.99;
+            CHECK(!realisations_in_parts(p, 10));
+            CHECK(realisations_in_parts(p, 9));
+            p.predicted.reset();
+            CHECK_MSG(!realisations_in_parts(p, 2), "a plan that predicts nothing");
+            p.predicted = 8.0;
+            p.use = false;
+            CHECK_MSG(!realisations_in_parts(p, 2), "a plan that does not split");
+        }
+
+        // A sample of a model a run of which would be split, and expected to be quick enough for
+        // it, is solved two realisations at a time, each in its parts on every thread, as a
+        // replayed one is: the same sample solved side by side, each whole, to within so much of
+        // every series' peak in every realisation; the same draws, the same realisations run;
+        // `threads` 2 and `parts` how many threads each was split over. What decides is what
+        // auto has learned of the model here: a split measured at 8 times a whole solve.
+        const int here = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
+        const int four = std::min(4, here);
+        auto learned = [](const Json& model, double gain) {
+            split_memory_forget();
+            auto project = std::make_shared<const Project>(model);
+            split_remember(split_memory_key(layout_signature(System(project))), Json::object({{"gain", Json(gain)}, {"bins", Json(4LL)}}));
+            return project;
+        };
+        auto sample_worst = [](const ProbabilisticResults& a, const ProbabilisticResults& b, double abstol) {
+            constexpr double inf = std::numeric_limits<double>::infinity();
+            if (a.outputs.size() != b.outputs.size() || a.t != b.t || a.held() != b.held() || a.ran != b.ran || a.single() != b.single() ||
+                a.samples.data.size() != b.samples.data.size())
+                return inf;
+            for (std::size_t k = 0; k < a.samples.data.size(); k++)
+                if (!check::same_bits(a.samples.data[k], b.samples.data[k])) return inf;
+            double worst = 0;
+            for (std::size_t w = 0; w < a.outputs.size(); w++) {
+                if (!(a.outputs[w].get("label") == b.outputs[w].get("label"))) return inf;
+                for (long long i = 0; i < a.held(); i++) {
+                    double peak = 0;
+                    for (std::size_t j = 0; j < a.times(); j++)
+                        if (std::isfinite(b.value(w, i, j))) peak = std::max(peak, std::fabs(b.value(w, i, j)));
+                    for (std::size_t j = 0; j < a.times(); j++) {
+                        const double x = a.value(w, i, j), y = b.value(w, i, j);
+                        if (std::isnan(x) != std::isnan(y)) return inf;
+                        if (std::isfinite(x) && std::isfinite(y) && x != y) worst = std::max(worst, std::fabs(x - y) / std::max(peak, abstol));
+                    }
+                }
+            }
+            return worst;
+        };
+        auto same_sample = [&](const ProbabilisticResults& a, const ProbabilisticResults& b) { return sample_worst(a, b, 0.0) == 0.0; };
+        auto parts_of = [](const ProbabilisticResults& r) { return r.stats.get("parts").is_number() ? r.stats.get("parts").as_int() : 0LL; };
+        for (const Case& c : {Case{"the biosphere", bio, eight, 0, 1e-4}, Case{"the waste packages", wp, eight, 0, 1e-4},
+                              Case{"the far field", ff, five, 0, 1e-8}, Case{"a tornado of the biosphere", bio, tornado, 0, 1e-4}}) {
+            ProbabilisticOptions o;
+            static_cast<DesignOptions&>(o) = c.d;
+            o.threads = 4;
+            ProbabilisticResults parts = run_probabilistic(learned(c.model, 8.0), o);
+            ProbabilisticResults whole = run_probabilistic(as_split(c.model, "off"), o);
+            if (four >= 2) {
+                CHECK_MSG(parts.stats.get("threads").as_int() == std::min<long long>(PROB_IN_PARTS_AT_ONCE, parts.held()) &&
+                              parts_of(parts) >= 2 && parts_of(parts) <= four,
+                          std::string(c.name) + ": not in parts, two at a time: " + json_text(parts.stats, 0));
+                const std::string log = run_log(parts);
+                CHECK_MSG(log.find("  two at a time, each split over " + std::to_string(parts_of(parts)) + " threads in its independent parts\n") !=
+                                  std::string::npos &&
+                              log.find("  over ") == std::string::npos,
+                          std::string(c.name) + ": the log says how: " + log);
+            }
+            CHECK_MSG(!whole.stats.has("parts") && whole.stats.get("threads").as_int() == std::min<long long>(four, whole.held()),
+                      std::string(c.name) + ": split off, not side by side: " + json_text(whole.stats, 0));
+            const Json& abstol = c.model.get("simulation").get("abstol");
+            const double worst = sample_worst(parts, whole, abstol.is_number() ? abstol.as_double() : 0.0);
+            CHECK_MSG(worst < c.most, std::string(c.name) + ": the sample in parts differs from the sample whole by " + std::to_string(worst));
+            // Each realisation solved so is its replay -- split as a run of the model on as many
+            // threads is -- to the bit: two at a time, neither solved with the other's inputs.
+            if (four >= 2) {
+                RunOptions run;
+                run.threads = four;
+                run.on_grid = true;
+                auto project = learned(c.model, 8.0);
+                long long differs = -1;
+                for (long long i = 0; differs < 0 && i < parts.held(); i++) {
+                    Replay replay = run_realisation(project, i + 1, c.d, run);
+                    const std::vector<std::vector<double>> taken = take_realisation(replay.results, parts.outputs, parts.t);
+                    bool same = taken.size() == parts.outputs.size() && replay.results.stats.get("split").get("used") == Json(true);
+                    for (std::size_t w = 0; same && w < taken.size(); w++)
+                        for (std::size_t j = 0; same && j < parts.times(); j++) same = check::same_bits(taken[w][j], parts.value(w, i, j));
+                    if (!same) differs = i + 1;
+                }
+                CHECK_MSG(differs < 0, std::string(c.name) + ": realisation " + std::to_string(differs) + " in parts is not its replay");
+            }
+            // Its realisations on two threads and on eight: each split over as many, the same
+            // within the tolerance -- not to the bit: a part's steps are its own.
+            if (here >= 2) {
+                o.threads = 2;
+                ProbabilisticResults two = run_probabilistic(learned(c.model, 8.0), o);
+                CHECK_MSG(parts_of(two) == 2 && two.stats.get("threads").as_int() == std::min<long long>(PROB_IN_PARTS_AT_ONCE, two.held()),
+                          std::string(c.name) + ": on two threads " + json_text(two.stats, 0));
+                CHECK_MSG(sample_worst(two, whole, abstol.is_number() ? abstol.as_double() : 0.0) < c.most, std::string(c.name) + ": on two threads");
+            }
+        }
+
+        // Side by side, each whole, as before -- the same sample to the bit -- where the rule
+        // says so: a split measured at 1.5 times a whole solve, on four threads; splitting
+        // switched off; a split asked for of a model too small for auto to split; one thread;
+        // each realisation kept on its own times, which differ in every part.
+        {
+            ProbabilisticOptions o;
+            static_cast<DesignOptions&>(o) = eight;
+            o.threads = 4;
+            ProbabilisticResults whole = run_probabilistic(as_split(bio, "off"), o);
+            ProbabilisticResults little = run_probabilistic(learned(bio, 1.5), o);
+            CHECK_MSG((parts_of(little) > 0) == (four >= 2 && 1.5 >= four / 2.0), "a split of 1.5: " + json_text(little.stats, 0));
+            if (parts_of(little) == 0) CHECK_MSG(same_sample(little, whole), "a split of 1.5: the sample whole, to the bit");
+            learned(bio, 8.0);
+            ProbabilisticResults off = run_probabilistic(as_split(bio, "off"), o);
+            CHECK_MSG(parts_of(off) == 0 && same_sample(off, whole), "off: " + json_text(off.stats, 0));
+            split_memory_forget();
+            ProbabilisticResults on = run_probabilistic(as_split(bio, "on"), o);
+            CHECK_MSG(parts_of(on) == 0 && same_sample(on, whole), "on, 16 states: " + json_text(on.stats, 0));
+            o.threads = 1;
+            ProbabilisticResults one = run_probabilistic(learned(bio, 8.0), o);
+            CHECK_MSG(parts_of(one) == 0 && one.stats.get("threads").as_int() == 1 && same_sample(one, whole), "one thread: " + json_text(one.stats, 0));
+            Json both = bio.copy();
+            both["simulation"].set("spacing", Json("both"));
+            ProbabilisticOptions t = o;
+            t.threads = 4;
+            t.own_times = true;
+            ProbabilisticResults own = run_probabilistic(learned(both, 8.0), t);
+            CHECK_MSG(parts_of(own) == 0 && own.stats.get("threads").as_int() == std::min<long long>(four, own.held()), "own times: " + json_text(own.stats, 0));
+        }
+
+        // A realisation whose split does not add up -- a part of this model cannot start -- is
+        // solved whole, and the rest side by side, each whole: the sample whole, to the bit. (Its
+        // transfer's rate drawn, so that there is a sample.) Those side by side are those the two
+        // solving in parts had not taken: two, or three where one of them had finished its first
+        // before the other took one.
+        {
+            Json fx_split = parse_json(check::read_file(std::string(KOMPARTMENT_CPP_DIR) + "/tests/fixtures/split.json"));
+            Json fails = fx_split.get("models").get("a part that fails").copy();
+            fails["parameters"].push(pdf_of(R"({"name": "k", "value": 0.1, "index_lists": [], "pdf": {"kind": "unif", "params": {"min": 0.05, "max": 0.15}}})"));
+            fails["transfers"][0].set("rate", Json("k"));
+            ProbabilisticOptions o;
+            o.iterations = 4;
+            o.threads = 4;
+            ProbabilisticResults tried = run_probabilistic(learned(fails, 8.0), o);
+            ProbabilisticResults whole = run_probabilistic(as_split(fails, "off"), o);
+            const long long side = tried.stats.get("threads").as_int();
+            CHECK_MSG(parts_of(tried) == 0 && (four >= 2 ? side == 2 || side == std::min(four, 3) : side == 1),
+                      "a part that fails: " + json_text(tried.stats, 0));
+            CHECK_MSG(same_sample(tried, whole), "a part that fails: the sample whole, to the bit");
+        }
+
+        // How far along, and a stop, in parts: the bar hears from inside the realisations being
+        // solved -- two at a time, so up to two of them along -- and a stop asked for inside one
+        // stops its parts, the other's and the run.
+        if (four >= 2) {
+            ProbabilisticOptions o;
+            static_cast<DesignOptions&>(o) = eight;
+            o.threads = 4;
+            std::vector<long long> done;
+            long long parts_heard = 0;
+            o.on_progress = [&](long long d, long long) { done.push_back(d); };
+            double most_along = 0;
+            o.on_part = [&](long long, long long total, double part) {
+                CHECK_EQ(total, 8);
+                most_along = std::max(most_along, part);
+                if (part > 0) parts_heard++;
+            };
+            ProbabilisticResults heard = run_probabilistic(learned(bio, 8.0), o);
+            CHECK_MSG(parts_of(heard) >= 2 && done.size() == 8 && done.back() == 8, "progress in parts: " + json_text(heard.stats, 0));
+            CHECK_MSG(parts_heard > 0 && most_along <= PROB_IN_PARTS_AT_ONCE,
+                      "the bar hears how far along the realisations in parts are: " + std::to_string(most_along));
+            ProbabilisticOptions s;
+            static_cast<DesignOptions&>(s) = eight;
+            s.threads = 4;
+            // Asked from both realisations' parts at once.
+            std::atomic<long long> asked{0};
+            s.stopped = [&] { return ++asked > 1; };
+            std::string kind;
+            try {
+                run_probabilistic(learned(bio, 8.0), s);
+            } catch (const SolverError& e) {
+                kind = e.kind;
+            }
+            CHECK_MSG(kind == "aborted", "a stop inside a realisation in parts: '" + kind + "'");
+        }
+        split_memory_forget();
     }
 
     set_parity(false);

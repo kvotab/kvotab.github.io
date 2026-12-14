@@ -375,22 +375,52 @@ struct Failure {
     std::string message;
 };
 
+/// How a sample's realisations were shared out (`run_parallel`): how many were solved at once --
+/// side by side, each whole, or in the model's parts --, over how many threads each was split
+/// where they were solved in its parts (0: none was, or one was solved whole instead), and what
+/// failed, by realisation.
+struct SharedOut {
+    int threads = 0;
+    int parts = 0;
+    std::vector<Failure> failures;
+};
+
 /// Realisations `frm` to `to - 1` (from 0) shared out between threads, each on a system of
 /// its own, taking the next realisation not yet taken as it finishes one (`_pb_parallel!`).
 /// With `own` (one entry per realisation of the range, `own_times`) each is run on its own
-/// times and kept on them as well. Returns how many threads ran and the failures, by realisation.
+/// times and kept on them as well.
+///
+/// Or, where a run of the model on the threads would be split and is expected to be quick
+/// enough for it (`realisations_in_parts`), two at a time (`PROB_IN_PARTS_AT_ONCE`), each on a
+/// system of its own and solved in the model's parts on every thread, as a replayed realisation
+/// is (`run_whole_or_split`): each part's build set by name as the whole build was
+/// (`set_inputs`), and so the realisation within the solver's tolerance of it solved whole.
+/// Should one be solved whole after all -- its split did not add up -- the rest are shared out
+/// side by side, each whole, as they would have been.
 template <typename T>
-std::pair<int, std::vector<Failure>> run_parallel(Held<T>& values, std::vector<std::uint8_t>& ran, const std::shared_ptr<const Project>& project,
-                                                  const std::shared_ptr<System>& sys, const SampleDesign& design, const ValueTable& eff,
-                                                  long long frm, long long to, const std::vector<Json>& kept, const Take& tk,
-                                                  const std::vector<HeldSum>& sums,
-                                                  const std::shared_ptr<const OutputIndex>& outs, const std::vector<double>& grid,
-                                                  const RealisationProgress& on_progress, const RealisationPart& on_part,
-                                                  const std::function<bool()>& stopped, int threads, OwnHeld<T>* own = nullptr) {
-    std::vector<Failure> failures;
+SharedOut run_parallel(Held<T>& values, std::vector<std::uint8_t>& ran, const std::shared_ptr<const Project>& project,
+                       const std::shared_ptr<System>& sys, const SampleDesign& design, const ValueTable& eff, long long frm, long long to,
+                       const std::vector<Json>& kept, const Take& tk, const std::vector<HeldSum>& sums,
+                       const std::shared_ptr<const OutputIndex>& outs, const std::vector<double>& grid, const RealisationProgress& on_progress,
+                       const RealisationPart& on_part, const std::function<bool()>& stopped, int threads, double build_ms,
+                       OwnHeld<T>* own = nullptr) {
+    SharedOut out;
+    std::vector<Failure>& failures = out.failures;
     const long long span = to - frm;
-    if (span <= 0) return {0, failures};
-    const int ntasks = static_cast<int>(std::clamp(static_cast<long long>(std::min(threads, most_threads())), 1LL, span));
+    if (span <= 0) return out;
+    const int most = std::clamp(threads, 1, most_threads());
+    // Whether the realisations are, still, solved in the model's parts, two at a time.
+    std::atomic<bool> in_parts{false};
+    if (most >= 2) {
+        RunOptions solo;
+        solo.threads = most;
+        solo.on_grid = own == nullptr;
+        in_parts.store(realisations_in_parts(run_plan(*project, *sys, solo, build_ms, true), most));
+    }
+    // Over how many threads a realisation solved in its parts was split, the most of them.
+    std::atomic<int> split_over{0};
+    // As many as the threads, or the realisations, side by side.
+    const int side = static_cast<int>(std::clamp(static_cast<long long>(most), 1LL, span));
     std::atomic<long long> next{frm};
     std::atomic<bool> stop{false};
     // Stopped (`stopped`), which is not a failure: said once every thread has let go.
@@ -398,23 +428,24 @@ std::pair<int, std::vector<Failure>> run_parallel(Held<T>& values, std::vector<s
     std::exception_ptr first_failure;
     std::mutex progress_lock;
     long long done = 0;
-    std::vector<std::shared_ptr<System>> systems{sys};
-    for (int k = 1; k < ntasks; k++) systems.push_back(clone_for_thread(*sys));
     const std::size_t times = grid.size();
     // How far along the realisation each task is solving has got (`on_part`), each task writing
     // its own; and when that was last said.
-    std::unique_ptr<std::atomic<double>[]> shares(new std::atomic<double>[static_cast<std::size_t>(ntasks)]);
-    for (int k = 0; k < ntasks; k++) shares[static_cast<std::size_t>(k)].store(0.0);
+    std::unique_ptr<std::atomic<double>[]> shares(new std::atomic<double>[static_cast<std::size_t>(side)]);
+    for (int k = 0; k < side; k++) shares[static_cast<std::size_t>(k)].store(0.0);
     std::atomic<double> last_part{-std::numeric_limits<double>::infinity()};
     auto shared_out = [&]() {
         double sum = 0.0;
-        for (int k = 0; k < ntasks; k++) sum += shares[static_cast<std::size_t>(k)].load();
+        for (int k = 0; k < side; k++) sum += shares[static_cast<std::size_t>(k)].load();
         return sum;
     };
-    auto work = [&](const std::shared_ptr<System>& s, int slot) {
+    // A task: in the model's parts (`parted`) until one is solved whole after all, or each whole.
+    auto work = [&](const std::shared_ptr<System>& s, int slot, bool parted) {
         std::vector<double> buf(kept.size() * times, 0.0);
         RowPool pool;
         while (!stop.load()) {
+            // One solved whole after all: the rest side by side.
+            if (parted && !in_parts.load()) break;
             const long long i = next.fetch_add(1);
             if (i >= to) break;
             const long long row = i - frm;
@@ -444,7 +475,31 @@ std::pair<int, std::vector<Failure>> run_parallel(Held<T>& values, std::vector<s
                         }
                         return true;
                     };
-                Results r = run_project(project, s, options);
+                Results r;
+                if (parted) {
+                    // In the model's parts on every thread, as a replayed realisation is
+                    // (`run_realisation`): each part's build set by name as this one is.
+                    const NamedInputs inputs = inputs_of(*s, design);
+                    PreparedRun prepared;
+                    prepared.system = s;
+                    prepared.build_ms = build_ms;
+                    prepared.prepare = [&inputs, &design, i](System& part, const Project&) {
+                        set_inputs(part, inputs, design.seed, i, !design.is_designed());
+                    };
+                    options.threads = most;
+                    r = run_whole_or_split(project, options, &prepared);
+                    const Json& split = r.stats.get("split");
+                    if (split.get("used") == Json(true)) {
+                        const int over = static_cast<int>(split.get("workers").as_int());
+                        int seen = split_over.load();
+                        while (seen < over && !split_over.compare_exchange_weak(seen, over)) {
+                        }
+                    } else {
+                        in_parts.store(false);
+                    }
+                } else {
+                    r = run_project(project, s, options);
+                }
                 r.share_outputs(outs);
                 if (own) {
                     take_own(values, own->values[static_cast<std::size_t>(row)], own->t[static_cast<std::size_t>(row)], r, kept,
@@ -489,32 +544,53 @@ std::pair<int, std::vector<Failure>> run_parallel(Held<T>& values, std::vector<s
             if (on_part) on_part(done, span, shared_out());
         }
     };
-    std::vector<std::exception_ptr> errors(static_cast<std::size_t>(ntasks));
-    std::vector<std::thread> helpers;
-    auto task = [&](int k) {
+    std::vector<std::exception_ptr> errors(static_cast<std::size_t>(side));
+    std::vector<std::shared_ptr<System>> systems{sys};
+    auto task = [&](int k, bool parted) {
         try {
-            work(systems[static_cast<std::size_t>(k)], k);
+            work(systems[static_cast<std::size_t>(k)], k, parted);
         } catch (...) {
             stop.store(true);
             errors[static_cast<std::size_t>(k)] = std::current_exception();
         }
     };
-    try {
-        for (int k = 1; k < ntasks; k++) helpers.emplace_back(task, k);
-    } catch (...) {
-        // A thread the system would not give: those started finish what they are on, and stop.
-        stop.store(true);
+    // `n` tasks, this thread one of them, each on a system of its own.
+    auto share_out = [&](int n, bool parted) {
+        while (static_cast<int>(systems.size()) < n) systems.push_back(clone_for_thread(*sys));
+        std::vector<std::thread> helpers;
+        try {
+            for (int k = 1; k < n; k++) helpers.emplace_back(task, k, parted);
+        } catch (...) {
+            // A thread the system would not give: those started finish what they are on, and stop.
+            stop.store(true);
+            for (auto& h : helpers) h.join();
+            throw;
+        }
+        task(0, parted);
         for (auto& h : helpers) h.join();
-        throw;
+    };
+    // Two at a time in their parts -- each part on a thread of its own -- until they are done, or
+    // one is solved whole after all.
+    out.threads = 1;
+    if (in_parts.load()) {
+        const int together = static_cast<int>(std::clamp(static_cast<long long>(PROB_IN_PARTS_AT_ONCE), 1LL, span));
+        share_out(together, true);
+        out.threads = together;
     }
-    task(0);
-    for (auto& h : helpers) h.join();
+    // Side by side, each whole: all of them, or those left.
+    const long long left = to - std::min(next.load(), to);
+    if (!in_parts.load() && !stop.load() && left > 0) {
+        const int ntasks = static_cast<int>(std::clamp(static_cast<long long>(most), 1LL, left));
+        share_out(ntasks, false);
+        out.threads = ntasks;
+    }
+    out.parts = in_parts.load() ? split_over.load() : 0;
     if (halted.load()) throw SolverError("aborted", "Simulation aborted", 0.0);
     for (const auto& e : errors)
         if (e) std::rethrow_exception(e);
     if (first_failure) std::rethrow_exception(first_failure);
     std::stable_sort(failures.begin(), failures.end(), [](const Failure& a, const Failure& b) { return a.i < b.i; });
-    return {ntasks, std::move(failures)};
+    return out;
 }
 
 /// `Matrix{T}(undef, times, span)` for every kept series, refused as Julia refuses one.
@@ -534,36 +610,34 @@ Held<T> make_held(std::size_t count, long long times, long long span) {
     }
 }
 
-/// The realisations' series, held as `T`, and how many threads ran them and what failed; with
+/// The realisations' series, held as `T`, and how they were shared out and what failed; with
 /// `own_times` each realisation on its own times as well, into `own_values` and `own_t`.
 template <typename T>
-std::pair<int, std::vector<Failure>> fill_values(Held<T>& values, std::vector<std::uint8_t>& ran, const std::shared_ptr<const Project>& project,
-                                                 const std::shared_ptr<System>& sys, const SampleDesign& design, const ValueTable& eff,
-                                                 long long frm, long long to, const std::vector<Json>& kept,
-                                                 const std::vector<HeldSum>& sums,
-                                                 const std::shared_ptr<const OutputIndex>& outs, const std::vector<double>& grid,
-                                                 const ProbabilisticOptions& o, std::vector<std::vector<T>>& own_values,
-                                                 std::vector<std::vector<double>>& own_t) {
+SharedOut fill_values(Held<T>& values, std::vector<std::uint8_t>& ran, const std::shared_ptr<const Project>& project,
+                      const std::shared_ptr<System>& sys, const SampleDesign& design, const ValueTable& eff, long long frm, long long to,
+                      const std::vector<Json>& kept, const std::vector<HeldSum>& sums, const std::shared_ptr<const OutputIndex>& outs,
+                      const std::vector<double>& grid, const ProbabilisticOptions& o, double build_ms, std::vector<std::vector<T>>& own_values,
+                      std::vector<std::vector<double>>& own_t) {
     values = make_held<T>(kept.size() + sums.size(), static_cast<long long>(grid.size()), to - frm);
     Take tk = make_take(kept);
     // 0: every core; any other number as Julia's `threads` (clamped to at least one).
     int threads = o.threads == 0 ? most_threads() : o.threads;
     if (!o.own_times)
         return run_parallel(values, ran, project, sys, design, eff, frm, to, kept, tk, sums, outs, grid, o.on_progress, o.on_part, o.stopped,
-                            threads);
+                            threads, build_ms);
     // An entry per realisation, each written by the thread that runs it.
     OwnHeld<T> own;
     own.values.resize(static_cast<std::size_t>(std::max(0LL, to - frm)));
     own.t.resize(own.values.size());
-    auto out = run_parallel(values, ran, project, sys, design, eff, frm, to, kept, tk, sums, outs, grid, o.on_progress, o.on_part, o.stopped,
-                            threads, &own);
+    SharedOut out = run_parallel(values, ran, project, sys, design, eff, frm, to, kept, tk, sums, outs, grid, o.on_progress, o.on_part,
+                                 o.stopped, threads, build_ms, &own);
     own_values = std::move(own.values);
     own_t = std::move(own.t);
     return out;
 }
 
 ProbabilisticResults run_design(const std::shared_ptr<const Project>& project, const std::shared_ptr<System>& sys, const SampleDesign& design,
-                                const ProbabilisticOptions& o, double started) {
+                                const ProbabilisticOptions& o, double started, double build_ms) {
     const std::vector<PlanEntry>& plan = design.plan;
     const long long iterations = design.iterations;
     if (o.own_times && project->output_mode != "both")
@@ -627,17 +701,20 @@ ProbabilisticResults run_design(const std::shared_ptr<const Project>& project, c
     r.outputs = kept;
     for (const HeldSum& g : sums) r.outputs.push_back(g.output);
     r.ran.assign(static_cast<std::size_t>(to - frm), 1);
-    std::pair<int, std::vector<Failure>> ranit =
-        precision == "float32" ? fill_values(r.values32, r.ran, project, sys, design, eff, frm, to, kept, sums, outs, grid, o, r.own_values32, r.own_t)
-                               : fill_values(r.values, r.ran, project, sys, design, eff, frm, to, kept, sums, outs, grid, o, r.own_values, r.own_t);
+    SharedOut ranit = precision == "float32"
+                          ? fill_values(r.values32, r.ran, project, sys, design, eff, frm, to, kept, sums, outs, grid, o, build_ms, r.own_values32, r.own_t)
+                          : fill_values(r.values, r.ran, project, sys, design, eff, frm, to, kept, sums, outs, grid, o, build_ms, r.own_values, r.own_t);
     r.on_own_times = o.own_times;
-    const std::vector<Failure>& failures = ranit.second;
+    const std::vector<Failure>& failures = ranit.failures;
     Json trouble = Json::array();
     for (std::size_t k = 0; k < failures.size() && k < 5; k++)
         trouble.push(Json("realisation " + std::to_string(failures[k].i + 1) + ": " + failures[k].message));
     r.stats = Json::object({{"failed", Json(static_cast<long long>(failures.size()))}, {"trouble", trouble}, {"ms", Json(1000 * (now_s() - started))}});
     for (const auto& [k, v] : design.stats.obj()) r.stats.set(k, v);
-    r.stats.set("threads", Json(static_cast<long long>(std::max(1, ranit.first))));
+    r.stats.set("threads", Json(static_cast<long long>(std::max(1, ranit.threads))));
+    // Solved in the model's parts, each over so many threads, as the application's own sample
+    // says it (`parts`).
+    if (ranit.parts > 1) r.stats.set("parts", Json(static_cast<long long>(ranit.parts)));
     r.t = std::move(grid);
     r.precision = precision;
     r.plan = plan;
@@ -723,11 +800,22 @@ std::vector<std::vector<double>> take_realisation(Results& res, const std::vecto
     return values;
 }
 
+bool realisations_in_parts(const SplitPlan& plan, int threads) {
+    return plan.use && plan.predicted && *plan.predicted >= threads / 2.0;
+}
+
+std::string in_parts_text(long long at) {
+    if (at <= 1) return "one after another";
+    return (at == 2 ? std::string("two") : std::to_string(at)) + " at a time";
+}
+
 ProbabilisticResults run_probabilistic(std::shared_ptr<const Project> project, const ProbabilisticOptions& options) {
     const double started = now_s();
     auto sys = std::make_shared<System>(project);
+    // What a split weighs a part's build against.
+    const double build_ms = 1000 * (now_s() - started);
     SampleDesign design = design_for(*project, *sys, options);
-    return run_design(project, sys, design, options, started);
+    return run_design(project, sys, design, options, started, build_ms);
 }
 
 Replay run_realisation(std::shared_ptr<const Project> project, long long number, const DesignOptions& options,

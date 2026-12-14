@@ -187,7 +187,16 @@ and no more than the machine's memory has room for: each holds a realisation's
 states at every output time while it solves it, which on an assessment is
 gigabytes, and an engine out of memory loses the whole sample. On a laptop of
 sixteen gigabytes an assessment's sample is solved two at a time; the footer
-says how many, and why.
+says how many, and why. The C++ engine instead solves each in its parts on all
+those cores, as a run of the model is (*Solving a model in parts*), two
+realisations at a time, where a run of the model would be split and is expected
+to be at least half as many times faster as there are cores — an assessment's,
+as a rule: the parts of one realisation leave cores idle while the slowest of
+them finishes, and those of the other fill them. It then holds two realisations
+and their parts rather than many realisations, and the notice at the end says
+*two at a time, each split over 8 cores*. The numbers agree with the
+realisations solved whole to within the tolerance, not to the last digit, as a
+split run's do.
 The footer says which engine solved a run, and the run log starts with the
 engine's own account of it. **Stop**
 reaches the engine too: a run — a replayed realisation among them — stops at its
@@ -2886,7 +2895,10 @@ workers can take longer than its whole solve.
 **A probabilistic run is split as well, where the memory says so.** Its
 realisations are solved side by side, each whole on a core of its own, as many
 at once as the memory has room for; where that is fewer than the cores, they
-are solved one after another, each in its parts. See *A probabilistic run*.
+are solved one after another, each in its parts. See *A probabilistic run*. On
+the C++ engine they are solved two at a time in their parts wherever a run of
+the model would be split and is expected to be at least half as many times
+faster as there are cores: see *Solving on an engine on this machine*.
 
 **The parts agree with a whole solve to within the tolerance, not to the last
 digit.** Each part takes the steps its own states need rather than the steps
