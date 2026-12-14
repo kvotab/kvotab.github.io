@@ -3767,6 +3767,13 @@ and because picking the same forty blocks every time is not a thing to ask of
 anybody. It is an ordinary edit: undoable, and written into the project file.
 It changes no number, so it does not re-run anything.
 
+**Every block chosen is no list.** Save with every block under *Endpoints*
+leaves the model with no list at all rather than one that names every block: a
+model without one keeps everything, a block added later too, which a list of
+them all would leave out. An imported project whose list names every block a
+run has a result for arrives the same way, and the Chart opens on such a model
+as on one that was never given a list.
+
 An export of more than half a gigabyte of numbers asks before it starts,
 whichever it is: the file is built in memory before the browser is
 handed it, so the question is not patience but whether the tab can hold it.

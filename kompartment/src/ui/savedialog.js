@@ -390,9 +390,10 @@ export function openSaveDialog({
 					// What choosing one actually does, since it outlives the
 					// file: an endpoint list is a property of the model.
 					right.append(el('p', { className: 'hint' },
-						'Saved with the model, so a re-run keeps these. The archive itself '
-						+ 'holds the whole run — every series is worked out from it again '
-						+ 'when the file opens.'));
+						'Saved with the model, so a re-run keeps these. Every block on the right '
+						+ 'saves no list at all, which keeps everything, a block added later too. The '
+						+ 'archive itself holds the whole run — every series is worked out from it '
+						+ 'again when the file opens.'));
 				}
 			}
 			cols.append(right);

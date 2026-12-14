@@ -6156,6 +6156,44 @@ test('a model brings its endpoint list, and a run can be told to keep it', async
 	assert(/modelChanged\(\{ layoutOnly: true \}\);/.test(app), 'remembering would re-run the model');
 });
 
+test('every block chosen in Save is no endpoint list, which keeps everything', async () => {
+	// Every block there was to choose is no list at all, as a model that has
+	// never been asked has none -- and as a list of every block a run has a
+	// result for is read in from an Ecolego project. A list of them all would
+	// leave out a block added later, and on an assessment it is twelve thousand
+	// names, each a row in the tree beside a chart.
+	const offered = ['Lake', 'Dose', 'bio.Soil'];
+	assert(JSON.stringify(ed.endpointsChosen(['Dose', 'bio.Soil', 'Lake'], offered)) === '[]',
+		'every block chosen is a list of them all');
+	// A name beside every block -- one the model's own list kept that this run
+	// has no series for -- is everything still.
+	assert(JSON.stringify(ed.endpointsChosen(['Lake', 'Dose', 'bio.Soil', 'Rock held'], offered)) === '[]',
+		'a name beside every block makes a list');
+	// Fewer: the blocks chosen, in the order they were chosen.
+	assert(JSON.stringify(ed.endpointsChosen(['Dose', 'Lake'], offered)) === '["Dose","Lake"]',
+		JSON.stringify(ed.endpointsChosen(['Dose', 'Lake'], offered)));
+	// Nothing to choose from: the choice is the list.
+	assert(JSON.stringify(ed.endpointsChosen(['Lake'], [])) === '["Lake"]', 'nothing offered took the list away');
+	// Set into a model with a list, every block takes the list away; into one
+	// with none, it is no edit.
+	const raw = {
+		simulation: { endpoints: ['Lake'] },
+		compartments: [{ name: 'Lake' }, { name: 'Soil', system: 'bio' }],
+		expressions: [{ name: 'Dose' }],
+	};
+	assert(ed.setEndpoints(raw, ed.endpointsChosen(['Lake', 'Dose', 'bio.Soil'], offered)) === true
+		&& !('endpoints' in raw.simulation), JSON.stringify(raw.simulation));
+	assert(ed.setEndpoints(raw, ed.endpointsChosen(offered, offered)) === false,
+		'every block chosen for a model with no list is an edit');
+	// Save → Model with results asks it of the blocks it offered: the run's,
+	// but its inputs.
+	const { readFileSync } = await import('node:fs');
+	const save = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
+	assert(/const next = keys\n\t+\? ed\.endpointsChosen\(keys, blocksOf\(outs\)\.filter\(\(b\) => ed\.canBeEndpoint\(b\.kind\)\)\.map\(\(b\) => b\.name\)\)\n\t+: null;/
+		.test(save) && /if \(next && next\.join\('\\u0000'\) !== was\) \{\n\t+ed\.setEndpoints\(state\.raw, next\);/.test(save),
+	'Save → Model with results writes a list of every block');
+});
+
 test('two trees choose between what is kept and what is not', async () => {
 	const { build } = await import('../src/ui/dualtree.js');
 	const { dualTreeState } = await import('../src/ui/dualtree.js');

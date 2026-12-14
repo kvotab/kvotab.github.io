@@ -4444,8 +4444,9 @@ both (`resetFolds`).
 **A long list of endpoints.** The list at the top of the tree beside a chart
 was written for the forty endpoints an assessment's chart is about, and drew
 every one; but a model saved with its results on the Save dialog's own choice
-names every block with series an endpoint (`runSave`, `archive`) -- 12,314 on
-the largest assessment -- and an imported assessment can name as many. Drawn
+named every block with series an endpoint (`runSave`, `archive`) -- 12,314 on
+the largest assessment -- until every block chosen came to be saved as no list
+(`endpointsChosen`, below), and an imported assessment can name as many. Drawn
 whole, that list was 12,328 rows and 118,843 elements, 350 MB of the page's
 heap for the document, drawn again at every tick in the tree (a tick draws the
 rail again: `pickChanged`), each endpoint found by a search of every block
@@ -7988,6 +7989,14 @@ parameter, not a lookup table. `endpoints()` skips any in the stored list and
 leaves the list as the file had it. The picker and Save's endpoint tree do not
 offer them. The page compares a Done against the effective list, so dropping
 the file's inputs is never an edit on its own.
+
+Save's endpoint tree with every block it offers chosen -- the run's blocks but
+its inputs -- writes no list at all (`endpointsChosen`, `runSave`), as the
+importer reads in a list of every block a run has a result for
+(`namesEveryResult` in ../io/eco.js): a model with no list keeps everything, a
+block added later too, where a list of them all would leave that one out; and
+on an assessment such a list is 12,314 names, each a row in the tree beside a
+chart. Chosen so on a model with no list it is no edit, so Save gets no dot.
 
 `implicitInputs` in ../domain/uncertainty.js lists what else varies, for the
 probabilistic dialog's *What will be sampled*: the disruptive events that draw

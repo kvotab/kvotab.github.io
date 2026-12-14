@@ -13711,11 +13711,15 @@ async function runSave({
 	if (kind === 'archive') {
 		// Choosing here *is* choosing the endpoints: the list is a property of
 		// the model, so it is written back before the file is, and a re-run
-		// keeps those. Only when it has actually changed -- an edit nobody
-		// made should not put a dot on Save.
+		// keeps those. Every block there was to choose is no list at all
+		// (`endpointsChosen`), which keeps everything. Only when it has
+		// actually changed -- an edit nobody made should not put a dot on Save.
 		const was = ed.endpoints(state.raw).join('\u0000');
-		if (keys && keys.join('\u0000') !== was) {
-			ed.setEndpoints(state.raw, keys);
+		const next = keys
+			? ed.endpointsChosen(keys, blocksOf(outs).filter((b) => ed.canBeEndpoint(b.kind)).map((b) => b.name))
+			: null;
+		if (next && next.join('\u0000') !== was) {
+			ed.setEndpoints(state.raw, next);
 			modelChanged({ layoutOnly: true, hint: 'endpoints' });
 		}
 		await saveFile('data', { sample });

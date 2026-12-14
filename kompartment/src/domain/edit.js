@@ -9827,6 +9827,26 @@ export function setEndpoints(project, names) {
 	return true;
 }
 
+/**
+ * The endpoint list a choice of blocks makes, for `setEndpoints`: none at all
+ * where the choice holds every block there was to choose (`candidates`, a
+ * run's blocks but its inputs), otherwise the blocks chosen.
+ *
+ * A model with no list keeps everything, a block added later too, where a list
+ * naming every block would leave that one out -- and on an assessment it is
+ * twelve thousand names, each a row in the tree beside a chart. So every block
+ * chosen is no list, as a list of every block a run has a result for is read in
+ * from an Ecolego project (`rewriteEndpointIds` in ../io/eco.js). With nothing
+ * to choose from, the choice is the list.
+ */
+export function endpointsChosen(chosen, candidates) {
+	const names = [...(chosen ?? [])].map(String);
+	const offered = [...(candidates ?? [])].map(String);
+	if (!offered.length) return names;
+	const picked = new Set(names);
+	return offered.every((n) => picked.has(n)) ? [] : names;
+}
+
 // --- when results are saved -------------------------------------------------
 
 /**
