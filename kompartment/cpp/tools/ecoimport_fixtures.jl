@@ -619,6 +619,46 @@ xcase("risky names, many", model(; blocks=join(parameter("v-$k", "v$k", "$k") fo
 xcase("ambiguous, many", model(; hierarchy=join(subsystem("S$k", "s$k") for k in 1:8), blocks=
     join(parameter("a b", "x$k", "1"; sub="s$k") * parameter("a_b", "y$k", "1"; sub="s$k") for k in 1:8)))
 
+# Ecolego 4 and 5's layouts, which Ecolego 6 reads too: parameters as <parameter> elements -- in a
+# <parameter-model> after the block model, ahead of it or with none, one in the block model, one
+# with a type of its own; a lookup table's time points once for the table, ahead of its entries,
+# between them (an entry's own serve the entries after it too), after them, blank or not there; and
+# indices with no <id> (an index's name is its id) beside one with an id and one with an empty one,
+# a mapping to them by name and by id.
+param4(name, id, value; lists=nothing, per=String[], attrs="") =
+    comp(nothing, name, id; lists, attrs, tagname="parameter", entries=[entry("parameter", "<value>$value</value>"); per])
+const OLD_LISTS = "<index-list name=\"Objects\"><id>il-obj</id><index name=\"Lake\"/><index name=\"Mire\" enabled=\"true\"/>" *
+                  "<index name=\"Forest\" enabled=\"false\"/>" *
+                  "<mapping to=\"il-reg\"><map from=\"Lake\" to=\"North\"/><map from=\"Mire\" to=\"x-south\"/></mapping></index-list>" *
+                  ilist("Region", "il-reg", ["<index name=\"North\"/>", index("South", "x-south"), "<index name=\"East\"><id></id></index>"])
+const OLD_BLOCKS =
+    comp("compartment", "Soil", "b-soil"; lists="il-obj",
+         entries=[entry("compartment", tag("initial-condition", "1")), entry("compartment", tag("initial-condition", "5"); index="Lake")]) *
+    comp("sink", "Sink", "b-sink") *
+    comp("lookup-table", "Area", "b-area"; body=tag("lookup-option", "Interpolation-Extrapolation") * tag("lookup-table-time-points", "[0.0, 10.0, 20.0]"),
+         entries=[entry("lookup-table", tag("lookup-table-values", "[1, 2, 3]"))]) *
+    comp("lookup-table", "Depth", "b-depth"; lists="il-obj",
+         entries=[entry("lookup-table", tag("lookup-table-time-points", "[0, 5]") * tag("lookup-table-values", "[1, 2]")),
+                  entry("lookup-table", tag("lookup-table-values", "[3, 4]"); index="Lake"),
+                  tag("lookup-table-time-points", "[0, 1, 2]"),
+                  entry("lookup-table", tag("lookup-table-values", "[5, 6, 7]"); index="Mire")]) *
+    comp("lookup-table", "Late", "b-late"; entries=[entry("lookup-table", tag("lookup-table-values", "[1, 2]")), tag("lookup-table-time-points", "[0, 1]")]) *
+    comp("lookup-table", "None", "b-none"; entries=[entry("lookup-table", tag("lookup-table-values", "[1, 2]"))]) *
+    comp("lookup-table", "Blank", "b-blank"; body=tag("lookup-table-time-points", "  "), entries=[entry("lookup-table", tag("lookup-table-values", "[1]"))]) *
+    comp("lookup-table", "Short", "b-short"; body=tag("lookup-table-time-points", "[0, 1, 2]"), entries=[entry("lookup-table", tag("lookup-table-values", "[1, 2]"))]) *
+    expression("Dose", "b-dose", "Soil * k * c / Area"; lists="il-obj") *
+    transfer("Leach", "b-leach", "b-soil", "b-sink", "k"; lists="il-obj")
+const OLD_PARAMS = param4("k", "p-k", "0.01"; lists="il-obj", per=[entry("parameter", "<value>0.5</value>"; index="Lake")]) *
+                   param4("c", "p-c", "2"; attrs=" type=\"constant\"")
+xcase("Ecolego 4 layouts", model(; lists=OLD_LISTS, blocks=OLD_BLOCKS * param4("In block", "p-in", "3"),
+                                 extra="<parameter-model>$OLD_PARAMS</parameter-model>"))
+xcase("Ecolego 4 layouts, the parameter model first",
+      replace(model(; lists=OLD_LISTS, blocks=OLD_BLOCKS), "<block-model>" => "<parameter-model>$OLD_PARAMS</parameter-model><block-model>"))
+xcase("Ecolego 4 layouts, a parameter model and no block model",
+      replace(model(; lists=OLD_LISTS, extra="<parameter-model>$OLD_PARAMS</parameter-model>"), "<block-model></block-model>" => ""))
+xcase("Ecolego 4 layouts, an empty parameter model and no block model",
+      replace(model(; extra="<parameter-model/>"), "<block-model></block-model>" => ""))
+
 # Simulation settings.
 for (k, (inner, prob)) in enumerate((
         (tag("time-unit", "ΟΔΟΣ") * tag("simulation-type", "straße") * tag("java-solver", "java-ﬆiff"), ""),

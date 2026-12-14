@@ -1103,6 +1103,213 @@ export const SYSTEM_COLOUR_XML = `<?xml version="1.0" encoding="UTF-8"?>
 	</simulation-settings>
 </data-model>`;
 
+/**
+ * A model as Ecolego 4 wrote one, made up for these tests. An index has a
+ * name and no `<id>`, and entries and mapping pairs name indices by those
+ * names; a lookup table's time points come once, ahead of its entries; and
+ * the parameters sit apart from the other blocks, as the `<parameter>`
+ * elements of a `<parameter-model>` after the block model.
+ * `ecolego6Spelling` writes the same model as Ecolego 6 would.
+ */
+export const ECOLEGO4_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<data-model>
+	<project-properties name="model">
+		<comment><![CDATA[Created at Mon Mar 01 10:00:00 CET 2010]]></comment>
+	</project-properties>
+	<material-model>
+		<nuclide name="Cs&#45;137">
+			<id>Cs&#45;137</id>
+			<half-life>${30.08 * YEAR_S}</half-life>
+			<z>55</z><a>137</a>
+		</nuclide>
+		<nuclide name="Sr&#45;90">
+			<id>Sr&#45;90</id>
+			<half-life>${28.79 * YEAR_S}</half-life>
+			<z>38</z><a>90</a>
+		</nuclide>
+	</material-model>
+	<hierarchy-model>
+		<sub-system-block>
+			<enabled>true</enabled>
+		</sub-system-block>
+		<sub-system-block name="Field">
+			<id>Field</id>
+			<sub-system/>
+		</sub-system-block>
+	</hierarchy-model>
+	<index-list-model>
+		<index-list name="Materials">
+			<id>Materials</id>
+			<index name="Cs&#45;137" enabled="true"/>
+			<index name="Sr&#45;90" enabled="true"/>
+		</index-list>
+		<index-list name="Elements">
+			<id>Elements</id>
+			<index name="Cs" enabled="true"/>
+			<index name="Sr" enabled="true"/>
+			<mapping to="Materials">
+				<map from="Cs" to="Cs&#45;137"/>
+				<map from="Sr" to="Sr&#45;90"/>
+			</mapping>
+		</index-list>
+		<index-list name="Seasons">
+			<id>Seasons</id>
+			<index name="Summer" enabled="true"/>
+			<index name="Winter" enabled="false"/>
+		</index-list>
+	</index-list-model>
+	<nuclide-decay-model>
+	</nuclide-decay-model>
+	<block-model>
+		<component name="Soil" type="compartment" dimension="1" index-lists="Materials">
+			<id>Field&#46;Soil</id>
+			<sub-system>Field</sub-system>
+			<unit><![CDATA[Bq]]></unit>
+			<entry type="compartment">
+				<initial-condition><![CDATA[0.0]]></initial-condition>
+			</entry>
+			<entry type="compartment" index="Cs&#45;137">
+				<initial-condition><![CDATA[1000.0]]></initial-condition>
+			</entry>
+			<entry type="compartment" index="Sr&#45;90">
+				<initial-condition><![CDATA[400.0]]></initial-condition>
+			</entry>
+		</component>
+		<component name="Sink1" type="sink">
+			<id>Field&#46;Sink1</id>
+			<sub-system>Field</sub-system>
+		</component>
+		<component name="Area" type="lookup&#45;table" dimension="0">
+			<id>Field&#46;Area</id>
+			<sub-system>Field</sub-system>
+			<unit><![CDATA[m^2]]></unit>
+			<lookup-option><![CDATA[Interpolation-Use End Values]]></lookup-option>
+			<lookup-cyclic>false</lookup-cyclic>
+			<lookup-table-time-points><![CDATA[[0.0, 50.0, 100.0, -50.0]]]></lookup-table-time-points>
+			<entry type="lookup&#45;table">
+				<lookup-table-values><![CDATA[[100.0, 150.0, 200.0, 100.0]]]></lookup-table-values>
+			</entry>
+		</component>
+		<component name="Growth" type="lookup&#45;table" dimension="1" index-lists="Seasons">
+			<id>Field&#46;Growth</id>
+			<sub-system>Field</sub-system>
+			<lookup-option><![CDATA[Interpolation-Use End Values]]></lookup-option>
+			<lookup-cyclic>false</lookup-cyclic>
+			<lookup-table-time-points><![CDATA[[0.0, 100.0]]]></lookup-table-time-points>
+			<entry type="lookup&#45;table">
+				<lookup-table-values><![CDATA[[1.0, 1.0]]]></lookup-table-values>
+			</entry>
+			<entry type="lookup&#45;table" index="Summer">
+				<lookup-table-values><![CDATA[[2.0, 3.0]]]></lookup-table-values>
+			</entry>
+			<entry type="lookup&#45;table" index="Winter">
+				<lookup-table-values><![CDATA[[0.5, 0.25]]]></lookup-table-values>
+			</entry>
+		</component>
+		<component name="Dose" type="expression" dimension="1" index-lists="Materials">
+			<id>Dose</id>
+			<sub-system/>
+			<unit><![CDATA[Sv/year]]></unit>
+			<entry type="expression">
+				<equation><![CDATA[Field.Soil * dcf / Field.Area]]></equation>
+			</entry>
+		</component>
+		<connection name="Leach" type="transfer&#45;coefficient" source="Field&#46;Soil" target="Field&#46;Sink1" dimension="1" index-lists="Materials">
+			<id>Field&#46;Leach</id>
+			<sub-system>Field</sub-system>
+			<unit><![CDATA[year^-1]]></unit>
+			<entry type="expression">
+				<equation><![CDATA[runoff / (depth * (1.0 + kd * dens))]]></equation>
+			</entry>
+		</connection>
+	</block-model>
+	<parameter-model>
+		<parameter name="runoff" dimension="0">
+			<id>runoff</id>
+			<sub-system/>
+			<unit><![CDATA[m/year]]></unit>
+			<entry type="parameter">
+				<entry-unit><![CDATA[m/year]]></entry-unit>
+				<value><![CDATA[0.3]]></value>
+			</entry>
+		</parameter>
+		<parameter name="depth" dimension="0">
+			<id>Field&#46;depth</id>
+			<sub-system>Field</sub-system>
+			<unit><![CDATA[m]]></unit>
+			<entry type="parameter">
+				<value><![CDATA[0.25]]></value>
+			</entry>
+		</parameter>
+		<parameter name="dens" dimension="0">
+			<id>Field&#46;dens</id>
+			<sub-system>Field</sub-system>
+			<entry type="parameter">
+				<value><![CDATA[1500.0]]></value>
+			</entry>
+		</parameter>
+		<parameter name="kd" dimension="1" index-lists="Elements">
+			<id>kd</id>
+			<sub-system/>
+			<unit><![CDATA[m^3/kg]]></unit>
+			<entry type="parameter">
+				<entry-unit><![CDATA[m^3/kg]]></entry-unit>
+			</entry>
+			<entry type="parameter" index="Cs">
+				<entry-reference><![CDATA[made up]]></entry-reference>
+				<value><![CDATA[0.27]]></value>
+			</entry>
+			<entry type="parameter" index="Sr">
+				<value><![CDATA[0.014]]></value>
+			</entry>
+		</parameter>
+		<parameter name="dcf" dimension="1" index-lists="Materials">
+			<id>dcf</id>
+			<sub-system/>
+			<unit><![CDATA[Sv/Bq]]></unit>
+			<entry type="parameter">
+			</entry>
+			<entry type="parameter" index="Cs&#45;137">
+				<value><![CDATA[1.3E-8]]></value>
+			</entry>
+			<entry type="parameter" index="Sr&#45;90">
+				<value><![CDATA[2.8E-8]]></value>
+			</entry>
+		</parameter>
+	</parameter-model>
+	<simulation-settings>
+		<start-time>&#45;50&#46;0</start-time>
+		<end-time>100&#46;0</end-time>
+		<time-unit><![CDATA[year]]></time-unit>
+		<java-solver>java&#45;ode15s</java-solver>
+		<abs-error-tolerance>1&#46;0E&#45;12</abs-error-tolerance>
+		<rel-error-tolerance>1&#46;0E&#45;9</rel-error-tolerance>
+	</simulation-settings>
+</data-model>`;
+
+/**
+ * `ECOLEGO4_XML`'s model as Ecolego 6 writes it: every index with its `<id>`,
+ * a lookup table's time points in each of its entries, and the parameters as
+ * components of the block model.
+ */
+export function ecolego6Spelling(xml) {
+	let out = xml.replace(/<index name="([^"]*)" enabled="(true|false)"\/>/g,
+		'<index name="$1" enabled="$2"><id>$1</id></index>');
+	out = out.replace(/(<component name="[^"]*" type="lookup&#45;table"[^>]*>)([\s\S]*?)(<\/component>)/g,
+		(whole, open, body, close) => {
+			const times = body.match(/\s*<lookup-table-time-points>[\s\S]*?<\/lookup-table-time-points>/);
+			if (!times) return whole;
+			const inner = body.replace(times[0], '').replace(/(<entry type="lookup&#45;table"[^>]*>)/g,
+				`$1\n\t\t\t\t${times[0].trim()}`);
+			return open + inner + close;
+		});
+	const model = out.match(/\s*<parameter-model>([\s\S]*?)<\/parameter-model>/);
+	const parameters = model[1]
+		.replace(/<parameter name="([^"]*)"/g, '<component name="$1" type="parameter"')
+		.replace(/<\/parameter>/g, '</component>');
+	return out.replace(model[0], '').replace('\t</block-model>', `${parameters.replace(/^\n/, '')}\t</block-model>`);
+}
+
 // ---------------------------------------------------------------------------
 // An assessment's stored runs (../src/io/ecoruns.js)
 

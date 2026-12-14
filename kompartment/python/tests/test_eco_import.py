@@ -654,6 +654,11 @@ def run_js_cases() -> List[Case]:
         xml('material lists marked', material_lists(True)),
         xml('material lists unmarked', material_lists(False)),
         xml('material lists, radionuclides empty', material_lists(True, [])),
+        # Ecolego 4's layout -- indices known by their names, a table's times ahead of its
+        # entries, the parameters in a model of their own -- and the same model as Ecolego 6
+        # writes it
+        xml('Ecolego 4 layout', fx('ECOLEGO4_XML')),
+        xml('Ecolego 4 layout, as Ecolego 6 writes it', fx('ECOLEGO4_AS_6_XML')),
         # how the file says results should be saved
         xml('output solver', settings('<output-options>Produce no additional output</output-options>')),
         xml('output 0', settings('<output-options>0</output-options>')),
@@ -1258,6 +1263,43 @@ def made_up_cases() -> List[Case]:
         '-65536</property>', '-65536</property><property name="color" type="color">-256</property>'))))
     out.append(xml('colours on a transfer made in two, switched off', replace(
         fx('COLOUR_XML'), '<id>Near&#46;Out</id>', '<id>Near&#46;Out</id><enabled>false</enabled>')))
+
+    # Ecolego 4's layout at its corners. A table's entry with times of its own, and the entry
+    # after it, which takes those: Ecolego pairs values with the last times read in the block.
+    # Times after the entries, which pair with nothing; a table with none. An index with an
+    # <id> beside ones without, and one whose <id> is empty. A <parameter> in the block model,
+    # one with a type of its own, the parameter model ahead of the block model, and no block
+    # model at all.
+    e4 = fx('ECOLEGO4_XML')
+    summer = '<entry type="lookup&#45;table" index="Summer">'
+    growth_times = '<lookup-table-time-points><![CDATA[[0.0, 100.0]]]></lookup-table-time-points>'
+    area_times = '<lookup-table-time-points><![CDATA[[0.0, 50.0, 100.0, -50.0]]]></lookup-table-time-points>'
+    out.append(xml('Ecolego 4, an entry with times of its own', replace(
+        e4, summer, summer + '<lookup-table-time-points><![CDATA[[10.0, 90.0]]]></lookup-table-time-points>')))
+    out.append(xml('Ecolego 4, an entry with times of its own and one value short', replace(
+        e4, summer, summer + '<lookup-table-time-points><![CDATA[[10.0, 50.0, 90.0]]]></lookup-table-time-points>')))
+    out.append(xml('Ecolego 4, times after the entries', replace(replace(
+        e4, growth_times, ''), '</entry>\n\t\t</component>\n\t\t<component name="Dose"',
+        '</entry>\n\t\t\t' + growth_times + '\n\t\t</component>\n\t\t<component name="Dose"')))
+    out.append(xml('Ecolego 4, a table with no times', replace(e4, area_times, '')))
+    out.append(xml('Ecolego 4, a table whose times are empty', replace(
+        e4, area_times, '<lookup-table-time-points><![CDATA[[]]]></lookup-table-time-points>')))
+    out.append(xml('Ecolego 4, an index with an id beside ones without', replace(
+        e4, '<index name="Summer" enabled="true"/>', '<index name="Summer" enabled="true"><id>Summer</id></index>')))
+    out.append(xml('Ecolego 4, an index whose id is empty', replace(
+        e4, '<index name="Cs" enabled="true"/>', '<index name="Cs" enabled="true"><id> </id></index>')))
+    runoff = e4[e4.index('\t\t<parameter name="runoff"'):e4.index('\t\t<parameter name="depth"')]
+    out.append(xml('Ecolego 4, a parameter element in the block model', replace(replace(
+        e4, runoff, ''), '\t</block-model>', runoff + '\t</block-model>')))
+    out.append(xml('Ecolego 4, a parameter element with a type of its own', replace(
+        e4, '<parameter name="dens" dimension="0">', '<parameter name="dens" type="expression" dimension="0">')))
+    parameters = e4[e4.index('\t<parameter-model>'):e4.index('\t<simulation-settings>')]
+    out.append(xml('Ecolego 4, the parameter model first', replace(replace(
+        e4, parameters, ''), '\t<block-model>', parameters + '\t<block-model>')))
+    out.append(xml('Ecolego 4, no block model', replace(
+        e4, e4[e4.index('\t<block-model>'):e4.index('\t<parameter-model>')], '')))
+    out.append(xml('Ecolego 4, nothing in a parameter model and no block model', replace(
+        e4, e4[e4.index('\t<block-model>'):e4.index('\t<simulation-settings>')], '\t<parameter-model>\n\t</parameter-model>\n')))
     return out
 
 

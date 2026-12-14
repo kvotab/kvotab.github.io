@@ -299,7 +299,7 @@ def fuzz_xml_cases(T: Any, count: int, seed: int = 1) -> List[Any]:
     import re
     rnd = random.Random(seed)
     bases = [T.fx('MODEL_XML'), T.fx('REAL_SHAPES_XML'), T.fx('TRANSPORT_XML'), T.fx('GENERAL_VARIABLE_XML'),
-             T.ENDPOINTS_XML, T.interface(), T.REACHES_XML] + [T.random_model(s) for s in range(6)]
+             T.ENDPOINTS_XML, T.interface(), T.REACHES_XML, T.fx('ECOLEGO4_XML')] + [T.random_model(s) for s in range(6)]
     out = []
     for k in range(count):
         text = rnd.choice(bases)

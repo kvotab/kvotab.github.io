@@ -63,7 +63,7 @@ import { importModelXML, importEcoFile, ImportError } from '../src/io/eco.js';
 import {
 	makeZip, MODEL_XML, VIEWS_XML, REAL_SHAPES_XML, SHEET_XML, toUtf16BE, TRANSPORT_XML,
 	GENERAL_VARIABLE_XML, STORED_MODEL_XML, STORED, storedRunFiles, TRANSFER_EVENT_XML, COLOUR_XML,
-	GROUP_XML, SYSTEM_COLOUR_XML,
+	GROUP_XML, SYSTEM_COLOUR_XML, ECOLEGO4_XML, ecolego6Spelling,
 } from './eco-fixture.js';
 import { expandTransports } from '../src/sim/transport.js';
 import {
@@ -17723,6 +17723,69 @@ test('an imported sub-system keeps the colour it was given in Ecolego, in its la
 	assert(r.t.length > 2 && JSON.stringify(Array.from(r.y ?? [])) === JSON.stringify(Array.from(plain.y ?? []))
 		&& r.outputs().every((o, i) => JSON.stringify(Array.from(r.series(o))) === JSON.stringify(Array.from(plain.series(plain.outputs()[i])))),
 	'a colour moved a number');
+});
+
+test('an Ecolego 4 file comes in as the model Ecolego 6 would have saved: indices by their names, a table\'s times ahead of its entries, the parameters apart', async () => {
+	// Ecolego 4 wrote an index with a name and no <id>, and named it by that
+	// in entries and mapping pairs; a lookup table's time points once, ahead
+	// of its entries; and the parameters as the <parameter> elements of a
+	// <parameter-model> after the block model. Ecolego reads each as it reads
+	// what Ecolego 6 writes in its place, and so does this tool.
+	const { project, report } = importModelXML(ECOLEGO4_XML);
+	const six = importModelXML(ecolego6Spelling(ECOLEGO4_XML));
+	assert(!ecolego6Spelling(ECOLEGO4_XML).includes('<parameter-model>'), 'the spelling still has a parameter model');
+	assert(JSON.stringify(project) === JSON.stringify(six.project), 'not the model Ecolego 6 would have saved');
+	assert(JSON.stringify(report.warnings) === JSON.stringify(six.report.warnings), JSON.stringify(report.warnings));
+	// Nothing was dropped on the way.
+	assert(!/dropped|time point/.test(JSON.stringify(report.warnings)), JSON.stringify(report.warnings));
+	// Every parameter, with its entries keyed by the indices' names.
+	const byName = Object.fromEntries(project.parameters.map((p) => [ed.qualifiedName(p), p]));
+	assert(JSON.stringify(Object.keys(byName).sort()) === JSON.stringify(['Field.dens', 'Field.depth', 'dcf', 'kd', 'runoff']),
+		JSON.stringify(Object.keys(byName)));
+	assert(byName.kd.entries.map((e) => `${e.index.Elements}=${e.value}`).join() === 'Cs=0.27,Sr=0.014', JSON.stringify(byName.kd));
+	assert(byName.dcf.entries.map((e) => `${e.index.Materials}=${e.value}`).join() === 'Cs-137=1.3e-8,Sr-90=2.8e-8', JSON.stringify(byName.dcf));
+	// A compartment's entries too, and the mapping from elements to nuclides.
+	const soil = project.compartments.find((c) => c.name === 'Soil');
+	assert(soil.entries.map((e) => `${e.index.Materials}=${e.initial}`).join() === 'Cs-137=1000.0,Sr-90=400.0', JSON.stringify(soil));
+	const elements = project.index_lists.find((l) => l.name === 'Elements');
+	assert(JSON.stringify(elements.mapping) === JSON.stringify({ to: 'Materials', pairs: [{ from: 'Cs', to: 'Cs-137' }, { from: 'Sr', to: 'Sr-90' }] }),
+		JSON.stringify(elements));
+	// The table's times, with each entry's values.
+	const growth = project.lookups.find((l) => l.name === 'Growth');
+	assert(JSON.stringify(growth.points) === '[[0,1],[100,1]]'
+		&& JSON.stringify(growth.entries.map((e) => [e.index.Seasons, e.points])) === '[["Summer",[[0,2],[100,3]]],["Winter",[[0,0.5],[100,0.25]]]]',
+	JSON.stringify(growth));
+	// An entry with times of its own: Ecolego pairs values with the last
+	// times it read in the block, so the entry after it takes them too.
+	const own = importModelXML(ECOLEGO4_XML.replace('<entry type="lookup&#45;table" index="Summer">',
+		'<entry type="lookup&#45;table" index="Summer"><lookup-table-time-points><![CDATA[[10.0, 90.0]]]></lookup-table-time-points>'))
+		.project.lookups.find((l) => l.name === 'Growth');
+	assert(JSON.stringify(own.points) === '[[0,1],[100,1]]'
+		&& JSON.stringify(own.entries.map((e) => e.points)) === '[[[10,2],[90,3]],[[10,0.5],[90,0.25]]]', JSON.stringify(own));
+	// A table with no times at all has nothing to pair its values with, and says so.
+	const none = importModelXML(ECOLEGO4_XML.replace(
+		'<lookup-table-time-points><![CDATA[[0.0, 50.0, 100.0, -50.0]]]></lookup-table-time-points>', ''));
+	assert(none.report.warnings.some((w) => w.includes("'Area' has 0 time point(s) but 4 value(s)")), JSON.stringify(none.report.warnings));
+	// And the model runs as it reads: the leaching rate by element, the
+	// decay by nuclide, the dose over the area at the time.
+	const fx = await import('./eco-export-fixture.js');
+	const r = run(fx.openedModel(project));
+	assert(project.simulation.rtol === 1e-9 && project.simulation.abstol === 1e-12, JSON.stringify(project.simulation));
+	const at = (label) => {
+		const o = r.outputs().find((x) => x.label === label);
+		assert(o, `no output ${label}`);
+		const ys = r.series(o);
+		return ys[ys.length - 1];
+	};
+	assert(r.t[0] === -50 && r.t[r.t.length - 1] === 100, `${r.t[0]} to ${r.t[r.t.length - 1]}`);
+	for (const [nuclide, start, years, kd, dcf] of [['Cs-137', 1000, 30.08, 0.27, 1.3e-8], ['Sr-90', 400, 28.79, 0.014, 2.8e-8]]) {
+		const rate = Math.LN2 / years + 0.3 / (0.25 * (1 + kd * 1500));
+		const held = start * Math.exp(-rate * 150);
+		const got = at(`Field.Soil [${nuclide}]`);
+		assert(Math.abs(got / held - 1) < 1e-5, `${nuclide}: ${got} held, ${held} worked out`);
+		const dose = at(`Dose [${nuclide}]`);
+		assert(Math.abs(dose / (got * dcf / 200) - 1) < 1e-12, `${nuclide}: a dose of ${dose}`);
+	}
 });
 
 test('an assessment’s stored runs come in beside the model, as each Ecolego wrote them', async () => {

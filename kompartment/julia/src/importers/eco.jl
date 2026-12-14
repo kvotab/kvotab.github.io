@@ -1783,7 +1783,11 @@ function _eco_read_index_lists(data_model::EcoXMLNode, project::JDict, names::_E
         for idx_el in _eco_children(list_el, "index")
             idx_name = _eco_key_name(_eco_attr(idx_el, "name"), "index of '$original_name'", report)
             _eco_truthy(idx_name) || continue
+            # Ecolego never reads an index's <id>: an index's id is its name
+            # (DefaultDataObject.computeId), and entries and mapping pairs name
+            # it so. Ecolego 4 wrote no <id>.
             idx_id = _eco_child_text(idx_el, "id")
+            idx_id === nothing && (idx_id = _eco_attr(idx_el, "name"))
             enabled_attr = _eco_attr(idx_el, "enabled")
             enabled = enabled_attr === nothing ? true : _eco_py_lower(enabled_attr) == "true"
             push!(indices, JDict("name" => idx_name, "enabled" => enabled))
@@ -1970,8 +1974,13 @@ end
 # qualified name) and the general variables. `readBlocks`.
 function _eco_read_blocks(data_model::EcoXMLNode, project::JDict, names::_EcoNameMapper, index_ids,
                           report::EcoImportReport, hierarchy)
-    model = _eco_child(data_model, "block-model")
-    if model === nothing
+    # Ecolego 4 kept a model's parameters apart from its other blocks, as the
+    # <parameter> elements of a <parameter-model>. Ecolego reads that with the
+    # block model's own reader, and takes a <parameter> element for a parameter
+    # wherever it is (DataModelXMLFilter, BlockXMLHandler), so both models are
+    # read here, in the file's order.
+    models = EcoXMLNode[c for c in data_model.children if c.name == "block-model" || c.name == "parameter-model"]
+    if isempty(models)
         _eco_warn!(report, "The file has no <block-model>; nothing to import.")
         return (OrderedDict{String,String}(),
                 (links=Any[], operations=Dict{String,String}(), exposed=OrderedDict{String,Nothing}(),
@@ -1979,7 +1988,17 @@ function _eco_read_blocks(data_model::EcoXMLNode, project::JDict, names::_EcoNam
                 OrderedDict{String,String}(), Any[])
     end
 
-    elements = vcat(_eco_children(model, "component"), _eco_children(model, "connection"))
+    elements = EcoXMLNode[]
+    for model in models, el in model.children
+        if el.name == "component"
+            push!(elements, el)
+        elseif el.name == "parameter"
+            push!(elements, _eco_as_parameter_component(el))
+        end
+    end
+    for model in models
+        append!(elements, _eco_children(model, "connection"))
+    end
 
     links = Any[]
     operations = Dict{String,String}()
@@ -2558,7 +2577,18 @@ end
 function _eco_read_entries(el::EcoXMLNode, dim_lists::Vector{_EcoList}, report::EcoImportReport, block_label)
     out = JDict[]
     transfer = _eco_attr(el, "type") in ("transfer", "transfer-coefficient")
+    # The time points a lookup table's values go with: the last
+    # <lookup-table-time-points> read in the block, which is what Ecolego pairs
+    # each entry's values with (BlockXMLHandler). Ecolego 4 and 5 wrote a
+    # table's times once, ahead of its entries; Ecolego 6 writes them into
+    # every entry.
+    times = nothing
     for entry_el in el.children
+        if entry_el.name == "lookup-table-time-points"
+            text = _eco_trimmed_text(entry_el)
+            times = text == "" ? nothing : text
+            continue
+        end
         entry_el.name == "entry" || continue
         index = JDict()
         ids = [s for s in (_eco_js_trim(p) for p in split(_eco_attr(entry_el, "index", ""), ',')) if !isempty(s)]
@@ -2635,7 +2665,9 @@ function _eco_read_entries(el::EcoXMLNode, dim_lists::Vector{_EcoList}, report::
             direction = _eco_direction_from_eco(_eco_child_text(entry_el, "direction"))
             _eco_truthy(direction) && (rec["direction"] = direction)
         elseif type_ == "lookup-table"
-            xs = _eco_number_list(_eco_child_text(entry_el, "lookup-table-time-points"))
+            _eco_child(entry_el, "lookup-table-time-points") === nothing ||
+                (times = _eco_child_text(entry_el, "lookup-table-time-points"))
+            xs = _eco_number_list(times)
             ys = _eco_number_list(_eco_child_text(entry_el, "lookup-table-values"))
             # Walked to the shorter of the two, so a truncated file loses the
             # tail rather than the whole table.
@@ -2664,6 +2696,20 @@ function _eco_read_entries(el::EcoXMLNode, dim_lists::Vector{_EcoList}, report::
 end
 
 # An aggregate's targets, as the format joins them: `a+b`.
+# A <parameter> element, as the <component type="parameter"> it stands for:
+# Ecolego 4's parameter model wrote its parameters that way, with the
+# attributes and contents a parameter component has. `asParameterComponent`.
+function _eco_as_parameter_component(el::EcoXMLNode)
+    attrs = copy(el.attrs)
+    at = findfirst(p -> p.first == "type", attrs)
+    if at === nothing
+        push!(attrs, "type" => "parameter")
+    else
+        attrs[at] = "type" => "parameter"
+    end
+    return EcoXMLNode("component", attrs, el.children, el.doc, el.tfirst, el.tlast, el.self_closing)
+end
+
 _eco_split_targets(text) = Any[t for t in (_eco_js_trim(p) for p in split(text === nothing ? "" : _eco_js_string(text), '+'))
                                if !isempty(t)]
 

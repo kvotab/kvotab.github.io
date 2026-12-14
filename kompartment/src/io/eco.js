@@ -1769,7 +1769,12 @@ function readIndexLists(dataModel, project, names, report, materials) {
 		for (const idxEl of children(listEl, 'index')) {
 			const idxName = keyName(idxEl.attrs.name, `index of '${originalName}'`, report);
 			if (!idxName) continue;
-			const idxId = childText(idxEl, 'id');
+			// Ecolego never reads an index's `<id>`: an index's id is its name
+			// (DefaultDataObject.computeId), and entries and mapping pairs
+			// name it so. Ecolego 4 wrote no `<id>`, and without one an
+			// index here could be named by nothing, and every entry keyed by
+			// it was dropped.
+			const idxId = childText(idxEl, 'id') ?? idxEl.attrs.name;
 			const enabled = idxEl.attrs.enabled == null
 				? true
 				: idxEl.attrs.enabled.toLowerCase() === 'true';
@@ -1971,8 +1976,15 @@ function readDecayChains(dataModel, project, report) {
 }
 
 function readBlocks(dataModel, project, names, indexIds, report, hierarchy = null) {
-	const model = child(dataModel, 'block-model');
-	if (!model) {
+	// Ecolego 4 kept a model's parameters apart from its other blocks, as the
+	// `<parameter>` elements of a `<parameter-model>`. Ecolego reads that with
+	// the block model's own reader, and takes a `<parameter>` element for a
+	// parameter wherever it is (DataModelXMLFilter, BlockXMLHandler), so both
+	// models are read here, in the file's order. Left out, every parameter of
+	// such a file was lost: 931 in one assessment model, without a word.
+	const models = dataModel.children
+		.filter((c) => c.name === 'block-model' || c.name === 'parameter-model');
+	if (!models.length) {
 		report.warn('The file has no <block-model>; nothing to import.');
 		return {
 			blockNameById: new Map(),
@@ -1983,7 +1995,14 @@ function readBlocks(dataModel, project, names, indexIds, report, hierarchy = nul
 		};
 	}
 
-	const elements = [...children(model, 'component'), ...children(model, 'connection')];
+	const elements = [];
+	for (const model of models) {
+		for (const el of model.children) {
+			if (el.name === 'component') elements.push(el);
+			else if (el.name === 'parameter') elements.push(asParameterComponent(el));
+		}
+	}
+	for (const model of models) elements.push(...children(model, 'connection'));
 
 	// What the sub-system interfaces say, gathered as they are read and applied
 	// once every block exists. See INTERFACE and `connectInterfaces`.
@@ -2638,7 +2657,22 @@ function readEntries(el, dimLists, report, blockLabel) {
 	// the whole near field of one base-case model among them -- and the model
 	// ran, and released nothing.
 	const transfer = el.attrs.type === 'transfer' || el.attrs.type === 'transfer-coefficient';
-	for (const entryEl of children(el, 'entry')) {
+	// The time points a lookup table's values go with. Ecolego keeps the last
+	// `<lookup-table-time-points>` it has read in a block and pairs each
+	// entry's values with those (BlockXMLHandler), so an entry with no times
+	// of its own takes the ones read before it. Ecolego 4 and 5 wrote a
+	// table's times once, ahead of its entries; Ecolego 6 writes them into
+	// every entry. Read from the entries alone, the tables of 23 of the files
+	// here came in with no points at all.
+	let times = null;
+	for (const node of el.children) {
+		if (node.name === 'lookup-table-time-points') {
+			const text = node.text.trim();
+			times = text === '' ? null : text;
+			continue;
+		}
+		if (node.name !== 'entry') continue;
+		const entryEl = node;
 		// Prototype-free: keyed by list name, which comes out of the file.
 		const index = Object.create(null);
 		const ids = (entryEl.attrs.index ?? '')
@@ -2731,7 +2765,10 @@ function readEntries(el, dimLists, report, blockLabel) {
 			const dir = directionFromEco(childText(entryEl, 'direction'));
 			if (dir) rec.direction = dir;
 		} else if (type === 'lookup-table') {
-			const xs = numberList(childText(entryEl, 'lookup-table-time-points'));
+			if (child(entryEl, 'lookup-table-time-points')) {
+				times = childText(entryEl, 'lookup-table-time-points');
+			}
+			const xs = numberList(times);
 			const ys = numberList(childText(entryEl, 'lookup-table-values'));
 			// LookupTableEntry.setValues walks the shorter of the two, so a
 			// truncated file loses the tail rather than the whole table.
@@ -2763,6 +2800,15 @@ function readEntries(el, dimLists, report, blockLabel) {
 		out.push(rec);
 	}
 	return out;
+}
+
+/**
+ * A `<parameter>` element, as the `<component type="parameter">` it stands
+ * for: Ecolego 4's parameter model wrote its parameters that way, with the
+ * attributes and contents a parameter component has.
+ */
+function asParameterComponent(el) {
+	return { ...el, name: 'component', attrs: { ...el.attrs, type: 'parameter' } };
 }
 
 /** An aggregate's targets, as the format joins them. */

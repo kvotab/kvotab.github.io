@@ -1644,7 +1644,12 @@ def _read_index_lists(data_model: Node, project: Dict[str, Any], names: _NameMap
             idx_name = _key_name(idx_el.attrs.get('name'), f"index of '{original_name}'", report)
             if not idx_name:
                 continue
+            # Ecolego never reads an index's ``<id>``: an index's id is its name
+            # (DefaultDataObject.computeId), and entries and mapping pairs name
+            # it so. Ecolego 4 wrote no ``<id>``.
             idx_id = child_text(idx_el, 'id')
+            if idx_id is None:
+                idx_id = idx_el.attrs.get('name')
             enabled_attr = idx_el.attrs.get('enabled')
             enabled = True if enabled_attr is None else enabled_attr.lower() == 'true'
             indices.append({'name': idx_name, 'enabled': enabled})
@@ -1829,12 +1834,25 @@ def _read_blocks(data_model: Node, project: Dict[str, Any], names: _NameMapper, 
     in two, by qualified name (see the transfers below), and the general
     variables for :func:`_settle_general_variables`.
     """
-    model = child(data_model, 'block-model')
-    if model is None:
+    # Ecolego 4 kept a model's parameters apart from its other blocks, as the
+    # ``<parameter>`` elements of a ``<parameter-model>``. Ecolego reads that
+    # with the block model's own reader, and takes a ``<parameter>`` element
+    # for a parameter wherever it is (DataModelXMLFilter, BlockXMLHandler), so
+    # both models are read here, in the file's order.
+    models = [c for c in data_model.children if c.name in ('block-model', 'parameter-model')]
+    if not models:
         report.warn('The file has no <block-model>; nothing to import.')
         return {}, {'links': [], 'operations': {}, 'exposed': {}, 'id_by_guid': {}}, {}, []
 
-    elements = children(model, 'component') + children(model, 'connection')
+    elements: List[Node] = []
+    for model in models:
+        for el in model.children:
+            if el.name == 'component':
+                elements.append(el)
+            elif el.name == 'parameter':
+                elements.append(_as_parameter_component(el))
+    for model in models:
+        elements.extend(children(model, 'connection'))
 
     # What the sub-system interfaces say, applied once every block exists.
     wiring: Dict[str, Any] = {'links': [], 'operations': {}, 'exposed': {}, 'id_by_guid': None}
@@ -2404,7 +2422,20 @@ def _read_entries(el: Node, dim_lists: List[Dict[str, Any]], report: ImportRepor
     ``src/io/eco.js``."""
     out: List[Dict[str, Any]] = []
     transfer = el.attrs.get('type') in ('transfer', 'transfer-coefficient')
-    for entry_el in children(el, 'entry'):
+    # The time points a lookup table's values go with: the last
+    # ``<lookup-table-time-points>`` read in the block, which is what Ecolego
+    # pairs each entry's values with (BlockXMLHandler). Ecolego 4 and 5 wrote
+    # a table's times once, ahead of its entries; Ecolego 6 writes them into
+    # every entry.
+    times: Optional[str] = None
+    for node in el.children:
+        if node.name == 'lookup-table-time-points':
+            text = js_trim(node.text)
+            times = None if text == '' else text
+            continue
+        if node.name != 'entry':
+            continue
+        entry_el = node
         index: Dict[str, str] = {}
         ids = [s for s in (js_trim(p) for p in entry_el.attrs.get('index', '').split(',')) if s]
 
@@ -2478,7 +2509,9 @@ def _read_entries(el: Node, dim_lists: List[Dict[str, Any]], report: ImportRepor
             if direction:
                 rec['direction'] = direction
         elif type_ == 'lookup-table':
-            xs = _number_list(child_text(entry_el, 'lookup-table-time-points'))
+            if child(entry_el, 'lookup-table-time-points') is not None:
+                times = child_text(entry_el, 'lookup-table-time-points')
+            xs = _number_list(times)
             ys = _number_list(child_text(entry_el, 'lookup-table-values'))
             # Walked to the shorter of the two, so a truncated file loses the
             # tail rather than the whole table.
@@ -2503,6 +2536,19 @@ def _read_entries(el: Node, dim_lists: List[Dict[str, Any]], report: ImportRepor
             continue
         out.append(rec)
     return out
+
+
+def _as_parameter_component(el: Node) -> Node:
+    """A ``<parameter>`` element, as the ``<component type="parameter">`` it
+    stands for: Ecolego 4's parameter model wrote its parameters that way, with
+    the attributes and contents a parameter component has.
+    ``asParameterComponent`` in ``src/io/eco.js``."""
+    view = Node('component')
+    view.attrs = {**el.attrs, 'type': 'parameter'}
+    view.children = el.children
+    view.text = el.text
+    view.self_closing = el.self_closing
+    return view
 
 
 def _split_targets(text: Any) -> List[str]:

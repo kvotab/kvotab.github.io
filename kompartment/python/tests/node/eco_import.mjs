@@ -66,6 +66,8 @@ async function answer(req) {
 				COLOUR_XML: fixture.COLOUR_XML,
 				GROUP_XML: fixture.GROUP_XML,
 				SYSTEM_COLOUR_XML: fixture.SYSTEM_COLOUR_XML,
+				ECOLEGO4_XML: fixture.ECOLEGO4_XML,
+				ECOLEGO4_AS_6_XML: fixture.ecolego6Spelling(fixture.ECOLEGO4_XML),
 			};
 		case 'xml':
 			return imported(() => eco.importModelXML(req.text, meta(req)));

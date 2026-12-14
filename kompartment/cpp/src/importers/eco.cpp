@@ -789,6 +789,9 @@ public:
 
 private:
     std::deque<EcoList> lists_;
+    // The <parameter> elements of an Ecolego 4 parameter model, as components (see
+    // as_parameter_component): kept here, as the elements read point at them.
+    std::deque<XmlNode> parameter_views_;
     std::unordered_set<const JObject*> markers_;
     // What read_blocks hands on.
     OrderedMap<std::string> block_name_by_id_;
@@ -1032,7 +1035,11 @@ private:
             for (const XmlNode* idx_el : children(list_el, "index")) {
                 const OptStr idx_name = key_name(attr(*idx_el, "name"), "index of '" + original_name + "'");
                 if (!truthy(idx_name)) continue;
-                const OptStr idx_id = child_text(idx_el, "id");
+                // Ecolego never reads an index's <id>: an index's id is its name
+                // (DefaultDataObject.computeId), and entries and mapping pairs name it so.
+                // Ecolego 4 wrote no <id>.
+                OptStr idx_id = child_text(idx_el, "id");
+                if (!idx_id) idx_id = attr(*idx_el, "name");
                 const OptStr enabled_attr = attr(*idx_el, "enabled");
                 const bool enabled = !enabled_attr ? true : py_lower(*enabled_attr) == "true";
                 indices.push(Json::object({{"name", Json(*idx_name)}, {"enabled", Json(enabled)}}));
@@ -1408,7 +1415,17 @@ private:
         std::vector<Json> out;
         const OptStr el_type = attr(*el, "type");
         const bool transfer = el_type && (*el_type == "transfer" || *el_type == "transfer-coefficient");
+        // The time points a lookup table's values go with: the last <lookup-table-time-points>
+        // read in the block, which is what Ecolego pairs each entry's values with
+        // (BlockXMLHandler). Ecolego 4 and 5 wrote a table's times once, ahead of its entries;
+        // Ecolego 6 writes them into every entry.
+        OptStr times;
         for (const XmlNode* entry_el : el->children) {
+            if (*entry_el->name == "lookup-table-time-points") {
+                std::string text = trimmed_text(*entry_el);
+                times = text.empty() ? OptStr() : OptStr(std::move(text));
+                continue;
+            }
             if (*entry_el->name != "entry") continue;
             Json index = Json::object();
             std::vector<std::string> ids;
@@ -1498,7 +1515,8 @@ private:
                 Json direction = value_of(direction_from_eco(child_text(entry_el, "direction")));
                 if (truthy(direction)) rec.set("direction", direction);
             } else if (t == "lookup-table") {
-                const std::vector<double> xs = number_list(child_text(entry_el, "lookup-table-time-points"));
+                if (child(entry_el, "lookup-table-time-points")) times = child_text(entry_el, "lookup-table-time-points");
+                const std::vector<double> xs = number_list(times);
                 const std::vector<double> ys = number_list(child_text(entry_el, "lookup-table-values"));
                 // Walked to the shorter of the two, so a truncated file loses the tail rather
                 // than the whole table.
@@ -1569,14 +1587,45 @@ private:
 
     // <block-model>: every component and connection, as blocks of this tool's kinds or as entries
     // in the report.
+    // A <parameter> element, as the <component type="parameter"> it stands for: Ecolego 4's
+    // parameter model wrote its parameters that way, with the attributes and contents a parameter
+    // component has. `asParameterComponent`.
+    const XmlNode* as_parameter_component(const XmlNode* el) {
+        static const std::string component = "component";
+        XmlNode& view = parameter_views_.emplace_back(*el);
+        view.name = &component;
+        bool typed = false;
+        for (auto& a : view.attrs) {
+            if (a.first == "type") {
+                a.second = "parameter";
+                typed = true;
+            }
+        }
+        if (!typed) view.attrs.emplace_back("type", "parameter");
+        return &view;
+    }
+
     void read_blocks(const XmlNode* data_model, const IndexIds& index_ids, Hierarchy& hierarchy) {
-        const XmlNode* model = child(data_model, "block-model");
-        if (!model) {
+        // Ecolego 4 kept a model's parameters apart from its other blocks, as the <parameter>
+        // elements of a <parameter-model>. Ecolego reads that with the block model's own reader,
+        // and takes a <parameter> element for a parameter wherever it is (DataModelXMLFilter,
+        // BlockXMLHandler), so both models are read here, in the file's order.
+        std::vector<const XmlNode*> models;
+        for (const XmlNode* c : data_model->children)
+            if (*c->name == "block-model" || *c->name == "parameter-model") models.push_back(c);
+        if (models.empty()) {
             warn("The file has no <block-model>; nothing to import.");
             return;
         }
-        std::vector<const XmlNode*> elements = children(model, "component");
-        for (const XmlNode* c : children(model, "connection")) elements.push_back(c);
+        std::vector<const XmlNode*> elements;
+        for (const XmlNode* model : models) {
+            for (const XmlNode* el : model->children) {
+                if (*el->name == "component") elements.push_back(el);
+                else if (*el->name == "parameter") elements.push_back(as_parameter_component(el));
+            }
+        }
+        for (const XmlNode* model : models)
+            for (const XmlNode* c : children(model, "connection")) elements.push_back(c);
 
         std::unordered_set<std::string> declared(hierarchy.systems.begin(), hierarchy.systems.end());
 
