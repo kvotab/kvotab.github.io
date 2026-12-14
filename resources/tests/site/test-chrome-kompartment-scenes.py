@@ -745,6 +745,20 @@ async def main():
                         says[said.split(':')[0]] = said
                     else:
                         bare.append([fx, fy])
+            # A shape narrower than the grid's step can fall between its columns -- the well is 50 m across a section
+            # 800 m wide, some 20 px on a picture whose columns are 30 px apart -- and is looked for again, between them.
+            missing = [n for n in SHAPES if n not in spots]
+            if missing:
+                for i in range(1, 90):
+                    if i % 3 == 0:
+                        continue    # a column gone over already
+                    for j in range(1, 20):
+                        fx, fy = i / 90, j / 20
+                        await mouse('mouseMoved', x + fx * w, y + fy * h)
+                        said = await ev(VIEW + ".querySelector('.scene-readout').textContent")
+                        if ' → ' not in said and said.split(':')[0] in missing:
+                            spots.setdefault(said.split(':')[0], []).append([fx, fy])
+                            says[said.split(':')[0]] = said
             await mouse('mouseMoved', x + w / 2, y + h + 60)
             check(sorted(spots) == SHAPES, 'under the pointer the picture has %s' % sorted(spots))
             check(sorted(spots) == SHAPES and near(amount(says['Repository']), start['Tc-99']) and says['Repository'].endswith(' Bq')
@@ -863,17 +877,28 @@ async def main():
             def fills_of(colours):
                 return {n: most([c for c, o in zip(colours, owner) if o == n]) for n in SHAPES}
 
+            def fills_both(screen, saved):
+                """Each shape's fill on the screen and in a picture saved of it, read at the same places: those where both
+                are flat round them. Drawn twice the size, a place on an edge, a name or an arrow in one can be a
+                pixel off it in the other, and a shape of two places is then filled by whichever comes first."""
+                both = [(s, g, o) for s, g, o in zip(screen, saved, owner) if s is not None and g is not None]
+                return ({n: most([s for s, _, o in both if o == n]) for n in SHAPES},
+                        {n: most([g for _, g, o in both if o == n]) for n in SHAPES})
+
             await mouse('mouseMoved', x + w / 2, y + h + 60)
             # On the logarithmic scale, where what has reached the rock and the soil has a colour of its own.
             await choose("%s.querySelector('.holdings-scale')" % VIEW, 'log6')
             shown = {}
+            seen_at = {}    # what each place is, where the picture is flat round it
             await ev("%s.querySelector('.holdings-time').focus()" % VIEW)
             for k, name in ((points - 1, 'End'), (0, 'Home')):
                 await key(name)
-                shown[k] = fills_of(await pixels(VIEW, places))
+                seen_at[k] = await pixels(VIEW, places)
+                shown[k] = fills_of(seen_at[k])
             for _ in range(mid):
                 await key('ArrowRight', pause=0.02)
-            shown[mid] = fills_of(await pixels(VIEW, places))
+            seen_at[mid] = await pixels(VIEW, places)
+            shown[mid] = fills_of(seen_at[mid])
             before = await strip(VIEW)
             await ev("""(() => { window.__blob = null; window.__name = null; window.__said = [];
               const r = %s.querySelector('.scene-readout');
@@ -895,7 +920,11 @@ async def main():
                   % (moving['name'], moving['type'], moving['frames'], moving['size'], sorted(set(moving['ms'])), len(played), points, round(w), round(h)))
             def off(a, b):
                 return max(abs(u - v) for u, v in zip(a, b)) if a and b else 255
-            apart = {k: {n: off(fills_of(moving['at'][frame[k]])[n], shown[k][n]) for n in SHAPES} for k in shown if frame[k] in moving['at']}
+            apart = {}
+            for k in shown:
+                if frame[k] in moving['at']:
+                    on_screen, in_picture = fills_both(seen_at[k], moving['at'][frame[k]])
+                    apart[k] = {n: off(in_picture[n], on_screen[n]) for n in SHAPES}
             check(len(apart) == 3 and all(v <= 6 for d in apart.values() for v in d.values()) and shown[0] != shown[mid] != shown[points - 1] != shown[0],
                   'the pictures of the first time, of the fifty-first played and of the last are off what the screen shows at those times by %s of 255;'
                   ' the screen has %s' % (apart, shown))

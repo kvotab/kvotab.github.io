@@ -930,9 +930,11 @@ test('the 3D picture of a part: turned by hand, the wheel the page’s until it 
 	// It is reached by the keys and says what it is; a flat picture is a picture and no more.
 	assert(/if \(spatial\) this\.canvas\.tabIndex = 0;\n\t\telse this\.canvas\.removeAttribute\('tabindex'\);/.test(view)
 		&& /this\.canvas\.setAttribute\('role', spatial \? 'application' : 'img'\);/.test(view));
-	// Put back by a button of its own, which is not the Save button's class.
+	// Put back by a button of its own, which is not the Save button's class: under a picture in three dimensions,
+	// and under a flat one once its cut has been moved.
 	assert(/this\.back = el\('button', \{ type: 'button', className: 'ghost scene-home', hidden: true \}, 'Reset view'\);/.test(view)
-		&& /this\.back\.hidden = !spatial;/.test(view) && /\.scene-home\[hidden\], \.scene-shapes\[hidden\] \{ display: none; \}/.test(css));
+		&& /this\.back\.hidden = !spatial && this\.state\.cut === undefined;/.test(view)
+		&& /\.scene-home\[hidden\], \.scene-shapes\[hidden\] \{ display: none; \}/.test(css));
 	// And beside it the button of the shapes, likewise only in three dimensions.
 	assert(/this\.shapesButton\.hidden = !spatial;/.test(view) && /\.scene-save, \.scene-home, \.scene-shapes \{/.test(css));
 	// Saved as it is drawn: no SVG of it, and no file of the sentence that says it cannot be drawn.
@@ -1093,6 +1095,10 @@ test('a Scene part in three dimensions opens drawing its shapes as it says; the 
 	Object.assign(view, {
 		state: {}, cfg: { view: SPACE, shapes, hidden: ['s1', 'gone'], through: { s2: 50 }, from: null }, shapesButton: { textContent: '' },
 		places: null, arrowPlaces: null, printPlaces: null, printWords: null,
+		// The strip's cut, which Reset view sets back too.
+		cutBox: { dataset: { choices: '|z|y|x' }, value: '', disabled: false },
+		cutRange: { hidden: true, disabled: false, value: '0', setAttribute() {}, removeAttribute() {} },
+		cutText: { hidden: true, textContent: '' }, back: { hidden: true },
 	});
 	view.say = () => {};
 	view.draw = () => {};
@@ -1120,4 +1126,68 @@ test('a Scene part in three dimensions opens drawing its shapes as it says; the 
 		&& /looks: \(\) => partLooks\(now\(c\)\.hidden, now\(c\)\.see_through\),\s+set: \(looks\) => patch\(c, looksOfPart\(looks\), 'draw the shapes of a scene'\),/.test(designer));
 	// And the part's settings reach its view.
 	assert(/hidden: c\.hidden \?\? \[\],\s+through: c\.see_through \?\? null,/.test(src('../src/ui/appwidgets.js')), 'the part’s shapes do not reach its view');
+});
+
+test('a Scene part’s cut is the viewer’s to move: from where the part cuts it, whole or across a level, north or east, until the part’s changes or the view is reset', () => {
+	// A block from 10 m down to 20 m up, 20 m south to 20 m north, 10 m west to 10 m east.
+	const shapes = [{ id: 'b', name: 'Block', form: 'box', at: [0, 0, -10], size: [20, 40, 30] }];
+	const strip = (choices) => ({
+		cutBox: { dataset: { choices }, value: '', disabled: false },
+		cutRange: { hidden: true, disabled: false, value: '0', said: {}, setAttribute(k, v) { this.said[k] = v; }, removeAttribute(k) { delete this.said[k]; } },
+		cutText: { hidden: true, textContent: '' }, back: { hidden: true }, shapesButton: { textContent: '' },
+		places: null, arrowPlaces: null, printPlaces: null, printWords: null,
+	});
+	const view = Object.create(SceneView.prototype);
+	Object.assign(view, { state: {}, cfg: { view: SPACE, shapes, cut: 5, cutAxis: 'z', from: null } }, strip('|z|y|x'));
+	view.say = () => {};
+	view.draw = () => {};
+	// It opens where the part cuts it: 5 m up, half way along the slider from 10 m down to 20 m up. The place is said
+	// beside the slider on its own, the list saying across what, and by the slider whole to whoever hears it.
+	view.syncCut();
+	assert(view.cutNow() === 5 && view.cutAxisNow() === 'z' && view.cutBox.value === 'z' && view.cutRange.value === '500'
+		&& !view.cutRange.hidden && !view.cutRange.disabled && view.cutText.textContent === '5 m' && view.cutRange.said['aria-valuetext'] === '5 m up'
+		&& view.plane() !== null, json([view.cutBox, view.cutRange, view.cutText]));
+	// Moved by the viewer: cut north, through the middle, the slider half way; and the caption says it.
+	view.setCut(0, 'y');
+	assert(view.state.cut === 0 && view.state.cutAxis === 'y' && view.cutBox.value === 'y' && view.cutRange.value === '500'
+		&& view.cutText.textContent === '0 m' && view.cutRange.said['aria-valuetext'] === '0 m north', json([view.state, view.cutBox, view.cutRange]));
+	view.setCut(15, 'y');
+	assert(view.cutRange.value === '875' && view.cutText.textContent === '15 m', view.cutRange.value);
+	// Seen whole: no plane; the slider stays, idle, and the place blank, so the strip does not move.
+	view.setCut(null);
+	assert(view.cutNow() === null && view.cutBox.value === '' && !view.cutRange.hidden && view.cutRange.disabled && !view.cutText.hidden
+		&& view.cutText.textContent === '' && view.cutRange.said['aria-valuetext'] === undefined && view.plane() === null, json([view.cutRange, view.cutText]));
+	// Reset view: the part's cut again; and Reset view stays for a picture in three dimensions.
+	view.home();
+	assert(view.state.cut === undefined && view.state.cutAxis === undefined && view.cutNow() === 5 && view.cutAxisNow() === 'z'
+		&& view.cutBox.value === 'z' && !view.cutRange.disabled && view.cutText.textContent === '5 m' && !view.back.hidden);
+
+	// A flat view is cut its own way only -- the view from the south north -- and has Reset view once its cut has been moved.
+	const flat = Object.create(SceneView.prototype);
+	Object.assign(flat, { state: {}, cfg: { view: 'front', shapes, cut: null }, items: [] }, strip('|y'));
+	flat.say = () => {};
+	flat.draw = () => {};
+	// Opening whole, it has no slider until it is cut; and once cut, the slider stays when it is whole again.
+	flat.syncCut();
+	assert(flat.cutAxisNow() === 'y' && flat.cutBox.value === '' && flat.back.hidden && json(flat.cutReach()) === '[-20,20]'
+		&& flat.cutRange.hidden && flat.cutText.hidden, json([flat.cutRange, flat.cutText]));
+	flat.setCut(10);
+	assert(flat.state.cut === 10 && flat.itemsCut === 10 && flat.items.length === 1 && flat.cutBox.value === 'y' && flat.cutText.textContent === '10 m'
+		&& flat.cutRange.said['aria-valuetext'] === '10 m north' && !flat.cutRange.hidden && !flat.back.hidden, json([flat.state, flat.items.length, flat.back]));
+	flat.setCut(30);
+	assert(flat.items.length === 0, 'a cut past the scene meets something');
+	flat.home();
+	assert(flat.state.cut === undefined && flat.cutNow() === null && flat.itemsCut === null && flat.back.hidden && flat.cutBox.value === ''
+		&& !flat.cutRange.hidden && flat.cutRange.disabled && flat.cutText.textContent === '', json([flat.cutRange, flat.cutText]));
+
+	// The part's cut, or its view, changing brings its own back; and everything cut reads the cut in force.
+	const code = src('../src/ui/sceneview.js');
+	assert(/const cutOf = JSON\.stringify\(\[cfg\.view, cfg\.cut \?\? null, cfg\.cutAxis \?\? null\]\);\s+if \(this\.state\.cutOf !== cutOf\) \{\s+delete this\.state\.cut;\s+delete this\.state\.cutAxis;\s+delete this\.state\.cutShown;/.test(code),
+		'the part’s cut changing does not bring its own back');
+	assert(/pictureOf\(cfg\.shapes, cfg\.view, this\.cutNow\(\)\)/.test(code) && /return cutPlane\(this\.cutAxisNow\(\), cut, this\.cfg\.from\);/.test(code)
+		&& /viewCaption\(cfg\.view, this\.cutNow\(\), \{ axis: this\.cutAxisNow\(\), look: state\.look \}\)/.test(code)
+		&& /`\$\{this\.cutNow\(\)\}\|\$\{this\.cutAxisNow\(\)\}` !== cutWas/.test(code), 'something cut reads the part’s cut, not the cut in force');
+	// It sits beside Shapes in the strip; and a cut its slider asked for is not drawn once the view is gone.
+	assert(/this\.scaleBox, this\.cutGroup, this\.shapesButton, this\.back,/.test(code), 'the strip has no Cut');
+	assert(/destroy\(\) \{[^}]*if \(this\.cutFrame\) cancelAnimationFrame\(this\.cutFrame\);/.test(code), 'a cut asked for is drawn after the view is gone');
 });

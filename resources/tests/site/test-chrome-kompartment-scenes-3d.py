@@ -73,6 +73,10 @@ bundled biosphere model:
     screen dot for dot;
   - cut across north the repository shows in its rock, in the deepest colour
     of the ramp, and the names are painted on the faces the cut made;
+  - whoever looks at the app moves the cut: the strip's Cut starts as the part
+    cuts the picture, its slider takes the cut through the scene and the
+    caption follows it, Seen whole and a level are theirs to choose, and
+    Reset view brings back the part's cut, which stays as the designer left it;
   - the picture follows the page from dark to light;
   - with the card's surface taken away the part says so in the picture's
     place and saves no picture, still or moving, while the file for Tecplot
@@ -1785,6 +1789,67 @@ async def run(http_port, cdp_port):
                     said = (await strip(VIEW))['readout']
                     check(said.startswith(name + ':'), 'cut, the name %s is painted at %s, where the strip says %r' % (name, [round(tx), round(ty)], said))
                 await away()
+
+            # Whoever looks at the app moves the cut: the strip's Cut starts as the part cuts the picture, its slider takes
+            # the cut through the scene, Seen whole and a level are theirs to choose, and Reset view brings the part's back --
+            # which stays as the designer left it. Beside the slider the place on its own, the list saying across what; the
+            # slider says both to whoever hears it, and seen whole it stays, idle, the place blank.
+            CUT = VIEW + ".querySelector('.holdings-cut')"
+            CUT_AT = VIEW + ".querySelector('.scene-cut-at')"
+
+            async def cut_now():
+                # And how tall the Cut is on the strip: its list, slider and place together, the Scale list beside it, and their row.
+                return json.loads(await ev("""(() => { const v = %s; const box = v.querySelector('.holdings-cut');
+                  const at = v.querySelector('.scene-cut-at'); const text = v.querySelector('.scene-cut-text');
+                  const tall = (e) => e ? Math.round(e.getBoundingClientRect().height * 10) / 10 : null;
+                  return JSON.stringify({ way: box ? box.value : null, ways: box ? [...box.options].map((o) => [o.value, o.textContent]) : [],
+                    slider: at && !at.hidden ? Number(at.value) : null, idle: at ? at.disabled : null, said: at ? at.getAttribute('aria-valuetext') : null,
+                    text: text && !text.hidden ? text.textContent : null,
+                    tall: [tall(box?.parentElement), tall(v.querySelector('.holdings-scale')), tall(box?.closest('.holdings-row'))] }); })()""" % VIEW))
+
+            await settled()
+            cut_first = await seen(VIEW)
+            got = await cut_now()
+            check(got['way'] == 'y' and got['ways'] == [['', 'Seen whole'], ['z', 'Cut at a level'], ['y', 'Cut north'], ['x', 'Cut east']]
+                  and got['slider'] is not None and not got['idle'] and got['text'] == '0 m' and got['said'] == '0 m north',
+                  'the strip’s cut, as the part cuts it: %s' % got)
+            # The Cut is no taller than the strip's lists: the row it is on stands as high as they do.
+            check(None not in got['tall'] and got['tall'][0] <= got['tall'][1] and got['tall'][2] == got['tall'][1],
+                  'the strip’s Cut, the Scale list and their row are %s px tall' % got['tall'])
+            # The slider three quarters of the way north.
+            await ev("(() => { const r = %s; r.value = '750'; r.dispatchEvent(new Event('input', { bubbles: true })); })()" % CUT_AT)
+            await frames(3)
+            await away()
+            await settled()
+            got = await cut_now()
+            moved_cut = await strip(VIEW)
+            check(got['slider'] == 750 and (got['text'] or '').endswith(' m') and got['text'] != '0 m' and got['said'] == '%s north' % got['text']
+                  and ('cut %s north' % got['text']) in moved_cut['caption'] and (await seen(VIEW))['hash'] != cut_first['hash'],
+                  'moved three quarters north, the strip says %s and the picture %r' % (got, moved_cut['caption']))
+            # Seen whole; and cut at a level, through the middle of the scene.
+            await choose(CUT, '')
+            await away()
+            await settled()
+            got = await cut_now()
+            whole = await strip(VIEW)
+            check(got['way'] == '' and got['slider'] == 750 and got['idle'] and got['said'] is None and got['text'] == '' and ', cut' not in whole['caption'],
+                  'seen whole, the strip says %s and the picture %r' % (got, whole['caption']))
+            await choose(CUT, 'z')
+            await away()
+            await settled()
+            got = await cut_now()
+            check(got['way'] == 'z' and got['slider'] == 500 and not got['idle'] and (got['text'] or '').endswith(' m') and got['said'] == '%s up' % got['text']
+                  and ('cut %s up' % got['text']) in (await strip(VIEW))['caption'], 'cut at a level, the strip says %s' % got)
+            # Reset view: the part's cut, the picture as it opened; and the part as the designer left it.
+            await click(VIEW + ".querySelector('.scene-home')")
+            await away()
+            await settled()
+            got = await cut_now()
+            check(got['way'] == 'y' and got['text'] == '0 m' and got['said'] == '0 m north' and (await seen(VIEW))['hash'] == cut_first['hash']
+                  and (await strip(VIEW))['caption'] == s['caption'], 'Reset view does not bring the part’s cut back: %s' % got)
+            part = part_of(await model_now())
+            check(part.get('cut_axis') == 'y' and part.get('cut') == 0,
+                  'moving the cut on the app changed the part: %s' % {k: part.get(k) for k in ('cut', 'cut_axis')})
 
             # The card's surface taken away under the app: said in the picture's place, nothing saved, and back with it.
             await settled()

@@ -67,10 +67,10 @@ import {
 } from './holdings.js';
 import { fmtTime as fmtNumber } from './summary.js';
 import {
-	VIEWS, pictureOf, frameOf, volumeOf, stretchedPicture, stretchedFrame,
+	VIEWS, pictureOf, frameOf, volumeOf, stretchedPicture, stretchedFrame, reachOf,
 } from '../domain/scenegeom.js';
 import { CURVE_QUANTILE } from '../domain/apps.js';
-import { cutPlane } from '../domain/scenecamera.js';
+import { cutPlane, CUT_AXES } from '../domain/scenecamera.js';
 import {
 	ALL_NUCLIDES, sceneNuclides, scenePicks, sampleKs, sceneUnit, sceneValues, playedSteps, scenePeaks, nearestSteps,
 	shapeValues, summedValues, peakOf, keptPicks, ontoTimes,
@@ -106,6 +106,16 @@ export const SPACE = '3d';
 
 /** What a cut across each axis is called after its place: `12 m north`. */
 const CUT_WORD = { x: 'east', y: 'north', z: 'up' };
+
+/** What the viewer chooses a cut across each axis by, under the picture; and seeing it whole. */
+const CUT_CHOICE = { z: 'Cut at a level', y: 'Cut north', x: 'Cut east' };
+const WHOLE_CHOICE = 'Seen whole';
+
+/** The axis each flat view is cut across: the plan at a level, the view from the south north, from the east east. */
+const AXIS_OF = Object.fromEntries(Object.entries(CUT_AXES).map(([axis, view]) => [view, axis]));
+
+/** How many places the slider of a cut has, from one end of the scene to the other. */
+const CUT_STEPS = 1000;
 
 /** How far the pointer moves before a press is a drag, in pixels. */
 const SLOP = 4;
@@ -203,6 +213,9 @@ export class SceneView {
 		this.playing = false;
 		this.timer = 0;
 		this.raf = 0;
+		/** A frame asked for by the slider of the cut, and the cut the flat picture's shapes were cut at. */
+		this.cutFrame = 0;
+		this.itemsCut = null;
 		this.hover = null;
 		/** The picture in three dimensions, where that is the view; a drag of it in hand; and its fingers. */
 		this.space = null;
@@ -376,10 +389,46 @@ export class SceneView {
 		});
 		this.back = el('button', { type: 'button', className: 'ghost scene-home', hidden: true }, 'Reset view');
 		this.back.addEventListener('click', () => this.home());
+		// Where the picture is cut: the viewer's, from where its part cuts it -- whole, or across a level, north or
+		// east, and moved through the scene by the slider.
+		this.cutBox = el('select', { className: 'holdings-cut', 'aria-label': 'Cut' });
+		this.cutBox.addEventListener('change', () => {
+			const axis = this.cutBox.value;
+			if (!axis) {
+				this.setCut(null);
+				return;
+			}
+			const reach = this.cutReach(axis);
+			if (!reach) return;
+			// Where it is cut already, across the same axis; else through the middle of the scene.
+			const now = this.cutNow();
+			const same = now != null && Number.isFinite(now) && axis === this.cutAxisNow();
+			this.setCut(same ? now : (reach[0] + reach[1]) / 2, axis);
+		});
+		this.cutRange = el('input', {
+			type: 'range', className: 'scene-cut-at', min: '0', max: String(CUT_STEPS), step: '1', value: '0',
+			'aria-label': 'Where it is cut', hidden: true,
+		});
+		this.cutRange.addEventListener('input', () => {
+			const reach = this.cutReach();
+			if (!reach) return;
+			this.state.cut = reach[0] + ((reach[1] - reach[0]) * Number(this.cutRange.value)) / CUT_STEPS;
+			if (this.spatial()) this.state.cutAxis = this.cutAxisNow();
+			// Drawn once a frame, however fast the slider moves.
+			if (!this.cutFrame) {
+				this.cutFrame = requestAnimationFrame(() => {
+					this.cutFrame = 0;
+					this.recut();
+				});
+			}
+		});
+		this.cutText = el('span', { className: 'scene-cut-text', hidden: true });
+		this.cutGroup = el('span', { className: 'scene-cut-group' }, this.cutBox, this.cutRange, this.cutText);
 		this.readout = el('span', { className: 'scene-readout', role: 'status' });
 		this.bar = el('div', { className: 'scene-bar', role: 'group', 'aria-label': 'The run on the scene' },
 			el('span', { className: 'holdings-row holdings-controls' }, this.play, this.range, this.when),
-			el('span', { className: 'holdings-row' }, this.nuclideBox, this.againstBox, this.scaleBox, this.shapesButton, this.back, this.save),
+			el('span', { className: 'holdings-row' }, this.nuclideBox, this.againstBox, this.scaleBox, this.cutGroup, this.shapesButton, this.back,
+				this.save),
 			this.readout);
 		this.el = el('div', { className: 'scene-view' }, this.wrap, this.bar);
 
@@ -403,7 +452,8 @@ export class SceneView {
 	 *   dimensions opens without, which whoever looks at it can change
 	 * @param {object|null} [cfg.through]  and of those it opens seen through,
 	 *   each with how much in per cent (`see_through` in ../domain/apps.js)
-	 * @param {number|null} cfg.cut  where the view is cut, or null for whole
+	 * @param {number|null} cfg.cut  where the view is cut, or null for whole: where it
+	 *   opens cut, which whoever looks at it can move (`state.cut`)
 	 * @param {'amount'|'volume'} cfg.per
 	 * @param {string} cfg.scale  the scale the picture starts on
 	 * @param {string} cfg.nuclide  the nuclide it starts on, where it is one of them
@@ -443,6 +493,14 @@ export class SceneView {
 			|| this.cfg.cut !== cfg.cut || this.cfg.labels !== cfg.labels || this.cfg.cutAxis !== cfg.cutAxis
 			|| (this.cfg.stretch ?? 1) !== (cfg.stretch ?? 1);
 		this.cfg = cfg;
+		// Where it is cut is the viewer's, until the part says another view, or another place or way to cut it.
+		const cutOf = JSON.stringify([cfg.view, cfg.cut ?? null, cfg.cutAxis ?? null]);
+		if (this.state.cutOf !== cutOf) {
+			delete this.state.cut;
+			delete this.state.cutAxis;
+			delete this.state.cutShown;
+			this.state.cutOf = cutOf;
+		}
 		const spatial = cfg.view === SPACE;
 		if (spatial) {
 			this.space ??= new SpacePicture();
@@ -464,8 +522,9 @@ export class SceneView {
 			this.items = [];
 			this.frame = null;
 			if (moved) this.unplace();
-		} else if (moved) {
-			this.items = stretchedPicture(pictureOf(cfg.shapes, cfg.view, cfg.cut), cfg.view, this.stretchOf());
+		} else if (moved || this.itemsCut !== this.cutNow()) {
+			this.items = stretchedPicture(pictureOf(cfg.shapes, cfg.view, this.cutNow()), cfg.view, this.stretchOf());
+			this.itemsCut = this.cutNow();
 			this.frame = stretchedFrame(frameOf(cfg.shapes, cfg.view), cfg.view, this.stretchOf());
 			this.unplace();
 		}
@@ -474,9 +533,9 @@ export class SceneView {
 		if (spatial) this.canvas.tabIndex = 0;
 		else this.canvas.removeAttribute('tabindex');
 		this.canvas.setAttribute('role', spatial ? 'application' : 'img');
-		this.back.hidden = !spatial;
 		this.shapesButton.hidden = !spatial;
 		this.syncShapes();
+		this.syncCut();
 		this.read();
 		this.sync();
 		this.draw();
@@ -543,20 +602,110 @@ export class SceneView {
 		return this.spatial() || VIEWS[this.cfg.view]?.up === 'z' ? k : 1;
 	}
 
-	/** The plane the picture in three dimensions is cut by, or null for whole. */
-	plane() {
-		const { cut, cutAxis, from } = this.cfg;
-		if (cut == null || !Number.isFinite(cut)) return null;
-		return cutPlane(cutAxis ?? 'z', cut, from);
+	/**
+	 * Where the picture is cut, null for whole: the viewer's, where they have
+	 * moved the cut (`state.cut`), the part's until then.
+	 */
+	cutNow() {
+		return this.state.cut !== undefined ? this.state.cut : (this.cfg?.cut ?? null);
 	}
 
-	/** Puts the picture back as it opened: seen from where its part says, fitted, in the middle. */
+	/** The axis it is cut across: a flat view's own, and in three dimensions the viewer's or the part's. */
+	cutAxisNow() {
+		if (!this.spatial()) return AXIS_OF[this.cfg?.view] ?? 'z';
+		return this.state.cutAxis ?? this.cfg?.cutAxis ?? 'z';
+	}
+
+	/** How far the scene reaches across an axis, as `[from, to]`: where a cut meets something. Null for no solid. */
+	cutReach(axis = this.cutAxisNow()) {
+		return reachOf(this.cfg?.shapes ?? [], CUT_AXES[axis] ?? 'plan');
+	}
+
+	/** Cuts the picture at `at` (null for whole), across `axis` in three dimensions: the viewer's, until the view is reset. */
+	setCut(at, axis = this.cutAxisNow()) {
+		this.state.cut = at;
+		if (this.spatial()) this.state.cutAxis = axis;
+		this.recut();
+	}
+
+	/** The picture again, cut where it is cut now: a flat one's shapes cut again, and the strip said again. */
+	recut() {
+		const { cfg } = this;
+		if (!cfg) return;
+		if (!this.spatial()) {
+			this.items = stretchedPicture(pictureOf(cfg.shapes, cfg.view, this.cutNow()), cfg.view, this.stretchOf());
+			this.itemsCut = this.cutNow();
+		}
+		this.unplace();
+		this.syncCut();
+		this.say();
+		this.draw();
+	}
+
+	/**
+	 * The strip's cut as the picture is cut now: whole or across an axis --
+	 * three to choose from in three dimensions, a flat view's own -- and the
+	 * slider and the place, where it is cut. Once the picture has been cut
+	 * they stay on the strip, the slider idle and the place blank while it is
+	 * seen whole, so that going from a cut to whole and back moves nothing on
+	 * the strip. Reset view shows under a flat picture too, once its cut has
+	 * been moved.
+	 */
+	syncCut() {
+		if (!this.cfg) return;
+		const spatial = this.spatial();
+		const axes = spatial ? Object.keys(CUT_AXES) : [this.cutAxisNow()];
+		const choices = ['', ...axes].join('|');
+		if (this.cutBox.dataset.choices !== choices) {
+			this.cutBox.replaceChildren(el('option', { value: '' }, WHOLE_CHOICE), ...axes.map((a) => el('option', { value: a }, CUT_CHOICE[a])));
+			this.cutBox.dataset.choices = choices;
+		}
+		const cut = this.cutNow();
+		const cutting = cut != null && Number.isFinite(cut);
+		const axis = this.cutAxisNow();
+		const reach = this.cutReach(axis);
+		if (cutting) this.state.cutShown = true;
+		const shown = !!reach && this.state.cutShown === true;
+		this.cutBox.value = cutting ? axis : '';
+		this.cutBox.disabled = !reach;
+		this.cutRange.hidden = !shown;
+		this.cutRange.disabled = !cutting;
+		this.cutText.hidden = !shown;
+		if (cutting && reach) {
+			const span = reach[1] - reach[0];
+			const at = span > 0 ? Math.min(CUT_STEPS, Math.max(0, Math.round(((cut - reach[0]) / span) * CUT_STEPS))) : 0;
+			if (Number(this.cutRange.value) !== at) this.cutRange.value = String(at);
+		}
+		// The place on its own: the list beside it says across what. The slider says both to whoever hears it.
+		const place = cutting ? `${cut < 0 ? '−' : ''}${lengthText(Math.abs(cut))}` : '';
+		this.cutText.textContent = place;
+		if (cutting) this.cutRange.setAttribute('aria-valuetext', `${place} ${CUT_WORD[axis] ?? CUT_WORD.z}`);
+		else this.cutRange.removeAttribute('aria-valuetext');
+		this.back.hidden = !spatial && this.state.cut === undefined;
+	}
+
+	/** The plane the picture in three dimensions is cut by, or null for whole. */
+	plane() {
+		const cut = this.cutNow();
+		if (cut == null || !Number.isFinite(cut)) return null;
+		return cutPlane(this.cutAxisNow(), cut, this.cfg.from);
+	}
+
+	/** Puts the picture back as it opened: seen from where its part says, fitted, in the middle, and cut where it cuts it. */
 	home() {
-		if (!this.spatial()) return;
+		const recut = this.state.cut !== undefined || this.state.cutAxis !== undefined;
+		delete this.state.cut;
+		delete this.state.cutAxis;
+		if (!this.spatial()) {
+			if (recut) this.recut();
+			return;
+		}
 		this.state.look = lookAt(this.cfg.from);
 		// As it opened: its shapes drawn as its part draws them.
 		this.state.looks = null;
 		this.syncShapes();
+		this.syncCut();
+		if (recut) this.say();
 		this.unplace();
 		this.draw();
 	}
@@ -1700,7 +1849,7 @@ export class SceneView {
 		const of = this.nuclide === ALL_NUCLIDES ? 'all nuclides' : (this.nuclide ?? '');
 		const spread = this.values?.size ? this.spreadText() : '';
 		const against = this.values?.size && this.kept ? `difference from ${this.kept.said}` : '';
-		return [cfg.name, viewCaption(cfg.view, cfg.cut, { axis: cfg.cutAxis, look: state.look }), when, spread, against, of].filter(Boolean).join(' · ');
+		return [cfg.name, viewCaption(cfg.view, this.cutNow(), { axis: this.cutAxisNow(), look: state.look }), when, spread, against, of].filter(Boolean).join(' · ');
 	}
 
 	/**
@@ -1921,10 +2070,12 @@ export class SceneView {
 		const of = (c) => [c?.shapes.length, c?.view, c?.cut, c?.cutAxis, JSON.stringify(c?.from ?? null), c?.per, c?.labels, c?.key, c?.arrows, c?.shows,
 			c?.curve, c?.limit, c?.against].join('|');
 		const was = of(cfg);
+		// And where the viewer cuts it.
+		const cutWas = `${this.cutNow()}|${this.cutAxisNow()}`;
 		// Set against a run kept, against that one: not another chosen, or kept, while it is saved.
 		const against = this.kept?.key ?? null;
 		const still = () => {
-			if (!this.el.isConnected || this.cfg?.results?.t !== cfg.results.t || of(this.cfg) !== was
+			if (!this.el.isConnected || this.cfg?.results?.t !== cfg.results.t || of(this.cfg) !== was || `${this.cutNow()}|${this.cutAxisNow()}` !== cutWas
 				|| (this.spreadOf() && this.cfg?.sample?.t !== cfg.sample?.t) || (this.kept?.key ?? null) !== against) {
 				throw new Error('The picture changed while its run was being saved: save it again.');
 			}
@@ -2016,6 +2167,9 @@ export class SceneView {
 		clearTimeout(this.settling);
 		if (this.raf) cancelAnimationFrame(this.raf);
 		this.raf = 0;
+		// Nor a cut the slider asked for.
+		if (this.cutFrame) cancelAnimationFrame(this.cutFrame);
+		this.cutFrame = 0;
 		// A map still being made draws nothing once it is.
 		this.mapWaits = null;
 		this.observer?.disconnect();

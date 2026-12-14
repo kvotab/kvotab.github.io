@@ -618,6 +618,13 @@ export function appTopic(key) {
 			}, {
 				text: 'A cut is where what is inside shows: the canister in its buffer in the rock, each a band '
 					+ 'round the next.',
+			}, {
+				list: [
+					'This is where the picture opens cut. Whoever looks at the app moves the cut too: **Cut** under '
+					+ 'the picture chooses whole or a cut — in **3D** across a level, north or east — and its slider '
+					+ 'moves it through the scene, from one end of it to the other.',
+					'**Reset view** brings back the cut said here. Moving it on the app changes nothing here.',
+				],
 			}],
 			more: 'A scene on an app',
 		};

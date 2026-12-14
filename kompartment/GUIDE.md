@@ -9473,7 +9473,7 @@ can show one scene, each in a view of its own.
 | **View** | **Plan**, **From the south** and **From the east** are flat. **3D** is the scene as solids, which whoever looks at the app turns; see [A picture in three dimensions](#a-picture-in-three-dimensions). |
 | **Seen from, in degrees** | For 3D, where the picture opens. **Round from the south**: 0 is from the south, 90 from the east, 180 from the north and 270 from the west. **Up from level**: 0 is level with the scene and 90 straight above it. Left empty they are 30 and 30 — a little east of south, and above. |
 | **Cut across** | For 3D, which way its cut goes: *a level, as the plan*, *north, as from the south* or *east, as from the east*. |
-| **Cut at level**, **Cut north at**, **Cut east at** | Left empty, the view shows the scene whole from outside. With a number a flat view shows the cut through the scene there — a level for the plan, a distance north or east for the other two — and only what the cut passes through: the waste in its vault in the rock, each a band round the next. In 3D the cut takes away what lies on the side the picture opens from, and the rest stands with its cut faces showing. The box says how far the scene reaches. |
+| **Cut at level**, **Cut north at**, **Cut east at** | Left empty, the view shows the scene whole from outside. With a number a flat view shows the cut through the scene there — a level for the plan, a distance north or east for the other two — and only what the cut passes through: the waste in its vault in the rock, each a band round the next. In 3D the cut takes away what lies on the side the picture opens from, and the rest stands with its cut faces showing. The box says how far the scene reaches. It is where the picture opens cut: whoever looks at the app moves the cut with **Cut** under the picture. |
 | **Colours** | *What each shape holds*, or *that per m³ of the shape* — the same over the volume of the shape as it is drawn, which is a concentration where the shapes are drawn to size. |
 | **Of**, **Limit** | *The run at the controls*; or, of the app's sample, the mean, the median or a percentile of what each shape holds in each realisation, or *the chance of being over a limit* — the **Limit**, in the unit of the colours. See [Coloured by the spread](#coloured-by-the-spread). |
 | **Against** | *Nothing*, or *a run kept*: the picture is then of the difference from it, either side of nought. See [Set against a run kept](#set-against-a-run-kept). |
@@ -9506,7 +9506,8 @@ The strip under the picture is like the one
 | **The nuclide** | The nuclides the shapes are of, and **All together**. |
 | **The scale** | The part's own setting, for whoever is looking to change. |
 | **Save** | A menu in two parts. **The picture** is what is on show — its time, its nuclide, its scale — as SVG, PNG or JPEG, with a line over it saying what it is of; a picture in three dimensions is saved as PNG or JPEG. **The run** is every time of it, as a picture that moves or as files for ParaView or Tecplot: see [The run saved whole](#the-run-saved-whole). |
-| **Reset view** | Under a picture in three dimensions: puts it back as it opened. |
+| **Cut** | *Seen whole*, or cut — in three dimensions at a level, north or east; a flat view the way it is cut — with a slider that moves the cut through the scene, from one end of it to the other, and beside it where the cut is. It starts as the part cuts the picture. Once the picture has been cut, the slider stays when it is seen whole again, greyed, so that nothing on the strip moves. |
+| **Reset view** | Under a picture in three dimensions: puts it back as it opened. Under a flat one, once its cut has been moved: puts the cut back. |
 
 Pointing at a shape outlines it, and the strip says its name and its number;
 pointing at an arrow, what it carries.
@@ -9744,7 +9745,7 @@ upper left and with their edges drawn, and whoever looks at the app turns it:
 | **Shift-drag**, or a drag with the right button | Moves it across. |
 | **The wheel** | Brings it closer and takes it away, about the pointer — once the picture has been clicked. Until then the wheel scrolls the page, as it does over anything else on it; with Ctrl or ⌘ held it is the picture's at once. |
 | **The keys** | On a picture that has been clicked, or reached with Tab: the arrows turn it 15° a press, **+** and **−** bring it closer and take it away, and **Home** puts it back. |
-| **A double click**, or **Reset view** | Puts it back as it opened: seen from where its part says, whole, in the middle. |
+| **A double click**, or **Reset view** | Puts it back as it opened: seen from where its part says, whole, in the middle, and cut where it cuts it. |
 | **On a touch screen** | One finger turns it; two bring it closer and move it. |
 
 The run is read onto it as onto a flat view — the slider, the nuclide and the
@@ -9768,7 +9769,8 @@ picture opens from — above a level, or south or east of a line, for a picture
 seen from the usual place — and what is left stands with the faces the cut
 made, each in its shape's colour: the waste in its vault in the rock. Turning
 the picture does not move the cut; seen from behind, what is left is seen from
-outside.
+outside. **Cut** under the picture moves it: whole, or across a level, north
+or east, and its slider takes the cut through the scene.
 
 **Shapes can be seen through, or left out.** **Shapes**, beside **Reset
 view**, lists the scene's shapes, with a tick on each that is drawn; each

@@ -11071,6 +11071,25 @@ of more than `LISTED_ALONE` (24) shapes is listed by group (`shapeGroups` in
 scenes.js: a name less the number it ends in). The files for ParaView and
 Tecplot hold every shape.
 
+**The viewer's cut.** Where a picture is cut is the viewer's too: `state.cut`
+(null for whole) and, in three dimensions, `state.cutAxis` -- the part's until
+changed, and the part's again when its view, cut or axis change (`cutOf`) or
+the view is reset (`home`, which a flat picture has too once its cut has been
+moved). `cutNow` and `cutAxisNow` are what everything cut reads: a flat
+picture's shapes (`pictureOf`, again only when the cut is another,
+`itemsCut`), the plane of one in three dimensions (`plane`), the caption, and
+a run being saved, which gives up where the cut moves under it. The strip's
+**Cut** chooses whole or an axis (`syncCut`; a flat view's own only) and its
+slider takes the cut across `reachOf`, the scene's own reach along the axis,
+in a thousand steps, drawn once a frame however fast it moves. Once the picture
+has been cut, the slider and the place stay on the strip (`state.cutShown`,
+dropped with the part's cut), the slider disabled and the place blank while it
+is seen whole, so that going from a cut to whole and back moves nothing on the
+strip. The place is written on its own: the list beside it says the axis, and
+the slider's `aria-valuetext` says both. The three are `.scene-cut-group`:
+`.scene-cut` is the designer's field, and its width and padding would reach
+the strip.
+
 **A sub-system as one shape.** A shape's series may name a sub-system by its
 path, for what everything in it holds: `matchShapeSeries` (appinputs.js) is
 `matchSeries` where a block has the name, and otherwise every series of
