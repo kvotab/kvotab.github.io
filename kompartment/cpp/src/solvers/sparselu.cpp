@@ -183,11 +183,12 @@ I32 gp_spsolve(GP& g, const I32* ap, const I32* ai, const double* ax, I32 col) {
 }  // namespace
 
 void gp_factorize(GP& g, const std::vector<I32>& ap_, const std::vector<I32>& ai_, const Vec& ax_,
-                  const std::vector<I32>& q, bool has_q, double limit) {
+                  const std::vector<I32>& q, bool has_q, double limit, double enough) {
     const I32 n = g.n;
     if (has_q) g.qcol.assign(q.begin(), q.end());
     g.has_q = has_q;
     g.over = false;
+    g.reached = false;
     g.singular = false;
     g.nonfinite = false;
     g.fail_column = -1;
@@ -222,6 +223,13 @@ void gp_factorize(GP& g, const std::vector<I32>& ap_, const std::vector<I32>& ai
         double* Ux = g.Ux.data();
         const I32 col = has_q ? q[k] : k;
         const I32 top = gp_spsolve(g, ap, ai, ax, col);
+        // Work enough already: the whole factorisation's, ended where it would have, is no less.
+        if (static_cast<double>(g.flops) >= enough) {
+            g.reached = true;
+            g.lnz = lnz;
+            g.unz = unz;
+            return;
+        }
         // The pivot: the largest of the rows not yet pivotal; the rows that
         // are belong to U.
         I32 ipiv = -1;
@@ -1695,12 +1703,80 @@ int sw_dense(SparseLUMatrix& sw, double a, const Vec& values) {
     return OK;
 }
 
+/// The choice made without the Gilbert-Peierls trials, where they could not change it
+/// (`SparseLUMatrix`, `lazy`). The matrix falls into more than one block, and the block
+/// LU is made on the start's matrix within the budget. Its work is no more than the
+/// alternative's, whichever that would be: the dense LU's, where the searching factor
+/// fills in, else the Gilbert-Peierls LU's in either column order, each factorised only
+/// until its work reaches the block LU's. And neither whole kept-pivot LU is made for
+/// less: by threshold Markowitz, or in either column order. Then the block LU is chosen
+/// as the trials made in full choose it -- its factorisation the same, the limits it was
+/// made under never reached -- and true. Else false, nothing of `sw` changed but its
+/// Gilbert-Peierls LU's work space, which every factorisation starts afresh.
+bool blocks_win(SparseLUMatrix& sw, const Vec& values, const std::vector<I32>& rcm, int mode) {
+    const int n = sw.n;
+    auto [nb, block] = block_triangular(n, sw.colptr, sw.rowidx);
+    if (nb <= 1) return false;
+    BK bk = bk_new(n, sw.colptr, sw.rowidx, nb, block);
+    bk.limit = mode == REFACTOR ? INF : OPS_BUDGET;
+    const bool ok = bk_factor(bk, 1e-3, values, sw.mass, sw.has_mass);
+    bk.limit = INF;
+    if (!ok) return false;
+    const double work = static_cast<double>(bk.ops);
+    if (mode == AUTO) {
+        if (!(work <= 0.25 * n * n * n / 3)) return false;
+        for (const bool by_rcm : {true, false}) {
+            gp_factorize(sw.gp, sw.mp, sw.mi, sw.mx, rcm, by_rcm, INF, work);
+            if (!sw.gp.reached) return false;
+        }
+    }
+    const double less = static_cast<double>(bk.ops - 1);
+    const std::vector<I32> none;
+    std::vector<I32> natural(sz(n));
+    for (I32 i = 0; i < n; i++) natural[sz(i)] = i;
+    RF lu;
+    if (trial(lu, n, sw.colptr, sw.rowidx, values, sw.mass, sw.has_mass, none, false, less)) return false;
+    if (trial(lu, n, sw.colptr, sw.rowidx, values, sw.mass, sw.has_mass, rcm, true, less)) return false;
+    if (trial(lu, n, sw.colptr, sw.rowidx, values, sw.mass, sw.has_mass, natural, true, less)) return false;
+    sw.blocks = std::move(bk);
+    sw.kind = BLOCKS;
+    sw.ordering = BLOCKED;
+    sw.fill = sw.blocks.valid ? sw.blocks.nnz : -1;
+    sw.trial_repivots = bk_repivots(sw.blocks);
+    sw.current = sw.blocks.valid ? KEPT : NONE_MADE;
+    sw.settled = false;
+    return true;
+}
+
+/// What a choice made without the Gilbert-Peierls trials left out, as those trials
+/// leave it: the column order that LU takes and whether its factor fills in, from the
+/// start's matrix (`mx`, which nothing writes before a formation by that LU).
+void settle(SparseLUMatrix& sw) {
+    GP& gp = sw.gp;
+    gp_factorize(gp, sw.mp, sw.mi, sw.mx, sw.q, true, INF);
+    const double rcm_fill = gp.singular ? INF : static_cast<double>(gp.lnz + gp.unz);
+    gp_factorize(gp, sw.mp, sw.mi, sw.mx, sw.q, false, rcm_fill);
+    double best = (gp.singular || gp.over) ? INF : static_cast<double>(gp.lnz + gp.unz);
+    bool has_q = false;
+    if (rcm_fill < best) {
+        best = rcm_fill;
+        has_q = true;
+    }
+    if (best == INF) {
+        best = static_cast<double>(sw.mp[sz(sw.n)]);
+        has_q = true;
+    }
+    sw.has_q = has_q;
+    sw.fills_in = best > sw.dense_above;
+    sw.settled = true;
+}
+
 }  // namespace
 
 }  // namespace slu
 
 SparseLUMatrix::SparseLUMatrix(int n_, std::vector<I32> colptr_, std::vector<I32> rowidx_, const Vec& values,
-                               Vec mass_, bool has_mass_, int mode, double dense_fill, bool too_big, bool by_block)
+                               Vec mass_, bool has_mass_, int mode, double dense_fill, bool too_big, bool by_block, bool lazy)
     : n(n_),
       colptr(std::move(colptr_)),
       rowidx(std::move(rowidx_)),
@@ -1722,6 +1798,12 @@ SparseLUMatrix::SparseLUMatrix(int n_, std::vector<I32> colptr_, std::vector<I32
     // as it fills in past that.
     miter_update(mx, 1e-3, values, mass, has_mass, jtom, diag_pos);
     std::vector<I32> rcm = rcm_order(n, mp, mi);
+    dense_above = too_big ? sv::INF : dense_fill * n * n;
+    // The block LU first, where it wins whatever the Gilbert-Peierls trials would find.
+    if (lazy && (mode == REFACTOR || mode == AUTO) && by_block && blocks_win(*this, values, rcm, mode)) {
+        q = std::move(rcm);
+        return;
+    }
     gp_factorize(gp, mp, mi, mx, rcm, true, sv::INF);
     const double rcm_fill = gp.singular ? sv::INF : static_cast<double>(gp.lnz + gp.unz);
     gp_factorize(gp, mp, mi, mx, rcm, false, rcm_fill);
@@ -1853,6 +1935,7 @@ int form(SparseLUMatrix& sw, double a, const Vec& values, const std::uint8_t* he
         sw.fill = nnz;
     } else {
         sw.fallbacks += 1;
+        if (!sw.settled) settle(sw);
         int by;
         if (sw.fills_in) {
             st = sw_dense(sw, a, *use);

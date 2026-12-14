@@ -116,6 +116,8 @@ struct GP {
     bool singular = false;
     bool nonfinite = false;
     bool over = false;
+    /// Stopped once its work reached what it was given (`enough`).
+    bool reached = false;
     I32 fail_column = -1;
     I32 fail_original = -1;
 
@@ -124,9 +126,11 @@ struct GP {
 };
 
 /// P*A*Q = L*U, Q the column order `q` where `has_q` (`factorize`); stops as
-/// soon as L and U hold more than `limit` entries, `over` set.
+/// soon as L and U hold more than `limit` entries, `over` set -- or, given
+/// `enough`, as soon as its work (`flops`) reaches that, `reached` set: the
+/// whole factorisation's work is then no less, wherever it would have ended.
 void gp_factorize(GP& g, const std::vector<I32>& ap, const std::vector<I32>& ai, const Vec& ax,
-                  const std::vector<I32>& q, bool has_q, double limit);
+                  const std::vector<I32>& q, bool has_q, double limit, double enough = sv::INF);
 
 /// A*x = b into `out`: P b, then L \ ., then U \ ., through Q (`solve`).
 void gp_solve(GP& g, const Vec& b, Vec& out);
@@ -313,6 +317,16 @@ void bk_solve(BK& bk, const Vec& b, Vec& out);
 /// time, whole by threshold Markowitz, or whole in that column order, where it
 /// costs no more than the alternative; the dense LU where the searching factor
 /// fills in; the Gilbert-Peierls LU otherwise.
+///
+/// Where the block LU wins whatever the Gilbert-Peierls trials would find, the
+/// choice is made without them (`lazy`, `blocks_win`): its work no more than
+/// theirs could be in either column order, nor than the dense LU's, and neither
+/// whole kept-pivot LU made for less, in any column order. It is the same LU,
+/// with the same pivots and counts, as the choice made in full, which the other
+/// engines make; those trials cost twenty to two hundred times the block LU on
+/// an assessment's parts, at every restart of the solver. Which column order
+/// the Gilbert-Peierls LU takes, and whether its factor fills in, are then
+/// worked out only when a formation falls back to that LU (`settled`).
 struct SparseLUMatrix {
     int n = 0;
     int kind = slu::SPARSE;
@@ -343,9 +357,16 @@ struct SparseLUMatrix {
     I32 fail_column = -1;
     double fail_value = 0.0;
     bool fail_nonfinite = false;
+    /// Whether `has_q`, `fills_in` and the Gilbert-Peierls LU are as the trials
+    /// made in full leave them: false after a choice made without those trials,
+    /// until a formation falls back to that LU.
+    bool settled = true;
+    /// What the searching factor's fill must pass for it to fill in (`fills_in`).
+    double dense_above = sv::INF;
 
+    /// `lazy` false: every trial made, as the other engines make them.
     SparseLUMatrix(int n, std::vector<I32> colptr, std::vector<I32> rowidx, const Vec& values, Vec mass,
-                   bool has_mass, int mode, double dense_fill, bool too_big, bool blocks);
+                   bool has_mass, int mode, double dense_fill, bool too_big, bool blocks, bool lazy = true);
 };
 
 namespace slu {

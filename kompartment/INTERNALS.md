@@ -8838,6 +8838,48 @@ a whole one costs as much: the whole trial is stopped short of that). Every
 bundled example runs to the same bits on the compiled loop as on the Python
 path, under the NDF and Rosenbrock (2,3).
 
+**The choice made lazily, on the C++ engine.** The iteration matrix chooses
+its LU at every start of the solver -- every switch time, in every part -- by
+factorising the start's matrix with each candidate: Gilbert-Peierls in reverse
+Cuthill-McKee's order in full, in the model's own order until it fills in past
+that, and the better of the two again for its count of work; then the
+kept-pivot LU a block at a time, and whole. On an assessment the block LU won
+all 480 choices of a run, and the Gilbert-Peierls trials it beat cost 21 to 217
+times its work: 4.9 s of the 35.8 s the model's 32 parts took one after another
+on one thread, and 1.8 s of the 8.9 s of the largest, the uranium chain. The
+C++ engine now makes the block LU's trial first (`blocks_win` in
+`src/solvers/sparselu.cpp`) and chooses it without the Gilbert-Peierls trials
+where they could not change the choice. It must be made within the budget. Its
+work must be no more than the dense LU's, where the searching factor would
+fill in, nor than Gilbert-Peierls's in either column order, each factorised
+only until its work reaches the block LU's (`enough`). And neither whole
+kept-pivot LU may be made for less, by threshold Markowitz or in either column
+order. The limits the block LU was made under are then never reached, so its
+factorisation, its pivots and every count are those of the choice made in
+full; any other matrix goes to the trials in full, as before. Which column
+order Gilbert-Peierls would take, and whether its factor would fill in, matter
+only to a formation the kept-pivot LU declines. They are worked out then, from
+the start's matrix, which nothing writes before that (`settle`). A run gives
+the same bits: on the assessment the same steps and the same 2.7 GB result
+file, byte for byte, split into parts and whole. On a quiet machine its uranium
+chain took 6.9 s where it took 8.7, the 32 parts one after another 31.2 s where
+they took 35.7, and a run on ten threads 9.5 s where it took 11.2 (10.7 s where
+it took 12.2 the first time, packed by states). Two realisations at once,
+each over five threads, as a sample on ten cores is solved, took 14.6 s where
+they took 15.3: with every core busy, less of the saving shows.
+`tests/test_sparselu.cpp` makes every choice both ways and compares them, and
+six formations after each -- rows held, a value that is not a number, a block
+of one state left with nothing on its diagonal -- with every solve to the bit.
+It does so on 300 made-up matrices in every mode; on 400 rings whose values
+span twelve orders of magnitude, where Gilbert-Peierls in reverse
+Cuthill-McKee's order now and then fills in less than the block LU and is
+chosen over it; on a dense block past the budget; and on the application's own
+400 matrices, where their fixtures are written. Of eleven deliberate faults it
+catches eight. Of the other three, one only sends more choices the long way,
+and two are in the model's own column order, which in some 80,000 matrices
+tried never cost less than the block LU. The browser and the Python and Julia
+engines make the choice in full.
+
 ## The Python engine's analytic Jacobian, compiled
 
 The Python engine's compiled path ran the derivative, the solvers' loops and

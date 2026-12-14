@@ -331,6 +331,14 @@ The benchmark model above falls apart into its 16 chains, and split into parts
 A split run agrees with the whole one to within 7e-9 of the peak. Auto splits
 it on eight threads from its first run here.
 
+A sparse iteration matrix's LU is chosen as the application chooses it, from a
+trial of each candidate at every start of the solver, but the Gilbert-Peierls
+trials are left out where they could not change the choice: where the kept-pivot
+LU a block at a time costs less than they could (`blocks_win`). On an assessment
+of 332,575 states in 32 parts, whose every choice went to that LU, the parts one
+after another took 31.2 s where they took 35.7, and a run on ten threads 9.5 s
+where it took 11.2, in the same steps and to the same bits.
+
 A result file of 300,000 series of 250 values (799 MB) is built and written in
 0.88 s (Julia 0.97 s).
 
@@ -359,7 +367,7 @@ to a tolerance where the two are meant to agree to the bit.
 | `test_farfield` | Far-field paths on cells: the helpers, 113 models laid out, differentiated and run, the refusals | `tools/farfield_fixtures.jl` |
 | `test_laplace` | A semi-analytical path's Laplace-domain transfer functions and their inversion: 73 paths, their unit responses and evaluation counts, the complex arithmetic, 38 refusals | `tools/laplace_fixtures.jl` |
 | `test_farfield_semi` | Semi-analytical paths in a run: 53 models laid out, differentiated and run, their histories, restarts and balance warnings, the refusals | `tools/farfield_semi_fixtures.jl` |
-| `test_solvers`, `test_sparselu` | The solvers and the LUs on problems of their own, and on the problems the Python package's solvers were run on | `../julia/test/solvers/fixtures.json` (the Julia package's); `KOMPARTMENT_SPARSE_FIXTURES` for the application's own matrices (see `../julia/README.md`) |
+| `test_solvers`, `test_sparselu` | The solvers and the LUs on problems of their own, and on the problems the Python package's solvers were run on; the LU chosen without the trials that could not change it against the choice made in full, and every formation and solve after it, to the bit | `../julia/test/solvers/fixtures.json` (the Julia package's); `KOMPARTMENT_SPARSE_FIXTURES` for the application's own matrices (see `../julia/README.md`) |
 | `test_runlog` | The run log: 780 numbers written as the page writes them, and the logs of 370 runs, word for word | `tools/runlog_fixtures.jl` |
 | `test_nonfinite` | 56 models that make a value that is not a number, run on each solver: where it is said to start, the warnings before a run, equations written back out | `tools/nonfinite_fixtures.jl` |
 | `test_stats` | The statistics: JavaScript's reading of values, named streams and columns of uniforms, the normal functions, 105 distributions at 42 probabilities and 61 values, correlations and Iman-Conover, every sensitivity method's settings, runs, refusals and design, settings past what a double counts among them; 1,960 cases | `tools/stats_fixtures.jl` |

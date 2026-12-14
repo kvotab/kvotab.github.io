@@ -336,6 +336,291 @@ void against_dense() {
     std::printf("the sparse LUs against a dense solve: %d systems\n", solved);
 }
 
+// --- the choice made without the trials that cannot change it -----------------------------------------
+
+/// A pattern of one of six shapes, its diagonal always there: random entries; a chain feeding
+/// down with a little back flow; blocks of cells one way round; chains side by side feeding each
+/// other; dense blocks each feeding the next; and one ring, which is one block.
+std::pair<std::vector<I32>, std::vector<I32>> made_up_pattern(Random& rng, int n, int shape) {
+    std::vector<I32> rows, cols;
+    auto entry = [&](int r, int c) {
+        rows.push_back(r);
+        cols.push_back(c);
+    };
+    const int width = rng.between(3, 12);
+    for (int j = 0; j < n; j++) {
+        entry(j, j);
+        if (shape == 0) {
+            const int more = rng.between(0, 3);
+            for (int e = 0; e < more; e++) entry(rng.between(0, n - 1), j);
+        } else if (shape == 1) {
+            if (j + 1 < n) entry(j + 1, j);
+            if (j > 0 && rng.uniform() < 0.3) entry(j - 1, j);
+        } else if (shape == 2) {
+            if (j % 5 != 4 && j + 1 < n) entry(j + 1, j);
+            if (j % 5 != 0) entry(j - 1, j);
+            if (j + 5 < n) entry(j + 5, j);
+        } else if (shape == 3) {
+            if (j + 4 < n) entry(j + 4, j);
+            const int more = rng.between(0, 2);
+            for (int e = 0; e < more && j + 1 < n; e++) entry(rng.between(j + 1, n - 1), j);
+        } else if (shape == 4) {
+            const int b0 = j - j % width;
+            for (int i = b0; i < std::min(n, b0 + width); i++)
+                if (i != j && rng.uniform() < 0.6) entry(i, j);
+            if (b0 + width < n) entry(rng.between(b0 + width, std::min(n - 1, b0 + 2 * width - 1)), j);
+        } else {
+            entry((j + 1) % n, j);
+            if (rng.uniform() < 0.2) entry(rng.between(0, n - 1), j);
+        }
+    }
+    return {rows, cols};
+}
+
+/// Whether two answers are the same to the bit.
+bool same_vec(const Vec& a, const Vec& b) {
+    if (a.size() != b.size()) return false;
+    for (std::size_t i = 0; i < a.size(); i++)
+        if (!check::same_bits(a[i], b[i])) return false;
+    return true;
+}
+
+/// Where its work reaches what it is given, a Gilbert-Peierls factorisation stops there, and
+/// only there: the whole factorisation's work, ended where it ends, is then no less.
+void gp_enough() {
+    Random rng{7};
+    int stopped = 0;
+    int ran_on = 0;
+    for (int trial = 1; trial <= 60; trial++) {
+        const int n = rng.between(5, 120);
+        auto [rows, cols] = made_up_pattern(rng, n, trial % 6);
+        const Pattern p(n, rows, cols);
+        const slu::MiterStructure m = slu::miter_structure(n, p.colptr, p.rowval);
+        Vec J(p.nnz());
+        for (double& v : J) v = rng.normal();
+        // Now and then a column with nothing to pivot on, part of the way along.
+        if (trial % 7 == 0) {
+            const int j = rng.between(n / 2, n - 1);
+            for (I32 q = p.colptr[j]; q < p.colptr[j + 1]; q++) J[static_cast<std::size_t>(q)] = 0.0;
+        }
+        Vec mx(m.mi.size(), 0.0);
+        slu::miter_update(mx, 1.0, J, Vec(static_cast<std::size_t>(n), 0.0), true, m.jtom, m.diag);
+        const std::vector<I32> rcm = slu::rcm_order(n, m.mp, m.mi);
+        for (bool by_rcm : {true, false}) {
+            slu::GP whole(n);
+            slu::gp_factorize(whole, m.mp, m.mi, mx, rcm, by_rcm, sv::INF);
+            CHECK(!whole.reached);
+            const double all = static_cast<double>(whole.flops);
+            for (double enough : {0.0, 1.0, std::floor(all / 2), all, all + 1}) {
+                slu::GP g(n);
+                slu::gp_factorize(g, m.mp, m.mi, mx, rcm, by_rcm, sv::INF, enough);
+                CHECK_MSG(g.reached == (all >= enough), "the factorisation stopped at " + std::to_string(g.flops) + " of " +
+                                                             std::to_string(whole.flops) + ", given " + std::to_string(enough));
+                if (g.reached) {
+                    CHECK(static_cast<double>(g.flops) >= enough && g.flops <= whole.flops);
+                    stopped += 1;
+                } else {
+                    // Not stopped: the whole factorisation, to the last count.
+                    CHECK(g.flops == whole.flops && g.lnz == whole.lnz && g.unz == whole.unz && g.singular == whole.singular);
+                    ran_on += 1;
+                }
+            }
+        }
+    }
+    CHECK(stopped > 100 && ran_on > 60);
+    std::printf("a Gilbert-Peierls factorisation stopped at its work: %d stopped, %d ran on\n", stopped, ran_on);
+}
+
+/// What the comparisons of the choice made lazily and in full came to.
+struct Tally {
+    int took = 0;            // made lazily
+    int full = 0;            // made in full, by auto or refactor
+    int settled_later = 0;   // made lazily, and settled by a fallback later
+    int fallbacks = 0;
+    int solves = 0;
+    int gp_cheaper = 0;      // the block LU made within its budget, and the Gilbert-Peierls LU chosen over it
+};
+
+/// One matrix's choice, made lazily and in full: the same LU, its order, fill and pivots; then
+/// six formations -- now and then a state of a block of its own with nothing on its diagonal, a
+/// value that is no number, rows held -- each one's status, fill, pivots chosen again, fallbacks
+/// and failure, and every solve, to the bit. A formation that falls back to the Gilbert-Peierls
+/// LU after a choice that left its trials out works out that LU's column order and whether it
+/// fills in, as the trials made in full did.
+void compare_choices(Random& rng, int n, const Pattern& p, const Vec& J0, const Vec& mass, bool has_mass, int mode,
+                     double dense_fill, bool too_big, int trial, Tally& tally) {
+    const std::size_t nnz = p.nnz();
+    const std::size_t N = static_cast<std::size_t>(n);
+    std::vector<std::size_t> diag(N, nnz);   // where J holds each diagonal entry
+    for (int j = 0; j < n; j++)
+        for (I32 q = p.colptr[j]; q < p.colptr[j + 1]; q++)
+            if (p.rowval[static_cast<std::size_t>(q)] == j) diag[static_cast<std::size_t>(j)] = static_cast<std::size_t>(q);
+    SparseLUMatrix lazy(n, p.colptr, p.rowval, J0, mass, has_mass, mode, dense_fill, too_big, true, true);
+    SparseLUMatrix whole(n, p.colptr, p.rowval, J0, mass, has_mass, mode, dense_fill, too_big, true, false);
+    const std::string at = "case " + std::to_string(trial) + " of " + std::to_string(n) + " states, mode " + std::to_string(mode);
+    const bool same = lazy.kind == whole.kind && lazy.ordering == whole.ordering && lazy.fill == whole.fill &&
+                      lazy.trial_repivots == whole.trial_repivots && lazy.current == whole.current;
+    CHECK_MSG(same, at + ": chose kind " + std::to_string(lazy.kind) + ", " + slu::ORDERINGS[lazy.ordering] + ", fill " +
+                        std::to_string(lazy.fill) + "; in full kind " + std::to_string(whole.kind) + ", " +
+                        slu::ORDERINGS[whole.ordering] + ", fill " + std::to_string(whole.fill));
+    if (!same) return;   // two LUs: what follows would compare unlike things
+    CHECK(whole.settled);
+    const bool lazily = !lazy.settled;
+    if (lazily) {
+        tally.took += 1;
+        CHECK(lazy.kind == slu::BLOCKS);
+    } else if (mode != slu::SPARSE_MODE && lazy.kind != slu::DENSE) {
+        tally.full += 1;
+        CHECK(lazy.has_q == whole.has_q && lazy.fills_in == whole.fills_in);
+    }
+    // The block LU made within its budget, and passed over all the same: the Gilbert-Peierls
+    // LU is cheaper, which only its trial, made, can say.
+    if (mode == slu::AUTO && whole.kind == slu::SPARSE && !whole.fills_in) {
+        auto [nb, block] = slu::block_triangular(n, p.colptr, p.rowval);
+        if (nb > 1) {
+            slu::BK bk = slu::bk_new(n, p.colptr, p.rowval, nb, block);
+            bk.limit = slu::OPS_BUDGET;
+            if (slu::bk_factor(bk, 1e-3, J0, mass, has_mass)) tally.gp_cheaper += 1;
+        }
+    }
+    if (lazy.kind == slu::DENSE) return;
+    for (int step = 0; step < 6; step++) {
+        Vec J(nnz);
+        for (std::size_t q = 0; q < nnz; q++) J[q] = J0[q] * (1 + 0.5 * rng.normal());
+        const double a = step == 0 ? 1e-3 : (step % 2 == 0 ? 0.5 : 30.0);
+        // A state of a block of its own with nothing on its diagonal, or a value that is no
+        // number: the kept-pivot LU declines, and the Gilbert-Peierls LU takes the matrix.
+        if (step == 2 && trial % 2 == 0) {
+            const int i = rng.between(0, n - 1);
+            if (diag[static_cast<std::size_t>(i)] < nnz && !has_mass) J[diag[static_cast<std::size_t>(i)]] = 2.0;   // 1 - 0.5 * 2
+        }
+        if (step == 4 && trial % 4 == 0) J[static_cast<std::size_t>(rng.between(0, static_cast<int>(nnz) - 1))] = std::nan("");
+        std::vector<std::uint8_t> held;
+        if (step == 3 && trial % 3 == 1) {
+            held.assign(N, 0);
+            for (auto& h : held) h = rng.uniform() < 0.1 ? 1 : 0;
+        }
+        const std::uint8_t* hp = held.empty() ? nullptr : held.data();
+        const int st = slu::form(lazy, a, J, hp);
+        const int st_whole = slu::form(whole, a, J, hp);
+        CHECK_MSG(st == st_whole && lazy.fill == whole.fill && lazy.repivots == whole.repivots &&
+                      lazy.fallbacks == whole.fallbacks && lazy.current == whole.current,
+                  at + ", formation " + std::to_string(step + 1) + ": status " + std::to_string(st) + " against " +
+                      std::to_string(st_whole) + ", fallbacks " + std::to_string(lazy.fallbacks) + " against " +
+                      std::to_string(whole.fallbacks));
+        if (st != slu::OK) {
+            CHECK(lazy.fail_column == whole.fail_column && lazy.fail_nonfinite == whole.fail_nonfinite &&
+                  check::same_bits(lazy.fail_value, whole.fail_value));
+            continue;
+        }
+        Vec b(N);
+        for (double& v : b) v = rng.normal();
+        Vec x(N, 0.0);
+        Vec x_whole(N, 0.0);
+        slu::solve(lazy, b, x);
+        slu::solve(whole, b, x_whole);
+        CHECK_MSG(same_vec(x, x_whole), at + ", solve after formation " + std::to_string(step + 1));
+        tally.solves += 1;
+    }
+    tally.fallbacks += static_cast<int>(lazy.fallbacks);
+    if (lazily && lazy.settled) {
+        tally.settled_later += 1;
+        CHECK(lazy.has_q == whole.has_q && lazy.fills_in == whole.fills_in);
+    }
+}
+
+/// Rings of cells, each block closed round on itself, now and then feeding the next.
+std::pair<std::vector<I32>, std::vector<I32>> ring_pattern(Random& rng, int n, int width) {
+    std::vector<I32> rows, cols;
+    for (int j = 0; j < n; j++) {
+        const int b0 = j - j % width;
+        const int b1 = std::min(n, b0 + width);
+        rows.push_back(j);
+        cols.push_back(j);
+        rows.push_back(j + 1 < b1 ? j + 1 : b0);
+        cols.push_back(j);
+        if (b1 < n && rng.uniform() < 0.2) {
+            rows.push_back(b1);
+            cols.push_back(j);
+        }
+    }
+    return {rows, cols};
+}
+
+/// The choice made lazily is the choice made in full, on six shapes of matrix in every mode,
+/// with and without mass, the dense LU's line low or the matrix too big for it; on rings whose
+/// values are spread over twelve orders of magnitude, where the Gilbert-Peierls LU in reverse
+/// Cuthill-McKee's order can fill in less than the block LU (about one in ninety), so that only
+/// its trial, made, says the block LU is not chosen; and on a dense block of 240 states feeding
+/// a chain of 160, whose block LU, 4,579,560 multiply-adds, is past its budget though under the
+/// dense LU's, n^3/12. Not met in some 80,000 matrices tried, and not here: the Gilbert-Peierls
+/// LU in the model's own column order, or the kept-pivot LU in it, cheaper than the block LU.
+void lazy_choice() {
+    Random rng{11};
+    Tally tally;
+    for (int trial = 1; trial <= 300; trial++) {
+        const int n = trial % 10 == 0 ? rng.between(200, 500) : rng.between(2, 120);
+        auto [rows, cols] = made_up_pattern(rng, n, trial % 6);
+        const Pattern p(n, rows, cols);
+        const std::size_t N = static_cast<std::size_t>(n);
+        for (int mode : {slu::AUTO, slu::REFACTOR, slu::SPARSE_MODE}) {
+            const bool has_mass = trial % 3 == 0;
+            Vec mass(N, 1.0);
+            if (has_mass)
+                for (double& v : mass) v = trial % 9 == 0 && rng.uniform() < 0.2 ? 0.0 : 0.5 + rng.uniform();
+            // Now and then the dense LU's line low, or the matrix too big for it.
+            const double dense_fill = trial % 4 == 1 ? 1e-3 : 0.15;
+            const bool too_big = trial % 11 == 0;
+            Vec J0(p.nnz());
+            for (double& v : J0) v = rng.normal() * (trial % 5 == 0 ? 1e3 : 1.0);
+            compare_choices(rng, n, p, J0, mass, has_mass, mode, dense_fill, too_big, trial, tally);
+        }
+    }
+    for (int trial = 1; trial <= 400; trial++) {
+        const int n = rng.between(100, 300);
+        auto [rows, cols] = ring_pattern(rng, n, rng.between(20, 64));
+        const Pattern p(n, rows, cols);
+        Vec J0(p.nnz());
+        for (double& v : J0) v = std::pow(10.0, rng.between(-6, 6)) * (rng.uniform() < 0.5 ? -1 : 1);
+        compare_choices(rng, n, p, J0, Vec(static_cast<std::size_t>(n), 1.0), false, slu::AUTO, 0.15, false, trial, tally);
+    }
+    {
+        const int n = 400;
+        const int m = 240;
+        std::vector<I32> rows, cols;
+        for (int j = 0; j < n; j++) {
+            if (j < m) {
+                for (int i = 0; i < m; i++) {
+                    rows.push_back(i);
+                    cols.push_back(j);
+                }
+            } else {
+                rows.push_back(j);
+                cols.push_back(j);
+            }
+            if (j >= m - 1 && j + 1 < n) {
+                rows.push_back(j + 1);
+                cols.push_back(j);
+            }
+        }
+        const Pattern p(n, rows, cols);
+        Vec J0(p.nnz());
+        for (double& v : J0) v = rng.normal();
+        auto [nb, block] = slu::block_triangular(n, p.colptr, p.rowval);
+        slu::BK bk = slu::bk_new(n, p.colptr, p.rowval, nb, block);
+        const Vec mass(static_cast<std::size_t>(n), 1.0);
+        CHECK(slu::bk_factor(bk, 1e-3, J0, mass, false) && static_cast<double>(bk.ops) > slu::OPS_BUDGET &&
+              static_cast<double>(bk.ops) <= 0.25 * n * n * n / 3);
+        for (int mode : {slu::AUTO, slu::REFACTOR}) compare_choices(rng, n, p, J0, mass, false, mode, 0.15, false, 1, tally);
+    }
+    // Both ways were taken, the late settling, and the Gilbert-Peierls LU over a block LU in budget.
+    CHECK(tally.took > 100 && tally.full > 50 && tally.settled_later > 10 && tally.fallbacks > 20 && tally.solves > 1000 &&
+          tally.gp_cheaper > 0);
+    std::printf("the choice made lazily against the choice made in full: %d lazily, %d in full, %d settled later, "
+                "%d fallbacks, %d solves; the Gilbert-Peierls LU cheaper than a block LU in budget %d times\n",
+                tally.took, tally.full, tally.settled_later, tally.fallbacks, tally.solves, tally.gp_cheaper);
+}
+
 }  // namespace
 
 int main() {
@@ -355,6 +640,14 @@ int main() {
         const bool was = kompartment::parity();
         kompartment::set_parity(exact);
         against_dense();
+        kompartment::set_parity(was);
+    }
+    gp_enough();
+    // The choice made lazily against the choice made in full, both ways of ordering the solve.
+    for (bool exact : {true, false}) {
+        const bool was = kompartment::parity();
+        kompartment::set_parity(exact);
+        lazy_choice();
         kompartment::set_parity(was);
     }
     return check::summary("test_sparselu");
