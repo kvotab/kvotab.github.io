@@ -187,14 +187,17 @@ and no more than the machine's memory has room for: each holds a realisation's
 states at every output time while it solves it, which on an assessment is
 gigabytes, and an engine out of memory loses the whole sample. On a laptop of
 sixteen gigabytes an assessment's sample is solved two at a time; the footer
-says how many, and why. The C++ engine instead solves each in its parts on all
-those cores, as a run of the model is (*Solving a model in parts*), two
-realisations at a time, where a run of the model would be split and is expected
-to be at least half as many times faster as there are cores — an assessment's,
-as a rule: the parts of one realisation leave cores idle while the slowest of
-them finishes, and those of the other fill them. It then holds two realisations
-and their parts rather than many realisations, and the notice at the end says
-*two at a time, each split over 8 cores*. The numbers agree with the
+says how many at a time, and why. The C++ engine instead solves each in its
+parts on all the cores **Cores** says, however few at a time the memory has
+room for, as a run of the model is (*Solving a model in parts*): two
+realisations at a time, or one where the memory has room for no more, wherever
+a run of the model would be split and is expected to be at least half as many
+times faster as there are cores — an assessment's, as a rule. The parts of one
+realisation leave cores idle while the slowest of them finishes, and those of
+the other fill them. It then holds two realisations and their parts rather than
+many realisations, and the notice at the end says *two at a time, each split
+over 8 cores*. With room for two, on ten cores, an assessment's sample takes
+about a fifth of the time it takes solved whole, two at a time. The numbers agree with the
 realisations solved whole to within the tolerance, not to the last digit, as a
 split run's do.
 The footer says which engine solved a run, and the run log starts with the

@@ -39,6 +39,7 @@
 #include "engine/checkrun.hpp"
 #include "engine/flows.hpp"
 #include "engine/runner.hpp"
+#include "engine/split.hpp"
 #include "engine/system.hpp"
 #include "io/dataset.hpp"
 #include "model/names.hpp"
@@ -211,6 +212,14 @@ std::string message_of(const std::vector<Json>& events) {
 }  // namespace
 
 int main() {
+    // What auto learns of a model is kept in this process only: a check below teaches it a split
+    // of the biosphere, which no file of this machine's is to keep -- and before the engine's
+    // thread starts, which reads it.
+#if defined(_WIN32)
+    _putenv_s("KOMPARTMENT_SPLIT_MEMORY", "0");
+#else
+    setenv("KOMPARTMENT_SPLIT_MEMORY", "0", 1);
+#endif
     namespace fs = std::filesystem;
     const fs::path scratch = fs::temp_directory_path() / ("kompartment-cpp-service-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(scratch);
@@ -746,6 +755,31 @@ int main() {
         CHECK(name_of(too_large) == "ErrorException" && message_of(too_large).find("large=true") != std::string::npos &&
               message_of(too_large).find("even held as float32") != std::string::npos);
         CHECK(name_of(limited("w1", false, size - 1)) == "done" && sample_meta("w1").get("precision") == "double");
+    }
+
+    // How many realisations at once (`workers`, which the page bounds by the machine's memory) and
+    // the threads in all (`threads`, 0 for every core), said apart: a sample of a model a run of
+    // which auto would split -- as taught here, a split measured at 8 times a whole solve -- on one
+    // realisation at once is solved a realisation at a time, each split over the threads. Said only
+    // as `workers`, as a page from before says it, one at once is one thread: each is solved whole.
+    const unsigned machine = std::max(1u, std::thread::hardware_concurrency());
+    if (machine >= 2) {
+        split_memory_forget();
+        split_remember(split_memory_key(layout_signature(System(bio))), Json::object({{"gain", Json(8.0)}, {"bins", Json(2LL)}}));
+        in_buffer.put(job_line("a1", "probabilistic", Json(bio_text),
+                               Json::object({{"iterations", Json(4)}, {"seed", Json(4)}, {"workers", Json(1)}, {"threads", Json(0)}})));
+        CHECK(name_of(out_buffer.until_ended("a1")) == "done");
+        const Json apart = sample_meta("a1").get("stats");
+        CHECK_MSG(apart.get("threads").is_number() && apart.get("threads").as_int() == 1 && apart.get("parts").is_number() &&
+                      apart.get("parts").as_int() == 2,
+                  "said apart: " + json_text(apart, 0));
+        in_buffer.put(job_line("a2", "probabilistic", Json(bio_text),
+                               Json::object({{"iterations", Json(4)}, {"seed", Json(4)}, {"workers", Json(1)}})));
+        CHECK(name_of(out_buffer.until_ended("a2")) == "done");
+        const Json alone = sample_meta("a2").get("stats");
+        CHECK_MSG(alone.get("threads").is_number() && alone.get("threads").as_int() == 1 && !alone.has("parts"),
+                  "said as workers alone: " + json_text(alone, 0));
+        split_memory_forget();
     }
 
     // A tornado and a sensitivity design: their runs go back whole, the inputs counted from 0, the

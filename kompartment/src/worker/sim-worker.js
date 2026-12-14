@@ -1662,6 +1662,18 @@ function engineAtOnce(msg, iterations = null) {
 }
 
 /**
+ * How many threads an engine may use in all for this run (its `threads`): the
+ * reader's own number of cores, or every core (0). Said apart from how many
+ * realisations at once (`engineAtOnce`), which the memory bounds: the C++
+ * engine splits each realisation it solves in the model's parts over all of
+ * them, however few at once the memory has room for. The Julia and Python
+ * engines take `workers` for both.
+ */
+function engineThreads(msg) {
+	return Number.isFinite(msg.cores) && msg.cores >= 1 ? Math.round(msg.cores) : 0;
+}
+
+/**
  * A probabilistic run on an engine, held as one made here -- by the engine,
  * which keeps the realisations and answers for them as they are asked for (see
  * ./engine-sample.js). An engine that sends the series anyway is held here.
@@ -1678,6 +1690,7 @@ async function probabilisticOnEngine(msg) {
 		// The reader's own number of cores, where they chose one; otherwise
 		// the engine's -- either no more than the memory has room for.
 		workers: engineAtOnce(msg, msg.iterations ?? null),
+		threads: engineThreads(msg),
 		keep: true,
 		// What the engine may hold, which the page drew from this machine's
 		// memory (`engineLimits`): the tab's limits are not the engine's.
@@ -1742,6 +1755,7 @@ async function designOnEngine(msg) {
 		varied: msg.varied ?? null,
 		large: msg.large === true,
 		workers: engineAtOnce(msg),
+		threads: engineThreads(msg),
 		tornado: msg.tornado ?? null,
 		gsa: msg.gsa ?? null,
 	});

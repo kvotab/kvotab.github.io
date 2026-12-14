@@ -330,6 +330,11 @@ struct ProbabilisticOptions : DesignOptions {
     /// How many threads share the realisations (at most the machine's cores, at least one);
     /// 0 for every core.
     int threads = 0;
+    /// How many realisations are solved at once, at most: what the machine's memory has room
+    /// for, which the application works out (`engineWorkers`); 0 for as many as the threads.
+    /// Side by side, each whole, they are no more threads than that; solved in the model's
+    /// parts (`realisations_in_parts`), each is split over every thread all the same.
+    int at_once = 0;
     RealisationProgress on_progress;
     /// How far along the realisations being solved are, so that a display moves while a
     /// realisation of minutes is solved (`RealisationPart`). Neither changes a number.
@@ -360,22 +365,23 @@ struct ProbabilisticOptions : DesignOptions {
 /// is given; a tornado's or a sensitivity design's own count) and keeps the series asked
 /// for (`run_probabilistic`).
 ///
-/// The model is built once. `threads` threads share the realisations, each on a copy of
-/// the built system of its own; the design is drawn whole first, so the answer does not
-/// depend on how many. A failure in the first realisation fails the run (the others stop);
-/// any other that fails is recorded -- its row NaN, `ran` 0, `stats["failed"]` counted and
-/// the first five in `stats["trouble"]`, in the Julia package's words -- and the run goes
-/// on. A run that would hold more than `most_bytes` of doubles keeps float32; past that even
-/// so it is refused (a Julia `ErrorException`), unless `large` lets it come to `asked_bytes`.
+/// The model is built once. `threads` threads share the realisations, no more of them at
+/// once than `at_once` says, each on a copy of the built system of its own; the design is
+/// drawn whole first, so the answer does not depend on how many. A failure in the first
+/// realisation fails the run (the others stop); any other that fails is recorded -- its row
+/// NaN, `ran` 0, `stats["failed"]` counted and the first five in `stats["trouble"]`, in the
+/// Julia package's words -- and the run goes on. A run that would hold more than `most_bytes`
+/// of doubles keeps float32; past that even so it is refused (a Julia `ErrorException`),
+/// unless `large` lets it come to `asked_bytes`.
 ///
 /// Or, where a run of the model on those threads would be split and is expected to be quick
 /// enough for it (`realisations_in_parts`), the realisations are solved two at a time
-/// (`PROB_IN_PARTS_AT_ONCE`), each in the model's parts on every thread, as a replayed one is
-/// (`run_realisation`): `stats["threads"]` is then how many at once, and `stats["parts"]` how
-/// many threads each was split over. A realisation solved so is within the solver's tolerance
-/// of it solved whole, not the same to the bit, and the Julia package's run of it is a whole
-/// one. Should one be solved whole after all -- its split did not add up -- the rest are shared
-/// out side by side, each whole.
+/// (`PROB_IN_PARTS_AT_ONCE`; one where `at_once` says so), each in the model's parts on every
+/// thread, as a replayed one is (`run_realisation`): `stats["threads"]` is then how many at
+/// once, and `stats["parts"]` how many threads each was split over. A realisation solved so
+/// is within the solver's tolerance of it solved whole, not the same to the bit, and the
+/// Julia package's run of it is a whole one. Should one be solved whole after all -- its
+/// split did not add up -- the rest are shared out side by side, each whole.
 ProbabilisticResults run_probabilistic(std::shared_ptr<const Project> project, const ProbabilisticOptions& options = {});
 
 /// Whether a sample's realisations are solved in the model's parts on `threads` threads, two at

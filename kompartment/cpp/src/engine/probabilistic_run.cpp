@@ -385,15 +385,16 @@ struct SharedOut {
     std::vector<Failure> failures;
 };
 
-/// Realisations `frm` to `to - 1` (from 0) shared out between threads, each on a system of
-/// its own, taking the next realisation not yet taken as it finishes one (`_pb_parallel!`).
-/// With `own` (one entry per realisation of the range, `own_times`) each is run on its own
-/// times and kept on them as well.
+/// Realisations `frm` to `to - 1` (from 0) shared out between threads, no more of them at once
+/// than `at_once` (0: no bound but the threads), each on a system of its own, taking the next
+/// realisation not yet taken as it finishes one (`_pb_parallel!`). With `own` (one entry per
+/// realisation of the range, `own_times`) each is run on its own times and kept on them as well.
 ///
 /// Or, where a run of the model on the threads would be split and is expected to be quick
-/// enough for it (`realisations_in_parts`), two at a time (`PROB_IN_PARTS_AT_ONCE`), each on a
-/// system of its own and solved in the model's parts on every thread, as a replayed realisation
-/// is (`run_whole_or_split`): each part's build set by name as the whole build was
+/// enough for it (`realisations_in_parts`), two at a time (`PROB_IN_PARTS_AT_ONCE`; one where
+/// `at_once` is 1), each on a system of its own and solved in the model's parts on every thread
+/// however few `at_once` allows, as a replayed realisation is (`run_whole_or_split`): each part's
+/// build set by name as the whole build was
 /// (`set_inputs`), and so the realisation within the solver's tolerance of it solved whole.
 /// Should one be solved whole after all -- its split did not add up -- the rest are shared out
 /// side by side, each whole, as they would have been.
@@ -402,13 +403,17 @@ SharedOut run_parallel(Held<T>& values, std::vector<std::uint8_t>& ran, const st
                        const std::shared_ptr<System>& sys, const SampleDesign& design, const ValueTable& eff, long long frm, long long to,
                        const std::vector<Json>& kept, const Take& tk, const std::vector<HeldSum>& sums,
                        const std::shared_ptr<const OutputIndex>& outs, const std::vector<double>& grid, const RealisationProgress& on_progress,
-                       const RealisationPart& on_part, const std::function<bool()>& stopped, int threads, double build_ms,
-                       OwnHeld<T>* own = nullptr) {
+                       const RealisationPart& on_part, const std::function<bool()>& stopped, int threads, int at_once,
+                       double build_ms, OwnHeld<T>* own = nullptr) {
     SharedOut out;
     std::vector<Failure>& failures = out.failures;
     const long long span = to - frm;
     if (span <= 0) return out;
     const int most = std::clamp(threads, 1, most_threads());
+    // How many realisations at once at most (`at_once`): what the machine's memory has room for.
+    // Side by side, each whole, they are no more threads than that; in their parts, each is split
+    // over every thread all the same.
+    const int held = at_once > 0 ? std::min(at_once, most) : most;
     // Whether the realisations are, still, solved in the model's parts, two at a time.
     std::atomic<bool> in_parts{false};
     if (most >= 2) {
@@ -419,8 +424,8 @@ SharedOut run_parallel(Held<T>& values, std::vector<std::uint8_t>& ran, const st
     }
     // Over how many threads a realisation solved in its parts was split, the most of them.
     std::atomic<int> split_over{0};
-    // As many as the threads, or the realisations, side by side.
-    const int side = static_cast<int>(std::clamp(static_cast<long long>(most), 1LL, span));
+    // As many as the threads, or the realisations, side by side, or as the memory has room for.
+    const int side = static_cast<int>(std::clamp(static_cast<long long>(held), 1LL, span));
     std::atomic<long long> next{frm};
     std::atomic<bool> stop{false};
     // Stopped (`stopped`), which is not a failure: said once every thread has let go.
@@ -569,18 +574,18 @@ SharedOut run_parallel(Held<T>& values, std::vector<std::uint8_t>& ran, const st
         task(0, parted);
         for (auto& h : helpers) h.join();
     };
-    // Two at a time in their parts -- each part on a thread of its own -- until they are done, or
-    // one is solved whole after all.
+    // Two at a time in their parts -- or one, where the memory has room for no more -- each part on
+    // a thread of its own, until they are done, or one is solved whole after all.
     out.threads = 1;
     if (in_parts.load()) {
-        const int together = static_cast<int>(std::clamp(static_cast<long long>(PROB_IN_PARTS_AT_ONCE), 1LL, span));
+        const int together = static_cast<int>(std::clamp(static_cast<long long>(std::min(PROB_IN_PARTS_AT_ONCE, held)), 1LL, span));
         share_out(together, true);
         out.threads = together;
     }
     // Side by side, each whole: all of them, or those left.
     const long long left = to - std::min(next.load(), to);
     if (!in_parts.load() && !stop.load() && left > 0) {
-        const int ntasks = static_cast<int>(std::clamp(static_cast<long long>(most), 1LL, left));
+        const int ntasks = static_cast<int>(std::clamp(static_cast<long long>(held), 1LL, left));
         share_out(ntasks, false);
         out.threads = ntasks;
     }
@@ -624,13 +629,13 @@ SharedOut fill_values(Held<T>& values, std::vector<std::uint8_t>& ran, const std
     int threads = o.threads == 0 ? most_threads() : o.threads;
     if (!o.own_times)
         return run_parallel(values, ran, project, sys, design, eff, frm, to, kept, tk, sums, outs, grid, o.on_progress, o.on_part, o.stopped,
-                            threads, build_ms);
+                            threads, o.at_once, build_ms);
     // An entry per realisation, each written by the thread that runs it.
     OwnHeld<T> own;
     own.values.resize(static_cast<std::size_t>(std::max(0LL, to - frm)));
     own.t.resize(own.values.size());
     SharedOut out = run_parallel(values, ran, project, sys, design, eff, frm, to, kept, tk, sums, outs, grid, o.on_progress, o.on_part,
-                                 o.stopped, threads, build_ms, &own);
+                                 o.stopped, threads, o.at_once, build_ms, &own);
     own_values = std::move(own.values);
     own_t = std::move(own.t);
     return out;

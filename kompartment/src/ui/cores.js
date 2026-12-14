@@ -102,8 +102,9 @@ function bytesWords(n) {
 }
 
 /**
- * What the footer says about a pool while it runs: `7 cores`, and in the
- * tooltip why it is that many when that is not what was asked for.
+ * What the footer says about a pool while it runs: `7 cores` -- or, where an
+ * engine's memory bounds it, `2 at a time` -- and in the tooltip why it is
+ * that many when that is not what was asked for.
  *
  * @param {{workers: number, asked: number|null, why: string|null, each?: number|null}|null} pool
  * @returns {{text: string, title: string}}
@@ -128,6 +129,12 @@ export function poolNote(pool) {
 		split: `the memory of the tab has room for ${pool.pool > 1 ? `${pool.pool} whole runs side by side`
 			: 'one whole run at a time'}, and in its parts each is done sooner`,
 	}[pool.why] ?? null;
+	// An engine's memory bounds how many runs it holds at once, not the cores:
+	// the C++ engine splits each it solves in its parts over all of them.
+	if (pool.why === 'engine-memory') {
+		const atOnce = n === 1 ? 'one at a time' : `${n} at a time`;
+		return { text: atOnce, title: `The runs are done ${atOnce} — ${why}.` };
+	}
 	const asked = pool.asked == null || pool.asked === n ? ''
 		: n === 1 ? `, not the ${pool.asked} asked for` : ` of the ${pool.asked} asked for`;
 	// Split, the cores asked for are the cores each run is split over.

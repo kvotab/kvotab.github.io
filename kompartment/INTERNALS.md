@@ -7024,7 +7024,14 @@ times, a realisation came to 2.9 GB on the C++ engine and 1.9 GB on the Julia
 one, under the pool's 3.4 GB; the Python engine's process is reckoned 2 GB
 more for its build. Resident memory is no measure of it on macOS, which
 compresses what is not in use: five at once were 13.7 GB resident and
-16.2 GB in all.
+16.2 GB in all. The memory bounds how many realisations at once, not the cores,
+so the worker sends the cores apart, as `threads`: the reader's number, or 0 for
+every core (`engineThreads`). The C++ engine holds no more realisations at once
+than `workers` (`at_once` in `ProbabilisticOptions`) and splits each it solves
+in the model's parts over all of `threads` (below); the Julia and Python engines
+take `workers` for both, and so does the C++ engine where a page from before
+sends only that. The footer says how many at a time where the memory decided
+(`poolNote`: *2 at a time*).
 
 **Or two at a time, in their parts, on the C++ engine.** Whole realisations
 side by side slow each other down, sharing the machine's memory: on the
@@ -7055,9 +7062,16 @@ as they would have been. On the assessment, ten realisations through the page
 took 122 s two at a time, each split over 8 threads, where one at a time they
 took 141 and side by side, each whole, 194; the engine was 11 GB resident at
 most, where it was 7.8 one at a time and reached 27 side by side. Where the
-memory holds the engine to fewer realisations at once than the cores, each is
-split over that many. The Julia and Python engines solve each realisation
-whole.
+memory holds the engine to fewer realisations at once than the cores, they are
+two at a time all the same, or one where it has room for no more, each split
+over every core (`at_once`; *How many at once*). With the page told the machine
+had sixteen gigabytes -- room for two of the assessment's -- ten took 114 s,
+where held to two threads auto's plan split none of them and two at a time
+whole took 563; the engine's peak footprint was 8.9 GB where it was 7.7. Told
+eight -- room for one -- they took 138 s one at a time, at 5.4 GB. A second
+realisation in parts added 3.4 GB to the first's, under the 3.6 GB the page
+reckons a realisation of the model at, so its bound holds for realisations in
+parts as well. The Julia and Python engines solve each realisation whole.
 
 **Stop.** The worker tells the server (`fetch(…, {keepalive: true})`, since the
 page may end the worker next) and the server tells the engine. A run stops at

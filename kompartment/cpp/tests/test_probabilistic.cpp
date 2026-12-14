@@ -718,6 +718,37 @@ int main() {
             CHECK_MSG(parts_of(own) == 0 && own.stats.get("threads").as_int() == std::min<long long>(four, own.held()), "own times: " + json_text(own.stats, 0));
         }
 
+        // Fewer realisations at once than the threads, where the memory has room for no more
+        // (`at_once`): in their parts, one at a time or two, each still split over every thread
+        // -- the same realisations to the bit either way, each part's solve its own -- and side
+        // by side, each whole, no more threads than that: the same sample to the bit.
+        if (four >= 2) {
+            ProbabilisticOptions o;
+            static_cast<DesignOptions&>(o) = eight;
+            o.threads = 4;
+            o.at_once = 1;
+            ProbabilisticResults one = run_probabilistic(learned(bio, 8.0), o);
+            CHECK_MSG(one.stats.get("threads").as_int() == 1 && parts_of(one) >= 2 && parts_of(one) <= four,
+                      "one at once, in parts: " + json_text(one.stats, 0));
+            CHECK_MSG(run_log(one).find("  one after another, each split over " + std::to_string(parts_of(one)) + " threads in its independent parts\n") !=
+                          std::string::npos,
+                      "one at once: " + run_log(one));
+            o.at_once = 2;
+            ProbabilisticResults two = run_probabilistic(learned(bio, 8.0), o);
+            CHECK_MSG(two.stats.get("threads").as_int() == 2 && parts_of(two) == parts_of(one), "two at once, in parts: " + json_text(two.stats, 0));
+            CHECK_MSG(same_sample(one, two), "in parts, one at a time and two: not the same realisations");
+            ProbabilisticResults side = run_probabilistic(as_split(bio, "off"), o);
+            o.at_once = 0;
+            ProbabilisticResults every = run_probabilistic(as_split(bio, "off"), o);
+            CHECK_MSG(parts_of(side) == 0 && side.stats.get("threads").as_int() == 2 && same_sample(side, every),
+                      "two at once, side by side: " + json_text(side.stats, 0));
+            // More at once than the threads is the threads.
+            o.at_once = 16;
+            ProbabilisticResults many = run_probabilistic(as_split(bio, "off"), o);
+            CHECK_MSG(many.stats.get("threads").as_int() == std::min<long long>(four, many.held()), "sixteen at once on four threads: " +
+                                                                                                         json_text(many.stats, 0));
+        }
+
         // A realisation whose split does not add up -- a part of this model cannot start -- is
         // solved whole, and the rest side by side, each whole: the sample whole, to the bit. (Its
         // transfer's rate drawn, so that there is a sample.) Those side by side are those the two

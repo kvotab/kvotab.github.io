@@ -655,8 +655,16 @@ struct Service {
                 po.latin = !(option(options, "latin", Json(true)) == Json(false));
                 if (!varied.is_null()) po.varied = option_strings(varied);
                 if (!(blocks.is_null() || empty_option(blocks))) po.keep = option_strings(blocks);
-                po.threads = static_cast<int>(std::clamp(int_of(option(options, "workers", Json(static_cast<long long>(cores)))), 1LL,
-                                                         static_cast<long long>(cores)));
+                // How many realisations at once (`workers`, which the page bounds by this machine's
+                // memory), and the threads in all where the page says them apart (`threads`, 0 for
+                // every core): realisations solved in the model's parts are each split over all of
+                // them, however few at once. A page from before says only `workers`, which is both.
+                const long long workers = std::clamp(int_of(option(options, "workers", Json(static_cast<long long>(cores)))), 1LL,
+                                                     static_cast<long long>(cores));
+                const Json threads = option(options, "threads");
+                const long long all = threads.is_null() ? workers : int_of(threads);
+                po.threads = static_cast<int>(all <= 0 ? cores : std::min<long long>(all, cores));
+                po.at_once = static_cast<int>(workers);
                 po.large = option(options, "large") == Json(true);
                 // A tornado, or a sensitivity design, in place of a sample.
                 po.tornado = unless_false(tornado);

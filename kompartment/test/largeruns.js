@@ -326,9 +326,17 @@ test('an engine is sent no more realisations at once than the machine’s memory
 	const worker = src('../src/worker/sim-worker.js');
 	assert((worker.match(/workers: engineAtOnce\(msg/g) ?? []).length === 2, 'a sample or a design goes to an engine unbounded');
 	assert(/why: 'engine-memory', each: sized\.each, iterations,/.test(worker), 'the footer is not told why');
-	assert(poolNote({ workers: 2, asked: 8, why: 'engine-memory', each }).title === 'The runs are shared over 2 cores of the 8 '
-		+ 'asked for — no more than this machine’s memory has room for: the engine holds each realisation as it solves it, '
-		+ 'about 3.4 GB of this model.', poolNote({ workers: 2, asked: 8, why: 'engine-memory', each }).title);
+	// And beside it every core it may use -- the reader's number, or 0 for every core -- since the C++ engine
+	// splits each realisation it solves in its parts over all of them, however few at once the memory has room for.
+	assert((worker.match(/workers: engineAtOnce\(msg(?:, msg\.iterations \?\? null)?\),\n\t+threads: engineThreads\(msg\),/g) ?? []).length === 2,
+		'a sample or a design goes to an engine without its threads');
+	assert(/return Number\.isFinite\(msg\.cores\) && msg\.cores >= 1 \? Math\.round\(msg\.cores\) : 0;/.test(worker),
+		'the threads are not the reader’s number, or every core');
+	// What the memory bounds is how many at once, not the cores, and the footer says that.
+	const note = poolNote({ workers: 2, asked: 8, why: 'engine-memory', each });
+	assert(note.text === '2 at a time' && note.title === 'The runs are done 2 at a time — no more than this machine’s memory '
+		+ 'has room for: the engine holds each realisation as it solves it, about 3.4 GB of this model.', JSON.stringify(note));
+	assert(poolNote({ workers: 1, asked: null, why: 'engine-memory', each }).text === 'one at a time', 'one at a time');
 	// The page sends the machine's memory with a tornado and a sensitivity design too.
 	assert((src('../src/ui/app.js').match(/limits: engineFor\(\) \? sampleLimits\(\) : null,/g) ?? []).length === 4, 'a design goes without the memory');
 });
