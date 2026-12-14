@@ -392,8 +392,9 @@ struct SharedOut {
 ///
 /// Or, where a run of the model on the threads would be split and is expected to be quick
 /// enough for it (`realisations_in_parts`), two at a time (`PROB_IN_PARTS_AT_ONCE`; one where
-/// `at_once` is 1), each on a system of its own and solved in the model's parts on every thread
-/// however few `at_once` allows, as a replayed realisation is (`run_whole_or_split`): each part's
+/// `at_once` is 1, or half the threads would be one), each on a system of its own and solved in
+/// the model's parts on its share of every thread however few `at_once` allows, as a replayed
+/// realisation is (`run_whole_or_split`): each part's
 /// build set by name as the whole build was
 /// (`set_inputs`), and so the realisation within the solver's tolerance of it solved whole.
 /// Should one be solved whole after all -- its split did not add up -- the rest are shared out
@@ -412,7 +413,7 @@ SharedOut run_parallel(Held<T>& values, std::vector<std::uint8_t>& ran, const st
     const int most = std::clamp(threads, 1, most_threads());
     // How many realisations at once at most (`at_once`): what the machine's memory has room for.
     // Side by side, each whole, they are no more threads than that; in their parts, each is split
-    // over every thread all the same.
+    // over its share of every thread all the same.
     const int held = at_once > 0 ? std::min(at_once, most) : most;
     // Whether the realisations are, still, solved in the model's parts, two at a time.
     std::atomic<bool> in_parts{false};
@@ -424,6 +425,8 @@ SharedOut run_parallel(Held<T>& values, std::vector<std::uint8_t>& ran, const st
     }
     // Over how many threads a realisation solved in its parts was split, the most of them.
     std::atomic<int> split_over{0};
+    // The threads each realisation solved in its parts is split over: its share of them.
+    int share = most;
     // As many as the threads, or the realisations, side by side, or as the memory has room for.
     const int side = static_cast<int>(std::clamp(static_cast<long long>(held), 1LL, span));
     std::atomic<long long> next{frm};
@@ -482,8 +485,8 @@ SharedOut run_parallel(Held<T>& values, std::vector<std::uint8_t>& ran, const st
                     };
                 Results r;
                 if (parted) {
-                    // In the model's parts on every thread, as a replayed realisation is
-                    // (`run_realisation`): each part's build set by name as this one is.
+                    // In the model's parts on its share of the threads, as a replayed realisation
+                    // is (`run_realisation`): each part's build set by name as this one is.
                     const NamedInputs inputs = inputs_of(*s, design);
                     PreparedRun prepared;
                     prepared.system = s;
@@ -491,7 +494,7 @@ SharedOut run_parallel(Held<T>& values, std::vector<std::uint8_t>& ran, const st
                     prepared.prepare = [&inputs, &design, i](System& part, const Project&) {
                         set_inputs(part, inputs, design.seed, i, !design.is_designed());
                     };
-                    options.threads = most;
+                    options.threads = share;
                     r = run_whole_or_split(project, options, &prepared);
                     const Json& split = r.stats.get("split");
                     if (split.get("used") == Json(true)) {
@@ -574,11 +577,15 @@ SharedOut run_parallel(Held<T>& values, std::vector<std::uint8_t>& ran, const st
         task(0, parted);
         for (auto& h : helpers) h.join();
     };
-    // Two at a time in their parts -- or one, where the memory has room for no more -- each part on
-    // a thread of its own, until they are done, or one is solved whole after all.
+    // Two at a time in their parts -- or one, where the memory has room for no more -- each split
+    // over its share of the threads, until they are done, or one is solved whole after all. Each
+    // over every thread, two were twice as many threads as cores, and slower: one at a time where
+    // a share would be one thread, which is no split.
     out.threads = 1;
     if (in_parts.load()) {
-        const int together = static_cast<int>(std::clamp(static_cast<long long>(std::min(PROB_IN_PARTS_AT_ONCE, held)), 1LL, span));
+        int together = static_cast<int>(std::clamp(static_cast<long long>(std::min(PROB_IN_PARTS_AT_ONCE, held)), 1LL, span));
+        if (most / together < 2) together = 1;
+        share = most / together;
         share_out(together, true);
         out.threads = together;
     }

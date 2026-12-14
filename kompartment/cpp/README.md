@@ -175,12 +175,13 @@ threads, each on a copy of the built system of its own, with the same bits on
 any number of them as on one. Where a run of the model on those threads would
 be split, and is expected to be at least half as many times faster as there
 are threads, the realisations are solved two at a time instead, each in the
-model's parts on every thread, as a replayed one is: within the solver's
+model's parts on half the threads (one at a time on all of them where half would
+be one), as a replayed one is: within the solver's
 tolerance of them solved whole, not the same to the bit (`stats["parts"]` says
 over how many threads). No more realisations are solved at once than the page
 says the machine's memory has room for (`workers`), side by side or in parts,
-and those in parts are each split over every thread all the same (`threads`,
-said apart). Every realisation of the series kept is held, as
+and those in parts are each split over their share of every thread all the same
+(`threads`, said apart). Every realisation of the series kept is held, as
 float32 past what the page says the machine can hold as doubles; the run is
 written as the application's sample archive (`results/sample/`), or kept on the
 engine and asked for its bands, its realisations, a time across them or one of
@@ -214,7 +215,7 @@ parts* says (`simulation.split`: auto, on, off). The parts are read off the
 Jacobian's pattern; the jobs -- sets of materials whose states reach no
 other's -- are packed into a bin per thread (or, once auto has timed a run of
 the model, are each a bin of its own, the threads taking them largest first, up
-to eight a thread: `part_bins`), and each bin, the model with every
+to sixteen a thread: `part_bins`), and each bin, the model with every
 other material switched off, is built and solved on the output grid at its own
 steps on a thread of its own, holding the whole model's far-field layers. Its
 states and its recorders' histories are filed back by name, and a split that

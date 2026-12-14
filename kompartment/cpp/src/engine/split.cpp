@@ -67,8 +67,9 @@ namespace kompartment {
 //   the steps its stiffest part needs, and often more -- six parts of at most 1,846 steps alone
 //   took 2,658 together -- so solved apart the parts took a third less solving and a little
 //   more building, a part's build being most of a whole one there. Two runs at once took 24.7
-//   and 22.1 s, at no more memory. Eight parts a thread is as many as that was measured at
-//   (`part_bins`); past it they are packed by their states.
+//   and 22.1 s, at no more memory; on three threads each, 21 s apart -- nearly eleven parts a
+//   thread -- and 41.7 s in 3 bins by states. Sixteen parts a thread (`part_bins`) holds the
+//   assessment's apart on two threads each; past it they are packed by their states.
 const SplitConstants SPLIT_CONSTANTS = [] {
     SplitConstants c;
     c.shared_work = 0.02;
@@ -80,7 +81,7 @@ const SplitConstants SPLIT_CONSTANTS = [] {
     c.build_fixed = 0.05;
     c.build_contention = 0.5;
     c.untimed_bins = 8;
-    c.part_bins = 8;
+    c.part_bins = 16;
     return c;
 }();
 

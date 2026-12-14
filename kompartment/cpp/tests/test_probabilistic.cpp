@@ -637,6 +637,9 @@ int main() {
         };
         auto same_sample = [&](const ProbabilisticResults& a, const ProbabilisticResults& b) { return sample_worst(a, b, 0.0) == 0.0; };
         auto parts_of = [](const ProbabilisticResults& r) { return r.stats.get("parts").is_number() ? r.stats.get("parts").as_int() : 0LL; };
+        // How many at a time in parts on so many threads: two, each over half of them, or one where
+        // half would be one thread, which is no split.
+        auto at_a_time = [](long long threads, long long held) { return threads / 2 >= 2 ? std::min<long long>(PROB_IN_PARTS_AT_ONCE, held) : 1LL; };
         for (const Case& c : {Case{"the biosphere", bio, eight, 0, 1e-4}, Case{"the waste packages", wp, eight, 0, 1e-4},
                               Case{"the far field", ff, five, 0, 1e-8}, Case{"a tornado of the biosphere", bio, tornado, 0, 1e-4}}) {
             ProbabilisticOptions o;
@@ -645,11 +648,11 @@ int main() {
             ProbabilisticResults parts = run_probabilistic(learned(c.model, 8.0), o);
             ProbabilisticResults whole = run_probabilistic(as_split(c.model, "off"), o);
             if (four >= 2) {
-                CHECK_MSG(parts.stats.get("threads").as_int() == std::min<long long>(PROB_IN_PARTS_AT_ONCE, parts.held()) &&
-                              parts_of(parts) >= 2 && parts_of(parts) <= four,
-                          std::string(c.name) + ": not in parts, two at a time: " + json_text(parts.stats, 0));
+                const long long at = at_a_time(four, parts.held());
+                CHECK_MSG(parts.stats.get("threads").as_int() == at && parts_of(parts) >= 2 && parts_of(parts) <= four / at,
+                          std::string(c.name) + ": not in parts, two at a time, each over half the threads: " + json_text(parts.stats, 0));
                 const std::string log = run_log(parts);
-                CHECK_MSG(log.find("  two at a time, each split over " + std::to_string(parts_of(parts)) + " threads in its independent parts\n") !=
+                CHECK_MSG(log.find("  " + in_parts_text(at) + ", each split over " + std::to_string(parts_of(parts)) + " threads in its independent parts\n") !=
                                   std::string::npos &&
                               log.find("  over ") == std::string::npos,
                           std::string(c.name) + ": the log says how: " + log);
@@ -660,10 +663,11 @@ int main() {
             const double worst = sample_worst(parts, whole, abstol.is_number() ? abstol.as_double() : 0.0);
             CHECK_MSG(worst < c.most, std::string(c.name) + ": the sample in parts differs from the sample whole by " + std::to_string(worst));
             // Each realisation solved so is its replay -- split as a run of the model on as many
-            // threads is -- to the bit: two at a time, neither solved with the other's inputs.
+            // threads as each was split over is -- to the bit: two at a time, neither solved with
+            // the other's inputs.
             if (four >= 2) {
                 RunOptions run;
-                run.threads = four;
+                run.threads = static_cast<int>(parts_of(parts));
                 run.on_grid = true;
                 auto project = learned(c.model, 8.0);
                 long long differs = -1;
@@ -677,12 +681,13 @@ int main() {
                 }
                 CHECK_MSG(differs < 0, std::string(c.name) + ": realisation " + std::to_string(differs) + " in parts is not its replay");
             }
-            // Its realisations on two threads and on eight: each split over as many, the same
-            // within the tolerance -- not to the bit: a part's steps are its own.
+            // Its realisations on two threads: one after another -- half of two threads is one, which
+            // is no split -- each split over both; the same within the tolerance, not to the bit: a
+            // part's steps are its own.
             if (here >= 2) {
                 o.threads = 2;
                 ProbabilisticResults two = run_probabilistic(learned(c.model, 8.0), o);
-                CHECK_MSG(parts_of(two) == 2 && two.stats.get("threads").as_int() == std::min<long long>(PROB_IN_PARTS_AT_ONCE, two.held()),
+                CHECK_MSG(parts_of(two) == 2 && two.stats.get("threads").as_int() == 1,
                           std::string(c.name) + ": on two threads " + json_text(two.stats, 0));
                 CHECK_MSG(sample_worst(two, whole, abstol.is_number() ? abstol.as_double() : 0.0) < c.most, std::string(c.name) + ": on two threads");
             }
@@ -719,9 +724,9 @@ int main() {
         }
 
         // Fewer realisations at once than the threads, where the memory has room for no more
-        // (`at_once`): in their parts, one at a time or two, each still split over every thread
-        // -- the same realisations to the bit either way, each part's solve its own -- and side
-        // by side, each whole, no more threads than that: the same sample to the bit.
+        // (`at_once`): in their parts, one at a time over every thread or two over half of them
+        // each -- the same realisations within the tolerance either way -- and side by side, each
+        // whole, no more threads than that: the same sample to the bit.
         if (four >= 2) {
             ProbabilisticOptions o;
             static_cast<DesignOptions&>(o) = eight;
@@ -735,8 +740,12 @@ int main() {
                       "one at once: " + run_log(one));
             o.at_once = 2;
             ProbabilisticResults two = run_probabilistic(learned(bio, 8.0), o);
-            CHECK_MSG(two.stats.get("threads").as_int() == 2 && parts_of(two) == parts_of(one), "two at once, in parts: " + json_text(two.stats, 0));
-            CHECK_MSG(same_sample(one, two), "in parts, one at a time and two: not the same realisations");
+            const long long at = at_a_time(four, 2);
+            CHECK_MSG(two.stats.get("threads").as_int() == at && parts_of(two) >= 2 && parts_of(two) <= four / at,
+                      "two at once, in parts: " + json_text(two.stats, 0));
+            const Json& bio_abstol = bio.get("simulation").get("abstol");
+            CHECK_MSG(sample_worst(one, two, bio_abstol.is_number() ? bio_abstol.as_double() : 0.0) < 1e-4,
+                      "in parts, one at a time and two: not the same realisations within the tolerance");
             ProbabilisticResults side = run_probabilistic(as_split(bio, "off"), o);
             o.at_once = 0;
             ProbabilisticResults every = run_probabilistic(as_split(bio, "off"), o);

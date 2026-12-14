@@ -64,8 +64,9 @@ inline constexpr long long PROB_MOST_BYTES = 1073741824;
 inline constexpr long long PROB_MOST_BYTES_ASKED = 4LL * 1073741824;
 
 /// How many realisations of a sample are solved in the model's parts at once, each split over
-/// every thread (`realisations_in_parts`): the parts of one leave cores idle while the slowest
-/// of them finishes, and the parts of another fill them.
+/// its share of the threads (`realisations_in_parts`): the parts of one leave cores idle while
+/// the slowest of them finishes, and the parts of another fill them -- two on half the threads
+/// each, not two on every thread, which is twice as many threads as cores, and slower.
 inline constexpr int PROB_IN_PARTS_AT_ONCE = 2;
 
 /// Anything but an input: not a parameter, not a lookup table.
@@ -333,7 +334,7 @@ struct ProbabilisticOptions : DesignOptions {
     /// How many realisations are solved at once, at most: what the machine's memory has room
     /// for, which the application works out (`engineWorkers`); 0 for as many as the threads.
     /// Side by side, each whole, they are no more threads than that; solved in the model's
-    /// parts (`realisations_in_parts`), each is split over every thread all the same.
+    /// parts (`realisations_in_parts`), each is split over its share of every thread all the same.
     int at_once = 0;
     RealisationProgress on_progress;
     /// How far along the realisations being solved are, so that a display moves while a
@@ -376,9 +377,10 @@ struct ProbabilisticOptions : DesignOptions {
 ///
 /// Or, where a run of the model on those threads would be split and is expected to be quick
 /// enough for it (`realisations_in_parts`), the realisations are solved two at a time
-/// (`PROB_IN_PARTS_AT_ONCE`; one where `at_once` says so), each in the model's parts on every
-/// thread, as a replayed one is (`run_realisation`): `stats["threads"]` is then how many at
-/// once, and `stats["parts"]` how many threads each was split over. A realisation solved so
+/// (`PROB_IN_PARTS_AT_ONCE`; one where `at_once` says so, or where half the threads would be
+/// one), each in the model's parts on its share of the threads, as a replayed one is
+/// (`run_realisation`): `stats["threads"]` is then how many at once, and `stats["parts"]` how
+/// many threads each was split over. A realisation solved so
 /// is within the solver's tolerance of it solved whole, not the same to the bit, and the
 /// Julia package's run of it is a whole one. Should one be solved whole after all -- its
 /// split did not add up -- the rest are shared out side by side, each whole.

@@ -7037,8 +7037,9 @@ sends only that. The footer says how many at a time where the memory decided
 side by side slow each other down, sharing the machine's memory: on the
 assessment above ten took 1.8 times as long each as one alone. The C++ engine
 solves a sample's realisations two at a time instead (`PROB_IN_PARTS_AT_ONCE`),
-each on a build of its own and in the model's parts on every thread it has, as
-a replayed realisation is -- `run_whole_or_split` with the realisation's build,
+each on a build of its own and in the model's parts on half the threads it has
+(one at a time on all of them where half would be one thread), as a replayed
+realisation is -- `run_whole_or_split` with the realisation's build,
 each part's build set by name (`set_inputs`) -- where a run of the model on
 those threads would be split, by auto's plan, and is expected to be at least
 half as many times faster as there are threads (`realisations_in_parts`).
@@ -7048,15 +7049,25 @@ build its parts in every realisation, and nothing is split where splitting is
 switched off. Two at a time, because the slowest part sets a realisation's time
 while the cores of the parts done wait, and the parts of a second realisation
 fill them: on the assessment the engine kept six of its ten cores busy on
-average one at a time, and seven two at a time. The sample's `stats.threads` is
-then 2 and `stats.parts` the threads each was split over, which the notice at
-the end says (`coresText`: *two at a time, each split over 8 cores*) and the
-run log too. A realisation in parts agrees with it solved whole to within the
-tolerance, as a split run does -- on the assessment a median of 2e-5 of each
-series' peak, and its worst series the one an ordinary run of the model split
-differs most in, by as much, at seventeen times the absolute tolerance -- so
-the sample's bands move in their last digits; and it is its replay to the bit,
-whichever realisation it was solved beside. Should one be solved whole after
+average one at a time, and seven two at a time. Each on half the threads,
+because two each on every thread were twice as many threads as cores: two runs
+of the assessment at once took 16.9 s each on five of the ten threads where
+each on all ten took 20.0, at 6.5 GB where it was 7.3, and on four each 17.7 to
+20.2 s; through the page, after a run of the model, ten took 98.5 s each on five
+threads where each on all ten took 110.0, the engine at 7.2 GB at its peak where
+it was 9.0, and 86.9 s with the page told the machine had sixteen gigabytes.
+*Cores* below the machine's is the threads in all: at 4 on ten cores the ten
+took 148.8 s, each on two threads, where each on four -- eight threads, twice
+what was asked -- took 94.1. The sample's `stats.threads` is then 2 and
+`stats.parts` the threads each was split over, which the notice at the end says
+(`coresText`: *two at a time, each split over 5 cores*) and the run log too. A
+realisation in parts agrees with it solved whole to within the tolerance, as a
+split run does -- on the assessment a median of 2e-5 of each series' peak, and
+its worst series the one an ordinary run of the model split differs most in, by
+as much, at seventeen times the absolute tolerance -- so the sample's bands move
+in their last digits; and where its parts are solved apart (auto, once it has
+timed the model), it is its replay to the bit, whichever realisation it was
+solved beside and on however many threads. Should one be solved whole after
 all, its split not adding up, the rest are shared out side by side, each whole,
 as they would have been. On the assessment, ten realisations through the page
 took 122 s two at a time, each split over 8 threads, where one at a time they
@@ -7064,8 +7075,9 @@ took 141 and side by side, each whole, 194; the engine was 11 GB resident at
 most, where it was 7.8 one at a time and reached 27 side by side. Where the
 memory holds the engine to fewer realisations at once than the cores, they are
 two at a time all the same, or one where it has room for no more, each split
-over every core (`at_once`; *How many at once*). With the page told the machine
-had sixteen gigabytes -- room for two of the assessment's -- ten took 114 s,
+over its share of every core (`at_once`; *How many at once*). With the page
+told the machine had sixteen gigabytes -- room for two of the assessment's --
+ten took 114 s,
 where held to two threads auto's plan split none of them and two at a time
 whole took 563; the engine's peak footprint was 8.9 GB where it was 7.7. Told
 eight -- room for one -- they took 138 s one at a time, at 5.4 GB. A second
@@ -7079,8 +7091,10 @@ assessment six parts that took at most 1,846 steps alone took 2,658 together
 -- so once a run of the model has been timed, auto there makes each part a bin
 of its own instead of packing them by their states into a bin per thread
 (`part_bins` in `SPLIT_CONSTANTS`, `plan_split`), the threads taking the bins
-largest first, up to eight parts a thread; past that, and for a split asked
-for (*always*), they are packed as the application packs them. Not before a
+largest first, up to sixteen parts a thread -- on three threads each, nearly
+eleven a thread, two of the assessment's at once took 21 s apart and 41.7 s in
+three bins by states; past that, and for a split asked for (*always*), they
+are packed as the application packs them. Not before a
 run has been timed: what a whole solve takes is reckoned from a split's bins
 (`whole_solve_ms`), and parts alone, each taking fewer steps than the whole,
 made the assessment's half of it, and with it the gain a sample is solved in
@@ -7091,10 +7105,10 @@ them run at once than the threads the plan was made for. On the assessment an
 ordinary run took 11.5 s on ten threads where, packed by states (six bins,
 once timed), it took 15.8, and 13.5 s on four where it took 21.5; the spread
 through the page, after a run of the model, 105 s on ten cores where it took
-128, and 89 s with *Cores* at 4 where it took 174 -- fewer bins at once there
-than the twenty two realisations on ten threads each ran -- at an engine peak
-of 8.9 GB where it was 7.9, and 7.7 where it was 7.2. The uranium chain,
-56,475 of the 332,575 states and 11.4 s alone, sets the floor: no packing runs
+128, and 89 s with *Cores* at 4 where it took 174 -- each of the two then on
+every thread, which with *Cores* at 4 left cores free for the other -- at an
+engine peak of 8.9 GB where it was 7.9, and 7.7 where it was 7.2. The uranium
+chain, 56,475 of the 332,575 states and 11.4 s alone, sets the floor: no packing runs
 the model sooner. The Julia and Python engines, and the browser, pack as before.
 
 **Stop.** The worker tells the server (`fetch(…, {keepalive: true})`, since the
