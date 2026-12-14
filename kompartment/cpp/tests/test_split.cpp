@@ -985,6 +985,60 @@ int main() {
         CHECK_EQ(plan_split(sys, *bio, po).why, std::string("16 states, too few to be worth dividing before a run has been timed"));
     }
 
+    // Auto makes each part a bin of its own (`part_bins`) where there are no more parts a thread
+    // than that, the bins taken largest first by no more threads than the plan was made for, and
+    // the account says those threads. A split asked for is packed as the application packs it, one
+    // bin per thread, and so is one past so many parts a thread. The run in its parts apart is the
+    // run whole, to within its tolerance; a part's build is taken back from those built beside it,
+    // `together` at a time.
+    if (wanted("part bins")) {
+        const Json six = model_of("chains(6,5,4)");
+        auto project = project_of(six, "auto");
+        System sys(project);
+        PlanOptions po;
+        po.workers = 2;
+        po.known = Json::object({{"solve_ms", Json(40000.0)}, {"gain", Json(8.0)}});
+        const SplitPlan apart = plan_split(sys, *project, po);
+        const std::string said = "measured at 8.0\xc3\x97 the last time; each of its 6 parts solved apart, on 2 cores";
+        bool alone = apart.use && apart.bins.size() == 6 && apart.why.size() >= said.size() &&
+                     apart.why.compare(apart.why.size() - said.size(), said.size(), said) == 0;
+        for (std::size_t b = 0; alone && b < apart.bins.size(); b++) alone = apart.bins[b] == std::vector<int>{static_cast<int>(b)};
+        CHECK_MSG(alone, "six parts on two threads: " + apart.why);
+        // Not before a run of the model has been timed: a whole solve is reckoned from bins of
+        // several parts, not from parts alone.
+        PlanOptions untimed = po;
+        untimed.known = Json::object({{"gain", Json(8.0)}});
+        CHECK_MSG(plan_split(sys, *project, untimed).bins.size() == 2, "a model not timed yet");
+        PlanOptions plain = po;
+        plain.constants.part_bins = 0;
+        CHECK_MSG(plan_split(sys, *project, plain).bins.size() == 2, "the application's constants");
+        PlanOptions asked = po;
+        asked.mode = Json("on");
+        CHECK_MSG(plan_split(sys, *project, asked).bins.size() == 2, "a split asked for");
+        PlanOptions crowded = po;
+        crowded.constants.part_bins = 2;
+        CHECK_MSG(plan_split(sys, *project, crowded).bins.size() == 2, "three parts a thread, two allowed");
+        split_memory_forget();
+        split_remember(split_memory_key(layout_signature(sys)), Json::object({{"solve_ms", Json(40000.0)}, {"gain", Json(8.0)}}));
+        RunOptions two;
+        two.threads = 2;
+        Results parted = run_project(project, nullptr, two);
+        const Json& account = parted.stats.get("split");
+        CHECK_MSG(account.get("used") == Json(true) && account.get("workers").as_int() == 2 && account.get("jobs").size() == 6,
+                  json_text(account, 0).substr(0, 300));
+        CHECK_MSG(run_log(parted).find("split: 6 independent parts on 2 cores (auto)") != std::string::npos, run_log(parted));
+        Results whole = run_project(project_of(six, "off"), nullptr, two);
+        CHECK_MSG(worst(whole, parted) < 2e-4, "six parts apart against the run whole: " + std::to_string(worst(whole, parted)));
+        split_memory_forget();
+        // Four parts of a quarter each, built in 10 ms where the whole took 20: all four at once,
+        // 2.5 times as slow as alone, nothing fixed; two at a time, 1.5 times, a ninth.
+        Json quarters = Json::array();
+        for (int k = 0; k < 4; k++) quarters.push(Json::object({{"states", Json(25LL)}, {"buildMs", Json(10.0)}}));
+        CHECK(build_fixed(quarters, 100, 20.0, 0.5) == std::optional<double>(0.0));
+        const std::optional<double> paired = build_fixed(quarters, 100, 20.0, 0.5, 2);
+        CHECK_MSG(paired && std::fabs(*paired - 1.0 / 9.0) < 1e-12, paired ? std::to_string(*paired) : std::string("none"));
+    }
+
     set_parity(false);
     std::printf("%d cases (%d models, %d runs, %d run again on other numbers of threads)\n", n, models, runs, threaded);
     return check::summary("test_split");

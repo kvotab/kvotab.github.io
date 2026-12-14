@@ -157,6 +157,11 @@ SplitJobs split_jobs(const System& sys);
 ///   takes the quickest; at zero, one bin per thread.
 /// - `untimed_bins`: the most bins auto packs a model into before a run of it has been timed
 ///   (0: one per thread).
+/// - `part_bins`: how many parts a thread may have at most for auto to make each a bin of its
+///   own, the bins more than the threads and taken by them largest first (0: packed by their
+///   states, as the application packs them). A bin takes at least the steps its stiffest part
+///   needs, and often more, so parts solved apart take fewer steps in all; past so many a
+///   thread the builds a bin each costs outweigh them.
 struct SplitConstants {
     double shared_work = 0.1;
     long long auto_states = 10000;
@@ -167,6 +172,7 @@ struct SplitConstants {
     std::optional<double> build_fixed;
     double build_contention = 0.0;
     long long untimed_bins = 0;
+    long long part_bins = 0;
 };
 
 /// This engine's own (see split.cpp for how they were measured).
@@ -219,7 +225,9 @@ struct PlanOptions {
 /// `SplitConstants`). The prediction is the application's cost model: each bin costs its
 /// share of the whole model's build and of its solve, the bins run side by side, and a split
 /// costs `start_ms` once. Without `known` the ratio is judged on the model's shape alone,
-/// with a larger margin and only for a large model.
+/// with a larger margin and only for a large model. Where the constants say so (`part_bins`),
+/// auto then makes each part a bin of its own instead, however many the threads; a split asked
+/// for is packed as the application packs it.
 SplitPlan plan_split(const System& sys, const Project& project, const PlanOptions& options = {});
 
 /// The plan's bins as the jobs the threads are given (`binJobs`): one per bin, its jobs'
@@ -334,9 +342,10 @@ double whole_solve_ms(const Json& jobs, const std::vector<double>& solving, long
 
 /// The share of a whole build each part pays whatever it holds, from the parts' builds (`f`
 /// in `B * (f + (1 - f) * share)`): their mean, held to [0, 2] -- each bin's build first
-/// taken back from what the others built beside it cost it (`contention`). None where
-/// nothing says.
-std::optional<double> build_fixed(const Json& jobs, long long states, double build_ms, double contention = 0.0);
+/// taken back from what the others built beside it cost it (`contention`): `together` of them
+/// at a time, none for every bin at once. None where nothing says.
+std::optional<double> build_fixed(const Json& jobs, long long states, double build_ms, double contention = 0.0,
+                                  std::optional<long long> together = std::nullopt);
 
 // --- what auto learns -----------------------------------------------------------------------------------
 

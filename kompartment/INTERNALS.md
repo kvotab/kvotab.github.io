@@ -7073,6 +7073,30 @@ realisation in parts added 3.4 GB to the first's, under the 3.6 GB the page
 reckons a realisation of the model at, so its bound holds for realisations in
 parts as well. The Julia and Python engines solve each realisation whole.
 
+**Each part a bin of its own, on the C++ engine.** A bin of several parts
+takes at least the steps its stiffest part needs, and often more -- on the
+assessment six parts that took at most 1,846 steps alone took 2,658 together
+-- so once a run of the model has been timed, auto there makes each part a bin
+of its own instead of packing them by their states into a bin per thread
+(`part_bins` in `SPLIT_CONSTANTS`, `plan_split`), the threads taking the bins
+largest first, up to eight parts a thread; past that, and for a split asked
+for (*always*), they are packed as the application packs them. Not before a
+run has been timed: what a whole solve takes is reckoned from a split's bins
+(`whole_solve_ms`), and parts alone, each taking fewer steps than the whole,
+made the assessment's half of it, and with it the gain a sample is solved in
+parts by (`realisations_in_parts`) -- so a model's first split is packed by
+states, and what it learns stands for the runs after it. The account's
+`workers` is then the threads the bins ran on, not the bins, and no more of
+them run at once than the threads the plan was made for. On the assessment an
+ordinary run took 11.5 s on ten threads where, packed by states (six bins,
+once timed), it took 15.8, and 13.5 s on four where it took 21.5; the spread
+through the page, after a run of the model, 105 s on ten cores where it took
+128, and 89 s with *Cores* at 4 where it took 174 -- fewer bins at once there
+than the twenty two realisations on ten threads each ran -- at an engine peak
+of 8.9 GB where it was 7.9, and 7.7 where it was 7.2. The uranium chain,
+56,475 of the 332,575 states and 11.4 s alone, sets the floor: no packing runs
+the model sooner. The Julia and Python engines, and the browser, pack as before.
+
 **Stop.** The worker tells the server (`fetch(…, {keepalive: true})`, since the
 page may end the worker next) and the server tells the engine. A run stops at
 its next progress report -- Python through `signal`, Julia by returning `false`

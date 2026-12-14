@@ -60,7 +60,15 @@ namespace kompartment {
 // - a whole solve of 70 ms split into 8 bins took 14 ms, one of 7 ms 2.5 ms: splitting pays
 //   down to a few milliseconds here, so the floors are where the time it saves stops being
 //   worth a run that differs from the whole one in its last digits (`auto_solve_ms`), and,
-//   before a model has been timed, the size such a solve takes (`auto_states`).
+//   before a model has been timed, the size such a solve takes (`auto_states`);
+// - an assessment of 332,575 states in 32 parts (the largest, a uranium chain of 56,475 states,
+//   11.4 s alone), packed into 8 bins by their states, took 13.1 s, and each part a bin of its
+//   own 12.4 s on the ten threads; on four, 22.3 s in 4 bins and 13.2 s: a bin takes at least
+//   the steps its stiffest part needs, and often more -- six parts of at most 1,846 steps alone
+//   took 2,658 together -- so solved apart the parts took a third less solving and a little
+//   more building, a part's build being most of a whole one there. Two runs at once took 24.7
+//   and 22.1 s, at no more memory. Eight parts a thread is as many as that was measured at
+//   (`part_bins`); past it they are packed by their states.
 const SplitConstants SPLIT_CONSTANTS = [] {
     SplitConstants c;
     c.shared_work = 0.02;
@@ -72,6 +80,7 @@ const SplitConstants SPLIT_CONSTANTS = [] {
     c.build_fixed = 0.05;
     c.build_contention = 0.5;
     c.untimed_bins = 8;
+    c.part_bins = 8;
     return c;
 }();
 
@@ -701,7 +710,10 @@ SplitPlan no_split(const std::string& mode, const std::string& why, std::optiona
     return p;
 }
 
-SplitPlan plan_split(const System& sys, const Project& project, const PlanOptions& options) {
+namespace {
+
+/// Whether to split, and how, the jobs packed by their states (`planSplit`).
+SplitPlan plan_by_states(const System& sys, const Project& project, const PlanOptions& options) {
     const SplitConstants& c = options.constants;
     const std::string m = (options.mode == "on" || options.mode == "off") ? options.mode.as_string() : std::string("auto");
     if (m == "off") return no_split(m, "switched off");
@@ -824,6 +836,36 @@ SplitPlan plan_split(const System& sys, const Project& project, const PlanOption
     plan.bins = choice.bins;
     plan.predicted = shape;
     plan.why = size + "; up to " + js_to_fixed(shape, 1) + TIMES + " faster on " + bins_text(choice) + " cores";
+    return plan;
+}
+
+}  // namespace
+
+SplitPlan plan_split(const System& sys, const Project& project, const PlanOptions& options) {
+    SplitPlan plan = plan_by_states(sys, project, options);
+    // Auto's, once a run of the model has been timed: each part a bin of its own, where the
+    // constants say so and there are no more parts a thread than they allow -- the threads take
+    // the bins largest first (`run_split`). Not before: what a whole solve takes is reckoned from
+    // a split's bins (`whole_solve_ms`), and from bins each of several parts, which take nearly
+    // the steps the whole does, not from parts alone, which take fewer -- an assessment's came to
+    // half of it so, and the gain a sample is solved in parts by (`realisations_in_parts`) with it.
+    // A split asked for is packed as the application packs it, one bin per thread.
+    const long long per = options.constants.part_bins;
+    const long long cores = std::max<long long>(1, jl_to_int(std::floor(options.workers)));
+    const long long parts = static_cast<long long>(plan.jobs.size());
+    const std::optional<double> solve_ms = known_value(options.known, "solve_ms");
+    const bool timed = solve_ms && std::isfinite(*solve_ms);
+    if (plan.use && plan.mode == "auto" && timed && per > 0 && parts > static_cast<long long>(plan.bins.size()) && parts <= per * cores) {
+        plan.bins.clear();
+        for (long long j = 0; j < parts; j++) plan.bins.push_back({static_cast<int>(j)});
+        // The packing by states said its cores last ("..., on 6 cores"): these are the parts'.
+        std::string why = plan.why;
+        const std::string cores_said = " cores";
+        const std::size_t on = why.rfind(" on ");
+        if (on != std::string::npos && why.size() > cores_said.size() && why.compare(why.size() - cores_said.size(), cores_said.size(), cores_said) == 0)
+            why.erase(on > 0 && why[on - 1] == ',' ? on - 1 : on);
+        plan.why = why + "; each of its " + std::to_string(parts) + " parts solved apart, on " + std::to_string(std::min(parts, cores)) + " cores";
+    }
     return plan;
 }
 
@@ -1171,9 +1213,10 @@ double whole_solve_ms(const Json& jobs, const std::vector<double>& solving, long
     return jl_min(stretched, summed);
 }
 
-std::optional<double> build_fixed(const Json& jobs, long long states, double build_ms, double contention) {
+std::optional<double> build_fixed(const Json& jobs, long long states, double build_ms, double contention, std::optional<long long> together) {
     if (!(build_ms > 0 && states > 0)) return std::nullopt;
-    const double slower = 1 + contention * static_cast<double>(static_cast<long long>(jobs.size()) - 1);
+    const long long beside = together ? std::min<long long>(*together, static_cast<long long>(jobs.size())) : static_cast<long long>(jobs.size());
+    const double slower = 1 + contention * static_cast<double>(beside - 1);
     std::vector<double> seen;
     for (const Json& j : jobs.arr()) {
         const double share = j.get("states").as_double() / static_cast<double>(states);
@@ -1331,12 +1374,17 @@ Results run_whole_or_split(const std::shared_ptr<const Project>& project, const 
     const bool remember = prepared == nullptr;
     const std::string key = split_memory_key(layout_signature(*sys));
     const Json known = split_recall(key);
-    SplitPlan plan = plan_split(*sys, *project, run_plan_options(*project, options, build_ms, known));
+    const PlanOptions po = run_plan_options(*project, options, build_ms, known);
+    SplitPlan plan = plan_split(*sys, *project, po);
+    // The bins side by side: no more than the threads the plan was made for, which a bin a part
+    // can outnumber (`part_bins`).
+    const int threads = static_cast<int>(std::max(1.0, po.workers));
+    const int together = std::max(1, std::min(threads, static_cast<int>(plan.bins.size())));
     std::optional<Results> results;
     if (plan.use) {
         try {
             SplitRunOptions so;
-            so.threads = options.threads;
+            so.threads = threads;
             so.on_progress = options.on_progress;
             if (prepared) so.prepare_part = prepared->prepare;
             SplitRun split = run_split(project, *sys, plan, so);
@@ -1353,7 +1401,7 @@ Results run_whole_or_split(const std::shared_ptr<const Project>& project, const 
             plan.wall_ms = split.wall_ms;
             const double whole_ms = known_value(known, "solve_ms").value_or(split.whole_ms);
             plan.gain = split.expected_ms > 0 ? std::optional<double>(whole_ms / split.expected_ms) : std::nullopt;
-            std::optional<double> fixed = build_fixed(split.jobs, sys->nstate, build_ms, SPLIT_CONSTANTS.build_contention);
+            std::optional<double> fixed = build_fixed(split.jobs, sys->nstate, build_ms, SPLIT_CONSTANTS.build_contention, together);
             if (remember)
                 split_remember(key, Json::object({{"solve_ms", Json(whole_ms)},
                                                   {"gain", plan.gain ? Json(*plan.gain) : Json()},
@@ -1388,7 +1436,8 @@ Results run_whole_or_split(const std::shared_ptr<const Project>& project, const 
                                  {"predicted", plan.predicted ? Json(*plan.predicted) : Json()}});
     if (plan.use) {
         account.set("parts", Json(plan.parts));
-        account.set("workers", Json(static_cast<long long>(plan.bins.size())));
+        // The threads the bins ran on, not the bins: a bin a part can be more (`part_bins`).
+        account.set("workers", Json(static_cast<long long>(together)));
         account.set("jobs", plan.ran);
         account.set("wallMs", Json(plan.wall_ms));
         account.set("gain", plan.gain ? Json(*plan.gain) : Json());
