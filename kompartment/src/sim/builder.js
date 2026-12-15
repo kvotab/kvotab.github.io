@@ -2469,8 +2469,8 @@ export function buildSystem(project, { jacobian: wantJacobian = true } = {}) {
 	// --- which of the moving blocks the derivative reads ----------------------
 	// The moving pass opens every derivative call, and it held every block
 	// that follows the state: those the assembly above reads, and those only
-	// a result, a recorder or an event reads -- a dose, a concentration. On the
-	// Loviisa assessment model 103,167 of the 177,389 moving slots were of the
+	// a result, a recorder or an event reads -- a dose, a concentration. On
+	// assessment model L 103,167 of the 177,389 moving slots were of the
 	// second kind, worked out on every call of the derivative and in every
 	// colour of every Jacobian, and never read by either. So the derivative
 	// runs the blocks its assembly reads and whatever those read in turn, in

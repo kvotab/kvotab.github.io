@@ -8296,10 +8296,10 @@ Measured in Node 20, per call, at steady state:
 | model | states | derivative | clock-only pass | Jacobian |
 |---|---|---|---|---|
 | landscape model | 9,462 | 19.4 → 0.76 ms | 1.32 → 0.05 ms | 151 → 7.7 ms |
-| Loviisa AoRD model-2 | 16,244 | 19.7 → 1.0 ms | 0.70 → 0.07 ms | 2,675 → 229 ms |
+| model L | 16,244 | 19.7 → 1.0 ms | 0.70 → 0.07 ms | 2,675 → 229 ms |
 
-A whole run of the Loviisa model took 1,361 s before and takes 186 s now, in
-the same 5,741 steps. Build times did not change (4.3 s; Loviisa 5.7 s before,
+A whole run of model L took 1,361 s before and takes 186 s now, in
+the same 5,741 steps. Build times did not change (4.3 s; model L 5.7 s before,
 4.9 s now).
 
 **The results are the same to the last bit.**
@@ -8307,7 +8307,7 @@ the same 5,741 steps. Build times did not change (4.3 s; Loviisa 5.7 s before,
 - Every one of the 66 files in the `.eco` corpus here that builds gives
   identical derivative and Jacobian values at six (t, y) points.
 - The ten bundled examples, and full runs of four corpus models (SimpleSilo,
-  BHASimplePA, BHKSimplePA and Loviisa), give identical output series.
+  BHASimplePA, BHKSimplePA and model L), give identical output series.
 
 `test/run.js` has a test that builds a long body in the generators' shapes and
 compares it with the same body compiled whole. It fails if the cut ignores
@@ -8586,7 +8586,7 @@ Five changes came of it. Each does the same arithmetic in the same order, so a
 run that keeps its kind of Jacobian gives the same bits as before.
 
 **The tangent no longer works out the clock.** `evaluate` calls the tangent
-function once per colour of the pattern (54 times on the Loviisa model), and
+function once per colour of the pattern (54 times on model L), and
 every call worked out every algebraic block again. That included the constant
 blocks and the clock-only ones, although along the state their tangents are
 zero by construction and their values are the same in every colour. This was
@@ -8600,7 +8600,7 @@ for all of them: `evaluate`, `evaluateDense`, `jvp` and `df/dp`'s `pvp`, where
 only `evaluate` was wrapped before.
 
 **The derivative no longer works out what only results read.** The moving pass
-ran every block that follows the state. On the Loviisa model 103,167 of the
+ran every block that follows the state. On model L 103,167 of the
 177,389 moving slots are doses and concentrations: read by results, recorders
 and events, never by the derivative, and worked out on every call of the
 derivative and in every colour of every Jacobian. The derivative now runs the
@@ -8638,7 +8638,7 @@ Two consequences beyond speed:
   came under the ceiling. Their Jacobians are constant and evaluated once, and
   compiling the tangent and running it cold cost them about 1.7 s a run more
   than differencing it through 17 calls of a derivative that is already hot.
-  Emitting the left-out blocks costs about 0.1 s of the Loviisa model's build.
+  Emitting the left-out blocks costs about 0.1 s of model L's build.
 
 The Python engine (kompartment/python) leaves out the same blocks: its builder
 works them out from the derivative's phases (`_Builder._derivative_reads`), its
@@ -8676,7 +8676,7 @@ with it, and cost 5 to 10 ns an element. As two small functions of their own
 rtm.html share both this and the LU.
 
 **Measured.** Node 20 on an M1 Max, each model's own solver, the same steps,
-the solve of a first run (the least of two; one for the Loviisa model):
+the solve of a first run (the least of two; one for model L):
 
 | model | states | steps | before | after | |
 |---|---|---|---|---|---|
@@ -8685,10 +8685,10 @@ the solve of a first run (the least of two; one for the Loviisa model):
 | BHKSimplePA | 1,474 | 4,174 | 1.44 s | 1.21 s | 1.19x |
 | BHASimplePA | 1,139 | 2,322 | 0.65 s | 0.56 s | 1.17x |
 | landscape model | 9,462 | 28 | 1.11 s | 0.31 s | 3.6x |
-| Loviisa AoRD model-2 | 16,244 | 5,714 | 128.4 s | 58.4 s | **2.2x** |
+| model L | 16,244 | 5,714 | 128.4 s | 58.4 s | **2.2x** |
 
 Builds are shorter too, since there is less code to compile: 4.6 to 3.4 s on
-the Loviisa model, 4.2 to 3.3 s on the landscape model. The other bundled
+model L, 4.2 to 3.3 s on the landscape model. The other bundled
 examples are too small to move.
 
 **Checked by the bits.** Every run compared here was hashed over every stored
@@ -8706,7 +8706,7 @@ value, at HEAD and after:
 - A Float64Array for the tangent's tape: no faster than the double array V8
   makes of the plain one.
 - Reading the clock-only slots through the derivative's per-instant cache, which
-  saves a clock pass per Jacobian: 2.5 % on the Loviisa model, and it would make
+  saves a clock pass per Jacobian: 2.5 % on model L, and it would make
   the Jacobian rely on every writer of `X` keeping that cache honest.
 - Subnormal numbers: up to 4 % of the state on the decay-chain example, at most
   0.2 % on corpus models. They cost nothing on Apple silicon and can be slow on
