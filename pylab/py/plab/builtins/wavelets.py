@@ -313,8 +313,10 @@ def _split_pair(name):
     l, a, b, rec_groups = _BIOR_SPLIT[name]
     with localcontext() as ctx:
         ctx.prec = _PREC
-        ys = sorted([y for y in _yroots(l) if y[1] >= 0], key=lambda y: (float(y[0]), float(y[1])))
-        groups = [[y] if abs(y[1]) < Decimal(10) ** (20 - _PREC) else [y, (y[0], -y[1])] for y in ys]
+        tiny = Decimal(10) ** (20 - _PREC)
+        # a real root kept whatever the sign of the rounding noise in its imaginary part (as _zgroups keeps it)
+        ys = sorted([y for y in _yroots(l) if y[1] >= -tiny], key=lambda y: (float(y[0]), float(y[1])))
+        groups = [[y] if abs(y[1]) < tiny else [y, (y[0], -y[1])] for y in ys]
 
         def filt(ones, gs):
             # each y root r gives the factor (1 - y/r): in z, (1 + (4r - 2) z + z^2)/(4r) up to scale; its zeros
