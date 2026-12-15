@@ -15,6 +15,9 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <thread>
+#include <vector>
 
 namespace kompartment {
 
@@ -80,6 +83,25 @@ public:
 private:
     Helpers* was_;
     int was_owner_;
+};
+
+/// Threads started to help this one while it lives -- a run solved whole, whose other cores
+/// have nothing to do (engine/split): up to `count` of them, as many as the system will start,
+/// this thread their only owner (`helpers_here`). Ended and waited for when it goes, and what
+/// this thread's helpers were put back.
+class HelperThreads {
+public:
+    explicit HelperThreads(int count);
+    ~HelperThreads();
+    HelperThreads(const HelperThreads&) = delete;
+    HelperThreads& operator=(const HelperThreads&) = delete;
+    /// How many threads were started.
+    int started() const noexcept { return static_cast<int>(threads_.size()); }
+
+private:
+    Helpers helpers_{1};
+    std::vector<std::thread> threads_;
+    std::optional<HelpersHere> here_;
 };
 
 /// Lets the processor rest a moment in a loop that waits on another thread.

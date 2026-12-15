@@ -15,7 +15,8 @@
 // this process and in its file, and a file written by hand with what is not a number in it;
 // this engine's constants; parts kept built from one run to the next, to the bit of parts
 // built anew; the parts' block LUs shared with the threads that have no part left, to the
-// bit of nothing shared.
+// bit of nothing shared; runs solved whole helped by the threads they may use besides their
+// own, to the bit of a run on one thread, and no helper for a run side by side or a small one.
 //
 // KOMPARTMENT_SPLIT_ONLY=text runs only the cases whose name holds it (for a sanitizer build).
 // KOMPARTMENT_SPLIT_TIMING=1 times a made-up model of independent chains, whole and split.
@@ -1227,6 +1228,79 @@ int main() {
                     "%lld solves and %lld derivatives shared, %lld blocks and segments and %lld chunks of rows taken by helpers\n",
                     compared, after.factorisations - before.factorisations, after.solves - before.solves,
                     derivatives_after.shared - derivatives_before.shared, after.by_helpers - before.by_helpers,
+                    derivatives_after.by_helpers - derivatives_before.by_helpers);
+    }
+
+    // A run solved whole starts helpers on the threads it may use besides its own, which its
+    // block LU and derivative share their work with: every run starting them and everything
+    // shared, each run on 2, 4 and 8 threads is the run on one, to the bit, both ways of
+    // ordering the solve; and none is started for a run that is one of several side by side,
+    // nor below `HELP_WHOLE_FROM` states.
+    if (wanted("whole helped")) {
+        // `share`: everything shared, the LU's and the derivative's thresholds 0; `any`: helpers
+        // started for a run of any size.
+        auto whole_run = [&](const Json& model, int threads, bool share, bool any, bool nest) {
+            Json m = with_split(model, "off");
+            m["simulation"].set("matrix", Json("refactor"));
+            RunOptions ro;
+            ro.threads = threads;
+            ro.nest = nest;
+            if (any) help_whole_from(0);
+            if (share) {
+                slu::share_from(0, 0);
+                share_derivative_from(0, 8);
+            }
+            Results r;
+            try {
+                r = run_project(std::make_shared<const Project>(m), nullptr, ro);
+            } catch (...) {
+                help_whole_from(HELP_WHOLE_FROM);
+                slu::share_from(slu::SHARE_WORK, slu::SHARE_WIDER);
+                share_derivative_from(SHARE_DERIVATIVE_WORK, DERIVATIVE_CHUNK);
+                throw;
+            }
+            help_whole_from(HELP_WHOLE_FROM);
+            slu::share_from(slu::SHARE_WORK, slu::SHARE_WIDER);
+            share_derivative_from(SHARE_DERIVATIVE_WORK, DERIVATIVE_CHUNK);
+            return r;
+        };
+        auto counts = [] {
+            const slu::SharedSoFar lu = slu::shared_so_far();
+            return lu.factorisations + lu.solves + derivatives_shared().shared;
+        };
+        const slu::SharedSoFar lu_before = slu::shared_so_far();
+        const DerivativesShared derivatives_before = derivatives_shared();
+        int compared = 0;
+        for (const bool exact : {true, false}) {
+            set_parity(exact);
+            for (const std::string name : {"biosphere", "recording", "a min/max of no state, per nuclide", "farfield and I-129", "farfield on two paths and I-129"}) try {
+                const Json model = model_of(name);
+                const Results alone = whole_run(model, 1, false, false, true);
+                CHECK_MSG(alone.stats.get("split").get("used") == Json(false), name + ": solved whole");
+                for (const int threads : {2, 4, 8}) {
+                    CHECK_MSG(same_bits(whole_run(model, threads, true, true, true), alone),
+                              name + " whole on " + std::to_string(threads) + " threads" + (exact ? "" : ", parity off") + ": helped, the run on one thread");
+                    compared++;
+                }
+                // Side by side, or below the states it takes: no helper, so nothing shared, however
+                // little it would take to share it.
+                const long long was = counts();
+                CHECK_MSG(same_bits(whole_run(model, 4, true, true, false), alone) && counts() == was, name + ": a run side by side is not helped");
+                CHECK_MSG(same_bits(whole_run(model, 4, true, false, true), alone) && counts() == was, name + ": a run of few states is not helped");
+            } catch (const std::exception& e) {
+                CHECK_MSG(false, name + " whole: " + e.what());
+            }
+        }
+        set_parity(true);
+        const slu::SharedSoFar lu_after = slu::shared_so_far();
+        const DerivativesShared derivatives_after = derivatives_shared();
+        CHECK_MSG(lu_after.factorisations > lu_before.factorisations && lu_after.solves > lu_before.solves &&
+                      derivatives_after.shared > derivatives_before.shared,
+                  "runs solved whole shared their work");
+        std::printf("runs solved whole and helped: %d against the run on one thread, %lld factorisations, %lld solves and %lld derivatives shared, "
+                    "%lld blocks and segments and %lld chunks of rows taken by helpers\n",
+                    compared, lu_after.factorisations - lu_before.factorisations, lu_after.solves - lu_before.solves,
+                    derivatives_after.shared - derivatives_before.shared, lu_after.by_helpers - lu_before.by_helpers,
                     derivatives_after.by_helpers - derivatives_before.by_helpers);
     }
 

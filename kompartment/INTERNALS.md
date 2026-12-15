@@ -9106,6 +9106,29 @@ derivatives the same while both are positive, and after, the same complaint, at
 each fails it; those of the complaint only once the paths' releases were no
 longer read as a rate.
 
+**Helpers for a run solved whole, on the C++ engine.** A run solved whole -- its
+split off, a model that cannot be split, or one the plan finds not worth it --
+ran on one thread and left every other core idle. It now starts helpers on the
+threads it may use besides its own for as long as it lasts (`HelperThreads` in
+`src/util/helpers.cpp`, from `run_whole_or_split`), and its block LU and
+derivative share their work with them as a part's do, to the same bits. It does
+so only where it is one run, not one of several side by side -- scenarios run at
+once, realisations solved whole together -- whose cores are all at work; where
+its thread has no helpers already; and where it has at least `HELP_WHOLE_FROM`
+states (20,000), below which neither its block LU nor its derivative comes to
+what is worth handing over. A realisation solved whole on its share of a
+sample's threads is helped by that share. The assessment run whole on ten
+threads, its split off, took 56.4 s where it took 98.4, three rounds each,
+alternated, in the same 2,941 steps and every value the same to the bit: its
+block LU and its derivative are every part's at once, larger and wider than the
+largest part's, and what stays on its own thread is the rest -- the clock's
+slots, the Jacobian, the solver's own work. `tests/test_split.cpp` runs five
+models whole on 2, 4 and 8 threads, every run helped and everything shared, to
+the bit of the run on one thread, both ways of ordering the solve, and holds a
+run side by side and one of fewer states to nothing shared. Each of three
+deliberate faults -- no helper started, or one for a run side by side or one of
+few states -- fails it, and the thread sanitizer reports nothing.
+
 ## The Python engine's analytic Jacobian, compiled
 
 The Python engine's compiled path ran the derivative, the solvers' loops and

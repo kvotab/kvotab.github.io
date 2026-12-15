@@ -432,7 +432,10 @@ bool split_close(const Json& a, const Json& b);
 /// the application gives it. What `run_project` does with a project it builds itself.
 /// `options.threads` is how many bins the parts are packed into, one per thread (the
 /// machine's cores by default); `options.nest` false is a run that is itself one of several
-/// side by side. `on_progress` and `on_grid` are the run's.
+/// side by side. `on_progress` and `on_grid` are the run's. A run solved whole, not one of
+/// several side by side, of `HELP_WHOLE_FROM` states or more, starts helpers on the threads it
+/// may use besides its own (util/helpers), which its block LU and derivative share their work
+/// with (solvers/sparselu, engine/system): the same numbers to the bit.
 ///
 /// With `prepared`, the run is of the build given there -- a realisation replayed, its inputs
 /// set into the whole model's build -- weighed for a split as a run of the model is, by the
@@ -449,6 +452,11 @@ struct PreparedRun {
 };
 Results run_whole_or_split(const std::shared_ptr<const Project>& project, const RunOptions& options = {},
                            const PreparedRun* prepared = nullptr);
+
+/// From how many states a run solved whole starts helpers: below it, its matrices come to too
+/// little to share (`slu::SHARE_WORK`, `SHARE_DERIVATIVE_WORK`). Tests start them for any.
+inline constexpr int HELP_WHOLE_FROM = 20000;
+void help_whole_from(int states);
 
 /// The plan `run_whole_or_split` would make for a run of this build, on `options.threads`
 /// threads (none: the machine's cores), `options.nest` and `options.on_grid` as the run's, the

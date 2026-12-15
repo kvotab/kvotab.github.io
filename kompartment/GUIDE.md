@@ -2878,7 +2878,10 @@ An assessment's run there takes little more than its largest part alone, on
 four cores as on ten. There, cores with no part left help the parts still
 running solve their matrices and work out their derivatives, to the same
 numbers: on an assessment its largest part, which the run waits for, then
-takes more than a quarter less time, and the run about an eighth less.
+takes more than a quarter less time, and the run about an eighth less. A
+large model solved whole there — **never**, or one that cannot be split — is
+helped the same way by the cores it would otherwise leave idle: an assessment
+solved whole on ten cores takes about two fifths less time, to the same numbers.
 **always** still shares the parts out a share per core.
 
 **A model that has only ever been split is compared once.** How much a split

@@ -1424,6 +1424,12 @@ SplitPlan run_plan(const Project& project, const System& sys, const RunOptions& 
     return plan_split(sys, project, po);
 }
 
+namespace {
+std::atomic<int> help_whole_states{HELP_WHOLE_FROM};
+}  // namespace
+
+void help_whole_from(int states) { help_whole_states.store(states, std::memory_order_relaxed); }
+
 Results run_whole_or_split(const std::shared_ptr<const Project>& project, const RunOptions& options, const PreparedRun* prepared) {
     const double t0 = now_s();
     auto sys = prepared ? prepared->system : std::make_shared<System>(project);
@@ -1484,7 +1490,14 @@ Results run_whole_or_split(const std::shared_ptr<const Project>& project, const 
         RunOptions whole;
         whole.on_progress = options.on_progress;
         whole.on_grid = options.on_grid;
+        // Solved whole on this thread: the threads it may use besides help it with its block LU
+        // and its derivative, where it is one run, not one of several side by side, has no
+        // helpers already, and is large enough for them to have anything to do.
+        std::optional<HelperThreads> helping;
+        if (options.nest && helpers_here() == nullptr && threads > 1 && sys->nstate >= help_whole_states.load(std::memory_order_relaxed))
+            helping.emplace(threads - 1);
         Results r = run_project(project, sys, whole);
+        helping.reset();
         r.timing.set("build_ms", Json(build_ms));
         const Json& total = r.timing.get("total_ms");
         r.timing.set("total_ms", Json((total.is_number() ? total.as_double() : 0.0) + build_ms));

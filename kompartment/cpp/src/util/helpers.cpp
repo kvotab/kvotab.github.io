@@ -119,4 +119,28 @@ HelpersHere::~HelpersHere() {
     here_owner = was_owner_;
 }
 
+HelperThreads::HelperThreads(int count) {
+    for (int k = 0; k < count; k++) {
+        try {
+            threads_.emplace_back([this] {
+                try {
+                    helpers_.help();
+                } catch (...) {
+                    // A thread that cannot help (no memory for its own list) leaves it to the others.
+                }
+            });
+        } catch (...) {
+            break;   // as many as the system would start
+        }
+    }
+    if (!threads_.empty()) here_.emplace(&helpers_, 0);
+}
+
+HelperThreads::~HelperThreads() {
+    here_.reset();
+    helpers_.stop();
+    for (std::thread& t : threads_)
+        if (t.joinable()) t.join();
+}
+
 }  // namespace kompartment
