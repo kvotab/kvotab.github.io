@@ -50455,7 +50455,7 @@ test('the Help cites no source file of its own and reads none of Ecolego’s', a
 	const guide = read('../GUIDE.md');
 	const cited = [...guide.matchAll(/`(?:src|python)\/[^`]+`|`[^`\s]*\.m?js`/g)].map((m) => m[0]);
 	assert(!cited.length, `the Guide cites source files: ${cited.join(', ')}`);
-	const ecolego = /EOutputMode|JavaSimulator|SolverSettingPage|WorkspacePersistence|SimulationManager|LookupTableClassWriter|java-ode15s|<java-solver>|<output-options>|<simulation-settings>|predefined-type|lower-saturation|transport-begin|XMLHandler|XMLFilter|DataObject|DistributionParser|<parameter-model>|<lookup-table-|```xml/;
+	const ecolego = /EOutputMode|JavaSimulator|SolverSettingPage|WorkspacePersistence|SimulationManager|LookupTableClassWriter|java-ode15s|<java-solver>|<output-options>|<simulation-settings>|predefined-type|lower-saturation|transport-begin|XMLHandler|XMLFilter|DataObject|DistributionParser|<parameter-model>|<lookup-table-|\bgetReference\b|\bflux_\b|```xml/;
 	for (const file of ['GUIDE.md', 'INTERNALS.md']) {
 		const lines = read(`../${file}`).split('\n');
 		const at = lines.findIndex((l) => ecolego.test(l));

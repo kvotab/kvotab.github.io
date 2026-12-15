@@ -1012,10 +1012,10 @@ no operation for a multi-source input adds them, which is the format's default.
 Three details the corpus forced:
 
 - **Either end can be a transfer.** 25 of the 41 sources and 11 of the targets
-  are, and what is read and written is the transfer's rate — `getReference`
-  with no prefix calls the default `calculate` method, not `flux_`. (It makes
-  no difference to any real file: every transfer involved is an absolute flux,
-  so rate and flux are the same number.)
+  are, and what is read and written is the transfer's rate as its own equation
+  gives it, not that rate times what its donor holds. (It makes no difference
+  to any real file: every transfer involved is an absolute flux, so rate and
+  flux are the same number.)
 - **A fed parameter becomes an expression.** It no longer holds a number of its
   own, and a parameter here is a number. one base-case model's two fed blocks are
   parameters carrying 52 per-nuclide values each.
@@ -1886,7 +1886,7 @@ non-finite Jacobian entry at its starting state, which is `refuseNonFinite`
 doing its job. The largest models in the corpus all have one now, up to
 model F at 55,728 states.
 
-**Why those two resist.** `LandscapeAllChain_CC23` has 56,649 unrolled bodies
+**Why those two resist.** The landscape model has 56,649 unrolled bodies
 holding 1,446 distinct equations, and looping the dimensions its equations do
 not vary along only reaches 38,819 of them: its worst blocks vary along *every*
 dimension. one release-rate block is 741 values and twelve
@@ -8261,8 +8261,8 @@ correlations up again in the model is what makes it agree.
 V8 will not hand a function of more than 60 KB of bytecode to its optimising
 compiler (`--max-optimized-bytecode-size`, 61,440 bytes). A longer one stays in
 the baseline tier for the whole run, however hot it is. The generated functions
-here pass that as soon as a model is large. On LandscapeAllChain (the SR-PSU
-biosphere model, 9,462 states), the derivative is 3.0 MB of source in 39,710
+here pass that as soon as a model is large. On a landscape model of 9,462
+states, the derivative is 3.0 MB of source in 39,710
 lines and the Jacobian tangent 7.3 MB in 246,892 lines. Raising the limit is no
 way out: at these sizes the optimising compiler crashes, as it did in Node when
 the flag was tried.
@@ -8295,7 +8295,7 @@ Measured in Node 20, per call, at steady state:
 
 | model | states | derivative | clock-only pass | Jacobian |
 |---|---|---|---|---|
-| LandscapeAllChain | 9,462 | 19.4 → 0.76 ms | 1.32 → 0.05 ms | 151 → 7.7 ms |
+| landscape model | 9,462 | 19.4 → 0.76 ms | 1.32 → 0.05 ms | 151 → 7.7 ms |
 | Loviisa AoRD model-2 | 16,244 | 19.7 → 1.0 ms | 0.70 → 0.07 ms | 2,675 → 229 ms |
 
 A whole run of the Loviisa model took 1,361 s before and takes 186 s now, in
@@ -8634,7 +8634,7 @@ Two consequences beyond speed:
   whole tangent, as before anything was left out. A left-out block is still
   emitted, counted and then cut, and a model whose whole tangent is too large
   differences its Jacobian as it did. Judged on the cut tangent instead, two
-  corpus models (LandscapeAllChain_CC23 and LandscapeMainChain_E6, 9,462 states)
+  corpus models (landscape models of 9,462 states)
   came under the ceiling. Their Jacobians are constant and evaluated once, and
   compiling the tangent and running it cold cost them about 1.7 s a run more
   than differencing it through 17 calls of a derivative that is already hot.
@@ -8684,11 +8684,11 @@ the solve of a first run (the least of two; one for the Loviisa model):
 | SimpleSilo | 1,325 | 952 | 0.66 s | 0.49 s | 1.34x |
 | BHKSimplePA | 1,474 | 4,174 | 1.44 s | 1.21 s | 1.19x |
 | BHASimplePA | 1,139 | 2,322 | 0.65 s | 0.56 s | 1.17x |
-| LandscapeAllChain | 9,462 | 28 | 1.11 s | 0.31 s | 3.6x |
+| landscape model | 9,462 | 28 | 1.11 s | 0.31 s | 3.6x |
 | Loviisa AoRD model-2 | 16,244 | 5,714 | 128.4 s | 58.4 s | **2.2x** |
 
 Builds are shorter too, since there is less code to compile: 4.6 to 3.4 s on
-the Loviisa model, 4.2 to 3.3 s on LandscapeAllChain. The other bundled
+the Loviisa model, 4.2 to 3.3 s on the landscape model. The other bundled
 examples are too small to move.
 
 **Checked by the bits.** Every run compared here was hashed over every stored

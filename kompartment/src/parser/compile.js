@@ -313,10 +313,9 @@ function makeFunction(params, src, tables) {
  * V8 will not hand a function of more than 60 KB of bytecode to its optimising
  * compiler. A longer one stays in the baseline tier for the whole run, however
  * hot it is, and raising the limit is no way out: at these sizes the optimising
- * compiler crashes. The functions here get long. The landscape model in the
- * SR-PSU biosphere folder (LandscapeAllChain, 9,462 states) has a derivative
- * of 3 MB of source and a Jacobian tangent of 7 MB, fifty to a hundred times
- * the limit.
+ * compiler crashes. The functions here get long. A landscape model of 9,462
+ * states has a derivative of 3 MB of source and a Jacobian tangent of 7 MB,
+ * fifty to a hundred times the limit.
  *
  * So the body is cut into parts of about PART_CHARS characters, each compiled
  * as a function of its own with the same arguments, and called in order by a
