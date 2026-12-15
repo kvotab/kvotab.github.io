@@ -169,6 +169,12 @@ export const NAMED_LINE_STYLES = {
 	'Severely degraded': { color: 'rgb(185,205,229)', dash: 'solid' },
 	'Completely degraded': { color: 'rgb(220,230,242)', dash: 'solid' },
 	'No barrier': { color: 'rgb(255,255,255)', dash: 'solid' },
+	// Physical degradation states named by time period, in the colours of the
+	// four above, in order
+	'TP1': { color: 'rgb(54,95,146)', dash: 'solid' },
+	'TP2': { color: 'rgb(149,179,216)', dash: 'solid' },
+	'TP3': { color: 'rgb(185,205,229)', dash: 'solid' },
+	'TP4': { color: 'rgb(220,230,242)', dash: 'solid' },
 
 	// The total, which the chart draws in the text colour instead: black is
 	// the page on a dark theme. Kept for the comparison with the browser's

@@ -219,6 +219,20 @@ found when it finishes; it used to leave "release" deleted, and the next
 
     python3 test-axes.py
 
+`test-state-bands.py` covers the colours of the degradation states' bands. A
+result file's states are spans of time, drawn as the chart's background, and
+each band is drawn in the colour of its state's name in `NAMED_LINE_STYLES`
+(rb-chart-axes.js). Older files name the physical states Intact, Moderately
+degraded, Severely degraded and Completely degraded. Newer files name them by
+time period, TP1 to TP4, which must be drawn in those four's colours, in order,
+band for band as a file with the older names. No barrier after them keeps its
+colour. The control is TP5, a name the table does not have: it gets a colour
+made from its name. Before TP1–TP4 were in the table they got such colours too:
+four greens one degree of hue apart, which could not be told apart. The file is
+built in the page with h5wasm.
+
+    python3 test-state-bands.py
+
 `test-presets.py` covers the presets window itself, which the gear opens:
 it floats over the page rather than blocking it, and moves by its title bar.
 The gear opens and closes it, and the focus returns to the gear when Escape

@@ -179,7 +179,13 @@ const NAMED_LINE_STYLES = {
   'Severely degraded': { color: 'rgb(185,205,229)', dash: 'solid' },
   'Completely degraded': { color: 'rgb(220,230,242)', dash: 'solid' },
   'No barrier': { color: 'rgb(255,255,255)', dash: 'solid' },
-  
+  // physical degradation states named by time period, in the colours of the
+  // four above, in order
+  'TP1': { color: 'rgb(54,95,146)', dash: 'solid' },
+  'TP2': { color: 'rgb(149,179,216)', dash: 'solid' },
+  'TP3': { color: 'rgb(185,205,229)', dash: 'solid' },
+  'TP4': { color: 'rgb(220,230,242)', dash: 'solid' },
+
   // Total line has black color
   'Total': { color: 'rgb(0,0,0)', dash: 'solid' },
 };
