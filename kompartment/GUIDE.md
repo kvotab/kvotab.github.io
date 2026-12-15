@@ -2875,7 +2875,10 @@ run of the model, **auto** gives each part a share of its own instead, the cores
 taking the largest first: parts solved together take the small steps the
 fastest-changing of them needs, so solved apart they take fewer steps in all.
 An assessment's run there takes little more than its largest part alone, on
-four cores as on ten. **always** still shares the parts out a share per core.
+four cores as on ten. There, cores with no part left help the parts still
+running solve their matrices, to the same numbers: on an assessment its
+largest part, which the run waits for, then takes a sixth less time, and the
+run a few percent less. **always** still shares the parts out a share per core.
 
 **A model that has only ever been split is compared once.** How much a split
 gains depends on the browser and the machine as much as on the model, and

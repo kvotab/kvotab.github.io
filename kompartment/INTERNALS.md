@@ -8986,6 +8986,67 @@ and two are in the model's own column order, which in some 80,000 matrices
 tried never cost less than the block LU. The browser and the Python and Julia
 engines make the choice in full.
 
+**The block LU shared with threads that have nothing else to do, on the C++
+engine.** A run split into parts takes as long as its largest part. On the
+assessment that is the uranium chain, 56,475 states, which runs alone for the
+second half of a run on ten threads while nine threads have nothing to do; of
+its 7.1 s the block LU took 3.9 -- 1.0 s in 990 factorisations, 2.4 s in 3,957
+solves and 0.5 s choosing. A thread of a split run that has no part left to take
+now helps the parts still running (`Helpers`, `src/util/helpers.cpp`): a part's
+block LU hands over a factorisation or a solve (`bk_factor`, `bk_solve`), works
+at it itself and goes on once it is done, whichever helpers came; a helper
+sleeps while nothing is handed over. In a factorisation, each block whose kept
+pivots pass is refactorised by whichever thread takes it, the largest first, and
+laid out as the solve reads it, with the entries between blocks a run at a time;
+a block whose pivots must be chosen again, or whose values are not all numbers,
+waits for its turn on the part's own thread, in the blocks' order, as on one
+thread. So a formation fails where it fails on one thread, and the blocks after
+that, which may have been refactorised, keep nothing that the next formation
+does not make again. In a solve, each segment -- a block, or a run of blocks of
+one state -- is solved by whichever thread finds it ready, once the segments it
+waits for are solved. It takes their unknowns off its right-hand side itself,
+rather than have each column taken off as soon as its unknown is known, each
+step's entries in the order a solve on one thread takes them off: the same
+operations in the same order, so the same numbers to the bit. They are taken
+rank by rank, every step's first entry, then every step's second, so that one
+subtraction need not wait for the one before. The part's own thread takes the
+segments on a longest path through them, and the helpers the others. The chain's
+solve has a spine: about 90 of its 261 segments each wait for the one before,
+42 % of its work, so its solve can go no more than 2.4 times as fast on any
+number of threads, and taking the unknowns off at the segment costs 15 % more
+than taking each column off at once. A helper takes 15 to 50 µs to wake; kept
+looking instead, nine helpers slowed the part's own thread by more than a third
+on a machine running other work, and looking with a yield of the processor cost
+as much as it gained. On the chain alone, with nine helpers, a factorisation
+took 0.27 ms where it took 1.0, a solve 0.44 ms where it took 0.61, and the
+chain 6.1 s where it took 7.4, the two alternated, to the same bits. A run of
+the assessment on ten threads, each part a bin, took 3 to 12 % less in four
+sessions of runs alternated with the engine before -- 10.3 s where it took 10.6
+in the last, six rounds each, whose rounds varied by more than half a second:
+for the first half of the run the chain shares the machine with the other parts,
+and no thread is free to help. A sample of ten realisations after a run of the
+model, two at a time in their parts, took 71.9 s where it took 72.8, and 75.6
+where it took 76.3, every value the same to the bit: with every core busy, its
+threads are seldom idle. A factorisation or a solve of less work than
+`SHARE_WORK` (100,000 multiply-adds, entries and steps, some 250 µs) is not
+handed over, nor a solve whose longest path is more than four fifths of its
+work: handing it over would cost more than it saves. At 20,000 the assessment's
+middling parts handed over solves of some 50 µs, over before a helper woke, and
+a run on ten threads came out 1 to 2 % slower than at 100,000.
+`tests/test_helpers.cpp` holds the helpers to every piece of work done once,
+owners sharing at once, an owner waiting for a helper still at work and for none
+that does not come, and help ended before and after it starts.
+`tests/test_sparselu.cpp` holds the block LU shared, everything handed over, to
+itself on one thread, to the bit -- on the six shapes of matrix and on chains of
+blocks side by side, both ways of ordering the solve, with formations that fail,
+pivots chosen again, a layout out of date, values that are not numbers and
+answers with zeros of both signs, the helpers asleep between pieces of work and
+kept looking (`stay_awake`) -- and replays the other engines' fixtures again
+shared. `tests/test_split.cpp` holds split runs of five models whose parts use
+the block LU, everything shared, to the runs with nothing shared, on 2, 4 and 8
+threads. Under the thread sanitizer they report nothing; each of 12
+deliberate faults fails one of them.
+
 ## The Python engine's analytic Jacobian, compiled
 
 The Python engine's compiled path ran the derivative, the solvers' loops and

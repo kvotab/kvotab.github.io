@@ -34,6 +34,7 @@
 #include "io/dataset.hpp"
 #include "model/names.hpp"
 #include "util/errors.hpp"
+#include "util/helpers.hpp"
 #include "util/jsnum.hpp"
 #include "util/memory.hpp"
 
@@ -1098,11 +1099,16 @@ SplitRun run_split(const std::shared_ptr<const Project>& project, System& sys, c
     };
     std::vector<std::thread> tasks;
     tasks.reserve(static_cast<std::size_t>(count));
+    // A thread with no part left to take helps the parts still running solve their matrices
+    // (solvers/sparselu, util/helpers), until the last thread to run out of parts says none is.
+    Helpers helpers(count);
+    std::atomic<int> taking{count};
     auto join_all = [&] {
         for (auto& task : tasks)
             if (task.joinable()) task.join();
     };
     auto bin = [&](int w) {
+        HelpersHere here(&helpers, w);
         try {
             while (!stop.load()) {
                 const int k = next.fetch_add(1);
@@ -1118,6 +1124,15 @@ SplitRun run_split(const std::shared_ptr<const Project>& project, System& sys, c
             stop = true;
             failures[static_cast<std::size_t>(w)] = std::current_exception();
         }
+        if (taking.fetch_sub(1) == 1) {
+            helpers.stop();
+        } else {
+            try {
+                helpers.help();
+            } catch (...) {
+                // A thread that cannot help (no memory for its own list) leaves it to the others.
+            }
+        }
         {
             std::lock_guard<std::mutex> hold(finishing);
             finished++;
@@ -1129,6 +1144,7 @@ SplitRun run_split(const std::shared_ptr<const Project>& project, System& sys, c
     } catch (...) {
         // A thread the system would not start: those started are stopped and waited for.
         stop = true;
+        helpers.stop();
         join_all();
         throw;
     }
@@ -1159,6 +1175,7 @@ SplitRun run_split(const std::shared_ptr<const Project>& project, System& sys, c
             // Whatever ended it early -- the progress callback -- the parts still running are
             // told to stop, and are waited for, before it goes further.
             stop = true;
+            helpers.stop();
             join_all();
             throw;
         }

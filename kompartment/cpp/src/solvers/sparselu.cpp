@@ -1,11 +1,14 @@
 #include "solvers/sparselu.hpp"
 
 #include "util/fastmath.hpp"
+#include "util/helpers.hpp"
 #include "util/parity.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
+#include <numeric>
 
 namespace kompartment {
 
@@ -573,6 +576,29 @@ bool rf_load(RF& r, double a, const Vec& values, const Vec& mass, bool has_mass)
     }
     if (has_mass) {
         for (I32 i = 0; i < n; i++) V[dslot[i]] += mass[i];
+    } else {
+        for (I32 i = 0; i < n; i++) V[dslot[i]] += 1.0;
+    }
+    return finite;
+}
+
+/// The same for a block of a block LU, read where J holds the block's entries (`at`) and its
+/// states' mass where they are (`members`): what `rf_load` is given there, the same numbers,
+/// without the copy into the block LU's one buffer that threads would share.
+bool rf_load_at(RF& r, double a, const Vec& values, const I32* at, const Vec& mass, const I32* members, bool has_mass) {
+    const I32 n = r.n;
+    double* V = r.V.data();
+    const I32* jslot = r.jslot.data();
+    const I32* dslot = r.dslot.data();
+    for (I32 s = 0; s < r.nslots; s++) V[s] = 0.0;
+    bool finite = true;
+    for (I32 p = 0; p < r.nnzj; p++) {
+        const double v = -a * values[at[p]];
+        if (!std::isfinite(v)) finite = false;
+        V[jslot[p]] = v;
+    }
+    if (has_mass) {
+        for (I32 i = 0; i < n; i++) V[dslot[i]] += mass[members[i]];
     } else {
         for (I32 i = 0; i < n; i++) V[dslot[i]] += 1.0;
     }
@@ -1425,7 +1451,479 @@ bool bk_values(BK& bk, double a, const Vec& values) {
     return true;
 }
 
+// --- shared with threads that have nothing else to do (`BKShared`) -------------------------------------
+
+std::atomic<double> share_work{SHARE_WORK};
+std::atomic<double> share_wider{SHARE_WIDER};
+std::atomic<long long> factorisations_shared{0};
+std::atomic<long long> solves_shared{0};
+std::atomic<long long> pieces_by_helpers{0};
+
+/// How many times a helper that finds no segment of a shared solve ready looks again before it
+/// leaves the rest to the thread that shared it.
+constexpr int HELPER_PATIENCE = 512;
+/// How many times the thread that shares a solve looks for a segment on a longest path before it
+/// takes one of the others, while helpers are at work on them.
+constexpr int OWNER_PATIENCE = 256;
+
+/// This thread's helpers, where any are helping.
+Helpers* helping_here() noexcept {
+    Helpers* helpers = helpers_here();
+    return helpers != nullptr && helpers->helping() > 0 ? helpers : nullptr;
+}
+
+/// What sharing needs, its factorisation's part made here the first time.
+BKShared& shared_of(BK& bk) {
+    if (!bk.shared) {
+        auto sh = std::make_unique<BKShared>();
+        const I32 nlus = static_cast<I32>(bk.lus.size());
+        sh->block_of_lu.assign(sz(nlus), 0);
+        for (I32 b = 0; b < bk.nblocks; b++)
+            if (bk.lu_of[b] >= 0) sh->block_of_lu[sz(bk.lu_of[b])] = b;
+        sh->by_size.assign(sz(nlus), 0);
+        std::iota(sh->by_size.begin(), sh->by_size.end(), 0);
+        std::stable_sort(sh->by_size.begin(), sh->by_size.end(), [&](I32 x, I32 y) {
+            return bk.lus[sz(x)].ops + bk.lus[sz(x)].nnz > bk.lus[sz(y)].ops + bk.lus[sz(y)].nnz;
+        });
+        sh->refactored.assign(sz(nlus), 0);
+        bk.shared = std::move(sh);
+    }
+    return *bk.shared;
+}
+
+/// How many entries between blocks a thread takes at a time.
+constexpr I64 ENTRIES_AT_A_TIME = 8192;
+
+/// The factorisation's share: each block of more than one state whose pivots are kept, loaded
+/// and refactorised by whichever thread takes it, the largest first, and packed where its pivots
+/// pass (`refactored`) -- `rf_factor`'s own steps where they pass, and nothing else of the
+/// block's changed where they do not. Every other block waits for its turn on this thread.
+/// Where `laid` (no block has chosen its pivots again since the latest layout), each block
+/// refactorised is also laid out as the solve reads it, its pivots' reciprocals with parity
+/// off, and the entries between blocks are worked out, a run at a time, with what a solve
+/// shared reads of them where it is made for this layout: what `bk_values` does, the same
+/// numbers, and whether one is not a number (`not_a_number`).
+void refactor_shared(BK& bk, BKShared& sh, double a, const Vec& values, const Vec& mass, bool has_mass, bool laid, Helpers& helpers) {
+    const I32 nlus = static_cast<I32>(bk.lus.size());
+    const I32* start = bk.start.data();
+    const I32* member = bk.member.data();
+    const I32* base = bk.base.data();
+    const I32* pos = bk.pos.data();
+    const I32* pos_ptr = bk.pos_ptr.data();
+    const I32* by_size = sh.by_size.data();
+    const I32* block_of_lu = sh.block_of_lu.data();
+    std::uint8_t* refactored = sh.refactored.data();
+    const I64 noff = laid ? static_cast<I64>(bk.off_x.size()) : 0;
+    const I64 npull = laid ? bk.npull : 0;
+    const I64 npush = laid ? bk.push_p[sz(bk.n)] : 0;
+    const I64 nin = laid && sh.laid_out == bk.laid_out ? static_cast<I64>(sh.in_x.size()) : 0;
+    auto runs = [](I64 m) { return static_cast<I32>((m + ENTRIES_AT_A_TIME - 1) / ENTRIES_AT_A_TIME); };
+    const I32 off_end = nlus + runs(noff);
+    const I32 pull_end = off_end + runs(npull);
+    const I32 push_end = pull_end + runs(npush);
+    const I32 work_end = push_end + runs(nin);
+    const I32* off_at = bk.off_at.data();
+    sh.next_work.store(0, std::memory_order_relaxed);
+    sh.not_a_number.store(false, std::memory_order_relaxed);
+    // An entry between blocks as `bk_values` works it out: J's value there times -a.
+    auto entries = [&](I32 run, I64 m, const I32* at, double* x, bool check) {
+        const I64 e0 = static_cast<I64>(run) * ENTRIES_AT_A_TIME;
+        const I64 e1 = std::min(m, e0 + ENTRIES_AT_A_TIME);
+        bool finite = true;
+        for (I64 e = e0; e < e1; e++) {
+            const double v = -a * values[off_at[at == nullptr ? e : at[e]]];
+            finite = finite && std::isfinite(v);
+            x[e] = v;
+        }
+        if (check && !finite) sh.not_a_number.store(true, std::memory_order_relaxed);
+    };
+    factorisations_shared.fetch_add(1, std::memory_order_relaxed);
+    const std::function<void(bool)> body = [&](bool helper) {
+        long long took = 0;
+        for (;;) {
+            const I32 k = sh.next_work.fetch_add(1, std::memory_order_relaxed);
+            if (k >= work_end) {
+                if (helper) pieces_by_helpers.fetch_add(took, std::memory_order_relaxed);
+                return;
+            }
+            took += 1;
+            if (k < nlus) {
+                const I32 li = by_size[k];
+                RF& lu = bk.lus[sz(li)];
+                const I32 b = block_of_lu[li];
+                const bool kept = lu.valid && rf_load_at(lu, a, values, pos + pos_ptr[li], mass, member + start[b], has_mass) &&
+                                  rf_refactor(lu) < 0;
+                if (kept) {
+                    rf_pack(lu);
+                    if (laid) {
+                        const I32 m = lu.n;
+                        const I32 g0 = base[b];
+                        std::copy(lu.lval.begin(), lu.lval.begin() + lu.lstart[sz(m)], bk.Lx.begin() + bk.Lp[sz(g0)]);
+                        std::copy(lu.uval.begin(), lu.uval.begin() + lu.ustart[sz(m)], bk.Ux.begin() + bk.Up[sz(g0)]);
+                        for (I32 s = 0; s < m; s++) bk.D[sz(g0 + s)] = lu.dval[sz(s)];
+                        if (bk.quick)
+                            for (I32 s = 0; s < m; s++) bk.Dinv[sz(g0 + s)] = 1.0 / bk.D[sz(g0 + s)];
+                    }
+                }
+                refactored[li] = kept ? 1 : 0;
+            } else if (k < off_end) {
+                entries(k - nlus, noff, nullptr, bk.off_x.data(), true);
+            } else if (k < pull_end) {
+                entries(k - off_end, npull, bk.pull_at.data(), bk.pull_x.data(), false);
+            } else if (k < push_end) {
+                entries(k - pull_end, npush, bk.push_at.data(), bk.push_x.data(), false);
+            } else {
+                entries(k - push_end, nin, sh.in_at.data(), sh.in_x.data(), false);
+            }
+        }
+    };
+    helpers.share(helpers_owner(), body);
+}
+
+/// The solve's part of what sharing needs, for the latest layout (`BKShared`).
+void plan_shared_solve(const BK& bk, BKShared& sh) {
+    const I32 n = bk.n;
+    const I32 nseg = static_cast<I32>(bk.seg_block.size());
+    const I32* seg_start = bk.seg_start.data();
+    const I32* seg_block = bk.seg_block.data();
+    const I32* off_p = bk.off_p.data();
+    const I32* off_step = bk.off_step.data();
+    const I32* push_p = bk.push_p.data();
+    const I32* push_step = bk.push_step.data();
+    const I32* push_at = bk.push_at.data();
+    const I32* run_orig = bk.run_orig.data();
+    // Every entry between segments, in the order a solve on one thread takes it off: the
+    // segments in turn, a block's steps from its last to its first, each one's column; a run's
+    // in the order its blocks came, each one's entries to the segments after the run.
+    auto each = [&](auto&& take) {
+        for (I32 r = 0; r < nseg; r++) {
+            const I32 g0 = seg_start[r];
+            const I32 g1 = seg_start[r + 1];
+            if (seg_block[r] >= 0) {
+                for (I32 g = g1 - 1; g >= g0; g--)
+                    for (I32 e = off_p[g]; e < off_p[g + 1]; e++) take(r, off_step[e], g, e, false);
+            } else {
+                for (I32 at = g0; at < g1; at++)
+                    for (I32 p = push_p[at]; p < push_p[at + 1]; p++) take(r, push_step[p], run_orig[at], push_at[p], true);
+            }
+        }
+    };
+    sh.in_p.assign(sz(n) + 1, 0);
+    I32* in_p = sh.in_p.data();
+    each([&](I32, I32 to, I32, I32, bool) { in_p[to + 1] += 1; });
+    for (I32 g = 0; g < n; g++) in_p[g + 1] += in_p[g];
+    const I32 nin = in_p[n];
+    sh.in_from.assign(sz(nin), 0);
+    sh.in_to.assign(sz(nin), 0);
+    sh.in_at.assign(sz(nin), 0);
+    sh.in_run.assign(sz(nin), 0);
+    sh.in_x.assign(sz(nin), 0.0);
+    std::vector<I32> seg_of(sz(n), 0);
+    for (I32 r = 0; r < nseg; r++)
+        for (I32 g = seg_start[r]; g < seg_start[r + 1]; g++) seg_of[sz(g)] = r;
+    std::vector<I32> fill(sh.in_p.begin(), sh.in_p.begin() + n);
+    // The segments each one's unknowns go to, once each, in the order first met.
+    std::vector<I32> met(sz(nseg), -1);
+    std::vector<I32> count(sz(nseg) + 1, 0);
+    std::vector<I32> targets;
+    std::vector<I32> source;
+    each([&](I32 r, I32 to, I32 from, I32 at, bool run) {
+        const I32 q = fill[sz(to)]++;
+        sh.in_from[sz(q)] = from;
+        sh.in_to[sz(q)] = to;
+        sh.in_at[sz(q)] = at;
+        sh.in_run[sz(q)] = run ? 1 : 0;
+        const I32 t = seg_of[sz(to)];
+        if (met[sz(t)] == r) return;
+        met[sz(t)] = r;
+        source.push_back(r);
+        targets.push_back(t);
+        count[sz(r) + 1] += 1;
+    });
+    // Within each segment, the entries rank by rank: every step's first, then every step's
+    // second, and so on. A step's are still taken off in their order, so its sum is the same;
+    // one after another, the subtractions are of different steps, and need not wait for each
+    // other, as a solve on one thread's, each unknown's column taken off at once, need not.
+    {
+        std::vector<I32> order(sz(nin));
+        std::vector<I32> at_rank;
+        for (I32 r = 0; r < nseg; r++) {
+            const I32 q0 = in_p[seg_start[r]];
+            const I32 q1 = in_p[seg_start[r + 1]];
+            I32 most = 0;
+            for (I32 g = seg_start[r]; g < seg_start[r + 1]; g++) most = std::max(most, in_p[g + 1] - in_p[g]);
+            at_rank.assign(sz(most) + 1, 0);
+            for (I32 q = q0; q < q1; q++) at_rank[sz(q - in_p[sh.in_to[sz(q)]]) + 1] += 1;
+            for (I32 k = 0; k < most; k++) at_rank[sz(k) + 1] += at_rank[sz(k)];
+            for (I32 q = q0; q < q1; q++) order[sz(q0 + at_rank[sz(q - in_p[sh.in_to[sz(q)]])]++)] = q;
+        }
+        auto permuted = [&](auto& list) {
+            auto was = list;
+            for (I32 q = 0; q < nin; q++) list[sz(q)] = was[sz(order[sz(q)])];
+        };
+        permuted(sh.in_from);
+        permuted(sh.in_to);
+        permuted(sh.in_at);
+        permuted(sh.in_run);
+    }
+    for (I32 r = 0; r < nseg; r++) count[sz(r) + 1] += count[sz(r)];
+    sh.next_p = count;
+    sh.next.assign(targets.size(), 0);
+    sh.waits.assign(sz(nseg), 0);
+    std::vector<I32> place(count.begin(), count.begin() + nseg);
+    for (std::size_t k = 0; k < targets.size(); k++) {
+        sh.next[sz(place[sz(source[k])]++)] = targets[k];
+        sh.waits[sz(targets[k])] += 1;
+    }
+    // Each segment's work, its steps and the entries it reads, and a longest path through them:
+    // the segments on one are the sharing thread's own.
+    std::vector<double> work(sz(nseg), 0.0);
+    for (I32 r = 0; r < nseg; r++) {
+        const I32 g0 = seg_start[r];
+        const I32 g1 = seg_start[r + 1];
+        double w = static_cast<double>(g1 - g0) + static_cast<double>(in_p[g1] - in_p[g0]);
+        if (seg_block[r] >= 0) {
+            w += static_cast<double>(bk.Lp[sz(g1)] - bk.Lp[sz(g0)]) + static_cast<double>(bk.Up[sz(g1)] - bk.Up[sz(g0)]);
+        } else {
+            w += static_cast<double>(bk.pull_p[sz(g1)] - bk.pull_p[sz(g0)]);
+        }
+        work[sz(r)] = w;
+    }
+    std::vector<double> to_here(work), from_here(work);
+    for (I32 r = 0; r < nseg; r++)
+        for (I32 k = sh.next_p[sz(r)]; k < sh.next_p[sz(r) + 1]; k++) {
+            const I32 t = sh.next[sz(k)];
+            to_here[sz(t)] = std::max(to_here[sz(t)], to_here[sz(r)] + work[sz(t)]);
+        }
+    for (I32 r = nseg - 1; r >= 0; r--)
+        for (I32 k = sh.next_p[sz(r)]; k < sh.next_p[sz(r) + 1]; k++)
+            from_here[sz(r)] = std::max(from_here[sz(r)], work[sz(r)] + from_here[sz(sh.next[sz(k)])]);
+    sh.work = 0.0;
+    sh.longest = 0.0;
+    for (I32 r = 0; r < nseg; r++) {
+        sh.work += work[sz(r)];
+        sh.longest = std::max(sh.longest, to_here[sz(r)]);
+    }
+    sh.critical.assign(sz(nseg), 0);
+    sh.shared_segments = 0;
+    for (I32 r = 0; r < nseg; r++) {
+        sh.critical[sz(r)] = to_here[sz(r)] + from_here[sz(r)] - work[sz(r)] == sh.longest ? 1 : 0;
+        if (!sh.critical[sz(r)]) sh.shared_segments += 1;
+    }
+    if (!sh.waiting) {
+        sh.waiting.reset(new std::atomic<I32>[sz(nseg)]);
+        sh.own_ready.reset(new std::atomic<I32>[sz(nseg)]);
+        sh.shared_ready.reset(new std::atomic<I32>[sz(nseg)]);
+    }
+    sh.laid_out = bk.laid_out;
+    sh.formed = -1;
+}
+
+/// A segment of a solve, its right-hand side taken from `b`: each step's entries from the
+/// segments before its own taken off, in the order a solve on one thread takes them off, then
+/// the segment solved as there -- a run of blocks of one state level by level, a block by its
+/// LU. Its unknowns go to `zs` and `out`, and go no further: the segments after it take them.
+/// The entries are taken off in one pass over the segment's, rank by rank (`plan_shared_solve`),
+/// each step's in their order: a step's sum is the same sum, and steps that have none cost nothing.
+void segment_solve(const BK& bk, const BKShared& sh, I32 r, const double* b, double* zs, double* out) {
+    const I32 g0 = bk.seg_start[sz(r)];
+    const I32 g1 = bk.seg_start[sz(r) + 1];
+    const I32* row_of_step = bk.row_of_step.data();
+    const I32* col_of_step = bk.col_of_step.data();
+    const double* D = bk.D.data();
+    const double* inv = bk.Dinv.data();
+    const bool quick = bk.quick;
+    for (I32 g = g0; g < g1; g++) zs[g] = b[row_of_step[g]];
+    {
+        // The entries from the segments before, each step's in the order the solve on one
+        // thread takes them off: a run's with parity off fused, zeros and all; every other
+        // only where its unknown is not zero.
+        const I32 q0 = sh.in_p[sz(g0)];
+        const I32 q1 = sh.in_p[sz(g1)];
+        const I32* in_from = sh.in_from.data();
+        const I32* in_to = sh.in_to.data();
+        const double* in_x = sh.in_x.data();
+        if (quick) {
+            const std::uint8_t* in_run = sh.in_run.data();
+            for (I32 q = q0; q < q1; q++) {
+                const double x = zs[in_from[q]];
+                if (in_run[q]) {
+                    zs[in_to[q]] = muladd(-in_x[q], x, zs[in_to[q]]);
+                } else if (x != 0) {
+                    zs[in_to[q]] -= in_x[q] * x;
+                }
+            }
+        } else {
+            for (I32 q = q0; q < q1; q++) {
+                const double x = zs[in_from[q]];
+                if (x != 0) zs[in_to[q]] -= in_x[q] * x;
+            }
+        }
+    }
+    if (bk.seg_block[sz(r)] < 0) {
+        const I32* pull_p = bk.pull_p.data();
+        const I32* pull_step = bk.pull_step.data();
+        const double* pull_x = bk.pull_x.data();
+        for (I32 g = g0; g < g1; g++) {
+            double acc = zs[g];
+            double xg;
+            if (quick) {
+                for (I32 p = pull_p[g], end = pull_p[g + 1]; p < end; p++) acc = muladd(-pull_x[p], zs[pull_step[p]], acc);
+                xg = acc * inv[g];
+            } else {
+                for (I32 p = pull_p[g], end = pull_p[g + 1]; p < end; p++) {
+                    const double xh = zs[pull_step[p]];
+                    if (xh != 0) acc -= pull_x[p] * xh;
+                }
+                xg = acc / D[g];
+            }
+            zs[g] = xg;
+            out[col_of_step[g]] = xg;
+        }
+        return;
+    }
+    const I64* Lp = bk.Lp.data();
+    const I32* Li = bk.Li.data();
+    const double* Lx = bk.Lx.data();
+    const I64* Up = bk.Up.data();
+    const I32* Ui = bk.Ui.data();
+    const double* Ux = bk.Ux.data();
+    for (I32 g = g0; g < g1; g++) {
+        const double zg = zs[g];
+        if (zg == 0) continue;
+        for (I64 q = Lp[g]; q < Lp[g + 1]; q++) zs[Li[q]] -= Lx[q] * zg;
+    }
+    for (I32 g = g1 - 1; g >= g0; g--) {
+        double t = zs[g];
+        for (I64 u = Up[g]; u < Up[g + 1]; u++) t -= Ux[u] * zs[Ui[u]];
+        const double xg = quick ? t * inv[g] : t / D[g];
+        zs[g] = xg;
+        out[col_of_step[g]] = xg;
+    }
+}
+
+/// A segment ready, in a list that takes each segment once a solve.
+inline void put_ready(std::atomic<I32>* list, std::atomic<I32>& tail, I32 r) {
+    const I32 i = tail.fetch_add(1, std::memory_order_relaxed);
+    list[i].store(r + 1, std::memory_order_release);
+}
+
+/// A ready segment, taken off the list, or -1.
+inline I32 take_ready(std::atomic<I32>* list, std::atomic<I32>& head, const std::atomic<I32>& tail) {
+    I32 i = head.load(std::memory_order_relaxed);
+    while (i < tail.load(std::memory_order_acquire)) {
+        const I32 v = list[i].load(std::memory_order_acquire);
+        if (v == 0) return -1;   // put there in a moment
+        if (head.compare_exchange_weak(i, i + 1, std::memory_order_relaxed, std::memory_order_relaxed)) return v - 1;
+    }
+    return -1;
+}
+
+/// The solve shared: each segment solved by whichever thread finds it ready, a segment ready
+/// once those it waits for are solved; the thread that shares it takes those on a longest path
+/// first, and its helpers the others, until none of those is left or none is ready for a while.
+void solve_shared(BK& bk, BKShared& sh, const Vec& b, Vec& out_, Helpers& helpers) {
+    const I32 nseg = static_cast<I32>(bk.seg_block.size());
+    if (sh.formed != bk.formed) {
+        const double* off_x = bk.off_x.data();
+        const I32* in_at = sh.in_at.data();
+        double* in_x = sh.in_x.data();
+        for (std::size_t q = 0, nin = sh.in_x.size(); q < nin; q++) in_x[q] = off_x[in_at[q]];
+        sh.formed = bk.formed;
+    }
+    for (I32 r = 0; r < nseg; r++) {
+        sh.waiting[sz(r)].store(sh.waits[sz(r)], std::memory_order_relaxed);
+        sh.own_ready[sz(r)].store(0, std::memory_order_relaxed);
+        sh.shared_ready[sz(r)].store(0, std::memory_order_relaxed);
+    }
+    sh.own_head.store(0, std::memory_order_relaxed);
+    sh.own_tail.store(0, std::memory_order_relaxed);
+    sh.shared_head.store(0, std::memory_order_relaxed);
+    sh.shared_tail.store(0, std::memory_order_relaxed);
+    sh.solved.store(0, std::memory_order_relaxed);
+    sh.shared_left.store(sh.shared_segments, std::memory_order_relaxed);
+    const std::uint8_t* critical = sh.critical.data();
+    for (I32 r = 0; r < nseg; r++) {
+        if (sh.waits[sz(r)] != 0) continue;
+        if (critical[r]) {
+            put_ready(sh.own_ready.get(), sh.own_tail, r);
+        } else {
+            put_ready(sh.shared_ready.get(), sh.shared_tail, r);
+        }
+    }
+    const double* bp = b.data();
+    double* zs = bk.zs.data();
+    double* out = out_.data();
+    const I32* next_p = sh.next_p.data();
+    const I32* next = sh.next.data();
+    sh.helpers_in.store(0, std::memory_order_relaxed);
+    solves_shared.fetch_add(1, std::memory_order_relaxed);
+    const std::function<void(bool)> body = [&](bool helper) {
+        if (helper) sh.helpers_in.fetch_add(1, std::memory_order_relaxed);
+        I32 r = -1;
+        int idle = 0;
+        long long took = 0;
+        auto leave = [&] {
+            if (!helper) return;
+            sh.helpers_in.fetch_sub(1, std::memory_order_relaxed);
+            pieces_by_helpers.fetch_add(took, std::memory_order_relaxed);
+        };
+        for (;;) {
+            if (r < 0 && !helper) r = take_ready(sh.own_ready.get(), sh.own_head, sh.own_tail);
+            // The others: a helper's, and this thread's where no helper is at them, or none of
+            // its own has come for a while.
+            if (r < 0 && (helper || idle > OWNER_PATIENCE || sh.helpers_in.load(std::memory_order_relaxed) == 0))
+                r = take_ready(sh.shared_ready.get(), sh.shared_head, sh.shared_tail);
+            if (r < 0) {
+                if (sh.solved.load(std::memory_order_acquire) == nseg) {
+                    leave();
+                    return;
+                }
+                if (helper && (sh.shared_left.load(std::memory_order_relaxed) == 0 || ++idle > HELPER_PATIENCE)) {
+                    leave();
+                    return;
+                }
+                if (!helper) idle++;
+                cpu_relax();
+                continue;
+            }
+            idle = 0;
+            took += 1;
+            if (!critical[r]) sh.shared_left.fetch_sub(1, std::memory_order_relaxed);
+            segment_solve(bk, sh, r, bp, zs, out);
+            // The segments this one was the last they waited for: one to go on with, where this
+            // thread would take it, the others for whichever thread comes.
+            I32 then = -1;
+            const bool others_too = !helper && sh.helpers_in.load(std::memory_order_relaxed) == 0;
+            for (I32 k = next_p[r]; k < next_p[r + 1]; k++) {
+                const I32 t = next[k];
+                if (sh.waiting[sz(t)].fetch_sub(1, std::memory_order_acq_rel) != 1) continue;
+                if (then < 0 && (helper ? !critical[t] : (critical[t] || others_too))) {
+                    then = t;
+                } else if (critical[t]) {
+                    put_ready(sh.own_ready.get(), sh.own_tail, t);
+                } else {
+                    put_ready(sh.shared_ready.get(), sh.shared_tail, t);
+                }
+            }
+            sh.solved.fetch_add(1, std::memory_order_release);
+            r = then;
+        }
+    };
+    helpers.share(helpers_owner(), body);
+}
+
 }  // namespace
+
+void share_from(double work, double wider) {
+    share_work.store(work, std::memory_order_relaxed);
+    share_wider.store(wider, std::memory_order_relaxed);
+}
+
+SharedSoFar shared_so_far() noexcept {
+    return {factorisations_shared.load(std::memory_order_relaxed), solves_shared.load(std::memory_order_relaxed),
+            pieces_by_helpers.load(std::memory_order_relaxed)};
+}
 
 bool bk_factor(BK& bk, double a, const Vec& values, const Vec& mass, bool has_mass) {
     const I32* start = bk.start.data();
@@ -1436,6 +1934,21 @@ bool bk_factor(BK& bk, double a, const Vec& values, const Vec& mass, bool has_ma
     const I32* pos = bk.pos.data();
     const double limit = bk.limit;
     bk.valid = false;
+    // Shared where there are threads to share it with, it has been made before, without a
+    // limit, and it comes to enough: what they refactorised, each block below takes as it is,
+    // and what they laid out, the layout after it, where it is still the layout.
+    const std::uint8_t* refactored = nullptr;
+    BKShared* laid_by = nullptr;
+    if (limit == INF && bk.laid_out >= 0 && bk.lus.size() >= 2 &&
+        static_cast<double>(bk.ops + bk.nnz) >= share_work.load(std::memory_order_relaxed)) {
+        if (Helpers* helpers = helping_here()) {
+            BKShared& sh = shared_of(bk);
+            const bool laid = bk_repivots(bk) == bk.laid_out;
+            refactor_shared(bk, sh, a, values, mass, has_mass, laid, *helpers);
+            refactored = sh.refactored.data();
+            if (laid) laid_by = &sh;
+        }
+    }
     I64 ops = 0;
     I64 nnz = static_cast<I64>(bk.off_x.size());
     for (I32 b = 0; b < bk.nblocks; b++) {
@@ -1448,6 +1961,12 @@ bool bk_factor(BK& bk, double a, const Vec& values, const Vec& mass, bool has_ma
             if (!(std::fabs(d) > 0) || !std::isfinite(d)) return false;
             D[base[b]] = d;
             nnz += 1;
+            continue;
+        }
+        if (refactored != nullptr && refactored[li]) {
+            const RF& lu = bk.lus[sz(li)];
+            ops += lu.ops;
+            nnz += lu.nnz;
             continue;
         }
         const I32 bsize = start[b + 1] - s0;
@@ -1472,6 +1991,21 @@ bool bk_factor(BK& bk, double a, const Vec& values, const Vec& mass, bool has_ma
     if (chosen != bk.laid_out) {
         bk_layout(bk);
         bk.laid_out = chosen;
+        laid_by = nullptr;
+    }
+    if (laid_by != nullptr) {
+        // Laid out by the threads, every block of more than one state refactorised by them
+        // with the pivots it had: what is left of `bk_values` and the reciprocals.
+        if (laid_by->not_a_number.load(std::memory_order_relaxed)) return false;
+        if (bk.quick) {
+            double* inv = bk.Dinv.data();
+            for (I32 b = 0; b < bk.nblocks; b++)
+                if (bk.lu_of[b] < 0) inv[base[b]] = 1.0 / D[base[b]];
+        }
+        bk.valid = true;
+        bk.formed += 1;
+        if (laid_by->laid_out == bk.laid_out) laid_by->formed = bk.formed;
+        return true;
     }
     if (!bk_values(bk, a, values)) return false;
     if (bk.quick) {
@@ -1480,11 +2014,27 @@ bool bk_factor(BK& bk, double a, const Vec& values, const Vec& mass, bool has_ma
         for (I32 g = 0; g < n; g++) inv[g] = 1.0 / D[g];
     }
     bk.valid = true;
+    bk.formed += 1;
     return true;
 }
 
 void bk_solve(BK& bk, const Vec& b, Vec& out_) {
     const I32 n = bk.n;
+    // Shared where there are threads to share it with, it comes to enough, and enough of it
+    // can go side by side.
+    if (bk.seg_block.size() >= 2) {
+        const double work = static_cast<double>(n) + static_cast<double>(bk.Lp[sz(n)] + bk.Up[sz(n)]) + static_cast<double>(bk.off_x.size());
+        if (work >= share_work.load(std::memory_order_relaxed)) {
+            if (Helpers* helpers = helping_here()) {
+                BKShared& sh = shared_of(bk);
+                if (sh.laid_out != bk.laid_out) plan_shared_solve(bk, sh);
+                if (sh.work >= share_wider.load(std::memory_order_relaxed) * sh.longest) {
+                    solve_shared(bk, sh, b, out_, *helpers);
+                    return;
+                }
+            }
+        }
+    }
     const I32* row_of_step = bk.row_of_step.data();
     const I32* col_of_step = bk.col_of_step.data();
     const I64* Lp = bk.Lp.data();

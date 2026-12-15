@@ -14,7 +14,8 @@
 // bit of a whole run; a run side by side, one thread, a system given; what auto learns, in
 // this process and in its file, and a file written by hand with what is not a number in it;
 // this engine's constants; parts kept built from one run to the next, to the bit of parts
-// built anew.
+// built anew; the parts' block LUs shared with the threads that have no part left, to the
+// bit of nothing shared.
 //
 // KOMPARTMENT_SPLIT_ONLY=text runs only the cases whose name holds it (for a sanitizer build).
 // KOMPARTMENT_SPLIT_TIMING=1 times a made-up model of independent chains, whole and split.
@@ -50,6 +51,7 @@
 #include "engine/transport.hpp"
 #include "io/dataset.hpp"
 #include "model/names.hpp"
+#include "solvers/sparselu.hpp"
 #include "stats/sample.hpp"
 #include "util/errors.hpp"
 #include "util/json.hpp"
@@ -1156,6 +1158,65 @@ int main() {
                           std::to_string(parts_built() - built) + " built again");
         }
         CHECK_MSG(machine_memory() && *machine_memory() > 0, "this machine's memory can be told");
+    }
+
+    // A thread with no part left to take helps the parts still running factorise and solve
+    // their block LUs (solvers/sparselu, util/helpers): with everything shared, on models whose
+    // parts are given the block LU (`matrix` refactor), each run on 2, 4 and 8 threads is the
+    // run with nothing shared, to the bit, both ways of ordering the solve.
+    if (wanted("shared")) {
+        auto same_split = [](const SplitRun& a, const SplitRun& b) {
+            if (a.t.size() != b.t.size() || a.y.size() != b.y.size() || json_text(a.stats, 0) != json_text(b.stats, 0)) return false;
+            for (std::size_t r = 0; r < a.t.size(); r++)
+                if (!check::same_bits(a.t[r], b.t[r])) return false;
+            for (std::size_t r = 0; r < a.y.size(); r++) {
+                if (a.y[r].size() != b.y[r].size()) return false;
+                for (std::size_t i = 0; i < a.y[r].size(); i++)
+                    if (!check::same_bits(a.y[r][i], b.y[r][i])) return false;
+            }
+            return true;
+        };
+        auto shared_run = [&](const Json& model, int threads, bool share) {
+            Json m = with_split(model, "on");
+            m["simulation"].set("matrix", Json("refactor"));
+            auto project = std::make_shared<const Project>(m);
+            auto sys = std::make_shared<System>(project);
+            PlanOptions po;
+            po.mode = Json("on");
+            po.workers = threads;
+            SplitPlan plan = plan_split(*sys, *project, po);
+            CHECK_MSG(plan.use, "a split of these parts: " + plan.why);
+            SplitRunOptions so;
+            so.threads = threads;
+            if (share) slu::share_from(0, 0);
+            SplitRun run = run_split(project, *sys, plan, so);
+            slu::share_from(slu::SHARE_WORK, slu::SHARE_WIDER);
+            return run;
+        };
+        const slu::SharedSoFar before = slu::shared_so_far();
+        int compared = 0;
+        for (const bool exact : {true, false}) {
+            set_parity(exact);
+            for (const std::string name : {"biosphere", "recording", "a min/max of no state, per nuclide", "farfield and I-129", "farfield on two paths and I-129"}) try {
+                const Json model = model_of(name);
+                for (const int threads : {2, 4, 8}) {
+                    CHECK_MSG(same_split(shared_run(model, threads, true), shared_run(model, threads, false)),
+                              name + " on " + std::to_string(threads) + " threads" + (exact ? "" : ", parity off") + ": shared, the run with nothing shared");
+                    compared++;
+                }
+            } catch (const std::exception& e) {
+                slu::share_from(slu::SHARE_WORK, slu::SHARE_WIDER);
+                CHECK_MSG(false, name + ": " + e.what());
+            }
+        }
+        set_parity(true);
+        const slu::SharedSoFar after = slu::shared_so_far();
+        CHECK_MSG(after.factorisations > before.factorisations && after.solves > before.solves,
+                  "the parts' factorisations and solves were shared: " + std::to_string(after.factorisations - before.factorisations) + " and " +
+                      std::to_string(after.solves - before.solves));
+        std::printf("split runs with the parts' block LUs shared: %d against the runs with nothing shared, %lld factorisations and %lld "
+                    "solves shared, %lld of their blocks and segments taken by helpers\n",
+                    compared, after.factorisations - before.factorisations, after.solves - before.solves, after.by_helpers - before.by_helpers);
     }
 
     set_parity(false);

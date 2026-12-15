@@ -2,10 +2,13 @@
 // package's port of them, which is the application's to the bit
 // (julia/tools/sparse_fixtures.py), where the fixtures have been written; and
 // always against a dense solve, in every mode and kind. A port of
-// julia/test/solvers/sparselu.jl.
+// julia/test/solvers/sparselu.jl. Besides, the block LU shared with threads that have
+// nothing else to do against itself on one thread, to the bit, and the fixtures again shared.
 //
 //     PYTHONPATH=kompartment/python python3 kompartment/julia/tools/sparse_fixtures.py <scratch>/sparse
 //     KOMPARTMENT_SPARSE_FIXTURES=<scratch>/sparse ./test_sparselu
+//
+// KOMPARTMENT_SPARSE_ONLY=python|dense|enough|lazy|shared runs only that part (for a sanitizer build).
 
 #include <cmath>
 #include <cstdint>
@@ -15,11 +18,13 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "util/parity.hpp"
 #include "check.hpp"
 #include "solvers/solvers.hpp"
+#include "util/helpers.hpp"
 #include "util/json.hpp"
 
 using namespace kompartment;
@@ -621,13 +626,219 @@ void lazy_choice() {
                 tally.took, tally.full, tally.settled_later, tally.fallbacks, tally.solves, tally.gp_cheaper);
 }
 
+// --- shared with threads that have nothing else to do --------------------------------------------------
+
+/// Chains of blocks side by side, as an assessment's far field lays out its nuclides: `width`
+/// chains of `length` rings of `size` states, each ring a block, feeding the next ring of its
+/// chain now and then through a state that is a block of its own, and now and then the next
+/// chain's ring after it -- a wide head and a long spine of blocks, each waiting for the one
+/// before.
+std::pair<std::vector<I32>, std::vector<I32>> block_chains(Random& rng, int width, int length, int size) {
+    std::vector<I32> rows, cols;
+    auto entry = [&](int r, int c) {
+        rows.push_back(r);
+        cols.push_back(c);
+    };
+    std::vector<std::vector<int>> first(static_cast<std::size_t>(width)), last(static_cast<std::size_t>(width));
+    std::vector<std::vector<int>> single(static_cast<std::size_t>(width));
+    int n = 0;
+    for (int c = 0; c < width; c++) {
+        for (int k = 0; k < length; k++) {
+            first[static_cast<std::size_t>(c)].push_back(n);
+            for (int s = 0; s < size; s++) {
+                entry(n + s, n + s);
+                entry(s + 1 < size ? n + s + 1 : n, n + s);
+            }
+            n += size;
+            last[static_cast<std::size_t>(c)].push_back(n - 1);
+            single[static_cast<std::size_t>(c)].push_back(rng.uniform() < 0.5 ? n : -1);
+            if (single[static_cast<std::size_t>(c)].back() >= 0) {
+                entry(n, n);
+                n += 1;
+            }
+        }
+    }
+    for (int c = 0; c < width; c++) {
+        for (int k = 0; k + 1 < length; k++) {
+            const int from = last[static_cast<std::size_t>(c)][static_cast<std::size_t>(k)];
+            const int to = first[static_cast<std::size_t>(c)][static_cast<std::size_t>(k + 1)];
+            const int via = single[static_cast<std::size_t>(c)][static_cast<std::size_t>(k)];
+            if (via >= 0) {
+                entry(via, from);
+                entry(to, via);
+            } else {
+                entry(to, from);
+            }
+            if (c + 1 < width && rng.uniform() < 0.15) entry(first[static_cast<std::size_t>(c + 1)][static_cast<std::size_t>(k + 1)], from);
+        }
+    }
+    return {rows, cols};
+}
+
+/// What the comparisons of the block LU shared and on one thread came to.
+struct SharedTally {
+    int matrices = 0;
+    int formations = 0;
+    int failed = 0;       // formations that fail, a block's pivot zero or a value no number
+    int repivoted = 0;    // formations after which a block chose its pivots again
+    int unlaid = 0;       // shared with a block's pivots chosen again since the latest layout
+    int solves = 0;
+    int zeros = 0;        // answers with unknowns that are zero
+};
+
+/// One matrix's block LU, factorised and solved by this thread with helpers -- everything shared
+/// with them (`share_from(0, 0)`) -- and without, from the same values: fourteen formations, now
+/// and then a state of a block of its own with nothing on its pivot (the formation fails there,
+/// after the blocks before it), a block whose diagonal nearly cancels (its kept pivots fail the
+/// test, and are chosen again), a value that is no number; each one's outcome, work, fill,
+/// pivots chosen again and validity the same; and after each, three solves to the bit -- one
+/// with a right-hand side of a few numbers and zeros of both signs, whose answer has unknowns
+/// that are zero.
+void compare_shared(Random& rng, int n, const Pattern& p, Helpers& helpers, int trial, SharedTally& tally) {
+    auto [nb, block] = slu::block_triangular(n, p.colptr, p.rowval);
+    if (nb < 2) return;
+    tally.matrices += 1;
+    slu::BK alone = slu::bk_new(n, p.colptr, p.rowval, nb, block);
+    slu::BK shared = slu::bk_new(n, p.colptr, p.rowval, nb, block);
+    const std::size_t N = static_cast<std::size_t>(n);
+    const std::size_t nnz = p.nnz();
+    const bool has_mass = trial % 3 == 0;
+    Vec mass(N, 1.0);
+    if (has_mass)
+        for (double& v : mass) v = 0.5 + rng.uniform();
+    std::vector<std::size_t> diag(N, nnz);
+    for (int j = 0; j < n; j++)
+        for (I32 q = p.colptr[j]; q < p.colptr[j + 1]; q++)
+            if (p.rowval[static_cast<std::size_t>(q)] == j) diag[static_cast<std::size_t>(j)] = static_cast<std::size_t>(q);
+    std::vector<std::vector<int>> states_of(static_cast<std::size_t>(nb));
+    for (int i = 0; i < n; i++) states_of[static_cast<std::size_t>(block[static_cast<std::size_t>(i)])].push_back(i);
+    std::vector<int> alone_states, larger;
+    for (int b = 0; b < nb; b++) {
+        if (states_of[static_cast<std::size_t>(b)].size() == 1) alone_states.push_back(states_of[static_cast<std::size_t>(b)][0]);
+        else larger.push_back(b);
+    }
+    Vec J0(nnz);
+    for (double& v : J0) v = rng.normal() * (trial % 5 == 0 ? std::pow(10.0, rng.between(-3, 3)) : 1.0);
+    const std::string at = "case " + std::to_string(trial) + " of " + std::to_string(n) + " states, " + std::to_string(nb) + " blocks";
+    for (int step = 0; step < 14; step++) {
+        Vec J(nnz);
+        for (std::size_t q = 0; q < nnz; q++) J[q] = J0[q] * (1 + 0.5 * rng.normal());
+        double a = step % 3 == 0 ? 1e-3 : (step % 3 == 1 ? 0.5 : 30.0);
+        if (step % 4 == 2 && !alone_states.empty()) {
+            const std::size_t i = static_cast<std::size_t>(alone_states[static_cast<std::size_t>(rng.between(0, static_cast<int>(alone_states.size()) - 1))]);
+            if (diag[i] < nnz) {
+                a = 0.5;
+                J[diag[i]] = 2.0 * mass[i];   // mass - 0.5 * 2 mass: nothing on its pivot
+            }
+        }
+        if (step % 3 == 1 && !larger.empty()) {
+            const int b = larger[static_cast<std::size_t>(rng.between(0, static_cast<int>(larger.size()) - 1))];
+            for (int i : states_of[static_cast<std::size_t>(b)])
+                if (diag[static_cast<std::size_t>(i)] < nnz) J[diag[static_cast<std::size_t>(i)]] = mass[static_cast<std::size_t>(i)] / a * (1 - 1e-12 * rng.uniform());
+        }
+        if (step % 7 == 5) J[static_cast<std::size_t>(rng.between(0, static_cast<int>(nnz) - 1))] = std::nan("");
+        const bool unlaid = shared.laid_out >= 0 && slu::bk_repivots(shared) != shared.laid_out;
+        const I64 chosen_before = slu::bk_repivots(alone);
+        bool ok_alone, ok_shared;
+        {
+            HelpersHere none(nullptr, 0);
+            ok_alone = slu::bk_factor(alone, a, J, mass, has_mass);
+        }
+        {
+            HelpersHere here(&helpers, 0);
+            ok_shared = slu::bk_factor(shared, a, J, mass, has_mass);
+        }
+        const bool same = ok_alone == ok_shared && alone.ops == shared.ops && alone.nnz == shared.nnz &&
+                          slu::bk_repivots(alone) == slu::bk_repivots(shared) && alone.valid == shared.valid;
+        CHECK_MSG(same, at + ", formation " + std::to_string(step + 1) + ": ok " + std::to_string(ok_shared) + " against " +
+                            std::to_string(ok_alone) + ", ops " + std::to_string(shared.ops) + " against " + std::to_string(alone.ops) +
+                            ", pivots chosen again " + std::to_string(slu::bk_repivots(shared)) + " against " +
+                            std::to_string(slu::bk_repivots(alone)));
+        if (!same) return;
+        tally.formations += 1;
+        if (slu::bk_repivots(alone) != chosen_before) tally.repivoted += 1;
+        if (!ok_alone) {
+            tally.failed += 1;
+            continue;
+        }
+        if (unlaid) tally.unlaid += 1;
+        for (int s = 0; s < 3; s++) {
+            Vec b(N);
+            for (double& v : b) v = rng.normal();
+            if (s == 1) {
+                for (std::size_t i = 0; i < N; i++) b[i] = rng.uniform() < 0.9 ? (rng.uniform() < 0.5 ? 0.0 : -0.0) : b[i];
+            }
+            Vec x_alone(N, 0.0), x_shared(N, 0.0);
+            {
+                HelpersHere none(nullptr, 0);
+                slu::bk_solve(alone, b, x_alone);
+            }
+            {
+                HelpersHere here(&helpers, 0);
+                slu::bk_solve(shared, b, x_shared);
+            }
+            CHECK_MSG(same_vec(x_alone, x_shared), at + ", solve " + std::to_string(s + 1) + " after formation " + std::to_string(step + 1));
+            tally.solves += 1;
+            for (double v : x_alone)
+                if (v == 0) {
+                    tally.zeros += 1;
+                    break;
+                }
+        }
+    }
+}
+
+/// The block LU shared with threads that have nothing else to do -- each block's factorisation on
+/// whichever thread takes it, each segment of a solve on whichever thread finds it ready -- against
+/// itself on one thread, to the bit: on the six shapes of matrix, and on chains of blocks side by
+/// side with a long spine, with three threads helping and everything shared; the helpers asleep
+/// between pieces of work, as in a run, or kept looking, so that they take part in the smallest.
+void shared_against_alone(Helpers& helpers, bool awake) {
+    Random rng{awake ? 23u : 19u};
+    SharedTally tally;
+    helpers.stay_awake(awake);
+    const slu::SharedSoFar before = slu::shared_so_far();
+    const long long joined_before = helpers.joined();
+    for (int trial = 1; trial <= 240; trial++) {
+        const int n = trial % 8 == 0 ? rng.between(200, 600) : rng.between(4, 150);
+        auto [rows, cols] = made_up_pattern(rng, n, trial % 6);
+        const Pattern p(n, rows, cols);
+        compare_shared(rng, n, p, helpers, trial, tally);
+    }
+    for (int trial = 1; trial <= 60; trial++) {
+        auto [rows, cols] = block_chains(rng, rng.between(1, 10), rng.between(2, 30), rng.between(2, 24));
+        int n = 0;
+        for (I32 r : rows) n = std::max(n, static_cast<int>(r) + 1);
+        const Pattern p(n, rows, cols);
+        compare_shared(rng, n, p, helpers, 1000 + trial, tally);
+    }
+    helpers.stay_awake(false);
+    const slu::SharedSoFar after = slu::shared_so_far();
+    const long long shared_factorisations = after.factorisations - before.factorisations;
+    const long long shared_solves = after.solves - before.solves;
+    const long long by_helpers = after.by_helpers - before.by_helpers;
+    // Every way through: failures, pivots chosen again, a layout out of date, zeros in the
+    // answer; and the helpers took part, and with them awake, in many blocks and segments.
+    CHECK(tally.matrices > 200 && tally.formations > 3000 && tally.failed > 100 && tally.repivoted > 300 && tally.unlaid > 10 &&
+          tally.solves > 6000 && tally.zeros > 300 && shared_factorisations > 2000 && shared_solves > 5000 && helpers.joined() > joined_before);
+    if (awake) CHECK_MSG(by_helpers > 20000, std::to_string(by_helpers) + " blocks and segments taken by helpers kept looking");
+    std::printf("the block LU shared against itself on one thread, helpers %s: %d matrices, %d formations (%d failed, %d with pivots "
+                "chosen again, %d shared with the layout out of date), %d solves (%d with zeros); %lld factorisations and %lld solves "
+                "shared, the helpers joining %lld times and taking %lld blocks and segments\n",
+                awake ? "kept looking" : "asleep between them", tally.matrices, tally.formations, tally.failed, tally.repivoted,
+                tally.unlaid, tally.solves, tally.zeros, shared_factorisations, shared_solves, helpers.joined() - joined_before, by_helpers);
+}
+
 }  // namespace
 
 int main() {
+    const char* only_env = std::getenv("KOMPARTMENT_SPARSE_ONLY");
+    const std::string only = only_env ? only_env : "";
+    auto wanted = [&](const char* name) { return only.empty() || only == name; };
     const char* dir = std::getenv("KOMPARTMENT_SPARSE_FIXTURES");
     if (dir == nullptr || *dir == 0 || !std::ifstream(std::string(dir) + "/sparselu.json")) {
         std::printf("KOMPARTMENT_SPARSE_FIXTURES not set: the sparse LUs' parity tests skipped\n");
-    } else {
+    } else if (wanted("python")) {
         // The fixtures are the other engines' numbers: compared with parity on.
         const bool was = kompartment::parity();
         kompartment::set_parity(true);
@@ -637,18 +848,55 @@ int main() {
     // Against a dense solve both ways: as the other engines order the solve, and
     // the quicker order taken with parity off.
     for (bool exact : {true, false}) {
+        if (!wanted("dense")) break;
         const bool was = kompartment::parity();
         kompartment::set_parity(exact);
         against_dense();
         kompartment::set_parity(was);
     }
-    gp_enough();
+    if (wanted("enough")) gp_enough();
     // The choice made lazily against the choice made in full, both ways of ordering the solve.
     for (bool exact : {true, false}) {
+        if (!wanted("lazy")) break;
         const bool was = kompartment::parity();
         kompartment::set_parity(exact);
         lazy_choice();
         kompartment::set_parity(was);
+    }
+    // Shared with three threads helping, everything shared: against itself on one thread both
+    // ways of ordering the solve, and the fixtures again, the other engines' bits.
+    if (wanted("shared")) {
+        Helpers helpers(1);
+        std::vector<std::thread> helping;
+        for (int h = 0; h < 3; h++) helping.emplace_back([&] { helpers.help(); });
+        slu::share_from(0, 0);
+        for (bool exact : {true, false}) {
+            for (bool awake : {false, true}) {
+                const bool was = kompartment::parity();
+                kompartment::set_parity(exact);
+                shared_against_alone(helpers, awake);
+                kompartment::set_parity(was);
+            }
+        }
+        if (dir != nullptr && *dir != 0 && std::ifstream(std::string(dir) + "/sparselu.json")) {
+            const bool was = kompartment::parity();
+            kompartment::set_parity(true);
+            helpers.stay_awake(true);
+            const slu::SharedSoFar before = slu::shared_so_far();
+            {
+                HelpersHere here(&helpers, 0);
+                against_python(dir);
+            }
+            const slu::SharedSoFar after = slu::shared_so_far();
+            helpers.stay_awake(false);
+            CHECK(after.factorisations > before.factorisations && after.solves > before.solves && after.by_helpers > before.by_helpers);
+            std::printf("  again shared: %lld factorisations and %lld solves, %lld blocks and segments taken by helpers\n",
+                        after.factorisations - before.factorisations, after.solves - before.solves, after.by_helpers - before.by_helpers);
+            kompartment::set_parity(was);
+        }
+        slu::share_from(slu::SHARE_WORK, slu::SHARE_WIDER);
+        helpers.stop();
+        for (auto& t : helping) t.join();
     }
     return check::summary("test_sparselu");
 }

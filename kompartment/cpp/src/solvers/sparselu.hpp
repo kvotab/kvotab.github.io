@@ -16,7 +16,9 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstdint>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -224,6 +226,80 @@ void rf_solve(RF& r, const Vec& b, Vec& out);
 
 // --- a block at a time (`BlockLU`) --------------------------------------------------------------------
 
+/// What a block LU shares with threads that have nothing else to do (util/helpers): the
+/// factorisation, each block's LU on whichever thread takes it, the largest first; and the
+/// solve, each segment (see `BK`) on whichever thread finds it ready, every segment it waits for
+/// solved. A segment then takes the unknowns of the segments before it off its right-hand side
+/// itself, rather than have each taken off as soon as it is known: each step's entries from
+/// them, in the order a solve on one thread takes them off -- the same operations in the same
+/// order, so the same numbers to the bit. Made where it is first needed, the solve's part again
+/// after every layout.
+struct BKShared {
+    // The factorisation: the block of each LU, the LUs largest first, which ones the threads
+    // refactorised with the pivots kept, the next piece of work to take, and whether a value
+    // between blocks is not a number. Where no block has chosen its pivots again since the
+    // latest layout, the threads also lay out the factor's values as the solve reads them,
+    // and the entries between blocks.
+    std::vector<I32> block_of_lu;
+    std::vector<I32> by_size;
+    std::vector<std::uint8_t> refactored;
+    std::atomic<I32> next_work{0};
+    std::atomic<bool> not_a_number{false};
+    // The solve, made for one layout (`laid_out`), its values from one factorisation (`formed`):
+    // each segment's entries from the segments before it (`in_p[g0]` to `in_p[g1]` for one from
+    // step g0 to g1), rank by rank -- every step's first, then every step's second -- each the
+    // step whose unknown it multiplies, the step it goes to, where `off_x` holds its value,
+    // whether it comes from a run of blocks of one state, and that value; the segments each
+    // segment's unknowns go to, how many each waits for, and those on a longest path through
+    // them, which the thread that shares the solve takes itself.
+    I64 laid_out = -1;
+    I64 formed = -1;
+    std::vector<I32> in_p;
+    std::vector<I32> in_from;
+    std::vector<I32> in_to;
+    std::vector<I32> in_at;
+    std::vector<std::uint8_t> in_run;
+    Vec in_x;
+    std::vector<I32> next_p;
+    std::vector<I32> next;
+    std::vector<I32> waits;
+    std::vector<std::uint8_t> critical;
+    I32 shared_segments = 0;
+    /// The solve's work, its steps and the entries it reads, and that of a longest path through it.
+    double work = 0.0;
+    double longest = 0.0;
+    // As a solve goes: how many segments each still waits for, those ready (the sharing
+    // thread's own, and the others), and how many are solved, and not yet taken of the others.
+    std::unique_ptr<std::atomic<I32>[]> waiting;
+    std::unique_ptr<std::atomic<I32>[]> own_ready;
+    std::unique_ptr<std::atomic<I32>[]> shared_ready;
+    std::atomic<I32> own_head{0};
+    std::atomic<I32> own_tail{0};
+    std::atomic<I32> shared_head{0};
+    std::atomic<I32> shared_tail{0};
+    std::atomic<I32> solved{0};
+    std::atomic<I32> shared_left{0};
+    std::atomic<I32> helpers_in{0};
+};
+
+/// Shares a factorisation or a solve of a block LU with the threads that have nothing else to
+/// do where it comes to at least `work` (multiply-adds, entries and steps), and a solve where its
+/// work is also at least `wider` times that of its longest path: below either, handing it over
+/// costs more than it saves -- a helper asleep takes 15 to 50 µs to come, and work of 100,000
+/// takes some 250 µs. Tests share everything (0, 0); these are the engine's own.
+constexpr double SHARE_WORK = 100000.0;
+constexpr double SHARE_WIDER = 1.25;
+void share_from(double work, double wider);
+
+/// How many factorisations and solves of block LUs have been shared in this process, and how
+/// many of their blocks and segments helpers took (tests).
+struct SharedSoFar {
+    long long factorisations = 0;
+    long long solves = 0;
+    long long by_helpers = 0;
+};
+SharedSoFar shared_so_far() noexcept;
+
 /// The block LU: the blocks and their states, the entries between blocks, a
 /// kept-pivot LU for each block of more than one state (`lu_of`, -1 for one of
 /// one state) and where J holds its entries, and the factor laid out by step in
@@ -283,6 +359,9 @@ struct BK {
     I64 ops = 0;
     double limit = sv::INF;
     I64 nnz = 0;
+    /// How many factorisations have been made, and what sharing them and the solves needs.
+    I64 formed = 0;
+    std::unique_ptr<BKShared> shared;
 };
 
 BK bk_new(int n, const std::vector<I32>& colptr, const std::vector<I32>& rowidx, I32 nblocks,
@@ -293,11 +372,17 @@ I64 bk_repivots(const BK& bk);
 
 /// Factorises Mass - a*J a block at a time (`factor`); false when a block
 /// cannot be done with pivots that pass the test, or a value is not a number.
+/// Shared with this thread's helpers (`helpers_here`), where there are any and it is large
+/// enough: the blocks whose pivots are kept and pass are refactorised on any thread, and every
+/// other block -- pivots to choose, a value not a number -- on this one, in its turn, as on one
+/// thread. Blocks after one that fails may then have been refactorised, with nothing kept of it
+/// that the next factorisation does not make again. Never with a limit: a trial is not shared.
 bool bk_factor(BK& bk, double a, const Vec& values, const Vec& mass, bool has_mass);
 
 /// Against the latest factorisation, the blocks from the last to the first,
 /// each one's entries between blocks taken off the right-hand side as soon as its
-/// unknown is known (`solve`).
+/// unknown is known (`solve`). Shared with this thread's helpers where there are any, it is
+/// large enough and some of its segments can be solved side by side (see `BKShared`).
 void bk_solve(BK& bk, const Vec& b, Vec& out);
 
 }  // namespace slu
