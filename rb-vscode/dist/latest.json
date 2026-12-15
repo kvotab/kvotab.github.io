@@ -1,11 +1,11 @@
 {
   "name": "Data Browser",
-  "version": "0.1.17",
+  "version": "0.1.18",
   "file": "hdf5-browser.vsix",
-  "bytes": 5315524,
-  "sha256": "79ecc13458c94814084e240ed3e77475c43a6afabdacade969872e5235407686",
-  "released": "2026-12-08T15:24:54.501Z",
-  "build": "b87c9c8e 2026-12-08 15:24",
+  "bytes": 5317908,
+  "sha256": "0a625358845ee0b9c69a82d1bb8bd234f434d8d4b1bb68bf409908d2d4ffc4d6",
+  "released": "2026-12-15T14:34:08.974Z",
+  "build": "080e81d8 2026-12-15 14:34",
   "vscode": "^1.100.0",
-  "signature": "Pcdt/v6WEWyDOsxm2ZX2JEWZczEZi3DJoBWHj9qma82BQNQ9yM7vr4RSqdY93O/IZp4gwu/Gnn1z6NqYnHaZAQ=="
+  "signature": "UMvb+phOfbTKRQ2+xiN8+t0PuBNciXNiDxs0HOtCtajfIYDZds53c1lBB46ShphrRg/kyaiDtdEXGcZUTzGmAA=="
 }
