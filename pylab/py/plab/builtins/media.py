@@ -162,7 +162,8 @@ async def imwrite(nargout, *args):
     elif a.ndim == 2:
         b = to8(a)
         if b.dtype == np.uint16:
-            im = Image.fromarray(b.astype('<u2'), mode='I;16')
+            # what fromarray(b, mode='I;16') made, which Pillow 12 warns of and 13 refuses
+            im = Image.frombuffer('I;16', (b.shape[1], b.shape[0]), np.ascontiguousarray(b, '<u2'), 'raw', 'I;16', 0, 1)
         elif cls == 'logical' and fmt in ('PNG', 'TIFF', 'BMP'):
             im = Image.fromarray(a.astype(bool))
         else:

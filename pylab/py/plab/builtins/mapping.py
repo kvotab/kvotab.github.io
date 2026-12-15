@@ -3054,7 +3054,9 @@ async def geotiffwrite(nargout, *args):
     for tag, typ, val in ((33550, 12, (float(sx), float(sy), 0.0)), (33922, 12, (0.0, 0.0, 0.0, float(x0), float(y1), 0.0)), (34735, 3, tuple(keys))):
         ifd.tagtype[tag] = typ
         ifd[tag] = val
-    im = Image.fromarray(np.ascontiguousarray(A), mode)
+    A = np.ascontiguousarray(A)
+    # 16 bits by frombuffer: Pillow 12 warns of fromarray's mode 'I;16' and 13 refuses it
+    im = Image.frombuffer(mode, (A.shape[1], A.shape[0]), A, 'raw', mode, 0, 1) if mode == 'I;16' else Image.fromarray(A, mode)
     path = _resolve(fname, 'geotiffwrite')
     im.save(path, format='TIFF', tiffinfo=ifd)
     from .iofun import files_changed
