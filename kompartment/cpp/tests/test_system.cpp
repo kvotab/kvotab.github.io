@@ -228,6 +228,64 @@ int main() {
         }
         CHECK_MSG(several == 24, std::to_string(several) + " of the moves' models with several terms in one entry");
     }
+    // Two far-field paths, each refreshed by whichever thread takes it, their travel times
+    // running out at 30,000 and 50,000 years: the same derivative while both are positive, and
+    // after, the same complaint -- where both have run out, the first path's, as on one thread.
+    // Neither path's release is read as a rate, which would refresh the path before the
+    // derivative is put together, on this thread.
+    {
+        Json model = parse_json(check::read_file(std::string(KOMPARTMENT_REPO) + "/examples/farfield.json"));
+        Json second = model["farfields"][0].copy();
+        second.set("name", Json("Rock2"));
+        model["farfields"][0].set("tw", Json("50 - time/1000"));
+        second.set("tw", Json("30 - time/1000"));
+        model["farfields"].push(second);
+        Json transfers = Json::array();
+        for (const Json& tr : model.get("transfers").arr())
+            if (!(tr.get("name") == Json("Release"))) transfers.push(tr);
+        transfers.push(Json::object({{"name", Json("Leach2")}, {"from", Json("Vault")}, {"to", Json("Rock2")}, {"rate", Json("leach_rate")},
+                                     {"multiply_by_donor", Json(true)}}));
+        model.set("transfers", transfers);
+        int refused = 0;
+        std::string at_both;
+        try {
+            auto project = std::make_shared<const Project>(model);
+            System alone(project), shared(project);
+            CHECK_MSG(shared.assembler.merged && shared.assembler.lin_farf.size() == 2, "the two paths' model has two paths in its merged matrix");
+            std::vector<double> y0 = alone.initial_state();
+            alone.prime_recorders(alone.start_time, y0);
+            shared.prime_recorders(shared.start_time, y0);
+            for (const double at : {0.0, 20000.0, 40000.0, 60000.0}) {
+                std::vector<double> want, got;
+                std::string want_error, got_error;
+                try {
+                    want = alone.dydt(at, y0);
+                } catch (const std::exception& e) {
+                    want_error = e.what();
+                }
+                try {
+                    HelpersHere here(&helpers, 0);
+                    got = shared.dydt(at, y0);
+                } catch (const std::exception& e) {
+                    got_error = e.what();
+                }
+                CHECK_MSG(want_error == got_error, "two paths at " + std::to_string(at) + ": shared, '" + got_error + "'; on one thread, '" + want_error + "'");
+                if (!want_error.empty()) {
+                    refused++;
+                    if (at == 60000.0) at_both = want_error;
+                    continue;
+                }
+                bool same = want.size() == got.size();
+                for (std::size_t i = 0; same && i < want.size(); i++) same = check::same_bits(want[i], got[i]);
+                CHECK_MSG(same, "two paths at " + std::to_string(at) + ": the derivative shared is not the one made on one thread");
+                shared_calls++;
+            }
+        } catch (const std::exception& e) {
+            CHECK_MSG(false, std::string("two paths threw: ") + e.what());
+        }
+        CHECK_MSG(refused == 2 && at_both.find("-10") != std::string::npos,
+                  "the two paths refused at 40,000 and 60,000, the first one's travel time at 60,000: " + at_both);
+    }
     share_derivative_from(SHARE_DERIVATIVE_WORK, DERIVATIVE_CHUNK);
     helpers.stop();
     for (auto& th : helping) th.join();

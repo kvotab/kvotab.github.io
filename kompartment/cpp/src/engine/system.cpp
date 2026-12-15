@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <exception>
 #include <functional>
 #include <numeric>
 
@@ -568,11 +569,15 @@ void System::set_affine(const double* y) {
 }
 
 void System::set_extras() {
+    set_products();
+    set_farfield();
+}
+
+void System::set_products() {
     Assembler& A = assembler;
     double* d = A.data.data();
     const double* x = X.data();
     for (std::size_t i = 0; i < A.lin_xx_pos.size(); i++) d[A.lin_xx_pos[i]] = x[A.lin_xx_a[i]] * x[A.lin_xx_b[i]] * A.lin_xx_sign[i];
-    set_farfield();
 }
 
 void System::refresh_linear() {
@@ -744,26 +749,26 @@ void System::assemble(double* dy, const double* y) {
 }
 
 // The merged path of `assemble`, its rows' work shared: on this thread what comes before it --
-// whether the entries moved, as `refresh_merged` decides it, the product and far-field terms
-// where they did, the affine terms -- and then each chunk of rows (`RowChunks`) on whichever
-// thread takes it: its entries worked out again where they moved, with the extra terms into
+// whether the entries moved, as `refresh_merged` decides it, the product terms where they did,
+// the affine terms -- and then, on whichever thread takes each: the far-field paths where the
+// entries moved, each refreshed and its terms written; and once every path is, each chunk of
+// rows (`RowChunks`): its entries worked out again where they moved, with the extra terms into
 // them in their order; its constant column; its rows' sums. Each entry, each row of the constant
 // column and each row's sum is what `assemble` makes of it, the same operations in the same
-// order, so the derivative is the same to the bit.
+// order, so the derivative is the same to the bit. A path that fails stops it before any chunk,
+// and the first path to fail in their order says why, as `set_farfield` would.
 void System::assemble_shared(double* dy, const double* y, MergedMatrix& M, Helpers& helpers) {
     Assembler& A = assembler;
     const int n = A.n;
     const double* x = X.data();
     double* d = A.data.data();
-    const bool extras = !(A.lin_xx_pos.empty() && A.lin_farf.empty());
     int moved = 2;   // 0 nothing, 1 the entries moving with the state, 2 every entry
     if (A.keyed && A.key_version == invariant_version && (A.moves == 0 || same_bits(A.key_clock, clock_at))) moved = A.moves == 2 ? 1 : 0;
-    if (moved > 0 && extras) set_extras();
-    if (moved == 2) {
-        A.key_version = invariant_version;
-        A.key_clock = clock_at;
-        A.keyed = true;
-    }
+    if (moved > 0) set_products();
+    const int npaths = moved > 0 ? static_cast<int>(A.lin_farf.size()) : 0;
+    std::vector<std::exception_ptr> failed(static_cast<std::size_t>(npaths));
+    std::atomic<int> paths_done{0};
+    std::atomic<bool> any_failed{false};
     set_affine(y);
     for (std::int32_t q : M.aff_src) d[A.lin_xsign_pos[static_cast<std::size_t>(q)]] = x[A.lin_xsign_slot[static_cast<std::size_t>(q)]] * A.lin_xsign_sign[static_cast<std::size_t>(q)];
     if (!M.chunks) M.chunks = row_chunks(M, n, derivative_chunk.load(std::memory_order_relaxed));
@@ -779,8 +784,26 @@ void System::assemble_shared(double* dy, const double* y, MergedMatrix& M, Helpe
     const std::function<void(bool)> body = [&](bool helper) {
         long long took = 0;
         for (;;) {
-            const int c = next.fetch_add(1, std::memory_order_relaxed);
+            const int k = next.fetch_add(1, std::memory_order_relaxed);
+            if (k < npaths) {
+                const auto& [path, positions] = A.lin_farf[static_cast<std::size_t>(k)];
+                try {
+                    FarfieldPath& F = *data.FARF[static_cast<std::size_t>(path)];
+                    F.refresh(x);
+                    const double* values = F.values().data();
+                    for (std::size_t i = 0; i < positions.size(); i++) d[positions[i]] = values[i];
+                } catch (...) {
+                    failed[static_cast<std::size_t>(k)] = std::current_exception();
+                    any_failed.store(true, std::memory_order_relaxed);
+                }
+                paths_done.fetch_add(1, std::memory_order_release);
+                continue;
+            }
+            const int c = k - npaths;
             if (c >= nchunks) break;
+            // Every path's terms first: the extra terms below read them.
+            while (paths_done.load(std::memory_order_acquire) < npaths) cpu_relax();
+            if (any_failed.load(std::memory_order_relaxed)) break;
             took += 1;
             const std::int32_t r0 = C.start[static_cast<std::size_t>(c)];
             const std::int32_t r1 = C.start[static_cast<std::size_t>(c) + 1];
@@ -813,6 +836,15 @@ void System::assemble_shared(double* dy, const double* y, MergedMatrix& M, Helpe
     };
     derivatives_shared_count.fetch_add(1, std::memory_order_relaxed);
     helpers.share(helpers_owner(), body);
+    if (any_failed.load(std::memory_order_relaxed)) {
+        for (const std::exception_ptr& cause : failed)
+            if (cause) std::rethrow_exception(cause);
+    }
+    if (moved == 2) {
+        A.key_version = invariant_version;
+        A.key_clock = clock_at;
+        A.keyed = true;
+    }
 }
 
 // --- recorders, events and jumps ---------------------------------------------------------------------------

@@ -350,13 +350,13 @@ they took 82 (78.6 s with the inputs found so alone), to the same bits, the
 engine at 18 GB at its peak where it was 5.6.
 
 A split run's threads that have no part left to take help the parts still
-running factorise and solve their block LUs (`Helpers`, `bk_factor`,
-`bk_solve`) and work out their derivatives (`assemble_shared`), to the same
-bits. On the same assessment its uranium chain, with nine threads helping, took
-5.1 s where it took 7.1 alone (6.1 with only its block LU shared), and a run on
-ten threads, each part a bin, 9.2 s where it took 10.4 with nothing shared and
-9.7 with the block LU alone, five alternated rounds each. A sample gains about
-nothing measurable: two realisations at a time keep its threads busy.
+running factorise and solve their block LUs (`Helpers`, `bk_factor`, `bk_solve`)
+and work out their derivatives, far-field paths and all (`assemble_shared`), to
+the same bits. On the same assessment its uranium chain, with nine threads
+helping, took 5.1 s where it took 7.1 alone (6.1 with only its block LU shared),
+and a run on ten threads, each part a bin, 9.2 s where it took 10.4 with nothing
+shared and 9.7 with the block LU alone, five alternated rounds each. A sample
+gains nothing measurable: two realisations at a time keep its threads busy.
 
 A result file of 300,000 series of 250 values (799 MB) is built and written in
 0.88 s (Julia 0.97 s).
@@ -380,7 +380,7 @@ to a tolerance where the two are meant to agree to the bit.
 | `test_project` | Every model read (text trimmed of JavaScript's white space, and only of it), and every refusal word for word | `tools/project_fixtures.jl` |
 | `test_transport`, `test_unitcheck` | Transports written out; units read, compared and converted | `tools/transport_fixtures.jl`, `tools/unit_fixtures.jl` |
 | `test_builder` | The layout, the statements, the phases and the jumps of every model | `tools/builder_fixtures.jl` |
-| `test_system` | The initial state, the slots and the derivative at three points, to the bit; the fast assembly to 1e-9, and shared with threads helping against itself on one thread, to the bit | `tools/system_fixtures.jl` |
+| `test_system` | The initial state, the slots and the derivative at three points, to the bit; the fast assembly to 1e-9, and shared with threads helping against itself on one thread, to the bit, far-field paths and all, and a path that fails refusing as on one thread | `tools/system_fixtures.jl` |
 | `test_jacobian` | The exact Jacobian's plan and values | `tools/jacobian_fixtures.jl` |
 | `test_runs` | Every series of every run, and the step counts, to the bit, with the exact Jacobian and the differenced one | `tools/run_fixtures.jl` |
 | `test_farfield` | Far-field paths on cells: the helpers, 113 models laid out, differentiated and run, the refusals | `tools/farfield_fixtures.jl` |

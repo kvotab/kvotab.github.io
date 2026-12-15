@@ -9061,8 +9061,8 @@ it, works its entries out again where they moved, adds the extra terms into them
 in their order, makes its rows of the constant column and sums its rows: what
 `assemble` makes of every entry and row, the same operations in the same order,
 so the same derivative to the bit. What comes before -- whether the entries
-moved, as `refresh_merged` decides it, the product and far-field terms where
-they did, the affine terms -- stays on the part's own thread. A product of less
+moved, as `refresh_merged` decides it, the product terms where they did, the
+affine terms -- stays on the part's own thread. A product of less
 than `SHARE_DERIVATIVE_WORK` (150,000 entries and rows, some 90 µs) is not
 handed over; nor is any with parity on, where the terms are summed one by one as
 the other engines sum them. On the assessment the chain alone, with nine
@@ -9082,6 +9082,29 @@ since no model of the fixtures has one. `tests/test_split.cpp` holds its split
 runs with the derivatives shared too to the runs with nothing shared. Under the
 thread sanitizer they report nothing; each of 8 deliberate faults fails one of
 them.
+
+**The far-field paths shared as well.** Where the entries moved, the terms of
+the far-field paths come first in the same work handed over: each path is
+refreshed and its terms written by whichever thread takes it, and the chunks of
+rows, which read those terms, start once every path is done -- one hand-over,
+rather than two with a helper's wake between. A path whose settings cannot be
+used fails as it does on one thread: no chunk is worked out, and the first path
+in their order to fail says why, whichever thread found it. The assessment's
+chain has eleven paths of nine slots each, some 8 µs each a refresh, 0.18 s over
+its 2,018 instants; with nine helpers the chain took 5.09 s where it took 5.26
+with only the rows shared, four rounds each, alternated, to the same bits. A run
+on ten threads took 9.2 s where it took 9.6 in one series of five rounds, and
+the same in another: the machine's rounds vary by half a second. A path whose
+release is read as a rate -- the far-field example's, which sends it to the well
+-- is refreshed by the run's own pass for that, on the part's own thread, before
+the derivative is put together, and the work handed over finds it done.
+`tests/test_system.cpp` holds the bundled models' far-field paths refreshed by
+the helpers to the bit, and the far-field example made two paths whose travel
+times run out at 30,000 and 50,000 years, neither release read as a rate: its
+derivatives the same while both are positive, and after, the same complaint, at
+60,000 years the first path's. Of 12 deliberate faults in the derivative shared,
+each fails it; those of the complaint only once the paths' releases were no
+longer read as a rate.
 
 ## The Python engine's analytic Jacobian, compiled
 

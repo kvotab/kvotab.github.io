@@ -214,6 +214,7 @@ private:
     void set_fast();
     void set_affine(const double* y);
     void set_extras();
+    void set_products();
     void set_farfield();
     void refresh_linear();
     void refresh_merged(MergedMatrix& M);
