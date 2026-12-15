@@ -12,7 +12,7 @@ the disk, where PHREEQC is loaded as scripts.
 Start the server and the browser as for test-ui.py (ports in RTM_HTTP_PORT and
 RTM_CDP_PORT, 8765 and 9222 unless set), then
 
-    python3 resources/tests/rtm/test-phreeqc-ui.py
+    python3 rtm/tests/test-phreeqc-ui.py
 
 Exit status is 0 when every check passes.
 """
@@ -29,7 +29,7 @@ import websockets
 
 HTTP = int(os.environ.get('RTM_HTTP_PORT', '8765'))
 CDP = int(os.environ.get('RTM_CDP_PORT', '9222'))
-ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 URL = f'http://127.0.0.1:{HTTP}/rtm.html'
 FILE_URL = 'file://' + os.path.join(ROOT, 'rtm.html')
 
@@ -980,7 +980,7 @@ async def main():
             # --- an LLNL database: followed, run, and looked at through PHREEQC ---
             # The tests' own (test-phreeqc.js, OWN_LLNL): LLNL's tables, -llnl_gamma and -co2_llnl_gamma, and a water of
             # what it knows.
-            with open(os.path.join(ROOT, 'resources', 'tests', 'rtm', 'test-phreeqc.js'), encoding='utf-8') as fh:
+            with open(os.path.join(ROOT, 'rtm', 'tests', 'test-phreeqc.js'), encoding='utf-8') as fh:
                 own_llnl = re.search(r'const OWN_LLNL = `(.*?)`;', fh.read(), re.S).group(1)
             with tempfile.TemporaryDirectory() as tmp:
                 ll_path = os.path.join(tmp, 'llnl-test.dat')

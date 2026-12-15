@@ -6,10 +6,10 @@ compiles through the worker, that a run reaches the charts, that the two chart
 tabs draw what they claim to, and that a model which does not compile says so
 instead of failing silently.
 
-Start the server and the browser as in ../../../rb/tests/README.md (on ports 8765 and
+Start the server and the browser as in ../../rb/tests/README.md (on ports 8765 and
 9222, or on others named by RTM_HTTP_PORT and RTM_CDP_PORT), then
 
-    python3 resources/tests/rtm/test-ui.py
+    python3 rtm/tests/test-ui.py
 
 Exit status is 0 when every check passes.
 """
@@ -437,7 +437,7 @@ async def main():
         # Nor a full window left on by an interrupted run. rtm.html's head reads
         # that before anything else, so it is cleared first, from a file of the
         # same origin that runs no script.
-        await page.call('Page.navigate', {'url': f'http://127.0.0.1:{HTTP}/resources/css/rtm.css'}, session=page.sid)
+        await page.call('Page.navigate', {'url': f'http://127.0.0.1:{HTTP}/rtm/css/rtm.css'}, session=page.sid)
         await settle(page, 'document.readyState', 'complete', tries=40, pause=0.25)
         # The texts put aside, the text as opened and the PHREEQC panel too: a suite run before this one, test-phreeqc-ui.py
         # most of all, leaves the panel open over the text.

@@ -7,7 +7,7 @@
    solution, a conservation law, or a convergence rate that has to come out at
    a particular number.
 
-       node resources/tests/rtm/test-model.js [--verbose]
+       node rtm/tests/test-model.js [--verbose]
 
    Exit status is 0 when every check passes.
    ========================================================================== */
@@ -15,11 +15,12 @@
 
 const path = require('path');
 
-const jsDir = path.join(__dirname, '..', '..', 'js');
+const jsDir = path.join(__dirname, '..', '..', 'resources', 'js');
+const rtmDir = path.join(__dirname, '..', 'js');
 require(path.join(jsDir, 'facsimile-model.js'));
 const FacsimileODE = require(path.join(jsDir, 'facsimile-solver.js'));
-const RtmModel = require(path.join(jsDir, 'rtm-model.js'));
-const { RTM_DEFAULT_MODEL } = require(path.join(jsDir, 'rtm-default.js'));
+const RtmModel = require(path.join(rtmDir, 'rtm-model.js'));
+const { RTM_DEFAULT_MODEL } = require(path.join(rtmDir, 'rtm-default.js'));
 
 const verbose = process.argv.includes('--verbose');
 let checks = 0;
@@ -601,7 +602,7 @@ A => B, r = ${law}
   const planted = RtmModel.compile('<SETTINGS>\nMODE = batch\nTEND = 1\n\n<SPECIES>\nA  1\nB  0\nAB  0\nBx  0\nH+  1e-7\nC  0\n\n'
     + '<REACTIONS>\nA => B, k = 1\nBx => AB, r = k*[B], k = 1\nA => B + H+, k = 1\n=> C, k = 1\nC =>, k = 1\nB + A => AB, k = 2\n');
   const ours = (w) => w.filter((x) => /charges do not balance|can only go below nought/.test(x));
-  const { RTM_EXAMPLES: lintExamples } = require(path.join(jsDir, 'rtm-examples.js'));
+  const { RTM_EXAMPLES: lintExamples } = require(path.join(rtmDir, 'rtm-examples.js'));
   const noisy = lintExamples.filter((e) => ours(RtmModel.compile(e.text).warnings).length).map((e) => e.id);
   const builtIn = ours(RtmModel.compile(RTM_DEFAULT_MODEL).warnings);
   check('likely mistakes in the reaction lines, warned of: charges that do not balance, and a species used up that nothing '
@@ -2635,7 +2636,7 @@ console.log('\n--- opening skbrtm databases ---');
     boundary_values it ignores, a colon for a semicolon, a lone cell_id,
     a species constant in one cell only, a value per cell width.
   */
-  const RtmImport = require(path.join(jsDir, 'rtm-import.js'));
+  const RtmImport = require(path.join(rtmDir, 'rtm-import.js'));
   const files = [
     { name: 'run.py', text: [
       "pm = parent_directory() + '/databases/'",
@@ -2887,7 +2888,7 @@ Cl-  ${b}
   */
   global.RtmModel = RtmModel;
   global.FacsimileODE = FacsimileODE;
-  const { handleRtmMessage } = require(path.join(jsDir, 'rtm-worker.js'));
+  const { handleRtmMessage } = require(path.join(rtmDir, 'rtm-worker.js'));
   const textOf = (cfg) => `
 <SETTINGS>
 MODE = transport
@@ -3258,7 +3259,7 @@ ${rx}
   // the reservoir's water, so a tracer through it closes, and what the column's A -> B takes from A is what B gains.
   global.RtmModel = RtmModel;
   global.FacsimileODE = FacsimileODE;
-  const { handleRtmMessage } = require(path.join(jsDir, 'rtm-worker.js'));
+  const { handleRtmMessage } = require(path.join(rtmDir, 'rtm-worker.js'));
   const budgetOf = (text, name) => {
     let ran = null;
     handleRtmMessage({ type: 'run', id: 61, text,
@@ -3309,7 +3310,7 @@ console.log('\n--- the examples ---');
     the reader something broken. Two of them are checked further, because they
     are the ones with a published answer.
   */
-  const { RTM_EXAMPLES } = require(path.join(jsDir, 'rtm-examples.js'));
+  const { RTM_EXAMPLES } = require(path.join(rtmDir, 'rtm-examples.js'));
   const byId = (id) => RTM_EXAMPLES.find((e) => e.id === id);
   let broke = 0;
   let worstWarn = '';
@@ -4172,7 +4173,7 @@ Calcite <=> Ca+2 + CO3-2, logK = -8.48
       half.off === 0 && Math.abs(half.worst - 0.5) < 0.06 && twice.off === 1 && Math.abs(twice.worst - 2) < 0.06
         && twice.cell === 9 && twice.at === rc.t[i1] && twice.cells[0] === 9 && twice.cells[1] === 9,
       `${half.worst.toFixed(3)} and ${twice.worst.toFixed(3)} of it, the second at cell ${twice.cell}, point ${i1}`);
-    const { handleRtmMessage } = require(path.join(jsDir, 'rtm-worker.js'));
+    const { handleRtmMessage } = require(path.join(rtmDir, 'rtm-worker.js'));
     const sent = (text) => {
       let reply = null;
       handleRtmMessage({ type: 'run', id: 70, text, solver: { method: 'ndf', rtol: 1e-6, atol: 1e-20, nonNegative: true,
@@ -4563,7 +4564,7 @@ ${EQ}${FE}`);
   check('  held by events at rtol 1e-6 and 1e-9, the same column as held by complementarity',
     feEv.every((nev) => nev > 0 && nev <= 20) && dpFeEv < 1e-4, `${feEv.join(' and ')} events; pH within ${dpFeEv.toExponential(1)}`);
   // The redox plume example, five minerals, Davies activities, to half its time: the two ways the same.
-  const plume = require(path.join(jsDir, 'rtm-examples.js')).RTM_EXAMPLES.find((e) => e.id === 'redoxplume').text;
+  const plume = require(path.join(rtmDir, 'rtm-examples.js')).RTM_EXAMPLES.find((e) => e.id === 'redoxplume').text;
   const plumes = [plume, plume.replace(/^EQUILIBRATE = always$/m, 'EQUILIBRATE = always\nMINERALS = complementarity')]
     .map((text) => {
       const m = RtmModel.compile(text);
@@ -6933,7 +6934,7 @@ Gypsum <=> Ca+2 + SO4-2,  logK = -4.58
   // The worker's budget of calcium, in moles to each kg at the start: what the water and the gypsum hold, closed.
   global.RtmModel = RtmModel;
   global.FacsimileODE = FacsimileODE;
-  const { handleRtmMessage } = require(path.join(jsDir, 'rtm-worker.js'));
+  const { handleRtmMessage } = require(path.join(rtmDir, 'rtm-worker.js'));
   let ran = null;
   handleRtmMessage({ type: 'run', id: 91, text: gyp, solver: { method: 'ndf', rtol: 1e-9, atol: 1e-20, nonNegative: true,
     maxPoints: 2000 } }, (msg) => { if (msg.type === 'result') ran = msg; });
@@ -9295,7 +9296,7 @@ Pyrite + 3.5 O2 => Fe+2 + 2 SO4-2 + 2 H+, k = 0
   coupleList);
   // Each element's total in each of its valence states, PHREEQC's TOT("Fe(2)"), on the redox zones example's water: by hand.
   {
-    const zt = require(path.join(jsDir, 'rtm-examples.js')).RTM_EXAMPLES.find((e) => e.id === 'redoxzones').text;
+    const zt = require(path.join(rtmDir, 'rtm-examples.js')).RTM_EXAMPLES.find((e) => e.id === 'redoxzones').text;
     const zm = RtmModel.compile(zt);
     const zy = zm.toConcentrations(zm.initialState());
     const zc = (nm) => zy[zm.speciesNames.indexOf(nm)];
@@ -9444,7 +9445,7 @@ HCO3- <=> H+ + CO3-2,   logK = -10.329
     !editsOff.length && /no parameter q/.test(noParam), editsOff.map(([w, got]) => `${w}: "${got}"`).join(' | ') || noParam);
   global.RtmModel = RtmModel;
   global.FacsimileODE = FacsimileODE;
-  const { handleRtmMessage } = require(path.join(jsDir, 'rtm-worker.js'));
+  const { handleRtmMessage } = require(path.join(rtmDir, 'rtm-worker.js'));
   const decay = '<SETTINGS>\nMODE = batch\nTEND = 10\n\n<SPECIES>\nA 1\nB 0\n\n<PARAMETERS>\nkk all 0.1\n\n<REACTIONS>\nA => B, r = kk*[A]\n';
   const solverSw = { method: 'ndf', rtol: 1e-8, atol: 1e-20, nonNegative: true, maxPoints: 4000 };
   // An exchanger without ACTIVITY makes an activity model of its own, kind none, which marks nothing dissolved, its water's
@@ -9469,7 +9470,7 @@ HCO3- <=> H+ + CO3-2,   logK = -10.329
   `${exKeys.join(' ')} | ${exCa} | ${exSummary && exSummary.model ? exSummary.model.solutes.join(' ') : JSON.stringify(exSummary).slice(0, 200)}`);
   // MAX_STEP: the longest step the worker's run takes, where the panel's Maximum step is 0; the panel's where it is not.
   {
-    const zText = require(path.join(jsDir, 'rtm-examples.js')).RTM_EXAMPLES.find((e) => e.id === 'redoxzones').text;
+    const zText = require(path.join(rtmDir, 'rtm-examples.js')).RTM_EXAMPLES.find((e) => e.id === 'redoxzones').text;
     const longest = (solver) => {
       let got = null;
       handleRtmMessage({ type: 'run', id: 11, text: zText, solver }, (msg) => { if (msg.type === 'result') got = msg; });
@@ -9678,7 +9679,7 @@ HCO3- <=> H+ + CO3-2,   logK = -10.329
     manganese below 10, nitrate below 12.5, the oxygen ahead of them; each moving downstream from day 20 to 30 to 40.
   */
   {
-    const pText = require(path.join(jsDir, 'rtm-examples.js')).RTM_EXAMPLES.find((e) => e.id === 'redoxplume').text;
+    const pText = require(path.join(rtmDir, 'rtm-examples.js')).RTM_EXAMPLES.find((e) => e.id === 'redoxplume').text;
     const pm = RtmModel.compile(pText);
     const pns = pm.speciesNames.length;
     let got = null;
@@ -9740,7 +9741,7 @@ HCO3- <=> H+ + CO3-2,   logK = -10.329
     example, every gamma 1; and a run the worker does not have, said so, for the page to send it.
   */
   {
-    const exs = require(path.join(jsDir, 'rtm-examples.js')).RTM_EXAMPLES;
+    const exs = require(path.join(rtmDir, 'rtm-examples.js')).RTM_EXAMPLES;
     const listed = (id) => {
       const text = exs.find((e) => e.id === id).text;
       let run = null;
@@ -9783,7 +9784,7 @@ HCO3- <=> H+ + CO3-2,   logK = -10.329
     k times what the column holds -- the weights against the fluxes through the ends, no summing over stored points in it.
   */
   {
-    const exs = require(path.join(jsDir, 'rtm-examples.js')).RTM_EXAMPLES;
+    const exs = require(path.join(rtmDir, 'rtm-examples.js')).RTM_EXAMPLES;
     const budgetOf = (id, of) => {
       let run = null;
       handleRtmMessage({ type: 'run', id: 21, text: exs.find((e) => e.id === id).text, solver: { ...solverSw, rtol: 1e-6 } },
@@ -9835,7 +9836,7 @@ HCO3- <=> H+ + CO3-2,   logK = -10.329
     const names = { U238: 'U', 'Ra226+2': 'Ra', C14: 'C', Cl36: 'Cl', He4: 'He', H3: 'H', I129: 'I', Cs135: 'Cs', O2: 'O2', N2: 'N2',
       H2: 'H2', S8: 'S8', C60: 'C60', CaCl2: 'Ca Cl2', 'UO2+2': 'U O2', U3: 'U3', H2O: 'H2 O' };
     const misread = Object.entries(names).filter(([nm, want]) => read(nm) !== want).map(([nm, want]) => `${nm} as ${read(nm)}, not ${want}`);
-    const exs = require(path.join(jsDir, 'rtm-examples.js')).RTM_EXAMPLES;
+    const exs = require(path.join(rtmDir, 'rtm-examples.js')).RTM_EXAMPLES;
     const chain = exs.find((e) => e.id === 'u238chain').text;
     const cm = RtmModel.compile(chain);
     const cy = cm.toConcentrations ? cm.toConcentrations(cm.initialState()) : cm.initialState();
@@ -9878,7 +9879,7 @@ HCO3- <=> H+ + CO3-2,   logK = -10.329
     FeCO3 and CaCO3 the metal + 60.008, CaSO4:2H2O 136.134 + 2 x 18.015.
   */
   {
-    const exs = require(path.join(jsDir, 'rtm-examples.js')).RTM_EXAMPLES;
+    const exs = require(path.join(rtmDir, 'rtm-examples.js')).RTM_EXAMPLES;
     const byName = { 'Ca+2': 40.078, 'CaHCO3+': 101.094, 'CO2(g)': 44.009, 'SO4-2': 96.056, 'CaSO4:2H2O': 172.164,
       'UO2_2(OH)2+2': 2 * (238.03 + 2 * 15.999) + 2 * 17.007, U238: 238, 'Ra226+2': 226, C14: 14, H3: 3,
       'X-': null, CaX2: null, Hfo_wOH: null, Tracer: null, 'e-': null };
@@ -9915,7 +9916,7 @@ HCO3- <=> H+ + CO3-2,   logK = -10.329
     0.002 m/h through a porosity of 0.4, 100 h.
   */
   {
-    const exs = require(path.join(jsDir, 'rtm-examples.js')).RTM_EXAMPLES;
+    const exs = require(path.join(rtmDir, 'rtm-examples.js')).RTM_EXAMPLES;
     const poreTime = (text) => { let s = null; handleRtmMessage({ type: 'compile', id: 34, text }, (msg) => { s = msg.model; }); return s ? s.travelTime : undefined; };
     const column = (flow) => `<SETTINGS>\nMODE = transport\nCELLS = 10\nLENGTH = 0.5\nDIFFUSION = 1\n${flow}TEND = 10\nTIME_UNIT = hour\n`
       + '<SPECIES>\nTr 0 D=1e-9 left=1\n<REACTIONS>\n';
@@ -9973,7 +9974,7 @@ HCO3- <=> H+ + CO3-2,   logK = -10.329
     `${listed.length} quantities; k [A] off by ${rateOff}, kf [C] - kb [D] by ${rate2Off}; A0 - extent off A by `
       + `${extentOff.toExponential(2)} of A0 over ${n} points; settled at ${settled.toExponential(1)} of the first rate`);
 
-    const plume = require(path.join(jsDir, 'rtm-examples.js')).RTM_EXAMPLES.find((e) => e.id === 'redoxplume').text;
+    const plume = require(path.join(rtmDir, 'rtm-examples.js')).RTM_EXAMPLES.find((e) => e.id === 'redoxplume').text;
     let pRun = null;
     handleRtmMessage({ type: 'run', id: 37, text: plume, solver: { method: 'ndf', rtol: 1e-6, atol: 1e-20, maxPoints: 4000 } },
       (msg) => { if (msg.type === 'result') pRun = msg; });
@@ -10406,7 +10407,7 @@ HCO3- <=> H+ + CO3-2,   logK = -10.329
     says so, not that the matrix is singular.
   */
   {
-    const pText = require(path.join(jsDir, 'rtm-examples.js')).RTM_EXAMPLES.find((e) => e.id === 'redoxplume').text;
+    const pText = require(path.join(rtmDir, 'rtm-examples.js')).RTM_EXAMPLES.find((e) => e.id === 'redoxplume').text;
     const withCalcite = (cal) => pText.replace(/^Calcite +5e-3 +mineral/m, `Calcite      ${cal}     mineral`);
     const starts = ['5e-3', '1e-2', '1e-1', '1'].map((cal) => {
       try {
@@ -10500,7 +10501,7 @@ HCO3- <=> H+ + CO3-2,   logK = -10.329
     order as the layers are halved, 60 to 0.5 % and 120 to 0.15 %, the curves drawn into the rock from the wall.
   */
   {
-    const rockEx = require(path.join(jsDir, 'rtm-examples.js')).RTM_EXAMPLES.find((e) => e.id === 'rockdiffusion');
+    const rockEx = require(path.join(rtmDir, 'rtm-examples.js')).RTM_EXAMPLES.find((e) => e.id === 'rockdiffusion');
     const slab = (y, t, dp, d) => {
       let sum = 0;
       for (let n = 0; n < 4000; n++) {
@@ -10665,7 +10666,7 @@ HCO3- <=> H+ + CO3-2,   logK = -10.329
     back to 1.30 and -1.60, to 1e-9. A table against pH that says where in
     time is refused.
   */
-  const { RTM_EXAMPLES: edgeExamples } = require(path.join(jsDir, 'rtm-examples.js'));
+  const { RTM_EXAMPLES: edgeExamples } = require(path.join(rtmDir, 'rtm-examples.js'));
   const zincBase = edgeExamples.find((e) => e.id === 'sorptionedge').text;
   const zincOut = '\n<OUTPUT>\nZn_sorbed = 100 * ([Hfo_sOZn+] + [Hfo_wOZn+]) / ([Zn+2] + [ZnOH+] + [Zn(OH)2] + [ZnCl+] + [Hfo_sOZn+] '
     + '+ [Hfo_wOZn+]),  unit = %\n';
@@ -10818,9 +10819,9 @@ HCO3- <=> H+ + CO3-2,   logK = -10.329
   */
   {
     const fs = require('fs');
-    const entry = fs.readFileSync(path.join(jsDir, 'rtm-worker-entry.js'), 'utf8');
+    const entry = fs.readFileSync(path.join(rtmDir, 'rtm-worker-entry.js'), 'utf8');
     const scripts = (/importScripts\(([\s\S]*?)\);/.exec(entry) || [, ''])[1].match(/'[^']+'/g) || [];
-    const worker = fs.readFileSync(path.join(jsDir, 'rtm-worker.js'), 'utf8');
+    const worker = fs.readFileSync(path.join(rtmDir, 'rtm-worker.js'), 'utf8');
     const help = fs.readFileSync(path.join(jsDir, '..', '..', 'rtm.html'), 'utf8');
     check('what the Help says of a run and PHREEQC stays so: the run\'s worker loads no PHREEQC among its scripts, and its '
       + 'code calls none',
@@ -11658,7 +11659,7 @@ C2O4-2 + UO2+2 => U_site, r = k*[C2O4-2]*[UO2+2], k = 1
 console.log('\n--- Kompartment’s solvers here ---');
 {
   const OJ = require(path.join(jsDir, 'facsimile-ode-julia.js'));
-  const { RTM_EXAMPLES } = require(path.join(jsDir, 'rtm-examples.js'));
+  const { RTM_EXAMPLES } = require(path.join(rtmDir, 'rtm-examples.js'));
   const byId = (id) => RtmModel.compile(RTM_EXAMPLES.find((e) => e.id === id).text);
 
   // The derivative no longer works out the rates' gradients, and the
@@ -11730,7 +11731,7 @@ console.log('\n--- Kompartment’s solvers here ---');
 async function kompartmentPath() {
   console.log('\n--- Kompartment’s own far-field path ---');
   const { pathToFileURL } = require('url');
-  const K = await import(pathToFileURL(path.join(__dirname, '..', '..', '..', 'kompartment', 'src', 'domain', 'farfield.js')).href);
+  const K = await import(pathToFileURL(path.join(__dirname, '..', '..', 'kompartment', 'src', 'domain', 'farfield.js')).href);
   const chain = (p) => `
 <SETTINGS>
 MODE = transport
@@ -11863,7 +11864,7 @@ ${p.nucs.map((n, k) => (n.lam ? `N${k} => ${k + 1 < p.nucs.length ? `N${k + 1}` 
 }
 
 /*
-  SENSITIVITY INDICES (resources/js/rtm-gsa/indices.js), as the Uncertainty
+  SENSITIVITY INDICES (rtm/js/rtm-gsa/indices.js), as the Uncertainty
   tab gives them, through the page's own path: Kompartment's EASI, delta and
   PAWN against GlobalSensitivity.jl's and SALib's numbers for the same
   samples (Kompartment's fixtures) -- delta with the reference's bootstrap
@@ -11879,8 +11880,8 @@ ${p.nucs.map((n, k) => (n.lam ? `N${k} => ${k + 1 < p.nucs.length ? `N${k + 1}` 
 async function sensitivityIndices() {
   const { pathToFileURL } = require('url');
   const fs = require('fs');
-  const I = await import(pathToFileURL(path.join(__dirname, '..', '..', 'js', 'rtm-gsa', 'indices.js')).href);
-  const fixture = (name) => JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', '..', 'kompartment', 'test', 'fixtures', name), 'utf8'));
+  const I = await import(pathToFileURL(path.join(__dirname, '..', 'js', 'rtm-gsa', 'indices.js')).href);
+  const fixture = (name) => JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'kompartment', 'test', 'fixtures', name), 'utf8'));
   const dec = (s) => { const b = Buffer.from(s, 'base64'); return new Float64Array(b.buffer, b.byteOffset, b.length / 8).slice(); };
   const g = fixture('gsa-reference.json');
   const sl = fixture('salib-reference.json');

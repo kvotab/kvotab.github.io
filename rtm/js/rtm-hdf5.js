@@ -40,7 +40,7 @@
    ========================================================================== */
 (function (root, factory) {
   const hdf5 = root.KvotHDF5
-    || (typeof require !== 'undefined' ? require('./kvot-hdf5-write.js') : null);
+    || (typeof require !== 'undefined' ? require('../../resources/js/kvot-hdf5-write.js') : null);
   const api = factory(hdf5);
   root.RtmHDF5 = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

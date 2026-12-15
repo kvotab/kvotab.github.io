@@ -2,7 +2,7 @@
 /* ==========================================================================
    RTM.HTML: THE SIMPLE FUNCTIONS ON PHREEQC
 
-       node resources/tests/rtm/test-sf-phreeqc.js
+       node rtm/tests/test-sf-phreeqc.js
 
    rtm-sf-phreeqc.js turns SimpleFunctions.html's own data (sf-data.js) into
    a PHREEQC database -- phreeqc.dat with the Simple Functions' species and
@@ -42,13 +42,14 @@
 const fs = require('fs');
 const path = require('path');
 
-const root = path.join(__dirname, '..', '..', '..');
+const root = path.join(__dirname, '..', '..');
 const jsDir = path.join(root, 'resources', 'js');
+const rtmDir = path.join(root, 'rtm', 'js');
 const SF = require(path.join(jsDir, 'sf-model.js'));
 const D = require(path.join(jsDir, 'sf-data.js'));
-const M = require(path.join(jsDir, 'rtm-model.js'));
-const P = require(path.join(jsDir, 'rtm-sf-phreeqc.js'));
-const E = require(path.join(jsDir, 'rtm-phreeqc-engine.js'));
+const M = require(path.join(rtmDir, 'rtm-model.js'));
+const P = require(path.join(rtmDir, 'rtm-sf-phreeqc.js'));
+const E = require(path.join(rtmDir, 'rtm-phreeqc-engine.js'));
 const createPhreeqc = require(path.join(root, 'vendors', 'phreeqc', 'phreeqc.js'));
 
 let checks = 0;

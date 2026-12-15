@@ -7,7 +7,7 @@ the result is an HDF5 file. This solves three models through the page's own
 worker handler, writes the file rtm.html hands the Data Browser, and opens it
 with h5py: the structure, the attributes, and the numbers themselves.
 
-    python3 resources/tests/rtm/test-hdf5.py
+    python3 rtm/tests/test-hdf5.py
 
 The three are a batch (one cell), a column (cells, no rock) and a
 dual-porosity column with more cells than one file should hold datasets for,
@@ -25,7 +25,7 @@ import h5py
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
+ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 
 failures = []
 checks = 0

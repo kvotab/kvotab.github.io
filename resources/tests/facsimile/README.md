@@ -573,7 +573,7 @@ sending of a file to the Data Browser (`rb-handoff-send.js`), the coloured copy
 of the text, painted a line at a time (`kvot-line-painter.js`), and which rows
 of the Solver section a method reads, with what the page says of it
 (`facsimile-solver-panel.js`). A change to one of them is checked by this
-test and by `../rtm/test-ui.py`.
+test and by `../../../rtm/tests/test-ui.py`.
 
 ## Solver notes that came out of these tests
 

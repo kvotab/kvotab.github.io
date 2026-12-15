@@ -682,7 +682,7 @@
     rebuilt waters, the table as opened a click away. The reference waters, what the shares are fitted on, the phases
     and the temperature are kept; the rebuilt table is the visit's.
   */
-  const MIX_SRC = 'resources/js/rtm-mix.js?v=20261115a';
+  const MIX_SRC = 'rtm/js/rtm-mix.js?v=20261115a';
   async function mixReady() {
     if (!self.RtmMix) await loadScript(MIX_SRC);
     return self.RtmMix;
@@ -2427,7 +2427,7 @@ ${charts.length ? `<script>\n${charts.map((ch, i) => `Plotly.newPlot('chart${i}'
   */
   const SF_DB_NAME = 'phreeqc.dat with Simple Functions (SR-Site)';
   const SF_SCRIPTS = [['SFData', 'resources/js/sf-data.js?v=20260925'], ['SFModel', 'resources/js/sf-model.js?v=20261114a'],
-    ['RtmSfPhreeqc', 'resources/js/rtm-sf-phreeqc.js?v=20261114c']];
+    ['RtmSfPhreeqc', 'rtm/js/rtm-sf-phreeqc.js?v=20261114c']];
   const SF_TABLE = "Simple Functions' reference waters (TR-10-61)";
   /** SimpleFunctions.html's file reader and writer, for a batch's MATLAB or HDF5 reference and its CSOL file: at the
       stamp SimpleFunctions.html loads it with, as SFData's and SFModel's are, so that a new copy reaches both pages. */

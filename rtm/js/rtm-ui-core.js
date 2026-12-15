@@ -43,7 +43,7 @@
        since a name taken from ui is the value it had when the file loaded;
      - its own data-on-* actions it registers itself, at its end.
 
-   resources/tests/rtm/test-ui-files.js checks that the files keep to this.
+   rtm/tests/test-ui-files.js checks that the files keep to this.
    ========================================================================== */
 const RtmUI = {};
 (function (ui) {
@@ -110,7 +110,7 @@ const RtmUI = {};
   }
 
   const STORAGE_KEY = 'kvot-rtm-v1';
-  const WORKER_URL = 'resources/js/rtm-worker-entry.js?v=20261209';
+  const WORKER_URL = 'rtm/js/rtm-worker-entry.js?v=20261209';
   const DEFAULT_WIDTH = 330;
 
   /* ---------------------------------------------------------------------

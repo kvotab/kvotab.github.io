@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Writes resources/js/rtm-examples.js: the models the page offers to load.
+"""Writes rtm/js/rtm-examples.js: the models the page offers to load.
 
 Each is written out below, chosen to show one thing the model text can do and,
 wherever there is one, to have an answer that can be checked against something
 other than this code.
 
-    python3 scripts/gen-rtm-examples.py
+    python3 rtm/scripts/gen-rtm-examples.py
 
 They are embedded rather than fetched, so that a page opened from a disk can
 still load them.
@@ -16,8 +16,8 @@ import re
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
-OUT = ROOT / 'resources/js/rtm-examples.js'
+ROOT = HERE.parent.parent
+OUT = ROOT / 'rtm/js/rtm-examples.js'
 
 
 # ---------------------------------------------------------------------------
@@ -366,7 +366,7 @@ X  0.0  D=0  left=1.0  Dm=1.0E-3    # Dm: the effective diffusivity in the rock
               'into 12.5 m of rock, and the rock going on past the release point. Pick “flux '
               'through the right end” on Against time for the release.',
         reference='The path is the one a new far-field block in Kompartment starts with, and this '
-                  'text gives the same transport matrix to round-off (resources/tests/rtm, '
+                  'text gives the same transport matrix to round-off (rtm/tests, '
                   'section 9). FARF31 solves the same path exactly, in the Laplace domain.',
         text='''\
 # A far-field path, said the way SKB describes one, with Kompartment's
@@ -3295,13 +3295,13 @@ def main():
     OUT.write_text(f'''/* ==========================================================================
    RTM.HTML: THE EXAMPLE MODELS
 
-   Written by scripts/gen-rtm-examples.py -- edit that, not this.
+   Written by rtm/scripts/gen-rtm-examples.py -- edit that, not this.
 
    Each is a complete model text the Model tab can load, chosen to show one
    thing the format can do and, where there is one, to have an answer that can
    be checked against something other than this code.
 
-   resources/tests/rtm/test-model.js compiles every one of them.
+   rtm/tests/test-model.js compiles every one of them.
    ========================================================================== */
 
 const RTM_EXAMPLES = [

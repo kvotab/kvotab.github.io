@@ -36,7 +36,7 @@
    ========================================================================== */
 (function (root, factory) {
   const fac = root.FacsimileModel
-    || (typeof require === 'function' ? require('./facsimile-model.js') : null);
+    || (typeof require === 'function' ? require('../../resources/js/facsimile-model.js') : null);
   const api = factory(fac);
   root.RtmModel = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

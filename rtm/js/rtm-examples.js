@@ -1,13 +1,13 @@
 /* ==========================================================================
    RTM.HTML: THE EXAMPLE MODELS
 
-   Written by scripts/gen-rtm-examples.py -- edit that, not this.
+   Written by rtm/scripts/gen-rtm-examples.py -- edit that, not this.
 
    Each is a complete model text the Model tab can load, chosen to show one
    thing the format can do and, where there is one, to have an answer that can
    be checked against something other than this code.
 
-   resources/tests/rtm/test-model.js compiles every one of them.
+   rtm/tests/test-model.js compiles every one of them.
    ========================================================================== */
 
 const RTM_EXAMPLES = [
@@ -172,7 +172,7 @@ const RTM_EXAMPLES = [
     "group": "Dual porosity",
     "label": "A far-field path, as Kompartment starts one",
     "about": "Kompartment’s far-field path with its own defaults: a travel time of 100 years, F = 10⁵ a/m, Péclet number 10, 20 cells, twelve matrix layers matched to diffusion into 12.5 m of rock, and the rock going on past the release point. Pick “flux through the right end” on Against time for the release.",
-    "reference": "The path is the one a new far-field block in Kompartment starts with, and this text gives the same transport matrix to round-off (resources/tests/rtm, section 9). FARF31 solves the same path exactly, in the Laplace domain.",
+    "reference": "The path is the one a new far-field block in Kompartment starts with, and this text gives the same transport matrix to round-off (rtm/tests, section 9). FARF31 solves the same path exactly, in the Laplace domain.",
     "text": "## A far-field path, as Kompartment starts one\n# A far-field path, said the way SKB describes one, with Kompartment's\n# defaults for a new far-field block.\n#\n# The path is a travel time and a flow-related transport resistance F, the\n# wetted surface times the travel time: aw = F/tw = 1000 m2 of wall per m3 of\n# water. The rock is MATRIX_DEPTH deep, its porosity and density given, and\n# each nuclide brings its De and Kd, which become its capacity in the rock,\n# eps + rho*Kd. Kdf= would add sorption on the fracture coating.\n#\n# The numerics are Kompartment's: 20 cells along the path, twelve matrix\n# layers matched to diffusion into the rock with the first worked out from\n# the path, and the rock going on past the release point -- RIGHT =\n# semi-infinite, with as many cells past the end as the dispersion needs.\n# \"Flux through the right end\" on the time chart is then the release FARF31\n# gives, here for a unit release a year into the path from t = 0.\n#\n# The tracer all comes through in the end, held back by the rock. Ra-226\n# sorbs and decays on the way, and of a steady unit release 2.2E-5 a year\n# arrives in the end on these 20 cells, where FARF31's exact answer is\n# 1.72E-5. The cells along the path decide that, not the layers: 40 give\n# 1.84E-5 and 80 give 1.75E-5, a fourth of the error per doubling.\n\n<SETTINGS>\nMODE = transport\nCELLS = 20\nLENGTH = 100              # m; any length: TRAVEL_TIME sets the flow\nTRAVEL_TIME = 100         # a\nDIFFUSION = 1\nPECLET = 10\nLEFT = robin              # water arriving at left= per m3, one unit a year per m2\nRIGHT = semi-infinite\nMATRIX_DEPTH = 12.5       # m\nMATRIX_POROSITY = 0.0018\nMATRIX_DENSITY = 2700     # kg/m3\nTRANSPORT_RESISTANCE = 1E5  # a/m: F\nTEND = 1.0E6              # a\nTIME_UNIT = year\n\n<SPECIES>\n#           start   De (m2/a)  Kd (m3/kg)\nTracer      0  left=1  De=1E-4\nRa226       0  left=1  De=1E-4  Kd=4.5E-4\n\n<REACTIONS>\nRa226 => , k = 4.3322E-4, on = inventory   # 1 600 a, of the whole inventory\n"
   },
   {

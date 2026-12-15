@@ -4,20 +4,20 @@ Seven of them:
 
 - `test-model.js` is the mathematics and needs only Node.
 - `test-hdf5.py` is the file the page writes and needs Node and `h5py`.
-- `test-ui.py` is the page and needs the server and browser of `../../../rb/tests/README.md`.
+- `test-ui.py` is the page and needs the server and browser of `../../rb/tests/README.md`.
 - `test-phreeqc.js` is the hand-off to and from PHREEQC, on the page's own PHREEQC (`vendors/phreeqc`, compiled to WebAssembly), in Node.
 - `test-phreeqc-ui.py` is that hand-off in the page, with the same server and browser as `test-ui.py`.
 - `test-sf-phreeqc.js` is the Simple Functions on PHREEQC (`rtm-sf-phreeqc.js`), on the same PHREEQC, in Node.
 - `test-ui-files.js` is the page script's own files (`rtm-ui-core.js` to `rtm-ui.js`) read against the rules they share, and needs only Node.
 
 ```sh
-node resources/tests/rtm/test-model.js [--verbose]
-python3 resources/tests/rtm/test-hdf5.py
-python3 resources/tests/rtm/test-ui.py
-node resources/tests/rtm/test-phreeqc.js
-python3 resources/tests/rtm/test-phreeqc-ui.py
-node resources/tests/rtm/test-sf-phreeqc.js
-node resources/tests/rtm/test-ui-files.js
+node rtm/tests/test-model.js [--verbose]
+python3 rtm/tests/test-hdf5.py
+python3 rtm/tests/test-ui.py
+node rtm/tests/test-phreeqc.js
+python3 rtm/tests/test-phreeqc-ui.py
+node rtm/tests/test-sf-phreeqc.js
+node rtm/tests/test-ui-files.js
 ```
 
 Each exits 0 when every check passes. The two browser tests expect the server on 8765 and Chrome on 9222. When another session has those, start yours on other ports and name them: `RTM_HTTP_PORT=8811 RTM_CDP_PORT=9311 python3 …`.
@@ -46,8 +46,8 @@ browser's and the other scripts' own, which the test lists, each under the
 script that holds it; and every action in the markup (`data-on-click="rtm:…"`)
 is registered by one file, and every one registered is asked for.
 
-The checks themselves are `../ui-files.js`, which ensdf.html's files, made
-the same way, are checked by too (`../ensdf/test-ui-files.js`); this test gives
+The checks themselves are `../../resources/tests/ui-files.js`, which ensdf.html's files, made
+the same way, are checked by too (`../../resources/tests/ensdf/test-ui-files.js`); this test gives
 it what is rtm.html's own: the page, the files' names, `RtmUI`, the actions'
 prefix and the names the files may use.
 
@@ -65,7 +65,7 @@ registered twice -- and each made the test fail and say which.
 
 ## What test-phreeqc.js and test-phreeqc-ui.py check
 
-The hand-off is `resources/js/rtm-phreeqc.js`, with PHREEQC passed in as an engine. In the page, the engine is IPhreeqc compiled to WebAssembly (`rtm-phreeqc-engine.js`, run by `rtm-phreeqc-worker.js`). The tests check it against what has to be true, not against stored numbers:
+The hand-off is `rtm/js/rtm-phreeqc.js`, with PHREEQC passed in as an engine. In the page, the engine is IPhreeqc compiled to WebAssembly (`rtm-phreeqc-engine.js`, run by `rtm-phreeqc-worker.js`). The tests check it against what has to be true, not against stored numbers:
 
 - **A water as a model** (an illustrative groundwater, round numbers) compiles, and rtm.html's own speciation, from the conditional constants alone, lands on PHREEQC's molalities to 1e-8 (2.4e-10 measured). The database's log K, worked back from PHREEQC's activities, is phreeqc.dat's own (10.329 for HCO3-).
 - **A run of that model read back through PHREEQC** starts at exactly the water's pH and calcite saturation. With 1.5 mM HCl added, it ends where PHREEQC adding the same acid by itself ends: pH within 3e-4, calcite SI within 6e-4.
@@ -920,7 +920,7 @@ its relation. Under Davies activities the ratio, the other axis' activity
 and the pH the water's, held at each point to 1e-11, where the activity
 coefficients stop moving; a ratio of an anion, of a species the model has
 not, and a phase weighed by nothing, refused.
-Sensitivity indices (since 2026-11-10, `resources/js/rtm-gsa/indices.js`)
+Sensitivity indices (since 2026-11-10, `rtm/js/rtm-gsa/indices.js`)
 through the Uncertainty tab's path, on Kompartment's fixtures: EASI's
 corrected first-order index GlobalSensitivity.jl's (4.4e-16); Borgonovo's
 delta reduced for its bias GlobalSensitivity.jl's with its bootstrap

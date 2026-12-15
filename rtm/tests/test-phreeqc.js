@@ -2,7 +2,7 @@
 /* ==========================================================================
    RTM.HTML AND PHREEQC: THE HAND-OFF, AGAINST THINGS WITH KNOWN ANSWERS
 
-       node resources/tests/rtm/test-phreeqc.js
+       node rtm/tests/test-phreeqc.js
 
    The reading of databases and reactions needs no PHREEQC. The rest runs
    the page's own PHREEQC, vendors/phreeqc (IPhreeqc compiled to
@@ -38,16 +38,17 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-const root = path.join(__dirname, '..', '..', '..');
+const root = path.join(__dirname, '..', '..');
 const jsDir = path.join(root, 'resources', 'js');
+const rtmDir = path.join(root, 'rtm', 'js');
 global.FacsimileModel = require(path.join(jsDir, 'facsimile-model.js'));
 global.FacsimileODE = require(path.join(jsDir, 'facsimile-solver.js'));
-global.RtmModel = require(path.join(jsDir, 'rtm-model.js'));
+global.RtmModel = require(path.join(rtmDir, 'rtm-model.js'));
 global.FacsimileOdeJulia = require(path.join(jsDir, 'facsimile-ode-julia.js'));
-const { handleRtmMessage } = require(path.join(jsDir, 'rtm-worker.js'));
-const { RTM_DEFAULT_MODEL } = require(path.join(jsDir, 'rtm-default.js'));
-const P = require(path.join(jsDir, 'rtm-phreeqc.js'));
-const E = require(path.join(jsDir, 'rtm-phreeqc-engine.js'));
+const { handleRtmMessage } = require(path.join(rtmDir, 'rtm-worker.js'));
+const { RTM_DEFAULT_MODEL } = require(path.join(rtmDir, 'rtm-default.js'));
+const P = require(path.join(rtmDir, 'rtm-phreeqc.js'));
+const E = require(path.join(rtmDir, 'rtm-phreeqc-engine.js'));
 global.RtmPhreeqc = P;
 
 /*
@@ -5242,7 +5243,7 @@ function againstInverse(engine) {
     .toExponential(1)}` : 'no model');
 
   // The example of it: water with CO2 through calcite and gypsum, written from PHREEQC and flushed for ten pore volumes.
-  const { RTM_EXAMPLES } = require(path.join(jsDir, 'rtm-examples.js'));
+  const { RTM_EXAMPLES } = require(path.join(rtmDir, 'rtm-examples.js'));
   const exText = RTM_EXAMPLES.find((x) => x.id === 'inversecolumn').text;
   const exRun = runOf(exText);
   const exModel = RtmModel.compile(exText);
@@ -5586,7 +5587,7 @@ function againstTransportBeside(engine) {
   nse('pH') > 0.999 && totals.every((col) => nse(col) > 0.998) && nse('Calcite') < 0.9,
   `pH ${nse('pH').toFixed(5)}, ${totals.map((col) => `${col} ${nse(col).toFixed(5)}`).join(', ')}, Calcite ${nse('Calcite').toFixed(3)}`);
   // The built-in example is this input's model with these tables.
-  const { RTM_EXAMPLES } = require(path.join(jsDir, 'rtm-examples.js'));
+  const { RTM_EXAMPLES } = require(path.join(rtmDir, 'rtm-examples.js'));
   const ex = RTM_EXAMPLES.find((e) => e.id === 'besidecolumn');
   const exData = ex ? ex.text.slice(ex.text.search(/^<DATA>$/m)).trim().split('\n') : [];
   const mine = b.text.trim().split('\n');
@@ -5783,7 +5784,7 @@ function againstExchangeBeside(engine) {
     && Math.abs(mgPage / mgPq - 1) < 0.05 && runOf('tot(Ca)')[0] < 1e-12,
   `${tab.columns.map((key, j) => `${key} ${nses[j].toFixed(5)}`).join(', ')}; K+ ${kPage.toExponential(3)} for ${kPq.toExponential(3)}, `
     + `Mg ${mgPage.toExponential(3)} for ${mgPq.toExponential(3)}`);
-  const { RTM_EXAMPLES } = require(path.join(jsDir, 'rtm-examples.js'));
+  const { RTM_EXAMPLES } = require(path.join(rtmDir, 'rtm-examples.js'));
   const ex = RTM_EXAMPLES.find((e) => e.id === 'exchangebeside');
   const exData = ex ? ex.text.slice(ex.text.search(/^<DATA>$/m)).trim().split('\n') : [];
   const mine = b.text.trim().split('\n');
@@ -5903,7 +5904,7 @@ function againstSulphideBeside(engine) {
     + 'step later, reacted half a time step less, the totals 0.995 at best',
   face.pH >= 0.999 && totals.every((k) => face[k] >= 0.9995) && totals.every((k) => centre[k] <= 0.995),
   `faces ${Object.entries(face).map(([k, v]) => `${k} ${v.toFixed(5)}`).join(', ')}; centres ${totals.map((k) => centre[k].toFixed(4)).join(', ')}`);
-  const { RTM_EXAMPLES } = require(path.join(jsDir, 'rtm-examples.js'));
+  const { RTM_EXAMPLES } = require(path.join(rtmDir, 'rtm-examples.js'));
   const ex = RTM_EXAMPLES.find((e) => e.id === 'sulphidebeside');
   const exData = ex ? ex.text.slice(ex.text.search(/^<DATA>$/m)).trim().split('\n') : [];
   const mine = b.text.trim().split('\n');
@@ -5926,9 +5927,9 @@ function againstSulphideBeside(engine) {
   Simple Functions read whole, Version A's Eh and iron with it.
 */
 function againstMix(engine) {
-  const X = require(path.join(jsDir, 'rtm-mix.js'));
+  const X = require(path.join(rtmDir, 'rtm-mix.js'));
   const SF = require(path.join(jsDir, 'sf-model.js'));
-  const SFP = require(path.join(jsDir, 'rtm-sf-phreeqc.js'));
+  const SFP = require(path.join(rtmDir, 'rtm-sf-phreeqc.js'));
   const ref = X.readReference(...X.csvTable(X.EXAMPLE_REFERENCE));
   check('the reference waters read: three, their names, pH, pe and temp, and twelve constituents as PHREEQC names them',
     !ref.error && ref.waters.map((w) => w.name).join() === 'Brine,Sea,Fresh' && ref.waters[1].pH === 7.9 && ref.waters[2].pe === -4.5

@@ -317,12 +317,12 @@
 
   /*
     Sensitivity indices of one value of the runs, worked out in the page from
-    the runs as they are (resources/js/rtm-gsa/indices.js, loaded when first
+    the runs as they are (rtm/js/rtm-gsa/indices.js, loaded when first
     needed): each number drawn, and a dummy drawn beside them that no run
     used -- the size chance alone gives an index with this many runs. The
     bootstrap's resamples and the dummy's draws come from the tab's seed.
   */
-  const GSA_URL = 'resources/js/rtm-gsa/indices.js?v=20261110b';
+  const GSA_URL = 'rtm/js/rtm-gsa/indices.js?v=20261110b';
   let unIndicesBusy = null;
   async function unIndicesAsk(sig, ok) {
     const res = state.unResult;

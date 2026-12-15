@@ -2,7 +2,7 @@
 /* ==========================================================================
    RTM.HTML: THE PAGE'S FILES KEEP TO THEIR RULES
 
-       node resources/tests/rtm/test-ui-files.js
+       node rtm/tests/test-ui-files.js
 
    The page script is the rtm-ui files, which share one object, RtmUI:
    rtm-ui-core.js lists them and says how a file takes what it uses of the
@@ -14,7 +14,7 @@
    ========================================================================== */
 'use strict';
 
-const { checkUiFiles, words } = require('../ui-files.js');
+const { checkUiFiles, words } = require('../../resources/tests/ui-files.js');
 
 /*
   What the files may use that they neither declare nor take from ui: the
@@ -38,12 +38,12 @@ const OTHER_SCRIPTS = [
   ['resources/js/facsimile-solver-panel.js', 'FacsimileSolverPanel'],
   ['resources/js/kvot-line-painter.js', 'KvotLinePainter'],
   ['resources/js/rb-handoff-send.js', 'RbHandoff'],
-  ['resources/js/rtm-model.js', 'RtmModel'],
-  ['resources/js/rtm-default.js', 'RTM_DEFAULT_MODEL'],
-  ['resources/js/rtm-examples.js', 'RTM_EXAMPLES'],
-  ['resources/js/rtm-worker.js', 'rtmFaceConstant'],
-  ['resources/js/rtm-hdf5.js', 'RtmHDF5'],
-  ['resources/js/rtm-import.js', 'RtmImport'],
+  ['rtm/js/rtm-model.js', 'RtmModel'],
+  ['rtm/js/rtm-default.js', 'RTM_DEFAULT_MODEL'],
+  ['rtm/js/rtm-examples.js', 'RTM_EXAMPLES'],
+  ['rtm/js/rtm-worker.js', 'rtmFaceConstant'],
+  ['rtm/js/rtm-hdf5.js', 'RtmHDF5'],
+  ['rtm/js/rtm-import.js', 'RtmImport'],
   ['vendors/js/xlsx-0.20.3.full.min.js', 'XLSX'],
   ['/jszip.min.js', 'JSZip'],
 ];
@@ -51,6 +51,7 @@ const OTHER_SCRIPTS = [
 checkUiFiles({
   html: 'rtm.html',
   prefix: 'rtm-ui',
+  dir: 'rtm/js',
   shared: 'RtmUI',
   action: 'rtm',
   language: LANGUAGE,

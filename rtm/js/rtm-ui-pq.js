@@ -28,14 +28,14 @@
      and shows what it did.
      --------------------------------------------------------------------- */
   const PQ_KEY = 'kvot-rtm-phreeqc-v1';
-  const PQ_WORKER_URL = 'resources/js/rtm-phreeqc-worker.js?v=20261209';
+  const PQ_WORKER_URL = 'rtm/js/rtm-phreeqc-worker.js?v=20261209';
   /** phreeqc.dat as a script (self.PHREEQC_DAT): PHREEQC's own database, and where the Check tab reads the gases from. */
   const PHREEQC_DAT_SRC = 'vendors/phreeqc/phreeqc-dat.js?v=20261107';
   const PQ_SCRIPTS = [
     'vendors/phreeqc/phreeqc.js?v=20261117n',
     PHREEQC_DAT_SRC,
-    'resources/js/rtm-phreeqc.js?v=20261208',
-    'resources/js/rtm-phreeqc-engine.js?v=20261117n',
+    'rtm/js/rtm-phreeqc.js?v=20261208',
+    'rtm/js/rtm-phreeqc-engine.js?v=20261117n',
   ];
   /** "An example water": round numbers, nobody's sample. */
   const PQ_EXAMPLE = `# An illustrative granitic groundwater: round numbers, not a sample.

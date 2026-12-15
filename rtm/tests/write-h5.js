@@ -6,10 +6,10 @@
    rtm-hdf5.js, so that what lands on disk is byte for byte what rtm.html
    sends the Data Browser. test-hdf5.py opens the result with h5py.
 
-     node resources/tests/rtm/write-h5.js out.h5                 # the built-in model
-     node resources/tests/rtm/write-h5.js out.h5 --example batch-first
-     node resources/tests/rtm/write-h5.js out.h5 --text model.rtm --tend 100
-     node resources/tests/rtm/write-h5.js out.h5 --example farfield --cell right
+     node rtm/tests/write-h5.js out.h5                 # the built-in model
+     node rtm/tests/write-h5.js out.h5 --example batch-first
+     node rtm/tests/write-h5.js out.h5 --text model.rtm --tend 100
+     node rtm/tests/write-h5.js out.h5 --example farfield --cell right
 
    Prints one line of JSON about the run, for the caller to check against.
    ========================================================================== */
@@ -18,15 +18,16 @@
 const fs = require('fs');
 const path = require('path');
 
-const jsDir = path.join(__dirname, '..', '..', 'js');
+const jsDir = path.join(__dirname, '..', '..', 'resources', 'js');
+const rtmDir = path.join(__dirname, '..', 'js');
 global.FacsimileModel = require(path.join(jsDir, 'facsimile-model.js'));
 global.FacsimileODE = require(path.join(jsDir, 'facsimile-solver.js'));
-global.RtmModel = require(path.join(jsDir, 'rtm-model.js'));
+global.RtmModel = require(path.join(rtmDir, 'rtm-model.js'));
 global.FacsimileOdeJulia = require(path.join(jsDir, 'facsimile-ode-julia.js'));
-const { RTM_DEFAULT_MODEL } = require(path.join(jsDir, 'rtm-default.js'));
-const { RTM_EXAMPLES } = require(path.join(jsDir, 'rtm-examples.js'));
-const RtmHDF5 = require(path.join(jsDir, 'rtm-hdf5.js'));
-const { handleRtmMessage } = require(path.join(jsDir, 'rtm-worker.js'));
+const { RTM_DEFAULT_MODEL } = require(path.join(rtmDir, 'rtm-default.js'));
+const { RTM_EXAMPLES } = require(path.join(rtmDir, 'rtm-examples.js'));
+const RtmHDF5 = require(path.join(rtmDir, 'rtm-hdf5.js'));
+const { handleRtmMessage } = require(path.join(rtmDir, 'rtm-worker.js'));
 
 const args = process.argv.slice(2);
 const out = args.shift();

@@ -47,7 +47,6 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 const root = path.join(__dirname, '..', '..');
-const jsDir = path.join(root, 'resources', 'js');
 const NODES_OWN = 'internal/deps/acorn/acorn/dist/acorn';
 
 const acorn = (() => {
@@ -244,6 +243,7 @@ function analyse(file, text) {
  * @param {Object} page
  * @param {string} page.html - the page, from the site's root: 'rtm.html'
  * @param {string} page.prefix - the files' names: rtm-ui.js and rtm-ui-*.js for 'rtm-ui'
+ * @param {string} [page.dir] - their folder, from the site's root: 'rtm/js' (by default 'resources/js')
  * @param {string} page.shared - the object they share: 'RtmUI'
  * @param {string} page.action - the prefix of the page's actions: 'rtm' for data-on-click="rtm:..."
  * @param {string[]} page.language - the language's names the files use
@@ -280,18 +280,20 @@ function checkUiFiles(page) {
      --------------------------------------------------------------------- */
   const html = read(page.html);
   const FILE = `${page.prefix}(?:-[\\w-]+)?\\.js`;
-  const onDisk = fs.readdirSync(jsDir).filter((f) => new RegExp(`^${FILE}$`).test(f)).sort();
-  const stamped = [...html.matchAll(new RegExp(`<script src="\\./resources/js/(${FILE})\\?v=\\w+"></script>`, 'g'))].map((m) => m[1]);
+  const dir = page.dir || 'resources/js';
+  const DIR = dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const onDisk = fs.readdirSync(path.join(root, dir)).filter((f) => new RegExp(`^${FILE}$`).test(f)).sort();
+  const stamped = [...html.matchAll(new RegExp(`<script src="\\./${DIR}/(${FILE})\\?v=\\w+"></script>`, 'g'))].map((m) => m[1]);
   const asked = [...html.matchAll(new RegExp(`<script\\b[^>]*\\bsrc="[^"]*/(${FILE})[^"]*"`, 'g'))].map((m) => m[1]);
-  const texts = new Map(onDisk.map((f) => [f, read(`resources/js/${f}`)]));
+  const texts = new Map(onDisk.map((f) => [f, read(`${dir}/${f}`)]));
   const CORE = `${page.prefix}-core.js`, LAST = `${page.prefix}.js`;
   const coreText = texts.get(CORE) || '';
   const listed = [...coreText.slice(0, coreText.indexOf('*/')).matchAll(new RegExp(`^ {5}(${page.prefix}(?:-[\\w-]+)?) {2,}\\S`, 'gm'))].map((m) => `${m[1]}.js`);
 
   check(`${page.html} loads each of the ${onDisk.length} ${page.prefix} files once, with a version stamp`, [
     ...onDisk.filter((f) => stamped.filter((s) => s === f).length !== 1).map((f) => `${f}: ${stamped.filter((s) => s === f).length} times`),
-    ...stamped.filter((f) => !onDisk.includes(f)).map((f) => `${f}: asked for, and not in resources/js`),
-    ...(asked.length !== stamped.length ? [`${asked.length} tags name one of the files, ${stamped.length} as ./resources/js/<file>?v=<stamp>`] : []),
+    ...stamped.filter((f) => !onDisk.includes(f)).map((f) => `${f}: asked for, and not in ${dir}`),
+    ...(asked.length !== stamped.length ? [`${asked.length} tags name one of the files, ${stamped.length} as ./${dir}/<file>?v=<stamp>`] : []),
   ]);
   // The page and the first file, as two lines that line up.
   const pad = (s) => `${s}:`.padEnd(Math.max(page.html.length, CORE.length) + 3);

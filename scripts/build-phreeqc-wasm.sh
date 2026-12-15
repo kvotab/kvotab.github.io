@@ -19,7 +19,7 @@
 # built in PHREEQC_BUILD_DIR (~/.cache/kvotab-phreeqc unless set).
 #
 # Pinned: IPhreeqc 3.8.6-17100, checked by its SHA-256, and Emscripten 7.0.0.
-# What the module exports is what resources/js/rtm-phreeqc-engine.js calls.
+# What the module exports is what rtm/js/rtm-phreeqc-engine.js calls.
 # =============================================================================
 set -euo pipefail
 

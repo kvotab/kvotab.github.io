@@ -77,7 +77,7 @@
    1e-7 and take three times as long: every run speciates them all.)
 
    It runs in the browser beside sf-data.js and sf-model.js (SFData,
-   SFModel), and under Node for resources/tests/rtm/test-sf-phreeqc.js.
+   SFModel), and under Node for rtm/tests/test-sf-phreeqc.js.
    ========================================================================== */
 (function (root, factory) {
   'use strict';
@@ -327,7 +327,7 @@
       '',
       '# ==========================================================================',
       `# ${DATABASE_NAME}: the Simple Functions' data, ${data.label || data.id || ''},`,
-      '# added by rtm.html (resources/js/rtm-sf-phreeqc.js). O2(g) is taken out of',
+      '# added by rtm.html (rtm/js/rtm-sf-phreeqc.js). O2(g) is taken out of',
       '# every reaction with O2(g) + 4 H+ + 4 e- = 2 H2O, log K 83.1, so that',
       '# log K (PHREEQC) = log K (Simple Functions) + 83.1 c, c the net coefficient of',
       '# O2(g) among the products. dK_<name> is added to each constant: nought unless',
