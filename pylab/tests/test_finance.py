@@ -248,7 +248,7 @@ mat = lambda M: f"reshape({np.asarray(M, float).reshape(-1, order='F').tolist()}
 A_, B_, C_ = one @ Ci @ one, one @ Ci @ mu, mu @ Ci @ mu
 t1, t2 = B_ / A_ + 0.005, B_ / A_ + 0.03
 W, _ = run(f"m = {col(mu)}; Cv = {mat(Cv)}; p = Portfolio('AssetMean', m, 'AssetCovar', Cv, 'Budget', 1, 'LowerBound', -10, 'UpperBound', 10);"
-           f"w = estimateFrontierByReturn(p, [{t1!r} {t2!r}]); lim = estimateFrontierLimits(p, 'min'); p.RiskFreeRate = 0.02; ws = estimateMaxSharpeRatio(p);"
+           f"w = estimateFrontierByReturn(p, [{float(t1)!r} {float(t2)!r}]); lim = estimateFrontierLimits(p, 'min'); p.RiskFreeRate = 0.02; ws = estimateMaxSharpeRatio(p);"
            "[rk, rt] = estimatePortMoments(p, w);")
 Dd = A_ * C_ - B_ ** 2
 front = lambda t: (Ci @ ((C_ - t * B_) * one + (t * A_ - B_) * mu)) / Dd

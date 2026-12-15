@@ -282,7 +282,8 @@ C('ordschur moves the selected eigenvalue first and keeps U*T*U\'', abs(v(W['e1'
 near('cluster keys: largest key first', W['e2'], [zero.real, math.sqrt(80), -math.sqrt(80), 34], 1e-9)
 near('ordeig of a 2-by-2 block: the pair, positive imaginary part first', W['e3'], [1 + 2j, 1 - 2j])
 p1 = np.concatenate([np.roots([1, 1, 2]), np.roots([1, 1, 3])])
-C('polyeig: the roots of each diagonal polynomial', np.allclose(np.sort_complex(v(W['p1'])), np.sort_complex(p1), atol=1e-12), v(W['p1']))
+# in the order of their imaginary parts: the real parts are all -1/2, and a last bit's rounding in one would change a sort by them
+C('polyeig: the roots of each diagonal polynomial', np.allclose(sorted(v(W['p1']), key=lambda z: z.imag), sorted(p1, key=lambda z: z.imag), atol=1e-12), v(W['p1']))
 C('[X, e, s]: (A0 + e A1) x = 0 with unit x; s finite', W['d4'] < 1e-12 and abs(W['n4'] - 1) < 1e-12 and np.all(np.isfinite(v(W['s']))), (W['d4'], W['n4']))
 
 # ---- geometry and interpolation objects ---------------------------------------------------------------------------------------

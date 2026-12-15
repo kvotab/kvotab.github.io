@@ -215,7 +215,7 @@ def bessel_check():
     """In a cylinder (m = 1): u = exp(-j0^2 t) J0(j0 r), j0 the first zero of J0."""
     from scipy.special import j0, jn_zeros
     z = jn_zeros(0, 1)[0]
-    W, out = run(f"r = linspace(0, 1, 41); t = linspace(0, 0.1, 5); s = pdepe(1, @(x, t, u, dudx) deal(1, dudx, 0), @(x) besselj(0, {z!r}*x), "
+    W, out = run(f"r = linspace(0, 1, 41); t = linspace(0, 0.1, 5); s = pdepe(1, @(x, t, u, dudx) deal(1, dudx, 0), @(x) besselj(0, {float(z)!r}*x), "
                  "@(xl, ul, xr, ur, t) deal(0, 1, ur, 0), r, t, odeset('RelTol', 1e-8, 'AbsTol', 1e-10)); u = s(end, :);")
     r = np.linspace(0, 1, 41)
     below('in a cylinder (m = 1): u = exp(-j0^2 t) J0(j0 r)', a(W['u']).reshape(-1) - np.exp(-z ** 2 * 0.1) * j0(z * r), 5e-4)

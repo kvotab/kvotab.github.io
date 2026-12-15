@@ -258,10 +258,13 @@ from sklearn.neighbors import KNeighborsClassifier  # noqa: E402
 W, _ = run(f"k = fitcknn({Xs}, {mat(y3).replace(';', ' ')}', 'NumNeighbors', 5); [l, s] = predict(k, Xd(1:20, :) + 0.3);")
 kn = KNeighborsClassifier(5).fit(X, y3)
 near('fitcknn: the neighbours\' votes (scikit-learn KNeighborsClassifier)', W['s'], kn.predict_proba(X[:20] + 0.3), 1e-12)
-from sklearn.discriminant_analysis import QuadraticDiscriminantAnalysis, LinearDiscriminantAnalysis  # noqa: E402
+from sklearn.discriminant_analysis import LinearDiscriminantAnalysis  # noqa: E402
 W, _ = run(f"q = fitcdiscr({Xs}, {mat(y3).replace(';', ' ')}', 'DiscrimType', 'quadratic'); [l, s] = predict(q, {Xs}); "
            f"d = fitcdiscr({Xs}, {mat(y3).replace(';', ' ')}'); [ld, sd] = predict(d, {Xs});")
-near('fitcdiscr quadratic: the posteriors (scikit-learn QDA)', W['s'], QuadraticDiscriminantAnalysis().fit(X, y3).predict_proba(X), 1e-9)
+# worked out here: scikit-learn's QDA divided each class's scatter by n - 1 up to 1.9.0, and by n since 1.9.1
+lq = np.column_stack([multivariate_normal.logpdf(X, X[y3 == c].mean(0), np.cov(X[y3 == c].T, ddof=1)) for c in range(3)]) + np.log(1 / 3)
+pq = np.exp(lq - lq.max(1, keepdims=True))
+near("fitcdiscr quadratic: the posteriors with each class's own covariance (n - 1)", W['s'], pq / pq.sum(1, keepdims=True), 1e-9)
 near('fitcdiscr linear: the classes (scikit-learn LDA)', W['ld'], LinearDiscriminantAnalysis().fit(X, y3).predict(X).reshape(-1, 1))
 mus = np.array([X[y3 == c].mean(0) for c in range(3)])
 Sp = sum((X[y3 == c] - mus[c]).T @ (X[y3 == c] - mus[c]) for c in range(3)) / (75 - 3)
