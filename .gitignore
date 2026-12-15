@@ -29,8 +29,8 @@ resources/tests/simplefunctions/local/
 
 # SKB's code test case for resources/tests/erosion_corrosion (make-local-fixtures.py); not ours to publish
 resources/tests/erosion_corrosion/local/
-# JMPReader.jl's test tables for resources/tests/smui/test_jmp.py (fetch-jmp-fixtures.py); not ours
-resources/tests/smui/local/
+# JMPReader.jl's test tables for smui/tests/test_jmp.py (fetch-jmp-fixtures.py); not ours
+smui/tests/local/
 # The ICRP's own dose coefficients for resources/tests/dose_coefficients (make-local-fixtures.py); not ours to publish
 resources/tests/dose_coefficients/local/
 # Paths to real inventories for resources/tests/inventory (make-local-fixtures.py); client data, not public
