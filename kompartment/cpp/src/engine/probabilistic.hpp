@@ -336,6 +336,11 @@ struct ProbabilisticOptions : DesignOptions {
     /// Side by side, each whole, they are no more threads than that; solved in the model's
     /// parts (`realisations_in_parts`), each is split over its share of every thread all the same.
     int at_once = 0;
+    /// What the process may hold, in bytes, while a task solving realisations in the model's
+    /// parts keeps each part built for its next realisation (`KeptParts`): none for six tenths
+    /// of this machine's memory (`KEEP_PARTS_SHARE`), and none kept where that cannot be told;
+    /// 0 keeps none, infinity every one. The same numbers either way.
+    std::optional<double> keep_parts;
     RealisationProgress on_progress;
     /// How far along the realisations being solved are, so that a display moves while a
     /// realisation of minutes is solved (`RealisationPart`). Neither changes a number.
@@ -380,7 +385,9 @@ struct ProbabilisticOptions : DesignOptions {
 /// (`PROB_IN_PARTS_AT_ONCE`; one where `at_once` says so, or where half the threads would be
 /// one), each in the model's parts on its share of the threads, as a replayed one is
 /// (`run_realisation`): `stats["threads"]` is then how many at once, and `stats["parts"]` how
-/// many threads each was split over. A realisation solved so
+/// many threads each was split over. Each of the two keeps the parts it builds for the
+/// realisations after (`keep_parts`), each given that one's inputs as its replay's parts
+/// are, so the same to the bit as built anew. A realisation solved so
 /// is within the solver's tolerance of it solved whole, not the same to the bit, and the
 /// Julia package's run of it is a whole one. Should one be solved whole after all -- its
 /// split did not add up -- the rest are shared out side by side, each whole.

@@ -13,7 +13,8 @@
 // bits; progress said and a run stopped; a split whose progress throws, solved whole, to the
 // bit of a whole run; a run side by side, one thread, a system given; what auto learns, in
 // this process and in its file, and a file written by hand with what is not a number in it;
-// this engine's constants.
+// this engine's constants; parts kept built from one run to the next, to the bit of parts
+// built anew.
 //
 // KOMPARTMENT_SPLIT_ONLY=text runs only the cases whose name holds it (for a sanitizer build).
 // KOMPARTMENT_SPLIT_TIMING=1 times a made-up model of independent chains, whole and split.
@@ -29,6 +30,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <regex>
@@ -40,6 +42,7 @@
 #include "check.hpp"
 #include "engine/builder.hpp"
 #include "engine/farfield.hpp"
+#include "engine/probabilistic.hpp"
 #include "engine/project.hpp"
 #include "engine/runlog.hpp"
 #include "engine/runner.hpp"
@@ -47,9 +50,11 @@
 #include "engine/transport.hpp"
 #include "io/dataset.hpp"
 #include "model/names.hpp"
+#include "stats/sample.hpp"
 #include "util/errors.hpp"
 #include "util/json.hpp"
 #include "util/jsnum.hpp"
+#include "util/memory.hpp"
 #include "util/parity.hpp"
 
 using namespace kompartment;
@@ -1037,6 +1042,120 @@ int main() {
         CHECK(build_fixed(quarters, 100, 20.0, 0.5) == std::optional<double>(0.0));
         const std::optional<double> paired = build_fixed(quarters, 100, 20.0, 0.5, 2);
         CHECK_MSG(paired && std::fabs(*paired - 1.0 / 9.0) < 1e-12, paired ? std::to_string(*paired) : std::string("none"));
+    }
+
+    // Parts kept built from one run to the next (`KeptParts`), as a task of a sample solved in
+    // its parts keeps them: a run of parts kept from a run with other inputs is the run of parts
+    // built anew, to the bit -- every part a kept one; some kept and some built; bins of other
+    // jobs, for which those kept are let go; a store with no room, which keeps none; and a part
+    // whose run fails, which is not kept. The inputs are each part's drawn ones at so many times
+    // the model's own, set by name as a realisation's are, its events drawn from a seed: the
+    // biosphere's; none in the others, whose runs on parts kept start from their recorders, a
+    // min/max of no state and the far-field paths' layers as anew.
+    if (wanted("kept")) {
+        const double every = std::numeric_limits<double>::infinity();
+        auto same_split = [](const SplitRun& a, const SplitRun& b) {
+            if (a.t.size() != b.t.size() || a.y.size() != b.y.size() || json_text(a.stats, 0) != json_text(b.stats, 0)) return false;
+            for (std::size_t r = 0; r < a.t.size(); r++)
+                if (!check::same_bits(a.t[r], b.t[r])) return false;
+            for (std::size_t r = 0; r < a.y.size(); r++) {
+                if (a.y[r].size() != b.y[r].size()) return false;
+                for (std::size_t i = 0; i < a.y[r].size(); i++)
+                    if (!check::same_bits(a.y[r][i], b.y[r][i])) return false;
+            }
+            return true;
+        };
+        auto split_run = [&](const Json& model, double by, KeptParts* keep, int threads, bool one_bin = false) {
+            auto project = std::make_shared<const Project>(with_split(model, "on"));
+            auto sys = std::make_shared<System>(project);
+            NamedInputs own;
+            for (const PlanEntry& e : distributed_slots(*sys)) own.values.emplace_back(sample_slot_name(e), sys->P[static_cast<std::size_t>(e.slot)]);
+            // Planned for two threads at least, run on `threads`: on one, the bins one after another.
+            PlanOptions po;
+            po.mode = Json("on");
+            po.workers = std::max(2, threads);
+            SplitPlan plan = plan_split(*sys, *project, po);
+            CHECK_MSG(plan.use, "a split of these parts: " + plan.why);
+            if (one_bin) {
+                plan.bins.assign(1, {});
+                for (int k = 0; k < static_cast<int>(plan.jobs.size()); k++) plan.bins[0].push_back(k);
+            }
+            SplitRunOptions so;
+            so.threads = threads;
+            so.keep = keep;
+            so.prepare_part = [own, by](System& part, const Project&) {
+                NamedInputs in = own;
+                for (auto& value : in.values) value.second *= by;
+                set_inputs(part, in, Json(5), 3, true);
+            };
+            return run_split(project, *sys, plan, so);
+        };
+        for (const std::string name : {"biosphere", "recording", "a min/max of no state, per nuclide", "farfield and I-129", "farfield on two paths and I-129"}) try {
+            const Json model = model_of(name);
+            KeptParts store(every);
+            const SplitRun first = split_run(model, 0.9, &store, 2);
+            const long long bins = static_cast<long long>(first.jobs.size());
+            CHECK_MSG(bins >= 2 && store.kept == bins && store.reused == 0, name + ": " + std::to_string(store.kept) + " of " + std::to_string(bins) + " kept");
+            CHECK_MSG(same_split(first, split_run(model, 0.9, nullptr, 2)), name + ": the run that keeps its parts is the run that does not");
+            const SplitRun again = split_run(model, 1.1, &store, 2);
+            CHECK_MSG(store.reused == bins && store.kept == bins, name + ": " + std::to_string(store.reused) + " of " + std::to_string(bins) + " runs on parts kept");
+            CHECK_MSG(same_split(again, split_run(model, 1.1, nullptr, 2)), name + ": a run on parts kept from a run with other inputs is the run on parts built anew");
+            if (name == "biosphere") CHECK_MSG(!same_split(again, first), "the biosphere: its inputs drawn otherwise change its run");
+            // Every other part let go: the rest run on parts kept, those let go on parts built.
+            std::vector<SplitJob> half;
+            for (std::size_t k = 0; k < first.jobs.size(); k += 2) half.push_back(SplitJob{strings(first.jobs[k].get("materials")), 0});
+            store.keep_only(half);
+            const long long reused = store.reused, kept = store.kept;
+            const SplitRun mixed = split_run(model, 1.05, &store, 2);
+            CHECK_MSG(store.reused - reused == static_cast<long long>(half.size()) && store.kept - kept == bins - static_cast<long long>(half.size()),
+                      name + ": some kept and some built");
+            CHECK_MSG(same_split(mixed, split_run(model, 1.05, nullptr, 2)), name + ": some kept and some built, the run on parts built anew");
+            // Every job in one bin: another part, built, and those kept let go.
+            const SplitRun together = split_run(model, 0.95, &store, 2, true);
+            CHECK_MSG(store.reused == reused + static_cast<long long>(half.size()) && store.kept == kept + bins - static_cast<long long>(half.size()) + 1,
+                      name + ": a bin of other jobs, built");
+            CHECK_MSG(same_split(together, split_run(model, 0.95, nullptr, 2, true)), name + ": a bin of other jobs, the run on a part built anew");
+            split_run(model, 0.95, &store, 2);
+            CHECK_MSG(store.reused == reused + static_cast<long long>(half.size()), name + ": the parts of the bins before were let go");
+            // No room: none kept, whether nothing may be held or less than this process holds.
+            for (const double most : {0.0, 1.0}) {
+                KeptParts none(most);
+                split_run(model, 0.9, &none, 2);
+                const SplitRun after = split_run(model, 1.1, &none, 2);
+                CHECK_MSG(none.kept == 0 && none.reused == 0, name + ": kept with no room");
+                CHECK_MSG(same_split(after, again), name + ": with no room, the run on parts built anew");
+            }
+            // Room for them: as many bytes more than this process holds as a terabyte.
+            if (const std::optional<double> holds = process_memory()) {
+                KeptParts roomy(*holds + 1e12);
+                split_run(model, 0.9, &roomy, 2);
+                CHECK_MSG(roomy.kept == bins, name + ": " + std::to_string(roomy.kept) + " of " + std::to_string(bins) + " kept with room for them");
+            }
+        } catch (const std::exception& e) {
+            CHECK_MSG(false, name + ": " + e.what());
+        }
+        // A part whose run fails is not kept: on one thread the parts before it run and are kept,
+        // and the next run takes them and builds that one again, alone.
+        {
+            const Json fails = model_of("a part that fails");
+            KeptParts store(every);
+            auto attempt = [&] {
+                try {
+                    split_run(fails, 1.0, &store, 1);
+                } catch (const SolverError& e) {
+                    return e.message.rfind("A starts at Infinity", 0) == 0;
+                } catch (...) {
+                }
+                return false;
+            };
+            CHECK_MSG(attempt(), "a part that fails: the run fails");
+            const long long kept = store.kept, built = parts_built();
+            CHECK_MSG(attempt(), "a part that fails: the run fails again");
+            CHECK_MSG(kept >= 1 && store.reused == kept && store.kept == kept && parts_built() - built == 1,
+                      "a part that fails: " + std::to_string(store.reused) + " runs on parts kept of " + std::to_string(kept) + ", " +
+                          std::to_string(parts_built() - built) + " built again");
+        }
+        CHECK_MSG(machine_memory() && *machine_memory() > 0, "this machine's memory can be told");
     }
 
     set_parity(false);

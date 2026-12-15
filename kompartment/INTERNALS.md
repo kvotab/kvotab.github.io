@@ -7170,6 +7170,53 @@ engine peak of 8.9 GB where it was 7.9, and 7.7 where it was 7.2. The uranium
 chain, 56,475 of the 332,575 states and 11.4 s alone, sets the floor: no packing runs
 the model sooner. The Julia and Python engines, and the browser, pack as before.
 
+**Parts kept built, and their inputs found at once, on the C++ engine.**
+Measured on the assessment, a pair of realisations in parts kept the ten
+threads 97 % busy, each part running about 1.6 times as slowly as alone -- 27 %
+more cycles an instruction on the performance cores, whose four share a cache,
+a clock 6 % lower with every core busy, a sixth of the time on the two
+efficiency cores at half the speed, and some waiting for a core -- which is the
+machine's, not the schedule's: eight threads, one queue over both realisations
+and a higher class for the chain's thread were no quicker. What could be taken
+away was work that gives the same answer every realisation. A part's build
+reads the model's whole description, every other material switched off,
+however few states the part holds -- 0.28 s a part, 8.9 of the 44 s one
+thread's work a realisation comes to -- and the inputs it is given were found
+by `distributed_slots`, which read every slot of every parameter for a
+distribution of its own: 97 ms a part, 3.1 s a realisation. The search now
+passes over at once a block none of whose entries gives one, where `value_at`
+reads the block's own at every tuple: 0.5 ms a part, the same slots in the same
+order (`test_probabilistic` holds it to the search slot by slot on 65 models,
+four made up so that a block's own distribution spans an index list). And each
+of the two tasks keeps the parts it builds for the realisations it solves after
+(`KeptParts`, handed to `run_split` through `PreparedRun::keep`): a part is
+taken out while it runs, given that realisation's inputs by name
+(`set_inputs`) as one built anew is, and given back after it -- as a whole
+build is kept from one realisation to the next side by side and given its
+inputs (`apply_realisation`), a run starting from its build and its inputs
+whatever ran on it before: the recorders primed, the far-field paths restarted
+and their layers pinned, the events drawn. One built anew is kept only while
+the process holds less than six tenths of the machine's memory
+(`KEEP_PARTS_SHARE`, the share the page plans an engine's realisations at once
+by; `machine_memory` and `process_memory`, `util/memory`: the footprint on
+macOS, the resident set on Linux, the working set on Windows), and none where
+that cannot be told; one whose run failed or was stopped is not given back,
+and a plan of other bins lets go of those kept (`keep_only`). A kept part of
+the assessment holds about 200 MB, its project and system carrying the whole
+model's blocks with its other materials off. The numbers are the same kept or
+not: `test_split` holds five models' parts, kept from a run with other inputs,
+to them built anew, to the bit -- every part kept, some kept and some built, a
+bin of other jobs, no room, a part whose run fails -- and `test_probabilistic`
+the four samples in parts with every part kept and with none, kept building
+half as many at most (`parts_built`), each realisation its replay built anew
+to the bit as before. On the assessment ten realisations after a run of the
+model took 71 s where they took 82 -- 78.6 with the inputs found at once alone
+-- every value the same to the bit, the engine at 18 GB at its peak where it
+was 5.6; before a run, packed by states into five bins a realisation, 128 to
+133 s where they took 134 to 137, at 10.4 GB where it was 8. Less than the
+quarter of the work taken away, since the uranium chain still sets each
+realisation's time: 11 to 12 s with every core busy.
+
 **Stop.** The worker tells the server (`fetch(…, {keepalive: true})`, since the
 page may end the worker next) and the server tells the engine. A run stops at
 its next progress report -- Python through `signal`, Julia by returning `false`

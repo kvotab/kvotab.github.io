@@ -197,10 +197,15 @@ assessment's, as a rule. The parts of one realisation leave cores idle while
 the slowest of them finishes, and those of the other fill them; each over every
 core, the two would be twice as many as the cores, and slower. It then holds two
 realisations and their parts rather than many realisations, and the notice at
-the end says *two at a time, each split over 5 cores* on ten. With room for two,
-on ten cores, an assessment's sample takes about a fifth of the time it takes
-solved whole, two at a time. The numbers agree with the realisations solved
-whole to within the tolerance, not to the last digit, as a split run's do.
+the end says *two at a time, each split over 5 cores* on ten. Each of the two
+keeps the parts it builds for the realisations it solves after, rather than
+build them again, while the engine holds less than six tenths of the machine's
+memory: on an assessment the sample then takes about an eighth less time, and
+the engine holds a dozen gigabytes more — the same numbers either way. With
+room for two, on ten cores, an assessment's sample takes about a fifth of the
+time it takes solved whole, two at a time. The numbers agree with the
+realisations solved whole to within the tolerance, not to the last digit, as a
+split run's do.
 The footer says which engine solved a run, and the run log starts with the
 engine's own account of it. **Stop**
 reaches the engine too: a run — a replayed realisation among them — stops at its

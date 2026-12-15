@@ -24,6 +24,7 @@
 #include "engine/system.hpp"
 #include "util/errors.hpp"
 #include "util/jsnum.hpp"
+#include "util/memory.hpp"
 
 namespace kompartment {
 
@@ -370,6 +371,14 @@ std::shared_ptr<System> clone_for_thread(const System& sys) {
 /// How many threads a run may have: the machine's cores (Julia's `Threads.nthreads()`).
 int most_threads() { return static_cast<int>(std::max(1u, std::thread::hardware_concurrency())); }
 
+/// What the process may hold while a sample's parts are kept built (`KeptParts`): what was
+/// asked, or six tenths of this machine's memory, or nothing kept where that cannot be told.
+double keep_parts_most(const std::optional<double>& asked) {
+    if (asked) return *asked;
+    const std::optional<double> memory = machine_memory();
+    return memory ? KEEP_PARTS_SHARE * *memory : 0.0;
+}
+
 struct Failure {
     long long i;
     std::string message;
@@ -405,7 +414,7 @@ SharedOut run_parallel(Held<T>& values, std::vector<std::uint8_t>& ran, const st
                        const std::vector<Json>& kept, const Take& tk, const std::vector<HeldSum>& sums,
                        const std::shared_ptr<const OutputIndex>& outs, const std::vector<double>& grid, const RealisationProgress& on_progress,
                        const RealisationPart& on_part, const std::function<bool()>& stopped, int threads, int at_once,
-                       double build_ms, OwnHeld<T>* own = nullptr) {
+                       double build_ms, double keep_most, OwnHeld<T>* own = nullptr) {
     SharedOut out;
     std::vector<Failure>& failures = out.failures;
     const long long span = to - frm;
@@ -451,6 +460,10 @@ SharedOut run_parallel(Held<T>& values, std::vector<std::uint8_t>& ran, const st
     auto work = [&](const std::shared_ptr<System>& s, int slot, bool parted) {
         std::vector<double> buf(kept.size() * times, 0.0);
         RowPool pool;
+        // This task's parts, built once and kept for the realisations after, where the
+        // memory has room for them (`KeptParts`); let go when the task is done.
+        std::optional<KeptParts> parts_kept;
+        if (parted && keep_most > 0) parts_kept.emplace(keep_most);
         while (!stop.load()) {
             // One solved whole after all: the rest side by side.
             if (parted && !in_parts.load()) break;
@@ -494,6 +507,7 @@ SharedOut run_parallel(Held<T>& values, std::vector<std::uint8_t>& ran, const st
                     prepared.prepare = [&inputs, &design, i](System& part, const Project&) {
                         set_inputs(part, inputs, design.seed, i, !design.is_designed());
                     };
+                    prepared.keep = parts_kept ? &*parts_kept : nullptr;
                     options.threads = share;
                     r = run_whole_or_split(project, options, &prepared);
                     const Json& split = r.stats.get("split");
@@ -636,13 +650,13 @@ SharedOut fill_values(Held<T>& values, std::vector<std::uint8_t>& ran, const std
     int threads = o.threads == 0 ? most_threads() : o.threads;
     if (!o.own_times)
         return run_parallel(values, ran, project, sys, design, eff, frm, to, kept, tk, sums, outs, grid, o.on_progress, o.on_part, o.stopped,
-                            threads, o.at_once, build_ms);
+                            threads, o.at_once, build_ms, keep_parts_most(o.keep_parts));
     // An entry per realisation, each written by the thread that runs it.
     OwnHeld<T> own;
     own.values.resize(static_cast<std::size_t>(std::max(0LL, to - frm)));
     own.t.resize(own.values.size());
     SharedOut out = run_parallel(values, ran, project, sys, design, eff, frm, to, kept, tk, sums, outs, grid, o.on_progress, o.on_part,
-                                 o.stopped, threads, o.at_once, build_ms, &own);
+                                 o.stopped, threads, o.at_once, build_ms, keep_parts_most(o.keep_parts), &own);
     own_values = std::move(own.values);
     own_t = std::move(own.t);
     return out;

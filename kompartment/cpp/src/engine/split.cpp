@@ -35,6 +35,7 @@
 #include "model/names.hpp"
 #include "util/errors.hpp"
 #include "util/jsnum.hpp"
+#include "util/memory.hpp"
 
 namespace kompartment {
 
@@ -307,14 +308,17 @@ std::map<std::string, Recorder> remembered(const System& sys, const std::vector<
     return out;
 }
 
-/// One bin, on a thread: the model with its materials alone switched on, built -- and set as the
-/// whole model's build was, where `prepare` says how -- run on the output grid holding the
-/// whole model's far-field layers, and its states, counts and recorders' histories sent back.
+/// One bin, on a thread: the model with its materials alone switched on, built -- or kept built
+/// from the last run, where `keep` holds it -- and set as the whole model's build was, where
+/// `prepare` says how; run on the output grid holding the whole model's far-field layers, and
+/// its states, counts and recorders' histories sent back; and given to `keep` for the next run.
 /// `hear(fraction, t)` is the part's progress; false from it stops the part.
 PartRun part_run(const Json& model, const std::vector<std::string>& materials, const FarfLayerMap* layers, const ProgressFunction& hear,
-                 const std::function<void(System&, const Project&)>& prepare) {
+                 const std::function<void(System&, const Project&)>& prepare, KeptParts* keep) {
     double started = now_s();
-    BuiltPart built = build_part(part_model(model, materials));
+    std::optional<BuiltPart> held = keep ? keep->take(materials) : std::nullopt;
+    const bool taken = held.has_value();
+    BuiltPart built = taken ? std::move(*held) : build_part(part_model(model, materials));
     if (prepare) prepare(*built.system, *built.project);
     double build_ms = 1000 * (now_s() - started);
     RunOptions options;
@@ -341,6 +345,7 @@ PartRun part_run(const Json& model, const std::vector<std::string>& materials, c
     out.build_ms = build_ms;
     out.solve_ms = res.timing.get("solve_ms").as_double();
     out.pinned = built.pinned;
+    if (keep) keep->give(materials, std::move(built), taken);
     return out;
 }
 
@@ -916,7 +921,12 @@ Json part_model(const Json& model, const std::vector<std::string>& keep, bool co
     return out;
 }
 
+std::atomic<long long> built_parts{0};
+
+long long parts_built() { return built_parts.load(); }
+
 BuiltPart build_part(const Json& model) {
+    built_parts++;
     static const std::regex pinned_by("'([^']+)' is disabled in '([^']+)'");
     std::vector<std::string> pinned;
     Json current = model;
@@ -936,6 +946,36 @@ BuiltPart build_part(const Json& model) {
             current = switch_on(current, name);
         }
     }
+}
+
+std::optional<BuiltPart> KeptParts::take(const std::vector<std::string>& materials) {
+    std::lock_guard<std::mutex> hold(lock_);
+    auto it = parts_.find(materials);
+    if (it == parts_.end()) return std::nullopt;
+    BuiltPart part = std::move(it->second);
+    parts_.erase(it);
+    reused++;
+    return part;
+}
+
+void KeptParts::give(const std::vector<std::string>& materials, BuiltPart part, bool taken) {
+    if (!taken) {
+        if (!(most > 0)) return;
+        if (!std::isinf(most)) {
+            const std::optional<double> holds = process_memory();
+            if (!holds || !(*holds < most)) return;
+        }
+        kept++;
+    }
+    std::lock_guard<std::mutex> hold(lock_);
+    parts_.emplace(materials, std::move(part));
+}
+
+void KeptParts::keep_only(const std::vector<SplitJob>& jobs) {
+    std::set<std::vector<std::string>> wanted;
+    for (const SplitJob& job : jobs) wanted.insert(job.materials);
+    std::lock_guard<std::mutex> hold(lock_);
+    for (auto it = parts_.begin(); it != parts_.end();) it = wanted.count(it->first) ? std::next(it) : parts_.erase(it);
 }
 
 std::pair<std::vector<int>, std::vector<int>> place_states(const std::unordered_map<std::string, int>& whole, const std::vector<std::string>& keys,
@@ -1027,6 +1067,7 @@ SplitRun run_split(const std::shared_ptr<const Project>& project, System& sys, c
     const std::vector<SplitJob>& jobs = work.jobs;
     const int nb = static_cast<int>(jobs.size());
     const int count = !options.threads ? nb : std::max(1, std::min(*options.threads, nb));
+    if (options.keep) options.keep->keep_only(jobs);
     std::vector<int> order(static_cast<std::size_t>(nb));
     std::iota(order.begin(), order.end(), 0);
     std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return jobs[static_cast<std::size_t>(a)].states > jobs[static_cast<std::size_t>(b)].states; });
@@ -1068,7 +1109,7 @@ SplitRun run_split(const std::shared_ptr<const Project>& project, System& sys, c
                 if (k >= nb) break;
                 const int j = order[static_cast<std::size_t>(k)];
                 outcome[static_cast<std::size_t>(j)] = part_run(model, jobs[static_cast<std::size_t>(j)].materials, layers ? &*layers : nullptr, hearing(j),
-                                                                options.prepare_part);
+                                                                options.prepare_part, options.keep);
                 std::lock_guard<std::mutex> hold(heard);
                 progress[static_cast<std::size_t>(j)] = {1.0, end_time};
             }
@@ -1387,7 +1428,10 @@ Results run_whole_or_split(const std::shared_ptr<const Project>& project, const 
             SplitRunOptions so;
             so.threads = threads;
             so.on_progress = options.on_progress;
-            if (prepared) so.prepare_part = prepared->prepare;
+            if (prepared) {
+                so.prepare_part = prepared->prepare;
+                so.keep = prepared->keep;
+            }
             SplitRun split = run_split(project, *sys, plan, so);
             Results r;
             r.project = project;

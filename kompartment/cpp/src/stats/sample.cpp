@@ -302,6 +302,25 @@ std::vector<PlanEntry> distributed_slots(const System& sys) {
     const IndexSpace& space = *b.space;
     for (const auto& entry : b.param_layout) {
         const std::vector<std::string>& dims = entry->dims;
+        // Where none of the block's entries gives a distribution of its own, `value_at` reads
+        // the block's own at every tuple: one look decides every slot of it -- the many
+        // parameters of a model with no distribution passed over at once, which looked at one
+        // slot at a time made each part of a sample in parts pay a whole model's search.
+        const Json& listed = entry->block.get("entries");
+        bool own_only = true;
+        if (listed.is_array())
+            for (const Json& e : listed.arr())
+                if (e.has("pdf")) {
+                    own_only = false;
+                    break;
+                }
+        if (own_only) {
+            const Json& spec = entry->block.get("pdf");
+            if (!(pd_truthy(&spec) && pdf_complete(spec))) continue;
+            for (int off = 0; off < entry->width; off++)
+                out.push_back(PlanEntry{entry->base + off, entry->name, dims.empty() ? Tup() : tuple_by_list(space, dims, off), spec});
+            continue;
+        }
         for (int off = 0; off < entry->width; off++) {
             Tup tup = dims.empty() ? Tup() : tuple_by_list(space, dims, off);
             // Read where the value is read: with the active scenario put back in, so that a

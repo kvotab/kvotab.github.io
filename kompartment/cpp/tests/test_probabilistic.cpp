@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <limits>
 #include <functional>
@@ -43,6 +44,8 @@
 #include "io/dataset.hpp"
 #include "io/sample.hpp"
 #include "service.hpp"
+#include "stats/pdf.hpp"
+#include "stats/sample.hpp"
 #include "util/errors.hpp"
 #include "util/json.hpp"
 #include "util/jsnum.hpp"
@@ -92,6 +95,30 @@ std::string joined(const std::vector<std::string>& parts, const std::string& by)
     std::string s;
     for (std::size_t i = 0; i < parts.size(); i++) s += (i ? by : "") + parts[i];
     return s;
+}
+
+/// The inputs' search as it was, slot by slot (`distributed_slots` before it passed over at once
+/// a block none of whose entries has a distribution of its own): what it must still find.
+std::vector<PlanEntry> slots_one_by_one(const System& sys) {
+    const Builder& b = *sys.builder;
+    std::vector<PlanEntry> out;
+    for (const auto& pt : b.point_layout) {
+        const Json& spec = pt->spec;
+        if (!(pd_truthy(&spec) && pdf_complete(spec))) continue;
+        out.push_back(PlanEntry{pt->slot, pd_js_str(Json(pt->name)) + "@" + pd_js_number_str(pt->at), pt->index, spec});
+    }
+    const IndexSpace& space = *b.space;
+    for (const auto& entry : b.param_layout) {
+        const std::vector<std::string>& dims = entry->dims;
+        for (int off = 0; off < entry->width; off++) {
+            Tup tup = dims.empty() ? Tup() : tuple_by_list(space, dims, off);
+            Tup at = space.pin_scenario(strings_of(entry->block.get("index_lists")), tup);
+            Json spec = value_at(entry->block, "pdf", at);
+            if (!(pd_truthy(&spec) && pdf_complete(spec))) continue;
+            out.push_back(PlanEntry{entry->base + off, entry->name, tup, spec});
+        }
+    }
+    return out;
 }
 
 std::string said(const std::function<std::string()>& f) {
@@ -437,6 +464,69 @@ int main() {
     }
     if (dumps && *dumps) std::ofstream(std::string(dumps) + "/probabilistic.cpp.txt", std::ios::binary) << all;
 
+    // The inputs' search finds what it found slot by slot, in the same order, in every model of
+    // these cases, of the designs' and of the bundled examples: blocks with a distribution of
+    // their own, on some of their entries, on both, and with none.
+    if (only.empty() || only == "slots") {
+        Json designs = parse_json(check::read_file(std::string(KOMPARTMENT_CPP_DIR) + "/tests/fixtures/design.json"));
+        std::vector<std::pair<std::string, Json>> models;
+        for (const auto& [name, m] : fx.get("models").obj()) models.emplace_back("probabilistic: " + name, m);
+        for (const auto& [name, m] : designs.get("models").obj()) models.emplace_back("design: " + name, m);
+        for (const auto& file : std::filesystem::directory_iterator(std::string(KOMPARTMENT_REPO) + "/examples"))
+            if (file.path().extension() == ".json") models.emplace_back("example: " + file.path().stem().string(), parse_json(check::read_file(file.path().string())));
+        // Kd over the zones with its own distribution and none on its entries, which every zone
+        // then draws from; its own not complete; its entries' alone; and none at all.
+        auto kd_made = [&](const char* what, const std::function<void(Json&)>& change) {
+            Json m = fx.get("models").get("every kind").copy();
+            for (Json& p : m["parameters"].arr())
+                if (p.get("name") == Json("Kd")) change(p);
+            models.emplace_back(std::string("made up: ") + what, m);
+        };
+        kd_made("Kd's own for every zone", [](Json& p) {
+            for (Json& e : p["entries"].arr()) e.erase("pdf");
+        });
+        kd_made("Kd's own not complete", [](Json& p) {
+            for (Json& e : p["entries"].arr()) e.erase("pdf");
+            p.set("pdf", parse_json(R"({"kind": "unif", "params": {"min": 0.1}})"));
+        });
+        kd_made("Kd's entries' alone", [](Json& p) { p.erase("pdf"); });
+        kd_made("Kd's none", [](Json& p) {
+            for (Json& e : p["entries"].arr()) e.erase("pdf");
+            p.set("pdf", Json());
+        });
+        int built = 0, found = 0, on_entries = 0, own = 0, none = 0, own_wide = 0;
+        for (const auto& [name, m] : models) {
+            std::unique_ptr<System> sys;
+            try {
+                sys = std::make_unique<System>(std::make_shared<const Project>(m));
+            } catch (...) {
+                continue;
+            }
+            built++;
+            const std::vector<PlanEntry> quick = distributed_slots(*sys), slow = slots_one_by_one(*sys);
+            bool same = quick.size() == slow.size();
+            for (std::size_t k = 0; same && k < quick.size(); k++) same = json_text(quick[k].json(), 0) == json_text(slow[k].json(), 0);
+            CHECK_MSG(same, name + ": the inputs' search finds " + std::to_string(quick.size()) + " slots, slot by slot " + std::to_string(slow.size()));
+            found += static_cast<int>(slow.size());
+            for (const auto& entry : sys->builder->param_layout) {
+                bool listed = false;
+                for (const Json& e : entry->block.get("entries").is_array() ? entry->block.get("entries").arr() : JArray{})
+                    if (e.has("pdf")) listed = true;
+                if (listed) on_entries++;
+                else if (pd_truthy(entry->block.get("pdf"))) {
+                    own++;
+                    if (entry->width > 1 && pdf_complete(entry->block.get("pdf"))) own_wide++;
+                } else {
+                    none++;
+                }
+            }
+        }
+        CHECK_MSG(built >= 60 && found >= 200 && on_entries >= 10 && own >= 100 && own_wide >= 1 && none >= 50,
+                  "the inputs' search tried on " + std::to_string(built) + " models, " + std::to_string(found) + " slots; blocks with a distribution on an entry " +
+                      std::to_string(on_entries) + ", of their own " + std::to_string(own) + " (" + std::to_string(own_wide) + " over an index list), none " +
+                      std::to_string(none));
+    }
+
     // `percentiles_for` on odd lists.
     {
         auto lists = percentile_lists();
@@ -647,6 +737,21 @@ int main() {
             o.threads = 4;
             ProbabilisticResults parts = run_probabilistic(learned(c.model, 8.0), o);
             ProbabilisticResults whole = run_probabilistic(as_split(c.model, "off"), o);
+            // Each task keeps the parts it builds for the realisations it solves after
+            // (`keep_parts`): none kept or every one, the same sample to the bit; kept, each
+            // task builds its parts once, not every realisation -- half as many builds at most.
+            long long builds[2] = {0, 0};
+            for (const double most : {0.0, std::numeric_limits<double>::infinity()}) {
+                ProbabilisticOptions k = o;
+                k.keep_parts = most;
+                const long long before = parts_built();
+                ProbabilisticResults r = run_probabilistic(learned(c.model, 8.0), k);
+                builds[most > 0] = parts_built() - before;
+                CHECK_MSG(same_sample(r, parts), std::string(c.name) + (most > 0 ? ": every part kept" : ": none kept") + ", not the same sample");
+            }
+            if (four >= 2)
+                CHECK_MSG(builds[1] > 0 && 2 * builds[1] <= builds[0],
+                          std::string(c.name) + ": " + std::to_string(builds[1]) + " parts built kept, " + std::to_string(builds[0]) + " not");
             if (four >= 2) {
                 const long long at = at_a_time(four, parts.held());
                 CHECK_MSG(parts.stats.get("threads").as_int() == at && parts_of(parts) >= 2 && parts_of(parts) <= four / at,

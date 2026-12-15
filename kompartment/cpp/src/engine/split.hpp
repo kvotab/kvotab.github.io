@@ -44,9 +44,11 @@
 
 #pragma once
 
+#include <atomic>
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -260,6 +262,44 @@ struct BuiltPart {
     std::vector<std::string> pinned;
 };
 BuiltPart build_part(const Json& model);
+/// How many parts this process has built (`build_part`), for the tests: a sample that keeps
+/// its parts builds fewer.
+long long parts_built();
+
+/// The share of this machine's memory a sample's parts are kept built up to (`KeptParts`),
+/// everything else the process holds counted in: the share the application plans an engine's
+/// realisations at once by (ENGINE_MEMORY_SHARE, src/worker/prob-pool.js).
+inline constexpr double KEEP_PARTS_SHARE = 0.6;
+
+/// Parts kept built from one run to the next (`run_split`'s `keep`). A sample solved in the
+/// model's parts gives each of its tasks one for the realisations it solves one after another,
+/// so that a part is built once -- which reads the model's whole description, every other
+/// material switched off, however few states the part holds: on an assessment of 332,575
+/// states 0.28 s a part, nine of the 44 s of one thread's work a realisation -- and given each
+/// realisation's inputs after it (`prepare_part`), as a whole build kept from one realisation
+/// to the next is given its inputs (`apply_realisation`): a run starts from its build and its
+/// inputs, whatever ran on it before. A part is taken out while it runs and given back after;
+/// one built anew is kept only while what this process holds (`process_memory`) is less than
+/// `most` bytes -- where that cannot be told, only if `most` is infinite -- and one whose run
+/// failed or was stopped is not given back: the next run builds it again.
+struct KeptParts {
+    explicit KeptParts(double most_bytes) : most(most_bytes) {}
+    /// The part kept for these materials, out of the store until it is given back; none where
+    /// there is none.
+    std::optional<BuiltPart> take(const std::vector<std::string>& materials);
+    /// A part after its run: kept again where it was taken out, kept where the memory has room
+    /// for it where it was built anew.
+    void give(const std::vector<std::string>& materials, BuiltPart part, bool taken);
+    /// Every part let go but those these jobs build: the plan is another.
+    void keep_only(const std::vector<SplitJob>& jobs);
+    const double most;
+    /// How many parts were kept built anew, and how many runs a kept part saved a build of.
+    std::atomic<long long> kept{0}, reused{0};
+
+private:
+    std::mutex lock_;
+    std::map<std::vector<std::string>, BuiltPart> parts_;
+};
 
 /// Where a job's states go in the whole model's vector (`placeStates`): `(from, to)`, for the
 /// states the job owns -- by their place in `keys` and in the whole model.
@@ -317,6 +357,9 @@ struct SplitRunOptions {
     /// replayed sets its inputs into each by name and draws its events (`run_realisation`); none
     /// for a run of the model as it is.
     std::function<void(System&, const Project&)> prepare_part;
+    /// The parts kept built from the last run, and for the next (`KeptParts`); none: each part
+    /// built for this run alone.
+    KeptParts* keep = nullptr;
     /// The parts' mean fraction and the slowest one's clock, about ten times a second, from
     /// the calling thread; false stops every part, and the run throws `SolverError`
     /// `aborted`. What it throws stops the parts, and comes out once they have stopped.
@@ -400,6 +443,9 @@ struct PreparedRun {
     std::shared_ptr<System> system;
     double build_ms = 0.0;
     std::function<void(System&, const Project&)> prepare;
+    /// Where a split keeps its parts built for the next run (`KeptParts`); none: each built
+    /// for this one.
+    KeptParts* keep = nullptr;
 };
 Results run_whole_or_split(const std::shared_ptr<const Project>& project, const RunOptions& options = {},
                            const PreparedRun* prepared = nullptr);
