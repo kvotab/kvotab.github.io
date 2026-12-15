@@ -504,9 +504,23 @@ def _matfun(name, fn):
     bi(name)(f)
 
 
+def _quiet(f, a):
+    """logm or sqrtm with no notice of its accuracy: SciPy before 1.18 prints one unless disp=False (and then gives its
+    error estimate too, which _matfun drops); 1.18 has no disp and warns instead."""
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        try:
+            return f(a, disp=False)
+        except TypeError as e:
+            if 'disp' not in str(e):
+                raise
+            return f(a)
+
+
 _matfun('expm', lambda sla, a: sla.expm(a))
-_matfun('logm', lambda sla, a: sla.logm(a, disp=False))
-_matfun('sqrtm', lambda sla, a: sla.sqrtm(a, disp=False))
+_matfun('logm', lambda sla, a: _quiet(sla.logm, a))
+_matfun('sqrtm', lambda sla, a: _quiet(sla.sqrtm, a))
 
 
 @bi('funm')
