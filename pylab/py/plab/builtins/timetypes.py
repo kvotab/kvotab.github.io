@@ -1276,8 +1276,8 @@ def _cal_between(w1, w2, comps):
             a, b, sign = b, a, -1
         months = 0
         if any(c in comps for c in ('years', 'quarters', 'months')):
-            ya, ma = (int(x) for x in _parts(np.array([a]))[:2])
-            yb, mb = (int(x) for x in _parts(np.array([b]))[:2])
+            ya, ma = (int(x[0]) for x in _parts(np.array([a]))[:2])
+            yb, mb = (int(x[0]) for x in _parts(np.array([b]))[:2])
             months = (yb - ya) * 12 + (mb - ma)
             while months > 0 and _add_months(np.array([a]), months)[0] > b:
                 months -= 1

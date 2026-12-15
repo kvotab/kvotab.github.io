@@ -2226,8 +2226,8 @@ def _json_num(v, single=False):
         return None
     if v == int(v) and abs(v) < 1e15:
         return int(v)
-    # a single as its own shortest digits (0.1, not 0.10000000149011612)
-    return float(repr(np.float32(v))) if single else float(v)
+    # a single as its own shortest digits (0.1, not 0.10000000149011612); str, as NumPy 2's repr is np.float32(0.1)
+    return float(str(np.float32(v))) if single else float(v)
 
 
 def _json_data(v, nan_null):

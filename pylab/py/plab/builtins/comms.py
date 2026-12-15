@@ -367,7 +367,7 @@ def _demodulate(fn, args, make):
     cols = []
     for j in range(yc.shape[1]):
         D = d2[:, j, :]                           # n x M
-        v = float(nv.reshape(-1)[min(j, nv.size - 1)]) if nv.size > 1 else float(nv)
+        v = float(nv.reshape(-1)[min(j, nv.size - 1)])
         L = np.zeros((D.shape[0], k))
         for b in range(k):
             s0, s1 = labels[:, b] == 0, labels[:, b] == 1
