@@ -1161,9 +1161,10 @@ int main() {
     }
 
     // A thread with no part left to take helps the parts still running factorise and solve
-    // their block LUs (solvers/sparselu, util/helpers): with everything shared, on models whose
-    // parts are given the block LU (`matrix` refactor), each run on 2, 4 and 8 threads is the
-    // run with nothing shared, to the bit, both ways of ordering the solve.
+    // their block LUs (solvers/sparselu) and work out their derivatives (engine/system,
+    // util/helpers): with everything shared, on models whose parts are given the block LU
+    // (`matrix` refactor), each run on 2, 4 and 8 threads is the run with nothing shared, to
+    // the bit, both ways of ordering the solve.
     if (wanted("shared")) {
         auto same_split = [](const SplitRun& a, const SplitRun& b) {
             if (a.t.size() != b.t.size() || a.y.size() != b.y.size() || json_text(a.stats, 0) != json_text(b.stats, 0)) return false;
@@ -1188,12 +1189,17 @@ int main() {
             CHECK_MSG(plan.use, "a split of these parts: " + plan.why);
             SplitRunOptions so;
             so.threads = threads;
-            if (share) slu::share_from(0, 0);
+            if (share) {
+                slu::share_from(0, 0);
+                share_derivative_from(0, 8);
+            }
             SplitRun run = run_split(project, *sys, plan, so);
             slu::share_from(slu::SHARE_WORK, slu::SHARE_WIDER);
+            share_derivative_from(SHARE_DERIVATIVE_WORK, DERIVATIVE_CHUNK);
             return run;
         };
         const slu::SharedSoFar before = slu::shared_so_far();
+        const DerivativesShared derivatives_before = derivatives_shared();
         int compared = 0;
         for (const bool exact : {true, false}) {
             set_parity(exact);
@@ -1206,6 +1212,7 @@ int main() {
                 }
             } catch (const std::exception& e) {
                 slu::share_from(slu::SHARE_WORK, slu::SHARE_WIDER);
+                share_derivative_from(SHARE_DERIVATIVE_WORK, DERIVATIVE_CHUNK);
                 CHECK_MSG(false, name + ": " + e.what());
             }
         }
@@ -1214,9 +1221,13 @@ int main() {
         CHECK_MSG(after.factorisations > before.factorisations && after.solves > before.solves,
                   "the parts' factorisations and solves were shared: " + std::to_string(after.factorisations - before.factorisations) + " and " +
                       std::to_string(after.solves - before.solves));
-        std::printf("split runs with the parts' block LUs shared: %d against the runs with nothing shared, %lld factorisations and %lld "
-                    "solves shared, %lld of their blocks and segments taken by helpers\n",
-                    compared, after.factorisations - before.factorisations, after.solves - before.solves, after.by_helpers - before.by_helpers);
+        const DerivativesShared derivatives_after = derivatives_shared();
+        CHECK_MSG(derivatives_after.shared > derivatives_before.shared, "the parts' derivatives were shared");
+        std::printf("split runs with the parts' block LUs and derivatives shared: %d against the runs with nothing shared, %lld factorisations, "
+                    "%lld solves and %lld derivatives shared, %lld blocks and segments and %lld chunks of rows taken by helpers\n",
+                    compared, after.factorisations - before.factorisations, after.solves - before.solves,
+                    derivatives_after.shared - derivatives_before.shared, after.by_helpers - before.by_helpers,
+                    derivatives_after.by_helpers - derivatives_before.by_helpers);
     }
 
     set_parity(false);

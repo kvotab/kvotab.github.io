@@ -9047,6 +9047,42 @@ the block LU, everything shared, to the runs with nothing shared, on 2, 4 and 8
 threads. Under the thread sanitizer they report nothing; each of 12
 deliberate faults fails one of them.
 
+**The derivative shared with them too, on the C++ engine.** With its block LU
+shared, the largest of what the chain still did on its own thread was its
+derivative: 2.1 s of 5,764 calls, of which 0.79 s the product of the merged
+matrix with the state, on every call, and 0.61 s its entries worked out again,
+on the 2,018 calls at a new instant; the rest the clock's own slots (0.41 s, a
+program whose statements follow from one another), the far-field paths' terms
+(0.17 s) and the slots that move with the state (0.09 s). The product is now
+shared as the block LU's work is (`assemble_shared` in `src/engine/system.cpp`).
+The merged matrix's rows are cut into chunks of about 4,096 of work
+(`RowChunks`, made the first time), and each chunk, on whichever thread takes
+it, works its entries out again where they moved, adds the extra terms into them
+in their order, makes its rows of the constant column and sums its rows: what
+`assemble` makes of every entry and row, the same operations in the same order,
+so the same derivative to the bit. What comes before -- whether the entries
+moved, as `refresh_merged` decides it, the product and far-field terms where
+they did, the affine terms -- stays on the part's own thread. A product of less
+than `SHARE_DERIVATIVE_WORK` (150,000 entries and rows, some 90 µs) is not
+handed over; nor is any with parity on, where the terms are summed one by one as
+the other engines sum them. On the assessment the chain alone, with nine
+helpers, took 5.1 s where it took 7.1 alone and 6.1 with its block LU shared, to
+the same bits. A run on ten threads, each part a bin, took 9.2 s where it took
+9.7 with the block LU shared and 10.4 with nothing shared, five rounds each,
+alternated. A sample of ten realisations after a run of the model, two at a time
+in their parts, took 70.9 s where it took 71.4, and 68.8 where it took 68.7,
+every value the same to the bit: its threads are seldom idle.
+`tests/test_system.cpp` holds the derivatives of every model it builds, shared
+in chunks of a few rows with three threads helping and kept looking, to those
+made on one thread, to the bit -- at a new instant, at the same instant with
+another state, and again: 1,350 derivatives of 150 models, 46 of them with
+entries that move with the state; and 288 of 24 models whose events move out of
+one block, so that several of their terms land in one entry, made up for that,
+since no model of the fixtures has one. `tests/test_split.cpp` holds its split
+runs with the derivatives shared too to the runs with nothing shared. Under the
+thread sanitizer they report nothing; each of 8 deliberate faults fails one of
+them.
+
 ## The Python engine's analytic Jacobian, compiled
 
 The Python engine's compiled path ran the derivative, the solvers' loops and

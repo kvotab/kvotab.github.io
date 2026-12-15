@@ -34,6 +34,20 @@
 
 namespace kompartment {
 
+/// The merged matrix's rows cut into chunks for threads that help (util/helpers): rows
+/// `start[c]` to `start[c + 1]` a chunk, with the extra terms whose entries are in it, in
+/// their order (`extra_ptr[c]` to `extra_ptr[c + 1]` of `extra`), and those of them that move
+/// with the state; where its entries moving with the state start in `fast`, and its rows with
+/// affine terms in `aff_rows`. Every chunk's work is its own: its entries, their extra terms,
+/// its constant column and its rows' sums.
+struct RowChunks {
+    std::vector<std::int32_t> start;
+    std::vector<std::int32_t> extra_ptr, extra;
+    std::vector<std::int32_t> extra_fast_ptr, extra_fast;
+    std::vector<std::int32_t> fast_ptr;
+    std::vector<std::int32_t> aff_ptr;
+};
+
 /// The derivative's matrix with its terms merged (parity off): one entry per state and
 /// column read, `vals`, worked out from its sources -- the slots it reads, with their
 /// signs; the constant terms' sum, `konst`; the products of two slots and the far-field
@@ -51,7 +65,27 @@ struct MergedMatrix {
     std::vector<std::int32_t> aff_rows, aff_ptr, aff_pos;
     std::vector<std::int32_t> aff_src;                 // linear sources that land in the constant column
     std::vector<double> b;
+    std::shared_ptr<const RowChunks> chunks;           // made the first time the product is shared
 };
+
+/// Shares the derivative's product -- its entries worked out again where they moved, the
+/// constant column and every row's sum -- with the threads that have nothing else to do
+/// (util/helpers) where it comes to at least `work` (its entries and rows: some 90 µs), its
+/// rows cut into chunks of about `chunk` of work each (entries twice, their sources and extra
+/// terms, rows). Tests share every one in small chunks; these are the engine's own.
+constexpr double SHARE_DERIVATIVE_WORK = 150000.0;
+constexpr double DERIVATIVE_CHUNK = 4096.0;
+void share_derivative_from(double work, double chunk = DERIVATIVE_CHUNK);
+
+/// How many derivatives have been shared in this process, and how many of their chunks
+/// helpers took (tests).
+struct DerivativesShared {
+    long long shared = 0;
+    long long by_helpers = 0;
+};
+DerivativesShared derivatives_shared() noexcept;
+
+class Helpers;
 
 /// Where the derivative's terms come from, and how each row is summed.
 struct Assembler {
@@ -175,6 +209,7 @@ private:
     void run(const Program& pass, double t, const double* y);
     void clock_into(double t, const double* y, std::vector<double>& into);
     void assemble(double* dy, const double* y);
+    void assemble_shared(double* dy, const double* y, MergedMatrix& M, Helpers& helpers);
     void set_linear();
     void set_fast();
     void set_affine(const double* y);

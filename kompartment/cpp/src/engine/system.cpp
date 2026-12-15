@@ -1,15 +1,18 @@
 #include "engine/system.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <numeric>
 
 #include "engine/farfield.hpp"
 #include "engine/farfield_semi.hpp"
 #include "engine/jacobian.hpp"
 #include "util/fastmath.hpp"
+#include "util/helpers.hpp"
 #include "util/jsnum.hpp"
 #include "util/parity.hpp"
 
@@ -591,7 +594,77 @@ inline void gather(MergedMatrix& M, const double* x, std::size_t j) {
     for (std::int32_t q = M.src_ptr[j]; q < M.src_ptr[j + 1]; q++) acc = muladd(x[M.src_slot[static_cast<std::size_t>(q)]], M.src_sign[static_cast<std::size_t>(q)], acc);
     M.vals[j] = acc;
 }
+
+std::atomic<double> share_derivative_work{SHARE_DERIVATIVE_WORK};
+std::atomic<double> derivative_chunk{DERIVATIVE_CHUNK};
+std::atomic<long long> derivatives_shared_count{0};
+std::atomic<long long> derivative_chunks_by_helpers{0};
+
+/// The rows cut into chunks of about `chunk` work each -- a row's entries twice (worked out
+/// and summed), their sources, the extra terms into them, and the row -- with each chunk's
+/// extra terms, in their order, and where its entries moving with the state and its rows
+/// with affine terms start.
+std::shared_ptr<const RowChunks> row_chunks(const MergedMatrix& M, int n, double chunk) {
+    auto C = std::make_shared<RowChunks>();
+    const std::size_t nm = M.cols.size();
+    std::vector<std::int32_t> row_of(nm, 0);
+    std::vector<double> work(static_cast<std::size_t>(n), 1.0);
+    for (int i = 0; i < n; i++)
+        for (std::int32_t j = M.rowptr[static_cast<std::size_t>(i)]; j < M.rowptr[static_cast<std::size_t>(i) + 1]; j++) {
+            row_of[static_cast<std::size_t>(j)] = i;
+            work[static_cast<std::size_t>(i)] += 2.0 + static_cast<double>(M.src_ptr[static_cast<std::size_t>(j) + 1] - M.src_ptr[static_cast<std::size_t>(j)]);
+        }
+    for (std::int32_t dest : M.extra_dest) work[static_cast<std::size_t>(row_of[static_cast<std::size_t>(dest)])] += 1.0;
+    C->start.push_back(0);
+    double acc = 0.0;
+    for (int i = 0; i < n; i++) {
+        acc += work[static_cast<std::size_t>(i)];
+        if (acc >= chunk && i + 1 < n) {
+            C->start.push_back(i + 1);
+            acc = 0.0;
+        }
+    }
+    C->start.push_back(n);
+    const std::size_t nchunks = C->start.size() - 1;
+    std::vector<std::int32_t> chunk_of(static_cast<std::size_t>(n), 0);
+    for (std::size_t c = 0; c < nchunks; c++)
+        for (std::int32_t i = C->start[c]; i < C->start[c + 1]; i++) chunk_of[static_cast<std::size_t>(i)] = static_cast<std::int32_t>(c);
+    // The extra terms of each chunk, in their order.
+    auto by_chunk = [&](const auto& terms, auto&& term_of, std::vector<std::int32_t>& ptr, std::vector<std::int32_t>& list) {
+        ptr.assign(nchunks + 1, 0);
+        for (const auto& k : terms) ptr[static_cast<std::size_t>(chunk_of[static_cast<std::size_t>(row_of[static_cast<std::size_t>(M.extra_dest[static_cast<std::size_t>(term_of(k))])])]) + 1] += 1;
+        for (std::size_t c = 0; c < nchunks; c++) ptr[c + 1] += ptr[c];
+        list.assign(static_cast<std::size_t>(ptr[nchunks]), 0);
+        std::vector<std::int32_t> at(ptr.begin(), ptr.end() - 1);
+        for (const auto& k : terms) {
+            const std::int32_t e = term_of(k);
+            list[static_cast<std::size_t>(at[static_cast<std::size_t>(chunk_of[static_cast<std::size_t>(row_of[static_cast<std::size_t>(M.extra_dest[static_cast<std::size_t>(e)])])])]++)] = e;
+        }
+    };
+    std::vector<std::int32_t> every(M.extra_dest.size());
+    std::iota(every.begin(), every.end(), 0);
+    by_chunk(every, [](std::int32_t e) { return e; }, C->extra_ptr, C->extra);
+    by_chunk(M.extra_fast, [](std::int32_t e) { return e; }, C->extra_fast_ptr, C->extra_fast);
+    C->fast_ptr.assign(nchunks + 1, 0);
+    C->aff_ptr.assign(nchunks + 1, 0);
+    for (std::size_t c = 0; c <= nchunks; c++) {
+        const std::int32_t row = C->start[c];
+        const std::int32_t entry = M.rowptr[static_cast<std::size_t>(row)];
+        C->fast_ptr[c] = static_cast<std::int32_t>(std::lower_bound(M.fast.begin(), M.fast.end(), entry) - M.fast.begin());
+        C->aff_ptr[c] = static_cast<std::int32_t>(std::lower_bound(M.aff_rows.begin(), M.aff_rows.end(), row) - M.aff_rows.begin());
+    }
+    return C;
+}
 }  // namespace
+
+void share_derivative_from(double work, double chunk) {
+    share_derivative_work.store(work, std::memory_order_relaxed);
+    derivative_chunk.store(chunk, std::memory_order_relaxed);
+}
+
+DerivativesShared derivatives_shared() noexcept {
+    return {derivatives_shared_count.load(std::memory_order_relaxed), derivative_chunks_by_helpers.load(std::memory_order_relaxed)};
+}
 
 void System::refresh_merged(MergedMatrix& M) {
     Assembler& A = assembler;
@@ -623,6 +696,15 @@ void System::assemble(double* dy, const double* y) {
     }
     if (A.merged) {
         MergedMatrix& M = *A.merged;
+        // Shared where there are threads to share it with and the product, every call's, comes
+        // to enough; on a call at a new instant the entries are worked out again as well.
+        if (Helpers* helpers = helpers_here(); helpers != nullptr && helpers->helping() > 0) {
+            const double work = static_cast<double>(M.cols.size()) + static_cast<double>(n);
+            if (work >= share_derivative_work.load(std::memory_order_relaxed)) {
+                assemble_shared(dy, y, M, *helpers);
+                return;
+            }
+        }
         refresh_merged(M);
         set_affine(y);
         double* d = A.data.data();
@@ -659,6 +741,78 @@ void System::assemble(double* dy, const double* y) {
         }
         dy[i] = acc;
     }
+}
+
+// The merged path of `assemble`, its rows' work shared: on this thread what comes before it --
+// whether the entries moved, as `refresh_merged` decides it, the product and far-field terms
+// where they did, the affine terms -- and then each chunk of rows (`RowChunks`) on whichever
+// thread takes it: its entries worked out again where they moved, with the extra terms into
+// them in their order; its constant column; its rows' sums. Each entry, each row of the constant
+// column and each row's sum is what `assemble` makes of it, the same operations in the same
+// order, so the derivative is the same to the bit.
+void System::assemble_shared(double* dy, const double* y, MergedMatrix& M, Helpers& helpers) {
+    Assembler& A = assembler;
+    const int n = A.n;
+    const double* x = X.data();
+    double* d = A.data.data();
+    const bool extras = !(A.lin_xx_pos.empty() && A.lin_farf.empty());
+    int moved = 2;   // 0 nothing, 1 the entries moving with the state, 2 every entry
+    if (A.keyed && A.key_version == invariant_version && (A.moves == 0 || same_bits(A.key_clock, clock_at))) moved = A.moves == 2 ? 1 : 0;
+    if (moved > 0 && extras) set_extras();
+    if (moved == 2) {
+        A.key_version = invariant_version;
+        A.key_clock = clock_at;
+        A.keyed = true;
+    }
+    set_affine(y);
+    for (std::int32_t q : M.aff_src) d[A.lin_xsign_pos[static_cast<std::size_t>(q)]] = x[A.lin_xsign_slot[static_cast<std::size_t>(q)]] * A.lin_xsign_sign[static_cast<std::size_t>(q)];
+    if (!M.chunks) M.chunks = row_chunks(M, n, derivative_chunk.load(std::memory_order_relaxed));
+    const RowChunks& C = *M.chunks;
+    const int nchunks = static_cast<int>(C.start.size()) - 1;
+    const std::int32_t* rp = M.rowptr.data();
+    const std::int32_t* cl = M.cols.data();
+    const std::int32_t* dest = M.extra_dest.data();
+    const std::int32_t* pos = M.extra_pos.data();
+    double* vals = M.vals.data();
+    double* bb = M.b.data();
+    std::atomic<int> next{0};
+    const std::function<void(bool)> body = [&](bool helper) {
+        long long took = 0;
+        for (;;) {
+            const int c = next.fetch_add(1, std::memory_order_relaxed);
+            if (c >= nchunks) break;
+            took += 1;
+            const std::int32_t r0 = C.start[static_cast<std::size_t>(c)];
+            const std::int32_t r1 = C.start[static_cast<std::size_t>(c) + 1];
+            if (moved == 2) {
+                for (std::int32_t j = rp[r0]; j < rp[r1]; j++) gather(M, x, static_cast<std::size_t>(j));
+                for (std::int32_t k = C.extra_ptr[static_cast<std::size_t>(c)]; k < C.extra_ptr[static_cast<std::size_t>(c) + 1]; k++) {
+                    const std::int32_t e = C.extra[static_cast<std::size_t>(k)];
+                    vals[dest[e]] += d[pos[e]];
+                }
+            } else if (moved == 1) {
+                for (std::int32_t k = C.fast_ptr[static_cast<std::size_t>(c)]; k < C.fast_ptr[static_cast<std::size_t>(c) + 1]; k++)
+                    gather(M, x, static_cast<std::size_t>(M.fast[static_cast<std::size_t>(k)]));
+                for (std::int32_t k = C.extra_fast_ptr[static_cast<std::size_t>(c)]; k < C.extra_fast_ptr[static_cast<std::size_t>(c) + 1]; k++) {
+                    const std::int32_t e = C.extra_fast[static_cast<std::size_t>(k)];
+                    vals[dest[e]] += d[pos[e]];
+                }
+            }
+            for (std::int32_t q = C.aff_ptr[static_cast<std::size_t>(c)]; q < C.aff_ptr[static_cast<std::size_t>(c) + 1]; q++) {
+                double acc = 0.0;
+                for (std::int32_t p = M.aff_ptr[static_cast<std::size_t>(q)]; p < M.aff_ptr[static_cast<std::size_t>(q) + 1]; p++) acc += d[M.aff_pos[static_cast<std::size_t>(p)]];
+                bb[M.aff_rows[static_cast<std::size_t>(q)]] = acc;
+            }
+            for (std::int32_t i = r0; i < r1; i++) {
+                double acc = bb[i];
+                for (std::int32_t jj = rp[i]; jj < rp[i + 1]; jj++) acc = muladd(vals[jj], y[cl[jj]], acc);
+                dy[i] = acc;
+            }
+        }
+        if (helper && took > 0) derivative_chunks_by_helpers.fetch_add(took, std::memory_order_relaxed);
+    };
+    derivatives_shared_count.fetch_add(1, std::memory_order_relaxed);
+    helpers.share(helpers_owner(), body);
 }
 
 // --- recorders, events and jumps ---------------------------------------------------------------------------

@@ -2,17 +2,24 @@
 // (tools/system_fixtures.jl writes tests/fixtures/system.json): the initial
 // state, the slots that never move, and at a few instants and states the
 // derivative and every algebraic slot, to the bit. Then, with parity off, the
-// derivative from the merged matrix against the one summed term by term.
+// derivative from the merged matrix against the one summed term by term, and the
+// same derivatives shared with threads that help against them made on one thread,
+// to the bit.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <thread>
+#include <vector>
 
 #include "check.hpp"
 #include "engine/system.hpp"
+#include "util/helpers.hpp"
 #include "util/json.hpp"
 #include "util/parity.hpp"
 
@@ -57,6 +64,14 @@ int main() {
     Json fx = parse_json(check::read_file(std::string(KOMPARTMENT_CPP_DIR) + "/tests/fixtures/system.json"));
     const char* dumps = std::getenv("KOMPARTMENT_FIXTURE_DUMPS");
     std::vector<std::string> skipped;
+    // Three threads helping, kept looking, every derivative shared in chunks of a few rows.
+    Helpers helpers(1);
+    std::vector<std::thread> helping;
+    for (int h = 0; h < 3; h++) helping.emplace_back([&] { helpers.help(); });
+    helpers.stay_awake(true);
+    share_derivative_from(0, 8);
+    const DerivativesShared shared_before = derivatives_shared();
+    int merged_models = 0, moving_models = 0, shared_calls = 0;
     for (const Json& row : fx.get("cases").arr()) {
         const std::string& name = row.get("name").as_string();
         Json model = row.has("example")
@@ -119,6 +134,33 @@ int main() {
                 CHECK_MSG(close, name + ": the merged derivative " + std::to_string(k + 1) + " is not the summed one");
                 CHECK_MSG(same, name + ": a copy's derivative " + std::to_string(k + 1) + " differs from its system's");
             }
+
+            // Shared with the threads that help, the same derivatives to the bit: at a new
+            // instant (every entry worked out again), at the same instant with another state
+            // (those moving with the state), and once more as it was.
+            {
+                System alone(project), shared(project);
+                alone.prime_recorders(alone.start_time, y0);
+                shared.prime_recorders(shared.start_time, y0);
+                if (shared.assembler.merged) merged_models++;
+                if (shared.assembler.merged && shared.assembler.moves == 2) moving_models++;
+                for (int k = 0; k < 3; k++) {
+                    for (const int s : {k, (k + 1) % 3, k}) {
+                        const std::vector<double>& y = ys[static_cast<std::size_t>(s)];
+                        std::vector<double> want = alone.dydt(times[k], y);
+                        std::vector<double> got;
+                        {
+                            HelpersHere here(&helpers, 0);
+                            got = shared.dydt(times[k], y);
+                        }
+                        bool same = want.size() == got.size();
+                        for (std::size_t i = 0; same && i < want.size(); i++) same = check::same_bits(want[i], got[i]);
+                        CHECK_MSG(same, name + ": the derivative shared at instant " + std::to_string(k + 1) + ", state " + std::to_string(s + 1) +
+                                            " is not the one made on one thread");
+                        shared_calls++;
+                    }
+                }
+            }
         } catch (const NotSupported&) {
             skipped.push_back(name);
         } catch (const std::exception& e) {
@@ -126,6 +168,76 @@ int main() {
         }
     }
     set_parity(false);
+    // Events moving out of one block at their expected rates, two moves each: their terms land
+    // in the block's own entry of the merged matrix, several of them, each added in its order --
+    // shared, in the same order, to the bit. Their rates and fractions made up, 24 ways.
+    {
+        std::uint64_t seed = 29;
+        auto uniform = [&] {
+            seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+            return static_cast<double>(seed >> 11) * 0x1p-53;
+        };
+        int several = 0;
+        for (int variant = 0; variant < 24; variant++) {
+            Json model = parse_json(R"({"name": "moves", "nuclides": ["Cs-137", "Sr-90"], "simulation": {"end_time": 100},
+                "parameters": [{"name": "k1", "value": 0.2}, {"name": "k2", "value": 0.05}],
+                "compartments": [{"name": "A", "initial": "1"}, {"name": "B", "initial": "0.5"}, {"name": "C", "initial": "0"}],
+                "transfers": [{"name": "AB", "from": "A", "to": "B", "rate": "k1"}, {"name": "BC", "from": "B", "to": "C", "rate": "k2"}],
+                "events": []})");
+            for (int e = 0; e < 3; e++) {
+                Json actions = Json::array();
+                for (int a = 0; a < 2; a++)
+                    actions.push(Json::object({{"kind", Json("move")}, {"from", Json("A")}, {"to", Json(a == 0 ? "B" : "C")}, {"fraction", Json(0.05 + 0.9 * uniform())}}));
+                char rate[32];
+                std::snprintf(rate, sizeof rate, "%.17g", 1e-3 + 0.05 * uniform());
+                model["events"].push(Json::object({{"name", Json("Ev" + std::to_string(e))}, {"timing", Json("poisson")}, {"rate", Json(std::string(rate))},
+                                                   {"from", Json(10)}, {"until", Json("50")}, {"actions", actions}}));
+            }
+            try {
+                auto project = std::make_shared<const Project>(model);
+                System alone(project), shared(project);
+                if (!shared.assembler.merged) {
+                    CHECK_MSG(false, "the moves' model is merged with parity off");
+                    continue;
+                }
+                std::vector<std::int32_t> dests = shared.assembler.merged->extra_dest;
+                std::sort(dests.begin(), dests.end());
+                if (std::adjacent_find(dests.begin(), dests.end()) != dests.end()) several++;
+                std::vector<double> y0 = alone.initial_state();
+                alone.prime_recorders(alone.start_time, y0);
+                shared.prime_recorders(shared.start_time, y0);
+                std::vector<std::vector<double>> ys = states(y0);
+                for (const double at : {0.0, 20.0, 30.0, 60.0}) {
+                    for (const auto& y : ys) {
+                        std::vector<double> want = alone.dydt(at, y);
+                        std::vector<double> got;
+                        {
+                            HelpersHere here(&helpers, 0);
+                            got = shared.dydt(at, y);
+                        }
+                        bool same = want.size() == got.size();
+                        for (std::size_t i = 0; same && i < want.size(); i++) same = check::same_bits(want[i], got[i]);
+                        CHECK_MSG(same, "moves, variant " + std::to_string(variant + 1) + ": the derivative shared at " + std::to_string(at) +
+                                            " is not the one made on one thread");
+                        shared_calls++;
+                    }
+                }
+            } catch (const std::exception& e) {
+                CHECK_MSG(false, std::string("moves threw: ") + e.what());
+            }
+        }
+        CHECK_MSG(several == 24, std::to_string(several) + " of the moves' models with several terms in one entry");
+    }
+    share_derivative_from(SHARE_DERIVATIVE_WORK, DERIVATIVE_CHUNK);
+    helpers.stop();
+    for (auto& th : helping) th.join();
+    const DerivativesShared shared_after = derivatives_shared();
+    CHECK_MSG(merged_models > 20 && moving_models > 0 && shared_after.shared - shared_before.shared > 100 &&
+                  shared_after.by_helpers > shared_before.by_helpers,
+              "derivatives shared: " + std::to_string(merged_models) + " merged models, " + std::to_string(moving_models) +
+                  " moving with the state, " + std::to_string(shared_after.shared - shared_before.shared) + " shared");
+    std::printf("derivatives shared against one thread's: %d calls on %d models (%d moving with the state), %lld shared, %lld chunks of rows taken by helpers\n",
+                shared_calls, merged_models, moving_models, shared_after.shared - shared_before.shared, shared_after.by_helpers - shared_before.by_helpers);
     if (!skipped.empty()) {
         std::string names;
         for (const auto& s : skipped) names += (names.empty() ? "" : ", ") + s;
