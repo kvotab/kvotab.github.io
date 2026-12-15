@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.19
+
+* From the site: the physical degradation states are drawn behind a chart
+  from pale to dark blue as the concrete degrades, Intact and TP1 palest,
+  and No barrier, which can follow Completely degraded and TP4, darkest.
+  They ran from dark to pale, and No barrier was white, which drew no band
+  in a light theme.
+
 ## 0.1.18
 
 * From the site: the physical degradation states that newer result files
