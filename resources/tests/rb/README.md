@@ -225,9 +225,12 @@ each band is drawn in the colour of its state's name in `NAMED_LINE_STYLES`
 (rb-chart-axes.js). Older files name the physical states Intact, Moderately
 degraded, Severely degraded and Completely degraded. Newer files name them by
 time period, TP1 to TP4, which must be drawn in those four's colours, in order,
-band for band as a file with the older names. No barrier after them keeps its
-colour. The control is TP5, a name the table does not have: it gets a colour
-made from its name. Before TP1–TP4 were in the table they got such colours too:
+band for band as a file with the older names. The states run from pale to dark
+as the concrete degrades, and No barrier after them is the darkest: each band
+must be darker than the one before it on a light page. Until 15 December 2026
+they ran from dark to pale, and No barrier was white, which drew no band. The
+control is TP5, a name the table does not have: it gets a colour made from its
+name. Before TP1–TP4 were in the table they got such colours too:
 four greens one degree of hue apart, which could not be told apart. The file is
 built in the page with h5wasm.
 

@@ -13,10 +13,13 @@ The physical degradation states were named Intact, Moderately degraded,
 Severely degraded and Completely degraded. Newer files name them by time
 period, TP1 to TP4, and those got colours made from their names, which did
 not show which state came first. They now have the colours of the four older
-names, in order, so a file of either kind is drawn as before. No barrier,
-which can follow the four, keeps its colour. A name the table does not have,
-TP5, still gets a colour of its own: that is the control, which shows that the
-check can tell a named colour from one made from a name.
+names, in order, so a file of either kind is drawn alike. The states run from
+pale to dark as the concrete degrades, and No barrier, which can follow the
+four, is the darkest: a band darker than the one before it at each step, as
+the report's strips are. (Until 15 December 2026 they ran from dark to pale,
+and No barrier was white, which drew no band on a light page.) A name the
+table does not have, TP5, still gets a colour of its own: that is the control,
+which shows that the check can tell a named colour from one made from a name.
 
 The file is built in the page with h5wasm. Index is written as h5py writes a
 list of names, an array of strings.
@@ -50,11 +53,11 @@ def check(label, got, want=True):
 
 
 # The colours of the bands: the table's, at an opacity of 0.24.
-INTACT = 'rgba(54,95,146,0.24)'
-MODERATELY = 'rgba(149,179,216,0.24)'
-SEVERELY = 'rgba(185,205,229,0.24)'
-COMPLETELY = 'rgba(220,230,242,0.24)'
-NO_BARRIER = 'rgba(255,255,255,0.24)'
+INTACT = 'rgba(220,230,242,0.24)'
+MODERATELY = 'rgba(185,205,229,0.24)'
+SEVERELY = 'rgba(149,179,216,0.24)'
+COMPLETELY = 'rgba(79,129,189,0.24)'
+NO_BARRIER = 'rgba(54,95,146,0.24)'
 
 # (dataset in /IndexLists, its Name, the end of each span, the state of each span)
 SOURCES = [
@@ -71,6 +74,14 @@ SOURCES = [
 
 # A point inside each span of the four states.
 FOUR = {500: INTACT, 10000: MODERATELY, 30000: SEVERELY, 70000: COMPLETELY}
+
+
+def luminance(rgba, page=255):
+    """The relative luminance of a band's colour as drawn over a page of this grey."""
+    *rgb, alpha = (float(v) for v in rgba[rgba.index('(') + 1:-1].split(','))
+    lin = [(c / 12.92) if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+           for c in ((alpha * v + (1 - alpha) * page) / 255 for v in rgb)]
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
 
 BUILD = """(async () => {
   await waitForH5Wasm();
@@ -192,8 +203,11 @@ async def main():
             check('  band for band the same as TP1-TP4', await page.ev('__bands()'), tp_bands)
 
             then = await colours(page, '_then_no_barrier_', [*FOUR, 52000, 70000])
-            check('TP1-TP4, then No barrier: No barrier keeps its colour', then,
+            check('TP1-TP4, then No barrier: No barrier the darkest', then,
                   {**FOUR, 52000: COMPLETELY, 70000: NO_BARRIER})
+            ramp = [then.get(x) for x in (500, 10000, 30000, 52000, 70000)] if isinstance(then, dict) else []
+            check('  each band darker than the one before it, on a light page',
+                  len(ramp) == 5 and all(luminance(a) > luminance(b) for a, b in zip(ramp, ramp[1:])), True)
 
             other = await colours(page, '_not_in_the_table_', [500, 50000])
             check('control: TP1 named, TP5 not in the table', other.get(500) if isinstance(other, dict) else other, INTACT)
