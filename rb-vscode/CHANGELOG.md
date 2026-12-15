@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.1.18
+
+* From the site: the physical degradation states that newer result files
+  name by time period, TP1 to TP4, are drawn behind a chart in the colours
+  of Intact, Moderately, Severely and Completely degraded, in order, as a
+  file with those names is. They were drawn in colours made from their
+  names, four greens that could not be told apart.
+* From the site, defects found when its page was rearranged:
+  * A dataset whose index attribute is an empty list never finished its
+    sheet in the Excel export, and its CSV began with an empty line; an
+    index given as one string headed a column for each of its letters.
+  * A group's chart, and a file being opened, stood still while the page
+    was out of view, until it was looked at again.
+  * A group whose rows could not be fetched was never fetched again.
+  * A group of radionuclides marked `time_dependent` in lower case
+    (`'true'`) was not drawn as a group.
+  * Two MAT-files, figures, JSON or XML files told apart in a legend kept
+    their ending, where two HDF5 files did not.
+  * A file opened before h5wasm's script had come failed after five
+    seconds.
+  * A chart drawn in place of one over a background left that one's
+    tooltip on the screen.
+  * The drop overlay and the welcome called every file HDF5. They say
+    files, and the welcome names the four kinds.
+* An open in VS Code ends as every way of opening files on the page does
+  (`showOpenedFiles`), in place of the extension's own copy of it.
+
 ## 0.1.17
 
 * From the site: a file of the results of several domains, each a
