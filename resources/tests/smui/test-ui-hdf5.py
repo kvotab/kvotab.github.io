@@ -24,7 +24,7 @@ theme and phone width; and that the worker pins h5wasm and its plugins
 exactly as rb.html does.
 
 Start a server on the repository root and headless Chrome (the recipe is in
-../rb/README.md) on SMUI_HTTP_PORT and SMUI_CDP_PORT (defaults 8791, 9291),
+../../../rb/tests/README.md) on SMUI_HTTP_PORT and SMUI_CDP_PORT (defaults 8791, 9291),
 then
 
     python3 resources/tests/smui/test-ui-hdf5.py
@@ -140,7 +140,7 @@ def fixtures():
     # MATLAB: the Data Browser's fixtures (written by MATLAB, mat_fixtures.m),
     # and SciPy's: a struct array alone, and hostile names
     for v in ('v4', 'v7', 'v73'):
-        f[f'matlab-{v}'] = os.path.join(REPO, 'resources', 'tests', 'rb', 'fixtures', f'matlab-{v}.mat')
+        f[f'matlab-{v}'] = os.path.join(REPO, 'rb', 'tests', 'fixtures', f'matlab-{v}.mat')
     try:
         import scipy.io as sio
         sa = np.zeros((1, 3), dtype=[('dose', 'O'), ('site', 'O')])
@@ -380,7 +380,7 @@ async def main():
     check('... magic(3) as MATLAB shows it', [c['values'] for c in t['cols']], [[8.0, 3.0, 4.0], [1.0, 5.0, 9.0], [6.0, 7.0, 2.0]])
     # over the size this page reads whole (a File whose size says 2 GB to the
     # page; the worker gets the bytes there are)
-    big = '''const big = async (name) => { const b = await (await fetch(`resources/tests/rb/fixtures/${name}`, { cache: 'no-cache' })).arrayBuffer();
+    big = '''const big = async (name) => { const b = await (await fetch(`rb/tests/fixtures/${name}`, { cache: 'no-cache' })).arrayBuffer();
       const f = new File([b], name); Object.defineProperty(f, 'size', { value: 2e9 }); return f; };'''
     msg = await page.ev(f'''(async () => {{ {big}
       document.querySelectorAll('.sm-toast').forEach(t => t.remove());
@@ -489,7 +489,7 @@ async def main():
     def read(p):
         with open(os.path.join(REPO, p)) as f:
             return f.read()
-    worker, rbhtml, rbworker = read('resources/js/smui-hdf5-worker.js'), read('rb.html'), read('resources/js/rb-lazy-worker.js')
+    worker, rbhtml, rbworker = read('resources/js/smui-hdf5-worker.js'), read('rb.html'), read('rb/js/rb-lazy-worker.js')
     tag = re.search(r'<script[^>]+src="(https://cdn\.jsdelivr\.net/npm/h5wasm@[^"]+)"[^>]+integrity="([^"]+)"', rbhtml)
     pins = lambda s: dict(re.findall(r"^\s*(\w+): '(sha384-[^']+)'", s, re.M))
     check('the worker pins the h5wasm rb.html loads', (re.search(r"H5WASM_URL = '([^']+)'", worker).group(1), re.search(r"H5WASM_INTEGRITY = '([^']+)'", worker).group(1)), (tag.group(1), tag.group(2)))

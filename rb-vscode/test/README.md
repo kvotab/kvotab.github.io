@@ -26,7 +26,7 @@ one. 68 checks, a few seconds, no VS Code:
 ## test-reader.py: the reader answers as the site's worker does
 
 The page reads a large file through four questions (open, group, values,
-close). On the site `resources/js/rb-lazy-worker.js` answers them; in VS Code
+close). On the site `rb/js/rb-lazy-worker.js` answers them; in VS Code
 `src/reader.mjs` does, in the extension host. This asks both about every group
 and every dataset of each file and compares the answers value for value and
 type for type, after the worker's have gone through `src/codec.js` as the
@@ -35,7 +35,7 @@ what is awkward to carry: NaN, the infinities, -0, 64-bit integers past 2^53,
 text that is not ASCII, soft, broken and external links, a compound, a 2-D and
 an LZF dataset.
 
-Needs the site's server and Chrome, as in `resources/tests/rb/README.md`:
+Needs the site's server and Chrome, as in `rb/tests/README.md`:
 
     python3 rb-vscode/test/test-reader.py
 
@@ -44,13 +44,13 @@ passed again and its new hash is in `READER_MIRRORS`.
 
 ## characterise-vscode.py: the page in VS Code is the page on the site
 
-The site's characterisation walk (`resources/tests/rb/characterise.py`, its
+The site's characterisation walk (`rb/tests/characterise.py`, its
 seventeen steps) run inside a real VS Code, with the fixtures opened as a
 reader opens them there. Compare with the site's `--open` fingerprints:
 
-    python3 resources/tests/rb/characterise.py site-never --open never
+    python3 rb/tests/characterise.py site-never --open never
     python3 rb-vscode/test/characterise-vscode.py vscode-never --open never
-    python3 resources/tests/rb/compare.py site-never.json vscode-never.json
+    python3 rb/tests/compare.py site-never.json vscode-never.json
 
 and the same with `always`, where the extension's reader reads the files.
 Measured (VS Code 1.135), six fields differ in both, all in the first step,

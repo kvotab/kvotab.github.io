@@ -60,7 +60,7 @@
     })();
   </script>
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
-  <link rel="stylesheet" href="./resources/css/rb.css?v=20261208">
+  <link rel="stylesheet" href="./rb/css/rb.css?v=20261208">
 </head>
 <body>
   <div id="dropOverlay">
@@ -545,7 +545,7 @@
 
     These are classic scripts sharing globals, not ES modules, and every one of
     them is strict ('use strict' at the top; asserted at runtime by
-    resources/tests/rb/test-strict.py, because a directive that is not the
+    rb/tests/test-strict.py, because a directive that is not the
     first statement is silently ignored). Strict mode is the part of module
     semantics worth having here: it stops a missing const from quietly creating
     a global, which is this page's likeliest failure mode with close to a
@@ -554,7 +554,7 @@
     Modules themselves were weighed and declined. Some three hundred of those
     names are used in a file other than their own; each would become an
     explicit import, and every one would come off window. The test suite in
-    resources/tests/rb/ drives this page through bare global names, about a
+    rb/tests/ drives this page through bare global names, about a
     hundred and fifty of them, so the conversion would break the whole safety
     net at the moment it was most needed, and keeping it working would mean
     re-exporting most of the surface onto window anyway. Files of one concern
@@ -563,40 +563,40 @@
     The VS Code extension builds its page from this one (rb-vscode/build.mjs)
     and takes every script listed here, so a new file needs nothing there.
   -->
-  <script src="./resources/js/pdf-sampler.js?v=20261126"></script>
-  <script src="./resources/js/rb-state.js?v=20261208"></script>
-  <script src="./resources/js/rb-utils.js?v=20261208a"></script>
-  <script src="./resources/js/rb-actions.js?v=20261124c"></script>
-  <script src="./resources/js/rb-hdf5.js?v=20261208a"></script>
-  <script src="./resources/js/rb-series.js?v=20261208"></script>
-  <script src="./resources/js/rb-lazy.js?v=20261207"></script>
-  <script src="./resources/js/rb-file.js?v=20261208a"></script>
-  <script src="./resources/js/rb-eas.js?v=20261208"></script>
+  <script src="./rb/js/pdf-sampler.js?v=20261126"></script>
+  <script src="./rb/js/rb-state.js?v=20261208"></script>
+  <script src="./rb/js/rb-utils.js?v=20261208a"></script>
+  <script src="./rb/js/rb-actions.js?v=20261124c"></script>
+  <script src="./rb/js/rb-hdf5.js?v=20261208a"></script>
+  <script src="./rb/js/rb-series.js?v=20261208"></script>
+  <script src="./rb/js/rb-lazy.js?v=20261207"></script>
+  <script src="./rb/js/rb-file.js?v=20261208a"></script>
+  <script src="./rb/js/rb-eas.js?v=20261208"></script>
   <script src="./resources/js/rb-mat.js?v=20261123"></script>
-  <script src="./resources/js/rb-fig.js?v=20261208"></script>
-  <script src="./resources/js/rb-json.js?v=20261208"></script>
-  <script src="./resources/js/rb-xml.js?v=20261208"></script>
-  <script src="./resources/js/rb-tabs.js?v=20261208"></script>
-  <script src="./resources/js/rb-tree.js?v=20261208a"></script>
-  <script src="./resources/js/rb-chart-base.js?v=20261208a"></script>
+  <script src="./rb/js/rb-fig.js?v=20261208"></script>
+  <script src="./rb/js/rb-json.js?v=20261208"></script>
+  <script src="./rb/js/rb-xml.js?v=20261208"></script>
+  <script src="./rb/js/rb-tabs.js?v=20261208"></script>
+  <script src="./rb/js/rb-tree.js?v=20261208a"></script>
+  <script src="./rb/js/rb-chart-base.js?v=20261208a"></script>
   <script src="./resources/js/rb-chart-axes.js?v=20261215a"></script>
-  <script src="./resources/js/rb-chart-presets.js?v=20261208"></script>
-  <script src="./resources/js/rb-chart-export.js?v=20261208"></script>
-  <script src="./resources/js/rb-chart-excel.js?v=20261208"></script>
-  <script src="./resources/js/rb-chart-python.js?v=20261208"></script>
-  <script src="./resources/js/rb-chart-toggles.js?v=20261208a"></script>
-  <script src="./resources/js/rb-chart.js?v=20261208a"></script>
-  <script src="./resources/js/rb-chart-preview.js?v=20261208a"></script>
-  <script src="./resources/js/rb-legend.js?v=20261208"></script>
-  <script src="./resources/js/rb-info.js?v=20261208a"></script>
-  <script src="./resources/js/rb-search.js?v=20261208"></script>
-  <script src="./resources/js/rb-dragdrop.js?v=20261208"></script>
-  <script src="./resources/js/rb-export.js?v=20261208"></script>
-  <script src="./resources/js/rb-init.js?v=20261208"></script>
-  <script src="./resources/js/rb-resize.js?v=20260921"></script>
+  <script src="./rb/js/rb-chart-presets.js?v=20261208"></script>
+  <script src="./rb/js/rb-chart-export.js?v=20261208"></script>
+  <script src="./rb/js/rb-chart-excel.js?v=20261208"></script>
+  <script src="./rb/js/rb-chart-python.js?v=20261208"></script>
+  <script src="./rb/js/rb-chart-toggles.js?v=20261208a"></script>
+  <script src="./rb/js/rb-chart.js?v=20261208a"></script>
+  <script src="./rb/js/rb-chart-preview.js?v=20261208a"></script>
+  <script src="./rb/js/rb-legend.js?v=20261208"></script>
+  <script src="./rb/js/rb-info.js?v=20261208a"></script>
+  <script src="./rb/js/rb-search.js?v=20261208"></script>
+  <script src="./rb/js/rb-dragdrop.js?v=20261208"></script>
+  <script src="./rb/js/rb-export.js?v=20261208"></script>
+  <script src="./rb/js/rb-init.js?v=20261208"></script>
+  <script src="./rb/js/rb-resize.js?v=20260921"></script>
   <script src="./resources/js/rb-handoff.js?v=20261208"></script>
-  <script src="./resources/js/rb-smui.js?v=20261208a"></script>
-  <script src="./resources/js/rb-drive-config.js?v=20261110"></script>
-  <script src="./resources/js/rb-drive.js?v=20261208"></script>
+  <script src="./rb/js/rb-smui.js?v=20261208a"></script>
+  <script src="./rb/js/rb-drive-config.js?v=20261110"></script>
+  <script src="./rb/js/rb-drive.js?v=20261208"></script>
 </body>
 </html>

@@ -16,7 +16,7 @@ without it. The failure histogram, its legend, its canister table and the
 paging of a long failure table are checked on a layout of the test's own
 (synthetic_csv), with or without that copy.
 
-Start the server and the browser as in ../rb/README.md (other ports with
+Start the server and the browser as in ../../../rb/tests/README.md (other ports with
 EC_HTTP_PORT and EC_CDP_PORT), then
 
     python3 resources/tests/erosion_corrosion/test-ui.py

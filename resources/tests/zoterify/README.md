@@ -16,7 +16,7 @@ citations, as tracked changes in the document itself.
     python3 resources/tests/zoterify/test-ui.py
 
 `test-ui.py` wants a server at the repository root and a headless Chrome, as
-in `../rb/README.md`; `ZF_PORT` and `ZF_CDP` choose other ports, and
+in `../../../rb/tests/README.md`; `ZF_PORT` and `ZF_CDP` choose other ports, and
 `ZF_KEEP=path` keeps the saved document for a look in Word. Each test exits
 non-zero on a failure. `build-fixtures.py` rebuilds `fixtures/`.
 

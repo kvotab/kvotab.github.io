@@ -2,7 +2,7 @@
 
 Two of them. `test-model.js` is the arithmetic and the file readers and needs
 only Node; `test-ui.py` is the page and needs the server and browser of
-`../rb/README.md` (other ports with `EC_HTTP_PORT` and `EC_CDP_PORT`).
+`../../../rb/tests/README.md` (other ports with `EC_HTTP_PORT` and `EC_CDP_PORT`).
 
     node resources/tests/erosion_corrosion/test-model.js [--verbose]
     python3 resources/tests/erosion_corrosion/test-ui.py

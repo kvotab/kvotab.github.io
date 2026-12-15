@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The extension host's reader (src/reader.mjs) answers as the site's lazy
-worker (resources/js/rb-lazy-worker.js) does.
+worker (rb/js/rb-lazy-worker.js) does.
 
 The page cannot tell which of the two opened a file: both answer open, group,
 values and close, and the page is built on those answers. So every answer
@@ -17,7 +17,7 @@ When this passes, and only then, put rb-lazy-worker.js's new hash in
 build.mjs's READER_MIRRORS; the build refuses to run until the two have been
 compared again after the worker changes.
 
-Start the site's server and Chrome as in resources/tests/rb/README.md, run
+Start the site's server and Chrome as in rb/tests/README.md, run
 node build.mjs, then
 
     python3 rb-vscode/test/test-reader.py
@@ -39,10 +39,10 @@ import websockets
 HERE = os.path.dirname(os.path.abspath(__file__))
 EXT = os.path.dirname(HERE)
 REPO = os.path.dirname(EXT)
-sys.path.insert(0, os.path.join(REPO, 'resources', 'tests', 'rb'))
+sys.path.insert(0, os.path.join(REPO, 'rb', 'tests'))
 from driver import open_page  # noqa: E402
 
-FIXTURES = os.path.join(REPO, 'resources', 'tests', 'rb', 'fixtures')
+FIXTURES = os.path.join(REPO, 'rb', 'tests', 'fixtures')
 
 
 def make_awkward(path):

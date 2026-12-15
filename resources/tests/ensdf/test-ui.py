@@ -13,7 +13,7 @@ where the browser keeps nothing is there for the visit, to be chosen again, the
 downloads produce files, the theme switch recolours the chart, the phone
 layout does not overflow -- and nothing reaches the console as an error.
 
-Start the server and the browser as in ../rb/README.md, then
+Start the server and the browser as in ../../../rb/tests/README.md, then
 
     python3 resources/tests/ensdf/test-ui.py
 

@@ -4,7 +4,7 @@ Seven of them:
 
 - `test-model.js` is the mathematics and needs only Node.
 - `test-hdf5.py` is the file the page writes and needs Node and `h5py`.
-- `test-ui.py` is the page and needs the server and browser of `../rb/README.md`.
+- `test-ui.py` is the page and needs the server and browser of `../../../rb/tests/README.md`.
 - `test-phreeqc.js` is the hand-off to and from PHREEQC, on the page's own PHREEQC (`vendors/phreeqc`, compiled to WebAssembly), in Node.
 - `test-phreeqc-ui.py` is that hand-off in the page, with the same server and browser as `test-ui.py`.
 - `test-sf-phreeqc.js` is the Simple Functions on PHREEQC (`rtm-sf-phreeqc.js`), on the same PHREEQC, in Node.

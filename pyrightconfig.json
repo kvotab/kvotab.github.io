@@ -4,13 +4,13 @@
   // switch it to "standard".
   "typeCheckingMode": "off",
   "enableReachabilityAnalysis": true,
-  // Where each page test finds its CDP helper, driver.py: beside it in rb/ and
-  // site/, and rb.html's for the other tests, which put resources/tests/rb on
-  // sys.path when they run.
+  // Where each page test finds its CDP helper, driver.py: beside it in rb/tests
+  // and resources/tests/site, and rb.html's for the other tests, which put
+  // rb/tests on sys.path when they run.
   "executionEnvironments": [
-    { "root": "resources/tests/rb" },
+    { "root": "rb/tests" },
     { "root": "resources/tests/site" },
-    { "root": "resources/tests", "extraPaths": ["resources/tests/rb"] },
+    { "root": "resources/tests", "extraPaths": ["rb/tests"] },
     { "root": "." }
   ]
 }

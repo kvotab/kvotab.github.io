@@ -146,7 +146,7 @@ The extension is built from the site's files and is not edited by hand:
 
     cd rb-vscode
     npm install              # the packaging and test tools
-    node build.mjs           # media/ and node/ from rb.html and resources/
+    node build.mjs           # media/ and node/ from rb.html, rb/ and resources/
     npx vsce package         # hdf5-browser-<version>.vsix
 
 Install the `.vsix` with *Extensions: Install from VSIX…*. `build.mjs` checks

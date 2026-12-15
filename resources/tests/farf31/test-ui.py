@@ -138,7 +138,7 @@ async def settle(page, expr, want, tries=120, pause=0.25):
 DONE = "(() => { const s = F31Page.getState(); return !s.running && !!s.result && !s.result.stale; })()"
 STATUS = "document.getElementById('f31Status').textContent"
 
-# Downloads: keep the blob and its name instead of saving (see ../rb/README.md).
+# Downloads: keep the blob and its name instead of saving (see ../../../rb/tests/README.md).
 CAPTURE = """(() => {
   window.__dl = [];
   const make = URL.createObjectURL, click = HTMLAnchorElement.prototype.click;

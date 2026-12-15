@@ -28,7 +28,7 @@ engine's status; Edit > Undo and Redo of report changes and Close Report,
 with real keys, across tables and reports, and Graph Maker's own first.
 
 Start a server on the repository root and headless Chrome (the recipe is in
-../rb/README.md) on SMUI_HTTP_PORT and SMUI_CDP_PORT (defaults 8791, 9291),
+../../../rb/tests/README.md) on SMUI_HTTP_PORT and SMUI_CDP_PORT (defaults 8791, 9291),
 then
 
     python3 resources/tests/smui/test-ui-core.py

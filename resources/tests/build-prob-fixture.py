@@ -69,10 +69,10 @@ BUILD = """(async () => {
 async def main():
     ver = json.load(urllib.request.urlopen('http://127.0.0.1:9222/json/version'))
     async with websockets.connect(ver['webSocketDebuggerUrl'], max_size=200 * 1024 * 1024) as bws:
-        # rb.html's CDP helper, resources/tests/rb/driver.py, as its own tests
+        # rb.html's CDP helper, rb/tests/driver.py, as its own tests
         # use it. It was imported as `rb_drive`, a module this repository never
         # had, so the script could not run as it stood.
-        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rb'))
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'rb', 'tests'))
         from driver import open_page
         tid, page = await open_page(bws)
         out = await page.ev(BUILD, timeout=120)

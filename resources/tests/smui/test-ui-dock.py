@@ -16,7 +16,7 @@ go over a text field does not type its name there; at phone width the
 groups stack, no new ones are made, and a tab moves by touch.
 
 Start a server on the repository root and headless Chrome (the recipe is in
-../rb/README.md) on SMUI_HTTP_PORT and SMUI_CDP_PORT (defaults 8791, 9291),
+../../../rb/tests/README.md) on SMUI_HTTP_PORT and SMUI_CDP_PORT (defaults 8791, 9291),
 then
 
     python3 resources/tests/smui/test-ui-dock.py

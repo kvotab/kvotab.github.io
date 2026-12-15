@@ -20,7 +20,7 @@ Shift+Tab, Enter after a colon, Backspace in an indent, Ctrl+/), closing a
 notebook with changes, the dark theme and phone width.
 
 Start a server on the repository root and headless Chrome (the recipe is in
-../rb/README.md) on SMUI_HTTP_PORT and SMUI_CDP_PORT (defaults 8791, 9291),
+../../../rb/tests/README.md) on SMUI_HTTP_PORT and SMUI_CDP_PORT (defaults 8791, 9291),
 then
 
     python3 resources/tests/smui/test-ui-notebook.py

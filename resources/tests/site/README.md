@@ -1462,7 +1462,7 @@ two exports write formats, so they are where it showed. In the chart export's
 Data sheet the column names came out in the group row's style and the values
 in General, in the unit row's small italics. The dataset export asks for
 `vcenter`, so its file was one Excel had to repair, and its header row was
-plain. `resources/tests/rb/test-excel.py` checks the chart export's Data sheet
+plain. `rb/tests/test-excel.py` checks the chart export's Data sheet
 styles now.
 
 ## test-chrome-summary-controls.py

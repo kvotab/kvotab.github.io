@@ -63,7 +63,7 @@ the visitor's browser from their publishers and are not redistributed here.
   `rb.html` reads a large local file the way H5Web's h5wasm provider does,
   through WORKERFS in a worker, and loads HDF5 compression plugins by filter
   id as it does; `smui.html` opens its HDF5 files the same way.
-  `resources/js/rb-lazy.js`, `rb-lazy-worker.js` and `smui-hdf5-worker.js` are
+  `rb/js/rb-lazy.js`, `rb-lazy-worker.js` and `smui-hdf5-worker.js` are
   written independently; no code is copied from them.
 - **Published numerical methods** behind `distributions.html`
   (`resources/js/distributions/`): the normal quantile uses the coefficients

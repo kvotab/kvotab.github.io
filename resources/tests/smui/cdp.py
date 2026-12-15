@@ -9,7 +9,7 @@
 page.errors collects uncaught exceptions, page.console console errors and
 warnings. The ports come from SMUI_HTTP_PORT and SMUI_CDP_PORT (defaults
 8791 and 9291); start the server on the repository root and headless Chrome
-as ../rb/README.md shows, on those ports.
+as ../../../rb/tests/README.md shows, on those ports.
 """
 import asyncio
 import base64

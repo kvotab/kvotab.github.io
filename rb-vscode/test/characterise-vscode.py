@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The site's characterisation walk (resources/tests/rb/characterise.py),
+"""The site's characterisation walk (rb/tests/characterise.py),
 inside the Data Browser in VS Code.
 
 The same seventeen steps, evaluated in the webview's page instead of a tab,
@@ -7,9 +7,9 @@ with the two fixtures opened as a reader opens them in VS Code: together,
 from the extension, read whole or lazily as the setting says. The fingerprint
 it writes compares with the site's `--open` ones:
 
-    python3 resources/tests/rb/characterise.py site-never --open never
+    python3 rb/tests/characterise.py site-never --open never
     python3 rb-vscode/test/characterise-vscode.py vscode-never --open never
-    python3 resources/tests/rb/compare.py site-never.json vscode-never.json
+    python3 rb/tests/compare.py site-never.json vscode-never.json
 
 and the same with `always`. What may differ, and why, is listed in
 test/README.md; anything else is the extension showing something the site
@@ -21,7 +21,7 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, '..', '..', 'resources', 'tests', 'rb'))
+sys.path.insert(0, os.path.join(HERE, '..', '..', 'rb', 'tests'))
 sys.path.insert(0, HERE)
 
 import characterise  # noqa: E402  (its STEPS and OPENED)

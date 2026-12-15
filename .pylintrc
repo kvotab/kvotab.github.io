@@ -6,11 +6,11 @@
 [MAIN]
 
 # facsimile.html's page test and the probabilistic fixture builder drive the
-# page through rb.html's CDP helper, resources/tests/rb/driver.py, which they
+# page through rb.html's CDP helper, rb/tests/driver.py, which they
 # put on sys.path when they run. Appended, so that a test with a driver.py of
 # its own beside it (resources/tests/site/) still has that one, and only once:
 # the VSCode extension runs Pylint again and again in one process.
-init-hook=import sys; 'resources/tests/rb' in sys.path or sys.path.append('resources/tests/rb')
+init-hook=import sys; 'rb/tests' in sys.path or sys.path.append('rb/tests')
 
 [TYPECHECK]
 

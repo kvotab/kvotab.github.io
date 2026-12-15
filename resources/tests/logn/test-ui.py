@@ -19,7 +19,7 @@ value is left as given; hiding a distribution shows in the comparison at once;
 and the CSV is what it should be, its file let go only after a moment.
 
 Start a server on the repository root and headless Chrome (the recipe is in
-../rb/README.md), by default on ports 8813 and 9313 (LOGN_HTTP_PORT and
+../../../rb/tests/README.md), by default on ports 8813 and 9313 (LOGN_HTTP_PORT and
 LOGN_CDP_PORT for others), then
 
     python3 resources/tests/logn/test-ui.py

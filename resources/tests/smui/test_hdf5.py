@@ -591,13 +591,13 @@ def matlab():
 
 
 # ---- MATLAB MAT-files, read whole as the page reads them ------------------------
-RB_FIXTURES = os.path.join(REPO, 'resources', 'tests', 'rb', 'fixtures')
+RB_FIXTURES = os.path.join(REPO, 'rb', 'tests', 'fixtures')
 
 
 def mat_files():
     """Every version, read by the Data Browser's reader and written as HDF5 by
     smui-mat.js. The Data Browser's fixtures were written by MATLAB R2023a
-    (resources/tests/rb/mat_fixtures.m): the values checked are that
+    (rb/tests/mat_fixtures.m): the values checked are that
     script's. SciPy's files are checked against SciPy's loadmat."""
     v7 = read(os.path.join(RB_FIXTURES, 'matlab-v7.mat'), {'picked': 'all'})
     v73 = read(os.path.join(RB_FIXTURES, 'matlab-v73.mat'), {'picked': 'all'})
@@ -798,7 +798,7 @@ def results_like():
     t = out['tables'][0]
     check('result file: columns named by the times', [c['name'] for c in t['columns']][:3], ['C-14 t=0', 'C-14 t=1', 'C-14 t=2'])
     check('result file: the index lists are not ticked', '/IndexLists/Radionuclides' in out['defaults']['picked'], False)
-    # the Data Browser's own test files (resources/tests/rb/fixtures, ours)
+    # the Data Browser's own test files (rb/tests/fixtures, ours)
     a = os.path.join(REPO, 'resources', 'tests', 'rb', 'fixtures', 'sample-a.h5')
     shutil.copyfile(a, os.path.join(TMP, 'sample-a.h5'))
     out = read('sample-a.h5')

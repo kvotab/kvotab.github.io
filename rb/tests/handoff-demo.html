@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>HDF5 handoff — producer demo</title>
+<!--
+  h5wasm, the same build and integrity hash rb.html uses. A page that produces
+  HDF5 data is what this demo stands for, so it makes a real file here rather
+  than fetching a prepared one -- which it used to do, and which tied the demo
+  and its test to a sample file being committed. The samples were taken out of
+  the repository on purpose, and this now needs nothing from it.
+-->
+<script defer src="https://cdn.jsdelivr.net/npm/h5wasm@0.10.3/dist/iife/h5wasm.js" integrity="sha384-aTwh/FuQtcJd8ZKNGmoaUAXO8xDHXruMNlIXSL5FcavrkZ17sYyYy+oosr/yDsnf" crossorigin="anonymous"></script>
+<style>
+  body { font: 14px/1.5 system-ui, sans-serif; margin: 0; padding: 2rem; max-width: 60rem; }
+  h1 { font-size: 1.3rem; }
+  button { font: inherit; padding: .5rem .9rem; margin: 0 .4rem .6rem 0; cursor: pointer; }
+  #status { padding: .6rem .8rem; background: #f2f2f2; border-left: 3px solid #999; white-space: pre-wrap; }
+  iframe { width: 100%; height: 34rem; border: 1px solid #ccc; margin-top: 1rem; }
+  code { background: #f2f2f2; padding: 0 .2em; }
+</style>
+</head>
+<body>
+
+<h1>Handing an in-memory HDF5 file to the browser page</h1>
+
+<p>
+  This page stands in for a page that <em>produces</em> HDF5 data. It builds a
+  small file with h5wasm in an <code>ArrayBuffer</code> and hands the bytes to
+  <code>rb.html</code>, without either page ever writing a file to disk.
+</p>
+
+<p>
+  <button id="btnPost">Open in a new tab (postMessage)</button>
+  <button id="btnBlob">Open in a new tab (blob URL)</button>
+  <button id="btnFrame">Open in an iframe below (postMessage)</button>
+</p>
+
+<div id="status">Ready.</div>
+<div id="frameHost"></div>
+
+<script>
+/*
+  Where rb.html lives, relative to this page, and the origin the handoff is
+  expected to come from. Both pages are same-origin here; for a cross-origin
+  producer, RB_HANDOFF_ALLOWED_ORIGINS in rb-handoff.js must list this origin.
+*/
+const RB_URL = '../../rb.html';
+const RB_ORIGIN = location.origin;
+
+const statusEl = document.getElementById('status');
+function say(msg) {
+  statusEl.textContent = msg;
+  console.log('[producer]', msg);
+}
+
+/**
+ * Fetch the sample file. Stands in for generating HDF5 bytes in the page.
+ *
+ * Reports progress to the waiting rb.html window if one is given, which is the
+ * point of the exercise: building the data is the slow part, and it happens
+ * here, before anything can be sent.
+ *
+ * @param {Window} [target] - The rb.html window to report progress to
+ * @returns {Promise<ArrayBuffer>}
+ */
+async function buildHdf5Bytes(target) {
+  const tell = (text, loaded, total) => {
+    if (!target) return;
+    try { target.postMessage({ kvot: 'rb-progress', text, loaded, total }, RB_ORIGIN); }
+    catch (_) { /* the window may have been closed */ }
+  };
+
+  tell('Preparing the model output', 0, 100);
+  if (!window.h5wasm) throw new Error('h5wasm did not load');
+  if (window.h5wasm.ready instanceof Promise) await window.h5wasm.ready;
+
+  /*
+    A real producer would be computing here. The datasets are written one at a
+    time with a pause between, so that the progress reporting this demo is
+    partly about has something to report.
+  */
+  const path = `demo-${Date.now()}.h5`;
+  const f = new window.h5wasm.File(path, 'w');
+  try {
+    const n = 200;
+    const t = Float64Array.from({ length: n }, (_, i) => i * 0.5);
+    f.create_attribute('title', 'Produced in memory by handoff-demo.html');
+    const series = [
+      ['time', t],
+      ['concentration', Float64Array.from(t, (x) => Math.exp(-x / 40))],
+      ['flux', Float64Array.from(t, (x) => Math.sin(x / 8) / (1 + x / 30))],
+      ['inventory', Float64Array.from(t, (x) => 1 - Math.exp(-x / 25))],
+    ];
+    const results = f.create_group('results');
+    for (let i = 0; i < series.length; i++) {
+      const [name, data] = series[i];
+      results.create_dataset({ name, data, shape: [n], dtype: '<f8' });
+      await new Promise((r) => setTimeout(r, 400));
+      tell(`Writing ${name}`, ((i + 1) / series.length) * 100, 100);
+    }
+  } finally {
+    f.close();
+  }
+  // Read the bytes back out of the virtual filesystem and drop the file.
+  const bytes = window.h5wasm.FS.readFile(path);
+  try { window.h5wasm.FS.unlink(path); } catch (_) { /* already gone */ }
+  // A copy that owns its memory: the FS view is onto the wasm heap, which is
+  // not something to hand across to another page and then transfer.
+  return bytes.slice().buffer;
+}
+
+/**
+ * Hand a buffer to an rb.html window once it says it is ready.
+ * The handshake matters: the target is not listening when it is first opened.
+ *
+ * @param {Window} target - The rb.html window or iframe contentWindow
+ * @param {string} name - Display name for the file
+ * @param {ArrayBuffer} buffer - Transferred, so it is emptied here
+ * @returns {Promise<string[]>} Names rb.html reports having opened
+ */
+function handOver(target, buildBuffer, name) {
+  return new Promise((resolve, reject) => {
+    let ready = false;
+    let sent = false;
+    let buffer = null;
+
+    const timer = setTimeout(() => {
+      window.removeEventListener('message', onMessage);
+      reject(new Error('rb.html never answered'));
+    }, 60000);
+
+    /*
+      Sent only when both halves are in place: the tab has announced itself and
+      the bytes exist. Either can happen first, and 'rb-ready' repeats, so the
+      guard also stops a second send of an already-transferred buffer.
+    */
+    function sendIfPossible() {
+      if (sent || !ready || !buffer) return;
+      sent = true;
+      say('Transferring ' + (buffer.byteLength / 1048576).toFixed(1) + ' MB…');
+      target.postMessage({ kvot: 'rb-open', name, buffer }, RB_ORIGIN, [buffer]);
+    }
+
+    function onMessage(e) {
+      if (e.origin !== RB_ORIGIN || !e.data || typeof e.data !== 'object') return;
+
+      if (e.data.kvot === 'rb-ready') {
+        ready = true;
+        sendIfPossible();
+        return;
+      }
+      if (e.data.kvot === 'rb-opened') {
+        clearTimeout(timer);
+        window.removeEventListener('message', onMessage);
+        resolve(e.data.names || []);
+      }
+      if (e.data.kvot === 'rb-error') {
+        clearTimeout(timer);
+        window.removeEventListener('message', onMessage);
+        reject(new Error(e.data.message || 'handoff refused'));
+      }
+    }
+
+    /*
+      Listening starts before the data is built. A producer that builds first
+      and listens afterwards misses the announcement it was waiting for, and
+      the slower the build the more reliably it misses it.
+    */
+    window.addEventListener('message', onMessage);
+
+    buildBuffer().then(buf => {
+      buffer = buf;
+      sendIfPossible();
+    }).catch(err => {
+      clearTimeout(timer);
+      window.removeEventListener('message', onMessage);
+      reject(err);
+    });
+  });
+}
+
+/** Open rb.html in a new tab and push the bytes into it. */
+async function sendToNewTab() {
+  /*
+    window.open runs before the await so it stays inside the click gesture;
+    a popup opened after an await is blocked.
+  */
+  const target = window.open(
+    RB_URL + '#handoff=' + encodeURIComponent(location.origin), '_blank');
+  if (!target) { say('Popup blocked — allow popups for this origin.'); return; }
+
+  try {
+    const names = await handOver(target, () => buildHdf5Bytes(target), 'produced-in-memory.h5');
+    say('Opened in the new tab: ' + names.join(', '));
+  } catch (err) {
+    say('Failed: ' + err.message);
+  }
+}
+
+/** Open rb.html in a new tab pointed at a blob: URL of the same bytes. */
+async function sendViaBlobUrl() {
+  const target = window.open('', '_blank');
+  if (!target) { say('Popup blocked — allow popups for this origin.'); return; }
+
+  try {
+    const buffer = await buildHdf5Bytes();
+    const blobUrl = URL.createObjectURL(new Blob([buffer], { type: 'application/x-hdf5' }));
+    target.location = RB_URL + '?url=' + encodeURIComponent(blobUrl);
+    say('Sent as a blob: URL. This tab must stay open — the URL dies with it.');
+    /*
+      Revoked late: rb.html fetches it on load, and revoking before that fetch
+      completes makes the URL unresolvable.
+    */
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 120000);
+  } catch (err) {
+    say('Failed: ' + err.message);
+  }
+}
+
+/**
+ * Same handshake, into an iframe instead of a tab — no popup involved.
+ * Exposed for the automated test as well as the button.
+ *
+ * @returns {Promise<string[]>} Names rb.html reports having opened
+ */
+async function sendToIframe() {
+  const host = document.getElementById('frameHost');
+  host.innerHTML = '';
+  const frame = document.createElement('iframe');
+  frame.src = RB_URL + '#handoff=' + encodeURIComponent(location.origin);
+  host.appendChild(frame);
+
+  const names = await handOver(frame.contentWindow,
+                               () => buildHdf5Bytes(frame.contentWindow),
+                               'produced-in-memory.h5');
+  say('Opened in the iframe: ' + names.join(', '));
+  return names;
+}
+window.sendToIframe = sendToIframe;
+
+document.getElementById('btnPost').addEventListener('click', sendToNewTab);
+document.getElementById('btnBlob').addEventListener('click', sendViaBlobUrl);
+document.getElementById('btnFrame').addEventListener('click', () => {
+  sendToIframe().catch(err => say('Failed: ' + err.message));
+});
+</script>
+</body>
+</html>

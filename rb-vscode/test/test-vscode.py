@@ -47,9 +47,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from vscode_driver import VSCode  # noqa: E402
 
-FIXTURES = os.path.join(HERE, '..', '..', 'resources', 'tests', 'rb', 'fixtures')
-# The site's writers of Ecolego assessments (resources/tests/rb/eas_fixtures.py).
-sys.path.insert(0, os.path.join(HERE, '..', '..', 'resources', 'tests', 'rb'))
+FIXTURES = os.path.join(HERE, '..', '..', 'rb', 'tests', 'fixtures')
+# The site's writers of Ecolego assessments (rb/tests/eas_fixtures.py).
+sys.path.insert(0, os.path.join(HERE, '..', '..', 'rb', 'tests'))
 from eas_fixtures import TIMES, expected, old_e5, runs_e6  # noqa: E402
 GROUP = '/biosphere/vault_A/mire/total'
 

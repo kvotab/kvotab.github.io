@@ -2,7 +2,7 @@
 
 Two of them. `test-model.js` is the arithmetic and the file readers and needs
 only Node; `test-ui.py` is the page and needs the server and browser of
-`../rb/README.md` (other ports with `SF_HTTP_PORT` and `SF_CDP_PORT`).
+`../../../rb/tests/README.md` (other ports with `SF_HTTP_PORT` and `SF_CDP_PORT`).
 
     node resources/tests/simplefunctions/test-model.js [--verbose]
     python3 resources/tests/simplefunctions/test-ui.py

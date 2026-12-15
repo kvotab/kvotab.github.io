@@ -9,7 +9,7 @@ data marks the results stale and a broken reaction is reported, that the
 downloads come out, that a written CSOL MAT file can be read back as a
 reference and compares equal, and that the (i) panel opens and closes.
 
-Start the server and the browser as in ../rb/README.md (other ports with
+Start the server and the browser as in ../../../rb/tests/README.md (other ports with
 SF_HTTP_PORT and SF_CDP_PORT), then
 
     python3 resources/tests/simplefunctions/test-ui.py
@@ -162,7 +162,7 @@ async def main():
         for m in ('Runtime.enable', 'Page.enable', 'Network.enable', 'DOM.enable'):
             await page.call(m, session=page.sid)
         await page.call('Emulation.setDeviceMetricsOverride', {'width': 1500, 'height': 950, 'deviceScaleFactor': 1, 'mobile': False}, session=page.sid)
-        # Network.enable first, or the cache is not disabled (see ../rb/README.md).
+        # Network.enable first, or the cache is not disabled (see ../../../rb/tests/README.md).
         await page.call('Network.setCacheDisabled', {'cacheDisabled': True}, session=page.sid)
         await page.call('Page.addScriptToEvaluateOnNewDocument', {'source': "try{localStorage.removeItem('kvot-sf-v1')}catch(e){}"}, session=page.sid)
         await page.call('Page.navigate', {'url': URL}, session=page.sid)

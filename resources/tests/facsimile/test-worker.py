@@ -19,7 +19,7 @@ solvers exist, because a Worker does not inherit the page's cache-busting and a
 browser holding an older copy of the worker will otherwise offer solvers that
 nothing can run.
 
-Start the server and the browser as in ../rb/README.md (other ports with
+Start the server and the browser as in ../../../rb/tests/README.md (other ports with
 FAC_HTTP_PORT and FAC_CDP_PORT), then
 
     python3 resources/tests/facsimile/test-worker.py

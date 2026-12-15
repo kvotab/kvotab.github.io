@@ -32,7 +32,7 @@ import websockets
 from vscode_driver import VSCode
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FIXTURES = os.path.join(HERE, '..', '..', 'resources', 'tests', 'rb', 'fixtures')
+FIXTURES = os.path.join(HERE, '..', '..', 'rb', 'tests', 'fixtures')
 
 failures = []
 checks = 0

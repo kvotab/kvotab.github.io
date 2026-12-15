@@ -9,7 +9,7 @@ What the tests need, and how they get it:
   * the extension's side: commands and events through test/runner.js, which
     VS Code runs in the extension host (--extensionTestsPath);
   * the page's side: Chrome DevTools Protocol on the webview's frame, with the
-    same `ev(expr)` the site's tests use (resources/tests/rb/driver.py), so
+    same `ev(expr)` the site's tests use (rb/tests/driver.py), so
     their steps run unchanged inside VS Code.
 
 Traps met on the way, all handled here:
@@ -77,7 +77,7 @@ def free_port():
 
 
 class Page:
-    """The rb page inside a webview, as resources/tests/rb/driver.py's Page."""
+    """The rb page inside a webview, as rb/tests/driver.py's Page."""
 
     def __init__(self, ws, target):
         self.ws = ws

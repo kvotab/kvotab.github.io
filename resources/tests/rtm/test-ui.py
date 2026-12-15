@@ -6,7 +6,7 @@ compiles through the worker, that a run reaches the charts, that the two chart
 tabs draw what they claim to, and that a model which does not compile says so
 instead of failing silently.
 
-Start the server and the browser as in ../rb/README.md (on ports 8765 and
+Start the server and the browser as in ../../../rb/tests/README.md (on ports 8765 and
 9222, or on others named by RTM_HTTP_PORT and RTM_CDP_PORT), then
 
     python3 resources/tests/rtm/test-ui.py

@@ -3,7 +3,7 @@
 
    rb.html -- kvotab.se's Data Browser -- as an editor for .h5, .hdf5 and
    .he5 files, and for Ecolego assessments (.eas), whose runs the page opens
-   as files of their own (resources/js/rb-eas.js). The page runs in a webview
+   as files of their own (rb/js/rb-eas.js). The page runs in a webview
    as it runs on the site, from the same scripts, which build.mjs copies in;
    this is everything around it:
 

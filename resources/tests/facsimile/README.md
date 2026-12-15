@@ -195,7 +195,7 @@ because it differenced its Jacobian.
 
 `test-ui.py` drives facsimile.html in headless Chrome over the DevTools
 protocol, reusing the driver the Data Browser tests use. Start the server and
-the browser as in ../rb/README.md, then
+the browser as in ../../../rb/tests/README.md, then
 
     python3 resources/tests/facsimile/test-ui.py
 

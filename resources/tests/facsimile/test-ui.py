@@ -11,7 +11,7 @@ halves matter: a graph div that has been emptied by hand still reports its
 traces in `gd.data`, and draws none of them. Counting only the first half is
 how the bug this test was written for went unnoticed.
 
-Start the server and the browser first (as in ../rb/README.md):
+Start the server and the browser first (as in ../../../rb/tests/README.md):
 
     python3 resources/tests/serve.py 8765
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \\
@@ -41,7 +41,7 @@ from xml.etree import ElementTree as ET
 
 import websockets
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rb'))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'rb', 'tests'))
 from driver import open_page  # noqa: E402
 
 HTTP = int(os.environ.get('FAC_HTTP_PORT', '8765'))

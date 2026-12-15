@@ -90,7 +90,7 @@ action in the markup registered by one file. 14 checks.
 
 ## The page in a browser
 
-Start the server and the browser as in `../rb/README.md`
+Start the server and the browser as in `../../../rb/tests/README.md`
 (`python3 resources/tests/serve.py 8765` in the repository root, and
 Chrome with `--remote-debugging-port=9222`), then
 

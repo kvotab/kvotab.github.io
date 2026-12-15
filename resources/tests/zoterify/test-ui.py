@@ -21,7 +21,7 @@ each (i) opening its own topic, the ×, the same (i) and Escape closing it,
 and no tooltip left on the tool.
 
 Start a server at the repository root and a headless Chrome, as in
-../rb/README.md (ZF_PORT and ZF_CDP choose the ports), then
+../../../rb/tests/README.md (ZF_PORT and ZF_CDP choose the ports), then
 
     python3 resources/tests/zoterify/test-ui.py
 
