@@ -16,7 +16,10 @@ For each list, scripts/tool-repos/<tool>.txt, build.py works out the tool's repo
   * each relative import, export from, import(), require() and importScripts() of a literal path,
     in the scripts it holds, reaches a file it holds where this repository has one;
   * each link in its Markdown files to a file of this repository reaches a file it holds, or goes
-    to this repository on GitHub;
+    to this repository on GitHub, or to the page on kvotab.se;
+  * each link in a page it holds, or in the HTML a script writes, to a page at the top that it
+    does not hold goes to the page on kvotab.se (./index.html finds the one it writes);
+  * it holds no Google API key: the Data Browser's Drive settings are left empty;
   * scripts/tool-repos/README.md has a row for the list.
 
 What a script loads by a name made when it runs is not seen here: that is what serving a built
@@ -40,6 +43,8 @@ ATTR = re.compile(r'''\b(?:src|href)\s*=\s*["']([^"'#?]+)''', re.I)
 IMPORT = re.compile(r'''(?:\bimport\s+(?:[\w*{}\s,$]+?\s+from\s+)?|\bexport\s+[\w*{}\s,$]+?\s+from\s+|'''
                     r'''\bimport\s*\(\s*|\brequire\s*\(\s*|\bimportScripts\s*\(\s*)['"](\.{1,2}/[^'"?#]+)''')
 MD_LINK = re.compile(r'\]\(([^)\s]+)')
+LINK = re.compile(r'''\bhref\s*=\s*\\?["']([^"'\\#?\s]+)''', re.I)   # also in a script's HTML: href=\"...\"
+GOOGLE_KEY = re.compile(rb'AIza[0-9A-Za-z_-]{35}')
 
 checks, failures = 0, []
 
@@ -104,7 +109,20 @@ for list_file in sorted(build.HERE.glob('*.txt')):
             if p and (p in commit.entries or p in commit.dirs) and p not in files \
                     and not any(g.startswith(p + '/') for g in files):
                 missing.append(f'{f} links {ref}')
-    check(f'{name}: its Markdown links reach files it holds or GitHub', not missing, '; '.join(missing[:5]))
+    check(f'{name}: its Markdown links reach files it holds, GitHub or kvotab.se', not missing,
+          '; '.join(missing[:5]))
+
+    missing = []
+    for f in sorted(f for f in files if f.endswith(('.html', '.htm', '.js', '.mjs', '.cjs')) and f not in WRITTEN):
+        here = posixpath.dirname(f) if f.endswith(('.html', '.htm')) else ''   # a script's HTML: its page's
+        for ref in LINK.findall(text(files[f][0])):
+            p = build.resolve(here, ref)
+            if p and '/' not in p and p.endswith('.html') and p in commit.entries and p not in files:
+                missing.append(f'{f} links {ref}')
+    check(f'{name}: it links a page it does not hold on kvotab.se', not missing, '; '.join(missing[:5]))
+
+    keys = sorted(f for f, (data, _) in files.items() if GOOGLE_KEY.search(data))
+    check(f'{name}: it holds no Google API key', not keys, ', '.join(keys[:5]))
 
     check(f'{name}: scripts/tool-repos/README.md has a row for it',
           re.search(r'^\| `' + re.escape(name) + '` \\|', readme, re.M) is not None)

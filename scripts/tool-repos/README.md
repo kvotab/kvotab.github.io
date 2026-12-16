@@ -37,10 +37,18 @@ published, and nothing is changed in them.
   come from the tool's own README), an `index.html` that opens the tool's page
   (the kvot mark's link home, `./index.html`, finds it), and a `.gitignore` of
   the lines of this one that apply to what it holds.
-- **Changed on the way**: `site.js`'s menu sends the pages the repository does
-  not hold to kvotab.se, the section of the tool's README on fetching only
-  this tool says that this repository is that, and a link in a Markdown file
-  to a file it does not hold goes to this repository on GitHub.
+- **Changed on the way**: a link to a page at the top that the repository
+  does not hold goes to the page on kvotab.se: in `site.js`'s menu, in a page
+  (`href="./facsimile.html"`), in the HTML a script writes
+  (`'<a href="privacy.html#google-drive">'`) and in a Markdown file. A page
+  that a script opens to hand it data, as the Data Browser opens `smui.html`,
+  is not a link: it has to be on the same server, and stays as it is. The
+  section of the tool's README on fetching only this tool says that this
+  repository is that, and a link in a Markdown file to any other file it does
+  not hold goes to this repository on GitHub. The Data Browser's Google Drive
+  settings (`rb/js/rb-drive-config.js`) are left empty, so that its button is
+  not shown: Google lets it sign in from kvotab.se alone, and the site's API
+  key, public there by design, does nothing anywhere else.
 
 Never `CNAME`, `robots.txt`, `sitemap.xml`, `404.html` or the site's own
 `index.html` and `README.md`: they are the site's.

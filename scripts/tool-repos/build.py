@@ -25,9 +25,13 @@ published; in short:
     as they are here, and a README, an index.html that opens the tool's page,
     and a .gitignore, written for the tool's repository.
   * Changed on the way: site.js's menu sends the pages it does not hold to
-    kvotab.se, the tool README's section on fetching only this tool says that
-    this repository is that, and a link in a Markdown file to a file it does
-    not hold goes to this repository on GitHub.
+    kvotab.se, and so does every other link to a page at the top that it does
+    not hold, in a page, in the HTML a script writes (href="privacy.html") or
+    in a Markdown file; the tool README's section on fetching only this tool
+    says that this repository is that, and a link in a Markdown file to any
+    other file it does not hold goes to this repository on GitHub. The Data
+    Browser's Google Drive settings are left empty, so that its button is not
+    shown: Google lets it sign in from kvotab.se alone.
 
 Everything comes from a commit of this repository, never from the working
 tree: origin/main by default, which is on GitHub already. A commit that is not
@@ -73,6 +77,11 @@ PIECES = re.compile(r'''(?:(["'])[\w.@-]+\1\s*,\s*)+(["'])[\w.@-]+\2''')
 PIECE = re.compile(r'''["']([\w.@-]+)["']''')
 TEMPLATE = re.compile(r'`([^`$\s]+?)\$\{')   # `./smui/js/smui-hdf5-worker.js?v=${v}`, `smui-mat.js${v}`
 LICENCE = re.compile(r'licen[cs]e|notice|copying', re.I)
+# A link to a page at the top, in a page or in the HTML a script writes:
+# href="privacy.html#google-drive", href="./facsimile.html". Not a test's a[href^="privacy.html"],
+# nor a page a script opens and talks to.
+PAGE_HREF = re.compile(rb'''(\bhref\s*=\s*\\?["'])((?:\.{1,2}/)*[\w.-]+\.html)(?=[#?"'\\])''', re.I)
+LINKING = ('.html', '.htm', '.js', '.mjs', '.cjs')
 
 
 def fail(message):
@@ -220,8 +229,9 @@ class Build:
         self.why = {}               # path -> what brought it
         self.links = {}             # page at the top that is not held -> who links to it
         self.folders = {}           # folder named, not held whole -> who names it
+        self.sent, self.md_links = [], []   # (file, link) files() sent to kvotab.se, and to GitHub
         files = commit.entries
-        pages = {f for f in files if '/' not in f and f.endswith('.html')}
+        pages = self.top_pages = {f for f in files if '/' not in f and f.endswith('.html')}
         left = set()
         for p in manifest.leave_out:
             if p.endswith('/'):
@@ -255,7 +265,8 @@ class Build:
             else:
                 fail(f'{manifest.tool}.txt: {root} is not in {commit.sha[:8]}')
         own = manifest.tool + '/'
-        page_folders = sorted({posixpath.dirname(f) for f in self.why if f.endswith('.html')} - {''})
+        page_folders = self.page_folders = sorted({posixpath.dirname(f) for f in self.why
+                                                   if f.endswith('.html')} - {''})
         while todo:
             f = todo.pop()
             if not f.endswith(SCAN) or len(commit.read(f)) > SCAN_LIMIT:
@@ -323,17 +334,21 @@ class Build:
     def files(self):
         """path -> (bytes, executable) for every file of the tool's repository."""
         out = {}
+        self.sent, self.md_links = [], []     # (file, link) sent to kvotab.se, and to GitHub
         for f in sorted(self.why):
             data = self.c.read(f)
             if f == 'resources/js/site.js':
                 data = self.site_js(data.decode('utf-8')).encode('utf-8')
             elif f == f'{self.m.tool}/README.md':
                 data = self.only_this_tool(data.decode('utf-8')).encode('utf-8')
+            elif f == 'rb/js/rb-drive-config.js':
+                data = self.drive_config(data.decode('utf-8')).encode('utf-8')
+            if f.endswith(LINKING):
+                data = self.page_links(f, data)
             out[f] = (data, self.c.entries[f][0] == '100755')
         out['README.md'] = (self.top_readme().encode('utf-8'), False)
         out['index.html'] = (self.index_html().encode('utf-8'), False)
         out['.gitignore'] = (self.gitignore().encode('utf-8'), False)
-        self.md_links = []
         for f in [f for f in out if f.endswith('.md')]:
             text = out[f][0].decode('utf-8')
             new = self.markdown_links(f, text, out)
@@ -356,6 +371,36 @@ class Build:
             fail('site.js: its menu is not written as build.py expects (href: \'./page.html\' and the home '
                  'link): look at site_js() in build.py')
         return text.replace(home, f'<a class="nav-home" href="{SITE}/">')
+
+    def page_links(self, path, data):
+        """A link to a page at the top that this repository does not hold, in a page or in the
+        HTML a script writes, to the page on kvotab.se: href="privacy.html#google-drive" and the
+        like. A page's link is read from its folder, the HTML a script writes from the top, where
+        the pages are. Not index.html, which this repository has, written for it; and not a page a
+        script opens to hand it data (rb.html's 'smui.html'), which must be on the same server as
+        the script."""
+        here = posixpath.dirname(path) if path.endswith(('.html', '.htm')) else ''
+
+        def fix(m):
+            link = m.group(2).decode('ascii')
+            p = resolve(here, link)
+            if p not in self.top_pages or p in self.pages or p == 'index.html':
+                return m.group(0)
+            self.sent.append((path, link))
+            return m.group(1) + f'{SITE}/{p}'.encode('ascii')
+        return PAGE_HREF.sub(fix, data)
+
+    def drive_config(self, text):
+        """The Data Browser's Google Drive settings, empty. Google lets the button sign in only
+        from kvotab.se, the one origin the site's Cloud project names, so anywhere else it would
+        lead to Google's error page; empty, the button is not shown and nothing of Google's is
+        loaded, as the file says. And the site's API key, which is public on kvotab.se by design,
+        is not spread to repositories where it does nothing."""
+        new, n = re.subn(r"^(  (?:clientId|apiKey|appId): )'[^']*'", r"\1''", text, flags=re.M)
+        if n != 3:
+            fail('rb/js/rb-drive-config.js: its three settings are not written as build.py expects '
+                 "(  clientId: '...', and apiKey and appId): look at drive_config() in build.py")
+        return new
 
     def only_this_tool(self, text):
         """The README's section on fetching only this tool, which here is the whole repository."""
@@ -381,9 +426,9 @@ class Build:
                                  break_on_hyphens=False)
         holds = (f'This repository holds {title} on its own: the page `{page}` and its folder `{tool}/`, '
                  f'with the files of the site that they use, at the same paths as in '
-                 f'[{UPSTREAM}]({UPSTREAM_URL}), the site\'s own repository. {note} It is made from there '
-                 f'by a script, so changes and issues go there; each commit here names the commit it was '
-                 f'made from.')
+                 f'[{UPSTREAM}]({UPSTREAM_URL}), the site\'s own repository. It is made from there by a '
+                 f'script, so changes and issues go there; each commit here names the commit it was made '
+                 f'from. {note}')
         more = (f'and open <{self.m.keys["open"]}>. [{tool}/README.md]({tool}/README.md) says more: what is '
                 f'in the folder, and how to run the tests.')
         licence = ("Kvot AB's code is under the MIT licence ([LICENSE](LICENSE)); the libraries, fonts and "
@@ -440,7 +485,8 @@ class Build:
         return '\n'.join(out) + '\n'
 
     def markdown_links(self, path, text, held):
-        """Links to files of the repository that this one does not hold go to it on GitHub."""
+        """Links to files of the repository that this one does not hold go to it on GitHub, and to a
+        page at the top, to the page on kvotab.se."""
         here = posixpath.dirname(path)
         lines, fence = text.split('\n'), False
 
@@ -451,13 +497,17 @@ class Build:
             p = resolve(here, t)
             if p is None or p in held or any(f.startswith(p + '/') for f in held):
                 return target
-            if p in self.c.entries:
+            if p in self.top_pages:
+                url = f'{SITE}/{p}'
+                self.sent.append((path, target))
+            elif p in self.c.entries:
                 url = f'{UPSTREAM_URL}/blob/main/{p}'
+                self.md_links.append((path, target))
             elif p in self.c.dirs:
                 url = f'{UPSTREAM_URL}/tree/main/{p}'
+                self.md_links.append((path, target))
             else:
                 return target
-            self.md_links.append((path, target))
             return url + ('#' + frag if frag else '')
 
         for i, line in enumerate(lines):
@@ -492,12 +542,23 @@ def listing(build):
     for f in sorted(build.why):
         if not f.startswith(own):
             print(f'    {f}   <- {build.why[f]}')
-    # the menu's links go to kvotab.se, and ./index.html finds the index.html written here
-    links = {p: who - {'resources/js/site.js'} for p, who in build.links.items() if p != 'index.html'}
-    links = {p: who for p, who in links.items() if who}
-    if links:
-        print('  pages at the top it links to and does not hold (but from the menu, which sends them to kvotab.se):')
-        for p, who in sorted(links.items()):
+    if build.sent:
+        print(f'  links to pages at the top it does not hold, sent to kvotab.se: {len(build.sent)} '
+              '(and the menu\'s)')
+        for f, t in build.sent:
+            print(f'    {f}: {t}')
+    # what names such a page still, once its links are on kvotab.se: a page a script opens, say, or
+    # what a test expects (./index.html finds the index.html written here, and site.js names pages
+    # in its comments, besides its menu's links)
+    names = {}
+    for p, who in build.links.items():
+        for f in who - {'resources/js/site.js'} if p != 'index.html' else ():
+            text = files[f][0].decode('utf-8', errors='replace')
+            if any(q == p for q, _, _ in named_paths(f, code_of(f, text), build.page_folders)):
+                names.setdefault(p, set()).add(f)
+    if names:
+        print('  pages at the top it does not hold that its files name, not as a link:')
+        for p, who in sorted(names.items()):
             print(f'    {p}   <- {", ".join(sorted(who)[:4])}{" ..." if len(who) > 4 else ""}')
     if build.folders:
         print('  folders its files name, not held whole (a file read by a name made when it runs is not seen):')
