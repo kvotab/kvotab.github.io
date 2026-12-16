@@ -5853,7 +5853,8 @@ Jobs that cannot reach each other can as well be solved together as apart,
 and a build is what a part costs whatever its size -- a part of 1,032 of the
 largest assessment's 55,728 states generated 7.6 million characters of code
 against the whole model's 7.7 million -- so a worker that built each of its
-jobs in turn spent most of its time building: 32 builds for 9 workers there.
+jobs in turn spent most of its time building: 32 builds for 9 workers there
+(no longer so: see *Parts solved apart* below).
 Each share goes to a worker as the model's text and a list of materials; the
 worker switches the others off (`partModel`), builds, solves on the output
 grid, and sends its states back named (`stateKeys`: block, index, and for a far
@@ -5883,6 +5884,58 @@ gives the same answers more slowly. The
 assessment's builds, whole and in its 32 parts, gave the same generated code,
 parameter vector, start state and layout as before. A part took 0.67 s to
 build where it took 2.7, and the whole model 2.2 s where it took 4.3.
+
+**Parts solved apart, once a whole solve is timed.** A bin takes at least the
+steps its stiffest part needs, and often more, and every part in it takes all
+of them. While a part's build cost what the whole model's did that was the
+price of building once; filed entries brought a part's build to under a
+second. So once a whole solve of a model has been timed here, an **auto**
+split solves each part apart (`apart`, `planSplit` in `src/sim/split.js`): the
+workers take the parts one after another, the largest first, as soon as each
+is free (`solveInTurn` in `src/worker/sim-worker.js`), up to `PARTS_A_WORKER`
+(16) a worker, past which the parts are packed by their states as before. Not
+before a whole solve is timed, since the whole is estimated from the split's
+own times until then (`wholeSolveMs`) and parts apart take fewer steps than it
+does; not under **always**, which keeps a share per core; and not for a sample
+solved in parts, whose workers keep their bin built from one realisation to the
+next (`apart: false` in `splitDesignFor`). A realisation replayed is solved
+apart as a run is. The C++ engine decides alike (`plan_split`).
+
+The progress of parts taken in turn has no single clock: a part not yet
+started is at the start, and the slowest part's clock would hold the page's
+bar there until the last part began, so a split solved apart says how far it
+has got by the fraction of the work done, each part weighed by its states, and
+no clock (`postSplitProgress`). The pace a split keeps for a whole solve tried
+beside it (`behindSplit`) is still the slowest part's clock, which is finite
+once every part has started.
+
+Measured in Chrome on the assessment's model of 332,575 states, its 32
+parts on four cores, the page's own worker, the two ways alternated over two
+rounds while other programs kept four to five of the machine's ten cores busy:
+the split took 38.1 and 37.1 s solved apart, where its bins took 58.0 and
+55.3 s, and the run 41.7 and 40.8 s against 61.2 and 58.5. Taking the parts as
+workers come free also balances the work better than packing it by states
+does.
+
+Solved apart, a part's small states are held to the tolerances at the steps
+that part alone needs. On the same assessment, with rtol and abstol both 1e-3,
+every series that rises above 10 agreed with a whole solve within about 1 %,
+as in bins; but a compartment that holds at most 0.23 Bq and empties within a few
+years came out 30 % of that off at one output time, where a bin had it within
+0.03 % of a part solved alone at rtol 1e-6, and a whole solve within 0.08 %. A
+weight of max(|y|, abstol/rtol) = 1 allows it about 1e-3 a step: alone, its part
+took steps of 0.4 to 1.2 years through the emptying, which its exact solution
+finishes in about nine, and the error added up. The C++ engine, which solves a
+timed model's parts apart too, gives the same number to the digit. The Guide
+says what *within the tolerance* means for a split.
+
+`resources/tests/site/test-chrome-kompartment-split-apart.py` runs the page's
+own worker on the biosphere example's four parts on two cores with a record of
+a timed whole solve: the run says it was split apart and lists its parts, its
+progress carries no clock and never falls back, every series is the whole
+solve's within a ten-thousandth of its peak, **always** keeps a share per core,
+and a realisation replayed apart is the realisation solved whole. `test/run.js`
+holds when the planner solves apart and when not.
 
 **Two things the real models taught it.** An equation may pin a material by
 name -- a coefficient read at carbon-14 for every nuclide, `k[C-14]` -- and a

@@ -182,6 +182,13 @@ export const CODE_AREA_CHARS = 6e6;
 export const MOST_PART_WORKERS = 4;
 
 /**
+ * The most parts a worker takes one after another, where a timed model's parts
+ * are solved apart (`planSplit`); past it, the parts are packed by their
+ * states, a share per worker. The C++ engine's `part_bins`, for a thread.
+ */
+export const PARTS_A_WORKER = 16;
+
+/**
  * How many workers a split may start without running the tab, or the machine,
  * out of memory.
  *
@@ -716,11 +723,46 @@ export function packJobs(costs, workers) {
 /**
  * Whether to split this run, and how.
  *
- * The jobs are packed into one bin per worker, and **a bin is built once**:
- * its jobs' materials together are one part of the model, since jobs that
- * cannot reach each other can as well be solved together as apart -- the
- * builds are what a part costs whatever its size, so a worker that built each
- * of its jobs in turn spent most of its time building.
+ * The jobs are packed by their states into one bin per worker, each bin's
+ * materials together one model, built once (`planByStates`). Then, once a
+ * whole solve of the model has been timed here and the split is **auto**'s,
+ * each part is solved apart instead (`apart`): the workers take the parts one
+ * after another, the largest first, `PARTS_A_WORKER` a worker at most. A bin
+ * takes at least the steps its stiffest part needs, and often more, and every
+ * part in it takes them all: on an assessment of 32 parts on four workers the
+ * slowest worker's work fell a fifth, solved apart, though every part is
+ * built on its own. Not before a whole solve is timed: a split's own times are
+ * what the whole is estimated from until then (`wholeSolveMs`), and parts
+ * solved apart take fewer steps than the whole does. Asked for (**always**),
+ * the split keeps its bins. The C++ engine decides alike (`plan_split`).
+ *
+ * Solved apart, a part's small states are held to the tolerances at the steps
+ * that part alone needs: on the same assessment a compartment that holds at
+ * most 0.23 Bq, and empties within a few years, came out 30 % of that off at
+ * one output time, where solved whole or in a bin it is stepped by stiffer
+ * states. See *The parts agree with a whole solve to within the tolerance* in
+ * GUIDE.md.
+ *
+ * Takes what `planByStates` takes, and `apart: false` for a plan whose bins
+ * are kept whatever has been timed: a sample's workers keep their bin built
+ * from one realisation to the next (`runSplitDesign` in
+ * ../worker/sim-worker.js). Returns its plan with `apart` set where the parts
+ * are solved apart.
+ */
+export function planSplit(system, project, opts = {}) {
+	const plan = planByStates(system, project, opts);
+	const parts = plan.jobs?.length ?? 0;
+	const workers = plan.bins?.length ?? 0;
+	if (opts.apart !== false && plan.use && plan.mode === 'auto' && Number.isFinite(opts.known?.solveMs)
+		&& parts > workers && parts <= PARTS_A_WORKER * workers) {
+		plan.apart = true;
+		plan.why = `${plan.why}; each of its ${parts} parts solved apart, ${workers} at a time`;
+	}
+	return plan;
+}
+
+/**
+ * The split by states: whether to, and how many bins.
  *
  * The prediction is the cost model above: each bin costs a part's build and its
  * share of the solve -- the shared work once, and its states' share of the
@@ -751,7 +793,7 @@ export function packJobs(costs, workers) {
  * @returns {{use: boolean, mode: string, why: string, jobs?: Array, owner?: Int32Array,
  *   keys?: string[], bins?: number[][], parts?: number, predicted?: number|null}}
  */
-export function planSplit(system, project, {
+function planByStates(system, project, {
 	mode = 'auto', workers = 1, memoryCap = Infinity, nest = true, scipy = false, buildMs = 0, known = null,
 } = {}) {
 	const m = mode === 'on' || mode === 'off' ? mode : 'auto';

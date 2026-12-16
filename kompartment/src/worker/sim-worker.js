@@ -507,6 +507,79 @@ function runSplitPlan(msg, whole, system, buildMs) {
 }
 
 /**
+ * What a split's workers are given: each part on its own, where the plan
+ * solves the parts apart (`apart`, see `planSplit`), else each worker's bin,
+ * its parts' materials together (`binJobs`); and which job owns each of the
+ * whole model's states.
+ */
+function splitWork(plan) {
+	return plan.apart ? { jobs: plan.jobs, owner: plan.owner } : binJobs(plan);
+}
+
+/**
+ * A split's jobs, solved by as many part workers as the plan has bins, each
+ * taking the next job as soon as it is free, the largest first: one each, for
+ * bins, and one after another, for parts solved apart. `send(job, last)` is
+ * what a job's worker is sent -- `last` for the last job sent -- and `type`
+ * the message (`part-run`, or `part-solve` for a realisation replayed). A
+ * worker is closed as soon as no job is left for it, which gives its memory
+ * back to the page while the others finish (see *MEMORY* in
+ * ../sim/split.js).
+ *
+ * How far along, to `onReport(fraction, at)` at most every 80 ms: the jobs'
+ * fractions, each weighed by its states where the jobs outnumber the workers,
+ * and the slowest job's clock, the run being as far along as its last part;
+ * that is never finite before every job has said where it is.
+ *
+ * Resolves with every job's outcome, by job; rejects with the first job that
+ * fails, or STOPPED.
+ */
+async function solveInTurn(work, workerCount, send, type, onReport) {
+	const outcome = new Array(work.length);
+	const progress = work.map(() => ({ fraction: 0, at: -Infinity }));
+	const weight = work.map((job) => (work.length > workerCount ? job.states : 1));
+	const total = weight.reduce((sum, w) => sum + w, 0) || 1;
+	let lastPost = 0;
+	const report = () => {
+		const now = Date.now();
+		if (now - lastPost < 80) return;
+		lastPost = now;
+		const fraction = progress.reduce((sum, p, j) => sum + weight[j] * p.fraction, 0) / total;
+		onReport(fraction, Math.min(...progress.map((p) => p.at)));
+	};
+	const order = work.map((_, j) => j).sort((a, b) => work[b].states - work[a].states || a - b);
+	let next = 0;
+	const workers = Array.from({ length: Math.min(workerCount, work.length) }, () => partWorker());
+	try {
+		await Promise.all(workers.map(async (worker) => {
+			try {
+				while (next < order.length) {
+					if (cancelled) throw STOPPED;
+					const j = order[next++];
+					outcome[j] = await worker.job(send(work[j], next === order.length),
+						(fraction, at) => { progress[j] = { fraction, at: at ?? progress[j].at }; report(); }, type);
+					progress[j] = { fraction: 1, at: Infinity };
+					report();
+				}
+			} finally {
+				worker.close();
+			}
+		}));
+	} finally {
+		for (const w of workers) w.close();
+	}
+	return outcome;
+}
+
+/** A split's progress, as the page reads it: the clock only where every job has one at once. */
+function postSplitProgress(id, plan, fraction, at) {
+	// Solved apart, the parts start one after another, and the clock of the
+	// slowest would hold the page's bar at the start until the last of them
+	// had: the fraction of the work says how far along instead.
+	self.postMessage({ type: 'progress', id, fraction, ...(Number.isFinite(at) && !plan.apart ? { at } : {}) });
+}
+
+/**
  * A realisation replayed, solved in the model's parts at once as a run of the
  * model is (`runSplit`): each part is sent the model with its materials, as
  * there, and the realisation's inputs by name with the seed and its number
@@ -524,7 +597,7 @@ function runSplitPlan(msg, whole, system, buildMs) {
  */
 async function runReplaySplit(id, real, plan, text) {
 	const { project, system, design, index } = real;
-	const { jobs: work, owner } = binJobs(plan);
+	const { jobs: work, owner } = splitWork(plan);
 	const payload = {
 		inputs: {
 			...inputsOf(system, design), i: index, seed: design.seed ?? 1,
@@ -533,36 +606,10 @@ async function runReplaySplit(id, real, plan, text) {
 		},
 		layers: wholeLayers(system, project),
 	};
-	// How far along: the parts on average, and the slowest part's clock, as
-	// `runSplit` says a run's.
-	const progress = work.map(() => ({ fraction: 0, at: -Infinity }));
-	let lastPost = 0;
-	const report = () => {
-		const now = Date.now();
-		if (now - lastPost < 80) return;
-		lastPost = now;
-		const fraction = progress.reduce((sum, p) => sum + p.fraction, 0) / progress.length;
-		const at = Math.min(...progress.map((p) => p.at));
-		self.postMessage({ type: 'progress', id, fraction, ...(Number.isFinite(at) ? { at } : {}) });
-	};
 	const started = Date.now();
-	const workers = work.map(() => partWorker());
-	let outcome;
-	try {
-		outcome = await Promise.all(work.map(async (job, b) => {
-			if (cancelled) throw STOPPED;
-			try {
-				return await workers[b].job({ ...payload, text, materials: job.materials },
-					(fraction, at) => { progress[b] = { fraction, at: at ?? progress[b].at }; report(); }, 'part-solve');
-			} finally {
-				// Its memory given back to the page while the others finish.
-				workers[b].close();
-				progress[b] = { fraction: 1, at: Infinity };
-			}
-		}));
-	} finally {
-		for (const w of workers) w.close();
-	}
+	// How far along, as `runSplit` says a run's.
+	const outcome = await solveInTurn(work, plan.bins.length, (job) => ({ ...payload, text, materials: job.materials }),
+		'part-solve', (fraction, at) => postSplitProgress(id, plan, fraction, at));
 	const wallMs = Date.now() - started;
 	const { t, rows, stats } = assembleParts({ keys: plan.keys, owner }, outcome);
 	return {
@@ -580,18 +627,15 @@ async function runReplaySplit(id, real, plan, text) {
 /**
  * The whole model, solved in its parts at once, as one run.
  *
- * Each bin of the plan is a worker, given one job: the model with only the
- * bin's materials switched on (`partModel`, `binJobs`) -- built once, however
- * many of the model's independent parts it holds. What comes back is the
- * job's states on the output grid, named, and they are filed into the whole
- * model's vector by name -- the states each bin *owns*, since a state that is
- * not per material is in every build and is taken from one. The result is a
- * `Results` of the whole model's own system, so every series is worked out
- * from it exactly as from a run that was not split.
- *
- * A worker is closed as soon as its bin is in, which gives its memory back to
- * the page while the others finish: every worker of a page shares one budget
- * (see *MEMORY* in ../sim/split.js).
+ * Each job is the model with only its materials switched on (`partModel`):
+ * each worker's bin, built once however many of the model's independent parts
+ * it holds, or, where the plan solves the parts apart, each part, the workers
+ * taking them one after another (`splitWork`, `solveInTurn`). What comes back
+ * is the job's states on the output grid, named, and they are filed into the
+ * whole model's vector by name -- the states each job *owns*, since a state
+ * that is not per material is in every build and is taken from one. The
+ * result is a `Results` of the whole model's own system, so every series is
+ * worked out from it exactly as from a run that was not split.
  *
  * Throws if anything does not add up -- a part that failed, parts reported on
  * different times, a state no part owned -- and the caller solves the whole
@@ -607,47 +651,25 @@ async function runSplit(args) {
 	let modelText = args.text ?? JSON.stringify(whole.toJSON());
 	args.text = null;
 	const n = system.layout.nstate;
-	const { jobs: work, owner } = binJobs(plan);
-	const progress = work.map(() => ({ fraction: 0, at: -Infinity }));
-	let lastPost = 0;
+	const { jobs: work, owner } = splitWork(plan);
 	// The pace the split keeps: how long it has been going each time its
 	// slowest part is somewhere new. A whole solve of the model can be
 	// watched against it (see `behindSplit` in ../sim/split.js).
 	const pace = [];
 	const started = Date.now();
-	const report = () => {
-		const now = Date.now();
-		if (now - lastPost < 80) return;
-		lastPost = now;
-		const fraction = progress.reduce((sum, p) => sum + p.fraction, 0) / progress.length;
-		// The slowest part's clock: the run is as far along as its last part.
-		const at = Math.min(...progress.map((p) => p.at));
-		if (Number.isFinite(at)) pace.push([now - started, at]);
-		self.postMessage({ type: 'progress', id, fraction, ...(Number.isFinite(at) ? { at } : {}) });
-	};
 	// The far-field paths' layers as the whole model lays them out, for every
 	// part to hold: a part alone would size them by its own nuclides.
 	const layers = wholeLayers(system, whole);
-	const outcome = new Array(work.length);
-	const workers = work.map(() => partWorker());
-	try {
-		const going = work.map(async (job, b) => {
-			if (cancelled) throw STOPPED;
-			try {
-				outcome[b] = await workers[b].job({ id, text: modelText, materials: job.materials, layers },
-					(fraction, at) => { progress[b] = { fraction, at: at ?? progress[b].at }; report(); });
-			} finally {
-				workers[b].close();
-			}
-			progress[b] = { fraction: 1, at: Infinity };
-			report();
-		});
-		// Every worker has its copy now; the coordinator's is not needed again.
-		modelText = null;
-		await Promise.all(going);
-	} finally {
-		for (const w of workers) w.close();
-	}
+	const outcome = await solveInTurn(work, plan.bins.length, (job, last) => {
+		const payload = { id, text: modelText, materials: job.materials, layers };
+		// Every job has its copy now; the coordinator's is not needed again.
+		if (last) modelText = null;
+		return payload;
+	}, 'part-run', (fraction, at) => {
+		const now = Date.now();
+		if (Number.isFinite(at)) pace.push([now - started, at]);
+		postSplitProgress(id, plan, fraction, at);
+	});
 	const wallMs = Date.now() - started;
 	pace.push([wallMs, Number(whole.simulation.end_time)]);
 	const { t, rows, stats } = assembleParts({ keys: plan.keys, owner }, outcome);
@@ -664,8 +686,10 @@ async function runSplit(args) {
 		// What one core would have taken for the whole model, worked out from
 		// the bins (`wholeSolveMs`): an estimate, for sizing a pool of
 		// realisations where no whole solve has been timed. Not what the
-		// next run is decided by: see *MEASURED* in ../sim/split.js.
-		wholeMs: wholeSolveMs(jobs, n),
+		// next run is decided by: see *MEASURED* in ../sim/split.js. None
+		// from parts solved apart, which take fewer steps than the whole:
+		// they are solved so only once a whole solve has been timed.
+		wholeMs: plan.apart ? null : wholeSolveMs(jobs, n),
 		pace,
 	};
 }
@@ -1070,7 +1094,9 @@ function splitDesignFor(msg, pool, built = null) {
 	const cores = Math.min(would.bins.length, memoryCap);
 	const timesKey = `${shortName(layoutSignature(system))}.${shortName(solveSettingsKey(project.simulation))}`;
 	const record = readRecord(msg.splitTimes ? msg.splitTimes[timesKey] : splitMemory.get(timesKey));
-	const plan = planSplit(system, project, { ...options, memoryCap, known: knownFrom(record, cores) });
+	// Its bins kept, whatever has been timed: a worker keeps its bin built for
+	// every realisation it solves.
+	const plan = planSplit(system, project, { ...options, memoryCap, known: knownFrom(record, cores), apart: false });
 	if (!plan.use || plan.bins.length <= pool.workers) return none;
 	return { built, split: { plan, text } };
 }
@@ -2745,6 +2771,7 @@ self.onmessage = async (ev) => {
 					used: !!plan.use, mode: plan.mode, why: plan.why, predicted: plan.predicted ?? null,
 					...(plan.use ? {
 						parts: plan.parts, workers: plan.bins.length, jobs: plan.jobs, wallMs: plan.wallMs,
+						...(plan.apart ? { apart: true } : {}),
 					} : {}),
 				},
 			};
@@ -3879,6 +3906,7 @@ self.onmessage = async (ev) => {
 				...(plan.use ? {
 					parts: plan.parts, workers: plan.bins.length, jobs: plan.jobs,
 					wallMs: plan.wallMs, ...(timedWhole ?? {}),
+					...(plan.apart ? { apart: true } : {}),
 				} : {}),
 				...(compared ? { compared } : {}),
 			},

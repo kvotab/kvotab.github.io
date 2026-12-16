@@ -35759,7 +35759,7 @@ test('a replayed realisation solved in its parts is the realisation solved whole
 	assert((worker.match(/= runSplitPlan\(msg, /g) ?? []).length === 2, 'a run and a replay are split by different rules');
 	assert(/const split = await runReplaySplit\(id, r, plan, text\);/.test(worker)
 		&& /plan\.why = `tried, and solved whole instead: \$\{e\.message \?\? e\}`;/.test(worker), 'a replay is not split, or not solved whole when its split fails');
-	assert(/'part-solve'\);/.test(worker.slice(worker.indexOf('async function runReplaySplit'), worker.indexOf('async function runSplit('))),
+	assert(/'part-solve', \(fraction, at\) => postSplitProgress\(id, plan, fraction, at\)\);/.test(worker.slice(worker.indexOf('async function runReplaySplit'), worker.indexOf('async function runSplit('))),
 		'a replay’s parts are not sent its inputs');
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
 	assert(/type: 'replay', id: state\.runId,[^]{0,400}splitTimes: splitTimes\(\),/.test(app), 'a replay goes without the model’s timings');
@@ -46994,6 +46994,18 @@ test('whether to split is a setting, with an automatic choice that says why', as
 	// the prediction, which is only an estimate of it.
 	const paid = plan({ mode: 'auto', known: { solveMs: 900, gain: 2.1 } });
 	assert(paid.use && /measured at 2\.1/.test(paid.why), paid.why);
+	// A part a job, the workers taking them one after another, where there are
+	// more parts than workers and a whole solve has been timed: auto's only,
+	// and not past PARTS_A_WORKER parts a worker, nor for a plan whose bins are
+	// to be kept. On four workers the biosphere's four parts are a bin each.
+	assert(split.PARTS_A_WORKER === 16 && !paid.apart, 'four parts on four workers solved apart');
+	const two = plan({ mode: 'auto', workers: 2, known: { solveMs: 900, gain: 2.1 } });
+	assert(two.use && two.apart === true && two.bins.length === 2
+		&& /; each of its 4 parts solved apart, 2 at a time$/.test(two.why), two.why);
+	assert(!plan({ mode: 'on', workers: 2, known: { solveMs: 900, gain: 2.1 } }).apart, 'always solved apart');
+	assert(!plan({ mode: 'auto', workers: 2, known: { solveMs: 900, gain: 2.1 }, apart: false }).apart, 'bins kept were not kept');
+	const untimed = plan({ mode: 'auto', workers: 2, known: null });
+	assert(!untimed.apart, `solved apart before a whole solve was timed: ${untimed.why}`);
 	// One core of four jobs' work: the longest jobs first onto the least loaded.
 	assert(JSON.stringify(split.packJobs([5, 3, 3, 2, 1], 2)) === JSON.stringify([[0, 3], [1, 2, 4]]),
 		JSON.stringify(split.packJobs([5, 3, 3, 2, 1], 2)));
@@ -47088,14 +47100,17 @@ test('a split starts no more workers than the page’s memory can hold, and buil
 	assert(worst < 2e-4, `two bins differ from the whole by ${worst.toExponential(2)} of a peak`);
 
 	// The worker works the cap out before it starts anything, starts one
-	// worker per bin, gives each its bin as one job and closes it when that is
-	// in, and a part's worker lets go of the text and the code's text.
+	// worker per bin, gives each its bin as one job -- or, a timed model's
+	// parts solved apart, the parts one after another -- and closes it when no
+	// job is left, and a part's worker lets go of the text and the code's text.
 	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
 	assert(/const cap = partWorkerCap\(\{\n\t+modelChars: text\.length,\n\t+codeChars: codeChars\(system\),\n\t+compiledChars: compiledChars\(system\),\n\t+deviceMemory:/.test(worker)
 		&& /if \(cap\.workers < would\.bins\.length\) memoryCap = cap\.workers;/.test(worker)
 		&& /const cores = would\?\.use \? Math\.min\(would\.bins\.length, memoryCap\) : 0;/.test(worker), 'no cap');
-	assert(/const \{ jobs: work, owner \} = binJobs\(plan\);/.test(worker) && /\} finally \{\n\t+workers\[b\]\.close\(\);/.test(worker),
-		'a worker per bin, closed when it is done');
+	assert(/return plan\.apart \? \{ jobs: plan\.jobs, owner: plan\.owner \} : binJobs\(plan\);/.test(worker)
+		&& /const \{ jobs: work, owner \} = splitWork\(plan\);/.test(worker)
+		&& /\} finally \{\n\t+worker\.close\(\);/.test(worker),
+	'a worker per bin, or parts taken in turn, and a worker closed when no job is left');
 	assert(/msg\.text = null;/.test(worker) && /partSystem\.source = null;/.test(worker), 'a part keeps what it has read');
 	// The ceiling holds the cores a split is planned on, before the memory has
 	// its say: a split held to four by it is not one the memory held down.
@@ -47126,9 +47141,10 @@ test('the whole solve estimated from a split’s bins is the smaller of two esti
 	assert(wholeSolveMs(unsaid, 100) === 900 / jobCost(10, 100), String(wholeSolveMs(unsaid, 100)));
 	// The worker keeps it to size a pool of realisations by, where the whole
 	// model has never been timed -- and for nothing else: the next run is
-	// decided by what was timed (the test below).
+	// decided by what was timed (the test below). Not from parts solved apart,
+	// which take fewer steps than the whole, and are only once it is timed.
 	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
-	assert(/wholeMs: wholeSolveMs\(jobs, n\),/.test(worker), 'the worker does not estimate the whole solve');
+	assert(/wholeMs: plan\.apart \? null : wholeSolveMs\(jobs, n\),/.test(worker), 'the worker does not estimate the whole solve');
 	assert(/solveMs: plan\.use \? record\.wholeMs \?\? estimatedWholeMs \?\? null : results\.timing\?\.solveMs \?\? null,/.test(worker),
 		'a pool is not sized by the whole solve');
 });

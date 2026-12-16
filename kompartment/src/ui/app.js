@@ -4976,11 +4976,13 @@ function jacobianDetail(p) {
 function splitDetail(split) {
 	if (!split) return '';
 	if (!split.used) return `Not split: ${split.why}.`;
-	// One line per worker: each solved its share of the parts together, at
-	// its own steps.
+	// One line per job: a worker's share of the parts, solved together at its
+	// own steps, or a part solved apart at its own.
 	const parts = split.parts ?? split.jobs.length;
 	const lines = [`Solved in ${parts} independent parts on ${split.workers} cores, `
-		+ `each core\u2019s share at its own steps: ${split.why}.`];
+		+ (split.apart
+			? `each part at its own steps, the cores taking them one after another: ${split.why}.`
+			: `each core\u2019s share at its own steps: ${split.why}.`)];
 	// Against a whole solve timed in this browser, where there has been one;
 	// an engine's own run says what the engine estimated.
 	if (split.gain && split.wholeMs) {
@@ -4996,7 +4998,7 @@ function splitDetail(split) {
 		lines.push(`${j.materials.slice(0, 6).join(', ')}${j.materials.length > 6 ? `, and ${j.materials.length - 6} more` : ''}`
 			+ ` \u2014 ${j.states.toLocaleString()} states, ${j.nsteps ?? '?'} steps, ${Math.round(j.solveMs ?? 0)} ms`);
 	}
-	if (split.jobs.length > 12) lines.push(`and ${split.jobs.length - 12} more cores`);
+	if (split.jobs.length > 12) lines.push(`and ${split.jobs.length - 12} more ${split.apart ? 'parts' : 'cores'}`);
 	lines.push('', 'The parts agree with a whole solve to within the tolerance, not to the last digit.');
 	return lines.join('\n');
 }

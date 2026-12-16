@@ -2870,12 +2870,14 @@ switched off — which it builds once and solves on the output grid at its own
 steps, and the states are filed back into the whole model by name. So
 everything after the solve is exactly as for a whole run: every series, the
 table, the exports, the dataset. The run takes as long as its slowest share
-and its build; the others run beside it. On the C++ engine, once it has timed a
-run of the model, **auto** gives each part a share of its own instead, the cores
-taking the largest first: parts solved together take the small steps the
-fastest-changing of them needs, so solved apart they take fewer steps in all.
-An assessment's run there takes little more than its largest part alone, on
-four cores as on ten. There, cores with no part left help the parts still
+and its build; the others run beside it. Once a whole solve of the model has
+been timed in this browser — on the C++ engine, once any run of it has —
+**auto** gives each part a share of its own instead, the cores taking them one
+after another, the largest first: parts solved together take the small steps
+the fastest-changing of them needs, so solved apart they take fewer steps in
+all, though each is built on its own. An assessment's run on the C++ engine
+then takes little more than its largest part alone, on four cores as on ten.
+On the C++ engine, cores with no part left help the parts still
 running solve their matrices and work out their derivatives, to the same
 numbers: on an assessment its largest part, which the run waits for, then
 takes more than a quarter less time, and the run about an eighth less. A
@@ -2923,8 +2925,16 @@ faster as there are cores: see *Solving on an engine on this machine*.
 
 **The parts agree with a whole solve to within the tolerance, not to the last
 digit.** Each part takes the steps its own states need rather than the steps
-the stiffest state anywhere needs, which is the point. The setting is part of
-what a run is of, so changing it solves again.
+the stiffest state anywhere needs, which is the point. Within the tolerance
+means what the tolerances allow at the steps a part takes: a state much smaller
+than the rest, held only to the absolute tolerance, can stray further solved
+in its part than solved whole, where the stiffer states keep the steps short.
+On an assessment with both tolerances at 10⁻³, a compartment that holds at
+most 0.23 Bq and empties within a few years came out 30 % of that off at one
+output time with its part solved on its own, and within a tenth of a per cent
+solved whole; every series that rises above 10 agreed within about 1 %. Tighter
+tolerances narrow it, at the cost of time. The setting is part of what a run
+is of, so changing it solves again.
 
 **A far-field path keeps the whole model's layers.** A path's matched layers
 are sized by every nuclide on it at once, and a part holds only some of them:
