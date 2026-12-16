@@ -5900,7 +5900,7 @@ own times until then (`wholeSolveMs`) and parts apart take fewer steps than it
 does; not under **always**, which keeps a share per core; and not for a sample
 solved in parts, whose workers keep their bin built from one realisation to the
 next (`apart: false` in `splitDesignFor`). A realisation replayed is solved
-apart as a run is. The C++ engine decides alike (`plan_split`).
+apart as a run is. The C++ and Python engines decide alike (`plan_split`).
 
 The progress of parts taken in turn has no single clock: a part not yet
 started is at the start, and the slowest part's clock would hold the page's
@@ -6154,8 +6154,18 @@ than one of nuclides that do not, and stretched, it overstates the whole. And
 since its series are worked out on the whole model's system, which no part
 solved, a compiled split compiles the whole model in a process of its own
 beside the parts, where the application's JavaScript needs nothing compiled.
-Its plans are the application's in everything but the weighing; `PlanParity`
-compares them so, and holds the weighing to the engine's own formula.
+Once a run of the model has been timed, auto solves each part apart, as the
+application and the C++ engine do (`plan_split`, `split_work`): as many
+processes as there are bins, one a core, take the parts one after another,
+the largest first, up to sixteen a process (`PARTS_A_WORKER`); not before,
+since until then the whole is estimated from the bins, and parts alone take
+fewer steps than it does. Its plans are the application's in everything but
+the weighing, whether the parts are solved apart and on how many processes
+included; `PlanParity` compares them so, and holds the weighing to the
+engine's own formula. It is in the Python engine's tests
+(`python/tests/test_engine_split.py`), not in `test/run.js`, so a change to
+`planSplit` wants them run as well: when the application began to solve its
+parts apart nothing ran them, and they failed until the rule was ported here.
 
 ## A global switch over the floor
 

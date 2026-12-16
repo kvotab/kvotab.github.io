@@ -456,6 +456,15 @@ made-up model of 16 independent chains, 28,800 states, took 7.3 s whole and
 3.0 s split on eight processes, two chains to each (2.2 s of solve against
 6.4 s). A model of a few thousand states is quicker whole.
 
+Once a run of the model has been timed, `auto` solves each part apart, as
+the application and the C++ engine do: a process per core takes the parts
+one after another, the largest first, up to sixteen a process (past that
+they are packed as above), and `stats['split']['apart']` says so. A bin takes at least the steps its stiffest part needs, and often
+more, and every part in it takes them all; a part alone takes only its own.
+It is held to the tolerances at those steps, so a small amount that empties
+fast can be further off at an output time than in a bin, within what the
+tolerances allow. A split asked for (`on`) keeps its bins.
+
 The processes are started with `spawn` and load only this package, never the
 calling script, so a script needs no `if __name__ == '__main__':` guard for a
 run to be split. Each process keeps its numerical libraries to one thread.

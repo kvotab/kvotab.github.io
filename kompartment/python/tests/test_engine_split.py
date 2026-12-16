@@ -2,13 +2,15 @@
 
 * The partition of every bundled example, and of made-up models, is the
   application's (``partitionOf``), and so are the jobs, the names every state
-  is filed back by, the plan (``planSplit``) and every refusal's words -- the
-  automatic choice with the application's constants put in, since this
-  engine's are its own.
+  is filed back by, the plan (``planSplit``) -- whether its parts are solved
+  apart included -- and every refusal's words -- the automatic choice with
+  the application's constants put in, since this engine's are its own.
 * A split run agrees with the whole model's to within the tolerance, every
   series. Its parts are packed into one bin per process and each bin is
   built once, as the application does; a bin is the same run, filed back as
-  it came, in whichever process takes it.
+  it came, in whichever process takes it. Once a run of the model has been
+  timed, auto solves each part apart, and each is its own model solved
+  alone, to the bit.
 * What a split measured is weighed against a whole solve estimated from its
   bins, and the series after a compiled split are worked out on the whole
   model compiled, to the Python passes' last bit.
@@ -22,6 +24,7 @@ independent decay chains, whole against split.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import importlib
 import json
@@ -181,6 +184,8 @@ def python_opts(o: Dict[str, Any]) -> Dict[str, Any]:
                            'nest': o.get('nest', True), 'build_ms': o.get('buildMs', 0)}
     if o.get('known') is not None:
         out['known'] = {'solve_ms': o['known'].get('solveMs'), 'gain': o['known'].get('gain')}
+    if 'apart' in o:
+        out['apart'] = o['apart']
     return out
 
 
@@ -189,19 +194,23 @@ def plan_view(p: Dict[str, Any]) -> Dict[str, Any]:
     out = {'use': p['use'], 'mode': p['mode'], 'why': p['why'], 'predicted': p.get('predicted')}
     if p['use']:
         out.update(jobs=[{'materials': j['materials'], 'states': j['states']} for j in p['jobs']],
-                   owner=[int(v) for v in p['owner']], bins=[list(b) for b in p['bins']], parts=p['parts'])
+                   owner=[int(v) for v in p['owner']], bins=[list(b) for b in p['bins']], parts=p['parts'],
+                   apart=bool(p.get('apart')), workers=p.get('workers'))
     return out
 
 
 def app_view(p: Dict[str, Any]) -> Dict[str, Any]:
     out = {'use': p['use'], 'mode': p['mode'], 'why': p['why'], 'predicted': p['predicted']}
     if p['use']:
-        out.update(jobs=p['jobs'], owner=p['owner'], bins=p['bins'], parts=p['parts'])
+        out.update(jobs=p['jobs'], owner=p['owner'], bins=p['bins'], parts=p['parts'], apart=bool(p['apart']),
+                   workers=p['workers'])
     return out
 
 
 #: The options every model is planned under by both: off, on at several
-#: core counts and one, and every branch of auto.
+#: core counts and one, and every branch of auto -- a measured split with
+#: its parts solved apart on several core counts, more parts than sixteen a
+#: core among them, and with them kept in bins.
 OPTIONS = [
     {'mode': 'off', 'workers': 4},
     {'mode': 'on', 'workers': 4},
@@ -214,6 +223,11 @@ OPTIONS = [
     {'mode': 'auto', 'workers': 2, 'known': {'solveMs': 5000}, 'buildMs': 2000},
     {'mode': 'auto', 'workers': 4, 'known': {'solveMs': 60000, 'gain': 1.1}},
     {'mode': 'auto', 'workers': 4, 'known': {'solveMs': 900, 'gain': 2.1}},
+    {'mode': 'auto', 'workers': 2, 'known': {'solveMs': 900, 'gain': 2.1}},
+    {'mode': 'auto', 'workers': 3, 'known': {'solveMs': 900, 'gain': 2.1}},
+    {'mode': 'auto', 'workers': 8, 'known': {'solveMs': 900, 'gain': 2.1}},
+    {'mode': 'auto', 'workers': 4, 'known': {'solveMs': 900, 'gain': 2.1}, 'apart': False},
+    {'mode': 'auto', 'workers': 4, 'known': {'gain': 2.1}},
     {'mode': 'nonsense', 'workers': 4, 'known': {'solveMs': 60000}, 'buildMs': 10},
 ]
 
@@ -268,9 +282,10 @@ class PartitionParity(unittest.TestCase):
 @needs_app
 class PlanParity(unittest.TestCase):
     """The jobs, the state names and every plan -- its bins included, packed
-    by states as the application packs them -- with the application's
-    constants put in for auto: its structure is the application's, its numbers
-    this engine's own.
+    by states as the application packs them, and whether its parts are solved
+    apart and on how many processes -- with the application's constants put in
+    for auto: its structure is the application's, its numbers this engine's
+    own.
 
     Except where a plan weighs a whole solve that has been timed against what
     a split costs. The application takes a bin to cost half a whole build
@@ -301,7 +316,8 @@ class PlanParity(unittest.TestCase):
         app = theirs['constants']
         with mock.patch.multiple(S, SHARED_WORK=app['SHARED_WORK'], START_MS=app['START_MS'],
                                  AUTO_SOLVE_MS=app['AUTO_SOLVE_MS'], AUTO_STATES=app['AUTO_STATES'],
-                                 AUTO_GAIN=app['AUTO_GAIN'], AUTO_GAIN_UNTIMED=app['AUTO_GAIN_UNTIMED']):
+                                 AUTO_GAIN=app['AUTO_GAIN'], AUTO_GAIN_UNTIMED=app['AUTO_GAIN_UNTIMED'],
+                                 PARTS_A_WORKER=app['PARTS_A_WORKER']):
             for o, p in zip(OPTIONS, theirs['plans']):
                 mine = plan_view(S.plan_split(system, project, **python_opts(o)))
                 app = app_view(p)
@@ -315,6 +331,8 @@ class PlanParity(unittest.TestCase):
                                      f'{name} {o}')
                     if app['use'] and mine['use']:
                         self.assertEqual(mine['bins'], app['bins'], f'{name} {o}')
+                        self.assertEqual((mine['apart'], mine['workers']), (app['apart'], app['workers']),
+                                         f'{name} {o}')
                     continue
                 self.assertEqual(mine, app, f'{name} {o}')
                 if app['use']:
@@ -330,8 +348,8 @@ class PlanParity(unittest.TestCase):
                 self.check(name, example(name))
 
     def test_made_up_models(self) -> None:
-        models = {'chains': chains(5, 3, 4), 'big chains': chains(12, 4, 45), 'two': two(), 'recording': RECORDING,
-                  'pinned': PINNED, **REFUSED}
+        models = {'chains': chains(5, 3, 4), 'big chains': chains(12, 4, 45), 'many chains': chains(34, 2, 3),
+                  'two': two(), 'recording': RECORDING, 'pinned': PINNED, **REFUSED}
         for name, model in models.items():
             with self.subTest(name):
                 self.check(name, model)
@@ -451,6 +469,51 @@ class OwnConstants(unittest.TestCase):
         self.assertEqual(got['jobs'], [{'materials': ['B', 'C'], 'states': 5}, {'materials': ['A', 'D'], 'states': 5}])
         self.assertEqual(got['owner'].tolist(), [1, 1, 1, 0, 0, 0, 0, 0, 1, 1])
         self.assertEqual(got['recorders'], [('min_max:Peak[D]', 1, 7), ('running_mean:Mean[B]', 0, 3)])
+        same = S.split_work(plan)
+        self.assertEqual((same['jobs'], same['owner'].tolist(), same['recorders']),
+                         (got['jobs'], got['owner'].tolist(), got['recorders']))
+        # Solved apart, each part is a job of its own: its states and its
+        # recorders' histories are its own, whatever bin it was packed into.
+        apart = S.split_work({**plan, 'apart': True, 'workers': 2})
+        self.assertEqual(apart['jobs'], plan['jobs'])
+        self.assertEqual(apart['owner'].tolist(), plan['owner'].tolist())
+        self.assertEqual(apart['recorders'], plan['recorders'])
+
+    def test_parts_apart_once_timed(self) -> None:
+        """Once a run of the model has been timed, auto solves each part
+        apart, on as many processes as it has bins, which stand; not before,
+        not when asked for, not when every part has a process of its own, not
+        past sixteen parts a process, and not where the bins are kept."""
+        project = Project(chains(12, 4, 6))
+        system = build_system(project)
+        timed = {'solve_ms': 40000.0, 'gain': 2.0}
+
+        def plan(**opts: Any) -> Dict[str, Any]:
+            return S.plan_split(system, project, **{'mode': 'auto', 'workers': 8, 'known': timed, **opts})
+
+        measured = plan()
+        self.assertEqual((measured['apart'], measured['workers']), (True, 8))
+        self.assertEqual(measured['bins'], S.pack_jobs([j['states'] for j in measured['jobs']], 8))
+        self.assertEqual(measured['why'], '12 parts, the largest 8% of the states; measured at 2.0× the last time; '
+                                          'each of its 12 parts solved apart, on 8 cores')
+        expected = plan(known={'solve_ms': 40000.0}, build_ms=500.0)
+        self.assertEqual(expected['why'], '12 parts, the largest 8% of the states; expected 3.7× faster; '
+                                          'each of its 12 parts solved apart, on 8 cores')
+        self.assertEqual(expected['predicted'], plan(known={'solve_ms': 40000.0}, build_ms=500.0, apart=False)['predicted'])
+        for name, kept in [('kept in bins', plan(apart=False)), ('asked for', plan(mode='on')),
+                           ('not timed', plan(known={'gain': 2.0})),
+                           ('timed by hand as no number', plan(known={'solve_ms': float('inf'), 'gain': 2.0})),
+                           ('a core a part', plan(workers=12))]:
+            with self.subTest(name):
+                self.assertTrue(kept['use'], kept['why'])
+                self.assertNotIn('apart', kept)
+                self.assertNotIn('workers', kept)
+                self.assertNotIn('solved apart', kept['why'])
+        with mock.patch.object(S, 'PARTS_A_WORKER', 1):
+            past = plan()
+        self.assertTrue(past['use'], past['why'])
+        self.assertNotIn('apart', past)
+        self.assertEqual(plan(workers=2, known=timed)['workers'], 2)
 
     def test_the_whole_solve_estimated_from_the_bins(self) -> None:
         # Bins that cost what their states say: the two estimates agree.
@@ -545,17 +608,26 @@ class SplitReplay(unittest.TestCase):
         kd = next(p for p in ff['parameters'] if p['name'] == 'Kd_matrix')
         kd['entries'].append({'index': {'Radionuclides': 'I-129'}, 'value': 0})
         kd['pdf'] = {'kind': 'unif', 'params': {'min': 0.0005, 'max': 0.002}}
-        for name, model, opts, index, most in [
-                ('the biosphere', bio, dict(iterations=8, seed=5), 3, 1e-4),
-                ('the waste packages', wp, dict(iterations=8, seed=5), 6, 1e-4),
-                ('the far field', ff, dict(iterations=5, seed=7), 2, 1e-8),
-                ('a tornado of the biosphere', bio, dict(tornado={'low': 0.05, 'high': 0.95}), 4, 1e-4)]:
+        # Where a run of the model has been timed, auto solves a replayed
+        # realisation's parts apart, as it does a run's.
+        timed = {'solve_ms': 60000.0, 'gain': 3.0}
+        for name, model, opts, index, most, apart in [
+                ('the biosphere', bio, dict(iterations=8, seed=5), 3, 1e-4, False),
+                ('the biosphere, its parts apart', bio, dict(iterations=8, seed=5), 3, 1e-4, True),
+                ('the waste packages', wp, dict(iterations=8, seed=5), 6, 1e-4, False),
+                ('the waste packages, their parts apart', wp, dict(iterations=8, seed=5), 6, 1e-4, True),
+                ('the far field', ff, dict(iterations=5, seed=7), 2, 1e-8, False),
+                ('a tornado of the biosphere', bio, dict(tornado={'low': 0.05, 'high': 0.95}), 4, 1e-4, False)]:
             with self.subTest(name):
                 whole = run_realization(with_split(model, 'off'), index, **opts)
-                parted = run_realization(with_split(model, 'on'), index, workers=2, **opts)
+                with mock.patch.object(S, 'recall', return_value=dict(timed)) if apart else contextlib.nullcontext():
+                    parted = run_realization(with_split(model, 'auto' if apart else 'on'), index, workers=2, **opts)
                 account = parted['results'].stats['split']
                 self.assertTrue(account['used'], account['why'])
                 self.assertEqual(account['workers'], 2)
+                self.assertIs(account.get('apart', False), apart)
+                if apart:
+                    self.assertEqual(len(account['jobs']), 4)
                 self.assertFalse(whole['results'].stats['split']['used'])
                 self.assertTrue(np.array_equal(np.asarray(parted['results'].t), np.asarray(whole['results'].t)))
                 abstol = float(model['simulation'].get('abstol') or 0.0)
@@ -691,6 +763,67 @@ class SplitRuns(unittest.TestCase):
         self.assertEqual(parted.stats['split']['parts'], 6)
         self.assertEqual(parted.stats['split']['workers'], 3)
         self.assertLess(worst(whole, parted), AGREE)
+
+    def test_each_part_apart_once_timed(self) -> None:
+        """Once a run of the model has been timed, auto solves each part
+        apart: on a machine of two cores, two processes take four parts one
+        after another -- not a process a part -- and each part's states are
+        those of its model solved alone, to the bit, filed back by name. The
+        whole solve's time stands in what auto learns, and the gain is the
+        split's against it."""
+        import concurrent.futures as cf
+        model = chains(4, 3, 3)
+        timed = {'solve_ms': 60000.0, 'gain': 3.0}
+        with mock.patch.object(S, 'recall', return_value=dict(timed)), \
+                mock.patch.object(S.os, 'cpu_count', return_value=2), \
+                mock.patch('concurrent.futures.ProcessPoolExecutor', wraps=cf.ProcessPoolExecutor) as pool:
+            parted = run(with_split(model, 'auto'), compiled=False)
+        self.assertEqual(pool.call_args.kwargs['max_workers'], 2)
+        account = parted.stats['split']
+        self.assertTrue(account['used'], account['why'])
+        (entry,) = S._MEMORY.values()
+        self.assertEqual(entry['solve_ms'], 60000.0)
+        self.assertEqual(entry['gain'], account['gain'])
+        self.assertGreater(entry['gain'], 0)
+        self.assertEqual(list(account), ['used', 'mode', 'why', 'predicted', 'parts', 'workers', 'jobs', 'wallMs',
+                                         'gain', 'apart'])
+        self.assertEqual((account['apart'], account['workers'], account['parts']), (True, 2, 4))
+        self.assertEqual(account['why'], '4 parts, the largest 25% of the states; measured at 3.0× the last time; '
+                                         'each of its 4 parts solved apart, on 2 cores')
+        self.assertIn('split: 4 independent parts on 2 cores (auto) — 4 parts', parted.run_log())
+        project = with_split(model, 'auto')
+        whole = build_system(project)
+        owner = S.plan_split(whole, project, mode='auto', workers=2, known=timed)['owner']
+        where = {key: i for i, key in enumerate(S.state_keys(whole.layout))}
+        Y = np.asarray(parted.y)
+        self.assertEqual(len(account['jobs']), 4)
+        for j, job in enumerate(account['jobs']):
+            self.assertEqual(len(job['materials']), 3)
+            part_project, part_system, _ = S.build_part(S.part_model(project.to_json(), job['materials']))
+            alone = run(part_project, system=part_system, on_grid=True, compiled=False)
+            self.assertEqual(alone.stats['nsteps'], job['nsteps'])
+            got = np.asarray(alone.y)
+            filed = 0
+            for k, key in enumerate(S.state_keys(part_system.layout)):
+                i = where[key]
+                if owner[i] == j:
+                    self.assertTrue(np.array_equal(Y[:, i], got[:, k]), key)
+                    filed += 1
+            self.assertEqual(filed, job['states'])
+        self.assertLess(worst(run(with_split(model, 'off'), compiled=False), parted), AGREE)
+
+    def test_a_min_max_and_a_running_mean_come_back_from_parts_apart(self) -> None:
+        model = copy.deepcopy(RECORDING)
+        model['nuclides'] = ['Cs-137', 'Sr-90', 'I-129']
+        whole = run(with_split(model, 'off'), compiled=False)
+        with mock.patch.object(S, 'recall', return_value={'solve_ms': 60000.0, 'gain': 3.0}):
+            parted = run(with_split(model, 'auto'), workers=2, compiled=False)
+        account = parted.stats['split']
+        self.assertTrue(account.get('apart'), account['why'])
+        self.assertEqual(len(account['jobs']), 3)
+        self.assertLess(worst(whole, parted), AGREE)
+        for nuclide in model['nuclides']:
+            self.assertGreater(parted[f'PeakB [{nuclide}]'][-1], parted[f'B [{nuclide}]'][-1] * 1.5, nuclide)
 
     def test_scipy_is_split_here(self) -> None:
         model = example('biosphere')

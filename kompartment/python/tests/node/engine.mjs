@@ -535,6 +535,7 @@ switch (req.task) {
 				return {
 					use: p.use, mode: p.mode, why: p.why, predicted: p.predicted ?? null,
 					jobs: p.jobs ?? null, owner: p.owner ?? null, bins: p.bins ?? null, parts: p.parts ?? null,
+					apart: p.apart === true, workers: p.workers ?? null,
 					binned: p.use ? split.binJobs(p) : null,
 				};
 			});
@@ -545,6 +546,7 @@ switch (req.task) {
 				constants: {
 					SHARED_WORK: split.SHARED_WORK, START_MS: split.START_MS, AUTO_SOLVE_MS: split.AUTO_SOLVE_MS,
 					AUTO_STATES: split.AUTO_STATES, AUTO_GAIN: split.AUTO_GAIN, AUTO_GAIN_UNTIMED: split.AUTO_GAIN_UNTIMED,
+					PARTS_A_WORKER: split.PARTS_A_WORKER,
 				},
 			};
 		} catch (e) {

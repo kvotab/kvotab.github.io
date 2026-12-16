@@ -752,7 +752,8 @@ export function packJobs(costs, workers) {
  * built on its own. Not before a whole solve is timed: a split's own times are
  * what the whole is estimated from until then (`wholeSolveMs`), and parts
  * solved apart take fewer steps than the whole does. Asked for (**always**),
- * the split keeps its bins. The C++ engine decides alike (`plan_split`).
+ * the split keeps its bins. The C++ and Python engines decide alike
+ * (`plan_split`).
  *
  * Solved apart, a part's small states are held to the tolerances at the steps
  * that part alone needs: on the same assessment a compartment that holds at

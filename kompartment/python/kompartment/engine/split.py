@@ -34,6 +34,19 @@ does on a model of independent chains -- a twelfth of a 10,080-state model
 built in 0.18 of the whole's time, half of it in 0.46 -- until a split of the
 model has been timed and the part of a build that does not shrink is known.
 
+**Each part apart, once a run is timed, as in the application.** A bin takes
+at least the steps its stiffest part needs, and often more, and every part in
+it takes them all. So once a run of the model has been timed here, auto
+solves each part apart (``apart``, :func:`plan_split`), as the application
+and the C++ engine do: the processes take the parts one after another, the
+largest first, as each comes free (:func:`split_work`), up to
+:data:`PARTS_A_WORKER` a process; past it, and for a split asked for
+(``on``), the parts are packed as above. Not before: until then the whole is
+estimated from a split's bins (:func:`whole_solve_ms`), and parts alone take
+fewer steps than it does. A part alone is held to the tolerances at its own
+steps, so a small state that empties fast may be further off at an output
+time than in a bin, within what the tolerances allow.
+
 **What auto learns** -- a whole solve's time, a split's measured gain, the
 part of a build that does not shrink -- is kept by the model's layout, the
 path it runs on (compiled or not) and this engine's code, in a file in the
@@ -88,9 +101,9 @@ from ..simulation import add_method_steps
 from .partition import partition_of
 
 __all__ = ['SPLIT_MODES', 'SHARED_WORK', 'AUTO_STATES', 'AUTO_SOLVE_MS', 'AUTO_GAIN', 'AUTO_GAIN_UNTIMED',
-           'START_MS', 'state_keys', 'state_materials', 'split_jobs', 'job_cost', 'pack_jobs', 'plan_split',
-           'bin_jobs', 'part_model', 'place_states', 'assemble_parts', 'build_part', 'run_split', 'whole_solve_ms',
-           'whole_layers',
+           'START_MS', 'PARTS_A_WORKER', 'state_keys', 'state_materials', 'split_jobs', 'job_cost', 'pack_jobs',
+           'plan_split', 'bin_jobs', 'split_work', 'part_model', 'place_states', 'assemble_parts', 'build_part',
+           'run_split', 'whole_solve_ms', 'whole_layers',
            'run_whole_or_split']
 
 #: The setting, as the application's Simulation section offers it.
@@ -144,6 +157,13 @@ AUTO_GAIN_UNTIMED = 2.0
 #: loads the compiled kernels, 0.2 to 0.3 s more than any later one; and the
 #: states coming back and the processes closing.
 START_MS = 650.0
+
+#: The most parts a process takes one after another, where a timed model's
+#: parts are solved apart (:func:`plan_split`); past it, the parts are packed
+#: by their states, a bin per process. The application's ``PARTS_A_WORKER``,
+#: and the C++ engine's ``part_bins`` for a thread: the structure's, not a
+#: number of this engine's.
+PARTS_A_WORKER = 16
 
 
 def _to_fixed(x: float, digits: int) -> str:
@@ -418,7 +438,8 @@ def pack_jobs(costs: Sequence[float], workers: int) -> List[List[int]]:
 
 
 def plan_split(system: Any, project: Any, *, mode: Any = 'auto', workers: int = 1, nest: bool = True,
-               build_ms: float = 0.0, known: Optional[Dict[str, Any]] = None, on_grid: bool = False) -> Dict[str, Any]:
+               build_ms: float = 0.0, known: Optional[Dict[str, Any]] = None, on_grid: bool = False,
+               apart: bool = True) -> Dict[str, Any]:
     """Whether to split this run, and how (``planSplit``).
 
     The jobs are packed by their states into one bin per core, as the
@@ -433,9 +454,42 @@ def plan_split(system: Any, project: Any, *, mode: Any = 'auto', workers: int = 
     whatever it holds, as a split measured it; without it a part's build is
     taken to shrink as its solve does.
 
+    Then, where the split is auto's and a run of the model has been timed
+    (``known['solve_ms']``), each part is solved apart instead (``apart``):
+    as many processes as there are bins take the parts one after another, the
+    largest first (:func:`split_work`), up to :data:`PARTS_A_WORKER` a
+    process; past it the bins stand. ``apart=False`` keeps the bins whatever
+    has been timed. The application's rule, and the C++ engine's.
+
     Returns ``{'use', 'mode', 'why', ...}``; when ``use``, also ``jobs``,
-    ``owner``, ``keys``, ``bins``, ``parts``, ``predicted`` and ``recorders``.
+    ``owner``, ``keys``, ``bins``, ``parts``, ``predicted`` and ``recorders``;
+    where the parts are solved apart, ``apart`` and ``workers``, the processes
+    that solve them.
     """
+    plan = _plan_by_states(system, project, mode=mode, workers=workers, nest=nest, build_ms=build_ms, known=known,
+                           on_grid=on_grid)
+    solve_ms = _known_value(known, 'solve_ms')
+    if not apart or not plan['use'] or plan['mode'] != 'auto' or solve_ms is None or not math.isfinite(solve_ms):
+        return plan
+    parts = len(plan['jobs'])
+    # As many processes as the bins, one a core. The application may give
+    # parts solved apart more workers than it has shares, a browser's shares
+    # stopping short of its cores (``MOST_APART_WORKERS``); here a share is a
+    # core already.
+    processes = len(plan['bins'])
+    if parts <= processes or parts > PARTS_A_WORKER * processes:
+        return plan
+    plan['apart'] = True
+    plan['workers'] = processes
+    plan['why'] = (re.sub(r',? on \d+ cores$', '', plan['why'])
+                   + f'; each of its {parts} parts solved apart, on {processes} cores')
+    return plan
+
+
+def _plan_by_states(system: Any, project: Any, *, mode: Any, workers: int, nest: bool, build_ms: float,
+                    known: Optional[Dict[str, Any]], on_grid: bool) -> Dict[str, Any]:
+    """The split by states (``planByStates``): whether to split, and into how
+    many bins; see :func:`plan_split`."""
     m = mode if mode in ('on', 'off') else 'auto'
 
     def no(why: str, **extra: Any) -> Dict[str, Any]:
@@ -521,6 +575,20 @@ def bin_jobs(plan: Dict[str, Any]) -> Dict[str, Any]:
     owner = bin_of[np.asarray(plan['owner'], dtype=np.int64)]
     recorders = [(key, int(bin_of[job]), slot) for key, job, slot in plan.get('recorders') or []]
     return {'jobs': jobs, 'owner': owner, 'recorders': recorders}
+
+
+def split_work(plan: Dict[str, Any]) -> Dict[str, Any]:
+    """What the processes are given (``splitWork``): each part on its own,
+    where the plan solves the parts apart (``apart``), else each process's
+    bin, its jobs' materials together (:func:`bin_jobs`) -- with which job
+    owns each of the whole model's states (``owner``) and which recorders'
+    histories each gives back (``recorders``), as :func:`bin_jobs` gives
+    them."""
+    if not plan.get('apart'):
+        return bin_jobs(plan)
+    return {'jobs': [{'materials': list(j['materials']), 'states': j['states']} for j in plan['jobs']],
+            'owner': np.asarray(plan['owner'], dtype=np.int64),
+            'recorders': [(key, int(job), slot) for key, job, slot in plan.get('recorders') or []]}
 
 
 # --- one job's model -------------------------------------------------------------------------
@@ -850,25 +918,28 @@ def run_split(project: Any, system: Any, plan: Dict[str, Any], *, workers: Optio
               compiled: Any = 'auto', inputs: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """The whole model, solved in its parts at once, as one run (``runSplit``).
 
-    Each bin of the plan is one job (:func:`bin_jobs`): the model with the
-    bin's materials switched on, built once and run in a spawned worker
-    process -- one process per bin unless ``workers`` says fewer, the largest
-    bin first to whichever process is free. What each sends back is filed
-    into the whole model's vector by name, the states each bin owns, and its
-    recorders' histories onto the whole system. Each part is run with
-    ``compiled`` as :func:`~kompartment.engine.runner.run` takes it, and given
-    ``inputs`` -- a realisation's, set into its build by name -- where there are
-    some. Returns
+    Each bin of the plan is one job (:func:`bin_jobs`), or each part where the
+    plan solves them apart (:func:`split_work`): the model with the job's
+    materials switched on, built once and run in a spawned worker process --
+    one process per bin, or the plan's ``workers`` for parts apart, unless
+    ``workers`` says fewer, the largest job first to whichever process is
+    free. What each sends back is filed into the whole model's vector by
+    name, the states each job owns, and its recorders' histories onto the
+    whole system. Each part is run with ``compiled`` as
+    :func:`~kompartment.engine.runner.run` takes it, and given ``inputs`` -- a
+    realisation's, set into its build by name -- where there are some. Returns
     ``{'solution', 'wall_ms', 'jobs', 'whole_ms', 'expected_ms',
-    'processes'}``, ``jobs`` a line per bin; raises if anything does not add
-    up, and the caller solves the whole model instead.
+    'processes'}``, ``jobs`` a line per job, ``whole_ms`` None for parts
+    solved apart; raises if anything does not add up, and the caller solves
+    the whole model instead.
     """
     import concurrent.futures as cf
     import queue as queue_module
     from .solvers import SolverError
-    work = bin_jobs(plan)
+    work = split_work(plan)
     jobs = work['jobs']
-    count = len(jobs) if workers is None else max(1, min(int(workers), len(jobs)))
+    most = min(int(plan['workers']), len(jobs)) if plan.get('apart') else len(jobs)
+    count = most if workers is None else max(1, min(int(workers), most))
     order = sorted(range(len(jobs)), key=lambda j: (-jobs[j]['states'], j))
     ctx = mp.get_context('spawn')
     started = time.perf_counter()
@@ -958,8 +1029,10 @@ def run_split(project: Any, system: Any, plan: Dict[str, Any], *, workers: Optio
     # What one process would have taken for the whole model, and what the
     # split takes once its parts are compiled (each part's build and solve,
     # packed as the pool hands them out) -- both without compiling: kept for
-    # deciding the next run.
-    whole_ms = whole_solve_ms(summary, solving, n)
+    # deciding the next run. No whole from parts solved apart, which take
+    # fewer steps than the whole does: they are solved so only once a run of
+    # the model has been timed, and that time stands (`plan_split`).
+    whole_ms = None if plan.get('apart') else whole_solve_ms(summary, solving, n)
     spent = [s['buildMs'] + solving[j] for j, s in enumerate(summary)]
     packed = pack_jobs(spent, count)
     expected_ms = max(sum(spent[j] for j in b) for b in packed) + START_MS
@@ -1234,7 +1307,7 @@ def run_whole_or_split(project: Any, *, on_progress: Optional[Callable[[float, f
             plan['wall_ms'] = split['wall_ms']
             remembered = _known_value(known, 'solve_ms')
             whole_ms = remembered if remembered is not None else split['whole_ms']
-            plan['gain'] = whole_ms / split['expected_ms'] if split['expected_ms'] > 0 else None
+            plan['gain'] = whole_ms / split['expected_ms'] if whole_ms is not None and split['expected_ms'] > 0 else None
             if _ran_as(results, compiling) and not prepared:
                 remember(key, {'solve_ms': whole_ms, 'gain': plan['gain'],
                                'build_fixed': build_fixed(split['jobs'], int(system.layout.nstate), build_ms)})
@@ -1257,7 +1330,9 @@ def run_whole_or_split(project: Any, *, on_progress: Optional[Callable[[float, f
     account: Dict[str, Any] = {'used': bool(plan['use']), 'mode': plan['mode'], 'why': plan['why'],
                                'predicted': plan.get('predicted')}
     if plan['use']:
-        account.update(parts=plan['parts'], workers=len(plan['bins']), jobs=plan['jobs'], wallMs=plan['wall_ms'],
-                       gain=plan.get('gain'))
+        account.update(parts=plan['parts'], workers=plan['workers'] if plan.get('apart') else len(plan['bins']),
+                       jobs=plan['jobs'], wallMs=plan['wall_ms'], gain=plan.get('gain'))
+        if plan.get('apart'):
+            account['apart'] = True
     results.stats = {**(results.stats or {}), 'split': account}
     return results
