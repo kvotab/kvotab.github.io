@@ -47000,8 +47000,16 @@ test('whether to split is a setting, with an automatic choice that says why', as
 	// to be kept. On four workers the biosphere's four parts are a bin each.
 	assert(split.PARTS_A_WORKER === 16 && !paid.apart, 'four parts on four workers solved apart');
 	const two = plan({ mode: 'auto', workers: 2, known: { solveMs: 900, gain: 2.1 } });
-	assert(two.use && two.apart === true && two.bins.length === 2
-		&& /; each of its 4 parts solved apart, 2 at a time$/.test(two.why), two.why);
+	assert(two.use && two.apart === true && two.bins.length === 2 && two.workers === 2
+		&& /; each of its 4 parts solved apart, on 2 cores$/.test(two.why), two.why);
+	// With more cores for parts apart than for shares, up to MOST_APART_WORKERS
+	// and no more than the parts or the memory's room; the shares' cores are
+	// not said twice.
+	const more = plan({ mode: 'auto', workers: 2, apartWorkers: 6, known: { solveMs: 900, gain: 2.1 } });
+	assert(more.apart && more.workers === 4 && more.bins.length === 2 && !/on 2 cores/.test(more.why)
+		&& /; each of its 4 parts solved apart, on 4 cores$/.test(more.why), more.why);
+	const held = plan({ mode: 'auto', workers: 2, apartWorkers: 6, apartCap: 3, known: { solveMs: 900, gain: 2.1 } });
+	assert(held.apart && held.workers === 3 && /on 3 cores, as many as the page’s memory allows/.test(held.why), held.why);
 	assert(!plan({ mode: 'on', workers: 2, known: { solveMs: 900, gain: 2.1 } }).apart, 'always solved apart');
 	assert(!plan({ mode: 'auto', workers: 2, known: { solveMs: 900, gain: 2.1 }, apart: false }).apart, 'bins kept were not kept');
 	const untimed = plan({ mode: 'auto', workers: 2, known: null });
@@ -47017,7 +47025,7 @@ test('whether to split is a setting, with an automatic choice that says why', as
 	// the whole model, and says in the run's statistics what it did.
 	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
 	assert(/const would = splitOptions\.mode === 'off' \? null : planSplit\(system, whole, \{ \.\.\.splitOptions, mode: 'on' \}\);/.test(worker)
-		&& /const plan = planSplit\(system, whole, \{ \.\.\.splitOptions, memoryCap, known: knownFrom\(record, cores\) \}\);/.test(worker),
+		&& /const plan = planSplit\(system, whole, \{ \.\.\.splitOptions, memoryCap, apartCap, known: knownFrom\(record, cores\) \}\);/.test(worker),
 	'the worker does not plan');
 	assert(/plan\.why = `tried, and solved whole instead: \$\{e\.message \?\? e\}`;/.test(worker),
 		'a split that fails is not solved whole');
@@ -47113,8 +47121,19 @@ test('a split starts no more workers than the page’s memory can hold, and buil
 	'a worker per bin, or parts taken in turn, and a worker closed when no job is left');
 	assert(/msg\.text = null;/.test(worker) && /partSystem\.source = null;/.test(worker), 'a part keeps what it has read');
 	// The ceiling holds the cores a split is planned on, before the memory has
-	// its say: a split held to four by it is not one the memory held down.
-	assert(/return Math\.min\(MOST_PART_WORKERS, msg\.workers \? /.test(worker), 'the part workers are not held to the ceiling');
+	// its say: a split held to four by it is not one the memory held down. Parts
+	// solved apart are given cores and room up to their own ceiling, and the
+	// record keeps the shares' cores, which its timings are filed by.
+	assert(/function splitWorkers\(msg, most = MOST_PART_WORKERS\) \{/.test(worker)
+		&& /return Math\.min\(most, msg\.workers \? /.test(worker)
+		&& /apartWorkers: splitWorkers\(msg, MOST_APART_WORKERS\),/.test(worker)
+		&& /most: MOST_APART_WORKERS,\n\t+\}\);\n\t+if \(cap\.workers < would\.bins\.length\) memoryCap = cap\.workers;\n\t+apartCap = cap\.workers;/.test(worker)
+		&& (worker.match(/solveInTurn\(work, plan\.workers \?\? plan\.bins\.length,/g) ?? []).length === 2,
+	'the part workers are not held to the ceiling, or parts apart not given theirs');
+	// The room counted up to that ceiling: an ordinary model has it all.
+	assert(split.MOST_APART_WORKERS === 6
+		&& split.partWorkerCap({ modelChars: 5e5, codeChars: 2e5, deviceMemory: 8, most: split.MOST_APART_WORKERS }).workers === 6
+		&& split.partWorkerCap(big).workers === 4, 'the apart ceiling');
 });
 
 test('the whole solve estimated from a split’s bins is the smaller of two estimates', async () => {

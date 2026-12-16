@@ -5893,7 +5893,8 @@ second. So once a whole solve of a model has been timed here, an **auto**
 split solves each part apart (`apart`, `planSplit` in `src/sim/split.js`): the
 workers take the parts one after another, the largest first, as soon as each
 is free (`solveInTurn` in `src/worker/sim-worker.js`), up to `PARTS_A_WORKER`
-(16) a worker, past which the parts are packed by their states as before. Not
+(16) a worker, past which the parts are packed by their states as before, and
+on as many as six workers (`MOST_APART_WORKERS`) where shares stop at four. Not
 before a whole solve is timed, since the whole is estimated from the split's
 own times until then (`wholeSolveMs`) and parts apart take fewer steps than it
 does; not under **always**, which keeps a share per core; and not for a sample
@@ -5915,7 +5916,26 @@ rounds while other programs kept four to five of the machine's ten cores busy:
 the split took 38.1 and 37.1 s solved apart, where its bins took 58.0 and
 55.3 s, and the run 41.7 and 40.8 s against 61.2 and 58.5. Taking the parts as
 workers come free also balances the work better than packing it by states
-does.
+does. On four workers the split was held by its total work: some 150 s of
+building and solving over four is about the 37 s it took, where the largest
+part, the uranium chain, took 26 s alone. So the ceiling for parts apart was
+measured again, on a copy with the ceiling at eight, two rounds, the order
+turned round, other programs on two to three cores:
+
+| workers | split | the parts' solves, summed | the chain's solve |
+|---|---|---|---|
+| 4 | 33.6 and 34.1 s | 110 and 111 s | 23.9 s |
+| 6 | 26.4 and 28.9 s | 119 and 128 s | 24.6 and 26.9 s |
+| 8 | 29.8 and 30.6 s | 142 and 152 s | 27.8 and 28.3 s |
+
+Each worker more slows every part a little, the memory system being shared;
+on six the split is mostly the chain, and on eight the slowing outweighs the
+worker gained. With the ceiling at six, the page's own code took the split in
+26.2 and 25.8 s on the cores it takes by default, where held to four it took
+32.7 and 32.4 s (the run 29.9 and 29.3 s against 36.1 and 35.8; other programs
+on one to two and a half cores). Measured on one machine, with eight cores of
+the fast kind: on one with fewer, a worker past them lands on a slow core, and
+may take the chain.
 
 Solved apart, a part's small states are held to the tolerances at the steps
 that part alone needs. On the same assessment, with rtol and abstol both 1e-3,

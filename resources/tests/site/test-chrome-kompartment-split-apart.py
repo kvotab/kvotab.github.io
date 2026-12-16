@@ -163,7 +163,7 @@ async def main():
         done_a = done_of(apart)
         split = (done_a or {}).get('split') or {}
         check(split.get('used') is True and split.get('apart') is True and split.get('workers') == 2
-              and split.get('parts') == 4 and 'each of its 4 parts solved apart, 2 at a time' in split.get('why', ''),
+              and split.get('parts') == 4 and 'each of its 4 parts solved apart, on 2 cores' in split.get('why', ''),
               'not split apart: %r' % ({k: split.get(k) for k in ('used', 'apart', 'workers', 'parts', 'why')},))
         jobs = split.get('jobs') or []
         check(len(jobs) == 4 and sorted(m for j in jobs for m in j['materials']) == sorted(model['nuclides'])

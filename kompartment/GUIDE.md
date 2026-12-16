@@ -2910,10 +2910,12 @@ a split uses no more workers than the model's size leaves room for, and no
 more than half of what the browser says the machine has, and the run log says
 when memory was what decided. The workers share the browser's room for
 compiled code too, and a model whose code is very long and does not repeat is
-given fewer of them for that. It never uses more than four: past that, the
-workers slow each other down more than they share out, since their solves
-share the machine's memory and caches, and a large model's split on eight
-workers can take longer than its whole solve.
+given fewer of them for that. It never uses more than four for shares of the
+parts, and six for parts solved apart, which the workers take as they come
+free: past that, the workers slow each other down more than they share out,
+since their solves share the machine's memory and caches, and a large model's
+split on eight workers can take longer than on fewer, or than its whole
+solve.
 
 **A probabilistic run is split as well, where the memory says so.** Its
 realisations are solved side by side, each whole on a core of its own, as many

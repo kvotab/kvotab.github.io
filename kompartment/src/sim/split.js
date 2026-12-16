@@ -182,6 +182,19 @@ export const CODE_AREA_CHARS = 6e6;
 export const MOST_PART_WORKERS = 4;
 
 /**
+ * The same ceiling where a timed model's parts are solved apart (`planSplit`):
+ * a worker holds one part at a time, and the parts are taken as workers come
+ * free, so the work spreads over more of them before they get in each other's
+ * way. On an assessment of 32 parts in Chrome, on a ten-core Apple M1 Max with
+ * other programs busy on two to three cores, the split took 33.6 and 34.1 s on
+ * four workers, 26.4 and 28.9 s on six and 29.8 and 30.6 s on eight: from six
+ * to eight its parts' solves, summed, grew from 119-128 s to 142-152 s, and
+ * its largest part's from 25-27 s to 28 s, which on six is already most of the
+ * split.
+ */
+export const MOST_APART_WORKERS = 6;
+
+/**
  * The most parts a worker takes one after another, where a timed model's parts
  * are solved apart (`planSplit`); past it, the parts are packed by their
  * states, a share per worker. The C++ engine's `part_bins`, for a thread.
@@ -209,13 +222,16 @@ export const PARTS_A_WORKER = 16;
  * `CODE_AREA_CHARS`. `compiledChars` is what one worker compiles; where it is
  * not given, everything generated is taken to be compiled.
  *
+ * `most` is the ceiling the room is counted up to: `MOST_PART_WORKERS`, or
+ * `MOST_APART_WORKERS` for a split that may solve its parts apart.
+ *
  * @returns {{workers: number, heapEach: number, memoryEach: number}}
  */
-export function partWorkerCap({ modelChars = 0, codeChars = 0, compiledChars = null, deviceMemory = null } = {}) {
+export function partWorkerCap({ modelChars = 0, codeChars = 0, compiledChars = null, deviceMemory = null, most = MOST_PART_WORKERS } = {}) {
 	const compiled = Number.isFinite(compiledChars) && compiledChars >= 0 ? compiledChars : Math.max(0, codeChars);
 	const heapEach = 2 * Math.max(0, modelChars) + HEAP_PER_CODE_CHAR * Math.max(0, codeChars);
 	const memoryEach = heapEach + MEMORY_PER_CODE_CHAR * compiled;
-	let workers = MOST_PART_WORKERS;
+	let workers = most;
 	if (heapEach > 0) workers = Math.min(workers, Math.floor(TAB_HEAP_BYTES / heapEach) - 3);
 	if (Number.isFinite(deviceMemory) && deviceMemory > 0 && memoryEach > 0) {
 		workers = Math.min(workers, Math.floor((0.5 * deviceMemory * 1e9) / memoryEach));
@@ -727,7 +743,9 @@ export function packJobs(costs, workers) {
  * materials together one model, built once (`planByStates`). Then, once a
  * whole solve of the model has been timed here and the split is **auto**'s,
  * each part is solved apart instead (`apart`): the workers take the parts one
- * after another, the largest first, `PARTS_A_WORKER` a worker at most. A bin
+ * after another, the largest first, `PARTS_A_WORKER` a worker at most, on as
+ * many as `MOST_APART_WORKERS` workers where a share per core stops at
+ * `MOST_PART_WORKERS`. A bin
  * takes at least the steps its stiffest part needs, and often more, and every
  * part in it takes them all: on an assessment of 32 parts on four workers the
  * slowest worker's work fell a fifth, solved apart, though every part is
@@ -746,18 +764,28 @@ export function packJobs(costs, workers) {
  * Takes what `planByStates` takes, and `apart: false` for a plan whose bins
  * are kept whatever has been timed: a sample's workers keep their bin built
  * from one realisation to the next (`runSplitDesign` in
- * ../worker/sim-worker.js). Returns its plan with `apart` set where the parts
- * are solved apart.
+ * ../worker/sim-worker.js). `apartWorkers` and `apartCap` are the cores and
+ * the memory's count of workers for parts solved apart, which may come to
+ * `MOST_APART_WORKERS` where a share per core stops at `MOST_PART_WORKERS`.
+ * Returns its plan with `apart` set where the parts are solved apart, and
+ * `workers`, how many workers solve them.
  */
 export function planSplit(system, project, opts = {}) {
 	const plan = planByStates(system, project, opts);
-	const parts = plan.jobs?.length ?? 0;
-	const workers = plan.bins?.length ?? 0;
-	if (opts.apart !== false && plan.use && plan.mode === 'auto' && Number.isFinite(opts.known?.solveMs)
-		&& parts > workers && parts <= PARTS_A_WORKER * workers) {
-		plan.apart = true;
-		plan.why = `${plan.why}; each of its ${parts} parts solved apart, ${workers} at a time`;
-	}
+	if (opts.apart === false || !plan.use || plan.mode !== 'auto' || !Number.isFinite(opts.known?.solveMs)) return plan;
+	const parts = plan.jobs.length;
+	const shares = plan.bins.length;
+	// As many workers as the cores and the memory allow, up to
+	// MOST_APART_WORKERS, and never fewer than the shares would have had.
+	const room = Math.min(opts.apartWorkers ?? shares, opts.apartCap ?? Infinity, MOST_APART_WORKERS);
+	const workers = Math.max(shares, Math.min(Math.floor(room), parts));
+	if (parts <= shares || parts > PARTS_A_WORKER * workers) return plan;
+	plan.apart = true;
+	plan.workers = workers;
+	const memory = opts.apartCap != null && workers === opts.apartCap && workers < (opts.apartWorkers ?? workers)
+		? ', as many as the page’s memory allows for a model this size' : '';
+	plan.why = `${plan.why.replace(/,? on \d+ cores(, as many as the page’s memory allows for a model this size)?$/, '')}`
+		+ `; each of its ${parts} parts solved apart, on ${workers} cores${memory}`;
 	return plan;
 }
 

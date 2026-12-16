@@ -73,7 +73,7 @@ import {
 	planSplit, partModel, assembleParts, wholeSolveMs, buildPart, binJobs, partWorkerCap, codeChars,
 	compiledChars, knownFrom, compareDue, behindSplit, timesAfter, readRecord, shortName,
 	wholeLayers, partOutcome,
-	MOST_PART_WORKERS,
+	MOST_PART_WORKERS, MOST_APART_WORKERS,
 } from '../sim/split.js';
 
 let cancelled = false;
@@ -394,13 +394,14 @@ const splitMemory = new Map();
  * it says -- several scenarios running at once divide the machine between
  * them -- otherwise every core but one, which this worker keeps; and never
  * more than `MOST_PART_WORKERS`, past which part workers slow each other down
- * more than they share out (see ../sim/split.js).
+ * more than they share out (see ../sim/split.js) -- or than `most`, which is
+ * `MOST_APART_WORKERS` for parts solved apart.
  */
-function splitWorkers(msg) {
+function splitWorkers(msg, most = MOST_PART_WORKERS) {
 	if (msg.workers === 1) return 1;
 	const machine = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 2;
 	const n = Number.isInteger(msg.cores) && msg.cores >= 1 ? msg.cores : Math.max(1, machine - 1);
-	return Math.min(MOST_PART_WORKERS, msg.workers ? Math.min(n, msg.workers) : n);
+	return Math.min(most, msg.workers ? Math.min(n, msg.workers) : n);
 }
 
 /**
@@ -468,6 +469,8 @@ function runSplitPlan(msg, whole, system, buildMs) {
 	const splitOptions = {
 		mode: whole.simulation.split ?? 'auto',
 		workers: splitWorkers(msg),
+		// Parts solved apart may have more (see `planSplit`).
+		apartWorkers: splitWorkers(msg, MOST_APART_WORKERS),
 		nest: canNest(),
 		scipy: isScipySolver(whole.simulation.solver),
 		buildMs,
@@ -482,6 +485,7 @@ function runSplitPlan(msg, whole, system, buildMs) {
 	const would = splitOptions.mode === 'off' ? null : planSplit(system, whole, { ...splitOptions, mode: 'on' });
 	let text = null;
 	let memoryCap = Infinity;
+	let apartCap = Infinity;
 	if (would?.use) {
 		text = JSON.stringify(whole.toJSON());
 		const cap = partWorkerCap({
@@ -489,11 +493,15 @@ function runSplitPlan(msg, whole, system, buildMs) {
 			codeChars: codeChars(system),
 			compiledChars: compiledChars(system),
 			deviceMemory: typeof navigator !== 'undefined' ? navigator.deviceMemory ?? null : null,
+			most: MOST_APART_WORKERS,
 		});
 		if (cap.workers < would.bins.length) memoryCap = cap.workers;
+		apartCap = cap.workers;
 	}
+	// The cores the shares are planned on: what the record's timings are
+	// filed by, however many workers parts solved apart then have.
 	const cores = would?.use ? Math.min(would.bins.length, memoryCap) : 0;
-	const plan = planSplit(system, whole, { ...splitOptions, memoryCap, known: knownFrom(record, cores) });
+	const plan = planSplit(system, whole, { ...splitOptions, memoryCap, apartCap, known: knownFrom(record, cores) });
 	if (!plan.use) text = null;
 	// Not "measured", where the whole solve it is weighed against was
 	// given up before its end and is remembered by less than it took.
@@ -608,7 +616,7 @@ async function runReplaySplit(id, real, plan, text) {
 	};
 	const started = Date.now();
 	// How far along, as `runSplit` says a run's.
-	const outcome = await solveInTurn(work, plan.bins.length, (job) => ({ ...payload, text, materials: job.materials }),
+	const outcome = await solveInTurn(work, plan.workers ?? plan.bins.length, (job) => ({ ...payload, text, materials: job.materials }),
 		'part-solve', (fraction, at) => postSplitProgress(id, plan, fraction, at));
 	const wallMs = Date.now() - started;
 	const { t, rows, stats } = assembleParts({ keys: plan.keys, owner }, outcome);
@@ -660,7 +668,7 @@ async function runSplit(args) {
 	// The far-field paths' layers as the whole model lays them out, for every
 	// part to hold: a part alone would size them by its own nuclides.
 	const layers = wholeLayers(system, whole);
-	const outcome = await solveInTurn(work, plan.bins.length, (job, last) => {
+	const outcome = await solveInTurn(work, plan.workers ?? plan.bins.length, (job, last) => {
 		const payload = { id, text: modelText, materials: job.materials, layers };
 		// Every job has its copy now; the coordinator's is not needed again.
 		if (last) modelText = null;
@@ -2770,7 +2778,7 @@ self.onmessage = async (ev) => {
 				split: {
 					used: !!plan.use, mode: plan.mode, why: plan.why, predicted: plan.predicted ?? null,
 					...(plan.use ? {
-						parts: plan.parts, workers: plan.bins.length, jobs: plan.jobs, wallMs: plan.wallMs,
+						parts: plan.parts, workers: plan.workers ?? plan.bins.length, jobs: plan.jobs, wallMs: plan.wallMs,
 						...(plan.apart ? { apart: true } : {}),
 					} : {}),
 				},
@@ -3904,7 +3912,7 @@ self.onmessage = async (ev) => {
 				used: !!plan.use, mode: plan.mode, why: plan.why,
 				predicted: plan.predicted ?? null,
 				...(plan.use ? {
-					parts: plan.parts, workers: plan.bins.length, jobs: plan.jobs,
+					parts: plan.parts, workers: plan.workers ?? plan.bins.length, jobs: plan.jobs,
 					wallMs: plan.wallMs, ...(timedWhole ?? {}),
 					...(plan.apart ? { apart: true } : {}),
 				} : {}),
