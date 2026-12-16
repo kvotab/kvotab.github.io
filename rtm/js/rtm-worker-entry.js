@@ -13,7 +13,7 @@
    ========================================================================== */
 importScripts(
   '../../resources/js/facsimile-model.js?v=20261209',
-  '../../resources/js/ode-core.js?v=20261123',
+  '../../resources/js/ode-core.js?v=20261216',
   '../../resources/js/facsimile-solver.js?v=20261117l',
   '../../resources/js/ode-julia.js?v=20261123',
   '../../resources/js/facsimile-ode-julia.js?v=20261209',

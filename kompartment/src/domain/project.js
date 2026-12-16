@@ -2144,42 +2144,118 @@ export function hasDydt(block) {
 }
 
 /**
- * The entry that gives `key` at one index tuple, or null when none does.
+ * The entry that gives `key` at an index tuple, as a function of the tuple:
+ * null where no entry does.
  *
  * Entries are matched on the components they specify; the entry naming the
  * most components wins (the first, of equals), so a value set for
  * (Cs-137, Lake) beats one set for Cs-137 alone.
+ *
+ * Made to be asked at every tuple of a block. The entries holding `key` are
+ * filed once, by the lists they name, so a tuple costs a lookup for each set
+ * of lists named rather than a pass over every entry: a block with an entry
+ * for each of its indices was read in time quadratic in them, and on a large
+ * model that was most of the build. Filed at the first ask, from the block as
+ * it stands then; a block edited after that needs a reader of its own.
  */
-function entryFor(block, key, tupleByList) {
-	let best = null;
-	let bestScore = -1;
-	for (const entry of block.entries ?? []) {
-		if (!Object.prototype.hasOwnProperty.call(entry, key)) continue;
-		let score = 0;
-		let ok = true;
-		for (const [listName, indexName] of Object.entries(entry.index)) {
-			if (tupleByList[listName] !== indexName) { ok = false; break; }
-			score++;
+function entryReader(block, key) {
+	let filed = null;
+	return (tupleByList) => {
+		filed ??= fileEntries(block, key);
+		let best = null;
+		let bestScore = -1;
+		let bestAt = Infinity;
+		for (const set of filed) {
+			// Most lists first: below the best score found, nothing can win.
+			if (set.size < bestScore) break;
+			let node = set.root;
+			for (let i = 0; i < set.size && node !== undefined; i++) {
+				node = node.get(tupleByList[set.lists[i]]);
+			}
+			if (node !== undefined && (set.size > bestScore || node.at < bestAt)) {
+				bestScore = set.size;
+				bestAt = node.at;
+				best = node.entry;
+			}
 		}
-		if (ok && score > bestScore) { bestScore = score; best = entry; }
+		return best;
+	};
+}
+
+/**
+ * The entries holding `key`, a set for each set of lists they name (most
+ * lists first), each filed by its index names in nested maps: one level a
+ * list, the first entry naming those indices at the bottom.
+ *
+ * A map finds a key as `===` would, but for NaN, which it finds and `===`
+ * never matches: an entry naming NaN is never under any tuple, so it is left
+ * out rather than filed.
+ */
+function fileEntries(block, key) {
+	const sets = new Map();
+	let at = -1;
+	for (const entry of block.entries ?? []) {
+		at++;
+		if (!Object.prototype.hasOwnProperty.call(entry, key)) continue;
+		// The same lists named in another order are the same set.
+		const pairs = Object.entries(entry.index)
+			.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+		if (pairs.some(([, name]) => name !== name)) continue;
+		const lists = pairs.map(([list]) => list);
+		const sig = JSON.stringify(lists);
+		let set = sets.get(sig);
+		if (!set) {
+			set = { lists, size: lists.length, root: lists.length ? new Map() : undefined };
+			sets.set(sig, set);
+		}
+		const leaf = { at, entry };
+		if (!pairs.length) {
+			set.root ??= leaf;
+			continue;
+		}
+		let node = set.root;
+		for (let i = 0; i < pairs.length - 1; i++) {
+			let next = node.get(pairs[i][1]);
+			if (next === undefined) node.set(pairs[i][1], next = new Map());
+			node = next;
+		}
+		// The first of equals stays.
+		const last = pairs[pairs.length - 1][1];
+		if (!node.has(last)) node.set(last, leaf);
 	}
-	return best;
+	return [...sets.values()].sort((a, b) => b.size - a.size);
 }
 
 /**
- * Which holder gives `key` at one index tuple: the entry `valueAt` reads it
- * from, or the block itself. What tells a table's curves per realisation
- * apart from points they were not given beside.
+ * Which holder gives `key` at an index tuple, as a function of the tuple: the
+ * entry `valueReader` reads it from, or the block itself. What tells a
+ * table's curves per realisation apart from points they were not given
+ * beside. See `entryReader` on when to make one.
  */
+export function holderReader(block, key) {
+	const entryAt = entryReader(block, key);
+	return (tupleByList) => entryAt(tupleByList) ?? block;
+}
+
+/**
+ * The value of `key` for a block at an index tuple, as a function of the
+ * tuple: the most specific entry's (see `entryReader`), which beats the
+ * block-level default. One reader for a block read at each of its tuples.
+ */
+export function valueReader(block, key) {
+	const entryAt = entryReader(block, key);
+	return (tupleByList) => {
+		const entry = entryAt(tupleByList);
+		return entry ? entry[key] : block[key];
+	};
+}
+
+/** `holderReader` asked once. */
 export function holderOf(block, key, tupleByList) {
-	return entryFor(block, key, tupleByList) ?? block;
+	return holderReader(block, key)(tupleByList);
 }
 
-/**
- * The value of `key` for a block at one index tuple: the most specific
- * entry's (see `entryFor`), which beats the block-level default.
- */
+/** `valueReader` asked once. */
 export function valueAt(block, key, tupleByList) {
-	const entry = entryFor(block, key, tupleByList);
-	return entry ? entry[key] : block[key];
+	return valueReader(block, key)(tupleByList);
 }

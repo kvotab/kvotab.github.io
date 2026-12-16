@@ -62,7 +62,7 @@
  * `J·S + df/dp`. See `uncarried`.
  */
 
-import { Project, valueAt } from '../domain/project.js';
+import { Project, valueReader } from '../domain/project.js';
 import { buildSystem, tupleByList } from './builder.js';
 import { effectiveValue } from '../domain/edit.js';
 import { switchTimes } from '../domain/switchtimes.js';
@@ -184,11 +184,12 @@ function readByDerivative(system) {
 /** Whether a recording block is started, stopped or reset by a discrete event. */
 function switchedByEvent(system, rec) {
 	const space = system.layout.indexSpace;
+	const fieldsAt = (EVENT_FIELDS[rec.kind] ?? []).map((field) => valueReader(rec.block, field));
 	for (let off = 0; off < rec.width; off++) {
 		const tuple = rec.dims.length ? tupleByList(space, rec.dims, off) : {};
-		for (const field of EVENT_FIELDS[rec.kind] ?? []) {
+		for (const fieldAt of fieldsAt) {
 			// At the scenario that runs, as the builder reads the event fields.
-			const v = valueAt(rec.block, field, space.pinScenario(rec.block.index_lists, tuple));
+			const v = fieldAt(space.pinScenario(rec.block.index_lists, tuple));
 			if (v != null && String(v).trim() !== '') return true;
 		}
 	}

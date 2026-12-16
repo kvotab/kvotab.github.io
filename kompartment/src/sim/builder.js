@@ -25,7 +25,7 @@
 import { parse, collectReferences, ParseError } from '../parser/parser.js';
 import { emit, buildFunction } from '../parser/compile.js';
 import { FUNCTIONS } from '../parser/functions.js';
-import { valueAt, holderOf, hasDydt } from '../domain/project.js';
+import { valueReader, holderReader, hasDydt } from '../domain/project.js';
 import { makeTable, LookupError } from '../domain/lookup.js';
 import { materialUnit } from '../domain/units.js';
 import { OPERATION_FUNCTION, operatedList } from '../domain/reduce.js';
@@ -474,17 +474,21 @@ export function buildSystem(project, { jacobian: wantJacobian = true } = {}) {
 	for (const l of project.lookups ?? []) {
 		const dims = dimsOf(l);
 		const width = space.width(dims);
+		const pointsAt = valueReader(l, 'points');
+		const realAt = valueReader(l, 'realisations');
+		const pointsHeldBy = holderReader(l, 'points');
+		const realHeldBy = holderReader(l, 'realisations');
 		for (let off = 0; off < width; off++) {
 			const tuple = entryTuple(l, dims, off);
-			const points = valueAt(l, 'points', tuple) ?? [];
-			const real = valueAt(l, 'realisations', tuple);
+			const points = pointsAt(tuple) ?? [];
+			const real = realAt(tuple);
 			if (real != null) {
 				const name = l.qname ?? l.name;
 				const shown = Object.values(tuple);
 				const where = shown.length ? `${name} [${shown.join(', ')}]` : name;
 				// Which entry, said as the builder says it of a table's other faults.
 				const at = dims.length ? `, at ${describeTuple(tuple)}` : '';
-				if (holderOf(l, 'realisations', tuple) !== holderOf(l, 'points', tuple)) {
+				if (realHeldBy(tuple) !== pointsHeldBy(tuple)) {
 					throw new BuildError(`its realisations are not beside the points they vary${at}.`, name);
 				}
 				const rows = realisationRows(real, points, at, name);
@@ -527,9 +531,10 @@ export function buildSystem(project, { jacobian: wantJacobian = true } = {}) {
 	// nothing sampled is the run it always was.
 	for (const pt of pointLayout) P[pt.slot] = pt.value;
 	for (const entry of paramLayout) {
+		const paramAt = valueReader(entry.block, 'value');
 		for (let off = 0; off < entry.width; off++) {
 			const tuple = entryTuple(entry.block, entry.dims, off);
-			const v = valueAt(entry.block, 'value', tuple);
+			const v = paramAt(tuple);
 			const n = Number(v);
 			if (!Number.isFinite(n)) {
 				throw new BuildError(`Value '${v}' is not a number`, entry.name);
@@ -554,9 +559,10 @@ export function buildSystem(project, { jacobian: wantJacobian = true } = {}) {
 		const width = space.width(dims);
 		const cache = new Map();
 		const base = TAB.length;
+		const pointsAt = valueReader(l, 'points');
 		for (let off = 0; off < width; off++) {
 			const tuple = entryTuple(l, dims, off);
-			const points = valueAt(l, 'points', tuple) ?? [];
+			const points = pointsAt(tuple) ?? [];
 			// A table whose points are distributed is *not* shared: two index
 			// slots reading one entry would otherwise be one draw shown twice,
 			// where every other distributed value is drawn per slot. Saying so
@@ -949,12 +955,13 @@ export function buildSystem(project, { jacobian: wantJacobian = true } = {}) {
 				state: meanStateByName.get(name) ?? null,
 			};
 			if (rec.mem >= 0) {
+				const startAt = valueReader(b, 'start_trigger');
 				for (let off = 0; off < entry.width; off++) {
 					const tuple = entryTuple(b, entry.dims, off);
 					// A recorder with a start event waits for it; one without
 					// records from the first step, which is the decision
 					// the min/max code generator makes when it generates the class.
-					const start = valueAt(b, 'start_trigger', tuple);
+					const start = startAt(tuple);
 					MEM.push(new Recorder(kind, {
 						operation: b.operation,
 						recording: !(start != null && String(start).trim() !== ''),
@@ -1222,11 +1229,12 @@ export function buildSystem(project, { jacobian: wantJacobian = true } = {}) {
 		// is worked out from the model and built directly, so that no name has
 		// to survive a round trip through the tokenizer.
 		if (a.kind === 'index_reduction' || a.kind === 'block_reduction') {
+			const targetAt = valueReader(a.block, a.kind === 'index_reduction' ? 'target' : 'targets');
 			for (let off = 0; off < a.width; off++) {
 				const tuple = entryTuple(a.block, a.dims, off);
 				const spec = a.kind === 'index_reduction'
-					? indexOperationAst(a, String(valueAt(a.block, 'target', tuple) ?? ''))
-					: aggregateAst(a, valueAt(a.block, 'targets', tuple) ?? []);
+					? indexOperationAst(a, String(targetAt(tuple) ?? ''))
+					: aggregateAst(a, targetAt(tuple) ?? []);
 				a.equations.push(spec.text);
 				a.asts.push(spec.ast);
 				if (spec.over) a.over = spec.over;
@@ -1243,9 +1251,10 @@ export function buildSystem(project, { jacobian: wantJacobian = true } = {}) {
 		// and never written after this, by the emitter or by anything else,
 		// so the tuples that share a text can share a tree.
 		const parsed = new Map();
+		const textAt = valueReader(a.block, a.valueKey);
 		for (let off = 0; off < a.width; off++) {
 			const tuple = entryTuple(a.block, a.dims, off);
-			const eq = String(valueAt(a.block, a.valueKey, tuple) ?? '0');
+			const eq = String(textAt(tuple) ?? '0');
 			a.equations.push(eq);
 			let ast = parsed.get(eq);
 			if (ast === undefined) {
@@ -1534,9 +1543,10 @@ export function buildSystem(project, { jacobian: wantJacobian = true } = {}) {
 	for (const rec of recorders) {
 		if (rec.kind !== 'trigger') continue;
 		rec.eventBase = eventSlots.length;
+		const directionAt = valueReader(rec.block, 'direction');
 		for (let off = 0; off < rec.width; off++) {
 			const tuple = entryTuple(rec.block, rec.dims, off);
-			const written = valueAt(rec.block, 'direction', tuple) ?? rec.block.direction;
+			const written = directionAt(tuple) ?? rec.block.direction;
 			eventSlots.push({
 				slot: rec.entry.base + off,
 				direction: DIRECTION_SIGN[written] ?? 0,
@@ -1555,9 +1565,10 @@ export function buildSystem(project, { jacobian: wantJacobian = true } = {}) {
 	for (const rec of recorders) {
 		if (rec.mem < 0) continue;
 		for (const field of EVENT_FIELDS[rec.kind]) {
+			const writtenAt = valueReader(rec.block, field);
 			for (let off = 0; off < rec.width; off++) {
 				const tuple = entryTuple(rec.block, rec.dims, off);
-				const written = valueAt(rec.block, field, tuple);
+				const written = writtenAt(tuple);
 				const text = written == null ? '' : String(written).trim();
 				if (!text) continue;
 
@@ -3927,11 +3938,12 @@ function buildInitialState(
 		// An event has happened no times yet.
 		if (s.kind === 'event') continue;
 		const initialKey = s.kind === 'waste_package' ? 'inventory' : 'initial';
+		const initialAt = valueReader(s.block, initialKey);
 		for (let off = 0; off < s.width; off++) {
 			const tuple = space.pinScenario(
 				s.block.index_lists, tupleByList(space, s.dims, off),
 			);
-			const eq = String(valueAt(s.block, initialKey, tuple) ?? '0');
+			const eq = String(initialAt(tuple) ?? '0');
 
 			const resolve = (name, indices) => {
 				// Resolved in the compartment's own sub-system, like any other

@@ -237,6 +237,15 @@ export function sparseMatVec(pattern, values, yp, out) {
  * pattern this builder was made from.
  */
 export function makeMiterBuilder(J) {
+	return miterOn(miterShape(J));
+}
+
+/**
+ * What `makeMiterBuilder` works out from J's pattern: M's pattern, and where
+ * J's entries and the diagonal land in it. Values of its own are given to it
+ * by `miterOn`, so one shape serves every matrix made from the pattern.
+ */
+function miterShape(J) {
 	const n = J.n;
 	if (J.m !== undefined && J.m !== n) throw new Error('makeMiterBuilder: J must be square');
 	const colPtr = J.colPtr ?? J.colptr;
@@ -270,7 +279,16 @@ export function makeMiterBuilder(J) {
 		diagPos[j] = pos[j];
 		for (let p = M.colptr[j]; p < M.colptr[j + 1]; p++) pos[M.rowind[p]] = -1;
 	}
+	return { n, colPtr, rowIdx, nzJ, Mp: M.colptr, Mi: M.rowind, jToM, diagPos };
+}
 
+/**
+ * A builder on a shape from `miterShape`: M with values of its own, which
+ * only its `update` writes. Read-only, the shape's arrays are shared.
+ */
+function miterOn(shape) {
+	const { n, colPtr, rowIdx, nzJ, Mp, Mi, jToM, diagPos } = shape;
+	const M = new CSC(n, n, Mp, Mi, new Float64Array(Mp[n]));
 	const Mx = M.values;
 	return {
 		M,
@@ -372,6 +390,7 @@ export class SparseLU {
 		this.failColumn = -1;		// step k at which no pivot was found
 		this.failOriginalColumn = -1;
 		this.over = false;			// stopped where its fill passed `limit`
+		this.reached = false;		// stopped where its work reached `enough`
 		this.pivotMin = 0;			// smallest |pivot| accepted
 		this.growth = 0;			// max|U| / max|A|, the growth factor
 		this.maxA = 0;
@@ -490,6 +509,9 @@ export class SparseLU {
 	 *        stability. tol = 0 is diagonal pivoting, which is unsafe.
 	 *   limit  a trial's: the factorisation stops, `over` set, as soon as L
 	 *        and U hold more entries than this. Nothing is solved with it.
+	 *   enough a trial's: it stops, `reached` set, as soon as its work
+	 *        (`flops`) comes to this much -- all a caller asking whether it
+	 *        would cost at least that needs to know. Nothing is solved with it.
 	 */
 	factorize(A, opts = {}) {
 		const n = this.n;
@@ -497,7 +519,9 @@ export class SparseLU {
 		const q = opts.q ?? null;
 		const tol = opts.tol ?? 1;
 		const limit = opts.limit ?? Infinity;
+		const enough = opts.enough ?? Infinity;
 		this.over = false;
+		this.reached = false;
 
 		const Ap = A.colptr, Ai = A.rowind, Ax = A.values;
 		this.qcol = q;
@@ -527,6 +551,13 @@ export class SparseLU {
 
 			const col = q ? q[k] : k;
 			const top = this._spsolve(Ap, Ai, Ax, col);
+			// Work enough already: the whole factorisation's is no less, as
+			// it only adds to this or, finding no pivot below, ends here.
+			if (this.flops >= enough) {
+				this.reached = true;
+				this.lnz = lnz; this.unz = unz;
+				return this;
+			}
 
 			// --- pivot choice, and the split of x into U(:,k) and L(:,k) -----
 			// Rows already pivotal belong to U; rows not yet pivotal are the
@@ -648,7 +679,7 @@ export class SparseLU {
 				+ `${this.failOriginalColumn} (step ${this.failColumn}); the matrix is singular`,
 			);
 		}
-		if (this.over) throw new Error('SparseLU.solve: the factorisation stopped at its limit');
+		if (this.over || this.reached) throw new Error('SparseLU.solve: the factorisation stopped at its limit');
 		const { perm, qcol } = this;
 		const t = this._solveWork ?? (this._solveWork = new Float64Array(n));
 		for (let k = 0; k < n; k++) t[k] = b[perm[k]];	 // t = P*b
@@ -916,6 +947,48 @@ function gigabytes(n) {
 }
 
 /**
+ * What `iterationMatrix` works out from J's pattern alone, by pattern: M's
+ * pattern and where J lands in it (`miterShape`), the reverse Cuthill-McKee
+ * order, the blocks and the model's own column order. The solver makes a
+ * matrix at every start, and a model that switches at fourteen times starts
+ * fifteen times a run, every realisation of a sample as often again: this is
+ * worked out once. Each is kept with a copy of the pattern it came from and
+ * used only while the pattern still holds the same entries, so what is made
+ * from it is what the pattern would make afresh.
+ */
+const SHAPES = new WeakMap();
+
+function shapeOf(pattern) {
+	const n = pattern.n;
+	const colPtr = pattern.colPtr ?? pattern.colptr;
+	const rowIdx = pattern.rowIdx ?? pattern.rowind;
+	// Held in anything but the Int32Arrays a pattern is documented with, it is
+	// worked out afresh: only those are copied and compared exactly.
+	if (!(colPtr instanceof Int32Array && rowIdx instanceof Int32Array)) {
+		return { pattern, miter: miterShape(pattern), rcm: null, split: null, natural: null };
+	}
+	const kept = SHAPES.get(pattern);
+	if (kept && kept.pattern.n === n && sameEntries(kept.pattern.colPtr, colPtr, n + 1)
+		&& sameEntries(kept.pattern.rowIdx, rowIdx, colPtr[n])) return kept;
+	const own = {
+		n,
+		nnz: colPtr[n],
+		colPtr: colPtr.slice(0, n + 1),
+		rowIdx: rowIdx.slice(0, colPtr[n]),
+	};
+	const shape = { pattern: own, miter: miterShape(own), rcm: null, split: null, natural: null };
+	SHAPES.set(pattern, shape);
+	return shape;
+}
+
+/** Whether `b` holds `a`'s first `count` entries, `a` holding no more. */
+function sameEntries(a, b, count) {
+	if (a.length !== count || b.length < count) return false;
+	for (let i = 0; i < count; i++) if (a[i] !== b[i]) return false;
+	return true;
+}
+
+/**
  * The iteration matrix Mass - a·J: formed, factorised and solved with, by
  * whichever LU is cheapest for this matrix.
  *
@@ -932,6 +1005,13 @@ function gigabytes(n) {
  * that is not a number -- goes to the LU `auto` would otherwise have used,
  * whose answer, or singular message, is final.
  *
+ * Where the block LU wins whatever the searching LU's trials would find, it is
+ * chosen without making them in full (`blocksWin`), as the C++ engine chooses
+ * it: the same LU, with the same pivots and counts. On an assessment's parts
+ * those trials cost many times the block LU's, at every start of the solver.
+ * Which column order the searching LU takes, and whether its factor fills in,
+ * are then worked out only if a formation falls back to it.
+ *
  * @param {{n, nnz, colPtr, rowIdx}|null} pattern J's pattern, or null for a
  *   Jacobian given as dense rows, which can only be factorised densely
  * @param {Float64Array|Float64Array[]} values J at the start, for the trials
@@ -943,6 +1023,8 @@ function gigabytes(n) {
  *   denseFill      `auto` goes dense past this share of n² (DENSE_FILL)
  *   denseMaxBytes  no dense matrix larger than this (DENSE_MAX_BYTES)
  *   blocks         false: the kept-pivot LU only whole, never a block at a time
+ *   lazy           false: every trial made in full, even where the block LU
+ *                  wins whatever they find (for the tests that compare)
  *   hints          {singular, noPattern}: sentences the page adds to those messages
  * @returns {{info: object, form(a, J, w, held), solve(rhs, out)}} `form`
  *   factorises Mass - a·J, in the variables y_i / w_i when `w` is given, with
@@ -1076,7 +1158,8 @@ export function iterationMatrix(pattern, values, opts = {}) {
 	}
 	if (mode === 'auto' && n < denseBelow && !tooBigForDense) return dense();
 
-	const builder = makeMiterBuilder(pattern);
+	const shape = shapeOf(pattern);
+	const builder = miterOn(shape.miter);
 	const factors = new SparseLU(n);
 	// Which column ordering, and indeed whether to be sparse at all, is decided
 	// here -- on one real factorisation of each candidate rather than on the
@@ -1089,36 +1172,46 @@ export function iterationMatrix(pattern, values, opts = {}) {
 	// but a large model whose states are declared in a scattered order can fill
 	// in many times as far in its own order, and that trial alone was most of
 	// the time it took to make the matrix.
-	const M = builder.update(1e-3, values, null, mass);
-	const rcm = reverseCuthillMcKee(M);
-	factors.factorize(M, { q: rcm });
-	const rcmFill = factors.singular ? Infinity : factors.lnz + factors.unz;
-	factors.factorize(M, { limit: rcmFill });
-	let best = factors.singular || factors.over ? Infinity : factors.lnz + factors.unz;
-	let q = null;
-	if (rcmFill < best) {
-		best = rcmFill;
-		q = rcm;
-	}
-	// Both trials singular tells us nothing about the fill, and it used to be
-	// read as infinite fill -- "sparse is hopeless, go dense". It is not a
-	// statement about the pattern at all: the trial is `Mass - 1e-3*J` at one
-	// instant, and a matrix that is singular there may factorise perfectly
-	// well at every step the solver actually takes. A 16,244-state
-	// assessment model ran for nine thousand years on the sparse path, met an
-	// event, found this trial singular at the restart, and was handed a dense
-	// iteration matrix of 2.1 GB, which took the process with it.
 	//
-	// So: keep the sparse path, on the ordering that suits these graphs, and
-	// let `form` report a matrix that is genuinely singular -- which it does,
-	// by name, with the reason.
-	if (best === Infinity) {
-		best = M.nnz;
-		q = rcm;
-	}
-	info.fill = best;
-	info.ordering = q ? 'reverse Cuthill-McKee' : 'natural';
-	const fillsIn = !tooBigForDense && best > denseFill * n * n;
+	// The two trials are made of the start's matrix M, which nothing writes
+	// before the searching LU's own first formation: at once, or -- where the
+	// block LU wins whatever they would find (`blocksWin` below) -- only when a
+	// formation first falls back to that LU.
+	const M = builder.update(1e-3, values, null, mass);
+	const rcm = shape.rcm ??= reverseCuthillMcKee(M);
+	let q = null;
+	let fillsIn = false;
+	let settled = false;
+	let gpFill = 0;
+	const settle = () => {
+		factors.factorize(M, { q: rcm });
+		const rcmFill = factors.singular ? Infinity : factors.lnz + factors.unz;
+		factors.factorize(M, { limit: rcmFill });
+		let best = factors.singular || factors.over ? Infinity : factors.lnz + factors.unz;
+		if (rcmFill < best) {
+			best = rcmFill;
+			q = rcm;
+		}
+		// Both trials singular tells us nothing about the fill, and it used to be
+		// read as infinite fill -- "sparse is hopeless, go dense". It is not a
+		// statement about the pattern at all: the trial is `Mass - 1e-3*J` at one
+		// instant, and a matrix that is singular there may factorise perfectly
+		// well at every step the solver actually takes. A 16,244-state
+		// assessment model ran for nine thousand years on the sparse path, met an
+		// event, found this trial singular at the restart, and was handed a dense
+		// iteration matrix of 2.1 GB, which took the process with it.
+		//
+		// So: keep the sparse path, on the ordering that suits these graphs, and
+		// let `form` report a matrix that is genuinely singular -- which it does,
+		// by name, with the reason.
+		if (best === Infinity) {
+			best = M.nnz;
+			q = rcm;
+		}
+		gpFill = best;
+		fillsIn = !tooBigForDense && best > denseFill * n * n;
+		settled = true;
+	};
 
 	const sparseForm = (a, J) => {
 		factors.factorize(builder.update(a, J, wScale, mass), { q });
@@ -1134,7 +1227,10 @@ export function iterationMatrix(pattern, values, opts = {}) {
 	// that would otherwise have been used, whose answer, or singular message,
 	// is final.
 	const kept = (lu) => {
-		const fallback = fillsIn ? (a, J) => denseForm(a, J, null) : sparseForm;
+		const fallback = (a, J) => {
+			if (!settled) settle();
+			return fillsIn ? denseForm(a, J, null) : sparseForm(a, J);
+		};
 		let current = lu;
 		const trialRepivots = lu.repivots;
 		info.sparse = true;
@@ -1161,6 +1257,61 @@ export function iterationMatrix(pattern, values, opts = {}) {
 			(rhs, out) => scaledSolve(current, rhs, out),
 		);
 	};
+	// A whole kept-pivot LU's trial, its pivots chosen by threshold Markowitz
+	// (`columns` null) or its rows in that column order, stopped once its work
+	// passes `most`; null where it stops or cannot pivot.
+	const trial = (columns, most) => {
+		if (most < 0) return null;
+		const lu = new RefactorLU(pattern, columns);
+		lu.limit = most;
+		const ok = lu.factor(1e-3, values, null, mass);
+		lu.limit = Infinity;
+		return ok ? lu : null;
+	};
+	const natural = () => (shape.natural ??= Int32Array.from({ length: n }, (_, i) => i));
+	const blocks = opts.blocks !== false && (mode === 'refactor' || mode === 'auto');
+
+	/**
+	 * The block LU, where it wins whatever the Gilbert-Peierls trials would
+	 * find, as the C++ engine's `blocks_win` chooses it: else null, and the
+	 * choice is made in full. The matrix falls into more than one block, and
+	 * the block LU is made within the budget. Its work is no more than the
+	 * alternative's, whichever that would be: the dense LU's, where the
+	 * searching factor fills in, else the searching LU's in either column
+	 * order, each factorised only until its work comes to the block LU's. And
+	 * no whole kept-pivot LU is made for less: by threshold Markowitz, or in
+	 * either column order. The trials made in full then choose the same LU,
+	 * with the same pivots and counts, since their limits only ever stop work
+	 * and this one stays under every limit they would set it.
+	 */
+	const blocksWin = () => {
+		const split = shape.split ??= blockTriangular(shape.pattern);
+		if (split.nblocks <= 1) return null;
+		const lu = new BlockLU(pattern, split);
+		lu.limit = mode === 'refactor' ? Infinity : OPS_BUDGET;
+		const ok = lu.factor(1e-3, values, null, mass);
+		lu.limit = Infinity;
+		if (!ok) return null;
+		const work = lu.ops;
+		if (mode === 'auto') {
+			if (!(work <= 0.25 * n * n * n / 3)) return null;
+			for (const order of [rcm, null]) {
+				factors.factorize(M, { q: order, enough: work });
+				if (!factors.reached) return null;
+			}
+		}
+		const less = work - 1;
+		if (trial(null, less) || trial(rcm, less) || trial(natural(), less)) return null;
+		return lu;
+	};
+	if (blocks && opts.lazy !== false) {
+		const lu = blocksWin();
+		if (lu) return kept(lu);
+	}
+
+	settle();
+	info.fill = gpFill;
+	info.ordering = q ? 'reverse Cuthill-McKee' : 'natural';
 	if (mode === 'refactor' || mode === 'auto') {
 		// Two trials on the same matrix: pivots chosen by threshold Markowitz,
 		// and rows chosen in the column order the searching LU found. The first
@@ -1180,8 +1331,8 @@ export function iterationMatrix(pattern, values, opts = {}) {
 		// decay chains with nothing flowing back -- costs nothing to factorise,
 		// and no whole trial is made.
 		let byBlocks = null;
-		if (opts.blocks !== false) {
-			const split = blockTriangular(pattern);
+		if (blocks) {
+			const split = shape.split ??= blockTriangular(shape.pattern);
 			if (split.nblocks > 1) {
 				const lu = new BlockLU(pattern, split);
 				lu.limit = limit;
@@ -1193,16 +1344,8 @@ export function iterationMatrix(pattern, values, opts = {}) {
 				}
 			}
 		}
-		const trial = (columns, most) => {
-			if (most < 0) return null;
-			const lu = new RefactorLU(pattern, columns);
-			lu.limit = most;
-			const ok = lu.factor(1e-3, values, null, mass);
-			lu.limit = Infinity;
-			return ok ? lu : null;
-		};
 		const byMarkowitz = trial(null, limit);
-		const byColumns = trial(q ?? Int32Array.from({ length: n }, (_, i) => i),
+		const byColumns = trial(q ?? natural(),
 			byMarkowitz ? Math.min(limit, byMarkowitz.ops) : limit);
 		let lu = byColumns && (!byMarkowitz || byColumns.ops < byMarkowitz.ops) ? byColumns : byMarkowitz;
 		if (byBlocks && (!lu || byBlocks.ops <= lu.ops)) lu = byBlocks;
@@ -1220,11 +1363,12 @@ export function iterationMatrix(pattern, values, opts = {}) {
 }
 
 /**
- * facsimile.html's and rtm.html's entry: `iterationMatrix` with their mode
- * and mass, their measurements for when a dense LU is cheaper, and their
- * shape: `form(a, J, w)`, `solve(rhs, out)` and `info`. The kept-pivot LU only
- * whole, as those pages have always factorised: a block at a time is
- * Kompartment's until their own references have been run on it.
+ * `iterationMatrix` as facsimile.html and rtm.html were to have it: their mode
+ * and mass, their measurements for when a dense LU is cheaper, their shape --
+ * `form(a, J, w)`, `solve(rhs, out)` and `info` -- and the kept-pivot LU only
+ * whole. Their solver does not come through here: the NDF calls
+ * `iterationMatrix` itself, for every page, and takes the block LU where the
+ * matrix falls into blocks. Called by resources/tests/facsimile/test-lu.js.
  */
 export function makeIterationMatrix(pattern, values, mode = 'auto', mass = null) {
 	return iterationMatrix(pattern, values, { mode, mass, denseBelow: 0, denseFill: 0.35, blocks: false });

@@ -47749,6 +47749,84 @@ test('a value is read from the entry that holds it: the most specific one, by on
 	assert(valueAt({ value: 8 }, 'value', {}) === 8 && valueAt({ entries: [] }, 'value', {}) === undefined, 'a block with no entries');
 });
 
+test('a block read at each of its tuples reads what a pass over every entry would', async () => {
+	const { valueReader, holderReader } = await import('../src/domain/project.js');
+	// The rule as it was written before the entries were filed: every entry
+	// looked at for every tuple. The readers must answer as it does, holder
+	// for holder, whatever the entries and tuples hold.
+	const scan = (block, key, tuple) => {
+		let best = null;
+		let bestScore = -1;
+		for (const entry of block.entries ?? []) {
+			if (!Object.prototype.hasOwnProperty.call(entry, key)) continue;
+			let score = 0;
+			let ok = true;
+			for (const [listName, indexName] of Object.entries(entry.index)) {
+				if (tuple[listName] !== indexName) { ok = false; break; }
+				score++;
+			}
+			if (ok && score > bestScore) { bestScore = score; best = entry; }
+		}
+		return best;
+	};
+	// Mulberry32, in whole 32-bit numbers. The usual line here, a product
+	// of the seed with 1103515245 taken in doubles, is past 2^53 and rounds:
+	// its draws in turn were so tied that no block was ever given two entries
+	// naming no list, and a reader that kept the last of them passed.
+	let seed = 20261216;
+	const rand = () => {
+		seed = (seed + 0x6D2B79F5) | 0;
+		let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+		t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+	};
+	const pick = (xs) => xs[Math.floor(rand() * xs.length)];
+	// Names that sort, enumerate or read unlike plain words: numeric keys come
+	// first in an object whatever order they were written in, and a tuple
+	// without 'toString' still reads one from its prototype.
+	const LISTS = ['Nuclide', 'Place', 'Time', '0', '10', 'toString', 'constructor'];
+	const NAMES = ['a', 'b', 'c', 'a', 'b', 1, NaN, undefined, null, '1'];
+	const subset = () => LISTS.filter(() => rand() < 0.35).sort(() => rand() - 0.5);
+	let tuples = 0;
+	let held = 0;
+	for (let b = 0; b < 1500; b++) {
+		const entries = [];
+		const count = Math.floor(rand() * 14);
+		for (let e = 0; e < count; e++) {
+			const index = {};
+			for (const list of subset()) index[list] = pick(NAMES);
+			const entry = { index };
+			if (rand() < 0.8) entry.value = `v${b}.${e}`;
+			else entry.unit = 'g';
+			entries.push(entry);
+		}
+		const block = { value: 'default', entries };
+		const valueOf = valueReader(block, 'value');
+		const holder = holderReader(block, 'value');
+		for (let t = 0; t < 40; t++) {
+			const tuple = {};
+			for (const list of subset()) tuple[list] = pick(NAMES);
+			const want = scan(block, 'value', tuple);
+			assert(holder(tuple) === (want ?? block),
+				`block ${b}, at ${JSON.stringify(tuple)}: entry ${entries.indexOf(holder(tuple))}, not ${entries.indexOf(want)}`);
+			const got = valueOf(tuple);
+			assert(Object.is(got, want ? want.value : block.value), `block ${b}: the value read is not the holder's`);
+			tuples++;
+			if (want) held++;
+		}
+	}
+	// Enough of them found an entry, and enough did not, to say something.
+	assert(held > tuples / 4 && held < (3 * tuples) / 4, `${held} of ${tuples} tuples held by an entry`);
+	// A reader looks at the entries at its first ask, not before: one made for
+	// a block never read (a list with no indices) fails on nothing, as the
+	// pass it stands in for never did.
+	const broken = { value: 1, entries: [null] };
+	const unread = valueReader(broken, 'value');
+	let threw = false;
+	try { unread({}); } catch { threw = true; }
+	assert(threw, 'a malformed entry is not looked at once asked');
+});
+
 test('the app script’s opening lines name the tabs the page has', async () => {
 	const { readFileSync } = await import('node:fs');
 	// The list had stood at six of them while the page grew to nine.

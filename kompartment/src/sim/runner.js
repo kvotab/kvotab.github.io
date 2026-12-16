@@ -15,7 +15,7 @@ import { buildSystem, tupleByList, describeTuple, BuildError } from './builder.j
 import { julia } from '../ode/julia-solvers.js';
 import { audit as auditBudget } from '../domain/massbalance.js';
 import { cellNames, heldCells, usesCells } from '../domain/farfield.js';
-import { valueAt } from '../domain/project.js';
+import { valueReader } from '../domain/project.js';
 import { dormandPrince, rosenbrock23, SolverError } from '../ode/one-step.js';
 import { variableOrder } from '../ode/variable-order.js';
 import { explainNonFinite } from './nonfinite.js';
@@ -126,10 +126,9 @@ export function absoluteTolerance(project, layout) {
 	for (const s of layout.states) {
 		// A waste package's two inventories take the block's tolerance too.
 		if (s.kind !== 'compartment' && s.kind !== 'waste_package') continue;
+		const abstolAt = valueReader(s.block, 'abstol');
 		for (let off = 0; off < s.width; off++) {
-			const v = valueAt(
-				s.block, 'abstol', tupleByList(layout.indexSpace, s.dims, off),
-			);
+			const v = abstolAt(tupleByList(layout.indexSpace, s.dims, off));
 			if (v == null || v === '') continue;
 			const n = Number(v);
 			// Validation refuses anything else; a project object built by
@@ -254,10 +253,9 @@ export function run(input, opts = {}) {
 			// The inventories inside waste packages are inventories: floored
 			// like a compartment's, by the block's own switch.
 			if (s.kind !== 'compartment' && s.kind !== 'waste_package') continue;
+			const flooredAt = valueReader(s.block, 'non_negative');
 			for (let i = 0; i < s.width; i++) {
-				const v = valueAt(
-					s.block, 'non_negative', tupleByList(system.layout.indexSpace, s.dims, i),
-				);
+				const v = flooredAt(tupleByList(system.layout.indexSpace, s.dims, i));
 				nonNegative[s.base + i] = v !== false;
 			}
 		}

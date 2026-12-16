@@ -4791,7 +4791,7 @@ realisation is the way past it.
 
 `realisations` beside a table's points -- `{values: rows | link, pos}`, on the
 block or on an entry -- gives the table one curve per realisation, a value for
-each point. It is beside the points it varies or nowhere: `holderOf`
+each point. It is beside the points it varies or nowhere: `holderReader`
 (`src/domain/project.js`) finds which entry, or the block, holds each, and a
 table whose curves and points are held apart is refused.
 
@@ -5863,6 +5863,26 @@ state from the share that owns it into the whole model's vector, and the result 
 split. The check above, that a part's derivative is the whole model's on its
 states to zero difference, is now a test, on every job of the bundled
 four-nuclide model.
+
+**A block's entries are filed once a build.** What a block holds at an index
+tuple is the most specific entry's value -- the entry naming the most lists,
+the first of those naming as many -- or the block's own. The builder asks it at
+every tuple of every block, and each answer used to look at every entry of the
+block: time quadratic in the entries of a block that has one for each of its
+indices, which a large model's blocks often do. On the largest assessment that
+was two thirds of a part's build. The builder, the runner and the local
+sensitivities now make a reader for each block and key (`valueReader` and
+`holderReader` in `src/domain/project.js`). At its first ask it files the
+entries holding the key by the lists they name, in nested maps from index name
+to the first entry naming it, so a tuple costs a lookup for each set of lists
+named. The rule is the same: `test/run.js` compares the readers with the pass
+over every entry on 1,500 made-up blocks, with numbers, NaN, missing lists and
+lists named like an object's own properties among them, and catches five of
+six deliberate faults; the sixth only tries the sets in another order, which
+gives the same answers more slowly. The
+assessment's builds, whole and in its 32 parts, gave the same generated code,
+parameter vector, start state and layout as before. A part took 0.67 s to
+build where it took 2.7, and the whole model 2.2 s where it took 4.3.
 
 **Two things the real models taught it.** An equation may pin a material by
 name -- a coefficient read at carbon-14 for every nuclide, `k[C-14]` -- and a
@@ -8807,8 +8827,11 @@ to 3·10^-13 of themselves; the division stays, as RefactorLU has it.
 then kept only where it costs less, and stops as soon as it has spent as much.
 A matrix of one state per block -- decay chains with nothing flowing back --
 costs nothing to factorise, and no whole trial is made. The stats say `refactor`, ordering `block triangular, threshold Markowitz`.
-facsimile.html and rtm.html do not take it (`makeIterationMatrix` passes
-`blocks: false`): their references have not been run on it.
+facsimile.html and rtm.html take it too. `makeIterationMatrix`, which passes
+`blocks: false`, was to keep them on the whole LU, but their solver is the same
+NDF, which calls `iterationMatrix` itself; only facsimile's LU test calls
+`makeIterationMatrix`. Their references are run on the block LU: every one of
+the 38 runs of facsimile's `run.js --all` takes it.
 
 **The trial in the model's own order.** The column order of the Gilbert-Peierls
 LU was chosen from two whole factorisations, the model's own order and reverse
@@ -8983,8 +9006,52 @@ chosen over it; on a dense block past the budget; and on the application's own
 400 matrices, where their fixtures are written. Of eleven deliberate faults it
 catches eight. Of the other three, one only sends more choices the long way,
 and two are in the model's own column order, which in some 80,000 matrices
-tried never cost less than the block LU. The browser and the Python and Julia
-engines make the choice in full.
+tried never cost less than the block LU; the browser's tests have since met
+matrices on which the kept-pivot LU in that order does (below). The Python and
+Julia engines make the choice in full.
+
+**The choice made lazily, in the browser.** The application's own solver now
+chooses the same way (`blocksWin` in `iterationMatrix`, `src/ode/core/sparse.js`,
+written in the site's resources/js/ode/), by the C++ engine's rules: a
+Gilbert-Peierls factorisation stops once its work comes to the block LU's
+(`factorize`'s `enough`, which sets `reached`), and the searching LU's column
+order and fill are settled from the start's matrix at the first formation that
+falls back to it. That matrix is each matrix's own. What the choice works out
+from the pattern alone -- M's pattern and where J lands in it, the reverse
+Cuthill-McKee order, the blocks -- is now kept by pattern and shared by every
+matrix made from it (`shapeOf`), kept with a copy of the pattern and used only
+while the pattern holds the same entries. The solver makes a matrix at each of
+its starts, so an assessment's part worked all that out fifteen times a run,
+and a sample works it out as often again for every realisation.
+
+On the assessment, its 32 parts each run as a page's part worker runs one,
+fresh, on one thread (the least of two rounds, before and after alternated,
+other programs at up to four cores), gave the same state at every time to the
+bit, in the same steps. Their solves took 117.8 s where they took 129.7: the
+uranium chain, 56,475 states, 25.4 s where it took 29.3, the parts of 31,375
+and 37,650 states 15 and 19 % less, the parts of 6,275 states 3 % less. With
+the entries filed once (*Solving the parts at once*), building and solving them
+took 147.1 s where it took 222.4. facsimile.html and rtm.html take the block LU
+(*The kept-pivot LU a block at a time*), so the lazy choice serves them too:
+facsimile's `run.js --all` prints the same 1,724 lines, timings aside, and its
+38 runs took 4.6 s where they took 8.1, on a busy machine; rtm's 42 examples
+give the same bits in the same steps.
+
+`resources/tests/ode/test-core.mjs` makes every choice both ways (`lazy: false`
+is the choice in full) and compares them, with six formations each, as the C++
+engine's test does and on the same shapes of matrix: 841 choices made lazily,
+234 settled later by a formation that fell back, 7,527 solves to the bit. It
+adds four matrices, found among some 700,000 made up, on which a whole
+kept-pivot LU in a column order costs less than the block LU: reverse
+Cuthill-McKee's order in two, the model's own in two. The C++ engine makes the
+same trials, but its tests meet no such matrix. Of sixteen deliberate faults the
+test catches fifteen. The sixteenth drops the Gilbert-Peierls trial in the
+model's own column order. Wherever, in those 700,000 matrices, that LU cost less
+than the block LU, the kept-pivot LU in that order cost less too, and the
+choice's next trial catches that. The Python engine's
+`python/tests/test_engine_sparse.py`, which plays its port of the choice in
+full against the application's, every choice, `info` and solve to the bit,
+passes as before.
 
 **The block LU shared with threads that have nothing else to do, on the C++
 engine.** A run split into parts takes as long as its largest part. On the

@@ -110,7 +110,7 @@ const RtmUI = {};
   }
 
   const STORAGE_KEY = 'kvot-rtm-v1';
-  const WORKER_URL = 'rtm/js/rtm-worker-entry.js?v=20261209';
+  const WORKER_URL = 'rtm/js/rtm-worker-entry.js?v=20261216';
   const DEFAULT_WIDTH = 330;
 
   /* ---------------------------------------------------------------------
