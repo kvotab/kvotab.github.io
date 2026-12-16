@@ -590,8 +590,9 @@ const CY_NET = (() => {
 
   // A game run on a phone is also played on it: its own player is linked
   // to the game by two ends in the page. What one end sends the other
-  // gets as a copy and in a later task, as a channel would deliver it.
-  // There is no heartbeat: neither end can go away without the other.
+  // gets as a copy, in a later task and in the order sent, as a channel
+  // would deliver it. There is no heartbeat: neither end can go away
+  // without the other.
   function pair() {
     const end = (id) => {
       const l = {
@@ -603,6 +604,7 @@ const CY_NET = (() => {
         closed: false,
         handler: null,
         inbox: [],
+        queue: [],           // sent to this end, not yet handed over
         onclose: null,
         other: null,
         sent: 0,
@@ -618,12 +620,19 @@ const CY_NET = (() => {
           let copy;
           try { copy = JSON.parse(JSON.stringify(m)); } catch (e) { return false; }
           l.sent++;
+          // Each message has a task of its own, and each task hands over the
+          // oldest message waiting, so they come in the order sent: a browser
+          // holds back a timer set deep in nested timers (by 4 ms or more)
+          // and not one set from an event, so a later message's task can run
+          // before an earlier one's.
+          const o = l.other;
+          o.queue.push(copy);
           setTimeout(() => {
-            const o = l.other;
-            if (o.closed) return;
+            if (o.closed || !o.queue.length) return;
             o.received++;
-            if (o.handler) o.handler(copy);
-            else o.inbox.push(copy);
+            const c = o.queue.shift();
+            if (o.handler) o.handler(c);
+            else o.inbox.push(c);
           }, 0);
           return true;
         },

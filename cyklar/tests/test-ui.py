@@ -1381,6 +1381,32 @@ async def host_do(ph, button, touch=False):
     await ph.until("!document.getElementById('cy-hostsheet').open", 3)
 
 
+# The game holds back one phone's 'seen' and takes it, from a message event,
+# right after it has taken that of its own phone: the moment when the views it
+# then sends its own phone could cross, if that phone's button was pressed
+# deep in nested timers (as a loop of timers on that phone presses it).
+HOLD_SEEN = """((pid) => {
+  const tv = CY.test.tv();
+  const theirs = tv.links.get(pid), own = tv.links.get(CY.inspect().pid);
+  const take = theirs.onmessage, mine = own.onmessage;
+  let held = null;
+  const go = new MessageChannel();
+  go.port2.onmessage = () => { theirs.onmessage = take; const m = held; held = null; if (m) take(m); };
+  theirs.onmessage = (m) => { if (m.t === 'seen' && !held) held = m; else take(m); };
+  own.onmessage = (m) => { mine(m); if (m.t === 'seen') { own.onmessage = mine; go.port1.postMessage(0); } };
+  window.__heldSeen = () => !!held;
+  return own.local === true;
+})(%s)"""
+
+# The button pressed from a timer 14 deep in nested timers: Chrome holds back a
+# timer set there by 4 ms, Safari's engine (from about 11 deep) by 4 to 9.
+SEEN_DEEP = """new Promise((done) => {
+  let k = 0;
+  const step = () => { if (++k < 14) { setTimeout(step, 0); return; } document.getElementById('cy-ph-seen').click(); done(k); };
+  setTimeout(step, 0);
+})"""
+
+
 async def pocket():
     br = Browser()
     await br.start()
@@ -1605,10 +1631,20 @@ async def pocket():
 
         # round 2: a phone loses contact, and comes back through another phone
         await ada.until("CY.inspect().tv.phase === 'reveal' && CY.inspect().tv.round === 2", 4)
-        for ph in phones:
-            await hold_card(ph, touch[ph.name])
-        await ada.until("CY.inspect().tv.phase === 'draw'", 4)
+        # the last card seen is Cecilia's, taken right after that of the phone that runs the game
         cid = next(i for i, p in ph_of.items() if p is cecilia)
+        await ada.js(HOLD_SEEN % json.dumps(cid))
+        for ph in (bo, cecilia):
+            await hold_card(ph, touch[ph.name])
+        await ada.until("window.__heldSeen()", 3)
+        x, y = await ada.press('#cy-ph-card', touch['Ada'])
+        await ada.release(x, y, touch['Ada'])
+        await ada.js(SEEN_DEEP)
+        await ada.until("CY.inspect().tv.phase === 'draw'", 4)
+        await asyncio.sleep(0.3)
+        check('the last card seen comes right after that of the phone that runs the game, its button pressed deep in nested timers: '
+              'that phone shows the drawing, as the game does (what the game sends it comes in the order sent)',
+              await ada.js("[CY.inspect().tv.phase, CY.inspect().v.phase, CY.inspect().screen === 'reveal']"), ['draw', 'draw', False])
         await ada.js(f"(CY.test.tv().links.get({json.dumps(cid)}).close('test'), 1)")
         check('a phone that loses contact says where the way back is: a code on another phone', (
             await cecilia.until("CY.inspect().screen === 'lost'", 12), await cecilia.js("document.getElementById('cy-ph-losttext').textContent")),

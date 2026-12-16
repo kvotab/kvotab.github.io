@@ -99,8 +99,10 @@ game when it comes before the browser has taken the answer (the browser
 connects on threads of its own, and the channel can open first); and the
 answers refused (unreadable, an offer, another game's, one the browser will
 not take). And the two ends of a link within one page, by which a phone that
-runs a game plays in it: what is sent arrives as a copy, in order, after the
-call that sends it, and one end closed closes both.
+runs a game plays in it: what is sent arrives as a copy, after the call that
+sends it, and in the order sent, each in a task of its own, even when the
+first one's timer is held back longer than the next one's (as a browser holds
+back a timer set deep in nested timers); and one end closed closes both.
 
 The third suite drives the page in headless Chrome: a big screen of 1440 x 900
 and three or four phones (eleven in one section), each a tab of a phone's size
@@ -176,8 +178,11 @@ has to run while a phone's tab is in front. Its sections:
   small above the votes, the guess and the result (a tap makes it big), how
   many have voted, everyone's points at each result, a phone lost and back
   through another's phone, the standings, the pictures saved as a PNG from
-  the phone that runs the game, playing again. And a tablet held upright,
-  which is asked too and chooses to be the big screen.
+  the phone that runs the game, playing again. When the last card seen comes
+  right after that of the phone that runs the game, its button pressed deep
+  in nested timers, that phone shows the drawing as the game does: what the
+  game sends it comes in the order sent. And a tablet held upright, which is
+  asked too and chooses to be the big screen.
 - `words`: the players' own words in the page. The setting; the form on
   every phone and the counts on the big screen (never the words); each
   refusal in words (nothing written, the same word, five waiting, one that

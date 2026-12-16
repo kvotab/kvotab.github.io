@@ -13,7 +13,8 @@
    or a link. The offers of a game, with stand-ins for the browser's
    connections: the one shown, those for the phones that let others in,
    which are kept and which closed, and which answers are taken. The two
-   ends of a link within one page. Exit status 0 when every check passes.
+   ends of a link within one page, and the order they deliver in. Exit
+   status 0 when every check passes.
 
    The browser suite (test-ui.py) reads the same codes with Chrome's
    BarcodeDetector, which reads all 160 of them; jsQR reads all but one,
@@ -373,6 +374,20 @@ async function later() {
   check('... not delivered within the call that sends it', back, []);
   await new Promise((r) => setTimeout(r, 5));
   check('... but soon after', back, ['reply']);
+  // A browser holds back a timer set deep in nested timers (by 4 ms or
+  // more) and not one set from an event: here the first message's timer
+  // waits longer than the next one's, as a browser can make it.
+  const [giver, getter] = N.pair();
+  const arrived = [];
+  getter.onmessage = (m) => { arrived.push(m.t); Promise.resolve().then(() => arrived.push('after ' + m.t)); };
+  const timer = global.setTimeout;
+  let holdFirst = true;
+  global.setTimeout = (fn, ms) => { const wait = holdFirst ? 8 : ms; holdFirst = false; return timer(fn, wait); };
+  giver.send({ t: 'card' });
+  giver.send({ t: 'drawing' });
+  global.setTimeout = timer;
+  await new Promise((r) => setTimeout(r, 20));
+  check('... in the order sent, each in a task of its own, though the first one\'s timer is held back longer than the next one\'s', arrived, ['card', 'after card', 'drawing', 'after drawing']);
   const ring = {};
   ring.self = ring;
   check('... what can not be written as JSON is not sent', near.send(ring), false);
