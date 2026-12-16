@@ -644,6 +644,9 @@ as DarcyTools and GDAL write it (Fortran numbers, a list between |, a decimal
 comma), attributes, text beside elements, entities, CDATA, namespaces,
 UTF-16 and ISO-8859-1; broken files of both, refused saying where, an entity
 bomb, an external entity, an HTML page; markup in every name and value.
+Why an XML file is refused is the browser's XML parser's to say, and its words
+changed under the test in Chrome 159, so the test checks only what the page
+adds to them: the file, that it is no XML, and the line and column.
 
     python3 test-json-xml.py
 

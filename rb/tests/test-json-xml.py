@@ -34,6 +34,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -364,15 +365,23 @@ async def main():
             check('500 records that share no element are each shown as itself, not a table of 10,000 columns',
                   (len(rows), rows[0], value(o, '/r/e[500]/t499_19')), (500, '/r/e[001]', 19))
 
+            # Why an XML file is refused is the browser's XML parser's to say, in its own words, which change with
+            # the parser: for bad.xml Chrome 159 says "Opening and ending tag mismatch: root line 1 and b" at column
+            # 19, where the Chrome the test was written with said "Unexpected closing tag: b != root" at column 18,
+            # and for the bomb "Maximum entity amplification factor exceeded" where it said "Entity too big". What
+            # the page adds is checked: the file, that it is no XML, and where. A check that fails shows the banner.
             before = await page.ev('fileOrder.length')
             await pick_files(page, [at('bad.xml')])
+            said = await banner(page)
             check('broken XML is refused, saying where',
-                  ('Unexpected closing tag: b != root at line 1, column 18' in await banner(page), await page.ev('fileOrder.length')),
-                  (True, before))
+                  (bool(re.search(r'bad\.xml could not be read as XML: .+ at line 1, column \d+\.', said)) or said,
+                   await page.ev('fileOrder.length')), (True, before))
             t0 = time.time()
             await pick_files(page, [at('bomb.xml')])
+            said = await banner(page)
             check('an entity that grows without end is refused, at once',
-                  ('Entity too big' in await banner(page), time.time() - t0 < 10, await page.ev('fileOrder.length')), (True, True, before))
+                  ('bomb.xml could not be read as XML: ' in said and 'entit' in said.lower() or said, time.time() - t0 < 10,
+                   await page.ev('fileOrder.length')), (True, True, before))
             await pick_files(page, [at('external.xml')])
             e = await page.ev(DUMP % json.dumps('external.xml'), timeout=60)
             check('an entity naming a file outside is not read', value(e, '/r'), '')
