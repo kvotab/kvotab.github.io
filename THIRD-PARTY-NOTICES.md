@@ -15,10 +15,12 @@ others. Each item keeps its own licence.
 | [smol-toml](https://github.com/squirrelchat/smol-toml) 1.9.0 | BSD-3-Clause | `vendors/js/smol-toml-1.9.0/LICENSE`; headers in its files |
 | [FileSaver.js](https://github.com/eligrey/FileSaver.js) | MIT | `vendors/js/FileSaver.min.js` |
 | [jsQR](https://github.com/cozmo/jsQR) 1.4.0, its `dist/jsQR.js` unmodified, for reading the phones' codes in `cyklar.html` where the browser has no `BarcodeDetector` | Apache-2.0 | `vendors/js/LICENSE-jsQR.txt` |
-| [OrdinaryDiffEq.jl](https://github.com/SciML/OrdinaryDiffEq.jl) (ported to JavaScript, and from there to Python) | MIT | `resources/js/ode/julia/LICENSE`, `kompartment/src/ode/julia/LICENSE`, `kompartment/python/kompartment/engine/solvers/julia/LICENSE` |
+| [OrdinaryDiffEq.jl](https://github.com/SciML/OrdinaryDiffEq.jl) (ported to JavaScript, and from there to Python; and the coefficients of Verner's pairs in `pylab/py/plab/vernertab.py`) | MIT | `resources/js/ode/julia/LICENSE`, `kompartment/src/ode/julia/LICENSE`, `kompartment/python/kompartment/engine/solvers/julia/LICENSE`; header of `pylab/py/plab/vernertab.py` |
 | [Krylov.jl](https://github.com/JuliaSmoothOptimizers/Krylov.jl) (its GMRES, ported to JavaScript and Python) | MPL-2.0 | headers in `resources/js/ode/julia/core/krylov.js` (and its copies in `kompartment/src/ode/julia/core/` and `resources/js/ode-julia.js`), `kompartment/python/kompartment/engine/solvers/julia/krylov.py` |
-| [GlobalSensitivity.jl](https://github.com/SciML/GlobalSensitivity.jl) (ported to JavaScript, and from there to Python), with the parts of [KernelDensity.jl](https://github.com/JuliaStats/KernelDensity.jl), [Interpolations.jl](https://github.com/JuliaMath/Interpolations.jl) and [ComplexityMeasures.jl](https://github.com/JuliaDynamics/ComplexityMeasures.jl) its methods use | MIT | `kompartment/src/domain/gsa.LICENSE`, `kompartment/python/kompartment/stats/gsa.LICENSE` |
-| [SALib](https://github.com/SALib/SALib) (methods ported to JavaScript: PAWN, discrepancy, the radial design, Morris's optimal trajectories, bootstrap intervals, interaction effects; and from there to Python) | MIT | `kompartment/src/domain/salib.LICENSE`, `kompartment/python/kompartment/stats/salib.LICENSE` |
+| [GlobalSensitivity.jl](https://github.com/SciML/GlobalSensitivity.jl) (ported to JavaScript, and from there to Python), with the parts of [KernelDensity.jl](https://github.com/JuliaStats/KernelDensity.jl), [Interpolations.jl](https://github.com/JuliaMath/Interpolations.jl) and [ComplexityMeasures.jl](https://github.com/JuliaDynamics/ComplexityMeasures.jl) its methods use; `smui/py/smui/sensitivity.py` ports measures from the JavaScript | MIT | `kompartment/src/domain/gsa.LICENSE`, `kompartment/python/kompartment/stats/gsa.LICENSE`, `smui/LICENSE` |
+| [SALib](https://github.com/SALib/SALib) (methods ported to JavaScript: PAWN, discrepancy, the radial design, Morris's optimal trajectories, bootstrap intervals, interaction effects; and from there to Python) | MIT | `kompartment/src/domain/salib.LICENSE`, `kompartment/python/kompartment/stats/salib.LICENSE`, `smui/LICENSE` |
+| [SciPy](https://scipy.org/)'s BDF solver and its initial step (`scipy/integrate/_ivp`), as the NDF method in `pylab/py/plab/odesolvers.py` | BSD-3-Clause | `pylab/LICENSE` |
+| [JMPReader.jl](https://github.com/jaakkor2/JMPReader.jl) (ported to Python in `smui/py/smui/jmp.py`, to read JMP data tables in `smui.html`) | MIT | header of `smui/py/smui/jmp.py` |
 | Coordinate conversions by Arnold Andreasson (`gausskruger.js`, `lat_lon_conv.js`, and the proj.html scripts grown from his: `proj.js`, `proj-map.js`, `proj-grids.js`) | MIT | headers in the files |
 | Error-function coefficients in `resources/js/erf.js` | Boost Software License 1.0 (John Maddock) | header in the file |
 | CALERF (`resources/js/erf.f`, `erf.js`; its coefficients also in `distributions/js/special.js`, and those of its first interval in `kompartment/src/parser/functions.js` and `kompartment/python/kompartment/stats/_normal.py`) | public domain (W. J. Cody, Netlib SPECFUN) | header in the file |
@@ -33,9 +35,11 @@ jQuery and jQuery UI (MIT), MathJax (Apache-2.0), Leaflet (BSD-2-Clause),
 SortableJS (MIT), h5wasm (BSD-3-Clause), JSZip (MIT/GPLv3 dual), pdf.js
 (Apache-2.0), sql.js (MIT, with SQLite, public domain), h5wasm-plugins (ISC;
 the compression libraries it is built from keep their own licences) only when
-an HDF5 file in `rb.html` or `smui.html` needs one of its decompressors, and — only when a
-model in Kompartment asks for a SciPy solver — Pyodide (MPL-2.0) with the
-CPython (PSF), NumPy and SciPy (BSD-3-Clause) builds it carries. When a
+an HDF5 file in `rb.html` or `smui.html` needs one of its decompressors, and
+Pyodide (MPL-2.0) with the CPython (PSF), NumPy and SciPy (BSD-3-Clause)
+builds it carries: always in `pylab.html` and `smui.html`, which load further
+Python packages from it under their own licences, and in Kompartment only when
+a model asks for a SciPy solver. When a
 picture of a word list is read in `flashcards.html`, tesseract.js and
 tesseract.js-core (Apache-2.0; Tesseract itself is Apache-2.0) and
 Tesseract's trained models for Swedish, English and Spanish (Apache-2.0,

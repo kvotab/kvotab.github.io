@@ -1,0 +1,68 @@
+# Reactive Transport
+
+Specify and solve reactive transport models in the browser: write the reactions
+in the usual way, choose a batch reactor or add diffusion and advection, and
+integrate with a stiff solver on an analytic sparse Jacobian built from your
+own reaction set. Waters and runs go to and from PHREEQC, which runs in the
+page, and a model can be swept, fitted and run under uncertainty.
+
+**Page:** [`rtm.html`](../rtm.html) · **On the web:** <https://kvotab.se/rtm.html>
+
+## Running it
+
+`rtm.html` stays at the top of the repository, so that its address on the site
+does not change. It loads its own files from this folder and the site's shared
+ones from `resources/` and `vendors/`. To run it from a copy of the repository,
+serve the repository's top folder:
+
+```sh
+python3 resources/tests/serve.py 8000
+```
+
+and open <http://127.0.0.1:8000/rtm.html>.
+
+## What is in this folder
+
+| Path | What it is |
+|---|---|
+| `js/rtm-model.js` | the compiler: a model text to a right-hand side and an analytic sparse Jacobian, for batch cells or a column with diffusion and advection |
+| `js/rtm-worker.js`, `js/rtm-worker-entry.js` | compiling and integrating a model off the page |
+| `js/rtm-phreeqc*.js`, `js/rtm-sf-phreeqc.js`, `js/rtm-mix.js` | PHREEQC in the page: a water into a model, a run back out, batches over a table of waters, and the Simple Functions on PHREEQC |
+| `js/rtm-import.js` | opening models kept as semicolon-separated database files |
+| `js/rtm-hdf5.js` | a run as an HDF5 file, in the shape the Data Browser reads |
+| `js/rtm-gsa/` | sensitivity indices for the Uncertainty tab |
+| `js/rtm-ui*.js` | the page, as files that share one object (`rtm-ui-core.js` lists them) |
+| `js/rtm-default.js`, `js/rtm-examples.js` | the built-in model and the example models, written by the scripts in `scripts/` |
+| `scripts/` | `gen-rtm-default.py` and `gen-rtm-examples.py` |
+| `css/` | the page's style |
+| `tests/` | the tests |
+
+The page builds on other tools' files: the solver and the ODE packages in
+`../resources/js/`, FACSIMILE's model language and solver panel
+(`../facsimile/js/`), the Simple Functions (`../simplefunctions/js/`), some of
+Kompartment's domain modules (`../kompartment/src/domain/`), and PHREEQC
+compiled to WebAssembly (`../vendors/phreeqc/`).
+
+## Tests
+
+```sh
+node rtm/tests/test-model.js            # the mathematics
+node rtm/tests/test-phreeqc.js          # the hand-off to and from PHREEQC
+node rtm/tests/test-sf-phreeqc.js       # the Simple Functions on PHREEQC
+node rtm/tests/test-ui-files.js         # the page script's files against their rules
+python3 rtm/tests/test-hdf5.py          # the HDF5 file, read with h5py
+python3 rtm/tests/test-ui.py            # needs a server and a headless Chrome
+python3 rtm/tests/test-phreeqc-ui.py    # likewise
+```
+
+[tests/README.md](tests/README.md) says what each test checks and against what,
+and how to start the server and the headless Chrome that the browser tests
+drive.
+
+## Licence
+
+Kvot AB's code in this folder is under the MIT licence: see [LICENSE](LICENSE).
+PHREEQC (IPhreeqc, by D.L. Parkhurst and C.A.J. Appelo, U.S. Geological Survey)
+is in the public domain and is compiled unchanged from its source; its notice
+is in `../vendors/phreeqc/NOTICE`. Everything the site uses from others is
+listed in [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md).

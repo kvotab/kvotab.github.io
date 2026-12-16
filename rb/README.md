@@ -1,0 +1,68 @@
+# Data Browser
+
+Browse HDF5 (.h5), MATLAB (.mat, .fig), JSON and XML files straight in the
+browser: explore the tree, inspect datasets, plot them, see figures drawn and
+export to Excel. Files are read where they are, from the disk or from Google
+Drive; nothing is uploaded.
+
+**Page:** [`rb.html`](../rb.html) · **On the web:** <https://kvotab.se/rb.html>
+
+## Running it
+
+`rb.html` stays at the top of the repository, so that its address on the site
+does not change. It loads its own files from this folder and the site's shared
+ones from `resources/` and `vendors/`. To run it from a copy of the repository,
+serve the repository's top folder:
+
+```sh
+python3 resources/tests/serve.py 8000
+```
+
+and open <http://127.0.0.1:8000/rb.html>.
+
+## What is in this folder
+
+| Path | What it is |
+|---|---|
+| `js/rb-init.js`, `js/rb-state.js`, `js/rb-actions.js` | start-up, the state the scripts share, and the actions the controls name |
+| `js/rb-file.js`, `js/rb-tabs.js`, `js/rb-dragdrop.js`, `js/rb-drive*.js` | the files open: the files bar, dropping files, and opening them from Google Drive |
+| `js/rb-hdf5.js`, `js/rb-lazy.js`, `js/rb-lazy-worker.js` | what a file holds, and large files read from the disk a piece at a time, with compression plugins loaded as needed |
+| `js/rb-json.js`, `js/rb-xml.js`, `js/rb-fig.js`, `js/rb-eas.js` | JSON, XML, MATLAB figure files and Ecolego assessments, each opened as a tree of its own |
+| `js/rb-tree.js`, `js/tree-worker.js`, `js/rb-search.js` | the tree of what the files hold, what they share, and the search |
+| `js/rb-chart*.js`, `js/rb-series.js`, `js/rb-legend.js` | the charts: time series, statistics over realisations, previews, axis presets, and exports to CSV, Excel and Python |
+| `js/rb-info.js`, `js/rb-export.js`, `js/rb-smui.js` | the information panel, the clipboard, and the selection handed to the statistics page |
+| `js/rb-utils.js`, `js/rb-resize.js`, `js/pdf-sampler.js` | helpers |
+| `css/` | the page's style |
+| `data/files.json` | the list of sample files the page offers; empty here, so it says that none are available |
+| `tests/` | the tests, with their files in `tests/fixtures/` |
+
+Four of its scripts are loaded by other pages too, and so stay in
+`../resources/js/`: `rb-mat.js` (MAT-files), `rb-chart-axes.js`,
+`rb-handoff.js` and `rb-handoff-send.js` (what another page hands to this one).
+The VS Code extension in `../rb-vscode/` is built from the files here.
+
+## Tests
+
+The tests drive the page in a headless Chrome. `tests/characterise.py` records
+how the page behaves before and after a change, `tests/compare.py` compares the
+two, and each `test-*.py` checks one feature:
+
+```sh
+python3 resources/tests/serve.py 8765     # from the top of the repository
+cd rb/tests
+python3 characterise.py before            # ... make the change ...
+python3 characterise.py after
+python3 compare.py before.json after.json
+python3 test-tree.py                      # and the other test-*.py
+```
+
+[tests/README.md](tests/README.md) says how to start the headless Chrome and
+what each test checks.
+
+## Licence
+
+Kvot AB's code in this folder is under the MIT licence: see [LICENSE](LICENSE).
+HDF5 files are read with h5wasm (BSD-3-Clause), loaded from a CDN. The way
+large files are read follows the HDF Group's myHDF5 (H5Web); no code is copied
+from it. Everything the site uses from others is listed in
+[THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md).

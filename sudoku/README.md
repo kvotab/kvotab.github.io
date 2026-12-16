@@ -1,0 +1,59 @@
+# Sudoku
+
+Sudoku for computer, iPad and iPhone: 70,000 puzzles in seven levels from
+beginner to extreme, a daily puzzle, hints in four steps that teach the
+technique behind each move, lessons and training for the techniques, a solver
+that solves any valid puzzle and explains every step, and puzzles read from a
+photo or the camera.
+
+**Page:** [`sudoku.html`](../sudoku.html) · **On the web:** <https://kvotab.se/sudoku.html>
+
+## Running it
+
+`sudoku.html` stays at the top of the repository, so that its address on the
+site does not change. It loads its own files from this folder and the site's
+shared ones from `resources/` and `vendors/`. To run it from a copy of the
+repository, serve the repository's top folder:
+
+```sh
+python3 resources/tests/serve.py 8000
+```
+
+and open <http://127.0.0.1:8000/sudoku.html>.
+
+## What is in this folder
+
+| Path | What it is |
+|---|---|
+| `js/sudoku-core.js` | the grid, the exact solver and the generator |
+| `js/sudoku-logic.js` | solving as a person does: the techniques, from the easiest up |
+| `js/sudoku-gen.js` | making a puzzle of a chosen level |
+| `js/sudoku-text.js`, `js/sudoku-lessons.js` | the names, descriptions and hints of the techniques, and a lesson for each, in English and Swedish |
+| `js/sudoku-scan.js` | reading a puzzle off a picture |
+| `js/sudoku-board.js` | the board, for play, for the lessons and for printing |
+| `js/sudoku-worker.js` | new puzzles and pictures, off the page |
+| `js/sudoku.js` | the page and its views |
+| `data/l<level>-<chunk>.txt`, `data/index.json` | the library: seven levels of 10,000 puzzles, each graded |
+| `data/digits.json` | the digit reader's weights |
+| `scripts/gen-sudoku-library.mjs` | builds the library |
+| `scripts/train-sudoku-digits.py`, `scripts/sudoku-scan-dump.mjs` | train the digit reader on pictures of grids it draws itself |
+| `css/sudoku.css` | the page's layout |
+| `tests/` | the tests |
+
+## Tests
+
+```sh
+node sudoku/tests/test-engine.js    # the solvers, the techniques and the library, about ten seconds
+node sudoku/tests/test-scan.js      # the picture reader, about a minute
+python3 sudoku/tests/test-ui.py     # needs a server and a headless Chrome
+```
+
+[tests/README.md](tests/README.md) says what each test checks and against what,
+and how to start the server and the headless Chrome that the browser tests
+drive.
+
+## Licence
+
+Kvot AB's code in this folder is under the MIT licence: see [LICENSE](LICENSE).
+The puzzles are made by this folder's own generator. Everything the site uses
+from others is listed in [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md).

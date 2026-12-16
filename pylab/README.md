@@ -1,0 +1,56 @@
+# PyLAB
+
+A desktop for MATLAB-language programs in the browser: a Command Window, an
+Editor with breakpoints, the Workspace, the Current Folder, the Command History
+and figure windows. What is typed or run is compiled to Python and run on NumPy
+and SciPy in Pyodide, in the page, so nothing is installed and nothing leaves
+the computer.
+
+**Page:** [`pylab.html`](../pylab.html) · **On the web:** <https://kvotab.se/pylab.html>
+
+## Running it
+
+`pylab.html` stays at the top of the repository, so that its address on the
+site does not change. It loads its own files from this folder and the site's
+shared ones from `resources/` and `vendors/`. To run it from a copy of the
+repository, serve the repository's top folder:
+
+```sh
+python3 resources/tests/serve.py 8000
+```
+
+and open <http://127.0.0.1:8000/pylab.html>.
+
+## What is in this folder
+
+| Path | What it is |
+|---|---|
+| `py/plab/` | the language and its library, in Python: the lexer and parser, the compiler to async Python, the runtime and its values, the built-in functions (one module per area, in `builtins/`), graphics objects, MAT-files and figure files, and the examples a new home folder starts with |
+| `js/` | the desktop: the dock and its panels, the editor and debugger, the figure windows, the Help browser and the property inspector, and the module worker that runs Pyodide (`pylab-worker.mjs`) |
+| `css/` | the desktop's style |
+| `data/pylab-docs/` | the Help browser's function pages: written in `src/`, then built by `tests/pylab_docs.py`, which runs every example in PyLAB and keeps what it prints and draws |
+| `scripts/gen-vernertab.py` | writes `py/plab/vernertab.py`, the coefficients of the Verner pairs behind ode78 and ode89 |
+| `tests/` | the tests; [tests/README.md](tests/README.md) also maps where everything is in `py/plab/` |
+
+## Tests
+
+```sh
+python3 pylab/tests/test_lang.py       # the language, natively: needs numpy and scipy
+python3 pylab/tests/test_matfile.py    # MAT-files: needs h5py too
+python3 pylab/tests/test-ui.py         # the desktop: needs a server and a headless Chrome
+```
+
+There is a suite for each area of the library (`test_<area>.py`), run the same
+way. [tests/README.md](tests/README.md) says what each test checks and against
+what, and how to start the server and the headless Chrome that the browser
+tests drive.
+
+## Licence
+
+Kvot AB's code in this folder is under the MIT licence: see [LICENSE](LICENSE).
+The help texts and examples are written for this page: nothing is copied from
+MathWorks documentation or software. Two files hold the work of others, under
+the notices in LICENSE: `py/plab/odesolvers.py` uses SciPy's BDF method and its
+initial step (BSD-3-Clause), and `py/plab/vernertab.py` holds coefficients read
+from OrdinaryDiffEq.jl (MIT). Everything the site uses from others is listed in
+[THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md).

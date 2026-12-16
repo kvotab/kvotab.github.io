@@ -1,0 +1,57 @@
+# Zoterify
+
+Turn the plain-text citations in a Word document into live Zotero citations,
+matched against your own `zotero.sqlite`, and get the document back with every
+change tracked for review. Nothing is uploaded.
+
+**Page:** [`zoterify.html`](../zoterify.html) · **On the web:** <https://kvotab.se/zoterify.html>
+
+## Running it
+
+`zoterify.html` stays at the top of the repository, so that its address on the
+site does not change. It loads its own files from this folder and the site's
+shared ones from `resources/` and `vendors/`. To run it from a copy of the
+repository, serve the repository's top folder:
+
+```sh
+python3 resources/tests/serve.py 8000
+```
+
+and open <http://127.0.0.1:8000/zoterify.html>.
+
+## What is in this folder
+
+| Path | What it is |
+|---|---|
+| `js/zoterify-parse.js` | finding the citations in the text, and reading the reference list |
+| `js/zoterify-match.js` | matching each citation to the item of the library it means, and how sure that is |
+| `js/zoterify-zotero.js` | reading Zotero's database (`zotero.sqlite`, with its write-ahead log) through sql.js |
+| `js/zoterify-docx.js` | editing the Word document in place, as Track Changes would |
+| `js/zoterify-ui.js` | the page: the analysis, the choices made while reviewing, and saving |
+| `css/zoterify.css` | the page's layout |
+| `tests/` | the tests, with a fixture document and Zotero library in `tests/fixtures/` |
+
+The SKB Reference Checker (`skbref.html`) uses `zoterify-parse.js`,
+`zoterify-match.js` and `zoterify-zotero.js` too.
+
+## Tests
+
+```sh
+node zoterify/tests/test-parse.js
+node zoterify/tests/test-match.js
+(cd zoterify/tests && npm install --no-save sql.js@1.14.2 && node test-zotero.js)
+python3 zoterify/tests/test-ui.py    # needs a server and a headless Chrome
+```
+
+[tests/README.md](tests/README.md) says what each test checks and against what,
+and how to start the server and the headless Chrome that the browser tests
+drive.
+
+## Licence
+
+Kvot AB's code in this folder is under the MIT licence: see [LICENSE](LICENSE).
+The idea of converting a document's citations against the local Zotero database
+comes from Jonas Bååth's Identifyer for Zotero, and the way of editing a
+document under Track Changes follows DiaTech's docXMLater; no code is copied
+from either. Everything the site uses from others is listed in
+[THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md).

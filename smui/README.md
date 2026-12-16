@@ -1,0 +1,62 @@
+# User Interface for statsmodels
+
+A statistics workbench in the browser with statsmodels as its engine: a data
+table with modeling types and row states, analyses launched by casting columns
+into roles, and reports of outline boxes with linked graphs. Python runs in the
+page (Pyodide); the data stay in the browser.
+
+**Page:** [`smui.html`](../smui.html) · **On the web:** <https://kvotab.se/smui.html>
+
+## Running it
+
+`smui.html` stays at the top of the repository, so that its address on the site
+does not change. It loads its own files from this folder and the site's shared
+ones from `resources/` and `vendors/`. To run it from a copy of the repository,
+serve the repository's top folder:
+
+```sh
+python3 resources/tests/serve.py 8000
+```
+
+and open <http://127.0.0.1:8000/smui.html>.
+
+## What is in this folder
+
+| Path | What it is |
+|---|---|
+| `py/smui/` | the statistics, in Python (numpy, scipy, pandas, patsy and statsmodels): a module per platform, dispatched by a registry, each result with the Python that computes it |
+| `js/smui-p-*.js` | the platforms: each one's launch dialog, options and report |
+| `js/smui-table.js`, `js/smui-grid.js`, `js/smui-colprops.js`, `js/smui-formula.js` | the data table, its columns and their properties, and the formula language |
+| `js/smui-launch.js`, `js/smui-report.js`, `js/smui-axis.js` | launch dialogs that cast columns into roles, and reports: a tab of outline boxes per analysis, with the axis settings of its graphs |
+| `js/smui-predict.js`, `js/smui-profiler.js` | what the predictive platforms share, and the prediction profiler |
+| `js/smui-io.js`, `js/smui-hdf5*.js`, `js/smui-mat.js`, `js/smui-docx.js` | files in and out: delimited text, Excel, HDF5 and MAT-files in, a report out as a Word document, and the example tables |
+| `js/smui-notebook.js`, `js/smui-scripts.js`, `js/smui-jsl.js` | the Python notebook, the scripts kept with a table, and JSL scripts translated to Python |
+| `js/smui-engine.js`, `js/smui-worker.mjs` | Pyodide in a module worker, and the calls to it |
+| `js/smui-app.js`, `js/smui-ui.js`, `js/smui-dock.js`, `js/smui-panels.js`, `js/smui-help.js` | the page around them |
+| `css/` | the page's style |
+| `tests/` | the tests |
+
+## Tests
+
+```sh
+python3 smui/tests/test_distribution.py   # and test_<module>.py for each module of py/smui
+node smui/tests/test-formula.js           # the formula language, no browser
+python3 smui/tests/test-ui-core.py        # needs a server and a headless Chrome; then test-ui-<area>.py
+```
+
+The Python suites run the page's package outside the browser, through the same
+dispatch and JSON round trip the page uses, and need numpy, scipy, pandas,
+patsy and statsmodels 0.14. [tests/README.md](tests/README.md) says what each
+test checks and against what, and how to start the server and the headless
+Chrome that the browser tests drive.
+
+## Licence
+
+Kvot AB's code in this folder is under the MIT licence: see [LICENSE](LICENSE).
+Two files hold the work of others, under the notices in LICENSE:
+`py/smui/jmp.py` is a port of Jaakko Ruohio's JMPReader.jl (MIT), and
+`py/smui/sensitivity.py` ports measures of GlobalSensitivity.jl and SALib (both
+MIT) by way of Kompartment. HDF5 files are read with h5wasm (BSD-3-Clause),
+loaded from a CDN, as Pyodide and the Python packages are. Everything the site
+uses from others is listed in
+[THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md).
