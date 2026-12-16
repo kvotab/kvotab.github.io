@@ -1313,9 +1313,9 @@ async def nocamera():
         await br.close(gone)
         check(f'{gone.name} gone during the game: the big screen marks them away', await tv.until(
             f"!CY.inspect().players.find(p => p.id === {json.dumps(order[4])}).online", 12), True)
-        second = ph_of[order[1]] if ph_of[order[1]] in (ada, dan, eva) else ph_of[order[2]]
-        # (a phone with a camera's stand-in lets them back in: the second or the third to draw)
-        doorman = second
+        # (a phone with a camera's stand-in lets them back in: the first of the
+        # second, third and fourth to draw that has one; of three, two at most have none)
+        doorman = next(ph_of[i] for i in order[1:4] if ph_of[i] in (ada, dan, eva))
         check('... every phone has the way in at its top', await everyone_sees([p for p in phones if p is not gone], "!document.getElementById('cy-ph-doorbtn').hidden"), True)
         check('... within reach of a finger, on a phone as narrow as 360 px', await doorman.reachable('#cy-ph-doorbtn'), True)
         url = await door_open(doorman, '#cy-ph-doorbtn')
