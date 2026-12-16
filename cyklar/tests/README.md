@@ -94,11 +94,13 @@ however often it is asked for at once; one more for each phone that lets
 others in, marked as such and never the one shown; which are kept (of those
 shown the newest, of those for the phones all, until they grow old) and which
 closed; an answer taken once, the first of two to the same offer, and whoever
-shows the offer told that it is spent; and the answers refused (unreadable,
-an offer, another game's, one the browser will not take). And the two ends of
-a link within one page, by which a phone that runs a game plays in it: what
-is sent arrives as a copy, in order, after the call that sends it, and one
-end closed closes both.
+shows the offer told that it is spent; a phone's first message kept for the
+game when it comes before the browser has taken the answer (the browser
+connects on threads of its own, and the channel can open first); and the
+answers refused (unreadable, an offer, another game's, one the browser will
+not take). And the two ends of a link within one page, by which a phone that
+runs a game plays in it: what is sent arrives as a copy, in order, after the
+call that sends it, and one end closed closes both.
 
 The third suite drives the page in headless Chrome: a big screen of 1440 x 900
 and three or four phones (eleven in one section), each a tab of a phone's size
@@ -144,7 +146,10 @@ has to run while a phone's tab is in front. Its sections:
   has the same sections in both.
 - `cameras`: a camera refused and then allowed, a camera allowed before going
   on by itself, a browser with no BarcodeDetector reading the phones with
-  jsQR, and a code that is no answer, or an address, passed over.
+  jsQR, and a code that is no answer, or an address, passed over. And a
+  phone whose hello comes before the big screen has taken its answer (the
+  big screen's setRemoteDescription held until the phone has sent it) gets
+  in.
 - `nocamera`: joining with no camera at the big screen. The big screen says
   that it found none and lays open the way in without one. A phone's code is
   also a link: *Copy as a link*, the link shown to be copied by hand where the

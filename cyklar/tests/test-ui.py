@@ -1035,6 +1035,21 @@ async def language():
 
 # ── The cameras ──────────────────────────────────────────────────────────────
 
+# The big screen's setRemoteDescription, given an answer, resolves only when
+# __answerGo() is called; from then on it is the browser's own again.
+HOLD_ANSWER = """(() => {
+  const P = RTCPeerConnection.prototype, srd = P.setRemoteDescription;
+  let go = null;
+  P.setRemoteDescription = async function (d) {
+    const r = await srd.call(this, d);
+    if (d && d.type === 'answer') await new Promise((resolve) => { go = resolve; });
+    return r;
+  };
+  window.__answerGo = () => { P.setRemoteDescription = srd; if (go) go(); return !!go; };
+  return true;
+})()"""
+
+
 async def cameras():
     br = Browser()
     await br.start()
@@ -1064,6 +1079,20 @@ async def cameras():
         await tv.js("__cam.show('https://example.com/')")
         await asyncio.sleep(0.6)
         check('... and so is an address', (await tv.js("CY.inspect().players.length"), tv.errors), (0, []))
+        # The browser connects on threads of its own: the channel can open,
+        # and the phone's hello come, before the big screen's
+        # setRemoteDescription resolves. Held here until the phone has sent it.
+        await tv.js("__cam.show(null)")
+        await tv.js(HOLD_ANSWER)
+        bo = await phone(br, 'Bo')
+        await bo.go(URL + '#j=' + await tv.js("CY.inspect().offer"))
+        await bo.until("CY.inspect().answer", 15)
+        await tv.js(f"__cam.show({json.dumps(await bo.js('CY.inspect().answer'))})")
+        sent = await bo.until("CY.test.ph().link && CY.test.ph().link.sent > 0", 10)
+        await asyncio.sleep(0.3)
+        held = await tv.js("__answerGo()")
+        check('a phone whose hello comes before the big screen has taken its answer gets in',
+              (sent, held, await bo.until("CY.inspect().connected && CY.inspect().v", 10), tv.errors, bo.errors), (True, True, True, [], []))
     finally:
         await br.end()
 

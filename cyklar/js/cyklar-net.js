@@ -503,14 +503,18 @@ const CY_NET = (() => {
       e.answer = text;
       if (e === this.current) this.fresh();
       if (this.onUsed) this.onUsed(e);
+      // The link listens before the answer goes in: the browser connects on
+      // threads of its own, and the channel can open, and the phone's first
+      // message come, before setRemoteDescription resolves. A message that
+      // comes with no one listening is lost.
+      const link = new Link(e.pc, e.dc, e.num);
       try {
         await e.pc.setRemoteDescription({ type: 'answer', sdp: sdp(a, 'answer') });
       } catch (err) {
         this.offers.delete(e.num);
-        try { e.pc.close(); } catch (er) { /* closed */ }
+        link.close('refused');
         return { ok: false, why: 'refused' };
       }
-      const link = new Link(e.pc, e.dc, e.num);
       const opened = await new Promise((resolve) => {
         if (e.dc.readyState === 'open') return resolve(true);
         const t = setTimeout(() => resolve(false), 15000);

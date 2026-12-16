@@ -337,6 +337,18 @@ async function later() {
   FakePeer.refuse = true;
   check('... an answer the browser will not take', (await host.accept(answerTo(doors[2]))).why, 'refused');
   FakePeer.refuse = false;
+  // The browser connects on threads of its own: the channel can open, and
+  // the phone's first message come, before setRemoteDescription resolves.
+  const quick = await host.spare();
+  quick.pc.setRemoteDescription = async function (d) {
+    this.remote = d;
+    quick.dc.readyState = 'open';
+    if (quick.dc.onmessage) quick.dc.onmessage({ data: JSON.stringify({ t: 'hi', pid: 'p1' }) });
+  };
+  const rq = await host.accept(answerTo(quick));
+  const heard = [];
+  if (rq.ok) rq.link.onmessage = (m) => heard.push(m.t);
+  check('a phone\'s first message that comes before the browser has taken the answer is kept for whoever listens', [rq.ok, heard], [true, ['hi']]);
   // offers grow old
   const before = host.offers.size;
   for (const e of host.offers.values()) e.made -= 2000;
