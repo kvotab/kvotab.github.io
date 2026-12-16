@@ -3,7 +3,7 @@ run in PyLAB, and the pages written as JSON for the Help panel.
 
     python3 pylab_docs.py              build every page (pylab/data/pylab-docs)
     python3 pylab_docs.py plots text   build those
-    python3 pylab_docs.py --check      say which pages differ from what a build gives
+    python3 pylab_docs.py --check      say which pages differ from what a build gives, beyond rounding
 
 A source file (pylab/data/pylab-docs/src/NAME.txt) holds the pages of a
 group of functions, each starting with a line `@ name` (or `@ a, b, c` for
@@ -35,10 +35,16 @@ the figures it leaves are stored beside its code, the figures as the page
 draws them (in single precision where that changes no value by more than
 1e-5 of its array's range, values below 1e-7 of the range stored as 0 so that
 rounding noise never changes a page). The examples' outputs are never typed by hand.
+
+A page is what a build gives when the two differ by no more than rounding
+does from one machine to another (differences() says how far that is), and
+for the few examples whose results hang on the machine beyond rounding
+(VARIES), when their words and their figures' count agree.
 """
 import asyncio
 import itertools
 import json
+import math
 import os
 import re
 import shutil
@@ -312,6 +318,178 @@ def index(built):
     return {'names': dict(sorted(names.items())), 'shared': json.loads(json.dumps(shared_arrays()))}
 
 
+# ---- a build against the stored pages --------------------------------------------------------------------------------
+#
+# Rounding differs from one machine to another (another LAPACK or BLAS, another order of a sum), so a stored page is
+# what a build gives when the two differ by no more than that:
+#   - text (an example's output, a figure's title): the same words, signs and line breaks, white space aside; each
+#     number within one unit of the finer last shown digit of the two (the sides of a rounding: %g drops trailing
+#     zeros, so the coarser says little), a millionth of its size, or the
+#     example's noise: a billionth of the largest number it shows, and at least 1e-12 (rounding about zero, as a
+#     residual norm(A*x - b) of 1e-15 shown alone or beside values near 1); a number shown whole exactly, as it is;
+#   - a figure: the same parts and sizes; each array within 1e-4 of its range (drawn no differently); each other
+#     number within a billionth of its size, the example's noise as above, or 1e-4 of the span of the numbers it is
+#     listed with (axis and colour limits).
+# The examples in VARIES give results that hang on the machine beyond rounding: for those, only the words of the output
+# (its numbers aside) and the count of figures and of their axes have to agree.
+
+VARIES = {
+    ('hilb', 'How much a numerical inverse loses'): "the error is rounding magnified by hilb(10)'s condition number, about 1e13",
+    ('tsne', 'Three groups in ten dimensions'): "t-SNE's descent is chaotic: another last bit, another layout of the same three groups",
+    ('eig', 'Modes of a spring chain'): "an eigenvector's sign is the eigenvalue solver's choice",
+    ('edge', 'Four methods on one shape'): "a few pixels lie on Canny's thresholds, which come from the gradients' percentiles",
+    ('cond', 'Hilbert matrices grow ill-conditioned fast'): 'hilb(11) and hilb(12) are singular to working precision: their condition numbers are rounding',
+    ('fitcnet', 'A spiral of two classes, and a smooth curve'): "the networks' training follows the rounding of its first steps",
+    ('fminunc', "Rosenbrock's valley"): 'the rounding of the finite-difference gradients steers the path down the valley, and where it stops',
+    ('optimplotfval', 'Four views of a minimization'): "fminunc's path down Rosenbrock's valley, step by step: the rounding of its gradients steers it",
+    ('stream2', 'Flow round a corner and a whirl'): "streamslice's lines stop on entering a cell another line has taken, and on this even grid "
+                                                    'many of their points fall on cell edges, where rounding decides',
+}
+
+_NUM = r'[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?'
+
+
+def _parts(text):
+    """The text cut at its numbers: words, number, words, ..., words; white space within the words as one space."""
+    parts = re.split(f'({_NUM})', text)
+    for i in range(0, len(parts), 2):
+        parts[i] = re.sub(r' ?\n ?', '\n', re.sub(r'[ \t]+', ' ', parts[i]))
+    return parts
+
+
+def _unit(tok):
+    """One unit of a shown number's last digit; 0 for a number shown whole."""
+    m = re.fullmatch(r'[-+]?\d*(?:\.(\d*))?(?:[eE]([-+]?\d+))?', tok)
+    frac, exp = m.groups()
+    if frac is None and exp is None:
+        return 0.0
+    return 10.0 ** ((int(exp) if exp else 0) - len(frac or ''))
+
+
+def _scalars(o, acc):
+    """The numbers an example shows outside its figures' arrays, which its rounding noise is measured against: those in
+    its output and titles, and its figures' fractional properties (limits, places; not pixel sizes and counters)."""
+    if isinstance(o, dict):
+        if '$' not in o and '$ref' not in o:
+            for v in o.values():
+                _scalars(v, acc)
+    elif isinstance(o, list):
+        for v in o:
+            _scalars(v, acc)
+    elif isinstance(o, str):
+        acc.extend(abs(float(t)) for t in re.findall(_NUM, o))
+    elif isinstance(o, float) and math.isfinite(o):
+        acc.append(abs(o))
+    return acc
+
+
+def _same_text(f, h, noise):
+    pf, ph = _parts(f), _parts(h)
+    if len(pf) != len(ph) or pf[::2] != ph[::2]:
+        return False
+    for a_tok, b_tok in zip(pf[1::2], ph[1::2]):
+        a, b = float(a_tok), float(b_tok)
+        if a == b:
+            continue
+        units = [u for u in (_unit(a_tok), _unit(b_tok)) if u > 0]
+        if not units:
+            return False
+        if abs(a - b) > max(min(units), 1e-6 * max(abs(a), abs(b)), noise) * (1 + 1e-9):
+            return False
+    return True
+
+
+def _array(o):
+    import base64
+    import numpy as np
+    a = np.frombuffer(base64.b64decode(o['$']), '<' + o.get('dt', 'f8')).astype(float)
+    return a.reshape(o['shape']) if o.get('shape') is not None else a
+
+
+def _same_array(f, h):
+    import numpy as np
+    a, b = _array(f), _array(h)
+    if a.shape != b.shape:
+        return False
+    fa, fb = np.isfinite(a), np.isfinite(b)
+    if not np.array_equal(fa, fb) or not np.array_equal(a[~fa & ~np.isnan(a)], b[~fb & ~np.isnan(b)]) or not np.array_equal(np.isnan(a), np.isnan(b)):
+        return False
+    if not fb.any():
+        return True
+    v = b[fb]
+    scale = max(float(v.max() - v.min()), 1e-9 * float(np.abs(v).max()))
+    return float(np.max(np.abs(a[fa] - v))) <= 1e-4 * scale
+
+
+def _is_num(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def _same_num(a, b, noise, span=0.0):
+    if a == b or (isinstance(a, float) and isinstance(b, float) and math.isnan(a) and math.isnan(b)):
+        return True
+    if isinstance(a, int) and isinstance(b, int):
+        return False
+    if not (math.isfinite(a) and math.isfinite(b)):
+        return False
+    return abs(a - b) <= max(1e-9 * max(abs(a), abs(b)), noise, 1e-4 * span)
+
+
+def _same_figure(f, h, noise):
+    if isinstance(f, dict) and isinstance(h, dict):
+        if '$' in f and '$' in h:
+            return _same_array(f, h)
+        return f.keys() == h.keys() and all(_same_figure(f[k], h[k], noise) for k in h)
+    if isinstance(f, list) and isinstance(h, list):
+        if len(f) != len(h):
+            return False
+        if h and all(_is_num(x) for x in h + f):
+            fin = [x for x in h if math.isfinite(x)]
+            span = (max(fin) - min(fin)) if fin else 0.0
+            return all(_same_num(x, y, noise, span) for x, y in zip(f, h))
+        return all(_same_figure(x, y, noise) for x, y in zip(f, h))
+    if isinstance(f, str) and isinstance(h, str):
+        return _same_text(f, h, noise)
+    if _is_num(f) and _is_num(h):
+        return _same_num(f, h, noise)
+    return f == h
+
+
+def _words(text):
+    return _parts(text)[::2]
+
+
+def differences(fresh, have):
+    """Where a fresh build of a source file's pages differs from the stored pages by more than rounding does:
+    a list of (page, example title, what differs), empty when none does."""
+    out = []
+    if not have or have.get('slug') != fresh['slug'] or len(have.get('pages', [])) != len(fresh['pages']):
+        return [('', '', 'the pages are not the ones the source file gives (build the pages again)')]
+    for pf, ph in zip(fresh['pages'], have['pages']):
+        name = pf['names'][0]
+        if pf.keys() != ph.keys() or any(pf[k] != ph[k] for k in pf if k != 'examples') or len(pf['examples']) != len(ph['examples']):
+            out.append((name, '', 'the text differs (build the pages again)'))
+            continue
+        for ef, eh in zip(pf['examples'], ph['examples']):
+            if ef == eh:
+                continue
+            if ef.keys() != eh.keys() or any(ef[k] != eh[k] for k in ef if k not in ('output', 'figures')):
+                out.append((name, ef['title'], 'its text differs (build the pages again)'))
+            elif (name, ef['title']) in VARIES:
+                axes = [[len(g.get('axes') or []) for g in e['figures']] for e in (ef, eh)]
+                if _words(ef['output']) != _words(eh['output']):
+                    out.append((name, ef['title'], f"its output's words: {ef['output']!r} vs {eh['output']!r}"))
+                elif axes[0] != axes[1]:
+                    out.append((name, ef['title'], f'its figures and axes: {axes[0]} vs {axes[1]}'))
+            else:
+                noise = max(1e-9 * max(_scalars([eh['output'], eh['figures'], ef['output'], ef['figures']], []) or [0.0]), 1e-12)
+                if not _same_text(ef['output'], eh['output'], noise):
+                    out.append((name, ef['title'], f"output {ef['output']!r} vs {eh['output']!r}"))
+                elif not _same_figure(ef['figures'], eh['figures'], noise):
+                    out.append((name, ef['title'], 'its figures differ beyond rounding'))
+    return out
+
+
 def _built(slug):
     path = os.path.join(DOCS, slug + '.json')
     if not os.path.exists(path):
@@ -329,7 +507,7 @@ def main(argv):
         if slug in want:
             doc = build(slug)
             if check:
-                if dumps(doc) != dumps(_built(slug) or {}):
+                if differences(doc, _built(slug)):
                     bad.append(slug)
             else:
                 with open(os.path.join(DOCS, slug + '.json'), 'w', encoding='utf-8') as fh:
@@ -344,7 +522,7 @@ def main(argv):
         old = open(path, encoding='utf-8').read() if os.path.exists(path) else ''
         if dumps(idx) != old:
             bad.append('index')
-        print('differ: ' + ', '.join(bad) if bad else 'every page is as a build makes it')
+        print('differ beyond rounding: ' + ', '.join(bad) if bad else 'every page is as a build makes it, within rounding')
         return 1 if bad else 0
     with open(path, 'w', encoding='utf-8') as fh:
         fh.write(dumps(idx))

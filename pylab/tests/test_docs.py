@@ -2,8 +2,10 @@
 natively: every source file reads; each page names functions PyLAB has, has
 a summary, its forms and at least one example; each example run again in a
 fresh workspace prints what its page shows and leaves the figures its page
-draws (so no page can drift from what PyLAB does); the index names each
-function once; the text keeps to the Help's rules.
+draws, within what rounding changes from one machine to another (so no page
+can drift from what PyLAB does; pylab_docs.differences says how far, and
+pylab_docs.VARIES which examples hang on the machine beyond rounding and why);
+the index names each function once; the text keeps to the Help's rules.
 
     python3 test_docs.py          (from any folder)
 
@@ -83,6 +85,9 @@ C('See also names functions PyLAB has', all(n in known for _, p in everything fo
   [(p['names'][0], n) for _, p in everything for n in p['see'] if n not in known])
 C('See also never names the page itself', not [n for _, p in everything for n in p['see'] if n in p['names']],
   [(p['names'][0], n) for _, p in everything for n in p['see'] if n in p['names']])
+examples = {(p['names'][0], ex['title']) for _, p in everything for ex in p['examples']}
+C('every example said to hang on the machine (VARIES) is on a page, with the reason', all(k in examples and D.VARIES[k] for k in D.VARIES),
+  [k for k in D.VARIES if k not in examples])
 
 
 def prose(p):
@@ -103,6 +108,34 @@ history = re.compile(r'\b(no longer|used to be|until recently|from now on|new in
 C('the text tells no history of the page', not [w for w in words if history.search(w[1])], [w for w in words if history.search(w[1])])
 C('backticks are paired', all(t.count('`') % 2 == 0 for _, t in words), [w for w in words if w[1].count('`') % 2])
 
+# the comparison of a page with a build lets rounding through and nothing more
+def _doc(output, figures=()):
+    ex = {'title': 't', 'intro': '', 'code': 'x', 'after': '', 'output': output, 'figures': list(figures)}
+    return {'slug': 's', 'pages': [{'names': ['n'], 'summary': 'S.', 'body': [], 'syntax': [], 'inputs': [], 'outputs': [],
+                                    'examples': [ex], 'notes': [], 'see': []}]}
+
+
+def _fig(y, lim=(0.0, 1.0)):
+    import base64
+    import numpy as np
+    a = np.asarray(y, '<f8')
+    return {'axes': [{'ylim': list(lim), 'children': [{'type': 'series', 'y': {'$': base64.b64encode(a.tobytes()).decode('ascii'), 'shape': [1, a.size], 'dt': 'f8'}}]}],
+            'width': 560, 'height': 420}
+
+
+def _same(a, b):
+    return not D.differences(_doc(*a), _doc(*b))
+
+
+C('the comparison takes rounding for no difference: a last digit, 5 for 5.0000, a residual, a figure within a millionth',
+  [_same(('x =\n\n    0.1235',), ('x =\n\n    0.1234',)), _same(('    5.0000    5.0000',), ('     5     5',)),
+   _same(('x = 2.0000\nr = 1.7764e-15',), ('x = 2.0000\nr = 9.9301e-16',)), _same(('ans =\n\n   4.4409e-16',), ('ans =\n\n     0',)),
+   _same(('', [_fig([0, 0.5, 1])]), ('', [_fig([0, 0.5 + 1e-6, 1], (0.0, 1 + 1e-15))]))], [True] * 5)
+C('... but sees drift: two last digits, a count, a word, a thousandth, a sign, a figure moved a thousandth, a point more',
+  [_same(('x =\n\n    0.1236',), ('x =\n\n    0.1234',)), _same(('15 steps',), ('16 steps',)), _same(('flag 0, converged',), ('flag 0, stopped',)),
+   _same(('x = 1.5015',), ('x = 1.5',)), _same(('   -0.5000',), ('    0.5000',)), _same(('', [_fig([0, 0.501, 1])]), ('', [_fig([0, 0.5, 1])])),
+   _same(('', [_fig([0, 0.5, 1, 1])]), ('', [_fig([0, 0.5, 1])]))], [False] * 7)
+
 # the index, and each built file against a fresh build (every example run again)
 built = {}
 for slug in slugs:
@@ -115,19 +148,9 @@ for slug in slugs:
         C(f'the examples of {slug}.txt run', False, str(e))
         continue
     built[slug] = fresh
-    same = D.dumps(fresh) == D.dumps(have or {})
-    detail = ''
-    if not same and have:
-        for pf, ph in zip(fresh['pages'], have.get('pages', [])):
-            for ef, eh in zip(pf['examples'], ph['examples']):
-                if ef != eh:
-                    detail = f"{pf['names'][0]}, '{ef['title']}': output {ef['output']!r} vs {eh['output']!r}" if ef['output'] != eh['output'] else \
-                        f"{pf['names'][0]}, '{ef['title']}': its figures differ"
-                    break
-            if detail:
-                break
-        detail = detail or 'the text differs (build the pages again)'
-    C(f'{slug}.json is what its examples give now', same, detail)
+    diffs = D.differences(fresh, have)
+    C(f'{slug}.json is what its examples give now', not diffs,
+      '; '.join(f"{name}, '{title}': {what}" if title else f'{name}: {what}' for name, title, what in diffs[:2]) + (f' (and {len(diffs) - 2} more)' if len(diffs) > 2 else ''))
     size = os.path.getsize(path) if have is not None else 0
     C(f'{slug}.json stays small (under 1.5 MB)', size < 1.5e6, size)
 # no folder of the machine the pages are built on, in any stored output or figure
