@@ -14,7 +14,9 @@ this script:
              tables, Fortran numbers), GDAL's statistics (a list of numbers
              between |, a decimal comma), elements with attributes, text
              beside elements, entities and CDATA, namespaces, UTF-16 and
-             ISO-8859-1; broken XML, an entity bomb, an external entity
+             ISO-8859-1; broken XML, an entity bomb (in text, in an
+             attribute value, one entity referenced 50,000 times), an
+             external entity
     both     markup in every name and value, and JSON handed over under an
              .h5 name, as a link without a name or a handoff hands it
 
@@ -129,6 +131,11 @@ MIXED = """<?xml version="1.0" encoding="{enc}"?>
 BOMB = ('<?xml version="1.0"?><!DOCTYPE lolz [<!ENTITY lol "lol">'
         + ''.join(f'<!ENTITY lol{k + 1} "{("&lol" + (str(k) if k else "") + ";") * 10}">' for k in range(9))
         + ']><lolz>&lol9;</lolz>')
+
+# the same entities in an attribute value, and one entity of 1,000 characters referenced 50,000 times: each expands
+# past the parser's limit as the bomb does
+BOMB_ATTRIBUTE = BOMB.replace('<lolz>&lol9;</lolz>', '<lolz a="&lol9;"/>')
+MANY_REFERENCES = '<!DOCTYPE r [<!ENTITY a "' + 'a' * 1000 + '">]><r>' + '&a;' * 50000 + '</r>'
 
 EXTERNAL = '<?xml version="1.0"?><!DOCTYPE r [<!ENTITY x SYSTEM "file:///etc/passwd">]><r>&x;</r>'
 
@@ -370,7 +377,10 @@ async def main():
             # 19, where the Chrome the test was written with said "Unexpected closing tag: b != root" at column 18,
             # and for the bomb "Maximum entity amplification factor exceeded" where it said "Entity too big". What
             # the page adds is checked: the file, that it is no XML, and where; and what it takes away, the pointer
-            # libxml2 ends that reason with, ", see xmlCtxtSetMaxAmplification". A check that fails shows the banner.
+            # libxml2 ends some reasons with, ", see xmlCtxtSetMaxAmplification". Entities that expand past the
+            # parser's limit, as a bomb's do, the page says in words of its own (rb-xml.js XML_OWN_WORDS), whatever
+            # the parser calls it; those are checked for the bomb in text, in an attribute value, and for one entity
+            # referenced 50,000 times. A check that fails shows the banner.
             before = await page.ev('fileOrder.length')
             await pick_files(page, [at('bad.xml')])
             said = await banner(page)
@@ -385,6 +395,15 @@ async def main():
                    await page.ev('fileOrder.length')), (True, True, before))
             check('  in words for a reader: no pointer to the parser\'s own functions',
                   re.search(r'\bxml[A-Z]\w*', said) is None or said, True)
+            own = 'its entities expand to more text than the browser will read, a limit that guards against entity bombs'
+            check("  in the page's own words, with the place: not the parser's",
+                  (re.search(r'bomb\.xml could not be read as XML: at line 1, column \d+, ' + own + r'\.', said) is not None
+                   and 'amplification' not in said.lower()) or said, True)
+            refused = [await ingest(page, name, text.encode('utf-8'))
+                       for name, text in (('bomb-attribute.xml', BOMB_ATTRIBUTE), ('many-references.xml', MANY_REFERENCES))]
+            check('  the same words for a bomb in an attribute value and for an entity referenced 50,000 times',
+                  all(r.startswith('refused: ') and ' could not be read as XML: at line 1, column ' in r and own in r
+                      for r in refused) or refused, True)
             await pick_files(page, [at('external.xml')])
             e = await page.ev(DUMP % json.dumps('external.xml'), timeout=60)
             check('an entity naming a file outside is not read', value(e, '/r'), '')

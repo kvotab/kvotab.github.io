@@ -648,7 +648,12 @@ Why an XML file is refused is the browser's XML parser's to say, and its words
 changed under the test in Chrome 159, so the test checks only what the page
 adds to them: the file, that it is no XML, and the line and column; and what
 it takes away, the pointer to libxml2's own functions that ends one of them
-("see xmlCtxtSetMaxAmplification").
+("see xmlCtxtSetMaxAmplification"). One reason the page says in words of its
+own (rb-xml.js XML_OWN_WORDS), whatever the parser calls it: entities that
+expand past the parser's limit, as an entity bomb's do ("Maximum entity
+amplification factor exceeded" in Chrome 159, "Entity too big" before). The
+test checks those words for a bomb in text, a bomb in an attribute value and
+one entity referenced 50,000 times.
 
     python3 test-json-xml.py
 

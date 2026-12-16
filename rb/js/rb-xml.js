@@ -193,11 +193,25 @@ function xmlNode(el, ctx, depth) {
   return group;
 }
 
+/*
+ * Reasons the parser gives in terms of its own, said in the page's words, each
+ * given the place when the parser named one ('at line 1, column 25, '). libxml2
+ * refuses entities that expand past its limit, its guard against an entity
+ * bomb, as "Maximum entity amplification factor exceeded" in Chrome 159 and as
+ * "Entity too big" in the Chrome before it: a bomb in text, one in an
+ * attribute value, or one entity referenced 50,000 times.
+ */
+const XML_OWN_WORDS = [
+  [/^(?:Maximum entity amplification factor exceeded|Entity too big)\b/,
+    (at) => `${at}its entities expand to more text than the browser will read, a limit that guards against entity bombs`]
+];
+
 /**
- * An XML document from its text; an error that says where, when it is not one,
- * in the parser's words less a pointer to its own functions: libxml2, the parser
- * of Chrome and Safari, ends some as "Maximum entity amplification factor
- * exceeded, see xmlCtxtSetMaxAmplification.", which tells a reader nothing.
+ * An XML document from its text; an error that says where, when it is not one:
+ * in the page's words where it has its own (XML_OWN_WORDS), else in the
+ * parser's less a pointer to its own functions: libxml2, the parser of Chrome
+ * and Safari, ends some with ", see xmlCtxtSetMaxAmplification.", which tells
+ * a reader nothing.
  */
 function xmlParse(text) {
   const doc = new DOMParser().parseFromString(text, 'application/xml');
@@ -206,7 +220,10 @@ function xmlParse(text) {
     const said = error.textContent.replace(/\s+/g, ' ');
     const m = /error on line (\d+) at column (\d+):\s*(.*?)(?:\s*Below is a rendering.*)?$/.exec(said);
     const plain = (s) => s.replace(/,?\s*see xml[A-Z]\w*(?=\.?$)/, '');
-    throw new Error(m ? `${plain(m[3]).replace(/\.$/, '')} at line ${m[1]}, column ${m[2]}` : plain(said.trim()));
+    const reason = m ? plain(m[3]).replace(/\.$/, '') : plain(said.trim());
+    const own = XML_OWN_WORDS.find(([words]) => words.test(reason));
+    if (own) throw new Error(own[1](m ? `at line ${m[1]}, column ${m[2]}, ` : ''));
+    throw new Error(m ? `${reason} at line ${m[1]}, column ${m[2]}` : reason);
   }
   return doc;
 }
