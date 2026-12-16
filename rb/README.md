@@ -20,6 +20,29 @@ python3 resources/tests/serve.py 8000
 
 and open <http://127.0.0.1:8000/rb.html>.
 
+### Only this tool
+
+To fetch this tool without the rest of the repository:
+
+```sh
+git clone --depth 1 --filter=blob:none --sparse https://github.com/kvotab/kvotab.github.io.git
+cd kvotab.github.io
+git sparse-checkout set rb resources vendors
+```
+
+That fetches this folder and the site's shared `resources/` and `vendors/`, with
+the pages at the top of the repository but not the history (drop `--depth 1` to
+have it). Serve it as above. The other pages come along, but each needs its own
+folder.
+
+*Send to User Interface for statsmodels* opens `smui.html`, which needs its
+folder too, and the *VS Code* button downloads the extension from `rb-vscode/`.
+For these, and for the tests, which try both, add the two folders:
+
+```sh
+git sparse-checkout add smui rb-vscode
+```
+
 ## What is in this folder
 
 | Path | What it is |

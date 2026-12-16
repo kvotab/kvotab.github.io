@@ -14,10 +14,11 @@ pages, or by every one.
 | `js/kvot-summary-tools.js`, `js/kvot-line-painter.js` | buttons on a `<summary>`'s line, and the coloured copy under a model editor's text |
 | `js/xlsxwrite.js`, `js/kvot-hdf5-write.js` | writing Excel and HDF5 files in the page |
 | `js/ode/`, `js/ode-core.js`, `js/ode-julia.js`, `js/facsimile-solver.js` | the ODE solvers several pages share: the package, its single-file builds (made by `../scripts/build-solvers.mjs`), and the stiff solver that facsimile.html, rtm.html and rdc.html drive |
-| `js/rndecaydata.js` | ICRP Publication 107's decay data, beside the workbook and the MATLAB scripts it is made from |
-| `js/rndatatree.js` | the elements' data: names, atomic weights, densities and more, adapted from Wikipedia |
+| `js/rndecaydata.js`, `js/rndecaydata.xlsx`, `js/rndecaydata.m`, `js/rndecay.m` | ICRP Publication 107's decay data, and the workbook and the MATLAB scripts it is made from (`rndecaydata.m` writes `rndatatree.js` too) |
+| `js/rndatatree.js`, `js/rndecaydatatest.csv` | the elements' data: names, atomic weights, densities and more, adapted from Wikipedia; the CSV file is a table of them that no script reads |
 | `js/erf.js`, `js/erf.f` | the error function and its inverse, and W. J. Cody's CALERF that they follow |
 | `js/rb-mat.js`, `js/rb-chart-axes.js`, `js/rb-handoff.js`, `js/rb-handoff-send.js` | the Data Browser's scripts that other pages load too: MAT-files, chart axes, and data handed from one page to another |
+| `css/throbber.gif` | a copy of jstree's loading animation (`../vendors/css/jstree/throbber.gif`), which no page loads from here |
 | `images/` | the kvot logo and the pages' icons, drawn by `../scripts/gen-*-icon.py` |
 | `tests/` | the shared test helpers, and the tests of what is shared and of the site as a whole: see [tests/README.md](tests/README.md) |
 

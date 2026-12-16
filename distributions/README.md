@@ -21,6 +21,21 @@ python3 resources/tests/serve.py 8000
 
 and open <http://127.0.0.1:8000/distributions.html>.
 
+### Only this tool
+
+To fetch this tool without the rest of the repository:
+
+```sh
+git clone --depth 1 --filter=blob:none --sparse https://github.com/kvotab/kvotab.github.io.git
+cd kvotab.github.io
+git sparse-checkout set distributions resources vendors
+```
+
+That fetches this folder and the site's shared `resources/` and `vendors/`, with
+the pages at the top of the repository but not the history (drop `--depth 1` to
+have it). Serve it as above. The other pages come along, but each needs its own
+folder.
+
 ## What is in this folder
 
 The page's script is ES modules in `js/`. The mathematics has no page in it, so
@@ -40,6 +55,7 @@ Node runs it for the tests:
 | `js/jobs.js`, `js/worker.js`, `js/signature.js` | the jobs that can take seconds (fits, Monte Carlo, samples), run in a worker |
 | `js/help.js`, `js/info.js` | the Help cards, made from the families themselves, and the text of the (i) panels |
 | `js/sobol.LICENSE` | the licence of the Sobol direction numbers in `sampling.js` |
+| `js/package.json` | tells Node that the scripts here are ES modules (the tests import them) |
 | `css/distributions.css` | the page's layout |
 | `tests/` | the tests, with SciPy's reference values in `scipy-ref.json` and `qmc-ref.json` |
 

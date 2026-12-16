@@ -24,6 +24,21 @@ python3 resources/tests/serve.py 8000
 
 and open <http://127.0.0.1:8000/dose_coefficients.html>.
 
+### Only this tool
+
+To fetch this tool without the rest of the repository:
+
+```sh
+git clone --depth 1 --filter=blob:none --sparse https://github.com/kvotab/kvotab.github.io.git
+cd kvotab.github.io
+git sparse-checkout set dose_coefficients ensdf resources vendors
+```
+
+That fetches this folder, `ensdf/` (the page loads the Chart of Nuclides' ENSDF
+reader), and the site's shared `resources/` and `vendors/`, with the pages at
+the top of the repository but not the history (drop `--depth 1` to have it).
+Serve it as above. The other pages come along, but each needs its own folder.
+
 ## What is in this folder
 
 | Path | What it is |
@@ -34,8 +49,11 @@ and open <http://127.0.0.1:8000/dose_coefficients.html>.
 | `js/external.js` | external exposure, as Federal Guidance Reports 12 and 15 |
 | `js/radon.js`, `js/risk.js` | radon and thoron in homes, as Publication 158; the risk coefficients, worked out step by step |
 | `js/ensdf-*.js`, `js/beta-spectrum.js`, `js/atomic-relax.js`, `js/decay-*.js` | decay radiations made from a release of ENSDF the way ICRP Publication 107's were made, and the decay data the page keeps |
+| `js/decay38.js` | the radiations of ICRP Publication 38 as its tables printed them, from which the coefficients of the ICRP 60 system were calculated |
+| `js/names72.js` | the names that ICRP Publication 72 gives nuclides of the ICRP 60 system, where they differ from the page's |
 | `js/ui*.js`, `js/diagram.js`, `js/figures.js`, `js/body.js` | the page, in layers (`ui-base.js` lists them), and the drawings of the models |
 | `js/worker.js`, `js/data.js`, `js/catalog.js` | the calculations in a pool of workers, and the data they read |
+| `js/package.json` | tells Node that the scripts here are ES modules (the tests import them) |
 | `data/icrp60/`, `data/icrp103/` | each system's models, decay data and specific absorbed fractions |
 | `data/ensdf/`, `data/atomic/`, `data/icc/`, `data/capture.json` | decay data made from a release of ENSDF, and the tables that making them needs |
 | `data/external/` | the monoenergetic coefficients of Federal Guidance Reports 12 and 15 |

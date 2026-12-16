@@ -8,7 +8,8 @@ uses keep their own, listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 Each tool keeps its files in a folder of its own, with a README that says
 what the tool does, how to run and test it and what is in the folder, and a
 LICENSE. The pages themselves stay at the top of the repository, so that
-their addresses on the site do not change.
+their addresses on the site do not change. Each README also gives the lines
+that fetch its tool without the rest of the repository.
 
 **Data and statistics**
 

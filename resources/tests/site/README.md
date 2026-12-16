@@ -132,6 +132,50 @@ The icons drawn from blocks have a generator each (`scripts/gen-flashcards-icon.
 `scripts/kvot_icon.py`; `gen-kvot-touch-icon.py` puts the kvot mark on the
 dark plate. Change a generator's inputs and run it again, never the SVG.
 
+## test-readmes.py
+
+    python3 resources/tests/site/test-readmes.py    # expect 346/346
+
+Each folder's README says what is in the folder, and a tool's README how to
+fetch only that tool. No server and no browser: the files are the ones git
+tracks, so it needs a git checkout. For the top README and the README of each
+folder at the top of the repository:
+
+- its table of paths, the one whose first column is headed *Path*, names only
+  what is there (a file, a folder written with a closing `/`, or a pattern
+  with `*` or a `<...>` placeholder), and names every file of the folder but
+  the README and the LICENSE: a file added without a row, or renamed or
+  removed without its row, fails here;
+- its links reach files of the repository, and the scripts its commands run
+  (`node`, `python3`, `bash`, `sh` or `julia`, then the script) are there;
+- a tool's README has a `git sparse-checkout set` line, which names the tool's
+  folder and every folder that its page loads from by its own tags (scripts,
+  styles, icons and pictures, not the links it offers) and that those styles
+  load from (the fonts); and every folder a `set` or `add` line names exists;
+- what a `set` line fetches, and with an `add` line's folders what that line
+  fetches, imports nothing it leaves out: every relative `import`, `export
+  ... from`, `import()`, `require()` and `importScripts()` of a literal path
+  in the scripts of the folders named (but `resources` and `vendors`) reaches
+  a file the line brings. A deeper path, such as `kompartment/src`, brings
+  that folder and the files directly in its parents, as cone mode does: the
+  check is why rtm's line names `kompartment/src` and not
+  `kompartment/src/domain`, whose modules import `../parser`, `../io` and
+  `../ode`;
+- with every folder that its `add` lines name, the paths that the scripts in
+  the tool's own folder spell out are fetched too: a string that climbs, such
+  as `'../../gitarr/tests/synth.js'`, or a run of strings that starts with
+  `'..'`, such as `path.join(__dirname, '..', '..', 'kompartment', 'test',
+  'fixtures', name)`, read from the script's folder as far as the repository
+  has it. That is how tests reach other tools' files and fixtures when they
+  run, and why rtm's `add` line names `kompartment/test/fixtures`. Only the
+  tool's own scripts: a folder fetched for the tool is not there to run that
+  folder's tests.
+
+What a page loads only when it runs (a worker, a script fetched when first
+needed), or a path put together some other way, is not seen here: that is
+what serving a sparse checkout of the tool and running its tests shows. A
+README that a sparse checkout left out is skipped.
+
 ## test-chrome-buttons.py
 
 Clicks the theme toggle and the office-map button on every page and checks

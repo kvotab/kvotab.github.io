@@ -21,6 +21,30 @@ python3 resources/tests/serve.py 8000
 
 and open <http://127.0.0.1:8000/rtm.html>.
 
+### Only this tool
+
+To fetch this tool without the rest of the repository:
+
+```sh
+git clone --depth 1 --filter=blob:none --sparse https://github.com/kvotab/kvotab.github.io.git
+cd kvotab.github.io
+git sparse-checkout set rtm facsimile simplefunctions distributions kompartment/src resources vendors
+```
+
+That fetches this folder, `facsimile/`, `simplefunctions/`, `distributions/` and
+`kompartment/src/` (the page borrows files from those tools, as listed below),
+and the site's shared `resources/` and `vendors/`, with the pages at the top of
+the repository but not the history (drop `--depth 1` to have it). Serve it as
+above. The other pages come along, but each needs its own folder.
+
+*View in Data Browser* opens the Data Browser, which needs its folder too; the
+tests try it, and they also need FARF31's model and Kompartment's reference
+results for the sensitivity indices. For these, add the three folders:
+
+```sh
+git sparse-checkout add rb farf31 kompartment/test/fixtures
+```
+
 ## What is in this folder
 
 | Path | What it is |

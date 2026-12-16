@@ -20,6 +20,28 @@ python3 resources/tests/serve.py 8000
 
 and open <http://127.0.0.1:8000/smui.html>.
 
+### Only this tool
+
+To fetch this tool without the rest of the repository:
+
+```sh
+git clone --depth 1 --filter=blob:none --sparse https://github.com/kvotab/kvotab.github.io.git
+cd kvotab.github.io
+git sparse-checkout set smui resources vendors
+```
+
+That fetches this folder and the site's shared `resources/` and `vendors/`, with
+the pages at the top of the repository but not the history (drop `--depth 1` to
+have it). Serve it as above. The other pages come along, but each needs its own
+folder.
+
+Some of the tests compare with Kompartment's own functions and result files, and
+read the Data Browser's files and fixtures. For them, add those folders:
+
+```sh
+git sparse-checkout add kompartment/src rb
+```
+
 ## What is in this folder
 
 | Path | What it is |
@@ -27,12 +49,12 @@ and open <http://127.0.0.1:8000/smui.html>.
 | `py/smui/` | the statistics, in Python (numpy, scipy, pandas, patsy and statsmodels): a module per platform, dispatched by a registry, each result with the Python that computes it |
 | `js/smui-p-*.js` | the platforms: each one's launch dialog, options and report |
 | `js/smui-table.js`, `js/smui-grid.js`, `js/smui-colprops.js`, `js/smui-formula.js` | the data table, its columns and their properties, and the formula language |
-| `js/smui-launch.js`, `js/smui-report.js`, `js/smui-axis.js` | launch dialogs that cast columns into roles, and reports: a tab of outline boxes per analysis, with the axis settings of its graphs |
+| `js/smui-launch.js`, `js/smui-report.js`, `js/smui-axis.js`, `js/smui-bootstrap.js` | launch dialogs that cast columns into roles, and reports: a tab of outline boxes per analysis, with the axis settings of its graphs, and Bootstrap, from a numeric column of any report table |
 | `js/smui-predict.js`, `js/smui-profiler.js` | what the predictive platforms share, and the prediction profiler |
-| `js/smui-io.js`, `js/smui-hdf5*.js`, `js/smui-mat.js`, `js/smui-docx.js` | files in and out: delimited text, Excel, HDF5 and MAT-files in, a report out as a Word document, and the example tables |
-| `js/smui-notebook.js`, `js/smui-scripts.js`, `js/smui-jsl.js` | the Python notebook, the scripts kept with a table, and JSL scripts translated to Python |
+| `js/smui-io.js`, `js/smui-hdf5*.js`, `js/smui-mat.js`, `js/smui-docx.js`, `js/smui-handoff.js` | files in and out: delimited text, Excel, HDF5 and MAT-files in, a report out as a Word document, the example tables, and the files that the Data Browser hands over |
+| `js/smui-notebook.js`, `js/smui-scripts.js`, `js/smui-jsl.js`, `js/smui-editor.js` | the Python notebook, the scripts kept with a table, and JSL scripts translated to Python, with the code editor they share |
 | `js/smui-engine.js`, `js/smui-worker.mjs` | Pyodide in a module worker, and the calls to it |
-| `js/smui-app.js`, `js/smui-ui.js`, `js/smui-dock.js`, `js/smui-panels.js`, `js/smui-help.js` | the page around them |
+| `js/smui-app.js`, `js/smui-ui.js`, `js/smui-dock.js`, `js/smui-panels.js`, `js/smui-help.js`, `js/smui-search.js`, `js/smui-touchdrag.js`, `js/smui-util.js` | the page around them, with Help's search, drag and drop by touch, and the helpers they all use |
 | `css/` | the page's style |
 | `tests/` | the tests |
 

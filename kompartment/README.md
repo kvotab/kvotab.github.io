@@ -29,6 +29,32 @@ neutral one), and one query parameter is what the difference is made of:
 it insets itself between them and hands over its light/dark switch. See
 `css/theme-kvotab.css` and `src/ui/start.js`.
 
+## Only Kompartment
+
+To fetch Kompartment without the rest of the repository:
+
+```sh
+git clone --depth 1 --filter=blob:none --sparse https://github.com/kvotab/kvotab.github.io.git
+cd kvotab.github.io
+git sparse-checkout set kompartment resources vendors
+cd kompartment
+python3 serve.py
+```
+
+Served by `serve.py`, the tool uses this folder alone. `resources/` and
+`vendors/` are for `kompartment.html` at the top of the repository, which frames
+the tool in the site's header, footer and fonts when the top folder is served
+(`python3 resources/tests/serve.py 8000`). The other pages come along, but each
+needs its own folder, and the history is left out (drop `--depth 1` to have it).
+
+The far-field tests compare with FARF31's model and its reference results only
+when its folder is there, and leave those comparisons out otherwise. To have
+them, add it:
+
+```sh
+git sparse-checkout add farf31
+```
+
 ## What it is for
 
 The kind of model a radiological safety assessment is made of: inventories in
