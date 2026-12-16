@@ -1651,11 +1651,24 @@ def polyint(nargout, *args):
     return out(r.reshape(1, -1))
 
 
+def _pole_key(v):
+    """Where a pole goes among the others in residue's and residuez's order: by decreasing magnitude, and poles of one
+    magnitude (1 and -1, a complex pair) by decreasing real part, then imaginary part. The magnitude is taken to 12
+    digits and the parts to 1e-12 of it, so that no rounding noise decides a tie (a real part of 1e-17 where 0 is
+    meant), and the order is this rule's, not the one the eigenvalue solver found the poles in (it differs between
+    LAPACKs)."""
+    m = abs(v)
+    if not m:
+        return (0.0, 0.0, 0.0)
+    return (-float(f'{m:.12g}'), -round(float(v.real) / m, 12), -round(float(v.imag) / m, 12))
+
+
 @bi('residue', nout=3)
 def residue(nargout, *args):
     """[r, p, k] = residue(b, a): the partial fractions of b(s)/a(s), a
     repeated pole's residues in increasing powers, the poles in groups by
-    decreasing magnitude (SciPy's signal.residue, regrouped); [b, a] =
+    decreasing magnitude, poles of one magnitude by decreasing real part,
+    then imaginary part (SciPy's signal.residue, regrouped); [b, a] =
     residue(r, p, k) puts them back together (signal.invres)."""
     nargchk(args, 2, 3, 'residue')
     from scipy import signal
@@ -1679,7 +1692,7 @@ def residue(nargout, *args):
             j += 1
         groups.append((i, j))
         i = j
-    groups.sort(key=lambda g: -abs(p[g[0]]))
+    groups.sort(key=lambda g: _pole_key(p[g[0]]))
     order = [t for g0, g1 in groups for t in range(g0, g1)]
     r, p = r[order], p[order]
     kk = out(k.reshape(1, -1)) if k.size else np.zeros((0, 0))

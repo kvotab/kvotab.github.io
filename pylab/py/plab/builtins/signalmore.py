@@ -132,7 +132,7 @@ def besself(nargout, *args):
 
 @bi('residuez', nout=3)
 def residuez(nargout, *args):
-    """[r, p, k] = residuez(b, a): the partial fractions of b(z)/a(z) in powers of 1/z (SciPy's residuez, the poles grouped by decreasing magnitude); [b, a] = residuez(r, p, k) puts them back."""
+    """[r, p, k] = residuez(b, a): the partial fractions of b(z)/a(z) in powers of 1/z (SciPy's residuez, the poles grouped by decreasing magnitude, poles of one magnitude by decreasing real part, then imaginary part, as residue orders them); [b, a] = residuez(r, p, k) puts them back."""
     nargchk(args, 2, 3, 'residuez')
     S = _S()
     if len(args) == 3:
@@ -147,7 +147,8 @@ def residuez(nargout, *args):
             j += 1
         groups.append((i, j))
         i = j
-    groups.sort(key=lambda g: -abs(p[g[0]]))
+    from .funfun import _pole_key
+    groups.sort(key=lambda g: _pole_key(p[g[0]]))
     order = [t for g0, g1 in groups for t in range(g0, g1)]
     r, p = np.real_if_close(r[order], tol=1e6), np.real_if_close(p[order], tol=1e6)
     k = np.real_if_close(np.asarray(k).reshape(-1), tol=1e6)

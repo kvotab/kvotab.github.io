@@ -105,6 +105,10 @@ near("besself: SciPy's analog Bessel filter (the 'phase' normalization)", (W['b'
 W, _ = run("[r, p, k] = residuez([1 0.5], [1 -0.9 0.2]); [b2, a2] = residuez(r, p, k);")
 near('residuez: the residues and poles worked by hand', (W['r'], W['p']), [10, -9, 0.5, 0.4], 1e-12)
 near('residuez: back again', (W['b2'], W['a2']), [1, 0.5, 1, -0.9, 0.2], 1e-12)
+# poles of one size in the order residue gives them: (1 + 0.5/z)/(1 - 1/z^2) = 0.75/(1 - 1/z) + 0.25/(1 + 1/z), and 1/(1 - 1/z^4)
+W, _ = run("[r2, p2] = residuez([1 0.5], [1 0 -1]); [r4, p4] = residuez(1, [1 0 0 0 -1]);")
+near('residuez: poles of one size by decreasing real part (1 before -1), each residue with its pole', (W['r2'], W['p2']), [0.75, 0.25, 1, -1], 1e-12)
+near('... then by decreasing imaginary part (1, i, -i, -1)', (W['p4'], W['r4']), [1, 1j, -1j, -1, 0.25, 0.25, 0.25, 0.25], 1e-12)
 
 rs = np.random.default_rng(3)
 x = rs.standard_normal(700)

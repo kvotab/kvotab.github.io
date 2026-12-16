@@ -450,6 +450,16 @@ near("polyval delta from polyfit's S: normr/sqrt(df)*sqrt(1 + a inv(V'V) a')", W
 near('residue(r, p, k) puts the fractions together (a repeated pole: powers in order)', (W['b'], W['a']), [1, 1, 1, 1, -5, 8, -4], 1e-12)
 near('residue(b, a): repeated poles together, by decreasing size', (W['r'], W['pp']), [-2, 7, 3, 2, 2, 1], 1e-9)
 same('polyval keeps single', text(W['c']), 'single')
+# poles of one size in an order of their own, not the eigenvalue solver's: 1/(s^2 - 1) and 1/(s^4 - 1), residues 1/(4 p^3)
+W, _ = run("[r2, p2, k2] = residue([1 0 0], [1 0 -1]); [r4, p4] = residue(1, [1 0 0 0 -1]);")
+near('residue: poles of one size by decreasing real part (1 before -1)', (W['r2'], W['p2'], W['k2']), [0.5, -0.5, 1, -1, 1], 1e-12)
+near('... then by decreasing imaginary part (1, i, -i, -1), each residue with its pole', (W['p4'], W['r4']),
+     [1, 1j, -1j, -1, 0.25, 0.25j, -0.25j, -0.25], 1e-12)
+# the parts of a pole are measured against its magnitude: noise about a zero real part, of either sign, decides nothing
+from plab.builtins.funfun import _pole_key  # noqa: E402
+same('residue\'s order: a real part of 1e-17 where 0 is meant is 0, whatever its sign; a magnitude 4e-16 off is the same',
+     [sorted(v, key=_pole_key) for v in ([1e-17 - 1j, -1e-17 + 1j], [-1e-17 - 1j, 1e-17 + 1j], [-(1 + 4e-16), 1 - 3e-16, 0.5])],
+     [[-1e-17 + 1j, 1e-17 - 1j], [1e-17 + 1j, -1e-17 - 1j], [1 - 3e-16, -(1 + 4e-16), 0.5]])
 W, _ = run("a = isprime(uint64(4294967291) * uint64(3)); c = isprime(int64(9007199254740881)); d = strfind('abc', ''); s = size(d); e = strfind('abab', 'ab', 'ForceCellOutput', true); f = unwrap([0; 3*pi], [], 2);")
 same('isprime: exact 64-bit tests', (W['a'], W['c']), (False, True))
 same('strfind with an empty pattern gives [] (0 by 0); ForceCellOutput gives a cell', (v(W['s']).tolist(), type(W['e']).__name__), ([0.0, 0.0], 'Cell'))
