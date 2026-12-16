@@ -112,6 +112,30 @@ export class FarfPath {
 		this.seedLists = new WeakMap();
 		this.seedGroups = null;
 		this.seedGroup = -1;
+		// Where each slot's settings are read, slot by slot in `keys` order:
+		// worked out by `_at` once, here, since nothing it reads moves after the
+		// build. `refresh` reads every setting of every slot at every call to
+		// see whether one moved, and looked up by name each time, that was
+		// about a tenth of the paths' share of an assessment's solve. A setting
+		// with no slot reads nothing, as it did.
+		const nk = this.keys.length;
+		this.setAt = new Int32Array(slots * nk);
+		for (let o = 0; o < this.otherWidth; o++) {
+			for (let m = 0; m < this.nnuc; m++) {
+				const slot = o * this.nnuc + m;
+				for (let k = 0; k < nk; k++) {
+					const at = this._at(this.keys[k], o, this.dimOff[slot]);
+					this.setAt[slot * nk + k] = Number.isInteger(at) ? at : -1;
+				}
+			}
+		}
+		// The transport's values by entry, each entry's nuclides side by side,
+		// and each entry's row and column as offsets into a combination's cells:
+		// what `apply` walks. `vals` stays by nuclide, as `cellValues` writes it
+		// and the Jacobian's passes read it, and this follows it (`_byEntry`).
+		this.valsT = new Float64Array(slots * nnz);
+		this.rowOff = Int32Array.from(rows, (r) => r * this.nnuc);
+		this.colOff = Int32Array.from(cols, (c) => c * this.nnuc);
 	}
 
 	/**
@@ -272,7 +296,8 @@ export class FarfPath {
 	 * `refresh` kept reading a single-valued setting at offset 0, so a second
 	 * path's own travel time changing was not a change it could see, and its
 	 * rates stayed as they were. One computation now, so there is one thing
-	 * to be right.
+	 * to be right -- made for every slot and setting when the path is made
+	 * (`setAt`), which is what the calls of a run read.
 	 *
 	 * @param {string} key the setting
 	 * @param {number} o which combination of the other dimensions
@@ -343,7 +368,10 @@ export class FarfPath {
 
 	/** Recomputes the rates for every slot whose settings have moved. */
 	refresh(X) {
-		const { keys, nnuc, otherWidth } = this;
+		const {
+			keys, nnuc, otherWidth, setAt, seen,
+		} = this;
+		const nk = keys.length;
 		const s = this.setting;
 		const probe = this.probe;
 		const matched = this.grid === 'matched';
@@ -355,16 +383,16 @@ export class FarfPath {
 			try {
 				for (let m = 0; m < nnuc; m++) {
 					const slot = o * nnuc + m;
-					const off = this.dimOff[slot];
 					let changed = fresh;
-					for (let k = 0; k < keys.length; k++) {
-						probe[k] = X[this._at(keys[k], o, off)];
-						if (this.seen[slot * keys.length + k] !== probe[k]) changed = true;
+					for (let k = 0; k < nk; k++) {
+						probe[k] = X[setAt[slot * nk + k]];
+						if (seen[slot * nk + k] !== probe[k]) changed = true;
 					}
 					if (!changed) continue;
 					this._read(X, o, m, s);
 					const c = coefficients(s, matched ? this.layers[o] : null);
 					cellValues(this.structure, c, this.vals.subarray(slot * this.nnz, (slot + 1) * this.nnz));
+					this._byEntry(o, m);
 					releaseWeights(this.structure, c, this.relW.subarray(slot * this.nrel, (slot + 1) * this.nrel));
 					// Marked seen only now. Recording the settings before working
 					// them out meant that a slot whose settings cannot mean
@@ -374,9 +402,7 @@ export class FarfPath {
 					// on using whatever was left in `vals`, which is zeros. A
 					// caller that swallows the first failure would then get a
 					// silent answer to a question the model cannot answer.
-					for (let k = 0; k < keys.length; k++) {
-						this.seen[slot * keys.length + k] = probe[k];
-					}
+					for (let k = 0; k < nk; k++) seen[slot * nk + k] = probe[k];
 				}
 			} catch (e) {
 				// Layers laid out from settings that cannot be used are not a
@@ -386,6 +412,14 @@ export class FarfPath {
 			}
 			if (fresh) this.laidOut[o] = 1;
 		}
+	}
+
+	/** Slot (o, m)'s values, as `refresh` has just worked them out, into `valsT`. */
+	_byEntry(o, m) {
+		const { nnuc, nnz, vals, valsT } = this;
+		const from = (o * nnuc + m) * nnz;
+		const to = o * nnz * nnuc + m;
+		for (let e = 0; e < nnz; e++) valsT[to + e * nnuc] = vals[from + e];
 	}
 
 	/**
@@ -427,16 +461,26 @@ export class FarfPath {
 	apply(y, out, X, D) {
 		this.refresh(X);
 		const {
-			nnuc, otherWidth, ncells, nnz, rows, cols, vals, base,
+			nnuc, otherWidth, ncells, nnz, valsT, rowOff, colOff, base,
 		} = this;
 		for (let o = 0; o < otherWidth; o++) {
 			const obase = base + o * ncells * nnuc;
-			// Transport: one nuclide's cells at a time, since that is what the
-			// matrix couples.
-			for (let m = 0; m < nnuc; m++) {
-				const v = (o * nnuc + m) * nnz;
+			// Transport: the matrix couples one nuclide's cells, by one structure
+			// for every nuclide, so each entry is taken for all of them at once --
+			// its place worked out once rather than once a nuclide, their values
+			// side by side. A nuclide's cells meet the entries in the order they
+			// did one nuclide at a time, so every sum is the one it was.
+			// A path of one nuclide is one loop: a loop over its nuclides, run
+			// once an entry, made it slower than taking it by nuclide had been.
+			const vb = o * nnz * nnuc;
+			if (nnuc === 1) {
+				for (let e = 0; e < nnz; e++) out[obase + rowOff[e]] += valsT[vb + e] * y[obase + colOff[e]];
+			} else {
 				for (let e = 0; e < nnz; e++) {
-					out[obase + rows[e] * nnuc + m] += vals[v + e] * y[obase + cols[e] * nnuc + m];
+					const r = obase + rowOff[e];
+					const c = obase + colOff[e];
+					const v = vb + e * nnuc;
+					for (let m = 0; m < nnuc; m++) out[r + m] += valsT[v + m] * y[c + m];
 				}
 			}
 			// Decay and ingrowth: within one cell, over the nuclides, exactly
@@ -449,13 +493,16 @@ export class FarfPath {
 			// and a daughter born of it takes up its own equilibrium in the
 			// same cell -- which is what the analytical models assume as well.
 			if (!D) continue;
+			const {
+				lam, ioff, icnt, icoef, ipar,
+			} = D;
 			for (let cell = 0; cell < ncells; cell++) {
 				const si = obase + cell * nnuc;
 				for (let m = 0; m < nnuc; m++) {
-					out[si + m] -= D.lam[m] * y[si + m];
-					const o0 = D.ioff[m];
-					const cnt = D.icnt[m];
-					for (let q = 0; q < cnt; q++) out[si + m] += D.icoef[o0 + q] * y[si + D.ipar[o0 + q]];
+					out[si + m] -= lam[m] * y[si + m];
+					const o0 = ioff[m];
+					const cnt = icnt[m];
+					for (let q = 0; q < cnt; q++) out[si + m] += icoef[o0 + q] * y[si + ipar[o0 + q]];
 				}
 			}
 		}
@@ -474,15 +521,13 @@ export class FarfPath {
 	 * @returns {boolean} whether any rate moves along `dX` at all
 	 */
 	refreshTangent(X, dX) {
-		const { keys, nnuc, otherWidth, nnz, nrel } = this;
+		const {
+			keys, nnuc, otherWidth, nnz, nrel, setAt,
+		} = this;
+		const nk = keys.length;
 		let any = false;
-		const dOf = (key, slot, off) => dX[this._at(key, Math.floor(slot / nnuc), off)];
-		for (let slot = 0; slot < this.slots; slot++) {
-			const off = this.dimOff[slot];
-			for (const key of keys) {
-				if (dOf(key, slot, off) !== 0) { any = true; break; }
-			}
-			if (any) break;
+		for (let i = 0, end = this.slots * nk; i < end; i++) {
+			if (dX[setAt[i]] !== 0) { any = true; break; }
 		}
 		if (!any) {
 			if (this.dvals) { this.dvals.fill(0); this.drelW.fill(0); }
@@ -498,9 +543,8 @@ export class FarfPath {
 		for (let o = 0; o < otherWidth; o++) {
 			for (let m = 0; m < nnuc; m++) {
 				const slot = o * nnuc + m;
-				const off = this.dimOff[slot];
 				this._read(X, o, m, s);
-				for (const key of keys) ds[key] = dOf(key, slot, off);
+				for (let k = 0; k < nk; k++) ds[keys[k]] = dX[setAt[slot * nk + k]];
 				ds.nf = 0;
 				ds.nm = 0;
 				const c = coefficients(s, matched ? this.layers[o] : null);

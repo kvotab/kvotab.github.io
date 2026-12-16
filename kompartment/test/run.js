@@ -28895,6 +28895,121 @@ test('a path’s share of a Jacobian made a colour at a time is what whole passe
 	compare(two, 'a travel time that follows a compartment');
 });
 
+test('a path takes each entry for all its nuclides at once, and every sum is what one nuclide at a time made, to the bit', async () => {
+	const farf = await import('../src/domain/farfield.js');
+	// `apply` in ../src/sim/farfield.js takes each entry of the transport for all
+	// of a path's nuclides together, from its values held by entry (`valsT`),
+	// where it took one nuclide's cells at a time from its values held by nuclide
+	// (`vals`); and the path reads its settings where `setAt` says, worked out
+	// once. Each sum meets the same terms in the same order, so every value is to
+	// have the bits the old loop gave it -- and after settings move, the values
+	// by entry have to have followed them.
+	const lead = 3;
+	const check = (nnuc, otherWidth) => {
+		const keys = farf.activeEquationKeys({ surface: 'f' });
+		const nk = keys.length, W = otherWidth * nnuc;
+		const settingBase = Object.fromEntries(keys.map((k, i) => [k, i * W]));
+		const single = keys.filter((k) => !ed.FARF_NUCLIDE_KEYS.includes(k));
+		const spec = {
+			structure: { n_f: 5, n_m: 3, o_b: 1, n_b: 1 }, base: lead, nnuc, otherWidth,
+			dimOff: Int32Array.from({ length: W }, (_, s) => s), singleOff: Int32Array.from({ length: otherWidth }, (_, o) => o),
+			settingBase, keys, single, releaseBase: nk * W,
+		};
+		const X = new Float64Array(nk * W + W);
+		const put = (key, o, m, x) => { X[settingBase[key] + (single.includes(key) ? o : o * nnuc + m)] = x; };
+		for (let o = 0; o < otherWidth; o++) {
+			for (let m = 0; m < nnuc; m++) {
+				const s = { tw: 40 + 15 * o, f: 0.1 + 0.03 * o, kd_f: 1e-4 * m, kd_m: 1e-3 * (1 + m + o), de_m: 1e-3 * (1 + 0.5 * m),
+					eps_m: 0.01 * (1 + 0.2 * m), rho_m: 2700, pe: 10 - 2 * o, pen_dep: 1 + 0.4 * o, pen_dep_0: 0 };
+				for (const key of keys) put(key, o, m, s[key]);
+			}
+		}
+		const path = new FarfPath(spec);
+		for (let o = 0; o < otherWidth; o++) {
+			for (let m = 0; m < nnuc; m++) {
+				for (let k = 0; k < nk; k++) {
+					const slot = o * nnuc + m;
+					assert(path.setAt[slot * nk + k] === path._at(keys[k], o, spec.dimOff[slot]), `slot ${slot} reads ${keys[k]} elsewhere`);
+				}
+			}
+		}
+		// A chain over the nuclides, each born of the one before.
+		const lam = Float64Array.from([3e-3, 7e-2, 0.4].slice(0, nnuc));
+		const ioff = new Int32Array(nnuc), icnt = new Int32Array(nnuc), ipar = [], icoef = [];
+		for (let m = 0; m < nnuc; m++) {
+			ioff[m] = ipar.length;
+			if (m > 0) { ipar.push(m - 1); icoef.push(lam[m - 1]); }
+			icnt[m] = ipar.length - ioff[m];
+		}
+		const D = { lam, ioff, icnt, ipar: Int32Array.from(ipar), icoef: Float64Array.from(icoef) };
+		// The loop `apply` was: one nuclide's cells at a time, from `vals`.
+		const byNuclide = (P, y, out, dec) => {
+			const { ncells, nnz, rows, cols, vals, base } = P;
+			for (let o = 0; o < otherWidth; o++) {
+				const obase = base + o * ncells * nnuc;
+				for (let m = 0; m < nnuc; m++) {
+					const v = (o * nnuc + m) * nnz;
+					for (let e = 0; e < nnz; e++) out[obase + rows[e] * nnuc + m] += vals[v + e] * y[obase + cols[e] * nnuc + m];
+				}
+				if (!dec) continue;
+				for (let cell = 0; cell < ncells; cell++) {
+					const si = obase + cell * nnuc;
+					for (let m = 0; m < nnuc; m++) {
+						out[si + m] -= dec.lam[m] * y[si + m];
+						for (let q = 0; q < dec.icnt[m]; q++) out[si + m] += dec.icoef[dec.ioff[m] + q] * y[si + dec.ipar[dec.ioff[m] + q]];
+					}
+				}
+			}
+		};
+		let seed = 20261216 + nnuc;
+		const draw = () => { // Mulberry32
+			seed = (seed + 0x6D2B79F5) | 0;
+			let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+			t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+			return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+		};
+		const n = lead + otherWidth * path.ncells * nnuc + 2;
+		// Terms and what is already there of like size, so that a sum taken in
+		// another order comes out another way; and zeros of both signs.
+		const value = () => {
+			const r = draw();
+			if (r < 0.05) return 0;
+			if (r < 0.1) return -0;
+			return (draw() - 0.5) * 10 ** (3 * draw() - 1);
+		};
+		const same = (label, dec) => {
+			const y = Float64Array.from({ length: n }, value);
+			const start = Float64Array.from({ length: n }, value);
+			const a = start.slice();
+			path.apply(y, a, X, dec);
+			const b = start.slice();
+			byNuclide(path, y, b, dec);
+			let off = -1;
+			for (let i = 0; i < n && off < 0; i++) if (!Object.is(a[i], b[i])) off = i;
+			assert(off < 0, `${label}: state ${off} has ${a[off]} where one nuclide at a time made ${b[off]}`);
+			assert(a.some((x, i) => !Object.is(x, start[i])), `${label}: nothing was added`);
+		};
+		for (let round = 0; round < 3; round++) {
+			same(`${nnuc} nuclides, with decay, round ${round}`, D);
+			same(`${nnuc} nuclides, without decay, round ${round}`, null);
+		}
+		// The settings move -- a nuclide's sorption on one combination, the travel
+		// time on the other -- and the values by entry follow them.
+		const before = Float64Array.from(path.vals);
+		put('kd_m', 1, nnuc - 1, 4e-2);
+		put('tw', 0, 0, 25);
+		same(`${nnuc} nuclides, after the settings moved`, D);
+		assert(path.vals.some((x, e) => x !== before[e]), 'the rates did not follow the settings');
+		const fresh = new FarfPath(spec);
+		fresh.refresh(X);
+		assert(path.vals.every((x, e) => Object.is(x, fresh.vals[e])), 'a path’s values are not a fresh path’s');
+		assert(path.valsT.every((x, e) => Object.is(x, fresh.valsT[e])), 'a path’s values by entry are not a fresh path’s');
+	};
+	// Three nuclides, and one: a path of one is a loop of its own.
+	check(3, 2);
+	check(1, 2);
+});
+
 test('two paths are two blocks, and they run side by side', () => {
 	// A path is one migration path, so a model with a fast route and a slow
 	// one carries two blocks rather than one indexed block. The numbers that

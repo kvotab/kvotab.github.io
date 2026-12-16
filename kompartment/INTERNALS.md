@@ -8885,6 +8885,35 @@ programs busier), its chain's solve 23.4 against 26.8 s: six workers at once
 slow one another, the chain among them, and the gain of the chain alone is
 not all of it there.
 
+**A far-field path takes an entry for all its nuclides at once.** Profiled
+over the assessment's 32 parts -- 95.3 s of solves in Node -- the paths'
+`apply` (`src/sim/farfield.js`) took 13.7 s, in every part. It went over one
+nuclide's cells at a time, working each entry's place in the state out again
+for every nuclide, from values held nuclide by nuclide. It now takes each
+entry for all of a path's nuclides together: the entry's row and column are
+worked out once (`rowOff`, `colOff`), and its nuclides' values lie side by
+side (`valsT`, which `refresh` writes beside `vals` whenever it works a slot's
+values out again; `vals` stays as `cellValues` writes it and the Jacobian's
+passes read it). A nuclide's cells meet the entries in the order they always
+did, so each sum is the one it was. A path of one nuclide has a loop of its
+own: the loop over the nuclides, entered once an entry, made it a third
+slower than taking it by nuclide had been, and the parts of one nuclide each
+-- 27 of the 32 -- 2.2 % slower in all. And every call -- `apply`, `release`,
+each pass of a Jacobian -- read every setting of every slot to see whether one
+had moved, each place looked up by name (`_at`: an object's property and a
+set's member), 1.8 s of the paths' 19.4 s; the places are worked out once when
+the path is made (`setAt`), since nothing they come from moves after the
+build. `test/run.js` compares `apply` with the loop it replaced, bit for bit,
+for three nuclides and for one, with and without decay and after settings
+move, and a moved path's values with a fresh path's; eleven deliberate faults
+are caught, decay before transport among them. Every bundled example and the
+32 parts give the same state at every time, in the same steps. The 32 parts'
+solves took 83.9 s where they took 89.0 (the least of two rounds,
+alternated), the chain's 16.4 where it took 17.9, the parts of one nuclide
+4.2 % less. In Chrome, split on its six workers by the page's own code, the
+assessment took 22.4 to 22.9 s where it took 23.4 to 23.7 (three rounds,
+alternated), its chain's solve 17.7 to 18.0 against 18.9 to 19.1 s.
+
 ## The kept-pivot LU a block at a time
 
 Many models are groups of states that feed one another one way only. A
