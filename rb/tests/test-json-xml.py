@@ -369,7 +369,8 @@ async def main():
             # the parser: for bad.xml Chrome 159 says "Opening and ending tag mismatch: root line 1 and b" at column
             # 19, where the Chrome the test was written with said "Unexpected closing tag: b != root" at column 18,
             # and for the bomb "Maximum entity amplification factor exceeded" where it said "Entity too big". What
-            # the page adds is checked: the file, that it is no XML, and where. A check that fails shows the banner.
+            # the page adds is checked: the file, that it is no XML, and where; and what it takes away, the pointer
+            # libxml2 ends that reason with, ", see xmlCtxtSetMaxAmplification". A check that fails shows the banner.
             before = await page.ev('fileOrder.length')
             await pick_files(page, [at('bad.xml')])
             said = await banner(page)
@@ -382,6 +383,8 @@ async def main():
             check('an entity that grows without end is refused, at once',
                   ('bomb.xml could not be read as XML: ' in said and 'entit' in said.lower() or said, time.time() - t0 < 10,
                    await page.ev('fileOrder.length')), (True, True, before))
+            check('  in words for a reader: no pointer to the parser\'s own functions',
+                  re.search(r'\bxml[A-Z]\w*', said) is None or said, True)
             await pick_files(page, [at('external.xml')])
             e = await page.ev(DUMP % json.dumps('external.xml'), timeout=60)
             check('an entity naming a file outside is not read', value(e, '/r'), '')

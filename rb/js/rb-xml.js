@@ -193,14 +193,20 @@ function xmlNode(el, ctx, depth) {
   return group;
 }
 
-/** An XML document from its text; an error that says where, when it is not one. */
+/**
+ * An XML document from its text; an error that says where, when it is not one,
+ * in the parser's words less a pointer to its own functions: libxml2, the parser
+ * of Chrome and Safari, ends some as "Maximum entity amplification factor
+ * exceeded, see xmlCtxtSetMaxAmplification.", which tells a reader nothing.
+ */
 function xmlParse(text) {
   const doc = new DOMParser().parseFromString(text, 'application/xml');
   const error = [...doc.getElementsByTagName('parsererror')].find(e => e.namespaceURI === 'http://www.w3.org/1999/xhtml');
   if (error) {
     const said = error.textContent.replace(/\s+/g, ' ');
     const m = /error on line (\d+) at column (\d+):\s*(.*?)(?:\s*Below is a rendering.*)?$/.exec(said);
-    throw new Error(m ? `${m[3].replace(/\.$/, '')} at line ${m[1]}, column ${m[2]}` : said.trim());
+    const plain = (s) => s.replace(/,?\s*see xml[A-Z]\w*(?=\.?$)/, '');
+    throw new Error(m ? `${plain(m[3]).replace(/\.$/, '')} at line ${m[1]}, column ${m[2]}` : plain(said.trim()));
   }
   return doc;
 }
