@@ -384,6 +384,20 @@ try:
          ('single', True, [55.0, 69.0], [10.0, 25.0], True))
     same('a projected raster of postings with its EPSG code: values, limits, interpretation and system kept',
          (bool(W['same']), v(W['xl']).tolist(), v(W['yl']).tolist(), text(W['ri']), text(W['pn'])), (True, [500000.0, 510000.0], [6400000.0, 6405000.0], 'postings', 'SWEREF99 TM'))
+    # every class geotiffwrite takes, and back: int16 (a height model's) as signed 16-bit samples, which Pillow cannot write
+    W, _ = run("R = georefcells([55 56], [10 12], [2 4]); S = int16([-32768 -1 0 1; 2 300 -300 32767]); geotiffwrite('s16.tif', S, R); "
+               "[S2, R2] = readgeoraster('s16.tif'); ks = class(S2); ss = isequal(S2, flipud(S)); la = R2.LatitudeLimits; lo = R2.LongitudeLimits; "
+               "L = int32([-2147483648 0 7 2147483647; 1 2 3 4]); geotiffwrite('s32.tif', L, R); L2 = readgeoraster('s32.tif'); kl = class(L2); sl = isequal(L2, flipud(L)); "
+               "B = logical([1 0 1 0; 0 1 1 0]); geotiffwrite('b.tif', B, R); B2 = readgeoraster('b.tif'); kb = class(B2); sb = isequal(B2, uint8(flipud(B))); "
+               "U = uint8([0 1 254 255; 9 8 7 6]); geotiffwrite('u8.tif', U, R); U2 = readgeoraster('u8.tif'); ku = class(U2); su = isequal(U2, flipud(U));")
+    with Image.open(os.path.join(TMP, 's16.tif')) as im16:
+        tag16 = [im16.tag_v2.get(t) for t in (258, 339, 277)]
+    tag16 = [t[0] if isinstance(t, tuple) else t for t in tag16]
+    same('geotiffwrite of int16: negative values and both ends kept, read back as int16, the same limits',
+         (text(W['ks']), bool(W['ss']), v(W['la']).tolist(), v(W['lo']).tolist()), ('int16', True, [55.0, 56.0], [10.0, 12.0]))
+    same('... the file holds signed 16-bit samples, one a pixel (BitsPerSample, SampleFormat, SamplesPerPixel)', tag16, [16, 2, 1])
+    same('int32, logical (as uint8) and uint8 rasters written and read back',
+         (text(W['kl']), bool(W['sl']), text(W['kb']), bool(W['sb']), text(W['ku']), bool(W['su'])), ('int32', True, 'uint8', True, 'uint8', True))
     raises("geotiffwrite('x.tif', ones(3), georefcells([0 1], [0 1], [2 2]))", 'raster reference is for 2x2')
 except ImportError:
     print('(Pillow is not installed: the GeoTIFF checks are skipped)')

@@ -2930,6 +2930,44 @@ def _geokeys(tags):
     return keys
 
 
+def _tag1(v):
+    """A TIFF tag's one value (Pillow gives some as a tuple of one)."""
+    return v[0] if isinstance(v, tuple) and len(v) == 1 else v
+
+
+def _tiff_int16(path, A, geo):
+    """A (m-by-n int16) as a baseline TIFF with signed samples (SampleFormat 2), one uncompressed strip of rows from the
+    top, and the GeoTIFF tags geo, (tag, TIFF type, values): Pillow reads such a file but writes none."""
+    import struct
+    m, n = A.shape
+    data = np.ascontiguousarray(A, dtype='<i2').tobytes()
+    width = {3: 2, 4: 4, 12: 8}            # SHORT, LONG, DOUBLE
+    code = {3: 'H', 4: 'I', 12: 'd'}
+    tags = sorted([(256, 4, (n,)), (257, 4, (m,)), (258, 3, (16,)), (259, 3, (1,)), (262, 3, (1,)), (273, 4, (0,)), (277, 3, (1,)),
+                   (278, 4, (m,)), (279, 4, (len(data),)), (284, 3, (1,)), (339, 3, (2,))] + [(t, ty, tuple(v)) for t, ty, v in geo])
+    # the header, the directory, the values that do not fit in an entry (each at an even offset), then the pixels
+    at = 8 + 2 + 12 * len(tags) + 4
+    places = {}
+    for tag, typ, vals in tags:
+        if width[typ] * len(vals) > 4:
+            at += at % 2
+            places[tag] = at
+            at += width[typ] * len(vals)
+    strip = at + at % 2
+    out = bytearray(b'II*\x00' + struct.pack('<IH', 8, len(tags)))
+    for tag, typ, vals in tags:
+        vals = (strip,) if tag == 273 else vals
+        packed = struct.pack(f'<{len(vals)}{code[typ]}', *vals)
+        out += struct.pack('<HHI', tag, typ, len(vals)) + (struct.pack('<I', places[tag]) if tag in places else packed.ljust(4, b'\x00'))
+    out += struct.pack('<I', 0)
+    for tag, typ, vals in tags:
+        if tag in places:
+            out += b'\x00' * (places[tag] - len(out)) + struct.pack(f'<{len(vals)}{code[typ]}', *vals)
+    out += b'\x00' * (strip - len(out)) + data
+    with open(path, 'wb') as fh:
+        fh.write(out)
+
+
 async def _read_geotiff(fname, fn):
     Image = await _pillow()
     path = _resolve(fname, fn)
@@ -2938,6 +2976,9 @@ async def _read_geotiff(fname, fn):
     im = Image.open(path)
     tags = dict(im.tag_v2) if hasattr(im, 'tag_v2') else {}
     A = np.asarray(im)
+    # Pillow reads signed 16-bit samples into 32-bit integers: the file's int16 again
+    if A.dtype == np.int32 and _tag1(tags.get(258)) == 16 and _tag1(tags.get(339)) == 2:
+        A = A.astype(np.int16)
     scale = tags.get(33550)
     tie = tags.get(33922)
     keys = _geokeys(tags)
@@ -3027,7 +3068,7 @@ async def geotiffwrite(nargout, *args):
         A = A.astype(np.uint8)
     elif A.dtype == np.float64:
         A = A.astype(np.float32)
-    modes = {np.dtype(np.uint8): 'L', np.dtype(np.uint16): 'I;16', np.dtype(np.int16): 'I;16S', np.dtype(np.int32): 'I', np.dtype(np.float32): 'F'}
+    modes = {np.dtype(np.uint8): 'L', np.dtype(np.uint16): 'I;16', np.dtype(np.int16): 'int16', np.dtype(np.int32): 'I', np.dtype(np.float32): 'F'}
     if A.ndim == 3:
         if A.dtype != np.uint8:
             raise err('map:geotiffwrite:rgbClass', 'An RGB raster is written as uint8.', 'geotiffwrite')
@@ -3048,17 +3089,22 @@ async def geotiffwrite(nargout, *args):
     if code is None:
         code = 4326 if Rr.geo else (Rr.crs.code if Rr.crs is not None else 32767)
     keys = [1, 1, 0, 3, 1024, 0, 1, 2 if Rr.geo else 1, 1025, 0, 1, 1 if Rr.cells else 2, 2048 if Rr.geo else 3072, 0, 1, code]
-    Image = await _pillow()
-    from PIL.TiffImagePlugin import ImageFileDirectory_v2
-    ifd = ImageFileDirectory_v2()
-    for tag, typ, val in ((33550, 12, (float(sx), float(sy), 0.0)), (33922, 12, (0.0, 0.0, 0.0, float(x0), float(y1), 0.0)), (34735, 3, tuple(keys))):
-        ifd.tagtype[tag] = typ
-        ifd[tag] = val
+    geo = ((33550, 12, (float(sx), float(sy), 0.0)), (33922, 12, (0.0, 0.0, 0.0, float(x0), float(y1), 0.0)), (34735, 3, tuple(keys)))
     A = np.ascontiguousarray(A)
-    # 16 bits by frombuffer: Pillow 12 warns of fromarray's mode 'I;16' and 13 refuses it
-    im = Image.frombuffer(mode, (A.shape[1], A.shape[0]), A, 'raw', mode, 0, 1) if mode == 'I;16' else Image.fromarray(A, mode)
     path = _resolve(fname, 'geotiffwrite')
-    im.save(path, format='TIFF', tiffinfo=ifd)
+    if mode == 'int16':
+        # Pillow has no mode that saves signed 16-bit samples
+        _tiff_int16(path, A, geo)
+    else:
+        Image = await _pillow()
+        from PIL.TiffImagePlugin import ImageFileDirectory_v2
+        ifd = ImageFileDirectory_v2()
+        for tag, typ, val in geo:
+            ifd.tagtype[tag] = typ
+            ifd[tag] = val
+        # 16 bits by frombuffer: Pillow 12 warns of fromarray's mode 'I;16' and 13 refuses it
+        im = Image.frombuffer(mode, (A.shape[1], A.shape[0]), A, 'raw', mode, 0, 1) if mode == 'I;16' else Image.fromarray(A, mode)
+        im.save(path, format='TIFF', tiffinfo=ifd)
     from .iofun import files_changed
     files_changed()
     return None
