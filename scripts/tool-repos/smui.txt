@@ -1,0 +1,24 @@
+# kvotab/smui: the User Interface for statsmodels on its own, made by build.py.
+# The paths it starts from come after the "key: value" lines: a file, or a
+# folder with a closing /. What they use comes along by itself (README.md here).
+repo: kvotab/smui
+description: User Interface for statsmodels: a statistics workbench in the browser. Made from kvotab/kvotab.github.io
+run: python3 resources/tests/serve.py 8000
+open: http://127.0.0.1:8000/smui.html
+
+smui.html
+smui/
+# The Data Browser hands a selection to this page; the tests read its page too
+rb.html
+# but not the extension the Data Browser's VS Code button downloads
+- rb-vscode/dist/
+# The tests compare with Kompartment's functions and write files as it does,
+# loading them by names made when they run (tests/sensitivity-kompartment.mjs,
+# tests/make-kompartment-h5.mjs), and read the Data Browser's fixtures
+kompartment/src/domain/sensitivity.js
+kompartment/src/domain/gsa.js
+kompartment/src/domain/salib.js
+kompartment/src/io/resultfile.js
+kompartment/src/io/hdf5.js
+kompartment/src/io/datafile.js
+rb/tests/fixtures/

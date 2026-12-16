@@ -1,0 +1,17 @@
+# kvotab/kompartment: Kompartment on its own, made by build.py.
+# The paths it starts from come after the "key: value" lines: a file, or a
+# folder with a closing /. What they use comes along by itself (README.md here).
+repo: kvotab/kompartment
+description: Kompartment: compartment models, drawn and solved, in the browser. Made from kvotab/kvotab.github.io
+run: cd kompartment
+run: python3 serve.py
+open: http://localhost:8080/
+note: Its far-field tests leave out their comparisons with FARF31's model, which is in the site's repository.
+
+kompartment.html
+kompartment/
+# What its sensitivity analyses are checked against is made by these, and the
+# map under the landscape example by the last
+scripts/gen-gsa-ref.jl
+scripts/gen-salib-ref.py
+scripts/gen-kompartment-landscape-map.py

@@ -1,0 +1,16 @@
+# kvotab/rb: the Data Browser on its own, made by build.py.
+# The paths it starts from come after the "key: value" lines: a file, or a
+# folder with a closing /. What they use comes along by itself (README.md here).
+repo: kvotab/rb
+description: Data Browser: HDF5, MAT, JSON and XML files in the browser, their trees, charts and exports. Made from kvotab/kvotab.github.io
+run: python3 resources/tests/serve.py 8000
+open: http://127.0.0.1:8000/rb.html
+
+rb.html
+rb/
+# Send to User Interface for statsmodels opens that page in another tab of the
+# same site; its worker loads the analysis package by names made when it runs
+smui.html
+smui/py/
+# The VS Code button downloads the extension, which is built from this folder
+rb-vscode/
