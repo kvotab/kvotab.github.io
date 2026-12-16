@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.20
+
+* From the site: an XML file refused because its entities grow past what
+  the parser allows, as an entity bomb does, says so in words for a reader,
+  "Maximum entity amplification factor exceeded at line 1, column 25". The
+  reason ended with ", see xmlCtxtSetMaxAmplification", the parser pointing
+  at one of its own functions.
+* Built from the site's files in their own folder, rb/, where they moved;
+  what the extension shows is the same.
+
 ## 0.1.19
 
 * From the site: the physical degradation states are drawn behind a chart
