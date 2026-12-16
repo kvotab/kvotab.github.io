@@ -4267,7 +4267,7 @@ async def main():
             runs_csv = [[float(x) for x in line.split(',')] for line in csvs[0][1:]]
             ks = [r[1] for r in runs_csv]
             # The same draws as distributions.html's engine makes from seed 1, the first stream, by Latin hypercube.
-            engine = await page.ev("""(async () => { const b = new URL('resources/js/distributions/', document.baseURI).href;
+            engine = await page.ev("""(async () => { const b = new URL('distributions/js/', document.baseURI).href;
               const [d, s] = await Promise.all([import(b + 'dist.js'), import(b + 'sampling.js')]);
               const D = d.makeDistribution({ family: 'lognormal', params: { mu: Math.log(0.25), sigma: Math.log(1.5) } });
               const w = s.uniforms('lhs', 101, 1, 'A');

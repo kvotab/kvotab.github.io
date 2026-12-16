@@ -4,7 +4,7 @@ kvotab.se is written and published by Kvot AB under the MIT licence (see
 [LICENSE](LICENSE)). It ships, links to, or is built from the following work by
 others. Each item keeps its own licence.
 
-## Libraries served from this site (`vendors/`, `resources/js/`)
+## Libraries served from this site (`vendors/`, `resources/js/` and the tools' folders)
 
 | Library | Licence | Notice |
 |---|---|---|
@@ -21,8 +21,8 @@ others. Each item keeps its own licence.
 | [SALib](https://github.com/SALib/SALib) (methods ported to JavaScript: PAWN, discrepancy, the radial design, Morris's optimal trajectories, bootstrap intervals, interaction effects; and from there to Python) | MIT | `kompartment/src/domain/salib.LICENSE`, `kompartment/python/kompartment/stats/salib.LICENSE` |
 | Coordinate conversions by Arnold Andreasson (`gausskruger.js`, `lat_lon_conv.js`, and the proj.html scripts grown from his: `proj.js`, `proj-map.js`, `proj-grids.js`) | MIT | headers in the files |
 | Error-function coefficients in `resources/js/erf.js` | Boost Software License 1.0 (John Maddock) | header in the file |
-| CALERF (`resources/js/erf.f`, `erf.js`; its coefficients also in `resources/js/distributions/special.js`, and those of its first interval in `kompartment/src/parser/functions.js` and `kompartment/python/kompartment/stats/_normal.py`) | public domain (W. J. Cody, Netlib SPECFUN) | header in the file |
-| Sobol direction numbers of Joe and Kuo (the first 16 dimensions of `new-joe-kuo-6.21201`, in `resources/js/distributions/sampling.js`) | BSD-style (Frances Y. Kuo and Stephen Joe, 2008) | `resources/js/distributions/sobol.LICENSE` |
+| CALERF (`resources/js/erf.f`, `erf.js`; its coefficients also in `distributions/js/special.js`, and those of its first interval in `kompartment/src/parser/functions.js` and `kompartment/python/kompartment/stats/_normal.py`) | public domain (W. J. Cody, Netlib SPECFUN) | header in the file |
+| Sobol direction numbers of Joe and Kuo (the first 16 dimensions of `new-joe-kuo-6.21201`, in `distributions/js/sampling.js`) | BSD-style (Frances Y. Kuo and Stephen Joe, 2008) | `distributions/js/sobol.LICENSE` |
 | [IBM Plex](https://github.com/IBM/plex) Sans 1.1.0 and Mono 2.5.0, IBM's split WOFF2 files, unmodified (`vendors/font/ibm-plex-sans/`, `vendors/font/ibm-plex-mono/`) | SIL Open Font License 1.1 | `LICENSE.txt` in each folder |
 | [PHREEQC](https://www.usgs.gov/software/phreeqc-version-3) (IPhreeqc 3.8.6-17100, by D.L. Parkhurst and C.A.J. Appelo, U.S. Geological Survey), compiled unchanged to WebAssembly by `scripts/build-phreeqc-wasm.sh`, with its database `phreeqc.dat`, for `rtm.html` (`vendors/phreeqc/`) | public domain (USGS user rights notice) | `vendors/phreeqc/NOTICE`; `vendors/phreeqc/README.md` names the original distribution and its checksum |
 | Rawengulk Sans (no longer used by any page) | SIL Open Font License 1.1 | `vendors/font/SIL Open Font License.txt` |
@@ -57,7 +57,7 @@ the visitor's browser from their publishers and are not redistributed here.
   local Zotero database. The page's parser, matcher and word lists are written
   independently; no code of it is used.
 - **docXMLater** by DiaTech (https://github.com/ItMeDiaTech/docXMLater, MIT):
-  `resources/js/zoterify-docx.js` follows its way of editing an existing Word
+  `zoterify/js/zoterify-docx.js` follows its way of editing an existing Word
   document under Track Changes. No code is copied from it.
 - **myHDF5 and H5Web** by the ESRF (https://github.com/silx-kit/h5web, MIT):
   `rb.html` reads a large local file the way H5Web's h5wasm provider does,
@@ -66,7 +66,7 @@ the visitor's browser from their publishers and are not redistributed here.
   `rb/js/rb-lazy.js`, `rb/js/rb-lazy-worker.js` and `smui/js/smui-hdf5-worker.js` are
   written independently; no code is copied from them.
 - **Published numerical methods** behind `distributions.html`
-  (`resources/js/distributions/`): the normal quantile uses the coefficients
+  (`distributions/js/`): the normal quantile uses the coefficients
   of Algorithm AS 241 (M. J. Wichura, *Applied Statistics* 37, 1988); the
   binomial and Poisson probabilities, Loader's saddle-point method (C. Loader,
   2000); the incomplete gamma function near its mean for large shapes, Temme's
@@ -89,9 +89,9 @@ the visitor's browser from their publishers and are not redistributed here.
   Publication 107, *Nuclear Decay Data for Dosimetric Calculations*, Annals of
   the ICRP 38(3), 2008, © ICRP. Dose coefficients are from ICRP Publications
   72 and 119 as cited on the page.
-- **Dose coefficient data** (`resources/data/dose/`, used by
+- **Dose coefficient data** (`dose_coefficients/data/`, used by
   `dose_coefficients.html`):
-  - `icrp60/` is built by `scripts/gen-dose-icrp60.mjs` from the data files of
+  - `icrp60/` is built by `dose_coefficients/scripts/gen-dose-icrp60.mjs` from the data files of
     DCAL (Eckerman, Leggett et al., ORNL/TM-2001/190), distributed by Oak Ridge
     National Laboratory: the biokinetic models of ICRP Publications 30, 56,
     67, 69 and 71 as DCAL holds them, the specific absorbed fractions of
@@ -103,30 +103,30 @@ the visitor's browser from their publishers and are not redistributed here.
     (with the index file of its corrigenda, 2021), Copyright © 2008 A. Endo
     and K.F. Eckerman, used for non-profit purposes under their licence,
     whose two notices are distributed with the data
-    (`resources/data/dose/icrp103/decay/LICENSE.TXT` and `LICENSE_DECDATA.TXT`).
+    (`dose_coefficients/data/icrp103/decay/LICENSE.TXT` and `LICENSE_DECDATA.TXT`).
   - `atomic/`, `icc/` and `capture.json` are the tables with which
-    `resources/js/dose/ensdf-*.js` turns the decay data sets of ENSDF (below)
+    `dose_coefficients/js/ensdf-*.js` turns the decay data sets of ENSDF (below)
     into the radiations the calculation reads. `atomic/` holds the atomic
     relaxation data of ENDF/B-VIII.0 (EADL as D.E. Cullen's EPICS2017 gives
     it: subshell binding energies and the probabilities of the radiative and
     non-radiative transitions; D.A. Brown et al., Nuclear Data Sheets 148,
-    2018), converted by `scripts/gen-dose-atomic.mjs`. `icc/icc.json` holds
+    2018), converted by `dose_coefficients/scripts/gen-dose-atomic.mjs`. `icc/icc.json` holds
     internal-conversion coefficients by shell for pure multipolarities,
-    fitted by `scripts/gen-dose-icc.mjs` to the coefficients that EDISTR04
+    fitted by `dose_coefficients/scripts/gen-dose-icc.mjs` to the coefficients that EDISTR04
     printed for ICRP Publication 107 (the ARCHIVE folder of its supplementary
     data: the theoretical values of Rösel et al., 1978, and of Band and
     Trzhaskovskaya), Copyright © 2008 A. Endo and K.F. Eckerman, used for
     non-profit purposes under the licence above, whose notice is distributed
-    with the table (`resources/data/dose/icc/LICENSE.TXT`). `capture.json`
+    with the table (`dose_coefficients/data/icc/LICENSE.TXT`). `capture.json`
     holds the shell factors of electron capture, fitted by
-    `scripts/gen-dose-capture.mjs` to the K, L and M capture fractions of an
+    `dose_coefficients/scripts/gen-dose-capture.mjs` to the K, L and M capture fractions of an
     ENSDF release.
-  - `ensdf/` is decay data made by `scripts/gen-dose-ensdf.mjs` from the
+  - `ensdf/` is decay data made by `dose_coefficients/scripts/gen-dose-ensdf.mjs` from the
     ENSDF release the page names, with those tables.
   - `icrp103/saf/` holds the specific absorbed fractions and region masses of
     the supplementary data of ICRP Publications 133 and 155 (Annals of the
     ICRP 45(2), 2016, and 52(4), 2023, © ICRP), converted to binary form by
-    `scripts/gen-dose-icrp103.mjs`.
+    `dose_coefficients/scripts/gen-dose-icrp103.mjs`.
   - `icrp103/elements.json` and `hrtm.json` are transcribed from ICRP
     Publication 158 (Annals of the ICRP 53(4–5), 2024, © ICRP) and the ICRP's
     consultation drafts of its Parts 2 and 3: absorption parameters,
@@ -138,10 +138,10 @@ the visitor's browser from their publishers and are not redistributed here.
     models that progeny formed in the body follow.
     `icrp103/radon.json` holds the inputs of Publication 158 for radon and
     thoron in homes (Tables 32.1–32.3 and C.1, the lung-air volumes of Table
-    C.3), and `resources/js/dose/radon.js` the potential alpha energies and
+    C.3), and `dose_coefficients/js/radon.js` the potential alpha energies and
     activity ratios of Publication 137 (Annex A; Annals of the ICRP 46(3–4),
     2017), © ICRP; the ICRP's tables of doses per exposure are not included.
-    `resources/js/dose/risk.js` holds the nominal risk coefficients, the
+    `dose_coefficients/js/risk.js` holds the nominal risk coefficients, the
     lethality, quality-of-life and life-lost factors, and the printed
     detriment tables of ICRP Publications 60 (Annex B, Tables 3 and 4;
     Annals of the ICRP 21(1–3), 1991) and 103 (Annex A, Table 1; Annals of
@@ -157,10 +157,10 @@ the visitor's browser from their publishers and are not redistributed here.
     and Tables C.1–C.3, as distributed with DCAL by Oak Ridge National
     Laboratory) and No. 15 (EPA-402-R-19-002, revised July 2025: the
     monoenergetic coefficients of its data files), works of the US
-    Government, read by `scripts/gen-dose-external.mjs`. The reports' tables
+    Government, read by `dose_coefficients/scripts/gen-dose-external.mjs`. The reports' tables
     of each nuclide are not included; the tests compare with local copies.
-- **Nuclear structure and decay data** (`resources/data/ensdf/`, and the decay
-  data of `resources/data/dose/ensdf/` above) are built from
+- **Nuclear structure and decay data** (`ensdf/data/`, and the decay
+  data of `dose_coefficients/data/ensdf/` above) are built from
   the Evaluated Nuclear Structure Data File (ENSDF), maintained by the National
   Nuclear Data Center, Brookhaven National Laboratory, for the international
   Nuclear Structure and Decay Data network
@@ -181,8 +181,8 @@ the visitor's browser from their publishers and are not redistributed here.
   **transit data** are from Trafiklab (CC BY) and Trafikverket. Both are
   credited on the pages that use them.
 - **Sweden's territory and local SWEREF 99 zones**
-  (`resources/js/sweref99-zones.js`, which `proj.html` draws and tests points
-  against) are made by `scripts/gen-sweref99-zones.py` from Lantmäteriet's
+  (`proj/js/sweref99-zones.js`, which `proj.html` draws and tests points
+  against) are made by `proj/scripts/gen-sweref99-zones.py` from Lantmäteriet's
   Kommun, Län och Rike Nedladdning, © Lantmäteriet, under CC BY 4.0
   (https://creativecommons.org/licenses/by/4.0/): its municipalities joined
   into the zones and generalised to about 200 m, and joined again into the
@@ -191,7 +191,7 @@ the visitor's browser from their publishers and are not redistributed here.
   land and EEZ, version 12, of the Flanders Marine Institute's Maritime
   Boundaries Geodatabase (https://www.marineregions.org/, CC BY 4.0),
   generalised to 100 m; that ring is in
-  `resources/data/proj/marine-regions-sweden.json`.
+  `proj/data/marine-regions-sweden.json`.
 - **Swedish taxonomy and SRU field definitions** (`arsred-taxonomi.js`,
   `sru-data.js`) are generated from Bolagsverket's and Skatteverket's public
   specifications.

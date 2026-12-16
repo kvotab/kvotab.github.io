@@ -56,7 +56,7 @@
  * `sampleInventory`.
  *
  * PROVENANCE. The page FARF31.html solves the same transform for unbranched
- * chains without the coating; its model (resources/js/farf31-model.js in this
+ * chains without the coating; its model (farf31/js/farf31-model.js in this
  * repository) was written from the public reports alone, and everything
  * numerical here is adapted from it:
  *

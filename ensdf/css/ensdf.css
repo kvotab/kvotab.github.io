@@ -1,0 +1,676 @@
+/* ==========================================================================
+   ENSDF.HTML
+
+   A toolbar, then the main area (the chart of nuclides, or the decay-chain
+   chart) beside a panel of tabs with a drag handle between them. Colours
+   are the tokens in kvot.css, so the page follows the theme toggle; the few
+   below are the chart's own. Class prefix: nz-.
+
+   The chart's cell colours are not here: they are drawn on a canvas, and
+   live in ensdf-core.js (PALETTE) with the reasoning beside them. The
+   decay-mode colours are the documented categorical slots of the dataviz
+   palette, assigned by an exhaustive search over the pairs of modes that
+   touch on the chart (beta-minus against electron capture, alpha against
+   fission, electron capture against proton emission ...): the assignment
+   used clears the normal-vision floor in both themes, and its worst
+   colour-blind pair sits in the floor band -- which is why every cell also
+   carries its mode in the hover card, the legend and, zoomed in, its label.
+   ========================================================================== */
+
+:root {
+  --nz-chart-bg: #fcfdfe;
+  --nz-magic: #c3cad2;
+  --nz-select: #b4533f;
+  /* What fills a circle of the series as a bucket (Inventory): rdc.html's yellow. */
+  --nz-bucket: #fff4a3;
+}
+[data-theme="dark"] {
+  --nz-chart-bg: #11151a;
+  --nz-magic: #3d4651;
+  --nz-select: #f3b87b;
+  --nz-bucket: #5a4520;
+}
+
+.nz-content { overflow: hidden; }
+.nz {
+  --nz-panel-width: 440px;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+/* ---- toolbar ------------------------------------------------------------ */
+.nz-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+}
+.nz-search { display: flex; gap: 4px; }
+.nz-search input {
+  box-sizing: border-box;
+  width: 230px;
+  height: 28px;
+  padding: 3px 8px;
+  border: 1px solid var(--input-border);
+  border-radius: 6px;
+  font: 13px var(--font-sans);
+}
+.nz-search input:focus-visible, .nz-field select:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.nz-field { display: inline-flex; gap: 6px; align-items: center; color: var(--text-secondary); font-size: 12px; }
+.nz-field[hidden] { display: none; }
+.nz-field select {
+  height: 28px;
+  max-width: 290px;
+  padding: 2px 6px;
+  border: 1px solid var(--input-border);
+  border-radius: 6px;
+  font: 12px var(--font-sans);
+}
+.nz-check { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--text-secondary); cursor: pointer; }
+.nz-barright { flex: 1 1 200px; min-width: 0; display: flex; gap: 10px; align-items: center; }
+.nz-status {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+}
+.nz-status.warn { color: var(--text-primary); }
+.nz-spacer { flex: 1 1 auto; }
+
+.nz-btn {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--accent-fill);
+  color: #fff;
+  font: 600 12px var(--font-sans);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.nz-btn:hover { background: var(--accent-fill-hover); }
+.nz-btn.secondary { background: var(--bg-primary); color: var(--text-primary); border-color: var(--border-color); font-weight: 400; }
+.nz-btn.secondary:hover { border-color: var(--accent-line); }
+.nz-btn.small { height: 24px; padding: 0 8px; font-size: 11px; }
+.nz-btn[hidden] { display: none; }
+.nz-btn:focus-visible, .nz-icon:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+/* The zoom buttons. Their − + ⤢ are drawn: set in type, each sat where its
+   font puts it, a pixel or more under the middle, and ⤢, which IBM Plex Sans
+   does not have, smaller still in another font. Lines of 1.5 px, as the full
+   window's corners; on a screen of one pixel to the px, 2 px for the level
+   and upright lines, which only a whole number of pixels keeps sharp, and
+   1.75 px for the slanting ones, which look as heavy then. */
+.nz-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.nz-icon svg { display: block; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+@media (max-resolution: 1dppx) { .nz-icon svg { stroke-width: 1.75; } .nz-icon svg.nz-rectilinear { stroke-width: 2; } }
+.nz-icon:hover { border-color: var(--accent-line); }
+.nz-icon:disabled { opacity: 0.45; cursor: default; }
+.nz-icon:disabled:hover { border-color: var(--border-color); }
+/* Back, an arrow as the browser's is: the toolbar has no room for a word
+   more in the full window at 1280 px. As tall as the search field beside it. */
+.nz-search .nz-back { flex: none; width: 30px; height: 28px; }
+.nz-link { padding: 0; border: 0; background: none; color: var(--link-color); font: inherit; cursor: pointer; text-decoration: underline; }
+
+/* The full window (the button at the right end of the toolbar): the page
+   without the site's header and footer. There the kvot mark at the left of
+   the toolbar goes to the home page and the site's theme switch is beside
+   the button; otherwise they are the header's and the footer's own. The
+   page's head sets the class before the first paint when it was left on. */
+:root.nz-full { --header-height: 0px; --footer-height: 0px; }
+:root.nz-full body > header, :root.nz-full body > footer, :root.nz-full body > .nav-toggle, :root.nz-full body > #menu, :root.nz-full #kvotmap { display: none; }
+.nz-bar .nz-fullonly { display: none; }
+:root.nz-full .nz-bar .nz-fullonly { display: inline-flex; }
+.nz-homelink { flex: none; align-items: center; padding: 3px; border-radius: 6px; }
+.nz-homelink:hover { background: var(--bg-primary); }
+.nz-homelink:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
+.nz-homelink img { display: block; width: 22px; height: 22px; }
+.nz-barend { display: flex; flex: none; align-items: center; gap: 2px; }
+.nz-barend > button { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; height: 28px; padding: 0 6px; border: 0; border-radius: 6px; background: none; color: var(--text-secondary); cursor: pointer; }
+.nz-barend > button:hover { background: var(--bg-primary); color: var(--text-primary); }
+.nz-barend > button:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
+.nz-barend > .theme-toggle { font-size: 14px; line-height: 1; }
+.nz-barend > .theme-toggle:hover { transform: none; }
+/* the four corners point out, or in once the page has the whole window */
+.nz-fullbtn .nz-full-in, :root.nz-full .nz-fullbtn .nz-full-out { display: none; }
+:root.nz-full .nz-fullbtn .nz-full-in { display: inline; }
+
+/* ---- the body: main area, handle, panel ---------------------------------- */
+.nz-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 0 var(--nz-panel-width);
+}
+.nz-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+/* Where the chain settings do not fit beside the tabs they go above them
+   (wrap-reverse), so that the tabs always stand on the view they open. */
+.nz-views {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap-reverse;
+  gap: 0 2px;
+  align-items: flex-start;
+  padding: 6px 10px 0;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+}
+.nz-viewtabs { display: flex; gap: 2px; align-items: flex-end; }
+/* The chain settings, beside the tabs because both views use them. */
+.nz-chainopts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
+  align-self: center;
+  margin: 0 0 4px 12px;
+  padding-left: 12px;
+  border-left: 1px solid var(--border-color);
+}
+.nz-chainopts-head { color: var(--text-muted); font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+.nz-chainopts select {
+  height: 26px;
+  padding: 1px 6px;
+  border: 1px solid var(--input-border);
+  border-radius: 6px;
+  font: 12px var(--font-sans);
+}
+.nz-chainopts select:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.nz-views [data-view], .nz-tabs button {
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: 12px var(--font-sans);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.nz-views [data-view]:hover, .nz-tabs button:hover { color: var(--text-primary); }
+.nz-views [data-view].active, .nz-tabs button.active {
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  border-color: var(--border-color);
+  font-weight: 600;
+  margin-bottom: -1px;
+}
+/* An open view tab has the colour of what lies under it: the chart's
+   background, or the chain view's bar. */
+.nz-views [data-view="chart"].active { background: var(--nz-chart-bg); }
+.nz-views [data-view="chain"].active { background: var(--bg-surface); }
+.nz-views [data-view]:focus-visible, .nz-tabs button:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
+.nz-tabname { font-weight: 600; color: var(--text-primary); }
+/* Down the chart's right side, on the chart itself as map controls are: its
+   toolbar at the top and the legend at the foot. On a short chart (a phone)
+   the legend gives way and scrolls, rather than run up over the toolbar.
+   The column lets the pointer through to the chart wherever it is empty. */
+.nz-chart-side {
+  position: absolute;
+  inset: 8px 10px 28px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+}
+.nz-chart-side > * { pointer-events: auto; }
+/* The toolbar: what the colours show and whether the chain is drawn over
+   the chart, which serve the chart alone, then zoom and export. Where the
+   chart is too narrow for one line, the two parts stand one over the other. */
+.nz-tools {
+  flex: none;
+  box-sizing: border-box;
+  max-width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  align-items: center;
+  padding: 4px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg-surface) 94%, transparent);
+  box-shadow: 0 2px 10px var(--shadow-color);
+}
+.nz-tools[hidden] { display: none; }
+.nz-tools-part { display: inline-flex; gap: 4px; align-items: center; }
+.nz-tools-set { gap: 10px; margin: 0 6px 0 2px; }
+.nz-tools .nz-field, .nz-tools .nz-check { gap: 5px; font-size: 11px; }
+.nz-tools .nz-field select { height: 24px; padding: 1px 4px; font-size: 11px; }
+@container nzchart (max-width: 490px) {
+  .nz-tools { flex-direction: column; align-items: flex-end; }
+  .nz-tools-set { margin: 0 2px; }
+}
+
+.nz-view { position: relative; flex: 1 1 auto; min-height: 0; background: var(--nz-chart-bg); }
+.nz-view[hidden] { display: none; }
+/* A container, so that the toolbar on it can tell how wide the chart is. */
+.nz-chart { position: absolute; inset: 0; overflow: hidden; container: nzchart / inline-size; }
+.nz-canvas { display: block; cursor: default; touch-action: none; outline: none; }
+.nz-canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--accent-line); }
+.nz-canvas.panning { cursor: grabbing; }
+
+/* The handle takes no room of its own, so the chart runs up to the panel:
+   it lies over the panel's edge, a few pixels to each side of it, and shows
+   its line only when pointed at, dragged or focused. */
+.nz-resize { cursor: col-resize; display: flex; justify-content: center; position: relative; z-index: 3; width: 9px; margin: 0 -5px 0 -4px; }
+.nz-resize::after { content: ''; width: 3px; border-radius: 2px; transition: background 0.15s; }
+.nz-resize:hover::after, .nz-resize.active::after, .nz-resize:focus-visible::after { background: var(--color-kvot-accent); }
+.nz-resize:focus-visible { outline: none; }
+
+.nz-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--border-color);
+  background: var(--bg-primary);
+}
+/* The row scrolls sideways where the tabs do not fit, and so it must not
+   scroll up and down: the line under the tabs is drawn inside the row, for
+   the open tab to cover without reaching out of it by the pixel that gave
+   the row a scroll bar of its own. It is as tall as the main area's row of
+   tabs, which holds the chain settings too (ensdf-ui.js sets --nz-tabrow),
+   so that the lines under the two rows meet at one height. */
+.nz-tabs {
+  flex: none;
+  box-sizing: border-box;
+  min-height: var(--nz-tabrow, 0px);
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 6px 8px 0;
+  box-shadow: inset 0 -1px 0 var(--border-color);
+  background: var(--bg-secondary);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.nz-tabs::-webkit-scrollbar { display: none; }
+.nz-tabs button.active { margin-bottom: 0; }
+/* The panel is as wide as its reader drags it, down to 330 px, and full
+   width on a phone; the six tabs close up as it narrows, so that they
+   always fit (about 480 px as they are, 435, 365, then 330). */
+.nz-panel { container: nzpanel / inline-size; }
+@container nzpanel (max-width: 490px) {
+  .nz-tabs button { padding-left: 8px; padding-right: 8px; }
+}
+@container nzpanel (max-width: 440px) {
+  .nz-tabs { padding-left: 4px; padding-right: 4px; }
+  .nz-tabs button { padding-left: 5px; padding-right: 5px; font-size: 11px; }
+}
+@container nzpanel (max-width: 372px) {
+  .nz-tabs { gap: 1px; }
+  .nz-tabs button { padding-left: 3px; padding-right: 3px; font-size: 10.5px; }
+}
+.nz-pane { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 12px 14px 18px; line-height: 1.5; }
+.nz-pane[hidden] { display: none; }
+.nz-pane h3 { margin: 16px 0 6px; font: 700 0.98rem var(--font-sans); color: var(--text-primary); }
+.nz-pane h4 { margin: 12px 0 4px; font: 700 12px var(--font-sans); color: var(--text-primary); }
+.nz-pane-head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; justify-content: space-between; }
+.nz-pane-head h3 { margin-top: 2px; }
+
+/* ---- the legend over the chart (at the foot of .nz-chart-side) ---------- */
+.nz-legend {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: auto;
+  box-sizing: border-box;
+  max-width: 230px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg-surface) 94%, transparent);
+  box-shadow: 0 2px 10px var(--shadow-color);
+  font-size: 11px;
+  line-height: 1.35;
+}
+.nz-legend-head { margin: 0 0 5px; font-weight: 700; color: var(--text-primary); }
+.nz-legend-list { margin: 0; padding: 0; list-style: none; columns: 1; }
+.nz-legend-list li { display: flex; gap: 6px; align-items: center; padding: 1px 2px; border-radius: 3px; color: var(--text-secondary); cursor: default; }
+.nz-legend-list li:hover { background: var(--bg-secondary); color: var(--text-primary); }
+.nz-sw { flex: none; width: 12px; height: 12px; border-radius: 3px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08); }
+[data-theme="dark"] .nz-sw { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1); }
+.nz-ramp { height: 12px; border-radius: 3px; }
+.nz-ramp-ticks { display: flex; justify-content: space-between; margin: 2px 0 6px; color: var(--text-muted); }
+.nz-legend-note { margin: 6px 0 0; color: var(--text-muted); }
+
+.nz-drop {
+  position: absolute;
+  inset: 12px;
+  z-index: 3;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  border: 2px dashed var(--accent-line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bg-surface) 80%, transparent);
+  color: var(--text-primary);
+  font: 700 1.1rem var(--font-sans);
+  pointer-events: none;
+}
+.nz.dropping .nz-drop { display: flex; }
+
+/* ---- the hover card ------------------------------------------------------ */
+.nz-tip {
+  position: fixed;
+  z-index: 100001;
+  max-width: 300px;
+  padding: 7px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  box-shadow: 0 4px 14px var(--shadow-color);
+  font: 12px/1.45 var(--font-sans);
+  pointer-events: none;
+}
+.nz-tip[hidden] { display: none; }
+.nz-tip-head { color: var(--text-primary); font-weight: 700; font-size: 13px; margin-bottom: 2px; }
+.nz-tip-long { margin-left: 7px; font-weight: 400; color: var(--text-muted); font-size: 12px; }
+.nz-tip-dim { color: var(--text-muted); }
+
+/* ---- a release to fetch from NNDC ---------------------------------------- */
+.nz-dialog {
+  width: min(540px, calc(100vw - 32px));
+  padding: 0;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: 0 8px 32px var(--shadow-color);
+  font: 13px/1.5 var(--font-sans);
+}
+.nz-dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
+.nz-dialog-title {
+  margin: 0;
+  padding: 12px 18px 10px;
+  border-bottom: 1px solid var(--border-color);
+  font: 700 1rem var(--font-sans);
+}
+.nz-dialog-body { padding: 12px 18px 4px; }
+.nz-dialog-body p { margin: 0 0 10px; }
+.nz-dialog-body ol { margin: 0 0 10px; padding-left: 22px; }
+.nz-dialog-body li { margin: 0 0 6px; }
+.nz-dialog-body .nz-files { margin: 4px 0 0; padding: 0; list-style: none; }
+.nz-dialog-body .nz-files li { margin: 0 0 2px; }
+.nz-dialog-body .nz-note-warn { padding: 6px 10px; border-left: 3px solid var(--accent-line); background: var(--bg-secondary); }
+.nz-dialog-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 18px 14px;
+  border-top: 1px solid var(--border-color);
+}
+.nz-dialog-gap { flex: 1 1 auto; }
+
+/* ---- the nuclide tab ----------------------------------------------------- */
+.nz-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin: 0 0 8px; }
+.nz-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.nz-big { font: 700 2rem var(--font-sans); color: var(--text-primary); line-height: 1.1; }
+.nz-long { color: var(--text-secondary); }
+.nz-zna { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
+/* Start the chain here (End, going up): a member opened from the chain */
+.nz-chainhere { margin: 0 0 10px; }
+.nz-states { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
+.nz-states button {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px 9px;
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: 11px var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+.nz-states button span { color: var(--text-muted); }
+.nz-states button:hover { border-color: var(--accent-line); }
+.nz-states button.active { border-color: var(--nz-select); box-shadow: inset 0 0 0 1px var(--nz-select); }
+.nz-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 14px; margin: 0 0 6px; }
+.nz-facts dt { color: var(--text-muted); }
+.nz-facts dd { margin: 0; overflow-wrap: anywhere; }
+.nz-facts.nz-small { font-size: 12px; }
+.nz-modes { margin: 0; padding: 0; list-style: none; }
+.nz-modes li { margin: 0 0 2px; }
+.nz-mode { font-weight: 600; }
+.nz-unc { margin-left: 2px; font-size: 0.82em; color: var(--text-muted); }
+.nz-asym { display: inline-flex; flex-direction: column; vertical-align: middle; line-height: 1; font-size: 0.72em; }
+.nz-alt { color: var(--text-muted); font-size: 12px; }
+.nz-dim { color: var(--text-muted); }
+.nz-note { margin: 6px 0 0; color: var(--text-muted); font-size: 11px; }
+.nz-inferred { display: block; color: var(--text-muted); font-size: 11px; border-left: 3px solid var(--color-kvot-bright); padding-left: 6px; margin: 1px 0 3px; }
+.nz-missing { color: var(--text-muted); border-bottom: 1px dashed var(--text-muted); }
+a.nz-nuc, .nz-pane a { color: var(--link-color); }
+a.nz-nuc:hover { text-decoration: underline; }
+.nz-kv { border-collapse: collapse; font-size: 12px; }
+.nz-kv th { padding: 3px 12px 3px 0; text-align: left; font-weight: 600; white-space: nowrap; }
+.nz-kv td { padding: 3px 12px 3px 0; white-space: nowrap; }
+.nz-kv td.nz-dim { white-space: normal; }
+.nz-welcome h2 { margin: 2px 0 8px; font: 700 1.3rem var(--font-sans); }
+.nz-welcome p { margin: 0 0 10px; }
+
+/* ---- tables -------------------------------------------------------------- */
+.nz-table-wrap { overflow: auto; max-width: 100%; }
+.nz-table {
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  width: 100%;
+}
+.nz-table caption { text-align: left; font-weight: 600; padding: 8px 0 3px; color: var(--text-primary); }
+.nz-table th, .nz-table td { padding: 3px 8px 3px 4px; text-align: right; border-bottom: 1px solid var(--table-border); vertical-align: top; }
+.nz-table th { position: sticky; top: 0; z-index: 1; background: var(--bg-secondary); font-weight: 600; white-space: nowrap; }
+.nz-table th.text, .nz-table td.text { text-align: left; }
+.nz-table tbody tr:nth-child(even) { background: var(--table-stripe); }
+.nz-table tbody tr.current { box-shadow: inset 3px 0 0 var(--nz-select); }
+.nz-table td { white-space: nowrap; }
+.nz-levels .nz-isomer-row td:first-child { font-weight: 600; }
+.nz-gamma { display: inline-block; margin: 0 10px 1px 0; white-space: nowrap; }
+.nz-state-mark {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  font-size: 10px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.nz-kind { display: inline-block; padding: 0 6px; border-radius: 8px; font-size: 10px; background: var(--bg-secondary); color: var(--text-secondary); }
+.nz-kind-adopted { background: color-mix(in srgb, var(--accent-success) 22%, transparent); color: var(--text-primary); }
+.nz-kind-decay { background: color-mix(in srgb, var(--color-kvot-bright) 35%, transparent); color: var(--text-primary); }
+.nz-hist { margin: 0; padding-left: 18px; font-size: 12px; }
+.nz-hist li { margin: 0 0 4px; }
+.nz-rad { margin: 0 0 12px; }
+.nz-rad h4 { font-weight: 700; }
+.nz-sort { display: inline-flex; gap: 2px; align-items: center; font-size: 11px; color: var(--text-muted); }
+.nz-sort button { padding: 2px 7px; border: 1px solid var(--border-color); border-radius: 5px; background: var(--bg-primary); color: var(--text-secondary); font: 11px var(--font-sans); cursor: pointer; }
+.nz-sort button.active { border-color: var(--nz-select); color: var(--text-primary); }
+
+/* ---- the decay-chain view ------------------------------------------------ */
+.nz-chainview { display: flex; flex-direction: column; background: var(--bg-primary); }
+.nz-chainview[hidden] { display: none; }
+.nz-chain-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  align-items: center;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-surface);
+}
+.nz-chain-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 12px; }
+/* The zoom buttons, kept together on the chain's bar and on the chart. */
+.nz-zoom { display: inline-flex; gap: 4px; align-items: center; }
+.nz-chain-draw { overflow-x: auto; margin: 0 0 8px; }
+/* A series stands on the view's own colour and runs out to its edges, over
+   the scroll box's padding: no band between the edge and the drawing. */
+.nz-chain-draw[data-style="series"] { margin: -12px -12px 8px; }
+/* A drag on the drawing moves it (ensdf-ui-chain.js), so it selects no text. */
+.nz-chain-draw svg { display: block; max-width: none; -webkit-user-select: none; user-select: none; }
+.nz-chain-draw .nz-node { cursor: pointer; outline: none; }
+.nz-chain-draw.panning, .nz-chain-draw.panning .nz-node { cursor: grabbing; }
+.nz-chain-draw .nz-node:hover rect:first-child, .nz-chain-draw .nz-node:focus-visible rect:first-child { filter: brightness(1.06); }
+.nz-chain-draw .nz-node:focus-visible rect:first-child { stroke: var(--accent-line); stroke-width: 2; }
+/* The series: a circle keeps its fill and lights its outline. */
+.nz-chain-draw .nz-node:hover .nz-disc, .nz-chain-draw .nz-node:focus-visible .nz-disc { stroke: var(--accent-line); stroke-width: 2.5; }
+.nz-chain-note ul { margin: 0 0 10px; padding-left: 18px; color: var(--text-muted); font-size: 12px; }
+.nz-chain-tab { max-width: 900px; }
+.nz-chain-tab td { white-space: normal; }
+
+/* ---- about --------------------------------------------------------------- */
+.nz-help { line-height: 1.6; }
+.nz-help h2 { margin: 2px 0 10px; font: 700 1.25rem var(--font-sans); }
+.nz-help h3 { margin: 18px 0 6px; }
+.nz-help p { margin: 0 0 10px; }
+.nz-help code { padding: 1px 4px; border-radius: 3px; background: var(--code-bg); font-size: 0.92em; }
+
+/* ---- narrow screens ------------------------------------------------------ */
+@media (max-width: 860px) {
+  .nz { --nz-panel-width: 360px; }
+  .nz-search input { width: 180px; }
+}
+@media (max-width: 760px) {
+  .nz-content { overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .nz { height: auto; min-height: 100%; }
+  .nz-bar { gap: 6px 10px; padding: 6px 10px; }
+  /* the search has a line of its own, shared in the full window with the mark */
+  .nz-search { flex: 1 1 100%; }
+  :root.nz-full .nz-search { flex-basis: calc(100% - 44px); }
+  .nz-search input { flex: 1 1 auto; width: auto; }
+  .nz-barright { flex-basis: 100%; }
+  .nz-status { text-align: left; }
+  .nz-body { display: flex; flex-direction: column; }
+  .nz-main { height: 62vh; height: 62dvh; min-height: 320px; flex: none; }
+  .nz-tabs { min-height: 0; }   /* the panel is under the main area here, not beside it */
+  .nz-resize { display: none; }
+  .nz-panel { border-left: 0; border-top: 1px solid var(--border-color); }
+  .nz-pane { overflow: visible; }
+  .nz-chart-side { inset: 8px 6px 24px; }
+  .nz-legend { max-width: 170px; padding: 6px 8px; font-size: 10px; }
+  .nz-legend-note { display: none; }
+  .nz-tools .nz-btn { display: none; }
+  .nz-chainopts { margin-left: 0; padding: 6px 0; border-left: 0; }
+}
+@media (pointer: coarse) {
+  .nz-icon { width: 34px; height: 30px; }
+  .nz-tools .nz-field select { height: 30px; }
+  .nz-search .nz-back { width: 36px; height: 28px; }
+}
+
+/* ---- the levels table: a level on one line, what leaves it on the next -- */
+.nz-levels tbody tr:nth-child(even) { background: none; }
+.nz-levels tr.nz-level td { border-bottom: 0; padding-top: 5px; }
+.nz-levels tr.nz-level-out td { padding: 0 4px 5px 14px; white-space: normal; color: var(--text-secondary); font-size: 11px; }
+.nz-levels tr.nz-level-out + tr.nz-level td, .nz-levels tr.nz-level + tr.nz-level td { border-top: 1px solid var(--table-border); }
+.nz-level-dec { color: var(--text-primary); margin-bottom: 1px; }
+.nz sup { font-size: 0.72em; line-height: 0; vertical-align: 0.45em; }
+.nz-legend sup { font-size: 0.8em; }
+.nz .nz-big sup { font-size: 0.55em; vertical-align: 0.8em; line-height: 1; margin-right: 1px; }
+.nz-sf { margin: 4px 0 12px; }
+.nz-sf > summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+.nz-sf[open] > summary { margin-bottom: 4px; }
+.nz .nz-asym sup, .nz .nz-asym sub { vertical-align: baseline; font-size: 1em; line-height: 1; }
+
+/* The hover card lives outside .nz, so it needs its own superscripts. */
+.nz-tip sup { font-size: 0.72em; line-height: 0; vertical-align: 0.45em; }
+
+/* ---- the inventory over time -------------------------------------------- */
+.nz-inv .nz-inv-lead { margin: 0 0 8px; font-size: 11.5px; }
+.nz-inv-bar { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin: 0 0 6px; }
+.nz-inv-bar .nz-field { display: inline-flex; gap: 5px; align-items: center; font-size: 12px; }
+.nz-inv-bar input[type=text] { box-sizing: border-box; width: 5.6em; height: 26px; padding: 2px 5px; border: 1px solid var(--input-border); border-radius: 6px; font: 12px var(--font-sans); }
+.nz-inv-bar select { height: 26px; padding: 1px 4px; border: 1px solid var(--input-border); border-radius: 6px; font: 12px var(--font-sans); max-width: 100%; }
+.nz-inv-at { margin: 0 0 4px; font-size: 11.5px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nz-inv-tools { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 0 0 6px; }
+.nz-inv-tools .nz-btn[aria-pressed] { min-width: 6.2em; }
+.nz-inv-chart { position: relative; margin: 0 0 10px; border: 1px solid var(--border-color); border-radius: 6px; overflow: hidden; }
+.nz-inv-svg { display: block; width: 100%; height: auto; }
+.nz-inv-tip {
+  position: absolute;
+  z-index: 3;
+  min-width: 150px;
+  max-width: 230px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  box-shadow: 0 4px 14px var(--shadow-color);
+  font: 11px/1.45 var(--font-sans);
+  pointer-events: none;
+}
+.nz-inv-tip[hidden] { display: none; }
+.nz-inv-tip-head { color: var(--text-primary); font-weight: 700; margin-bottom: 2px; }
+.nz-inv-tip-row { display: flex; align-items: center; gap: 5px; }
+.nz-inv-tip-row.hot { color: var(--text-primary); font-weight: 700; }
+.nz-inv-tip-row.total { margin-top: 2px; padding-top: 2px; border-top: 1px solid var(--border-color); color: var(--text-primary); }
+.nz-inv-tip-val { margin-left: auto; padding-left: 8px; font-variant-numeric: tabular-nums; }
+.nz-inv-tip-more { color: var(--text-muted); font-style: italic; }
+.nz-inv-sw { display: inline-block; flex: none; width: 18px; height: 0; border-top: 3px solid transparent; vertical-align: middle; }
+.nz-inv-sw.none { border-top: 1px dotted var(--border-color); }
+/* Columns of fixed width: the values change as the cursor moves over the
+   chart, and a longer number must not push the other columns about. Each
+   column holds the widest thing it can show (a cell has 12 px of padding),
+   as ensdf/tests/test-ui.py measures it in IBM Plex Sans: the
+   value column the widest number numText() writes, 8.88×10⁻¹⁰⁰ at 67 px;
+   the half-life column the widest half-life, which may wrap before its
+   unit (1.1×10⁻⁴ eV, 66 px); the amount column its field and unit menu,
+   104 px; the member column, which takes what is left, a name like
+   ²⁴²ᵐ¹Am at 46 px. The widths were made for Verdana, which is wider, so
+   each has a few pixels to spare. Together they fit the panel as it
+   opens, 396 px inside it with a scroll bar. A number cut short is worse
+   than a table that scrolls, so a panel too narrow for them all scrolls
+   it. */
+.nz-inv-table { table-layout: fixed; width: 100%; min-width: 388px; }
+.nz-inv-c-sw { width: 26px; }
+.nz-inv-c-life { width: 82px; }
+.nz-inv-c-in { width: 122px; }
+.nz-inv-c-now { width: 94px; }
+.nz-inv-table td.text, .nz-inv-table td.nz-inv-now { overflow: hidden; text-overflow: ellipsis; }
+.nz-inv-table td.nz-inv-life { white-space: normal; }
+.nz-inv-table th:first-child, .nz-inv-table td.nz-inv-swcell { padding-left: 5px; padding-right: 3px; }
+.nz-inv-table td.nz-inv-in { white-space: nowrap; }
+.nz-inv-table td.nz-inv-in input { box-sizing: border-box; width: 5.2em; height: 22px; padding: 1px 4px; border: 1px solid var(--input-border); border-radius: 4px; font: 11.5px var(--font-sans); }
+.nz-inv-table td.nz-inv-in input[aria-invalid="true"] { border-color: var(--color-kvot-accent); box-shadow: 0 0 0 1px var(--color-kvot-accent); }
+.nz-inv-table td.nz-inv-in select { height: 22px; margin-left: 3px; font: 11px var(--font-sans); border: 1px solid var(--input-border); border-radius: 4px; }
+/* After the rules above, which it overrides: a field of 4.3em, and its menu, in 98 px. */
+@container nzpanel (max-width: 400px) {
+  .nz-inv-table { min-width: 376px; }
+  .nz-inv-c-in { width: 110px; }
+  .nz-inv-table td.nz-inv-in input { width: 4.3em; }
+}
+.nz-inv-table td.nz-inv-now { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.nz-inv-table tr.hot td { background: var(--bg-secondary); }
+.nz-inv .nz-note li { margin-bottom: 4px; }

@@ -19,11 +19,12 @@ const fs = require('fs');
 const path = require('path');
 
 const jsDir = path.join(__dirname, '..', '..', 'resources', 'js');
+const facDir = path.join(__dirname, '..', '..', 'facsimile', 'js');
 const rtmDir = path.join(__dirname, '..', 'js');
-global.FacsimileModel = require(path.join(jsDir, 'facsimile-model.js'));
+global.FacsimileModel = require(path.join(facDir, 'facsimile-model.js'));
 global.FacsimileODE = require(path.join(jsDir, 'facsimile-solver.js'));
 global.RtmModel = require(path.join(rtmDir, 'rtm-model.js'));
-global.FacsimileOdeJulia = require(path.join(jsDir, 'facsimile-ode-julia.js'));
+global.FacsimileOdeJulia = require(path.join(facDir, 'facsimile-ode-julia.js'));
 const { RTM_DEFAULT_MODEL } = require(path.join(rtmDir, 'rtm-default.js'));
 const { RTM_EXAMPLES } = require(path.join(rtmDir, 'rtm-examples.js'));
 const RtmHDF5 = require(path.join(rtmDir, 'rtm-hdf5.js'));

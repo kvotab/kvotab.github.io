@@ -28,7 +28,7 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./resources/css/farf31.css?v=20261124">
+  <link rel="stylesheet" href="./farf31/css/farf31.css?v=20261124">
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
 </head>
@@ -422,7 +422,7 @@
           </ul>
 
           <h3 id="help-check">How it was checked</h3>
-          <p>The model’s tests (resources/tests/farf31) compare it with closed forms — the inverse Gaussian of advection and dispersion without matrix interaction, the classical solution for matrix diffusion into an infinite matrix under plug flow, the Bateman solution for chains whose members move alike, each also with sorption on the fracture surfaces, the transmission <i>T</i>(0) and the mass balance — and with a separate high-precision implementation of TR 90-01’s recursion (mpmath, 40 digits and more; with the fracture term added for a case with <i>K</i><sub>a</sub>) on made-up cases, among them nine tubes with a sharp front and a long slow tail (Pe 30 to 300, a matrix that holds 0.1 to 10 times the water and fills over 250 travel times). The page agrees with the latter to about 10<sup>−10</sup> (10<sup>−8</sup> at worst) over values above 10<sup>−6</sup> of each peak, and every response's integral with <i>T</i>(0). Sharper fronts (Pe 1000 to 10 000), where the fracture's transform reaches e<sup>Pe/2</sup>, are checked against de Hoog's method. It also reproduces the outputs of the original program for made-up test cases.</p>
+          <p>The model’s tests (farf31/tests) compare it with closed forms — the inverse Gaussian of advection and dispersion without matrix interaction, the classical solution for matrix diffusion into an infinite matrix under plug flow, the Bateman solution for chains whose members move alike, each also with sorption on the fracture surfaces, the transmission <i>T</i>(0) and the mass balance — and with a separate high-precision implementation of TR 90-01’s recursion (mpmath, 40 digits and more; with the fracture term added for a case with <i>K</i><sub>a</sub>) on made-up cases, among them nine tubes with a sharp front and a long slow tail (Pe 30 to 300, a matrix that holds 0.1 to 10 times the water and fills over 250 travel times). The page agrees with the latter to about 10<sup>−10</sup> (10<sup>−8</sup> at worst) over values above 10<sup>−6</sup> of each peak, and every response's integral with <i>T</i>(0). Sharper fronts (Pe 1000 to 10 000), where the fracture's transform reaches e<sup>Pe/2</sup>, are checked against de Hoog's method. It also reproduces the outputs of the original program for made-up test cases.</p>
 
           <h3 id="help-refs">References</h3>
           <table class="f31-ref">
@@ -470,9 +470,9 @@
       farf31-data   decay-chain presets and made-up examples
       farf31-ui     this page (the run goes to farf31-worker.js)
   -->
-  <script src="./resources/js/farf31-model.js?v=20260928a"></script>
-  <script src="./resources/js/farf31-io.js?v=20260926d"></script>
-  <script src="./resources/js/farf31-data.js?v=20260926d"></script>
-  <script src="./resources/js/farf31-ui.js?v=20261031"></script>
+  <script src="./farf31/js/farf31-model.js?v=20260928a"></script>
+  <script src="./farf31/js/farf31-io.js?v=20260926d"></script>
+  <script src="./farf31/js/farf31-data.js?v=20260926d"></script>
+  <script src="./farf31/js/farf31-ui.js?v=20261031"></script>
 </body>
 </html>

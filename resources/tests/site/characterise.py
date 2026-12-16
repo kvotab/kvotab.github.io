@@ -349,14 +349,14 @@ PAGES = {
     ],
 
     'skbref.html': [
-        # The guide fixture is in the page's tests (../skbref/suite-rules.js),
+        # The guide fixture is in the page's tests (../../../skbref/tests/suite-rules.js),
         # not in the page: it is loaded into the page first. A page of before
         # 2026-12-09 carries the fixture itself.
         ('rules', """(async () => {
           if (typeof runGuideFixtureRegressionTests !== 'function') {
             await new Promise((resolve, reject) => {
               const script = document.createElement('script');
-              script.src = './resources/tests/skbref/suite-rules.js';
+              script.src = './skbref/tests/suite-rules.js';
               script.onload = resolve;
               script.onerror = () => reject(new Error('suite-rules.js did not load'));
               document.head.appendChild(script);

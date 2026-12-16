@@ -35,7 +35,7 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./resources/css/sl-board.css?v=20261124">
+  <link rel="stylesheet" href="./sl/css/sl-board.css?v=20261124">
   <!-- The page's own mark, in the kvot mark's language (see sl-icon.svg): a
        departure sign on a post. The 32 px PNG comes first, for a browser that
        will not take an SVG (Safari before version 26); Chrome and Firefox take
@@ -74,7 +74,7 @@
 <script src="./resources/js/kvot-actions.js?v=20260902"></script>
 <script src="./resources/js/kvot-icons.js?v=20260902"></script>
 <script src="./resources/js/site.js?v=20261209"></script>
-<script src="./resources/js/sl-board.js?v=20261018"></script>
+<script src="./sl/js/sl-board.js?v=20261018"></script>
 <script>
   KVOT.renderHeader('Solna → Uppsala');
   KVOT.renderNav('solna.html');
@@ -109,7 +109,7 @@
        Odenplan rather than carrying on to Solna. */
     branches: [{ after: 9117, line: '43', towards: 'Bålsta' }],
     /* Live train positions. The endpoint is a Cloudflare Worker
-       (workers/sl-vehicles.js) that holds the Trafikverket key; this page is
+       (sl/workers/sl-vehicles.js) that holds the Trafikverket key; this page is
        static and public, so no key can live here. The URL itself is not a
        secret - the Worker caches upstream for three seconds, so its cost does
        not grow with the number of callers. Remove this line and the board

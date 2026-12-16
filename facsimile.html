@@ -31,7 +31,7 @@
   </script>
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
   <link rel="stylesheet" href="./resources/css/kvot-info.css?v=20261031">
-  <link rel="stylesheet" href="./resources/css/facsimile.css?v=20261209">
+  <link rel="stylesheet" href="./facsimile/css/facsimile.css?v=20261209">
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
 </head>
@@ -572,7 +572,7 @@ Y2 = , rf = 3.0E7*Y2*Y2</pre>
             <li><strong>Only the NDF</strong>, with its BDF formulas or without — and Auto, which hands such a model to the NDF from the start. The other methods take no mass matrix and would read a constraint residual as a rate of change, so they are refused rather than allowed to produce a wrong answer quietly.</li>
             <li><strong>Index 1.</strong> Each constraint must determine its own variable. If it does not, the iteration matrix is singular and the page says which variable and why, rather than reporting an arithmetic failure.</li>
           </ul>
-          <p>A worked example is in the repository at <code>resources/data/facsimile-langmuir.fac</code>: a gas consumed at a fixed rate with a surface whose coverage is in equilibrium with it at every instant. Open it with <em>Open…</em>, or drop it on the page. It uses all of this at once — an algebraic variable, a named rate, an output grid, an event value list and an event that stops the run — and everything in it has an exact answer to check against.</p>
+          <p>A worked example is in the repository at <code>facsimile/data/facsimile-langmuir.fac</code>: a gas consumed at a fixed rate with a surface whose coverage is in equilibrium with it at every instant. Open it with <em>Open…</em>, or drop it on the page. It uses all of this at once — an algebraic variable, a named rate, an output grid, an event value list and an event that stops the run — and everything in it has an exact answer to check against.</p>
           <p>There is an example of the trade-off in the built-in model already. Setting <em>H2OPAIR</em> to 1 holds water at saturation with FACSIMILE's evaporation and condensation pair at a rate constant of a million, which is the usual way of avoiding a constraint; the default substitutes the saturation expression at compile time instead. An algebraic variable is the third way, and imposes it exactly.</p>
 
           <h3 id="help-events">Events at a list of values</h3>
@@ -675,19 +675,19 @@ Y2 = , rf = 3.0E7*Y2*Y2</pre>
                          says of it (these three shared with rtm.html)
       facsimile-ui       this page
   -->
-  <script src="./resources/js/facsimile-model.js?v=20261209"></script>
+  <script src="./facsimile/js/facsimile-model.js?v=20261209"></script>
   <script src="./resources/js/ode-core.js?v=20261216"></script>
   <script src="./resources/js/facsimile-solver.js?v=20261117l"></script>
-  <script src="./resources/js/facsimile-default.js?v=20260921a"></script>
+  <script src="./facsimile/js/facsimile-default.js?v=20260921a"></script>
   <script src="./resources/js/ode-julia.js?v=20261123"></script>
-  <script src="./resources/js/facsimile-ode-julia.js?v=20261209"></script>
-  <script src="./resources/js/facsimile-worker.js?v=20261209"></script>
+  <script src="./facsimile/js/facsimile-ode-julia.js?v=20261209"></script>
+  <script src="./facsimile/js/facsimile-worker.js?v=20261209"></script>
   <script src="./resources/js/kvot-hdf5-write.js?v=20260917"></script>
-  <script src="./resources/js/facsimile-hdf5.js?v=20261209"></script>
+  <script src="./facsimile/js/facsimile-hdf5.js?v=20261209"></script>
   <script src="./resources/js/kvot-info.js?v=20261004a"></script>
   <script src="./resources/js/rb-handoff-send.js?v=20261208"></script>
   <script src="./resources/js/kvot-line-painter.js?v=20261208"></script>
-  <script src="./resources/js/facsimile-solver-panel.js?v=20261209"></script>
-  <script src="./resources/js/facsimile-ui.js?v=20261216"></script>
+  <script src="./facsimile/js/facsimile-solver-panel.js?v=20261209"></script>
+  <script src="./facsimile/js/facsimile-ui.js?v=20261216"></script>
 </body>
 </html>

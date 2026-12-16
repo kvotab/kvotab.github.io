@@ -12,8 +12,8 @@
 importScripts(
   '../../vendors/phreeqc/phreeqc.js?v=20261117n',
   '../../vendors/phreeqc/phreeqc-dat.js?v=20261107',
-  '../../resources/js/facsimile-model.js?v=20261209',
-  './rtm-model.js?v=20261208',
+  '../../facsimile/js/facsimile-model.js?v=20261209',
+  './rtm-model.js?v=20261216b',
   './rtm-phreeqc.js?v=20261208',
   './rtm-phreeqc-engine.js?v=20261117n',
 );

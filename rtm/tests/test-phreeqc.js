@@ -40,11 +40,12 @@ const { spawnSync } = require('child_process');
 
 const root = path.join(__dirname, '..', '..');
 const jsDir = path.join(root, 'resources', 'js');
+const facDir = path.join(root, 'facsimile', 'js');
 const rtmDir = path.join(root, 'rtm', 'js');
-global.FacsimileModel = require(path.join(jsDir, 'facsimile-model.js'));
+global.FacsimileModel = require(path.join(facDir, 'facsimile-model.js'));
 global.FacsimileODE = require(path.join(jsDir, 'facsimile-solver.js'));
 global.RtmModel = require(path.join(rtmDir, 'rtm-model.js'));
-global.FacsimileOdeJulia = require(path.join(jsDir, 'facsimile-ode-julia.js'));
+global.FacsimileOdeJulia = require(path.join(facDir, 'facsimile-ode-julia.js'));
 const { handleRtmMessage } = require(path.join(rtmDir, 'rtm-worker.js'));
 const { RTM_DEFAULT_MODEL } = require(path.join(rtmDir, 'rtm-default.js'));
 const P = require(path.join(rtmDir, 'rtm-phreeqc.js'));
@@ -5928,7 +5929,7 @@ function againstSulphideBeside(engine) {
 */
 function againstMix(engine) {
   const X = require(path.join(rtmDir, 'rtm-mix.js'));
-  const SF = require(path.join(jsDir, 'sf-model.js'));
+  const SF = require(path.join(root, 'simplefunctions', 'js', 'sf-model.js'));
   const SFP = require(path.join(rtmDir, 'rtm-sf-phreeqc.js'));
   const ref = X.readReference(...X.csvTable(X.EXAMPLE_REFERENCE));
   check('the reference waters read: three, their names, pH, pe and temp, and twelve constituents as PHREEQC names them',

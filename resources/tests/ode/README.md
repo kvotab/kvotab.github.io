@@ -24,5 +24,5 @@ constrained state (`heldWith`) is held, put onto zero and released with it.
 
 `test-build` runs `node scripts/build-solvers.mjs --check`: the modules, the two
 single-file builds and Kompartment's copies are the same code. The numbers
-against references are the pages' own suites: `resources/tests/facsimile/`,
+against references are the pages' own suites: `facsimile/tests/`,
 `rtm/tests/` and `kompartment/test/`.

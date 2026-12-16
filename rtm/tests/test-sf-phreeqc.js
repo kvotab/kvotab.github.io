@@ -43,7 +43,7 @@ const fs = require('fs');
 const path = require('path');
 
 const root = path.join(__dirname, '..', '..');
-const jsDir = path.join(root, 'resources', 'js');
+const jsDir = path.join(root, 'simplefunctions', 'js');
 const rtmDir = path.join(root, 'rtm', 'js');
 const SF = require(path.join(jsDir, 'sf-model.js'));
 const D = require(path.join(jsDir, 'sf-data.js'));

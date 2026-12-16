@@ -137,7 +137,7 @@ thing as an empty one, *no samples published*, and says so rather than showing
 is disabled rather than answering "Select at least one file"; a name whose file
 is not there yet is reported by name; and a manifest that is not JSON still
 counts as a fault. The manifest is stubbed by replacing `window.fetch`, so the
-test says nothing about what happens to be in `resources/data` when it runs.
+test says nothing about what happens to be in `rb/data` when it runs.
 
     python3 test-sample.py
 
@@ -694,7 +694,7 @@ so the page posted an HTML error document as though it were a file, rb.html
 refused it, and the check that waits for `rb-opened` waited for ever. The demo
 now builds a small file with h5wasm instead, which is what a page that produces
 HDF5 data would really do, and the test uses that same builder. Neither needs
-anything from `resources/data`. `test-axes.py` builds its overlay file the
+anything from `rb/data`. `test-axes.py` builds its overlay file the
 same way, and `test-constants.py` its three files. `test-eas.py` writes its
 Ecolego assessments in Python, into a temporary folder, with `eas_fixtures.py`,
 which the VS Code extension's `test-vscode.py` uses too.
@@ -705,6 +705,24 @@ fetched. `fixtures/make-lzf.py` makes it again with h5py. The files MATLAB
 wrote are the others: `matlab-v4/v7/v73.mat` (`mat_fixtures.m`) and the six
 `figure-*.fig` (`fig_fixtures.m`), made-up values all, written once with MATLAB
 R2023a; `test-fig.py` checks that no figure keeps a home folder.
+
+## The padded probabilistic fixture
+
+`prob-fixture.h5` is a small padded probabilistic file: `/time` and `/grp/DS`
+both have shape (40, 8) with `probabilistic=1` and `n_times=[40, 37, 34]`, so
+only three of the eight columns are real iterations. The y values are encoded as
+`k * 1000 + t`, which makes the iteration identifiable from any single value.
+
+None of the sample files the page can list (`rb/data/`) is probabilistic, so
+this fixture is the only way to exercise the code that reads one iteration out
+of a padded matrix. It is the case where inferring the stride from the flat
+length fails: for iteration 1 the time axis has 37 points and 320 / 37 is not
+an integer, so the old length division gave up and returned all 320 values as
+if they were a 37-point series. The stride now comes from the dataset shape.
+smui's tests read it too (`smui/tests/test_hdf5.py`).
+
+Rebuild it with `build-prob-fixture.py`, which drives h5wasm's writer in a
+headless browser (the page itself has no HDF5 writing path).
 
 ## Known noise
 

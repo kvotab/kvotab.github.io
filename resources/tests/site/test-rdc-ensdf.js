@@ -1,8 +1,8 @@
-/* rdc.html's records from ENSDF (resources/js/rdc-ensdf.js), in Node.
+/* rdc.html's records from ENSDF (rdc/js/rdc-ensdf.js), in Node.
 
      node resources/tests/site/test-rdc-ensdf.js
 
-   Against the release on the site (resources/data/ensdf/) and the ICRP 107
+   Against the release on the site (ensdf/data/) and the ICRP 107
    file the page has built in (resources/js/rndecaydata.js):
 
    - names: the Chart of Nuclides' isomer tags, m for a lone isomer, m1 and
@@ -23,8 +23,8 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..', '..', '..');
-const C = require(path.join(ROOT, 'resources/js/ensdf-core.js'));
-const R = require(path.join(ROOT, 'resources/js/rdc-ensdf.js'));
+const C = require(path.join(ROOT, 'ensdf/js/ensdf-core.js'));
+const R = require(path.join(ROOT, 'rdc/js/rdc-ensdf.js'));
 
 let pass = 0, fail = 0;
 function check(label, got, want) {
@@ -32,11 +32,11 @@ function check(label, got, want) {
   if (ok) { pass++; console.log(`ok    ${label}`); } else { fail++; console.log(`FAIL  ${label}\n      got ${JSON.stringify(got)}${typeof want === 'function' ? '' : `\n      want ${JSON.stringify(want)}`}`); }
 }
 
-const releases = new Function('KVOT_ENSDF_DATA', fs.readFileSync(path.join(ROOT, 'resources/data/ensdf/releases.js'), 'utf8') + '; return null;');
+const releases = new Function('KVOT_ENSDF_DATA', fs.readFileSync(path.join(ROOT, 'ensdf/data/releases.js'), 'utf8') + '; return null;');
 let list = null;
 releases((id, part, payload) => { list = payload; });
 let summary = null;
-new Function('KVOT_ENSDF_DATA', fs.readFileSync(path.join(ROOT, `resources/data/ensdf/${list[0].id}/summary.js`), 'utf8'))((id, part, payload) => { summary = payload; });
+new Function('KVOT_ENSDF_DATA', fs.readFileSync(path.join(ROOT, `ensdf/data/${list[0].id}/summary.js`), 'utf8'))((id, part, payload) => { summary = payload; });
 const decaydata = new Function(fs.readFileSync(path.join(ROOT, 'resources/js/rndecaydata.js'), 'utf8') + '; return decaydata;')();
 
 const db = R.database(summary, decaydata);

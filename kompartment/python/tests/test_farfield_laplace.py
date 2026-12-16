@@ -30,7 +30,7 @@ from helpers import APP, HERE, NODE, SRC, needs_app
 from kompartment.engine import farfield_laplace as FL
 
 LN2 = math.log(2)
-REFERENCE = APP.parent / 'resources' / 'tests' / 'farf31' / 'ref' / 'mpmath-ref.json'
+REFERENCE = APP.parent / 'farf31' / 'tests' / 'ref' / 'mpmath-ref.json'
 
 
 def _wire(x: Any) -> Any:

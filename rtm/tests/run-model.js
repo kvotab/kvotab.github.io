@@ -10,11 +10,12 @@
 const path = require('path');
 
 const jsDir = path.join(__dirname, '..', '..', 'resources', 'js');
+const facDir = path.join(__dirname, '..', '..', 'facsimile', 'js');
 const rtmDir = path.join(__dirname, '..', 'js');
-require(path.join(jsDir, 'facsimile-model.js'));
+require(path.join(facDir, 'facsimile-model.js'));
 const FacsimileODE = require(path.join(jsDir, 'facsimile-solver.js'));
 const RtmModel = require(path.join(rtmDir, 'rtm-model.js'));
-const OdeJulia = require(path.join(jsDir, 'facsimile-ode-julia.js'));
+const OdeJulia = require(path.join(facDir, 'facsimile-ode-julia.js'));
 
 let input = '';
 process.stdin.on('data', (d) => { input += d; });

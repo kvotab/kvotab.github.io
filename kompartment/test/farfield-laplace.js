@@ -4,7 +4,7 @@
  *
  *   - FARF31.html's model on its own cases, and the independent 40-digit
  *     solution of TR 90-01's recursion those cases carry
- *     (resources/tests/farf31/ref/mpmath-ref.json), including its made-up
+ *     (farf31/tests/ref/mpmath-ref.json), including its made-up
  *     chain with sorption on the fracture surfaces;
  *   - closed forms: without a matrix the inverse Gaussian in t/Rf; under plug
  *     flow with an unlimited matrix the classical solution delayed by Rf TW;
@@ -174,8 +174,8 @@ function network(halfLives, unit = 'mol') {
 // FARF31.html's model and its 40-digit references
 // ---------------------------------------------------------------------------
 
-const PAGE_MODEL = `${REPO}resources/js/farf31-model.js`;
-const REFERENCE = `${REPO}resources/tests/farf31/ref/mpmath-ref.json`;
+const PAGE_MODEL = `${REPO}farf31/js/farf31-model.js`;
+const REFERENCE = `${REPO}farf31/tests/ref/mpmath-ref.json`;
 
 /** One of the page's cases as a path: its `input`, as the page's run() takes it. */
 function pageCase(input) {
@@ -1570,7 +1570,7 @@ test('the far-field example worked out semi-analytically against FARF31 itself',
 	// FARF31 1.2's own output for this example, in amounts: times lambda it
 	// is the release in becquerels. Its input was the same leaching vault, and
 	// what it adds is its own handling of that input (see
-	// resources/tests/farf31/README.md), about a part in a thousand.
+	// farf31/tests/README.md), about a part in a thousand.
 	const file = `${os.homedir()}/Downloads/Farf31-SKB-new/build-gfortran/ffcmp/out.ts`;
 	if (!existsSync(file)) return;
 	const blocks = {};

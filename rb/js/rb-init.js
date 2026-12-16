@@ -709,7 +709,7 @@ async function openSampleDataDialog() {
       failure (a manifest that is not JSON, a network that is down) is still
       reported, because those are faults.
     */
-    const resp = await fetch('./resources/data/files.json');
+    const resp = await fetch('./rb/data/files.json');
     if (resp.status === 404) {
       listEl.innerHTML = '<div class="sample-data-empty">No sample files available.</div>';
       return;
@@ -853,7 +853,7 @@ async function loadSelectedSampleData() {
       const fileName = checked[i];
       updateFileLoadTicker(i, checked.length, fileName);
 
-      const resp = await fetch('./resources/data/' + encodeURIComponent(fileName));
+      const resp = await fetch('./rb/data/' + encodeURIComponent(fileName));
       if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${fileName}`);
       const buffer = await resp.arrayBuffer();
 

@@ -14,7 +14,7 @@
    structure in it was decoded out of files libhdf5 had written, and where the
    files it produces are read back by h5py, h5ls, h5dump and h5wasm. The only
    changes here are the module wrapper and the indentation; see
-   resources/tests/facsimile/test-hdf5.py, which reads what this writes with
+   facsimile/tests/test-hdf5.py, which reads what this writes with
    the real library.
 
    Usage:

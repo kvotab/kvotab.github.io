@@ -1,45 +1,14 @@
-# Test fixtures for the SKB Reference Checker
+# Shared test helpers
 
-## Guide fixture
+Each tool's tests live in the tool's own folder, `<tool>/tests/`
+(`facsimile/tests/`, `rb/tests/`, `sudoku/tests/` and so on), with a README
+that says how to run them. What stays here is used by the tests of several
+tools:
 
-`GUIDE_FIXTURE_CASES` in `skbref/suite-rules.js` holds lines quoted from the
-three official guides: correct lines that must produce no finding, and the
-errors the guides name explicitly, each with the finding it must produce.
-`runGuideFixtureRegressionTests()` also checks the reference-list collation
-from chapter 5 of 1215757 and that project identifiers such as SFR1 and CCP33
-are never read as chemical formulas. The page does not run it itself:
-`skbref/test-page.py` loads it into the page with the other suites (see
-`skbref/README.md`).
-
-Add a case to `GUIDE_FIXTURE_CASES` whenever a rule is added or a false
-positive is fixed, so it cannot come back.
-
-## End-to-end fixture
-
-`build-fixture-docx.py` writes a small .docx whose runs carry real character
-formatting — superscript, subscript, italic and underline — which is the only
-way to exercise the checks that read Word formatting rather than plain text:
-
-    python3 build-fixture-docx.py fixture.docx
-
-Then drop `fixture.docx` on the page. The correct paragraphs at the top must
-produce no findings; each paragraph under "ERRORS BELOW" must produce exactly
-one. The reference list at the end carries a superscript edition ordinal and
-an out-of-order entry.
-
-## Data Browser fixtures
-
-`prob-fixture.h5` is a small padded probabilistic file: `/time` and `/grp/DS`
-both have shape (40, 8) with `probabilistic=1` and `n_times=[40, 37, 34]`, so
-only three of the eight columns are real iterations. The y values are encoded as
-`k * 1000 + t`, which makes the iteration identifiable from any single value.
-
-None of the sample files in `resources/data/` is probabilistic, so this fixture
-is the only way to exercise the code that reads one iteration out of a padded
-matrix. It is the case where inferring the stride from the flat length fails:
-for iteration 1 the time axis has 37 points and 320 / 37 is not an integer, so
-the old length division gave up and returned all 320 values as if they were a
-37-point series. The stride now comes from the dataset shape.
-
-Rebuild it with `build-prob-fixture.py`, which drives h5wasm's writer in a
-headless browser (the page itself has no HDF5 writing path).
+| | |
+| --- | --- |
+| `serve.py` | The static server the page tests talk to: `python3 -m http.server` with a longer listen queue, bound to 127.0.0.1, serving the repository root. `python3 resources/tests/serve.py 8765` |
+| `ui-files.js` | `checkUiFiles()`: checks that a page whose script is several files sharing one object (rtm.html, ensdf.html) keeps to the rules those files follow. Each such page's own `test-ui-files.js` calls it. |
+| `site/` | Tests of the site as a whole and of what its pages share, among them the characterisation runs that record how every page behaves. See `site/README.md`. |
+| `safe/` | Unit tests for `resources/js/kvot-safe.js`, the helpers the pages use where outside data could be read as code. |
+| `ode/` | Tests of the shared ODE solvers in `resources/js/ode/` and the bundles made from them. See `ode/README.md`. |

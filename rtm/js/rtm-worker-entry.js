@@ -12,12 +12,12 @@
    heard of. The page asks the worker what it can run, to catch exactly that.
    ========================================================================== */
 importScripts(
-  '../../resources/js/facsimile-model.js?v=20261209',
+  '../../facsimile/js/facsimile-model.js?v=20261209',
   '../../resources/js/ode-core.js?v=20261216',
   '../../resources/js/facsimile-solver.js?v=20261117l',
   '../../resources/js/ode-julia.js?v=20261123',
-  '../../resources/js/facsimile-ode-julia.js?v=20261209',
-  './rtm-model.js?v=20261208',
+  '../../facsimile/js/facsimile-ode-julia.js?v=20261209',
+  './rtm-model.js?v=20261216b',
   './rtm-worker.js?v=20261208',
 );
 

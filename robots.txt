@@ -1,5 +1,11 @@
 User-agent: *
 Allow: /
-Disallow: /resources/data/
+Disallow: /dose_coefficients/data/
+Disallow: /ensdf/data/
+Disallow: /facsimile/data/
+Disallow: /proj/data/
+Disallow: /pylab/data/
+Disallow: /rb/data/
+Disallow: /sudoku/data/
 
 Sitemap: https://kvotab.se/sitemap.xml

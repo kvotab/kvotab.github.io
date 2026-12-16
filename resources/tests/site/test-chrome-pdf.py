@@ -1,6 +1,6 @@
 """Analyse the same report as .docx and as .pdf and require the same answer.
 
-resources/tests/pdf/build-fixture-pair.py writes one document in both formats.
+skbref/tests/pdf/build-fixture-pair.py writes one document in both formats.
 The .docx states its own structure, so the checker's report on it is by
 construction the right answer for that text; the .pdf carries the same words
 with the structure thrown away. Any difference between the two reports is a
@@ -19,8 +19,8 @@ import urllib.request
 
 import websockets
 
-FIXTURES = ['resources/tests/pdf/fixture-report.docx',
-            'resources/tests/pdf/fixture-report.pdf']
+FIXTURES = ['skbref/tests/pdf/fixture-report.docx',
+            'skbref/tests/pdf/fixture-report.pdf']
 
 # handleFile and the report state are top-level bindings of a classic script,
 # so Runtime.evaluate reaches them by name.
@@ -82,7 +82,7 @@ UNAVAILABLE_ON_PDF = 'non-breaking-space'
 # column off the right edge. The probe measures the table, then puts an
 # oversized key in and measures again — a table that grows has the defect back.
 LAYOUT_PROBE = r"""(async () => {
-  const response = await fetch('/resources/tests/pdf/fixture-report.pdf?n=' + Date.now());
+  const response = await fetch('/skbref/tests/pdf/fixture-report.pdf?n=' + Date.now());
   currentReport = null;
   await handleFile(new File([await response.blob()], 'fixture-report.pdf'));
   for (let i = 0; i < 200 && !currentReport; i++) await new Promise(r => setTimeout(r, 100));
@@ -117,7 +117,7 @@ LAYOUT_PROBE = r"""(async () => {
 # references and no citations, which reads as a clean bill of health rather than
 # as a file that cannot be checked.
 SCAN_PROBE = r"""(async () => {
-  const response = await fetch('/resources/tests/pdf/fixture-scan-no-text.pdf?n=' + Date.now());
+  const response = await fetch('/skbref/tests/pdf/fixture-scan-no-text.pdf?n=' + Date.now());
   await handleFile(new File([await response.blob()], 'fixture-scan-no-text.pdf'));
   await new Promise(r => setTimeout(r, 700));
   return JSON.stringify({
@@ -133,7 +133,7 @@ SCAN_PROBE = r"""(async () => {
 # resolver itself is exercised.
 FORMAT_PROBE = r"""(async () => {
   const pdfjs = await loadPdfJs();
-  const response = await fetch('/resources/tests/pdf/fixture-report.pdf?n=' + Date.now());
+  const response = await fetch('/skbref/tests/pdf/fixture-report.pdf?n=' + Date.now());
   const pdf = await pdfjs.getDocument({
     data: new Uint8Array(await response.arrayBuffer()), isEvalSupported: false }).promise;
   const pages = [];
@@ -183,7 +183,7 @@ async def main():
         # The target opens blank so the cache can be turned off before anything
         # is fetched. Navigating first and disabling the cache afterwards leaves
         # the page's own scripts served from cache, which once had this test
-        # reporting a stale resources/js/skb-pdf.js as a code defect.
+        # reporting a stale skbref/js/skb-pdf.js as a code defect.
         await bws.send(json.dumps({'id': 1, 'method': 'Target.createTarget',
                                    'params': {'url': 'about:blank'}}))
         target = None
@@ -211,7 +211,7 @@ async def main():
         loaded = await evaluate(bws, session,
                                 "JSON.stringify(Object.keys(SkbPdf))", 50)
         if 'fontStyleFromFont' not in loaded:
-            print('the page loaded an out-of-date resources/js/skb-pdf.js: %s' % loaded)
+            print('the page loaded an out-of-date skbref/js/skb-pdf.js: %s' % loaded)
             sys.exit(1)
 
         reports = {}

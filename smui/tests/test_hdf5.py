@@ -834,7 +834,7 @@ def results_like():
           [('time', [0.0, 100.0, 1000.0]), ('flow', [10.0, 11.0, 12.0])])
     check('... a lookup table of other times: not beside it', [(c['name'], c['values']) for c in table(out, 'rb-package — rain')['columns']],
           [('time', [0.0, 50.0, 500.0]), ('rain', [5.0, 6.0, 7.0])])
-    p = os.path.join(REPO, 'resources', 'tests', 'prob-fixture.h5')
+    p = os.path.join(REPO, 'rb', 'tests', 'prob-fixture.h5')
     shutil.copyfile(p, os.path.join(TMP, 'prob-fixture.h5'))
     out = read('prob-fixture.h5')
     with h5py.File(p) as f:

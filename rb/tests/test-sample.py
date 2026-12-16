@@ -17,7 +17,7 @@ sensible in every state rather than only in the one where files exist:
 
 The manifest is stubbed by replacing window.fetch rather than by writing files
 into the served tree, so the test says nothing about what happens to be in
-resources/data when it runs.
+rb/data when it runs.
 
 Start the server and the browser as in README.md, then
 
@@ -59,7 +59,7 @@ STUB = """(() => {
         ? new Response('not found', { status: 404 })
         : new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } }));
     }
-    if (url.includes('/resources/data/') && %s) {
+    if (url.includes('/rb/data/') && %s) {
       return Promise.resolve(new Response('not found', { status: 404 }));
     }
     return window._realFetch(input, init);

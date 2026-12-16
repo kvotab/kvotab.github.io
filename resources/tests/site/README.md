@@ -42,12 +42,12 @@ Per page, additionally:
 | logn | distribution tabs, metric tab set, input count, the computed result text before and after entering μ and σ |
 | proj | a WGS 84 → RT 90 → SWEREF 99 conversion field by field, bulk conversion, zone tables, `fmt_dms`, point-in-zone |
 | rdc | element tree, cytoscape/jQuery/Plotly readiness, decay data loaded, selecting an element |
-| skbref | rule counts, the guide fixture (loaded into the page from `../skbref/suite-rules.js`), SKB collation, chemical-formula detection, rule packs |
+| skbref | rule counts, the guide fixture (loaded into the page from `../../../skbref/tests/suite-rules.js`), SKB collation, chemical-formula detection, rule packs |
 | skb_qa_summary | privacy note, filter ids (now including the two parameter switches), `normalize`/`esc`/`csvCell` |
 | karaoke | language, control ids, player and lyric stage, page globals |
 | arsredovisning | **Del A**: a small SIE 4 file written in the test itself is dropped on the page, and the fingerprint records what it said about itself, how many accounts came through, how many stayed unmapped, that the statements balance on their own, the computed resultatdisposition, and — the point of the whole thing — that the iXBRL the page writes passes the page's own checks with no errors. The Word and PDF exports are built from that same document and checked for shape — the title-page block among them, since it is neither heading, paragraph nor table and fell out of the exports until it was given a kind of its own — block counts by kind, the two media types, and the Times metrics that drive wrapping and right-aligned amounts. Every field carries where its value came from — the bookkeeping, a derivation, a calculation, a default, an earlier annual report, or the user's own hand — and the fingerprint records those, since a report that cannot say which of its figures were interpreted rather than read is worth less than one that can. A small .docx is built with the page's own zip writer and read back with its zip reader — the only place those two meet — and the fingerprint records what was recovered from it, where each value came from, and that nothing reached the form until it was asked for. The draft step records that a snapshot round-trips through storage and comes back complete, and — the one line there that is a promise rather than an observation — that no personal number reaches it. **Del B**: the scope block that says the page cannot file anything, the six-step count, every declared control, the three handlingstyper, and the reference headings that say what filing actually requires. A complete iXBRL filing is built in the test file itself and fed through the page: the findings and their levels, the SHA-256 and byte length of the fixture, and that a form organisationsnummer differing from the file's is reported. The page once built the three API request bodies and offered a local mTLS proxy to send them through; that was removed deliberately, since call objects that can never be sent look like a way forward without being one. Its absence is pinned — every id it used, and the module's export surface — so it cannot drift back in unnoticed |
 | inkomstdeklaration | the declarations on offer and the blanketter in each, with the field counts that come from Skatteverket's own field-name tables; that the century digit is prepended correctly (16 for a company, 19/20 for a person), since without it the whole file is rejected; that account 8999 resolves to *both* halves of the profit/loss pair and that a profit and a loss each pick the right one, which was wrong on the first attempt and visible only as a different field code in the file; and, from a small SIE file, the filled räkenskapsschema with each row's source, the period derived from the financial year end by the statutory rule — it depends on which month the year ends in, not on the year, and getting that wrong produced a period that was not open, which Skatteverket reports only as an invalid form type — the warning the page now gives for a wrong period, both generated files, and that the bytes are ISO 8859-1 with CRLF rather than UTF-8. Also what the tax-adjustment sheet gets filled with — only what is mechanical: the year's result and the booked tax moved from the räkenskapsschema, and the closing over/under figure summed from the rows above using the form's own preprinted signs, which updates as you type. Also that two INK4DU blocks become two `#BLANKETT` records in the file — Skatteverket requires one per part-owner, which a map keyed by form name could not express — and that a BLANKETTER.SRU reads back into blocks. Also that the main form gets its two transferred figures — INK2S 4.15 says on its face that the surplus moves to point 1.1 — and that they follow the same keystroke as the sum; that the financial year's dates are filled on every form carrying the codes while a block holding nothing but those two dates stays out of the file; and what the *Lägg till blankett* picker offers, which follows the choice in step 1: its groups, the count, and that INK4DU is absent from an INK2 filing until *Visa alla blanketter* is ticked |
-| uppsala, solna | the SL board module is present, its refresh interval and state table, the relation heading, the Trafiklab attribution link, the link to the other direction, the line diagram with its station count, its two direction lanes and legend, the stale-data threshold, and that nothing resembling an API key is in the page. The GPS layer is off unless `vehiclesUrl` (or the `kvot-sl-vehicles` storage key) points at the Worker in `workers/sl-vehicles.js`; without it the boards run on forecasts alone, which is what the fingerprint records |
+| uppsala, solna | the SL board module is present, its refresh interval and state table, the relation heading, the Trafiklab attribution link, the link to the other direction, the line diagram with its station count, its two direction lanes and legend, the stale-data threshold, and that nothing resembling an API key is in the page. The GPS layer is off unless `vehiclesUrl` (or the `kvot-sl-vehicles` storage key) points at the Worker in `sl/workers/sl-vehicles.js`; without it the boards run on forecasts alone, which is what the fingerprint records |
 
 `test-actions.py <page>` covers the control wiring: every element declaring a
 `data-on-<event>` attribute is given that event, and its handler must fire
@@ -153,12 +153,12 @@ name (karaoke.html's own row controls, which bind directly, are exempt).
 ## test-chrome-pdf.py
 
 Analyses the same report as `.docx` and as `.pdf` and requires the same answer.
-`../pdf/build-fixture-pair.py` writes one document in both formats; the `.docx`
+`../../../skbref/tests/pdf/build-fixture-pair.py` writes one document in both formats; the `.docx`
 states its own structure, so the checker's report on it is by construction the
 right answer for that text, and any difference is a defect in the PDF
 reconstruction.
 
-    python3 resources/tests/pdf/build-fixture-pair.py resources/tests/pdf
+    python3 skbref/tests/pdf/build-fixture-pair.py skbref/tests/pdf
     python3 resources/tests/serve.py 8765  # from the repository root
     "$CHROME" --headless=new --remote-debugging-port=9222 --user-data-dir=/tmp/p
     python3 resources/tests/site/test-chrome-pdf.py
@@ -166,14 +166,14 @@ reconstruction.
 Beyond report equality it asserts that no rule fires on the PDF whose evidence
 a PDF does not carry, that the PDF run invents no rule the `.docx` run did not
 fire, and that italic and superscript survive — the one place `pdfFontResolver`
-runs against real pdf.js font objects. See `../pdf/README.md` for why each of
+runs against real pdf.js font objects. See `../../../skbref/tests/pdf/README.md` for why each of
 those is a separate claim.
 
 The target opens on `about:blank` so the cache can be disabled before anything
 is fetched, and the loaded `skb-pdf.js` is identified before any measurement is
 taken. Navigating first and disabling the cache afterwards leaves the page's
 own scripts served from cache, which had this test reporting a stale
-`resources/js/skb-pdf.js` as a code defect.
+`skbref/js/skb-pdf.js` as a code defect.
 
 ## test-chrome-presets.py
 
@@ -243,7 +243,7 @@ flagged, for different reasons, and Kiruna and Gällivare must not be.
 
 skbref.html opened from the filesystem rather than from a server.
 
-    python3 resources/tests/pdf/build-fixture-pair.py resources/tests/pdf
+    python3 skbref/tests/pdf/build-fixture-pair.py skbref/tests/pdf
     "$CHROME" --headless=new --remote-debugging-port=9222 --user-data-dir=/tmp/p
     python3 resources/tests/site/test-chrome-file-origin.py
 
@@ -501,7 +501,7 @@ rdc.html drawing its chains from a release of ENSDF instead of ICRP 107.
     SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-rdc-ensdf.py
 
 The page draws and decays a chain from records of one shape, the ICRP 107
-file's. `resources/js/rdc-ensdf.js` makes them from an ENSDF summary, by
+file's. `rdc/js/rdc-ensdf.js` makes them from an ENSDF summary, by
 ensdf-core.js's `buildChain()`, the chains of the Chart of Nuclides. The Node
 test (26 checks) reads the release on the site: the names (m for a lone
 isomer, m1 and m2 where there are two, one name per state), the half-lives in
@@ -531,7 +531,7 @@ horizon (at T½ ≥ 1 y, 238U goes to 234U via 234Th and 234mPa); the page's own
 solver against CRAM in becquerels, alpha energy and moles, to 1e-5; the CSV's source
 line; the search (238U, Am-242m for Am-242m1, co60); back to ICRP 107 with the
 inventory; the choice kept over a reload; Open ENSDF... with
-`../ensdf/fixture/ensdf.003`, kept in IndexedDB and in the menu, then Forget;
+`../../../ensdf/tests/fixture/ensdf.003`, kept in IndexedDB and in the menu, then Forget;
 a file dropped on the page; the dialog for a release at NNDC, in one part and
 in three; and a phone, where the bar takes two lines with its menus at 16 px.
 
@@ -624,7 +624,7 @@ after a search that found nothing and in the dark theme too.
 
 ## test-rdc-data.js
 
-rdc.html's model, resources/js/rdc.js, and the ICRP 107 data built into the
+rdc.html's model, rdc/js/rdc.js, and the ICRP 107 data built into the
 page, in Node.
 
     node resources/tests/site/test-rdc-data.js

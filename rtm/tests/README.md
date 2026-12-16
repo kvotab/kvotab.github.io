@@ -47,7 +47,7 @@ script that holds it; and every action in the markup (`data-on-click="rtm:…"`)
 is registered by one file, and every one registered is asked for.
 
 The checks themselves are `../../resources/tests/ui-files.js`, which ensdf.html's files, made
-the same way, are checked by too (`../../resources/tests/ensdf/test-ui-files.js`); this test gives
+the same way, are checked by too (`../../ensdf/tests/test-ui-files.js`); this test gives
 it what is rtm.html's own: the page, the files' names, `RtmUI`, the actions'
 prefix and the names the files may use.
 

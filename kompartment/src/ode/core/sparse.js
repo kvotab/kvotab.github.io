@@ -1368,7 +1368,7 @@ export function iterationMatrix(pattern, values, opts = {}) {
  * `form(a, J, w)`, `solve(rhs, out)` and `info` -- and the kept-pivot LU only
  * whole. Their solver does not come through here: the NDF calls
  * `iterationMatrix` itself, for every page, and takes the block LU where the
- * matrix falls into blocks. Called by resources/tests/facsimile/test-lu.js.
+ * matrix falls into blocks. Called by facsimile/tests/test-lu.js.
  */
 export function makeIterationMatrix(pattern, values, mode = 'auto', mass = null) {
 	return iterationMatrix(pattern, values, { mode, mass, denseBelow: 0, denseFill: 0.35, blocks: false });

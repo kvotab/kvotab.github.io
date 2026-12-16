@@ -204,7 +204,7 @@ were repeated after:
   (the LUs, the finite-difference Jacobian, both norms, no scaling, minNewton
   1, belowTolRun 0, maxOrder 2, BDF, stall tolerance, no non-negativity), 70
   runs; `rdc.html`'s decay chain through `saveAt`, three ways; and
-  `resources/tests/facsimile/run.js --all`, all 38 cases against the Python
+  `facsimile/tests/run.js --all`, all 38 cases against the Python
   port and SKB's FACSIMILE results, whose output is the same to the digit.
 - rtm.html: its eleven examples and its default model, as a column and as a
   batch, under six settings. 78 runs.

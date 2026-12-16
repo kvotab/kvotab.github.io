@@ -42,7 +42,7 @@
      the pattern holds the same entries.
 
   The pages' own suites are what check the numbers against references:
-  resources/tests/facsimile/, rtm/tests/ and kompartment/test/.
+  facsimile/tests/, rtm/tests/ and kompartment/test/.
   Exit status is 0 when every check passes.
 */
 import { createRequire } from 'node:module';

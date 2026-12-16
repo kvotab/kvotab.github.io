@@ -26,7 +26,7 @@
      drawn as bands, as Gibbs Studio's Monte Carlo
 
      Each number given a distribution is drawn by distributions.html's own
-     engine (resources/js/distributions/, loaded when first needed), each
+     engine (distributions/js/, loaded when first needed), each
      from a stream of its own, by Latin hypercube, Sobol or simple random;
      numbers from a fit are drawn together with its correlations, through a
      Gaussian copula. The worker runs the draws as a sweep (rtmSweep, the
@@ -52,7 +52,7 @@
   let unEngine = null;
   async function distributionsEngine() {
     if (!unEngine) {
-      const base = new URL('resources/js/distributions/', document.baseURI).href;
+      const base = new URL('distributions/js/', document.baseURI).href;
       unEngine = Promise.all([import(`${base}dist.js`), import(`${base}sampling.js`)])
         .then(([dist, sampling]) => ({ makeDistribution: dist.makeDistribution, uniforms: sampling.uniforms }))
         .catch((e) => { unEngine = null; throw e; });

@@ -43,7 +43,7 @@ import websockets
 HTTP = int(os.environ.get('SITE_HTTP_PORT', '8765'))
 CDP = int(os.environ.get('SITE_CDP_PORT', '9222'))
 HERE = os.path.dirname(os.path.abspath(__file__))
-FIXTURE = os.path.normpath(os.path.join(HERE, '..', 'ensdf', 'fixture', 'ensdf.003'))
+FIXTURE = os.path.normpath(os.path.join(HERE, '..', '..', '..', 'ensdf', 'tests', 'fixture', 'ensdf.003'))
 
 ERRORS = """window.__errors = [];
 addEventListener('error', e => window.__errors.push(String(e.message)));

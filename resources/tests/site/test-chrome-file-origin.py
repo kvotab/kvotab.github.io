@@ -37,7 +37,7 @@ import websockets
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
 PAGE = 'file://' + os.path.join(ROOT, 'skbref.html')
-FIXTURE = os.path.join(ROOT, 'resources', 'tests', 'pdf', 'fixture-report.pdf')
+FIXTURE = os.path.join(ROOT, 'skbref', 'tests', 'pdf', 'fixture-report.pdf')
 
 PROBE = r"""(async () => {
   const out = { origin: location.origin, errors: [] };
@@ -71,7 +71,7 @@ PROBE = r"""(async () => {
 
 async def main():
     if not os.path.exists(FIXTURE):
-        print('fixture missing — run resources/tests/pdf/build-fixture-pair.py first')
+        print('fixture missing — run skbref/tests/pdf/build-fixture-pair.py first')
         sys.exit(1)
     version = json.load(urllib.request.urlopen('http://127.0.0.1:9222/json/version'))
     async with websockets.connect(version['webSocketDebuggerUrl'], max_size=200 * 1024 * 1024) as bws:

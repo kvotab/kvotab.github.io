@@ -1,4 +1,4 @@
-/* rdc.html's model (resources/js/rdc.js) and the ICRP 107 data built into
+/* rdc.html's model (rdc/js/rdc.js) and the ICRP 107 data built into
    the page, in Node.
 
      node resources/tests/site/test-rdc-data.js
@@ -26,8 +26,9 @@ const vm = require('vm');
 
 const ROOT = path.join(__dirname, '..', '..', '..');
 const page = vm.createContext({ console });
-for (const file of ['rndecaydata.js', 'rndatatree.js', 'ode-core.js', 'facsimile-solver.js', 'rdc.js']) {
-  vm.runInContext(fs.readFileSync(path.join(ROOT, 'resources/js', file), 'utf8'), page, { filename: file });
+for (const file of ['resources/js/rndecaydata.js', 'resources/js/rndatatree.js', 'resources/js/ode-core.js',
+                    'resources/js/facsimile-solver.js', 'rdc/js/rdc.js']) {
+  vm.runInContext(fs.readFileSync(path.join(ROOT, file), 'utf8'), page, { filename: path.basename(file) });
 }
 const P = (expr) => vm.runInContext(expr, page);
 

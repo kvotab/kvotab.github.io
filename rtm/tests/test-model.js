@@ -16,8 +16,9 @@
 const path = require('path');
 
 const jsDir = path.join(__dirname, '..', '..', 'resources', 'js');
+const facDir = path.join(__dirname, '..', '..', 'facsimile', 'js');
 const rtmDir = path.join(__dirname, '..', 'js');
-require(path.join(jsDir, 'facsimile-model.js'));
+require(path.join(facDir, 'facsimile-model.js'));
 const FacsimileODE = require(path.join(jsDir, 'facsimile-solver.js'));
 const RtmModel = require(path.join(rtmDir, 'rtm-model.js'));
 const { RTM_DEFAULT_MODEL } = require(path.join(rtmDir, 'rtm-default.js'));
@@ -2537,7 +2538,7 @@ X => , k = 1e-3
     the cells along the path are refined: the 20 cells of the default are
     where its error is, as the transfer function above showed.
   */
-  const Farf31Model = require(path.join(jsDir, 'farf31-model.js'));
+  const Farf31Model = require(path.join(__dirname, '..', '..', 'farf31', 'js', 'farf31-model.js'));
   const hist = [[0, 0], [500, 0], [600, 1], [2000, 1], [5000, 0.2], [20000, 0]];
   const times = Array.from({ length: 41 }, (_, k) => 600 * (40000 / 600) ** (k / 40));
   const ref = Farf31Model.run({
@@ -11658,7 +11659,7 @@ C2O4-2 + UO2+2 => U_site, r = k*[C2O4-2]*[UO2+2], k = 1
    ====================================================================== */
 console.log('\n--- Kompartment’s solvers here ---');
 {
-  const OJ = require(path.join(jsDir, 'facsimile-ode-julia.js'));
+  const OJ = require(path.join(facDir, 'facsimile-ode-julia.js'));
   const { RTM_EXAMPLES } = require(path.join(rtmDir, 'rtm-examples.js'));
   const byId = (id) => RtmModel.compile(RTM_EXAMPLES.find((e) => e.id === id).text);
 
