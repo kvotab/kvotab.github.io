@@ -8853,6 +8853,38 @@ value, at HEAD and after:
   x86, but JavaScript cannot flush them to zero, and doing it by hand would
   change results.
 
+**A far-field path visits only the columns a pass seeds.** A Jacobian is
+made a colour at a time: `evaluate` (`src/sim/jacobian.js`) runs the tangent
+function once per colour, with a seed of ones on that colour's columns, and a
+far-field path's tangent (`jvp`, `src/sim/farfield.js`) walked every cell and
+nuclide of the path on every pass, though a pass seeds only a few of its
+columns and an entry whose column is not seeded adds nothing but a zero. On an
+assessment's uranium chain -- 56,475 states, 44,550 of them the cells of
+eleven paths, its Jacobian in 65 colours -- that was 7.6 s of a 27.9 s solve
+(profiled in Node), the paths' tangents 65 passes over 133,452 entries a
+Jacobian. Each path now files its entries by the colour of their column once
+a Jacobian is built (`seedFor`; its decay terms at the first pass,
+`decaySeeds`), `evaluate` tells it which colour each pass is on, and a pass
+visits only that colour's entries, each added as the whole pass adds it, the
+transport before the decay. Where a rate moves along the seed -- a setting
+that follows a compartment -- the pass stays whole, since that rate's tangent
+reaches every entry, and so does every product outside `evaluate`, a
+sensitivity's or df/dp's, which never says a colour (`evaluate` takes the
+colour back in a `finally`). What is left out is additions of zero, so every
+entry keeps its bits, the sign of a zero too: `test/run.js` makes Jacobians
+both ways on the far-field example, on two paths with a chain decaying in their
+cells and on a path whose travel time follows a compartment, and catches six of
+seven deliberate faults; the seventh, the decay before the transport, would
+move a last bit only where a first cell's inflow, its own entry and its decay
+meet. Every bundled example and the assessment's 32 parts give the same state
+at every time, in the same steps. The chain's solve took 18.7 s where it took
+24.9 (the least of three rounds, alternated), the 32 parts' solves 94.6 s where
+they took 119.5. In Chrome, split on its six workers by the page's own code,
+the assessment took 25.1 and 25.2 s where it took 28.4 (and 32.0 with other
+programs busier), its chain's solve 23.4 against 26.8 s: six workers at once
+slow one another, the chain among them, and the gain of the chain alone is
+not all of it there.
+
 ## The kept-pivot LU a block at a time
 
 Many models are groups of states that feed one another one way only. A

@@ -472,22 +472,39 @@ function generate(b) {
 	 * a poor approximation of an infinite slope but a usable one. The scan is
 	 * one pass over the non-zeros, a few per cent of forming them.
 	 */
+	// A far-field path files its entries by colour once (`seedFor` in
+	// ./farfield.js) and is told the colour each pass is on, so that a pass
+	// visits only the entries of the columns it seeds: on an assessment's
+	// uranium chain the paths' tangents were a quarter of its solve, walked
+	// whole by each of its 65 passes.
+	const colourOf = new Int32Array(nstate).fill(-1);
+	groups.forEach((group, g) => { for (const j of group) colourOf[j] = g; });
+	const seeding = (FARF ?? []).filter((F) => typeof F?.seedFor === 'function');
+	for (const F of seeding) F.seedFor(groups, colourOf);
 	const evaluate = (t, y) => {
 		ctx.t = t;
 		if (clock) clock(t, y);
-		for (const group of groups) {
-			if (group === apart) {
-				for (const j of group) {
-					for (let k = colPtr[j]; k < colPtr[j + 1]; k++) values[k] = 0;
+		try {
+			for (let g = 0; g < groups.length; g++) {
+				const group = groups[g];
+				if (group === apart) {
+					for (const j of group) {
+						for (let k = colPtr[j]; k < colPtr[j + 1]; k++) values[k] = 0;
+					}
+					continue;
 				}
-				continue;
+				for (const j of group) seed[j] = 1;
+				for (const F of seeding) { F.seedGroups = groups; F.seedGroup = g; }
+				rawJvp(FUNCTIONS, ctx, y, seed, dout, P, X, dX, DEC, MAPS, TAB, MEM, FARF);
+				for (const j of group) {
+					seed[j] = 0;
+					for (let k = colPtr[j]; k < colPtr[j + 1]; k++) values[k] = dout[rowIdx[k]];
+				}
 			}
-			for (const j of group) seed[j] = 1;
-			rawJvp(FUNCTIONS, ctx, y, seed, dout, P, X, dX, DEC, MAPS, TAB, MEM, FARF);
-			for (const j of group) {
-				seed[j] = 0;
-				for (let k = colPtr[j]; k < colPtr[j + 1]; k++) values[k] = dout[rowIdx[k]];
-			}
+		} finally {
+			// Any other product along the state -- a sensitivity's, df/dp's --
+			// is a whole pass.
+			for (const F of seeding) { F.seedGroups = null; F.seedGroup = -1; }
 		}
 		for (let k = 0; k < values.length; k++) {
 			if (!Number.isFinite(values[k])) return null;

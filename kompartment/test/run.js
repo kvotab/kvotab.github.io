@@ -28832,6 +28832,69 @@ test('a path’s Jacobian is exact, even when its settings follow the model', ()
 	check(chained, 'chain with a moving travel time');
 });
 
+test('a path’s share of a Jacobian made a colour at a time is what whole passes make, to the bit', async () => {
+	const { readFileSync } = await import('node:fs');
+	// A Jacobian is made one colour of columns at a time, and a path visits only
+	// the entries of the columns a pass seeds (`seedFor` in ../src/sim/farfield.js):
+	// what it leaves out are additions of zero. Made instead from whole passes,
+	// through the general product, which never says a colour, every entry is to
+	// have the same bits -- the sign of a zero too.
+	const compare = (raw, label) => {
+		const sys = buildSystem(new Project(structuredClone(raw)));
+		const J = sys.jacobian;
+		assert(J.available, `${label}: ${J.reason}`);
+		const n = sys.layout.nstate;
+		const y = Float64Array.from(sys.initialState(), (v, i) => v + 0.5 + 0.3 * Math.sin(i * 1.3));
+		const t = 13.5;
+		const A = Float64Array.from(J.evaluate(t, y));
+		const { colPtr, rowIdx } = J.pattern;
+		const B = new Float64Array(A.length);
+		const v = new Float64Array(n);
+		for (const group of J.groups) {
+			for (const j of group) v[j] = 1;
+			const out = J.jvp(t, y, v);
+			for (const j of group) { v[j] = 0; for (let k = colPtr[j]; k < colPtr[j + 1]; k++) B[k] = out[rowIdx[k]]; }
+		}
+		let off = -1;
+		for (let k = 0; k < A.length && off < 0; k++) if (!Object.is(A[k], B[k])) off = k;
+		assert(off < 0, `${label}: entry ${off} is ${A[off]} made a colour at a time, ${B[off]} from whole passes`);
+		// And once it is made, a product along any direction is a whole pass again.
+		const w = Float64Array.from({ length: n }, (_, i) => Math.cos(i * 0.7));
+		const after = Float64Array.from(J.jvp(t, y, w));
+		const fresh = buildSystem(new Project(structuredClone(raw))).jacobian;
+		const before = fresh.jvp(t, y, w);
+		assert(after.every((x, i) => Object.is(x, before[i])), `${label}: a product after the Jacobian is not a whole pass`);
+		return { n, colours: J.colours, paths: sys.paths.length };
+	};
+	const load = (file) => JSON.parse(readFileSync(new URL(`../examples/${file}`, import.meta.url), 'utf8'));
+	const example = compare(load('farfield.json'), 'the far-field example');
+	assert(example.paths === 1 && example.colours > 2, JSON.stringify(example));
+	// Two paths, a chain decaying in their cells, and a path whose travel time
+	// follows a compartment -- where every pass is a whole one.
+	const two = {
+		name: 'two',
+		simulation: { start_time: 0, end_time: 100, output_points: 20, spacing: 'linear', solver: 'ndf', rtol: 1e-8, abstol: 1e-14, time_unit: 'year' },
+		nuclides: ['U-238', 'U-234', 'Th-230'],
+		compartments: [
+			{ name: 'Src', initial: '1', index_lists: ['Radionuclides'] },
+			{ name: 'Bio', initial: '0', index_lists: ['Radionuclides'] },
+		],
+		transfers: [
+			{ name: 'T1', from: 'Src', to: 'Fast', rate: '0.3', multiply_by_donor: true },
+			{ name: 'T2', from: 'Src', to: 'Slow', rate: '0.1', multiply_by_donor: true },
+		],
+		farfields: ['Fast', 'Slow'].map((name, k) => ({
+			name, index_lists: ['Radionuclides'], to: 'Bio',
+			tw: String(1 + 3 * k), f: '1', kd_f: '0.2', kd_m: '0.3', de_m: '0.1',
+			eps_m: '1', rho_m: '2', pe: '4', pen_dep: '3', pen_dep_0: '0.5', n_f: 6, n_m: 3, o_b: 1, n_b: 1,
+		})),
+	};
+	const made = compare(two, 'two paths and a chain');
+	assert(made.paths === 2 && made.colours > 2, JSON.stringify(made));
+	two.farfields[1].tw = '1 + Src[U-238]';
+	compare(two, 'a travel time that follows a compartment');
+});
+
 test('two paths are two blocks, and they run side by side', () => {
 	// A path is one migration path, so a model with a fast route and a slow
 	// one carries two blocks rather than one indexed block. The numbers that

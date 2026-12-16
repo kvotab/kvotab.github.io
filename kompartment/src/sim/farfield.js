@@ -106,6 +106,108 @@ export class FarfPath {
 		// whether they have been laid out for this run.
 		this.layers = new Array(this.otherWidth).fill(null);
 		this.laidOut = new Uint8Array(this.otherWidth);
+		// The path's entries filed by the colour of their column, for each
+		// Jacobian made a colour at a time (`seedFor`), and the colour such a
+		// Jacobian is on while it is being made: see `jvp`.
+		this.seedLists = new WeakMap();
+		this.seedGroups = null;
+		this.seedGroup = -1;
+	}
+
+	/**
+	 * Files the path's entries by the colour of their column, for a Jacobian
+	 * made a colour at a time (`evaluate` in ./jacobian.js), which tells `jvp`
+	 * which of its `groups` it is on. A pass seeds the columns of one colour, and
+	 * an entry whose column is not among them adds nothing but a zero: visiting
+	 * only the seeded columns' entries, a Jacobian takes one pass over the path
+	 * where it took one per colour -- 65 on an assessment's uranium chain, whose
+	 * far field is four fifths of its states.
+	 *
+	 * @param {number[][]} groups  the Jacobian's colours, each its columns
+	 * @param {Int32Array} colourOf  each state's colour, -1 for none
+	 */
+	seedFor(groups, colourOf) {
+		const { nnuc, otherWidth, ncells, nnz, rows, cols, base } = this;
+		const ngroups = groups.length;
+		const colour = new Int32Array(otherWidth * nnuc * nnz);
+		const start = new Int32Array(ngroups + 1);
+		let i = 0;
+		for (let o = 0; o < otherWidth; o++) {
+			const obase = base + o * ncells * nnuc;
+			for (let m = 0; m < nnuc; m++) {
+				for (let e = 0; e < nnz; e++, i++) {
+					const g = colourOf[obase + cols[e] * nnuc + m];
+					colour[i] = g;
+					if (g >= 0) start[g + 1]++;
+				}
+			}
+		}
+		for (let g = 0; g < ngroups; g++) start[g + 1] += start[g];
+		// Each colour's entries in the order the whole pass takes them.
+		const at = start.slice(0, ngroups);
+		const val = new Int32Array(start[ngroups]);
+		const row = new Int32Array(start[ngroups]);
+		const col = new Int32Array(start[ngroups]);
+		i = 0;
+		for (let o = 0; o < otherWidth; o++) {
+			const obase = base + o * ncells * nnuc;
+			for (let m = 0; m < nnuc; m++) {
+				const vb = (o * nnuc + m) * nnz;
+				for (let e = 0; e < nnz; e++, i++) {
+					const g = colour[i];
+					if (g < 0) continue;
+					const k = at[g]++;
+					val[k] = vb + e;
+					row[k] = obase + rows[e] * nnuc + m;
+					col[k] = obase + cols[e] * nnuc + m;
+				}
+			}
+		}
+		this.seedLists.set(groups, { colourOf, start, val, row, col, decayFor: null, decay: null });
+	}
+
+	/**
+	 * The decay and ingrowth terms filed by colour as `seedFor` files the
+	 * transport entries, for the decay table `D`: each term's row, its column
+	 * and which coefficient it takes, -(m + 1) for nuclide m's decay constant,
+	 * else the place of its ingrowth coefficient. Filed at the first ask.
+	 */
+	decaySeeds(list, D) {
+		if (list.decayFor === D) return list.decay;
+		const { nnuc, otherWidth, ncells, base } = this;
+		const { colourOf } = list;
+		const ngroups = list.start.length - 1;
+		const each = (take) => {
+			for (let o = 0; o < otherWidth; o++) {
+				const obase = base + o * ncells * nnuc;
+				for (let cell = 0; cell < ncells; cell++) {
+					const si = obase + cell * nnuc;
+					for (let m = 0; m < nnuc; m++) {
+						take(si + m, si + m, -(m + 1));
+						const o0 = D.ioff[m];
+						for (let q = 0; q < D.icnt[m]; q++) take(si + m, si + D.ipar[o0 + q], o0 + q);
+					}
+				}
+			}
+		};
+		const start = new Int32Array(ngroups + 1);
+		each((r, c) => { const g = colourOf[c]; if (g >= 0) start[g + 1]++; });
+		for (let g = 0; g < ngroups; g++) start[g + 1] += start[g];
+		const at = start.slice(0, ngroups);
+		const row = new Int32Array(start[ngroups]);
+		const col = new Int32Array(start[ngroups]);
+		const term = new Int32Array(start[ngroups]);
+		each((r, c, t) => {
+			const g = colourOf[c];
+			if (g < 0) return;
+			const k = at[g]++;
+			row[k] = r;
+			col[k] = c;
+			term[k] = t;
+		});
+		list.decay = { start, row, col, term };
+		list.decayFor = D;
+		return list.decay;
 	}
 
 	/** The decay constants the path's nuclides decay with, or null for none. */
@@ -423,6 +525,25 @@ export class FarfPath {
 	jvp(y, v, dout, X, dX, D) {
 		this.refresh(X);
 		const moving = this.refreshTangent(X, dX);
+		// A pass of a Jacobian made a colour at a time: only the entries of the
+		// columns it seeds (`seedFor`), each added as the whole pass adds it,
+		// the transport before the decay. Not where a rate moves along the
+		// seed, whose tangent reaches every entry.
+		const list = !moving && this.seedGroup >= 0 && this.seedGroups ? this.seedLists.get(this.seedGroups) : null;
+		if (list) {
+			const g = this.seedGroup;
+			const { vals } = this;
+			const { start, val, row, col } = list;
+			for (let k = start[g], end = start[g + 1]; k < end; k++) dout[row[k]] += vals[val[k]] * v[col[k]];
+			if (!D) return;
+			const dec = this.decaySeeds(list, D);
+			for (let k = dec.start[g], end = dec.start[g + 1]; k < end; k++) {
+				const t = dec.term[k];
+				if (t < 0) dout[dec.row[k]] -= D.lam[-t - 1] * v[dec.col[k]];
+				else dout[dec.row[k]] += D.icoef[t] * v[dec.col[k]];
+			}
+			return;
+		}
 		const {
 			nnuc, otherWidth, ncells, nnz, rows, cols, vals, dvals, base,
 		} = this;
