@@ -33,6 +33,24 @@
 namespace kompartment {
 
 struct FarfieldPath;
+class Helpers;
+
+/// A statement of a pass is handed out to this thread's helpers (`Program::run_shared`) where
+/// it is at least `width` elements wide, a run of `chunk` elements at a time: below it, handing
+/// it over costs more than it saves. Tests hand out every statement that may be in small runs.
+constexpr int SHARE_STATEMENT_FROM = 4096;
+constexpr int STATEMENT_CHUNK = 2048;
+void share_statements_from(int width, int chunk = STATEMENT_CHUNK);
+
+/// How many statements have been handed out in this process, how many of their runs of
+/// elements helpers took, and how many statements compiled were found not to be split -- two
+/// elements writing one slot, or one reading a slot the statement writes (tests).
+struct StatementsShared {
+    long long shared = 0;
+    long long by_helpers = 0;
+    long long refused = 0;
+};
+StatementsShared statements_shared() noexcept;
 
 /// What a model's passes read besides the state, the algebraic slots and the parameters.
 struct ModelData {
@@ -64,6 +82,14 @@ public:
 
     /// `work` is scratch the caller keeps between calls (one per thread).
     void run(EvalContext& ctx, std::vector<double>& work) const;
+    /// The same, every statement wide enough (`SHARE_STATEMENT_FROM`) that may be split --
+    /// each element writing its own slot, and none reading a slot the statement writes -- handed
+    /// out a run of elements at a time to this thread's helpers (util/helpers) and the thread
+    /// itself, and every other statement on this thread, in order: each element worked out as
+    /// `run` works it out, so the same numbers to the bit, and the same error where one fails.
+    void run_shared(EvalContext& ctx, std::vector<double>& work, Helpers& helpers) const;
+    /// Whether a statement that may be split is wide enough to be handed out, and wider than a run.
+    bool worth_sharing() const;
     std::size_t size() const { return stmts_.size(); }
     bool empty() const { return stmts_.empty(); }
     /// How many elements the pass writes.
@@ -99,7 +125,17 @@ public:
     };
 
 private:
+    /// Statements `first` to `last` (not included) in order, in the registers `work`, each over
+    /// all its elements (`Whole`) or over those from `from` to `to` that it has, a block at a
+    /// time; a special, or one worked out an element at a time, whole.
+    template <bool Whole>
+    void run_statements(EvalContext& ctx, std::vector<double>& work, std::size_t first, std::size_t last, int from, int to) const;
+    /// Which statements may be split among threads (`splittable_`), and the widest of them.
+    void decide_splits();
+
     std::vector<Compiled> stmts_;
+    std::vector<std::uint8_t> splittable_;
+    std::int32_t widest_split_ = 0;
     std::vector<Instr> code_;
     std::vector<Operand> args_;
     std::vector<double> consts_;

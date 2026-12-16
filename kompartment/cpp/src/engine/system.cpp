@@ -462,8 +462,18 @@ void System::use_clock_interpolation(double interval, std::optional<double> from
     assembler.keyed = false;
 }
 
-void System::clock_into(double t, const double* y, std::vector<double>& into) {
+void System::run_clock(double t, const double* y) {
+    Helpers* helpers = helpers_here();
+    if (helpers != nullptr && helpers->helping() > 0 && passes->at_instant.worth_sharing()) {
+        EvalContext ctx{t, const_cast<double*>(y), X.data(), P.data(), &data};
+        passes->at_instant.run_shared(ctx, work_, *helpers);
+        return;
+    }
     run(passes->at_instant, t, y);
+}
+
+void System::clock_into(double t, const double* y, std::vector<double>& into) {
+    run_clock(t, y);
     for (std::size_t k = 0; k < clock_idx.size(); k++) into[k] = X[static_cast<std::size_t>(clock_idx[k])];
 }
 
@@ -488,7 +498,7 @@ void System::at_instant(double t, const double* y) {
         clock_at = t;
         return;
     }
-    run(passes->at_instant, t, y);
+    run_clock(t, y);
     clock_at = t;
 }
 
@@ -802,7 +812,8 @@ void System::assemble_shared(double* dy, const double* y, MergedMatrix& M, Helpe
             const int c = k - npaths;
             if (c >= nchunks) break;
             // Every path's terms first: the extra terms below read them.
-            while (paths_done.load(std::memory_order_acquire) < npaths) cpu_relax();
+            Backoff wait;
+            while (paths_done.load(std::memory_order_acquire) < npaths) wait.pause();
             if (any_failed.load(std::memory_order_relaxed)) break;
             took += 1;
             const std::int32_t r0 = C.start[static_cast<std::size_t>(c)];

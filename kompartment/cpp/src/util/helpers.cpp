@@ -102,7 +102,8 @@ void Helpers::share(int owner, const std::function<void(bool)>& body) {
     }
     body(false);
     slot.round.fetch_add(1, std::memory_order_seq_cst);
-    while (slot.inside.load(std::memory_order_seq_cst) != 0) cpu_relax();
+    Backoff wait;
+    while (slot.inside.load(std::memory_order_seq_cst) != 0) wait.pause();
 }
 
 Helpers* helpers_here() noexcept { return here; }

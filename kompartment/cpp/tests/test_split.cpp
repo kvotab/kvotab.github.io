@@ -52,6 +52,7 @@
 #include "engine/transport.hpp"
 #include "io/dataset.hpp"
 #include "model/names.hpp"
+#include "engine/vm.hpp"
 #include "solvers/sparselu.hpp"
 #include "stats/sample.hpp"
 #include "util/errors.hpp"
@@ -1193,10 +1194,12 @@ int main() {
             if (share) {
                 slu::share_from(0, 0);
                 share_derivative_from(0, 8);
+                share_statements_from(2, 1);
             }
             SplitRun run = run_split(project, *sys, plan, so);
             slu::share_from(slu::SHARE_WORK, slu::SHARE_WIDER);
             share_derivative_from(SHARE_DERIVATIVE_WORK, DERIVATIVE_CHUNK);
+            share_statements_from(SHARE_STATEMENT_FROM, STATEMENT_CHUNK);
             return run;
         };
         const slu::SharedSoFar before = slu::shared_so_far();
@@ -1214,6 +1217,7 @@ int main() {
             } catch (const std::exception& e) {
                 slu::share_from(slu::SHARE_WORK, slu::SHARE_WIDER);
                 share_derivative_from(SHARE_DERIVATIVE_WORK, DERIVATIVE_CHUNK);
+                share_statements_from(SHARE_STATEMENT_FROM, STATEMENT_CHUNK);
                 CHECK_MSG(false, name + ": " + e.what());
             }
         }
@@ -1249,24 +1253,27 @@ int main() {
             if (share) {
                 slu::share_from(0, 0);
                 share_derivative_from(0, 8);
+                share_statements_from(2, 3);   // the clock's statements in runs of three
             }
+            auto restore = [] {
+                help_whole_from(HELP_WHOLE_FROM);
+                slu::share_from(slu::SHARE_WORK, slu::SHARE_WIDER);
+                share_derivative_from(SHARE_DERIVATIVE_WORK, DERIVATIVE_CHUNK);
+                share_statements_from(SHARE_STATEMENT_FROM, STATEMENT_CHUNK);
+            };
             Results r;
             try {
                 r = run_project(std::make_shared<const Project>(m), nullptr, ro);
             } catch (...) {
-                help_whole_from(HELP_WHOLE_FROM);
-                slu::share_from(slu::SHARE_WORK, slu::SHARE_WIDER);
-                share_derivative_from(SHARE_DERIVATIVE_WORK, DERIVATIVE_CHUNK);
+                restore();
                 throw;
             }
-            help_whole_from(HELP_WHOLE_FROM);
-            slu::share_from(slu::SHARE_WORK, slu::SHARE_WIDER);
-            share_derivative_from(SHARE_DERIVATIVE_WORK, DERIVATIVE_CHUNK);
+            restore();
             return r;
         };
         auto counts = [] {
             const slu::SharedSoFar lu = slu::shared_so_far();
-            return lu.factorisations + lu.solves + derivatives_shared().shared;
+            return lu.factorisations + lu.solves + derivatives_shared().shared + statements_shared().shared;
         };
         const slu::SharedSoFar lu_before = slu::shared_so_far();
         const DerivativesShared derivatives_before = derivatives_shared();

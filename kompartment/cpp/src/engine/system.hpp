@@ -207,6 +207,9 @@ public:
 
 private:
     void run(const Program& pass, double t, const double* y);
+    /// The clock's own slots at `t`: their pass handed out to this thread's helpers where there
+    /// are any and it has a statement wide enough (`Program::run_shared`).
+    void run_clock(double t, const double* y);
     void clock_into(double t, const double* y, std::vector<double>& into);
     void assemble(double* dy, const double* y);
     void assemble_shared(double* dy, const double* y, MergedMatrix& M, Helpers& helpers);

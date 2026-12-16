@@ -107,4 +107,28 @@ private:
 /// Lets the processor rest a moment in a loop that waits on another thread.
 void cpu_relax() noexcept;
 
+/// A wait that looks again and again: the processor rests a moment at each of the first few
+/// looks, and after that the thread gives its core to any other ready to run -- a helper
+/// holding the work waited for that the system has set aside, or another program -- rather
+/// than keep it busy looking. With more threads ready than cores, a thread that only looked
+/// would keep the one it waits for off a core: a pass shared with nine helpers then took
+/// longer at some calls than at others, and a run solved whole took longer. A wait whose
+/// patience is counted in looks (the block LU's solve) keeps plain ones, `cpu_relax`.
+class Backoff {
+public:
+    void pause() noexcept {
+        if (looks_ < RESTS) {
+            looks_++;
+            cpu_relax();
+        } else {
+            std::this_thread::yield();
+        }
+    }
+    void reset() noexcept { looks_ = 0; }
+
+private:
+    static constexpr int RESTS = 64;
+    int looks_ = 0;
+};
+
 }  // namespace kompartment

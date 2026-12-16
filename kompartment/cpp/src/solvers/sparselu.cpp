@@ -1861,7 +1861,7 @@ void solve_shared(BK& bk, BKShared& sh, const Vec& b, Vec& out_, Helpers& helper
     const std::function<void(bool)> body = [&](bool helper) {
         if (helper) sh.helpers_in.fetch_add(1, std::memory_order_relaxed);
         I32 r = -1;
-        int idle = 0;
+        int idle = 0;   // looks, each a moment's rest: the patience above is counted in them
         long long took = 0;
         auto leave = [&] {
             if (!helper) return;

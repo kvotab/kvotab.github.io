@@ -1,11 +1,16 @@
 #include "engine/vm.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <exception>
+#include <functional>
+#include <mutex>
 #include <stdexcept>
 
 #include "engine/farfield.hpp"
 #include "lang/functions.hpp"
+#include "util/helpers.hpp"
 
 namespace kompartment {
 
@@ -432,9 +437,64 @@ struct ProgramCompiler {
     }
 };
 
+namespace {
+std::atomic<long long> statements_refused_count{0};
+}  // namespace
+
 Program::Program(const std::vector<std::shared_ptr<Stmt>>& statements) {
     ProgramCompiler compiler{*this, 0, 0, {}};
     for (const auto& s : statements) compiler.statement(*s);
+    decide_splits();
+}
+
+// A statement may be split among threads where every element writes a slot of its own and none
+// reads a slot the statement writes: each element is then worked out from what was there
+// before the statement, whichever thread works it out and whenever. A special (recorders, a
+// far-field path's release) or one worked out an element at a time is never split.
+void Program::decide_splits() {
+    splittable_.assign(stmts_.size(), 0);
+    widest_split_ = 0;
+    std::vector<std::int32_t> outs;
+    for (std::size_t i = 0; i < stmts_.size(); i++) {
+        const Compiled& s = stmts_[i];
+        if (s.special || s.lazy || s.width < 2 || (s.out_kind != 1 && s.out_kind != 2)) continue;
+        outs.clear();
+        for (std::int32_t k = 0; k < s.width; k++) outs.push_back(s.out_kind == 1 ? s.out + k : ints_[static_cast<std::size_t>(s.out + k)]);
+        std::sort(outs.begin(), outs.end());
+        if (std::adjacent_find(outs.begin(), outs.end()) != outs.end()) {
+            statements_refused_count.fetch_add(1, std::memory_order_relaxed);
+            continue;
+        }
+        const std::uint8_t own = s.array;
+        auto writes = [&](std::int32_t lo, std::int32_t hi) {   // any of [lo, hi) among the outputs
+            auto it = std::lower_bound(outs.begin(), outs.end(), lo);
+            return it != outs.end() && *it < hi;
+        };
+        auto reads_own = [&](const Operand& o) {
+            if (o.array != own) return false;
+            if (o.kind == Operand::Scalar) return writes(o.index, o.index + 1);
+            if (o.kind == Operand::Run) return writes(o.index, o.index + s.width);
+            return false;
+        };
+        bool own_read = reads_own(s.result);
+        for (std::int32_t j = 0; j < s.count && !own_read; j++) {
+            const Instr& in = code_[static_cast<std::size_t>(s.first + j)];
+            if (in.op == LOAD) {
+                if (in.a.array == own)
+                    for (std::int32_t k = 0; k < s.width && !own_read; k++) own_read = writes(ints_[static_cast<std::size_t>(in.ints + k)], ints_[static_cast<std::size_t>(in.ints + k)] + 1);
+            } else if (in.op == CALLN) {
+                for (std::int32_t m = 0; m < in.nargs && !own_read; m++) own_read = reads_own(args_[static_cast<std::size_t>(in.args + m)]);
+            } else {
+                own_read = reads_own(in.a) || reads_own(in.b) || reads_own(in.c);
+            }
+        }
+        if (own_read) {
+            statements_refused_count.fetch_add(1, std::memory_order_relaxed);
+            continue;
+        }
+        splittable_[i] = 1;
+        widest_split_ = std::max(widest_split_, s.width);
+    }
 }
 
 // --- running -----------------------------------------------------------------------------------------------
@@ -498,7 +558,141 @@ void run_special(const Special& sp, EvalContext& ctx) {
 
 }  // namespace
 
-void Program::run(EvalContext& ctx, std::vector<double>& work) const {
+namespace {
+std::atomic<int> share_statement_width{SHARE_STATEMENT_FROM};
+std::atomic<int> statement_chunk{STATEMENT_CHUNK};
+std::atomic<long long> statements_shared_count{0};
+std::atomic<long long> statement_chunks_by_helpers{0};
+}  // namespace
+
+void share_statements_from(int width, int chunk) {
+    share_statement_width.store(width, std::memory_order_relaxed);
+    statement_chunk.store(std::max(1, chunk), std::memory_order_relaxed);
+}
+
+StatementsShared statements_shared() noexcept {
+    return {statements_shared_count.load(std::memory_order_relaxed), statement_chunks_by_helpers.load(std::memory_order_relaxed),
+            statements_refused_count.load(std::memory_order_relaxed)};
+}
+
+bool Program::worth_sharing() const {
+    return widest_split_ >= share_statement_width.load(std::memory_order_relaxed) && widest_split_ > statement_chunk.load(std::memory_order_relaxed);
+}
+
+// The pass in one hand-over to the helpers: this thread works through the statements in order,
+// those between the ones handed out in one call for each stretch of them; for each one wide
+// enough that may be split it opens a round (`round` odd) in which every thread in the work takes
+// runs of its elements until none is left, closes it, and waits for every helper still in it --
+// as `Helpers::share` waits, so a helper that comes after the close takes nothing. A helper's
+// registers are its own. An element that cannot be worked out (a lookup point that is not a
+// number) fails its run, on whichever thread: every run of the statement is still worked out,
+// and then the error of the first run that failed is thrown, the one the pass on one thread
+// throws. An error in a statement this thread works out whole ends the work for every helper
+// before it is thrown on.
+void Program::run_shared(EvalContext& ctx, std::vector<double>& work, Helpers& helpers) const {
+    if (work.size() < static_cast<std::size_t>(most_registers_) * BLOCK) work.resize(static_cast<std::size_t>(most_registers_) * BLOCK);
+    const int width_from = share_statement_width.load(std::memory_order_relaxed);
+    const int chunk = statement_chunk.load(std::memory_order_relaxed);
+    std::atomic<std::uint64_t> round{0};
+    std::atomic<int> inside{0};
+    std::atomic<int> next{0};
+    std::atomic<bool> done{false};
+    std::size_t open = 0;             // the statement of the open round, written before it opens
+    int runs = 0;
+    std::exception_ptr failed;
+    std::mutex failing;               // a failed run, rare: the first in order kept
+    std::atomic<bool> any_failed{false};
+    int first_failed = -1;
+    std::exception_ptr run_failed;
+    auto run_one = [&](std::size_t j, std::vector<double>& regs, int c) {
+        try {
+            run_statements<false>(ctx, regs, j, j + 1, c * chunk, (c + 1) * chunk);
+        } catch (...) {
+            std::lock_guard<std::mutex> hold(failing);
+            if (first_failed < 0 || c < first_failed) {
+                first_failed = c;
+                run_failed = std::current_exception();
+            }
+            any_failed.store(true, std::memory_order_relaxed);
+        }
+    };
+    const std::function<void(bool)> body = [&](bool helper) {
+        if (helper) {
+            thread_local std::vector<double> mine;
+            try {
+                if (mine.size() < static_cast<std::size_t>(most_registers_) * BLOCK) mine.resize(static_cast<std::size_t>(most_registers_) * BLOCK);
+            } catch (...) {
+                return;   // no room for registers of its own: the others do the work
+            }
+            std::uint64_t last = 0;
+            long long took = 0;
+            Backoff wait;
+            while (!done.load(std::memory_order_acquire)) {
+                const std::uint64_t r = round.load(std::memory_order_seq_cst);
+                if ((r & 1) == 0 || r == last) {
+                    wait.pause();
+                    continue;
+                }
+                wait.reset();
+                inside.fetch_add(1, std::memory_order_seq_cst);
+                if (round.load(std::memory_order_seq_cst) == r) {
+                    last = r;
+                    const std::size_t j = open;
+                    for (;;) {
+                        const int c = next.fetch_add(1, std::memory_order_relaxed);
+                        if (c >= runs) break;
+                        run_one(j, mine, c);
+                        took += 1;
+                    }
+                }
+                inside.fetch_sub(1, std::memory_order_seq_cst);
+            }
+            if (took > 0) statement_chunks_by_helpers.fetch_add(took, std::memory_order_relaxed);
+            return;
+        }
+        const std::size_t count = stmts_.size();
+        auto handed_out = [&](std::size_t j) { return splittable_[j] && stmts_[j].width >= width_from && stmts_[j].width > chunk; };
+        try {
+            for (std::size_t i = 0; i < count;) {
+                std::size_t j = i;
+                while (j < count && !handed_out(j)) j++;
+                if (j > i) run_statements<true>(ctx, work, i, j, 0, 0);   // those between, here
+                if (j == count) break;
+                i = j + 1;
+                open = j;
+                runs = (stmts_[j].width + chunk - 1) / chunk;
+                next.store(0, std::memory_order_relaxed);
+                round.fetch_add(1, std::memory_order_seq_cst);
+                for (;;) {
+                    const int c = next.fetch_add(1, std::memory_order_relaxed);
+                    if (c >= runs) break;
+                    run_one(j, work, c);
+                }
+                round.fetch_add(1, std::memory_order_seq_cst);
+                Backoff wait;
+                while (inside.load(std::memory_order_seq_cst) != 0) wait.pause();
+                statements_shared_count.fetch_add(1, std::memory_order_relaxed);
+                if (any_failed.load(std::memory_order_relaxed)) {   // seen here: every helper of the round has left it
+                    std::lock_guard<std::mutex> hold(failing);
+                    std::rethrow_exception(run_failed);
+                }
+            }
+        } catch (...) {
+            failed = std::current_exception();
+        }
+        done.store(true, std::memory_order_release);
+    };
+    helpers.share(helpers_owner(), body);
+    if (failed) std::rethrow_exception(failed);
+}
+
+// Every statement is worked out here, in the loop below, not in a call of its own: a pass of many
+// narrow statements, as an assessment's parts have, ran a fifth slower with a call for each. The
+// loop over a statement's blocks reads its width where it stands: with the end of the blocks kept
+// in a variable of its own, the same pass also ran a fifth slower, this function being short of
+// registers.
+template <bool Whole>
+void Program::run_statements(EvalContext& ctx, std::vector<double>& work, std::size_t first, std::size_t last, int from, int to) const {
     if (work.size() < static_cast<std::size_t>(most_registers_) * BLOCK) work.resize(static_cast<std::size_t>(most_registers_) * BLOCK);
     double* regs = work.data();
     const double* consts = consts_.data();
@@ -518,7 +712,8 @@ void Program::run(EvalContext& ctx, std::vector<double>& work) const {
             default: return {regs + static_cast<std::size_t>(o.index) * BLOCK, 1};
         }
     };
-    for (const Compiled& s : stmts_) {
+    for (const Compiled *sp = stmts_.data() + first, *se = stmts_.data() + last; sp != se; ++sp) {
+        const Compiled& s = *sp;
         if (s.special) {
             run_special(*s.special, ctx);
             continue;
@@ -533,8 +728,8 @@ void Program::run(EvalContext& ctx, std::vector<double>& work) const {
             continue;
         }
         const Instr* code = code_.data() + s.first;
-        for (off = 0; off < s.width; off += BLOCK) {
-            int n = std::min(BLOCK, s.width - off);
+        for (off = Whole ? 0 : from; off < (Whole ? s.width : std::min(to, s.width)); off += BLOCK) {
+            int n = std::min(BLOCK, (Whole ? s.width : std::min(to, s.width)) - off);
             for (int i = 0; i < s.count; i++) {
                 const Instr& in = code[i];
                 double* d = regs + static_cast<std::size_t>(in.dst) * BLOCK;
@@ -673,5 +868,7 @@ void Program::run(EvalContext& ctx, std::vector<double>& work) const {
         }
     }
 }
+
+void Program::run(EvalContext& ctx, std::vector<double>& work) const { run_statements<true>(ctx, work, 0, stmts_.size(), 0, 0); }
 
 }  // namespace kompartment

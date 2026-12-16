@@ -4,7 +4,7 @@
 // derivative and every algebraic slot, to the bit. Then, with parity off, the
 // derivative from the merged matrix against the one summed term by term, and the
 // same derivatives shared with threads that help against them made on one thread,
-// to the bit.
+// to the bit -- the clock's own slots too, every statement of their pass handed out.
 
 #include <algorithm>
 #include <cmath>
@@ -14,11 +14,15 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <thread>
 #include <vector>
 
 #include "check.hpp"
+#include "engine/builder.hpp"
 #include "engine/system.hpp"
+#include "engine/tree.hpp"
+#include "engine/vm.hpp"
 #include "util/helpers.hpp"
 #include "util/json.hpp"
 #include "util/parity.hpp"
@@ -70,7 +74,9 @@ int main() {
     for (int h = 0; h < 3; h++) helping.emplace_back([&] { helpers.help(); });
     helpers.stay_awake(true);
     share_derivative_from(0, 8);
+    share_statements_from(2, 1);
     const DerivativesShared shared_before = derivatives_shared();
+    const StatementsShared statements_before = statements_shared();
     int merged_models = 0, moving_models = 0, shared_calls = 0;
     for (const Json& row : fx.get("cases").arr()) {
         const std::string& name = row.get("name").as_string();
@@ -153,10 +159,11 @@ int main() {
                             HelpersHere here(&helpers, 0);
                             got = shared.dydt(times[k], y);
                         }
-                        bool same = want.size() == got.size();
+                        bool same = want.size() == got.size() && alone.X.size() == shared.X.size();
                         for (std::size_t i = 0; same && i < want.size(); i++) same = check::same_bits(want[i], got[i]);
+                        for (std::size_t i = 0; same && i < alone.X.size(); i++) same = check::same_bits(alone.X[i], shared.X[i]);
                         CHECK_MSG(same, name + ": the derivative shared at instant " + std::to_string(k + 1) + ", state " + std::to_string(s + 1) +
-                                            " is not the one made on one thread");
+                                            " is not the one made on one thread, or its slots are not");
                         shared_calls++;
                     }
                 }
@@ -286,10 +293,139 @@ int main() {
         CHECK_MSG(refused == 2 && at_both.find("-10") != std::string::npos,
                   "the two paths refused at 40,000 and 60,000, the first one's travel time at 60,000: " + at_both);
     }
+    // A rate over twenty nuclides that looks a point up, one that is no number from 100 on, so
+    // every element of its statement fails there, on whichever thread works it out: the same
+    // complaint as on one thread, the helpers among those who met it, and between the
+    // complaints the same derivative and slots, to the bit. Its elements handed out three at a
+    // time, the last run two.
+    {
+        const char* names[] = {"H-3",    "C-14",   "Cl-36",  "Ca-41",  "Ni-59",  "Ni-63",  "Se-79",  "Sr-90",   "Zr-93",  "Nb-94",
+                               "Mo-93",  "Tc-99",  "Pd-107", "Sn-126", "I-129",  "Cs-135", "Cs-137", "Sm-151",  "Ag-108m", "Ho-166m"};
+        Json model = parse_json(R"json({"name": "lookup", "simulation": {"end_time": 1000},
+            "compartments": [{"name": "A", "initial": "1"}, {"name": "B", "initial": "0"}],
+            "transfers": [{"name": "AB", "from": "A", "to": "B", "rate": "k * interpolationUseEndValues(time, 0, 1, log(k * (100 - time)), 2)"}]})json");
+        Json nuclides = Json::array(), by = Json::object();
+        for (int i = 0; i < 20; i++) {
+            nuclides.push(Json(names[i]));
+            by.set(names[i], Json(1e-3 * (i + 1)));
+        }
+        model.set("nuclides", nuclides);
+        model.set("parameters", Json::array());
+        model["parameters"].push(Json::object({{"name", Json("k")}, {"values_by_nuclide", by}, {"default", Json(1e-3)}}));
+        int complaints = 0, same_calls = 0;
+        long long helped_failing = 0;
+        std::string complaint;
+        share_statements_from(2, 3);   // runs of three elements, the last of two
+        try {
+            auto project = std::make_shared<const Project>(model);
+            System alone(project), shared(project);
+            std::vector<double> y0 = alone.initial_state();
+            alone.prime_recorders(alone.start_time, y0);
+            shared.prime_recorders(shared.start_time, y0);
+            const long long shared_before_lookups = statements_shared().shared;
+            for (int k = 0; k < 40; k++) {
+                const double at = k % 2 == 0 ? 10.0 + k : 200.0 + k;
+                std::vector<double> want, got;
+                std::string want_error, got_error;
+                try {
+                    want = alone.dydt(at, y0);
+                } catch (const std::exception& e) {
+                    want_error = e.what();
+                }
+                const long long helped = statements_shared().by_helpers;
+                try {
+                    HelpersHere here(&helpers, 0);
+                    got = shared.dydt(at, y0);
+                } catch (const std::exception& e) {
+                    got_error = e.what();
+                }
+                CHECK_MSG(want_error == got_error, "the lookup at " + std::to_string(at) + ": shared, '" + got_error + "'; on one thread, '" + want_error + "'");
+                if (!want_error.empty()) {
+                    complaints++;
+                    complaint = want_error;
+                    helped_failing += statements_shared().by_helpers - helped;
+                    continue;
+                }
+                bool same = want.size() == got.size() && alone.X.size() == shared.X.size();
+                for (std::size_t i = 0; same && i < want.size(); i++) same = check::same_bits(want[i], got[i]);
+                for (std::size_t i = 0; same && i < alone.X.size(); i++) same = check::same_bits(alone.X[i], shared.X[i]);
+                CHECK_MSG(same, "the lookup at " + std::to_string(at) + ": the derivative shared, or its slots, not the one made on one thread");
+                same_calls++;
+                shared_calls++;
+            }
+            CHECK_MSG(statements_shared().shared > shared_before_lookups, "the lookup's statement is handed out");
+        } catch (const std::exception& e) {
+            CHECK_MSG(false, std::string("the lookup threw: ") + e.what());
+        }
+        share_statements_from(2, 1);
+        CHECK_MSG(complaints == 20 && same_calls == 20 && complaint.find("lookup point") != std::string::npos && helped_failing > 0,
+                  "the lookup: " + std::to_string(complaints) + " complaints ('" + complaint + "'), " + std::to_string(same_calls) +
+                      " derivatives, " + std::to_string(helped_failing) + " failed runs taken by helpers");
+    }
+    // Statements a pass must not split, made here, since no model of the fixtures compiles one:
+    // one whose every element reads the slot the element before it writes, and one whose
+    // elements write each slot twice. Both are worked out whole on this thread, before a
+    // statement that is handed out; the slots the same as on one thread, every time, to the bit.
+    {
+        auto from_slot = [](int first, int width) {
+            std::vector<int> v;
+            for (int k = 0; k < width; k++) v.push_back(first + k);
+            return v;
+        };
+        auto statement = [](std::vector<int> outs, TNodePtr tree) {
+            auto s = std::make_shared<Stmt>();
+            s->width = static_cast<int>(outs.size());
+            s->out = outs[0];
+            s->outs = std::make_shared<const std::vector<int>>(std::move(outs));
+            s->tree = std::move(tree);
+            return s;
+        };
+        const int width = 64;
+        std::vector<int> twice;
+        std::vector<double> numbers;
+        for (int k = 0; k < width; k++) {
+            twice.push_back(200 + k / 2);
+            numbers.push_back(k + 1.0);
+        }
+        const std::vector<std::shared_ptr<Stmt>> statements = {
+            statement(from_slot(100, width), std::make_shared<TBin>(BinOp::Add, make_leaf(LeafKind::X, from_slot(99, width)), k_leaf(1.0))),
+            statement(twice, k_leaf(numbers)),
+            statement(from_slot(300, width), std::make_shared<TBin>(BinOp::Mul, make_leaf(LeafKind::X, from_slot(0, width)), k_leaf(2.0))),
+        };
+        const StatementsShared before = statements_shared();
+        const Program program(statements);
+        CHECK_MSG(statements_shared().refused - before.refused == 2 && program.worth_sharing(),
+                  "statements not to be split: " + std::to_string(statements_shared().refused - before.refused) + " refused");
+        ModelData data;
+        std::vector<double> y(1, 0.0), P(1, 0.0), alone_work, shared_work;
+        int same = 0;
+        for (int round = 0; round < 300; round++) {
+            std::vector<double> alone(400), shared;
+            for (std::size_t i = 0; i < alone.size(); i++) alone[i] = static_cast<double>(i % 97) * 0.5 + round;
+            shared = alone;
+            EvalContext on_one{1.0, y.data(), alone.data(), P.data(), &data};
+            program.run(on_one, alone_work);
+            EvalContext handed_out{1.0, y.data(), shared.data(), P.data(), &data};
+            program.run_shared(handed_out, shared_work, helpers);
+            bool equal = true;
+            for (std::size_t i = 0; equal && i < alone.size(); i++) equal = check::same_bits(alone[i], shared[i]);
+            same += equal ? 1 : 0;
+        }
+        const StatementsShared after = statements_shared();
+        CHECK_MSG(same == 300 && after.shared - before.shared == 300,
+                  "statements not to be split, beside one handed out: " + std::to_string(same) + " of 300 passes the same, " +
+                      std::to_string(after.shared - before.shared) + " statements handed out");
+    }
     share_derivative_from(SHARE_DERIVATIVE_WORK, DERIVATIVE_CHUNK);
+    share_statements_from(SHARE_STATEMENT_FROM, STATEMENT_CHUNK);
     helpers.stop();
     for (auto& th : helping) th.join();
     const DerivativesShared shared_after = derivatives_shared();
+    const StatementsShared statements_after = statements_shared();
+    CHECK_MSG(statements_after.shared > statements_before.shared && statements_after.by_helpers > statements_before.by_helpers,
+              "the clock's statements handed out: " + std::to_string(statements_after.shared - statements_before.shared));
+    std::printf("statements of the clock's pass handed out: %lld, %lld runs of their elements taken by helpers; %lld statements compiled not to be split\n",
+                statements_after.shared - statements_before.shared, statements_after.by_helpers - statements_before.by_helpers, statements_after.refused);
     CHECK_MSG(merged_models > 20 && moving_models > 0 && shared_after.shared - shared_before.shared > 100 &&
                   shared_after.by_helpers > shared_before.by_helpers,
               "derivatives shared: " + std::to_string(merged_models) + " merged models, " + std::to_string(moving_models) +

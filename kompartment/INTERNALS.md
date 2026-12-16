@@ -9129,6 +9129,58 @@ run side by side and one of fewer states to nothing shared. Each of three
 deliberate faults -- no helper started, or one for a run side by side or one of
 few states -- fails it, and the thread sanitizer reports nothing.
 
+**The clock's pass shared too.** Among what a run solved whole still did on its
+own thread were the slots that follow from the time alone (`at_instant`): on the
+assessment 806 µs at each new instant. Most of that is in a few statements over
+runs of tens of thousands of slots -- a rate for each cell of a transport -- whose
+every element is worked out from what was there before the statement. A
+statement whose every element writes a slot of its own and reads none that the
+statement writes, as the program finds when it is compiled (`decide_splits`), and
+of at least `SHARE_STATEMENT_FROM` elements (4,096), is now handed out in runs of
+`STATEMENT_CHUNK` (2,048), each run worked out by whichever thread takes it; the
+part's own thread works out the statements between, in their order, in one call
+for each stretch of them (`run_shared` in `src/engine/vm.cpp`). The whole pass is
+one hand-over, with a round in it for each statement handed out. Each element is
+worked out by the same operations as on one thread, so the same slots to the bit.
+An element that cannot be worked out -- a lookup point that is not a number --
+fails its run on whichever thread meets it; the statement's other runs are still
+worked out, and then the error of the first run that failed is thrown: the one
+the pass on one thread throws. With nine helpers the assessment's pass took 360
+µs where it took 806, and the assessment run whole on ten threads 51.0 s where it
+took 52.7, three rounds each, alternated, what other programs used during each
+run counted and under 0.7 cores, in the same 2,941 steps and to the same bits.
+Its uranium chain gains nothing measurable: its pass is mostly narrow statements,
+worked out one after another, 153 µs where it took 174 on one thread, and the
+chain alone with nine helpers took 5.05 s where it took 5.02. The waits in this
+work -- a helper's for the next round, the part's own thread's for the helpers to
+leave one, and those at the end of every hand-over and for the far-field paths --
+look 64 times and then give the core to any thread ready to run (`Backoff` in
+`src/util/helpers.hpp`): with the waits only looking, the run whole took 51.7 s
+and the pass varied more, 349 to 374 µs where it took 357 to 364. The block LU's
+solve keeps its plain looks: its patience is counted in them, and with the core
+given at each look after the 64th it lasted some 450 yields of the core rather
+than 512 short looks, and the chain alone took 2 % longer. The pass on one
+thread, and each stretch of statements between those handed out, is the one loop
+over the statements it was, which reads a statement's width where it stands: with
+a call for each statement, a pass of many narrow statements -- the chain's --
+took a fifth longer, and so it did again with the end of a statement's blocks
+kept in a variable of its own, the loop being short of registers. On one thread
+the chain's pass now takes 174 µs where it took 170.
+`tests/test_system.cpp` holds the clock's slots of every model it builds, each
+statement that may be split handed out a slot at a time, to those made on one
+thread, to the bit; a rate over twenty nuclides whose lookup fails from time 100
+on, handed out three slots at a time: the same complaint, helpers among the
+threads that met it; and two statements made to be refused, since no model of the
+fixtures compiles one -- each element reading the slot the one before writes,
+each slot written twice -- beside one handed out, 300 times.
+`tests/test_split.cpp` holds its split runs and the runs solved whole with the
+clock's pass shared too to those with nothing shared. Under the thread sanitizer
+they report nothing. Of 11 deliberate faults, 10 fail the tests; the eleventh, a
+helper that takes runs without looking at the round again once it has counted
+itself in, does harm only where the helper is held up at that point across the
+close of one round and the opening of the next, and the thread sanitizer reports
+it in each of three runs.
+
 ## The Python engine's analytic Jacobian, compiled
 
 The Python engine's compiled path ran the derivative, the solvers' loops and
