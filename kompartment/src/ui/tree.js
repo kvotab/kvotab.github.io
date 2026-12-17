@@ -96,9 +96,11 @@ const ENDPOINT_ROWS = 200;
  *          onDelete?: () => void,
  *          currentSystem?: string, picked?: string[]}} hooks
  * @param {{query?: string, kinds?: Set<string>, only?: string[]}|null} filter
- * @param {{open: Set<string>, group: boolean, endpoints?: boolean}} view
+ * @param {{open: Set<string>, group: boolean, endpoints?: boolean,
+ *          searchShut?: Map<string, Set<string>>|null}} view
  *   Which nodes are expanded, whether kinds are grouped, and whether the star
- *   beside Collapse is on. This lives in the caller's state and not in the
+ *   beside Collapse is on -- and, while a search is on, the folds shut in its
+ *   answer (`searchShut`). This lives in the caller's state and not in the
  *   project: it is a way of looking at a model, not a fact about one, and it
  *   has no business turning up in a diff.
  *
@@ -117,13 +119,14 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 	// folds of its own (`foldsFor`).
 	const narrowed = pick && state.endpoints ? pick.starred : null;
 	foldsFor(state, narrowed, project);
-	// `only` is the answer to a structured question, pinned over the list --
-	// see ../domain/queries.js. It filters like the rest, and it counts as
-	// filtering, so the tree opens onto what was found rather than leaving it
-	// folded away inside closed sub-systems.
-	const filtering = !!String(filter?.query ?? '').trim()
-		|| !!(filter?.kinds && [...filter.kinds].length)
-		|| !!filter?.only;
+	const filtering = searching(filter);
+	// The answer's folds are its own, kept apart from the tree's (`open`): a
+	// search opens everything that holds a match, the folds shut in its answer
+	// aside (`expanded`), and folding the answer leaves the tree as it was,
+	// which is what clearing the search brings back. Each search after a
+	// clear starts with every fold open.
+	if (!filtering) state.searchShut = null;
+	else state.searchShut ??= new Map();
 	// The sub-system on the diagram, which one row says it is: kept where
 	// `markTreeSystem` can move it, so rows drawn after that -- a fold opened
 	// in place, see `reveal` -- say it of the right one.
@@ -162,9 +165,11 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 	// primary would drag the panel away from what is being done to the group.
 	const chasing = !!selection?.name && selection.name !== lastRevealed
 		&& sel.names.length <= 1;
-	if (chasing) {
-		for (const key of revealKeys(project, selection.name)) state.open.add(key);
-	}
+	const revealing = chasing ? revealKeys(project, selection.name) : [];
+	for (const key of revealing) state.open.add(key);
+	// In a search's answer as well, where the answer holds it -- once, at the
+	// first drawing: a fold shut after that, by hand, is meant.
+	let chaseInAnswer = filtering && revealing.length > 0;
 
 	const draw = () => {
 		// Expanding a node redraws the tree under the keyboard, so the row
@@ -185,6 +190,12 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 		const root = ed.blockTree(project, narrowed
 			? { ...filter, only: (filter?.only ?? [...narrowed]).filter((n) => narrowed.has(n)) }
 			: filter ?? {}, { group: state.group, groups: true });
+		if (chaseInAnswer) {
+			chaseInAnswer = false;
+			if (state.searchShut.size && treeHolds(root, selection.name)) {
+				for (const key of revealing) state.searchShut.delete(key);
+			}
+		}
 		// Expand all and Collapse are not drawn here: they sit in the row of
 		// Add tabs above the tree (`treeTools`), because anything put between
 		// that row and this box parts the tabs from the edge they stand on.
@@ -264,11 +275,38 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 			hooks.onSelect?.({ kind: 'system', name: '' }, []);
 		});
 
-		const expanded = (key) => (
-			// While a search is on, everything still holding a match is open:
-			// a result you have to go digging for is not a result.
-			filtering || state.open.has(key)
-		);
+		/**
+		 * Whether a fold is open. While a search is on, everything still
+		 * holding a match is -- a result you have to go digging for is not a
+		 * result -- but for the folds shut in the answer, each kept with the
+		 * matches it held then (`fold`). One stays shut while the search finds
+		 * nothing in it that was not there, as it does narrowed or widened back,
+		 * and opens, forgetting it was shut, once it finds something new there:
+		 * a fold shut over one answer never hides what another finds. `inside`
+		 * gives the names of the matches the fold holds now; without it a fold
+		 * kept shut reads as shut.
+		 */
+		const expanded = (key, inside = null) => {
+			if (!filtering) return state.open.has(key);
+			const shut = state.searchShut.get(key);
+			if (!shut) return true;
+			if (inside && inside().some((name) => !shut.has(name))) {
+				state.searchShut.delete(key);
+				return true;
+			}
+			return false;
+		};
+		/**
+		 * Opens or shuts a fold in the folds on screen: the tree's, or while a
+		 * search is on, its answer's, which leaves the tree's as they were.
+		 * `redraw` false is for a caller opening several at once.
+		 */
+		const fold = (key, want, inside, redraw = true) => {
+			if (!filtering) toggle(state, key, want);
+			else if (want) state.searchShut.delete(key);
+			else state.searchShut.set(key, new Set(inside()));
+			if (redraw) draw();
+		};
 
 		const row = (depth, spec) => {
 			const { node, twisty } = treeRow(depth, spec, (open) => spec.onOpen(open));
@@ -414,7 +452,7 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 					count: last ? null : list.length,
 					tick: { ...tick, onTick: (ev) => pick.toggle(indices, ev) },
 					out: last ? indices[0] : null,
-					onOpen: (want) => { toggle(state, key, want); draw(); },
+					onOpen: (want, redraw = true) => { toggle(state, key, want); if (redraw) draw(); },
 					// A row with nothing under it is a series and nothing else, so
 					// clicking it is ticking it; one with rows under it opens.
 					onPick: (ev) => {
@@ -487,7 +525,7 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 				out: all && all.items.length === 1 ? all.items[0].i : null,
 				expandable: many,
 				open,
-				...(many ? { onOpen: (want) => { toggle(state, key, want); draw(); } } : {}),
+				...(many ? { onOpen: (want, redraw = true) => { toggle(state, key, want); if (redraw) draw(); } } : {}),
 				onPick: (ev) => {
 					// Beside a chart, the key that adds a row to the selection
 					// adds the block to the chart as well, or takes it off: the
@@ -552,19 +590,21 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 				let j = i;
 				while (j < blocks.length && blocks[j].collection === collection) j++;
 				const key = groupKey(path, collection);
-				const open = expanded(key);
+				const run = blocks.slice(i, j);
+				const inside = () => run.map((b) => b.name);
+				const open = expanded(key, inside);
 				row(depth, {
 					key,
 					kind,
 					name: ed.KIND_LABEL[kind] ?? collection,
-					count: j - i,
+					count: run.length,
 					expandable: true,
 					open,
 					cls: 'trow-group',
-					onOpen: (want) => { toggle(state, key, want); draw(); },
-					onPick: () => { toggle(state, key, !open); draw(); },
+					onOpen: (want, redraw = true) => fold(key, want, inside, redraw),
+					onPick: () => fold(key, !open, inside),
 				});
-				if (open) for (let k = i; k < j; k++) addBlock(blocks[k], depth + 1);
+				if (open) for (const b of run) addBlock(b, depth + 1);
 				i = j;
 			}
 		};
@@ -576,7 +616,8 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 		 */
 		function addGroup(g, depth) {
 			if (!room()) { hidden += g.deep; return; }
-			const open = expanded(g.id);
+			const inside = () => namesIn(g);
+			const open = expanded(g.id, inside);
 			const selected = sel.set.has(g.id);
 			ordered({ name: g.id, kind: 'group' });
 			nodes.set(g.id, { node: g, add: addGroup });
@@ -591,7 +632,7 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 				open,
 				selectable: true,
 				cls: `trow-mgroup${selected ? ' is-selected' : ''}`,
-				onOpen: (want) => { toggle(state, g.id, want); draw(); },
+				onOpen: (want, redraw = true) => fold(g.id, want, inside, redraw),
 				onPick: (ev) => choose({ name: g.id, kind: 'group' }, ev, order, sel.names, hooks),
 				// Shown on the diagram, as a sub-system's row opens it there.
 				onOpen2: () => hooks.onShowGroup?.(g.id),
@@ -627,7 +668,8 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 
 		function addSystem(node, depth) {
 			if (!room()) { hidden += node.deep; return; }
-			const open = expanded(node.path);
+			const inside = () => namesIn(node);
+			const open = expanded(node.path, inside);
 			const here = node.count === 1 ? '1 block here' : `${node.count} blocks here`;
 			// A sub-system takes part in a selection like anything else in the
 			// tree, so it is one of the rows a range runs over.
@@ -651,7 +693,7 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 				cls: `trow-system${node.path === shown.system ? ' is-current' : ''}`
 					+ `${selected ? ' is-selected' : ''}`
 					+ `${node.path && !ed.isSystemEnabled(project, node.path) ? ' is-disabled' : ''}`,
-				onOpen: (want) => { toggle(state, node.path, want); draw(); },
+				onOpen: (want, redraw = true) => fold(node.path, want, inside, redraw),
 				// Clicking a sub-system shows it on the diagram, which is what
 				// the old list did, and opens it, which is what a tree does.
 				// It never closes one: that would take away the thing you have
@@ -671,11 +713,19 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 					// from, and a sub-system is a folder in it: a click opens
 					// or closes it there instead of taking the page away to
 					// the diagram.
-					if (pick) { toggle(state, node.path, !open); draw(); return; }
+					if (pick) { fold(node.path, !open, inside); return; }
+					// Open in the tree, and in a search's answer as well. A
+					// shut one is drawn open here, before the diagram goes
+					// there: that walk only moves the row's mark
+					// (`markTreeSystem`), and on another tab it draws the tree
+					// anew, which a drawing made here after it would replace
+					// with this older one.
 					state.open.add(node.path);
+					if (filtering) state.searchShut.delete(node.path);
+					if (!open) draw();
 					hooks.onOpenSystem?.(node.path);
 				},
-				onOpen2: () => { toggle(state, node.path, !expanded(node.path)); draw(); },
+				onOpen2: () => fold(node.path, !expanded(node.path), inside),
 				onMenu: (ev) => {
 					// About this one, unless it is part of the group -- the
 					// same rule a block row follows, so the panels agree with
@@ -758,7 +808,7 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 					expandable: true,
 					open,
 					cls: 'trow-system trow-endpoints',
-					onOpen: (want) => { state.endpointsClosed = !want; draw(); },
+					onOpen: (want, redraw = true) => { state.endpointsClosed = !want; if (redraw) draw(); },
 					onPick: () => { state.endpointsClosed = open; draw(); },
 				}).title = 'The blocks this model keeps as its results, by their full names. '
 					+ 'The star on any block adds it to them or takes it off.';
@@ -788,7 +838,7 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 				`${hidden.toLocaleString()} more ${hidden === 1 ? 'match is' : 'matches are'} `
 				+ 'not shown. Narrow the search to see them.'));
 		}
-		wireKeys(tree, rows, state, draw, hooks);
+		wireKeys(tree, rows, draw, hooks);
 
 		// Exactly one row is in the tab order, and it is the one the eye is
 		// already on: the selected block, or failing that the first row.
@@ -911,8 +961,11 @@ export function markTreeSelection(host, project, selection, picked = null) {
 	const names = picked ?? (selection?.name ? [selection.name] : []);
 	const chasing = !!selection?.name && selection.name !== lastRevealed && names.length <= 1;
 	// Inside a fold that is shut, which is opened where it is (`reveal`) or
-	// else drawn -- its rows made with the selection they are to show.
-	const shut = chasing ? revealKeys(project, selection.name).filter((key) => !t.state.open.has(key)) : [];
+	// else drawn -- its rows made with the selection they are to show. Shut
+	// in the tree, or in a search's answer, whose folds a drawing opens.
+	const shut = chasing
+		? revealKeys(project, selection.name).filter((key) => !t.state.open.has(key) || !!t.state.searchShut?.has(key))
+		: [];
 	if (shut.length && !t.canReveal(shut)) return false;
 	t.sel.names = names;
 	t.sel.set = new Set(names);
@@ -1005,6 +1058,60 @@ export function resetFolds(state) {
 	state.open = new Set(['']);
 	state.away = null;
 	state.narrowed = false;
+	state.searchShut = null;
+}
+
+/**
+ * Whether the tree's filter asks for anything: a name, kinds, or a pinned
+ * answer. `only` is the answer to a structured question, pinned over the list
+ * -- see ../domain/queries.js. It filters like the rest, and it counts as
+ * filtering, so the tree opens onto what was found rather than leaving it
+ * folded away inside closed sub-systems.
+ */
+function searching(filter) {
+	return !!String(filter?.query ?? '').trim()
+		|| !!(filter?.kinds && [...filter.kinds].length)
+		|| !!filter?.only;
+}
+
+/** The names of the blocks under a node of `blockTree`'s answer, at any depth. */
+function namesIn(node, into = []) {
+	for (const b of node.blocks) into.push(b.name);
+	for (const s of node.systems) namesIn(s, into);
+	for (const g of node.groups ?? []) namesIn(g, into);
+	return into;
+}
+
+/** Whether a block, a sub-system or a group is in `blockTree`'s answer. */
+function treeHolds(node, name) {
+	return node.path === name || node.id === name
+		|| node.blocks.some((b) => b.name === name)
+		|| node.systems.some((s) => treeHolds(s, name))
+		|| (node.groups ?? []).some((g) => treeHolds(g, name));
+}
+
+/**
+ * Every fold of a search's answer shut, each with the matches it holds, as
+ * `expanded` keeps one shut by hand: what Collapse makes of the answer. The
+ * top level's fold is one of them, as Collapse shuts it in the tree; the kind
+ * headings are, where the blocks are grouped by type.
+ */
+function answerShut(root, group) {
+	const shut = new Map();
+	const add = (node, key) => {
+		shut.set(key, new Set(namesIn(node)));
+		if (group) {
+			for (const b of node.blocks) {
+				const heading = groupKey(key, b.collection);
+				if (!shut.has(heading)) shut.set(heading, new Set());
+				shut.get(heading).add(b.name);
+			}
+		}
+		for (const s of node.systems) add(s, s.path);
+		for (const g of node.groups ?? []) add(g, g.id);
+	};
+	add(root, root.path);
+	return shut;
 }
 
 /**
@@ -1213,6 +1320,9 @@ function wireDrop(node, spec) {
  * (`endpointsToggle`) -- in a model with no sub-systems as well, where it is
  * the only one of the three.
  *
+ * While a search is on they fold its answer, whose folds are its own (see
+ * `expanded` in `renderBlockTree`), and leave the tree's as they were.
+ *
  * @param {object} project
  * @param {{open: Set<string>, group: boolean, endpoints?: boolean}} state
  *   the tree's view, as `renderBlockTree` is handed it
@@ -1232,11 +1342,17 @@ export function treeTools(project, state, redraw, filter = null, picking = false
 		bar.append(endpointsToggle(state, redraw));
 		return bar;
 	}
+	const answer = searching(filter);
 	const all = el('button', {
 		className: 'ghost tree-btn', type: 'button',
-		title: 'Open every sub-system',
+		title: answer ? 'Open every sub-system holding a match' : 'Open every sub-system',
 	}, 'Expand all');
 	all.addEventListener('click', () => {
+		if (answer) {
+			state.searchShut = new Map();
+			redraw();
+			return;
+		}
 		state.open = new Set(['', ...paths]);
 		if (state.group) {
 			const root = ed.blockTree(project, filter ?? {}, { group: true });
@@ -1250,9 +1366,16 @@ export function treeTools(project, state, redraw, filter = null, picking = false
 	});
 	const none = el('button', {
 		className: 'ghost tree-btn', type: 'button',
-		title: 'Close every sub-system',
+		title: answer ? 'Close every sub-system holding a match' : 'Close every sub-system',
 	}, 'Collapse');
-	none.addEventListener('click', () => { state.open = new Set(); redraw(); });
+	none.addEventListener('click', () => {
+		// The answer as the search gives it, before the star beside this
+		// narrows it to the endpoints: shut with more than it shows, a fold
+		// stays shut when the star is turned off.
+		if (answer) state.searchShut = answerShut(ed.blockTree(project, filter, { group: state.group, groups: true }), state.group);
+		else state.open = new Set();
+		redraw();
+	});
 	bar.append(all, none);
 	if (picking) bar.append(endpointsToggle(state, redraw));
 	return bar;
@@ -1298,7 +1421,7 @@ function endpointsToggle(state, redraw) {
  * ARIA tree pattern, and with a few hundred rows in front of you it beats the
  * mouse comfortably.
  */
-function wireKeys(tree, rows, state, draw, hooks) {
+function wireKeys(tree, rows, draw, hooks) {
 	const move = (from, to, extend = false) => {
 		if (!rows[to]) return;
 		rows[from].el.tabIndex = -1;
@@ -1354,8 +1477,9 @@ function wireKeys(tree, rows, state, draw, hooks) {
 				break;
 			case '*': {
 				// The tree-pattern shortcut: open every sibling at this level,
-				// as one redraw rather than one per row.
-				for (const s of rows) if (s.depth === r.depth && s.expandable) state.open.add(s.key);
+				// as one redraw rather than one per row -- each by its own
+				// row's hand, so in a search's answer it is the answer's folds.
+				for (const s of rows) if (s.depth === r.depth && s.expandable) s.onOpen(true, false);
 				draw();
 				break;
 			}

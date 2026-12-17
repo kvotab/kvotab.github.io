@@ -1747,7 +1747,13 @@ it becomes a pattern over the *whole* name, so `*_out` finds names ending that
 way and nothing else. Everything else is a literal — `S.il` matches a name
 with a dot in it, not `Soil`. The chips under the box limit the search to
 particular kinds of block, and several add up; a kind the model has none of is
-greyed out. **Clear** or Escape resets both. The filter is a way of looking at
+greyed out. **Clear** or Escape resets both. What the search opens can be
+closed again — by a row's arrow, the arrow keys or **Collapse**, with
+**Expand all** to open everything — so the sub-systems already looked through
+are out of the way. A fold closed during a search stays closed while the search
+is narrowed, and opens again if the search finds something in it that was not
+there when it was closed. These folds are the search's own: clearing it brings
+the tree back folded as it was. The filter is a way of looking at
 the model rather than part of it, so it is not saved with the project — and
 neither is which sub-systems are open. A search that matches thousands of
 blocks draws the first 600 and says how many more there are, because on a model

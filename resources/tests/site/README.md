@@ -1703,6 +1703,29 @@ them, and no restyle in either drag touches half the page (the largest, from a
 trace). Against the code with those on `#app` and `#sidebar` and the cursor a
 class on the body, the five checks of the splitters fail.
 
+## test-chrome-kompartment-tree-search.py
+
+Kompartment's block tree folding a search's answer, with folds of its own.
+
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-tree-search.py    # expect 17/17
+
+A search opens every sub-system and group that holds a match, and the answer's
+folds are kept apart from the tree's (`searchShut` beside `open` in
+`kompartment/src/ui/tree.js`). On a model of four sub-systems, one inside
+another, a group and a block at the top, made in the test, with real clicks and
+keys: a search for `Kd` opens everything holding a match; a sub-system's arrow
+and a group's shut them in the answer, and their rows say so; narrowed to `Kd_`
+and widened back, both stay shut; Collapse shuts the answer down to its top row
+and Expand all opens it, each saying so in its title; left and right on a row
+shut and open it, each key the page's to take; a block clicked on the diagram
+behind a fold shut in the answer opens it and is selected; Clear brings back
+the tree folded as it was before the search, with what the clicks opened in
+it; with no search, a click on a shut sub-system's name opens its row as well
+as showing it on the diagram; and the page raised nothing and the browser
+opened no page of its own. Against the code before the answer had folds of its
+own, 10 of the 17 fail, the last of them because a click on a shut
+sub-system's row only showed it on the diagram.
+
 ## test-chrome-kompartment-switched-off.py
 
 Kompartment's per-index values for an index that is switched off.

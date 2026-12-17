@@ -10259,6 +10259,21 @@ diagram's moves, resizes, bends, nudges, alignments and auto-layout): no row
 shows a position, so the tree is not drawn again and stays the one a
 selection is marked on.
 
+A search's answer has folds of its own. While anything filters, the tree opens
+every sub-system, group and kind heading that holds a match, but for those shut
+in the answer (`view.searchShut`, which maps a fold's key to the names of the
+matches it held when it was shut): the arrows, the arrow keys, `*`, Expand all
+and Collapse fold the answer there and leave the tree's own folds (`open`) as
+they were, which is what clearing the search brings back, and a search after a
+clear starts with every fold open. A fold stays shut while everything it holds
+is among what it held -- a search narrowed, or widened back -- and opens,
+forgetting it was shut, as soon as it holds a match it did not, so a fold shut
+over one answer never hides what another finds (`expanded` in `renderBlockTree`).
+A selection made elsewhere opens the folds down to it in both, in the answer
+only where the answer holds it. A click on a sub-system's row opens it in both
+as well, and draws the tree before the diagram goes there, since that walk
+only moves the row's mark.
+
 A press on the empty canvas -- how every pan starts -- changes nothing but the
 camera: the selection waits for the release (`_onUp`), and is cleared only
 when the press went no further than `PAN_SLACK` (4 pixels, the transfer

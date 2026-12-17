@@ -103,6 +103,11 @@ export function panelTopic(key, ctx = {}) {
 					'**All kinds** opens the kind filter: a chip per kind of block, as many as you like. None '
 					+ 'ticked means every kind. While anything filters, the line says how many of the blocks '
 					+ 'are shown, and **Clear** puts it all back.',
+					'While anything filters, everything holding a match is open, and the arrows fold the answer '
+					+ `as they fold the tree${ctx.systems ? ', as do **Expand all** and **Collapse**' : ''}. A fold `
+					+ 'closed in it stays closed while the search is narrowed, and opens again once the search '
+					+ 'finds something in it that was not there when it was closed. **Clear** brings back the tree '
+					+ 'folded as it was.',
 				],
 			}, {
 				heading: 'Adding and arranging',

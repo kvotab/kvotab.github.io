@@ -521,7 +521,7 @@ test('beside the Chart and the Table, the tree is the chart’s picker, and the 
 	assert(/if \(spec\.tick\) node\.append\(twisty, tickBox\(spec\.tick\)\);/.test(tree), 'no box on the rows');
 	assert(/if \(open\) addIndexRows\(b, depth \+ 1, key, all, 0, \[\], all\.items\);/.test(tree), 'a block does not open into its indices');
 	assert(/case ' ':\n\t\t\t\t\/\/ Beside a chart, Space ticks the row's box/.test(tree), 'Space does not tick');
-	assert(/if \(pick\) \{ toggle\(state, node\.path, !open\); draw\(\); return; \}/.test(tree),
+	assert(/if \(pick\) \{ fold\(node\.path, !open, inside\); return; \}/.test(tree),
 		'a sub-system beside the chart takes the page to the diagram');
 	// The platform key adds a block to the chart as it adds it to the
 	// selection, the way the Data Browser compares datasets.
@@ -835,6 +835,209 @@ test('a long list of endpoints is drawn to its first 200 and says how many more,
 	const tree = src('../src/ui/tree.js');
 	assert(/const index = \(pick\.endpoints\?\.length \?\? 0\) > 1 \? ed\.blockIndex\(project\) : null;\s+for \(const name of pick\.endpoints \?\? \[\]\) \{\s+const found = ed\.findBlock\(project, name, index\);/.test(tree),
 		'the endpoints are each found by a search of every block');
+});
+
+test('a search’s answer folds like the tree, keeps its folds while it narrows, and leaves the tree’s own as they were', () => {
+	// Four sub-systems, one inside another, a group, an empty one, and a
+	// match at the top: `Kd` is in all of them but Empty.
+	const model = {
+		name: 'Folds',
+		systems: ['NearField', 'NearField.Waste', 'Geosphere', 'Biosphere', 'Empty'],
+		groups: [{ name: 'Wells', system: 'Biosphere' }],
+		parameters: [
+			{ name: 'Kd', system: 'NearField.Waste', value: 1 },
+			{ name: 'Kd_buffer', system: 'NearField', value: 1 },
+			{ name: 'Kd_rock', system: 'Geosphere', value: 1 },
+			{ name: 'Kd_soil', system: 'Biosphere', value: 1, group: 'Wells' },
+			{ name: 'porosity', system: 'Biosphere', value: 0.3 },
+			{ name: 'Kd_top', value: 1 },
+		],
+		compartments: [
+			{ name: 'Water', system: 'NearField.Waste', initial: '0' },
+			{ name: 'Rock', system: 'Geosphere', initial: '0' },
+			{ name: 'Soil', system: 'Biosphere', initial: '0' },
+		],
+	};
+	const previous = globalThis.document;
+	globalThis.document = stubDocument();
+	try {
+		const host = document.createElement('div');
+		const view = { open: new Set(['']), group: false };
+		let filter = null;
+		let selection = null;
+		const went = [];
+		let hooks = { onOpenSystem: (path) => went.push([path, keys()]) };
+		const draw = () => renderBlockTree(host, model, selection, hooks, filter, view);
+		const rows = () => host.querySelector('.tree')?.children ?? [];
+		const keys = () => rows().map((n) => n.dataset?.key);
+		const rowOf = (key) => rows().find((n) => n.dataset?.key === key);
+		const arrow = (key) => rowOf(key).children.find((c) => c.classList?.contains('twisty')).fire('click');
+		const button = (label) => treeTools(model, view, draw, filter, !!hooks.pick).children
+			.find((b) => b.textContent === label).fire('click');
+		const press = (key, on) => {
+			document.activeElement = rowOf(on);
+			host.querySelector('.tree').fire('keydown', { key });
+			document.activeElement = null;
+		};
+		const answer = ['', 'Biosphere', 'group:Biosphere.Wells', 'b:Biosphere.Kd_soil', 'Geosphere', 'b:Geosphere.Kd_rock',
+			'NearField', 'NearField.Waste', 'b:NearField.Waste.Kd', 'b:NearField.Kd_buffer', 'b:Kd_top'];
+		const narrowed = ['', 'Biosphere', 'group:Biosphere.Wells', 'Geosphere', 'b:Geosphere.Kd_rock', 'NearField', 'b:Kd_top'];
+		const tree = ['', 'Biosphere', 'Empty', 'Geosphere', 'b:Geosphere.Kd_rock', 'b:Geosphere.Rock', 'NearField', 'b:Kd_top'];
+
+		// The tree, with one sub-system opened by hand.
+		draw();
+		arrow('Geosphere');
+		assert(json(keys()) === json(tree), json(keys()));
+
+		// A search opens everything that holds a match.
+		filter = { query: 'Kd' };
+		draw();
+		assert(json(keys()) === json(answer), json(keys()));
+
+		// Its arrows close what they are on, a sub-system and a group alike,
+		// and the rows say so.
+		arrow('NearField');
+		arrow('group:Biosphere.Wells');
+		assert(json(keys()) === json(['', 'Biosphere', 'group:Biosphere.Wells', 'Geosphere', 'b:Geosphere.Kd_rock', 'NearField',
+			'b:Kd_top']), json(keys()));
+		assert(rowOf('NearField').getAttribute('aria-expanded') === 'false'
+			&& rowOf('group:Biosphere.Wells').getAttribute('aria-expanded') === 'false'
+			&& rowOf('Geosphere').getAttribute('aria-expanded') === 'true', 'the rows do not say which are shut');
+		// The tree's own folds are not the answer's.
+		assert(json([...view.open]) === json(['', 'Geosphere']), json([...view.open]));
+
+		// Narrowed, the search finds nothing in either that was not there when
+		// it was shut, and both stay shut -- and widened back, too.
+		filter = { query: 'Kd_' };
+		draw();
+		assert(json(keys()) === json(narrowed), json(keys()));
+		filter = { query: 'Kd' };
+		draw();
+		assert(json(keys()) === json(['', 'Biosphere', 'group:Biosphere.Wells', 'Geosphere', 'b:Geosphere.Kd_rock', 'NearField',
+			'b:Kd_top']), json(keys()));
+		// The kinds narrow it as the box does.
+		filter = { query: 'Kd', kinds: new Set(['parameter']) };
+		draw();
+		assert(rowOf('NearField').getAttribute('aria-expanded') === 'false', 'a kind chip opened what was shut');
+
+		// A search that finds something new in a fold opens it, and the fold
+		// forgets it was shut; one that finds nothing there leaves it shut.
+		filter = { query: 'Water' };
+		draw();
+		assert(json(keys()) === json(['', 'NearField', 'NearField.Waste', 'b:NearField.Waste.Water']), json(keys()));
+		filter = { query: 'Kd' };
+		draw();
+		assert(json(keys()) === json(['', 'Biosphere', 'group:Biosphere.Wells', 'Geosphere', 'b:Geosphere.Kd_rock', 'NearField',
+			'NearField.Waste', 'b:NearField.Waste.Kd', 'b:NearField.Kd_buffer', 'b:Kd_top']), json(keys()));
+
+		// Collapse shuts every fold of the answer, the top level's too, as it
+		// does the tree; opened, each is shut below it. Expand all opens them.
+		button('Collapse');
+		assert(json(keys()) === json(['']), json(keys()));
+		arrow('');
+		assert(json(keys()) === json(['', 'Biosphere', 'Geosphere', 'NearField', 'b:Kd_top']), json(keys()));
+		arrow('NearField');
+		assert(json(keys()) === json(['', 'Biosphere', 'Geosphere', 'NearField', 'NearField.Waste', 'b:NearField.Kd_buffer',
+			'b:Kd_top']), json(keys()));
+		button('Expand all');
+		assert(json(keys()) === json(answer), json(keys()));
+		assert(json([...view.open]) === json(['', 'Geosphere']), `Collapse or Expand all folded the tree: ${json([...view.open])}`);
+
+		// The keys fold it too: left shuts, right opens, * opens every
+		// sibling.
+		press('ArrowLeft', 'NearField');
+		press('ArrowLeft', 'Geosphere');
+		assert(json(keys()) === json(['', 'Biosphere', 'group:Biosphere.Wells', 'b:Biosphere.Kd_soil', 'Geosphere', 'NearField',
+			'b:Kd_top']), json(keys()));
+		press('ArrowRight', 'Geosphere');
+		assert(keys().includes('b:Geosphere.Kd_rock') && !keys().includes('NearField.Waste'), json(keys()));
+		press('*', 'Geosphere');
+		assert(json(keys()) === json(answer), json(keys()));
+
+		// A block selected elsewhere opens the folds down to it, where the
+		// answer holds it; one the search does not find opens nothing.
+		arrow('NearField');
+		selection = { kind: 'compartment', name: 'NearField.Waste.Water' };
+		draw();
+		assert(!keys().includes('NearField.Waste'), 'a block the search does not find opened a fold');
+		selection = { kind: 'parameter', name: 'NearField.Waste.Kd' };
+		draw();
+		assert(keys().includes('b:NearField.Waste.Kd') && rowOf('b:NearField.Waste.Kd').classList.contains('is-selected'),
+			json(keys()));
+		selection = null;
+
+		// A click on a shut sub-system opens it there and in the tree, drawn
+		// before the diagram is sent to it.
+		arrow('NearField');
+		went.length = 0;
+		rowOf('NearField').fire('click');
+		assert(json(went) === json([['NearField', answer]]), json(went));
+
+		// Cleared, the tree is back as it was left -- with what the selection
+		// and the click opened in it -- and a new search opens everything.
+		filter = null;
+		draw();
+		assert(json(keys()) === json(['', 'Biosphere', 'Empty', 'Geosphere', 'b:Geosphere.Kd_rock', 'b:Geosphere.Rock', 'NearField',
+			'NearField.Waste', 'b:NearField.Waste.Kd', 'b:NearField.Waste.Water', 'b:NearField.Kd_buffer', 'b:Kd_top']), json(keys()));
+		assert(view.searchShut == null, 'the answer’s folds outlive the search');
+		arrow('NearField');
+		filter = { query: 'Kd' };
+		arrow('');
+		arrow('');
+		draw();
+		assert(json(keys()) === json(answer), json(keys()));
+
+		// A click on a shut sub-system with no search opens it before the
+		// diagram goes there: the walk only moves the row's mark.
+		filter = null;
+		draw();
+		went.length = 0;
+		rowOf('NearField').fire('click');
+		assert(went.length === 1 && went[0][1].includes('NearField.Waste'), json(went));
+
+		// Grouped by type, a kind heading folds in the answer as a sub-system
+		// does, and Collapse shuts the headings with the rest.
+		view.group = true;
+		filter = { query: 'Kd' };
+		draw();
+		assert(keys().includes(' :: parameters') && keys().includes('b:Kd_top'), json(keys()));
+		rowOf(' :: parameters').fire('click');
+		assert(keys().includes(' :: parameters') && !keys().includes('b:Kd_top'), json(keys()));
+		// Narrowed to the one block under it, it stays shut -- with no
+		// sub-system left in the answer there is no row for the top level.
+		filter = { query: 'Kd_t' };
+		draw();
+		assert(json(keys()) === json([' :: parameters']), json(keys()));
+		filter = { query: 'Kd' };
+		button('Expand all');
+		assert(keys().includes('b:Kd_top') && keys().includes('NearField.Waste :: parameters'), json(keys()));
+		button('Collapse');
+		arrow('');
+		assert(json(keys()) === json(['', 'Biosphere', 'Geosphere', 'NearField', ' :: parameters']), json(keys()));
+		arrow('NearField');
+		assert(json(keys()) === json(['', 'Biosphere', 'Geosphere', 'NearField', 'NearField.Waste', 'NearField :: parameters',
+			' :: parameters']), json(keys()));
+		view.group = false;
+
+		// Beside a chart a click on a sub-system folds it where it is, in the
+		// answer as in the tree.
+		hooks = {
+			pick: {
+				endpoints: [], starred: new Set(), isEndpoint: () => false, canStar: () => false, star: () => {},
+				seriesOf: () => null, chartedBlocks: new Set(),
+			},
+		};
+		filter = { query: 'Kd' };
+		button('Expand all');
+		assert(json(keys()) === json(answer), json(keys()));
+		rowOf('Geosphere').fire('click');
+		assert(!keys().includes('b:Geosphere.Kd_rock'), json(keys()));
+		rowOf('Geosphere').fire('click');
+		assert(keys().includes('b:Geosphere.Kd_rock'), json(keys()));
+	} finally {
+		if (previous === undefined) delete globalThis.document;
+		else globalThis.document = previous;
+	}
 });
 
 // --- one chart, prefixes, and the tree beside a run that changes ----------------
