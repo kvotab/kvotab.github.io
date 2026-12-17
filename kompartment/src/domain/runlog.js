@@ -97,7 +97,9 @@ export function runLogLines({ project, payload, replayed = null, build = '', at 
 		const j = payload?.jacobian;
 		if (j) {
 			out.push(j.available
-				? `  df/dy: analytic, ${j.sparse ? 'sparse' : 'dense'}${j.colours ? `, ${j.colours} colours` : ''}${j.constant ? ', constant' : ''}`
+				? `  df/dy: analytic, ${j.sparse ? 'sparse' : 'dense'}${j.colours ? `, ${j.colours} colours` : ''}`
+				+ `${j.rowsApart ? ` (its ${j.rowsApart.rows} busiest rows by ${j.rowsApart.passes} passes of their own, the rest by ${j.rowsApart.rest})` : ''}`
+				+ `${j.constant ? ', constant' : ''}`
 				: `  df/dy: differenced${j.reason ? ` — ${j.reason}` : ''}`);
 		}
 	}

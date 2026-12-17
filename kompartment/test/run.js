@@ -28895,6 +28895,121 @@ test('a path’s share of a Jacobian made a colour at a time is what whole passe
 	compare(two, 'a travel time that follows a compartment');
 });
 
+test('the busiest rows of a Jacobian, made by passes of their own, are the matrix of a pass per colour, to the bit, and the run is the same run', () => {
+	// `rowsApart` in ../src/sim/jacobian.js: rows that gather from many states
+	// are coloured by their own pattern and made by a tangent of them alone,
+	// the rest coloured without them and made by the whole one. Every entry is
+	// to have the bits a pass of the whole function per colour gives it -- the
+	// sign of a zero too -- and a run its times, states, steps and matrices.
+	// Built with `rowsApart: false`, every colour is a pass of the whole
+	// function, which is what the rows apart are held to here.
+	const gathered = ({ chains = 16, length = 5, solver = 'ndf', end = 30, audit = false, moving = false } = {}) => {
+		const compartments = [];
+		const transfers = [];
+		for (let i = 0; i < chains; i++) {
+			for (let k = 0; k < length; k++) {
+				compartments.push({ name: `C${i}_${k}`, initial: k === 0 ? String(1 + i / 10) : '0', index_lists: ['Radionuclides'] });
+				// Rates that follow the clock, so that a matrix taken at one
+				// instant leaves the clock-only slots at another.
+				if (k > 0) {
+					transfers.push({ name: `T${i}_${k}`, from: `C${i}_${k - 1}`, to: `C${i}_${k}`,
+						rate: `0.2 * (1 + 0.5 * sin(time() / ${3 + (i % 5)}))`, multiply_by_donor: true });
+				}
+			}
+			// Every chain ends in the store and in the path's first cell: the
+			// two rows, per nuclide, that read every chain.
+			transfers.push({ name: `S${i}`, from: `C${i}_${length - 1}`, to: 'Store', rate: String(0.04 + i / 1000), multiply_by_donor: true });
+			transfers.push({ name: `F${i}`, from: `C${i}_${length - 1}`, to: 'Path', rate: '0.03 * (1 + 0.2 * cos(time() / 5))', multiply_by_donor: true });
+		}
+		compartments.push({ name: 'Store', initial: '0', index_lists: ['Radionuclides'] }, { name: 'Bio', initial: '0', index_lists: ['Radionuclides'] });
+		// Two ways out of the store and its decay: three terms summed into each
+		// of its own entries, whose sum depends on their order in the last bits.
+		transfers.push(
+			{ name: 'Out', from: 'Store', to: 'Bio', rate: '0.1', multiply_by_donor: true },
+			{ name: 'Lost', from: 'Store', rate: '0.2', multiply_by_donor: true },
+		);
+		return {
+			name: 'gathered',
+			simulation: { start_time: 0, end_time: end, output_points: 12, spacing: 'linear', solver, rtol: 1e-8, abstol: 1e-14,
+				time_unit: 'year', ...(audit ? { mass_balance: true } : {}) },
+			nuclides: ['U-238', 'U-234', 'Th-230'],
+			compartments,
+			transfers,
+			farfields: [{
+				name: 'Path', index_lists: ['Radionuclides'], to: 'Bio', tw: moving ? '1 + Store[U-238]' : '4', f: '1', kd_f: '0.2', kd_m: '0.3',
+				de_m: '0.1', eps_m: '1', rho_m: '2', pe: '4', pen_dep: '3', pen_dep_0: '0.5', n_f: 6, n_m: 3, o_b: 1, n_b: 1,
+			}],
+		};
+	};
+	const same = (a, b) => a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
+	const compare = (raw, label, { apart = true } = {}) => {
+		const made = buildSystem(new Project(structuredClone(raw)));
+		const whole = buildSystem(new Project(structuredClone(raw)), { rowsApart: false });
+		const J = made.jacobian;
+		const W = whole.jacobian;
+		assert(J.available && W.available, `${label}: ${J.reason ?? W.reason}`);
+		assert(J.colours === W.colours && same(J.pattern.rowIdx, W.pattern.rowIdx), `${label}: not the same pattern`);
+		// Chosen at the first matrix a run asks for, and not by the build: a
+		// build that only plans a split never pays for it.
+		assert(J.rowsApart === null && J.rowsSource === null && made.source.jacobianRows === null,
+			`${label}: chosen before any matrix was asked for`);
+		const n = made.layout.nstate;
+		const y0 = made.initialState();
+		const points = [
+			[0, y0],
+			[7.3, Float64Array.from(y0, (v, i) => v + 0.5 + 0.3 * Math.sin(i * 1.3))],
+			[23.1, Float64Array.from(y0, (v, i) => (i % 3 ? v * 2 + 1e-3 * ((i % 7) + 1) : -0))],
+		];
+		for (const [t, y] of points) {
+			const a = Float64Array.from(J.evaluate(t, y));
+			const b = W.evaluate(t, y);
+			let off = -1;
+			for (let k = 0; k < a.length && off < 0; k++) if (!Object.is(a[k], b[k])) off = k;
+			assert(off < 0, `${label}: at t = ${t} entry ${off} (row ${J.pattern.rowIdx[off]}) is ${a[off]} with the rows apart, ${b[off]} made whole`);
+		}
+		assert(W.rowsApart === null && W.rowsSource === null && whole.source.jacobianRows === null,
+			`${label}: rows made apart where it was asked not to`);
+		assert(!!J.rowsApart === apart, `${label}: rows apart ${JSON.stringify(J.rowsApart)}, expected ${apart ? 'some' : 'none'}`);
+		if (apart) {
+			assert(J.rowsApart.rest + 2 < J.colours && made.source.jacobianRows === J.rowsSource
+				&& J.rowsSource.length < J.source.length / 2, `${label}: ${JSON.stringify(J.rowsApart)} of ${J.colours} colours`);
+		}
+		// The matrix works the clock-only slots out at its own instant, and says
+		// so to the derivative's cache, the rows' passes too.
+		const before = Float64Array.from(made.dydt(20.5, y0, new Float64Array(n)));
+		J.evaluate(3.25, y0);
+		assert(same(made.dydt(20.5, y0, new Float64Array(n)), before), `${label}: the derivative after a matrix at another instant`);
+		// The same run, matrix for matrix.
+		const counted = (s) => {
+			const c = { n: 0 };
+			const evaluate = s.jacobian.evaluate;
+			s.jacobian.evaluate = (t, y) => { c.n++; return evaluate(t, y); };
+			return c;
+		};
+		const ca = counted(made);
+		const cw = counted(whole);
+		const ra = run(new Project(structuredClone(raw)), { system: made });
+		const rw = run(new Project(structuredClone(raw)), { system: whole });
+		assert(same(ra.t, rw.t) && ra.y.length === rw.y.length && ra.y.every((row, i) => same(row, rw.y[i])),
+			`${label}: the run differs with the rows apart`);
+		assert(ra.stats.nsteps === rw.stats.nsteps && ca.n === cw.n && ca.n > 0,
+			`${label}: ${ra.stats.nsteps} steps and ${ca.n} matrices, against ${rw.stats.nsteps} and ${cw.n}`);
+		return { rows: J.rowsApart, matrices: ca.n };
+	};
+	const first = compare(gathered(), 'chains gathered into a store and a path');
+	assert(first.rows.rows === 6, JSON.stringify(first));
+	// A Rosenbrock method forms a matrix at every step, each at a new instant.
+	const every = compare(gathered({ solver: 'ros23', end: 6 }), 'the same under ros23');
+	assert(every.matrices > 100, JSON.stringify(every));
+	compare(gathered({ moving: true }), 'a path whose travel time follows the store');
+	compare(gathered({ audit: true }), 'with the audit, its rows at their diagonal');
+	// The audit's rows whole: every flux writes one, so a function of the
+	// busiest rows alone would be the whole function, and it is not made.
+	compare(gathered({ audit: true, solver: 'ros23', end: 1 }), 'with the audit’s rows whole', { apart: false });
+	// And a model whose rows are all short is made a pass per colour as before.
+	compare(gathered({ chains: 3 }), 'three chains', { apart: false });
+});
+
 test('a path takes each entry for all its nuclides at once, and every sum is what one nuclide at a time made, to the bit', async () => {
 	const farf = await import('../src/domain/farfield.js');
 	// `apply` in ../src/sim/farfield.js takes each entry of the transport for all

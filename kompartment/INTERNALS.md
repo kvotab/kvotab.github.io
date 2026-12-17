@@ -8971,6 +8971,65 @@ alternated), the chain's 16.4 where it took 17.9, the parts of one nuclide
 assessment took 22.4 to 22.9 s where it took 23.4 to 23.7 (three rounds,
 alternated), its chain's solve 17.7 to 18.0 against 18.9 to 19.1 s.
 
+**The busiest rows by passes of their own.** A colouring needs at least as
+many colours as its busiest row has entries, and a few rows that gather from
+many states set that number for the whole matrix: on an assessment's uranium
+chain, 90 of its 56,475 rows -- inventories summed over many compartments, and
+the first cells of far-field paths that many routes deliver into -- hold 1.8 %
+of its entries and made 65 colours of a matrix whose other rows colour in 18.
+`rowsApart` (`src/sim/jacobian.js`) marks the rows with more entries than a
+third of the colours, colours the rest without them and the marked rows by
+their own pattern, and runs a second tangent function for the marked rows'
+passes, which works out only the terms that write one of them. `rowsOnly` in
+`jvpSourceFor` makes it from the whole function's own lines: those terms, in
+their order, and the algebraic blocks they read -- by their lines, and by what
+the builder says each block reads (`withWhatTheyRead`: a path reads its
+settings inside itself, on no line) -- or every block the whole function keeps,
+where that cannot be told. Generated afresh, as a prototype did, it cost 70 ms
+a build, nearly all of it emitting every algebraic block again; made from the
+lines it takes 11 to 14 on the whole model. It zeroes only the rows its terms
+write. Each entry is still made once, by a pass that seeds its column and no
+other column its row reads, from the same terms in the same order, so it keeps
+its bits, the sign of a zero too. It is done where the rest's passes of the
+whole function and the rows' passes of theirs, each weighed by the lines it
+runs, come to at most half of the whole function's passes over every colour,
+and never for a matrix made once for the run; `buildSystem(project,
+{ rowsApart: false })` makes every colour a pass of the whole function. It is
+chosen at the first matrix a run asks for (`choose`), not by the build, whose
+probe (`refuseNonFinite`) still makes a pass per colour: a build that only
+plans a split, as the page's coordinator's whole build does, colours nothing
+more and files no path again -- on the whole model the two colourings took
+110 ms, the paths' filings and the lists of entries 75 to 130 more. Once
+chosen, the paths file their entries by the colours in use and let the whole
+colouring's go (`unseed`). The prototype found what this has to keep: the
+rows' passes are part of `evaluate`, which builder.js marks as writing the
+clock (`writesClock`). A second evaluation left unmarked made every matrix
+right and the run wrong: the derivative's cache went on using clock-only slots
+the matrix had filled at its own instant, and the chain took 1,774 steps where
+it takes 1,698. `test/run.js` makes the matrices both ways on chains gathered
+into a store and a path -- under ros23 too, with a path whose travel time
+follows the store, and with the audit's rows at their diagonal -- and holds
+them and the runs to the bit, the derivative after a matrix at another instant
+to the same, and the choice to the first matrix; the audit's rows whole and a
+model of short rows are left as they were. It catches nine deliberate faults:
+the clock unmarked, a transfer or the decay left out of the rows' function, the
+rows not zeroed, read back from the other passes, their terms reversed, their
+blocks left out, seeded by the other colours, and the choice made by the build.
+The Code tab shows the rows' function after the whole one, and the footer's
+tooltip and the run log say how the matrix was made. Measured on the
+assessment's 32 parts in Node, the code before and after alternated part by
+part in one process: every part gives the same state at every time, in the
+same steps from the same matrices, with its busiest rows made apart in all 32.
+Other programs were busy on six cores, so the times are rough: the parts'
+matrices took 6.8 s where they took 13.7, the chain's 8.8 ms each where they
+took 19.5, and the parts' solves 87.7 s where they took 98.8, their builds
+and the whole model's build what they were. In Chrome, split on its six
+workers by the page's own code, the assessment took 23.3 to 24.0 s where it
+took 25.2 to 26.2 (three rounds, alternated, other programs on two to three
+cores), its parts' solves 90.9 to 91.7 s against 99.7 to 103.0 and its
+chain's 17.7 to 19.2 against 19.4 to 20.5, with the same results to the bit
+and the same memory.
+
 ## The kept-pivot LU a block at a time
 
 Many models are groups of states that feed one another one way only. A

@@ -1382,6 +1382,9 @@ export class Results {
 			// generated whole ('exact') or left at the diagonal, which is
 			// all a Newton iteration needs of them ('diagonal').
 			...(j.budgetRows ? { budgetRows: j.budgetRows } : {}),
+			// Where its busiest rows were made by passes of their own: how
+			// many rows, their passes, and the whole function's for the rest.
+			...(j.rowsApart ? { rowsApart: j.rowsApart } : {}),
 		};
 	}
 

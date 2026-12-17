@@ -426,7 +426,10 @@ function generate(b) {
 	// whether a quantity depends on the state at all, and that is what `SX`
 	// says.
 	b.SX = SX;
-	const { source: jvpSource, slots, clockFirst } = jvpSourceFor(b);
+	// Kept until a run's first matrix has chosen how its matrices are made,
+	// which may be from the lines it keeps: see `choose` below.
+	let made = jvpSourceFor(b);
+	const { source: jvpSource, slots, clockFirst } = made;
 	const rawJvp = buildFunction(
 		['y', 'v', 'dout', 'P', 'X', 'dX', 'DEC', 'MAPS', 'TAB', 'MEM', 'FARF'],
 		jvpSource, 'jvp',
@@ -476,29 +479,122 @@ function generate(b) {
 	// ./farfield.js) and is told the colour each pass is on, so that a pass
 	// visits only the entries of the columns it seeds: on an assessment's
 	// uranium chain the paths' tangents were a quarter of its solve, walked
-	// whole by each of its 65 passes.
-	const colourOf = new Int32Array(nstate).fill(-1);
-	groups.forEach((group, g) => { for (const j of group) colourOf[j] = g; });
+	// whole by each of its 65 passes. Where the busiest rows are made apart,
+	// the paths file them by the rest's colours instead, and a path holding
+	// one of those rows by theirs too, since their passes run it as well.
+	const colouring = (gs) => {
+		const colourOf = new Int32Array(nstate).fill(-1);
+		gs.forEach((group, g) => { for (const j of group) colourOf[j] = g; });
+		return colourOf;
+	};
 	const seeding = (FARF ?? []).filter((F) => typeof F?.seedFor === 'function');
+	const colourOf = colouring(groups);
 	for (const F of seeding) F.seedFor(groups, colourOf);
-	const evaluate = (t, y) => {
+	// Each set of passes: its colours, the function its passes run, the
+	// entries a pass reads back (null for every entry of its columns), and the
+	// group no pass is run for, whose entries are zeros: the budgets'.
+	const byColour = [{ gs: groups, fn: rawJvp, take: null, zeros: apart }];
+
+	/**
+	 * The passes a run's matrices are made by, chosen at the first matrix it
+	 * asks for: a pass of the whole function per colour, or the busiest rows
+	 * by passes of their own (`rowsApart`). Not before: a build that only
+	 * plans a split or reads the pattern makes no matrix -- the page's
+	 * coordinator builds a whole assessment to plan its parts -- and colouring
+	 * the whole model twice more and filing its paths by those colours took a
+	 * quarter of a second of that build. Not for a matrix made once for the
+	 * whole run, nor where the builder was asked to make every colour whole
+	 * (`buildSystem`'s `rowsApart`).
+	 *
+	 * The rows' function is not tried on arrays of zeros, as the whole one is
+	 * by `smokeTest`: here that would be in the middle of a run, and a far-field
+	 * path asked for its rates at settings of zero works them out from those,
+	 * and lays out its layers from them where the run has not yet. Nor need it
+	 * be: it is made of fewer of the whole function's own lines, and the whole
+	 * function was entered from depth here and called at the run's starting
+	 * state. Should it fail to be made all the same, every colour is a pass of
+	 * the whole function, which makes the same matrix.
+	 */
+	let plan = null;
+	let sets = null;
+	const choose = () => {
+		sets = byColour;
+		try {
+			const found = constant || b.rowsApart === false ? null : rowsApart(pattern, groups, b, made);
+			if (found) {
+				const rawRows = buildFunction(
+					['y', 'v', 'dout', 'P', 'X', 'dX', 'DEC', 'MAPS', 'TAB', 'MEM', 'FARF'],
+					found.source, 'jvpRows',
+				);
+				const { dense, rest, own } = found;
+				const entries = (gs, marked) => {
+					const start = new Int32Array(gs.length + 1);
+					const at = [];
+					gs.forEach((group, g) => {
+						for (const j of group) {
+							for (let k = colPtr[j]; k < colPtr[j + 1]; k++) if (dense[rowIdx[k]] === marked) at.push(k);
+						}
+						start[g + 1] = at.length;
+					});
+					return { start, at: Int32Array.from(at) };
+				};
+				const restOf = colouring(rest);
+				const ownOf = colouring(own);
+				for (const F of seeding) F.seedFor(rest, restOf);
+				for (const p of b.farfLayout ?? []) {
+					const F = FARF?.[p.farfIndex];
+					if (typeof F?.seedFor !== 'function') continue;
+					let holds = false;
+					for (let r = p.base; r < p.base + p.width && !holds; r++) holds = dense[r] === 1;
+					if (holds) F.seedFor(own, ownOf);
+				}
+				// The whole colouring's filing is not asked for again.
+				for (const F of seeding) F.unseed?.(groups);
+				sets = [
+					{ gs: rest, fn: rawJvp, take: entries(rest, 0), zeros: b.budget && !b.fullBudget ? rest[rest.length - 1] : null },
+					{ gs: own, fn: rawRows, take: entries(own, 1), zeros: null },
+				];
+				plan = found;
+			}
+		} catch {
+			// A pass per colour, as `sets` already says: the same matrix.
+		}
+		// The generator's lines are not asked for again either.
+		made = null;
+		return sets;
+	};
+	const make = (t, y, passes) => {
 		ctx.t = t;
 		if (clock) clock(t, y);
 		try {
-			for (let g = 0; g < groups.length; g++) {
-				const group = groups[g];
-				if (group === apart) {
-					for (const j of group) {
-						for (let k = colPtr[j]; k < colPtr[j + 1]; k++) values[k] = 0;
+			for (const { gs, fn, take, zeros } of passes) {
+				for (let g = 0; g < gs.length; g++) {
+					const group = gs[g];
+					if (group === zeros) {
+						if (take) {
+							for (let q = take.start[g]; q < take.start[g + 1]; q++) values[take.at[q]] = 0;
+						} else {
+							for (const j of group) {
+								for (let k = colPtr[j]; k < colPtr[j + 1]; k++) values[k] = 0;
+							}
+						}
+						continue;
 					}
-					continue;
-				}
-				for (const j of group) seed[j] = 1;
-				for (const F of seeding) { F.seedGroups = groups; F.seedGroup = g; }
-				rawJvp(FUNCTIONS, ctx, y, seed, dout, P, X, dX, DEC, MAPS, TAB, MEM, FARF);
-				for (const j of group) {
-					seed[j] = 0;
-					for (let k = colPtr[j]; k < colPtr[j + 1]; k++) values[k] = dout[rowIdx[k]];
+					for (const j of group) seed[j] = 1;
+					for (const F of seeding) { F.seedGroups = gs; F.seedGroup = g; }
+					fn(FUNCTIONS, ctx, y, seed, dout, P, X, dX, DEC, MAPS, TAB, MEM, FARF);
+					if (take) {
+						for (const j of group) seed[j] = 0;
+						for (let q = take.start[g]; q < take.start[g + 1]; q++) {
+							const k = take.at[q];
+							values[k] = dout[rowIdx[k]];
+						}
+					} else {
+						for (const j of group) {
+							seed[j] = 0;
+							for (let k = colPtr[j]; k < colPtr[j + 1]; k++) values[k] = dout[rowIdx[k]];
+						}
+					}
 				}
 			}
 		} finally {
@@ -511,6 +607,7 @@ function generate(b) {
 		}
 		return values;
 	};
+	const evaluate = (t, y) => make(t, y, sets ?? choose());
 
 	const evaluateDense = (t, y, J) => {
 		if (evaluate(t, y) === null) return null;
@@ -525,8 +622,9 @@ function generate(b) {
 
 	// Two things have to be true of this function, and neither is visible in
 	// the source: that it can be entered at all (smokeTest, above) and that
-	// what it returns is finite.
-	refuseNonFinite(evaluate, b);
+	// what it returns is finite. Asked a pass per colour, so as not to choose
+	// how a run's matrices are made: see `choose`.
+	refuseNonFinite((t, y) => make(t, y, byColour), b);
 
 	/**
 	 * `J * v` in one pass, for any direction `v`.
@@ -561,7 +659,18 @@ function generate(b) {
 		nnz: pattern.nnz,
 		colours: groups.length,
 		density: pattern.nnz / (nstate * nstate),
+		// Where the busiest rows are made by passes of their own: how many rows,
+		// their passes, and the passes of the whole function for the rest. Null
+		// until a run's first matrix has chosen (`choose`), and where every
+		// colour is a pass of the whole function. See rowsApart.
+		get rowsApart() {
+			return plan ? { rows: plan.rows, passes: plan.own.length, rest: plan.rest.length } : null;
+		},
 		source: jvpSource,
+		// The busiest rows' own tangent function, once it is made.
+		get rowsSource() {
+			return plan ? plan.source : null;
+		},
 		// How much of it was compiled, once its repeated statements are loops:
 		// see foldBody in ../parser/compile.js.
 		compiled: rawJvp.compiled,
@@ -1094,6 +1203,75 @@ function budgetsApart(groups, b) {
 }
 
 /**
+ * The fewest colours a matrix needs before its busiest rows are worth a look:
+ * below this a handful of rows cannot be holding many passes up.
+ */
+const ROWS_APART_FROM = 12;
+
+/**
+ * The busiest rows of the matrix, made by passes of their own, where that pays.
+ *
+ * A colouring needs at least as many colours as its busiest row has entries,
+ * and a few rows that gather from many states set that number for the whole
+ * matrix. On an assessment's uranium chain, 90 of 56,475 rows -- inventories
+ * summed over many compartments and the first cells of far-field paths, which
+ * many routes deliver into -- hold 1.8 % of its entries and make 65 colours of
+ * a matrix whose other rows colour in 18. So those rows are coloured by their
+ * own pattern, and each of their passes runs a tangent of them alone (`rowsOnly`
+ * in `jvpSourceFor`), which works out nothing but the terms that write them;
+ * the rest of the matrix is coloured without them and made by the whole
+ * tangent function, as all of it was. Each entry is still made once, by a pass
+ * seeding its column and, of the columns its row reads, no other, through the
+ * same terms in the same order, so it has the bits it had.
+ *
+ * The rows are those with more entries than a third of the colours. It is done
+ * where the rest's passes of the whole function and the rows' passes of their
+ * own, each pass weighed by the lines it runs, come to at most half of the
+ * whole function's passes over every colour; the colourings are not paid for
+ * where the rows' function alone is half the whole one's lines.
+ *
+ * @returns {null | {dense: Uint8Array, rows: number, rest: Int32Array[],
+ *   own: Int32Array[], source: string}}  `rest` is budgetsApart's, the
+ *   budgets' own group last where they have one; `own` holds only columns that
+ *   reach a marked row
+ */
+function rowsApart(pattern, groups, b, made) {
+	const { n, colPtr, rowIdx } = pattern;
+	if (groups.length < ROWS_APART_FROM || !made.rowsOnly) return null;
+	const count = new Int32Array(n);
+	for (let k = 0; k < rowIdx.length; k++) count[rowIdx[k]]++;
+	const most = Math.floor(groups.length / 3);
+	const dense = new Uint8Array(n);
+	let rows = 0;
+	for (let i = 0; i < n; i++) {
+		if (count[i] > most) {
+			dense[i] = 1;
+			rows++;
+		}
+	}
+	if (rows === 0) return null;
+	const only = made.rowsOnly(dense);
+	if (!only || only.lines * 2 > made.lines) return null;
+	// The pattern's entries in the marked rows, or in the others.
+	const part = (marked) => {
+		const cp = new Int32Array(n + 1);
+		const ri = [];
+		for (let j = 0; j < n; j++) {
+			for (let k = colPtr[j]; k < colPtr[j + 1]; k++) if (dense[rowIdx[k]] === marked) ri.push(rowIdx[k]);
+			cp[j + 1] = ri.length;
+		}
+		return { n, nnz: ri.length, colPtr: cp, rowIdx: Int32Array.from(ri) };
+	};
+	const occupied = (p, gs) => gs.map((g) => g.filter((j) => p.colPtr[j + 1] > p.colPtr[j])).filter((g) => g.length);
+	const others = part(0);
+	const busy = part(1);
+	const rest = budgetsApart(occupied(others, colourColumns(others)), b);
+	const own = occupied(busy, colourColumns(busy));
+	if ((rest.length * made.lines + own.length * only.lines) * 2 > groups.length * made.lines) return null;
+	return { dense, rows, rest, own, source: only.source };
+}
+
+/**
  * The budget rows a transfer's flux lands in, as the derivative writes them:
  * out of the model from its donor's family, into it at its recipient's, and
  * between two families when it crosses from one to another -- a
@@ -1166,6 +1344,11 @@ function jvpSourceFor(b, opts = {}) {
 	const leftOut = new Set();
 	// [from, to) line ranges of what is left out, cut once the ceilings are judged.
 	const cuts = [];
+	// Where each algebraic block's lines lie, by its place in `algebraic`, and
+	// each term of the assembly's, with the rows of the state it writes: what
+	// `rowsOnly` below makes the tangent of a few rows from.
+	const blockAt = [];
+	const terms = [];
 
 	const lines = [];
 	// One counter for the whole function: a temporary emitted at top level
@@ -1233,7 +1416,8 @@ function jvpSourceFor(b, opts = {}) {
 	// see `tapePrelude` in ../parser/compile.js. Declared once, at the top.
 	lines.push(tapePrelude('\t'));
 	lines.push('// --- algebraic blocks and their tangents ---');
-	for (const a of algebraic) {
+	for (let ai = 0; ai < algebraic.length; ai++) {
+		const a = algebraic[ai];
 		// A block the tangent leaves out is still emitted, and cut from the
 		// source at the end. The ceilings below were set for the tangent as it
 		// was before anything was left out, so they are judged on that: a model
@@ -1501,6 +1685,7 @@ function jvpSourceFor(b, opts = {}) {
 				if (cut === 'passes') skipped++;
 				else leftOut.add(a.name);
 			}
+			blockAt[ai] = { from, to: lines.length, cut: !!cut };
 		}
 	}
 
@@ -1513,12 +1698,26 @@ function jvpSourceFor(b, opts = {}) {
 	const tablesAt = lines.length;
 	lines.push('');
 
+	// Each term's lines, from `from` to here, and the rows it writes as
+	// [first, end) ranges of the state: a block's whole width, since an index
+	// can be a loop's. A term that writes a budget writes into all of them,
+	// as far as `rowsOnly` is concerned.
+	const budgetRows = BF ? [b.budget.base, b.budget.base + b.budget.terms.length * b.budget.nfam] : null;
+	const whole = (entry) => (entry ? [entry.base, entry.base + entry.width] : null);
+	const term = (from, ranges, toBudget = false) => {
+		const rows = ranges.filter(Boolean);
+		if (toBudget && budgetRows) rows.push(budgetRows);
+		terms.push({ from, to: lines.length, rows });
+	};
+
 	let fluxSeq = 0;
 	for (const t of project.transfers) {
 		const alg = algByName.get(t.qname ?? t.name);
 		const src = t.from ? stateByName.get(t.from) : null;
 		const tgt = t.to ? stateByName.get(t.to) : null;
 		const path = t.to && !tgt ? pathByName.get(t.to) : null;
+		const from = lines.length;
+		let toBudget = false;
 		lines.push(`\t// transfer ${inComment(t.name)}`);
 		emitLoop(lines, space, alg.dims, '\t', (vars, offExpr, indent) => {
 			const f = `df${fluxSeq++}`;
@@ -1544,15 +1743,18 @@ function jvpSourceFor(b, opts = {}) {
 				lines.push(`${indent}dout[${inlet}] += ${f};`);
 			}
 			for (const r of BF ? budgetRowsOfTransfer(BF, t, src, tgt, alg.dims, vars) : []) {
+				toBudget = true;
 				lines.push(`${indent}dout[${r.row}] ${r.sign}= ${f};`);
 			}
 		});
+		term(from, [whole(src), whole(tgt), whole(path)], toBudget);
 	}
 
 	for (const s of project.inflows) {
 		const alg = algByName.get(s.qname ?? s.name);
 		const tgt = stateByName.get(s.to);
 		const path = tgt ? null : pathByName.get(s.to);
+		const from = lines.length;
 		lines.push(`\t// source ${inComment(s.name)}`);
 		emitLoop(lines, space, alg.dims, '\t', (vars, offExpr, indent) => {
 			const target = tgt
@@ -1564,12 +1766,14 @@ function jvpSourceFor(b, opts = {}) {
 					+ `+= dX[${alg.base} + ${offExpr}];`);
 			}
 		});
+		term(from, [whole(tgt), whole(path)], !!tgt);
 	}
 
 	// A compartment's explicit dy/dt term, differentiated: its slot's tangent
 	// lands in the compartment's own row.
 	for (const slot of dydtSlots) {
 		const st = stateByName.get(slot.stateName);
+		const from = lines.length;
 		lines.push(`\t// dy/dt term of ${inComment(st.name)}`);
 		emitLoop(lines, space, slot.dims, '\t', (vars, offExpr, indent) => {
 			lines.push(`${indent}dout[${st.base} + ${offExpr}] += dX[${slot.base} + ${offExpr}];`);
@@ -1578,12 +1782,14 @@ function jvpSourceFor(b, opts = {}) {
 					+ `+= dX[${slot.base} + ${offExpr}];`);
 			}
 		});
+		term(from, [whole(st)], true);
 	}
 
 	// Waste packages: `fail = h P` with the hazard's tangent zero (see above),
 	// so d(fail) = h v[P]; the exposed row is fail - release, and the
 	// release's tangent is in dX already.
 	for (const W of wasteLayout) {
+		const from = lines.length;
 		lines.push(`\t// waste packages ${inComment(W.q)}`);
 		for (let off = 0; off < W.width; off++) {
 			const P = W.intact.base + off;
@@ -1594,18 +1800,25 @@ function jvpSourceFor(b, opts = {}) {
 			lines.push(`\t\tdout[${M}] += dfail - dX[${W.releaseSlot.base + off}];`);
 			lines.push('\t}');
 		}
-		if (BF && !releaseCarried(project, stateByName, W)) {
+		const toBudget = !!BF && !releaseCarried(project, stateByName, W);
+		if (toBudget) {
 			emitLoop(lines, space, W.intact.dims, '\t', (vars, offExpr, indent) => {
 				lines.push(`${indent}dout[${BF.budgetAt('out', BF.familyExpr(W.intact.dims, vars))}] `
 					+ `+= dX[${W.releaseSlot.base} + ${offExpr}];`);
 			});
 		}
+		term(from, [
+			[W.intact.base, W.intact.base + W.width], [W.exposed.base, W.exposed.base + W.width],
+		], toBudget);
 	}
 
 	// Disruptive events: the count's rate has no tangent (see above); a move
 	// is `lambda * share * y[A]`, differentiated through the donor and, when
 	// the share follows the state, through the share.
 	for (const D of disruptionLayout) {
+		const from = lines.length;
+		const moved = [];
+		let toBudget = false;
 		lines.push(`\t// disruptive event ${inComment(D.q)}`);
 		D.actions.forEach((a, k) => {
 			if (a.kind !== 'move') return;
@@ -1613,6 +1826,9 @@ function jvpSourceFor(b, opts = {}) {
 			const B = a.to ? stateByName.get(a.to) : null;
 			const share = D.shares[k];
 			const dShare = b.SX?.[share.base]?.size ? `dX[${share.base}]` : null;
+			moved.push([A.base, A.base + A.width]);
+			if (B) moved.push([B.base, B.base + A.width]);
+			if (!B) toBudget = true;
 			for (let off = 0; off < A.width; off++) {
 				lines.push('\t{');
 				lines.push(`\t\tconst dm = X[${D.lambdaSlot.base}] * (X[${share.base}] * v[${A.base + off}]`
@@ -1630,6 +1846,7 @@ function jvpSourceFor(b, opts = {}) {
 				});
 			}
 		});
+		term(from, moved, toBudget);
 	}
 
 	// A path: the matrix applied to the seed, plus the rates' own tangents
@@ -1639,19 +1856,23 @@ function jvpSourceFor(b, opts = {}) {
 	// parameter's, so only the rates' own tangents are left: see
 	// `alongParameter`.
 	for (const p of farfLayout ?? []) {
+		const from = lines.length;
 		lines.push(`\t// far-field path ${inComment(p.name)}`);
 		lines.push(alongState
 			? `\tFARF[${p.farfIndex}].jvp(y, v, dout, X, dX, ${p.decaySlot == null ? 'null' : `DEC[${p.decaySlot}]`});`
 			: `\tFARF[${p.farfIndex}].alongParameter(y, X, dX, dout);`);
+		term(from, [whole(p)]);
 	}
 
 	for (const rec of recorders ?? []) {
 		if (rec.kind !== 'running_mean') continue;
+		const from = lines.length;
 		lines.push(`\t// running mean ${inComment(rec.name)}`);
 		for (let off = 0; off < rec.width; off++) {
 			lines.push(`\tdout[${rec.state.base + off}] += MEM[${rec.mem + off}].recording `
 				+ `? dX[${rec.aux.target.base + off}] : 0;`);
 		}
+		term(from, [[rec.state.base, rec.state.base + rec.width]]);
 	}
 
 	// Decay and ingrowth are exactly linear in y, so their tangent is the same
@@ -1660,6 +1881,7 @@ function jvpSourceFor(b, opts = {}) {
 	// parameter this whole term is zero and is not emitted at all.
 	for (const s of alongState ? (decaying ?? []) : []) {
 		const strideM = space.strides(s.dims)[s.m];
+		const from = lines.length;
 		lines.push(`\t// decay and ingrowth in ${inComment(s.name)}`);
 		emitLoop(lines, space, s.dims, '\t', (vars, offExpr, indent) => {
 			const nm = vars[s.m];
@@ -1681,6 +1903,7 @@ function jvpSourceFor(b, opts = {}) {
 			lines.push(`${indent}\t}`);
 			lines.push(`${indent}}`);
 		});
+		term(from, [whole(s)], true);
 	}
 	if (BF) lines[tablesAt] = BF.mapsSource().join('\n');
 
@@ -1703,18 +1926,102 @@ function jvpSourceFor(b, opts = {}) {
 	}
 	// Nothing kept may read a block left out. If anything does, or hands X to
 	// something that cannot be followed, every block is emitted after all.
+	let owners = null;
+	const readBy = (some) => {
+		owners ??= blockOwners(b);
+		return blocksRead(some, owners.owner, owners.releaseOf);
+	};
 	if (leftOut.size) {
-		const owner = new Int32Array(Math.max(1, b.nalg)).fill(-1);
-		algebraic.forEach((a, k) => { if (a.width > 0) owner.fill(k, a.base, a.base + a.width); });
-		const release = new Map((farfLayout ?? []).map((p) => [p.farfIndex, algebraic.indexOf(p.algRelease)]));
-		const read = blocksRead(kept, owner, (k) => release.get(k) ?? -1);
+		const read = readBy(kept);
 		if (!read || [...read].some((k) => leftOut.has(algebraic[k].name))) {
 			return jvpSourceFor(b, { ...opts, everyBlock: true });
 		}
 	}
+
+	/**
+	 * The tangent of some rows alone, for `rowsApart`: every term that writes
+	 * one of the rows `dense` marks, in the order this function has them, and
+	 * the algebraic blocks those terms read -- by their lines, and by what the
+	 * builder says each block reads (`withWhatTheyRead`: a path reads its
+	 * settings inside itself, on no line) -- or, where that cannot be told,
+	 * every block this function keeps. A marked row is summed from the same
+	 * terms in the same order as here, so where the same seeds reach it, it
+	 * comes out with the same bits. Only the rows those terms write are zeroed
+	 * first: the rest of `dout` is left as it was, and is not to be read. Null
+	 * where no term writes a marked row.
+	 */
+	const rowsOnly = alongState ? (dense) => {
+		const before = new Int32Array(dense.length + 1);
+		for (let i = 0; i < dense.length; i++) before[i + 1] = before[i] + (dense[i] ? 1 : 0);
+		const marked = ([first, end]) => before[end] > before[first];
+		const chosen = terms.filter((t) => t.rows.some(marked));
+		if (!chosen.length) return null;
+		const termLines = [];
+		for (const t of chosen) for (let i = t.from; i < t.to; i++) termLines.push(lines[i]);
+		let read = readBy(termLines);
+		const scanned = new Uint8Array(algebraic.length);
+		while (read) {
+			withWhatTheyRead(read, algebraic);
+			const fresh = [];
+			for (const k of read) {
+				if (scanned[k]) continue;
+				scanned[k] = 1;
+				const at = blockAt[k];
+				if (at && !at.cut) for (let i = at.from; i < at.to; i++) fresh.push(lines[i]);
+			}
+			const more = fresh.length ? readBy(fresh) : new Set();
+			if (!more) {
+				read = null;
+				break;
+			}
+			let grew = false;
+			for (const k of more) if (!read.has(k)) { read.add(k); grew = true; }
+			if (!grew) break;
+		}
+		const out = [tapePrelude('\t'), '// --- algebraic blocks and their tangents ---'];
+		blockAt.forEach((at, k) => {
+			if (at.cut || (read && !read.has(k))) return;
+			for (let i = at.from; i < at.to; i++) out.push(lines[i]);
+		});
+		out.push('// --- derivative assembly, differentiated: some rows alone ---');
+		// The rows that are written, and the marked rows themselves, zeroed in
+		// as few ranges as they make.
+		const spans = chosen.flatMap((t) => t.rows);
+		for (let i = 0; i < dense.length; i++) if (dense[i]) spans.push([i, i + 1]);
+		spans.sort((p, q) => p[0] - q[0]);
+		let open = null;
+		for (const [first, end] of spans) {
+			if (open && first <= open[1]) {
+				if (end > open[1]) open[1] = end;
+				continue;
+			}
+			if (open) out.push(`\tdout.fill(0, ${open[0]}, ${open[1]});`);
+			open = [first, end];
+		}
+		if (open) out.push(`\tdout.fill(0, ${open[0]}, ${open[1]});`);
+		if (BF) out.push(lines[tablesAt]);
+		for (const line of termLines) out.push(line);
+		out.push('\treturn dout;');
+		return { source: out.join('\n'), lines: out.length };
+	} : null;
+
 	// The slot count goes with the source: the caller allocates the scratch
 	// the prelude reaches for. See `tapePrelude` in ../parser/compile.js.
-	return { source: kept.join('\n'), slots: tape.n, clockFirst: skipped > 0 };
+	return {
+		source: kept.join('\n'), slots: tape.n, clockFirst: skipped > 0, lines: kept.length, rowsOnly,
+	};
+}
+
+/**
+ * Which algebraic block owns each slot of X, -1 for none, and each far-field
+ * path's release block by its index into FARF: what `blocksRead` is handed.
+ */
+function blockOwners(b) {
+	const { algebraic, farfLayout } = b;
+	const owner = new Int32Array(Math.max(1, b.nalg)).fill(-1);
+	algebraic.forEach((a, k) => { if (a.width > 0) owner.fill(k, a.base, a.base + a.width); });
+	const release = new Map((farfLayout ?? []).map((p) => [p.farfIndex, algebraic.indexOf(p.algRelease)]));
+	return { owner, releaseOf: (k) => release.get(k) ?? -1 };
 }
 
 // --- is the matrix the same at every point? ---------------------------------

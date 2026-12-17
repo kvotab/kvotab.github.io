@@ -191,6 +191,15 @@ export class FarfPath {
 	}
 
 	/**
+	 * Lets the entries filed for `groups` go, once the Jacobian is made by
+	 * other colours: its busiest rows by passes of their own (`rowsApart` in
+	 * ./jacobian.js).
+	 */
+	unseed(groups) {
+		this.seedLists.delete(groups);
+	}
+
+	/**
 	 * The decay and ingrowth terms filed by colour as `seedFor` files the
 	 * transport entries, for the decay table `D`: each term's row, its column
 	 * and which coefficient it takes, -(m + 1) for nuclide m's decay constant,

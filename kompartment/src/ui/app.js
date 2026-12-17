@@ -4957,9 +4957,14 @@ function jacobianDetail(p) {
 			+ (j?.reason ? `, because ${j.reason}` : '')
 			+ '. Every column costs one evaluation of the model.';
 	}
+	const apart = j.rowsApart;
 	const bits = [
 		`${j.nnz} non-zero entries (${(j.density * 100).toFixed(1)}% of the matrix)`,
-		`${j.colours} seed${j.colours === 1 ? '' : 's'} per evaluation, not ${p.stateCount}`,
+		apart
+			? `${apart.rest + apart.passes} seeds per evaluation, not ${p.stateCount}: ${apart.rest} for the matrix less `
+				+ `its ${apart.rows} busiest row${apart.rows === 1 ? '' : 's'}, and ${apart.passes} for `
+				+ `${apart.rows === 1 ? 'that row alone, by a function that works out only it' : 'those rows alone, by a function that works out only them'}`
+			: `${j.colours} seed${j.colours === 1 ? '' : 's'} per evaluation, not ${p.stateCount}`,
 		j.constant
 			? 'constant, so it is built once for the whole run'
 			: 're-evaluated when the Newton iteration stalls',
@@ -12744,6 +12749,18 @@ function renderCode() {
 			] : []),
 			src.jacobian,
 		);
+		if (src.jacobianRows) {
+			parts.push(
+				'',
+				'// ===== J * v over the busiest rows alone ===========================',
+				'// A few rows gather from many states, and would need as many passes',
+				'// as they have entries. This function works out only the terms that',
+				'// write them, in passes coloured by those rows alone, and the passes',
+				'// of the function above are coloured without them. Every entry is',
+				'// the same, to the last bit, as one pass per colour of the whole.',
+				src.jacobianRows,
+			);
+		}
 	} else if (state.results.jacobian?.reason) {
 		parts.push('', `// No analytic Jacobian: ${state.results.jacobian.reason}.`,
 			'// df/dy is differenced instead.');

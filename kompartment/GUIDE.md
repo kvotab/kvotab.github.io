@@ -4334,7 +4334,7 @@ equations instead. Three things fall out of the model's own structure:
 |---|---|
 | **which entries can be non-zero** | read off the equations, so the matrix is stored and factorised sparsely. A compartment couples only to what it exchanges with and to its own decay chain, so a row holds a handful of entries however large the model is. |
 | **the entries themselves** | by differentiating the generated code, so they are exact. No perturbation size to choose, no cancellation, and a step function contributes 0 rather than the 1e8 artefact a difference across its jump invents. |
-| **how few passes it takes** | columns that share no row are seeded together, so the whole matrix comes out of a handful of passes — five for `landscape.json`, nine for a thousand-state landscape — rather than one per state. |
+| **how few passes it takes** | columns that share no row are seeded together, so the whole matrix comes out of a handful of passes — five for `landscape.json`, nine for a thousand-state landscape — rather than one per state. A row needs a pass for each of its entries, so a few rows that gather from many compartments — an inventory summed over a repository, the first cell of a far-field pathway — can set that number for the whole matrix. Where that costs enough, those rows are worked out apart: by a function that works out only them, in passes of their own, while the rest takes the few it needs. Every entry comes out the same, to the last bit. |
 
 If nothing in the model depends on the state or the clock, df/dy is *constant*:
 it is then built once for the entire run, which is what the variable-order solver calls

@@ -153,14 +153,17 @@ function inWords(message) {
 
 /**
  * @param project a `Project`
- * @param {{jacobian?: boolean}} [opts] `jacobian: false` builds everything the
- *   model needs to be *evaluated* and skips the analytic df/dy. The editor's
- *   value-at-the-start preview never differentiates anything, and generating
- *   the derivative is a quarter to a half of the build on a large model --
- *   1,935 ms against 1,470 on one landscape model, 285 against 136 on
- *   a smaller one. A run leaves it on.
+ * @param {{jacobian?: boolean, rowsApart?: boolean}} [opts] `jacobian: false`
+ *   builds everything the model needs to be *evaluated* and skips the analytic
+ *   df/dy. The editor's value-at-the-start preview never differentiates
+ *   anything, and generating the derivative is a quarter to a half of the
+ *   build on a large model -- 1,935 ms against 1,470 on one landscape model,
+ *   285 against 136 on a smaller one. A run leaves it on. `rowsApart: false`
+ *   makes every colour of df/dy a pass of the whole tangent function, where the
+ *   busiest rows would otherwise be made by passes of their own (`rowsApart` in
+ *   ./jacobian.js): the same matrix, to the bit, the way it is checked.
  */
-export function buildSystem(project, { jacobian: wantJacobian = true } = {}) {
+export function buildSystem(project, { jacobian: wantJacobian = true, rowsApart = true } = {}) {
 	// A transport sub-system is a chain of N compartments drawn as two. It is
 	// unrolled here, before anything is laid out, into ordinary compartments
 	// and transfers -- see ./transport.js -- so that nothing below has to know
@@ -2896,6 +2899,8 @@ export function buildSystem(project, { jacobian: wantJacobian = true } = {}) {
 		// Where the run starts, for the probe that decides whether the
 		// matrix is made of numbers there. See refuseNonFinite.
 		initialState,
+		// Whether the busiest rows may be made by passes of their own.
+		rowsApart,
 		// The mass-balance audit's states, and the arithmetic that says which
 		// of them a flux lands in -- the derivative's own, so that a budget
 		// row of the matrix is the row the derivative writes. The sub-set
@@ -3193,6 +3198,11 @@ export function buildSystem(project, { jacobian: wantJacobian = true } = {}) {
 			// events. Empty when the derivative runs them all.
 			forResults: resultSteps.join('\n'),
 			jacobian: jacobian.available ? jacobian.source : null,
+			// The busiest rows' own tangent, where a run's matrices were made
+			// with them apart: chosen at its first matrix, so read when asked.
+			get jacobianRows() {
+				return jacobian.available ? jacobian.rowsSource ?? null : null;
+			},
 		},
 		// How many characters each of those was compiled from: the generated
 		// text less whatever of it repeats, which is written as loops (see
