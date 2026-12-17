@@ -198,6 +198,7 @@
     "description": "Where the three nuclides are in the rock at one time of the run: along the fracture, and into the rock beside it.",
     "run": "button",
     "open": "editor",
+    "size": "chosen",
     "edit_button": true,
     "theme": "standard",
     "realisations": 200,

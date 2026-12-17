@@ -407,6 +407,7 @@
     "description": "Move the controls to see what each does to the dose from the well, and run the spread to see how uncertain it is at those values. The model itself is not changed: every run is of a copy at the values the controls hold.",
     "run": "change",
     "open": "editor",
+    "size": "chosen",
     "edit_button": true,
     "theme": "standard",
     "realisations": 200,

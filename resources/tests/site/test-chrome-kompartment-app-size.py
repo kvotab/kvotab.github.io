@@ -47,6 +47,10 @@ biosphere model and the far field one:
     shift-drag by as much as the pointer went, and the wheel keeps what is
     under the pointer there; the far field app's profile says the place under
     the pointer, on its map and its curve;
+  - an app whose Size, in the designer, is Fit to the window: written into the
+    model, it opens at Fit whatever its user chose, from Run app each time and
+    from a link; a size chosen while it runs is its user's, kept, and another
+    page keeps it; set back to as its user chose, it opens at their size;
   - no page raised anything, and the browser logged no error.
 """
 import asyncio, functools, http.server, json, math, os, shutil, signal, subprocess, sys, tempfile, threading, time
@@ -231,6 +235,28 @@ LINK = """(async () => {
   return linkFor(location.origin + '/kompartment/index.html', await encodeModel(m));
 })()"""
 
+# The biosphere's app as a link, saying it opens at Fit.
+FIT_LINK = """(async () => {
+  const { encodeModel, linkFor } = await import('/kompartment/src/io/applink.js');
+  const m = await (await fetch('/kompartment/examples/biosphere.json')).json();
+  m.app.size = 'fit';
+  return linkFor(location.origin + '/kompartment/index.html', await encodeModel(m));
+})()"""
+
+# The designer's Size: its label, its choices, the one chosen, and the row before it.
+SIZE_ROW = """JSON.stringify((() => {
+  const s = document.querySelector('#panel-app [data-prop=app-size]');
+  if (!s) return null;
+  const row = s.closest('.appd-row');
+  return { label: row.querySelector('label').textContent, value: s.value,
+    options: [...s.options].map((o) => [o.value, o.textContent]),
+    after: row.previousElementSibling?.querySelector('label')?.textContent ?? null };
+})())"""
+SIZE_CHOICE = "document.querySelector('#panel-app [data-prop=app-size]')"
+RUN_APP = "[...document.querySelectorAll('#panel-app button')].find((b) => b.textContent.includes('Run app'))"
+EDITOR_READY = "document.querySelectorAll('.graph-nodes .gnode').length > 3"
+LEFT = "!document.querySelector('#app.is-app-run')"
+
 PAGE_TAB = "[...document.querySelectorAll('#app-run .app-run-page')].find((b) => b.textContent === %s)"
 READY = "!!document.querySelector('#app.is-app-run .app-run-grid')"
 RAN = "!document.querySelector('#app-run .app-run-body.is-running') && !document.querySelector('#app-run .app-run-status').textContent"
@@ -387,6 +413,13 @@ async def run(http_port, cdp_port):
             await cmd('Input.dispatchKeyEvent', dict(base_key, type='rawKeyDown'), tab['sid'])
             await cmd('Input.dispatchKeyEvent', dict(base_key, type='keyUp'), tab['sid'])
             await asyncio.sleep(pause)
+
+        async def choose(expression, value):
+            # A list's own menu is the browser's and out of a page's reach: the
+            # choice is made as the menu makes it.
+            await ev("""(() => { const s = %s; s.value = %s;
+              s.dispatchEvent(new Event('change', { bubbles: true })); })()""" % (expression, json.dumps(value)))
+            await asyncio.sleep(0.3)
 
         def bar_button(name):
             return "document.querySelector('#app-run .app-run-%s')" % name
@@ -673,6 +706,71 @@ async def run(http_port, cdp_port):
                 read.append((spot['map'], hover == spot['want'], spot['want'], spot['naive'], hover))
             check(len(read) >= 2 and {m for m, *_ in read} == {True, False} and all(ok for _, ok, *_ in read),
                   'at 200%% the profile says the place under the pointer, on its map and its curve: %s' % read)
+            errors = await ev('JSON.stringify(window.__errors)')
+            check(errors == '[]', 'the page raised nothing: %s' % errors)
+
+            # --- an app that opens at Fit: the designer's Size -----------------------------------------
+            # Its user last chose 75%; the app is to open at Fit all the same, each time it is opened.
+            await ev("localStorage.setItem('%s', '0.75')" % KEY)
+            await open_tab(2560, 1440, base + '?model=biosphere.json')
+            await until(EDITOR_READY, 60)
+            # Loaded twice, as the designer's own tests are: the first leaves this model as the draft,
+            # and the second, opening the same, is offered nothing over the page.
+            await cmd('Page.reload', {'ignoreCache': True}, tab['sid'])
+            await asyncio.sleep(0.5)
+            await until(EDITOR_READY, 60)
+            await asyncio.sleep(0.6)
+            await click("document.querySelector('.tab[data-tab=app]')")
+            await until('!!' + SIZE_CHOICE, 20)
+            r = json.loads(await ev(SIZE_ROW))
+            check(r == {'label': 'Size', 'value': 'chosen', 'options': [['chosen', 'as its user chose'], ['fit', 'Fit to the window']], 'after': 'Opens as'},
+                  'the designer offers Size after Opens as, at the size its user chose to start with: %s' % r)
+            await choose(SIZE_CHOICE, 'fit')
+            r = json.loads(await ev(SIZE_ROW))
+            await click("document.querySelector('.tab[data-tab=model]')")
+            await asyncio.sleep(0.6)
+            written = await ev("JSON.parse(document.querySelector('#json').value).app.size")
+            check(r['value'] == 'fit' and written == 'fit', 'Fit chosen in the designer is the app’s, in the model: %s, written %s' % (r['value'], written))
+            await click("document.querySelector('.tab[data-tab=app]')")
+            await click(RUN_APP)
+            await ready()
+            s = await state()
+            want = fit_of(s['room'][0], s['room'][1], s['rows'])
+            check(s['fit'] == 'true' and s['kept'] == '0.75' and abs(size(s) - want) < 1e-9 and s['level'] == text_of(want) and fits(s, want) and not dots(s),
+                  'Run app opens it at Fit, %s worked out, whatever its user chose: %s, kept %s' % (text_of(want), s['level'], s['kept']))
+            # A size chosen while it runs is its user's: kept, and not undone by another page.
+            await click(bar_button('larger'))
+            step = next(k for k in SIZES if k > want)
+            await click(PAGE_TAB % json.dumps('Through time'), pause=0.8)
+            s = await state()
+            check(s['fit'] == 'false' and size(s) == step and s['kept'] == json.dumps(step) and s['page'] == 'Through time',
+                  'Larger from Fit, %s, is kept, and another page keeps it: %s on %s, kept %s' % (text_of(step), s['level'], s['page'], s['kept']))
+            # Opened again: at Fit again.
+            await click(bar_button('edit'))
+            await until(LEFT, 20)
+            await click(RUN_APP)
+            await ready()
+            s = await state()
+            want = fit_of(s['room'][0], s['room'][1], s['rows'])
+            check(s['fit'] == 'true' and abs(size(s) - want) < 1e-9 and fits(s, want) and s['kept'] == json.dumps(step),
+                  'opened again it is at Fit again, %s: %s, its user’s %s kept' % (text_of(want), s['level'], s['kept']))
+            # Set back to the size its user chose: it opens at theirs.
+            await click(bar_button('edit'))
+            await until(LEFT, 20)
+            await choose(SIZE_CHOICE, 'chosen')
+            await click(RUN_APP)
+            await ready()
+            s = await state()
+            check(s['fit'] == 'false' and size(s) == step and s['level'] == text_of(step),
+                  'as its user chose, it opens at the size they last chose, %s: %s' % (text_of(step), s['level']))
+            # A link whose app says so opens at Fit, and its user's size stays theirs.
+            link = await ev(FIT_LINK)
+            await open_tab(1920, 1080, link)
+            await ready()
+            s = await state()
+            want = fit_of(s['room'][0], s['room'][1], s['rows'])
+            check(s['fit'] == 'true' and abs(size(s) - want) < 1e-9 and fits(s, want) and s['kept'] == json.dumps(step),
+                  'a link whose app opens at Fit opens at %s: %s, kept %s' % (text_of(want), s['level'], s['kept']))
             errors = await ev('JSON.stringify(window.__errors)')
             check(errors == '[]', 'the page raised nothing: %s' % errors)
             await ev("localStorage.removeItem('%s')" % KEY)

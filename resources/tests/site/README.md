@@ -2370,7 +2370,7 @@ read by the browser's own decoder.
 
 Kompartment's apps: the size a running app is drawn at.
 
-    python3 test-chrome-kompartment-app-size.py    # expect 49/49; CHROME=... names another browser
+    python3 test-chrome-kompartment-app-size.py    # expect 57/57; CHROME=... names another browser
 
 **It starts a server and a Chrome of its own**, as the scenes' 3D test does,
 since one of the scenes it points at is drawn in 3D, through WebGL 2, which the
@@ -2406,7 +2406,11 @@ another, a table made four rows high keeps the time's row in sight inside its
 scrollbars as the time jumps, a scene in 3D says the shape under the pointer,
 offers its menu, moves under shift-drag by as much as the pointer went and
 comes closer about the pointer under the wheel, and the far field app's
-profile says the place under the pointer on its map and its curve; and the
+profile says the place under the pointer on its map and its curve; an app
+whose **Size**, in the designer, is *Fit to the window* has it written into
+the model and opens at Fit whatever its user chose, from Run app each time and
+from a link, a size chosen while it runs is its user's, kept, and another page
+keeps it, and set back to *as its user chose* it opens at their size; and the
 pages raised nothing and the browser logged no error.
 
 The parts are caught as they draw: the chart's, the scene's and the profile's

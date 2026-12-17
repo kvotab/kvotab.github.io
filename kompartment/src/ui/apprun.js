@@ -58,10 +58,14 @@ let watcher = null;
 // in the window's, which the chart, the scene and the profile allow for
 // (`cssZoom` in ./canvasparts.js). The bar keeps its size.
 //
-// Kept by the browser, not the model: a size is the screen's, and the same
-// app on another screen wants another. Not on a phone, which has its own
-// pinch, nor in a browser whose `zoom` is not yet the standard one (no
-// `currentCSSZoom`), where a pointer over a canvas would be read wrongly.
+// The size its user chooses is kept by the browser, not the model: a size
+// is the screen's, and the same app on another screen wants another. An app
+// can say it opens at Fit instead (`size: 'fit'`, the designer's Size), for a
+// page meant to fill whatever screen it is shown on: each time it is opened,
+// whatever was chosen before, and the buttons still change it while it is
+// open. Not on a phone, which has its own pinch, nor in a browser whose
+// `zoom` is not yet the standard one (no `currentCSSZoom`), where a pointer
+// over a canvas would be read wrongly.
 
 /** The sizes Smaller and Larger step through, as a browser's own zoom does. */
 export const APP_SIZES = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
@@ -75,13 +79,17 @@ const PHONE = '(max-width: 640px)';
 
 const clampSize = (k) => Math.min(SIZE_MAX, Math.max(SIZE_MIN, k));
 
-/** The size chosen: `fit`, or the size `k`. */
-let sized = (() => {
+/** The size its user last chose, as the browser keeps it: `fit`, or the size `k`. */
+let chosen = (() => {
 	const text = storedText(SIZE_KEY);
 	if (text === 'fit') return { fit: true, k: 1 };
 	const k = Number(text);
 	return { fit: false, k: text != null && Number.isFinite(k) && k > 0 ? clampSize(k) : 1 };
 })();
+/** The size the app is drawn at now: what its user chose, or Fit where the app opens at it. */
+let sized = chosen;
+/** Whether the app has just been opened, and opens at the size it says on its next drawing. */
+let opening = true;
 
 /** Whether the page can be drawn at another size here. */
 function sizable() {
@@ -180,6 +188,7 @@ function paintSize(k) {
 
 /** A size chosen: kept, and the page drawn at it. */
 function chooseSize(next) {
+	chosen = next;
 	sized = next;
 	storeText(SIZE_KEY, next.fit ? 'fit' : String(next.k));
 	applySize();
@@ -243,6 +252,7 @@ function contextNow() {
 /** Back to the first page: a different model, or a fresh start of the app. */
 export function resetAppRun(at = 0) {
 	page = Math.max(0, at | 0);
+	opening = true;
 }
 
 /**
@@ -265,6 +275,11 @@ export function renderAppRun(host, h) {
 	if (!app) { host.replaceChildren(); return; }
 	page = Math.min(page, app.pages.length - 1);
 	wearTheme(host, app);
+	// Opened: at Fit where the app says so, and otherwise at what its user chose.
+	if (opening) {
+		opening = false;
+		sized = app.size === 'fit' ? { fit: true, k: chosen.k } : chosen;
+	}
 
 	const title = app.title || String(hooks.raw()?.name ?? '') || 'App';
 	const run = el('button', { type: 'button', className: 'primary app-run-go', title: 'Run the model at the values the controls hold (⌘↵)' }, 'Run');

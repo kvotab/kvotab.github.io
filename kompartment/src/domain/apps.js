@@ -215,6 +215,13 @@ export const RUN_WHEN = ['change', 'button'];
 /** What opening a model file that carries an app shows first. */
 export const OPENS = ['editor', 'app'];
 
+/**
+ * The size the running app opens at: the one its user last chose, in that
+ * browser (100% until they choose one), or Fit, the whole page in the window,
+ * each time it opens. See `the size the page is drawn at` in ../ui/apprun.js.
+ */
+export const OPENS_AT = ['chosen', 'fit'];
+
 /** How a block of text is set. */
 export const TEXT_STYLES = ['body', 'title', 'heading', 'note'];
 
@@ -735,6 +742,7 @@ export function readApp(raw) {
 		description: str(a.description, 2000),
 		run: oneOf(a.run, RUN_WHEN),
 		open: oneOf(a.open, OPENS),
+		size: oneOf(a.size, OPENS_AT),
 		edit_button: a.edit_button !== false,
 		theme: oneOf(a.theme, THEME_IDS),
 		realisations: int(a.realisations, 10, 20000, 200),
@@ -789,7 +797,7 @@ export function hasApp(raw) {
 /** A new app: one empty page. */
 export function emptyApp() {
 	return {
-		title: '', description: '', run: 'change', open: 'editor', edit_button: true,
+		title: '', description: '', run: 'change', open: 'editor', size: 'chosen', edit_button: true,
 		theme: 'standard', realisations: 200, spread_when: 'button',
 		pages: [{ name: 'Main', components: [] }],
 	};
@@ -1274,7 +1282,7 @@ export function movePage(raw, from, to) {
 /** The app's own settings: its title and description, how it runs, how it looks. */
 export function setAppSettings(raw, patch) {
 	return editApp(raw, (app) => {
-		for (const key of ['title', 'description', 'run', 'open', 'edit_button', 'theme', 'realisations', 'spread_when']) {
+		for (const key of ['title', 'description', 'run', 'open', 'size', 'edit_button', 'theme', 'realisations', 'spread_when']) {
 			if (Object.prototype.hasOwnProperty.call(patch, key)) app[key] = patch[key];
 		}
 		const read = readApp({ app });

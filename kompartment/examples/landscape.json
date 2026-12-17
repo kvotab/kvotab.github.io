@@ -835,6 +835,7 @@
     "description": "Where the release is, object by object, as the run goes.",
     "run": "change",
     "open": "editor",
+    "size": "chosen",
     "edit_button": true,
     "theme": "standard",
     "realisations": 200,

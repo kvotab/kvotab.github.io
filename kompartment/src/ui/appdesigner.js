@@ -1997,6 +1997,7 @@ function appSettings(app) {
 	out.push(row('Looks', choice('app-theme', apps.THEMES.map((t) => [t.id, `${t.name}${t.mode === 'dark' ? ' (dark)' : ''}`]), app.theme, set('theme')), info('theme')));
 	out.push(row('Runs', choice('app-run', [['change', 'whenever a control changes'], ['button', 'when Run is pressed']], app.run, set('run'))));
 	out.push(row('Opens as', choice('app-open', [['editor', 'the editor'], ['app', 'the app']], app.open, set('open'))));
+	out.push(row('Size', choice('app-size', [['chosen', 'as its user chose'], ['fit', 'Fit to the window']], app.size, set('size'))));
 	out.push(el('div', { className: 'appd-actions' }, tick('app-edit', app.edit_button, set('edit_button'), 'Offer Edit while it runs')));
 
 	out.push(heading('The spread', 'spread'));

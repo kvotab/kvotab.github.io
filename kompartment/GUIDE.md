@@ -9153,10 +9153,11 @@ from page to page and as the window changes, until it is pressed again or
 another size is chosen. Everything on the page is drawn at the size — the
 words, the controls, and the charts and scenes, which are drawn sharper, not
 stretched — and a page drawn so large that it is as narrow as a phone's is
-stacked in one column, as on a phone. The size belongs to the browser, not to
-the app: it is kept for the next time on this computer, and goes with no file
-or link. On a phone, which has its own pinch, and in a browser too old to draw
-a page at another size, the buttons are not shown.
+stacked in one column, as on a phone. The size chosen belongs to the browser,
+not to the app: it is kept for the next time on this computer, and goes with
+no file or link. An app can open at **Fit** instead, every time, by its
+**Size** setting below. On a phone, which has its own pinch, and in a browser
+too old to draw a page at another size, the buttons are not shown.
 
 Each change to a control runs the model: a slider as it is let go, and while it
 is dragged too when the last solve took less than about four tenths of a
@@ -9176,6 +9177,11 @@ The app's own settings, with nothing selected in the designer:
   **Run** button and says when a run is owed.
 - **Opens as** — *the app* opens a file that carries it straight into the app;
   *the editor* opens it as usual.
+- **Size** — *as its user chose* opens the app at the size its user last chose
+  in that browser, 100% until they choose another; *Fit to the window* opens
+  it at **Fit** every time, whatever was chosen before, for a page meant to
+  fill whatever screen it is shown on. The buttons still change the size while
+  it is open.
 - **Offer Edit while it runs** — the way back to the editor, at the right of
   the title bar. Opened from the designer, **Edit** and **Esc** always come
   back to it. Left off, ⌘⇧E (Ctrl+Shift+E) still leaves the app, and `?app=off`
@@ -9228,9 +9234,11 @@ Nothing is fetched for it.
 An app is saved with its model, so the file is the app. Set **Opens as** to *the
 app*, and whoever opens the file sees the app first. `?app` in the address does
 the same for any model the address opens: `kompartment.html?model=biosphere.json&app`
-is the example's app on its own. Nothing the app does is written to the file,
-so whoever uses it can move every control to its end and leave the model
-exactly as it came. The app is not written into an `.eco` export; see
+is the example's app on its own. Set **Size** to *Fit to the window*, and
+whoever opens it sees the whole page in their window, as large as it will go.
+Nothing the app does is written to the file, so whoever uses it can move every
+control to its end and leave the model exactly as it came. The app is not
+written into an `.eco` export; see
 [Importing Ecolego projects](#importing-ecolego-projects).
 
 **Share…**, on the designer's toolbar, makes a **link** instead: the whole
@@ -10031,7 +10039,7 @@ Blocks:
 | `view` | What the diagram shows (`show_parameters`, `show_influences`, `connection_label` and the rest of the **Show** menu), the **Canvas** settings (`show_grid`, `snap_to_grid`, `show_help`, `show_tooltips`) how the chart draws its axes (`chart_time_scale`, `chart_value_scale`: `log` or `linear`), and, where any were saved, the chart's axes by name (`chart_presets`) and its views by name (`chart_views`; see [Saved views](#saved-views)). Ignored by the solver. |
 | `systems` | The sub-systems the model is organised into, as dotted paths. A block's `system` says which one holds it. |
 | `transports` | Which of those sub-systems are transports — chains of N compartments drawn as two. The parts inside carry `transport`: `begin` or `end` on a compartment, `number`, `counter` or `operation` on an expression. See *Transports*. |
-| `app` | An app laid out on the model: `title`, `description`, `theme`, `run` (`change` or `button`), `open` (`editor` or `app`), `edit_button`, `realisations` and `spread_when` (`button` or `change`) for its spread, and `pages`, each a `name` and its `components` — a `type`, an `id`, a place on the grid (`x`, `y`, `w`, `h` in cells), and the settings of its type: `target` for an input, `series` for a result, `components` for a panel, `tabs` (each a `name` and its `components`) for a set of tabs, and `src` for a picture, as a `data:image/…;base64,` address. Ignored by the solver. See [Apps on a model](#apps-on-a-model). |
+| `app` | An app laid out on the model: `title`, `description`, `theme`, `run` (`change` or `button`), `open` (`editor` or `app`), `size` (`chosen` or `fit`), `edit_button`, `realisations` and `spread_when` (`button` or `change`) for its spread, and `pages`, each a `name` and its `components` — a `type`, an `id`, a place on the grid (`x`, `y`, `w`, `h` in cells), and the settings of its type: `target` for an input, `series` for a result, `components` for a panel, `tabs` (each a `name` and its `components`) for a set of tabs, and `src` for a picture, as a `data:image/…;base64,` address. Ignored by the solver. See [Apps on a model](#apps-on-a-model). |
 | `scenes` | The model drawn as what it stands for: each a `name` and its `shapes`, a shape an `id`, a `form` (`box`, `cylinder`, `ring` or `outline`), a place `at` and the size of its form, in metres, and the `series` it shows. Ignored by the solver. See [A scene from code](#a-scene-from-code). |
 
 Every block also takes `index_lists` (its dimensions) and `entries` (values per

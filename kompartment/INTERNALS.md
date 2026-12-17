@@ -10704,8 +10704,12 @@ pixels over the zoom. `applySize` paints those parts again after a change of
 size, since a zoom leaves their own size, which is what they watch, as it was.
 A browser without `currentCSSZoom` has the old `zoom`, under which all of that
 reads wrongly, and a phone has its own pinch: in either the buttons are not
-shown and the page is at 100%. The size is the browser's (`kompartment.appSize`
-in its storage), not the file's. A page drawn so large that its sheet is as
+shown and the page is at 100%. The size its user chooses is the browser's
+(`kompartment.appSize` in its storage), not the file's. An app whose `size` is
+`fit` (the designer's Size) opens at Fit all the same, each time: `resetAppRun`
+marks an opening, and the drawing after it sets `sized`, the size drawn, from
+the app's `size` or from `chosen`, the user's; a size chosen while it runs is
+the user's, kept as any other. A page drawn so large that its sheet is as
 narrow as a phone's is laid out in one column by a container query on the
 sheet, for `.is-larger` alone, so a page at 100% is laid out by the window
 alone.

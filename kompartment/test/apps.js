@@ -1009,6 +1009,43 @@ test('the size is the zoom of the sheet the page is on, chosen at the end of the
 	assert(/@media \(max-width: 640px\) \{\n\t\.app-run-bar, \.app-run-pages \{ padding-left: 16px; padding-right: 16px; \}/.test(css), 'a phone’s margins are not 16 pixels: the container’s 608 is 640 less them');
 });
 
+test('an app can open at Fit every time: its Size read, set and offered in the designer, and taken at each opening alone', async () => {
+	// Read: the size its user chose, unless the file says fit; nothing else is a size.
+	assert(json(apps.OPENS_AT) === '["chosen","fit"]', json(apps.OPENS_AT));
+	assert(apps.readApp({ app: {} }).size === 'chosen' && apps.readApp({ app: { size: 'fit' } }).size === 'fit');
+	for (const junk of ['FIT', 'Fit', 1.5, true, null, {}, ['fit']]) assert(apps.readApp({ app: { size: junk } }).size === 'chosen', json(junk));
+	// Written beside how the app opens, where readApp writes it, and a new app is one as read.
+	const keys = Object.keys(apps.readApp({ app: {} }));
+	assert(keys.indexOf('size') === keys.indexOf('open') + 1, json(keys));
+	assert(json(apps.readApp({ app: apps.emptyApp() })) === json(apps.emptyApp()), json(apps.emptyApp()));
+	// Set from the designer, the other settings left as they were; anything else is the user's size again.
+	const raw = { app: { title: 'T', open: 'app', pages: [{ name: 'P', components: [] }] } };
+	apps.setAppSettings(raw, { size: 'fit' });
+	assert(raw.app.size === 'fit' && raw.app.title === 'T' && raw.app.open === 'app' && Object.keys(raw.app).join() === keys.join(), json(raw.app));
+	apps.setAppSettings(raw, { size: 'huge' });
+	assert(raw.app.size === 'chosen', json(raw.app));
+	// The designer offers the two after Opens as, by the values the app is read for.
+	const designer = readFileSync(new URL('../src/ui/appdesigner.js', import.meta.url), 'utf8');
+	const row = designer.match(/\tout\.push\(row\('Opens as', [^\n]+\n\tout\.push\(row\('Size', choice\('app-size', (\[\[[^\n]+?\]\]), app\.size, set\('size'\)\)\)\);\n/);
+	assert(row, 'the designer offers no Size after Opens as');
+	const offered = JSON.parse(row[1].replace(/'/g, '"'));
+	assert(json(offered.map(([v]) => v)) === json(apps.OPENS_AT) && offered[1][1] === 'Fit to the window', json(offered));
+	// Its (i) says what each does.
+	const { appTopic } = await import('../src/ui/appinfo.js');
+	const said = appTopic('app').sections[0].choices.find(([name]) => name === 'Size');
+	assert(said && /\*\*As its user chose\*\*/.test(said[1]) && /\*\*Fit to the window\*\*/.test(said[1]) && /every time/.test(said[1]), json(said));
+	// The running app: at Fit on each opening where the app says so and at the user's size otherwise, taken by
+	// the page that opening draws, so a page turned to or a window resized keeps the size drawn.
+	const run = readFileSync(new URL('../src/ui/apprun.js', import.meta.url), 'utf8');
+	assert(/export function resetAppRun\(at = 0\) \{\n\tpage = Math\.max\(0, at \| 0\);\n\topening = true;\n\}/.test(run), 'an opening is not marked');
+	const opens = run.indexOf("\tif (opening) {\n\t\topening = false;\n\t\tsized = app.size === 'fit' ? { fit: true, k: chosen.k } : chosen;\n\t}\n");
+	const draws = run.indexOf('\tapplySize();\n\twatchRoom(body);');
+	assert(opens > run.indexOf('export function renderAppRun(') && opens < draws, 'the opening does not set the size the page is first drawn at');
+	// A size chosen is the user's, kept, and what an app that does not open at Fit opens at.
+	assert(/function chooseSize\(next\) \{\n\tchosen = next;\n\tsized = next;\n\tstoreText\(SIZE_KEY/.test(run), 'a size chosen is not the user’s');
+	assert(/\nlet sized = chosen;\n/.test(run) && /\nlet opening = true;\n/.test(run), 'the app does not start at the user’s size');
+});
+
 test('a canvas on a page drawn larger holds as many more dots, and a pointer over it is read in its own pixels', async () => {
 	const { cssZoom, pointerIn, freshCanvas } = await import('../src/ui/canvasparts.js');
 	// One where the page is not drawn larger, and where the browser says nothing of it.

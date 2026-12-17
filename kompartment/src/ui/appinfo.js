@@ -327,6 +327,11 @@ export function appTopic(key) {
 						+ 'that takes long enough that one run at a time is enough.'],
 					['Opening the file shows', '**the app** opens a file that carries it straight into the app, '
 						+ 'which is what somebody the file is sent to wants; **the editor** opens it as usual.'],
+					['Size', 'what the running app is drawn at when it opens. **As its user chose** is the size they '
+						+ 'last chose with the buttons at the end of its bar, in that browser: 100% until they choose '
+						+ 'another. **Fit to the window** opens it with the whole page in the window, as large as it '
+						+ 'will go, every time, for a page meant to fill a screen; the buttons still change it while '
+						+ 'it is open.'],
 					['Offer Edit while it runs', 'the way back to the editor, at the right of the title bar. '
 						+ 'Leaving it off hides it from somebody who opened the app straight from a file; the '
 						+ 'designer’s own Run app always has it, and Esc. Its author still has ⌘⇧E, and '
