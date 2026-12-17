@@ -14,4 +14,4 @@ so on).
 | `gen-kompartment-landscape-map.py` | draws the map under Kompartment's landscape example |
 | `build-phreeqc-wasm.sh` | compiles the USGS's IPhreeqc, unchanged, to WebAssembly in `../vendors/phreeqc/` |
 | `gen-*-icon.py`, `gen-kvot-touch-icon.py`, `kvot_icon.py` | draw the pages' icons in `../resources/images/` |
-| `tool-repos/` | `build.py` and a list per tool, which make a repository of its own, out of this one, for each of Kompartment, PyLAB, smui, rtm, the Data Browser, Dose Coefficients, Probability Distributions, the Chart of Nuclides, Sudoku and Vectorize: see [tool-repos/README.md](tool-repos/README.md) |
+| `tool-repos/` | `build.py` and a list per tool, which make a repository of its own, out of this one, for each tool that has a list: [tool-repos/README.md](tool-repos/README.md) names them |

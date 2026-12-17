@@ -1,0 +1,24 @@
+# kvotab/rdc: Radionuclide Decay Chains on its own, made by build.py.
+# The paths it starts from come after the "key: value" lines: a file, or a
+# folder with a closing /. What they use comes along by itself (README.md here).
+repo: kvotab/rdc
+description: Radionuclide Decay Chains: chains from ICRP Publication 107 or any release of ENSDF, drawn, read and decayed over time in the browser. Made from kvotab/kvotab.github.io
+run: python3 resources/tests/serve.py 8000
+open: http://127.0.0.1:8000/rdc.html
+
+rdc.html
+rdc/
+# The Database menu offers the ENSDF releases built into the site and NNDC's
+# archive of them, from the Chart of Nuclides' data, which
+# ensdf/js/ensdf-sources.js loads by names made when it runs
+ensdf/data/
+# Its tests are among the site's tests
+resources/tests/site/test-rdc-data.js
+resources/tests/site/test-rdc-ensdf.js
+resources/tests/site/test-chrome-rdc-bar.py
+resources/tests/site/test-chrome-rdc-chart.py
+resources/tests/site/test-chrome-rdc-ensdf.py
+resources/tests/site/test-chrome-rdc-levels.py
+resources/tests/site/test-chrome-rdc-mobile.py
+resources/tests/site/test-chrome-rdc-numbers.py
+resources/tests/site/test-chrome-rdc-search.py

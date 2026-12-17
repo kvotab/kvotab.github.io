@@ -178,7 +178,7 @@ README that a sparse checkout left out is skipped.
 
 ## test-tool-repos.py
 
-    python3 resources/tests/site/test-tool-repos.py    # expect 90/90
+    python3 resources/tests/site/test-tool-repos.py    # expect 135/135
 
 Each list in `scripts/tool-repos/` still makes its tool's repository from
 `HEAD`, and that repository holds what it loads. For each list, `build.py`

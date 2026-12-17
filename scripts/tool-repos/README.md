@@ -18,6 +18,11 @@ published, and nothing is changed in them.
 | `ensdf.txt` | [kvotab/ensdf](https://github.com/kvotab/ensdf) | the ICRP 107 decay data that `tests/test-parse.js` checks the release against, and the rules its page script's files share (`resources/tests/ui-files.js`) |
 | `sudoku.txt` | [kvotab/sudoku](https://github.com/kvotab/sudoku) | nothing beyond the site's frame: its styles, menu, fonts and full-window bar |
 | `vectorize.txt` | [kvotab/vectorize](https://github.com/kvotab/vectorize) | nothing beyond the site's frame: its styles, menu, fonts and full-window bar |
+| `rdc.txt` | [kvotab/rdc](https://github.com/kvotab/rdc) | the Chart of Nuclides' ENSDF scripts, and the site's release of ENSDF with the list of NNDC's archive, which the Database menu offers; its tests, which are among the site's (`resources/tests/site/test-*rdc*`) |
+| `proj.txt` | [kvotab/proj](https://github.com/kvotab/proj) | nothing beyond the site's frame: its styles, menu, fonts and full-window bar |
+| `logn.txt` | [kvotab/logn](https://github.com/kvotab/logn) | the site's error function (`resources/js/erf.js`), which `tests/test-erf.mjs` checks |
+| `zoterify.txt` | [kvotab/zoterify](https://github.com/kvotab/zoterify) | nothing beyond the site's frame: its styles, menu, fonts and full-window bar |
+| `gitarr.txt` | [kvotab/gitarr](https://github.com/kvotab/gitarr) | nothing beyond the site's frame: its styles, menu, fonts and full-window bar |
 
 ## What a tool's repository holds
 

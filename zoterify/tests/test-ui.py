@@ -289,7 +289,8 @@ async def run_checks(page):
     # in site.js for every other page, and this page's menu lists the others.
     check('site.js lists the page for the other pages\' menus',
           await page.ev("fetch('./resources/js/site.js').then(r => r.text()).then(t => t.includes(\"href: './zoterify.html'\"))"), True)
-    check('and this page\'s menu lists the others', await page.ev("!!document.querySelector('#menu a[href=\"./skbref.html\"]')"), True)
+    # (href$=: zoterify's own repository, which has no skbref page, links kvotab.se's)
+    check('and this page\'s menu lists the others', await page.ev("!!document.querySelector('#menu a[href$=\"/skbref.html\"]')"), True)
 
     status = await load(page, ['fixture.docx'])
     check('the document is read', status, 'Now open your zotero.sqlite.')
