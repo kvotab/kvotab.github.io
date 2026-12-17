@@ -152,7 +152,8 @@ const TOPICS = {
 		sections: [{
 			list: [
 				'Two trees, as in Save…: **Left out** on the left, **In the analysis** on the right. Each '
-				+ 'has its own search — a name, or a pattern such as `C*_out` — and a kind filter.',
+				+ 'has its own search — a name, or a pattern such as `C*_out` — and a kind filter. What a '
+				+ 'search opens folds away again, and clearing it brings back the tree as it was.',
 				'Select rows and move them across with **›** and **‹**, or everything a side shows with '
 				+ '**»** and **«**. Double-clicking a row, Enter, dragging and the right-click menu move '
 				+ 'them too.',
@@ -244,6 +245,9 @@ const TOPICS = {
 		sections: [{
 			text: 'A block brings every index of it. **Done** saves the list with the model, so the next run '
 				+ 'starts where the last one left off; an imported model arrives with its own.',
+		}, {
+			text: 'Each tree has its own search and kind filter. What a search opens folds away again, and '
+				+ 'clearing it brings back the tree as it was.',
 		}],
 		more: 'Choosing endpoints',
 	},
@@ -424,8 +428,10 @@ const TOPICS = {
 		sections: [{
 			heading: 'On the left',
 			text: 'Tick blocks, or a whole sub-system at once; shift-click ticks a run of them. The search takes '
-				+ 'a name or a pattern such as `*_out`. A row marked as coming anyway is one that what you '
-				+ 'ticked reads, or one that joins two blocks that are coming.',
+				+ 'a name or a pattern such as `*_out`; while it or a chip narrows the tree, everything holding a '
+				+ 'match is open, an arrow folds a sub-system away until the search finds something new in it, '
+				+ 'and clearing the search brings back the tree as it was. A row marked as coming anyway is one '
+				+ 'that what you ticked reads, or one that joins two blocks that are coming.',
 		}, {
 			heading: 'On the right',
 			list: [

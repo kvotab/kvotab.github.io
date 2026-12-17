@@ -25,7 +25,7 @@ import { openModal, closeModal } from './modal.js';
 import { blockIcon } from './icons.js';
 import { parentOf, isWithin } from '../domain/systems.js';
 import { dialogInfo } from './dialoginfo.js';
-import { el } from './parts.js';
+import { el, openInAnswer } from './parts.js';
 
 /** How many rows a search draws before it says how many more there are. */
 const ROWS = 400;
@@ -88,6 +88,10 @@ export function openImportDialog(opts) {
 		picked: new Set(),
 		filter: { query: '', kinds: new Set() },
 		open: new Set(['']),
+		// The folds shut in a search's answer, apart from `open`, each with the
+		// names it held when it was shut (`openInAnswer`); null while nothing
+		// filters, so that a search starts with everything it finds open.
+		searchShut: null,
 		bringNeeded: true,
 		choices: {},
 		// null is "wherever they were" -- the sub-systems they came from, made
@@ -270,6 +274,10 @@ function pickPane() {
 	}
 
 	const root = ed.blockTree(ui.source, ui.filter);
+	// While anything filters, the answer folds by itself and the tree's own
+	// folds wait for the search to be cleared; see `expanded`.
+	if (!filtering()) ui.searchShut = null;
+	else ui.searchShut ??= new Map();
 	// Everything the filter leaves, whether or not there is room to draw it:
 	// what All and None act on, so that narrowing to one kind and taking the
 	// lot is two clicks rather than a hundred.
@@ -281,8 +289,9 @@ function pickPane() {
 	const rows = (node, depth) => {
 		for (const s of node.systems) {
 			if (shown.length >= ROWS) { cut += s.deep; continue; }
-			shown.push(systemRow(s, depth));
-			if (ui.open.has(s.path) || filtering()) rows(s, depth + 1);
+			const open = expanded(s);
+			shown.push(systemRow(s, depth, open));
+			if (open) rows(s, depth + 1);
 		}
 		for (const b of node.blocks) {
 			if (shown.length >= ROWS) { cut++; continue; }
@@ -337,6 +346,26 @@ function pickPane() {
 }
 
 const filtering = () => !!String(ui.filter.query ?? '').trim() || ui.filter.kinds.size > 0;
+
+/**
+ * Whether a sub-system is drawn open: as the tree's own folds have it, or
+ * while anything filters, as its answer's do -- open wherever there is a
+ * match, but for what has been shut in it (`openInAnswer`).
+ */
+const expanded = (node) => (ui.searchShut
+	? openInAnswer(ui.searchShut, node.path, () => namesIn(node))
+	: ui.open.has(node.path));
+
+/** Opens or shuts a sub-system in the folds on screen: the tree's, or the answer's. */
+function fold(node, want) {
+	if (!ui.searchShut) {
+		if (want) ui.open.add(node.path); else ui.open.delete(node.path);
+	} else if (want) {
+		ui.searchShut.delete(node.path);
+	} else {
+		ui.searchShut.set(node.path, new Set(namesIn(node)));
+	}
+}
 
 function action(label, title, onClick) {
 	const b = el('button', { type: 'button', className: 'ghost', title }, label);
@@ -443,19 +472,20 @@ export function rangeOf(order, from, to) {
 	return order.slice(Math.min(i, j), Math.max(i, j) + 1);
 }
 
-function systemRow(node, depth) {
+function systemRow(node, depth, open) {
 	const insideTicked = taken(node.path) && !ui.picked.has(node.path);
 	// While the tree is filtered this row cannot honestly mean "take the
-	// sub-system whole": what is drawn under it is a few of the blocks in it,
+	// sub-system whole": what is under it is a few of the blocks in it,
 	// chosen by the filter, and taking the other hundred as well because the
 	// heading was ticked would be a different thing from what it looks like.
-	// So filtered it takes what is shown; unfiltered it takes the sub-system
-	// itself, which arrives as a sub-system with everything in it.
+	// So filtered it takes what the filter leaves in it, drawn or folded
+	// away; unfiltered it takes the sub-system itself, which arrives as a
+	// sub-system with everything in it.
 	const shownInside = filtering() ? namesIn(node) : null;
 	const box = el('input', {
 		type: 'checkbox',
 		'aria-label': shownInside
-			? `the ${plural(shownInside.length, 'block')} shown in ${node.path}`
+			? `the ${plural(shownInside.length, 'block')} the filter leaves in ${node.path}`
 			: `${node.path}, and everything in it`,
 	});
 	box.checked = shownInside
@@ -466,14 +496,17 @@ function systemRow(node, depth) {
 	// either.
 	box.indeterminate = !box.checked
 		&& (shownInside ? shownInside.some(taken) : partly.has(node.path));
+	// What is drawn, which while the tree is filtered is the answer's fold
+	// rather than the tree's own.
 	const twisty = el('button', {
 		type: 'button', className: 'imp-twisty',
-		'aria-label': ui.open.has(node.path) ? 'Collapse' : 'Expand',
-	}, ui.open.has(node.path) ? '▾' : '▸');
+		'aria-label': open ? 'Collapse' : 'Expand',
+		'aria-expanded': open ? 'true' : 'false',
+	}, open ? '▾' : '▸');
 	twisty.addEventListener('click', (ev) => {
 		// Opening a sub-system is not taking it.
 		ev.stopPropagation();
-		if (ui.open.has(node.path)) ui.open.delete(node.path); else ui.open.add(node.path);
+		fold(node, !open);
 		redraw();
 	});
 
@@ -481,7 +514,7 @@ function systemRow(node, depth) {
 		className: 'imp-row imp-row-system', style: `--depth:${depth}`,
 		title: shownInside
 			? `${node.path} — the tick takes the ${plural(shownInside.length, 'block')} `
-				+ 'shown under it, since the tree is filtered'
+				+ 'the filter leaves in it, shown or folded away'
 			: `${node.path} — the tick takes it as a sub-system, with everything in it`,
 	}, box, twisty, el('span', { className: 'imp-name' }, node.name),
 	el('span', { className: 'imp-count' },

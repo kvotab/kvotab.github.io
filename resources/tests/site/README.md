@@ -1726,6 +1726,31 @@ opened no page of its own. Against the code before the answer had folds of its
 own, 10 of the 17 fail, the last of them because a click on a shut
 sub-system's row only showed it on the diagram.
 
+## test-chrome-kompartment-dialog-tree-search.py
+
+Kompartment's import dialog and the two trees of a choice, folding a search's
+answer as the block tree does.
+
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-dialog-tree-search.py    # expect 20/20
+
+Both fold by the block tree's rule (`openInAnswer` in
+`kompartment/src/ui/parts.js`), with folds of their own beside the tree's. The
+import dialog is opened as a person opens it, by Import with a file written by
+the test and the chooser's *Import blocks…*; the endpoint picker from the
+Probabilistic dialog, whose button the test presses by script, as the datafile
+test does, since the tree covers the panel it is in. With real clicks and keys:
+in the import dialog a search opens every sub-system holding a match and the
+arrows say so; an arrow shuts one in the answer, narrowed and widened back it
+stays shut, and its tick still takes the two matches folded away in it; a
+search that finds something new in it opens it; and clearing the search brings
+back the tree folded as it was. In the picker the same, with the right-click
+menu's Collapse all and Expand all, left and right on a row, each key the
+page's to take, and a block moved into a fold shut in the other tree's answer
+opening it there; and the page raised nothing and the browser opened no page of
+its own. Against the code before these folds, 11 of the 20 fail, among them a
+search's arrow that changed the import dialog's own folds, so a sub-system shut
+in the answer came back open once the search was cleared.
+
 ## test-chrome-kompartment-switched-off.py
 
 Kompartment's per-index values for an index that is switched off.

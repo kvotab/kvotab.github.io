@@ -31,6 +31,8 @@ import {
 } from '../src/ui/prefix.js';
 import { SvgCanvas } from '../src/ui/svgcanvas.js';
 import { renderBlockTree, treeTools, resetFolds } from '../src/ui/tree.js';
+import { renderDualTree, dualTreeState } from '../src/ui/dualtree.js';
+import { openInAnswer } from '../src/ui/parts.js';
 
 /** [name, fn] for the suite. */
 export const TESTS = [];
@@ -580,6 +582,11 @@ function stubDocument() {
 				contains: (c) => classes().includes(c),
 				add: (...c) => { this.className = [...new Set([...classes(), ...c])].join(' '); },
 				remove: (...c) => { this.className = classes().filter((x) => !c.includes(x)).join(' '); },
+				toggle: (c, force) => {
+					const on = force ?? !classes().includes(c);
+					if (on) this.classList.add(c); else this.classList.remove(c);
+					return on;
+				},
 			};
 		}
 
@@ -1034,6 +1041,148 @@ test('a search’s answer folds like the tree, keeps its folds while it narrows,
 		assert(!keys().includes('b:Geosphere.Kd_rock'), json(keys()));
 		rowOf('Geosphere').fire('click');
 		assert(keys().includes('b:Geosphere.Kd_rock'), json(keys()));
+	} finally {
+		if (previous === undefined) delete globalThis.document;
+		else globalThis.document = previous;
+	}
+});
+
+test('a fold shut in a search’s answer stays shut while the search finds nothing new in it, and opens once it does', () => {
+	// The one rule the left panel's tree, the import dialog's and the two
+	// trees of a choice fold their answers by.
+	const shut = new Map([['A', new Set(['a1', 'a2'])]]);
+	let asked = 0;
+	const holding = (names) => () => { asked++; return names; };
+	assert(openInAnswer(shut, 'B', holding(['b'])) && asked === 0,
+		'a fold never shut reads as shut, or was asked what it holds');
+	assert(!openInAnswer(shut, 'A', holding(['a1', 'a2'])), 'a fold holding what it held opened');
+	assert(!openInAnswer(shut, 'A', holding(['a2'])), 'narrowed, a fold opened');
+	assert(!openInAnswer(shut, 'A', holding([])) && shut.has('A'), 'a fold kept shut was forgotten');
+	assert(openInAnswer(shut, 'A', holding(['a1', 'x'])), 'a fold holding a new match stayed shut');
+	assert(!shut.has('A'), 'a fold that opened is still kept as shut');
+	assert(openInAnswer(shut, 'A', holding(['a1'])), 'a fold that opened shut again by itself');
+	// Asked as a list or as a set, which is what the trees hand it.
+	shut.set('C', new Set(['c']));
+	assert(!openInAnswer(shut, 'C', () => new Set(['c'])) && openInAnswer(shut, 'C', () => new Set(['c', 'd'])),
+		'a fold asked with a set folds otherwise than with a list');
+});
+
+test('the two trees of a choice fold a search’s answer as the left panel does, and open it where a move lands', () => {
+	const items = [
+		'Kd', 'Near.Kd_buffer', 'Near.Waste.Kd', 'Near.Waste.Water', 'Far.Kd_rock', 'Far.Rock',
+		'Bio.Kd_soil', 'Bio.Kd_water', 'Bio.porosity',
+	].map((name) => ({ key: name, name, kind: /Water$|Rock$/.test(name) ? 'compartment' : 'parameter' }));
+	// One block chosen already, so that the right-hand tree has a search of
+	// its own to fold.
+	const chosen = new Set(['Bio.Kd_soil']);
+
+	// Synchronous to the restore, as the left panel's test is: `document` is
+	// global.
+	const previous = globalThis.document;
+	globalThis.document = stubDocument();
+	try {
+		const host = document.createElement('div');
+		const ui = dualTreeState();
+		let moved = 0;
+		renderDualTree(host, { items, chosen, ui, titles: ['Not kept', 'Kept'], onChange: () => { moved++; } });
+		const [left, right] = host.querySelectorAll('dual-tree');
+		const [findLeft, findRight] = host.querySelectorAll('dual-search');
+		const groupBox = host.querySelector('dual-foot').children.find((c) => c.tagName === 'INPUT');
+		// A node's key, readable: `s:Near`, `i:Near.Kd_buffer`, `g:Near:parameter`.
+		const nul = String.fromCharCode(0);
+		const short = (k) => k.split(nul).join(':');
+		const trows = (tree) => tree.children.filter((c) => c.classList?.contains('trow'));
+		const rows = (tree) => trows(tree).map((c) => short(c.dataset.node));
+		const rowOf = (tree, k) => trows(tree).find((c) => short(c.dataset.node) === k);
+		const arrow = (tree, k) => rowOf(tree, k).children.find((c) => c.classList?.contains('twisty')).fire('click');
+		const find = (box, text) => { box.value = text; box.fire('input'); };
+		const press = (tree, k, key) => { document.activeElement = rowOf(tree, k); tree.fire('keydown', { key }); };
+
+		// The tree, with one sub-system opened by hand.
+		assert(json(rows(left)) === json(['s:Bio', 's:Far', 's:Near', 'i:Kd']), json(rows(left)));
+		arrow(left, 's:Far');
+		const before = ['s:Bio', 's:Far', 'i:Far.Kd_rock', 'i:Far.Rock', 's:Near', 'i:Kd'];
+		assert(json(rows(left)) === json(before), json(rows(left)));
+
+		// A search opens everything holding a match, and its arrows fold it.
+		find(findLeft, 'Kd');
+		const answer = ['s:Bio', 'i:Bio.Kd_water', 's:Far', 'i:Far.Kd_rock', 's:Near', 's:Near.Waste', 'i:Near.Waste.Kd',
+			'i:Near.Kd_buffer', 'i:Kd'];
+		assert(json(rows(left)) === json(answer), json(rows(left)));
+		arrow(left, 's:Near');
+		const nearShut = ['s:Bio', 'i:Bio.Kd_water', 's:Far', 'i:Far.Kd_rock', 's:Near', 'i:Kd'];
+		assert(json(rows(left)) === json(nearShut), json(rows(left)));
+		assert(rowOf(left, 's:Near').getAttribute('aria-expanded') === 'false'
+			&& rowOf(left, 's:Far').getAttribute('aria-expanded') === 'true', 'the rows do not say which are shut');
+		assert(json([...ui.sides[0].open].map(short)) === json(['s:Far']), 'shut in the answer, a fold shut the tree’s own too');
+
+		// Narrowed and widened back, the search finds nothing new in it: shut.
+		find(findLeft, 'Kd_');
+		assert(json(rows(left)) === json(['s:Bio', 'i:Bio.Kd_water', 's:Far', 'i:Far.Kd_rock', 's:Near']), json(rows(left)));
+		find(findLeft, 'Kd');
+		assert(json(rows(left)) === json(nearShut), json(rows(left)));
+		// A search that finds something new in it opens it, and it stays open.
+		find(findLeft, 'Waste');
+		assert(json(rows(left)) === json(['s:Near', 's:Near.Waste', 'i:Near.Waste.Kd', 'i:Near.Waste.Water']), json(rows(left)));
+		find(findLeft, 'Kd');
+		assert(json(rows(left)) === json(answer), json(rows(left)));
+
+		// The keys, and a double-click on a heading.
+		press(left, 's:Near', 'ArrowLeft');
+		assert(json(rows(left)) === json(nearShut), `left did not shut it: ${json(rows(left))}`);
+		press(left, 's:Near', 'ArrowRight');
+		assert(json(rows(left)) === json(answer), `right did not open it: ${json(rows(left))}`);
+		rowOf(left, 's:Far').fire('dblclick');
+		assert(!rows(left).includes('i:Far.Kd_rock'), `a double-click did not shut a heading: ${json(rows(left))}`);
+		rowOf(left, 's:Far').fire('dblclick');
+		assert(rows(left).includes('i:Far.Kd_rock'), `a double-click did not open a heading: ${json(rows(left))}`);
+
+		// Grouped by type, the kind headings fold in the answer too.
+		groupBox.checked = true;
+		groupBox.fire('change');
+		assert(rows(left).includes('g:Near.Waste:parameter') && rows(left).includes('i:Near.Waste.Kd'), json(rows(left)));
+		arrow(left, 'g:Near.Waste:parameter');
+		assert(rows(left).includes('g:Near.Waste:parameter') && !rows(left).includes('i:Near.Waste.Kd'), json(rows(left)));
+		groupBox.checked = false;
+		groupBox.fire('change');
+
+		// Cleared, the tree is folded as it was before the search.
+		find(findLeft, '');
+		assert(json(rows(left)) === json(before), `cleared: ${json(rows(left))}`);
+		assert(ui.sides[0].searchShut === null, 'a cleared search keeps its folds for the next one');
+		find(findLeft, 'Kd');
+		assert(json(rows(left)) === json(answer), `a new search does not start all open: ${json(rows(left))}`);
+
+		// --- a move into a fold shut in the other side's answer ----------------------------
+		find(findRight, 'Kd');
+		assert(json(rows(right)) === json(['s:Bio', 'i:Bio.Kd_soil']), json(rows(right)));
+		arrow(right, 's:Bio');
+		assert(json(rows(right)) === json(['s:Bio']), json(rows(right)));
+		// One that the search there does not find leaves the fold shut.
+		find(findLeft, 'porosity');
+		rowOf(left, 'i:Bio.porosity').fire('dblclick');
+		assert(chosen.has('Bio.porosity') && json(rows(right)) === json(['s:Bio']), `${json(rows(right))}`);
+		// One that it finds opens it.
+		find(findLeft, 'Kd');
+		rowOf(left, 'i:Bio.Kd_water').fire('dblclick');
+		assert(chosen.has('Bio.Kd_water') && json(rows(right)) === json(['s:Bio', 'i:Bio.Kd_soil', 'i:Bio.Kd_water']),
+			`a block moved into a shut fold is hidden: ${json(rows(right))}`);
+		// Shut again over both, and one taken out from under the fold -- the
+		// search narrowed to it, the sub-system selected, which stands for what
+		// it shows, and Enter -- leaves it shut. Back once more, the block is
+		// what came in, though the fold held it when it was shut.
+		arrow(right, 's:Bio');
+		find(findRight, 'Kd_w');
+		assert(json(rows(right)) === json(['s:Bio']), `narrowed, the fold opened: ${json(rows(right))}`);
+		rowOf(right, 's:Bio').fire('click');
+		press(right, 's:Bio', 'Enter');
+		assert(!chosen.has('Bio.Kd_water'), 'Enter on the sub-system did not move what it shows');
+		find(findRight, 'Kd');
+		assert(json(rows(right)) === json(['s:Bio']), `with one gone, the fold opened: ${json(rows(right))}`);
+		rowOf(left, 'i:Bio.Kd_water').fire('dblclick');
+		assert(chosen.has('Bio.Kd_water') && json(rows(right)) === json(['s:Bio', 'i:Bio.Kd_soil', 'i:Bio.Kd_water']),
+			`a block moved back into a fold shut over it is hidden: ${json(rows(right))}`);
+		assert(moved === 4, `${moved} moves were told to the dialog, not 4`);
 	} finally {
 		if (previous === undefined) delete globalThis.document;
 		else globalThis.document = previous;

@@ -2454,7 +2454,14 @@ results*, whose list is the model's endpoints. For those the right-hand side is
 **two trees**: what is not in the file on the left, what is on the right. Each
 is laid out like the model tree in the left panel, sub-systems and all, with its
 own **search** (wildcards work: `C*_out`) and its own filter by kind; *Group by
-type* underneath puts a heading for each kind inside every sub-system.
+type* underneath puts a heading for each kind inside every sub-system. While a
+search or filter is on, everything in the tree holding a match is open, and it
+folds as the left panel's tree does: by a row's arrow, the arrow keys, a
+double-click on a heading, or **Expand all** and **Collapse all** on the
+right-click menu. A fold closed during a search stays closed while the search is
+narrowed, and opens again once it holds a match it did not hold when it was
+closed — one a wider search finds, or a block moved into it. Clearing the search
+brings the tree back folded as it was.
 
 Blocks move from one tree to the other by **dragging**, by **double-clicking**,
 with **Enter**, from the **right-click menu**, or with the buttons between the
@@ -5803,11 +5810,17 @@ is its checkbox, and:
   every parameter in the file and nothing else. `None` follows the same rule.
 - **A sub-system's own tick** takes it whole — it arrives as a sub-system, with
   everything in it at every depth. While the tree is filtered it cannot honestly
-  mean that, so it takes what is *shown* under it instead, and the count beside
-  it changes to match.
+  mean that, so it takes the blocks the filter leaves in it instead, folded away
+  or not, and the count beside it changes to match.
 - A block that is already coming inside a sub-system you took whole is shown
   ticked and inert: nothing can take it back out from under the sub-system
   carrying it.
+
+While the search or a chip narrows the tree, every sub-system holding a match is
+open, and its arrow folds it out of the way, as in the left panel: it stays
+folded while the search is narrowed, and opens again once the search finds
+something in it that was not there when it was folded. Clearing the search
+brings the tree back folded as it was.
 
 **What comes along without being asked for.** Two things, marked in the tree as
 they become relevant so you can see them arrive:

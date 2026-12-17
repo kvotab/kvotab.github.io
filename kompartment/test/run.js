@@ -39073,7 +39073,7 @@ test('the whole row is the control, not the checkbox', async () => {
 	// hyphenated key lands an expando on the element and nothing in the DOM.
 	// The dialog builds with the panels' `el`, which sets one as an attribute
 	// (see *a hyphenated property reaches the element as an attribute*).
-	assert(/import \{ el \} from '\.\/parts\.js';/.test(dialog) && !/^const el = /m.test(dialog),
+	assert(/import \{ el(?:, \w+)* \} from '\.\/parts\.js';/.test(dialog) && !/^const el = /m.test(dialog),
 		'aria-label is assigned as a property, so it never reaches the DOM');
 });
 

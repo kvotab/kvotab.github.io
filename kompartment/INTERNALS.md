@@ -10287,11 +10287,22 @@ they were, which is what clearing the search brings back, and a search after a
 clear starts with every fold open. A fold stays shut while everything it holds
 is among what it held -- a search narrowed, or widened back -- and opens,
 forgetting it was shut, as soon as it holds a match it did not, so a fold shut
-over one answer never hides what another finds (`expanded` in `renderBlockTree`).
-A selection made elsewhere opens the folds down to it in both, in the answer
-only where the answer holds it. A click on a sub-system's row opens it in both
-as well, and draws the tree before the diagram goes there, since that walk
-only moves the row's mark.
+over one answer never hides what another finds (`openInAnswer` in
+`src/ui/parts.js`). A selection made elsewhere opens the folds down to it in
+both, in the answer only where the answer holds it. A click on a sub-system's
+row opens it in both as well, and draws the tree before the diagram goes there,
+since that walk only moves the row's mark.
+
+The import dialog's tree and the two trees a choice is made in (`dualtree.js`:
+the endpoints, Save…'s lists, the inputs of an analysis) fold their answers by
+the same rule, each with a `searchShut` beside its own folds: a sub-system of
+the import dialog keeps the names of its matches, a node of the two trees the
+keys of what it stands for. There the arrows, the arrow keys, a double-click
+on a heading and the menu's Expand all and Collapse all fold the answer; a
+block moved into a tree is taken out of what its folds held, so a fold shut in
+that tree's answer opens on what came in, even on a block that left it before.
+The import dialog's sub-system, folded, still takes what the filter leaves in
+it: its tick is about the matches, not the rows drawn.
 
 A press on the empty canvas -- how every pan starts -- changes nothing but the
 camera: the selection waits for the release (`_onUp`), and is cleared only

@@ -88,6 +88,37 @@ export function treeRow(depth, spec, onOpen) {
 }
 
 /**
+ * Whether a fold of a search's answer is drawn open.
+ *
+ * While a search or a filter narrows a tree, everything still holding a match
+ * is open -- a result you have to go digging for is not a result -- but for
+ * the folds shut in the answer: `shut` holds each with the matches it held
+ * when it was shut. One stays shut while everything it holds is among those,
+ * as it is with the search narrowed or widened back, and opens, forgetting it
+ * was shut, once it holds a match it did not: a fold shut over one answer
+ * never hides what another finds. They are kept apart from the tree's own
+ * folds, which are what clearing the search brings back. The left panel's
+ * tree, the import dialog's and the two trees of a choice (./tree.js,
+ * ./importblocks.js, ./dualtree.js) all fold their answers by this.
+ *
+ * @param {Map<string, Set<string>>} shut  the folds shut in the answer; one that opens is taken out
+ * @param {string} key
+ * @param {() => Iterable<string>} holds   the matches the fold holds now, asked only of a shut one
+ * @returns {boolean}
+ */
+export function openInAnswer(shut, key, holds) {
+	const held = shut.get(key);
+	if (!held) return true;
+	for (const name of holds()) {
+		if (!held.has(name)) {
+			shut.delete(key);
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
  * The part of the window this tool can be seen in, as `{ top, bottom, left,
  * right }` in the window's pixels.
  *

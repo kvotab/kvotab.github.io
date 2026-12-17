@@ -28,7 +28,7 @@ import { blockIcon, sampleMark } from './icons.js';
 import { symbolNodes, symbolText } from './symbol.js';
 import { hasSymbol } from '../domain/symbol.js';
 import { summarise } from './summary.js';
-import { el, treeRow } from './parts.js';
+import { el, treeRow, openInAnswer } from './parts.js';
 import { paintSwatch } from './chart.js';
 
 /** The last block the tree scrolled to, so it only chases a *new* selection. */
@@ -276,26 +276,14 @@ export function renderBlockTree(host, project, selection, hooks = {}, filter = n
 		});
 
 		/**
-		 * Whether a fold is open. While a search is on, everything still
-		 * holding a match is -- a result you have to go digging for is not a
-		 * result -- but for the folds shut in the answer, each kept with the
-		 * matches it held then (`fold`). One stays shut while the search finds
-		 * nothing in it that was not there, as it does narrowed or widened back,
-		 * and opens, forgetting it was shut, once it finds something new there:
-		 * a fold shut over one answer never hides what another finds. `inside`
-		 * gives the names of the matches the fold holds now; without it a fold
-		 * kept shut reads as shut.
+		 * Whether a fold is open: the tree's own folds, or while a search is
+		 * on, the answer's (`openInAnswer`, and `fold` for how one is shut).
+		 * `inside` gives the names of the matches the fold holds now; without
+		 * it a fold kept shut reads as shut.
 		 */
-		const expanded = (key, inside = null) => {
-			if (!filtering) return state.open.has(key);
-			const shut = state.searchShut.get(key);
-			if (!shut) return true;
-			if (inside && inside().some((name) => !shut.has(name))) {
-				state.searchShut.delete(key);
-				return true;
-			}
-			return false;
-		};
+		const expanded = (key, inside = null) => (filtering
+			? openInAnswer(state.searchShut, key, inside ?? (() => []))
+			: state.open.has(key));
 		/**
 		 * Opens or shuts a fold in the folds on screen: the tree's, or while a
 		 * search is on, its answer's, which leaves the tree's as they were.

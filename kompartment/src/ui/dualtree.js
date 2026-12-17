@@ -24,7 +24,7 @@
  * a move, through `onChange`, and redraws what depends on the choice.
  */
 
-import { el, treeRow } from './parts.js';
+import { el, treeRow, openInAnswer } from './parts.js';
 import { blockIcon } from './icons.js';
 import { openMenu } from './menu.js';
 import { nameMatcher, KIND_LABEL } from '../domain/edit.js';
@@ -32,9 +32,14 @@ import { nameMatcher, KIND_LABEL } from '../domain/edit.js';
 /** Rows drawn in one tree at once. The search is how the rest are reached. */
 export const MOST_ROWS = 600;
 
-/** What the two trees remember between rebuilds of the dialog around them. */
+/**
+ * What the two trees remember between rebuilds of the dialog around them.
+ * `open` is a side's own folds; `searchShut` the folds shut in the answer
+ * while its search or filter is on, each with the keys it held when it was
+ * shut (`openInAnswer`), and null while neither is.
+ */
 export function dualTreeState() {
-	const side = () => ({ query: '', kind: '', open: new Set(), sel: new Set(), anchor: null });
+	const side = () => ({ query: '', kind: '', open: new Set(), searchShut: null, sel: new Set(), anchor: null });
 	return { sides: [side(), side()], group: false };
 }
 
@@ -42,6 +47,14 @@ export function dualTreeState() {
 const itemKey = (key) => `i\u0000${key}`;
 const systemKey = (path) => `s\u0000${path}`;
 const groupKey = (path, kind) => `g\u0000${path}\u0000${kind}`;
+
+/**
+ * Every fold of a side's answer shut, each with what it holds: Collapse all
+ * while a search is on. A block is no fold.
+ */
+const answerShut = (b) => new Map([...b.cover]
+	.filter(([key]) => !key.startsWith(itemKey('')))
+	.map(([key, keys]) => [key, new Set(keys)]));
 
 const parentOf = (path) => (path.includes('.') ? path.slice(0, path.lastIndexOf('.')) : '');
 const ORDER = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
@@ -207,7 +220,14 @@ export function renderDualTree(host, {
 		// away -- is dropped, so what the buttons say is what they would move.
 		for (const k of [...u.sel]) if (!b.cover.has(k)) u.sel.delete(k);
 		let hidden = 0;
-		const expanded = (key) => b.filtering || u.open.has(key);
+		// The side's own folds, or while its search or filter is on, the
+		// answer's, which start all open and leave the side's own as they were:
+		// a search cleared brings the tree back folded as it was.
+		if (!b.filtering) u.searchShut = null;
+		else u.searchShut ??= new Map();
+		const expanded = (key) => (b.filtering
+			? openInAnswer(u.searchShut, key, () => b.cover.get(key) ?? [])
+			: u.open.has(key));
 
 		const row = (depth, spec) => {
 			if (rows[s].length >= MOST_ROWS) { hidden += spec.weight ?? 1; return null; }
@@ -336,9 +356,17 @@ export function renderDualTree(host, {
 		allLeft.disabled = !built[1]?.root.deep.length;
 	}
 
+	/** Opens or shuts a fold of what side `s` shows: its own, or its answer's. */
 	function toggle(s, key, want) {
-		if (want) ui.sides[s].open.add(key);
-		else ui.sides[s].open.delete(key);
+		const u = ui.sides[s];
+		if (built[s]?.filtering) {
+			if (want) u.searchShut.delete(key);
+			else u.searchShut.set(key, new Set(built[s].cover.get(key) ?? []));
+		} else if (want) {
+			u.open.add(key);
+		} else {
+			u.open.delete(key);
+		}
 		drawSide(s);
 		updateButtons();
 	}
@@ -386,6 +414,10 @@ export function renderDualTree(host, {
 				if (ui.group) there.open.add(groupKey(parentOf(it.name), it.kind ?? ''));
 			}
 		}
+		// Where that side's search is on, a fold shut in its answer opens on
+		// what came into it: forgotten, what came in is a match the fold did
+		// not hold when it was shut, even if it left from there before.
+		for (const held of there.searchShut?.values() ?? []) for (const k of list) held.delete(k);
 		ui.sides[s].sel.clear();
 		ui.sides[s].anchor = null;
 		drawAll();
@@ -409,7 +441,13 @@ export function renderDualTree(host, {
 				{ separator: true },
 				{ label: 'Select everything shown', disabled: !rows[s].length,
 					onPick: () => { u.sel = new Set(rows[s].map((r) => r.key)); markSelection(s); updateButtons(); } },
+				// While a search is on, these fold its answer, as the arrows do.
 				{ label: 'Expand all', onPick: () => {
+					if (built[s]?.filtering) {
+						u.searchShut = new Map();
+						drawSide(s);
+						return;
+					}
 					const add = (node) => {
 						for (const sys of node.systems) { u.open.add(systemKey(sys.path)); add(sys); }
 						if (ui.group) for (const x of node.items) u.open.add(groupKey(node.path, x.it.kind ?? ''));
@@ -417,7 +455,11 @@ export function renderDualTree(host, {
 					add(build(on(s), { ...u, query: '', kind: '' }, ui.group).root);
 					drawSide(s);
 				} },
-				{ label: 'Collapse all', onPick: () => { u.open.clear(); drawSide(s); } },
+				{ label: 'Collapse all', onPick: () => {
+					if (built[s]?.filtering) u.searchShut = answerShut(built[s]);
+					else u.open.clear();
+					drawSide(s);
+				} },
 			],
 		});
 	}
