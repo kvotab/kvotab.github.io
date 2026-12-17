@@ -1,0 +1,14 @@
+# kvotab/dose_coefficients: Dose Coefficients on its own, made by build.py.
+# The paths it starts from come after the "key: value" lines: a file, or a
+# folder with a closing /. What they use comes along by itself (README.md here).
+repo: kvotab/dose_coefficients
+description: Dose Coefficients: the ICRP's dose coefficients for intakes of radionuclides, and for external exposure, calculated in the browser. Made from kvotab/kvotab.github.io
+run: python3 resources/tests/serve.py 8000
+open: http://127.0.0.1:8000/dose_coefficients.html
+
+dose_coefficients.html
+dose_coefficients/
+# The decay data menu lists NNDC's archive of ENSDF releases from the Chart
+# of Nuclides' list of it, which ensdf/js/ensdf-sources.js loads by a name
+# made when it runs
+ensdf/data/nndc.js

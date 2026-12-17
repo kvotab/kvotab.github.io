@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A big tool as a repository of its own, made from this one.
+"""A tool as a repository of its own, made from this one.
 
     python3 scripts/tool-repos/build.py --list <tool>             what its repository holds, and why
     python3 scripts/tool-repos/build.py <tool> --out <folder>     write that into a new folder

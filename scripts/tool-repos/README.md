@@ -1,4 +1,4 @@
-# A repository for each big tool
+# A repository for each listed tool
 
 `build.py` makes a repository for one tool out of this one: the tool's page and
 folder, and every file of this repository that they use, at the same paths as
@@ -13,6 +13,11 @@ published, and nothing is changed in them.
 | `smui.txt` | [kvotab/smui](https://github.com/kvotab/smui) | the Data Browser's page, which hands it selections; Kompartment modules and the Data Browser's fixtures, for the tests |
 | `rtm.txt` | [kvotab/rtm](https://github.com/kvotab/rtm) | the Data Browser's page, which *View in Data Browser* opens; the files it borrows from FACSIMILE, the Simple Functions, the distributions page and Kompartment |
 | `rb.txt` | [kvotab/rb](https://github.com/kvotab/rb) | smui's page and its Python package, which *Send to User Interface for statsmodels* opens; the VS Code extension the *VS Code* button downloads |
+| `dose_coefficients.txt` | [kvotab/dose_coefficients](https://github.com/kvotab/dose_coefficients) | the Chart of Nuclides' ENSDF reader, and its list of NNDC's archive, which the decay data menu offers; the site's ODE solver |
+| `distributions.txt` | [kvotab/distributions](https://github.com/kvotab/distributions) | the site's Excel writer, which saves its samples |
+| `ensdf.txt` | [kvotab/ensdf](https://github.com/kvotab/ensdf) | the ICRP 107 decay data that `tests/test-parse.js` checks the release against, and the rules its page script's files share (`resources/tests/ui-files.js`) |
+| `sudoku.txt` | [kvotab/sudoku](https://github.com/kvotab/sudoku) | nothing beyond the site's frame: its styles, menu, fonts and full-window bar |
+| `vectorize.txt` | [kvotab/vectorize](https://github.com/kvotab/vectorize) | nothing beyond the site's frame: its styles, menu, fonts and full-window bar |
 
 ## What a tool's repository holds
 
