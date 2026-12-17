@@ -9130,6 +9130,21 @@ On a window too narrow for twelve columns — a phone — they stack in one colu
 in the order the page is read: band by band down the page, and each band
 column by column, so a column of sliders comes before the chart beside it.
 
+The page is drawn at 100% to begin with: at most 1400 pixels wide, in the
+middle of a wider window. The buttons at the right of the title bar draw it at
+another size. **−** and **+** make it smaller and larger, from half to four
+times, in the steps a browser's own zoom takes, and the size between them takes
+it back to 100%. **Fit** draws the whole page in the window, as large as it
+will go: a wide page as wide as the window, a tall one as tall. It stays on
+from page to page and as the window changes, until it is pressed again or
+another size is chosen. Everything on the page is drawn at the size — the
+words, the controls, and the charts and scenes, which are drawn sharper, not
+stretched — and a page drawn so large that it is as narrow as a phone's is
+stacked in one column, as on a phone. The size belongs to the browser, not to
+the app: it is kept for the next time on this computer, and goes with no file
+or link. On a phone, which has its own pinch, and in a browser too old to draw
+a page at another size, the buttons are not shown.
+
 Each change to a control runs the model: a slider as it is let go, and while it
 is dragged too when the last solve took less than about four tenths of a
 second. A control moved while a run is going leaves one run owed, made when

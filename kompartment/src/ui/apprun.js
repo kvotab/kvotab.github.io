@@ -15,15 +15,19 @@
  * and when the time moves each part that follows it is told (`tick`) -- told,
  * not updated, because a slider played at eleven steps a second must not
  * lay out every chart again at each of them.
+ *
+ * The page is drawn at a size its user chooses, at the end of the bar: see
+ * "the size the page is drawn at" below.
  */
 
 import { el } from './parts.js';
 import { buildComponent, gridItem } from './appwidgets.js';
 import { pageClock } from './appclock.js';
-import { wearTheme } from './appdesigner.js';
+import { wearTheme, ROW, GAP } from './appdesigner.js';
 import * as apps from '../domain/apps.js';
 import { usesSpread } from '../domain/appinputs.js';
 import { homeLink, endButtons } from './sitechrome.js';
+import { storedText, storeText } from './browserstore.js';
 
 let root = null;
 let hooks = null;
@@ -33,6 +37,196 @@ let drawn = [];
 let page = 0;
 /** The time on show on the page that is up, where it has a Time slider. */
 let clock = null;
+/** How many rows the page that is up has, for Fit. */
+let pageRows = 0;
+/** What watches the room the page has, for Fit: one for each drawing of the page. */
+let watcher = null;
+
+// --- the size the page is drawn at ---------------------------------------------------
+//
+// At 100% a page is 1400 pixels wide at most, and as wide as the window where
+// that is narrower: on a wide window it stood in the middle at that size,
+// with the rest of the window empty and no way to have it larger. Its user
+// can now choose a size, at the end of the bar: smaller, larger, back to
+// 100%, or Fit -- the whole page in the window, as large as it will go.
+//
+// By CSS `zoom` on the sheet the parts are on: the page is laid out again at
+// the size, as the browser's own zoom lays out a page, so its words, charts
+// and scenes are drawn larger rather than stretched, and a window too narrow
+// for the page at the size lays it out narrower, in one column where it is as
+// narrow as a phone. A canvas is drawn in its own pixels and a pointer read
+// in the window's, which the chart, the scene and the profile allow for
+// (`cssZoom` in ./canvasparts.js). The bar keeps its size.
+//
+// Kept by the browser, not the model: a size is the screen's, and the same
+// app on another screen wants another. Not on a phone, which has its own
+// pinch, nor in a browser whose `zoom` is not yet the standard one (no
+// `currentCSSZoom`), where a pointer over a canvas would be read wrongly.
+
+/** The sizes Smaller and Larger step through, as a browser's own zoom does. */
+export const APP_SIZES = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
+const SIZE_MIN = APP_SIZES[0];
+const SIZE_MAX = APP_SIZES[APP_SIZES.length - 1];
+/** How wide a page is at 100% at most: `.app-run-sheet > .app-grid` in css/app.css. */
+export const PAGE_WIDTH = 1400;
+const SIZE_KEY = 'kompartment.appSize';
+/** A phone, where the page is one column and the size is the browser's pinch: as css/app.css says it. */
+const PHONE = '(max-width: 640px)';
+
+const clampSize = (k) => Math.min(SIZE_MAX, Math.max(SIZE_MIN, k));
+
+/** The size chosen: `fit`, or the size `k`. */
+let sized = (() => {
+	const text = storedText(SIZE_KEY);
+	if (text === 'fit') return { fit: true, k: 1 };
+	const k = Number(text);
+	return { fit: false, k: text != null && Number.isFinite(k) && k > 0 ? clampSize(k) : 1 };
+})();
+
+/** Whether the page can be drawn at another size here. */
+function sizable() {
+	return typeof Element !== 'undefined' && 'currentCSSZoom' in Element.prototype
+		&& typeof matchMedia === 'function' && !matchMedia(PHONE).matches;
+}
+
+/**
+ * The size at which the whole page is in the room it has, as large as it
+ * will go: its rows in the height, and its width at 100% in the width -- but
+ * a window narrower than a page at 100% never makes it smaller, since at
+ * 100% the page is laid out narrower then.
+ *
+ * @param {{width: number, height: number, rows: number}} room  the room in
+ *   pixels, and how many rows the page has
+ */
+export function fitSize({ width, height, rows }) {
+	if (!(width > 0 && height > 0 && rows > 0)) return 1;
+	const tall = rows * ROW + (rows - 1) * GAP;
+	// Floored to a hundredth: a page a hair taller than the room, by rounding,
+	// would grow a scrollbar, which takes width, which a fit to the width
+	// would then follow down.
+	return clampSize(Math.floor(100 * Math.min(Math.max(1, width / PAGE_WIDTH), height / tall)) / 100);
+}
+
+/** The next of `APP_SIZES` from `k`: up for `dir` 1, down for -1; null past the end. */
+export function stepSize(k, dir) {
+	const next = dir > 0 ? APP_SIZES.find((s) => s > k + 1e-9) : APP_SIZES.findLast((s) => s < k - 1e-9);
+	return next ?? null;
+}
+
+/** The size as the bar says it: `100%`. */
+export const sizeText = (k) => `${Math.round(k * 100)}%`;
+
+/**
+ * The room the page has: the body's box inside its padding -- its scrollbar's
+ * room included, since a page drawn at Fit's size needs none. Measured
+ * without, a page drawn larger, with a scrollbar, would fit smaller than the
+ * same page at 100%, without.
+ */
+function roomOf(body) {
+	const s = getComputedStyle(body);
+	return {
+		width: body.offsetWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight),
+		height: body.offsetHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom),
+		rows: pageRows,
+	};
+}
+
+/** The size the page is to be drawn at now: the one chosen, or Fit's in the room there is; null where there is no room yet. */
+function sizeNow(body) {
+	if (!sizable()) return 1;
+	if (!sized.fit) return sized.k;
+	if (!pageRows) return 1;
+	const room = roomOf(body);
+	return room.width > 0 && room.height > 0 ? fitSize(room) : null;
+}
+
+/**
+ * Draws the page at the size it is to be: the sheet's zoom, and the parts
+ * drawn on a canvas painted again, since the dots a canvas holds follow its
+ * size on the screen and it is not told of a zoom that leaves its own size
+ * as it was. The view keeps the same part of the page at its top.
+ */
+function applySize() {
+	const body = root?.querySelector('.app-run-body');
+	const sheet = body?.querySelector('.app-run-sheet');
+	if (!sheet) return;
+	const k = sizeNow(body);
+	if (k == null) return;
+	const was = Number(sheet.style.zoom) || 1;
+	if (Math.abs(k - was) > 1e-9) {
+		const top = body.scrollTop;
+		sheet.style.zoom = k === 1 ? '' : String(k);
+		body.scrollTop = (top * k) / was;
+		redrawAppRun();
+	}
+	// Laid out in one column where the page at its size is as narrow as a
+	// phone's (css/app.css): only larger, since smaller is wider.
+	sheet.classList.toggle('is-larger', k > 1);
+	paintSize(k);
+}
+
+/** The bar's size buttons, as the size is. */
+function paintSize(k) {
+	const group = root?.querySelector('.app-run-size');
+	if (!group) return;
+	group.hidden = !sizable();
+	const level = group.querySelector('.app-run-level');
+	level.textContent = sizeText(k);
+	level.setAttribute('aria-label', `${sizeText(k)}: back to 100%`);
+	group.querySelector('.app-run-smaller').disabled = k <= SIZE_MIN + 1e-9;
+	group.querySelector('.app-run-larger').disabled = k >= SIZE_MAX - 1e-9;
+	group.querySelector('.app-run-fit').setAttribute('aria-pressed', String(sized.fit));
+}
+
+/** A size chosen: kept, and the page drawn at it. */
+function chooseSize(next) {
+	sized = next;
+	storeText(SIZE_KEY, next.fit ? 'fit' : String(next.k));
+	applySize();
+}
+
+/** The size the page is drawn at now, as the bar says it. */
+function shownSize() {
+	return Number(root?.querySelector('.app-run-sheet')?.style.zoom) || 1;
+}
+
+/**
+ * The size at the end of the bar: smaller, the size itself, which takes it
+ * back to 100%, larger, and Fit, which stays on -- from page to page and as
+ * the window changes -- until it is pressed again or another size is chosen.
+ * As the Matrix's zoom reads, in plainer words for whoever uses the app.
+ */
+function sizeGroup() {
+	const button = (text, title, act, className) => {
+		const b = el('button', { type: 'button', className: `ghost ${className}`, title, 'aria-label': title }, text);
+		b.addEventListener('click', act);
+		return b;
+	};
+	const step = (dir) => {
+		const next = stepSize(shownSize(), dir);
+		if (next != null) chooseSize({ fit: false, k: next });
+	};
+	return el('div', { className: 'app-run-size', role: 'group', 'aria-label': 'Size of the page' },
+		button('−', 'Smaller', () => step(-1), 'app-run-smaller'),
+		button(sizeText(1), 'Back to 100%', () => chooseSize({ fit: false, k: 1 }), 'app-run-level'),
+		button('+', 'Larger', () => step(1), 'app-run-larger'),
+		button('Fit', 'Fit: the whole page in the window, as large as it will go', () => chooseSize(
+			sized.fit ? { fit: false, k: shownSize() } : { fit: true, k: sized.k }), 'app-run-fit'));
+}
+
+/** Watches the room the page has, for Fit: a window made larger has the page larger. */
+function watchRoom(body) {
+	watcher?.disconnect();
+	watcher = null;
+	if (typeof ResizeObserver === 'undefined') return;
+	// Every size, not Fit's alone: a window made as narrow as a phone draws
+	// the page at 100%, and one made wider again at the size chosen. The
+	// body's outer box, which its scrollbar coming and going leaves as it
+	// was: a size drawn here brings one or takes it away, and a box this
+	// watches changing in its own turn is a loop the browser reports.
+	watcher = new ResizeObserver(() => applySize());
+	watcher.observe(body, { box: 'border-box' });
+}
 
 /** The time on show moved, or began or stopped being played: every part that follows it. */
 function tickAll() {
@@ -100,7 +294,7 @@ export function renderAppRun(host, h) {
 		el('span', { className: 'spacer' }),
 		el('span', { className: 'app-run-status', role: 'status', 'aria-live': 'polite' }),
 		el('progress', { className: 'app-run-progress', max: 1, value: 0, hidden: true }),
-		stop, spread, run, edit, ...endButtons());
+		stop, spread, run, edit, sizeGroup(), ...endButtons());
 
 	const tabs = app.pages.length > 1
 		? el('nav', { className: 'app-run-pages', role: 'tablist', 'aria-label': 'Pages' },
@@ -120,7 +314,8 @@ export function renderAppRun(host, h) {
 
 	const grid = el('div', { className: 'app-grid app-run-grid' });
 	const shown = app.pages[page].components;
-	grid.style.setProperty('--rows', String(Math.max(1, apps.rowsOf(shown))));
+	pageRows = shown.length ? apps.rowsOf(shown) : 0;
+	grid.style.setProperty('--rows', String(Math.max(1, pageRows)));
 	clock = pageClock(shown, { kept: hooks.time?.() ?? {}, onMove: tickAll });
 	const ctx = contextNow();
 	// In the order the page is read in, which is the order it is tabbed
@@ -131,9 +326,13 @@ export function renderAppRun(host, h) {
 		drawn.push({ id: c.id, c, widget });
 	}
 	const empty = shown.length ? null : el('p', { className: 'app-run-empty' }, 'This page has nothing on it.');
+	// The sheet is what is drawn at the size chosen; the body round it scrolls.
+	const body = el('div', { className: 'app-run-body', tabIndex: -1 }, el('div', { className: 'app-run-sheet' }, grid, empty));
 	host.replaceChildren(...[bar, tabs,
 		el('div', { className: 'app-run-banner', role: 'alert', hidden: true }),
-		el('div', { className: 'app-run-body', tabIndex: -1 }, grid, empty)].filter(Boolean));
+		body].filter(Boolean));
+	applySize();
+	watchRoom(body);
 	paintAppRunStatus();
 }
 
@@ -162,6 +361,8 @@ export function closeAppRun() {
 	drawn = [];
 	clock?.stop();
 	clock = null;
+	watcher?.disconnect();
+	watcher = null;
 	root?.replaceChildren();
 }
 

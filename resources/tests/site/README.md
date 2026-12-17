@@ -2341,6 +2341,58 @@ page hands them over, as in the scenes' tests: `URL.createObjectURL` and the
 press on the link are wrapped while a file is saved, and the moving picture is
 read by the browser's own decoder.
 
+## test-chrome-kompartment-app-size.py
+
+Kompartment's apps: the size a running app is drawn at.
+
+    python3 test-chrome-kompartment-app-size.py    # expect 49/49; CHROME=... names another browser
+
+**It starts a server and a Chrome of its own**, as the scenes' 3D test does,
+since one of the scenes it points at is drawn in 3D, through WebGL 2, which the
+recipe's `--disable-gpu` Chrome does not offer. Nothing else has to be running.
+
+At 100% a running app's page is 1400 pixels wide at most, whatever the window.
+The buttons at the end of its bar draw it at another size -- smaller, back to
+100%, larger, and **Fit**, the whole page in the window as large as it will go
+-- by CSS `zoom` on the sheet the page is on (`the size the page is drawn at`
+in `kompartment/src/ui/apprun.js`, `.app-run-sheet` and `.app-run-size` in
+`kompartment/css/app.css`). A canvas is drawn in its own pixels and a pointer
+read in the window's, which the chart, the scenes and the profile allow for
+(`cssZoom` and `pointerIn` in `canvasparts.js`). With real presses, drags,
+keys and turns of the wheel, on the bundled biosphere and far field models:
+the four buttons stand after Edit, as tall as it and level with it, each
+saying what it does; at 100% the page is 1400 pixels wide in the middle of a
+window of 2560; Larger and Smaller go through a browser's steps from 50% to
+400%, each greyed out at its end, and the size itself goes back to 100%; at
+every size every canvas on the page holds its size on the screen in dots, and
+on a screen of two dots a pixel too; Fit draws each of the app's five pages at
+the size worked out here from its rows and the room -- the wide pages by the
+width, the tall ones by the height -- with no scrollbar and no hundredth to
+spare, follows the window down to a size under 100%, keeps its size when it is
+pressed off, and fits a page as from 100% when it is pressed with a scrollbar
+beside the page; Fit, a size, a size out of range and nonsense are each kept
+across a reload as what they are; on a phone's width the buttons go and the
+page is at 100% in one column, and the size chosen comes back with the width;
+a page drawn so large that its sheet is as narrow as a phone's is in one
+column, and at 200% it is not; at 200% the chart reads the time under the
+pointer with its readout beside it and a click sets the page's time there, a
+flat scene says the shape under the pointer where its own pixels would read
+another, a table made four rows high keeps the time's row in sight inside its
+scrollbars as the time jumps, a scene in 3D says the shape under the pointer,
+offers its menu, moves under shift-drag by as much as the pointer went and
+comes closer about the pointer under the wheel, and the far field app's
+profile says the place under the pointer on its map and its curve; and the
+pages raised nothing and the browser logged no error.
+
+The parts are caught as they draw: the chart's, the scene's and the profile's
+drawing methods are wrapped once the page has started, and the page that holds
+them drawn again, so the test asks each where a time, a shape or a place is
+in its own pixels and points there in the window's. The biosphere's app with
+its Section scene in 3D and its table four rows high is made in the page, as a
+link (`kompartment/src/io/applink.js`), and opened. `currentCSSZoom` is the
+browser's single-precision copy of a size, so a size is compared as the sheet
+was given it, in its `style.zoom`.
+
 ## test-chrome-kompartment-profile.py
 
 Kompartment's apps: a Profile part, a chain of the model drawn by place.

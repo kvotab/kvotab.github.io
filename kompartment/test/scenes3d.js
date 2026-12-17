@@ -672,6 +672,21 @@ test('a drag turns the picture or moves it by as much as the pointer went, and t
 	close(under(wheeled, 250, 180)[0], before[0], 1e-9); close(under(wheeled, 250, 180)[1], before[1], 1e-9);
 	// A pointer outside the box is taken as at its edge.
 	assert(json(wheel(-120, [0, 0])) === json(wheel(-120, [100, 50])) && json(wheel(-120, [5000, 5000])) === json(wheel(-120, [900, 650])));
+	// On a running app drawn at 200% the box and the pointer are in the window's pixels, twice as
+	// many: the same turn over the same point of the picture makes the same look, by pixels, lines
+	// or pages (a page the picture's own height), and the edge is the picture's edge.
+	const twice = { left: 100, top: 50, width: 1600, height: 1200 };
+	for (const [deltaY, deltaMode] of [[-120, 0], [-3, 1], [-1, 2], [2, 2]]) {
+		const at = (x, y, b, z) => json(space.wheeledLook(look, camera, { deltaY, deltaMode, clientX: x, clientY: y }, b, z));
+		assert(at(100 + 2 * 250, 50 + 2 * 180, twice, 2) === at(350, 230, box), `${deltaY} ${deltaMode}`);
+		assert(at(5000, 5000, twice, 2) === at(900, 650, box) && at(0, 0, twice, 2) === at(100, 50, box), `${deltaY} ${deltaMode} at the edge`);
+	}
+	// A page of a picture shorter than the most a turn moves (240 pixels): its own height, not the window's.
+	const short = { left: 100, top: 50, width: 200, height: 160 };
+	const page = (b, z) => space.wheeledLook(look, camera, { deltaY: -1, deltaMode: 2, clientX: 100 + 50 * z, clientY: 50 + 40 * z }, b, z);
+	const once = page(short, 1);
+	close(once.zoom, look.zoom * Math.exp(160 * 0.0015), 1e-12);
+	assert(json(page({ ...short, width: 400, height: 320 }, 2)) === json(once), 'a page is the window’s pixels on a page drawn larger');
 });
 
 test('a key turns the picture by a step, brings it closer or puts it back; two fingers bring it closer and move it', () => {

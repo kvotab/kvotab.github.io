@@ -897,7 +897,7 @@ test('the site page’s full window puts its header and footer away in place, as
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
 	const run = readFileSync(new URL('../src/ui/apprun.js', import.meta.url), 'utf8');
 	assert(/bar\.prepend\(sitechrome\.homeLink\(\)\);\n\t\tbar\.append\(\.\.\.sitechrome\.endButtons\(\)\);\n\t\tsitechrome\.listen\(\);/.test(app), 'the editor’s bar has no full window');
-	assert(/homeLink\(\),\n/.test(run) && /edit, \.\.\.endButtons\(\)\);/.test(run), 'the running app’s bar has no full window');
+	assert(/homeLink\(\),\n/.test(run) && /edit, sizeGroup\(\), \.\.\.endButtons\(\)\);/.test(run), 'the running app’s bar has no full window');
 });
 
 // --- how an app looks -------------------------------------------------------------------------
@@ -931,6 +931,126 @@ test('every style an app can wear is in the stylesheet, light or dark as it says
 	const d = readFileSync(new URL('../src/ui/appdesigner.js', import.meta.url), 'utf8');
 	const r = readFileSync(new URL('../src/ui/apprun.js', import.meta.url), 'utf8');
 	assert(/wearTheme\(box, app\);/.test(d) && /wearTheme\(host, app\);/.test(r), 'a style is not worn where the app is drawn');
+});
+
+// --- the size a running app is drawn at -----------------------------------------------------
+
+test('the size a running app is drawn at: Fit has the whole page in the room as large as it goes, and Smaller and Larger step as a browser does', async () => {
+	const R = await import('../src/ui/apprun.js');
+	const { ROW, GAP } = await import('../src/ui/appdesigner.js');
+	// The steps: rising, from half to four times, through 100%; none past either end.
+	assert(R.APP_SIZES.every((s, i) => i === 0 || s > R.APP_SIZES[i - 1]) && R.APP_SIZES.includes(1), json(R.APP_SIZES));
+	assert(R.APP_SIZES[0] === 0.5 && R.APP_SIZES.at(-1) === 4, json(R.APP_SIZES));
+	assert(R.stepSize(1, 1) === 1.1 && R.stepSize(1, -1) === 0.9 && R.stepSize(4, 1) === null && R.stepSize(0.5, -1) === null);
+	// From a size Fit chose, between two steps, to the step on either side of it.
+	assert(R.stepSize(1.8, 1) === 2 && R.stepSize(1.8, -1) === 1.75 && R.stepSize(0.82, -1) === 0.8 && R.stepSize(0.82, 1) === 0.9);
+	assert(R.sizeText(1) === '100%' && R.sizeText(1.8) === '180%' && R.sizeText(0.67) === '67%' && R.sizeText(1.55) === '155%');
+	// Fit: in the room a window of 2560 by 1440 has, a page 17 rows tall is drawn
+	// at 180% and one of 23 at 155%, their heights what decides.
+	const room = { width: 2520, height: 1275 };
+	assert(R.fitSize({ ...room, rows: 17 }) === 1.8 && R.fitSize({ ...room, rows: 23 }) === 1.55, json([R.fitSize({ ...room, rows: 17 }), R.fitSize({ ...room, rows: 23 })]));
+	// A short page on a wide window: the width decides, 1400 pixels at 100%.
+	assert(R.fitSize({ width: 2100, height: 5000, rows: 5 }) === 1.5);
+	// A window narrower than a page at 100% does not make it smaller: at 100% it is laid out narrower.
+	assert(R.fitSize({ width: 1240, height: 1275, rows: 5 }) === 1);
+	// A page taller than the window is drawn smaller, down to the smallest step.
+	assert(R.fitSize({ width: 2520, height: 500, rows: 17 }) === 0.82 && R.fitSize({ width: 2520, height: 300, rows: 17 }) === 0.5);
+	// No room yet, or no page: as it is; and no larger than the largest step.
+	assert(R.fitSize({ width: 0, height: 1275, rows: 17 }) === 1 && R.fitSize({ ...room, rows: 0 }) === 1 && R.fitSize({ width: 2520, height: NaN, rows: 17 }) === 1);
+	assert(R.fitSize({ width: 1e5, height: 1e5, rows: 1 }) === 4);
+	// Whatever the room, the whole page is in it at Fit's size, and at a hundredth more it would not be.
+	for (const width of [320, 800, 1400, 1919, 2520, 3840, 7680]) {
+		for (const height of [200, 480, 900, 1275, 2100, 4000]) {
+			for (let rows = 1; rows <= 40; rows++) {
+				const k = R.fitSize({ width, height, rows });
+				const tall = rows * ROW + (rows - 1) * GAP;
+				const wide = Math.max(1, width / R.PAGE_WIDTH);
+				const at = json({ width, height, rows, k });
+				if (k > 0.5) assert(k * tall <= height + 1e-9 && k <= wide + 1e-12, `the page is not in the room: ${at}`);
+				if (k < 4) assert((k + 0.01) * tall > height || k + 0.01 > wide, `the page could be larger: ${at}`);
+			}
+		}
+	}
+	// The page's height is its rows and the gaps between them, as the stylesheet lays them out,
+	// and its width at 100% the stylesheet's.
+	const css = readFileSync(new URL('../css/app.css', import.meta.url), 'utf8');
+	assert(css.includes(`.app-grid {\n\t--app-row: ${ROW}px;\n\t--app-gap: ${GAP}px;\n`), 'Fit reckons the page’s rows other than the stylesheet lays them out');
+	assert(css.includes(`.app-run-sheet > .app-grid { max-width: ${R.PAGE_WIDTH}px; margin: 0 auto; }`), 'Fit reckons the page’s width other than the stylesheet has it');
+});
+
+test('the size is the zoom of the sheet the page is on, chosen at the end of the bar, kept by the browser, and not on a phone', () => {
+	const run = readFileSync(new URL('../src/ui/apprun.js', import.meta.url), 'utf8');
+	const css = readFileSync(new URL('../css/app.css', import.meta.url), 'utf8');
+	// The sheet holds the page, inside the body that scrolls; the bar is outside it and keeps its size.
+	assert(/el\('div', \{ className: 'app-run-body', tabIndex: -1 \}, el\('div', \{ className: 'app-run-sheet' \}, grid, empty\)\)/.test(run), 'the page is not on a sheet of its own');
+	assert(/sheet\.style\.zoom = k === 1 \? '' : String\(k\);/.test(run), 'the size is not the sheet’s zoom');
+	// Drawn at its size again with every page and every change of the room: each page has its own Fit.
+	assert(/\t\tbody\]\.filter\(Boolean\)\);\n\tapplySize\(\);\n\twatchRoom\(body\);/.test(run), 'a page is not drawn at the size chosen');
+	assert(/watcher = new ResizeObserver\(\(\) => applySize\(\)\);/.test(run), 'the room is not watched');
+	// Its outer box, which the scrollbar a size brings leaves as it was, and the room measured from it.
+	assert(/watcher\.observe\(body, \{ box: 'border-box' \}\);/.test(run), 'a size that brings a scrollbar is a loop of the room’s observer');
+	assert(/width: body\.offsetWidth - parseFloat\(s\.paddingLeft\) - parseFloat\(s\.paddingRight\),\n\t\theight: body\.offsetHeight - /.test(run), 'Fit fits the page smaller with a scrollbar beside it');
+	assert(/export function closeAppRun\(\) \{[^}]*\twatcher\?\.disconnect\(\);\n\twatcher = null;[^}]*\}/.test(run), 'the room is watched after the app is closed');
+	// The four buttons, each saying what it does, and Fit saying it is on.
+	for (const title of ['Smaller', 'Back to 100%', 'Larger', 'Fit: the whole page in the window, as large as it will go']) {
+		assert(run.includes(`'${title}'`), `no ${title}`);
+	}
+	assert(/setAttribute\('aria-pressed', String\(sized\.fit\)\)/.test(run) && /'aria-label': 'Size of the page'/.test(run));
+	// Kept by the browser, as the Matrix's zoom is, and read where storage refuses as 100%.
+	assert(/const SIZE_KEY = 'kompartment\.appSize';/.test(run) && /storeText\(SIZE_KEY, next\.fit \? 'fit' : String\(next\.k\)\)/.test(run));
+	// Not on a phone, which pinches, nor where `zoom` is not the standard one and a canvas would be read wrongly.
+	assert(/'currentCSSZoom' in Element\.prototype/.test(run) && /const PHONE = '\(max-width: 640px\)';/.test(run));
+	const from = css.indexOf('@media (max-width: 640px) {\n\t.app-run-bar, .app-run-pages');
+	assert(from > 0 && css.slice(from, css.indexOf('\n}\n', from)).includes('\n\t.app-run-size { display: none; }'), 'the size shows on a phone');
+	// A page drawn so large that it is as narrow as a phone's is laid out as on one.
+	assert(/@container app-sheet \(max-width: 608px\) \{\n\t\.app-run-sheet\.is-larger \.app-run-grid, \.app-run-sheet\.is-larger \.app-run-grid \.app-inner-grid \{/.test(css), 'no one column for a page drawn large');
+	assert(css.includes('.app-run-sheet { container: app-sheet / inline-size; }') && /sheet\.classList\.toggle\('is-larger', k > 1\);/.test(run));
+	// The phone's own width less its margins: as narrow as a phone's page, and not one pixel more.
+	assert(/@media \(max-width: 640px\) \{\n\t\.app-run-bar, \.app-run-pages \{ padding-left: 16px; padding-right: 16px; \}/.test(css), 'a phone’s margins are not 16 pixels: the container’s 608 is 640 less them');
+});
+
+test('a canvas on a page drawn larger holds as many more dots, and a pointer over it is read in its own pixels', async () => {
+	const { cssZoom, pointerIn, freshCanvas } = await import('../src/ui/canvasparts.js');
+	// One where the page is not drawn larger, and where the browser says nothing of it.
+	assert(cssZoom({}) === 1 && cssZoom(null) === 1 && cssZoom({ currentCSSZoom: 0 }) === 1 && cssZoom({ currentCSSZoom: NaN }) === 1);
+	assert(cssZoom({ currentCSSZoom: 1.8 }) === 1.8 && cssZoom({ currentCSSZoom: 0.5 }) === 0.5);
+	// A pointer: how far into the box in the window's pixels, over the zoom.
+	const rect = () => ({ left: 100, top: 40, width: 1000, height: 600 });
+	assert(json(pointerIn({ currentCSSZoom: 2, getBoundingClientRect: rect }, { clientX: 300, clientY: 140 })) === json({ x: 100, y: 50, z: 2 }));
+	assert(json(pointerIn({ getBoundingClientRect: rect }, { clientX: 300, clientY: 140 })) === json({ x: 200, y: 100, z: 1 }));
+	// A canvas 500 by 300 of its own pixels, at 180% on a screen of two dots a
+	// pixel: 1800 by 1080 dots, and drawn on in its own pixels.
+	const had = Object.getOwnPropertyDescriptor(globalThis, 'window');
+	globalThis.window = { devicePixelRatio: 2 };
+	try {
+		const made = (zoom) => {
+			const calls = [];
+			const ctx = { setTransform: (...a) => calls.push(['setTransform', ...a]), clearRect: (...a) => calls.push(['clearRect', ...a]) };
+			const canvas = { clientWidth: 500, clientHeight: 300, getContext: () => ctx, ...(zoom ? { currentCSSZoom: zoom } : {}) };
+			const got = freshCanvas(canvas, 10, 10);
+			return { size: [canvas.width, canvas.height, got.w, got.h], calls };
+		};
+		const large = made(1.8);
+		assert(json(large.size) === json([1800, 1080, 500, 300]), json(large.size));
+		assert(json(large.calls) === json([['setTransform', 3.6, 0, 0, 3.6, 0, 0], ['clearRect', 0, 0, 500, 300]]), json(large.calls));
+		// At 100%, and in a browser without the standard zoom: as before.
+		assert(json(made(1).size) === json([1000, 600, 500, 300]) && json(made(null).size) === json([1000, 600, 500, 300]));
+	} finally {
+		if (had) Object.defineProperty(globalThis, 'window', had);
+		else delete globalThis.window;
+	}
+	// Every pointer read over a canvas of a running app's parts is read through them: none in the window's pixels alone.
+	const src = (file) => readFileSync(new URL(`../src/ui/${file}`, import.meta.url), 'utf8');
+	let read = 0;
+	for (const file of ['chart.js', 'sceneview.js', 'profileview.js', 'scenespace.js']) {
+		for (const line of src(file).split('\n').filter((l) => /client[XY] - [\w.]+\.(?:left|top)\b/.test(l))) {
+			assert(/\/ (?:z\b|cssZoom\(this\.canvas\))/.test(line), `${file} reads a pointer in the window’s pixels: ${line.trim()}`);
+			read++;
+		}
+	}
+	assert(read >= 5, `the pointers read are not where they were: ${read}`);
+	assert(/const dpr = \(window\.devicePixelRatio \|\| 1\) \* cssZoom\(this\.canvas\);/.test(src('chart.js')), 'the chart’s canvas holds a screen’s dots, not the zoom’s');
+	assert(/return \(window\.devicePixelRatio \|\| 1\) \* cssZoom\(this\.canvas\);/.test(src('sceneview.js')), 'a scene’s canvas holds a screen’s dots, not the zoom’s');
 });
 
 // --- the rest of the tool --------------------------------------------------------------------

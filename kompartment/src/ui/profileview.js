@@ -24,7 +24,7 @@
 
 import { el } from './parts.js';
 import { openMenu } from './menu.js';
-import { freshCanvas } from './canvasparts.js';
+import { freshCanvas, pointerIn } from './canvasparts.js';
 import { savePainted } from './chart.js';
 import { PICTURE_KINDS, fileName, saveBlob } from './picture.js';
 import { SCALES, scaleFor, scaleKind, amountText } from './holdings.js';
@@ -389,9 +389,8 @@ export class ProfileView {
 
 	pointAt(ev) {
 		if (!this.painted || !this.reading) return;
-		const box = this.canvas.getBoundingClientRect();
-		const x = ev.clientX - box.left;
-		const y = ev.clientY - box.top;
+		// In the picture's own pixels, which it was painted in: see `cssZoom`.
+		const { x, y } = pointerIn(this.canvas, ev);
 		if (this.painted.cellAt) this.point(this.painted.cellAt(x, y));
 		else {
 			const place = this.painted.placeAt(x, y);

@@ -23,6 +23,7 @@ import { TimeChart, MAX_SERIES, styleOf } from './chart.js';
 import { renderMarkdown } from './markdown.js';
 import { SceneView } from './sceneview.js';
 import { ProfileView } from './profileview.js';
+import { cssZoom } from './canvasparts.js';
 import { readScenes, findScene } from '../domain/scenes.js';
 import {
 	COMPONENTS, STATISTICS, SINGLE_SERIES, CURVES, CONTAINER_TYPES, statistic, valueAt, tableTimes, tableRows, stackOrder,
@@ -859,14 +860,23 @@ function table(c, ctx) {
 		drawn.now.setAttribute('aria-current', 'true');
 		if (follow) inSight();
 	};
-	/** The row of the time on show, kept in sight in the table's own box, which scrolls: never by scrolling the page. */
+	/**
+	 * The row of the time on show, kept in sight in the table's own box, which
+	 * scrolls: never by scrolling the page. Measured in the window's pixels and
+	 * scrolled in the box's own, which on a page drawn larger are fewer; and
+	 * inside the box's scrollbars, since a table wider than its part scrolls
+	 * across too, and a row over the bar along its foot is not in sight.
+	 */
 	const inSight = () => {
 		if (!drawn?.now || !wrap.isConnected) return;
 		const box = wrap.getBoundingClientRect();
 		const row = drawn.now.getBoundingClientRect();
 		const head = drawn.body.parentNode.tHead?.getBoundingClientRect().height ?? 0;
-		if (row.top < box.top + head) wrap.scrollTop -= box.top + head - row.top;
-		else if (row.bottom > box.bottom) wrap.scrollTop += row.bottom - box.bottom;
+		const z = cssZoom(wrap);
+		const top = box.top + wrap.clientTop * z + head;
+		const bottom = box.top + (wrap.clientTop + wrap.clientHeight) * z;
+		if (row.top < top) wrap.scrollTop -= (top - row.top) / z;
+		else if (row.bottom > bottom) wrap.scrollTop += (row.bottom - bottom) / z;
 	};
 	const draw = (next) => {
 		ctx = next ?? ctx;

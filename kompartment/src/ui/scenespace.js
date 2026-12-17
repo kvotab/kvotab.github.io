@@ -65,11 +65,17 @@ export function draggedLook(kind, look, camera, dx, dy) {
 	return kind === 'move' ? panned(look, camera, dx, dy) : turned(look, dx, dy);
 }
 
-/** The look a turn of the wheel makes, with what is under the pointer kept there. */
-export function wheeledLook(look, camera, ev, box) {
-	const x = Math.min(Math.max(ev.clientX - box.left, 0), box.width);
-	const y = Math.min(Math.max(ev.clientY - box.top, 0), box.height);
-	return zoomedAbout(look, camera, x, y, Math.exp(-wheelPixels(ev.deltaY, ev.deltaMode, box.height) * 0.0015));
+/**
+ * The look a turn of the wheel makes, with what is under the pointer kept there.
+ *
+ * @param {DOMRect} box  the picture's, in the window's pixels
+ * @param {number} [z]  the window's pixels to one of the picture's: more than
+ *   one on a page drawn larger (`cssZoom` in ./canvasparts.js)
+ */
+export function wheeledLook(look, camera, ev, box, z = 1) {
+	const x = Math.min(Math.max(ev.clientX - box.left, 0), box.width) / z;
+	const y = Math.min(Math.max(ev.clientY - box.top, 0), box.height) / z;
+	return zoomedAbout(look, camera, x, y, Math.exp(-wheelPixels(ev.deltaY, ev.deltaMode, box.height / z) * 0.0015));
 }
 
 /**

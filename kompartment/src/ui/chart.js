@@ -10,7 +10,7 @@ import { SvgCanvas } from './svgcanvas.js';
 import { wheelPixels } from './wheel.js';
 import { PICTURE_KINDS, fileName, saveBlob } from './picture.js';
 import { el } from './parts.js';
-import { tokensOf } from './canvasparts.js';
+import { tokensOf, cssZoom, pointerIn } from './canvasparts.js';
 import { dashOf, forSurface } from './linestyles.js';
 import { shiftDecimal } from './prefix.js';
 
@@ -927,7 +927,9 @@ export class TimeChart {
 
 	// --- drawing ----------------------------------------------------------
 	draw() {
-		const dpr = window.devicePixelRatio || 1;
+		// Device pixels to one of the chart's own: on a page drawn larger
+		// (CSS `zoom`, the running app's size), as many more as it is larger.
+		const dpr = (window.devicePixelRatio || 1) * cssZoom(this.canvas);
 		const w = Math.max(1, this.container.clientWidth);
 		const h = Math.max(1, this.container.clientHeight);
 		if (this.canvas.width !== Math.round(w * dpr)
@@ -1613,10 +1615,10 @@ export class TimeChart {
 		}
 	}
 
-	/** Where a pointer is, in the canvas's own pixels. */
+	/** Where a pointer is, in the canvas's own pixels: the window's, on a page drawn larger, over its zoom. */
 	_at(ev) {
-		const r = this.canvas.getBoundingClientRect();
-		return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+		const { x, y } = pointerIn(this.canvas, ev);
+		return { x, y };
 	}
 
 	_onDown(ev) {
@@ -1701,7 +1703,7 @@ export class TimeChart {
 
 	_nearestIndex(clientX) {
 		const rect = this.canvas.getBoundingClientRect();
-		const x = clientX - rect.left;
+		const x = (clientX - rect.left) / cssZoom(this.canvas);
 		const { t } = this.data;
 		if (!t.length || !this.sx) return null;
 		let best = 0, bestD = Infinity;
@@ -1800,12 +1802,18 @@ export class TimeChart {
 
 	_positionTooltip(ev) {
 		if (this.tooltip.hidden) return;
-		const rect = this.container.getBoundingClientRect();
+		// In the container's own pixels, which the readout is placed in: on a
+		// page drawn larger, the window's over its zoom.
+		const box = this.container.getBoundingClientRect();
+		const z = cssZoom(this.container);
+		const px = (ev.clientX - box.left) / z;
+		const py = (ev.clientY - box.top) / z;
+		const rect = { width: box.width / z, height: box.height / z };
 		const tw = this.tooltip.offsetWidth;
 		const th = this.tooltip.offsetHeight;
-		let x = ev.clientX - rect.left + 14;
-		let y = ev.clientY - rect.top + 14;
-		if (x + tw > rect.width - 4) x = ev.clientX - rect.left - tw - 14;
+		let x = px + 14;
+		let y = py + 14;
+		if (x + tw > rect.width - 4) x = px - tw - 14;
 		if (y + th > rect.height - 4) y = Math.max(4, rect.height - th - 4);
 		this.tooltip.style.left = `${Math.max(4, x)}px`;
 		this.tooltip.style.top = `${Math.max(4, y)}px`;

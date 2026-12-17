@@ -10671,6 +10671,34 @@ designer -- and swallows the editor's ⌘S and ⌘Z, which are about a model its
 user is not editing. `?app` in the address, and `app.open: 'app'` in a file or
 example that is opened, start there.
 
+**Drawn at a size.** The running page is on a sheet, `.app-run-sheet`, which
+the buttons at the end of the bar draw at a size by CSS `zoom` (`applySize` in
+apprun.js): the page is laid out again at it, as a browser's own zoom lays out
+a page, and is 1400 pixels wide at most at 100% (`PAGE_WIDTH`, the
+stylesheet's `max-width`, which a test holds together). Fit is `fitSize`: the
+page's rows and gaps in the body's height and 1400 pixels in its width, floored
+to a hundredth, and never under 100% for want of width, since a narrower window
+lays the page out narrower. It is worked out again for every page drawn and,
+from a `ResizeObserver`, at every change of the room. The observer watches the
+body's border box, and the room is measured from it, scrollbar and all: a size
+drawn in the observer's turn brings a scrollbar or takes one away, and a box
+that changes in the turn that watches it is a loop the browser reports as an
+error; a page at Fit's size needs no scrollbar. Under the standard `zoom` an
+element's own measures (`clientWidth`, `offsetWidth`, `scrollTop`) are in its
+own pixels, and `getBoundingClientRect` and a pointer's `clientX` in the
+window's. So a part drawn on a canvas holds `cssZoom` (canvasparts.js) times
+the screen's dots -- `freshCanvas`, the chart's `draw`, a scene's `ratio` -- and
+reads a pointer by `pointerIn`, and the table scrolls its box by the window's
+pixels over the zoom. `applySize` paints those parts again after a change of
+size, since a zoom leaves their own size, which is what they watch, as it was.
+A browser without `currentCSSZoom` has the old `zoom`, under which all of that
+reads wrongly, and a phone has its own pinch: in either the buttons are not
+shown and the page is at 100%. The size is the browser's (`kompartment.appSize`
+in its storage), not the file's. A page drawn so large that its sheet is as
+narrow as a phone's is laid out in one column by a container query on the
+sheet, for `.is-larger` alone, so a page at 100% is laid out by the window
+alone.
+
 **Parts that hold parts.** A panel holds one grid (`components`), a set of
 tabs one per tab (`tabs[].components`); `slotsOf` is the one place that knows
 which, and every walk goes through it. A place to put a part is `where` =

@@ -55,7 +55,7 @@
 import { el } from './parts.js';
 import { openMenu } from './menu.js';
 import { shapesMenu, shapeMenu, partLooks, looksText } from './sceneshapes.js';
-import { freshCanvas } from './canvasparts.js';
+import { freshCanvas, cssZoom, pointerIn } from './canvasparts.js';
 import { savePainted } from './chart.js';
 import { PICTURE_KINDS, fileName, saveBlob } from './picture.js';
 import { RUN_KINDS, animationOf, runFile } from './scenesave.js';
@@ -733,9 +733,9 @@ export class SceneView {
 	pressed(ev) {
 		if (!this.spatial() || !this.space?.camera) return;
 		this.canvas.focus({ preventScroll: true });
-		const box = this.canvas.getBoundingClientRect();
+		const at = pointerIn(this.canvas, ev);
 		if (ev.pointerType === 'touch') {
-			this.fingers.set(ev.pointerId, [ev.clientX - box.left, ev.clientY - box.top]);
+			this.fingers.set(ev.pointerId, [at.x, at.y]);
 			if (this.fingers.size === 2) {
 				// A second finger: the two of them bring the picture closer and move it.
 				this.gesture = {
@@ -748,7 +748,8 @@ export class SceneView {
 		if (ev.button === 1) ev.preventDefault();
 		this.gesture = {
 			kind: pressOf(ev), x: ev.clientX, y: ev.clientY, look: this.state.look, camera: this.space.camera, moved: false, pointer: ev.pointerId,
-			button: ev.button,
+			// On a page drawn larger the pointer goes so many more of the window's pixels for one of the picture's.
+			button: ev.button, z: at.z,
 		};
 		try { this.canvas.setPointerCapture(ev.pointerId); } catch { /* a pointer already gone */ }
 	}
@@ -758,8 +759,8 @@ export class SceneView {
 		if (!g) { this.pointAt(ev); return; }
 		if (g.kind === 'pinch') {
 			if (!this.fingers.has(ev.pointerId)) return;
-			const box = this.canvas.getBoundingClientRect();
-			this.fingers.set(ev.pointerId, [ev.clientX - box.left, ev.clientY - box.top]);
+			const at = pointerIn(this.canvas, ev);
+			this.fingers.set(ev.pointerId, [at.x, at.y]);
 			if (this.fingers.size === 2) this.state.look = pinchedLook(g.look, g.camera, g.from, [...this.fingers.values()]);
 			this.draw();
 			return;
@@ -770,7 +771,8 @@ export class SceneView {
 		g.moved = true;
 		this.hover = null;
 		this.hoverArrow = null;
-		this.state.look = draggedLook(g.kind, g.look, g.camera, dx, dy);
+		// The slop is the hand's, in the window's pixels; the drag the picture's, in its own.
+		this.state.look = draggedLook(g.kind, g.look, g.camera, dx / g.z, dy / g.z);
 		this.draw();
 	}
 
@@ -797,8 +799,8 @@ export class SceneView {
 	 */
 	shapeMenuAt(ev) {
 		if (!this.spatial() || !this.space?.camera) return;
-		const box = this.canvas.getBoundingClientRect();
-		const shape = this.panels.length ? null : this.space.shapeAt(ev.clientX - box.left, ev.clientY - box.top);
+		const at = pointerIn(this.canvas, ev);
+		const shape = this.panels.length ? null : this.space.shapeAt(at.x, at.y);
 		// A little off the pointer: where the browser says its own right-click after the button is let go, as some
 		// do, it is then on the picture, which keeps it, and not on the menu.
 		openMenu({ x: ev.clientX + 2, y: ev.clientY + 2, items: shapeMenu({ shape, ...this.shapesHooks() }) });
@@ -811,7 +813,7 @@ export class SceneView {
 		// anywhere, which is also what a pinch on a trackpad arrives as.
 		if (document.activeElement !== this.canvas && !ev.ctrlKey && !ev.metaKey) return;
 		ev.preventDefault();
-		this.state.look = wheeledLook(this.state.look, this.space.camera, ev, this.canvas.getBoundingClientRect());
+		this.state.look = wheeledLook(this.state.look, this.space.camera, ev, this.canvas.getBoundingClientRect(), cssZoom(this.canvas));
 		this.settle();
 	}
 
@@ -1558,9 +1560,7 @@ export class SceneView {
 	}
 
 	pointAt(ev) {
-		const box = this.canvas.getBoundingClientRect();
-		const x = ev.clientX - box.left;
-		const y = ev.clientY - box.top;
+		const { x, y } = pointerIn(this.canvas, ev);
 		if (this.panels.length) {
 			// A strip of several times: the picture the pointer is on, and the
 			// point on it. In three dimensions what each picture shows is read
@@ -1629,6 +1629,11 @@ export class SceneView {
 		this.draw();
 	}
 
+	/** Device pixels to one of the picture's own: on a page drawn larger, as many more as it is larger (`cssZoom`). */
+	ratio() {
+		return (window.devicePixelRatio || 1) * cssZoom(this.canvas);
+	}
+
 	paint() {
 		if (!this.cfg || !this.el.isConnected) return;
 		const made = freshCanvas(this.canvas, 320, 220);
@@ -1642,10 +1647,10 @@ export class SceneView {
 		if (this.mode === 'times') {
 			this.port = null;
 			this.drawnArrows = [];
-			this.arrowTally = this.paintStrip(ctx, w, h, { ratio: window.devicePixelRatio || 1 });
+			this.arrowTally = this.paintStrip(ctx, w, h, { ratio: this.ratio() });
 		} else if (this.spatial()) {
 			this.port = null;
-			this.paintSpace(ctx, w, h, { ratio: window.devicePixelRatio || 1 });
+			this.paintSpace(ctx, w, h, { ratio: this.ratio() });
 		} else {
 			const m = this.model(ctx, w, h);
 			this.port = m.port;

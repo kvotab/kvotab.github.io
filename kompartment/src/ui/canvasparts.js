@@ -6,7 +6,35 @@
  * curves and the fitted distributions are each a few dozen lines of drawing
  * on a canvas of their own. The Chart is not one of them: it keeps its canvas
  * between draws and sizes it only when its box has changed (./chart.js).
+ * And where a canvas is drawn in its own pixels on a page shown at another
+ * size, and where a pointer is over it in them (`cssZoom`, `pointerIn`).
  */
+
+/**
+ * How many of the window's pixels each of an element's own CSS pixels takes:
+ * more than one on a page drawn larger by CSS `zoom` -- the running app at a
+ * size over 100% (./apprun.js) -- and one everywhere else.
+ *
+ * A canvas on such a page is drawn in its own pixels, the ones `clientWidth`
+ * counts, while where a pointer is and `getBoundingClientRect` are in the
+ * window's. So a place read off a pointer is divided by this, and a canvas
+ * holds this many times as many dots, or it is drawn blurred.
+ */
+export function cssZoom(node) {
+	const z = node?.currentCSSZoom;
+	return Number.isFinite(z) && z > 0 ? z : 1;
+}
+
+/**
+ * Where a pointer is over `node`, in the element's own pixels: see `cssZoom`.
+ *
+ * @returns {{x: number, y: number, z: number}}  `z` the zoom it is drawn at
+ */
+export function pointerIn(node, ev) {
+	const box = node.getBoundingClientRect();
+	const z = cssZoom(node);
+	return { x: (ev.clientX - box.left) / z, y: (ev.clientY - box.top) / z, z };
+}
 
 /**
  * A canvas made ready to draw on: sized to its box in device pixels, scaled
@@ -19,7 +47,9 @@
 export function freshCanvas(canvas, w0, h0) {
 	const ctx = canvas.getContext('2d');
 	if (!ctx) return null;
-	const dpr = window.devicePixelRatio || 1;
+	// The device's pixels to one of the canvas's own: on a page drawn larger,
+	// as many more as it is drawn larger.
+	const dpr = (window.devicePixelRatio || 1) * cssZoom(canvas);
 	const w = canvas.clientWidth || w0;
 	const h = canvas.clientHeight || h0;
 	canvas.width = Math.round(w * dpr);
