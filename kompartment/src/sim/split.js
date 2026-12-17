@@ -965,29 +965,6 @@ export function placeStates(whole, keys, owner, job) {
 }
 
 /**
- * The parts, back into one run of the whole model.
- *
- * `outcomes[j]` is job `j`'s run: its times `t`, its states `y` flattened row
- * by row (`np` to a row), their names `keys`, the solver's `stats` and its
- * per-state held-at-zero tally `held`. Every state of the whole model is filed
- * from the job that owns it, by name.
- *
- * One time axis for the whole run, every part's and the same: a part that
- * took a corner the others did not -- a switch time only its blocks carry --
- * would leave a row the others have no state for. That, and a state no part
- * carried, throw; the caller solves the whole model instead.
- *
- * The counts are summed, since the parts' steps are all work the run did. The
- * held-at-zero tally is kept as a share of the state's *own* part's steps --
- * the footer divides it by the run's steps, and a state held in every step of
- * a short part is held throughout, not for a sliver of the sum.
- *
- * @param {{keys: string[], owner: Int32Array}} plan
- * @param {Array<{t: ArrayLike<number>, y: Float64Array, np: number, keys: string[],
- *   stats?: object, held?: ArrayLike<number>|null}>} outcomes
- * @returns {{t: Float64Array, rows: Float64Array[], stats: object}}
- */
-/**
  * The far-field paths' matched layers as a run of the whole model lays them
  * out at its first instant, for a split run's parts to hold (`pinLayers`):
  * by path name, then by combination of the path's other dimensions
@@ -1030,6 +1007,32 @@ export function wholeLayers(system, project) {
 	return out;
 }
 
+/**
+ * The parts, back into one run of the whole model.
+ *
+ * `outcomes[j]` is job `j`'s run: its times `t`, its states `y` flattened row
+ * by row (`np` to a row), their names `keys`, the solver's `stats` and its
+ * per-state held-at-zero tally `held`. Every state of the whole model is filed
+ * from the job that owns it, by name: where each job's states go is worked out
+ * first, and the run is filled a row at a time, every job into the row while
+ * the row is in the cache. A job at a time, each job went over every row, and
+ * the largest assessment's 32 parts went over its run of 1.1 GB 32 times.
+ *
+ * One time axis for the whole run, every part's and the same: a part that
+ * took a corner the others did not -- a switch time only its blocks carry --
+ * would leave a row the others have no state for. That, and a state no part
+ * carried, throw; the caller solves the whole model instead.
+ *
+ * The counts are summed, since the parts' steps are all work the run did. The
+ * held-at-zero tally is kept as a share of the state's *own* part's steps --
+ * the footer divides it by the run's steps, and a state held in every step of
+ * a short part is held throughout, not for a sliver of the sum.
+ *
+ * @param {{keys: string[], owner: Int32Array}} plan
+ * @param {Array<{t: ArrayLike<number>, y: Float64Array, np: number, keys: string[],
+ *   stats?: object, held?: ArrayLike<number>|null}>} outcomes
+ * @returns {{t: Float64Array, rows: Float64Array[], stats: object}}
+ */
 export function assembleParts({ keys, owner }, outcomes) {
 	const n = keys.length;
 	const whole = new Map(keys.map((k, i) => [k, i]));
@@ -1039,18 +1042,23 @@ export function assembleParts({ keys, owner }, outcomes) {
 			throw new Error('the parts came back on different output times');
 		}
 	}
-	const rows = Array.from({ length: t.length }, () => new Float64Array(n));
+	const placed = outcomes.map((o, j) => placeStates(whole, o.keys, owner, j));
+	const rows = new Array(t.length);
+	for (let i = 0; i < t.length; i++) {
+		const row = rows[i] = new Float64Array(n);
+		for (let j = 0; j < outcomes.length; j++) {
+			const { from, to } = placed[j];
+			const y = outcomes[j].y;
+			const at = i * outcomes[j].np;
+			for (let k = 0; k < from.length; k++) row[to[k]] = y[at + from[k]];
+		}
+	}
 	const filled = new Uint8Array(n);
 	const share = new Float64Array(n);
 	let heldAny = false;
 	const stats = { nsteps: 0, nfailed: 0, nfevals: 0 };
 	outcomes.forEach((o, j) => {
-		const { from, to } = placeStates(whole, o.keys, owner, j);
-		for (let i = 0; i < t.length; i++) {
-			const row = rows[i];
-			const at = i * o.np;
-			for (let k = 0; k < from.length; k++) row[to[k]] = o.y[at + from[k]];
-		}
+		const { from, to } = placed[j];
 		for (let k = 0; k < to.length; k++) filled[to[k]] = 1;
 		for (const key of ['nsteps', 'nfailed', 'nfevals', 'npds', 'ndecomps', 'restarts', 'breaks',
 			'events', 'jumps', 'nbelowtol', 'negative']) {

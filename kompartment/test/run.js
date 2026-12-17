@@ -47142,6 +47142,57 @@ test('a model splits into jobs by material, each builds on its own, and the part
 	assert(/no part carried/.test(threw ?? ''), threw);
 });
 
+test('a split’s parts are filed into one run a row at a time: every state its own job’s, to the bit, and the account in the jobs’ order', async () => {
+	const split = await import('../src/sim/split.js');
+	const { readFileSync } = await import('node:fs');
+	const load = (file) => JSON.parse(readFileSync(new URL(`../examples/${file}`, import.meta.url), 'utf8'));
+	// To the bit: every number's own bits, the sign of a zero and a NaN's as they are.
+	const bits = (a) => Array.from(new BigUint64Array(Float64Array.from(a).buffer), String).join(',');
+	for (const file of ['biosphere.json', 'landscape.json', 'waste-packages.json']) {
+		const project = new Project(load(file));
+		const system = buildSystem(project);
+		const plan = split.planSplit(system, project, { mode: 'on', workers: 8, nest: true });
+		assert(plan.use && plan.jobs.length > 2, `${file}: ${plan.why}`);
+		const pj = project.toJSON();
+		// Each job's run as a part's worker sends it back.
+		const outcomes = plan.jobs.map((job) => split.partOutcome(run(new Project(split.partModel(pj, job.materials)), { onGrid: true })));
+		// A tally of states held at nought in one job, filed as a share of that job's steps.
+		const tallied = outcomes[1];
+		tallied.held = Float64Array.from({ length: tallied.np }, (_, k) => (k % 3 ? 0 : 1 + (k % 5)));
+		// Accounts that tell the jobs apart: the run's is the first job's solver, the last job's sparsity, and the
+		// layers' warnings and the methods' steps in the jobs' order.
+		outcomes.forEach((o, j) => {
+			o.stats = { ...o.stats, solver: `solver ${j}`, sparse: `sparse ${j}`, layers: [{ block: `path ${j}`, message: 'thin' }],
+				stepsBy: { [`method ${j}`]: j + 1 }, switches: 1 };
+		});
+		const { t, rows, stats } = split.assembleParts(plan, outcomes);
+		assert(bits(t) === bits(outcomes[0].t) && rows.length === t.length, `${file}: not the jobs’ times`);
+		// Every state is its own job's, by name, at every time, and its tally that job's share.
+		const whole = new Map(plan.keys.map((k, i) => [k, i]));
+		const seen = new Uint8Array(plan.keys.length);
+		outcomes.forEach((o, j) => {
+			o.keys.forEach((key, k) => {
+				const s = whole.get(key);
+				if (s === undefined || plan.owner[s] !== j) return;
+				seen[s] = 1;
+				for (let i = 0; i < t.length; i++) {
+					assert(Object.is(rows[i][s], o.y[i * o.np + k]), `${file}: ${key} at row ${i} is not its job’s`);
+				}
+				if (j === 1) {
+					const want = Math.round((tallied.held[k] / Math.max(1, o.stats.nsteps)) * stats.nsteps);
+					assert((stats.held?.[s] ?? 0) === want, `${file}: ${key} held ${stats.held?.[s]}, not ${want}`);
+				}
+			});
+		});
+		assert(seen.every((x) => x === 1), `${file}: a state was filed from no job`);
+		assert(stats.nsteps === outcomes.reduce((n, o) => n + o.stats.nsteps, 0), `${file}: the steps were not summed`);
+		assert(stats.solver === 'solver 0' && stats.sparse === `sparse ${outcomes.length - 1}`
+			&& stats.layers.map((w) => w.block).join() === outcomes.map((_, j) => `path ${j}`).join()
+			&& Object.keys(stats.stepsBy).join() === outcomes.map((_, j) => `method ${j}`).join()
+			&& stats.switches === outcomes.length, `${file}: the account is not in the jobs’ order`);
+	}
+});
+
 test('whether to split is a setting, with an automatic choice that says why', async () => {
 	const split = await import('../src/sim/split.js');
 	const { readFileSync } = await import('node:fs');

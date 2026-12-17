@@ -5957,6 +5957,25 @@ solve's within a ten-thousandth of its peak, **always** keeps a share per core,
 and a realisation replayed apart is the realisation solved whole. `test/run.js`
 holds when the planner solves apart and when not.
 
+**The parts filed a row at a time.** Timed thread by thread in Chrome on the
+assessment's model, its 32 parts apart on six workers, a split run spent 1.5 s
+after its last part was back, all of it on the coordinator: 0.8 s filing the
+parts' states into the whole run, then listing the run's outputs (0.35 s) and
+packing them for the page (0.16 s). `assembleParts` filed a part at a time,
+each part into every one of the run's 429 rows, so its 32 parts went over the
+run's 1.1 GB 32 times. It now works out where each part's states go first and
+fills the run a row at a time, every part into the row while it is in the
+cache. Alternated with the old code over three rounds, other programs on two to
+two and a half cores, a run took 0.5 s less beyond its parts (3.0 s against 3.4
+to 3.7), and its outputs, its account and 3,000 of its series came out the same
+to the bit, split in bins and apart. Filing each part as it came back, while the
+others were still being solved, and listing the outputs meanwhile, saved more,
+1.6 s, but held the whole run from the first part back, while the part workers
+still held 1.3 to 2.3 GB of their own: the coordinator held about 0.7 GB more
+through the split, and the tab's peak went from 2.9 to 3.7 GB in a run of each,
+so it was left. `test/run.js` checks every state against its own part's, to the
+bit, and the run's account against the parts' order.
+
 **Two things the real models taught it.** An equation may pin a material by
 name -- a coefficient read at carbon-14 for every nuclide, `k[C-14]` -- and a
 job with carbon-14 switched off does not build. The pin is safe to honour -- what it reads cannot
