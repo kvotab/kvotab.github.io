@@ -39077,6 +39077,44 @@ test('the whole row is the control, not the checkbox', async () => {
 		'aria-label is assigned as a property, so it never reaches the DOM');
 });
 
+test('the import chooser and the import dialog are styled under names of their own', async () => {
+	const { readFileSync } = await import('node:fs');
+	// Comments name classes too, and are neither rules nor rows.
+	const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
+		.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+	const dialog = read('../src/ui/importblocks.js');
+	const chooser = read('../src/ui/importchooser.js');
+	const css = read('../css/app.css');
+
+	// The two built rows of the class imp-row and labels of imp-label, and
+	// app.css styled each dialog's under those names, the chooser's further
+	// down: its `padding` reset the import dialog's `padding-left`, which is
+	// the tree's indent, its `justify-content` spread a block's box, icon and
+	// name across the pane, and its labels' `display: block` put each of the
+	// plan's on a line of its own. So each keeps to a prefix of its own...
+	const names = (src, prefix) => new Set(src.match(new RegExp(`\\b${prefix}[a-z-]*[a-z]`, 'g')) ?? []);
+	assert(names(chooser, 'imp-').size === 0,
+		`the chooser builds with the import dialog’s names: ${[...names(chooser, 'imp-')].join(', ')}`);
+	assert(names(dialog, 'chooser-').size === 0, 'the import dialog builds with the chooser’s names');
+	// ...and app.css styles under each prefix only what that dialog builds.
+	for (const [prefix, src, who] of [['imp-', dialog, 'the import dialog'], ['chooser-', chooser, 'the chooser']]) {
+		const built = names(src, prefix);
+		const styled = [...css.matchAll(new RegExp(`\\.(${prefix}[a-z-]*[a-z])`, 'g'))].map((m) => m[1]);
+		const strays = [...new Set(styled.filter((name) => !built.has(name)))];
+		assert(styled.length > 0 && strays.length === 0,
+			`app.css styles ${strays.join(', ') || 'nothing'} as ${who}’s, which builds no such thing`);
+	}
+	// A name the chooser builds with no rule of its own takes its look from
+	// somewhere else, as its labels took the import dialog's colour.
+	const unstyled = [...names(chooser, 'chooser-')].filter((name) => !new RegExp(`\\.${name}\\b(?!-)`).test(css));
+	assert(unstyled.length === 0, `the chooser builds ${unstyled.join(', ')}, which app.css has no rule for`);
+	// The tree's rows have one rule, and the indent is in it.
+	assert((css.match(/^\.imp-row \{/gm) ?? []).length === 1, 'a second rule for the import dialog’s rows');
+	assert(/^\.imp-row \{[^}]*padding-left: calc\(4px \+ var\(--depth, 0\) \* 14px\);/m.test(css),
+		'the import dialog’s rows are not indented by depth');
+	assert(!/^\.imp-row \{[^}]*justify-content/m.test(css), 'the import dialog’s rows are spread across the pane');
+});
+
 test('All and None mean what the filter has left', async () => {
 	const { readFileSync } = await import('node:fs');
 	const dialog = readFileSync(new URL('../src/ui/importblocks.js', import.meta.url), 'utf8');

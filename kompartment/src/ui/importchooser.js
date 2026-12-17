@@ -39,12 +39,14 @@ export function openImportChooser({ name, holds, onPickAnother = null }) {
 						+ 'open it again for those.'
 					: 'Nothing in this file is something this tool can take.'));
 
+			// Names of its own: the import dialog's are imp-, and app.css
+			// styles each under its name.
 			for (const h of holds) {
-				const row = el('div', { className: `imp-row${h.why ? ' is-off' : ''}` });
-				row.append(el('div', { className: 'imp-what' },
-					el('span', { className: 'imp-label' }, h.label),
-					el('span', { className: 'imp-detail' }, h.why ?? h.detail ?? '')));
-				const buttons = el('div', { className: 'imp-acts' });
+				const row = el('div', { className: `chooser-row${h.why ? ' is-off' : ''}` });
+				row.append(el('div', { className: 'chooser-what' },
+					el('span', { className: 'chooser-label' }, h.label),
+					el('span', { className: 'chooser-detail' }, h.why ?? h.detail ?? '')));
+				const buttons = el('div', { className: 'chooser-acts' });
 				for (const a of h.actions ?? []) {
 					const b = el('button', {
 						type: 'button',

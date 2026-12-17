@@ -1751,6 +1751,27 @@ its own. Against the code before these folds, 11 of the 20 fail, among them a
 search's arrow that changed the import dialog's own folds, so a sub-system shut
 in the answer came back open once the search was cleared.
 
+## test-chrome-kompartment-import-rows.py
+
+Kompartment's import chooser and import dialog, each drawn by rules of its own.
+
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-import-rows.py    # expect 8/8
+
+The two built their rows under the same class names, and app.css styled both
+under them, the chooser's rules further down, so those reached the import
+dialog: the tree lost its indent, a block's box, icon and name were spread
+across the pane, and the plan's labels stood on lines of their own. The chooser
+has names of its own now (`chooser-` in `kompartment/css/app.css`), and
+run.js's *styled under names of their own* keeps each to its prefix. Opened as
+a person opens them, by Import with a file written by the test and the
+chooser's *Import blocks…*, and measured as drawn: the chooser's rows look as
+they did, highlighted under the pointer, which stays an arrow over a row that
+is not a control; every row of the tree is indented 14 pixels a level, two
+sub-systems down; its rows are drawn by their own rule; a block's box, icon and
+name sit together at the start of its row; the plan's label shares a line with
+the names it labels; and the page raised nothing. Against the code before, 5 of
+the 8 fail.
+
 ## test-chrome-kompartment-switched-off.py
 
 Kompartment's per-index values for an index that is switched off.
