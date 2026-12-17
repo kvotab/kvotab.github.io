@@ -5976,6 +5976,34 @@ through the split, and the tab's peak went from 2.9 to 3.7 GB in a run of each,
 so it was left. `test/run.js` checks every state against its own part's, to the
 bit, and the run's account against the parts' order.
 
+**The run before given back at the merge.** The page keeps one worker for its
+runs, and a run of the assessment's model again held the run before (`last`, 1.4
+GB with its outputs) through the new run's parts (1.1 GB) and the rows its merge
+allocates (1.1 GB): 4.0 GB in that worker at the merge, where a first run
+reaches 2.6. A Chrome tab holds about 15.5 GB of such buffers across all its
+workers -- three workers took 5 GB each, and a fourth found room for 0.5 before
+"Array buffer allocation failed" -- and garbage not yet collected counts, of
+which a split's parts leave much. In a long test session, with other
+experimental code run in the same tab, the merge did fail so three times, and
+the model was solved whole instead, in 215 to 224 s where it takes 24; in a
+fresh browser it did not in 17 runs again, so the room left depends on what the
+tab has been through. Letting go of the run before is not enough, since an array
+let go of is freed only when a collection comes round: the worker still reached
+4.0 GB. So it now gives the run before back at the merge (`letLastGo` in
+`src/worker/sim-worker.js`), its states' buffers detached (`giveBack`,
+`transfer(0)`, which frees a buffer at once), and gives back the parts' own
+states as soon as they are filed. Until the merge the run before stays, and the
+page can ask for its series while the parts are solved, when the worker has
+nothing else to do; a run solved whole lets it go before its solve, through
+which the worker could not answer anyway; a replayed realisation does the same;
+a run an engine holds keeps its states there. Asked for after, the run before is
+answered with nothing, as a replaced run always was -- and where the new run
+then fails, which leaves the old one on the page, its series can no longer be
+had: run it again. Measured on that model, the worker at a second run's merge
+held 2.73 GB where it held 4.04, and 1.45 GB after a run where it held 2.6, the
+states and times as before. `test/run.js` holds where the worker lets go and
+gives back.
+
 **Two things the real models taught it.** An equation may pin a material by
 name -- a coefficient read at carbon-14 for every nuclide, `k[C-14]` -- and a
 job with carbon-14 switched off does not build. The pin is safe to honour -- what it reads cannot

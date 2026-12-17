@@ -82,6 +82,42 @@ let cancelled = false;
 let last = null;
 
 /**
+ * Gives arrays' memory back to the tab at once: each one's buffer detached
+ * (`transfer(0)`), which frees it then and there, where an array let go of is
+ * freed only when a collection comes round. A tab holds about 15.5 GB of
+ * such buffers across all its workers (Chrome's; a fourth worker found no room
+ * past it), garbage not yet collected included, and a run of an assessment
+ * solved in parts goes through several gigabytes of them. Only for arrays
+ * nothing else reads: a browser without `transfer` leaves them to the
+ * collector, as before.
+ */
+function giveBack(arrays) {
+	for (const a of arrays ?? []) {
+		const buffer = a?.buffer;
+		if (buffer && typeof buffer.transfer === 'function' && !buffer.detached && buffer.byteLength > 0) buffer.transfer(0);
+	}
+}
+
+/**
+ * Lets go of the run before (`last`), which a run under way is about to
+ * replace, and gives its states back (`giveBack`): before its merge, where it
+ * is solved in parts -- until then this worker has nothing else to do, and
+ * answers for the run before as the page asks -- and before its solve, where
+ * it is solved whole, through which this worker could not answer anyway. Held
+ * through the merge, the run before and this run's parts and rows were in
+ * memory at once, and on an assessment run again in the same page the merge
+ * found no room for its rows in three runs of six, and the model was solved
+ * whole in nine times as long. Asked for after, the run before is answered
+ * with nothing, as a run that has been replaced always was. A run an engine
+ * holds keeps its states there.
+ */
+function letLastGo() {
+	const held = last?.results;
+	last = null;
+	if (held && !held.onEngine && Array.isArray(held.y)) giveBack(held.y);
+}
+
+/**
  * A built system kept for the Jacobian views, keyed by the page's edit counter.
  *
  * Building one is seconds on a real assessment -- eight of them on
@@ -619,7 +655,10 @@ async function runReplaySplit(id, real, plan, text) {
 	const outcome = await solveInTurn(work, plan.workers ?? plan.bins.length, (job) => ({ ...payload, text, materials: job.materials }),
 		'part-solve', (fraction, at) => postSplitProgress(id, plan, fraction, at));
 	const wallMs = Date.now() - started;
+	letLastGo();
 	const { t, rows, stats } = assembleParts({ keys: plan.keys, owner }, outcome);
+	// The parts' own states, filed into the run now, given back (`giveBack`).
+	giveBack(outcome.flatMap((o) => [o.y, o.held]));
 	return {
 		solution: { t, y: rows, stats },
 		wallMs,
@@ -680,7 +719,12 @@ async function runSplit(args) {
 	});
 	const wallMs = Date.now() - started;
 	pace.push([wallMs, Number(whole.simulation.end_time)]);
+	// The run before, which this one replaces, let go before the merge needs
+	// the room (`letLastGo`).
+	letLastGo();
 	const { t, rows, stats } = assembleParts({ keys: plan.keys, owner }, outcome);
+	// The parts' own states, filed into the run now, given back (`giveBack`).
+	giveBack(outcome.flatMap((o) => [o.y, o.held]));
 	const jobs = work.map((job, b) => ({
 		materials: job.materials, states: job.states,
 		nsteps: outcome[b].stats?.nsteps ?? null,
@@ -2758,6 +2802,7 @@ self.onmessage = async (ev) => {
 			}
 			if (!results) {
 				let lastPost = 0;
+				letLastGo();
 				results = run(r.project, {
 					system: r.system,
 					signal: { get aborted() { return cancelled; } },
@@ -3797,6 +3842,7 @@ self.onmessage = async (ev) => {
 		/** The whole model solved here; `watch` may ask for it to be given up. */
 		const solveWhole = (watch = null) => {
 			let lastPost = 0;
+			letLastGo();
 			const solved = run(whole, {
 				system,
 				signal: { get aborted() { return cancelled || watch?.givenUp() === true; } },

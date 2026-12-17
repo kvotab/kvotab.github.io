@@ -47231,6 +47231,33 @@ test('a split’s parts are filed into one run a row at a time: every state its 
 	}
 });
 
+test('a run lets go of the run before, and gives its states back at once, before it needs their room', async () => {
+	const { readFileSync } = await import('node:fs');
+	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
+	// Given back by detaching, which frees a buffer at once; left to the collector in a browser that cannot.
+	const give = worker.slice(worker.indexOf('function giveBack('), worker.indexOf('function letLastGo('));
+	assert(/buffer\.transfer\(0\)/.test(give) && /typeof buffer\.transfer === 'function' && !buffer\.detached/.test(give),
+		'states are not given back, or not safely');
+	// The run before let go of, and its states given back, unless an engine holds them.
+	const go = worker.slice(worker.indexOf('function letLastGo('), worker.indexOf('function letLastGo(') + 300);
+	assert(/const held = last\?\.results;\n\tlast = null;/.test(go)
+		&& /if \(held && !held\.onEngine && Array\.isArray\(held\.y\)\) giveBack\(held\.y\);/.test(go),
+	'the run before is kept, or a run an engine holds given back here');
+	// Not before every part is back: until the merge the page may ask for the run before's series. Then, in a run and in a
+	// replayed realisation alike; and the parts' own states given back once filed.
+	const merges = worker.match(/letLastGo\(\);\n\tconst \{ t, rows, stats \} = assembleParts\(\{ keys: plan\.keys, owner \}, outcome\);\n[^\n]*\n\tgiveBack\(outcome\.flatMap\(\(o\) => \[o\.y, o\.held\]\)\);/g) ?? [];
+	assert(merges.length === 2, `let go of before ${merges.length} merges of 2`);
+	for (const at of ['async function runSplit(', 'async function runReplaySplit(']) {
+		const body = worker.slice(worker.indexOf(at), worker.indexOf('\n}\n', worker.indexOf(at)));
+		assert(body.indexOf('letLastGo();') > body.indexOf('await solveInTurn('), `${at} lets the run before go before its parts are back`);
+	}
+	// Before a solve of the whole model, through which the worker could not answer anyway: a run's and a replay's.
+	assert(/let lastPost = 0;\n\t+letLastGo\(\);\n\t+const solved = run\(whole, \{/.test(worker)
+		&& /let lastPost = 0;\n\t+letLastGo\(\);\n\t+results = run\(r\.project, \{/.test(worker), 'the run before is held through a whole solve');
+	// Nowhere else: a run the page shows is not let go of otherwise.
+	assert((worker.match(/letLastGo\(\);/g) ?? []).length === 4, 'the run before is let go of elsewhere');
+});
+
 test('whether to split is a setting, with an automatic choice that says why', async () => {
 	const split = await import('../src/sim/split.js');
 	const { readFileSync } = await import('node:fs');
