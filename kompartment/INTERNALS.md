@@ -9303,6 +9303,80 @@ choice's next trial catches that. The Python engine's
 full against the application's, every choice, `info` and solve to the bit,
 passes as before.
 
+**The block LU taken again at a run's restarts, in every engine.** The solver
+makes its iteration matrix again at every start of a run -- every switch time
+and event, in every part -- and the choice above was made each time. On the
+assessment's split run in the browser the block LU won all 960 of those
+choices, and the trials around it came to 14 % of the parts' solves: about a
+quarter of a second for each small part whatever its steps, 1.6 s on the
+uranium chain. A start now takes the block LU without them where the run's
+start before took it: made on this start's matrix, its pivots chosen afresh,
+and kept wherever it is made within the limits the trials hold it to -- the
+budget, and in `auto` no more work than the dense LU's. Else the choice is made
+as before. Which LU a start took is kept in the run's `carry`, the object the
+runner hands every solve of a run, in which the switching solvers already keep
+their state: `blockLU` in the browser, `block_lu` in the Python and Julia
+engines' dictionaries, `MatrixCarry` on the C++ engine. A run of its own --
+each realisation, each part, a run made again -- starts with none. Only the
+NDF's own matrix reads it: not Rosenbrock (2,3), not the matrix local
+sensitivity makes a block at a time, not the NDF `auto` hands over to, which go
+on choosing in full; nor facsimile.html, rtm.html or rdc.html, which never pass
+it (facsimile's `run.js --all` prints the same 1,724 lines, timings aside, and
+rtm's `test-model.js` the same 758 checks).
+
+This is not exact in general. Wherever the trials would take the block LU
+again it is the same LU, with the same pivots and counts, and the run keeps its
+bits. Where another LU would cost less at a later start, the run keeps the
+block LU, as soundly factorised, and its last bits differ from those of a
+choice made afresh at every start. All four engines make the same choice, so
+the Python engine and the Julia and C++ engines in parity agree to the bit as
+before. On the assessment it is exact: its 32 parts, each run as a page's part
+worker runs one, before and after alternated part by part over two rounds (other
+programs at 1.3 cores), gave the same state at every time to the bit in the
+same steps. Their solves took 69.8 and 68.3 s where they took 75.2 and 73.3:
+91 to 113 ms less for each of the 27 small parts, which is the choice's fixed
+cost; and the busiest of six workers, laid out from the parts' own times (the
+chain on one, the rest largest first), 16.5 and 16.3 s where it was 17.5 and
+17.1. In Chrome, split on six workers by the
+page's own code, the assessment took 21.9 to 23.3 s where it took 23.5 to 25.9,
+in six rounds alternated with other programs at 1.5 to 3 cores: 1.3 to 2.6 s
+less in five rounds, and 0.6 s more in the sixth, during which other programs
+rose to three cores; Chrome's own CPU came to 153 to 156 s a run where it came
+to 159 to 164. On the C++ engine, which already left the Gilbert-Peierls
+trials out (above), the run keeps the same 2.7 GB result file, byte for byte,
+split into parts and whole. Split on ten threads it used 92 s of CPU where it used 94 to 96, its
+time within what other programs moved it by; solved whole it took 51.2 s where
+it took 54.5, in both of two rounds alternated.
+
+`resources/tests/ode/test-core.mjs` (section 12) runs the starts of made-up
+runs -- six shapes of matrix in three modes, rings, values that move a few
+orders of magnitude from one start to the next -- each with the run's carry
+and afresh: of 2,866 starts, 1,208 took the block LU again with no other trial,
+9 of them where a choice made afresh takes another LU, and every formation and
+solve is the afresh choice's, to the bit, wherever the two choose alike, and
+solves Mass - a*J where they do not. A block LU past the budget in `auto`, or
+past the dense LU's work, is not taken again; nor in `sparse` mode, or with
+the blocks turned off. The NDF restarted with a carry gives the same run, to
+the bit, as one choosing afresh, and a matrix the caller makes is given no
+carry. `test/run.js` holds that a run restarted at its switch times makes the
+trials once, and that the same run made again, after another model's, gives
+the same bits. The Python engine's `test_engine_sparse.py` plays a third of its
+400 matrices, and eleven made by hand, as a start after one that took the block
+LU, against the application's own choice, every choice, `info` and solve to
+the bit; and holds that a run of the farfield example with two switch times
+asks for the block LU again at both restarts, on the Python path and on the
+compiled loop. The Julia and C++ engines replay the same cases from the Python
+engine's fixtures, and take the carry through their matrix, the NDF restarted
+and the solver set; the C++ engine's `test_sparselu` runs the made-up runs too.
+Of 29 deliberate faults the tests catch every one: eleven in the application --
+the carry never reset, set for any LU, the budget or the dense LU's bound left
+out, the block LU taken in `sparse` mode or with the blocks turned off, its
+pivots chosen on another matrix, the carry handed to a caller's matrix, dropped
+by the NDF or by `variableOrder`, made anew for each stretch of a run, or shared
+between runs -- and seven in the Python engine, four in Julia's and seven in
+the C++ engine's, among them a choice that leaves its column order and fill to
+be settled and never settles them.
+
 **The block LU shared with threads that have nothing else to do, on the C++
 engine.** A run split into parts takes as long as its largest part. On the
 assessment that is the uranium chain, 56,475 states, which runs alone for the

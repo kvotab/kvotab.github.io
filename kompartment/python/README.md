@@ -775,7 +775,8 @@ of its own (`m.local_sensitivity(..., compiled='auto')`).
 
 A sparse iteration matrix -- the NDF's and Rosenbrock's -- is factorised by
 the application's own sparse LUs, which this package has compiled with numba:
-the same choice between them, the same pivots, the same bits
+the same choice between them, the block LU a run's start took taken again at
+its next start as the application takes it, the same pivots, the same bits
 (`kompartment/engine/solvers/sparselu.py`, checked against the application's by
 `test_engine_sparse.py`). The Julia-derived methods' sparse W is factorised by
 their package's own sparse LU, compiled the same way

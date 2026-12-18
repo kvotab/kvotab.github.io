@@ -291,7 +291,10 @@ def run(project: Any, system: Any = None, on_progress: Optional[Callable[[float,
         # run being restarted at every event and switch time: the switching
         # solvers keep here whether they ended stiff, and go on from there --
         # `auto_julia` with the method it had, as DifferentialEquations.jl's
-        # carries on across a callback, and `auto` with the NDF.
+        # carries on across a callback, and `auto` with the NDF -- and the NDF
+        # whether its iteration matrix took the block LU, which the next start
+        # takes again without the trials that chose it (solvers/matrix.py). A
+        # run of its own, each realisation and each part, starts with none.
         'carry': {},
         # The times the model's clock-read tables turn at, which the switching
         # solver's explicit methods land on (``System.table_corners``).

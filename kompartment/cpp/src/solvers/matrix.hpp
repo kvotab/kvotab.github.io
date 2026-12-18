@@ -50,6 +50,14 @@ public:
     virtual const Json& info() = 0;
 };
 
+/// What the NDF's matrix hands on from one start of a run to the next (the
+/// Python engine's `opts['carry']`, as its matrix reads it): whether that start
+/// took the block LU, which the next one then takes again without the trials
+/// that chose it (`SparseLUMatrix`'s `blocks_first`). One for a whole run.
+struct MatrixCarry {
+    bool block_lu = false;
+};
+
 /// `form(a, J, held)` factorises Mass - a*J with the rows `held` marks as rows
 /// of the identity; `solve(x, b)` answers for the latest one.
 ///
@@ -63,9 +71,11 @@ public:
     static constexpr int DENSE_BELOW = 24;
     static constexpr double DENSE_FILL = 0.15;
 
+    /// `carry`, where given, says whether the run's start before took the block LU, and is
+    /// told whether this one did.
     IterationMatrix(int n, const Pattern* pattern, const Vec& J0, const std::string& mode = "auto",
                     const Vec* mass = nullptr, const Hints* hints = nullptr, int dense_below = DENSE_BELOW,
-                    double dense_fill = DENSE_FILL);
+                    double dense_fill = DENSE_FILL, MatrixCarry* carry = nullptr);
 
     std::optional<std::string> form(double a, const Vec& J, const std::vector<std::uint8_t>* held = nullptr) override;
     /// `x = W \ b` for the latest factorisation (`x`, `b` distinct).

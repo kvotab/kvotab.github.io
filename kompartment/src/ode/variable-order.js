@@ -126,6 +126,9 @@ export function variableOrder(f, tspan, y0, opts = {}) {
 			// ...and the matrix Newton iterates with, where the caller's system
 			// can be solved a block at a time.
 			...(opts.iterationMatrix ? { iterationMatrix: opts.iterationMatrix } : {}),
+			// What the run's solves hand on to one another: whether the
+			// solver's own matrix took the block LU (see ./solvers/ndf.js).
+			...(opts.carry ? { carry: opts.carry } : {}),
 			// false selects the NDF formulas, which is what variableOrder does by
 			// default; true falls back to plain BDF.
 			bdf: opts.bdf ?? false,

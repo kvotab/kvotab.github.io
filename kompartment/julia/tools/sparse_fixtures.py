@@ -3,7 +3,9 @@
 The Python package's port of them (``engine/solvers/sparselu.py``) is the
 application's to the bit (its ``test_engine_sparse.py``), so this writes the
 cases that test makes up -- 400 matrices taken through ``iterationMatrix``'s
-choice and up to six formations each, and 300 through one LU each -- with what
+choice and up to six formations each, a third of them as a run's start after
+one that took the block LU (``blocksFirst``), with eleven more made so by hand,
+and 300 through one LU each -- with what
 the Python package makes of them: every choice, every ``info``, every solve.
 Doubles travel as little-endian hex, to the bit.
 
@@ -25,7 +27,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent / 'python' / 'tests'))
 
-from test_engine_sparse import hx, matrix_cases, part_cases, unhx  # noqa: E402
+from test_engine_sparse import hx, kept_cases, matrix_cases, part_cases, unhx  # noqa: E402
 
 from kompartment.engine.solvers import sparselu as S  # noqa: E402
 
@@ -57,7 +59,7 @@ def matrix_case(c: Dict[str, Any]) -> Dict[str, Any]:
         return {'made': {'kind': S.DENSE, 'ordering': 'natural', 'fill': None}, 'steps': []}
     mass = unhx(c['mass']) if c['mass'] else None
     sw = S.decide(n, np.array(c['colPtr']), np.array(c['rowIdx']), unhx(c['values']), c['mode'], mass,
-                  c['denseFill'], too_big, c['blocks'])
+                  c['denseFill'], too_big, c['blocks'], c['blocksFirst'])
     got = S.state(sw)
     out: Dict[str, Any] = {'made': {'kind': got['kind'], 'ordering': got['ordering'], 'fill': got['fill']},
                            'steps': []}
@@ -144,7 +146,7 @@ def main(argv: List[str]) -> int:
     target = Path(argv[1])
     target.mkdir(parents=True, exist_ok=True)
     getters = _getters()
-    matrices = matrix_cases(7, 400)
+    matrices = matrix_cases(7, 400) + kept_cases()
     parts = part_cases(3, 300)
     for c in matrices:
         c['expect'] = matrix_case(c)

@@ -353,7 +353,9 @@ class CompiledRun:
         values = self._first_jacobian(t0, y0, threshold, kind, held) if trial else \
             (self.jvals if self.pattern is not None else self.jdense)
         try:
-            W = IterationMatrix(n, self.pattern, values, mode, None, hints)
+            # The NDF's takes again the block LU the run's start before took (``carry``).
+            W = IterationMatrix(n, self.pattern, values, mode, None, hints,
+                                carry=self.opts.get('carry') if kind == 'ndf' else None)
         except RuntimeError as e:
             # A matrix the Python solver would not form either: it stops on
             # it, the NDF calling it singular.

@@ -371,15 +371,18 @@ switch (req.task) {
 			let solvable = false;
 			if (c.lu === 'matrix') {
 				let W;
+				// A case made as a run's start after one that took the block LU.
+				const carry = { blockLU: c.blocksFirst === true };
 				try {
 					W = iterationMatrix(pattern, unhex(c.values), {
 						mode: c.mode, mass, denseBelow: c.denseBelow, denseFill: c.denseFill,
-						denseMaxBytes: c.denseMaxBytes, blocks: c.blocks,
+						denseMaxBytes: c.denseMaxBytes, blocks: c.blocks, carry,
 					});
 				} catch (e) {
 					return { refused: e.message };
 				}
 				const made = pick(W.info);
+				const took = carry.blockLU;
 				for (const op of c.ops) {
 					if (op.form) {
 						try {
@@ -392,7 +395,7 @@ switch (req.task) {
 						}
 					} else steps.push(solvable ? { x: hex(W.solve(unhex(op.solve))) } : { unsolved: true });
 				}
-				return { made, steps };
+				return { made, took, steps };
 			}
 			if (c.lu === 'gp') {
 				const builder = makeMiterBuilder(pattern);

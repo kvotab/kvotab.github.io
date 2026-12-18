@@ -2253,28 +2253,48 @@ int sw_dense(SparseLUMatrix& sw, double a, const Vec& values) {
     return OK;
 }
 
-/// The choice made without the Gilbert-Peierls trials, where they could not change it
-/// (`SparseLUMatrix`, `lazy`). The matrix falls into more than one block, and the block
-/// LU is made on the start's matrix within the budget. Its work is no more than the
-/// alternative's, whichever that would be: the dense LU's, where the searching factor
-/// fills in, else the Gilbert-Peierls LU's in either column order, each factorised only
-/// until its work reaches the block LU's. And neither whole kept-pivot LU is made for
-/// less: by threshold Markowitz, or in either column order. Then the block LU is chosen
-/// as the trials made in full choose it -- its factorisation the same, the limits it was
-/// made under never reached -- and true. Else false, nothing of `sw` changed but its
-/// Gilbert-Peierls LU's work space, which every factorisation starts afresh.
-bool blocks_win(SparseLUMatrix& sw, const Vec& values, const std::vector<I32>& rcm, int mode) {
+/// The block LU made on the start's matrix, where the matrix falls into more than one block,
+/// within the budget (none in `REFACTOR`), and in `AUTO` for no more work than the dense LU's:
+/// true, and it in `bk`; else false.
+bool block_trial(const SparseLUMatrix& sw, const Vec& values, int mode, BK& bk) {
     const int n = sw.n;
     auto [nb, block] = block_triangular(n, sw.colptr, sw.rowidx);
     if (nb <= 1) return false;
-    BK bk = bk_new(n, sw.colptr, sw.rowidx, nb, block);
+    bk = bk_new(n, sw.colptr, sw.rowidx, nb, block);
     bk.limit = mode == REFACTOR ? INF : OPS_BUDGET;
     const bool ok = bk_factor(bk, 1e-3, values, sw.mass, sw.has_mass);
     bk.limit = INF;
     if (!ok) return false;
+    return mode != AUTO || static_cast<double>(bk.ops) <= 0.25 * n * n * n / 3;
+}
+
+/// The block LU taken, as the trials made in full leave the matrix when they choose it, its
+/// Gilbert-Peierls LU's column order and fill in left to `settle`.
+void take_blocks(SparseLUMatrix& sw, BK&& bk) {
+    sw.blocks = std::move(bk);
+    sw.kind = BLOCKS;
+    sw.ordering = BLOCKED;
+    sw.fill = sw.blocks.valid ? sw.blocks.nnz : -1;
+    sw.trial_repivots = bk_repivots(sw.blocks);
+    sw.current = sw.blocks.valid ? KEPT : NONE_MADE;
+    sw.settled = false;
+}
+
+/// The choice made without the Gilbert-Peierls trials, where they could not change it
+/// (`SparseLUMatrix`, `lazy`). The block LU is made (`block_trial`), and its work is no
+/// more than the alternative's, whichever that would be: the dense LU's, where the
+/// searching factor fills in, else the Gilbert-Peierls LU's in either column order, each
+/// factorised only until its work reaches the block LU's. And neither whole kept-pivot LU
+/// is made for less: by threshold Markowitz, or in either column order. Then the block LU
+/// is chosen as the trials made in full choose it -- its factorisation the same, the
+/// limits it was made under never reached -- and true. Else false, nothing of `sw` changed
+/// but its Gilbert-Peierls LU's work space, which every factorisation starts afresh.
+bool blocks_win(SparseLUMatrix& sw, const Vec& values, const std::vector<I32>& rcm, int mode) {
+    const int n = sw.n;
+    BK bk;
+    if (!block_trial(sw, values, mode, bk)) return false;
     const double work = static_cast<double>(bk.ops);
     if (mode == AUTO) {
-        if (!(work <= 0.25 * n * n * n / 3)) return false;
         for (const bool by_rcm : {true, false}) {
             gp_factorize(sw.gp, sw.mp, sw.mi, sw.mx, rcm, by_rcm, INF, work);
             if (!sw.gp.reached) return false;
@@ -2288,13 +2308,7 @@ bool blocks_win(SparseLUMatrix& sw, const Vec& values, const std::vector<I32>& r
     if (trial(lu, n, sw.colptr, sw.rowidx, values, sw.mass, sw.has_mass, none, false, less)) return false;
     if (trial(lu, n, sw.colptr, sw.rowidx, values, sw.mass, sw.has_mass, rcm, true, less)) return false;
     if (trial(lu, n, sw.colptr, sw.rowidx, values, sw.mass, sw.has_mass, natural, true, less)) return false;
-    sw.blocks = std::move(bk);
-    sw.kind = BLOCKS;
-    sw.ordering = BLOCKED;
-    sw.fill = sw.blocks.valid ? sw.blocks.nnz : -1;
-    sw.trial_repivots = bk_repivots(sw.blocks);
-    sw.current = sw.blocks.valid ? KEPT : NONE_MADE;
-    sw.settled = false;
+    take_blocks(sw, std::move(bk));
     return true;
 }
 
@@ -2326,7 +2340,8 @@ void settle(SparseLUMatrix& sw) {
 }  // namespace slu
 
 SparseLUMatrix::SparseLUMatrix(int n_, std::vector<I32> colptr_, std::vector<I32> rowidx_, const Vec& values,
-                               Vec mass_, bool has_mass_, int mode, double dense_fill, bool too_big, bool by_block, bool lazy)
+                               Vec mass_, bool has_mass_, int mode, double dense_fill, bool too_big, bool by_block, bool lazy,
+                               bool blocks_first)
     : n(n_),
       colptr(std::move(colptr_)),
       rowidx(std::move(rowidx_)),
@@ -2349,6 +2364,16 @@ SparseLUMatrix::SparseLUMatrix(int n_, std::vector<I32> colptr_, std::vector<I32
     miter_update(mx, 1e-3, values, mass, has_mass, jtom, diag_pos);
     std::vector<I32> rcm = rcm_order(n, mp, mi);
     dense_above = too_big ? sv::INF : dense_fill * n * n;
+    // The block LU the run's start before took, taken again without the other trials where it
+    // is made within the limits they hold it to.
+    if (blocks_first && (mode == REFACTOR || mode == AUTO) && by_block) {
+        BK bk;
+        if (block_trial(*this, values, mode, bk)) {
+            take_blocks(*this, std::move(bk));
+            q = std::move(rcm);
+            return;
+        }
+    }
     // The block LU first, where it wins whatever the Gilbert-Peierls trials would find.
     if (lazy && (mode == REFACTOR || mode == AUTO) && by_block && blocks_win(*this, values, rcm, mode)) {
         q = std::move(rcm);

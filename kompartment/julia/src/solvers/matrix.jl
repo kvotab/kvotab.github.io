@@ -85,7 +85,13 @@ _slu_mode(mode::String) = mode == "auto" ? _SLU_AUTO : mode == "refactor" ? _SLU
 function IterationMatrix(n::Int, pattern::Union{Nothing,Pattern}, J0::Vector{Float64}, mode::String="auto",
                          mass::Union{Nothing,Vector{Float64}}=nothing,
                          hints::Union{Nothing,Dict{String,String}}=nothing;
-                         dense_below::Int=_MAT_DENSE_BELOW, dense_fill::Float64=_MAT_DENSE_FILL)
+                         dense_below::Int=_MAT_DENSE_BELOW, dense_fill::Float64=_MAT_DENSE_FILL,
+                         carry::Union{Nothing,AbstractDict}=nothing)
+    # Whether the run's start before took the block LU (`carry`, a dictionary that lives as
+    # long as the run), which this one then takes again where it can (`SparseLUMatrix`'s
+    # `blocks_first`); and this start's answer in its place.
+    blocks_before = carry !== nothing && get(carry, "block_lu", false) === true
+    carry !== nothing && (carry["block_lu"] = false)
     hints = hints === nothing ? Dict{String,String}() : hints
     info = Dict{String,Any}("sparse" => false, "lu" => "dense", "fill" => nothing, "ordering" => "natural",
                             "nnz" => pattern !== nothing ? pattern_nnz(pattern) : n * n, "repivots" => 0,
@@ -115,7 +121,8 @@ function IterationMatrix(n::Int, pattern::Union{Nothing,Pattern}, J0::Vector{Flo
         return W
     end
     sw = SparseLUMatrix(n, pattern.colptr .- 1, pattern.rowval .- 1, J0, mass === nothing ? ones(n) : copy(mass),
-                        mass !== nothing, _slu_mode(mode), dense_fill, too_big, true)
+                        mass !== nothing, _slu_mode(mode), dense_fill, too_big, true, blocks_before)
+    carry !== nothing && (carry["block_lu"] = sw.kind == _SLU_BLOCKS)
     info["fill"] = sw.fill < 0 ? nothing : sw.fill
     info["ordering"] = _SLU_ORDERINGS[sw.ordering+1]
     if sw.kind == _SLU_DENSE

@@ -29010,6 +29010,60 @@ test('the busiest rows of a Jacobian, made by passes of their own, are the matri
 	compare(gathered({ chains: 3 }), 'three chains', { apart: false });
 });
 
+test('a run restarted at its switch times takes again the block LU its first start chose, and every run starts afresh', async () => {
+	// `carry` in ../src/ode/core/sparse.js: the runner hands its NDF one
+	// object for the whole run, and a start after one that took the block LU
+	// takes it again without the trials that chose it. Those trials are the
+	// only Gilbert-Peierls factorisations stopped at the block LU's work
+	// (`enough`): two at a choice, one per column order.
+	const { SparseLU: GP } = await import('../src/ode/core/sparse.js');
+	const factorize = GP.prototype.factorize;
+	let stopped = 0;
+	GP.prototype.factorize = function (A, o = {}) {
+		if (o.enough !== undefined) stopped++;
+		return factorize.call(this, A, o);
+	};
+	// Six groups of five cells, each group a ring with a flow back, the groups
+	// fed one into the next: six blocks of the iteration matrix. A source in
+	// the first cell steps up at each switch time.
+	const cells = (rate) => {
+		const compartments = [];
+		const transfers = [];
+		for (let g = 0; g < 6; g++) {
+			for (let c = 0; c < 5; c++) {
+				compartments.push({ name: `C${g}_${c}`, initial: g === 0 && c === 0 ? '1' : '0', index_lists: [] });
+				transfers.push({ name: `F${g}_${c}`, from: `C${g}_${c}`, to: `C${g}_${(c + 1) % 5}`, rate: String(rate * (1 + c)), multiply_by_donor: true });
+				if (c > 0) transfers.push({ name: `B${g}_${c}`, from: `C${g}_${c}`, to: `C${g}_${c - 1}`, rate: String(0.3 / (1 + c)), multiply_by_donor: true });
+			}
+			if (g < 5) transfers.push({ name: `N${g}`, from: `C${g}_4`, to: `C${g + 1}_0`, rate: '0.05', multiply_by_donor: true });
+		}
+		return {
+			name: 'rings',
+			simulation: { start_time: 0, end_time: 30, output_points: 31, spacing: 'linear', solver: 'ndf', rtol: 1e-6, abstol: 1e-12,
+				time_unit: 'year', switch_times: [10, 20] },
+			compartments,
+			transfers,
+			inflows: [{ name: 'in', to: 'C0_0', rate: 'if(time() < 10, 0, if(time() < 20, 1, 2))' }],
+		};
+	};
+	try {
+		const raw = cells(2);
+		const r = run(new Project(structuredClone(raw)));
+		assert(r.stats.restarts === 2 && r.y[0].length === 30, `${r.stats.restarts} restarts, ${r.y[0].length} states`);
+		assert(stopped === 2, `the trials were made ${stopped / 2} times in a run of three starts`);
+		// A run of its own starts with nothing carried: the same run again, and
+		// after another model's, gives the same bits.
+		const same = (a, b) => a.t.length === b.t.length && a.t.every((v, i) => Object.is(v, b.t[i]))
+			&& a.y.every((row, i) => row.every((v, k) => Object.is(v, b.y[i][k])));
+		stopped = 0;
+		run(new Project(structuredClone(cells(40))));
+		const again = run(new Project(structuredClone(raw)));
+		assert(stopped === 4 && same(again, r), `${stopped} stopped trials; the run again is ${same(again, r) ? '' : 'not '}the same`);
+	} finally {
+		GP.prototype.factorize = factorize;
+	}
+});
+
 test('a path takes each entry for all its nuclides at once, and every sum is what one nuclide at a time made, to the bit', async () => {
 	const farf = await import('../src/domain/farfield.js');
 	// `apply` in ../src/sim/farfield.js takes each entry of the transport for all

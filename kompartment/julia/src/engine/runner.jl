@@ -283,6 +283,10 @@ function run_project(project::Project; system::Union{Nothing,System}=nothing, on
         "events" => has_events(sys) ? EventFunctions(length(sys.event_slots),
                                                       EventFunction((out, t, y) -> (event_values!(out, sys, t, y); nothing)),
                                                       sys.event_direction) : nothing,
+        # What a solver may carry from one solve of this run to the next (Python's
+        # `opts['carry']`), the switching solvers' state and whether the NDF's matrix
+        # took the block LU, which the next start takes again without the trials that
+        # chose it (solvers/matrix.jl). A run of its own starts with none.
         "carry" => Dict{String,Any}(),
         # Where a step ends instead of passing over a pulse in a table read at
         # the clock, which no solver would otherwise see (engine/landing.jl).

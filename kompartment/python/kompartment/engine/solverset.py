@@ -102,6 +102,8 @@ def variable_order(f: Callable[[float, np.ndarray], np.ndarray], tspan: Any, y0:
         kw['held_with'] = opts['held_with']
     if opts.get('iteration_matrix') is not None:
         kw['iteration_matrix'] = opts['iteration_matrix']
+    if opts.get('carry') is not None:
+        kw['carry'] = opts['carry']
     try:
         result = ndf(fun, tspan, y0, **kw)
     except SolverError as e:

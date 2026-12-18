@@ -30,8 +30,10 @@ function replay_matrix(c, ex)
     end
     has_mass = c["mass"] !== nothing
     mass = has_mass ? unhx(c["mass"]) : ones(n)
+    # A case made as a run's start after one that took the block LU (`blocksFirst`).
     sw = K.SparseLUMatrix(n, Int.(c["colPtr"]), Int.(c["rowIdx"]), unhx(c["values"]), mass, has_mass,
-                          MODES[c["mode"]], Float64(c["denseFill"]), too_big, c["blocks"])
+                          MODES[c["mode"]], Float64(c["denseFill"]), too_big, c["blocks"],
+                          get(c, "blocksFirst", false) === true)
     made = ex["made"]
     got = (sw.kind, K._SLU_ORDERINGS[sw.ordering+1], fill_or_nothing(sw.fill))
     got == (made["kind"], made["ordering"], made["fill"]) || return "chose $got, Python $made"
@@ -127,15 +129,18 @@ end
         else
             fx = K.parse_json(read(joinpath(FIXTURES, "sparselu.json"), String))
             kinds = Dict{Int,Int}()
+            again = 0
             for (k, c) in enumerate(fx["matrices"])
                 why = replay_matrix(c, c["expect"])
                 why === nothing || @info "matrix case $k: $why"
                 @test why === nothing
                 kind = c["expect"]["made"]["kind"]
                 kinds[kind] = get(kinds, kind, 0) + 1
+                get(c, "blocksFirst", false) === true && kind == K._SLU_BLOCKS && (again += 1)
             end
-            # Every choice was made.
+            # Every choice was made, and the block LU taken again after a start that took it.
             @test all(get(kinds, k, 0) > 0 for k in (K._SLU_DENSE, K._SLU_SPARSE, K._SLU_WHOLE, K._SLU_BLOCKS))
+            @test again > 0
             for (k, c) in enumerate(fx["parts"])
                 why = replay_part(c, c["expect"])
                 why === nothing || @info "single-LU case $k ($(c["lu"])): $why"
@@ -189,6 +194,72 @@ end
                 end
             end
         end
+    end
+
+    @testset "the block LU a run's start before took, taken again" begin
+        # Six rings of five states, each feeding the next: the block LU. The carry says which LU
+        # each start took, and a start after one that took the block LU takes it again.
+        rng = MersenneTwister(12)
+        n = 60
+        rows = Int[]
+        cols = Int[]
+        for j in 0:n-1
+            for i in (j, j % 5 != 4 ? j + 1 : -1, j % 5 != 0 ? j - 1 : -1, j + 5 < n ? j + 5 : -1)
+                i >= 0 && i < n && (push!(rows, i); push!(cols, j))
+            end
+        end
+        p = K.Pattern(n, rows .+ 1, cols .+ 1)
+        J = randn(rng, K.pattern_nnz(p))
+        carry = Dict{String,Any}()
+        first = K.IterationMatrix(n, p, J, "auto"; carry=carry)
+        @test carry["block_lu"] === true && first.sw.kind == K._SLU_BLOCKS
+        again = K.IterationMatrix(n, p, J, "auto"; carry=carry)
+        @test carry["block_lu"] === true && again.sw.kind == K._SLU_BLOCKS
+        K.IterationMatrix(n, p, J, "sparse"; carry=carry)
+        @test carry["block_lu"] === false
+        carry["block_lu"] = true
+        small = K.Pattern(10, collect(1:10), collect(1:10))
+        dense = K.IterationMatrix(10, small, randn(rng, 10), "auto"; carry=carry)
+        @test carry["block_lu"] === false && !dense.sparse
+
+        # The NDF restarted with a carry takes the block LU again, and gives the same run, to the
+        # bit, as one choosing afresh at every start; through the solver set too.
+        A = zeros(K.pattern_nnz(p))
+        for jj in 1:n
+            out = 1e-2
+            for q in p.colptr[jj]:p.colptr[jj+1]-1
+                A[q] = p.rowval[q] == jj ? 0.0 : 10.0^rand(rng, -3:3)
+                out += A[q]
+            end
+            for q in p.colptr[jj]:p.colptr[jj+1]-1
+                p.rowval[q] == jj && (A[q] = -out)
+            end
+        end
+        f = K.RHSFunction((dy, t, y) -> begin
+            fill!(dy, 0.0)
+            for jj in 1:n, q in p.colptr[jj]:p.colptr[jj+1]-1
+                dy[p.rowval[q]] += A[q] * y[jj]
+            end
+            dy[1] += 1 + sin(t)
+            nothing
+        end)
+        jac = K.JacobianSpec(p, nothing, K.JacobianEvaluate((v, t, y) -> (copyto!(v, A); true)), true)
+        y0 = [i % 5 == 1 ? 1.0 : 0.0 for i in 1:n]
+        for matrix in ("auto", "refactor")
+            solve(c) = begin
+                one = K.ndf(f, [0.0, 0.5, 1.0], y0; rtol=1e-6, abstol=1e-10, jacobian=jac, matrix=matrix, carry=c)
+                two = K.ndf(f, [1.0, 1.5, 2.0], one.end_y; rtol=1e-6, abstol=1e-10, jacobian=jac, matrix=matrix, carry=c)
+                vcat(one.y, two.y)
+            end
+            c = Dict{String,Any}()
+            kept = solve(c)
+            fresh = solve(nothing)
+            @test c["block_lu"] === true && length(kept) == length(fresh) &&
+                  all(reinterpret(UInt64, kept[i]) == reinterpret(UInt64, fresh[i]) for i in eachindex(kept))
+        end
+        opts = Dict{String,Any}("rtol" => 1e-6, "abstol" => 1e-10, "jacobian" => jac, "carry" => Dict{String,Any}())
+        K.variable_order(f, [0.0, 1.0], y0, opts)
+        @test opts["carry"]["block_lu"] === true
     end
 end
 

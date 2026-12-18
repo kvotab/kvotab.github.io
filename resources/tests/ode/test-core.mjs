@@ -40,6 +40,13 @@
      found by search on which a whole kept-pivot LU in a column order costs
      less than the block LU; and what is kept of a pattern is used only while
      the pattern holds the same entries.
+ 12. The block LU a run's start before took, taken again (`carry`): with no
+     trial wherever it is made within its limits, and solving Mass - a*J
+     where a choice made afresh would take another LU; else the choice made
+     afresh, every formation and solve to the bit; past the budget or the
+     dense LU's work it is not taken again; and the NDF restarted gives the
+     same run as one choosing afresh at every start, a caller's matrix given
+     no carry.
 
   The pages' own suites are what check the numbers against references:
   facsimile/tests/, rtm/tests/ and kompartment/test/.
@@ -425,58 +432,59 @@ function hash(rows) {
     bad.every((e) => e && e.code === 'heldWith'), bad.map((e) => e?.message ?? 'accepted').join(' | '));
 }
 
+// Made-up matrices, for sections 11 and 12.
+// Mulberry32, a whole 32-bit number at a time, and a normal by Box and Muller.
+let seed = 11;
+const uniform = () => {
+  seed = (seed + 0x6D2B79F5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+const between = (lo, hi) => lo + Math.floor(uniform() * (hi - lo + 1));
+const normal = () => Math.sqrt(-2 * Math.log(1 - uniform())) * Math.cos(2 * Math.PI * uniform());
+const patternOf = (n, rows, cols) => {
+  const T = core.cscFromTriplets(n, n, Int32Array.from(rows), Int32Array.from(cols), new Float64Array(rows.length));
+  return { n, nnz: T.nnz, colPtr: T.colptr, rowIdx: T.rowind };
+};
+const copyOf = (p) => ({ n: p.n, nnz: p.nnz, colPtr: Int32Array.from(p.colPtr), rowIdx: Int32Array.from(p.rowIdx) });
+// As the C++ engine's tests make them: random entries; a chain feeding down with a little
+// back flow; blocks of cells one way round; chains side by side feeding each other; dense
+// blocks each feeding the next; and one ring, which is one block. The diagonal always there.
+const madeUp = (n, shape) => {
+  const rows = [], cols = [];
+  const entry = (r, c) => { rows.push(r); cols.push(c); };
+  const width = between(3, 12);
+  for (let j = 0; j < n; j++) {
+    entry(j, j);
+    if (shape === 0) {
+      const more = between(0, 3);
+      for (let e = 0; e < more; e++) entry(between(0, n - 1), j);
+    } else if (shape === 1) {
+      if (j + 1 < n) entry(j + 1, j);
+      if (j > 0 && uniform() < 0.3) entry(j - 1, j);
+    } else if (shape === 2) {
+      if (j % 5 !== 4 && j + 1 < n) entry(j + 1, j);
+      if (j % 5 !== 0) entry(j - 1, j);
+      if (j + 5 < n) entry(j + 5, j);
+    } else if (shape === 3) {
+      if (j + 4 < n) entry(j + 4, j);
+      const more = between(0, 2);
+      for (let e = 0; e < more && j + 1 < n; e++) entry(between(j + 1, n - 1), j);
+    } else if (shape === 4) {
+      const b0 = j - (j % width);
+      for (let i = b0; i < Math.min(n, b0 + width); i++) if (i !== j && uniform() < 0.6) entry(i, j);
+      if (b0 + width < n) entry(between(b0 + width, Math.min(n - 1, b0 + 2 * width - 1)), j);
+    } else {
+      entry((j + 1) % n, j);
+      if (uniform() < 0.2) entry(between(0, n - 1), j);
+    }
+  }
+  return patternOf(n, rows, cols);
+};
+
 // --- 11. the choice made without the trials that cannot change it -------------------------
 {
-  // Mulberry32, a whole 32-bit number at a time, and a normal by Box and Muller.
-  let seed = 11;
-  const uniform = () => {
-    seed = (seed + 0x6D2B79F5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-  const between = (lo, hi) => lo + Math.floor(uniform() * (hi - lo + 1));
-  const normal = () => Math.sqrt(-2 * Math.log(1 - uniform())) * Math.cos(2 * Math.PI * uniform());
-  const patternOf = (n, rows, cols) => {
-    const T = core.cscFromTriplets(n, n, Int32Array.from(rows), Int32Array.from(cols), new Float64Array(rows.length));
-    return { n, nnz: T.nnz, colPtr: T.colptr, rowIdx: T.rowind };
-  };
-  const copyOf = (p) => ({ n: p.n, nnz: p.nnz, colPtr: Int32Array.from(p.colPtr), rowIdx: Int32Array.from(p.rowIdx) });
-  // As the C++ engine's tests make them: random entries; a chain feeding down with a little
-  // back flow; blocks of cells one way round; chains side by side feeding each other; dense
-  // blocks each feeding the next; and one ring, which is one block. The diagonal always there.
-  const madeUp = (n, shape) => {
-    const rows = [], cols = [];
-    const entry = (r, c) => { rows.push(r); cols.push(c); };
-    const width = between(3, 12);
-    for (let j = 0; j < n; j++) {
-      entry(j, j);
-      if (shape === 0) {
-        const more = between(0, 3);
-        for (let e = 0; e < more; e++) entry(between(0, n - 1), j);
-      } else if (shape === 1) {
-        if (j + 1 < n) entry(j + 1, j);
-        if (j > 0 && uniform() < 0.3) entry(j - 1, j);
-      } else if (shape === 2) {
-        if (j % 5 !== 4 && j + 1 < n) entry(j + 1, j);
-        if (j % 5 !== 0) entry(j - 1, j);
-        if (j + 5 < n) entry(j + 5, j);
-      } else if (shape === 3) {
-        if (j + 4 < n) entry(j + 4, j);
-        const more = between(0, 2);
-        for (let e = 0; e < more && j + 1 < n; e++) entry(between(j + 1, n - 1), j);
-      } else if (shape === 4) {
-        const b0 = j - (j % width);
-        for (let i = b0; i < Math.min(n, b0 + width); i++) if (i !== j && uniform() < 0.6) entry(i, j);
-        if (b0 + width < n) entry(between(b0 + width, Math.min(n - 1, b0 + 2 * width - 1)), j);
-      } else {
-        entry((j + 1) % n, j);
-        if (uniform() < 0.2) entry(between(0, n - 1), j);
-      }
-    }
-    return patternOf(n, rows, cols);
-  };
-
   // Where its work comes to what it is given, a Gilbert-Peierls factorisation stops there,
   // and only there: the whole factorisation's work, ended where it ends, is then no less.
   {
@@ -774,6 +782,284 @@ function hash(rows) {
       described(core.iterationMatrix(plain, J0, { denseBelow: 0 })) === described(core.iterationMatrix(copyOf(chain), J0, { denseBelow: 0 })));
   }
   core.SparseLU.prototype.factorize = factorize;
+}
+
+// --- 12. the block LU the run's start before took, taken again ------------------------------
+{
+  seed = 12;
+  const sameBits = (x, y) => x.length === y.length && x.every((v, i) => Object.is(v, y[i]));
+  const described = (m) => JSON.stringify(m.info);
+  const isBlock = (m) => m.info.lu === 'refactor' && /^block/.test(m.info.ordering);
+  // Every trial a choice makes -- a Gilbert-Peierls factorisation, a whole kept-pivot LU's --
+  // and every block LU it factorises, counted while a matrix is made. A block LU factorises
+  // its blocks as kept-pivot LUs of their own, which are not trials.
+  const count = { trials: 0, blocks: 0 };
+  let inBlocks = 0;
+  const factorize = core.SparseLU.prototype.factorize;
+  const wholeFactor = core.RefactorLU.prototype.factor;
+  const blockFactor = core.BlockLU.prototype.factor;
+  core.SparseLU.prototype.factorize = function (...args) { count.trials++; return factorize.apply(this, args); };
+  core.RefactorLU.prototype.factor = function (...args) {
+    if (!inBlocks) count.trials++;
+    return wholeFactor.apply(this, args);
+  };
+  core.BlockLU.prototype.factor = function (...args) {
+    count.blocks++;
+    inBlocks++;
+    try { return blockFactor.apply(this, args); } finally { inBlocks--; }
+  };
+  const made = (p, J, opts) => {
+    const at = { ...count };
+    const m = core.iterationMatrix(p, J, opts);
+    return { m, trials: count.trials - at.trials, blocks: count.blocks - at.blocks };
+  };
+  // Whether the block LU is made on these values within the limits the choice holds it to.
+  const blockMade = (p, J, mode, mass) => {
+    const split = core.blockTriangular(p);
+    if (split.nblocks <= 1) return false;
+    const bk = new core.BlockLU(p, split);
+    bk.limit = mode === 'refactor' ? Infinity : core.OPS_BUDGET;
+    const ok = blockFactor.call(bk, 1e-3, J, null, mass ?? null);
+    return ok && (mode !== 'auto' || bk.ops <= 0.25 * p.n * p.n * p.n / 3);
+  };
+  // Mass - a*J times x, less b, at its largest, against the sizes it is made of.
+  const residual = (p, a, J, mass, x, b) => {
+    const r = Float64Array.from(b, (v, i) => (mass ? mass[i] : 1) * x[i] - v);
+    let scale = 0;
+    for (let j = 0; j < p.n; j++) {
+      for (let k = p.colPtr[j]; k < p.colPtr[j + 1]; k++) {
+        r[p.rowIdx[k]] -= a * J[k] * x[j];
+        scale = Math.max(scale, Math.abs(a * J[k] * x[j]));
+      }
+    }
+    return Math.max(...r.map(Math.abs)) / Math.max(scale, ...b.map(Math.abs), 1e-300);
+  };
+  const tally = { starts: 0, kept: 0, over: 0, declined: 0, afresh: 0, solves: 0, fallbacks: 0 };
+  const faults = [];
+  const fault = (what) => { if (faults.length < 8) faults.push(what); };
+  // One start of a run: its matrix made with the run's `carry`, and afresh from a copy of the
+  // pattern no other start has seen. Where the start before took the block LU and it is made
+  // within its limits, it is taken again with no trial, and solves Mass - a*J; else the choice
+  // is the one made afresh, and every formation and solve its, to the bit. `carry` says which.
+  const start = (label, p, J, opts, carry) => {
+    tally.starts++;
+    const before = carry.blockLU === true;
+    const { m, trials, blocks } = made(p, J, { ...opts, carry });
+    const fresh = core.iterationMatrix(copyOf(p), J, opts);
+    if (carry.blockLU !== isBlock(m)) fault(`${label}: carry says ${carry.blockLU} of ${m.info.ordering}`);
+    const byBlocks = opts.blocks !== false && (opts.mode === 'auto' || opts.mode === 'refactor');
+    const again = before && byBlocks && blockMade(p, J, opts.mode, opts.mass);
+    if (again) {
+      tally.kept++;
+      if (!isBlock(m) || trials !== 0 || blocks !== 1) fault(`${label}: taken again as ${m.info.ordering} with ${trials} trials, ${blocks} block LUs`);
+      if (described(m) !== described(fresh)) tally.over++;
+    } else {
+      if (before && byBlocks) tally.declined++;
+      tally.afresh++;
+      if (described(m) !== described(fresh)) {
+        fault(`${label}: chose ${described(m)}; afresh ${described(fresh)}`);
+        return;
+      }
+    }
+    if (m.info.lu === 'dense') return;
+    const same = described(m) === described(fresh);
+    const n = p.n;
+    for (let step = 0; step < 4; step++) {
+      const Jk = Float64Array.from(J, (v) => v * (1 + 0.5 * normal()));
+      const a = step === 0 ? 1e-3 : step % 2 ? 30 : 0.5;
+      if (step === 2 && tally.starts % 4 === 0) Jk[between(0, p.nnz - 1)] = NaN;
+      const held = step === 3 && tally.starts % 3 === 1 ? Uint8Array.from({ length: n }, () => (uniform() < 0.1 ? 1 : 0)) : null;
+      const said = throws(() => m.form(a, Jk, null, held))?.message ?? '';
+      const saidFresh = throws(() => fresh.form(a, Jk, null, held))?.message ?? '';
+      const b = Float64Array.from({ length: n }, normal);
+      if (same) {
+        if (said !== saidFresh || described(m) !== described(fresh)) {
+          fault(`${label}, formation ${step + 1}: '${said}' ${described(m)}; afresh '${saidFresh}' ${described(fresh)}`);
+          return;
+        }
+        if (said) continue;
+        if (!sameBits(m.solve(b, new Float64Array(n)), fresh.solve(b, new Float64Array(n)))) {
+          fault(`${label}: the solve after formation ${step + 1}`);
+          return;
+        }
+      } else {
+        // Another LU than the one chosen afresh: what it says of a matrix it cannot factorise
+        // is its own, and what it solves is still Mass - a*J.
+        if (said) continue;
+        const use = held ? Float64Array.from(Jk, (v, k) => (held[p.rowIdx[k]] ? 0 : v)) : Jk;
+        const r = residual(p, a, use, opts.mass, m.solve(b, new Float64Array(n)), b);
+        if (!(r < 1e-9)) {
+          fault(`${label}: formation ${step + 1} solved to ${r}`);
+          return;
+        }
+      }
+      tally.solves++;
+    }
+    tally.fallbacks += m.info.fallbacks;
+  };
+
+  // Runs of four starts on made-up matrices of the six shapes, in three modes; the values move
+  // from one start to the next, a few orders of magnitude entry by entry, as a run's state does.
+  for (let t = 1; t <= 200; t++) {
+    const n = t % 10 === 0 ? between(200, 400) : between(2, 120);
+    const p = madeUp(n, t % 6);
+    for (const mode of ['auto', 'refactor', 'sparse']) {
+      const mass = t % 3 === 0
+        ? Float64Array.from({ length: n }, () => (t % 9 === 0 && uniform() < 0.2 ? 0 : 0.5 + uniform()))
+        : null;
+      const opts = { mode, mass, denseBelow: 0, denseFill: t % 4 === 1 ? 1e-3 : 0.15, ...(t % 11 === 0 ? { blocks: false } : {}) };
+      const J0 = Float64Array.from({ length: p.nnz }, () => normal() * (t % 5 === 0 ? 1e3 : 1));
+      const carry = {};
+      for (let s = 0; s < 4; s++) {
+        const J = s === 0 ? J0 : Float64Array.from(J0, () => normal() * 10 ** between(-3 * (t % 2), 3 * (t % 2)));
+        start(`run ${t} of ${n} states, ${mode}, start ${s + 1}`, p, J, opts, carry);
+      }
+    }
+  }
+  // Rings of cells, as in section 11, where the Gilbert-Peierls LU can cost less than a block
+  // LU made within its budget: at a later start the run keeps the block LU there.
+  for (let t = 1; t <= 150; t++) {
+    const n = between(100, 300), width = between(20, 64);
+    const rows = [], cols = [];
+    for (let j = 0; j < n; j++) {
+      const b0 = j - (j % width), b1 = Math.min(n, b0 + width);
+      rows.push(j); cols.push(j);
+      rows.push(j + 1 < b1 ? j + 1 : b0); cols.push(j);
+      if (b1 < n && uniform() < 0.2) { rows.push(b1); cols.push(j); }
+    }
+    const p = patternOf(n, rows, cols);
+    const carry = {};
+    for (let s = 0; s < 3; s++) {
+      const J = Float64Array.from({ length: p.nnz }, () => 10 ** between(-6, 6) * (uniform() < 0.5 ? -1 : 1));
+      start(`ring ${t}, start ${s + 1}`, p, J, { mode: 'auto', denseBelow: 0 }, carry);
+    }
+  }
+  // The block LU past its limits at a later start is not taken again: the dense block of 240
+  // states past the budget in `auto`, two dense blocks past the dense LU's n^3/12. The choice is
+  // then made afresh, and the run's carry says what it took.
+  {
+    const rows = [], cols = [];
+    for (let j = 0; j < 400; j++) {
+      if (j < 240) for (let i = 0; i < 240; i++) { rows.push(i); cols.push(j); }
+      else { rows.push(j); cols.push(j); }
+      if (j >= 239 && j + 1 < 400) { rows.push(j + 1); cols.push(j); }
+    }
+    const p = patternOf(400, rows, cols);
+    const J = Float64Array.from({ length: p.nnz }, normal);
+    for (const mode of ['auto', 'refactor']) {
+      const carry = { blockLU: true };
+      start(`the dense block, ${mode}`, p, J, { mode, denseBelow: 0 }, carry);
+      check(mode === 'auto' ? 'a block LU past the budget is not taken again' : '  but in refactor, which has none, it is',
+        carry.blockLU === (mode === 'refactor'), JSON.stringify(carry));
+    }
+    const pairs = [];
+    for (const [b0, size] of [[0, 14], [14, 6]]) for (let j = b0; j < b0 + size; j++) for (let i = b0; i < b0 + size; i++) pairs.push([i, j]);
+    pairs.push([14, 13]);
+    const q = patternOf(20, pairs.map(([i]) => i), pairs.map(([, j]) => j));
+    const carry = { blockLU: true };
+    start('two dense blocks', q, Float64Array.from({ length: q.nnz }, normal), { mode: 'auto', denseBelow: 0 }, carry);
+    check('  nor one past the dense LU\'s n^3/12: the dense LU taken, and said', carry.blockLU === false, JSON.stringify(carry));
+    // Nor where the block LU is not to be had at all: the searching LU asked for, or the blocks
+    // turned off. Chains of rings, which take it in auto.
+    const chains = madeUp(60, 2);
+    const Jc = Float64Array.from({ length: chains.nnz }, normal);
+    const took = [];
+    for (const opts of [{ mode: 'sparse' }, { mode: 'auto', blocks: false }, { mode: 'refactor', blocks: false }, { mode: 'auto' }]) {
+      const c = { blockLU: true };
+      start(`chains of rings, ${JSON.stringify(opts)}`, chains, Jc, { ...opts, denseBelow: 0 }, c);
+      took.push(c.blockLU);
+    }
+    check('  nor in sparse mode, or with the blocks turned off; in auto it is', JSON.stringify(took) === '[false,false,false,true]', JSON.stringify(took));
+  }
+  // The four matrices of section 11 on which a whole kept-pivot LU in a column order costs less
+  // than the block LU: at a run's first start, at a billionth or a thousandth of these values,
+  // the block LU is chosen; at the second, at these values, a choice made afresh takes the
+  // whole LU, and the run the block LU.
+  {
+    const found = [
+      [6, [[0, 0], [2, 0], [4, 0], [5, 0], [0, 1], [1, 1], [2, 1], [3, 1], [4, 1], [1, 2], [2, 2], [3, 2], [4, 2], [5, 2], [1, 3], [3, 3], [0, 4], [2, 4], [3, 4], [4, 4], [5, 4], [5, 5]],
+        [1e6, -1e-3, 1e-3, 0.1, 1e-5, 10, -1e5, 100, 1e5, 10, -1e4, 100, -1e4, -1e-3, -100, -1e-6, -0.1, -1000, -1e-4, 1, -1e-6, 1e-6]],
+      [9, [[0, 0], [2, 0], [7, 0], [1, 1], [4, 1], [8, 1], [2, 2], [3, 3], [0, 4], [4, 4], [6, 4], [1, 5], [4, 5], [5, 5], [0, 6], [6, 6], [5, 7], [7, 7], [8, 7], [4, 8], [5, 8], [8, 8]],
+        [1e-4, 1e-5, -1e-5, 1e-5, 1e-4, -10, 1e-4, 10, -1e-3, -1e-4, -1e6, 10, -1000, 0.01, 1e6, 1, 1, 0.1, 1e-6, 0.1, -10, -1000]],
+      [8, [[0, 0], [1, 0], [0, 1], [1, 1], [2, 1], [2, 2], [3, 2], [2, 3], [3, 3], [4, 3], [4, 4], [5, 4], [4, 5], [5, 5], [6, 5], [2, 6], [6, 6], [7, 6], [6, 7], [7, 7]],
+        [1e4, 1e5, 100, -1e5, 1e-5, -1e4, 0.01, -1e6, 1e6, -1e5, -100, -1000, -1e-5, 10, 1e-3, 1e4, 100, 1e-3, -1e5, -1000]],
+      [10, [[0, 0], [1, 0], [1, 1], [2, 1], [1, 2], [2, 2], [3, 2], [2, 3], [3, 3], [4, 3], [3, 4], [4, 4], [5, 4], [5, 5], [6, 5], [6, 6], [7, 6], [6, 7], [7, 7], [8, 7], [8, 8], [9, 8], [9, 9]],
+        [-1e4, 1e4, 1000, 1000, -1e4, -1e-3, -1e-6, 1e6, -1, 10, 1e6, -0.1, 0.1, 1e6, 1e-6, 1e-6, -1000, -1e-4, 10, -10, 1e5, 1e5, 0.1]],
+    ];
+    let kept = 0;
+    for (const [n, pairs, values] of found) {
+      const T = core.cscFromTriplets(n, n, Int32Array.from(pairs, ([i]) => i), Int32Array.from(pairs, ([, j]) => j), Float64Array.from(values));
+      const p = { n, nnz: T.nnz, colPtr: T.colptr, rowIdx: T.rowind };
+      const opts = { mode: 'refactor', denseBelow: 0 };
+      let carry = {};
+      for (const scale of [1e-9, 1e-3]) {
+        carry = {};
+        start(`found, ${n} states, at ${scale} of its values`, p, Float64Array.from(T.values, (v) => v * scale), opts, carry);
+        if (carry.blockLU) break;
+      }
+      const first = carry.blockLU;
+      const overBefore = tally.over;
+      start(`found, ${n} states, at its values`, p, T.values, opts, carry);
+      if (first && tally.over === overBefore + 1 && carry.blockLU) kept++;
+    }
+    check('four matrices a choice made afresh would factorise whole: the run keeps the block LU, which solves them',
+      kept === found.length, `${kept} of ${found.length}`);
+  }
+  check('a run\'s start takes again the block LU the start before took, with no trial, or chooses as afresh, to the bit',
+    faults.length === 0, faults.join('\n        '));
+  check('  every way taken: kept, kept over another, declined at its limits, chosen afresh',
+    tally.kept > 300 && tally.over > 4 && tally.declined >= 2 && tally.afresh > 600 && tally.solves > 2000 && tally.fallbacks > 20,
+    JSON.stringify(tally));
+  console.log(`      ${tally.starts} starts: ${tally.kept} took the block LU again (${tally.over} where afresh another), ${tally.declined} declined at its limits, ${tally.afresh} chosen afresh; ${tally.solves} solves, ${tally.fallbacks} fallbacks`);
+
+  // The NDF hands its matrix the run's carry, and a run solved in two stretches, restarted at
+  // the second, takes the block LU there without a trial: the same run, to the bit, as one
+  // whose every start chooses afresh. A matrix the caller makes is given none.
+  {
+    const n = 60;
+    const p = madeUp(n, 2);
+    const A = new Float64Array(p.nnz);
+    for (let j = 0; j < n; j++) {
+      for (let k = p.colPtr[j]; k < p.colPtr[j + 1]; k++) A[k] = p.rowIdx[k] === j ? 0 : 10 ** between(-3, 3);
+      let out = 1e-2;
+      for (let k = p.colPtr[j]; k < p.colPtr[j + 1]; k++) if (p.rowIdx[k] !== j) out += A[k];
+      for (let k = p.colPtr[j]; k < p.colPtr[j + 1]; k++) if (p.rowIdx[k] === j) A[k] = -out;
+    }
+    const f = (t, y, out) => {
+      out.fill(0);
+      for (let j = 0; j < n; j++) for (let k = p.colPtr[j]; k < p.colPtr[j + 1]; k++) out[p.rowIdx[k]] += A[k] * y[j];
+      out[0] += 1 + Math.sin(t);
+      return out;
+    };
+    const y0 = Float64Array.from({ length: n }, (_, i) => (i % 5 === 0 ? 1 : 0));
+    const solve = (carry, matrix) => {
+      const opts = { rtol: 1e-6, abstol: 1e-10, matrix, jacobian: { pattern: p, constant: true, evaluate: () => A } };
+      if (carry) opts.carry = carry;
+      const one = core.ndf(f, [0, 0.5, 1], y0, opts);
+      const at = count.trials;
+      const two = core.ndf(f, [1, 1.5, 2], one.end.y, opts);
+      return { rows: [...one.y, ...two.y], restartTrials: count.trials - at };
+    };
+    for (const matrix of ['auto', 'refactor']) {
+      const carry = {};
+      const kept = solve(carry, matrix);
+      const fresh = solve(null, matrix);
+      check(`the NDF restarted takes the block LU again with no trial, the same run to the bit (${matrix})`,
+        carry.blockLU === true && kept.restartTrials === 0 && fresh.restartTrials > 0
+          && kept.rows.length === fresh.rows.length && kept.rows.every((r, i) => sameBits(r, fresh.rows[i])),
+        `${JSON.stringify(carry)}, ${kept.restartTrials} trials at the restart against ${fresh.restartTrials}`);
+    }
+    const asked = [];
+    core.ndf(f, [0, 1], y0, {
+      carry: { blockLU: true },
+      jacobian: { pattern: p, constant: true, evaluate: () => A },
+      iterationMatrix: (pattern, J, opts) => { asked.push('carry' in opts); return core.iterationMatrix(pattern, J, opts); },
+    });
+    check('  and a matrix the caller makes is given no carry', asked.length === 1 && asked[0] === false, JSON.stringify(asked));
+  }
+  core.SparseLU.prototype.factorize = factorize;
+  core.RefactorLU.prototype.factor = wholeFactor;
+  core.BlockLU.prototype.factor = blockFactor;
 }
 
 console.log(`\n${checks - failures.length} of ${checks} checks passed`);

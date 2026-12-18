@@ -56,8 +56,9 @@ Python engine's `solverset.variable_order`. `opts` keys as Python's:
 (called `(t, y)`), "on_step" (called `(fraction, n, t)` every 64 derivative
 evaluations; false aborts), "auto_abstol", "ends_only", "rows" (a `RowPool`
 the output is recorded into), "landing" (where a step is to end instead, see
-engine/landing.jl); "carry" and the rest are read by other solvers and ignored
-here.
+engine/landing.jl), "carry" (a dictionary that lives as long as the run: the
+NDF's matrix takes again the block LU the run's start before took); the rest are
+read by other solvers and ignored here.
 """
 function variable_order(f::RHSFunction, tspan_in::AbstractVector{<:Real}, y0::AbstractVector{<:Real},
                         opts::AbstractDict)::Solution
@@ -128,7 +129,8 @@ function variable_order(f::RHSFunction, tspan_in::AbstractVector{<:Real}, y0::Ab
             landing=_landing_opt(opts),
             weight_floor=_opt(opts, "weight_floor"),
             iteration_matrix=_opt(opts, "iteration_matrix"),
-            held_with=_opt(opts, "held_with"))
+            held_with=_opt(opts, "held_with"),
+            carry=_opt(opts, "carry"))
     catch e
         e isa SolverError || rethrow()
         failure = variable_order_failure(e, t0)

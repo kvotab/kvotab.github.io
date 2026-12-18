@@ -76,8 +76,15 @@ class IterationMatrix:
 
     def __init__(self, n: int, pattern: Optional[Pattern], values: Any, mode: str = 'auto',
                  mass: Optional[np.ndarray] = None, hints: Optional[Dict[str, str]] = None,
-                 dense_below: int = DENSE_BELOW, dense_fill: float = DENSE_FILL) -> None:
+                 dense_below: int = DENSE_BELOW, dense_fill: float = DENSE_FILL,
+                 carry: Optional[Dict[str, Any]] = None) -> None:
         self.n = n
+        # Whether the run's start before took the block LU (``carry``, a dict
+        # that lives as long as the run), which this one then takes again where
+        # it can (``sparselu.sw_new``); and this start's answer in its place.
+        blocks_before = carry is not None and carry.get('block_lu') is True
+        if carry is not None:
+            carry['block_lu'] = False
         self.pattern = pattern
         self.mass = mass
         self.hints = hints or {}
@@ -119,8 +126,11 @@ class IterationMatrix:
             return
         sparse_lu = _sparse_lu()
         if sparse_lu is not None:
-            sw = sparse_lu.decide(n, pattern.col_ptr, pattern.row_idx, values, mode, mass, dense_fill, too_big)
+            sw = sparse_lu.decide(n, pattern.col_ptr, pattern.row_idx, values, mode, mass, dense_fill, too_big,
+                                  blocks_first=blocks_before)
             got = sparse_lu.state(sw)
+            if carry is not None:
+                carry['block_lu'] = got['kind'] == sparse_lu.BLOCKS
             self._info.update(fill=got['fill'], ordering=got['ordering'])
             if got['kind'] == sparse_lu.DENSE:
                 self.sparse = False

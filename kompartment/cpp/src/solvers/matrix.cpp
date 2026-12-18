@@ -50,8 +50,12 @@ std::string IterationMatrix::non_finite_message(int column, double value) const 
 }
 
 IterationMatrix::IterationMatrix(int n_, const Pattern* pattern, const Vec& J0, const std::string& mode,
-                                 const Vec* mass, const Hints* hints, int dense_below, double dense_fill)
+                                 const Vec* mass, const Hints* hints, int dense_below, double dense_fill,
+                                 MatrixCarry* carry)
     : n(n_), pattern_(pattern), has_mass_(mass != nullptr), kernels_(n_ <= APP_LU_MAX), lu_(MAT_NONE) {
+    // Whether the run's start before took the block LU, and this start's answer in its place.
+    const bool blocks_before = carry != nullptr && carry->block_lu;
+    if (carry != nullptr) carry->block_lu = false;
     if (hints != nullptr) hints_ = *hints;
     const std::size_t N = static_cast<std::size_t>(n);
     info_ = Json::object();
@@ -87,7 +91,9 @@ IterationMatrix::IterationMatrix(int n_, const Pattern* pattern, const Vec& J0, 
     if (mode == "dense" && !too_big) return;
     if (mode == "auto" && n < dense_below && !too_big) return;
     auto made = std::make_unique<SparseLUMatrix>(n, pattern->colptr, pattern->rowval, J0, mass_diag_,
-                                                 mass != nullptr, slu_mode(mode), dense_fill, too_big, true);
+                                                 mass != nullptr, slu_mode(mode), dense_fill, too_big, true, true,
+                                                 blocks_before);
+    if (carry != nullptr) carry->block_lu = made->kind == slu::BLOCKS;
     info_.set("fill", made->fill < 0 ? Json() : Json(static_cast<long long>(made->fill)));
     info_.set("ordering", Json(slu::ORDERINGS[made->ordering]));
     if (made->kind == slu::DENSE) return;

@@ -1910,10 +1910,15 @@ each candidate decides: reverse Cuthill-McKee's column order or the model's
 own, by fill; the kept-pivot LU a block at a time, whole by threshold
 Markowitz, or whole in that column order, where it costs no more than the
 alternative; the dense LU where the searching factor fills in; the
-Gilbert-Peierls LU otherwise."""
+Gilbert-Peierls LU otherwise.
+
+`blocks_first`: the run's start before took the block LU, and this one takes
+it again without the other trials wherever it is made within the limits they
+hold it to -- the budget, and in `auto` no more work than the dense LU's
+(`carry` in the application's `iterationMatrix`)."""
 function SparseLUMatrix(n::Int, colptr::Vector{Int}, rowidx::Vector{Int}, values::Vector{Float64},
                         mass::Vector{Float64}, has_mass::Bool, mode::Int, dense_fill::Float64, too_big::Bool,
-                        blocks::Bool)
+                        blocks::Bool, blocks_first::Bool=false)
     mp, mi, jtom, diag = _slu_miter_structure(n, colptr, rowidx)
     mx = zeros(length(mi))
     gp = _SluGP(n)
@@ -1944,7 +1949,27 @@ function SparseLUMatrix(n::Int, colptr::Vector{Int}, rowidx::Vector{Int}, values
     fills_in = !too_big && best > dense_fill * n * n
     trial_repivots = 0
     kind = _SLU_SPARSE
-    if mode == _SLU_REFACTOR || mode == _SLU_AUTO
+    # The block LU the run's start before took, taken again without the other
+    # trials where it is made within the limits they hold it to (`blocks_first`).
+    by_kept = false
+    if blocks_first && blocks && (mode == _SLU_REFACTOR || mode == _SLU_AUTO)
+        nb, block = _slu_block_triangular(n, colptr, rowidx)
+        if nb > 1
+            bk = _slu_bk_new(n, colptr, rowidx, nb, block)
+            bk.limit = mode == _SLU_REFACTOR ? Inf : _SLU_OPS_BUDGET
+            ok = _slu_bk_factor!(bk, 1e-3, values, mass, has_mass)
+            bk.limit = Inf
+            if ok && (mode != _SLU_AUTO || bk.ops <= 0.25 * n * n * n / 3)
+                blocked = bk
+                by_kept = true
+                kind = _SLU_BLOCKS
+                ordering = _SLU_BLOCKED
+                fill_ = blocked.valid ? blocked.nnz : -1
+                trial_repivots = _slu_bk_repivots(blocked)
+            end
+        end
+    end
+    if (mode == _SLU_REFACTOR || mode == _SLU_AUTO) && !by_kept
         _slu_gp_factorize!(gp, mp, mi, mx, rcm, has_q, Inf)
         alternative = fills_in ? 0.25 * n * n * n / 3 : Float64(gp.flops)
         limit = mode == _SLU_REFACTOR ? Inf : min(_SLU_OPS_BUDGET, alternative)

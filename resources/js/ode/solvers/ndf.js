@@ -833,6 +833,11 @@ class Differencer {
  *   iterationMatrix    (pattern, J, opts) => the matrix Newton iterates with,
  *                      in the shape ../core/sparse.js's `iterationMatrix`
  *                      gives it, which is used when this is left out
+ *   carry              an object that lives as long as the run, given to
+ *                      every solve of it: this solver's own matrix takes again
+ *                      the block LU the run's start before took, without the
+ *                      trials that chose it (`carry` at ../core/sparse.js's
+ *                      `iterationMatrix`)
  *   jacobian           see jacobianSource; differenced densely when absent
  *   matrix             'auto' | 'refactor' | 'sparse' | 'dense': ../core/sparse.js
  *   denseBelow, denseFill  when `auto` takes the dense LU (../core/sparse.js)
@@ -1100,17 +1105,21 @@ export function ndf(f, tspan, y0, options = {}) {
 	};
 	evaluateJacobian(f0);
 
-	// The matrix Newton iterates with: this solver's own, or one the caller
+	// The matrix Newton iterates with: this solver's own, which takes again
+	// the block LU the run's start before took (`carry`), or one the caller
 	// makes from the same arguments (`iterationMatrix`), which a system of a
 	// known block form can factorise and solve a block at a time.
-	const W = (o.iterationMatrix ?? iterationMatrix)(pattern, J, {
+	const matrixOpts = {
 		n: neq,
 		mode: o.matrix ?? 'auto',
 		mass,
 		denseBelow: o.denseBelow ?? DENSE_BELOW,
 		denseFill: o.denseFill ?? DENSE_FILL,
 		hints: o.hints,
-	});
+	};
+	const W = o.iterationMatrix
+		? o.iterationMatrix(pattern, J, matrixOpts)
+		: iterationMatrix(pattern, J, { ...matrixOpts, carry: o.carry ?? null });
 	// Which rows the constraint holds for the step being taken, and which W
 	// was formed with. The mask is read once per step, from the derivative at
 	// the point the step starts from: a state hovering on zero can be caught

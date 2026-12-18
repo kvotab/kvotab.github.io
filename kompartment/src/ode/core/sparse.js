@@ -1012,6 +1012,17 @@ function sameEntries(a, b, count) {
  * Which column order the searching LU takes, and whether its factor fills in,
  * are then worked out only if a formation falls back to it.
  *
+ * A run's solver makes its matrix again at every start, and with `carry` the
+ * block LU the start before took is taken again without the trials, its
+ * pivots chosen afresh on this start's matrix, wherever it is made within the
+ * limits the trials hold it to: the budget, and in `auto` no more work than
+ * the dense LU's. Else the choice is made as above. This is the LU the trials
+ * would choose wherever they would choose it again; where another would cost
+ * less at a later start, the run keeps the block LU, as soundly factorised,
+ * and its results differ in their last bits from those of a choice made
+ * afresh at every start. On an assessment's parts the trials cost more than
+ * the block LU itself, at each of a run's fifteen starts.
+ *
  * @param {{n, nnz, colPtr, rowIdx}|null} pattern J's pattern, or null for a
  *   Jacobian given as dense rows, which can only be factorised densely
  * @param {Float64Array|Float64Array[]} values J at the start, for the trials
@@ -1025,6 +1036,10 @@ function sameEntries(a, b, count) {
  *   blocks         false: the kept-pivot LU only whole, never a block at a time
  *   lazy           false: every trial made in full, even where the block LU
  *                  wins whatever they find (for the tests that compare)
+ *   carry          an object that lives as long as a run, given to each of
+ *                  its starts: `blockLU` true where the start before took the
+ *                  block LU, which this one then takes again (above), and set
+ *                  to whether this one did
  *   hints          {singular, noPattern}: sentences the page adds to those messages
  * @returns {{info: object, form(a, J, w, held), solve(rhs, out)}} `form`
  *   factorises Mass - a·J, in the variables y_i / w_i when `w` is given, with
@@ -1041,6 +1056,11 @@ export function iterationMatrix(pattern, values, opts = {}) {
 	const denseFill = opts.denseFill ?? DENSE_FILL;
 	const hints = opts.hints ?? {};
 	const tooBigForDense = n * n * 8 > (opts.denseMaxBytes ?? DENSE_MAX_BYTES);
+	// Whether the run's start before took the block LU, and this start's
+	// answer in its place: no, until it takes it (`kept`).
+	const carry = opts.carry ?? null;
+	const blocksBefore = carry?.blockLU === true;
+	if (carry) carry.blockLU = false;
 	const info = {
 		sparse: false, lu: 'dense', fill: null, denseFill: n * n, ordering: 'natural',
 		nnz: pattern ? pattern.nnz : n * n, repivots: 0, fallbacks: 0,
@@ -1241,6 +1261,7 @@ export function iterationMatrix(pattern, values, opts = {}) {
 		info.fill = lu.valid ? lu.nnz : null;
 		info.repivots = 0;
 		info.fallbacks = 0;
+		if (carry && lu instanceof BlockLU) carry.blockLU = true;
 		return shaped(
 			(a, J, w, held) => {
 				keepScale(w);
@@ -1272,19 +1293,11 @@ export function iterationMatrix(pattern, values, opts = {}) {
 	const blocks = opts.blocks !== false && (mode === 'refactor' || mode === 'auto');
 
 	/**
-	 * The block LU, where it wins whatever the Gilbert-Peierls trials would
-	 * find, as the C++ engine's `blocks_win` chooses it: else null, and the
-	 * choice is made in full. The matrix falls into more than one block, and
-	 * the block LU is made within the budget. Its work is no more than the
-	 * alternative's, whichever that would be: the dense LU's, where the
-	 * searching factor fills in, else the searching LU's in either column
-	 * order, each factorised only until its work comes to the block LU's. And
-	 * no whole kept-pivot LU is made for less: by threshold Markowitz, or in
-	 * either column order. The trials made in full then choose the same LU,
-	 * with the same pivots and counts, since their limits only ever stop work
-	 * and this one stays under every limit they would set it.
+	 * The block LU made on the start's matrix, where the matrix falls into
+	 * more than one block, within the budget, and in `auto` for no more work
+	 * than the dense LU's: else null.
 	 */
-	const blocksWin = () => {
+	const blockTrial = () => {
 		const split = shape.split ??= blockTriangular(shape.pattern);
 		if (split.nblocks <= 1) return null;
 		const lu = new BlockLU(pattern, split);
@@ -1292,9 +1305,28 @@ export function iterationMatrix(pattern, values, opts = {}) {
 		const ok = lu.factor(1e-3, values, null, mass);
 		lu.limit = Infinity;
 		if (!ok) return null;
+		if (mode === 'auto' && !(lu.ops <= 0.25 * n * n * n / 3)) return null;
+		return lu;
+	};
+
+	/**
+	 * The block LU, where it wins whatever the Gilbert-Peierls trials would
+	 * find, as the C++ engine's `blocks_win` chooses it: else null, and the
+	 * choice is made in full. The block LU is made (`blockTrial`), and its
+	 * work is no more than the alternative's, whichever that would be: the
+	 * dense LU's, where the searching factor fills in, else the searching
+	 * LU's in either column order, each factorised only until its work comes
+	 * to the block LU's. And no whole kept-pivot LU is made for less: by
+	 * threshold Markowitz, or in either column order. The trials made in full
+	 * then choose the same LU, with the same pivots and counts, since their
+	 * limits only ever stop work and this one stays under every limit they
+	 * would set it.
+	 */
+	const blocksWin = () => {
+		const lu = blockTrial();
+		if (!lu) return null;
 		const work = lu.ops;
 		if (mode === 'auto') {
-			if (!(work <= 0.25 * n * n * n / 3)) return null;
 			for (const order of [rcm, null]) {
 				factors.factorize(M, { q: order, enough: work });
 				if (!factors.reached) return null;
@@ -1304,6 +1336,12 @@ export function iterationMatrix(pattern, values, opts = {}) {
 		if (trial(null, less) || trial(rcm, less) || trial(natural(), less)) return null;
 		return lu;
 	};
+	// The block LU the run's start before took, taken again without the
+	// trials (`carry`).
+	if (blocks && blocksBefore) {
+		const lu = blockTrial();
+		if (lu) return kept(lu);
+	}
 	if (blocks && opts.lazy !== false) {
 		const lu = blocksWin();
 		if (lu) return kept(lu);

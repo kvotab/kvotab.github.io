@@ -2,19 +2,22 @@
 // package's port of them, which is the application's to the bit
 // (julia/tools/sparse_fixtures.py), where the fixtures have been written; and
 // always against a dense solve, in every mode and kind. A port of
-// julia/test/solvers/sparselu.jl. Besides, the block LU shared with threads that have
-// nothing else to do against itself on one thread, to the bit, and the fixtures again shared.
+// julia/test/solvers/sparselu.jl. Besides, the block LU a run's start before took, taken
+// again (`blocks_first`, `MatrixCarry`), against the choice made afresh; and the block LU
+// shared with threads that have nothing else to do against itself on one thread, to the bit,
+// and the fixtures again shared.
 //
 //     PYTHONPATH=kompartment/python python3 kompartment/julia/tools/sparse_fixtures.py <scratch>/sparse
 //     KOMPARTMENT_SPARSE_FIXTURES=<scratch>/sparse ./test_sparselu
 //
-// KOMPARTMENT_SPARSE_ONLY=python|dense|enough|lazy|shared runs only that part (for a sanitizer build).
+// KOMPARTMENT_SPARSE_ONLY=python|dense|enough|lazy|kept|shared runs only that part (for a sanitizer build).
 
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <optional>
 #include <string>
@@ -83,9 +86,11 @@ std::optional<std::string> replay_matrix(const Json& c, const Json& ex) {
     }
     const bool has_mass = !c.get("mass").is_null();
     const Vec mass = has_mass ? unhx(c.get("mass")) : Vec(static_cast<std::size_t>(n), 1.0);
+    // A case made as a run's start after one that took the block LU (`blocksFirst`).
+    const Json& first = c.get("blocksFirst");
     SparseLUMatrix sw(n, ivec(c.get("colPtr")), ivec(c.get("rowIdx")), unhx(c.get("values")), mass, has_mass,
                       mode_of(c.get("mode").as_string()), c.get("denseFill").as_double(), too_big,
-                      c.get("blocks").as_bool());
+                      c.get("blocks").as_bool(), true, !first.is_null() && first.as_bool());
     if (!(sw.kind == made.get("kind").as_int() && made.get("ordering") == slu::ORDERINGS[sw.ordering] &&
           made.get("fill") == fill_or_nothing(sw.fill))) {
         return "chose kind " + std::to_string(sw.kind) + ", " + slu::ORDERINGS[sw.ordering] + ", fill " +
@@ -228,14 +233,19 @@ void against_python(const std::string& dir) {
     const Json fx = parse_json(check::read_file(dir + "/sparselu.json"));
     std::map<long long, int> kinds;
     std::size_t k = 0;
+    int again = 0;
     for (const Json& c : fx.get("matrices").arr()) {
         k += 1;
         const std::optional<std::string> why = replay_matrix(c, c.get("expect"));
         CHECK_MSG(!why, "matrix case " + std::to_string(k) + ": " + why.value_or(""));
-        kinds[c.get("expect").get("made").get("kind").as_int()] += 1;
+        const long long kind = c.get("expect").get("made").get("kind").as_int();
+        kinds[kind] += 1;
+        const Json& first = c.get("blocksFirst");
+        if (!first.is_null() && first.as_bool() && kind == slu::BLOCKS) again += 1;
     }
-    // Every choice was made.
+    // Every choice was made, and the block LU taken again after a start that took it.
     CHECK(kinds[slu::DENSE] > 0 && kinds[slu::SPARSE] > 0 && kinds[slu::WHOLE] > 0 && kinds[slu::BLOCKS] > 0);
+    CHECK(again > 0);
     k = 0;
     for (const Json& c : fx.get("parts").arr()) {
         k += 1;
@@ -626,6 +636,280 @@ void lazy_choice() {
                 tally.took, tally.full, tally.settled_later, tally.fallbacks, tally.solves, tally.gp_cheaper);
 }
 
+// --- the block LU a run's start before took, taken again ----------------------------------------------
+
+/// Whether the block LU is made on these values within the limits a choice holds it to.
+bool block_made(int n, const Pattern& p, const Vec& J, const Vec& mass, bool has_mass, int mode) {
+    auto [nb, block] = slu::block_triangular(n, p.colptr, p.rowval);
+    if (nb <= 1) return false;
+    slu::BK bk = slu::bk_new(n, p.colptr, p.rowval, nb, block);
+    bk.limit = mode == slu::REFACTOR ? std::numeric_limits<double>::infinity() : slu::OPS_BUDGET;
+    const bool ok = slu::bk_factor(bk, 1e-3, J, mass, has_mass);
+    return ok && (mode != slu::AUTO || static_cast<double>(bk.ops) <= 0.25 * n * n * n / 3);
+}
+
+/// Mass - a*J times x, less b, at its largest, against the sizes it is made of.
+double residual(int n, const Pattern& p, double a, const Vec& J, const Vec& mass, const Vec& x, const Vec& b) {
+    const std::size_t N = static_cast<std::size_t>(n);
+    Vec r(N);
+    double scale = 0.0;
+    for (std::size_t i = 0; i < N; i++) {
+        r[i] = mass[i] * x[i] - b[i];
+        scale = std::max(scale, std::fabs(b[i]));
+    }
+    for (int j = 0; j < n; j++) {
+        for (I32 q = p.colptr[j]; q < p.colptr[j + 1]; q++) {
+            const double v = a * J[static_cast<std::size_t>(q)] * x[static_cast<std::size_t>(j)];
+            r[static_cast<std::size_t>(p.rowval[static_cast<std::size_t>(q)])] -= v;
+            scale = std::max(scale, std::fabs(v));
+        }
+    }
+    double worst = 0.0;
+    for (double v : r) worst = std::max(worst, std::fabs(v));
+    return worst / std::max(scale, 1e-300);
+}
+
+struct KeptTally {
+    int kept = 0;       // the block LU taken again
+    int over = 0;       //   where a choice made afresh takes another
+    int declined = 0;   // the start before took it, and it is not made within its limits
+    int afresh = 0;     // chosen as afresh
+    int solves = 0;
+};
+
+/// One start of a run: its matrix made with `blocks_first`, and afresh. Where the start before
+/// took the block LU and it is made within its limits it is taken again, its Gilbert-Peierls LU
+/// left to settle, and solves Mass - a*J; else the choice is the one made afresh, and every
+/// formation and solve its, to the bit. `took`: whether this start took the block LU.
+void kept_start(Random& rng, int n, const Pattern& p, const Vec& J0, const Vec& mass, bool has_mass, int mode,
+                double dense_fill, bool blocks_first, const std::string& at, KeptTally& tally, bool& took) {
+    SparseLUMatrix made(n, p.colptr, p.rowval, J0, mass, has_mass, mode, dense_fill, false, true, true, blocks_first);
+    SparseLUMatrix fresh(n, p.colptr, p.rowval, J0, mass, has_mass, mode, dense_fill, false, true);
+    took = made.kind == slu::BLOCKS;
+    const bool same = made.kind == fresh.kind && made.ordering == fresh.ordering && made.fill == fresh.fill &&
+                      made.trial_repivots == fresh.trial_repivots && made.current == fresh.current;
+    if (blocks_first && mode != slu::SPARSE_MODE && block_made(n, p, J0, mass, has_mass, mode)) {
+        tally.kept += 1;
+        CHECK_MSG(made.kind == slu::BLOCKS && !made.settled, at + ": not taken again");
+        if (!same) tally.over += 1;
+    } else {
+        if (blocks_first && mode != slu::SPARSE_MODE) tally.declined += 1;
+        tally.afresh += 1;
+        CHECK_MSG(same, at + ": chose kind " + std::to_string(made.kind) + ", " + slu::ORDERINGS[made.ordering] +
+                            "; afresh kind " + std::to_string(fresh.kind) + ", " + slu::ORDERINGS[fresh.ordering]);
+        if (!same) return;
+    }
+    if (made.kind == slu::DENSE) return;
+    const std::size_t nnz = p.nnz();
+    const std::size_t N = static_cast<std::size_t>(n);
+    for (int step = 0; step < 4; step++) {
+        Vec J(nnz);
+        for (std::size_t q = 0; q < nnz; q++) J[q] = J0[q] * (1 + 0.5 * rng.normal());
+        const double a = step == 0 ? 1e-3 : (step % 2 == 1 ? 30.0 : 0.5);
+        if (step == 2 && tally.kept % 4 == 0) J[static_cast<std::size_t>(rng.between(0, static_cast<int>(nnz) - 1))] = std::nan("");
+        std::vector<std::uint8_t> held;
+        if (step == 3 && tally.afresh % 3 == 1) {
+            held.assign(N, 0);
+            for (auto& h : held) h = rng.uniform() < 0.1 ? 1 : 0;
+        }
+        const std::uint8_t* hp = held.empty() ? nullptr : held.data();
+        const int st = slu::form(made, a, J, hp);
+        Vec b(N);
+        for (double& v : b) v = rng.normal();
+        Vec x(N, 0.0);
+        if (same) {
+            const int st_fresh = slu::form(fresh, a, J, hp);
+            CHECK_MSG(st == st_fresh && made.fill == fresh.fill && made.repivots == fresh.repivots &&
+                          made.fallbacks == fresh.fallbacks && made.current == fresh.current,
+                      at + ", formation " + std::to_string(step + 1));
+            if (st != slu::OK) continue;
+            Vec x_fresh(N, 0.0);
+            slu::solve(made, b, x);
+            slu::solve(fresh, b, x_fresh);
+            CHECK_MSG(same_vec(x, x_fresh), at + ", solve after formation " + std::to_string(step + 1));
+            if (made.settled && fresh.settled) CHECK(made.has_q == fresh.has_q && made.fills_in == fresh.fills_in);
+        } else {
+            // Another LU than the one chosen afresh: what it solves is still Mass - a*J.
+            if (st != slu::OK) continue;
+            slu::solve(made, b, x);
+            Vec use = J;
+            if (hp != nullptr)
+                for (int j = 0; j < n; j++)
+                    for (I32 q = p.colptr[j]; q < p.colptr[j + 1]; q++)
+                        if (held[static_cast<std::size_t>(p.rowval[static_cast<std::size_t>(q)])] != 0) use[static_cast<std::size_t>(q)] = 0.0;
+            const double r = residual(n, p, a, use, mass, x, b);
+            CHECK_MSG(r < 1e-9, at + ", formation " + std::to_string(step + 1) + " solved to " + std::to_string(r));
+        }
+        tally.solves += 1;
+    }
+}
+
+/// Runs of four starts on made-up matrices of six shapes in three modes, the values moving a few
+/// orders of magnitude entry by entry from one start to the next; rings, where the
+/// Gilbert-Peierls LU can cost less than a block LU made within its budget; and the dense block
+/// of 240 states, past the budget in auto. Then through `IterationMatrix`, a `MatrixCarry` says
+/// which LU each start took, and the NDF restarted with one takes the block LU again and gives
+/// the same run, to the bit, as one choosing afresh at every start.
+void kept_blocks() {
+    Random rng{12};
+    KeptTally tally;
+    for (int trial = 1; trial <= 200; trial++) {
+        const int n = trial % 10 == 0 ? rng.between(200, 400) : rng.between(2, 120);
+        auto [rows, cols] = made_up_pattern(rng, n, trial % 6);
+        const Pattern p(n, rows, cols);
+        const std::size_t N = static_cast<std::size_t>(n);
+        for (int mode : {slu::AUTO, slu::REFACTOR, slu::SPARSE_MODE}) {
+            const bool has_mass = trial % 3 == 0;
+            Vec mass(N, 1.0);
+            if (has_mass)
+                for (double& v : mass) v = trial % 9 == 0 && rng.uniform() < 0.2 ? 0.0 : 0.5 + rng.uniform();
+            const double dense_fill = trial % 4 == 1 ? 1e-3 : 0.15;
+            Vec J0(p.nnz());
+            for (double& v : J0) v = rng.normal() * (trial % 5 == 0 ? 1e3 : 1.0);
+            bool took = false;
+            for (int s = 0; s < 4; s++) {
+                Vec J = J0;
+                if (s > 0)
+                    for (double& v : J) v = rng.normal() * std::pow(10.0, rng.between(-3 * (trial % 2), 3 * (trial % 2)));
+                const bool before = took;
+                kept_start(rng, n, p, J, mass, has_mass, mode, dense_fill, before,
+                           "run " + std::to_string(trial) + ", mode " + std::to_string(mode) + ", start " + std::to_string(s + 1),
+                           tally, took);
+            }
+        }
+    }
+    for (int trial = 1; trial <= 150; trial++) {
+        const int n = rng.between(100, 300);
+        auto [rows, cols] = ring_pattern(rng, n, rng.between(20, 64));
+        const Pattern p(n, rows, cols);
+        bool took = false;
+        for (int s = 0; s < 3; s++) {
+            Vec J(p.nnz());
+            for (double& v : J) v = std::pow(10.0, rng.between(-6, 6)) * (rng.uniform() < 0.5 ? -1 : 1);
+            const bool before = took;
+            kept_start(rng, n, p, J, Vec(static_cast<std::size_t>(n), 1.0), false, slu::AUTO, 0.15, before,
+                       "ring " + std::to_string(trial) + ", start " + std::to_string(s + 1), tally, took);
+        }
+    }
+    {
+        const int n = 400;
+        const int m = 240;
+        std::vector<I32> rows, cols;
+        for (int j = 0; j < n; j++) {
+            if (j < m) {
+                for (int i = 0; i < m; i++) {
+                    rows.push_back(i);
+                    cols.push_back(j);
+                }
+            } else {
+                rows.push_back(j);
+                cols.push_back(j);
+            }
+            if (j >= m - 1 && j + 1 < n) {
+                rows.push_back(j + 1);
+                cols.push_back(j);
+            }
+        }
+        const Pattern p(n, rows, cols);
+        Vec J0(p.nnz());
+        for (double& v : J0) v = rng.normal();
+        const Vec mass(static_cast<std::size_t>(n), 1.0);
+        for (int mode : {slu::AUTO, slu::REFACTOR}) {
+            bool took = false;
+            kept_start(rng, n, p, J0, mass, false, mode, 0.15, true, "the dense block, mode " + std::to_string(mode), tally, took);
+            // Past the budget in auto, and not taken again; without one in refactor, taken.
+            CHECK(took == (mode == slu::REFACTOR));
+        }
+    }
+    CHECK(tally.kept > 300 && tally.over > 0 && tally.declined > 0 && tally.afresh > 600 && tally.solves > 2000);
+    std::printf("the block LU taken again: %d starts took it again (%d where afresh another), %d declined at its "
+                "limits, %d chosen afresh; %d solves\n",
+                tally.kept, tally.over, tally.declined, tally.afresh, tally.solves);
+
+    // Through IterationMatrix: the carry says which LU each start took.
+    {
+        const int n = 60;
+        auto [rows, cols] = made_up_pattern(rng, n, 2);
+        const Pattern p(n, rows, cols);
+        Vec J(p.nnz());
+        for (double& v : J) v = rng.normal();
+        MatrixCarry carry;
+        IterationMatrix first(n, &p, J, "auto", nullptr, nullptr, IterationMatrix::DENSE_BELOW, IterationMatrix::DENSE_FILL, &carry);
+        const bool took_first = carry.block_lu && first.sw && first.sw->kind == slu::BLOCKS;
+        IterationMatrix second(n, &p, J, "auto", nullptr, nullptr, IterationMatrix::DENSE_BELOW, IterationMatrix::DENSE_FILL, &carry);
+        const bool took_again = carry.block_lu && second.sw && second.sw->kind == slu::BLOCKS && !second.sw->settled;
+        IterationMatrix searching(n, &p, J, "sparse", nullptr, nullptr, IterationMatrix::DENSE_BELOW, IterationMatrix::DENSE_FILL, &carry);
+        const bool after_searching = carry.block_lu;
+        carry.block_lu = true;
+        auto [srows, scols] = made_up_pattern(rng, 10, 2);
+        const Pattern small(10, srows, scols);
+        Vec Js(small.nnz());
+        for (double& v : Js) v = rng.normal();
+        IterationMatrix dense(10, &small, Js, "auto", nullptr, nullptr, IterationMatrix::DENSE_BELOW, IterationMatrix::DENSE_FILL, &carry);
+        CHECK_MSG(took_first && took_again && !after_searching && !carry.block_lu && !dense.sparse,
+                  "the carry through IterationMatrix: " + std::to_string(took_first) + std::to_string(took_again) +
+                      std::to_string(after_searching) + std::to_string(carry.block_lu));
+    }
+    // The NDF restarted, with a carry and without.
+    {
+        const int n = 60;
+        auto [rows, cols] = made_up_pattern(rng, n, 2);
+        const Pattern p(n, rows, cols);
+        Vec A(p.nnz());
+        for (int j = 0; j < n; j++) {
+            double out = 1e-2;
+            for (I32 q = p.colptr[j]; q < p.colptr[j + 1]; q++) {
+                const std::size_t k = static_cast<std::size_t>(q);
+                A[k] = p.rowval[k] == j ? 0.0 : std::pow(10.0, rng.between(-3, 3));
+                out += A[k];
+            }
+            for (I32 q = p.colptr[j]; q < p.colptr[j + 1]; q++)
+                if (p.rowval[static_cast<std::size_t>(q)] == j) A[static_cast<std::size_t>(q)] = -out;
+        }
+        const RhsFunction f = [&](Vec& dy, double t, const Vec& y) {
+            std::fill(dy.begin(), dy.end(), 0.0);
+            for (int j = 0; j < n; j++)
+                for (I32 q = p.colptr[j]; q < p.colptr[j + 1]; q++)
+                    dy[static_cast<std::size_t>(p.rowval[static_cast<std::size_t>(q)])] += A[static_cast<std::size_t>(q)] * y[static_cast<std::size_t>(j)];
+            dy[0] += 1 + std::sin(t);
+        };
+        const JacobianSpec jac(p, std::nullopt, [&](Vec& vals, double, const Vec&) { vals = A; return true; }, true);
+        Vec y0(static_cast<std::size_t>(n), 0.0);
+        for (int i = 0; i < n; i += 5) y0[static_cast<std::size_t>(i)] = 1.0;
+        for (const char* matrix : {"auto", "refactor"}) {
+            auto solve = [&](MatrixCarry* carry) {
+                NdfOptions o;
+                o.rtol = 1e-6;
+                o.abstol = 1e-10;
+                o.jacobian = &jac;
+                o.matrix = matrix;
+                o.carry = carry;
+                const Solution one = ndf(f, Vec{0.0, 0.5, 1.0}, y0, o);
+                const Solution two = ndf(f, Vec{1.0, 1.5, 2.0}, one.end_y, o);
+                std::vector<Vec> out;
+                for (std::size_t i = 0; i < one.y.size(); i++) out.push_back(one.y[i]);
+                for (std::size_t i = 0; i < two.y.size(); i++) out.push_back(two.y[i]);
+                return out;
+            };
+            MatrixCarry carry;
+            const std::vector<Vec> kept = solve(&carry);
+            const std::vector<Vec> fresh = solve(nullptr);
+            bool same = kept.size() == fresh.size();
+            for (std::size_t i = 0; same && i < kept.size(); i++) same = same_vec(kept[i], fresh[i]);
+            CHECK_MSG(carry.block_lu && same, std::string("the NDF restarted with a carry (") + matrix + ")");
+        }
+        // Through the solver set, as a run hands it over.
+        MatrixCarry carry;
+        SolverOptions o;
+        o.rtol = 1e-6;
+        o.abstol = 1e-10;
+        o.jacobian = &jac;
+        o.carry = &carry;
+        variable_order(f, Vec{0.0, 1.0}, y0, o);
+        CHECK_MSG(carry.block_lu, "the carry through the solver set");
+    }
+}
+
 // --- shared with threads that have nothing else to do --------------------------------------------------
 
 /// Chains of blocks side by side, as an assessment's far field lays out its nuclides: `width`
@@ -861,6 +1145,14 @@ int main() {
         const bool was = kompartment::parity();
         kompartment::set_parity(exact);
         lazy_choice();
+        kompartment::set_parity(was);
+    }
+    // The block LU a run's start before took, taken again, both ways of ordering the solve.
+    for (bool exact : {true, false}) {
+        if (!wanted("kept")) break;
+        const bool was = kompartment::parity();
+        kompartment::set_parity(exact);
+        kept_blocks();
         kompartment::set_parity(was);
     }
     // Shared with three threads helping, everything shared: against itself on one thread both

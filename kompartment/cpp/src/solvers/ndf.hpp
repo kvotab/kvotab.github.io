@@ -134,6 +134,9 @@ struct NdfOptions {
     /// state held at zero is zero for every nearby value of a parameter, so its sensitivity is zero,
     /// from the moment the hold begins. None: no row is.
     const Vec* held_with = nullptr;
+    /// One for the whole run, given to every solve of it: this solver's own matrix takes again the
+    /// block LU the run's start before took, without the trials that chose it (`MatrixCarry`).
+    MatrixCarry* carry = nullptr;
 };
 
 /// Integrates y' = f(t, y) over `tspan`, answering at every time in it (the
@@ -176,6 +179,8 @@ struct SolverOptions {
     const WeightFloor* weight_floor = nullptr;
     IterationMatrixFactory iteration_matrix;
     const Vec* held_with = nullptr;
+    /// What the NDF's matrix hands on from one start of the run to the next (`NdfOptions`).
+    MatrixCarry* carry = nullptr;
 };
 
 namespace sv {

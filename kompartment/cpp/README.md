@@ -340,7 +340,14 @@ trials are left out where they could not change the choice: where the kept-pivot
 LU a block at a time costs less than they could (`blocks_win`). On an assessment
 of 332,575 states in 32 parts, whose every choice went to that LU, the parts one
 after another took 31.2 s where they took 35.7, and a run on ten threads 9.5 s
-where it took 11.2, in the same steps and to the same bits.
+where it took 11.2, in the same steps and to the same bits. And a start after
+one that took the block LU takes it again without the other trials, where it is
+made within their limits (`blocks_first`, `MatrixCarry`), as the application
+and the other engines do: the same result file for that assessment, byte for
+byte, the whole model solved in 51.2 s where it took 54.5 (two rounds
+alternated). Where another LU
+would cost less at a later start, the run keeps the block LU, and its last bits
+differ from those of a choice made afresh at every start.
 
 A sample solved in parts keeps each part built for the realisations after it,
 where the memory has room (`KeptParts`), and finds the inputs a part is given

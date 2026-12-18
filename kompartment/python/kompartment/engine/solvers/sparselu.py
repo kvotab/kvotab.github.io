@@ -1850,7 +1850,7 @@ def _trial(n, colptr, rowidx, values, mass, has_mass, columns, has_columns, most
 
 
 @njit(**_OPTS)
-def sw_new(n, colptr, rowidx, values, mass, has_mass, mode, dense_fill, too_big, blocks):
+def sw_new(n, colptr, rowidx, values, mass, has_mass, mode, dense_fill, too_big, blocks, blocks_first):
     """The sparse iteration matrix ``iterationMatrix`` makes in ``mode``
     (``MODES``) from J's pattern and its values at the start -- or, its kind
     DENSE, the word that ``auto`` would factorise it densely. One real
@@ -1858,7 +1858,12 @@ def sw_new(n, colptr, rowidx, values, mass, has_mass, mode, dense_fill, too_big,
     order or the model's own, by fill; the kept-pivot LU a block at a time,
     whole by threshold Markowitz, or whole in that column order, where it
     costs no more than the alternative; the dense LU where the searching
-    factor fills in; the Gilbert-Peierls LU otherwise."""
+    factor fills in; the Gilbert-Peierls LU otherwise.
+
+    ``blocks_first``: the run's start before took the block LU, and this one
+    takes it again without the other trials wherever it is made within the
+    limits they hold it to -- the budget, and in ``auto`` no more work than
+    the dense LU's (``carry`` in the application's ``iterationMatrix``)."""
     sw = structref.new(SW_T)
     sw.n = n
     sw.colptr = colptr
@@ -1911,7 +1916,24 @@ def sw_new(n, colptr, rowidx, values, mass, has_mass, mode, dense_fill, too_big,
     fills_in = (not too_big) and best > dense_fill * n * n
     sw.fills_in = 1 if fills_in else 0
     kind = SPARSE
-    if mode == _REFACTOR or mode == _AUTO:
+    # The block LU the run's start before took, taken again without the other
+    # trials where it is made within the limits they hold it to (``blocks_first``).
+    by_kept = False
+    if blocks_first and blocks and (mode == _REFACTOR or mode == _AUTO):
+        nb, block = block_triangular(n, colptr, rowidx)
+        if nb > 1:
+            bk = bk_new(n, colptr, rowidx, nb, block)
+            bk.limit = np.inf if mode == _REFACTOR else OPS_BUDGET
+            ok = bk_factor(bk, 1e-3, values, mass, has_mass)
+            bk.limit = np.inf
+            if ok and (mode != _AUTO or bk.ops <= 0.25 * n * n * n / 3):
+                blocked = bk
+                by_kept = True
+                kind = BLOCKS
+                sw.ordering = _BLOCKED
+                sw.fill = blocked.nnz if blocked.valid else -1
+                sw.trial_repivots = bk_repivots(blocked)
+    if (mode == _REFACTOR or mode == _AUTO) and not by_kept:
         gp_factorize(gp, mp, mi, mx, rcm, has_q, np.inf)
         alternative = 0.25 * n * n * n / 3 if fills_in else float(gp.flops)
         limit = np.inf if mode == _REFACTOR else min(OPS_BUDGET, alternative)
@@ -2194,15 +2216,17 @@ def _sw_state(sw, out):
 
 
 def decide(n: int, col_ptr: np.ndarray, row_idx: np.ndarray, values: np.ndarray, mode: str,
-           mass: Optional[np.ndarray], dense_fill: float, too_big: bool, blocks: bool = True) -> Any:
+           mass: Optional[np.ndarray], dense_fill: float, too_big: bool, blocks: bool = True,
+           blocks_first: bool = False) -> Any:
     """The sparse iteration matrix the application makes for J's pattern
     (``col_ptr``, ``row_idx``) and its values at the start, in ``mode`` --
     'auto', 'refactor' or 'sparse' -- or, its kind DENSE (see :func:`state`),
-    the word that ``auto`` factorises it densely."""
+    the word that ``auto`` factorises it densely. ``blocks_first``: the block
+    LU the run's start before took, taken again where it can be (:func:`sw_new`)."""
     m = np.ones(n) if mass is None else np.ascontiguousarray(mass, dtype=float)
     return sw_new(n, np.ascontiguousarray(col_ptr, dtype=np.int64), np.ascontiguousarray(row_idx, dtype=np.int64),
                   np.ascontiguousarray(values, dtype=float), m, mass is not None, MODES.get(mode, MODES['sparse']),
-                  float(dense_fill), bool(too_big), bool(blocks))
+                  float(dense_fill), bool(too_big), bool(blocks), bool(blocks_first))
 
 
 def state(sw: Any) -> Dict[str, Any]:

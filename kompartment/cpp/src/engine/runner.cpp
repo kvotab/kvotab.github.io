@@ -473,6 +473,11 @@ Results run_project(std::shared_ptr<const Project> project, std::shared_ptr<Syst
         opts.rows = options.rows;
     }
     if (options.on_progress) opts.on_step = [&options](double fraction, long, double at) { return options.on_progress(fraction, at); };
+    // What the NDF's matrix hands on from one start of this run to the next, the run being
+    // restarted at every event and switch time: whether it took the block LU, which the next
+    // start takes again without the trials that chose it. A run of its own starts with none.
+    MatrixCarry carry;
+    opts.carry = &carry;
 
     // Every jump the state makes in the run, and when.
     std::vector<std::pair<const JumpSpec*, double>> jumps;

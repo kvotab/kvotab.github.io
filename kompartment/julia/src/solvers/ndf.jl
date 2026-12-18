@@ -842,7 +842,8 @@ end
         matrix="auto", below_tol_run=nothing, stagnation_tol=0.0, min_newton=1, stall_window=2000,
         events=nothing, t_start=nothing, hints=nothing, on_accepted=nothing, on_output=nothing,
         on_step=nothing, auto_abstol=false, ends_only=false, mass=nothing, rows=nothing,
-        landing=nothing, weight_floor=nothing, iteration_matrix=nothing, held_with=nothing) -> Solution
+        landing=nothing, weight_floor=nothing, iteration_matrix=nothing, held_with=nothing,
+        carry=nothing) -> Solution
 
 Integrates y' = f(t, y) over `tspan`, answering at every time in it (the
 Python engine's `ndf`). `non_negative` holds 1-based state indices; `abstol`
@@ -861,7 +862,10 @@ is, its row of the iteration matrix held with its state's, and it is put onto
 zero, its history forgotten, wherever its state is put there -- the
 sensitivities of engine/localsens.jl with their states: a state held at zero is
 zero for every nearby value of a parameter, so its sensitivity is zero, from the
-moment the hold begins.
+moment the hold begins. `carry`, a `Dict{String,Any}` that lives as long as the
+run and is given to every solve of it, has this solver's own matrix take again
+the block LU the run's start before took, without the trials that chose it
+(`carry` in the application's `iterationMatrix`).
 """
 function ndf(f::RHSFunction, tspan::AbstractVector{<:Real}, y0::AbstractVector{<:Real};
              rtol::Real=1e-3, abstol::Union{Real,AbstractVector{<:Real}}=1e-6,
@@ -876,7 +880,7 @@ function ndf(f::RHSFunction, tspan::AbstractVector{<:Real}, y0::AbstractVector{<
              on_step::Union{Nothing,StepProgress}=nothing, auto_abstol::Bool=false, ends_only::Bool=false,
              mass::Union{Nothing,AbstractVector{<:Real}}=nothing, rows::Union{Nothing,RowPool}=nothing,
              landing::Union{Nothing,StepLanding}=nothing, weight_floor=nothing, iteration_matrix=nothing,
-             held_with=nothing)::Solution
+             held_with=nothing, carry::Union{Nothing,Dict{String,Any}}=nothing)::Solution
     neq = length(y0)
     atol_in = if auto_abstol && abstol isa Vector{Float64} && length(abstol) == neq
         abstol                      # raised in place, as the caller's array is in Python
@@ -897,7 +901,9 @@ function ndf(f::RHSFunction, tspan::AbstractVector{<:Real}, y0::AbstractVector{<
                       floor_newton_run, Float64(stagnation_tol), Int(min_newton), Int(stall_window), events,
                       t_start === nothing ? NaN : Float64(t_start), hints, on_accepted, on_output, on_step,
                       auto_abstol, ends_only, mass_v, rows, landing, _ndf_weight_floor(weight_floor, neq),
-                      _ndf_held_with(held_with, neq), iteration_matrix)
+                      _ndf_held_with(held_with, neq), iteration_matrix,
+                      # None is a run of one solve: a dictionary of its own, never read again.
+                      carry === nothing ? Dict{String,Any}() : carry)
 end
 
 # Not specialised on which of its optional arguments a run has: one compiled solver, in the
@@ -917,7 +923,8 @@ function _ndf_solve(f::RHSFunction, tspan::Vector{Float64}, y0::Vector{Float64},
                     @nospecialize(rows::Union{Nothing,RowPool}),
                     @nospecialize(landing::Union{Nothing,StepLanding}),
                     floor::Tuple{Vector{Int},Vector{Int},Vector{Float64}}=_NDF_NO_FLOOR,
-                    held_with::Vector{Int}=_NDF_NO_HELD_WITH, @nospecialize(iteration_matrix=nothing))::Solution
+                    held_with::Vector{Int}=_NDF_NO_HELD_WITH, @nospecialize(iteration_matrix=nothing),
+                    carry::Dict{String,Any}=Dict{String,Any}())::Solution
     neq = length(y0)
     npts = length(tspan)
     t0 = tspan[1]
@@ -1009,7 +1016,7 @@ function _ndf_solve(f::RHSFunction, tspan::Vector{Float64}, y0::Vector{Float64},
     # --- the Jacobian and the matrix ---------------------------------------------------
     _ndf_evaluate_jacobian!(s, f0)
     try
-        s.W = iteration_matrix === nothing ? IterationMatrix(neq, pattern, s.J, matrix, mass, hints) :
+        s.W = iteration_matrix === nothing ? IterationMatrix(neq, pattern, s.J, matrix, mass, hints; carry=carry) :
               iteration_matrix(neq, pattern, s.J, matrix, mass, hints)
     catch e
         e isa MatrixError || rethrow()

@@ -151,7 +151,82 @@ def matrix_cases(seed: int, count: int) -> List[Dict[str, Any]]:
                       'mode': ['auto', 'auto', 'refactor', 'sparse'][k % 4],
                       'mass': hx(mass) if mass is not None else None, 'denseBelow': 0 if k % 3 else 24,
                       'denseFill': 0.15, 'denseMaxBytes': 256 * 1024 * 1024, 'blocks': k % 13 != 5,
+                      # A third made as a run's start after one that took the block LU.
+                      'blocksFirst': k % 3 == 1,
                       'ops': formations(rng, n, nnz, base, k % 5 == 0, True)})
+    return cases
+
+
+def kept_cases() -> List[Dict[str, Any]]:
+    """Matrices made as a run's start after one that took the block LU, by hand: four on which a
+    choice made afresh takes a whole kept-pivot LU in a column order and a run keeps the block
+    LU; a dense block of 240 states feeding a chain of 160, whose block LU is past the budget in
+    ``auto``, not in ``refactor``; two dense blocks whose block LU is past the dense LU's n^3/12;
+    and chains of rings where the block LU is not to be had, the searching LU asked for or the
+    blocks turned off."""
+    rng = np.random.default_rng(12)
+    cases: List[Dict[str, Any]] = []
+
+    def case(n: int, pairs: List[Tuple[int, int]], values: np.ndarray, mode: str, blocks: bool = True,
+             forms: int = 2) -> None:
+        by_column: Dict[int, List[Tuple[int, float]]] = {}
+        for (i, j), v in zip(pairs, values):
+            by_column.setdefault(j, []).append((i, float(v)))
+        col_ptr, row_idx, vals = [0], [], []
+        for j in range(n):
+            for i, v in sorted(by_column.get(j, [])):
+                row_idx.append(i)
+                vals.append(v)
+            col_ptr.append(len(row_idx))
+        base = np.array(vals)
+        ops: List[Dict[str, Any]] = []
+        for _ in range(forms):
+            ops.append({'form': {'a': float(10 ** rng.uniform(-3, 2)),
+                                 'values': hx(base * (1 + 0.05 * rng.normal(size=base.size))), 'held': None}})
+            ops.append({'solve': hx(rng.normal(size=n))})
+        cases.append({'lu': 'matrix', 'n': n, 'colPtr': col_ptr, 'rowIdx': row_idx, 'values': hx(base),
+                      'mode': mode, 'mass': None, 'denseBelow': 0, 'denseFill': 0.15,
+                      'denseMaxBytes': 256 * 1024 * 1024, 'blocks': blocks, 'blocksFirst': True, 'ops': ops})
+
+    found = [
+        (6, [(0, 0), (2, 0), (4, 0), (5, 0), (0, 1), (1, 1), (2, 1), (3, 1), (4, 1), (1, 2), (2, 2), (3, 2), (4, 2),
+             (5, 2), (1, 3), (3, 3), (0, 4), (2, 4), (3, 4), (4, 4), (5, 4), (5, 5)],
+         [1e6, -1e-3, 1e-3, 0.1, 1e-5, 10, -1e5, 100, 1e5, 10, -1e4, 100, -1e4, -1e-3, -100, -1e-6, -0.1, -1000, -1e-4,
+          1, -1e-6, 1e-6]),
+        (9, [(0, 0), (2, 0), (7, 0), (1, 1), (4, 1), (8, 1), (2, 2), (3, 3), (0, 4), (4, 4), (6, 4), (1, 5), (4, 5),
+             (5, 5), (0, 6), (6, 6), (5, 7), (7, 7), (8, 7), (4, 8), (5, 8), (8, 8)],
+         [1e-4, 1e-5, -1e-5, 1e-5, 1e-4, -10, 1e-4, 10, -1e-3, -1e-4, -1e6, 10, -1000, 0.01, 1e6, 1, 1, 0.1, 1e-6, 0.1,
+          -10, -1000]),
+        (8, [(0, 0), (1, 0), (0, 1), (1, 1), (2, 1), (2, 2), (3, 2), (2, 3), (3, 3), (4, 3), (4, 4), (5, 4), (4, 5),
+             (5, 5), (6, 5), (2, 6), (6, 6), (7, 6), (6, 7), (7, 7)],
+         [1e4, 1e5, 100, -1e5, 1e-5, -1e4, 0.01, -1e6, 1e6, -1e5, -100, -1000, -1e-5, 10, 1e-3, 1e4, 100, 1e-3, -1e5,
+          -1000]),
+        (10, [(0, 0), (1, 0), (1, 1), (2, 1), (1, 2), (2, 2), (3, 2), (2, 3), (3, 3), (4, 3), (3, 4), (4, 4), (5, 4),
+              (5, 5), (6, 5), (6, 6), (7, 6), (6, 7), (7, 7), (8, 7), (8, 8), (9, 8), (9, 9)],
+         [-1e4, 1e4, 1000, 1000, -1e4, -1e-3, -1e-6, 1e6, -1, 10, 1e6, -0.1, 0.1, 1e6, 1e-6, 1e-6, -1000, -1e-4, 10,
+          -10, 1e5, 1e5, 0.1]),
+    ]
+    for n, pairs, values in found:
+        case(n, pairs, np.array(values, dtype=float), 'refactor')
+    dense = [(i, j) for j in range(240) for i in range(240)]
+    dense += [(j, j) for j in range(240, 400)] + [(j + 1, j) for j in range(239, 399)]
+    dense_values = rng.normal(size=len(dense))
+    for mode in ('auto', 'refactor'):
+        case(400, dense, dense_values, mode, forms=1)
+    two = [(i, j) for b0, size in ((0, 14), (14, 6)) for j in range(b0, b0 + size) for i in range(b0, b0 + size)]
+    two.append((14, 13))
+    case(20, two, rng.normal(size=len(two)), 'auto')
+    rings = []
+    for j in range(60):
+        rows = {j, j + 5} if j + 5 < 60 else {j}
+        if j % 5 != 4:
+            rows.add(j + 1)
+        if j % 5 != 0:
+            rows.add(j - 1)
+        rings += [(i, j) for i in rows]
+    ring_values = rng.normal(size=len(rings))
+    for mode, blocks in (('sparse', True), ('auto', False), ('refactor', False), ('auto', True)):
+        case(60, rings, ring_values, mode, blocks)
     return cases
 
 
@@ -199,13 +274,24 @@ def replay_matrix(S: Any, c: Dict[str, Any], app: Dict[str, Any], seen: Counter)
         return None if app['made']['lu'] == 'dense' else f"dense by size, the application's {app['made']}"
     mass = unhx(c['mass']) if c['mass'] else None
     sw = S.decide(n, np.array(c['colPtr']), np.array(c['rowIdx']), unhx(c['values']), c['mode'], mass,
-                  c['denseFill'], too_big, c['blocks'])
+                  c['denseFill'], too_big, c['blocks'], c.get('blocksFirst', False))
     got = S.state(sw)
     made = {'sparse': got['kind'] != S.DENSE, 'lu': got['lu'], 'fill': got['fill'], 'ordering': got['ordering'],
             'repivots': got['repivots'], 'fallbacks': got['fallbacks']}
     if made != app['made']:
         return f"chose {made}, the application {app['made']}"
+    if (got['kind'] == S.BLOCKS) != app['took']:
+        return f"took the block LU: {got['kind'] == S.BLOCKS}, the application's carry {app['took']}"
     seen[got['ordering'] if got['kind'] != S.DENSE else 'dense, by fill'] += 1
+    if c.get('blocksFirst') and c['blocks'] and c['mode'] != 'sparse':
+        # Taken again without the trials, or chosen in full, and whether that differs from a
+        # choice made afresh.
+        afresh = S.state(S.decide(n, np.array(c['colPtr']), np.array(c['rowIdx']), unhx(c['values']), c['mode'],
+                                  mass, c['denseFill'], too_big, c['blocks']))
+        again = got['kind'] == S.BLOCKS
+        seen['block LU taken again' if again else 'block LU not taken again'] += 1
+        if again and afresh['kind'] != S.BLOCKS:
+            seen['block LU taken again, afresh another'] += 1
     if got['kind'] == S.DENSE:
         return None
     if mass is not None:
@@ -249,7 +335,7 @@ def replay_matrix(S: Any, c: Dict[str, Any], app: Dict[str, Any], seen: Counter)
 class TheApplicationsSparseLUs(unittest.TestCase):
     def test_every_choice_and_every_formation_to_the_last_bit(self) -> None:
         S = sparselu()
-        cases = matrix_cases(7, 400)
+        cases = matrix_cases(7, 400) + kept_cases()
         answer = engine('sparse_lu', cases=cases)
         seen: Counter = Counter()
         for k, (c, app) in enumerate(zip(cases, answer['results'])):
@@ -260,7 +346,8 @@ class TheApplicationsSparseLUs(unittest.TestCase):
         for what in ('natural', 'reverse Cuthill-McKee', 'threshold Markowitz',
                      'block triangular, threshold Markowitz', 'dense, by fill', 'dense, small', 'held rows',
                      'algebraic rows', 'singular', 'not a number', 'pivots chosen again',
-                     'declined, factorised elsewhere'):
+                     'declined, factorised elsewhere', 'block LU taken again', 'block LU not taken again',
+                     'block LU taken again, afresh another'):
             self.assertGreater(seen[what], 0, what)
         self.assertGreater(answer['counts']['partial'], 0)
         self.assertGreater(answer['counts']['again'], 0)
@@ -443,6 +530,32 @@ class TheSolversTakeThem(unittest.TestCase):
         V.form(0.37, values)
         y = V.solve(b)
         self.assertLess(np.max(np.abs(x - y)) / np.max(np.abs(y)), 1e-12)
+
+    def test_a_run_restarted_takes_again_the_block_lu_its_first_start_took(self) -> None:
+        # ``carry`` in the application's ``iterationMatrix``: the runner hands
+        # its NDF one dict for the whole run, and each start after one that
+        # took the block LU asks for it again (``blocks_first``), the compiled
+        # loop's too. A run of its own starts with nothing carried.
+        from kompartment.engine.solvers import sparselu as S
+        asked: List[bool] = []
+        decide = S.decide
+
+        def watch(*args: Any, **kwargs: Any) -> Any:
+            asked.append(bool(kwargs.get('blocks_first', False)))
+            return decide(*args, **kwargs)
+
+        model = example('farfield')
+        model['simulation'].update(solver='ndf', end_time=1.0, switch_times=[0.25, 0.5])
+        S.decide = watch  # type: ignore[assignment]
+        try:
+            for compiled in (False, True):
+                for _ in range(2):
+                    asked.clear()
+                    r = run(model, compiled=compiled, workers=1)
+                    self.assertEqual(r.stats['restarts'], 2)
+                    self.assertEqual(asked, [False, True, True], f'compiled {compiled}')
+        finally:
+            S.decide = decide  # type: ignore[assignment]
 
     def test_auto_goes_sparse_from_the_applications_size(self) -> None:
         # A decay chain of 23 states is factorised densely, of 24 sparsely,

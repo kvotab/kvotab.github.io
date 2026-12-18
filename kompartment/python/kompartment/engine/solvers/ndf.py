@@ -378,7 +378,7 @@ def ndf(f: Callable[[float, np.ndarray], np.ndarray], tspan: Sequence[float], y0
         landing: Optional[Callable[[float, float], float]] = None,
         weight_floor: Optional[Tuple[Sequence[int], Sequence[float]]] = None,
         iteration_matrix: Optional[Callable[..., Any]] = None,
-        held_with: Optional[Sequence[int]] = None) -> Dict[str, Any]:
+        held_with: Optional[Sequence[int]] = None, carry: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Integrates y' = f(t, y) over ``tspan``, answering at every time in it.
 
     ``landing(t, t_next)``, where given, says where a step from t to t_next is
@@ -403,7 +403,12 @@ def ndf(f: Callable[[float, np.ndarray], np.ndarray], tspan: Sequence[float], y0
     ``iteration_matrix``, given, makes the matrix Newton iterates with from
     :class:`.matrix.IterationMatrix`'s arguments, in its shape (``form``,
     ``solve``, ``info``): a system of a known block form solved a block at a
-    time (``iterationMatrix``)."""
+    time (``iterationMatrix``).
+
+    ``carry``, given, is a dict that lives as long as the run, handed to every
+    solve of it: this solver's own matrix takes again the block LU the run's
+    start before took, without the trials that chose it (``carry`` in the
+    application's ``iterationMatrix``)."""
     tspan = np.asarray(tspan, dtype=float)
     y0 = np.asarray(y0, dtype=float)
     neq = y0.size
@@ -533,7 +538,9 @@ def ndf(f: Callable[[float, np.ndarray], np.ndarray], tspan: Sequence[float], y0
 
     evaluate_jacobian(f0)
     try:
-        W = (iteration_matrix or IterationMatrix)(neq, pattern, state['J'], matrix or 'auto', mass_arr, hints)
+        W = (iteration_matrix(neq, pattern, state['J'], matrix or 'auto', mass_arr, hints)
+             if iteration_matrix is not None
+             else IterationMatrix(neq, pattern, state['J'], matrix or 'auto', mass_arr, hints, carry=carry))
     except RuntimeError as e:
         raise SolverError('singular', str(e), t0) from None
 

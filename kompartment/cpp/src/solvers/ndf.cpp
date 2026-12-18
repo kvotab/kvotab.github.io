@@ -798,7 +798,7 @@ Solution ndf_solve(const RhsFunction& f, const Vec& tspan, const Vec& y0, double
                    const Hints* hints, const StepCallback& on_accepted, const StepCallback& on_output,
                    const StepProgress& on_step, bool auto_abstol, bool ends_only, const Vec* mass, RowPool* rows,
                    const StepLanding& landing, Floor floor_in, const IterationMatrixFactory& iteration_matrix,
-                   const std::vector<I32>& held_with) {
+                   const std::vector<I32>& held_with, MatrixCarry* carry) {
     const int neq = static_cast<int>(y0.size());
     const std::size_t N = y0.size();
     const std::size_t npts = tspan.size();
@@ -930,7 +930,8 @@ Solution ndf_solve(const RhsFunction& f, const Vec& tspan, const Vec& y0, double
         if (iteration_matrix) {
             s.W = iteration_matrix(neq, pattern, s.J, matrix, mass, hints);
         } else {
-            s.W = std::make_unique<IterationMatrix>(neq, pattern, s.J, matrix, mass, hints);
+            s.W = std::make_unique<IterationMatrix>(neq, pattern, s.J, matrix, mass, hints, IterationMatrix::DENSE_BELOW,
+                                                    IterationMatrix::DENSE_FILL, carry);
         }
     } catch (const MatrixError& e) {
         throw SolverError("singular", e.what(), t0);
@@ -1384,7 +1385,7 @@ Solution ndf(const RhsFunction& f, const Vec& tspan, const Vec& y0, const NdfOpt
                      o.stagnation_tol, o.min_newton, o.stall_window, o.events,
                      o.t_start ? *o.t_start : sv::NOT_A_NUMBER, o.hints, o.on_accepted, o.on_output, o.on_step,
                      o.auto_abstol, o.ends_only, mass, o.rows, o.landing, std::move(floor), o.iteration_matrix,
-                     held_with);
+                     held_with, o.carry);
 }
 
 }  // namespace kompartment

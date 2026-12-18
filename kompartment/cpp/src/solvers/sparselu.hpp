@@ -412,6 +412,14 @@ void bk_solve(BK& bk, const Vec& b, Vec& out);
 /// an assessment's parts, at every restart of the solver. Which column order
 /// the Gilbert-Peierls LU takes, and whether its factor fills in, are then
 /// worked out only when a formation falls back to that LU (`settled`).
+///
+/// `blocks_first`: the run's start before took the block LU, and this one takes
+/// it again without the other trials wherever it is made within the limits they
+/// hold it to -- the budget, and in `auto` no more work than the dense LU's
+/// (`carry` in the application's `iterationMatrix`). It is the LU they would
+/// choose wherever they would choose it again; where another would cost less at
+/// a later start, the run keeps the block LU, and its last bits differ from those
+/// of a choice made afresh at every start.
 struct SparseLUMatrix {
     int n = 0;
     int kind = slu::SPARSE;
@@ -451,7 +459,8 @@ struct SparseLUMatrix {
 
     /// `lazy` false: every trial made, as the other engines make them.
     SparseLUMatrix(int n, std::vector<I32> colptr, std::vector<I32> rowidx, const Vec& values, Vec mass,
-                   bool has_mass, int mode, double dense_fill, bool too_big, bool blocks, bool lazy = true);
+                   bool has_mass, int mode, double dense_fill, bool too_big, bool blocks, bool lazy = true,
+                   bool blocks_first = false);
 };
 
 namespace slu {

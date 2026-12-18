@@ -503,7 +503,10 @@ export function run(input, opts = {}) {
 		// run being restarted at every event and switch time: the switching
 		// solvers keep here whether they ended stiff, and go on from there --
 		// `auto_julia` with the method it had, as DifferentialEquations.jl's
-		// carries on across a callback, and `auto` with ndf.
+		// carries on across a callback, and `auto` with ndf -- and ndf whether
+		// its iteration matrix took the block LU, which the next start takes
+		// again without the trials that chose it (../ode/core/sparse.js). A
+		// run of its own, each realisation and each part, starts with none.
 		carry: {},
 		// The times the model's clock-read tables turn at, which the switching
 		// solver's explicit methods land on. See `tableCorners` in ./builder.js.
