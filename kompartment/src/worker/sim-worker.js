@@ -453,7 +453,14 @@ function partWorker() {
 	const member = { worker, abort: () => {} };
 	pool.add(member);
 	let waiting = null;
-	worker.onmessage = (ev) => waiting?.(ev.data);
+	// Said by a part started before the whole model is built, as soon as its
+	// job reaches it: the worker is running (see `partsAhead`).
+	let running;
+	const started = new Promise((resolve) => { running = resolve; });
+	worker.onmessage = (ev) => {
+		if (ev.data?.type === 'part-started') { running(); return; }
+		waiting?.(ev.data);
+	};
 	worker.onerror = (e) => waiting?.({ type: 'part-error', name: 'Error', message: e.message ?? 'a worker failed' });
 	return {
 		job: (payload, onProgress, type = 'part-run') => new Promise((resolve, reject) => {
@@ -466,6 +473,12 @@ function partWorker() {
 			};
 			worker.postMessage({ type, ...payload });
 		}),
+		started,
+		// Something to hear without answering: a part's layers, sent after its
+		// job (`partsAhead`).
+		tell: (message) => worker.postMessage(message),
+		// Its job given up: the promise waiting on it rejects with `reason`.
+		abort: (reason) => member.abort(reason),
 		close: () => {
 			pool.delete(member);
 			try { worker.terminate(); } catch { /* done with it either way */ }
@@ -478,6 +491,33 @@ function partWorker() {
  * realisations in the worker that solves them (`part-solve`).
  */
 let heldPart = null;
+
+/**
+ * The layers a part started before the whole model was built waits for once
+ * built (`part-layers`, see `partsAhead`), held where they come before it
+ * asks: a worker solves one part at a time, and is told them once.
+ */
+let layersHeld;
+let layersWaiting = null;
+
+function layersSent() {
+	if (layersHeld !== undefined) {
+		const layers = layersHeld;
+		layersHeld = undefined;
+		return Promise.resolve(layers);
+	}
+	return new Promise((resolve) => { layersWaiting = resolve; });
+}
+
+function layersCame(layers) {
+	if (layersWaiting) {
+		const resolve = layersWaiting;
+		layersWaiting = null;
+		resolve(layers);
+	} else {
+		layersHeld = layers;
+	}
+}
 
 /** A part's run, to the worker splitting the run: its arrays moved, not copied. */
 function postPart(outcome) {
@@ -575,10 +615,19 @@ function splitWork(plan) {
  * and the slowest job's clock, the run being as far along as its last part;
  * that is never finite before every job has said where it is.
  *
+ * `hooks`, where given, is handed what can be done with the workers while
+ * they work (see `partsAhead`): `started`, a promise that every worker started
+ * so far is running, as each says once its first job reaches it;
+ * `tell(message)`, to each of them; `abandon(reason)`, which gives their jobs
+ * up, rejecting with the reason, and closes them; `more()`, which starts the
+ * workers held back; and `workers()`, how many have been started. Where it
+ * says `holdBack`, that many workers -- never all -- are held back at first,
+ * until `more()` starts each that a job is still left for.
+ *
  * Resolves with every job's outcome, by job; rejects with the first job that
  * fails, or STOPPED.
  */
-async function solveInTurn(work, workerCount, send, type, onReport) {
+async function solveInTurn(work, workerCount, send, type, onReport, hooks = null) {
 	const outcome = new Array(work.length);
 	const progress = work.map(() => ({ fraction: 0, at: -Infinity }));
 	const weight = work.map((job) => (work.length > workerCount ? job.states : 1));
@@ -593,9 +642,20 @@ async function solveInTurn(work, workerCount, send, type, onReport) {
 	};
 	const order = work.map((_, j) => j).sort((a, b) => work[b].states - work[a].states || a - b);
 	let next = 0;
-	const workers = Array.from({ length: Math.min(workerCount, work.length) }, () => partWorker());
-	try {
-		await Promise.all(workers.map(async (worker) => {
+	const most = Math.min(workerCount, work.length);
+	const workers = [];
+	// Over once every worker started has no job left, or at the first job
+	// that fails: `Promise.all` over the workers, which `more()` may add to.
+	let busy = 0;
+	let over;
+	let failed;
+	const finished = new Promise((resolve, reject) => { over = resolve; failed = reject; });
+	let ended = false;
+	const start = () => {
+		const worker = partWorker();
+		workers.push(worker);
+		busy += 1;
+		(async () => {
 			try {
 				while (next < order.length) {
 					if (cancelled) throw STOPPED;
@@ -608,8 +668,32 @@ async function solveInTurn(work, workerCount, send, type, onReport) {
 			} finally {
 				worker.close();
 			}
-		}));
+		})().then(() => {
+			busy -= 1;
+			if (busy === 0) over();
+		}, failed);
+	};
+	const first = most === 0 ? 0 : Math.max(1, most - (hooks?.holdBack ?? 0));
+	for (let w = 0; w < first; w += 1) start();
+	if (busy === 0) over();
+	if (hooks) {
+		hooks.started = Promise.all(workers.map((w) => w.started));
+		hooks.tell = (message) => { for (const w of workers) w.tell(message); };
+		hooks.abandon = (reason) => {
+			for (const w of workers) {
+				w.abort(reason);
+				w.close();
+			}
+		};
+		hooks.more = () => {
+			while (!ended && workers.length < most && next < order.length) start();
+		};
+		hooks.workers = () => workers.length;
+	}
+	try {
+		await finished;
 	} finally {
+		ended = true;
 		for (const w of workers) w.close();
 	}
 	return outcome;
@@ -621,6 +705,155 @@ function postSplitProgress(id, plan, fraction, at) {
 	// slowest would hold the page's bar at the start until the last of them
 	// had: the fraction of the work says how far along instead.
 	self.postMessage({ type: 'progress', id, fraction, ...(Number.isFinite(at) && !plan.apart ? { at } : {}) });
+}
+
+/**
+ * How the last run split here was divided, for the next run of the model to
+ * start its parts on while it is built (`partsAhead`): the model it was, by
+ * what is read of it without a build (`divisionKey`), and the jobs and workers
+ * `solveInTurn` was given. Null where the last run was not split, or its split
+ * failed.
+ */
+let lastDivision = null;
+
+/** Sent in place of a part's layers where it is started before the whole model is built: they follow (`part-layers`). */
+const LAYERS_LATER = 'later';
+
+/** Why parts started ahead are let go: the run does not go on with them. */
+const ABANDONED = Symbol('abandoned');
+
+/**
+ * The longest a run waits for the parts it starts ahead to be running before
+ * it builds the whole model (`partsAhead`). They start in a fifth of a second
+ * or so; one that has not by this is left to start once the build is over.
+ */
+const AHEAD_START_MS = 1000;
+
+/**
+ * How many of a run's part workers are not started ahead but once the whole
+ * model is built (`partsAhead`): the coordinator's build takes their place, so
+ * that no more models are built at once than when every part starts after it.
+ * On an assessment run again, that saved about as much time as starting every
+ * worker ahead.
+ */
+const AHEAD_HELD_BACK = 1;
+
+/**
+ * What a model's division into parts is taken to follow before the model is
+ * built: its name, its materials and which of them are on, its solve settings,
+ * its split setting, and the cores the page gives the run. Two models alike in
+ * these may still divide otherwise -- an equation that now reads one material
+ * in another's -- which the plan made from the build finds out
+ * (`sameDivision`).
+ */
+function divisionKey(msg, whole) {
+	const materials = (whole.index_lists ?? []).filter((l) => l.for_contaminants || l.for_nuclides)
+		.map((l) => (l.indices ?? []).map((i) => (typeof i === 'string' ? i : `${i?.name}${i?.enabled === false ? ' off' : ''}`)));
+	return JSON.stringify([whole.name ?? null, whole.nuclides ?? [], materials, solveSettingsKey(whole.simulation),
+		whole.simulation?.split ?? 'auto', splitWorkers(msg, MOST_APART_WORKERS)]);
+}
+
+/** A run's division, as the next run of the model may start its parts on (`lastDivision`). */
+function divisionOf(msg, whole, plan) {
+	const { jobs } = splitWork(plan);
+	return {
+		key: divisionKey(msg, whole),
+		work: jobs.map((job) => ({ materials: [...job.materials], states: job.states })),
+		workers: plan.workers ?? plan.bins.length,
+	};
+}
+
+/**
+ * A run's parts at work before its whole model is built, on the division the
+ * last run of the model here took (`lastDivision`). Whether to split a run,
+ * and how, is read off the whole model's build (`runSplitPlan`), and on an
+ * assessment that build is a second and a half in which the part workers did
+ * not exist; now they build their parts meanwhile, all but one
+ * (`AHEAD_HELD_BACK`), which starts once the build is over and the run goes
+ * on with the others, and takes the next job left. Each job goes as `runSplit`
+ * sends it -- the model's text and the job's materials -- but without the
+ * far-field layers, which are the whole model's: a part waits for them once
+ * built (`part-layers`), and they are sent as soon as they are laid out
+ * (`sendLayers`). Where the plan made from the build starts the same jobs on
+ * as many workers with the same text (`sameDivision`), and the layers are the
+ * build's (`sameLayers`), the run goes on with these (`take`, in `runSplit`):
+ * they are the parts it would have started, and solve the same states to the
+ * bit. Where not, they are let go (`abandon`) and the run goes on as it would
+ * have.
+ *
+ * A worker's own workers start only while it waits -- not during a build,
+ * which is one long synchronous call -- so the run waits until these say they
+ * are running (`running`) before it builds.
+ *
+ * Null where there is nothing to go on: no run split here before, another
+ * model, a worker that cannot start workers. The page keeps one worker for its
+ * runs, so a model run again in it starts its parts so; the first run, and the
+ * first after a Stop, do not. A Stop that comes during the build reaches these
+ * workers only when the page ends this one, which ends them -- Chrome within
+ * two seconds.
+ */
+function partsAhead(msg, whole) {
+	const last = lastDivision;
+	lastDivision = null;
+	if (!last || msg.workers === 1 || !canNest() || last.key !== divisionKey(msg, whole)) return null;
+	const ahead = {
+		work: last.work, workers: last.workers, text: JSON.stringify(whole.toJSON()), layers: LAYERS_LATER,
+		report: null, taken: false, sentAll: false, hooks: { holdBack: AHEAD_HELD_BACK },
+	};
+	ahead.solving = solveInTurn(ahead.work, ahead.workers, (job, lastJob) => {
+		const payload = { id: msg.id, text: ahead.text, materials: job.materials, layers: ahead.layers };
+		// Every job has its copy now, once the text has been checked.
+		if (lastJob) {
+			ahead.sentAll = true;
+			if (ahead.taken) ahead.text = null;
+		}
+		return payload;
+	}, 'part-run', (fraction, at) => ahead.report?.(fraction, at), ahead.hooks);
+	// How many workers started now: all but those held back.
+	ahead.early = ahead.hooks.workers();
+	// Awaited where the run goes on with them, let go where not: never left to
+	// fail unheard.
+	ahead.solving.catch(() => {});
+	/** Waited on before the build: every worker running, one of them failed, or `AHEAD_START_MS` gone. */
+	ahead.running = () => Promise.race([
+		ahead.hooks.started, ahead.solving.catch(() => {}), new Promise((resolve) => { setTimeout(resolve, AHEAD_START_MS); }),
+	]);
+	/** The whole model's layers: to every part waiting for them, and with every job not yet sent. */
+	ahead.sendLayers = (layers) => {
+		ahead.layers = layers;
+		ahead.hooks.tell({ type: 'part-layers', layers });
+	};
+	/** The run goes on with them, and with the workers held back: how far along to say, and their outcome. */
+	ahead.take = (report) => {
+		ahead.taken = true;
+		ahead.report = report;
+		if (ahead.sentAll) ahead.text = null;
+		ahead.hooks.more();
+		return ahead.solving;
+	};
+	ahead.abandon = () => ahead.hooks.abandon?.(ABANDONED);
+	return ahead;
+}
+
+/**
+ * Whether the plan made from the build starts the parts started ahead: the
+ * same jobs, each with the same materials in the same order, on as many
+ * workers, sent the same text.
+ */
+function sameDivision(ahead, plan, text) {
+	if (!plan.use || text !== ahead.text) return false;
+	const { jobs } = splitWork(plan);
+	return jobs.length === ahead.work.length && (plan.workers ?? plan.bins.length) === ahead.workers
+		&& jobs.every((job, j) => job.materials.length === ahead.work[j].materials.length
+			&& job.materials.every((m, k) => m === ahead.work[j].materials[k]));
+}
+
+/**
+ * Whether the layers the parts started ahead were sent are the ones the
+ * build lays out: the same paths, combinations and numbers.
+ */
+function sameLayers(sent, layers) {
+	return sent !== LAYERS_LATER && JSON.stringify(sent ?? null) === JSON.stringify(layers ?? null);
 }
 
 /**
@@ -687,9 +920,17 @@ async function runReplaySplit(id, real, plan, text) {
  * Throws if anything does not add up -- a part that failed, parts reported on
  * different times, a state no part owned -- and the caller solves the whole
  * model instead.
+ *
+ * `args.ahead` is the parts started before the whole model was built, on the
+ * division this plan has made again (`partsAhead`): the run goes on with them
+ * where the layers they were sent are those it lays out, and says so
+ * (`ahead`); else they are let go and its parts started here.
  */
 async function runSplit(args) {
 	const { id, whole, system, plan } = args;
+	// Taken out of `args`: this split's own from here, to go on with or let go.
+	let { ahead } = args;
+	args.ahead = null;
 	// The model once, as text, for every job: a worker parses its own copy and
 	// switches the other materials off in it. Copying the model per job here
 	// instead was a second of a large assessment's run spent before the last
@@ -704,19 +945,38 @@ async function runSplit(args) {
 	// watched against it (see `behindSplit` in ../sim/split.js).
 	const pace = [];
 	const started = Date.now();
-	// The far-field paths' layers as the whole model lays them out, for every
-	// part to hold: a part alone would size them by its own nuclides.
-	const layers = wholeLayers(system, whole);
-	const outcome = await solveInTurn(work, plan.workers ?? plan.bins.length, (job, last) => {
-		const payload = { id, text: modelText, materials: job.materials, layers };
-		// Every job has its copy now; the coordinator's is not needed again.
-		if (last) modelText = null;
-		return payload;
-	}, 'part-run', (fraction, at) => {
+	const report = (fraction, at) => {
 		const now = Date.now();
 		if (Number.isFinite(at)) pace.push([now - started, at]);
 		postSplitProgress(id, plan, fraction, at);
-	});
+	};
+	let outcome;
+	try {
+		// The far-field paths' layers as the whole model lays them out, for every
+		// part to hold: a part alone would size them by its own nuclides.
+		const layers = wholeLayers(system, whole);
+		// The parts started ahead were sent those laid out before the plan,
+		// which are these: let go where they are not.
+		if (ahead && !sameLayers(ahead.layers, layers)) {
+			ahead.abandon();
+			ahead = null;
+		}
+		if (ahead) {
+			modelText = null;
+			outcome = await ahead.take(report);
+		} else {
+			outcome = await solveInTurn(work, plan.workers ?? plan.bins.length, (job, last) => {
+				const payload = { id, text: modelText, materials: job.materials, layers };
+				// Every job has its copy now; the coordinator's is not needed again.
+				if (last) modelText = null;
+				return payload;
+			}, 'part-run', report);
+		}
+	} catch (e) {
+		// Never left at work for a split that has stopped.
+		ahead?.abandon();
+		throw e;
+	}
 	const wallMs = Date.now() - started;
 	pace.push([wallMs, Number(whole.simulation.end_time)]);
 	// The run before, which this one replaces, let go before the merge needs
@@ -743,6 +1003,9 @@ async function runSplit(args) {
 		// they are solved so only once a whole solve has been timed.
 		wholeMs: plan.apart ? null : wholeSolveMs(jobs, n),
 		pace,
+		// Where its parts were those started ahead, how many workers started
+		// them so, and how many solved them in all.
+		ahead: ahead ? { started: ahead.early, workers: ahead.hooks.workers() } : null,
 	};
 }
 
@@ -3705,12 +3968,24 @@ self.onmessage = async (ev) => {
 		return;
 	}
 
+	// The far-field layers of a part started before the whole model was built,
+	// which it waits for once built (`partsAhead`).
+	if (msg.type === 'part-layers') {
+		layersCame(msg.layers ?? null);
+		return;
+	}
+
 	// One part of a run another worker is splitting: the model with only this
 	// job's materials switched on, solved on the output grid. What goes back
 	// is its states, named, for the other worker to file into the whole.
 	if (msg.type === 'part-run') {
 		cancelled = false;
 		try {
+			// Started before the whole model was built, a part says so at once,
+			// for the worker that started it to go on, and waits, built, for
+			// the whole model's layers (`partsAhead`).
+			const later = msg.layers === LAYERS_LATER;
+			if (later) self.postMessage({ type: 'part-started' });
 			let lastPost = 0;
 			// Built with any material its equations pin switched back on; see
 			// `buildPart`.
@@ -3729,11 +4004,12 @@ self.onmessage = async (ev) => {
 			// part never shows.
 			partSystem.source = null;
 			const buildMs = Date.now() - built;
+			const layers = later ? await layersSent() : msg.layers ?? null;
 			const results = run(part, {
 				system: partSystem,
 				onGrid: true,
 				// The whole model's far-field layers, not this part's own.
-				layers: msg.layers ?? null,
+				layers,
 				signal: { get aborted() { return cancelled; } },
 				onProgress: (fraction, at) => {
 					const now = Date.now();
@@ -3790,6 +4066,9 @@ self.onmessage = async (ev) => {
 
 	cancelled = false;
 	const { id, project } = msg;
+	// Parts started before the whole model is built, while they are this run's
+	// to let go of (`partsAhead`).
+	let ahead = null;
 
 	try {
 		// On an engine on this machine, where the page asked for one: see
@@ -3830,14 +4109,44 @@ self.onmessage = async (ev) => {
 		// nothing is built twice.
 		const buildStarted = Date.now();
 		const whole = new Project(project);
+		// The parts of the division the last run of this model here took, at
+		// work while the whole model is built (`partsAhead`); kept below only
+		// where the plan made from the build divides the model so again.
+		ahead = partsAhead(msg, whole);
+		let aheadMs = 0;
+		if (ahead) {
+			const began = Date.now();
+			await ahead.running();
+			if (cancelled) throw new SolverError('Simulation aborted', 0);
+			aheadMs = Date.now() - began;
+		}
 		let system = buildSystem(whole);
-		const buildMs = Date.now() - buildStarted;
+		// The model's own build, as a run not started ahead takes it.
+		const buildMs = Date.now() - buildStarted - aheadMs;
+		// Their far-field layers, which a part waits for once built, sent as
+		// soon as the build lays them out, before the plan is made.
+		if (ahead) {
+			try {
+				ahead.sendLayers(wholeLayers(system, whole));
+			} catch {
+				// Whatever stops it is met again below, where a run meets it.
+				ahead.abandon();
+				ahead = null;
+			}
+		}
 		// Whether to solve it in parts, and how: see `runSplitPlan`.
 		const planned = runSplitPlan(msg, whole, system, buildMs);
 		const { timesKey } = planned;
 		let { record, plan } = planned;
 		let splitText = planned.text;
 		planned.text = null;
+		// A whole solve tried first, to compare (below), or a plan that divides
+		// the model otherwise: the parts started ahead are let go.
+		const compareFirst = plan.use && plan.mode === 'auto' && msg.hidden !== true && compareDue(record, plan.bins.length);
+		if (ahead && (compareFirst || !sameDivision(ahead, plan, splitText))) {
+			ahead.abandon();
+			ahead = null;
+		}
 
 		/** The whole model solved here; `watch` may ask for it to be given up. */
 		const solveWhole = (watch = null) => {
@@ -3869,7 +4178,7 @@ self.onmessage = async (ev) => {
 		let results = null;
 		// What a whole solve tried beside the split came to, where one was.
 		let compared = null;
-		if (plan.use && plan.mode === 'auto' && msg.hidden !== true && compareDue(record, plan.bins.length)) {
+		if (compareFirst) {
 			// The split has been timed here and the whole never has, so this
 			// run starts whole, and is given up for the split only once it
 			// has cost what starting over in parts would (`behindSplit`).
@@ -3917,17 +4226,24 @@ self.onmessage = async (ev) => {
 		if (!results && plan.use) {
 			self.postMessage({ type: 'loading', id, stage: 'solving' });
 			try {
+				// The division, for the next run of the model to start its parts
+				// on once this one has worked (`lastDivision`).
+				const division = divisionOf(msg, whole, plan);
 				// Handed over rather than kept: runSplit lets the text go once
-				// every worker has its copy.
-				const args = { id, whole, system, plan, text: splitText };
+				// every worker has its copy, and goes on with the parts started
+				// ahead or lets them go.
+				const args = { id, whole, system, plan, text: splitText, ahead };
 				splitText = null;
+				ahead = null;
 				const split = await runSplit(args);
+				lastDivision = division;
 				results = new Results({
 					project: whole, system, solution: split.solution,
 					timing: { buildMs, solveMs: split.wallMs, totalMs: Date.now() - buildStarted },
 				});
 				plan.jobs = split.jobs;
 				plan.wallMs = split.wallMs;
+				if (split.ahead) plan.ahead = split.ahead;
 				estimatedWholeMs = split.wholeMs;
 				record = timesAfter(record, { kind: 'split', ms: split.wallMs, workers: plan.bins.length, pace: split.pace });
 			} catch (e) {
@@ -3961,6 +4277,7 @@ self.onmessage = async (ev) => {
 					parts: plan.parts, workers: plan.workers ?? plan.bins.length, jobs: plan.jobs,
 					wallMs: plan.wallMs, ...(timedWhole ?? {}),
 					...(plan.apart ? { apart: true } : {}),
+					...(plan.ahead ? { ahead: plan.ahead } : {}),
 				} : {}),
 				...(compared ? { compared } : {}),
 			},
@@ -3994,6 +4311,7 @@ self.onmessage = async (ev) => {
 
 		postDone({ type: 'done', id, payload }, results);
 	} catch (e) {
+		ahead?.abandon();
 		postError(id, e);
 	}
 };

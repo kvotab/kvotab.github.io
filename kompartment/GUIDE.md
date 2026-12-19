@@ -2915,6 +2915,20 @@ afresh. Nothing is kept from a run during which the page was in the
 background: a browser holds a tab it is not showing back, several times over,
 so a long run is best left in front.
 
+**A model run again starts its parts at once.** The page keeps its worker
+between runs, and the worker remembers how it divided the model the last time.
+The next run of the same model — the same materials on and off, the same
+simulation and split settings, the same number of cores — starts those parts as
+soon as it has read the model, so that they are built while the whole model is:
+on all its cores but one, so that no more models are built at once than there
+are cores. Once the whole model is built, the run keeps the parts if it would
+divide the model the same way, and the last core starts on the parts left;
+otherwise it lets them go and starts its parts afresh. Either way the results
+are those of a run that did not, to the last digit: only the time changes. The
+first run in a page, and the first after **Stop**, start nothing early: on an
+assessment split on six cores, a run again took about 20 seconds where the first
+took about 21. The run log says when a run's parts were started so.
+
 **How many cores is also a question of memory.** Every core's worker builds a
 model the size of the whole one — switching materials off shortens what the
 code loops over, not the code — and all of a page's workers share one budget

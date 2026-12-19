@@ -35793,7 +35793,8 @@ test('a far-field path in several parts of a split run is solved on the whole mo
 	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
 	assert(/const layers = wholeLayers\(system, whole\);/.test(worker)
 		&& /materials: job\.materials, layers \}/.test(worker)
-		&& /layers: msg\.layers \?\? null,/.test(worker), 'the page’s parts are not handed the whole model’s layers');
+		&& /const layers = later \? await layersSent\(\) : msg\.layers \?\? null;/.test(worker)
+		&& /\/\/ The whole model's far-field layers, not this part's own\.\n\t+layers,/.test(worker), 'the page’s parts are not handed the whole model’s layers');
 });
 
 test('a sample solved a realisation at a time in its parts is the sample solved whole', async () => {
@@ -47427,6 +47428,191 @@ test('a run lets go of the run before, and gives its states back at once, before
 	assert((worker.match(/letLastGo\(\);/g) ?? []).length === 4, 'the run before is let go of elsewhere');
 });
 
+test('a run starts its parts on the last run’s division while its model is built, sends them its layers once built, and keeps them only where its plan divides it so again', async () => {
+	const split = await import('../src/sim/split.js');
+	const { runLogLines } = await import('../src/domain/runlog.js');
+	const { readFileSync } = await import('node:fs');
+	// The layers the parts are sent once the whole model is built, before its plan: the far-field example with I-129
+	// and Cl-36 beside its chain lays them out to the bit as the split lays them out after the plan, from the same
+	// build -- or every run started ahead would let its parts go.
+	const raw = JSON.parse(readFileSync(new URL('../examples/farfield.json', import.meta.url), 'utf8'));
+	raw.nuclides = [...raw.nuclides, 'I-129', 'Cl-36'];
+	raw.simulation = { ...raw.simulation, spacing: 'log' };
+	delete raw.simulation.output_times;
+	raw.expressions = [];
+	raw.compartments[0].entries = [...(raw.compartments[0].entries ?? []),
+		...['I-129', 'Cl-36'].map((n) => ({ index: { Radionuclides: n }, initial: '1e12' }))];
+	raw.parameters.find((p) => p.name === 'Kd_matrix').entries.push(
+		...['I-129', 'Cl-36'].map((n) => ({ index: { Radionuclides: n }, value: 0 })));
+	const project = new Project(structuredClone(raw));
+	const full = buildSystem(project);
+	const sent = split.wholeLayers(full, project);
+	// The plan made from the build divides it in three: the chain and the two tracers.
+	const plan = split.planSplit(full, project, { mode: 'on', workers: 2, nest: true });
+	assert(plan.use && plan.jobs.length === 3, plan.why);
+	const laid = split.wholeLayers(full, project);
+	assert(sent?.Rock && Object.keys(sent.Rock).length > 0 && JSON.stringify(sent) === JSON.stringify(laid),
+		'the layers sent before the plan are not those laid out after it');
+
+	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
+	const handler = worker.slice(worker.indexOf("if (msg.type !== 'run') return;"));
+	// Started on what the last split here left, which is used once, and for the same model only.
+	const ahead = worker.slice(worker.indexOf('function partsAhead('), worker.indexOf('function sameDivision('));
+	assert(/const last = lastDivision;\n\tlastDivision = null;/.test(ahead) && /last\.key !== divisionKey\(msg, whole\)/.test(ahead),
+		'a division is used twice, or for another model');
+	// All its workers but one: the whole model's build takes the place of the one held back, which starts once the run
+	// goes on with the others.
+	assert(/const AHEAD_HELD_BACK = 1;/.test(worker) && /hooks: \{ holdBack: AHEAD_HELD_BACK \},/.test(ahead)
+		&& /ahead\.early = ahead\.hooks\.workers\(\);/.test(ahead)
+		&& /ahead\.hooks\.more\(\);\n\t\treturn ahead\.solving;/.test(ahead), 'every worker is started ahead, or the one held back never');
+	// Sent without their layers. Before the build the run waits -- a worker's own workers start only while it waits, and
+	// not for ever -- until they are running; it builds the model once, as a run not started ahead does, and sends them
+	// the layers before it plans.
+	assert(/layers: LAYERS_LATER,/.test(ahead)
+		&& /ahead\.hooks\.started, ahead\.solving\.catch\(\(\) => \{\}\), new Promise\(\(resolve\) => \{ setTimeout\(resolve, AHEAD_START_MS\); \}\),/.test(ahead)
+		&& /ahead\.layers = layers;\n\t\tahead\.hooks\.tell\(\{ type: 'part-layers', layers \}\);/.test(ahead),
+	'the parts are not waited on, or not sent their layers after');
+	assert(/ahead = partsAhead\(msg, whole\);[\s\S]{0,120}?if \(ahead\) \{\n\t+const began = Date\.now\(\);\n\t+await ahead\.running\(\);\n\t+if \(cancelled\) throw new SolverError\('Simulation aborted', 0\);\n\t+aheadMs = Date\.now\(\) - began;\n\t+\}\n\t+let system = buildSystem\(whole\);\n[^\n]*\n\t+const buildMs = Date\.now\(\) - buildStarted - aheadMs;[\s\S]{0,300}?if \(ahead\) \{\n\t+try \{\n\t+ahead\.sendLayers\(wholeLayers\(system, whole\)\);[\s\S]{0,300}?const planned = runSplitPlan\(msg, whole, system, buildMs\);/.test(handler),
+		'the parts are not started and waited on before the build, or not sent their layers before the plan, or the build is timed with them');
+	// Built once: a second build of the model, without its Jacobian, to send the layers sooner, made the tab's runs
+	// slow down and stop after a few in a row.
+	assert(!/buildSystem\(whole, \{ jacobian: false \}\)/.test(worker), 'the model is built twice to send its layers');
+	// A part says it runs as soon as its job reaches it, which is not its answer, and waits, built, for its layers,
+	// which may come before it asks.
+	assert(/const later = msg\.layers === LAYERS_LATER;\n\t+if \(later\) self\.postMessage\(\{ type: 'part-started' \}\);/.test(worker)
+		&& /if \(ev\.data\?\.type === 'part-started'\) \{ running\(\); return; \}/.test(worker)
+		&& /if \(msg\.type === 'part-layers'\) \{\n\t+layersCame\(msg\.layers \?\? null\);/.test(worker)
+		&& /layersHeld = layers;/.test(worker), 'a part does not say it runs, or does not wait for its layers');
+	// Let go where a whole solve comes first, where the plan divides the model otherwise, and where the run fails.
+	assert(/if \(ahead && \(compareFirst \|\| !sameDivision\(ahead, plan, splitText\)\)\) \{\n\t+ahead\.abandon\(\);/.test(handler)
+		&& /\} catch \(e\) \{\n\t+ahead\?\.abandon\(\);\n\t+postError\(id, e\);/.test(handler), 'parts started ahead are kept where they are not the plan’s');
+	// The same division: as many jobs, each with the same materials in order, on as many workers, sent the same text.
+	const same = worker.slice(worker.indexOf('function sameDivision('), worker.indexOf('function sameLayers('));
+	assert(/if \(!plan\.use \|\| text !== ahead\.text\) return false;/.test(same)
+		&& /jobs\.length === ahead\.work\.length && \(plan\.workers \?\? plan\.bins\.length\) === ahead\.workers/.test(same)
+		&& /job\.materials\.every\(\(m, k\) => m === ahead\.work\[j\]\.materials\[k\]\)/.test(same), 'another division is taken for the same');
+	// The split goes on with them only where the layers they were sent are those it lays out, and never leaves them at
+	// work once it stops.
+	const at = worker.indexOf('async function runSplit(');
+	const splitRun = worker.slice(at, worker.indexOf('\n}\n', at));
+	assert(/if \(ahead && !sameLayers\(ahead\.layers, layers\)\) \{\n\t+ahead\.abandon\(\);/.test(splitRun)
+		&& /outcome = await ahead\.take\(report\);/.test(splitRun)
+		&& /\} catch \(e\) \{\n\t+\/\/[^\n]*\n\t+ahead\?\.abandon\(\);\n\t+throw e;/.test(splitRun)
+		&& /ahead: ahead \? \{ started: ahead\.early, workers: ahead\.hooks\.workers\(\) \} : null,/.test(splitRun),
+	'a split keeps parts sent other layers, or leaves them at work');
+	assert(/return sent !== LAYERS_LATER && JSON\.stringify\(sent \?\? null\) === JSON\.stringify\(layers \?\? null\);/.test(worker),
+		'layers not yet sent are taken for the build’s');
+	// Remembered from a split that worked, and only then; and said, in the run's account and its log.
+	assert(/const split = await runSplit\(args\);\n\t+lastDivision = division;/.test(handler)
+		&& /if \(split\.ahead\) plan\.ahead = split\.ahead;/.test(handler) && /\.\.\.\(plan\.ahead \? \{ ahead: plan\.ahead \} : \{\}\),/.test(handler),
+	'a division is remembered from a split that failed, or a run does not say its parts were started ahead');
+	const said = (aheadToo) => runLogLines({
+		project: raw,
+		payload: {
+			stats: { split: {
+				used: true, parts: 3, workers: 2, mode: 'auto', why: 'measured', ...(aheadToo ? { ahead: { started: 1, workers: 2 } } : {}),
+				jobs: [{ materials: ['I-129'], states: 1, nsteps: 1, buildMs: 1, solveMs: 1 }],
+			} },
+			timing: {}, t: [], outputs: [],
+		},
+	}).filter((line) => line.includes('while the model was built'));
+	assert(said(true).length === 1 && said(false).length === 0
+		&& said(true)[0] === '    1 of the 2 workers started their parts while the model was built, as the run before divided it',
+	`the run log does not say when the parts were started ahead, and by how many workers: ${said(true)}`);
+});
+
+test('a split’s workers held back start when asked, each on the next job left, and the split waits for them all', async () => {
+	const { readFileSync } = await import('node:fs');
+	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
+	// The worker's own `solveInTurn`, on workers of this test's whose jobs end when it says.
+	const at = worker.indexOf('async function solveInTurn(');
+	const source = worker.slice(at, worker.indexOf('\n}\n', at) + 2);
+	const STOPPED = Symbol('stopped');
+	let made = [];
+	const partWorker = () => {
+		const w = { jobs: [], closed: false, told: [], started: Promise.resolve() };
+		w.job = (payload) => new Promise((resolve, reject) => { w.jobs.push({ payload, resolve, reject }); });
+		w.tell = (m) => w.told.push(m);
+		w.abort = (reason) => w.jobs.at(-1)?.reject(reason);
+		w.close = () => { w.closed = true; };
+		made.push(w);
+		return w;
+	};
+	// eslint-disable-next-line no-new-func
+	const solveInTurn = new Function('partWorker', 'STOPPED', `let cancelled = false;\n${source}\nreturn solveInTurn;`)(partWorker, STOPPED);
+	const settled = () => new Promise((resolve) => { setTimeout(resolve, 0); });
+	// Five jobs, the largest first: 1, 3, 4, 0, 2.
+	const work = [3, 9, 1, 7, 5].map((states, j) => ({ states, j }));
+	const send = (job) => job.j;
+	const firsts = () => made.map((w) => w.jobs[0]?.payload);
+
+	// Three workers, one held back: two start, on the two largest jobs.
+	const hooks = { holdBack: 1 };
+	const solving = solveInTurn(work, 3, send, 'part-run', () => {}, hooks);
+	assert(made.length === 2 && hooks.workers() === 2 && `${firsts()}` === '1,3', `started ${firsts()}, one of three held back`);
+	await hooks.started;
+	hooks.tell('layers');
+	assert(made.every((w) => w.told.length === 1), 'not told');
+	// The one held back starts when asked, on the next job left, and only it.
+	hooks.more();
+	hooks.more();
+	assert(made.length === 3 && hooks.workers() === 3 && `${firsts()}` === '1,3,4', `then ${firsts()}`);
+	// Each takes the next job as soon as it is free, the late one too, and the split waits for every one of them.
+	made[2].jobs[0].resolve('o4');
+	await settled();
+	assert(made[2].jobs[1]?.payload === 0, 'the worker started late did not take the next job');
+	made[0].jobs[0].resolve('o1');
+	await settled();
+	assert(made[0].jobs[1]?.payload === 2, 'a worker free did not take the last job');
+	made[1].jobs[0].resolve('o3');
+	made[0].jobs[1].resolve('o2');
+	await settled();
+	let over = false;
+	solving.then(() => { over = true; });
+	await settled();
+	assert(!over, 'the split was over before its last job');
+	made[2].jobs[1].resolve('o0');
+	assert(`${await solving}` === 'o0,o1,o2,o3,o4' && made.every((w) => w.closed), 'not every outcome by job, or a worker left');
+	hooks.more();
+	assert(made.length === 3, 'a worker started after the split');
+
+	// Never all held back; none for no jobs; and with no hooks, every worker at once, as before.
+	made = [];
+	const few = solveInTurn(work.slice(0, 3), 2, send, 'part-run', () => {}, { holdBack: 5 });
+	assert(made.length === 1, `${made.length} started where all were held back`);
+	made[0].jobs[0].resolve('a');
+	await settled();
+	made[0].jobs[1].resolve('b');
+	await settled();
+	made[0].jobs[2].resolve('c');
+	assert(`${await few}` === 'b,a,c', 'one worker did not do every job');
+	made = [];
+	assert((await solveInTurn([], 3, send, 'part-run', () => {}, { holdBack: 1 })).length === 0 && made.length === 0, 'workers for no jobs');
+	const all = solveInTurn(work, 3, send, 'part-run', () => {});
+	assert(made.length === 3, 'with no hooks, not every worker at once');
+	made[0].jobs[0].reject(new Error('a part failed'));
+	let why = null;
+	await all.catch((e) => { why = e.message; });
+	assert(why === 'a part failed' && made.every((w) => w.closed), 'a failed split did not say so, or left its workers');
+
+	// Failed or given up, the split starts no worker held back, and closes those it started.
+	made = [];
+	const failing = { holdBack: 1 };
+	const failed = solveInTurn(work, 3, send, 'part-run', () => {}, failing);
+	made[0].jobs[0].reject(new Error('a part failed'));
+	await failed.catch(() => {});
+	failing.more();
+	assert(made.length === 2 && made.every((w) => w.closed), `${made.length} started once it failed`);
+	made = [];
+	const leaving = { holdBack: 1 };
+	const left = solveInTurn(work, 3, send, 'part-run', () => {}, leaving);
+	leaving.more();
+	leaving.abandon('gone');
+	let reason = null;
+	await left.catch((e) => { reason = e; });
+	assert(reason === 'gone' && made.length === 3 && made.every((w) => w.closed), 'given up, a worker was left');
+});
+
 test('whether to split is a setting, with an automatic choice that says why', async () => {
 	const split = await import('../src/sim/split.js');
 	const { readFileSync } = await import('node:fs');
@@ -47740,7 +47926,8 @@ test('a split is weighed against a whole solve that was timed, and a model only 
 	assert(/const timesKey = `\$\{shortName\(layoutSignature\(system\)\)\}\.\$\{shortName\(solveSettingsKey\(msg\.project\.simulation\)\)\}`;/.test(worker)
 		&& /const record = readRecord\(msg\.splitTimes \? msg\.splitTimes\[timesKey\] : splitMemory\.get\(timesKey\)\);/.test(worker),
 	'the record is not the page’s where it sends one');
-	assert(/if \(plan\.use && plan\.mode === 'auto' && msg\.hidden !== true && compareDue\(record, plan\.bins\.length\)\) \{/.test(worker),
+	assert(/const compareFirst = plan\.use && plan\.mode === 'auto' && msg\.hidden !== true && compareDue\(record, plan\.bins\.length\);/.test(worker)
+		&& /if \(compareFirst\) \{/.test(worker),
 		'no comparison, or one with the page out of sight, or under "always"');
 	assert(/see: \(at\) => \{ onCourse \?\?= behindSplit\(beside, Date\.now\(\) - began, at\); \},/.test(worker)
 		&& /if \(cancelled\) throw e;[\s\S]{0,300}?if \(onCourse == null\) failed = e;/.test(worker), 'the whole solve is not watched against the split');

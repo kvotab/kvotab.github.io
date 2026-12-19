@@ -12,6 +12,13 @@ four parts) given two cores and a record of its solves:
     absolute tolerance;
   - asked for (always), the split keeps a share per core;
   - a realisation replayed is solved apart too, and is the realisation solved whole;
+  - run again in the same worker, the model starts its parts while it is built, on the division the last run took
+    (`partsAhead`), on all its workers but one, which starts once it is built, and its series are the same to the
+    bit; where the plan then does not split it, the parts
+    started ahead are let go, no worker of theirs is left, and the next run starts none; where it divides the model
+    otherwise -- a decay pair added, which nothing read before the build shows -- they are let go, and the run is
+    the same to the bit as in a fresh worker; and the far-field example, whose parts take the whole model's layers
+    when they come, is the same to the bit started ahead;
   - and that the page raised nothing.
 
 Serve the repository and start headless Chrome (the recipe is in README.md), by default on ports 8765 and 9222;
@@ -28,13 +35,17 @@ PRELUDE = """window.__errors = [];
 addEventListener('error', e => window.__errors.push(String(e.message)));
 addEventListener('unhandledrejection', e => window.__errors.push('rejected: ' + e.reason));"""
 
-# A fresh worker of the page's own, sent one run or replay: its progress, what its `done` says (read as the page reads
-# it, `unpackPayload`), and every series of the run it made, asked for as the page asks.
+# A fresh worker of the page's own, or the one it has (`keep`), sent one run or replay: its progress, what its `done`
+# says (read as the page reads it, `unpackPayload`), and every series of the run it made, asked for as the page asks,
+# with a digest of their bits.
 PROBE = r"""
 window.__byBlock ??= import(new URL('src/sim/byblock.js', location.href).href);
-window.__ask = (msg) => new Promise((resolve) => {
-  window.__worker?.terminate();
-  const w = window.__worker = new Worker(new URL('src/worker/sim-worker.js', location.href), { type: 'module' });
+window.__ask = (msg, keep = false) => new Promise((resolve) => {
+  if (!keep || !window.__worker) {
+    window.__worker?.terminate();
+    window.__worker = new Worker(new URL('src/worker/sim-worker.js', location.href), { type: 'module' });
+  }
+  const w = window.__worker;
   const heard = [];
   w.onmessage = async (ev) => {
     const m = ev.data;
@@ -50,9 +61,14 @@ window.__ask = (msg) => new Promise((resolve) => {
       const n = payload.outputs.length;
       heard.push({ type: 'done', split: payload.stats?.split ?? null, times: payload.splitTimes ?? null,
         replayed: m.replayed ?? null, t: Array.from(payload.t) });
-      w.onmessage = (ev2) => {
+      w.onmessage = async (ev2) => {
         if (ev2.data.type !== 'columns') return;
-        resolve({ heard, labels: payload.outputs.map((o) => o.label), columns: ev2.data.columns.map((c) => Array.from(c)) });
+        const cols = ev2.data.columns;
+        const all = new Uint8Array(cols.reduce((s, c) => s + c.byteLength, 0));
+        let at = 0;
+        for (const c of cols) { all.set(new Uint8Array(c.buffer, c.byteOffset, c.byteLength), at); at += c.byteLength; }
+        const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', all)), (b) => b.toString(16).padStart(2, '0')).join('');
+        resolve({ heard, labels: payload.outputs.map((o) => o.label), columns: cols.map((c) => Array.from(c)), digest });
       };
       w.postMessage({ type: 'columns', id: msg.id, indices: Array.from({ length: n }, (_, k) => k) });
       return;
@@ -73,6 +89,7 @@ async def main():
     version = json.load(urllib.request.urlopen('http://127.0.0.1:%d/json/version' % CDP))
     async with websockets.connect(version['webSocketDebuggerUrl'], max_size=200 * 1024 * 1024) as bws:
         counter = [0]
+        events = []
 
         async def cmd(method, params=None, session=None):
             counter[0] += 1
@@ -85,6 +102,8 @@ async def main():
                 reply = json.loads(await bws.recv())
                 if reply.get('id') == mid:
                     return reply
+                if 'method' in reply:
+                    events.append(reply)
 
         async def ev(expression, timeout=600000):
             reply = await cmd('Runtime.evaluate',
@@ -214,6 +233,97 @@ async def main():
             off = worst(parted, alone)
             check(done_p['t'] == done_r['t'] and off < 1e-4,
                   'the replay apart differs from it whole by %.3g (%d and %d times)' % (off, len(done_p['t']), len(done_r['t'])))
+
+        # 5. Run again in the same worker, a model starts its parts while it is built, on the division the last run
+        # took, and keeps them where its plan divides it so again: the same series, to the bit.
+        # The example with Tc-99 given Se-79 for a daughter, which puts the two in one part -- three in all, though
+        # nothing read of a model before it is built has changed: its record, under its own key, and its series as a
+        # fresh worker solves it.
+        # Started ahead on one of the two workers, the other held back until the model is built, and both at work.
+        AHEAD = {'started': 1, 'workers': 2}
+        coupled = with_split('auto')
+        coupled['chains'] = [['Tc-99', 'Se-79', 1]]
+        c_first = await ev('window.__ask(%s)' % json.dumps(run(coupled, 16)))
+        c_key = ((done_of(c_first) or {}).get('times') or {}).get('key')
+        c_timed = {c_key: record} if c_key else {}
+        c_ref = await ev('window.__ask(%s)' % json.dumps(run(coupled, 17, splitTimes=c_timed)))
+        await cmd('Target.setAutoAttach', {'autoAttach': True, 'waitForDebuggerOnStart': False, 'flatten': True}, session)
+        events.clear()
+        once = await ev('window.__ask(%s)' % json.dumps(run(with_split('auto'), 7, splitTimes=timed)))
+        twice = await ev('window.__ask(%s, true)' % json.dumps(run(with_split('auto'), 8, splitTimes=timed)))
+        s1 = (done_of(once) or {}).get('split') or {}
+        s2 = (done_of(twice) or {}).get('split') or {}
+        check(s1.get('used') is True and s1.get('apart') is True and not s1.get('ahead'),
+              'the first run in a worker: %r' % ({k: s1.get(k) for k in ('used', 'apart', 'ahead')},))
+        check(s2.get('used') is True and s2.get('apart') is True and s2.get('ahead') == AHEAD and s2.get('parts') == 4
+              and len(s2.get('jobs') or []) == 4,
+              'run again, its parts were not started ahead: %r' % ({k: s2.get(k) for k in ('used', 'apart', 'ahead', 'parts', 'why')},))
+        check(once.get('digest') and once.get('digest') == twice.get('digest') and once['labels'] == twice['labels'],
+              'started ahead, the run is not the same to the bit')
+        # Not split -- a page with no record of it, and too short -- the parts started ahead are let go: no worker of theirs
+        # is left.
+        short = await ev('window.__ask(%s, true)' % json.dumps(run(with_split('auto'), 9, splitTimes={})))
+        s3 = (done_of(short) or {}).get('split') or {}
+        check(s3.get('used') is False and not s3.get('ahead'), 'not split: %r' % ({k: s3.get(k) for k in ('used', 'ahead', 'why')},))
+        await ev('new Promise((r) => setTimeout(r, 300))')
+        page_workers = [e['params']['sessionId'] for e in events if e.get('method') == 'Target.attachedToTarget'
+                        and e.get('sessionId') == session and e['params']['targetInfo'].get('type') == 'worker']
+        check(page_workers, 'the page’s worker was not seen')
+        if page_workers:
+            coordinator = page_workers[-1]
+            before = len(events)
+            await cmd('Target.setAutoAttach', {'autoAttach': True, 'waitForDebuggerOnStart': False, 'flatten': True}, coordinator)
+            await ev('new Promise((r) => setTimeout(r, 300))')
+            mine = [e for e in events[before:] if e.get('sessionId') == coordinator]
+            alive = {e['params']['sessionId'] for e in mine if e.get('method') == 'Target.attachedToTarget'}
+            alive -= {e['params'].get('sessionId') for e in mine if e.get('method') == 'Target.detachedFromTarget'}
+            check(not alive, '%d worker(s) of parts started ahead were left' % len(alive))
+        # And what was not split leaves no division for the next run to start on.
+        thrice = await ev('window.__ask(%s, true)' % json.dumps(run(with_split('auto'), 10, splitTimes=timed)))
+        s4 = (done_of(thrice) or {}).get('split') or {}
+        check(s4.get('used') is True and not s4.get('ahead'), 'parts were started on a division the last run did not take: %r'
+              % ({k: s4.get(k) for k in ('used', 'ahead')},))
+        check(thrice.get('digest') == once.get('digest'), 'run a third time, the run is not the same to the bit')
+        # The model divided otherwise, run next in the same worker: the four parts started on the last division are let
+        # go, it is solved in its own three, the same to the bit as in a fresh worker, and the run after it starts those
+        # three ahead.
+        coupled_kept = await ev('window.__ask(%s, true)' % json.dumps(run(coupled, 18, splitTimes=c_timed)))
+        coupled_again = await ev('window.__ask(%s, true)' % json.dumps(run(coupled, 19, splitTimes=c_timed)))
+        c1 = (done_of(coupled_kept) or {}).get('split') or {}
+        c2 = (done_of(coupled_again) or {}).get('split') or {}
+        check(c1.get('used') is True and c1.get('apart') is True and c1.get('parts') == 3 and not c1.get('ahead'),
+              'divided otherwise, the parts started ahead were kept: %r' % ({k: c1.get(k) for k in ('used', 'apart', 'parts', 'ahead', 'why')},))
+        check(c2.get('used') is True and c2.get('ahead') == AHEAD and c2.get('parts') == 3,
+              'the run after it did not start its three parts ahead: %r' % ({k: c2.get(k) for k in ('used', 'parts', 'ahead', 'why')},))
+        check(c_ref.get('digest') and c_ref['digest'] == coupled_kept.get('digest') == coupled_again.get('digest')
+              and c_ref['labels'] == coupled_kept['labels'],
+              'divided otherwise, the run is not the same to the bit as in a fresh worker')
+        # 6. A far-field path's layers, sent after: the far-field example run again in the same worker, its parts
+        # started ahead, holds the whole model's layers, and its series are the same to the bit.
+        ff = await ev("fetch('examples/farfield.json').then((r) => r.json())")
+        # With I-129 beside its U-238 chain, as test/run.js has it, and Cl-36 too: three parts, the chain and the two
+        # tracers, these started once the whole model is built, and a path whose layers a part lays out otherwise
+        # unless it is handed the whole model's. On an output grid, which a split needs.
+        ff['nuclides'] = ff['nuclides'] + ['I-129', 'Cl-36']
+        ff['simulation'] = dict(ff['simulation'], spacing='log', split='auto')
+        ff['simulation'].pop('output_times', None)
+        ff['expressions'] = []
+        ff['compartments'][0]['entries'] = (ff['compartments'][0].get('entries') or []) + [
+            {'index': {'Radionuclides': n}, 'initial': '1e12'} for n in ('I-129', 'Cl-36')]
+        next(q for q in ff['parameters'] if q['name'] == 'Kd_matrix')['entries'].extend(
+            {'index': {'Radionuclides': n}, 'value': 0} for n in ('I-129', 'Cl-36'))
+        ff_first = await ev('window.__ask(%s)' % json.dumps(run(ff, 11)))
+        ff_key = ((done_of(ff_first) or {}).get('times') or {}).get('key')
+        ff_timed = {ff_key: dict(record, pace=[[100, 0], [10000, ff['simulation']['end_time']]])} if ff_key else {}
+        ff_once = await ev('window.__ask(%s)' % json.dumps(run(ff, 12, splitTimes=ff_timed)))
+        ff_twice = await ev('window.__ask(%s, true)' % json.dumps(run(ff, 13, splitTimes=ff_timed)))
+        f1 = (done_of(ff_once) or {}).get('split') or {}
+        f2 = (done_of(ff_twice) or {}).get('split') or {}
+        check(f1.get('used') is True and f1.get('apart') is True and f1.get('parts') == 3 and not f1.get('ahead')
+              and f2.get('used') is True and f2.get('apart') is True and f2.get('ahead') == AHEAD,
+              'the far-field example: %r' % ([{k: f.get(k) for k in ('used', 'apart', 'ahead', 'parts', 'why')} for f in (f1, f2)],))
+        check(ff_once.get('digest') and ff_once.get('digest') == ff_twice.get('digest'),
+              'the far-field example, its parts started ahead, is not the same to the bit')
 
         await ev('window.__worker?.terminate(); true')
         errors = await ev('window.__errors')

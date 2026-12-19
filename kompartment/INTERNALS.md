@@ -6004,6 +6004,75 @@ held 2.73 GB where it held 4.04, and 1.45 GB after a run where it held 2.6, the
 states and times as before. `test/run.js` holds where the worker lets go and
 gives back.
 
+**Parts started while the whole model is built.** The split run's timeline put
+1.8 s before the first part was sent: the coordinator built the whole model
+(1.47 s) to read the split off its Jacobian, and only then started the part
+workers, which built their own parts -- the chain's in another 1.4 s -- before
+they solved anything. The page keeps one worker for its runs, so that worker
+remembers how the last run it split was divided (`lastDivision`), and a run of
+the same model -- by its name, its materials and which are on, its solve
+settings, its split setting and the cores it is given (`divisionKey`) -- starts
+its parts on that division as soon as the model is read (`partsAhead` in
+`src/worker/sim-worker.js`), so that they build while the coordinator builds: on
+all its workers but one (`AHEAD_HELD_BACK`), whose place the coordinator's build
+takes, so that no more models are built at once than before; that one starts
+once the run goes on with the others, and takes the next job left (`holdBack`
+and `more()` in `solveInTurn`). Chrome starts a worker's own workers only while
+that worker waits, not during a build, which is one long synchronous call, so
+the run waits until each part says it is running (`part-started`): a fifth of a
+second or so, and never more than a second (`AHEAD_START_MS`). The parts are
+sent the model's text and their materials as before, but not the far-field
+layers, which are the whole model's: a part waits for them once built
+(`part-layers`), and they are sent as soon as the coordinator's build lays them
+out, before it plans. The parts are kept where the plan starts the same jobs,
+each with the same materials, on as many workers, sent the same text
+(`sameDivision`), and the layers the split lays out are those sent
+(`sameLayers`); the jobs not yet started then go with their layers, and the
+run's account and its log say so, and how many workers started early
+(`stats.split.ahead`). Where not, or where a whole solve comes first to compare,
+they are let go and the run goes on as it would have. Either way its states are
+those it would have had, to the bit. A division is used once, and kept only from
+a split that worked; the first run of a model in a worker, and the first after a
+Stop, which replaces the worker, start nothing early. A Stop during the build
+reaches the early parts only when the page ends this worker, which ends them: in
+Chrome, a worker ended in the middle of a long loop took its own worker with it
+1.9 s later, and an idle one at once. On the assessment in Chrome, split on six
+workers by the page's own code, in six rounds alternated, each in a fresh tab, a
+run again took 19.67 to 20.21 s where it took 20.55 to 21.49 (0.84 s less, the
+median of the pairs, which ranged from 0.56 to 1.55), a first run as long as
+before, and Chrome's own CPU the same, 150 to 155 s a run; every run's outputs,
+account, times, balance and 3,000 of its series were the same to the bit, in the
+same 37,204 steps. With every worker started early, the pairs had come to 0.58
+to 1.34 s less. Run sixteen times in one page it did not fail, and Chrome's
+memory at the start of a run held at 5.8 to 6.9 GB. A tab that loaded the page
+again and again, running the model twice each time, ran out of memory at the
+twelfth run, with this code and the code before it alike: Chrome keeps each page
+left behind, with its worker and the run it holds, for the Back button (its
+back/forward cache), so its memory at the start of a run climbed from 1.2 to 12
+GB; with that cache off, the same sixteen runs held at 4.7 to 6.5 GB. A first
+version also built the model without its Jacobian, more than half of a build, to
+send the layers sooner. It was no quicker, and it did not last: run again and
+again in a fresh tab, the fifth run took 122 s and the sixth did not finish,
+where the code before it ran eight in a row at 20.7 to 21.2 s and this one eight
+at 19.6 to 20.0. Building twice while six parts build seems to fill the room for
+machine code that the page and its workers share (*And so does the room for
+machine code*), so the coordinator builds once.
+`resources/tests/site/test-chrome-kompartment-split-apart.py` runs a model again
+in the same worker: its parts started ahead and the same series to the bit; the
+model divided otherwise -- a decay pair added, which nothing read before the
+build shows -- lets them go and is the same to the bit as in a fresh worker; the
+far-field example, three parts on two cores, has one part started before the
+layers are known, which waits for them, and two after; and a run its plan does
+not split lets them go, with no worker of theirs left, and leaves no division to
+the next. `test/run.js` holds that the layers laid out before the plan are those
+the split lays out after it, and where the worker starts, waits on, keeps and
+lets go of the parts; and it runs `solveInTurn` itself on workers of its own:
+one held back and started when asked, on the next job left, never all held back,
+none for no jobs, and none started once the split has failed or been given up.
+Of 26 deliberate faults the tests catch 25; the one missed, workers let go
+without being closed, does no harm, since `solveInTurn` closes a worker as soon
+as its job is given up.
+
 **Two things the real models taught it.** An equation may pin a material by
 name -- a coefficient read at carbon-14 for every nuclide, `k[C-14]` -- and a
 job with carbon-14 switched off does not build. The pin is safe to honour -- what it reads cannot
