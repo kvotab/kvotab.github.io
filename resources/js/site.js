@@ -204,6 +204,12 @@ const KVOT = (() => {
       desc: 'A drawing party game on phones, with or without a big screen: one of you bluffs.',
     },
     {
+      href: './premiar.html',
+      label: 'Premiär',
+      group: 'everyday',
+      desc: 'A party game of film trailers: put each film in your line by its year.',
+    },
+    {
       href: './sudoku.html',
       label: 'Sudoku',
       group: 'everyday',

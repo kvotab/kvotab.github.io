@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
+  <title>Premiär — kvot ab</title>
+  <meta name="description" content="Premiär is a party game of film trailers for 1 to 10 players. A trailer plays on the big screen; the player on turn puts the film where it belongs among the films in their line, by the year it came out. The first line of ten films wins. Play with phones, joined by QR code over the Wi-Fi with no server, or with the mouse and the keyboard. The trailers are streamed from the Internet Archive and Wikimedia Commons.">
+  <link rel="canonical" href="https://kvotab.se/premiar.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="kvot ab">
+  <meta property="og:title" content="Premiär — kvot ab">
+  <meta property="og:description" content="A party game of film trailers: watch one, then put the film where it belongs in your line of films, by its year. With phones or at the screen.">
+  <meta property="og:url" content="https://kvotab.se/premiar.html">
+  <meta property="og:image" content="https://kvotab.se/resources/images/kvot-logotype.png">
+  <meta name="twitter:card" content="summary">
+  <meta name="theme-color" content="#14171c">
+  <script>
+    // Set the theme before first paint so dark-mode visitors get no white flash.
+    (function () {
+      try {
+        var t = localStorage.getItem('kvot-theme');
+        if (!t) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        document.documentElement.setAttribute('data-theme', t);
+      } catch (e) { /* storage unavailable — site.js will apply the default */ }
+    })();
+    // A phone comes with a game's handshake after the # (#j=, or #a= for
+    // its own handed on as a link) and is a player's remote control: no
+    // site header or footer from the first paint. The language: the one
+    // chosen here before, or Swedish for a browser that asks for Swedish
+    // (a phone then takes the game's).
+    (function () {
+      if (/^#[ja]=/.test(location.hash)) document.documentElement.classList.add('pm-phone');
+      var l = '';
+      try { l = (JSON.parse(localStorage.getItem('premiar.v1') || 'null') || {}).lang || ''; } catch (e) { /* none kept */ }
+      if (l !== 'en' && l !== 'sv') l = /^sv\b/i.test(navigator.language || '') ? 'sv' : 'en';
+      document.documentElement.lang = l;
+    })();
+  </script>
+  <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
+  <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
+  <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
+  <link rel="stylesheet" href="./premiar/css/premiar.css?v=20261219">
+  <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
+  <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
+  <meta name="apple-mobile-web-app-title" content="Premiär">
+</head>
+<body class="pm-body">
+<header></header>
+<div class="content pm-content">
+<main class="pm" id="pm">
+
+  <!-- ═══ THE BIG SCREEN ═══════════════════════════════════════════════ -->
+  <section class="pm-tv" id="pm-tv" aria-labelledby="pm-title">
+    <div class="pm-bar">
+      <a class="pm-homelink" href="./index.html"><img src="./resources/images/kvot-logotype.svg" alt="kvot ab: the home page" width="26" height="26"></a>
+      <h1 class="pm-title" id="pm-title"><svg class="pm-mark" viewBox="0 0 40 30" aria-hidden="true"><rect x="2" y="3" width="36" height="24" rx="3"/><path d="M9 3v24M31 3v24M2 11h7M2 19h7M31 11h7M31 19h7"/><path class="pm-mark-play" d="M17 10.5l8 4.5-8 4.5z"/></svg><span data-t="title">Premiär</span></h1>
+      <p class="pm-status" id="pm-status" aria-live="polite"></p>
+      <div class="pm-bar-end">
+        <button type="button" class="pm-iconbtn" id="pm-letin" data-t-label="letIn" aria-label="Let a phone in" title="Let a phone in" hidden>
+          <svg viewBox="0 0 20 20" width="19" height="19" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"
+               stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="6.5" r="3.2"/><path d="M2.2 17c.4-3.3 2.8-5.2 5.8-5.2 1.3 0 2.5.4 3.5 1"/><path d="M15.2 11.6v5.6M12.4 14.4H18"/></svg>
+        </button>
+        <button type="button" class="pm-iconbtn" id="pm-endbtn" data-t-label="endGame" aria-label="End the game" title="End the game" hidden>
+          <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="currentColor"><rect x="3" y="3" width="10" height="10" rx="1.5"/></svg>
+        </button>
+        <button type="button" class="pm-iconbtn" id="pm-helpbtn" data-t-label="help" aria-label="How to play" title="How to play">
+          <svg viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"
+               stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.6"/><path d="M6.1 6.2a2 2 0 0 1 3.8.6c0 1.3-1.9 1.6-1.9 2.8"/><path d="M8 11.9v.1"/></svg>
+        </button>
+        <button type="button" class="pm-iconbtn" id="pm-setbtn" data-t-label="settings" aria-label="Settings" title="Settings">
+          <svg viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3"
+               stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.1"/><path d="M6.75 3L6.97 1.08A7 7 0 0 1 9.03 1.08L9.25 3A5.15 5.15 0 0 1 10.65 3.59L12.16 2.37A7 7 0 0 1 13.63 3.84L12.41 5.35A5.15 5.15 0 0 1 13 6.75L14.92 6.97A7 7 0 0 1 14.92 9.03L13 9.25A5.15 5.15 0 0 1 12.41 10.65L13.63 12.16A7 7 0 0 1 12.16 13.63L10.65 12.41A5.15 5.15 0 0 1 9.25 13L9.03 14.92A7 7 0 0 1 6.97 14.92L6.75 13A5.15 5.15 0 0 1 5.35 12.41L3.84 13.63A7 7 0 0 1 2.37 12.16L3.59 10.65A5.15 5.15 0 0 1 3 9.25L1.08 9.03A7 7 0 0 1 1.08 6.97L3 6.75A5.15 5.15 0 0 1 3.59 5.35L2.37 3.84A7 7 0 0 1 3.84 2.37L5.35 3.59A5.15 5.15 0 0 1 6.75 3Z"/></svg>
+        </button>
+        <button type="button" class="pm-iconbtn" id="pm-fsbtn" data-t-label="fullscreen" aria-label="Full screen" title="Full screen" hidden>
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"
+               stroke-linecap="round" stroke-linejoin="round"><path class="pm-fs-out" d="M9.6 1.8h4.6v4.6M14.2 1.8L9 7M6.4 14.2H1.8V9.6M1.8 14.2L7 9"/><path class="pm-fs-in" d="M14.2 1.8L9.4 6.6M9.2 2.6v4.2h4.2M1.8 14.2l4.8-4.8M6.8 13.4V9.2H2.6"/></svg>
+        </button>
+        <button type="button" class="theme-toggle" data-on-click="kvot:toggleTheme">🌙</button>
+        <span class="kvot-fullwin" data-parts="full"></span>
+      </div>
+    </div>
+
+    <!-- The waiting room: phones join here, players at the screen are added, the host starts. -->
+    <div class="pm-lobby" id="pm-lobby">
+      <section class="pm-card pm-join" id="pm-join" aria-labelledby="pm-join-title">
+        <h2 id="pm-join-title" data-t="joinTitle">Join with your phone</h2>
+        <div class="pm-joinsteps">
+          <div class="pm-step">
+            <p class="pm-steptext"><b>1</b> <span data-t="step1">Scan this code with your phone’s camera.</span></p>
+            <div class="pm-qr" id="pm-qr" aria-live="off"></div>
+            <p class="pm-qrnote" id="pm-qrnote"></p>
+          </div>
+          <div class="pm-step">
+            <p class="pm-steptext"><b>2</b> <span data-t="step2">Your phone then shows a code of its own: hold it up to this camera.</span></p>
+            <div class="pm-cam" id="pm-cam">
+              <div class="pm-camview" id="pm-camview" hidden>
+                <video id="pm-camvideo" muted playsinline autoplay aria-label="The camera"></video>
+                <div class="pm-camframe" aria-hidden="true"></div>
+              </div>
+              <button type="button" class="pm-btn" id="pm-camon" data-t="camOn">Turn on the camera</button>
+              <p class="pm-camnote" id="pm-camnote" role="status"></p>
+              <details class="pm-nocam" id="pm-nocam">
+                <summary data-t="noCam">No camera?</summary>
+                <p data-t="noCamText">On the phone, press “Copy as a link” under its code, get the link to this computer (a shared clipboard, a message to yourself) and paste it here, or open it in this browser. One player in is enough: they can let the others in from their phone.</p>
+                <form class="pm-pasteform" id="pm-pasteform">
+                  <input type="text" id="pm-paste" autocomplete="off" autocapitalize="none" spellcheck="false" data-t-label="pasteLabel" data-t-ph="pastePh" aria-label="A phone’s link" placeholder="Paste a phone’s link here">
+                  <button type="submit" class="pm-btn" id="pm-pastego" data-t="pasteGo">Let in</button>
+                </form>
+              </details>
+            </div>
+          </div>
+        </div>
+        <p class="pm-wifi" data-t="wifiNote">The phones must be on the same Wi-Fi as this screen. They are the players’ remote controls; the trailers play here.</p>
+      </section>
+      <section class="pm-card pm-people" aria-labelledby="pm-people-title">
+        <h2 id="pm-people-title"><span data-t="players">Players</span> <span class="pm-count" id="pm-count"></span></h2>
+        <ul class="pm-plist" id="pm-plist"></ul>
+        <p class="pm-empty" id="pm-empty" data-t="noPlayers">No one yet: scan the code, or add a player who plays at this screen.</p>
+        <form class="pm-addform" id="pm-addform">
+          <input type="text" id="pm-addname" maxlength="16" autocomplete="off" autocapitalize="words" enterkeyhint="done" data-t-label="addLabel" data-t-ph="addPh" aria-label="Name of a player at this screen" placeholder="A player at this screen">
+          <button type="submit" class="pm-btn" id="pm-addgo" data-t="addGo">Add</button>
+        </form>
+        <div class="pm-setline">
+          <span class="pm-setsum" id="pm-setsum"></span>
+          <button type="button" class="pm-linkbtn" id="pm-setbtn2" data-t="change">Change</button>
+        </div>
+        <button type="button" class="pm-btn pm-go" id="pm-start" data-t="start">Start</button>
+        <p class="pm-note" id="pm-note" role="status"></p>
+        <p class="pm-credit" data-t="credit">The trailers are streamed from the Internet Archive and Wikimedia Commons; the films and their years are Wikidata’s.</p>
+      </section>
+    </div>
+
+    <!-- The game: the trailer, the players beside it, the line of the player on turn below. -->
+    <div class="pm-game" id="pm-game" hidden>
+      <div class="pm-stagebox" id="pm-stagebox">
+        <div class="pm-stage" id="pm-stage">
+          <video class="pm-video" id="pm-video" playsinline preload="auto" data-t-label="trailer" aria-label="The trailer"></video>
+          <div class="pm-curtain" id="pm-curtain">
+            <p class="pm-curtain-text" id="pm-curtain-text"></p>
+            <button type="button" class="pm-btn pm-go pm-curtain-btn" id="pm-curtain-btn" hidden></button>
+            <button type="button" class="pm-btn pm-curtain-btn" id="pm-curtain-other" data-t="otherTrailer" hidden>Another trailer</button>
+          </div>
+          <div class="pm-answer" id="pm-answer" hidden>
+            <span class="pm-answer-year" id="pm-answer-year"></span>
+            <span class="pm-answer-names"><span class="pm-answer-title" id="pm-answer-title"></span><span class="pm-answer-sv" id="pm-answer-sv"></span></span>
+          </div>
+          <div class="pm-ctl" id="pm-ctl">
+            <button type="button" class="pm-ctlbtn" id="pm-playbtn" data-t-label="playPause" aria-label="Play or pause" title="Play or pause">
+              <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="currentColor"><path class="pm-ic-play" d="M4 2.5l9.5 5.5L4 13.5z"/><path class="pm-ic-pause" d="M3.5 2.5h3v11h-3zM9.5 2.5h3v11h-3z"/></svg>
+            </button>
+            <button type="button" class="pm-ctlbtn" id="pm-againbtn" data-t-label="fromStart" aria-label="From the start" title="From the start">
+              <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8a5 5 0 1 0 1.6-3.7"/><path d="M2.6 2.2v3.2h3.2"/></svg>
+            </button>
+            <div class="pm-bar-time" id="pm-time" role="progressbar" aria-valuemin="0" aria-valuemax="100" data-t-label="progress" aria-label="How far the trailer has played"><span class="pm-bar-fill" id="pm-time-fill"></span></div>
+            <button type="button" class="pm-ctlbtn" id="pm-mutebtn" data-t-label="mute" aria-label="Sound on or off" title="Sound on or off" aria-pressed="false">
+              <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6h2.5L8 3v10L4.5 10H2z" fill="currentColor"/><path class="pm-ic-on" d="M10.5 5.5a3.5 3.5 0 0 1 0 5M12.4 3.6a6.2 6.2 0 0 1 0 8.8"/><path class="pm-ic-off" d="M10.5 6l4 4M14.5 6l-4 4"/></svg>
+            </button>
+            <button type="button" class="pm-ctlbtn pm-ctl-text" id="pm-skipbtn" data-t="otherTrailer">Another trailer</button>
+          </div>
+        </div>
+      </div>
+      <aside class="pm-side" aria-labelledby="pm-score-title">
+        <h2 class="pm-sr" id="pm-score-title" data-t="scores">The players</h2>
+        <ol class="pm-score" id="pm-score"></ol>
+      </aside>
+      <section class="pm-turn" id="pm-turn" aria-labelledby="pm-turn-head">
+        <div class="pm-turn-top">
+          <h2 class="pm-turn-head" id="pm-turn-head"></h2>
+          <p class="pm-turn-lead" id="pm-turn-lead" aria-live="polite"></p>
+        </div>
+        <div class="pm-line" id="pm-line"></div>
+        <div class="pm-acts" id="pm-acts">
+          <button type="button" class="pm-linkbtn" id="pm-takeover" data-t="takeOver" hidden>Place it here instead</button>
+          <label class="pm-yearbox" id="pm-yearbox" hidden><span data-t="yearGuess">The year, for a ticket</span>
+            <input type="text" id="pm-year" inputmode="numeric" maxlength="4" autocomplete="off" data-t-ph="yearPh" placeholder="optional"></label>
+          <button type="button" class="pm-btn" id="pm-swap" hidden></button>
+          <button type="button" class="pm-btn pm-go" id="pm-lock" data-t="lock" hidden>Place it</button>
+          <span class="pm-doubtbox" id="pm-doubtbox" hidden>
+            <span class="pm-clock" id="pm-clock" role="timer"><span class="pm-clock-fill" id="pm-clock-fill"></span></span>
+            <span class="pm-doubt-locals" id="pm-doubt-locals"></span>
+            <button type="button" class="pm-btn pm-go" id="pm-reveal" data-t="revealNow">Show the answer</button>
+          </span>
+          <button type="button" class="pm-btn pm-go" id="pm-next" data-t="next" hidden>Next film</button>
+        </div>
+      </section>
+    </div>
+
+    <!-- The end: who won, and every line. -->
+    <div class="pm-over" id="pm-over" hidden>
+      <section class="pm-card pm-overcard" aria-labelledby="pm-over-head">
+        <h2 class="pm-over-head" id="pm-over-head"></h2>
+        <p class="pm-over-lead" id="pm-over-lead"></p>
+        <ol class="pm-over-list" id="pm-over-list"></ol>
+        <div class="pm-over-btns">
+          <button type="button" class="pm-btn pm-go" id="pm-again" data-t="playAgain">Play again</button>
+          <button type="button" class="pm-btn" id="pm-tolobby" data-t="newPlayers">Change players</button>
+        </div>
+      </section>
+    </div>
+
+    <!-- A phone coming in during the game: the same two steps, small. -->
+    <section class="pm-card pm-rejoin" id="pm-rejoin" aria-labelledby="pm-rejoin-title" hidden>
+      <div class="pm-rejoin-head">
+        <h2 id="pm-rejoin-title" data-t="rejoinTitle">Back in the game</h2>
+        <button type="button" class="pm-iconbtn" id="pm-rejoin-close" data-t-label="close" aria-label="Close" title="Close">✕</button>
+      </div>
+      <p data-t="rejoinText">Scan the code, then hold the phone up to the camera. You keep your place and your films.</p>
+      <div class="pm-rejoin-row">
+        <div class="pm-qr pm-qr-small" id="pm-qr2"></div>
+        <div class="pm-cam-slot" id="pm-cam-slot2"></div>
+      </div>
+    </section>
+    <p class="pm-sr" id="pm-say" aria-live="polite"></p>
+  </section>
+
+  <!-- ═══ A PHONE ══════════════════════════════════════════════════════ -->
+  <section class="pm-ph" id="pm-ph" hidden>
+    <div class="pm-ph-top" id="pm-ph-top" hidden>
+      <span class="pm-ph-me"><span class="pm-dot" id="pm-ph-dot"></span><span class="pm-ph-name" id="pm-ph-name"></span></span>
+      <span class="pm-ph-info" id="pm-ph-info"></span>
+      <button type="button" class="pm-ph-icon" id="pm-ph-doorbtn" data-t-label="doorOpen" aria-label="Let a player in" title="Let a player in">
+        <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"
+             stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="6.5" r="3.2"/><path d="M2.2 17c.4-3.3 2.8-5.2 5.8-5.2 1.3 0 2.5.4 3.5 1"/><path d="M15.2 11.6v5.6M12.4 14.4H18"/></svg>
+      </button>
+    </div>
+    <div class="pm-ph-body" id="pm-ph-body">
+
+      <div class="pm-ph-screen" data-screen="connect" hidden>
+        <h1 class="pm-ph-title"><svg class="pm-mark" viewBox="0 0 40 30" aria-hidden="true"><rect x="2" y="3" width="36" height="24" rx="3"/><path d="M9 3v24M31 3v24M2 11h7M2 19h7M31 11h7M31 19h7"/><path class="pm-mark-play" d="M17 10.5l8 4.5-8 4.5z"/></svg><span data-t="title">Premiär</span></h1>
+        <p class="pm-ph-lead" id="pm-ph-connlead" data-t="showCode">Hold this code up to the camera of the big screen.</p>
+        <div class="pm-ph-qr" id="pm-ph-qr" role="img"></div>
+        <p class="pm-ph-note" id="pm-ph-connote" role="status"></p>
+        <div class="pm-ph-linkrow" id="pm-ph-linkrow" hidden>
+          <span class="pm-ph-sub" data-t="noCamPhone">No camera on the big screen?</span>
+          <button type="button" class="pm-btn" id="pm-ph-copy" data-t="copyLink">Copy as a link</button>
+          <button type="button" class="pm-btn" id="pm-ph-send" data-t="sendLink">Send…</button>
+          <input type="text" class="pm-ph-linktext" id="pm-ph-linktext" readonly data-t-label="pasteLabel" aria-label="A phone’s link" hidden>
+        </div>
+      </div>
+
+      <div class="pm-ph-screen" data-screen="profile" hidden>
+        <h2 class="pm-ph-h" data-t="aboutYou">Who are you?</h2>
+        <form class="pm-ph-form" id="pm-ph-nameform">
+          <label class="pm-ph-field"><span data-t="yourName">Your name</span>
+            <input type="text" id="pm-ph-nameinput" maxlength="16" autocomplete="nickname" autocapitalize="words" enterkeyhint="done"></label>
+          <button type="submit" class="pm-btn pm-go" id="pm-ph-ready" data-t="ready">I’m in</button>
+        </form>
+      </div>
+
+      <div class="pm-ph-screen" data-screen="wait" hidden>
+        <h2 class="pm-ph-h" data-t="waitTitle">You are in</h2>
+        <p class="pm-ph-lead" id="pm-ph-waittext"></p>
+        <ul class="pm-ph-plist" id="pm-ph-plist"></ul>
+        <button type="button" class="pm-btn pm-go" id="pm-ph-start" data-t="startGame" hidden>Start the game</button>
+        <button type="button" class="pm-btn" id="pm-ph-door" data-t="doorOpen">Let a player in</button>
+        <div class="pm-ph-links">
+          <button type="button" class="pm-linkbtn" id="pm-ph-edit" data-t="editMe">Change your name</button>
+          <button type="button" class="pm-linkbtn" id="pm-ph-help" data-t="help">How to play</button>
+        </div>
+      </div>
+
+      <div class="pm-ph-screen pm-ph-play" data-screen="play" hidden>
+        <div class="pm-ph-playtop">
+          <h2 class="pm-ph-h" id="pm-ph-playh"></h2>
+          <p class="pm-ph-lead" id="pm-ph-playlead" aria-live="polite"></p>
+          <p class="pm-ph-answer" id="pm-ph-answer" hidden><span class="pm-ph-answer-year" id="pm-ph-answer-year"></span><span class="pm-ph-answer-title" id="pm-ph-answer-title"></span></p>
+        </div>
+        <div class="pm-ph-linebox" id="pm-ph-linebox">
+          <h3 class="pm-ph-lineh" id="pm-ph-lineh"></h3>
+          <div class="pm-ph-line" id="pm-ph-line"></div>
+          <h3 class="pm-ph-lineh" id="pm-ph-mineh" hidden></h3>
+          <div class="pm-ph-mine" id="pm-ph-mine" hidden></div>
+        </div>
+        <div class="pm-ph-acts" id="pm-ph-acts">
+          <span class="pm-clock" id="pm-ph-clock" role="timer" hidden><span class="pm-clock-fill" id="pm-ph-clock-fill"></span></span>
+          <label class="pm-ph-yearbox" id="pm-ph-yearbox" hidden><span data-t="yearGuess">The year, for a ticket</span>
+            <input type="text" id="pm-ph-year" inputmode="numeric" maxlength="4" autocomplete="off" enterkeyhint="done" data-t-ph="yearPh" placeholder="optional"></label>
+          <div class="pm-ph-btnrow">
+            <button type="button" class="pm-btn" id="pm-ph-swap" hidden></button>
+            <button type="button" class="pm-btn pm-go" id="pm-ph-lock" data-t="lock" hidden>Place it</button>
+            <button type="button" class="pm-btn" id="pm-ph-pass" data-t="pass" hidden>No, it fits</button>
+            <button type="button" class="pm-btn pm-go" id="pm-ph-doubt" hidden></button>
+            <button type="button" class="pm-btn pm-go" id="pm-ph-next" data-t="next" hidden>Next film</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="pm-ph-screen" data-screen="over" hidden>
+        <h2 class="pm-ph-h" id="pm-ph-overh"></h2>
+        <p class="pm-ph-big" id="pm-ph-overbig"></p>
+        <ol class="pm-ph-standings" id="pm-ph-standings"></ol>
+        <button type="button" class="pm-btn pm-go" id="pm-ph-again" data-t="playAgain" hidden>Play again</button>
+      </div>
+
+      <div class="pm-ph-screen" data-screen="lost" hidden>
+        <h2 class="pm-ph-h" data-t="lostTitle">Lost contact</h2>
+        <p class="pm-ph-lead" data-t="lostText">This phone lost contact with the game. To come back, scan the code on the big screen again (the button with a person and a plus sign shows it), or one on the phone of a player who is in: you keep your place and your films.</p>
+      </div>
+
+      <div class="pm-ph-screen" data-screen="refused" hidden>
+        <h2 class="pm-ph-h" id="pm-ph-refh"></h2>
+        <p class="pm-ph-lead" id="pm-ph-reftext"></p>
+      </div>
+
+      <div class="pm-ph-screen" data-screen="bad" hidden>
+        <h2 class="pm-ph-h" data-t="badTitle">This link does not work</h2>
+        <p class="pm-ph-lead" data-t="badText">Scan the game’s code again.</p>
+      </div>
+
+      <div class="pm-ph-screen" data-screen="pass" hidden>
+        <h1 class="pm-ph-title"><svg class="pm-mark" viewBox="0 0 40 30" aria-hidden="true"><rect x="2" y="3" width="36" height="24" rx="3"/><path d="M9 3v24M31 3v24M2 11h7M2 19h7M31 11h7M31 19h7"/><path class="pm-mark-play" d="M17 10.5l8 4.5-8 4.5z"/></svg><span data-t="title">Premiär</span></h1>
+        <h2 class="pm-ph-h" data-t="passTitle">A phone’s link</h2>
+        <p class="pm-ph-lead" id="pm-ph-passnote" role="status"></p>
+        <input type="text" class="pm-ph-linktext" id="pm-ph-passlink" readonly data-t-label="pasteLabel" aria-label="A phone’s link" hidden>
+        <button type="button" class="pm-btn" id="pm-ph-passcopy" data-t="copyLink" hidden>Copy as a link</button>
+      </div>
+    </div>
+  </section>
+</main>
+</div>
+
+<dialog class="pm-dialog" id="pm-help" aria-labelledby="pm-help-title">
+  <div class="pm-dialog-head">
+    <h2 id="pm-help-title" data-t="help">How to play</h2>
+    <button type="button" class="pm-iconbtn" data-close data-t-label="close" aria-label="Close" title="Close">✕</button>
+  </div>
+  <div class="pm-dialog-body" id="pm-help-body"></div>
+</dialog>
+
+<dialog class="pm-dialog pm-sheet" id="pm-door" aria-labelledby="pm-door-title">
+  <div class="pm-dialog-head">
+    <h2 id="pm-door-title" data-t="doorOpen">Let a player in</h2>
+    <button type="button" class="pm-iconbtn" data-close data-t-label="close" aria-label="Close" title="Close">✕</button>
+  </div>
+  <div class="pm-dialog-body pm-door-body">
+    <div class="pm-door-step">
+      <p class="pm-steptext"><b>1</b> <span data-t="doorStep1">The new player scans this code with their phone’s camera.</span></p>
+      <div class="pm-door-qr" id="pm-door-qr"></div>
+    </div>
+    <div class="pm-door-step">
+      <p class="pm-steptext"><b>2</b> <span data-t="doorStep2">Their phone then shows a code of its own: point this phone’s camera at it.</span></p>
+      <div class="pm-camview pm-door-cam" id="pm-door-camview" hidden>
+        <video id="pm-door-video" muted playsinline autoplay aria-label="The camera"></video>
+        <div class="pm-camframe" aria-hidden="true"></div>
+      </div>
+      <button type="button" class="pm-btn" id="pm-door-camon" data-t="camOn" hidden>Turn on the camera</button>
+      <p class="pm-camnote" id="pm-door-note" role="status"></p>
+    </div>
+  </div>
+</dialog>
+
+<dialog class="pm-dialog" id="pm-settings" aria-labelledby="pm-settings-title">
+  <div class="pm-dialog-head">
+    <h2 id="pm-settings-title" data-t="settings">Settings</h2>
+    <button type="button" class="pm-iconbtn" data-close data-t-label="close" aria-label="Close" title="Close">✕</button>
+  </div>
+  <div class="pm-dialog-body">
+    <p class="pm-set-note" id="pm-set-note" data-t="setLocked" hidden>The game’s own settings can be changed in the waiting room, before a game starts.</p>
+    <fieldset class="pm-seg" id="pm-set-goal"><legend data-t="setGoal">Films in a line to win</legend></fieldset>
+    <fieldset class="pm-seg" id="pm-set-tickets"><legend data-t="setTickets">Tickets each at the start</legend></fieldset>
+    <fieldset class="pm-seg" id="pm-set-doubt"><legend data-t="setDoubt">Time to doubt</legend></fieldset>
+    <fieldset class="pm-seg" id="pm-set-pool"><legend data-t="setPool">The films</legend></fieldset>
+    <fieldset class="pm-seg" id="pm-set-from"><legend data-t="setFrom">From the years</legend></fieldset>
+    <fieldset class="pm-seg" id="pm-set-horror"><legend data-t="setHorror">Horror films</legend></fieldset>
+    <fieldset class="pm-seg" id="pm-set-clip"><legend data-t="setClip">How much of a trailer is shown first</legend></fieldset>
+    <p class="pm-set-count" id="pm-set-count"></p>
+    <fieldset class="pm-seg" id="pm-set-lang"><legend data-t="language">Language</legend></fieldset>
+    <div class="pm-dialog-foot">
+      <button type="button" class="pm-btn pm-go" data-close data-t="done">Done</button>
+    </div>
+  </div>
+</dialog>
+
+<div id="kvotmap"></div>
+
+<footer></footer>
+<noscript><p class="pm-noscript">Premiär needs JavaScript.</p></noscript>
+<script src="./resources/js/kvot-errors.js?v=20260921"></script>
+<script src="./resources/js/kvot-safe.js?v=20260911"></script>
+<script src="./resources/js/kvot-actions.js?v=20260902"></script>
+<script src="./resources/js/kvot-icons.js?v=20260902"></script>
+<script src="./resources/js/site.js?v=20261219"></script>
+<script src="./cyklar/js/cyklar-qr.js?v=20261208"></script>
+<script src="./cyklar/js/cyklar-net.js?v=20261216b"></script>
+<script src="./premiar/js/premiar-deck.js?v=20261219"></script>
+<script src="./premiar/js/premiar-game.js?v=20261219"></script>
+<script src="./premiar/js/premiar.js?v=20261219"></script>
+<script>
+  KVOT.renderHeader('Premiär');
+  KVOT.renderNav('premiar.html');
+  KVOT.renderFooter();
+  KVOT.initMap('kvotmap');
+  PM.init();
+</script>
+</body>
+</html>

@@ -14,7 +14,7 @@ others. Each item keeps its own licence.
 | [SheetJS Community Edition](https://sheetjs.com/) (`xlsx`) 0.20.3 | Apache-2.0 | `vendors/js/LICENSE-xlsx.txt`; header in `vendors/js/xlsx-0.20.3.full.min.js` |
 | [smol-toml](https://github.com/squirrelchat/smol-toml) 1.9.0 | BSD-3-Clause | `vendors/js/smol-toml-1.9.0/LICENSE`; headers in its files |
 | [FileSaver.js](https://github.com/eligrey/FileSaver.js) | MIT | `vendors/js/FileSaver.min.js` |
-| [jsQR](https://github.com/cozmo/jsQR) 1.4.0, its `dist/jsQR.js` unmodified, for reading the phones' codes in `cyklar.html` where the browser has no `BarcodeDetector` | Apache-2.0 | `vendors/js/LICENSE-jsQR.txt` |
+| [jsQR](https://github.com/cozmo/jsQR) 1.4.0, its `dist/jsQR.js` unmodified, for reading the phones' codes in `cyklar.html` and `premiar.html` where the browser has no `BarcodeDetector` | Apache-2.0 | `vendors/js/LICENSE-jsQR.txt` |
 | [OrdinaryDiffEq.jl](https://github.com/SciML/OrdinaryDiffEq.jl) (ported to JavaScript, and from there to Python; and the coefficients of Verner's pairs in `pylab/py/plab/vernertab.py`) | MIT | `resources/js/ode/julia/LICENSE`, `kompartment/src/ode/julia/LICENSE`, `kompartment/python/kompartment/engine/solvers/julia/LICENSE`; header of `pylab/py/plab/vernertab.py` |
 | [Krylov.jl](https://github.com/JuliaSmoothOptimizers/Krylov.jl) (its GMRES, ported to JavaScript and Python) | MPL-2.0 | headers in `resources/js/ode/julia/core/krylov.js` (and its copies in `kompartment/src/ode/julia/core/` and `resources/js/ode-julia.js`), `kompartment/python/kompartment/engine/solvers/julia/krylov.py` |
 | [GlobalSensitivity.jl](https://github.com/SciML/GlobalSensitivity.jl) (ported to JavaScript, and from there to Python), with the parts of [KernelDensity.jl](https://github.com/JuliaStats/KernelDensity.jl), [Interpolations.jl](https://github.com/JuliaMath/Interpolations.jl) and [ComplexityMeasures.jl](https://github.com/JuliaDynamics/ComplexityMeasures.jl) its methods use; `smui/py/smui/sensitivity.py` ports measures from the JavaScript | MIT | `kompartment/src/domain/gsa.LICENSE`, `kompartment/python/kompartment/stats/gsa.LICENSE`, `smui/LICENSE` |
@@ -184,6 +184,12 @@ the visitor's browser from their publishers and are not redistributed here.
 - **Map tiles** are © OpenStreetMap contributors (ODbL) via Jawg Maps;
   **transit data** are from Trafiklab (CC BY) and Trafikverket. Both are
   credited on the pages that use them.
+- **The film list of `premiar.html`** (`premiar/js/premiar-deck.js`: titles,
+  years, and where each film's trailer is) is made by
+  `premiar/scripts/build-deck.py` from Wikidata (https://www.wikidata.org/,
+  CC0), the Internet Archive's catalogue of its film-trailer collection and
+  Wikimedia Commons' list of its files. No trailer is included: the page plays
+  them from the Internet Archive and Wikimedia Commons as the players watch.
 - **Sweden's territory and local SWEREF 99 zones**
   (`proj/js/sweref99-zones.js`, which `proj.html` draws and tests points
   against) are made by `proj/scripts/gen-sweref99-zones.py` from Lantmäteriet's

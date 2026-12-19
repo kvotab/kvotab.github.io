@@ -68,6 +68,7 @@ that fetch its tool without the rest of the repository.
 | [`piano/`](piano/) | [`piano.html`](piano.html) | Pianoskolan: piano lessons |
 | [`tangent/`](tangent/) | [`tangent.html`](tangent.html) | Tangent: a one-button party game |
 | [`cyklar/`](cyklar/) | [`cyklar.html`](cyklar.html) | Ute och cyklar: a drawing party game |
+| [`premiar/`](premiar/) | [`premiar.html`](premiar.html) | Premiär: a film-trailer party game |
 | [`sudoku/`](sudoku/) | [`sudoku.html`](sudoku.html) | Sudoku |
 | [`svensk_text/`](svensk_text/) | [`svensk_text.html`](svensk_text.html) | Svensk text: English subtitles into Swedish |
 | [`vectorize/`](vectorize/) | [`vectorize.html`](vectorize.html) | Vectorize: images into SVG |

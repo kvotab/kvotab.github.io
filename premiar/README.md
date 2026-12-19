@@ -1,0 +1,100 @@
+# Premiär
+
+A party game of film trailers for 1 to 10 players. A trailer plays on the big
+screen, and the player on turn puts the film where it belongs in their line of
+films, by the year it came out. The first to a full line wins. The players use
+their phones as remote controls, or the mouse and keyboard at the big screen.
+The phones join by QR code and talk to the big screen directly over the
+Wi-Fi, with no server.
+
+**Page:** [`premiar.html`](../premiar.html)
+
+## How it is played
+
+Everyone starts with one film. On your turn a trailer plays (its first part,
+never its last seconds, where the date often is), and you point at a place in
+your line: before, between or after the films there. Then the title and the
+year are shown. Right, and the film joins your line; wrong, and it is gone.
+The game ends when a line is full (ten films, unless changed) and the round
+has been played to its end; the longest line wins.
+
+Tickets (two each at the start, five at most): on your turn one buys another
+trailer; a film's year named exactly wins one; and when someone else has
+placed a film, one lets you doubt it, by pointing at the place where you think
+it belongs. If they were wrong and you right, the film goes into your line.
+
+## Where the films and trailers come from
+
+Nothing of a trailer is in this repository, and the page keeps nothing of
+one: `js/premiar-deck.js` says where each trailer is, and the browser plays
+it from there as the players watch.
+
+- **The films, their years and titles** are from [Wikidata](https://www.wikidata.org/)
+  (CC0): films with an article in at least 20 language editions of Wikipedia.
+  A film's year is that of its first showing.
+- **The trailers** are played from the Internet Archive's collection of film
+  trailers (`archive.org/details/movie_trailers`), and, for some 130 mostly
+  older films, from [Wikimedia Commons](https://commons.wikimedia.org/),
+  whose trailer files are free.
+
+`scripts/build-deck.py` makes the deck: it asks Wikidata for the films, the
+Archive for its trailer items and Commons for its files, puts a film and a
+trailer together when their titles are the same and the trailer's year is one
+of the film's, and writes the list. `python3 premiar/scripts/build-deck.py
+--cache <folder> --fetch` makes it anew (an hour or so the first time: the
+Archive is asked about some 7,000 items, eight at a time; what is fetched is
+kept in the folder for the next time).
+
+A trailer that does not play (taken down, or a kind of file the browser does
+not know) is passed over at no cost to anyone.
+
+## Running it
+
+`premiar.html` stays at the top of the repository. It loads its own files from
+this folder, the connection and QR code scripts from `../cyklar/js/` (the
+drawing game they were written for), and the site's shared files from
+`resources/` and `vendors/`. To run it from a copy of the repository, serve
+the repository's top folder:
+
+```sh
+python3 resources/tests/serve.py 8000
+```
+
+and open <http://127.0.0.1:8000/premiar.html>. Players at the screen can play
+at once. Phones need the page on an address they can reach: the code on the
+screen leads to the site's address when the page is opened from this computer
+only.
+
+## What is in this folder
+
+| Path | What it is |
+|---|---|
+| `js/premiar-game.js` | the rules: the waiting room, the lines, a turn, the tickets, the doubts, the end, and what each phone is told |
+| `js/premiar-deck.js` | the films: year, title, Swedish title, where the trailer is. Made by `scripts/build-deck.py` |
+| `js/premiar.js` | the page, in each of its roles: the big screen (the trailer and the game) or a phone |
+| `css/premiar.css` | the page's two looks, the big screen's and a phone's |
+| `scripts/build-deck.py` | makes `js/premiar-deck.js` |
+| `tests/` | the tests |
+
+Where a browser cannot read QR codes itself, the page reads them with jsQR,
+served from `../vendors/js/`.
+
+## Tests
+
+```sh
+node premiar/tests/test-game.js     # the rules and the deck, under a second
+python3 premiar/tests/test-ui.py    # needs a server and a headless Chrome
+```
+
+`test-webkit.py` plays a phone and the big screen in Safari's engine as well.
+[tests/README.md](tests/README.md) says what each test checks, and how to
+start the server and the headless Chrome that the browser tests drive.
+
+## Licence
+
+Kvot AB's code in this folder is under the MIT licence: see [LICENSE](LICENSE).
+The game, its rules and its texts are written for this page. The films' data
+is Wikidata's (CC0). The trailers belong to whoever holds the rights in them;
+the page plays them from where they are published and holds no copy.
+Everything the site uses from others is listed in
+[THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md).
