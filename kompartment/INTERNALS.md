@@ -5976,6 +5976,46 @@ through the split, and the tab's peak went from 2.9 to 3.7 GB in a run of each,
 so it was left. `test/run.js` checks every state against its own part's, to the
 bit, and the run's account against the parts' order.
 
+**The outputs listed while the parts solve.** Profiled again in Chrome on the
+assessment, a split run spent 1.15 s after its last part was back (medians of
+six runs): the merge 0.46 s, listing the run's outputs 0.39
+(`results.outputs()`, 689,229 of them), packing them for the page 0.16
+(`packPayload`), and 0.14 for the rest of the payload, its post and the page's
+unpacking. Neither the list nor its packing reads the run's states -- a
+constant's value is the system's (`constantOf`) -- and the worker splitting the
+run only waits on its parts meanwhile, so it now lists and packs them while the
+parts solve (`listMeanwhile` in `src/worker/sim-worker.js`): `outputsOf` a block
+at a time (`outputBlocks` in `src/sim/runner.js`), each output as the payload
+lists it (`payloadOutput`), and packed as `packOutputs` packs it (`outputPacker`
+in `src/sim/byblock.js`), giving way every 10 ms (`LIST_SLICE_MS`) so that a
+part back meanwhile is sent its next job without waiting, and no longer once the
+last part is back. The run takes both ready (`donePayload`'s `byBlock`), and so
+does a realisation replayed in its parts; a list that cannot be packed goes
+whole, and a list that fails, or a split that fails, leaves the run to list them
+after, as before. The assessment's list and its packing, and every bundled
+example's, are the same byte for byte made so as made after. Alternated with the
+code before over six rounds in Chrome, each side in a tab of its own, other
+programs on about one core, a first run took 20.18 to 20.52 s where it took
+20.56 to 21.15 (0.45 s less, the median of the pairs, which ranged from 0.04 to
+0.91), and a run again 19.08 to 19.65 where it took 19.75 to 19.98 (0.49 s less;
+0.10 to 0.75), every run the same to the bit. Measured thread by thread, the
+worker's heap held 0.78 GB at most in a run again, where it held 0.72, the new
+list beside the run before's, and nothing else changed. Filing each part into
+the run as it came back was tried again, now with each part's states given back
+as soon as it was filed (see *The parts filed a row at a time*): it took about
+0.4 s more off a run, but made the run's rows at the first part back, while the
+part workers held the most, and the tab's peak rose by 0.4 to 0.5 GB on the
+assessment: 3.83 to 3.85 GB on a first run where it was 3.31 to 3.38, and 5.20
+to 5.50 on a run again where it was 4.75 to 5.13. So the merge is still made
+once the last part is back. `test/run.js` runs the worker's own `listMeanwhile`
+on the examples -- the lists the run would make after, to the byte, giving way
+between blocks until the last part is back and not after, nothing where it is
+given up, a list that cannot be packed going whole and one that fails left to
+the run -- and holds that a run and a replay take the list ready, and give it up
+where their split fails. Of 12 deliberate faults the tests catch 11; the one
+missed takes a derived value's unit from the last output of the name it reads
+rather than the first, which are the same output: no two outputs share a label.
+
 **The run before given back at the merge.** The page keeps one worker for its
 runs, and a run of the assessment's model again held the run before (`last`, 1.4
 GB with its outputs) through the new run's parts (1.1 GB) and the rows its merge

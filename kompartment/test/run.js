@@ -40402,9 +40402,9 @@ test('a finished run is told to the page one way, whichever thread solved it', a
 	const { readFileSync } = await import('node:fs');
 	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
-	assert(/import \{ run, Results, donePayload \} from '\.\.\/sim\/runner\.js';/.test(worker) && !/function donePayload\(/.test(worker)
+	assert(/import \{ run, Results, donePayload, payloadOutput, outputBlocks \} from '\.\.\/sim\/runner\.js';/.test(worker) && !/function donePayload\(/.test(worker)
 		&& !/massBalance: results\.massBalance\(\)/.test(worker), 'the worker builds a payload of its own');
-	assert(/const payload = \{\n\t\t\t\.\.\.donePayload\(results, outputs\),/.test(worker), 'a solved run is told another way');
+	assert(/const payload = \{\n\t\t\t\.\.\.donePayload\(results, outputs, listed\?\.byBlock \?\? null\),/.test(worker), 'a solved run is told another way');
 	assert(/acceptResults\(\{ \.\.\.donePayload\(results, outputs\), local: \{ results, outputs \} \}\);/.test(app)
 		&& !/constant: results\.constantOf\(o\)/.test(app), 'a run on the page’s own thread is told another way');
 });
@@ -40571,7 +40571,7 @@ test('the mass-balance audit closes on what the equations moved, and opens on a 
 	const { readFileSync } = await import('node:fs');
 	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
 	assert(/massBalance: results\.massBalance\(\),/.test(readFileSync(new URL('../src/sim/runner.js', import.meta.url), 'utf8'))
-		&& (worker.match(/donePayload\(results, outputs\)/g) ?? []).length === 9, 'a payload leaves the audit out');
+		&& (worker.match(/donePayload\(results, outputs(\)|, listed\?\.byBlock \?\? null\))/g) ?? []).length === 9, 'a payload leaves the audit out');
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
 	assert(/boolField\('mass_balance', \{/.test(app), 'no switch under SIMULATION');
 	assert(/parts\.push\(\['mass balance', p\.massBalance\.closed/.test(app) && /className: 'stat-balance'|classList\.add\('stat-balance'\)/.test(app));
@@ -47415,6 +47415,77 @@ test('a split’s parts are filed into one run a row at a time: every state its 
 	}
 });
 
+test('a run’s outputs are listed and packed while its parts solve, giving way between blocks, as the run would list and pack them after', async () => {
+	const { readFileSync } = await import('node:fs');
+	const runner = await import('../src/sim/runner.js');
+	const byblock = await import('../src/sim/byblock.js');
+	const load = (file) => JSON.parse(readFileSync(new URL(`../examples/${file}`, import.meta.url), 'utf8'));
+	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
+	assert(/const LIST_SLICE_MS = 10;/.test(worker), 'the slice is not ten milliseconds');
+	// Taken by a run and by a replayed realisation alike, where their parts listed them; listed after where not.
+	assert((worker.match(/const outputs = listed\?\.outputs \?\? results\.outputs\(\);/g) ?? []).length === 2
+		&& (worker.match(/listing = listMeanwhile\((whole|project), system\);/g) ?? []).length === 2,
+	'a run’s outputs are listed after its parts, not while they solve');
+	// And given up where the split fails, a run's and a replay's: the whole model is solved next.
+	for (const at of ['async function runSplit(', 'async function runReplaySplit(']) {
+		const body = worker.slice(worker.indexOf(at), worker.indexOf('\n}\n', worker.indexOf(at)));
+		assert(/\} catch \(e\) \{\n(\t+\/\/[^\n]*\n)*(\t+ahead\?\.abandon\(\);\n)?\t+listing\??\.stop\(\);\n\t+throw e;/.test(body),
+			`${at} leaves its list going when its split fails`);
+	}
+	// The worker's own `listMeanwhile`, its giving way counted.
+	const at = worker.indexOf('function listMeanwhile(');
+	const source = worker.slice(at, worker.indexOf('\n}\n', at) + 2);
+	const make = (slice, blocks = runner.outputBlocks) => {
+		let gave = 0;
+		const counted = (fn, ms) => { gave += 1; return setTimeout(fn, ms); };
+		// eslint-disable-next-line no-new-func
+		const listMeanwhile = new Function('Results', 'outputPacker', 'payloadOutput', 'outputBlocks', 'LIST_SLICE_MS', 'setTimeout',
+			`${source}\nreturn listMeanwhile;`)(runner.Results, byblock.outputPacker, runner.payloadOutput, blocks, slice, counted);
+		return { listMeanwhile, gave: () => gave };
+	};
+	const settled = () => new Promise((resolve) => { setTimeout(resolve, 0); });
+	for (const file of ['landscape.json', 'farfield.json', 'waste-packages.json', 'post-processing.json']) {
+		const project = new Project(load(file));
+		const system = buildSystem(project);
+		// What the run lists and packs after, a run of the model on this system.
+		const results = run(project, { system, onGrid: true });
+		const outputs = results.outputs();
+		const packed = byblock.packPayload(runner.donePayload(results, outputs)).byBlock;
+		assert(packed, `${file}: its list goes whole`);
+		// Giving way at every block where the slice is nothing; finished without giving way once every part is back.
+		const { listMeanwhile, gave } = make(0);
+		const listing = listMeanwhile(project, system);
+		assert(gave() === 1, `${file}: did not give way after its first block (${gave()})`);
+		await settled();
+		await settled();
+		const given = gave();
+		assert(given >= 3, `${file}: gave way ${given} times`);
+		const listed = await listing.done();
+		assert(gave() <= given + 1, `${file}: gave way once every part was back`);
+		assert(JSON.stringify(listed.outputs) === JSON.stringify(outputs), `${file}: not the run’s outputs`);
+		assert(JSON.stringify(listed.byBlock) === JSON.stringify(packed), `${file}: not packed as the run packs them`);
+		// Handed to the payload packed, the list goes as it is, and the page reads the same payload.
+		const told = runner.donePayload(results, listed.outputs, listed.byBlock);
+		assert(told.byBlock === listed.byBlock && !('outputs' in told) && byblock.packPayload(told) === told
+			&& JSON.stringify(byblock.unpackPayload(told).outputs) === JSON.stringify(byblock.unpackPayload(byblock.packPayload(runner.donePayload(results, outputs))).outputs),
+		`${file}: the payload packs its list again, or another`);
+		// Ten milliseconds at a time: a small model's list at once.
+		const quick = make(10);
+		const whole = await quick.listMeanwhile(project, system).done();
+		assert(quick.gave() === 0 && JSON.stringify(whole.byBlock) === JSON.stringify(packed), `${file}: gave way ${quick.gave()} times`);
+		// Given up, for a split that failed: nothing.
+		const given_up = make(0).listMeanwhile(project, system);
+		given_up.stop();
+		assert(await given_up.done() === null, `${file}: a list given up came back`);
+	}
+	// A list that cannot be packed goes whole, listed all the same; one that fails is left for the run to list.
+	const odd = make(0, function* () { yield [{ kind: 'compartment', block: 'A', label: 'not A', unit: 'Bq', source: 'y' }]; });
+	const unpacked = await odd.listMeanwhile(null, { parameterValues: [] }).done();
+	assert(unpacked.byBlock === null && unpacked.outputs.length === 1, 'a list that cannot be packed');
+	const failing = make(0, function* () { yield []; throw new Error('no outputs here'); });
+	assert(await failing.listMeanwhile(null, { parameterValues: [] }).done() === null, 'a list that failed came back');
+});
+
 test('a run lets go of the run before, and gives its states back at once, before it needs their room', async () => {
 	const { readFileSync } = await import('node:fs');
 	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
@@ -47433,7 +47504,7 @@ test('a run lets go of the run before, and gives its states back at once, before
 	assert(merges.length === 2, `let go of before ${merges.length} merges of 2`);
 	for (const at of ['async function runSplit(', 'async function runReplaySplit(']) {
 		const body = worker.slice(worker.indexOf(at), worker.indexOf('\n}\n', worker.indexOf(at)));
-		assert(body.indexOf('letLastGo();') > body.indexOf('await solveInTurn('), `${at} lets the run before go before its parts are back`);
+		assert(body.indexOf('letLastGo();') > body.indexOf('await solving;'), `${at} lets the run before go before its parts are back`);
 	}
 	// Before a solve of the whole model, through which the worker could not answer anyway: a run's and a replay's.
 	assert(/let lastPost = 0;\n\t+letLastGo\(\);\n\t+const solved = run\(whole, \{/.test(worker)
@@ -47510,8 +47581,8 @@ test('a run starts its parts on the last run’s division while its model is bui
 	const at = worker.indexOf('async function runSplit(');
 	const splitRun = worker.slice(at, worker.indexOf('\n}\n', at));
 	assert(/if \(ahead && !sameLayers\(ahead\.layers, layers\)\) \{\n\t+ahead\.abandon\(\);/.test(splitRun)
-		&& /outcome = await ahead\.take\(report\);/.test(splitRun)
-		&& /\} catch \(e\) \{\n\t+\/\/[^\n]*\n\t+ahead\?\.abandon\(\);\n\t+throw e;/.test(splitRun)
+		&& /solving = ahead\.take\(report\);/.test(splitRun)
+		&& /\} catch \(e\) \{\n(\t+\/\/[^\n]*\n)+\t+ahead\?\.abandon\(\);\n\t+listing\?\.stop\(\);\n\t+throw e;/.test(splitRun)
 		&& /ahead: ahead \? \{ started: ahead\.early, workers: ahead\.hooks\.workers\(\) \} : null,/.test(splitRun),
 	'a split keeps parts sent other layers, or leaves them at work');
 	assert(/return sent !== LAYERS_LATER && JSON\.stringify\(sent \?\? null\) === JSON\.stringify\(layers \?\? null\);/.test(worker),

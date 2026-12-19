@@ -51,6 +51,19 @@
  * @returns {object|null}
  */
 export function packOutputs(outputs) {
+	const packer = outputPacker();
+	for (const o of outputs) if (!packer.add(o)) return null;
+	return packer.packed();
+}
+
+/**
+ * `packOutputs` an output at a time, for a list made a block at a time while
+ * a run's parts solve (`listMeanwhile` in ../worker/sim-worker.js): `add(o)`
+ * takes the next output as `donePayload` lists it, false where it is one the
+ * list cannot be packed with (and it goes whole); `packed()` is the list so
+ * far, packed as `packOutputs` packs it.
+ */
+export function outputPacker() {
 	const numbered = () => ({ of: new Map(), list: [] });
 	const number = (table, key, value = key) => {
 		let n = table.of.get(key);
@@ -69,40 +82,45 @@ export function packOutputs(outputs) {
 	const index = [];
 	const constants = [];
 	let last = null;
-	for (const o of outputs) {
-		const dims = o.dims ?? [];
-		const ix = o.index ?? null;
-		if (typeof o.block !== 'string' || typeof o.kind !== 'string' || !Array.isArray(dims)) return null;
-		if ((ix === null) !== (dims.length === 0)) return null;
-		if (ix && (!Array.isArray(ix) || ix.length !== dims.length || ix.some((x) => typeof x !== 'string'))) return null;
-		if (dims.some((d) => typeof d !== 'string')) return null;
-		if (o.label !== (ix ? `${o.block} [${ix.join(', ')}]` : o.block)) return null;
-		let place = -1;
-		if (o.nuclide !== null && o.nuclide !== undefined) {
-			place = ix ? ix.indexOf(o.nuclide) : -1;
-			if (place < 0) return null;
-		}
-		const unit = o.unit ?? null;
-		if (unit !== null && typeof unit !== 'string') return null;
-		const kind = number(kinds, o.kind);
-		// One dimension, the usual case, keyed without the JSON, and never as a list's key is: those start `[`.
-		const d = number(dimsOf, dims.length === 1 ? `1${dims[0]}` : JSON.stringify(dims), dims);
-		if (ix) for (const x of ix) index.push(number(names, x));
-		const u = number(units, unit === null ? null : `"${unit}`, unit);
-		const changes = o.timeDependent === false ? 0 : 1;
-		const has = typeof o.constant === 'number' && Number.isFinite(o.constant) ? 1 : 0;
-		if (has) constants.push(o.constant);
-		if (last && last[1] === o.block && last[2] === kind && last[3] === d && last[4] === place && last[5] === u
-			&& last[6] === changes && last[7] === has) {
-			last[0]++;
-		} else {
-			last = [1, o.block, kind, d, place, u, changes, has];
-			blocks.push(last);
-		}
-	}
+	let count = 0;
 	return {
-		count: outputs.length, names: names.list, kinds: kinds.list, dims: dimsOf.list, units: units.list,
-		blocks, index, constants,
+		add(o) {
+			const dims = o.dims ?? [];
+			const ix = o.index ?? null;
+			if (typeof o.block !== 'string' || typeof o.kind !== 'string' || !Array.isArray(dims)) return false;
+			if ((ix === null) !== (dims.length === 0)) return false;
+			if (ix && (!Array.isArray(ix) || ix.length !== dims.length || ix.some((x) => typeof x !== 'string'))) return false;
+			if (dims.some((d) => typeof d !== 'string')) return false;
+			if (o.label !== (ix ? `${o.block} [${ix.join(', ')}]` : o.block)) return false;
+			let place = -1;
+			if (o.nuclide !== null && o.nuclide !== undefined) {
+				place = ix ? ix.indexOf(o.nuclide) : -1;
+				if (place < 0) return false;
+			}
+			const unit = o.unit ?? null;
+			if (unit !== null && typeof unit !== 'string') return false;
+			const kind = number(kinds, o.kind);
+			// One dimension, the usual case, keyed without the JSON, and never as a list's key is: those start `[`.
+			const d = number(dimsOf, dims.length === 1 ? `1${dims[0]}` : JSON.stringify(dims), dims);
+			if (ix) for (const x of ix) index.push(number(names, x));
+			const u = number(units, unit === null ? null : `"${unit}`, unit);
+			const changes = o.timeDependent === false ? 0 : 1;
+			const has = typeof o.constant === 'number' && Number.isFinite(o.constant) ? 1 : 0;
+			if (has) constants.push(o.constant);
+			if (last && last[1] === o.block && last[2] === kind && last[3] === d && last[4] === place && last[5] === u
+				&& last[6] === changes && last[7] === has) {
+				last[0]++;
+			} else {
+				last = [1, o.block, kind, d, place, u, changes, has];
+				blocks.push(last);
+			}
+			count++;
+			return true;
+		},
+		packed: () => ({
+			count, names: names.list, kinds: kinds.list, dims: dimsOf.list, units: units.list,
+			blocks, index, constants,
+		}),
 	};
 }
 

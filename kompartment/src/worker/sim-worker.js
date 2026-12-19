@@ -25,8 +25,8 @@
  * (`postDone`): on the largest assessment it is 688,922 outputs.
  */
 
-import { run, Results, donePayload } from '../sim/runner.js';
-import { packPayload } from '../sim/byblock.js';
+import { run, Results, donePayload, payloadOutput, outputBlocks } from '../sim/runner.js';
+import { packPayload, outputPacker } from '../sim/byblock.js';
 import { seriesOf, groupSums } from './runseries.js';
 import { buildSystem } from '../sim/builder.js';
 import { valuesAtStart } from '../sim/atstart.js';
@@ -601,6 +601,60 @@ function splitWork(plan) {
 }
 
 /**
+ * How long the run's list of outputs is worked on at a time while its parts
+ * solve (`listMeanwhile`) before this worker gives way: long enough that
+ * giving way costs little, short enough that a part back meanwhile is sent
+ * its next job without waiting.
+ */
+const LIST_SLICE_MS = 10;
+
+/**
+ * A run's outputs listed (`outputsOf`) and packed for the page
+ * (`packPayload`) while its parts solve, for the run to take them ready once
+ * the last part is back: on an assessment the two were nearly 0.6 s after
+ * it, and this worker has nothing else to do meanwhile. A block at a time
+ * (`outputBlocks`), giving way every `LIST_SLICE_MS`, so that a part back
+ * meanwhile is sent its next job without waiting. Of the run only
+ * its system is read (`payloadOutput`), so the lists are those made after.
+ *
+ * `done()`, once every part is back, finishes without giving way, and
+ * resolves with `{outputs, byBlock}` -- the list, and the page's packing of
+ * it, null where it cannot be packed and goes whole -- or null where it
+ * failed, for the run to list them as it did; `stop()` gives it up, for a
+ * split that failed.
+ */
+function listMeanwhile(project, system) {
+	let stopped = false;
+	let hurried = false;
+	const early = new Results({ project, system, solution: { t: null, y: null, stats: null }, timing: null });
+	const listing = (async () => {
+		const outputs = [];
+		const packer = outputPacker();
+		let packs = true;
+		let since = Date.now();
+		for (const block of outputBlocks(system, project)) {
+			for (const o of block) {
+				outputs.push(o);
+				if (packs) packs = packer.add(payloadOutput(early, o));
+			}
+			if (!hurried && Date.now() - since >= LIST_SLICE_MS) {
+				await new Promise((resolve) => { setTimeout(resolve, 0); });
+				if (stopped) return null;
+				since = Date.now();
+			}
+		}
+		return { outputs, byBlock: packs ? packer.packed() : null };
+	})().catch(() => null);
+	return {
+		stop: () => { stopped = true; },
+		done: () => {
+			hurried = true;
+			return listing;
+		},
+	};
+}
+
+/**
  * A split's jobs, solved by as many part workers as the plan has bins, each
  * taking the next job as soon as it is free, the largest first: one each, for
  * bins, and one after another, for parts solved apart. `send(job, last)` is
@@ -884,14 +938,24 @@ async function runReplaySplit(id, real, plan, text) {
 		layers: wholeLayers(system, project),
 	};
 	const started = Date.now();
-	// How far along, as `runSplit` says a run's.
-	const outcome = await solveInTurn(work, plan.workers ?? plan.bins.length, (job) => ({ ...payload, text, materials: job.materials }),
+	// How far along, as `runSplit` says a run's; and its outputs listed while
+	// its parts solve, as a run's are (`listMeanwhile`).
+	const solving = solveInTurn(work, plan.workers ?? plan.bins.length, (job) => ({ ...payload, text, materials: job.materials }),
 		'part-solve', (fraction, at) => postSplitProgress(id, plan, fraction, at));
+	const listing = listMeanwhile(project, system);
+	let outcome;
+	try {
+		outcome = await solving;
+	} catch (e) {
+		listing.stop();
+		throw e;
+	}
 	const wallMs = Date.now() - started;
 	letLastGo();
 	const { t, rows, stats } = assembleParts({ keys: plan.keys, owner }, outcome);
 	// The parts' own states, filed into the run now, given back (`giveBack`).
 	giveBack(outcome.flatMap((o) => [o.y, o.held]));
+	const listed = await listing.done();
 	return {
 		solution: { t, y: rows, stats },
 		wallMs,
@@ -901,6 +965,7 @@ async function runReplaySplit(id, real, plan, text) {
 			buildMs: outcome[b].timing?.buildMs ?? null,
 			solveMs: outcome[b].timing?.solveMs ?? null,
 		})),
+		listed,
 	};
 }
 
@@ -951,6 +1016,8 @@ async function runSplit(args) {
 		postSplitProgress(id, plan, fraction, at);
 	};
 	let outcome;
+	// The run's outputs, listed for the page while its parts solve (`listMeanwhile`).
+	let listing = null;
 	try {
 		// The far-field paths' layers as the whole model lays them out, for every
 		// part to hold: a part alone would size them by its own nuclides.
@@ -961,20 +1028,24 @@ async function runSplit(args) {
 			ahead.abandon();
 			ahead = null;
 		}
+		let solving;
 		if (ahead) {
 			modelText = null;
-			outcome = await ahead.take(report);
+			solving = ahead.take(report);
 		} else {
-			outcome = await solveInTurn(work, plan.workers ?? plan.bins.length, (job, last) => {
+			solving = solveInTurn(work, plan.workers ?? plan.bins.length, (job, last) => {
 				const payload = { id, text: modelText, materials: job.materials, layers };
 				// Every job has its copy now; the coordinator's is not needed again.
 				if (last) modelText = null;
 				return payload;
 			}, 'part-run', report);
 		}
+		listing = listMeanwhile(whole, system);
+		outcome = await solving;
 	} catch (e) {
 		// Never left at work for a split that has stopped.
 		ahead?.abandon();
+		listing?.stop();
 		throw e;
 	}
 	const wallMs = Date.now() - started;
@@ -985,6 +1056,7 @@ async function runSplit(args) {
 	const { t, rows, stats } = assembleParts({ keys: plan.keys, owner }, outcome);
 	// The parts' own states, filed into the run now, given back (`giveBack`).
 	giveBack(outcome.flatMap((o) => [o.y, o.held]));
+	const listed = await listing.done();
 	const jobs = work.map((job, b) => ({
 		materials: job.materials, states: job.states,
 		nsteps: outcome[b].stats?.nsteps ?? null,
@@ -1006,6 +1078,9 @@ async function runSplit(args) {
 		// Where its parts were those started ahead, how many workers started
 		// them so, and how many solved them in all.
 		ahead: ahead ? { started: ahead.early, workers: ahead.hooks.workers() } : null,
+		// Its outputs listed while the parts solved, and their packing for the
+		// page (`listMeanwhile`); null for the run to list them.
+		listed,
 	};
 }
 
@@ -3045,6 +3120,8 @@ self.onmessage = async (ev) => {
 			// its inputs are one realisation's, not the model's.
 			const { plan, text } = runSplitPlan(msg, r.project, r.system, buildMs);
 			let results = null;
+			// Its outputs, listed and packed while its parts solved (`listMeanwhile`).
+			let listed = null;
 			if (plan.use) {
 				self.postMessage({ type: 'loading', id, stage: 'solving' });
 				try {
@@ -3053,6 +3130,7 @@ self.onmessage = async (ev) => {
 						project: r.project, system: r.system, solution: split.solution,
 						timing: { buildMs, solveMs: split.wallMs, totalMs: Date.now() - started },
 					});
+					listed = split.listed;
 					plan.jobs = split.jobs;
 					plan.wallMs = split.wallMs;
 				} catch (e) {
@@ -3091,7 +3169,7 @@ self.onmessage = async (ev) => {
 					} : {}),
 				},
 			};
-			const outputs = results.outputs();
+			const outputs = listed?.outputs ?? results.outputs();
 			last = { id, results, outputs, rev: msg.rev ?? null };
 			postDone({
 				type: 'done', id,
@@ -3100,7 +3178,7 @@ self.onmessage = async (ev) => {
 					tornado: !!msg.tornado,
 					values: r.values,
 				},
-				payload: donePayload(results, outputs),
+				payload: donePayload(results, outputs, listed?.byBlock ?? null),
 			}, results);
 		} catch (e) {
 			if (cancelled) return;
@@ -4223,6 +4301,8 @@ self.onmessage = async (ev) => {
 		// What the whole model's solve is taken to cost where none has been
 		// timed: the split's own estimate, good enough to size a pool by.
 		let estimatedWholeMs = null;
+		// Its outputs, listed and packed while its parts solved (`listMeanwhile`).
+		let listed = null;
 		if (!results && plan.use) {
 			self.postMessage({ type: 'loading', id, stage: 'solving' });
 			try {
@@ -4245,6 +4325,7 @@ self.onmessage = async (ev) => {
 				plan.wallMs = split.wallMs;
 				if (split.ahead) plan.ahead = split.ahead;
 				estimatedWholeMs = split.wholeMs;
+				listed = split.listed;
 				record = timesAfter(record, { kind: 'split', ms: split.wallMs, workers: plan.bins.length, pace: split.pace });
 			} catch (e) {
 				// Stopped is stopped; anything else is a split that did not add
@@ -4288,11 +4369,11 @@ self.onmessage = async (ev) => {
 		// showing (`columns`, above). A constant -- a parameter -- travels
 		// as its one value, and the page fills a column from it if and when
 		// it charts it.
-		const outputs = results.outputs();
+		const outputs = listed?.outputs ?? results.outputs();
 		last = { id, results, outputs, rev: msg.rev ?? null };
 
 		const payload = {
-			...donePayload(results, outputs),
+			...donePayload(results, outputs, listed?.byBlock ?? null),
 			// What this run timed, for the page to keep and hand back with
 			// the model's next: see *MEASURED* in ../sim/split.js.
 			splitTimes: { key: timesKey, record },

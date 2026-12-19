@@ -1151,17 +1151,39 @@ export { csvCell };
  * it has kept everything.
  */
 export function outputsOf(system, project) {
-	const out = [];
-	const {
-		states, algebraic, parameters, indexSpace, materialList,
-	} = system.layout;
 	// Appended one at a time rather than spread into `push`: a block can
 	// carry a value per index, and a parameter over two lists of four
 	// hundred is 160,000 of them -- past about 125,000 arguments V8 throws
 	// `RangeError: Maximum call stack size exceeded`, which would take the
 	// chart, the table and the CSV down for a run that had completed.
+	const out = [];
+	for (const block of outputBlocks(system, project)) {
+		for (const o of block) out.push(o);
+	}
+	return out;
+}
+
+/**
+ * `outputsOf` a block at a time: the outputs of each block in turn, as a list
+ * of their own, the derived values last. For a list made while a run's parts
+ * solve (`listMeanwhile` in ../worker/sim-worker.js), which gives way between
+ * blocks.
+ */
+export function* outputBlocks(system, project) {
+	const {
+		states, algebraic, parameters, indexSpace, materialList,
+	} = system.layout;
+	// Each label met, and the unit of the first output that bears it: what a
+	// derived value reads, of the whole list before it.
+	const units = new Map();
+	const seen = (block) => {
+		for (const o of block) if (!units.has(o.label)) units.set(o.label, o.unit);
+		return block;
+	};
 	const expand = (entry, kind, source) => {
-		for (const d of describeEntry(system.layout, entry, kind, source)) out.push(d);
+		const block = [];
+		for (const d of describeEntry(system.layout, entry, kind, source)) block.push(d);
+		return seen(block);
 	};
 
 	for (const s of states) {
@@ -1171,7 +1193,7 @@ export function outputsOf(system, project) {
 			// An element in the middle of a transport chain is a state
 			// the run has and the model does not: its first and last are
 			// Begin and End, and those are reported.
-			if (!s.hidden) expand(s, 'compartment', 'y');
+			if (!s.hidden) yield expand(s, 'compartment', 'y');
 			continue;
 		}
 		// A far-field path holds one inventory per cell per nuclide, which
@@ -1179,16 +1201,14 @@ export function outputsOf(system, project) {
 		// is the total it holds -- the other half of a mass balance, since
 		// the block's own value is only what is leaving it. The cells
 		// themselves are there when the block asks for them.
-		if (s.kind === 'farfield') {
-			for (const o of farfieldOutputs(s, indexSpace, materialList)) out.push(o);
-		}
+		if (s.kind === 'farfield') yield seen(farfieldOutputs(s, indexSpace, materialList));
 		// Waste packages: what is still inside intact packages, and what
 		// the failed ones have exposed. The block's own value -- the
 		// release -- is an algebraic slot listed with every other block's.
-		if (s.kind === 'waste_package') expand(s, 'waste_inventory', 'y');
+		if (s.kind === 'waste_package') yield expand(s, 'waste_inventory', 'y');
 		// A disruptive event's value is its count of occurrences -- the
 		// expected number, or the number a realisation drew.
-		if (s.kind === 'event') expand(s, 'event', 'y');
+		if (s.kind === 'event') yield expand(s, 'event', 'y');
 	}
 	for (const a of algebraic) {
 		if (a.kind === 'inflow') continue; // internal
@@ -1196,7 +1216,7 @@ export function outputsOf(system, project) {
 		// are machinery too, and are named with a `#` so that they cannot
 		// be mistaken for a block.
 		if (a.hidden) continue;
-		expand(a, a.kind, 'X');
+		yield expand(a, a.kind, 'X');
 	}
 	// Parameters, last, because they are the least interesting line on any
 	// chart and the most numerous in a real model. They are constants, so
@@ -1204,10 +1224,10 @@ export function outputsOf(system, project) {
 	// put one on the chart: a rate constant drawn beside the flux it scales
 	// says whether the flux is following the constant or the inventory, and
 	// a limit drawn beside a dose says whether the dose crosses it.
-	for (const p of parameters ?? []) expand(p, 'parameter', 'P');
+	for (const p of parameters ?? []) yield expand(p, 'parameter', 'P');
 	// And the points of lookup tables that carry a spread, each a constant of
 	// its own like a parameter -- see `lookupPointOutputs`.
-	for (const o of lookupPointOutputs(system.layout)) out.push(o);
+	yield seen(lookupPointOutputs(system.layout));
 
 	// And the numbers read off the finished curves: the peak, the year it
 	// peaked, the total. They are outputs like any other -- one more line
@@ -1220,19 +1240,18 @@ export function outputsOf(system, project) {
 	// admitted in passes until none is left that can be, whatever order
 	// they were written in. One that names nothing the run produces, or
 	// only itself through a cycle, is left out; `derivedProblems` says so.
-	const known = new Set(out.map((o) => o.label));
+	const derived = [];
 	let pending = derivedBlocks(project);
 	for (let pass = 0; pending.length && pass <= pending.length; pass++) {
 		const later = [];
 		for (const d of pending) {
-			if (!known.has(d.of) || known.has(String(d.name))) { later.push(d); continue; }
-			out.push({
+			if (!units.has(d.of) || units.has(String(d.name))) { later.push(d); continue; }
+			const o = {
 				kind: 'derived',
 				source: 'D',
 				block: String(d.name),
 				label: String(d.name),
-				unit: derivedUnitFor(d.kind, out.find((o) => o.label === d.of)?.unit,
-					project.simulation?.time_unit ?? 'year'),
+				unit: derivedUnitFor(d.kind, units.get(d.of), project.simulation?.time_unit ?? 'year'),
 				derived: { kind: d.kind, of: d.of, at: Number(d.at), period: Number(d.period) },
 				dims: [],
 				index: null,
@@ -1240,13 +1259,14 @@ export function outputsOf(system, project) {
 				// number for the run, drawn as a flat line. The integral and the
 				// per-period ones are curves.
 				...(derivedIsSeries(d.kind) ? {} : { timeDependent: false }),
-			});
-			known.add(String(d.name));
+			};
+			derived.push(o);
+			units.set(o.label, o.unit);
 		}
 		if (later.length === pending.length) break;
 		pending = later;
 	}
-	return out;
+	yield derived;
 }
 
 /**
@@ -1262,20 +1282,14 @@ export function outputsOf(system, project) {
  * derived value's nuclide is null, as an engine says it, so that it reads back
  * the same.
  */
-export function donePayload(results, outputs) {
+export function donePayload(results, outputs, byBlock = null) {
 	return {
 		t: results.t,
-		// Held a block at a time (a run an engine keeps, `PackedOutputs`), sent on so: the same list.
-		...(outputs instanceof PackedOutputs ? { byBlock: outputs.byBlock } : {
-			outputs: outputs.map((o) => ({
-				kind: o.kind, block: o.block, nuclide: o.nuclide ?? null,
-				dims: o.dims ?? [], index: o.index ?? null,
-				label: o.label, unit: o.unit,
-				constant: results.constantOf(o),
-				// One that cannot change over the run is written to a result file
-				// as one value: see `timeDependentOf`.
-				...(o.timeDependent === false ? { timeDependent: false } : {}),
-			})),
+		// Packed already, while a run's parts solved (`listMeanwhile` in
+		// ../worker/sim-worker.js), or held a block at a time (a run an engine
+		// keeps, `PackedOutputs`): sent on so, the same list.
+		...(byBlock ? { byBlock } : outputs instanceof PackedOutputs ? { byBlock: outputs.byBlock } : {
+			outputs: outputs.map((o) => payloadOutput(results, o)),
 		}),
 		columns: [],
 		stats: results.stats,
@@ -1287,6 +1301,23 @@ export function donePayload(results, outputs) {
 		jacobian: results.jacobian,
 		heldAtZero: results.heldAtZero(),
 		massBalance: results.massBalance(),
+	};
+}
+
+/**
+ * One output as the page is told of it (`donePayload`). Of the run only its
+ * system is read, for a constant's value, so it may be made before the run's
+ * states are in.
+ */
+export function payloadOutput(results, o) {
+	return {
+		kind: o.kind, block: o.block, nuclide: o.nuclide ?? null,
+		dims: o.dims ?? [], index: o.index ?? null,
+		label: o.label, unit: o.unit,
+		constant: results.constantOf(o),
+		// One that cannot change over the run is written to a result file
+		// as one value: see `timeDependentOf`.
+		...(o.timeDependent === false ? { timeDependent: false } : {}),
 	};
 }
 
