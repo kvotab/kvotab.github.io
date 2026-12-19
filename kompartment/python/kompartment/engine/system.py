@@ -136,6 +136,9 @@ class System:
         # The far-field paths worked out semi-analytically: they keep the
         # history of what flowed into them, as the recorders keep theirs.
         self.laplace = [F for F in self.FARF if getattr(F, 'method', '') == 'semi-analytical']
+        # And those worked out on cells, which lay out their matched layers at the first value asked
+        # of them in a run and hold them to its end.
+        self.cell_paths = [F for F in self.FARF if getattr(F, 'method', '') != 'semi-analytical']
         self.events = Events(self, b.event_slots, b.event_direction, b.event_handlers) if b.event_slots else None
         self.layout = self._layout()
         self.evaluate_invariant()
@@ -524,6 +527,12 @@ class System:
                     i += 1
             if not moved:
                 break
+            # The paths on cells laid their layers out at the first of these passes, which read every
+            # history before its seed was in it: laid out again at each pass from the seeds as they
+            # now stand, so that the run holds the layers its first instant gives (the application's
+            # ``primeRecorders``).
+            for F in self.cell_paths:
+                F.restart()
             values = self.evaluate_algebraic(t0, y0)
         # A semi-analytical path starts its history with the inflow at t0.
         for F in self.laplace:

@@ -35436,6 +35436,48 @@ test('the matched layers are laid out at the start of a run and held to its end'
 	}).grid === 'reference', 'a path that says nothing has the reference layers');
 });
 
+test('a run holds the matched layers of its first instant once its recorders are seeded: those a split hands its parts', async () => {
+	const split = await import('../src/sim/split.js');
+	const { readFileSync } = await import('node:fs');
+	const base = JSON.parse(readFileSync(new URL('../examples/farfield.json', import.meta.url), 'utf8'));
+	// A travel time that reads a history: the least of a positive value, the most of a negative one, and a snapshot.
+	// Priming reads every history before its seed is in it, at 0, and the layers were laid out there and held: from a
+	// travel time of 50 where the run starts at 75, 55 and 80.
+	const reading = (expr, block) => {
+		const m = structuredClone(base);
+		m.expressions.push({ name: 'Base_tw', equation: expr.value, unit: 'year', index_lists: [] });
+		Object.assign(m, block);
+		m.farfields[0].tw = expr.tw;
+		return m;
+	};
+	const models = [
+		['the far-field example', base],
+		['the least of a positive value', reading({ value: '25', tw: '50 + Low_tw' },
+			{ min_maxes: [{ name: 'Low_tw', target: 'Base_tw', operation: 'min', unit: 'year', index_lists: [] }] })],
+		['the most of a negative value', reading({ value: '-25', tw: '80 + Peak_tw' },
+			{ min_maxes: [{ name: 'Peak_tw', target: 'Base_tw', operation: 'max', unit: 'year', index_lists: [] }] })],
+		['a snapshot', reading({ value: '25', tw: '50 + Snap_tw' }, {
+			triggers: [{ name: 'Never', first: 'time', second: '1e12', direction: 'rising', index_lists: [] }],
+			snapshots: [{ name: 'Snap_tw', target: 'Base_tw', initial: '30', unit: 'year', trigger: 'Never', index_lists: [] }],
+		})],
+	];
+	for (const [name, raw] of models) {
+		const project = new Project(structuredClone(raw));
+		const system = buildSystem(project);
+		run(project, { system });
+		const F = system.paths.find((f) => f instanceof FarfPath);
+		const held = JSON.stringify(F.layers.map((L) => ({ d: Array.from(L.d), h: Array.from(L.h), q: L.q })));
+		const fresh = new Project(structuredClone(raw));
+		const handed = split.wholeLayers(buildSystem(fresh), fresh);
+		assert(held === JSON.stringify(Object.values(handed.Rock)), `${name}: the run holds other layers than a split hands its parts`);
+	}
+	// Laid out again at every pass that moves a seed, before the pass works the model out.
+	const builder = readFileSync(new URL('../src/sim/builder.js', import.meta.url), 'utf8');
+	assert(/if \(!moved\) break;\n(\t+\/\/[^\n]*\n)+\t+for \(const F of cellPaths\) F\.restart\(\);\n\t+values = evaluateAlgebraic\(t0, y0\);/.test(builder)
+		&& /const cellPaths = FARF\.filter\(\(F\) => F instanceof FarfPath\);/.test(builder),
+	'the paths on cells are not laid out again as the seeds move');
+});
+
 test('the rock goes on past the release point: its flux is read at the plane and counted once', async () => {
 	const farf = await import('../src/domain/farfield.js');
 	// As many cells of rock past the plane as the push back upstream needs:

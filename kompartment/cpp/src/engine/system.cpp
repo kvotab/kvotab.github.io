@@ -884,6 +884,12 @@ void System::prime_recorders(double t0, const std::vector<double>& y0) {
             }
         }
         if (!moved) break;
+        // The paths on cells laid their layers out at the first of these passes, which read every
+        // history before its seed was in it: laid out again at each pass from the seeds as they now
+        // stand, so that the run holds the layers its first instant gives (the application's
+        // `primeRecorders`).
+        for (const auto& F : data.FARF)
+            if (auto* cells = dynamic_cast<FarfPath*>(F.get())) cells->restart();
         evaluate_algebraic(t0, y0.data());
     }
     for (int k : laplace) static_cast<LaplaceFarfPath&>(*data.FARF[static_cast<std::size_t>(k)]).prime(t0, y0.data(), X.data());

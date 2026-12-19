@@ -2552,7 +2552,8 @@ no seed moves: two passes for a model without such a chain (the second only
 confirming the first, so nothing a run gives changes), one more for each link
 of one. The Python and Julia engines do the same (`prime_recorders`,
 `prime_recorders!`); `test/run.js` checks a peak read through a delay, and
-fails with one pass.
+fails with one pass. Each pass that moves a seed lays the far-field paths on
+cells out again: see *The matched layers*.
 
 **All five differentiate exactly**, so a model using them keeps its analytic
 Jacobian rather than falling back to differences: a min/max is `max(so far,
@@ -2972,7 +2973,23 @@ and repeated multiplication only, so the Python engine lays out the same
 doubles. `FarfPath` lays them out per combination of the other dimensions at
 its first refresh after `restart()`, which `run()` calls through
 `system.restartPaths()` before anything is evaluated, and holds them for the
-run; so their tangent is zero, and the Jacobian stays exact.
+run; so their tangent is zero, and the Jacobian stays exact. The first thing a
+run of a model with recorders evaluates is the first pass of `primeRecorders`,
+which reads every history before its seed is in it, at 0, and the layers were
+laid out there and held: a travel time that is the least of a positive value
+read 0, and a run held the layers of a travel time of 50 where it starts at 75,
+while a split handed its parts those of 75 (`wholeLayers`, which lays them out
+after the priming). So `primeRecorders` restarts the paths on cells at each
+pass that moves a seed, before the pass works the model out, and a run holds
+the layers of the settings its seeds give at its first instant -- those a
+split hands its parts. Where no setting reads a history the layers are the same
+again, and so is the run: every bundled example, and the far-field example with
+a semi-analytical path beside its path on cells, ran to the same bits in the
+same steps; the far-field example with its travel time the least of a positive
+value, the most of a negative one, or a snapshot, now holds the layers a split
+hands its parts. The Python, Julia and C++ engines do the same
+(`prime_recorders`, `prime_recorders!`), and each has a test of those three
+against `whole_layers`.
 
 **Which settings may differ per nuclide** is the four that are chemistry:
 `Kd,f`, `Kd,m`, `De,m` and the matrix porosity -- the last because the porosity

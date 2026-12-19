@@ -596,6 +596,48 @@ int main() {
         }
     }
     set_parity(false);
+    // A run holds the matched layers of its first instant once its recorders are seeded, which a split
+    // hands its parts: a travel time that reads a history -- the least of a positive value, the most of a
+    // negative one, a snapshot -- read 0 in the first pass of `prime_recorders`, before the seeds were
+    // in, and the layers laid out there were held for the run.
+    {
+        const Json base = parse_json(check::read_file(std::string(KOMPARTMENT_REPO) + "/examples/farfield.json"));
+        auto reading = [&](const char* value, const char* tw, const std::string& kind) {
+            Json m = base.copy();
+            const Json none = Json::array();
+            m["expressions"].arr().push_back(Json::object({{"name", Json("Base_tw")}, {"equation", Json(value)}, {"unit", Json("year")}, {"index_lists", none}}));
+            if (kind == "snapshot") {
+                m.set("triggers", Json::array({Json::object({{"name", Json("Never")}, {"first", Json("time")}, {"second", Json("1e12")},
+                                                             {"direction", Json("rising")}, {"index_lists", none}})}));
+                m.set("snapshots", Json::array({Json::object({{"name", Json("Snap_tw")}, {"target", Json("Base_tw")}, {"initial", Json("30")},
+                                                              {"unit", Json("year")}, {"trigger", Json("Never")}, {"index_lists", none}})}));
+            } else {
+                m.set("min_maxes", Json::array({Json::object({{"name", Json(kind == "min" ? "Low_tw" : "Peak_tw")}, {"target", Json("Base_tw")},
+                                                              {"operation", Json(kind)}, {"unit", Json("year")}, {"index_lists", none}})}));
+            }
+            m["farfields"].arr()[0].set("tw", Json(tw));
+            return m;
+        };
+        const std::vector<std::pair<std::string, Json>> cases = {
+            {"the least of a positive value", reading("25", "50 + Low_tw", "min")},
+            {"the most of a negative value", reading("-25", "80 + Peak_tw", "max")},
+            {"a snapshot", reading("25", "50 + Snap_tw", "snapshot")},
+        };
+        for (const auto& [name, model] : cases) {
+            auto project = std::make_shared<const Project>(model.copy());
+            auto system = std::make_shared<System>(project);
+            run_project(project, system);
+            const auto* F = dynamic_cast<const FarfPath*>(system->data.FARF[0].get());
+            auto fresh = std::make_shared<const Project>(model.copy());
+            System other(fresh);
+            const auto layers = whole_layers(other, *fresh);
+            const FarfLayers& given = layers->at("Rock").at("");
+            const std::vector<double> d(F->layers_d.begin(), F->layers_d.begin() + F->nm);
+            const std::vector<double> h(F->layers_h.begin(), F->layers_h.begin() + F->nm);
+            CHECK_MSG(given.d == d && given.h == h && check::bits(given.q) == check::bits(F->layers_q[0]),
+                      name + ": the run holds other layers than a split hands its parts");
+        }
+    }
     std::printf("%ld helper calls, %ld models worked out, %ld refused as Julia refuses them\n", calls, models, refused);
     if (!skipped.empty()) std::printf("not built here yet (%zu): %s\n", skipped.size(), joined(skipped, ", ").c_str());
     return check::summary("test_farfield");

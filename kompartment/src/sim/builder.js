@@ -2759,6 +2759,9 @@ export function buildSystem(project, { jacobian: wantJacobian = true, rowsApart 
 
 	// --- what the solver has to tell the recorders -------------------------
 	const remembering = recorders.filter((r) => r.mem >= 0);
+	// The far-field paths worked out on cells, which lay out their matched
+	// layers at the first value asked of them in a run and hold them to its end.
+	const cellPaths = FARF.filter((F) => F instanceof FarfPath);
 
 	/** Puts every history back to the start of a run. */
 	const primeRecorders = (t0, y0) => {
@@ -2791,6 +2794,16 @@ export function buildSystem(project, { jacobian: wantJacobian = true, rowsApart 
 				}
 			}
 			if (!moved) break;
+			// The paths on cells laid their layers out at the first of these
+			// passes, which read every history before its seed was in it: a
+			// setting that reads one -- a travel time that is the least of a
+			// positive value, say -- was the history's 0, not the seed. So
+			// they are laid out again at each pass from the seeds as they now
+			// stand, and the run holds those of the seeds it starts from: the
+			// layers its first instant gives, which a split hands its parts
+			// (`wholeLayers` in ./split.js). Where no setting reads a history,
+			// they are the same layers again.
+			for (const F of cellPaths) F.restart();
 			values = evaluateAlgebraic(t0, y0);
 		}
 		// A semi-analytical path starts its history with the inflow at t0.

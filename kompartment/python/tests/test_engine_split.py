@@ -756,6 +756,38 @@ class SplitRuns(unittest.TestCase):
         run(tracer, system=kept, on_grid=True)
         self.assertGreater(float(kept.FARF[0].layers[0]['d'][0]), 3 * given['d'][0])
 
+    def test_a_run_holds_the_layers_of_its_first_instant_once_its_recorders_are_seeded(self) -> None:
+        """A travel time that reads a history -- the least of a positive value, the most of a
+        negative one, a snapshot -- read 0 in the first pass of ``prime_recorders``, before the
+        seeds are in, and the layers laid out there were held for the run: from 50 where it starts
+        at 75, 55 and 80. Laid out again at each pass that moves a seed, the run holds those of its
+        first instant, which a split hands its parts (``whole_layers``), as the application does."""
+        def reading(value: str, tw: str, block: Dict[str, Any]) -> Dict[str, Any]:
+            model = example('farfield')
+            model['expressions'].append({'name': 'Base_tw', 'equation': value, 'unit': 'year', 'index_lists': []})
+            model.update(copy.deepcopy(block))
+            model['farfields'][0]['tw'] = tw
+            return model
+        cases = {
+            'the least of a positive value': reading('25', '50 + Low_tw', {'min_maxes': [
+                {'name': 'Low_tw', 'target': 'Base_tw', 'operation': 'min', 'unit': 'year', 'index_lists': []}]}),
+            'the most of a negative value': reading('-25', '80 + Peak_tw', {'min_maxes': [
+                {'name': 'Peak_tw', 'target': 'Base_tw', 'operation': 'max', 'unit': 'year', 'index_lists': []}]}),
+            'a snapshot': reading('25', '50 + Snap_tw', {
+                'triggers': [{'name': 'Never', 'first': 'time', 'second': '1e12', 'direction': 'rising', 'index_lists': []}],
+                'snapshots': [{'name': 'Snap_tw', 'target': 'Base_tw', 'initial': '30', 'unit': 'year',
+                               'trigger': 'Never', 'index_lists': []}]}),
+        }
+        for name, model in cases.items():
+            with self.subTest(name):
+                whole = run(with_split(model, 'off'))
+                project = with_split(model, 'off')
+                given = S.whole_layers(build_system(project), project)['Rock']['']
+                ran = whole.system.FARF[0].layers[0]
+                self.assertEqual(given['d'], [float(v) for v in ran['d']])
+                self.assertEqual(given['h'], [float(v) for v in ran['h']])
+                self.assertEqual(given['q'], float(ran['q']))
+
     def test_made_up_chains(self) -> None:
         model = chains(6, 5, 4)
         whole = run(with_split(model, 'off'))

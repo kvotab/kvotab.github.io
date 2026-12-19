@@ -854,6 +854,14 @@ function prime_recorders!(sys::System, t0::Float64, y0::Vector{Float64})
             end
         end
         moved || break
+        # The paths on cells laid their layers out at the first of these
+        # passes, which read every history before its seed was in it: laid out
+        # again at each pass from the seeds as they now stand, so that the run
+        # holds the layers its first instant gives (the application's
+        # `primeRecorders`).
+        for F in sys.data.FARF
+            F isa FarfPath && farfield_restart!(F)
+        end
         values = evaluate_algebraic!(sys, t0, y0)
     end
     for F in sys.laplace

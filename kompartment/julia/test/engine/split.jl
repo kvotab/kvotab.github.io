@@ -537,6 +537,44 @@ end
         @test tracer.system.data.FARF[1].layers_d[1, 1] > 3 * given.d[1]
     end
 
+    @testset "a run holds the layers of its first instant once its recorders are seeded" begin
+        # A travel time that reads a history -- the least of a positive value, the most of a negative
+        # one, a snapshot -- read 0 in the first pass of `prime_recorders!`, before the seeds are in,
+        # and the layers laid out there were held for the run. Laid out again at each pass that
+        # moves a seed, the run holds those of its first instant, which a split hands its parts.
+        function reading(value, tw, block)
+            model = example("farfield")
+            push!(model["expressions"], K.JDict("name" => "Base_tw", "equation" => value, "unit" => "year",
+                                                "index_lists" => Any[]))
+            for (k, v) in block
+                model[k] = v
+            end
+            model["farfields"][1]["tw"] = tw
+            return model
+        end
+        none = Any[]
+        cases = [
+            "the least of a positive value" => reading("25", "50 + Low_tw", Dict("min_maxes" => Any[K.JDict(
+                "name" => "Low_tw", "target" => "Base_tw", "operation" => "min", "unit" => "year", "index_lists" => none)])),
+            "the most of a negative value" => reading("-25", "80 + Peak_tw", Dict("min_maxes" => Any[K.JDict(
+                "name" => "Peak_tw", "target" => "Base_tw", "operation" => "max", "unit" => "year", "index_lists" => none)])),
+            "a snapshot" => reading("25", "50 + Snap_tw", Dict(
+                "triggers" => Any[K.JDict("name" => "Never", "first" => "time", "second" => "1e12",
+                                          "direction" => "rising", "index_lists" => none)],
+                "snapshots" => Any[K.JDict("name" => "Snap_tw", "target" => "Base_tw", "initial" => "30",
+                                           "unit" => "year", "trigger" => "Never", "index_lists" => none)])),
+        ]
+        for (name, model) in cases
+            whole = K.run_project(with_split(model, "off"))
+            project = with_split(model, "off")
+            given = K.whole_layers(K.build_system(project), project)["Rock"][""]
+            F = whole.system.data.FARF[1]
+            @test given.d == F.layers_d[:, 1]
+            @test given.h == F.layers_h[:, 1]
+            @test given.q === F.layers_q[1]
+        end
+    end
+
     @testset "made-up chains" begin
         model = chains(6, 5, 4)
         whole = K.run_project(with_split(model, "off"))
