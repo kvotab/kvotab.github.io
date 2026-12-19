@@ -818,6 +818,66 @@ function divisionOf(msg, whole, plan) {
 }
 
 /**
+ * A model's materials, in the order a division the browser keeps numbers them
+ * (`divisionToKeep`): its nuclides, then the indices of its lists of
+ * materials, each name once. The same for every model of one `divisionKey`,
+ * which holds them all.
+ */
+function materialNames(whole) {
+	const names = new Set(whole.nuclides ?? []);
+	for (const list of whole.index_lists ?? []) {
+		if (!(list.for_contaminants || list.for_nuclides)) continue;
+		for (const i of list.indices ?? []) names.add(typeof i === 'string' ? i : i?.name);
+	}
+	return [...names];
+}
+
+/**
+ * A division as the browser keeps it, for the model's first run in another
+ * worker to start its parts on (`keptDivision`): each job's materials by
+ * their number in `materialNames`, each job's states, and the workers; no
+ * name of the model's. Null for none, or where a material has no number.
+ */
+function divisionToKeep(whole, division) {
+	if (!division) return null;
+	const at = new Map(materialNames(whole).map((name, i) => [name, i]));
+	const jobs = division.work.map((job) => job.materials.map((m) => at.get(m) ?? -1));
+	if (jobs.some((job) => job.some((i) => i < 0))) return null;
+	return { jobs, states: division.work.map((job) => job.states), workers: division.workers };
+}
+
+/**
+ * The division this browser kept from the last split of the model that
+ * worked (`divisionToKeep`), sent with the run by the short name of its
+ * `divisionKey` (`msg.divisions`), for a model's first run in a worker -- a
+ * page opened again, or a run after a Stop -- to start its parts on, as a run
+ * again does (`partsAhead`). Null where it kept none, or what it kept cannot
+ * be this model's: a job with no materials, a number past them, a material in
+ * two jobs, or workers fewer than one or more than the jobs.
+ */
+function keptDivision(divisions, whole, key) {
+	const kept = divisions?.[shortName(key)];
+	if (!Array.isArray(kept?.jobs) || !kept.jobs.length || !Array.isArray(kept.states)
+		|| kept.states.length !== kept.jobs.length) return null;
+	const names = materialNames(whole);
+	const taken = new Set();
+	const work = [];
+	for (let j = 0; j < kept.jobs.length; j++) {
+		const job = kept.jobs[j];
+		const states = kept.states[j];
+		if (!Array.isArray(job) || !job.length || !Number.isInteger(states) || states < 0) return null;
+		for (const i of job) {
+			if (!Number.isInteger(i) || i < 0 || i >= names.length || taken.has(i)) return null;
+			taken.add(i);
+		}
+		work.push({ materials: job.map((i) => names[i]), states });
+	}
+	const { workers } = kept;
+	if (!Number.isInteger(workers) || workers < 1 || workers > work.length) return null;
+	return { key, work, workers, kept: true };
+}
+
+/**
  * A run's parts at work before its whole model is built, on the division the
  * last run of the model here took (`lastDivision`). Whether to split a run,
  * and how, is read off the whole model's build (`runSplitPlan`), and on an
@@ -839,19 +899,26 @@ function divisionOf(msg, whole, plan) {
  * which is one long synchronous call -- so the run waits until these say they
  * are running (`running`) before it builds.
  *
- * Null where there is nothing to go on: no run split here before, another
- * model, a worker that cannot start workers. The page keeps one worker for its
- * runs, so a model run again in it starts its parts so; the first run, and the
- * first after a Stop, do not. A Stop that comes during the build reaches these
- * workers only when the page ends this one, which ends them -- Chrome within
- * two seconds.
+ * Null where there is nothing to go on: no split of the model that worked,
+ * here or kept by the browser, another model, a worker that cannot start
+ * workers. The page keeps one worker for its runs, so a model run again in it
+ * starts its parts so; and the browser keeps the division of each model's last
+ * split that worked (`keptDivision`), so a model's first run in a worker -- in
+ * a page opened again, or after a Stop, which replaces the worker -- starts
+ * them so too, where the browser has split it before. A Stop that comes during
+ * the build reaches these workers only when the page ends this one, which ends
+ * them -- Chrome within two seconds.
  */
 function partsAhead(msg, whole) {
 	const last = lastDivision;
 	lastDivision = null;
-	if (!last || msg.workers === 1 || !canNest() || last.key !== divisionKey(msg, whole)) return null;
+	if ((!last && !msg.divisions) || msg.workers === 1 || !canNest()) return null;
+	const key = divisionKey(msg, whole);
+	const division = last?.key === key ? last : keptDivision(msg.divisions, whole, key);
+	if (!division) return null;
 	const ahead = {
-		work: last.work, workers: last.workers, text: JSON.stringify(whole.toJSON()), layers: LAYERS_LATER,
+		work: division.work, workers: division.workers, kept: division.kept === true,
+		text: JSON.stringify(whole.toJSON()), layers: LAYERS_LATER,
 		report: null, taken: false, sentAll: false, hooks: { holdBack: AHEAD_HELD_BACK },
 	};
 	ahead.solving = solveInTurn(ahead.work, ahead.workers, (job, lastJob) => {
@@ -1076,8 +1143,9 @@ async function runSplit(args) {
 		wholeMs: plan.apart ? null : wholeSolveMs(jobs, n),
 		pace,
 		// Where its parts were those started ahead, how many workers started
-		// them so, and how many solved them in all.
-		ahead: ahead ? { started: ahead.early, workers: ahead.hooks.workers() } : null,
+		// them so, and how many solved them in all; and whether on the division
+		// the browser kept rather than this worker's last run's.
+		ahead: ahead ? { started: ahead.early, workers: ahead.hooks.workers(), ...(ahead.kept ? { kept: true } : {}) } : null,
 		// Its outputs listed while the parts solved, and their packing for the
 		// page (`listMeanwhile`); null for the run to list them.
 		listed,
@@ -4198,20 +4266,26 @@ self.onmessage = async (ev) => {
 			if (cancelled) throw new SolverError('Simulation aborted', 0);
 			aheadMs = Date.now() - began;
 		}
-		let system = buildSystem(whole);
-		// The model's own build, as a run not started ahead takes it.
-		const buildMs = Date.now() - buildStarted - aheadMs;
-		// Their far-field layers, which a part waits for once built, sent as
-		// soon as the build lays them out, before the plan is made.
-		if (ahead) {
+		// Their far-field layers, which a part waits for once built, sent from
+		// inside the build as soon as the model can be worked out at its start,
+		// before df/dy is made (`beforeJacobian`), which on an assessment is
+		// more than half of the build; else once it is over, before the plan.
+		let layersMs = 0;
+		const sendLayers = (model) => {
+			const began = Date.now();
 			try {
-				ahead.sendLayers(wholeLayers(system, whole));
+				ahead.sendLayers(wholeLayers(model, whole));
 			} catch {
 				// Whatever stops it is met again below, where a run meets it.
 				ahead.abandon();
 				ahead = null;
 			}
-		}
+			layersMs += Date.now() - began;
+		};
+		let system = buildSystem(whole, ahead ? { beforeJacobian: sendLayers } : {});
+		// The model's own build, as a run not started ahead takes it.
+		const buildMs = Date.now() - buildStarted - aheadMs - layersMs;
+		if (ahead?.layers === LAYERS_LATER) sendLayers(system);
 		// Whether to solve it in parts, and how: see `runSplitPlan`.
 		const planned = runSplitPlan(msg, whole, system, buildMs);
 		const { timesKey } = planned;
@@ -4303,6 +4377,8 @@ self.onmessage = async (ev) => {
 		let estimatedWholeMs = null;
 		// Its outputs, listed and packed while its parts solved (`listMeanwhile`).
 		let listed = null;
+		// Its division, where its split worked, for the browser to keep.
+		let worked = null;
 		if (!results && plan.use) {
 			self.postMessage({ type: 'loading', id, stage: 'solving' });
 			try {
@@ -4317,6 +4393,7 @@ self.onmessage = async (ev) => {
 				ahead = null;
 				const split = await runSplit(args);
 				lastDivision = division;
+				worked = division;
 				results = new Results({
 					project: whole, system, solution: split.solution,
 					timing: { buildMs, solveMs: split.wallMs, totalMs: Date.now() - buildStarted },
@@ -4377,6 +4454,11 @@ self.onmessage = async (ev) => {
 			// What this run timed, for the page to keep and hand back with
 			// the model's next: see *MEASURED* in ../sim/split.js.
 			splitTimes: { key: timesKey, record },
+			// Its division, where its split worked, for the browser to keep and
+			// hand back with the model's first run in another worker; else
+			// none, and the browser lets go of the one it kept, as this worker
+			// has of its own (`keptDivision`).
+			division: { name: shortName(divisionKey(msg, whole)), kept: divisionToKeep(whole, worked) },
 		};
 
 		// What that run cost, for sizing a pool later. Every worker in a pool

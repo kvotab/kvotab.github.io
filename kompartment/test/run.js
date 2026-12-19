@@ -47513,13 +47513,13 @@ test('a run lets go of the run before, and gives its states back at once, before
 	assert((worker.match(/letLastGo\(\);/g) ?? []).length === 4, 'the run before is let go of elsewhere');
 });
 
-test('a run starts its parts on the last run’s division while its model is built, sends them its layers once built, and keeps them only where its plan divides it so again', async () => {
+test('a run starts its parts on the last run’s division while its model is built, sends them its layers from inside the build, and keeps them only where its plan divides it so again', async () => {
 	const split = await import('../src/sim/split.js');
 	const { runLogLines } = await import('../src/domain/runlog.js');
 	const { readFileSync } = await import('node:fs');
-	// The layers the parts are sent once the whole model is built, before its plan: the far-field example with I-129
-	// and Cl-36 beside its chain lays them out to the bit as the split lays them out after the plan, from the same
-	// build -- or every run started ahead would let its parts go.
+	// The layers the parts are sent from inside the whole model's build, before its df/dy is made: the far-field example
+	// with I-129 and Cl-36 beside its chain lays them out to the bit as the split lays them out after the plan, from the
+	// same build -- or every run started ahead would let its parts go.
 	const raw = JSON.parse(readFileSync(new URL('../examples/farfield.json', import.meta.url), 'utf8'));
 	raw.nuclides = [...raw.nuclides, 'I-129', 'Cl-36'];
 	raw.simulation = { ...raw.simulation, spacing: 'log' };
@@ -47530,21 +47530,23 @@ test('a run starts its parts on the last run’s division while its model is bui
 	raw.parameters.find((p) => p.name === 'Kd_matrix').entries.push(
 		...['I-129', 'Cl-36'].map((n) => ({ index: { Radionuclides: n }, value: 0 })));
 	const project = new Project(structuredClone(raw));
-	const full = buildSystem(project);
-	const sent = split.wholeLayers(full, project);
+	let sent = null;
+	let handed = 0;
+	const full = buildSystem(project, { beforeJacobian: (model) => { handed += 1; sent = split.wholeLayers(model, project); } });
 	// The plan made from the build divides it in three: the chain and the two tracers.
 	const plan = split.planSplit(full, project, { mode: 'on', workers: 2, nest: true });
 	assert(plan.use && plan.jobs.length === 3, plan.why);
 	const laid = split.wholeLayers(full, project);
-	assert(sent?.Rock && Object.keys(sent.Rock).length > 0 && JSON.stringify(sent) === JSON.stringify(laid),
-		'the layers sent before the plan are not those laid out after it');
+	assert(handed === 1 && sent?.Rock && Object.keys(sent.Rock).length > 0 && JSON.stringify(sent) === JSON.stringify(laid),
+		'the layers sent from inside the build are not those laid out after the plan');
 
 	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
 	const handler = worker.slice(worker.indexOf("if (msg.type !== 'run') return;"));
 	// Started on what the last split here left, which is used once, and for the same model only.
 	const ahead = worker.slice(worker.indexOf('function partsAhead('), worker.indexOf('function sameDivision('));
-	assert(/const last = lastDivision;\n\tlastDivision = null;/.test(ahead) && /last\.key !== divisionKey\(msg, whole\)/.test(ahead),
-		'a division is used twice, or for another model');
+	assert(/const last = lastDivision;\n\tlastDivision = null;/.test(ahead)
+		&& /const key = divisionKey\(msg, whole\);\n\tconst division = last\?\.key === key \? last : keptDivision\(msg\.divisions, whole, key\);\n\tif \(!division\) return null;/.test(ahead),
+	'a division is used twice, or for another model');
 	// All its workers but one: the whole model's build takes the place of the one held back, which starts once the run
 	// goes on with the others.
 	assert(/const AHEAD_HELD_BACK = 1;/.test(worker) && /hooks: \{ holdBack: AHEAD_HELD_BACK \},/.test(ahead)
@@ -47552,13 +47554,14 @@ test('a run starts its parts on the last run’s division while its model is bui
 		&& /ahead\.hooks\.more\(\);\n\t\treturn ahead\.solving;/.test(ahead), 'every worker is started ahead, or the one held back never');
 	// Sent without their layers. Before the build the run waits -- a worker's own workers start only while it waits, and
 	// not for ever -- until they are running; it builds the model once, as a run not started ahead does, and sends them
-	// the layers before it plans.
+	// the layers from inside the build, before df/dy is made, or else once it is over, before it plans; the time that
+	// takes is not the build's.
 	assert(/layers: LAYERS_LATER,/.test(ahead)
 		&& /ahead\.hooks\.started, ahead\.solving\.catch\(\(\) => \{\}\), new Promise\(\(resolve\) => \{ setTimeout\(resolve, AHEAD_START_MS\); \}\),/.test(ahead)
 		&& /ahead\.layers = layers;\n\t\tahead\.hooks\.tell\(\{ type: 'part-layers', layers \}\);/.test(ahead),
 	'the parts are not waited on, or not sent their layers after');
-	assert(/ahead = partsAhead\(msg, whole\);[\s\S]{0,120}?if \(ahead\) \{\n\t+const began = Date\.now\(\);\n\t+await ahead\.running\(\);\n\t+if \(cancelled\) throw new SolverError\('Simulation aborted', 0\);\n\t+aheadMs = Date\.now\(\) - began;\n\t+\}\n\t+let system = buildSystem\(whole\);\n[^\n]*\n\t+const buildMs = Date\.now\(\) - buildStarted - aheadMs;[\s\S]{0,300}?if \(ahead\) \{\n\t+try \{\n\t+ahead\.sendLayers\(wholeLayers\(system, whole\)\);[\s\S]{0,300}?const planned = runSplitPlan\(msg, whole, system, buildMs\);/.test(handler),
-		'the parts are not started and waited on before the build, or not sent their layers before the plan, or the build is timed with them');
+	assert(/ahead = partsAhead\(msg, whole\);[\s\S]{0,120}?if \(ahead\) \{\n\t+const began = Date\.now\(\);\n\t+await ahead\.running\(\);\n\t+if \(cancelled\) throw new SolverError\('Simulation aborted', 0\);\n\t+aheadMs = Date\.now\(\) - began;\n\t+\}\n(\t+\/\/[^\n]*\n)+\t+let layersMs = 0;\n\t+const sendLayers = \(model\) => \{\n\t+const began = Date\.now\(\);\n\t+try \{\n\t+ahead\.sendLayers\(wholeLayers\(model, whole\)\);\n\t+\} catch \{\n(\t+\/\/[^\n]*\n)*\t+ahead\.abandon\(\);\n\t+ahead = null;\n\t+\}\n\t+layersMs \+= Date\.now\(\) - began;\n\t+\};\n\t+let system = buildSystem\(whole, ahead \? \{ beforeJacobian: sendLayers \} : \{\}\);\n[^\n]*\n\t+const buildMs = Date\.now\(\) - buildStarted - aheadMs - layersMs;\n\t+if \(ahead\?\.layers === LAYERS_LATER\) sendLayers\(system\);\n[^\n]*\n\t+const planned = runSplitPlan\(msg, whole, system, buildMs\);/.test(handler),
+	'the parts are not started and waited on before the build, or not sent their layers from inside it or before the plan, or the build is timed with them');
 	// Built once: a second build of the model, without its Jacobian, to send the layers sooner, made the tab's runs
 	// slow down and stop after a few in a row.
 	assert(!/buildSystem\(whole, \{ jacobian: false \}\)/.test(worker), 'the model is built twice to send its layers');
@@ -47583,27 +47586,184 @@ test('a run starts its parts on the last run’s division while its model is bui
 	assert(/if \(ahead && !sameLayers\(ahead\.layers, layers\)\) \{\n\t+ahead\.abandon\(\);/.test(splitRun)
 		&& /solving = ahead\.take\(report\);/.test(splitRun)
 		&& /\} catch \(e\) \{\n(\t+\/\/[^\n]*\n)+\t+ahead\?\.abandon\(\);\n\t+listing\?\.stop\(\);\n\t+throw e;/.test(splitRun)
-		&& /ahead: ahead \? \{ started: ahead\.early, workers: ahead\.hooks\.workers\(\) \} : null,/.test(splitRun),
+		&& /ahead: ahead \? \{ started: ahead\.early, workers: ahead\.hooks\.workers\(\), \.\.\.\(ahead\.kept \? \{ kept: true \} : \{\}\) \} : null,/.test(splitRun),
 	'a split keeps parts sent other layers, or leaves them at work');
 	assert(/return sent !== LAYERS_LATER && JSON\.stringify\(sent \?\? null\) === JSON\.stringify\(layers \?\? null\);/.test(worker),
 		'layers not yet sent are taken for the build’s');
 	// Remembered from a split that worked, and only then; and said, in the run's account and its log.
-	assert(/const split = await runSplit\(args\);\n\t+lastDivision = division;/.test(handler)
+	assert(/const split = await runSplit\(args\);\n\t+lastDivision = division;\n\t+worked = division;/.test(handler)
 		&& /if \(split\.ahead\) plan\.ahead = split\.ahead;/.test(handler) && /\.\.\.\(plan\.ahead \? \{ ahead: plan\.ahead \} : \{\}\),/.test(handler),
 	'a division is remembered from a split that failed, or a run does not say its parts were started ahead');
-	const said = (aheadToo) => runLogLines({
+	const said = (aheadToo, kept = false) => runLogLines({
 		project: raw,
 		payload: {
 			stats: { split: {
-				used: true, parts: 3, workers: 2, mode: 'auto', why: 'measured', ...(aheadToo ? { ahead: { started: 1, workers: 2 } } : {}),
+				used: true, parts: 3, workers: 2, mode: 'auto', why: 'measured',
+				...(aheadToo ? { ahead: { started: 1, workers: 2, ...(kept ? { kept: true } : {}) } } : {}),
 				jobs: [{ materials: ['I-129'], states: 1, nsteps: 1, buildMs: 1, solveMs: 1 }],
 			} },
 			timing: {}, t: [], outputs: [],
 		},
 	}).filter((line) => line.includes('while the model was built'));
 	assert(said(true).length === 1 && said(false).length === 0
-		&& said(true)[0] === '    1 of the 2 workers started their parts while the model was built, as the run before divided it',
-	`the run log does not say when the parts were started ahead, and by how many workers: ${said(true)}`);
+		&& said(true)[0] === '    1 of the 2 workers started their parts while the model was built, as the run before divided it'
+		&& said(true, true)[0] === '    1 of the 2 workers started their parts while the model was built, as its last split in this browser divided it',
+	`the run log does not say when the parts were started ahead, by how many workers and on whose division: ${said(true)} / ${said(true, true)}`);
+});
+
+test('a build hands its model over before df/dy is made, and goes on as it would have: the same matrix, values and run', async () => {
+	const split = await import('../src/sim/split.js');
+	const { readFileSync } = await import('node:fs');
+	const bits = (a) => Array.from(new BigUint64Array(Float64Array.from(a).buffer), String).join();
+	const base = JSON.parse(readFileSync(new URL('../examples/farfield.json', import.meta.url), 'utf8'));
+	// The far-field example; a path beside it worked out semi-analytically, which keeps what it works out at an
+	// instant; and its travel time read off a snapshot, which a model handed over before its recorders are primed
+	// reads otherwise, so that the layers laid out from it are not the run's and are left where they were laid out.
+	const beside = structuredClone(base);
+	beside.farfields.push({ ...structuredClone(base.farfields[0]), name: 'Rock2', method: 'semi-analytical' });
+	beside.transfers.push(
+		{ name: 'Leach2', from: 'Vault', to: 'Rock2', rate: 'leach_rate', multiply_by_donor: true, unit: '1/year' },
+		{ name: 'Release2', from: 'Rock2', to: 'Well', rate: 'Rock2', multiply_by_donor: false, unit: 'Bq/year', index_lists: ['Radionuclides'] });
+	const snapped = structuredClone(base);
+	snapped.expressions.push({ name: 'TW_now', equation: '25', unit: 'year', index_lists: [] });
+	snapped.triggers = [{ name: 'Never', first: 'time', second: '1e12', direction: 'rising', index_lists: [] }];
+	snapped.snapshots = [{ name: 'Snap_tw', target: 'TW_now', initial: '30', unit: 'year', trigger: 'Never', index_lists: [] }];
+	snapped.farfields[0].tw = '50 + Snap_tw';
+	// And a travel time that follows the clock, whose layers are those of the instant they are first asked for.
+	const clocked = structuredClone(base);
+	clocked.farfields[0].tw = '50 + time / 1e4';
+	const models = [['the far-field example', base, true], ['a semi-analytical path beside', beside, true],
+		['a travel time off a snapshot', snapped, false], ['a travel time that follows the clock', clocked, true]];
+	for (const [name, raw, layersAlike] of models) {
+		const build = (hook, jacobian) => {
+			const project = new Project(structuredClone(raw));
+			const out = { project, handed: null, calls: 0 };
+			out.system = buildSystem(project, hook ? {
+				jacobian,
+				beforeJacobian: (model) => {
+					out.calls += 1;
+					out.early = !('jacobian' in model) && typeof model.evaluateAlgebraic === 'function';
+					out.handed = JSON.stringify(split.wholeLayers(model, project));
+				},
+			} : { jacobian });
+			return out;
+		};
+		// A run of each, the same to the bit in the same steps.
+		const plain = build(false, true);
+		const hooked = build(true, true);
+		const ran = run(plain.project, { system: plain.system });
+		const again = run(hooked.project, { system: hooked.system });
+		assert(bits(ran.t) === bits(again.t) && ran.y.every((row, i) => bits(row) === bits(again.y[i]))
+			&& ran.stats.nsteps === again.stats.nsteps, `${name}: another run`);
+		// With df/dy, whose probe lays the paths out again, and without, which leaves them as the hook would have: the
+		// same df/dy, the layers handed over the run's where the recorders do not move them, and the values and the
+		// derivative each system gives before it is run, once its layers have been laid out for the parts, at the run's
+		// rows, as a split's results are made from it. The derivative holds the layers: what a path releases is read
+		// off its fracture alone.
+		const at = (u, i) => {
+			const out = new Float64Array(u.system.layout.nstate);
+			u.system.dydt(ran.t[i], ran.y[i], out);
+			return `${bits(u.system.evaluateAlgebraic(ran.t[i], ran.y[i]))};${bits(out)}`;
+		};
+		for (const jacobian of [true, false]) {
+			const label = `${name}${jacobian ? '' : ', no df/dy'}`;
+			const [a, b] = [build(false, jacobian), build(true, jacobian)];
+			const laid = JSON.stringify(split.wholeLayers(a.system, a.project));
+			assert(b.calls === 1 && b.early && laid !== 'null' && (b.handed === laid) === layersAlike,
+				`${label}: handed over ${b.calls} times, or the layers handed over ${b.handed === laid ? 'are' : 'are not'} the run’s`);
+			split.wholeLayers(b.system, b.project);
+			assert(a.system.source.jacobian === b.system.source.jacobian && a.system.jacobian.available === b.system.jacobian.available,
+				`${label}: another df/dy`);
+			const step = Math.max(1, Math.floor(ran.t.length / 12));
+			for (let i = 0; i < ran.t.length; i += step) assert(at(a, i) === at(b, i), `${label}: other values at ${ran.t[i]} before a run`);
+			// Asked first at the run's last row, nothing primed: the paths lay their layers out there, as they would have
+			// without the hook -- not where it worked the model out. With df/dy, the build's probe lays them out first.
+			const last = ran.t.length - 1;
+			assert(at(build(false, jacobian), last) === at(build(true, jacobian), last), `${label}: other values asked first at ${ran.t[last]}`);
+		}
+	}
+	// What working the model out leaves is put back: the build's evaluation state, and its paths on cells, which nothing
+	// asked before, restarted as a run restarts them.
+	const builder = readFileSync(new URL('../src/sim/builder.js', import.meta.url), 'utf8');
+	assert(/beforeJacobian\(\{ layout: \{ farfields: farfLayout, indexSpace: space \}, paths: FARF, initialState, evaluateAlgebraic \}\);\n\t+\} finally \{\n\t+X\.set\(keep\.X\);\n\t+ctx\.t = keep\.t;\n\t+clockAt = keep\.clockAt;\n\t+loT = keep\.loT;\n\t+hiT = keep\.hiT;\n\t+loX\.set\(keep\.loX\);\n\t+hiX\.set\(keep\.hiX\);\n\t+for \(const F of FARF\) if \(F instanceof FarfPath\) F\.restart\(\);/.test(builder),
+		'the build is not put back as it was after its model is handed over');
+});
+
+test('a model’s first run in another worker starts its parts on the division this browser kept from its last split that worked', async () => {
+	const split = await import('../src/sim/split.js');
+	const { runLogLines } = await import('../src/domain/runlog.js');
+	const { readFileSync } = await import('node:fs');
+	const worker = readFileSync(new URL('../src/worker/sim-worker.js', import.meta.url), 'utf8');
+	// The worker's own numbering of a model's materials, and its division kept and read back.
+	const from = worker.indexOf('function materialNames(');
+	const source = worker.slice(from, worker.indexOf('\n}\n', worker.indexOf('function keptDivision(')) + 3);
+	// eslint-disable-next-line no-new-func
+	const { materialNames, divisionToKeep, keptDivision } = new Function('shortName', `${source}\nreturn { materialNames, divisionToKeep, keptDivision };`)(split.shortName);
+	// The far-field example with I-129 and Cl-36 beside its chain, divided in three on two workers, by its plan.
+	const raw = JSON.parse(readFileSync(new URL('../examples/farfield.json', import.meta.url), 'utf8'));
+	raw.nuclides = [...raw.nuclides, 'I-129', 'Cl-36'];
+	raw.simulation = { ...raw.simulation, spacing: 'log' };
+	delete raw.simulation.output_times;
+	raw.compartments[0].entries = [...(raw.compartments[0].entries ?? []),
+		...['I-129', 'Cl-36'].map((n) => ({ index: { Radionuclides: n }, initial: '1e12' }))];
+	raw.parameters.find((p) => p.name === 'Kd_matrix').entries.push(
+		...['I-129', 'Cl-36'].map((n) => ({ index: { Radionuclides: n }, value: 0 })));
+	const whole = new Project(structuredClone(raw));
+	const plan = split.planSplit(buildSystem(whole), whole, { mode: 'on', workers: 2, nest: true });
+	assert(plan.use && plan.jobs.length === 3, plan.why);
+	const { jobs } = split.binJobs(plan);
+	const key = 'the division key';
+	const division = { key, work: jobs.map((job) => ({ materials: [...job.materials], states: job.states })), workers: plan.bins.length };
+	// Kept as numbers: no name of the model's goes into the browser, and the same division comes back for the model.
+	const kept = JSON.parse(JSON.stringify(divisionToKeep(whole, division)));
+	assert(JSON.stringify(materialNames(whole)) === JSON.stringify(['U-238', 'U-234', 'Th-230', 'I-129', 'Cl-36']),
+		`materials numbered as ${materialNames(whole)}`);
+	assert(!/[A-Z]/.test(JSON.stringify(kept)) && kept.jobs.flat().every(Number.isInteger), `kept as ${JSON.stringify(kept)}`);
+	const back = keptDivision({ [split.shortName(key)]: kept }, whole, key);
+	assert(back?.kept === true && back.key === key && back.workers === division.workers
+		&& JSON.stringify(back.work) === JSON.stringify(division.work), `read back as ${JSON.stringify(back)}`);
+	// None for another model's name, for nothing kept, or for what cannot be this model's.
+	const read = (k) => keptDivision({ [split.shortName(key)]: k }, whole, key);
+	assert(keptDivision({ [split.shortName(key)]: kept }, whole, 'another key') === null && keptDivision(undefined, whole, key) === null,
+		'another model’s division is taken');
+	const junk = [
+		null, [], {}, { ...kept, jobs: [] }, { ...kept, jobs: [[]] , states: [1] }, { ...kept, jobs: kept.jobs.map((j) => [...j, 99]) },
+		{ ...kept, jobs: kept.jobs.map((j) => [...j, kept.jobs[0][0]]) }, { ...kept, jobs: kept.jobs.map((j) => j.map(String)) },
+		{ ...kept, workers: 0 }, { ...kept, workers: kept.jobs.length + 1 }, { ...kept, workers: 1.5 }, { ...kept, states: kept.states.slice(1) },
+		{ ...kept, states: kept.states.map((n) => n + 0.5) }, { ...kept, states: kept.states.map((n) => -n - 1) }, { ...kept, jobs: 'x' },
+	];
+	for (const k of junk) assert(read(k) === null, `taken: ${JSON.stringify(k)}`);
+	// A material the model no longer has is no division to keep.
+	assert(divisionToKeep(whole, { ...division, work: [{ materials: ['Ra-226'], states: 1 }] }) === null && divisionToKeep(whole, null) === null,
+		'a division kept with a material the model has not');
+
+	// Where the worker takes it: where its own last run is not this model's, a run sent the browser's divisions starts
+	// its parts on the one kept for it; and every run says what the browser is to keep -- the division of a split that
+	// worked, and nothing, which lets go of the one kept, where the run was not split or its split failed.
+	const ahead = worker.slice(worker.indexOf('function partsAhead('), worker.indexOf('function sameDivision('));
+	assert(/if \(\(!last && !msg\.divisions\) \|\| msg\.workers === 1 \|\| !canNest\(\)\) return null;/.test(ahead)
+		&& /work: division\.work, workers: division\.workers, kept: division\.kept === true,/.test(ahead), 'the kept division is not started on');
+	const handler = worker.slice(worker.indexOf("if (msg.type !== 'run') return;"));
+	assert(/let worked = null;/.test(handler) && /lastDivision = division;\n\t+worked = division;/.test(handler)
+		&& /division: \{ name: shortName\(divisionKey\(msg, whole\)\), kept: divisionToKeep\(whole, worked\) \},/.test(handler),
+	'the page is not told the division to keep, or to let go of it');
+	// Said in the run's account and its log.
+	const said = runLogLines({
+		project: raw,
+		payload: {
+			stats: { split: {
+				used: true, parts: 3, workers: 2, mode: 'auto', why: 'measured', ahead: { started: 1, workers: 2, kept: true },
+				jobs: [{ materials: ['I-129'], states: 1, nsteps: 1, buildMs: 1, solveMs: 1 }],
+			} },
+			timing: {}, t: [], outputs: [],
+		},
+	}).filter((line) => line.includes('while the model was built'));
+	assert(said.length === 1 && said[0].endsWith('as its last split in this browser divided it'), `${said}`);
+	// The page sends every division it keeps with a run, and keeps what the run says, the page in sight or not: a
+	// division is no timing.
+	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
+	assert(/const division = payload\?\.division;\n\t+if \(division\) \{\n\t+delete payload\.division;\n\t+keepDivision\(division\.name, division\.kept \?\? null\);\n\t+\}\n\t+const timed = payload\?\.splitTimes;/.test(app),
+		'the page does not keep the division a run says, or lets it travel with the run');
 });
 
 test('a split’s workers held back start when asked, each on the next job left, and the split waits for them all', async () => {
@@ -48032,7 +48192,7 @@ test('a split is weighed against a whole solve that was timed, and a model only 
 	// sight; what a run timed is kept unless the page was hidden during it.
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
 	assert((app.match(/\.\.\.splitKnowledge\(\),/g) ?? []).length === 4, 'a run is started without what has been timed');
-	assert(/return \{ splitTimes: splitTimes\(\), hidden \};/.test(app)
+	assert(/return \{ splitTimes: splitTimes\(\), divisions: divisions\(\), hidden \};/.test(app)
 		&& /if \(!hiddenInRun\) keepSplitTimes\(timed\.key, timed\.record\);/.test(app)
 		&& /document\.addEventListener\('visibilitychange', \(\) => \{\n\t+if \(document\.visibilityState !== 'visible'\) hiddenInRun = true;/.test(app)
 		&& /hiddenInRun = false;\n\t+ensureWorker\(\)\.postMessage\(\{\n\t+type: reuse \? 're-evaluate' : 'run',/.test(app), 'a run in the background is kept');
@@ -48102,6 +48262,61 @@ test('what a browser has timed is kept between visits, and the least recently ru
 	// storage keys with the other names.
 	assert(readFileSync(new URL('../src/ui/splittimes.js', import.meta.url), 'utf8').includes("const KEY = 'kompartment.split';"),
 		'the key the timings are kept under was renamed — every browser forgets what it learned');
+});
+
+test('how a browser last divided each model is kept between visits, let go where a run of it was not split, and holds numbers only', async () => {
+	const times = await import('../src/ui/splittimes.js');
+	const { readFileSync } = await import('node:fs');
+	const made = () => {
+		const map = new Map();
+		const wrote = [];
+		return { map, wrote, getItem: (k) => (map.has(k) ? map.get(k) : null), setItem: (k, v) => { wrote.push(k); map.set(k, String(v)); } };
+	};
+	try {
+		const store = made();
+		times.useStorage(store);
+		assert(JSON.stringify(times.divisions()) === '{}', 'something from nothing');
+		const division = { jobs: [[0, 1, 2], [3], [4]], states: [123, 41, 41], workers: 2 };
+		times.keepDivision('a1', division, 1000);
+		times.keepDivision('b2', { jobs: [[0], [1]], states: [5, 5], workers: 2 }, 2000);
+		// What the worker is sent is the divisions as they were kept, apart from the times; and the times' list is
+		// another.
+		assert(JSON.stringify(times.divisions()) === JSON.stringify({ a1: division, b2: { jobs: [[0], [1]], states: [5, 5], workers: 2 } }),
+			JSON.stringify(times.divisions()));
+		assert(JSON.stringify(times.splitTimes()) === '{}' && store.map.has('kompartment.divisions') && !store.map.has('kompartment.split'),
+			'the divisions are kept with the times');
+		// Another page of this browser reads them.
+		times.useStorage(store);
+		assert(JSON.stringify(times.divisions().a1) === JSON.stringify(division), 'not stored');
+		// A run of the model that was not split lets go of its division; a name with none writes nothing.
+		times.keepDivision('b2', null, 3000);
+		const writes = store.wrote.length;
+		times.keepDivision('zz', null, 3001);
+		times.keepDivision('constructor', null, 3002);
+		assert(!('b2' in times.divisions()) && 'a1' in times.divisions() && store.wrote.length === writes,
+			'a division not let go of, or let go of what was not kept');
+		// The least recently run goes first.
+		for (let k = 0; k < times.MOST_RECORDS; k++) times.keepDivision(`m${k}`, { jobs: [[k]], states: [1], workers: 1 }, 4000 + k);
+		const kept = times.divisions();
+		assert(Object.keys(kept).length === times.MOST_RECORDS && !('a1' in kept) && 'm0' in kept, `${Object.keys(kept).length} divisions`);
+		// What is not a division is not kept, and what cannot be read is nothing.
+		times.keepDivision('', division);
+		times.keepDivision('x', [1, 2]);
+		times.keepDivision('y', { jobs: 3 });
+		assert(!('x' in times.divisions()) && !('y' in times.divisions()) && !('' in times.divisions()), 'something that is not a division');
+		const broken = made();
+		broken.map.set('kompartment.divisions', '{"a1": {"jobs": [[0]]}, ');
+		times.useStorage(broken);
+		assert(JSON.stringify(times.divisions()) === '{}', 'half a file was read');
+		// A browser that will not store: kept for as long as the page is open.
+		times.useStorage({ getItem: () => { throw new Error('no'); }, setItem: () => { throw new Error('no'); } });
+		times.keepDivision('p', division, 1);
+		assert(times.divisions().p?.workers === 2, 'a page that cannot store forgot at once');
+	} finally {
+		times.useStorage(null);
+	}
+	assert(readFileSync(new URL('../src/ui/splittimes.js', import.meta.url), 'utf8').includes("const DIVISIONS = 'kompartment.divisions';"),
+		'the key the divisions are kept under was renamed — every browser forgets them');
 });
 
 test('opening a file says how far it has got: the import is taken a step at a time', async () => {

@@ -2916,18 +2916,23 @@ background: a browser holds a tab it is not showing back, several times over,
 so a long run is best left in front.
 
 **A model run again starts its parts at once.** The page keeps its worker
-between runs, and the worker remembers how it divided the model the last time.
-The next run of the same model — the same materials on and off, the same
+between runs, and the worker remembers how it divided the model the last time;
+this browser keeps that too, beside the times, so that a model's first run in a
+page opened again, or after **Stop**, does the same once the browser has split
+the model. A run of the same model — the same materials on and off, the same
 simulation and split settings, the same number of cores — starts those parts as
 soon as it has read the model, so that they are built while the whole model is:
 on all its cores but one, so that no more models are built at once than there
 are cores. Once the whole model is built, the run keeps the parts if it would
 divide the model the same way, and the last core starts on the parts left;
 otherwise it lets them go and starts its parts afresh. Either way the results
-are those of a run that did not, to the last digit: only the time changes. The
-first run in a page, and the first after **Stop**, start nothing early: on an
-assessment split on six cores, a run again took about 20 seconds where the first
-took about 21. The run log says when a run's parts were started so.
+are those of a run that did not, to the last digit: only the time changes. On an
+assessment split on six cores, a run that started its parts so took about 19
+seconds where one that started nothing early took about 20. What the browser
+keeps of a division is numbers — which of the model's materials went together,
+by their place in it, and on how many cores — and a run of the model that is not
+split lets it go. The run log says when a run's parts were started so, and on
+whose division.
 
 **How many cores is also a question of memory.** Every core's worker builds a
 model the size of the whole one — switching materials off shortens what the

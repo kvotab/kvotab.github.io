@@ -78,7 +78,9 @@ import * as aside from './aside.js';
 import * as shared from './clipboard.js';
 import { workersFor } from '../worker/prob-pool.js';
 import { SPLIT_MODES } from '../sim/split.js';
-import { splitTimes, keepSplitTimes } from './splittimes.js';
+import {
+	splitTimes, keepSplitTimes, divisions, keepDivision,
+} from './splittimes.js';
 import { chosenCores, chooseCores, poolNote, machineCores, coresText } from './cores.js';
 import {
 	scenariosToRun, otherScenarios, scenarioModel, scenarioLabel, runsAtOnce, withScenarios,
@@ -1928,23 +1930,33 @@ function splitShare() {
 
 /**
  * What goes with a run for its worker to plan a split by: what this browser
- * has timed the solves of its models to take, whole and in parts
- * (./splittimes.js), and whether the page is out of sight as the run starts.
- * A browser holds a tab in the background back, and neither way of solving is
- * then itself: nothing is compared in such a run, and nothing a run times
- * while the page was hidden at any point is kept (`keepTimed`).
+ * has timed the solves of its models to take, whole and in parts, and how it
+ * last divided each into parts (./splittimes.js), and whether the page is out
+ * of sight as the run starts. A browser holds a tab in the background back,
+ * and neither way of solving is then itself: nothing is compared in such a
+ * run, and nothing a run times while the page was hidden at any point is kept
+ * (`keepTimed`). Its division is kept all the same: it is no timing.
  */
 function splitKnowledge() {
 	const hidden = document.visibilityState !== 'visible';
 	if (hidden) hiddenInRun = true;
-	return { splitTimes: splitTimes(), hidden };
+	return { splitTimes: splitTimes(), divisions: divisions(), hidden };
 }
 
 /** Whether the page has been out of sight since the run now going began. */
 let hiddenInRun = false;
 
-/** Keeps what a finished run timed, unless the page was out of sight during it. */
+/**
+ * Keeps what a finished run timed, unless the page was out of sight during
+ * it, and how its split divided the model, or lets go of the division kept
+ * where it was not split or its split did not work.
+ */
 function keepTimed(payload) {
+	const division = payload?.division;
+	if (division) {
+		delete payload.division;
+		keepDivision(division.name, division.kept ?? null);
+	}
 	const timed = payload?.splitTimes;
 	if (!timed) return;
 	delete payload.splitTimes;

@@ -6064,7 +6064,8 @@ second or so, and never more than a second (`AHEAD_START_MS`). The parts are
 sent the model's text and their materials as before, but not the far-field
 layers, which are the whole model's: a part waits for them once built
 (`part-layers`), and they are sent as soon as the coordinator's build lays them
-out, before it plans. The parts are kept where the plan starts the same jobs,
+out, before it plans (now from inside the build: *Their layers from inside the
+build*, below). The parts are kept where the plan starts the same jobs,
 each with the same materials, on as many workers, sent the same text
 (`sameDivision`), and the layers the split lays out are those sent
 (`sameLayers`); the jobs not yet started then go with their layers, and the
@@ -6073,7 +6074,8 @@ run's account and its log say so, and how many workers started early
 they are let go and the run goes on as it would have. Either way its states are
 those it would have had, to the bit. A division is used once, and kept only from
 a split that worked; the first run of a model in a worker, and the first after a
-Stop, which replaces the worker, start nothing early. A Stop during the build
+Stop, which replaces the worker, started nothing early, until the browser kept
+the division too (below). A Stop during the build
 reaches the early parts only when the page ends this worker, which ends them: in
 Chrome, a worker ended in the middle of a long loop took its own worker with it
 1.9 s later, and an idle one at once. On the assessment in Chrome, split on six
@@ -6112,6 +6114,96 @@ none for no jobs, and none started once the split has failed or been given up.
 Of 26 deliberate faults the tests catch 25; the one missed, workers let go
 without being closed, does no harm, since `solveInTurn` closes a worker as soon
 as its job is given up.
+
+**Their layers from inside the build, and a division the browser keeps.**
+Profiled again after the parts were started ahead, a run again's early parts
+waited for the far-field layers, sent once the coordinator's build was over,
+though they are worked out from the model at its start, which the build has
+well before df/dy is made: on the assessment's trial in Node, at 0.79 s of a
+1.9 s build. `buildSystem` now takes `beforeJacobian(model)`, handed the model
+as soon as it can be worked out -- its far-field layout and index space, its
+paths, its initial state and its algebra -- before df/dy is made, and the worker
+sends the layers from it (`sendLayers` in the run handler), or else once the
+build is over, as before; the time that takes is not the build's (`layersMs`).
+Its recorders are not primed there: where a path's settings read one, the
+layers handed over are not those the split lays out after the plan, and
+`sameLayers` lets the parts go, as it lets any other layers go. Whatever working
+the model out leaves is put back -- `X`, the clock and its caches -- and the
+paths on cells, which lay out their layers and keep their rates at the first
+value asked of them, and which nothing has asked before, are restarted as a run
+restarts them (`restartPaths`): the build's own probe of df/dy lays them out
+again from its own values, but a build without df/dy would have kept layers
+laid out from unprimed recorders for whatever reads the system before a run, as
+a split's results are made from it. A path worked out semi-analytically keeps
+only what it works out at an instant from the history it holds, which nothing
+there changes, and works it out again once the history moves. The system built
+so is the same: its df/dy, the values it gives before a run and the run itself,
+to the bit, on every example, on the trial, and on the far-field example with a
+semi-analytical path beside its path on cells, with its travel time read off a
+snapshot, and with one that follows the clock, with df/dy and without. The paths'
+restart shows only where the system is first asked at another instant, nothing
+primed, and the path's settings follow the clock: every run and every split
+primes its recorders first, and the first pass of that lays the layers out from
+recorders that read as they read before priming, as they did in the hook. `X`
+and the context's time put back show nowhere -- every reader works out again what
+it reads -- and are put back all the same.
+
+The worker's `lastDivision` goes with the worker, so a model's first run in a
+page opened again, or after a Stop, started nothing early. The browser now keeps
+the division of each model's last split that worked beside its split times
+(`keepDivision` in `src/ui/splittimes.js`, under `kompartment.divisions`, at
+most `MOST_RECORDS`, the least recently run let go first), under the short name
+of its `divisionKey`, and in numbers only: each job's materials by their place
+among the model's (`materialNames`: its nuclides, then the indices of its lists
+of materials, each name once), each job's states, and the workers
+(`divisionToKeep`); the assessment's, 32 parts of 53 materials on six workers,
+comes to 411 bytes. Every run says what to keep
+(`division` in its payload): the division of a split that worked, else null,
+which lets go of the one kept, as the worker lets go of its own. The page keeps
+it whether it was in sight or not, since it is no timing (`keepTimed`), and
+sends them all with every run (`splitKnowledge`). `partsAhead` takes the
+worker's own where it is this model's, else the one kept (`keptDivision`),
+refused where it cannot be this model's: a job with no materials, a number past
+them, a material in two jobs, workers fewer than one or more than the jobs.
+Kept or not, a division only says where the parts start: `sameDivision` and
+`sameLayers` decide, as before, whether the run goes on with them, so a run's
+states are those it would have had either way. The run's account and its log
+say which it was (`kept`). Timed on the assessment in Chrome, split on six
+workers by the page's own code, against the code before and against the kept
+division alone, its layers sent once the build is over, in six rounds rotated,
+each first run in a tab of its own, other programs on about one core: a first
+run took 18.88 to 19.37 s where it took 20.15 to 20.50 (1.20 s less, the median
+of the rounds, which ranged from 0.82 to 1.56), 0.81 s of it from the division
+kept (0.72 to 0.99) and 0.40 from the layers sent from inside the build (0.02 to
+0.59); a run again took 18.86 to 19.17 s where it took 19.04 to 19.70 (0.21 s
+less; 0.04 to 0.69), and 0.36 s less than with its layers sent after the build
+(0.21 to 0.63). Every run's outputs, account, times, balance and 3,000 of its
+series were the same to the bit, Chrome's own CPU came to 151 to 155 s a run on
+all three, and the tab's peak was the same. The layers sent early set the parts
+already built solving beside the whole model's df/dy, where they waited before,
+and the coordinator's own time outside the parts grew by about a quarter of a
+second: with cores to spare that is more than paid back. With other programs on
+about two cores, alternated with the code before over four rounds, the
+differences were lost in the noise -- a run again from 1.39 s less to 1.39 s
+more, a first run from 0.56 s less to 0.90 more -- as the runs of the code
+before were among themselves. `test/run.js` builds the far-field example
+and those three with the model handed over and without, with df/dy and without:
+the same df/dy, the same values and derivative before a run, from the start or
+asked first at the last row, and the same run, to the bit; it
+runs the worker's own numbering, keeping and reading back of a division on the
+example's plan, and fifteen kinds of what must be refused; and the browser's
+list. The Chrome split-apart test hands a fresh worker the division a run left:
+its parts start on it and it is the same to the bit; another model's, or one
+that makes no sense, is not taken; the model divided otherwise under the same
+name lets them go and leaves its own; and the far-field example, its layers
+sent from inside the build, is the same to the bit. Of 23 deliberate faults the
+tests catch 22. The one missed numbers the materials with the lists before the
+nuclides, which on the far-field example is the same numbering; a division kept
+under an older numbering would read back as another division, which
+`sameDivision` lets go. Three of those caught -- `X` or the context's time not
+put back, and the semi-analytical paths restarted too -- only the tests' reading
+of the code sees, since none changes a value: a semi-analytical path prepares
+itself again when asked.
 
 **Runs let go as the page is left.** Chrome keeps a page left for another in its
 tab, to go back to (its back/forward cache), frozen with its workers and

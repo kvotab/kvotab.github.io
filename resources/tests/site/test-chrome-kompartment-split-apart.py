@@ -18,7 +18,12 @@ four parts) given two cores and a record of its solves:
     started ahead are let go, no worker of theirs is left, and the next run starts none; where it divides the model
     otherwise -- a decay pair added, which nothing read before the build shows -- they are let go, and the run is
     the same to the bit as in a fresh worker; and the far-field example, whose parts take the whole model's layers
-    when they come, is the same to the bit started ahead;
+    when they come, sent from inside its build, is the same to the bit started ahead;
+  - a split that worked leaves its division for the browser to keep, in numbers under a short name, and a run not
+    split says to let it go; a model's first run in a fresh worker -- a page opened again, or after a Stop -- sent
+    the divisions the browser keeps, starts its parts on its own (`keptDivision`), and is the same to the bit;
+    another model's, or one that makes no sense, is not taken; and a model divided otherwise under the same name
+    lets them go, is the same to the bit as without, and leaves its own;
   - and that the page raised nothing.
 
 Serve the repository and start headless Chrome (the recipe is in README.md), by default on ports 8765 and 9222;
@@ -60,7 +65,7 @@ window.__ask = (msg, keep = false) => new Promise((resolve) => {
       }
       const n = payload.outputs.length;
       heard.push({ type: 'done', split: payload.stats?.split ?? null, times: payload.splitTimes ?? null,
-        replayed: m.replayed ?? null, t: Array.from(payload.t) });
+        division: payload.division ?? null, replayed: m.replayed ?? null, t: Array.from(payload.t) });
       w.onmessage = async (ev2) => {
         if (ev2.data.type !== 'columns') return;
         const cols = ev2.data.columns;
@@ -324,6 +329,49 @@ async def main():
               'the far-field example: %r' % ([{k: f.get(k) for k in ('used', 'apart', 'ahead', 'parts', 'why')} for f in (f1, f2)],))
         check(ff_once.get('digest') and ff_once.get('digest') == ff_twice.get('digest'),
               'the far-field example, its parts started ahead, is not the same to the bit')
+
+        # 7. The division a split that worked leaves, which the page keeps for the browser (src/ui/splittimes.js) and
+        # sends with every run: a model's first run in a fresh worker -- a page opened again, or after a Stop -- starts
+        # its parts on it, and is the same to the bit.
+        AHEAD_KEPT = dict(AHEAD, kept=True)
+        given = (done_of(once) or {}).get('division') or {}
+        name, kept = given.get('name'), given.get('kept') or {}
+        check(name and kept.get('workers') == 2 and len(kept.get('jobs') or []) == 4
+              and sorted(i for j in kept['jobs'] for i in j) == [0, 1, 2, 3]
+              and all(isinstance(n, int) and n > 0 for n in kept.get('states') or [None]),
+              'the division a split that worked leaves: %r' % (given,))
+        check((done_of(short) or {}).get('division') == {'name': name, 'kept': None},
+              'a run not split does not let go of the division kept: %r' % ((done_of(short) or {}).get('division'),))
+        divisions = {name: kept} if name else {}
+        fresh = await ev('window.__ask(%s)' % json.dumps(run(with_split('auto'), 20, splitTimes=timed, divisions=divisions)))
+        k1 = (done_of(fresh) or {}).get('split') or {}
+        check(k1.get('used') is True and k1.get('apart') is True and k1.get('ahead') == AHEAD_KEPT and k1.get('parts') == 4,
+              'a first run in a fresh worker did not start its parts on the division kept: %r'
+              % ({k: k1.get(k) for k in ('used', 'apart', 'ahead', 'parts', 'why')},))
+        check(fresh.get('digest') and fresh.get('digest') == once.get('digest'),
+              'started on the division kept, the run is not the same to the bit')
+        # Another model's division is not taken, nor one that cannot be this model's.
+        other = await ev('window.__ask(%s)' % json.dumps(run(with_split('auto'), 21, splitTimes=timed, divisions={
+            'x%s' % name: kept, name: {'jobs': [[0, 9]], 'states': [1], 'workers': 1}})))
+        k2 = (done_of(other) or {}).get('split') or {}
+        check(k2.get('used') is True and not k2.get('ahead') and other.get('digest') == once.get('digest'),
+              'another model’s division, or one that makes no sense, was taken: %r' % ({k: k2.get(k) for k in ('used', 'ahead')},))
+        # The model divided otherwise under the same name: the four parts started on the biosphere's division are let
+        # go, it is solved in its own three, the same to the bit as in a fresh worker, and leaves its own division.
+        c_fresh = await ev('window.__ask(%s)' % json.dumps(run(coupled, 22, splitTimes=c_timed, divisions=divisions)))
+        k3 = (done_of(c_fresh) or {}).get('split') or {}
+        c_div = (done_of(c_fresh) or {}).get('division') or {}
+        check(k3.get('used') is True and k3.get('parts') == 3 and not k3.get('ahead') and c_fresh.get('digest') == c_ref.get('digest')
+              and c_div.get('name') == name and len((c_div.get('kept') or {}).get('jobs') or []) == 3,
+              'divided otherwise under the same name: %r' % (({k: k3.get(k) for k in ('used', 'parts', 'ahead')}, c_div),))
+        # And the far-field example, its layers sent from inside the build to parts started on the division kept.
+        ff_given = (done_of(ff_once) or {}).get('division') or {}
+        ff_fresh = await ev('window.__ask(%s)' % json.dumps(run(ff, 23, splitTimes=ff_timed, divisions={
+            ff_given.get('name') or '-': ff_given.get('kept')})))
+        k4 = (done_of(ff_fresh) or {}).get('split') or {}
+        check(k4.get('used') is True and k4.get('ahead') == AHEAD_KEPT and ff_fresh.get('digest') == ff_once.get('digest'),
+              'the far-field example, started in a fresh worker on the division kept: %r'
+              % ({k: k4.get(k) for k in ('used', 'ahead', 'parts', 'why')},))
 
         await ev('window.__worker?.terminate(); true')
         errors = await ev('window.__errors')

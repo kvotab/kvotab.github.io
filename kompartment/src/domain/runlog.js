@@ -112,10 +112,11 @@ export function runLogLines({ project, payload, replayed = null, build = '', at 
 				+ `compile ${Number(j.buildMs ?? 0).toFixed(1)} ms, solve ${Number(j.solveMs ?? 0).toFixed(0)} ms`);
 		}
 		// Its parts begun while the whole model was built, on the division of the
-		// run before, by all its workers but one.
+		// run before, or of the model's last split this browser kept, by all its
+		// workers but one.
 		if (split.ahead) {
 			out.push(`    ${split.ahead.started} of the ${split.ahead.workers} workers started their parts `
-				+ 'while the model was built, as the run before divided it');
+				+ `while the model was built, as ${split.ahead.kept ? 'its last split in this browser' : 'the run before'} divided it`);
 		}
 		// Against the whole solve as it was timed where this ran, when it has
 		// been; an engine's run says what the engine estimated from its parts.

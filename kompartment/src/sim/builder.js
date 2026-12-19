@@ -162,8 +162,13 @@ function inWords(message) {
  *   makes every colour of df/dy a pass of the whole tangent function, where the
  *   busiest rows would otherwise be made by passes of their own (`rowsApart` in
  *   ./jacobian.js): the same matrix, to the bit, the way it is checked.
+ *   `beforeJacobian(evaluable)` is handed the model as soon as it can be worked
+ *   out, before df/dy is made: `{layout: {farfields, indexSpace}, paths,
+ *   initialState, evaluateAlgebraic}`, its recorders not primed; what it
+ *   leaves in the build's state is put back after, and the far-field paths on
+ *   cells start afresh (see where it is called).
  */
-export function buildSystem(project, { jacobian: wantJacobian = true, rowsApart = true } = {}) {
+export function buildSystem(project, { jacobian: wantJacobian = true, rowsApart = true, beforeJacobian = null } = {}) {
 	// A transport sub-system is a chain of N compartments drawn as two. It is
 	// unrolled here, before anything is laid out, into ordinary compartments
 	// and transfers -- see ./transport.js -- so that nothing below has to know
@@ -2876,6 +2881,38 @@ export function buildSystem(project, { jacobian: wantJacobian = true, rowsApart 
 			X, MAPS, TAB, MEM, FARF, DEC, parseEquation,
 		},
 	);
+
+	// The model as far as it can be worked out at a time and a state, for the
+	// caller to read before df/dy is made, which is most of a large model's
+	// build: a split run's parts, started on the model while it is built, are
+	// sent the far-field paths' layers from it (`wholeLayers` in ./split.js).
+	// Its recorders are not primed. Whatever working it out leaves in `X`, the
+	// clock and its caches is put back, so that the rest of the build runs on
+	// what it would have run on without it. So are the far-field paths worked
+	// out on cells, which lay out their layers, and keep the rates they work
+	// out, at the first value asked of them: nothing before this has asked
+	// them, and they start afresh, as a run starts them (`restartPaths`), so
+	// that whatever reads the system before a run does lays them out as it
+	// would have. A path worked out semi-analytically keeps only what it has
+	// worked out at an instant from the history it holds, which nothing here
+	// changes, and which it works out again once the history moves.
+	if (beforeJacobian) {
+		const keep = {
+			X: Float64Array.from(X), t: ctx.t, clockAt, loT, hiT, loX: Float64Array.from(loX), hiX: Float64Array.from(hiX),
+		};
+		try {
+			beforeJacobian({ layout: { farfields: farfLayout, indexSpace: space }, paths: FARF, initialState, evaluateAlgebraic });
+		} finally {
+			X.set(keep.X);
+			ctx.t = keep.t;
+			clockAt = keep.clockAt;
+			loT = keep.loT;
+			hiT = keep.hiT;
+			loX.set(keep.loX);
+			hiX.set(keep.hiX);
+			for (const F of FARF) if (F instanceof FarfPath) F.restart();
+		}
+	}
 
 	// df/dy, read off the equations rather than probed with finite
 	// differences. Optional by construction: a model using a function with no
