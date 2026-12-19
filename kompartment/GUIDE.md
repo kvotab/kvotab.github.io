@@ -3349,6 +3349,19 @@ it is asked for; keeping a run costs the memory of one. Six can be held at
 once. To keep a run past the tab, save it with **Save → Model with results**
 before changing the model, and open it beside a later run.
 
+**Leaving the page lets its runs go.** A browser keeps a page left for another
+in the same tab — a link followed, an address typed — so that **Back** brings
+it back as it was, and with it the workers and everything they hold. A run of a
+large model holds more than a gigabyte, and a tab in which the tool is opened
+again a few times, with such a run in each, can run out of memory and close.
+So the page lets go of its runs as it is left: the run on show and its
+probabilistic run, the scenarios run beside it and the runs kept or opened
+beside it, and a run still going is stopped. **Back** brings the page back with
+its model and everything that was drawn, and says that its runs were let go. A
+series not drawn before, saving the run or anything else that needs its states
+asks for the model to be run again, and a run kept or opened beside comes back
+when it is kept or opened again.
+
 ## The tab remembers what you were working on
 
 Nothing here used to be written down anywhere. A model lived in the page and

@@ -1141,7 +1141,7 @@ test('the running app\u2019s runs: owed rather than dropped, its own Stop, and a
 		'a spread asked for during a run is not owed');
 	// Its Stop stops the run and leaves the editor's auto-run as it was.
 	assert(/stop: \(\) => cancelSimulation\(\{ keepAutoRun: true \}\),/.test(app)
-		&& /const wasAuto = state\.autoRun && !keepAutoRun;/.test(body('cancelSimulation')), 'the app\u2019s Stop turns auto-run off');
+		&& /const wasAuto = state\.autoRun && !keepAutoRun && !leaving;/.test(body('cancelSimulation')), 'the app\u2019s Stop turns auto-run off');
 	// Its bar moves with the run.
 	assert(/^\tpaintAppStatus\(\);/m.test(body('paintProgress')), 'the app\u2019s bar does not move');
 	// And what a run is at is set once it is going, not before it is refused.

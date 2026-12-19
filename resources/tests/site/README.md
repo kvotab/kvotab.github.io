@@ -2742,3 +2742,38 @@ picture that cannot be read are each refused in words and the map kept; the
 The pictures chosen are made by the test, in a folder of its own that it
 takes away after: four quarters of colour, small and large, one smooth to the
 eye but grainy in its last bits, and one of noise.
+
+## test-chrome-kompartment-page-left.py
+
+Kompartment's page left for another and gone back to: the runs its workers hold let go as it is left, and said when it is back.
+
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-page-left.py    # expect 33/33
+
+Chrome keeps a page left for another in its tab, to go back to (its
+back/forward cache), frozen with its workers and all they hold, and the pages
+of a site in one tab share a process: an assessment's run is 1.6 GB in the
+page's worker, and a tab in which the tool was opened again from another page
+a few times, an assessment run in each, ran out of memory. So the page lets go
+of its runs as it is left (`letRunsGo` in `kompartment/src/ui/app.js`). With
+real presses on the bundled scenarios example, the page is left for the site's
+404 page and gone back to by Back: it is the page that was left, not one
+loaded again; while it is away the worker that held the run is ended and the
+one that works out the values at the start is not; what was drawn is drawn,
+the status line is the run's, and the page says it let its runs go; a series
+not drawn before, picked in the chart's finder, is refused with why; left
+again with nothing run since, it says nothing; with a second scenario run
+beside the selected one, Run runs it again in the same steps and draws the
+series picked; and with the run kept beside it as well (the chart's menu, Run
+beside > Keep this run), left and gone back to, the workers of the run, the
+scenario and the run kept are ended, the page says how a run beside comes
+back, and a series picked is refused for them in one line. Left while a sample
+of the far-field example runs, its leach rate given a distribution in the JSON
+tab, the sample is stopped: while the page is away none of its workers is
+alive, and back, nothing runs, the page says it let its runs go, and Run runs
+the model. The page raised nothing. The workers are read off Chrome's own list
+of its targets (`Target.getTargets`): DevTools lets go of a page's workers as
+it goes into the cache and does not take them up again, so the workers it is
+attached to say nothing of the ones still there; and a worker whose own
+workers are solving takes a second or two to end, which the test waits for.
+The browser's cache is cleared at the start, so that the page's files are the
+ones served. The code before this fails 10 of the checks.

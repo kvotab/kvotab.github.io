@@ -184,7 +184,7 @@ import * as sitechrome from './sitechrome.js';
  * caused more than one "the code says otherwise" puzzle. Serve with serve.py,
  * which disables caching.
  */
-const BUILD = '2026-12-18';
+const BUILD = '2026-12-19';
 
 const EXAMPLES = [
 	{ file: 'four-compartment.json', title: 'Four-compartment test model' },
@@ -1401,7 +1401,9 @@ let keepWaiting = null;
  */
 function requestKeepOnEngine(runId) {
 	if (!worker || state.results?.detached) {
-		return Promise.reject(new Error('The run’s worker was stopped, so the run is no longer held: run it again.'));
+		return Promise.reject(new Error(state.results?.detached === LEFT
+			? 'The run was let go when the page was left: run it again.'
+			: 'The run’s worker was stopped, so the run is no longer held: run it again.'));
 	}
 	if (keepWaiting) return Promise.reject(new Error('A run is being kept already.'));
 	return new Promise((resolve, reject) => {
@@ -1432,9 +1434,11 @@ function requestDataset(inner) {
 		}));
 	}
 	if (!worker || state.results?.detached) {
-		return Promise.reject(new Error('The run that produced these results is no '
-			+ 'longer being held — the worker was stopped or replaced. Run it again '
-			+ 'and save from that.'));
+		return Promise.reject(new Error(state.results?.detached === LEFT
+			? 'The run that produced these results was let go when the page was left. '
+				+ 'Run it again and save from that.'
+			: 'The run that produced these results is no longer being held — the worker '
+				+ 'was stopped or replaced. Run it again and save from that.'));
 	}
 	if (datasetWaiting) {
 		return Promise.reject(new Error('A save is already in progress.'));
@@ -1482,9 +1486,11 @@ let sampleWaiting = null;
  * @returns {Promise<{parts: Array<{name: string, bytes: Uint8Array|null, size?: number}>, engine: string|null}>}
  */
 function requestSampleEntries(prob, { series = true } = {}) {
-	if (!worker || !prob) {
-		return Promise.reject(new Error('The probabilistic run is no longer held — the worker '
-			+ 'was stopped or replaced. Run it again and save from that.'));
+	if (!worker || !prob || prob.detached) {
+		return Promise.reject(new Error(prob?.detached === LEFT
+			? 'The probabilistic run was let go when the page was left. Run it again and save from that.'
+			: 'The probabilistic run is no longer held — the worker was stopped or replaced. '
+				+ 'Run it again and save from that.'));
 	}
 	if (sampleWaiting) return Promise.reject(new Error('A save is already in progress.'));
 	return new Promise((resolve, reject) => {
@@ -1539,10 +1545,34 @@ function sampleSaveFacts(prob = currentProb()) {
 /**
  * Notes that the worker holding the results' states is gone, so no more
  * columns can be asked of it. The results stay on screen -- they are right
- * -- but a series not yet fetched has nowhere to come from now.
+ * -- but a series not yet fetched has nowhere to come from now. `why` is
+ * `LEFT` where the page let its runs go as it was left (`letRunsGo`), which
+ * is what the refusals then say, and not that the run was stopped.
  */
-function detachResults() {
-	if (state.results && !state.results.local) state.results.detached = true;
+function detachResults(why = true) {
+	if (state.results && !state.results.local) state.results.detached = why;
+}
+
+/** What `detached` holds on a run the page let go of as it was left (`letRunsGo`). */
+const LEFT = 'left';
+
+/**
+ * Said once of results whose worker is gone, when a series not yet worked
+ * out is asked of them: why, and what brings them back.
+ */
+function sayDetached(r) {
+	if (r.saidDetached) return;
+	r.saidDetached = true;
+	let said = 'Some series were not worked out before the run was stopped. Run again to see them.';
+	if (r.detached === LEFT) {
+		said = 'Some series were not worked out before the page was left, which let its runs go: '
+			+ 'run the model again to see them.';
+		// A run beside comes back by being kept or opened again, not by a run.
+		// Said after the run on show's, which a series picked asks first, so the
+		// one that stands says both.
+		if (r.stored) said += ' A run beside it comes back when it is kept or opened again.';
+	}
+	flash(said, 'warn');
 }
 
 /**
@@ -3164,7 +3194,18 @@ function askProbMatrices(indices, want = 'all', { compact = false } = {}) {
  */
 const STOP_GRACE = 250;
 
-function cancelSimulation({ keepAutoRun = false } = {}) {
+/**
+ * Stop.
+ *
+ * `leaving` for the page left while the run goes, its runs let go of
+ * (`letRunsGo`): the worker is terminated at once rather than given a moment
+ * -- once the page is hidden it does nothing more, its timers included,
+ * until it is shown again -- auto-run is left as it was, and nothing is said
+ * on a page nobody sees.
+ *
+ * @param {{keepAutoRun?: boolean, leaving?: boolean}} [opts]
+ */
+function cancelSimulation({ keepAutoRun = false, leaving = false } = {}) {
 	if (!state.running) return;
 	// Stop means stop: an edit made while this run was going does not get to
 	// start another one the moment this one dies. Both halves of that -- the
@@ -3206,7 +3247,7 @@ function cancelSimulation({ keepAutoRun = false } = {}) {
 	if (worker) {
 		const going = worker;
 		worker = null;
-		detachResults();
+		detachResults(leaving ? LEFT : true);
 		let done = false;
 		const kill = () => {
 			if (done) return;
@@ -3215,7 +3256,8 @@ function cancelSimulation({ keepAutoRun = false } = {}) {
 		};
 		going.addEventListener('message', (ev) => { if (ev.data?.type === 'cancelled') kill(); });
 		going.postMessage({ type: 'cancel' });
-		setTimeout(kill, STOP_GRACE);
+		if (leaving) kill();
+		else setTimeout(kill, STOP_GRACE);
 	}
 	// Stop is a statement about auto-run as much as about this run. Left on, the
 	// next edit -- or the one already typed, 350 ms ago -- starts the very run
@@ -3228,7 +3270,7 @@ function cancelSimulation({ keepAutoRun = false } = {}) {
 	// back without touching the switch, because nobody asked for that one.
 	// Not by the running app's own Stop, which is about the run and has no
 	// view of the switch it would be turning off.
-	const wasAuto = state.autoRun && !keepAutoRun;
+	const wasAuto = state.autoRun && !keepAutoRun && !leaving;
 	if (wasAuto) {
 		state.autoRun = false;
 		const box = $('#autorun');
@@ -3240,7 +3282,82 @@ function cancelSimulation({ keepAutoRun = false } = {}) {
 	setRunning(false);
 	// A result already on screen is the *previous* model's; `renderStaleness`
 	// is what says so, and it is called from `setRunning`.
-	flash(wasAuto ? 'Stopped, and auto-run switched off.' : 'Stopped.', 'info');
+	if (!leaving) flash(wasAuto ? 'Stopped, and auto-run switched off.' : 'Stopped.', 'info');
+}
+
+/**
+ * Lets go of the runs the page's workers hold, as the page is left for
+ * another in its tab while the browser keeps it to come back to with Back
+ * (its back/forward cache: `pagehide` with `persisted`). A page kept so keeps
+ * its workers, frozen with all they hold, and the pages of a site in a tab
+ * share one process there, so a reader who went to another page and opened
+ * the tool again a few times, an assessment's run in each, ran the tab out of
+ * memory. So every worker holding a run is ended as Stop ends one, a run
+ * still going with it: the run on show and its sample, the scenarios beside
+ * it, the runs kept or opened beside, and the careful run of a check. Their
+ * results stay on screen, marked as let go (`LEFT`); whatever waited on their
+ * series, a save and a search are told so; the engines are told to let go of
+ * the page's runs; and Back says what went (`pageshow`). The worker that
+ * works out the values at the start is left: it holds the model built, and
+ * no run, and the lines it fills under a large model's boxes would go blank.
+ *
+ * @returns {{beside: number}|null} how many runs beside went, or null where nothing did
+ */
+function letRunsGo() {
+	// The page's worker, which holds the run on show and its sample; a run
+	// going on the page itself (`?mainthread`) is stopped and holds nothing.
+	const held = !!worker;
+	const going = state.running;
+	if (going) cancelSimulation({ leaving: true });
+	if (worker) {
+		worker.terminate();
+		worker = null;
+		detachResults(LEFT);
+	}
+	let beside = 0;
+	let scenarios = 0;
+	for (const e of state.scenarioRuns.values()) {
+		if (!e.worker) continue;
+		try { e.worker.terminate(); } catch { /* gone already */ }
+		e.worker = null;
+		if (e.r) letGoOf(e.r);
+		scenarios += 1;
+	}
+	for (const run of state.stored?.runs ?? []) {
+		if (!run.worker) continue;
+		try { run.worker.terminate(); } catch { /* gone already */ }
+		run.worker = null;
+		if (run.r) letGoOf(run.r);
+		beside += 1;
+	}
+	// The careful run of *Check the run*, which holds a copy of the run's states.
+	const checking = !!checkWorker;
+	if (checking) stopCheck?.();
+	if (!held && !going && !scenarios && !beside && !checking) return null;
+	if (held) {
+		if (state.results?.detached === LEFT) letGoOf(state.results);
+		if (state.prob) state.prob.detached = LEFT;
+		// A search the worker was making, and a save it was writing out, which
+		// went with it.
+		if (state.optOpen?.searching) state.optOpen.failed('The search stopped when the page was left: run it again.');
+		datasetWaiting?.({ ok: false, why: 'The run was let go when the page was left.' });
+	}
+	forgetEngineClient();
+	return { beside };
+}
+
+/**
+ * Results whose worker the page let go of as it was left: marked so, and
+ * whatever waited on their series told now, as by a worker that could not
+ * send them -- nothing else will answer it.
+ */
+function letGoOf(r) {
+	r.detached = LEFT;
+	r.worker = null;
+	r.asked?.clear();
+	const failed = new Error('The run was let go when the page was left.');
+	for (const done of r.onColumns ?? []) done(failed);
+	r.onColumns = [];
 }
 
 /**
@@ -8327,15 +8444,12 @@ function pendingColumn(r) {
  */
 let columnAsk = null;
 function requestColumn(r, i) {
-	// The worker that held these results is gone -- Stop terminates it, and
-	// a worker that failed is replaced -- so nothing can answer. Said once,
-	// and not remembered as asked, so a run that brings the results back can
-	// be asked afresh.
+	// The worker that held these results is gone -- Stop terminates it, a
+	// worker that failed is replaced, and a page left lets go of it
+	// (`letRunsGo`) -- so nothing can answer. Said once, and not remembered as
+	// asked, so a run that brings the results back can be asked afresh.
 	if (r.detached) {
-		if (!r.saidDetached) {
-			r.saidDetached = true;
-			flash('Some series were not worked out before the run was stopped. Run again to see them.', 'warn');
-		}
+		sayDetached(r);
 		return;
 	}
 	r.asked ??= new Set();
@@ -8511,10 +8625,7 @@ function sumsHere(r, groups) {
 /** Asks the worker holding the run for these sums, once for as long as they are on their way. */
 function requestSums(r, key, groups) {
 	if (r.detached) {
-		if (!r.saidDetached) {
-			r.saidDetached = true;
-			flash('Some series were not worked out before the run was stopped. Run again to see them.', 'warn');
-		}
+		sayDetached(r);
 		return;
 	}
 	if (!resultsLive(r)) return;
@@ -13100,6 +13211,8 @@ async function openOptimise() {
  */
 let checkWorker = null;
 let checkId = 0;
+/** Stops the check under way and says why, for the page left while it goes (`letRunsGo`). */
+let stopCheck = null;
 
 /**
  * Check the run: the run on show solved again a hundred times more carefully
@@ -13148,6 +13261,12 @@ async function openCheckRun() {
 		onCareful: () => runCareful(),
 		isAboutShownRun: () => state.results?.runId === runId,
 	});
+	stopCheck = () => {
+		checkId += 1;
+		checkWorker?.terminate();
+		checkWorker = null;
+		dialog.failed('Stopped when the page was left, which let the run on show go too.');
+	};
 	const where = ENGINE_NAMES[r.engine] ?? 'the engine';
 	if (r.engineRun && engines.token) {
 		// Made where the run is held: nothing fetched, and the careful run solved
@@ -14514,7 +14633,10 @@ function keepRefusal({ app = false } = {}) {
 	if (resultsAreStale()) return 'The model has changed since this run: run it again, and keep that.';
 	if (r.replayed != null) return 'This is one realisation of the probabilistic run, not the model at its own values.';
 	if (r.preview && !(app && r.preview.from === 'app')) return 'This is a run at other values than the model holds.';
-	if (!r.local && r.detached) return 'The run’s worker was stopped, so the run is no longer held: run it again.';
+	if (!r.local && r.detached) {
+		return r.detached === LEFT ? 'The run was let go when the page was left: run it again.'
+			: 'The run’s worker was stopped, so the run is no longer held: run it again.';
+	}
 	if (heldBeside() >= MOST_HELD && !(app && oldestAppKept())) {
 		return `${MOST_HELD} runs are held beside this one already, each with its states in memory: `
 			+ 'forget one first.';
@@ -18644,9 +18766,23 @@ export function boot() {
 	// and it does not ask the browser for permission to run.
 	window.addEventListener('pagehide', () => draftKeeper.flush());
 	// And what the engines hold for it, which can be every realisation of a
-	// sample: let go of when the page goes, but not when it goes into the
-	// back/forward cache, from which it may come back and ask about them.
-	window.addEventListener('pagehide', (ev) => { if (!ev.persisted) forgetEngineClient(); });
+	// sample: let go of when the page goes. Kept by the browser to come back
+	// to (its back/forward cache), the page lets go of the runs its workers
+	// hold, and the engines' with them, and says so when it is back: see
+	// `letRunsGo`.
+	let letGoOnLeaving = null;
+	window.addEventListener('pagehide', (ev) => {
+		if (!ev.persisted) forgetEngineClient();
+		else letGoOnLeaving = letRunsGo();
+	});
+	window.addEventListener('pageshow', (ev) => {
+		if (!ev.persisted || !letGoOnLeaving) return;
+		const { beside } = letGoOnLeaving;
+		letGoOnLeaving = null;
+		flash('The page let its runs go when it was left, to free the memory they held: what is drawn stays, '
+			+ 'and running the model again brings back the rest.'
+			+ (beside ? ' The runs beside it come back when they are kept or opened again.' : ''), 'info');
+	});
 	// A run that was going while the page was out of sight was held back by
 	// the browser, and what it timed is not kept: see `keepTimed`.
 	document.addEventListener('visibilitychange', () => {

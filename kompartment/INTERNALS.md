@@ -6073,6 +6073,51 @@ Of 26 deliberate faults the tests catch 25; the one missed, workers let go
 without being closed, does no harm, since `solveInTurn` closes a worker as soon
 as its job is given up.
 
+**Runs let go as the page is left.** Chrome keeps a page left for another in its
+tab, to go back to (its back/forward cache), frozen with its workers and
+everything they hold, and the pages of a site in one tab share one process. Run
+in the page itself on the assessment, in a fresh Chrome, the page's own heap
+held 0.24 GB after a run and grew by 0.17 GB with each page left behind it,
+which shares it, and each page left kept its worker's 0.41 GB of heap and 1.15
+GB of buffers, and the 0.05 and 0.05 GB of the worker that works out the values
+at the start. Opened again from another page of the site each time and run once
+-- a reader going between the site's tools, not using Back -- Chrome held 5.1,
+6.9 and 7.4 GB once each page was left, and the tab crashed during the fourth
+run. So `letRunsGo` in `src/ui/app.js`, on `pagehide` with `persisted`, ends
+every worker that holds a run: the page's own, with a run still going stopped as
+Stop stops it but at once (`cancelSimulation`'s `leaving`) -- a hidden page runs
+no timers, and the worker would wait out Stop's moment frozen with all it holds
+-- the scenarios' beside it, the runs' kept or opened beside, and the careful
+run of a check (`stopCheck`). A worker whose own workers are solving, a
+sample's, took a second or two to end, the page already away. Their results stay
+on screen, `detached` with why (`LEFT`), so that a series not drawn before, a
+save or a keep is refused with the reason and what brings it back
+(`sayDetached`, whose line for a run beside, said after the run on show's, says
+both); what waited on their series is told at once (`letGoOf`), and so are a
+save the page's worker was writing out and a search it was making; the engines
+are told to let go of the page's runs (`forgetEngineClient`), as when the page
+closes, since the page no longer holds a worker to ask them about those runs;
+and on `pageshow` the page says what went. The page itself stays in the cache,
+with its model and everything drawn: a model larger than the draft holds (6 MB)
+comes back only so. The worker of the values at the start is kept: it holds the
+model built and no run, and ended, the lines it fills under a large model's
+boxes would go blank, its cost being over their budget. A run or a sample still
+going is stopped, where before it went on once the page came back. Measured so,
+Chrome held 4.0, 4.4, 6.7, 7.1, 6.6, 6.5, 7.4 and 7.2 GB once each of eight
+pages was left, the page's heap held at 0.77 GB from the fourth on, three pages
+left behind being as many as Chrome kept, and no run failed.
+`resources/tests/site/test-chrome-kompartment-page-left.py` leaves the page and
+goes back by Back, after a run with a scenario beside it and the run kept, and
+during a sample of the far-field example, and reads the workers off Chrome's own
+list of its targets: DevTools lets go of a page's workers as it goes into the
+cache and does not take them up again. The code before this fails 10 of its 33
+checks, and of 12 deliberate faults the test catches 10. `test/run.js`, which
+holds Stop's `leaving` and the engines told, catches the two it misses: a run
+going stopped after Stop's moment, and stopped as Stop stops it. Left during a
+sample, those show only now and then, since a sample's worker answers Stop's
+cancel at once, and a page that hears the answer before it is frozen ends the
+worker either way.
+
 **Two things the real models taught it.** An equation may pin a material by
 name -- a coefficient read at carbon-14 for every nuclide, `k[C-14]` -- and a
 job with carbon-14 switched off does not build. The pin is safe to honour -- what it reads cannot
@@ -7253,10 +7298,11 @@ little: the times, the draws, which realisations ran, the outputs and the plan.
   and `prob-forget` (Discard sample) does too; an engine answering 404 or 410
   makes the reply `gone`, and the worker lets go of its copy. The server holds
   one run and one sample a page (`slot`: a sample does not replace the run it is
-  drawn over), and a page that goes (`pagehide`, unless into the back/forward
-  cache) posts `/engine/clients/<client>/forget`, which lets go of everything
-  held for it and for its scenarios (`<client>#<scenario>`), and stops their
-  jobs not yet done.
+  drawn over), and a page that goes (`pagehide`) posts
+  `/engine/clients/<client>/forget`, which lets go of everything held for it
+  and for its scenarios (`<client>#<scenario>`), and stops their jobs not yet
+  done -- a page going into the back/forward cache too, where it lets go of its
+  runs (`letRunsGo`, see *Runs let go as the page is left*).
 - *How large.* A tab's limits -- 1 GiB in double without asking, 4 GiB at the
   reader's word -- are about a tab. A sample an engine keeps may come to what the
   machine's memory allows: serve.py says that memory in `/engine/info`

@@ -11608,10 +11608,21 @@ test('Stop switches auto-run off', async () => {
 	const { readFileSync } = await import('node:fs');
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
 
-	const cancel = /function cancelSimulation\(\{ keepAutoRun = false \} = \{\}\) \{([\s\S]*?)\n\}/.exec(app)?.[1];
+	const cancel = /function cancelSimulation\(\{ keepAutoRun = false, leaving = false \} = \{\}\) \{([\s\S]*?)\n\}/.exec(app)?.[1];
 	assert(cancel, 'cancelSimulation is gone');
 	assert(/state\.autoRun = false/.test(cancel),
 		'Stop no longer switches auto-run off');
+	// But not for a page left while the run goes (`letRunsGo`), which is no
+	// statement about auto-run: the switch stays as it was, nothing is said on
+	// a page nobody sees, and the worker is ended at once -- a hidden page runs
+	// no timers, and Stop's moment for the worker would wait out the whole
+	// time the page is away, the worker frozen with everything it holds.
+	assert(/const wasAuto = state\.autoRun && !keepAutoRun && !leaving;/.test(cancel)
+		&& /if \(!leaving\) flash\(wasAuto/.test(cancel),
+		'leaving the page while a run goes switches auto-run off, or says Stopped');
+	assert(/if \(leaving\) kill\(\);\n\t\telse setTimeout\(kill, STOP_GRACE\);/.test(cancel)
+		&& /detachResults\(leaving \? LEFT : true\);/.test(cancel),
+		'a run going as the page is left is not ended at once, or its results not said to be let go');
 	// The switch is one the person set, so the control has to show what
 	// happened to it rather than the state changing behind it.
 	assert(/#autorun/.test(cancel) && /checked = false/.test(cancel),
@@ -12141,7 +12152,7 @@ test('auto-run keeps up with a slow solver instead of giving up on it', async ()
 	// the timer of an edit whose 350 milliseconds have not elapsed, which
 	// would otherwise queue one an instant after the Stop and compute the
 	// very thing that was just stopped.
-	const cancel = /function cancelSimulation\(\{ keepAutoRun = false \} = \{\}\) \{([\s\S]*?)\n\}/.exec(app)?.[1];
+	const cancel = /function cancelSimulation\(\{ keepAutoRun = false, leaving = false \} = \{\}\) \{([\s\S]*?)\n\}/.exec(app)?.[1];
 	assert(cancel && /runWanted = false;/.test(cancel)
 		&& /clearTimeout\(autoRunTimer\);/.test(cancel) && /autoRunTimer = null;/.test(cancel),
 		'stopping a run lets another start anyway');
@@ -32498,11 +32509,14 @@ test('a sample an engine holds is asked for what each question needs, and answer
 	assert(got.forgot, 'the engine is not told when the sample is thrown away');
 	assert(got.replaced, 'the engine is not told when a sample made here replaces its own');
 
-	// A page that goes lets go of what the engines hold for it -- unless it goes
-	// into the back/forward cache, from which it may come back and ask.
+	// A page that goes lets go of what the engines hold for it, and so does one
+	// that goes into the back/forward cache with runs to let go of: its workers
+	// no longer hold them to ask the engines about (`letRunsGo`).
 	const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
 	const serve = readFileSync(new URL('../serve.py', import.meta.url), 'utf8');
-	assert(/window\.addEventListener\('pagehide', \(ev\) => \{ if \(!ev\.persisted\) forgetEngineClient\(\); \}\);/.test(app)
+	const letGo = /function letRunsGo\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? '';
+	assert(/window\.addEventListener\('pagehide', \(ev\) => \{\n\t\tif \(!ev\.persisted\) forgetEngineClient\(\);\n\t\telse letGoOnLeaving = letRunsGo\(\);\n\t\}\);/.test(app)
+		&& /\tif \(!held && !going && !scenarios && !beside && !checking\) return null;[\s\S]*\n\tforgetEngineClient\(\);\n\treturn \{ beside \};$/.test(letGo)
 		&& /fetch\(`\/engine\/clients\/\$\{encodeURIComponent\(engines\.client\)\}\/forget`/.test(app)
 		&& /r"\/engine\/clients\/\(\[0-9A-Za-z_-\]\+\)\/\(forget\|alive\)"/.test(serve),
 	'a page that goes leaves its runs and its sample on the engine');
