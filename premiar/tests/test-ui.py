@@ -421,7 +421,7 @@ async def lobby():
         check('the code is drawn', await tv.js("!!document.querySelector('#pm-qr svg')"))
         check('no start with no one', await tv.js("document.getElementById('pm-start').disabled"))
         check('and why', await tv.text('#pm-note'), 'Add a player to start.')
-        check('the settings are said', await tv.text('#pm-setsum'), 'First to 10 films · 2 tickets each · The best known')
+        check('the settings are said', await tv.text('#pm-setsum'), 'Film trailers · First to 10 films · 2 tickets each · The best known')
         await tv.shot('lobby-empty')
 
         check('a player at the screen, by the keyboard', await add_local(tv, 'Anna'))
@@ -441,15 +441,15 @@ async def lobby():
         await tv.click_on('#pm-setbtn2')
         check('the settings open', await tv.js("document.getElementById('pm-settings').open"))
         check('with what is set', await tv.js("[...document.querySelectorAll('#pm-settings input:checked')].map(i => i.value)"),
-              ['10', '2', '12', 'known', '0', 'true', '60', 'en'])
+              ['films', '10', '2', '12', 'known', '0', 'true', '60', 'en'])
         await tv.shot('settings')
         for name, value in [('pm-goal', '5'), ('pm-tickets', '3'), ('pm-doubt', '20'), ('pm-pool', 'all'), ('pm-from', '1980'), ('pm-horror', 'false'), ('pm-clip', '30')]:
             await tv.click_on(f'#pm-settings label[for="{name}-{value}"]')
         await tv.click_on('#pm-settings [data-close]')
         s = await tv.state()
         check('the settings are taken when it closes', s['settings'],
-              {'goal': 5, 'tickets': 3, 'pool': 'all', 'from': 1980, 'horror': False, 'clip': 30, 'doubtSec': 20})
-        check('and said', await tv.text('#pm-setsum'), 'First to 5 films · 3 tickets each · More films, 1980 on')
+              {'what': 'films', 'goal': 5, 'tickets': 3, 'pool': 'all', 'from': 1980, 'horror': False, 'clip': 30, 'doubtSec': 20})
+        check('and said', await tv.text('#pm-setsum'), 'Film trailers · First to 5 films · 3 tickets each · More films, 1980 on')
         check('and kept for the next visit', (await tv.js("JSON.parse(localStorage.getItem('premiar.v1')).settings"))['goal'], 5)
 
         # with the deck's own films, the settings say how many there are
@@ -929,7 +929,7 @@ async def language():
         used = await tv.js("[...document.querySelectorAll('[data-t], [data-t-label], [data-t-ph]')].flatMap(e => ['data-t', 'data-t-label', 'data-t-ph'].map(a => e.getAttribute(a)).filter(Boolean))")
         check('every text the page names exists', sorted(k for k in set(used) if k not in w['en']), [])
         check('the page is in Swedish', [await tv.js("document.documentElement.lang"), await tv.text('#pm-start')], ['sv', 'Starta'])
-        check('the settings in Swedish', await tv.text('#pm-setsum'), 'Först till 5 filmer · 2 biljetter var · De mest kända')
+        check('the settings in Swedish', await tv.text('#pm-setsum'), 'Filmtrailrar · Först till 5 filmer · 2 biljetter var · De mest kända')
         await tv.shot('lobby-sv')
         ada = await join(br, tv, 'Ada', by='paste')
         check('a phone takes the game\'s language', [(await ada.state())['lang'], await ada.text('#pm-ph-start')], ['sv', 'Starta spelet'])
@@ -1141,8 +1141,320 @@ async def layouts():
         await br.end()
 
 
+# ── Music videos ──────────────────────────────────────────────────────────
+
+def songs(n=40, first=1960):
+    """Songs made up for the test: one a year, each with a video id."""
+    return [{'id': f'yv{i:02d}', 'y': first + i, 't': f'Song {first + i}', 'by': f'Singer {i}', 'd': 200, 'k': 20, 'v': f'v{i:02d}'}
+            for i in range(n)]
+
+
+# Stands in for YouTube's player: an empty frame where YouTube's would be,
+# that says what a player says. __yt.how[id] (or how['*']) is what becomes of
+# a video: 'play', 'error' (not to be played here), 'block' (refused its
+# sound, and says so), 'silent' (refused, and says nothing).
+TUBE = r"""
+window.__yt = { players: [], log: [], how: {}, made: 0 };
+window.__YT = { Player: function (id, opts) {
+  const self = this;
+  const frame = document.createElement('iframe');
+  frame.id = id;
+  document.getElementById(id).replaceWith(frame);
+  Object.assign(self, { opts, state: -1, t: 0, d: 0, id: null, muted: false });
+  const tell = (s) => { self.state = s; __yt.log.push(['state', s, self.id]); opts.events.onStateChange({ data: s }); };
+  setInterval(() => {
+    if (self.state !== 1) return;
+    self.t += 0.1;
+    if (self.d && self.t >= self.d) { self.t = self.d; tell(0); }
+  }, 100);
+  self.loadVideoById = (v) => {
+    self.id = v; self.t = 0; self.d = 200;
+    __yt.log.push(['load', v, getComputedStyle(document.getElementById('pm-ytbox')).visibility]);
+    const how = __yt.how[v] || __yt.how['*'] || 'play';
+    setTimeout(() => {
+      if (self.id !== v) return;
+      if (how === 'error') opts.events.onError({ data: 150 });
+      else if (how === 'block') { tell(-1); opts.events.onAutoplayBlocked({}); }
+      else if (how === 'silent') tell(-1);
+      else { tell(3); setTimeout(() => { if (self.id === v) tell(1); }, 40); }
+    }, 30);
+  };
+  self.playVideo = () => { __yt.log.push(['play', self.id, getComputedStyle(document.getElementById('pm-ytbox')).visibility]); if (self.id) { if (self.state === 0) self.t = 0; tell(1); } };
+  self.pauseVideo = () => { __yt.log.push(['pause', self.id]); if (self.state === 1 || self.state === 3) tell(2); };
+  self.stopVideo = () => { __yt.log.push(['stop', self.id]); self.id = null; self.state = -1; };
+  self.seekTo = (s) => { self.t = s; };
+  self.getCurrentTime = () => self.t;
+  self.getDuration = () => self.d;
+  self.getPlayerState = () => self.state;
+  self.mute = () => { self.muted = true; };
+  self.unMute = () => { self.muted = false; };
+  __yt.players.push(self);
+  __yt.made++;
+  setTimeout(() => opts.events.onReady({ target: self }), 20);
+} };
+"""
+
+# Whether two boxes on the page share any room.
+OVERLAP = """((a, b) => { const x = document.querySelector(a).getBoundingClientRect(), y = document.querySelector(b).getBoundingClientRect();
+  return x.width > 0 && y.width > 0 && x.left < y.right - 0.5 && y.left < x.right - 0.5 && x.top < y.bottom - 0.5 && y.top < x.bottom - 0.5; })"""
+# What is on top at the middle of YouTube's player.
+ON_TOP = """(() => { const f = document.querySelector('#pm-ytbox iframe'), r = f.getBoundingClientRect();
+  const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return hit === f ? 'the player' : (hit ? hit.id || hit.tagName : 'nothing'); })()"""
+PLAYER_SEEN = "(b => !b.hidden && getComputedStyle(b).visibility === 'visible' && b.getClientRects().length > 0)(document.getElementById('pm-ytbox'))"
+
+
+async def music_screen(br, settings=None, lang='en', w=1440, h=900):
+    tv = await big_screen(br, lang=lang, settings=dict({'what': 'music', 'goal': 5, 'tickets': 2, 'clip': 30, 'doubtSec': 8}, **(settings or {})),
+                          cards=songs(), w=w, h=h, pre=TUBE)
+    await tv.js("(PM.test.YT = window.__YT, 1)")
+    return tv
+
+
+async def music():
+    br = await Browser().start()
+    try:
+        # the choice, in Settings
+        tv = await big_screen(br, pre=TUBE)
+        await tv.js("(PM.test.YT = window.__YT, PM.test.cards = null, 1)")
+        check('a game is of film trailers unless chosen', [(await tv.state())['settings']['what'], await tv.shown('#pm-yt-terms')], ['films', False])
+        await tv.click_on('#pm-setbtn2')
+        check('Settings ask what is shown', await tv.js("[...document.querySelectorAll('#pm-set-what label')].map(l => l.textContent)"), ['Film trailers', 'Music videos'])
+        n_films = await tv.js("PM_DECK.count(PM.inspect().settings)")
+        check('and say how many films there are to draw from', await tv.text('#pm-set-count'), f'{n_films} films to draw from')
+        await tv.click_on('#pm-settings label[for="pm-what-music"]')
+        check('music videos chosen: the game is told at once', await tv.until("PM.inspect().settings.what === 'music'", 3))
+        n_songs = await tv.js("PM_MUSIC.count(PM.inspect().settings)")
+        check('the settings then speak of songs', await tv.js("['#pm-set-goal', '#pm-set-pool', '#pm-set-clip'].map(s => document.querySelector(s + ' legend').textContent)"),
+              ['Songs in a line to win', 'The songs', 'How much of a video is shown first'])
+        check('with the songs to draw from', await tv.text('#pm-set-count'), f'{n_songs} songs to draw from')
+        check('and nothing of horror films', await tv.shown('#pm-set-horror'), False)
+        check('the choice stays marked, and in hand', await tv.js("(i => [i.value, document.activeElement === i])(document.querySelector('#pm-settings input[name=\"pm-what\"]:checked'))"), ['music', True])
+        check('the whole of a video can be shown', await tv.js("[...document.querySelectorAll('#pm-set-clip label')].map(l => l.textContent)"), ['30 s', '60 s', '90 s', 'All of it'])
+        await tv.click_on('#pm-settings [data-close]')
+        check('the waiting room says so', await tv.text('#pm-setsum'), 'Music videos · First to 10 songs · 2 tickets each · The best known')
+        check('and where the videos are from', await tv.text('.pm-credit'), 'The music videos are played in YouTube’s own player; the songs and their years are Wikidata’s.')
+        check('with YouTube’s terms and Google’s privacy policy to read', await tv.js(
+            "(p => [p.hidden, p.textContent.replace(/\\s+/g, ' ').trim(), [...p.querySelectorAll('a')].map(a => a.href)])(document.getElementById('pm-yt-terms'))"),
+            [False, 'YouTube’s Terms of Service and Google’s Privacy Policy apply to the player.',
+             ['https://www.youtube.com/t/terms', 'https://policies.google.com/privacy']])
+        check('YouTube’s player is not asked for before a video is shown', await tv.js("[__yt.made, !!document.querySelector('script[src*=\"youtube\"]'), !!document.querySelector('#pm-ytbox iframe')]"), [0, False, False])
+        await tv.shot('music-lobby')
+        await tv.click_on('#pm-setbtn2')
+        await tv.click_on('#pm-settings label[for="pm-what-films"]')
+        check('and back to trailers', [await tv.until("PM.inspect().settings.what === 'films'", 3), await tv.text('#pm-set-count'), await tv.shown('#pm-set-horror')],
+              [True, f'{n_films} films to draw from', True])
+        await tv.click_on('#pm-settings [data-close]')
+        check('the waiting room follows', [await tv.text('#pm-setsum'), await tv.shown('#pm-yt-terms')], ['Film trailers · First to 10 films · 2 tickets each · The best known', False])
+        await br.close(tv)
+
+        # a game of songs at the screen
+        tv = await music_screen(br)
+        await add_local(tv, 'Anna')
+        await tv.click_on('#pm-start')
+        check('a game of music videos starts', await tv.until("PM.inspect().phase === 'watch'", 5))
+        check('the song’s video plays', await playing(tv))
+        s = await tv.state()
+        card = s['cur']['card']
+        check('in YouTube’s player, made once', [s['video']['kind'], await tv.js("__yt.made"), await tv.js("__yt.players[0].id")], ['yt', 1, card['id'][1:]])
+        check('asked of YouTube’s address without cookies, and told this page', await tv.js(
+            "(o => [o.host, o.playerVars.origin === location.origin, o.playerVars.controls === undefined])(__yt.players[0].opts)"), ['https://www.youtube-nocookie.com', True, True])
+        check('the player was in sight when it was asked to play', await tv.js("__yt.log.find(e => e[0] === 'load')"), ['load', card['id'][1:], 'visible'])
+        check('the player is seen, the trailers’ video is not', [await tv.js(PLAYER_SEEN), await tv.shown('#pm-video'), await tv.shown('#pm-curtain')], [True, False, False])
+        check('nothing lies on the player', await tv.js(ON_TOP), 'the player')
+        check('the buttons are under it, not on it', [await tv.js(OVERLAP + "('#pm-ctl', '#pm-ytbox iframe')"), await tv.shown('#pm-playbtn')], [False, True])
+        r = await tv.rect('#pm-ytbox iframe')
+        check('the player has the shape of a screen, and room', [abs(r[2] / r[3] - 16 / 9) < 0.02, r[2] >= 480 and r[3] >= 270], [True, True])
+        check('what to do is said of a song', await tv.text('#pm-turn-lead'), 'Where does the song belong? Choose a place in the line, then “Place it”.')
+        check('nothing on the page says the song on show', await tv.js(
+            f"document.getElementById('pm-tv').innerText.includes('Song {card['y']}') || document.getElementById('pm-tv').innerText.includes('Singer')"), False)
+        check('the status', await tv.text('#pm-status'), 'Round 1 · first to 5 songs')
+        await tv.shot('music-watch')
+
+        # paused and played; sound off
+        await tv.key(' ', code='Space', vk=32, text=' ')
+        check('the space bar pauses the video', [await tv.until("PM.inspect().video.state === 'paused'", 3), await tv.js("__yt.players[0].state")], [True, 2])
+        check('and the player stays in sight, with nothing on it', [await tv.js(PLAYER_SEEN), await tv.shown('#pm-curtain'), await tv.js(ON_TOP)], [True, False, 'the player'])
+        await tv.key(' ', code='Space', vk=32, text=' ')
+        check('and plays it', await playing(tv, 3))
+        await tv.click_on('#pm-mutebtn')
+        check('the sound goes off in the player', await tv.until("__yt.players[0].muted === true", 2))
+        await tv.click_on('#pm-mutebtn')
+        check('and on', await tv.until("__yt.players[0].muted === false", 2))
+
+        # Help or Settings over the page: the player is not to lie under them
+        await tv.click_on('#pm-helpbtn')
+        check('Help opened over the page: the video is paused and the player out of sight',
+              [await tv.until("PM.inspect().video.state === 'paused'", 3), await tv.js("__yt.players[0].state"), await tv.js(PLAYER_SEEN)], [True, 2, False])
+        await tv.click_on('#pm-help [data-close]')
+        check('closed: it plays on, in sight', [await playing(tv, 3), await tv.js(PLAYER_SEEN), await tv.js(ON_TOP)], [True, True, 'the player'])
+        # (the button that opened Help has the keyboard again: a space bar there would press it)
+        await tv.js("(document.activeElement && document.activeElement.blur(), 1)")
+        await tv.key(' ', code='Space', vk=32, text=' ')
+        await tv.until("PM.inspect().video.state === 'paused'", 3)
+        await tv.click_on('#pm-setbtn')
+        check('Settings opened: the player is out of sight', [await tv.js("document.getElementById('pm-settings').open"), await tv.js(PLAYER_SEEN)], [True, False])
+        await tv.click_on('#pm-settings [data-close]')
+        check('a video paused by hand stays paused when Settings have been open', [(await tv.state())['video']['state'], await tv.js(PLAYER_SEEN)], ['paused', True])
+        await tv.js("(document.activeElement && document.activeElement.blur(), 1)")
+        await tv.key(' ', code='Space', vk=32, text=' ')
+        check('and plays when asked', await playing(tv, 3))
+
+        # stopped at the time set
+        check('the video may play for the 30 seconds set', (await tv.state())['video']['limit'], 30)
+        await tv.js("(__yt.players[0].t = 29.6, 1)")
+        check('and stops there', await tv.until("PM.inspect().video.state === 'held'", 4))
+        check('paused in the player, which goes out of sight behind the page’s words',
+              [await tv.js("__yt.players[0].state"), await tv.js(PLAYER_SEEN), await tv.shown('#pm-curtain'), await tv.text('#pm-curtain-text')],
+              [2, False, True, 'Where does it belong?'])
+        await tv.shot('music-held')
+        await tv.click_on('#pm-curtain-btn')
+        check('watched again from the start', [await playing(tv, 3), await tv.js("__yt.players[0].t < 2"), await tv.js(PLAYER_SEEN), await tv.shown('#pm-curtain')], [True, True, True, False])
+        check('the player was back in sight before it was asked to play', await tv.js("__yt.log.filter(e => e[0] === 'play').pop()"), ['play', card['id'][1:], 'visible'])
+        await tv.js("(__yt.players[0].t = 29.8, 1)")
+        await tv.until("PM.inspect().video.state === 'held'", 4)
+
+        # placed: the answer, under the picture
+        t0 = await turn(tv)
+        await place_here(tv, t0['right'], t0['y'])
+        check('the song is placed and the answer shown', await tv.until("PM.inspect().phase === 'reveal'", 3))
+        i = int(card['id'][2:])
+        check('the year, the song and who sings it', [await tv.text('#pm-answer-year'), await tv.text('#pm-answer-title'), await tv.text('#pm-answer-sv')],
+              [str(card['y']), f'Song {card["y"]}', f'Singer {i}'])
+        check('the rest of the video plays with the answer', [await playing(tv, 3), await tv.js(PLAYER_SEEN), await tv.shown('#pm-curtain')], [True, True, False])
+        check('the answer is under the player, not on it', [await tv.js(OVERLAP + "('#pm-answer', '#pm-ytbox iframe')"), await tv.js(OVERLAP + "('#pm-ctl', '#pm-ytbox iframe')"),
+                                                            await tv.js(OVERLAP + "('#pm-answer', '#pm-ctl')"), await tv.js(ON_TOP)], [False, False, False, 'the player'])
+        check('and inside the stage', await tv.js("""(() => { const s = document.getElementById('pm-stage').getBoundingClientRect();
+          return ['pm-answer', 'pm-ctl', 'pm-answer-title'].every(id => { const r = document.getElementById(id).getBoundingClientRect(); return r.left >= s.left - 1 && r.right <= s.right + 1 && r.top >= s.top - 1 && r.bottom <= s.bottom + 1; }); })()"""))
+        check('said of a song', (await tv.text('#pm-turn-lead')).startswith('Right! The song joins the line.'))
+        check('the line shows the song, and who sings it where it is pointed at', await tv.js(
+            f"[...document.querySelectorAll('#pm-line .pm-card-film')].some(c => c.title === 'Singer {i}: Song {card['y']} ({card['y']})')"))
+        await tv.js("(__yt.players[0].t = 45, 1)")
+        await asyncio.sleep(0.5)
+        check('past the time set the video plays on', (await tv.state())['video']['state'], 'playing')
+        check('the button says a song is next', await tv.text('#pm-next'), 'Next song')
+        await tv.shot('music-reveal')
+
+        # the next song; one YouTube will not play here; one refused its sound
+        s = await tv.state()
+        up = await tv.js("PM.test.tv().m.deck.slice(-4).reverse().map(c => c.v)")
+        await tv.js(f"(__yt.how[{json.dumps(up[1])}] = 'error', __yt.how[{json.dumps(up[2])}] = 'block', __yt.how[{json.dumps(up[3])}] = 'silent', PM.test.blockMs = 400, 1)")
+        await tv.click_on('#pm-next')
+        check('the next song plays in the same player', [await tv.until(f"PM.inspect().video.state === 'playing' && __yt.players[0].id === {json.dumps(up[0])}", 5), await tv.js("__yt.made")], [True, 1])
+        t1 = await turn(tv)
+        await place_here(tv, t1['right'])
+        await tv.until("PM.inspect().phase === 'reveal'", 3)
+        before = await tv.state()
+        await tv.click_on('#pm-next')
+        check('a video YouTube will not play here is passed over: the one after it is shown',
+              await tv.until(f"__yt.players[0].id === {json.dumps(up[2])} && PM.inspect().cur.card.id === {json.dumps('y' + up[2])}", 5))
+        after = await tv.state()
+        check('at no cost', [p['tickets'] for p in after['players']], [p['tickets'] for p in before['players']])
+        check('a video refused its sound: the page says so, with a button', [await tv.until("PM.inspect().video.state === 'blocked'", 4),
+              await tv.text('#pm-curtain-text'), await tv.text('#pm-curtain-btn'), await tv.js(PLAYER_SEEN)],
+              [True, 'The browser wants a press before it plays sound.', 'Play', False])
+        await tv.click_on('#pm-curtain-btn')
+        check('pressed, it plays, in sight', [await playing(tv, 3), await tv.js(PLAYER_SEEN), await tv.js("__yt.log.filter(e => e[0] === 'play').pop()[2]")], [True, True, 'visible'])
+        t2 = await turn(tv)
+        await place_here(tv, t2['wrong'])
+        await tv.until("PM.inspect().phase === 'reveal'", 3)
+        check('a song put wrong', await tv.text('#pm-turn-lead'), 'Wrong. No one gets the song.')
+        await tv.click_on('#pm-next')
+        check('a video that neither plays nor says why: the button comes by itself', await tv.until("PM.inspect().video.state === 'blocked'", 4))
+        await tv.click_on('#pm-curtain-btn')
+        check('and it plays', await playing(tv, 3))
+
+        # the end
+        await tv.click_on('#pm-endbtn')
+        check('the game ended: the video is stopped', [await tv.until("PM.inspect().phase === 'over'", 3), await tv.js("__yt.log.some(e => e[0] === 'stop')"), await tv.js("__yt.players[0].state")], [True, True, -1])
+        shown = (await tv.state())['shown']
+        check('the end says how many songs', [await tv.text('#pm-over-lead'), 'songs' in await tv.text('#pm-over-list')], [f'{shown} songs were played.', True])
+        check('no errors (music)', tv.errors, [])
+        await br.close(tv)
+
+        # the whole of a video; Swedish
+        tv = await music_screen(br, settings={'clip': 0}, lang='sv')
+        await add_local(tv, 'Anna')
+        await tv.click_on('#pm-start')
+        await playing(tv)
+        check('with all of a video chosen there is no limit', await tv.js("PM.inspect().video.limit === Infinity"))
+        await tv.js("(__yt.players[0].t = 199.5, 1)")
+        check('a video at its end, the song not placed: it can be watched again',
+              [await tv.until("PM.inspect().video.state === 'ended'", 4), await tv.text('#pm-curtain-btn'), await tv.js(PLAYER_SEEN)], [True, 'Se den igen', False])
+        check('in Swedish a game of songs speaks of låtar', [await tv.text('#pm-turn-lead'), await tv.text('#pm-status')],
+              ['Var hör låten hemma? Välj en plats i raden och sedan ”Placera”.', 'Runda 1 · först till 5 låtar'])
+        w = await tv.js("[PM.test.words(), PM.test.songWords()]")
+        check('every word of a game of songs stands for one of a game of films, in both languages',
+              [sorted(k for k in w[1]['en'] if k not in w[0]['en']), sorted(w[1]['en']) == sorted(w[1]['sv'])], [[], True])
+        check('and none says film or trailer', [k for lang in ('en', 'sv') for k, v in w[1][lang].items() if 'film' in v.lower() or 'trail' in v.lower()], [])
+        check('and none was left untranslated', [k for k in w[1]['en'] if w[1]['en'][k] == w[1]['sv'][k]], [])
+        await tv.click_on('#pm-helpbtn')
+        check('Help tells of the music videos', await tv.js("[...document.querySelectorAll('#pm-help-body h3')].map(h => h.textContent).includes('Musikvideor')"))
+        check('no errors (music, Swedish)', tv.errors, [])
+        await br.close(tv)
+
+        # YouTube's player cannot be had
+        tv = await music_screen(br)
+        await tv.js("(PM.test.YT = null, 1)")
+        await tv.call('Network.enable')
+        await tv.call('Network.setBlockedURLs', {'urls': ['*youtube.com/*', '*youtube-nocookie.com/*']})
+        await add_local(tv, 'Anna')
+        await tv.click_on('#pm-start')
+        check('YouTube out of reach: the game gives up after a few songs and says so',
+              [await tv.until("PM.inspect().video.state === 'failed'", 15), await tv.text('#pm-curtain-text')],
+              [True, 'No video can be reached. Is the internet there, and is YouTube let through?'])
+        check('no ticket was spent meanwhile', [p['tickets'] for p in (await tv.state())['players']], [2])
+        await br.close(tv)
+
+        # with phones: the words on the phone
+        tv = await music_screen(br)
+        ada = await join(br, tv, 'Ada', by='paste')
+        bea = await join(br, tv, 'Bea', by='paste')
+        await tv.until("PM.inspect().players.filter(p => p.name).length === 2", 5)
+        await tv.click_on('#pm-start')
+        await tv.until("PM.inspect().phase === 'watch'", 5)
+        await playing(tv)
+        s = await tv.state()
+        on, off = (ada, bea) if s['cur']['who'] == (await ada.js("PM.inspect().pid")) else (bea, ada)
+        check('the phone on turn is asked about a song', await on.until("document.getElementById('pm-ph-playlead').textContent === 'Watch the video on the big screen. Where does the song belong in your line?'", 4))
+        check('the other is told to watch the video', await off.until("document.getElementById('pm-ph-playlead').textContent === 'Watch the video on the big screen.'", 4))
+        check('a phone is told it is a game of music videos', await on.js("PM.inspect().v.what"), 'music')
+        card = s['cur']['card']
+        await on.tap_on('#pm-ph-line .pm-slot[data-slot="0"]')
+        await on.tap_on('#pm-ph-lock')
+        await off.until("PM.inspect().v.phase === 'doubt'", 4)
+        await off.tap_on('#pm-ph-pass')
+        check('the answer comes', await everyone_sees([on, off], "PM.inspect().v.phase === 'reveal'", 5))
+        check('the phone says the year, who sings and the song', [await on.text('#pm-ph-answer-year'), await on.text('#pm-ph-answer-title')],
+              [str(card['y']), f"Singer {int(card['id'][2:])}: Song {card['y']}"])
+        await on.shot('music-phone-answer')
+
+        # the panel that lets a phone back in lies over the picture's corner
+        await playing(tv, 5)
+        await tv.click_on('#pm-letin')
+        check('a phone let back in during a video: the panel is not laid over the player',
+              [await tv.shown('#pm-rejoin'), await tv.until("PM.inspect().video.state === 'paused'", 3), await tv.js(PLAYER_SEEN)], [True, True, False])
+        await tv.click_on('#pm-rejoin-close')
+        check('the panel closed: the video plays on, in sight', [await playing(tv, 3), await tv.js(PLAYER_SEEN)], [True, True])
+
+        # the stage in smaller windows
+        for w, h in ((1024, 640), (800, 500), (700, 900)):
+            await tv.device(w, h, touch=False, dpr=1)
+            await asyncio.sleep(0.2)
+            r = await tv.rect('#pm-ytbox iframe')
+            check(f'big screen at {w}x{h}: the player keeps its shape and is no smaller than YouTube asks',
+                  [abs(r[2] / r[3] - 16 / 9) < 0.03, r[2] >= 200 and r[3] >= 200], [True, True])
+            check(f'big screen at {w}x{h}: the answer and the buttons are off the player and on the page',
+                  [await tv.js(OVERLAP + "('#pm-answer', '#pm-ytbox iframe')"), await tv.js(OVERLAP + "('#pm-ctl', '#pm-ytbox iframe')"),
+                   await tv.reachable('#pm-playbtn'), await tv.js("document.documentElement.scrollWidth <= innerWidth + 1")], [False, False, True, True])
+            await tv.shot(f'music-reveal-{w}x{h}')
+        for p in (tv, ada, bea):
+            check(f'no errors ({p.name}, music)', p.errors, [])
+    finally:
+        await br.end()
+
+
 async def main():
-    which = sys.argv[1:] or ['lobby', 'local', 'phones', 'trailers', 'language', 'layouts']
+    which = sys.argv[1:] or ['lobby', 'local', 'phones', 'trailers', 'language', 'layouts', 'music']
     for name in which:
         print(f'\n== {name}')
         try:

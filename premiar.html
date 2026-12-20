@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
   <title>Premiär — kvot ab</title>
-  <meta name="description" content="Premiär is a party game of film trailers for 1 to 10 players. A trailer plays on the big screen; the player on turn puts the film where it belongs among the films in their line, by the year it came out. The first line of ten films wins. Play with phones, joined by QR code over the Wi-Fi with no server, or with the mouse and the keyboard. The trailers are streamed from the Internet Archive and Wikimedia Commons.">
+  <meta name="description" content="Premiär is a party game of film trailers, or of music videos, for 1 to 10 players. A trailer plays on the big screen; the player on turn puts the film where it belongs among the films in their line, by the year it came out. The first line of ten films wins. Play with phones, joined by QR code over the Wi-Fi with no server, or with the mouse and the keyboard. The trailers are streamed from the Internet Archive and Wikimedia Commons, the music videos from YouTube.">
   <link rel="canonical" href="https://kvotab.se/premiar.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="kvot ab">
   <meta property="og:title" content="Premiär — kvot ab">
-  <meta property="og:description" content="A party game of film trailers: watch one, then put the film where it belongs in your line of films, by its year. With phones or at the screen.">
+  <meta property="og:description" content="A party game of film trailers or music videos: watch one, then put it where it belongs in your line, by its year. With phones or at the screen.">
   <meta property="og:url" content="https://kvotab.se/premiar.html">
   <meta property="og:image" content="https://kvotab.se/resources/images/kvot-logotype.png">
   <meta name="twitter:card" content="summary">
@@ -40,7 +40,7 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./premiar/css/premiar.css?v=20261219">
+  <link rel="stylesheet" href="./premiar/css/premiar.css?v=20261219b">
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
   <meta name="apple-mobile-web-app-title" content="Premiär">
@@ -128,6 +128,7 @@
         <button type="button" class="pm-btn pm-go" id="pm-start" data-t="start">Start</button>
         <p class="pm-note" id="pm-note" role="status"></p>
         <p class="pm-credit" data-t="credit">The trailers are streamed from the Internet Archive and Wikimedia Commons; the films and their years are Wikidata’s.</p>
+        <p class="pm-credit" id="pm-yt-terms" hidden><a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener" data-t="ytTerms">YouTube’s Terms of Service</a> <span data-t="ytAnd">and</span> <a href="https://policies.google.com/privacy" target="_blank" rel="noopener" data-t="ytPrivacy">Google’s Privacy Policy</a> <span data-t="ytApply">apply to the player.</span></p>
       </section>
     </div>
 
@@ -135,11 +136,14 @@
     <div class="pm-game" id="pm-game" hidden>
       <div class="pm-stagebox" id="pm-stagebox">
         <div class="pm-stage" id="pm-stage">
-          <video class="pm-video" id="pm-video" playsinline preload="auto" data-t-label="trailer" aria-label="The trailer"></video>
-          <div class="pm-curtain" id="pm-curtain">
-            <p class="pm-curtain-text" id="pm-curtain-text"></p>
-            <button type="button" class="pm-btn pm-go pm-curtain-btn" id="pm-curtain-btn" hidden></button>
-            <button type="button" class="pm-btn pm-curtain-btn" id="pm-curtain-other" data-t="otherTrailer" hidden>Another trailer</button>
+          <div class="pm-pic" id="pm-pic">
+            <video class="pm-video" id="pm-video" playsinline preload="auto" data-t-label="trailer" aria-label="The trailer"></video>
+            <div class="pm-ytbox" id="pm-ytbox" hidden><div id="pm-yt"></div></div>
+            <div class="pm-curtain" id="pm-curtain">
+              <p class="pm-curtain-text" id="pm-curtain-text"></p>
+              <button type="button" class="pm-btn pm-go pm-curtain-btn" id="pm-curtain-btn" hidden></button>
+              <button type="button" class="pm-btn pm-curtain-btn" id="pm-curtain-other" data-t="otherTrailer" hidden>Another trailer</button>
+            </div>
           </div>
           <div class="pm-answer" id="pm-answer" hidden>
             <span class="pm-answer-year" id="pm-answer-year"></span>
@@ -357,6 +361,7 @@
   </div>
   <div class="pm-dialog-body">
     <p class="pm-set-note" id="pm-set-note" data-t="setLocked" hidden>The game’s own settings can be changed in the waiting room, before a game starts.</p>
+    <fieldset class="pm-seg" id="pm-set-what"><legend data-t="setWhat">What is shown</legend></fieldset>
     <fieldset class="pm-seg" id="pm-set-goal"><legend data-t="setGoal">Films in a line to win</legend></fieldset>
     <fieldset class="pm-seg" id="pm-set-tickets"><legend data-t="setTickets">Tickets each at the start</legend></fieldset>
     <fieldset class="pm-seg" id="pm-set-doubt"><legend data-t="setDoubt">Time to doubt</legend></fieldset>
@@ -380,12 +385,13 @@
 <script src="./resources/js/kvot-safe.js?v=20260911"></script>
 <script src="./resources/js/kvot-actions.js?v=20260902"></script>
 <script src="./resources/js/kvot-icons.js?v=20260902"></script>
-<script src="./resources/js/site.js?v=20261219"></script>
+<script src="./resources/js/site.js?v=20261220"></script>
 <script src="./cyklar/js/cyklar-qr.js?v=20261208"></script>
 <script src="./cyklar/js/cyklar-net.js?v=20261216b"></script>
 <script src="./premiar/js/premiar-deck.js?v=20261219"></script>
-<script src="./premiar/js/premiar-game.js?v=20261219"></script>
-<script src="./premiar/js/premiar.js?v=20261219"></script>
+<script src="./premiar/js/premiar-music.js?v=20261219b"></script>
+<script src="./premiar/js/premiar-game.js?v=20261219b"></script>
+<script src="./premiar/js/premiar.js?v=20261219b"></script>
 <script>
   KVOT.renderHeader('Premiär');
   KVOT.renderNav('premiar.html');

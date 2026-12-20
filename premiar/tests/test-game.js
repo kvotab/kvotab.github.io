@@ -18,6 +18,7 @@
 const path = require('path');
 const G = require(path.join(__dirname, '..', 'js', 'premiar-game.js'));
 const D = require(path.join(__dirname, '..', 'js', 'premiar-deck.js'));
+const MU = require(path.join(__dirname, '..', 'js', 'premiar-music.js'));
 
 let checks = 0;
 const failures = [];
@@ -64,8 +65,10 @@ check('settings: a goal that is offered is kept', G.cleanSettings({ goal: 5 }).g
 check('settings: one that is not is not', G.cleanSettings({ goal: 6 }).goal, 10);
 check('settings: no tickets is a choice', G.cleanSettings({ tickets: 0 }).tickets, 0);
 check('settings: nonsense leaves the defaults', G.cleanSettings({ tickets: 'x', pool: 'none', from: 1975, horror: 'no', clip: 7, doubtSec: 1 }), G.DEFAULTS);
-check('settings: every choice is taken', G.cleanSettings({ goal: 15, tickets: 3, pool: 'all', from: 1980, horror: false, clip: 0, doubtSec: 20 }),
-  { goal: 15, tickets: 3, pool: 'all', from: 1980, horror: false, clip: 0, doubtSec: 20 });
+check('settings: every choice is taken', G.cleanSettings({ what: 'music', goal: 15, tickets: 3, pool: 'all', from: 1980, horror: false, clip: 0, doubtSec: 20 }),
+  { what: 'music', goal: 15, tickets: 3, pool: 'all', from: 1980, horror: false, clip: 0, doubtSec: 20 });
+check('settings: a game is of films unless it is of music', [G.DEFAULTS.what, G.WHATS, G.cleanSettings({ what: 'books' }).what, G.cleanSettings({ what: 'films' }).what],
+  ['films', ['films', 'music'], 'films', 'films']);
 
 /* ── The waiting room ────────────────────────────────────────────────── */
 
@@ -464,7 +467,7 @@ check('settings: every choice is taken', G.cleanSettings({ goal: 15, tickets: 3,
   check('view: a doubt is seen', [c.cur.doubts, c.cur.free, b.cur.mayDoubt, c.cur.mayDoubt, b.me.tickets], [[{ pid: 'p1', slot: 0 }], [2], false, true, 1]);
   G.pass(m, 'p2');
   a = G.view(m, 'p0');
-  check('view: the answer', [a.phase, a.cur.result.right, a.cur.result.card, a.cur.result.at], ['reveal', true, { y: 1985, t: 'Deck 0', sv: 'Lek 0' }, 1]);
+  check('view: the answer', [a.phase, a.cur.result.right, a.cur.result.card, a.cur.result.at], ['reveal', true, { y: 1985, t: 'Deck 0', sv: 'Lek 0', by: '' }, 1]);
   check('view: with the film in the line', a.cur.line.map((x) => x.y), [1970, 1985, 1990]);
   check('view: the guess is out', G.view(m, 'p1').cur.year, 1984);
   check('view: who is next', a.cur.next, 'p1');
@@ -474,6 +477,29 @@ check('settings: every choice is taken', G.cleanSettings({ goal: 15, tickets: 3,
   check('view: the next film is another', G.view(m, 'p0').film, film + 1);
   G.end(m);
   check('view: the end', [G.view(m, 'p1').phase, G.view(m, 'p1').winners, G.view(m, 'p1').cur], ['over', ['p0'], null]);
+}
+
+/* ── A game of songs ─────────────────────────────────────────────────── */
+
+{
+  const m = G.createMatch({ seed: 4, settings: { what: 'music' } });
+  G.join(m, { id: 'p0', name: 'Ada' });
+  G.join(m, { id: 'p1', name: 'Bea' });
+  const song = (i, y) => ({ id: 'yv' + i, y, t: 'Song ' + i, by: 'Singer ' + i, v: 'v' + i, d: 200, k: 20 });
+  check('songs: a game of songs starts as one of films does', G.start(m, Array.from({ length: 40 }, (x, i) => song(i, 1960 + (i * 17) % 50))).ok);
+  check('songs: a phone is told what kind of game it is', [G.view(m, 'p0').what, G.view(G.createMatch({ seed: 1 }), 'p0').what], ['music', 'films']);
+  const on = m.cur.who;
+  const other = on === 'p0' ? 'p1' : 'p0';
+  const before = JSON.stringify(G.view(m, other));
+  check('songs: nothing of the song before the answer', [before.includes('Singer ' + m.cur.card.id.slice(2)), before.includes('"v"')], [false, false]);
+  const line = G.player(m, on).line;
+  check('songs: a line says who sings', G.view(m, on).me.line.map((c) => c.by), line.map((c) => c.by));
+  G.pick(m, on, m.cur.card.y >= line[0].y ? 1 : 0);
+  G.lock(m, on);
+  G.pass(m, other);
+  const card = m.cur.card;
+  check('songs: the answer says the song and who sings it', [m.phase, G.view(m, other).cur.result.card], ['reveal', { y: card.y, t: card.t, sv: '', by: card.by }]);
+  check('songs: and never the video’s id', JSON.stringify(G.view(m, other)).includes(card.v), false);
 }
 
 /* ── Whole games by chance ───────────────────────────────────────────── */
@@ -610,6 +636,48 @@ check('settings: every choice is taken', G.cleanSettings({ goal: 15, tickets: 3,
   const m = G.createMatch({ seed: 11 });
   for (let i = 0; i < 10; i++) G.join(m, { id: 'p' + i, name: 'P' + i });
   check('draw: a game of ten starts on a draw', G.start(m, D.draw(G.DEFAULTS, new Set(), G.rng(8), 400)).ok);
+}
+
+/* ── The songs ───────────────────────────────────────────────────────── */
+
+{
+  const all = MU.all();
+  check('songs: many songs', all.length > 1000);
+  const bad = all.filter((c) => !(Number.isInteger(c.y) && c.y >= 1950 && c.y <= 2030 && typeof c.t === 'string' && c.t.trim() === c.t && c.t
+    && typeof c.by === 'string' && c.by.trim() === c.by && c.by && /^[A-Za-z0-9_-]{11}$/.test(c.v) && c.id === 'y' + c.v
+    && Number.isInteger(c.d) && c.d >= 100 && c.d <= 900 && Number.isInteger(c.k) && c.k >= 8));
+  check('songs: every row is whole', bad.slice(0, 5), []);
+  check('songs: no video twice', new Set(all.map((c) => c.v)).size, all.length);
+  check('songs: no id of a song is one of a film', D.all().some((c) => c.id[0] === 'y'), false);
+  check('songs: in the order of the years', all.every((c, i) => !i || all[i - 1].y <= c.y));
+  check('songs: a film has no performer and no video, a song no Swedish title', [D.all().some((c) => 'by' in c || 'v' in c), all.some((c) => 'sv' in c)], [false, false]);
+
+  const music = Object.assign({}, G.DEFAULTS, { what: 'music' });
+  const known = MU.pool(music);
+  const more = MU.pool(Object.assign({}, music, { pool: 'all' }));
+  check('songs: the best known are fewer, and enough', known.length >= 400 && known.length < more.length && more.length === all.length);
+  check('songs: the best known are those with many Wikipedias', known.every((c) => c.k >= MU.KNOWN) && more.some((c) => c.k < MU.KNOWN));
+  check('songs: count says how many', MU.count(music), known.length);
+  for (const from of G.FROMS.filter(Boolean)) {
+    const p = MU.pool(Object.assign({}, music, { pool: 'all', from }));
+    check(`songs: from ${from} on`, p.length > 100 && p.length <= more.length && p.every((c) => c.y >= from));
+  }
+  check('songs: horror is no matter', MU.count(Object.assign({}, music, { horror: false })), known.length);
+  check('songs: every setting offered leaves enough songs for ten players',
+    G.FROMS.every((from) => ['known', 'all'].every((pool) => MU.count({ pool, from }) >= 150)));
+
+  const rand = G.rng(5);
+  const game = MU.draw(music, new Set(), rand, 400);
+  check('songs: a draw is as many as asked for, none twice', [game.length, new Set(game.map((c) => c.id)).size], [400, 400]);
+  const seen = new Set(game.map((c) => c.id));
+  check('songs: not those played lately', MU.draw(music, seen, rand, 200).some((c) => seen.has(c.id)), false);
+  const share = (list, lo, hi) => list.filter((c) => c.y >= lo && c.y < hi).length / list.length;
+  let old = 0;
+  for (let s = 0; s < 40; s++) old += share(MU.draw(Object.assign({}, music, { pool: 'all' }), new Set(), G.rng(100 + s), 120), 1900, 1990) / 40;
+  check('songs: old songs more often than their share of the list', old > share(more, 1900, 1990) * 1.2);
+  const m = G.createMatch({ seed: 12, settings: music });
+  for (let i = 0; i < 10; i++) G.join(m, { id: 'p' + i, name: 'P' + i });
+  check('songs: a game of ten starts on a draw', G.start(m, MU.draw(music, new Set(), G.rng(8), 400)).ok);
 }
 
 console.log(`${checks - failures.length} of ${checks} checks passed`);

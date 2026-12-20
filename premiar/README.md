@@ -1,11 +1,12 @@
 # Premiär
 
-A party game of film trailers for 1 to 10 players. A trailer plays on the big
-screen, and the player on turn puts the film where it belongs in their line of
-films, by the year it came out. The first to a full line wins. The players use
-their phones as remote controls, or the mouse and keyboard at the big screen.
-The phones join by QR code and talk to the big screen directly over the
-Wi-Fi, with no server.
+A party game of film trailers, or of music videos, for 1 to 10 players. A
+trailer plays on the big screen, and the player on turn puts the film where it
+belongs in their line of films, by the year it came out. The first to a full
+line wins. With music videos chosen in Settings the lines are of songs, placed
+by the year the song came out. The players use their phones as remote
+controls, or the mouse and keyboard at the big screen. The phones join by QR
+code and talk to the big screen directly over the Wi-Fi, with no server.
 
 **Page:** [`premiar.html`](../premiar.html)
 
@@ -48,6 +49,63 @@ kept in the folder for the next time).
 A trailer that does not play (taken down, or a kind of file the browser does
 not know) is passed over at no cost to anyone.
 
+## Where the songs and music videos come from
+
+Nothing of a music video is in this repository either: `js/premiar-music.js`
+holds each video's id on YouTube, and the page plays it in YouTube's own
+player (its IFrame Player API), which it asks YouTube for when a game of music
+videos shows its first video, and not before.
+
+- **The songs, their performers, years and video ids** are from Wikidata
+  (CC0): songs with an article in at least 8 language editions of Wikipedia,
+  a date, a performer and a YouTube video. A song's year is the earliest date
+  Wikidata has for it. Wikidata lists everybody who has recorded a song; a
+  card names those the video names.
+- **The videos** are played from YouTube, at its address that sets no cookie
+  before a video plays (`youtube-nocookie.com`). YouTube's Terms of Service
+  and Google's Privacy Policy apply to its player; the waiting room and Help
+  link to both when music videos are chosen, and so do the site's terms and
+  privacy pages.
+
+`scripts/build-music.py` makes the list. It asks Wikidata for the songs;
+YouTube's oEmbed address for each video's title and channel, taking a video
+whose title names the song and a performer, says no year, and is no live,
+lyric or sound-only version; Wikidata again for when each performer was born
+or formed, leaving out a video of somebody who was not there yet in the song's
+year (a later recording, which the year on the card would not fit); and then
+YouTube's player itself, in a Chrome it
+drives, whether the video plays in a page other than YouTube's and how long it
+is. The script's own text says how to start that Chrome: many music videos
+refuse a page at a bare address such as `127.0.0.1`, so the asking page is
+opened under a host name. For the same reason a game of music videos cannot be
+tried out from `http://127.0.0.1`: most videos are refused there, and play
+once the page is on a site with a name.
+
+A year on a card is the song's, and a video can be of a later recording of it.
+The script tells that only where the performer was not born or formed yet. A
+later recording by somebody who was already there, such as Céline Dion's *All
+by Myself* of 1996 under Eric Carmen's 1975, it cannot tell: the few found so
+far are listed in the script (`LATER`), and one that turns up in a game is
+added there. Songs from before 1950 are left out, since what YouTube has for
+them is seldom a film of their time.
+
+What YouTube asks of a page that shows its player, and how the page meets it:
+
+- Nothing is laid over the player. The words the page shows over a trailer
+  (that it is loading, stopped, or failed) are shown for a music video only
+  while the player is out of sight, and the answer and the page's buttons are
+  in a strip under the picture, not on it.
+- The player is in sight before it is asked to play, there is only one, and it
+  is never smaller than 200 by 200.
+- The page stops a video after the time set in Settings until the song is
+  placed. Help says that this is the game's doing, not YouTube's.
+- The player keeps its own controls and its title: who sings is no secret in
+  this game, the year is. A video whose title on YouTube says a year is not in
+  the list.
+
+A video that YouTube will not play (taken down, or not allowed where the
+players are) is passed over at no cost to anyone, as a trailer is.
+
 ## Running it
 
 `premiar.html` stays at the top of the repository. It loads its own files from
@@ -71,9 +129,11 @@ only.
 |---|---|
 | `js/premiar-game.js` | the rules: the waiting room, the lines, a turn, the tickets, the doubts, the end, and what each phone is told |
 | `js/premiar-deck.js` | the films: year, title, Swedish title, where the trailer is. Made by `scripts/build-deck.py` |
-| `js/premiar.js` | the page, in each of its roles: the big screen (the trailer and the game) or a phone |
+| `js/premiar-music.js` | the songs: year, title, performer, the video's id on YouTube. Made by `scripts/build-music.py` |
+| `js/premiar.js` | the page, in each of its roles: the big screen (the trailer or music video, and the game) or a phone |
 | `css/premiar.css` | the page's two looks, the big screen's and a phone's |
 | `scripts/build-deck.py` | makes `js/premiar-deck.js` |
+| `scripts/build-music.py` | makes `js/premiar-music.js` |
 | `tests/` | the tests |
 
 Where a browser cannot read QR codes itself, the page reads them with jsQR,
@@ -82,8 +142,9 @@ served from `../vendors/js/`.
 ## Tests
 
 ```sh
-node premiar/tests/test-game.js     # the rules and the deck, under a second
-python3 premiar/tests/test-ui.py    # needs a server and a headless Chrome
+node premiar/tests/test-game.js             # the rules, the films and the songs, under a second
+python3 premiar/tests/test-build-music.py   # the rules the list of songs is made by
+python3 premiar/tests/test-ui.py            # needs a server and a headless Chrome
 ```
 
 `test-webkit.py` plays a phone and the big screen in Safari's engine as well.
@@ -93,8 +154,9 @@ start the server and the headless Chrome that the browser tests drive.
 ## Licence
 
 Kvot AB's code in this folder is under the MIT licence: see [LICENSE](LICENSE).
-The game, its rules and its texts are written for this page. The films' data
-is Wikidata's (CC0). The trailers belong to whoever holds the rights in them;
-the page plays them from where they are published and holds no copy.
+The game, its rules and its texts are written for this page. The films' and
+the songs' data is Wikidata's (CC0). The trailers and the music videos belong
+to whoever holds the rights in them; the page plays them from where they are
+published and holds no copy.
 Everything the site uses from others is listed in
 [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md).

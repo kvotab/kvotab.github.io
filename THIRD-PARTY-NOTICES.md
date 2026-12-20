@@ -50,8 +50,12 @@ OPUS-MT English–Swedish model (Apache-2.0, in the browser build
 `Xenova/opus-mt-en-sv` on Hugging Face) are fetched too. When a visitor
 opens files from Google Drive in `rb.html`, Google's sign-in (Google Identity
 Services) and the Google Picker are loaded from Google, under Google's terms;
-they have no fixed version, so they cannot be pinned. They are fetched by
-the visitor's browser from their publishers and are not redistributed here.
+they have no fixed version, so they cannot be pinned. When a game of music
+videos in `premiar.html` shows its first video, YouTube's player and its
+IFrame Player API are loaded from YouTube, under YouTube's Terms of Service
+(https://www.youtube.com/t/terms); they have no fixed version either. They
+are fetched by the visitor's browser from their publishers and are not
+redistributed here.
 
 ## Work followed, not copied
 
@@ -190,6 +194,11 @@ the visitor's browser from their publishers and are not redistributed here.
   CC0), the Internet Archive's catalogue of its film-trailer collection and
   Wikimedia Commons' list of its files. No trailer is included: the page plays
   them from the Internet Archive and Wikimedia Commons as the players watch.
+  Its **song list** (`premiar/js/premiar-music.js`: titles, performers, years
+  and the ids of the songs' music videos on YouTube) is made by
+  `premiar/scripts/build-music.py` from Wikidata (CC0), with the videos'
+  titles and lengths asked of YouTube. No video is included: the page plays
+  them in YouTube's own player.
 - **Sweden's territory and local SWEREF 99 zones**
   (`proj/js/sweref99-zones.js`, which `proj.html` draws and tests points
   against) are made by `proj/scripts/gen-sweref99-zones.py` from Lantmäteriet's

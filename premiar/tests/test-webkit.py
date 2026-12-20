@@ -3,7 +3,7 @@
 
 A page in Safari's engine is a WKWebView: the program of the drawing game's
 tests (cyklar/tests/webkit-phone.swift, built here with swiftc), a window off
-every screen that does what it is told over its pipes. Two sections:
+every screen that does what it is told over its pipes. Three sections:
 
 phone    The big screen is a Chrome tab, as in test-ui.py; a phone in
          Safari's engine joins by its link, starts the game, plays its turn
@@ -19,6 +19,12 @@ screen   The big screen in Safari's engine, with a Chrome phone let in by
          the engine refuse to play before the page has been pressed, the
          page's Play button is tried; test-ui.py tries it with a refusal
          made up.)
+
+music    A game of music videos on the big screen in Safari's engine, with
+         test-ui.py's stand-in for YouTube's player (nothing is asked of
+         YouTube): the stage with its strip under the picture, the player in
+         its shape with nothing lying on it, out of sight when the video is
+         stopped at the time set, and the answer under it.
 
 No sound is made: the clip's volume is set to nothing before anything plays
 (the engine has no switch for it as Chrome has).
@@ -344,8 +350,53 @@ async def screen():
         await br.end()
 
 
+async def music():
+    binary = build()
+    w = None
+    try:
+        w = await Webkit.open(binary, T.URL, '1280x800', 'safari music',
+                              store={'lang': 'en', 'settings': {'what': 'music', 'goal': 5, 'tickets': 2, 'clip': 30}})
+        await w.run(T.TUBE + '\nreturn "1";')
+        await w.js(f"(PM.test.cards = {json.dumps(T.songs())}, PM.test.noAsk = true, PM.test.YT = window.__YT, 1)")
+        await w.fill('#pm-addname', 'Bo')
+        await w.js("(document.getElementById('pm-addform').requestSubmit(), 1)")
+        check('the waiting room says it is a game of music videos, with the terms to read',
+              [await w.text('#pm-setsum'), await w.js("!document.getElementById('pm-yt-terms').hidden && document.getElementById('pm-yt-terms').getClientRects().length > 0")],
+              ['Music videos · First to 5 songs · 2 tickets each · The best known', True])
+        await w.click('#pm-start')
+        check('a game of songs starts in Safari\'s engine', await w.until("PM.inspect().phase === 'watch'", 5))
+        check('the video plays in the player', await w.until("PM.inspect().video.state === 'playing' && PM.inspect().video.kind === 'yt'", 10))
+        r = await w.js("(r => [r.width, r.height])(document.querySelector('#pm-ytbox iframe').getBoundingClientRect())")
+        check('the player has the shape of a screen and a fair size', [abs(r[0] / r[1] - 16 / 9) < 0.02, r[0] > 600], [True, True])
+        check('it is seen, with nothing lying on it', [await w.js(T.PLAYER_SEEN), await w.js(T.ON_TOP)], [True, 'the player'])
+        check('the page\'s buttons are under it', await w.js(T.OVERLAP + "('#pm-ctl', '#pm-ytbox iframe')"), False)
+        check('the stage, the line and its buttons are on the screen', await w.on_screen(['#pm-stage', '#pm-playbtn', '#pm-turn-head', '#pm-line .pm-slot', '#pm-endbtn']), [])
+        check('nothing scrolls sideways', await w.js("document.documentElement.scrollWidth <= innerWidth + 1"))
+        await w.shot()
+        await w.js("(__yt.players[0].t = 29.7, 1)")
+        check('the video stops at the time set, the player out of sight', [await w.until("PM.inspect().video.state === 'held'", 5), await w.js(T.PLAYER_SEEN),
+              await w.text('#pm-curtain-text')], [True, False, 'Where does it belong?'])
+        s = await w.state()
+        years = [c['y'] for c in s['players'][0]['line']]
+        right = sum(1 for x in years if x <= s['cur']['card']['y'])
+        await w.click(f'#pm-line .pm-slot[data-slot="{right}"]')
+        await w.click('#pm-lock')
+        check('the song is placed, and the answer says who sings', [await w.until("PM.inspect().phase === 'reveal'", 5), await w.text('#pm-answer-year'), await w.text('#pm-answer-sv')],
+              [True, str(s['cur']['card']['y']), f"Singer {int(s['cur']['card']['id'][2:])}"])
+        check('the video plays on, in sight', [await w.until("PM.inspect().video.state === 'playing'", 5), await w.js(T.PLAYER_SEEN)], [True, True])
+        check('the answer is under the player, beside the buttons', [await w.js(T.OVERLAP + "('#pm-answer', '#pm-ytbox iframe')"),
+              await w.js(T.OVERLAP + "('#pm-answer', '#pm-ctl')"), await w.on_screen(['#pm-answer', '#pm-ctl', '#pm-next'])], [False, False, []])
+        await w.shot()
+        await w.click('#pm-next')
+        check('the next song plays by itself', await w.until("PM.inspect().film === 2 && PM.inspect().video.state === 'playing'", 10))
+        await w.ended('the big screen, music')
+    finally:
+        if w:
+            await w.quit()
+
+
 async def main():
-    which = sys.argv[1:] or ['phone', 'screen']
+    which = sys.argv[1:] or ['phone', 'screen', 'music']
     for name in which:
         print(f'\n== {name}')
         try:

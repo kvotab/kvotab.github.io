@@ -502,7 +502,12 @@ body.pm-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   color: #fff;
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.3);
 }
+/* The picture: the trailer's own video, or YouTube's player for a music video. */
+.pm-pic { position: relative; width: 100%; height: 100%; }
 .pm-video { display: block; width: 100%; height: 100%; object-fit: contain; background: #000; }
+.pm-ytbox { width: 100%; height: 100%; background: #000; }
+.pm-ytbox iframe { display: block; width: 100%; height: 100%; border: 0; }
+.pm-video[hidden], .pm-ytbox[hidden] { display: none; }
 .pm-curtain {
   position: absolute;
   inset: 0;
@@ -556,6 +561,40 @@ body.pm-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 }
 .pm-stage:hover .pm-ctl, .pm-stage:focus-within .pm-ctl, .pm-stage:not([data-state="playing"]) .pm-ctl { opacity: 1; }
 @media (hover: none) { .pm-ctl { opacity: 1; } }
+
+/* A music video. Nothing is laid over YouTube's player: the answer and the
+   buttons have a strip of their own under the picture, and the curtain is
+   drawn only while the player is out of sight. */
+.pm-stage[data-kind="yt"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto var(--pm-strip);
+  grid-template-areas: "pic pic" "answer ctl";
+  --pm-strip: 4.6em;
+  width: min(100cqw, (100cqh - var(--pm-strip)) * 16 / 9);
+  aspect-ratio: auto;
+}
+/* (YouTube asks that its player is never smaller than 200 by 200) */
+.pm-stage[data-kind="yt"] .pm-pic { grid-area: pic; height: auto; min-height: 200px; aspect-ratio: 16 / 9; }
+.pm-stage[data-kind="yt"] .pm-answer {
+  grid-area: answer;
+  position: static;
+  align-items: center;
+  min-width: 0;
+  padding: 0.3em 0.9em;
+  background: none;
+}
+.pm-stage[data-kind="yt"] .pm-answer-title { font-size: 1.45em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pm-stage[data-kind="yt"] .pm-answer-sv { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pm-stage[data-kind="yt"] .pm-ctl {
+  grid-area: ctl;
+  position: static;
+  align-self: center;
+  background: none;
+  opacity: 1;
+}
+.pm-stage[data-kind="yt"] .pm-answer[hidden] + .pm-ctl { grid-column: 1 / -1; }
+.pm-stage[data-kind="yt"] .pm-answer:not([hidden]) + .pm-ctl .pm-bar-time { flex: none; width: 5em; }
 .pm-ctlbtn {
   display: inline-flex;
   align-items: center;
@@ -710,7 +749,7 @@ body.pm-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 @media (max-width: 900px), (max-height: 520px) {
   .pm-game { display: flex; flex-direction: column; gap: 0.6em; padding: 0.6em; overflow-y: auto; overscroll-behavior: contain; }
   .pm-stagebox { display: block; flex: none; container-type: normal; }
-  .pm-stage { width: min(100%, 62vh * 16 / 9); margin-inline: auto; }
+  .pm-stage, .pm-stage[data-kind="yt"] { width: min(100%, 62vh * 16 / 9); margin-inline: auto; }
   .pm-side { flex: none; overflow: visible; }
   .pm-score { grid-template-columns: repeat(auto-fill, minmax(10.5em, 1fr)); }
   .pm-score-count > span { display: none; }

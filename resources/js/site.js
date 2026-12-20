@@ -207,7 +207,7 @@ const KVOT = (() => {
       href: './premiar.html',
       label: 'Premiär',
       group: 'everyday',
-      desc: 'A party game of film trailers: put each film in your line by its year.',
+      desc: 'A party game of film trailers or music videos, put in a line by their year.',
     },
     {
       href: './sudoku.html',

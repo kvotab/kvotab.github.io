@@ -1,8 +1,10 @@
 # Tests for premiar.html (Premiär)
 
-Three suites. The first runs in Node and needs nothing else:
+Four suites. The first two need nothing else, the one Node and the other
+Python:
 
-    node premiar/tests/test-game.js     # the rules and the deck, under a second
+    node premiar/tests/test-game.js             # the rules, the films and the songs, under a second
+    python3 premiar/tests/test-build-music.py   # the rules the list of songs is made by
 
 `test-game.js` plays each rule out on a small match set up for it. The
 settings (only the choices offered are taken). The waiting room: names
@@ -28,7 +30,9 @@ turn, while the answer waits for them, and as the last of a round. What a
 phone is told: nothing of the film before the answer, the guess at the year
 to its player only, who may doubt and where. Then 400 whole games by chance,
 with every line checked for its order, every film for being in one place
-only and every ticket count for its bounds after every step.
+only and every ticket count for its bounds after every step. And a game of
+songs: a phone is told which kind of game it is, a line and the answer say
+who sings, and a video's id never leaves the big screen.
 
 The deck (`js/premiar-deck.js`): every row whole, no trailer and no film
 twice, the addresses written right (also for a file name with a question
@@ -37,7 +41,22 @@ without horror: enough films for ten players whatever is chosen), and a
 game's draw: none twice, none of those shown lately while others are left,
 old films more often than their share of the deck.
 
-The second drives the page in headless Chrome: a big screen of 1440 x 900 and
+The songs (`js/premiar-music.js`): every row whole (a year, a title, a
+performer, a video id of YouTube's eleven characters, a length), no video
+twice, no year in a title's own right, what each setting leaves, and a game's
+draw as for the films.
+
+`test-build-music.py` runs the rules of `scripts/build-music.py` on songs
+made up for it, and fetches nothing: which video is taken for a song (its
+title names the song and a performer, says no year, and is no live, lyric,
+sound-only or other version); who a card names (those the video names, in
+its order, three at most, and not everybody who has recorded the song); and
+that a video of somebody born or formed after the song's year, a later
+recording, is left out, with two years' grace for a group and none known
+doing no harm. It cannot say that the list is right: a year is Wikidata's,
+and a later recording by somebody who was already there is found by eye.
+
+The third drives the page in headless Chrome: a big screen of 1440 x 900 and
 phones, each a tab of a phone's size in a browser context of its own. No
 trailer is fetched from anywhere: the films are sixty made up for the test,
 each with `clip.mp4` (twenty seconds of ffmpeg's test pattern with a tone,
@@ -91,6 +110,25 @@ Start Chrome with `--mute-audio`: the clip has a tone. Its sections:
   ten; the game's own page on a phone, upright and on its side; and a phone's
   screens at five sizes, with fields of 16 px (iOS zooms into smaller ones).
 
+- `music`: a game of music videos, with a stand-in for YouTube's player (an
+  empty frame that says what a player says: the test asks nothing of
+  YouTube). Settings: films or music, the other settings then speaking of
+  songs with the songs to draw from, the waiting room linking YouTube's terms
+  and Google's privacy policy, and YouTube's script not asked for before a
+  video is shown. A game at the screen: the video in the one player, at
+  YouTube's address without cookies; the player in sight before it is asked
+  to play, with nothing lying on it, the page's buttons and the answer under
+  it and inside the stage; paused, muted, stopped at the time set (the player
+  then out of sight behind the page's words) and watched again; the rest
+  played with the answer, which says who sings; a video YouTube will not play
+  passed over at no cost; one refused its sound, said aloud or not, given a
+  Play button; the video stopped when the game ends. The whole of a video,
+  and the game in Swedish; the words of a game of songs, each standing for
+  one of a game of films, none saying film or trailer. YouTube out of reach:
+  the game gives up after a few songs and says so. With phones: a phone's
+  words and its answer. The player's shape and least size at three window
+  sizes.
+
 On a Mac, `test-webkit.py` puts the page in Safari's engine (a WKWebView:
 the program of the drawing game's tests, `cyklar/tests/webkit-phone.swift`,
 built with `swiftc`), with the same server and Chrome:
@@ -133,6 +171,22 @@ The clip:
   held back.
 - **Whether a film and its trailer belong together.** They are matched by
   title and year, not by eye.
+- **YouTube's player itself.** The `music` section plays a stand-in. Most
+  music videos refuse a page at `127.0.0.1` (YouTube's error 150), so the
+  real player cannot be tried from the test's server as it is: it was tried
+  by hand, the page opened under a host name in a Chrome started with
+  `--host-resolver-rules="MAP example.com 127.0.0.1"`, where videos started,
+  paused, stopped at the time set and played on with the answer. Whether a
+  given video plays depends on its owner and on where the players are;
+  `scripts/build-music.py` cues every video of the list in YouTube's player
+  once, from one place, and the page passes over one that will not play.
+  Advertisements before a video, and what YouTube's player shows of its own
+  (its title, its end screen), are YouTube's.
+- **Whether a song and its video belong together, and its year.** They are
+  put together by Wikidata, and a video is taken when its title on YouTube
+  names the song and a performer; none has been looked through. A song's
+  year is the earliest Wikidata has, which for a song made known by a later
+  recording is not the year of the video.
 - **Real phones on a real Wi-Fi**, a real webcam reading a phone's screen,
   Safari on an iPhone and Chrome on Android: as for the drawing game, whose
   connection this page uses ([its notes](../../cyklar/tests/README.md)).

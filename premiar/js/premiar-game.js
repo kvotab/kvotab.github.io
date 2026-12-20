@@ -37,6 +37,7 @@ const PM_GAME = (() => {
   const COLOURS = ['#d1495b', '#2e86ab', '#e09f3e', '#3a9d5d', '#8e5bb5', '#e76f51', '#2a9d8f', '#c2577a', '#5c7cba', '#8a8f3a'];
 
   const DEFAULTS = {
+    what: 'films',     // what is shown: 'films' (their trailers) or 'music' (music videos)
     goal: 10,          // films in a line that end the game
     tickets: 2,        // tickets each at the start; 0: no tickets, no doubts, no swaps
     pool: 'known',     // 'known' (the best known films) or 'all'
@@ -45,6 +46,7 @@ const PM_GAME = (() => {
     clip: 60,          // seconds of a trailer shown before the film is placed (0: all of it)
     doubtSec: 12,      // seconds the others get to doubt
   };
+  const WHATS = ['films', 'music'];
   const GOALS = [5, 7, 10, 15];
   const TICKETS = [0, 1, 2, 3];
   const FROMS = [0, 1960, 1980, 2000];
@@ -83,6 +85,7 @@ const PM_GAME = (() => {
   function cleanSettings(s) {
     const o = Object.assign({}, DEFAULTS);
     const x = s || {};
+    if (WHATS.includes(x.what)) o.what = x.what;
     if (GOALS.includes(x.goal)) o.goal = x.goal;
     if (TICKETS.includes(x.tickets)) o.tickets = x.tickets;
     if (x.pool === 'known' || x.pool === 'all') o.pool = x.pool;
@@ -504,7 +507,8 @@ const PM_GAME = (() => {
 
   /* ── What a phone is told ────────────────────────────────────────────── */
 
-  const face = (c) => ({ y: c.y, t: c.t || '', sv: c.sv || '' });
+  // by: who performs a song (a film has none)
+  const face = (c) => ({ y: c.y, t: c.t || '', sv: c.sv || '', by: c.by || '' });
 
   // Everything a phone needs to draw its screen, and nothing that gives
   // the film away before the answer.
@@ -517,6 +521,7 @@ const PM_GAME = (() => {
       round: m.round,
       film: m.film,        // which film is on show: what a phone does is for this one
       shown: m.shown,
+      what: m.settings.what,
       goal: m.settings.goal,
       tickets: m.settings.tickets > 0,
       doubtSec: m.settings.doubtSec,
@@ -554,7 +559,7 @@ const PM_GAME = (() => {
   }
 
   return {
-    MAX_PLAYERS, MAX_TICKETS, NAME_MAX, COLOURS, DEFAULTS, GOALS, TICKETS, FROMS, CLIPS, DOUBT_SECS,
+    MAX_PLAYERS, MAX_TICKETS, NAME_MAX, COLOURS, DEFAULTS, WHATS, GOALS, TICKETS, FROMS, CLIPS, DOUBT_SECS,
     rng, shuffle, cleanSettings, cleanName,
     createMatch, player, join, rename, leave, remove, setOnline, setSettings,
     fits, place, sorted,

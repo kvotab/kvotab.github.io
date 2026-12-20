@@ -25,6 +25,7 @@ const PM = (() => {
   const G = PM_GAME;
   const N = CY_NET;
   const D = PM_DECK;
+  const MU = PM_MUSIC;
 
   const STORE = 'premiar.v1';
   const CANONICAL = 'https://kvotab.se/premiar.html';
@@ -36,6 +37,9 @@ const PM = (() => {
   const HOLD_BACK = 8;           // seconds at a trailer's end kept until the answer: the date is often there
   const SLOW_MS = 12000;         // a trailer not started by then can be swapped at no cost
   const FAILS_MAX = 6;           // trailers in a row that do not play before the game stops trying
+  const YT_API = 'https://www.youtube.com/iframe_api';    // YouTube's player: asked for when a music video is first shown
+  const YT_HOST = 'https://www.youtube-nocookie.com';     // its address that sets no cookie before a video plays
+  const BLOCK_MS = 4000;         // a music video neither started nor refused by then: a Play button is shown
 
   const byId = (id) => document.getElementById(id);
   const root = document.documentElement;
@@ -47,6 +51,8 @@ const PM = (() => {
   const WORDS = {
     en: {
       title: 'Premiär',
+      whatFilms: 'Film trailers', whatMusic: 'Music videos', setWhat: 'What is shown',
+      ytTerms: 'YouTube’s Terms of Service', ytAnd: 'and', ytPrivacy: 'Google’s Privacy Policy', ytApply: 'apply to the player.',
       help: 'How to play', settings: 'Settings', close: 'Close', done: 'Done', change: 'Change', language: 'Language',
       fullscreen: 'Full screen', leaveFullscreen: 'Leave full screen',
       joinTitle: 'Join with your phone',
@@ -209,10 +215,17 @@ const PM = (() => {
           'The trailers are played from the Internet Archive (archive.org) and Wikimedia Commons as you watch; nothing of them is kept by this page. The films and their years are Wikidata’s: a film’s year is that of its first showing, which for some is the year before it reached the cinemas.',
           'The trailers are as they were made, and some are for films that are not for children. Horror films can be left out in Settings.',
         ]],
+        ['Music videos', [
+          'In Settings the game can show music videos instead of trailers. The lines are then of songs, placed by the year the song came out; everything else is the same.',
+          'The videos are played in YouTube’s own player, straight from YouTube: YouTube’s Terms of Service (youtube.com/t/terms) and Google’s Privacy Policy (policies.google.com/privacy) apply to it, and it may show an advertisement first. The songs, their performers and their years are Wikidata’s: a song’s year is the year it first came out, as a single or on an album, which now and then is the year before its video.',
+          'It is this page, not YouTube, that stops a video after the time chosen in Settings until the song is placed; the rest plays with the answer. The player shows the video’s name, so who sings is no secret: the year is. A video that YouTube will not play here is passed over at no cost.',
+        ]],
       ],
     },
     sv: {
       title: 'Premiär',
+      whatFilms: 'Filmtrailrar', whatMusic: 'Musikvideor', setWhat: 'Vad som visas',
+      ytTerms: 'YouTubes användarvillkor', ytAnd: 'och', ytPrivacy: 'Googles integritetspolicy', ytApply: 'gäller för spelaren.',
       help: 'Så spelar ni', settings: 'Inställningar', close: 'Stäng', done: 'Klar', change: 'Ändra', language: 'Språk',
       fullscreen: 'Helskärm', leaveFullscreen: 'Lämna helskärm',
       joinTitle: 'Var med från mobilen',
@@ -375,12 +388,115 @@ const PM = (() => {
           'Trailrarna spelas från Internet Archive (archive.org) och Wikimedia Commons medan ni tittar; inget av dem sparas av den här sidan. Filmerna och deras år är Wikidatas: en films år är året för dess första visning, som för en del är året innan den kom på bio.',
           'Trailrarna är som de gjordes, och en del är för filmer som inte är för barn. Skräckfilmer kan väljas bort i Inställningar.',
         ]],
+        ['Musikvideor', [
+          'I Inställningar kan spelet visa musikvideor i stället för trailrar. Raderna är då av låtar, som placeras efter året låten kom ut; allt annat är likadant.',
+          'Videorna spelas i YouTubes egen spelare, direkt från YouTube: för den gäller YouTubes användarvillkor (youtube.com/t/terms) och Googles integritetspolicy (policies.google.com/privacy), och den kan visa reklam först. Låtarna, artisterna och åren är Wikidatas: en låts år är året den först kom ut, som singel eller på ett album, vilket ibland är året före videon.',
+          'Det är den här sidan, inte YouTube, som stoppar en video efter den tid som valts i Inställningar tills låten är placerad; resten spelas med svaret. Spelaren visar videons namn, så vem som sjunger är ingen hemlighet: det är året. En video som YouTube inte vill spela här hoppas över utan kostnad.',
+        ]],
       ],
     },
   };
 
+  // A game of music videos says "song" where a game of trailers says
+  // "film": these words take the place of those above, key for key.
+  const SONG_WORDS = {
+    en: {
+      wifiNote: 'The phones must be on the same Wi-Fi as this screen. They are the players’ remote controls; the music videos play here.',
+      credit: 'The music videos are played in YouTube’s own player; the songs and their years are Wikidata’s.',
+      fewFilms: 'Too few songs with these settings: widen them.',
+      statusTurn: 'Round {r} · first to {goal} songs',
+      statusFull: '{name} has {goal} songs: the round is played to its end',
+      leadPlaceHere: 'Where does the song belong? Choose a place in the line, then “Place it”.',
+      leadPhone: '{name} places the song on their phone.',
+      leadOffline: '{name} is out of contact: place the song here.',
+      leadDoubtArmed: '{name}: choose the place where the song belongs.',
+      leadRight: 'Right! The song joins the line.',
+      leadWrong: 'Wrong. No one gets the song.',
+      leadTaken: 'Wrong, but {taker} doubted right and takes the song.',
+      swap: 'Another song (1 ticket)',
+      next: 'Next song',
+      newFilm: 'The song',
+      curtainLoading: 'The video is on its way…',
+      curtainSlow: 'This video is slow to start.',
+      curtainNone: 'The video would not play.',
+      curtainOffline: 'No video can be reached. Is the internet there, and is YouTube let through?',
+      otherTrailer: 'Another song',
+      progress: 'How far the video has played', trailer: 'The music video',
+      film1: '1 song', filmsN: '{n} songs',
+      overSolo: 'A line of {n} songs',
+      overLead: '{shown} songs were played.', overLead1: 'One song was played.',
+      rejoinText: 'Scan the code, then hold the phone up to the camera. You keep your place and your songs.',
+      phMyLead: 'Watch the video on the big screen. Where does the song belong in your line?',
+      phOtherLead: 'Watch the video on the big screen.',
+      phDoubtLead: '{name} put the song {where}. If it belongs somewhere else, point at the place: a doubt costs a ticket.',
+      phDoubtWaitLead: '{name} put the song {where}.',
+      phRightLead: 'The song is yours.',
+      phTakenMe: 'You doubted right: the song is yours!',
+      phTakenOther: '{taker} doubted right and takes the song.',
+      phNoOne: 'No one gets the song.',
+      lostText: 'This phone lost contact with the game. To come back, scan the code on the big screen again (the button with a person and a plus sign shows it), or one on the phone of a player who is in: you keep your place and your songs.',
+      setGoal: 'Songs in a line to win',
+      setPool: 'The songs', poolAll: 'More songs',
+      setClip: 'How much of a video is shown first', clipAll: 'All of it',
+      setCount: '{n} songs to draw from',
+      sumGoal: 'First to {goal} songs',
+    },
+    sv: {
+      wifiNote: 'Mobilerna måste vara på samma wifi som den här skärmen. De är spelarnas fjärrkontroller; musikvideorna visas här.',
+      credit: 'Musikvideorna spelas i YouTubes egen spelare; låtarna och deras år är Wikidatas.',
+      fewFilms: 'För få låtar med de här inställningarna: vidga dem.',
+      statusTurn: 'Runda {r} · först till {goal} låtar',
+      statusFull: '{name} har {goal} låtar: rundan spelas klart',
+      leadPlaceHere: 'Var hör låten hemma? Välj en plats i raden och sedan ”Placera”.',
+      leadPhone: '{name} placerar låten på sin mobil.',
+      leadOffline: '{name} har ingen kontakt med spelet: placera låten här.',
+      leadDoubtArmed: '{name}: välj platsen där låten hör hemma.',
+      leadRight: 'Rätt! Låten går in i raden.',
+      leadWrong: 'Fel. Ingen får låten.',
+      leadTaken: 'Fel, men {taker} tvivlade rätt och tar låten.',
+      swap: 'Byt låt (1 biljett)',
+      next: 'Nästa låt',
+      newFilm: 'Låten',
+      curtainLoading: 'Videon är på väg…',
+      curtainSlow: 'Den här videon är seg i starten.',
+      curtainNone: 'Videon gick inte att spela.',
+      curtainOffline: 'Ingen video går att nå. Finns internet, och släpps YouTube igenom?',
+      otherTrailer: 'En annan låt',
+      progress: 'Hur långt videon har spelat', trailer: 'Musikvideon',
+      film1: '1 låt', filmsN: '{n} låtar',
+      overSolo: 'En rad på {n} låtar',
+      overLead: '{shown} låtar spelades.', overLead1: 'En låt spelades.',
+      rejoinText: 'Skanna koden och håll sedan upp mobilen mot kameran. Du behåller din plats och dina låtar.',
+      phMyLead: 'Titta på videon på den stora skärmen. Var i din rad hör låten hemma?',
+      phOtherLead: 'Titta på videon på den stora skärmen.',
+      phDoubtLead: '{name} lade låten {where}. Hör den hemma någon annanstans? Peka ut platsen: ett tvivel kostar en biljett.',
+      phDoubtWaitLead: '{name} lade låten {where}.',
+      phRightLead: 'Låten är din.',
+      phTakenMe: 'Du tvivlade rätt: låten är din!',
+      phTakenOther: '{taker} tvivlade rätt och tar låten.',
+      phNoOne: 'Ingen får låten.',
+      lostText: 'Den här mobilen tappade kontakten med spelet. För att komma tillbaka, skanna koden på den stora skärmen igen (knappen med en person och ett plustecken visar den), eller en på mobilen hos en spelare som är med: du behåller din plats och dina låtar.',
+      setGoal: 'Låtar i raden för att vinna',
+      setPool: 'Låtarna', poolAll: 'Fler låtar',
+      setClip: 'Hur mycket av en video som visas först', clipAll: 'Hela',
+      setCount: '{n} låtar att dra bland',
+      sumGoal: 'Först till {goal} låtar',
+    },
+  };
+
+  // Whether the game is one of music videos: its words then speak of songs.
+  function music() {
+    if (role === 'tv') return !!(tv.m && tv.m.settings.what === 'music');
+    return !!(ph.v && ph.v.what === 'music');
+  }
+
   function t(key, vars) {
-    let s = WORDS[lang] && WORDS[lang][key];
+    let s = null;
+    if (music()) {
+      s = SONG_WORDS[lang] && SONG_WORDS[lang][key];
+      if (s == null) s = SONG_WORDS.en[key];
+    }
+    if (s == null) s = WORDS[lang] && WORDS[lang][key];
     if (s == null) s = WORDS.en[key];
     if (s == null) {
       if (!test.missed.includes(key)) test.missed.push(key);
@@ -405,8 +521,11 @@ const PM = (() => {
   const filmsText = (n) => (n === 1 ? t('film1') : t('filmsN', { n }));
   const ticketsText = (n) => (n === 1 ? t('ticket1') : t('ticketsN', { n }));
 
+  let wordsOf = null;      // whether the page's standing texts are those of a game of songs
+
   function applyWords() {
     root.lang = lang;
+    wordsOf = music();
     document.querySelectorAll('[data-t]').forEach((e) => { e.textContent = t(e.getAttribute('data-t')); });
     document.querySelectorAll('[data-t-label]').forEach((e) => {
       const s = t(e.getAttribute('data-t-label'));
@@ -500,7 +619,8 @@ const PM = (() => {
   }
 
   function cardEl(c, cls) {
-    const card = el('span', { class: 'pm-card-film' + (cls ? ' ' + cls : ''), title: c.t ? `${c.t} (${c.y})` : null },
+    const name = c.by ? `${c.by}: ${c.t}` : c.t;
+    const card = el('span', { class: 'pm-card-film' + (cls ? ' ' + cls : ''), title: c.t ? `${name} (${c.y})` : null },
       el('span', { class: 'pm-card-year', text: String(c.y) }),
       el('span', { class: 'pm-card-title', text: c.t || '' }));
     return card;
@@ -991,9 +1111,13 @@ const PM = (() => {
     sendViews();
   }
 
+  function deckOf(s) {
+    return s && s.what === 'music' ? MU : D;
+  }
+
   function gameCards() {
     if (test.cards) return test.cards.map((c) => Object.assign({}, c));
-    return D.draw(tv.m.settings, new Set(tv.recent), Math.random, GAME_FILMS);
+    return deckOf(tv.m.settings).draw(tv.m.settings, new Set(tv.recent), Math.random, GAME_FILMS);
   }
 
   function remember(id) {
@@ -1094,7 +1218,14 @@ const PM = (() => {
     f.style.width = (share * 100).toFixed(1) + '%';
   }
 
-  /* ── The trailer ─────────────────────────────────────────────────────── */
+  /* ── What is shown ───────────────────────────────────────────────────── */
+
+  // A film's trailer plays in the page's own <video>; a music video plays in
+  // YouTube's player, which the page asks for when the first one is shown.
+  // Both are driven alike: load, play, pause, restart, stop, time, duration,
+  // mute. YouTube's player is never covered: whatever the page lays over
+  // the picture (the curtain) is shown only while that player is hidden,
+  // and the answer and the buttons are then under the picture, not on it.
 
   const film = {
     id: null,             // the film whose trailer is on the video
@@ -1113,68 +1244,217 @@ const PM = (() => {
     return byId('pm-video');
   }
 
+  const reel = {
+    load(card) {
+      const v = video();
+      v.muted = film.muted;
+      v.src = card.u || D.url(card);
+      reel.play();
+    },
+    play() {
+      const p = video().play();
+      if (p && p.catch) {
+        p.catch((e) => {
+          // a browser that has not been pressed yet refuses sound; a film swapped meanwhile aborts
+          if (e && e.name === 'NotAllowedError') setFilmState('blocked');
+        });
+      }
+    },
+    pause() { video().pause(); },
+    restart() {
+      try { video().currentTime = 0; } catch (e) { /* not loaded yet */ }
+      reel.play();
+    },
+    stop() {
+      const v = video();
+      try { v.pause(); } catch (e) { /* nothing playing */ }
+      v.removeAttribute('src');
+      try { v.load(); } catch (e) { /* nothing loaded */ }
+    },
+    time() { return video().currentTime || 0; },
+    duration() {
+      const d = video().duration;
+      return Number.isFinite(d) && d > 0 ? d : 0;
+    },
+    mute(on) { video().muted = on; },
+  };
+
+  const tube = {
+    player: null,
+    ready: null,          // a promise: YouTube's player is in the page and answers
+    on: false,            // the player has been handed the video on show
+    resume: false,        // paused because something of the page's lay over it: to play on when that is gone
+    timer: null,
+    blockTimer: null,
+
+    // YouTube's player, made once. test.YT stands in for YouTube's own script.
+    ensure() {
+      if (tube.ready) return tube.ready;
+      tube.ready = new Promise((done, fail) => {
+        const make = (YT) => {
+          tube.player = new YT.Player('pm-yt', {
+            host: YT_HOST,
+            width: '100%',
+            height: '100%',
+            playerVars: { playsinline: 1, rel: 0, iv_load_policy: 3, hl: lang, origin: location.origin },
+            events: {
+              onReady: () => done(),
+              onStateChange: (e) => tube.told(e.data),
+              onError: () => { if (tube.shows()) filmFailed(); },
+              onAutoplayBlocked: () => { if (tube.shows() && film.state === 'loading') setFilmState('blocked'); },
+            },
+          });
+        };
+        if (test.YT) { make(test.YT); return; }
+        if (window.YT && window.YT.Player) { make(window.YT); return; }
+        const before = window.onYouTubeIframeAPIReady;
+        window.onYouTubeIframeAPIReady = () => {
+          if (typeof before === 'function') before();
+          make(window.YT);
+        };
+        const s = document.createElement('script');
+        s.src = YT_API;
+        s.onerror = () => { tube.ready = null; s.remove(); fail(new Error('YouTube’s player did not load')); };
+        document.head.append(s);
+      });
+      return tube.ready;
+    },
+    shows() { return !!(film.card && film.card.v); },
+    told(state) {
+      if (!tube.shows() || !tube.on) return;
+      if (state === 1) {
+        onPlaying();
+        if (covered()) { tube.resume = true; tube.player.pauseVideo(); }
+      }
+      else if (state === 2) onPaused();
+      else if (state === 0) onEnded();
+    },
+    load(card) {
+      tube.on = false;
+      tube.resume = false;
+      tube.ensure().then(() => {
+        if (film.id !== card.id) return;
+        tube.on = true;
+        renderFilm();         // the player is in sight before it is asked to play
+        tube.mute(film.muted);
+        tube.player.loadVideoById(card.v);
+        clearInterval(tube.timer);
+        tube.timer = setInterval(() => { if (tube.shows() && tube.on) onTime(); }, 250);
+        clearTimeout(tube.blockTimer);
+        tube.blockTimer = setTimeout(() => {
+          // neither started nor refused aloud: a browser that wants a press first
+          const st = tube.player.getPlayerState ? tube.player.getPlayerState() : null;
+          if (film.id === card.id && film.state === 'loading' && (st === -1 || st === 5)) setFilmState('blocked');
+        }, test.blockMs || BLOCK_MS);
+      }, () => { if (film.id === card.id) filmFailed(); });
+    },
+    play() {
+      if (!tube.on) return;
+      // from under the curtain: the player comes back into sight first
+      if (film.state === 'blocked' || film.state === 'held' || film.state === 'ended') { film.state = 'loading'; renderFilm(); }
+      tube.player.playVideo();
+    },
+    pause() { if (tube.on) tube.player.pauseVideo(); },
+    restart() {
+      if (!tube.on) return;
+      if (film.state !== 'playing' && film.state !== 'paused') { film.state = 'loading'; renderFilm(); }
+      tube.player.seekTo(0, true);
+      tube.player.playVideo();
+    },
+    stop() {
+      clearInterval(tube.timer);
+      clearTimeout(tube.blockTimer);
+      if (tube.on) { try { tube.player.stopVideo(); } catch (e) { /* nothing playing */ } }
+      tube.on = false;
+      tube.resume = false;
+    },
+    time() { return tube.on && tube.player.getCurrentTime ? tube.player.getCurrentTime() || 0 : 0; },
+    duration() { return tube.on && tube.player.getDuration ? tube.player.getDuration() || 0 : 0; },
+    mute(on) {
+      if (!tube.player || !tube.player.mute) return;
+      if (on) tube.player.mute(); else tube.player.unMute();
+    },
+  };
+
+  // What plays the card on show.
+  function screen() {
+    return film.card && film.card.v ? tube : reel;
+  }
+
+  // Whether something of the page's lies over the picture: a dialog, or the
+  // panel that lets a phone back in. YouTube's player is then paused and out
+  // of sight, and plays on when it is gone. (A trailer plays on under them.)
+  function covered() {
+    return !!tv.rejoin || !!document.querySelector('dialog[open]');
+  }
+
+  function coverChanged() {
+    if (role !== 'tv' || !tv.m) return;
+    if (tube.shows() && tube.on) {
+      if (covered()) {
+        if (film.state === 'playing') { tube.resume = true; tube.player.pauseVideo(); }
+      } else if (tube.resume) {
+        tube.resume = false;
+        renderFilm();
+        if (film.state === 'paused') tube.player.playVideo();
+        return;
+      }
+    }
+    renderFilm();
+  }
+
   function setFilmState(s) {
     film.state = s;
     renderFilm();
   }
 
-  // How far a trailer plays before the film is placed.
-  function limitOf(v) {
-    const d = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : (film.card && film.card.d) || 0;
-    let lim = d > 0 ? Math.max(Math.min(d, 10), d - HOLD_BACK) : Infinity;
+  // How far a video plays before the film is placed. A trailer's last
+  // seconds are kept too; a music video says no date at its end.
+  function limitOf() {
     const clip = tv.m.settings.clip;
+    if (screen() === tube) return clip || Infinity;
+    const d = reel.duration() || (film.card && film.card.d) || 0;
+    let lim = d > 0 ? Math.max(Math.min(d, 10), d - HOLD_BACK) : Infinity;
     if (clip) lim = Math.min(lim, clip);
     return lim;
   }
 
   function tryPlay() {
-    const v = video();
-    const p = v.play();
-    if (p && p.catch) {
-      p.catch((e) => {
-        // a browser that has not been pressed yet refuses sound; a film swapped meanwhile aborts
-        if (e && e.name === 'NotAllowedError') setFilmState('blocked');
-      });
-    }
+    screen().play();
   }
 
   function loadFilm(card) {
-    const v = video();
+    const before = film.id != null ? screen() : null;
     film.id = card.id;
     film.card = card;
+    if (before && before !== screen()) before.stop();
     film.released = false;
     film.slow = false;
     film.state = 'loading';
-    v.muted = film.muted;
-    v.src = card.u || D.url(card);
     clearTimeout(film.slowTimer);
     film.slowTimer = setTimeout(() => {
       if (film.id === card.id && film.state === 'loading') { film.slow = true; renderFilm(); }
     }, test.slowMs || SLOW_MS);
     remember(card.id);
-    tryPlay();
+    screen().load(card);
     preload();
   }
 
   function stopFilm() {
-    const v = video();
     clearTimeout(film.slowTimer);
-    if (film.id != null) {
-      try { v.pause(); } catch (e) { /* nothing playing */ }
-      v.removeAttribute('src');
-      try { v.load(); } catch (e) { /* nothing loaded */ }
-    }
+    if (film.id != null) screen().stop();
     film.id = null;
     film.card = null;
     film.state = 'idle';
   }
 
   // The next film's trailer is asked for ahead: its start is then at hand,
-  // and one that does not load is taken out before it is drawn.
+  // and one that does not load is taken out before it is drawn. A music
+  // video is not: YouTube's player says whether it plays when it is shown.
   function preload() {
     const m = tv.m;
     const nextCard = G.upNext(m);
-    if (!nextCard || film.preId === nextCard.id || test.noPreload) return;
+    if (!nextCard || nextCard.v || film.preId === nextCard.id || test.noPreload) return;
     if (!film.pre) {
       film.pre = document.createElement('video');
       film.pre.muted = true;
@@ -1221,46 +1501,56 @@ const PM = (() => {
   }
 
   function togglePlay() {
-    const v = video();
     if (film.id == null) return;
-    if (film.state === 'playing') v.pause();
+    if (film.state === 'playing') screen().pause();
     else if (film.state === 'held' || film.state === 'ended') replay();
     else if (film.state !== 'failed') tryPlay();
   }
 
   function replay() {
-    const v = video();
     if (film.id == null || film.state === 'failed') return;
-    try { v.currentTime = 0; } catch (e) { /* not loaded yet */ }
-    tryPlay();
+    screen().restart();
+  }
+
+  // What either player tells of the video on show.
+  function onPlaying() {
+    film.fails = 0;
+    film.slow = false;
+    clearTimeout(film.slowTimer);
+    clearTimeout(tube.blockTimer);
+    setFilmState('playing');
+  }
+
+  function onPaused() {
+    if (film.state === 'playing') setFilmState('paused');
+  }
+
+  function onEnded() {
+    setFilmState('ended');
+  }
+
+  function onTime() {
+    if (!film.released && film.state === 'playing' && screen().time() >= limitOf()) {
+      film.state = 'held';
+      screen().pause();
+      renderFilm();
+    }
+    renderTime();
   }
 
   function wireFilm() {
     const v = video();
-    v.addEventListener('playing', () => {
-      film.fails = 0;
-      film.slow = false;
-      clearTimeout(film.slowTimer);
-      setFilmState('playing');
-    });
-    v.addEventListener('pause', () => {
-      if (film.state === 'playing' && !v.ended) setFilmState('paused');
-    });
-    v.addEventListener('ended', () => setFilmState('ended'));
-    v.addEventListener('error', () => { if (film.id != null && v.getAttribute('src')) filmFailed(); });
-    v.addEventListener('timeupdate', () => {
-      if (!film.released && film.state === 'playing' && v.currentTime >= limitOf(v)) {
-        film.state = 'held';
-        v.pause();
-        renderFilm();
-      }
-      renderTime();
-    });
+    const mine = () => screen() === reel;
+    v.addEventListener('playing', () => { if (mine()) onPlaying(); });
+    v.addEventListener('pause', () => { if (mine() && !v.ended) onPaused(); });
+    v.addEventListener('ended', () => { if (mine()) onEnded(); });
+    v.addEventListener('error', () => { if (mine() && film.id != null && v.getAttribute('src')) filmFailed(); });
+    v.addEventListener('timeupdate', () => { if (mine()) onTime(); });
     byId('pm-playbtn').addEventListener('click', () => togglePlay());
     byId('pm-againbtn').addEventListener('click', () => replay());
     byId('pm-mutebtn').addEventListener('click', () => {
       film.muted = !film.muted;
-      v.muted = film.muted;
+      screen().mute(film.muted);
       renderFilm();
     });
     byId('pm-skipbtn').addEventListener('click', () => otherTrailer());
@@ -1272,9 +1562,8 @@ const PM = (() => {
   }
 
   function renderTime() {
-    const v = video();
-    const d = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
-    const share = d ? Math.min(1, v.currentTime / d) : 0;
+    const d = screen().duration();
+    const share = d ? Math.min(1, screen().time() / d) : 0;
     byId('pm-time-fill').style.width = (share * 100).toFixed(1) + '%';
     byId('pm-time').setAttribute('aria-valuenow', String(Math.round(share * 100)));
   }
@@ -1291,13 +1580,23 @@ const PM = (() => {
     let show = true;
     let label = '';
     let key = '';
-    if (s === 'loading') key = film.slow ? 'curtainSlow' : 'curtainLoading';
+    const yt = screen() === tube;
+    if (s === 'loading') {
+      // YouTube's player shows its own waiting, and nothing is laid over it
+      if (yt && tube.on) show = false;
+      else key = film.slow ? 'curtainSlow' : 'curtainLoading';
+    }
     else if (s === 'blocked') { key = 'curtainBlocked'; label = t('play'); }
     else if (s === 'failed') key = film.fails > FAILS_MAX ? 'curtainOffline' : 'curtainNone';
     else if ((s === 'held' || s === 'ended') && watching) { key = 'curtainHeld'; label = t('watchAgain'); }
     else show = false;
     curtain.hidden = !show;
     curtain.dataset.state = s;
+    // YouTube's player is out of sight whenever the curtain is drawn
+    byId('pm-stage').dataset.kind = yt ? 'yt' : 'film';
+    byId('pm-ytbox').hidden = !yt;
+    byId('pm-ytbox').style.visibility = show || (yt && covered()) ? 'hidden' : '';
+    video().hidden = yt;
     text.textContent = key ? t(key) : '';
     btn.hidden = !label;
     btn.textContent = label;
@@ -1315,9 +1614,9 @@ const PM = (() => {
       const c = m.cur.card;
       byId('pm-answer-year').textContent = String(c.y);
       byId('pm-answer-title').textContent = c.t || '';
-      const sv = lang === 'sv' && c.sv && c.sv !== c.t ? c.sv : '';
-      byId('pm-answer-sv').textContent = sv;
-      byId('pm-answer-sv').hidden = !sv;
+      const sub = c.by || (lang === 'sv' && c.sv && c.sv !== c.t ? c.sv : '');
+      byId('pm-answer-sv').textContent = sub;
+      byId('pm-answer-sv').hidden = !sub;
     }
   }
 
@@ -1329,6 +1628,7 @@ const PM = (() => {
 
   function renderTv() {
     const m = tv.m;
+    if (wordsOf !== music()) applyWords();
     const lobby = m.phase === 'lobby';
     const over = m.phase === 'over';
     byId('pm-lobby').hidden = !lobby;
@@ -1357,6 +1657,7 @@ const PM = (() => {
   function settingsLine() {
     const s = tv.m.settings;
     return [
+      t(s.what === 'music' ? 'whatMusic' : 'whatFilms'),
       t('sumGoal', { goal: s.goal }),
       s.tickets ? t('sumTickets', { n: s.tickets }) : t('sumNoTickets'),
       t(s.pool === 'all' ? 'poolAll' : 'poolKnown') + (s.from ? ', ' + t('fromOn', { y: s.from }) : ''),
@@ -1365,6 +1666,7 @@ const PM = (() => {
 
   function renderLobby() {
     const m = tv.m;
+    byId('pm-yt-terms').hidden = !music();
     const list = byId('pm-plist');
     list.textContent = '';
     for (const p of m.players) {
@@ -1540,6 +1842,7 @@ const PM = (() => {
     byId('pm-rejoin').hidden = false;
     tv.host.fresh();
     renderCam();
+    coverChanged();
   }
 
   function closeRejoin() {
@@ -1547,6 +1850,7 @@ const PM = (() => {
     tv.rejoin = false;
     byId('pm-rejoin').hidden = true;
     tv.camHome.append(byId('pm-cam'));
+    coverChanged();
   }
 
   /* ── Buttons and keys ────────────────────────────────────────────────── */
@@ -1649,6 +1953,7 @@ const PM = (() => {
         if (e.target.closest('[data-close]')) d.close();
         else if (e.target === d) d.close();
       });
+      d.addEventListener('close', () => coverChanged());
     });
     byId('pm-settings').addEventListener('close', () => {
       if (!tv.m) return;
@@ -1656,8 +1961,19 @@ const PM = (() => {
       renderTv();
       sendViews();
     });
-    byId('pm-settings').addEventListener('change', () => {
-      if (tv.m && tv.m.phase === 'lobby') showCount(pickedSettings());
+    byId('pm-settings').addEventListener('change', (e) => {
+      if (!(tv.m && tv.m.phase === 'lobby')) return;
+      if (e.target && e.target.name === 'pm-what') {
+        // films or music: the other settings' words and numbers are those of the kind chosen
+        G.setSettings(tv.m, pickedSettings());
+        applyWords();
+        fillSettings();
+        renderTv();
+        const now = document.querySelector('#pm-settings input[name="pm-what"]:checked');
+        if (now) now.focus();
+        return;
+      }
+      showCount(pickedSettings());
     });
     byId('pm-door').addEventListener('close', () => closeDoor());
   }
@@ -1708,6 +2024,7 @@ const PM = (() => {
 
   function pickedSettings() {
     return G.cleanSettings({
+      what: picked('pm-what'),
       goal: Number(picked('pm-goal')),
       tickets: Number(picked('pm-tickets')),
       doubtSec: Number(picked('pm-doubt')),
@@ -1719,13 +2036,15 @@ const PM = (() => {
   }
 
   function showCount(s) {
-    byId('pm-set-count').textContent = test.cards ? '' : t('setCount', { n: D.count(s) });
+    byId('pm-set-count').textContent = test.cards ? '' : t('setCount', { n: deckOf(s).count(s) });
   }
 
-  function openSettings() {
+  function fillSettings() {
     const s = tv.m ? tv.m.settings : G.cleanSettings(null);
     const off = !tv.m || tv.m.phase !== 'lobby';
     byId('pm-set-note').hidden = !off || !tv.m;
+    segment(byId('pm-set-what'), 'pm-what', [['films', t('whatFilms')], ['music', t('whatMusic')]], s.what, off);
+    byId('pm-set-horror').hidden = s.what === 'music';
     segment(byId('pm-set-goal'), 'pm-goal', G.GOALS.map((n) => [n, String(n)]), s.goal, off);
     segment(byId('pm-set-tickets'), 'pm-tickets', G.TICKETS.map((n) => [n, n ? String(n) : t('none')]), s.tickets, off);
     segment(byId('pm-set-doubt'), 'pm-doubt', G.DOUBT_SECS.map((n) => [n, t('secs', { n })]), s.doubtSec, off);
@@ -1735,7 +2054,12 @@ const PM = (() => {
     segment(byId('pm-set-clip'), 'pm-clip', G.CLIPS.map((n) => [n, n ? t('secs', { n }) : t('clipAll')]), s.clip, off);
     segment(byId('pm-set-lang'), 'pm-lang', [['en', 'English'], ['sv', 'Svenska']], lang, false);
     showCount(s);
+  }
+
+  function openSettings() {
+    fillSettings();
     byId('pm-settings').showModal();
+    coverChanged();
   }
 
   function readSettings() {
@@ -1757,6 +2081,7 @@ const PM = (() => {
       for (const p of paras) body.append(el('p', { text: p }));
     }
     byId('pm-help').showModal();
+    coverChanged();
   }
 
   /* ══ A PHONE ════════════════════════════════════════════════════════ */
@@ -1938,6 +2263,7 @@ const PM = (() => {
   function renderPhone() {
     const v = ph.v;
     if (!v || ph.gone || ph.lost) return;
+    if (wordsOf !== music()) applyWords();
     const me = v.me;
     if (!me) return;
     byId('pm-ph-dot').style.setProperty('--c', me.color);
@@ -2038,7 +2364,7 @@ const PM = (() => {
     if (res) {
       byId('pm-ph-answer-year').textContent = String(res.card.y);
       const sv = lang === 'sv' && res.card.sv && res.card.sv !== res.card.t ? ` (${res.card.sv})` : '';
-      byId('pm-ph-answer-title').textContent = (res.card.t || '') + sv;
+      byId('pm-ph-answer-title').textContent = (res.card.by ? res.card.by + ': ' : '') + (res.card.t || '') + sv;
     }
     // the line of the player on turn
     const placing = v.phase === 'watch' && mine && !c.locked;
@@ -2405,9 +2731,9 @@ const PM = (() => {
       rejoin: tv.rejoin,
       recent: tv.recent.length,
       video: {
-        state: film.state, id: film.id, src: v.getAttribute('src') || '', time: v.currentTime, duration: Number.isFinite(v.duration) ? v.duration : 0,
-        paused: v.paused, muted: v.muted, released: film.released, fails: film.fails, slow: film.slow, limit: film.id != null ? limitOf(v) : 0,
-        pre: film.preId,
+        state: film.state, id: film.id, src: v.getAttribute('src') || '', time: screen().time(), duration: screen().duration(),
+        paused: v.paused, muted: v.muted, released: film.released, fails: film.fails, slow: film.slow, limit: film.id != null ? limitOf() : 0,
+        pre: film.preId, kind: screen() === tube ? 'yt' : 'film', on: tube.on,
       },
       lang,
     };
@@ -2422,6 +2748,8 @@ const PM = (() => {
     noAsk: false,        // end the game without asking
     holdClock: false,    // the time to doubt stands still
     slowMs: 0,
+    blockMs: 0,
+    YT: null,            // stands in for YouTube's player script: an object with a Player
     read: (text) => readCode(text),
     paste: (text) => pasteCode(text),
     tv: () => tv,
@@ -2429,6 +2757,8 @@ const PM = (() => {
     film: () => film,
     sync: () => afterChange(),   // after a test has changed the match by hand
     words: () => WORDS,
+    songWords: () => SONG_WORDS,
+    tube: () => tube,
     missed: [],          // texts asked for that do not exist
   };
 
