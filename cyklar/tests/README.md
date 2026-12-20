@@ -1,9 +1,10 @@
 # Tests for cyklar.html (Ute och cyklar)
 
-Four suites. The first two run in Node and need nothing else:
+Five suites. The first three run in Node and need nothing else:
 
     node cyklar/tests/test-game.js     # the rules and the words, under a second
     node cyklar/tests/test-net.js      # the codes and the handshakes, about 5 s
+    node cyklar/tests/test-relay.mjs   # the relay and its two ends, about 10 s
 
 `test-game.js` plays each rule out on a small match set up for it. The waiting
 room: names (a number added to one someone has), colours, a drawn face kept
@@ -104,17 +105,50 @@ sends it, and in the order sent, each in a task of its own, even when the
 first one's timer is held back longer than the next one's (as a browser holds
 back a timer set deep in nested timers); and one end closed closes both.
 
-The third suite drives the page in headless Chrome: a big screen of 1440 x 900
+`test-relay.mjs`: the relay ([../relay/](../relay/README.md)), in three
+parts. The first speaks to a relay as a page would, one WebSocket at a time,
+and checks what the relay says and whom it closes: a room opened under a
+code, phones in and out, messages passed each way and to no one else, a code
+that is taken, a game or a phone that connects again (the older connection
+closed and told why), a phone removed for good and one only dropped, a room
+with its sixteen phones turned full, closed by its game, and run out ten
+minutes after its game went. The second is the same rules without a network:
+which pages may use the relay, and which addresses are rooms. The third
+connects the game's and a phone's ends in `cyklar-net.js` (RelayHost and
+RelayGuest) through the relay: links made, lost and made anew on either
+side, a phone that says it is there and keeps its link, one that falls
+silent and is dropped, and when a phone gives up. The relay is the tests'
+own, `relay-local.mjs`, started on a free port: the rooms' rules are the
+relay's own (`../relay/room.mjs`), and what Cloudflare gives them (the
+connections, a room's memory, a clock to be woken by) is given by Node
+alone, the WebSockets read by hand, with a clock the test can turn. With
+`RELAY_URL=ws://127.0.0.1:8787` the first and third parts speak to the
+Cloudflare Worker itself, run by `wrangler dev` (the relay's README says
+how), all but the room that runs out, which needs the clock turned; and with
+`RELAY_URL=wss://kvot-game-relay.kvotab.workers.dev
+RELAY_ORIGIN=https://kvotab.se` to the Worker deployed at Cloudflare, where
+the checks of what is taken for dead or gone, which ping in tens of
+milliseconds, are given five times as long. The second part also checks
+which relay a page has: the site's own for a page of the site, none for a
+page served from anywhere else, the one a page names itself, and that the
+pages the Worker takes are the pages that are given it.
+
+The fourth suite drives the page in headless Chrome: a big screen of 1440 x 900
 and three or four phones (eleven in one section), each a tab of a phone's size
 in a browser context of its own (storage of its own, as another device has). The phones join as
 players do: each opens the address in the big screen's code, and the big
 screen's camera is shown the phone's code. The camera is a canvas standing in
 for a webcam (getUserMedia is replaced before the page loads), and the big
 screen reads it with BarcodeDetector, or with jsQR where there is none. From
-then on they talk over real WebRTC data channels, as on a Wi-Fi. Three
+then on they talk over real WebRTC data channels, as on a Wi-Fi. Four
 sections go other ways: in `nocamera` the phones get in by a link or through
 the phone of a player who is in, in `pocket` a phone runs the game and there
-is no big screen, and in `words` the players write the words.
+is no big screen, in `words` the players write the words, and in `room` the
+phones come in by a room's code, through a relay.
+
+Every page is told before its scripts run which relay the site has
+(`window.__kvotRelay`), and that is none in every section but `room`: no
+test talks to a relay that is in use.
 
     python3 resources/tests/serve.py 8872
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
@@ -123,7 +157,7 @@ is no big screen, and in `words` the players write the words.
       --disable-background-timer-throttling --disable-renderer-backgrounding \
       --disable-backgrounding-occluded-windows about:blank
 
-    python3 cyklar/tests/test-ui.py      # about four minutes
+    python3 cyklar/tests/test-ui.py      # about five minutes
 
 Chrome must not slow down the tabs in the background: the big screen's clock
 has to run while a phone's tab is in front. Its sections:
@@ -206,6 +240,28 @@ has to run while a phone's tab is in front. Its sections:
   size. With the players' own words: ten counts and what the game waits for,
   on the screen at each size.
 
+- `room`: a room at a relay, which the section starts itself
+  (`relay-local.mjs` on port 8972, `CY_RELAY_PORT` for another; it needs
+  Node). The big screen opens a room and shows its code to scan, its four
+  letters and where to type them, with no second step and no camera, at four
+  sizes, the widest code there is within its box. A phone is in by the code
+  scanned, in one step, and another by the letters typed on the start screen
+  (a code that is none, and one no game has, each told in words). A phone's
+  connection cut while it chooses a name, in the waiting room and in the
+  middle of its turn comes back by itself, with its turn, its lines and its
+  undo, and the big screen never shows it gone: its place is held for eight
+  seconds. The game's own connection cut and found again. A page closed:
+  held, then out of contact, and back as the same player by the code, shown
+  with its letters and no camera; a stranger turned away. *Let a player in*
+  on a phone shows the room's code. The Wi-Fi chosen as the way in, and a
+  game with phones that came each way. A player taken out, who does not
+  come back by itself. The relay out of reach: the phones say that they are
+  looking for the game, over all they show; the big screen lets phones in
+  over the Wi-Fi after five seconds and says so; and with the relay back,
+  the room again. The big screen's page closed: the phones are told that the
+  game is over. A game with phones only, with a room. Swedish. And a site
+  with no relay, where nothing of a room is shown.
+
 Every section ends by asking each page whether it asked for a text that does
 not exist. A phone that gets no contact stops its section with both sides'
 account of the handshake: whether the code was read, the addresses offered,
@@ -215,19 +271,20 @@ Check the ports first (`lsof -nP -iTCP:8872 -sTCP:LISTEN`, and 9372): other
 sessions use ports too. `CY_HTTP_PORT` and `CY_CDP_PORT` choose others, and
 `CY_SHOTS=<folder>` saves screenshots. Name sections to run only those:
 `test-ui.py lobby match` (the others are `rejoin language cameras nocamera
-pocket words layouts ten`).
+pocket words layouts ten room`).
 
-The fourth, on a Mac only, puts pages in Safari's engine (WebKit) in the game,
+The fifth, on a Mac only, puts pages in Safari's engine (WebKit) in the game,
 over WebRTC channels between the two browsers and within Safari's:
 
-    python3 cyklar/tests/test-webkit.py      # about 40 s
+    python3 cyklar/tests/test-webkit.py      # about a minute
 
 It uses the same server and Chrome as `test-ui.py`, and Xcode's command line
 tools: `webkit-phone.swift` is built with `swiftc` into the temporary folder
 the first time (and again when it changes). That program is a WKWebView in a
 window off every screen, with an iPhone's user agent at 390 x 664 unless
-another size is given, the suppression of hidden pages turned off. Its
-sections, which can be named as `test-ui.py`'s:
+another size is given, the suppression of hidden pages turned off, and the
+page told that the site has no relay unless `KVOT_RELAY` in its environment
+names one. Its sections, which can be named as `test-ui.py`'s:
 
 - `guest`: a phone in Safari's engine plays a whole match against a big
   screen in Chrome. The program opens the phone's address and runs
@@ -248,8 +305,13 @@ sections, which can be named as `test-ui.py`'s:
   engine had the picture and everyone's points at each result.
 - `screen`: the big screen in Safari's engine. Its camera, read with jsQR,
   lets a Chrome phone in, and so does a phone's link, pasted.
+- `room`: a room at the tests' own relay, the big screen in Chrome. A phone
+  in Safari's engine is in by the room's address, in one step, and another by
+  the letters typed on the start screen; a connection cut is found again
+  without the big screen showing the phone gone; and with the relay out of
+  reach the phone says that it is looking for the game, over what it shows.
 
-In the last two the test tells the page what to do as it does a page in
+In the last three the test tells the page what to do as it does a page in
 Chrome: run with `-` for the script, the program takes lines on stdin (`EVAL
 <id> <base64 of the body of an async function>`, answered with `VALUE <id>
 <what it gave back>`; `SHOT`; `QUIT`). `CY_SHOTS=<folder>` keeps each page's
@@ -261,14 +323,22 @@ the full window.
 
 ## What the tests cannot say
 
+- **Real phones through the relay.** The rooms' rules have run in the tests'
+  own relay, by `wrangler dev` in Cloudflare's runtime on this computer, and
+  in the Worker deployed at Cloudflare, spoken to from Node. Phones on their
+  own networks are not tried by any test here. What an iPhone does to a
+  WebSocket when it is locked, or another app is in front, is known from
+  what is written about it, not from these tests: the page takes a
+  connection for dead after two unanswered `~p`, and asks at once when it is
+  shown again.
 - **Real phones on a real Wi-Fi.** Every browser here runs on one computer and
   reaches the others through its own network. Between devices, a phone and the
   big screen find each other by the addresses in the handshake, which Chrome
   and Safari give as made-up names ending in `.local`; the other device looks
   them up on the network by multicast. A network that keeps its devices apart
   (many guest and hotel networks, some offices) or drops multicast stops a
-  phone from joining, and with no server there is nothing to go round it. A
-  phone on mobile data cannot join.
+  phone from joining over the Wi-Fi, and a phone on mobile data cannot join
+  that way. The relay is the way round it.
 - **Safari on an iPhone, and Chrome on Android.** Safari's engine has played
   matches on a Mac with an iPhone's size and user agent; iOS's own networking,
   a phone locked or another app opened mid-game, and real touches are not

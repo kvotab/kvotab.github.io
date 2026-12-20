@@ -18,8 +18,18 @@ lost and let in again, one taken out, a phone that starts the game); trailers
 that do not play (passed over at no cost, one that is slow, none that
 plays); the two languages; the screens at the sizes of phones, tablets
 and TVs, with ten players; a game of music videos, with a stand-in for
-YouTube's player; and the page's dress, a cinema for films and a stage for
-music, of which nothing may share any room with YouTube's player.
+YouTube's player; the page's dress, a cinema for films and a stage for
+music, of which nothing may share any room with YouTube's player; and a
+room at a relay (the section room: the room's code on the big screen,
+phones in by it scanned and typed, connections cut and found again, a place
+held, a phone back by the code, the Wi-Fi as the other way and as what the
+game falls back on, the relay out of reach and back, a browser with no
+WebRTC, and a site with no relay).
+
+No section but room has a relay: every page is told which relay the site
+has before its scripts run (window.__kvotRelay), and that is none. The
+section room starts the tests' own relay, cyklar/tests/relay-local.mjs, on
+port 8973 (PM_RELAY_PORT for another), and needs node.
 
 Start a server on the repository root and headless Chrome, by default on
 ports 8873 and 9373 (PM_HTTP_PORT and PM_CDP_PORT for others). Check the
@@ -44,6 +54,9 @@ import asyncio
 import base64
 import json
 import os
+import re
+import socket
+import subprocess
 import sys
 import time
 import traceback
@@ -262,9 +275,10 @@ class Page:
 
 
 class Browser:
-    def __init__(self):
+    def __init__(self, relay=''):
         self.b = None
         self.pages = []
+        self.relay = relay   # the relay its pages are told that the site has ('': none; None: they are told nothing)
 
     async def start(self):
         info = json.loads(urllib.request.urlopen(f'http://127.0.0.1:{CDP}/json/version').read())
@@ -292,6 +306,9 @@ class Browser:
         asyncio.ensure_future(p.pump())
         await p.call('Runtime.enable')
         await p.call('Page.enable')
+        # which relay the site has, said before the page's own scripts run
+        if self.relay is not None:
+            await p.call('Page.addScriptToEvaluateOnNewDocument', {'source': f'window.__kvotRelay = {json.dumps(self.relay)};'})
         self.pages.append(p)
         return p
 
@@ -321,8 +338,8 @@ class Browser:
         await self.b.ws.close()
 
 
-async def big_screen(br, lang='en', settings=None, cards=None, w=1440, h=900, granted=False, pre=''):
-    """The big screen, with the test's films in place of the deck's."""
+async def big_screen(br, lang='en', settings=None, cards=None, w=1440, h=900, granted=False, pre='', rtc=True):
+    """The big screen, with the test's films in place of the deck's. (rtc=False: a browser with no WebRTC, which makes no offer.)"""
     tv = await br.page(w, h, 'tv')
     await tv.device(w, h, touch=False, dpr=1)
     store = {'lang': lang}
@@ -333,7 +350,10 @@ async def big_screen(br, lang='en', settings=None, cards=None, w=1440, h=900, gr
     await tv.call('Page.addScriptToEvaluateOnNewDocument', {'source': src})
     await tv.go(URL)
     await tv.js(f"(PM.test.cards = {json.dumps(films() if cards is None else cards)}, PM.test.noAsk = true, 1)")
-    await tv.until("PM.inspect().offer", 10)
+    if rtc:
+        await tv.until("PM.inspect().offer", 10)
+    if br.relay:
+        await tv.until("PM.inspect().room", 10)
     return tv
 
 
@@ -1664,8 +1684,478 @@ async def look():
         await br.end()
 
 
+# ── A room at the relay: phones in by its code ────────────────────────────
+
+RELAY_PORT = int(os.environ.get('PM_RELAY_PORT', '8973'))
+RELAY = f'ws://127.0.0.1:{RELAY_PORT}'
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+class Relay:
+    """The tests' own relay (cyklar/tests/relay-local.mjs), started and
+    stopped as the section needs it. Started anew it has forgotten its rooms."""
+
+    def __init__(self, port=RELAY_PORT):
+        self.port = port
+        self.p = None
+
+    def up(self):
+        try:
+            socket.create_connection(('127.0.0.1', self.port), 0.3).close()
+            return True
+        except OSError:
+            return False
+
+    async def start(self):
+        if self.up():
+            raise RuntimeError(f'port {self.port} is taken: PM_RELAY_PORT for another')
+        self.p = subprocess.Popen(['node', os.path.join(HERE, '..', '..', 'cyklar', 'tests', 'relay-local.mjs'), str(self.port), ORIGIN],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        for _ in range(100):
+            if self.up():
+                return
+            await asyncio.sleep(0.05)
+        raise RuntimeError('the relay did not start')
+
+    def stop(self):
+        if self.p:
+            self.p.terminate()
+            try:
+                self.p.wait(5)
+            except subprocess.TimeoutExpired:
+                self.p.kill()
+            self.p = None
+
+
+async def join_room(br, code, name, again_of=None, ready=True, w=390, h=664, camera=False):
+    """A phone comes in by the room's code: the address in the big screen's
+    code, as its camera opens it. One step."""
+    ph = await phone(br, name, w=w, h=h, again_of=again_of, camera=camera)
+    await ph.go(URL + '#r=' + code)
+    if not await ph.until("PM.inspect().connected && PM.inspect().v", 10):
+        raise RuntimeError(f'{name}: not in by the code {code}: ' + json.dumps(await ph.js(
+            "(s => ({ screen: s.screen, relay: s.relay, lost: s.lost, note: document.getElementById('pm-ph-connote').textContent }))(PM.inspect())")))
+    if ready:
+        await named(ph, name)
+    return ph
+
+
+# On the big screen: which phones were ever seen out of contact, and the fewest players there were.
+WATCH = """(() => {
+  window.__away = [];
+  window.__fewest = 99;
+  setInterval(() => {
+    const ps = PM.inspect().players;
+    window.__fewest = Math.min(window.__fewest, ps.length);
+    for (const p of ps) if (!p.online && !window.__away.includes(p.name)) window.__away.push(p.name);
+  }, 20);
+  return 1;
+})()"""
+
+# A code of the widest letters, and one of narrow ones, in the place of the room's: within its box, and its letters no
+# smaller than a size in px.
+WIDEST = """((id, least) => {
+  const c = document.getElementById(id), keep = c.textContent, out = [];
+  for (const s of ['WWWW', 'MWMW', 'JLJL']) { c.textContent = s; out.push(c.scrollWidth <= c.clientWidth + 1 && parseFloat(getComputedStyle(c).fontSize) >= least); }
+  c.textContent = keep;
+  return out;
+})"""
+
+# A connection cut, as a network does it, and found again: by another socket than the one cut.
+CUT = "(window.__ws = PM.test.{0}().relay.ws, window.__ws.close(), 1)"
+OPEN = "PM.inspect().relay === 'open' && PM.inspect().connected && !PM.inspect().away"
+BACK = "!!PM.test.ph().relay && PM.test.ph().relay.ws !== window.__ws && " + OPEN
+TV_BACK = "PM.test.tv().relay.ws !== window.__ws && PM.inspect().relay === 'open'"
+# On a phone: every state its end of the relay was seen in.
+SEEN = "(window.__seen = [], setInterval(() => { const s = PM.inspect().relay; if (!window.__seen.includes(s)) window.__seen.push(s); }, 5), 1)"
+CODE = r'[BCDFGHJKLMNPQRSTVWXZ]{4}'
+
+
+async def room():
+    relay = Relay()
+    await relay.start()
+    try:
+        await room_game(relay)
+        await room_more(relay)
+    finally:
+        relay.stop()
+
+
+async def room_game(relay):
+    br = await Browser(relay=RELAY).start()
+    try:
+        # ── the big screen ──
+        tv = await big_screen(br, granted=True, settings={'goal': 15, 'tickets': 2, 'doubtSec': 20})
+        s = await tv.state()
+        code = s['room']
+        check('a site with a relay: the game opens a room, under four letters with no vowel', [s['way'], s['relay'], bool(re.fullmatch(CODE, code))], ['room', 'open', True])
+        check('the big screen\'s code is the page\'s address with the room\'s letters', s['joinUrl'], 'https://kvotab.se/premiar.html#r=' + code)
+        check('it is drawn as a code to scan', await tv.js("!!document.querySelector('#pm-qr svg') && !document.getElementById('pm-qr').dataset.num"))
+        check('beside it the letters, and where to type them', [await tv.text('#pm-roomcode'), await tv.text('#pm-roomtext'), await tv.shown('#pm-step-code')],
+              [code, 'Or go to kvotab.se/premiar.html on the phone and type the code', True])
+        check('no second step, and no camera: none is started, though it was allowed before', [await tv.shown('#pm-step2'), s['cam'], await tv.js("__cam.calls")], [False, 'off', 0])
+        check('no numbers on what are no steps', await tv.js("getComputedStyle(document.querySelector('#pm-join .pm-steptext b')).display"), 'none')
+        check('under them, the other way in', [await tv.shown('#pm-wayline'), await tv.text('#pm-waybtn'), await tv.text('#pm-waytext')], [True, 'No internet? Join over the Wi-Fi instead', ''])
+        check('and what the phones need', await tv.text('#pm-wifi'), 'The phones need the internet; they need not be on the same Wi-Fi. They are the players’ remote controls; the trailers play here.')
+        check('a field for the code of a game to join, last in a wide window',
+              [await tv.shown('#pm-codeform'), await tv.js("document.getElementById('pm-codeform').getBoundingClientRect().top > document.getElementById('pm-join').getBoundingClientRect().bottom - 1")], [True, True])
+        await tv.shot('room-lobby')
+        for w, h in [(1920, 1080), (1280, 720), (1024, 768), (700, 900)]:
+            await tv.device(w, h, dpr=1)
+            await asyncio.sleep(0.3)
+            got = await tv.js("""(() => {
+              const inside = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.left >= -0.5 && r.right <= innerWidth + 0.5; };
+              const c = document.getElementById('pm-roomcode');
+              return [inside(document.getElementById('pm-qr')), inside(c), c.scrollWidth <= c.clientWidth + 1, inside(document.getElementById('pm-waybtn')),
+                inside(document.getElementById('pm-codeform')), document.documentElement.scrollWidth <= innerWidth];
+            })()""")
+            check(f'the join card by a room\'s code at {w} x {h}: the code, the letters, the other way and the field within the screen', got, [True] * 6)
+            check('... and so would the widest code there is, and one of narrow letters, at a size to read across a room', await tv.js(WIDEST + "('pm-roomcode', 40)"), [True, True, True])
+            await tv.shot(f'room-lobby-{w}x{h}')
+        await tv.device(1440, 900, dpr=1)
+        await tv.js(WATCH)
+
+        # ── in by the code scanned: one step ──
+        ada = await join_room(br, code, 'Ada', ready=False, camera=True)
+        a = await ada.state()
+        check('a phone that scans the code is in, in one step: it shows no code of its own', [a['screen'], a['relay'], a['code'], a['answer'], await ada.shown('#pm-ph-qr')], ['profile', 'open', code, '', False])
+        check('the big screen has it, as a phone', [[p['kind'], p['online']] for p in (await tv.state())['players']], [['phone', True]])
+        # its connection goes while it chooses a name: it is back by itself, with what it typed
+        await ada.type_into('#pm-ph-nameinput', 'Ad')
+        pid = a['pid']
+        await tv.js("(window.__fewest = 99, window.__away = [], 1)")
+        await ada.js(CUT.format('ph'))
+        check('a connection lost while a name is chosen: the phone is back by itself', await ada.until(BACK, 8))
+        check('... with what was typed, as the same player', [await ada.js("document.getElementById('pm-ph-nameinput').value"), (await ada.state())['screen'], (await ada.state())['pid'] == pid], ['Ad', 'profile', True])
+        await asyncio.sleep(0.3)
+        check('... and the big screen never showed it gone', [await tv.js("__away"), await tv.js("__fewest"), len((await tv.state())['players'])], [[], 1, 1])
+        await ada.type_into('#pm-ph-nameinput', 'Ada')
+        await ada.tap_on('#pm-ph-ready')
+        check('named, it waits', await ada.until("PM.inspect().screen === 'wait'", 5))
+        await ada.shot('room-phone-wait')
+
+        # ── in by the letters typed: the page opened by its address on a phone ──
+        dan = await phone(br, 'Dan')
+        await dan.go(URL)
+        await dan.until("PM.inspect().room", 8)
+        check('the page opened on a phone by its address: the field for a game\'s code is first',
+              [await dan.shown('#pm-codeform'), await dan.js("document.getElementById('pm-codeform').getBoundingClientRect().bottom <= document.getElementById('pm-join').getBoundingClientRect().top + 1"),
+               await dan.js("parseFloat(getComputedStyle(document.getElementById('pm-code')).fontSize) >= 16")], [True, True, True])
+        await dan.shot('room-phone-lobby')
+        await dan.type_into('#pm-code', 'ab')
+        await dan.tap_on('#pm-codego')
+        check('a code too short is said to be, and nothing is opened', [await dan.text('#pm-codenote'), (await dan.state())['role']], ['A code is four letters.', 'tv'])
+        own = (await dan.state())['room']
+        none = next(c for c in ('BCDF', 'GHJK', 'LMNP') if c not in (code, own))
+        await dan.type_into('#pm-code', none.lower())
+        await dan.tap_on('#pm-codego')
+        check('a code no game has: the phone says so, and asks for it again',
+              [await dan.until("typeof PM === 'object' && PM.inspect().role === 'phone' && PM.inspect().screen === 'code'", 10), await dan.text('#pm-ph-codenote'),
+               await dan.js("document.getElementById('pm-ph-code').value")], [True, f'No game has the code {none}. Check it on the big screen.', none])
+        await dan.shot('room-phone-code')
+        await dan.type_into('#pm-ph-code', code.lower()[:2] + ' ' + code.lower()[2:])
+        await dan.tap_on('#pm-ph-codego')
+        check('the right code typed, in small letters with a space: in', await dan.until("typeof PM === 'object' && PM.inspect().connected && !!PM.inspect().v", 10))
+        await named(dan, 'Dan')
+        check('... the address is the one a scanned code gives', await dan.js("location.hash"), '#r=' + code)
+        # a device that is to be the big screen after all
+        big = await phone(br, 'Big')
+        await big.go(URL + '#r=' + none)
+        await big.until("PM.inspect().screen === 'code'", 10)
+        await big.tap_on('#pm-ph-codebig')
+        check('"This is the big screen": the page without a code, as a big screen', await big.until("typeof PM === 'object' && PM.inspect().role === 'tv' && location.hash === ''", 10))
+        await br.close(big)
+
+        # ── a door on a phone ──
+        await dan.tap_on('#pm-ph-door')
+        await dan.until("PM.inspect().door.open", 3)
+        d = (await dan.state())['door']
+        check('Let a player in, on a phone: the room\'s code and its letters',
+              [await dan.js("document.getElementById('pm-door-qr').dataset.url"), d['room'], await dan.text('#pm-door-code'), await dan.text('#pm-door-codetext')],
+              ['https://kvotab.se/premiar.html#r=' + code, code, code, 'Or they go to kvotab.se/premiar.html on their phone and type the code'])
+        check('... no camera: there is no answer to read', [d['cam'], await dan.shown('#pm-door-camstep'), await dan.js("typeof __cam")], ['off', False, 'undefined'])
+        check('... the widest code there is fits there too', await dan.js(WIDEST + "('pm-door-code', 36)"), [True, True, True])
+        check('... all of it on the screen', [await dan.reachable('#pm-door-qr'), await dan.reachable('#pm-door-code'), await dan.reachable('#pm-door [data-close]')], [True, True, True])
+        await dan.shot('room-door')
+        await dan.tap_on('#pm-door [data-close]')
+        await dan.until("!PM.inspect().door.open", 3)
+
+        # ── a place held in the waiting room ──
+        bea = await join_room(br, code, 'Bea')
+        await tv.until("PM.inspect().players.filter(p => p.name).length === 3", 5)
+        await tv.js("(window.__fewest = 99, window.__away = [], 1)")
+        await bea.js(CUT.format('ph'))
+        check('a named phone\'s connection lost in the waiting room: back by itself', await bea.until(BACK, 8))
+        await asyncio.sleep(0.3)
+        check('... its place was held: never out of contact, never gone', [await tv.js("__away"), await tv.js("__fewest"), [p['name'] for p in (await tv.state())['players']], (await tv.state())['held']],
+              [[], 3, ['Ada', 'Dan', 'Bea'], []])
+        check('... and it is in the waiting room still', [(await bea.state())['screen'], await bea.js("document.querySelectorAll('#pm-ph-plist li').length")], ['wait', 3])
+        # the page opened anew on the phone (a reload): the same player
+        await bea.go(URL + '#r=' + code)
+        check('the page opened anew on a phone: in again as the same player, with its name', await bea.until("PM.inspect().screen === 'wait' && PM.inspect().v.me.name === 'Bea'", 10))
+        check('... three players still', [p['name'] for p in (await tv.state())['players']], ['Ada', 'Dan', 'Bea'])
+
+        # ── a game ──
+        await ada.tap_on('#pm-ph-start')
+        check('started from the phone that runs the game', await tv.until("PM.inspect().phase === 'watch'", 5))
+        check('every phone is in the game', await everyone_sees([ada, dan, bea], "PM.inspect().screen === 'play'"))
+        await tv.until("['playing', 'blocked'].includes(PM.inspect().video.state)", 10)
+        if (await tv.state())['video']['state'] == 'blocked':
+            await tv.click_on('#pm-curtain-btn')
+        await playing(tv)
+        ids = {p['name']: p['id'] for p in (await tv.state())['players']}
+        of = {ids['Ada']: ada, ids['Dan']: dan, ids['Bea']: bea}
+
+        async def to_turn_of(want):
+            """Play on, everything right and no doubts, until it is `want`'s turn (a name)."""
+            for _ in range(40):
+                s = await tv.state()
+                if s['phase'] == 'watch' and s['cur']['who'] == ids[want] and not s['cur']['locked']:
+                    return True
+                if s['phase'] == 'watch':
+                    tt = await turn(tv)
+                    p = of.get(s['cur']['who'])
+                    if p and not s['here']:
+                        await p.until(f"PM.inspect().v.film === {s['film']} && PM.inspect().v.phase === 'watch'", 3)
+                        await p.tap_on(f'#pm-ph-line .pm-slot[data-slot="{tt["right"]}"]')
+                        await p.tap_on('#pm-ph-lock')
+                    else:
+                        await place_here(tv, tt['right'])
+                    await tv.until("PM.inspect().phase !== 'watch'", 3)
+                elif s['phase'] == 'doubt':
+                    await tv.click_on('#pm-reveal')
+                    await tv.until("PM.inspect().phase === 'reveal'", 3)
+                elif s['phase'] == 'reveal':
+                    film = s['film']
+                    await tv.click_on('#pm-next')
+                    await tv.until(f"PM.inspect().film !== {film} || PM.inspect().phase === 'over'", 3)
+            return False
+
+        # the connection of the phone on turn is lost, and found again
+        check('Bea\'s turn comes', await to_turn_of('Bea'))
+        t0 = await turn(tv)
+        await bea.until(f"PM.inspect().v.film === {t0['s']['film']}", 3)
+        await tv.js("(window.__fewest = 99, window.__away = [], 1)")
+        await bea.tap_on(f'#pm-ph-line .pm-slot[data-slot="{t0["wrong"]}"]')
+        await tv.until(f"PM.inspect().cur.slot === {t0['wrong']}", 3)
+        await bea.js(CUT.format('ph'))
+        check('the phone on turn loses its connection: it is back by itself', await bea.until(BACK, 8))
+        await asyncio.sleep(0.3)
+        s = await tv.state()
+        check('... the big screen never showed it out of contact, and the turn is still its own', [await tv.js("__away"), s['here'], s['cur']['who'] == ids['Bea'], s['cur']['slot']], [[], False, True, t0['wrong']])
+        check('... the phone is at its turn, with the place it pointed at', [(await bea.state())['screen'], await bea.text('#pm-ph-playh'), (await bea.state())['v']['cur']['slot']], ['play', 'Your turn', t0['wrong']])
+        await bea.tap_on(f'#pm-ph-line .pm-slot[data-slot="{t0["right"]}"]')
+        await bea.tap_on('#pm-ph-lock')
+        check('... and places its film', await tv.until(f"PM.inspect().phase === 'doubt' && PM.inspect().cur.slot === {t0['right']}", 4))
+
+        # the game's own connection is lost, and found again
+        for p in (ada, dan, bea):
+            await p.js(SEEN)
+        await tv.js(CUT.format('tv'))
+        check('the game\'s connection lost: it is back in its room by itself, under the same letters', [await tv.until(TV_BACK, 8), (await tv.state())['room']], [True, code])
+        check('... the phones waited for it, and are in contact again', await everyone_sees([ada, dan, bea], "window.__seen.includes('waiting') && " + OPEN, 8))
+        await asyncio.sleep(0.3)
+        check('... nobody was out of contact, no place is held, and it is the same game', [await tv.js("__away"), (await tv.state())['held'], (await tv.state())['phase'], sorted((await tv.state())['links']) == sorted(ids.values())],
+              [[], [], 'doubt', True])
+        await ada.until("PM.inspect().v.phase === 'doubt'", 3)
+        await ada.tap_on('#pm-ph-pass')
+        check('... a phone\'s press reaches the game again', await tv.until(f"PM.inspect().cur.passed.includes({json.dumps(ids['Ada'])})", 3))
+        await tv.click_on('#pm-reveal')
+        await tv.until("PM.inspect().phase === 'reveal'", 3)
+        await tv.click_on('#pm-next')
+
+        # a phone's page closed: its place is held a while, then it is out of contact
+        before = len(next(p for p in (await tv.state())['players'] if p['name'] == 'Dan')['line'])
+        t_closed = time.monotonic()
+        await br.close(dan)
+        check('a phone\'s page closed: its place is held', await tv.until(f"PM.inspect().held.includes({json.dumps(ids['Dan'])})", 3))
+        await asyncio.sleep(2.5)
+        check('... for a while it is not shown out of contact', next(p for p in (await tv.state())['players'] if p['name'] == 'Dan')['online'], True)
+        check('... then it is', await tv.until("PM.inspect().players.find(p => p.name === 'Dan').online === false", 12))
+        held_for = time.monotonic() - t_closed
+        check('... after about eight seconds', 6.5 < held_for < 13, True)
+        check('... and its turn can be played at the screen', await to_turn_of('Dan') and (await tv.state())['here'])
+        await tv.click_on('#pm-letin')
+        check('Let a phone back in: the room\'s code and letters, and no camera',
+              [(await tv.state())['rejoin'], await tv.shown('#pm-qr2 svg'), await tv.text('#pm-rejoin-code'), await tv.shown('#pm-cam-slot2'), (await tv.state())['cam'], await tv.js("__cam.calls")],
+              [True, True, code, False, 'off', 0])
+        check('... the widest code there is fits there too', await tv.js(WIDEST + "('pm-rejoin-code', 30)"), [True, True, True])
+        check('... it says that a phone with the game open comes back by itself', await tv.text('#pm-rejoin-text'),
+              f'A phone that still has the game open comes back by itself. One that does not: scan the code, or go to kvotab.se/premiar.html and type {code}. You keep your place and your films.')
+        await tv.shot('room-rejoin')
+        # the way in changes while the panel is open (as when the relay is lost for a while): the panel follows
+        await tv.js("(document.getElementById('pm-waybtn').click(), 1)")
+        check('the way in changed under the open panel: it shows the Wi-Fi\'s code, with the camera for the answer in it',
+              [(await tv.state())['way'], (await tv.state())['rejoin'], (await tv.state())['joinUrl'].startswith('https://kvotab.se/premiar.html#j='), await tv.shown('#pm-qr2 svg'),
+               await tv.js("document.getElementById('pm-cam-slot2').contains(document.getElementById('pm-cam'))"), await tv.shown('#pm-cam-slot2'), await tv.shown('#pm-rejoin-code'),
+               await tv.text('#pm-rejoin-text')],
+              ['direct', True, True, True, True, True, False, 'Scan the code, then hold the phone up to the camera. You keep your place and your films.'])
+        await tv.js("(document.getElementById('pm-waybtn').click(), 1)")
+        check('... and back: the room\'s code and letters again, the camera off and out of the panel',
+              [(await tv.state())['way'], (await tv.state())['rejoin'], await tv.text('#pm-rejoin-code'), await tv.shown('#pm-cam-slot2'),
+               await tv.js("document.getElementById('pm-cam-slot2').contains(document.getElementById('pm-cam'))"), (await tv.state())['cam']],
+              ['room', True, code, False, False, 'off'])
+        dan2 = await join_room(br, code, 'Dan', again_of=dan, ready=False)
+        check('the same phone by the code again: the same player, in contact', await tv.until("PM.inspect().players.find(p => p.name === 'Dan').online === true", 5))
+        check('... with its films, at its turn', [await dan2.until("PM.inspect().screen === 'play' && PM.inspect().v.me.name === 'Dan'", 5), len((await dan2.state())['v']['me']['line']) == before, len((await tv.state())['players'])], [True, True, 3])
+        of[ids['Dan']] = dan2
+        await tv.click_on('#pm-rejoin-close')
+        check('... and its turn is on the phone again', (await tv.state())['here'], False)
+        # a stranger by the code, once the game has started
+        late = await phone(br, 'Late')
+        await late.go(URL + '#r=' + code)
+        check('a new phone by the code is turned away once the game has started', [await late.until("PM.inspect().screen === 'refused'", 10), await late.text('#pm-ph-refh')], [True, 'The game has started'])
+        check('... and stops looking for the game', [(await late.state())['relay'], (await late.state())['away'], len((await tv.state())['players'])], ['', False, 3])
+
+        # ── the other way: over the Wi-Fi ──
+        await tv.click_on('#pm-endbtn')
+        await everyone_sees([ada, dan2, bea], "PM.inspect().screen === 'over'")
+        await tv.click_on('#pm-tolobby')
+        await everyone_sees([ada, dan2, bea], "PM.inspect().screen === 'wait'")
+        await ada.tap_on('#pm-ph-door')
+        await ada.until("PM.inspect().door.open && PM.inspect().door.room", 3)
+        await tv.click_on('#pm-waybtn')
+        s = await tv.state()
+        check('"Join over the Wi-Fi instead": the code to scan is the one with an offer, with its number', [s['way'], s['joinUrl'].startswith('https://kvotab.se/premiar.html#j='), await tv.js("!!document.getElementById('pm-qr').dataset.num")], ['direct', True, True])
+        check('... the second step and its camera are there, the letters are not', [await tv.shown('#pm-step2'), await tv.shown('#pm-step-code'), await tv.until("PM.inspect().cam === 'on'", 6)], [True, False, True])
+        check('... the note is the Wi-Fi\'s, and the way back is offered', [await tv.text('#pm-wifi'), await tv.text('#pm-waybtn'), await tv.text('#pm-waytext')],
+              ['The phones must be on the same Wi-Fi as this screen. They are the players’ remote controls; the trailers play here.', 'Join by a room code instead', ''])
+        check('... the phones that came by the code are in contact still', [(await p.state())['connected'] for p in (ada, dan2, bea)], [True, True, True])
+        check('... a door open on a phone is shut, for the way in is another', await ada.until("!PM.inspect().door.open", 3))
+        await ada.tap_on('#pm-ph-door')
+        check('... opened again it is the Wi-Fi\'s: a code with an offer, and the camera for the answer', [await ada.until("PM.inspect().door.open && PM.inspect().door.url.includes('#j=')", 6), (await ada.state())['door']['room'], await ada.shown('#pm-door-camstep'), await ada.shown('#pm-door-codestep')],
+              [True, '', True, False])
+        await ada.tap_on('#pm-door [data-close]')
+        cecilia = await join(br, tv, 'Cecilia', by='camera')
+        check('a phone in over the Wi-Fi, beside those that came by the code', [(await cecilia.state())['screen'], (await cecilia.state())['relay'], [p['name'] for p in (await tv.state())['players']]],
+              ['wait', '', ['Ada', 'Dan', 'Bea', 'Cecilia']])
+        await tv.click_on('#pm-waybtn')
+        s = await tv.state()
+        check('"Join by a room code instead": the room\'s code again, and the camera off', [s['way'], s['joinUrl'], await tv.until("PM.inspect().cam === 'off'", 3), await tv.shown('#pm-step2')], ['room', 'https://kvotab.se/premiar.html#r=' + code, True, False])
+        check('... the phone that came over the Wi-Fi stays', (await cecilia.state())['connected'], True)
+
+        # ── a player taken out ──
+        await tv.click_on('#pm-plist li:nth-child(3) .pm-x')
+        check('a phone taken out is told, in words', [await bea.until("PM.inspect().screen === 'refused'", 5), await bea.text('#pm-ph-refh')], [True, 'You were taken out of the game'])
+        await asyncio.sleep(1.5)
+        check('... it does not come back by itself', [(await bea.state())['relay'], (await bea.state())['screen'], [p['name'] for p in (await tv.state())['players']]], ['', 'refused', ['Ada', 'Dan', 'Cecilia']])
+
+        # ── Help ──
+        await tv.click_on('#pm-helpbtn')
+        text = await tv.text('#pm-help-body')
+        check('Help says how to join by the code, and that a phone finds its way back',
+              ['go to kvotab.se/premiar.html on the phone and type the four letters' in text, 'finds its way back by itself' in text, 'through a small server on the internet' in text, 'with no server between them' in text, '{' in text],
+              [True, True, True, False, False])
+        await tv.click_on('#pm-help [data-close]')
+
+        # ── the relay out of reach ──
+        relay.stop()
+        check('the relay out of reach: the game says so', [await tv.until("PM.inspect().relay === 'lost'", 6), await tv.until("document.getElementById('pm-qrnote').textContent === 'No contact with the game’s server. Trying again…'", 3)], [True, True])
+        check('... the phones say that they are looking for the game, over all they show', await everyone_sees([ada, dan2], "PM.inspect().away && document.getElementById('pm-ph-awaytext').textContent === 'No contact with the game. Trying again…'", 8))
+        await asyncio.sleep(1.0)
+        check('... which takes every touch meanwhile', await ada.js("""(() => { const a = document.getElementById('pm-ph-away'), r = a.getBoundingClientRect(), b = document.getElementById('pm-ph-body').getBoundingClientRect();
+          const hit = document.elementFromPoint(innerWidth / 2, b.top + b.height / 2);
+          return [Math.abs(r.width - b.width) < 1 && Math.abs(r.height - b.height) < 1, a.contains(hit), getComputedStyle(a).opacity]; })()"""), [True, True, '1'])
+        await ada.shot('room-phone-away')
+        check('... after a moment the phones are let in over the Wi-Fi instead', [await tv.until("PM.inspect().way === 'direct'", 8), await tv.text('#pm-waytext'), await tv.text('#pm-waybtn'), await tv.shown('#pm-step2')],
+              [True, 'The game’s server cannot be reached, so the phones join over the Wi-Fi.', 'Try the server again', True])
+        check('... the phone over the Wi-Fi is untouched', [(await cecilia.state())['connected'], (await cecilia.state())['away']], [True, False])
+        await tv.shot('room-fallback')
+        await relay.start()
+        await tv.click_on('#pm-waybtn')
+        check('the relay back, "Try the server again": the room again, under the same letters', [await tv.until("PM.inspect().way === 'room' && PM.inspect().relay === 'open'", 10), (await tv.state())['room']], [True, code])
+        # (this relay has forgotten the room: a phone that asked for it before the game had opened it again is told that there is none)
+        for p in (ada, dan2):
+            await p.until(OPEN + " || PM.inspect().screen === 'lost'", 15)
+            if (await p.state())['screen'] == 'lost':
+                check(f'{p.name}: told that the game is gone, with a way back', [await p.text('#pm-ph-losttext'), await p.shown('#pm-ph-retry')], ['The game is over, or its page was closed.', True])
+                await p.tap_on('#pm-ph-retry')
+                await p.until("typeof PM === 'object' && PM.inspect().connected && !!PM.inspect().v", 10)
+        check('... and the phones are in again, as the same players', [await everyone_sees([ada, dan2], "PM.inspect().connected && PM.inspect().screen === 'wait'", 10), sorted(p['name'] for p in (await tv.state())['players']),
+                                                                    all(p['online'] for p in (await tv.state())['players'])], [True, ['Ada', 'Cecilia', 'Dan'], True])
+
+        # ── the big screen's page closed ──
+        await br.close(tv)
+        check('the big screen\'s page closed: a phone says that the game is over, with a way to try again',
+              [await ada.until("PM.inspect().screen === 'lost'", 15), await ada.text('#pm-ph-losttext'), await ada.shown('#pm-ph-retry'), (await ada.state())['away']],
+              [True, 'The game is over, or its page was closed.', True, False])
+        await ada.shot('room-phone-over')
+        await ada.tap_on('#pm-ph-retry')
+        check('... "Try again" with no game left: the code is asked for', [await ada.until("typeof PM === 'object' && PM.inspect().screen === 'code'", 10), await ada.text('#pm-ph-codenote')], [True, f'No game has the code {code}. Check it on the big screen.'])
+        for p in (ada, dan2, bea, cecilia, late):
+            check(f'no errors ({p.name})', p.errors, [])
+        check('no errors (the big screen)', tv.errors, [])
+    finally:
+        await br.end()
+
+
+async def room_more(relay):
+    # ── Swedish, a game of music videos, and a browser with no WebRTC ──
+    br = await Browser(relay=RELAY).start()
+    try:
+        tv = await big_screen(br, lang='sv', settings={'what': 'music'}, rtc=False,
+                              pre="\ntry { delete window.RTCPeerConnection; delete window.webkitRTCPeerConnection; } catch (e) {}")
+        s = await tv.state()
+        code = s['room']
+        check('a browser with no WebRTC: the room is the way in, with no other offered', [s['way'], s['offer'], await tv.shown('#pm-join'), await tv.shown('#pm-wayline'), await tv.shown('#pm-step-code')], ['room', '', True, False, True])
+        check('in Swedish, for a game of music videos', [await tv.text('#pm-roomtext'), await tv.text('#pm-wifi'), await tv.text('#pm-codeform label')],
+              ['Eller gå till kvotab.se/premiar.html på mobilen och skriv koden',
+               'Mobilerna behöver internet; de behöver inte vara på samma wifi. De är spelarnas fjärrkontroller; musikvideorna visas här.',
+               'Ska du gå med i ett spel? Skriv dess kod:'])
+        eva = await join_room(br, code, 'Eva')
+        check('a phone is in by the code there', [(await eva.state())['screen'], (await eva.state())['lang'], [p['name'] for p in (await tv.state())['players']]], ['wait', 'sv', ['Eva']])
+        await eva.tap_on('#pm-ph-door')
+        await eva.until("PM.inspect().door.open", 3)
+        check('its door, in Swedish', await eva.text('#pm-door-codetext'), 'Eller så går de till kvotab.se/premiar.html på sin mobil och skriver koden')
+        await eva.tap_on('#pm-door [data-close]')
+        await tv.click_on('#pm-helpbtn')
+        text = await tv.text('#pm-help-body')
+        check('Help in Swedish says how to join by the code', ['gå till kvotab.se/premiar.html på mobilen och skriv de fyra bokstäverna' in text, 'utan någon server emellan' in text, '{' in text], [True, False, False])
+        await tv.click_on('#pm-help [data-close]')
+        relay.stop()
+        lost = await tv.until("PM.inspect().relay === 'lost'", 6)
+        await asyncio.sleep(6)
+        check('the relay out of reach there: no Wi-Fi to fall back on, the room is waited for', [lost, (await tv.state())['way'], await tv.text('#pm-qrnote'), await tv.text('#pm-roomcode')],
+              [True, 'room', 'Ingen kontakt med spelets server. Försöker igen…', '····'])
+        check('... the phone says so in Swedish', [await eva.until("PM.inspect().away", 8), await eva.text('#pm-ph-awaytext')], [True, 'Ingen kontakt med spelet. Försöker igen…'])
+        check('no errors', tv.errors + eva.errors, [])
+    finally:
+        await br.end()
+
+    # ── a site with no relay ──
+    br = await Browser().start()
+    try:
+        tv = await big_screen(br)
+        s = await tv.state()
+        check('a site with no relay: the join card is the Wi-Fi\'s, with nothing of a room', [s['way'], s['room'], s['relay'], await tv.shown('#pm-step2'), await tv.shown('#pm-step-code'), await tv.shown('#pm-wayline'), await tv.shown('#pm-codeform')],
+              ['direct', '', '', True, False, False, False])
+        await tv.click_on('#pm-helpbtn')
+        text = await tv.text('#pm-help-body')
+        check('... its Help speaks of no server', ['with no server between them' in text, 'four letters' in text, '{' in text], [True, False, False])
+        await tv.click_on('#pm-help [data-close]')
+        lost = await phone(br, 'Lost')
+        await lost.go(URL + '#r=BCDF')
+        check('... and a room\'s address leads nowhere: the phone says that the link does not work', (await lost.state())['screen'], 'bad')
+        check('no errors', tv.errors + lost.errors, [])
+    finally:
+        await br.end()
+
+    # ── a copy of the site at another address than the site's (as this test's is), told nothing ──
+    # It goes by the page's own scripts, which give the site's relay to the site's pages only.
+    br = await Browser(relay=None).start()
+    try:
+        tv = await big_screen(br)
+        s = await tv.state()
+        check('a copy of the site served from another address, told nothing: it has no relay, and asks nothing of the site\'s',
+              [await tv.js("typeof window.__kvotRelay"), await tv.js("CY_NET.relayAddress()"), s['way'], s['relay'], await tv.js("PM.test.tv().relay === null"), await tv.shown('#pm-step-code'), await tv.shown('#pm-codeform')],
+              ['undefined', '', 'direct', '', True, False, False])
+        check('no errors', tv.errors, [])
+    finally:
+        await br.end()
+
+
 async def main():
-    which = sys.argv[1:] or ['lobby', 'local', 'phones', 'trailers', 'language', 'layouts', 'music', 'look']
+    which = sys.argv[1:] or ['lobby', 'local', 'phones', 'trailers', 'language', 'layouts', 'music', 'look', 'room']
     for name in which:
         print(f'\n== {name}')
         try:

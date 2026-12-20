@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
   <title>Premiär — kvot ab</title>
-  <meta name="description" content="Premiär is a party game of film trailers, or of music videos, for 1 to 10 players. A trailer plays on the big screen; the player on turn puts the film where it belongs among the films in their line, by the year it came out. The first line of ten films wins. Play with phones, joined by QR code over the Wi-Fi with no server, or with the mouse and the keyboard. The trailers are streamed from the Internet Archive and Wikimedia Commons, the music videos from YouTube.">
+  <meta name="description" content="Premiär is a party game of film trailers, or of music videos, for 1 to 10 players. A trailer plays on the big screen; the player on turn puts the film where it belongs among the films in their line, by the year it came out. The first line of ten films wins. Play with phones, joined by QR code, or with the mouse and the keyboard. The trailers are streamed from the Internet Archive and Wikimedia Commons, the music videos from YouTube.">
   <link rel="canonical" href="https://kvotab.se/premiar.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="kvot ab">
@@ -40,7 +40,7 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./premiar/css/premiar.css?v=20261220">
+  <link rel="stylesheet" href="./premiar/css/premiar.css?v=20261220b">
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
   <meta name="apple-mobile-web-app-title" content="Premiär">
@@ -91,7 +91,12 @@
             <div class="pm-qr" id="pm-qr" aria-live="off"></div>
             <p class="pm-qrnote" id="pm-qrnote"></p>
           </div>
-          <div class="pm-step">
+          <!-- By a room's code: its letters, for a phone that types them. -->
+          <div class="pm-step pm-step-code" id="pm-step-code" hidden>
+            <p class="pm-steptext"><span id="pm-roomtext"></span></p>
+            <p class="pm-roomcode" id="pm-roomcode"></p>
+          </div>
+          <div class="pm-step" id="pm-step2">
             <p class="pm-steptext"><b>2</b> <span data-t="step2">Your phone then shows a code of its own: hold it up to this camera.</span></p>
             <div class="pm-cam" id="pm-cam">
               <div class="pm-camview" id="pm-camview" hidden>
@@ -111,7 +116,8 @@
             </div>
           </div>
         </div>
-        <p class="pm-wifi" data-t="wifiNote">The phones must be on the same Wi-Fi as this screen. They are the players’ remote controls; the trailers play here.</p>
+        <p class="pm-wifi" id="pm-wifi" data-t="wifiNote">The phones must be on the same Wi-Fi as this screen. They are the players’ remote controls; the trailers play here.</p>
+        <p class="pm-wayline" id="pm-wayline" hidden><span id="pm-waytext"></span> <button type="button" class="pm-linkbtn" id="pm-waybtn"></button></p>
       </section>
       <section class="pm-card pm-people" aria-labelledby="pm-people-title">
         <h2 id="pm-people-title"><span data-t="players">Players</span> <span class="pm-count" id="pm-count"></span></h2>
@@ -130,6 +136,16 @@
         <p class="pm-credit" data-t="credit">The trailers are streamed from the Internet Archive and Wikimedia Commons; the films and their years are Wikidata’s.</p>
         <p class="pm-credit" id="pm-yt-terms" hidden><a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener" data-t="ytTerms">YouTube’s Terms of Service</a> <span data-t="ytAnd">and</span> <a href="https://policies.google.com/privacy" target="_blank" rel="noopener" data-t="ytPrivacy">Google’s Privacy Policy</a> <span data-t="ytApply">apply to the player.</span></p>
       </section>
+      <!-- This page opened on a phone, by its address typed, to join a game: the game's code is typed here.
+           (First in a narrow window, which a phone's is; last in a wide one.) -->
+      <form class="pm-codeform" id="pm-codeform" hidden>
+        <label for="pm-code" data-t="codeLabel">Here to join a game? Type its code:</label>
+        <span class="pm-coderow">
+          <input type="text" id="pm-code" maxlength="8" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go" data-t-label="codeField" aria-label="The game’s code" placeholder="····">
+          <button type="submit" class="pm-btn" id="pm-codego" data-t="codeGo">Join</button>
+        </span>
+        <span class="pm-codenote" id="pm-codenote" role="status"></span>
+      </form>
     </div>
 
     <!-- The game: the trailer, the players beside it, the line of the player on turn below. -->
@@ -221,10 +237,11 @@
         <h2 id="pm-rejoin-title" data-t="rejoinTitle">Back in the game</h2>
         <button type="button" class="pm-iconbtn" id="pm-rejoin-close" data-t-label="close" aria-label="Close" title="Close">✕</button>
       </div>
-      <p data-t="rejoinText">Scan the code, then hold the phone up to the camera. You keep your place and your films.</p>
+      <p id="pm-rejoin-text">Scan the code, then hold the phone up to the camera. You keep your place and your films.</p>
       <div class="pm-rejoin-row">
         <div class="pm-qr pm-qr-small" id="pm-qr2"></div>
         <div class="pm-cam-slot" id="pm-cam-slot2"></div>
+        <p class="pm-roomcode" id="pm-rejoin-code" hidden></p>
       </div>
     </section>
     <p class="pm-sr" id="pm-say" aria-live="polite"></p>
@@ -311,7 +328,20 @@
 
       <div class="pm-ph-screen" data-screen="lost" hidden>
         <h2 class="pm-ph-h" data-t="lostTitle">Lost contact</h2>
-        <p class="pm-ph-lead" data-t="lostText">This phone lost contact with the game. To come back, scan the code on the big screen again (the button with a person and a plus sign shows it), or one on the phone of a player who is in: you keep your place and your films.</p>
+        <p class="pm-ph-lead" id="pm-ph-losttext" data-t="lostText">This phone lost contact with the game. To come back, scan the code on the big screen again (the button with a person and a plus sign shows it), or one on the phone of a player who is in: you keep your place and your films.</p>
+        <button type="button" class="pm-btn pm-go" id="pm-ph-retry" data-t="tryAgain" hidden>Try again</button>
+      </div>
+
+      <!-- A code typed that no game has, or that is no code: typed again here. -->
+      <div class="pm-ph-screen" data-screen="code" hidden>
+        <h2 class="pm-ph-h" data-t="codeTitle">Join a game</h2>
+        <form class="pm-ph-form" id="pm-ph-codeform">
+          <label class="pm-ph-field"><span data-t="codeLabel2">Type the code on the big screen</span>
+            <input type="text" id="pm-ph-code" maxlength="8" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="····"></label>
+          <p class="pm-ph-note" id="pm-ph-codenote" role="status"></p>
+          <button type="submit" class="pm-btn pm-go" id="pm-ph-codego" data-t="codeGo">Join</button>
+        </form>
+        <button type="button" class="pm-linkbtn" id="pm-ph-codebig" data-t="codeBig">This is the big screen</button>
       </div>
 
       <div class="pm-ph-screen" data-screen="refused" hidden>
@@ -331,6 +361,8 @@
         <input type="text" class="pm-ph-linktext" id="pm-ph-passlink" readonly data-t-label="pasteLabel" aria-label="A phone’s link" hidden>
         <button type="button" class="pm-btn" id="pm-ph-passcopy" data-t="copyLink" hidden>Copy as a link</button>
       </div>
+      <!-- By a room's code: the way to the game is being found again. -->
+      <div class="pm-ph-away" id="pm-ph-away" hidden><p id="pm-ph-awaytext" role="status"></p></div>
     </div>
   </section>
 </main>
@@ -349,12 +381,16 @@
     <h2 id="pm-door-title" data-t="doorOpen">Let a player in</h2>
     <button type="button" class="pm-iconbtn" data-close data-t-label="close" aria-label="Close" title="Close">✕</button>
   </div>
-  <div class="pm-dialog-body pm-door-body">
+  <div class="pm-dialog-body pm-door-body" id="pm-door-body">
     <div class="pm-door-step">
       <p class="pm-steptext"><b>1</b> <span data-t="doorStep1">The new player scans this code with their phone’s camera.</span></p>
       <div class="pm-door-qr" id="pm-door-qr"></div>
     </div>
-    <div class="pm-door-step">
+    <div class="pm-door-step" id="pm-door-codestep" hidden>
+      <p class="pm-steptext"><span id="pm-door-codetext"></span></p>
+      <p class="pm-roomcode" id="pm-door-code"></p>
+    </div>
+    <div class="pm-door-step" id="pm-door-camstep">
       <p class="pm-steptext"><b>2</b> <span data-t="doorStep2">Their phone then shows a code of its own: point this phone’s camera at it.</span></p>
       <div class="pm-camview pm-door-cam" id="pm-door-camview" hidden>
         <video id="pm-door-video" muted playsinline autoplay aria-label="The camera"></video>
@@ -399,11 +435,11 @@
 <script src="./resources/js/kvot-icons.js?v=20260902"></script>
 <script src="./resources/js/site.js?v=20261220"></script>
 <script src="./cyklar/js/cyklar-qr.js?v=20261208"></script>
-<script src="./cyklar/js/cyklar-net.js?v=20261216b"></script>
+<script src="./cyklar/js/cyklar-net.js?v=20261220"></script>
 <script src="./premiar/js/premiar-deck.js?v=20261219"></script>
 <script src="./premiar/js/premiar-music.js?v=20261219b"></script>
 <script src="./premiar/js/premiar-game.js?v=20261219b"></script>
-<script src="./premiar/js/premiar.js?v=20261220"></script>
+<script src="./premiar/js/premiar.js?v=20261220b"></script>
 <script>
   KVOT.renderHeader('Premiär');
   KVOT.renderNav('premiar.html');

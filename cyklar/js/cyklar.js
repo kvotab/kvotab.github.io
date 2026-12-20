@@ -23,6 +23,15 @@
    Wi-Fi. The game is the referee: the phones send what their players
    do, and get back what they may see.
 
+   By a room's code (cyklar-net.js, "Through a relay"), where the site has
+   a relay: the game opens a room there under four letters, and a phone
+   comes in by them (#r=XXXX in the address, scanned or typed) in one
+   step. What they say then goes through the relay, and a phone or a game
+   that loses its connection finds its way back by itself; the game holds
+   the phone's place meanwhile. The two scans over the Wi-Fi are then the
+   other way in, chosen under the code, and what the game falls back on
+   when the relay cannot be reached.
+
    For the tests, CY.inspect() tells what is on the screen and CY.test
    holds a few levers.
    ========================================================================== */
@@ -42,6 +51,8 @@ const CY = (() => {
   const ROTATE_MS = 45000;
   const DOOR_FRESH_MS = 60000;   // a phone that lets others in shows the same code this long
   const DOOR_ASK_MS = 50000;     // and asks for its code again this often
+  const HOLD_MS = 8000;          // a phone that came by the room's code and lost its connection: its place is held this long
+  const ROOM_WAIT_MS = 5000;     // the relay has this long to open the room before the phones are let in over the Wi-Fi
   const INK_GRACE_MS = 1500;
   const SVGNS = 'http://www.w3.org/2000/svg';
 
@@ -259,6 +270,28 @@ const CY = (() => {
       startTv: 'This is the big screen',
       startTvNote: 'For a tablet or a computer that shows the picture to everyone.',
       startJoinNote: 'To join a game that is going, scan its code with the camera.',
+      roomOr: 'Or go to {addr} on the phone and type the code',
+      roomNeeds: 'The phones need the internet; they need not be on the same Wi-Fi.',
+      roomOpening: 'Opening a room…',
+      roomLost: 'No contact with the game’s server. Trying again…',
+      wayDirect: 'No internet? Join over the Wi-Fi instead',
+      wayRoom: 'Join by a room code instead',
+      wayFell: 'The game’s server cannot be reached, so the phones join over the Wi-Fi.',
+      wayRetry: 'Try the server again',
+      rejoinRoom: 'A phone that still has the game open comes back by itself. One that does not: scan the code, or go to {addr} and type {code}.',
+      roomConn: 'Connecting to the game…',
+      awayLost: 'No contact with the game. Trying again…',
+      awayHost: 'The game is away. Waiting for it to come back…',
+      lostTextRoom: 'This phone could not reach the game. Check that the phone has an internet connection, then try again: you keep your place and your points.',
+      goneEnded: 'The game is over, or its page was closed.',
+      goneReplaced: 'Another page took over your place in the game.',
+      tryAgain: 'Try again',
+      codeLabel: 'Join a game: type the code on the big screen',
+      codeField: 'The game’s code',
+      codeGo: 'Join',
+      codeBad: 'A code is four letters.',
+      codeNone: 'No game has the code {code}. Check it on the big screen.',
+      doorRoom: 'Or they go to {addr} on their phone and type the code',
       letInFirst: 'Let the others in: at least {n} players are needed.',
       hostBtn: 'The game',
       hostTitle: 'The game',
@@ -510,6 +543,28 @@ const CY = (() => {
       startTv: 'Det här är storskärmen',
       startTvNote: 'För en surfplatta eller dator som visar bilden för alla.',
       startJoinNote: 'För att gå med i ett spel som pågår: skanna dess kod med kameran.',
+      roomOr: 'Eller gå till {addr} på telefonen och skriv koden',
+      roomNeeds: 'Telefonerna behöver internet; de behöver inte vara på samma wifi.',
+      roomOpening: 'Öppnar ett rum…',
+      roomLost: 'Ingen kontakt med spelets server. Försöker igen…',
+      wayDirect: 'Inget internet? Gå med över wifi i stället',
+      wayRoom: 'Gå med med en rumskod i stället',
+      wayFell: 'Spelets server går inte att nå, så telefonerna går med över wifi.',
+      wayRetry: 'Försök med servern igen',
+      rejoinRoom: 'En telefon som har spelet öppet kommer tillbaka av sig själv. Annars: skanna koden, eller gå till {addr} och skriv {code}.',
+      roomConn: 'Ansluter till spelet…',
+      awayLost: 'Ingen kontakt med spelet. Försöker igen…',
+      awayHost: 'Spelet är borta. Väntar på att det kommer tillbaka…',
+      lostTextRoom: 'Telefonen nådde inte spelet. Kontrollera att telefonen har internet och försök igen: du behåller din plats och dina poäng.',
+      goneEnded: 'Spelet är slut, eller så har dess sida stängts.',
+      goneReplaced: 'En annan sida tog över din plats i spelet.',
+      tryAgain: 'Försök igen',
+      codeLabel: 'Gå med i ett spel: skriv koden på storskärmen',
+      codeField: 'Spelets kod',
+      codeGo: 'Gå med',
+      codeBad: 'En kod är fyra bokstäver.',
+      codeNone: 'Inget spel har koden {code}. Kontrollera den på storskärmen.',
+      doorRoom: 'Eller så går de till {addr} på sin telefon och skriver koden',
       letInFirst: 'Släpp in de andra: det behövs minst {n} spelare.',
       hostBtn: 'Spelet',
       hostTitle: 'Spelet',
@@ -563,9 +618,15 @@ const CY = (() => {
         <p>Open this page on the computer that shows the game. Each player scans the big screen’s code with the phone’s camera, which opens the game on the phone. The phone then shows a code of its own: hold it up to the computer’s camera. That is all: the phone is in.</p>
         <p><b>Without a camera on the computer</b> the first phone gets in by a link: press <i>Copy as a link</i> (or <i>Send…</i>) under the phone’s code, get the link to the computer, and paste it under <i>No camera?</i>, or open it in the browser that shows the game. After that, anyone who is in can let the others in from their phone: <i>Let a player in</i> shows a code for the new player to scan, and reads the code that their phone then shows, with the phone’s own camera.</p>
         <p>The phones and the computer talk to each other directly over the Wi-Fi, so all must be on the same network. No server is used and nothing is sent anywhere else. Guest networks and some work or school networks keep devices apart; a home network works.</p>
+        <p>The first player in starts the game from their phone, or anyone at the computer presses Start.</p>`, `
+        <p>Open this page on the computer that shows the game. Each player scans the big screen’s code with the phone’s camera, which opens the game on the phone: the phone is in. Or go to {addr} on the phone and type the four letters shown beside the code.</p>
+        <p>The phones and the computer then talk through a small server on the internet, which passes their messages on and keeps none of them. Every device needs the internet; they need not be on the same network.</p>
+        <p><b>Without the internet</b>, choose <i>No internet? Join over the Wi-Fi instead</i> under the code (the game does so by itself when the server cannot be reached). The phones and the computer then talk directly over the Wi-Fi and must be on the same network: a home network works, while guest networks and some work or school networks keep devices apart. Joining takes two steps that way: the phone scans the big screen’s code and then shows a code of its own, which is held up to the computer’s camera. With no camera on the computer the first phone gets in by a link (<i>Copy as a link</i> or <i>Send…</i> under the phone’s code, pasted under <i>No camera?</i> or opened in the browser that shows the game), and anyone who is in can then let the others in from their phone: <i>Let a player in</i>.</p>
         <p>The first player in starts the game from their phone, or anyone at the computer presses Start.</p>`],
       ['With phones only', `
         <p>Open this page on a phone and choose <i>Start a game on this phone</i>. That phone runs the game and plays in it; the others join through <i>Let a player in</i>, on that phone or on the phone of anyone who is in. Every phone shows the picture, the votes and the scores.</p>
+        <p>The phone that runs the game must stay awake and on this page until the game is over: if the page is closed there, the game is gone. Its button at the top (the gear) has the settings and what the big screen otherwise does: skipping a turn, a pause, ending the game.</p>`, `
+        <p>Open this page on a phone and choose <i>Start a game on this phone</i>. That phone runs the game and plays in it; the others join through <i>Let a player in</i>, on that phone or on the phone of anyone who is in: it shows a code to scan, and the four letters to type at {addr}. Every phone shows the picture, the votes and the scores.</p>
         <p>The phone that runs the game must stay awake and on this page until the game is over: if the page is closed there, the game is gone. Its button at the top (the gear) has the settings and what the big screen otherwise does: skipping a turn, a pause, ending the game.</p>`],
       ['A round', `
         <ol>
@@ -588,7 +649,9 @@ const CY = (() => {
         <p>If you know the word, draw something that shows you know it, but not so much that the one out cycling can guess it.</p>
         <p>If you are out cycling, watch the others’ lines closely, and draw something that could belong to almost anything in the category.</p>`],
       ['If a phone loses contact', `
-        <p>A phone that is locked, or leaves the page, loses contact after a few seconds. To come back, scan the game’s code again: the big screen shows it when someone is away, and so does the phone of any player who is in (<i>Let a player back in</i>, at the top). You are back with your points. While someone is away the game goes on: their turn can be skipped, and the votes are counted without them.</p>`],
+        <p>A phone that is locked, or leaves the page, loses contact after a few seconds. To come back, scan the game’s code again: the big screen shows it when someone is away, and so does the phone of any player who is in (<i>Let a player back in</i>, at the top). You are back with your points. While someone is away the game goes on: their turn can be skipped, and the votes are counted without them.</p>`, `
+        <p>A phone that is locked, or leaves the page, loses contact after a few seconds, and finds its way back by itself when the page is shown again: you are back with your points. If the page was closed, scan the game’s code again or type its letters: the big screen shows them when someone is away (<i>Let a phone back in</i>), and so does the phone of any player who is in (<i>Let a player back in</i>, at the top). While someone is away the game goes on: their turn can be skipped, and the votes are counted without them.</p>
+        <p>A phone that joined over the Wi-Fi does not come back by itself: it scans the game’s code again.</p>`],
       ['Settings', `
         <p>The gear button sets the number of rounds, the turns each player gets in a round, the ink a turn, the time a turn, and where the words come from: the game’s categories, a list of your own written there, or words that the players write on their phones. The settings are kept on the device that runs the game.</p>`],
     ],
@@ -600,9 +663,15 @@ const CY = (() => {
         <p>Öppna sidan på datorn som visar spelet. Varje spelare skannar storskärmens kod med telefonens kamera, och spelet öppnas på telefonen. Telefonen visar då en egen kod: håll upp den mot datorns kamera. Klart: telefonen är med.</p>
         <p><b>Har datorn ingen kamera</b> kommer den första telefonen in med en länk: tryck på <i>Kopiera som länk</i> (eller <i>Skicka…</i>) under telefonens kod, få över länken till datorn och klistra in den under <i>Ingen kamera?</i>, eller öppna den i webbläsaren som visar spelet. Sedan kan alla som är med släppa in de andra från sin telefon: <i>Släpp in en spelare</i> visar en kod som den nya spelaren skannar, och läser sedan med telefonens egen kamera den kod som spelarens telefon visar.</p>
         <p>Telefonerna och datorn pratar med varandra direkt över wifi, så alla måste vara på samma nätverk. Ingen server används och inget skickas någon annanstans. Gästnätverk och en del jobb- och skolnätverk håller isär enheterna; ett hemnätverk fungerar.</p>
+        <p>Den som kom med först startar spelet från sin telefon, eller så trycker någon vid datorn på Starta.</p>`, `
+        <p>Öppna sidan på datorn som visar spelet. Varje spelare skannar storskärmens kod med telefonens kamera, och spelet öppnas på telefonen: telefonen är med. Eller gå till {addr} på telefonen och skriv de fyra bokstäverna som står bredvid koden.</p>
+        <p>Telefonerna och datorn pratar sedan via en liten server på internet, som skickar deras meddelanden vidare och inte sparar något av dem. Alla enheter behöver internet; de behöver inte vara på samma nätverk.</p>
+        <p><b>Utan internet</b>: välj <i>Inget internet? Gå med över wifi i stället</i> under koden (spelet gör det självt när servern inte går att nå). Då pratar telefonerna och datorn direkt över wifi och måste vara på samma nätverk: ett hemnätverk fungerar, medan gästnätverk och en del jobb- och skolnätverk håller isär enheterna. Att gå med tar då två steg: telefonen skannar storskärmens kod och visar sedan en egen kod, som hålls upp mot datorns kamera. Har datorn ingen kamera kommer den första telefonen in med en länk (<i>Kopiera som länk</i> eller <i>Skicka…</i> under telefonens kod, inklistrad under <i>Ingen kamera?</i> eller öppnad i webbläsaren som visar spelet), och sedan kan alla som är med släppa in de andra från sin telefon: <i>Släpp in en spelare</i>.</p>
         <p>Den som kom med först startar spelet från sin telefon, eller så trycker någon vid datorn på Starta.</p>`],
       ['Med bara telefoner', `
         <p>Öppna sidan på en telefon och välj <i>Starta ett spel på den här telefonen</i>. Den telefonen sköter spelet och är själv med; de andra går med via <i>Släpp in en spelare</i>, på den telefonen eller på telefonen hos någon som redan är med. Varje telefon visar bilden, rösterna och poängen.</p>
+        <p>Telefonen som sköter spelet måste vara vaken och kvar på sidan tills spelet är slut: stängs sidan där är spelet borta. Knappen högst upp på den (kugghjulet) har inställningarna och det som storskärmen annars gör: hoppa över ett drag, paus, avsluta spelet.</p>`, `
+        <p>Öppna sidan på en telefon och välj <i>Starta ett spel på den här telefonen</i>. Den telefonen sköter spelet och är själv med; de andra går med via <i>Släpp in en spelare</i>, på den telefonen eller på telefonen hos någon som redan är med: där visas en kod att skanna, och de fyra bokstäverna att skriva på {addr}. Varje telefon visar bilden, rösterna och poängen.</p>
         <p>Telefonen som sköter spelet måste vara vaken och kvar på sidan tills spelet är slut: stängs sidan där är spelet borta. Knappen högst upp på den (kugghjulet) har inställningarna och det som storskärmen annars gör: hoppa över ett drag, paus, avsluta spelet.</p>`],
       ['En runda', `
         <ol>
@@ -625,7 +694,9 @@ const CY = (() => {
         <p>Vet du ordet: rita något som visar att du vet, men inte så mycket att den som cyklar kan gissa det.</p>
         <p>Är du ute och cyklar: titta noga på de andras streck, och rita något som kan höra till nästan vad som helst i kategorin.</p>`],
       ['Om en telefon tappar kontakten', `
-        <p>En telefon som låses, eller lämnar sidan, tappar kontakten efter några sekunder. Skanna spelets kod igen för att komma tillbaka: storskärmen visar den när någon är borta, och det gör också telefonen hos varje spelare som är med (<i>Släpp in en spelare igen</i>, högst upp). Då är du tillbaka med dina poäng. Spelet fortsätter medan någon är borta: den spelarens drag kan hoppas över, och rösterna räknas ändå.</p>`],
+        <p>En telefon som låses, eller lämnar sidan, tappar kontakten efter några sekunder. Skanna spelets kod igen för att komma tillbaka: storskärmen visar den när någon är borta, och det gör också telefonen hos varje spelare som är med (<i>Släpp in en spelare igen</i>, högst upp). Då är du tillbaka med dina poäng. Spelet fortsätter medan någon är borta: den spelarens drag kan hoppas över, och rösterna räknas ändå.</p>`, `
+        <p>En telefon som låses, eller lämnar sidan, tappar kontakten efter några sekunder och hittar tillbaka av sig själv när sidan visas igen: då är du tillbaka med dina poäng. Har sidan stängts: skanna spelets kod igen eller skriv dess bokstäver. Storskärmen visar dem när någon är borta (<i>Släpp in en telefon igen</i>), och det gör också telefonen hos varje spelare som är med (<i>Släpp in en spelare igen</i>, högst upp). Spelet fortsätter medan någon är borta: den spelarens drag kan hoppas över, och rösterna räknas ändå.</p>
+        <p>En telefon som gick med över wifi kommer inte tillbaka av sig själv: den skannar spelets kod igen.</p>`],
       ['Inställningar', `
         <p>Kugghjulet ställer in antalet rundor, hur många drag var och en får i en runda, bläcket och tiden per drag, och varifrån orden kommer: spelets kategorier, en egen lista som skrivs där, eller ord som spelarna skriver på sina telefoner. Inställningarna sparas på enheten som sköter spelet.</p>`],
     ],
@@ -756,6 +827,15 @@ const CY = (() => {
     pocket: false,          // the game runs on a phone: nothing of the big screen is shown
     lobbyWhy: '',           // why the last Start did not start (a key of WORDS)
     bc: null,
+    relay: null,            // the game's end of the relay, where the site has one
+    room: '',               // the room's code there
+    way: 'direct',          // how the phones are let in now: 'room' (by the code) or 'direct' (over the Wi-Fi)
+    wantDirect: false,      // the Wi-Fi was chosen
+    roomWait: false,        // the room is given a moment to open
+    roomTimer: null,
+    held: new Map(),        // player id -> the timer of a place held
+    offerUrl: '',
+    offerNum: null,
   };
 
   function tvSettings() {
@@ -790,6 +870,11 @@ const CY = (() => {
     return CANONICAL;
   }
 
+  // The same as someone types it.
+  function joinShort() {
+    return joinBase().replace(/^https?:\/\//, '');
+  }
+
   // What runs a game, on the big screen or on a phone: the match, the
   // offers, the clock.
   function startHost() {
@@ -798,6 +883,22 @@ const CY = (() => {
     tv.m = G.createMatch({ seed: CY.test.seed || ((Math.random() * 2 ** 32) >>> 0), settings: tv.settings });
     tv.m.settings.lang = lang;
     tv.host = new N.Host({ onOffer: showOffer, onUsed: offerUsed });
+    // a room at the relay, where the site has one: the phones come in by its code
+    if (N.relayAddress()) {
+      tv.relay = new N.RelayHost({
+        onLink: wireLink,
+        onRoom: (code) => { tv.room = code; applyWay(); },
+        onState: (state) => {
+          if (state === 'lost' && tv.way === 'room') waitForRoom();
+          applyWay();
+        },
+      });
+      tv.way = 'room';
+      waitForRoom();
+      tv.relay.open();
+      // the page goes: so does the room, and its phones are told
+      window.addEventListener('pagehide', (e) => { if (!e.persisted) tv.relay.close(); });
+    }
     tv.clock = setInterval(tvTick, 200);
     listenForLinks();
     window.addEventListener('beforeunload', (e) => {
@@ -815,10 +916,7 @@ const CY = (() => {
     wireDialogs();
     wireTv();
     renderTv();
-    // a camera allowed before starts by itself
-    if (navigator.permissions && navigator.permissions.query) {
-      navigator.permissions.query({ name: 'camera' }).then((p) => { if (p.state === 'granted') camStart(); }).catch(() => {});
-    }
+    camIfAllowed();
     new ResizeObserver(() => sizeBoard()).observe(byId('cy-boardwrap'));
   }
 
@@ -826,13 +924,110 @@ const CY = (() => {
 
   function showOffer(entry) {
     if (tv.pocket) return;
-    tv.joinUrl = joinBase() + '#j=' + entry.packed;
-    const qr = CY_QR.encode(tv.joinUrl, { level: 'M' });
-    const svg = CY_QR.svg(qr, { border: 3, label: t('step1') });
-    byId('cy-qr').innerHTML = svg;
-    byId('cy-qr2').innerHTML = svg;
-    byId('cy-qr').dataset.num = entry.num;
-    byId('cy-qrnote').textContent = t('qrNote');
+    tv.offerUrl = joinBase() + '#j=' + entry.packed;
+    tv.offerNum = entry.num;
+    showWay();
+  }
+
+  /* ── The way in: by the room's code, or over the Wi-Fi ───────────────── */
+
+  function roomOn() {
+    return !!(tv.relay && tv.relay.state === 'open' && tv.room);
+  }
+
+  function roomUrl() {
+    return joinBase() + '#r=' + tv.room;
+  }
+
+  // The room where there is one, or will be in a moment, unless the Wi-Fi
+  // was chosen.
+  function wayNow() {
+    if (!tv.relay || tv.wantDirect) return 'direct';
+    return roomOn() || tv.roomWait ? 'room' : 'direct';
+  }
+
+  function waitForRoom() {
+    tv.roomWait = true;
+    clearTimeout(tv.roomTimer);
+    tv.roomTimer = setTimeout(() => { tv.roomWait = false; applyWay(); }, ROOM_WAIT_MS);
+  }
+
+  // After anything that may have changed it: the room opened or was lost,
+  // its moment ran out, the other way was chosen.
+  function applyWay() {
+    const way = wayNow();
+    const changed = way !== tv.way;
+    tv.way = way;
+    if (tv.pocket) { if (tv.m) sendViews(); return; }
+    if (changed && tv.reader) {
+      const panel = !byId('cy-rejoin').hidden;
+      if (panel) closeRejoin();
+      camNote('');
+      if (way === 'room') camStop();
+      else if (tv.m.phase === 'lobby') camIfAllowed();
+      if (panel) openRejoin();
+      renderCam();
+    }
+    showWay();
+    if (tv.m) sendViews();
+  }
+
+  // "Or go to <the page> on the phone and type the code", the page's
+  // address standing out.
+  function orGoTo(box, key) {
+    const parts = t(key, { addr: '\u0001' }).split('\u0001');
+    box.textContent = '';
+    box.append(parts[0], el('strong', { class: 'cy-roomaddr', text: joinShort() }), parts[1] || '');
+  }
+
+  // The join card and the rejoin panel, for the way in that is open now.
+  function showWay() {
+    if (tv.pocket) return;
+    const room = tv.way === 'room';
+    const on = roomOn();
+    const url = room ? (on ? roomUrl() : '') : tv.offerUrl;
+    tv.joinUrl = url;
+    const box = byId('cy-qr');
+    const shown = lang + ' ' + url;
+    if (box.dataset.shown !== shown) {
+      const svg = url ? CY_QR.svg(CY_QR.encode(url, { level: 'M' }), { border: 3, label: t('step1') }) : '';
+      box.innerHTML = svg;
+      byId('cy-qr2').innerHTML = svg;
+      box.dataset.shown = shown;
+    }
+    if (room) delete box.dataset.num;
+    else if (tv.offerNum != null) box.dataset.num = tv.offerNum;
+    byId('cy-qrnote').textContent = !room ? (url ? t('qrNote') : '') : on ? '' : t(tv.relay.state === 'lost' ? 'roomLost' : 'roomOpening');
+    const code = on ? tv.room : '····';
+    byId('cy-join').dataset.way = tv.way;
+    byId('cy-step2').hidden = room;
+    byId('cy-step-code').hidden = !room;
+    orGoTo(byId('cy-roomtext'), 'roomOr');
+    byId('cy-roomcode').textContent = code;
+    // the other way
+    byId('cy-wayline').hidden = !tv.relay;
+    if (tv.relay) {
+      const fell = !room && !tv.wantDirect;
+      byId('cy-waytext').textContent = fell ? t('wayFell') : '';
+      byId('cy-waybtn').textContent = t(room ? 'wayDirect' : fell ? 'wayRetry' : 'wayRoom');
+    }
+    // a phone coming back during the game
+    byId('cy-rejoin').dataset.way = tv.way;
+    byId('cy-rejoin-text').textContent = room ? t('rejoinRoom', { addr: joinShort(), code }) : t('rejoinText');
+    byId('cy-cam-slot2').hidden = room;
+    byId('cy-rejoin-code').hidden = !room;
+    byId('cy-rejoin-code').textContent = code;
+  }
+
+  function otherWay() {
+    if (!tv.relay) return;
+    if (tv.way === 'room') tv.wantDirect = true;
+    else {
+      tv.wantDirect = false;
+      waitForRoom();
+      tv.relay.nudge();
+    }
+    applyWay();
   }
 
   function offlineCount() {
@@ -951,8 +1146,9 @@ const CY = (() => {
 
   /* ── The big screen's camera ─────────────────────────────────────────── */
 
+  // (by a room's code no camera is needed: it stays off)
   async function camStart() {
-    if (tv.pocket || tv.camState === 'on' || tv.camState === 'starting') return;
+    if (tv.pocket || tv.way === 'room' || tv.camState === 'on' || tv.camState === 'starting') return;
     tv.camState = 'starting';
     camNote(t('camStarting'));
     renderCam();
@@ -984,6 +1180,17 @@ const CY = (() => {
     const n = byId('cy-camnote');
     n.textContent = text;
     n.dataset.kind = kind || '';
+    // by a room's code there is no camera to say it beside
+    const r = byId('cy-roomnote');
+    r.textContent = text;
+    r.dataset.kind = kind || '';
+  }
+
+  // A camera allowed before starts by itself.
+  function camIfAllowed() {
+    if (navigator.permissions && navigator.permissions.query) {
+      navigator.permissions.query({ name: 'camera' }).then((p) => { if (p.state === 'granted') camStart(); }).catch(() => {});
+    }
   }
 
   function renderCam() {
@@ -1103,20 +1310,42 @@ const CY = (() => {
 
   /* ── Phones: messages in ─────────────────────────────────────────────── */
 
+  // A link through the relay that went by itself (its phone's connection,
+  // or the game's own): the phone finds its way back, and says who it is
+  // again on a new link. Its place is held meanwhile, so that a second
+  // without contact costs no one a turn. A phone that the game has not
+  // heard from for a while ('silent') has had its time already.
+  const HELD = new Set(['left', 'replaced', 'relay lost']);
+
   function wireLink(link) {
     link.pid = null;
     link.onmessage = (msg) => fromPhone(link, msg);
-    link.onclose = () => {
+    link.onclose = (why) => {
       link.door = false;
       for (const e of link.spares || []) tv.host.drop(e);
       link.spares = [];
-      if (link.pid && tv.links.get(link.pid) === link) {
-        tv.links.delete(link.pid);
-        G.leave(tv.m, link.pid, Date.now());
-        if (tv.m.phase === 'lobby') delete tv.avatars[link.pid];
-        afterChange();
-      }
+      const pid = link.pid;
+      if (!pid || tv.links.get(pid) !== link) return;
+      tv.links.delete(pid);
+      if (link.relay && HELD.has(why)) {
+        clearTimeout(tv.held.get(pid));
+        tv.held.set(pid, setTimeout(() => { tv.held.delete(pid); playerGone(pid); }, HOLD_MS));
+      } else playerGone(pid);
     };
+  }
+
+  function playerGone(pid) {
+    if (tv.links.has(pid)) return;
+    G.leave(tv.m, pid, Date.now());
+    if (tv.m.phase === 'lobby') delete tv.avatars[pid];
+    afterChange();
+  }
+
+  function unhold(pid) {
+    const held = tv.held.has(pid);
+    clearTimeout(tv.held.get(pid));
+    tv.held.delete(pid);
+    return held;
   }
 
   function fromPhone(link, msg) {
@@ -1125,6 +1354,7 @@ const CY = (() => {
       const pid = typeof msg.pid === 'string' ? msg.pid.slice(0, 24) : randomId();
       const old = tv.links.get(pid);
       if (old && old !== link) { old.pid = null; old.close('replaced'); }
+      const held = unhold(pid);   // back before its place was let go: it never left
       const r = G.join(m, { id: pid, name: msg.name, color: msg.color, avatar: msg.avatar, ready: !!msg.ready });
       if (!r.ok) {
         link.send({ t: 'no', why: r.why });
@@ -1137,8 +1367,8 @@ const CY = (() => {
       if (!r.back && msg.avatar) tv.avatars[pid] = G.player(m, pid).avatar;
       else if (r.back && msg.avatar && !tv.avatars[pid]) tv.avatars[pid] = G.player(m, pid).avatar;
       const p = G.player(m, pid);
-      camNote(p.name ? t(r.back ? 'camBack' : 'camWelcome', { name: p.name }) : t('camPhoneIn'), 'good');
-      link.send({ t: 'welcome', pid, back: r.back, colours: G.COLOURS });
+      if (!held) camNote(p.name ? t(r.back ? 'camBack' : 'camWelcome', { name: p.name }) : t('camPhoneIn'), 'good');
+      link.send({ t: 'welcome', pid, back: r.back, named: !!p.name, colours: G.COLOURS });
       // the others' faces, and this one's to the others
       for (const [id, a] of Object.entries(tv.avatars)) if (id !== pid) link.send({ t: 'av', id, a });
       if (tv.avatars[pid]) broadcast({ t: 'av', id: pid, a: tv.avatars[pid] }, pid);
@@ -1283,6 +1513,7 @@ const CY = (() => {
       v.paused = tv.paused;
       if (tv.paused && tv.pausedLeft != null) v.left = tv.pausedLeft;
       v.pocket = tv.pocket;   // no big screen: the phones show the picture and the scores too
+      v.room = tv.way === 'room' && roomOn() ? tv.room : '';   // the code a phone can let others in by
       if (tv.m.phase === 'lobby' && tv.m.settings.source === 'players') v.own = G.ownRounds(tv.m);
       link.send({ t: 'v', v });
     }
@@ -1534,6 +1765,7 @@ const CY = (() => {
     const link = tv.links.get(id);
     if (link) { link.send({ t: 'no', why: 'removed' }); link.close('removed'); }
     tv.links.delete(id);
+    unhold(id);
     G.leave(tv.m, id, Date.now());
     delete tv.avatars[id];
     afterChange();
@@ -1803,6 +2035,8 @@ const CY = (() => {
   function openRejoin() {
     const panel = byId('cy-rejoin');
     panel.hidden = false;
+    showWay();
+    if (tv.way === 'room') return;   // the code and its letters: no camera
     byId('cy-cam-slot2').append(byId('cy-cam'));
     tv.host.fresh();
     camStart();
@@ -1811,8 +2045,7 @@ const CY = (() => {
   function closeRejoin() {
     const panel = byId('cy-rejoin');
     panel.hidden = true;
-    const step = byId('cy-lobby').querySelectorAll('.cy-step')[1];
-    step.append(byId('cy-cam'));
+    byId('cy-step2').append(byId('cy-cam'));
     if (tv.m.phase !== 'lobby') camStop();
   }
 
@@ -1827,6 +2060,7 @@ const CY = (() => {
     byId('cy-pausebtn').addEventListener('click', () => setPause(!tv.paused));
     byId('cy-letin').addEventListener('click', () => openRejoin());
     byId('cy-rejoin-close').addEventListener('click', () => closeRejoin());
+    byId('cy-waybtn').addEventListener('click', () => otherWay());
     wireFullscreen();
     // a phone's link: typed or dropped into the field and let in with the
     // button, or pasted, in the field or anywhere on the page
@@ -1987,7 +2221,12 @@ const CY = (() => {
   function openHelp() {
     const body = byId('cy-help-body');
     body.textContent = '';
-    for (const [head, html] of HELP[lang]) {
+    // (a part's second text is the one for a site with a relay, where the
+    // phones come in by a room's code)
+    const room = !!N.relayAddress();
+    const addr = joinShort().replace(/[&<>"]/g, '');
+    for (const [head, plain, byRoom] of HELP[lang]) {
+      const html = (room && byRoom ? byRoom : plain).replace(/\{addr\}/g, addr);
       const sec = el('section', {}, el('h3', { text: head }));
       const div = el('div');
       div.innerHTML = html; // our own text
@@ -2025,6 +2264,8 @@ const CY = (() => {
     judgedKey: '',
     guessedKey: '',
     room: '',           // the game's, as its offers name it
+    relay: null,        // by a room's code: this phone's end of the relay
+    code: '',           // and the code
     answerLink: '',     // the phone's half of the handshake, as a link
     copied: false,
     wordNote: '',       // what became of the last word handed in (a key of WORDS)
@@ -2034,7 +2275,7 @@ const CY = (() => {
 
   // "Let a player in": this phone shows a code of its own from the game,
   // and reads the new phone's answer with its camera.
-  const door = { open: false, phase: '', url: '', num: 0, reader: null, cam: 'off', note: '', kind: '', last: '', lastAt: 0, timer: null };
+  const door = { open: false, phase: '', url: '', num: 0, room: '', reader: null, cam: 'off', note: '', kind: '', last: '', lastAt: 0, timer: null };
 
   function phoneMe() {
     const s = loadStore(PHONE_STORE);
@@ -2077,6 +2318,7 @@ const CY = (() => {
     ph.me = phoneMe();
     wireDialogs();
     wirePhone();
+    if (/^#r=/.test(location.hash)) { startRoomPhone(location.hash.slice(3)); return; }
     const packed = location.hash.replace(/^#j=/, '');
     try {
       ph.guest = new N.Guest(packed);
@@ -2112,13 +2354,75 @@ const CY = (() => {
     }).catch(() => show('bad'));
   }
 
-  // In contact with the game: over the Wi-Fi, or within the page when the
-  // game runs on this phone.
+  // By a room's code (#r=XXXX, scanned or typed): through the relay, in
+  // one step. The phone's end there keeps the connection up, and hands
+  // over a link each time there is one: when the phone comes in, and when
+  // it, or the game, has found its way back.
+  function startRoomPhone(text) {
+    byId('cy-ph-qr').hidden = true;
+    byId('cy-ph-linkrow').hidden = true;
+    if (!N.relayAddress()) { show('bad'); return; }
+    const code = N.roomTyped(text);
+    if (!code) {
+      startChoice();
+      codeNote(t('codeBad'));
+      return;
+    }
+    ph.code = code;
+    ph.room = 'r' + code;
+    const lead = byId('cy-ph-connlead');
+    lead.setAttribute('data-t', 'roomConn');
+    lead.textContent = t('roomConn');
+    show('connect');
+    connNote('');
+    ph.relay = new N.RelayGuest(code, { onLink: linked, onState: () => renderAway(), onGone: relayGone });
+    ph.relay.open();
+  }
+
+  // The relay's last word: no game has the code (or has it any more), the
+  // game closed this phone's connection, or the relay was out of reach for
+  // minutes.
+  function relayGone(why) {
+    if (ph.lost) return;   // the game said why itself
+    if (why === 'no room' && !ph.link) {
+      const code = ph.code;
+      ph.relay = null;
+      startChoice();
+      codeNote(t('codeNone', { code }));
+      return;
+    }
+    if (why === 'full') { refused('refused_full'); return; }
+    lostContact(why === 'no room' ? 'goneEnded' : why === 'removed' ? 'goneReplaced' : 'lostTextRoom');
+  }
+
+  // While the way to the game is being found again nothing can be said to
+  // it: the phone says so, over whatever it shows.
+  function renderAway() {
+    const s = ph.relay && !ph.lost ? ph.relay.state : '';
+    const out = s === 'lost' || s === 'waiting';
+    const text = out ? t(s === 'waiting' ? 'awayHost' : 'awayLost') : '';
+    if (ph.relay && !ph.lost && ph.screen === 'connect' && !ph.link) connNote(text);
+    byId('cy-ph-away').hidden = !out || !ph.link || ['connect', 'start', 'lost', 'bad', 'pass'].includes(ph.screen);
+    byId('cy-ph-awaytext').textContent = text;
+  }
+
+  // In contact with the game: over the Wi-Fi, through the relay, or within
+  // the page when the game runs on this phone. A link through the relay
+  // that goes is followed by another; any other is gone for good.
   function linked(link) {
+    const again = !!ph.link;
     ph.link = link;
     link.onmessage = (msg) => fromTv(msg);
-    link.onclose = () => lostContact();
-    link.send({ t: 'hi', pid: ph.me.pid, name: ph.me.name, color: ph.me.color, avatar: ph.me.avatar, ready: false, words: storedWords() });
+    link.onclose = () => {
+      if (!link.relay) { lostContact(); return; }
+      if (ph.pad) ph.pad.cancel();
+      closeDoor();
+      renderAway();
+    };
+    // (the game's picture and ink are taken anew by a phone that is back)
+    if (again) ph.turnKey = '';
+    else if (link.relay) connNote(t('connLink'));
+    link.send({ t: 'hi', pid: ph.me.pid, name: ph.me.name, color: ph.me.color, avatar: ph.me.avatar, ready: ph.profileDone, words: storedWords() });
   }
 
   // The phone's half of the handshake as a link, for a big screen with no
@@ -2145,17 +2449,31 @@ const CY = (() => {
     if (p && p.catch) p.catch(() => {});
   }
 
-  function lostContact() {
+  function lostContact(why) {
     if (ph.lost) return;
     ph.lost = true;
     if (ph.pad) ph.pad.cancel();
     closeDoor();
     // where the way back is: a game with no big screen has its codes on the phones
-    const key = (ph.v ? ph.v.pocket : ph.guest && ph.guest.door) ? 'lostTextDoor' : 'lostText';
+    const key = why || ((ph.v ? ph.v.pocket : ph.guest && ph.guest.door) ? 'lostTextDoor' : 'lostText');
     byId('cy-ph-losttext').setAttribute('data-t', key);
     byId('cy-ph-losttext').textContent = t(key);
+    // by a room's code the way back is the same address: the page opened anew
+    byId('cy-ph-retry').hidden = !ph.code;
     show('lost');
     releaseWake();
+  }
+
+  // The game will not have this phone, or not now.
+  function refused(key) {
+    closeDoor();
+    connNote(t(key));
+    show('connect');
+    byId('cy-ph-qr').textContent = '';
+    byId('cy-ph-connlead').hidden = true;
+    byId('cy-ph-linkrow').hidden = true;
+    ph.lost = true;
+    renderAway();
   }
 
   function show(name) {
@@ -2164,23 +2482,22 @@ const CY = (() => {
     byId('cy-ph-top').hidden = ['connect', 'bad', 'lost', 'start', 'pass'].includes(name);
     root.dataset.screen = name;
     if (name === 'board') sizePhoneBoard();
+    if (ph.relay) renderAway();
   }
 
   function fromTv(msg) {
     switch (msg.t) {
       case 'welcome':
         ph.colours = msg.colours || G.COLOURS;
-        if (!ph.profileDone && !msg.back) toProfile();
-        else if (!ph.profileDone && msg.back) { ph.profileDone = true; }
+        // (a phone whose place was held is back in the waiting room too:
+        // with a name it goes on from where it was, without one it has
+        // its name to choose)
+        if (!ph.profileDone && (!msg.back || msg.named === false)) { if (ph.screen !== 'profile') toProfile(); }
+        else if (!ph.profileDone && ph.screen !== 'profile') ph.profileDone = true;
+        if (ph.profileDone) keepAwake();
         break;
       case 'no':
-        closeDoor();
-        connNote(t(msg.why === 'full' ? 'refused_full' : msg.why === 'removed' ? 'refused_removed' : 'refused_started'));
-        show('connect');
-        byId('cy-ph-qr').textContent = '';
-        byId('cy-ph-connlead').hidden = true;
-        byId('cy-ph-linkrow').hidden = true;
-        ph.lost = true;
+        refused(msg.why === 'full' ? 'refused_full' : msg.why === 'removed' ? 'refused_removed' : 'refused_started');
         break;
       case 'v':
         ph.v = msg.v;
@@ -2348,7 +2665,7 @@ const CY = (() => {
     byId('cy-ph-peek').hidden = !inRound || !['draw', 'vote'].includes(v.phase);
     // a code shown to let someone in is put away when the game moves on,
     // or wants this player's line
-    if (door.open && (door.phase !== v.phase || (v.phase === 'draw' && v.who === ph.me.pid))) closeDoor();
+    if (door.open && (door.phase !== v.phase || door.room !== (v.room || '') || (v.phase === 'draw' && v.who === ph.me.pid))) closeDoor();
     else if (door.open) renderDoor();
     // someone is away: any phone can let them back in
     const away = v.phase !== 'lobby' && v.phase !== 'final' && v.players.some((p) => !p.online);
@@ -2499,7 +2816,8 @@ const CY = (() => {
       if (ph.pad) ph.pad.cancel();
       if (mine) {
         ph.ink = v.ink;
-        ph.myStrokes = [];
+        // (lines of this turn already in the picture: a phone back in the middle of its turn)
+        ph.myStrokes = ph.pic.filter((s) => s.id === ph.me.pid && s.turn === v.turn).map((s) => s.pts);
         if (navigator.vibrate) { try { navigator.vibrate(120); } catch (e) { /* no buzz */ } }
       }
     }
@@ -2729,14 +3047,24 @@ const CY = (() => {
   const DOOR_WHY = { 'too old': 'doorOld', taken: 'doorTaken', 'another room': 'doorOther', 'no contact': 'doorNoContact', refused: 'doorNoContact' };
 
   function openDoor() {
-    if (door.open || !ph.link || ph.lost || !ph.v) return;
+    if (door.open || !ph.link || !ph.link.open || ph.lost || !ph.v) return;
     door.open = true;
     door.phase = ph.v.phase;
     door.note = '';
     door.kind = '';
     door.last = '';
+    // a game with a room: its code, which needs no answer read (a code of
+    // the other kind is not shown meanwhile)
+    const room = ph.v.room || '';
+    if (room || door.room) door.url = '';
+    door.room = room;
     byId('cy-door-title').textContent = t(ph.v.phase === 'lobby' ? 'doorOpen' : 'doorBack');
     byId('cy-door').showModal();
+    if (room) {
+      door.url = joinBase() + '#r=' + room;
+      renderDoor();
+      return;
+    }
     renderDoor();
     // the game sends a code to show, the same one while it is fresh
     const ask = () => { if (ph.link) ph.link.send({ t: 'door', on: true }); };
@@ -2751,7 +3079,7 @@ const CY = (() => {
     clearInterval(door.timer);
     if (door.reader) door.reader.stop();
     door.cam = 'off';
-    if (ph.link) ph.link.send({ t: 'door', on: false });
+    if (ph.link && !door.room) ph.link.send({ t: 'door', on: false });
     const d = byId('cy-door');
     if (d.open) d.close();
   }
@@ -2799,14 +3127,24 @@ const CY = (() => {
       box.innerHTML = CY_QR.svg(CY_QR.encode(door.url, { level: 'M' }), { border: 3, label: t('doorStep1') });
       box.dataset.url = door.url;
     }
+    const v = ph.v;
+    byId('cy-door-who').textContent = v ? t('doorWho', { list: listText(v.players.filter((p) => p.online).map((p) => p.name || '…')) }) : '';
+    // by the room's code: the letters to type beside it, and no camera
+    const room = !!door.room;
+    byId('cy-door-body').dataset.way = room ? 'room' : 'direct';
+    byId('cy-door-camstep').hidden = room;
+    byId('cy-door-codestep').hidden = !room;
+    if (room) {
+      orGoTo(byId('cy-door-codetext'), 'doorRoom');
+      byId('cy-door-code').textContent = door.room;
+      return;
+    }
     const cam = door.cam;
     byId('cy-door-camview').hidden = cam !== 'on' && cam !== 'starting';
     byId('cy-door-camon').hidden = cam === 'on' || cam === 'starting';
     const n = byId('cy-door-note');
     n.textContent = door.note || (!door.url ? t('doorWait') : cam === 'on' ? t('doorReady') : cam === 'starting' ? t('camStarting') : t('camWhy'));
     n.dataset.kind = door.note ? door.kind : '';
-    const v = ph.v;
-    byId('cy-door-who').textContent = v ? t('doorWho', { list: listText(v.players.filter((p) => p.online).map((p) => p.name || '…')) }) : '';
   }
 
   /* ── The phone that runs the game ────────────────────────────────────── */
@@ -2891,6 +3229,7 @@ const CY = (() => {
       connNote(t(ok ? 'copied' : 'copyHere'));
     }));
     byId('cy-ph-send').addEventListener('click', sendLink);
+    byId('cy-ph-retry').addEventListener('click', () => location.reload());
     // letting others in
     byId('cy-ph-door').addEventListener('click', openDoor);
     byId('cy-ph-doorbtn').addEventListener('click', openDoor);
@@ -3031,11 +3370,18 @@ const CY = (() => {
   }
 
   // Opened plainly on a phone: a game on this phone, or the big screen.
+  // Where the site has a relay, a game that is going is joined here too,
+  // by its code typed.
+  let choiceWired = false;
   function startChoice() {
     byId('cy-tv').hidden = true;
     byId('cy-ph').hidden = false;
     wireDialogs();
     show('start');
+    byId('cy-ph-codeform').hidden = !N.relayAddress();
+    codeNote('');
+    if (choiceWired) return;
+    choiceWired = true;
     const mark = (hash) => { try { history.replaceState(null, '', hash); } catch (e) { /* the address stays */ } };
     byId('cy-ph-pocket').addEventListener('click', () => { mark('#p'); startPocket(); }, { once: true });
     byId('cy-ph-astv').addEventListener('click', () => {
@@ -3045,6 +3391,24 @@ const CY = (() => {
       startTv();
     }, { once: true });
     byId('cy-ph-help0').addEventListener('click', () => openHelp());
+    byId('cy-ph-codeform').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const field = byId('cy-ph-code');
+      const code = N.roomTyped(field.value);
+      if (!code) {
+        codeNote(t('codeBad'));
+        field.focus();
+        return;
+      }
+      // the page is opened anew for the code, as for one scanned
+      const hash = '#r=' + code;
+      if (location.hash === hash) location.reload();
+      else location.hash = hash;
+    });
+  }
+
+  function codeNote(text) {
+    byId('cy-ph-codenote').textContent = text;
   }
 
   // A phone's link opened in a browser (cyklar.html#a=...): its handshake
@@ -3104,7 +3468,7 @@ const CY = (() => {
   function init() {
     applyWords();
     const h = location.hash;
-    if (/^#j=/.test(h)) role = 'phone';
+    if (/^#[jr]=/.test(h)) role = 'phone';
     else if (/^#a=/.test(h)) role = 'pass';
     else if (h === '#p') role = 'pocket';
     else if (h === '#tv') role = 'tv';
@@ -3118,7 +3482,7 @@ const CY = (() => {
     // another code scanned into the same tab changes only what follows the
     // # of the address: the page is opened anew for it, unless it runs a game
     window.addEventListener('hashchange', () => {
-      if (role !== 'tv' && role !== 'pocket' && /^#[ja]=/.test(location.hash)) location.reload();
+      if (role !== 'tv' && role !== 'pocket' && /^#[jar]=/.test(location.hash)) location.reload();
     });
   }
 
@@ -3134,11 +3498,14 @@ const CY = (() => {
       answer: byId('cy-ph-qr').dataset.answer || '',
       link: ph.answerLink,
       viaPhone: !!(ph.guest && ph.guest.door),
+      code: ph.code,
+      relay: ph.relay ? ph.relay.state : '',
+      away: !byId('cy-ph-away').hidden,
       pid: ph.me && ph.me.pid,
       v: ph.v,
       pic: ph.pic.map((s) => ({ id: s.id, n: s.pts.length / 2 })),
       ink: ph.ink,
-      door: { open: door.open, url: door.url, cam: door.cam, note: door.note, kind: door.kind },
+      door: { open: door.open, url: door.url, room: door.room, cam: door.cam, note: door.note, kind: door.kind },
       pass: byId('cy-ph-passnote').getAttribute('data-t') || '',
       lang,
     };
@@ -3154,6 +3521,10 @@ const CY = (() => {
       phase: m.phase,
       round: m.round,
       joinUrl: tv.joinUrl,
+      way: tv.way,
+      room: tv.room,
+      relay: tv.relay ? tv.relay.state : '',
+      held: [...tv.held.keys()],
       offer: tv.host.current ? tv.host.current.packed : '',
       offers: tv.host.offers.size,
       cam: tv.camState,

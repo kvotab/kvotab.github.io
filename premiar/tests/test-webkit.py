@@ -3,7 +3,7 @@
 
 A page in Safari's engine is a WKWebView: the program of the drawing game's
 tests (cyklar/tests/webkit-phone.swift, built here with swiftc), a window off
-every screen that does what it is told over its pipes. Three sections:
+every screen that does what it is told over its pipes. Four sections:
 
 phone    The big screen is a Chrome tab, as in test-ui.py; a phone in
          Safari's engine joins by its link, starts the game, plays its turn
@@ -28,11 +28,20 @@ music    A game of music videos on the big screen in Safari's engine, with
          of sight when the video is stopped at the time set, and the answer
          under it.
 
+room     A room at the relay (test-ui.py's own, started here): the big
+         screen is a Chrome tab; a phone in Safari's engine comes in by the
+         room's address, in one step, and another by the letters typed on
+         the page opened plainly. The first starts the game; its connection
+         cut is found again without the big screen showing it gone, and
+         with the relay out of reach it says that it is looking for the
+         game.
+
 No sound is made: the clip's volume is set to nothing before anything plays
 (the engine has no switch for it as Chrome has).
 
-Same server and Chrome as test-ui.py (ports 8873 and 9373). Needs Xcode's
-command line tools (swiftc). PM_SHOTS=<folder> keeps the pages' snapshots.
+Same server and Chrome as test-ui.py (ports 8873 and 9373; the relay on
+8973). Needs Xcode's command line tools (swiftc). PM_SHOTS=<folder> keeps
+the pages' snapshots.
 
     python3 premiar/tests/test-webkit.py [section ...]
 """
@@ -80,10 +89,12 @@ class Webkit:
         self.task = asyncio.ensure_future(self.pump())
 
     @classmethod
-    async def open(cls, binary, url, size, name, store=None):
+    async def open(cls, binary, url, size, name, store=None, relay=''):
+        """The page at url; relay is the relay it is told that the site has (none, unless given)."""
         png = os.path.join(shots_dir(), 'webkit-' + name.replace(' ', '-') + '.png')
         proc = await asyncio.create_subprocess_exec(binary, url, '-', png, size, stdin=asyncio.subprocess.PIPE,
-                                                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+                                                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+                                                    env=dict(os.environ, KVOT_RELAY=relay))
         w = cls(proc, name)
         await asyncio.wait_for(w.ready.wait(), 60)
         await w.until("document.readyState === 'complete' && typeof PM === 'object'", 20)
@@ -403,8 +414,70 @@ async def music():
             await w.quit()
 
 
+# ── A room at the relay, phones in Safari's engine ────────────────────────
+
+async def room():
+    binary = build()
+    relay = T.Relay()
+    await relay.start()
+    br = await T.Browser(relay=T.RELAY).start()
+    w = w2 = None
+    back = "PM.test.ph().relay.ws !== window.__ws && PM.inspect().relay === 'open' && PM.inspect().connected && !PM.inspect().away"
+    try:
+        tv = await T.big_screen(br, settings={'goal': 15, 'tickets': 2, 'doubtSec': 20})
+        code = (await tv.state())['room']
+        w = await Webkit.open(binary, T.URL + '#r=' + code, '390x664', 'safari phone by the code', relay=T.RELAY)
+        check('a phone in Safari\'s engine that opens the room\'s address is in, in one step',
+              [await w.until("PM.inspect().connected && PM.inspect().v", 20), await w.js("[PM.inspect().role, PM.inspect().relay, PM.inspect().code, PM.inspect().answer]")], [True, ['phone', 'open', code, '']])
+        await w.until("PM.inspect().screen === 'profile'", 10)
+        await w.fill('#pm-ph-nameinput', 'Saga')
+        await w.click('#pm-ph-ready')
+        check('named, it waits', await w.until("PM.inspect().screen === 'wait'", 10))
+        # another, by the letters typed on the page opened plainly
+        w2 = await Webkit.open(binary, T.URL, '390x664', 'safari phone types the code', relay=T.RELAY)
+        check('the page opened plainly on a phone has the field for a game\'s code first, in letters that do not make Safari zoom', await w2.js(
+            "[PM.inspect().role, !document.getElementById('pm-codeform').hidden, document.getElementById('pm-codeform').getBoundingClientRect().bottom <= document.getElementById('pm-join').getBoundingClientRect().top + 1,"
+            " parseFloat(getComputedStyle(document.getElementById('pm-code')).fontSize) >= 16]"), ['tv', True, True, True])
+        await w2.shot()
+        await w2.fill('#pm-code', code.lower())
+        await w2.click('#pm-codego')
+        check('the letters typed there: in', await w2.until("typeof PM === 'object' && PM.inspect().role === 'phone' && PM.inspect().connected && !!PM.inspect().v", 20))
+        await w2.until("PM.inspect().screen === 'profile'", 10)
+        await w2.fill('#pm-ph-nameinput', 'Sven')
+        await w2.click('#pm-ph-ready')
+        check('two phones in Safari\'s engine in the room', await tv.until("PM.inspect().players.map(p => p.name).join() === 'Saga,Sven'", 8))
+        # its door: the room's code, on the screen
+        await w.click('#pm-ph-door')
+        await w.until("PM.inspect().door.open", 5)
+        check('Let a player in shows the room\'s code and letters, whole on the screen', [(await w.state())['door']['room'], await w.on_screen(['#pm-door-qr', '#pm-door-code', '#pm-door [data-close]'])], [code, []])
+        await w.click('#pm-door [data-close]')
+        # the game, started from the phone
+        await w.click('#pm-ph-start')
+        check('the game starts from the phone', await tv.until("PM.inspect().phase === 'watch'", 5))
+        await w.until("PM.inspect().screen === 'play'", 5)
+        await tv.js(T.WATCH)
+        await w.run("window.__ws = PM.test.ph().relay.ws; window.__ws.close();")
+        check('its connection cut during the game: back by itself', await w.until(back, 15))
+        await asyncio.sleep(0.3)
+        check('the big screen never showed it out of contact', [await tv.js("__away"), (await w.state())['screen'], all(p['online'] for p in (await tv.state())['players'])], [[], 'play', True])
+        await w.ended('the phone by the code')
+        # the relay out of reach
+        relay.stop()
+        check('the relay out of reach: the phone says that it is looking for the game, over what it shows', [await w.until("PM.inspect().away", 15), await w.text('#pm-ph-awaytext')], [True, 'No contact with the game. Trying again…'])
+        await asyncio.sleep(1.0)
+        check('which covers what the phone shows', await w.js("((r, b) => Math.abs(r.width - b.width) < 1 && Math.abs(r.height - b.height) < 1)(document.getElementById('pm-ph-away').getBoundingClientRect(), document.getElementById('pm-ph-body').getBoundingClientRect())"))
+        await w.shot()
+        check('no errors (the big screen)', tv.errors, [])
+    finally:
+        for x in (w, w2):
+            if x:
+                await x.quit()
+        await br.end()
+        relay.stop()
+
+
 async def main():
-    which = sys.argv[1:] or ['phone', 'screen', 'music']
+    which = sys.argv[1:] or ['phone', 'screen', 'music', 'room']
     for name in which:
         print(f'\n== {name}')
         try:

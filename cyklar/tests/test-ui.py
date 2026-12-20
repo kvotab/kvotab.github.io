@@ -23,7 +23,16 @@ a player who is in letting the next in from their phone); a game with
 phones only, one of them running it; the players' own words; the phones'
 screens at the sizes Safari leaves a page, upright and on their side, and
 the big screen's at four; and ten players, with an eleventh turned away, on
-the big screen at three sizes.
+the big screen at three sizes; and a room at a relay (the section room: the
+room's code on the big screen, phones in by it scanned and typed, connections
+cut and found again, a place held, the Wi-Fi as the other way in and as what
+the game falls back on, the relay out of reach and back, a game with phones
+only, and a site with no relay).
+
+No section but room has a relay: every page is told which relay the site has
+before its scripts run (window.__kvotRelay), and that is none. The section
+room starts the tests' own relay, relay-local.mjs, on port 8972
+(CY_RELAY_PORT for another), and needs node.
 
 Start a server on the repository root and headless Chrome, by default on
 ports 8872 and 9372 (CY_HTTP_PORT and CY_CDP_PORT for others). Check the
@@ -49,6 +58,8 @@ import base64
 import json
 import os
 import re
+import socket
+import subprocess
 import sys
 import tempfile
 import time
@@ -355,10 +366,18 @@ class Browser:
         await self.b.ws.close()
 
 
-async def big_screen(br, granted=False, lang='en', settings=None, no_detector=False):
-    tv = await br.page(1440, 900, 'tv')
-    await tv.device(1440, 900, touch=False, dpr=1)
-    pre = CAMERA + f"\nwindow.__camGranted = {str(granted).lower()};"
+def relay_named(relay):
+    """Before a page's scripts: where its relay is. None for none, whatever
+    address the site's own scripts name: the phones then come in over the
+    Wi-Fi, as they do on a site with no relay. False: the page is told
+    nothing, and goes by its own scripts."""
+    return '' if relay is False else f"window.__kvotRelay = {json.dumps(relay or '')};\n"
+
+
+async def big_screen(br, granted=False, lang='en', settings=None, no_detector=False, relay=None, w=1440, h=900):
+    tv = await br.page(w, h, 'tv')
+    await tv.device(w, h, touch=False, dpr=1)
+    pre = relay_named(relay) + CAMERA + f"\nwindow.__camGranted = {str(granted).lower()};"
     store = {'lang': lang}
     if settings:
         store['settings'] = settings
@@ -368,6 +387,8 @@ async def big_screen(br, granted=False, lang='en', settings=None, no_detector=Fa
     await tv.call('Page.addScriptToEvaluateOnNewDocument', {'source': pre})
     await tv.go(URL)
     await tv.until("CY.inspect().offer", 10)
+    if relay:
+        await tv.until("CY.inspect().room", 10)
     return tv
 
 
@@ -376,14 +397,12 @@ async def camera_on(tv):
     return await tv.until("CY.inspect().cam === 'on'", 6)
 
 
-async def phone(br, name, w=390, h=664, touch=False, camera=False, again_of=None, pre=''):
+async def phone(br, name, w=390, h=664, touch=False, camera=False, again_of=None, pre='', relay=None):
     """A phone's tab before it opens any page: a device of its own, or
     again_of's (its storage kept). With camera, it has the stand-in for one."""
     ph = await (br.again(again_of, name) if again_of else br.page(w, h, name))
     await ph.device(w, h, touch=touch, dpr=3)
-    src = (CAMERA if camera else '') + pre
-    if src:
-        await ph.call('Page.addScriptToEvaluateOnNewDocument', {'source': src})
+    await ph.call('Page.addScriptToEvaluateOnNewDocument', {'source': relay_named(relay) + (CAMERA if camera else '') + pre})
     return ph
 
 
@@ -955,8 +974,10 @@ TEXTS = r"""(async () => {
   const blanks = (s) => (String(s).match(/\{\w+\}/g) || []).sort().join();
   const src = await (await fetch('./cyklar/js/cyklar.js', { cache: 'no-store' })).text();
   const asked = new Set();
-  // the first argument of each call of t(...) or of a say(...) that takes a key: the names quoted in it
-  for (const m of src.matchAll(/(?<![\w.$])(?:t|say)\(/g)) {
+  // the first argument of each call of t(...), or of a function that takes a key for it (say, refused, lostContact):
+  // the names quoted in it; orGoTo takes its key second
+  for (const m of src.matchAll(/(?<![\w.$])(t|say|refused|lostContact|orGoTo)\(/g)) {
+    const whole = m[1] === 'orGoTo';
     let i = m.index + m[0].length, depth = 0, quote = '', arg = '';
     for (; i < src.length; i++) {
       const c = src[i];
@@ -964,7 +985,7 @@ TEXTS = r"""(async () => {
       if (c === "'" || c === '"' || c === '`') { quote = c; arg += c; continue; }
       if (c === '(' || c === '[' || c === '{') depth++;
       if (c === ')' || c === ']' || c === '}') { if (!depth) break; depth--; }
-      if (c === ',' && !depth) break;
+      if (c === ',' && !depth && !whole) break;
       arg += c;
     }
     // (not what something is compared with: why === 'full' ? 'camFull' : ...)
@@ -1359,10 +1380,10 @@ INKED = """((id) => {
 POCKET_SETTINGS = {'rounds': 3, 'turns': 1, 'ink': 'some', 'timer': 20, 'cats': None, 'custom': ''}
 
 
-async def pocket_host(br, name='Ada', settings=None, lang='en', w=390, h=664, touch=False):
+async def pocket_host(br, name='Ada', settings=None, lang='en', w=390, h=664, touch=False, relay=None):
     """A phone that opens the page plainly, as from a bookmark: with a camera's stand-in."""
     store = {'lang': lang, 'settings': settings or POCKET_SETTINGS}
-    ph = await phone(br, name, w=w, h=h, touch=touch, camera=True,
+    ph = await phone(br, name, w=w, h=h, touch=touch, camera=True, relay=relay,
                      pre=f"\ntry {{ if (!localStorage.getItem('cyklar.v1')) localStorage.setItem('cyklar.v1', {json.dumps(json.dumps(store))}); }} catch (e) {{}}")
     await ph.go(URL)
     return ph
@@ -2328,8 +2349,452 @@ async def ten():
         await br.end()
 
 
+# ── By a room's code, through a relay ────────────────────────────────────────
+
+RELAY_PORT = int(os.environ.get('CY_RELAY_PORT', '8972'))
+RELAY = f'ws://127.0.0.1:{RELAY_PORT}'
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+class Relay:
+    """The tests' own relay (relay-local.mjs), started and stopped as a
+    section needs it."""
+
+    def __init__(self, port=RELAY_PORT):
+        self.port = port
+        self.p = None
+
+    def up(self):
+        try:
+            socket.create_connection(('127.0.0.1', self.port), 0.3).close()
+            return True
+        except OSError:
+            return False
+
+    async def start(self):
+        if self.up():
+            raise RuntimeError(f'port {self.port} is taken: CY_RELAY_PORT for another')
+        self.p = subprocess.Popen(['node', os.path.join(HERE, 'relay-local.mjs'), str(self.port), f'{ORIGIN}'],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        for _ in range(100):
+            if self.up():
+                return
+            await asyncio.sleep(0.05)
+        raise RuntimeError('the relay did not start')
+
+    def stop(self):
+        if self.p:
+            self.p.terminate()
+            try:
+                self.p.wait(5)
+            except subprocess.TimeoutExpired:
+                self.p.kill()
+            self.p = None
+
+
+async def join_room(br, code, name, touch=False, again_of=None, ready=True, w=390, h=664, camera=False):
+    """A phone comes in by the room's code: the address in the big screen's
+    code, as its camera opens it. One step."""
+    ph = await phone(br, name, w=w, h=h, touch=touch, again_of=again_of, camera=camera, relay=RELAY)
+    await ph.go(URL + '#r=' + code)
+    if not await ph.until("CY.inspect().connected && CY.inspect().v", 10):
+        raise RuntimeError(f'{name}: not in by the code {code}: ' + json.dumps(await ph.js(
+            "(s => ({ screen: s.screen, relay: s.relay, lost: s.lost, note: document.getElementById('cy-ph-connote').textContent }))(CY.inspect())")))
+    if ready:
+        await named(ph, name, touch)
+    return ph
+
+
+# On the big screen: who was ever seen away, and the fewest players there were.
+WATCH = """(() => {
+  window.__away = [];
+  window.__fewest = 99;
+  setInterval(() => {
+    const ps = CY.inspect().players;
+    window.__fewest = Math.min(window.__fewest, ps.length);
+    for (const p of ps) if (!p.online && !window.__away.includes(p.name)) window.__away.push(p.name);
+  }, 20);
+  return 1;
+})()"""
+
+TEXT = "(id => document.getElementById(id).textContent)"
+# A code of the widest letters, and one of narrow ones, in the place of the room's: within its box, and its letters no
+# smaller than a size in px.
+WIDEST = """((id, least) => {
+  const c = document.getElementById(id), keep = c.textContent, out = [];
+  for (const s of ['WWWW', 'MWMW', 'JLJL']) { c.textContent = s; out.push(c.scrollWidth <= c.clientWidth + 1 && parseFloat(getComputedStyle(c).fontSize) >= least); }
+  c.textContent = keep;
+  return out;
+})"""
+SHOWN = "(id => { const e = document.getElementById(id); return !!e && !e.hidden && e.getClientRects().length > 0; })"
+
+
+async def room():
+    relay = Relay()
+    await relay.start()
+    br = Browser()
+    await br.start()
+    try:
+        # ── the big screen ──
+        tv = await big_screen(br, granted=True, relay=RELAY,
+                              settings={'rounds': 3, 'turns': 1, 'ink': 'some', 'timer': 0, 'cats': None, 'custom': ''})
+        s = await tv.state()
+        code = s['room']
+        check('a site with a relay: the game opens a room, under four letters with no vowel', (s['way'], s['relay'], bool(re.fullmatch(r'[BCDFGHJKLMNPQRSTVWXZ]{4}', code))),
+              ('room', 'open', True))
+        check('... the big screen\'s code is the page\'s address with the room\'s letters', s['joinUrl'], 'https://kvotab.se/cyklar.html#r=' + code)
+        check('... and is drawn as a code to scan', await tv.js("!!document.querySelector('#cy-qr svg') && !document.getElementById('cy-qr').dataset.num"), True)
+        check('... beside it the letters, and where to type them', (await tv.js(TEXT + "('cy-roomcode')"), await tv.js(TEXT + "('cy-roomtext')"), await tv.js(SHOWN + "('cy-step-code')")),
+              (code, 'Or go to kvotab.se/cyklar.html on the phone and type the code', True))
+        check('... no second step, and no camera: none is started, though it was allowed before',
+              (await tv.js(SHOWN + "('cy-step2')"), s['cam'], await tv.js("__cam.calls")), (False, 'off', 0))
+        check('... no numbers on what are no steps', await tv.js("getComputedStyle(document.querySelector('#cy-join .cy-steptext b')).display"), 'none')
+        check('... under them, the other way in', (await tv.js(SHOWN + "('cy-wayline')"), await tv.js(TEXT + "('cy-waybtn')"), await tv.js(TEXT + "('cy-waytext')")),
+              (True, 'No internet? Join over the Wi-Fi instead', ''))
+        check('... the letters fit their box', await tv.js("(e => e.scrollWidth <= e.clientWidth + 1)(document.getElementById('cy-roomcode'))"), True)
+        await tv.shot('k1-room-lobby')
+        for w, h in TV_SIZES:
+            await tv.device(w, h, dpr=1)
+            await asyncio.sleep(0.3)
+            got = await tv.js("""(() => {
+              const inside = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.left >= -0.5 && r.right <= innerWidth + 0.5; };
+              const c = document.getElementById('cy-roomcode');
+              return [inside(document.getElementById('cy-qr')), inside(c), c.scrollWidth <= c.clientWidth + 1, inside(document.getElementById('cy-waybtn')),
+                document.documentElement.scrollWidth <= innerWidth];
+            })()""")
+            check(f'the join card by a room\'s code at {w} x {h}: the code, the letters and the other way within the screen', got, [True, True, True, True, True])
+            check('... and so would the widest code there is, and one of narrow letters, at a size to read across a room', await tv.js(WIDEST + "('cy-roomcode', 56)"), [True, True, True])
+            await tv.shot(f'k1-room-lobby-{w}x{h}')
+        await tv.device(1440, 900, dpr=1)
+        await tv.js(WATCH)
+
+        # ── in by the code scanned: one step ──
+        ada = await join_room(br, code, 'Ada', ready=False)
+        check('a phone opens the address in the code: it is in, with nothing to show to a camera',
+              (await ada.until("CY.inspect().screen === 'profile'", 5), await ada.js(SHOWN + "('cy-ph-qr')"), await ada.js("CY.inspect().relay")), (True, False, 'open'))
+        check('... the big screen says a phone is in, beside the letters', (await tv.until(SHOWN + "('cy-roomnote') && " + TEXT + "('cy-roomnote') !== ''", 4),
+                                                                           await tv.js(TEXT + "('cy-roomnote')")), (True, 'A phone is in: its player is choosing a name.'))
+        # its connection goes while it chooses a name: what was typed stays
+        await ada.type_into('#cy-ph-nameinput', 'Ad')
+        await ada.js("(CY.test.ph().relay.ws.close(), 1)")
+        check('a phone choosing its name loses its connection for a moment: it is back by itself', await ada.until("CY.inspect().relay === 'open' && CY.inspect().connected", 6), True)
+        await asyncio.sleep(0.4)
+        check('... still choosing, with what it had typed', (await ada.js("CY.inspect().screen"), await ada.js("document.getElementById('cy-ph-nameinput').value")), ('profile', 'Ad'))
+        await ada.type_into('#cy-ph-nameinput', 'Ada')
+        await ada.click_on('#cy-ph-ready')
+        check('... and in the waiting room once it has a name', (await ada.until("CY.inspect().screen === 'wait'", 5), await tv.until("CY.inspect().players.some(p => p.name === 'Ada')", 4)), (True, True))
+
+        # ── in by the letters typed ──
+        bo = await phone(br, 'Bo', touch=True, relay=RELAY)
+        await bo.go(URL)
+        check('the page opened plainly on a phone: a game is joined by its letters', (await bo.until("CY.inspect().screen === 'start'", 5), await bo.js(SHOWN + "('cy-ph-codeform')"),
+                                                                                    await bo.reachable('#cy-ph-code'), await bo.reachable('#cy-ph-codego')), (True, True, True, True))
+        check('... its field is 16 px or more (iOS zooms into a smaller one)', await bo.js("parseFloat(getComputedStyle(document.getElementById('cy-ph-code')).fontSize) >= 16"), True)
+        await fits(bo, 'start', ['#cy-ph-code', '#cy-ph-codego', '#cy-ph-pocket', '#cy-ph-astv'], 'start (the letters to type)')
+        await bo.shot('k2-start-code')
+        await bo.type_into('#cy-ph-code', 'abc')
+        await bo.tap_on('#cy-ph-codego')
+        check('... three letters are no code, and it says so', (await bo.js(TEXT + "('cy-ph-codenote')"), await bo.js("CY.inspect().screen")), ('A code is four letters.', 'start'))
+        wrong = 'ZZZZ' if code != 'ZZZZ' else 'XXXX'
+        await bo.type_into('#cy-ph-code', wrong.lower())
+        await bo.tap_on('#cy-ph-codego')
+        check('... letters that no game has: it says so, and asks again', (await bo.until(TEXT + "('cy-ph-codenote').includes('No game')", 8), await bo.js(TEXT + "('cy-ph-codenote')"),
+                                                                         await bo.js("CY.inspect().screen"), await bo.js(SHOWN + "('cy-ph-codeform')")),
+              (True, f'No game has the code {wrong}. Check it on the big screen.', 'start', True))
+        await bo.type_into('#cy-ph-code', f' {code[:2].lower()} {code[2:].lower()}')
+        await bo.tap_on('#cy-ph-codego')
+        check('... the game\'s letters, in small letters with a space among them: in', await bo.until("CY.inspect().connected && CY.inspect().screen === 'profile'", 10), True)
+        check('... at the address a scanned code gives', await bo.js("location.hash"), '#r=' + code)
+        await named(bo, 'Bo', True)
+        cecilia = await join_room(br, code, 'Cecilia')
+        dan = await join_room(br, code, 'Dan', touch=True, camera=True)
+        phones = [ada, bo, cecilia, dan]
+        check('four phones in by the code', (await tv.until("CY.inspect().players.filter(p => p.name).length === 4", 5), await tv.js("CY.inspect().links.length")), (True, 4))
+        await tv.js("(window.__fewest = 99, 1)")
+
+        # ── a phone lets others in: the same code, no camera ──
+        check('a phone is told the room\'s letters', await dan.until("CY.inspect().v.room === " + json.dumps(code), 4), True)
+        url = await door_open(dan, touch=True)
+        d = await dan.js("CY.inspect().door")
+        check('Let a player in, on a phone: the room\'s code and its letters', (url, d['room'], await dan.js(TEXT + "('cy-door-code')"), await dan.js(TEXT + "('cy-door-codetext')")),
+              ('https://kvotab.se/cyklar.html#r=' + code, code, code, 'Or they go to kvotab.se/cyklar.html on their phone and type the code'))
+        check('... no camera: there is no answer to read', (d['cam'], await dan.js("__cam.calls"), await dan.js(SHOWN + "('cy-door-camstep')")), ('off', 0, False))
+        check('... the widest code there is fits there too', await dan.js(WIDEST + "('cy-door-code', 36)"), [True, True, True])
+        await dan.shot('k3-door-room')
+        await door_close(dan)
+
+        # ── the waiting room: connections that go for a moment ──
+        await cecilia.js("(CY.test.ph().relay.ws.close(), 1)")
+        check('a phone in the waiting room loses its connection: its place is held', await tv.until("CY.inspect().held.length === 1", 3), True)
+        check('... it is back by itself, and its place let go of', (await cecilia.until("CY.inspect().relay === 'open' && CY.inspect().connected", 6),
+                                                                 await tv.until("CY.inspect().held.length === 0 && CY.inspect().links.length === 4", 4)), (True, True))
+        check('... never out of the players, and still in the waiting room with its name', (await tv.js("__fewest"), await cecilia.js("CY.inspect().screen"),
+                                                                                           [p['name'] for p in (await tv.state())['players']]), (4, 'wait', ['Ada', 'Bo', 'Cecilia', 'Dan']))
+        # the page opened anew: the same player, no name asked
+        cecilia2 = await phone(br, 'Cecilia', again_of=cecilia, relay=RELAY)
+        await br.close(cecilia)
+        await cecilia2.go(URL + '#r=' + code)
+        check('a phone that opens the page anew in the waiting room: back as itself, no name asked', (await cecilia2.until("CY.inspect().screen === 'wait'", 8),
+                                                                                                    await tv.js("__fewest"), await tv.js("CY.inspect().players.length")), (True, 4, 4))
+        phones[2] = cecilia = cecilia2
+
+        # ── a game ──
+        await ada.click_on('#cy-ph-start')
+        await tv.until("CY.inspect().phase === 'reveal'", 4)
+        for ph in phones:
+            await hold_card(ph, ph in (bo, dan))
+        await tv.until("CY.inspect().phase === 'draw'", 4)
+        s = await tv.state()
+        ph_of = by_id(s, phones)
+        order = s['cur']['order']
+        first, second = ph_of[order[0]], ph_of[order[1]]
+        t1 = first in (bo, dan)
+        await first.stroke('#cy-ph-board', [(0.2, 0.3), (0.4, 0.35), (0.6, 0.3)], touch=t1)
+        check('a line drawn reaches the game through the relay, and the other phones', (await tv.until("CY.inspect().cur.strokes === 1", 4),
+                                                                                       await second.until("CY.inspect().pic.length === 1", 4)), (True, True))
+        # the one drawing loses the connection
+        await first.js("(CY.test.ph().relay.ws.close(), 1)")
+        check('the phone that is drawing loses its connection: it says so, over its board', (await first.until("CY.inspect().away", 3),
+                                                                                             await first.js(TEXT + "('cy-ph-awaytext')")), (True, 'No contact with the game. Trying again…'))
+        check('... and is back by itself', await first.until("CY.inspect().relay === 'open' && CY.inspect().connected && !CY.inspect().away", 6), True)
+        await tv.until("CY.inspect().held.length === 0", 4)
+        s = await tv.state()
+        check('... it is still its turn, no one was marked away, and its line is there', (s['cur']['who'], await tv.js("__away"), s['cur']['strokes']), (order[0], [], 1))
+        ink = await first.js("CY.inspect().ink")
+        check('... the phone has the picture and its ink again, and can take its line back', (await first.until("CY.inspect().pic.length === 1", 3), ink == s['cur']['ink'],
+                                                                                              await first.js("!document.getElementById('cy-ph-undo').disabled")), (True, True, True))
+        await first.stroke('#cy-ph-board', [(0.2, 0.6), (0.5, 0.65)], touch=t1)
+        check('... and draws on', await tv.until("CY.inspect().cur.strokes === 2", 4), True)
+        await (first.tap_on if t1 else first.click_on)('#cy-ph-undo')
+        await (first.tap_on if t1 else first.click_on)('#cy-ph-undo')
+        check('... both lines taken back, the one from before the gap too', (await tv.until("CY.inspect().cur.strokes === 0", 4), await first.until("CY.inspect().pic.length === 0", 3),
+                                                                             await second.until("CY.inspect().pic.length === 0", 3)), (True, True, True))
+        await first.stroke('#cy-ph-board', [(0.3, 0.4), (0.5, 0.5), (0.7, 0.4)], touch=t1)
+        await tv.until("CY.inspect().cur.strokes === 1", 4)
+
+        # the game's own connection goes
+        await tv.js("(CY.test.tv().relay.ws.close(), 1)")
+        check('the game loses its connection: the phones say that it is away', (await second.until("CY.inspect().away", 3), await second.js(TEXT + "('cy-ph-awaytext')")),
+              (True, 'The game is away. Waiting for it to come back…'))
+        check('... the game finds its way back, and every phone with it', (await tv.until("CY.inspect().relay === 'open' && CY.inspect().links.length === 4 && CY.inspect().held.length === 0", 8),
+                                                                           await everyone_sees(phones, "CY.inspect().connected && !CY.inspect().away", 6)), (True, True))
+        s = await tv.state()
+        check('... the same room, the same turn, no one marked away', (s['room'], s['cur']['who'], s['cur']['strokes'], await tv.js("__away")), (code, order[0], 1, []))
+        await (first.tap_on if t1 else first.click_on)('#cy-ph-done')
+        check('... and the game goes on: the next player draws', await tv.until(f"CY.inspect().cur.who === {json.dumps(order[1])}", 4), True)
+
+        # a phone's page is closed: held a while, then away
+        t2 = second in (bo, dan)
+        await second.stroke('#cy-ph-board', [(0.3, 0.7), (0.6, 0.75)], touch=t2)
+        await tv.until("CY.inspect().cur.strokes === 2", 4)
+        t0 = time.monotonic()
+        await br.close(second)
+        check('a phone whose page is closed: its place is held at first, and it is not yet away', (await tv.until("CY.inspect().held.length === 1", 3),
+                                                                                                   (await tv.state())['players'][[p['id'] for p in s['players']].index(order[1])]['online']), (True, True))
+        gone = await tv.until(f"!CY.inspect().players.find(p => p.id === {json.dumps(order[1])}).online", 14)
+        took = time.monotonic() - t0
+        check('... then it is away, some eight seconds on', (gone, 6.5 < took < 11), (True, True))
+        check('... its turn goes by, and the big screen offers to let a phone back in', (await tv.until(f"CY.inspect().cur.who === {json.dumps(order[2])}", 4),
+                                                                                        await tv.js("!document.getElementById('cy-letin').hidden")), (True, True))
+        await tv.click_on('#cy-letin')
+        check('Let a phone back in: the room\'s code and letters, and no camera', (await tv.js("!document.getElementById('cy-rejoin').hidden"), await tv.js("!!document.querySelector('#cy-qr2 svg')"),
+                                                                                  await tv.js(TEXT + "('cy-rejoin-code')"), await tv.js(SHOWN + "('cy-cam-slot2')"), await tv.js("CY.inspect().cam"), await tv.js("__cam.calls")),
+              (True, True, code, False, 'off', 0))
+        check('... the widest code there is fits there too', await tv.js(WIDEST + "('cy-rejoin-code', 36)"), [True, True, True])
+        check('... it says that a phone with the game open comes back by itself', await tv.js(TEXT + "('cy-rejoin-text')"),
+              f'A phone that still has the game open comes back by itself. One that does not: scan the code, or go to kvotab.se/cyklar.html and type {code}.')
+        await tv.shot('k4-rejoin-room')
+        # the way in changes while the panel is open (as when the relay is lost for a while): the panel follows
+        await tv.js("(document.getElementById('cy-waybtn').click(), 1)")
+        check('the way in changed under the open panel: it shows the Wi-Fi\'s code, with the camera for the answer in it',
+              ((await tv.state())['way'], await tv.js("!document.getElementById('cy-rejoin').hidden"), (await tv.state())['joinUrl'].startswith('https://kvotab.se/cyklar.html#j='),
+               await tv.js("!!document.querySelector('#cy-qr2 svg')"), await tv.js("document.getElementById('cy-cam-slot2').contains(document.getElementById('cy-cam'))"),
+               await tv.js(SHOWN + "('cy-cam-slot2')"), await tv.js(SHOWN + "('cy-rejoin-code')")),
+              ('direct', True, True, True, True, True, False))
+        await tv.js("(document.getElementById('cy-waybtn').click(), 1)")
+        check('... and back: the room\'s code and letters again, the camera off and out of the panel',
+              ((await tv.state())['way'], await tv.js("!document.getElementById('cy-rejoin').hidden"), await tv.js(TEXT + "('cy-rejoin-code')"), await tv.js(SHOWN + "('cy-cam-slot2')"),
+               await tv.js("document.getElementById('cy-cam-slot2').contains(document.getElementById('cy-cam'))"), await tv.js("CY.inspect().cam")),
+              ('room', True, code, False, False, 'off'))
+        back = await join_room(br, code, second.name, again_of=second, ready=False, touch=t2)
+        check('the phone opens the page again: the same player, back with the picture', (await tv.until(f"CY.inspect().players.find(p => p.id === {json.dumps(order[1])}).online", 5),
+                                                                                         await tv.js("CY.inspect().players.length"), await back.until("CY.inspect().screen === 'board' && CY.inspect().pic.length === 2", 5)),
+              (True, 4, True))
+        check('... the panel closes by itself', await tv.until("document.getElementById('cy-rejoin').hidden", 3), True)
+        phones = [back if p is second else p for p in phones]
+
+        stranger = await phone(br, 'Eve', relay=RELAY)
+        await stranger.go(URL + '#r=' + code)
+        check('a new phone during the game is turned away, by the code as by the scans', (await stranger.until("CY.inspect().lost", 8), await stranger.js(TEXT + "('cy-ph-connote')"),
+                                                                                         await tv.js("CY.inspect().players.length")),
+              (True, 'The game has already started. You can join when it is over.', 4))
+        await br.close(stranger)
+
+        # ── the waiting room again: the Wi-Fi way chosen, a phone in by two scans beside the others ──
+        await tv.click_on('.cy-endgame')
+        check('the game ended at the big screen: the waiting room, by the room\'s code as before', (await tv.until("CY.inspect().phase === 'lobby'", 4), await tv.js("CY.inspect().way"),
+                                                                                                    await tv.js("CY.inspect().cam"), await tv.js("CY.inspect().links.length")), (True, 'room', 'off', 4))
+        await tv.click_on('#cy-waybtn')
+        s = await tv.state()
+        check('the Wi-Fi chosen: the big screen\'s own code and the step with the camera', (s['way'], '#j=' in s['joinUrl'], await tv.js(SHOWN + "('cy-step2')"), await tv.js(SHOWN + "('cy-step-code')"),
+                                                                                           await tv.js(TEXT + "('cy-waybtn')"), await tv.js("document.getElementById('cy-qr').dataset.num !== undefined")),
+              ('direct', True, True, False, 'Join by a room code instead', True))
+        check('... the camera, allowed before, starts by itself', await tv.until("CY.inspect().cam === 'on'", 6), True)
+        check('... the phones that are in stay in, and are no longer told the letters', (await tv.js("CY.inspect().links.length"), await everyone_sees(phones, "CY.inspect().connected && CY.inspect().v.room === ''", 4)),
+              (4, True))
+        await tv.shot('k5-wifi-chosen')
+        eve = await join(br, tv, 'Eve')
+        check('a phone in over the Wi-Fi, by two scans, beside those in by the code', (await tv.until("CY.inspect().players.filter(p => p.name).length === 5", 5), await eve.js("CY.inspect().relay"),
+                                                                                      await tv.js("CY.inspect().links.length")), (True, '', 5))
+        await tv.click_on('#cy-waybtn')
+        check('back to the room\'s code: the same letters, the camera off again', (await tv.until("CY.inspect().way === 'room' && CY.inspect().cam === 'off'", 4), await tv.js(TEXT + "('cy-roomcode')"),
+                                                                                  await tv.js(SHOWN + "('cy-step2')"), await tv.js("CY.inspect().links.length")), (True, code, False, 5))
+
+        # ── a player taken out ──
+        dan = [p for p in phones if p.name == 'Dan'][0]
+        n = await tv.js("[...document.querySelectorAll('#cy-plist li')].findIndex(li => li.textContent.includes('Dan')) + 1")
+        await tv.click_on(f'#cy-plist li:nth-of-type({n}) .cy-pl-x')
+        check('a player taken out in the waiting room: their phone is told so', (await dan.until("CY.inspect().lost && CY.inspect().relay === 'gone'", 5), await dan.js(TEXT + "('cy-ph-connote')"),
+                                                                              await dan.js("CY.inspect().away")), (True, 'You were taken out of the game.', False))
+        await asyncio.sleep(1.2)
+        check('... and does not come back by itself', sorted(p['name'] for p in (await tv.state())['players']), ['Ada', 'Bo', 'Cecilia', 'Eve'])
+        phones = [p for p in phones if p is not dan]
+
+        # ── How to play ──
+        await tv.click_on('#cy-helpbtn')
+        text = await tv.js("document.getElementById('cy-help-body').innerText")
+        check('How to play, on a site with a relay: the code or its letters, the server, the Wi-Fi as the other way, phones that come back by themselves',
+              ['type the four letters' in text, 'kvotab.se/cyklar.html' in text, 'small server on the internet' in text, 'No internet? Join over the Wi-Fi instead' in text,
+               'finds its way back by itself' in text, 'No server is used' in text, '{addr}' in text], [True, True, True, True, True, False, False])
+        await tv.click_on('#cy-help [data-close]')
+
+        # ── the relay out of reach, and back ──
+        relay.stop()
+        check('the relay out of reach: a phone in by the code says that it has no contact', (await phones[0].until("CY.inspect().away", 12), await phones[0].js(TEXT + "('cy-ph-awaytext')")),
+              (True, 'No contact with the game. Trying again…'))
+        await asyncio.sleep(1.0)
+        check('... over all of what it shows, which takes no touch meanwhile', await phones[0].js("""(() => {
+          const a = document.getElementById('cy-ph-away').getBoundingClientRect();
+          const hit = document.elementFromPoint(innerWidth / 2, innerHeight * 0.45);
+          return [a.width >= innerWidth - 1, a.height >= innerHeight - 1, !!hit && !!hit.closest('#cy-ph-away'), getComputedStyle(document.getElementById('cy-ph-away')).opacity];
+        })()"""), [True, True, True, '1'])
+        await phones[0].shot('k6-phone-no-contact')
+        check('... the big screen says so too, and waits a moment', (await tv.until("CY.inspect().relay === 'lost'", 12), await tv.js("CY.inspect().way"), await tv.js(TEXT + "('cy-qrnote')")),
+              (True, 'room', 'No contact with the game’s server. Trying again…'))
+        check('... then it lets the phones in over the Wi-Fi, and says why', (await tv.until("CY.inspect().way === 'direct'", 9), await tv.js(TEXT + "('cy-waytext')"), await tv.js(TEXT + "('cy-waybtn')"),
+                                                                             '#j=' in await tv.js("CY.inspect().joinUrl"), await tv.until("CY.inspect().cam === 'on'", 6)),
+              (True, 'The game’s server cannot be reached, so the phones join over the Wi-Fi.', 'Try the server again', True, True))
+        check('... the phone in over the Wi-Fi is still in; those in by the code are let go of', (await tv.until("CY.inspect().players.length === 1", 12), [p['name'] for p in (await tv.state())['players']]),
+              (True, ['Eve']))
+        await tv.shot('k6-relay-gone')
+        await relay.start()
+        check('the relay back: the game opens its room again under its letters, and the big screen shows them again', (await tv.until("CY.inspect().relay === 'open' && CY.inspect().way === 'room'", 14),
+                                                                                                                    await tv.js("CY.inspect().room"), await tv.js("CY.inspect().cam"), await tv.js(TEXT + "('cy-waytext')")),
+              (True, code, 'off', ''))
+        # Each phone is back by itself, or at Try again: the tests' relay,
+        # started anew, has forgotten the room (the real one keeps a room
+        # for ten minutes), so a phone that comes before the game has opened
+        # it again finds no game. Their places in the waiting room were let
+        # go of, so they come in as new players, with the names they had.
+        tried = 0
+        for ph in phones:
+            await ph.until("CY.inspect().connected || CY.inspect().lost", 14)
+            if await ph.js("CY.inspect().lost"):
+                tried += 1
+                check(f'... {ph.name}, back before the game: told that the game is over, with Try again', (await ph.js(TEXT + "('cy-ph-losttext')"), await ph.reachable('#cy-ph-retry')),
+                      ('The game is over, or its page was closed.', True))
+                await (ph.tap_on if ph.name == 'Bo' else ph.click_on)('#cy-ph-retry')
+                await ph.until("typeof CY === 'object' && CY.inspect().connected", 10)
+            await named(ph, ph.name, ph.name == 'Bo')
+        back = [await ph.until("CY.inspect().connected && CY.inspect().screen === 'wait' && !CY.inspect().away", 8) for ph in phones]
+        print(f'      ({tried} of {len(phones)} phones needed Try again)')
+        check('... and the phones in by them are back in the waiting room, by themselves or at Try again, with their names', (back, await tv.until("CY.inspect().players.filter(p => p.name).length === 4", 6),
+                                                                                                                            sorted(p['name'] for p in (await tv.state())['players'])),
+              ([True, True, True], True, ['Ada', 'Bo', 'Cecilia', 'Eve']))
+
+        # ── the big screen's page is closed ──
+        await br.close(tv)
+        check('the big screen\'s page is closed: a phone is told that the game is over', (await phones[0].until("CY.inspect().lost && CY.inspect().screen === 'lost'", 10),
+                                                                                        await phones[0].js(TEXT + "('cy-ph-losttext')"), await phones[0].reachable('#cy-ph-retry')),
+              (True, 'The game is over, or its page was closed.', True))
+        await phones[0].shot('k7-game-over')
+        await phones[0].click_on('#cy-ph-retry')
+        check('... Try again finds no game under the letters, and asks for others', (await phones[0].until("typeof CY === 'object' && CY.inspect().screen === 'start' && " + TEXT + "('cy-ph-codenote') !== ''", 8),
+                                                                                    await phones[0].js(TEXT + "('cy-ph-codenote')")), (True, f'No game has the code {code}. Check it on the big screen.'))
+        for p in br.pages:
+            check(f'by a room\'s code: no errors ({p.name})', p.errors, [])
+    finally:
+        await br.end()
+
+    # ── with phones only, in Swedish, and a site with no relay ──
+    br = Browser()
+    await br.start()
+    try:
+        hanna = await pocket_host(br, 'Hanna', relay=RELAY)
+        await hanna.click_on('#cy-ph-pocket')
+        await hanna.until("CY.inspect().role === 'pocket' && CY.inspect().screen === 'profile'", 5)
+        await named(hanna, 'Hanna')
+        check('a game on a phone has a room too, and its phone is told the letters', await hanna.until("CY.inspect().tv.room && CY.inspect().v.room === CY.inspect().tv.room", 6), True)
+        pcode = await hanna.js("CY.inspect().tv.room")
+        url = await door_open(hanna)
+        check('... Let a player in shows the room\'s code and letters, and starts no camera', (url, await hanna.js(TEXT + "('cy-door-code')"), await hanna.js("CY.inspect().door.cam"), await hanna.js("__cam.calls")),
+              ('https://kvotab.se/cyklar.html#r=' + pcode, pcode, 'off', 0))
+        await fits(hanna, 'wait', ['#cy-door-qr', '#cy-door-code', '#cy-door [data-close]'], 'door (the room\'s code on a phone)')
+        ivar = await join_room(br, pcode, 'Ivar', touch=True)
+        check('... a phone comes in by them, and the code stays up for the next', (await hanna.until("CY.inspect().tv.players.filter(p => p.name).length === 2", 5), await hanna.js("CY.inspect().door.open"),
+                                                                                  await hanna.js("CY.inspect().door.url")), (True, True, url))
+        await door_close(hanna)
+        await br.close(hanna)
+        check('the phone that runs the game closes its page: the others are told that the game is over', (await ivar.until("CY.inspect().lost && CY.inspect().screen === 'lost'", 10),
+                                                                                                        await ivar.js(TEXT + "('cy-ph-losttext')")), (True, 'The game is over, or its page was closed.'))
+
+        tv = await big_screen(br, lang='sv', relay=RELAY)
+        scode = await tv.js("CY.inspect().room")
+        check('in Swedish: the letters, where to type them, and the other way', (await tv.js(TEXT + "('cy-roomtext')"), await tv.js(TEXT + "('cy-waybtn')"),
+                                                                              await tv.js("document.querySelector('#cy-step-code [data-t=roomNeeds]').textContent")),
+              ('Eller gå till kvotab.se/cyklar.html på telefonen och skriv koden', 'Inget internet? Gå med över wifi i stället', 'Telefonerna behöver internet; de behöver inte vara på samma wifi.'))
+        await tv.click_on('#cy-helpbtn')
+        text = await tv.js("document.getElementById('cy-help-body').innerText")
+        check('... and How to play', ['en liten server på internet' in text, 'kvotab.se/cyklar.html' in text, 'hittar tillbaka av sig själv' in text, 'Ingen server används' in text], [True, True, True, False])
+        await tv.click_on('#cy-help [data-close]')
+        jon = await join_room(br, scode, 'Jon')
+        await jon.js("(CY.test.ph().relay.ws.close(), 1)")
+        check('... a phone that loses its connection says so in Swedish', (await jon.until("CY.inspect().away", 3), await jon.js(TEXT + "('cy-ph-awaytext')")), (True, 'Ingen kontakt med spelet. Försöker igen…'))
+        await jon.shot('k8-away-sv')
+        check('... and is back', await jon.until("CY.inspect().connected && !CY.inspect().away", 6), True)
+        await br.close(tv)
+
+        # no relay: everything as on a site without one
+        tv = await big_screen(br)
+        s = await tv.state()
+        check('a site with no relay: no room, the big screen\'s own code and the camera\'s step, no other way offered',
+              (s['way'], s['room'], s['relay'], '#j=' in s['joinUrl'], await tv.js(SHOWN + "('cy-step2')"), await tv.js(SHOWN + "('cy-step-code')"), await tv.js(SHOWN + "('cy-wayline')")),
+              ('direct', '', '', True, True, False, False))
+        await tv.click_on('#cy-helpbtn')
+        text = await tv.js("document.getElementById('cy-help-body').innerText")
+        check('... How to play says that the phones talk directly, and of no letters to type', ['No server is used' in text, 'four letters' in text, '{addr}' in text], [True, False, False])
+        await tv.click_on('#cy-help [data-close]')
+        lone = await phone(br, 'Lone', touch=True)
+        await lone.go(URL)
+        check('... the page opened plainly on a phone asks for no letters', (await lone.until("CY.inspect().screen === 'start'", 5), await lone.js(SHOWN + "('cy-ph-codeform')")), (True, False))
+        await lone.go(URL + '#r=BCDF')
+        check('... and an address with a room\'s letters does not work there', await lone.until("typeof CY === 'object' && CY.inspect().screen === 'bad'", 5), True)
+        # a copy of the site at another address than the site's (as this test's is), told nothing: it goes by the
+        # page's own scripts, which give the site's relay to the site's pages only
+        copy = await big_screen(br, relay=False)
+        check('a copy of the site served from another address, told nothing: it has no relay, and asks nothing of the site\'s',
+              (await copy.js("typeof window.__kvotRelay"), await copy.js("CY_NET.relayAddress()"), (await copy.state())['way'], (await copy.state())['relay'], await copy.js("CY.test.tv().relay === null"),
+               await copy.js(SHOWN + "('cy-step-code')")),
+              ('undefined', '', 'direct', '', True, False))
+        for p in br.pages:
+            check(f'phones only, Swedish, no relay: no errors ({p.name})', p.errors, [])
+    finally:
+        await br.end()
+        relay.stop()
+
+
 async def main():
-    which = sys.argv[1:] or ['lobby', 'match', 'rejoin', 'language', 'cameras', 'nocamera', 'pocket', 'words', 'layouts', 'ten']
+    which = sys.argv[1:] or ['lobby', 'match', 'rejoin', 'language', 'cameras', 'nocamera', 'pocket', 'words', 'layouts', 'ten', 'room']
     for name in which:
         print(f'\n== {name}')
         try:

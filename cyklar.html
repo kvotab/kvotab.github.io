@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
   <title>Ute och cyklar — kvot ab</title>
-  <meta name="description" content="Ute och cyklar is a drawing party game for 3 to 10 players: every player draws on their own phone, with a big screen for the picture or with the phones only. Everyone but one knows the word; that one is out cycling. Take turns adding to one picture with a little ink each, then vote for who did not know. Play with the game’s words or your own. The phones join by QR code and talk to each other directly over the Wi-Fi, with no server.">
+  <meta name="description" content="Ute och cyklar is a drawing party game for 3 to 10 players: every player draws on their own phone, with a big screen for the picture or with the phones only. Everyone but one knows the word; that one is out cycling. Take turns adding to one picture with a little ink each, then vote for who did not know. Play with the game’s words or your own. The phones join by QR code.">
   <link rel="canonical" href="https://kvotab.se/cyklar.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="kvot ab">
@@ -46,7 +46,7 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./cyklar/css/cyklar.css?v=20261208b">
+  <link rel="stylesheet" href="./cyklar/css/cyklar.css?v=20261220">
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
   <meta name="apple-mobile-web-app-title" content="Ute och cyklar">
@@ -85,7 +85,7 @@
 
     <!-- The waiting room: phones join here, the host starts. -->
     <div class="cy-lobby" id="cy-lobby">
-      <section class="cy-card cy-join" aria-labelledby="cy-join-title">
+      <section class="cy-card cy-join" id="cy-join" aria-labelledby="cy-join-title">
         <h2 id="cy-join-title" data-t="joinTitle">Join with your phone</h2>
         <div class="cy-joinsteps">
           <div class="cy-step">
@@ -93,7 +93,14 @@
             <div class="cy-qr" id="cy-qr" aria-live="off"></div>
             <p class="cy-qrnote" id="cy-qrnote"></p>
           </div>
-          <div class="cy-step">
+          <!-- By a room's code: its letters, for a phone that types them. -->
+          <div class="cy-step cy-step-code" id="cy-step-code" hidden>
+            <p class="cy-steptext"><span id="cy-roomtext"></span></p>
+            <p class="cy-roomcode" id="cy-roomcode"></p>
+            <p class="cy-qrnote" data-t="roomNeeds">The phones need the internet; they need not be on the same Wi-Fi.</p>
+            <p class="cy-camnote" id="cy-roomnote" role="status"></p>
+          </div>
+          <div class="cy-step" id="cy-step2">
             <p class="cy-steptext"><b>2</b> <span data-t="step2">Your phone then shows a code of its own: hold it up to this camera.</span></p>
             <div class="cy-cam" id="cy-cam">
               <div class="cy-camview" id="cy-camview">
@@ -113,6 +120,7 @@
             </div>
           </div>
         </div>
+        <p class="cy-wayline" id="cy-wayline" hidden><span id="cy-waytext"></span> <button type="button" class="cy-linkbtn" id="cy-waybtn"></button></p>
       </section>
       <section class="cy-card cy-people" aria-labelledby="cy-people-title">
         <h2 id="cy-people-title"><span data-t="players">Players</span> <span class="cy-count" id="cy-count"></span></h2>
@@ -149,10 +157,11 @@
         <h2 id="cy-rejoin-title" data-t="rejoinTitle">Back in the game</h2>
         <button type="button" class="cy-iconbtn" id="cy-rejoin-close" data-t-label="close" aria-label="Close" title="Close">✕</button>
       </div>
-      <p data-t="rejoinText">Scan the code, then hold the phone up to the camera.</p>
+      <p id="cy-rejoin-text">Scan the code, then hold the phone up to the camera.</p>
       <div class="cy-rejoin-row">
         <div class="cy-qr cy-qr-small" id="cy-qr2"></div>
         <div class="cy-cam-slot" id="cy-cam-slot2"></div>
+        <p class="cy-roomcode" id="cy-rejoin-code" hidden></p>
       </div>
     </section>
     <p class="cy-sr" id="cy-say" aria-live="polite"></p>
@@ -180,6 +189,14 @@
       <div class="cy-ph-screen" data-screen="start" hidden>
         <h1 class="cy-ph-title"><svg class="cy-bike" viewBox="0 0 48 30" aria-hidden="true"><circle cx="10" cy="20" r="8"/><circle cx="38" cy="20" r="8"/><path d="M10 20l8-12h13l7 12M18 8l6 12h-14M31 8l-2-5h-5M24 20l7-12"/></svg><span data-t="title">Ute och cyklar</span></h1>
         <p class="cy-ph-lead" data-t="startLead">A drawing game for 3 to 10 players, each on a phone of their own.</p>
+        <form class="cy-ph-codeform" id="cy-ph-codeform" hidden>
+          <label for="cy-ph-code" data-t="codeLabel">Join a game: type the code on the big screen</label>
+          <div class="cy-ph-coderow">
+            <input type="text" id="cy-ph-code" maxlength="8" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go" data-t-label="codeField" aria-label="The game’s code">
+            <button type="submit" class="cy-btn cy-go" id="cy-ph-codego" data-t="codeGo">Join</button>
+          </div>
+          <p class="cy-ph-note" id="cy-ph-codenote" role="status"></p>
+        </form>
         <div class="cy-ph-choice">
           <button type="button" class="cy-btn cy-go" id="cy-ph-pocket" data-t="startPocket">Start a game on this phone</button>
           <p class="cy-ph-sub" data-t="startPocketNote">With phones only: the others join by scanning a code on this phone.</p>
@@ -320,6 +337,7 @@
       <div class="cy-ph-screen" data-screen="lost">
         <h2 class="cy-ph-h" data-t="lostTitle">Lost contact</h2>
         <p class="cy-ph-lead" id="cy-ph-losttext" data-t="lostText">This phone lost contact with the game. To come back, scan the code on the big screen again, or one on the phone of a player who is in: you keep your place and your points.</p>
+        <button type="button" class="cy-btn cy-go" id="cy-ph-retry" data-t="tryAgain" hidden>Try again</button>
       </div>
 
       <div class="cy-ph-screen" data-screen="bad">
@@ -335,6 +353,8 @@
         <button type="button" class="cy-btn" id="cy-ph-passcopy" data-t="copyLink" hidden>Copy as a link</button>
       </div>
     </div>
+    <!-- By a room's code: the way to the game is being found again. -->
+    <div class="cy-ph-away" id="cy-ph-away" hidden><p id="cy-ph-awaytext" role="status"></p></div>
   </section>
 </main>
 </div>
@@ -352,12 +372,16 @@
     <h2 id="cy-door-title">Let a player in</h2>
     <button type="button" class="cy-iconbtn" data-close data-t-label="close" aria-label="Close" title="Close">✕</button>
   </div>
-  <div class="cy-dialog-body cy-door-body">
+  <div class="cy-dialog-body cy-door-body" id="cy-door-body">
     <div class="cy-door-step">
       <p class="cy-steptext"><b>1</b> <span data-t="doorStep1">The new player scans this code with their phone’s camera.</span></p>
       <div class="cy-door-qr" id="cy-door-qr"></div>
     </div>
-    <div class="cy-door-step">
+    <div class="cy-door-step" id="cy-door-codestep" hidden>
+      <p class="cy-steptext"><span id="cy-door-codetext"></span></p>
+      <p class="cy-roomcode" id="cy-door-code"></p>
+    </div>
+    <div class="cy-door-step" id="cy-door-camstep">
       <p class="cy-steptext"><b>2</b> <span data-t="doorStep2">Their phone then shows a code of its own: point this phone’s camera at it.</span></p>
       <div class="cy-camview cy-door-cam" id="cy-door-camview" hidden>
         <video id="cy-door-video" muted playsinline autoplay aria-label="The camera"></video>
@@ -365,8 +389,8 @@
       </div>
       <button type="button" class="cy-btn" id="cy-door-camon" data-t="camOn" hidden>Turn on the camera</button>
       <p class="cy-camnote" id="cy-door-note" role="status"></p>
-      <p class="cy-door-who" id="cy-door-who"></p>
     </div>
+    <p class="cy-door-who" id="cy-door-who"></p>
   </div>
 </dialog>
 
@@ -409,11 +433,11 @@
 <script src="./resources/js/kvot-icons.js?v=20260902"></script>
 <script src="./resources/js/site.js?v=20261220"></script>
 <script src="./cyklar/js/cyklar-qr.js?v=20261208"></script>
-<script src="./cyklar/js/cyklar-net.js?v=20261216b"></script>
+<script src="./cyklar/js/cyklar-net.js?v=20261220"></script>
 <script src="./cyklar/js/cyklar-words.js?v=20261208"></script>
 <script src="./cyklar/js/cyklar-game.js?v=20261208c"></script>
 <script src="./cyklar/js/cyklar-board.js?v=20261208"></script>
-<script src="./cyklar/js/cyklar.js?v=20261208c"></script>
+<script src="./cyklar/js/cyklar.js?v=20261220"></script>
 <script>
   KVOT.renderHeader('Ute och cyklar');
   KVOT.renderNav('cyklar.html');

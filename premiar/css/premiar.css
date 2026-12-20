@@ -627,6 +627,67 @@ body.pm-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .pm-qrnote, .pm-camnote, .pm-note, .pm-wifi, .pm-credit { margin: 0; color: var(--text-muted); font-size: 0.85em; line-height: 1.4; }
 .pm-note:empty { display: none; }
 .pm-wifi { margin-top: 0.9em; }
+.pm-qrnote:empty, .pm-camnote:empty { display: none; }
+
+/* By a room's code: the letters beside the code to scan, read across a
+   room. The widest code there is, four of W, is 4.61 times its letters'
+   size: the letters are no larger than their box has room for. */
+.pm-join[data-way="room"] .pm-steptext b, .pm-door-body[data-way="room"] .pm-steptext b { display: none; }
+.pm-steptext > span { min-width: 0; }
+.pm-roomaddr { color: var(--text-primary); font-weight: 600; overflow-wrap: anywhere; }
+.pm-roomcode {
+  margin: 0;
+  padding-left: 0.16em;   /* the room after the last letter, given back before the first */
+  color: var(--pm-heading);
+  font-size: clamp(2.6em, 6.4vw, 6.2em);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: 0.16em;
+  text-align: center;
+  white-space: nowrap;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.pm-step-code, #pm-door-codestep { container-type: inline-size; }
+@supports (width: 1cqw) {
+  .pm-step-code .pm-roomcode, #pm-door-codestep .pm-roomcode { font-size: min(clamp(2.6em, 6.4vw, 6.2em), 21cqw); }
+}
+#pm-rejoin-code { align-self: center; font-size: clamp(2em, 4.4vw, 3.2em); }
+.pm-wayline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2em 0.6em; margin: 0.5em 0 0; color: var(--text-muted); font-size: 0.9em; }
+.pm-wayline span:empty { display: none; }
+.pm-wayline .pm-linkbtn { min-height: 0; font-size: 1em; }
+
+/* A game joined from this page, by its code typed. */
+.pm-codeform {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5em 0.8em;
+  color: var(--text-muted);
+  font-size: 0.92em;
+}
+.pm-coderow { display: inline-flex; gap: 0.5em; }
+#pm-code, #pm-ph-code { letter-spacing: 0.18em; text-transform: uppercase; }
+#pm-code {
+  box-sizing: border-box;
+  width: 7.2em;
+  min-height: 44px;
+  padding: 0 0.3em 0 0.6em;
+  border: 1px solid var(--input-border);
+  border-radius: 10px;
+  background: var(--input-bg);
+  color: var(--input-text);
+  font: inherit;
+  font-size: max(16px, 1em);
+  font-weight: 600;
+}
+#pm-code::placeholder, #pm-ph-code::placeholder { letter-spacing: 0.18em; opacity: 0.55; }
+#pm-code:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+#pm-codego { min-height: 44px; }
+.pm-codenote { flex: 1 0 100%; color: var(--pm-bad); text-align: center; }
+.pm-codenote:empty { display: none; }
 
 .pm-cam { display: flex; flex-direction: column; gap: 0.6em; min-width: 0; }
 .pm-camview {
@@ -1140,6 +1201,8 @@ body.pm-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 
 @media (max-width: 900px) {
   .pm-lobby { grid-template-columns: minmax(0, 1fr); }
+  /* (a phone that came to join by the page's address has the code's field first) */
+  .pm-codeform { order: -1; padding: 0.7em 0.9em; border: 1px solid var(--pm-trim-lo); border-radius: 14px; background: var(--pm-card); color: var(--text-secondary); }
   .pm-over-row { grid-template-columns: minmax(0, 1fr); }
   .pm-over-count { flex-basis: auto; margin-left: auto; }
 }
@@ -1297,6 +1360,25 @@ body.pm-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .pm-ph-field { display: flex; flex-direction: column; gap: 0.3em; color: var(--text-secondary); font-size: 0.92em; }
 .pm-ph-field input { width: 100%; font-size: 19px; }
 .pm-ph-form .pm-btn, .pm-ph-screen > .pm-btn { min-height: 56px; font-size: 1.08em; }
+#pm-ph-code { font-size: 26px; font-weight: 700; text-align: center; min-height: 58px; }
+#pm-ph-codenote { min-height: 0; color: var(--pm-bad); }
+#pm-ph-codenote:empty { display: none; }
+
+/* The way to the game is being found again: said over whatever the phone
+   shows, which takes no touch meanwhile. It comes into sight after a
+   moment, so that a second without contact is never seen. */
+.pm-ph-away {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  padding: 1.4em;
+  background: color-mix(in srgb, var(--bg-primary) 88%, transparent);
+  animation: pm-away-in 0.25s ease-out 0.5s both;
+}
+.pm-ph-away p { margin: 0; max-width: 20em; color: var(--text-primary); font-size: 1.1em; font-weight: 600; text-align: center; }
+@keyframes pm-away-in { from { opacity: 0; } to { opacity: 1; } }
 
 .pm-ph-plist, .pm-ph-standings { display: grid; gap: 0.35em; margin: 0; padding: 0; list-style: none; }
 .pm-ph-plist li, .pm-ph-standings li {
@@ -1466,5 +1548,6 @@ body.pm-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 @media (prefers-reduced-motion: reduce) {
   .pm-clock-fill, .pm-ctl, .pm-drapes[data-drawn] .pm-drape, .pm-score-row { transition: none; }
   .pm-bar::before, .pm-bar::after, .pm-line .pm-card-film { animation: none; }
+  .pm-ph-away { animation: none; }
   .pm-confetti { display: none; }
 }

@@ -327,6 +327,36 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-qr svg { display: block; width: 100%; height: 100%; }
 .cy-qr:empty { background: var(--bg-secondary); }
 .cy-qrnote, .cy-camnote, .cy-note { margin: 0; color: var(--text-muted); font-size: 0.85em; line-height: 1.4; }
+.cy-qrnote:empty { display: none; }
+
+/* By a room's code: the code to scan, and beside it the letters for a
+   phone that types them. They are no steps, so no numbers; under them,
+   the other way in. */
+.cy-join[data-way="room"] .cy-steptext b, .cy-door-body[data-way="room"] .cy-steptext b { display: none; }
+.cy-roomaddr { color: var(--text-primary); font-weight: 600; overflow-wrap: anywhere; }
+.cy-steptext > span { min-width: 0; }
+.cy-roomcode {
+  margin: 0;
+  padding-left: 0.16em;   /* the room after the last letter, given back before the first */
+  color: var(--text-primary);
+  font-size: clamp(2.6em, 6.4vw, 6.2em);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: 0.16em;
+  text-align: center;
+  white-space: nowrap;
+  -webkit-user-select: text;
+  user-select: text;
+}
+/* The widest code there is, four of W, is 4.61 times its letters' size:
+   the letters are no larger than their box has room for. */
+.cy-step-code, #cy-door-codestep { container-type: inline-size; }
+@supports (width: 1cqw) {
+  .cy-step-code .cy-roomcode, #cy-door-codestep .cy-roomcode { font-size: min(clamp(2.6em, 6.4vw, 6.2em), 21cqw); }
+}
+.cy-wayline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2em 0.6em; margin: 0.9em 0 0; color: var(--text-muted); font-size: 0.9em; }
+.cy-wayline span:empty { display: none; }
+#cy-rejoin-code { align-self: center; font-size: clamp(2.2em, 5vw, 3.6em); }
 .cy-note:empty { display: none; }
 
 .cy-cam { display: flex; flex-direction: column; gap: 0.6em; min-width: 0; }
@@ -710,6 +740,49 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 /* Opened plainly on a phone: a game on this phone, or the big screen. */
 .cy-ph-choice { display: flex; flex-direction: column; gap: 0.35em; text-align: center; }
 .cy-ph-choice .cy-btn { min-height: 58px; font-size: 1.1em; }
+
+/* A game that is going, joined by its code typed. */
+.cy-ph-codeform { display: flex; flex-direction: column; gap: 0.45em; text-align: center; }
+.cy-ph-codeform label { color: var(--text-secondary); }
+.cy-ph-coderow { display: flex; gap: 0.5em; }
+#cy-ph-code {
+  flex: 1 1 0;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 58px;
+  padding: 0 0.3em 0 0.5em;
+  border: 1px solid var(--input-border);
+  border-radius: 10px;
+  background: var(--input-bg);
+  color: var(--input-text);
+  font: inherit;
+  font-size: 1.7em;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-align: center;
+  text-transform: uppercase;
+}
+#cy-ph-code:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.cy-ph-coderow .cy-btn { flex: none; min-height: 58px; padding: 0 1.2em; font-size: 1.1em; }
+.cy-ph-codeform .cy-ph-note:empty { display: none; }
+.cy-ph-screen[data-screen="lost"] > .cy-btn { width: auto; min-height: 52px; padding: 0 1.6em; }
+
+/* The way to the game is being found again: said over whatever the phone
+   shows, which takes no touch meanwhile. It comes into sight after a
+   moment, so that a second without contact is not a flash. */
+.cy-ph-away {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  padding: 1.5em;
+  background: color-mix(in srgb, var(--bg-primary) 88%, transparent);
+  text-align: center;
+  animation: cy-away-in 0.4s ease 0.5s both;
+}
+.cy-ph-away p { max-width: 18em; margin: 0; font-size: 1.15em; font-weight: 600; }
+@keyframes cy-away-in { from { opacity: 0; } to { opacity: 1; } }
 
 /* The phone's code: big, dark on white. Under it the same as a link, for
    a big screen with no camera. */
@@ -1170,4 +1243,5 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 
 @media (prefers-reduced-motion: reduce) {
   .cy-ink-fill { transition: none; }
+  .cy-ph-away { animation: none; }
 }

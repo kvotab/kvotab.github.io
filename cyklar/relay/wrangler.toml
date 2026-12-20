@@ -1,0 +1,19 @@
+# The relay for the party games, as a Cloudflare Worker. README.md says how
+# it is deployed.
+name = "kvot-game-relay"
+main = "worker.js"
+compatibility_date = "2026-06-01"
+
+# One Durable Object for each room (the kind kept in SQLite, which the free
+# plan has).
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]
+
+# The pages that may use the relay, with commas between.
+[vars]
+ORIGINS = "https://kvotab.se"

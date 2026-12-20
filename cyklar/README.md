@@ -4,8 +4,11 @@ A drawing party game for 3 to 10 players. Every player draws on their own
 phone, with a big screen for the picture or with the phones only. Everyone but
 one knows the word; that one is out cycling (*ute och cyklar*). Take turns
 adding to one picture with a little ink each, then vote for who did not know.
-Play with the game's words or your own. The phones join by QR code and talk to
-each other directly over the Wi-Fi, with no server.
+Play with the game's words or your own. The phones join by QR code. They talk
+to each other directly over the Wi-Fi, with no server, or, where the site has
+its relay set up ([relay/](relay/README.md)), through it: by a room code of
+four letters, from any network, a phone that loses contact finding its way
+back by itself.
 
 **Page:** [`cyklar.html`](../cyklar.html) · **On the web:** <https://kvotab.se/cyklar.html>
 
@@ -43,11 +46,12 @@ folder.
 |---|---|
 | `js/cyklar-game.js` | the rules: the waiting room, the cards, the order of drawing, the ink, the votes, the guess and the points |
 | `js/cyklar-words.js` | the categories and their words, in Swedish and English |
-| `js/cyklar-net.js` | the connection: WebRTC data channels between the devices, opened by a handshake each side shows as a code |
+| `js/cyklar-net.js` | the connection: WebRTC data channels between the devices, opened by a handshake each side shows as a code; and the game's and a phone's ends of the relay |
 | `js/cyklar-qr.js` | making the QR codes |
 | `js/cyklar-board.js` | the picture: drawing strokes, and taking them from a finger or a mouse |
 | `js/cyklar.js` | the page, in each of its roles: the big screen, a phone, or a phone that runs the game |
 | `css/cyklar.css` | the page's two looks, the big screen's and a phone's |
+| `relay/` | the relay: a small server, a Cloudflare Worker, that passes messages between a game and its phones. Its [README](relay/README.md) says how it is set up |
 | `tests/` | the tests |
 
 Where a browser cannot read QR codes itself, the page reads them with jsQR,
@@ -58,6 +62,7 @@ served from `../vendors/js/`.
 ```sh
 node cyklar/tests/test-game.js     # the rules and the words, under a second
 node cyklar/tests/test-net.js      # the codes and the handshakes
+node cyklar/tests/test-relay.mjs   # the relay, and the game's and the phones' ends of it
 python3 cyklar/tests/test-ui.py    # needs a server and a headless Chrome
 ```
 

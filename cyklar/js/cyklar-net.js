@@ -26,6 +26,19 @@
 
    A link carries JSON messages; each side pings the other every two
    seconds and gives the link up when nothing has come for seven.
+
+   The other way, through a relay: the game and the phones each connect to
+   a small server (cyklar/relay), which passes what one says to the other
+   and keeps none of it. The game opens a room there under a code of four
+   letters, and a phone comes in by the code: nothing is swapped between
+   the two, and a phone that loses its connection (its screen locked, the
+   browser put away) finds its way back by itself, since the relay is where
+   it always was. What the game and a phone are given is a link as above.
+
+     CY_NET.relayAddress()               the relay's address; '' when there is none
+     new CY_NET.RelayHost(opts)          the game: a room, and a link for each phone in it
+     new CY_NET.RelayGuest(code, opts)   a phone: a link to the game, made anew when lost
+     CY_NET.roomTyped(text)              a room's code as someone typed it
    ========================================================================== */
 
 const CY_NET = (() => {
@@ -653,7 +666,459 @@ const CY_NET = (() => {
     return [a, b];
   }
 
-  return { parse, pack, unpack, sdp, carried, b64encode, b64decode, ipv6Bytes, ipv6Text, Host, Guest, Link, pair, PING_MS, DEAD_MS };
+  /* ── Through a relay ─────────────────────────────────────────────────── */
+
+  // Where the relay is (empty: there is none, and the game is reached over
+  // the Wi-Fi only), and the pages it takes, which are those named in
+  // ORIGINS in relay/wrangler.toml. A page served from anywhere else (a
+  // copy of the site on this computer, a test) would be turned away, so it
+  // has no relay and asks nothing of this one. A page can name another, or
+  // none (''), before a game starts (window.__kvotRelay): the tests do, for
+  // the relay they start themselves.
+  const RELAY = 'wss://kvot-game-relay.kvotab.workers.dev';
+  const RELAY_PAGES = ['https://kvotab.se'];
+  const ROOM_LETTERS = 'BCDFGHJKLMNPQRSTVWXZ';   // no vowels, so no words; none that sound alike read out
+  const RELAY_PING_MS = 5000;
+  const RELAY_QUIET_MS = 14000;    // a phone unheard by the game for this long is taken for gone
+  const RELAY_GIVE_UP_MS = 180000;
+
+  function relayAddress() {
+    if (typeof window !== 'undefined' && typeof window.__kvotRelay === 'string') return window.__kvotRelay.replace(/\/+$/, '');
+    if (typeof location === 'undefined' || !RELAY_PAGES.includes(location.origin)) return '';
+    return RELAY.replace(/\/+$/, '');
+  }
+
+  function roomCode() {
+    let s = '';
+    while (s.length < 4) {
+      const b = randomBytes(1)[0];
+      if (b < 240) s += ROOM_LETTERS[b % 20];
+    }
+    return s;
+  }
+
+  // A room's code as someone typed it: its four letters in capitals, or ''
+  // for anything that is no code.
+  function roomTyped(text) {
+    const s = String(text == null ? '' : text).toUpperCase().replace(/[^A-Z]/g, '');
+    return s.length === 4 && [...s].every((c) => ROOM_LETTERS.includes(c)) ? s : '';
+  }
+
+  // A link through the relay: to the game it is one phone, to a phone the
+  // game. `out` sends a text on its way; `shut` is told when this side
+  // closes the link (the relay then ends the phone's connection).
+  class RelayLink {
+    constructor(id, out, shut) {
+      this.id = id;
+      this.relay = true;
+      this.pc = null;
+      this.dc = null;
+      this.open = true;
+      this.closed = false;
+      this.handler = null;
+      this.inbox = [];
+      this.onclose = null;
+      this.sent = 0;
+      this.received = 0;
+      this.heardAt = Date.now();
+      this.out = out;
+      this.shut = shut;
+    }
+
+    get onmessage() { return this.handler; }
+
+    set onmessage(fn) {
+      this.handler = fn;
+      while (fn && this.inbox.length) fn(this.inbox.shift());
+    }
+
+    start() {}
+
+    // (a phone's "I am here", the text 0, is heard and is no message)
+    take(text) {
+      if (this.closed) return;
+      this.heardAt = Date.now();
+      let m;
+      try { m = JSON.parse(text); } catch (e) { return; }
+      if (!m || typeof m !== 'object') return;
+      this.received++;
+      if (this.handler) this.handler(m);
+      else this.inbox.push(m);
+    }
+
+    send(m) {
+      if (this.closed) return false;
+      let text;
+      try { text = JSON.stringify(m); } catch (e) { return false; }
+      if (!this.out(text)) return false;
+      this.sent++;
+      return true;
+    }
+
+    close(why) { this.end(why, true); }
+
+    // mine: closed by this side, and not by the connection going
+    end(why, mine) {
+      if (this.closed) return;
+      this.closed = true;
+      this.open = false;
+      if (mine && this.shut) this.shut();
+      if (this.onclose) this.onclose(why || 'closed');
+    }
+  }
+
+  // One connection to the relay, kept up: tried again when it goes, with a
+  // little longer between the tries, and at once when the page is looked at
+  // again or the network is back. A ~p every five seconds; two unanswered
+  // and the connection is taken for dead. (Two, since a page that has been
+  // asleep can be shown its timer before the answers that were waiting.)
+  class RelayEnd {
+    constructor(opts) {
+      const o = opts || {};
+      this.url = String(o.url || relayAddress()).replace(/\/+$/, '');
+      this.socket = o.socket || ((address) => new WebSocket(address));
+      this.onState = o.onState || null;
+      this.pingMs = o.pingMs || RELAY_PING_MS;
+      this.state = 'off';
+      this.ws = null;
+      this.done = false;
+      this.tries = 0;
+      this.unanswered = 0;
+      this.timer = null;
+      this.retry = null;
+      this.wake = () => { if (typeof document === 'undefined' || document.visibilityState === 'visible') this.nudge(); };
+      if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.wake);
+      if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('online', this.wake);
+    }
+
+    set(state) {
+      if (state === this.state) return;
+      this.state = state;
+      if (this.onState) this.onState(state);
+    }
+
+    connect() {
+      if (this.done) return;
+      clearTimeout(this.retry);
+      let ws;
+      try { ws = this.socket(this.address()); } catch (e) { this.again(); return; }
+      this.ws = ws;
+      ws.onopen = () => { if (ws === this.ws) this.beat(); };
+      ws.onerror = () => {};   // a close follows
+      ws.onclose = (e) => {
+        if (ws !== this.ws) return;
+        this.ws = null;
+        clearInterval(this.timer);
+        this.dropped((e && e.code) || 0);
+      };
+      ws.onmessage = (e) => {
+        if (ws !== this.ws || typeof e.data !== 'string') return;
+        this.unanswered = 0;
+        const s = e.data;
+        if (s === '~q') return;
+        if (s[0] !== '~') { this.heard(s); return; }
+        let c = null;
+        try { c = JSON.parse(s.slice(1)); } catch (err) { return; }
+        if (!c || typeof c !== 'object') return;
+        // the relay's last word on a connection it is about to close says
+        // why; the closing itself can come late, or without its code
+        if (c.t === 'bye') this.cut(Number(c.code) || 0);
+        else this.told(c);
+      };
+    }
+
+    beat() {
+      clearInterval(this.timer);
+      this.unanswered = 0;
+      this.timer = setInterval(() => {
+        if (this.unanswered >= 2) { this.cut(); return; }
+        this.unanswered++;
+        this.raw('~p');
+        this.pulse();
+      }, this.pingMs);
+      if (this.timer.unref) this.timer.unref();
+    }
+
+    // With each ~p: what a game or a phone does besides.
+    pulse() {}
+
+    raw(text) {
+      const ws = this.ws;
+      if (!ws || ws.readyState !== 1) return false;
+      try { ws.send(text); return true; } catch (e) { return false; }
+    }
+
+    // The connection is let go, taken for dead or ended by the relay (with
+    // the code it gave), and what follows is as for one that closed.
+    cut(code) {
+      const ws = this.ws;
+      if (!ws) return;
+      this.ws = null;
+      clearInterval(this.timer);
+      ws.onclose = null;
+      ws.onmessage = null;
+      try { ws.close(); } catch (e) { /* gone */ }
+      this.dropped(code || 0);
+    }
+
+    again() {
+      if (this.done) return;
+      clearTimeout(this.retry);
+      const wait = Math.min(5000, 400 * 2 ** Math.min(this.tries, 4));
+      this.tries++;
+      this.retry = setTimeout(() => this.connect(), wait);
+      if (this.retry.unref) this.retry.unref();
+    }
+
+    // No waiting for the next try, or for the next ~p to go unanswered.
+    nudge() {
+      if (this.done || this.state === 'off') return;
+      if (!this.ws) {
+        this.tries = 0;
+        this.connect();
+        return;
+      }
+      if (this.ws.readyState !== 1) return;
+      const ws = this.ws;
+      this.unanswered = 1;
+      this.raw('~p');
+      const t = setTimeout(() => { if (ws === this.ws && this.unanswered) this.cut(); }, 2500);
+      if (t.unref) t.unref();
+    }
+
+    close() {
+      this.done = true;
+      clearTimeout(this.retry);
+      clearInterval(this.timer);
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.wake);
+      if (typeof window !== 'undefined' && window.removeEventListener) window.removeEventListener('online', this.wake);
+      const ws = this.ws;
+      this.ws = null;
+      if (ws) {
+        ws.onclose = null;
+        ws.onmessage = null;
+        try { ws.close(1000); } catch (e) { /* gone */ }
+      }
+    }
+  }
+
+  // The game's end: a room under a code of its own choosing, and a link for
+  // each phone in it, handed to onLink as a phone comes in or comes back
+  // (its link before that is closed). States: 'connecting', 'open' (onRoom
+  // is told the code), 'lost' (the links are closed and the relay is tried
+  // again; the room is kept there for ten minutes). A phone says that it is
+  // there every five seconds; one unheard for fourteen has its link closed
+  // ('silent') and its connection dropped at the relay, so that a phone that
+  // is there after all comes in again.
+  class RelayHost extends RelayEnd {
+    constructor(opts) {
+      const o = opts || {};
+      super(o);
+      this.onLink = o.onLink || null;
+      this.onRoom = o.onRoom || null;
+      this.quietMs = o.quietMs || RELAY_QUIET_MS;
+      this.key = b64encode(randomBytes(18));
+      this.code = '';
+      this.links = new Map();
+      this.taken = 0;
+    }
+
+    open() {
+      if (!this.url || this.done) return false;
+      if (!this.code) this.code = roomCode();
+      this.set('connecting');
+      this.connect();
+      return true;
+    }
+
+    address() {
+      return `${this.url}/room/${this.code}?role=host&key=${this.key}`;
+    }
+
+    told(c) {
+      if (c.t === 'room') {
+        this.tries = 0;
+        this.taken = 0;
+        this.set('open');
+        if (this.onRoom) this.onRoom(this.code);
+        for (const g of Array.isArray(c.guests) ? c.guests : []) this.join(String(g));
+      } else if (c.t === 'join') this.join(String(c.g));
+      else if (c.t === 'left') {
+        const l = this.links.get(String(c.g));
+        if (l) {
+          this.links.delete(l.id);
+          l.end('left');
+        }
+      }
+    }
+
+    join(g) {
+      const old = this.links.get(g);
+      if (old) {
+        this.links.delete(g);
+        old.end('replaced');
+      }
+      const link = new RelayLink(g, (text) => this.raw(g + '\n' + text), () => {
+        if (this.links.get(g) !== link) return;
+        this.links.delete(g);
+        this.raw('~' + JSON.stringify({ t: 'kick', g }));
+      });
+      this.links.set(g, link);
+      if (this.onLink) this.onLink(link);
+    }
+
+    heard(s) {
+      const cut = s.indexOf('\n');
+      if (cut < 1) return;
+      const l = this.links.get(s.slice(0, cut));
+      if (l) l.take(s.slice(cut + 1));
+    }
+
+    pulse() {
+      const now = Date.now();
+      for (const l of [...this.links.values()]) {
+        if (now - l.heardAt <= this.quietMs) continue;
+        this.links.delete(l.id);
+        this.raw('~' + JSON.stringify({ t: 'drop', g: l.id }));
+        l.end('silent');
+      }
+    }
+
+    dropped(code) {
+      for (const l of [...this.links.values()]) {
+        this.links.delete(l.id);
+        l.end('relay lost');
+      }
+      if (code === 4409 && this.taken++ < 8) {
+        // another game has this code: another code
+        this.code = roomCode();
+        this.connect();
+        return;
+      }
+      this.set('lost');
+      this.again();
+    }
+
+    // The room is closed at the relay, and its phones' connections with it.
+    close() {
+      this.raw('~{"t":"end"}');
+      for (const l of [...this.links.values()]) {
+        this.links.delete(l.id);
+        l.end('closed');
+      }
+      super.close();
+      this.set('off');
+    }
+  }
+
+  // A phone's end: a link to the game, handed to onLink each time there is
+  // one (when the phone comes in, when it has found its way back, when the
+  // game has). States: 'connecting', 'open', 'waiting' (in the room, the
+  // game not there), 'lost' (trying again) and 'gone' (onGone is told why:
+  // 'no room', 'removed', 'full', or 'no contact' after three minutes of
+  // trying).
+  class RelayGuest extends RelayEnd {
+    constructor(code, opts) {
+      const o = opts || {};
+      super(o);
+      this.code = code;
+      this.id = b64encode(randomBytes(9));
+      this.onLink = o.onLink || null;
+      this.onGone = o.onGone || null;
+      this.giveUpMs = o.giveUpMs || RELAY_GIVE_UP_MS;
+      this.link = null;
+      this.lostAt = 0;
+      this.was = false;      // whether it has ever been in the room
+    }
+
+    open() {
+      if (!this.url || this.done) return false;
+      this.lostAt = Date.now();
+      this.set('connecting');
+      this.connect();
+      return true;
+    }
+
+    address() {
+      return `${this.url}/room/${this.code}?role=guest&id=${this.id}`;
+    }
+
+    told(c) {
+      if (c.t === 'in') {
+        this.tries = 0;
+        this.lostAt = 0;
+        this.was = true;
+        if (c.host) this.up();
+        else this.set('waiting');
+      } else if (c.t === 'host') {
+        if (c.on) this.up();
+        else {
+          this.down('game away');
+          this.set('waiting');
+        }
+      }
+    }
+
+    up() {
+      this.down('again');
+      const link = new RelayLink(0, (text) => this.raw(text), () => {
+        if (this.link !== link) return;
+        this.link = null;
+        this.close();
+      });
+      this.link = link;
+      this.set('open');
+      if (this.onLink) this.onLink(link);
+    }
+
+    down(why) {
+      const l = this.link;
+      if (!l) return;
+      this.link = null;
+      l.end(why);
+    }
+
+    heard(s) {
+      if (this.link) this.link.take(s);
+    }
+
+    // "I am here", to the game.
+    pulse() {
+      if (this.link) this.raw('0');
+    }
+
+    // (a phone that was asleep has not been trying all that time)
+    nudge() {
+      if (this.lostAt) this.lostAt = Date.now();
+      super.nudge();
+    }
+
+    dropped(code) {
+      this.down('relay lost');
+      const final = { 4403: 'removed', 4404: 'no room', 4429: 'full' }[code];
+      if (final) { this.gone(final); return; }
+      if (!this.lostAt) this.lostAt = Date.now();
+      if (Date.now() - this.lostAt > this.giveUpMs) { this.gone('no contact'); return; }
+      this.set('lost');
+      this.again();
+    }
+
+    gone(why) {
+      super.close();
+      this.set('gone');
+      if (this.onGone) this.onGone(why);
+    }
+
+    close() {
+      this.down('left');
+      super.close();
+    }
+  }
+
+  return {
+    parse, pack, unpack, sdp, carried, b64encode, b64decode, ipv6Bytes, ipv6Text, Host, Guest, Link, pair, PING_MS, DEAD_MS,
+    relayAddress, roomCode, roomTyped, RelayLink, RelayHost, RelayGuest, ROOM_LETTERS,
+  };
 })();
 
 if (typeof module !== 'undefined') module.exports = CY_NET;

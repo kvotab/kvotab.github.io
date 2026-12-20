@@ -6,7 +6,11 @@ belongs in their line of films, by the year it came out. The first to a full
 line wins. With music videos chosen in Settings the lines are of songs, placed
 by the year the song came out. The players use their phones as remote
 controls, or the mouse and keyboard at the big screen. The phones join by QR
-code and talk to the big screen directly over the Wi-Fi, with no server.
+code. They talk to the big screen directly over the Wi-Fi, with no server,
+or, where the site has its relay set up
+([../cyklar/relay/](../cyklar/relay/README.md)), through it: by a room code
+of four letters, from any network, a phone that loses contact finding its
+way back by itself.
 
 **Page:** [`premiar.html`](../premiar.html)
 
@@ -140,8 +144,8 @@ players are) is passed over at no cost to anyone, as a trailer is.
 
 `premiar.html` stays at the top of the repository. It loads its own files from
 this folder, the connection and QR code scripts from `../cyklar/js/` (the
-drawing game they were written for), and the site's shared files from
-`resources/` and `vendors/`. To run it from a copy of the repository, serve
+drawing game they were written for, whose folder also has the relay), and
+the site's shared files from `resources/` and `vendors/`. To run it from a copy of the repository, serve
 the repository's top folder:
 
 ```sh

@@ -10,6 +10,10 @@
 //   SHOT                                                  -> the snapshot, then SHOT
 // (an error in the page comes back as VALUE <id> !<the error>).
 //
+// Before the page's own scripts run it is told which relay the site has
+// (window.__kvotRelay): none, so that no test talks to a real one, unless
+// the environment's KVOT_RELAY names one (the tests' own).
+//
 //   swiftc -O webkit-phone.swift -o <somewhere>/webkit-phone
 //   webkit-phone URL SCRIPT.js|- OUT.png [WIDTHxHEIGHT]
 import Cocoa
@@ -52,6 +56,9 @@ final class Phone: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     }
     if prefs.responds(to: NSSelectorFromString("_setPeerConnectionEnabled:")) { prefs.setValue(true, forKey: "peerConnectionEnabled") }
     config.userContentController.add(self, contentWorld: .page, name: "log")
+    let relay = ProcessInfo.processInfo.environment["KVOT_RELAY"] ?? ""
+    let quoted = String(data: try! JSONSerialization.data(withJSONObject: [relay]), encoding: .utf8)!
+    config.userContentController.addUserScript(WKUserScript(source: "window.__kvotRelay = \(quoted)[0];", injectionTime: .atDocumentStart, forMainFrameOnly: true))
     web = WKWebView(frame: NSRect(x: 0, y: 0, width: width, height: height), configuration: config)
     web.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1"
     web.navigationDelegate = self

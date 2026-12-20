@@ -146,6 +146,30 @@ Start Chrome with `--mute-audio`: the clip has a tone. Its sections:
   window sizes; a box laid over the player unseen, to see that it would be
   found. And the look following the choice in Settings at once, on a phone
   too.
+- `room`: a room at a relay, which the section starts itself. The big screen
+  opens a room and shows its code to scan, its four letters and where to
+  type them, with no second step and no camera, at four sizes, the widest
+  code there is within its box; and a field for the code of a game to join,
+  which is first on the page in a phone's narrow window. A phone is in by
+  the code scanned, in one step, and another by the letters typed (a code
+  that is none, and one no game has, each told in words; and *This is the
+  big screen* for a device that is to be one after all). A phone's
+  connection cut while it chooses a name, in the waiting room and on its
+  turn comes back by itself, with what it typed and the place it pointed at,
+  and the big screen never shows it gone: its place is held for eight
+  seconds. The game's own connection cut and found again. A page closed:
+  held, then out of contact, its turn played at the screen, and back as the
+  same player with its films by the code, shown with its letters and no
+  camera; a stranger turned away. *Let a player in* on a phone shows the
+  room's code. The Wi-Fi chosen as the way in, with a phone in that way
+  beside those that came by the code. A player taken out, who does not come
+  back by itself. Help's words for a site with a relay. The relay out of
+  reach: the phones say that they are looking for the game, over all they
+  show; the big screen lets phones in over the Wi-Fi after five seconds and
+  says so; and with the relay back, the room again. The big screen's page
+  closed: the phones are told that the game is over. Then Swedish, a game
+  of music videos, a browser with no WebRTC (the room is its only way in),
+  and a site with no relay, where nothing of a room is shown.
 
 On a Mac, `test-webkit.py` puts the page in Safari's engine (a WKWebView:
 the program of the drawing game's tests, `cyklar/tests/webkit-phone.swift`,
@@ -166,6 +190,13 @@ built with `swiftc`), with the same server and Chrome:
   the stand-in for YouTube's player: the player in its shape with nothing of
   the page's sharing any room with it (measured as in `look`), out of sight
   when the video is stopped at the time set, and the answer under it.
+- `room`: a room at the tests' own relay, the big screen in Chrome. A phone
+  in Safari's engine is in by the room's address, in one step, and another
+  by the letters typed on the page opened plainly; *Let a player in* shows
+  the room's code, whole on the screen; the game starts from the phone; its
+  connection cut is found again without the big screen showing it out of
+  contact; and with the relay out of reach the phone says that it is looking
+  for the game, over what it shows.
 
 It makes no sound: the clip's volume is set to nothing before anything plays.
 
@@ -174,6 +205,14 @@ not exist. Check the ports first (`lsof -nP -iTCP:8873 -sTCP:LISTEN`, and
 9373): other sessions use ports too. `PM_HTTP_PORT` and `PM_CDP_PORT` choose
 others, `PM_SHOTS=<folder>` saves screenshots, and sections can be named:
 `test-ui.py lobby local`.
+
+Every page is told before its scripts run which relay the site has
+(`window.__kvotRelay`; the page in Safari's engine by `KVOT_RELAY` in its
+program's environment), and that is none in every section but `room`: no
+test talks to a relay that is in use. The `room` sections start the tests'
+own relay, `cyklar/tests/relay-local.mjs`, on port 8973 (`PM_RELAY_PORT` for
+another); it needs Node. The relay itself is tested with the drawing game
+(`cyklar/tests/test-relay.mjs`).
 
 The clip:
 
@@ -212,8 +251,9 @@ The clip:
   year is the earliest Wikidata has, which for a song made known by a later
   recording is not the year of the video.
 - **Real phones on a real Wi-Fi**, a real webcam reading a phone's screen,
-  Safari on an iPhone and Chrome on Android: as for the drawing game, whose
-  connection this page uses ([its notes](../../cyklar/tests/README.md)).
+  Safari on an iPhone and Chrome on Android, **and the relay at Cloudflare
+  with real phones through it**: as for the drawing game, whose connection
+  this page uses ([its notes](../../cyklar/tests/README.md)).
 - **A browser that refuses to play sound** before the page has been pressed
   (Safari, when a phone starts the game and no one has touched the big
   screen). The page then shows a Play button, tried here with a refusal made

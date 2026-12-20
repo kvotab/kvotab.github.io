@@ -6,6 +6,7 @@
      premiar.html           the big screen: it runs the game, plays the
                             trailers and shows the line of the player on turn
      premiar.html#j=...     a phone joining: a player's remote control
+     premiar.html#r=XXXX    the same, by a room's code
      premiar.html#a=...     a phone's half of the handshake opened as a link
                             in the game's browser, handed to the game's tab
 
@@ -15,6 +16,13 @@
    the Wi-Fi (cyklar-net.js: WebRTC data channels opened by a handshake each
    side shows as a QR code, cyklar-qr.js; no server). The big screen tells
    each phone what to show (a view), a phone tells what its player does.
+   Where the site has a relay (cyklar-net.js, "Through a relay") the game
+   opens a room there under four letters, and a phone comes in by them in
+   one step, scanned or typed; what they say then goes through the relay,
+   and a phone or a game that loses its connection finds its way back by
+   itself, the game holding the phone's place meanwhile. The two scans over
+   the Wi-Fi are then the other way in, chosen under the code, and what
+   the game falls back on when the relay cannot be reached.
    A trailer is a file at the Internet Archive or Wikimedia Commons, played
    from there by a video element; nothing of it is kept here.
    ========================================================================== */
@@ -32,6 +40,8 @@ const PM = (() => {
   const ROTATE_MS = 60000;       // the big screen's code is renewed this often
   const DOOR_FRESH_MS = 90000;   // a phone that lets others in shows the same code this long
   const DOOR_ASK_MS = 20000;
+  const HOLD_MS = 8000;          // a phone that came by the room's code and lost its connection: its place is held this long
+  const ROOM_WAIT_MS = 5000;     // the relay has this long to open the room before the phones are let in over the Wi-Fi
   const RECENT_MAX = 700;        // films remembered as shown, so that the next games show others
   const GAME_FILMS = 400;        // films drawn for a game
   const HOLD_BACK = 8;           // seconds at a trailer's end kept until the answer: the date is often there
@@ -64,6 +74,27 @@ const PM = (() => {
       pasteLabel: 'A phone’s link', pastePh: 'Paste a phone’s link here', pasteGo: 'Let in',
       wifiNote: 'The phones must be on the same Wi-Fi as this screen. They are the players’ remote controls; the trailers play here.',
       qrNote: 'The code is renewed every minute; one just scanned still works.',
+      wifiNoteRoom: 'The phones need the internet; they need not be on the same Wi-Fi. They are the players’ remote controls; the trailers play here.',
+      roomOr: 'Or go to {addr} on the phone and type the code',
+      roomOpening: 'Opening a room…',
+      roomLost: 'No contact with the game’s server. Trying again…',
+      wayDirect: 'No internet? Join over the Wi-Fi instead',
+      wayRoom: 'Join by a room code instead',
+      wayFell: 'The game’s server cannot be reached, so the phones join over the Wi-Fi.',
+      wayRetry: 'Try the server again',
+      rejoinRoom: 'A phone that still has the game open comes back by itself. One that does not: scan the code, or go to {addr} and type {code}. You keep your place and your films.',
+      roomConn: 'Connecting to the game…',
+      awayLost: 'No contact with the game. Trying again…',
+      awayHost: 'The game is away. Waiting for it to come back…',
+      lostTextRoom: 'This phone could not reach the game. Check that the phone has an internet connection, then try again: you keep your place and your films.',
+      goneEnded: 'The game is over, or its page was closed.',
+      tryAgain: 'Try again',
+      codeLabel: 'Here to join a game? Type its code:',
+      codeTitle: 'Join a game', codeLabel2: 'Type the code on the big screen', codeField: 'The game’s code', codeGo: 'Join',
+      codeBad: 'A code is four letters.',
+      codeNone: 'No game has the code {code}. Check it on the big screen.',
+      codeBig: 'This is the big screen',
+      doorRoom: 'Or they go to {addr} on their phone and type the code',
       camWhy: 'The camera is used only to read the phones’ codes. Nothing is recorded or sent.',
       camStarting: 'Starting the camera…',
       camReady: 'Hold a phone’s code up to the camera.',
@@ -207,7 +238,9 @@ const PM = (() => {
           'When someone else has placed a film, you can spend a ticket to doubt it: point at the place where you think it belongs in their line. If they were wrong and you right, the film is yours and goes into your own line. A place can be pointed at by one doubter only, the first; a ticket spent on a doubt is gone either way. The game can also be played with no tickets (Settings).',
         ]],
         ['Phones and the big screen', [
-          'A player needs a phone, or a seat at the big screen. With a phone: scan the code on the big screen, then hold the code the phone shows up to the big screen’s camera. The phone is then a remote control: it shows your line and its buttons. The phones and the big screen must be on the same Wi-Fi; they talk to each other directly, with no server between them.',
+          // (the second text is the one for a site with a relay, where the phones come in by a room's code)
+          ['A player needs a phone, or a seat at the big screen. With a phone: scan the code on the big screen, then hold the code the phone shows up to the big screen’s camera. The phone is then a remote control: it shows your line and its buttons. The phones and the big screen must be on the same Wi-Fi; they talk to each other directly, with no server between them.',
+            'A player needs a phone, or a seat at the big screen. With a phone: scan the code on the big screen, or go to {addr} on the phone and type the four letters shown beside the code. The phone is then a remote control: it shows your line and its buttons. The phones and the big screen talk through a small server on the internet, which passes their messages on and keeps none of them, so each needs the internet; they need not be on the same network. A phone that is locked or leaves the page finds its way back by itself when the page is shown again. Without the internet, choose “No internet? Join over the Wi-Fi instead” under the code: the phone then scans the big screen’s code and holds the code it shows up to the big screen’s camera, and all must be on the same Wi-Fi.'],
           'At the big screen: write a name in the waiting room. On your turn, click a place in the line (or use the arrow keys), then “Place it” (Enter). To doubt, press the button with your name, then the place. Space pauses the trailer. Whoever is on turn can always be placed for at the big screen, should a phone lose contact.',
         ]],
         ['The trailers', [
@@ -237,6 +270,27 @@ const PM = (() => {
       pasteLabel: 'En mobils länk', pastePh: 'Klistra in en mobils länk här', pasteGo: 'Släpp in',
       wifiNote: 'Mobilerna måste vara på samma wifi som den här skärmen. De är spelarnas fjärrkontroller; trailrarna visas här.',
       qrNote: 'Koden byts varje minut; en nyss skannad fungerar ändå.',
+      wifiNoteRoom: 'Mobilerna behöver internet; de behöver inte vara på samma wifi. De är spelarnas fjärrkontroller; trailrarna visas här.',
+      roomOr: 'Eller gå till {addr} på mobilen och skriv koden',
+      roomOpening: 'Öppnar ett rum…',
+      roomLost: 'Ingen kontakt med spelets server. Försöker igen…',
+      wayDirect: 'Inget internet? Gå med över wifi i stället',
+      wayRoom: 'Gå med med en rumskod i stället',
+      wayFell: 'Spelets server går inte att nå, så mobilerna går med över wifi.',
+      wayRetry: 'Försök med servern igen',
+      rejoinRoom: 'En mobil som har spelet öppet kommer tillbaka av sig själv. Annars: skanna koden, eller gå till {addr} och skriv {code}. Du behåller din plats och dina filmer.',
+      roomConn: 'Ansluter till spelet…',
+      awayLost: 'Ingen kontakt med spelet. Försöker igen…',
+      awayHost: 'Spelet är borta. Väntar på att det kommer tillbaka…',
+      lostTextRoom: 'Mobilen nådde inte spelet. Kontrollera att mobilen har internet och försök igen: du behåller din plats och dina filmer.',
+      goneEnded: 'Spelet är slut, eller så har dess sida stängts.',
+      tryAgain: 'Försök igen',
+      codeLabel: 'Ska du gå med i ett spel? Skriv dess kod:',
+      codeTitle: 'Gå med i ett spel', codeLabel2: 'Skriv koden på den stora skärmen', codeField: 'Spelets kod', codeGo: 'Gå med',
+      codeBad: 'En kod är fyra bokstäver.',
+      codeNone: 'Inget spel har koden {code}. Kontrollera den på den stora skärmen.',
+      codeBig: 'Det här är den stora skärmen',
+      doorRoom: 'Eller så går de till {addr} på sin mobil och skriver koden',
       camWhy: 'Kameran används bara för att läsa mobilernas koder. Inget spelas in eller skickas.',
       camStarting: 'Startar kameran…',
       camReady: 'Håll upp en mobils kod mot kameran.',
@@ -380,7 +434,8 @@ const PM = (() => {
           'När någon annan har placerat en film kan du lägga en biljett på att tvivla: peka ut platsen där du tror att den hör hemma i deras rad. Hade de fel och du rätt är filmen din, och går in i din egen rad. En plats kan bara pekas ut av en tvivlare, den första; en biljett som lagts på ett tvivel är borta hur det än går. Spelet kan också spelas utan biljetter (Inställningar).',
         ]],
         ['Mobiler och den stora skärmen', [
-          'En spelare behöver en mobil, eller en plats vid den stora skärmen. Med mobil: skanna koden på den stora skärmen och håll sedan upp koden som mobilen visar mot den stora skärmens kamera. Mobilen är sedan en fjärrkontroll: den visar din rad och dess knappar. Mobilerna och den stora skärmen måste vara på samma wifi; de pratar direkt med varandra, utan någon server emellan.',
+          ['En spelare behöver en mobil, eller en plats vid den stora skärmen. Med mobil: skanna koden på den stora skärmen och håll sedan upp koden som mobilen visar mot den stora skärmens kamera. Mobilen är sedan en fjärrkontroll: den visar din rad och dess knappar. Mobilerna och den stora skärmen måste vara på samma wifi; de pratar direkt med varandra, utan någon server emellan.',
+            'En spelare behöver en mobil, eller en plats vid den stora skärmen. Med mobil: skanna koden på den stora skärmen, eller gå till {addr} på mobilen och skriv de fyra bokstäverna som står bredvid koden. Mobilen är sedan en fjärrkontroll: den visar din rad och dess knappar. Mobilerna och den stora skärmen pratar via en liten server på internet, som skickar deras meddelanden vidare och inte sparar något av dem, så alla behöver internet; de behöver inte vara på samma nätverk. En mobil som låses eller lämnar sidan hittar tillbaka av sig själv när sidan visas igen. Utan internet: välj ”Inget internet? Gå med över wifi i stället” under koden. Då skannar mobilen den stora skärmens kod och håller upp koden den visar mot den stora skärmens kamera, och alla måste vara på samma wifi.'],
           'Vid den stora skärmen: skriv ett namn i väntrummet. På din tur klickar du på en plats i raden (eller använder piltangenterna) och sedan på ”Placera” (Enter). För att tvivla trycker du på knappen med ditt namn och sedan på platsen. Mellanslag pausar trailern. Den som är på tur kan alltid placeras åt vid den stora skärmen, om en mobil skulle tappa kontakten.',
         ]],
         ['Trailrarna', [
@@ -402,6 +457,9 @@ const PM = (() => {
   const SONG_WORDS = {
     en: {
       wifiNote: 'The phones must be on the same Wi-Fi as this screen. They are the players’ remote controls; the music videos play here.',
+      wifiNoteRoom: 'The phones need the internet; they need not be on the same Wi-Fi. They are the players’ remote controls; the music videos play here.',
+      rejoinRoom: 'A phone that still has the game open comes back by itself. One that does not: scan the code, or go to {addr} and type {code}. You keep your place and your songs.',
+      lostTextRoom: 'This phone could not reach the game. Check that the phone has an internet connection, then try again: you keep your place and your songs.',
       credit: 'The music videos are played in YouTube’s own player; the songs and their years are Wikidata’s.',
       fewFilms: 'Too few songs with these settings: widen them.',
       statusTurn: 'Round {r} · first to {goal} songs',
@@ -443,6 +501,9 @@ const PM = (() => {
     },
     sv: {
       wifiNote: 'Mobilerna måste vara på samma wifi som den här skärmen. De är spelarnas fjärrkontroller; musikvideorna visas här.',
+      wifiNoteRoom: 'Mobilerna behöver internet; de behöver inte vara på samma wifi. De är spelarnas fjärrkontroller; musikvideorna visas här.',
+      rejoinRoom: 'En mobil som har spelet öppet kommer tillbaka av sig själv. Annars: skanna koden, eller gå till {addr} och skriv {code}. Du behåller din plats och dina låtar.',
+      lostTextRoom: 'Mobilen nådde inte spelet. Kontrollera att mobilen har internet och försök igen: du behåller din plats och dina låtar.',
       credit: 'Musikvideorna spelas i YouTubes egen spelare; låtarna och deras år är Wikidatas.',
       fewFilms: 'För få låtar med de här inställningarna: vidga dem.',
       statusTurn: 'Runda {r} · först till {goal} låtar',
@@ -707,6 +768,15 @@ const PM = (() => {
     doubtAt: 0,
     doubtTimer: null,
     rejoin: false,
+    relay: null,            // the game's end of the relay, where the site has one
+    room: '',               // the room's code there
+    way: 'direct',          // how the phones are let in now: 'room' (by the code) or 'direct' (over the Wi-Fi)
+    wantDirect: false,      // the Wi-Fi was chosen
+    roomWait: false,        // the room is given a moment to open
+    roomTimer: null,
+    held: new Map(),        // player id -> the timer of a place held
+    offerUrl: '',
+    offerNum: null,
   };
 
   function saveTv() {
@@ -725,6 +795,11 @@ const PM = (() => {
     return CANONICAL;
   }
 
+  // The same as someone types it.
+  function joinShort() {
+    return joinBase().replace(/^https?:\/\//, '');
+  }
+
   function startTv() {
     byId('pm-ph').hidden = true;
     byId('pm-tv').hidden = false;
@@ -735,17 +810,31 @@ const PM = (() => {
     wireDialogs();
     wireTv();
     wireFilm();
+    // a room at the relay, where the site has one: the phones come in by its code
+    if (N.relayAddress()) {
+      tv.relay = new N.RelayHost({
+        onLink: wireLink,
+        onRoom: (code) => { tv.room = code; applyWay(); },
+        onState: (state) => {
+          if (state === 'lost' && tv.way === 'room') waitForRoom();
+          applyWay();
+        },
+      });
+      tv.way = 'room';
+      waitForRoom();
+      tv.relay.open();
+      // the page goes: so does the room, and its phones are told
+      window.addEventListener('pagehide', (e) => { if (!e.persisted) tv.relay.close(); });
+    }
     if (typeof RTCPeerConnection !== 'undefined') {
       tv.host = new N.Host({ onOffer: showOffer, onUsed: offerUsed });
       tv.reader = new Reader(byId('pm-camvideo'), { facing: 'user', onText: readCode });
       listenForLinks();
       tv.host.fresh();
       tv.rotateTimer = setInterval(() => { if (tv.m.phase === 'lobby' || tv.rejoin) tv.host.fresh(); }, ROTATE_MS);
-      // a camera allowed before starts by itself
-      if (navigator.permissions && navigator.permissions.query) {
-        navigator.permissions.query({ name: 'camera' }).then((p) => { if (p.state === 'granted') camStart(); }).catch(() => {});
-      }
+      camIfAllowed();
     }
+    showWay();
     window.addEventListener('beforeunload', (e) => {
       if (tv.m.phase !== 'lobby' && tv.m.phase !== 'over') { e.preventDefault(); e.returnValue = ''; }
     });
@@ -755,13 +844,131 @@ const PM = (() => {
   /* ── Offers and the QR code ──────────────────────────────────────────── */
 
   function showOffer(entry) {
-    tv.joinUrl = joinBase() + '#j=' + entry.packed;
-    const qr = CY_QR.encode(tv.joinUrl, { level: 'M' });
-    const svg = CY_QR.svg(qr, { border: 3, label: t('step1') });
-    byId('pm-qr').innerHTML = svg;
-    byId('pm-qr2').innerHTML = svg;
-    byId('pm-qr').dataset.num = entry.num;
-    byId('pm-qrnote').textContent = t('qrNote');
+    tv.offerUrl = joinBase() + '#j=' + entry.packed;
+    tv.offerNum = entry.num;
+    showWay();
+  }
+
+  /* ── The way in: by the room's code, or over the Wi-Fi ───────────────── */
+
+  function roomOn() {
+    return !!(tv.relay && tv.relay.state === 'open' && tv.room);
+  }
+
+  function roomUrl() {
+    return joinBase() + '#r=' + tv.room;
+  }
+
+  // The room where there is one, or will be in a moment, unless the Wi-Fi
+  // was chosen. (A browser with no WebRTC has the room only.)
+  function wayNow() {
+    if (!tv.relay) return 'direct';
+    if (!tv.host) return 'room';
+    if (tv.wantDirect) return 'direct';
+    return roomOn() || tv.roomWait ? 'room' : 'direct';
+  }
+
+  function waitForRoom() {
+    tv.roomWait = true;
+    clearTimeout(tv.roomTimer);
+    tv.roomTimer = setTimeout(() => { tv.roomWait = false; applyWay(); }, ROOM_WAIT_MS);
+  }
+
+  // After anything that may have changed it: the room opened or was lost,
+  // its moment ran out, the other way was chosen.
+  function applyWay() {
+    const way = wayNow();
+    const changed = way !== tv.way;
+    tv.way = way;
+    if (changed) {
+      // (the panel for a phone coming back is laid out for the way in: it is opened again for the new one)
+      const panel = tv.rejoin;
+      if (panel) closeRejoin();
+      camNote('');
+      if (way === 'room') camStop();
+      else if (tv.m.phase === 'lobby') camIfAllowed();
+      if (panel) openRejoin();
+      renderCam();
+    }
+    showWay();
+    if (tv.m) sendViews();
+  }
+
+  // "Or go to <the page> on the phone and type the code", the page's
+  // address standing out.
+  function orGoTo(box, key) {
+    const parts = t(key, { addr: '\u0001' }).split('\u0001');
+    box.textContent = '';
+    box.append(parts[0], el('strong', { class: 'pm-roomaddr', text: joinShort() }), parts[1] || '');
+  }
+
+  // The join card and the panel for a phone coming back, for the way in
+  // that is open now.
+  function showWay() {
+    const room = tv.way === 'room';
+    const on = roomOn();
+    const url = room ? (on ? roomUrl() : '') : tv.offerUrl;
+    tv.joinUrl = url;
+    const box = byId('pm-qr');
+    const shown = lang + ' ' + url;
+    if (box.dataset.shown !== shown) {
+      const svg = url ? CY_QR.svg(CY_QR.encode(url, { level: 'M' }), { border: 3, label: t('step1') }) : '';
+      box.innerHTML = svg;
+      byId('pm-qr2').innerHTML = svg;
+      box.dataset.shown = shown;
+    }
+    if (room) delete box.dataset.num;
+    else if (tv.offerNum != null) box.dataset.num = tv.offerNum;
+    byId('pm-qrnote').textContent = !room ? (url ? t('qrNote') : '') : on ? '' : t(tv.relay.state === 'lost' ? 'roomLost' : 'roomOpening');
+    const code = on ? tv.room : '····';
+    byId('pm-join').dataset.way = tv.way;
+    byId('pm-step2').hidden = room;
+    byId('pm-step-code').hidden = !room;
+    orGoTo(byId('pm-roomtext'), 'roomOr');
+    byId('pm-roomcode').textContent = code;
+    const wifi = byId('pm-wifi');
+    wifi.setAttribute('data-t', room ? 'wifiNoteRoom' : 'wifiNote');
+    wifi.textContent = t(room ? 'wifiNoteRoom' : 'wifiNote');
+    // the other way
+    const both = !!(tv.relay && tv.host);
+    byId('pm-wayline').hidden = !both;
+    if (both) {
+      const fell = !room && !tv.wantDirect;
+      byId('pm-waytext').textContent = fell ? t('wayFell') : '';
+      byId('pm-waybtn').textContent = t(room ? 'wayDirect' : fell ? 'wayRetry' : 'wayRoom');
+    }
+    // a phone coming back during the game
+    byId('pm-rejoin').dataset.way = tv.way;
+    byId('pm-rejoin-text').textContent = room ? t('rejoinRoom', { addr: joinShort(), code }) : t('rejoinText');
+    byId('pm-cam-slot2').hidden = room;
+    byId('pm-rejoin-code').hidden = !room;
+    byId('pm-rejoin-code').textContent = code;
+    // a game joined from this page, by its letters typed
+    byId('pm-codeform').hidden = !tv.relay;
+  }
+
+  function otherWay() {
+    if (!tv.relay || !tv.host) return;
+    if (tv.way === 'room') tv.wantDirect = true;
+    else {
+      tv.wantDirect = false;
+      waitForRoom();
+      tv.relay.nudge();
+    }
+    applyWay();
+  }
+
+  // A game joined by its letters typed: the page is opened anew at the
+  // address that a scanned code gives.
+  function joinTyped(field, note) {
+    const code = N.roomTyped(field.value);
+    if (!code) {
+      note.textContent = t('codeBad');
+      field.focus();
+      return;
+    }
+    try { history.replaceState(null, '', '#r=' + code); } catch (e) { location.hash = '#r=' + code; }
+    location.reload();
   }
 
   /* ── Reading codes with a camera ─────────────────────────────────────── */
@@ -876,8 +1083,9 @@ const PM = (() => {
 
   /* ── The big screen's camera ─────────────────────────────────────────── */
 
+  // (by a room's code no camera is needed: it stays off)
   async function camStart() {
-    if (!tv.reader || tv.camState === 'on' || tv.camState === 'starting') return;
+    if (!tv.reader || tv.way === 'room' || tv.camState === 'on' || tv.camState === 'starting') return;
     tv.camState = 'starting';
     camNote(t('camStarting'));
     renderCam();
@@ -902,6 +1110,19 @@ const PM = (() => {
     const n = byId('pm-camnote');
     n.textContent = text;
     n.dataset.kind = kind || '';
+  }
+
+  function camStop() {
+    if (!tv.reader) return;
+    tv.reader.stop();
+    if (tv.camState === 'on' || tv.camState === 'starting') tv.camState = 'off';
+  }
+
+  // A camera allowed before starts by itself.
+  function camIfAllowed() {
+    if (navigator.permissions && navigator.permissions.query) {
+      navigator.permissions.query({ name: 'camera' }).then((p) => { if (p.state === 'granted') camStart(); }).catch(() => {});
+    }
   }
 
   function renderCam() {
@@ -989,6 +1210,7 @@ const PM = (() => {
   // away and shows it again shows the one someone may just have scanned;
   // two at most are kept for a phone.
   async function doorOpen(link) {
+    if (!tv.host) return;
     link.door = true;
     link.spares = (link.spares || []).filter((e) => !e.used && tv.host.offers.get(e.num) === e);
     let e = link.spares[link.spares.length - 1];
@@ -1020,19 +1242,40 @@ const PM = (() => {
 
   /* ── Phones: messages in ─────────────────────────────────────────────── */
 
+  // A link through the relay that went by itself (its phone's connection,
+  // or the game's own): the phone finds its way back, and says who it is
+  // again on a new link. Its place is held meanwhile, so that a second
+  // without contact does not show its player as out of contact. A phone
+  // that the game has not heard from for a while ('silent') has had its
+  // time already.
+  const HELD = new Set(['left', 'replaced', 'relay lost']);
+
   function wireLink(link) {
     link.pid = null;
     link.onmessage = (msg) => fromPhone(link, msg);
-    link.onclose = () => {
+    link.onclose = (why) => {
       link.door = false;
       for (const e of link.spares || []) tv.host.drop(e);
       link.spares = [];
-      if (link.pid && tv.links.get(link.pid) === link) {
-        tv.links.delete(link.pid);
-        G.leave(tv.m, link.pid);
-        afterChange();
-      }
+      const pid = link.pid;
+      if (!pid || tv.links.get(pid) !== link) return;
+      tv.links.delete(pid);
+      if (link.relay && HELD.has(why)) {
+        clearTimeout(tv.held.get(pid));
+        tv.held.set(pid, setTimeout(() => { tv.held.delete(pid); playerGone(pid); }, HOLD_MS));
+      } else playerGone(pid);
     };
+  }
+
+  function playerGone(pid) {
+    if (tv.links.has(pid)) return;
+    G.leave(tv.m, pid);
+    afterChange();
+  }
+
+  function unhold(pid) {
+    clearTimeout(tv.held.get(pid));
+    tv.held.delete(pid);
   }
 
   // The first phone in: it may start the game, as the big screen may.
@@ -1049,6 +1292,7 @@ const PM = (() => {
       if (!pid) return;
       const was = G.player(m, pid);
       if (was && was.kind === 'local') return;
+      unhold(pid);   // back before its place was let go: it never left
       const r = G.join(m, { id: pid, name: msg.name, kind: 'phone' });
       if (!r.ok) { link.send({ t: 'no', why: r.why }); return; }
       const old = tv.links.get(pid);
@@ -1095,6 +1339,7 @@ const PM = (() => {
       link.send({
         t: 'v', v: G.view(m, pid), lang, vip: isVip(pid),
         left: m.phase === 'doubt' ? Math.max(0, tv.doubtLeft) : 0, total: tv.doubtTotal, held: !!tv.armed,
+        room: tv.way === 'room' && roomOn() ? tv.room : '',   // the code a phone can let others in by
       });
     }
   }
@@ -1643,7 +1888,7 @@ const PM = (() => {
     byId('pm-lobby').hidden = !lobby;
     byId('pm-game').hidden = lobby || over;
     byId('pm-over').hidden = !over;
-    byId('pm-letin').hidden = lobby || over || !tv.host || !m.players.some((p) => p.kind === 'phone');
+    byId('pm-letin').hidden = lobby || over || !(tv.host || tv.relay) || !m.players.some((p) => p.kind === 'phone');
     byId('pm-endbtn').hidden = lobby || over;
     byId('pm-rejoin').hidden = !tv.rejoin;
     let status = '';
@@ -1701,7 +1946,7 @@ const PM = (() => {
     byId('pm-start').disabled = !ready;
     const note = tv.note || (!m.players.length ? t('needPlayer') : !ready ? t('waitNames') : '');
     byId('pm-note').textContent = note;
-    byId('pm-join').hidden = !tv.host;
+    byId('pm-join').hidden = !(tv.host || tv.relay);
     renderCam();
   }
 
@@ -1713,6 +1958,7 @@ const PM = (() => {
       link.send({ t: 'bye', why: 'removed' });
       setTimeout(() => link.close('removed'), 300);
     }
+    unhold(id);
     G.remove(tv.m, id);
     afterChange();
   }
@@ -1866,12 +2112,16 @@ const PM = (() => {
   /* ── The phone back in ───────────────────────────────────────────────── */
 
   function openRejoin() {
-    if (!tv.host) return;
+    if (!tv.host && !tv.relay) return;
     tv.rejoin = true;
-    byId('pm-cam-slot2').append(byId('pm-cam'));
     byId('pm-rejoin').hidden = false;
-    tv.host.fresh();
-    renderCam();
+    showWay();
+    // (by the room's code: the code and its letters, with no camera)
+    if (tv.way !== 'room') {
+      byId('pm-cam-slot2').append(byId('pm-cam'));
+      tv.host.fresh();
+      renderCam();
+    }
     coverChanged();
   }
 
@@ -1893,6 +2143,11 @@ const PM = (() => {
     byId('pm-helpbtn').addEventListener('click', () => openHelp());
     byId('pm-letin').addEventListener('click', () => (tv.rejoin ? closeRejoin() : openRejoin()));
     byId('pm-rejoin-close').addEventListener('click', () => closeRejoin());
+    byId('pm-waybtn').addEventListener('click', () => otherWay());
+    byId('pm-codeform').addEventListener('submit', (e) => {
+      e.preventDefault();
+      joinTyped(byId('pm-code'), byId('pm-codenote'));
+    });
     byId('pm-endbtn').addEventListener('click', () => { if (test.noAsk || window.confirm(t('endAsk'))) tvEnd(); });
     byId('pm-again').addEventListener('click', () => tvStart());
     byId('pm-tolobby').addEventListener('click', () => tvToLobby());
@@ -2100,16 +2355,21 @@ const PM = (() => {
       G.setSettings(tv.m, pickedSettings());
       tv.note = '';
     }
-    if (tv.joinUrl && tv.host && tv.host.current) showOffer(tv.host.current);
+    showWay();
     saveTv();
   }
 
   function openHelp() {
     const body = byId('pm-help-body');
     body.textContent = '';
+    // (a paragraph in two texts: the second is for a site with a relay)
+    const room = !!N.relayAddress();
     for (const [head, paras] of t('helpBody')) {
       body.append(el('h3', { text: head }));
-      for (const p of paras) body.append(el('p', { text: p }));
+      for (const p of paras) {
+        const text = Array.isArray(p) ? p[room ? 1 : 0] : p;
+        body.append(el('p', { text: text.replace(/\{addr\}/g, joinShort()) }));
+      }
     }
     byId('pm-help').showModal();
     coverChanged();
@@ -2138,9 +2398,13 @@ const PM = (() => {
     held: false,
     clock: null,
     wake: null,
+    relay: null,       // the phone's end of the relay, when it came by a room's code
+    code: '',          // that code
+    room: '',          // the code the game lets others in by now ('' over the Wi-Fi)
+    fresh: false,      // on a new link: the game's next view is taken whatever its number
   };
 
-  const door = { open: false, url: '', cam: 'off', note: '', kind: '', reader: null, timer: null, last: '', lastAt: 0 };
+  const door = { open: false, url: '', room: '', cam: 'off', note: '', kind: '', reader: null, timer: null, last: '', lastAt: 0 };
 
   function phoneMe() {
     const s = loadStore(STORE);
@@ -2164,6 +2428,7 @@ const PM = (() => {
     document.querySelectorAll('.pm-ph-screen').forEach((s) => { s.hidden = s.dataset.screen !== name; });
     byId('pm-ph-top').hidden = !['wait', 'play', 'over'].includes(name);
     root.dataset.screen = name;
+    if (ph.relay) renderAway();
   }
 
   function startPhone() {
@@ -2172,6 +2437,7 @@ const PM = (() => {
     ph.me = phoneMe();
     wireDialogs();
     wirePhone();
+    if (/^#r=/.test(location.hash)) { startRoomPhone(location.hash.slice(3)); return; }
     const packed = location.hash.replace(/^#j=/, '');
     try {
       ph.guest = new N.Guest(packed);
@@ -2206,10 +2472,75 @@ const PM = (() => {
     }).catch(() => show('bad'));
   }
 
+  // By a room's code (#r=XXXX, scanned or typed): through the relay, in
+  // one step. The phone's end there keeps the connection up, and hands
+  // over a link each time there is one: when the phone comes in, and when
+  // it, or the game, has found its way back.
+  function startRoomPhone(text) {
+    byId('pm-ph-qr').hidden = true;
+    byId('pm-ph-linkrow').hidden = true;
+    if (!N.relayAddress()) { show('bad'); return; }
+    const code = N.roomTyped(text);
+    if (!code) { toCode(t('codeBad'), text); return; }
+    ph.code = code;
+    const lead = byId('pm-ph-connlead');
+    lead.setAttribute('data-t', 'roomConn');
+    lead.textContent = t('roomConn');
+    show('connect');
+    connNote('');
+    ph.relay = new N.RelayGuest(code, { onLink: linked, onState: () => renderAway(), onGone: relayGone });
+    ph.relay.open();
+  }
+
+  // The code is typed again: no game has it, or it is no code.
+  function toCode(note, typed) {
+    byId('pm-ph-code').value = String(typed || '').replace(/[^A-Za-z]/g, '').slice(0, 8).toUpperCase();
+    byId('pm-ph-codenote').textContent = note || '';
+    show('code');
+  }
+
+  // The relay's last word: no game has the code (or has it any more), the
+  // game closed this phone's connection, or the relay was out of reach for
+  // minutes.
+  function relayGone(why) {
+    if (ph.lost || ph.gone) return;   // the game said why itself
+    if (why === 'no room' && !ph.link) {
+      const code = ph.code;
+      ph.relay = null;
+      toCode(t('codeNone', { code }), code);
+      return;
+    }
+    if (why === 'full') { refused('full'); return; }
+    if (why === 'removed') { refused('elsewhere'); return; }
+    lostContact(why === 'no room' ? 'goneEnded' : 'lostTextRoom');
+  }
+
+  // While the way to the game is being found again nothing can be said to
+  // it: the phone says so, over whatever it shows.
+  function renderAway() {
+    const on = !!ph.relay && !ph.lost && !ph.gone;
+    const s = on ? ph.relay.state : '';
+    const out = s === 'lost' || s === 'waiting';
+    const text = out ? t(s === 'waiting' ? 'awayHost' : 'awayLost') : '';
+    if (on && ph.screen === 'connect') connNote(out ? text : ph.link ? t('connLink') : '');
+    byId('pm-ph-away').hidden = !out || !ph.link || !['profile', 'wait', 'play', 'over'].includes(ph.screen);
+    byId('pm-ph-awaytext').textContent = text;
+  }
+
+  // In contact with the game: over the Wi-Fi, or through the relay. A link
+  // through the relay that goes is followed by another; any other is gone
+  // for good.
   function linked(link) {
+    const again = !!ph.link;
     ph.link = link;
+    ph.fresh = true;
     link.onmessage = (msg) => fromTv(msg);
-    link.onclose = () => lostContact();
+    link.onclose = () => {
+      if (!link.relay) { lostContact(); return; }
+      closeDoor();
+      renderAway();
+    };
+    if (!again && link.relay) connNote(t('connLink'));
     link.send({ t: 'hi', pid: ph.me.pid, name: ph.me.name });
   }
 
@@ -2237,11 +2568,17 @@ const PM = (() => {
     if (p && p.catch) p.catch(() => {});
   }
 
-  function lostContact() {
+  function lostContact(why) {
     if (ph.lost || ph.gone) return;
     ph.lost = true;
     clearInterval(ph.clock);
     closeDoor();
+    const key = why || 'lostText';
+    const text = byId('pm-ph-losttext');
+    text.setAttribute('data-t', key);
+    text.textContent = t(key);
+    // by a room's code the way back is the same address: the page opened anew
+    byId('pm-ph-retry').hidden = !ph.code;
     show('lost');
     releaseWake();
   }
@@ -2250,6 +2587,13 @@ const PM = (() => {
     ph.gone = true;
     clearInterval(ph.clock);
     closeDoor();
+    // (the phone's end of the relay stops looking for its way back)
+    if (ph.relay) {
+      const r = ph.relay;
+      ph.relay = null;
+      r.close();
+    }
+    byId('pm-ph-away').hidden = true;
     const key = why === 'full' ? 'refFull' : why === 'removed' ? 'refRemoved' : why === 'elsewhere' ? 'refElsewhere' : 'refStarted';
     byId('pm-ph-refh').textContent = t(key);
     byId('pm-ph-reftext').textContent = t(key + 'Text');
@@ -2262,7 +2606,9 @@ const PM = (() => {
     if (!msg || typeof msg.t !== 'string') return;
     switch (msg.t) {
       case 'v':
-        if (!msg.v || (ph.v && msg.v.n < ph.v.n)) return;   // an older view that came late
+        // (an older view that came late is dropped; the first on a new link is taken, the game may be a new one)
+        if (!msg.v || (ph.v && !ph.fresh && msg.v.n < ph.v.n)) return;
+        ph.fresh = false;
         if (msg.lang) setLang(msg.lang);
         ph.v = msg.v;
         ph.vip = !!msg.vip;
@@ -2270,7 +2616,10 @@ const PM = (() => {
         ph.total = Number(msg.total) || 0;
         ph.held = !!msg.held;
         ph.leftAt = Date.now();
+        ph.room = typeof msg.room === 'string' ? msg.room : '';
         renderPhone();
+        // (the way in changed under an open door: it is opened again for the new one)
+        if (door.open) { if (door.room !== ph.room) closeDoor(); else renderDoor(); }
         break;
       case 'no': refused(msg.why); break;
       case 'bye': refused(msg.why); break;
@@ -2491,8 +2840,11 @@ const PM = (() => {
     door.note = '';
     door.kind = '';
     door.last = '';
+    door.room = ph.room;
     byId('pm-door').showModal();
     renderDoor();
+    // by the room's code: the code and its letters, with nothing to ask for and nothing to read
+    if (door.room) return;
     // the game sends a code to show, the same one while it is fresh
     const ask = () => { if (ph.link) ph.link.send({ t: 'door', on: true }); };
     ask();
@@ -2506,7 +2858,8 @@ const PM = (() => {
     clearInterval(door.timer);
     if (door.reader) door.reader.stop();
     door.cam = 'off';
-    if (ph.link) ph.link.send({ t: 'door', on: false });
+    if (ph.link && !door.room) ph.link.send({ t: 'door', on: false });
+    door.room = '';
     const d = byId('pm-door');
     if (d.open) d.close();
   }
@@ -2547,13 +2900,23 @@ const PM = (() => {
 
   function renderDoor() {
     if (!door.open) return;
+    const room = door.room;
+    const url = room ? joinBase() + '#r=' + room : door.url;
     const box = byId('pm-door-qr');
-    if (!door.url) {
+    if (!url) {
       box.textContent = '';
       box.dataset.url = '';
-    } else if (box.dataset.url !== door.url) {
-      box.innerHTML = CY_QR.svg(CY_QR.encode(door.url, { level: 'M' }), { border: 3, label: t('doorStep1') });
-      box.dataset.url = door.url;
+    } else if (box.dataset.url !== url) {
+      box.innerHTML = CY_QR.svg(CY_QR.encode(url, { level: 'M' }), { border: 3, label: t('doorStep1') });
+      box.dataset.url = url;
+    }
+    byId('pm-door-body').dataset.way = room ? 'room' : 'direct';
+    byId('pm-door-camstep').hidden = !!room;
+    byId('pm-door-codestep').hidden = !room;
+    if (room) {
+      orGoTo(byId('pm-door-codetext'), 'doorRoom');
+      byId('pm-door-code').textContent = room;
+      return;
     }
     const cam = door.cam;
     byId('pm-door-camview').hidden = cam !== 'on' && cam !== 'starting';
@@ -2608,6 +2971,16 @@ const PM = (() => {
     byId('pm-ph-door').addEventListener('click', () => openDoor());
     byId('pm-ph-doorbtn').addEventListener('click', () => openDoor());
     byId('pm-door-camon').addEventListener('click', () => doorCam());
+    byId('pm-ph-retry').addEventListener('click', () => location.reload());
+    byId('pm-ph-codeform').addEventListener('submit', (e) => {
+      e.preventDefault();
+      joinTyped(byId('pm-ph-code'), byId('pm-ph-codenote'));
+    });
+    // (this device is to be the big screen after all: the page without a code)
+    byId('pm-ph-codebig').addEventListener('click', () => {
+      try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { location.hash = ''; }
+      location.reload();
+    });
     byId('pm-ph-lock').addEventListener('click', () => {
       const v = ph.v;
       if (!v || !v.cur) return;
@@ -2692,7 +3065,7 @@ const PM = (() => {
   function init() {
     applyWords();
     const h = location.hash;
-    if (/^#j=/.test(h)) role = 'phone';
+    if (/^#[jr]=/.test(h)) role = 'phone';
     else if (/^#a=/.test(h)) role = 'pass';
     else role = 'tv';
     root.classList.toggle('pm-phone', role !== 'tv');
@@ -2702,7 +3075,7 @@ const PM = (() => {
     // another code scanned into the same tab changes only what follows the
     // # of the address: the page is opened anew for it, unless it runs a game
     window.addEventListener('hashchange', () => {
-      if (role !== 'tv' && /^#[ja]=/.test(location.hash)) location.reload();
+      if (role !== 'tv' && /^#[jar]=/.test(location.hash)) location.reload();
     });
   }
 
@@ -2724,7 +3097,11 @@ const PM = (() => {
         v: ph.v,
         sel: ph.sel,
         dsel: ph.dsel,
-        door: { open: door.open, url: door.url, cam: door.cam, note: door.note, kind: door.kind },
+        door: { open: door.open, url: door.url, room: door.room, cam: door.cam, note: door.note, kind: door.kind },
+        code: ph.code,
+        room: ph.room,
+        relay: ph.relay ? ph.relay.state : '',
+        away: !byId('pm-ph-away').hidden,
         pass: byId('pm-ph-passnote').getAttribute('data-t') || '',
         lang,
       };
@@ -2745,6 +3122,10 @@ const PM = (() => {
       offer: tv.host && tv.host.current ? tv.host.current.packed : '',
       cam: tv.camState,
       camNote: tv.camNote,
+      way: tv.way,
+      room: tv.room,
+      relay: tv.relay ? tv.relay.state : '',
+      held: [...tv.held.keys()],
       links: [...tv.links.keys()],
       settings: Object.assign({}, m.settings),
       players: m.players.map((p) => ({
