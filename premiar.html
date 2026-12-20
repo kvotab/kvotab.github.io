@@ -40,7 +40,7 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./premiar/css/premiar.css?v=20261219b">
+  <link rel="stylesheet" href="./premiar/css/premiar.css?v=20261220">
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
   <meta name="apple-mobile-web-app-title" content="Premiär">
@@ -135,10 +135,20 @@
     <!-- The game: the trailer, the players beside it, the line of the player on turn below. -->
     <div class="pm-game" id="pm-game" hidden>
       <div class="pm-stagebox" id="pm-stagebox">
+        <!-- The house around the picture: a pelmet over it, a gathered curtain on either side and the
+             edge of the stage under it. They are beside the picture and never on it. -->
+        <div class="pm-house" id="pm-house">
+        <span class="pm-pelmet" aria-hidden="true"></span>
+        <span class="pm-wing pm-wing-l" aria-hidden="true"></span>
+        <span class="pm-wing pm-wing-r" aria-hidden="true"></span>
+        <span class="pm-apron" aria-hidden="true"></span>
         <div class="pm-stage" id="pm-stage">
           <div class="pm-pic" id="pm-pic">
             <video class="pm-video" id="pm-video" playsinline preload="auto" data-t-label="trailer" aria-label="The trailer"></video>
             <div class="pm-ytbox" id="pm-ytbox" hidden><div id="pm-yt"></div></div>
+            <!-- The curtain itself: drawn across the picture while there is nothing to see. For a
+                 music video it is taken away whenever YouTube's player is in sight. -->
+            <div class="pm-drapes" id="pm-drapes" aria-hidden="true"><span class="pm-drape pm-drape-l"></span><span class="pm-drape pm-drape-r"></span></div>
             <div class="pm-curtain" id="pm-curtain">
               <p class="pm-curtain-text" id="pm-curtain-text"></p>
               <button type="button" class="pm-btn pm-go pm-curtain-btn" id="pm-curtain-btn" hidden></button>
@@ -162,6 +172,7 @@
             </button>
             <button type="button" class="pm-ctlbtn pm-ctl-text" id="pm-skipbtn" data-t="otherTrailer">Another trailer</button>
           </div>
+        </div>
         </div>
       </div>
       <aside class="pm-side" aria-labelledby="pm-score-title">
@@ -192,6 +203,7 @@
 
     <!-- The end: who won, and every line. -->
     <div class="pm-over" id="pm-over" hidden>
+      <div class="pm-confetti" id="pm-confetti" aria-hidden="true"></div>
       <section class="pm-card pm-overcard" aria-labelledby="pm-over-head">
         <h2 class="pm-over-head" id="pm-over-head"></h2>
         <p class="pm-over-lead" id="pm-over-lead"></p>
@@ -391,7 +403,7 @@
 <script src="./premiar/js/premiar-deck.js?v=20261219"></script>
 <script src="./premiar/js/premiar-music.js?v=20261219b"></script>
 <script src="./premiar/js/premiar-game.js?v=20261219b"></script>
-<script src="./premiar/js/premiar.js?v=20261219b"></script>
+<script src="./premiar/js/premiar.js?v=20261220"></script>
 <script>
   KVOT.renderHeader('Premiär');
   KVOT.renderNav('premiar.html');

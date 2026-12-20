@@ -128,6 +128,24 @@ Start Chrome with `--mute-audio`: the clip has a tone. Its sections:
   the game gives up after a few songs and says so. With phones: a phone's
   words and its answer. The player's shape and least size at three window
   sizes.
+- `look`: the page's dress. A game of films as a cinema: the sign's bulbs
+  running; the curtain drawn over the picture before a trailer plays, with
+  the page's words on it and its button in reach, parted off the picture
+  while one plays, and drawn again over one held before its end; the house
+  (pelmet, wings, apron) around the picture with no part on it; the sign
+  saying right (its bulbs faster) and wrong (standing still); at the end
+  paper thrown once, in the winners' colours and gold, in nobody's way and
+  gone for the next game; none of the movement for someone who has asked for
+  less; the house at six window sizes, left out of the small ones. A game of
+  music videos as a stage, in colours of its own, where nothing of the page's
+  may share any room with YouTube's player: every element laid out and in
+  sight is measured against the player's box, and 25 places over it are
+  asked what a pointer meets there (the curtain's halves let the pointer
+  through, so asking the pointer alone would not find them), while the video
+  plays, is paused, is watched again and plays on with the answer, at five
+  window sizes; a box laid over the player unseen, to see that it would be
+  found. And the look following the choice in Settings at once, on a phone
+  too.
 
 On a Mac, `test-webkit.py` puts the page in Safari's engine (a WKWebView:
 the program of the drawing game's tests, `cyklar/tests/webkit-phone.swift`,
@@ -141,7 +159,13 @@ built with `swiftc`), with the same server and Chrome:
   browsers; its screens hold their buttons and nothing scrolls sideways.
 - `screen`: the big screen in Safari's engine, with a Chrome phone: the
   trailer plays, stops before its end and plays on with the answer, the next
-  one plays by itself, and the picture keeps its shape.
+  one plays by itself, and the picture keeps its shape, with the house around
+  it, the curtain parted while the trailer plays and drawn when it is held,
+  and paper at the end.
+- `music`: a game of music videos on the big screen in Safari's engine, with
+  the stand-in for YouTube's player: the player in its shape with nothing of
+  the page's sharing any room with it (measured as in `look`), out of sight
+  when the video is stopped at the time set, and the answer under it.
 
 It makes no sound: the clip's volume is set to nothing before anything plays.
 
@@ -195,5 +219,10 @@ The clip:
   screen). The page then shows a Play button, tried here with a refusal made
   up: neither headless Chrome nor the WKWebView of `test-webkit.py`, its
   clip's volume at nothing, refuses.
+- **How the look looks.** The tests measure where things are and what moves;
+  that the cinema and the stage please the eye was judged from screenshots,
+  in Chrome and in Safari's engine, not on a television across a room. That
+  nothing lies on YouTube's player is measured against a stand-in of the
+  same box.
 - **How it plays with people.** The number of tickets, the time to doubt and
   how much of a trailer is shown were chosen without anyone playing.

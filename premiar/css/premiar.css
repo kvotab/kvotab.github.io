@@ -9,6 +9,13 @@
    screen at a time. A line of films is drawn by the same code on both:
    films (.pm-card-film) with the places between them (.pm-slot), across
    on the big screen and down a phone.
+
+   The look is a cinema's: a marquee with its bulbs for the bar, the picture
+   in a proscenium with a curtain that is drawn while there is nothing to
+   see, the players as ticket stubs and a line of films as frames of film.
+   A game of music videos (:root[data-pm-what="music"]) has a stage's
+   colours instead, and cassette labels for frames. The colours follow the
+   site's light and dark: the lights up, or down.
    ========================================================================== */
 
 .pm-body {
@@ -32,6 +39,183 @@
   --pm-bad-bg: #3a1a17;
   --pm-shadow: 0 12px 34px rgba(0, 0, 0, 0.5);
   --pm-ticket-cut: #151a20;
+}
+
+/* ── The house's colours ──────────────────────────────────────────────────
+   On the game's own surfaces (the big screen, a phone, a dialog) the site's
+   variables are given a cinema's values, so that every rule below takes
+   them; the site's header and footer keep the site's. Light is the house
+   with its lights up, dark with them down. The marquee, the curtains and
+   the ticket stubs are the same in both. */
+.pm-tv, .pm-ph, .pm-dialog {
+  --bg-primary: #fffaf0;
+  --bg-secondary: #f3e8d4;
+  --text-primary: #2a1810;
+  --text-secondary: #54413a;
+  --text-muted: #65524a;
+  --border-color: #d6bf99;
+  --input-bg: #fffdf8;
+  --input-border: #8a7660;
+  --input-text: #2a1810;
+  --link-color: #97161f;
+  --accent-line: #8f5e0e;
+  --accent-fill: #a3141f;
+  --accent-fill-hover: #86101a;
+  --modal-bg: #fffaf0;
+  --pm-bg: #efe3d0;
+  --pm-wall: radial-gradient(120% 90% at 50% 0%, #fbf4e6 0%, #efe3d0 55%, #e2d0b5 100%);
+  --pm-card: #fffaf0;
+  --pm-track: #ddcdb2;
+  --pm-good: #256d2b;
+  --pm-bad: #b3261e;
+  --pm-good-bg: #e0efd9;
+  --pm-bad-bg: #fbe5e1;
+  --pm-shadow: 0 10px 30px rgba(60, 30, 10, 0.14);
+  --pm-ticket-cut: #fffaf0;
+  --pm-heading: #7c4f08;                 /* gold, as ink on paper */
+  /* velvet, and what trims it */
+  --pm-velvet: #a3141f;
+  --pm-velvet-lo: #5a0810;
+  --pm-velvet-hi: #cf3340;
+  --pm-trim: #e3b955;
+  --pm-trim-lo: #a67c1e;
+  --pm-boards: #4a2c18;
+  --pm-boards-hi: #7a4a26;
+  --pm-plate-line: rgba(227, 185, 85, 0.7);
+  /* the marquee: its board, its letters, its bulbs, its buttons */
+  --pm-sign: #1d0f11;
+  --pm-sign-hi: #33191d;
+  --pm-sign-ink: #ffd87a;
+  --pm-sign-text: #f6ecdb;
+  --pm-sign-text-2: #e3d5c0;
+  --pm-sign-btn: #2a171a;
+  --pm-sign-btn-hi: #3f2428;
+  --pm-sign-line: #6e5628;
+  --pm-bulb: #ffe7a0;
+  --pm-bulb-glow: rgba(255, 205, 110, 0.4);
+  --pm-board: #fffdf3;                   /* the board with the letters of what is on */
+  --pm-board-rail: #eadfc2;
+  --pm-board-ink: #1c1210;
+  /* a ticket stub, and a frame of film */
+  --pm-stub: #fffdf6;
+  --pm-stub-on: #ffd66b;
+  --pm-stub-ink: #2a1810;
+  --pm-stub-dim: #65524a;
+  --pm-stub-shade: rgba(60, 30, 10, 0.4);
+  --pm-frame-edge: #241715;
+  --pm-frame: #fbf1da;
+  --pm-frame-ink: #2a1810;
+  --pm-frame-dim: #5d4a40;
+}
+[data-theme="dark"] .pm-tv, [data-theme="dark"] .pm-ph, [data-theme="dark"] .pm-dialog {
+  --bg-primary: #1c1012;
+  --bg-secondary: #2a181b;
+  --text-primary: #f6ecdb;
+  --text-secondary: #d6c6b2;
+  --text-muted: #b3a290;
+  --border-color: #4d3722;
+  --input-bg: #2a181b;
+  --input-border: #907c66;
+  --input-text: #f6ecdb;
+  --link-color: #f5b3a4;
+  --accent-line: #f0c866;
+  --accent-fill: #b3202c;
+  --accent-fill-hover: #9a1a25;
+  --modal-bg: #1c1012;
+  --pm-bg: #0e0708;
+  --pm-wall: radial-gradient(120% 90% at 50% 0%, #2d1317 0%, #140a0c 55%, #090405 100%);
+  --pm-card: #1c1012;
+  --pm-track: #3b2a22;
+  --pm-good: #8fd07a;
+  --pm-bad: #ff958c;
+  --pm-good-bg: #173018;
+  --pm-bad-bg: #3d1a17;
+  --pm-shadow: 0 12px 34px rgba(0, 0, 0, 0.55);
+  --pm-ticket-cut: #1c1012;
+  --pm-heading: #f0c866;
+  --pm-stub: #f6ead2;
+  --pm-stub-shade: rgba(0, 0, 0, 0.6);
+  --pm-frame-edge: #3a2a24;
+}
+/* A game of music videos: a stage at night, with neon for gold. */
+:root[data-pm-what="music"] .pm-tv, :root[data-pm-what="music"] .pm-ph, :root[data-pm-what="music"] .pm-dialog {
+  --bg-primary: #fbfaff;
+  --bg-secondary: #eceaf8;
+  --text-primary: #17152b;
+  --text-secondary: #45415f;
+  --text-muted: #55506f;
+  --border-color: #c6c1e2;
+  --input-bg: #ffffff;
+  --input-border: #7b76a0;
+  --input-text: #17152b;
+  --link-color: #8a1177;
+  --accent-line: #4b34c4;
+  --accent-fill: #a8168f;
+  --accent-fill-hover: #8c1277;
+  --modal-bg: #fbfaff;
+  --pm-bg: #e6e3f4;
+  --pm-wall: radial-gradient(120% 90% at 50% 0%, #f6f4ff 0%, #e6e3f4 55%, #d5d0ec 100%);
+  --pm-card: #fbfaff;
+  --pm-track: #d2cdea;
+  --pm-shadow: 0 10px 30px rgba(30, 20, 80, 0.16);
+  --pm-ticket-cut: #fbfaff;
+  --pm-heading: #6a1bb0;
+  --pm-velvet: #2b1d77;
+  --pm-velvet-lo: #120b3a;
+  --pm-velvet-hi: #4c39bd;
+  --pm-trim: #7fe7ff;
+  --pm-trim-lo: #2aa6c4;
+  --pm-boards: #15132b;
+  --pm-boards-hi: #2b2852;
+  --pm-plate-line: rgba(127, 231, 255, 0.7);
+  --pm-sign: #0d0b1e;
+  --pm-sign-hi: #1d1940;
+  --pm-sign-ink: #ff8fdc;
+  --pm-sign-text: #eeeaff;
+  --pm-sign-text-2: #cfc9ee;
+  --pm-sign-btn: #1a1638;
+  --pm-sign-btn-hi: #2a2456;
+  --pm-sign-line: #453d8c;
+  --pm-bulb: #8cecff;
+  --pm-bulb-glow: rgba(120, 220, 255, 0.45);
+  --pm-board: #f7f5ff;
+  --pm-board-rail: #dcd7f3;
+  --pm-board-ink: #17152b;
+  --pm-stub: #fbfaff;
+  --pm-stub-on: #ffc4ee;
+  --pm-stub-ink: #17152b;
+  --pm-stub-dim: #55506f;
+  --pm-stub-shade: rgba(30, 20, 80, 0.4);
+  --pm-frame-edge: #1b1838;
+  --pm-frame: #f7f5ff;
+  --pm-frame-ink: #17152b;
+  --pm-frame-dim: #4d4868;
+}
+:root[data-theme="dark"][data-pm-what="music"] .pm-tv, :root[data-theme="dark"][data-pm-what="music"] .pm-ph, :root[data-theme="dark"][data-pm-what="music"] .pm-dialog {
+  --bg-primary: #131127;
+  --bg-secondary: #1e1b3a;
+  --text-primary: #eeeaff;
+  --text-secondary: #c9c3e8;
+  --text-muted: #a59fcb;
+  --border-color: #36315f;
+  --input-bg: #1e1b3a;
+  --input-border: #8983b3;
+  --input-text: #eeeaff;
+  --link-color: #ff9fe0;
+  --accent-line: #6fe3ff;
+  --accent-fill: #b0179a;
+  --accent-fill-hover: #96137f;
+  --modal-bg: #131127;
+  --pm-bg: #07060f;
+  --pm-wall: radial-gradient(120% 90% at 50% 0%, #1b1544 0%, #0b0919 55%, #050409 100%);
+  --pm-card: #131127;
+  --pm-track: #2c2850;
+  --pm-shadow: 0 12px 34px rgba(0, 0, 0, 0.6);
+  --pm-ticket-cut: #131127;
+  --pm-heading: #ff9fe0;
+  --pm-stub: #efeaff;
+  --pm-stub-shade: rgba(0, 0, 0, 0.6);
+  --pm-frame-edge: #2c2852;
 }
 
 /* The page never scrolls as a whole (a part of it may), and a double tap
@@ -100,8 +284,15 @@ body.pm-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .pm-btn:hover:not(:disabled) { background: var(--bg-secondary); }
 .pm-btn:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
 .pm-btn:disabled { opacity: 0.45; cursor: default; }
-.pm-go { background: var(--accent-fill); border-color: var(--accent-fill); color: #fff; font-weight: 600; }
+.pm-go {
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--accent-fill) 88%, #fff), var(--accent-fill) 45%);
+  border-color: var(--accent-fill);
+  color: #fff;
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 2px 0 var(--accent-fill-hover);
+}
 .pm-go:hover:not(:disabled) { background: var(--accent-fill-hover); border-color: var(--accent-fill-hover); }
+.pm-go:active:not(:disabled) { transform: translateY(1px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 1px 0 var(--accent-fill-hover); }
 
 .pm-linkbtn {
   align-self: flex-start;
@@ -250,6 +441,7 @@ body.pm-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   display: flex;
   flex-direction: column;
   background: var(--pm-bg);
+  background-image: var(--pm-wall);
   font-size: clamp(16px, 0.95vw + 0.45vh, 26px);
   line-height: 1.4;
 }
@@ -262,15 +454,48 @@ body.pm-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 :root.pm-playing body.pm-body > #menu,
 :root.pm-playing body.pm-body > #kvotmap { display: none; }
 
+/* The bar is a marquee: the same dark board whether the lights are up or
+   down, with a row of bulbs along its upper and its lower edge that take
+   turns. They run fast for a film placed right and at the end of a game,
+   and stand still, red, for one placed wrong. */
 .pm-bar {
+  --bg-primary: var(--pm-sign-btn);
+  --bg-secondary: var(--pm-sign-btn-hi);
+  --text-primary: var(--pm-sign-text);
+  --text-secondary: var(--pm-sign-text-2);
+  --border-color: var(--pm-sign-line);
+  --accent-line: var(--pm-sign-ink);
+  position: relative;
   flex: none;
   display: flex;
   align-items: center;
   gap: 0.6em;
-  padding: 0.45em 0.8em;
-  border-bottom: 1px solid var(--border-color);
-  background: var(--bg-primary);
+  padding: 0.68em 0.8em;
+  background: linear-gradient(to bottom, var(--pm-sign-hi), var(--pm-sign));
+  color: var(--text-primary);
 }
+.pm-bar::before, .pm-bar::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 8px;
+  background:
+    radial-gradient(circle, var(--pm-bulb) 0 2.1px, var(--pm-bulb-glow) 2.3px 3.4px, transparent 3.8px) 0 50% / 30px 8px repeat-x,
+    radial-gradient(circle, color-mix(in srgb, var(--pm-bulb) 30%, transparent) 0 2.1px, transparent 2.5px) 15px 50% / 30px 8px repeat-x;
+  animation: pm-bulbs 1.2s steps(1) infinite;
+  pointer-events: none;
+}
+.pm-bar::before { top: 1px; }
+.pm-bar::after { bottom: 1px; animation-delay: -0.6s; }
+@keyframes pm-bulbs {
+  0% { background-position: 0 50%, 15px 50%; }
+  50% { background-position: 15px 50%, 0 50%; }
+}
+.pm-tv[data-mood="right"] .pm-bar::before, .pm-tv[data-mood="right"] .pm-bar::after,
+.pm-tv[data-mood="over"] .pm-bar::before, .pm-tv[data-mood="over"] .pm-bar::after { animation-duration: 0.36s; }
+.pm-tv[data-mood="wrong"] .pm-bar { --pm-bulb: #ff8d84; --pm-bulb-glow: rgba(255, 110, 100, 0.35); }
+.pm-tv[data-mood="wrong"] .pm-bar::before, .pm-tv[data-mood="wrong"] .pm-bar::after { animation-play-state: paused; }
 .pm-homelink { display: none; flex: none; border-radius: 6px; }
 .pm-homelink img { display: block; width: 26px; height: 26px; }
 .pm-homelink:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 3px; }
@@ -280,22 +505,34 @@ body.pm-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   gap: 0.45em;
   margin: 0;
   font-size: 1.3em;
-  font-weight: 600;
+  font-weight: 700;
   line-height: 1.1;
   white-space: nowrap;
+  color: var(--pm-sign-ink);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  text-shadow: 0 0 0.5em color-mix(in srgb, var(--pm-sign-ink) 55%, transparent);
 }
-.pm-title .pm-mark { color: var(--accent-fill); }
+.pm-title .pm-mark { color: var(--pm-sign-ink); filter: drop-shadow(0 0 0.25em color-mix(in srgb, var(--pm-sign-ink) 50%, transparent)); }
+/* What is on: black letters on the lit board of a marquee. */
 .pm-status {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
-  margin: 0;
+  margin: 0 auto;
+  padding: 0.14em 1.1em;
   overflow: hidden;
-  color: var(--text-secondary);
+  border-radius: 3px;
+  background: repeating-linear-gradient(to bottom, var(--pm-board) 0 0.62em, var(--pm-board-rail) 0.62em 0.7em);
+  box-shadow: 0 0 0 2px #0b0506, 0 0 1.5em var(--pm-bulb-glow);
+  color: var(--pm-board-ink);
+  font-weight: 700;
+  letter-spacing: 0.1em;
   text-align: center;
   text-overflow: ellipsis;
+  text-transform: uppercase;
   white-space: nowrap;
 }
-:root.pm-playing .pm-status { color: var(--text-primary); font-weight: 600; }
+.pm-status:empty { display: none; }
 .pm-bar-end { display: flex; align-items: center; gap: 6px; margin-left: auto; }
 .pm-bar-end > .theme-toggle { display: none; font-size: 17px; }
 .pm-bar-end > .kvot-fullwin > button[type] {
@@ -330,12 +567,12 @@ body.pm-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   box-sizing: border-box;
   min-width: 0;
   padding: 1em 1.2em 1.1em;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--pm-trim-lo);
   border-radius: 14px;
   background: var(--pm-card);
-  box-shadow: var(--pm-shadow);
+  box-shadow: inset 0 0 0 4px var(--pm-card), inset 0 0 0 5px color-mix(in srgb, var(--pm-trim-lo) 55%, transparent), var(--pm-shadow);
 }
-.pm-card h2 { margin: 0 0 0.6em; font-size: 1.25em; font-weight: 600; line-height: 1.2; }
+.pm-card h2 { margin: 0 0 0.6em; color: var(--pm-heading); font-size: 1.15em; font-weight: 700; letter-spacing: 0.08em; line-height: 1.25; text-transform: uppercase; }
 
 /* ── The waiting room ─────────────────────────────────────────────────── */
 
@@ -490,17 +727,69 @@ body.pm-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   padding: 0.8em 1em 1em;
 }
 
-/* The trailer: as large as the room allows, in the shape of a screen. */
+/* The trailer: as large as the room allows, in the shape of a screen, with
+   the house around it: a pelmet over it (--pm-head high), a gathered
+   curtain on either side (--pm-wing wide) and the edge of the stage under
+   it (--pm-foot). Those are beside the picture, in tracks of their own, and
+   paint nothing outside their boxes (contain: paint): nothing of the page's
+   is ever in front of YouTube's player. */
 .pm-stagebox { grid-area: stage; position: relative; min-width: 0; min-height: 0; display: grid; place-items: center; container-type: size; }
-.pm-stage {
+.pm-house {
+  --pm-wing: clamp(26px, 4.4cqw, 84px);
+  --pm-head: clamp(20px, 6.5cqh, 60px);
+  --pm-foot: clamp(8px, 1.8cqh, 16px);
+  display: grid;
+  grid-template-columns: var(--pm-wing) auto var(--pm-wing);
+  grid-template-rows: var(--pm-head) auto var(--pm-foot);
+  grid-template-areas: "head head head" "left stage right" "foot foot foot";
+  border-radius: 10px 10px 4px 4px;
+  overflow: hidden;
+  background: #050203;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+}
+.pm-pelmet, .pm-wing, .pm-apron { display: block; min-width: 0; min-height: 0; contain: paint; }
+/* the pelmet: a band of velvet in folds, and under it a row of scallops with a trimmed edge */
+.pm-pelmet {
+  grid-area: head;
+  background:
+    linear-gradient(to bottom, rgba(0, 0, 0, 0.32), rgba(0, 0, 0, 0) 60%) 0 0 / 100% 62% no-repeat,
+    repeating-linear-gradient(90deg, var(--pm-velvet-lo) 0, var(--pm-velvet) 0.55em, var(--pm-velvet-hi) 0.95em, var(--pm-velvet) 1.35em, var(--pm-velvet-lo) 1.9em) 0 0 / 100% 62% no-repeat,
+    radial-gradient(ellipse 50% 100% at 50% 0, var(--pm-velvet) 0 72%, var(--pm-trim) 75% 93%, transparent 97%) 50% 100% / 3.8em 40% repeat-x;
+}
+/* a curtain gathered at the side: wide at the top, held in by a cord, and falling free under it */
+.pm-wing {
   position: relative;
-  width: min(100cqw, 100cqh * 16 / 9);
+  background:
+    linear-gradient(to bottom, rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0) 22%, rgba(0, 0, 0, 0) 70%, rgba(0, 0, 0, 0.3)),
+    repeating-linear-gradient(90deg, var(--pm-velvet-lo) 0, var(--pm-velvet) 22%, var(--pm-velvet-hi) 34%, var(--pm-velvet) 46%, var(--pm-velvet-lo) 60%);
+  clip-path: polygon(0 0, 100% 0, 100% 5%, 86% 26%, 68% 46%, 58% 55%, 58% 60%, 72% 70%, 90% 100%, 0 100%);
+}
+.pm-wing-l { grid-area: left; }
+.pm-wing-r { grid-area: right; transform: scaleX(-1); }
+/* the cord that holds it back */
+.pm-wing::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  width: 64%;
+  top: 55%;
+  height: max(4px, 5%);
+  max-height: 0.5em;
+  border-radius: 0 999px 999px 0;
+  background: linear-gradient(to bottom, var(--pm-trim), var(--pm-trim-lo));
+}
+.pm-apron {
+  grid-area: foot;
+  background: linear-gradient(to bottom, var(--pm-trim) 0 24%, var(--pm-boards-hi) 24% 30%, var(--pm-boards) 30%);
+}
+.pm-stage {
+  grid-area: stage;
+  position: relative;
+  width: min(100cqw - 2 * var(--pm-wing), (100cqh - var(--pm-head) - var(--pm-foot)) * 16 / 9);
   aspect-ratio: 16 / 9;
   overflow: hidden;
-  border-radius: 10px;
   background: #000;
   color: #fff;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.3);
 }
 /* The picture: the trailer's own video, or YouTube's player for a music video. */
 .pm-pic { position: relative; width: 100%; height: 100%; }
@@ -508,6 +797,29 @@ body.pm-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .pm-ytbox { width: 100%; height: 100%; background: #000; }
 .pm-ytbox iframe { display: block; width: 100%; height: 100%; border: 0; }
 .pm-video[hidden], .pm-ytbox[hidden] { display: none; }
+/* The curtain: two halves that meet in the middle, drawn (data-drawn) while
+   there is nothing to see and parted when the picture plays. Parted, they
+   are outside the picture and cut off by it. For a music video the script
+   takes them away altogether while YouTube's player is in sight, and they
+   come and go at once: none of it ever moves across the player. */
+.pm-drapes { position: absolute; inset: 0; overflow: hidden; pointer-events: none; contain: strict; }
+.pm-drape {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 50.5%;
+  background:
+    linear-gradient(to bottom, rgba(0, 0, 0, 0.4), rgba(0, 0, 0, 0) 18%, rgba(0, 0, 0, 0) 78%, rgba(0, 0, 0, 0.35)),
+    repeating-linear-gradient(90deg, var(--pm-velvet-lo) 0, var(--pm-velvet) 1.1em, var(--pm-velvet-hi) 1.9em, var(--pm-velvet) 2.7em, var(--pm-velvet-lo) 3.8em);
+  transition: transform 0.9s cubic-bezier(0.65, 0.05, 0.3, 1);
+}
+.pm-drape-l { left: 0; box-shadow: inset -0.5em 0 0.7em rgba(0, 0, 0, 0.35); }
+.pm-drape-r { right: 0; box-shadow: inset 0.5em 0 0.7em rgba(0, 0, 0, 0.35); }
+.pm-drapes[data-drawn="true"] .pm-drape { transition-duration: 0.55s; }
+.pm-drapes[data-drawn="false"] .pm-drape-l { transform: translateX(-101%); }
+.pm-drapes[data-drawn="false"] .pm-drape-r { transform: translateX(101%); }
+.pm-stage[data-kind="yt"] .pm-drape { transition: none; }
+/* What the page says while the curtain is drawn, on a plate in front of it. */
 .pm-curtain {
   position: absolute;
   inset: 0;
@@ -517,13 +829,22 @@ body.pm-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   justify-content: center;
   gap: 0.8em;
   padding: 1em;
-  background: #000;
   text-align: center;
 }
-/* stopped before its end: the last picture shows through */
-.pm-curtain[data-state="held"], .pm-curtain[data-state="ended"] { background: rgba(0, 0, 0, 0.62); }
-.pm-curtain-text { margin: 0; font-size: 1.6em; font-weight: 600; line-height: 1.2; text-wrap: balance; }
-.pm-curtain[data-state="loading"] .pm-curtain-text { color: rgba(255, 255, 255, 0.75); font-weight: 400; }
+.pm-curtain-text {
+  margin: 0;
+  max-width: 100%;
+  padding: 0.35em 0.9em;
+  border: 1px solid var(--pm-plate-line);
+  border-radius: 10px;
+  background: rgba(12, 5, 7, 0.82);
+  font-size: 1.6em;
+  font-weight: 600;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+.pm-curtain-text:empty { display: none; }
+.pm-curtain[data-state="loading"] .pm-curtain-text { color: rgba(255, 255, 255, 0.85); font-weight: 400; }
 .pm-curtain .pm-btn:not(.pm-go) { border-color: rgba(255, 255, 255, 0.5); background: transparent; color: #fff; }
 .pm-curtain .pm-btn:not(.pm-go):hover { background: rgba(255, 255, 255, 0.12); }
 .pm-curtain .pm-btn:focus-visible { outline-color: #f3b87b; }
@@ -541,7 +862,7 @@ body.pm-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   background: linear-gradient(to top, rgba(0, 0, 0, 0.92) 40%, rgba(0, 0, 0, 0));
   pointer-events: none;
 }
-.pm-answer-year { flex: none; color: #f3b87b; font-family: var(--font-mono); font-size: 3.2em; font-weight: 700; line-height: 1; }
+.pm-answer-year { flex: none; color: #ffd87a; font-family: var(--font-mono); font-size: 3.2em; font-weight: 700; line-height: 1; text-shadow: 0 0 0.35em rgba(255, 200, 90, 0.45); }
 .pm-answer-names { display: flex; flex-direction: column; min-width: 0; }
 .pm-answer-title { font-size: 1.7em; font-weight: 600; line-height: 1.15; overflow-wrap: anywhere; }
 .pm-answer-sv { color: rgba(255, 255, 255, 0.8); font-size: 1.05em; }
@@ -571,7 +892,7 @@ body.pm-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   grid-template-rows: auto var(--pm-strip);
   grid-template-areas: "pic pic" "answer ctl";
   --pm-strip: 4.6em;
-  width: min(100cqw, (100cqh - var(--pm-strip)) * 16 / 9);
+  width: min(100cqw - 2 * var(--pm-wing), (100cqh - var(--pm-head) - var(--pm-foot) - var(--pm-strip)) * 16 / 9);
   aspect-ratio: auto;
 }
 /* (YouTube asks that its player is never smaller than 200 by 200) */
@@ -623,22 +944,45 @@ body.pm-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 
 /* The players, in the order of their turns. */
 .pm-side { grid-area: side; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.pm-score { display: grid; gap: 0.4em; margin: 0; padding: 0; list-style: none; }
+.pm-score { display: grid; gap: 0.4em; margin: 0; padding: 2px 2px 4px 0.7em; list-style: none; }
+/* Each player is a ticket stub: paper with a bite out of either end, the
+   same paper whether the lights are up or down. The stub of the player on
+   turn is gold and pulled out of the row. */
 .pm-score-row {
+  --pm-ticket-cut: var(--pm-stub);
+  position: relative;
+  isolation: isolate;
   display: flex;
   align-items: center;
   gap: 0.5em;
   min-width: 0;
-  padding: 0.4em 0.65em;
-  border: 1px solid var(--border-color);
-  border-radius: 12px;
-  background: var(--pm-card);
+  padding: 0.4em 0.95em;
+  color: var(--pm-stub-ink);
+  filter: drop-shadow(0 1px 1.5px var(--pm-stub-shade));
+  transition: transform 0.25s ease;
 }
-.pm-score-row.is-on { border-color: var(--text-primary); box-shadow: inset 0 0 0 2px var(--text-primary); }
+.pm-score-row::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 5px;
+  background: var(--pm-stub);
+  -webkit-mask:
+    radial-gradient(circle 0.42em at 0 50%, transparent 96%, #000) left / 51% 100% no-repeat,
+    radial-gradient(circle 0.42em at 100% 50%, transparent 96%, #000) right / 51% 100% no-repeat;
+  mask:
+    radial-gradient(circle 0.42em at 0 50%, transparent 96%, #000) left / 51% 100% no-repeat,
+    radial-gradient(circle 0.42em at 100% 50%, transparent 96%, #000) right / 51% 100% no-repeat;
+}
+.pm-score-row.is-on { --pm-ticket-cut: var(--pm-stub-on); transform: translateX(-0.55em); }
+.pm-score-row.is-on::before { background: var(--pm-stub-on); }
+.pm-score-row .pm-ticket { color: var(--pm-velvet); }
 .pm-score-name { flex: 1; min-width: 0; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.pm-score-count { flex: none; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.pm-score-count b { color: var(--text-primary); font-size: 1.25em; }
-.pm-score-row.is-full .pm-score-count b { color: var(--pm-good); }
+.pm-score-row.is-on .pm-score-name { font-weight: 700; }
+.pm-score-count { flex: none; padding-left: 0.55em; border-left: 2px dotted color-mix(in srgb, var(--pm-stub-ink) 35%, transparent); color: var(--pm-stub-dim); font-variant-numeric: tabular-nums; }
+.pm-score-count b { color: var(--pm-stub-ink); font-size: 1.25em; }
+.pm-score-row.is-full .pm-score-count b { color: #1f6a26; }
 .pm-score-tickets { display: inline-flex; flex: none; align-items: center; gap: 0.25em; min-width: 2.3em; font-variant-numeric: tabular-nums; }
 /* eight players or more: lower rows, so that ten fit beside the trailer */
 .pm-score[data-n="8"] .pm-score-row, .pm-score[data-n="9"] .pm-score-row, .pm-score[data-n="10"] .pm-score-row { padding-block: 0.18em; }
@@ -652,9 +996,10 @@ body.pm-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   gap: 0.5em;
   min-width: 0;
   padding: 0.7em 0.9em 0.8em;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--pm-trim-lo);
   border-radius: 14px;
   background: var(--pm-card);
+  box-shadow: inset 0 0 0 4px var(--pm-card), inset 0 0 0 5px color-mix(in srgb, var(--pm-trim-lo) 55%, transparent);
 }
 .pm-turn-top { display: flex; align-items: baseline; gap: 0.3em 1em; flex-wrap: wrap; min-width: 0; }
 .pm-turn-head { display: inline-flex; align-items: center; gap: 0.45em; margin: 0; font-size: 1.2em; font-weight: 600; line-height: 1.2; white-space: nowrap; }
@@ -701,22 +1046,76 @@ body.pm-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .pm-doubtbtn[aria-pressed="true"] { border-color: var(--c); box-shadow: inset 0 0 0 2px var(--c); background: color-mix(in srgb, var(--c) 14%, var(--bg-primary)); }
 #pm-next, #pm-lock, #pm-reveal { min-width: 9em; }
 
+/* On the big screen a film in a line is a frame of film: dark film with its
+   holes along both edges and the picture's paper between them. A song is a
+   cassette's label: the same paper, with a band of colours at its foot. */
+.pm-line .pm-card-film, .pm-over-line .pm-card-film {
+  --hole: var(--pm-card);
+  border: 0;
+  border-radius: 4px;
+  padding: 0.72em 0.5em;
+  background:
+    linear-gradient(90deg, transparent 0 22%, var(--hole) 22% 78%, transparent 78%) 0 0.14em / 0.62em 0.28em repeat-x,
+    linear-gradient(90deg, transparent 0 22%, var(--hole) 22% 78%, transparent 78%) 0 calc(100% - 0.14em) / 0.62em 0.28em repeat-x,
+    linear-gradient(var(--frame, var(--pm-frame)), var(--frame, var(--pm-frame))) 50% 50% / calc(100% - 0.36em) calc(100% - 1.12em) no-repeat,
+    var(--edge, var(--pm-frame-edge));
+  color: var(--pm-frame-ink);
+}
+.pm-line .pm-card-film .pm-card-title, .pm-over-line .pm-card-film .pm-card-title { color: var(--pm-frame-dim); }
+.pm-line .pm-card-new { --frame: var(--pm-stub-on); --edge: var(--accent-fill); color: #2a1810; animation: pm-new 1.6s ease-in-out infinite; }
+.pm-line .pm-card-right { --frame: #dff0d6; --edge: #1f6a26; animation: pm-pop 0.55s cubic-bezier(0.2, 1.6, 0.4, 1); }
+.pm-line .pm-card-right .pm-card-year { color: #1f6a26; }
+.pm-line .pm-card-wrong { --frame: #fbe2dd; --edge: #a3211a; animation: pm-shake 0.5s ease-in-out; }
+.pm-line .pm-card-wrong .pm-card-year { color: #a3211a; }
+.pm-line .pm-card-ghost { background: none; border: 2px dashed var(--pm-good); border-radius: 6px; color: var(--text-primary); }
+.pm-line .pm-card-ghost .pm-card-title { color: var(--text-secondary); }
+:root[data-pm-what="music"] .pm-line .pm-card-film:not(.pm-card-ghost), :root[data-pm-what="music"] .pm-over-line .pm-card-film {
+  border-radius: 6px;
+  padding: 0.4em 0.5em 0.78em;
+  background:
+    linear-gradient(90deg, #ff5fbf 0 33.4%, #ffd166 33.4% 66.7%, #5ee6ff 66.7%) 50% calc(100% - 0.26em) / calc(100% - 0.7em) 0.2em no-repeat,
+    linear-gradient(var(--frame, var(--pm-frame)), var(--frame, var(--pm-frame))) 50% 50% / calc(100% - 0.3em) calc(100% - 0.3em) no-repeat,
+    var(--edge, var(--pm-frame-edge));
+}
+@keyframes pm-new { 50% { transform: translateY(-0.12em); } }
+@keyframes pm-pop { 0% { transform: scale(0.6) rotate(-6deg); } 100% { transform: none; } }
+@keyframes pm-shake { 20% { transform: translateX(-0.3em) rotate(-2deg); } 40% { transform: translateX(0.3em) rotate(2deg); } 60% { transform: translateX(-0.2em); } 80% { transform: translateX(0.2em); } }
+
 /* ── The end ──────────────────────────────────────────────────────────── */
+
+/* Paper falls over the end of a game. */
+.pm-confetti { position: absolute; inset: 0; z-index: 2; overflow: hidden; pointer-events: none; }
+.pm-confetti i {
+  position: absolute;
+  top: -1.5em;
+  left: var(--x);
+  width: var(--w);
+  height: calc(var(--w) * 0.55);
+  border-radius: 1px;
+  background: var(--c);
+  opacity: 0;
+  animation: pm-fall var(--fall) linear var(--wait) 3 both;
+}
+@keyframes pm-fall {
+  0% { transform: translate(0, 0) rotate(0); opacity: 1; }
+  100% { transform: translate(var(--sway), 105vh) rotate(var(--turn)); opacity: 1; }
+}
 
 /* Who won and the buttons stay in sight; the players' lines scroll between
    them when they are many. */
-.pm-over { display: flex; flex: 1; flex-direction: column; align-items: center; min-height: 0; box-sizing: border-box; padding: 1em; overflow: hidden; }
-.pm-overcard { display: flex; flex-direction: column; box-sizing: border-box; width: min(100%, 76em); min-height: 0; max-height: 100%; }
-.pm-over-head { flex: none; margin: 0 0 0.1em !important; font-size: 2em !important; text-align: center; }
+.pm-over { position: relative; display: flex; flex: 1; flex-direction: column; align-items: center; min-height: 0; box-sizing: border-box; padding: 1em; overflow: hidden; }
+.pm-overcard { position: relative; display: flex; flex-direction: column; box-sizing: border-box; width: min(100%, 76em); min-height: 0; max-height: 100%; }
+.pm-over-head { flex: none; margin: 0 0 0.1em !important; font-size: 2em !important; text-align: center; text-wrap: balance; }
 .pm-over-lead { flex: none; margin: 0 0 0.8em; color: var(--text-secondary); text-align: center; }
 .pm-over-list { display: grid; flex: 0 1 auto; align-content: start; gap: 0.4em; min-height: 0; margin: 0 0 1em; padding: 0 2px; overflow-y: auto; overscroll-behavior: contain; list-style: none; }
 .pm-over-row { display: grid; grid-template-columns: minmax(8em, 12em) minmax(0, 1fr); align-items: center; gap: 0.3em 0.9em; padding: 0.4em 0.7em; border: 1px solid var(--border-color); border-radius: 12px; }
-.pm-over-row.is-winner { border-color: var(--pm-good); box-shadow: inset 0 0 0 1px var(--pm-good); background: var(--pm-good-bg); }
+.pm-over-row.is-winner { border-color: var(--pm-trim-lo); box-shadow: inset 0 0 0 2px var(--pm-trim); background: color-mix(in srgb, var(--pm-trim) 18%, var(--pm-card)); }
+.pm-over-row.is-winner .pm-over-name::after { content: " \2605"; color: var(--pm-heading); }
 .pm-over-who { display: flex; flex-wrap: wrap; align-items: center; gap: 0.1em 0.5em; min-width: 0; }
 .pm-over-name { min-width: 0; overflow: hidden; font-size: 1.15em; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .pm-over-count { flex-basis: 100%; color: var(--text-secondary); font-size: 0.92em; }
 .pm-over-line { display: flex; flex-wrap: wrap; gap: 0.3em; min-width: 0; }
-.pm-over-line .pm-card-film { flex: 0 1 6.4em; min-width: 4.2em; padding-block: 0.2em; }
+.pm-over-line .pm-card-film { flex: 0 1 6.4em; min-width: 4.2em; padding-block: 0.66em; }
 .pm-over-btns { display: flex; flex: none; flex-wrap: wrap; justify-content: center; gap: 0.6em; }
 .pm-over-btns .pm-btn { min-width: 11em; min-height: 54px; }
 
@@ -749,7 +1148,9 @@ body.pm-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 @media (max-width: 900px), (max-height: 520px) {
   .pm-game { display: flex; flex-direction: column; gap: 0.6em; padding: 0.6em; overflow-y: auto; overscroll-behavior: contain; }
   .pm-stagebox { display: block; flex: none; container-type: normal; }
-  .pm-stage, .pm-stage[data-kind="yt"] { width: min(100%, 62vh * 16 / 9); margin-inline: auto; }
+  .pm-house { display: block; width: min(100%, 62vh * 16 / 9); margin-inline: auto; border-radius: 8px; --pm-wing: 0px; --pm-head: 0px; --pm-foot: 0px; }
+  .pm-pelmet, .pm-wing, .pm-apron { display: none; }
+  .pm-stage, .pm-stage[data-kind="yt"] { width: 100%; }
   .pm-side { flex: none; overflow: visible; }
   .pm-score { grid-template-columns: repeat(auto-fill, minmax(10.5em, 1fr)); }
   .pm-score-count > span { display: none; }
@@ -1063,5 +1464,7 @@ body.pm-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .pm-noscript { position: fixed; inset: 40% 16px auto; font-family: var(--font-sans); text-align: center; }
 
 @media (prefers-reduced-motion: reduce) {
-  .pm-clock-fill, .pm-ctl { transition: none; }
+  .pm-clock-fill, .pm-ctl, .pm-drapes[data-drawn] .pm-drape, .pm-score-row { transition: none; }
+  .pm-bar::before, .pm-bar::after, .pm-line .pm-card-film { animation: none; }
+  .pm-confetti { display: none; }
 }

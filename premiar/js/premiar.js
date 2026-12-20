@@ -526,6 +526,8 @@ const PM = (() => {
   function applyWords() {
     root.lang = lang;
     wordsOf = music();
+    // the look follows: a cinema's for films, a stage's for music
+    root.dataset.pmWhat = wordsOf ? 'music' : 'films';
     document.querySelectorAll('[data-t]').forEach((e) => { e.textContent = t(e.getAttribute('data-t')); });
     document.querySelectorAll('[data-t-label]').forEach((e) => {
       const s = t(e.getAttribute('data-t-label'));
@@ -1446,6 +1448,9 @@ const PM = (() => {
     film.id = null;
     film.card = null;
     film.state = 'idle';
+    // the next game starts behind a drawn curtain
+    byId('pm-drapes').dataset.drawn = 'true';
+    byId('pm-drapes').hidden = false;
   }
 
   // The next film's trailer is asked for ahead: its start is then at hand,
@@ -1592,7 +1597,11 @@ const PM = (() => {
     else show = false;
     curtain.hidden = !show;
     curtain.dataset.state = s;
-    // YouTube's player is out of sight whenever the curtain is drawn
+    // YouTube's player is out of sight whenever the curtain is drawn, and
+    // the curtain's two halves are not there at all while it is in sight
+    const drapes = byId('pm-drapes');
+    drapes.dataset.drawn = String(show);
+    drapes.hidden = yt && !show;
     byId('pm-stage').dataset.kind = yt ? 'yt' : 'film';
     byId('pm-ytbox').hidden = !yt;
     byId('pm-ytbox').style.visibility = show || (yt && covered()) ? 'hidden' : '';
@@ -1645,6 +1654,10 @@ const PM = (() => {
         : t('statusTurn', { r: m.round, goal: m.settings.goal });
     }
     byId('pm-status').textContent = status;
+    // the marquee's bulbs run fast for a film placed right, and go red for one placed wrong
+    const res = !lobby && !over && m.phase === 'reveal' && m.cur && m.cur.result;
+    byId('pm-tv').dataset.mood = over ? 'over' : res ? (res.right ? 'right' : 'wrong') : '';
+    if (!over) byId('pm-confetti').textContent = '';
     if (lobby) renderLobby();
     else if (over) renderOver();
     else {
@@ -1831,6 +1844,23 @@ const PM = (() => {
           el('span', { class: 'pm-over-count', text: filmsText(p.line.length) })),
         line));
     }
+    confetti(m.players.filter((p) => m.winners.includes(p.id)).map((p) => p.color));
+  }
+
+  // Paper falling over the end of a game, in the winners' colours and gold:
+  // thrown once for each end, and not at all for someone who has asked their
+  // device for less movement (the style sheet sees to that).
+  function confetti(colors) {
+    const box = byId('pm-confetti');
+    if (box.childElementCount) return;
+    const paints = colors.concat(['#f2c14e', '#fff3d0']);
+    for (let i = 0; i < 44; i++) {
+      const r = Math.random;
+      box.append(el('i', {
+        style: `--x:${(r() * 100).toFixed(1)}%;--w:${(0.45 + r() * 0.5).toFixed(2)}em;--fall:${(3.2 + r() * 3).toFixed(2)}s;`
+          + `--wait:${(r() * 2.4).toFixed(2)}s;--turn:${Math.round(r() * 720 - 360)}deg;--sway:${(r() * 6 - 3).toFixed(1)}em;--c:${paints[i % paints.length]}`,
+      }));
+    }
   }
 
   /* ── The phone back in ───────────────────────────────────────────────── */
@@ -1969,6 +1999,7 @@ const PM = (() => {
         applyWords();
         fillSettings();
         renderTv();
+        sendViews();   // the phones' words and look follow at once
         const now = document.querySelector('#pm-settings input[name="pm-what"]:checked');
         if (now) now.focus();
         return;

@@ -16,8 +16,10 @@ let in by the camera, a canvas standing in for a webcam, one by its link
 pasted; a turn on a phone, doubts, a turn taken over at the screen, a phone
 lost and let in again, one taken out, a phone that starts the game); trailers
 that do not play (passed over at no cost, one that is slow, none that
-plays); the two languages; and the screens at the sizes of phones, tablets
-and TVs, with ten players.
+plays); the two languages; the screens at the sizes of phones, tablets
+and TVs, with ten players; a game of music videos, with a stand-in for
+YouTube's player; and the page's dress, a cinema for films and a stage for
+music, of which nothing may share any room with YouTube's player.
 
 Start a server on the repository root and headless Chrome, by default on
 ports 8873 and 9373 (PM_HTTP_PORT and PM_CDP_PORT for others). Check the
@@ -1453,8 +1455,217 @@ async def music():
         await br.end()
 
 
+# ── The look ──────────────────────────────────────────────────────────────
+
+# Everything of the page's that shares room with YouTube's player, whether or
+# not it lets the pointer through: every element laid out and in sight that
+# is neither the player nor around it, and what a pointer meets at 25 places
+# over the player.
+ON_PLAYER = """(() => { const f = document.querySelector('#pm-ytbox iframe'), r = f.getBoundingClientRect(), found = [];
+  const said = (e) => e.id ? '#' + e.id : (typeof e.className === 'string' && e.className ? '.' + e.className.split(' ')[0] : e.tagName.toLowerCase());
+  for (const e of document.querySelectorAll('body *')) {
+    if (e === f || e.contains(f)) continue;
+    const s = getComputedStyle(e);
+    if (s.display === 'none' || s.visibility !== 'visible') continue;
+    for (const b of e.getClientRects()) {
+      if (b.width > 0 && b.height > 0 && b.left < r.right - 0.5 && r.left < b.right - 0.5 && b.top < r.bottom - 0.5 && r.top < b.bottom - 0.5) { found.push(said(e)); break; }
+    }
+  }
+  for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) {
+    const hit = document.elementFromPoint(r.left + r.width * (i + 0.5) / 5, r.top + r.height * (j + 0.5) / 5);
+    if (hit !== f) found.push('at ' + i + ',' + j + ': ' + (hit ? said(hit) : 'nothing'));
+  }
+  return found; })()"""
+# Where the parts of the house are, seen from the stage: the pelmet, the two
+# wings and the apron.
+HOUSE = """(() => { const st = document.getElementById('pm-stage').getBoundingClientRect();
+  return ['.pm-pelmet', '.pm-wing-l', '.pm-wing-r', '.pm-apron'].map((q) => { const e = document.querySelector(q), r = e.getBoundingClientRect();
+    if (!e.getClientRects().length || r.width < 1 || r.height < 1) return 'away';
+    return r.bottom <= st.top + 0.5 ? 'above' : r.top >= st.bottom - 0.5 ? 'below' : r.right <= st.left + 0.5 ? 'left' : r.left >= st.right - 0.5 ? 'right' : 'on the stage'; }); })()"""
+AROUND = ['above', 'left', 'right', 'below']
+# The curtain's two halves: drawn over the whole picture, parted off it, or between.
+DRAPES = """(() => { const d = document.getElementById('pm-drapes'), p = document.getElementById('pm-pic').getBoundingClientRect();
+  if (getComputedStyle(d).display === 'none') return 'away';
+  const l = d.querySelector('.pm-drape-l').getBoundingClientRect(), r = d.querySelector('.pm-drape-r').getBoundingClientRect();
+  if (l.right <= p.left + 1 && r.left >= p.right - 1) return 'parted';
+  if (l.left <= p.left + 1 && r.right >= p.right - 1 && l.right >= r.left - 1 && l.top <= p.top + 1 && l.bottom >= p.bottom - 1) return 'drawn';
+  return 'moving'; })()"""
+VELVET = "getComputedStyle(document.getElementById('pm-tv')).getPropertyValue('--pm-velvet').trim()"
+BULBS = "(s => [s.animationName, s.animationPlayState, s.animationDuration])(getComputedStyle(document.querySelector('.pm-bar'), '::before'))"
+MOOD = "document.getElementById('pm-tv').dataset.mood"
+
+
+async def look():
+    br = await Browser().start()
+    try:
+        # a cinema, for films
+        tv = await big_screen(br, settings={'goal': 5, 'tickets': 2, 'clip': 30, 'doubtSec': 8})
+        check('a game of films is dressed as a cinema', await tv.js("document.documentElement.dataset.pmWhat"), 'films')
+        red = await tv.js(VELVET)
+        bulbs = await tv.js(BULBS)
+        check('the sign’s bulbs run', bulbs[:2], ['pm-bulbs', 'running'])
+        check('nothing is thrown, and the sign is at rest', [await tv.js("document.getElementById('pm-confetti').childElementCount"), await tv.js(MOOD)], [0, ''])
+        await add_local(tv, 'Anna')
+        await add_local(tv, 'Bo')
+        await tv.js("""(() => { const v = document.getElementById('pm-video'), real = v.play.bind(v); let n = 0;
+          v.play = () => (n++ ? real() : Promise.reject(new DOMException('not allowed', 'NotAllowedError'))); return 1; })()""")
+        await tv.click_on('#pm-start')
+        await tv.until("PM.inspect().video.state === 'blocked'", 10)
+        check('before a trailer plays the curtain is drawn over the picture', [await tv.js("document.getElementById('pm-drapes').dataset.drawn"), await tv.js(DRAPES)], ['true', 'drawn'])
+        check('the page’s words are on it, and its button can be pressed', [await tv.shown('#pm-curtain-text'), await tv.reachable('#pm-curtain-btn')], [True, True])
+        check('the house is around the picture, no part of it on the picture', await tv.js(HOUSE), AROUND)
+        r = await tv.rect('#pm-stage')
+        h = await tv.rect('#pm-house')
+        check('the picture keeps its shape, with room', [abs(r[2] / r[3] - 16 / 9) < 0.02, r[2] >= 640], [True, True])
+        check('the house is on the page', [h[0] >= 0, h[0] + h[2] <= 1440, await tv.js("document.documentElement.scrollWidth <= innerWidth + 1")], [True, True, True])
+        await tv.click_on('#pm-curtain-btn')
+        await playing(tv)
+        check('the trailer plays: the curtain parts', [await tv.js("document.getElementById('pm-drapes').dataset.drawn"), await tv.until(DRAPES + " === 'parted'", 3)], ['false', True])
+        check('and the picture is the trailer’s', await tv.js("""(() => { const p = document.getElementById('pm-pic').getBoundingClientRect();
+          return [0.1, 0.5, 0.9].every(x => document.elementFromPoint(p.left + p.width * x, p.top + p.height / 2) === document.getElementById('pm-video')); })()"""))
+        await tv.shot('look-films')
+        await tv.js("(document.getElementById('pm-video').playbackRate = 8, 1)")
+        await tv.until("PM.inspect().video.state === 'held'", 6)
+        await tv.js("(document.getElementById('pm-video').playbackRate = 4, 1)")
+        check('a trailer held before its end: the curtain is drawn again', [await tv.js("document.getElementById('pm-drapes').dataset.drawn"), await tv.until(DRAPES + " === 'drawn'", 3)], ['true', True])
+        t0 = await turn(tv)
+        await place_here(tv, t0['right'])
+        await tv.until("PM.inspect().phase === 'doubt'", 3)
+        check('while the others may doubt, the sign is at rest', await tv.js(MOOD), '')
+        await tv.click_on('#pm-reveal')
+        await tv.until("PM.inspect().phase === 'reveal'", 5)
+        fast = await tv.js(BULBS)
+        check('a film placed right: the sign says so, its bulbs running faster', [await tv.js(MOOD), fast[1], float(fast[2][:-1]) < float(bulbs[2][:-1])], ['right', 'running', True])
+        check('the film in the line is marked right', await tv.js("document.querySelectorAll('#pm-line .pm-card-right').length"), 1)
+        check('and the curtain parts for the rest of the trailer', await tv.until(DRAPES + " === 'parted'", 3))
+        await tv.click_on('#pm-next')
+        await tv.until("PM.inspect().phase === 'watch' && PM.inspect().film === 2", 5)
+        check('the next trailer: the sign is at rest again', await tv.js(MOOD), '')
+        await playing(tv)
+        t1 = await turn(tv)
+        await place_here(tv, t1['wrong'])
+        await tv.until("PM.inspect().phase === 'doubt'", 3)
+        await tv.click_on('#pm-reveal')
+        await tv.until("PM.inspect().phase === 'reveal'", 5)
+        check('a film placed wrong: the sign’s bulbs stand still', [await tv.js(MOOD), (await tv.js(BULBS))[1]], ['wrong', 'paused'])
+        await tv.shot('look-films-wrong')
+
+        # the end
+        await tv.click_on('#pm-endbtn')
+        await tv.until("PM.inspect().phase === 'over'", 3)
+        s = await tv.state()
+        winners = [p['color'] for p in s['players'] if p['id'] in s['winners']]
+        check('the end: paper is thrown, in the winners’ colours and gold', await tv.js(
+            "(b => [b.childElementCount, [...new Set([...b.children].map(i => i.style.getPropertyValue('--c')))].sort()])(document.getElementById('pm-confetti'))"),
+            [44, sorted(set(winners + ['#f2c14e', '#fff3d0']))])
+        check('it falls', await tv.js("(s => [s.animationName, s.pointerEvents])(getComputedStyle(document.querySelector('#pm-confetti i')))"), ['pm-fall', 'none'])
+        await tv.js("(PM.test.sync(), PM.test.sync(), 1)")
+        check('the end drawn again: no more paper is thrown', await tv.js("document.getElementById('pm-confetti').childElementCount"), 44)
+        check('and is in nobody’s way', [await tv.reachable('#pm-again'), await tv.reachable('#pm-tolobby'), await tv.js(MOOD),
+                                         await tv.js("document.documentElement.scrollWidth <= innerWidth + 1")], [True, True, 'over', True])
+        check('the winner’s row is marked', await tv.js("document.querySelectorAll('#pm-over-list .is-winner').length"), len(winners))
+        await tv.shot('look-over')
+        await tv.call('Emulation.setEmulatedMedia', {'features': [{'name': 'prefers-reduced-motion', 'value': 'reduce'}]})
+        check('for someone who has asked for less movement: no paper, bulbs that stand still, a curtain that does not slide',
+              [await tv.js("getComputedStyle(document.getElementById('pm-confetti')).display"), (await tv.js(BULBS))[0],
+               await tv.js("getComputedStyle(document.querySelector('.pm-drape')).transitionDuration")], ['none', 'none', '0s'])
+        await tv.call('Emulation.setEmulatedMedia', {'features': []})
+        await tv.click_on('#pm-again')
+        await tv.until("PM.inspect().phase === 'watch'", 5)
+        check('a new game: the paper is gone, the sign at rest', [await tv.js("document.getElementById('pm-confetti').childElementCount"), await tv.js(MOOD)], [0, ''])
+        await playing(tv)
+        await tv.until(DRAPES + " === 'parted'", 3)
+
+        # the house in windows of other sizes
+        for w, h, want in ((1920, 1080, AROUND), (1280, 720, AROUND), (1024, 768, AROUND), (820, 1180, ['away'] * 4), (800, 500, ['away'] * 4), (390, 664, ['away'] * 4)):
+            await tv.device(w, h, touch=False, dpr=1)
+            await asyncio.sleep(0.25)
+            r = await tv.rect('#pm-stage')
+            check(f'big screen at {w}x{h}: the house is {"around the picture" if want == AROUND else "left out, the picture has the room"}',
+                  [await tv.js(HOUSE), abs(r[2] / r[3] - 16 / 9) < 0.03, r[0] >= -0.5 and r[0] + r[2] <= w + 0.5, await tv.js("document.documentElement.scrollWidth <= innerWidth + 1")],
+                  [want, True, True, True])
+            check(f'big screen at {w}x{h}: the curtain is off the picture while the trailer plays', await tv.js(DRAPES), 'parted')
+        await tv.device(1440, 900, touch=False, dpr=1)
+
+        # the theme: lights up and down
+        seen = {}
+        for theme in ('light', 'dark'):
+            await tv.js(f"(document.documentElement.dataset.theme = {json.dumps(theme)}, 1)")
+            seen[theme] = await tv.js("(s => [s.backgroundColor, s.color])(getComputedStyle(document.getElementById('pm-turn')))")
+        check('the house has its colours with the lights up and with them down', seen['light'] != seen['dark'], True)
+        check('no errors (the look, films)', tv.errors, [])
+        await br.close(tv)
+
+        # a stage, for music; nothing of it may lie on YouTube's player
+        tv = await music_screen(br)
+        check('a game of music videos is dressed as a stage', await tv.js("document.documentElement.dataset.pmWhat"), 'music')
+        check('in colours of its own', [await tv.js(VELVET) != red, bool(red)], [True, True])
+        await add_local(tv, 'Anna')
+        await tv.click_on('#pm-start')
+        await playing(tv)
+        check('the video plays: the curtain is not there at all', [await tv.js(PLAYER_SEEN), await tv.js(DRAPES)], [True, 'away'])
+        check('the house is around the stage', await tv.js(HOUSE), AROUND)
+        check('nothing of the page’s shares any room with the player', await tv.js(ON_PLAYER), [])
+        await tv.js("""(() => { const d = document.createElement('div'); d.id = 'veil';
+          d.style.cssText = 'position:fixed;inset:0;pointer-events:none;opacity:0'; document.body.append(d); return 1; })()""")
+        check('(something unseen laid over it, letting the pointer through, would be found)', await tv.js(ON_PLAYER), ['#veil'])
+        await tv.js("(document.getElementById('veil').remove(), 1)")
+        await tv.shot('look-music')
+        await tv.key(' ', code='Space', vk=32, text=' ')
+        await tv.until("PM.inspect().video.state === 'paused'", 3)
+        check('paused: still nothing', [await tv.js(PLAYER_SEEN), await tv.js(ON_PLAYER)], [True, []])
+        await tv.key(' ', code='Space', vk=32, text=' ')
+        await playing(tv, 3)
+        await tv.js("(__yt.players[0].t = 29.6, 1)")
+        await tv.until("PM.inspect().video.state === 'held'", 4)
+        check('stopped at the time set: the player is out of sight and the curtain drawn where it was', [await tv.js(PLAYER_SEEN), await tv.js(DRAPES)], [False, 'drawn'])
+        await tv.click_on('#pm-curtain-btn')
+        await playing(tv, 3)
+        check('watched again: the curtain is gone at once, before the player is asked to play',
+              [await tv.js(DRAPES), await tv.js(ON_PLAYER), await tv.js("__yt.log.filter(e => e[0] === 'play').pop()[2]")], ['away', [], 'visible'])
+        await tv.js("(__yt.players[0].t = 29.8, 1)")
+        await tv.until("PM.inspect().video.state === 'held'", 4)
+        t0 = await turn(tv)
+        await place_here(tv, t0['right'], t0['y'])
+        await tv.until("PM.inspect().phase === 'reveal'", 3)
+        await playing(tv, 3)
+        check('the answer shown: the sign says right, and nothing is on the player', [await tv.js(MOOD), await tv.js(PLAYER_SEEN), await tv.js(ON_PLAYER)], ['right', True, []])
+        for w, h, want in ((1920, 1080, AROUND), (1024, 768, AROUND), (1024, 640, AROUND), (800, 500, ['away'] * 4), (700, 900, ['away'] * 4)):
+            await tv.device(w, h, touch=False, dpr=1)
+            await asyncio.sleep(0.25)
+            r = await tv.rect('#pm-ytbox iframe')
+            check(f'big screen at {w}x{h}, music: the house is {"around the stage" if want == AROUND else "left out"}, nothing on the player, which keeps its shape and size',
+                  [await tv.js(HOUSE), await tv.js(ON_PLAYER), abs(r[2] / r[3] - 16 / 9) < 0.03, r[2] >= 200 and r[3] >= 200, await tv.js("document.documentElement.scrollWidth <= innerWidth + 1")],
+                  [want, [], True, True, True])
+        await tv.device(1440, 900, touch=False, dpr=1)
+        await tv.click_on('#pm-endbtn')
+        await tv.until("PM.inspect().phase === 'over'", 3)
+        check('the end of a game of songs: paper, and the player out of sight', [await tv.js("document.getElementById('pm-confetti').childElementCount"), await tv.shown('#pm-ytbox iframe')], [44, False])
+        check('no errors (the look, music)', tv.errors, [])
+        await br.close(tv)
+
+        # the look follows the choice in Settings, and reaches the phones
+        tv = await big_screen(br, pre=TUBE)
+        await tv.js("(PM.test.YT = window.__YT, PM.test.cards = null, 1)")
+        ada = await join(br, tv, 'Ada', by='paste')
+        check('a phone in a game of films has the cinema’s colours', await ada.js("document.documentElement.dataset.pmWhat"), 'films')
+        await tv.click_on('#pm-setbtn2')
+        await tv.click_on('#pm-settings label[for="pm-what-music"]')
+        check('music videos chosen: the look changes at once, Settings with it',
+              [await tv.until("document.documentElement.dataset.pmWhat === 'music'", 3), await tv.js(VELVET) != red,
+               await tv.js("getComputedStyle(document.getElementById('pm-settings')).getPropertyValue('--pm-velvet').trim()") != red], [True, True, True])
+        check('and on the phone', await ada.until("document.documentElement.dataset.pmWhat === 'music'", 4))
+        await tv.click_on('#pm-settings label[for="pm-what-films"]')
+        check('and back', [await tv.until("document.documentElement.dataset.pmWhat === 'films'", 3), await tv.js(VELVET), await ada.until("document.documentElement.dataset.pmWhat === 'films'", 4)],
+              [True, red, True])
+        for p in (tv, ada):
+            check(f'no errors ({p.name}, the look)', p.errors, [])
+    finally:
+        await br.end()
+
+
 async def main():
-    which = sys.argv[1:] or ['lobby', 'local', 'phones', 'trailers', 'language', 'layouts', 'music']
+    which = sys.argv[1:] or ['lobby', 'local', 'phones', 'trailers', 'language', 'layouts', 'music', 'look']
     for name in which:
         print(f'\n== {name}')
         try:

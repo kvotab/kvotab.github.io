@@ -15,7 +15,8 @@ phone    The big screen is a Chrome tab, as in test-ui.py; a phone in
 screen   The big screen in Safari's engine, with a Chrome phone let in by
          its link. The trailer plays, stops before its end, and plays on
          with the answer; the next one plays by itself; the picture keeps
-         its shape, and the line and its buttons are on the screen. (Should
+         its shape, with the house around it and the curtain parted, and
+         the line and its buttons are on the screen. (Should
          the engine refuse to play before the page has been pressed, the
          page's Play button is tried; test-ui.py tries it with a refusal
          made up.)
@@ -23,8 +24,9 @@ screen   The big screen in Safari's engine, with a Chrome phone let in by
 music    A game of music videos on the big screen in Safari's engine, with
          test-ui.py's stand-in for YouTube's player (nothing is asked of
          YouTube): the stage with its strip under the picture, the player in
-         its shape with nothing lying on it, out of sight when the video is
-         stopped at the time set, and the answer under it.
+         its shape with nothing of the page's sharing any room with it, out
+         of sight when the video is stopped at the time set, and the answer
+         under it.
 
 No sound is made: the clip's volume is set to nothing before anything plays
 (the engine has no switch for it as Chrome has).
@@ -315,11 +317,13 @@ async def screen():
         check('twelve of its twenty seconds before the answer', [round(s['video']['duration']), round(s['video']['limit'])], [20, 12])
         st = await w.js("(r => [r.width, r.height])(document.getElementById('pm-stage').getBoundingClientRect())")
         check('the picture has its shape and a fair size', [abs(st[0] / st[1] - 16 / 9) < 0.02, st[0] > 600], [True, True])
+        check('the house is around the picture, and the curtain has parted', [await w.js(T.HOUSE), await w.until(T.DRAPES + " === 'parted'", 4)], [T.AROUND, True])
         check('the players, the line and its buttons are on the screen', await w.on_screen(['#pm-score .pm-score-row:last-child', '#pm-turn-head', '#pm-line .pm-slot', '#pm-endbtn']), [])
         check('nothing scrolls sideways', await w.js("document.documentElement.scrollWidth <= innerWidth + 1"))
         await w.js("(document.getElementById('pm-video').playbackRate = 8, 1)")
         check('the trailer stops before its end', await w.until("PM.inspect().video.state === 'held'", 8))
         await w.js("(document.getElementById('pm-video').playbackRate = 4, 1)")
+        check('and the curtain is drawn over it', await w.until(T.DRAPES + " === 'drawn'", 4))
         s = await w.state()
         who = next(p for p in s['players'] if p['id'] == s['cur']['who'])
         years = [c['y'] for c in who['line']]
@@ -342,6 +346,7 @@ async def screen():
         await w.click('#pm-endbtn')
         check('the end', await w.until("PM.inspect().phase === 'over'", 5))
         check('with its buttons on the screen', await w.on_screen(['#pm-over-head', '#pm-again', '#pm-tolobby']), [])
+        check('and paper thrown, falling', await w.js("(b => [b.childElementCount, getComputedStyle(b.firstElementChild).animationName])(document.getElementById('pm-confetti'))"), [44, 'pm-fall'])
         check('no errors on the phone', ph.errors, [])
         await w.ended('the big screen')
     finally:
@@ -369,6 +374,8 @@ async def music():
         r = await w.js("(r => [r.width, r.height])(document.querySelector('#pm-ytbox iframe').getBoundingClientRect())")
         check('the player has the shape of a screen and a fair size', [abs(r[0] / r[1] - 16 / 9) < 0.02, r[0] > 600], [True, True])
         check('it is seen, with nothing lying on it', [await w.js(T.PLAYER_SEEN), await w.js(T.ON_TOP)], [True, 'the player'])
+        check('the stage is dressed for music, its house around it, and nothing of the page\'s shares any room with the player',
+              [await w.js("document.documentElement.dataset.pmWhat"), await w.js(T.HOUSE), await w.js(T.DRAPES), await w.js(T.ON_PLAYER)], ['music', T.AROUND, 'away', []])
         check('the page\'s buttons are under it', await w.js(T.OVERLAP + "('#pm-ctl', '#pm-ytbox iframe')"), False)
         check('the stage, the line and its buttons are on the screen', await w.on_screen(['#pm-stage', '#pm-playbtn', '#pm-turn-head', '#pm-line .pm-slot', '#pm-endbtn']), [])
         check('nothing scrolls sideways', await w.js("document.documentElement.scrollWidth <= innerWidth + 1"))
@@ -386,6 +393,7 @@ async def music():
         check('the video plays on, in sight', [await w.until("PM.inspect().video.state === 'playing'", 5), await w.js(T.PLAYER_SEEN)], [True, True])
         check('the answer is under the player, beside the buttons', [await w.js(T.OVERLAP + "('#pm-answer', '#pm-ytbox iframe')"),
               await w.js(T.OVERLAP + "('#pm-answer', '#pm-ctl')"), await w.on_screen(['#pm-answer', '#pm-ctl', '#pm-next'])], [False, False, []])
+        check('with the answer shown, nothing is on the player', await w.js(T.ON_PLAYER), [])
         await w.shot()
         await w.click('#pm-next')
         check('the next song plays by itself', await w.until("PM.inspect().film === 2 && PM.inspect().video.state === 'playing'", 10))
