@@ -3,7 +3,8 @@
 A drawing party game for 3 to 10 players. Every player draws on their own
 phone, with a big screen for the picture or with the phones only. Everyone but
 one knows the word; that one is out cycling (*ute och cyklar*). Take turns
-adding to one picture with a little ink each, then vote for who did not know.
+adding to one picture, with a little ink each or with one line each, then vote
+for who did not know.
 Play with the game's words or your own. The phones join by QR code. They talk
 to each other directly over the Wi-Fi, with no server, or, where the site has
 its relay set up ([relay/](relay/README.md)), through it: by a room code of
@@ -12,6 +13,25 @@ back by itself.
 
 **Page:** [`cyklar.html`](../cyklar.html) · **On the web:** <https://kvotab.se/cyklar.html>,
 or shorter, as a phone is told to type it, <https://kvotab.se/cyklar>
+
+## Two ways to draw
+
+*Ink a turn* in the settings says how a turn is drawn. With ink (a little,
+some or lots) a turn is as many lines as the ink is enough for: lift the
+finger and draw again, Undo takes a line back, and the turn ends at Done, when
+the ink has run out, or with the clock. With *One line* the ink has no end,
+but a turn is one line: it is drawn for as long as the finger stays down, and
+the turn ends when the finger lifts, with nothing to take back. A player may
+pass in both.
+
+Three things about one line a turn that are not in its name. A tap alone (a
+touch that goes less than 1.5 % of the board's width) is no line: it leaves no
+mark and the turn goes on, so that a phone picked up by its screen costs
+nobody a turn. A line that its phone was drawing when its contact with the
+game went is taken back, and the turn stays the player's, to draw the line
+anew when the phone is back. And no line is without end in a page's memory: it
+stops at 60 times the board's width, which is more than paints the whole paper
+over.
 
 ## How it looks
 
@@ -70,7 +90,7 @@ folder.
 
 | Path | What it is |
 |---|---|
-| `js/cyklar-game.js` | the rules: the waiting room, the cards, the order of drawing, the ink, the votes, the guess and the points |
+| `js/cyklar-game.js` | the rules: the waiting room, the cards, the order of drawing, the ink or the one line of a turn, the votes, the guess and the points |
 | `js/cyklar-words.js` | the categories and their words, in Swedish and English |
 | `js/cyklar-net.js` | the connection: WebRTC data channels between the devices, opened by a handshake each side shows as a code; and the game's and a phone's ends of the relay |
 | `js/cyklar-qr.js` | making the QR codes |

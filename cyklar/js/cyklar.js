@@ -54,6 +54,7 @@ const CY = (() => {
   const HOLD_MS = 8000;          // a phone that came by the room's code and lost its connection: its place is held this long
   const ROOM_WAIT_MS = 5000;     // the relay has this long to open the room before the phones are let in over the Wi-Fi
   const INK_GRACE_MS = 1500;
+  const PIC_PTS = 8000;         // numbers of one line in one message of a picture (40 KB)
   const SVGNS = 'http://www.w3.org/2000/svg';
 
   /* ── Words ───────────────────────────────────────────────────────────── */
@@ -87,9 +88,9 @@ const CY = (() => {
       start: 'Start',
       needMore: 'At least {n} players are needed.',
       change: 'Change',
-      setSummary: '{rounds} rounds · {turns} · {ink} ink · {time}',
+      setSummary: '{rounds} rounds · {turns} · {ink} · {time}',
       turnsEach: '{n} turns each', turnsEach1: '1 turn each',
-      inkWord_little: 'a little', inkWord_some: 'some', inkWord_lots: 'lots of',
+      inkWord_little: 'a little ink', inkWord_some: 'some ink', inkWord_lots: 'lots of ink', inkWord_line: 'one line a turn',
       timeEach: '{s} s a turn', timeNone: 'no clock',
       choosing: 'choosing a name…',
       away: 'away',
@@ -103,6 +104,7 @@ const CY = (() => {
       drawsNow: '{name} draws',
       turnOf: 'Turn {n} of {of}',
       ink: 'Ink',
+      oneLine: 'One line, until the finger lifts',
       timeLeft: '{s} s',
       skipTurn: 'Skip this turn',
       nextUp: 'Then: {name}',
@@ -158,7 +160,8 @@ const CY = (() => {
       setTimer: 'Time a turn',
       setCats: 'Categories',
       setOwn: 'Your own words (one a line; they make a category of their own)',
-      inkOpt_little: 'A little', inkOpt_some: 'Some', inkOpt_lots: 'Lots',
+      inkOpt_little: 'A little', inkOpt_some: 'Some', inkOpt_lots: 'Lots', inkOpt_line: 'One line',
+      lineNote: 'No end of ink, but one line a turn: the turn ends when the finger lifts.',
       timerOff: 'None',
       needCat: 'Choose a category, or write some words of your own.',
       lockedInGame: 'The settings can be changed between games.',
@@ -195,6 +198,9 @@ const CY = (() => {
       yourTurn: 'Your turn: add to the picture!',
       theirTurn: '{name} is drawing',
       outOfInk: 'Out of ink: the turn ends.',
+      yourLine: 'Your turn: one line!',
+      lineHint: 'Lift your finger and the turn is over.',
+      pass: 'Pass',
       undo: 'Undo',
       youVoted: 'You voted for {name}. Waiting for the others.',
       voteFor: 'Vote for {name}',
@@ -365,9 +371,9 @@ const CY = (() => {
       start: 'Starta',
       needMore: 'Det behövs minst {n} spelare.',
       change: 'Ändra',
-      setSummary: '{rounds} rundor · {turns} · {ink} bläck · {time}',
+      setSummary: '{rounds} rundor · {turns} · {ink} · {time}',
       turnsEach: '{n} drag var', turnsEach1: '1 drag var',
-      inkWord_little: 'lite', inkWord_some: 'lagom med', inkWord_lots: 'mycket',
+      inkWord_little: 'lite bläck', inkWord_some: 'lagom med bläck', inkWord_lots: 'mycket bläck', inkWord_line: 'ett streck per drag',
       timeEach: '{s} s per drag', timeNone: 'ingen klocka',
       choosing: 'väljer namn…',
       away: 'borta',
@@ -381,6 +387,7 @@ const CY = (() => {
       drawsNow: '{name} ritar',
       turnOf: 'Drag {n} av {of}',
       ink: 'Bläck',
+      oneLine: 'Ett streck, tills fingret lyfts',
       timeLeft: '{s} s',
       skipTurn: 'Hoppa över draget',
       nextUp: 'Sedan: {name}',
@@ -436,7 +443,8 @@ const CY = (() => {
       setTimer: 'Tid per drag',
       setCats: 'Kategorier',
       setOwn: 'Egna ord (ett per rad; de blir en egen kategori)',
-      inkOpt_little: 'Lite', inkOpt_some: 'Lagom', inkOpt_lots: 'Mycket',
+      inkOpt_little: 'Lite', inkOpt_some: 'Lagom', inkOpt_lots: 'Mycket', inkOpt_line: 'Ett streck',
+      lineNote: 'Bläcket tar aldrig slut, men det blir ett streck per drag: draget tar slut när fingret lyfts.',
       timerOff: 'Ingen',
       needCat: 'Välj en kategori, eller skriv några egna ord.',
       lockedInGame: 'Inställningarna kan ändras mellan spelen.',
@@ -472,6 +480,9 @@ const CY = (() => {
       yourTurn: 'Din tur: rita vidare på bilden!',
       theirTurn: '{name} ritar',
       outOfInk: 'Bläcket är slut: draget tar slut.',
+      yourLine: 'Din tur: ett streck!',
+      lineHint: 'Lyft fingret och draget är slut.',
+      pass: 'Stå över',
       undo: 'Ångra',
       youVoted: 'Du röstade på {name}. Väntar på de andra.',
       voteFor: 'Rösta på {name}',
@@ -633,7 +644,7 @@ const CY = (() => {
       ['A round', `
         <ol>
           <li><b>Your card.</b> Hold your finger on the card on your phone to see the word, or that you are out cycling. Keep it to yourself.</li>
-          <li><b>Drawing.</b> In turn, each player adds to the one picture with a little ink. Lift your finger and draw again while the ink lasts; Undo takes a line back. Everyone has the same number of turns, in an order drawn at random: anyone may start, the one out cycling too.</li>
+          <li><b>Drawing.</b> In turn, each player adds to the one picture with a little ink. Lift your finger and draw again while the ink lasts; Undo takes a line back. With <i>One line</i> chosen in the settings the ink has no end, but a turn is one line: it ends when you lift your finger, and nothing is taken back (a tap alone leaves no mark and costs no turn). Everyone has the same number of turns, in an order drawn at random: anyone may start, the one out cycling too.</li>
           <li><b>Voting.</b> Everyone votes on their phone for who they think is out cycling. If two or more get the most votes, there is one more vote between them; a second tie means no one is caught.</li>
           <li><b>The guess.</b> Caught or not, the one out cycling guesses the word. If the guess is not the word itself, the others say on their phones whether it counts.</li>
         </ol>`],
@@ -655,7 +666,7 @@ const CY = (() => {
         <p>A phone that is locked, or leaves the page, loses contact after a few seconds, and finds its way back by itself when the page is shown again: you are back with your points. If the page was closed, scan the game’s code again or type its letters: the big screen shows them when someone is away (<i>Let a phone back in</i>), and so does the phone of any player who is in (<i>Let a player back in</i>, at the top). While someone is away the game goes on: their turn can be skipped, and the votes are counted without them.</p>
         <p>A phone that joined over the Wi-Fi does not come back by itself: it scans the game’s code again.</p>`],
       ['Settings', `
-        <p>The gear button sets the number of rounds, the turns each player gets in a round, the ink a turn, the time a turn, and where the words come from: the game’s categories, a list of your own written there, or words that the players write on their phones. The settings are kept on the device that runs the game.</p>`],
+        <p>The gear button sets the number of rounds, the turns each player gets in a round, the ink a turn (or one line a turn, with no end of ink), the time a turn, and where the words come from: the game’s categories, a list of your own written there, or words that the players write on their phones. The settings are kept on the device that runs the game.</p>`],
     ],
     sv: [
       ['Spelet', `
@@ -678,7 +689,7 @@ const CY = (() => {
       ['En runda', `
         <ol>
           <li><b>Ditt kort.</b> Håll fingret på kortet i telefonen för att se ordet, eller att du är ute och cyklar. Visa det inte för någon.</li>
-          <li><b>Ritandet.</b> I tur och ordning ritar var och en vidare på samma bild, med lite bläck. Lyft fingret och rita igen så länge bläcket räcker; Ångra tar tillbaka ett streck. Alla får lika många drag, i en ordning som lottas: vem som helst kan börja, även den som är ute och cyklar.</li>
+          <li><b>Ritandet.</b> I tur och ordning ritar var och en vidare på samma bild, med lite bläck. Lyft fingret och rita igen så länge bläcket räcker; Ångra tar tillbaka ett streck. Med <i>Ett streck</i> valt i inställningarna tar bläcket aldrig slut, men ett drag är ett enda streck: det tar slut när du lyfter fingret, och inget går att ångra (ett tryck utan streck lämnar inget märke och kostar inget drag). Alla får lika många drag, i en ordning som lottas: vem som helst kan börja, även den som är ute och cyklar.</li>
           <li><b>Rösterna.</b> Alla röstar på telefonen på den de tror är ute och cyklar. Får flera flest röster röstar ni en gång till mellan dem; blir det lika igen åker ingen fast.</li>
           <li><b>Gissningen.</b> Fast eller inte, den som var ute och cyklar gissar ordet. Är gissningen inte precis ordet säger de andra på telefonerna om den räknas.</li>
         </ol>`],
@@ -700,7 +711,7 @@ const CY = (() => {
         <p>En telefon som låses, eller lämnar sidan, tappar kontakten efter några sekunder och hittar tillbaka av sig själv när sidan visas igen: då är du tillbaka med dina poäng. Har sidan stängts: skanna spelets kod igen eller skriv dess bokstäver. Storskärmen visar dem när någon är borta (<i>Släpp in en telefon igen</i>), och det gör också telefonen hos varje spelare som är med (<i>Släpp in en spelare igen</i>, högst upp). Spelet fortsätter medan någon är borta: den spelarens drag kan hoppas över, och rösterna räknas ändå.</p>
         <p>En telefon som gick med över wifi kommer inte tillbaka av sig själv: den skannar spelets kod igen.</p>`],
       ['Inställningar', `
-        <p>Kugghjulet ställer in antalet rundor, hur många drag var och en får i en runda, bläcket och tiden per drag, och varifrån orden kommer: spelets kategorier, en egen lista som skrivs där, eller ord som spelarna skriver på sina telefoner. Inställningarna sparas på enheten som sköter spelet.</p>`],
+        <p>Kugghjulet ställer in antalet rundor, hur många drag var och en får i en runda, bläcket per drag (eller ett streck per drag, utan slut på bläcket), tiden per drag, och varifrån orden kommer: spelets kategorier, en egen lista som skrivs där, eller ord som spelarna skriver på sina telefoner. Inställningarna sparas på enheten som sköter spelet.</p>`],
     ],
   };
 
@@ -848,7 +859,7 @@ const CY = (() => {
     return {
       rounds: pickNum(x.rounds, [3, 4, 5, 6, 8, 10], d.rounds),
       turns: pickNum(x.turns, [1, 2, 3], d.turns),
-      ink: ['little', 'some', 'lots'].includes(x.ink) ? x.ink : d.ink,
+      ink: ['little', 'some', 'lots', 'line'].includes(x.ink) ? x.ink : d.ink,
       timer: pickNum(x.timer, [0, 20, 30, 45, 60, 90], d.timer),
       cats: Array.isArray(x.cats) ? x.cats.filter((id) => W.CATS.some((c) => c.id === id)) : null,
       custom: typeof x.custom === 'string' ? x.custom.slice(0, 6000) : '',
@@ -1331,11 +1342,23 @@ const CY = (() => {
       const pid = link.pid;
       if (!pid || tv.links.get(pid) !== link) return;
       tv.links.delete(pid);
+      lineCut(pid);
       if (link.relay && HELD.has(why)) {
         clearTimeout(tv.held.get(pid));
         tv.held.set(pid, setTimeout(() => { tv.held.delete(pid); playerGone(pid); }, HOLD_MS));
       } else playerGone(pid);
     };
+  }
+
+  // One line a turn: a line that its phone was drawing when its contact
+  // went is taken back. The turn stays the player's (while their place is
+  // held, or when the phone is back on a new link), to draw the line anew.
+  function lineCut(pid) {
+    if (!G.cutLine(tv.m, pid)) return;
+    broadcast({ t: 'un', id: pid }, pid);
+    paintSoon();
+    renderTurnSoon();
+    sendSoon();
   }
 
   function playerGone(pid) {
@@ -1359,6 +1382,7 @@ const CY = (() => {
       const old = tv.links.get(pid);
       if (old && old !== link) { old.pid = null; old.close('replaced'); }
       const held = unhold(pid);   // back before its place was let go: it never left
+      lineCut(pid);               // (a page opened anew in the middle of its line)
       const r = G.join(m, { id: pid, name: msg.name, color: msg.color, avatar: msg.avatar, ready: !!msg.ready });
       if (!r.ok) {
         link.send({ t: 'no', why: r.why });
@@ -1424,13 +1448,18 @@ const CY = (() => {
         if (kept.length) { broadcast({ t: 'sm', id: pid, p: kept }, pid); paintSoon(); changed = 'ink'; }
         break;
       }
-      case 'se':
-        if (G.strokeEnd(m, pid)) {
+      case 'se': {
+        // (with one line a turn: the turn ends with the line, and a tap is taken back)
+        const how = G.strokeEnd(m, pid, Date.now());
+        if (how === 'turn') changed = true;
+        else if (how === 'tap') { broadcast({ t: 'un', id: pid }, pid); paintSoon(); changed = 'ink'; }
+        else if (how) {
           broadcast({ t: 'se', id: pid }, pid);
           if (m.cur.ink <= 0) inkOut(pid);
           changed = 'ink';
         }
         break;
+      }
       case 'undo':
         if (G.undo(m, pid)) {
           broadcast({ t: 'un', id: pid }, pid);
@@ -1546,17 +1575,24 @@ const CY = (() => {
     const out = [];
     let part = [];
     let size = 0;
+    const flush = () => {
+      out.push({ t: out.length ? 'pic+' : 'pic', s: part });
+      part = [];
+      size = 0;
+    };
     for (const st of G.strokesOf(tv.m)) {
-      const n = st.pts.length * 5 + 40;
-      if (part.length && size + n > 48000) {
-        out.push({ t: out.length ? 'pic+' : 'pic', s: part });
-        part = [];
-        size = 0;
+      // (one line a turn can be longer than a message holds: its points go
+      // in pieces, each after the first marked as more of the same line)
+      for (let at = 0, first = true; first || at < st.pts.length; first = false) {
+        const pts = st.pts.slice(at, at + PIC_PTS);
+        at += pts.length;
+        const n = pts.length * 5 + 40;
+        if (part.length && size + n > 48000) flush();
+        part.push(first ? { id: st.id, pts, turn: st.turn } : { id: st.id, pts, turn: st.turn, more: true });
+        size += n;
       }
-      part.push(st);
-      size += n;
     }
-    out.push({ t: out.length ? 'pic+' : 'pic', s: part });
+    flush();
     return out;
   }
 
@@ -1850,7 +1886,8 @@ const CY = (() => {
       const head = el('div', { class: 'cy-now-head' }, face(p, tv.avatars, 64), el('h2', { text: t('drawsNow', { name: p.name }) }));
       box.style.setProperty('--c', p.color);
       box.append(head, el('p', { class: 'cy-sub', text: t('turnOf', { n: c.turn + 1, of: c.turns }) }));
-      box.append(el('div', { class: 'cy-inkrow' }, el('span', { text: t('ink') }), inkBar(c.ink, c.inkFull)));
+      if (c.line) box.append(el('div', { class: 'cy-inkrow cy-linerow' }, el('span', { text: t('oneLine') })));
+      else box.append(el('div', { class: 'cy-inkrow' }, el('span', { text: t('ink') }), inkBar(c.ink, c.inkFull)));
       if (left != null) {
         const s = Math.ceil(left / 1000);
         box.append(el('p', { class: 'cy-clock' + (s <= 5 ? ' cy-hurry' : ''), text: tv.paused ? t('paused') : t('timeLeft', { s }) }));
@@ -2174,7 +2211,7 @@ const CY = (() => {
     const locked = tv.m.phase !== 'lobby';
     segment(byId('cy-set-rounds'), 'cy-rounds', [3, 4, 5, 6, 8, 10].map((n) => [n, String(n)]), s.rounds);
     segment(byId('cy-set-turns'), 'cy-turns', [1, 2, 3].map((n) => [n, String(n)]), s.turns);
-    segment(byId('cy-set-ink'), 'cy-ink', ['little', 'some', 'lots'].map((k) => [k, t('inkOpt_' + k)]), s.ink);
+    segment(byId('cy-set-ink'), 'cy-ink', ['little', 'some', 'lots', 'line'].map((k) => [k, t('inkOpt_' + k)]), s.ink);
     segment(byId('cy-set-timer'), 'cy-timer', [[20, '20 s'], [30, '30 s'], [45, '45 s'], [60, '60 s'], [90, '90 s'], [0, t('timerOff')]], s.timer);
     segment(byId('cy-set-lang'), 'cy-lang', [['sv', 'Svenska'], ['en', 'English']], lang);
     segment(byId('cy-set-source'), 'cy-source', [['game', t('sourceGame')], ['players', t('sourcePlayers')]], s.source);
@@ -2204,6 +2241,14 @@ const CY = (() => {
     };
     source.onchange = showSource;
     showSource();
+    // one line a turn is another way to draw, not an amount of ink: said under it
+    const ink = byId('cy-set-ink');
+    const showInk = () => {
+      ink.querySelectorAll('p').forEach((p) => p.remove());
+      if ((ink.querySelector('input:checked') || {}).value === 'line') ink.append(el('p', { class: 'cy-setnote', text: t('lineNote') }));
+    };
+    ink.onchange = showInk;
+    showInk();
     byId('cy-settings').showModal();
   }
 
@@ -2545,9 +2590,14 @@ const CY = (() => {
         break;
       case 'pic':
       case 'pic+': {
-        const add = (Array.isArray(msg.s) ? msg.s : []).map((s) => ({ id: s.id, pts: Array.isArray(s.pts) ? s.pts : [], turn: s.turn }));
-        if (msg.t === 'pic') ph.pic = add;
-        else for (const s of add) ph.pic.push(s);
+        if (msg.t === 'pic') ph.pic = [];
+        for (const s of Array.isArray(msg.s) ? msg.s : []) {
+          const pts = Array.isArray(s.pts) ? s.pts : [];
+          const last = ph.pic[ph.pic.length - 1];
+          // (more of a line too long for one message)
+          if (s.more && last && last.id === s.id) for (const n of pts) last.pts.push(n);
+          else ph.pic.push({ id: s.id, pts, turn: s.turn });
+        }
         paintPhone();
         break;
       }
@@ -2557,7 +2607,7 @@ const CY = (() => {
         break;
       case 'sm': {
         const s = lastOf(msg.id);
-        if (s && Array.isArray(msg.p)) { for (const n of msg.p) s.pts.push(n); paintPhone(); }
+        if (s && Array.isArray(msg.p)) { for (const n of msg.p) s.pts.push(n); paintPhoneSoon(); }
         break;
       }
       case 'se':
@@ -2847,10 +2897,16 @@ const CY = (() => {
     line.textContent = '';
     if (v.phase === 'draw' && who) {
       // with no big screen: how far the round has come, too
-      line.append(dot(who.color), mine ? t(ph.ink <= 0 ? 'outOfInk' : 'yourTurn') : t('theirTurn', { name: who.name }) + (v.pocket ? ' · ' + t('turnOf', { n: v.turn + 1, of: v.turns }) : ''));
+      line.append(dot(who.color), mine ? t(ph.ink <= 0 ? 'outOfInk' : oneLine() ? 'yourLine' : 'yourTurn') : t('theirTurn', { name: who.name }) + (v.pocket ? ' · ' + t('turnOf', { n: v.turn + 1, of: v.turns }) : ''));
     } else if (v.phase === 'reveal') line.append(t('revealTitle'));
     else if (v.phase === 'vote') line.append(t('voteTitle'));
     byId('cy-ph-tools').hidden = !mine;
+    // one line a turn: no ink to show and nothing to take back; the button passes
+    const one = oneLine();
+    byId('cy-ph-ink').hidden = one;
+    byId('cy-ph-undo').hidden = one;
+    byId('cy-ph-linehint').hidden = !one;
+    byId('cy-ph-done').textContent = t(one ? 'pass' : 'done');
     renderInk();
     tickClock();
     paintPhone();
@@ -2889,6 +2945,15 @@ const CY = (() => {
     paintPhone();
   }
 
+  // While a line grows, under the finger or as it comes from another phone:
+  // the picture painted once a frame at most (with one line a turn a line can
+  // have thousands of points, and a finger moves more often than a frame).
+  function paintPhoneSoon() {
+    if (ph.paintQueued) return;
+    ph.paintQueued = true;
+    requestAnimationFrame(() => { ph.paintQueued = false; paintPhone(); });
+  }
+
   function paintPhone() {
     const c = byId('cy-ph-board');
     if (!ph.v || !c.width) return;
@@ -2924,7 +2989,13 @@ const CY = (() => {
 
   function canDraw() {
     const v = ph.v;
-    return !!v && !ph.lost && v.phase === 'draw' && v.who === ph.me.pid && !v.paused;
+    if (!v || ph.lost || v.phase !== 'draw' || v.who !== ph.me.pid || v.paused) return false;
+    return !(oneLine() && ph.myStrokes.length);   // one line a turn: it is drawn
+  }
+
+  // Whether the game is played with one line a turn (and no end of ink).
+  function oneLine() {
+    return !!(ph.v && ph.v.settings && ph.v.settings.ink === 'line');
   }
 
   function renderVote() {
@@ -3343,10 +3414,17 @@ const CY = (() => {
         paintPhone();
       },
       onMove: (p) => { if (ph.link) ph.link.send({ t: 'sm', p }); },
-      onDraw: () => paintPhone(),
-      onEnd: () => {
+      onDraw: () => paintPhoneSoon(),
+      onEnd: (pts) => {
         if (ph.link) ph.link.send({ t: 'se' });
-        if (ph.ink <= 0) byId('cy-ph-turn').textContent = t('outOfInk');
+        if (oneLine() && B.inkOf(pts) - B.DOT < G.TAP) {
+          // a tap is no line (the rules take it back too): nothing is left, and the turn goes on
+          ph.myStrokes = ph.myStrokes.filter((s) => s !== pts);
+          ph.pic = ph.pic.filter((s) => s.pts !== pts);
+          ph.ink = ph.v.inkFull;
+          renderInk();
+          paintPhone();
+        } else if (ph.ink <= 0) byId('cy-ph-turn').textContent = t('outOfInk');
       },
       onInk: (left) => { ph.ink = left; renderInk(); },
       onEmpty: () => { byId('cy-ph-turn').textContent = t('outOfInk'); },

@@ -27,12 +27,16 @@ the big screen at three sizes; and a room at a relay (the section room: the
 room's code on the big screen, phones in by it scanned and typed, connections
 cut and found again, a place held, the Wi-Fi as the other way in and as what
 the game falls back on, the relay out of reach and back, a game with phones
-only, and a site with no relay).
+only, and a site with no relay); the page's dress (the section look); and
+one line a turn (the section line: the setting, a game in which a line of
+any length ends its turn when the finger lifts, a tap, a line cut short by
+its phone's connection going, a long line sent in pieces, and a game with
+ink and one with phones only beside it).
 
-No section but room has a relay: every page is told which relay the site has
-before its scripts run (window.__kvotRelay), and that is none. The section
-room starts the tests' own relay, relay-local.mjs, on port 8972
-(CY_RELAY_PORT for another), and needs node.
+No section but room and line has a relay: every page is told which relay
+the site has before its scripts run (window.__kvotRelay), and that is none.
+Those two start the tests' own relay, relay-local.mjs, on port 8972
+(CY_RELAY_PORT for another), and need node.
 
 Start a server on the repository root and headless Chrome, by default on
 ports 8872 and 9372 (CY_HTTP_PORT and CY_CDP_PORT for others). Check the
@@ -2983,8 +2987,372 @@ async def look():
         await br.end()
 
 
+# ── One line a turn ──────────────────────────────────────────────────────────
+
+async def finger_down(ph, pts, touch=False, pause=0.012):
+    """A finger put down on the board, moved along pts (fractions of the
+    board's size) and kept down. Gives back where it is."""
+    r = await ph.rect('#cy-ph-board')
+
+    def at(u, v):
+        return r[0] + u * r[2], r[1] + v * r[3]
+
+    x, y = at(*pts[0])
+    if touch:
+        await ph.call('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': x, 'y': y, 'id': 1}]})
+    else:
+        await ph.call('Input.dispatchMouseEvent', {'type': 'mousePressed', 'x': x, 'y': y, 'button': 'left', 'clickCount': 1, 'buttons': 1})
+    for u, v in pts[1:]:
+        x, y = at(u, v)
+        if touch:
+            await ph.call('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': [{'x': x, 'y': y, 'id': 1}]})
+        else:
+            await ph.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': x, 'y': y, 'button': 'left', 'buttons': 1})
+        await asyncio.sleep(pause)
+    return x, y
+
+
+# What the phone on turn shows of its tools: the turn's line, the hint, the ink's bar, Undo, and the button's word.
+LINE_TOOLS = ("[document.getElementById('cy-ph-turn').textContent, " + SHOWN + "('cy-ph-linehint'), document.getElementById('cy-ph-linehint').textContent, "
+              + SHOWN + "('cy-ph-ink'), " + SHOWN + "('cy-ph-undo'), document.getElementById('cy-ph-done').textContent]")
+# The big screen's turn: what is in the ink's place, how many lines of text it takes, the ink's bars, and whether the page scrolls.
+LINE_TV = """(() => {
+  const row = document.querySelector('#cy-turn .cy-linerow'), span = row && row.querySelector('span');
+  const d = document.documentElement;
+  return [row ? row.textContent : '', span ? span.getClientRects().length : 0, document.querySelectorAll('#cy-turn .cy-ink').length,
+          d.scrollHeight > innerHeight + 1 || d.scrollWidth > innerWidth + 1];
+})()"""
+# On the big screen: every message of the picture that the game sends from now on, as [kind, [numbers, more] of each piece, characters].
+PIC_SPY = """(() => {
+  const L = CY_NET.RelayLink.prototype, send = L.send;
+  window.__pics = [];
+  L.send = function (m) {
+    if (m && (m.t === 'pic' || m.t === 'pic+')) window.__pics.push([m.t, m.s.map((x) => [x.pts.length, !!x.more]), JSON.stringify(m).length]);
+    return send.call(this, m);
+  };
+  return 1;
+})()"""
+# A phone draws a line of 5,500 points, 44 boards long, straight through its link (no finger is that quick in a test).
+LONG_LINE = """(() => {
+  const l = CY.test.ph().link, pts = [];
+  for (let k = 0; k < 5500; k++) { const v = (k * 8) % 1600; pts.push(100 + (v <= 800 ? v : 1600 - v), 100 + Math.floor(k / 200) * 8); }
+  l.send({ t: 'sb', x: pts[0], y: pts[1] });
+  for (let i = 2; i < pts.length; i += 1000) l.send({ t: 'sm', p: pts.slice(i, i + 1000) });
+  l.send({ t: 'se' });
+  return pts.length;
+})()"""
+SUM = "(list => list.map((s) => [s.id, s.pts.length, s.pts.reduce((a, b) => (a * 31 + b) % 1000003, 7)]))"
+# On the big screen: the game is kept from hearing that a phone's finger lifted, until __letGo().
+HOLD_SE = """((pid) => {
+  const l = CY.test.tv().links.get(pid), take = l.onmessage;
+  window.__held = null;
+  l.onmessage = (m) => { if (m.t === 'se' && !window.__held) { window.__held = m; return; } take(m); };
+  window.__letGo = () => { l.onmessage = take; const m = window.__held; window.__held = null; if (m) take(m); return 1; };
+  return 1;
+})(%s)"""
+
+
+async def line():
+    relay = Relay()
+    await relay.start()
+    try:
+        await line_game()
+        await line_ink()
+        await line_pocket()
+    finally:
+        relay.stop()
+
+
+async def line_game():
+    br = Browser()
+    await br.start()
+    try:
+        # ── the setting ──
+        tv = await big_screen(br, granted=True, relay=RELAY, settings={'rounds': 3, 'turns': 2, 'ink': 'some', 'timer': 0, 'cats': None, 'custom': ''})
+        await tv.click_on('#cy-setbtn2')
+        await tv.until("document.getElementById('cy-settings').open", 3)
+        notes = "[...document.querySelectorAll('#cy-set-ink .cy-setnote')].map(p => p.textContent)"
+        check('Settings: the ink a turn, or one line', await tv.js("[...document.querySelectorAll('#cy-set-ink label')].map(l => l.textContent)"), ['A little', 'Some', 'Lots', 'One line'])
+        check('... with ink chosen nothing is said under it', await tv.js(notes), [])
+        await tv.click_on('#cy-set-ink label:nth-of-type(4)')
+        check('... One line says what it is', await tv.js(notes), ['No end of ink, but one line a turn: the turn ends when the finger lifts.'])
+        await tv.click_on('#cy-set-ink label:nth-of-type(2)')
+        check('... and the words go with it', await tv.js(notes), [])
+        await tv.click_on('#cy-set-ink label:nth-of-type(4)')
+        await tv.shot('n1-settings')
+        await tv.click_on('#cy-settings .cy-dialog-foot button')
+        await tv.until("!document.getElementById('cy-settings').open", 3)
+        check('the waiting room says how the game is drawn', await tv.js(TEXT + "('cy-setsum')"), '3 rounds · 2 turns each · one line a turn · no clock')
+        check('... and the choice is kept for the next game', await tv.js("JSON.parse(localStorage.getItem('cyklar.v1')).settings.ink"), 'line')
+        await tv.click_on('#cy-helpbtn')
+        text = await tv.js("document.getElementById('cy-help-body').innerText")
+        check('How to play tells of it', ['With One line chosen in the settings the ink has no end' in text, 'a tap alone leaves no mark' in text, 'or one line a turn, with no end of ink' in text], [True, True, True])
+        await tv.click_on('#cy-help [data-close]')
+
+        # ── a game ──
+        code = await tv.js("CY.inspect().room")
+        ada = await join_room(br, code, 'Ada')
+        bo = await join_room(br, code, 'Bo', touch=True)
+        cecilia = await join_room(br, code, 'Cecilia')
+        phones = [ada, bo, cecilia]
+        touch = {'Ada': False, 'Bo': True, 'Cecilia': False}
+        await tv.until("CY.inspect().players.filter(p => p.name).length === 3", 5)
+        check('the phones are told how the game is drawn', [await p.js("CY.inspect().v.settings.ink") for p in phones], ['line'] * 3)
+        await tv.click_on('#cy-start')
+        await tv.until("CY.inspect().phase === 'reveal'", 5)
+        for p in phones:
+            await p.until("CY.inspect().screen === 'reveal'", 5)
+            await hold_card(p, touch[p.name])
+        check('the drawing starts', await tv.until("CY.inspect().phase === 'draw'", 5), True)
+        s = await tv.state()
+        ph_of = by_id(s, phones)
+        order = s['cur']['order']
+        first, second, third = [ph_of[i] for i in order]
+        turn_is = "[CY.inspect().cur.turn, CY.inspect().cur.who]"
+
+        # the first turn: what is shown, a tap, a long line, the finger lifted
+        t = touch[first.name]
+        others = [second, third]
+        await first.until("CY.inspect().screen === 'board' && !document.getElementById('cy-ph-tools').hidden", 4)
+        check('the phone on turn: one line, with no ink to watch, nothing to take back, and a way to pass', await first.js(LINE_TOOLS),
+              ['Your turn: one line!', True, 'Lift your finger and the turn is over.', False, False, 'Pass'])
+        check('... the big screen says it in the place of the ink, on one line', await tv.js(LINE_TV), ['One line, until the finger lifts', 1, 0, False])
+        await fits(first, 'board', ['#cy-ph-board', '#cy-ph-linehint', '#cy-ph-done'], 'board (one line a turn)')
+        await first.device(390, 664, touch=t)
+        await asyncio.sleep(0.2)
+        for w, h in TV_SIZES + [(800, 1000)]:
+            await tv.device(w, h, dpr=1)
+            await asyncio.sleep(0.25)
+            check(f'the big screen\'s turn at {w} x {h}: said on one line, nothing to scroll to', await tv.js(LINE_TV), ['One line, until the finger lifts', 1, 0, False])
+        await tv.device(1440, 900, dpr=1)
+        await asyncio.sleep(0.2)
+        await first.stroke('#cy-ph-board', [(0.5, 0.5)], touch=t)
+        await asyncio.sleep(0.4)
+        check('a tap is no line: nothing is left of it on any screen, and the turn goes on',
+              (await tv.js("CY.inspect().cur.strokes"), await tv.js(turn_is), [await p.js("CY.inspect().pic.length") for p in phones], (await first.js(LINE_TOOLS))[1]),
+              (0, [0, order[0]], [0, 0, 0], True))
+        x, y = await finger_down(first, zigzag(0.12, n=14), touch=t)
+        await tv.until("CY.inspect().cur.strokes === 1", 3)
+        await asyncio.sleep(0.3)
+        n_ph = await first.js("CY.inspect().pic.at(-1).n * 2")
+        check('a line as long as the player likes, far beyond what lots of ink is: point for point on the big screen and the other phones',
+              (await tv.until(f"CY.test.tv().m.cur.strokes.at(-1).pts.length === {n_ph}", 3),
+               await tv.js("CY_GAME.strokeInk(CY.test.tv().m.cur.strokes.at(-1).pts) > 6 * CY_GAME.INK.lots * CY_GAME.SIDE"),
+               [await o.until(f"CY.inspect().pic.length === 1 && CY.inspect().pic.at(-1).n * 2 === {n_ph}", 3) for o in others]), (True, True, [True, True]))
+        check('... the turn is theirs while the finger is down', await tv.js(turn_is), [0, order[0]])
+        await first.shot('n2-phone-line')
+        await tv.shot('n2-tv-line')
+        await first.release(x, y, t)
+        check('the finger lifts: the turn is over, the line stays, and the next player is on',
+              (await tv.until("CY.inspect().cur.turn === 1", 3), await tv.js("CY.inspect().cur.strokes"), await first.until("document.getElementById('cy-ph-tools').hidden", 3),
+               await second.until("CY.inspect().screen === 'board' && !document.getElementById('cy-ph-tools').hidden", 3)), (True, 1, True, True))
+        await first.stroke('#cy-ph-board', [(0.2, 0.92), (0.4, 0.92), (0.6, 0.92)], touch=t)
+        await asyncio.sleep(0.3)
+        check('... whoever drew draws no more', (await tv.js("CY.inspect().cur.strokes"), await first.js("CY.inspect().pic.length")), (1, 1))
+
+        # the second turn: the phone's connection goes under the finger
+        t = touch[second.name]
+        await tv.js(WATCH)
+        x, y = await finger_down(second, [(0.2, 0.2), (0.3, 0.3), (0.4, 0.4), (0.5, 0.5)], touch=t)
+        check('the next line is begun', await tv.until("CY.inspect().cur.strokes === 2", 3), True)
+        # (the phone is kept from finding its way back for a moment, to see what the game does meanwhile)
+        await second.js("(R => { window.__ws = R.ws; R.connect = () => {}; R.ws.close(); return 1; })(CY.test.ph().relay)")
+        check('the phone that draws loses its connection under the finger: what it had drawn is taken back at once, on the big screen and the other phones',
+              (await tv.until("CY.inspect().cur.strokes === 1", 4), [await o.until("CY.inspect().pic.length === 1", 4) for o in (first, third)]), (True, [True, True]))
+        check('... while the phone is still away, its place and its turn held', await tv.js(f"[CY.inspect().links.includes({json.dumps(order[1])}), CY.inspect().held, CY.inspect().cur.turn, CY.inspect().cur.who]"),
+              [False, [order[1]], 1, order[1]])
+        await second.release(x, y, t)
+        await second.js("(R => { delete R.connect; R.connect(); return 1; })(CY.test.ph().relay)")
+        check('... back, it was never shown gone, and the turn is still its own',
+              (await second.until("CY.test.ph().relay.ws !== window.__ws && CY.inspect().connected && !CY.inspect().away", 8), await tv.js("__away"), await tv.js(turn_is)),
+              (True, [], [1, order[1]]))
+        check('... with the picture as it was, and its one line to draw', (await second.until("CY.inspect().pic.length === 1", 3), (await second.js(LINE_TOOLS))[:2]), (True, ['Your turn: one line!', True]))
+        # the game hears of the finger lifting a moment late: no second line is begun meanwhile
+        await tv.until(f"CY.inspect().links.includes({json.dumps(order[1])})", 3)
+        await tv.js(HOLD_SE % json.dumps(order[1]))
+        await second.stroke('#cy-ph-board', [(0.2, 0.2), (0.4, 0.3), (0.6, 0.2)], touch=t)
+        await tv.until("!!window.__held", 3)
+        await second.stroke('#cy-ph-board', [(0.2, 0.5), (0.4, 0.6), (0.6, 0.5)], touch=t)
+        await asyncio.sleep(0.3)
+        check('its line drawn anew: the phone lets no second one be begun, even before the game has said that the turn is over',
+              (await second.js("CY.inspect().pic.length"), await tv.js("[CY.inspect().cur.strokes, CY.inspect().cur.turn]")), (2, [2, 1]))
+        await tv.js("__letGo()")
+        check('... and the line ends its turn', (await tv.until("CY.inspect().cur.turn === 2", 3), await tv.js("CY.inspect().cur.strokes")), (True, 2))
+
+        # the third turn: the same phone opens the page anew in the middle of its line
+        t = touch[third.name]
+        await third.until("CY.inspect().screen === 'board' && !document.getElementById('cy-ph-tools').hidden", 3)
+        x, y = await finger_down(third, [(0.7, 0.2), (0.7, 0.3), (0.7, 0.4)], touch=t)
+        await tv.until("CY.inspect().cur.strokes === 3", 3)
+        third2 = await join_room(br, code, third.name, touch=t, again_of=third, ready=False)
+        check('a phone that opens the page anew in the middle of its line: the line is taken back, and the turn is its own on the new page',
+              (await tv.until("CY.inspect().cur.strokes === 2", 4), await tv.js(turn_is), await third2.until("CY.inspect().screen === 'board' && !document.getElementById('cy-ph-tools').hidden", 5),
+               await third2.js("CY.inspect().pic.length")), (True, [2, order[2]], True, 2))
+        await br.close(third)
+        third = third2
+        phones = [first, second, third]
+        await third.stroke('#cy-ph-board', [(0.7, 0.2), (0.75, 0.35), (0.7, 0.5)], touch=t)
+        check('... its one line there ends the turn', (await tv.until("CY.inspect().cur.turn === 3", 3), await tv.js("CY.inspect().cur.strokes")), (True, 3))
+
+        # the fourth turn: passed
+        t = touch[first.name]
+        await first.until("!document.getElementById('cy-ph-tools').hidden", 3)
+        await (first.tap_on if t else first.click_on)('#cy-ph-done')
+        check('Pass: the turn goes by with no line', (await tv.until("CY.inspect().cur.turn === 4", 3), await tv.js("CY.inspect().cur.strokes")), (True, 3))
+
+        # the fifth turn, in Swedish: the host moves on while the line is drawn
+        await tv.click_on('#cy-setbtn')
+        await tv.until("document.getElementById('cy-settings').open", 3)
+        await tv.click_on('#cy-set-lang label:nth-of-type(1)')   # Svenska
+        await tv.click_on('#cy-settings .cy-dialog-foot button')
+        await tv.until("!document.getElementById('cy-settings').open", 3)
+        t = touch[second.name]
+        check('Swedish: the phone on turn', (await second.until("CY.inspect().lang === 'sv' && !document.getElementById('cy-ph-tools').hidden", 4), await second.js(LINE_TOOLS)),
+              (True, ['Din tur: ett streck!', True, 'Lyft fingret och draget är slut.', False, False, 'Stå över']))
+        check('... the big screen', await tv.js(LINE_TV), ['Ett streck, tills fingret lyfts', 1, 0, False])
+        for w, h in TV_SIZES + [(800, 1000)]:
+            await tv.device(w, h, dpr=1)
+            await asyncio.sleep(0.25)
+            check(f'... at {w} x {h}: on one line, nothing to scroll to', await tv.js(LINE_TV), ['Ett streck, tills fingret lyfts', 1, 0, False])
+        await tv.device(1440, 900, dpr=1)
+        await asyncio.sleep(0.2)
+        await fits(second, 'board', ['#cy-ph-board', '#cy-ph-linehint', '#cy-ph-done'], 'board (one line a turn, Swedish)')
+        await second.device(390, 664, touch=t)
+        await asyncio.sleep(0.2)
+        await tv.click_on('#cy-setbtn')
+        await tv.until("document.getElementById('cy-settings').open", 3)
+        check('... the settings', (await tv.js("[...document.querySelectorAll('#cy-set-ink label')].map(l => l.textContent)"), await tv.js(notes)),
+              (['Lite', 'Lagom', 'Mycket', 'Ett streck'], ['Bläcket tar aldrig slut, men det blir ett streck per drag: draget tar slut när fingret lyfts.']))
+        await tv.click_on('#cy-settings .cy-dialog-foot button')
+        await tv.until("!document.getElementById('cy-settings').open", 3)
+        await tv.click_on('#cy-helpbtn')
+        text = await tv.js("document.getElementById('cy-help-body').innerText")
+        check('... and How to play', ['Med Ett streck valt i inställningarna tar bläcket aldrig slut' in text, 'eller ett streck per drag, utan slut på bläcket' in text], [True, True])
+        await tv.click_on('#cy-help [data-close]')
+        x, y = await finger_down(second, [(0.2, 0.7), (0.3, 0.75), (0.4, 0.7)], touch=t)
+        await tv.until("CY.inspect().cur.strokes === 4", 3)
+        await tv.js("(document.querySelector('#cy-turn .cy-linkbtn').click(), 1)")   # Skip this turn
+        check('the host moves on under the finger: the turn goes by, and the line stays as far as it came',
+              (await tv.until("CY.inspect().cur.turn === 5", 3), await tv.js("CY.inspect().cur.strokes"), await second.until("document.getElementById('cy-ph-tools').hidden", 3)), (True, 4, True))
+        await second.release(x, y, t)
+        await asyncio.sleep(0.3)
+        check('... the finger lifted after that ends no turn of another', await tv.js(turn_is), [5, order[2]])
+
+        # the last turn: a line longer than one message of the picture holds, and a phone that comes back to it
+        t = touch[third.name]
+        await third.until("!document.getElementById('cy-ph-tools').hidden", 3)
+        await tv.js(PIC_SPY)
+        sent = await third.js(LONG_LINE)
+        check('the last line of the round, of 5,500 points: all of it is in the picture, and the votes come',
+              (sent, await tv.until("CY.inspect().phase === 'vote'", 4), await tv.js("CY.test.tv().m.cur.strokes.at(-1).pts.length"), await tv.js("CY.inspect().cur.strokes")), (11000, True, 11000, 5))
+        check('... and on the other phones', [await o.until("CY.inspect().pic.length === 5 && CY.inspect().pic.at(-1).n === 5500", 4) for o in (first, second)], [True, True])
+        # (the game sends every phone the picture anew when a turn ends: three phones, two messages each)
+        pics = await tv.js("__pics")
+        check('... each sent the whole picture at the turn\'s end, in messages of a size that goes through', (len(pics), all(p[2] <= 48000 for p in pics)), (6, True))
+        await tv.js("(window.__pics = [], 1)")
+        back = await join_room(br, code, first.name, touch=touch[first.name], again_of=first, ready=False)
+        await back.until("CY.inspect().pic.length === 5 && CY.inspect().pic.at(-1).n === 5500", 5)
+        pics = await tv.js("__pics")
+        check('a phone that comes back is sent the picture in messages of a size that goes through, the long line in pieces',
+              (len(pics) > 1, all(p[2] <= 48000 for p in pics), [k for p in pics for k in p[1] if k[1]] == [[3000, True]], sum(k[0] for p in pics for k in p[1])),
+              (True, True, True, await tv.js("CY.test.tv().m.cur.strokes.reduce((a, s) => a + s.pts.length, 0)")))
+        check('... and has it whole, line for line and point for point', await back.js(SUM + "(CY.test.ph().pic)"), await tv.js(SUM + "(CY.test.tv().m.cur.strokes)"))
+        await br.close(first)
+        first = back
+        await tv.shot('n3-tv-vote')
+        await end_game(tv)
+        check('back in the waiting room, in Swedish', (await tv.until("CY.inspect().phase === 'lobby'", 3), await tv.js(TEXT + "('cy-setsum')")), (True, '3 rundor · 2 drag var · ett streck per drag · ingen klocka'))
+        for p in [tv, first, second, third]:
+            check(f'one line a turn: no errors ({p.name})', p.errors, [])
+    finally:
+        await br.end()
+
+
+async def line_ink():
+    """With ink, as it was: a finger lifted ends no turn."""
+    br = Browser()
+    await br.start()
+    try:
+        tv = await big_screen(br, granted=True, relay=RELAY, settings={'rounds': 3, 'turns': 1, 'ink': 'lots', 'timer': 0, 'cats': None, 'custom': ''})
+        code = await tv.js("CY.inspect().room")
+        phones = [await join_room(br, code, n, touch=(n == 'Bo')) for n in ('Ada', 'Bo', 'Cecilia')]
+        touch = {'Ada': False, 'Bo': True, 'Cecilia': False}
+        await tv.click_on('#cy-start')
+        await tv.until("CY.inspect().phase === 'reveal'", 5)
+        for p in phones:
+            await p.until("CY.inspect().screen === 'reveal'", 5)
+            await hold_card(p, touch[p.name])
+        await tv.until("CY.inspect().phase === 'draw'", 5)
+        s = await tv.state()
+        first = by_id(s, phones)[s['cur']['who']]
+        t = touch[first.name]
+        await first.until("!document.getElementById('cy-ph-tools').hidden", 3)
+        tools = await first.js(LINE_TOOLS)
+        check('with ink: the ink\'s bar, Undo and Done, and no word of one line', tools[:2] + tools[3:], ['Your turn: add to the picture!', False, True, True, 'Done'])
+        check('... the big screen shows the ink', await tv.js("[document.querySelectorAll('#cy-turn .cy-linerow').length, document.querySelectorAll('#cy-turn .cy-ink').length]"), [0, 1])
+        await first.stroke('#cy-ph-board', [(0.5, 0.5)], touch=t)
+        await first.stroke('#cy-ph-board', [(0.2, 0.2), (0.4, 0.3), (0.6, 0.2)], touch=t)
+        await first.stroke('#cy-ph-board', [(0.2, 0.6), (0.4, 0.7)], touch=t)
+        check('... a tap is a dot, a finger lifted ends no turn, and line follows line', (await tv.until("CY.inspect().cur.strokes === 3", 3), await tv.js("CY.inspect().cur.turn")), (True, 0))
+        await (first.tap_on if t else first.click_on)('#cy-ph-undo')
+        check('... Undo takes one back', await tv.until("CY.inspect().cur.strokes === 2", 3), True)
+        await (first.tap_on if t else first.click_on)('#cy-ph-done')
+        check('... and Done ends the turn', await tv.until("CY.inspect().cur.turn === 1", 3), True)
+        for p in [tv] + phones:
+            check(f'with ink: no errors ({p.name})', p.errors, [])
+    finally:
+        await br.end()
+
+
+async def line_pocket():
+    """With phones only."""
+    br = Browser()
+    await br.start()
+    try:
+        hanna = await pocket_host(br, 'Hanna', relay=RELAY, settings={'rounds': 3, 'turns': 1, 'ink': 'line', 'timer': 0, 'cats': None, 'custom': ''})
+        await hanna.click_on('#cy-ph-pocket')
+        await hanna.until("CY.inspect().role === 'pocket' && CY.inspect().screen === 'profile'", 5)
+        await named(hanna, 'Hanna')
+        await hanna.until("CY.inspect().tv.room", 6)
+        check('phones only: the waiting room of the phone that runs the game says how it is drawn', await hanna.js(TEXT + "('cy-ph-setsum')"), '3 rounds · 1 turn each · one line a turn · no clock')
+        await hanna.click_on('#cy-ph-setbtn')
+        check('... its settings have the choice', (await hanna.until("document.getElementById('cy-settings').open", 3), await hanna.js("[...document.querySelectorAll('#cy-set-ink label')].map(l => l.textContent)"),
+                                                  await hanna.js("document.querySelectorAll('#cy-set-ink .cy-setnote').length")), (True, ['A little', 'Some', 'Lots', 'One line'], 1))
+        await fits(hanna, 'wait', ['#cy-set-ink label:nth-of-type(1)', '#cy-set-ink label:nth-of-type(4)', '#cy-set-ink .cy-setnote', '#cy-settings .cy-dialog-foot [data-close]'], 'settings (one line, on the phone that runs the game)')
+        await hanna.device(390, 664, touch=False)
+        await hanna.click_on('#cy-settings .cy-dialog-foot [data-close]')
+        await hanna.until("!document.getElementById('cy-settings').open", 3)
+        pcode = await hanna.js("CY.inspect().tv.room")
+        ivar = await join_room(br, pcode, 'Ivar', touch=True)
+        jon = await join_room(br, pcode, 'Jon')
+        phones = [hanna, ivar, jon]
+        touch = {'Hanna': False, 'Ivar': True, 'Jon': False}
+        await hanna.until("CY.inspect().tv.players.filter(p => p.name).length === 3", 5)
+        await hanna.click_on('#cy-ph-start')
+        await hanna.until("CY.inspect().tv.phase === 'reveal'", 5)
+        for p in phones:
+            await p.until("CY.inspect().screen === 'reveal'", 5)
+            await hold_card(p, touch[p.name])
+        await hanna.until("CY.inspect().tv.phase === 'draw'", 5)
+        g = await hanna.js("CY.inspect().tv")
+        ph_of = by_id(g, phones)
+        for k, pid in enumerate(g['cur']['order']):
+            p = ph_of[pid]
+            await p.until("CY.inspect().screen === 'board' && !document.getElementById('cy-ph-tools').hidden", 4)
+            if k == 0:
+                check(f'... the phone on turn ({p.name}): one line, and how far the round has come', (await p.js(LINE_TOOLS))[1:], [True, 'Lift your finger and the turn is over.', False, False, 'Pass'])
+            await p.stroke('#cy-ph-board', [(0.2 + 0.2 * k, 0.2), (0.3 + 0.2 * k, 0.5), (0.2 + 0.2 * k, 0.8)], touch=touch[p.name])
+            done = await hanna.until(f"CY.inspect().tv.phase === 'vote' || CY.inspect().tv.cur.turn === {k + 1}", 4)
+            check(f'... {p.name}\'s line ends the turn' + (' (the phone that runs the game, on its own link)' if p is hanna else ''), (done, await hanna.js("CY.inspect().tv.cur.strokes")), (True, k + 1))
+        check('... three lines, and the votes come on every phone', await everyone_sees(phones, "CY.inspect().screen === 'vote' && CY.inspect().pic.length === 3"), True)
+        for p in phones:
+            check(f'phones only, one line a turn: no errors ({p.name})', p.errors, [])
+    finally:
+        await br.end()
+
+
 async def main():
-    which = sys.argv[1:] or ['lobby', 'match', 'rejoin', 'language', 'cameras', 'nocamera', 'pocket', 'words', 'layouts', 'ten', 'room', 'look']
+    which = sys.argv[1:] or ['lobby', 'match', 'rejoin', 'language', 'cameras', 'nocamera', 'pocket', 'words', 'layouts', 'ten', 'room', 'look', 'line']
     for name in which:
         print(f'\n== {name}')
         try:

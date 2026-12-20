@@ -31,6 +31,18 @@ words, none twice in a category, the picker never giving a word twice in a
 match (nor, while others are left, one from the last games), and a group's own
 words.
 
+One line a turn (the setting *Ink a turn: One line*): a line longer than six
+times lots of ink kept whole, no second line in a turn and nothing taken back,
+the turn ended by the finger lifting and called so, the next turn's clock from
+then; a tap, and a touch that goes less far than a tap may, taken back with
+the turn going on; a line cut short (its phone lost contact) taken back by the
+page and by nobody else, once, the turn still the player's for one line; the
+clock running out under the finger, a player who leaves while drawing, the
+host moving on, and a pass; a line stopped at 60 boards; and with ink, a
+finger lifted ending no turn. Then 150 random matches with one line a turn:
+never two lines in a turn, never a line by one whose turn it was not, and
+never a line drawn with the turn not over.
+
 Then the words that the players write themselves (the setting *The words: the
 players' own*). In the waiting room: a word handed in with its category, cut
 to 24 characters, five waiting for each player at most, not the same word
@@ -75,7 +87,12 @@ players gone kept for the next match, another player's word taken back, the
 host's own list of words in the phones' views, the rounds the words are enough
 for counted too high at the least and at the most, a word longer than allowed,
 the word picked left among those waiting, and a match going on past the rounds
-set.
+set. And thirteen of those of one line a turn, later: a second line let in, the
+finger lifted ending no turn, a tap counted as a line, a tap twice as long,
+undo working, a line cut left in the picture, a finished line cut, anybody
+cutting it, a line cut leaving the game thinking that it is drawn, a line with
+no end, no clock for the turn after a line, a finger lifted ending a turn with
+ink, and a tap taken back keeping its ink used.
 
 `test-net.js`: the QR codes (cyklar-qr.js) are drawn as pixels and read back
 by jsQR (`vendors/js/jsQR-1.4.0.js`) at every version from 1 to 40 at every
@@ -143,12 +160,12 @@ screen reads it with BarcodeDetector, or with jsQR where there is none. From
 then on they talk over real WebRTC data channels, as on a Wi-Fi. Four
 sections go other ways: in `nocamera` the phones get in by a link or through
 the phone of a player who is in, in `pocket` a phone runs the game and there
-is no big screen, in `words` the players write the words, and in `room` the
-phones come in by a room's code, through a relay.
+is no big screen, in `words` the players write the words, and in `room` and
+`line` the phones come in by a room's code, through a relay.
 
 Every page is told before its scripts run which relay the site has
-(`window.__kvotRelay`), and that is none in every section but `room`: no
-test talks to a relay that is in use.
+(`window.__kvotRelay`), and that is none in every section but `room` and
+`line`, where it is the tests' own: no test talks to a relay that is in use.
 
     python3 resources/tests/serve.py 8872
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
@@ -286,6 +303,30 @@ has to run while a phone's tab is in front. Its sections:
   faults put in on purpose (less movement ignored, a cyclist too tall for
   the gap, one that takes touches, a text too pale, a picture not on white
   at night) it catches all five.
+- `line`: one line a turn, in a room at the tests' own relay. The setting:
+  the fourth choice of the ink a turn, what is said under it, the waiting
+  room's line, the choice kept, How to play. A game of three: the phone on
+  turn says what one line is, with no ink's bar and no Undo, and a button
+  that passes; the big screen says it in the ink's place, on one line of text
+  at four sizes; the phone's board at every size. A tap leaves nothing on any
+  screen and the turn goes on. A line ten boards long reaches the big screen
+  and the other phones point for point while the finger is down, and the
+  finger lifted ends the turn; whoever drew draws no more. A phone whose
+  connection goes under the finger: its line is taken back everywhere at
+  once, while the phone is still away and its place held; back, it was never
+  shown gone, the turn is still its own, and it draws its line anew, letting
+  no second one be begun even before the game has said that the turn is over.
+  A phone that opens the page anew in the middle of its line: the line taken
+  back, the turn its own on the new page. A pass; the host moving on under the finger, and the finger
+  lifted after that ending nobody else's turn; all of it in Swedish too. A
+  line of 5,500 points: every phone is sent the picture in messages of 48,000
+  characters at most, the long line in pieces, and a phone that comes back
+  has it whole, point for point. Then a game with ink, where a tap is a dot,
+  a finger lifted ends no turn and Undo and Done are as they were; and a game
+  with phones only, the phone that runs it ending its own turn by its line.
+  Of nineteen faults put in on purpose it catches nineteen (two of them, a
+  line left while its phone is away and a phone that lets a second line be
+  begun, only since the checks for them were added).
 
 Every section ends by asking each page whether it asked for a text that does
 not exist. A phone that gets no contact stops its section with both sides'
@@ -296,7 +337,7 @@ Check the ports first (`lsof -nP -iTCP:8872 -sTCP:LISTEN`, and 9372): other
 sessions use ports too. `CY_HTTP_PORT` and `CY_CDP_PORT` choose others, and
 `CY_SHOTS=<folder>` saves screenshots. Name sections to run only those:
 `test-ui.py lobby match` (the others are `rejoin language cameras nocamera
-pocket words layouts ten room look`). `CY_THEME=light` or `dark` puts every
+pocket words layouts ten room look line`). `CY_THEME=light` or `dark` puts every
 page in that theme, whatever the computer's own is: for looking at
 screenshots.
 
@@ -337,8 +378,13 @@ names one. Its sections, which can be named as `test-ui.py`'s:
   the letters typed on the start screen; a connection cut is found again
   without the big screen showing the phone gone; and with the relay out of
   reach the phone says that it is looking for the game, over what it shows.
+- `line`: one line a turn, the big screen and two phones in Chrome and a
+  third phone in Safari's engine, in a room at the tests' own relay. On its
+  turn the phone in Safari's engine says what one line is; a tap there leaves
+  nothing and costs no turn; a line reaches the big screen while the finger
+  is down, and the finger lifted ends the turn; it draws no more.
 
-In the last three the test tells the page what to do as it does a page in
+In the last four the test tells the page what to do as it does a page in
 Chrome: run with `-` for the script, the program takes lines on stdin (`EVAL
 <id> <base64 of the body of an async function>`, answered with `VALUE <id>
 <what it gave back>`; `SHOT`; `QUIT`). `CY_SHOTS=<folder>` keeps each page's

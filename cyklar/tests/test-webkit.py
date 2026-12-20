@@ -2,7 +2,7 @@
 """cyklar.html in Safari's engine, on macOS.
 
 A page in Safari's engine is a WKWebView (webkit-phone.swift, built here
-with swiftc). Four sections:
+with swiftc). Five sections:
 
 guest    The big screen and two phones are Chrome tabs, as in test-ui.py;
          the third phone is in Safari's engine and plays by itself
@@ -30,6 +30,13 @@ room     A room at the relay (test-ui.py's own, started here): the big
          room's address, in one step, and another by the letters typed on
          the start screen. A connection cut is found again, and with the
          relay out of reach the phone says that it is looking for the game.
+
+line     One line a turn: the big screen and two phones are Chrome tabs, a
+         third phone is in Safari's engine, all in a room at the relay. On
+         its turn the phone in Safari's engine shows what one line is, a
+         tap there leaves nothing and costs no turn, a line reaches the
+         big screen while the finger is down, and the finger lifted ends
+         the turn.
 
 Same server and Chrome as test-ui.py (ports 8872 and 9372; the relay on
 8972). Needs Xcode's command line tools (swiftc). CY_SHOTS=<folder> keeps
@@ -457,8 +464,86 @@ async def room():
         relay.stop()
 
 
+# ── One line a turn, a phone in Safari's engine ──────────────────────────────
+
+# In the page in Safari's engine: a finger on an element, as pointer events (as autoplay.js makes them).
+FINGER = """window.__finger = (sel, type, u, v) => {
+  const el = document.querySelector(sel), r = el.getBoundingClientRect();
+  el.dispatchEvent(new PointerEvent(type, { pointerId: 7, isPrimary: true, pointerType: 'touch', clientX: r.left + u * r.width, clientY: r.top + v * r.height,
+    bubbles: true, cancelable: true, buttons: type === 'pointerup' ? 0 : 1 }));
+};"""
+
+
+async def line():
+    binary = build()
+    relay = T.Relay()
+    await relay.start()
+    br = T.Browser()
+    await br.start()
+    w = None
+    try:
+        tv = await T.big_screen(br, relay=T.RELAY, settings={'rounds': 3, 'turns': 1, 'ink': 'line', 'timer': 0, 'cats': None, 'custom': ''})
+        code = (await tv.state())['room']
+        w = await Webkit.open(binary, T.URL + '#r=' + code, os.path.join(shots_dir(), 'webkit-line.png'), '390x664', 'Safari (one line a turn)', relay=T.RELAY)
+        await w.until("CY.inspect().connected && CY.inspect().v", 20)
+        await name_wk(w, 'Sara')
+        ada = await T.join_room(br, code, 'Ada')
+        bo = await T.join_room(br, code, 'Bo', touch=True)
+        chrome = {'Ada': (ada, False), 'Bo': (bo, True)}
+        await tv.until("CY.inspect().players.filter(p => p.name).length === 3", 6)
+        await w.run(FINGER)
+        await tv.click_on('#cy-start')
+        await tv.until("CY.inspect().phase === 'reveal'", 5)
+        for ph, touch in chrome.values():
+            await ph.until("CY.inspect().screen === 'reveal'", 5)
+            await T.hold_card(ph, touch)
+        await w.until("CY.inspect().screen === 'reveal'", 5)
+        await w.run("__finger('#cy-ph-card', 'pointerdown', 0.5, 0.5); __finger('#cy-ph-card', 'pointerup', 0.5, 0.5);")
+        await asyncio.sleep(0.1)
+        await w.click('#cy-ph-seen')
+        check('one line a turn, a phone in Safari\'s engine among the three: the drawing starts', await tv.until("CY.inspect().phase === 'draw'", 6), True)
+        s = await tv.state()
+        names = {p['id']: p['name'] for p in s['players']}
+        for k, pid in enumerate(s['cur']['order']):
+            await tv.until(f"CY.inspect().cur.turn === {k}", 5)
+            before = await tv.js("CY.inspect().cur.strokes")
+            if names[pid] != 'Sara':
+                ph, touch = chrome[names[pid]]
+                await ph.until("!document.getElementById('cy-ph-tools').hidden", 4)
+                await ph.stroke('#cy-ph-board', [(0.2, 0.2 + 0.2 * k), (0.5, 0.3 + 0.2 * k), (0.8, 0.2 + 0.2 * k)], touch=touch)
+                check(f'{names[pid]} (Chrome) draws a line: the turn ends', await tv.until(f"CY.inspect().phase === 'vote' || CY.inspect().cur.turn === {k + 1}", 4), True)
+                continue
+            await w.until("CY.inspect().screen === 'board' && !document.getElementById('cy-ph-tools').hidden", 5)
+            check('in Safari\'s engine the phone on turn shows what one line is: the words, no ink, no Undo, a way to pass', await w.js(T.LINE_TOOLS),
+                  ['Your turn: one line!', True, 'Lift your finger and the turn is over.', False, False, 'Pass'])
+            await w.shot()
+            await w.run("__finger('#cy-ph-board', 'pointerdown', 0.5, 0.9); __finger('#cy-ph-board', 'pointerup', 0.5, 0.9);")
+            await asyncio.sleep(0.4)
+            check('... a tap there leaves nothing and costs no turn', (await tv.js("[CY.inspect().cur.strokes, CY.inspect().cur.turn]"), await w.js("CY.inspect().pic.length")), ([before, k], before))
+            await w.run("__finger('#cy-ph-board', 'pointerdown', 0.2, 0.6);"
+                        "for (let i = 1; i <= 30; i++) { __finger('#cy-ph-board', 'pointermove', 0.2 + 0.6 * (i % 2), 0.6 + i * 0.008); await new Promise((r) => setTimeout(r, 15)); }")
+            n = await w.js("CY.inspect().pic.at(-1).n * 2")
+            check('... a line many times lots of ink reaches the big screen while the finger is down, the turn still its own',
+                  (await tv.until(f"CY.inspect().cur.strokes === {before + 1} && CY.test.tv().m.cur.strokes.at(-1).pts.length === {n}", 4),
+                   await tv.js("CY_GAME.strokeInk(CY.test.tv().m.cur.strokes.at(-1).pts) > 6 * CY_GAME.INK.lots * CY_GAME.SIDE"), await tv.js("CY.inspect().cur.turn")), (True, True, k))
+            await w.run("__finger('#cy-ph-board', 'pointerup', 0.8, 0.84);")
+            check('... the finger lifted ends the turn, and the line stays', (await tv.until(f"CY.inspect().phase === 'vote' || CY.inspect().cur.turn === {k + 1}", 4), await tv.js("CY.inspect().cur.strokes")), (True, before + 1))
+            await w.run("__finger('#cy-ph-board', 'pointerdown', 0.3, 0.3); __finger('#cy-ph-board', 'pointermove', 0.6, 0.3); __finger('#cy-ph-board', 'pointerup', 0.6, 0.3);")
+            await asyncio.sleep(0.3)
+            check('... and it draws no more', await tv.js("CY.inspect().cur.strokes"), before + 1)
+        check('three lines, and the votes come, in Safari\'s engine too', (await tv.until("CY.inspect().phase === 'vote'", 5), await tv.js("CY.inspect().cur.strokes"), await w.until("CY.inspect().screen === 'vote' && CY.inspect().pic.length === 3", 5)), (True, 3, True))
+        check('no errors in Safari\'s engine', await w.js("window.__errors"), [])
+        for p in (tv, ada, bo):
+            check(f'no errors ({p.name})', p.errors, [])
+    finally:
+        if w:
+            await w.quit()
+        await br.end()
+        relay.stop()
+
+
 async def main():
-    which = sys.argv[1:] or ['guest', 'pocket', 'screen', 'room']
+    which = sys.argv[1:] or ['guest', 'pocket', 'screen', 'room', 'line']
     for name in which:
         print(f'\n== {name}')
         try:

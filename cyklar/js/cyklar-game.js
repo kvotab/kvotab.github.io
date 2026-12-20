@@ -8,7 +8,9 @@
    on), and nobody knows who it is.
 
    In turn, each player adds to one shared picture with a little ink, in an
-   order drawn for each round that anyone may start, the cyclist too. Then
+   order drawn for each round that anyone may start, the cyclist too. (Or,
+   when the host says so, with one line and no end of ink: the turn ends
+   when the finger lifts.) Then
    everyone votes for whom they think the cyclist is; a tie at the top is
    voted again between the tied. Caught or not, the cyclist then guesses
    the word, and when the guess is not the word itself the others judge
@@ -41,6 +43,14 @@ const CY_GAME = (() => {
   const SIDE = 1000;            // the board is SIDE x SIDE units
   const INK = { little: 0.55, some: 0.9, lots: 1.5 }; // ink a turn, in board widths
   const DOT = 12;               // the least a stroke costs, so dots are not free
+  // The setting ink: 'line' is the other way to draw: one line a turn, as
+  // long as the player likes, and the turn ends when the finger lifts. No
+  // line can be without end in a page's memory, so it stops at LINE board
+  // widths, which paints the whole paper over. A touch that goes no further
+  // than TAP is no line: it leaves nothing, and the turn goes on (a phone
+  // picked up by its screen should not cost a turn).
+  const LINE = 60;
+  const TAP = 15;
   const MIN_PLAYERS = 3;
   const MAX_PLAYERS = 10;
   const COLOURS = ['#e5484d', '#0b7fd4', '#2f9e44', '#f08c00', '#8e4ec6', '#d6409f', '#0c9a8a', '#8d5b2a', '#5c6bc0', '#3b4048'];
@@ -358,7 +368,8 @@ const CY_GAME = (() => {
       turn: -1,
       who: null,
       ink: 0,
-      inkFull: Math.round((INK[m.settings.ink] || INK.some) * SIDE),
+      line: m.settings.ink === 'line',
+      inkFull: Math.round((m.settings.ink === 'line' ? LINE : INK[m.settings.ink] || INK.some) * SIDE),
       drawing: false,
       strokes: [],      // {id, pts, turn}
       seen: {},
@@ -462,6 +473,7 @@ const CY_GAME = (() => {
   function strokeBegin(m, id, x, y) {
     const c = m.cur;
     if (!myTurn(m, id) || c.ink <= 0) return null;
+    if (c.line && c.strokes.some((s) => s.turn === c.turn)) return null; // one line a turn
     const pts = [clampInt(x), clampInt(y)];
     c.strokes.push({ id, pts, turn: c.turn });
     c.ink = Math.max(0, c.ink - DOT);
@@ -498,16 +510,43 @@ const CY_GAME = (() => {
     return kept;
   }
 
-  function strokeEnd(m, id) {
+  // The finger lifts. With ink, the stroke is done and the turn goes on
+  // (true). With one line a turn, the turn ends with the line ('turn'),
+  // unless the line was a tap: that is taken back, and the turn goes on
+  // ('tap').
+  function strokeEnd(m, id, now) {
     if (!myTurn(m, id)) return false;
-    m.cur.drawing = false;
+    const c = m.cur;
+    const was = c.drawing;
+    c.drawing = false;
+    if (!c.line || !was) return true;
+    const s = c.strokes[c.strokes.length - 1];
+    if (strokeInk(s.pts) - DOT < TAP) {
+      c.strokes.pop();
+      c.ink = c.inkFull;
+      return 'tap';
+    }
+    endTurn(m, id, 'line', now);
+    return 'turn';
+  }
+
+  // One line a turn: the line being drawn is taken back, and the turn stays
+  // the player's (the page calls it when the phone that draws it loses its
+  // contact with the game: what a lost connection cut short is no line).
+  function cutLine(m, id) {
+    const c = m.cur;
+    if (!myTurn(m, id) || !c.line || !c.drawing) return false;
+    c.strokes.pop();
+    c.ink = c.inkFull;
+    c.drawing = false;
     return true;
   }
 
-  // Takes back the player's last stroke of this turn, and its ink.
+  // Takes back the player's last stroke of this turn, and its ink. (Not
+  // with one line a turn: what is drawn there is drawn.)
   function undo(m, id) {
     const c = m.cur;
-    if (!myTurn(m, id)) return false;
+    if (!myTurn(m, id) || c.line) return false;
     const s = c.strokes[c.strokes.length - 1];
     if (!s || s.id !== id || s.turn !== c.turn) return false;
     c.strokes.pop();
@@ -522,8 +561,8 @@ const CY_GAME = (() => {
     return d;
   }
 
-  // The turn ends: the player says so ('done'), the time is up ('time') or
-  // the host moves on ('skip').
+  // The turn ends: the player says so ('done'), the time is up ('time'),
+  // the host moves on ('skip'), or the one line of the turn is drawn ('line').
   function endTurn(m, id, why, now) {
     const c = m.cur;
     if (!myTurn(m, id)) return false;
@@ -783,11 +822,11 @@ const CY_GAME = (() => {
   }
 
   return {
-    SIDE, INK, DOT, MIN_PLAYERS, MAX_PLAYERS, COLOURS, DEFAULTS, MAX_OWN, OWN_LEN, OWN_WRITERS,
+    SIDE, INK, DOT, LINE, TAP, MIN_PLAYERS, MAX_PLAYERS, COLOURS, DEFAULTS, MAX_OWN, OWN_LEN, OWN_WRITERS,
     rng, shuffle, fold, guessMatches,
     createMatch, player, join, profile, leave, canStart, start, nextRound, seen, settle,
     addWord, takeWord, wordsOf, writers, ownRounds, more,
-    strokeBegin, strokeMore, strokeEnd, undo, endTurn, tick, strokeInk,
+    strokeBegin, strokeMore, strokeEnd, cutLine, undo, endTurn, tick, strokeInk,
     vote, candidates, makeGuess, judge, next, toLobby, standings,
     publicView, phoneView, strokesOf, cleanStrokes,
   };

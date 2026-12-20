@@ -1025,6 +1025,8 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-ph-tools .cy-ink { height: 14px; }
 .cy-ph-time { min-width: 3em; font-weight: 700; font-variant-numeric: tabular-nums; text-align: center; }
 .cy-ph-time:empty { display: none; }
+/* One line a turn: where the ink's bar is otherwise, what ends the turn. */
+.cy-ph-linehint { flex: 1 1 0; min-width: 0; color: var(--text-secondary); font-size: 0.92em; line-height: 1.25; }
 #cy-ph-undo, #cy-ph-done { min-height: 50px; padding: 0 0.9em; }
 
 /* Votes */
@@ -1101,6 +1103,7 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   .cy-ph-turn { grid-area: turn; justify-content: flex-start; text-align: left; }
   .cy-ph-tools { grid-area: tools; flex-direction: column; align-items: stretch; align-self: end; }
   .cy-ph-tools .cy-ink { flex: none; }
+  .cy-ph-linehint { flex: none; }
   .cy-ph-time { text-align: left; }
   .cy-ph-screen[data-screen="connect"] {
     display: grid;

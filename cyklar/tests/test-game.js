@@ -254,6 +254,131 @@ check('... and not a part of it', [G.guessMatches('cat', 'caterpillar', []), G.g
   check('one back in time draws no turn already gone by', m.phase, 'vote');
 }
 
+/* ── One line a turn ─────────────────────────────────────────────────── */
+
+{
+  const m = table(3, { ink: 'line', turns: 2, timer: 45 });
+  G.start(m, words('cat'));
+  seeAll(m, 1000);
+  const [p0, p1, p2] = m.cur.order;
+  const turnEnds = () => m.events.filter((e) => e.type === 'turnEnd').map((e) => [e.id, e.why, e.drew]);
+  check('one line a turn: the phones are told, and the ink is what no line uses up', [G.publicView(m, 1000).settings.ink, m.cur.line, m.cur.inkFull], ['line', true, G.LINE * G.SIDE]);
+  check('a tap is a touch that goes less than 15 of the board\'s 1000, and a line may be 60 boards long', [G.TAP, G.LINE, G.SIDE], [15, 60, 1000]);
+  check('a line begins', G.strokeBegin(m, p0, 100, 100), [100, 100]);
+  // up and down the board ten times: six times what lots of ink is
+  const zig = [];
+  for (let k = 0; k < 10; k++) zig.push(100 + k * 80, k % 2 ? 100 : 1000);
+  check('... and goes on for as long as the player likes', [G.strokeMore(m, p0, zig).length, m.cur.strokes[0].pts.length, G.strokeInk(m.cur.strokes[0].pts) > 6 * G.INK.lots * G.SIDE], [20, 22, true]);
+  check('... one line: no second while it is drawn', [G.strokeBegin(m, p0, 5, 5), m.cur.strokes.length], [null, 1]);
+  check('... and nothing is taken back', [G.undo(m, p0), m.cur.strokes.length], [false, 1]);
+  check('the finger lifts: the turn ends with the line', [G.strokeEnd(m, p0, 5000), m.cur.who, m.cur.turn, m.cur.strokes.length, m.cur.drawing], ['turn', p1, 1, 1, false]);
+  check('... called so, and the next turn has its clock from then', [turnEnds(), m.cur.deadline], [[[p0, 'line', true]], 5000 + 45000]);
+  check('... whoever drew draws no more', [G.strokeBegin(m, p0, 5, 5), G.strokeMore(m, p0, [9, 9]), G.strokeEnd(m, p0, 5100), G.cutLine(m, p0)], [null, [], false, false]);
+  // a tap is no line
+  G.strokeBegin(m, p1, 300, 300);
+  check('a tap is no line: it is taken back and the turn goes on', [G.strokeEnd(m, p1, 6000), m.cur.who, m.cur.turn, m.cur.strokes.length, m.cur.ink], ['tap', p1, 1, 1, m.cur.inkFull]);
+  G.strokeBegin(m, p1, 300, 300);
+  G.strokeMore(m, p1, [300 + G.TAP - 1, 300]);
+  check('... nor is a touch that goes less far than a tap may', [G.strokeEnd(m, p1, 6100), m.cur.who, m.cur.strokes.length], ['tap', p1, 1]);
+  check('... a finger lifted with nothing drawn changes nothing', [G.strokeEnd(m, p1, 6200), m.cur.who, m.cur.strokes.length], [true, p1, 1]);
+  // a line cut short by its phone's contact going
+  G.strokeBegin(m, p1, 300, 300);
+  G.strokeMore(m, p1, [600, 300, 600, 600]);
+  check('a line cut short (its phone lost contact) is taken back by the page, by nobody else', [G.cutLine(m, p0), G.cutLine(m, p1), m.cur.who, m.cur.strokes.length, m.cur.drawing, m.cur.ink], [false, true, p1, 1, false, m.cur.inkFull]);
+  check('... once', G.cutLine(m, p1), false);
+  check('... and the turn is still theirs, for one line', [G.strokeBegin(m, p1, 300, 300).slice(), G.strokeMore(m, p1, [300 + G.TAP, 300])], [[300, 300], [300 + G.TAP, 300]]);
+  check('the shortest line that is one ends the turn', [G.strokeEnd(m, p1, 7000), m.cur.who, m.cur.strokes.length], ['turn', p2, 2]);
+  // the clock, and a player who goes
+  G.strokeBegin(m, p2, 500, 500);
+  G.strokeMore(m, p2, [700, 500]);
+  check('the clock runs out under the finger: the turn goes by, the line stays as far as it came', [G.tick(m, 7000 + 45000), m.cur.who, m.cur.turn, m.cur.strokes.length, m.cur.strokes[2].pts], [true, p0, 3, 3, [500, 500, 700, 500]]);
+  check('... and the finger lifted after that is nothing', [G.strokeEnd(m, p2, 53000), m.cur.who], [false, p0]);
+  G.strokeBegin(m, p0, 50, 50);
+  G.strokeMore(m, p0, [50, 400]);
+  G.leave(m, p0, 54000);
+  check('the player drawing goes away for good: the turn goes by, the line stays', [m.cur.who, m.cur.strokes.length, turnEnds().slice(-1)[0]], [p1, 4, [p0, 'away', true]]);
+  check('the host moves on: a turn with no line', [G.settle(m, true, 55000), m.cur.who, turnEnds().slice(-1)[0]], [true, p2, [p1, 'skip', false]]);
+  check('a player may pass', [G.endTurn(m, p2, 'done', 56000), m.phase, turnEnds().slice(-1)[0]], [true, 'vote', [p2, 'done', false]]);
+  check('the round had a line a turn at most', m.cur.strokes.map((st) => st.turn), [0, 1, 2, 3]);
+}
+
+{
+  // no line without end: it stops where the paper is painted over
+  const m = table(3, { ink: 'line', turns: 1, timer: 0 });
+  G.start(m, words('cat'));
+  seeAll(m);
+  const who = m.cur.who;
+  G.strokeBegin(m, who, 0, 0);
+  let sent = 0;
+  for (let k = 0; k < G.LINE + 5; k++) sent += G.strokeMore(m, who, k % 2 ? [0, 0] : [1000, 0]).length;
+  check('a line stops at ' + G.LINE + ' boards: no more is kept', [m.cur.ink, sent / 2 < G.LINE + 1, Math.round(G.strokeInk(m.cur.strokes[0].pts)), G.strokeMore(m, who, [500, 500])], [0, true, G.LINE * G.SIDE, []]);
+  check('... and it ends the turn as any line does', [G.strokeEnd(m, who, 1), m.cur.who !== who], ['turn', true]);
+  // with ink, a finger lifted ends no turn and takes nothing back
+  const m2 = table(3, { ink: 'some', turns: 1 });
+  G.start(m2, words('cat'));
+  seeAll(m2);
+  const w2 = m2.cur.who;
+  G.strokeBegin(m2, w2, 10, 10);
+  check('with ink: a finger lifted ends no turn, a tap stays, and no line is cut', [m2.cur.line, G.cutLine(m2, w2), G.strokeEnd(m2, w2, 1), m2.cur.who, m2.cur.strokes.length, G.strokeBegin(m2, w2, 20, 20) !== null], [false, false, true, w2, 1, true]);
+}
+
+{
+  // random matches with one line a turn
+  const broken = new Set();
+  const bad = (what) => broken.add(what);
+  let steps = 0;
+  let lines = 0;
+  for (let seed = 1; seed <= 150; seed++) {
+    const rnd = G.rng(seed * 104729);
+    const pick = (list) => list[Math.floor(rnd() * list.length)];
+    const n = 3 + Math.floor(rnd() * 8);
+    const m = table(n, { rounds: 1 + Math.floor(rnd() * 3), turns: 1 + Math.floor(rnd() * 3), ink: 'line', timer: pick([0, 20]) }, seed);
+    const ids = m.players.map((p) => p.id);
+    G.start(m, words('cat', 'dog', 'hen', 'yak', 'emu'));
+    let t = 0;
+    for (let k = 0; k < 6000 && m.phase !== 'final'; k++) {
+      steps++;
+      t += Math.floor(rnd() * 2000);
+      const id = pick(ids);
+      const roll = rnd();
+      try {
+        if (roll < 0.02) G.leave(m, id, t);
+        else if (roll < 0.05) G.join(m, { id });
+        else if (m.phase === 'reveal') G.seen(m, id, t);
+        else if (m.phase === 'draw') {
+          const who = pick([m.cur.who, m.cur.who, m.cur.who, id]);
+          const r2 = rnd();
+          if (r2 < 0.3) G.strokeBegin(m, who, rnd() * 1200 - 100, rnd() * 1200 - 100);
+          else if (r2 < 0.6) G.strokeMore(m, who, rnd() < 0.3 ? [m.cur.strokes.length ? m.cur.strokes[m.cur.strokes.length - 1].pts[0] + 3 : 5, 5] : [rnd() * 1000, rnd() * 1000, rnd() * 1000, rnd() * 1000]);
+          else if (r2 < 0.8) { if (G.strokeEnd(m, who, t) === 'turn') lines++; }
+          else if (r2 < 0.85) G.cutLine(m, who);
+          else if (r2 < 0.9) G.undo(m, who);
+          else if (r2 < 0.95) G.endTurn(m, who, 'done', t);
+          else G.tick(m, t);
+        } else if (m.phase === 'vote') G.vote(m, id, pick(G.candidates(m, id).concat([id])));
+        else if (m.phase === 'guess') G.makeGuess(m, m.cur.cyclist, pick(['', 'cat', 'xyz']));
+        else if (m.phase === 'judge') G.judge(m, id, rnd() < 0.5);
+        else if (m.phase === 'result') G.next(m, words('owl', 'bee', 'ant', 'elk'));
+        if (rnd() < 0.01 && m.phase !== 'result' && m.phase !== 'final') G.settle(m, true, t);
+      } catch (e) {
+        bad('threw: ' + e.message);
+      }
+      const c = m.cur;
+      if (!c) continue;
+      const perTurn = {};
+      for (const st of c.strokes) perTurn[st.turn] = (perTurn[st.turn] || 0) + 1;
+      if (Object.values(perTurn).some((x) => x > 1)) bad('two lines in a turn');
+      if (c.strokes.some((st) => st.id !== c.order[st.turn % c.order.length])) bad('a line by one whose turn it was not');
+      if (m.phase === 'draw' && !c.drawing && c.strokes.some((st) => st.turn === c.turn)) bad('a line drawn, and the turn not over');
+      if (m.phase === 'draw' && (c.ink < 0 || c.ink > c.inkFull)) bad('ink out of bounds');
+      if (m.phase !== 'draw' && c.drawing && m.phase !== 'reveal') bad('drawing outside the drawing');
+      for (const st of c.strokes) if (!st.pts.every((v) => Number.isInteger(v) && v >= 0 && v <= 1000)) bad('a point off the board');
+    }
+    if (m.phase !== 'final') bad('a match that never ended (seed ' + seed + ')');
+  }
+  check(`150 random matches with one line a turn, ${steps} random steps, ${lines > 500 ? 'many' : lines} lines: always within the rules`, [...broken], []);
+}
+
 /* ── Votes ───────────────────────────────────────────────────────────── */
 
 {
