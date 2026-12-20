@@ -183,7 +183,7 @@ pages come along, but each needs its own folder.
 | `js/premiar-music.js` | the songs: year, title, performer, the video's id on YouTube. Made by `scripts/build-music.py` |
 | `js/premiar.js` | the page, in each of its roles: the big screen (the trailer or music video, and the game) or a phone |
 | `css/premiar.css` | the page's looks: a cinema for films and a stage for music, each with the lights up and down, on the big screen and on a phone |
-| `index.html` | the short address, `kvotab.se/premiar`: it sends whoever opens it on to `premiar.html`, with a room's or a phone's code if the address has one |
+| `index.html` | answers at `kvotab.se/premiar/` and sends whoever opens it on to `premiar.html`, with a room's or a phone's code if the address has one. The short address itself, `kvotab.se/premiar` with no `/` after it, GitHub Pages answers with `premiar.html` as it is; a server that does not do that sends it to this page |
 | `scripts/build-deck.py` | makes `js/premiar-deck.js` |
 | `scripts/build-music.py` | makes `js/premiar-music.js` |
 | `tests/` | the tests |

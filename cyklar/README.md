@@ -77,7 +77,7 @@ folder.
 | `js/cyklar-board.js` | the picture: drawing strokes, and taking them from a finger or a mouse |
 | `js/cyklar.js` | the page, in each of its roles: the big screen, a phone, or a phone that runs the game |
 | `css/cyklar.css` | the page's two layouts, the big screen's and a phone's, and its look: a sketchbook by day, a blackboard by night |
-| `index.html` | the short address, `kvotab.se/cyklar`: it sends whoever opens it on to `cyklar.html`, with a room's or a phone's code if the address has one |
+| `index.html` | answers at `kvotab.se/cyklar/` and sends whoever opens it on to `cyklar.html`, with a room's or a phone's code if the address has one. The short address itself, `kvotab.se/cyklar` with no `/` after it, GitHub Pages answers with `cyklar.html` as it is; a server that does not do that sends it to this page |
 | `relay/` | the relay: a small server, a Cloudflare Worker, that passes messages between a game and its phones. Its [README](relay/README.md) says how it is set up |
 | `tests/` | the tests |
 
