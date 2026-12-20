@@ -40,7 +40,7 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./premiar/css/premiar.css?v=20261220b">
+  <link rel="stylesheet" href="./premiar/css/premiar.css?v=20261220c">
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
   <meta name="apple-mobile-web-app-title" content="Premiär">
@@ -376,6 +376,18 @@
   <div class="pm-dialog-body" id="pm-help-body"></div>
 </dialog>
 
+<!-- A question of the page's own. (The browser's own box for one stops the page until it is answered, and in a
+     full screen it may never be shown.) -->
+<dialog class="pm-dialog pm-ask" id="pm-ask" aria-labelledby="pm-ask-title">
+  <div class="pm-dialog-body">
+    <h2 id="pm-ask-title" data-t="endAsk">End the game now?</h2>
+    <div class="pm-dialog-foot">
+      <button type="button" class="pm-btn" id="pm-ask-no" data-close data-t="askNo">Keep playing</button>
+      <button type="button" class="pm-btn pm-go" id="pm-ask-yes" data-t="endGame">End the game</button>
+    </div>
+  </div>
+</dialog>
+
 <dialog class="pm-dialog pm-sheet" id="pm-door" aria-labelledby="pm-door-title">
   <div class="pm-dialog-head">
     <h2 id="pm-door-title" data-t="doorOpen">Let a player in</h2>
@@ -439,7 +451,7 @@
 <script src="./premiar/js/premiar-deck.js?v=20261219"></script>
 <script src="./premiar/js/premiar-music.js?v=20261219b"></script>
 <script src="./premiar/js/premiar-game.js?v=20261219b"></script>
-<script src="./premiar/js/premiar.js?v=20261220b"></script>
+<script src="./premiar/js/premiar.js?v=20261220c"></script>
 <script>
   KVOT.renderHeader('Premiär');
   KVOT.renderNav('premiar.html');

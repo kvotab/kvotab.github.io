@@ -86,7 +86,13 @@ Start Chrome with `--mute-audio`: the clip has a tone. Its sections:
   on; the rest of the trailer with the answer; a wrong place and a doubt that
   takes the film, the clock waiting while the doubter points; another trailer
   for a ticket; the game played to its end, again, ended at the bar, and
-  alone.
+  alone. The end asked for at the bar is asked about first, by a question of
+  the page's own, the trailer playing on under it: Enter is *Keep playing*,
+  and in full screen the question is in sight and on top. The browser's own
+  boxes (confirm, alert, prompt) are counted in every page of every section
+  and none is ever shown: such a box stops the page until it is answered,
+  and in Safari's full screen it left the screen blank, the trailer still
+  playing.
 - `phones`: one phone let in by the camera (a canvas standing in for a
   webcam, read with BarcodeDetector) and one by its link, pasted, both over
   real WebRTC. The first phone in starts the game. A turn on a phone: the
@@ -103,7 +109,8 @@ Start Chrome with `--mute-audio`: the clip has a tone. Its sections:
   trying.
 - `language`: every text there in both languages and none left the same,
   every text the page names exists, a phone takes the game's language, the
-  Swedish title with the answer, and the language changed during a game.
+  Swedish title with the answer, and the language changed during a game. And
+  the game's scripts call none of the browser's own boxes.
 - `layouts`: ten players, a line of fourteen films and nine who may doubt on
   the big screen at 1920 x 1080, 1440 x 900, 1280 x 720, 1024 x 768 and
   820 x 1180, with nothing cut off and the picture in its shape; the end with
@@ -168,8 +175,11 @@ Start Chrome with `--mute-audio`: the clip has a tone. Its sections:
   show; the big screen lets phones in over the Wi-Fi after five seconds and
   says so; and with the relay back, the room again. The big screen's page
   closed: the phones are told that the game is over. Then Swedish, a game
-  of music videos, a browser with no WebRTC (the room is its only way in),
-  and a site with no relay, where nothing of a room is shown.
+  of music videos, a browser with no WebRTC (the room is its only way in);
+  the short address (`/premiar`, with no `.html`), by which a phone with a
+  room's code after it is sent on to the page and is in; a site with no
+  relay, where nothing of a room is shown; and a copy of the site told
+  nothing about a relay, which has none and asks nothing of the site's.
 
 On a Mac, `test-webkit.py` puts the page in Safari's engine (a WKWebView:
 the program of the drawing game's tests, `cyklar/tests/webkit-phone.swift`,
@@ -185,7 +195,9 @@ built with `swiftc`), with the same server and Chrome:
   trailer plays, stops before its end and plays on with the answer, the next
   one plays by itself, and the picture keeps its shape, with the house around
   it, the curtain parted while the trailer plays and drawn when it is held,
-  and paper at the end.
+  and paper at the end. The end is asked about by the page itself, its
+  answers on the screen and the trailer playing on under it, and by no box
+  of the browser's.
 - `music`: a game of music videos on the big screen in Safari's engine, with
   the stand-in for YouTube's player: the player in its shape with nothing of
   the page's sharing any room with it (measured as in `look`), out of sight

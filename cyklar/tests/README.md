@@ -171,7 +171,13 @@ has to run while a phone's tab is in front. Its sections:
   with the mouse and with a finger, undo, ink running out, a turn timed out,
   votes with a tie and a second ballot, a guess that is right, one judged and
   none at all, the points on the big screen and on every phone, the gallery
-  and its PNG, playing again and ending the game.
+  and its PNG, playing again and ending the game. *End the game* asks
+  first, by a question of the page's own with the answer that changes
+  nothing under the keyboard: *Keep playing* keeps the game, and in full
+  screen the question is in sight and on top. The browser's own boxes
+  (confirm, alert, prompt) are counted in every page of every section, and
+  none is ever shown: such a box stops the page until it is answered, and in
+  Safari's full screen it left the screen blank.
 - `rejoin`: a phone lost and let back in during a round with the picture so
   far (300 strokes, sent in parts), and a phone that comes after the start
   told to wait for the next game.
@@ -179,7 +185,8 @@ has to run while a phone's tab is in front. Its sections:
   the big screen's. The texts themselves: every one is there in both
   languages with the same blanks to fill in, every text the page and its
   script ask for by name exists, none is left that nothing asks for, and Help
-  has the same sections in both.
+  has the same sections in both. And the game's scripts call none of the
+  browser's own boxes.
 - `cameras`: a camera refused and then allowed, a camera allowed before going
   on by itself, a browser with no BarcodeDetector reading the phones with
   jsQR, and a code that is no answer, or an address, passed over. And a
@@ -259,8 +266,26 @@ has to run while a phone's tab is in front. Its sections:
   looking for the game, over all they show; the big screen lets phones in
   over the Wi-Fi after five seconds and says so; and with the relay back,
   the room again. The big screen's page closed: the phones are told that the
-  game is over. A game with phones only, with a room. Swedish. And a site
-  with no relay, where nothing of a room is shown.
+  game is over. A game with phones only, with a room. Swedish. A site with
+  no relay, where nothing of a room is shown; the short address
+  (`/cyklar`, with no `.html`), which leads to the page with what follows it
+  in the address; and a copy of the site told nothing about a relay, which
+  has none and asks nothing of the site's.
+- `look`: the page's dress, in both themes. The colours of the desk and the
+  blackboard on the big screen, a phone and a dialog, with the site's header
+  keeping the site's; every colour of text against every ground it may lie
+  on, 4.5 to 1 or more; the code to scan dark on white. Drawn by hand: no two
+  corners of a sheet, a button or a row alike, a stamp's shadow by a button,
+  tape that takes no touch, a squiggle under a heading. The cyclist under
+  the bar at six sizes of window, in the waiting room and during a game: on
+  the screen all the way across, in the gap under the bar, and over nothing
+  that is pressed, read or looked at. A card the same on paper and on slate;
+  the picture and a phone's board on white paper in both themes; the ink in
+  crayon; the pencil by the name of whoever draws and by no other. And for
+  someone who has asked for less movement, nothing that moves. Of five
+  faults put in on purpose (less movement ignored, a cyclist too tall for
+  the gap, one that takes touches, a text too pale, a picture not on white
+  at night) it catches all five.
 
 Every section ends by asking each page whether it asked for a text that does
 not exist. A phone that gets no contact stops its section with both sides'
@@ -271,7 +296,9 @@ Check the ports first (`lsof -nP -iTCP:8872 -sTCP:LISTEN`, and 9372): other
 sessions use ports too. `CY_HTTP_PORT` and `CY_CDP_PORT` choose others, and
 `CY_SHOTS=<folder>` saves screenshots. Name sections to run only those:
 `test-ui.py lobby match` (the others are `rejoin language cameras nocamera
-pocket words layouts ten room`).
+pocket words layouts ten room look`). `CY_THEME=light` or `dark` puts every
+page in that theme, whatever the computer's own is: for looking at
+screenshots.
 
 The fifth, on a Mac only, puts pages in Safari's engine (WebKit) in the game,
 over WebRTC channels between the two browsers and within Safari's:

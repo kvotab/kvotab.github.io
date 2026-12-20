@@ -46,7 +46,7 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./cyklar/css/cyklar.css?v=20261220">
+  <link rel="stylesheet" href="./cyklar/css/cyklar.css?v=20261220b">
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
   <meta name="apple-mobile-web-app-title" content="Ute och cyklar">
@@ -367,6 +367,18 @@
   <div class="cy-dialog-body" id="cy-help-body"></div>
 </dialog>
 
+<!-- A question of the page's own. (The browser's own box for one stops the page until it is answered, and in a
+     full screen it may never be shown.) -->
+<dialog class="cy-dialog cy-ask" id="cy-ask" aria-labelledby="cy-ask-title">
+  <div class="cy-dialog-body">
+    <h2 id="cy-ask-title" data-t="endConfirm">End the game now?</h2>
+    <div class="cy-dialog-foot">
+      <button type="button" class="cy-btn" id="cy-ask-no" data-close data-t="askNo">Keep playing</button>
+      <button type="button" class="cy-btn cy-go" id="cy-ask-yes" data-t="endGame">End the game</button>
+    </div>
+  </div>
+</dialog>
+
 <dialog class="cy-dialog cy-sheet" id="cy-door" aria-labelledby="cy-door-title">
   <div class="cy-dialog-head">
     <h2 id="cy-door-title">Let a player in</h2>
@@ -437,7 +449,7 @@
 <script src="./cyklar/js/cyklar-words.js?v=20261208"></script>
 <script src="./cyklar/js/cyklar-game.js?v=20261208c"></script>
 <script src="./cyklar/js/cyklar-board.js?v=20261208"></script>
-<script src="./cyklar/js/cyklar.js?v=20261220"></script>
+<script src="./cyklar/js/cyklar.js?v=20261220b"></script>
 <script>
   KVOT.renderHeader('Ute och cyklar');
   KVOT.renderNav('cyklar.html');

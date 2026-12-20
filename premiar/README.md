@@ -12,7 +12,8 @@ or, where the site has its relay set up
 of four letters, from any network, a phone that loses contact finding its
 way back by itself.
 
-**Page:** [`premiar.html`](../premiar.html)
+**Page:** [`premiar.html`](../premiar.html) · **On the web:** <https://kvotab.se/premiar.html>,
+or shorter, as a phone is told to type it, <https://kvotab.se/premiar>
 
 ## How it is played
 
@@ -182,6 +183,7 @@ pages come along, but each needs its own folder.
 | `js/premiar-music.js` | the songs: year, title, performer, the video's id on YouTube. Made by `scripts/build-music.py` |
 | `js/premiar.js` | the page, in each of its roles: the big screen (the trailer or music video, and the game) or a phone |
 | `css/premiar.css` | the page's looks: a cinema for films and a stage for music, each with the lights up and down, on the big screen and on a phone |
+| `index.html` | the short address, `kvotab.se/premiar`: it sends whoever opens it on to `premiar.html`, with a room's or a phone's code if the address has one |
 | `scripts/build-deck.py` | makes `js/premiar-deck.js` |
 | `scripts/build-music.py` | makes `js/premiar-music.js` |
 | `tests/` | the tests |

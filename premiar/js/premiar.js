@@ -117,7 +117,7 @@ const PM = (() => {
       needPlayer: 'Add a player to start.',
       waitNames: 'Waiting for every phone’s player to write their name.',
       fewFilms: 'Too few films with these settings: widen them.',
-      letIn: 'Let a phone in', endGame: 'End the game', endAsk: 'End the game now?',
+      letIn: 'Let a phone in', endGame: 'End the game', endAsk: 'End the game now?', askNo: 'Keep playing',
       statusTurn: 'Round {r} · first to {goal} films',
       statusFull: '{name} has {goal} films: the round is played to its end',
       leadPlaceHere: 'Where does the film belong? Choose a place in the line, then “Place it”.',
@@ -313,7 +313,7 @@ const PM = (() => {
       needPlayer: 'Lägg till en spelare för att starta.',
       waitNames: 'Väntar på att alla mobilers spelare ska skriva sitt namn.',
       fewFilms: 'För få filmer med de här inställningarna: vidga dem.',
-      letIn: 'Släpp in en mobil', endGame: 'Avsluta spelet', endAsk: 'Avsluta spelet nu?',
+      letIn: 'Släpp in en mobil', endGame: 'Avsluta spelet', endAsk: 'Avsluta spelet nu?', askNo: 'Fortsätt spela',
       statusTurn: 'Runda {r} · först till {goal} filmer',
       statusFull: '{name} har {goal} filmer: rundan spelas klart',
       leadPlaceHere: 'Var hör filmen hemma? Välj en plats i raden och sedan ”Placera”.',
@@ -796,8 +796,10 @@ const PM = (() => {
   }
 
   // The same as someone types it.
+  // (without the .html: the folder of the game's files answers at that
+  // address, premiar/index.html, and sends a phone on to the page)
   function joinShort() {
-    return joinBase().replace(/^https?:\/\//, '');
+    return joinBase().replace(/^https?:\/\//, '').replace(/\.html$/, '');
   }
 
   function startTv() {
@@ -1405,6 +1407,18 @@ const PM = (() => {
     afterChange();
   }
 
+  // "End the game now?", asked by the page itself. The browser's own box
+  // for a question (confirm) stops the page until it is answered, and
+  // Safari in full screen never showed it: the screen went blank and stayed
+  // so, the game still running under it.
+  function askEnd() {
+    const d = byId('pm-ask');
+    if (d.open) return;
+    d.showModal();
+    byId('pm-ask-no').focus();
+    coverChanged();
+  }
+
   function tvToLobby() {
     G.toLobby(tv.m);
     tv.note = '';
@@ -1885,6 +1899,8 @@ const PM = (() => {
     if (wordsOf !== music()) applyWords();
     const lobby = m.phase === 'lobby';
     const over = m.phase === 'over';
+    // (a question about a game that is over has no game to be about)
+    if ((lobby || over) && byId('pm-ask').open) byId('pm-ask').close();
     byId('pm-lobby').hidden = !lobby;
     byId('pm-game').hidden = lobby || over;
     byId('pm-over').hidden = !over;
@@ -2148,7 +2164,8 @@ const PM = (() => {
       e.preventDefault();
       joinTyped(byId('pm-code'), byId('pm-codenote'));
     });
-    byId('pm-endbtn').addEventListener('click', () => { if (test.noAsk || window.confirm(t('endAsk'))) tvEnd(); });
+    byId('pm-endbtn').addEventListener('click', () => { if (test.noAsk) tvEnd(); else askEnd(); });
+    byId('pm-ask-yes').addEventListener('click', () => { byId('pm-ask').close(); tvEnd(); });
     byId('pm-again').addEventListener('click', () => tvStart());
     byId('pm-tolobby').addEventListener('click', () => tvToLobby());
     byId('pm-next').addEventListener('click', () => tvNext());

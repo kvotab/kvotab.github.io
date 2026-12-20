@@ -10,7 +10,33 @@ its relay set up ([relay/](relay/README.md)), through it: by a room code of
 four letters, from any network, a phone that loses contact finding its way
 back by itself.
 
-**Page:** [`cyklar.html`](../cyklar.html) · **On the web:** <https://kvotab.se/cyklar.html>
+**Page:** [`cyklar.html`](../cyklar.html) · **On the web:** <https://kvotab.se/cyklar.html>,
+or shorter, as a phone is told to type it, <https://kvotab.se/cyklar>
+
+## How it looks
+
+A sketchbook by day and a blackboard by night. In the site's light theme the
+big screen is a desk of brown paper with sheets on it, outlined in ink; in the
+dark theme a blackboard, outlined in chalk; a phone is a page of the
+sketchbook, or a slate. Everything is drawn as if by hand: no outline has the
+same curve at two corners, a button is a stamp with its shadow beside it, a
+heading has a squiggle under it, sheets are held by tape, the ink and the
+votes are filled in crayon, the picture lies on a pad of paper and a round's
+result is a yellow note stuck on it. A card has bicycles on its back and ruled
+paper for its face. Under the bar a small cyclist is out cycling, across the
+screen and round again, in the gap where nothing else is; the bicycle in the
+name does a wheelie now and then, and whoever draws has a pencil by their
+name.
+
+It is all in `css/cyklar.css`, as colours the page's own boxes take in place
+of the site's (the site's header and footer keep theirs), gradients, shadows
+and three small drawings written out in the stylesheet: no image is fetched,
+and nothing of it changes the size of a box. The picture is on white paper in
+both themes, since the players' colours are chosen for it, and so are a
+card's face and the note with a result. Every colour of text has a contrast
+of 4.5 to 1 or more with every ground it may lie on. Someone who has asked
+their device for less movement gets a cyclist who stands still, no wheelies
+and a pencil at rest.
 
 ## Running it
 
@@ -50,7 +76,8 @@ folder.
 | `js/cyklar-qr.js` | making the QR codes |
 | `js/cyklar-board.js` | the picture: drawing strokes, and taking them from a finger or a mouse |
 | `js/cyklar.js` | the page, in each of its roles: the big screen, a phone, or a phone that runs the game |
-| `css/cyklar.css` | the page's two looks, the big screen's and a phone's |
+| `css/cyklar.css` | the page's two layouts, the big screen's and a phone's, and its look: a sketchbook by day, a blackboard by night |
+| `index.html` | the short address, `kvotab.se/cyklar`: it sends whoever opens it on to `cyklar.html`, with a room's or a phone's code if the address has one |
 | `relay/` | the relay: a small server, a Cloudflare Worker, that passes messages between a game and its phones. Its [README](relay/README.md) says how it is set up |
 | `tests/` | the tests |
 

@@ -133,6 +133,7 @@ const CY = (() => {
       savePics: 'Save the pictures',
       endGame: 'End the game',
       endConfirm: 'End the game now?',
+      askNo: 'Keep playing',
       pause: 'Pause',
       paused: 'Paused',
       resume: 'Play on',
@@ -410,6 +411,7 @@ const CY = (() => {
       savePics: 'Spara bilderna',
       endGame: 'Avsluta spelet',
       endConfirm: 'Avsluta spelet nu?',
+      askNo: 'Fortsätt spela',
       pause: 'Paus',
       paused: 'Pausat',
       resume: 'Fortsätt',
@@ -871,8 +873,10 @@ const CY = (() => {
   }
 
   // The same as someone types it.
+  // (without the .html: the folder of the game's files answers at that
+  // address, cyklar/index.html, and sends a phone on to the page)
   function joinShort() {
-    return joinBase().replace(/^https?:\/\//, '');
+    return joinBase().replace(/^https?:\/\//, '').replace(/\.html$/, '');
   }
 
   // What runs a game, on the big screen or on a phone: the match, the
@@ -1880,7 +1884,7 @@ const CY = (() => {
       box.append(tallyBox());
     }
     if (m.phase !== 'final') {
-      box.append(el('button', { type: 'button', class: 'cy-linkbtn cy-endgame', text: t('endGame'), onclick: () => { if (confirm(t('endConfirm'))) tvToLobby(); } }));
+      box.append(el('button', { type: 'button', class: 'cy-linkbtn cy-endgame', text: t('endGame'), onclick: () => askEnd() }));
     }
   }
 
@@ -2111,6 +2115,21 @@ const CY = (() => {
       readSettings();
       renderTv();
     });
+    byId('cy-ask-yes').addEventListener('click', () => {
+      byId('cy-ask').close();
+      if (tv.m && tv.m.phase !== 'lobby' && tv.m.phase !== 'final') tvToLobby();
+    });
+  }
+
+  // "End the game now?", asked by the page itself. The browser's own box
+  // for a question (confirm) stops the page until it is answered, and
+  // Safari in full screen never showed it: the screen went blank and stayed
+  // so.
+  function askEnd() {
+    const d = byId('cy-ask');
+    if (d.open) return;
+    d.showModal();
+    byId('cy-ask-no').focus();
   }
 
   function wireFullscreen() {
@@ -3186,7 +3205,7 @@ const CY = (() => {
     }
     body.append(btn('cy-host-settings', t('settings'), openSettings), btn('cy-host-help', t('help'), openHelp));
     if (m.phase !== 'lobby' && m.phase !== 'final') {
-      body.append(btn('cy-host-end', t('endGame'), () => { if (confirm(t('endConfirm'))) tvToLobby(); }));
+      body.append(btn('cy-host-end', t('endGame'), () => askEnd()));
     }
     body.append(el('p', { class: 'cy-host-keep', text: t('hostKeep') }));
   }

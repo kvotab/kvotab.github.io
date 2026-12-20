@@ -128,7 +128,12 @@ CAMERA = r"""
     frame();
     return c.captureStream(15);
   };
-  window.confirm = () => true;
+  // The browser's own boxes (confirm, alert, prompt) stop a page until they are answered, and in a full screen may
+  // never be shown: the page is to ask nothing by them. Counted here, should it.
+  window.__boxes = 0;
+  window.confirm = () => { window.__boxes++; return true; };
+  window.alert = () => { window.__boxes++; };
+  window.prompt = () => { window.__boxes++; return null; };
   if (!navigator.permissions || !navigator.permissions.query) return;
   const q = navigator.permissions.query.bind(navigator.permissions);
   navigator.permissions.query = (d) => (d && d.name === 'camera'
@@ -671,8 +676,30 @@ async def local():
         check('a new game, with the same players', await tv.until("PM.inspect().phase === 'watch' && PM.inspect().round === 1", 3))
         s = await tv.state()
         check('everyone starts again', [[len(p['line']), p['tickets']] for p in s['players']], [[1, 2], [1, 2]])
+        # the end, asked for at the bar: the page asks first, itself (the tests otherwise end a game without being asked)
+        await tv.js("(PM.test.noAsk = false, 1)")
+        await playing(tv)
         await tv.click_on('#pm-endbtn')
-        check('ended at the bar', await tv.until("PM.inspect().phase === 'over'", 3))
+        check('End the game asks first, in the page: a question of its own, and none of the browser\'s boxes',
+              [await tv.until("document.getElementById('pm-ask').open", 3), await tv.text('#pm-ask-title'), await tv.js("__boxes"), (await tv.state())['phase']], [True, 'End the game now?', 0, 'watch'])
+        check('its two answers are within reach, and the one that changes nothing has the keyboard',
+              [await tv.reachable('#pm-ask-no'), await tv.reachable('#pm-ask-yes'), await tv.js("document.activeElement.id"), await tv.text('#pm-ask-no'), await tv.text('#pm-ask-yes')],
+              [True, True, 'pm-ask-no', 'Keep playing', 'End the game'])
+        check('the trailer plays on under it', (await tv.state())['video']['state'], 'playing')
+        await tv.shot('local-ask')
+        await tv.key('Enter', vk=13, text='\r')
+        check('Enter is "Keep playing": the question goes and the game stays', [await tv.until("!document.getElementById('pm-ask').open", 3), (await tv.state())['phase']], [True, 'watch'])
+        # in full screen, where a browser's own box left Safari's screen blank
+        await tv.click_on('#pm-fsbtn')
+        full = await tv.until("!!document.fullscreenElement", 4)
+        await tv.click_on('#pm-endbtn')
+        check('in full screen the question is in sight and on top', [full, await tv.until("document.getElementById('pm-ask').open", 3), await tv.reachable('#pm-ask-no'), await tv.reachable('#pm-ask-yes'), await tv.js("__boxes")],
+              [True, True, True, True, 0])
+        await tv.shot('local-ask-full')
+        await tv.click_on('#pm-ask-yes')
+        check('ended at the bar', [await tv.until("PM.inspect().phase === 'over'", 3), await tv.js("document.getElementById('pm-ask').open"), (await tv.state())['video']['state'] != 'playing'], [True, False, True])
+        await tv.js("(document.fullscreenElement && document.exitFullscreen(), PM.test.noAsk = true, 1)")
+        await tv.until("!document.fullscreenElement", 4)
         await tv.click_on('#pm-tolobby')
         check('back to the waiting room, the players kept', [(await tv.state())['phase'], [p['name'] for p in (await tv.state())['players']]], ['lobby', ['Anna', 'Bo']])
         check('the page has its chrome again', await tv.js("document.documentElement.classList.contains('pm-playing')"), False)
@@ -948,6 +975,11 @@ async def language():
         check('every text is there in both languages', [sorted(set(w['en']) - set(w['sv'])), sorted(set(w['sv']) - set(w['en']))], [[], []])
         same = [k for k in w['en'] if isinstance(w['en'][k], str) and w['en'][k] == w['sv'][k] and len(w['en'][k]) > 3 and k not in ('title', 'slotMid', 'film1', 'secs')]
         check('and none was left untranslated', same, [])
+        boxes = await tv.js("""(async () => (await Promise.all(['premiar.js', 'premiar-game.js'].map(async (f) => {
+          const text = await (await fetch('./premiar/js/' + f, { cache: 'no-store' })).text();
+          return [...text.matchAll(/(?<![\\w.$])(?:window\\.)?(confirm|alert|prompt)\\s*\\(/g)].map((m) => f + ': ' + m[1]);
+        }))).flat())()""")
+        check('the game\'s scripts ask nothing by the browser\'s own boxes (confirm, alert, prompt), which stop the page until answered', boxes, [])
         used = await tv.js("[...document.querySelectorAll('[data-t], [data-t-label], [data-t-ph]')].flatMap(e => ['data-t', 'data-t-label', 'data-t-ph'].map(a => e.getAttribute(a)).filter(Boolean))")
         check('every text the page names exists', sorted(k for k in set(used) if k not in w['en']), [])
         check('the page is in Swedish', [await tv.js("document.documentElement.lang"), await tv.text('#pm-start')], ['sv', 'Starta'])
@@ -1792,7 +1824,7 @@ async def room_game(relay):
         check('the big screen\'s code is the page\'s address with the room\'s letters', s['joinUrl'], 'https://kvotab.se/premiar.html#r=' + code)
         check('it is drawn as a code to scan', await tv.js("!!document.querySelector('#pm-qr svg') && !document.getElementById('pm-qr').dataset.num"))
         check('beside it the letters, and where to type them', [await tv.text('#pm-roomcode'), await tv.text('#pm-roomtext'), await tv.shown('#pm-step-code')],
-              [code, 'Or go to kvotab.se/premiar.html on the phone and type the code', True])
+              [code, 'Or go to kvotab.se/premiar on the phone and type the code', True])
         check('no second step, and no camera: none is started, though it was allowed before', [await tv.shown('#pm-step2'), s['cam'], await tv.js("__cam.calls")], [False, 'off', 0])
         check('no numbers on what are no steps', await tv.js("getComputedStyle(document.querySelector('#pm-join .pm-steptext b')).display"), 'none')
         check('under them, the other way in', [await tv.shown('#pm-wayline'), await tv.text('#pm-waybtn'), await tv.text('#pm-waytext')], [True, 'No internet? Join over the Wi-Fi instead', ''])
@@ -1872,7 +1904,7 @@ async def room_game(relay):
         d = (await dan.state())['door']
         check('Let a player in, on a phone: the room\'s code and its letters',
               [await dan.js("document.getElementById('pm-door-qr').dataset.url"), d['room'], await dan.text('#pm-door-code'), await dan.text('#pm-door-codetext')],
-              ['https://kvotab.se/premiar.html#r=' + code, code, code, 'Or they go to kvotab.se/premiar.html on their phone and type the code'])
+              ['https://kvotab.se/premiar.html#r=' + code, code, code, 'Or they go to kvotab.se/premiar on their phone and type the code'])
         check('... no camera: there is no answer to read', [d['cam'], await dan.shown('#pm-door-camstep'), await dan.js("typeof __cam")], ['off', False, 'undefined'])
         check('... the widest code there is fits there too', await dan.js(WIDEST + "('pm-door-code', 36)"), [True, True, True])
         check('... all of it on the screen', [await dan.reachable('#pm-door-qr'), await dan.reachable('#pm-door-code'), await dan.reachable('#pm-door [data-close]')], [True, True, True])
@@ -1981,7 +2013,7 @@ async def room_game(relay):
               [True, True, code, False, 'off', 0])
         check('... the widest code there is fits there too', await tv.js(WIDEST + "('pm-rejoin-code', 30)"), [True, True, True])
         check('... it says that a phone with the game open comes back by itself', await tv.text('#pm-rejoin-text'),
-              f'A phone that still has the game open comes back by itself. One that does not: scan the code, or go to kvotab.se/premiar.html and type {code}. You keep your place and your films.')
+              f'A phone that still has the game open comes back by itself. One that does not: scan the code, or go to kvotab.se/premiar and type {code}. You keep your place and your films.')
         await tv.shot('room-rejoin')
         # the way in changes while the panel is open (as when the relay is lost for a while): the panel follows
         await tv.js("(document.getElementById('pm-waybtn').click(), 1)")
@@ -2044,7 +2076,7 @@ async def room_game(relay):
         await tv.click_on('#pm-helpbtn')
         text = await tv.text('#pm-help-body')
         check('Help says how to join by the code, and that a phone finds its way back',
-              ['go to kvotab.se/premiar.html on the phone and type the four letters' in text, 'finds its way back by itself' in text, 'through a small server on the internet' in text, 'with no server between them' in text, '{' in text],
+              ['go to kvotab.se/premiar on the phone and type the four letters' in text, 'finds its way back by itself' in text, 'through a small server on the internet' in text, 'with no server between them' in text, '{' in text],
               [True, True, True, False, False])
         await tv.click_on('#pm-help [data-close]')
 
@@ -2099,18 +2131,27 @@ async def room_more(relay):
         code = s['room']
         check('a browser with no WebRTC: the room is the way in, with no other offered', [s['way'], s['offer'], await tv.shown('#pm-join'), await tv.shown('#pm-wayline'), await tv.shown('#pm-step-code')], ['room', '', True, False, True])
         check('in Swedish, for a game of music videos', [await tv.text('#pm-roomtext'), await tv.text('#pm-wifi'), await tv.text('#pm-codeform label')],
-              ['Eller gå till kvotab.se/premiar.html på mobilen och skriv koden',
+              ['Eller gå till kvotab.se/premiar på mobilen och skriv koden',
                'Mobilerna behöver internet; de behöver inte vara på samma wifi. De är spelarnas fjärrkontroller; musikvideorna visas här.',
                'Ska du gå med i ett spel? Skriv dess kod:'])
         eva = await join_room(br, code, 'Eva')
         check('a phone is in by the code there', [(await eva.state())['screen'], (await eva.state())['lang'], [p['name'] for p in (await tv.state())['players']]], ['wait', 'sv', ['Eva']])
+        # the short address: the folder of the game's files answers without .html, and sends a phone on with its code
+        kort = await phone(br, 'Kort')
+        await kort.go(ORIGIN + '/premiar#r=' + code)
+        check('the short address, with no .html, and a room\'s code after it: sent on to the page, and in',
+              [await kort.until("typeof PM === 'object' && PM.inspect().connected && !!PM.inspect().v", 10), await kort.js("[location.pathname, location.hash]")], [True, ['/premiar.html', '#r=' + code]])
+        await kort.go(ORIGIN + '/premiar/?from=short')
+        check('... and plainly, it is the page (what is after a ? goes along)', [await kort.until("typeof PM === 'object' && PM.inspect().role === 'tv'", 8), await kort.js("[location.pathname, location.search]")],
+              [True, ['/premiar.html', '?from=short']])
+        await br.close(kort)
         await eva.tap_on('#pm-ph-door')
         await eva.until("PM.inspect().door.open", 3)
-        check('its door, in Swedish', await eva.text('#pm-door-codetext'), 'Eller så går de till kvotab.se/premiar.html på sin mobil och skriver koden')
+        check('its door, in Swedish', await eva.text('#pm-door-codetext'), 'Eller så går de till kvotab.se/premiar på sin mobil och skriver koden')
         await eva.tap_on('#pm-door [data-close]')
         await tv.click_on('#pm-helpbtn')
         text = await tv.text('#pm-help-body')
-        check('Help in Swedish says how to join by the code', ['gå till kvotab.se/premiar.html på mobilen och skriv de fyra bokstäverna' in text, 'utan någon server emellan' in text, '{' in text], [True, False, False])
+        check('Help in Swedish says how to join by the code', ['gå till kvotab.se/premiar på mobilen och skriv de fyra bokstäverna' in text, 'utan någon server emellan' in text, '{' in text], [True, False, False])
         await tv.click_on('#pm-help [data-close]')
         relay.stop()
         lost = await tv.until("PM.inspect().relay === 'lost'", 6)
