@@ -31,6 +31,23 @@ shown as a break. Words found without times, or not found at all, are said to
 be so, with the ways on: search the database by hand, or write the words and
 time them.
 
+**Which answer is the song.** The database answers a question with songs
+that are only something like what was asked for, and the page takes words
+unasked only where an answer is the song. Where the performer is known (a
+video's title or channel, a music file's tags, a file named "Performer -
+Song"), the answer's name and its performer both have to be like what is
+wanted; one name in another counts by whole words ("Rain" is not in
+"Train"). Where nothing says who the performer is, an answer has to name
+three quarters or more of what the song is called, its performer and its
+name together, with half or more of its own name there; or its performer
+and its name both have to be there whole and be half of it or more, as in a
+video called by more words than the song's. A music file that names no
+performer is, besides, taken for a song of its name only where the
+database's recording is as long as the file, within ten seconds: a file
+called after nothing at all, or by a word that some song has in its name,
+gets no words rather than another song's. "Search for the words" lists what
+the database answered all the same, for somebody to choose from.
+
 **The words against the video's own time.** The database often has a song in
 several recordings, the record's and the video's among them, and a video with
 a minute of film before the song has every line a minute later than the
@@ -250,7 +267,8 @@ server on the repository's top folder and a headless Chrome started with
 Nothing outside is asked for by either: the browser test hands the page a
 stand-in for YouTube's player, whose clock the test sets, and one for the
 network, with a handful of songs made up for it. Its sections: the foyer, the
-words in time, words found or not, the words against the video's own time
+words in time, words found or not (a video called by the song's name alone
+among them), the words against the video's own time
 (which recording is taken, with a length told late; "First line now"), the
 words changed, a version without the singer, YouTube's rules (nothing over
 the player at nine window sizes and in
@@ -265,7 +283,11 @@ in the second half of the long song, which tells where in the song the sound
 is), written as WAV files in a folder of the test's own, so that what the
 page plays can be told apart by the page's own meter, which the test reads.
 `files`: a file opened by the button and dropped on the page, named by its
-name and by a tag, its words by the file's length, played, paused, moved in,
+name and by a tag, its words by the file's length, a file that names no
+performer (called by a word of one song and a word of another, called after
+a song but of no recording's length, or after one whose recording has no
+known length: no words unasked, and the song's found by hand; called after a
+song and as long as its recording: that song's words), played, paused, moved in,
 heard to its end and started over, kept by the browser and found again,
 opened again where its music is kept no longer, and the room there is for
 music (that of the songs sung longest ago goes first). `singer`: the work of

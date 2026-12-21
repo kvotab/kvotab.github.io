@@ -309,11 +309,15 @@ const KA_MODEL = (() => {
     return out.slice(0, 4);
   }
 
+  // How alike two names are: 1 the same; 0.8 where the one is the other with
+  // more words around it ("Morning Train" in "Morning Train Live": whole
+  // words, so "Rain" is not in "Train"); or else the share of their words
+  // that both have.
   function likeness(a, b) {
     const x = fold(a), y = fold(b);
     if (!x || !y) return 0;
     if (x === y) return 1;
-    if (x.length >= 3 && y.length >= 3 && (x.includes(y) || y.includes(x))) return 0.8;
+    if (x.length >= 3 && y.length >= 3 && ((' ' + x + ' ').includes(' ' + y + ' ') || (' ' + y + ' ').includes(' ' + x + ' '))) return 0.8;
     const A = new Set(x.split(' ')), B = new Set(y.split(' '));
     let both = 0;
     for (const w of A) if (B.has(w)) both++;
@@ -323,6 +327,21 @@ const KA_MODEL = (() => {
   // The database's answers, the likeliest first. want: {track, artist, dur}.
   // Timed words before plain ones; then the song's name, who sings it, and
   // a length near the video's (a recording of another length has other times).
+  // An answer says of itself whether it is the song (fits; good where its
+  // words are timed too): only such an answer is taken unasked. Where the
+  // performer is known, its name and the performer both have to be like
+  // what is wanted. Where nothing says which part of what the song is called
+  // is the performer (a music file with no tags, a video called by the
+  // song's name alone), two things are asked: how much of what the song is
+  // called the answer names, its performer and its name together (name),
+  // and how much of the answer's own name is in what the song is called
+  // (who). It is the song where it names three quarters of that or more and
+  // half of its own name or more is there: "Larks Morning Train" is Morning
+  // Train by The Larks, not their Evening Bus, and "Spoken Train" is
+  // nobody's Train to the Sea. Or where its performer and its name are both
+  // there whole and are half of it or more: a video called by more words
+  // than the song's. An answer judged so, with no performer to go by, says
+  // so (blind).
   // How near a recording's length is to the video's, in seconds, and what that is worth.
   function lengthOff(recording, video) {
     return video > 0 && recording > 0 ? Math.abs(recording - video) : null;
@@ -334,6 +353,7 @@ const KA_MODEL = (() => {
   function rank(answers, want) {
     const w = want || {};
     const noBrackets = (s) => String(s || '').replace(/[([][^)\]]*[)\]]/g, ' ');
+    const words = (s) => [...new Set(fold(s).split(' ').filter(Boolean))];
     const out = [];
     const seen = new Set();
     for (const r of answers || []) {
@@ -342,24 +362,28 @@ const KA_MODEL = (() => {
       const timed = typeof r.syncedLyrics === 'string' && /\[\d+:\d/.test(r.syncedLyrics);
       const plain = typeof r.plainLyrics === 'string' && r.plainLyrics.trim().length > 0;
       if (!timed && !plain) continue;
-      let name, who;
+      let name, who, sure = null;
       if (w.artist) {
         name = Math.max(likeness(r.trackName, w.track), likeness(noBrackets(r.trackName), noBrackets(w.track)));
         who = likeness(r.artistName, w.artist);
       } else {
-        // nothing says which part is the performer: how much of what is wanted the answer names
-        const have = new Set(fold(r.artistName + ' ' + r.trackName).split(' '));
-        const need = fold(noBrackets(w.track)).split(' ').filter(Boolean);
+        const need = words(noBrackets(w.track));
+        const wanted = new Set(need);
+        const have = new Set(words(r.artistName + ' ' + r.trackName));
+        const own = words(noBrackets(r.trackName)).length ? words(noBrackets(r.trackName)) : words(r.trackName);
+        const by = words(r.artistName);
         name = need.length ? need.filter((x) => have.has(x)).length / need.length : 0;
-        who = name;
+        who = own.length ? own.filter((x) => wanted.has(x)).length / own.length : 0;
+        const whole = who === 1 && by.length > 0 && by.every((x) => wanted.has(x));
+        sure = (name >= 0.75 && who >= 0.5) || (name >= 0.5 && whole);
       }
       const off = lengthOff(Number(r.duration) || 0, Number(w.dur) || 0);
       out.push({
         id: r.id, track: String(r.trackName || ''), artist: String(r.artistName || ''), album: String(r.albumName || ''),
-        dur: Number(r.duration) || 0, timed, name, who, off,
+        dur: Number(r.duration) || 0, timed, name, who, off, blind: sure !== null,
         score: (timed ? 50 : 10) + 30 * name + 20 * who + lengthWorth(off),
-        good: timed && name >= 0.6 && who >= 0.4,
-        fits: name >= 0.5 && who >= 0.3,
+        good: timed && (sure === null ? name >= 0.6 && who >= 0.4 : sure),
+        fits: sure === null ? name >= 0.5 && who >= 0.3 : sure,
         text: timed ? r.syncedLyrics : r.plainLyrics,
       });
     }

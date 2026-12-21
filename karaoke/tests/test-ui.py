@@ -117,7 +117,7 @@ def check(label, got, want=True):
 
 
 # ── What the test's world holds ─────────────────────────────────────────────
-LARKS, PLAIN, NONE, LOCKED, GONE, KARA, COVER, INTRO = ('vLARKS00001', 'vPLAIN00001', 'vNONE000001', 'vBLOCK00001', 'vGONE000001', 'vKARAOKE001', 'vCOVER00001', 'vINTRO00001')
+LARKS, PLAIN, NONE, LOCKED, GONE, KARA, COVER, INTRO, BARE = ('vLARKS00001', 'vPLAIN00001', 'vNONE000001', 'vBLOCK00001', 'vGONE000001', 'vKARAOKE001', 'vCOVER00001', 'vINTRO00001', 'vBARE000001')
 VIDEOS = {
     LARKS: {'title': 'The Larks - Morning Train (Official Video)', 'author': 'TheLarksVEVO', 'd': 60},
     PLAIN: {'title': 'The Wrens - Slow Song (Official Audio)', 'author': 'The Wrens', 'd': 50},
@@ -127,6 +127,7 @@ VIDEOS = {
     KARA: {'title': 'The Larks - Morning Train (Karaoke Version)', 'author': 'Sing Along Co', 'd': 62},
     COVER: {'title': 'The Wrens - Morning Train', 'author': 'The Wrens', 'd': 58},
     INTRO: {'title': 'The Larks - Night Bus (Official Video)', 'author': 'TheLarksVEVO', 'd': 120},      # a minute of film before the song
+    BARE: {'title': 'Harbour Lights', 'author': 'Songs For Everyone', 'd': 45},      # called by the song's name alone, put up by somebody else, and longer than the song
 }
 LINES = ['Up at five and out the door', 'Down the street and on the train', 'Morning comes and morning goes', 'Nobody knows my name',
          'Up at six and out again', 'Same old street, same old rain', 'Evening comes and evening goes', 'Somebody knows my name']
@@ -149,6 +150,12 @@ SONGS = [
     {'id': 21, 'trackName': 'Night Bus', 'artistName': 'The Larks', 'albumName': 'Second', 'duration': 60, 'syncedLyrics': lrc(LINES, TIMES), 'plainLyrics': '\n'.join(LINES)},
     {'id': 22, 'trackName': 'Night Bus', 'artistName': 'The Larks', 'albumName': 'The Videos', 'duration': 120,
      'syncedLyrics': lrc(LINES, [t + 60 for t in TIMES], (78, 103)), 'plainLyrics': '\n'.join(LINES)},
+    # a song of twenty seconds, for music files that name no performer
+    {'id': 31, 'trackName': 'Harbour Lights', 'artistName': 'The Gulls', 'albumName': 'Low Tide', 'duration': 20,
+     'syncedLyrics': lrc(['Lights along the harbour wall', 'One for every boat'], [3, 8], (14,)), 'plainLyrics': 'Lights along the harbour wall\nOne for every boat'},
+    # and one that the database knows no length of
+    {'id': 32, 'trackName': 'Harbour Bells', 'artistName': 'The Gulls', 'albumName': 'Low Tide', 'duration': 0,
+     'syncedLyrics': lrc(['Bells across the water'], [2], (6,)), 'plainLyrics': 'Bells across the water'},
 ]
 
 
@@ -254,7 +261,9 @@ window.__YT = { Player: function (id, opts) {
 
 # Stands in for the network: what YouTube says of a link, the lyrics database
 # and Wikidata. __net.down names what does not answer; __net.slow (ms) makes
-# the lyrics database take its time.
+# the lyrics database take its time; __net.loose makes it answer a free
+# search with every song that has any one of the words, as the real one
+# answers with songs that are only something like what was asked for.
 NET = r"""
 window.__net = { log: [], down: {}, videos: %(videos)s, songs: %(songs)s, wd: %(wd)s };
 __net.fetch = async (url) => {
@@ -273,7 +282,8 @@ __net.fetch = async (url) => {
     if (__net.down.lrclib) throw new Error('down');
     if (__net.slow) await new Promise((r) => setTimeout(r, __net.slow));      // a database that takes its time (ms)
     const q = u.searchParams.get('q'), tn = u.searchParams.get('track_name'), an = u.searchParams.get('artist_name');
-    return __net.songs.filter((s) => (q !== null ? all(s.trackName + ' ' + s.artistName, q) : all(s.trackName, tn) && all(s.artistName, an || ''))).map((s) => Object.assign({}, s));
+    const any = (hay, words) => low(words).split(/\s+/).filter(Boolean).some((w) => low(hay).includes(w));
+    return __net.songs.filter((s) => (q !== null ? (__net.loose ? any : all)(s.trackName + ' ' + s.artistName, q) : all(s.trackName, tn) && all(s.artistName, an || ''))).map((s) => Object.assign({}, s));
   }
   if (u.hostname === 'www.wikidata.org') {
     if (__net.down.wikidata) throw new Error('down');
@@ -919,6 +929,13 @@ async def words():
               await p.js("KA.song().lines"), await p.text('#ka-wordsby-text'), await p.shown('#ka-lyrics')],
               ['The words are here, but nothing says when each line is sung.', ['ka-msg-time', 'ka-msg-find'], [{'t': None, 'text': 'Slow and low'}, {'t': None, 'text': 'Easy does it'}, {'t': None, 'text': 'Home we go'}], 'Words: Slow Song · The Wrens, from LRCLIB', False])
         await p.shot('words-plain')
+        await p.click_on('#ka-songsbtn')
+
+        # a video called by the song's name alone, put up by somebody else, and more than twice as long as the song's recording
+        await sing(p, BARE)
+        check('a video that names no performer is taken for the song of its name, whatever its length: many a video has more in it than the song',
+              [await p.js("(s => [s.src.id, s.src.dur, s.src.chosen])(KA.song())"), await p.js("__net.log.filter(u => u.includes('lrclib')).slice(-3).map(u => new URL(u).search)")],
+              [[31, 20, False], ['?track_name=Harbour+Lights&artist_name=Songs+For+Everyone', '?q=Songs+For+Everyone+Harbour+Lights', '?q=Harbour+Lights']])
         await p.click_on('#ka-songsbtn')
 
         await sing(p, NONE, words='none')
@@ -1954,6 +1971,14 @@ def sounds():
         'night': wav_file('Night Noise.wav', array.array('h', (a + b for a, b in zip(night, voice)))),
         'night_pair': wav_file('Night Noise (instrumental).wav', array.array('h', [0] * PAIR_LAG) + night[:len(night) - PAIR_LAG]),
         'other': wav_file('Another Noise.wav', hiss(9, 2)),
+        # files that name no performer: one called by a word of this song and a word of that, and as long as the recording
+        # of the one (20 s); one called after that song and as long; one called after it too, with a track's number, and of
+        # no recording's length
+        'loose': wav_file('Harbour Train.wav', tones(20, [(MUSIC_HZ, 0.2)])),
+        'bare': wav_file('Harbour Lights.wav', tones(20, [(MUSIC_HZ, 0.2), (VOICE_HZ, 0.1)])),
+        'bare_short': wav_file('03 Harbour Lights.wav', tones(4, [(MUSIC_HZ, 0.15)])),
+        # and one called after a song whose recording the database knows no length of
+        'nolen': wav_file('Harbour Bells.wav', tones(3, [(MUSIC_HZ, 0.1)])),
     }
     f['rubbish'] = os.path.join(_made['dir'], 'broken.mp3')
     with open(f['rubbish'], 'wb') as out:
@@ -2324,6 +2349,7 @@ async def files():
               [True, 'Morning Train', 'The Wrens', 6.0, [wid, vid],
                'Words: Morning Train · The Wrens, from LRCLIB. They are timed to a recording 0:52 longer than this file: if they come at the wrong moment, press “First line now” as the first line is sung.'])
         ended = await p.until("KA.inspect().play === 'ended'", 10)
+        await p.until("document.getElementById('ka-time').textContent === '0:06'", 1)      # the clock is drawn a frame after the end
         s = await p.state()
         check('the song is heard to its end, and the page takes its bow', [ended, round(s['time'], 2), s['sounding'], await p.shown('#ka-encore'), await p.text('#ka-time')], [True, 6.0, False, True, '0:06'])
         await p.click_on('#ka-encore-again')
@@ -2357,6 +2383,39 @@ async def files():
               [s['name'], s['words'], await p.text('#ka-wordsmsg-text'), await p.js("['ka-msg-time', 'ka-msg-find', 'ka-msg-own', 'ka-msg-retry', 'ka-msg-reopen', 'ka-msg-yt'].filter(id => !document.getElementById(id).hidden)")],
               ['Unknown Thing', 'none', 'No words were found for this song.', ['ka-msg-find', 'ka-msg-own']])
         check('it plays all the same', [s['play'], s['sounding']], ['playing', True])
+
+        # a file that names no performer: its name alone is little to go by
+        await p.js("(__net.loose = true, __net.log.length = 0, 1)")
+        await p.click_on('#ka-songsbtn')
+        await music(p, S['loose'])
+        s = await p.state()
+        check('a file called by a word of one song and a word of another is taken for neither, though the database answers with both and the file is as long as the one’s recording: it keeps its name and has no words',
+              [s['name'], s['by'], round(s['dur'], 2), s['words'], await p.js("KA.song().src"), s['found'], await p.text('#ka-wordsmsg-text'), await p.js("__net.log.filter(u => u.includes('lrclib')).map(u => new URL(u).search)")],
+              ['Harbour Train', '', 20.0, 'none', None, 5, 'No words were found for this song.', ['?q=Harbour+Train']])
+        await p.js("(__net.loose = false, 1)")
+        await p.click_on('#ka-songsbtn')
+        await music(p, S['bare_short'])
+        s = await p.state()
+        check('a file called after a song, with no performer named and of another length than the song’s recording, is not taken for it unasked',
+              [s['name'], round(s['dur'], 2), s['words'], await p.js("KA.song().src"), s['found']], ['Harbour Lights', 4.0, 'none', None, 1])
+        await p.click_on('#ka-msg-find')
+        await p.until("document.getElementById('ka-pick').open && document.querySelectorAll('#ka-wlist .ka-song-go').length === 1", 3)
+        check('“Search for the words” lists that recording, by the file’s name',
+              [await p.js("document.getElementById('ka-wq').value"), await p.js("[...document.querySelectorAll('#ka-wlist .ka-song-go')].map(b => [b.querySelector('.ka-song-name').textContent, b.querySelector('.ka-song-by').textContent])")],
+              ['Harbour Lights', [['Harbour Lights', '0:20 · first line at 0:03 · The Gulls · Low Tide']]])
+        await p.click_on('#ka-wlist .ka-song-go')
+        await p.until("KA.inspect().words === 'ok'", 2)
+        check('and chosen there, its words are the song’s', await p.js("(s => [s.src.id, s.src.chosen, s.lines[0].text])(KA.song())"), [31, True, 'Lights along the harbour wall'])
+        await p.click_on('#ka-songsbtn')
+        await music(p, S['nolen'])
+        s = await p.state()
+        check('nor is a file taken for a song of its name whose recording the database knows no length of', [s['name'], s['words'], await p.js("KA.song().src"), s['found']], ['Harbour Bells', 'none', None, 1])
+        await p.click_on('#ka-songsbtn')
+        await music(p, S['bare'])
+        s = await p.state()
+        check('the same name on a file as long as the song’s recording: its words are taken, and the song is called as the database calls it',
+              [s['name'], s['by'], round(s['dur'], 2), s['words'], await p.js("(s => [s.src.id, s.src.dur, s.src.chosen])(KA.song())"), await p.text('#ka-wordsby-text')],
+              ['Harbour Lights', 'The Gulls', 20.0, 'ok', [31, 20, False], 'Words: Harbour Lights · The Gulls, from LRCLIB'])
 
         # what is no music, and what is too much
         await p.click_on('#ka-songsbtn')
@@ -2406,7 +2465,7 @@ async def files():
         s = await q.state()
         check('the page opened anew has the songs in its list, and their music kept in the browser', [s['view'], s['songs'] == ids, sorted(k['id'] for k in s['kept']) == sorted(ids), all(k['file'] > 0 for k in s['kept']),
               await q.js("[...document.querySelectorAll('#ka-minelist .ka-song-by')].map(e => e.textContent)")],
-              ['start', True, True, True, ['music file', 'The Wrens · music file', 'The Wrens · music file', 'The Larks · music file']])
+              ['start', True, True, True, ['music file', 'The Gulls · music file', 'music file', 'The Gulls · music file', 'music file', 'The Wrens · music file', 'The Wrens · music file', 'The Larks · music file']])
         await q.click_on(f'#ka-minelist .ka-song-go[data-v="{vid}"]')
         ok = await q.until("KA.inspect().play === 'playing'", 8)
         s = await q.state()
@@ -3131,6 +3190,7 @@ async def real():
             if s['hasVoice'] or s['split']['error']:
                 break
             await asyncio.sleep(0.25)
+        await p.until("KA.inspect().kept.some(k => k.id === KA.inspect().v && k.voice > 0)", 3)      # the voice is written to the browser's database a moment after it is on the stage
         s = await p.state()
         n = 12 * 44100
         check('the model is fetched from its own hosts, checked, and run: the voice is told from the music, and kept', [s['split']['error'], s['voice'], s['hasVoice'], s['tracks'], s['gains'], 'fetch' in seen, [k['voice'] for k in s['kept']], s['play']],

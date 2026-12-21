@@ -122,7 +122,32 @@ check('the first line sung is the earliest line with both a time and words', [M.
   M.firstSung(M.parseLrc('[00:00.50]\n[01:45.21] Hey\n[01:50.00] What').lines), M.firstSung([{ t: 4, text: '   ' }]), M.firstSung([]), M.firstSung(null)], [7, 105.21, null, null, null]);
 check('asked for with no performer: an answer that names all of it is good',
   M.rank(answers, { track: 'The Larks Morning Train', artist: '', dur: 200 }).filter((r) => r.good).map((r) => r.id).sort(), [1, 2, 6]);
-check('and one that names half of it is not', M.rank(answers, { track: 'The Larks Morning Train', artist: '', dur: 200 }).find((r) => r.id === 4).good, false);
+check('and one that names half of it is not: another song by the same neither is good nor fits', (({ good, fits }) => [good, fits])(M.rank(answers, { track: 'The Larks Morning Train', artist: '', dur: 200 }).find((r) => r.id === 4)), [false, false]);
+// with no performer to go by: what an answer has to be, to be taken for the song
+const blindly = (track, list) => M.rank(list || answers, { track, artist: '', dur: 0 }).filter((r) => r.fits).map((r) => r.id).sort();
+const others = [
+  { id: 31, trackName: 'Train to the Sea', artistName: 'The Gulls', duration: 100, syncedLyrics: LRC },
+  { id: 32, trackName: 'Train', artistName: 'The Gulls', duration: 100, syncedLyrics: LRC },
+  { id: 33, trackName: 'Train', artistName: 'Spoken', duration: 100, syncedLyrics: LRC },
+  { id: 34, trackName: 'Spoken Train (Live)', artistName: 'The Gulls', duration: 100, syncedLyrics: LRC },
+  { id: 35, trackName: 'The Spoken Train Song Book', artistName: 'The Gulls', duration: 100, syncedLyrics: LRC },
+];
+check('a name that shares a word with a song’s is not that song’s, be the song’s name one word or four; it is the song whose name it is, in brackets or not, and the one whose performer is its other word',
+  blindly('Spoken Train', others), [33, 34]);
+check('a name of four words, three of them the song’s and its performer’s: the song (three quarters will do); two of them: not', [blindly('Larks Morning Train remaster'), blindly('Morning Train old tape')], [[1, 2, 3, 6], []]);
+check('a video called by more words than the song’s: the song whose performer and name are both there whole, and nobody else’s',
+  [blindly('The Larks Morning Train live at the harbour tonight'), blindly('Wrens Morning Train live tonight')], [[1, 2, 3, 6], [5]]);
+check('and those of them with timed words are good answers', M.rank(answers, { track: 'The Larks Morning Train live at the harbour tonight', artist: '' }).filter((r) => r.good).map((r) => r.id).sort(), [1, 2, 6]);
+check('but not where they are less than half of what it is called', blindly('The Larks Morning Train live at the harbour tonight for the very last time'), []);
+check('a performer’s name is none of their songs', blindly('The Larks'), []);
+check('an answer says whether it was judged with no performer to go by, and keeps saying so when fitted to a length',
+  [M.rank(answers, { track: 'The Larks Morning Train', artist: '' }).every((r) => r.blind === true), M.fit(M.rank(answers, { track: 'The Larks Morning Train', artist: '' }), 200).every((r) => r.blind === true),
+    M.rank(answers, { track: 'Morning Train', artist: 'The Larks' }).every((r) => r.blind === false)], [true, true, true]);
+// names alike by whole words
+const alike = (track, artist, name, by) => (({ good, fits }) => [good, fits])(M.rank([{ id: 41, trackName: name, artistName: by, duration: 0, syncedLyrics: LRC }], { track, artist })[0]);
+check('one name in another counts by whole words: “Rain” is not in “Train”, nor “The Lark” in “The Larks”; “Morning Train” is in “Morning Train Live”',
+  [alike('Train', 'The Larks', 'Rain', 'The Larks'), alike('Morning Train', 'The Larks', 'Morning Train', 'The Lark'), alike('Morning Train', 'The Larks', 'Morning Train Live', 'The Larks')],
+  [[false, false], [false, true], [true, true]]);
 check('accents and capitals do not matter', M.rank([{ id: 9, trackName: 'SÅNG TILL VÅREN', artistName: 'Trastarna', duration: 0, syncedLyrics: LRC }], { track: 'Sang till varen', artist: 'trastarna' })[0].good, true);
 check('no answers, no ranking', [M.rank([], {}), M.rank(null, {}), M.rank([{ id: 1 }], {})], [[], [], []]);
 

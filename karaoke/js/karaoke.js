@@ -193,9 +193,9 @@ const KA = (() => {
         ['Pick a song', ['Paste a link to a video on YouTube or YouTube Music, or type a song’s name and choose among the music videos found. The search knows the songs that Wikidata has a video for; any other video opens by its link.',
           'Or open a music file of your own, an MP3, M4A, FLAC or WAV or whatever else your browser plays, by “Open a music file…” or by dropping it on the page. The page plays it itself, and sends it nowhere.',
           'A song you have sung is kept in “Your songs”, in this browser, with the words as you left them. A music file is kept with its song, so that the song opens again; when the files kept come to more than 600 MB, the songs sung longest ago ask for theirs anew.']],
-        ['The words', ['The page looks the words up in LRCLIB, a free database of song lyrics timed line by line, by the video’s title. They are shown under the video: the line to sing in the middle, filling with colour as it is sung, the next ones under it. Three dots count you in after a silence.',
+        ['The words', ['The page looks the words up in LRCLIB, a free database of song lyrics timed line by line, by the video’s title, or by what a music file says it is called (its name, where it says no more). They are shown under the video: the line to sing in the middle, filling with colour as it is sung, the next ones under it. Three dots count you in after a silence.',
           'When the words come early or late, move them with − and +; held down, they go on. A video often begins with something the recording did not have, and then every line is out by as much: press “First line now” at the moment the first line is sung, and all the words move to fit.',
-          'The database often has a song in several recordings. The page takes the one that is as long as the video; “Other words…” lists them all, with how long each is and when its first line comes. When the words are of another song, or none are found, choose “Other words…” or “Search for the words”.',
+          'The database often has a song in several recordings. The page takes the one that is as long as the video; “Other words…” lists them all, with how long each is and when its first line comes. When the words are of another song, or none are found, choose “Other words…” or “Search for the words”. A music file that names no performer gets words only where its name is a song’s and the file is as long as the song’s recording; named “Performer - Song”, it is found most surely.',
           'How a line’s time is shared between its words is the page’s own estimate, by their syllables: the database times lines, not words.']],
         ['Sing something else', ['“Change the words” opens the words beside the video. Write over any line: it keeps its time. “New words…” takes a whole text at once.',
           'To set the times yourself, choose “Time the lines”: the song plays, and you press Space as each line begins. A line’s time can also be typed, as 1:23.45.',
@@ -323,9 +323,9 @@ const KA = (() => {
         ['Välj en låt', ['Klistra in en länk till en video på YouTube eller YouTube Music, eller skriv en låts namn och välj bland musikvideorna som hittas. Sökningen känner till de låtar som Wikidata har en video för; alla andra videor öppnas med sin länk.',
           'Eller öppna en egen musikfil, en MP3, M4A, FLAC eller WAV eller vad din webbläsare annars spelar, med ”Öppna en musikfil…” eller genom att släppa den på sidan. Sidan spelar den själv och skickar den ingenstans.',
           'En låt du har sjungit sparas under ”Dina låtar”, i den här webbläsaren, med texten så som du lämnade den. En musikfil sparas med sin låt, så att låten går att öppna igen; när de sparade filerna blir mer än 600 MB ber de låtar som sjöngs för längst sedan om sin fil på nytt.']],
-        ['Texten', ['Sidan slår upp texten i LRCLIB, en fri databas med låttexter tidsatta rad för rad, med hjälp av videons titel. Texten visas under videon: raden att sjunga i mitten, som fylls med färg medan den sjungs, och de nästa under den. Tre prickar räknar in dig efter en tystnad.',
+        ['Texten', ['Sidan slår upp texten i LRCLIB, en fri databas med låttexter tidsatta rad för rad, med hjälp av videons titel, eller av vad en musikfil säger att den heter (dess namn, där den inte säger mer). Texten visas under videon: raden att sjunga i mitten, som fylls med färg medan den sjungs, och de nästa under den. Tre prickar räknar in dig efter en tystnad.',
           'När texten kommer för tidigt eller för sent flyttar du den med − och +; håll knappen nere så fortsätter den. En video börjar ofta med något som inspelningen inte hade, och då ligger varje rad lika mycket fel: tryck på ”Första raden nu” i samma ögonblick som första raden sjungs, så flyttas hela texten så att den stämmer.',
-          'Databasen har ofta en låt i flera inspelningar. Sidan tar den som är lika lång som videon; ”En annan text…” visar alla, med hur lång var och en är och när dess första rad kommer. När texten hör till en annan låt, eller ingen hittas, väljer du ”En annan text…” eller ”Sök efter texten”.',
+          'Databasen har ofta en låt i flera inspelningar. Sidan tar den som är lika lång som videon; ”En annan text…” visar alla, med hur lång var och en är och när dess första rad kommer. När texten hör till en annan låt, eller ingen hittas, väljer du ”En annan text…” eller ”Sök efter texten”. En musikfil som inte nämner någon artist får text bara där dess namn är en låts och filen är lika lång som låtens inspelning; heter den ”Artist - Låt” hittas texten säkrast.',
           'Hur en rads tid delas mellan dess ord är sidans egen uppskattning, efter stavelserna: databasen tidsätter rader, inte ord.']],
         ['Sjung något annat', ['”Ändra texten” öppnar texten bredvid videon. Skriv över vilken rad som helst: den behåller sin tid. ”Ny text…” tar en hel text på en gång.',
           'För att sätta tiderna själv väljer du ”Tidsätt raderna”: låten spelas, och du trycker på mellanslag när varje rad börjar. En rads tid kan också skrivas in, som 1:23,45.',
@@ -1370,6 +1370,16 @@ const KA = (() => {
     return [...best.values()].sort((a, b) => b.score - a.score);
   }
 
+  // Which of the answers the page takes unasked: one that is the song, with timed words before plain
+  // ones. A music file that names no performer is taken for a song of its name only where the
+  // recording is as long as the file, within ten seconds: a name alone is too little to go by, and a
+  // file called after nothing at all would get the words of whatever song is called something like it.
+  // (A video's length says less: many a video has more than the song in it.)
+  const near = (sg, r) => !(M.isFile(sg) && r.blind) || (r.off !== null && r.off <= 10);
+  function pickOf(sg, ranked) {
+    return ranked.find((r) => r.good && near(sg, r)) || ranked.find((r) => r.timed && r.fits && near(sg, r)) || ranked.find((r) => r.fits && near(sg, r));
+  }
+
   async function findWords(sg, hint) {
     const mine = ++lookup;
     const stale = () => mine !== lookup || st.song !== sg;
@@ -1408,7 +1418,7 @@ const KA = (() => {
     }
     st.found = ranked;
     st.auto = ranked;
-    const pick = ranked.find((r) => r.good) || ranked.find((r) => r.timed && r.fits) || ranked.find((r) => r.fits);
+    const pick = pickOf(sg, ranked);
     if (pick) { useAnswer(sg, pick); return; }
     st.words = asks && fails === asks ? 'failed' : 'none';
     renderWords();
