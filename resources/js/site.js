@@ -213,7 +213,7 @@ const KVOT = (() => {
       href: './karaoke.html',
       label: 'Karaoke',
       group: 'everyday',
-      desc: 'Sing along to any song on YouTube: the words follow the music, line by line.',
+      desc: 'Sing along to any song on YouTube, or to your own music with the singer turned down.',
     },
     {
       href: './sudoku.html',
