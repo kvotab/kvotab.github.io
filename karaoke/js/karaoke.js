@@ -171,6 +171,8 @@ const KA = (() => {
       tapNow: 'Now', tapEnd: 'Every line has its time.',
       newWords: 'New words…', findOther: 'Find the words…', original: 'The original words',
       save: 'Save…', saveSong: 'The song', saveSongHint: 'Video, words and times, to open here again (.json)', saveSongHintFile: 'Words and times, to open here again with the music file (.json)', saveLrc: 'The words', saveLrcHint: 'The words and their times, as other players read them (.lrc)',
+      saveMusic: 'The music without the singer', saveMusicHint: 'What the model left of the song, to play anywhere or open here again (.wav, about 10 MB a minute)',
+      singerSave: 'Save the music without the singer', saveNoRoom: 'The file could not be written: this device had not the memory for it.',
       openWords: 'Open a file…', addLine: 'Add a line',
       rowGo: 'Play from line {n}', rowTime: 'When line {n} begins', rowText: 'The words of line {n}', rowNow: 'Line {n} begins now', rowAdd: 'Add a line after line {n}', rowDel: 'Remove line {n}',
       noTime: 'no time', badTime: 'A time is written like 1:23.45.',
@@ -204,6 +206,7 @@ const KA = (() => {
           'A music file of your own is another matter, since the page plays it itself. “Turn the singer down…” tells the singer’s voice from the music with a trained model, on your own device. After that a slider sets how much of the singer is heard. It is good, not perfect: a trace of the voice may stay.',
           'There are two models to choose between. Spleeter, from Deezer Research, is the quick and small one: 94 MB are fetched the first time, and a song takes from some twenty seconds to a few minutes. Demucs, from Meta, leaves less of the voice in the music: 203 MB are fetched, and a song takes about half a minute where the browser lets the page use the graphics processor (WebGPU), and longer than the song itself where it does not. Spleeter’s trained model is free for anyone to use. Of Demucs’s, its makers write that the licence is not clear, since some of the music it learnt from was for research only; the page fetches it only if you choose it. A song done with the one can be done again with the other.',
           'If you have the same recording without its singer as a second file, open that there instead: the slider then moves between the two files.',
+          'What a model leaves of a song, the music without its singer, can be saved as a file of its own: by “Save the music without the singer”, in the dialog that the “…” beside the slider opens, or by “Save…” where the words are changed. It is a WAV file, about 10 MB a minute, and plays anywhere. Opened here by itself it is the song with nobody singing; opened as the second file of the song it was made from, it gives that song its slider back with nothing to work out.',
           'The slider with the loudspeaker turns the music down or up.']],
         ['The video', ['The video plays in YouTube’s own player, with its own controls and, sometimes, its advertisements. This page has turned off the player’s own full-screen button, since the words would not be seen with it: use the page’s, top right. YouTube’s Terms of Service (youtube.com/t/terms) and Google’s Privacy Policy (policies.google.com/privacy) apply to the player.',
           'Some videos cannot be played outside YouTube: their owners have said so. Another upload of the same song usually can.']],
@@ -301,6 +304,8 @@ const KA = (() => {
       tapNow: 'Nu', tapEnd: 'Varje rad har sin tid.',
       newWords: 'Ny text…', findOther: 'Hitta texten…', original: 'Originaltexten',
       save: 'Spara…', saveSong: 'Låten', saveSongHint: 'Video, text och tider, att öppna här igen (.json)', saveSongHintFile: 'Text och tider, att öppna här igen med musikfilen (.json)', saveLrc: 'Texten', saveLrcHint: 'Texten och dess tider, så som andra spelare läser dem (.lrc)',
+      saveMusic: 'Musiken utan sångaren', saveMusicHint: 'Det som modellen lämnade kvar av låten, att spela var som helst eller öppna här igen (.wav, omkring 10 MB per minut)',
+      singerSave: 'Spara musiken utan sångaren', saveNoRoom: 'Filen kunde inte skrivas: enheten hade inte minne nog för den.',
       openWords: 'Öppna en fil…', addLine: 'Lägg till en rad',
       rowGo: 'Spela från rad {n}', rowTime: 'När rad {n} börjar', rowText: 'Texten på rad {n}', rowNow: 'Rad {n} börjar nu', rowAdd: 'Lägg till en rad efter rad {n}', rowDel: 'Ta bort rad {n}',
       noTime: 'ingen tid', badTime: 'En tid skrivs som 1:23,45.',
@@ -334,6 +339,7 @@ const KA = (() => {
           'En egen musikfil är en annan sak, eftersom sidan spelar den själv. ”Sänk sångaren…” skiljer sångarens röst från musiken med en tränad modell, på din egen enhet. Därefter bestämmer ett reglage hur mycket av sångaren som hörs. Det blir bra men inte perfekt: ett spår av rösten kan finnas kvar.',
           'Det finns två modeller att välja mellan. Spleeter, från Deezer Research, är den snabba och lilla: 94 MB hämtas första gången, och en låt tar från ett tjugotal sekunder till några minuter. Demucs, från Meta, lämnar mindre av rösten kvar i musiken: 203 MB hämtas, och en låt tar ungefär en halv minut där webbläsaren låter sidan använda grafikprocessorn (WebGPU), och längre än låten själv där den inte gör det. Spleeters tränade modell är fri för vem som helst att använda. Om Demucs skriver de som har gjort den att licensen är oklar, eftersom en del av musiken den lärde sig av bara var till för forskning; sidan hämtar den bara om du väljer den. En låt som är gjord med den ena kan göras om med den andra.',
           'Har du samma inspelning utan sångare som en andra fil öppnar du den där i stället: reglaget rör sig då mellan de två filerna.',
+          'Det som en modell lämnar kvar av en låt, musiken utan sin sångare, kan sparas som en egen fil: med ”Spara musiken utan sångaren”, i dialogrutan som ”…” bredvid reglaget öppnar, eller med ”Spara…” där texten ändras. Det är en WAV-fil, omkring 10 MB per minut, som går att spela var som helst. Öppnad här för sig är den låten utan att någon sjunger; öppnad som den andra filen till låten den gjordes av ger den låten dess reglage tillbaka utan att något behöver räknas ut.',
           'Reglaget med högtalaren sänker eller höjer musiken.']],
         ['Videon', ['Videon spelas i YouTubes egen spelare, med dess egna reglage och, ibland, dess reklam. Den här sidan har stängt av spelarens egen helskärmsknapp, eftersom texten inte skulle synas med den: använd sidans, uppe till höger. YouTubes användarvillkor (youtube.com/t/terms) och Googles integritetspolicy (policies.google.com/privacy) gäller för spelaren.',
           'Vissa videor kan inte spelas utanför YouTube: deras ägare har bestämt det. En annan uppladdning av samma låt går oftast bra.']],
@@ -1750,6 +1756,7 @@ const KA = (() => {
     const file = M.isFile(sg);
     byId('ka-voice').hidden = file;
     byId('ka-singer').hidden = !file;
+    byId('ka-save-music').hidden = !canSaveMusic(sg);
     if (!file) return;
     const has = deck.hasVoice(sg);
     const working = splitter.sg === sg;
@@ -1795,6 +1802,7 @@ const KA = (() => {
     const split = has && sg.voice === 'split';
     const again = byId('ka-singer-again');
     again.hidden = !split;
+    byId('ka-singer-save').hidden = !canSaveMusic(sg);
     if (split) {
       again.dataset.model = sg.model === 'demucs' ? 'spleeter' : 'demucs';
       again.textContent = t('singerAgain', { model: MODELS[again.dataset.model] });
@@ -2253,18 +2261,42 @@ const KA = (() => {
   }
 
   // ── Files ────────────────────────────────────────────────────────────────
-  function save(name, text, type) {
-    if (test.onSave) { test.onSave(name, text); return; }
+  // data: a text, or the pieces of a file that is no text (sound).
+  function save(name, data, type) {
+    const blob = new Blob(Array.isArray(data) ? data : [data], { type });
+    if (test.onSave) { test.onSave(name, Array.isArray(data) ? blob : data); return; }
     const a = document.createElement('a');
-    const url = URL.createObjectURL(new Blob([text], { type }));
+    const url = URL.createObjectURL(blob);
     a.href = url;
     a.download = name;
     document.body.append(a);
     a.click();
     a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    setTimeout(() => URL.revokeObjectURL(url), blob.size > 1e6 ? 60000 : 2000);      // a song is not written in a moment by every browser
   }
   const fileName = (sg) => (M.fold([byOf(sg), nameOf(sg)].filter(Boolean).join(' ')).replace(/ /g, '-').slice(0, 60) || 'karaoke');
+
+  // The music without the singer, as a file of its own: what is left of a music file's song when the voice that a
+  // model told from it is taken away, the singer at nought wherever the slider stands. Only where that sound is in
+  // hand: the song on the stage, its voice told by a model (a second file opened as the song without its singer is
+  // a file already).
+  const canSaveMusic = (sg) => M.isFile(sg) && sg.voice === 'split' && deck.hasVoice(sg) && !!deck.rest;
+  function saveMusic() {
+    const sg = st.song;
+    if (!canSaveMusic(sg)) return;
+    const inDialog = byId('ka-singerdlg').open;
+    const note = byId(inDialog ? 'ka-singernote' : 'ka-editnote');
+    let said = '';
+    try {
+      save(M.voicelessName(byOf(sg), nameOf(sg)), M.wav([deck.rest.getChannelData(0), deck.rest.getChannelData(1)], RATE), 'audio/wav');
+    } catch (e) {
+      said = t('saveNoRoom');      // the file is as much memory again as the song: a device that has not got it says so, where the file was asked for
+    }
+    if (said || note.textContent === t('saveNoRoom')) {
+      note.textContent = said;
+      if (inDialog) { if (said) note.dataset.kind = 'error'; else delete note.dataset.kind; }
+    }
+  }
 
   function opened(text) {
     const f = M.fromFile(text);
@@ -2375,6 +2407,7 @@ const KA = (() => {
     });
     byId('ka-singer-stop').addEventListener('click', () => splitter.stop());
     byId('ka-singer-remove').addEventListener('click', dropVoice);
+    byId('ka-singer-save').addEventListener('click', saveMusic);
     byId('ka-singer-pair').addEventListener('click', () => byId('ka-pairfile').click());
     byId('ka-pairfile').addEventListener('change', (e) => {
       const f = e.target.files && e.target.files[0];
@@ -2569,6 +2602,7 @@ const KA = (() => {
     window.addEventListener('resize', hide);
     byId('ka-save-song').addEventListener('click', () => { hide(); save(fileName(st.song) + '.json', M.toFile(st.song), 'application/json'); });
     byId('ka-save-lrc').addEventListener('click', () => { hide(); save(fileName(st.song) + '.lrc', M.toLrc(Object.assign({}, st.song, { name: nameOf(st.song), artist: byOf(st.song) })), 'text/plain'); });
+    byId('ka-save-music').addEventListener('click', () => { hide(); saveMusic(); });
 
     // the dialogs
     document.querySelectorAll('.ka-dialog').forEach((d) => {

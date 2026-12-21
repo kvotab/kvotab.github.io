@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /* What the karaoke page knows without a browser (karaoke/js/karaoke-model.js):
    links, titles, the lyrics database's answers, LRC, how a line is sung, a
-   song as it is kept and filed, and a music file (its id, what its tags and
-   its name say of it, its song).
+   song as it is kept and filed, a music file (its id, what its tags and
+   its name say of it, its song), and sound written as a WAV file.
 
        node karaoke/tests/test-model.js
 
@@ -392,6 +392,47 @@ check('filed, a music file’s song is its words and the file’s name: no sound
   const back = M.fromFile(text);
   return [Object.keys(o).sort(), back.kind, back.song.v, back.song.file, back.song.voice, back.song.model, back.song.singer, back.song.shift, back.song.lines];
 })(), [['artist', 'by', 'dur', 'file', 'lines', 'name', 'shift', 'src', 'title', 'v'], 'song', FID, { name: 'Morning Train.mp3', size: 99 }, '', '', 100, 1.5, [{ t: 1, text: 'a' }, { t: 2, text: 'b' }]]);
+
+// ── sound as a file ────────────────────────────────────────────────────────
+const whole = (parts) => Buffer.concat(parts.map((b) => Buffer.from(b)));
+{
+  const left = Float32Array.from([0, 0.5, -1, 1, 2, NaN, 1 / 32768, -1 / 32768, 0.4 / 32768, 0.6 / 32768]);
+  const right = Float32Array.from([0.25, -0.25, 1e-5, -3, 0.99999, 0, 0, 0, 0, 0]);
+  const f = whole(M.wav([left, right], 44100));
+  check('a WAV file’s head: RIFF and WAVE, whole numbers of 16 bits, two channels at 44.1 kHz, and how long it is',
+    [f.toString('latin1', 0, 4), f.readUInt32LE(4), f.toString('latin1', 8, 16), f.readUInt32LE(16), f.readUInt16LE(20), f.readUInt16LE(22), f.readUInt32LE(24), f.readUInt32LE(28), f.readUInt16LE(32), f.readUInt16LE(34),
+      f.toString('latin1', 36, 40), f.readUInt32LE(40), f.length],
+    ['RIFF', 76, 'WAVEfmt ', 16, 1, 2, 44100, 176400, 4, 16, 'data', 40, 84]);
+  check('its samples: the channels side by side, the low byte first, each the nearest step; what is louder than a file can say is as loud as it can say, and no number is silence',
+    Array.from({ length: 20 }, (_, i) => f.readInt16LE(44 + 2 * i)), [0, 8192, 16384, -8192, -32768, 0, 32767, -32768, 32767, 32767, 0, 0, 1, 0, -1, 0, 0, 0, 1, 0]);
+  const steps = Float32Array.from({ length: 65536 }, (_, i) => (i - 32768) / 32768);
+  const back = whole(M.wav([steps], 8000));
+  check('what a browser read from a 16-bit file goes back into one unchanged, every step of the 65,536; one channel at another rate says so in its head',
+    [back.length, Array.from({ length: 65536 }, (_, i) => back.readInt16LE(44 + 2 * i) === i - 32768).every(Boolean), back.readUInt16LE(22), back.readUInt32LE(24), back.readUInt32LE(28), back.readUInt16LE(32)],
+    [44 + 131072, true, 1, 8000, 16000, 2]);
+  const n = (1 << 18) * 2 + 5;
+  const a = new Float32Array(n + 3), b = new Float32Array(n);
+  for (let i = 0; i < a.length; i++) a[i] = ((i % 2001) - 1000) / 32768;
+  for (let i = 0; i < b.length; i++) b[i] = (800 - (i % 1777)) / 32768;
+  const parts = M.wav([a, b], 44100);
+  const long = whole(parts);
+  let right2 = long.length === 44 + n * 4;
+  for (let i = 0; i < n && right2; i++) right2 = long.readInt16LE(44 + 4 * i) === (i % 2001) - 1000 && long.readInt16LE(46 + 4 * i) === 800 - (i % 1777);
+  check('a long song is written in pieces of a megabyte, with nothing lost or said twice where two meet; of channels of unlike lengths the file is as long as the shorter',
+    [parts.map((p) => p.byteLength), long.readUInt32LE(4), long.readUInt32LE(40), right2], [[44, 1048576, 1048576, 20], 36 + n * 4, n * 4, true]);
+  const none = whole(M.wav([new Float32Array(0), new Float32Array(0)], 44100));
+  check('no sound at all is a file with a head and nothing after it', [none.length, none.readUInt32LE(4), none.readUInt32LE(40)], [44, 36, 0]);
+}
+check('the music without the singer is called as the song is, with a word that says what it is',
+  [M.voicelessName('The Larks', 'Morning Train'), M.voicelessName('', 'Morning Train'), M.voicelessName('The Larks', ''), M.voicelessName('', ''), M.voicelessName(null, undefined)],
+  ['The Larks - Morning Train (instrumental).wav', 'Morning Train (instrumental).wav', 'The Larks (instrumental).wav', 'karaoke (instrumental).wav', 'karaoke (instrumental).wav']);
+check('nothing is in the name that a file’s name cannot hold, no part of it begins with a full stop, and of a long name 120 characters are taken, none of them cut in two',
+  [M.voicelessName('AC/DC', 'Who? What: "Now" <or> never|ever\\*'), M.voicelessName('...', '.hidden'), M.voicelessName('R.E.M.', 'Stand\tup\nnow\u0000'), M.voicelessName('', 'é'.repeat(200)).length,
+    M.voicelessName('', '\u{1D11E}'.repeat(200)) === '\u{1D11E}'.repeat(120) + ' (instrumental).wav'],
+  ['AC DC - Who What Now or never ever (instrumental).wav', 'hidden (instrumental).wav', 'R.E.M. - Stand up now (instrumental).wav', 139, true]);
+check('opened here again, a file called so is that song by that performer: the word in brackets is dropped, and the words are looked up by the rest',
+  [M.guessSong(M.fileTitle(M.voicelessName('The Larks', 'Morning Train')), '')[0], M.guessSong(M.fileTitle(M.voicelessName('', 'Morning Train')), ''), M.fileTitle(M.voicelessName('The Larks', 'Morning Train'))],
+  [{ artist: 'The Larks', track: 'Morning Train' }, [{ artist: '', track: 'Morning Train' }], 'The Larks - Morning Train (instrumental)']);
 
 console.log(`\n${checks - failures.length} of ${checks} checks passed`);
 if (failures.length) {

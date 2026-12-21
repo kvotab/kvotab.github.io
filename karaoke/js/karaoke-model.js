@@ -21,6 +21,9 @@
                                          anything (storage, a file)
      KA_MODEL.fromFile(text)             a song file, or a file of words
      KA_MODEL.toFile(song)
+     KA_MODEL.wav(channels, rate)        sound in hand as a WAV file
+     KA_MODEL.voicelessName(by, name)    what to call a song's music without
+                                         its singer, as a file
      KA_MODEL.wikidataHits(...)          a search's answers from Wikidata
 
    A song is a video on YouTube (v is the video's id, eleven characters) or
@@ -688,6 +691,59 @@ const KA_MODEL = (() => {
     return JSON.stringify({ kvotKaraoke: 2, song: o }, null, 1) + '\n';
   }
 
+  // ── Sound as a file ──────────────────────────────────────────────────────
+  // Sound in hand as a WAV file: 16 bits a sample, the channels side by side,
+  // as every player reads it. channels: for each, its samples, from -1 to 1.
+  // Gives the file in pieces to make a Blob of, the 44 bytes of its head
+  // first, so that a long song is no single block of memory. A sample is the
+  // nearest of a file's 65,536 steps (a browser reads a step back as the step
+  // / 32768, so what came from such a file goes back into one unchanged), and
+  // what is louder than a file can say is as loud as it can say.
+  const WAV_PIECE = 1 << 18;      // frames in a piece: a megabyte of a song in two channels
+  function wav(channels, rate) {
+    const ch = channels.length;
+    const n = ch ? Math.min(...channels.map((c) => c.length)) : 0;
+    const bytes = n * ch * 2;
+    const head = new DataView(new ArrayBuffer(44));
+    const word = (at, w) => { for (let i = 0; i < 4; i++) head.setUint8(at + i, w.charCodeAt(i)); };
+    word(0, 'RIFF'); head.setUint32(4, 36 + bytes, true); word(8, 'WAVE');
+    word(12, 'fmt '); head.setUint32(16, 16, true);
+    head.setUint16(20, 1, true);                   // samples as whole numbers (PCM)
+    head.setUint16(22, ch, true);
+    head.setUint32(24, rate, true);
+    head.setUint32(28, rate * ch * 2, true);       // bytes a second
+    head.setUint16(32, ch * 2, true);              // bytes a frame
+    head.setUint16(34, 16, true);
+    word(36, 'data'); head.setUint32(40, bytes, true);
+    const parts = [head.buffer];
+    for (let from = 0; from < n; from += WAV_PIECE) {
+      const m = Math.min(WAV_PIECE, n - from);
+      const piece = new DataView(new ArrayBuffer(m * ch * 2));
+      for (let c = 0; c < ch; c++) {
+        const src = channels[c];
+        for (let i = 0, at = c * 2; i < m; i++, at += ch * 2) {
+          const v = Math.round(src[from + i] * 32768);
+          piece.setInt16(at, v > 32767 ? 32767 : v < -32768 ? -32768 : v, true);      // no number at all is silence
+        }
+      }
+      parts.push(piece.buffer);
+    }
+    return parts;
+  }
+
+  // What to call the file of a song's music without its singer: "Performer -
+  // Song (instrumental).wav", or "Song (instrumental).wav" where nobody is
+  // named. The name is the song's as a person reads it, and as this page
+  // reads it back when the file is opened here: the word in brackets is
+  // dropped, as a video's "(Official Video)" is, and the words are looked up
+  // by the rest. Nothing is in it that a file's name cannot hold, and no
+  // part of it begins with a full stop.
+  function voicelessName(artist, name) {
+    const clean = (x) => String(x == null ? '' : x).replace(/[\u0000-\u001f\u007f<>:"/\\|?*]+/g, ' ').replace(/\s+/g, ' ').replace(/^[. ]+/, '').trim();
+    const base = [...[clean(artist), clean(name)].filter(Boolean).join(' - ')].slice(0, 120).join('').trim();
+    return (base || 'karaoke') + ' (instrumental).wav';
+  }
+
   // ── A search's answers from Wikidata ─────────────────────────────────────
   // order: the ids as the search gave them. entities: what wbgetentities
   // answered for them. A hit is an entry with a video on YouTube (P1651) and
@@ -735,7 +791,7 @@ const KA_MODEL = (() => {
     ID, FILE_ID, isFile, fileId, fileTitle, audioTags, fold, videoId, stripJunk, channelName, guessSong, lyricQueries, likeness, rank, fit, firstSung, VOICELESS,
     clock, stamp, shortStamp, parseTime, parseLrc, toLrc,
     syllables, syllablesOf, wordsOf, compile, at, COUNT_SECS, LEAD,
-    song, linesOf, fromOld, fromFile, toFile, wikidataHits, wikidataNames,
+    song, linesOf, fromOld, fromFile, toFile, wav, voicelessName, wikidataHits, wikidataNames,
   };
 })();
 

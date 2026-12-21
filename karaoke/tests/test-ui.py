@@ -31,9 +31,12 @@ the file says of itself, what is kept of it and what is let go for room, a
 browser that lets no sound out before a press); singer (the singer of a
 music file turned down: the voice told from the music, the slider, the two
 models to choose between and a song done again with the other, a second
-file without the singer played in step, what is kept of either); deck (the
-strip that stands in the video's place and the singer's dialog, at every
-size of window, in both themes, with less movement).
+file without the singer played in step, what is kept of either, and the
+music without the singer saved as a WAV file, read here and opened in the
+page again, by itself and as the second file of the song it was made
+from); deck (the strip that stands in the video's place, the singer's
+dialog and the save menu with its choice for the music, at every size of
+window, in both themes, with less movement).
 
 A music file's sound is the test's own too: tones and noise made here as
 WAV files in a folder for the run, a tone for the music, one for the
@@ -77,6 +80,7 @@ check passes.
 import array
 import asyncio
 import base64
+import io
 import json
 import math
 import os
@@ -1354,7 +1358,7 @@ async def edit():
 
         # files
         await p.click_on('#ka-savebtn')
-        check('“Save…” offers the song and the words, in a menu by the button and off the player', [await p.until("document.getElementById('ka-savemenu').matches(':popover-open')", 2), await p.js("[...document.querySelectorAll('#ka-savemenu button b')].map(b => b.textContent)"),
+        check('“Save…” offers the song and the words (a video’s music is not the page’s to save), in a menu by the button and off the player', [await p.until("document.getElementById('ka-savemenu').matches(':popover-open')", 2), await p.js(OFFERED),
               await p.js("(m => m[0] >= m[1] - 1)([document.getElementById('ka-savemenu').getBoundingClientRect().top, document.getElementById('ka-savebtn').getBoundingClientRect().bottom])"), await p.js(ON_PLAYER)], [True, ['The song', 'The words'], True, []])
         await p.click_on('#ka-save-song')
         await p.click_on('#ka-savebtn')
@@ -1731,7 +1735,7 @@ async def language():
         check('every text the page’s markup asks for is there', await p.js("[...document.querySelectorAll('[data-t], [data-t-label], [data-t-ph], [data-t-title]')].flatMap(e => [e.dataset.t, e.dataset.tLabel, e.dataset.tPh, e.dataset.tTitle]).filter(k => k && !(k in KA.words.en))"), [])
         same = await p.js("Object.keys(KA.words.en).filter(k => typeof KA.words.en[k] === 'string' && KA.words.en[k] === KA.words.sv[k])")
         check('and only names and the like are the same in both', sorted(same), ['bravo', 'title'])
-        check('the help is as long in both', await p.js("[KA.words.en.helpBody.map(s => s[1].length), KA.words.sv.helpBody.map(s => s[1].length)]"), [[3, 4, 3, 5, 2, 1]] * 2)
+        check('the help is as long in both', await p.js("[KA.words.en.helpBody.map(s => s[1].length), KA.words.sv.helpBody.map(s => s[1].length)]"), [[3, 4, 3, 6, 2, 1]] * 2)
         q = await br.page(name='language browser', pre="\nObject.defineProperty(navigator, 'language', { get: () => 'sv-SE' });")
         check('a browser that asks for Swedish gets Swedish', [await q.js("document.documentElement.lang"), await q.text('#ka-lead')], ['sv', 'Välj en låt'])
     finally:
@@ -1929,15 +1933,22 @@ def hiss(secs, seed, loud=0.2):
     return array.array('h', (round(32767 * loud * (rnd.random() * 2 - 1)) for _ in range(44100 * secs)))
 
 
-def wav_file(name, samples, before=b''):
+def wav_file(name, samples, before=b'', right=None):
+    """A WAV file of the test's own: one channel, or two where the right side has samples of its own."""
     path = os.path.join(_made['dir'], name)
+    sides = 1 if right is None else 2
+    if right is not None:
+        both = array.array('h', bytes(4 * len(samples)))
+        both[0::2] = array.array('h', samples)
+        both[1::2] = array.array('h', right)
+        samples = both
     if sys.byteorder == 'big':
         samples = array.array('h', samples)
         samples.byteswap()
     with open(path, 'wb') as f:
         f.write(before)      # a tag before the sound, where the test wants one
         with wave.open(f, 'wb') as w:
-            w.setnchannels(1)
+            w.setnchannels(sides)
             w.setsampwidth(2)
             w.setframerate(44100)
             w.writeframes(samples.tobytes())
@@ -1971,6 +1982,8 @@ def sounds():
         'night': wav_file('Night Noise.wav', array.array('h', (a + b for a, b in zip(night, voice)))),
         'night_pair': wav_file('Night Noise (instrumental).wav', array.array('h', [0] * PAIR_LAG) + night[:len(night) - PAIR_LAG]),
         'other': wav_file('Another Noise.wav', hiss(9, 2)),
+        # a recording with another noise on each of its two sides, and its singer in the middle
+        'sides': wav_file('Night Noise, two sides.wav', array.array('h', (a + b for a, b in zip(night, voice))), right=array.array('h', (a + b for a, b in zip(hiss(12, 5), voice)))),
         # files that name no performer: one called by a word of this song and a word of that, and as long as the recording
         # of the one (20 s); one called after that song and as long; one called after it too, with a track's number, and of
         # no recording's length
@@ -2206,8 +2219,39 @@ HEARD = ("(async () => { let h = null; for (let i = 0; i < 40; i++) { h = KA.tes
          "const at = (f) => { const b = Math.round(f / h.hz); return Math.round(Math.max(-200, h.db[b - 1], h.db[b], h.db[b + 1]) * 10) / 10; }; "
          "let band = 0; for (let b = Math.ceil(3000 / h.hz); b <= Math.floor(10000 / h.hz); b++) band += Math.pow(10, Math.max(-200, h.db[b]) / 10); "
          f"return [at({MUSIC_HZ}), at({VOICE_HZ}), at({MARK_HZ}), Math.round(100 * Math.log10(band)) / 10]; }})()")
+# What the save menu offers: its choices in sight, by their names.
+OFFERED = "[...document.querySelectorAll('#ka-savemenu button')].filter(b => b.getClientRects().length).map(b => b.querySelector('b').textContent)"
+# A file that the page saved as sound (the test's stand-in for saving is handed a Blob): [its name, its kind, its
+# size, its bytes in base 64], for the k-th thing saved.
+SAVED = r"""(async (k) => {
+  const [name, b] = __saved[k];
+  if (!(b instanceof Blob)) return [name, typeof b, 0, ''];
+  const u = new Uint8Array(await b.arrayBuffer());
+  let s = '';
+  for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode.apply(null, u.subarray(i, i + 32768));
+  return [name, b.type, b.size, btoa(s)];
+})"""
 SLIDE = "((id, v) => { const s = document.getElementById(id); s.value = String(v); s.dispatchEvent(new Event('input', { bubbles: true })); s.dispatchEvent(new Event('change', { bubbles: true })); return 1; })"
 DRAWN = "(c => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n++; return n; })(document.getElementById('ka-bars'))"
+
+
+def read_wav(data):
+    """A WAV file's bytes, read by Python's own reader: (channels, bits a sample, samples a second, frames, the
+    samples of each channel)."""
+    with wave.open(io.BytesIO(data), 'rb') as f:
+        ch, bits, rate, n = f.getnchannels(), 8 * f.getsampwidth(), f.getframerate(), f.getnframes()
+        a = array.array('h', f.readframes(n))
+    if sys.byteorder == 'big':
+        a.byteswap()
+    return ch, bits, rate, n, [a[c::ch] for c in range(ch)]
+
+
+def tone(samples, hz, secs=1):
+    """How loud a tone of hz is in the first seconds of 16-bit samples, of 1."""
+    n = 44100 * secs
+    s = sum(samples[i] * math.sin(2 * math.pi * hz * i / 44100) for i in range(n))
+    c = sum(samples[i] * math.cos(2 * math.pi * hz * i / 44100) for i in range(n))
+    return 2 * math.hypot(s, c) / n / 32768
 
 
 async def music(p, path, button='#ka-openmusic', field='#ka-audiofile', playing=True):
@@ -2999,8 +3043,166 @@ async def singer():
         await r.until("KA.inspect().hasVoice", 3)
         check('and the voice may be told from the music in its place', [(await r.state())['voice'], (await r.state())['gains']], ['split', [1, 0]])
         await close_dialog(r, '#ka-singerdlg')
-        for page in (p, q, r):
+
+        # the music without the singer, saved as a file of its own. The song has another noise on each of its sides
+        # and its singer in the middle; the stand-in takes the singer's tone for the voice, all of it and nothing
+        # else: what is left is the noise that went into each side of the song's file.
+        m = await br.page(name='singer saved', pre=SPLIT + "\n__split.amp = 0.2; __split.took = 0;")
+        await music(m, S['sides'])
+        nid = (await m.state())['v']
+        whole = await m.js(HEARD)
+        await m.click_on('#ka-editbtn')
+        await m.until("KA.inspect().edit", 2)
+        await m.click_on('#ka-savebtn')
+        await m.until("document.getElementById('ka-savemenu').matches(':popover-open')", 2)
+        offered = await m.js(OFFERED)
+        await m.js("(document.getElementById('ka-savemenu').hidePopover(), 1)")
+        await m.click_on('#ka-singerbtn')
+        await m.until("document.getElementById('ka-singerdlg').open", 2)
+        check('a music file whose singer nobody has told from the music has no music without the singer to save: “Save…” offers the song and the words, and the singer’s dialog no file',
+              [offered, await m.shown('#ka-singer-save')], [['The song', 'The words'], False])
+        await m.click_on('#ka-singer-go')
+        await m.until("KA.inspect().hasVoice", 3)
+        await asyncio.sleep(0.2)
+        check('the voice told, the dialog offers to save the music without the singer', [await m.shown('#ka-singer-save'), await m.text('#ka-singer-save'), await m.reachable('#ka-singer-save')],
+              [True, 'Save the music without the singer', True])
+        await m.click_on('#ka-singer-save')
+        await m.until("__saved.length === 1", 3)
+        first = await m.js(SAVED + "(0)")
+        data = base64.b64decode(first[3])
+        long = 44 + 12 * 44100 * 4
+        ch, bits, rate, frames, sides = read_wav(data) if len(data) > 44 else (0, 0, 0, 0, [[], []])
+        check('pressed, it saves a WAV file called after the song: two channels of 16 bits at 44.1 kHz, as long as the song to the sample; the dialog stays, and the song plays on',
+              [first[:3], len(data), [ch, bits, rate, frames], await m.js("document.getElementById('ka-singerdlg').open"), (await m.state())['play']],
+              [['Night Noise, two sides (instrumental).wav', 'audio/wav', long], long, [2, 16, 44100, 12 * 44100], True, 'playing'])
+        noise = [hiss(12, 1), hiss(12, 5)]
+        check('what is in it is the music as it went into the song’s file, each side its own, to the sample (a step either way), and nothing of the singer, who was a fifth of full in the song’s file',
+              [[len(sides[c]) == len(noise[c]) and max(abs(a - b) for a, b in zip(sides[c], noise[c])) <= 1 for c in (0, 1)], sides[0] != sides[1], [tone(sides[c], VOICE_HZ) < 0.01 for c in (0, 1)],
+               [round(tone(side, VOICE_HZ), 2) for side in read_wav(open(S['sides'], 'rb').read())[4]]],
+              [[True, True], True, [True, True], [0.2, 0.2]])
+        await close_dialog(m, '#ka-singerdlg')
+        await m.js(SLIDE + "('ka-singerlevel', 60)")
+        await m.click_on('#ka-savebtn')
+        await m.until("document.getElementById('ka-savemenu').matches(':popover-open')", 2)
+        offered = [await m.js(OFFERED), await m.text('#ka-save-music span'), await m.reachable('#ka-save-music')]
+        await m.click_on('#ka-save-music')
+        await m.until("__saved.length === 2", 3)
+        second = await m.js(SAVED + "(1)")
+        check('“Save…” offers it too now, and says what the file is; chosen there with the slider at 60 it is the same file, the singer out of it wherever the slider stands, and the menu is gone',
+              [offered, second[:3], second[3] == first[3], (await m.state())['singer'], await m.js("document.getElementById('ka-savemenu').matches(':popover-open')")],
+              [[['The song', 'The words', 'The music without the singer'], 'What the model left of the song, to play anywhere or open here again (.wav, about 10 MB a minute)', True], first[:3], True, 60, False])
+        await m.click_on('#ka-langbtn')
+        swedish = [await m.text('#ka-save-music b'), await m.text('#ka-save-music span'), await m.text('#ka-singer-save')]
+        await m.click_on('#ka-langbtn')
+        check('in Swedish too', swedish, ['Musiken utan sångaren', 'Det som modellen lämnade kvar av låten, att spela var som helst eller öppna här igen (.wav, omkring 10 MB per minut)', 'Spara musiken utan sångaren'])
+        # a device that has not the memory for the file (the writer made to fail as a browser's does)
+        await m.js("(window.__wav = KA_MODEL.wav, KA_MODEL.wav = () => { throw new RangeError('Array buffer allocation failed'); }, 1)")
+        await m.click_on('#ka-savebtn')
+        await m.until("document.getElementById('ka-savemenu').matches(':popover-open')", 2)
+        await m.click_on('#ka-save-music')
+        said = [await m.text('#ka-editnote')]
+        await m.click_on('#ka-singermore')
+        await m.until("document.getElementById('ka-singerdlg').open", 2)
+        await m.click_on('#ka-singer-save')
+        said += [await m.text('#ka-singernote'), await m.js("__saved.length")]
+        ink = "getComputedStyle(document.getElementById('ka-singernote')).color"
+        red = await m.js(ink)
+        await m.js("(KA_MODEL.wav = window.__wav, 1)")
+        await m.click_on('#ka-singer-save')
+        await m.until("__saved.length === 3", 3)
+        third = await m.js(SAVED + "(2)")
+        check('where the device has not the memory for the file the page says so, by the menu and in the dialog (there in the colour of what went wrong, which a note has not otherwise), and saves nothing; asked again with the memory there it saves the file, and says no more of it',
+              said + [red != await m.js(ink), await m.js("__saved.length"), third[3] == first[3], await m.text('#ka-singernote'), m.errors],
+              ['The file could not be written: this device had not the memory for it.', 'The file could not be written: this device had not the memory for it.', 2, True, 3, True, '', []])
+        await close_dialog(m, '#ka-singerdlg')
+        # saved as a browser saves a file, with nothing of the test's in the way
+        down = os.path.join(_made['dir'], 'downloads')
+        os.makedirs(down, exist_ok=True)
+        await br.b.call('Browser.setDownloadBehavior', {'behavior': 'allow', 'browserContextId': m.ctx, 'downloadPath': down})
+        await m.js("(window.__onSave = KA.test.onSave, KA.test.onSave = null, 1)")
+        await m.click_on('#ka-singermore')
+        await m.until("document.getElementById('ka-singerdlg').open", 2)
+        await m.click_on('#ka-singer-save')
+        end = time.monotonic() + 10
+        while time.monotonic() < end and not (os.listdir(down) == [first[0]] and os.path.getsize(os.path.join(down, first[0])) == long):
+            await asyncio.sleep(0.1)
+        await m.js("(KA.test.onSave = window.__onSave, 1)")
+        on_disk = sorted(os.listdir(down))
+        check('saved as a browser saves a file, it is on the disk under that name, byte for byte the same',
+              [on_disk, on_disk == [first[0]] and open(os.path.join(down, first[0]), 'rb').read() == data, await m.js("__saved.length")], [[first[0]], True, 3])
+        await close_dialog(m, '#ka-singerdlg')
+
+        # opened here again by itself
+        os.makedirs(os.path.join(_made['dir'], 'saved'), exist_ok=True)
+        saved = os.path.join(_made['dir'], 'saved', os.path.basename(first[0]))
+        with open(saved, 'wb') as f:
+            f.write(data)
+        await m.click_on('#ka-songsbtn')
+        await music(m, saved)
+        await asyncio.sleep(0.3)
+        s = await m.state()
+        heard = await m.js(HEARD)
+        check('the saved file opened here is a song of its own, called by the file’s name: the music with nobody singing, as long as the song, and nothing is worked out for it',
+              [s['file'], s['v'] != nid, s['name'], round(s['dur'], 3), s['voice'], s['tracks'], s['play'], heard[1] < -45, abs(heard[3] - whole[3]) < 1, await m.js("__split.calls"), await m.shown('#ka-singerbtn')],
+              [True, True, 'Night Noise, two sides (instrumental)', 12, '', 1, 'playing', True, True, 1, True])
+        # and as the second file of the song it was made from
+        await m.click_on('#ka-songsbtn')
+        await m.click_on(f'#ka-minelist .ka-song-go[data-v="{nid}"]')
+        await m.until("KA.inspect().play === 'playing' && KA.inspect().hasVoice", 8)
+        await m.click_on('#ka-singermore')
+        await m.until("document.getElementById('ka-singerdlg').open", 2)
+        await m.click_on('#ka-singer-remove')
+        await m.until("!KA.inspect().hasVoice", 2)
+        await m.file('#ka-singer-pair', saved, '#ka-pairfile')
+        await m.until("KA.inspect().hasVoice", 5)
+        await asyncio.sleep(0.3)
+        s = await m.state()
+        heard = await m.js(HEARD)
+        check('opened as the second file of the song it was made from, it is taken for that song without its singer, begun at the same sample: the slider is back, at nought, and nothing is worked out again',
+              [s['voice'], await m.js("KA.song().pair"), s['singer'], s['gains'], heard[1] < -45, abs(heard[3] - whole[3]) < 1, await m.js("__split.calls")],
+              ['file', {'name': 'Night Noise, two sides (instrumental).wav', 'lag': 0}, 0, [0, 1], True, True, 1])
+        check('a second file is a file already: the page offers to save no music of such a song', [await m.shown('#ka-singer-save'), await m.js("document.getElementById('ka-save-music').hidden")], [False, True])
+        await close_dialog(m, '#ka-singerdlg')
+        await m.js(SLIDE + "('ka-singerlevel', 50)")
+        await asyncio.sleep(0.3)
+        heard = await m.js(HEARD)
+        check('half way the singer is at half and the music whole: the two files are in step', [(await m.state())['gains'], abs(heard[1] - (whole[1] - 6.02)) < 1.5, abs(heard[3] - whole[3]) < 1], [[0.5, 0.5], True, True])
+
+        # a song with a performer and words: the file's name says whose song it is, and the page reads it back
+        await m.js("(__split.amp = 0, __split.took = 0.125, 1)")
+        await m.click_on('#ka-songsbtn')
+        await music(m, S['wrens'])
+        s0 = await m.state()
+        await m.click_on('#ka-singerbtn')
+        await m.until("document.getElementById('ka-singerdlg').open", 2)
+        await m.click_on('#ka-singer-go')
+        await m.until("KA.inspect().hasVoice", 3)
+        await m.click_on('#ka-singer-save')
+        await m.until("__saved.length === 4", 3)
+        third = await m.js(SAVED + "(3)")
+        await close_dialog(m, '#ka-singerdlg')
+        await m.click_on('#ka-songsbtn')
+        await sing(m)
+        if not (await m.state())['edit']:
+            await m.click_on('#ka-editbtn')
+            await m.until("KA.inspect().edit", 2)
+        await m.click_on('#ka-savebtn')
+        opened = await m.until("document.getElementById('ka-savemenu').matches(':popover-open')", 2)
+        check('a video sung after that has the song and the words to save, and no music', [(await m.state())['file'], opened, await m.js(OFFERED)], [False, True, ['The song', 'The words']])
+        await m.js("(document.getElementById('ka-savemenu').hidePopover(), 1)")
+        saved = os.path.join(_made['dir'], 'saved', os.path.basename(third[0]))
+        with open(saved, 'wb') as f:
+            f.write(base64.b64decode(third[3]))
+        left = read_wav(base64.b64decode(third[3]))[4][0]
+        await m.click_on('#ka-songsbtn')
+        await music(m, saved)
+        s = await m.state()
+        check('the music of a song with a performer is saved as “Performer - Song (instrumental).wav”: what the stand-in left of the music is in it (half), and the file opened here is found to be that song, with its words',
+              [[s0['name'], s0['by'], s0['words'], s0['lines'] > 0], third[:3], abs(tone(left, MUSIC_HZ) - 0.125) < 0.002, [s['v'] != s0['v'], s['file'], s['name'], s['by'], s['words'], s['lines'] == s0['lines'], s['voice']]],
+              [['Morning Train', 'The Wrens', 'ok', True], ['The Wrens - Morning Train (instrumental).wav', 'audio/wav', 44 + 6 * 44100 * 4], True, [True, True, 'Morning Train', 'The Wrens', 'ok', True, '']])
+        for page in (p, q, r, m):
             check(f'{page.name}: no box of the browser’s own was shown', await page.js("__boxes"), 0)
+        check('singer saved: nothing went wrong in the page', m.errors, [])
     finally:
         await br.end()
 
@@ -3067,6 +3269,13 @@ async def deck():
                    await p.js("(r => r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight)(document.getElementById('ka-singerdlg').getBoundingClientRect())"),
                    await p.js("((a, b) => a.left >= b.right - 0.5 || a.top >= b.bottom - 0.5)(document.getElementById('ka-singer-again').getBoundingClientRect(), document.getElementById('ka-singer-remove').getBoundingClientRect())")],
                   ['demucs', 'Do it again with Spleeter', True, True, True, True])
+            check(f'{what}: and the way to save the music without the singer: in reach, within the dialog, its words whole, and on neither of the buttons beside it',
+                  [await p.text('#ka-singer-save'), await p.reachable('#ka-singer-save'),
+                   await p.js("(r => r.every((a, i) => r.every((b, k) => k <= i || a.right <= b.left + 0.5 || b.right <= a.left + 0.5 || a.bottom <= b.top + 0.5 || b.bottom <= a.top + 0.5)))"
+                              "(['ka-singer-remove', 'ka-singer-again', 'ka-singer-save'].map(id => document.getElementById(id).getBoundingClientRect()))"),
+                   await p.js("(e => e.scrollWidth <= e.clientWidth + 1 && e.scrollHeight <= e.clientHeight + 1)(document.getElementById('ka-singer-save'))"),
+                   await p.js("((b, d) => b.left >= d.left - 0.5 && b.right <= d.right + 0.5)(document.getElementById('ka-singer-save').getBoundingClientRect(), document.querySelector('#ka-singerdlg .ka-dialog-body').getBoundingClientRect())")],
+                  ['Save the music without the singer', True, True, True, True])
             await p.shot(f'deck-dialog-done-{w}x{h}')
             await close_dialog(p, '#ka-singerdlg')
             ctl = [c for c in ctl if c != '#ka-singerbtn'] + ['#ka-singerlevel', '#ka-singermore']
@@ -3093,6 +3302,15 @@ async def deck():
                   [beside, await p.js(WIDE), await p.js(OUTSIDE + "('#ka-edit, #ka-edit input, #ka-edit button, #ka-screen')"), await p.js(meet), await p.js("Math.round(document.getElementById('ka-words').getBoundingClientRect().height)") >= 110],
                   [w > 900, False, [], [False, False, False], True])
             await p.shot(f'deck-edit-{w}x{h}')
+            await p.click_on('#ka-savebtn')
+            await p.until("document.getElementById('ka-savemenu').matches(':popover-open')", 2)
+            check(f'{what}: “Save…” there offers the music without the singer too: the menu is within the window, its three choices in reach, and none of their words cut',
+                  [await p.js(OFFERED), await p.js("(r => r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight)(document.getElementById('ka-savemenu').getBoundingClientRect())"),
+                   [await p.reachable(c) for c in ('#ka-save-song', '#ka-save-lrc', '#ka-save-music')],
+                   await p.js("[...document.querySelectorAll('#ka-savemenu button, #ka-savemenu button > *')].filter(e => e.getClientRects().length && (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1)).length")],
+                  [['The song', 'The words', 'The music without the singer'], True, [True, True, True], 0])
+            await p.shot(f'deck-savemenu-{w}x{h}')
+            await p.js("(document.getElementById('ka-savemenu').hidePopover(), 1)")
             await p.click_on('#ka-edit-close')
             await p.click_on('#ka-songsbtn')
             await music(p, long_path)

@@ -12,7 +12,8 @@ file     A music file, made in the page (tones, as test-ui.py's are), is
          is test-ui.py's stand-in); the music is kept in the browser's
          database; the layout of a phone holds; the singer's dialog opens
          with its two models to choose between and, with test-ui.py's
-         stand-in for the work, the song has its slider; and no page
+         stand-in for the work, the song has its slider, and its music
+         without the singer is written as a WAV file; and no page
          reported an error. Run by default.
 
 real     The voice told from the music by the real thing, in Safari's
@@ -289,6 +290,23 @@ async def file():
               [True, ['demucs'], 'split', 'demucs', 0, 2, [4 * 60 * 44100], 'The singer can be turned down now.'])
         check('the dialog says which model did it, and the offer to do it again with the other is on the screen', [await w.text('#ka-singer-donetext'), await w.text('#ka-singer-again'), await w.off_screen(['#ka-singer-again', '#ka-singer-remove'])],
               ['The singer’s voice has been told from the music by Demucs: the slider beside the volume turns it down, or up.', 'Do it again with Spleeter', []])
+        # the music without the singer, as a file (handed to the test where a browser would write it to the disk)
+        await w.js("(KA.test.onSave = (name, file) => { window.__savedWav = [name, file]; }, 1)")
+        await w.click('#ka-singer-save')
+        ok = await w.until("!!window.__savedWav", 5)
+        check('the music without the singer is written as a WAV file there too: called after the song, as long as it, two channels of 16 bits at 44.1 kHz, with what the stand-in left of the music in it (half) and nothing of the singer; its button is on the screen',
+              [ok, await w.text('#ka-singer-save'), await w.off_screen(['#ka-singer-save']), await w.js("""(async () => {
+                const [name, f] = window.__savedWav;
+                const d = new DataView(await f.arrayBuffer());
+                const word = (at) => String.fromCharCode(d.getUint8(at), d.getUint8(at + 1), d.getUint8(at + 2), d.getUint8(at + 3));
+                const loud = (hz) => {
+                  let s = 0, c = 0;
+                  for (let i = 0; i < 44100; i++) { const x = d.getInt16(44 + 4 * i, true) / 32768, a = 2 * Math.PI * hz * i / 44100; s += x * Math.sin(a); c += x * Math.cos(a); }
+                  return Math.round(2 * Math.hypot(s, c) / 44100 * 1000) / 1000;
+                };
+                return [name, f.type, f.size, word(0), word(8), d.getUint16(20, true), d.getUint16(22, true), d.getUint32(24, true), d.getUint16(34, true), d.getUint32(40, true), loud(%d), loud(%d)];
+              })()""" % (T.MUSIC_HZ, T.VOICE_HZ))],
+              [True, 'Save the music without the singer', [], ['The Larks - Morning Train (instrumental).wav', 'audio/wav', 44 + 4 * 60 * 44100, 'RIFF', 'WAVE', 1, 2, 44100, 16, 4 * 60 * 44100, 0.125, 0]])
         await w.shot()
         await silent(w)
         await w.click('#ka-singerdlg [data-close]')

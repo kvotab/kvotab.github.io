@@ -228,6 +228,7 @@
       <div class="ka-menu" id="ka-savemenu" popover>
         <button type="button" id="ka-save-song"><b data-t="saveSong">The song</b><span data-t="saveSongHint">Video, words and times, to open here again (.json)</span></button>
         <button type="button" id="ka-save-lrc"><b data-t="saveLrc">The words</b><span data-t="saveLrcHint">The words and their times, as other players read them (.lrc)</span></button>
+        <button type="button" id="ka-save-music" hidden><b data-t="saveMusic">The music without the singer</b><span data-t="saveMusicHint">What the model left of the song, to play anywhere or open here again (.wav, about 10 MB a minute)</span></button>
       </div>
       <div class="ka-tap" id="ka-tap" hidden>
         <p class="ka-tap-note" id="ka-tap-note"></p>
@@ -370,6 +371,7 @@
       <div class="ka-dialog-foot ka-foot-start">
         <button type="button" class="ka-btn" id="ka-singer-remove" data-t="altRemove">Go without it</button>
         <button type="button" class="ka-btn" id="ka-singer-again" hidden></button>
+        <button type="button" class="ka-btn" id="ka-singer-save" data-t="singerSave" hidden>Save the music without the singer</button>
       </div>
     </div>
     <p class="ka-note" id="ka-singernote" role="status"></p>
@@ -389,8 +391,8 @@
 <script src="./resources/js/kvot-actions.js?v=20260902"></script>
 <script src="./resources/js/kvot-icons.js?v=20260902"></script>
 <script src="./resources/js/site.js?v=20261221b"></script>
-<script src="./karaoke/js/karaoke-model.js?v=20261221e"></script>
-<script src="./karaoke/js/karaoke.js?v=20261221e"></script>
+<script src="./karaoke/js/karaoke-model.js?v=20261221f"></script>
+<script src="./karaoke/js/karaoke.js?v=20261221f"></script>
 <script>
   KVOT.renderHeader('Karaoke');
   KVOT.renderNav('karaoke.html');

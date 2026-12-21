@@ -133,6 +133,23 @@ writes that its licence is not clear (see below): it is no part of this
 repository, it is fetched only for a visitor who chooses it, and the dialog
 and Help say what its author says.
 
+**The music, saved.** What a model has left of a song, the file less the
+voice, can be saved as a file of its own: by "Save the music without the
+singer" in the singer's dialog, or by "Save…" under "Change the words". It
+is a WAV file of two channels, 16 bits a sample at 44.1 kHz (about 10 MB a
+minute), written by the page itself (`KA_MODEL.wav`) and always with the
+singer at nought, wherever the slider stands. It is called "Performer - Song
+(instrumental).wav": a name that the page reads back as that song when the
+file is opened here, so that its words are found again. Opened by itself it
+is the song with nobody singing; opened as the second file of the song it
+was made from, it gives that song its slider back with nothing fetched or
+worked out. A second file opened in the singer's place is a file already,
+and of such a song the page offers to save no music; nor of a video, whose
+sound is not the page's. The file is as much memory again as the song
+(writing a song of four minutes takes a fifth of a second in Chrome on an
+Apple M1 Max, one of twenty minutes nine tenths): where a device has not got
+it, the page says so where the file was asked for.
+
 **What is kept**, in the browser and nowhere else: the songs sung (80 at the
 most) with their words as found and as changed, the volume, the size of the
 words, the language and the model chosen for the singer, in the browser's
@@ -141,7 +158,8 @@ voice told from it and a second file, in the browser's database (600 MB at
 the most: beyond that the songs sung longest ago lose their music, stay in
 the list and ask for their file when picked); and the models fetched, in the
 browser's cache. A song saved as a file holds its words and the video's
-address or the music file's name, never the music. A song kept by this
+address or the music file's name, never the music (the music without its
+singer is saved as a file of its own, as above). A song kept by this
 page's first version (one song, in Swedish) is taken over the first time,
 and a file saved by it opens as a song.
 
@@ -225,7 +243,7 @@ What YouTube asks of a page that shows its player, and how the page meets it:
 
 | Path | What it is |
 | --- | --- |
-| `js/karaoke-model.js` | What can be worked out without a page: a video's id from a link, a title taken apart into performer and song, the database's answers ranked, LRC read and written, a line's words spread over its time, which line is on at a moment, a song tidied from anything a file or the storage may hold, Wikidata's answers read; and of a music file its id, the title in its name, and its tags. Runs in Node too. |
+| `js/karaoke-model.js` | What can be worked out without a page: a video's id from a link, a title taken apart into performer and song, the database's answers ranked, LRC read and written, a line's words spread over its time, which line is on at a moment, a song tidied from anything a file or the storage may hold, Wikidata's answers read; of a music file its id, the title in its name, and its tags; and sound written as a WAV file, with what to call it. Runs in Node too. |
 | `js/karaoke.js` | The page: the two languages' texts, the storage, the requests, YouTube's player, a music file's own player with its tracks and what is kept of it, the foyer, the stage and its clock, the editor, the dialogs. `KA.inspect()` tells the tests what is on. |
 | `js/karaoke-split-worker.js` | A worker that tells the singer's voice from the music of a song: it fetches the model asked for and its engine, checks each file against the SHA-256 the page names, and does Spleeter's steps around its two networks, or Demucs's around its one. |
 | `css/karaoke.css` | The look: a karaoke bar at night, with a neon sign on a brick wall, a mirror ball, a neon frame around the video (or around a music file's strip) and a dark screen for the words. The site's light theme is the bar with the lights up. No image is fetched; less movement where the device asks for it. |
@@ -302,10 +320,19 @@ gone at nought, as loud as in the file at its top, 6 dB down half way, the
 music whole again at the top, which it is only with the two tracks in step),
 what is kept, and a second file in the singer's place, found a hundredth of
 a second late to the sample and played that much later (noise that the two
-files share is as loud with half of each as in the one alone). `deck`: the
-layouts of a music file's song at the nine window sizes, the singer's dialog
-with its two models there, its look in both themes, the bars at rest when
-the song is paused, and less movement.
+files share is as loud with half of each as in the one alone); and the music
+without the singer saved, by the dialog and by the menu (the same file
+wherever the slider stands), read by Python's own WAV reader (as long as the
+song to the sample; the noise that went into the song's file, to the sample,
+and nothing of the singer's tone), written to the disk as the browser saves
+a file, and opened in the page again: by itself, where it is a song of its
+own that is found by the name it was given, and as the second file of the
+song it was made from, begun at the same sample; and a write that fails for
+want of memory, said where the file was asked for. `deck`: the layouts of a
+music file's song at the nine window sizes, the singer's dialog with its two
+models there and its three buttons when the voice is told, the save menu
+with its three choices, the look in both themes, the bars at rest when the
+song is paused, and less movement.
 
 A fourth, `real`, runs by name only (`python3 karaoke/tests/test-ui.py real`),
 since it asks the network as the page does: Spleeter's model and its engine
