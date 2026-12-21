@@ -1,8 +1,20 @@
 <!DOCTYPE html>
-<html lang="sv">
+<html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
+  <title>Karaoke — kvot ab</title>
+  <meta name="description" content="Karaoke with any song on YouTube: paste a link from YouTube or YouTube Music, or search for a song. The words are fetched and shown under the video in time with the music, each line filling as it is sung. Change the words to sing something of your own, time them yourself, and switch to a version without the singer.">
+  <link rel="canonical" href="https://kvotab.se/karaoke.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="kvot ab">
+  <meta property="og:title" content="Karaoke — kvot ab">
+  <meta property="og:description" content="Sing along to any song on YouTube: the words follow the music, line by line, and can be changed to your own.">
+  <meta property="og:url" content="https://kvotab.se/karaoke.html">
+  <meta property="og:image" content="https://kvotab.se/resources/images/kvot-logotype.png">
+  <meta name="twitter:card" content="summary">
+  <meta name="theme-color" content="#12071f">
   <script>
     // Set the theme before first paint so dark-mode visitors get no white flash.
     (function () {
@@ -12,810 +24,294 @@
         document.documentElement.setAttribute('data-theme', t);
       } catch (e) { /* storage unavailable — site.js will apply the default */ }
     })();
+    // The language: the one chosen here before, or Swedish for a browser
+    // that asks for Swedish.
+    (function () {
+      var l = '';
+      try { l = (JSON.parse(localStorage.getItem('karaoke.v2') || 'null') || {}).lang || ''; } catch (e) { /* none kept */ }
+      if (l !== 'en' && l !== 'sv') l = /^sv\b/i.test(navigator.language || '') ? 'sv' : 'en';
+      document.documentElement.lang = l;
+    })();
   </script>
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
+  <link rel="stylesheet" href="./karaoke/css/karaoke.css?v=20261221">
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
-  <title>karaoke – kvot ab</title>
-  <meta name="description" content="Karaokespelare som visar synkade sångtexter till en YouTube-video, med enkel redigering av tidkoder.">
-  <link rel="canonical" href="https://kvotab.se/karaoke.html">
-  <meta property="og:type" content="website">
-  <meta property="og:site_name" content="kvot ab">
-  <meta property="og:title" content="karaoke – kvot ab">
-  <meta property="og:description" content="Karaokespelare som visar synkade sångtexter till en YouTube-video, med enkel redigering av tidkoder.">
-  <meta property="og:url" content="https://kvotab.se/karaoke.html">
-  <meta property="og:image" content="https://kvotab.se/resources/images/kvot-logotype.png">
-  <meta name="twitter:card" content="summary">
-  <style>
-    /* Between the site's header and footer, or the whole window in the full
-       window (kvot-fullwin.css sets both heights to 0 there). */
-    .karaoke-wrap {
-      position: absolute;
-      top: var(--header-height);
-      left: 0;
-      width: 100%;
-      height: calc(100vh - var(--header-height) - var(--footer-height));
-      height: calc(100dvh - var(--header-height) - var(--footer-height));
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: flex-start;
-      overflow: hidden;
-    }
-
-    /* ── video container ── */
-    #yt-player-wrap {
-      position: relative;
-      width: 100%;
-      max-width: 780px;
-      flex-shrink: 0;
-    }
-    #yt-player-wrap iframe {
-      display: block;
-      width: 100%;
-      aspect-ratio: 16/9;
-      border: none;
-    }
-
-    /* ── lyric stage ── */
-    #lyric-stage {
-      flex: 1 1 auto;
-      width: 100%;
-      max-width: 780px;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      padding: 8px 16px 4px;
-      box-sizing: border-box;
-      overflow: hidden;
-      gap: 6px;
-    }
-
-    .lyric-line {
-      font-family: var(--font-sans);
-      text-align: center;
-      transition: all 0.35s ease;
-      line-height: 1.25;
-      max-width: 100%;
-      white-space: pre-wrap;
-    }
-
-    /* previous line */
-    .lyric-prev {
-      font-size: clamp(0.75rem, 1.6vw, 1.1rem);
-      color: var(--text-muted);
-      opacity: 0.55;
-    }
-
-    /* active / current line */
-    .lyric-current {
-      font-size: clamp(1.1rem, 3vw, 2rem);
-      color: var(--color-kvot-bright);
-      text-shadow: 0 0 18px var(--color-kvot-accent), 0 2px 6px rgba(0,0,0,0.6);
-      font-weight: bold;
-    }
-
-    .karaoke-fill {
-      display: inline;
-      background-image: linear-gradient(
-        90deg,
-        var(--color-kvot-accent) 0%,
-        var(--color-kvot-accent) var(--fill, 0%),
-        var(--color-kvot-bright) var(--fill, 0%),
-        var(--color-kvot-bright) 100%
-      );
-      -webkit-background-clip: text;
-      background-clip: text;
-      color: transparent;
-      -webkit-text-fill-color: transparent;
-    }
-
-    /* next line */
-    .lyric-next {
-      font-size: clamp(0.75rem, 1.6vw, 1.1rem);
-      color: var(--text-secondary);
-      opacity: 0.7;
-    }
-
-    /* ── progress bar ── */
-    #lyric-progress {
-      width: 100%;
-      max-width: 780px;
-      height: 3px;
-      background: var(--border-color);
-      flex-shrink: 0;
-      margin-bottom: 2px;
-    }
-    #lyric-progress-bar {
-      height: 100%;
-      background: var(--color-kvot-accent);
-      width: 0%;
-      transition: width 0.5s linear;
-    }
-
-    /* ── time indicator ── */
-    #lyric-time {
-      font-family: var(--font-sans);
-      font-size: 0.75rem;
-      color: var(--text-muted);
-      flex-shrink: 0;
-      margin-bottom: 2px;
-    }
-
-    /* The top right corner: the full window's buttons and Edit Mode. */
-    .karaoke-corner {
-      position: fixed;
-      right: 10px;
-      top: calc(var(--header-height) + 9px);
-      z-index: 25;
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .karaoke-corner > .kvot-fullwin > button {
-      height: 31px;
-      border: 1px solid var(--border-color);
-      background: var(--bg-surface);
-      color: var(--text-primary, #f0f0f0);
-    }
-    .karaoke-corner > .kvot-fullwin > button:hover {
-      background: var(--bg-surface);
-      filter: brightness(1.08);
-    }
-
-    .edit-toggle {
-      border: 1px solid var(--border-color);
-      background: var(--bg-surface);
-      color: var(--text-primary, #f0f0f0);
-      border-radius: 6px;
-      padding: 6px 10px;
-      font-family: var(--font-sans);
-      cursor: pointer;
-    }
-
-    .edit-panel {
-      position: fixed;
-      right: 10px;
-      top: calc(var(--header-height) + 45px);
-      z-index: 25;
-      width: min(92vw, 520px);
-      max-height: calc(100vh - var(--header-height) - 57px);
-      overflow: auto;
-      border: 1px solid var(--border-color);
-      background: var(--bg-surface);
-      color: var(--text-primary, #f0f0f0);
-      border-radius: 8px;
-      padding: 10px;
-      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
-      display: none;
-    }
-
-    .edit-panel.visible {
-      display: block;
-    }
-
-    .edit-panel h3 {
-      margin: 0 0 8px;
-      font-family: var(--font-sans);
-      font-size: 1rem;
-      color: var(--color-kvot-bright);
-    }
-
-    .edit-meta {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 8px;
-      margin-bottom: 10px;
-    }
-
-    .edit-meta label,
-    .edit-row label {
-      display: block;
-      font-size: 0.74rem;
-      opacity: 0.85;
-      margin-bottom: 2px;
-    }
-
-    .edit-panel input,
-    .edit-panel textarea {
-      width: 100%;
-      border: 1px solid var(--border-color);
-      border-radius: 5px;
-      background: rgba(0, 0, 0, 0.15);
-      color: inherit;
-      padding: 5px 6px;
-      font-family: var(--font-sans);
-    }
-
-    .edit-list {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      margin-bottom: 8px;
-    }
-
-    .edit-row {
-      border: 1px solid var(--border-color);
-      border-radius: 6px;
-      padding: 7px;
-      background: rgba(0, 0, 0, 0.12);
-    }
-
-    .edit-row-head {
-      display: grid;
-      grid-template-columns: 44px 80px 1fr;
-      gap: 6px;
-      align-items: end;
-    }
-
-    .row-idx {
-      font-size: 0.78rem;
-      opacity: 0.8;
-      text-align: center;
-      padding-bottom: 7px;
-    }
-
-    .edit-row-actions {
-      display: flex;
-      gap: 6px;
-      margin-top: 6px;
-      flex-wrap: wrap;
-    }
-
-    .edit-panel button {
-      border: 1px solid var(--border-color);
-      background: rgba(0, 0, 0, 0.2);
-      color: inherit;
-      border-radius: 5px;
-      padding: 4px 8px;
-      cursor: pointer;
-      font-family: var(--font-sans);
-      font-size: 0.8rem;
-    }
-
-    .edit-panel button:hover,
-    .edit-toggle:hover {
-      filter: brightness(1.08);
-    }
-
-    .edit-footer {
-      display: flex;
-      justify-content: space-between;
-      gap: 8px;
-      align-items: center;
-      margin-top: 8px;
-    }
-
-    .edit-tools {
-      display: flex;
-      gap: 6px;
-      flex-wrap: wrap;
-      margin-top: 8px;
-    }
-
-    .edit-status {
-      margin-top: 6px;
-      min-height: 1.1em;
-      font-size: 0.72rem;
-      opacity: 0.8;
-    }
-
-    .edit-hint {
-      font-size: 0.72rem;
-      opacity: 0.75;
-    }
-  </style>
+  <meta name="apple-mobile-web-app-title" content="Karaoke">
 </head>
-<body>
-  <header></header>
+<body class="ka-body">
+<header></header>
+<div class="content ka-content">
+<main class="ka" id="ka" data-view="start">
 
-  <div class="karaoke-corner">
-    <span class="kvot-fullwin"></span>
-    <button id="edit-toggle" class="edit-toggle" type="button">Edit Mode</button>
+  <!-- The sign over the door: the name in neon, what is on, and the page's own buttons. -->
+  <div class="ka-bar">
+    <span class="kvot-fullwin-home"></span>
+    <h1 class="ka-title" id="ka-title"><svg class="ka-mic" viewBox="0 0 24 24" aria-hidden="true"><rect x="8.5" y="2.5" width="7" height="12" rx="3.5"/><path d="M5 11.5a7 7 0 0 0 14 0M12 18.5v3M8.5 21.5h7"/></svg><span data-t="title">Karaoke</span></h1>
+    <p class="ka-now" id="ka-now" aria-live="polite"></p>
+    <div class="ka-bar-end">
+      <button type="button" class="ka-barbtn" id="ka-songsbtn" hidden>
+        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 3.5L5 8l4.5 4.5"/></svg>
+        <span data-t="another">Another song</span>
+      </button>
+      <button type="button" class="ka-barbtn ka-barbtn-icon" id="ka-helpbtn" data-t-label="help" aria-label="How it works" title="How it works">
+        <svg viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.6"/><path d="M6.1 6.2a2 2 0 0 1 3.8.6c0 1.3-1.9 1.6-1.9 2.8"/><path d="M8 11.9v.1"/></svg>
+      </button>
+      <button type="button" class="ka-barbtn" id="ka-langbtn" lang="sv">Svenska</button>
+      <button type="button" class="ka-barbtn ka-barbtn-icon" id="ka-fsbtn" data-t-label="fullscreen" aria-label="Full screen" title="Full screen" hidden>
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path class="ka-fs-out" d="M9.6 1.8h4.6v4.6M14.2 1.8L9 7M6.4 14.2H1.8V9.6M1.8 14.2L7 9"/><path class="ka-fs-in" d="M14.2 1.8L9.4 6.6M9.2 2.6v4.2h4.2M1.8 14.2l4.8-4.8M6.8 13.4V9.2H2.6"/></svg>
+      </button>
+      <span class="kvot-fullwin"></span>
+    </div>
   </div>
-  <div id="edit-panel" class="edit-panel" aria-hidden="true">
-    <h3>Karaoke Edit Mode</h3>
-    <div class="edit-meta">
-      <div>
-        <label for="edit-time-shift">time_shift (s)</label>
-        <input id="edit-time-shift" type="number" step="0.1">
+
+  <!-- ═══ THE FOYER: a song is picked ══════════════════════════════════ -->
+  <section class="ka-start" id="ka-start" aria-labelledby="ka-lead">
+    <div class="ka-start-in">
+      <div class="ka-sign" aria-hidden="true">
+        <span class="ka-ball"><i></i></span>
+        <span class="ka-beam ka-beam-1"></span><span class="ka-beam ka-beam-2"></span><span class="ka-beam ka-beam-3"></span>
+        <span class="ka-sign-word"><b>K</b><b>A</b><b>R</b><b>A</b><b>O</b><b>K</b><b>E</b></span>
+        <span class="ka-sign-open" data-t="signOpen">open mic tonight</span>
+        <span class="ka-star ka-star-1"></span><span class="ka-star ka-star-2"></span><span class="ka-star ka-star-3"></span><span class="ka-star ka-star-4"></span>
       </div>
-      <div>
-        <label for="edit-video-id">VIDEO_ID</label>
-        <input id="edit-video-id" type="text" spellcheck="false">
+      <form class="ka-pickform" id="ka-pickform" autocomplete="off">
+        <h2 class="ka-lead" id="ka-lead" data-t="lead">Pick a song</h2>
+        <label class="ka-label" for="ka-q" data-t="qLabel">Paste a link from YouTube or YouTube Music, or type a song to search for</label>
+        <div class="ka-pickrow">
+          <input type="text" id="ka-q" class="ka-field" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" data-t-ph="qPh" placeholder="https://youtu.be/…  or  a song’s name">
+          <button type="submit" class="ka-btn ka-go" id="ka-qgo" data-t="qGo">Sing</button>
+        </div>
+        <p class="ka-note" id="ka-qnote" role="status"></p>
+      </form>
+      <section class="ka-list" id="ka-results" aria-labelledby="ka-results-h" hidden>
+        <h3 id="ka-results-h"></h3>
+        <ul class="ka-songs" id="ka-reslist"></ul>
+        <p class="ka-note ka-ytfind"><a id="ka-ytsearch" href="https://www.youtube.com/" target="_blank" rel="noopener"></a> <span data-t="ytSearchHint">It opens in a new tab: copy the link of the video you want and paste it here.</span></p>
+      </section>
+      <section class="ka-list" id="ka-mine" aria-labelledby="ka-mine-h" hidden>
+        <h3 id="ka-mine-h" data-t="mine">Your songs</h3>
+        <ul class="ka-songs" id="ka-minelist"></ul>
+      </section>
+      <p class="ka-filerow"><button type="button" class="ka-linkbtn" id="ka-openfile" data-t="openFile">Open a song file…</button></p>
+      <p class="ka-credit" id="ka-credit">
+        <span data-t="creditYt">The videos are played in YouTube’s own player:</span>
+        <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener" data-t="ytTerms">YouTube’s Terms of Service</a>
+        <span data-t="ytAnd">and</span>
+        <a href="https://policies.google.com/privacy" target="_blank" rel="noopener" data-t="ytPrivacy">Google’s Privacy Policy</a>
+        <span data-t="ytApply">apply to it.</span>
+        <span data-t="creditWords">The words are fetched from</span>
+        <a href="https://lrclib.net/" target="_blank" rel="noopener">LRCLIB</a><span data-t="creditSearch">, and the search asks Wikidata.</span>
+      </p>
+    </div>
+  </section>
+
+  <!-- ═══ THE STAGE: the video, the words under it, the controls ═══════ -->
+  <section class="ka-stage" id="ka-stage" aria-labelledby="ka-title" hidden>
+    <div class="ka-show" id="ka-show">
+      <div class="ka-screenbox" id="ka-screenbox">
+        <!-- The frame is around the player, never on it. -->
+        <div class="ka-screen" id="ka-screen">
+          <div class="ka-ytbox" id="ka-ytbox"><div id="ka-yt"></div></div>
+          <!-- The empty screen, there only while the player is out of sight (a dialog is open). -->
+          <div class="ka-veil" id="ka-veil" hidden></div>
+        </div>
+      </div>
+
+      <div class="ka-words" id="ka-words">
+        <div class="ka-lyrics" id="ka-lyrics"><div class="ka-lines" id="ka-lines"></div></div>
+        <button type="button" class="ka-btn ka-go ka-blocked" id="ka-blocked" data-t="blocked" hidden>Press play to start.</button>
+        <div class="ka-wordsmsg" id="ka-wordsmsg" hidden>
+          <p id="ka-wordsmsg-text" role="status"></p>
+          <div class="ka-wordsmsg-btns">
+            <button type="button" class="ka-btn ka-go" id="ka-msg-time" data-t="timeThem" hidden>Time the lines</button>
+            <button type="button" class="ka-btn ka-go" id="ka-msg-retry" data-t="tryAgain" hidden>Try again</button>
+            <button type="button" class="ka-btn" id="ka-msg-find" data-t="findWords" hidden>Search for the words</button>
+            <button type="button" class="ka-btn" id="ka-msg-own" data-t="ownWords" hidden>Write your own</button>
+            <a class="ka-btn" id="ka-msg-yt" href="https://www.youtube.com/" target="_blank" rel="noopener" data-t="openOnYt" hidden>Open it on YouTube</a>
+          </div>
+        </div>
+        <div class="ka-encore" id="ka-encore" hidden>
+          <div class="ka-confetti" id="ka-confetti" aria-hidden="true"></div>
+          <p class="ka-bravo" data-t="bravo">Bravo!</p>
+          <div class="ka-wordsmsg-btns">
+            <button type="button" class="ka-btn ka-go" id="ka-encore-again" data-t="encoreAgain">Once more</button>
+            <button type="button" class="ka-btn" id="ka-encore-other" data-t="another">Another song</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="ka-ctl" id="ka-ctl">
+        <div class="ka-ctl-row ka-ctl-play">
+          <button type="button" class="ka-round ka-go" id="ka-playbtn" data-t-label="play" aria-label="Play" title="Play">
+            <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" fill="currentColor"><path class="ka-ic-play" d="M4.5 2.5l9 5.5-9 5.5z"/><path class="ka-ic-pause" d="M3.5 2.5h3v11h-3zM9.5 2.5h3v11h-3z"/></svg>
+          </button>
+          <button type="button" class="ka-round" id="ka-againbtn" data-t-label="again" aria-label="From the start" title="From the start">
+            <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8a5 5 0 1 0 1.6-3.7"/><path d="M2.6 2.2v3.2h3.2"/></svg>
+          </button>
+          <span class="ka-time" id="ka-time">0:00</span>
+          <input type="range" class="ka-range ka-seek" id="ka-seek" min="0" max="1000" step="1" value="0" data-t-label="seek" aria-label="Where in the song">
+          <span class="ka-time" id="ka-dur">0:00</span>
+        </div>
+        <div class="ka-ctl-row ka-ctl-set">
+          <label class="ka-vol" data-t-title="volume" title="The music’s volume">
+            <svg viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6h2.5L8 3v10L4.5 10H2z" fill="currentColor"/><path d="M10.5 5.5a3.5 3.5 0 0 1 0 5M12.4 3.6a6.2 6.2 0 0 1 0 8.8"/></svg>
+            <input type="range" class="ka-range" id="ka-vol" min="0" max="100" step="1" value="100" data-t-label="volume" aria-label="The music’s volume">
+          </label>
+          <div class="ka-seg" id="ka-voice" role="group" data-t-label="voiceGroup" aria-label="The singer">
+            <button type="button" id="ka-voice-on" aria-pressed="true" data-t="voiceOn">With the singer</button>
+            <button type="button" id="ka-voice-off" aria-pressed="false" data-t="voiceOff">Without</button>
+          </div>
+          <div class="ka-shift" role="group" data-t-label="shiftGroup" aria-label="When the words come">
+            <button type="button" id="ka-sooner" data-t-label="sooner" aria-label="The words sooner" title="The words sooner">−</button>
+            <output id="ka-shiftval" for="ka-sooner ka-later"></output>
+            <button type="button" id="ka-later" data-t-label="later" aria-label="The words later" title="The words later">+</button>
+          </div>
+          <button type="button" class="ka-pill" id="ka-sizebtn" aria-pressed="false" data-t="bigWords">Bigger words</button>
+          <button type="button" class="ka-pill" id="ka-editbtn" aria-pressed="false" data-t="edit">Change the words</button>
+        </div>
+        <p class="ka-wordsby" id="ka-wordsby"><span id="ka-wordsby-text"></span> <button type="button" class="ka-linkbtn" id="ka-otherwords" data-t="otherWords" hidden>Other words…</button></p>
       </div>
     </div>
-    <div id="edit-list" class="edit-list"></div>
-    <div class="edit-footer">
-      <button id="edit-add-row" type="button">+ Add Row</button>
-      <span class="edit-hint">Each row maps to one lyric line in sequence.</span>
-    </div>
-    <div class="edit-tools">
-      <button id="edit-save" type="button">Save</button>
-      <button id="edit-export" type="button">Export JSON</button>
-      <button id="edit-import" type="button">Import JSON</button>
-      <button id="edit-reset" type="button">Reset Defaults</button>
-    </div>
-    <input id="edit-import-file" type="file" accept="application/json,.json" style="display:none">
-    <div id="edit-status" class="edit-status" aria-live="polite"></div>
+
+    <!-- The words, to change: beside the show on a wide screen, under it on a narrow one. Never over the player. -->
+    <aside class="ka-edit" id="ka-edit" aria-labelledby="ka-edit-h" hidden>
+      <div class="ka-edit-head">
+        <h2 id="ka-edit-h" data-t="editTitle">The words</h2>
+        <button type="button" class="ka-iconbtn" id="ka-edit-close" data-t-label="close" aria-label="Close" title="Close">✕</button>
+      </div>
+      <div class="ka-edit-name">
+        <label class="ka-label"><span data-t="songName">Song</span><input type="text" class="ka-field" id="ka-name" maxlength="200" autocomplete="off"></label>
+        <label class="ka-label"><span data-t="songBy">By</span><input type="text" class="ka-field" id="ka-artist" maxlength="200" autocomplete="off"></label>
+      </div>
+      <div class="ka-edit-tools">
+        <button type="button" class="ka-btn ka-go" id="ka-tapbtn" aria-pressed="false" data-t="tap">Time the lines</button>
+        <button type="button" class="ka-btn" id="ka-pastebtn" data-t="newWords">New words…</button>
+        <button type="button" class="ka-btn" id="ka-pickbtn" data-t="findOther">Find the words…</button>
+        <button type="button" class="ka-btn" id="ka-origbtn" data-t="original" hidden>The original words</button>
+        <button type="button" class="ka-btn" id="ka-savebtn" popovertarget="ka-savemenu" data-t="save">Save…</button>
+        <button type="button" class="ka-btn" id="ka-openwords" data-t="openWords">Open a file…</button>
+      </div>
+      <div class="ka-menu" id="ka-savemenu" popover>
+        <button type="button" id="ka-save-song"><b data-t="saveSong">The song</b><span data-t="saveSongHint">Video, words and times, to open here again (.json)</span></button>
+        <button type="button" id="ka-save-lrc"><b data-t="saveLrc">The words</b><span data-t="saveLrcHint">The words and their times, as other players read them (.lrc)</span></button>
+      </div>
+      <div class="ka-tap" id="ka-tap" hidden>
+        <p class="ka-tap-note" id="ka-tap-note"></p>
+        <button type="button" class="ka-btn ka-go ka-tap-now" id="ka-tapnow"></button>
+      </div>
+      <p class="ka-note" id="ka-editnote" role="status"></p>
+      <ol class="ka-rows" id="ka-rows"></ol>
+      <button type="button" class="ka-btn" id="ka-addrow" data-t="addLine">Add a line</button>
+    </aside>
+  </section>
+  <p class="ka-sr" id="ka-say" aria-live="polite"></p>
+  <input type="file" id="ka-file" accept=".json,.lrc,.txt,application/json,text/plain" hidden>
+</main>
+</div>
+
+<dialog class="ka-dialog" id="ka-help" aria-labelledby="ka-help-title">
+  <div class="ka-dialog-head">
+    <h2 id="ka-help-title" data-t="help">How it works</h2>
+    <button type="button" class="ka-iconbtn" data-close data-t-label="close" aria-label="Close" title="Close">✕</button>
   </div>
+  <div class="ka-dialog-body" id="ka-help-body"></div>
+</dialog>
 
-  <div class="karaoke-wrap">
-    <div id="yt-player-wrap">
-      <div id="yt-player"></div>
-    </div>
-
-    <div id="lyric-progress"><div id="lyric-progress-bar"></div></div>
-    <div id="lyric-time"></div>
-
-    <div id="lyric-stage">
-      <div class="lyric-line lyric-prev"  id="line-prev"></div>
-      <div class="lyric-line lyric-current" id="line-curr"></div>
-      <div class="lyric-line lyric-next"  id="line-next"></div>
+<!-- A question of the page's own. (The browser's own box for one stops the page until it is answered, and in a
+     full screen it may never be shown.) -->
+<dialog class="ka-dialog ka-ask" id="ka-ask" aria-labelledby="ka-ask-title">
+  <div class="ka-dialog-body">
+    <h2 id="ka-ask-title"></h2>
+    <p id="ka-ask-text"></p>
+    <div class="ka-dialog-foot">
+      <button type="button" class="ka-btn" id="ka-ask-no" data-close></button>
+      <button type="button" class="ka-btn ka-go" id="ka-ask-yes"></button>
     </div>
   </div>
+</dialog>
 
-  <footer></footer>
+<dialog class="ka-dialog" id="ka-pick" aria-labelledby="ka-pick-title">
+  <div class="ka-dialog-head">
+    <h2 id="ka-pick-title" data-t="pickTitle">Find the words</h2>
+    <button type="button" class="ka-iconbtn" data-close data-t-label="close" aria-label="Close" title="Close">✕</button>
+  </div>
+  <div class="ka-dialog-body">
+    <form class="ka-pickform" id="ka-wordsform" autocomplete="off">
+      <label class="ka-label" for="ka-wq" data-t="pickLabel">The song’s name, and who sings it</label>
+      <div class="ka-pickrow">
+        <input type="text" id="ka-wq" class="ka-field" autocorrect="off" spellcheck="false" enterkeyhint="search">
+        <button type="submit" class="ka-btn ka-go" id="ka-wqgo" data-t="pickGo">Search</button>
+      </div>
+      <p class="ka-note" id="ka-wqnote" role="status"></p>
+    </form>
+    <ul class="ka-songs" id="ka-wlist"></ul>
+    <div class="ka-dialog-foot">
+      <button type="button" class="ka-btn" id="ka-pick-own" data-t="pickOwn">Write your own instead</button>
+    </div>
+  </div>
+</dialog>
 
-  <script src="./resources/js/kvot-errors.js?v=20260921"></script>
-  <script src="./resources/js/kvot-safe.js?v=20260911"></script>
-  <script src="./resources/js/kvot-actions.js?v=20260902"></script>
-  <script src="./resources/js/kvot-icons.js?v=20260902"></script>
-  <script src="./resources/js/site.js?v=20261220"></script>
-  <script>
-    KVOT.renderHeader('karaoke');
-    KVOT.renderNav('karaoke.html');
-    KVOT.renderFooter();
+<dialog class="ka-dialog" id="ka-paste" aria-labelledby="ka-paste-title">
+  <div class="ka-dialog-head">
+    <h2 id="ka-paste-title" data-t="pasteTitle">New words</h2>
+    <button type="button" class="ka-iconbtn" data-close data-t-label="close" aria-label="Close" title="Close">✕</button>
+  </div>
+  <div class="ka-dialog-body">
+    <p class="ka-note" data-t="pasteLead">Write or paste the words, one line of the song on each line. With as many lines as the song has now, each line keeps its time. With more or fewer, the lines are timed again: you press Space as each one is sung.</p>
+    <textarea class="ka-field ka-textarea" id="ka-pastetext" rows="12" spellcheck="true" data-t-label="pasteTitle" aria-label="New words"></textarea>
+    <p class="ka-note" id="ka-pastecount" role="status"></p>
+    <div class="ka-dialog-foot">
+      <button type="button" class="ka-btn" data-close data-t="cancel">Cancel</button>
+      <button type="button" class="ka-btn ka-go" id="ka-paste-ok" data-t="pasteOk">Use these words</button>
+    </div>
+  </div>
+</dialog>
 
-    /* ── Lyrics with start times (seconds) ──────────────────────────────── */
-    /* Adjust timestamps to match the actual video if needed.               */
-    let TIME_SHIFT = 0;
-    let LYRIC_ROWS = [
-      { t:  0,   text: '' },
-      { t: 19, text: 'Är du precis som jag' },
-      { t: 20, text: 'Går till skolan varje dag' },
-      { t: 22, text: 'Men jag får ingen lön' },
-      { t: 24, text: '6 timmar jobb och stön' },
-      { t: 26, text: 'Är du precis som jag' },
-      { t: 28, text: 'Svår att väcka varje dag' },
-      { t: 30, text: 'Lägger läxorna på hög' },
-      { t: 32, text: 'Min hjärna är så trög' },
-      { t: 34, text: 'Är du precis som jag' },
-      { t: 36, text: 'Går ut femman just idag' },
-      { t: 38, text: 'Nu är det slut med test' },
-      { t: 39, text: 'Välkommen till vår stora fest' },
-      { t: 42, text: 'Sen så lyckas jag' },
-      { t: 44, text: 'Domarringen är så bra' },
-      { t: 45, text: 'Detta måste firas nu' },
-      { t: 48, text: 'Därför börjar jag dansa min dans' },
-      { t: 52, text: 'Här får alla en chans.' },
-      { t: 56, text: 'Som från ingenstans' },
-      { t: 60, text: 'Kom och sola i vår glans' },
-      { t: 63, text: 'För jag kan inte sitta still' },
-      { t: 64, text: 'Nu får jag göra som jag vill' },
-      { t: 67, text: 'För nu ska vi gå, gå, gå' },
-      { t: 68, text: 'På sommar, lov, lov, lov' },
-      { t: 71, text: 'Jag kan inte sitta still' },
-      { t: 73, text: 'Nu får jag göra som jag vill' },
-      { t: 75, text: 'Nästa steg det väntar där, är, är' },
-      { t: 76, text: 'Men vi minns hur bra de var här' },
-      { t: 81, text: '' },
-    ];
-    let VIDEO_ID = 'mwBqXgljq7g';
-    let LYRICS = [];
-    const KARAOKE_STORAGE_KEY = 'kvot:karaoke-editor:v1';
-    const DEFAULT_TIME_SHIFT = TIME_SHIFT;
-    const DEFAULT_VIDEO_ID = VIDEO_ID;
-    const DEFAULT_LYRIC_ROWS = JSON.parse(JSON.stringify(LYRIC_ROWS));
-    // const VIDEO_ID = '6LaiReEDH28';
+<dialog class="ka-dialog" id="ka-alt" aria-labelledby="ka-alt-title">
+  <div class="ka-dialog-head">
+    <h2 id="ka-alt-title" data-t="altTitle">Without the singer</h2>
+    <button type="button" class="ka-iconbtn" data-close data-t-label="close" aria-label="Close" title="Close">✕</button>
+  </div>
+  <div class="ka-dialog-body">
+    <p data-t="altLead">This page cannot turn the voice down in a video: YouTube’s player hands a page all of the sound or none of it, and YouTube’s terms let nobody take it apart. What does work is another video of the same song with no voice in it, an instrumental or a karaoke version.</p>
+    <p data-t="altLead2">Paste the link to one here. The switch “Without” then plays that video, with the same words.</p>
+    <form class="ka-pickform" id="ka-altform" autocomplete="off">
+      <label class="ka-label" for="ka-altq" data-t="altLabel">A link to a version without the voice</label>
+      <div class="ka-pickrow">
+        <input type="text" id="ka-altq" class="ka-field" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="done" placeholder="https://youtu.be/…">
+        <button type="submit" class="ka-btn ka-go" id="ka-altgo" data-t="altUse">Use it</button>
+      </div>
+      <p class="ka-note" id="ka-altnote" role="status"></p>
+    </form>
+    <p class="ka-note ka-ytfind"><a id="ka-altsearch" href="https://www.youtube.com/" target="_blank" rel="noopener" data-t="altFind">Look for one on YouTube</a> <span data-t="ytSearchHint">It opens in a new tab: copy the link of the video you want and paste it here.</span></p>
+    <p class="ka-note" data-t="altNote">A karaoke version is often another recording. If the words come early or late with it, move them with − and +: each version keeps its own.</p>
+    <div class="ka-dialog-foot">
+      <button type="button" class="ka-btn" id="ka-alt-remove" data-t="altRemove" hidden>Go without it</button>
+      <button type="button" class="ka-btn" data-close data-t="close">Close</button>
+    </div>
+  </div>
+</dialog>
 
-    /* ── YouTube IFrame API ─────────────────────────────────────────────── */
-    const POLL_INTERVAL_MS = 250;
-    let player, pollTimer;
-    let currentIdx = -1;
+<div id="kvotmap"></div>
 
-    function rebuildLyrics() {
-      LYRICS = LYRIC_ROWS.map(row => ({
-        t: Number(row.t || 0) + Number(TIME_SHIFT || 0),
-        text: String(row.text || '')
-      }));
-    }
-
-    function snapshotEditorState() {
-      return {
-        timeShift: Number(TIME_SHIFT || 0),
-        videoId: String(VIDEO_ID || ''),
-        lyricRows: LYRIC_ROWS.map(row => ({
-          t: Number(row.t || 0),
-          text: String(row.text || '')
-        }))
-      };
-    }
-
-    function setEditStatus(msg) {
-      const el = document.getElementById('edit-status');
-      if (!el) return;
-      el.textContent = msg || '';
-    }
-
-    function persistEditorState() {
-      try {
-        localStorage.setItem(KARAOKE_STORAGE_KEY, JSON.stringify(snapshotEditorState()));
-        setEditStatus('Saved locally');
-      } catch (_) {
-        setEditStatus('Could not save locally');
-      }
-    }
-
-    function applyEditorState(state) {
-      if (!state || typeof state !== 'object') return false;
-      if (typeof state.timeShift === 'number' && Number.isFinite(state.timeShift)) {
-        TIME_SHIFT = state.timeShift;
-      }
-      if (typeof state.videoId === 'string' && state.videoId.trim()) {
-        VIDEO_ID = state.videoId.trim();
-      }
-      if (Array.isArray(state.lyricRows)) {
-        LYRIC_ROWS = state.lyricRows.map(row => ({
-          t: Number(row && row.t),
-          text: String((row && row.text) || '')
-        })).filter(row => Number.isFinite(row.t));
-        if (LYRIC_ROWS.length === 0) LYRIC_ROWS = [{ t: 0, text: '' }];
-      }
-      rebuildLyrics();
-      currentIdx = -1;
-      return true;
-    }
-
-    function loadPersistedEditorState() {
-      try {
-        const raw = localStorage.getItem(KARAOKE_STORAGE_KEY);
-        if (!raw) return false;
-        const parsed = JSON.parse(raw);
-        return applyEditorState(parsed);
-      } catch (_) {
-        return false;
-      }
-    }
-
-    function exportEditorJson() {
-      const data = JSON.stringify(snapshotEditorState(), null, 2);
-      const blob = new Blob([data], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'karaoke-editor-state.json';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-      setEditStatus('Exported JSON');
-    }
-
-    function importEditorJsonFromText(raw) {
-      if (!raw || !raw.trim()) return false;
-      try {
-        const parsed = JSON.parse(raw);
-        if (!applyEditorState(parsed)) throw new Error('invalid state');
-        persistEditorState();
-        refreshEditPanelFromState();
-        if (player && typeof player.loadVideoById === 'function') {
-          player.loadVideoById(VIDEO_ID);
-        }
-        tick();
-        setEditStatus('Imported JSON');
-        return true;
-      } catch (_) {
-        setEditStatus('Import failed: invalid JSON');
-        return false;
-      }
-    }
-
-    function importEditorJsonFromFile(file) {
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
-        const text = typeof reader.result === 'string' ? reader.result : '';
-        importEditorJsonFromText(text);
-      };
-      reader.onerror = () => {
-        setEditStatus('Import failed: could not read file');
-      };
-      try {
-        reader.readAsText(file);
-      } catch (_) {
-        setEditStatus('Import failed: could not read file');
-      }
-    }
-
-    function resetEditorDefaults() {
-      TIME_SHIFT = DEFAULT_TIME_SHIFT;
-      VIDEO_ID = DEFAULT_VIDEO_ID;
-      LYRIC_ROWS = JSON.parse(JSON.stringify(DEFAULT_LYRIC_ROWS));
-      rebuildLyrics();
-      currentIdx = -1;
-      persistEditorState();
-      refreshEditPanelFromState();
-      if (player && typeof player.loadVideoById === 'function') {
-        player.loadVideoById(VIDEO_ID);
-      }
-      tick();
-      setEditStatus('Reset to defaults');
-    }
-
-    function refreshEditPanelFromState() {
-      const shiftInput = document.getElementById('edit-time-shift');
-      const videoInput = document.getElementById('edit-video-id');
-      if (shiftInput) shiftInput.value = String(TIME_SHIFT);
-      if (videoInput) videoInput.value = VIDEO_ID;
-      renderEditRows();
-    }
-
-    /* One implementation, in resources/js/kvot-safe.js. */
-    function escapeHtml(str) {
-      return kvotEscapeHtml(str);
-    }
-
-    function onYouTubeIframeAPIReady() {
-      player = new YT.Player('yt-player', {
-        videoId: VIDEO_ID,
-        playerVars: {
-          rel: 0,
-          modestbranding: 1,
-          cc_load_policy: 1,
-          hl: 'sv',
-        },
-        events: {
-          onReady: () => {
-            rebuildLyrics();
-            initEditMode();
-            pollTimer = setInterval(tick, POLL_INTERVAL_MS);
-          },
-        },
-      });
-    }
-
-    function fmt(s) {
-      const m = Math.floor(s / 60);
-      const sec = Math.floor(s % 60);
-      return m + ':' + String(sec).padStart(2, '0');
-    }
-
-    function findIdx(t) {
-      let idx = 0;
-      for (let i = 0; i < LYRICS.length; i++) {
-        if (LYRICS[i].t <= t) idx = i;
-      }
-      return idx;
-    }
-
-    function getLineProgress(t, idx) {
-      const start = LYRICS[idx]?.t ?? 0;
-      const nextStart = (idx < LYRICS.length - 1) ? LYRICS[idx + 1].t : start + 2;
-      const span = Math.max(0.05, nextStart - start);
-      const p = (t - start) / span;
-      return Math.max(0, Math.min(1, p));
-    }
-
-    function renderCurrentLine(text, progress) {
-      const safe = escapeHtml(text);
-      const pct = Math.round(progress * 1000) / 10;
-      if (!safe) return '';
-      return `<span class="karaoke-fill" style="--fill:${pct}%">${safe}</span>`;
-    }
-
-    function tick() {
-      if (!player || typeof player.getCurrentTime !== 'function') return;
-      if (!LYRICS || LYRICS.length === 0) return;
-      const state = player.getPlayerState();
-      if (state === YT.PlayerState.UNSTARTED || state === YT.PlayerState.ENDED) return;
-
-      const t = player.getCurrentTime();
-      const dur = player.getDuration();
-      if (!dur) return;
-
-      // progress bar
-      document.getElementById('lyric-progress-bar').style.width = (t / dur * 100) + '%';
-      document.getElementById('lyric-time').textContent = fmt(t) + ' / ' + fmt(dur);
-
-      const idx = findIdx(t);
-      const lineProgress = getLineProgress(t, idx);
-
-      if (idx !== currentIdx) {
-        currentIdx = idx;
-        const prev = idx > 0 ? LYRICS[idx - 1].text : '';
-        const next = idx < LYRICS.length - 1 ? LYRICS[idx + 1].text : '';
-        document.getElementById('line-prev').textContent = prev;
-        document.getElementById('line-next').textContent = next;
-      }
-
-      const curr = LYRICS[idx].text;
-      document.getElementById('line-curr').innerHTML = renderCurrentLine(curr, lineProgress);
-    }
-
-    function swapRows(i, j) {
-      const tmp = LYRIC_ROWS[i];
-      LYRIC_ROWS[i] = LYRIC_ROWS[j];
-      LYRIC_ROWS[j] = tmp;
-    }
-
-    function renderEditRows() {
-      const list = document.getElementById('edit-list');
-      if (!list) return;
-
-      list.innerHTML = '';
-      LYRIC_ROWS.forEach((row, i) => {
-        const rowEl = document.createElement('div');
-        rowEl.className = 'edit-row';
-        rowEl.innerHTML = `
-          <div class="edit-row-head">
-            <div class="row-idx">#${i}</div>
-            <div>
-              <label>time (s)</label>
-              <input type="number" step="0.1" data-role="time" value="${Number(row.t)}">
-            </div>
-            <div>
-              <label>text</label>
-              <input type="text" data-role="text" value="${escapeHtml(row.text)}">
-            </div>
-          </div>
-          <div class="edit-row-actions">
-            <button type="button" data-action="up">↑</button>
-            <button type="button" data-action="down">↓</button>
-            <button type="button" data-action="setnow">Set t = current</button>
-            <button type="button" data-action="addbelow">+ Below</button>
-            <button type="button" data-action="remove">Remove</button>
-          </div>
-        `;
-
-        const timeInput = rowEl.querySelector('[data-role="time"]');
-        const textInput = rowEl.querySelector('[data-role="text"]');
-        timeInput.addEventListener('input', () => {
-          LYRIC_ROWS[i].t = Number(timeInput.value || 0);
-          rebuildLyrics();
-          currentIdx = -1;
-          tick();
-          persistEditorState();
-        });
-        textInput.addEventListener('input', () => {
-          LYRIC_ROWS[i].text = textInput.value;
-          rebuildLyrics();
-          currentIdx = -1;
-          tick();
-          persistEditorState();
-        });
-
-        rowEl.querySelector('[data-action="up"]').addEventListener('click', () => {
-          if (i <= 0) return;
-          swapRows(i, i - 1);
-          rebuildLyrics();
-          renderEditRows();
-          currentIdx = -1;
-          tick();
-          persistEditorState();
-        });
-
-        rowEl.querySelector('[data-action="down"]').addEventListener('click', () => {
-          if (i >= LYRIC_ROWS.length - 1) return;
-          swapRows(i, i + 1);
-          rebuildLyrics();
-          renderEditRows();
-          currentIdx = -1;
-          tick();
-          persistEditorState();
-        });
-
-        rowEl.querySelector('[data-action="setnow"]').addEventListener('click', () => {
-          if (!player || typeof player.getCurrentTime !== 'function') return;
-          LYRIC_ROWS[i].t = Math.max(0, Number(player.getCurrentTime() - TIME_SHIFT));
-          rebuildLyrics();
-          renderEditRows();
-          currentIdx = -1;
-          tick();
-          persistEditorState();
-        });
-
-        rowEl.querySelector('[data-action="addbelow"]').addEventListener('click', () => {
-          LYRIC_ROWS.splice(i + 1, 0, { t: Number(row.t), text: '' });
-          rebuildLyrics();
-          renderEditRows();
-          persistEditorState();
-        });
-
-        rowEl.querySelector('[data-action="remove"]').addEventListener('click', () => {
-          if (LYRIC_ROWS.length <= 1) return;
-          LYRIC_ROWS.splice(i, 1);
-          rebuildLyrics();
-          renderEditRows();
-          currentIdx = -1;
-          tick();
-          persistEditorState();
-        });
-
-        list.appendChild(rowEl);
-      });
-    }
-
-    function initEditMode() {
-      const panel = document.getElementById('edit-panel');
-      const toggle = document.getElementById('edit-toggle');
-      const shiftInput = document.getElementById('edit-time-shift');
-      const videoInput = document.getElementById('edit-video-id');
-      const addBtn = document.getElementById('edit-add-row');
-      const saveBtn = document.getElementById('edit-save');
-      const exportBtn = document.getElementById('edit-export');
-      const importBtn = document.getElementById('edit-import');
-      const importFileInput = document.getElementById('edit-import-file');
-      const resetBtn = document.getElementById('edit-reset');
-      if (!panel || !toggle || !shiftInput || !videoInput || !addBtn || !saveBtn || !exportBtn || !importBtn || !importFileInput || !resetBtn) return;
-
-      refreshEditPanelFromState();
-
-      toggle.addEventListener('click', () => {
-        const isOpen = panel.classList.toggle('visible');
-        panel.setAttribute('aria-hidden', isOpen ? 'false' : 'true');
-        toggle.textContent = isOpen ? 'Close Edit Mode' : 'Edit Mode';
-      });
-
-      shiftInput.addEventListener('input', () => {
-        TIME_SHIFT = Number(shiftInput.value || 0);
-        rebuildLyrics();
-        currentIdx = -1;
-        tick();
-        persistEditorState();
-      });
-
-      videoInput.addEventListener('change', () => {
-        const nextId = (videoInput.value || '').trim();
-        if (!nextId || nextId === VIDEO_ID) return;
-        VIDEO_ID = nextId;
-        if (player && typeof player.loadVideoById === 'function') {
-          player.loadVideoById(VIDEO_ID);
-        }
-        persistEditorState();
-      });
-
-      addBtn.addEventListener('click', () => {
-        const last = LYRIC_ROWS[LYRIC_ROWS.length - 1];
-        const nextT = last ? Number(last.t) + 2 : 0;
-        LYRIC_ROWS.push({ t: nextT, text: '' });
-        rebuildLyrics();
-        renderEditRows();
-        persistEditorState();
-      });
-
-      saveBtn.addEventListener('click', () => {
-        persistEditorState();
-      });
-
-      exportBtn.addEventListener('click', () => {
-        exportEditorJson();
-      });
-
-      importBtn.addEventListener('click', () => {
-        importFileInput.click();
-      });
-
-      importFileInput.addEventListener('change', () => {
-        const file = importFileInput.files && importFileInput.files[0] ? importFileInput.files[0] : null;
-        if (file) importEditorJsonFromFile(file);
-        importFileInput.value = '';
-      });
-
-      resetBtn.addEventListener('click', () => {
-        resetEditorDefaults();
-      });
-    }
-
-    loadPersistedEditorState();
-
-    // Load YouTube IFrame API
-    const tag = document.createElement('script');
-    tag.src = 'https://www.youtube.com/iframe_api';
-    document.head.appendChild(tag);
-  </script>
+<footer></footer>
+<noscript><p class="ka-noscript">Karaoke needs JavaScript.</p></noscript>
+<script src="./resources/js/kvot-errors.js?v=20260921"></script>
+<script src="./resources/js/kvot-safe.js?v=20260911"></script>
+<script src="./resources/js/kvot-actions.js?v=20260902"></script>
+<script src="./resources/js/kvot-icons.js?v=20260902"></script>
+<script src="./resources/js/site.js?v=20261221"></script>
+<script src="./karaoke/js/karaoke-model.js?v=20261221"></script>
+<script src="./karaoke/js/karaoke.js?v=20261221"></script>
+<script>
+  KVOT.renderHeader('Karaoke');
+  KVOT.renderNav('karaoke.html');
+  KVOT.renderFooter();
+  KVOT.initMap('kvotmap');
+  KA.init();
+</script>
 </body>
 </html>

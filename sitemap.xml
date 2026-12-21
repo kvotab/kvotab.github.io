@@ -156,6 +156,11 @@
     <priority>0.8</priority>
   </url>
   <url>
+    <loc>https://kvotab.se/karaoke.html</loc>
+    <lastmod>2026-12-21</lastmod>
+    <priority>0.8</priority>
+  </url>
+  <url>
     <loc>https://kvotab.se/sudoku.html</loc>
     <lastmod>2026-11-29</lastmod>
     <priority>0.8</priority>
@@ -177,12 +182,12 @@
   </url>
   <url>
     <loc>https://kvotab.se/privacy.html</loc>
-    <lastmod>2026-12-20</lastmod>
+    <lastmod>2026-12-21</lastmod>
     <priority>0.3</priority>
   </url>
   <url>
     <loc>https://kvotab.se/terms.html</loc>
-    <lastmod>2026-12-20</lastmod>
+    <lastmod>2026-12-21</lastmod>
     <priority>0.3</priority>
   </url>
 </urlset>

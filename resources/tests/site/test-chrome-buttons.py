@@ -40,10 +40,8 @@ PROBE = r"""(async () => {
     mapWired = map ? (map.style.visibility !== mapBefore && map.style.visibility === 'visible') : 'no #kvotmap';
   }
 
-  /* No element anywhere may still use the superseded attribute names, except
-     karaoke's own local convention, which binds its rows directly. */
+  /* No element anywhere may still use the superseded attribute names. */
   const stale = [...document.querySelectorAll('[data-action], [data-action-on]')]
-    .filter(el => !/^(up|down|setnow|addbelow|remove)$/.test(el.getAttribute('data-action') || ''))
     .map(el => el.tagName.toLowerCase() + '[' + (el.getAttribute('data-action') || el.getAttribute('data-action-on')) + ']');
 
   return JSON.stringify({

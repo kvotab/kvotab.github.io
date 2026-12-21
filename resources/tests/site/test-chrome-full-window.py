@@ -41,7 +41,7 @@ PAGES = {
     'gitarr': {'own': True, 'phone': False, 'sv': True},
     'piano': {'own': True, 'phone': False, 'sv': True},
     'blockmodellen': {'own': True, 'phone': False, 'sv': True},
-    'karaoke': {'box': '.karaoke-wrap', 'sv': True},
+    'karaoke': {},
     'logn': {}, 'arsredovisning': {'sv': True}, 'inkomstdeklaration': {'sv': True},
     'proj': {}, 'skb_qa_summary': {}, 'skbref': {},
     'solna': {'phone': False}, 'uppsala': {'phone': False},

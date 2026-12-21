@@ -69,6 +69,7 @@ that fetch its tool without the rest of the repository.
 | [`tangent/`](tangent/) | [`tangent.html`](tangent.html) | Tangent: a one-button party game |
 | [`cyklar/`](cyklar/) | [`cyklar.html`](cyklar.html) | Ute och cyklar: a drawing party game |
 | [`premiar/`](premiar/) | [`premiar.html`](premiar.html) | Premiär: a party game of film trailers or music videos |
+| [`karaoke/`](karaoke/) | [`karaoke.html`](karaoke.html) | Karaoke: any song on YouTube with its words in time |
 | [`sudoku/`](sudoku/) | [`sudoku.html`](sudoku.html) | Sudoku |
 | [`svensk_text/`](svensk_text/) | [`svensk_text.html`](svensk_text.html) | Svensk text: English subtitles into Swedish |
 | [`vectorize/`](vectorize/) | [`vectorize.html`](vectorize.html) | Vectorize: images into SVG |

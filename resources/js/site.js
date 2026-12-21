@@ -210,6 +210,12 @@ const KVOT = (() => {
       desc: 'A party game of film trailers or music videos, put in a line by their year.',
     },
     {
+      href: './karaoke.html',
+      label: 'Karaoke',
+      group: 'everyday',
+      desc: 'Sing along to any song on YouTube: the words follow the music, line by line.',
+    },
+    {
       href: './sudoku.html',
       label: 'Sudoku',
       group: 'everyday',

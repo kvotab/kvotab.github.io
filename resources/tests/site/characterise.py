@@ -1033,11 +1033,13 @@ ${p('Styrelseledamot')}
     'karaoke.html': [
         ('karaoke.dom', """(() => ({
           lang: document.documentElement.lang,
-          controls: [...document.querySelectorAll('button, input, select')].map(e => e.id).filter(Boolean),
-          playerWrap: !!document.getElementById('yt-player-wrap'),
-          lyricStage: !!document.getElementById('lyric-stage'),
-          globals: ['lyricRows', 'timeShift', 'videoId', 'player']
-            .map(n => n + '=' + typeof window[n])
+          controls: [...document.querySelectorAll('button, input, select, textarea')].map(e => e.id).filter(Boolean),
+          dialogs: [...document.querySelectorAll('dialog')].map(e => e.id),
+          foyer: !document.getElementById('ka-start').hidden && document.getElementById('ka-stage').hidden,
+          players: document.querySelectorAll('iframe').length,
+          state: (({ view, play, words, v, songs, vol, big }) => ({ view, play, words, v, songs, vol, big }))(KA.inspect()),
+          model: Object.keys(KA_MODEL).sort(),
+          credit: [...document.querySelectorAll('#ka-credit a')].map(a => a.href)
         }))()"""),
     ],
 }
