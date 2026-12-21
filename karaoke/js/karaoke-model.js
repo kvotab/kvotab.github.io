@@ -5,6 +5,9 @@
    (karaoke/tests/test-model.js).
 
      KA_MODEL.videoId(text)              the id of the YouTube video a link names
+     KA_MODEL.fileId(bytes)              the id of a music file, by what is in it
+     KA_MODEL.audioTags(bytes)           the song and performer a music file names
+     KA_MODEL.fileTitle(name)            a file's name as a title
      KA_MODEL.guessSong(title, channel)  whose song a video is, by its title
      KA_MODEL.lyricQueries(guesses, title)   what to ask the lyrics database
      KA_MODEL.rank(answers, want)        its answers, the likeliest first
@@ -20,6 +23,10 @@
      KA_MODEL.toFile(song)
      KA_MODEL.wikidataHits(...)          a search's answers from Wikidata
 
+   A song is a video on YouTube (v is the video's id, eleven characters) or
+   a music file opened in the page (v is 'file-' and sixteen characters
+   worked out from the file's bytes: the same file is the same song).
+
    A song's words are lines: {t, text}. t is when the line begins, in
    seconds from the video's start, or null for a line that has no time yet;
    a timed line with no text marks where the singing stops. The database
@@ -31,6 +38,8 @@ const KA_MODEL = (() => {
   'use strict';
 
   const ID = /^[A-Za-z0-9_-]{11}$/;
+  const FILE_ID = /^file-[0-9a-f]{16}$/;
+  const isFile = (sg) => !!sg && FILE_ID.test(String(sg.v || ''));
 
   // ── Words compared: small letters, no accents, nothing but letters and digits ──
   function fold(s) {
@@ -71,6 +80,153 @@ const KA_MODEL = (() => {
     // for: an id is taken to have a digit, a - or a _, or a capital inside.
     if (ID.test(s) && (/[0-9_-]/.test(s) || (/[a-z]/.test(s) && /[A-Z]/.test(s.slice(1))))) return s;
     return null;
+  }
+
+  // ── A music file ─────────────────────────────────────────────────────────
+  // A file's id: sixty-four bits worked out from every byte and the length.
+  // No secret is kept by it; it tells one file of somebody's from another.
+  function fileId(bytes) {
+    const n = bytes.length;
+    let h1 = 0xdeadbeef ^ n, h2 = 0x41c6ce57 ^ n;
+    for (let i = 0; i < n; i++) {
+      const c = bytes[i];
+      h1 = Math.imul(h1 ^ c, 2654435761);
+      h2 = Math.imul(h2 ^ c, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    const hex8 = (x) => (x >>> 0).toString(16).padStart(8, '0');
+    return 'file-' + hex8(h2) + hex8(h1);
+  }
+
+  // A file's name as a title: no ending, and no number of a track before it
+  // ("01 Song", "1-03 Song", "12. Song", "7 - Song"; "99 Luftballons" keeps its number).
+  function fileTitle(name) {
+    return tidy(String(name || '').replace(/^.*[\\/]/, '').replace(/\.[A-Za-z0-9]{1,5}$/, '').replace(/_+/g, ' ')
+      .replace(/^\s*(?:(?:\d{1,2}-)?0\d{1,2}(?:\s*[.)\-–]\s*|\s+)|\d{1,2}-\d{1,3}(?:\s*[.)\-–]\s*|\s+)|\d{1,3}(?:[.)]\s+|\s+[\-–]\s+))(?=\S)/, ''));
+  }
+
+  // What a music file says of itself: {title, artist}, either of them ''
+  // where the file names none. Read: ID3v2 (MP3), the atoms of an MP4 (M4A),
+  // and the comments of FLAC and Ogg files. Nothing else of a file is read
+  // here, and nothing of it is trusted to be as its lengths say.
+  function audioTags(bytes) {
+    const out = { title: '', artist: '' };
+    const n = bytes.length;
+    const utf8 = (a, b) => { try { return new TextDecoder('utf-8').decode(bytes.subarray(a, b)); } catch (e) { return ''; } };
+    const latin = (a, b) => { let s = ''; for (let i = a; i < b; i++) s += String.fromCharCode(bytes[i]); return s; };
+    const utf16 = (a, b, little) => {
+      let s = '';
+      for (let i = a; i + 1 < b; i += 2) s += String.fromCharCode(little ? bytes[i] | (bytes[i + 1] << 8) : (bytes[i] << 8) | bytes[i + 1]);
+      return s;
+    };
+    const clean = (s) => text(String(s || '').split('\u0000')[0], 200);
+    const be32 = (i) => ((bytes[i] << 24) | (bytes[i + 1] << 16) | (bytes[i + 2] << 8) | bytes[i + 3]) >>> 0;
+    const le32 = (i) => (bytes[i] | (bytes[i + 1] << 8) | (bytes[i + 2] << 16) | (bytes[i + 3] << 24)) >>> 0;
+    const tag4 = (i) => latin(i, i + 4);
+    // key=value comments, as FLAC and Ogg write them
+    const comments = (at, end) => {
+      if (at + 4 > end) return;
+      at += 4 + le32(at);                      // who wrote the file
+      if (at + 4 > end) return;
+      let count = Math.min(le32(at), 500);
+      at += 4;
+      while (count-- > 0 && at + 4 <= end) {
+        const len = le32(at);
+        at += 4;
+        if (len > end - at) return;
+        if (len < 2000) {
+          const kv = utf8(at, at + len);
+          const eq = kv.indexOf('=');
+          const key = eq > 0 ? kv.slice(0, eq).toUpperCase() : '';
+          if (key === 'TITLE' && !out.title) out.title = clean(kv.slice(eq + 1));
+          if (key === 'ARTIST' && !out.artist) out.artist = clean(kv.slice(eq + 1));
+        }
+        at += len;
+      }
+    };
+    if (n > 10 && latin(0, 3) === 'ID3') {
+      const ver = bytes[3];
+      const size = ((bytes[6] & 127) << 21) | ((bytes[7] & 127) << 14) | ((bytes[8] & 127) << 7) | (bytes[9] & 127);
+      const end = Math.min(n, 10 + size);
+      let at = 10;
+      const head = ver === 2 ? 6 : 10;
+      for (let guard = 0; guard < 400 && at + head <= end; guard++) {
+        const id = latin(at, at + (ver === 2 ? 3 : 4));
+        if (!/^[A-Z0-9]+$/.test(id)) break;
+        const len = ver === 2 ? (bytes[at + 3] << 16) | (bytes[at + 4] << 8) | bytes[at + 5]
+          : ver === 4 ? ((bytes[at + 4] & 127) << 21) | ((bytes[at + 5] & 127) << 14) | ((bytes[at + 6] & 127) << 7) | (bytes[at + 7] & 127)
+            : be32(at + 4);
+        const a = at + head, b = a + len;
+        if (len <= 0 || b > end) break;
+        if (id === 'TIT2' || id === 'TT2' || id === 'TPE1' || id === 'TP1') {
+          const enc = bytes[a];
+          let s;
+          if (enc === 1) {
+            const little = bytes[a + 1] === 0xff && bytes[a + 2] === 0xfe;
+            const marked = little || (bytes[a + 1] === 0xfe && bytes[a + 2] === 0xff);
+            s = utf16(a + (marked ? 3 : 1), b, little || !marked);
+          } else if (enc === 2) s = utf16(a + 1, b, false);
+          else if (enc === 3) s = utf8(a + 1, b);
+          else s = latin(a + 1, b);
+          if (id === 'TIT2' || id === 'TT2') out.title = clean(s); else out.artist = clean(s.split('/')[0]);
+        }
+        at = b;
+      }
+      return out;
+    }
+    if (n > 42 && latin(0, 4) === 'fLaC') {
+      let at = 4;
+      for (let guard = 0; guard < 64 && at + 4 <= n; guard++) {
+        const last = bytes[at] & 128, kind = bytes[at] & 127;
+        const len = (bytes[at + 1] << 16) | (bytes[at + 2] << 8) | bytes[at + 3];
+        if (kind === 4) { comments(at + 4, Math.min(n, at + 4 + len)); break; }
+        at += 4 + len;
+        if (last) break;
+      }
+      return out;
+    }
+    if (n > 60 && latin(0, 4) === 'OggS') {
+      const end = Math.min(n, 200000);
+      for (let i = 28; i + 8 < end; i++) {
+        if (bytes[i] === 3 && latin(i + 1, i + 7) === 'vorbis') { comments(i + 7, end); break; }
+        if (bytes[i] === 79 && latin(i, i + 8) === 'OpusTags') { comments(i + 8, end); break; }
+      }
+      return out;
+    }
+    if (n > 16 && tag4(4) === 'ftyp') {
+      // moov > udta > meta > ilst > ©nam, ©ART > data
+      const walk = (a, b, path) => {
+        let at = a;
+        for (let guard = 0; guard < 4000 && at + 8 <= b; guard++) {
+          let len = be32(at);
+          const name = tag4(at + 4);
+          let headLen = 8;
+          if (len === 1) { if (at + 16 > b || be32(at + 8) !== 0) return; len = be32(at + 12); headLen = 16; }       // a length of 64 bits, the upper half nought
+          else if (len === 0) len = b - at;
+          if (len < headLen || at + len > b) return;
+          const want = path[0];
+          if (name === want) {
+            const inner = at + headLen + (name === 'meta' ? 4 : 0);
+            if (path.length > 1) walk(inner, at + len, path.slice(1));
+            return;
+          }
+          if (!want) {                      // inside ilst
+            if ((name === '\u00a9nam' || name === '\u00a9ART') && at + headLen + 16 <= at + len && tag4(at + headLen + 4) === 'data') {
+              const d = at + headLen, dlen = be32(d);
+              if (dlen >= 16 && d + dlen <= at + len) {
+                const s = clean(utf8(d + 16, d + dlen));
+                if (name === '\u00a9nam') out.title = s; else out.artist = s;
+              }
+            }
+          }
+          at += len;
+        }
+      };
+      walk(0, n, ['moov', 'udta', 'meta', 'ilst', '']);
+      return out;
+    }
+    return out;
   }
 
   // ── Whose song a video is ────────────────────────────────────────────────
@@ -436,23 +592,40 @@ const KA_MODEL = (() => {
   }
 
   // Whatever is handed in (kept storage, a file somebody made) becomes a
-  // song with every field of the right kind, or null without a video's id.
+  // song with every field of the right kind, or null without a video's id
+  // or a music file's. A music file's song has, beside what a video's has:
+  // file {name, size} (the file as it was opened), voice ('' while nobody
+  // has told the singer from the music, 'split' where the page has, 'file'
+  // where a second file is the song without the singer), pair {name, lag}
+  // (that second file, and by how many samples it begins later than the
+  // first) and singer (0 to 100: how much of the singer is heard).
   function song(o) {
-    if (!o || typeof o !== 'object' || !ID.test(String(o.v || ''))) return null;
-    const alt = o.alt && typeof o.alt === 'object' && ID.test(String(o.alt.v || '')) && o.alt.v !== o.v
+    if (!o || typeof o !== 'object') return null;
+    const file = FILE_ID.test(String(o.v || ''));
+    if (!file && !ID.test(String(o.v || ''))) return null;
+    const alt = !file && o.alt && typeof o.alt === 'object' && ID.test(String(o.alt.v || '')) && o.alt.v !== o.v
       ? { v: String(o.alt.v), title: text(o.alt.title, 200), shift: num(o.alt.shift, -600, 600, 0) } : null;
     const src = o.src && typeof o.src === 'object'
       ? { from: text(o.src.from, 20), id: num(o.src.id, 0, 1e12, 0), track: text(o.src.track, 200), artist: text(o.src.artist, 200),
         dur: num(o.src.dur, 0, 86400, 0), chosen: o.src.chosen === true }     // the recording's length; chosen: by somebody, not by the page
       : null;
     const orig = Array.isArray(o.orig) ? linesOf(o.orig) : null;
-    return {
+    const out = {
       v: String(o.v), title: text(o.title, 200), by: text(o.by, 200),
       name: text(o.name, 200), artist: text(o.artist, 200),
       dur: num(o.dur, 0, 86400, 0), shift: num(o.shift, -600, 600, 0),
       lines: linesOf(o.lines), orig: orig && orig.length ? orig : null, src,
       alt, useAlt: !!(alt && o.useAlt), at: num(o.at, 0, 1e15, 0),
     };
+    if (file) {
+      const f = o.file && typeof o.file === 'object' ? o.file : {};
+      out.file = { name: text(f.name, 200), size: Math.round(num(f.size, 0, 1e12, 0)) };
+      out.voice = o.voice === 'split' || o.voice === 'file' ? o.voice : '';
+      out.pair = out.voice === 'file' && o.pair && typeof o.pair === 'object' ? { name: text(o.pair.name, 200), lag: Math.round(num(o.pair.lag, -441000, 441000, 0)) } : null;
+      if (out.voice === 'file' && !out.pair) out.voice = '';
+      out.singer = Math.round(num(o.singer, 0, 100, 100));
+    }
+    return out;
   }
 
   // What this page's first version kept: {timeShift, videoId, lyricRows: [{t, text}]}.
@@ -482,7 +655,10 @@ const KA_MODEL = (() => {
 
   function toFile(sg) {
     const s = song(sg);
-    return JSON.stringify({ kvotKaraoke: 2, song: { v: s.v, title: s.title, by: s.by, name: s.name, artist: s.artist, dur: s.dur, shift: s.shift, alt: s.alt, src: s.src, lines: s.lines } }, null, 1) + '\n';
+    const o = { v: s.v, title: s.title, by: s.by, name: s.name, artist: s.artist, dur: s.dur, shift: s.shift, alt: s.alt, src: s.src, lines: s.lines };
+    // a music file's song: the words and the file's name. The music is not in it, nor the singer's voice told from it.
+    if (s.file) { delete o.alt; o.file = s.file; }
+    return JSON.stringify({ kvotKaraoke: 2, song: o }, null, 1) + '\n';
   }
 
   // ── A search's answers from Wikidata ─────────────────────────────────────
@@ -529,7 +705,7 @@ const KA_MODEL = (() => {
   }
 
   return {
-    ID, fold, videoId, stripJunk, channelName, guessSong, lyricQueries, likeness, rank, fit, firstSung, VOICELESS,
+    ID, FILE_ID, isFile, fileId, fileTitle, audioTags, fold, videoId, stripJunk, channelName, guessSong, lyricQueries, likeness, rank, fit, firstSung, VOICELESS,
     clock, stamp, shortStamp, parseTime, parseLrc, toLrc,
     syllables, syllablesOf, wordsOf, compile, at, COUNT_SECS, LEAD,
     song, linesOf, fromOld, fromFile, toFile, wikidataHits, wikidataNames,

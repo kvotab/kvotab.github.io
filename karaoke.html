@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
   <title>Karaoke — kvot ab</title>
-  <meta name="description" content="Karaoke with any song on YouTube: paste a link from YouTube or YouTube Music, or search for a song. The words are fetched and shown under the video in time with the music, each line filling as it is sung. Change the words to sing something of your own, time them yourself, and switch to a version without the singer.">
+  <meta name="description" content="Karaoke with any song on YouTube, or with a music file of your own: paste a link from YouTube or YouTube Music, search for a song, or open a file. The words are fetched and shown in time with the music, each line filling as it is sung. Change the words to sing something of your own, time them yourself, and turn the singer down: in a file of your own the page tells the voice from the music, in your browser.">
   <link rel="canonical" href="https://kvotab.se/karaoke.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="kvot ab">
   <meta property="og:title" content="Karaoke — kvot ab">
-  <meta property="og:description" content="Sing along to any song on YouTube: the words follow the music, line by line, and can be changed to your own.">
+  <meta property="og:description" content="Sing along to any song on YouTube, or to a music file of your own with its singer turned down: the words follow the music, line by line.">
   <meta property="og:url" content="https://kvotab.se/karaoke.html">
   <meta property="og:image" content="https://kvotab.se/resources/images/kvot-logotype.png">
   <meta name="twitter:card" content="summary">
@@ -36,7 +36,7 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261209">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./karaoke/css/karaoke.css?v=20261221b">
+  <link rel="stylesheet" href="./karaoke/css/karaoke.css?v=20261221c">
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
   <meta name="apple-mobile-web-app-title" content="Karaoke">
@@ -86,6 +86,13 @@
         </div>
         <p class="ka-note" id="ka-qnote" role="status"></p>
       </form>
+      <div class="ka-musicrow">
+        <button type="button" class="ka-btn" id="ka-openmusic">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12.2V3.4l7-1.6v8.6"/><ellipse cx="4.2" cy="12.3" rx="1.9" ry="1.5" fill="currentColor"/><ellipse cx="11.2" cy="10.5" rx="1.9" ry="1.5" fill="currentColor"/></svg>
+          <span data-t="openMusic">Open a music file…</span>
+        </button>
+        <p class="ka-note" data-t="openMusicHint">A file of your own (MP3, M4A, FLAC, WAV…) plays here, and its singer can be turned down. It stays in this browser.</p>
+      </div>
       <section class="ka-list" id="ka-results" aria-labelledby="ka-results-h" hidden>
         <h3 id="ka-results-h"></h3>
         <ul class="ka-songs" id="ka-reslist"></ul>
@@ -104,6 +111,7 @@
         <span data-t="ytApply">apply to it.</span>
         <span data-t="creditWords">The words are fetched from</span>
         <a href="https://lrclib.net/" target="_blank" rel="noopener">LRCLIB</a><span data-t="creditSearch">, and the search asks Wikidata.</span>
+        <span data-t="creditFiles">A music file you open is sent nowhere.</span>
       </p>
     </div>
   </section>
@@ -115,6 +123,17 @@
         <!-- The frame is around the player, never on it. -->
         <div class="ka-screen" id="ka-screen">
           <div class="ka-ytbox" id="ka-ytbox"><div id="ka-yt"></div></div>
+          <!-- A music file has no picture: its name in lights, and the music's own bars. -->
+          <div class="ka-deck" id="ka-deck" hidden>
+            <canvas class="ka-bars" id="ka-bars" aria-hidden="true"></canvas>
+            <div class="ka-deck-in">
+              <span class="ka-disc ka-deck-disc" aria-hidden="true"></span>
+              <div class="ka-deck-text">
+                <p class="ka-deck-name" id="ka-deck-name"></p>
+                <p class="ka-deck-by" id="ka-deck-by"></p>
+              </div>
+            </div>
+          </div>
           <!-- The empty screen, there only while the player is out of sight (a dialog is open). -->
           <div class="ka-veil" id="ka-veil" hidden></div>
         </div>
@@ -128,6 +147,7 @@
           <div class="ka-wordsmsg-btns">
             <button type="button" class="ka-btn ka-go" id="ka-msg-time" data-t="timeThem" hidden>Time the lines</button>
             <button type="button" class="ka-btn ka-go" id="ka-msg-retry" data-t="tryAgain" hidden>Try again</button>
+            <button type="button" class="ka-btn ka-go" id="ka-msg-reopen" data-t="reopen" hidden>Open the file…</button>
             <button type="button" class="ka-btn" id="ka-msg-find" data-t="findWords" hidden>Search for the words</button>
             <button type="button" class="ka-btn" id="ka-msg-own" data-t="ownWords" hidden>Write your own</button>
             <a class="ka-btn" id="ka-msg-yt" href="https://www.youtube.com/" target="_blank" rel="noopener" data-t="openOnYt" hidden>Open it on YouTube</a>
@@ -163,6 +183,16 @@
           <div class="ka-seg" id="ka-voice" role="group" data-t-label="voiceGroup" aria-label="The singer">
             <button type="button" id="ka-voice-on" aria-pressed="true" data-t="voiceOn">With the singer</button>
             <button type="button" id="ka-voice-off" aria-pressed="false" data-t="voiceOff">Without</button>
+          </div>
+          <!-- A music file: how much of the singer is heard, once the voice is told from the music. -->
+          <div class="ka-singer" id="ka-singer" hidden>
+            <label class="ka-vol" id="ka-singerbox" data-t-title="singer" title="The singer’s voice" hidden>
+              <svg viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5.6" y="1.6" width="4.8" height="8" rx="2.4" fill="currentColor"/><path d="M3.2 7.6a4.8 4.8 0 0 0 9.6 0M8 12.4v2M5.6 14.4h4.8"/></svg>
+              <input type="range" class="ka-range" id="ka-singerlevel" min="0" max="100" step="1" value="100" data-t-label="singer" aria-label="The singer’s voice">
+            </label>
+            <output class="ka-singerval" id="ka-singerval" for="ka-singerlevel" hidden></output>
+            <button type="button" class="ka-pill" id="ka-singerbtn" data-t="singerBtn">Turn the singer down…</button>
+            <button type="button" class="ka-pill ka-pill-icon" id="ka-singermore" data-t-label="singerMore" aria-label="The singer’s voice: more" title="The singer’s voice: more" hidden>…</button>
           </div>
           <div class="ka-shift" role="group" data-t-label="shiftGroup" aria-label="When the words come">
             <button type="button" id="ka-sooner" data-t-label="sooner" aria-label="The words sooner" title="The words sooner">−</button>
@@ -210,6 +240,8 @@
   </section>
   <p class="ka-sr" id="ka-say" aria-live="polite"></p>
   <input type="file" id="ka-file" accept=".json,.lrc,.txt,application/json,text/plain" hidden>
+  <input type="file" id="ka-audiofile" accept="audio/*,.mp3,.m4a,.aac,.flac,.wav,.ogg,.oga,.opus,.aif,.aiff,.mp4" hidden>
+  <input type="file" id="ka-pairfile" accept="audio/*,.mp3,.m4a,.aac,.flac,.wav,.ogg,.oga,.opus,.aif,.aiff,.mp4" hidden>
 </main>
 </div>
 
@@ -296,6 +328,45 @@
   </div>
 </dialog>
 
+<dialog class="ka-dialog" id="ka-singerdlg" aria-labelledby="ka-singer-title">
+  <div class="ka-dialog-head">
+    <h2 id="ka-singer-title" data-t="singerTitle">The singer’s voice</h2>
+    <button type="button" class="ka-iconbtn" data-close data-t-label="close" aria-label="Close" title="Close">✕</button>
+  </div>
+  <div class="ka-dialog-body">
+    <div id="ka-singer-none">
+      <p data-t="singerLead">The page can tell the singer’s voice from the music in this file, so that you can turn the singer down, or off. It is worked out here, on this device: the song is sent nowhere.</p>
+      <p data-t="singerLead2">The first time, the page fetches what it needs for that, 94 MB, and keeps it in this browser. A song then takes from some ten seconds on a fast computer to a few minutes on a phone, and you can sing meanwhile. What comes of it is good, not perfect: a trace of the voice may stay.</p>
+      <div class="ka-dialog-foot ka-foot-start">
+        <button type="button" class="ka-btn ka-go" id="ka-singer-go" data-t="singerGo">Take the voice out</button>
+      </div>
+      <p class="ka-note" data-t="singerOr">Or, where you have the same recording without its singer as a file of its own (the two versions a karaoke shop sells, an instrumental from the same record), open that: the slider then moves between the two.</p>
+      <div class="ka-dialog-foot ka-foot-start">
+        <button type="button" class="ka-btn" id="ka-singer-pair" data-t="singerPair">Open the version without the singer…</button>
+      </div>
+    </div>
+    <div id="ka-singer-busy" hidden>
+      <p id="ka-singer-busytext" role="status"></p>
+      <progress class="ka-progress" id="ka-singer-progress" max="1" value="0"></progress>
+      <p class="ka-note" id="ka-singer-left"></p>
+      <div class="ka-dialog-foot ka-foot-start">
+        <button type="button" class="ka-btn" id="ka-singer-stop" data-t="singerStop">Stop</button>
+      </div>
+    </div>
+    <div id="ka-singer-done" hidden>
+      <p id="ka-singer-donetext"></p>
+      <div class="ka-dialog-foot ka-foot-start">
+        <button type="button" class="ka-btn" id="ka-singer-remove" data-t="altRemove">Go without it</button>
+      </div>
+    </div>
+    <p class="ka-note" id="ka-singernote" role="status"></p>
+    <p class="ka-note ka-credit" data-t="singerCredit">The voice is told from the music by Spleeter, a model from Deezer Research, run here by ONNX Runtime. Both are fetched from huggingface.co and cdn.jsdelivr.net when you ask for it.</p>
+    <div class="ka-dialog-foot">
+      <button type="button" class="ka-btn" data-close data-t="close">Close</button>
+    </div>
+  </div>
+</dialog>
+
 <div id="kvotmap"></div>
 
 <footer></footer>
@@ -305,8 +376,8 @@
 <script src="./resources/js/kvot-actions.js?v=20260902"></script>
 <script src="./resources/js/kvot-icons.js?v=20260902"></script>
 <script src="./resources/js/site.js?v=20261221"></script>
-<script src="./karaoke/js/karaoke-model.js?v=20261221b"></script>
-<script src="./karaoke/js/karaoke.js?v=20261221b"></script>
+<script src="./karaoke/js/karaoke-model.js?v=20261221c"></script>
+<script src="./karaoke/js/karaoke.js?v=20261221c"></script>
 <script>
   KVOT.renderHeader('Karaoke');
   KVOT.renderNav('karaoke.html');

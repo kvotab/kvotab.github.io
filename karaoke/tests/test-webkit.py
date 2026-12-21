@@ -1,0 +1,344 @@
+#!/usr/bin/env python3
+"""karaoke.html in Safari's engine, on macOS: a music file of one's own.
+
+A page in Safari's engine is a WKWebView: the program of the drawing game's
+tests (cyklar/tests/webkit-phone.swift, built here with swiftc), a window off
+every screen that does what it is told over its pipes. Two sections:
+
+file     A music file, made in the page (tones, as test-ui.py's are), is
+         handed to the page's own field for one. Checked: Safari's engine
+         has what the page needs, reads the file, and the song is on the
+         stage with its name, its length and its words (the lyrics database
+         is test-ui.py's stand-in); the music is kept in the browser's
+         database; the layout of a phone holds; the singer's dialog opens
+         and, with test-ui.py's stand-in for the work, the song has its
+         slider; and no page reported an error. Run by default.
+
+real     The voice told from the music by the real thing, in Safari's
+         engine: the worker, the trained model and its engine from their
+         own hosts (94 MB, from huggingface.co and cdn.jsdelivr.net). It
+         asks the network, so it runs by name only.
+
+No sound is made. Safari lets a page make none before somebody has pressed
+something on it, but a script run in a page of this engine by the program
+that holds it counts as a press: left to itself the page would play, aloud
+(the engine has no switch for silence as Chrome has). So before anything
+else the page is given a way out for its sound that never opens (QUIET), and
+its volume is set to nothing; a section that finds the page sounding stops
+at once. The page then says "Press play to start", as Safari's would before
+a press, which is checked; what is heard when a song plays is test-ui.py's
+to check, in Chrome.
+
+Same server as test-ui.py (port 8876, KA_HTTP_PORT for another); no Chrome.
+Needs Xcode's command line tools (swiftc). KA_SHOTS=<folder> keeps the
+pages' snapshots.
+
+    python3 karaoke/tests/test-webkit.py [section ...]
+"""
+import asyncio
+import base64
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+spec = importlib.util.spec_from_file_location('katest', os.path.join(HERE, 'test-ui.py'))
+T = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(T)
+check = T.check
+
+# A WAV made in the page: secs of tones [[hz, how loud of 1]] (44.1 kHz, one channel, 16 bits), as a File with a name.
+WAV = r"""((name, secs, tones) => {
+  const n = 44100 * secs, b = new ArrayBuffer(44 + 2 * n), v = new DataView(b);
+  const str = (at, s) => { for (let i = 0; i < s.length; i++) v.setUint8(at + i, s.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, 36 + 2 * n, true); str(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 44100, true); v.setUint32(28, 88200, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, 2 * n, true);
+  let seed = 1;
+  for (let i = 0; i < n; i++) {
+    let s = 0;
+    for (const [hz, a] of tones) {
+      if (hz) s += a * Math.sin(2 * Math.PI * hz * i / 44100);
+      else { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; s += a * (seed / 2147483648 - 1); }      // 0 Hz: noise
+    }
+    v.setInt16(44 + 2 * i, Math.round(32767 * s), true);
+  }
+  return new File([b], name, { type: 'audio/wav' });
+})"""
+# The sound's way out, never open: a page in this engine makes no sound in a test. Run before the page makes its
+# own way out (which it does when the first music file is opened).
+QUIET = r"""
+(() => {
+  for (const name of ['AudioContext', 'webkitAudioContext']) {
+    const AC = window[name];
+    if (!AC) continue;
+    window[name] = class extends AC {
+      constructor(o) { super(o); this.suspend(); }
+      resume() { return new Promise(() => {}); }
+    };
+  }
+  window.__quiet = true;
+})();
+"""
+# The file handed to the page's own field for a music file, as a chosen one is.
+OPEN = "((f) => { const dt = new DataTransfer(); dt.items.add(f); const i = document.getElementById('ka-audiofile'); i.files = dt.files; i.dispatchEvent(new Event('change', { bubbles: true })); return true; })"
+
+
+def build():
+    out = os.path.join(tempfile.gettempdir(), 'cyklar-webkit-phone')
+    src = os.path.join(HERE, '..', '..', 'cyklar', 'tests', 'webkit-phone.swift')
+    if not os.path.exists(out) or os.path.getmtime(out) < os.path.getmtime(src):
+        subprocess.run(['swiftc', '-O', src, '-o', out], check=True)
+    return out
+
+
+def shots_dir():
+    return os.environ.get('KA_SHOTS') or tempfile.gettempdir()
+
+
+class Webkit:
+    """A page in Safari's engine that does what it is told: webkit-phone run
+    with - for its script, asked over its pipes."""
+
+    def __init__(self, proc, name):
+        self.proc = proc
+        self.name = name
+        self.n = 0
+        self.pending = {}
+        self.lines = []
+        self.ready = asyncio.Event()
+        self.task = asyncio.ensure_future(self.pump())
+
+    @classmethod
+    async def open(cls, binary, url, size, name):
+        png = os.path.join(shots_dir(), 'webkit-' + name.replace(' ', '-') + '.png')
+        proc = await asyncio.create_subprocess_exec(binary, url, '-', png, size, stdin=asyncio.subprocess.PIPE,
+                                                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+        w = cls(proc, name)
+        await asyncio.wait_for(w.ready.wait(), 60)
+        await w.until("document.readyState === 'complete' && typeof KA === 'object'", 20)
+        await w.run("window.__errors = []; addEventListener('error', (e) => { if (e.message) window.__errors.push(String(e.message)); });"
+                    "addEventListener('unhandledrejection', (e) => { window.__errors.push('rejected: ' + String(e.reason)); });")
+        return w
+
+    async def pump(self):
+        while True:
+            raw = await self.proc.stdout.readline()
+            if not raw:
+                break
+            line = raw.decode('utf-8', 'replace').rstrip()
+            if line.startswith('VALUE '):
+                _, i, *rest = line.split(' ', 2)
+                fut = self.pending.pop(i, None)
+                if fut and not fut.done():
+                    fut.set_result(rest[0] if rest else 'null')
+            elif line == 'READY':
+                self.ready.set()
+            else:
+                self.lines.append(line)
+                if line.startswith(('FAIL', 'TIMEOUT')):
+                    print(f'   {self.name}:', line[:150])
+        for fut in self.pending.values():
+            if not fut.done():
+                fut.set_exception(RuntimeError(f'{self.name}: the page is gone'))
+
+    async def run(self, body, timeout=30):
+        """The body of an async function, run in the page; what it gives back, as text."""
+        self.n += 1
+        i = str(self.n)
+        fut = asyncio.get_event_loop().create_future()
+        self.pending[i] = fut
+        self.proc.stdin.write(f'EVAL {i} {base64.b64encode(body.encode("utf-8")).decode("ascii")}\n'.encode('ascii'))
+        await self.proc.stdin.drain()
+        r = await asyncio.wait_for(fut, timeout)
+        if r.startswith('!'):
+            raise RuntimeError(f'{self.name}: {r[1:300]}')
+        return r
+
+    async def js(self, expr, timeout=30):
+        r = await self.run(f'const v = await ({expr}); return JSON.stringify(v === undefined ? null : v);', timeout)
+        return json.loads(r)
+
+    async def state(self):
+        return await self.js('KA.inspect()')
+
+    async def until(self, expr, timeout=8.0):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            try:
+                if await self.js(expr):
+                    return True
+            except RuntimeError:
+                pass
+            await asyncio.sleep(0.1)
+        return False
+
+    async def click(self, selector):
+        return await self.js(f"(e => e ? (e.click(), true) : false)(document.querySelector({json.dumps(selector)}))")
+
+    async def text(self, selector):
+        return await self.js(f"(e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : null)(document.querySelector({json.dumps(selector)}))")
+
+    async def shown(self, selector):
+        return await self.js(f"(e => !!e && e.getClientRects().length > 0)(document.querySelector({json.dumps(selector)}))")
+
+    async def off_screen(self, selectors):
+        """Those of the elements that are not whole on the screen (after scrolling to each)."""
+        return await self.js(f"""{json.dumps(selectors)}.filter((s) => {{
+          const e = document.querySelector(s);
+          if (!e || !e.getClientRects().length) return true;
+          e.scrollIntoView({{ block: 'nearest', inline: 'nearest' }});
+          const r = e.getBoundingClientRect();
+          return r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1;
+        }})""")
+
+    async def shot(self):
+        self.proc.stdin.write(b'SHOT\n')
+        await self.proc.stdin.drain()
+        for _ in range(50):
+            if 'SHOT' in self.lines:
+                self.lines.remove('SHOT')
+                return
+            await asyncio.sleep(0.1)
+
+    async def ended(self, label):
+        """What the page has to say at the end: its errors, and the texts it asked for that do not exist."""
+        check(f'{label}: no errors in Safari\'s engine', await self.js("window.__errors"), [])
+        check(f'{label}: every text it asked for exists', await self.js("KA.test.missed"), [])
+
+    async def quit(self):
+        if self.proc.returncode is None:
+            try:
+                self.proc.stdin.write(b'QUIT\n')
+                await self.proc.stdin.drain()
+                await asyncio.wait_for(self.proc.wait(), 5)
+            except Exception:
+                self.proc.kill()
+
+
+async def stand_ins(w, split=True):
+    """A page that is already open is made silent, and handed test-ui.py's stand-ins: the network, and (split) the work of telling the voice."""
+    await w.run(QUIET + T.BOXES + T.NET + (T.SPLIT if split else '') + "\nKA.test.fetch = __net.fetch; KA.test.blockMs = 300;" + ("KA.test.split = window.__kaTest.split;" if split else '') + '\nreturn "1";')
+    await w.js(T.SLIDE + "('ka-vol', 0)")
+    if not await w.js("window.__quiet === true && KA.inspect().vol === 0"):
+        raise RuntimeError(f'{w.name}: the page could not be made silent')
+
+
+async def silent(w):
+    """The page makes no sound; one that does is stopped at once."""
+    s = await w.state()
+    if s['sounding'] or s['play'] == 'playing':
+        await w.quit()
+        raise RuntimeError(f'{w.name}: the page was playing, and was stopped')
+    return True
+
+
+# ── A music file in Safari's engine ─────────────────────────────────────────
+
+async def file():
+    w = None
+    try:
+        w = await Webkit.open(build(), T.URL, '390x664', 'safari file')
+        check('Safari\'s engine has what a music file needs', await w.js(
+            "[typeof (window.AudioContext || window.webkitAudioContext), typeof (window.OfflineAudioContext || window.webkitOfflineAudioContext), typeof indexedDB, typeof Worker, typeof DataTransfer, typeof (crypto && crypto.subtle && crypto.subtle.digest)]"),
+            ['function', 'function', 'object', 'function', 'function', 'function'])
+        await stand_ins(w)
+        check('the foyer has the button for a music file, on the screen', [await w.text('#ka-openmusic'), await w.off_screen(['#ka-openmusic', '.ka-musicrow .ka-note'])], ['Open a music file…', []])
+        await w.js(OPEN + '(' + WAV + f"('The Larks - Morning Train.wav', 60, [[{T.MUSIC_HZ}, 0.25], [{T.VOICE_HZ}, 0.25]]))")
+        await w.until("KA.inspect().view === 'stage'", 20)
+        await silent(w)
+        ok = await w.until("KA.inspect().play === 'blocked'", 5)
+        await w.until("KA.inspect().words === 'ok'", 8)
+        s = await w.state()
+        check('a music file is read, and is a song on the stage: its name, its length, its words', [ok, s['view'], s['file'], s['name'], s['by'], round(s['dur'], 3), s['words'], s['fail']],
+              [True, 'stage', True, 'Morning Train', 'The Larks', 60.0, 'ok', 0])
+        check('with no way out for its sound, as in Safari before a press, the page says so: nothing sounds', [s['play'], s['sounding'], s['vol'], await w.shown('#ka-blocked'), await w.text('#ka-blocked')], ['blocked', False, 0, True, 'Press play to start.'])
+        await w.until("KA.inspect().kept.length === 1", 5)
+        check('its music is kept in the browser\'s database', [[k['file'] for k in (await w.state())['kept']]], [[44 + 2 * 60 * 44100]])
+        strip = await w.js("(r => [Math.round(r.height), r.left >= 0, r.right <= innerWidth])(document.getElementById('ka-screen').getBoundingClientRect())")
+        check('the phone\'s layout: the strip in the video\'s place, nothing wider than the screen, the words under it with room', [strip, await w.shown('#ka-deck'), await w.shown('#ka-ytbox'), await w.text('#ka-deck-name'),
+              await w.js("document.documentElement.scrollWidth <= innerWidth + 1"), await w.js("Math.round(document.getElementById('ka-words').getBoundingClientRect().height) >= 250"),
+              await w.js("document.getElementById('ka-words').getBoundingClientRect().top >= document.getElementById('ka-screen').getBoundingClientRect().bottom - 0.5")],
+              [[96, True, True], True, False, 'Morning Train', True, True, True])
+        check('every control is on the screen', await w.off_screen(['#ka-playbtn', '#ka-againbtn', '#ka-seek', '#ka-vol', '#ka-singerbtn', '#ka-sooner', '#ka-later', '#ka-syncbtn', '#ka-sizebtn', '#ka-editbtn']), [])
+        await w.shot()
+        await w.click('#ka-singerbtn')
+        check('the singer\'s dialog opens, within the screen', [await w.until("document.getElementById('ka-singerdlg').open", 3),
+              await w.js("(r => r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight)(document.getElementById('ka-singerdlg').getBoundingClientRect())"),
+              await w.off_screen(['#ka-singer-go', '#ka-singer-pair'])], [True, True, []])
+        await w.click('#ka-singer-go')
+        ok = await w.until("KA.inspect().hasVoice", 10)
+        await w.until("KA.inspect().kept[0].voice > 0", 5)
+        s = await w.state()
+        check('with the voice told from the music (the stand-in\'s) the song has its two tracks, and the voice is kept', [ok, s['voice'], s['singer'], s['tracks'], [k['voice'] for k in s['kept']], await w.text('#ka-say')],
+              [True, 'split', 0, 2, [4 * 60 * 44100], 'The singer can be turned down now.'])
+        await silent(w)
+        await w.click('#ka-singerdlg [data-close]')
+        check('and its slider, on the screen', [await w.shown('#ka-singerbox'), await w.shown('#ka-singerbtn'), await w.text('#ka-singerval'), await w.off_screen(['#ka-singerlevel', '#ka-singermore'])], [True, False, 'Singer 0 %', []])
+        check('no box of the browser\'s own was shown', await w.js("__boxes"), 0)
+        await w.ended('a music file')
+    finally:
+        if w:
+            await w.quit()
+
+
+# ── The voice told from the music by the real thing, in Safari's engine ─────
+
+async def real():
+    w = None
+    try:
+        w = await Webkit.open(build(), T.URL, '1280x800', 'safari real')
+        await stand_ins(w, split=False)
+        await w.js(OPEN + '(' + WAV + f"('Night Noise.wav', 12, [[0, 0.2], [{T.VOICE_HZ}, 0.2]]))")
+        await w.until("KA.inspect().view === 'stage'", 20)
+        await silent(w)
+        await w.until("KA.inspect().play === 'blocked'", 5)
+        check('the song is on the stage', [(await w.state())['name'], round((await w.state())['dur'], 2)], ['Night Noise', 12.0])
+        await w.click('#ka-singerbtn')
+        await w.click('#ka-singer-go')
+        t0 = time.monotonic()
+        seen = set()
+        while time.monotonic() - t0 < 900:
+            s = await w.state()
+            seen.add(s['split']['phase'])
+            if s['hasVoice'] or s['split']['error']:
+                break
+            await asyncio.sleep(0.5)
+        took = time.monotonic() - t0
+        s = await w.state()
+        await silent(w)
+        check(f'the model is fetched, checked and run in Safari\'s engine: the voice is told from the music ({took:.0f} s with the fetching)', [s['split']['error'], await w.text('#ka-singernote'), s['voice'], s['hasVoice'], s['tracks'], 'work' in seen],
+              ['', '', 'split', True, 2, True])
+        await w.until("KA.inspect().kept.length && KA.inspect().kept[0].voice > 0", 5)
+        check('and kept with the song', [k['voice'] for k in (await w.state())['kept']], [4 * 12 * 44100])
+        await w.shot()
+        await w.ended('the real thing')
+    finally:
+        if w:
+            await w.quit()
+
+
+async def main():
+    which = sys.argv[1:] or ['file']
+    for name in which:
+        if name not in ('file', 'real'):
+            sys.exit(f'no section {name}: file, real')
+    for name in which:
+        print(f'\n== {name}')
+        try:
+            await globals()[name]()
+        except Exception as e:
+            traceback.print_exc()
+            check(f'{name} ran to its end', repr(e)[:200], None)
+    print(f'\n{T.checks - len(T.failures)}/{T.checks} checks passed')
+    if T.failures:
+        print('failed:\n  ' + '\n  '.join(T.failures))
+        sys.exit(1)
+
+
+if __name__ == '__main__':
+    asyncio.run(main())

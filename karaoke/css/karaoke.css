@@ -528,7 +528,7 @@ html { background: #0d0519; touch-action: manipulation; }
   transition: transform 0.4s cubic-bezier(0.22, 0.8, 0.3, 1);
   will-change: transform;
 }
-.ka-stage.is-big .ka-lines { font-size: clamp(1.5rem, min(8.4cqw, 20cqh), 7rem); }
+.ka-stage.is-big .ka-lines { font-size: clamp(1.5rem, min(8.4cqw, var(--ka-big-h, 20cqh)), 7rem); }
 .ka-line {
   position: relative;
   box-sizing: border-box;
@@ -866,6 +866,8 @@ html { background: #0d0519; touch-action: manipulation; }
 .ka-dialog-body h3 { margin-top: 6px; font-size: 1rem; font-weight: 600; color: var(--ka-ink-2); }
 .ka-dialog-body h3:first-child { margin-top: 0; }
 .ka-dialog-body a { color: var(--link-color); }
+/* a note keeps its own height where a dialog is higher than the window and scrolls (a row of no height lets it lie on the next) */
+.ka-dialog-body .ka-note { min-height: auto; }
 .ka-dialog-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .ka-ask { width: min(460px, calc(100vw - 24px)); }
 .ka-ask h2 { font-size: 1.15rem; font-weight: 600; }
@@ -943,11 +945,105 @@ html { background: #0d0519; touch-action: manipulation; }
   .ka-stage.is-big:not(.is-editing) #ka-editbtn { margin-left: 0; }
 }
 
+/* ── A music file ───────────────────────────────────────────────────────── */
+/* In the foyer: the button that opens one, and what it is for. */
+.ka-musicrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.ka-musicrow .ka-btn { flex: none; }
+.ka-musicrow .ka-note { flex: 1 1 16rem; min-width: 0; }
+.ka-songs .ka-song .ka-disc.is-file { background: radial-gradient(circle, #12071f 0 9%, var(--ka-violet) 10% 46%, #12071f 47% 52%, rgba(255, 255, 255, 0.14) 53% 54%, #12071f 55% 100%); }
+
+/* A file has no picture: the screen's place is a low strip in the same frame, the
+   song's name on it and the music's own bars behind, and the words have the room. */
+.ka-stage.is-file .ka-show { --ka-deck-h: 108px; grid-template-rows: auto minmax(8.5rem, 1fr) auto; }
+/* the words have the room already, so bigger words cannot be given more of it: a line takes more of the screen's height */
+.ka-stage.is-file { --ka-big-h: 26cqh; }
+.ka-stage.is-file .ka-screenbox { container-type: inline-size; }
+.ka-stage.is-file .ka-screen { width: min(100cqw - 12px, 880px); height: var(--ka-deck-h); min-height: 0; aspect-ratio: auto; }
+.ka-deck {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);      /* a long name is cut short, and widens nothing */
+  align-items: center;
+  overflow: hidden;
+  border-radius: 5px;
+  background: radial-gradient(120% 160% at 50% 0%, var(--ka-night-3) 0%, var(--ka-night) 78%);
+}
+.ka-bars { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ka-deck-in { position: relative; display: flex; align-items: center; gap: 14px; min-width: 0; padding: 0 16px; }
+.ka-deck-disc { flex: none; width: 64px; height: 64px; }
+.ka[data-play="playing"] .ka-deck-disc { animation: ka-play 2.6s linear infinite; }
+/* the name on a plate of its own: the bars behind it take none of its contrast */
+.ka-deck-text { min-width: 0; padding: 5px 12px 6px; border-radius: 10px; background: rgba(13, 5, 25, 0.78); }
+.ka-deck-name {
+  overflow: hidden;
+  color: #fff;
+  font-size: clamp(1.05rem, 3.4cqw, 1.55rem);
+  font-weight: 600;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-shadow: 0 0 10px rgba(255, 79, 216, 0.85), 0 0 2px rgba(255, 79, 216, 0.9);
+}
+.ka-deck-by { overflow: hidden; color: var(--ka-s-text-2); font-size: 0.92rem; text-overflow: ellipsis; white-space: nowrap; }
+.ka-deck-by:empty { display: none; }
+
+/* The singer's voice: a button until the voice is told from the music, then a slider. */
+.ka-singer { display: inline-flex; align-items: center; gap: 6px; flex: none; min-width: 0; }
+.ka-singerval { min-width: 2.7em; color: var(--text-secondary); font-size: 0.86rem; font-variant-numeric: tabular-nums; text-align: right; }
+.ka-pill-icon { width: 36px; padding: 0; font-weight: 700; letter-spacing: 0.04em; }
+.ka-pill.is-busy { border-color: var(--accent-line); background: var(--ka-now-bg); font-variant-numeric: tabular-nums; }
+#ka-singerdlg { width: min(540px, calc(100vw - 24px)); }
+#ka-singer-none, #ka-singer-busy, #ka-singer-done { display: grid; gap: 12px; }
+.ka-foot-start { justify-content: flex-start; }
+.ka-progress {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 10px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--ka-track);
+  overflow: hidden;
+}
+.ka-progress::-webkit-progress-bar { background: var(--ka-track); }
+.ka-progress::-webkit-progress-value { background: linear-gradient(90deg, var(--ka-gold) 0%, var(--ka-pink) 100%); }
+.ka-progress::-moz-progress-bar { background: linear-gradient(90deg, var(--ka-gold) 0%, var(--ka-pink) 100%); }
+#ka-singernote[data-kind="error"] { color: var(--ka-bad); }
+
+/* The strip in the layouts above: each of them written for a video's 16 to 9. */
+@media (max-width: 900px) {
+  .ka-stage.is-file.is-editing .ka-show { grid-template-rows: auto 9.5rem auto; }
+}
+@media (max-height: 520px) {
+  .ka-stage.is-file .ka-show { --ka-deck-h: 84px; }
+  .ka-stage.is-file.is-editing .ka-show { grid-template-rows: auto 8.5rem auto; }
+  .ka-stage.is-file:not(.is-editing) .ka-show {
+    --ka-vid: calc(var(--ka-deck-h) + 36px);      /* the strip's row: the strip, its frame, the room around it */
+    grid-template-rows: auto max(8.5rem, calc(100cqh - var(--ka-vid) - 96px)) auto;
+  }
+}
+@media (max-width: 640px) {
+  .ka-stage.is-file .ka-show { --ka-deck-h: 84px; }
+  .ka-stage.is-file:not(.is-editing) .ka-show {
+    --ka-vid: calc(var(--ka-deck-h) + 32px);
+    height: auto;
+    min-height: auto;
+    grid-template-rows: auto max(8.5rem, calc(100cqh - var(--ka-vid) - 96px)) auto;
+  }
+  .ka-deck-in { gap: 10px; padding: 0 10px; }
+  .ka-deck-disc { width: 52px; height: 52px; }
+}
+@media (max-height: 520px) and (min-width: 700px) {
+  .ka-stage.is-file:not(.is-editing) .ka-show { grid-template-rows: auto auto; }
+}
+
 /* ── Less movement, where asked for ─────────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
   /* !important: a letter that flickers, a beam that sweeps are named by rules more particular than these */
   .ka-sign-word b, .ka-ball i, .ka-beam, .ka-star, .ka-line-break.is-focus span, .ka-wordsmsg[data-kind="looking"] p, .ka-blocked,
-  .ka-song-go:hover .ka-disc, .ka[data-play="blocked"] #ka-playbtn { animation: none !important; }
+  .ka-song-go:hover .ka-disc, .ka[data-play="playing"] .ka-deck-disc, .ka[data-play="blocked"] #ka-playbtn { animation: none !important; }
   .ka-lines, .ka-line { transition: none; }
   .ka-confetti { display: none; }
 }

@@ -47,11 +47,17 @@ from `@tesseract.js-data`) are fetched too, pinned and checked against their
 hashes. When the open model is chosen in `svensk_text.html`, Transformers.js
 3.8.1 (Apache-2.0) with ONNX Runtime Web (MIT) and the Helsinki-NLP group's
 OPUS-MT English–Swedish model (Apache-2.0, in the browser build
-`Xenova/opus-mt-en-sv` on Hugging Face) are fetched too. When a visitor
+`Xenova/opus-mt-en-sv` on Hugging Face) are fetched too. When the singer of
+a music file is turned down in `karaoke.html`, ONNX Runtime Web 1.31.1 (MIT)
+and the two networks of Spleeter's two-stem model (Deezer Research; its code
+and trained models are under the MIT licence), as the sherpa-onnx project
+exported them to ONNX (`csukuangfj/sherpa-onnx-spleeter-2stems` on Hugging
+Face), are fetched too, pinned and checked against their hashes. When a visitor
 opens files from Google Drive in `rb.html`, Google's sign-in (Google Identity
 Services) and the Google Picker are loaded from Google, under Google's terms;
 they have no fixed version, so they cannot be pinned. When a game of music
-videos in `premiar.html` shows its first video, YouTube's player and its
+videos in `premiar.html` shows its first video, or a song from YouTube is
+picked in `karaoke.html`, YouTube's player and its
 IFrame Player API are loaded from YouTube, under YouTube's Terms of Service
 (https://www.youtube.com/t/terms); they have no fixed version either. They
 are fetched by the visitor's browser from their publishers and are not

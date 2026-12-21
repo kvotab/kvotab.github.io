@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /* What the karaoke page knows without a browser (karaoke/js/karaoke-model.js):
-   links, titles, the lyrics database's answers, LRC, how a line is sung, and
-   a song as it is kept and filed.
+   links, titles, the lyrics database's answers, LRC, how a line is sung, a
+   song as it is kept and filed, and a music file (its id, what its tags and
+   its name say of it, its song).
 
        node karaoke/tests/test-model.js
 
@@ -250,6 +251,117 @@ check('a song keeps its words’ recording: which, how long, and whether somebod
     M.song({ v: V, src: { from: 'lrclib', id: 21, dur: 'long', chosen: 'yes' } }).src, M.fromFile(M.toFile(M.song({ v: V, src: { from: 'lrclib', id: 22, track: 'a', artist: 'b', dur: 120, chosen: true } }))).song.src],
   [{ from: 'lrclib', id: 22, track: 'Night Bus', artist: 'The Larks', dur: 120, chosen: true }, { from: 'lrclib', id: 21, track: 'Night Bus', artist: 'The Larks', dur: 0, chosen: false },
     { from: 'lrclib', id: 21, track: '', artist: '', dur: 0, chosen: false }, { from: 'lrclib', id: 22, track: 'a', artist: 'b', dur: 120, chosen: true }]);
+
+// ── a music file ───────────────────────────────────────────────────────────
+// Files made here, byte by byte: a few tags each and no sound.
+const bytesOf = (...parts) => {
+  const out = [];
+  for (const p of parts) {
+    if (typeof p === 'number') out.push(p & 255);
+    else if (typeof p === 'string') for (const b of Buffer.from(p, 'latin1')) out.push(b);
+    else for (const b of p) out.push(b);
+  }
+  return Uint8Array.from(out);
+};
+const be32 = (n) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+const le32 = (n) => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
+const safe32 = (n) => [(n >>> 21) & 127, (n >>> 14) & 127, (n >>> 7) & 127, n & 127];
+const u8 = (s) => [...Buffer.from(s, 'utf8')];
+const u16 = (s, little) => { const b = Buffer.from(s, 'utf16le'); if (!little) b.swap16(); return [...b]; };
+const NAME = 'Morgont' + String.fromCharCode(0xe5) + 'get', BAND = 'L' + String.fromCharCode(0xe4) + 'rkorna';      // with letters beyond ASCII
+const id3 = (ver, frames) => { const body = bytesOf(...frames); return bytesOf('ID3', ver, 0, 0, safe32(body.length), body, 0xff, 0xfb, 0x90, 0x00); };
+const frame3 = (id, body) => bytesOf(id, be32(body.length), 0, 0, body);
+const frame4 = (id, body) => bytesOf(id, safe32(body.length), 0, 0, body);
+const frame2 = (id, body) => bytesOf(id, (body.length >>> 16) & 255, (body.length >>> 8) & 255, body.length & 255, body);
+const comments = (list) => bytesOf(le32(4), 'test', le32(list.length), ...list.map((c) => bytesOf(le32(u8(c).length), u8(c))));
+const box = (name, ...inner) => { const body = bytesOf(...inner); return bytesOf(be32(body.length + 8), name, body); };
+const COPY = String.fromCharCode(0xa9);
+const mp4 = (items) => bytesOf(box('ftyp', 'M4A ', be32(0)), box('free', be32(0)),
+  box('moov', box('mvhd', be32(0)), box('udta', box('meta', be32(0), box('hdlr', be32(0)), box('ilst', ...items)))), box('mdat', be32(0)));
+const item = (name, value) => box(name, box('data', be32(1), be32(0), u8(value)));
+
+check('MP3: the title and the performer of an ID3v2.3 tag, in Latin-1 and in UTF-16 with its mark',
+  [M.audioTags(id3(3, [frame3('TIT2', bytesOf(0, NAME)), frame3('TALB', bytesOf(0, 'First')), frame3('TPE1', bytesOf(1, 0xff, 0xfe, u16(BAND, true)))])),
+    M.audioTags(id3(3, [frame3('TPE1', bytesOf(1, 0xfe, 0xff, u16(BAND, false))), frame3('TIT2', bytesOf(1, 0xff, 0xfe, u16(NAME, true), 0, 0))]))],
+  [{ title: NAME, artist: BAND }, { title: NAME, artist: BAND }]);
+check('MP3: an ID3v2.4 tag (UTF-8, lengths of seven bits a byte) and an ID3v2.2 tag (names of three letters)',
+  [M.audioTags(id3(4, [frame4('TIT2', bytesOf(3, u8(NAME))), frame4('COMM', bytesOf(3, u8('x'.repeat(300)))), frame4('TPE1', bytesOf(3, u8(BAND), 0))])),
+    M.audioTags(id3(2, [frame2('TT2', bytesOf(0, 'Morning Train')), frame2('TP1', bytesOf(0, 'The Larks'))]))],
+  [{ title: NAME, artist: BAND }, { title: 'Morning Train', artist: 'The Larks' }]);
+check('MP3: of several performers the first; UTF-16 without a mark; a tag with only a title',
+  [M.audioTags(id3(3, [frame3('TPE1', bytesOf(0, 'The Larks/The Wrens')), frame3('TIT2', bytesOf(2, u16('Duet', false)))])), M.audioTags(id3(3, [frame3('TIT2', bytesOf(0, 'Alone'))]))],
+  [{ title: 'Duet', artist: 'The Larks' }, { title: 'Alone', artist: '' }]);
+check('FLAC: the comments, their names in any case',
+  M.audioTags(bytesOf('fLaC', 0, 0, 0, 34, new Array(34).fill(0), 0x84, (() => { const c = comments(['album=First', 'Title=' + NAME, 'ARTIST=' + BAND, 'ARTIST=Second']); return [0, (c.length >>> 8) & 255, c.length & 255, ...c]; })())),
+  { title: NAME, artist: BAND });
+check('Ogg: Vorbis comments and Opus tags',
+  [M.audioTags(bytesOf('OggS', new Array(60).fill(0), 1, 'vorbis', new Array(23).fill(0), 'OggS', new Array(24).fill(0), 3, 'vorbis', comments(['TITLE=' + NAME, 'ARTIST=' + BAND]))),
+    M.audioTags(bytesOf('OggS', new Array(24).fill(0), 'OpusHead', new Array(11).fill(0), 'OggS', new Array(24).fill(0), 'OpusTags', comments(['artist=The Larks', 'title=Morning Train'])))],
+  [{ title: NAME, artist: BAND }, { title: 'Morning Train', artist: 'The Larks' }]);
+check('M4A: the name and the artist among an MP4’s atoms',
+  [M.audioTags(mp4([item(COPY + 'alb', 'First'), item(COPY + 'nam', NAME), item(COPY + 'ART', BAND)])), M.audioTags(mp4([item(COPY + 'nam', 'Alone')])), M.audioTags(mp4([]))],
+  [{ title: NAME, artist: BAND }, { title: 'Alone', artist: '' }, { title: '', artist: '' }]);
+check('a file with no tags, a WAV, no file at all', [M.audioTags(bytesOf('RIFF', le32(36), 'WAVEfmt ', new Array(40).fill(0))), M.audioTags(new Uint8Array(0)), M.audioTags(bytesOf(0xff, 0xfb, 0x90, 0, new Array(100).fill(0)))],
+  [{ title: '', artist: '' }, { title: '', artist: '' }, { title: '', artist: '' }]);
+// A file is not trusted to be as its lengths say: lengths past the end, and rubbish after each kind's first bytes.
+check('tags whose lengths point past the file, or past their own part of it, give what was read before them, and nothing is thrown',
+  [M.audioTags(bytesOf('ID3', 3, 0, 0, safe32(5000), frame3('TIT2', bytesOf(0, 'Kept')), 'TPE1', be32(90000), 0, 0, 0, 'lost')),
+    M.audioTags(bytesOf('fLaC', 0x84, 0, 0x40, 0, le32(4), 'test', le32(3), le32(8), 'TITLE=Ok', le32(70000), 'ARTIST=lost')),
+    // a comment that says it is longer than the block of comments it is in: what follows the block is no comment
+    M.audioTags(bytesOf('fLaC', 0x84, (() => { const c = bytesOf(le32(4), 'test', le32(2), le32(8), 'TITLE=Ok', le32(40), 'ARTIST=lo'); return [0, (c.length >>> 8) & 255, c.length & 255, ...c]; })(), 'st, and bytes that are no comment at all')),
+    M.audioTags(bytesOf(box('ftyp', 'M4A ', be32(0)), be32(900), 'moov', box('udta', box('meta', be32(0), box('ilst', item(COPY + 'nam', 'lost')))))),
+    M.audioTags(bytesOf(box('ftyp', 'M4A ', be32(0)), box('moov', box('udta', box('meta', be32(0), box('ilst', bytesOf(be32(40), COPY + 'nam', be32(400), 'data', be32(1), be32(0), 'lost')))))))],
+  [{ title: 'Kept', artist: '' }, { title: 'Ok', artist: '' }, { title: 'Ok', artist: '' }, { title: '', artist: '' }, { title: '', artist: '' }]);
+check('six thousand files of rubbish, each begun as a kind of file is: an answer for every one, each a pair of short strings', (() => {
+  let seed = 12345;
+  const rnd = () => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return seed / 4294967296; };
+  const heads = [bytesOf('ID3', 3, 0, 0), bytesOf('ID3', 4, 0, 0), bytesOf('ID3', 2, 0, 0), bytesOf('fLaC'), bytesOf('OggS'), bytesOf(0, 0, 0, 16, 'ftypM4A ', 0, 0, 0, 0, 0, 0, 0, 40, 'moov', 0, 0, 0, 32, 'udta')];
+  const words = ['TIT2', 'TPE1', 'TT2', 'moov', 'udta', 'meta', 'ilst', 'data', COPY + 'nam', COPY + 'ART', 'vorbis', 'OpusTags', 'TITLE=', 'ARTIST='];
+  let bad = 0;
+  for (let k = 0; k < 6000; k++) {
+    const head = heads[k % heads.length];
+    const body = new Uint8Array(20 + Math.floor(rnd() * 300));
+    for (let i = 0; i < body.length; i++) body[i] = rnd() < 0.5 ? Math.floor(rnd() * 4) : Math.floor(rnd() * 256);
+    for (let j = 0; j < 4; j++) { const w = Buffer.from(words[Math.floor(rnd() * words.length)], 'latin1'); const at = Math.floor(rnd() * (body.length - w.length)); body.set(w, at); }
+    let r = null;
+    try { r = M.audioTags(bytesOf(head, body)); } catch (e) { r = null; }
+    if (!r || typeof r.title !== 'string' || typeof r.artist !== 'string' || r.title.length > 200 || r.artist.length > 200) bad++;
+  }
+  return bad;
+})(), 0);
+
+const someBytes = bytesOf('RIFF', le32(36), 'WAVEfmt ', new Array(400).fill(7));
+check('a file’s id: file- and sixteen digits, the same for the same bytes', [M.FILE_ID.test(M.fileId(someBytes)), M.fileId(someBytes) === M.fileId(Uint8Array.from(someBytes)), M.FILE_ID.test(M.fileId(new Uint8Array(0)))], [true, true, true]);
+check('another for one byte changed, anywhere, and for one byte more', (() => {
+  const ids = new Set([M.fileId(someBytes), M.fileId(bytesOf(someBytes, 0)), M.fileId(new Uint8Array(0)), M.fileId(new Uint8Array(1))]);
+  for (let i = 0; i < someBytes.length; i++) { const b = Uint8Array.from(someBytes); b[i] ^= 1; ids.add(M.fileId(b)); }
+  return ids.size;
+})(), someBytes.length + 4);
+check('what is a music file’s song and what a video’s', [M.isFile({ v: 'file-0123456789abcdef' }), M.isFile({ v: V }), M.isFile({ v: 'file-0123456789abcdeg' }), M.isFile({ v: 'file-0123456789ABCDEF' }), M.isFile(null), M.videoId('file-0123456789abcdef')],
+  [true, false, false, false, false, null]);
+check('a file’s name as a title: no ending, no number of a track',
+  ['01 Morning Train.mp3', '1-03 Morning Train.flac', '12. Morning Train.m4a', '7 - Morning Train.ogg', '03_Morning_Train.wav', '/music/First/02 - Morning Train.mp3', 'C:\\music\\04) Morning Train.mp3', 'Morning Train', 'The Larks - Morning Train.mp3'].map(M.fileTitle),
+  ['Morning Train', 'Morning Train', 'Morning Train', 'Morning Train', 'Morning Train', 'Morning Train', 'Morning Train', 'Morning Train', 'The Larks - Morning Train']);
+check('a number that is the song’s own stays', ['99 Luftballons.mp3', '1999.mp3', '7 Rings.m4a', '24K Magic.mp3', '50 Ways to Leave.flac', '.mp3', ''].map(M.fileTitle), ['99 Luftballons', '1999', '7 Rings', '24K Magic', '50 Ways to Leave', '', '']);
+
+const FID = 'file-0123456789abcdef';
+check('a music file’s song: its file, nobody has told the singer from the music, the singer at full',
+  (() => { const s = M.song({ v: FID, title: 'Morning Train', file: { name: 'Morning Train.mp3', size: 1234.4 } }); return [s.v, s.file, s.voice, s.pair, s.singer, s.alt, s.useAlt]; })(),
+  [FID, { name: 'Morning Train.mp3', size: 1234 }, '', null, 100, null, false]);
+check('what is kept of the singer: told by the page, or a second file with its lag; nothing else',
+  [{ voice: 'split', singer: 0 }, { voice: 'file', pair: { name: 'Morning Train (instrumental).mp3', lag: 441.4 }, singer: 35.4 }, { voice: 'file', singer: 20 }, { voice: 'split', pair: { name: 'x', lag: 1 }, singer: 250 },
+    { voice: 'other', singer: -4 }, { voice: 'file', pair: { name: 'x', lag: 9e9 }, singer: 'loud' }].map((more) => { const s = M.song(Object.assign({ v: FID }, more)); return [s.voice, s.pair, s.singer]; }),
+  [['split', null, 0], ['file', { name: 'Morning Train (instrumental).mp3', lag: 441 }, 35], ['', null, 20], ['split', null, 100], ['', null, 0], ['file', { name: 'x', lag: 441000 }, 100]]);
+check('a music file’s song has no second video, and a video’s song none of a file’s things',
+  [M.song({ v: FID, alt: { v: V, title: 'x' }, useAlt: true }).alt, M.song({ v: FID, alt: { v: V }, useAlt: true }).useAlt, ['file', 'voice', 'pair', 'singer'].filter((k) => k in M.song({ v: V, file: { name: 'a.mp3', size: 1 }, voice: 'split', singer: 0 }))],
+  [null, false, []]);
+check('filed, a music file’s song is its words and the file’s name: no sound, and nothing of the singer told from it', (() => {
+  const sg = M.song({ v: FID, title: 'Morning Train', by: 'The Larks', dur: 40, shift: 1.5, file: { name: 'Morning Train.mp3', size: 99 }, voice: 'split', singer: 0, lines: [{ t: 1, text: 'a' }, { t: 2, text: 'b' }], src: { from: 'own' } });
+  const text = M.toFile(sg);
+  const o = JSON.parse(text).song;
+  const back = M.fromFile(text);
+  return [Object.keys(o).sort(), back.kind, back.song.v, back.song.file, back.song.voice, back.song.singer, back.song.shift, back.song.lines];
+})(), [['artist', 'by', 'dur', 'file', 'lines', 'name', 'shift', 'src', 'title', 'v'], 'song', FID, { name: 'Morning Train.mp3', size: 99 }, '', 100, 1.5, [{ t: 1, text: 'a' }, { t: 2, text: 'b' }]]);
 
 console.log(`\n${checks - failures.length} of ${checks} checks passed`);
 if (failures.length) {

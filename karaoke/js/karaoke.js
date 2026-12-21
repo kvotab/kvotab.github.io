@@ -1,11 +1,19 @@
 /* ==========================================================================
    KARAOKE - the page (karaoke.js)
 
-   A song is a video on YouTube, played in YouTube's own player, and its
-   words, shown under the player in time with it. The words come from the
-   lyrics database LRCLIB, found by the video's title; the page keeps each
-   song in this browser (localStorage 'karaoke.v2'), with whatever its
-   singer has changed. What needs no browser is in karaoke-model.js.
+   A song is a video on YouTube, played in YouTube's own player, or a music
+   file of the visitor's own, played by the page itself; and its words, shown
+   under it in time with it. The words come from the lyrics database LRCLIB,
+   found by the video's title or by what the file says of itself; the page
+   keeps each song in this browser (localStorage 'karaoke.v2'), with
+   whatever its singer has changed. What needs no browser is in
+   karaoke-model.js.
+
+   A music file's sound is in the page's hands, as a video's is not. The
+   page can so tell the singer's voice from the music (a trained model, run
+   in a worker: karaoke-split-worker.js) and play the two as loud as each is
+   set. The file's bytes and the voice told from them are kept in the
+   browser's database (IndexedDB 'karaoke'), and sent nowhere.
 
    Three things YouTube asks of a page with its player decide much here:
    nothing of the page's may lie over any part of the player (so the words
@@ -17,7 +25,8 @@
      KA.init()       start the page
      KA.inspect()    what the page is doing, for the tests
      KA.test         the tests' handles: YT (a stand-in for YouTube's
-                     player), fetch (a stand-in for the network), onSave
+                     player), fetch (a stand-in for the network), onSave,
+                     split (a stand-in for the worker), hear (what sounds)
    ========================================================================== */
 
 const KA = (() => {
@@ -38,7 +47,26 @@ const KA = (() => {
   const BLOCK_MS = 2500;      // a video neither started nor refused aloud by then: the browser wants a press first
   const NET_MS = 12000;
 
-  const test = { YT: null, fetch: null, onSave: null, blockMs: 0, lengthMs: 0, missed: [] };
+  // A music file of one's own
+  const RATE = 44100;                 // the samples a second that a file's sound is kept at here
+  const MAX_SECS = 20 * 60;           // a file longer than this is no song for this page
+  const MAX_BYTES = 400e6;
+  const DB = 'karaoke';
+  const KEEP_BYTES = 600e6;           // the sound kept in the browser, in all: beyond it the songs sung longest ago lose theirs
+  // What tells the singer from the music: the worker, and the files it fetches, each with the bytes it must
+  // have (a file that has others is not used). ONNX Runtime Web from its npm package, as jsDelivr serves it;
+  // Spleeter's two networks as the sherpa-onnx project exported them, at one commit of their repository.
+  const SPLIT_WORKER = './karaoke/js/karaoke-split-worker.js?v=20261221c';
+  const ORT_AT = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
+  const MODEL_AT = 'https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems/resolve/7001ba316a615cacddb3f9ef3ec416661a277e26/';
+  const SPLIT_FILES = {
+    ort: { url: ORT_AT + 'ort.wasm.bundle.min.mjs', sha256: '51bd7168175767324ab0acfcfc4ca94a096a3826e3ebac9ccc4f195eb865f8dd', size: 77024 },
+    wasm: { url: ORT_AT + 'ort-wasm-simd-threaded.wasm', sha256: '4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d', size: 14848852 },
+    vocals: { url: MODEL_AT + 'vocals.onnx', sha256: 'bdc16ab6bf6117ddd4842c19e80e40e2be188fc555295064d424616b0224ac97', size: 39318336 },
+    accompaniment: { url: MODEL_AT + 'accompaniment.onnx', sha256: '671ace17acd3720674a2bc14de32ac6292453dec20d9eb0ba4255d4ad8e3d8c0', size: 39318343 },
+  };
+
+  const test = { YT: null, fetch: null, onSave: null, blockMs: 0, lengthMs: 0, split: null, splitFiles: null, keepBytes: 0, maxSecs: 0, maxBytes: 0, missed: [] };
 
   const WORDS = {
     en: {
@@ -55,6 +83,41 @@ const KA = (() => {
       ytSearch: 'Search YouTube for “{q}”',
       ytSearchHint: 'It opens in a new tab: copy the link of the video you want and paste it here.',
       mine: 'Your songs', openFile: 'Open a song file…',
+      openMusic: 'Open a music file…',
+      openMusicHint: 'A file of your own (MP3, M4A, FLAC, WAV…) plays here, and its singer can be turned down. It stays in this browser.',
+      creditFiles: 'A music file you open is sent nowhere.',
+      reading: 'Reading the file…', aFile: 'music file', reopen: 'Open the file…',
+      fileNoMusic: 'That file is no music that this browser can play.',
+      fileTooLong: 'That file is longer than {m} minutes: too long for a song here.',
+      fileTooBig: 'That file is too big for this page.',
+      failedFile: 'This file cannot be played by this browser.',
+      failedKept: 'The music of this song is not kept in this browser any more. Open its file again: {name}',
+      failedKeptNoName: 'The music of this song is not in this browser. Open its file.',
+      failedSound: 'This browser lets the page play no sound.',
+      wordsNoneFile: 'No words were found for this song.',
+      fitShorterFile: 'They are timed to a recording {d} shorter than this file: if they come at the wrong moment, press “First line now” as the first line is sung.',
+      fitLongerFile: 'They are timed to a recording {d} longer than this file: if they come at the wrong moment, press “First line now” as the first line is sung.',
+      fitTagFile: 'the file’s length',
+      singer: 'The singer’s voice', singerBtn: 'Turn the singer down…', singerMore: 'The singer’s voice: more', singerVal: 'Singer {p} %',
+      singerFetch: 'Fetching… {p} %', singerBusy: 'Taking the voice out… {p} %',
+      singerTitle: 'The singer’s voice',
+      singerLead: 'The page can tell the singer’s voice from the music in this file, so that you can turn the singer down, or off. It is worked out here, on this device: the song is sent nowhere.',
+      singerLead2: 'The first time, the page fetches what it needs for that, 94 MB, and keeps it in this browser. A song then takes from some twenty seconds on a fast computer to a few minutes on a phone, and you can sing meanwhile. What comes of it is good, not perfect: a trace of the voice may stay.',
+      singerGo: 'Take the voice out',
+      singerOr: 'Or, where you have the same recording without its singer as a file of its own (the two versions a karaoke shop sells, an instrumental from the same record), open that: the slider then moves between the two.',
+      singerPair: 'Open the version without the singer…',
+      singerFetching: 'Fetching what the page needs: {a} of {b} MB', singerWorking: 'Telling the voice from the music: {p} %', singerLeft: 'About {t} left.', singerStop: 'Stop',
+      singerDone: 'The singer’s voice has been told from the music: the slider beside the volume turns it down, or up.',
+      singerPairDone: 'The slider beside the volume moves between this file and “{name}”, the version without the singer.',
+      singerReady: 'The singer can be turned down now.',
+      singerCredit: 'The voice is told from the music by Spleeter, a model from Deezer Research, run here by ONNX Runtime. Both are fetched from huggingface.co and cdn.jsdelivr.net when you ask for it.',
+      splitFetch: 'What the page needs for this could not be fetched. Check the connection, and whether something blocks cdn.jsdelivr.net or huggingface.co.',
+      splitChanged: 'A file fetched for this was not the one this page was written for, and was not used.',
+      splitEngine: 'This browser could not run it.', splitMemory: 'This device had not the memory for it.',
+      splitBusy: 'The page is at work on “{name}”. One song at a time.',
+      pairSame: 'That is the same file.',
+      pairShorter: 'That file is {d} shorter than the song, so it is another recording. Open it as a song of its own.',
+      pairLonger: 'That file is {d} longer than the song, so it is another recording. Open it as a song of its own.',
       fileNone: 'That file is no song of this page’s, and holds no words.',
       fileAsk: 'Replace “{name}” in your list?', fileAskText: 'The song is in your list already, with other words. The file’s take their place.', fileYes: 'Replace it',
       fileWordsOnly: 'That file holds words but no video. Pick the song first, then open the file under “Change the words”.',
@@ -91,7 +154,7 @@ const KA = (() => {
       tapNote: 'The song plays. Press Space, or the button, the moment each line begins. Esc ends.',
       tapNow: 'Now', tapEnd: 'Every line has its time.',
       newWords: 'New words…', findOther: 'Find the words…', original: 'The original words',
-      save: 'Save…', saveSong: 'The song', saveSongHint: 'Video, words and times, to open here again (.json)', saveLrc: 'The words', saveLrcHint: 'The words and their times, as other players read them (.lrc)',
+      save: 'Save…', saveSong: 'The song', saveSongHint: 'Video, words and times, to open here again (.json)', saveSongHintFile: 'Words and times, to open here again with the music file (.json)', saveLrc: 'The words', saveLrcHint: 'The words and their times, as other players read them (.lrc)',
       openWords: 'Open a file…', addLine: 'Add a line',
       rowGo: 'Play from line {n}', rowTime: 'When line {n} begins', rowText: 'The words of line {n}', rowNow: 'Line {n} begins now', rowAdd: 'Add a line after line {n}', rowDel: 'Remove line {n}',
       noTime: 'no time', badTime: 'A time is written like 1:23.45.',
@@ -112,7 +175,8 @@ const KA = (() => {
       altRemove: 'Go without it', altBad: 'That is no link to a video on YouTube.', altSame: 'That is the video with the singer.',
       helpBody: [
         ['Pick a song', ['Paste a link to a video on YouTube or YouTube Music, or type a song’s name and choose among the music videos found. The search knows the songs that Wikidata has a video for; any other video opens by its link.',
-          'A song you have sung is kept in “Your songs”, in this browser, with the words as you left them.']],
+          'Or open a music file of your own, an MP3, M4A, FLAC or WAV or whatever else your browser plays, by “Open a music file…” or by dropping it on the page. The page plays it itself, and sends it nowhere.',
+          'A song you have sung is kept in “Your songs”, in this browser, with the words as you left them. A music file is kept with its song, so that the song opens again; when the files kept come to more than 600 MB, the songs sung longest ago ask for theirs anew.']],
         ['The words', ['The page looks the words up in LRCLIB, a free database of song lyrics timed line by line, by the video’s title. They are shown under the video: the line to sing in the middle, filling with colour as it is sung, the next ones under it. Three dots count you in after a silence.',
           'When the words come early or late, move them with − and +; held down, they go on. A video often begins with something the recording did not have, and then every line is out by as much: press “First line now” at the moment the first line is sung, and all the words move to fit.',
           'The database often has a song in several recordings. The page takes the one that is as long as the video; “Other words…” lists them all, with how long each is and when its first line comes. When the words are of another song, or none are found, choose “Other words…” or “Search for the words”.',
@@ -121,7 +185,9 @@ const KA = (() => {
           'To set the times yourself, choose “Time the lines”: the song plays, and you press Space as each line begins. A line’s time can also be typed, as 1:23.45.',
           '“Save…” writes the song to a file, which opens here again on any computer.']],
         ['Without the singer', ['A page cannot turn the voice down in YouTube’s player: it is handed all of the sound or none, and YouTube’s terms let nobody take a video’s sound apart. Many songs do have a video without the voice, an instrumental or a karaoke version: give the page its link once, and the switch “With the singer / Without” moves between the two.',
-          'The slider turns the music down or up.']],
+          'A music file of your own is another matter, since the page plays it itself. “Turn the singer down…” tells the singer’s voice from the music with a trained model (Spleeter, from Deezer Research), on your own device. The page fetches the model the first time, 94 MB, and a song takes from some twenty seconds to a few minutes. After that a slider sets how much of the singer is heard. It is good, not perfect: a trace of the voice may stay.',
+          'If you have the same recording without its singer as a second file, open that there instead: the slider then moves between the two files.',
+          'The slider with the loudspeaker turns the music down or up.']],
         ['The video', ['The video plays in YouTube’s own player, with its own controls and, sometimes, its advertisements. This page has turned off the player’s own full-screen button, since the words would not be seen with it: use the page’s, top right. YouTube’s Terms of Service (youtube.com/t/terms) and Google’s Privacy Policy (policies.google.com/privacy) apply to the player.',
           'Some videos cannot be played outside YouTube: their owners have said so. Another upload of the same song usually can.']],
         ['Keys', ['Space plays and pauses. The arrows left and right move five seconds.']],
@@ -141,6 +207,41 @@ const KA = (() => {
       ytSearch: 'Sök på YouTube efter ”{q}”',
       ytSearchHint: 'Det öppnas i en ny flik: kopiera länken till videon du vill ha och klistra in den här.',
       mine: 'Dina låtar', openFile: 'Öppna en låtfil…',
+      openMusic: 'Öppna en musikfil…',
+      openMusicHint: 'En egen fil (MP3, M4A, FLAC, WAV…) spelas här, och sångaren kan sänkas. Den stannar i den här webbläsaren.',
+      creditFiles: 'En musikfil du öppnar skickas ingenstans.',
+      reading: 'Läser filen…', aFile: 'musikfil', reopen: 'Öppna filen…',
+      fileNoMusic: 'Den filen är ingen musik som den här webbläsaren kan spela.',
+      fileTooLong: 'Den filen är längre än {m} minuter: för lång för en låt här.',
+      fileTooBig: 'Den filen är för stor för den här sidan.',
+      failedFile: 'Den här filen kan inte spelas av den här webbläsaren.',
+      failedKept: 'Musiken till den här låten finns inte kvar i den här webbläsaren. Öppna filen igen: {name}',
+      failedKeptNoName: 'Musiken till den här låten finns inte i den här webbläsaren. Öppna dess fil.',
+      failedSound: 'Den här webbläsaren låter inte sidan spela något ljud.',
+      wordsNoneFile: 'Ingen text hittades för den här låten.',
+      fitShorterFile: 'Den är tidsatt efter en inspelning som är {d} kortare än den här filen: kommer den vid fel tillfälle, tryck på ”Första raden nu” när första raden sjungs.',
+      fitLongerFile: 'Den är tidsatt efter en inspelning som är {d} längre än den här filen: kommer den vid fel tillfälle, tryck på ”Första raden nu” när första raden sjungs.',
+      fitTagFile: 'filens längd',
+      singer: 'Sångarens röst', singerBtn: 'Sänk sångaren…', singerMore: 'Sångarens röst: mer', singerVal: 'Sångare {p} %',
+      singerFetch: 'Hämtar… {p} %', singerBusy: 'Tar bort rösten… {p} %',
+      singerTitle: 'Sångarens röst',
+      singerLead: 'Sidan kan skilja sångarens röst från musiken i den här filen, så att du kan sänka sångaren eller stänga av den helt. Det räknas ut här, på den här enheten: låten skickas ingenstans.',
+      singerLead2: 'Första gången hämtar sidan det den behöver för det, 94 MB, och sparar det i den här webbläsaren. En låt tar sedan från ett tjugotal sekunder på en snabb dator till några minuter på en telefon, och du kan sjunga under tiden. Resultatet är bra men inte perfekt: ett spår av rösten kan finnas kvar.',
+      singerGo: 'Ta bort rösten',
+      singerOr: 'Eller, om du har samma inspelning utan sångare som en egen fil (de två versioner som en karaokebutik säljer, en instrumental version från samma skiva), öppna den: reglaget rör sig då mellan de två.',
+      singerPair: 'Öppna versionen utan sångare…',
+      singerFetching: 'Hämtar det sidan behöver: {a} av {b} MB', singerWorking: 'Skiljer rösten från musiken: {p} %', singerLeft: 'Ungefär {t} kvar.', singerStop: 'Avbryt',
+      singerDone: 'Sångarens röst är skild från musiken: reglaget bredvid volymen sänker den, eller höjer den.',
+      singerPairDone: 'Reglaget bredvid volymen rör sig mellan den här filen och ”{name}”, versionen utan sångare.',
+      singerReady: 'Nu kan sångaren sänkas.',
+      singerCredit: 'Rösten skiljs från musiken av Spleeter, en modell från Deezer Research, som körs här av ONNX Runtime. Båda hämtas från huggingface.co och cdn.jsdelivr.net när du ber om det.',
+      splitFetch: 'Det sidan behöver för det här kunde inte hämtas. Kontrollera anslutningen, och om något blockerar cdn.jsdelivr.net eller huggingface.co.',
+      splitChanged: 'En fil som hämtades för det här var inte den som sidan är skriven för, och användes inte.',
+      splitEngine: 'Den här webbläsaren kunde inte köra det.', splitMemory: 'Den här enheten hade inte minne nog för det.',
+      splitBusy: 'Sidan arbetar med ”{name}”. En låt i taget.',
+      pairSame: 'Det är samma fil.',
+      pairShorter: 'Den filen är {d} kortare än låten, så den är en annan inspelning. Öppna den som en egen låt.',
+      pairLonger: 'Den filen är {d} längre än låten, så den är en annan inspelning. Öppna den som en egen låt.',
       fileNone: 'Den filen är ingen låt från den här sidan, och innehåller ingen text.',
       fileAsk: 'Ersätta ”{name}” i din lista?', fileAskText: 'Låten finns redan i din lista, med en annan text. Filens text tar dess plats.', fileYes: 'Ersätt den',
       fileWordsOnly: 'Den filen innehåller text men ingen video. Välj låten först och öppna sedan filen under ”Ändra texten”.',
@@ -177,7 +278,7 @@ const KA = (() => {
       tapNote: 'Låten spelas. Tryck på mellanslag, eller på knappen, i samma stund som varje rad börjar. Esc avslutar.',
       tapNow: 'Nu', tapEnd: 'Varje rad har sin tid.',
       newWords: 'Ny text…', findOther: 'Hitta texten…', original: 'Originaltexten',
-      save: 'Spara…', saveSong: 'Låten', saveSongHint: 'Video, text och tider, att öppna här igen (.json)', saveLrc: 'Texten', saveLrcHint: 'Texten och dess tider, så som andra spelare läser dem (.lrc)',
+      save: 'Spara…', saveSong: 'Låten', saveSongHint: 'Video, text och tider, att öppna här igen (.json)', saveSongHintFile: 'Text och tider, att öppna här igen med musikfilen (.json)', saveLrc: 'Texten', saveLrcHint: 'Texten och dess tider, så som andra spelare läser dem (.lrc)',
       openWords: 'Öppna en fil…', addLine: 'Lägg till en rad',
       rowGo: 'Spela från rad {n}', rowTime: 'När rad {n} börjar', rowText: 'Texten på rad {n}', rowNow: 'Rad {n} börjar nu', rowAdd: 'Lägg till en rad efter rad {n}', rowDel: 'Ta bort rad {n}',
       noTime: 'ingen tid', badTime: 'En tid skrivs som 1:23,45.',
@@ -198,7 +299,8 @@ const KA = (() => {
       altRemove: 'Klara dig utan den', altBad: 'Det är ingen länk till en video på YouTube.', altSame: 'Det är videon med sångaren.',
       helpBody: [
         ['Välj en låt', ['Klistra in en länk till en video på YouTube eller YouTube Music, eller skriv en låts namn och välj bland musikvideorna som hittas. Sökningen känner till de låtar som Wikidata har en video för; alla andra videor öppnas med sin länk.',
-          'En låt du har sjungit sparas under ”Dina låtar”, i den här webbläsaren, med texten så som du lämnade den.']],
+          'Eller öppna en egen musikfil, en MP3, M4A, FLAC eller WAV eller vad din webbläsare annars spelar, med ”Öppna en musikfil…” eller genom att släppa den på sidan. Sidan spelar den själv och skickar den ingenstans.',
+          'En låt du har sjungit sparas under ”Dina låtar”, i den här webbläsaren, med texten så som du lämnade den. En musikfil sparas med sin låt, så att låten går att öppna igen; när de sparade filerna blir mer än 600 MB ber de låtar som sjöngs för längst sedan om sin fil på nytt.']],
         ['Texten', ['Sidan slår upp texten i LRCLIB, en fri databas med låttexter tidsatta rad för rad, med hjälp av videons titel. Texten visas under videon: raden att sjunga i mitten, som fylls med färg medan den sjungs, och de nästa under den. Tre prickar räknar in dig efter en tystnad.',
           'När texten kommer för tidigt eller för sent flyttar du den med − och +; håll knappen nere så fortsätter den. En video börjar ofta med något som inspelningen inte hade, och då ligger varje rad lika mycket fel: tryck på ”Första raden nu” i samma ögonblick som första raden sjungs, så flyttas hela texten så att den stämmer.',
           'Databasen har ofta en låt i flera inspelningar. Sidan tar den som är lika lång som videon; ”En annan text…” visar alla, med hur lång var och en är och när dess första rad kommer. När texten hör till en annan låt, eller ingen hittas, väljer du ”En annan text…” eller ”Sök efter texten”.',
@@ -207,7 +309,9 @@ const KA = (() => {
           'För att sätta tiderna själv väljer du ”Tidsätt raderna”: låten spelas, och du trycker på mellanslag när varje rad börjar. En rads tid kan också skrivas in, som 1:23,45.',
           '”Spara…” skriver låten till en fil, som öppnas här igen på vilken dator som helst.']],
         ['Utan sångaren', ['En sida kan inte sänka rösten i YouTubes spelare: den får allt ljud eller inget, och YouTubes villkor låter ingen plocka isär en videos ljud. Många låtar har däremot en video utan rösten, en instrumental version eller en karaokeversion: ge sidan dess länk en gång, så växlar omkopplaren ”Med sångaren / Utan” mellan de två.',
-          'Reglaget sänker eller höjer musiken.']],
+          'En egen musikfil är en annan sak, eftersom sidan spelar den själv. ”Sänk sångaren…” skiljer sångarens röst från musiken med en tränad modell (Spleeter, från Deezer Research), på din egen enhet. Sidan hämtar modellen första gången, 94 MB, och en låt tar från ett tjugotal sekunder till några minuter. Därefter bestämmer ett reglage hur mycket av sångaren som hörs. Det blir bra men inte perfekt: ett spår av rösten kan finnas kvar.',
+          'Har du samma inspelning utan sångare som en andra fil öppnar du den där i stället: reglaget rör sig då mellan de två filerna.',
+          'Reglaget med högtalaren sänker eller höjer musiken.']],
         ['Videon', ['Videon spelas i YouTubes egen spelare, med dess egna reglage och, ibland, dess reklam. Den här sidan har stängt av spelarens egen helskärmsknapp, eftersom texten inte skulle synas med den: använd sidans, uppe till höger. YouTubes användarvillkor (youtube.com/t/terms) och Googles integritetspolicy (policies.google.com/privacy) gäller för spelaren.',
           'Vissa videor kan inte spelas utanför YouTube: deras ägare har bestämt det. En annan uppladdning av samma låt går oftast bra.']],
         ['Tangenter', ['Mellanslag spelar och pausar. Pilarna vänster och höger flyttar fem sekunder.']],
@@ -294,6 +398,11 @@ const KA = (() => {
   }
 
   const songOf = (v) => store.songs.find((s) => s.v === v) || null;
+  const announce = (s) => { const box = byId('ka-say'); box.textContent = ''; box.textContent = s; };      // to those who listen to the page
+  // What plays the song on the stage: YouTube's player, or the page's own for a music file.
+  const player = () => (M.isFile(st.song) ? deck : tube);
+  // A text that speaks of "this video" has one for a music file beside it.
+  const tk = (key, vars) => t(M.isFile(st.song) && WORDS.en[key + 'File'] !== undefined ? key + 'File' : key, vars);
   const nameOf = (sg) => sg.name || sg.title || sg.v;
   const byOf = (sg) => sg.artist || M.channelName(sg.by) || '';
   const edited = (sg) => !!sg.orig && JSON.stringify(sg.orig) !== JSON.stringify(sg.lines);
@@ -491,13 +600,598 @@ const KA = (() => {
     },
   };
 
+  // ── A music file: what is kept of it ─────────────────────────────────────
+  // A song's sound is far more than localStorage holds: the file's bytes, the
+  // singer's voice told from them and a second file are kept in the
+  // browser's database (IndexedDB), under the song's id. 'meta' says how
+  // many bytes each song has there and when it was last sung, so that the
+  // oldest can go when there is more than KEEP_BYTES. A browser that keeps
+  // nothing (a private window) plays the song all the same, this once.
+  const vault = {
+    opening: null,
+    kept: new Map(),      // song id -> {id, at, file, voice, pair}: the bytes kept of each
+    open() {
+      if (vault.opening) return vault.opening;
+      vault.opening = new Promise((done) => {
+        let req;
+        try { req = indexedDB.open(DB, 1); } catch (e) { done(null); return; }
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains('audio')) db.createObjectStore('audio');
+          if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'id' });
+        };
+        req.onsuccess = () => done(req.result);
+        req.onerror = () => done(null);
+        req.onblocked = () => done(null);
+      });
+      return vault.opening;
+    },
+    // One transaction: work(t, set) asks, and what set() was handed is the answer once all of it is done (null where it is not).
+    async tx(stores, mode, work) {
+      const db = await vault.open();
+      if (!db) return null;
+      return new Promise((done) => {
+        let out = null, t;
+        try { t = db.transaction(stores, mode); } catch (e) { done(null); return; }
+        t.oncomplete = () => done(out);
+        t.onabort = () => done(null);
+        t.onerror = () => done(null);
+        try { work(t, (v) => { out = v; }); } catch (e) { try { t.abort(); } catch (x) { /* done with already */ } }
+      });
+    },
+    async load() {
+      const all = await vault.tx('meta', 'readonly', (t, set) => { const r = t.objectStore('meta').getAll(); r.onsuccess = () => set(r.result); });
+      vault.kept = new Map((all || []).filter((m) => m && M.FILE_ID.test(String(m.id))).map((m) => [m.id, m]));
+    },
+    has(id) { const m = vault.kept.get(id); return !!(m && m.file > 0); },
+    read(id, part) {
+      return vault.tx('audio', 'readonly', (t, set) => { const r = t.objectStore('audio').get(id + '/' + part); r.onsuccess = () => set(r.result || null); });
+    },
+    // part: 'file' {bytes, name}, 'voice' {l, r} (16 bits a sample, 44.1 kHz) or 'pair' {bytes, name}
+    async keep(id, part, value, bytes) {
+      const m = Object.assign({ id, at: 0, file: 0, voice: 0, pair: 0 }, vault.kept.get(id));
+      m[part] = bytes;
+      m.at = Date.now();
+      const ok = await vault.tx(['audio', 'meta'], 'readwrite', (t, set) => {
+        t.objectStore('audio').put(value, id + '/' + part);
+        t.objectStore('meta').put(m);
+        set(true);
+      });
+      if (!ok) return false;
+      vault.kept.set(id, m);
+      await vault.trim(id);
+      return true;
+    },
+    async drop(id, part) {
+      const m = vault.kept.get(id);
+      const parts = part ? [part] : ['file', 'voice', 'pair'];
+      const left = m && part ? Object.assign({}, m, { [part]: 0 }) : null;
+      await vault.tx(['audio', 'meta'], 'readwrite', (t) => {
+        for (const p of parts) t.objectStore('audio').delete(id + '/' + p);
+        if (left) t.objectStore('meta').put(left); else t.objectStore('meta').delete(id);
+      });
+      if (left) vault.kept.set(id, left); else vault.kept.delete(id);
+    },
+    touch(id) {
+      const m = vault.kept.get(id);
+      if (!m) return;
+      m.at = Date.now();
+      vault.tx('meta', 'readwrite', (t) => { t.objectStore('meta').put(m); });
+    },
+    // No more than KEEP_BYTES in all: the songs sung longest ago lose their sound first, never the one named.
+    async trim(keepId) {
+      const size = (m) => (m.file || 0) + (m.voice || 0) + (m.pair || 0);
+      let total = 0;
+      for (const m of vault.kept.values()) total += size(m);
+      const old = [...vault.kept.values()].filter((m) => m.id !== keepId).sort((a, b) => a.at - b.at);
+      while (total > (test.keepBytes || KEEP_BYTES) && old.length) {
+        const m = old.shift();
+        total -= size(m);
+        await vault.drop(m.id);
+      }
+    },
+    // The sound of songs that are in the list no more.
+    async sweep() {
+      for (const id of [...vault.kept.keys()]) if (!songOf(id)) await vault.drop(id);
+    },
+  };
+
+  // A music file's bytes as sound: two channels at 44.1 kHz, whatever the file has.
+  function decode(bytes) {
+    const OC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    if (!OC) return Promise.reject(new Error('no Web Audio'));
+    const ctx = new OC(2, 1, RATE);
+    return new Promise((done, fail) => {
+      const p = ctx.decodeAudioData(bytes.slice(0), done, fail);      // a copy: the decoder keeps what it is handed
+      if (p && p.then) p.then(done, fail);
+    }).then((a) => {
+      if (!a || !(a.length > 0)) throw new Error('no sound');
+      if (a.numberOfChannels === 2 && a.sampleRate === RATE) return a;
+      const out = ctx.createBuffer(2, a.length, a.sampleRate);
+      out.copyToChannel(a.getChannelData(0), 0);
+      out.copyToChannel(a.getChannelData(a.numberOfChannels > 1 ? 1 : 0), 1);
+      return out;
+    });
+  }
+
+  // By how many samples a second file begins later than the first, where the two are the same recording: the
+  // shift at which their sound agrees best, sought over three quarters of a second either way, first roughly
+  // (one sample in 32), then to the sample. 0 where they agree nowhere.
+  function lagOf(a, b) {
+    const mono = (buf, from, n, step) => {
+      const l = buf.getChannelData(0), r = buf.getChannelData(1);
+      const out = new Float32Array(Math.max(0, Math.floor(n / step)));
+      for (let i = 0; i < out.length; i++) {
+        let s = 0;
+        const at = from + i * step;
+        for (let k = 0; k < step; k++) { const j = at + k; if (j >= 0 && j < l.length) s += l[j] + r[j]; }
+        out[i] = s / (2 * step);
+      }
+      return out;
+    };
+    const best = (x, y, lo, hi) => {      // the d in lo..hi for which y[i + d] is most like x[i]
+      let top = -Infinity, at = 0;
+      for (let d = lo; d <= hi; d++) {
+        let xy = 0, yy = 0;
+        for (let i = Math.max(0, -d); i < x.length && i + d < y.length; i++) { xy += x[i] * y[i + d]; yy += y[i + d] * y[i + d]; }
+        const c = yy > 0 ? xy / Math.sqrt(yy) : -Infinity;
+        if (c > top) { top = c; at = d; }
+      }
+      let xx = 0;
+      for (let i = 0; i < x.length; i++) xx += x[i] * x[i];
+      return { at, like: xx > 0 && Number.isFinite(top) ? top / Math.sqrt(xx) : 0 };
+    };
+    const n = Math.min(a.length, b.length);
+    const span = Math.min(n, 30 * RATE);
+    const from = Math.floor((n - span) / 2);
+    const STEP = 32, reach = Math.round(0.75 * RATE / STEP);
+    const rough = best(mono(a, from, span, STEP), mono(b, from - reach * STEP, span + 2 * reach * STEP, STEP), 0, 2 * reach);
+    if (rough.like < 0.3) return 0;
+    const near = (rough.at - reach) * STEP;
+    const fine = Math.min(n, 5 * RATE), mid = Math.floor((n - fine) / 2), pad = 2 * STEP;
+    const exact = best(mono(a, mid, fine, 1), mono(b, mid + near - pad, fine + 2 * pad, 1), 0, 2 * pad);
+    return exact.like < 0.3 ? 0 : near + exact.at - pad;
+  }
+
+  // ── A music file's own player ────────────────────────────────────────────
+  // A song from a file is played by the page itself (Web Audio), which so has
+  // the sound in hand: one or two tracks in step, each as loud as it is set.
+  // With the singer told from the music the tracks are the music without
+  // the voice (the file less the voice, worked out here once) and the voice;
+  // with a second file, the file and the song without its singer; else the
+  // file alone. Tracks are begun at the same moment from the same place, so
+  // they stay in step to the sample.
+  const deck = {
+    ctx: null, bus: null, out: null, meter: null,
+    id: null,             // the song whose sound is in hand
+    mix: null,            // the file's sound
+    voice: null, rest: null,     // the singer alone, and the file without the singer
+    second: null,         // a second file: the song without its singer
+    nodes: [],            // what sounds now: [{src, gain}]
+    on: false, t0: 0, from: 0, run: 0, asked: 0, blockTimer: 0,
+
+    // The sound's way out. Made, and started, at a press: a browser lets a page make no sound before one.
+    wake() {
+      if (!deck.ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return false;
+        try { deck.ctx = new AC({ latencyHint: 'playback' }); } catch (e) { try { deck.ctx = new AC(); } catch (x) { return false; } }
+        deck.bus = deck.ctx.createGain();
+        deck.meter = deck.ctx.createAnalyser();
+        deck.meter.fftSize = 2048;
+        deck.meter.smoothingTimeConstant = 0.78;
+        deck.out = deck.ctx.createGain();
+        deck.bus.connect(deck.meter);
+        deck.meter.connect(deck.out);
+        deck.out.connect(deck.ctx.destination);
+        deck.volume(store.vol);
+        // a phone's switch for silence is for its ringing, not for a song somebody has asked for (Safari on a phone: a page's
+        // sound made this way is else silent with it)
+        try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { /* as it was */ }
+      }
+      if (deck.ctx.state !== 'running') { try { const p = deck.ctx.resume(); if (p && p.catch) p.catch(() => { /* not yet: a press will */ }); } catch (e) { /* the same */ } }
+      return true;
+    },
+    live() { return !!(deck.mix && st.song && st.song.v === deck.id); },
+    tracks(sg) {
+      const level = sg.singer / 100;
+      if (sg.voice === 'split' && deck.voice && deck.rest) return [{ buf: deck.rest, gain: 1, lag: 0 }, { buf: deck.voice, gain: level, lag: 0 }];
+      if (sg.voice === 'file' && deck.second) return [{ buf: deck.mix, gain: level, lag: 0 }, { buf: deck.second, gain: 1 - level, lag: sg.pair ? sg.pair.lag : 0 }];
+      return [{ buf: deck.mix, gain: 1, lag: 0 }];
+    },
+    hasVoice(sg) { return !!sg && ((sg.voice === 'split' && !!deck.voice) || (sg.voice === 'file' && !!deck.second)) && deck.id === sg.v; },
+    duration() { return deck.live() ? deck.mix.duration : 0; },
+    // Where the tracks have got to, and where the ear has: what is begun now is heard a moment later.
+    pos() { return deck.on ? Math.min(deck.mix.duration, deck.from + Math.max(0, deck.ctx.currentTime - deck.t0)) : deck.from; },
+    delay() {
+      const d = (Number(deck.ctx.outputLatency) || 0) + (Number(deck.ctx.baseLatency) || 0);
+      return d > 0 && d < 0.6 ? d : 0;
+    },
+    time() {
+      if (!deck.live()) return 0;
+      return deck.on ? Math.max(0, deck.pos() - deck.delay()) : deck.from;
+    },
+    halt() {
+      deck.run++;
+      for (const n of deck.nodes) {
+        n.src.onended = null;
+        try { n.src.stop(); } catch (e) { /* never begun */ }
+        try { n.src.disconnect(); n.gain.disconnect(); } catch (e) { /* gone already */ }
+      }
+      deck.nodes = [];
+      deck.on = false;
+    },
+    // The tracks from where the song is, in step.
+    start() {
+      const sg = st.song;
+      deck.halt();
+      if (deck.from >= deck.mix.duration - 0.02) { deck.ended(); return; }
+      const run = deck.run;
+      const when = deck.ctx.currentTime + 0.04;
+      deck.nodes = deck.tracks(sg).map((tr, k) => {
+        const src = deck.ctx.createBufferSource(), gain = deck.ctx.createGain();
+        src.buffer = tr.buf;
+        gain.gain.value = tr.gain;
+        src.connect(gain);
+        gain.connect(deck.bus);
+        const at = deck.from + tr.lag / RATE;
+        if (at < 0) src.start(when - at, 0);
+        else if (at < tr.buf.duration) src.start(when, at);
+        if (k === 0) src.onended = () => { if (run === deck.run && deck.on) deck.ended(); };
+        return { src, gain };
+      });
+      deck.t0 = when;
+      deck.on = true;
+    },
+    ended() {
+      deck.halt();
+      deck.from = deck.mix.duration;
+      setPlay('ended');
+    },
+    play() {
+      const sg = st.song;
+      if (!deck.live()) { if (st.play === 'failed' && sg && st.fail === -2) deck.load(sg, 0, true); return; }
+      if (!deck.wake()) { st.fail = -4; setPlay('failed'); return; }
+      if (st.play === 'ended' || deck.from >= deck.mix.duration - 0.05) deck.from = 0;
+      const mine = ++deck.asked;
+      const go = () => {
+        if (mine !== deck.asked || st.song !== sg || !deck.live()) return;
+        deck.start();
+        if (deck.on) setPlay('playing');
+      };
+      if (deck.ctx.state === 'running') { go(); return; }
+      // the browser has not let the sound out yet: it may in a moment, and does at a press
+      setPlay('loading');
+      deck.ctx.resume().then(() => { if (st.play === 'loading') go(); }, () => { /* the timer says so */ });
+      clearTimeout(deck.blockTimer);
+      deck.blockTimer = setTimeout(() => { if (mine === deck.asked && st.play === 'loading' && deck.ctx.state !== 'running') setPlay('blocked'); }, test.blockMs || 1200);
+    },
+    pause() {
+      if (!deck.live()) return;
+      deck.asked++;
+      if (deck.on) { deck.from = deck.time(); deck.halt(); }
+      setPlay('paused');
+    },
+    seek(s) {
+      if (!deck.live()) return;
+      const was = deck.on;
+      deck.from = Math.max(0, Math.min(deck.mix.duration, Number(s) || 0));
+      anchor.raw = -1;
+      if (was) deck.start();
+      else if (st.play === 'ended') setPlay('paused');
+    },
+    stop() {
+      deck.asked++;
+      clearTimeout(deck.blockTimer);
+      deck.halt();
+      deck.from = 0;
+    },
+    volume(v) {
+      if (deck.out) deck.out.gain.value = Math.pow(Math.min(100, Math.max(0, v)) / 100, 2);      // as the ear hears it: half way is a quarter of the power's root
+    },
+    // The singer's level has been moved: the tracks that sound follow, without a click.
+    level() {
+      const sg = st.song;
+      if (!sg || !deck.on) return;
+      const tr = deck.tracks(sg);
+      deck.nodes.forEach((n, k) => { if (tr[k]) n.gain.gain.setTargetAtTime(tr[k].gain, deck.ctx.currentTime, 0.02); });
+    },
+    // The tracks are others than they were (the singer told from the music, a second file, neither any more):
+    // what sounds is put together anew, where the song is.
+    retrack() {
+      if (!deck.on) return;
+      deck.from = deck.pos();
+      deck.start();
+    },
+    // The singer's voice (16 bits a sample), and the file less it.
+    setVoice(l, r) {
+      const n = deck.mix.length;
+      const ctx = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(2, 1, RATE);
+      const voice = ctx.createBuffer(2, n, RATE), rest = ctx.createBuffer(2, n, RATE);
+      [l, r].forEach((q, c) => {
+        const all = deck.mix.getChannelData(c), v = voice.getChannelData(c), x = rest.getChannelData(c);
+        for (let i = 0; i < n; i++) { const s = q[i] / 32767; v[i] = s; x[i] = all[i] - s; }
+      });
+      deck.voice = voice;
+      deck.rest = rest;
+      deck.second = null;
+    },
+    // A song's sound is taken in hand as it was just read from its file.
+    take(id, buf) {
+      deck.stop();
+      deck.id = id;
+      deck.mix = buf;
+      deck.voice = null; deck.rest = null; deck.second = null;
+    },
+    // A song takes the stage: its sound from what is in hand or what is kept, then what it has beside its file.
+    async load(sg, at, play) {
+      const id = sg.v;
+      deck.stop();
+      st.fail = 0;
+      deck.from = Math.max(0, at || 0);
+      setPlay('loading');
+      if (deck.id !== id || !deck.mix) {
+        deck.id = null;
+        deck.mix = null; deck.voice = null; deck.rest = null; deck.second = null;
+        const kept = await vault.read(id, 'file');
+        if (st.song !== sg) return;
+        if (!kept || !kept.bytes) { st.fail = -3; setPlay('failed'); return; }
+        let buf = null;
+        try { buf = await decode(kept.bytes); } catch (e) { buf = null; }
+        if (st.song !== sg) return;
+        if (!buf) { st.fail = -2; setPlay('failed'); return; }
+        deck.id = id;
+        deck.mix = buf;
+        vault.touch(id);
+      }
+      await deck.dress(sg);
+      if (st.song !== sg || deck.id !== id) return;
+      renderSinger();
+      paint();
+      if (play) deck.play(); else setPlay('idle');
+    },
+    // What a song has beside its file, from what is kept. What is not there any more is no longer the song's.
+    async dress(sg) {
+      const id = sg.v;
+      if (sg.voice === 'split' && !deck.voice) {
+        const v = await vault.read(id, 'voice');
+        if (deck.id !== id) return;
+        const l = v && v.l ? new Int16Array(v.l) : null, r = v && v.r ? new Int16Array(v.r) : null;
+        if (l && r && l.length === deck.mix.length && r.length === l.length) deck.setVoice(l, r);
+        else { sg.voice = ''; saveSoon(); }
+      } else if (sg.voice === 'file' && !deck.second) {
+        const p = await vault.read(id, 'pair');
+        let buf = null;
+        if (p && p.bytes) { try { buf = await decode(p.bytes); } catch (e) { buf = null; } }
+        if (deck.id !== id) return;
+        if (buf) { deck.second = buf; deck.voice = null; deck.rest = null; } else { sg.voice = ''; sg.pair = null; saveSoon(); }
+      }
+    },
+    // How loud each of the lowest frequencies sounds now, in decibels: what the bars are drawn from, and what the tests listen by.
+    hear() {
+      if (!deck.meter) return null;
+      const a = new Float32Array(deck.meter.frequencyBinCount);
+      deck.meter.getFloatFrequencyData(a);
+      return { hz: deck.ctx.sampleRate / deck.meter.fftSize, db: a };
+    },
+  };
+
+  // ── The singer told from the music ───────────────────────────────────────
+  // The work is a worker's (karaoke-split-worker.js): it fetches a trained
+  // model, checks it, and answers with the voice. One song at a time; it
+  // goes on while another song is sung, and what comes of it is the song's
+  // to keep.
+  const splitter = {
+    worker: null, sg: null, token: 0,
+    phase: '',            // 'fetch' (the model on its way) | 'work'
+    loaded: 0, total: 0, done: 0, of: 0, began: 0,
+    error: '', errorFor: null,
+    start(sg) {
+      if (splitter.sg || !deck.live() || deck.id !== sg.v) return;
+      const files = test.splitFiles || SPLIT_FILES;
+      Object.assign(splitter, { sg, phase: 'fetch', loaded: 0, total: Object.values(files).reduce((n, f) => n + f.size, 0), done: 0, of: 0, began: 0, error: '', errorFor: null });
+      const token = ++splitter.token;
+      const left = deck.mix.getChannelData(0).slice(), right = deck.mix.getChannelData(1).slice();
+      const told = (m) => { if (token === splitter.token) splitter.told(m); };
+      if (test.split) {
+        test.split(left, right, told).then((v) => told({ type: 'done', left: v.left, right: v.right }), (e) => told({ type: 'error', kind: (e && e.kind) || 'engine' }));
+      } else {
+        try {
+          const w = new Worker(SPLIT_WORKER, { type: 'module' });
+          splitter.worker = w;
+          w.onmessage = (e) => told(e.data || {});
+          w.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); told({ type: 'error', kind: 'engine' }); };
+          w.postMessage({ type: 'split', files, left, right, high: 'band' }, [left.buffer, right.buffer]);
+        } catch (e) { told({ type: 'error', kind: 'engine' }); return; }
+      }
+      renderSinger();
+    },
+    told(m) {
+      const sg = splitter.sg;
+      if (!sg) return;
+      if (m.type === 'fetch') { splitter.loaded = m.loaded; splitter.total = m.total || splitter.total; }
+      else if (m.type === 'progress') {
+        if (splitter.phase !== 'work') { splitter.phase = 'work'; splitter.began = performance.now(); }
+        splitter.done = m.done; splitter.of = m.of;
+      } else if (m.type === 'done') { splitter.end(); voiceTold(sg, m.left, m.right); return; }
+      else if (m.type === 'error') { splitter.end(); splitter.error = m.kind || 'engine'; splitter.errorFor = sg; }
+      renderSinger();
+    },
+    end() {
+      splitter.token++;
+      if (splitter.worker) { try { splitter.worker.terminate(); } catch (e) { /* gone */ } }
+      splitter.worker = null;
+      splitter.sg = null;
+      splitter.phase = '';
+    },
+    stop() {
+      splitter.end();
+      splitter.error = '';
+      renderSinger();
+    },
+    // How far it has come, of 1; and how long is left, in seconds, once that can be said.
+    part() {
+      if (splitter.phase === 'fetch') return splitter.total > 0 ? Math.min(1, splitter.loaded / splitter.total) : 0;
+      return splitter.of > 0 ? splitter.done / splitter.of : 0;
+    },
+    left() {
+      if (splitter.phase !== 'work' || splitter.done < 1 || splitter.done >= splitter.of) return null;
+      return (performance.now() - splitter.began) / 1000 / splitter.done * (splitter.of - splitter.done);
+    },
+  };
+
+  // The voice has been told from the music: it is the song's from now on, kept with it, and the singer is
+  // turned off (that is what was asked for; the slider brings the voice back).
+  function voiceTold(sg, l, r) {
+    if (!(l instanceof Int16Array) || !(r instanceof Int16Array) || l.length !== r.length || !l.length) {
+      splitter.error = 'engine'; splitter.errorFor = sg;
+      renderSinger();
+      return;
+    }
+    sg.voice = 'split';
+    sg.pair = null;
+    sg.singer = 0;
+    saveSoon();
+    vault.keep(sg.v, 'voice', { l: l.buffer.slice(0), r: r.buffer.slice(0) }, l.byteLength + r.byteLength).then(() => vault.drop(sg.v, 'pair'));
+    if (deck.id === sg.v && deck.mix && deck.mix.length === l.length) {
+      deck.setVoice(l, r);
+      if (st.song === sg) deck.retrack();
+    }
+    if (st.song === sg) announce(t('singerReady'));
+    renderSinger();
+    if (st.view === 'start') renderStart();
+  }
+
+  // A second file: the same recording without its singer. The slider then moves between the two.
+  async function openPair(file) {
+    const sg = st.song;
+    const note = (s) => { byId('ka-singernote').textContent = s; };
+    if (!sg || !M.isFile(sg) || !deck.live()) return;
+    note(t('reading'));
+    let bytes = null, buf = null;
+    try { bytes = await file.arrayBuffer(); buf = await decode(bytes); } catch (e) { buf = null; }
+    if (st.song !== sg || !deck.live()) return;
+    if (!buf) { note(t('fileNoMusic')); return; }
+    if (M.fileId(new Uint8Array(bytes)) === sg.v) { note(t('pairSame')); return; }
+    const off = buf.duration - deck.mix.duration;
+    if (Math.abs(off) > 1) { note(t(off < 0 ? 'pairShorter' : 'pairLonger', { d: M.clock(Math.abs(off)) })); return; }
+    if (splitter.sg === sg) splitter.stop();
+    sg.voice = 'file';
+    sg.pair = { name: String(file.name || '').slice(0, 200), lag: lagOf(deck.mix, buf) };
+    sg.singer = 0;
+    saveSoon();
+    vault.keep(sg.v, 'pair', { bytes, name: sg.pair.name }, bytes.byteLength).then(() => vault.drop(sg.v, 'voice'));
+    deck.second = buf;
+    deck.voice = null; deck.rest = null;
+    deck.retrack();
+    note('');
+    announce(t('singerReady'));
+    renderSinger();
+  }
+
+  // The song goes without what turned its singer down: the file alone again.
+  function dropVoice() {
+    const sg = st.song;
+    if (!sg || !M.isFile(sg)) return;
+    sg.voice = '';
+    sg.pair = null;
+    sg.singer = 100;
+    saveSoon();
+    vault.drop(sg.v, 'voice').then(() => vault.drop(sg.v, 'pair'));
+    if (deck.id === sg.v) { deck.voice = null; deck.rest = null; deck.second = null; deck.retrack(); }
+    renderSinger();
+  }
+
+  // A music file is opened: read, told from any other by what is in it, and on the stage.
+  async function openMusic(file) {
+    const note = (s) => { st.note = s; if (st.view === 'start') renderStart(); };
+    if (!file) return;
+    if (file.size > (test.maxBytes || MAX_BYTES)) { note(t('fileTooBig')); return; }
+    deck.wake();
+    const mine = ++reading;
+    st.busy = true;
+    note(t('reading'));
+    let bytes = null, buf = null;
+    try { bytes = await file.arrayBuffer(); buf = await decode(bytes); } catch (e) { buf = null; }
+    if (mine !== reading) return;
+    st.busy = false;
+    if (!buf) { note(t('fileNoMusic')); return; }
+    if (buf.duration > (test.maxSecs || MAX_SECS)) { note(t('fileTooLong', { m: Math.round(MAX_SECS / 60) })); return; }
+    const u8 = new Uint8Array(bytes);
+    const id = M.fileId(u8);
+    let sg = songOf(id);
+    if (!sg) {
+      const tags = M.audioTags(u8);
+      sg = M.song({ v: id, title: tags.title || M.fileTitle(file.name), by: tags.artist, file: { name: file.name, size: file.size } });
+      if (tags.title && tags.artist) { sg.name = tags.title; sg.artist = tags.artist; }
+    } else if (!sg.file.name) sg.file = { name: String(file.name || '').slice(0, 200), size: file.size };
+    st.note = '';
+    st.results = null;
+    deck.take(id, buf);
+    vault.keep(id, 'file', { bytes, name: sg.file.name }, bytes.byteLength).then(() => { if (st.view === 'start') renderStart(); });
+    openSong(id, { play: true, song: sg });
+  }
+  let reading = 0;
+
+  // A file handed to the page, by a button or dropped on it: a song of this page's or words (text), or music.
+  function takeFile(f) {
+    if (!f) return;
+    const text = /\.(json|lrc|txt)$/i.test(f.name || '') || /^(text\/|application\/json)/.test(f.type || '');
+    if (text) f.text().then(opened, () => opened(''));
+    else openMusic(f);
+  }
+
+  // The music's own bars, in the screen's place. Answers whether they are still on their way down: the
+  // song paused, they sink to rest, and the drawing goes on until they have.
+  const bars = { n: 40, level: null, ink: null };
+  function drawBars() {
+    const cv = byId('ka-bars');
+    if (!cv || byId('ka-deck').hidden) return;
+    const w = cv.clientWidth, h = cv.clientHeight;
+    if (!w || !h) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); bars.ink = null; }
+    const g = cv.getContext('2d');
+    if (!g) return;
+    if (!bars.level) bars.level = new Float32Array(bars.n);
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const heard = deck.on && !still ? deck.hear() : null;
+    for (let k = 0; k < bars.n; k++) {
+      let want = 0.06;
+      if (heard) {
+        // forty bars from 50 Hz to 12 kHz, each the loudest of its frequencies
+        const lo = 50 * Math.pow(240, k / bars.n), hi = 50 * Math.pow(240, (k + 1) / bars.n);
+        let top = -140;
+        for (let b = Math.max(1, Math.floor(lo / heard.hz)); b <= Math.min(heard.db.length - 1, Math.ceil(hi / heard.hz)); b++) if (heard.db[b] > top) top = heard.db[b];
+        want = Math.max(0.06, Math.min(1, (top + 92) / 72));
+      }
+      bars.level[k] = want > bars.level[k] ? want : Math.max(want, bars.level[k] - 0.035);
+    }
+    if (!bars.ink) {
+      bars.ink = g.createLinearGradient(0, cv.height, 0, 0);
+      bars.ink.addColorStop(0, '#ff4fd8');
+      bars.ink.addColorStop(0.55, '#b79bff');
+      bars.ink.addColorStop(1, '#3ce6ff');
+    }
+    g.clearRect(0, 0, cv.width, cv.height);
+    g.fillStyle = bars.ink;
+    g.globalAlpha = 0.5;
+    const step = cv.width / bars.n, wide = Math.max(1, step * 0.62);
+    for (let k = 0; k < bars.n; k++) {
+      const hh = Math.max(2 * dpr, bars.level[k] * cv.height * 0.92);
+      g.fillRect(k * step + (step - wide) / 2, cv.height - hh, wide, hh);
+    }
+    g.globalAlpha = 1;
+    return !heard && bars.level.some((v) => v > 0.0601);
+  }
+
   // The player tells its time a few times a second: between the tellings the
   // page counts on by its own clock, so that a line fills smoothly. A telling
   // far from the count (somebody moved in the song, or the video stalled)
   // sets the count; one near it only nudges it.
   const anchor = { t: 0, at: 0, raw: -1 };
   function songTime() {
-    const raw = tube.time();
+    const raw = player().time();
     const now = performance.now();
     if (st.play !== 'playing') {
       anchor.t = raw; anchor.at = now; anchor.raw = raw;
@@ -530,9 +1224,9 @@ const KA = (() => {
   function coverChanged() {
     const c = covered();
     byId('ka-ytbox').classList.toggle('is-away', c);
-    byId('ka-veil').hidden = !c;
+    byId('ka-veil').hidden = !c || M.isFile(st.song);
     if (!c && tube.pending) { const hand = tube.pending; tube.pending = null; hand(); }      // a video that waited for the dialog to go
-    if (st.view !== 'stage') return;
+    if (st.view !== 'stage' || M.isFile(st.song)) return;      // a music file plays on under a dialog: nothing of YouTube's is covered
     if (c) {
       if (st.play === 'playing' || st.play === 'loading') { tube.resume = true; tube.pause(); }
     } else if (tube.resume) {
@@ -548,7 +1242,7 @@ const KA = (() => {
 
   function setPlay(s) {
     st.play = s;
-    if (s !== 'loading') clearTimeout(tube.blockTimer);
+    if (s !== 'loading') { clearTimeout(tube.blockTimer); clearTimeout(deck.blockTimer); }
     renderPlay();
     kick();
   }
@@ -568,13 +1262,17 @@ const KA = (() => {
     try { history.pushState(null, '', want || location.pathname + location.search); } catch (e) { /* a page with no history to write: it stays */ }
   }
   function route() {
-    const m = location.hash.match(/^#v=([A-Za-z0-9_-]{11})$/);
-    if (m) { if (!st.song || st.song.v !== m[1]) openSong(m[1], { play: false }); }
+    const m = location.hash.match(/^#v=([A-Za-z0-9_-]{11}|file-[0-9a-f]{16})$/);
+    // a music file's song opens by its address only where the song is in the list here
+    if (m && (m[1].length === 11 || songOf(m[1]))) { if (!st.song || st.song.v !== m[1]) openSong(m[1], { play: false }); }
     else if (st.view !== 'start') showStart(true);
   }
 
   function showStart(quiet) {
     tube.stop();
+    deck.stop();
+    reading++;
+    st.busy = false;
     st.song = null;
     st.rows = [];
     st.edit = false;
@@ -592,7 +1290,7 @@ const KA = (() => {
   function openSong(v, opts) {
     const o = opts || {};
     let sg = songOf(v);
-    if (!sg) sg = M.song({ v });
+    if (!sg) sg = o.song || M.song({ v });
     if (o.hint && !sg.name) { sg.name = o.hint.name || ''; sg.artist = o.hint.artist || ''; }
     sg.at = Date.now();
     store.songs = [sg].concat(store.songs.filter((s) => s.v !== v)).slice(0, KEEP);
@@ -605,7 +1303,8 @@ const KA = (() => {
     showView('stage');
     wordsChanged(true);
     renderStage();
-    tube.load(vidNow(), 0, !!o.play);
+    if (M.isFile(sg)) { tube.stop(); deck.load(sg, 0, !!o.play); }
+    else { deck.stop(); tube.load(vidNow(), 0, !!o.play); }
     if (!sg.lines.length) findWords(sg, o.hint);
   }
 
@@ -615,7 +1314,7 @@ const KA = (() => {
     return new Promise((done) => {
       const end = performance.now() + ms;
       (function look() {
-        const d = tube.duration();
+        const d = player().duration();
         if (d > 0 || performance.now() >= end || st.view !== 'stage') done(d);
         else setTimeout(look, 120);
       })();
@@ -640,7 +1339,8 @@ const KA = (() => {
     st.found = [];
     st.auto = [];
     renderWords();
-    const meta = await videoMeta(sg.v);
+    // a music file has said what it is called (its tags, or its name); a video is asked about
+    const meta = M.isFile(sg) ? { title: '', author: '' } : await videoMeta(sg.v);
     // what the video is called is the song's to keep, whoever is on the stage by now:
     // a song left at once is in the list by its name, not by its link's letters
     if (meta.title) { sg.title = meta.title; sg.by = meta.author; saveSoon(); }
@@ -655,7 +1355,7 @@ const KA = (() => {
     for (const g of M.guessSong(sg.title, sg.by)) guesses.push(g);
     if (!guesses.length) { st.words = 'none'; renderWords(); return; }
     // a video that waits for a press tells no length yet; one sung before has told it
-    const dur = sg.dur > 0 ? sg.dur : sg.useAlt ? 0 : await knownDuration(st.play === 'idle' ? 500 : (test.lengthMs || 3000));
+    const dur = sg.dur > 0 ? sg.dur : sg.useAlt ? 0 : await knownDuration(st.play === 'idle' && !M.isFile(sg) ? 500 : (test.lengthMs || 3000));
     if (stale()) return;
     let all = [], asks = 0, fails = 0, ranked = [];
     for (const q of M.lyricQueries(guesses, sg.title)) {
@@ -816,7 +1516,7 @@ const KA = (() => {
     if (st.view !== 'stage' || !st.song) return;
     const sg = st.song;
     const tm = songTime();
-    const dur = tube.duration();
+    const dur = player().duration();
     if (dur > 0 && !sg.useAlt && Math.abs(dur - sg.dur) > 0.5) {
       sg.dur = round2(dur);
       st.rows = M.compile(sg.lines, { shift: shiftNow(), dur: sg.dur });   // the last line's end is the video's
@@ -858,7 +1558,8 @@ const KA = (() => {
   function frame() {
     raf = 0;
     paint();
-    if (st.view === 'stage' && st.play === 'playing') raf = requestAnimationFrame(frame);
+    const sinking = M.isFile(st.song) && drawBars() === true;
+    if (st.view === 'stage' && (st.play === 'playing' || sinking)) raf = requestAnimationFrame(frame);
   }
   function kick() {
     if (!raf) raf = requestAnimationFrame(frame);
@@ -868,6 +1569,7 @@ const KA = (() => {
   function renderNow() {
     const sg = st.song;
     byId('ka-now').textContent = sg ? [nameOf(sg), byOf(sg)].filter(Boolean).join(' · ') : '';
+    if (M.isFile(sg)) { byId('ka-deck-name').textContent = nameOf(sg); byId('ka-deck-by').textContent = byOf(sg); }
   }
 
   function renderPlay() {
@@ -890,19 +1592,24 @@ const KA = (() => {
     const show = (id, on) => { byId(id).hidden = !on; };
     let say = '';
     let btns = [];
-    if (st.play === 'failed') {
+    if (st.play === 'failed' && M.isFile(sg)) {
+      // a music file: the browser cannot read it, its sound is kept here no more, or the browser plays no sound
+      const name = sg.file && sg.file.name;
+      say = st.fail === -3 ? (name ? t('failedKept', { name }) : t('failedKeptNoName')) : st.fail === -4 ? t('failedSound') : t('failedFile');
+      btns = st.fail === -4 ? [] : ['ka-msg-reopen'];
+    } else if (st.play === 'failed') {
       say = st.fail === -1 ? t('failedPlayer') : st.fail === 101 || st.fail === 150 ? t('failedEmbed') : st.fail === 100 ? t('failedGone') : t('failed');
       btns = st.fail === -1 ? ['ka-msg-retry'] : ['ka-msg-yt'];
     } else if (st.words === 'looking') say = t('looking');
-    else if (st.words === 'none') { say = t('wordsNone'); btns = ['ka-msg-find', 'ka-msg-own']; }
+    else if (st.words === 'none') { say = tk('wordsNone'); btns = ['ka-msg-find', 'ka-msg-own']; }
     else if (st.words === 'failed') { say = t('wordsFailed'); btns = ['ka-msg-retry', 'ka-msg-own']; }
     else if (st.words === 'plain' && !st.tap) { say = t('wordsPlain'); btns = ['ka-msg-time', 'ka-msg-find']; }
     const ended = st.play === 'ended' && !say;
     msg.hidden = !say;
     msg.dataset.kind = st.play === 'failed' ? 'failed' : st.words;
     text.textContent = say;
-    for (const id of ['ka-msg-time', 'ka-msg-retry', 'ka-msg-find', 'ka-msg-own', 'ka-msg-yt']) show(id, btns.includes(id));
-    if (sg) byId('ka-msg-yt').href = YT_WATCH + vidNow();
+    for (const id of ['ka-msg-time', 'ka-msg-retry', 'ka-msg-reopen', 'ka-msg-find', 'ka-msg-own', 'ka-msg-yt']) show(id, btns.includes(id));
+    if (sg && !M.isFile(sg)) byId('ka-msg-yt').href = YT_WATCH + vidNow();
     byId('ka-lyrics').hidden = !!say || ended;
     const encore = byId('ka-encore');
     if (ended && encore.hidden) confetti();
@@ -915,7 +1622,7 @@ const KA = (() => {
       if (sg.src && sg.src.from === 'lrclib') {
         whose = sg.src.artist ? t('wordsBy', { track: sg.src.track, artist: sg.src.artist }) : t('wordsByNoArtist', { track: sg.src.track });
         if (edited(sg)) whose += ' ' + t('wordsChanged');
-        else if (misfit(sg)) whose += '. ' + t(sg.src.dur < sg.dur ? 'fitShorter' : 'fitLonger', { d: M.clock(Math.abs(sg.dur - sg.src.dur)) });
+        else if (misfit(sg)) whose += '. ' + tk(sg.src.dur < sg.dur ? 'fitShorter' : 'fitLonger', { d: M.clock(Math.abs(sg.dur - sg.src.dur)) });
       } else whose = t('wordsOwn');
     }
     // "First line now" a moment ago: what it did, and a way back, in that line's place
@@ -939,10 +1646,12 @@ const KA = (() => {
   }
 
   function renderStage() {
+    renderDeck();
     renderNow();
     renderPlay();
     renderShift();
     renderVoice();
+    renderSinger();
     byId('ka-vol').value = String(store.vol);
     byId('ka-vol').style.setProperty('--p', store.vol + '%');
     byId('ka-stage').classList.toggle('is-big', store.big);
@@ -970,14 +1679,97 @@ const KA = (() => {
     }
   }
 
+  // ── A music file's song, drawn ───────────────────────────────────────────
+  // The screen's place: YouTube's player for a video, the deck (the song's name and the music's bars) for a file.
+  function renderDeck() {
+    const sg = st.song;
+    const file = M.isFile(sg);
+    byId('ka-stage').classList.toggle('is-file', file);
+    byId('ka-ytbox').hidden = file;
+    byId('ka-deck').hidden = !file;
+    byId('ka-save-song').querySelector('span').textContent = tk('saveSongHint');      // what a saved song holds: a video's address, or a file's name
+    if (!file) return;
+    byId('ka-veil').hidden = true;
+    byId('ka-deck-name').textContent = nameOf(sg);
+    byId('ka-deck-by').textContent = byOf(sg);
+    drawBars();
+  }
+
+  // The singer's control: the switch between two videos for a video; for a file the way to tell the voice
+  // from the music, how far that has come, and then the slider.
+  function renderSinger() {
+    const sg = st.song;
+    const file = M.isFile(sg);
+    byId('ka-voice').hidden = file;
+    byId('ka-singer').hidden = !file;
+    if (!file) return;
+    const has = deck.hasVoice(sg);
+    const working = splitter.sg === sg;
+    const range = byId('ka-singerlevel'), val = byId('ka-singerval'), btn = byId('ka-singerbtn');
+    byId('ka-singerbox').hidden = !has;
+    val.hidden = !has;
+    range.value = String(sg.singer);
+    range.style.setProperty('--p', sg.singer + '%');
+    val.textContent = t('singerVal', { p: sg.singer });
+    btn.hidden = has;
+    byId('ka-singermore').hidden = !has;
+    const p = Math.floor(splitter.part() * 100);
+    btn.textContent = working ? t(splitter.phase === 'fetch' ? 'singerFetch' : 'singerBusy', { p }) : t('singerBtn');
+    btn.classList.toggle('is-busy', working);
+    btn.disabled = !deck.live();
+    renderSingerDialog();
+  }
+
+  function renderSingerDialog() {
+    const sg = st.song;
+    if (!byId('ka-singerdlg').open || !sg) return;
+    const has = deck.hasVoice(sg);
+    const working = splitter.sg === sg;
+    byId('ka-singer-none').hidden = has || working;
+    byId('ka-singer-busy').hidden = !working;
+    byId('ka-singer-done').hidden = !has || working;
+    const other = splitter.sg && splitter.sg !== sg ? splitter.sg : null;
+    byId('ka-singer-go').disabled = !!other || !deck.live();
+    byId('ka-singer-pair').disabled = !deck.live();
+    if (working) {
+      const part = splitter.part();
+      const mb = (n) => (n / 1e6).toFixed(0);
+      byId('ka-singer-busytext').textContent = splitter.phase === 'fetch'
+        ? t('singerFetching', { a: mb(splitter.loaded), b: mb(splitter.total) }) : t('singerWorking', { p: Math.floor(part * 100) });
+      byId('ka-singer-progress').value = part;
+      const left = splitter.left();
+      byId('ka-singer-left').textContent = left === null ? '' : t('singerLeft', { t: M.clock(Math.ceil(left)) });
+    }
+    if (has) byId('ka-singer-donetext').textContent = sg.voice === 'file' ? t('singerPairDone', { name: sg.pair ? sg.pair.name : '' }) : t('singerDone');
+    const err = splitter.error && splitter.errorFor === sg && !working && !has ? splitter.error : '';
+    const kinds = { fetch: 'splitFetch', changed: 'splitChanged', memory: 'splitMemory' };
+    const note = byId('ka-singernote');
+    if (err) { note.textContent = t(kinds[err] || 'splitEngine'); note.dataset.kind = 'error'; }
+    else if (other && !has) { note.textContent = t('splitBusy', { name: nameOf(other) }); note.dataset.kind = 'busy'; }
+    else if (note.dataset.kind) { note.textContent = ''; delete note.dataset.kind; }
+  }
+
+  function openSinger() {
+    const sg = st.song;
+    if (!sg || !M.isFile(sg)) return;
+    const note = byId('ka-singernote');
+    note.textContent = '';
+    delete note.dataset.kind;
+    openDialog(byId('ka-singerdlg'));
+    renderSingerDialog();
+  }
+
   // ── The foyer, drawn ─────────────────────────────────────────────────────
   function songRow(sg, how) {
     const li = el('li', 'ka-song');
     const go = el('button', 'ka-song-go');
     go.type = 'button';
     go.dataset.v = sg.v;
-    go.append(el('span', 'ka-disc'), el('span', 'ka-song-name', sg.name || sg.title || sg.v));
-    const sub = how === 'hit' ? [sg.artist, sg.year || ''].filter(Boolean).join(' · ') || sg.note || '' : byOf(sg);
+    const file = M.isFile(sg);
+    go.append(el('span', 'ka-disc' + (file ? ' is-file' : '')), el('span', 'ka-song-name', sg.name || sg.title || (file ? sg.file.name : '') || sg.v));
+    // a music file's song says that it is one; where its music is not kept here, its file's name, to open it by
+    const sub = how === 'hit' ? [sg.artist, sg.year || ''].filter(Boolean).join(' · ') || sg.note || ''
+      : file ? [byOf(sg), t('aFile'), vault.has(sg.v) || deck.id === sg.v ? '' : sg.file.name].filter(Boolean).join(' · ') : byOf(sg);
     if (sub) go.append(el('span', 'ka-song-by', sub));
     li.append(go);
     if (how === 'mine') {
@@ -1144,8 +1936,8 @@ const KA = (() => {
     if (!l) return;
     if (what === 'go') {
       if (l.t === null) return;
-      tube.seek(Math.max(0, l.t + shiftNow() - 0.6));
-      tube.play();
+      player().seek(Math.max(0, l.t + shiftNow() - 0.6));
+      player().play();
     } else if (what === 'now') {
       l.t = round2(Math.max(0, songTime() - shiftNow()));
       sortLines();
@@ -1178,8 +1970,8 @@ const KA = (() => {
     wordsChanged(true);
     setEdit(true);
     const before = sg.lines.slice(0, from).reverse().find((l) => l.t !== null);
-    tube.seek(before ? Math.max(0, before.t + shiftNow() - 4) : 0);
-    tube.play();
+    player().seek(before ? Math.max(0, before.t + shiftNow() - 4) : 0);
+    player().play();
     byId('ka-tapnow').focus();
   }
 
@@ -1290,10 +2082,11 @@ const KA = (() => {
       go.dataset.k = String(k);
       const first = r.timed ? M.firstSung(M.parseLrc(r.text).lines) : null;
       const fits = r.timed && sg && sg.dur > 0 && r.dur > 0 && Math.abs(r.dur - sg.dur) <= 5;
+      const fitWord = tk('fitTag');
       // the length and the first line's time before the names: a narrow row cuts its end off
       go.append(el('span', 'ka-disc'), el('span', 'ka-song-name', r.track),
         el('span', 'ka-song-by', [r.dur ? M.clock(r.dur) : '', first !== null ? t('firstAt', { t: M.clock(first) }) : '', r.artist, r.album].filter(Boolean).join(' · ')),
-        el('span', 'ka-tag' + (r.timed ? ' is-timed' : '') + (fits ? ' is-fit' : ''), t(fits ? 'fitTag' : r.timed ? 'timed' : 'untimedTag')));
+        el('span', 'ka-tag' + (r.timed ? ' is-timed' : '') + (fits ? ' is-fit' : ''), fits ? fitWord : t(r.timed ? 'timed' : 'untimedTag')));
       li.append(go);
       list.append(li);
     });
@@ -1465,6 +2258,12 @@ const KA = (() => {
         ask(t('removeAsk', { name: nameOf(sg) }), t('removeText'), t('removeYes'), t('removeNo'), () => {
           store.songs = store.songs.filter((s) => s.v !== sg.v);
           saveStore();
+          if (M.isFile(sg)) {
+            // its music goes with it, and whatever was being worked out of it
+            if (splitter.sg === sg) splitter.stop();
+            if (deck.id === sg.v) deck.take(null, null);
+            vault.drop(sg.v);
+          }
           renderStart();
         });
       }
@@ -1475,6 +2274,45 @@ const KA = (() => {
       const f = e.target.files && e.target.files[0];
       e.target.value = '';
       if (f) f.text().then(opened, () => opened(''));
+    });
+    // A music file. The sound's way out is made at the press that asks for the file, which is when a browser lets it be.
+    const askMusic = () => { deck.wake(); byId('ka-audiofile').click(); };
+    byId('ka-openmusic').addEventListener('click', askMusic);
+    byId('ka-msg-reopen').addEventListener('click', askMusic);
+    byId('ka-audiofile').addEventListener('change', (e) => {
+      const f = e.target.files && e.target.files[0];
+      e.target.value = '';
+      takeFile(f);
+    });
+    // a file dropped anywhere on the page is opened as one chosen is (not while a dialog asks something else)
+    const dragsFile = (e) => !!e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files');
+    document.addEventListener('dragover', (e) => { if (dragsFile(e)) { e.preventDefault(); e.dataTransfer.dropEffect = covered() ? 'none' : 'copy'; } });
+    document.addEventListener('drop', (e) => {
+      if (!dragsFile(e)) return;
+      e.preventDefault();
+      if (!covered()) takeFile(e.dataTransfer.files && e.dataTransfer.files[0]);
+    });
+
+    // the singer's voice in a music file
+    byId('ka-singerbtn').addEventListener('click', openSinger);
+    byId('ka-singermore').addEventListener('click', openSinger);
+    byId('ka-singerlevel').addEventListener('input', (e) => {
+      const sg = st.song;
+      if (!sg || !M.isFile(sg)) return;
+      sg.singer = Math.min(100, Math.max(0, Math.round(Number(e.target.value) || 0)));
+      e.target.style.setProperty('--p', sg.singer + '%');
+      byId('ka-singerval').textContent = t('singerVal', { p: sg.singer });
+      deck.level();
+      saveSoon();
+    });
+    byId('ka-singer-go').addEventListener('click', () => { if (st.song) splitter.start(st.song); });
+    byId('ka-singer-stop').addEventListener('click', () => splitter.stop());
+    byId('ka-singer-remove').addEventListener('click', dropVoice);
+    byId('ka-singer-pair').addEventListener('click', () => byId('ka-pairfile').click());
+    byId('ka-pairfile').addEventListener('change', (e) => {
+      const f = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (f) openPair(f);
     });
 
     byId('ka-songsbtn').addEventListener('click', () => showStart());
@@ -1496,21 +2334,22 @@ const KA = (() => {
       });
     }
 
-    byId('ka-playbtn').addEventListener('click', () => { if (st.play === 'playing' || st.play === 'loading') tube.pause(); else tube.play(); });
-    byId('ka-blocked').addEventListener('click', () => tube.play());
-    byId('ka-againbtn').addEventListener('click', () => { tube.seek(0); tube.play(); });
+    byId('ka-playbtn').addEventListener('click', () => { if (st.play === 'playing' || st.play === 'loading') player().pause(); else player().play(); });
+    byId('ka-blocked').addEventListener('click', () => player().play());
+    byId('ka-againbtn').addEventListener('click', () => { player().seek(0); player().play(); });
     const seek = byId('ka-seek');
     seek.addEventListener('input', () => { view.seekHeld = true; });
     seek.addEventListener('change', () => {
-      const d = tube.duration();
+      const d = player().duration();
       view.seekHeld = false;
-      if (d > 0) tube.seek(Number(seek.value) / 1000 * d);
+      if (d > 0) player().seek(Number(seek.value) / 1000 * d);
       paint();
     });
     byId('ka-vol').addEventListener('input', (e) => {
       store.vol = Math.min(100, Math.max(0, Math.round(Number(e.target.value) || 0)));
       e.target.style.setProperty('--p', store.vol + '%');
       tube.volume(store.vol);
+      deck.volume(store.vol);
       saveSoon();
     });
     byId('ka-voice-on').addEventListener('click', () => setVoice(false));
@@ -1571,10 +2410,10 @@ const KA = (() => {
     byId('ka-msg-time').addEventListener('click', tapStart);
     byId('ka-msg-retry').addEventListener('click', () => {
       if (!st.song) return;
-      if (st.play === 'failed') tube.load(vidNow(), 0, true);
+      if (st.play === 'failed' && !M.isFile(st.song)) tube.load(vidNow(), 0, true);
       else findWords(st.song, null);
     });
-    byId('ka-encore-again').addEventListener('click', () => { tube.seek(0); tube.play(); });
+    byId('ka-encore-again').addEventListener('click', () => { player().seek(0); player().play(); });
     byId('ka-encore-other').addEventListener('click', () => showStart());
 
     // the editor
@@ -1701,10 +2540,10 @@ const KA = (() => {
         if (st.tap) { e.preventDefault(); if (!e.repeat) tapStamp(); return; }
         if (pressing) return;                // the button under the keyboard takes it
         e.preventDefault();
-        if (st.play === 'playing' || st.play === 'loading') tube.pause(); else tube.play();
+        if (st.play === 'playing' || st.play === 'loading') player().pause(); else player().play();
       } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
         e.preventDefault();
-        tube.seek(tube.time() + (e.key === 'ArrowLeft' ? -5 : 5));
+        player().seek(player().time() + (e.key === 'ArrowLeft' ? -5 : 5));
         paint();
       }
     });
@@ -1715,8 +2554,13 @@ const KA = (() => {
     document.addEventListener('visibilitychange', () => { if (document.hidden) saveStore(); else kick(); });
     if (typeof ResizeObserver === 'function') new ResizeObserver(() => centre()).observe(byId('ka-lyrics'));
     else window.addEventListener('resize', centre);
+    window.addEventListener('resize', () => { if (M.isFile(st.song)) drawBars(); });
     // between the frames, and when no frame is drawn (a window out of sight): the clock and the line still follow
-    setInterval(() => { if (st.view === 'stage') paint(); }, 200);
+    setInterval(() => {
+      if (st.view !== 'stage') return;
+      paint();
+      if (splitter.sg) renderSinger();      // how far the voice has come out of the music, and how long is left
+    }, 200);
   }
 
   function setLang(l) {
@@ -1737,16 +2581,24 @@ const KA = (() => {
     showView('start');
     renderStart();
     renderPlay();
+    // what is kept of music files: known before a song named in the address is opened
+    vault.load().then(() => vault.sweep()).then(() => { if (st.view === 'start') renderStart(); });
     route();
   }
 
   function inspect() {
     const sg = st.song;
-    const a = sg ? M.at(st.rows, tube.time()) : null;
+    const a = sg ? M.at(st.rows, player().time()) : null;
+    const file = M.isFile(sg);
     return {
       view: st.view, lang, play: st.play, fail: st.fail, words: st.words,
       v: sg ? sg.v : null, on: vidNow(), name: sg ? nameOf(sg) : '', by: sg ? byOf(sg) : '',
-      time: tube.time(), dur: tube.duration(), rows: st.rows.length, lines: sg ? sg.lines.length : 0,
+      time: player().time(), dur: player().duration(), rows: st.rows.length, lines: sg ? sg.lines.length : 0,
+      file, voice: file ? sg.voice : '', singer: file ? sg.singer : 100, hasVoice: file && deck.hasVoice(sg),
+      gains: deck.nodes.map((n) => Math.round(n.gain.gain.value * 1000) / 1000), tracks: file && deck.live() ? deck.tracks(sg).length : 0, sounding: deck.on,
+      loud: deck.out ? Math.round(deck.out.gain.value * 1000) / 1000 : null,
+      split: { on: !!splitter.sg, mine: !!sg && splitter.sg === sg, phase: splitter.phase, done: splitter.done, of: splitter.of, error: splitter.error },
+      kept: [...vault.kept.values()].map((m) => ({ id: m.id, file: m.file, voice: m.voice, pair: m.pair })),
       focus: a ? a.focus : -1, state: a ? a.state : '', count: a ? a.count : 0, word: a ? a.word : -1,
       shift: shiftNow(), alt: sg && sg.alt ? sg.alt.v : null, useAlt: !!(sg && sg.useAlt), edited: !!(sg && edited(sg)),
       vol: store.vol, big: store.big, edit: st.edit, tap: st.tap, tapAt: st.tapAt,
@@ -1755,5 +2607,8 @@ const KA = (() => {
     };
   }
 
+  test.hear = () => deck.hear();
+  test.lagOf = lagOf;
+  test.pinned = SPLIT_FILES;
   return { init, inspect, test, words: WORDS, song: () => st.song, rowsNow: () => st.rows };
 })();
